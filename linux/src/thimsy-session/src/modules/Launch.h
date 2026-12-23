@@ -37,7 +37,8 @@
 // stage reports `parked` (the overlay's way home, the game frozen) the lease is revoked, master dropped
 // and Nano comes back while the launch stays: parked, frozen, its cgroups and processes kept, its
 // game at oom_score_adj 900. A `launch` of the same package brings it back with a new lease (passed with
-// `unpark`), or, for other content or a page, closes it by its ladder, waits for it to end, then starts
+// `unpark`) of the screen launch.json names now, which a TV plugged in or out meanwhile makes another one,
+// or, for other content or a page, closes it by its ladder, waits for it to end, then starts
 // launch.json (parkedChoice); Nano's request says neither. Before a launch with other content Nano asks
 // `launch:close:<n>` and writes the new game's settings once parked.json no longer lists the copy; a launch
 // that comes while one still closes waits for its end, so an app never runs twice. Any number may be parked
@@ -217,6 +218,14 @@ struct Spec {
     std::string text;                           // launch.json itself (writeSpecBack)
 };
 
+// A connector the device's own screen is on (DSI, eDP, LVDS, DPI), by the kernel's name for it.
+bool builtInConnector(std::string_view name);
+
+// A kept launch that comes back on another screen (`output`, "" for the built-in one): the spec, and
+// its launch.json text, name it from then on. `rotation` stays the one the program was started with,
+// which Nano's live turn counts from (GamePause.cpp), and the program no longer turns itself.
+void moveSpec(Spec* spec, const std::string& output);
+
 // Parses launch.json. False (with *err) for bad JSON, a version other than 1, no definition, an
 // empty or non-string argv, an env that is not an object of NAME: string, a bad rotation or
 // close_grace_ms (0 to 60000), or a display, hook or sdl value outside its set.
@@ -286,7 +295,8 @@ std::vector<std::string> stageArgv(const std::string& program, const Spec& spec,
 //   session -> stage   spawned <pid> (with the game's pidfd, or none) | spawn-failed <why> |
 //                      exited <pid> code <n> | exited <pid> signal <n> | freeze sleep | thaw sleep |
 //                      close | close now (the session's power-off or reboot, Module::closeGame) |
-//                      unpark (with the game's new display lease, or none)
+//                      unpark [<output>|- <rotation>] (with the game's new display lease, or none;
+//                      the screen it comes back on, when that is another than it was on)
 
 constexpr int kChannelVersion = 1;
 // The session closes the game (STAGE-2, W40-D1): the stage's ladder, or Close Game's kill at once.

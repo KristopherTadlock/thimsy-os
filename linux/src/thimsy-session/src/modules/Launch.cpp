@@ -191,6 +191,25 @@ bool checkAgainstDefinition(Spec* spec, const std::string& defKind, bool defBrow
     return true;
 }
 
+bool builtInConnector(std::string_view name) {
+    for (std::string_view type : {"DSI-", "eDP-", "LVDS-", "DPI-"}) {
+        if (name.compare(0, type.size(), type) == 0) return true;
+    }
+    return false;
+}
+
+void moveSpec(Spec* spec, const std::string& output) {
+    json::Value v;
+    std::string err;
+    if (json::parse(spec->text, &v, &err) && v.isObject()) {
+        v.set("output", output);
+        // Thimsy's SDL turns a program only on the screen it was started on: a live turn is the hook's now.
+        if (v.find("sdl_program") != nullptr) v.set("sdl_program", "0");
+        spec->text = json::write(v);
+    }
+    spec->output = output;
+}
+
 // The launch's package, as the parked list names it: launch.json's, else the definition's id.
 std::string packageOf(const Spec& spec) {
     const auto pkg = spec.extra.find("package");
@@ -684,6 +703,9 @@ class LaunchModule : public Module {
         int leaseFd = -1;         // this module's copy of the game's lease (gameFd while it is out)
         uint32_t lessee = 0;
         bool resume = false;      // a parked launch coming back (onLaunchReady re-leases it)
+        // ... on this screen, as the launch.json of that request has them ("": the built-in one).
+        std::string toOutput;
+        int toRotation = 0;
         int replaceN = 0;         // this launch replaces parked launch replaceN once it has ended
         Ms parkedAt = 0;
         bool closing = false;     // parked: closed by its ladder or killed (replace, power, eviction)
@@ -732,7 +754,7 @@ class LaunchModule : public Module {
     // Holds Nano for a_ (prepared): "" when held (deferred), else "error:<why>" with a_ cleared.
     std::string holdNano(Context& ctx);
     // Parked launch i comes back for the request, or makes way for a_ (prepared): parkedChoice's two.
-    std::string resumeParked(Context& ctx, const Request& r, size_t i);
+    std::string resumeParked(Context& ctx, const Request& r, size_t i, const Spec& asked);
     std::string replaceParked(Context& ctx, size_t i);
     // A launch taken out of the list for a resume that does not happen, listed again; one that has lost
     // its game or its stage since is ended there.
@@ -775,7 +797,8 @@ class LaunchModule : public Module {
     // ---- Keep Running (parity item 19) ----
     // Decides whether the launch starting now is kept, and takes its lease when it is.
     void decideKeep(Context& ctx);
-    bool takeLease(Context& ctx, Active* a, std::string* err);
+    // output "": the built-in screen. With gone: no lease of a screen that is not connected (*gone true).
+    bool takeLease(Context& ctx, Active* a, const std::string& output, std::string* err, bool* gone = nullptr);
     void releaseLease(Context& ctx, Active* a);
     void dropCard(Context& ctx);
     // The active launch's stage froze it for the home.
@@ -1119,6 +1142,8 @@ void LaunchModule::startThen(Context& ctx, const Then& then) {
         a_ = parked_[static_cast<size_t>(i)];
         parked_.erase(parked_.begin() + i);
         a_.answered = true;
+        a_.toOutput = then.spec.output;
+        a_.toRotation = then.spec.rotation;
         publishParked(ctx);
         if (parked_.empty()) unwatchPressure(ctx);
         resumeLaunch(ctx);
@@ -1159,16 +1184,16 @@ std::string LaunchModule::onRequest(Context& ctx, const Request& r) {
     // Keep Running (parity item 19): the app may be parked behind the home. The choice is made here,
     // on the list as it is now, never by Nano on a copy an eviction may have changed since.
     ParkedChoice choice;
+    Spec asked;
     if (!parked_.empty()) {
         std::string text;
-        Spec asked;
         std::string err;
         if (!readFile(ctx.path(kLaunchJson), &text))
             return refuseLaunch(ctx, "", std::string("error:no ") + kLaunchJson);
         if (!parseSpec(text, &asked, &err)) return refuseLaunch(ctx, "", "error:launch.json: " + err);
         choice = choiceFor(asked);
     }
-    if (choice.use == ParkedUse::Resume) return resumeParked(ctx, r, static_cast<size_t>(parkedIndex(choice.n)));
+    if (choice.use == ParkedUse::Resume) return resumeParked(ctx, r, static_cast<size_t>(parkedIndex(choice.n)), asked);
     const std::string err = prepareLaunch(ctx, r);
     if (!err.empty()) return err;
     if (choice.use == ParkedUse::Replace) return replaceParked(ctx, static_cast<size_t>(parkedIndex(choice.n)));
@@ -1217,13 +1242,15 @@ std::string LaunchModule::holdNano(Context& ctx) {
 }
 
 // The parked launch comes back once Nano has gone (resumeLaunch).
-std::string LaunchModule::resumeParked(Context& ctx, const Request& r, size_t i) {
+std::string LaunchModule::resumeParked(Context& ctx, const Request& r, size_t i, const Spec& asked) {
     a_ = parked_[i];
     const int n = a_.n;
     parked_.erase(parked_.begin() + static_cast<std::ptrdiff_t>(i));
     a_.resume = true;
     a_.request = r;
     a_.answered = false;
+    a_.toOutput = asked.output;
+    a_.toRotation = asked.rotation;
     publishParked(ctx);
     if (parked_.empty()) unwatchPressure(ctx);
     ctx.log("resume of parked launch " + std::to_string(n) + " (" + a_.spec.definition + ") asked for; waiting for Nano to exit");
@@ -1411,18 +1438,42 @@ void LaunchModule::startLaunch(Context& ctx) {
 // game a new lease and passes it with `unpark`; the stage thaws the game, restarts the overlay and the
 // rescue, and keeps the lease for the game's plane hook, which moves the game onto it. Without a lease
 // the game could not draw: its stage closes it instead (its ladder thaws it), and Nano comes back.
+//
+// It comes back on the screen Nano is on now, not on the one it was started on: a TV may have gone or
+// come while it was parked. `unpark` then names that screen, for the stage's unplug watch and for the
+// hook, which draws the game for it. A TV that has gone since Nano asked leaves the game parked.
 void LaunchModule::resumeLaunch(Context& ctx) {
     a_.resume = false;
+    std::string why;
+    bool gone = false;
+    const bool leased = a_.channel >= 0 && takeLease(ctx, &a_, a_.toOutput, &why, &gone);
+    if (gone) {
+        ctx.kmsg("launch " + std::to_string(a_.n) + " stays behind the home: " + why);
+        answer(ctx, "error:" + why);
+        if (!ctx.store().get(kKeyLaunchNextKind).empty()) ctx.store().set(kKeyLaunchNextKind, "");
+        const Active stays = a_;
+        phase_ = Phase::Idle;
+        a_ = Active();
+        backToParked(ctx, stays);
+        ctx.launchEnded();   // Nano comes back, on the screen that is left
+        return;
+    }
     phase_ = Phase::Running;
     setGameKeys(ctx);
     restoreOom(ctx, &a_);
-    std::string why;
+    const bool moved = a_.toOutput != a_.spec.output;
     if (a_.channel < 0) {
         why = "its stage is gone";
-    } else if (!takeLease(ctx, &a_, &why)) {
+    } else if (!leased) {
         why = "no display lease: " + why;
-    } else if (!sendPacket(a_.channel, "unpark", a_.leaseFd)) {
-        why = std::string("the launch channel took no unpark: ") + strerror(errno);
+    } else {
+        // Before the unpark: the overlay it starts reads launch.json.
+        if (moved) moveSpec(&a_.spec, a_.toOutput);
+        writeSpecBack(ctx);
+        const std::string screen =
+            " " + (a_.toOutput.empty() ? std::string("-") : a_.toOutput) + " " + std::to_string(a_.toRotation);
+        if (!sendPacket(a_.channel, "unpark" + (moved ? screen : std::string()), a_.leaseFd))
+            why = std::string("the launch channel took no unpark: ") + strerror(errno);
     }
     if (!why.empty()) {
         ctx.kmsg("resume of launch " + std::to_string(a_.n) + " failed (" + why + "): it is closed");
@@ -1433,7 +1484,6 @@ void LaunchModule::resumeLaunch(Context& ctx) {
         return;
     }
     a_.gameFd = a_.leaseFd;
-    writeSpecBack(ctx);
     answer(ctx, "ok");
     ctx.kmsg("launch " + std::to_string(a_.n) + " (" + a_.spec.definition + ") resumed on " +
              std::string(kms::kLeaseCardPath) + "'s new lease");
@@ -2072,7 +2122,7 @@ void LaunchModule::decideKeep(Context& ctx) {
         a_.keepWhy = "display leases do not work here";
     } else {
         std::string err;
-        if (!takeLease(ctx, &a_, &err)) {
+        if (!takeLease(ctx, &a_, a_.spec.output, &err)) {
             a_.keepWhy = "no display lease: " + err;
         } else {
             a_.keep = true;
@@ -2085,21 +2135,30 @@ void LaunchModule::decideKeep(Context& ctx) {
             "; going home ends it");
 }
 
-bool LaunchModule::takeLease(Context& ctx, Active* a, std::string* err) {
+bool LaunchModule::takeLease(Context& ctx, Active* a, const std::string& asked, std::string* err, bool* gone) {
     if (!io_.open || !io_.ioctl) return fail(err, "no card access");
     dropCard(ctx);
     card_ = io_.open(ctx.path(kms::kLeaseCardPath));
     if (card_ < 0) return fail(err, std::string("cannot open ") + kms::kLeaseCardPath + ": " + strerror(errno));
     kms::Card card;
     std::vector<kms::LeaseSet> sets;
-    std::string output = a->spec.output;
+    std::string output = asked;
     bool ok = kms::setMaster(card_, io_.ioctl, err) && kms::readCard(card_, io_.ioctl, &card, err);
     if (ok && output.empty()) {
-        // The launch's default output: a connected one, else the first (the DualScreen probe's rule).
+        // The launch's default output: the built-in screen, whatever else is plugged in; else a connected
+        // one, else the first.
+        int best = -1;
         for (const kms::Connector& c : card.connectors) {
-            if (output.empty() || (c.connected && !card.connector(output)->connected)) output = c.name;
+            const int rank = !c.connected ? 0 : launch::builtInConnector(c.name) ? 2 : 1;
+            if (rank <= best) continue;
+            best = rank;
+            output = c.name;
         }
         if (output.empty()) ok = fail(err, "the card has no connector");
+    } else if (ok && gone != nullptr) {
+        const kms::Connector* c = card.connector(output);
+        *gone = c == nullptr || !c->connected;
+        if (*gone) ok = fail(err, output + " is not connected any more");
     }
     ok = ok && kms::planLeases(card, {output}, &sets, err);
     if (ok) {

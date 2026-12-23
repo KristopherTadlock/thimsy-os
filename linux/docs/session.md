@@ -821,6 +821,14 @@ Design: `docs/linux/design/parity-19-keep-running.md`; DECISIONS KEEPRUN-1 to -8
   `unpark`; the keys and `oom_score_adj` come back and the request is answered `ok` (padd, seeing the
   same stage pid back, lets go of every held key into the game). Without a lease the stage is told
   `close` and the answer is `error:<why>`.
+- **The screen it comes back on** is the one launch.json names now (`output`, or the built-in screen
+  without it), whatever it was started on: the TV may have been unplugged or plugged in while it was
+  parked, which by itself does nothing to a parked launch. When that is another screen, `unpark` says so
+  (`unpark - 90`, `unpark HDMI-A-1 0`), and launch.json is written back with it; its `rotation` stays the
+  one the program was started with, which Nano's live turn counts from, and `sdl_program` becomes `0` (the
+  plane hook turns it from then on). A TV that has gone by the time of the lease leaves the launch parked,
+  answers `error:<output> is not connected any more` and brings Nano back. A game that cannot be shown on
+  the new screen is closed by its stage (it saves), which ends with status 4: the `launch_failed` notice.
 - **Replace** (a browser keeps its tabs: it writes them down at its close): launch.json is checked first;
   the parked launch gets `close` (its ladder; it saves); Nano is held; the new launch starts once the
   parked launch's stage has exited and its cgroups are removed, or once its ladder is well over (its
