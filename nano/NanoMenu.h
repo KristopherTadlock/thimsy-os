@@ -3965,6 +3965,7 @@ private:
     void bmapOpenForChord(int code, const bmap::DeviceId& dev, bool notAnbernic);
     bool screenChordKey(int fd, int code);           // the Switch Screen Button on this pad
     bool bmapKey(int fd, int type, int code, int value);   // while open: every key; true = taken
+    void bmapInputLost(int fd);                      // inputEventsLost's part: what that pad held in the map
     int padModelCode(int fd, int code) const;
     void bmapTouchFrame();
     // Per-game labels (wiibmap53, NanoButtonLabels.h): the map opened from the Quick Menu's Button Map

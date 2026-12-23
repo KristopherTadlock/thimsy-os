@@ -108,8 +108,9 @@ class Wiring(dual.Sections):
         inp = self.left(REL_INPUT)
         rec = inp.index("mLastKeyDownCode = ev.code;")
         block = inp[rec:inp.index("}", rec)]
-        self.assertIn("if (ev.code != BTN_TOUCH && ev.code != BTN_TOOL_FINGER && ev.code != BTN_TOOL_DOUBLETAP)\n"
-                      "                    mLastKeyDownFd = fd;", block)
+        # A pad's buttons only: a mouse, a touch or the console's own Volume key names no pad.
+        self.assertIn("if (ev.code >= BTN_MISC && overlaypause::isPadEvent(ev.type, ev.code)) mLastKeyDownFd = fd;",
+                      block)
 
     def test_game_options_row(self):
         ps3 = self.left(REL_PS3)
@@ -194,7 +195,8 @@ class Wiring(dual.Sections):
         drop = dual.function(bmap, "void NanoMenu::bmapEditKeyboardDrop() {")
         for part in ("mOsk.miniOpen = false;", "mOskActive = false; mOsk.closing = false; mOsk.anim = 0.0f;",
                      "mOskPasswordMode = false; mOskPlaintext = false;",
-                     "mOskPasswordPrompt.clear(); mOskPasswordCallback = nullptr;", "mOskQuery.clear(); mOsk.caret = 0;"):
+                     "mOskPasswordPrompt.clear(); mOskPasswordCallback = nullptr;",
+                     "nanoosk::wipe(mOskQuery); mOsk.caret = 0;"):
             self.assertIn(part, drop)
         self.assertLess(close.index("ui->editing = false;"), close.index("ui->open = false;"))
         # Back held 3 s and the overlay hiding close the map (and so all of this).

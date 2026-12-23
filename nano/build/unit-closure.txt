@@ -14,6 +14,7 @@ NanoBiosCatalog_test	NanoBiosCatalog.cpp	openssl/evp.h openssl/sha.h zlib.h
 NanoBiosUtil_test	NanoBiosCatalog.cpp NanoAppFiles.cpp NanoBiosUtil.cpp	openssl/evp.h openssl/sha.h zlib.h
 NanoButtonMapArcade_test	NanoButtonMapArcade.cpp	-
 NanoButtonMapNano_test	NanoJson.cpp NanoBiosCatalog.cpp NanoEsdeSystemName.cpp NanoAppFiles.cpp NanoBiosUtil.cpp NanoDeviceKeys.cpp NanoButtonMap.cpp NanoButtonMapReaders.cpp NanoButtonMapArcade.cpp NanoSystemsHeal.cpp NanoButtonLabels.cpp	@ps3xmb openssl/evp.h openssl/sha.h zlib.h
+NanoButtonMapNav_test	NanoJson.cpp NanoBiosCatalog.cpp NanoEsdeSystemName.cpp NanoAppFiles.cpp NanoBiosUtil.cpp NanoButtonMap.cpp NanoButtonMapReaders.cpp NanoButtonMapArcade.cpp NanoButtonMapNav.cpp NanoSystemsHeal.cpp NanoButtonLabels.cpp NanoButtonLabelEdit.cpp	openssl/evp.h openssl/sha.h zlib.h
 NanoButtonMapReaders_test	NanoJson.cpp NanoBiosCatalog.cpp NanoEsdeSystemName.cpp NanoAppFiles.cpp NanoBiosUtil.cpp NanoButtonMap.cpp NanoButtonMapReaders.cpp NanoButtonMapArcade.cpp NanoSystemsHeal.cpp NanoButtonLabels.cpp	@ps3xmb openssl/evp.h openssl/sha.h zlib.h
 NanoButtonMap_test	NanoJson.cpp NanoBiosCatalog.cpp NanoEsdeSystemName.cpp NanoAppFiles.cpp NanoBiosUtil.cpp NanoDeviceKeys.cpp NanoButtonMap.cpp NanoButtonMapReaders.cpp NanoButtonMapArcade.cpp NanoSystemsHeal.cpp NanoButtonLabels.cpp	@ps3xmb openssl/evp.h openssl/sha.h zlib.h
 NanoCanvasTurn_test	-	-

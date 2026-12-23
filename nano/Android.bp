@@ -877,6 +877,7 @@ cc_test_host {
         "NanoButtonMap.cpp",
         "NanoButtonMapReaders.cpp",
         "NanoButtonMapArcade.cpp",
+        "NanoButtonMapNav.cpp",
         "NanoButtonLabels.cpp",
         "NanoButtonLabelEdit.cpp",
         "NanoRaConfig.cpp",

@@ -602,6 +602,20 @@ class HostTests(util.TestCase):
                      "ButtonMapBrowser.CoversEveryCaseOfBrowserModeOnButton"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
+    def test_button_map_held_direction(self):
+        """A direction held in the button map ends where what it moves changes (all of
+        test/unit/NanoButtonMapNav_test.cpp): Down held as Reset all's box opens does not move it to Yes, and
+        a stick held through that acts again only once it came back."""
+        if not all(os.path.isfile(f"/usr/include/{h}") for h in ("openssl/sha.h", "openssl/md5.h", "zlib.h")):
+            self.skipTest("OpenSSL's or zlib's headers aren't installed")
+        proc = self.build_and_run_sources(
+            "bmapnav", BMAP_HEADERS + ("NanoButtonMapNav.h", "NanoButtonLabelEdit.h", "NanoConfirm.h"),
+            BMAP_HELPERS + ("NanoButtonMapNav.cpp", "NanoButtonLabelEdit.cpp"), "test/unit/NanoButtonMapNav_test.cpp",
+            ["-lcrypto", "-lz"], deprecated=("NanoButtonMapReaders.cpp",), includes=(BMAP_STUBS,), flags=BMAP_FLAGS)
+        for name in ("ButtonMapNavDrop.TheResetBoxStaysOnNo", "ButtonMapNavDrop.AHeldStickWaitsUntilItComesBack",
+                     "ButtonMapNavDrop.AStickAtRestDoesNotWait"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+
     def test_button_map_nano_pads(self):
         """Nano's own pads in the button map (all of test/unit/NanoButtonMapNano_test.cpp): the built-in
         pad's table, the model per device, the chord keys PhoneWindowManager and Nano take (the devkeys

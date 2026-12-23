@@ -2006,6 +2006,8 @@ void NanoMenu::inputEventsLost(int fd) {
     mInputResync.erase(fd);
     nanoabxy::forget(fd);
     mPromptSwallowUp.clear();   // a release a closed pop-up waited for may be among those lost
+    bmapInputLost(fd);
+    if (mLastKeyDownFd == fd) mLastKeyDownFd = -1;   // gone, or soon another device's number
     if (mNavFd == fd) {
         navRelease(NavDir::None);
         mStickXTriggered = mStickYTriggered = false;
@@ -3518,10 +3520,9 @@ void NanoMenu::pollInput() {
             if (!mKeyReplaying && ev.type == EV_KEY && ev.value == 1) {
                 mLastKeyDownCode = ev.code;
                 mLastKeyDownMs = mLastPressMs;
-                // The pad pressed last (a touch is not a pad): the Button Map opened from a menu row is
-                // drawn for it (wiibmap53).
-                if (ev.code != BTN_TOUCH && ev.code != BTN_TOOL_FINGER && ev.code != BTN_TOOL_DOUBLETAP)
-                    mLastKeyDownFd = fd;
+                // The pad pressed last (not a touch, a mouse, a keyboard, Power or Volume): the Button Map
+                // opened from a menu row is drawn for it (wiibmap53).
+                if (ev.code >= BTN_MISC && overlaypause::isPadEvent(ev.type, ev.code)) mLastKeyDownFd = fd;
             }
             // The Anbernic button's own state, for Anbernic + Volume (brightness). Its release can be
             // missed (inputEventsLost, the overlay raise and hide clear it).

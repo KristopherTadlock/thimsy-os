@@ -140,12 +140,18 @@ public:
     NavAction button(Phys p, bool down, int64_t ms);
     NavAction stick(float x, float y, int64_t ms);   // the left stick, -1..1, +y down
     NavAction tick(int64_t ms);                      // a held direction's repeat
+    // What the direction moves changed under it (the Reset all box, the keyboard, its pad gone): a held one
+    // stops, and must be let go before it acts again. Its next press counts as any other.
+    void drop();
+    bool holding() const { return mHeld != NavAction::kNone; }   // tick repeats it
 private:
     void hold(NavAction a, int64_t ms);
     NavConfig mCfg;
     NavAction mHeld = NavAction::kNone;
     Phys mHeldPhys = Phys::kCount;
     bool mHeldByStick = false;
+    bool mStickOut = false;        // the stick's last position was past release
+    bool mStickWait = false;       // dropped with the stick out: nothing until it comes back
     int64_t mNext = 0;
 };
 
