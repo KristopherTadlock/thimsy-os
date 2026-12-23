@@ -760,7 +760,8 @@ Result run(const Places& p) {
     // Dolphin: the pad's settings and its saved profiles, a step for each Config folder: one that is on a
     // card that is out is done when it is back, whatever the other one has.
     const std::string pad = p.padName;
-    const bool dolphinRunning = anyRunning(p, {"org.dolphinemu.dolphinemu"});
+    // MMJR shares the dolphin-emu folder (mods/hotkeys/dolphin.json names both).
+    const bool dolphinRunning = anyRunning(p, {"org.dolphinemu.dolphinemu", "org.dolphinemu.mmjr"});
     if (nanoowned::migrationDone(p.sidecar, kDolphinId)) {
         r.dolphin = Ran::kAlreadyDone;   // by a build that had one step for all the folders
     } else {

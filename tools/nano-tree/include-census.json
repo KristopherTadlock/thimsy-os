@@ -6877,6 +6877,7 @@
   "test/unit/NanoTriggerPins_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
+    "nano:NanoJson.h",
     "nano:NanoOwnedFiles.h",
     "nano:NanoTriggerPins.h",
     "nano:test/unit/nano_test_fs.h",

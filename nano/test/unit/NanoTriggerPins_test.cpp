@@ -14,6 +14,7 @@
 #include <utility>
 #include <vector>
 
+#include "NanoJson.h"
 #include "NanoOwnedFiles.h"
 #include "NanoTriggerPins.h"
 #include "nano_test_fs.h"
@@ -922,4 +923,119 @@ TEST(TriggerPinsRun, SeedlessKeepsLAndRWhenItsAnalogTriggersAreOff) {
     EXPECT_TRUE(r.seedless == trigpins::Ran::kDone);
     EXPECT_EQ(std::string("<map>\n    <int name=\"k_8\" value=\"-1\" />\n    <int name=\"k_9\" value=\"-1\" />\n</map>\n"),
               slurp(u / "seedless/keymap.xml"));
+}
+
+// Every file the steps are for, each with a trigger pin of its own: one whose name or folder is no longer looked
+// at keeps its pin for good, as the step is recorded all the same.
+TEST(TriggerPinsRun, EveryFileOfEveryEmulatorIsMoved) {
+    nanotest::TempDir t("trigpins");
+    const trigpins::Places p = places(t);
+    const std::string pad = "Device = Android/1/Xbox Wireless Controller\n";
+    const std::string ini = "[Controls]\nbutton_zl = engine:gamepad,code:104\n";
+    const std::string iniAfter = std::string("[Controls]\nbutton_zl = ") + kZlAxis + "\n";
+    struct File {
+        std::string path, before, after;
+    };
+    const std::vector<File> files = {   // in the order of the run
+        {"ra/files/retroarch.cfg", "input_player1_l2_btn = \"104\"\nrgui_config_directory = \"default\"\n",
+         "input_player1_l2_btn = \"nul\"\nrgui_config_directory = \"default\"\n"},
+        {"ra/config/mGBA/mGBA.cfg", "input_player1_r2_btn = \"105\"\n", "input_player1_r2_btn = \"nul\"\n"},
+        {"dolphin/Config/GCPadNew.ini", "[GCPad1]\n" + pad + "Triggers/L = `Button L2`\n",
+         "[GCPad1]\n" + pad + "Triggers/L = `Axis 17+`\n"},
+        {"dolphin/Config/WiimoteNew.ini", "[Wiimote1]\n" + pad + "Buttons/B = `Button R2`\n",
+         "[Wiimote1]\n" + pad + "Buttons/B = `Axis 18+`\n"},
+        {"dolphin/Config/Profiles/GCPad/Mine.ini", "[Profile]\n" + pad + "Triggers/R = `Button R2`\n",
+         "[Profile]\n" + pad + "Triggers/R = `Axis 18+`\n"},
+        {"dolphin/Config/Profiles/Wiimote/Mine.ini", "[Profile]\n" + pad + "Buttons/B = `Button L2`\n",
+         "[Profile]\n" + pad + "Buttons/B = `Axis 17+`\n"},
+        {"PSP/SYSTEM/controls.ini", "[ControlMapping]\nPause = 10-104\n", "[ControlMapping]\nPause = 10-4034\n"},
+        {"PSP/SYSTEM/ULUS10041_ppsspp.ini", "[ControlMapping]\nPause = 10-105\n", "[ControlMapping]\nPause = 10-4036\n"},
+        {"seedless/keymap.xml", "<map>\n    <int name=\"k_8\" value=\"104\" />\n</map>\n",
+         "<map>\n    <int name=\"k_8\" value=\"-1\" />\n</map>\n"},
+        {"yaba/keymap_v2.json", "{\"BUTTON_LEFT_TRIGGER\":104}", "{\"BUTTON_LEFT_TRIGGER\":-2147483631}"},
+        {"yaba/keymap_player2_v2.json", "{\"BUTTON_RIGHT_TRIGGER\":105}", "{\"BUTTON_RIGHT_TRIGGER\":-2147483630}"},
+        {"azahar/prefs.xml", kAzaharAutoMapped, kAzaharOnAxes},
+        {"azahar/user/config/config.ini", ini, iniAfter},
+        {"azahar/user/config/custom/0004000000055D00.ini", ini, iniAfter},
+    };
+    std::vector<std::string> paths;
+    for (const File& f : files) {
+        put(t / f.path, f.before);
+        paths.push_back(t / f.path);
+    }
+    const trigpins::Result r = trigpins::run(p);
+    for (const File& f : files) EXPECT_EQ(f.after, slurp(t / f.path)) << f.path;
+    EXPECT_EQ(paths, r.changed);
+}
+
+// An emulator that is open writes its settings back when it closes, over what was moved, and the step would be
+// recorded. The packages are those of its hotkey profile (mods/hotkeys).
+TEST(TriggerPinsRun, AStepWaitsForEveryPackageOfItsEmulator) {
+    const std::string repo = nanotest::buildRepo("mods/hotkeys/retroarch.json");
+    if (repo.empty()) GTEST_SKIP() << "the build repo's mods/hotkeys is not reachable (THIMSY_DIR)";
+    struct Step {
+        const char* profile;
+        trigpins::Ran trigpins::Result::*ran;
+        std::string file, before;
+    };
+    const std::vector<Step> steps = {
+        {"retroarch", &trigpins::Result::retroarch, "ra/files/retroarch.cfg", kRaOwner},
+        {"dolphin", &trigpins::Result::dolphin, "dolphin/Config/GCPadNew.ini", kGcPad},
+        {"ppsspp", &trigpins::Result::ppsspp, "PSP/SYSTEM/controls.ini", "[ControlMapping]\nPause = 10-104\n"},
+        {"seedlessds", &trigpins::Result::seedless, "seedless/keymap.xml",
+         "<map>\n    <int name=\"k_8\" value=\"104\" />\n</map>\n"},
+        {"yabasanshiro2", &trigpins::Result::yaba, "yaba/keymap_v2.json", "{\"BUTTON_LEFT_TRIGGER\":104}"},
+        {"azahar", &trigpins::Result::azahar, "azahar/prefs.xml", kAzaharAutoMapped},
+    };
+    for (const Step& s : steps) {
+        njson::Value profile;
+        ASSERT_TRUE(njson::parse(slurp(repo + "/mods/hotkeys/" + s.profile + ".json"), &profile)) << s.profile;
+        const njson::Value* packages = profile.find("packages");
+        ASSERT_TRUE(packages != nullptr) << s.profile;
+        ASSERT_FALSE(packages->arr.empty()) << s.profile;
+        for (const njson::Value& package : packages->arr) {
+            const std::string name = package.asString();
+            nanotest::TempDir t("trigpins");
+            trigpins::Places p = places(t);
+            put(t / s.file, s.before);
+            p.running = {name};
+            trigpins::Result r = trigpins::run(p);
+            EXPECT_TRUE(r.*s.ran == trigpins::Ran::kRunning) << name;
+            EXPECT_EQ(s.before, slurp(t / s.file)) << name;
+            p.running.clear();   // closed: the step was not recorded and is done now
+            r = trigpins::run(p);
+            EXPECT_TRUE(r.*s.ran == trigpins::Ran::kDone) << name;
+            EXPECT_EQ(1u, r.changed.size()) << name;
+        }
+    }
+}
+
+// The ids are on players' devices: with one renamed the step would run again and move the binds the player has
+// put back since. Written out here as the builds have recorded them, Dolphin's in its two forms.
+TEST(TriggerPinsRun, WhatAnEarlierBuildRecordedIsNotRunAgain) {
+    for (const bool perFolder : {false, true}) {
+        nanotest::TempDir t("trigpins");
+        const trigpins::Places p = places(t);
+        const std::string dolphin = perFolder ? "xbox_triggers_dolphin:" + (t / "dolphin/Config") : "xbox_triggers_dolphin";
+        std::string recorded = "{\"version\":1,\"migrations\":{";
+        for (const std::string& id : {"xbox_triggers_retroarch:" + (t / "ra/files/retroarch.cfg"), dolphin,
+                                      std::string("xbox_triggers_ppsspp"), std::string("xbox_triggers_seedlessds")})
+            recorded += "\"" + id + "\":{\"files\":[]},";
+        recorded += "\"xbox_triggers_yabasanshiro2\":{\"files\":[]}}}";
+        const std::vector<std::pair<std::string, std::string>> files = {
+            {"ra/files/retroarch.cfg", kRaOwner},
+            {"dolphin/Config/GCPadNew.ini", kGcPad},
+            {"PSP/SYSTEM/controls.ini", "[ControlMapping]\nPause = 10-104\n"},
+            {"seedless/keymap.xml", "<map>\n    <int name=\"k_8\" value=\"104\" />\n</map>\n"},
+            {"yaba/keymap_v2.json", "{\"BUTTON_LEFT_TRIGGER\":104}"},
+            {"owned.json", recorded},
+        };
+        for (const auto& f : files) put(t / f.first, f.second);
+        bool usable = false;   // a sidecar that cannot be read counts as recording everything
+        EXPECT_FALSE(nanoowned::migrationDone(p.sidecar, "xbox_triggers_other", &usable));
+        ASSERT_TRUE(usable);
+        const trigpins::Result r = trigpins::run(p);
+        EXPECT_TRUE(r.changed.empty());
+        for (const auto& f : files) EXPECT_EQ(f.second, slurp(t / f.first)) << f.first;
+    }
 }
