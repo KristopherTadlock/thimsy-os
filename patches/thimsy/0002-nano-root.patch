@@ -39686,10 +39686,10 @@ index 00000000000..41da0c88435
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEsdeStore.cpp b/frameworks/base/cmds/gammaos-nano/NanoEsdeStore.cpp
 new file mode 100644
-index 00000000000..2557f42deea
+index 00000000000..bfcdc4352fd
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEsdeStore.cpp
-@@ -0,0 +1,2213 @@
+@@ -0,0 +1,2228 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -41413,10 +41413,15 @@ index 00000000000..2557f42deea
 +
 +NanoMenu::EsdePlaces NanoMenu::esdePlacesTake() {
 +    EsdePlaces p;
-+    for (const auto& lvl : mPs3Stack) {
-+        p.level.push_back(lvl.sel >= 0 && lvl.sel < (int)lvl.items.size() ? esdePlaceKey(lvl.items[lvl.sel]) : std::string());
-+        p.levelColl.push_back(lvl.collectionIdx >= 0 && lvl.collectionIdx < (int)mXmbCollections.size()
-+                                  ? mXmbCollections[lvl.collectionIdx].name : std::string());
++    mPlacesHeld = true;
++    const auto stacks = gameStacks();
++    for (size_t k = 0; k < stacks.size(); k++) {
++        for (const auto& lvl : *stacks[k]) {
++            p.stacks[k].level.push_back(lvl.sel >= 0 && lvl.sel < (int)lvl.items.size() ? esdePlaceKey(lvl.items[lvl.sel])
++                                                                                        : std::string());
++            p.stacks[k].levelColl.push_back(lvl.collectionIdx >= 0 && lvl.collectionIdx < (int)mXmbCollections.size()
++                                                ? mXmbCollections[lvl.collectionIdx].name : std::string());
++        }
 +    }
 +    for (const auto& s : mXmbSystems) p.roms[s.id] = s.roms;
 +    if (mPs3OptCtxKind == PS3_COLLECTION && mPs3OptCtxA >= 0 && mPs3OptCtxA < (int)mXmbCollections.size())
@@ -41444,41 +41449,49 @@ index 00000000000..2557f42deea
 +        for (size_t i = 0; i < mXmbCollections.size(); i++) if (mXmbCollections[i].name == name) return (int)i;
 +        return -1;
 +    };
++    // Every system changed before this, so a list of several systems' games has its highlight right only at
++    // the end: whether the game a waiting launch would start is still there is asked then.
++    const bool launchWaits = mLaunchPending, menuOpen = mPs3OptActive;   // the option menu's game: below, by its path
++    mLaunchPending = false;
++    mPlacesHeld = false;
++    bool focusGone = false;
 +    for (int s = 0; s < (int)mXmbSystems.size(); s++) {
 +        const XmbSystem& sys = mXmbSystems[s];
 +        auto before = p.roms.find(sys.id);
 +        if (before != p.roms.end() && before->second == sys.roms) continue;
-+        rebuildOpenRomLevels(s, std::string());
-+        if (before == p.roms.end()) continue;
-+        std::unordered_map<std::string, int> now;
-+        for (size_t i = 0; i < sys.roms.size(); i++) now.emplace(sys.roms[i], (int)i);
-+        auto remap = [&](int& idx) {
-+            if (idx < 0 || idx >= (int)before->second.size()) return;
-+            auto it = now.find(before->second[idx]);
-+            idx = it == now.end() ? -1 : it->second;
-+        };
-+        for (auto& gr : mGSearchResults) if (gr.kind == PS3_ROM && gr.a == s) remap(gr.b);
-+        for (auto& sr : mSearchResults) if (sr.sysIdx == s) remap(sr.gameIdx);
++        gamesMoved(s, before != p.roms.end() ? before->second : std::vector<std::string>());
 +    }
++    mPs3OptActive = menuOpen;
 +    applyRomNameOverridesToRecents();
-+    for (size_t li = 0; li < mPs3Stack.size() && li < p.levelColl.size(); li++) {
-+        if (p.levelColl[li].empty()) continue;
-+        const int c = collIdx(p.levelColl[li]);
-+        if (c < 0) { mPs3Stack.resize(li); break; }   // a collection that went closes with what is over it
-+        mPs3Stack[li].collectionIdx = c;
++    const auto stacks = gameStacks();
++    for (size_t k = 0; k < stacks.size(); k++) {
++        std::vector<Ps3Level>& stack = *stacks[k];
++        const std::vector<std::string>& coll = p.stacks[k].levelColl;
++        for (size_t li = 0; li < stack.size() && li < coll.size(); li++) {
++            if (coll[li].empty()) continue;
++            const int c = collIdx(coll[li]);
++            if (c < 0) { stack.resize(li); break; }   // a collection that went closes with what is over it
++            stack[li].collectionIdx = c;
++        }
 +    }
 +    refreshListsAfterHide();   // the collection, Favourites and Recently Played lists
-+    for (auto& lvl : mPs3Stack) {
-+        if (lvl.collectionIdx >= 0 || lvl.title != "Collections") continue;
-+        const int keep = lvl.sel;
-+        buildCollectionsSubmenu(lvl);
-+        lvl.sel = std::max(0, std::min(keep, (int)lvl.items.size() - 1));
-+    }
-+    for (size_t li = 0; li < mPs3Stack.size() && li < p.level.size(); li++) {
-+        if (p.level[li].empty()) continue;
-+        Ps3Level& lvl = mPs3Stack[li];
-+        for (int i = 0; i < (int)lvl.items.size(); i++)
-+            if (esdePlaceKey(lvl.items[i]) == p.level[li]) { lvl.sel = i; break; }
++    for (size_t k = 0; k < stacks.size(); k++) {
++        std::vector<Ps3Level>& stack = *stacks[k];
++        const std::vector<std::string>& focused = p.stacks[k].level;
++        for (auto& lvl : stack) {
++            if (lvl.collectionIdx >= 0 || lvl.title != "Collections") continue;
++            const int keep = lvl.sel;
++            buildCollectionsSubmenu(lvl);
++            lvl.sel = std::max(0, std::min(keep, (int)lvl.items.size() - 1));
++        }
++        for (size_t li = 0; li < stack.size() && li < focused.size(); li++) {
++            if (focused[li].empty()) continue;
++            Ps3Level& lvl = stack[li];
++            const auto at = std::find_if(lvl.items.begin(), lvl.items.end(),
++                                         [&](const Ps3Item& it) { return esdePlaceKey(it) == focused[li]; });
++            if (at != lvl.items.end()) lvl.sel = (int)(at - lvl.items.begin());
++            else if (&stack == &mPs3Stack && li + 1 == stack.size()) focusGone = true;
++        }
 +    }
 +    if (!p.ctxColl.empty() && mPs3OptCtxKind == PS3_COLLECTION) {
 +        mPs3OptCtxA = collIdx(p.ctxColl);
@@ -41510,9 +41523,11 @@ index 00000000000..2557f42deea
 +    if (!p.esde.empty()) {
 +        int s, r;
 +        find(p.esdeSys, p.esde, &s, &r);
-+        if (s >= 0 && r >= 0) mEsdeGameSel = r;
-+        else if (s >= 0) mEsdeGameSel = std::min(mEsdeGameSel, std::max(0, (int)mXmbSystems[s].roms.size() - 1));
++        if (s >= 0) mEsdeGameSel = r >= 0 ? r : std::min(mEsdeGameSel, std::max(0, (int)mXmbSystems[s].roms.size() - 1));
++        if ((s < 0 || r < 0) && mEsdeInGamelist && mPs3Stack.empty()) focusGone = true;
 +    }
++    mLaunchPending = launchWaits;
++    if (launchWaits && focusGone) cancelPendingLaunch();
 +    mPs3CatsStale = true;
 +    mDisplayDirty = true;
 +}
@@ -50072,6 +50087,70 @@ index 00000000000..13a99c50b5f
 +}
 +
 +}  // namespace nanolaunchguard
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoListMove.h b/frameworks/base/cmds/gammaos-nano/NanoListMove.h
+new file mode 100644
+index 00000000000..4bc66b4c9c8
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoListMove.h
+@@ -0,0 +1,58 @@
++// SPDX-License-Identifier: Apache-2.0
++// Copyright (C) 2026 The Thimsy OS Project
++//
++// A list of games was read, renamed or sorted again: where each game of it is now. Nano's lists point at
++// games by their place in their system's list (Ps3Item::b), so whatever pointed at one before has to follow
++// it, or it names another game (NanoMenu::gamesMoved). Header only and plain C++, for the unit tests.
++#pragma once
++
++#include <algorithm>
++#include <string>
++#include <unordered_map>
++#include <vector>
++
++namespace android {
++namespace listmove {
++
++class Moved {
++public:
++    Moved(const std::vector<std::string>& before, const std::vector<std::string>& now)
++        : mBefore(before), mSame(before == now), mCount((int)now.size()) {
++        if (mSame) return;
++        for (size_t i = 0; i < now.size(); i++) mNow.emplace(now[i], (int)i);
++    }
++    // The game that was at PLACE: its place now, -1 when it left the list (or none was there).
++    int of(int place) const {
++        if (place < 0 || place >= (int)mBefore.size()) return -1;
++        if (mSame) return place;
++        const auto it = mNow.find(mBefore[(size_t)place]);
++        return it == mNow.end() ? -1 : it->second;
++    }
++    // A highlight: on its game, or as near as it was when that one left.
++    int highlight(int place) const {
++        const int at = of(place);
++        return at >= 0 ? at : std::max(0, std::min(place, mCount - 1));
++    }
++
++private:
++    const std::vector<std::string>& mBefore;
++    const bool mSame;
++    const int mCount;
++    std::unordered_map<std::string, int> mNow;
++};
++
++// The row of a list built again that the highlight goes to: the one with the game KEEP (PATHOF(row) is a
++// row's game, "" for none), else the row it was on, or the last. FOUND (may be null): whether KEEP is there.
++template <typename Rows, typename PathOf>
++int highlightedRow(const Rows& rows, PathOf pathOf, const std::string& keep, int was, bool* found = nullptr) {
++    if (found != nullptr) *found = false;
++    for (size_t i = 0; i < rows.size() && !keep.empty(); i++) {
++        if (pathOf(rows[i]) != keep) continue;
++        if (found != nullptr) *found = true;
++        return (int)i;
++    }
++    return std::max(0, std::min(was, (int)rows.size() - 1));
++}
++
++}  // namespace listmove
++}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoLocaleCode.h b/frameworks/base/cmds/gammaos-nano/NanoLocaleCode.h
 new file mode 100644
 index 00000000000..e88ba4679a0
@@ -53111,7 +53190,7 @@ index 00000000000..4e5660e3ae0
 +}  // namespace mediafetch
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenu.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenu.cpp
-index dcd7bbaf475..38b3416da1a 100644
+index dcd7bbaf475..eb39036e3b7 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenu.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenu.cpp
 @@ -19,6 +19,7 @@
@@ -55610,7 +55689,7 @@ index dcd7bbaf475..38b3416da1a 100644
                              // Guard: don't replace with fewer ROMs when storage
                              // is partially mounted. Two checks:
                              // 1. Path count: if fewer source dirs, storage not ready
-@@ -5758,7 +5960,7 @@ if (sRingPrimedCount >= 2) {
+@@ -5758,25 +5960,15 @@ if (sRingPrimedCount >= 2) {
                                  sys.activePaths = std::move(res.activePaths);
                                  sys.activePath = std::move(res.activePath);
                                  sys.pathExists = !sys.roms.empty();
@@ -55619,7 +55698,28 @@ index dcd7bbaf475..38b3416da1a 100644
                                  // Game tiles show per-system ROM counts (and
                                  // appear/disappear with them): refresh the PS3
                                  // cats once the user is at the settled root.
-@@ -5789,7 +5991,6 @@ if (sRingPrimedCount >= 2) {
+                                 if (romsChanged) {
+                                     mPs3CatsStale = true;
+-                                    // Rebuild an OPEN ROM column for this system in place so a
+-                                    // rescan that added or (importantly) removed titles updates
+-                                    // the visible list immediately, instead of showing stale
+-                                    // entries until the user backs out and re-enters (user
+-                                    // 2026-07-30). buildRomSubmenu tags a ROM level with sysIdx.
+-                                    for (auto& lvl : mPs3Stack) {
+-                                        if (lvl.sysIdx != i) continue;
+-                                        int keep = lvl.sel;
+-                                        buildRomSubmenu(i, lvl);
+-                                        int nn = (int)lvl.items.size();
+-                                        if (keep >= nn) keep = nn - 1;
+-                                        lvl.sel = keep < 0 ? 0 : keep;
+-                                    }
++                                    // The lists that show or point at this system's games follow at
++                                    // once, open or behind the Quick Menu, each on the game it was on.
++                                    gamesMoved(i, oldRoms);
+                                 }
+                                 // Queue the cache write for the writer thread
+                                 // below: the file I/O (mkdir/open/write/fsync
+@@ -5789,7 +5981,6 @@ if (sRingPrimedCount >= 2) {
                                  if (romsChanged) pendingCacheWrites.emplace_back(sys.id, sys.roms);
                              }
                              sys.scanned = true;
@@ -55627,7 +55727,7 @@ index dcd7bbaf475..38b3416da1a 100644
                          }
                          mBgScanResultReady = false;
                          mXmbRomScanDone = true;
-@@ -5810,16 +6011,22 @@ if (sRingPrimedCount >= 2) {
+@@ -5810,16 +6001,22 @@ if (sRingPrimedCount >= 2) {
                  // results that passed the accept guards above.
                  if (!pendingCacheWrites.empty()) {
                      std::thread([writes = std::move(pendingCacheWrites)]() {
@@ -55658,7 +55758,7 @@ index dcd7bbaf475..38b3416da1a 100644
                          }
                      }).detach();
                      pendingCacheWrites.clear();
-@@ -5830,6 +6037,13 @@ if (sRingPrimedCount >= 2) {
+@@ -5830,6 +6027,13 @@ if (sRingPrimedCount >= 2) {
                  // the media drains below) because a scrape runs while the user is
                  // deep in the Settings submenu with the progress modal up.
                  scraperDrainResults();
@@ -55672,7 +55772,7 @@ index dcd7bbaf475..38b3416da1a 100644
  
                  // IPTV: rebuild the open channel-groups screen when the background fetch/
                  // parse finishes. Must run every frame (not only at the settled XMB root)
-@@ -5854,13 +6068,20 @@ if (sRingPrimedCount >= 2) {
+@@ -5854,13 +6058,20 @@ if (sRingPrimedCount >= 2) {
                      // !mSetupWizardActive: never walk the ROM tree during setup (competes with
                      // setup.sh extraction I/O). Already unreachable in setup because the initial
                      // scan is deferred (mXmbSystems empty), but gate explicitly to survive refactors.
@@ -55695,7 +55795,7 @@ index dcd7bbaf475..38b3416da1a 100644
                  // Deferred Game-column refreshes, applied only at the settled
                  // XMB root (never mid-navigation, mid-animation or with UI on
                  // top, so the user's position is preserved):
-@@ -5890,7 +6111,7 @@ if (sRingPrimedCount >= 2) {
+@@ -5890,7 +6101,7 @@ if (sRingPrimedCount >= 2) {
                  if (mPs3Xmb && mPs3Stack.empty()
                      && !mVidActive && !mMpActive && !mPvActive
                      && !mPs3DlgActive && !mOskActive && !mPs3WizActive
@@ -55704,7 +55804,7 @@ index dcd7bbaf475..38b3416da1a 100644
                      && animSettledOrNonXmbTheme) {
                      // During the SetupWizard (esp. INSTALLING, while setup.sh extracts ~1.3GB of ROMs on a
                      // ~1GB device) do NOT drain scan results / rebuild the XMB columns / kick library scans:
-@@ -5899,20 +6120,17 @@ if (sRingPrimedCount >= 2) {
+@@ -5899,20 +6110,17 @@ if (sRingPrimedCount >= 2) {
                      // re-runs loadInstalledApps() + mPs3CatsStale + forceRescanAllSystems() when setup ends,
                      // so all content is discovered/loaded then instead of during the memory-critical window.
                      // The reload waits out a running scan thread (it reads
@@ -55734,7 +55834,7 @@ index dcd7bbaf475..38b3416da1a 100644
                      }
                      // Home category order/visibility: reload nano_categories.json
                      // if the OTHER nano process (overlay vs DRM home) edited it, so
-@@ -5934,8 +6152,9 @@ if (sRingPrimedCount >= 2) {
+@@ -5934,8 +6142,9 @@ if (sRingPrimedCount >= 2) {
                      // Mouse mode must not survive an app's exit or crash into the home.
                      mouseModeHomeGuard();
                      // A scan deferred because external storage was not mounted yet
@@ -55746,7 +55846,7 @@ index dcd7bbaf475..38b3416da1a 100644
                          musicScanAsync();
                      if (mMusicLoaded && !mMusicScanRunning
                          && musicConfigStamp() != mMusicCfgStamp) {
-@@ -5944,7 +6163,7 @@ if (sRingPrimedCount >= 2) {
+@@ -5944,7 +6153,7 @@ if (sRingPrimedCount >= 2) {
                      }
                      // Photo library: same drain / pending-retry / external-reload as music.
                      photoDrainScanResults();
@@ -55755,7 +55855,7 @@ index dcd7bbaf475..38b3416da1a 100644
                          photoScanAsync();
                      if (mPhotoLoaded && !mPhotoScanRunning
                          && photoConfigStamp() != mPhotoCfgStamp) {
-@@ -5953,7 +6172,7 @@ if (sRingPrimedCount >= 2) {
+@@ -5953,7 +6162,7 @@ if (sRingPrimedCount >= 2) {
                      }
                      // Video library: same drain / pending-retry / external-reload as music.
                      videoDrainScanResults();
@@ -55764,7 +55864,7 @@ index dcd7bbaf475..38b3416da1a 100644
                          videoScanAsync();
                      if (mVideoLoaded && !mVideoScanRunning
                          && videoConfigStamp() != mVideoCfgStamp) {
-@@ -5962,11 +6181,13 @@ if (sRingPrimedCount >= 2) {
+@@ -5962,11 +6171,13 @@ if (sRingPrimedCount >= 2) {
                          mVideoCatsStale = true;
                      }
                      if (mPs3CatsStale || mMusicCatsStale || mPhotoCatsStale || mVideoCatsStale) {
@@ -55778,7 +55878,7 @@ index dcd7bbaf475..38b3416da1a 100644
                      }
                  }
              }
-@@ -5991,11 +6212,13 @@ if (sRingPrimedCount >= 2) {
+@@ -5991,11 +6202,13 @@ if (sRingPrimedCount >= 2) {
      // We only do this when mExitRequested is set -- that way the
      // bootanim.exit "die quietly" path at the start of threadLoop also
      // exits cleanly without disturbing DRM state.
@@ -55792,7 +55892,7 @@ index dcd7bbaf475..38b3416da1a 100644
          drmStop();
          if (!mDrmBootPath) {
              setupSecondaryEglSurfaces();
-@@ -6004,13 +6227,12 @@ if (sRingPrimedCount >= 2) {
+@@ -6004,13 +6217,12 @@ if (sRingPrimedCount >= 2) {
  
      // Only re-apply performance clocks when launching an app (not on bootanim.exit)
      // Run in background — setclock_max.sh has a 20s retry loop that must not block exit.
@@ -55811,7 +55911,7 @@ index dcd7bbaf475..38b3416da1a 100644
      }
  
      // Transition: grab input devices. drop_input was already set in handleSelect()
-@@ -6066,14 +6288,12 @@ if (sRingPrimedCount >= 2) {
+@@ -6066,14 +6278,12 @@ if (sRingPrimedCount >= 2) {
              char launched[PROPERTY_VALUE_MAX] = {};
              for (int wait = 0; wait < 600; wait++) {
                  for (int fd : mInputFds) {
@@ -55830,7 +55930,7 @@ index dcd7bbaf475..38b3416da1a 100644
                  glClearColor(0.05f, 0.05f, 0.10f, 1.0f);
                  glClear(GL_COLOR_BUFFER_BIT);
                  glEnable(GL_BLEND);
-@@ -6102,6 +6322,11 @@ if (sRingPrimedCount >= 2) {
+@@ -6102,6 +6312,11 @@ if (sRingPrimedCount >= 2) {
          }
      }
  
@@ -55842,7 +55942,7 @@ index dcd7bbaf475..38b3416da1a 100644
      // GammaOS: tear down secondary wallpaper EGL surfaces / SurfaceControls
      // BEFORE eglTerminate. The destructor (~NanoMenu) was previously doing
      // this cleanup, but by then eglTerminate had already invalidated the
-@@ -6118,6 +6343,7 @@ if (sRingPrimedCount >= 2) {
+@@ -6118,6 +6333,7 @@ if (sRingPrimedCount >= 2) {
      for (size_t i = 0; i < mSecondaryEglSurfaces.size(); i++) {
          eglDestroySurface(mDisplay, mSecondaryEglSurfaces[i]);
      }
@@ -55850,7 +55950,7 @@ index dcd7bbaf475..38b3416da1a 100644
      mSecondaryEglSurfaces.clear();
      mSecondarySurfaces.clear();
      if (!mSecondaryWallpaperControls.empty()) {
-@@ -6150,6 +6376,9 @@ if (sRingPrimedCount >= 2) {
+@@ -6150,6 +6366,9 @@ if (sRingPrimedCount >= 2) {
      eglDestroySurface(mDisplay, mSurface);
      mFlingerSurface.clear();
      mFlingerSurfaceControl.clear();
@@ -55860,7 +55960,7 @@ index dcd7bbaf475..38b3416da1a 100644
      eglTerminate(mDisplay);
      eglReleaseThread();
      // Ensure the PSP live-app capture worker is fully out of its binder call before
-@@ -6157,7 +6386,141 @@ if (sRingPrimedCount >= 2) {
+@@ -6157,7 +6376,141 @@ if (sRingPrimedCount >= 2) {
      // stopProcess() is the residual hazard). Bounded wait (listener wait is bounded);
      // worst case covers one callback+fence timeout. No-op if the worker never ran.
      pspClockStopCaptureWorker(1300);
