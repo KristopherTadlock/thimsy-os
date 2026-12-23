@@ -10597,7 +10597,7 @@ static const Ps3SettingBinding kPs3Bindings[] = {
      "", "@browser"},
     // the XMB settings screen edit them. Matches the TvSettings "Slide behaviour" screen.
     {"Slide Enable", SettingSource::kProp, "persist.gammaos.rotate.enabled", "0", "0:Off,1:On"},
-    {"Slide Device", SettingSource::kProp, "persist.gammaos.rotate.dev_name", "gpio-keys", "@device"},
+    {"Slide Device", SettingSource::kProp, "persist.gammaos.rotate.dev_name", "", "@device"},
     {"Slide Button Code", SettingSource::kProp, "persist.gammaos.rotate.key_code", "88", "@event"},
     {"Slide Event Type", SettingSource::kProp, "persist.gammaos.rotate.key_type", "1",
      "1:Key (EV_KEY),5:Switch (EV_SW)"},
