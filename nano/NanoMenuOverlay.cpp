@@ -4015,7 +4015,7 @@ void NanoMenu::overlayLaunchGame() {
     // device, warn instead of replacing the running app with an emulator that immediately dies.
     if (standalone) {
         if (!packageInstalled(launchPkg)) { showEmuMissingMsg(romName, true); return; }
-    } else if (!coreSoExists(coreSo)) {
+    } else if (coreSo.empty() || !coreSoExists(coreSo)) {   // "" counts as there: no core to check
         showEmuMissingMsg(romName, false); return;
     }
 
