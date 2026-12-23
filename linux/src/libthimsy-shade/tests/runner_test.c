@@ -45,6 +45,8 @@
  */
 #define _POSIX_C_SOURCE 200809L
 
+#include <dirent.h>
+
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <GLES3/gl3.h>
@@ -297,10 +299,19 @@ static ts_frame frame_onto(GLuint src, int src_w, int src_h, int rotation, const
 /* ---- Every built-in compiles as GLSL ES 1.00 and 3.00 ------------------------------------------ */
 
 static const char* const kBuiltins[] = {"crt-simple", "lcd3x", "lcd-shader", "blur-fill", "4x3-cropped", "8x7-cropped"};
-#define BUILTIN_COUNT 6
+#define BUILTIN_COUNT ((int)(sizeof(kBuiltins) / sizeof(kBuiltins[0])))
 
 static void test_builtins_compile(const ts_gl_caps* caps) {
     int i, es;
+    DIR* d = opendir(builtin_dir());
+    const struct dirent* e;
+    CHECK(d != NULL, "the built-ins' folder %s", builtin_dir());
+    while (d != NULL && (e = readdir(d)) != NULL) { /* the image ships every folder there */
+        int known = e->d_name[0] == '.';
+        for (i = 0; i < BUILTIN_COUNT; i++) known |= strcmp(e->d_name, kBuiltins[i]) == 0;
+        CHECK(known, "the built-in %s is not in this test's list", e->d_name);
+    }
+    if (d) closedir(d);
     for (i = 0; i < BUILTIN_COUNT; i++) {
         ts_bundle* b = load_builtin(kBuiltins[i]);
         if (b == NULL) continue;
@@ -448,6 +459,7 @@ static void test_crt_scan_direction(const ts_gl_caps* caps) {
         fbo_target t;
         ts_frame f;
         ts_run_result rr;
+        CHECK(px != NULL, "no memory for the picture");
         if (px == NULL) break;
         memset(px, 200, (size_t)pw * (size_t)ph * 4);
         src = texture_rgba(pw, ph, px);
@@ -816,7 +828,9 @@ static ts_bundle* f2_bundle(const char* items, const char* const* sources, int n
     char err[256] = "";
     ts_bundle* b = (ts_bundle*)calloc(1, sizeof(*b));
     int i;
+    CHECK(b != NULL, "no memory for a bundle");
     if (b == NULL) return NULL;
+    CHECK(strlen(F2_HEADER) + strlen(items) < sizeof(text), "the manifest is too long for this helper");
     snprintf(text, sizeof(text), F2_HEADER "%s", items);
     if (!ts_manifest_parse(text, strlen(text), &b->manifest, err, sizeof(err))) {
         CHECK(0, "format-2 manifest: %s", err);
@@ -837,6 +851,7 @@ static GLuint flat_source(int w, int h, unsigned char r, unsigned char g, unsign
     unsigned char* px = (unsigned char*)malloc((size_t)w * (size_t)h * 4);
     GLuint tex;
     int i;
+    CHECK(px != NULL, "no memory for a %dx%d picture", w, h);
     if (px == NULL) return 0;
     for (i = 0; i < w * h; i++) {
         px[i * 4 + 0] = r;
@@ -1157,7 +1172,8 @@ static void test_f2_state(const ts_gl_caps* caps) {
         ts_bundle* b = f2_bundle(F2_PASS0 "history 1\nbind 0 MVP mvp\nbind 0 OriginalHistory1 history:1\n", text, 1);
         ts_chain* c = f2_chain(b, caps, &st, err, sizeof(err));
         CHECK(c != NULL, "history chain: %s", err);
-        if (c && fbo_make(&t, 16, 16)) {
+        if (c) {
+            CHECK(fbo_make(&t, 16, 16), "16x16");
             f = frame_for(red, 16, 16, 0, t.fbo, NULL);
             CHECK(ts_chain_run(c, &f) == TS_RUN_OK, "history frame 1");
             f.source_tex = blue;
@@ -1184,7 +1200,8 @@ static void test_f2_state(const ts_gl_caps* caps) {
                                  text, 1);
         ts_chain* c = f2_chain(b, caps, &st, err, sizeof(err));
         CHECK(c != NULL, "feedback chain: %s", err);
-        if (c && fbo_make(&t, 16, 16)) {
+        if (c) {
+            CHECK(fbo_make(&t, 16, 16), "16x16");
             int i;
             f = frame_for(red, 16, 16, 0, t.fbo, NULL);
             CHECK(ts_chain_run(c, &f) == TS_RUN_OK, "feedback frame 1");
@@ -1250,7 +1267,8 @@ static void test_f2_state(const ts_gl_caps* caps) {
             text, 2);
         ts_chain* c = f2_chain(b, caps, &st, err, sizeof(err));
         CHECK(c != NULL, "mipmap chain: %s", err);
-        if (c && fbo_make(&t, 16, 16)) {
+        if (c) {
+            CHECK(fbo_make(&t, 16, 16), "16x16");
             f = frame_for(red, 16, 16, 0, t.fbo, NULL);
             CHECK(ts_chain_run(c, &f) == TS_RUN_OK, "mipmap frame 1");
             fbo_pixel(&t, 8, 8, p);
@@ -1284,14 +1302,12 @@ static void test_f2_caps(const ts_gl_caps* caps) {
             text, 2);
         ts_gl_caps no_float = *caps;
         ts_chain* c;
-        if (caps->float_targets) {
-            c = f2_chain(b, caps, &st, err, sizeof(err));
-            CHECK(c != NULL && ts_chain_note(c)[0] == '\0', "rgba16f renders here: no note (%s)", c ? ts_chain_note(c) : err);
-            if (c) {
-                CHECK(f2_run_pixel(c, grey, 16, 16, NULL, 0, 8, 8, p) == TS_RUN_OK && p[0] > 195 && p[0] < 205,
-                      "the float target keeps 400/255 (%d)", p[0]);
-                ts_chain_destroy(c);
-            }
+        c = f2_chain(b, caps, &st, err, sizeof(err));
+        CHECK(c != NULL && ts_chain_note(c)[0] == '\0', "rgba16f renders here: no note (%s)", c ? ts_chain_note(c) : err);
+        if (c) {
+            CHECK(f2_run_pixel(c, grey, 16, 16, NULL, 0, 8, 8, p) == TS_RUN_OK && p[0] > 195 && p[0] < 205,
+                  "the float target keeps 400/255 (%d)", p[0]);
+            ts_chain_destroy(c);
         }
         no_float.float_targets = 0;
         no_float.float32_targets = 0;
@@ -1313,14 +1329,12 @@ static void test_f2_caps(const ts_gl_caps* caps) {
                                  text, 1);
         ts_gl_caps no_border = *caps;
         ts_chain* c;
-        if (caps->border_clamp) {
-            c = f2_chain(b, caps, &st, err, sizeof(err));
-            CHECK(c != NULL, "border chain: %s", err);
-            if (c) {
-                CHECK(f2_run_pixel(c, grey, 16, 16, NULL, 0, 0, 0, p) == TS_RUN_OK && max3(p) < 8,
-                      "border wrap reads black outside (%d %d %d)", p[0], p[1], p[2]);
-                ts_chain_destroy(c);
-            }
+        c = f2_chain(b, caps, &st, err, sizeof(err));
+        CHECK(c != NULL, "border chain: %s", err);
+        if (c) {
+            CHECK(f2_run_pixel(c, grey, 16, 16, NULL, 0, 0, 0, p) == TS_RUN_OK && max3(p) < 8,
+                  "border wrap reads black outside (%d %d %d)", p[0], p[1], p[2]);
+            ts_chain_destroy(c);
         }
         no_border.border_clamp = 0;
         c = f2_chain(b, &no_border, &st, err, sizeof(err));
@@ -1369,12 +1383,13 @@ static int write_text(const char* dir, const char* name, const char* text) {
 
 /* Format 2 read from a folder (each variant its pass line lists, and only those), and a format this
  * build does not know reported as unsupported, "bundle format 3" (5.2). */
-static void test_f2_folder(void) {
+static void test_f2_folder(const ts_gl_caps* caps) {
     char dir[] = "/tmp/thimsy-runner-test-XXXXXX";
     char path[1100];
     char err[256] = "";
     gs_status st = GS_STATUS_OK;
     ts_bundle* b;
+    (void)caps;
     if (mkdtemp(dir) == NULL) {
         CHECK(0, "mkdtemp");
         return;
@@ -1403,6 +1418,7 @@ static GLuint halves_source(int w, int h) {
     unsigned char* px = (unsigned char*)malloc((size_t)w * (size_t)h * 4);
     GLuint tex;
     int x, y;
+    CHECK(px != NULL, "no memory for a %dx%d picture", w, h);
     if (px == NULL) return 0;
     for (y = 0; y < h; y++)
         for (x = 0; x < w; x++) {
@@ -1483,6 +1499,55 @@ static void test_f2_frame_shapes(const ts_gl_caps* caps) {
     ts_bundle_free(b);
 }
 
+/* What this context must offer: Mesa's llvmpipe has all of it, and a test that did without would pass on
+ * the fallbacks alone. */
+static void test_caps(const ts_gl_caps* caps) {
+    const char* version = (const char*)glGetString(GL_VERSION);
+    const char* renderer = (const char*)glGetString(GL_RENDERER);
+    const char* driver = getenv("GALLIUM_DRIVER"); /* make check-gl asks for llvmpipe */
+    printf("runner_test: %s, %s\n", version ? version : "?", renderer ? renderer : "?");
+    CHECK(caps->gles_major >= 3, "a GLES 3 context (%d.%d)", caps->gles_major, caps->gles_minor);
+    CHECK(caps->float_targets && caps->float32_targets, "float targets render here (%d, %d)", caps->float_targets,
+          caps->float32_targets);
+    CHECK(caps->border_clamp, "border clamp works here");
+    if (driver != NULL && strcmp(driver, "llvmpipe") == 0)
+        CHECK(renderer != NULL && strstr(renderer, "llvmpipe") != NULL, "%s drew, not the llvmpipe that was asked for",
+              renderer ? renderer : "?");
+}
+
+/* The GL objects alive in this context, by asking for every name a run of these tests can reach. */
+static int live_objects(void) {
+    GLuint i;
+    int n = 0;
+    for (i = 1; i < 4096; i++) {
+        if (glIsTexture(i)) n++;
+        if (glIsFramebuffer(i)) n++;
+        if (glIsRenderbuffer(i)) n++;
+        if (glIsBuffer(i)) n++;
+        if (glIsVertexArray(i)) n++;
+        if (glIsProgram(i)) n++;
+        if (glIsShader(i)) n++;
+    }
+    return n;
+}
+
+/* One test. It must have checked something, left no GL error and deleted every object it or a chain made:
+ * the hook makes and destroys a chain with every change of shader, for as long as a game runs. */
+static void run_test(const char* name, void (*test)(const ts_gl_caps*), const ts_gl_caps* caps) {
+    const int tests = s_tests, failed = s_failed, objects = live_objects();
+    GLenum e;
+    int left;
+    test(caps);
+    if (s_tests == tests) CHECK(0, "%s checked nothing", name);
+    e = glGetError();
+    CHECK(e == GL_NO_ERROR, "%s left GL error 0x%04x", name, e);
+    left = live_objects() - objects;
+    CHECK(left == 0, "%s left %d GL objects", name, left);
+    printf("  %s: %d checks, %d failed\n", name, s_tests - tests, s_failed - failed);
+}
+
+#define RUN(test) run_test(#test, test, &caps)
+
 int main(void) {
     ts_gl_caps caps;
     if (!egl_up()) {
@@ -1490,26 +1555,23 @@ int main(void) {
         return 1;
     }
     ts_gl_caps_query(&caps);
-    test_builtins_compile(&caps);
-    test_rotations(&caps);
-    test_crt_scan_direction(&caps);
-    test_builtins_scaled(&caps);
-    test_crops(&caps);
-    test_blur_fill_letterbox(&caps);
-    test_budget(&caps);
-    test_s2_window(&caps);
-    if (caps.gles_major >= 3) {
-        test_orientation(&caps);
-        test_other_state(&caps);
-        test_chain_life(&caps);
-        test_f2_binds(&caps);
-        test_f2_state(&caps);
-        test_f2_caps(&caps);
-        test_f2_frame_shapes(&caps);
-    } else {
-        CHECK(0, "llvmpipe should give GLES 3 for the format-2 tests");
-    }
-    test_f2_folder();
+    RUN(test_caps);
+    RUN(test_builtins_compile);
+    RUN(test_rotations);
+    RUN(test_crt_scan_direction);
+    RUN(test_builtins_scaled);
+    RUN(test_crops);
+    RUN(test_blur_fill_letterbox);
+    RUN(test_budget);
+    RUN(test_s2_window);
+    RUN(test_orientation);
+    RUN(test_other_state);
+    RUN(test_chain_life);
+    RUN(test_f2_binds);
+    RUN(test_f2_state);
+    RUN(test_f2_caps);
+    RUN(test_f2_frame_shapes);
+    RUN(test_f2_folder);
     eglMakeCurrent(s_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
     eglDestroyContext(s_dpy, s_ctx);
     eglDestroySurface(s_dpy, s_surf);
