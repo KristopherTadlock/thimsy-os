@@ -134,7 +134,7 @@ class LinuxVolumes : public nanoplat::Volumes {
     bool isSlot(const std::string& storagePath) override {
         const std::string id = lastComponent(storagePath);
         for (const VolumeEntry& v : snapshot())
-            if (v.id == id) return inUse(v) && v.kind == "sd";
+            if (v.id == id && inUse(v)) return v.kind == "sd";
         return false;
     }
 
@@ -176,10 +176,11 @@ class LinuxVolumes : public nanoplat::Volumes {
     }
 
     // Listed "mounted" and its folder really is a mount (inUse): what Android's raw-mount check asks.
+    // Two clones share one id, and the one waiting ("duplicate") may be listed first.
     bool rawMounted(const std::string& id) override {
         if (id.empty()) return false;
         for (const VolumeEntry& v : snapshot())
-            if (v.id == id) return inUse(v);
+            if (v.id == id && inUse(v)) return true;
         return false;
     }
 

@@ -309,6 +309,32 @@ TEST_F(VolumesTest, OnlyMountedWritableDrivesCount) {
     EXPECT_FALSE(v->isSlot(a));
 }
 
+// Two clones attached at once share an id, and with it a folder: the session mounts one and lists
+// the other as "duplicate", in the order of their device names. Whichever comes first, the answers
+// are the mounted one's (a card's emulator folder and ROM seeding were passed over when it was second).
+TEST_F(VolumesTest, OfTwoClonesTheMountedOneAnswers) {
+    const std::string card = drive("AAAA-0001");
+    ASSERT_EQ(mkdir((card + "/ES-DE").c_str(), 0755), 0);
+    const std::string used = entry("AAAA-0001", "mounted", card, "sd");
+    const std::string waits = entry("AAAA-0001", "duplicate", card, "usb");
+    const std::vector<std::string> folders = {card + "/ES-DE"};
+    auto v = make();
+    for (const bool usedFirst : {true, false}) {
+        if (usedFirst) publish({used, waits});
+        else publish({waits, used});
+        EXPECT_TRUE(v->present("AAAA-0001")) << usedFirst;
+        EXPECT_FALSE(v->absent("AAAA-0001")) << usedFirst;
+        EXPECT_TRUE(v->rawMounted("AAAA-0001")) << usedFirst;
+        EXPECT_TRUE(v->isSlot(card)) << usedFirst;
+        EXPECT_EQ(v->cardRoot(), card) << usedFirst;
+        EXPECT_EQ(v->writableFolders("", "/ES-DE"), folders) << usedFirst;
+    }
+    // The slot's card waits while its clone on USB is used: what is mounted there is not the slot's.
+    publish({entry("AAAA-0001", "duplicate", card, "sd"), entry("AAAA-0001", "mounted", card, "usb")});
+    EXPECT_TRUE(v->rawMounted("AAAA-0001"));
+    EXPECT_FALSE(v->isSlot(card));
+}
+
 TEST_F(VolumesTest, ReadsAgainOnlyWhenTheKeyChanges) {
     const std::string a = drive("AAAA-0001"), b = drive("BBBB-0002");
     auto v = make();
