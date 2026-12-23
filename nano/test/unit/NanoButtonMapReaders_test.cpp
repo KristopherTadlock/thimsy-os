@@ -3459,6 +3459,7 @@ ReaderPaths linuxPaths() {
     p.m64Cfg = "/storage/.config/mupen64plus/mupen64plus.cfg";
     p.m64DataDir = "/usr/share/mupen64plus";
     p.seedlessData = "/storage/.config/seedlessds";
+    p.seedlessBoundTriggerIsNoShoulder = true;
     p.joey64Files = "/storage/.local/share/joey64/files";
     p.portsSystem = "ports";
     return p;
@@ -3775,6 +3776,163 @@ TEST(ButtonMapLinux, SeedlessKeymapUnderItsConfigHome) {
     ReaderEnv a = e;
     a.paths.seedlessData.clear();
     EXPECT_EQ(Source::kDefaults, readEmulator(a, c, cat()).source);
+}
+
+// SeedlessDS's triggers with _AnalogTriggers on (CU-SEEDLESS-LINUX-4). Linux's program: a trigger is
+// what key 104/105 is bound to, and L/R only while it is bound to nothing. The Android app: its axis
+// presses L/R whatever the key does (EmulatorActivity.onGenericMotionEvent, 1.0.1).
+namespace {
+
+struct SeedlessTriggers {
+    std::map<std::string, std::string> linuxRows;   // Thimsy Gamepad, Linux's paths
+    ReadResult android;                             // the same files in the Android app's folder
+};
+
+SeedlessTriggers seedlessTriggers(const std::string& keymap, const std::string& config) {
+    nanotest::TempDir t("bmapseedless");
+    const std::string r = realDir(t);
+    const std::string head = "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n";
+    for (const char* data : {"/storage/.config/seedlessds", "/data/data/com.seedlessds.app"}) {
+        writeFile(r + data + "/shared_prefs/keymap.xml", head + keymap + "</map>\n");
+        if (!config.empty()) writeFile(r + data + "/shared_prefs/seedless_config.xml", head + config + "</map>\n");
+    }
+    const Context c = game("seedlessds", "nds");
+    const PadModel pad = thimsyPad();
+    SeedlessTriggers out;
+    out.linuxRows = rows(build(linuxEnvAt(r), c, pad, cat()), pad);
+    ReaderEnv a;
+    a.root = r;
+    a.dev = cubeDev();
+    out.android = readSeedlessDs(a, c);
+    return out;
+}
+
+std::string seedlessInt(const char* name, int value) {
+    return std::string("    <int name=\"") + name + "\" value=\"" + std::to_string(value) + "\" />\n";
+}
+const std::string kSeedlessVer = seedlessInt("_KeyMapVer", 2);
+const std::string kAnalogOn = "    <boolean name=\"_AnalogTriggers\" value=\"true\" />\n";
+const std::string kAnalogOff = "    <boolean name=\"_AnalogTriggers\" value=\"false\" />\n";
+const std::vector<Input> kAndroidL = {Input::key(102), Input::axis(aaxis::kLTrigger, 1)};
+const std::vector<Input> kAndroidR = {Input::key(103), Input::axis(aaxis::kRTrigger, 1)};
+
+}  // namespace
+
+// Two DS keys with one key code: both programs give it to the first of A, B, X, Y, L, R, Start, Select,
+// Up, Down, Left, Right (KeyMap.buttons; keymap_read), and the other has nothing. SeedlessDS's key map
+// screen writes such a file: DS Up on the top button removes DS Y's own entry, which is 100 by default.
+TEST(ButtonMapSeedlessDoubles, TheDPadOnAButtonsDefaultLeavesItToTheButton) {
+    SeedlessTriggers t = seedlessTriggers(kSeedlessVer + seedlessInt("k_0", 100), kAnalogOff);
+    EXPECT_EQ("Top", t.linuxRows["btn-y"]);
+    EXPECT_EQ(std::vector<Input>{Input::key(100)}, bind(t.android, "btn-y")->in);
+    // DS Up keeps what is fixed in the programs, the stick and the hat, and not the button.
+    const std::vector<Input> fixedUp = {Input::axis(aaxis::kY, -1), Input::axis(aaxis::kHatY, -1)};
+    EXPECT_EQ(fixedUp, bind(t.android, "dpad-up")->in);
+}
+
+TEST(ButtonMapSeedlessDoubles, TheDPadOnAMovedButtonIsTheDPads) {
+    // DS Y moved to the left stick's click: the top button is DS Up's alone.
+    SeedlessTriggers t = seedlessTriggers(kSeedlessVer + seedlessInt("k_0", 100) + seedlessInt("k_7", 106), kAnalogOff);
+    EXPECT_EQ("L3", t.linuxRows["btn-y"]);
+    EXPECT_EQ(std::vector<Input>{Input::key(106)}, bind(t.android, "btn-y")->in);
+    const std::vector<Input> up = {Input::key(100), Input::axis(aaxis::kY, -1), Input::axis(aaxis::kHatY, -1)};
+    EXPECT_EQ(up, bind(t.android, "dpad-up")->in);
+}
+
+TEST(ButtonMapSeedlessDoubles, OfTwoButtonsTheFirstInTheProgramsOrderHasIt) {
+    // DS Select on DS A's default: A is before it.
+    SeedlessTriggers t = seedlessTriggers(kSeedlessVer + seedlessInt("k_11", 96), kAnalogOff);
+    EXPECT_EQ("Bottom", t.linuxRows["btn-a"]);
+    EXPECT_EQ("\xE2\x80\x94", t.linuxRows["btn-select"]);
+    EXPECT_TRUE(bind(t.android, "btn-select")->in.empty());
+}
+
+TEST(ButtonMapSeedlessDoubles, OfTwoDPadKeysTheFirstHasIt) {
+    // DS Down on DS Up's default: Up is before it.
+    SeedlessTriggers t = seedlessTriggers(kSeedlessVer + seedlessInt("k_1", 19), kAnalogOff);
+    const std::vector<Input> up = {Input::key(19), Input::axis(aaxis::kY, -1), Input::axis(aaxis::kHatY, -1)};
+    const std::vector<Input> down = {Input::axis(aaxis::kY, 1), Input::axis(aaxis::kHatY, 1)};
+    EXPECT_EQ(up, bind(t.android, "dpad-up")->in);
+    EXPECT_EQ(down, bind(t.android, "dpad-down")->in);
+}
+
+TEST(ButtonMapSeedlessDoubles, TheRowsKeepTheirOrder) {
+    const SeedlessTriggers t = seedlessTriggers(kSeedlessVer, kAnalogOff);
+    std::vector<std::string> ids;
+    for (const auto& b : t.android.binds) ids.push_back(b.id);
+    EXPECT_EQ((std::vector<std::string>{"dpad-up", "dpad-down", "dpad-left", "dpad-right", "btn-a", "btn-b", "btn-x",
+                                        "btn-y", "btn-l", "btn-r", "btn-start", "btn-select"}), ids);
+}
+
+TEST(ButtonMapSeedlessTriggers, UnboundTheyAreLAndR) {
+    SeedlessTriggers t = seedlessTriggers(kSeedlessVer, kAnalogOn);
+    EXPECT_EQ("L1 / L2", t.linuxRows["btn-l"]);
+    EXPECT_EQ("R1 / R2", t.linuxRows["btn-r"]);
+    EXPECT_EQ(kAndroidL, bind(t.android, "btn-l")->in);
+    EXPECT_EQ(kAndroidR, bind(t.android, "btn-r")->in);
+}
+
+TEST(ButtonMapSeedlessTriggers, OneBoundToADsKeyIsThatKeyAlone) {
+    SeedlessTriggers t = seedlessTriggers(kSeedlessVer + seedlessInt("k_5", 104), kAnalogOn);   // DS B
+    EXPECT_EQ("L2", t.linuxRows["btn-b"]);
+    EXPECT_EQ("L1", t.linuxRows["btn-l"]);
+    EXPECT_EQ("R1 / R2", t.linuxRows["btn-r"]);   // the other trigger is still R
+    EXPECT_EQ(std::vector<Input>{Input::key(104)}, bind(t.android, "btn-b")->in);
+    EXPECT_EQ(kAndroidL, bind(t.android, "btn-l")->in);   // the app: B by the key, L by the axis
+}
+
+TEST(ButtonMapSeedlessTriggers, OneBoundToAFunctionIsNotR) {
+    SeedlessTriggers t = seedlessTriggers(kSeedlessVer + seedlessInt("s_4", 105), kAnalogOn);   // Swap screens
+    EXPECT_EQ("L1 / L2", t.linuxRows["btn-l"]);
+    EXPECT_EQ("R1", t.linuxRows["btn-r"]);
+    EXPECT_EQ(kAndroidR, bind(t.android, "btn-r")->in);
+}
+
+TEST(ButtonMapSeedlessTriggers, BoundToLAndRTheyAreShownOnce) {
+    SeedlessTriggers t = seedlessTriggers(kSeedlessVer + seedlessInt("k_8", 104) + seedlessInt("k_9", 105), kAnalogOn);
+    EXPECT_EQ("L2", t.linuxRows["btn-l"]);
+    EXPECT_EQ("R2", t.linuxRows["btn-r"]);
+    EXPECT_EQ((std::vector<Input>{Input::key(104), Input::axis(aaxis::kLTrigger, 1)}), bind(t.android, "btn-l")->in);
+}
+
+TEST(ButtonMapSeedlessTriggers, CrossedTheyAreEachOthersShoulder) {
+    SeedlessTriggers t = seedlessTriggers(kSeedlessVer + seedlessInt("k_8", 105) + seedlessInt("k_9", 104), kAnalogOn);
+    EXPECT_EQ("R2", t.linuxRows["btn-l"]);
+    EXPECT_EQ("L2", t.linuxRows["btn-r"]);
+}
+
+TEST(ButtonMapSeedlessTriggers, OnlyTheProfileInUseBindsThem) {
+    // Profile 2 is in use: profile 1's binds do not count, profile 2's own do.
+    const std::string other = kSeedlessVer + seedlessInt("_KeyMapId", 1) + seedlessInt("k_5", 104) + seedlessInt("s_4", 105);
+    SeedlessTriggers t = seedlessTriggers(other, kAnalogOn);
+    EXPECT_EQ("L1 / L2", t.linuxRows["btn-l"]);
+    EXPECT_EQ("R1 / R2", t.linuxRows["btn-r"]);
+    t = seedlessTriggers(other + seedlessInt("p1_s_4", 104), kAnalogOn);
+    EXPECT_EQ("L1", t.linuxRows["btn-l"]);
+    EXPECT_EQ("R1 / R2", t.linuxRows["btn-r"]);
+}
+
+TEST(ButtonMapSeedlessTriggers, AnOldFilesDsKeysAreForgottenItsFunctionsAreNot) {
+    SeedlessTriggers t = seedlessTriggers(seedlessInt("_KeyMapVer", 1) + seedlessInt("k_5", 104) + seedlessInt("s_4", 105),
+                                          kAnalogOn);
+    EXPECT_EQ("Right", t.linuxRows["btn-b"]);
+    EXPECT_EQ("L1 / L2", t.linuxRows["btn-l"]);
+    EXPECT_EQ("R1", t.linuxRows["btn-r"]);
+}
+
+TEST(ButtonMapSeedlessTriggers, OffTheyAreOnlyTheirBinds) {
+    SeedlessTriggers t = seedlessTriggers(kSeedlessVer + seedlessInt("k_5", 104), kAnalogOff);
+    EXPECT_EQ("L2", t.linuxRows["btn-b"]);
+    EXPECT_EQ("L1", t.linuxRows["btn-l"]);
+    EXPECT_EQ("R1", t.linuxRows["btn-r"]);
+    EXPECT_EQ(std::vector<Input>{Input::key(102)}, bind(t.android, "btn-l")->in);
+}
+
+TEST(ButtonMapSeedlessTriggers, NoSettingsFileIsOn) {
+    SeedlessTriggers t = seedlessTriggers(kSeedlessVer + seedlessInt("k_5", 104), "");
+    EXPECT_EQ("L2", t.linuxRows["btn-b"]);
+    EXPECT_EQ("L1", t.linuxRows["btn-l"]);
+    EXPECT_EQ("R1 / R2", t.linuxRows["btn-r"]);
 }
 
 // Joey64 (CU-JOEY64-LINUX-3): one reader for both builds. Its files carry Android key codes on Linux too

@@ -5,20 +5,27 @@ sha256  328efa04ea996dd38916b1247a8cf176ac29b85caf92174e34d31998de4174d2  unarr-
 sha256  8ac221acdca8b6f6dd110120763af42b3707363752fc04e63c7bbff76774a445  lzma920.tar.bz2
 # The git tarball of the pinned fork commit with its submodules, as Buildroot 2026.08.2 packs it:
 # the same from two separate downloads on GitHub runners, 2026-12-22.
-sha256  15ffca3ed18b76a8ce05087e0f5d9ac4a9e39e68bc200f2c02e15936e359ad4d  seedlessds-00e46d75193279a89227f7e346e4e80653269a42-git4.tar.gz
+sha256  088b15159ec5ea4db0af8e97411aa181ef6a97e905788f572986447c49b0733f  seedlessds-18cd64b60b1040edda8a90749f69285c07688b7a-git4.tar.gz
 # The licence files at the pinned commits, hashed 2026-12-22.
 sha256  3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986  LICENSE
-sha256  24d553b08c674642e8a868751425f38ed72a1fadde9aceb629a95142d8e81d63  LICENSING.md
+sha256  880c92f60921354f2ecd10443f3a97c67309e16928b59029581c8f9a3379dc14  LICENSING.md
 sha256  3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986  core/LICENSE
 sha256  42f6d17585bf46d30a3f8dbf8c7c96e8377d07a56cd98c4ef6cee3854535ac43  core/third_party/LICENSES.md
 sha256  a29cd246638974da7c6edf423a0a69d4a6f7d759940b7cfa9a2bc3442ac3834c  core/third_party/enet/LICENSE
 sha256  8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903  core/third_party/melonds_wifi/LICENSE
 sha256  86867f102e190c6ce3faa1c44a9b321976c6790ada918c567dd490de1db5b0ce  core/third_party/lua/lua.h
+sha256  173506a2d6f7fb67990d257fb2507f188690eca39060c39469ae7bef43aae2a3  linux/third_party/imgui/LICENSE.txt
+sha256  83d30419a8e06a5f0a8692ee6de186f7ecfddecdc33769e76244837e2975b400  linux/third_party/imgui/imgui_draw.cpp
+sha256  889b396795202d1457560a797a7242e96f6f132d4b88ca2d69be58bf05e1771f  linux/third_party/imgui/imstb_rectpack.h
+sha256  a985f5fa0ed97353d493b497961e9eef52082edcd045cf6954b69990ec9d0741  linux/third_party/imgui/imstb_textedit.h
+sha256  c51a0f7e7ea760f2366bd3752635ec58e21fccfec4a832501639990ba6ce0528  linux/third_party/imgui/imstb_truetype.h
+sha256  bf820c034966a3b6be050bb85f94ec841a0b972bd5d477e362337d0574b5c219  app/src/main/cpp/rcheevos/LICENSE
 sha256  1e08654022b4082550e9ae1272d6cdde3e4bb4bc090941e05f14e447260067e1  app/src/main/assets/licenses/00-SeedlessDS-notices.txt
 sha256  cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30  app/src/main/assets/licenses/Apache-2.0.txt
 sha256  ae30cfa598415a01657dcc7c49d639eb76ab1cf175f2de85457e49d26d25865a  app/src/main/assets/licenses/BIOS-BSD-2-Clause.txt
 sha256  2bf2022e8a37aaf6a33378257eb4264d602624752ff1ad18ee65890eee4ea7af  app/src/main/assets/licenses/FXAA-BSD-3-Clause.txt
 sha256  edaef632cbb643e4e7a221717a6c441a4c1a7c918e6e4d56debc3d8739b233f6  app/src/main/assets/licenses/GPL-2.0.txt
+sha256  3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986  app/src/main/assets/licenses/GPL-3.0.txt
 sha256  8c42af4a0314685c8cdc247b328eefbfdb498fee2b04713d17f7d92abcbb7939  app/src/main/assets/licenses/GPL-shader-notices.txt
 sha256  448eaae15f07828965469ab7d373503ebba101bf23becd99b411820c68f65c54  app/src/main/assets/licenses/HQ2X-GPL.txt
 sha256  ea4fd506f9b86dc274bb8fc2a625db6b7679a87e606fcd911995726149288c25  app/src/main/assets/licenses/Scale2X-GPL.txt
@@ -30,5 +37,10 @@ sha256  d7e29ab7fd2091f9e57e248207475bb088d4e033ffe6b7820c338278a1dcb24d  app/sr
 sha256  c48a43b79c6150a18369c9b9f10ae94bee61c7ad519b9f8f33014b2470bb9593  app/src/main/assets/licenses/unarr-authors.txt
 sha256  ea7d049c7705dc13afc202dd18e1827f3484f8212fd3fa7b82fc4a0c363432c9  app/src/main/assets/licenses/LGPL-3.0.txt
 sha256  03d272e8feb21cab18535b41bc8653d604f6ecb445a4e01c6981d5c5eb92234d  app/src/main/assets/licenses/LZMA-public-domain.txt
+sha256  fe788ea32c21c5a0bbd2d1e8677226cf23ac461ae0b6fbea1331e6616478eacd  app/src/main/assets/licenses/Lua-MIT.txt
+sha256  58172e0c0fac2cda8a37b348164bb55e44b0e69051e557e92b1d3f6910141f7b  app/src/main/assets/licenses/Manrope-OFL.txt
+sha256  564ce565c371c5e5bbf286006565a7c9aa55a9f56e7ca58d56e05d649dd61a72  app/src/main/assets/licenses/SpaceGrotesk-OFL.txt
+sha256  8bad4beaf79d4374be2e5629917e3e16c53774ebb5bf5953d32e077ee007cef6  app/src/main/assets/licenses/rcheevos-MIT.txt
+sha256  fa62e1ef89715a5a1f957a1527020e1e1fc4851c1e8612c298edf547c316b45a  app/src/main/assets/licenses/rcheevos-extra-notices.txt
 sha256  28f3f7e1554c043c4880fd294843692913f3af57f90e966704fc989d1edc299d  app/src/main/assets/licenses/melonDS-WiFi.txt
 sha256  cf1ad6045e55f422eee255038c39c78a7e3c4610d55ee80ebe54787dbf8cb15d  app/src/main/assets/licenses/melonDS-game-database.txt

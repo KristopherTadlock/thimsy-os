@@ -155,7 +155,7 @@ All screens, models, the in-game layer and the RA transport are in the app fork 
 - RetroAchievements token in a plain file on the card's data partition (PA-281).
 - Long lists (the cheat database) need paging to stay fast on the RK3566.
 - The 500 ms thaw before the menu action is padd's existing wait after a menu closes (HOTKEYS.md); a game that takes longer to resume would get Escape while still paused. Device check 1 times it.
-- Two writers of `keymap.xml` (the editor, Nano's provisioning): safe only while provisioning never runs during a game.
+- Two writers of `keymap.xml` (the editor, Nano's provisioning): safe only while provisioning never runs during a game. *(Checked, and one gap closed: CU-SEEDLESS-LINUX-9.)*
 
 ## Testing
 
@@ -184,9 +184,9 @@ All screens, models, the in-game layer and the RA transport are in the app fork 
 - [x] thimsy-os: the Quick Menu row, the GameMenu seam, padd's `action menu` and `hotkey_profiles.py`'s `menu_row`, with their tests (section 11).
 - [x] `PARITY.md` PA-280 to PA-283 and `DECISIONS.md` CU-SEEDLESS-SCREENS-1 to -7 recorded.
 - [x] `mods/hotkeys/linux/seedlessds.json` has the `menu` action and `menu_row` (batch parity-3).
-- [ ] The fork's `linux/ui` and `linux/ra` exist with tests passing in its Linux job; `linux/ui/README.md` records the diff against 3bd4645d1a.
-- [ ] thimsy-os has no SeedlessDS source; the package pin, licence and `thimsy-fonts` dependency follow the fork.
-- [ ] Every file the screens write parses in the Android app's format (fixture tests).
+- [x] The fork's `linux/ui` and `linux/ra` exist with tests passing in its Linux job; `linux/ui/README.md` records the diff against 3bd4645d1a. *(2026-12-22, the fork's #3.)*
+- [x] thimsy-os has no SeedlessDS source; the package pin, licence and `thimsy-fonts` dependency follow the fork. *(CU-SEEDLESS-PIN-6.)*
+- [x] Every file the screens write parses in the Android app's format (fixture tests, in the fork).
 - [ ] The Quick Menu row is absent on Android and over every non-SeedlessDS game (host tests pass in CI; device check 1).
 - [ ] Device checks 1 to 12 pass.
 

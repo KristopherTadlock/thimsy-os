@@ -1548,6 +1548,25 @@ TEST(DsLayoutRun, SeedlessDsLinuxConfigHome) {
     EXPECT_EQ(v.writes, 0);
 }
 
+// _RotationMode is the place's: 0 where the system turns the window (Linux), so the program never turns
+// the picture back out of the user's Screen Orientation. Nano's own 0 stays Nano's, a 1 from before is
+// brought to 0, and a rotation picked in SeedlessDS itself is the user's: nothing is written over it.
+TEST(DsLayoutRun, SeedlessDsRotationIsThePlaces) {
+    World w(kSeedlessPkg);
+    const std::string cfg = w.p.seedlessData + "/shared_prefs/seedless_config.xml";
+    ASSERT_EQ(run(w.p).ran, Ran::kWritten);
+    EXPECT_EQ(w.pref(cfg, "_RotationMode"), "1");
+    w.p.seedlessRotation = 0;
+    ASSERT_EQ(run(w.p).ran, Ran::kWritten);
+    EXPECT_EQ(w.pref(cfg, "_RotationMode"), "0");
+    EXPECT_EQ(run(w.p).ran, Ran::kUnchanged);
+    std::string t = slurp(cfg);
+    prefSet(&t, {{"_RotationMode", "int", "2"}});
+    spit(cfg, t);
+    EXPECT_EQ(run(w.p).ran, Ran::kKept);
+    EXPECT_EQ(w.pref(cfg, "_RotationMode"), "2");
+}
+
 TEST(DsLayoutRun, AzaharWritesTheIniAndTheSwapPreference) {
     World w(kAzaharPkg);
     w.p.romPath = "/sdcard/ROMs/3ds/a.3ds";
