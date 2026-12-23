@@ -3,7 +3,7 @@
 - **Stage:** 0, Device checks
 - **Depends on:** none
 - **Main design:** [android_launcher_design.md](../../android_launcher_design.md), sections 3, 6, 7, 8, 16
-- **Status:** design for review. No code yet; code follows in this pull request after the review.
+- **Status:** code in this pull request; waiting for the runs on real devices.
 
 ## Goal
 Answer the questions that could change the design, on real devices, before Nano code depends on them. A small Kotlin app with no Nano in it.
@@ -26,7 +26,21 @@ Answer the questions that could change the design, on real devices, before Nano 
 - C1 and C4 use a game the user chooses. No game is included.
 - Save state checks warn first: a state in the current slot is overwritten.
 - C6 touches only a new file with a name of its own. It never edits a Dolphin setting.
-- C3 records button codes only, never text. The service is off unless the check runs.
+- C3 records button codes only, never text. The user switches the service on in Android's settings; outside C3 and C5 it records nothing, takes no key and passes every button on.
+- `PAUSE_TOGGLE` is a switch, so it is sent a second time only after RetroArch reports the change.
+- RetroArch's answers name the running game. The app keeps only playing, paused or no game.
+
+### How to run it
+1. Open the pull request's **Android launcher** run on GitHub and download **thimsy-device-checks**. Unzip it on the device and open the APK. For C2, also install it once with `adb install`, since Android treats the two ways differently.
+2. Each build is signed with a test key of its own, so uninstall the old one before a newer one. Results are lost with it: export the report first.
+3. Run **C2** first: C3 and C5 need its Accessibility switch.
+4. For C1, turn on **Settings > Network > Network Commands** in RetroArch, and off again afterwards. While it is on, other devices on the same network can control RetroArch too.
+5. **Export Report**, and keep the file as `docs/android-launcher/results/<device>.md`.
+6. Uninstall the app, which also removes its permissions.
+
+### Not covered
+- ScummVM and Vita3K start a game by an id from their own list, not by a file, so C4 leaves them out. AL-10 handles them.
+- On Android 11 to 13 an Accessibility service gets no stick or analog trigger values. C3 says so in the report, and C5 records what a window over the game gets.
 
 ## Files
 - `android/settings.gradle.kts`, `android/gradle/`, `android/probe/**`
