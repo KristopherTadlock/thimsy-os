@@ -25,9 +25,10 @@
 //    "[Core] SIDevice0 = 0", the GameCube pad unplugged for that game only), while the Nano setting
 //    "Wii Layouts" (persist.gammaos.dolphin.wii_layouts) is on;
 //  - fills Wii Remote 1 with the Thimsy Nunchuk layout, once, and only when it binds nothing (the
-//    default for every Wii game not in the table): its pad name and rumble lines are kept, its
-//    extension becomes the Nunchuk (an unbound remote's extension is no choice of the user's), and
-//    its motion-sensor lines are dropped only where they are Dolphin's own default text;
+//    default for every Wii game not in the table): its pad name, rumble and other lines that are no
+//    layout's are kept, from then on too, its extension becomes the Nunchuk (an unbound remote's
+//    extension is no choice of the user's), and its motion-sensor lines are dropped only where they
+//    are Dolphin's own default text. Again only when WiimoteNew.ini itself is gone;
 //  - puts that layout back when Dolphin saved a game's Thimsy profile over it (its settings screen,
 //    opened during a game, saves the loaded profile into Wii Remote 1): only the profile of the game
 //    Nano launched last (Places.launchId3, recorded at the launch), once; any other change of Wii
@@ -35,7 +36,9 @@
 //    it gets a later version of the layout;
 //  - takes Thimsy's lines out of a game's <ID6>.ini (Dolphin copies the 3-letter file's lines there
 //    when its per-game settings are saved: "WiimoteProfile1 = Thimsy <name>" and, for a Classic
-//    game, "PadType0 = 0") when the switch is off or that profile is gone, never another line.
+//    game, "PadType0 = 0") when the switch is off or that profile is gone, never another line. With the
+//    switch off a copy of the layout an earlier version of the table gave the game goes too;
+//  - takes the 3-letter file it wrote for a game away when the table no longer has a layout for it.
 // It changes only what is Thimsy's: a profile or game file is replaced or deleted only while its text
 // is one Thimsy wrote (its record in the ownership sidecar, NanoOwnedFiles.h, or a hash of a version
 // Thimsy shipped, games.json "history"). A file the user deleted is not written again (its record
@@ -53,6 +56,7 @@
 #include <cstdint>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace android {
@@ -117,7 +121,8 @@ std::string textHash(const std::string& text, const std::string& padName);
 // Whether h is a version Thimsy shipped of name ("Thimsy Nunchuk.ini", "GameSettings/RMC.ini").
 bool shippedHash(const Data& d, const std::string& name, const std::string& h);
 
-// key = value lines of one INI section, in order ("" values kept); absent section: empty.
+// key = value lines of one INI section, in order ("" values kept); absent section: empty. A section the
+// file has twice, or in another letter case, is one, as Dolphin reads it.
 std::vector<std::pair<std::string, std::string>> sectionLines(const std::string& text, const std::string& section);
 // A profile's [Profile] lines.
 std::vector<std::pair<std::string, std::string>> profileLines(const Profile& p, const std::string& padName);
@@ -126,9 +131,9 @@ std::vector<std::pair<std::string, std::string>> profileLines(const Profile& p, 
 // Tilt/, Nunchuk/, Classic/ or Hotkeys/ (Dolphin's own lines, the motion sensors and rumble, are not
 // a bind).
 bool wiimoteBound(const std::string& iniText);
-// Whether a [Wiimote1]'s binds are a profile's (keys other than Device, Source and the IMU motion
-// lines, which stay the user's; a setting a profile sets to Dolphin's default, False, None or 0, may
-// be absent, as Dolphin saves it so).
+// Whether a [Wiimote1]'s binds are a profile's: the binds, the extension and how the remote is held. The
+// other lines (Device, Source, rumble, the IMU motion lines, battery) stay the user's and do not count; a
+// setting a profile sets to Dolphin's default, False, None or 0, may be absent, as Dolphin saves it so.
 bool sameBinds(const std::vector<std::pair<std::string, std::string>>& section,
                const std::vector<std::pair<std::string, std::string>>& profile);
 // Dolphin's default text of an IMU line on Android (WiimoteEmu.cpp LoadDefaults): the 12 lines the
@@ -138,8 +143,12 @@ std::string imuDefault(const std::string& key);
 // keys and values added. False (text unchanged) when [Wiimote1] binds something.
 bool fillWiimote1(std::string* text, const Profile& nunchuk, const std::string& padName,
                   std::vector<std::pair<std::string, std::string>>* written);
-// [Wiimote1]'s binds replaced by the Nunchuk body (Device, Source and the motion-sensor lines kept).
-void restoreWiimote1(std::string* text, const Profile& nunchuk, const std::string& padName);
+// [Wiimote1]'s binds replaced by the Nunchuk body, the user's lines kept as they are. After a leak:
+// leaked is the game profile's lines, whose rumble is not the user's, and before the lines Wii Remote 1
+// had, from which the user's come back.
+void restoreWiimote1(std::string* text, const Profile& nunchuk, const std::string& padName,
+                     const std::vector<std::pair<std::string, std::string>>& leaked = {},
+                     const std::vector<std::pair<std::string, std::string>>& before = {});
 // A copy Dolphin made of a game's 3-letter lines in its <ID6>.ini: [Controls] WiimoteProfile1..4
 // (profile and its P2-P4 copies) taken out, and when sidevice0 >= 0 (a Classic game) [Controls]
 // PadType0..3 and [Core] SIDevice0..3 of that value with them. False (text unchanged) when the

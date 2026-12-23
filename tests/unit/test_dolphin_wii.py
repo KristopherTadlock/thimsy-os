@@ -54,7 +54,19 @@ TESTS = ("DolphinWiiData.TheTableAndItsProfilesLoad", "DolphinWiiData.EveryGameN
          "DolphinWiiRun.ControllerEnableOffAfterTheRenameUndoesNothing",
          "DolphinWiiRun.Slots56CompletesAUsersOwnProfile", "DolphinWiiData.UserProfileCopyChangesOnlyTheDeviceLine",
          "DolphinWiiRun.ABindAddedToThimsysLayoutIsKept", "DolphinWiiRun.ALeakSavedWithTheRemotesSourceIsPutBack",
-         "DolphinWiiRun.ALaunchIntoACachedDolphinIsWatched")
+         "DolphinWiiRun.ALaunchIntoACachedDolphinIsWatched",
+         "DolphinWiiRun.TheUsersOtherLinesStay",
+         "DolphinWiiRun.RumbleTheUserTookOutStaysOut",
+         "DolphinWiiRun.ALeakGivesTheUsersLinesBack",
+         "DolphinWiiRun.BindsInASecondSectionOrAfterAByteOrderMarkAreSeen",
+         "DolphinWiiData.DropCopiedLinesReadsTheFileAsDolphinDoes",
+         "DolphinWiiRun.ADeletedWiimoteNewIsFilledAgain",
+         "DolphinWiiRun.UnreadableRecordsBringNoDeletedFileBack",
+         "DolphinWiiRun.ASwitchOffThatCannotBeRecordedWaits",
+         "DolphinWiiRun.AFileDeletedBeforeTheSwitchStaysDeleted",
+         "DolphinWiiRun.TheFillIsDoneOnlyOnceRecorded",
+         "DolphinWiiRun.AGameOutOfTheTableLosesItsFile",
+         "DolphinWiiRun.TheSwitchTakesACopyOfAnEarlierLayoutBack")
 HEADERS = ("NanoJson.h", "NanoOwnedFiles.h", "NanoRaConfig.h", "NanoTriggerPins.h", "NanoDolphinWii.h",
            "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h")
 HELPERS = ("NanoJson.cpp", "NanoOwnedFiles.cpp", "NanoRaConfig.cpp", "NanoTriggerPins.cpp", "NanoDolphinWii.cpp")

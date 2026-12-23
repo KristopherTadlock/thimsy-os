@@ -1825,8 +1825,10 @@ sets the Wii Remote up for you (host-tested only, not yet tried on the Cube):
   game's layout as Wii Remote 1 **and clears Wii Remotes 2 to 4 and the Balance
   Board for good** (map them again if you use them). Thimsy puts the Nunchuk
   layout back on Wii Remote 1 the next time it runs, but only after a game Nano
-  launched and only that game's layout; any other change of Wii Remote 1, a
-  Thimsy layout you chose there included, is yours from then on. Saving a
+  launched and only that game's layout; any other change of Wii Remote 1's
+  buttons, a Thimsy layout you chose there included, makes it yours from then
+  on. Its rumble, battery and motion-sensor settings are yours all the time.
+  Saving a
   per-game setting in Dolphin copies Thimsy's line for that game into the
   game's 6-letter file; Thimsy takes that copy out again when Wii Layouts is
   off or the profile it names is deleted. Motion the Cube cannot make (it has
