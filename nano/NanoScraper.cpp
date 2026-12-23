@@ -253,7 +253,8 @@ static bool curlToFile(const std::string& url,
     curl_easy_reset(h);   // options only: the open connections stay
     curl_easy_setopt(h, CURLOPT_URL, full.c_str());
     curl_easy_setopt(h, CURLOPT_PROTOCOLS_STR, "http,https");
-    curl_easy_setopt(h, CURLOPT_REDIR_PROTOCOLS_STR, "http,https");   // a redirect too
+    // A redirect too; a request that carries the logins is never sent on unencrypted.
+    curl_easy_setopt(h, CURLOPT_REDIR_PROTOCOLS_STR, getParams.empty() ? "http,https" : "https");
     curl_easy_setopt(h, CURLOPT_MAXFILESIZE_LARGE, maxBytes);
     curl_easy_setopt(h, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(h, CURLOPT_USERAGENT, "gammaos-nano-scraper");
@@ -552,7 +553,7 @@ static const off_t kHashMaxBytes = 128LL * 1024 * 1024;
 // ---------------------------------------------------------------------------
 // ScreenScraper's plain-text errors are in French: the known ones in the user's language, others as
 // sent. *gameOnly: about this game's request alone (not the service or the account).
-static std::string ssErrorText(const std::string& body, bool* gameOnly) {
+static std::string ssErrorText(const std::string& body, const Credentials& cred, bool* gameOnly) {
     std::string low;
     for (unsigned char c : body) low += (char)tolower(c);
     static const struct { const char* match; const char* text; bool game; } kKnown[] = {
@@ -572,6 +573,10 @@ static std::string ssErrorText(const std::string& body, bool* gameOnly) {
     *gameOnly = false;
     for (const auto& k : kKnown)
         if (low.find(k.match) != std::string::npos) { *gameOnly = k.game; return trDyn(k.text); }
+    // A reply that repeats the request (a proxy's error page) holds the logins: not shown, not kept.
+    for (const std::string& secret : {std::string("devpassword"), std::string("sspassword"), cred.ssDevPw, cred.ssPass})
+        if (!secret.empty() && (low.find(secret) != std::string::npos || body.find(secret) != std::string::npos))
+            return trDyn("ScreenScraper request failed");
     std::string t = body.size() > 120 ? body.substr(0, 120) : body;
     while (!t.empty() && (t.back() == '\n' || t.back() == '\r' || t.back() == ' ')) t.pop_back();
     return std::string(trDyn("ScreenScraper: ")) + t;
@@ -643,7 +648,7 @@ static ScrapeOutcome scrapeScreenScraper(const Credentials& cred,
             r.error = "No match";
         } else {
             bool gameOnly = false;
-            r.error = ssErrorText(body, &gameOnly);
+            r.error = ssErrorText(body, cred, &gameOnly);
             r.networkFail = !gameOnly;   // a request this game alone could not make is no outage
         }
         return r;
