@@ -47,8 +47,7 @@ void tp_bfi_init(tp_bfi* b, int64_t refresh_period_ns) {
 
 int tp_bfi_active(const tp_bfi* b) { return b->enabled && !b->menu_up && !b->disabled_for_launch; }
 
-/* The cadence starts again at the next flip: nothing held, nothing shown. */
-static void restart(tp_bfi* b) {
+void tp_bfi_restart(tp_bfi* b) {
     b->pending_id = 0;
     b->pending_at_ns = 0;
     b->shown_id = 0;
@@ -60,14 +59,14 @@ static void restart(tp_bfi* b) {
 void tp_bfi_set_enabled(tp_bfi* b, int enabled) {
     if (b->enabled == !!enabled) return;
     b->enabled = !!enabled;
-    restart(b);
+    tp_bfi_restart(b);
     if (!b->enabled) b->started_logged = 0;
 }
 
 void tp_bfi_set_menu_up(tp_bfi* b, int menu_up) {
     if (b->menu_up == !!menu_up) return;
     b->menu_up = !!menu_up;
-    restart(b);
+    tp_bfi_restart(b);
 }
 
 void tp_bfi_set_periods(tp_bfi* b, int64_t refresh_period_ns, int64_t content_period_ns) {

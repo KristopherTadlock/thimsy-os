@@ -207,6 +207,7 @@ TP_EXPORT EGLBoolean eglTerminate(EGLDisplay dpy) {
     if (dpy != EGL_NO_DISPLAY && !tp_g.forked) {
         pthread_mutex_lock(&tp_g.lock);
         if (dpy == tp_g.dpy) {
+            tp_bfi_teardown_locked(); /* its frame and its black, while the buffers and the fd are there */
             tp_menu_quad_forget_locked(); /* path (c)'s imports live on this display */
             tp_shade_teardown_locked("the game terminated its EGL display");
             tp_g.dpy = EGL_NO_DISPLAY;
@@ -1144,9 +1145,10 @@ void tp_colour_bfi_forget_locked(void) {
     s_bfi_colour.fd = -1;
 }
 
-int tp_colour_add_locked(drmModeAtomicReqPtr req, uint32_t crtc) {
+/* The kept plan for crtc, made when there is none; NULL without a CRTC or a device. */
+static const colour_plan* bfi_colour_plan_locked(uint32_t crtc) {
     colour_plan* p = &s_bfi_colour.plan;
-    if (crtc == 0 || tp_g.drm_fd < 0) return -1;
+    if (crtc == 0 || tp_g.drm_fd < 0) return NULL;
     if (!s_bfi_colour.valid || s_bfi_colour.fd != tp_g.drm_fd || s_bfi_colour.crtc != crtc) {
         uint32_t ctm_prop, gamma_prop;
         uint64_t gamma_size;
@@ -1170,7 +1172,17 @@ int tp_colour_add_locked(drmModeAtomicReqPtr req, uint32_t crtc) {
             p->set_gamma = 1;
         }
     }
-    return colour_plan_add(req, crtc, p);
+    return p;
+}
+
+int tp_colour_add_locked(drmModeAtomicReqPtr req, uint32_t crtc) {
+    const colour_plan* p = bfi_colour_plan_locked(crtc);
+    return p != NULL ? colour_plan_add(req, crtc, p) : -1;
+}
+
+int tp_colour_set_locked(uint32_t crtc) {
+    const colour_plan* p = bfi_colour_plan_locked(crtc);
+    return p != NULL && colour_plan_set(tp_g.drm_fd, crtc, p) ? 0 : -1;
 }
 
 int tp_stack_active_locked(void) { return s_stack.active; }
@@ -1719,8 +1731,10 @@ static int set_crtc_once(int fd, uint32_t crtc_id, uint32_t buffer_id, uint32_t 
         tp_shade_mode_changed_locked();
         tp_menu_mode_changed_locked();
     }
-    /* A frame shown by set-CRTC is not held: BFI's cadence counts it as shown content. */
-    if (r == 0 && buffer_id != 0 && tp_bfi_on_fast()) tp_bfi_passed_locked(mode_changed);
+    /* A frame shown by set-CRTC is not held: BFI's cadence counts it as shown content. The game's CRTC
+     * turned off takes no commit: BFI waits for the next frame, as after a new mode. */
+    if (r == 0 && tp_bfi_on_fast() && (buffer_id != 0 || crtc_id == tp_g.crtc_id))
+        tp_bfi_passed_locked(buffer_id == 0 || mode_changed);
     if (live) {
         if (modeset && r == 0)
             tp_menu_after_modeset_locked();
@@ -1743,6 +1757,7 @@ enum {
     PROP_OTHER,
     PROP_MODE_ID,
     PROP_FENCE, /* IN_FENCE_FD or OUT_FENCE_PTR: Black Frame Insertion never holds such a commit */
+    PROP_BLOB,  /* any other property that names a blob (CTM, GAMMA_LUT): nor one that sets it */
     PROP_RECT0  /* + 0..7: SRC_X ... CRTC_H */
 };
 
@@ -1780,6 +1795,8 @@ static int prop_kind(int fd, uint32_t prop_id) {
             int k;
             for (k = 0; k < 8; k++)
                 if (strcmp(p->name, kRectProps[k]) == 0) kind = PROP_RECT0 + k;
+            if (kind == PROP_OTHER && (p->flags & DRM_MODE_PROP_BLOB) && !(p->flags & DRM_MODE_PROP_IMMUTABLE))
+                kind = PROP_BLOB;
         }
         drmModeFreeProperty(p);
     }
@@ -1860,6 +1877,7 @@ TP_EXPORT int drmModeAtomicAddProperty(drmModeAtomicReqPtr req, uint32_t object_
          * plane does not fill the table with theirs (plane_is_primary is cached per plane, so this
          * is no ioctl per frame). */
         if (kind == PROP_FB_ID || kind == PROP_ROTATION || kind == PROP_MODE_ID || kind == PROP_FENCE ||
+            (kind == PROP_BLOB && value != 0) ||
             (kind >= PROP_RECT0 && plane_is_primary(tp_g.drm_fd, object_id))) {
             int i, slot = -1;
             for (i = 0; i < TP_REQ_MAX; i++) {
@@ -2146,10 +2164,22 @@ static int atomic_commit_once(int fd, drmModeAtomicReqPtr req, uint32_t flags, v
             sc.fence = 1;
             continue;
         }
+        if (kind == PROP_BLOB) {
+            if (e->value != 0) sc.fence = 1;
+            continue;
+        }
         if (kind == PROP_FB_ID && e->value != 0 &&
             (e->object_id == tp_g.mk.primary || e->object_id == tp_g.mk.game_plane))
             sc.menu_crtc = 1;
-        if (!plane_is_primary(fd, e->object_id)) continue;
+        if (!plane_is_primary(fd, e->object_id)) {
+            if (kind == PROP_FB_ID && e->value != 0) {
+                if (sc.other_fbs < TP_SCAN_OTHER_FBS)
+                    sc.other_fb[sc.other_fbs++] = (uint32_t)e->value;
+                else
+                    sc.fence = 1; /* more than are kept: not held, since one could go unnoticed */
+            }
+            continue;
+        }
         if (kind == PROP_FB_ID && e->value != 0) {
             sc.plane = e->object_id;
             sc.fb_prop = e->property_id;

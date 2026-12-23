@@ -94,6 +94,9 @@ void fk_crtc_refresh_mhz(uint32_t crtc_id, uint32_t mhz);
 /* While on, a non-blocking flip or commit on a CRTC whose last one has not landed (its vblank has
  * not passed) is refused with EBUSY and logged `busy crtc=<id>`; a blocking one waits for it. */
 void fk_strict_flips(int on);
+/* While on, drmWaitVBlank fails with EINVAL, a wait and a wake-up event alike (logged "no-vblank"), as
+ * it does while the CRTC is off. */
+void fk_refuse_vblank(int on);
 int fk_events_queued(void);
 /* drmHandleEvent's work, under another name: a game that reads the DRM fd itself and never calls
  * drmHandleEvent (the hook interposes that name only). evctx is a drmEventContextPtr. */

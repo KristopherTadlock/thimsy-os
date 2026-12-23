@@ -207,11 +207,14 @@ typedef struct {
     uint64_t game_value; /* as the game gave it: a framebuffer or mode by its first id (retarget.c) */
 } tp_req_prop;
 
+#define TP_SCAN_OTHER_FBS 4
+
 /* What the atomic interposer read from a game's request (interpose.c): the primary plane's FB_ID
  * (plane 0 when the request sets none), the game's MODE_ID, the primary plane's rectangle the
  * request sets itself (bit i of req_rect: property i of plane_rect), whether it sets a fence
- * (IN_FENCE_FD or OUT_FENCE_PTR: a commit that must go when the game makes it, never held), and
- * whether it puts a frame on the game's plane of the menu's own CRTC. */
+ * (IN_FENCE_FD or OUT_FENCE_PTR) or a property blob (the game may destroy it once the call returns):
+ * a commit that must go when the game makes it, never held; the framebuffers it puts on other planes;
+ * and whether it puts a frame on the game's plane of the menu's own CRTC. */
 typedef struct {
     uint32_t plane, fb_prop, game_fb;
     uint32_t mode_crtc, mode_prop;
@@ -219,6 +222,8 @@ typedef struct {
     uint32_t req_rect_plane;
     unsigned req_rect;
     int fence;
+    uint32_t other_fb[TP_SCAN_OTHER_FBS];
+    int other_fbs;
     int menu_crtc;
 } tp_atomic_scan;
 
@@ -370,10 +375,11 @@ typedef struct {
     uint32_t bfi_mode_w, bfi_mode_h;
     int64_t bfi_refresh_ns;
     uint32_t bfi_plane, bfi_fb_prop; /* an atomic game's primary plane and its FB_ID property */
-    int bfi_black_on;             /* the CRTC shows black (layer: the black buffer; ctm, gamma: the colour) */
+    int bfi_black_on;             /* bfi_crtc shows black (layer: the black buffer; ctm, gamma: the colour).
+                                   * With the colour it stays 1 until the colour is back, whatever shows */
     int bfi_black_mode;           /* the mode the black on screen was made in */
     int bfi_restore_tries;
-    int bfi_vbl_failed;           /* drmWaitVBlank failed: the thread ticks by the clock */
+    int bfi_vbl_failed;           /* the last drmWaitVBlank failed: the thread ticks by the clock */
     int64_t bfi_tick_ns;          /* by the clock: when the next tick is due */
     int64_t bfi_vbl_ns;           /* the last vblank seen (the thread's wait, or a wake-up event) */
     unsigned bfi_vbl_seq;
@@ -381,7 +387,7 @@ typedef struct {
     int64_t bfi_last_flip_ns;     /* the game's last held flip, for its frame period */
     int bfi_handle_seen;          /* the game calls drmHandleEvent: its events can be synthetic */
     int bfi_fallback_hold;        /* an event went untaken: held frames keep their own events */
-    int bfi_logged_mode_fallback, bfi_logged_hold, bfi_logged_fallback, bfi_logged_vbl;
+    int bfi_logged_mode_fallback, bfi_logged_hold, bfi_logged_fallback, bfi_logged_vbl, bfi_logged_wait;
     uint32_t bfi_black_handle, bfi_black_fb, bfi_black_w, bfi_black_h, bfi_black_format;
     double bfi_black_floor_made;
     uint32_t bfi_black_blob;      /* ctm or gamma: the black CTM or GAMMA_LUT blob, kept */
@@ -758,9 +764,14 @@ int tp_bfi_hold_atomic_locked(int fd, drmModeAtomicReqPtr req, uint32_t flags, v
                               const tp_atomic_scan* scan);
 /* After a held blocking atomic commit, without the lock: waits one vblank, as the commit would. */
 void tp_bfi_wait_after_hold(int fd);
-/* A game frame went through without being held while BFI is on (modeset: it set a mode). */
+/* A game frame went through without being held while BFI is on (modeset: it set a mode, or turned the
+ * CRTC off). A black made by the CRTC's colour is taken away here, since no such frame carries it. */
 void tp_bfi_passed_locked(int modeset);
-/* The game removed a framebuffer: a held frame on it is dropped (its event still sent). */
+/* The menu put its own frame, or the game's, on crtc_id's primary plane (path (d)): layer's black is no
+ * longer there, and putting the game's frame back for it would cover the menu. */
+void tp_bfi_primary_replaced_locked(uint32_t crtc_id);
+/* The game removed a framebuffer: a held frame that shows it, on any plane, is dropped (its event still
+ * sent). */
 void tp_bfi_fb_removed_locked(uint32_t fb_id);
 /* The hook's thread, without the lock: waits for the next vblank on BFI's CRTC. Returns its time
  * (monotonic ns) with *seq, or -1 when the wait failed. */
@@ -782,6 +793,9 @@ int tp_commit_game_req_locked(int fd, drmModeAtomicReqPtr req, uint32_t flags, v
 /* Adds the colour file's CTM and GAMMA_LUT for crtc to req (0, the identity, for a property the
  * file does not set), from a plan kept until the file changes. 0 when added. */
 int tp_colour_add_locked(drmModeAtomicReqPtr req, uint32_t crtc);
+/* The same colour put on crtc at once, by blocking property sets (a legacy game's CRTC too). 0 when
+ * the CRTC took it. */
+int tp_colour_set_locked(uint32_t crtc);
 void tp_colour_bfi_forget_locked(void);
 /* With tp_g.lock held: the hook's own state on the game's CRTC goes with its device or its lease (Refresh
  * Rate Lock's blob, the colour's, the fd still open), and after a re-target lit the screen, the colour

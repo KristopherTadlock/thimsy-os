@@ -601,11 +601,19 @@ static void test_bfi(void) {
     CHECK(tp_bfi_vblank(&b, 10 * p5996, &frame) == TP_BFI_SHOW_CONTENT && frame == f3 && f3 != f2,
           "menu close resumes with the first flip");
 
+    /* A mode set: nothing, not even black, until the next flip, which shows at once. */
+    tp_bfi_shown(&b, frame, 10 * p5996);
+    tp_bfi_flip(&b, 10 * p5996 + 1000, NULL, NULL);
+    tp_bfi_restart(&b);
+    CHECK(tp_bfi_vblank(&b, 11 * p5996, &frame) == TP_BFI_SHOW_NOTHING && b.pending_id == 0, "restart: nothing held");
+    f1 = tp_bfi_flip(&b, 11 * p5996 + 1000, NULL, NULL);
+    CHECK(tp_bfi_vblank(&b, 12 * p5996, &frame) == TP_BFI_SHOW_CONTENT && frame == f1, "restart: the next flip shows");
+
     /* Turned off: nothing; on again: the cadence starts afresh. */
     tp_bfi_set_enabled(&b, 0);
-    CHECK(tp_bfi_vblank(&b, 11 * p5996, &frame) == TP_BFI_SHOW_NOTHING && b.pending_id == 0, "off: nothing held");
+    CHECK(tp_bfi_vblank(&b, 13 * p5996, &frame) == TP_BFI_SHOW_NOTHING && b.pending_id == 0, "off: nothing held");
     tp_bfi_set_enabled(&b, 1);
-    CHECK(b.shown_id == 0 && tp_bfi_vblank(&b, 12 * p5996, &frame) == TP_BFI_SHOW_NOTHING, "on again: a fresh start");
+    CHECK(b.shown_id == 0 && tp_bfi_vblank(&b, 14 * p5996, &frame) == TP_BFI_SHOW_NOTHING, "on again: a fresh start");
 
     /* Misses: three within one second turn BFI off for the launch; spread out they do not. */
     CHECK(!tp_bfi_note_miss(&b, 50000000LL) && !tp_bfi_note_miss(&b, 60000000LL), "two misses keep bfi");

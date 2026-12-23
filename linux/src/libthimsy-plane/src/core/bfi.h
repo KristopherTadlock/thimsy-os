@@ -72,6 +72,9 @@ void tp_bfi_set_enabled(tp_bfi* b, int enabled);
 void tp_bfi_set_menu_up(tp_bfi* b, int menu_up);
 void tp_bfi_set_periods(tp_bfi* b, int64_t refresh_period_ns, int64_t content_period_ns);
 int tp_bfi_active(const tp_bfi* b);
+/* The cadence starts again at the next flip (the mode changed, or the CRTC went off): nothing held,
+ * nothing shown, and no black until then. */
+void tp_bfi_restart(tp_bfi* b);
 
 /* The first vblank strictly after t on the refresh grid anchored at the last vblank asked about
  * (t itself plus one refresh when no vblank is known yet). */
