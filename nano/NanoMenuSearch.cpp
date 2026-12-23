@@ -600,7 +600,7 @@ void NanoMenu::renderGlobalSearch() {
         const float kF = 16.0f;
         float ar, ag, ab; minimaAccent(ar, ag, ab);
         const float rw = (float)W, rh = (float)H;
-        const float sc = rh / 336.0f;
+        const float sc = fminf(rw, rh) / 336.0f;   // the short edge, as the Minima list
         const float pad = 10.0f * sc, btnPad = 12.0f * sc;
         const float rowH = fmaxf(30.0f * sc, nanodiscs::pickerRowPitch(W, H));   // a fingertip tall
         drawQuad(0.0f, 0.0f, rw, rh, 0.0f, 0.0f, 0.0f, 0.96f * a);

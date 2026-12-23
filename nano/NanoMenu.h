@@ -2777,6 +2777,7 @@ private:
     float  mAppGridScroll = 0.0f;                        // eased first visible row
     float  mAppGridHlX = 0.0f, mAppGridHlY = 0.0f;       // eased highlight cell (column, row)
     int  minimaListLevel(int** sel);                     // home list level: row count + live selection
+    size_t minimaRowKey(int i) const;                    // which row of that level this is (0 = none)
     bool minimaOptSubOpen() const;                       // the option panel lists its open submenu
     bool minimaPanelStep(bool optSrc, bool subOpen, int dir);   // side-panel list drag: one row
     bool minimaSliderStep(int steps);                    // side-panel slider: move by steps
@@ -2808,7 +2809,7 @@ private:
     bool    mListWrapSnap    = false;  // set by ndsNavHoriz on a wrap-around jump; the Minima list +
                                        // DSi submenu snap their scroll to the new end (no glide-through)
     float   mMinimaMarquee   = 0.0f;   // marquee offset (px) for a long selected label
-    int     mMinimaMarqueeSel = -1;    // which row the marquee offset belongs to (reset on change)
+    size_t  mMinimaMarqueeKey = 0;     // which row the marquee offset belongs to (minimaRowKey; reset on change)
     int64_t mMinimaMarqueeStart = 0;   // uptimeMillis when the current long label settled (start-pause)
     int     mMinimaPrevDepth = -1;     // last nav depth (root/category/submenu) for the slide+fade transition
     int     mMinimaTransDir  = 0;      // +1 drill / -1 back, for the horizontal slide direction
