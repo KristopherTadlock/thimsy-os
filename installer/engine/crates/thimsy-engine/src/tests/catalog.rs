@@ -26,6 +26,8 @@ fn files(extra: &[(&str, &str)]) -> Vec<(String, String)> {
 #[test]
 fn bundled_catalog_is_consistent() {
     let c = Catalog::bundled().unwrap();
+    let mut models = std::collections::HashSet::new();
+    let mut usb = std::collections::HashMap::new();
     for d in &c.devices {
         // Every device names every host explicitly or defaults to none.
         for h in [Host::Windows, Host::Macos, Host::Linux, Host::Android] {
@@ -40,13 +42,43 @@ fn bundled_catalog_is_consistent() {
         );
         // Buildable devices have a flash recipe and guides.
         if d.buildable() {
-            assert!(d.flash.is_some(), "{} builds but can't flash", d.id);
+            // Another method than spd would be refused only once it's built.
+            let method = d.flash.as_ref().map(|f| f.method.as_str());
+            assert_eq!(method, Some("spd"), "{} can't be flashed", d.id);
             assert!(
                 !d.guides.download_mode.is_empty(),
                 "{} lacks download-mode steps",
                 d.id
             );
             assert!(!d.guides.backup.is_empty(), "{} lacks backup steps", d.id);
+            let unlock = &d.guides.unlock;
+            assert!(
+                unlock.route == "none" || !unlock.steps.is_empty(),
+                "{} lacks unlock steps",
+                d.id
+            );
+        }
+        // What a build needs can be downloaded, or the user is told where
+        // it is.
+        for a in d.source.iter().flat_map(|s| &s.parts) {
+            assert!(!a.urls.is_empty() || a.note.is_some(), "{}", a.file);
+        }
+        for pkg in d.packages.values() {
+            let whole = !pkg.urls.is_empty();
+            let pieces = !pkg.parts.is_empty() && pkg.parts.iter().all(|p| !p.urls.is_empty());
+            assert!(whole || pieces || pkg.note.is_some(), "{}", pkg.file);
+            // Too small an estimate refuses the real package.
+            assert!(pkg.approx_size > 100 << 20, "{}", pkg.file);
+        }
+        // A device file copied from another's: `detect` names the first
+        // device with the model, and an ID's first mode and label.
+        if let Some(m) = &d.identify.adb_model {
+            assert!(models.insert(m), "{} has another's adb_model", d.id);
+        }
+        for u in &d.identify.usb {
+            let this = (&u.mode, &u.label);
+            let first = *usb.entry((u.vid, u.pid)).or_insert(this);
+            assert_eq!(first, this, "{}", d.id);
         }
         // Devices this version can't flash somewhere must explain why on that host.
         if d.install_on(Host::Macos) == InstallSupport::None {
@@ -176,6 +208,18 @@ fn unknown_values_and_misplaced_files_are_refused() {
         );
         refused("devices/d.yaml", &text, says);
     }
+    // PowerShell's Get-FileHash prints capitals, which no download matches.
+    let (low, capitals) = ("ab".repeat(32), "AB".repeat(32));
+    for (part, container) in [(&capitals, &low), (&low, &capitals)] {
+        let text = format!(
+            "{DEV}source: {{ id: s, name: S, kind: file, contains: f.pac, \
+             parts: [{{ id: p, file: f.pac, size: 1, sha256: \"{part}\" }}], \
+             container: {{ format: pac, size: 1, sha256: \"{container}\" }} }}\n"
+        );
+        refused("devices/d.yaml", &text, "64 lowercase hex digits");
+    }
+    let usb = "identify: { usb: [{ vid: 1, pid: 2, mode: downlaod, label: l }] }\n";
+    refused("devices/d.yaml", &format!("{DEV}{usb}"), "USB mode");
     refused("profiles/again.yaml", PROFILE, "duplicate profile heavy");
     refused("d.yaml", DEV, "d.yaml is not in a folder");
     let id = "must be a plain name";
