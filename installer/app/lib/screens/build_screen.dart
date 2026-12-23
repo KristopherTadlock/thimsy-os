@@ -67,7 +67,7 @@ class _BuildScreenState extends State<BuildScreen> {
     final s = context.watch<AppState>();
     final run = s.buildRun;
     final space = s.space;
-    final downloadsSize = space?.downloads ?? 0;
+    final downloadsSize = space?.deletableDownloads ?? 0;
     return StepPage(
       title: l.buildTitle,
       subtitle: l.buildSubtitle,

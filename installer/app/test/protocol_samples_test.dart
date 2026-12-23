@@ -209,7 +209,15 @@ void main() {
     final s = sample('space.jsonl');
     final info = s.of<SpaceEvent>().single.space;
     final raw = s.rawOf('space');
-    for (final f in ['need', 'free', 'ok', 'build_need', 'flash_need']) {
+    for (final f in [
+      'need',
+      'free',
+      'ok',
+      'build_need',
+      'flash_need',
+      'downloads',
+      'imported',
+    ]) {
       expect(raw, contains(f), reason: f);
     }
     expect(info.need, (raw['need'] as num).toInt());
@@ -217,6 +225,8 @@ void main() {
     expect(info.ok, raw['ok']);
     expect(info.buildNeed, (raw['build_need'] as num).toInt());
     expect(info.flashNeed, (raw['flash_need'] as num).toInt());
+    expect(info.downloads, (raw['downloads'] as num).toInt());
+    expect(info.imported, (raw['imported'] as num).toInt());
     expect(info.reason, raw['reason']);
     if (raw['reason'] != null) {
       expect([
