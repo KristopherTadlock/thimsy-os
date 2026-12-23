@@ -213,3 +213,57 @@ bypassed by injection, and nothing floors the test count.
 Static review plus wiring/CI tracing; no local build/run of this
 binary was performed for this review, mutation escapes are by
 reading, dedupe is by prior report text. No device run.
+
+## Addendum (second review pass)
+
+Additional escapes/drift from a parallel test-quality pass, same base:
+
+- **Empty browser publish never re-read** (`:352-354`): only the
+  generation bump to 9 is checked; leaving the previous
+  `emu:cog|...` line in place while bumping passes.
+- **Default priority tiers never crossed:** specific-vs-plain is
+  tested within RetroArch and RetroArch-vs-standalone with both
+  plain, but not specific-standalone vs plain-RetroArch — swapping
+  those precedence tiers passes. Also untested in `imageDefaultsFor`:
+  empty/directory core file (its own stat branch), malformed
+  `defaults` beside a good definition, empty `devices:{}` specific
+  default, `not_families` inside a default/core-options block.
+  `bySystem` discards output order; only NES/PSP assert
+  package/coreSo/intent emptiness, other picks could carry both.
+- **Core-options merging single-definition/single-core only**
+  (`:956-991`): deleting cross-definition dedup/first-value-wins,
+  dropping a second named core, or reversing multi-core order passes.
+  Empty core `.so`, empty/malformed `corename` untested; parser bad
+  table lacks `"options":{}` (production accepts it despite the
+  header's "entry with no options" refusal); `c[0].options[0]:978`
+  has no options-size assert.
+- **BIOS layout reuse/staleness:** slot assertions use `operator[]`
+  with no `slotDirs.size()` check (`:387-394`), extra slots pass;
+  reused `Layout` objects overwrite the same slot (`:483-499`,
+  `:1097-1113`), so deleting `slotDirs.clear()`/ScummVM clearing
+  passes. Duplicate-slot first-wins, `{card}` with no card and no
+  `no_card_dir`, hidden-definition slots untested.
+- **Beetle PSX HW fixture is opposite shipped behaviour:** fixture
+  hides only h700 and invents a `hardware`/`bios_skip` fallback
+  (`:945-954`), asserting sm8250/unknown get hardware (`:974-979`);
+  shipped hides h700/rk3326/rk3566 with one software-renderer entry,
+  sm8250/unknown get no core options. DoubleCherryGB likewise
+  invents `not_families:["tst"]` (shipped: never hidden); ports
+  defaults fixture drifts name/argv to `Ports`/`/bin/bash`.
+- **DS places "left alone" not asserted:** not-installed/other-package
+  check only `io.read` false (`:1167-1178`), no sentinel prefill, so
+  partial mutation before bailing passes; stale
+  `melonVersion`/`melonShader`/`azaharShader` never asserted;
+  seedless data-dir test comments "user definition" but writes to
+  the image dir (`:1136-1142`).
+- **Plain-file IO mode test masks `fchmod` deletion:** preserving
+  0600 (`:1230-1237`) is what umask already gives; 0666/0777
+  preservation, new-file mode, write-through-symlink, >16 MiB/FIFO/
+  directory reads, `mkdirs` over a file untested.
+- **Playlist/list details:** `shortName == "PM"` never asserted
+  (`:301-314`); multiple port definitions, multi-extension joining,
+  empty name→id, hidden/user port, and name-empty→id / user-origin
+  entries for pad/apps/browsers lists untested.
+  `romSeedPlainFoldersFor` false-checked for Flycast only with no
+  Flycast definition present (`:566-567`); writer-on-platform
+  negatives omit Joey64/ScummVM/SeedlessDS/`com.retroarch`.
