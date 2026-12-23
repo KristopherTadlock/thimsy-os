@@ -57,6 +57,7 @@ Tags in this document: **[V]** checked in code, binaries or docs; **[I]** inferr
    - The key comes from "gammaos-sharefs" plus the first 127 bytes of `/system/build.prop`, which is identical on every device with the same build, so the key can be derived from the public image.
    - The code comment says the key "differs per device". It doesn't.
    - Passwords are capped at 45 characters. The device runs permissive (`enforcing=0` on the kernel command line), so SELinux isn't protecting the property.
+   - Since lockdown58-5 (branch android-app-lockdown, untested on a device) they are files in `/data/system/thimsy_secrets` that only the system can open, up to 1024 bytes; an earlier build's property is moved there.
 7. **Not a storage volume:** missing from `StorageManager.getStorageVolumes()` and `getExternalFilesDirs()`, with no ExternalStorageProvider root.
    - Emulator storage pickers don't list it.
    - Nano's `/storage/<id>` ↔ `/mnt/media_rw/<id>` convention (`NanoLaunch.cpp:83,105,206`) doesn't hold.

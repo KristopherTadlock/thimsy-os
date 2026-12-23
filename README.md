@@ -149,6 +149,14 @@ trusts one access point: another router or Wi-Fi band asks again. SystemUI
 and Seedvault are never started in Nano mode, and Android backup runs in
 Android mode only. Android mode is unchanged.
 
+A computer must be allowed once before adb works, over USB or Wi-Fi: tick
+"Always" and it is not asked about again. Wireless Debugging takes a computer
+that was allowed over USB, or one paired in Android's Developer Options. When
+the screen can't be used, plug the computer in, run `adb devices`, and hold
+Volume Up and Volume Down for five seconds within a minute: the device buzzes
+and allows it. adb refuses connections from the device itself, so apps that
+work through adb on the device (Shizuku and the like) don't work.
+
 A wrong Wi-Fi password is now said so. Joining a network from Settings > Wi-Fi,
 the Internet Connection wizard or the first-boot setup shows what happened:
 "Wrong password" (and asks for the password again), "Network not found",
@@ -812,6 +820,14 @@ fixes GammaOS Nano bugs:
 
 - settings that are switches or choices, Performance Mode among them, opened
   as a 0-255 slider that did nothing;
+- any app could give the system Nano's orders, whatever they were, as the
+  device doesn't enforce SELinux: init now refuses an ordinary app's writes to
+  the system's properties; uninstalling, clearing data, updating and running
+  setup again need an order in a file that only the system can write; apps
+  can't create input devices; and the passwords of shares and scraper accounts
+  are files only the system can open, not properties. As root, `setprop
+  persist.thimsy.app_orders log` turns the first of these to logging, for
+  testing (OWNER_DECISIONS_45.md, lockdown58; not tried on a device yet);
 - Nano's settings had no Fan Speed; they get Fan Speed, and Secondary Display
   Apps for devices with a second screen;
 - in the ES-DE theme the X, Y, shoulder, trigger and stick-click buttons its

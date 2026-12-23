@@ -8,7 +8,7 @@ Built 2026-11-21 from the plan docs in this folder, each checked against the REA
    - Update libsmb2 to 6.3.2.
    - Rename over an existing file, and SMB2 FLUSH on fsync.
    - A `statfs` fallback instead of reporting 0 bytes free.
-   - Passwords out of properties: Keystore, AES-GCM, store only the NT hash.
+   - Passwords out of properties: done as files only the system can open (lockdown58-5, untested); Keystore, AES-GCM and storing only the NT hash are not.
    - `PR_SET_DUMPABLE` off.
    - A README section on Network Shares.
    - **(decide)** OK to ship this in the next build, ahead of the rest of the plan?
@@ -25,6 +25,22 @@ Built 2026-11-21 from the plan docs in this folder, each checked against the REA
    - Launch diagnostics: config generation token, rejected-launch reasons.
 4. **Multi-device support** (multi_device_plan.md). Phase 0 (facts from one firmware image per chipset family, no hardware needed) and the owner's decisions 1-6 (first device after the Cube, shared system image, devices without odm, scope, BROM unlock and patched SPLs, hardware) come before any code.
 5. **Linux handhelds** (linux_handheld_plan.md). Decided 2026-11-25: a Thimsy Base (Buildroot, mainline kernel, Thimsy's own U-Boot, BusyBox init), a 3 s cold boot on RK3566, and ROCKNIX's coverage as the first goal, reached by "Thimsy Base + importer" (`thimsy-import` tracks ROCKNIX's hardware layer; families arrive in waves 0 to 4; decision 21). **SD-only (owner, 2026-11-25):** the Linux install never writes internal storage and erasing Android is dropped; writing a bootloader with a verified backup is deferred to later, so the Qualcomm families (wave 3) wait. Phase 0 spikes (the ARC-D's three SD-only routes, FlipBase ported to the ARC, the Panfrost and libmali A/B, the rotation contract, a `thimsy-padd` prototype) and the open decisions 2, 4 and 11 (first device, display stack, GPU driver: the most stable driver ships first), with 7 (the order of the six plans), 22 (kernel per family) and 23 (input), come before any code. Decision 18 (BL31) is decided for RK3566: the unit's own vendor BL31, as FlipBase does.
+
+## App lockdown (branch android-app-lockdown, OWNER_DECISIONS_45 lockdown58): done in the code, host-tested only, not built or tried on a device
+If a shipped app stops working after this: as root, `setprop persist.thimsy.app_orders log` lets ordinary apps' property writes through and logs them (`dmesg | grep "app orders"`); set it to an empty value to refuse them again. Send the log lines: the property they name belongs in the policy. Root only, for testing; there is no menu row.
+- [ ] 1. Boot to Nano; a first setup on a wiped device runs to its end, and the next boot does not run it again.
+- [ ] 2. Every Quick Settings tile, the keyboard in Nano, the fan, the lights (GammaRGB, Primary Lights), Button Map: each does what it did. Then start each emulator once. After that, as root, `dmesg | grep -E "not for an ordinary app|app orders"`. Pass: no line about an app Thimsy ships (Android's own apps, a game store's included, may have some: stock Android refuses the same writes).
+- [ ] 3. USB debugging: plug in a computer. Pass: Nano asks; Allow with "Always" ticked; a replug and a reboot do not ask again.
+- [ ] 4. A key without the screen: on a computer that is not allowed yet, `adb devices` (unauthorized), then hold Volume Up and Volume Down for 5 s within a minute. Pass: a buzz and a tone, `adb devices` lists the device, no accessibility service came on. Try it at Nano's home, in a game, and with Controller Enable on: a device whose volume keys are held by gammapad or by Nano's own grab (`persist.gammaos.nano.grab_input`) may not see them. The volume may move with the hold; that is fine.
+- [ ] 5. `adb tcpip 5555`, then `adb connect` from the allowed computer. Pass: it works. From an app on the device (a terminal app with an adb client) to 127.0.0.1 and to the device's own address: refused.
+- [ ] 6. Wireless Debugging: pair in Android's Developer Options, connect; its text in Nano says how.
+- [ ] 7. Controllers: the built-in one, one over USB and one over Bluetooth, touch mapping, Merge Controllers. `ls -lZ /dev/uinput`. Pass: `crw-rw---- uhid uhid` (a vendor's ueventd rule may win: say so if it does), everything as before.
+- [ ] 8. Uninstall an app, and clear one's data, from Nano. Pass: both happen. An update from Nano, and one from the Updater app: both start; pull no plug. On a device with two slots: `adb shell update_engine_client --follow` is refused as the shell user, and prints a status after `adb root` (Ctrl-C ends it).
+- [ ] 9. Setup again from its row (the setup rerun), once left to end and once with a restart in its middle. Pass: it ends, and does not run at the boot after. `adb shell am start -n org.lineageos.setupwizard/.FinishActivity` as the shell user: refused (Permission Denial).
+- [ ] 10. Factory Reset and Restore Default Settings, from the home and from the Quick Menu. Pass: Nano asks, Cancel first, then Android's page opens. Go on only on a device that may be erased.
+- [ ] 11. Passwords: with a share and a ScreenScraper account from the earlier build, update without typing them again. Pass: the share mounts, a scrape signs in, `getprop | grep -E "share.*pass|sspass|tgdbkey"` shows empty values, and as root `ls -l /data/system/thimsy_secrets` shows `-rw------- system system`. Change a password in Nano and in Settings; delete the share: its file goes.
+- [ ] 12. SeedlessDS and Joey64: a game from the card starts without a question about files; `getprop | grep card_groups` shows 1 for both.
+- Not done: the image's own signing keys and signed updates (lockdown58, what is left); the Linux build has its own work for this.
 
 ## Owner's test 54 findings (2026-12-18, OWNER_DECISIONS_45 owner54): fixed in the code, host-tested only, not tried on the Cube
 - [ ] 1. APKs: open an APK from a file manager (and from a browser download). Pass: the package installer opens at once, no chooser, hakuX not offered. Other files (an Xbox ISO) still offer hakuX (owner54-1).

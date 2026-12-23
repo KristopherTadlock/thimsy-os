@@ -1,0 +1,62 @@
+# Runs the host tests of the Android build (tests/run.sh quick) on Ubuntu: the Python checks, and the
+# pure C++ and Java parts of the AOSP patch compiled with g++ and javac and run. It fetches the few
+# base files they read, applies the patch to them and compiles no AOSP. Nothing here needs a device.
+name: Host tests
+
+on:
+  push:
+    branches: [padmerge56, "android-*"]
+  workflow_dispatch:
+
+# Read-only token: nothing here pushes, comments or releases.
+permissions:
+  contents: read
+
+concurrency:
+  group: host-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  host:
+    name: Host tests (Ubuntu 24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      # Pinned to a full commit SHA, as installer.yml's "Pinned actions" job checks for every workflow.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Install the build and test libraries
+        run: |
+          sudo apt-get update -q
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
+            build-essential openjdk-21-jdk-headless python3 python3-pil util-linux \
+            libssl-dev zlib1g-dev libpng-dev libfreetype-dev device-tree-compiler e2fsprogs \
+            clang libc++-dev
+
+      # Ubuntu 24.04 lets AppArmor refuse the capabilities of an unprivileged user namespace, which some
+      # tests mount with.
+      - name: Allow user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Fetch the pinned base's files
+        run: python3 scripts/fetch_aosp_base.py "$RUNNER_TEMP/aosp.git"
+
+      - name: The patch applies to the pinned base
+        env:
+          AOSP_GIT: ${{ runner.temp }}/aosp.git
+        run: python3 scripts/make_test_aosp_tree.py --check
+
+      # By name, so that the log shows that each ran and none was skipped.
+      - name: The app lockdown's tests
+        env:
+          AOSP_GIT: ${{ runner.temp }}/aosp.git
+          THIMSY_REQUIRE_AOSP: "1"
+        run: tests/run.sh quick -v -k app_lockdown
+
+      - name: Quick tests
+        env:
+          AOSP_GIT: ${{ runner.temp }}/aosp.git
+          THIMSY_REQUIRE_AOSP: "1"
+        run: tests/run.sh quick

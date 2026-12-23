@@ -41,8 +41,22 @@ EXTRA_DIRS = (
     "frameworks/base/services/core/java/com/android/server/policy",
     "frameworks/base/data/keyboards",
     "libcore/json/src/main/java/org/json",
+    # Who may set which property (tests/unit/test_app_lockdown_guard.py).
+    "system/sepolicy/private",
+    "system/sepolicy/public",
+    "device/lineage/sepolicy/common/private",
+    "device/phh/treble/sepolicy",
+    # The C library host modules are compiled with (tests/unit/test_app_lockdown_host_headers.py).
+    "prebuilts/gcc/linux-x86/host/x86_64-linux-glibc2.17-4.8/sysroot/usr/include",
 )
-EXTRA_FILES = ("frameworks/base/core/java/android/view/KeyEvent.java",)
+EXTRA_FILES = (
+    "frameworks/base/core/java/android/view/KeyEvent.java",
+    "frameworks/base/core/java/com/android/internal/os/ZygoteInit.java",
+    "packages/apps/GammaScreenMapper/AndroidManifest.xml",   # whose app the touch maps are
+    "frameworks/base/cmds/gammaos-sharefs/gammaos-sharefs.rc",   # when a share starts
+    "packages/apps/Settings/AndroidManifest.xml",   # who calls update_engine: apps that are system
+    "packages/apps/Updater/app/src/main/AndroidManifest.xml",
+)
 
 
 class Failure(Exception):
@@ -84,7 +98,11 @@ class Git:
 
 def touched_paths(git):
     """Every path the patch touches (git apply --numstat -z; a rename gives both names)."""
-    data = git.run("apply", "--numstat", "-z", PATCH).stdout.split(b"\0")
+    return parse_numstat(git.run("apply", "--numstat", "-z", PATCH).stdout)
+
+
+def parse_numstat(listing):
+    data = listing.split(b"\0")
     paths, i = [], 0
     while i < len(data):
         rec = data[i]
