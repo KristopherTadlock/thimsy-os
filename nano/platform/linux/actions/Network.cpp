@@ -678,8 +678,9 @@ class LinuxNetwork : public nanoplat::Network {
         for (const Wpa::Saved& s : w.listNetworks())
             if (s.ssid == ssid) { id = s.id; break; }
         // A saved WEP network joined with other security is made anew: wpa_supplicant uses any WEP key
-        // still set on a network whose key_mgmt is NONE, so an open network would never connect.
-        const int replaced = security != 1 && id >= 0 && hasWepKey(w, id) ? id : -1;
+        // still set on a network whose key_mgmt is NONE, so an open network would never connect. So is
+        // an Enhanced Open one: it asks for protected frames, which a router without them refuses.
+        const int replaced = id >= 0 && keepsOldSecurity(w, id, security) ? id : -1;
         if (replaced >= 0) id = -1;
         bool added = false;
         if (id < 0) {
@@ -733,7 +734,7 @@ class LinuxNetwork : public nanoplat::Network {
             }
         }
         if (replaced >= 0 && !w.ok("REMOVE_NETWORK " + std::to_string(replaced)))
-            ALOGW("Wi-Fi join: the old WEP network %d was not removed", replaced);
+            ALOGW("Wi-Fi join: the old network %d was not removed", replaced);
         const std::string select = "SELECT_NETWORK " + std::to_string(id);
         startWatch(ssid);
         (void)w.ok(select);
@@ -1044,12 +1045,15 @@ class LinuxNetwork : public nanoplat::Network {
         return watch_.tally.ssid() == ssid ? watch_.tally.fail() : nanowifi::Fail::None;
     }
 
-    // The saved network `id` is a WEP one (as wifiLists reads it).
-    static bool hasWepKey(Wpa& w, int id) {
+    // The saved network `id` is a WEP or an Enhanced Open one (as wifiLists reads it) and `security` is
+    // another: what join sets would leave the old kind's key or its ieee80211w=2 on it.
+    static bool keepsOldSecurity(Wpa& w, int id, int security) {
         const std::string get = "GET_NETWORK " + std::to_string(id);
         std::string km, wep;
-        return w.request(get + " key_mgmt", &km) && trim(km) == "NONE" && w.request(get + " wep_key0", &wep) &&
-               !isFail(wep) && !trim(wep).empty();
+        if (!w.request(get + " key_mgmt", &km)) return false;
+        if (trim(km) == "OWE") return security != 4;
+        return security != 1 && trim(km) == "NONE" && w.request(get + " wep_key0", &wep) && !isFail(wep) &&
+               !trim(wep).empty();
     }
 
     // Looks for `ms` at most, the requests' own time included: each takes wpaReplyMs when the daemon is

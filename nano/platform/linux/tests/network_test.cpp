@@ -1534,6 +1534,27 @@ TEST_F(NetworkTest, AWepNetworkJoinedAsOpenIsMadeAnew) {
     EXPECT_EQ(wpa.count("SET_NETWORK 0 wep_key0 0123456789"), 1);
 }
 
+// An Enhanced Open network whose router now has a password: ieee80211w=2 must not stay on it.
+TEST_F(NetworkTest, AnEnhancedOpenNetworkJoinedWithAPasswordIsMadeAnew) {
+    FakeWpaD wpa(sock(), [&](const std::string& c) -> std::string {
+        if (c == "LIST_NETWORKS") return std::string(kListHeader) + "0\tHome\tany\t\n";
+        if (c == "GET_NETWORK 0 key_mgmt") return "OWE";
+        if (c == "ADD_NETWORK") return "4\n";
+        if (c == "STATUS") return "wpa_state=COMPLETED\nssid=Home\nid=4\n";
+        return "";
+    });
+    ASSERT_TRUE(wpa.ok());
+    auto n = make();
+    EXPECT_FALSE(n->joinWifi("Home", 2, "password", true));   // false: the command did not fail
+    EXPECT_EQ(wpa.count("SET_NETWORK 4 key_mgmt WPA-PSK"), 1);
+    EXPECT_EQ(wpa.count("SET_NETWORK 0"), 0);
+    EXPECT_EQ(wpa.count("REMOVE_NETWORK 0"), 1);
+    // Joined as Enhanced Open again, it is the saved network.
+    EXPECT_FALSE(n->joinWifi("Home", 4, "", true));
+    EXPECT_EQ(wpa.count("SET_NETWORK 0 key_mgmt OWE"), 1);
+    EXPECT_EQ(wpa.count("REMOVE_NETWORK 0"), 1);
+}
+
 // PR 160: the first join on a device without a record. A refused key then forgets the network: the
 // record's first reading takes only the networks saved before the join as connected.
 TEST_F(NetworkTest, TheFirstJoinWithoutARecordNeverConnected) {
