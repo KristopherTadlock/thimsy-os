@@ -29,7 +29,7 @@
 // .ldci left as it is, and a disc's own file to an emulator that does not), the game's variables
 // (pads, System Language, THIMSY_OUTPUT while docked; no ALSA_CARD), launch.json and the session's
 // request (the hand-off), RetroArch's append config (the autoconfig folder, the BIOS folder, the
-// ports pinned from padd's players) and the autoconfig links; the fork stays the test switch's.
+// players' devices in SDL's order, and no port of theirs) and the autoconfig links; the fork stays the test switch's.
 
 #include "Launcher.h"
 
@@ -2114,8 +2114,8 @@ TEST_F(LauncherTest, TheLaunchIsHandedToTheSession) {
     EXPECT_EQ(joined, options.retroarch + " " + raArgs(rom));
     EXPECT_EQ(v.find("env")->getString("LANG"), "es_ES.UTF-8");
     const std::string appendText = compat_test::readFile(append);
-    EXPECT_NE(appendText.find("input_player1_reserved_device = \"5448:0001 Thimsy Gamepad\""), std::string::npos)
-            << appendText;
+    EXPECT_EQ(appendText.find("input_player"), std::string::npos) << appendText;   // the ports are not a launch's
+    EXPECT_EQ(v.find("env")->getString("SDL_JOYSTICK_DEVICE"), "/dev/input/event4");
     EXPECT_NE(appendText.find("joypad_autoconfig_dir = \"" + options.runDir + "/ra-autoconfig\""), std::string::npos);
     EXPECT_EQ(access((options.runDir + "/launch.json.tmp").c_str(), F_OK), -1);   // renamed into place
     EXPECT_EQ(nanolinux::launcher::leaveQueued(&pid), Leave::NoLaunch);
