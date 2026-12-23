@@ -401,8 +401,10 @@ TP_EXPORT int thimsy_plane_turn_fd(int fd, int how) {
         return 0;
     }
     if (launch_deg() == 0) {
-        /* Nothing to turn, and the program's requests go on as they are; the registration is there for a
-         * live orientation only, which reads the planes then. */
+        /* Nothing to turn, and the program's requests go on as they are: the registration is there for a
+         * live orientation, which reads the planes then, and for a global shader, a screenshot or Black Frame
+         * Insertion, which make the hook's own GL when they first need it. */
+        if (how == THIMSY_TURN_ON) tp_shade_own_allow_locked();
         pthread_mutex_unlock(&tp_g.lock);
         return 1;
     }

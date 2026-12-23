@@ -53,6 +53,7 @@ for turn in 90 180 270; do
 		run mesa $turn $path recreate
 	done
 done
+run mesa 0 none shader
 run mesa 90 plane live
 run mesa 180 plane live
 run legacy 90 plane restore

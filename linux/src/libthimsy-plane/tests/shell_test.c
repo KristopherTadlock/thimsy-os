@@ -109,6 +109,7 @@
  *   turn_fd_new_swapchain  another size and kind of buffer, asked again
  *   turn_fd_reused_number, turn_fd_two_numbers  the descriptor's number and its file
  *   turn_fd_menu, turn_fd_shader, turn_fd_bfi, turn_fd_shot  each over a program with no EGL display
+ *   turn_fd_shader_unturned, turn_fd_shot_unturned  the same where nothing is turned (a monitor)
  *   turn_fd_live    `rotation` during the game: the next frame, by the plane, fitted; and by the copy
  *   turn_fd_live_unturned  the same on a landscape panel, and back
  *   turn_fd_copy_fails  no plane and no copy: the commit fails, nothing is shown sideways
@@ -4027,7 +4028,9 @@ static void scenario_turn_fd_menu(void) {
     no_violations();
 }
 
-static void vk_shader_case(uint64_t mod, uint32_t plane, uint32_t want_w, uint32_t want_h) {
+/* copied: the turned copy's three buffers come before the shader's three. */
+static void vk_shader_case(uint64_t mod, uint32_t plane, int copied, uint32_t want_w, uint32_t want_h, uint32_t crtc_w,
+                           uint32_t crtc_h) {
     vk_game v;
     uint32_t w = 0, h = 0, fb = 0;
     int i, ok = 0, bos;
@@ -4037,12 +4040,12 @@ static void vk_shader_case(uint64_t mod, uint32_t plane, uint32_t want_w, uint32
         CHECK(vk_flip(&v, i) == 0, "frame %d", i);
         bos = fk_gbm_live_bos();
         fb = fk_plane_fb(plane);
-        /* The copy alone has three buffers; the shader's ring brings three more. */
-        ok = fb != 0 && !is_game_fb(&v.g, fb) && bos >= (plane == CLUSTER0 ? 3 : 6);
+        ok = fb != 0 && !is_game_fb(&v.g, fb) && bos >= (copied ? 6 : 3);
         if (!ok) sleep_ms(20);
     }
     CHECK(ok && fk_fb_size(fb, &w, &h) && w == want_w && h == want_h, "shaded: %ux%u\n%s", w, h, fk_log());
-    CHECK(fk_log_count("refused") == 0 && fk_plane_prop(plane, "CRTC_W") == 480 && fk_plane_prop(plane, "CRTC_H") == 640,
+    CHECK(fk_log_count("refused") == 0 && fk_plane_prop(plane, "CRTC_W") == crtc_w &&
+              fk_plane_prop(plane, "CRTC_H") == crtc_h,
           "over the whole panel:\n%s", fk_log());
     no_violations();
 }
@@ -4051,14 +4054,36 @@ static void scenario_turn_fd_shader(void) {
     setenv("THIMSY_PANEL_ROTATION", "90", 1);
     unsetenv("THIMSY_OVERLAY_SOCK");
     dev_arc_turns();
-    vk_shader_case(FK_AFBC_MOD, CLUSTER0, 640, 480);
+    vk_shader_case(FK_AFBC_MOD, CLUSTER0, 0, 640, 480, 480, 640);
 }
 
 static void scenario_turn_fd_shader_copy(void) {
     setenv("THIMSY_PANEL_ROTATION", "90", 1);
     unsetenv("THIMSY_OVERLAY_SOCK");
     dev_no_turn();
-    vk_shader_case(DRM_FORMAT_MOD_LINEAR, ESMART0, 480, 640);
+    vk_shader_case(DRM_FORMAT_MOD_LINEAR, ESMART0, 1, 480, 640, 480, 640);
+}
+
+/* A landscape output: nothing to turn. */
+static void dev_unturned(void) {
+    fk_plane p;
+    fk_reset("rockchip");
+    fk_add_crtc(CRTC, 640, 480, 60);
+    p = plane(ESMART0, 1, 1, 1);
+    p.crtc_id = CRTC;
+    p.can_scale = p.strict = 1;
+    p.rotations = DRM_MODE_ROTATE_0;
+    fk_add_plane(&p);
+    fk_add_connector(70, DRM_MODE_CONNECTOR_DSI, 1, 1);
+    fk_add_connector_mode(70, 640, 480, 60, 1);
+}
+
+/* A Vulkan program on a monitor: the shader has the hook's own GL there too. */
+static void scenario_turn_fd_shader_unturned(void) {
+    setenv("THIMSY_PANEL_ROTATION", "0", 1);
+    unsetenv("THIMSY_OVERLAY_SOCK");
+    dev_unturned();
+    vk_shader_case(DRM_FORMAT_MOD_LINEAR, ESMART0, 0, 640, 480, 640, 480);
 }
 
 static void scenario_turn_fd_bfi(void) {
@@ -4126,6 +4151,12 @@ static void scenario_turn_fd_shot_copy(void) {
     vk_shot_case(DRM_FORMAT_MOD_LINEAR);
 }
 
+static void scenario_turn_fd_shot_unturned(void) {
+    setenv("THIMSY_PANEL_ROTATION", "0", 1);
+    dev_unturned();
+    vk_shot_case(DRM_FORMAT_MOD_LINEAR);
+}
+
 static void scenario_turn_fd_live(void) {
     vk_game v;
     setenv("THIMSY_PANEL_ROTATION", "90", 1);
@@ -4155,18 +4186,7 @@ static void scenario_turn_fd_live_unturned(void) {
     vk_game v;
     setenv("THIMSY_PANEL_ROTATION", "0", 1);
     unsetenv("THIMSY_OVERLAY_SOCK");
-    fk_reset("rockchip");
-    {
-        fk_plane p;
-        fk_add_crtc(CRTC, 640, 480, 60);
-        p = plane(ESMART0, 1, 1, 1);
-        p.crtc_id = CRTC;
-        p.can_scale = p.strict = 1;
-        p.rotations = DRM_MODE_ROTATE_0;
-        fk_add_plane(&p);
-        fk_add_connector(70, DRM_MODE_CONNECTOR_DSI, 1, 1);
-        fk_add_connector_mode(70, 640, 480, 60, 1);
-    }
+    dev_unturned();
     CHECK(vk_start(&v, DRM_FORMAT_MOD_LINEAR) && is_game_fb(&v.g, fk_plane_fb(ESMART0)), "started:\n%s", fk_log());
     thimsy_plane_set_rotation(90);
     CHECK(vk_flip(&v, 0) == 0 && !is_game_fb(&v.g, fk_plane_fb(ESMART0)) && fk_plane_prop(ESMART0, "CRTC_W") == 640,
@@ -4522,9 +4542,11 @@ static const scenario kScenarios[] = {
     {"turn_fd_menu", scenario_turn_fd_menu},
     {"turn_fd_shader", scenario_turn_fd_shader},
     {"turn_fd_shader_copy", scenario_turn_fd_shader_copy},
+    {"turn_fd_shader_unturned", scenario_turn_fd_shader_unturned},
     {"turn_fd_bfi", scenario_turn_fd_bfi},
     {"turn_fd_shot", scenario_turn_fd_shot},
     {"turn_fd_shot_copy", scenario_turn_fd_shot_copy},
+    {"turn_fd_shot_unturned", scenario_turn_fd_shot_unturned},
     {"turn_fd_live", scenario_turn_fd_live},
     {"turn_fd_live_unturned", scenario_turn_fd_live_unturned},
     {"turn_fd_copy_fails", scenario_turn_fd_copy_fails},
