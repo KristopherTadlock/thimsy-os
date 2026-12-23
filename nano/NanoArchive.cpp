@@ -839,24 +839,23 @@ ExtractResult extract(const std::string& archive, const std::string& inner, cons
     if (res.needBytes > k7zBlockCap) { res.err = Err::BlockTooBig; return res; }
     res.needBytes = 0;
 
-    if (!nanoshared::mayWriteIn(newFolder ? parentOf(dest) : dest)) {   // a link into Nano's own places
-        res.err = Err::Write;
-        res.detail = dest + ": " + strerror(errno);
-        return res;
-    }
-    unique_fd root;
-    if (!newFolder) {
-        root.reset(open(dest.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
-        if (!root.ok()) { res.err = Err::Write; res.detail = dest + ": " + strerror(errno); return res; }
+    // The folder extracted into, or the one the new folder goes in: looked up once, so that a link put in
+    // its place later leads nowhere. openFolder refuses one into Nano's own places.
+    const std::string spaceDir = newFolder ? parentOf(dest) : dest;
+    unique_fd parent, root;
+    {
+        unique_fd at(nanoshared::openFolder(spaceDir));
+        const int fd = at.ok() ? openat(at.get(), ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC) : -1;
+        if (fd < 0) { res.err = Err::Write; res.detail = spaceDir + ": " + strerror(errno); return res; }
+        (newFolder ? parent : root).reset(fd);
     }
 
     // Room for everything that will be written, before anything is: each file rounded up to the
     // drive's cluster, a cluster per folder, and the margin. Files that are already there are not
     // counted, since they are skipped (a folder being created has none).
-    const std::string spaceDir = newFolder ? parentOf(dest) : dest;
     uint64_t cluster = 4096, avail = 0;
     struct statvfs vfs;
-    const bool known = statvfs(spaceDir.c_str(), &vfs) == 0;
+    const bool known = fstatvfs((newFolder ? parent : root).get(), &vfs) == 0;
     if (known) {
         if (vfs.f_bsize) cluster = (uint64_t)vfs.f_bsize;
         avail = (uint64_t)vfs.f_bavail * (uint64_t)vfs.f_frsize;
@@ -901,11 +900,8 @@ ExtractResult extract(const std::string& archive, const std::string& inner, cons
     prog.total.store(total, std::memory_order_relaxed);
     if (prog.notify) prog.notify();
 
-    unique_fd parent;
     std::string madeName;
     if (newFolder) {
-        parent.reset(open(parentOf(dest).c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
-        if (!parent.ok()) { res.err = Err::Write; res.detail = parentOf(dest) + ": " + strerror(errno); return res; }
         for (int n = 1; n < 1000 && madeName.empty(); n++) {
             const std::string cand = n == 1 ? baseOf(dest) : baseOf(dest) + " (" + std::to_string(n) + ")";
             if (mkdirat(parent.get(), cand.c_str(), 0775) == 0) madeName = cand;
