@@ -35,6 +35,7 @@
 #include "NanoPadMerge.h"
 #include "NanoPadRemap.h"
 #include "NanoPadStandard.h"
+#include "NanoPadTransform.h"
 #include "NanoSystemsHeal.h"
 
 namespace android {
@@ -156,6 +157,15 @@ int jsonCode(const njson::Value* v, bool android) {
 void addSend(PadModel* m, const Input& in, Phys p) {
     for (const auto& s : m->sends) if (s.first == in && s.second == p) return;
     m->sends.emplace_back(in, p);
+}
+
+// One half of an axis: its Android id and its ABS code (-1: none).
+void addAxisSends(PadModel* m, int android, int evdev, int dir, Phys p) {
+    if (android >= 0) addSend(m, Input::axis(android, dir), p);
+    // Android's joystick mapper reports LTRIGGER as BRAKE too, and RTRIGGER as GAS.
+    if (android == aaxis::kLTrigger) addSend(m, Input::axis(aaxis::kBrake, dir), p);
+    if (android == aaxis::kRTrigger) addSend(m, Input::axis(aaxis::kGas, dir), p);
+    if (evdev >= 0) addSend(m, Input::evAbs(evdev, dir), p);
 }
 
 }  // namespace
@@ -409,11 +419,7 @@ PadModel padModel(const PadSpec& src, const GamepadState& gp) {
             int evdev = a.evdev, android = a.android;
             if (gp.running && !virtualAxis(p, &evdev, &android)) continue;
             // A trigger reads 0 at rest: only its positive half exists on the device.
-            if (android >= 0) addSend(&m, Input::axis(android, dir), p);
-            // Android's joystick mapper reports LTRIGGER as BRAKE too, and RTRIGGER as GAS.
-            if (android == aaxis::kLTrigger) addSend(&m, Input::axis(aaxis::kBrake, dir), p);
-            if (android == aaxis::kRTrigger) addSend(&m, Input::axis(aaxis::kGas, dir), p);
-            if (evdev >= 0) addSend(&m, Input::evAbs(evdev, dir), p);
+            addAxisSends(&m, android, evdev, dir, p);
         }
     }
     // A trigger with an axis and no key: Nano and drastic-nano press BTN_TL2 / BTN_TR2 from the axis
@@ -1215,6 +1221,116 @@ PadModel asGamesSee(const PadModel& pad, const std::string& remap) {
     return m;
 }
 
+// The axes of the pad rules' code space (NanoPadTransform.h) and the controls that move them.
+struct RuleAxis { int code; Phys neg, pos; };
+const RuleAxis kRuleAxes[] = {
+    {padxform::kAbsX, Phys::LLeft, Phys::LRight},     {padxform::kAbsY, Phys::LUp, Phys::LDown},
+    {padxform::kAbsRX, Phys::RLeft, Phys::RRight},    {padxform::kAbsRY, Phys::RUp, Phys::RDown},
+    {padxform::kAbsZ, Phys::kCount, Phys::L2},        {padxform::kAbsRZ, Phys::kCount, Phys::R2},
+    {padxform::kAbsHat0X, Phys::DLeft, Phys::DRight}, {padxform::kAbsHat0Y, Phys::DUp, Phys::DDown},
+};
+
+// The axis a rule names on gammapad's virtual pad, in that space: its right stick is ABS_Z and ABS_RZ and
+// its triggers ABS_BRAKE and ABS_GAS. It has no ABS_RX and ABS_RY, and gammapad ignores them: -1.
+int gammapadRuleAxis(int code) {
+    switch (code) {
+        case padxform::kAbsZ: return padxform::kAbsRX;
+        case padxform::kAbsRZ: return padxform::kAbsRY;
+        case padxform::kAbsBrake: return padxform::kAbsZ;
+        case padxform::kAbsGas: return padxform::kAbsRZ;
+        case padxform::kAbsRX:
+        case padxform::kAbsRY: return -1;
+    }
+    return code;
+}
+
+// The pad as games get it through the pad settings that make one control give another: Analog to D-Pad,
+// D-Pad to Analog, Axis Remap, Button to Trigger Axis, Axis to Button and the Passthrough Blacklist.
+// Each control is pressed alone through the rules thimsy-padd and gammapad share (NanoPadTransform.h), and
+// sends what the controls in the result send. pad has Button Remap already; a Button Combo Map leaves each
+// of its buttons as it is, and an inverted or scaled stick is still that stick.
+PadModel throughPadRules(const PadModel& pad, const ReaderEnv& env) {
+    padxform::Config c = padxform::configFrom([&](const std::string& k) { return env.prop_(k); });
+    c.invertLeft = c.invertRight = false;
+    c.sensitivity = 0;
+    c.remapButtons.clear();
+    c.combos.clear();
+    if (pad.viaGammapad) {
+        std::map<int, int> axes;
+        for (const auto& r : c.remapAxes) {
+            const int from = gammapadRuleAxis(r.first), to = gammapadRuleAxis(r.second);
+            if (from >= 0 && to >= 0) axes[from] = to;
+        }
+        c.remapAxes = axes;
+        for (auto& r : c.buttonAxes) r.axis = gammapadRuleAxis(r.axis);
+        for (auto& r : c.axisButtons) r.axis = gammapadRuleAxis(r.axis);
+    }
+    if (c.identity()) return pad;
+    // The buttons by gammapad's codes, which are Generic.kl's for the keycodes apps get on both builds.
+    padxform::Caps caps;
+    for (int code = BTN_A; code <= BTN_THUMBR; code++)
+        if ((code != BTN_TL2 && code != BTN_TR2) || !pad.physFor(Input::key(genericKl(code))).empty())
+            caps.keys.insert(code);
+    for (const RuleAxis& a : kRuleAxes) caps.axes.insert(a.code);
+    // What a control sends as an axis: all a direction does, and a trigger's pull (with the key Nano makes of it).
+    const auto isAxisSend = [&](const std::pair<Input, Phys>& s) {
+        if (s.second != Phys::L2 && s.second != Phys::R2)
+            return physIsDpad(s.second) || physIsLStick(s.second) || physIsRStick(s.second);
+        return s.first.kind == Input::kAxis || s.first.kind == Input::kEvAbs ||
+               (s.first.kind == Input::kEvKey && pad.input(s.second, Input::kKey).none());
+    };
+    PadModel m = pad, more;   // more: what a control gives in another's place, after what each gives itself
+    m.sends.clear();
+    for (int i = 0; i < kPhysCount; i++) {
+        const Phys p = (Phys)i;
+        padxform::State in;
+        bool axis = false;
+        for (const auto& s : pad.sends) {
+            if (s.second != p) continue;
+            axis = axis || isAxisSend(s);
+            for (int code : caps.keys)
+                if (s.first == Input::key(genericKl(code))) in.keys.insert(code);
+        }
+        if (axis)
+            for (const RuleAxis& a : kRuleAxes)
+                if (p == a.neg || p == a.pos) in.axes[a.code] = p == a.neg ? padxform::kNormMin : padxform::kNormMax;
+        if (in.keys.empty() && in.axes.empty()) {   // nothing the rules name
+            for (const auto& s : pad.sends)
+                if (s.second == p) addSend(&m, s.first, p);
+            continue;
+        }
+        padxform::Pipeline rules;
+        rules.setConfig(c);
+        const padxform::State out = rules.apply(in, 0, caps);
+        for (int code : out.keys) {
+            const bool own = in.keys.count(code) > 0;
+            const Input key = Input::key(genericKl(code));
+            const std::vector<Phys> from = own ? std::vector<Phys>{p} : pad.physFor(key);
+            const Input ev = from.empty() ? Input() : pad.input(from[0], Input::kEvKey);
+            addSend(own ? &m : &more, key, p);
+            addSend(own ? &m : &more, ev.none() ? Input::evKey(code) : ev, p);
+        }
+        for (const RuleAxis& a : kRuleAxes) {
+            const auto v = out.axes.find(a.code);
+            if (v == out.axes.end() || v->second == 0) continue;
+            const Phys q = v->second < 0 ? a.neg : a.pos;
+            if (q == Phys::kCount) continue;
+            bool sent = false;
+            for (const auto& s : pad.sends) {
+                if (s.second != q || !isAxisSend(s)) continue;
+                addSend(q == p ? &m : &more, s.first, p);
+                sent = true;
+            }
+            // gammapad's virtual pad has both sticks and triggers, whatever the handheld has.
+            int evdev = -1, android = -1;
+            if (!sent && pad.viaGammapad && virtualAxis(q, &evdev, &android))
+                addAxisSends(&more, android, evdev, v->second < 0 ? -1 : 1, p);
+        }
+    }
+    for (const auto& s : more.sends) addSend(&m, s.first, s.second);
+    return m;
+}
+
 }  // namespace
 
 MapResult build(const ReaderEnv& env, const Context& ctx, const PadModel& pad, const Catalog& cat) {
@@ -1308,9 +1424,10 @@ MapResult build(const ReaderEnv& env, const Context& ctx, const PadModel& pad, c
     }
 
     const ReadResult rr = readEmulator(env, ctx, cat);
-    const PadModel sent = pad.axisHotkeys && !pad.viaGammapad
-                                  ? asGamesSee(pad, env.prop_("persist.gammaos.gamepad.remap_btn"))
-                                  : pad;
+    // What games get from the pad in hand, through the platform's pad service where one is at work.
+    const bool padd = pad.axisHotkeys && !pad.viaGammapad;
+    PadModel sent = padd ? asGamesSee(pad, env.prop_("persist.gammaos.gamepad.remap_btn")) : pad;
+    if (padd || pad.viaGammapad) sent = throughPadRules(sent, env);
     // The game's labels (wiibmap53): its key, the user's labels (read once, by the reader when it
     // needed them), and whether they can be changed here.
     r.gameKey = !rr.gameKey.empty() ? rr.gameKey : labels::gameKey(env, ctx, &cat);

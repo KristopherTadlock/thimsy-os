@@ -330,6 +330,7 @@
     "nano:NanoPadMerge.h",
     "nano:NanoPadRemap.h",
     "nano:NanoPadStandard.h",
+    "nano:NanoPadTransform.h",
     "nano:NanoSystemsHeal.h"
    ]
   },

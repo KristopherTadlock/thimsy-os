@@ -1637,3 +1637,147 @@ TEST(ButtonMapHotkeys, TheFixedRowsNameTheirButtons) {
     EXPECT_EQ("Fn + Volume", keys["Brightness"]);
     EXPECT_EQ("Fn + B", keys["Button map"]);
 }
+
+// ---- the pad settings that make one control give another (NanoPadTransform.h) ----
+
+namespace {
+
+struct PspMap {
+    std::map<std::string, std::vector<Phys>> phys;   // by the PSP's control
+    std::map<std::string, std::string> hotkeys;      // by action
+};
+
+// PPSSPP's built-in controls on a pad behind gammapad (Android) or thimsy-padd (Linux), with the settings
+// RULES (their keys without "persist.gammaos.gamepad.").
+PspMap pspWith(bool padd, const PadSpec& spec, const std::map<std::string, std::string>& rules) {
+    nanotest::TempDir t("bmappadrules");
+    const std::string prefix = "persist.gammaos.gamepad.";
+    ReaderEnv env;
+    env.root = t.path();
+    env.prop = [&](const std::string& k) {
+        const auto it = k.compare(0, prefix.size(), prefix) == 0 ? rules.find(k.substr(prefix.size())) : rules.end();
+        return it == rules.end() ? std::string() : it->second;
+    };
+    GamepadState gp;
+    if (padd) {
+        gp.axisHotkeys = true;
+        env.paths.plainPaths = true;
+        env.paths.sdlPads = true;
+        env.paths.ppssppMemstick = "/storage/.config/ppsspp";
+    } else {
+        gp.running = true;
+    }
+    Context ctx;
+    ctx.kind = Context::kGame;
+    ctx.emulator = "ppsspp";
+    ctx.systemId = "psp";
+    PspMap out;
+    const MapResult r = build(env, ctx, padModel(spec, gp), catalog());
+    for (const Row& row : r.rows) out.phys[row.consoleId] = row.phys;
+    for (const HotkeyRow& h : r.hotkeys) out.hotkeys[h.action] = h.keys;
+    return out;
+}
+
+PadSpec specBehind(bool padd) {
+    DeviceId d;
+    d.vendor = 0x5448;
+    d.product = 1;
+    return padd ? standardPadSpec(d) : cubeSpec();
+}
+
+const std::vector<Phys> kDpadPhys = {Phys::DUp, Phys::DDown, Phys::DLeft, Phys::DRight};
+const std::vector<Phys> kLeftPhys = {Phys::LUp, Phys::LDown, Phys::LLeft, Phys::LRight};
+const std::vector<Phys> kRightPhys = {Phys::RUp, Phys::RDown, Phys::RLeft, Phys::RRight};
+
+}  // namespace
+
+TEST(ButtonMapPadRules, DpadAndLeftStick) {
+    for (bool padd : {false, true}) {
+        SCOPED_TRACE(padd ? "padd" : "gammapad");
+        PspMap m = pspWith(padd, specBehind(padd), {});
+        EXPECT_TRUE(m.phys["dpad"] == kDpadPhys);
+        EXPECT_TRUE(m.phys["stick-l"] == kLeftPhys);
+        // DPAD/Analog Swap: each drives the other.
+        m = pspWith(padd, specBehind(padd), {{"analog_to_dpad", "1"}, {"dpad_to_analog", "1"}});
+        EXPECT_TRUE(m.phys["dpad"] == kLeftPhys);
+        EXPECT_TRUE(m.phys["stick-l"] == kDpadPhys);
+        // Analog to D-Pad: both are the d-pad, nothing is the stick.
+        m = pspWith(padd, specBehind(padd), {{"analog_to_dpad", "1"}});
+        std::vector<Phys> both = kDpadPhys;
+        both.insert(both.end(), kLeftPhys.begin(), kLeftPhys.end());
+        EXPECT_TRUE(m.phys["dpad"] == both);
+        EXPECT_EQ(1u, m.phys.count("stick-l:up"));
+        EXPECT_TRUE(m.phys["stick-l:up"].empty());
+    }
+}
+
+// A handheld with no stick, whose d-pad moves the virtual pad's left stick.
+TEST(ButtonMapPadRules, DpadToAnalogWithoutAStick) {
+    PadSpec s = cubeSpec();
+    s.axes.erase(std::remove_if(s.axes.begin(), s.axes.end(),
+                                [](const PadSpec::Axis& a) { return a.neg == Phys::LLeft || a.neg == Phys::LUp; }),
+                 s.axes.end());
+    PspMap m = pspWith(false, s, {{"dpad_to_analog", "1"}});
+    EXPECT_TRUE(m.phys["stick-l"] == kDpadPhys);
+    EXPECT_EQ(1u, m.phys.count("dpad-up"));
+    EXPECT_TRUE(m.phys["dpad-up"].empty());
+}
+
+// The left trigger presses R1. gammapad's rules name its virtual pad's axes (10 the left trigger, 2 the
+// right stick), padd's Thimsy Gamepad's (2 the left trigger).
+TEST(ButtonMapPadRules, AxisToButton) {
+    const std::vector<Phys> withTrigger = {Phys::R1, Phys::L2}, withStick = {Phys::R1, Phys::RRight};
+    EXPECT_EQ("L2", pspWith(false, specBehind(false), {}).hotkeys["Pause menu"]);
+    PspMap m = pspWith(false, specBehind(false), {{"axis_btn", "10:311:50:40:h"}});
+    EXPECT_TRUE(m.phys["btn-r"] == withTrigger);
+    EXPECT_EQ(0u, m.hotkeys.count("Pause menu"));   // the trigger's own pull is kept from games
+    m = pspWith(false, specBehind(false), {{"axis_btn", "10:311:50:40:b"}});
+    EXPECT_TRUE(m.phys["btn-r"] == withTrigger);
+    EXPECT_EQ("L2", m.hotkeys["Pause menu"]);
+    m = pspWith(false, specBehind(false), {{"axis_btn", "2:311:50:40:h"}});
+    EXPECT_TRUE(m.phys["btn-r"] == withStick);
+    m = pspWith(true, specBehind(true), {{"axis_btn", "2:311:50:40:h"}});
+    EXPECT_TRUE(m.phys["btn-r"] == withTrigger);
+}
+
+// L1 pushes the left stick right; the fourth field keeps the button too.
+TEST(ButtonMapPadRules, ButtonToAxis) {
+    const std::vector<Phys> l1 = {Phys::L1}, right = {Phys::L1, Phys::LRight};
+    for (bool padd : {false, true}) {
+        SCOPED_TRACE(padd ? "padd" : "gammapad");
+        PspMap m = pspWith(padd, specBehind(padd), {{"btn_axis", "310:0"}});
+        EXPECT_TRUE(m.phys["stick-l:right"] == right);
+        EXPECT_TRUE(m.phys["btn-l"].empty());
+        m = pspWith(padd, specBehind(padd), {{"btn_axis", "310:0:32767:1"}});
+        EXPECT_TRUE(m.phys["stick-l:right"] == right);
+        EXPECT_TRUE(m.phys["btn-l"] == l1);
+    }
+}
+
+TEST(ButtonMapPadRules, AxisRemapSwapsTheSticks) {
+    EXPECT_TRUE(pspWith(false, specBehind(false), {{"remap_axis", "0:2,1:5,2:0,5:1"}}).phys["stick-l"] == kRightPhys);
+    EXPECT_TRUE(pspWith(true, specBehind(true), {{"remap_axis", "0:3,1:4,3:0,4:1"}}).phys["stick-l"] == kRightPhys);
+    // gammapad's virtual pad has no ABS_RX: it ignores the rule.
+    EXPECT_TRUE(pspWith(false, specBehind(false), {{"remap_axis", "0:3"}}).phys["stick-l"] == kLeftPhys);
+}
+
+TEST(ButtonMapPadRules, BlacklistedButtonsDoNothing) {
+    const std::vector<Phys> east = {Phys::East};
+    for (bool padd : {false, true}) {
+        SCOPED_TRACE(padd ? "padd" : "gammapad");
+        PspMap m = pspWith(padd, specBehind(padd), {{"blacklist_pass", "304,310"}});
+        EXPECT_EQ(1u, m.phys.count("btn-cross"));
+        EXPECT_TRUE(m.phys["btn-cross"].empty());
+        EXPECT_TRUE(m.phys["btn-l"].empty());
+        EXPECT_TRUE(m.phys["btn-circle"] == east);
+    }
+}
+
+// An inverted or scaled stick is still that stick, and a combo leaves its two buttons as they are.
+TEST(ButtonMapPadRules, InversionSensitivityAndCombosMoveNothing) {
+    const std::vector<Phys> l1 = {Phys::L1};
+    PspMap m = pspWith(false, specBehind(false),
+                       {{"invert_left", "1"}, {"global_sensitivity", "-3"}, {"combo_map", "310+311=316"}});
+    EXPECT_TRUE(m.phys["stick-l"] == kLeftPhys);
+    EXPECT_TRUE(m.phys["btn-l"] == l1);
+}
