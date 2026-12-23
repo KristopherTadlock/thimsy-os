@@ -128,7 +128,8 @@ struct CompressResult {
     int links = 0;        // links inside a folder are skipped: ZipWriter cannot store them
 };
 
-// Zips a file or folder (deflate) to "<name>.zip" beside it, or "<name> (2).zip", ... if taken.
+// Zips a file or folder (deflate) to "<name>.zip" beside it, or "<name> (2).zip", ... if taken. A file
+// that changes its size meanwhile fails it (Read). The zip is on its drive when it returns with None.
 CompressResult compressToZip(const std::string& src, Progress& prog);
 
 // A RAR reader from outside this file, for .cbr comic book manuals (OA-42; CU-PDF). A build defines

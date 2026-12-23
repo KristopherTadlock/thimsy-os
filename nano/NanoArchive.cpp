@@ -45,6 +45,8 @@ constexpr UInt32 k7zNoFolder = 0xFFFFFFFFu;
 constexpr size_t kMaxEntries = 262144;
 constexpr size_t kMaxNameBytes = 32u << 20;
 constexpr size_t kMaxFolderBytes = 64u << 20;
+// Folders inside each other that Compress goes into (it calls itself for each).
+constexpr int kMaxZipDepth = 256;
 
 bool endsWithNoCase(const std::string& s, const char* suffix) {
     const size_t n = strlen(suffix);
@@ -627,13 +629,29 @@ Err makeSource(Format fmt, std::unique_ptr<Source>* out) {
 // ---- zip creation -------------------------------------------------------------------------------
 
 struct ZipItem {
-    std::string path, name;
+    std::string rel, name;   // where it is under the source ("": the source itself); its name in the zip
     bool isDir = false;
     uint64_t size = 0;
     time_t mtime = 0;
 };
 
-Err writeZip(FILE* f, const std::vector<ZipItem>& items, Progress& prog, std::string* detail) {
+std::string zipItemPath(const std::string& src, const std::string& rel) {
+    return rel.empty() ? src : src + "/" + rel;
+}
+
+// Opens a file of the source, whose folder is rootFd, one folder at a time as openSubdir does: a link
+// that took a folder's place since the tree was walked is not followed. O_NONBLOCK: nor does a FIFO
+// that took the file's hold the worker.
+int openZipItem(const std::string& src, int rootFd, const std::string& rel) {
+    const int flags = O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC;
+    if (rel.empty()) return open(src.c_str(), flags);
+    const std::vector<std::string> comps = splitPath(rel);
+    unique_fd dir(openSubdir(rootFd, comps, comps.size() - 1, false));
+    return dir.ok() ? openat(dir.get(), comps.back().c_str(), flags) : -1;
+}
+
+Err writeZip(FILE* f, const std::string& src, int rootFd, const std::vector<ZipItem>& items, Progress& prog,
+             std::string* detail) {
     ZipWriter w(f);
     std::vector<uint8_t> buf(1 << 16);
     // ZipWriter fails with errno still set by the fwrite that failed.
@@ -644,20 +662,31 @@ Err writeZip(FILE* f, const std::vector<ZipItem>& items, Progress& prog, std::st
             if (w.StartEntryWithTime(it.name + "/", 0, it.mtime) != 0 || w.FinishEntry() != 0) return ioErr();
             continue;
         }
-        unique_fd in(open(it.path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC));
-        if (!in.ok()) { *detail = it.path; return Err::Read; }
+        unique_fd in(openZipItem(src, rootFd, it.rel));
+        struct stat st;
+        if (!in.ok() || fstat(in.get(), &st) != 0 || !S_ISREG(st.st_mode)) {
+            *detail = zipItemPath(src, it.rel);
+            return Err::Read;
+        }
         // Level 6 rather than ZipWriter's default 9: far faster on these cores for a few percent.
         if (w.StartEntryWithTime(it.name, ZipWriter::kCompress | ZipWriter::kDefaultCompression, it.mtime) != 0)
             return ioErr();
         // Stops at the size the limits were checked against, should the file grow meanwhile.
-        for (uint64_t left = it.size; left > 0;) {
+        uint64_t left = it.size;
+        while (left > 0) {
             const ssize_t n = read(in.get(), buf.data(), (size_t)std::min<uint64_t>(buf.size(), left));
             if (n < 0 && errno == EINTR) continue;
-            if (n < 0) { *detail = it.path; return Err::Read; }
+            if (n < 0) { *detail = zipItemPath(src, it.rel); return Err::Read; }
             if (n == 0) break;
             if (w.WriteBytes(buf.data(), (size_t)n) != 0) return ioErr();
             left -= (uint64_t)n;
             if (!step(prog, (uint64_t)n)) return Err::Cancelled;
+        }
+        // A file that grew or shrank would be in the zip cut short, and the player may delete the
+        // original next: no zip then, as File Explorer's Copy fails.
+        if (left > 0 || fstat(in.get(), &st) != 0 || (uint64_t)st.st_size != it.size) {
+            *detail = zipItemPath(src, it.rel);
+            return Err::Read;
         }
         if (w.FinishEntry() != 0) return ioErr();
     }
@@ -992,35 +1021,61 @@ CompressResult compressToZip(const std::string& srcPath, Progress& prog) {
     };
     std::set<std::pair<dev_t, ino_t>> seenDirs;   // a folder reached twice is a loop: zip it once
     seenDirs.insert({st.st_dev, st.st_ino});
-    std::function<bool(const std::string&, const std::string&)> walk =
-        [&](const std::string& dir, const std::string& name) {
-            std::vector<std::string> kids;
-            DIR* d = opendir(dir.c_str());
-            if (!d) { res.err = Err::Read; res.detail = dir; return false; }
+    const bool isDir = S_ISDIR(st.st_mode);
+    // The source folder, held open: everything in it is reached from here and never through a link, so
+    // one put in a folder's place meanwhile cannot bring files from elsewhere into the zip.
+    unique_fd root;
+    if (isDir) {
+        root.reset(open(srcPath.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+        if (!root.ok()) { res.err = Err::Read; res.detail = srcPath; return res; }
+    }
+    struct Kid { std::string name; struct stat st; };
+    std::function<bool(const std::string&, const std::string&, int)> walk =
+        [&](const std::string& rel, const std::string& name, int depth) {
+            auto unreadable = [&](const std::string& r) {
+                res.err = Err::Read;
+                res.detail = zipItemPath(srcPath, r);
+                return false;
+            };
+            const std::vector<std::string> comps = rel.empty() ? std::vector<std::string>() : splitPath(rel);
+            const int dirFd = depth > kMaxZipDepth ? -1 : openSubdir(root.get(), comps, comps.size(), false);
+            DIR* d = dirFd < 0 ? nullptr : fdopendir(dirFd);
+            if (!d) {
+                if (dirFd >= 0) close(dirFd);
+                return unreadable(rel);
+            }
+            std::vector<Kid> kids;
             while (struct dirent* e = readdir(d)) {
-                if (strcmp(e->d_name, ".") != 0 && strcmp(e->d_name, "..") != 0) kids.push_back(e->d_name);
+                if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0) continue;
+                Kid k;
+                k.name = e->d_name;
+                const bool cancelled = prog.cancel.load(std::memory_order_relaxed);
+                if (cancelled || fstatat(dirfd(d), e->d_name, &k.st, AT_SYMLINK_NOFOLLOW) != 0) {
+                    closedir(d);
+                    if (!cancelled) return unreadable(rel.empty() ? k.name : rel + "/" + k.name);
+                    res.err = Err::Cancelled;
+                    return false;
+                }
+                kids.push_back(std::move(k));
             }
             closedir(d);
-            std::sort(kids.begin(), kids.end());
-            for (const std::string& k : kids) {
+            std::sort(kids.begin(), kids.end(), [](const Kid& a, const Kid& b) { return a.name < b.name; });
+            for (const Kid& k : kids) {
                 if (prog.cancel.load(std::memory_order_relaxed)) { res.err = Err::Cancelled; return false; }
-                const std::string path = dir + "/" + k, nm = name + "/" + k;
-                struct stat ks;
-                if (lstat(path.c_str(), &ks) != 0) { res.err = Err::Read; res.detail = path; return false; }
-                if (S_ISLNK(ks.st_mode)) {
+                const std::string r = rel.empty() ? k.name : rel + "/" + k.name, nm = name + "/" + k.name;
+                if (S_ISLNK(k.st.st_mode)) {
                     res.links++;
-                } else if (S_ISDIR(ks.st_mode)) {
-                    if (ks.st_ino != 0 && !seenDirs.insert({ks.st_dev, ks.st_ino}).second) { res.links++; continue; }
-                    if (!add({path, nm, true, 0, ks.st_mtime}) || !walk(path, nm)) return false;
-                } else if (S_ISREG(ks.st_mode)) {
-                    if (!add({path, nm, false, (uint64_t)ks.st_size, ks.st_mtime})) return false;
+                } else if (S_ISDIR(k.st.st_mode)) {
+                    if (k.st.st_ino != 0 && !seenDirs.insert({k.st.st_dev, k.st.st_ino}).second) { res.links++; continue; }
+                    if (!add({r, nm, true, 0, k.st.st_mtime}) || !walk(r, nm, depth + 1)) return false;
+                } else if (S_ISREG(k.st.st_mode)) {
+                    if (!add({r, nm, false, (uint64_t)k.st.st_size, k.st.st_mtime})) return false;
                 }
             }
             return true;
         };
-    const bool isDir = S_ISDIR(st.st_mode);
-    if (!add({srcPath, base, isDir, isDir ? 0 : (uint64_t)st.st_size, st.st_mtime})) return res;
-    if (isDir && !walk(srcPath, base)) return res;
+    if (!add({"", base, isDir, isDir ? 0 : (uint64_t)st.st_size, st.st_mtime})) return res;
+    if (isDir && !walk("", base, 1)) return res;
 
     int fd = -1;
     for (int n = 1; n < 1000; n++) {
@@ -1043,7 +1098,12 @@ CompressResult compressToZip(const std::string& srcPath, Progress& prog) {
     }
     prog.total.store(total, std::memory_order_relaxed);
     if (prog.notify) prog.notify();
-    res.err = writeZip(f, items, prog, &res.detail);
+    res.err = writeZip(f, srcPath, root.get(), items, prog, &res.detail);
+    if (res.err == Err::None && (fflush(f) != 0 || fsync(fileno(f)) != 0)) {   // as extract's syncfs
+        const int e = errno;
+        res.err = writeErr(e);
+        res.detail = strerror(e);
+    }
     if (fclose(f) != 0 && res.err == Err::None) {
         res.err = writeErr(errno);
         res.detail = strerror(errno);
