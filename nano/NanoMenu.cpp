@@ -295,6 +295,9 @@ NanoMenu::~NanoMenu() {
     stopEqPreview();
     // Stop the setup log tailer if running.
     stopSetupLogThread();
+    // The Syncthing screens' worker: a change just made is given a second to reach the daemon. It keeps
+    // only its own state, so one that waits for a daemon that doesn't answer is left behind.
+    stWorkerStop(1000);
     // Stop the network HUD poller first so its worker thread can't
     // race with teardown of other state.
     stopNetPollThread();
@@ -6484,7 +6487,7 @@ bool NanoMenu::frameTicksPending() {
         || sdAutoDeleting()) return true;
     if ((mVidThumbState != VT_IDLE || mVidThumbQIdx < mVidThumbQueue.size()) && !videoThumbContended()) return true;
     if (fbWaiting()) return true;
-    if (stScreenOpen()) return true;
+    if (stScreenOpen() || mStWork) return true;
     if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == EXT_DISPLAY) return true;   // externalDisplayTick
     if (mMonModeCall != MMC_NONE || mMonTrialOpen || mMonModeRevertDue) return true;     // monitorModeTick
     if (mMainCall != MSC_NONE || mMainTrialOpen || mMainRevertDue) return true;          // mainScreenTick

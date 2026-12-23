@@ -16,26 +16,24 @@
 // REST client in NanoSyncthing.cpp. Where the daemon, its config and new folders are is the
 // platform's (platform/seams/SyncthingPaths.h).
 //
-// Data flow: while a Syncthing screen is on the nav stack a worker thread refreshes a Snapshot
-// every couple of seconds; the render thread only copies it under a mutex and rebuilds the open
-// screens when the sequence number moves (stTick). Mutations are short loopback calls made
-// inline (tens of milliseconds against a local daemon) followed by an immediate refresh request.
+// Data flow: a worker thread (NanoSyncthingWorker.h) reads a Snapshot every couple of seconds while a
+// Syncthing screen is on the nav stack, and the open screens are built again from it (stTick). Changes
+// go through the same thread (stPost): the menu shows them at once and never waits for the daemon.
+// Only what was changed is sent.
 
 #define LOG_TAG "GammaOSNano"
 
 #include "NanoMenu.h"
 #include "NanoI18n.h"
 #include "NanoSyncthing.h"
+#include "NanoSyncthingRules.h"
 
 #include <algorithm>
 #include <cutils/properties.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
-#include <unistd.h>
 #include <utils/Log.h>
-#include <utils/SystemClock.h>   // uptimeMillis
 
 #include "platform/seams/SyncthingPaths.h"
 
@@ -50,10 +48,7 @@ using nanost::fmtAgo;
 // Translated text with positional placeholders, e.g. stFmt("Since {1}", when). The English key
 // carries the placeholders so translators can reorder them.
 static std::string stFmt(const char* key, const std::string& a, const std::string& b = std::string()) {
-    std::string s = trDyn(key);
-    size_t p = s.find("{1}"); if (p != std::string::npos) s.replace(p, 3, a);
-    p = s.find("{2}");        if (p != std::string::npos) s.replace(p, 3, b);
-    return s;
+    return nanost::fillIn(trDyn(key), a, b);
 }
 
 // fmtAgo ("5 min ago", "never") in the user's language.
@@ -71,7 +66,7 @@ static const char* kStRestartProp = "sys.gammaos.syncthing.restart";
 // Dialog theme keys owned by these screens (applyThemeSetting routes them to stDialogResult).
 enum StDlg {
     ST_DLG_FOLDER_TYPE = 50, ST_DLG_VERSIONING, ST_DLG_RESCAN, ST_DLG_COMPRESSION,
-    ST_DLG_REMOVE_FOLDER, ST_DLG_REMOVE_DEVICE, ST_DLG_PENDING, ST_DLG_RESTART, ST_DLG_WEBGUI,
+    ST_DLG_REMOVE_FOLDER, ST_DLG_REMOVE_DEVICE, ST_DLG_PENDING, ST_DLG_CONFIRM, ST_DLG_WEBGUI,
     ST_DLG_IGNORE_ROW, ST_DLG_LAST = ST_DLG_IGNORE_ROW,
 };
 
@@ -86,12 +81,10 @@ static const char* kStCompressionLbl[] = { "Metadata Only", "All Data", "Off" };
 
 // ---- state kept on the menu (declared in NanoMenu.h) --------------------------------------
 //
-// mStSnap        latest Snapshot the worker produced (guarded by mStMutex)
-// mStShown       copy the screens were last built from (render thread only)
-// mStWorker      refresh thread, alive while mStWorkerRun
-// mStRefreshNow  set by a mutation so the worker fetches at once instead of at the next tick
+// mStWork        the worker, while a Syncthing screen is open or a change is under way
+// mStShown       the Snapshot the screens were last built from, with the changes made since
 // mStFolderDraft / mStDeviceDraft   the object an editor screen works on (a copy, or a new one)
-// mStFolderIsNew / mStDeviceIsNew   the editor is creating, so Save is a PUT of the draft
+// mStFolderIsNew / mStDeviceIsNew   the editor is creating, so nothing is sent before Save
 
 // The platform's answer: Android's binary exists, Linux's Syncthing pack is on the card.
 bool NanoMenu::stInstalled() const { return nanoseam::syncthingpaths::installed(); }
@@ -99,81 +92,124 @@ bool NanoMenu::stEnabled() const { return property_get_bool(kStEnabledProp, fals
 bool NanoMenu::stScreenOpen() const {
     if (mPs3Stack.empty()) return false;
     int k = mPs3Stack.back().screenKind;
+    if (k == GS_FOLDERBROWSE && mFolderPickTarget == 6) return true;   // choosing a new folder's path
     return k >= ST_ROOT && k <= ST_LAST;
 }
 
 // ---- worker ------------------------------------------------------------------------------
 
-void NanoMenu::stWorkerStart() {
-    if (mStWorkerRun) return;
-    mStWorkerRun = true;
-    mStWorker = std::thread([this]() {
-        nanoThreadNormalPriority();
-        nanost::Client client;
-        const std::string factoryName = nanoseam::syncthingpaths::factoryDeviceName();
-        int64_t lastMs = 0;
-        while (mStWorkerRun) {
-            const int64_t now = (int64_t)uptimeMillis();
-            if (mStRefreshNow || now - lastMs >= 2000) {
-                mStRefreshNow = false;
-                lastMs = now;
-                Snapshot s;
-                if (stEnabled()) {
-                    if (!client.fetchSnapshot(s)) {
-                        // Log a failure once per distinct error so a broken REST path is visible
-                        // in logcat without flooding it at the 2 s refresh rate.
-                        static std::string lastErr;
-                        if (s.error != lastErr) { lastErr = s.error; ALOGW("syncthing: snapshot failed: %s", s.error.c_str()); }
-                    }
-                    // First run: Syncthing names a new device after the hostname ("localhost" on
-                    // Android, the image's on Linux). Give it the product model instead (once; the
-                    // user can rename it).
-                    if (s.apiOk && s.options.deviceName == factoryName && !s.myID.empty()) {
-                        char model[PROPERTY_VALUE_MAX] = {};
-                        property_get("ro.product.model", model, "");
-                        if (model[0]) {
-                            nanost::Options o = s.options; o.deviceName = model; std::string err;
-                            if (client.setOptions(o, s.myID, err)) s.options.deviceName = model;
-                        }
-                    }
-                } else {
-                    s.apiOk = false; s.error = "off";
-                }
-                std::lock_guard<std::mutex> lk(mStMutex);
-                s.seq = mStSnap.seq + 1;
-                mStSnap = std::move(s);
-            }
-            for (int i = 0; i < 10 && mStWorkerRun && !mStRefreshNow; i++) usleep(20000);
-        }
-    });
+// {"key": value}: a change of one member.
+static njson::Value stChange(const char* key, const njson::Value& value) {
+    njson::Value v = njson::Value::makeObject();
+    v.set(key) = value;
+    return v;
+}
+static njson::Value stText(const std::string& s) { return njson::Value::makeString(s); }
+static njson::Value stBool(bool b) { return njson::Value::makeBool(b); }
+static njson::Value stTexts(const std::vector<std::string>& all) {
+    njson::Value v = njson::Value::makeArray();
+    for (const std::string& s : all) v.arr.push_back(stText(s));
+    return v;
+}
+// A typed list (commas or spaces between), or `none` when nothing was typed.
+static std::vector<std::string> stList(const std::string& typed, const char* none) {
+    std::vector<std::string> out; std::string tok;
+    for (char ch : typed + ",") { if (ch == ',' || ch == ' ') { if (!tok.empty()) out.push_back(tok); tok.clear(); } else tok += ch; }
+    if (out.empty()) out.push_back(none);
+    return out;
 }
 
-void NanoMenu::stWorkerStop() {
-    if (!mStWorkerRun) return;
-    mStWorkerRun = false;
-    if (mStWorker.joinable()) mStWorker.join();
+// The name this device starts with: the System Name the user gave it, else the product model.
+static std::string stFirstName() {
+    char name[PROPERTY_VALUE_MAX] = {};
+    property_get("persist.gammaos.nano.system_name", name, "");
+    if (!name[0]) property_get("ro.product.model", name, "");
+    return name;
+}
+
+// What the worker keeps between two reads.
+struct StReader {
+    nanost::Client client;
+    std::string lastError;
+    bool named = false;
+};
+
+static void stRead(StReader& r, bool wantLog, Snapshot& s, const std::function<bool()>& wanted) {
+    if (!property_get_bool(kStEnabledProp, false)) { s.error = "off"; return; }
+    if (!r.client.fetchSnapshot(s, wanted)) {
+        // Log a failure once per distinct error so a broken REST path is visible in logcat without
+        // flooding it at the 2 s refresh rate.
+        if (!s.error.empty() && s.error != r.lastError) { r.lastError = s.error; ALOGW("syncthing: snapshot failed: %s", s.error.c_str()); }
+        return;
+    }
+    if (wantLog) s.logRead = r.client.fetchLog(s.log, 60, s.logError);
+    // First run: Syncthing names a new device after the hostname ("localhost" on Android, the image's
+    // or the System Name's on Linux). It gets its own name as long as nothing is paired or shared:
+    // after that the name is the user's, whatever it is.
+    if (r.named || s.myID.empty() || !s.folders.empty() || !s.devices.empty()) return;
+    r.named = true;
+    const std::string name = stFirstName();
+    if (name.empty() || name == s.options.deviceName || s.options.deviceName != nanoseam::syncthingpaths::factoryDeviceName()) return;
+    std::string err;
+    if (r.client.patchDevice(s.myID, stChange("name", stText(name)), err)) s.options.deviceName = name;
+}
+
+void NanoMenu::stWorkerStart() {
+    if (mStWork) return;
+    mStWantLog = std::make_shared<std::atomic<bool>>(false);
+    auto reader = std::make_shared<StReader>();
+    mStWork = std::make_unique<nanost::Worker<Snapshot>>(
+        [reader, wantLog = mStWantLog](Snapshot& s, const std::function<bool()>& wanted) {
+            stRead(*reader, wantLog->load(), s, wanted);
+        },
+        std::chrono::milliseconds(2000), [] { nanoThreadNormalPriority(); });
+}
+
+void NanoMenu::stWorkerStop(int waitMs) {
+    if (!mStWork) return;
+    mStWork->stop();
+    if (waitMs > 0 && !mStWork->waitEnded(waitMs)) ALOGW("syncthing: the daemon does not answer; leaving the worker");
+    mStWork.reset();
+}
+
+void NanoMenu::stPost(std::function<bool(nanost::Client&, std::string&)> change, const char* failText,
+                      std::function<void(bool ok)> then) {
+    stWorkerStart();
+    mStWork->post([change](std::string& err) { nanost::Client c; return change(c, err); },
+                  [this, failText, then](bool ok, const std::string& err) {
+                      if (!ok) feInfoDialog(trDyn("Syncthing"), std::string(trDyn(failText)) + trDyn(err.c_str()));
+                      if (then) then(ok);
+                  });
 }
 
 // Per frame from the render loop. Starts the worker when a Syncthing screen is open, stops it
-// (and frees the snapshot) once the user has left, and rebuilds the open screens on new data.
+// (and frees the snapshot) once the user has left and the last change is made, and rebuilds the open
+// screens on new data.
 void NanoMenu::stTick() {
     const bool open = stScreenOpen();
-    if (!open) {
-        if (mStWorkerRun) { stWorkerStop(); mStShown = Snapshot(); }
-        return;
-    }
+    if (!open && !mStWork) return;
     stWorkerStart();
-    uint32_t seq;
-    { std::lock_guard<std::mutex> lk(mStMutex); seq = mStSnap.seq; }
-    if (seq == mStShown.seq) return;
-    { std::lock_guard<std::mutex> lk(mStMutex); mStShown = mStSnap; }
-    stRefreshStackLevels();
-    mDisplayDirty = true;
+    mStWantLog->store(open && mPs3Stack.back().screenKind == ST_LOG);
+    // One outcome at a time, and not under a dialog or the keyboard: it may open a dialog itself.
+    bool changed = !mPs3DlgActive && !mPs3DlgClosing && !mOskActive && mStWork->deliver();
+    if (mStWork->fresh()) {
+        Snapshot s;
+        mStWork->take(s);
+        // While the daemon starts again the screens keep what it said last: an empty config would
+        // show, and offer to change, settings that are not the player's.
+        if (s.apiOk) mStShown = std::move(s);
+        else { mStShown.apiOk = false; mStShown.error = s.error; }
+        changed = true;
+    }
+    if (changed) { stRefreshStackLevels(); mDisplayDirty = true; }
+    if (!open && mStWork->idle()) { stWorkerStop(); mStShown = Snapshot(); }
 }
 
 void NanoMenu::stRefreshStackLevels() {
     for (auto& lvl : mPs3Stack) {
-        int keep = lvl.sel;
+        if (lvl.screenKind < ST_ROOT || lvl.screenKind > ST_LAST) continue;
+        const std::vector<Ps3Item> before = lvl.items;
+        const int was = lvl.sel;
         switch (lvl.screenKind) {
             case ST_ROOT:    buildStRoot(lvl); break;
             case ST_FOLDERS: buildStFolders(lvl); break;
@@ -185,17 +221,21 @@ void NanoMenu::stRefreshStackLevels() {
             case ST_LOG:     buildStLog(lvl); break;
             case ST_SHARE:   buildStShare(lvl); break;
             case ST_IGNORES: buildStIgnores(lvl); break;
-            default: continue;
+            default: break;
         }
-        int n = (int)lvl.items.size();
-        if (keep >= n) keep = n - 1;
-        lvl.sel = keep < 0 ? 0 : keep;
+        if (lvl.screenKind == ST_LOG && was + 1 >= (int)before.size()) continue;   // follows the newest line
+        // The highlight stays on its row by what the row is, not by its place. Only the ignore
+        // patterns are places: their text is what is edited.
+        lvl.sel = nanost::keepRow(before, was, lvl.items, [](const Ps3Item& x, const Ps3Item& y) {
+            if (x.a != y.a) return false;
+            if (x.a == STR_IGNORE_ROW) return x.b == y.b;
+            return x.payloadStr == y.payloadStr && (x.a != STR_INFO || x.label == y.label);
+        });
     }
 }
 
-// Ask the worker for fresh data right away (after a mutation), so the row the user just acted on
-// updates within a frame or two instead of at the next 2 s tick.
-void NanoMenu::stRefreshSoon() { mStRefreshNow = true; }
+// Ask the worker for fresh data right away, instead of at the next 2 s tick.
+void NanoMenu::stRefreshSoon() { if (mStWork) mStWork->refreshNow(); }
 
 void NanoMenu::stPush(Ps3Level& lvl) {
     std::vector<Ps3Item> ps = ps3CurItems(); int pSel = ps3CurSel();
@@ -275,6 +315,7 @@ static std::string stDeviceStateText(const Snapshot& s, const DeviceCfg& d) {
     }
     const nanost::DeviceConn& c = it->second;
     char buf[48]; snprintf(buf, sizeof(buf), "%.0f%%", c.completion);
+    if (c.completion < 0.0) return "Connected";   // not known how much it has
     if (c.completion >= 99.95) return "Up to Date";
     return stFmt("Syncing ({1})", buf);
 }
@@ -340,7 +381,7 @@ void NanoMenu::buildStRoot(Ps3Level& out) {
         out.items.push_back(stRow("Pending Requests", STR_PENDING, pending ? std::to_string(pending) : "None",
                                   "Devices that want to connect and folders offered to this device."));
         out.items.push_back(stRow("Options", STR_OPTIONS, "", "Device name, discovery, relays, bandwidth limits."));
-        const bool lanGui = s.gui.address.rfind("127.0.0.1", 0) != 0 && s.gui.address.rfind("localhost", 0) != 0;
+        const bool lanGui = nanost::openToNetwork(s.gui.address);
         out.items.push_back(stRow("Web Interface", STR_WEBGUI, lanGui ? "On" : "Off",
                                   lanGui ? stFmt("Open {1} from a browser on your network (sign-in required).", "http://" + stDeviceIp() + ":8384")
                                          : "Turn on to manage Syncthing from a browser on your network."));
@@ -388,8 +429,10 @@ void NanoMenu::buildStFolders(Ps3Level& out) {
 // The editor works on mStFolderDraft: a copy of the stored folder (edits are sent as they are
 // made, like the web GUI's Save on each field) or a new folder that is only sent by Save.
 void NanoMenu::stOpenFolder(const std::string& id) {
-    const Snapshot& s = mStShown;
-    for (const FolderCfg& f : s.folders) if (f.id == id) { mStFolderDraft = f; mStFolderIsNew = false; break; }
+    const auto& all = mStShown.folders;
+    const auto it = std::find_if(all.begin(), all.end(), [&id](const FolderCfg& f) { return f.id == id; });
+    if (it == all.end()) return;   // removed meanwhile: the draft is another folder's
+    mStFolderDraft = *it; mStFolderIsNew = false;
     Ps3Level lvl; buildStFolder(lvl); stPush(lvl);
 }
 
@@ -398,8 +441,10 @@ void NanoMenu::stAddFolder(const std::string& presetId, const std::string& prese
     mStFolderDraft.id = presetId.empty() ? nanost::Client::newFolderId() : presetId;
     mStFolderDraft.label = presetLabel;
     mStFolderDraft.type = "sendreceive";
-    mStFolderDraft.path = nanoseam::syncthingpaths::defaultFolderRoot() + "/" +
-                          nanoseam::syncthingpaths::folderNameFor(presetLabel, mStFolderDraft.id);   // both are the peer's words
+    std::vector<std::string> used;
+    for (const FolderCfg& f : mStShown.folders) used.push_back(nanost::canonicalFolderPath(f.path));
+    mStFolderDraft.path = nanost::freePath(nanoseam::syncthingpaths::defaultFolderRoot() + "/" +
+                          nanoseam::syncthingpaths::folderNameFor(presetLabel, mStFolderDraft.id), used);   // both are the peer's words
     if (!sharedWith.empty()) mStFolderDraft.devices.push_back(sharedWith);
     mStFolderIsNew = true;
     Ps3Level lvl; buildStFolder(lvl); stPush(lvl);
@@ -427,7 +472,7 @@ void NanoMenu::buildStFolder(Ps3Level& out) {
         shared += (shared.empty() ? "" : ", ") + n;
     }
     out.items.push_back(stRow("Shared With", STR_FOLDER_SHARE, shared.empty() ? trDyn("(no devices)") : shared, "Devices this folder is synced with."));
-    std::string ver = "None";
+    std::string ver = "Custom";   // a type only the web interface offers
     for (int i = 0; i < 4; i++) if (f.versioningType == kStVersioning[i]) ver = kStVersioningLbl[i];
     ver = trDyn(ver.c_str());
     if (!f.versioningType.empty() && !f.versioningParam.empty()) ver += " (" + f.versioningParam + ")";
@@ -460,20 +505,30 @@ void NanoMenu::buildStFolder(Ps3Level& out) {
     }
 }
 
-// Make sure a new folder's directory exists and is writable by the daemon: the platform makes the
-// missing tail (Android: media_rw:media_rw with the setgid bit, as internal storage is; Linux: Nano's
-// user, which the daemon runs as). An existing path is left exactly as it is.
-void NanoMenu::stEnsureFolderDir(const std::string& path) {
-    nanoseam::syncthingpaths::prepareFolderDir(path);
+// Puts an object back as it was, when its change was refused.
+template <typename T>
+static void stPutBack(std::vector<T>& all, const T& before) {
+    for (T& x : all) if (x.id == before.id) x = before;
 }
 
-// Apply the draft: a new folder is created on Save, an existing one is sent after every change.
-bool NanoMenu::stCommitFolder() {
-    if (mStFolderIsNew) return true;   // sent by Save
-    nanost::Client c; std::string err;
-    if (!c.putFolder(mStFolderDraft, err)) { feInfoDialog(trDyn("Syncthing"), trDyn("Could not update the folder: ") + err); return false; }
-    stRefreshSoon();
-    return true;
+// The draft changed: a new folder is sent by Save, an existing one now, and only what changed. The
+// screens are built from mStShown, so it takes the change too.
+void NanoMenu::stCommitFolder(const njson::Value& change) {
+    if (mStFolderIsNew) return;
+    FolderCfg before;
+    for (FolderCfg& x : mStShown.folders) if (x.id == mStFolderDraft.id) { before = x; x = mStFolderDraft; }
+    stPost([id = mStFolderDraft.id, change](nanost::Client& c, std::string& err) { return c.patchFolder(id, change, err); },
+           "Could not update the folder: ", [this, before](bool ok) { if (!ok) stPutBack(mStShown.folders, before); });
+}
+
+// The type and its one setting are one object to the daemon.
+void NanoMenu::stSetVersioning(const std::string& type, const std::string& param) {
+    FolderCfg& f = mStFolderDraft;
+    const njson::Value v = nanost::withVersioning(f.raw.find("versioning"), type, param);
+    f.versioningType = type; f.versioningParam = param;
+    if (mStFolderIsNew) return;   // sent by Save
+    f.raw.set("versioning") = v;
+    stCommitFolder(stChange("versioning", v));
 }
 
 void NanoMenu::stFolderPathSelect(const std::string& path) {
@@ -508,7 +563,10 @@ void NanoMenu::buildStDevices(Ps3Level& out) {
 }
 
 void NanoMenu::stOpenDevice(const std::string& id) {
-    for (const DeviceCfg& d : mStShown.devices) if (d.id == id) { mStDeviceDraft = d; mStDeviceIsNew = false; break; }
+    const auto& all = mStShown.devices;
+    const auto it = std::find_if(all.begin(), all.end(), [&id](const DeviceCfg& d) { return d.id == id; });
+    if (it == all.end()) return;
+    mStDeviceDraft = *it; mStDeviceIsNew = false;
     Ps3Level lvl; buildStDevice(lvl); stPush(lvl);
 }
 
@@ -566,19 +624,19 @@ void NanoMenu::buildStDevice(Ps3Level& out) {
                 out.items.push_back(stInfoRow("Version", x.clientVersion.empty() ? "(unknown)" : x.clientVersion));
                 out.items.push_back(stInfoRow("Transferred", stFmt("down {1}, up {2}", fmtBytes(x.inBytesTotal), fmtBytes(x.outBytesTotal))));
                 char buf[32]; snprintf(buf, sizeof(buf), "%.1f%%", x.completion);
-                out.items.push_back(stInfoRow("Completion", buf, "How much of the shared data this device has."));
+                out.items.push_back(stInfoRow("Completion", x.completion < 0.0 ? "Unknown" : buf, "How much of the shared data this device has."));
             }
         }
         out.items.push_back(stRow("Remove Device", STR_DEVICE_REMOVE, "", "Stops syncing with this device. Folders stay on this device."));
     }
 }
 
-bool NanoMenu::stCommitDevice() {
-    if (mStDeviceIsNew) return true;
-    nanost::Client c; std::string err;
-    if (!c.putDevice(mStDeviceDraft, err)) { feInfoDialog(trDyn("Syncthing"), trDyn("Could not update the device: ") + err); return false; }
-    stRefreshSoon();
-    return true;
+void NanoMenu::stCommitDevice(const njson::Value& change) {
+    if (mStDeviceIsNew) return;
+    DeviceCfg before;
+    for (DeviceCfg& x : mStShown.devices) if (x.id == mStDeviceDraft.id) { before = x; x = mStDeviceDraft; }
+    stPost([id = mStDeviceDraft.id, change](nanost::Client& c, std::string& err) { return c.patchDevice(id, change, err); },
+           "Could not update the device: ", [this, before](bool ok) { if (!ok) stPutBack(mStShown.devices, before); });
 }
 
 // ---- share (multi-select) ------------------------------------------------------------------
@@ -591,42 +649,53 @@ void NanoMenu::buildStShare(Ps3Level& out) {
     const Snapshot& s = mStShown;
     if (mStShareFolderMode) {
         out.title = trDyn("Shared With");
-        for (size_t i = 0; i < s.devices.size(); i++) {
-            const DeviceCfg& d = s.devices[i];
+        for (const DeviceCfg& d : s.devices) {
             bool on = false; for (const std::string& id : mStFolderDraft.devices) if (id == d.id) on = true;
-            out.items.push_back(stToggleRow(d.name.empty() ? stShortId(d.id) : d.name, STR_SHARE_TOGGLE, on, stShortId(d.id), (int)i));
+            out.items.push_back(stToggleRow(d.name.empty() ? stShortId(d.id) : d.name, STR_SHARE_TOGGLE, on, stShortId(d.id)));
+            out.items.back().payloadStr = d.id;
         }
         if (s.devices.empty()) out.items.push_back(stInfoRow("No Devices", "", "Add a device first, then share this folder with it."));
     } else {
         out.title = trDyn("Shared Folders");
-        for (size_t i = 0; i < s.folders.size(); i++) {
-            const FolderCfg& f = s.folders[i];
+        for (const FolderCfg& f : s.folders) {
             bool on = false; for (const std::string& id : f.devices) if (id == mStDeviceDraft.id) on = true;
-            out.items.push_back(stToggleRow(f.label.empty() ? f.id : f.label, STR_SHARE_TOGGLE, on, f.path, (int)i));
+            out.items.push_back(stToggleRow(f.label.empty() ? f.id : f.label, STR_SHARE_TOGGLE, on, f.path));
+            out.items.back().payloadStr = f.id;
         }
         if (s.folders.empty()) out.items.push_back(stInfoRow("No Folders", "", "Add a folder first, then share it with this device."));
     }
 }
 
-void NanoMenu::stShareToggle(int idx) {
-    const Snapshot& s = mStShown;
-    if (mStShareFolderMode) {
-        if (idx < 0 || idx >= (int)s.devices.size()) return;
-        const std::string& id = s.devices[idx].id;
-        auto& v = mStFolderDraft.devices;
-        auto it = std::find(v.begin(), v.end(), id);
-        if (it == v.end()) v.push_back(id); else v.erase(it);
-        stCommitFolder();
+// Opens the screen, on the row of ID when it is there.
+void NanoMenu::stOpenShare(bool folderMode, const std::string& id) {
+    mStShareFolderMode = folderMode;
+    Ps3Level lvl; buildStShare(lvl);
+    for (size_t i = 0; i < lvl.items.size() && !id.empty(); i++) if (lvl.items[i].payloadStr == id) lvl.sel = (int)i;
+    stPush(lvl);
+}
+
+// Shares with the device (or, on a device's screen, the folder) of the row, or stops sharing.
+void NanoMenu::stShareToggle(const std::string& id) {
+    const auto flip = [](std::vector<std::string>& v, const std::string& dev) {
+        const auto it = std::find(v.begin(), v.end(), dev);
+        if (it != v.end()) { v.erase(it); return false; }
+        v.push_back(dev);
+        return true;
+    };
+    if (!mStShareFolderMode && mStDeviceIsNew) { feInfoDialog(trDyn("Syncthing"), trDyn("Save the device first, then choose the folders to share.")); return; }
+    if (mStShareFolderMode && mStFolderIsNew) {
+        flip(mStFolderDraft.devices, id);   // sent by Save
     } else {
-        if (idx < 0 || idx >= (int)s.folders.size()) return;
-        if (mStDeviceIsNew) { feInfoDialog(trDyn("Syncthing"), trDyn("Save the device first, then choose the folders to share.")); return; }
-        FolderCfg f = s.folders[idx];
-        auto& v = f.devices;
-        auto it = std::find(v.begin(), v.end(), mStDeviceDraft.id);
-        if (it == v.end()) v.push_back(mStDeviceDraft.id); else v.erase(it);
-        nanost::Client c; std::string err;
-        if (!c.putFolder(f, err)) feInfoDialog(trDyn("Syncthing"), trDyn("Could not update the folder: ") + err);
-        stRefreshSoon();
+        const std::string folder = mStShareFolderMode ? mStFolderDraft.id : id;
+        const std::string device = mStShareFolderMode ? id : mStDeviceDraft.id;
+        for (FolderCfg& f : mStShown.folders) {
+            if (f.id != folder) continue;
+            const FolderCfg before = f;
+            const bool on = flip(f.devices, device);
+            stPost([folder, device, on](nanost::Client& c, std::string& err) { return c.shareFolder(folder, device, on, err); },
+                   "Could not update the folder: ", [this, before](bool ok) { if (!ok) stPutBack(mStShown.folders, before); });
+            break;
+        }
     }
     stRefreshStackLevels(); mDisplayDirty = true;
 }
@@ -645,7 +714,7 @@ void NanoMenu::buildStPending(Ps3Level& out) {
     for (size_t i = 0; i < s.pendingFolders.size(); i++) {
         const nanost::PendingFolder& p = s.pendingFolders[i];
         out.items.push_back(stRow(p.label.empty() ? p.id : p.label, STR_PENDING_FOLDER, "Folder offered",
-                                  stFmt("Offered by {1}", p.offeredByName) + ", " + stAgo(p.time), (int)i, p.id));
+                                  stFmt("Offered by {1}", p.offeredByName) + ", " + stAgo(p.time), (int)i, p.offeredBy + " " + p.id));
     }
     if (out.items.empty()) out.items.push_back(stInfoRow("No Pending Requests", "", "Requests from other devices appear here."));
 }
@@ -671,12 +740,12 @@ void NanoMenu::buildStOptions(Ps3Level& out) {
     out.items.push_back(stToggleRow("Anonymous Usage Reporting", STR_OPT_UR, o.urAccepted, "Send anonymous usage statistics to the Syncthing project."));
 }
 
-bool NanoMenu::stCommitOptions(const nanost::Options& o) {
-    nanost::Client c; std::string err;
-    if (!c.setOptions(o, mStShown.myID, err)) { feInfoDialog(trDyn("Syncthing"), trDyn("Could not save the options: ") + err); return false; }
-    mStShown.options = o;
-    stRefreshSoon();
-    return true;
+// One option changed: `changed` is what the screen shows from now on, {key: value} what is sent.
+void NanoMenu::stCommitOption(const nanost::Options& changed, const char* key, const njson::Value& value) {
+    const nanost::Options before = mStShown.options;
+    mStShown.options = changed;
+    stPost([change = stChange(key, value)](nanost::Client& c, std::string& err) { return c.patchOptions(change, err); },
+           "Could not save the options: ", [this, before](bool ok) { if (!ok) mStShown.options = before; });
 }
 
 // ---- ignore patterns ---------------------------------------------------------------------
@@ -684,21 +753,37 @@ bool NanoMenu::stCommitOptions(const nanost::Options& o) {
 void NanoMenu::buildStIgnores(Ps3Level& out) {
     out.items.clear(); out.sel = 0; out.screenKind = ST_IGNORES;
     out.title = trDyn("Ignore Patterns");
+    if (!mStIgnoresRead) { out.items.push_back(stInfoRow("Loading...", "")); return; }
     for (size_t i = 0; i < mStIgnores.size(); i++)
-        out.items.push_back(stRow(mStIgnores[i], STR_IGNORE_ROW, "", "", (int)i));
+        out.items.push_back(stRow(mStIgnores[i], STR_IGNORE_ROW, "", "", (int)i, mStIgnores[i]));
     out.items.push_back(stRow("Add Pattern", STR_IGNORE_ADD, "", "Examples: *.tmp   (?d).DS_Store   /Cache"));
 }
 
 void NanoMenu::stOpenIgnores() {
-    nanost::Client c; std::string err;
-    if (!c.getIgnores(mStFolderDraft.id, mStIgnores, err)) { feInfoDialog(trDyn("Syncthing"), trDyn("Could not read the ignore patterns: ") + err); return; }
+    const std::string id = mStFolderDraft.id;
+    mStIgnoresOf = id; mStIgnores.clear(); mStIgnoresRead = false;
     Ps3Level lvl; buildStIgnores(lvl); stPush(lvl);
+    auto lines = std::make_shared<std::vector<std::string>>();
+    stPost([id, lines](nanost::Client& c, std::string& err) { return c.getIgnores(id, *lines, err); },
+           "Could not read the ignore patterns: ", [this, id, lines](bool ok) {
+        if (mStIgnoresOf != id) return;
+        if (ok) { mStIgnores = *lines; mStIgnoresRead = true; }
+        else if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == ST_IGNORES) mPs3Stack.pop_back();
+    });
 }
 
-void NanoMenu::stSaveIgnores() {
-    nanost::Client c; std::string err;
-    if (!c.setIgnores(mStFolderDraft.id, mStIgnores, err)) feInfoDialog(trDyn("Syncthing"), trDyn("Could not save the ignore patterns: ") + err);
-    stRefreshStackLevels(); mDisplayDirty = true;
+// One edit (nanost::editIgnores), made in the list as the daemon has it now. The screen shows the
+// list that was saved, so a refused edit never looks made.
+void NanoMenu::stEditIgnores(int at, const std::string& was, const std::string& now) {
+    const std::string id = mStIgnoresOf;
+    auto lines = std::make_shared<std::vector<std::string>>();
+    stPost([id, lines, at, was, now](nanost::Client& c, std::string& err) {
+               if (!c.getIgnores(id, *lines, err)) return false;
+               return !nanost::editIgnores(*lines, at, was, now) || c.setIgnores(id, *lines, err);
+           },
+           "Could not save the ignore patterns: ", [this, id, lines](bool ok) {
+        if (ok && mStIgnoresOf == id) mStIgnores = *lines;
+    });
 }
 
 // ---- log ---------------------------------------------------------------------------------
@@ -706,8 +791,13 @@ void NanoMenu::stSaveIgnores() {
 void NanoMenu::buildStLog(Ps3Level& out) {
     out.items.clear(); out.sel = 0; out.screenKind = ST_LOG;
     out.title = trDyn("Syncthing Log");
-    nanost::Client c; std::string err; std::vector<std::string> lines;
-    if (!c.fetchLog(lines, 60, err)) { out.items.push_back(stInfoRow("Log unavailable", "", err)); return; }
+    const Snapshot& s = mStShown;
+    const std::vector<std::string>& lines = s.log;
+    if (!s.logRead) {   // the worker reads it while this screen is open
+        const std::string& err = s.apiOk ? s.logError : s.error;
+        out.items.push_back(s.apiOk && err.empty() ? stInfoRow("Loading...", "") : stInfoRow("Log unavailable", "", err));
+        return;
+    }
     for (size_t i = 0; i < lines.size(); i++) {
         Ps3Item it = stInfoRow(lines[i], "");
         it.iconR = it.iconG = it.iconB = 0.85f;
@@ -749,34 +839,65 @@ void NanoMenu::stOpenText(const std::string& prompt, const std::string& prefill,
     mOskQuery = prefill; mOsk.caret = (int)mOskQuery.size();
 }
 
+static bool stHasFolder(const Snapshot& s, const std::string& id) {
+    for (const FolderCfg& f : s.folders) if (f.id == id) return true;
+    return false;
+}
+
+// The web interface's address or sign-in, for on and for off: the daemon may keep listening on the old
+// address until it starts again.
+static bool stMoveWebGui(nanost::Client& c, const njson::Value& change, std::string& err) {
+    if (!c.patchGui(change, err)) return false;
+    property_set(kStRestartProp, "1");
+    return true;
+}
+
+// The options offered, and the current value too when it is none of them: it is highlighted, so that
+// closing the chooser with A changes nothing.
+static std::vector<std::string> stWithCurrent(std::vector<std::string> opts, int cur, const char* current) {
+    if (cur < 0) opts.push_back(current);
+    return opts;
+}
+
 bool NanoMenu::stDialogResult(int key, int sel) {
     if (key < ST_DLG_FOLDER_TYPE || key > ST_DLG_LAST) return false;
-    nanost::Client c; std::string err;
     switch (key) {
+        // An option past the list's own is what the web interface set and this menu doesn't offer: it stays.
         case ST_DLG_FOLDER_TYPE:
-            if (sel >= 0 && sel < 3) { mStFolderDraft.type = kStFolderTypes[sel]; stCommitFolder(); }
+            if (sel >= 0 && sel < 3 && mStFolderDraft.type != kStFolderTypes[sel]) {
+                mStFolderDraft.type = kStFolderTypes[sel];
+                stCommitFolder(stChange("type", stText(mStFolderDraft.type)));
+            }
             break;
         case ST_DLG_VERSIONING:
-            if (sel >= 0 && sel < 4) { mStFolderDraft.versioningType = kStVersioning[sel]; mStFolderDraft.versioningParam.clear(); stCommitFolder(); }
+            if (sel >= 0 && sel < 4 && mStFolderDraft.versioningType != kStVersioning[sel]) stSetVersioning(kStVersioning[sel], "");
             break;
         case ST_DLG_RESCAN:
-            if (sel >= 0 && sel < 5) { mStFolderDraft.rescanIntervalS = kStRescanS[sel]; stCommitFolder(); }
+            if (sel >= 0 && sel < 5) {
+                mStFolderDraft.rescanIntervalS = kStRescanS[sel];
+                stCommitFolder(stChange("rescanIntervalS", njson::Value::makeNumber(kStRescanS[sel])));
+            }
             break;
         case ST_DLG_COMPRESSION:
-            if (sel >= 0 && sel < 3) { mStDeviceDraft.compression = kStCompression[sel]; stCommitDevice(); }
+            if (sel >= 0 && sel < 3) {
+                mStDeviceDraft.compression = kStCompression[sel];
+                stCommitDevice(stChange("compression", stText(mStDeviceDraft.compression)));
+            }
             break;
         case ST_DLG_REMOVE_FOLDER:
             if (sel == 1) {
-                if (!c.removeFolder(mStFolderDraft.id, err)) feInfoDialog(trDyn("Syncthing"), trDyn("Could not remove the folder: ") + err);
-                else if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == ST_FOLDER) mPs3Stack.pop_back();
-                stRefreshSoon();
+                const std::string id = mStFolderDraft.id;
+                stPost([id](nanost::Client& c, std::string& err) { return c.removeFolder(id, err); }, "Could not remove the folder: ", [this, id](bool ok) {
+                    if (ok && mStFolderDraft.id == id && !mPs3Stack.empty() && mPs3Stack.back().screenKind == ST_FOLDER) mPs3Stack.pop_back();
+                });
             }
             break;
         case ST_DLG_REMOVE_DEVICE:
             if (sel == 1) {
-                if (!c.removeDevice(mStDeviceDraft.id, err)) feInfoDialog(trDyn("Syncthing"), trDyn("Could not remove the device: ") + err);
-                else if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == ST_DEVICE) mPs3Stack.pop_back();
-                stRefreshSoon();
+                const std::string id = mStDeviceDraft.id;
+                stPost([id](nanost::Client& c, std::string& err) { return c.removeDevice(id, err); }, "Could not remove the device: ", [this, id](bool ok) {
+                    if (ok && mStDeviceDraft.id == id && !mPs3Stack.empty() && mPs3Stack.back().screenKind == ST_DEVICE) mPs3Stack.pop_back();
+                });
             }
             break;
         case ST_DLG_PENDING: {
@@ -786,54 +907,52 @@ bool NanoMenu::stDialogResult(int key, int sel) {
             const nanost::PendingFolder& f = mStPendingFolder;
             if (sel == 0) {
                 if (mStPendingIsDevice) stAddDevice(d.id, d.name, d.address);
-                else                    stAddFolder(f.id, f.label, f.offeredBy);
+                else if (stHasFolder(mStShown, f.id)) { stOpenFolder(f.id); stOpenShare(true, f.offeredBy); }
+                else stAddFolder(f.id, f.label, f.offeredBy);
             } else if (sel == 1) {
-                if (mStPendingIsDevice) c.dismissPendingDevice(d.id, err);
-                else                    c.dismissPendingFolder(f.id, f.offeredBy, err);
-                if (!err.empty()) feInfoDialog("Syncthing", err);
-                stRefreshSoon();
+                stPost([isDevice = mStPendingIsDevice, d, f](nanost::Client& c, std::string& err) {
+                    return isDevice ? c.dismissPendingDevice(d.id, err) : c.dismissPendingFolder(f.id, f.offeredBy, err);
+                }, "");
             }
             break;
         }
-        case ST_DLG_RESTART:
-            if (sel == 1) { if (!c.restart(err)) feInfoDialog(trDyn("Syncthing"), trDyn("Could not restart: ") + err); stRefreshSoon(); }
+        case ST_DLG_CONFIRM:
+            if (sel != 1) break;
+            if (mStConfirmRow == STR_RESTART) {
+                stPost([](nanost::Client& c, std::string& err) { return c.restart(err); }, "Could not restart: ");
+            } else {
+                stPost([id = mStFolderDraft.id, revert = mStConfirmRow == STR_FOLDER_REVERT](nanost::Client& c, std::string& err) {
+                    return revert ? c.revertFolder(id, err) : c.overrideFolder(id, err);
+                }, "Could not update the folder: ");
+            }
             break;
         case ST_DLG_WEBGUI:
             // 0 = Off (loopback only), 1 = On (all interfaces, sign-in required)
             if (sel == 0) {
-                nanost::GuiCfg g = mStShown.gui; g.address = "127.0.0.1:8384";
-                if (!c.setGui(g, "", err)) feInfoDialog(trDyn("Syncthing"), trDyn("Could not change the web interface: ") + err);
-                stRefreshSoon();
+                stPost([change = stChange("address", stText("127.0.0.1:8384"))](nanost::Client& c, std::string& err) {
+                    return stMoveWebGui(c, change, err);
+                }, "Could not change the web interface: ");
             } else if (sel == 1) {
                 stOpenText("Username for the web interface", mStShown.gui.user.empty() ? "gammaos" : mStShown.gui.user, [this](const std::string& user) {
                     if (user.empty()) return;
                     stOpenText("Password for the web interface", "", [this, user](const std::string& pw) {
-                        if (pw.size() < 4) { feInfoDialog(trDyn("Syncthing"), trDyn("The web interface needs a password of at least 4 characters when it is open to the network.")); return; }
-                        nanost::Client c2; std::string e2;
-                        nanost::GuiCfg g = mStShown.gui; g.address = "0.0.0.0:8384"; g.user = user;
-                        if (!c2.setGui(g, pw, e2)) { feInfoDialog(trDyn("Syncthing"), trDyn("Could not change the web interface: ") + e2); return; }
-                        // The GUI listener rebinds only on restart.
-                        property_set(kStRestartProp, "1");
-                        stRefreshSoon();
+                        if (pw.size() < 8) { feInfoDialog(trDyn("Syncthing"), trDyn("The web interface needs a password of at least 8 characters when it is open to the network.")); return; }
+                        njson::Value change = stChange("address", stText("0.0.0.0:8384"));
+                        change.set("user") = stText(user);
+                        change.set("password") = stText(pw);   // the daemon hashes it
+                        stPost([change](nanost::Client& c, std::string& err) { return stMoveWebGui(c, change, err); },
+                               "Could not change the web interface: ");
                     });
                     mOskPasswordMode = true; mOskPlaintext = false;
                 });
             }
             break;
         case ST_DLG_IGNORE_ROW:
-            // 0 Edit, 1 Remove, 2 Cancel for pattern mStIgnoreIdx
-            if (mStIgnoreIdx >= 0 && mStIgnoreIdx < (int)mStIgnores.size()) {
-                if (sel == 0) {
-                    const int idx = mStIgnoreIdx;
-                    stOpenText("Ignore pattern", mStIgnores[idx], [this, idx](const std::string& v) {
-                        if (idx >= (int)mStIgnores.size()) return;
-                        if (v.empty()) mStIgnores.erase(mStIgnores.begin() + idx); else mStIgnores[idx] = v;
-                        stSaveIgnores();
-                    });
-                } else if (sel == 1) {
-                    mStIgnores.erase(mStIgnores.begin() + mStIgnoreIdx);
-                    stSaveIgnores();
-                }
+            // 0 Edit, 1 Remove, 2 Cancel for the pattern the chooser was opened on
+            if (sel == 0) {
+                stOpenText("Ignore pattern", mStIgnoreText, [this, at = mStIgnoreIdx, was = mStIgnoreText](const std::string& v) { stEditIgnores(at, was, v); });
+            } else if (sel == 1) {
+                stEditIgnores(mStIgnoreIdx, mStIgnoreText, "");
             }
             break;
         default: break;
@@ -845,7 +964,6 @@ bool NanoMenu::stDialogResult(int key, int sel) {
 // ---- row dispatch (from ps3XmbSelect on a PS3_ST_ROW) -----------------------------------------
 
 void NanoMenu::stSelectRow(const Ps3Item& it) {
-    nanost::Client c; std::string err;
     const Snapshot& s = mStShown;
     switch (it.a) {
         case STR_INFO: return;
@@ -855,7 +973,7 @@ void NanoMenu::stSelectRow(const Ps3Item& it) {
             const bool on = !stEnabled();
             property_set(kStEnabledProp, on ? "1" : "0");
             ALOGI("syncthing: %s", on ? "enabled" : "disabled");
-            if (!on) { std::lock_guard<std::mutex> lk(mStMutex); mStSnap = Snapshot(); mStSnap.seq = mStShown.seq + 1; }
+            if (!on) mStShown = Snapshot();
             stRefreshSoon(); stRefreshStackLevels(); mDisplayDirty = true;
             return;
         }
@@ -867,11 +985,16 @@ void NanoMenu::stSelectRow(const Ps3Item& it) {
         case STR_DEVICES: { Ps3Level lvl; buildStDevices(lvl); stPush(lvl); return; }
         case STR_PENDING: { Ps3Level lvl; buildStPending(lvl); stPush(lvl); return; }
         case STR_OPTIONS: { Ps3Level lvl; buildStOptions(lvl); stPush(lvl); return; }
-        case STR_LOG:     { Ps3Level lvl; buildStLog(lvl); stPush(lvl); return; }
-        case STR_RESTART: stOpenConfirm(ST_DLG_RESTART, "Restart Syncthing", "Syncing pauses for a few seconds while the service restarts.", "Restart"); return;
+        case STR_LOG: {
+            Ps3Level lvl; buildStLog(lvl); stPush(lvl);
+            if (mStWantLog) mStWantLog->store(true);
+            stRefreshSoon();
+            return;
+        }
+        case STR_RESTART: mStConfirmRow = it.a; stOpenConfirm(ST_DLG_CONFIRM, "Restart Syncthing", "Syncing pauses for a few seconds while the service restarts.", "Restart"); return;
         case STR_WEBGUI: {
-            const bool lanGui = s.gui.address.rfind("127.0.0.1", 0) != 0 && s.gui.address.rfind("localhost", 0) != 0;
-            stOpenChooser(ST_DLG_WEBGUI, "Web Interface", { "Off (this device only)", "On (available on the network)" }, lanGui ? 1 : 0);
+            stOpenChooser(ST_DLG_WEBGUI, "Web Interface", { "Off (this device only)", "On (available on the network)" }, nanost::openToNetwork(s.gui.address) ? 1 : 0);
+            mPs3DlgBody = trDyn("When it is on, anyone on your network can open the sign-in page, and the connection is not encrypted. Use it only on a network you trust.");
             return;
         }
 
@@ -890,20 +1013,23 @@ void NanoMenu::stSelectRow(const Ps3Item& it) {
                 f.ignorePerms = true;
                 if (f.rescanIntervalS <= 0 || f.rescanIntervalS > 600) f.rescanIntervalS = 600;
             }
-            stEnsureFolderDir(f.path);
-            if (!c.putFolder(f, err)) { feInfoDialog(trDyn("Syncthing"), trDyn("Could not create the folder: ") + err); return; }
-            mStFolderIsNew = false;
-            stRefreshSoon();
-            if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == ST_FOLDER) mPs3Stack.pop_back();
+            if (mStSaving) return;
+            mStSaving = true;
+            stPost([f](nanost::Client& c, std::string& err) { return c.addFolder(f, err); }, "Could not create the folder: ", [this, id = f.id](bool ok) {
+                mStSaving = false;
+                if (!ok || !mStFolderIsNew || mStFolderDraft.id != id) return;
+                mStFolderIsNew = false;
+                if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == ST_FOLDER) mPs3Stack.pop_back();
+            });
             return;
         }
         case STR_FOLDER_LABEL:
-            stOpenText("Folder label", mStFolderDraft.label, [this](const std::string& v) { mStFolderDraft.label = v; stCommitFolder(); stRefreshStackLevels(); });
+            stOpenText("Folder label", mStFolderDraft.label, [this](const std::string& v) { mStFolderDraft.label = v; stCommitFolder(stChange("label", stText(v))); stRefreshStackLevels(); });
             return;
         case STR_FOLDER_ID:
             stOpenText("Folder ID (letters, digits, dashes)", mStFolderDraft.id, [this](const std::string& v) {
                 std::string id; for (char ch : v) if (isalnum((unsigned char)ch) || ch == '-' || ch == '_' || ch == '.') id += ch;
-                if (!id.empty()) mStFolderDraft.id = id;
+                if (id.find_first_not_of('.') != std::string::npos) mStFolderDraft.id = id;
                 stRefreshStackLevels();
             });
             return;
@@ -917,36 +1043,36 @@ void NanoMenu::stSelectRow(const Ps3Item& it) {
               mPs3AnimItem = 0.0f; mPs3ItemAnimStart = -1.0f; }
             return;
         case STR_FOLDER_TYPE: {
-            int cur = 0; for (int i = 0; i < 3; i++) if (mStFolderDraft.type == kStFolderTypes[i]) cur = i;
-            stOpenChooser(ST_DLG_FOLDER_TYPE, "Folder Type", { "Send & Receive", "Send Only", "Receive Only" }, cur);
+            int cur = -1; for (int i = 0; i < 3; i++) if (mStFolderDraft.type == kStFolderTypes[i]) cur = i;
+            stOpenChooser(ST_DLG_FOLDER_TYPE, "Folder Type", stWithCurrent({ "Send & Receive", "Send Only", "Receive Only" }, cur, nanost::folderTypeLabel(mStFolderDraft.type)), cur < 0 ? 3 : cur);
             return;
         }
-        case STR_FOLDER_SHARE: { mStShareFolderMode = true; Ps3Level lvl; buildStShare(lvl); stPush(lvl); return; }
+        case STR_FOLDER_SHARE: stOpenShare(true, ""); return;
         case STR_FOLDER_VERSIONING: {
-            int cur = 0; for (int i = 0; i < 4; i++) if (mStFolderDraft.versioningType == kStVersioning[i]) cur = i;
-            stOpenChooser(ST_DLG_VERSIONING, "File Versioning", { kStVersioningLbl[0], kStVersioningLbl[1], kStVersioningLbl[2], kStVersioningLbl[3] }, cur);
+            int cur = -1; for (int i = 0; i < 4; i++) if (mStFolderDraft.versioningType == kStVersioning[i]) cur = i;
+            stOpenChooser(ST_DLG_VERSIONING, "File Versioning", stWithCurrent({ kStVersioningLbl[0], kStVersioningLbl[1], kStVersioningLbl[2], kStVersioningLbl[3] }, cur, "Custom"), cur < 0 ? 4 : cur);
             return;
         }
         case STR_FOLDER_VERSIONING_PARAM:
             stOpenText(it.label, mStFolderDraft.versioningParam, [this](const std::string& v) {
                 std::string n; for (char ch : v) if (isdigit((unsigned char)ch)) n += ch;
-                mStFolderDraft.versioningParam = n; stCommitFolder(); stRefreshStackLevels();
+                stSetVersioning(mStFolderDraft.versioningType, n); stRefreshStackLevels();
             });
             return;
         case STR_FOLDER_RESCAN: {
-            int cur = 2; for (int i = 0; i < 5; i++) if (mStFolderDraft.rescanIntervalS == kStRescanS[i]) cur = i;
-            stOpenChooser(ST_DLG_RESCAN, "Full Rescan Interval", { kStRescanLbl[0], kStRescanLbl[1], kStRescanLbl[2], kStRescanLbl[3], kStRescanLbl[4] }, cur);
+            int cur = -1; for (int i = 0; i < 5; i++) if (mStFolderDraft.rescanIntervalS == kStRescanS[i]) cur = i;
+            stOpenChooser(ST_DLG_RESCAN, "Full Rescan Interval", stWithCurrent({ kStRescanLbl[0], kStRescanLbl[1], kStRescanLbl[2], kStRescanLbl[3], kStRescanLbl[4] }, cur, "Custom"), cur < 0 ? 5 : cur);
             return;
         }
-        case STR_FOLDER_WATCH:    mStFolderDraft.fsWatcherEnabled = !mStFolderDraft.fsWatcherEnabled; stCommitFolder(); break;
-        case STR_FOLDER_IGNPERMS: mStFolderDraft.ignorePerms = !mStFolderDraft.ignorePerms; stCommitFolder(); break;
-        case STR_FOLDER_PAUSED:
-            if (!c.setFolderPaused(mStFolderDraft.id, !mStFolderDraft.paused, err)) feInfoDialog("Syncthing", err);
-            else mStFolderDraft.paused = !mStFolderDraft.paused;
-            stRefreshSoon(); break;
-        case STR_FOLDER_RESCAN_NOW: if (!c.rescanFolder(mStFolderDraft.id, err)) feInfoDialog("Syncthing", err); stRefreshSoon(); break;
-        case STR_FOLDER_OVERRIDE:   if (!c.overrideFolder(mStFolderDraft.id, err)) feInfoDialog("Syncthing", err); stRefreshSoon(); break;
-        case STR_FOLDER_REVERT:     if (!c.revertFolder(mStFolderDraft.id, err)) feInfoDialog("Syncthing", err); stRefreshSoon(); break;
+        case STR_FOLDER_WATCH:    { bool& v = mStFolderDraft.fsWatcherEnabled; v = !v; stCommitFolder(stChange("fsWatcherEnabled", stBool(v))); break; }
+        case STR_FOLDER_IGNPERMS: { bool& v = mStFolderDraft.ignorePerms; v = !v; stCommitFolder(stChange("ignorePerms", stBool(v))); break; }
+        case STR_FOLDER_PAUSED:   { bool& v = mStFolderDraft.paused; v = !v; stCommitFolder(stChange("paused", stBool(v))); break; }
+        case STR_FOLDER_RESCAN_NOW:
+            stPost([id = mStFolderDraft.id](nanost::Client& c, std::string& err) { return c.rescanFolder(id, err); }, "Could not update the folder: ");
+            break;
+        // Both undo somebody's changes, on this device or on the others, so they ask first.
+        case STR_FOLDER_OVERRIDE: mStConfirmRow = it.a; stOpenConfirm(ST_DLG_CONFIRM, "Override Changes", "Make the other devices match this folder's contents.", "Override Changes"); return;
+        case STR_FOLDER_REVERT:   mStConfirmRow = it.a; stOpenConfirm(ST_DLG_CONFIRM, "Revert Local Changes", "Discard changes made on this device.", "Revert Local Changes"); return;
         case STR_FOLDER_IGNORES:    stOpenIgnores(); return;
         case STR_FOLDER_REMOVE:
             stOpenConfirm(ST_DLG_REMOVE_FOLDER, stFmt("Remove {1}", mStFolderDraft.label.empty() ? mStFolderDraft.id : mStFolderDraft.label),
@@ -957,22 +1083,24 @@ void NanoMenu::stSelectRow(const Ps3Item& it) {
         case STR_DEVICE_ROW: stOpenDevice(it.payloadStr); return;
         case STR_DEVICE_ADD: stAddDevice("", "", ""); return;
         case STR_DEVICE_SAVE: {
-            if (!c.putDevice(mStDeviceDraft, err)) { feInfoDialog(trDyn("Syncthing"), trDyn("Could not add the device: ") + err); return; }
-            mStDeviceIsNew = false;
-            stRefreshSoon();
-            if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == ST_DEVICE) mPs3Stack.pop_back();
+            if (mStSaving) return;
+            mStSaving = true;
+            stPost([d = mStDeviceDraft](nanost::Client& c, std::string& err) { return c.addDevice(d, err); }, "Could not add the device: ", [this, id = mStDeviceDraft.id](bool ok) {
+                mStSaving = false;
+                if (!ok || !mStDeviceIsNew || mStDeviceDraft.id != id) return;
+                mStDeviceIsNew = false;
+                if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == ST_DEVICE) mPs3Stack.pop_back();
+            });
             return;
         }
         case STR_DEVICE_NAME:
-            stOpenText("Device name", mStDeviceDraft.name, [this](const std::string& v) { mStDeviceDraft.name = v; stCommitDevice(); stRefreshStackLevels(); });
+            stOpenText("Device name", mStDeviceDraft.name, [this](const std::string& v) { mStDeviceDraft.name = v; stCommitDevice(stChange("name", stText(v))); stRefreshStackLevels(); });
             return;
         case STR_DEVICE_ADDR: {
             std::string cur; for (const std::string& a : mStDeviceDraft.addresses) cur += (cur.empty() ? "" : ", ") + a;
             stOpenText("Addresses (comma separated; dynamic or tcp://host:22000)", cur, [this](const std::string& v) {
-                std::vector<std::string> out; std::string tok;
-                for (char ch : v + ",") { if (ch == ',' || ch == ' ') { if (!tok.empty()) out.push_back(tok); tok.clear(); } else tok += ch; }
-                mStDeviceDraft.addresses = out.empty() ? std::vector<std::string>{"dynamic"} : out;
-                stCommitDevice(); stRefreshStackLevels();
+                mStDeviceDraft.addresses = stList(v, "dynamic");
+                stCommitDevice(stChange("addresses", stTexts(mStDeviceDraft.addresses))); stRefreshStackLevels();
             });
             return;
         }
@@ -981,20 +1109,17 @@ void NanoMenu::stSelectRow(const Ps3Item& it) {
             stOpenChooser(ST_DLG_COMPRESSION, "Compression", { kStCompressionLbl[0], kStCompressionLbl[1], kStCompressionLbl[2] }, cur);
             return;
         }
-        case STR_DEVICE_INTRODUCER: mStDeviceDraft.introducer = !mStDeviceDraft.introducer; stCommitDevice(); break;
-        case STR_DEVICE_AUTOACCEPT: mStDeviceDraft.autoAcceptFolders = !mStDeviceDraft.autoAcceptFolders; stCommitDevice(); break;
-        case STR_DEVICE_SHARE: { mStShareFolderMode = false; Ps3Level lvl; buildStShare(lvl); stPush(lvl); return; }
-        case STR_DEVICE_PAUSED:
-            if (!c.setDevicePaused(mStDeviceDraft.id, !mStDeviceDraft.paused, err)) feInfoDialog("Syncthing", err);
-            else mStDeviceDraft.paused = !mStDeviceDraft.paused;
-            stRefreshSoon(); break;
+        case STR_DEVICE_INTRODUCER: { bool& v = mStDeviceDraft.introducer; v = !v; stCommitDevice(stChange("introducer", stBool(v))); break; }
+        case STR_DEVICE_AUTOACCEPT: { bool& v = mStDeviceDraft.autoAcceptFolders; v = !v; stCommitDevice(stChange("autoAcceptFolders", stBool(v))); break; }
+        case STR_DEVICE_SHARE: stOpenShare(false, ""); return;
+        case STR_DEVICE_PAUSED:     { bool& v = mStDeviceDraft.paused; v = !v; stCommitDevice(stChange("paused", stBool(v))); break; }
         case STR_DEVICE_REMOVE:
             stOpenConfirm(ST_DLG_REMOVE_DEVICE, stFmt("Remove {1}", mStDeviceDraft.name.empty() ? stShortId(mStDeviceDraft.id) : mStDeviceDraft.name),
                           "This device stops syncing with it. Folders and files on this device are kept.", "Remove");
             return;
 
         // share
-        case STR_SHARE_TOGGLE: stShareToggle(it.b); return;
+        case STR_SHARE_TOGGLE: stShareToggle(std::string(it.payloadStr)); return;
 
         // pending
         case STR_PENDING_DEVICE: case STR_PENDING_FOLDER:
@@ -1002,29 +1127,36 @@ void NanoMenu::stSelectRow(const Ps3Item& it) {
             if (it.b < 0 || it.b >= (int)(mStPendingIsDevice ? s.pendingDevices.size() : s.pendingFolders.size())) return;
             if (mStPendingIsDevice) mStPendingDevice = s.pendingDevices[it.b];
             else                    mStPendingFolder = s.pendingFolders[it.b];
-            stOpenChooser(ST_DLG_PENDING, it.label, { mStPendingIsDevice ? "Add Device" : "Add Folder", "Ignore", "Cancel" }, 0);
+            // A folder this device has already is only shared with one more device, on its own screen:
+            // its path and settings stay.
+            stOpenChooser(ST_DLG_PENDING, it.label, { mStPendingIsDevice ? "Add Device" : stHasFolder(s, mStPendingFolder.id) ? "Shared With" : "Add Folder", "Ignore", "Cancel" }, 0);
             return;
 
         // options
         case STR_OPT_NAME:
-            stOpenText("Device name", s.options.deviceName, [this](const std::string& v) { nanost::Options o = mStShown.options; o.deviceName = v; stCommitOptions(o); stRefreshStackLevels(); });
+            stOpenText("Device name", s.options.deviceName, [this](const std::string& v) {
+                const nanost::Options before = mStShown.options;
+                mStShown.options.deviceName = v;
+                stPost([id = mStShown.myID, v](nanost::Client& c, std::string& err) { return c.patchDevice(id, stChange("name", stText(v)), err); },
+                       "Could not save the options: ", [this, before](bool ok) { if (!ok) mStShown.options = before; });
+                stRefreshStackLevels();
+            });
             return;
         case STR_OPT_LISTEN: {
             std::string cur; for (const std::string& a : s.options.listenAddresses) cur += (cur.empty() ? "" : ", ") + a;
             stOpenText("Listen addresses (comma separated)", cur, [this](const std::string& v) {
-                std::vector<std::string> out; std::string tok;
-                for (char ch : v + ",") { if (ch == ',' || ch == ' ') { if (!tok.empty()) out.push_back(tok); tok.clear(); } else tok += ch; }
-                nanost::Options o = mStShown.options; o.listenAddresses = out.empty() ? std::vector<std::string>{"default"} : out;
-                stCommitOptions(o); stRefreshStackLevels();
+                nanost::Options o = mStShown.options; o.listenAddresses = stList(v, "default");
+                stCommitOption(o, "listenAddresses", stTexts(o.listenAddresses)); stRefreshStackLevels();
             });
             return;
         }
-        case STR_OPT_GLOBAL:   { nanost::Options o = s.options; o.globalAnnounceEnabled = !o.globalAnnounceEnabled; stCommitOptions(o); break; }
-        case STR_OPT_LOCAL:    { nanost::Options o = s.options; o.localAnnounceEnabled = !o.localAnnounceEnabled; stCommitOptions(o); break; }
-        case STR_OPT_RELAYS:   { nanost::Options o = s.options; o.relaysEnabled = !o.relaysEnabled; stCommitOptions(o); break; }
-        case STR_OPT_NAT:      { nanost::Options o = s.options; o.natEnabled = !o.natEnabled; stCommitOptions(o); break; }
-        case STR_OPT_LANLIMIT: { nanost::Options o = s.options; o.limitBandwidthInLan = !o.limitBandwidthInLan; stCommitOptions(o); break; }
-        case STR_OPT_UR:       { nanost::Options o = s.options; o.urAccepted = !o.urAccepted; stCommitOptions(o); break; }
+        case STR_OPT_GLOBAL:   { nanost::Options o = s.options; bool& v = o.globalAnnounceEnabled; v = !v; stCommitOption(o, "globalAnnounceEnabled", stBool(v)); break; }
+        case STR_OPT_LOCAL:    { nanost::Options o = s.options; bool& v = o.localAnnounceEnabled; v = !v; stCommitOption(o, "localAnnounceEnabled", stBool(v)); break; }
+        case STR_OPT_RELAYS:   { nanost::Options o = s.options; bool& v = o.relaysEnabled; v = !v; stCommitOption(o, "relaysEnabled", stBool(v)); break; }
+        case STR_OPT_NAT:      { nanost::Options o = s.options; bool& v = o.natEnabled; v = !v; stCommitOption(o, "natEnabled", stBool(v)); break; }
+        case STR_OPT_LANLIMIT: { nanost::Options o = s.options; bool& v = o.limitBandwidthInLan; v = !v; stCommitOption(o, "limitBandwidthInLan", stBool(v)); break; }
+        // Usage reporting: -1 declines, a positive value is the accepted report version (3 = current).
+        case STR_OPT_UR:       { nanost::Options o = s.options; bool& v = o.urAccepted; v = !v; stCommitOption(o, "urAccepted", njson::Value::makeNumber(v ? 3 : -1)); break; }
         case STR_OPT_RECV: case STR_OPT_SEND: case STR_OPT_CONCURRENCY: case STR_OPT_MINFREE: {
             const int which = it.a;
             const char* prompt = which == STR_OPT_RECV ? "Download limit in KiB/s (0 = unlimited)" : which == STR_OPT_SEND ? "Upload limit in KiB/s (0 = unlimited)"
@@ -1032,22 +1164,31 @@ void NanoMenu::stSelectRow(const Ps3Item& it) {
             int cur = which == STR_OPT_RECV ? s.options.maxRecvKbps : which == STR_OPT_SEND ? s.options.maxSendKbps
                     : which == STR_OPT_CONCURRENCY ? s.options.maxFolderConcurrency : s.options.minHomeDiskFreePct;
             stOpenText(prompt, std::to_string(cur), [this, which](const std::string& v) {
-                int n = atoi(v.c_str()); if (n < 0) n = 0;
+                // strtol stops at its own limit, the daemon's numbers at 2^31.
+                const long typed = strtol(v.c_str(), nullptr, 10);
+                const int n = (int)std::min(std::max(typed, 0L), which == STR_OPT_MINFREE ? 100L : 1000000000L);
                 nanost::Options o = mStShown.options;
-                if (which == STR_OPT_RECV) o.maxRecvKbps = n; else if (which == STR_OPT_SEND) o.maxSendKbps = n;
-                else if (which == STR_OPT_CONCURRENCY) o.maxFolderConcurrency = n; else o.minHomeDiskFreePct = n > 100 ? 100 : n;
-                stCommitOptions(o); stRefreshStackLevels();
+                if (which == STR_OPT_MINFREE) {
+                    o.minHomeDiskFreePct = n;
+                    njson::Value space = stChange("value", njson::Value::makeNumber(n));
+                    space.set("unit") = stText("%");
+                    stCommitOption(o, "minHomeDiskFree", space);
+                } else {
+                    (which == STR_OPT_RECV ? o.maxRecvKbps : which == STR_OPT_SEND ? o.maxSendKbps : o.maxFolderConcurrency) = n;
+                    stCommitOption(o, which == STR_OPT_RECV ? "maxRecvKbps" : which == STR_OPT_SEND ? "maxSendKbps" : "maxFolderConcurrency", njson::Value::makeNumber(n));
+                }
+                stRefreshStackLevels();
             });
             return;
         }
 
         // ignore patterns
         case STR_IGNORE_ROW:
-            mStIgnoreIdx = it.b;
+            mStIgnoreIdx = it.b; mStIgnoreText = it.payloadStr;
             stOpenChooser(ST_DLG_IGNORE_ROW, it.label, { "Edit", "Remove", "Cancel" }, 0);
             return;
         case STR_IGNORE_ADD:
-            stOpenText("Ignore pattern", "", [this](const std::string& v) { if (!v.empty()) { mStIgnores.push_back(v); stSaveIgnores(); } });
+            stOpenText("Ignore pattern", "", [this](const std::string& v) { if (!v.empty()) stEditIgnores(-1, "", v); });
             return;
 
         default: break;
