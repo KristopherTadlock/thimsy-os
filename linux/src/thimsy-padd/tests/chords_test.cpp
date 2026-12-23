@@ -280,6 +280,45 @@ TEST_F(ChordsTest, HoldToQuitOffAndAHoldNotAlone) {
     EXPECT_TRUE(actions.empty());
 }
 
+// Hold to Quit turned off while a hold runs: nothing quits. The function button's hold goes on to the
+// 10 s emergency, as one pressed with the setting off; the combo still has its hotkeys.
+TEST_F(ChordsTest, HoldToQuitTurnedOffUnderAHold) {
+    ChordConfig c = chords.config();
+    key(kPad, BTN_MODE, true, 0);
+    c.quitHold = false;
+    chords.setConfig(c);
+    EXPECT_EQ(chords.nextDeadlineNs(), 10000 * kMs);
+    tick(3000);
+    key(kPad, BTN_MODE, false, 4000);
+    EXPECT_TRUE(actions.empty());
+
+    c.quitHold = true;
+    chords.setConfig(c);
+    key(kPad, BTN_START, true, 5000);
+    key(kPad, BTN_SELECT, true, 5010);
+    EXPECT_EQ(chords.nextDeadlineNs(), 8010 * kMs);
+    c.quitHold = false;
+    chords.setConfig(c);
+    EXPECT_EQ(chords.nextDeadlineNs(), -1);
+    tick(9000);
+    EXPECT_TRUE(actions.empty());
+    EXPECT_TRUE(key(kPad, BTN_TR, true, 9100));
+    EXPECT_EQ(actions, Strings{"hotkey save_state -1"});
+}
+
+// Universal Hotkeys turned off while the function button is held: no quit at 3 s (Android asks the
+// setting again then), and let go within 10 s it opens the Quick Menu.
+TEST_F(ChordsTest, UniversalHotkeysTurnedOffUnderAHold) {
+    key(kPad, BTN_MODE, true, 0);
+    ChordConfig c = chords.config();
+    c.hotkeysEnabled = false;
+    chords.setConfig(c);
+    tick(3000);
+    EXPECT_TRUE(actions.empty());
+    key(kPad, BTN_MODE, false, 4000);
+    EXPECT_EQ(actions, Strings{"summon 1 -1"});
+}
+
 TEST_F(ChordsTest, AKeyHeldBeforeTheFunctionButtonPassesUntouched) {
     EXPECT_FALSE(key(kPad, BTN_TR, true, 0));
     key(kPad, BTN_MODE, true, 100);
@@ -1276,6 +1315,28 @@ TEST_F(SharedBackTest, ALateTickQuitsOnceAndGoesHome) {
     key(kPad, KEY_BACK, true, 0);
     tick(5000);
     EXPECT_EQ(actions, (Strings{"quit -1", "go-home quit-sent"}));
+}
+
+// Volume as brightness while Back is held is another key: however long Back stays down, the game is
+// neither quit nor left, and its release sends nothing. With Toolbox's switch off too.
+TEST_F(SharedBackTest, VolumeAsBrightnessEndsTheHoldAndGoHome) {
+    key(kPad, KEY_BACK, true, 0);
+    ChordConfig c = chords.config();
+    c.fnUsed = "1";
+    chords.setConfig(c);
+    EXPECT_EQ(chords.nextDeadlineNs(), -1);
+    tick(5000);
+    key(kPad, KEY_BACK, false, 5100);
+    EXPECT_TRUE(actions.empty());
+
+    c.fnToSystem = false;
+    chords.setConfig(c);
+    key(kPad, KEY_BACK, true, 6000);
+    c.fnUsed = "2";
+    chords.setConfig(c);
+    EXPECT_EQ(chords.nextDeadlineNs(), -1);
+    key(kPad, KEY_BACK, false, 6300);
+    EXPECT_TRUE(actions.empty());
 }
 
 // A menu opening under the hold (thimsy-rescue's CPU menu at 2 s, CU-W40-D13-4) cancels the hold

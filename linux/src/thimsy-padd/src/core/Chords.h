@@ -230,8 +230,9 @@ class Chords {
 
     explicit Chords(ChordConfig config = ChordConfig()) : cfg_(config), game_(config.gameWithoutStage) {}
 
-    // A combo change drops a chord made with the old one (hkcombo::step's rule, applied at once). A
-    // change of fnUsed while the function button is held counts as a chord. A change of
+    // A combo change drops a chord made with the old one (hkcombo::step's rule, applied at once). Hold
+    // to Quit or Universal Hotkeys turned off ends a hold to quit under way. A change of fnUsed while
+    // the function button is held counts as a chord, and as another key for a held Back. A change of
     // gameWithoutStage that changes whether a game runs forgets every chord and timer.
     void setConfig(const ChordConfig& config);
     // Which codes a controller's pad sends for its positions (core/PadClass.h's padCodesOf for a

@@ -65,11 +65,22 @@ void Chords::setConfig(const ChordConfig& config) {
     // the old combo's hold cannot fire meanwhile.
     hkcombo::ChordKey none;
     if (hkcombo::step(combo_, cfg_.combo, none) & hkcombo::kStopHold) comboHoldAt_ = -1;
+    // A hold to quit ends with the setting that gives it: Android reads Universal Hotkeys again when the
+    // hold's time is up. The function button's hold goes on to the 10 s emergency, as one pressed now.
+    if (!cfg_.hotkeysEnabled || !cfg_.quitHold) {
+        if (holdAt_ >= 0) emergencyAt_ = fnDownAt_ + devkeys::kRecoveryHoldMs * kMs;
+        holdAt_ = comboHoldAt_ = -1;
+    }
     // The session used a Volume press as brightness while the function button was held (C-9b): a
     // chord, as Anbernic + Volume is on Android, so the release opens nothing and the hold ends.
-    if (fnUsedChanged && armed_ && functionHeld()) {
-        chordUsed_ = true;
-        holdAt_ = -1;
+    if (fnUsedChanged && physFunctionHeld()) {
+        if (armed_ && functionHeld()) {
+            chordUsed_ = true;
+            holdAt_ = -1;
+        }
+        // Another key for Back too (it may be that button): no long press, no 3 s hold, no Back sent.
+        backUsed_ = true;
+        longBackAt_ = goHomeAt_ = -1;
     }
     updateGame();
 }
