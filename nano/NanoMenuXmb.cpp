@@ -3980,6 +3980,8 @@ bool NanoMenu::launchSelectedAppShortcut() {
         property_set("sys.gammaos.nano.xmb_return_game", buf);
         commitLaunch(LaunchTuple().returnRecent("0"));
     }
+    noteLaunchPlace(recent ? -1 : s, rom);   // a search hit: the menu returns to its system's list, as for any game
+    if (mOverlayMode) returnPlaceApply(false);
     mSearchActive = false; mOskActive = false;
     launchInstalledApp(pkg, false);
     if (!mOverlayMode) {

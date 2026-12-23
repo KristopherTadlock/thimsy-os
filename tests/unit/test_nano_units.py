@@ -2741,7 +2741,7 @@ class SearchReturnWiring(util.TestCase):
             part = act[act.index(kind):]
             self.assertLess(part.index("mLaunchSearchRom = "), part.index("launchXmbGame();"))
         xmb = self.side("NanoMenuXmb.cpp")
-        self.assertEqual(xmb.count("noteLaunchPlace("), 3)   # a recent entry, DraStic Nano, the common tail
+        self.assertEqual(xmb.count("noteLaunchPlace("), 4)   # an app's game, a recent entry, DraStic Nano, the common tail
         self.assertIn("noteLaunchPlace(-1, re.romPath);", xmb)
         overlay = self.side("NanoMenuOverlay.cpp")
         self.assertIn("noteLaunchPlace(fromRecent ? -1 : mXmbSystemIndex, romPath);", overlay)
@@ -2792,6 +2792,7 @@ class SearchReturnWiring(util.TestCase):
         self.assertIn("mEsdeInGamelist = true;", place)
         self.assertIn("buildRomSubmenu(sysIdx, lvl);", place)
         self.assertIn("mListWrapSnap = true;", place)
+        self.assertLess(place.index("if (sel < 0) return false;"), place.index("mPs3CatIdx = game;"))   # nothing moved
         tick = SdAdoptWiring.body(search, "void NanoMenu::returnPlaceTick()")
         self.assertLess(tick.index("if (mReturnWant.empty()) return;"), tick.index("uptimeMillis()"))   # free when idle
         self.assertIn("mLastPressMs > mReturnWantMs", tick)   # never once the user has moved

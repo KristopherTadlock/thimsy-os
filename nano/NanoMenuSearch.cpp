@@ -1118,11 +1118,10 @@ bool NanoMenu::placeMenuOnGame(int sysIdx, int gameIdx) {
     if (tile < 0) return false;
     Ps3Level lvl;
     buildRomSubmenu(sysIdx, lvl);
-    int sel = 0;
-    for (int i = 0; i < (int)lvl.items.size(); i++) {
-        const Ps3Item& it = lvl.items[i];
-        if (it.kind == PS3_ROM && it.b == gameIdx) { sel = i; break; }
-    }
+    int sel = nRoms > 0 ? -1 : 0;   // a system with no games has only the row that says so
+    for (int i = 0; i < (int)lvl.items.size() && sel < 0; i++)
+        if (lvl.items[i].kind == PS3_ROM && lvl.items[i].b == gameIdx) sel = i;
+    if (sel < 0) return false;   // never another game
     lvl.sel = sel;
     mPs3CatIdx = game;
     mPs3ItemIdx = tile;
@@ -1180,6 +1179,7 @@ void NanoMenu::returnPlaceReadProp() {
     if (mEsdeTheme || mNdsTheme) return;
     mReturnWant = v;
     mReturnWantMs = (int64_t)uptimeMillis();
+    mReturnWantNextMs = 0;
     mReturnWantSysDone = false;
 }
 
@@ -1192,6 +1192,8 @@ void NanoMenu::returnPlaceTick() {
     std::string id, key;
     if (!nanoreturnplace::decode(mReturnWant, &id, &key)) { mReturnWant.clear(); return; }
     if (mXmbSystems.empty() || !mPs3MenuBuilt) return;
+    if (now < mReturnWantNextMs) return;
+    mReturnWantNextMs = now + 250;   // a system's keys are made four times a second at most, not every frame
     // The keys of one system's games, built only for the system the id names.
     int sysIdx = -1;
     for (size_t s = 0; s < mXmbSystems.size(); s++) if (mXmbSystems[s].id == id) { sysIdx = (int)s; break; }
@@ -1202,14 +1204,10 @@ void NanoMenu::returnPlaceTick() {
         for (int r = 0; r < (int)roms.size(); r++)
             if (nanoscraper::cacheKey(roms[r]) == key) { game = r; break; }
     }
-    if (game < 0) {
-        // The system is there, the game not (yet): show the system's top once and keep looking.
-        if (!mReturnWantSysDone && placeMenuOnGame(sysIdx, 0)) mReturnWantSysDone = true;
-        if (key == "-") mReturnWant.clear();
-        return;
-    }
-    placeMenuOnGame(sysIdx, game);
-    mReturnWant.clear();
+    // The system is there, the game not (yet): show the system's top once and keep looking. A menu that
+    // is not ready for either is asked again.
+    if (game < 0 && !mReturnWantSysDone) mReturnWantSysDone = placeMenuOnGame(sysIdx, 0);
+    if (key == "-" ? mReturnWantSysDone : game >= 0 && placeMenuOnGame(sysIdx, game)) mReturnWant.clear();
 }
 
 }  // namespace android

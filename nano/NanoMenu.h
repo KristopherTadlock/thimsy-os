@@ -1893,6 +1893,7 @@ private:
     std::string mReturnPlaceRom;       // pending: its ROM path ("" = nothing to do)
     std::string mReturnWant;           // restored at start: "<system id>|<cacheKey>" (XMB, Minima), "" = none
     int64_t     mReturnWantMs = 0;     // uptime ms it was read
+    int64_t     mReturnWantNextMs = 0; // when it is looked for again
     bool        mReturnWantSysDone = false;   // the system list is shown while the game is still loading
     void noteLaunchPlace(int sysIdx, const std::string& romPath);
     void searchLaunchNoteSettle();
