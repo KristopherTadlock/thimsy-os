@@ -123,7 +123,7 @@ jobs:
         run: |
           for side in old new; do
             make -k -j"$(nproc)" -C "$side/nano/test/host" headless O="$PWD/$side/build/host" HOST_FEATURES=linux \
-              COMPAT_ASAN_FLAGS="-O2 -g"
+              COMPAT_ASAN_FLAGS="-O2 -g" ASAN_FLAGS="-O2 -g"
           done
 
       - name: Compare

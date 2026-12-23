@@ -76,9 +76,15 @@ whatever FBO/viewport is bound and never touch backend code.
 - `drmBindNextFbo()` / `drmFlipAll()` present the primary; `sAhbTargetSecondary` feeds
   every non-primary display.
 - If no DRM display is available, nano falls back to an EGL window surface on
-  SurfaceFlinger (`mSecondaryEglSurfaces` for the bottom panel) and `eglSwapBuffers`.
+  SurfaceFlinger (`SfState::secondaryEglSurfaces` for the bottom panel) and `eglSwapBuffers`. That code
+  is the firmware's alone: `platform/firmware/Sf*.cpp`, called behind `feature::kCompositor`.
+- The Android app has neither. The system gives it a window (`platform/seams/Window.h`) and takes it
+  away again: `NanoMenu::windowTick()` lets go, waits and draws again, with a new GL context and every
+  GL object made again when the size changed or the graphics chip lost the context. A new GL object
+  that Nano keeps must be dropped in `windowGlDrop()` (`platform/android/WindowMenu.cpp`);
+  `test_window_gl.py` fails on one that is not.
 
-The global DRM rotation matrix (`sDrmGlRotation`, `NanoMenuDrm.h`) is uploaded to every
+The global rotation matrix (`sDrmGlRotation`, `NanoMenuTurn.cpp`) is uploaded to every
 shader once per frame (upload-on-change) so all geometry comes out panel-native.
 
 ## Displays: one screen at a time
@@ -92,7 +98,7 @@ display 0 again. Apps, IME, dialogs and games follow display 0 by themselves.
 Nano draws on the display showing layer stack 0 (`NanoDisplayTarget.h`; `NanoDisplayTargetSf.h`
 reads SurfaceFlinger's displays, shared with drastic-nano). `followDisplay0()` runs every 500 ms
 from the frame loop: it moves Nano's layer and token to that display, and the home re-creates its
-surface at the display's mode (`resizeFlingerSurface`, shared with the overlay's rotation resize).
+surface at the display's mode (`resizeFlingerSurface`, shared with the overlay's rotation resize; `platform/firmware/SfOverlay.cpp`).
 A monitor's projection belongs to WindowManager, so Nano sets the projection only on a panel.
 While a monitor is the screen (`mTargetMonitor`) the touchscreen is ignored, no second-panel
 surfaces are made, and drastic-nano launches through SurfaceFlinger (the DRM backend can only

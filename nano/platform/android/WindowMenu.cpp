@@ -22,6 +22,7 @@
 #include <GLES2/gl2.h>
 #include <log/log.h>
 #include <unistd.h>
+#include <utils/SystemClock.h>
 
 #include <functional>
 #include <memory>

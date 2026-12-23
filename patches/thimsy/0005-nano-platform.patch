@@ -9328,7 +9328,7 @@ index 00000000000..4bcea952e64
 +
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/docs/ARCHITECTURE.md b/frameworks/base/cmds/gammaos-nano/docs/ARCHITECTURE.md
-index 6ea9728fdc3..813b0330104 100644
+index 6ea9728fdc3..3dd10442f98 100644
 --- a/frameworks/base/cmds/gammaos-nano/docs/ARCHITECTURE.md
 +++ b/frameworks/base/cmds/gammaos-nano/docs/ARCHITECTURE.md
 @@ -1,7 +1,7 @@
@@ -9340,8 +9340,22 @@ index 6ea9728fdc3..813b0330104 100644
  the hot path: the launcher talks to DRM/KMS (or SurfaceFlinger as a fallback), EGL,
  FreeType, libpng, and the media NDK directly. This keeps it fast and small enough for
  Allwinner A133 / 1 GB devices.
-@@ -81,6 +81,60 @@ whatever FBO/viewport is bound and never touch backend code.
- The global DRM rotation matrix (`sDrmGlRotation`, `NanoMenuDrm.h`) is uploaded to every
+@@ -76,11 +76,71 @@ whatever FBO/viewport is bound and never touch backend code.
+ - `drmBindNextFbo()` / `drmFlipAll()` present the primary; `sAhbTargetSecondary` feeds
+   every non-primary display.
+ - If no DRM display is available, nano falls back to an EGL window surface on
+-  SurfaceFlinger (`mSecondaryEglSurfaces` for the bottom panel) and `eglSwapBuffers`.
+-
+-The global DRM rotation matrix (`sDrmGlRotation`, `NanoMenuDrm.h`) is uploaded to every
++  SurfaceFlinger (`SfState::secondaryEglSurfaces` for the bottom panel) and `eglSwapBuffers`. That code
++  is the firmware's alone: `platform/firmware/Sf*.cpp`, called behind `feature::kCompositor`.
++- The Android app has neither. The system gives it a window (`platform/seams/Window.h`) and takes it
++  away again: `NanoMenu::windowTick()` lets go, waits and draws again, with a new GL context and every
++  GL object made again when the size changed or the graphics chip lost the context. A new GL object
++  that Nano keeps must be dropped in `windowGlDrop()` (`platform/android/WindowMenu.cpp`);
++  `test_window_gl.py` fails on one that is not.
++
++The global rotation matrix (`sDrmGlRotation`, `NanoMenuTurn.cpp`) is uploaded to every
  shader once per frame (upload-on-change) so all geometry comes out panel-native.
  
 +## Displays: one screen at a time
@@ -9355,7 +9369,7 @@ index 6ea9728fdc3..813b0330104 100644
 +Nano draws on the display showing layer stack 0 (`NanoDisplayTarget.h`; `NanoDisplayTargetSf.h`
 +reads SurfaceFlinger's displays, shared with drastic-nano). `followDisplay0()` runs every 500 ms
 +from the frame loop: it moves Nano's layer and token to that display, and the home re-creates its
-+surface at the display's mode (`resizeFlingerSurface`, shared with the overlay's rotation resize).
++surface at the display's mode (`resizeFlingerSurface`, shared with the overlay's rotation resize; `platform/firmware/SfOverlay.cpp`).
 +A monitor's projection belongs to WindowManager, so Nano sets the projection only on a panel.
 +While a monitor is the screen (`mTargetMonitor`) the touchscreen is ignored, no second-panel
 +surfaces are made, and drastic-nano launches through SurfaceFlinger (the DRM backend can only
@@ -9401,7 +9415,7 @@ index 6ea9728fdc3..813b0330104 100644
  ## Adaptive layout
  
  `NanoMenuPS3Layout.cpp` (`ps3::layoutComputeNative`, the `LAYOUT_*` model) maps a virtual
-@@ -103,6 +157,24 @@ notes):
+@@ -103,6 +163,24 @@ notes):
    selection, so nav code works the same at any depth.
  - `mXmbSystems` (`XmbSystem`) — the game systems (id, rom dir, launch routing, icon,
    scan sources, ROM paths + display names). This is the ES-DE "system".
@@ -9426,7 +9440,7 @@ index 6ea9728fdc3..813b0330104 100644
  - `scrapeEntryFor(romPath)` / `romBoxartTex(romPath)` — box-art, fan-art, and metadata
    for a ROM, resolved by path with storage-alias normalization. Art decode is async and
    the texture cache is bounded (~96 covers) to protect VRAM on low-RAM devices.
-@@ -114,7 +186,7 @@ delegate into them.
+@@ -114,7 +192,7 @@ delegate into them.
  ## Subsystem map
  
  The ~120 source files group into 15 subsystems (core + render, XMB visuals, media
@@ -9450,11 +9464,15 @@ index 6cf1e0b845d..d2b83fa248d 100644
  ## Documentation map
  
 diff --git a/frameworks/base/cmds/gammaos-nano/docs/SUBSYSTEMS.md b/frameworks/base/cmds/gammaos-nano/docs/SUBSYSTEMS.md
-index 040ddf286f1..3467564d9dc 100644
+index 040ddf286f1..f5d30aced4d 100644
 --- a/frameworks/base/cmds/gammaos-nano/docs/SUBSYSTEMS.md
 +++ b/frameworks/base/cmds/gammaos-nano/docs/SUBSYSTEMS.md
-@@ -17,6 +17,10 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
- - `NanoMenuDrm.cpp` / `NanoMenuDrm.h` — DRM/KMS presentation, rotation matrix, sleep.
+@@ -14,9 +14,13 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
+   routing, BT low-power gate.
+ - `NanoMenuState.cpp` — legacy text-menu state model (not part of the XMB theme dispatch).
+ - `NanoMenuSystem.cpp` — system polling (battery, time, volume, brightness), slider HUD.
+-- `NanoMenuDrm.cpp` / `NanoMenuDrm.h` — DRM/KMS presentation, rotation matrix, sleep.
++- `NanoMenuDrm.cpp` / `NanoMenuDrm.h` — DRM/KMS presentation, sleep. `NanoMenuTurn.cpp` — the rotation matrix.
  - `NanoMenuRgbFollow.cpp` — GammaRGB LED ambient-follow sampler.
  - `NanoMenuXmb.cpp` — XMB nav bindings + the `XmbSystem` model (systems/ROMs persistence).
 +- `NanoDisplayTarget.cpp` / `.h`, `NanoDisplayTargetSf.h` — the display Nano and drastic-nano draw on:

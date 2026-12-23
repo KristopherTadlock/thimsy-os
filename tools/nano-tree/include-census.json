@@ -2630,7 +2630,8 @@
     "nano:NanoRescueShm.h",
     "nano:NanoVideo.h",
     "nano:platform/seams/Window.h",
-    "shim:compat/include/log/log.h"
+    "shim:compat/include/log/log.h",
+    "shim:compat/include/utils/SystemClock.h"
    ]
   },
   "platform/android/WindowSurface.cpp": {
