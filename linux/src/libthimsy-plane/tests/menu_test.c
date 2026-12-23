@@ -77,18 +77,22 @@ static void test_proto(void) {
     CHECK(!parse("alloc 0 3 0x34325241 480 640 premult 0x1,", &m), "a trailing comma");
 
     tp_proto_use(line, sizeof(line), 3);
-    CHECK(parse(line, &m) && m.kind == TP_MSG_USE && m.first == 3, "use");
+    CHECK(strcmp(line, "use 3\n") == 0 && parse(line, &m) && m.kind == TP_MSG_USE && m.first == 3, "use: '%s'", line);
     tp_proto_release(line, sizeof(line), 4);
-    CHECK(parse(line, &m) && m.kind == TP_MSG_RELEASE && m.idx == 4, "release");
+    CHECK(strcmp(line, "release 4\n") == 0 && parse(line, &m) && m.kind == TP_MSG_RELEASE && m.idx == 4, "release: '%s'",
+          line);
     tp_proto_hello(line, sizeof(line), 1234);
-    CHECK(parse(line, &m) && m.kind == TP_MSG_HELLO && m.version == TP_PROTO_VERSION && m.pid == 1234, "hello");
+    CHECK(strcmp(line, "hello 1 1234\n") == 0 && parse(line, &m) && m.kind == TP_MSG_HELLO && m.version == 1 &&
+              m.pid == 1234,
+          "hello: '%s'", line);
     tp_proto_path(line, sizeof(line), "d", "replace on the primary\n(no plane)");
     CHECK(strcmp(line, "path d replace on the primary (no plane)\n") == 0, "path line: '%s'", line);
     CHECK(parse(line, &m) && m.kind == TP_MSG_PATH && strcmp(m.text, "d replace on the primary (no plane)") == 0,
           "path's text: '%s'", m.text);
     CHECK(!parse("path e because", &m), "an unknown path");
     tp_proto_frozen(line, sizeof(line), TP_FMT_XRGB8888, 0x0800000000000071ull, 640, 480, 2560, 0);
-    CHECK(parse(line, &m) && m.kind == TP_MSG_FROZEN && m.pitch == 2560 && m.modifier == 0x0800000000000071ull &&
+    CHECK(strcmp(line, "frozen 0x34325258 0x800000000000071 640 480 2560 0\n") == 0 && parse(line, &m) &&
+              m.kind == TP_MSG_FROZEN && m.pitch == 2560 && m.modifier == 0x0800000000000071ull &&
               m.format == TP_FMT_XRGB8888,
           "frozen round trip: '%s'", line);
     tp_proto_grid(line, sizeof(line), "x=320/2.250/bilinear y=unlocked(bob)");
@@ -116,6 +120,29 @@ static void test_proto(void) {
     tp_proto_turn(line, sizeof(line), 45);
     CHECK(strcmp(line, "turn 0\n") == 0, "turn's default");
     CHECK(!parse("turn 45", &m) && !parse("rotation 360", &m) && !parse("turn", &m), "bad turns");
+}
+
+/* Nano has its own copy of these words (DisplayOverlayPlane.cpp, OverlayRgbFollow.h): written out here,
+ * so that a change on this side alone is seen. */
+static void test_words_nano_reads(void) {
+    char line[TP_PROTO_LINE_MAX];
+    uint64_t mods[TP_PROTO_MODS_MAX];
+    tp_msg m;
+    int i;
+    CHECK(strcmp(tp_menu_path_name(TP_MP_A), "a") == 0 && strcmp(tp_menu_path_name(TP_MP_B), "b") == 0 &&
+              strcmp(tp_menu_path_name(TP_MP_C), "c") == 0 && strcmp(tp_menu_path_name(TP_MP_D), "d") == 0 &&
+              strcmp(tp_menu_path_name(TP_MP_NONE), "none") == 0,
+          "the paths' names");
+    CHECK(strcmp(tp_alpha_name(TP_ALPHA_PREMULT), "premult") == 0 &&
+              strcmp(tp_alpha_name(TP_ALPHA_STRAIGHT), "straight") == 0 &&
+              strcmp(tp_alpha_name(TP_ALPHA_OPAQUE), "opaque") == 0,
+          "the alpha forms' names");
+    CHECK(TP_SAMPLE_MAGIC == 0x504d5354u, "the samples' magic");
+    /* The ARC's Cluster0 offers more modifiers than a line takes: as many as the hook keeps go whole. */
+    for (i = 0; i < TP_PROTO_MODS_MAX; i++) mods[i] = 0x08000000ffffff00ull + (uint64_t)i;
+    i = tp_proto_alloc(line, sizeof(line), 0, 3, TP_FMT_ARGB8888, 1920, 1080, TP_ALPHA_PREMULT, mods, TP_PROTO_MODS_MAX);
+    CHECK(i == (int)strlen(line) && line[i - 1] == '\n', "`alloc` with 8 modifiers fits its line (%d)", i);
+    CHECK(parse(line, &m) && m.kind == TP_MSG_ALLOC && m.mod_count == 8 && m.mods[7] == mods[7], "and is read whole");
 }
 
 /* `shot` and its answers (the Screenshot tile, parity-09). */
@@ -201,6 +228,8 @@ static void test_samples(void) {
     tp_sample_commit(map);
     CHECK(((uint32_t*)map)[2] == 2u && tp_sample_read(map, bytes, out, sizeof(out), &n) == 2 && out[0] == 0x33,
           "seq skips 0 on wrap, in the slot it wrote");
+    ((uint32_t*)map)[1] = 300;
+    CHECK(tp_sample_read(map, (size_t)1 << 30, out, sizeof(out), &n) == 0 && n == 0, "an n out of range");
 }
 
 /* A writer that never rests, each sample one byte value throughout, against a reader: no copy the
@@ -436,6 +465,49 @@ static void test_planes_docked(void) {
     CHECK(k.kind == TP_PICK_PLANE && k.menu == 2, "on the game's own CRTC it stays the menu's");
 }
 
+/* More than one plane could carry the menu, and planes whose order is fixed or half known. */
+static void test_planes_compete(void) {
+    tp_plane_info pl[3];
+    tp_plane_pick k;
+    pl[0] = plane(30, TP_PLANE_PRIMARY, 1u);
+    zpos(&pl[0], 0, 0, 3, 0);
+    pl[0].crtc_id = 60;
+    pl[1] = plane(35, TP_PLANE_OVERLAY, 1u);
+    zpos(&pl[1], 0, 0, 3, 1);
+    afbc_only(&pl[1]);
+    pl[2] = plane(36, TP_PLANE_OVERLAY, 1u);
+    zpos(&pl[2], 0, 0, 2, 2);
+    tp_plane_pick_menu(pl, 3, 0, 60, "rockchip", &k);
+    CHECK(k.kind == TP_PICK_PLANE && k.menu == 2 && !k.nano_allocates,
+          "linear before AFBC, though it reaches less high (%s)", k.reason);
+    pl[1] = plane(35, TP_PLANE_OVERLAY, 1u);
+    zpos(&pl[1], 0, 0, 3, 1);
+    tp_plane_pick_menu(pl, 3, 0, 60, "rockchip", &k);
+    CHECK(k.menu == 1 && k.zpos == 3, "of two alike the one that reaches higher (%s)", k.reason);
+
+    /* An atomic game on two planes: the menu goes above the upper one, on neither. */
+    pl[0].game_uses = pl[1].game_uses = 1;
+    zpos(&pl[2], 0, 0, 3, 2);
+    tp_plane_pick_menu(pl, 3, 0, 60, "rockchip", &k);
+    CHECK(k.kind == TP_PICK_PLANE && k.game == 1 && k.menu == 2, "over the game's upper plane (%s)", k.reason);
+
+    /* A fixed order: nothing to set, and only a plane above the game's will do. */
+    pl[0] = plane(30, TP_PLANE_PRIMARY, 1u);
+    zpos(&pl[0], 1, 1, 1, 1);
+    pl[0].crtc_id = 60;
+    pl[1] = plane(35, TP_PLANE_OVERLAY, 1u);
+    zpos(&pl[1], 1, 2, 2, 2);
+    tp_plane_pick_menu(pl, 2, 0, 60, "meson", &k);
+    CHECK(k.kind == TP_PICK_PLANE && k.menu == 1 && !k.set_zpos && !k.set_game_zpos, "fixed above the game's (%s)",
+          k.reason);
+    zpos(&pl[1], 1, 1, 1, 1);
+    tp_plane_pick_menu(pl, 2, 0, 60, "meson", &k);
+    CHECK(k.kind == TP_PICK_NONE, "level with the game's is not above it");
+    pl[1].has_zpos = 0;
+    tp_plane_pick_menu(pl, 2, 0, 60, "meson", &k);
+    CHECK(k.kind == TP_PICK_NONE, "nor is a plane whose place is unknown");
+}
+
 /* An IN_FORMATS blob: XR24 and AR24, linear for both, one AFBC modifier for AR24 only. */
 static void test_in_formats(void) {
     unsigned char blob[24 + 8 + 2 * 24];
@@ -459,9 +531,39 @@ static void test_in_formats(void) {
     memset(&p, 0, sizeof(p));
     CHECK(tp_plane_read_in_formats(blob, sizeof(blob), 0x3231564e /* NV12 */, &p) && !p.argb_linear && !p.argb_afbc,
           "a format not offered");
-    CHECK(!tp_plane_read_in_formats(blob, 40, TP_FMT_ARGB8888, &p), "a truncated blob");
+    p.argb_linear = 1;
+    CHECK(!tp_plane_read_in_formats(blob, 40, TP_FMT_ARGB8888, &p) && p.argb_linear,
+          "a truncated blob: what was known of the plane stays");
     CHECK(TP_MOD_IS_AFBC(0x0800000000000071ull) && !TP_MOD_IS_AFBC(0) && !TP_MOD_IS_AFBC(0x0810000000000001ull),
           "AFBC modifiers");
+}
+
+/* VOP2's Cluster0 offers more AFBC modifiers than the plane info keeps: the first 8, and no more. */
+static void test_in_formats_many(void) {
+    struct {
+        uint64_t formats;
+        uint32_t offset, pad;
+        uint64_t modifier;
+    } mods[10];
+    unsigned char blob[32 + sizeof(mods)];
+    uint32_t head[6] = {1, 0, 1, 24, 10, 32};
+    uint32_t format = TP_FMT_ARGB8888;
+    tp_plane_info p;
+    int i;
+    memset(mods, 0, sizeof(mods));
+    for (i = 0; i < 10; i++) {
+        mods[i].formats = 1;
+        mods[i].modifier = 0x0800000000000001ull + (uint64_t)i;
+    }
+    memset(blob, 0, sizeof(blob));
+    memcpy(blob, head, sizeof(head));
+    memcpy(blob + 24, &format, sizeof(format));
+    memcpy(blob + 32, mods, sizeof(mods));
+    memset(&p, 0, sizeof(p));
+    CHECK(tp_plane_read_in_formats(blob, sizeof(blob), TP_FMT_ARGB8888, &p) && !p.argb_linear && p.argb_afbc &&
+              p.afbc_count == TP_PLANE_MODS && p.afbc_mods[0] == mods[0].modifier &&
+              p.afbc_mods[TP_PLANE_MODS - 1] == mods[TP_PLANE_MODS - 1].modifier,
+          "10 offered, %d kept", p.afbc_count);
 }
 
 /* ---- The path picker -------------------------------------------------------------------------- */
@@ -495,6 +597,9 @@ static void test_pick_path(void) {
     f.menu_plane = 0;
     f.cursor_plane = 1;
     CHECK(tp_menu_pick_path(&f, 0, 0, why, sizeof(why)) == TP_MP_B, "(b)");
+    CHECK(tp_menu_pick_path(&f, 0, 1, why, sizeof(why)) == TP_MP_C &&
+              tp_menu_pick_path(&f, 1, 1, why, sizeof(why)) == TP_MP_D,
+          "(b) demoted: (c), and (d) under the gate");
     f.universal_ok = 0;
     CHECK(tp_menu_pick_path(&f, 0, 0, why, sizeof(why)) == TP_MP_C, "(b) without its cap: (c)");
     f = facts_plane();
@@ -503,7 +608,9 @@ static void test_pick_path(void) {
     CHECK(tp_menu_pick_path(&f, 0, 0, why, sizeof(why)) == TP_MP_NONE, "no plane, no display: none");
     f.forced = TP_MP_D;
     CHECK(tp_menu_pick_path(&f, 0, 0, why, sizeof(why)) == TP_MP_D, "forced");
-    CHECK(tp_menu_forced_path("c") == TP_MP_C && tp_menu_forced_path("") == TP_MP_NONE &&
+    CHECK(tp_menu_forced_path("a") == TP_MP_A && tp_menu_forced_path("b") == TP_MP_B &&
+              tp_menu_forced_path("c") == TP_MP_C && tp_menu_forced_path("d") == TP_MP_D &&
+              tp_menu_forced_path("e") == TP_MP_NONE && tp_menu_forced_path("") == TP_MP_NONE &&
               tp_menu_forced_path("ab") == TP_MP_NONE && tp_menu_forced_path(NULL) == TP_MP_NONE,
           "THIMSY_MENU_PATH");
 }
@@ -603,6 +710,90 @@ static void test_hidden_and_path_a(void) {
     CHECK(!tp_menu_busy(&m), "pass-through again");
 }
 
+/* The caller's array is as long as it says: what does not fit is there the next time, in order. */
+static void test_events_in_parts(void) {
+    tp_menu m;
+    tp_menu_ev e[2];
+    tp_menu_facts f = facts_plane();
+    tp_menu_init(&m);
+    tp_menu_set_facts(&m, &f);
+    tp_menu_pause(&m, 1, 0);
+    tp_menu_hide(&m, 0);
+    e[1].kind = TP_EV_LINEAR;
+    e[1].idx = -7;
+    CHECK(tp_menu_take_events(&m, e, 1) == 1 && e[0].kind == TP_EV_PATH, "the oldest");
+    CHECK(e[1].kind == TP_EV_LINEAR && e[1].idx == -7, "nothing past the caller's one");
+    CHECK(strcmp(events(&m), "gate:1 hidden gate:0") == 0, "then the rest");
+}
+
+/* RK3326 (path (b)): every change goes out on the hook's thread at once, whatever the game does. */
+static void test_path_b(void) {
+    tp_menu m;
+    tp_menu_plan p;
+    tp_menu_facts f = facts_plane();
+    int64_t t = 1000 * MS;
+    f.menu_plane = 0;
+    f.cursor_plane = 1;
+    start(&m, &f, t);
+    game_commit(&m, t, &p);
+    tp_menu_frame(&m, 0, t + 1 * MS);
+    tp_menu_show(&m, t + 1 * MS);
+    tp_menu_plan_game(&m, &p);
+    CHECK(!p.touch, "the game's flips go as they are");
+    tp_menu_plan_solo(&m, t + 1 * MS, &p);
+    CHECK(p.touch && p.idx == 0 && p.mech == TP_MECH_CURSOR, "up 1 ms after the game's flip, on the cursor plane");
+    tp_menu_committed(&m, &p, 1, 1, 0, t + 2 * MS);
+    CHECK(strcmp(events(&m), "shown") == 0, "shown");
+    game_commit(&m, t + 16 * MS, &p);
+    tp_menu_hide(&m, t + 17 * MS);
+    tp_menu_plan_solo(&m, t + 17 * MS, &p);
+    CHECK(p.touch && p.idx == -1 && p.mech == TP_MECH_CURSOR && !p.put_back, "down as soon");
+    tp_menu_committed(&m, &p, 1, 1, 0, t + 18 * MS);
+    CHECK(strcmp(events(&m), "release:0 hidden") == 0 && !tp_menu_busy(&m), "hidden");
+}
+
+/* Shown again before the flip that would have taken it down: it never left the screen. */
+static void test_shown_again_while_up(void) {
+    tp_menu m;
+    tp_menu_plan p;
+    tp_menu_facts f = facts_plane();
+    start(&m, &f, 0);
+    tp_menu_frame(&m, 0, 0);
+    tp_menu_show(&m, 0);
+    game_commit(&m, 0, &p);
+    game_commit(&m, 16 * MS, &p);
+    events(&m);
+    tp_menu_hide(&m, 20 * MS);
+    tp_menu_show(&m, 21 * MS);
+    CHECK(strcmp(events(&m), "shown") == 0, "answered at once");
+    game_commit(&m, 33 * MS, &p);
+    CHECK(!p.touch && m.plane == 0 && strcmp(events(&m), "") == 0, "the game's flip leaves it up");
+}
+
+/* The game's flip as the hook reports it when the kernel refused it, and one that beat the gate. */
+static void test_game_flips_reported(void) {
+    tp_menu m;
+    tp_menu_plan p;
+    tp_menu_facts f = facts_plane();
+    start(&m, &f, 0);
+    tp_menu_frame(&m, 0, 0);
+    tp_menu_show(&m, 0);
+    tp_menu_committed(&m, NULL, 0, 0, 1, 100 * MS);
+    tp_menu_plan_solo(&m, 110 * MS, &p);
+    CHECK(!p.touch, "a game whose flip was refused is not silent: its next one carries the menu");
+    tp_menu_plan_solo(&m, 134 * MS, &p);
+    CHECK(p.touch && p.idx == 0, "2 periods later it is");
+
+    f.menu_plane = 0;
+    start(&m, &f, 0);
+    tp_menu_pause(&m, 1, 0);
+    events(&m);
+    tp_menu_committed(&m, NULL, 0, 0, 1, 1 * MS);
+    CHECK(strcmp(events(&m), "") == 0, "a refused flip changes no picture");
+    tp_menu_committed(&m, NULL, 1, 0, 1, 2 * MS);
+    CHECK(strcmp(events(&m), "frozen") == 0, "(d): the picture under the menu is the last one the game showed");
+}
+
 static void test_demotion(void) {
     tp_menu m;
     tp_menu_facts f = facts_plane();
@@ -620,6 +811,84 @@ static void test_demotion(void) {
     tp_menu_display_gone(&m);
     tp_menu_set_facts(&m, &f);
     CHECK(m.path == TP_MP_A, "but on the next display");
+}
+
+/* The path changes with the menu on screen. The old mechanism takes it down before the new one shows
+ * it: drawn into the game's frame first, the core would forget the plane, and the plane would keep the
+ * menu's last picture over the game for good. */
+static void test_path_changes_while_up(void) {
+    tp_menu m;
+    tp_menu_plan p;
+    tp_menu_facts f;
+    int64_t next = 0;
+    int i, b;
+    for (b = 0; b < 2; b++) { /* the menu plane, RK3326's cursor plane; the game not held */
+        f = facts_plane();
+        f.menu_plane = !b;
+        f.cursor_plane = b;
+        start(&m, &f, 0);
+        tp_menu_frame(&m, 0, 0);
+        tp_menu_show(&m, 0);
+        tp_menu_plan_solo(&m, 0, &p);
+        tp_menu_committed(&m, &p, 1, 1, 0, 0);
+        tp_menu_frame(&m, 1, 1 * MS);
+        events(&m);
+        for (i = 0; i < 3; i++) tp_menu_refused(&m);
+        CHECK(m.path == TP_MP_C && strcmp(events(&m), "path") == 0, "refused with the menu up: (c)");
+        CHECK(tp_menu_quad_idx(&m) == -1, "no quad while the plane is up");
+        tp_menu_quad_drawn(&m, -1); /* as the shell reports a swap without one */
+        CHECK(!tp_menu_tick(&m, 2 * MS, &next) && next == 2 * MS, "the hook's thread has work at once");
+        tp_menu_plan_solo(&m, 2 * MS, &p);
+        CHECK(p.touch && p.idx == -1 && p.mech == (b ? TP_MECH_CURSOR : TP_MECH_PLANE) && !p.put_back,
+              "down by what put it up");
+        tp_menu_committed(&m, &p, 1, 1, 0, 3 * MS);
+        CHECK(strcmp(events(&m), "release:0") == 0, "its buffer back");
+        CHECK(tp_menu_quad_idx(&m) == 1, "now the waiting frame is drawn");
+        tp_menu_quad_drawn(&m, 1);
+        tp_menu_hide(&m, 20 * MS);
+        tp_menu_quad_drawn(&m, tp_menu_quad_idx(&m));
+        CHECK(strcmp(events(&m), "release:1 hidden") == 0 && !tp_menu_busy(&m), "and hidden");
+    }
+
+    /* The game held: the plane comes down, then the frame goes on the primary. */
+    f = facts_plane();
+    start(&m, &f, 0);
+    tp_menu_pause(&m, 1, 0);
+    tp_menu_frame(&m, 0, 0);
+    tp_menu_show(&m, 0);
+    tp_menu_plan_solo(&m, 0, &p);
+    tp_menu_committed(&m, &p, 1, 1, 0, 0);
+    tp_menu_frame(&m, 1, 1 * MS);
+    events(&m);
+    for (i = 0; i < 3; i++) tp_menu_refused(&m);
+    CHECK(m.path == TP_MP_D && strcmp(events(&m), "path frozen") == 0, "held: (d)");
+    tp_menu_plan_solo(&m, 2 * MS, &p);
+    CHECK(p.touch && p.idx == -1 && p.mech == TP_MECH_PLANE && !p.put_back, "the plane first");
+    tp_menu_committed(&m, &p, 1, 1, 0, 2 * MS);
+    tp_menu_plan_solo(&m, 3 * MS, &p);
+    CHECK(p.touch && p.idx == 1 && p.mech == TP_MECH_PRIMARY && p.test_first, "then the primary, tested first");
+
+    /* The primary takes no more frames: the game's picture goes back on it, in the game's own
+     * rectangle, before the menu is drawn into the game's frames. */
+    f.menu_plane = 0;
+    start(&m, &f, 0);
+    tp_menu_pause(&m, 1, 0);
+    tp_menu_frame(&m, 0, 0);
+    tp_menu_show(&m, 0);
+    tp_menu_plan_solo(&m, 0, &p);
+    tp_menu_committed(&m, &p, 1, 1, 0, 0);
+    tp_menu_frame(&m, 1, 1 * MS);
+    events(&m);
+    for (i = 0; i < 3; i++) {
+        tp_menu_plan_solo(&m, (1 + i) * MS, &p);
+        tp_menu_solo_failed(&m, &p, (1 + i) * MS);
+    }
+    CHECK(m.path == TP_MP_C && strcmp(events(&m), "path gate:0") == 0, "(d) refused with the menu up: (c)");
+    CHECK(tp_menu_quad_idx(&m) == -1, "no quad while Nano's frame is on the primary");
+    tp_menu_plan_solo(&m, 5 * MS, &p);
+    CHECK(p.touch && p.put_back && p.idx == -1 && p.mech == TP_MECH_PRIMARY, "the put-back");
+    tp_menu_committed(&m, &p, 1, 1, 0, 5 * MS);
+    CHECK(strcmp(events(&m), "release:0") == 0 && tp_menu_quad_idx(&m) == 1, "then the quad");
 }
 
 /* Refusals far apart, with the menu up in between, say nothing about the plane. */
@@ -901,6 +1170,27 @@ static void test_modeset(void) {
     CHECK(p.touch && p.idx == 0 && p.test_first, "up again after it, tested again");
 }
 
+/* The game sets a mode after the hide and before the flip that would take the menu down: the mode set's
+ * own take-down is the answer. Kept as a frame for later, the hide was never answered and the hook
+ * stayed busy with a menu that is not there. */
+static void test_modeset_after_hide(void) {
+    tp_menu m;
+    tp_menu_plan p;
+    tp_menu_facts f = facts_plane();
+    start(&m, &f, 0);
+    tp_menu_frame(&m, 0, 0);
+    tp_menu_show(&m, 0);
+    game_commit(&m, 0, &p);
+    game_commit(&m, 16 * MS, &p);
+    events(&m);
+    tp_menu_hide(&m, 20 * MS);
+    tp_menu_plan_modeset(&m, &p);
+    CHECK(p.touch && p.idx == -1 && !p.keep, "down before the mode set, for good");
+    tp_menu_committed(&m, &p, 1, 1, 0, 21 * MS);
+    CHECK(strcmp(events(&m), "release:0 hidden") == 0, "its buffer back, the hide answered");
+    CHECK(!tp_menu_busy(&m) && m.ready < 0, "pass-through again, no old picture kept for the next menu");
+}
+
 /* Black Frame Insertion goes on under what does not pause the game and has a plane of its own. */
 static void test_what_stops_bfi(void) {
     tp_menu m;
@@ -957,6 +1247,11 @@ static void test_path_c(void) {
     tp_menu_quad_drawn(&m, tp_menu_quad_idx(&m));
     CHECK(strcmp(events(&m), "release:0") == 0, "the old one back when a new one is drawn");
     CHECK(tp_menu_quad_idx(&m) == 1, "redrawn each swap");
+    {
+        tp_menu_plan p;
+        tp_menu_plan_modeset(&m, &p);
+        CHECK(!p.touch, "no plane to take down before a mode set");
+    }
     tp_menu_hide(&m, 10 * MS);
     tp_menu_quad_drawn(&m, tp_menu_quad_idx(&m));
     CHECK(strcmp(events(&m), "release:1 hidden") == 0, "hidden at the first swap without it");
@@ -1000,6 +1295,52 @@ static void test_linear_set_and_stale(void) {
     CHECK(m.active_first == TP_MENU_LINEAR_SET && strcmp(events(&m), "use:3") == 0, "and used");
     tp_menu_display_gone(&m);
     CHECK(m.active_first == 0 && strcmp(events(&m), "use:0 gate:0") == 0, "the display gone: set 0 again");
+}
+
+/* After (d) Nano draws into its own set again, before the gate lets the game go. */
+static void test_linear_set_left(void) {
+    tp_menu m;
+    tp_menu_plan p;
+    tp_menu_facts f = facts_plane();
+    f.menu_plane = 0;
+    f.set0_linear = 0;
+    start(&m, &f, 0);
+    tp_menu_pause(&m, 1, 0);
+    tp_menu_set_made(&m, TP_MENU_LINEAR_SET, 3);
+    CHECK(strcmp(events(&m), "path frozen linear gate:1 use:3") == 0, "(d) in the linear set");
+    tp_menu_frame(&m, 3, 0);
+    tp_menu_show(&m, 0);
+    tp_menu_plan_solo(&m, 0, &p);
+    CHECK(p.touch && p.idx == 3 && p.mech == TP_MECH_PRIMARY, "its frame on the primary");
+    tp_menu_committed(&m, &p, 1, 1, 0, 0);
+    tp_menu_hide(&m, 10 * MS);
+    events(&m);
+    tp_menu_plan_solo(&m, 10 * MS, &p);
+    tp_menu_committed(&m, &p, 1, 1, 0, 11 * MS);
+    CHECK(strcmp(events(&m), "release:3 hidden path use:0 gate:0") == 0, "and back");
+}
+
+/* The game on the AFBC plane, the menu on the linear primary (Z5): in the linear set, on path (a). */
+static void test_menu_on_linear_primary(void) {
+    tp_menu m;
+    tp_menu_plan p;
+    tp_menu_facts f = facts_plane();
+    f.set0_linear = 0;
+    f.want_linear_set = 1;
+    tp_menu_init(&m);
+    tp_menu_set_facts(&m, &f);
+    tp_menu_connected(&m, 0);
+    tp_menu_set_made(&m, 0, 3);
+    CHECK(m.path == TP_MP_A && strcmp(events(&m), "path linear") == 0, "the linear set is asked for, once");
+    tp_menu_set_made(&m, TP_MENU_LINEAR_SET, 3);
+    CHECK(strcmp(events(&m), "use:3") == 0, "and used");
+    tp_menu_frame(&m, 4, 0);
+    tp_menu_show(&m, 0);
+    tp_menu_plan_solo(&m, 0, &p);
+    CHECK(p.touch && p.idx == 4 && p.mech == TP_MECH_PLANE, "its frame on the plane");
+    f.want_linear_set = 0;
+    tp_menu_set_facts(&m, &f);
+    CHECK(strcmp(events(&m), "release:4 use:0") == 0, "the menu on the AFBC plane again: Nano's own set");
 }
 
 static void test_gate_needs_a_path(void) {
@@ -1103,6 +1444,50 @@ static void test_display_gone_paused(void) {
     CHECK(strcmp(events(&m), "frozen gate:1") == 0, "(d): Nano gets the new display's frame");
 }
 
+/* The menu on the primary, hidden, and the game's picture not back on it yet. */
+static void start_put_back(tp_menu* m) {
+    tp_menu_plan p;
+    tp_menu_facts f = facts_plane();
+    f.menu_plane = 0;
+    start(m, &f, 0);
+    tp_menu_pause(m, 1, 0);
+    tp_menu_frame(m, 0, 0);
+    tp_menu_show(m, 0);
+    tp_menu_plan_solo(m, 0, &p);
+    tp_menu_committed(m, &p, 1, 1, 0, 0);
+    tp_menu_hide(m, 10 * MS);
+    events(m);
+}
+
+/* The display goes away before the put-back: there is nothing to put back any more, and the pause the
+ * hide ended must not hold the game's first frame on the next display. */
+static void test_display_gone_before_put_back(void) {
+    tp_menu m;
+    start_put_back(&m);
+    CHECK(tp_menu_gate(&m), "the gate waits for the put-back");
+    tp_menu_lost(&m); /* and no overlay left whose silence would end it */
+    tp_menu_display_gone(&m);
+    CHECK(strcmp(events(&m), "hidden path gate:0") == 0, "the hide and the lift are answered");
+    tp_menu_display_back(&m);
+    CHECK(!tp_menu_gate(&m) && strcmp(events(&m), "") == 0 && !tp_menu_busy(&m), "the next display is not held");
+}
+
+/* The menu opened again before the put-back. Nano dropped the game's picture at its hide, so it needs
+ * it again, or the menu lies over black. */
+static void test_raised_before_put_back(void) {
+    tp_menu m;
+    tp_menu_plan p;
+    start_put_back(&m);
+    tp_menu_pause(&m, 1, 11 * MS);
+    CHECK(tp_menu_gate(&m) && strcmp(events(&m), "frozen") == 0, "the game's picture again");
+    tp_menu_pause(&m, 1, 12 * MS);
+    CHECK(strcmp(events(&m), "") == 0, "once");
+    tp_menu_frame(&m, 1, 12 * MS);
+    tp_menu_show(&m, 12 * MS);
+    tp_menu_plan_solo(&m, 12 * MS, &p);
+    CHECK(p.touch && p.idx == 1 && !p.put_back && tp_menu_gate(&m), "the new menu, no put-back in between");
+}
+
 /* ---- The CPU Quick Menu (W40-D13b) -------------------------------------------------------------- */
 
 static int rescue_slot(int i) { return TP_MENU_RESCUE_FIRST + i; }
@@ -1163,6 +1548,65 @@ static void test_rescue_over_overlay(void) {
     CHECK(p.touch && p.idx == -1, "the game's flip takes the rescue's buffer down");
     game_commit(&m, t + 6022 * MS, &p);
     CHECK(strcmp(events(&m), "") == 0 && m.plane < 0 && !tp_menu_busy(&m), "pass-through again, no line for the overlay");
+}
+
+/* The CPU menu closes over an overlay that still wants its own menu up: the screen and the pause go
+ * back to it as it left them. paused 0: a banner over the running game. */
+static void test_rescue_gives_back(void) {
+    tp_menu m;
+    tp_menu_plan p;
+    tp_menu_facts f = facts_plane();
+    int paused;
+    for (paused = 0; paused < 2; paused++) {
+        start(&m, &f, 0);
+        if (paused) tp_menu_pause(&m, 1, 0);
+        tp_menu_frame(&m, 0, 0);
+        tp_menu_show(&m, 0);
+        tp_menu_plan_solo(&m, 0, &p);
+        tp_menu_committed(&m, &p, 1, 1, 0, 0);
+        tp_menu_rescue_connected(&m);
+        tp_menu_rescue_made(&m);
+        tp_menu_rescue_frame(&m, 0);
+        tp_menu_rescue_show(&m, 1 * MS);
+        tp_menu_plan_solo(&m, 1 * MS, &p);
+        tp_menu_committed(&m, &p, 1, 1, 0, 1 * MS);
+        CHECK(m.plane == rescue_slot(0) && tp_menu_gate(&m), "the CPU menu up, the game held");
+        events(&m);
+        tp_menu_rescue_hide(&m, 10 * MS);
+        CHECK(tp_menu_gate(&m) == paused && strcmp(events(&m), paused ? "" : "gate:0") == 0, "held only if it was (%d)",
+              paused);
+        tp_menu_plan_modeset(&m, &p);
+        CHECK(p.touch && !p.keep, "a mode set now does not bring the CPU menu back");
+        tp_menu_plan_solo(&m, 11 * MS, &p);
+        CHECK(p.touch && p.idx == -1, "the CPU menu comes down");
+        tp_menu_committed(&m, &p, 1, 1, 0, 11 * MS);
+        tp_menu_frame(&m, 2, 12 * MS);
+        tp_menu_plan_solo(&m, 12 * MS, &p);
+        CHECK(p.touch && p.idx == 2 && p.test_first, "the overlay's next frame goes up without another show");
+        tp_menu_committed(&m, &p, 1, 1, 0, 12 * MS);
+        CHECK(strcmp(events(&m), "shown") == 0, "shown");
+    }
+
+    /* On the primary: Nano needs the game's picture again, and the game stays held. */
+    f.menu_plane = 0;
+    start(&m, &f, 0);
+    tp_menu_pause(&m, 1, 0);
+    tp_menu_frame(&m, 0, 0);
+    tp_menu_show(&m, 0);
+    tp_menu_rescue_connected(&m);
+    tp_menu_rescue_made(&m);
+    tp_menu_rescue_frame(&m, 0);
+    tp_menu_rescue_show(&m, 1 * MS);
+    tp_menu_plan_solo(&m, 1 * MS, &p);
+    tp_menu_committed(&m, &p, 1, 1, 0, 1 * MS);
+    CHECK(m.plane == rescue_slot(0) && m.plane_mech == TP_MECH_PRIMARY, "the CPU menu on the primary");
+    events(&m);
+    tp_menu_rescue_hide(&m, 10 * MS);
+    CHECK(strcmp(events(&m), "frozen") == 0, "(d): the frozen picture again");
+    tp_menu_plan_solo(&m, 10 * MS, &p);
+    CHECK(p.touch && p.idx == -1 && p.put_back, "the game's picture back");
+    tp_menu_committed(&m, &p, 1, 1, 0, 11 * MS);
+    CHECK(tp_menu_gate(&m) && m.want_shown, "still held, the overlay's menu is next");
 }
 
 /* With the overlay healthy (System Settings > CPU Quick Menu): the CPU menu alone, then its link
@@ -1250,16 +1694,24 @@ static void test_rescue_painted_in_place(void) {
 
 int main(void) {
     test_proto();
+    test_words_nano_reads();
     test_samples();
     test_shot();
     test_samples_never_torn();
     test_rescue_proto();
     test_planes();
     test_planes_docked();
+    test_planes_compete();
     test_in_formats();
+    test_in_formats_many();
     test_pick_path();
     test_hidden_and_path_a();
+    test_events_in_parts();
+    test_path_b();
+    test_shown_again_while_up();
+    test_game_flips_reported();
     test_demotion();
+    test_path_changes_while_up();
     test_refusals_in_a_row();
     test_solo_and_gate();
     test_path_d_put_back();
@@ -1268,14 +1720,20 @@ int main(void) {
     test_set_gone_on_screen();
     test_watchdog_and_loss();
     test_modeset();
+    test_modeset_after_hide();
     test_what_stops_bfi();
     test_path_c();
     test_linear_set_and_stale();
+    test_linear_set_left();
+    test_menu_on_linear_primary();
     test_gate_needs_a_path();
     test_inflight_settles();
     test_display_gone();
     test_display_gone_paused();
+    test_display_gone_before_put_back();
+    test_raised_before_put_back();
     test_rescue_over_overlay();
+    test_rescue_gives_back();
     test_rescue_alone_and_lost();
     test_rescue_path_d();
     test_rescue_painted_in_place();

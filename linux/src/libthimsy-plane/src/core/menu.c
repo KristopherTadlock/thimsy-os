@@ -222,6 +222,20 @@ void tp_menu_set_facts(tp_menu* m, const tp_menu_facts* f) {
 
 void tp_menu_new_config(tp_menu* m) { m->config_gen++; }
 
+/* The menu went off screen without a commit of its own: a hide or a lift that waited for that is
+ * answered, or the hook would wait for it for ever. */
+static void answer_gone(tp_menu* m) {
+    if (m->hide_pending) {
+        m->hide_pending = 0;
+        ev(m, TP_EV_HIDDEN, 0);
+    }
+    if (m->lift_wanted) {
+        m->lift_wanted = 0;
+        m->pause_on = 0;
+        repick(m);
+    }
+}
+
 void tp_menu_display_gone(tp_menu* m) {
     int i;
     m->display_gone = 1;
@@ -235,10 +249,7 @@ void tp_menu_display_gone(tp_menu* m) {
     m->linear_asked = 0;
     tp_menu_use(m, 0); /* Nano hears it: the next set made is set 0 */
     m->config_gen++;
-    if (m->hide_pending) {
-        m->hide_pending = 0;
-        ev(m, TP_EV_HIDDEN, 0);
-    }
+    answer_gone(m);
     sync_gate(m);
 }
 
@@ -249,8 +260,7 @@ void tp_menu_display_back(tp_menu* m) {
     sync_gate(m);
 }
 
-/* The n buffers from first on are gone. One that was on screen took its plane down with it, so what
- * waited for that is answered: nothing else will, and the hook would stay busy with it for ever. */
+/* The n buffers from first on are gone. One that was on screen took its plane down with it. */
 static void forget_bufs(tp_menu* m, int first, int n) {
     int i;
     for (i = first; i < first + n; i++) m->buf[i] = TP_BUF_ABSENT;
@@ -258,15 +268,7 @@ static void forget_bufs(tp_menu* m, int first, int n) {
     if (m->inflight_old >= first && m->inflight_old < first + n) m->inflight_old = -1;
     if (m->plane < first || m->plane >= first + n) return;
     m->plane = -1;
-    if (m->hide_pending) {
-        m->hide_pending = 0;
-        ev(m, TP_EV_HIDDEN, 0);
-    }
-    if (m->lift_wanted) {
-        m->lift_wanted = 0;
-        m->pause_on = 0;
-        repick(m);
-    }
+    answer_gone(m);
 }
 
 void tp_menu_set_made(tp_menu* m, int first, int n) {
@@ -404,6 +406,7 @@ void tp_menu_pause(tp_menu* m, int on, int64_t now) {
         return;
     }
     if (on) {
+        const int lifting = m->lift_wanted;
         raise_starts(m);
         m->lift_wanted = 0;
         if (!m->pause_on) {
@@ -411,6 +414,8 @@ void tp_menu_pause(tp_menu* m, int on, int64_t now) {
             m->pause_on = 1;
             repick(m); /* sends `frozen` itself when the path became (d) */
             if (m->path == TP_MP_D && was == TP_MP_D) ev(m, TP_EV_FROZEN, 0);
+        } else if (lifting) {
+            tp_menu_frozen_changed(m); /* raised again before the put-back: Nano dropped the picture at its hide */
         }
     } else {
         lift(m);
@@ -578,7 +583,7 @@ void tp_menu_plan_modeset(tp_menu* m, tp_menu_plan* p) {
     if (m->plane < 0 || m->plane_mech == TP_MECH_QUAD) return;
     p->touch = 1;
     p->mech = m->plane_mech;
-    p->keep = 1;
+    p->keep = m->want_shown && !rescue_left(m); /* a menu on its way out does not come back after it */
     p->put_back = m->plane_mech == TP_MECH_PRIMARY;
 }
 
@@ -671,6 +676,9 @@ int tp_menu_solo_failed(tp_menu* m, const tp_menu_plan* p, int64_t now) {
 
 int tp_menu_quad_idx(const tp_menu* m) {
     if (m->path != TP_MP_C || !m->want_shown || m->rescue) return -1; /* the CPU menu never draws with GL */
+    /* The menu is still on a plane from before the path changed: a quad now would make the core forget
+     * that plane, and nothing would ever turn it off. The hook's thread takes it down first. */
+    if (stale(m)) return -1;
     return m->ready >= 0 ? m->ready : m->plane;
 }
 
