@@ -2975,6 +2975,7 @@
   },
   "platform/firmware/Updater.cpp": {
    "includes": [
+    "nano:NanoOtaRules.h",
     "nano:platform/seams/Updater.h",
     "shim:compat/include/cutils/properties.h"
    ]

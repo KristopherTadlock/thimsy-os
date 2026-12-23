@@ -19,12 +19,13 @@
 // update files are, how one is made safe to confirm, how it is installed and what happens once it
 // is ready are the platform's.
 //
-//   Android (platform/firmware/Updater.cpp): what NanoMenuOta.cpp did before, unchanged. *.zip in
+//   Android (platform/firmware/Updater.cpp): what NanoMenuOta.cpp did before. *.zip in
 //     /sdcard, /sdcard/Download and /data/gammaos_ota; the chosen zip unpacked into the private
 //     kOtaPackageDir (NanoOtaCheck.cpp); the gammaos-ota hand-off (sys.gammaos.ota.theme, .package,
 //     .autoinstall, .stageprog, .staged, then .prestage=1, which starts the flasher from init);
 //     progress from sys.gammaos.ota.stageprog until sys.gammaos.ota.staged=1, then Nano releases
-//     the panel and exits so the flasher can draw; the nano_ota wakelock.
+//     the panel and exits so the flasher can draw (Failed when the flasher ends before that); the
+//     nano_ota wakelock.
 //   Linux (platform/linux/Updater.cpp): *.update.tar on the data partition's emulated/0 (and its
 //     Download) and at the top of every drive under /storage; "prepare" reads the file's manifest
 //     only and writes the confirm's manifest.json into /run/thimsy/update (thimsy-update checks
@@ -84,7 +85,7 @@ const char* updateDownloadedPackage();
 void updateStage(const char* theme, const char* package);
 
 enum class UpdateStageState { Running, Ready, Failed };
-// How the install goes (render thread, every frame of the "Preparing" screen; reads two keys).
+// How the install goes (render thread, every frame of the "Preparing" screen; reads two or three keys).
 // Running: percent is 0 to 100. Failed: error is the sentence to show.
 UpdateStageState updateStageState(int* percent, std::string* error);
 
