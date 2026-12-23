@@ -181,8 +181,8 @@ resolve; the test prints the new values.
 ## ES-DE theme limits
 
 `NanoEsdeTheme` refuses a theme (the engine then falls back to the default theme) once one load
-needs more than 512 files, 16 MB of theme files, a 64 KB substituted value or 16 MB of variable
-substitution in total. An include of a file already being parsed (a cycle) is skipped. Theme
+needs more than 512 files, 16 MB of theme files, a value over 64 KB, 16 MB of variable substitution
+in total, or 200,000 values read (a file can repeat itself through long lists of names). An include of a file already being parsed (a cycle) is skipped. Theme
 paths (images, fonts, sounds, includes) must stay inside the theme set folder.
 
 The limits were sized against the real themes available, over every variant x colour scheme x

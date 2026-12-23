@@ -9,6 +9,7 @@
 
 #include <atomic>
 #include <map>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -145,6 +146,7 @@ struct LoadStats {
     size_t vars = 0;           // variables defined when the parse finished
     size_t longestValue = 0;   // longest string ${var} substitution produced
     size_t expanded = 0;       // bytes all substitutions inserted
+    size_t values = 0;         // variables, elements and properties read, each time one is
 };
 
 // A theme is refused (load() fails) once it needs more than this. Each limit is far above what
@@ -155,6 +157,7 @@ constexpr size_t kMaxThemeFiles = 512;
 constexpr size_t kMaxThemeBytes = 16u << 20;
 constexpr size_t kMaxThemeValue = 64u << 10;
 constexpr size_t kMaxThemeExpanded = 16u << 20;
+constexpr size_t kMaxThemeValues = 200000;
 constexpr size_t kMaxThemeElements = 2000;   // in one view: each is drawn in every frame, the rest are left out
 
 // A fully parsed ES-DE theme for one system, resolved for the selected variant /
@@ -163,8 +166,7 @@ constexpr size_t kMaxThemeElements = 2000;   // in one view: each is drawn in ev
 class Theme {
 public:
     Theme() = default;
-    ~Theme();                            // frees any XML documents left after a failed load
-    Theme(const Theme&) = delete;        // owns raw XMLDocument* in mDocs; non-copyable
+    Theme(const Theme&) = delete;        // View::drawOrder points into the theme's own maps
     Theme& operator=(const Theme&) = delete;
 
     // Parse <themeSetDir>/capabilities.xml then the system theme file (the per-system
@@ -194,7 +196,8 @@ public:
     const std::string& selectedAspect() const { return mSelAspect; }
 
     // The active transition animation for entering / leaving a gamelist, resolved at load from the
-    // theme's first declared <transitions> profile (ES-DE's "automatic"), INSTANT when none.
+    // profile the variant names, else the theme's first declared one (ES-DE's "automatic"), INSTANT
+    // when none.
     XsAnim xsSystemToGamelist() const { return mXsSysToGl; }
     XsAnim xsGamelistToSystem() const { return mXsGlToSys; }
 
@@ -211,7 +214,9 @@ public:
     static Capabilities parseCapabilities(const std::string& themeSetDir);
 
     // ${var} substitution. keepSystem leaves ${system.*} placeholders raw (used for path
-    // properties so the renderer can resolve them per system). Public for the parse walk.
+    // properties so the renderer can resolve them per system). Nano has no ES-DE collections, so
+    // ${system.X.noCollections} is ${system.X}, and a property that uses ${system.X.autoCollections}
+    // or ${system.X.customCollections} is left out, as ES-DE does for a plain system.
     std::string subst(const std::string& in, bool keepSystem = false) const;
 
     // The UI locale ("en_GB", "de_DE"; "en-GB" is accepted) used to pick a theme's <language>
@@ -244,7 +249,6 @@ public:
         std::swap(mXsGlToSys, o.mXsGlToSys);
         mVars.swap(o.mVars);
         mViews.swap(o.mViews);
-        mDocs.swap(o.mDocs);
         std::swap(mStats, o.mStats);
     }
 
@@ -252,6 +256,7 @@ private:
     // The ES-DE ThemeData parse order (see parseFile): variables, colour scheme / font size /
     // language blocks, includes, views, then variants and aspect ratios, recursively.
     void parseFile(tinyxml2::XMLElement* root, const std::string& baseDir, int depth);
+    void parseTransitions(tinyxml2::XMLElement* node);
     void parseVariables(tinyxml2::XMLElement* node, const std::string& baseDir);
     void parseIncludes(tinyxml2::XMLElement* node, const std::string& baseDir, int depth);
     void parseVariants(tinyxml2::XMLElement* node, const std::string& baseDir, int depth);
@@ -264,9 +269,10 @@ private:
     bool cancelled() const { return mCancel && mCancel->load(std::memory_order_relaxed); }
     bool stopped() const { return mOverLimit || cancelled(); }
     void overLimit(const char* why) const;
-    // Load a theme file's <theme> root, counting it against the limits; nullptr if it is missing,
-    // outside the theme folder, not XML or over a limit.
-    tinyxml2::XMLElement* loadThemeFile(const std::string& path, std::string* realPath);
+    bool readOn();
+    // Load a theme file, counting it against the limits; nullptr if it is missing, outside the theme
+    // folder, not XML or over a limit.
+    std::unique_ptr<tinyxml2::XMLDocument> loadThemeFile(const std::string& path, std::string* realPath);
     // abs when it lies inside the theme set folder, else "" (logged): a theme may not point an
     // image, font or sound at the rest of the file system.
     std::string confine(const std::string& abs) const;
@@ -289,8 +295,6 @@ private:
     std::string mRootReal;                    // realpath of mRootDir
     std::vector<std::string> mIncludeStack;   // realpaths of the files being parsed, outermost first
     mutable int mConfineWarnings = 0;
-    // Documents kept alive for the duration of load() (nodes point into them).
-    std::vector<tinyxml2::XMLDocument*> mDocs;
 };
 
 // The element/property type table (mirrors ThemeData::sElementMap). Returns nullptr for
