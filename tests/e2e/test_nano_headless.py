@@ -10,8 +10,9 @@ scenarios in nano/test/host/scenarios/.
 - NanoHeadless plays every scenario but those in scenarios/pending.json (slow; skips unless nano-headless is built: THIMSY_NANO_HEADLESS
   or ~/.cache/thimsy/nano-host/headless/nano-headless, which `make -C nano/test/host headless`
   builds once the libraries of nano/test/host/DEPS.md are installed).
-  `tests/run.sh scenarios` builds it and plays them with THIMSY_SCENARIOS_REQUIRED=1, under which
-  NanoHeadless fails instead of skipping, so that mode cannot pass with no scenario played.
+  `tests/run.sh scenarios`, GitHub's "Host scenarios" job, builds it and runs the three slow classes with
+  THIMSY_SCENARIOS_REQUIRED=1, under which they fail instead of skipping, so that mode cannot pass with no
+  scenario played.
 
 Everything skips where there is no nano/ (nano-144 before the merge back).
 """
@@ -52,17 +53,18 @@ def lacking(test, why):
     test.skipTest(why)
 
 
-def scenario_names(only, names, required):
-    """The scenarios NanoHeadless plays: THIMSY_SCENARIO's one, else every one. A name that is
-    not there, or (where the mode requires them) none at all, is an error, not an empty pass:
-    tests/run.sh scenarios is green only when scenarios ran."""
+def scenario_names(only, names, pending, required):
+    """The scenarios NanoHeadless plays: THIMSY_SCENARIO's one, pending or not, else every one that is not
+    PENDING. A name that is not there, or (where the mode requires them) nothing left to play, is an
+    error, not an empty pass: tests/run.sh scenarios is green only when scenarios ran."""
     if only:
         if only not in names:
             raise AssertionError("THIMSY_SCENARIO=%s is not a scenario in %s" % (only, SCENARIOS))
         return [only]
-    if required and not names:
-        raise AssertionError("no scenarios in %s" % SCENARIOS)
-    return names
+    play = [n for n in names if n not in pending]
+    if required and not play:
+        raise AssertionError("nothing to play: %d scenarios in %s, all of them pending" % (len(names), SCENARIOS))
+    return play
 
 
 def pending_scenarios():
@@ -136,11 +138,13 @@ class ScenarioFormat(util.TestCase):
             self.assertGreater(len(why), 20, name)
 
     def test_every_scenario_parses(self):
-        files = sorted(f for f in os.listdir(SCENARIOS) if f.endswith(".jsonl"))
-        self.assertGreaterEqual(len(files), 4)
-        for f in files:
+        for f in sorted(os.listdir(SCENARIOS)):
+            if f in ("README.md", "pending.json"):
+                continue
+            self.assertTrue(f.endswith(".jsonl"), "%s would never be played" % f)
             steps = nano_scenario.load(os.path.join(SCENARIOS, f))
             self.assertEqual(steps[0]["_kind"], "boot", f)
+            self.assertTrue([s for s in steps if s["_kind"].startswith("expect")], "%s checks nothing" % f)
             cfg = nano_scenario.host_config(steps[0]["boot"])
             json.dumps(cfg)
             self.assertTrue(cfg["devices"], f)
@@ -175,16 +179,28 @@ class ScenarioFormat(util.TestCase):
         self.assertIn("expect_no_launch", kinds["launch_game.jsonl"])
 
     def test_scenario_selection(self):
-        # A THIMSY_SCENARIO typo, or no scenarios where the mode requires them, fails rather
+        # A THIMSY_SCENARIO typo, or nothing to play where the mode requires it, fails rather
         # than passing with nothing played (tests/run.sh scenarios).
         names = ["a.jsonl", "b.jsonl"]
-        self.assertEqual(scenario_names(None, names, True), names)
-        self.assertEqual(scenario_names("b.jsonl", names, True), ["b.jsonl"])
+        self.assertEqual(scenario_names(None, names, {}, True), names)
+        self.assertEqual(scenario_names(None, names, {"b.jsonl": "why"}, True), ["a.jsonl"])
+        self.assertEqual(scenario_names("b.jsonl", names, {"b.jsonl": "why"}, True), ["b.jsonl"])
         with self.assertRaises(AssertionError):
-            scenario_names("typo.jsonl", names, False)
+            scenario_names("typo.jsonl", names, {}, False)
         with self.assertRaises(AssertionError):
-            scenario_names(None, [], True)
-        self.assertEqual(scenario_names(None, [], False), [])
+            scenario_names(None, [], {}, True)
+        with self.assertRaises(AssertionError):
+            scenario_names(None, names, dict.fromkeys(names, "why"), True)
+        self.assertEqual(scenario_names(None, [], {}, False), [])
+
+    def test_the_scenarios_mode_runs_every_slow_class(self):
+        """GitHub runs the slow classes only because tests/run.sh's scenarios mode names them (-k): one
+        renamed or added here would drop out of it, and the mode would still pass."""
+        with open(os.path.join(util.TESTS, "run.sh"), encoding="utf-8") as f:
+            commands = "".join(line for line in f if not line.lstrip().startswith("#"))
+        slow = {name for name, c in globals().items() if isinstance(c, type) and
+                any(getattr(x, "thimsy_slow", False) for x in [c] + list(vars(c).values()))}
+        self.assertEqual(set(re.findall(r"-k (\w+)", commands)), slow)
 
     def test_errors(self):
         bad = [
@@ -1346,16 +1362,17 @@ class NanoHeadless(util.TestCase):
         names = sorted(f for f in os.listdir(SCENARIOS) if f.endswith(".jsonl"))
         required = os.environ.get("THIMSY_SCENARIOS_REQUIRED") == "1"
         pending = pending_scenarios()
-        only = os.environ.get("THIMSY_SCENARIO")
-        for name in scenario_names(only, names, required):
-            if name in pending and not only:      # named, it is played all the same
-                print("scenario %s is not played yet: %s" % (name, pending[name]))
-                continue
+        passed = []
+        for name in scenario_names(os.environ.get("THIMSY_SCENARIO"), names, pending, required):
             with self.subTest(scenario=name):
                 steps = nano_scenario.load(os.path.join(SCENARIOS, name))
                 run = nano_scenario.HeadlessRun(BINARY, steps, self.path(name[:-6]), assets=assets, fonts=fonts,
                                                 time_scale=scale)
                 run.play()
+                passed.append(name)
+        print("%d of the %d scenarios in %s played and passed" % (len(passed), len(names), SCENARIOS))
+        for name in sorted(set(pending) - set(passed)):
+            print("scenario %s is not played yet: %s" % (name, pending[name]))
 
 
 if __name__ == "__main__":

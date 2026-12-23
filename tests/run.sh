@@ -35,14 +35,16 @@
 #           libthimsy-shade's thimsy-shade-settings (the expect_shader steps read through it), then
 #           plays every scenario (but scenarios/pending.json's, which cannot pass yet) through
 #           tests/e2e/test_nano_headless.py's NanoHeadless, as slow
-#           mode does where the binary happens to be built. Unlike slow, this mode never skips:
+#           mode does where the binary happens to be built. That file's tests of the jail and of the
+#           runner (with a stand-in for Nano: a crash, a hang, a sanitizer report must each fail) run
+#           beside them. Unlike slow, this mode never skips:
 #           a guard refusal, a headless build the Makefile SKIPs for missing headers
 #           (nano/test/host/DEPS.md), or a jail the machine cannot make (unprivileged user
 #           namespaces) fails it, so a green run means the scenarios ran. It shares cxx's lock,
 #           build trees and WSL copy, and holds the lock while playing, so no other run rebuilds
 #           the binary under a scenario. Assets: THIMSY_NANO_ASSETS as given, else exported from
 #           work/nano-composed when that exists; fonts: THIMSY_NANO_FONTS as given.
-#           THIMSY_SCENARIO=<name>.jsonl plays one scenario.
+#           THIMSY_SCENARIO=<name>.jsonl plays one scenario, without those tests.
 #
 # Usage: tests/run.sh [quick|slow|all|nano|linux|cxx|scenarios] [unittest options, such as -v or -k NAME]
 #
@@ -177,13 +179,16 @@ case "$mode" in
         fi
       fi
       echo "=== playing nano/test/host/scenarios/*.jsonl"
-      # THIMSY_SCENARIOS_REQUIRED: NanoHeadless fails instead of skipping where the binary or
+      # What tells a failed scenario from a passed one, tested in the same jail.
+      own=(-k JailRun -k RunnerWithAFakeNano)
+      if [ -n "${THIMSY_SCENARIO:-}" ]; then own=(); fi
+      # THIMSY_SCENARIOS_REQUIRED: these classes fail instead of skipping where the binary or
       # the jail is missing, so this mode cannot pass with no scenario played.
       if THIMSY_TEST_MODE=slow THIMSY_SCENARIOS_REQUIRED=1 \
           THIMSY_NANO_HEADLESS="$out/nano-host/headless/nano-headless" \
           THIMSY_SHADE_SETTINGS="$out/libthimsy-shade/rel/thimsy-shade-settings" \
           nice -n 19 python3 -I -B -W ignore::ResourceWarning -m unittest discover \
-            -s tests/e2e -t "$ROOT" -p test_nano_headless.py -k NanoHeadless -v "$@"; then
+            -s tests/e2e -t "$ROOT" -p test_nano_headless.py -k NanoHeadless "${own[@]}" -v "$@"; then
         echo "tests/run.sh scenarios: every scenario played passed"
         exit 0
       fi

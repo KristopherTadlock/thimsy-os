@@ -5,7 +5,8 @@
 checked through what Nano writes and does. `tests/run.sh scenarios` builds `nano-headless` (which
 needs the libraries of `nano/test/host/DEPS.md`) and `thimsy-shade-settings`, then plays
 every file but those of `pending.json` through `tests/e2e/test_nano_headless.py`; that mode never
-skips, so a guard refusal, a missing library or a jail the machine cannot make fails it. CI plays them
+skips, so a guard refusal, a missing library or a jail the machine cannot make fails it. It also runs that
+file's tests of the runner itself, where a stand-in for Nano crashes, hangs or leaves. CI plays them
 on every pull request (`host-tests.yml`, "Host scenarios"). (`slow` mode plays them too, skipping
 while `nano-headless` is not built.) The parser and runner are `tests/e2e/nano_scenario.py`; the
 jail is `tests/e2e/nano_jail.py`.
