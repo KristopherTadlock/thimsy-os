@@ -157,6 +157,8 @@ bool unfreezeBinder(int pid) {
 
 void resumeWhenAnswering(const std::string& pkg, int64_t requestNs, int timeoutMs) {
     if (pkg.empty()) return;
+    // One time for every try: stamped anew each second it would win over a suspend made since.
+    if (requestNs <= 0) requestNs = requestClockNs();
     std::thread([pkg, requestNs, timeoutMs] {
         const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
         for (;;) {
