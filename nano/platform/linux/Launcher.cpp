@@ -823,6 +823,7 @@ class LinuxLauncherImpl : public LinuxLauncher {
     bool endParkedCopy(const LaunchPlan& plan) {
         if (plan.package.empty()) return true;
         namespace keeprule = android::keeprule;
+        using android::keeprule::kBackgroundPkgsKey;   // by its bare name: tools/nano-tree's key census reads it
         const std::string path = options_.runDir + "/" + kParkedJsonFile;
         int asked = 0;
         int askedMs = 0, waitedMs = 0;
@@ -857,7 +858,7 @@ class LinuxLauncherImpl : public LinuxLauncher {
         }
         // With nothing to wait for, the menu's own run wrote them, unless a parked copy was there then and
         // has ended since (memory pressure): only a package on the Keep Running list can have had one.
-        if (waitedMs == 0 && !nanoPkgListHas(keeprule::kBackgroundPkgsKey, plan.package)) return true;
+        if (waitedMs == 0 && !nanoPkgListHas(kBackgroundPkgsKey, plan.package)) return true;
         if (waitedMs > 0) ALOGI("launch of %s: its parked launch ended after %d ms", plan.package.c_str(), waitedMs);
         if (gParkedProvision) gParkedProvision(plan.package);
         return true;
