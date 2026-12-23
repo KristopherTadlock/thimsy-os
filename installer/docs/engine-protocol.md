@@ -347,7 +347,11 @@ Final:
   only when `<file>.partial.json` shows the same file from the same server
   (and the server confirms it with `If-Range`); otherwise they start over. A
   resumed download that fails its sha256 check is downloaded once more from
-  the start.
+  the start. Three attempts in a row that get nothing new end it with
+  `download_failed`; the next run goes on from what is there. A server file of
+  another size than the catalog's, or a package more than twice as large as
+  the catalog's estimate, is refused. A drive that fills up on the way is
+  `not_enough_space`.
 - The workspace drive is checked first (as `space` does): `not_enough_space`
   when it's too full; `bad_input` when it's FAT32 (no file over 4 GiB) or
   its free space can't be checked.

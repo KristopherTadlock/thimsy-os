@@ -404,9 +404,18 @@ pub fn cached_package(cache_dir: &Path, pkg: &Package) -> Option<Vec<PathBuf>> {
 struct Fetch {
     file: String,
     size: Option<u64>,
+    /// The most it may be when `size` isn't known.
+    max: u64,
     sha256: Option<String>,
     urls: Vec<String>,
     note: Option<String>,
+}
+
+/// The most a package file (or one part) may be, given the catalog's
+/// estimate of the whole package: ample for one that has grown, and an end
+/// to a download that has none.
+fn package_max(approx_size: u64) -> u64 {
+    approx_size.saturating_mul(2).saturating_add(16 << 20)
 }
 
 /// What a finished package download's marker holds.
@@ -519,6 +528,7 @@ impl Cache {
         let f = Fetch {
             file: a.file.clone(),
             size: Some(a.size),
+            max: a.size,
             sha256: Some(a.sha256.clone()),
             urls: a.urls.clone(),
             note: a.note.clone(),
@@ -553,6 +563,7 @@ impl Cache {
             let f = Fetch {
                 file: file.to_string(),
                 size: None,
+                max: package_max(pkg.approx_size),
                 sha256: None,
                 urls: urls.to_vec(),
                 note: pkg.note.clone(),
@@ -614,9 +625,11 @@ impl Cache {
         let partial = self.dir.join(format!("{}.partial", a.file));
         let mut last_err = None;
         for url in &a.urls {
-            // Attempts that got nothing; one that made progress doesn't
-            // count (a long download may stall many times).
+            // Attempts in a row that got nothing new: a long download may
+            // stall many times. Bytes fetched again after starting over
+            // aren't new.
             let mut fruitless = 0u32;
+            let mut furthest = 0u64;
             let mut tries = 0u32;
             let mut restarted = false;
             loop {
@@ -645,11 +658,15 @@ impl Cache {
                             break;
                         }
                     },
+                    Err(e) if drive_full(&e) => return Err(self.no_room(&a.file)),
                     Err(e) => {
                         let missing = e.downcast_ref::<NotPublished>().is_some();
                         let after = fs::metadata(&partial).map(|m| m.len()).unwrap_or(0);
                         if after <= before {
                             fruitless += 1;
+                        } else if after > furthest {
+                            furthest = after;
+                            fruitless = 0;
                         }
                         rep.warn(format!(
                             "{url}: {e:#} (attempt {tries}; {fruitless} of 3 without progress)"
@@ -675,6 +692,20 @@ impl Cache {
             "Check the internet connection, or download the file yourself and choose it with Use a file I already downloaded.",
         ))
         .into())
+    }
+
+    /// The drive filled up during the download of `file`. What is here of it
+    /// stays, for the next try to go on from.
+    fn no_room(&self, file: &str) -> anyhow::Error {
+        EngineError::new(
+            Code::NotEnoughSpace,
+            format!(
+                "the drive of {} is full; {file} isn't downloaded completely",
+                self.dir.display()
+            ),
+        )
+        .hint("Choose a workspace on a drive with more free space (not FAT32), or free some space.")
+        .into()
     }
 
     /// Downloads `url` to `partial`, resuming from its current length when
@@ -744,9 +775,17 @@ impl Cache {
         let resumed = match status {
             206 => {
                 let range = header("content-range").unwrap_or_default();
-                let changed = info.etag.is_some() && etag.is_some() && info.etag != etag;
+                let changed = match (&info.etag, &etag) {
+                    (Some(old), Some(new)) => old != new,
+                    _ => {
+                        info.last_modified.is_some()
+                            && last_modified.is_some()
+                            && info.last_modified != last_modified
+                    }
+                };
                 match content_range_start(&range) {
-                    Some((start, total))
+                    Some((start, None)) if start == have && !changed => {}
+                    Some((start, Some(total)))
                         if start == have && (info.size == 0 || total == info.size) && !changed =>
                     {
                         info.size = total;
@@ -762,10 +801,18 @@ impl Cache {
                 true
             }
             200 => {
-                if a.size.is_none() {
-                    info.size = header("content-length")
-                        .and_then(|v| v.trim().parse().ok())
-                        .unwrap_or(0);
+                let len: Option<u64> = header("content-length").and_then(|v| v.trim().parse().ok());
+                match (a.size, len) {
+                    (None, _) => info.size = len.unwrap_or(0),
+                    // Another file: said now, not after downloading it, and
+                    // what is here of the right one stays. (A compressed
+                    // answer's length says nothing.)
+                    (Some(size), Some(len))
+                        if len != size && header("content-encoding").is_none() =>
+                    {
+                        anyhow::bail!("the server's file is {len} bytes, expected {size}")
+                    }
+                    _ => {}
                 }
                 false
             }
@@ -780,14 +827,20 @@ impl Cache {
             info.etag = etag;
             info.last_modified = last_modified;
         }
-        util::write_atomic(&info_path, &serde_json::to_vec(&info)?)?;
+        // 0 when neither the catalog nor the server said how large it is.
+        let total = info.size;
+        if total > a.max {
+            anyhow::bail!("the server's file is {total} bytes, far more than expected");
+        }
+        let limit = if total > 0 { total } else { a.max };
         let (mut file, mut done) = if resumed {
             (OpenOptions::new().append(true).open(partial)?, have)
         } else {
             (File::create(partial)?, 0)
         };
-        // 0 when neither the catalog nor the server said how large it is.
-        let total = info.size;
+        // Only now that an older version's bytes are gone: they must never
+        // be continued as this one's.
+        util::write_atomic(&info_path, &serde_json::to_vec(&info)?)?;
         let mut body = resp.into_body().into_reader();
         let mut buf = vec![0u8; 1 << 20];
         loop {
@@ -795,7 +848,7 @@ impl Cache {
             if n == 0 {
                 break;
             }
-            if total > 0 && done + n as u64 > total {
+            if done + n as u64 > limit {
                 drop(file);
                 discard(partial);
                 anyhow::bail!("{} is larger than expected", a.file);
@@ -825,12 +878,25 @@ fn discard(partial: &Path) {
     let _ = fs::remove_file(sidecar(partial));
 }
 
-/// (start, total) of a `Content-Range: bytes START-END/TOTAL` header.
-fn content_range_start(v: &str) -> Option<(u64, u64)> {
+/// (start, total) of a `Content-Range: bytes START-END/TOTAL` header; no
+/// total when the server doesn't say (`*`).
+fn content_range_start(v: &str) -> Option<(u64, Option<u64>)> {
     let rest = v.trim().strip_prefix("bytes ")?;
     let (range, total) = rest.split_once('/')?;
     let (start, _) = range.split_once('-')?;
-    Some((start.trim().parse().ok()?, total.trim().parse().ok()?))
+    let total = match total.trim() {
+        "*" => None,
+        t => Some(t.parse().ok()?),
+    };
+    Some((start.trim().parse().ok()?, total))
+}
+
+/// Whether `e` came from a drive (or the user's share of it) being full.
+fn drive_full(e: &anyhow::Error) -> bool {
+    use std::io::ErrorKind::{QuotaExceeded, StorageFull};
+    e.chain()
+        .filter_map(|c| c.downcast_ref::<std::io::Error>())
+        .any(|c| matches!(c.kind(), StorageFull | QuotaExceeded))
 }
 
 /// Copies `src` to `dst`: exactly `size` bytes when that's known, else the
