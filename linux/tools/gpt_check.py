@@ -14,7 +14,8 @@ What it checks in an image:
   - each entry: type GUID (mixed-endian on disk), UTF-16LE name, range inside
     the usable area, no overlaps, 1 MiB alignment;
   - the raw idbloader region (RK3566: sector 64) after the primary entry array
-    and ending before the first partition;
+    and ending before the first partition, with the "RKNS" header the RK3566
+    boot ROM needs;
   - the Thimsy layout (E.6): entries 1 to 5 named uboot, boot, root, data,
     info with their types, uboot to root tiled from LBA 16384 with a spare as
     large as each region, data right behind root's spare and info right
@@ -33,7 +34,10 @@ What it checks in an image:
     entry 7 or lower, and it carries a filesystem. In a written image it is
     info, entry 5, a FAT, so Android mounts something and never offers
     to set up (format) the card before its first boot (OA-2); on a card that
-    has booted it is games, and info is retyped Linux reserved;
+    has booted it is games, and info is retyped Linux reserved, so a card with
+    info retyped and no games fails: Android would offer to format it;
+  - no entry has a GPT attribute set (G2b-10): hidden, read-only or no drive
+    letter would keep a PC from showing or writing info or games;
   - the GUIDs (OA-9): the disk GUID and every entry's unique GUID are set and
     unique. With --release and --device, a written image's GUIDs are the ones
     pinned for that release and device (pinned_guid(), name-based, so a
@@ -145,7 +149,7 @@ INFO_RULE = ("1 MiB (no firmware pack, QEMU) or a multiple of %d MiB up to %d Mi
 
 # Per family: where the raw first-stage loader sits (in 512-byte sectors).
 FAMILIES: Dict[str, Dict[str, Any]] = {
-    "rk3566": {"idbloader_lba": 64},
+    "rk3566": {"idbloader_lba": 64, "idbloader_magic": b"RKNS"},
     "qemu-aarch64-virt": {"idbloader_lba": None},
 }
 
@@ -313,6 +317,13 @@ def check_layout(parts: List[Part], ss: int, rep: Report, *, mode: str,
             if p.sectors % align and p.last_lba != last_usable:
                 rep.error("%s is %d bytes, not a whole number of MiB"
                           % (p.label(), p.sectors * ss))
+
+    if thimsy:
+        for p in parts + nexts:
+            if p.attrs:
+                rep.error("%s has GPT attributes 0x%016x; Thimsy's entries have none (hidden, "
+                          "read-only or no drive letter would keep a PC from using it)"
+                          % (p.label(), p.attrs))
 
     # The raw idbloader: after the primary entry array, before every entry.
     fam = FAMILIES.get(family or "", {})
@@ -523,6 +534,10 @@ def check_vold(parts: List[Part], rep: Report, *, mode: str, thimsy: bool = True
     elif len(public) > 1:
         rep.error("%d entries have a type vold mounts (%s); a card has exactly one"
                   % (len(public), ", ".join(p.label() for p in public)))
+    elif not public:
+        rep.error("no entry has a type vold mounts; a card has exactly one, games (or info "
+                  "until games is ready): with none, Android offers to set up (format) the "
+                  "card (OA-2)")
     for p in public:
         if p.index is not None and p.index > VOLD_MAX_ENTRY:
             rep.error("%s: vold only sees entries 1 to %d" % (p.label(), VOLD_MAX_ENTRY))
@@ -697,9 +712,12 @@ def parse_entries(raw: bytes, h: Dict[str, Any], rep: Report) -> List[Part]:
 
 def find_idbloader(img: Image, start_lba: int, limit_lba: int,
                    size_bytes: Optional[int]) -> Optional[Part]:
-    """The raw loader's extent: its size if given, else its last non-zero sector."""
+    """The raw loader's extent: its size if given, else its last non-zero sector.
+    None if there is no loader: an empty file, or nothing but zeros."""
     if size_bytes is not None:
-        n = max(1, (size_bytes + img.ss - 1) // img.ss)
+        if size_bytes <= 0:
+            return None
+        n = (size_bytes + img.ss - 1) // img.ss
         return Part(None, "idbloader", "", start_lba, start_lba + n - 1)
     end = None
     lba = start_lba
@@ -806,16 +824,18 @@ def _check_image(img: Image, rep: Report, *, mode: str, family: Optional[str],
     fam = FAMILIES.get(family or "", {})
     if fam.get("idbloader_lba") is not None:
         start = fam["idbloader_lba"] * 512 // ss
-        limit = min([p.first_lba for p in parts] + [n_sectors])
+        # uboot's place bounds it too, so a damaged table never has the whole card read.
+        limit = min([p.first_lba for p in parts] + [n_sectors, LAYOUT_BASE_LBA * 512 // ss])
         idb = find_idbloader(img, start, limit, idbloader_size)
         if idb is not None:
             head = img.read(start, 1)
             magic = head[:4]
             rep.info["idbloader"] = {"first_lba": idb.first_lba, "last_lba": idb.last_lba,
                                      "magic": magic.decode("latin-1")}
-            if magic != b"RKNS":
-                rep.warn("idbloader at LBA %d does not start with Rockchip's 'RKNS' "
-                         "header (an older RC4 header is possible)" % start)
+            if magic != fam["idbloader_magic"]:
+                rep.error("the idbloader at LBA %d does not start with Rockchip's %r header: "
+                          "the %s boot ROM takes nothing else, so the card never starts"
+                          % (start, fam["idbloader_magic"].decode("ascii"), family))
 
     rep.info["gpt"] = {k: v for k, v in prim.items() if not k.startswith("_")}
     rep.info["entries"] = [p.as_dict(ss) for p in parts]

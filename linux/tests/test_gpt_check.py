@@ -291,11 +291,24 @@ class GptCheckTest(unittest.TestCase):
         rep = self.check(idbloader_size=(16384 - 64) * SS)
         self.assertEqual(rep.errors, [])
 
-    def test_idbloader_without_rkns_warns(self):
+    def test_idbloader_without_rkns(self):
+        """The RK3566 boot ROM takes nothing else (22-uboot.sh refuses it too)."""
         write_image(self.img, idbloader=b"\x3b\x8c\xdc\xfc" + b"\x01" * 600)
+        self.assertFails(self.check(), "'RKNS'")
+
+    def test_idbloader_empty_or_never_written(self):
+        """40-gpt-check.sh passes the loader file's size: an empty file, or a file whose
+        bytes never reached the image, is no loader."""
+        write_image(self.img, idbloader=b"")
+        self.assertFails(self.check(idbloader_size=0), "idbloader at sector 64; none found")
+        self.assertFails(self.check(idbloader_size=2004), "'RKNS'")
+
+    def test_idbloader_search_stops_at_uboots_place(self):
+        """With no entries the search must not read the whole card."""
+        write_image(self.img, [], fs={DATA_END: b"\x01" * SS})
         rep = self.check()
-        self.assertEqual(rep.errors, [])
-        self.assertTrue(any("RKNS" in w for w in rep.warnings))
+        self.assertFalse(rep.ok)
+        self.assertLess(rep.info["idbloader"]["last_lba"], 16384)
 
     # -- info (OA-2)
 
@@ -420,6 +433,20 @@ class GptCheckTest(unittest.TestCase):
         parts[4] = INFO
         write_image(self.img, parts, CARD, fs=fs)
         self.assertFails(self.check(mode="card"), "exactly one")
+
+    def test_card_with_info_retired_and_no_games(self):
+        """games deleted, or info retired too early: nothing vold can mount."""
+        write_image(self.img, GOOD[:4] + [RETIRED_INFO], CARD)
+        self.assertFails(self.check(mode="card"), "no entry has a type vold mounts")
+
+    def test_entry_attributes(self):
+        hidden_read_only = 1 << 62 | 1 << 60
+        write_image(self.img, GOOD[:4] + [INFO + (hidden_read_only,)])
+        self.assertFails(self.check(), "entry 5 ('info') has GPT attributes 0x5000000000000000")
+        parts, fs = booted()
+        parts[5] += (1 << 60,)
+        write_image(self.img, parts, CARD, fs=fs)
+        self.assertFails(self.check(mode="card"), "entry 6 ('games') has GPT attributes")
 
     def test_card_with_unformatted_games(self):
         parts, fs = booted(games_fs=False)
