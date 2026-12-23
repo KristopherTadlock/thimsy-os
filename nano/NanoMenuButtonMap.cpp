@@ -477,7 +477,9 @@ static bmap::ContextInputs overAppInputs(const std::string& fgPkg, const BmapPla
         bmap::readAppFile(env, history, &s.historyJson, 8u << 20);
         struct stat st {};
         const std::string at = places.paths.plainPaths ? history : raw(history);
-        if (!s.historyJson.empty() && stat(at.c_str(), &st) == 0) s.historyMtime = st.st_mtime;
+        // A time still to come (written before the clock was set right) says nothing of what ran last: it
+        // would beat every launch from Nano, and the map and its labels would be another game's.
+        if (!s.historyJson.empty() && stat(at.c_str(), &st) == 0 && st.st_mtime <= time(nullptr)) s.historyMtime = st.st_mtime;
     }
     bmap::ContextInputs in = bmap::overAppContextInputs(s);
     in.portsSystem = places.paths.portsSystem;
@@ -759,7 +761,9 @@ void NanoMenu::bmapOpenGameLabels(int sysIdx, const std::string& romPath) {
     const auto profiles = nanohotkeys::loadProfiles();
     const BmapPlaces places = bmapPlaces(&NanoMenu::retroarchConfigFile);
     bmap::ContextInputs in = bmap::menuContextInputs(f, bmap::Trigger::kFunctionSouth);
+    in.portsSystem = places.paths.portsSystem;
     in.browserPkgs = prop("persist.gammaos.gamepad.browser_pkgs");
+    browserInputs(&in);
     in.profiles = profileRefs(profiles);
     in.drasticNano = drasticNanoAvailable() && android::base::GetBoolProperty("persist.gammaos.nano.drastic_nano", false);
     const bmap::Context ctx = bmap::resolveContext(in, ui->cat);
@@ -984,7 +988,7 @@ void NanoMenu::bmapEditRebuild() {
         return;
     ui->overApp = overApp;
     ui->editClosesMap = closes;
-    ui->savedView = savedView;
+    ui->savedView = savedView < ui->result.views.size() + 2 ? savedView : 0;   // the table is the last
     ui->savedTable = savedTable;
     ui->view = ui->editView = view <= ui->result.views.size() ? view : 0;
     ui->editing = true;
@@ -993,6 +997,20 @@ void NanoMenu::bmapEditRebuild() {
     ui->nav.scrollTo(scroll);
     bmapEditShow(ui, mWidth, mHeight);
     mDisplayDirty = true;
+}
+
+// Whether a label may be saved now, to the file the map was built from: the card can have gone, or another
+// one's library come in, since edit mode opened. Not so: why, and that library's own labels are shown.
+bool NanoMenu::bmapEditStoreReady() {
+    NanoBmapUi* ui = mBmap.get();
+    const BmapLabelStore now = bmapLabelStore(esdeStoreMode(), esdeStoreMode() && esdeStoreReady(), esdeDataDir());
+    if (now.writable && now.path == ui->labelsPath) return true;
+    ALOGW("buttonmap: labels not saved: %s", now.writable ? "another library is in" : "the card is out");
+    ui->editHint = now.writable ? bmap::labels::statusText(bmap::labels::Status::kIoError) : now.whyNot;
+    if (now.writable) bmapEditRebuild();
+    else bmapEditShow(ui, mWidth, mHeight);
+    mDisplayDirty = true;
+    return false;
 }
 
 // A labels::Editor command.
@@ -1007,6 +1025,7 @@ void NanoMenu::bmapEditCommand(int c) {
     const int sel = ui->editor.row();
     const bool haveRow = sel >= 0 && sel < (int)ui->scene.rows.size();
     auto save = [&](const bmap::labels::Edit& e) {
+        if (!bmapEditStoreReady()) return;
         const bmap::labels::Status st = ui->labelsPath.empty() ? bmap::labels::Status::kIoError
                                                                : bmap::labels::writeEdit(ui->labelsPath, e);
         if (st != bmap::labels::Status::kOk) {
@@ -1059,10 +1078,11 @@ void NanoMenu::bmapEditCommand(int c) {
             const bmart::SceneRow& r = ui->scene.rows[sel];
             ui->editControl = r.control;
             ui->editAliases = r.aliases;
-            ui->editDefault = r.labelDefault;
+            // Both as a typed label is kept (spaces, length): the submit compares the text with them.
+            ui->editDefault = bmap::labels::cleanLabel(r.labelDefault);
             // Thimsy's label as the table shows it (an arcade name in the user's language): the keyboard
             // starts with what is shown, and that text typed back is still the default.
-            ui->editDefaultShown = r.labelTranslatable ? bmap::translate(r.labelDefault, trUi) : r.labelDefault;
+            ui->editDefaultShown = r.labelTranslatable ? bmap::labels::cleanLabel(bmap::translate(r.labelDefault, trUi)) : ui->editDefault;
             ui->editGroupLabel = bmap::labels::userLabelFromGroup(userLabels(), r.control, r.aliases);
             const std::string what = bmap::translate(r.console, trUi) + " (" + bmap::translate(r.keys, trUi) + ")";
             std::string prompt = trDyn("Label for %s");
@@ -1087,6 +1107,7 @@ void NanoMenu::bmapEditSubmit(const std::string& typed) {
     ui->editOsk = false;
     navRelease(NavDir::None);   // a direction held on the keyboard: its release is the map's now
     if (!ui->editing || ui->editControl.empty()) return;
+    if (!bmapEditStoreReady()) return;
     std::string text = bmap::labels::cleanLabel(typed);
     // Thimsy's own text (as stored or as shown) is the default: no user label, unless a user label of
     // the row's group would then show instead of it (the typed text is kept as the row's own).
