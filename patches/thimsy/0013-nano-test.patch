@@ -9691,10 +9691,10 @@ index 00000000000..202fcc0ecd5
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/e2e/NanoRescue_e2e_test.cpp b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoRescue_e2e_test.cpp
 new file mode 100644
-index 00000000000..ff3f699e2d6
+index 00000000000..6f423442e87
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoRescue_e2e_test.cpp
-@@ -0,0 +1,1502 @@
+@@ -0,0 +1,1588 @@
 +// The GPU-lock case end to end (PLAN.md section 7.1): a game wedges the GPU, the overlay's render
 +// thread blocks inside a GL call, the Quick Menu is summoned, and the real nano-rescue logic
 +// (NanoRescueCore, NanoGpuStall, NanoRescueMenu, NanoConfirm, NanoCpuRaster) must notice, draw the
@@ -11196,6 +11196,92 @@ index 00000000000..ff3f699e2d6
 +        rig.run(850);
 +        EXPECT_TRUE(rig.core.shown());
 +    }
++}
++
++TEST(RescueE2E, ASurfaceFlingerStuckAsTheRescueStartsStillTakesTheClose) {
++    // nano-rescue starts again while SurfaceFlinger is stuck: its render thread waits for the connection
++    // and there is no layer and no size yet. The loop opens the menu blind and takes its keys, and the
++    // menu is drawn once SurfaceFlinger answers.
++    FakeClock clock;
++    const std::string path = tempHb();
++    FakeOverlay overlay(clock, path);
++    FakeEnv env(path);
++    env.in.focus = romInRetroArch();
++    env.in.forced = true;
++    MovingBackend backend(720, 720);
++    backend.moveTo(720, 720, false);   // what the first look at the displays finds
++    std::atomic<bool> connected{false};
++    FakeActions actions;
++    nanoraster::BitmapText text;
++    nanorescuecore::AsyncSurface surface(backend, nanorescuecore::Geometry(), [&connected] {
++        while (!connected.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
++    });
++    nanorescuecore::Core core(clock, surface, env, actions, text, nullptr);
++    auto tick = [&] {
++        clock.advance(50);
++        core.tick();
++    };
++    env.in.qsSummon = 1;
++    env.in.showOverlay = true;
++    core.tick();
++    EXPECT_TRUE(core.shown());
++    for (int i = 0; i < 22; i++) tick();
++    EXPECT_TRUE(core.blind());
++    core.key(Key::A);
++    EXPECT_TRUE(core.menu().confirmOpen());
++    EXPECT_EQ(backend.posts.load(), 0u);
++    connected = true;   // before any ASSERT: the surface ends only once its thread runs
++    ASSERT_TRUE(eventually([&] {
++        tick();
++        return core.layout().screen.w == 720;
++    }));
++    ASSERT_TRUE(eventually([&] { return backend.shown.load() && backend.posts.load() >= 1; }));
++    EXPECT_TRUE(core.menu().confirmOpen());
++    core.key(Key::Right);
++    core.key(Key::A);
++    ASSERT_EQ(actions.terminated.size(), 1u);
++    EXPECT_EQ(actions.terminated[0], kRetroArch);
++}
++
++TEST(RescueE2E, ASuspendThatFrozeNothingIsAskedAgainWhileTheMenuIsUp) {
++    // The app's binder was busy (Dolphin): it would run on under the menu with no controller.
++    Rig rig;
++    rig.env.in.forced = true;
++    rig.actions.suspendResult = CallResult::Failed;
++    rig.summon();
++    ASSERT_TRUE(rig.core.shown());
++    rig.run(150);
++    EXPECT_EQ(rig.actions.suspended.size(), 1u);
++    rig.actions.suspendResult = CallResult::Ok;
++    rig.run(50);
++    EXPECT_EQ(rig.actions.suspended.size(), 2u);
++    rig.run(3000);
++    EXPECT_EQ(rig.actions.suspended.size(), 2u);
++    rig.core.key(Key::B);
++    EXPECT_EQ(rig.actions.resumed.size(), 1u);
++    // Given up after the overlay's three tries; a refusal is not asked again at all.
++    for (CallResult answer : {CallResult::Failed, CallResult::Refused}) {
++        Rig never;
++        never.env.in.forced = true;
++        never.actions.suspendResult = answer;
++        never.summon();
++        never.run(3000);
++        EXPECT_EQ(never.actions.suspended.size(), answer == CallResult::Failed ? 4u : 1u);
++    }
++}
++
++TEST(RescuePace, ControllerEventsDoNotMakeTheLoopLookAtTheSystem) {
++    nanorescuecore::Pace pace;
++    EXPECT_TRUE(pace.due(5000, false, false));   // the first look is at once
++    int looks = 0;
++    for (int64_t t = 5002; t <= 7000; t += 2) looks += pace.due(t, false, false);   // a stick in a game
++    EXPECT_EQ(looks, 2);
++    EXPECT_EQ(pace.waitMs(7400, false), 600);
++    EXPECT_TRUE(pace.due(7400, false, true));    // a summon: at once
++    EXPECT_EQ(pace.waitMs(7410, true), 40);
++    EXPECT_FALSE(pace.due(7449, true, false));
++    EXPECT_TRUE(pace.due(7450, true, false));
++    EXPECT_EQ(pace.waitMs(9000, true), 0);       // late: no wait
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/archive/aes.7z b/frameworks/base/cmds/gammaos-nano/test/fixtures/archive/aes.7z
 new file mode 100644

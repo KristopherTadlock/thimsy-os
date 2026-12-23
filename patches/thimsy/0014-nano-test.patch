@@ -6982,10 +6982,10 @@ index 00000000000..3f30fb51818
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoRescueInput_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRescueInput_test.cpp
 new file mode 100644
-index 00000000000..4f0cbde279e
+index 00000000000..05a539c3ce3
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRescueInput_test.cpp
-@@ -0,0 +1,223 @@
+@@ -0,0 +1,238 @@
 +// nano-rescue's controller input (NanoRescueInput.h, PLAN.md section 4.6): every way a handheld's
 +// pad reports the D-pad and the face buttons reaches the CPU Quick Menu, and the function button's
 +// hold is timed for the no-summon take-over.
@@ -7208,6 +7208,21 @@ index 00000000000..4f0cbde279e
 +    EXPECT_FALSE(menuKey(d, 0, kEvKey, kFn, 1, 5200, 5200, true, opened).has_value());
 +    EXPECT_TRUE(is(menuKey(d, 0, kEvKey, kFn, 0, 5300, 5300, true, opened), Key::Function));
 +    EXPECT_EQ(d.releasedPressMs(), 5200);
++}
++
++TEST(RescueInput, AHeldBackIsTheFunctionHoldWhereBackDoublesAsThatButton) {
++    // The RG Vita Pro, the GKD 350H Ultra and the Retroid Pocket Duo have no function button.
++    Decoder d([](int) { return false; }, [](int c) { return c == kKeyBack; }, true);
++    EXPECT_TRUE(is(d.feed(5, kEvKey, kKeyBack, 1, 1000), Key::B));
++    EXPECT_TRUE(d.functionHeld());
++    EXPECT_EQ(d.functionHeldMs(3000), 2000);
++    EXPECT_FALSE(d.feed(5, kEvKey, kKeyBack, 2, 3000).has_value());
++    EXPECT_FALSE(d.feed(5, kEvKey, kKeyBack, 0, 3100).has_value());   // the menu it opened stays
++    EXPECT_FALSE(d.functionHeld());
++    // Everywhere else Back is only Back.
++    Decoder own = decoder();
++    EXPECT_TRUE(is(own.feed(5, kEvKey, kKeyBack, 1, 1000), Key::B));
++    EXPECT_FALSE(own.functionHeld());
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoRescueMenu_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRescueMenu_test.cpp
 new file mode 100644

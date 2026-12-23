@@ -1,9 +1,9 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/rescue/nano_rescue.cpp b/frameworks/base/cmds/gammaos-nano/rescue/nano_rescue.cpp
 new file mode 100644
-index 00000000000..f228ea461b8
+index 00000000000..578a30453cb
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/rescue/nano_rescue.cpp
-@@ -0,0 +1,871 @@
+@@ -0,0 +1,917 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -68,6 +68,7 @@ index 00000000000..f228ea461b8
 +#include <algorithm>
 +#include <atomic>
 +#include <cctype>
++#include <condition_variable>
 +#include <fstream>
 +#include <map>
 +#include <memory>
@@ -125,18 +126,28 @@ index 00000000000..f228ea461b8
 +
 +// ---- Surface --------------------------------------------------------------------------------------
 +
++// SurfaceFlinger died: the layer and the connection are gone with it and the CPU Quick Menu could never
++// show again, so this process ends, as Nano's own does (NanoMenu::binderDied), and init starts it anew.
++class ComposerDeath : public IBinder::DeathRecipient {
++public:
++    void binderDied(const wp<IBinder>&) override {
++        ALOGW("SurfaceFlinger died: starting again");
++        _exit(1);
++    }
++};
++
 +// The layer's SurfaceFlinger side. Every call here may block when the display is stuck, so only
-+// AsyncSurface's render thread makes them (init, before the loop starts, aside).
++// AsyncSurface's render thread makes them, the connection and the first layer included.
 +class SfBackend : public nanorescuecore::SurfaceBackend {
 +public:
-+    bool init() {
-+        mClient = sp<SurfaceComposerClient>::make();
-+        if (mClient->initCheck() != NO_ERROR) {
++    // The connection to SurfaceFlinger, waited for. The layer is set up at the first look (follow).
++    void connect() {
++        for (;;) {
++            mClient = sp<SurfaceComposerClient>::make();
++            if (mClient->initCheck() == NO_ERROR && mClient->linkToComposerDeath(mDeath) == NO_ERROR) return;
 +            ALOGE("surface: no SurfaceFlinger");
-+            return false;
++            sleep(2);
 +        }
-+        follow(false);
-+        return mControl != nullptr;
 +    }
 +
 +    nanorescuecore::Geometry geometry() const { return nanorescuecore::Geometry{mW, mH, mRot}; }
@@ -306,6 +317,7 @@ index 00000000000..f228ea461b8
 +        return true;
 +    }
 +
++    const sp<ComposerDeath> mDeath = sp<ComposerDeath>::make();
 +    sp<SurfaceComposerClient> mClient;
 +    sp<SurfaceControl> mControl;
 +    sp<android::Surface> mSurface;
@@ -321,22 +333,50 @@ index 00000000000..f228ea461b8
 +
 +// ---- Processes ------------------------------------------------------------------------------------
 +
++// What tells one state of a file from the next, taken before the file is read. No file: all zero.
++struct FileStamp {
++    ino_t ino = 0;
++    off_t size = 0;
++    int64_t mtimeNs = 0;
++    static FileStamp of(const char* path) {
++        FileStamp s;
++        struct stat st{};
++        if (stat(path, &st) == 0) {
++            s.ino = st.st_ino;
++            s.size = st.st_size;
++            s.mtimeNs = (int64_t)st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec;
++        }
++        return s;
++    }
++    bool operator==(const FileStamp& o) const { return ino == o.ino && size == o.size && mtimeNs == o.mtimeNs; }
++    bool operator!=(const FileStamp& o) const { return !(*this == o); }
++};
++
++std::string readWhole(const char* path) {
++    std::ifstream in(path);
++    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
++}
++
 +// /data/system/packages.list (uids, and which are shared), read again when it changes.
 +class Packages {
 +public:
 +    const nanoprocs::PackageList& list() {
-+        struct stat st{};
-+        if (stat("/data/system/packages.list", &st) == 0 && st.st_mtime != mMtime) {
-+            mMtime = st.st_mtime;
-+            std::ifstream in("/data/system/packages.list");
-+            mList.parse(std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()));
++        const FileStamp now = FileStamp::of(kPath);
++        if (now != mStamp) {
++            const std::string text = readWhole(kPath);
++            // Not readable: the last list stands, and the next look reads again.
++            if (!text.empty()) {
++                mList.parse(text);
++                mStamp = now;
++            }
 +        }
 +        return mList;
 +    }
 +    int uidOf(const std::string& pkg) { return list().uidOf(pkg); }
 +
 +private:
-+    time_t mMtime = 0;
++    static constexpr const char* kPath = "/data/system/packages.list";
++    FileStamp mStamp;
 +    nanoprocs::PackageList mList;
 +};
 +
@@ -357,11 +397,7 @@ index 00000000000..f228ea461b8
 +        const std::string p = std::string("/proc/") + e->d_name;
 +        if (stat(p.c_str(), &st) != 0 || (int)st.st_uid != uid) continue;
 +        std::string name;
-+        if (shared) {
-+            std::ifstream in(p + "/cmdline");
-+            name = nanoprocs::processName(
-+                    std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()));
-+        }
++        if (shared) name = nanoprocs::processName(readWhole((p + "/cmdline").c_str()));
 +        if (nanoprocs::processOfPackage((int)st.st_uid, name, pkg, uid, shared)) out.push_back(pid);
 +    }
 +    closedir(d);
@@ -370,8 +406,10 @@ index 00000000000..f228ea461b8
 +
 +// ---- Env ------------------------------------------------------------------------------------------
 +
++// What the loop tells the ping thread about the function button, and hears back.
 +struct InputState {
 +    std::mutex m;
++    std::condition_variable longHold;   // functionHeldMs reached kPingFromMs
 +    int64_t functionHeldMs = 0;
 +    bool summonDuringHold = false;
 +    std::atomic<bool> systemStuck{false};
@@ -467,15 +505,23 @@ index 00000000000..f228ea461b8
 +        return pid > 1 && kill(pid, 0) == 0;
 +    }
 +
-+    // This launch's ROM (the overlay's overlayLaunchedRomPath).
-+    static std::string launchedRom(bool* romLaunch) {
++    // This launch's ROM (the overlay's overlayLaunchedRomPath). A path too long for a property is in a
++    // file, read when it or the launch changes and not at every look, 20 times a second at the home.
++    std::string launchedRom(bool* romLaunch) {
 +        std::string r = GetProperty("sys.gammaos.nano.launch_game", "");
 +        if (r.empty()) r = GetProperty("sys.gammaos.nano.launch_rom", "");
 +        if (r.empty()) {
-+            std::ifstream in("/data/system/nano_launch_game.txt");
-+            std::string f((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
++            constexpr const char* kFile = "/data/system/nano_launch_game.txt";
 +            const std::string t = GetProperty("sys.gammaos.nano.launch_time", "");
-+            if (!t.empty() && f.size() > t.size() && f.compare(0, t.size() + 1, t + "\n") == 0) r = f.substr(t.size() + 1);
++            const FileStamp now = FileStamp::of(kFile);
++            if (t != mLaunchTime || now != mLaunchStamp) {
++                mLaunchTime = t;
++                mLaunchStamp = now;
++                mLaunchRom.clear();
++                const std::string f = t.empty() ? std::string() : readWhole(kFile);
++                if (f.size() > t.size() && f.compare(0, t.size() + 1, t + "\n") == 0) mLaunchRom = f.substr(t.size() + 1);
++            }
++            r = mLaunchRom;
 +        }
 +        while (!r.empty() && (r.back() == '\n' || r.back() == '\r')) r.pop_back();
 +        *romLaunch = !r.empty();
@@ -489,6 +535,8 @@ index 00000000000..f228ea461b8
 +    int64_t mAliveCheckMs = -1000000;
 +    std::string mAlivePkg;
 +    bool mAlive = true;
++    std::string mLaunchTime, mLaunchRom;   // launchedRom's file, as last read
++    FileStamp mLaunchStamp;
 +};
 +
 +// ---- Actions --------------------------------------------------------------------------------------
@@ -499,10 +547,11 @@ index 00000000000..f228ea461b8
 +    switch (code) {
 +        case nanoappctl::kSuspend:
 +            if (status == nanoappctl::kOk || status == nanoappctl::kPartial) return CallResult::Ok;
-+            // kNotFrozen (the app's binder busy every try) froze nothing: a failure, the app runs.
 +            // No answer: the suspend may still land (the core sends Resume all the same).
 +            if (status == nanoappctl::kTimedOut || status == nanoappctl::kTransport) return CallResult::TimedOut;
-+            return CallResult::Failed;
++            // kNotFrozen (the app's binder busy every try) froze nothing: a failure, the app runs and the
++            // core asks again. Any other answer is a no that asking again does not change.
++            return status == nanoappctl::kNotFrozen ? CallResult::Failed : CallResult::Refused;
 +        case nanoappctl::kResume:
 +            if (status == nanoappctl::kOk || status == nanoappctl::kNotRunning || status == nanoappctl::kSuperseded)
 +                return CallResult::Ok;
@@ -727,18 +776,17 @@ index 00000000000..f228ea461b8
 +}
 +
 +// While the function button is held past a second: is system_server answering? (D5: a 2 s hold opens
-+// the menu only when it is not.)
-+void pingWatcher(InputState* st, nanorescueinput::Decoder* decoder, std::mutex* decoderLock) {
++// the menu only when it is not.) Asleep the rest of the time. The decoder is the loop's alone: this
++// thread knows the hold from what the loop writes in InputState.
++constexpr int64_t kPingFromMs = 1000;
++void pingWatcher(InputState* st) {
 +    for (;;) {
-+        int64_t held;
 +        {
-+            std::lock_guard<std::mutex> lk(*decoderLock);
-+            held = decoder->functionHeldMs(monoMs());
-+        }
-+        if (held < 1000) {
-+            st->systemStuck.store(false);
-+            usleep(100000);
-+            continue;
++            std::unique_lock<std::mutex> lk(st->m);
++            if (st->functionHeldMs < kPingFromMs) {
++                st->systemStuck.store(false);
++                st->longHold.wait(lk, [st] { return st->functionHeldMs >= kPingFromMs; });
++            }
 +        }
 +        const int status = nanoappctl::call(nanoappctl::kPing, "", 500);
 +        // No service at all (Android mode, system_server restarting) is not a hang.
@@ -767,13 +815,14 @@ index 00000000000..f228ea461b8
 +    ALOGI("text: %zu font(s) for %s", text.faceCount(), lang.c_str());
 +
 +    SfBackend backend;
-+    while (!backend.init()) sleep(2);
 +    // The render thread runs SCHED_FIFO too, just below the loop: a busy system must not starve the
-+    // picture, and the loop's input still comes first.
-+    nanorescuecore::AsyncSurface surface(backend, backend.geometry(), [] {
++    // picture, and the loop's input still comes first. It connects to SurfaceFlinger itself, so one that
++    // is stuck or restarting as this process starts never keeps the loop from the controller.
++    nanorescuecore::AsyncSurface surface(backend, nanorescuecore::Geometry(), [&backend] {
 +        sched_param sp{};
 +        sp.sched_priority = 3;
 +        if (sched_setscheduler(0, SCHED_FIFO, &sp) != 0) ALOGW("render thread SCHED_FIFO: %s", strerror(errno));
++        backend.connect();
 +    });
 +
 +    InputState inputState;
@@ -792,37 +841,35 @@ index 00000000000..f228ea461b8
 +        ev.data.fd = propFd;
 +        epoll_ctl(ep, EPOLL_CTL_ADD, propFd, &ev);
 +    }
-+    std::mutex decoderLock;
 +    nanorescueinput::Decoder decoder([](int c) { return devkeys::isFunctionCode(c); },
-+                                     [](int c) { return devkeys::current().isBack(c); });
++                                     [](int c) { return devkeys::current().isBack(c); },
++                                     devkeys::current().sharedBack);
 +    nanorescueinput::HoldWatch holdWatch;
 +    Devices devices(ep, decoder);
++    devices.watchHotplug();   // first: a pad that comes while the others are opened is seen
 +    devices.openAll();
-+    devices.watchHotplug();
 +
 +    std::thread(propertyWatcher, propFd).detach();
-+    std::thread(pingWatcher, &inputState, &decoder, &decoderLock).detach();
++    std::thread(pingWatcher, &inputState).detach();
 +
 +    raisePriority();
 +    if (mlockall(MCL_CURRENT | MCL_FUTURE) != 0) ALOGW("mlockall: %s", strerror(errno));
 +    ALOGI("ready");
 +
 +    std::string lastLocale = GetProperty("persist.sys.locale", "");
++    nanorescuecore::Pace pace;
 +    epoll_event evs[16];
 +    for (;;) {
-+        bool held;
-+        {
-+            std::lock_guard<std::mutex> lk(decoderLock);
-+            held = decoder.functionHeld();
-+        }
-+        const int timeout = (core.wantsTick() || held) ? (int)nanorescuecore::kTickMs : 1000;
-+        const int n = epoll_wait(ep, evs, 16, timeout);
++        const bool wasHeld = decoder.functionHeld();
++        const int n = epoll_wait(ep, evs, 16, pace.waitMs(monoMs(), core.wantsTick() || wasHeld));
 +        const int64_t now = monoMs();
++        bool look = false;   // a property was written, a key went to the menu, or the hold began or ended
 +        for (int i = 0; i < n; i++) {
 +            const int fd = evs[i].data.fd;
 +            if (fd == propFd) {
 +                uint64_t v;
 +                if (::read(propFd, &v, sizeof(v)) < 0) {}
++                look = true;
 +                continue;
 +            }
 +            if (devices.isInotify(fd)) {
@@ -842,25 +889,24 @@ index 00000000000..f228ea461b8
 +                // Not an event from before the menu opened, nor the release of the press (or hold)
 +                // that opened it (nanorescueinput::menuKey, forMenu).
 +                const int64_t evMs = (int64_t)e.input_event_sec * 1000 + e.input_event_usec / 1000;
-+                const bool shown = core.shown();
-+                const int64_t openedMs = core.openedAtMs();
-+                std::optional<nanoconfirm::Key> key;
-+                {
-+                    std::lock_guard<std::mutex> lk(decoderLock);
-+                    key = nanorescueinput::menuKey(decoder, fd, e.type, e.code, e.value, now, evMs, shown,
-+                                                   openedMs);
++                const std::optional<nanoconfirm::Key> key = nanorescueinput::menuKey(
++                        decoder, fd, e.type, e.code, e.value, now, evMs, core.shown(), core.openedAtMs());
++                if (key) {
++                    core.key(*key);
++                    look = true;
 +                }
-+                if (key) core.key(*key);
 +            }
 +        }
++        const bool held = decoder.functionHeld();
++        look = look || held != wasHeld;
++        if (!pace.due(now, core.wantsTick() || held, look)) continue;
 +        // The hold, for the no-summon take-over.
++        holdWatch.update(held, propBool("sys.gammaos.nano.show_overlay"));
 +        {
-+            std::lock_guard<std::mutex> lk(decoderLock);
-+            const bool h = decoder.functionHeld();
-+            holdWatch.update(h, propBool("sys.gammaos.nano.show_overlay"));
-+            std::lock_guard<std::mutex> lk2(inputState.m);
++            std::lock_guard<std::mutex> lk(inputState.m);
 +            inputState.functionHeldMs = decoder.functionHeldMs(now);
 +            inputState.summonDuringHold = holdWatch.summonDuringHold();
++            if (inputState.functionHeldMs >= kPingFromMs) inputState.longHold.notify_one();
 +        }
 +        core.tick();
 +        if (!core.shown()) {

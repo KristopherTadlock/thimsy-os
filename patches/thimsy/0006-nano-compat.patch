@@ -10207,7 +10207,7 @@ index cacf3cf02a3..6167fbf2ccb 100644
  
  ## The ES-DE model (reverse-engineered from es-app/src/views/ViewController.cpp)
 diff --git a/frameworks/base/cmds/gammaos-nano/gammaos-nano.rc b/frameworks/base/cmds/gammaos-nano/gammaos-nano.rc
-index 41e93d385af..f22557557d3 100644
+index 41e93d385af..b84ab2c768d 100644
 --- a/frameworks/base/cmds/gammaos-nano/gammaos-nano.rc
 +++ b/frameworks/base/cmds/gammaos-nano/gammaos-nano.rc
 @@ -180,8 +180,8 @@ service nano-ce-unlock /system/bin/nano-ce-unlock.sh
@@ -10221,7 +10221,7 @@ index 41e93d385af..f22557557d3 100644
  # vendor audio HAL never re-powers it -> the whole system is silent after setup (a reboot
  # "fixes" it). Keeping the amp warm through the setup idle fixes it without holding card0.
  # init-side (not nano-side) so it runs regardless of nano's render mode; device-agnostic glob
-@@ -252,11 +252,108 @@ service joypad_uevent_fixup /system/bin/joypad_uevent_fixup.sh
+@@ -252,11 +252,121 @@ service joypad_uevent_fixup /system/bin/joypad_uevent_fixup.sh
  on property:init.svc.gammaos-nano=running
      start joypad_uevent_fixup
  
@@ -10300,6 +10300,19 @@ index 41e93d385af..f22557557d3 100644
 +on property:sys.boot_completed=1 && property:sys.gammaos.minimal_boot=1 && property:persist.gammaos.nano.overlay=1
 +    start nano-rescue
 +
++# One that dies with its menu up leaves the two keys it set: the game would get no controller, and the
++# function button and the overlay would go on leaving the Quick Menu to it. The pads stay Nano's when
++# the overlay is up (or asked for: it takes the raise now): given back first and then taken again, as
++# show_overlay is unset, not 0, until the overlay is first up. What it froze, system_server lets go.
++on property:init.svc.nano-rescue=restarting && property:sys.gammaos.nano.rescue_active=1
++    setprop sys.gammaos.nano.drop_input 0
++
++on property:init.svc.nano-rescue=restarting && property:sys.gammaos.nano.rescue_active=1 && property:sys.gammaos.nano.show_overlay=1
++    setprop sys.gammaos.nano.drop_input 1
++
++on property:init.svc.nano-rescue=restarting
++    setprop sys.gammaos.nano.rescue_active 0
++
 +service nano-rescue /system/bin/nano-rescue
 +    user root
 +    group root graphics input readproc package_info system
@@ -10330,7 +10343,7 @@ index 41e93d385af..f22557557d3 100644
  
  # GammaOS Nano: universal FIXED_PERFORMANCE power-mode hint while the overlay UI
  # is up, released when an app takes the foreground. nano flips
-@@ -290,8 +387,7 @@ on property:sys.gammaos.nano.fixedperf=0
+@@ -290,8 +400,7 @@ on property:sys.gammaos.nano.fixedperf=0
  # default namespace) to inject KEYCODE_SLEEP / KEYCODE_WAKEUP. That drives
  # PowerManager's normal goToSleep -> doze -> suspend and wakeUp, giving a true
  # low-power sleep instead of a blanked busy-poll. dosleep/dowake are set ONLY by the
@@ -10340,7 +10353,7 @@ index 41e93d385af..f22557557d3 100644
  # trigger resets its prop so the next sleep/wake is a fresh edge.
  service nano-dosleep /system/bin/sh -c "/system/bin/input keyevent 223"
      user root
-@@ -315,8 +411,84 @@ on property:sys.gammaos.nano.dowake=1
+@@ -315,8 +424,84 @@ on property:sys.gammaos.nano.dowake=1
      start nano-dowake
      setprop sys.gammaos.nano.dowake 0
  

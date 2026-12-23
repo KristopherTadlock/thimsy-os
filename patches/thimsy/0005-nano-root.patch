@@ -4048,10 +4048,10 @@ index 00000000000..90b7b82bb83
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoRescueAsyncSurface.h b/frameworks/base/cmds/gammaos-nano/NanoRescueAsyncSurface.h
 new file mode 100644
-index 00000000000..add38969faf
+index 00000000000..b1d74a3b30a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoRescueAsyncSurface.h
-@@ -0,0 +1,244 @@
+@@ -0,0 +1,252 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -4141,7 +4141,9 @@ index 00000000000..add38969faf
 +    static constexpr int64_t kIdlePollMs = 1000;
 +    static constexpr int64_t kShownFollowMs = 250;
 +
-+    // threadInit runs first on the render thread (the device raises its priority there).
++    // threadInit runs first on the render thread (the device raises its priority and connects to
++    // SurfaceFlinger there). A backend that has no size before that is given an empty g: the first look
++    // at the displays, right after threadInit, brings it.
 +    AsyncSurface(SurfaceBackend& backend, Geometry g, std::function<void()> threadInit = nullptr)
 +        : mBackend(backend), mGeometry(g) {
 +        mThread = std::thread([this, threadInit] {
@@ -4216,6 +4218,12 @@ index 00000000000..add38969faf
 +private:
 +    void run() {
 +        bool shown = false;
++        bool sized;
++        {
++            std::lock_guard<std::mutex> lk(mMutex);
++            sized = mGeometry.w > 0 && mGeometry.h > 0;
++        }
++        if (!sized) follow(false);
 +        auto lastFollow = std::chrono::steady_clock::now();
 +        std::vector<nanoraster::Pixel> work;
 +        for (;;) {
@@ -4298,10 +4306,10 @@ index 00000000000..add38969faf
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoRescueCore.cpp b/frameworks/base/cmds/gammaos-nano/NanoRescueCore.cpp
 new file mode 100644
-index 00000000000..5ae56501567
+index 00000000000..1d8a7340ec3
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoRescueCore.cpp
-@@ -0,0 +1,432 @@
+@@ -0,0 +1,443 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -4325,6 +4333,7 @@ index 00000000000..5ae56501567
 +#include <algorithm>
 +
 +#include "NanoCloseLabel.h"
++#include "NanoOverlayPause.h"
 +
 +namespace android {
 +namespace nanorescuecore {
@@ -4460,6 +4469,8 @@ index 00000000000..5ae56501567
 +            mSuspended = false;
 +            layoutAndTexts();
 +            paint(true, -1);
++        } else if (f.any() && mSuspendAgainMs != 0 && now >= mSuspendAgainMs) {
++            suspendApp();
 +        }
 +        mLastShow = in.showOverlay;
 +        return;
@@ -4502,20 +4513,28 @@ index 00000000000..5ae56501567
 +    mActions.setRescueActive(true);
 +    mActions.setDropInput(true);
 +    mSuspended = false;
-+    if (c.focus.any()) {
-+        const CallResult r = mActions.suspend(c.focus, mNativePid);
-+        // No answer: the call may still land (a binder call cannot be cancelled), so the app counts as
-+        // frozen and Resume is still sent; system_server drops the suspend if the resume came first.
-+        mSuspended = (r == CallResult::Ok || r == CallResult::TimedOut);
-+        if (r == CallResult::TimedOut) mActions.log("nano-rescue: suspend had no answer (it may still land)");
-+        else if (r != CallResult::Ok) mActions.log("nano-rescue: suspend did not take effect");
-+    }
++    mSuspendTry = 0;
++    mSuspendAgainMs = 0;
++    if (c.focus.any()) suspendApp();
 +    mShown = true;
 +    mBlind = false;
 +    mOpenedMs = mClock.nowMs();
 +    layoutAndTexts();
 +    mSurface.show(true);
 +    paint(true, -1);
++}
++
++// Freezes the app the menu is for. One that froze nothing is asked again while the menu is up, on the
++// overlay's own delays: the game would run on unseen under the menu, with no controller.
++void Core::suspendApp() {
++    const CallResult r = mActions.suspend(mMenu.context().focus, mNativePid);
++    // No answer: the call may still land (a binder call cannot be cancelled), so the app counts as
++    // frozen and Resume is still sent; system_server drops the suspend if the resume came first.
++    mSuspended = (r == CallResult::Ok || r == CallResult::TimedOut);
++    if (r == CallResult::TimedOut) mActions.log("nano-rescue: suspend had no answer (it may still land)");
++    else if (r != CallResult::Ok) mActions.log("nano-rescue: suspend did not take effect");
++    const int64_t delay = r == CallResult::Failed ? overlaypause::suspendRetryDelayMs(mSuspendTry++) : -1;
++    mSuspendAgainMs = delay < 0 ? 0 : mClock.nowMs() + delay;
 +}
 +
 +void Core::layoutAndTexts() {
@@ -4736,10 +4755,10 @@ index 00000000000..5ae56501567
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoRescueCore.h b/frameworks/base/cmds/gammaos-nano/NanoRescueCore.h
 new file mode 100644
-index 00000000000..6b3337c038d
+index 00000000000..6005bef524d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoRescueCore.h
-@@ -0,0 +1,231 @@
+@@ -0,0 +1,257 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -4789,8 +4808,30 @@ index 00000000000..6b3337c038d
 +// After the menu's first frame is posted, it must be presented within this long, or the menu runs
 +// blind (SurfaceFlinger is stuck too): input still works, with the same fixed layout.
 +constexpr int64_t kPresentMs = 1000;
-+// How often tick() wants calling while something is watched.
++// How often tick() wants calling while something is watched, and the rest of the time.
 +constexpr int64_t kTickMs = 50;
++constexpr int64_t kIdleTickMs = 1000;
++
++// When a loop calls tick(). nano-rescue's wakes for every controller event, and a stick moved in a
++// game sends hundreds a second: those wakes only read the event, and the system is looked at on time.
++class Pace {
++public:
++    // How long to wait for an event at most.
++    int waitMs(int64_t nowMs, bool watching) const {
++        const int64_t every = watching ? kTickMs : kIdleTickMs;
++        const int64_t left = mLastMs + every - nowMs;
++        return (int)(left < 0 ? 0 : left > every ? every : left);
++    }
++    // Whether to call tick() now. asked: something it reads changed (a property, a key, the hold).
++    bool due(int64_t nowMs, bool watching, bool asked) {
++        if (!asked && nowMs - mLastMs < (watching ? kTickMs : kIdleTickMs)) return false;
++        mLastMs = nowMs;
++        return true;
++    }
++
++private:
++    int64_t mLastMs = -kIdleTickMs;
++};
 +
 +class Clock {
 +public:
@@ -4860,7 +4901,8 @@ index 00000000000..6b3337c038d
 +
 +// How a call to system_server ended. TimedOut: no answer (stuck, restarting, or the call failed on the
 +// way), and a suspend may still land later. Refused: an explicit no (the app may not be closed, the
-+// caller may not ask): final, nothing else is tried.
++// caller may not ask): final, nothing else is tried. Failed, for a suspend: nothing was frozen (the
++// app was busy); it is asked again.
 +enum class CallResult { Ok, Failed, TimedOut, Refused };
 +
 +class Actions {
@@ -4923,6 +4965,7 @@ index 00000000000..6b3337c038d
 +
 +private:
 +    void open(nanostall::Verdict why, const Inputs& in);
++    void suspendApp();
 +    void followDisplays(int64_t now, const Inputs& in, const nanorescue::Snapshot& hb);
 +    void close(bool resumeApp);
 +    void doClose();
@@ -4947,6 +4990,8 @@ index 00000000000..6b3337c038d
 +    bool mLastShow = false;
 +    int mNativePid = 0;
 +    bool mSuspended = false;   // the app may be frozen (a suspend took, or had no answer)
++    int mSuspendTry = 0;            // suspends that froze nothing since the menu opened
++    int64_t mSuspendAgainMs = 0;    // when to ask again (0: not)
 +    bool mOverHome = false;    // opened while the overlay was up as Nano's home
 +    nanofocus::Focus mGone;    // the app the menu was for, found not running (at the open, or since)
 +    int64_t mPostedMs = 0;
@@ -4973,10 +5018,10 @@ index 00000000000..6b3337c038d
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoRescueInput.h b/frameworks/base/cmds/gammaos-nano/NanoRescueInput.h
 new file mode 100644
-index 00000000000..a1c1a544c73
+index 00000000000..3ae452c1ae2
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoRescueInput.h
-@@ -0,0 +1,226 @@
+@@ -0,0 +1,236 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -5036,9 +5081,10 @@ index 00000000000..a1c1a544c73
 +class Decoder {
 +public:
 +    // isFunction: the device's function button (NanoDeviceKeys). isBack: its Back key, which acts as
-+    // B in the menu.
-+    Decoder(std::function<bool(int)> isFunction, std::function<bool(int)> isBack)
-+        : mIsFunction(std::move(isFunction)), mIsBack(std::move(isBack)) {}
++    // B in the menu. backHolds: Back doubles as the function button (a device with none), so a held
++    // Back is timed as that button's hold; it still acts as B, at the press.
++    Decoder(std::function<bool(int)> isFunction, std::function<bool(int)> isBack, bool backHolds = false)
++        : mIsFunction(std::move(isFunction)), mIsBack(std::move(isBack)), mBackHolds(backHolds) {}
 +
 +    // The stick's range on device fd (EVIOCGABS), for the half-way threshold.
 +    void setRange(int fd, int axis, AxisRange r) { mRanges[{fd, axis}] = r; }
@@ -5087,6 +5133,14 @@ index 00000000000..a1c1a544c73
 +                    if (wasDown) return Key::Function;
 +                }
 +                return std::nullopt;
++            }
++            if (mBackHolds && mIsBack && mIsBack(code)) {
++                if (value == 1) {
++                    if (mFunctionDownMs < 0) mFunctionDownMs = nowMs;
++                    mFunctionFd = fd;
++                } else if (value == 0) {
++                    clearHold();
++                }
 +            }
 +            if (value == 0) return std::nullopt;
 +            const bool repeat = value == 2;
@@ -5147,6 +5201,7 @@ index 00000000000..a1c1a544c73
 +
 +private:
 +    std::function<bool(int)> mIsFunction, mIsBack;
++    bool mBackHolds = false;
 +    std::map<std::pair<int, int>, AxisRange> mRanges;
 +    std::map<std::pair<int, int>, int> mAxisDir;
 +    int64_t mFunctionDownMs = -1;
