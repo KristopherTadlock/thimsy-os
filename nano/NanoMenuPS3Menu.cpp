@@ -17013,7 +17013,26 @@ void NanoMenu::renderPs3Dialog() {
         else if (mPs3DlgIconTex)
             drawIconTex(mPs3DlgIconTex, X(130.0f) - iconSz * 0.5f, Y(175.0f) - iconSz * 0.5f, iconSz, iconSz,
                         mPs3DlgIconR, mPs3DlgIconG, mPs3DlgIconB, ap);
-        ps3DlgText(mPs3DlgTitle.c_str(), X(160.0f), Y(187.0f), FS(28.0f), 1.0f, 1.0f, 1.0f, ap, 0);
+        const std::string title = trDyn(mPs3DlgTitle.c_str());
+        const float titleFs = FS(28.0f), titleW = ps3::gFrameX + ps3::gFrameW - DS(40.0f) - X(160.0f);
+        const float titleTop = ps3::baselineToTopY(Y(187.0f), titleFs);
+        if (measureText(title.c_str(), titleFs) <= titleW) {
+            drawText(title.c_str(), X(160.0f), titleTop, titleFs, 1.0f, 1.0f, 1.0f, ap);
+        } else {
+            // Two lines, growing upwards as the setup pages' title does; the end of a longer one (it can be
+            // a file's name) becomes "...".
+            const float px = titleFs * 16.0f;
+            const wiztext::Meas meas{[&](const std::string& s, float p) { return measureText(s.c_str(), p / 16.0f); },
+                                     fmaxf(0.05f, ps3::gFontScale)};
+            static wiztext::Kept<wiztext::Block> kept;
+            const wiztext::Block& b = kept.get(wiztext::Key() << title << px << titleW << ps3::gFontScale, [&]() {
+                return wiztext::fitNamed(meas, [](const std::string& t) { return t; }, title, px, px * 1.2f, titleW,
+                                         2.1f * px * meas.em);
+            });
+            float top = fminf(titleTop, Y(innerTop) - DS(3.0f) - b.height());
+            for (size_t i = 0; i < b.lines.size(); top += b.step(i), i++)
+                drawText(b.lines[i].c_str(), X(160.0f), top, b.px / 16.0f, 1.0f, 1.0f, 1.0f, ap);
+        }
         float divLw = fmaxf(1.0f, DS(1.0f));
         drawQuad(ps3::gFrameX, Y(innerTop), ps3::gFrameW, divLw, 1.0f, 1.0f, 1.0f, 0.55f * ap);
         drawQuad(ps3::gFrameX, Y(innerBot), ps3::gFrameW, divLw, 1.0f, 1.0f, 1.0f, 0.55f * ap);

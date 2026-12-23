@@ -295,6 +295,13 @@ def toast_geometry(w, h):
     return dict(em=g["s"] * 26, visible=min(right - left - 2 * pad, w - (left + pad)))
 
 
+def title_geometry(w, h):
+    """renderPs3Dialog's title on a page of its own: its em and its room, without the menu zoom."""
+    d, s = min(w, h), layout(w, h)["s"] / UI_ZOOM
+    boost = 1.0 if d >= 700 else 1.3 if d <= 480 else 1 + (700.0 - d) / 220.0 * 0.3
+    return dict(em=s * 28.0 * boost, maxW=w - s * 200.0)
+
+
 def side_panel_geometry(w, h):
     """renderPs3Dialog's side-panel chooser, opened: the selected row's em (26 virtual px times
     ps3DlgFontBoost) and the room from its text x to the screen's right edge, past which a choice
@@ -609,6 +616,22 @@ class MainScreen(TextCase):
         """Each message fits the message box on one line at 640x480, 720x720, 1280x720 and 480x640 (a longer
         one would wrap)."""
         self.assertEqual(self.wide_messages((key, "em1") for key in sorted(set(MAIN_MESSAGES + MAIN_REFUSALS))), [])
+
+    def test_page_titles_fit_two_lines(self):
+        """The question whether to keep the main screen, and the longest title of such a page, end on the screen:
+        renderPs3Dialog gives a title two lines before it cuts it (a file's name)."""
+        with open(os.path.join(util.ROOT, "nano", "NanoMenuPS3Menu.cpp"), encoding="utf-8") as f:
+            src = f.read()
+        body = src[src.index("void NanoMenu::renderPs3Dialog() {"):]
+        self.assertIn("wiztext::fitNamed(meas,", body[:body.index("// ---- body by type ----")])
+        bad = []
+        for w, h in SCREENS + (PORTRAIT,):
+            g = title_geometry(w, h)
+            cases = [t for key in (MAIN_KEEP[0], "This microSD Card Has Emulator Files") for t in self.texts(key)]
+            for (lang, text), row in zip(cases, self.wrapped([t for _l, t in cases], w, h, g)):
+                if int(row[0]) > 2:
+                    bad.append(f"{lang} {w}x{h} {text!r}: {row[0]} lines")
+        self.assertEqual(bad, [])
 
 
 class MoveApp(TextCase):
