@@ -1118,6 +1118,36 @@ TEST(RescueSock, ABufferShorterThanItsMessageIsRefused) {
     EXPECT_TRUE(backend.connected());   // the hook stays: the next lock asks again
 }
 
+// The hook answers alloc late (its thread waits behind the stuck game's commit): the menu's one frame is
+// dropped, and the buffers' coming asks the core for another. Without that a hung game stayed on
+// screen with an invisible menu over it until a key was pressed.
+TEST(RescueSock, BuffersThatComeLateAreAMoveSoTheMenuIsPaintedAgain) {
+    const std::string path = tempDir() + "/rescue.sock";
+    SockBackend backend(path);
+    ASSERT_TRUE(backend.ok());
+    FakeHook hook;
+    ASSERT_TRUE(hook.connect(path));
+    hook.say("hello 320 240 90");
+    backend.pump(500);
+    backend.pump(100);
+    EXPECT_TRUE(backend.follow(true).changed);
+    android::nanoraster::Canvas c;
+    EXPECT_FALSE(backend.lock(&c));   // asked, waited for, not there
+    EXPECT_EQ(hook.hear(), "alloc");
+    EXPECT_FALSE(backend.follow(true).moved);   // still nothing to paint into
+    hook.sendBuffers(320, 240);
+    backend.pump(500);
+    const nrc::DisplayCheck d = backend.follow(true);
+    EXPECT_TRUE(d.moved);
+    EXPECT_FALSE(d.changed);   // no display came or went: the stall detector gets no pause
+    EXPECT_EQ(d.g, (nrc::Geometry{320, 240, 90}));
+    EXPECT_FALSE(backend.follow(true).moved);   // once
+    ASSERT_TRUE(backend.lock(&c));
+    backend.post();
+    EXPECT_EQ(hook.hear(), "frame 0");   // the first line since alloc: it was asked for once
+    EXPECT_FALSE(backend.follow(true).moved);
+}
+
 // The second buffer refused after the first was mapped: the first is unmapped again (its length is
 // known by then), and the backend holds no buffer.
 TEST(RescueSock, ARefusedSecondBufferLeavesTheFirstUnmapped) {
