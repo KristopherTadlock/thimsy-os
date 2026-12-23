@@ -13,6 +13,7 @@
  */
 
 #include "NanoScraper.h"
+#include "NanoScrapeMatch.h"
 #include "NanoScrapeQueue.h"   // isAndroidGamesIcon
 #include "NanoJson.h"
 #include "NanoI18n.h"    // trDyn() runtime translation of hardcoded UI strings
@@ -308,30 +309,6 @@ static std::string stripExt(const std::string& name) {
     return (d == std::string::npos) ? name : name.substr(0, d);
 }
 
-// Clean a display name for a name-based query: drop bracketed/parenthesized
-// region/version tags and collapse separators to spaces (es-de does similar).
-static std::string cleanQueryName(const std::string& in) {
-    std::string out;
-    int depth = 0;
-    for (char c : in) {
-        if (c == '(' || c == '[') { depth++; continue; }
-        if (c == ')' || c == ']') { if (depth > 0) depth--; continue; }
-        if (depth > 0) continue;
-        if (c == '_' || c == '.') c = ' ';
-        out += c;
-    }
-    // collapse runs of spaces + trim
-    std::string t;
-    bool sp = false;
-    for (char c : out) {
-        if (c == ' ') { sp = true; continue; }
-        if (sp && !t.empty()) t += ' ';
-        sp = false;
-        t += c;
-    }
-    return t;
-}
-
 // Decode the handful of HTML entities the APIs return in metadata text (es-de does
 // the same). In-place, conservative; leaves unknown entities untouched.
 static void htmlUnescape(std::string& s) {
@@ -362,8 +339,7 @@ Engine engineFromName(const std::string& name) {
 // platform id). Keyed by lowercased folder/short name with common aliases.
 // Covers the systems GammaOS ships plus the usual retro set; extend as needed.
 // ---------------------------------------------------------------------------
-struct PlatRow { const char* key; int ss; int tgdb; };
-static const PlatRow kPlatforms[] = {
+static const nanoscrapematch::PlatformRow kPlatforms[] = {
     // Nintendo
     {"nes",3,7}, {"famicom",3,7}, {"fds",106,4936}, {"famicomdisksystem",106,4936},
     {"snes",4,6}, {"sfc",4,6}, {"superfamicom",4,6}, {"satellaview",107,6},
@@ -450,26 +426,12 @@ PlatformIds platformForSystem(const std::string& romDir,
                               const std::string& name,
                               const std::string& manualSsId) {
     PlatformIds out;
-    if (!manualSsId.empty()) {
-        int v = atoi(manualSsId.c_str());
-        if (v > 0) out.ss = v;
+    if (const auto* row = nanoscrapematch::platformRow(kPlatforms, {romDir, shortname, name})) {
+        out.ss = row->ss;
+        out.tgdb = row->tgdb;
     }
-    auto strip = [](const std::string& s) {
-        std::string o;
-        for (char c : s) { unsigned char u = (unsigned char)c; if (isalnum(u)) o += (char)tolower(u); }
-        return o;
-    };
-    const std::string keys[3] = { strip(romDir), strip(shortname), strip(name) };
-    for (const std::string& k : keys) {
-        if (k.empty()) continue;
-        for (const auto& r : kPlatforms) {
-            if (k == r.key) {
-                if (out.ss < 0)   out.ss = r.ss;
-                if (out.tgdb < 0) out.tgdb = r.tgdb;
-                if (out.ss > 0 && out.tgdb > 0) return out;
-            }
-        }
-    }
+    const int typed = nanoscrapematch::typedPlatformId(manualSsId);
+    if (typed > 0) out.ss = typed;
     return out;
 }
 
@@ -623,7 +585,7 @@ static ScrapeOutcome scrapeScreenScraper(const Credentials& cred,
     };
     if (!cred.ssUser.empty()) { q.push_back({"ssid", cred.ssUser}); q.push_back({"sspassword", cred.ssPass}); }
     if (plat.ss > 0) q.push_back({"systemeid", std::to_string(plat.ss)});
-    const std::string recherche = cleanQueryName(queryName.empty() ? stripExt(baseName(romPath)) : queryName);
+    const std::string recherche = nanoscrapematch::cleanName(queryName.empty() ? stripExt(baseName(romPath)) : queryName);
     if (byName) {
         q.push_back({"recherche", recherche});
     } else {
@@ -664,29 +626,19 @@ static ScrapeOutcome scrapeScreenScraper(const Credentials& cred,
         if (!byName) {
             jeu = rp->find("jeu");
         } else if (const njson::Value* jeux = rp->find("jeux")) {
-            // Best match first, but a search also returns games that only share a word: take the
-            // first whose name is the searched one, or holds it or is held in it. No match is a
-            // list holding one empty game.
-            auto key = [](const std::string& t) {
-                std::string k;
-                for (unsigned char c : t) if (isalnum(c)) k += (char)tolower(c);
-                return k;
-            };
-            const std::string want = key(recherche);
-            if (jeux->isArray() && !want.empty())
-                for (const auto& g : jeux->arr) {
-                    const njson::Value* noms = g.isObject() ? g.find("noms") : nullptr;
+            // A search also returns games that only share a word, and the first is often another one of a
+            // series: the one whose name is asked for, else the closest. No match is a list holding one
+            // empty game.
+            if (jeux->isArray()) {
+                std::vector<nanoscrapematch::Listed> listed(jeux->arr.size());
+                for (size_t i = 0; i < listed.size(); i++) {
+                    const njson::Value* noms = jeux->arr[i].isObject() ? jeux->arr[i].find("noms") : nullptr;
                     if (!noms || !noms->isArray()) continue;
-                    for (const auto& nm : noms->arr) {
-                        const std::string k = key(nm.getString("text"));
-                        if (k == want || (std::min(k.size(), want.size()) >= 4 &&
-                                          (k.find(want) != std::string::npos || want.find(k) != std::string::npos))) {
-                            jeu = &g;
-                            break;
-                        }
-                    }
-                    if (jeu) break;
+                    for (const auto& nm : noms->arr) listed[i].names.push_back(nm.getString("text"));
                 }
+                const int at = nanoscrapematch::closestGame(recherche, listed, false);
+                if (at >= 0) jeu = &jeux->arr[(size_t)at];
+            }
         }
     }
     if (!jeu || !jeu->isObject()) { r.notFound = true; r.error = "No match"; return r; }
@@ -761,13 +713,9 @@ static ScrapeOutcome scrapeScreenScraper(const Credentials& cred,
     if (const njson::Value* nt = jeu->find("note")) { std::string v = nt->getString("text"); if (!v.empty()) r.rating = v + "/20"; }
     if (const njson::Value* ds = jeu->find("dates")) {
         if (ds->isArray() && !ds->arr.empty()) {
-            std::string first, picked;
-            for (const auto& d : ds->arr) {
-                std::string rg = d.getString("region"), tx = d.getString("text");
-                if (first.empty()) first = tx;
-                for (const std::string& want : regs) if (rg == want && picked.empty()) picked = tx;
-            }
-            r.releaseDate = picked.empty() ? first : picked;
+            std::vector<std::pair<std::string, std::string>> dates;
+            for (const auto& d : ds->arr) dates.emplace_back(d.getString("region"), d.getString("text"));
+            r.releaseDate = nanoscrapematch::textByRegion(dates, regs);
         }
     }
     if (const njson::Value* dv = jeu->find("developpeur")) r.developer = dv->getString("text");
@@ -946,14 +894,15 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
     // A user title override drives the name query (still cleaned of region/version
     // tags); otherwise the filename stem as before.
     const std::string qname = queryName.empty()
-        ? cleanQueryName(stripExt(baseName(romPath)))
-        : cleanQueryName(queryName);
+        ? nanoscrapematch::cleanName(stripExt(baseName(romPath)))
+        : nanoscrapematch::cleanName(queryName);
 
     // 1) ByGameName -> game id. fields includes "platform" so we can prefer a
-    // result on the requested platform; filter[platform] also narrows server-side.
+    // result on the requested platform; filter[platform] also narrows server-side. "alternates" are a
+    // game's other names, which the search matches too.
     std::vector<std::pair<std::string, std::string>> q = {
         {"apikey", cred.tgdbKey},
-        {"fields", "players,publishers,developers,genres,overview,platform,rating,release_date"},
+        {"fields", "players,publishers,developers,genres,overview,platform,rating,release_date,alternates"},
         {"name", qname},
     };
     if (plat.tgdb > 0) q.push_back({"filter[platform]", std::to_string(plat.tgdb)});
@@ -977,12 +926,21 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
     }
 
     int gameId = -1;
-    // Prefer a game on the requested platform; otherwise the first result.
-    const njson::Value* gsel = nullptr;
-    if (plat.tgdb > 0)
-        for (const auto& g : games->arr)
-            if (g.getInt("platform", -1) == plat.tgdb) { gsel = &g; break; }
-    if (!gsel) gsel = &games->arr[0];
+    // The game whose name is asked for, else the closest, on the requested platform before any other. The
+    // first result is often another one of a series (Sonic 2 for Sonic): it is no match for being first.
+    std::vector<nanoscrapematch::Listed> listed(games->arr.size());
+    for (size_t i = 0; i < listed.size(); i++) {
+        const njson::Value& g = games->arr[i];
+        listed[i].system = plat.tgdb <= 0 || g.getInt("platform", -1) == plat.tgdb;
+        listed[i].names.push_back(g.getString("game_title"));
+        const njson::Value* alternates = g.find("alternates");
+        if (alternates && alternates->isArray())
+            for (const auto& a : alternates->arr)
+                if (a.isString()) listed[i].names.push_back(a.str);
+    }
+    const int at = nanoscrapematch::closestGame(qname, listed, true);
+    if (at < 0) { r.notFound = true; r.error = "No match"; return r; }
+    const njson::Value* gsel = &games->arr[(size_t)at];
     gameId = gsel->getInt("id", -1);
     r.title = gsel->getString("game_title");
     if (gameId < 0) { r.error = "No match"; return r; }
