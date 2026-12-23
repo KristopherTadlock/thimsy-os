@@ -330,6 +330,7 @@
     "nano:NanoPadMerge.h",
     "nano:NanoPadRemap.h",
     "nano:NanoPadStandard.h",
+    "nano:NanoPadTransform.h",
     "nano:NanoSystemsHeal.h"
    ]
   },
@@ -6896,7 +6897,8 @@
     "nano:NanoCloseLabel.h",
     "nano:NanoHotkeys.h",
     "nano:NanoJson.h",
-    "nano:NanoQuickEmuMenu.h"
+    "nano:NanoQuickEmuMenu.h",
+    "nano:test/unit/nano_test_util.h"
    ]
   },
   "test/unit/NanoRaConfig_test.cpp": {
