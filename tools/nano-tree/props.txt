@@ -663,6 +663,7 @@ ro.gammaos.device
 ro.gammaos.kernel.version
 ro.gammaos.nano.no_slide
 ro.gammaos.variant
+ro.hardware
 ro.input_flinger.primary_touch_orientation
 ro.lineage.build.version
 ro.lineage.releasetype

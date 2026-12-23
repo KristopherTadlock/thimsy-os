@@ -75,6 +75,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "NanoMenuDrm.h"
 #include "platform/seams/MonitorModes.h"
 #include "NanoCanvasTurn.h"
+#include "NanoSoc.h"   // isUnisoc: nanoForceSfPath
 // Shared utility functions (path helpers, containsInsensitive)
 #include "NanoMenuUtils.h"
 
@@ -366,10 +367,7 @@ static bool nanoForceSfPath() {
     if (property_get_bool("persist.gammaos.nano.force_sf", false)) return true;
     char platform[PROPERTY_VALUE_MAX] = {};
     property_get("ro.board.platform", platform, "");
-    return strstr(platform, "ums") != nullptr ||
-           strstr(platform, "sc98") != nullptr ||
-           strstr(platform, "sc99") != nullptr ||
-           strstr(platform, "sharkl") != nullptr;
+    return nanosoc::isUnisoc(platform);
 }
 
 // The home's size from the lit display: the turn the home draws with is the install rotation and the

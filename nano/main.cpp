@@ -52,6 +52,7 @@
 #include "NanoMenuDrm.h"
 #include "NanoMenuUtils.h"
 #include "NanoPlatform.h"
+#include "NanoSoc.h"
 
 using namespace android;
 
@@ -1019,7 +1020,15 @@ int main(int argc, char** argv) {
         // nor show_overlay is set, the DRM home is still the home and this overlay start
         // is premature/stray - exit (mirrors the stray-home guard on the non-overlay
         // branch below). Do NOT key on drm_active: the overlay never writes it.
-        if (!property_get_bool("sys.gammaos.nano.app_launched", false) &&
+        // An overlay that crashed while hidden behind an app Nano did not start (both
+        // flags 0) is no stray: it ran before (overlay_ran) and the DRM home is gone.
+        // Exiting there left init starting it again every 5 s, for nothing.
+        char homeSvc[PROPERTY_VALUE_MAX] = {};
+        property_get("init.svc.gammaos-nano", homeSvc, "");
+        const bool overlayIsHome = property_get_bool("sys.gammaos.nano.overlay_ran", false) &&
+                                   strcmp(homeSvc, "running") != 0;
+        if (!overlayIsHome &&
+            !property_get_bool("sys.gammaos.nano.app_launched", false) &&
             !property_get_bool("sys.gammaos.nano.show_overlay", false)) {
             ALOGI("GammaOS Nano: overlay started while the DRM home owns the display "
                   "(app_launched=0, show_overlay=0) - exiting so only the home runs");
@@ -1046,7 +1055,12 @@ int main(int argc, char** argv) {
 
         sp<NanoMenu> nano = new NanoMenu();
         nano->setOverlayMode(true);
-        nano->run("GammaOSNanoOverlay", PRIORITY_DISPLAY);
+        // No menu thread: end, so init starts the overlay again (as nanoBootSequence ends the home).
+        const status_t started = nano->run("GammaOSNanoOverlay", PRIORITY_DISPLAY);
+        if (started != NO_ERROR) {
+            ALOGE("GammaOS Nano overlay: the menu thread did not start (%d); exiting", (int)started);
+            _exit(1);
+        }
 
         ALOGI("GammaOS Nano overlay running. Joining thread pool.");
         IPCThreadState::self()->joinThreadPool();
@@ -1124,7 +1138,7 @@ int main(int argc, char** argv) {
     }
 
     // Grab DRM master early on non-Qualcomm SoCs to beat HWC.
-    // On Qualcomm SDE (ro.board.platform=bengal etc), SET_MASTER
+    // On Qualcomm SDE (NanoSoc.h isQualcomm), SET_MASTER
     // disrupts the backlight controller even without modeset, so we
     // defer the grab to readyToRun() (after skip_nano check). On
     // other SoCs (Rockchip, MediaTek), SET_MASTER is safe and we
@@ -1132,6 +1146,8 @@ int main(int argc, char** argv) {
     {
         char platform[PROPERTY_VALUE_MAX] = {};
         property_get("ro.board.platform", platform, "");
+        char hardware[PROPERTY_VALUE_MAX] = {};
+        property_get("ro.hardware", hardware, "");
         // GammaOS Nano: force-SurfaceFlinger home. On SoCs whose HWComposer relies on
         // IMPLICIT DRM master and never calls drmSetMaster (Unisoc/Spreadtrum
         // ums*/sc9*/sharkl*), a DRM-direct nano home that grabs card0 master starves
@@ -1142,18 +1158,9 @@ int main(int argc, char** argv) {
         // persist.gammaos.nano.force_sf=1 is an explicit override; the SoC match is the
         // default-on. (persist props are not loaded this early, so main() keys on the
         // SoC string; the persist override is also honored later in readyToRun.)
-        bool forceSf = property_get_bool("persist.gammaos.nano.force_sf", false) ||
-                       strstr(platform, "ums") != nullptr ||
-                       strstr(platform, "sc98") != nullptr ||
-                       strstr(platform, "sc99") != nullptr ||
-                       strstr(platform, "sharkl") != nullptr;
-        bool isQualcomm = (strstr(platform, "bengal") != nullptr ||
-                           strstr(platform, "msm") != nullptr ||
-                           strstr(platform, "sdm") != nullptr ||
-                           strstr(platform, "sm") == platform ||
-                           strstr(platform, "lahaina") != nullptr ||
-                           strstr(platform, "taro") != nullptr ||
-                           strstr(platform, "kalama") != nullptr);
+        const bool forceSf = property_get_bool("persist.gammaos.nano.force_sf", false) ||
+                             nanosoc::isUnisoc(platform);
+        const bool isQualcomm = nanosoc::isQualcomm(platform, hardware);
         if (forceSf) {
             ALOGI("GammaOS Nano: force-SF home (platform='%s'), NOT grabbing DRM "
                   "master; SurfaceFlinger/HWComposer own the panel, nano composites "

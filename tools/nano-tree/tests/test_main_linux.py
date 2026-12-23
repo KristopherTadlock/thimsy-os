@@ -28,7 +28,7 @@ BOOT_SEQUENCE = os.path.join(ROOT, "nano", "NanoBootSequence.cpp")
 
 # sha256 of nano/main.cpp from firmwareBootSteps() to the end (main() included), whitespace collapsed,
 # when main_linux.cpp's list was last checked.
-MAIN_FINGERPRINT = "da01642c2a6750902bf80fcbade4e159c03df52afce8e8f8632b274e3af8477f"
+MAIN_FINGERPRINT = "181564afb397436a2667d224234c0385821539415825845e83732fa2743cfba4"
 
 
 def fingerprint(text: str) -> str:
