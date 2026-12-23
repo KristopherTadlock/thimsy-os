@@ -844,7 +844,7 @@ static void bmapEditScene(NanoBmapUi* ui) {
     s.table = true;
     s.editing = true;
     s.title = "Button labels";
-    s.subtitle = ui->gameTitle;
+    s.subtitle = bmart::chipLabel(ui->gameTitle, 120);   // a list's name can be of any length
     s.badge = "For this game only";
     // The view's notes stay (wiibmap53 review): "In-game actions are for Thimsy's layout for this game"
     // explains a column of no defaults exactly here.

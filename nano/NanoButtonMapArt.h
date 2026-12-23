@@ -43,6 +43,7 @@ struct Palette {
     Rgba body{0x2E, 0x2E, 0x2E, 255};
     Rgba chip{44, 52, 66, 255};
     Rgba chipText{255, 255, 255, 255};
+    Rgba chipDim{150, 156, 168, 255};  // the text of a chip with nothing on it ("ZL: —")
     Rgba line{150, 170, 200, 255};
     int radius = 0;                    // corner radius in body-text units x 100 (0 square)
     bool accentBar = true;
@@ -179,7 +180,7 @@ struct Layout {
     bmap::NavModel nav() const;
 };
 
-// The panel at w x h. False when the font cannot be read.
+// The panel at w x h. False when no font can be read, the first or a fallback.
 bool layout(const Scene& s, const Assets& a, int w, int h, Layout* out);
 // The frame as RGBA (w x h, straight alpha), the body scrolled by scrollPx. At rest (!moving) an
 // item the body's edge would cut is left out; while a drag or fling moves the content it is cut.
