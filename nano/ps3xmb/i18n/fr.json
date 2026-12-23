@@ -4066,6 +4066,8 @@
  "Motion": "Mouvement",
  "Motion sensor": "Capteur de mouvement",
  "Needs a motion sensor": "Nécessite un capteur de mouvement",
+ "Not on this device": "Pas sur cet appareil",
+ "Not in this browser": "Pas dans ce navigateur",
  "Extension: %s": "Extension : %s",
  "Wii Remote held sideways": "Wiimote tenue à l'horizontale",
  "Classic Controller": "Manette Classique",

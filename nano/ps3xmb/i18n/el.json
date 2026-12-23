@@ -4066,6 +4066,8 @@
  "Motion": "Κίνηση",
  "Motion sensor": "Αισθητήρας κίνησης",
  "Needs a motion sensor": "Χρειάζεται αισθητήρα κίνησης",
+ "Not on this device": "Όχι σε αυτή τη συσκευή",
+ "Not in this browser": "Όχι σε αυτό το πρόγραμμα περιήγησης",
  "Extension: %s": "Επέκταση: %s",
  "Wii Remote held sideways": "Wii Remote οριζόντια",
  "Classic Controller": "Classic Controller",

@@ -4066,6 +4066,8 @@
  "Motion": "Ruch",
  "Motion sensor": "Czujnik ruchu",
  "Needs a motion sensor": "Wymaga czujnika ruchu",
+ "Not on this device": "Niedostępne na tym urządzeniu",
+ "Not in this browser": "Niedostępne w tej przeglądarce",
  "Extension: %s": "Rozszerzenie: %s",
  "Wii Remote held sideways": "Wii Remote trzymany poziomo",
  "Classic Controller": "Classic Controller",

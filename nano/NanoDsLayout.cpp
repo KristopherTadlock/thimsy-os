@@ -18,6 +18,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <stdio.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -51,6 +52,14 @@ bool readSmall(const std::string& path, std::string* out) {
     close(fd);
     return n == 0;
 }
+
+// Whether something is at PATH, readable or not: only "no such file" counts as nothing there.
+bool onDisk(const std::string& path) {
+    struct stat st;
+    return lstat(path.c_str(), &st) == 0 || (errno != ENOENT && errno != ENOTDIR);
+}
+
+bool blank(const std::string& s) { return s.find_first_not_of(" \t\r\n") == std::string::npos; }
 
 std::string fmtNum(double v, int decimals) {
     char b[64];
@@ -326,7 +335,10 @@ bool choiceFrom(const njson::Value& v, bool game, Choice* c) {
         if (s->isBool()) { c->hasSwap = true; c->swap = s->b; }
     }
     if (!game && !c->hasSwap) { c->hasSwap = true; c->swap = false; }
-    if (const njson::Value* pk = v.find("picked")) c->picked = (long long)pk->asNumber(0);
+    if (const njson::Value* pk = v.find("picked")) {
+        const int n = pk->asInt(0);   // clamped to the int range; at its end it is no count of picks
+        if (n > 0 && n < INT_MAX) c->picked = n;
+    }
     return true;
 }
 
@@ -361,6 +373,9 @@ bool parseChoices(const std::string& text, Choices* out) {
     if (const njson::Value* m = root.find("watermelonGames"); m && m->isObject())
         for (const auto& kv : m->obj)
             if (kv.second.isString() && !kv.second.str.empty()) out->melonGames[kv.first] = kv.second.str;
+    // The next pick is newer than every pick here, also in a file whose counter is missing or too low.
+    for (const auto* list : {&out->systems, &out->games})
+        for (const auto& kv : *list) out->counter = std::max(out->counter, kv.second.picked);
     return true;
 }
 
@@ -386,10 +401,11 @@ std::string choicesText(const Choices& c) {
     return njson::serialize(root, true) + "\n";
 }
 
-Choices loadChoices(const std::string& path) {
+Choices loadChoices(const std::string& path, bool* unreadable) {
     Choices c;
     std::string text;
-    if (readSmall(path, &text)) parseChoices(text, &c);
+    const bool ok = readSmall(path, &text) ? blank(text) || parseChoices(text, &c) : !onDisk(path);
+    if (unreadable) *unreadable = !ok;
     return c;
 }
 
@@ -688,7 +704,8 @@ std::string melonUriPath(const std::string& uri) {
     const size_t colon = doc.find(':');
     if (colon == std::string::npos) return std::string();
     const std::string vol = doc.substr(0, colon), rel = doc.substr(colon + 1);
-    return (vol == "primary" ? std::string("/sdcard") : "/storage/" + vol) + "/" + rel;
+    const bool home = vol == "home";   // the provider's own name for the Documents folder
+    return (home || vol == "primary" ? std::string("/sdcard") : "/storage/" + vol) + (home ? "/Documents/" : "/") + rel;
 }
 
 }  // namespace
@@ -707,7 +724,8 @@ bool melonGameLayout(const std::string& romDataJson, const std::string& romPath,
         if (!e.isObject()) continue;
         const std::string path = melonUriPath(e.getString("uri"));
         if (!path.empty() && romKey(path) == want) { hit = &e; break; }
-        if (e.getString("fileName") == name) { byName = &e; named++; }
+        // Its uri names another file: a game of the same name in another folder, not this one.
+        if (path.empty() && e.getString("fileName") == name) { byName = &e; named++; }
     }
     if (!hit && named == 1) hit = byName;
     if (!hit) return false;
@@ -1617,7 +1635,14 @@ Result run(const Places& p) {
     const Console con = consoleOf(p.pkg, &known);
     if (!known) return r;
     if (p.running.count(p.pkg)) { r.ran = Ran::kRunning; return r; }
-    Choices choices = loadChoices(p.choicesFile);
+    bool unreadable = false;
+    Choices choices = loadChoices(p.choicesFile, &unreadable);
+    if (unreadable) {
+        // The choices are there but not known: the app keeps what it has, and nothing is saved over them.
+        r.ran = Ran::kFailed;
+        r.notes.push_back(p.choicesFile + ": there, but not readable; the layout is left alone");
+        return r;
+    }
     if (p.pkg == kAzaharPkg && !p.azaharUser.empty()) {
         // What R3 and L3 did in Azahar last time (dslayout53-8), taken as the choice in Nano.
         std::string note;
@@ -1770,10 +1795,10 @@ Result run(const Places& p) {
         std::string text;
         if (p.io.read(cfg.path, &text) && seedlessOwnLayout(text)) userOwn = true;
         if (p.io.read(ctrl.path, &text)) {
-            for (const char* k : {"top_scale", "top_offx", "top_offy", "bot_scale", "bot_offx", "bot_offy"}) {
+            for (const Pref& d : seedlessCtrl(SeedlessNudges())) {   // every key Nano writes, at no nudge
                 std::string v;
-                if (!prefGet(text, k, &v)) continue;
-                const double want = !strcmp(k, "top_scale") || !strcmp(k, "bot_scale") ? 1.0 : 0.0;
+                if (!prefGet(text, d.name, &v)) continue;
+                const double want = strtod(d.value.c_str(), nullptr);
                 if (std::fabs(strtod(v.c_str(), nullptr) - want) > 1e-4) userOwn = true;
             }
         }
@@ -1860,16 +1885,19 @@ Result run(const Places& p) {
     // ---- the ownership rule (section 8 of the design)
     std::vector<nanoowned::FileRecord> records(edits.size());
     std::vector<bool> hasRec(edits.size(), false);
-    long long recordedPick = 0;
+    long long recordedPick = 0;   // the oldest pick a file holds: one that was not written is still due
     bool any = false;
     for (size_t i = 0; i < edits.size(); i++) {
         hasRec[i] = nanoowned::fileRecord(p.sidecar, edits[i].path, &records[i]) && records[i].owner == kOwner;
         if (!hasRec[i]) continue;
-        any = true;
         auto it = records[i].values.find("ds:picked");
-        if (it != records[i].values.end()) recordedPick = std::max(recordedPick, atoll(it->second.c_str()));
+        const long long pick = it != records[i].values.end() ? atoll(it->second.c_str()) : 0;
+        recordedPick = any ? std::min(recordedPick, pick) : pick;
+        any = true;
     }
-    const bool explicitPick = res.picked > recordedPick;
+    // A record newer than the last pick given: the choices file was lost and counts from the start again,
+    // so any pick in it was made since.
+    const bool explicitPick = res.picked > recordedPick || (recordedPick > choices.counter && res.picked > 0);
     if (!explicitPick) {
         bool changed = false;
         if (any) {
@@ -1878,6 +1906,7 @@ Result run(const Places& p) {
                 std::string text;
                 if (!p.io.read(edits[i].path, &text)) continue;   // gone: written again
                 std::string why;
+                bool holdsAny = false;   // a layout key Nano wrote is still in the file
                 for (const auto& k : records[i].keys) {
                     if (k.rfind("ds:", 0) == 0 || k.rfind("x:", 0) == 0 || k.rfind("prev:", 0) == 0) continue;
                     auto want = records[i].values.find(k);
@@ -1885,12 +1914,14 @@ Result run(const Places& p) {
                     std::string type;
                     bool found = false;
                     const std::string cur = currentOf(edits[i], text, k, &type, &found);
-                    if (!found || !sameValue(type, cur, want->second)) {
+                    holdsAny = holdsAny || found;
+                    if (why.empty() && (!found || !sameValue(type, cur, want->second)))
                         why = edits[i].path + ": " + k + " changed in the app (" + cur + ")";
-                        break;
-                    }
                 }
                 if (why.empty()) continue;
+                // Settings the app always has, with none of Nano's keys: its data was cleared, and this is
+                // a new file, not a change of the user's.
+                if (!holdsAny && edits[i].kind == Edit::kPrefs && !edits[i].create) continue;
                 if (explained(i, text)) {
                     // Not what Nano wrote here last, but Nano's formula for another size (the card
                     // brought it from another device, or an older copy won the sync): still Nano's.
@@ -1935,9 +1966,15 @@ Result run(const Places& p) {
         const bool there = p.io.read(e.path, &text);
         if (!there) {
             if (!e.create) { failed = true; r.notes.push_back(e.path + ": not there"); continue; }
+            if (onDisk(e.path)) {   // the user's settings are in it: never replaced by a new file
+                failed = true;
+                r.notes.push_back(e.path + ": there, but not readable; left alone");
+                continue;
+            }
             text = emptyPrefs();
         }
         const std::string before = text;
+        if (e.kind == Edit::kPrefs && blank(text)) text = emptyPrefs();   // an empty file: no settings yet
         nanoowned::FileRecord rec;
         rec.file = e.path;
         rec.owner = kOwner;
@@ -1967,15 +2004,22 @@ Result run(const Places& p) {
         // Extra keys: set while still Nano's (or never set by it); the value before Nano kept, to put back
         // when the option is turned off. Earlier extras no longer wanted are put back while still Nano's.
         // keepUsers (the cycle lists): one the user set before Nano ever wrote one is left as it is.
+        // Once the user changed one, Nano's own value stays recorded, so every later launch sees the change
+        // too. A key that is gone (the app's data cleared) is set again, as is a cycle list back at the
+        // app's default when a layout was picked in Nano since.
         auto extra = [&](const std::string& key, const std::string& want, const std::string& type, bool keepUsers,
                          auto setFn) {
             std::string ctype;
             bool found = false;
             const std::string cur = currentOf(e, before, key, &ctype, &found);
             const std::string rk = "x:" + key;
-            if (hasRec[i] && records[i].values.count(rk)) {
-                if (!sameValue(type, cur, records[i].values[rk])) return;   // the user's now
+            const bool reset = !found || (explicitPick && cycleUnset(key, found, cur));
+            if (hasRec[i] && records[i].values.count(rk) && !reset) {
                 if (records[i].values.count("prev:" + key)) keep("prev:" + key, records[i].values["prev:" + key]);
+                if (!sameValue(type, cur, records[i].values[rk])) {   // the user's now
+                    keep(rk, records[i].values[rk]);
+                    return;
+                }
             } else {
                 // A value Nano wrote here as a layout key (a big + little profile before) is not the user's.
                 const bool nanos = hasRec[i] && records[i].values.count(key) && found
@@ -2004,6 +2048,13 @@ Result run(const Places& p) {
             extra(recKey(k), k.value, "", true, [&](const std::string& v) { iniSet(&text, k.section, k.key, v); });
         }
         for (const auto& kv : e.meta) keep(kv.first, kv.second);
+        // Out of Dual Screen: Azahar's second screen, which Nano turned on for it, back to Azahar's default
+        // (an empty value, as in its own config.ini).
+        if (hasRec[i] && e.kind == Edit::kIni)
+            for (const char* k : {"Layout/enable_secondary_display", "Layout/secondary_display_layout"}) {
+                if (rec.values.count(k) || !records[i].values.count(k) || differs(k, records[i].values[k])) continue;
+                iniSet(&text, "Layout", k + strlen("Layout/"), "");
+            }
         if (hasRec[i]) {
             std::set<std::string> layoutKeys;   // written as layout keys this time: never put back
             for (const auto& pr : e.prefs) layoutKeys.insert(recKey(pr));
@@ -2058,7 +2109,10 @@ Result run(const Places& p) {
             for (const auto& kv : old.values)
                 if (isMelonThimsyId(kv.first)) owned[kv.first] = kv.second;
         MelonMerge m;
-        if (!melonMerge(there ? text : std::string(), layouts, owned, &m,
+        if (!there && onDisk(layoutsPath)) {
+            failed = true;
+            r.notes.push_back(layoutsPath + ": there, but not readable; left alone");
+        } else if (!melonMerge(there ? text : std::string(), layouts, owned, &m,
                         [con](const njson::Value& e) { return melonEntryIsNanos(con, e); })) {
             failed = true;
             r.notes.push_back(layoutsPath + ": not a list of layouts the app can read; left alone");

@@ -4066,6 +4066,8 @@
  "Motion": "תנועה",
  "Motion sensor": "חיישן תנועה",
  "Needs a motion sensor": "נדרש חיישן תנועה",
+ "Not on this device": "לא במכשיר הזה",
+ "Not in this browser": "לא בדפדפן הזה",
  "Extension: %s": "הרחבה: %s",
  "Wii Remote held sideways": "Wii Remote מוחזק לרוחב",
  "Classic Controller": "Classic Controller",

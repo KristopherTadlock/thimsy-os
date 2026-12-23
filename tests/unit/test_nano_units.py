@@ -116,7 +116,8 @@ READERS_HELPERS = ENGINE_HELPERS + ("NanoButtonMap.cpp", "NanoButtonMapReaders.c
                                     "NanoJson.cpp", "NanoSystemsHeal.cpp", "NanoEsdeSystemName.cpp")
 READERS_HEADERS = ("NanoAppFiles.h", "NanoBiosCatalog.h", "NanoBiosUtil.h", "NanoButtonMap.h", "NanoButtonLabels.h", "NanoDigest.h",
                    "NanoButtonMapArcade.h", "NanoButtonMapReaders.h", "NanoEsdeSystemName.h", "NanoHotkeyCombo.h",
-                   "NanoJson.h", "NanoPackageMatch.h", "NanoPadMerge.h", "NanoPadStandard.h", "NanoSystemsHeal.h",
+                   "NanoJson.h", "NanoPackageMatch.h", "NanoPadMerge.h", "NanoPadRemap.h", "NanoPadStandard.h",
+                   "NanoSystemsHeal.h",
                    "NanoEsdeEmulators.inc", "NanoEsdeSystemNames.inc",
                    "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h")
 # (wiibmap53: the dolphinwii and azahar lines were two assignments after a merge, the second dropping

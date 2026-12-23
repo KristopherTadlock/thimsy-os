@@ -300,7 +300,7 @@ class ScreenProfiles(util.TestCase):
     def test_unit_tests(self):
         src = shipped("test/unit/NanoDsLayout_test.cpp")
         names = re.findall(r"^TEST\((\w+), (\w+)\)", src, re.M)
-        self.assertGreaterEqual(len(names), 40)
+        self.assertGreaterEqual(len(names), 67)
         proc = units.HostTests.build_and_run_sources(self, "dslayout", DS_HEADERS, DS_HELPERS,
                                                      "test/unit/NanoDsLayout_test.cpp", [],
                                                      data=("test/fixtures/dslayout",))

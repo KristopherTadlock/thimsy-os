@@ -4066,6 +4066,8 @@
  "Motion": "体感",
  "Motion sensor": "体感传感器",
  "Needs a motion sensor": "需要体感传感器",
+ "Not on this device": "此设备不支持",
+ "Not in this browser": "此浏览器不支持",
  "Extension: %s": "扩展：%s",
  "Wii Remote held sideways": "横握 Wii 遥控器",
  "Classic Controller": "经典手柄",

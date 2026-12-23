@@ -4066,6 +4066,8 @@
  "Motion": "Liike",
  "Motion sensor": "Liiketunnistin",
  "Needs a motion sensor": "Vaatii liiketunnistimen",
+ "Not on this device": "Ei tällä laitteella",
+ "Not in this browser": "Ei tässä selaimessa",
  "Extension: %s": "Lisäohjain: %s",
  "Wii Remote held sideways": "Wii Remote vaakatasossa",
  "Classic Controller": "Classic Controller",

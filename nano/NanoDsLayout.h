@@ -59,8 +59,8 @@ inline constexpr const char* kSeedlessPkg = "com.seedlessds.app";
 inline constexpr long long kSeedlessVersionCode = 111;
 inline constexpr const char* kAzaharPkg = "org.azahar_emu.azahar";
 inline constexpr const char* kDataDir = "/system/etc/nano_ds_layouts";   // mods/ds-layouts
-// "1": Thimsy's sharp-bilinear shader in WatermelonDS (video_filtering=retroarch); off by default until
-// a Cube speed test (no-performance-regressions rule; OWNER_DECISIONS_45.md dslayout53-5).
+// Thimsy's sharp-bilinear shader in WatermelonDS (video_filtering=retroarch): on unless this is "0"
+// (owner54-6).
 inline constexpr const char* kMelonShaderProp = "persist.gammaos.ds.melon_sharp";
 // "1": Azahar in OpenGL ES with Thimsy's sharp-bilinear post-processing shader (dslayout53-5, Q12).
 inline constexpr const char* kAzaharShaderProp = "persist.gammaos.ds.azahar_sharp";
@@ -139,7 +139,9 @@ std::string systemKey(Console c);                  // "nds" / "3ds"
 std::string romKey(const std::string& romPath);    // as Game Options > Emulator keys a game
 bool parseChoices(const std::string& text, Choices* out);   // false: not this format (out left empty)
 std::string choicesText(const Choices& c);
-Choices loadChoices(const std::string& path);              // missing or unreadable: empty
+// Missing or unreadable: empty. unreadable, when given: whether a file is there that is not known (it
+// cannot be read, or is not this format), which a caller must not save over by itself.
+Choices loadChoices(const std::string& path, bool* unreadable = nullptr);
 bool saveChoices(const std::string& path, const Choices& c);   // atomic, mode 0600
 
 struct Resolved {
@@ -193,7 +195,8 @@ bool isMelonThimsyId(const std::string& id);
 bool melonIdProfile(const std::string& id, Profile* p, bool* swap);
 // WatermelonDS's files/rom_data.json (a list of RomDto: fileName, uri, config.layoutId): the game at
 // romPath's own layout id ("" none). The entry is the one whose uri is that file (a SAF document of the
-// tree, file://), else the only one with its file name. False when the game is not listed.
+// tree, file://), else the only one with its file name whose uri cannot be read as a path. False when the
+// game is not listed.
 bool melonGameLayout(const std::string& romDataJson, const std::string& romPath, std::string* layoutId);
 inline constexpr const char* kMelonDefaultId = "00000000-0000-0000-0000-000000000000";
 // The monitor sizes Thimsy offers (README "Output Resolution"): 720p, 1080p, 1440p, 4K.
