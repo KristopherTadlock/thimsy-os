@@ -20,7 +20,8 @@
 # The GPU driver (CU-GPU-LINUX-3): before any root is made, lib/gpu_check.py
 # checks that the root has every part of the family's driver set (for panfrost:
 # Mesa's Gallium, EGL, GLES and GBM libraries, PanVK, its ICD file and the
-# Vulkan loader) and names what is missing.
+# Vulkan loader) and names what is missing. lib/emulators_check.py does the
+# same for the programs and cores the emulator definitions start.
 #
 # Bluetooth (decision OA-15): only a device whose JSON says "bluetooth": true
 # gets the tier's bluetooth.erofs (BlueZ, D-Bus and D35bluetooth, from
@@ -165,6 +166,10 @@ if [ -n "${CARD_GPU_PACK:-}" ]; then
 	$PY "$(dirname "$0")/lib/gpu_check.py" "$stage" "$CARD_GPU_PACK" ||
 		card_die "the root has no working $CARD_GPU_PACK driver set (named above): check the tier's Mesa and gpu-$CARD_GPU_PACK.erofs"
 fi
+
+# So are the emulators: Nano says nothing of a definition whose program is not there.
+$PY "$(dirname "$0")/lib/emulators_check.py" "$stage" ||
+	card_die "the root lacks emulators its definitions start (named above): check the package's install path against mods/emulators"
 
 # Bluetooth (decision OA-15): devices without it first, then the pack, then
 # the devices with it. Checked before any root is made.
