@@ -73,7 +73,13 @@ class YabaSanshiro2Pins(util.TestCase):
         file, fields = added_entry()
         n = int(var("THIMSY_BUILD"))
         version = var("YABA_VERSION")
-        self.assertEqual(file, f"YabaSanshiro2-{version}-thimsy{n}.apk")
+        # Build 8 (0012, THIMSY_BUILD=8) is in series but not yet
+        # built/signed/mirrored, so added-apps pins exactly the complete
+        # thimsy7 until the owner mirrors build 8; then this expectation
+        # moves to thimsy8 with its real sha256 (no relaxed n/n-1 check).
+        self.assertEqual(n, 8)
+        self.assertEqual(file, f"YabaSanshiro2-{version}-thimsy7.apk")
+        n = 7
         self.assertRegex(fields["url"], r"^https://github\.com/KristopherTadlock/thimsy-os/releases/download/app-mirror-\d+/")
         self.assertTrue(fields["url"].endswith("/" + file), fields["url"])
         self.assertRegex(fields["sha256"], r"^[0-9a-f]{64}$")
@@ -117,7 +123,11 @@ class YabaSanshiro2Image(util.TestCase):
 class YabaSanshiro2Patches(util.TestCase):
     def test_series_lists_every_patch_once(self):
         names = [name for name, _ in series()]
-        self.assertEqual(names, sorted(f for f in os.listdir(PATCHES) if f != "series"))
+        # padmerge56 phase 9: 0012 checked against the pinned source and in
+        # the series as build 8 (owner 2026-12-20, Q13).
+        self.assertEqual(names, sorted(f for f in os.listdir(PATCHES)
+                                       if f != "series"))
+        self.assertEqual(names[-1], "0012-players-follow-their-device.sh")
         self.assertEqual(len(names), len(set(names)))
         for i, name in enumerate(names, 1):
             self.assertTrue(name.startswith(f"{i:04d}-"), name)
@@ -165,7 +175,7 @@ class YabaSanshiro2Hotkeys(util.TestCase):
         self.assertEqual([name for name, _ in series()][4:],
                          [self.PATCH, "0006-one-render-request-at-a-time.sh", "0007-game-code-from-the-file.sh",
                           "0008-center-on-a-square-screen.sh", "0009-fast-forward-as-fast-as-the-cpu.sh",
-                          SHADER_PATCH, LIST_PATCH])
+                          SHADER_PATCH, LIST_PATCH, "0012-players-follow-their-device.sh"])
         self.assertGreaterEqual(int(var("THIMSY_BUILD")), 5)
 
     def test_patch_applies_to_the_expected_shape_and_refuses_twice(self):
@@ -216,6 +226,97 @@ class YabaSanshiro2Hotkeys(util.TestCase):
             # Applying the game's frame limit again ends fast forward, at both places.
             self.assertEqual(raw.count(b"YabauseRunnable.setFrameLimitMode(frameLimitMode)\r\n        thimsyFastForward = false\r\n"), 2)
             # A second run refuses (already patched), and a file without the anchors is refused.
+            r = subprocess.run(["bash", script, top], capture_output=True, text=True)
+            self.assertNotEqual(r.returncode, 0)
+            with open(kt, "w", encoding="utf-8", newline="") as f:
+                f.write("class Yabause {\r\n}\r\n")
+            r = subprocess.run(["bash", script, top], capture_output=True, text=True)
+            self.assertNotEqual(r.returncode, 0)
+        finally:
+            shutil.rmtree(top, ignore_errors=True)
+
+    def test_0012_patch_applies_to_the_expected_shape_and_refuses_twice(self):
+        """0012 on a stand-in Yabause.kt with every anchor it edits (CRLF, as
+        the source), like 0005's test: the filter, the held-key release,
+        the player-1 fallback attach, and the no-stored-device-present
+        allow-through are all in the result; a second run and a file
+        without the anchors are refused."""
+        import shutil
+        import subprocess
+        import tempfile
+        if not shutil.which("python3") or not shutil.which("bash"):
+            self.skipTest("needs bash and python3")
+        top = tempfile.mkdtemp(prefix="thimsy-yaba0012-")
+        try:
+            d = os.path.join(top, "yabause/src/android/app/src/main/java/org/uoyabause/android")
+            os.makedirs(d)
+            kt = os.path.join(d, "Yabause.kt")
+            src = ("class Yabause {\r\n"
+                   "    override fun onInputDeviceAdded(i: Int) {\r\n"
+                   "        updateInputDevice()\r\n"
+                   "    }\r\n"
+                   "\r\n"
+                   "    override fun onInputDeviceRemoved(i: Int) {\r\n"
+                   "        updateInputDevice()\r\n"
+                   "    }\r\n"
+                   "\r\n"
+                   "    override fun onInputDeviceChanged(i: Int) {}\r\n"
+                   "\r\n"
+                   "    override fun onGenericMotionEvent(event: MotionEvent): Boolean {\r\n"
+                   "        return super.onGenericMotionEvent(event)\r\n"
+                   "    }\r\n"
+                   "\r\n"
+                   "    override fun dispatchKeyEvent(event: KeyEvent): Boolean {\r\n"
+                   "        val action = event.action\r\n"
+                   "        val keyCode = event.keyCode\r\n"
+                   "\r\n"
+                   "        return super.dispatchKeyEvent(event)\r\n"
+                   "    }\r\n"
+                   "\r\n"
+                   "    private var menuShowing = false\r\n"
+                   "\r\n"
+                   "    fun updateInputDevice() {\r\n"
+                   "        if (padManager.getDeviceCount() > 0 && selInputdevice != \"-1\") {\r\n"
+                   "            pad.show(false)\r\n"
+                   "            Log.d(TAG, \"ScreenPad Disable\")\r\n"
+                   "            padManager.setPlayer1InputDevice(selInputdevice)\r\n"
+                   "            for (inputType in 0 until padManager.getDeviceCount()) {\r\n"
+                   "                if (padManager.getId(inputType) == selInputdevice) {\r\n"
+                   "                    navPadDevice.title = padManager.getName(inputType)\r\n"
+                   "                }\r\n"
+                   "            }\r\n"
+                   "        }\r\n"
+                   "    }\r\n"
+                   "}\r\n")
+            with open(kt, "w", encoding="utf-8", newline="") as f:
+                f.write(src)
+            script = os.path.join(PATCHES, "0012-players-follow-their-device.sh")
+            r = subprocess.run(["bash", script, top], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            out = util.slurp(kt, text=True)
+            with open(kt, "rb") as f:
+                raw = f.read()
+            self.assertNotIn(b"\n", raw.replace(b"\r\n", b""), "only CRLF line ends")
+            # The filter is at the top of both dispatch paths, held
+            # releases pass, and removal releases before re-attaching.
+            self.assertLess(out.index("val thimsyHeld"), out.index("return super.dispatchKeyEvent(event)"))
+            self.assertIn("if (!thimsyAllowInput(event.deviceId)) return true", out)
+            self.assertLess(out.index("thimsyReleaseHeld(i)"), out.index("override fun onInputDeviceChanged"))
+            self.assertIn("override fun onInputDeviceChanged(i: Int) {\n"
+                          "        thimsyDescriptorsAt = 0", out)
+            # No stored device connected: input is allowed through
+            # (Controller Enable Off), and player 1 attaches to the
+            # fallback pad without the preference being written.
+            self.assertIn("!thimsyAnyStoredPresent", out)
+            self.assertIn('pads.firstOrNull { it.name == "Thimsy Player 1" }', out)
+            self.assertIn("val thimsyEffectiveP1 = thimsyFallbackP1(selInputdevice) ?: selInputdevice", out)
+            self.assertIn("padManager.setPlayer1InputDevice(thimsyEffectiveP1)", out)
+            self.assertNotIn("putString(\"pref_player1_inputdevice\"", out)
+            # Helpers land before the menu state, as 0005's do.
+            self.assertLess(out.index("private fun thimsyAllowInput"),
+                            out.index("private var menuShowing = false"))
+            # A second run refuses (already patched), and a file without
+            # the anchors is refused.
             r = subprocess.run(["bash", script, top], capture_output=True, text=True)
             self.assertNotEqual(r.returncode, 0)
             with open(kt, "w", encoding="utf-8", newline="") as f:
@@ -2209,8 +2310,10 @@ class YabaSanshiro2EveryGame(util.TestCase):
         if not os.path.isdir(REAL_SOURCE):
             self.skipTest(f"no unpacked YabaSanshiro 1.20.55 source at {REAL_SOURCE}")
         names = [n for n, _ in series()]
-        self.assertEqual(LIST_PATCH, names[-1])
-        for name in names[:-1]:
+        # 0012 (players follow their device, padmerge56) follows it and edits Yabause.kt only.
+        self.assertEqual(LIST_PATCH, names[-2])
+        self.assertEqual("0012-players-follow-their-device.sh", names[-1])
+        for name in names[:-2] + names[-1:]:
             body = read("patches", name)
             for word in ("MAX_FREE_GAMES", "FreeGameSlots", "hasNoLimit"):
                 self.assertNotIn(word, body, name)
@@ -2237,14 +2340,14 @@ class YabaSanshiro2EveryGame(util.TestCase):
             shutil.rmtree(top, ignore_errors=True)
 
     def test_in_the_series_last_in_build_7(self):
-        """Owner decision 2026-12-17 ("Yes remove the cap"): the series' last line, the file in patches/ (no
-        held/ folder left), build 7, and the header says so."""
+        """Owner decision 2026-12-17 ("Yes remove the cap"): in the series (0012 follows it since
+        padmerge56 phase 9), the file in patches/ (no held/ folder left), and the header says so."""
         names = [n for n, _ in series()]
-        self.assertEqual(LIST_PATCH, names[-1])
+        self.assertEqual(LIST_PATCH, names[-2])
         self.assertEqual(1, names.count(LIST_PATCH))
         self.assertIn(LIST_PATCH, os.listdir(PATCHES))
         self.assertFalse(os.path.exists(os.path.join(TOOL, "held")))
-        self.assertEqual("7", var("THIMSY_BUILD"))
+        self.assertEqual("8", var("THIMSY_BUILD"))
         body = read("patches", LIST_PATCH)
         self.assertIn('# Shipped in Thimsy build 7 (owner decision 2026-12-17: "Yes remove the cap";', body)
         self.assertIn("romseed53-7", body)

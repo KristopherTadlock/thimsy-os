@@ -11,21 +11,25 @@ usage: wii_layouts.py --write [NANO_DIR]   writes mods/dolphin-wii/profiles/*.in
                                            for the table's games into OUT_DIR, with manifest.txt
                                            ("<file in OUT_DIR>\\t<device path>"), for Dolphin's folders
                                            moved to the card CARD (its /storage/<CARD> name); PAD is
-                                           the pad's Android name (default "Xbox Wireless Controller").
+                                           the pad's Android name (default "Thimsy Player 1", player 1's slot
+                                           device; players 2-4 are always "Thimsy Player N").
                                            --wiimote: a copy of the device's WiimoteNew.ini, written
                                            back with Wii Remote 1 filled as Nano's step fills it
 
 The profiles are Dolphin Wii Remote profiles ([Profile], keys as WiimoteNew.ini spells them). The
 three bases are written out whole; each game variant is a base with lines changed, removed and
 added (the design's sections 1.4 to 1.12). In the repository and on the image the pad's name is
-@PAD@ (Nano puts persist.gammaos.gamepad.device_name there when it writes a profile).
+@PAD@ (Nano puts "Thimsy Player 1" there when it writes a profile; the pre-slots name,
+persist.gammaos.gamepad.device_name, is only recognised to migrate it).
 
 Hashes ("history") are SHA-256 over the text with @PAD@ in it, LF line ends: Nano's
 NanoDolphinWii.cpp normalises a file the same way before it compares, so a profile Thimsy shipped
 in any version is recognised and updated, and one the user saved is left alone.
 
 The table (games.json "games") is edited by hand: {"id3", "profile" ("default" = no file, the
-Wii Remote 1 default), "sidevice0" (0 unplugs the GameCube pad for that game, else null),
+Wii Remote 1 default), "others" (only where players 2-4 need another layout than player 1, as
+Mario Galaxy's Co-Star: that profile's name; each of them takes its " P2" to " P4" copy),
+"sidevice0" (0 unplugs the GameCube pad for that game, else null),
 "title", "reason", "actions"}. "actions" (wiibmap53): [{"control", "action", "basis"}], what each
 Wii control does in the game for Nano's Button Map: control a key or group the game's profile binds
 (as the .ini spells it: "Buttons/A", "Shake", "Nunchuk/Stick", "Swing/Forward"), action 1-3 English
@@ -141,6 +145,12 @@ CLASSIC = [
 SHAKE = ["Shake/X", "Shake/Y", "Shake/Z"]
 NSHAKE = ["Nunchuk/Shake/X", "Nunchuk/Shake/Y", "Nunchuk/Shake/Z"]
 DPAD = ["D-Pad/Up", "D-Pad/Down", "D-Pad/Left", "D-Pad/Right"]
+NUNCHUK_KEYS = [k for k, _ in NUNCHUK if k.startswith("Nunchuk/")]
+# What counts as player 2 joining (Thimsy Co-Star): any button or a pushed stick.
+JOIN_INPUTS = ["Button A", "Button B", "Button X", "Button Y", "Button L1", "Button R1", "Axis 17+", "Axis 18+",
+               "Axis 0-", "Axis 0+", "Axis 1-", "Axis 1+", "Axis 11-", "Axis 11+", "Axis 14-", "Axis 14+",
+               "Axis 15-", "Axis 15+", "Axis 16-", "Axis 16+"]
+TURNED = "toggle(`Button L3`)"   # Thimsy Party: the remote held sideways
 
 
 def variant(base, remove=(), change=(), add=()):
@@ -259,7 +269,98 @@ PROFILES = {
         ("Tilt/Left", "`Axis 11-`"),
         ("Tilt/Right", "`Axis 11+`")]),
         "Mario Super Sluggers: swing on R2, charge on R1, curve on the right stick"),
+    # ---- multiplayer (2026-12-23) ----
+    "Thimsy Co-Star": ("co_star", variant(NUNCHUK, remove=NUNCHUK_KEYS, change=[
+        ("Extension", "None"),
+        ("IR/Up", "`Axis 14-` | `Axis 1-`"),
+        ("IR/Down", "`Axis 14+` | `Axis 1+`"),
+        ("IR/Left", "`Axis 11-` | `Axis 0-`"),
+        ("IR/Right", "`Axis 11+` | `Axis 0+`")], add=[
+        # Dolphin keeps all four remotes connected, so an idle player 2's star would sit in the middle
+        # of the picture. $joined stays 1 from the first press or push (0.5: past a worn stick's rest).
+        # Not Auto-Hide: that takes the star away after 2.5 s, while A holds an enemy still.
+        ("IR/Hide", "!($joined = $joined | (" + " | ".join("`%s`" % i for i in JOIN_INPUTS) + ") > 0.5)")]),
+        "Super Mario Galaxy 1 and 2, players 2-4: the pointer on either stick, hidden until they join"),
+    "Thimsy Party": ("party", [
+        ("Device", "Android/1/" + PAD),
+        ("Options/Sideways Wiimote", TURNED),
+        ("Extension", "None"),
+        ("Buttons/A", "`Button L1` | (`Button A` & !%s)" % TURNED),
+        ("Buttons/B", "`Axis 17+` | (`Button B` & !%s)" % TURNED),
+        ("Buttons/1", "`Button X` | (`Button A` & %s)" % TURNED),
+        ("Buttons/2", "`Button Y` | (`Button B` & %s)" % TURNED),
+        ("Buttons/-", "Select"),
+        ("Buttons/+", "Start"),
+        ("Buttons/Home", "@(Select+`Button R3`)"),
+        ("D-Pad/Up", "`Axis 16-` | (`Axis 1-` & %s)" % TURNED),
+        ("D-Pad/Down", "`Axis 16+` | (`Axis 1+` & %s)" % TURNED),
+        ("D-Pad/Left", "`Axis 15-` | (`Axis 0-` & %s)" % TURNED),
+        ("D-Pad/Right", "`Axis 15+` | (`Axis 0+` & %s)" % TURNED),
+        ("IR/Up", "`Axis 14-` & !`Axis 18+`"),
+        ("IR/Down", "`Axis 14+` & !`Axis 18+`"),
+        ("IR/Left", "`Axis 11-` & !`Axis 18+`"),
+        ("IR/Right", "`Axis 11+` & !`Axis 18+`"),
+        ("IR/Recenter", "`Button R3` & !`Axis 18+`"),
+        ("IR/Dead Zone", "15"),
+        ("IR/Relative Input", "True"),
+        ("IR/Auto-Hide", "False"),
+        ("Tilt/Forward", "`Axis 1-`"),
+        ("Tilt/Backward", "`Axis 1+`"),
+        ("Tilt/Left", "`Axis 0-`"),
+        ("Tilt/Right", "`Axis 0+`"),
+        ("Swing/Up", "`Axis 14-` & `Axis 18+`"),
+        ("Swing/Down", "`Axis 14+` & `Axis 18+`"),
+        ("Swing/Left", "`Axis 11-` & `Axis 18+`"),
+        ("Swing/Right", "`Axis 11+` & `Axis 18+`"),
+        ("Swing/Forward", "`Button R3` & `Axis 18+`"),
+        ("Shake/X", "`Button R1`"),
+        ("Shake/Y", "`Button R1`"),
+        ("Shake/Z", "`Button R1`"),
+        RUMBLE],
+        "Mario Party 8 and 9, Wii Party: L3 turns the remote sideways and back, R2 and the right stick swing"),
+    "Thimsy Racer": ("racer", variant(SIDEWAYS, change=[
+        ("Buttons/1", "`Button A` | `Axis 17+`"),
+        ("Buttons/2", "`Button B` | `Axis 18+`"),
+        ("Buttons/A", "`Button L1` | `Button X`"),
+        ("Buttons/B", "`Button Y`"),
+        ("D-Pad/Up", "`Axis 16-`"),
+        ("D-Pad/Down", "`Axis 16+`"),
+        ("D-Pad/Left", "`Axis 15-`"),
+        ("D-Pad/Right", "`Axis 15+`")] + three(SHAKE, "`Button R1`"), add=[
+        ("Tilt/Forward", "`Axis 1-`"),
+        ("Tilt/Backward", "`Axis 1+`"),
+        ("Tilt/Left", "`Axis 0-`"),
+        ("Tilt/Right", "`Axis 0+`"),
+        ("Tilt/Angle", "60")]),
+        "Tilt racers (Excitebots, Tony Hawk's Downhill Jam): steer with the left stick, gas on R2"),
+    "Thimsy Nunchuk Tilt": ("nunchuk_tilt", variant(NUNCHUK, change=[
+        ("Buttons/B", "`Axis 18+`"),
+        ("Nunchuk/Buttons/C", "`Button B`")], add=[
+        # A quarter turn about the pointing axis: the aim stays where it is.
+        ("Tilt/Right", "`Button L1`"),
+        ("Tilt/Angle", "90")]),
+        "Dead Space: Extraction: L1 held twists the remote (alternate fire), the right stick still aims"),
+    "Thimsy Classic No Pointer": ("classic_no_pointer", variant(CLASSIC, add=[("IR/Hide", "+1")]),
+        "Dragon Ball Z: Budokai Tenkaichi: Classic Controller with the remote's pointer hidden"),
 }
+RACER = PROFILES["Thimsy Racer"][1]
+PROFILES["Thimsy Excite Truck"] = ("excite_truck", variant(RACER, change=[
+    # The turbo is the remote's D-pad alone, and the left thumb is steering: L1 presses its Up.
+    ("Buttons/A", "`Button X`"),
+    ("D-Pad/Up", "`Axis 16-` | `Button L1`")]),
+    "Excite Truck: as Thimsy Racer, turbo on L1")
+DRAG = "toggle(`Button L3`)"   # ProStreet's drag races: the remote pointed at the screen, not sideways
+PROFILES["Thimsy ProStreet"] = ("prostreet", variant(RACER, change=[
+    ("Options/Sideways Wiimote", "!" + DRAG),
+    ("Buttons/B", "`Button Y` | (`Axis 18+` & %s)" % DRAG),
+    ("IR/Up", "`Axis 14-` & !" + DRAG),
+    ("IR/Down", "`Axis 14+` & !" + DRAG)], add=[
+    ("Swing/Up", "`Axis 14-` & " + DRAG),
+    ("Swing/Down", "`Axis 14+` & " + DRAG)]),
+    "Need for Speed ProStreet: as Thimsy Racer; L3 for drag races: gas on R2, the right stick shifts")
+PROFILES["Thimsy Prime Trilogy"] = ("prime_trilogy", variant(PROFILES["Thimsy Metroid Prime 3"][1], change=[
+    ("Buttons/B", "`Button B`")], add=[("D-Pad/Down", "`Button R1`")]),
+    "Metroid Prime Trilogy: as Metroid Prime 3, missiles on R1")
 
 
 def profile_text(name):
@@ -267,10 +368,33 @@ def profile_text(name):
     return MARKER + "\n[Profile]\n" + "".join("%s = %s\n" % kv for kv in lines)
 
 
+def profile_text_for(name, player):
+    """Player N's copy (padmerge56 section 15.3), as NanoDolphinWii::profileTextFor writes it:
+    bound to Android/<N>/Thimsy Player <N>, rumble the slot's own unqualified `Motor 0`."""
+    text = profile_text(name)
+    if player <= 1:
+        return text
+    text = text.replace("Android/1/" + PAD,
+                        "Android/%d/Thimsy Player %d" % (player, player))
+    return text.replace("`Android/0/Device Sensors:Motor 0`", "`Motor 0`")
+
+
+def player_profile(game, player):
+    """The profile player N's Wii Remote takes in a game: "others" for 2-4 where it has one."""
+    if player <= 1:
+        return game["profile"]
+    return "%s P%d" % (game.get("others") or game["profile"], player)
+
+
 def game_text(game):
-    text = GAME_MARKER + "\n[Controls]\nWiimoteProfile1 = %s\n" % game["profile"]
+    # All four remotes named (the section 15.3 invariant), Classic games unplug all four
+    # GameCube pads.
+    text = GAME_MARKER + "\n[Controls]\n"
+    for n in range(1, 5):
+        text += "WiimoteProfile%d = %s\n" % (n, player_profile(game, n))
     if game.get("sidevice0") is not None:
-        text += "[Core]\nSIDevice0 = %d\n" % game["sidevice0"]
+        text += "[Core]\n" + "".join(
+            "SIDevice%d = %d\n" % (n, game["sidevice0"]) for n in range(4))
     return text
 
 
@@ -286,7 +410,11 @@ def load_games():
 def files_of(games):
     """{name in history: text}: the profiles ("Thimsy Nunchuk.ini") and the games' files
     ("GameSettings/RMC.ini")."""
-    out = {name + ".ini": profile_text(name) for name in PROFILES}
+    out = {}
+    for name in PROFILES:
+        for player in range(1, 5):
+            suffix = "" if player == 1 else " P%d" % player
+            out[name + suffix + ".ini"] = profile_text_for(name, player)
     for g in games["games"]:
         if g["profile"] != "default":
             out["GameSettings/%s.ini" % g["id3"]] = game_text(g)
@@ -329,19 +457,21 @@ def wanted(nano_dir):
 
 
 # Profile keys that are settings, not inputs: an action can't name them.
-SETTING_KEYS = ("Device", "Extension", "Options/Sideways Wiimote", "IR/Dead Zone", "IR/Relative Input", "IR/Auto-Hide",
+SETTING_KEYS = ("Device", "Extension", "IR/Dead Zone", "IR/Relative Input", "IR/Auto-Hide",
                 "Tilt/Angle", "Rumble/Motor")
 BASES = ("reason", "known", "estimate")
 
 
 def bound_controls(profile_name):
-    """The input keys a profile binds (non-empty, settings left out; Options/Upright Wiimote counts only
-    as an expression, the Mario Galaxy toggle)."""
+    """The input keys a profile binds (non-empty, settings and constants left out; the two orientation
+    options count only as an expression, the Mario Galaxy and Party toggles)."""
     keys = set()
     for k, v in PROFILES[profile_name][1]:
         if not v.strip() or k in SETTING_KEYS:
             continue
-        if k == "Options/Upright Wiimote" and v.strip().lower() in ("true", "false"):
+        if k in ("Options/Upright Wiimote", "Options/Sideways Wiimote") and v.strip().lower() in ("true", "false"):
+            continue
+        if v.strip().lstrip("+-").isdigit():   # always on or off (Thimsy Classic No Pointer's IR/Hide)
             continue
         keys.add(k)
     return keys
@@ -405,7 +535,7 @@ IMU_DEFAULT = {
 BIND_PREFIXES = ("Buttons/", "D-Pad/", "IR/", "Shake/", "Swing/", "Tilt/", "Nunchuk/", "Classic/", "Hotkeys/")
 
 
-def fill_wiimote1(text, pad="Xbox Wireless Controller"):
+def fill_wiimote1(text, pad="Thimsy Player 1"):
     """WiimoteNew.ini with Wii Remote 1 given the Thimsy Nunchuk layout, as NanoDolphinWii.cpp
     fillWiimote1 does: only when it binds nothing; the pad's name and rumble lines kept, the
     extension made the Nunchuk in its place, the orientation options dropped; the motion-sensor
@@ -447,7 +577,7 @@ def fill_wiimote1(text, pad="Xbox Wireless Controller"):
     return "".join(l + eol for l in lines)
 
 
-def apply_files(out_dir, card, pad="Xbox Wireless Controller", wiimote=None):
+def apply_files(out_dir, card, pad="Thimsy Player 1", wiimote=None):
     """The owner's files for a device with Dolphin's Config and GameSettings moved to the card.
     Returns the manifest's lines."""
     games = load_games()
@@ -456,10 +586,13 @@ def apply_files(out_dir, card, pad="Xbox Wireless Controller", wiimote=None):
     os.makedirs(os.path.join(out_dir, "Profiles", "Wiimote"), exist_ok=True)
     os.makedirs(os.path.join(out_dir, "GameSettings"), exist_ok=True)
     for name in PROFILES:
-        local = os.path.join("Profiles", "Wiimote", name + ".ini")
-        with open(os.path.join(out_dir, local), "w", encoding="utf-8", newline="\n") as f:
-            f.write(profile_text(name).replace(PAD, pad))
-        lines.append("%s\t%s/Config/Profiles/Wiimote/%s.ini" % (local.replace(os.sep, "/"), base, name))
+        for player in range(1, 5):
+            suffix = "" if player == 1 else " P%d" % player
+            local = os.path.join("Profiles", "Wiimote", name + suffix + ".ini")
+            with open(os.path.join(out_dir, local), "w", encoding="utf-8", newline="\n") as f:
+                f.write(profile_text_for(name, player).replace(PAD, pad))
+            lines.append("%s\t%s/Config/Profiles/Wiimote/%s%s.ini"
+                         % (local.replace(os.sep, "/"), base, name, suffix))
     for g in games["games"]:
         if g["profile"] == "default":
             continue
@@ -485,7 +618,7 @@ def main(argv):
         opts = dict(zip(argv[4::2], argv[5::2]))
         if len(argv[4:]) % 2 or set(opts) - {"--pad", "--wiimote"}:
             sys.exit(__doc__)
-        lines = apply_files(argv[2], argv[3], opts.get("--pad", "Xbox Wireless Controller"), opts.get("--wiimote"))
+        lines = apply_files(argv[2], argv[3], opts.get("--pad", "Thimsy Player 1"), opts.get("--wiimote"))
         print("wii_layouts: %d files and manifest.txt in %s" % (len(lines), argv[2]))
         return 0
     if argv[1:2] not in (["--write"], ["--check"]) or len(argv) > 3:

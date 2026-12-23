@@ -133,18 +133,28 @@ class PolicySide(util.TestCase):
     def test_held_trigger_blocks_the_combo(self):
         body = method(self.pm, "private boolean nanoOtherPadButtonHeld(int[] combo)")
         self.assertIn("ThimsyDeviceKeys.comboOtherButtons(combo)", body)
+        # padmerge56 section 11: player 1's devices only (a player 2's held button does not spoil
+        # player 1's combo), and a trigger held on the Trigger Keys device still does.
         self.assertRegex(body, r"for \(int k : ThimsyDeviceKeys\.TRIGGER_HELD_KEYCODES\) \{\s*"
-                               r"if \(mInputManagerInternal\.getKeyCodeState\(-1, InputDevice\.SOURCE_ANY, k\) == 1\) "
-                               r"return true;")
+                               r"if \(nanoHeldOnPlayerOne\(k\)\) return true;")
+        held = method(self.pm, "private boolean nanoHeldOnPlayerOne(int keyCode)")
+        self.assertIn("ThimsyDeviceKeys.heldOnPlayerOne(mNanoKeyState, mNanoPlayerOneSupplier, keyCode)", held)
+        # the query behind it asks one device (-1: any) with SOURCE_ANY; the walk itself runs on the host
+        # in test_padmerge56_fix_javafw (JF1)
+        self.assertIn("getKeyCodeState(deviceId, InputDevice.SOURCE_ANY, keyCode)", self.pm)
 
     def test_button_map_names_the_pad(self):
         self.assertIn("nanoSummonButtonMap(nanoTrigger ? nanoPadDeviceFor(event.getDeviceId()) : event.getDeviceId());",
                       self.pm)
         body = method(self.pm, "private int nanoPadDeviceFor(int deviceId)")
-        self.assertIn('nanoIntProp("persist.gammaos.gamepad.device_vid", 0x045e)', body)
-        self.assertIn('nanoIntProp("persist.gammaos.gamepad.device_pid", 0x0b13)', body)
-        self.assertIn("supportsSource(InputDevice.SOURCE_GAMEPAD)", body)
-        self.assertIn("return deviceId;", body)
+        # padmerge56 Q3: the slot identity is fixed, so the pad is player 1's slot device by name and
+        # 045e:0b13 (its controller number 1 breaks a tie), not whatever device_vid/device_pid name.
+        self.assertIn('!"Thimsy Player 1".equals(dev.getName())', body)
+        self.assertIn("dev.getVendorId() != ThimsyDeviceKeys.SLOT_VENDOR", body)
+        self.assertIn("dev.getProductId() != ThimsyDeviceKeys.SLOT_PRODUCT", body)
+        self.assertIn("if (dev.getControllerNumber() == 1) return id;", body)
+        self.assertNotIn("device_vid", body)
+        self.assertIn("return byName >= 0 ? byName : deviceId;", body)
 
     def test_hotkey_defaults_stay_on_the_triggers(self):
         # Anbernic + R2 fast forward and + L2 rewind by default: the translated keys reach these.

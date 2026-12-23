@@ -214,29 +214,74 @@ Controller Enable (gammapad) reads only the vendor's layout, so it swaps the
 built-in controller's face buttons itself: apps still get them by position. A
 controller that already reports by position, such as an Xbox controller,
 passes through as it is, so every controller gives games the same layout.
-**ABXY Swap** (off by default) then swaps A with B and X with Y on every
-controller. Nano swaps the buttons back as it reads them, so each
-controller's printed A confirms in its menus (as in the DS player for
-DraStic, if DraStic is installed). gammapad tells Nano which layout each face
-button came from with an `EV_MSC`/`MSC_SERIAL` event before it.
+**ABXY Swap** (off by default) then swaps A with B and X with Y on player 1
+only (below). Nano swaps the buttons back as it reads them, so player 1's
+printed A confirms in its menus (as in the DS player for DraStic, if DraStic
+is installed). gammapad tells Nano which layout each face button came from
+with an `EV_MSC`/`MSC_SERIAL` event before it.
 
 In short: with ABXY Swap off, every controller reaches apps and emulators by
 position. The bottom button is A, as on an Xbox controller, whatever letter is
 printed on it. So the same spot gives the same action on every pad, and on the
 Cube's own pad the printed letters differ from an Xbox pad's. With ABXY Swap
-on, A and B, and X and Y, trade places on every controller, in every app and
-emulator (hakuX too). There is no per-emulator exception.
+on, A and B, and X and Y, trade places on player 1, in every app and
+emulator (hakuX too); players 2 and up are always by position. There is no
+per-emulator exception.
 
-gammapad merges the controllers into one virtual controller that calls itself
-"Xbox Wireless Controller", vendor and product ID `045e:0b13` (Gamepad
-Settings > Controllers > Virtual Device Name). Apps see that name and ID, not
-the real pad's. An app that keeps a
-profile per controller model (RetroArch's autoconfig, hakuX's controller
-profiles) uses the same profile for it and for a real Xbox Wireless
-Controller. Android itself has no key layout for that ID on the Cube and
-reads the pad with its generic one (`Generic.kl`).
+**Written on padmerge56 (PR #145, 2026-12-20), not shipped yet:**
+the phases 1-9 and 11 code and docs of `player_slots_plan.md` are in
+the branch as patch text and host-side files (planner and
+PadSlots core, EventHub slot numbering, gammapad's slot devices, gate,
+merger, force feedback, identify/Vibrate and slots file, player-1
+menu/hotkey filters, the External Controllers screen, Nano's
+readers/runners/settings, provisioning including the RetroArch multitap
+table, docs and release notes). The AOSP patch applies cleanly to BASE
+(`git apply --cached`) and the host tests pass; nothing has been compiled
+against AOSP and nothing has run on a device (the host tests build the new
+headers and test files and read the rest of the patch as text). Dolphin is config-only by the
+owner's decision (no Dolphin patch; build 3 stands, and Wii Remotes 2-4
+stay connected while their player is absent - `player_slots_plan.md`
+section 15.3). YabaSanshiro 2 patch 0012 is in its series as build 8 (owner
+2026-12-20: "Pin Yabba build eight"), but that build is not yet built,
+signed or mirrored, so `mods/added-apps.txt` still pins the complete
+thimsy7 until build 8 is built with build 7's key and mirrored in
+`app-mirror-2`, when thimsy8 is pinned with its real sha256. No AOSP
+build or device pass has
+verified this yet (phase 12, needs hardware).
 
-The virtual controller has exactly the axes a real Xbox Wireless Controller
+gammapad gives every controller a player number. The built-in controls are
+always player 1 and can never be given another number. With **Merge
+Controllers** on (the default) the first external controller joins them as
+player 1; later controllers are players 2, 3, ... up to 16 (a 17th waits).
+With Merge off, external controllers are players 2 and up. A new controller
+takes the lowest free number and nobody is renumbered when one disconnects;
+a controller that comes back in the same boot gets its old number back if it
+is free, and a number set by hand lasts until the handheld restarts. Apps see
+one virtual controller per player, "Thimsy Player N", vendor and product ID
+`045e:0b13` on every slot. The identity is fixed — there is no Virtual Device
+Name setting — so every emulator's player binding (RetroArch's reservations,
+Dolphin's ports, the descriptor bindings in Flycast, ARMSX2, M64Plus FZ,
+Joey64, hakuX and YabaSanshiro 2) is written once and stays right. How many
+players each app gets is in `/system/etc/gammapad/players.txt`: RetroArch 8,
+the 4-player emulators 4, YabaSanshiro 2 2, and single-player apps player 1
+only (set both controllers to Player 1 to play together on one character).
+
+**Quick Menu → Controller → External Controllers** lists the controllers and
+their players. Player 1 can give a controller another number there (several
+controllers may share a player), press **Vibrate** (Y) on a controller's row
+to buzz just that one, and a button pressed on any controller lights its own
+row, so a controller with no motor can still be found. Only player 1 drives
+Thimsy's menus and hotkeys; each emulator's own hotkey binds and menu buttons
+are left exactly as shipped (a menu on Back or Guide opens only for player 1,
+because players 2 and up never send those system keys). See HOTKEYS.md,
+"Players".
+
+**Controller Enable** is on by default where it was never set; if you turned
+it off, it stays off. With it off there are no players and no Merge:
+controllers reach apps as they are, apps number them in the order they see
+them, and every controller uses the menus and Thimsy's hotkeys.
+
+Each player device has exactly the axes a real Xbox Wireless Controller
 has: the left stick, the right stick (Z/RZ), the two analog triggers and the
 d-pad, nothing else. So apps that map a controller by its axis order (SDL
 apps such as Oblivion Recompiled, hakuX and Vita3K) find the sticks and
@@ -244,15 +289,14 @@ triggers where a real pad has them. The Cube's own sticks are centred where
 they rest (where they settle, also after a push), with a small dead zone
 (5%), so a stick nobody touches reads exactly zero and sends nothing.
 
-Rumble goes to the controller in use: the one whose button was pressed last
-(Gamepad Settings > Vibration > Vibration Device on Auto-detect, the default).
-The Cube's own pad rumbles the Cube's motor. An external controller that can
-rumble gets the rumble itself. An external controller that cannot rumble gets
-none, and the Cube's motor stays off too. A Vibration Device chosen in that
-menu gets every rumble instead. Some controllers can't rumble on this kernel:
-a pad on USB that the kernel drives as a plain HID device (the EasySMX X05 in
-USB mode is one) has no rumble. The same EasySMX paired over Bluetooth in its
-Xbox mode can.
+Rumble goes to the player's own controllers: player 1's to the controller in
+use (the one whose button was pressed last; Gamepad Settings → Vibration →
+Vibration Device on Auto-detect, the default), and each other player's to
+every controller on that player that can rumble — the Cube never buzzes for
+player 2. A Vibration Device chosen in that menu gets player 1's rumble
+instead. Some controllers can't rumble on this kernel: a pad on USB that the
+kernel drives as a plain HID device (the EasySMX X05 in USB mode is one) has
+no rumble. The same EasySMX paired over Bluetooth in its Xbox mode can.
 
 ### Added emulators
 
@@ -806,8 +850,8 @@ It also changes Nano:
   Display (Screen Brightness and the External Display submenu, the same as in
   Display Settings), Device (Performance Mode, Fan Speed, RGB, EQ, Quick Resume,
   Deep Sleep Mode and, last, System Information, the same page as in Settings;
-  B goes back to Device), Controller (Controller Bindings, ABXY Swap, DPAD/Analog
-  Swap, Global Sensitivity and stick inversion) and Kiosk Mode. Kiosk Mode is
+  B goes back to Device), Controller (Controller Bindings, ABXY Swap, External
+  Controllers, DPAD/Analog Swap, Global Sensitivity and stick inversion) and Kiosk Mode. Kiosk Mode is
   the last row while it is off, and the first, as **Kiosk Mode (ON)**, while it
   is on. While a game or app has focus (one Nano started, or one opened any
   other way, and really running and in front: not an app left running in the
@@ -1208,7 +1252,8 @@ It also changes Nano:
   if it is installed, in front, gammapad turns the controller into a mouse and
   the browser's keyboard shortcuts, and the browser's own controller support
   never sees the pad. They need gammapad running: **Controller Enable**
-  (Settings → Gamepad Settings), which is off by default, and **Controller
+  (Settings → Gamepad Settings), which is on by default where it was never
+  set, and **Controller
   Bindings** (Quick Menu) on. The [button map](#button-map) shows this list
   in a browser, greyed with what to turn on when they are off:
 
@@ -1602,7 +1647,9 @@ It also changes Nano:
   install from another folder. The BIOS list itself keeps its Select Folder
   and Skip buttons.
 - **Quick Menu Bluetooth:** choosing On keeps the chooser open on Pair Device,
-  and the connected devices appear as the radio comes up; Off closes it.
+  and the paired devices appear as the radio comes up, the connected ones
+  first and marked; Off closes it. A device you disconnect keeps its row:
+  select it and choose Connect.
 - **Kiosk Mode:** Start opens and closes Applications instead of the ES-DE
   menu. The Quick Menu stays the way out: turning Toolbox → *Anbernic Button
   Opens Quick Menu* off turns Kiosk Mode off, turning Kiosk Mode on turns that
@@ -1714,7 +1761,7 @@ sets the Wii Remote up for you (host-tested only, not yet tried on the Cube):
   the middle; it stays on screen while the stick rests), R1 shakes the remote
   and L3 shakes the Nunchuk. **Home is Select held, then R3** (the game sees −
   first). A Wii Remote 1 you mapped yourself is never touched.
-- **33 games have a layout of their own** (`mods/dolphin-wii/games.json`): the
+- **The 33 games of the first table have a layout chosen for each** (`mods/dolphin-wii/games.json`): the
   Classic Controller (by position as on a SNES pad: A right, B bottom, X top,
   Y left; ZL/ZR on L2/R2) for the games that support it, such as Mario Kart Wii,
   Xenoblade and Monster Hunter Tri; the remote held sideways (1 bottom, 2 right)
@@ -1724,7 +1771,21 @@ sets the Wii Remote up for you (host-tested only, not yet tried on the Cube):
   games, Tomb Raider, Silent Hill and Mario Super Sluggers. A Classic Controller
   game also has the GameCube pad unplugged for that game only, so no press
   counts twice. Skyward Sword's layout is experimental (the sword can misfire).
-- **ABXY Swap** moves the face buttons for Wii games as for every other emulator.
+- **117 more games with multiplayer** are in the same table (2026-12-23), chosen
+  from their manuals and guides, none tried in the game yet. 87 get a layout:
+  the Classic Controller for Super Smash Bros. Brawl, the wrestling, football
+  and fighting games and others; the remote held sideways for Kirby's Epic Yarn,
+  Mario Sports Mix, Punch-Out!! and others. The other 30 (the LEGO games, light
+  gun games and others) play on the Nunchuk layout above. Every player gets the
+  same layout on their own controller, except in **both Super Mario Galaxy
+  games**: players 2 to 4 are the Co-Star there, with the star on either stick,
+  hidden until they first press something. In **Mario Party 8, Mario Party 9 and
+  Wii Party** L3 turns the remote sideways and back, each player for themself;
+  R2 with the right stick swings it. Some of their minigames need gestures a pad
+  cannot make, and Wii Party's House Party games, which hide, pass or lay out the
+  real remotes, do not work as intended. L3 also turns the remote for the drag
+  races of Need for Speed: ProStreet.
+- **ABXY Swap** moves player 1's face buttons for Wii games as for every other emulator (players 2 and up are always by position).
   Thimsy's hotkeys (the Anbernic button's chords) are not used by any layout, so
   the Quick Menu is always reachable.
 - **How:** Thimsy writes its profiles into Dolphin's
@@ -1742,13 +1803,14 @@ sets the Wii Remote up for you (host-tested only, not yet tried on the Cube):
   default). Off removes Thimsy's per-game files (Dolphin's own settings then
   apply to every game); on writes them again. Wii Remote 1's layout and the
   profiles stay either way.
-- **Known limits:** while a game's layout is loaded Dolphin reads Wii Remotes
-  2 to 4 and the Balance Board as empty for that session (fine for one
-  player). Opening Dolphin's controller settings during such a game saves that
-  game's layout as Wii Remote 1 **and clears Wii Remotes 2 to 4 and the Balance
-  Board for good** (map them again if you use them). Thimsy puts the Nunchuk
-  layout back on Wii Remote 1 the next time it runs, but only after a game Nano
-  launched and only that game's layout; any other change of Wii Remote 1, a
+- **Known limits:** all four Wii Remotes always look connected to a game, with
+  or without a controller behind them. While a game's layout is loaded Dolphin
+  reads the Balance Board as empty for that session. Opening Dolphin's
+  controller settings during such a game saves that game's layouts as Wii
+  Remotes 1 to 4 **and clears the Balance Board for good** (map it again if you
+  use it). Thimsy puts the Nunchuk layout back on Wii Remote 1 (not 2 to 4) the
+  next time it runs, but only after a game Nano launched and only that game's
+  layout; any other change of Wii Remote 1, a
   Thimsy layout you chose there included, is yours from then on. Saving a
   per-game setting in Dolphin copies Thimsy's line for that game into the
   game's 6-letter file; Thimsy takes that copy out again when Wii Layouts is
@@ -2105,6 +2167,12 @@ system partition, and writes `out/RG_Cube_Thimsy_OS_v1.0.pac`
   changed with `tools/arcade-inputs`, or build with `ALLOW_STALE=1`, which
   ships them with a warning. An arcade core kept from the base under
   `ALLOW_BUNDLED_CORES=1` is never the lock's build: its size only warns.
+- The libretro buildbot keeps only its latest build of each core, so a machine
+  without the locked nightlies in its cache can't download them again.
+  `scripts/shipped_cores.sh` takes the unpacked cores from a Thimsy image that
+  shipped them (its `/system/etc/retroarch.tar.zst`) into the cache, each
+  checked against `mods/retroarch-cores-shipped.lock`, and the build uses
+  them while the lock still names the same nightlies.
 - The Android Games helper is signed with `work/cache/nano/android-games.keystore`.
   When it is missing the build stops; `NEW_KEYSTORE=1` creates a new key,
   which devices with the old one won't take as an update.
@@ -2600,9 +2668,10 @@ version from git, and the tarball has no `.git`. It carries
 ### Tests
 
 ```sh
-tests/run.sh          # quick: under a minute; build.sh runs these first (SKIP_TESTS=1 skips them)
-tests/run.sh slow     # the slow ones (a PAC past 4 GiB, the mods that need the build cache)
-tests/run.sh all
+tests/run.sh          # quick: build.sh runs these first (SKIP_TESTS=1 skips them)
+tests/run.sh slow     # the slow ones (a PAC past 4 GiB, the mods that need the build cache,
+                      # the heavy padmerge56 builds and parses, the per-event benchmark)
+tests/run.sh all      # run this once before publishing a build that changes player slots
 THIMSY_TEST_CACHE=work/cache tests/run.sh slow   # adds the mods that need downloads, from a copy of the cache
 ```
 
@@ -2622,6 +2691,25 @@ monitor's modes are built from the patch with `g++`
 the display arrangement's Java check from the patch with `javac`. The menu's
 screen timeout (`tests/unit/test_screen_timeout.py`) builds its two host gtests
 and its Java check the same way. Tests skip when what they need is missing.
+
+Some tests read an AOSP tree: the NanoHotkeys engine fixture (it links
+NanoJson), the daemon compile, the policy and Settings Java, Nano host programs
+whose files the patch only changes, `git apply` of the patch on BASE. Without a
+tree (`AOSP=<tree>` or `~/gammaos-src`) they skip, and `tests/run.sh` says so.
+`THIMSY_TEST_AOSP=1 tests/run.sh` makes a small tree first from an AOSP git
+repository (`/aosp/gammaos`, or `AOSP_GIT=<checkout of GammaOSNextDistribution-14>`):
+BASE plus the patch, cut down to what the tests read, in seconds
+(`python3 scripts/make_test_aosp_tree.py` makes it alone and prints its path;
+`--check` only tests that the patch applies to BASE); those tests then run, which
+adds minutes to quick. `THIMSY_REQUIRE_AOSP=1` (or `CI`) makes the tests whose
+evidence needs a tree fail instead of skip, so a green run cannot rest on
+grep-only evidence (`THIMSY_REQUIRE_AOSP=1` also makes the tree, and stops when it
+cannot). The host test of YabaSanshiro 2's patches 0011
+and 0012 on the real source needs it unpacked:
+`THIMSY_YABA_SRC=<the yabasanshiro-1.20.55 folder> tests/run.sh`
+(`tools/yabasanshiro2/build.sh` has the tarball's url and sha256). The padmerge56
+branch also has `scripts/check_patch_preserves.py`, which checks that the
+regenerated patch still carries what nano-144 added since the two parted.
 
 ### Boot time
 

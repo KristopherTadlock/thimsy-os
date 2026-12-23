@@ -161,7 +161,11 @@ class DolphinPins(util.TestCase):
 class DolphinPatches(util.TestCase):
     def test_series_lists_every_patch_once(self):
         names = [name for name, _ in series()]
-        self.assertEqual(names, sorted(f for f in os.listdir(PATCHES) if f.endswith(".patch")))
+        # padmerge56 phase 8: no Dolphin patch (owner 2026-12-20, Q5
+        # superseded) - 0004 is gone, config-only, build 3 stands.
+        self.assertEqual(names, sorted(f for f in os.listdir(PATCHES)
+                                       if f.endswith(".patch")))
+        self.assertFalse(any(n.startswith("0004-") for n in names))
         self.assertEqual(len(names), len(set(names)))
         for i, name in enumerate(names, 1):
             self.assertTrue(name.startswith(f"{i:04d}-"), name)
