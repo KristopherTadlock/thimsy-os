@@ -174,6 +174,7 @@ def build_driver(case, gxx):
             f.write(text)
         if rel.endswith(".cpp"):
             srcs.append(os.path.join(work, rel))
+    units.add_folders(work, patch)
     exe = os.path.join(work, "fit")
     case.assertOk(util.run([gxx, "-std=c++17", "-Wall", "-Wextra", "-Werror", "-I", work,
                             os.path.join(FIX, "fit.cpp")] + srcs + ["-o", exe], timeout=300))
