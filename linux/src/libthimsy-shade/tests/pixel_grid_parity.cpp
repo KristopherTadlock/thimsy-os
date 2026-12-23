@@ -1176,6 +1176,19 @@ TEST(PixelGridParity, SameGrid) {
             const pg_grid ca = toC(a), cb = toC(b);
             EXPECT_EQ(sameGrid(a, b, t), pg_same_grid(&ca, &cb, &tun) != 0);
         }
+    // Other counts (the larger one scales the spacing's tolerance), origins a pixel and half a pixel
+    // apart, on each side of the tolerance, and no spacing at all.
+    grids.clear();
+    for (double s : {2.25, 2.2505, 2.26, 0.0})
+        for (double origin : {90.0, 87.75, 92.25, 90.2, 90.4, 91.125})
+            for (int n : {1, 240, 2000}) grids.push_back(Grid{s, origin, n, GridType::Bilinear});
+    for (const Grid& a : grids)
+        for (const Grid& b : grids) {
+            const pg_grid ca = toC(a), cb = toC(b);
+            EXPECT_EQ(sameGrid(a, b, t), pg_same_grid(&ca, &cb, &tun) != 0)
+                    << "s " << a.s << " and " << b.s << ", origin " << a.origin << " and " << b.origin << ", n " << a.n
+                    << " and " << b.n;
+        }
 }
 
 bool same(const ExactFit& a, const pg_exact& b) {
@@ -1226,18 +1239,33 @@ TEST(PixelGridParity, ExactFit) {
 
 bool same(const ReconAxis& a, const pg_recon_axis& b);
 
+// Every pixel's taps of one axis, their count and their packed table.
+void compareAxisTaps(const ReconAxis& r, const pg_recon_axis& cr, pg_tap_cache* cache, const std::string& where) {
+    std::vector<pg_tap_run> runs(PG_MAX_LEN);
+    const std::vector<TapRun> taps = axisTaps(r);
+    const int got = pg_axis_taps(&cr, runs.data(), PG_MAX_LEN, cache);
+    ASSERT_EQ(got, r.size) << where;
+    ASSERT_EQ(taps.size(), static_cast<size_t>(got)) << where;
+    bool ok = true;
+    for (int k = 0; ok && k < got; k++) {
+        ok = taps[k].first == runs[k].first && static_cast<int>(taps[k].weight.size()) == runs[k].count;
+        for (int i = 0; ok && i < runs[k].count; i++) ok = taps[k].weight[i] == runs[k].weight[i];
+    }
+    EXPECT_TRUE(ok) << "axis taps " << where;
+    EXPECT_EQ(tapCount(taps), pg_tap_count(runs.data(), got)) << where;
+    const std::vector<uint16_t> packed = packTaps(taps);
+    std::vector<uint16_t> cpacked(static_cast<size_t>(got) * PG_TAP_ROWS * 4);
+    pg_pack_taps(runs.data(), got, cpacked.data());
+    EXPECT_TRUE(packed == cpacked) << "packed taps " << where;
+}
+
 TEST(PixelGridParity, TapTables) {
     CBuffer<pg_tap_cache> cache{cAlloc<pg_tap_cache>()};
-    std::vector<pg_tap_run> runs(PG_MAX_LEN);
     for (double s : {1.1, 1.125, 1.2, 1.25, 1.40625, 1.5, 2.25}) {
         for (double origin : {0.0, 0.5, 90.0}) {
             const int n = static_cast<int>(std::floor((720.0 - origin) / s));
             const Grid g{s, origin, n, GridType::Bilinear};
-            pg_grid cg;
-            cg.s = s;
-            cg.origin = origin;
-            cg.n = n;
-            cg.type = PG_BILINEAR;
+            const pg_grid cg = toC(g);
             EXPECT_EQ(exactTapCount(g, 0, 720), pg_exact_tap_count(&cg, 0, 720, cache.get())) << "s=" << s;
             for (int count = 2; count <= kMaxTaps; count++)
                 for (int k = 0; k < n; k += 37) {
@@ -1265,20 +1293,8 @@ TEST(PixelGridParity, TapTables) {
                 cr.lo = 0;
                 cr.hi = 720;
                 cr.size = r.size;
-                const std::vector<TapRun> taps = axisTaps(r);
-                const int got = pg_axis_taps(&cr, runs.data(), PG_MAX_LEN, cache.get());
-                ASSERT_EQ(got, r.size);
-                bool ok = true;
-                for (int k = 0; ok && k < got; k++) {
-                    ok = taps[k].first == runs[k].first && static_cast<int>(taps[k].weight.size()) == runs[k].count;
-                    for (int i = 0; ok && i < runs[k].count; i++) ok = taps[k].weight[i] == runs[k].weight[i];
-                }
-                EXPECT_TRUE(ok) << "axis taps s=" << s << " origin=" << origin << " mode=" << mode;
-                EXPECT_EQ(tapCount(taps), pg_tap_count(runs.data(), got));
-                const std::vector<uint16_t> packed = packTaps(taps);
-                std::vector<uint16_t> cpacked(static_cast<size_t>(got) * PG_TAP_ROWS * 4);
-                pg_pack_taps(runs.data(), got, cpacked.data());
-                EXPECT_TRUE(packed == cpacked) << "packed taps s=" << s << " mode=" << mode;
+                compareAxisTaps(r, cr, cache.get(), "s=" + std::to_string(s) + " origin=" + std::to_string(origin) +
+                                                            " mode=" + std::to_string(mode));
             }
         }
     }
@@ -1328,27 +1344,31 @@ TEST(PixelGridParity, TapTables) {
                 const ReconAxis r = reconAxis(l, 0, 720);
                 const pg_recon_axis cr = pg_recon_axis_of(&cl, 0, 720);
                 EXPECT_TRUE(same(r, cr)) << "sharp recon axis s=" << s;
-                const std::vector<TapRun> taps = axisTaps(r);
-                const int got = pg_axis_taps(&cr, runs.data(), PG_MAX_LEN, cache.get());
-                ASSERT_EQ(got, r.size);
-                bool ok = true;
-                for (int k = 0; ok && k < got; k++) {
-                    ok = taps[k].first == runs[k].first && static_cast<int>(taps[k].weight.size()) == runs[k].count;
-                    for (int i = 0; ok && i < runs[k].count; i++) ok = taps[k].weight[i] == runs[k].weight[i];
-                }
-                EXPECT_TRUE(ok) << "sharp axis taps " << name(m) << " s=" << s << " mode=" << r.mode;
-                const std::vector<uint16_t> packed = packTaps(taps);
-                std::vector<uint16_t> cpacked(static_cast<size_t>(got) * PG_TAP_ROWS * 4);
-                pg_pack_taps(runs.data(), got, cpacked.data());
-                EXPECT_TRUE(packed == cpacked) << "sharp packed taps s=" << s;
+                compareAxisTaps(r, cr, cache.get(), std::string("sharp ") + name(m) + " s=" + std::to_string(s) +
+                                                            " mode=" + std::to_string(r.mode));
             }
-    // floatToHalf on every half's value, between them and outside the range.
+    // A region that doesn't start at the image's first texel (a layer's crop), in every mode.
+    for (double s : {1.125, 1.40625, 2.25})
+        for (GridType type : {GridType::Bilinear, GridType::Plateau, GridType::Sharp})
+            for (double origin : {0.0, 0.5}) {
+                AxisLock l = locked(static_cast<int>(std::floor((640.0 - origin) / s)), s, origin, type);
+                if (type == GridType::Sharp) l.grid.ramp = 1.0;
+                const pg_axis_lock cl = toC(l);
+                const ReconAxis r = reconAxis(l, 40, 680);
+                const pg_recon_axis cr = pg_recon_axis_of(&cl, 40, 680);
+                const std::string where = "region s=" + std::to_string(s) + " mode=" + std::to_string(r.mode);
+                EXPECT_TRUE(same(r, cr)) << where;
+                compareAxisTaps(r, cr, cache.get(), where);
+            }
+    // floatToHalf on every half's value, between them, outside the range and on what is no number.
     for (uint32_t h = 0; h <= 0xffff; h += 3) {
         const float v = halfToFloat(static_cast<uint16_t>(h));
         if (!std::isfinite(v)) continue;
         for (float x : {v, v * 1.0003f, -v * 0.9997f}) EXPECT_EQ(floatToHalf(x), pg_float_to_half(x)) << x;
     }
-    for (float x : {65519.f, 65520.f, 1e9f, -1e9f, 1e-9f, 3.0e-5f}) EXPECT_EQ(floatToHalf(x), pg_float_to_half(x)) << x;
+    const float inf = halfToFloat(0x7c00), nan = halfToFloat(0x7e00);
+    for (float x : {65519.f, 65520.f, 1e9f, -1e9f, 1e-9f, 3.0e-5f, 0.f, -0.f, inf, -inf, nan, -nan})
+        EXPECT_EQ(floatToHalf(x), pg_float_to_half(x)) << x;
 }
 
 // --- Planning ------------------------------------------------------------------------------------
@@ -1399,6 +1419,36 @@ Affine affine(double sx, double kx, double tx, double ky, double sy, double ty) 
     return m;
 }
 
+struct PlanCounts {
+    int cases = 0, planned = 0, native = 0;
+};
+
+// One plan through both copies, and the native view of it.
+void comparePlans(const Affine& lt, const Affine& ld, const Rect& b, const Rect& clip, double sx, double sy, int w,
+                  int h, const AxisLock& x, const AxisLock& y, int flags, PlanCounts* n) {
+    const bool analyse = flags & 1, sharpen = flags & 2;
+    ResamplePlan p;
+    pg_resample_plan cp;
+    const pg_affine clt = toC(lt), cld = toC(ld);
+    const pg_rect cb = toC(b), cclip = toC(clip);
+    const pg_axis_lock cx = toC(x), cy = toC(y);
+    const bool ok = planResample(lt, ld, b, clip, sx, sy, w, h, x, y, analyse, sharpen, &p);
+    const bool cok = pg_plan_resample(&clt, &cld, &cb, &cclip, sx, sy, w, h, &cx, &cy, analyse, sharpen, &cp) != 0;
+    n->cases++;
+    EXPECT_EQ(ok, cok) << "plan " << n->cases;
+    if (!ok || !cok) return;
+    n->planned++;
+    EXPECT_TRUE(same(p, cp)) << "plan " << n->cases << " differs";
+    NativeView v;
+    pg_native_view cv;
+    const bool nok = planNative(p, lt, &v);
+    const bool cnok = pg_plan_native(&cp, &clt, &cv) != 0;
+    EXPECT_EQ(nok, cnok) << "native view " << n->cases;
+    if (!nok || !cnok) return;
+    n->native++;
+    EXPECT_TRUE(same(v, cv)) << "native view " << n->cases << " differs";
+}
+
 TEST(PixelGridParity, Planning) {
     // Layer to texel maps: straight, scaled, the four quarter turns and flips, and a rotation that
     // is never planned.
@@ -1424,36 +1474,35 @@ TEST(PixelGridParity, Planning) {
     } locks[] = {{&lx, &ly}, {&none, &ly}, {&lx, &none}, {&none, &none}, {&small, &ly}, {&sx, &sy}};
     const double scales[][2] = {{1, 1}, {k43, k43}, {k43, 4.0 / 3.0}, {5.0 / 6.0, 1.0}};
     const Rect bounds[] = {Rect{0, 0, 720, 720}, Rect{0, 0, 320, 240}, Rect{10, 20, 700, 600}};
-    int planned = 0, cases = 0;
+    PlanCounts n;
     for (const Affine& lt : maps)
         for (const Affine& ld : displays)
             for (const auto& lk : locks)
                 for (const auto& sc : scales)
                     for (const Rect& b : bounds)
-                        for (int flags = 0; flags < 4; flags++) {
-                            const bool analyse = flags & 1, sharpen = flags & 2;
-                            ResamplePlan p;
-                            pg_resample_plan cp;
-                            const pg_affine clt = toC(lt), cld = toC(ld);
-                            const pg_rect cb = toC(b), cclip = toC(kPanel);
-                            const pg_axis_lock cx = toC(*lk.x), cy = toC(*lk.y);
-                            const bool ok = planResample(lt, ld, b, kPanel, sc[0], sc[1], 720, 720, *lk.x, *lk.y,
-                                                         analyse, sharpen, &p);
-                            const bool cok = pg_plan_resample(&clt, &cld, &cb, &cclip, sc[0], sc[1], 720, 720, &cx,
-                                                              &cy, analyse, sharpen, &cp) != 0;
-                            cases++;
-                            EXPECT_EQ(ok, cok) << "plan " << cases;
-                            if (!ok || !cok) continue;
-                            planned++;
-                            EXPECT_TRUE(same(p, cp)) << "plan " << cases << " differs";
-                            NativeView v;
-                            pg_native_view cv;
-                            const bool nok = planNative(p, lt, &v);
-                            const bool cnok = pg_plan_native(&cp, &clt, &cv) != 0;
-                            EXPECT_EQ(nok, cnok) << "native view " << cases;
-                            if (nok && cnok) EXPECT_TRUE(same(v, cv)) << "native view " << cases << " differs";
-                        }
-    EXPECT_GT(planned, 100);
+                        for (int flags = 0; flags < 4; flags++)
+                            comparePlans(lt, ld, b, kPanel, sc[0], sc[1], 720, 720, *lk.x, *lk.y, flags, &n);
+    // Every map but the rotation, each with its native view.
+    EXPECT_EQ(n.planned, n.cases / 8 * 7);
+    EXPECT_EQ(n.native, n.planned);
+
+    // Whole pictures on other screens, straight and with the rows from the bottom up (as GL has them).
+    const struct {
+        int w, h;
+    } screens[] = {{640, 480}, {1280, 720}, {1920, 1080}, {1080, 1920}};
+    PlanCounts whole;
+    for (const auto& screen : screens) {
+        const double w = screen.w, h = screen.h;
+        const AxisLock x = locked(320, w / 320, 0, GridType::Bilinear);
+        const AxisLock y = locked(240, h / 240, 0, GridType::Plateau);
+        for (const Affine& lt : {affine(1, 0, 0, 0, 1, 0), affine(1, 0, 0, 0, -1, h)})
+            for (const AxisLock* lx2 : {&x, static_cast<const AxisLock*>(&none)})
+                for (double sc : {1.0, 4.0 / 3.0})
+                    for (int flags = 0; flags < 4; flags++)
+                        comparePlans(lt, affine(1, 0, 0, 0, 1, 0), Rect{0, 0, w, h}, Rect{0, 0, w, h}, sc, 1.0,
+                                     screen.w, screen.h, *lx2, y, flags, &whole);
+    }
+    EXPECT_EQ(whole.native, whole.cases);
 
     for (const Affine& lt : maps) {
         const Upright u = uprightOf(lt);
@@ -1475,11 +1524,7 @@ TEST(PixelGridParity, TapsAndSharpCoordinates) {
         for (double s : {1.5, 2.0, 2.25, 2.5, 3.0, 3.375, 4.5, 8.0}) {
             for (double origin : {0.0, 0.5, 13.25, 90.0}) {
                 const Grid g{s, origin, 200, type};
-                pg_grid cg;
-                cg.s = s;
-                cg.origin = origin;
-                cg.n = 200;
-                cg.type = type == GridType::Plateau ? PG_PLATEAU : PG_BILINEAR;
+                const pg_grid cg = toC(g);
                 for (int k = 0; k < 200; k += 7) {
                     const Taps t = nativeTaps(g, k, 0, 720);
                     const pg_taps ct = pg_native_taps(&cg, k, 0, 720);
@@ -1521,6 +1566,9 @@ TEST(PixelGridParity, StateTextAndHalves) {
     }
     for (int across : {50, 224, 720, 1080})
         for (int r = 0; r < 96; r++) EXPECT_EQ(sampleLine(r, 96, across), pg_sample_line(r, 96, across));
+    for (int across : {1, 8, 50, 224, 720, 1920, PG_MAX_LEN})
+        for (int l = 0; l < kExactLines; l++)
+            EXPECT_EQ(exactLine(l, kExactLines, across), pg_exact_line(l, PG_EXACT_LINES, across)) << across;
 }
 
 }  // namespace parity
