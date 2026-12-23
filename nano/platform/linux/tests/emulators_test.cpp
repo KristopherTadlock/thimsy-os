@@ -1266,6 +1266,7 @@ TEST_F(DefinitionsTest, DsLayoutPlacesForSeedlessDs) {
     EXPECT_EQ(p.seedlessData, "/storage/.config/seedlessds");
     EXPECT_EQ(p.seedlessVersion, 111);
     EXPECT_FALSE(p.seedlessDual);
+    EXPECT_EQ(p.seedlessRotation, 0);
     EXPECT_EQ(p.running, (std::set<std::string>{"com.retroarch.aarch64"}));
     EXPECT_EQ(p.screens.main, (android::nanodsl::Size{640, 480}));
     // Dual Screen never reaches the step on Linux: one output per game.
@@ -1291,6 +1292,7 @@ TEST_F(DefinitionsTest, DsLayoutPlacesForSeedlessDs) {
     std::string text;
     ASSERT_TRUE(p.io.read("/storage/.config/seedlessds/shared_prefs/seedless_config.xml", &text));
     EXPECT_NE(text.find("sharp_bilinear"), std::string::npos);
+    EXPECT_NE(text.find("name=\"_RotationMode\" value=\"0\""), std::string::npos) << text;
     ASSERT_TRUE(p.io.read("/storage/.config/seedlessds/shared_prefs/ctrl_layout.xml", &text));
     EXPECT_NE(text.find("top_scale"), std::string::npos);
     EXPECT_EQ(android::nanodsl::run(p).ran, android::nanodsl::Ran::kUnchanged);

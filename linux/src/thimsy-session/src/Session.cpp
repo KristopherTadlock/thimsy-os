@@ -206,15 +206,19 @@ class Session : public Services {
         pc.nanoRunsAsNano = kNanoRunsAsNano;
         vols_ = VolumeManager(pc);
         // The stage's ladder when a module takes the close (the Launch module, STAGE-2), else the
-        // game's group signalled here. Returns how long the shutdown waits for the game.
+        // game's group signalled here (pgid 0: none in front). Returns how long the shutdown waits, 0
+        // with nothing to wait for.
         closeGame_ = [this](int pgid) -> Ms {
             const Ms wait = modules_.closeGame(/*now=*/false);
             if (wait > 0) {
                 // The stage's close: the shutdown also waits for the launch's end (parity-07), when
                 // the Launch module has read the stage's `closed` report and recorded Quick Resume.
-                closeWaitsForLaunch_ = true;
+                // With only apps parked behind the home closing there is no launch to end: tick() asks
+                // the modules about those (stillClosing).
+                closeWaitsForLaunch_ = sup_.launchActive();
                 return wait;
             }
+            if (pgid <= 0) return 0;
             runSup(sup_.quitGame(monoNow(), pgid));
             return kGameCloseWaitMs;
         };
@@ -409,7 +413,8 @@ class Session : public Services {
     bool closeWaitsForLaunch_ = false;
     // The "close game" hook point of the shutdown (OA-17): the stage's ladder through the modules
     // (STAGE-2, W40-D1); with no stage, the game's process group gets SIGCONT and SIGTERM, and
-    // SIGKILL 3 s later. Returns how long the shutdown waits for the game.
+    // SIGKILL 3 s later. Asked at the home too (pgid 0), for the apps parked behind it. Returns how long
+    // the shutdown waits, 0 with nothing to close.
     std::function<Ms(int pgid)> closeGame_;
     // Function + Volume (C-9b): the brightness step (device.json power.brightness_steps).
     int brightnessStep_ = kAndroidBrightnessStep;
@@ -1770,8 +1775,9 @@ std::string Session::setBrightness(int percent) {
 // Every power-off and reboot the session runs (OA-17, CU-SESSION-POWER): the shutdown flag first,
 // then the game closed through the "close game" hook point (closeGame_: the stage's ladder, waited
 // for at most the launch's close_grace_ms and 4 s, STAGE-2; with no stage, the game's group, at most
-// kGameCloseWaitMs), then sync and BusyBox poweroff or reboot (init then runs rcK). Nothing is started
-// again from the first step on.
+// kGameCloseWaitMs), with every app parked behind the home closed by its own ladder beside it (Keep
+// Running; at the home too, where no game is in front), then sync and BusyBox poweroff or reboot (init
+// then runs rcK). Nothing is started again from the first step on.
 void Session::power(Verb v, const std::string& why) {
     const char* what = v == Verb::Reboot ? "reboot" : "poweroff";
     if (sup_.shuttingDown()) return;
@@ -1780,9 +1786,9 @@ void Session::power(Verb v, const std::string& why) {
     kmsg(std::string(what) + " requested" + (why == "requested" ? std::string() : " (" + why + ")"));
     shutdownVerb_ = v;
     const int pg = gamePgid();
-    if (pg > 0 && closeGame_) {
-        log("closing the game (group " + std::to_string(pg) + ") before the " + what);
-        const Ms wait = closeGame_(pg);
+    if (pg > 0) log("closing the game (group " + std::to_string(pg) + ") before the " + what);
+    const Ms wait = closeGame_ ? closeGame_(pg) : 0;
+    if (wait > 0) {
         const Ms now = monoNow();
         shutdownWaiting_ = true;
         shutdownWaitUntil_ = now + wait;
@@ -2285,7 +2291,7 @@ void Session::tick() {
     runPowerWatch(now);
     runSup(sup_.onTick(now));
     if (shutdownWaiting_ && now >= shutdownPollAt_) {
-        if (gamePgid() <= 0 && !closeWaitsForLaunch_) {
+        if (gamePgid() <= 0 && !closeWaitsForLaunch_ && !modules_.stillClosing()) {
             log("the game has ended: going on with the shutdown");
             finishShutdown();
         } else if (now >= shutdownWaitUntil_) {

@@ -149,8 +149,8 @@ class ALaunchThroughTheStage(LaunchCase):
         self.assertEqual(self.prop("sys.thimsy.game.definition"), "fakeemu")
         # Each joined its own cgroup before exec ("0" into cgroup.procs).
         self.assertEqual(self.r.read("/sys/fs/cgroup/thimsy/launch-1/stage/cgroup.procs"), "0")
+        wait_for(self.game_line, what="the game's own note")   # the stage may hear of the game before it joined
         self.assertEqual(self.r.read("/sys/fs/cgroup/thimsy/launch-1/game/cgroup.procs"), "0")
-        wait_for(self.game_line, what="the game's own note")
         self.assertEqual(self.game_line(),
                          "fake-game /storage/G/a.rom SDL_VIDEODRIVER=kmsdrm OVERLAY=/run/thimsy/overlay.sock "
                          "GALLIUM=softpipe LANG=en_US.UTF-8")
@@ -259,6 +259,49 @@ class APowerOffWaitsForTheStagesReport(LaunchCase):
         self.assertIn("poweroff-persist persist.gammaos.nano.qr_prepared=1", cmds)
         self.assertIn("Launch: the stage closed the game: graceful", self.log())
         self.assertEqual(len(self.ran("thimsy-nano")), 1)   # nothing starts again in a shutdown
+
+
+# A stage that has not asked for its game yet: at `close` it takes half a second, then exits.
+FAKE_STAGE_NO_GAME = r"""#!/usr/bin/env python3
+import os, socket, sys, time
+R = os.environ["THIMSY_ROOT"]
+def note(s):
+    with open(R + "/commands.log", "a") as f:
+        f.write(s + "\n")
+s = socket.socket(fileno=3)
+s.send(b"hello 1")
+note("stage-ready")
+while True:
+    text = s.recv(256).decode()
+    note("stage-got " + (text or "eof"))
+    if text in ("", "close"):
+        break
+time.sleep(0.5)
+note("stage-exits")
+sys.exit(0)
+"""
+
+
+class APowerOffWithNoGameInFront(LaunchCase):
+    """A power-off while no game has a pid: the launch's stage is asked to close and waited for all the same.
+    The same path closes the apps parked behind the home, which need a display lease and so are played by
+    launch_test (KeepRunningTest)."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        prepare_launch(r, "fakeemu", with_stage=True)
+        r.tool("thimsy-stage", FAKE_STAGE_NO_GAME)
+
+    def test_the_stage_is_closed_before_the_power_off(self):
+        wait_for(lambda: self.ran("stage-ready"), what="the stage")
+        self.assertEqual(self.prop("sys.thimsy.game.pid"), "")
+        self.set_prop("sys.powerctl", "shutdown,userrequested")
+        wait_for(lambda: self.ran("poweroff"), what="poweroff")
+        cmds = self.commands()
+        off = next(i for i, c in enumerate(cmds) if c.split(" ")[0] == "poweroff")
+        self.assertIn("stage-got close", cmds)
+        self.assertIn("stage-exits", cmds[:off])
+        self.assertEqual(self.nano_starts(), 1)   # nothing starts again in a shutdown
 
 
 class ALaunchWithNoStage(LaunchCase):

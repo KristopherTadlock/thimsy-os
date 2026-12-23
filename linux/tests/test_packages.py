@@ -574,8 +574,8 @@ class CommittedRecipes(unittest.TestCase):
 
     def test_seedlessds_recipe(self):
         # parity-17 (CU-SEEDLESS-LINUX): the app fork's linux/ frontend, its submodules (the core fork
-        # and Lua) in the git tarball, the core's third-party archives as pinned downloads with the
-        # core's own SHA-256 pins, the Linux platform layer and no PGO.
+        # with Lua, Dear ImGui, rcheevos) in the git tarball, the core's third-party archives as pinned
+        # downloads with the core's own SHA-256 pins, the Linux platform layer and no PGO.
         r = lp.Recipe(LINUX / "package/seedlessds/seedlessds.mk").vars
         self.assertEqual(r["SEEDLESSDS_SITE"], "https://github.com/KristopherTadlock/SeedlessDS.git")
         self.assertEqual(r["SEEDLESSDS_SITE_METHOD"], "git")
@@ -587,17 +587,23 @@ class CommittedRecipes(unittest.TestCase):
         self.assertFalse([w for w in self.report.pending if w.startswith("seedlessds:")])
         mk = (LINUX / "package/seedlessds/seedlessds.mk").read_text(encoding="utf-8")
         core = re.search(r"\(SEEDLESS_PLATFORM=linux\): core\n# ([0-9a-f]{40}) ", mk).group(1)
-        for dep in ("thimsy-sdl2", "libegl", "libgles", "zlib"):
+        for dep in ("host-pkgconf", "host-python3", "thimsy-sdl2", "libegl", "libgles", "libcurl", "zlib"):
             self.assertIn(dep, r["SEEDLESSDS_DEPENDENCIES"].split())
         for opt in ("-DSEEDLESS_PLATFORM=linux", "-DSEEDLESS_THIRD_PARTY_DIR=$(@D)/third-party-dl", "-DSEEDLESS_PGO=OFF"):
             self.assertIn(opt, r["SEEDLESSDS_CONF_OPTS"])
         for name in ("GPL-3.0-or-later", "GPL-2.0-or-later", "LGPL-3.0", "MIT", "BSD-2-Clause", "BSD-3-Clause",
-                     "Apache-2.0", "Public Domain"):
+                     "Apache-2.0", "OFL-1.1", "Zlib", "Public Domain"):
             self.assertIn(name + " (", r["SEEDLESSDS_LICENSE"])
         hashes = (LINUX / "package/seedlessds/seedlessds.hash").read_text(encoding="utf-8")
         self.assertIn("SeedlessDS-Core " + core, hashes)
         files = r["SEEDLESSDS_LICENSE_FILES"].split()
         self.assertEqual(len(files), len(set(files)))
+        for sub in ("core", "core/third_party/lua", "linux/third_party/imgui", "app/src/main/cpp/rcheevos"):
+            self.assertTrue([f for f in files if f.startswith(sub + "/")], sub)   # each submodule's own text
+        # A hash file line for a commit or a licence the recipe no longer names is a leftover.
+        self.assertEqual(sorted(re.findall(r"(?m)^sha256  \S+  (\S+)$", hashes)),
+                         sorted(files + ["seedlessds-%s-git4.tar.gz" % r["SEEDLESSDS_VERSION"]] +
+                                [u.rsplit("/", 1)[1] for u in r["SEEDLESSDS_EXTRA_DOWNLOADS"].split()]))
         for f in files + ["seedlessds-%s-git4.tar.gz" % r["SEEDLESSDS_VERSION"]]:
             self.assertRegex(hashes, r"(?m)^sha256  [0-9a-f]{64}  %s$" % re.escape(f))
         for url, sha in (("https://www.libarchive.org/downloads/libarchive-3.8.9.tar.xz",
@@ -612,6 +618,16 @@ class CommittedRecipes(unittest.TestCase):
         self.assertIn('source "$BR2_EXTERNAL_THIMSY_PATH/package/seedlessds/Config.in"', cfg)
         config = (LINUX / "package/seedlessds/Config.in").read_text(encoding="utf-8")
         self.assertIn("depends on BR2_PACKAGE_THIMSY_SDL2", config)
+        # RetroAchievements needs libcurl with TLS and the certificates; Chinese and Japanese text needs
+        # thimsy-fonts' font under the name the program is built with.
+        for sym in ("LIBCURL", "CA_CERTIFICATES", "THIMSY_FONTS", "ZLIB"):
+            self.assertRegex(config, r"(?m)^\tselect BR2_PACKAGE_%s\b" % sym)
+        self.assertRegex((LINUX / "configs/fragments/userland.fragment").read_text(encoding="utf-8"),
+                         r"(?m)^BR2_PACKAGE_LIBCURL_OPENSSL=y$")
+        fonts = (LINUX / "package/thimsy-fonts/thimsy-fonts.mk").read_text(encoding="utf-8")
+        folder = re.search(r"(?m)^THIMSY_FONTS_DIR = (\S+)$", fonts).group(1)
+        self.assertIn(",NotoSansCJK-Regular.ttc)", fonts)
+        self.assertIn("-DSEEDLESS_CJK_FONT=%s/NotoSansCJK-Regular.ttc" % folder, r["SEEDLESSDS_CONF_OPTS"].split())
         frag = (LINUX / "configs/fragments/features/seedlessds.fragment").read_text(encoding="utf-8")
         self.assertRegex(frag, r"(?m)^BR2_PACKAGE_SEEDLESSDS=y$")
         self.assertNotRegex(frag, r"(?m)^# tiers:")

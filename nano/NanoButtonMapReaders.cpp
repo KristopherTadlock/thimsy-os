@@ -4013,8 +4013,8 @@ constexpr SeedlessSdlKey kSeedlessSdlKeys[] = {
     {Sdl::A, "a", 96},                  {Sdl::B, "b", 97},
     {Sdl::X, "x", 99},                  {Sdl::Y, "y", 100},
     {Sdl::LShoulder, "leftshoulder", 102}, {Sdl::RShoulder, "rightshoulder", 103},
-    // Digital only: with _AnalogTriggers off the frontend sends 104/105 past half travel, as Android
-    // does with persist.gammaos.gamepad.digital_triggers=1 (CU-SEEDLESS-LINUX-4).
+    // Past half travel, as Android does with persist.gammaos.gamepad.digital_triggers=1
+    // (CU-SEEDLESS-LINUX-4).
     {Sdl::LTrigger, "lefttrigger", 104}, {Sdl::RTrigger, "righttrigger", 105},
     {Sdl::LStick, "leftstick", 106},    {Sdl::RStick, "rightstick", 107},
     {Sdl::Start, "start", 108},         {Sdl::Back, "back", 109},
@@ -4061,13 +4061,21 @@ ReadResult readSeedlessDs(const ReaderEnv& env, const Context&) {
     static const int kDef[12] = {19, 20, 21, 22, 96, 97, 99, 100, 102, 103, 108, 109};
     const int profile = std::clamp(p.getInt("_KeyMapId", 0), 0, 2);
     const bool old = p.getInt("_KeyMapVer", 0) < 2;   // the app erases every k_ key then
-    const std::string pre = profile == 0 ? "k_" : "p" + std::to_string(profile) + "_k_";
-    std::set<int> taken;   // the first in list order wins
-    for (int i = 0; i < 12; i++) {
+    const std::string pre = profile == 0 ? "" : "p" + std::to_string(profile) + "_";
+    // Two DS keys can have one key code: a key the app's key map screen took a button from falls back to
+    // its default, which may be that button. The first in the app's own order (KeyMap.buttons, and the
+    // Linux program's keymap_read) has it: the buttons, then the D-pad.
+    static const int kOrder[12] = {4, 5, 6, 7, 8, 9, 10, 11, 0, 1, 2, 3};
+    std::set<int> taken;
+    for (const char* ds : kDs) bindFor(&res.binds, ds);   // the rows' order stays
+    for (int i : kOrder) {
         EmuBind* b = bindFor(&res.binds, kDs[i]);
-        const int code = old ? kDef[i] : p.getInt(pre + std::to_string(i), kDef[i]);
+        const int code = old ? kDef[i] : p.getInt(pre + "k_" + std::to_string(i), kDef[i]);
         if (code > 0 && taken.insert(code).second) addAll(&b->in, seedlessKeyIn(env.paths, code));
     }
+    // The functions (fast forward, quick save ...) are no rows here; a code one has is still taken.
+    std::set<int> functions;
+    for (int i = 1; i <= 9; i++) functions.insert(p.getInt(pre + "s_" + std::to_string(i), -1));
     // Fixed in code: the stick and the hat drive the D-pad; L2/R2 press L/R with _AnalogTriggers.
     static const struct { int i; int axis; int dir; } kFixed[] = {
         {0, aaxis::kY, -1}, {1, aaxis::kY, 1}, {2, aaxis::kX, -1}, {3, aaxis::kX, 1},
@@ -4084,14 +4092,16 @@ ReadResult readSeedlessDs(const ReaderEnv& env, const Context&) {
                                                               : data + "/shared_prefs/seedless_config.xml";
     const bool analogTriggers = !readAppFile(env, prefs, &cfg, appdef::kMaxSettingsFile) ||
                                 parsePrefs(cfg).get("_AnalogTriggers", "true") != "false";
-    if (analogTriggers) {
-        if (sdl) {
-            addAll(&bindFor(&res.binds, "btn-l")->in, sdlInputs(Sdl::LTrigger));
-            addAll(&bindFor(&res.binds, "btn-r")->in, sdlInputs(Sdl::RTrigger));
-        } else {
-            addIn(&bindFor(&res.binds, "btn-l")->in, Input::axis(aaxis::kLTrigger, 1));
-            addIn(&bindFor(&res.binds, "btn-r")->in, Input::axis(aaxis::kRTrigger, 1));
-        }
+    static const struct { const char* ds; int code; Sdl element; int axis; } kTriggers[] = {
+        {"btn-l", 104, Sdl::LTrigger, aaxis::kLTrigger}, {"btn-r", 105, Sdl::RTrigger, aaxis::kRTrigger}};
+    for (const auto& t : kTriggers) {
+        if (!analogTriggers) break;
+        // The Android app reads the axis whatever key 104/105 does: a pad may send both. The Linux
+        // program gets one event for a trigger, and a trigger with a bind is that bind alone.
+        if (env.paths.seedlessBoundTriggerIsNoShoulder && (taken.count(t.code) || functions.count(t.code))) continue;
+        std::vector<Input>* in = &bindFor(&res.binds, t.ds)->in;
+        if (sdl) addAll(in, sdlInputs(t.element));
+        else addIn(in, Input::axis(t.axis, 1));
     }
     if (profile) res.notes.push_back("Key map profile " + std::to_string(profile + 1));
     return res;
