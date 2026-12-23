@@ -3451,6 +3451,7 @@
  "%s: %s could not be installed": "%s: %s을(를) 설치할 수 없습니다",
  "%s not installed": "%s 설치 안 됨",
  "%s has no folder set up yet; its files were skipped": "%s의 폴더가 아직 설정되지 않아 해당 파일을 건너뛰었습니다",
+ "%s is still open, so it was not set up. Close it, then install again.": "%s이(가) 아직 열려 있어 설정되지 않았습니다. 닫은 후 다시 설치하세요.",
  "MAME 2003-Plus reads BIOS zips from the game's folder: copy them there for it.": "MAME 2003-Plus는 게임 폴더에서 BIOS zip을 읽습니다. 그곳에 복사하세요.",
  "%d other files were not recognised: %s": "다른 파일 %d개를 인식하지 못했습니다: %s",
  "Checked by ARMSX2": "ARMSX2가 확인",

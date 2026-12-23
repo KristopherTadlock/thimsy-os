@@ -1223,6 +1223,10 @@ private:
     // Background" actions still stop it.
     bool backgroundHas(const std::string& pkg);
     void backgroundSet(const std::string& pkg, bool enable);
+    // Whether an emulator is open behind the home, maybe with a game that is not saved: a BIOS install
+    // leaves it alone (nanobios::Env::keptOpen). A process Android only keeps in memory after its app was
+    // closed does not count. Any thread but the render thread (a process list, on Android dumpsys).
+    static bool appLeftOpen(const std::string& pkg);
     // Pinned apps: a Game-home shortcut list of user-chosen apps. Package-keyed, stored in the
     // same ~91-char-safe indexed sysprop list infra as primary_pkgs (persist.gammaos.nano.pinned_pkgs).
     bool isAppPinned(const std::string& pkg);         // package is in persist.gammaos.nano.pinned_pkgs

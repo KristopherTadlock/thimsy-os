@@ -3453,6 +3453,7 @@
  "%s: %s could not be installed": "%s: kohdetta %s ei voitu asentaa",
  "%s not installed": "%s ei asennettu",
  "%s has no folder set up yet; its files were skipped": "%s: kansiota ei ole vielä määritetty; tiedostot ohitettiin",
+ "%s is still open, so it was not set up. Close it, then install again.": "%s on vielä auki, joten sitä ei määritetty. Sulje se ja asenna uudelleen.",
  "MAME 2003-Plus reads BIOS zips from the game's folder: copy them there for it.": "MAME 2003-Plus lukee BIOS-zipit pelin kansiosta: kopioi ne sinne.",
  "%d other files were not recognised: %s": "%d muuta tiedostoa jäi tunnistamatta: %s",
  "Checked by ARMSX2": "ARMSX2 tarkistaa",

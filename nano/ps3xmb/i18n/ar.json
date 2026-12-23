@@ -3453,6 +3453,7 @@
  "%s: %s could not be installed": "%s: تعذّر تثبيت %s",
  "%s not installed": "%s غير مثبّت",
  "%s has no folder set up yet; its files were skipped": "لم يُعدّ مجلد لـ %s بعد؛ تم تخطي ملفاته",
+ "%s is still open, so it was not set up. Close it, then install again.": "%s لا يزال مفتوحًا، لذا لم يتم إعداده. أغلقه ثم ثبّت مرة أخرى.",
  "MAME 2003-Plus reads BIOS zips from the game's folder: copy them there for it.": "يقرأ MAME 2003-Plus ملفات zip الخاصة بـ BIOS من مجلد اللعبة: انسخها إلى هناك.",
  "%d other files were not recognised: %s": "ملفات أخرى لم يُتعرّف عليها (%d): %s",
  "Checked by ARMSX2": "يتحقق منه ARMSX2",

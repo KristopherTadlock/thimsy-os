@@ -3451,6 +3451,7 @@
  "%s: %s could not be installed": "%s: %s yüklenemedi",
  "%s not installed": "%s yüklenmedi",
  "%s has no folder set up yet; its files were skipped": "%s için henüz klasör ayarlanmadı; dosyaları atlandı",
+ "%s is still open, so it was not set up. Close it, then install again.": "%s hâlâ açık, bu yüzden ayarlanmadı. Kapatıp yeniden yükleyin.",
  "MAME 2003-Plus reads BIOS zips from the game's folder: copy them there for it.": "MAME 2003-Plus BIOS zip dosyalarını oyunun klasöründen okur: onları oraya kopyalayın.",
  "%d other files were not recognised: %s": "Diğer %d dosya tanınmadı: %s",
  "Checked by ARMSX2": "ARMSX2 tarafından denetlenir",

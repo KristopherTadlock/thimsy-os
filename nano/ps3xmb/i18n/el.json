@@ -3453,6 +3453,7 @@
  "%s: %s could not be installed": "%s: δεν ήταν δυνατή η εγκατάσταση του %s",
  "%s not installed": "Το %s δεν εγκαταστάθηκε",
  "%s has no folder set up yet; its files were skipped": "Το %s δεν έχει ακόμη ρυθμισμένο φάκελο· τα αρχεία του παραλείφθηκαν",
+ "%s is still open, so it was not set up. Close it, then install again.": "Το %s είναι ακόμη ανοιχτό, γι' αυτό δεν ρυθμίστηκε. Κλείστε το και εγκαταστήστε ξανά.",
  "MAME 2003-Plus reads BIOS zips from the game's folder: copy them there for it.": "Το MAME 2003-Plus διαβάζει τα zip του BIOS από τον φάκελο του παιχνιδιού: αντιγράψτε τα εκεί.",
  "%d other files were not recognised: %s": "%d ακόμη αρχεία δεν αναγνωρίστηκαν: %s",
  "Checked by ARMSX2": "Ελέγχεται από το ARMSX2",

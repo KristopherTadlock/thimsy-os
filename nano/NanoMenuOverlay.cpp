@@ -68,6 +68,7 @@
 #include "NanoFocus.h"        // who has focus when the overlay is raised
 #include "NanoRescueShm.h"    // the heartbeat nano-rescue watches
 #include "NanoOskText.h"   // wipe: the typed text may be a password
+#include "NanoPkgList.h"   // Keep Running in Background's list
 #include "platform/seams/Apps.h"           // force-stops (CU-W40-C1)
 #include "platform/seams/Keyboards.h"      // the input-method switches (CU-W40-C1)
 #include "platform/seams/LaunchWatch.h"    // the launch guard's facts (CU-W40-C3)
@@ -2711,6 +2712,17 @@ static bool overlayHasForegroundService(const std::string& pkg) {
         if (strstr(line, "isForeground=true")) fg = true;   // keep reading so dumpsys never sees a broken pipe
     pclose(f);
     return fg;
+}
+
+bool NanoMenu::appLeftOpen(const std::string& pkg) {
+    if (!nanoplat::get().launcher->runningEmulators().count(pkg)) return false;
+    if (nanoplat::get().pause->parks()) return true;   // Linux: a parked launch, or the game in front
+    // Android: Keep Running in Background, on the second screen, in front, or at work in the background.
+    return nanoPkgListHas(keeprule::kBackgroundPkgsKey, pkg)
+           || android::base::GetProperty("sys.gammaos.nano.panel_app", "") == pkg
+           || (property_get_bool("sys.gammaos.nano.app_launched", false)
+               && android::base::GetProperty("sys.gammaos.nano.launch_app", "") == pkg)
+           || overlayHasForegroundService(pkg);
 }
 
 // Run a shell command and return its trimmed stdout (first use: pm path / settings).

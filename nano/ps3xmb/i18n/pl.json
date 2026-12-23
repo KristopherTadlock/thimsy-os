@@ -3451,6 +3451,7 @@
  "%s: %s could not be installed": "%s: nie można zainstalować %s",
  "%s not installed": "Nie zainstalowano: %s",
  "%s has no folder set up yet; its files were skipped": "%s nie ma jeszcze ustawionego folderu; jego pliki pominięto",
+ "%s is still open, so it was not set up. Close it, then install again.": "%s jest nadal otwarty, więc nie został skonfigurowany. Zamknij go i zainstaluj ponownie.",
  "MAME 2003-Plus reads BIOS zips from the game's folder: copy them there for it.": "MAME 2003-Plus odczytuje pliki zip z BIOS-em z folderu gry: skopiuj je tam.",
  "%d other files were not recognised: %s": "Nie rozpoznano innych plików (%d): %s",
  "Checked by ARMSX2": "Sprawdzany przez ARMSX2",

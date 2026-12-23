@@ -3451,6 +3451,7 @@
  "%s: %s could not be installed": "%s：無法安裝 %s",
  "%s not installed": "%s 未安裝",
  "%s has no folder set up yet; its files were skipped": "%s 尚未設定資料夾，已略過其檔案",
+ "%s is still open, so it was not set up. Close it, then install again.": "%s 仍在執行，因此未進行設定。請關閉它，然後重新安裝。",
  "MAME 2003-Plus reads BIOS zips from the game's folder: copy them there for it.": "MAME 2003-Plus 會從遊戲所在的資料夾讀取 BIOS zip：請將它們複製到那裡。",
  "%d other files were not recognised: %s": "另有 %d 個檔案無法辨識：%s",
  "Checked by ARMSX2": "由 ARMSX2 檢查",

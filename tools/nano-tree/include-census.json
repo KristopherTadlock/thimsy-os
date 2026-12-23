@@ -1240,6 +1240,7 @@
     "nano:NanoOskText.h",
     "nano:NanoOverlayPause.h",
     "nano:NanoOverlayRaise.h",
+    "nano:NanoPkgList.h",
     "nano:NanoPlatform.h",
     "nano:NanoPowerHold.h",
     "nano:NanoRescueShm.h",

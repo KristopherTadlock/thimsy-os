@@ -3451,6 +3451,7 @@
  "%s: %s could not be installed": "%s: %s kon niet worden geïnstalleerd",
  "%s not installed": "%s niet geïnstalleerd",
  "%s has no folder set up yet; its files were skipped": "%s heeft nog geen map ingesteld; de bestanden zijn overgeslagen",
+ "%s is still open, so it was not set up. Close it, then install again.": "%s is nog open en is daarom niet ingesteld. Sluit het en installeer opnieuw.",
  "MAME 2003-Plus reads BIOS zips from the game's folder: copy them there for it.": "MAME 2003-Plus leest BIOS-zips uit de map van de game: kopieer ze daarheen.",
  "%d other files were not recognised: %s": "%d andere bestanden zijn niet herkend: %s",
  "Checked by ARMSX2": "Gecontroleerd door ARMSX2",

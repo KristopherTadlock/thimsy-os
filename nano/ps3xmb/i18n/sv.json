@@ -3453,6 +3453,7 @@
  "%s: %s could not be installed": "%s: %s kunde inte installeras",
  "%s not installed": "%s inte installerad",
  "%s has no folder set up yet; its files were skipped": "%s har ingen mapp än; dess filer hoppades över",
+ "%s is still open, so it was not set up. Close it, then install again.": "%s är fortfarande öppen och ställdes därför inte in. Stäng den och installera igen.",
  "MAME 2003-Plus reads BIOS zips from the game's folder: copy them there for it.": "MAME 2003-Plus läser BIOS-zip-filer från spelets mapp: kopiera dem dit.",
  "%d other files were not recognised: %s": "%d andra filer kändes inte igen: %s",
  "Checked by ARMSX2": "Kontrolleras av ARMSX2",

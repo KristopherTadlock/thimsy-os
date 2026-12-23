@@ -3453,6 +3453,7 @@
  "%s: %s could not be installed": "%s: לא ניתן היה להתקין את %s",
  "%s not installed": "%s לא הותקן",
  "%s has no folder set up yet; its files were skipped": "ל-%s עדיין לא הוגדרה תיקייה; הקבצים שלו דולגו",
+ "%s is still open, so it was not set up. Close it, then install again.": "%s עדיין פתוח ולכן לא הוגדר. סגור אותו והתקן שוב.",
  "MAME 2003-Plus reads BIOS zips from the game's folder: copy them there for it.": "MAME 2003-Plus קורא קובצי zip של BIOS מהתיקייה של המשחק: העתק אותם לשם.",
  "%d other files were not recognised: %s": "%d קבצים נוספים לא זוהו: %s",
  "Checked by ARMSX2": "נבדק על ידי ARMSX2",

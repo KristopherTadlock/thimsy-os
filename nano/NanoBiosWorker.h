@@ -92,6 +92,10 @@ struct Env {
     std::function<void()> wakeThrottled;   // progress
     // Free space instead of statvfs: false = not known.
     std::function<bool(const std::string& path, uint64_t* blockSize, uint64_t* avail)> freeSpace;
+    // Whether an emulator (its Android package) was left open behind the home, maybe with a game that is
+    // not saved: it is not stopped and its settings are not written (it would write its own over them as
+    // it closes). Its files still go in; the report says so and the next install sets it. Unset: none is.
+    std::function<bool(const std::string& pkg)> keptOpen;
 };
 
 // One install (folder: the chosen folder) or reinstall from the manifest (raConfig: the retroarch.cfg

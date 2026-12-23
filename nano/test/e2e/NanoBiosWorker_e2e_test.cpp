@@ -1349,3 +1349,95 @@ TEST_F(GcXboxE2e, AReinstallWhoseCopyFailsStaysPending) {
   EXPECT_EQ(lynx, get(raSystem + "/lynxboot.img"));
   EXPECT_FALSE(exists(root + kReinstallMarker));
 }
+
+// ---- PR 160 round nine: an emulator left open behind the home (Env::keptOpen) ----
+
+// Its game may not be saved: it is neither stopped nor given a setting, and the report says so. The BIOS
+// goes in, and the next install, with it closed, makes the setting.
+TEST_F(BiosE2e, AnOpenEmulatorIsLeftAloneAndSetUpByTheNextInstall) {
+  const std::string armsx2 = root + "/data/data/com.armsx2/shared_prefs/ARMSX2.xml", was = get(armsx2);
+  env.keptOpen = [](const std::string& pkg) { return pkg == "com.armsx2"; };
+  InstallProgress p = install();
+  EXPECT_EQ(ps2, get(armsx2Bios + "/my-ps2.bin")) << allLines(p);
+  EXPECT_EQ(was, get(armsx2)) << allLines(p);
+  EXPECT_EQ((std::set<std::string>{"org.scummvm.scummvm"}), rec.forceStopped());   // the others as before
+  EXPECT_TRUE(hasLine(p, "ARMSX2 is still open, so it was not set up.")) << allLines(p);
+  EXPECT_FALSE(hasLine(p, "ScummVM is still open")) << allLines(p);
+
+  env.keptOpen = [](const std::string&) { return false; };
+  p = install();
+  EXPECT_NE(std::string::npos, get(armsx2).find("files/bios/my-ps2.bin</string>")) << allLines(p);
+  EXPECT_EQ(1u, rec.forceStopped().count("com.armsx2"));
+  EXPECT_FALSE(hasLine(p, "still open")) << allLines(p);
+}
+
+TEST_F(BiosE2e, AnOpenScummVmOrM64PlusFzIsLeftAlone) {
+  const std::string ini = root + "/data/data/org.scummvm.scummvm/files/scummvm.ini", iniWas = get(ini);
+  const std::string mupen = root + "/data/data/org.mupen64plusae.v3.fzurita/shared_prefs/org.mupen64plusae.v3.fzurita_preferences.xml";
+  mkdirs(media + "/Android/data/org.mupen64plusae.v3.fzurita/files");
+  fake64dd(&catalog, &sha, folder);
+  env.keptOpen = [](const std::string& pkg) { return pkg != "com.armsx2"; };
+  InstallProgress p = install();
+  EXPECT_EQ(iniWas, get(ini)) << allLines(p);
+  EXPECT_EQ("<map />\n", get(mupen)) << allLines(p);
+  EXPECT_EQ((std::set<std::string>{"com.armsx2"}), rec.forceStopped());
+  EXPECT_TRUE(hasLine(p, "ScummVM is still open")) << allLines(p);
+  EXPECT_TRUE(hasLine(p, "M64Plus FZ is still open")) << allLines(p);
+
+  env.keptOpen = nullptr;
+  p = install();
+  EXPECT_NE(std::string::npos, get(ini).find("extrapath=")) << allLines(p);
+  EXPECT_NE(std::string::npos, get(mupen).find("japanIdlPath64dd")) << allLines(p);
+}
+
+TEST_F(SaturnE2e, AnOpenYabaSanshiro2IsLeftAlone) {
+  const std::string eur = fake("mpr-17933.bin", 64);
+  env.keptOpen = [](const std::string& pkg) { return pkg == "org.devmiyax.yabasanshioro2"; };
+  const InstallProgress p = install();
+  EXPECT_EQ(eur, get(bios + "/mpr-17933.bin")) << allLines(p);
+  EXPECT_FALSE(exists(prefsPath)) << allLines(p);
+  EXPECT_EQ(0u, rec.forceStopped().count("org.devmiyax.yabasanshioro2"));
+  EXPECT_TRUE(hasLine(p, "YabaSanshiro 2 is still open")) << allLines(p);
+}
+
+// Linux: a parked program would write its settings over this one as it closes.
+TEST_F(SaturnLinuxE2e, AParkedYabaSanshiro2KeepsItsSettingsFile) {
+  fake("mpr-17933.bin", 65);
+  mkdirs(bios);
+  put(ini, "filter=7\n");
+  env.keptOpen = [](const std::string& pkg) { return pkg == "org.devmiyax.yabasanshioro2"; };
+  InstallProgress p = install();
+  EXPECT_EQ("filter=7\n", get(ini)) << allLines(p);
+  EXPECT_TRUE(hasLine(p, "YabaSanshiro 2 is still open")) << allLines(p);
+  env.keptOpen = nullptr;
+  p = install();
+  EXPECT_NE(std::string::npos, get(ini).find("bios=mpr-17933.bin")) << allLines(p);
+}
+
+// Vita3K installs its firmware itself, so an open one is not restarted for it.
+TEST_F(BiosE2e, AnOpenVita3kIsNotRestarted) {
+  put(root + "/data/system/packages.list", get(root + "/data/system/packages.list") +
+      "org.vita3k.emulator 10112 0 /data/user/0/org.vita3k.emulator default 3003\n");
+  mkdirs(root + "/data/data/org.vita3k.emulator");
+  mkdirs(media + "/Android/data/org.vita3k.emulator/files");
+  env.keptOpen = [](const std::string& pkg) { return pkg == "org.vita3k.emulator"; };
+  const InstallProgress p = install();
+  for (const auto& c : rec.calls)
+    for (const auto& a : c) EXPECT_EQ(std::string::npos, a.find("vita3k")) << a;
+  EXPECT_FALSE(exists(root + "/data/data/org.vita3k.emulator/shared_prefs")) << allLines(p);
+  EXPECT_TRUE(hasLine(p, "Vita3K is still open")) << allLines(p);
+  EXPECT_TRUE(hasLine(p, "could not be installed")) << allLines(p);
+}
+
+// A reinstall after a move that found an emulator open stays pending: the next start sets it.
+TEST_F(BiosE2e, AReinstallThatFoundAnEmulatorOpenStaysPending) {
+  env.keptOpen = [](const std::string& pkg) { return pkg == "com.armsx2"; };
+  install();
+  put(root + kReinstallMarker, "");
+  install(true);
+  EXPECT_TRUE(exists(root + kReinstallMarker));
+  env.keptOpen = nullptr;
+  install(true);
+  EXPECT_FALSE(exists(root + kReinstallMarker));
+  EXPECT_NE(std::string::npos, get(root + "/data/data/com.armsx2/shared_prefs/ARMSX2.xml").find("my-ps2.bin"));
+}

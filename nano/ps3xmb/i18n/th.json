@@ -3453,6 +3453,7 @@
  "%s: %s could not be installed": "%s: ติดตั้ง %s ไม่ได้",
  "%s not installed": "ไม่ได้ติดตั้ง %s",
  "%s has no folder set up yet; its files were skipped": "%s ยังไม่ได้ตั้งค่าโฟลเดอร์ จึงข้ามไฟล์ไป",
+ "%s is still open, so it was not set up. Close it, then install again.": "%s ยังเปิดอยู่ จึงยังไม่ได้ตั้งค่า ปิดแล้วติดตั้งอีกครั้ง",
  "MAME 2003-Plus reads BIOS zips from the game's folder: copy them there for it.": "MAME 2003-Plus อ่านไฟล์ zip ของ BIOS จากโฟลเดอร์ของเกม ให้คัดลอกไปไว้ที่นั่น",
  "%d other files were not recognised: %s": "ไม่รู้จักไฟล์อื่นอีก %d ไฟล์: %s",
  "Checked by ARMSX2": "ARMSX2 เป็นผู้ตรวจสอบ",
