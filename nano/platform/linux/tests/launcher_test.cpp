@@ -534,6 +534,7 @@ TEST_F(LauncherTest, StartAndLeaveLeavesTheGameRunning) {
     EXPECT_FALSE(l->childRunning());            // no longer this launcher's to poll
     EXPECT_FALSE(l->pollChild().has_value());
     EXPECT_EQ(display.joined(), "release");
+    EXPECT_TRUE(requests.empty());              // started here: the session is not asked to start it too
     EXPECT_EQ(kill(pid, 0), 0);                 // still running
     EXPECT_TRUE(l->launch(core(), &err)) << err;  // the next Nano's launch is not refused here
     EXPECT_EQ(l->startAndLeave(nullptr, &err), Leave::Started) << err;
@@ -1036,6 +1037,7 @@ TEST(LauncherPlan, StandaloneFromItsDefinition) {
     for (const char* p : {"org.ppsspp.ppssppgold", "ppsspp", "emu:ppsspp"}) {
         ASSERT_TRUE(nanolinux::launcher::planFor(packageRequest(p, rom), defs, context(), &plan, &err)) << p << err;
         EXPECT_EQ(plan.definition, "ppsspp") << p;
+        EXPECT_EQ(plan.package, p);   // as asked: the screen turn and Dual-Stack go by it
     }
     // The app alone (the Apps list): no {file.path}.
     ASSERT_TRUE(nanolinux::launcher::planFor(packageRequest("org.ppsspp.ppsspp", ""), defs, context(), &plan, &err));
@@ -1868,8 +1870,7 @@ TEST_F(LauncherTest, QuickResumeAtEachLaunch) {
     std::unique_ptr<LinuxLauncher> l = make();
     std::string err;
     auto launchOnce = [&]() {
-        ASSERT_TRUE(launchNow(*l, core(), &err)) << err;
-        ASSERT_TRUE(nanolinux::launcher::waitForChild(*l, 5).has_value());
+        return launchNow(*l, core(), &err) && nanolinux::launcher::waitForChild(*l, 5).has_value();
     };
     auto appendHas = [&](const std::string& line) {
         return compat_test::readFile(append).find(line) != std::string::npos;
@@ -1878,7 +1879,7 @@ TEST_F(LauncherTest, QuickResumeAtEachLaunch) {
     // The resume launch.
     property_set(kQrClosedKey, "graceful");
     property_set(kLaunchResumeKey, "1");
-    launchOnce();
+    ASSERT_TRUE(launchOnce()) << err;
     EXPECT_TRUE(appendHas("savestate_auto_load = \"true\""));
     EXPECT_TRUE(appendHas("savestate_auto_save = \"true\""));
     EXPECT_EQ(get(kLaunchResumeKey), "");
@@ -1887,21 +1888,21 @@ TEST_F(LauncherTest, QuickResumeAtEachLaunch) {
 
     // The next launch: no auto load.
     property_set(kQrClosedKey, "graceful");
-    launchOnce();
+    ASSERT_TRUE(launchOnce()) << err;
     EXPECT_TRUE(appendHas("savestate_auto_load = \"false\""));
     EXPECT_TRUE(appendHas("savestate_auto_save = \"true\""));
     EXPECT_EQ(get(kQrClosedKey), "");
 
     // Quick Resume off: no auto save, and the session is told.
     property_set("persist.gammaos.nano.quick_resume", "0");
-    launchOnce();
+    ASSERT_TRUE(launchOnce()) << err;
     EXPECT_TRUE(appendHas("savestate_auto_save = \"false\""));
     EXPECT_EQ(get(kLaunchAutosaveKey), "0");
 
     // On, but the platform cannot (no RetroArch marker): the same.
     property_set("persist.gammaos.nano.quick_resume", "1");
     quickResumeCap = false;
-    launchOnce();
+    ASSERT_TRUE(launchOnce()) << err;
     EXPECT_TRUE(appendHas("savestate_auto_save = \"false\""));
     EXPECT_EQ(get(kLaunchAutosaveKey), "0");
     quickResumeCap = true;
@@ -2610,4 +2611,106 @@ TEST_F(LauncherTest, OrientTokenTurnsTheLaunch) {
     unsetenv("THIMSY_APP_ORIENT_FILE");
     property_set("persist.gammaos.nano.orient_mode", "");
     property_set("persist.gammaos.nano.orientation", "");
+}
+
+// The game's file reaches the program as one argument, spaces and all, and the program under its own name.
+TEST_F(LauncherTest, TheChildsArgumentsAreNotSplit) {
+    ASSERT_TRUE(writeExecutable(options.retroarch, "#!/bin/sh\nprintf '%s\\n' \"$#\" \"$0\" \"$@\" > '" + out + "'\n"));
+    std::unique_ptr<LinuxLauncher> l = make();
+    std::string err;
+    const std::string rom = "/storage/1234-ABCD/ROMs/snes/A Game's  Name (USA) $1.sfc";
+    ASSERT_TRUE(launchNow(*l, core(rom), &err)) << err;
+    ASSERT_TRUE(nanolinux::launcher::waitForChild(*l, 5).has_value());
+    EXPECT_EQ(compat_test::readFile(out), "7\n" + options.retroarch + "\n-L\n" + (dir_ / "snes9x_libretro.so") +
+                                                  "\n--config\n" + (dir_ / "retroarch.cfg") + "\n--appendconfig\n" + append +
+                                                  "\n" + rom + "\n");
+}
+
+// The panel was not Nano's any more (threadLoop's exit path gave it up first, the usual case): the
+// game starts all the same, and nothing is taken back.
+TEST_F(LauncherTest, APanelAlreadyGivenUpIsNoReasonNotToStart) {
+    script("exit 0\n");
+    display.releaseOk = false;
+    std::unique_ptr<LinuxLauncher> l = make();
+    std::string err;
+    ASSERT_TRUE(launchNow(*l, core(), &err)) << err;
+    ASSERT_TRUE(nanolinux::launcher::waitForChild(*l, 5).has_value());
+    EXPECT_EQ(display.joined(), "release");
+}
+
+// RetroArch's append config cannot be written: nothing starts, here or in the session, as the pads
+// and the picture's turn would be another launch's.
+TEST_F(LauncherTest, NoLaunchWithoutItsAppendConfig) {
+    using Leave = LinuxLauncher::Leave;
+    script("exit 0\n");
+    options.runDir = dir_ / "a-file";
+    ASSERT_TRUE(writeExecutable(options.runDir, "", 0644));
+    std::unique_ptr<LinuxLauncher> l = make();
+    std::string err;
+    ASSERT_TRUE(l->launch(core(), &err)) << err;
+    EXPECT_FALSE(l->startQueued(&err));
+    EXPECT_NE(err, "");
+    EXPECT_FALSE(l->childRunning());
+    EXPECT_EQ(display.joined(), "");
+    options.start = nanolinux::launcher::Start::HandOff;
+    l = make();
+    ASSERT_TRUE(l->launch(core(), &err)) << err;
+    EXPECT_EQ(l->startAndLeave(nullptr, &err), Leave::NotStarted);
+    EXPECT_TRUE(requests.empty());
+    EXPECT_NE(access(out.c_str(), F_OK), 0);
+}
+
+// Cards written on a PC have GAME.ISO: the type is read in any case.
+TEST(LauncherPlan, AFilesTypeInCapitals) {
+    const emudefs::Definition ppsspp = parseDef(ppssppDef());
+    EXPECT_TRUE(nanolinux::launcher::acceptsContent(ppsspp, ppsspp.launch[0], "", "/storage/A/PSP/GAME.ISO"));
+    EXPECT_FALSE(nanolinux::launcher::acceptsContent(ppsspp, ppsspp.launch[0], "", "/storage/A/PSP/GAME.M3U"));
+}
+
+// {home} is the definition's config folder (Mupen64Plus takes it as an argument).
+TEST(LauncherPlan, HomeIsTheDefinitionsFolder) {
+    const std::vector<emudefs::Definition> defs = {parseDef(R"({"schema": 1, "id": "n64", "name": "N64",
+  "kind": "standalone", "packages": ["com.n64"], "systems": ["n64"], "extensions": [".z64"],
+  "config": {"home": "/storage/.config/n64", "main": "/storage/.config/n64/n64.cfg"},
+  "launch": {"linux": [{"id": "n64", "argv": ["/usr/bin/n64", "--configdir", "{home}", "{file.path}"]}]}})")};
+    LaunchPlan plan;
+    std::string err;
+    ASSERT_TRUE(nanolinux::launcher::planFor(packageRequest("com.n64", "/r/a.z64", "n64"), defs, context(), &plan, &err))
+            << err;
+    EXPECT_EQ(plan.argv, (std::vector<std::string>{"/usr/bin/n64", "--configdir", "/storage/.config/n64", "/r/a.z64"}));
+}
+
+// Every turn a panel can have: ScummVM's own setting for a quarter turn left and a half turn too.
+TEST(LauncherPlan, AConfigRotationHasEveryTurn) {
+    compat_test::ScratchDir d;
+    ASSERT_FALSE(d.path().empty());
+    const std::string home = d / "scummvm";
+    const std::vector<emudefs::Definition> defs = {parseDef(scummvmConfigRotationDef(home))};
+    LaunchPlan plan;
+    std::string err;
+    ASSERT_TRUE(nanolinux::launcher::planFor(packageRequest("org.scummvm.scummvm", ""), defs, context(), &plan, &err))
+            << err;
+    const std::string lock = d / "provision.lock";
+    ASSERT_TRUE(nanolinux::launcher::applyRotationSettings(plan, 90, lock, &err)) << err;
+    EXPECT_EQ(compat_test::readFile(home + "/scummvm.ini"), "[scummvm]\nrotation_mode = 270\n");
+    ASSERT_TRUE(nanolinux::launcher::applyRotationSettings(plan, 180, lock, &err)) << err;
+    EXPECT_EQ(compat_test::readFile(home + "/scummvm.ini"), "[scummvm]\nrotation_mode = 180\n");
+}
+
+// A definition's program may be a link (/usr/bin/ppsspp to PPSSPPSDL): /proc names the file it leads
+// to, and the emulator still counts as running, so its settings are not written under it.
+TEST(RunningEmulators, AProgramThatIsALink) {
+    compat_test::ScratchDir d;
+    ASSERT_FALSE(d.path().empty());
+    ASSERT_TRUE(writeExecutable(d / "PPSSPPSDL", ""));
+    ASSERT_EQ(symlink((d / "PPSSPPSDL").c_str(), (d / "ppsspp").c_str()), 0);
+    char real[PATH_MAX] = {};
+    ASSERT_TRUE(realpath((d / "PPSSPPSDL").c_str(), real) != nullptr);
+    const std::vector<emudefs::Definition> defs = {parseDef(ppssppDef(d / "ppsspp"))};
+    Options o;
+    o.definitions = &defs;
+    EXPECT_EQ(nanolinux::launcher::emulatorIdFor(real, o), "org.ppsspp.ppsspp");
+    // Only the whole name is RetroArch's.
+    EXPECT_EQ(nanolinux::launcher::emulatorIdFor("/usr/bin/notretroarch", o), "");
+    EXPECT_EQ(nanolinux::launcher::emulatorIdFor("/usr/bin/retroarch-backup", o), "");
 }
