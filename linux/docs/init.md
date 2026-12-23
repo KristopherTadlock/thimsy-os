@@ -334,13 +334,15 @@ and is kept (OQ-RESET, OA-83; `linux/docs/session.md`, System modules).
 ```
 
 The last four entries are the game folders (`.tree-v2`; SeedlessDS's since
-`.tree-v3`, parity-17). A game runs as `nano`
+`.tree-v3`, parity-17). A game runs as `game` and an app as `app`
 with `HOME=/storage` (`mods/emulators/*.json`), and `/storage` and
-`/storage/.config` are root's, so nano can make nothing directly in them:
+`/storage/.config` are root's, so neither can make anything directly in them:
 what a definition, a wrapper script or XDG puts there is made here and given
-to nano below, and the game makes the rest inside. A program that writes
+to nano below, and the game, whose own these folders are in its view
+(ROOT-ORDERS-2), makes the rest inside. A program that writes
 another name straight into `$HOME` or `$HOME/.config` (some ports do) still
-cannot; a new emulator's folder is added here and to `nano_owner`
+cannot; a new emulator's folder is added here, to `nano_owner` and to the
+session's `core/LaunchViews.cpp`
 (`test_rcs.py` checks every path the definitions name).
 
 A later release that needs more bumps the stamp to `.tree-v4` (and

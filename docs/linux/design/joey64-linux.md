@@ -24,7 +24,7 @@ The facts Linux adds:
 - Thimsy's SDL2 links the overlay's plane hook, so a program on the system SDL2 can use `hook: linked`.
 - The ARC-S has 1 GB and the ARC-D 2 GB; Linux has one superset image per device (D12).
 - The boot card holds the data partition (`/storage`) and the games drive (I7, I44); the card sync does not run (W37-docs-6, `DECISIONS.md:1651`).
-- Games run as the `nano` user (OA-28); root scripts never write through names that user can plant (CU-REVIEW-48).
+- Games run as the user `game` and Joey64's library as `app` (ROOT-ORDERS-1, which replaced OA-28), and both write Nano's shared folders; root scripts never write through names they can plant (CU-REVIEW-48).
 - Hotkey key presses go out on padd's Thimsy Keys keyboard, which always declares F1 to F12 (CU-PADD-ROUTER-4 and -13, `DECISIONS.md:2414`, `:2423`).
 
 ## Goal

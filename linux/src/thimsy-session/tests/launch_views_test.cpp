@@ -282,13 +282,25 @@ TEST(LaunchViewDrives, TheMountsDirectlyUnderStorage) {
         mountOf("/storage/e", "rw", "vfat", "/dev/sdd1"),
         mountOf("/storage/e", "rw", "ext2", "/dev/sde1"),   // the topmost counts
         mountOf("/mnt/shares/nas", "rw", "cifs", "//nas/roms"),
-    });
+    }, Bench::plan("port"));
     ASSERT_EQ(d.size(), 4u);
     EXPECT_EQ(d[0].fs, "vfat");
     EXPECT_FALSE(d[0].readOnly || d[0].mapped);
     EXPECT_TRUE(d[1].readOnly);
     EXPECT_TRUE(d[2].mapped);
     EXPECT_EQ(d[3].device, "/dev/sde1");
+}
+
+TEST(LaunchViewDrives, APortsImageIsTheSharedFolderNotADrive) {
+    // OA-55 Q22's image file, mounted over the ports folder: its programs must run, so it has the
+    // folder's view and not a drive's, which is noexec.
+    const std::vector<MountInfo> mounts = {mountOf("/storage/ports", "rw,nosuid,nodev", "ext4", "/dev/loop0"),
+                                           mountOf("/storage/a", "rw,nosuid", "vfat", "/dev/sda1")};
+    for (const char* kind : {"port", "app"}) {
+        const std::vector<LaunchDrive> d = launchDrives(mounts, Bench::plan(kind));
+        ASSERT_EQ(d.size(), 1u) << kind;
+        EXPECT_EQ(d[0].path, "/storage/a");
+    }
 }
 
 TEST(LaunchViewZone, OnlyACleanZonePathElseUtc) {

@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Thimsy OS contributors
 #include "core/LaunchViews.h"
 
+#include <algorithm>
 #include <map>
 
 #include "core/Accounts.h"
@@ -82,7 +83,7 @@ std::string idMapText(const std::vector<IdLine>& lines) {
     return text;
 }
 
-std::vector<LaunchDrive> launchDrives(const std::vector<MountInfo>& mounts) {
+std::vector<LaunchDrive> launchDrives(const std::vector<MountInfo>& mounts, const LaunchViewPlan& plan) {
     const std::string prefix = std::string(kStorageDir) + "/";
     std::map<std::string, const MountInfo*> top;   // by mount point; mountinfo lists the topmost last
     for (const MountInfo& m : mounts) {
@@ -95,6 +96,9 @@ std::vector<LaunchDrive> launchDrives(const std::vector<MountInfo>& mounts) {
     for (const auto& kv : top) {
         const MountInfo& m = *kv.second;
         if (!isDriveFs(m.fsType)) continue;
+        const bool shared = std::any_of(plan.views.begin(), plan.views.end(),
+                                        [&m](const LaunchView& v) { return v.path == m.mountPoint; });
+        if (shared) continue;
         LaunchDrive d;
         d.path = m.mountPoint;
         d.device = m.source;

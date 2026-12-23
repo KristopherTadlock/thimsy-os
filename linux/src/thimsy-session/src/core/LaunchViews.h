@@ -94,8 +94,10 @@ struct LaunchDrive {
     bool mapped = false;
 };
 // The drives mounted directly under /storage, from mountinfo: ext2/3/4, vfat and exfat. The topmost
-// mount at a path counts. Network shares are not here: they are open to group library as they are.
-std::vector<LaunchDrive> launchDrives(const std::vector<MountInfo>& mounts);
+// mount at a path counts. A folder the plan has a view of is not a drive, whatever is mounted there:
+// the ports folder may be an image file's (OA-55 Q22), and a drive's view lets no program run.
+// Network shares are not here: they are open to group library as they are.
+std::vector<LaunchDrive> launchDrives(const std::vector<MountInfo>& mounts, const LaunchViewPlan& plan);
 
 // The time zone link of the covered config folder, from the original link's target: the target when it
 // is a clean path to a zone file, else UTC. "" (missing, not a link) gives UTC too.

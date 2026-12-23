@@ -367,7 +367,7 @@ std::shared_ptr<PreparedViews> prepareLaunchViews(const ViewContext& ctx, const 
     if (e == 0) e = ctx.sys.makeFolder(tmp + "/dbus", 0, 0, 0755);
     if (e != 0 && e != ENOENT) return refuse(std::string(kBusIdFolder) + ": " + strerror(e));
 
-    for (const LaunchDrive& d : launchDrives(ctx.mountInfo)) {
+    for (const LaunchDrive& d : launchDrives(ctx.mountInfo, plan)) {
         PreparedViews::Tree t;
         t.path = d.path;
         // The drives' own flags (core/VolumePolicy.h); the copy has its mount's read-only flag too.
