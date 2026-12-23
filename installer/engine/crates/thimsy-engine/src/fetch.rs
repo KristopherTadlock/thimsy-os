@@ -27,10 +27,14 @@ pub struct Cache {
     pub retry_delay: Duration,
 }
 
-/// A file called `name` of `size` bytes among `imports`: picked directly,
+/// The files called `name` of `size` bytes among `imports`: picked directly,
 /// or inside an import folder.
-pub fn find_in(imports: &[PathBuf], name: &str, size: u64) -> Option<PathBuf> {
-    imports.iter().find_map(|imp| {
+fn matches_in<'a>(
+    imports: &'a [PathBuf],
+    name: &'a str,
+    size: u64,
+) -> impl Iterator<Item = PathBuf> + 'a {
+    imports.iter().filter_map(move |imp| {
         let cand = if imp.is_dir() {
             imp.join(name)
         } else if imp.file_name().is_some_and(|n| n == name) {
@@ -42,6 +46,11 @@ pub fn find_in(imports: &[PathBuf], name: &str, size: u64) -> Option<PathBuf> {
             .is_ok_and(|m| m.is_file() && m.len() == size)
             .then_some(cand)
     })
+}
+
+/// The first file called `name` of `size` bytes among `imports`.
+pub fn find_in(imports: &[PathBuf], name: &str, size: u64) -> Option<PathBuf> {
+    matches_in(imports, name, size).next()
 }
 
 /// Files the user picked (not folders), in the order given.
@@ -425,12 +434,6 @@ impl Cache {
         })
     }
 
-    /// A file called `name` of `size` bytes among the imports: picked
-    /// directly, or inside an import folder.
-    pub fn find_import(&self, name: &str, size: u64) -> Option<PathBuf> {
-        find_in(&self.imports, name, size)
-    }
-
     fn marker_for(&self, file: &str) -> PathBuf {
         self.dir.join(format!("{file}.ok"))
     }
@@ -445,20 +448,28 @@ impl Cache {
         fs::read_to_string(self.marker_for(&a.file)).is_ok_and(|m| m.trim() == a.sha256)
     }
 
-    fn verify(&self, a: &Artifact, path: &Path, rep: &Reporter) -> Result<()> {
+    /// Checks the file at `path`, called `name` in messages, against `a`'s
+    /// sha256.
+    fn verify(&self, a: &Artifact, path: &Path, name: &str, rep: &Reporter) -> Result<()> {
         let got = util::sha256_file(path, |d, t| {
             rep.progress_for("Checking {file}", &a.file, d, t)
         })?;
         if got != a.sha256 {
             return Err(EngineError::new(
                 Code::HashMismatch,
-                format!("{} has sha256 {got}, expected {}", a.file, a.sha256),
+                format!("{name} has sha256 {got}, expected {}", a.sha256),
             )
             .hint("The file is damaged or a different version. Delete it and download again.")
             .into());
         }
-        util::write_atomic(&self.marker_for(&a.file), a.sha256.as_bytes())?;
         Ok(())
+    }
+
+    /// Records that the cache's own copy of `a` was checked. Only once the
+    /// checked file has its final name: were it marked before, a move that
+    /// fails would leave an older file there marked as checked.
+    fn mark(&self, a: &Artifact) -> Result<()> {
+        util::write_atomic(&self.marker_for(&a.file), a.sha256.as_bytes())
     }
 
     /// Forgets that `a` was checked: the next [`Cache::get`] hashes the
@@ -474,21 +485,36 @@ impl Cache {
             rep.info(format!("{} already downloaded", a.file));
             return Ok(dest);
         }
-        let tmp = self.dir.join(format!("{}.import", a.file));
-        // A file the user picked or a folder of downloads.
-        if let Some(cand) = self.find_import(&a.file, a.size) {
-            rep.info(format!("Importing {} from {}", a.file, cand.display()));
-            copy_with_progress(&cand, &tmp, &a.file, Some(a.size), rep)?;
-            self.verify(a, &tmp, rep)?;
-            fs::rename(&tmp, &dest)?;
-            return Ok(dest);
-        }
-        if dest.exists() && fs::metadata(&dest)?.len() == a.size {
-            // Present but never verified (e.g. copied in by hand).
-            if self.verify(a, &dest, rep).is_ok() {
+        // Here, but not known to be good (copied in by hand, or to be
+        // checked again).
+        if file_len(&dest) == Some(a.size) {
+            if self.verify(a, &dest, &a.file, rep).is_ok() {
+                self.mark(a)?;
                 return Ok(dest);
             }
             fs::remove_file(&dest)?;
+        }
+        // A file the user picked, or one in a folder of downloads: the first
+        // good one.
+        let tmp = self.dir.join(format!("{}.import", a.file));
+        let mut damaged = None;
+        for cand in matches_in(&self.imports, &a.file, a.size) {
+            rep.info(format!("Importing {} from {}", a.file, cand.display()));
+            copy_with_progress(&cand, &tmp, &a.file, Some(a.size), rep)?;
+            match self.verify(a, &tmp, &cand.display().to_string(), rep) {
+                Ok(()) => {
+                    fs::rename(&tmp, &dest)?;
+                    self.mark(a)?;
+                    return Ok(dest);
+                }
+                Err(e) => {
+                    let _ = fs::remove_file(&tmp);
+                    damaged = damaged.or(Some(e));
+                }
+            }
+        }
+        if let Some(e) = damaged {
+            return Err(e);
         }
         let f = Fetch {
             file: a.file.clone(),
@@ -497,7 +523,9 @@ impl Cache {
             urls: a.urls.clone(),
             note: a.note.clone(),
         };
-        self.fetch(&f, rep, &|p| self.verify(a, p, rep))
+        let dest = self.fetch(&f, rep, &|p| self.verify(a, p, &a.file, rep))?;
+        self.mark(a)?;
+        Ok(dest)
     }
 
     /// Downloads the package `pkg` (or each of its parts) into the cache.
@@ -1089,5 +1117,61 @@ mod tests {
         let none = art("c.bin", b"x", vec![]);
         let err = cache.get(&none, &rep).unwrap_err();
         assert_eq!(crate::error::code_of(&err).0, Code::DownloadFailed);
+    }
+
+    /// The mark that a file was checked is for the file under its final
+    /// name: a checked file that can't be moved there leaves none.
+    #[test]
+    fn a_checked_file_that_cannot_be_moved_into_place_is_not_marked() {
+        let ws = tempfile::tempdir().unwrap();
+        let rep = Reporter::new(Arc::new(MemorySink::default()));
+        let src = ws.path().join("a.bin");
+        std::fs::write(&src, b"good").unwrap();
+        // Something the file can't replace is in its place.
+        let dir = ws.path().join("cache");
+        std::fs::create_dir_all(dir.join("a.bin").join("x")).unwrap();
+        let a = art("a.bin", b"good", vec![]);
+        let picked = Cache::new(dir.clone(), vec![src.clone()]).unwrap();
+        picked.get(&a, &rep).unwrap_err();
+        assert!(!dir.join("a.bin.ok").exists());
+        let downloads = Cache::new(dir.clone(), vec![]).unwrap();
+        let a = art("a.bin", b"good", vec![format!("file://{}", src.display())]);
+        downloads.get(&a, &rep).unwrap_err();
+        assert!(!dir.join("a.bin.ok").exists());
+    }
+
+    /// A damaged copy doesn't hide a good one, in the cache or in another
+    /// folder; when there is no good one, the damaged file is named.
+    #[test]
+    fn a_damaged_import_is_passed_over_or_named() {
+        let ws = tempfile::tempdir().unwrap();
+        let rep = Reporter::new(Arc::new(MemorySink::default()));
+        let put = |dir: &str, data: &[u8]| {
+            let dir = ws.path().join(dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("a.bin"), data).unwrap();
+            dir
+        };
+        let bad = put("bad", b"evil");
+        let good = put("good", b"good");
+        let a = art("a.bin", b"good", vec![]);
+        // Two folders, the damaged copy in the first.
+        let cache = Cache::new(ws.path().join("c1"), vec![bad.clone(), good]).unwrap();
+        let p = cache.get(&a, &rep).unwrap();
+        assert_eq!(std::fs::read(p).unwrap(), b"good");
+        // A good copy in the cache that was never checked.
+        let cache = Cache::new(put("c2", b"good"), vec![bad.clone()]).unwrap();
+        let p = cache.get(&a, &rep).unwrap();
+        assert_eq!(std::fs::read(p).unwrap(), b"good");
+        // Only the damaged one: named, and no copy of it stays.
+        let cache = Cache::new(ws.path().join("c3"), vec![bad.clone()]).unwrap();
+        let err = cache.get(&a, &rep).unwrap_err();
+        assert_eq!(crate::error::code_of(&err).0, Code::HashMismatch);
+        let file = bad.join("a.bin");
+        assert!(
+            err.to_string().contains(&file.display().to_string()),
+            "{err}"
+        );
+        assert_eq!(std::fs::read_dir(&cache.dir).unwrap().count(), 0);
     }
 }
