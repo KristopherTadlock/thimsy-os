@@ -40,6 +40,16 @@ If a shipped app stops working after this: as root, `setprop persist.thimsy.app_
 - [ ] 10. Factory Reset and Restore Default Settings, from the home and from the Quick Menu. Pass: Nano asks, Cancel first, then Android's page opens. Go on only on a device that may be erased.
 - [ ] 11. Passwords: with a share and a ScreenScraper account from the earlier build, update without typing them again. Pass: the share mounts, a scrape signs in, `getprop | grep -E "share.*pass|sspass|tgdbkey"` shows empty values, and as root `ls -l /data/system/thimsy_secrets` shows `-rw------- system system`. Change a password in Nano and in Settings; delete the share: its file goes.
 - [ ] 12. SeedlessDS and Joey64: a game from the card starts without a question about files; `getprop | grep card_groups` shows 1 for both.
+- Quick Resume under its own user (branch android-quick-resume-user, lockdown58-7 to -12):
+  - [ ] 13. Resume at boot, with a save made just before the shutdown: a NES, a SNES, a PS1 and an arcade game. Pass: the preview shows the game where it was left, in the right shape and colours, then RetroArch opens the same game.
+  - [ ] 14. Speed, the condition for keeping this: the same games on test 57 and on this build, three times each. This build logs `adb logcat -d | grep "Quick Resume times"`; test 57 has no such line, so compare the time from its `NanoMenu: entering main loop` to `native libretro loading screen active`, and from `do_launch` to `app_drawn=1`, in both logs. Pass: neither is slower, and the longest frame is no worse.
+  - [ ] 15. While the preview plays: `adb shell ps -A -o USER,PID,NAME | grep nano-player` shows the user 6100 (it may have no name). Pass: after RetroArch has opened, the process is gone; `ls -lnd /data/system/nano_player` shows `drwx------ 6100 6100`.
+  - [ ] 16. Controllers in the preview: the built-in one and pads 2 to 4, ABXY Swap on and off, L2/R2 as triggers (a PS1 racing game), a pad pulled out and put back.
+  - [ ] 17. Back in the preview: a short press pauses the way to RetroArch and another goes on; 3 s goes to the home, also while "Quick Resuming..." shows. The next boot does not resume.
+  - [ ] 18. A core that does not work: as root, replace the `.so` in `/data/system/nano_cache/cores` by a text file (it is copied again later), reboot. Pass: the splash, then RetroArch opens the game; Nano does not restart. The log has `Quick Resume: core ...`.
+  - [ ] 19. The same as 13 with a monitor plugged in, and on a device whose screen is mounted sideways.
+  - [ ] 20. `dmesg | grep -E "gammaos-nano-player|not for an ordinary app"`: init starts the service without an error (it stops the service if a limit in its file is refused).
+  - Not carried over: a core that keeps its saves outside the usual endings starts the preview without them.
 - Not done: the image's own signing keys and signed updates (lockdown58, what is left); the Linux build has its own work for this.
 
 ## Owner's test 54 findings (2026-12-18, OWNER_DECISIONS_45 owner54): fixed in the code, host-tested only, not tried on the Cube

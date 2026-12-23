@@ -54,6 +54,13 @@ jobs:
           THIMSY_REQUIRE_AOSP: "1"
         run: tests/run.sh quick -v -k app_lockdown
 
+      # The game's process with a fake core: one that works, and ones that crash, hang or try too much.
+      - name: Quick Resume's player's tests
+        env:
+          AOSP_GIT: ${{ runner.temp }}/aosp.git
+          THIMSY_REQUIRE_AOSP: "1"
+        run: tests/run.sh quick -v -k quick_resume_user
+
       - name: Quick tests
         env:
           AOSP_GIT: ${{ runner.temp }}/aosp.git
