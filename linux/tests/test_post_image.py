@@ -332,11 +332,11 @@ class Rk3566CardTest(unittest.TestCase):
         for c, dev in zip(mk, ARC):
             a = c["argv"]
             u = str(uuid.uuid5(uuid.NAMESPACE_URL, "thimsy:%s:data:%s" % (dev, EPOCH)))
-            self.assertEqual(a[a.index("-U") + 1], u)
-            self.assertEqual(a[a.index("-L") + 1], "thimsy-data")
-            self.assertEqual(a[a.index("-m") + 1], "0")
-            self.assertEqual(a[-1], "262144k")  # genimage.cfg: data is 256M
+            self.assertEqual(a[:-3], ["-F", "-q", "-L", "thimsy-data", "-U", u, "-m", "0",
+                                      "-E", "root_owner=0:0", "-d"])
+            self.assertTrue(same(a[-3], self.rig.bin / "cards" / dev / "data-stage"))
             self.assertTrue(same(a[-2], self.rig.bin / "cards" / dev / "data.ext4"))
+            self.assertEqual(a[-1], "262144k")  # genimage.cfg: data is 256M
             self.assertEqual(c["env"].get("E2FSPROGS_FAKE_TIME"), EPOCH)
             files = card_files(self.rig.bin / "cards" / dev / "data.ext4")
             self.assertEqual(sorted(files), ["thimsy/device.json"])
@@ -351,6 +351,9 @@ class Rk3566CardTest(unittest.TestCase):
             self.assertEqual(a[a.index("--device") + 1], dev)
             dtb = "rk3566-%s.dtb" % dev
             self.assertEqual(a[a.index("--dtb") + 1], dtb)
+            # Without it the card starts on any board (CU-W40-D16-3).
+            self.assertTrue(same(a[a.index("--board-id") + 1],
+                                 LINUX / "board/rk3566/devices" / (dev + ".board-id")))
             self.assertTrue(same(a[a.index("--kernel") + 1], self.rig.bin / "Image"))
             self.assertTrue(same(a[a.index("--dtb-file") + 1], self.rig.bin / dtb))
             self.assertTrue(same(a[a.index("--out-dir") + 1], self.rig.bin / "cards" / dev / "fit"))
@@ -659,10 +662,14 @@ class Rk3566OtherRunsTest(unittest.TestCase):
         self.assertNotIn("genimage", [c["tool"] for c in self.rig.calls()])
 
     def test_tool_failure_stops_the_build(self) -> None:
-        r = self.run1("hw", "--family=rk3566", FAKE_FAIL="genimage")
-        self.assertNotEqual(r.returncode, 0)
-        self.assertIn("genimage failed", r.stdout)
-        self.assertNotIn("gpt_check.py", [c["tool"] for c in self.rig.calls()])
+        for tool in ("fsck.erofs", "mkfs.erofs", "mkfs.ext4", "fit.py", "genimage"):
+            with self.subTest(tool=tool):
+                self.rig.log.unlink(missing_ok=True)
+                r = self.run1("hw", "--family=rk3566", FAKE_FAIL=tool)
+                self.assertNotEqual(r.returncode, 0)
+                self.assertRegex(r.stdout, re.escape(tool) + " (build )?(failed|could not)")
+                self.assertEqual(self.rig.calls()[-1]["tool"], tool)  # nothing ran after it
+                self.assertEqual(list(self.rig.bin.glob("thimsy-*")), [])
 
     def test_no_tier(self) -> None:
         shutil.rmtree(str(self.rig.tier))
@@ -685,12 +692,14 @@ class Rk3566OtherRunsTest(unittest.TestCase):
 
     def test_rerun_is_clean(self) -> None:
         self.run_ok("hw", "--family=rk3566")
-        first = (self.rig.bin / "thimsy-anbernic-rg-arc-d.img").read_bytes()
-        cfg = (self.rig.bin / "cards/anbernic-rg-arc-d/genimage.cfg").read_bytes()
+        # The fake card names every input's digest.
+        outputs = [self.rig.bin / n for n in (
+            "thimsy-anbernic-rg-arc-d.img", "cards/anbernic-rg-arc-d/genimage.cfg",
+            "thimsy-linux-%s-anbernic-rg-arc-d.update.tar" % RELEASE)]
+        first = [p.read_bytes() for p in outputs]
         self.run_ok("hw", "--family=rk3566")
-        self.assertEqual((self.rig.bin / "thimsy-anbernic-rg-arc-d.img").read_bytes(), first)
-        self.assertEqual((self.rig.bin / "cards/anbernic-rg-arc-d/genimage.cfg").read_bytes(),
-                         cfg)
+        for p, data in zip(outputs, first):
+            self.assertEqual(p.read_bytes(), data, p.name)
 
     def test_a_rebuilt_part_reaches_the_card(self) -> None:
         """The card folder kept the first build's u-boot.itb, so a rebuilt U-Boot never reached
@@ -997,10 +1006,6 @@ class BootCmdTest(unittest.TestCase):
         for k in ("model", "fdtfile", "enforced"):
             self.assertIn("/thimsy %s" % k, self.code)
             self.assertIn("\t\t%s = " % k, its)
-
-    def test_boot_img_script_passes_the_board_id(self) -> None:
-        sh = (LINUX / "board/rk3566/post-image.d/25-boot-img.sh").read_text(encoding="utf-8")
-        self.assertIn('--board-id "$BOARD/devices/$id.board-id"', sh)
 
     def test_lines_join_into_one_bootcmd(self) -> None:
         for line in self.lines:
