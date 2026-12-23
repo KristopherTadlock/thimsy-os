@@ -122,7 +122,7 @@ static fb_t s_fbs[MAX_FBS];
 static int s_check_viewport; /* fk_check_viewport */
 static unsigned char s_handles[MAX_HANDLES]; /* 1: open; handle n is index n (0 unused) */
 /* The client caps, kept with the open file as the kernel keeps them: a kept game's new lease has none.
- * Files are told apart by device and inode; the numbers no file is behind (the tests' 10) are one. */
+ * Files are told apart by device and inode; the numbers no file is behind (the tests' GAME_FD) are one. */
 typedef struct {
     int used, atomic, universal;
     dev_t dev;
