@@ -96,6 +96,9 @@ SET_RE = re.compile(r"^(BR2_[A-Za-z0-9_]+)=(.*)$")
 UNSET_RE = re.compile(r"^# (BR2_[A-Za-z0-9_]+) is not set$")
 TIERS_RE = re.compile(r"^#\s*tiers:\s*(.*)$")
 FEATURES_REL = "configs/fragments/features"
+# targets.json's fragments: a name, or a path under linux/ (no "..", nothing absolute).
+REF_RE = re.compile(r"^\w[\w.-]*(?:/\w[\w.-]*)*$", re.ASCII)
+SHARED_REF_RE = re.compile(r"^configs/fragments/([^/]+)\.fragment$")
 KERNEL_FRAGMENTS = "BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES"
 KERNEL_DIR = "linux.d"
 # The Bluetooth pack's packages (tools/bt_pack.py PACKAGES, and bluez-alsa with its
@@ -143,15 +146,77 @@ class Setting:
 
 
 class Target:
+    """One target of targets.json, as read_targets checked it."""
+
     def __init__(self, name: str, spec: dict) -> None:
         self.name = name
-        self.kind = spec.get("kind", "tier")
-        self.publish = bool(spec.get("publish", False))
+        self.kind = spec["kind"]
+        self.publish = spec.get("publish", False)
         self.sdk_from = spec.get("sdk_from")
-        self.fragments = list(spec.get("fragments", []))
+        self.fragments = [canonical_ref(r) for r in spec["fragments"]]
 
     def release_bound(self) -> bool:
         return self.publish or self.name.endswith("_release")
+
+
+def canonical_ref(ref: str) -> str:
+    """REF with a path to a shared fragment as its name, so that "configs/fragments/dev.fragment"
+    is "dev" to every rule that knows the name."""
+    mo = SHARED_REF_RE.match(ref)
+    return mo.group(1) if mo else ref
+
+
+def unique_keys(pairs: List[Tuple[str, object]]) -> dict:
+    """json's object hook: of two equal keys json keeps the last and drops the other unseen."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        keys = [k for k, _ in pairs]
+        raise ValueError("there twice in one object: %s" % ", ".join(k for k in out if keys.count(k) > 1))
+    return out
+
+
+def read_targets(path: Path) -> Tuple[Dict[str, Target], Dict[str, str]]:
+    """targets.json's targets and pending_paths. Raises ValueError naming every mistake: one that
+    is only read differently from what was meant would give a wrong image, not an error."""
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f, object_pairs_hook=unique_keys)
+    specs = data.get("targets") if isinstance(data, dict) else None
+    pending = data.get("pending_paths", {}) if isinstance(data, dict) else None
+    if not isinstance(specs, dict) or not isinstance(pending, dict):
+        raise ValueError("\"targets\" and \"pending_paths\" must be objects")
+    bad: List[str] = []
+    targets: Dict[str, Target] = {}
+    for name, spec in specs.items():
+        if not re.match(r"^[A-Za-z0-9_]+$", name):
+            bad.append("%r is no target name" % name)
+        if not isinstance(spec, dict):
+            bad.append("%s: must be an object" % name)
+            continue
+        unknown = sorted(set(spec) - {"kind", "publish", "sdk_from", "fragments"})
+        if unknown:
+            bad.append("%s: unknown key %s" % (name, ", ".join(unknown)))
+        if spec.get("kind") not in ("tier", "hw"):
+            bad.append("%s: kind must be tier or hw, not %r" % (name, spec.get("kind")))
+            continue
+        if not isinstance(spec.get("publish", False), bool):
+            bad.append("%s: publish must be true or false, not %r" % (name, spec["publish"]))
+        frags = spec.get("fragments")
+        if not isinstance(frags, list) or not frags or not all(
+                isinstance(r, str) and REF_RE.match(r) for r in frags):
+            bad.append("%s: fragments must be a list of fragment names or paths under linux/, not %r"
+                       % (name, frags))
+            continue
+        t = targets[name] = Target(name, spec)
+        for r in dict.fromkeys(t.fragments):
+            if t.fragments.count(r) > 1:
+                bad.append("%s: names the fragment %s twice" % (name, r))
+    for t in targets.values():
+        src = specs.get(t.sdk_from) if isinstance(t.sdk_from, str) else None
+        if t.kind == "hw" and not (isinstance(src, dict) and src.get("kind") == "tier"):
+            bad.append("%s: sdk_from must name a tier target, not %r" % (t.name, t.sdk_from))
+    if bad:
+        raise ValueError("; ".join(bad))
+    return targets, pending
 
 
 class Merge:
@@ -176,11 +241,7 @@ class Tree:
 
     def __init__(self, linux: Path = LINUX) -> None:
         self.linux = linux
-        with open(linux / "configs" / "targets.json", encoding="utf-8") as f:
-            data = json.load(f)
-        self.targets: Dict[str, Target] = {
-            name: Target(name, spec) for name, spec in data["targets"].items()}
-        self.pending: Dict[str, str] = dict(data.get("pending_paths", {}))
+        self.targets, self.pending = read_targets(linux / "configs" / "targets.json")
         self._fragments: Dict[str, List[Setting]] = {}
 
     # -- fragments -----------------------------------------------------------
@@ -816,14 +877,9 @@ def lint(tree: Tree, merges: Dict[str, Merge]) -> Tuple[List[str], List[str]]:
                           % (label, line, symbol))
 
     for name, t in tree.targets.items():
-        if t.kind not in ("tier", "hw"):
-            errors.append("%s: kind must be tier or hw, not %r" % (name, t.kind))
         if t.kind != "hw":
             continue
-        src = tree.targets.get(t.sdk_from or "")
-        if src is None or src.kind != "tier":
-            errors.append("%s: sdk_from must name a tier target, not %r" % (name, t.sdk_from))
-            continue
+        src = tree.targets[t.sdk_from]
         hw, tier = merges.get(name), merges.get(src.name)
         if hw is None or tier is None:
             continue
@@ -960,7 +1016,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     try:
         tree = Tree(args.linux)
-    except (OSError, ValueError, KeyError) as e:
+    except (OSError, ValueError) as e:
         print("defconfig: cannot read configs/targets.json: %s" % e, file=sys.stderr)
         return 1
 

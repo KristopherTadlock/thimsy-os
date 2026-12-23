@@ -686,6 +686,52 @@ class Scratch(unittest.TestCase):
         self.assertIn("t_dev: kind must be tier or hw, not 'teir'", err)
         self.assertIn("t_hw: sdk_from must name a tier target, not 't_hw'", err)
 
+    def test_targets_json_mistakes(self):
+        # Each of these was read as something else: published, a target without fragments or
+        # without its emulators, the settings of one fragment written twice, a file outside linux/.
+        good = {"kind": "tier", "fragments": ["base", "pkgs", "dev"]}
+        for change, message in (
+                ({"publish": "false"}, "t_dev: publish must be true or false, not 'false'"),
+                ({"fragments": "base"}, "t_dev: fragments must be a list"),
+                ({"fragments": []}, "t_dev: fragments must be a list"),
+                ({"fragments": ["base", "../other/x.fragment"]}, "t_dev: fragments must be a list"),
+                ({"fragments": ["base", "/x.fragment"]}, "t_dev: fragments must be a list"),
+                ({"fragments": ["base", "pkgs", "base"]}, "t_dev: names the fragment base twice"),
+                ({"fragments": ["base", "pkgs", "configs/fragments/pkgs.fragment"]},
+                 "t_dev: names the fragment pkgs twice"),
+                ({"kind": None}, "t_dev: kind must be tier or hw, not None"),
+                ({"fragment": ["dev"]}, "t_dev: unknown key fragment")):
+            with self.subTest(change=change):
+                self.targets["t_dev"] = dict(good, **change)
+                self.build(generate=False)
+                for mode in ("--check", "--list", "--info=t_dev", "--build=t_dev"):
+                    code, out, err = run_main("--linux", str(self.dir), mode)
+                    self.assertEqual((code, out), (1, ""), mode)
+                    self.assertIn(message, err)
+        for text in ('[]', '{}', '{"targets": []}', '{"targets": {"t_dev": "base"}}'):
+            with self.subTest(text=text):
+                self.write("configs/targets.json", text)
+                self.assertEqual(self.check()[0], 1)
+
+    def test_targets_json_with_a_key_twice(self):
+        # A merge can leave both sides' target: json takes the last and says nothing.
+        self.build(generate=False)
+        text = (self.dir / "configs" / "targets.json").read_text(encoding="utf-8")
+        self.write("configs/targets.json",
+                   text.replace('"targets": {', '"targets": {"t_dev": {"kind": "tier", "fragments": ["base"]},'))
+        code, _, err = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn("there twice in one object: t_dev", err)
+
+    def test_shared_fragment_named_by_its_path(self):
+        # It is the same fragment: the flavour's features join it.
+        self.targets["t_dev"]["fragments"] = ["base", "pkgs", "configs/fragments/dev.fragment"]
+        self.feature("tool", "# tiers: dev\nBR2_SOMETHING_DEV=y\n")
+        code, err = self.build()
+        self.assertEqual(code, 0, err)
+        self.assertIn("BR2_SOMETHING_DEV=y", self.build_text("t_dev"))
+        self.assertNotIn("BR2_SOMETHING_DEV", self.build_text("t_release"))
+
     def test_malformed_path(self):
         # Buildroot passes over a patch folder that does not exist without a word.
         self.fragments["pkgs"] += 'BR2_GLOBAL_PATCH_DIR="$(BR2_EXTERNAL_THIMSY_PATH)gpl/patches"\n'
