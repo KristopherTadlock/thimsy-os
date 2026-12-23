@@ -151,8 +151,9 @@ class Kms {
 // NanoMenuDrm.h's KMS code (DisplayKms.cpp).
 std::unique_ptr<Kms> createKms();
 
-// Republishes kPanelMainConnectorKey from what the home display has lit now: the
-// sDrmDisplaysChangedHook DisplayKms.cpp sets, called when drmRescanDisplays lights a late panel.
+// Republishes kPanelMainConnectorKey from what the home display has lit now, and gives the colour to
+// what it lit: the sDrmDisplaysChangedHook DisplayKms.cpp sets, called when drmRescanDisplays lights a
+// late panel.
 // Nothing when no home display holds the card (the overlay process, a child in front).
 void publishPanelMainNow();
 
@@ -176,12 +177,15 @@ std::unique_ptr<nanoplat::Display> create(std::unique_ptr<Kms> kms, const Option
 
 // The live retarget (W40-D7c, MONITOR-MODES; DECISIONS.md CU-W40-D7-3). Render thread, each frame
 // the home draws (the MonitorModes seam's renderTick). When the session has named another output
-// (sys.thimsy.display.output) since this display last lit one, and the home's display is up: gives
+// (sys.thimsy.display.output) since this display last lit one, or the one it names came or went
+// (sys.thimsy.display.connected; a named monitor that is not connected is a ghost: the panel), and the
+// home's display is up: gives
 // the display up and takes it back on the output named now, then true, for the caller to take the
 // new size. Nothing while the device sleeps (sys.thimsy.power.state "sleeping": the move waits for
 // the wake), in the overlay process, while a child holds the card (the take-back reads the output
 // itself) or when the display is not up. A key's change only raises a flag and wakes the render loop;
-// with none, this costs one atomic load.
+// with none, this costs one atomic load. Also true when the display was given up and three tries did not
+// take it back: homeScreen().shown is false then, and nothing here tries again.
 bool followRoute();
 // Whether followRoute has a move waiting (the render loop keeps a frame coming for it).
 bool routePending();
@@ -194,7 +198,9 @@ struct HomeScreen {
     bool shown = false;
     bool onOutput = false;
     uint64_t splashes = 0;
-    bool overlay = false;   // this is the overlay process (`nano --overlay`): the game holds the card
+    bool overlay = false;   // this is the overlay process (`nano --overlay`): the game holds the card,
+                            // and the second screen is drawn on the overlay's lease (true from its
+                            // startScanout on)
 };
 HomeScreen homeScreen();
 using thimsy::padd::kPowerStateKey;  // the session's: "sleeping", "awake"
@@ -224,6 +230,8 @@ std::string readPanelOrientation(int drmFd, uint32_t connectorId, IoctlFn ioctlF
 // The keys (linux/docs/session.md, "Docked output").
 constexpr const char kOutputKey[] = "sys.thimsy.display.output";             // the session: what to show on
 constexpr const char kDockedKey[] = "sys.thimsy.display.docked";             // the session: "1" while docked
+// The session: the listed outputs whose connector reads connected, "-" for none (platform/seams/Dock.h).
+constexpr const char kConnectedKey[] = "sys.thimsy.display.connected";
 // The session's DualScreen module (nano-144's key): the main screen while the screens are arranged as
 // Dual Screen, kMainMonitor or kMainPanel; "" otherwise. Never docked then: with the monitor as the
 // main screen kOutputKey names its connector while kDockedKey stays "0" (session core/DisplayRoute.h).
@@ -265,10 +273,11 @@ uint32_t findConnector(int drmFd, const std::string& name, IoctlFn ioctlFn);
 std::string connectorNameById(int drmFd, uint32_t id, IoctlFn ioctlFn);
 
 // The main panel of a two-panel device, for the session (DUAL-PANEL-b, CU-DUAL-PANEL-5): the
-// connector Nano lit its menu on when it lit two or more panels and no output, else "". The session's
-// DualScreen module leases that panel to a game and the other to the overlay.
+// connector Nano lit its menu on when it lit two or more panels and not the output, else "". The
+// session's DualScreen module leases that panel to a game and the other to the overlay. outputConnectorId:
+// the output named for the splash (0: none); one that could not be lit left the panels lit in its place.
 constexpr const char kPanelMainConnectorKey[] = "sys.thimsy.display.panel_main";
-std::string panelMainConnector(int drmFd, uint32_t menuConnectorId, size_t panelsLit, bool onOutput,
+std::string panelMainConnector(int drmFd, uint32_t menuConnectorId, size_t panelsLit, uint32_t outputConnectorId,
                                IoctlFn ioctlFn);
 
 // One mode of a connector's list, as the output's pick needs it.

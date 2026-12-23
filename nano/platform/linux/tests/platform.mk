@@ -20,7 +20,7 @@
 # system actions and the network (actions/, over a fake wpa_supplicant), against Nano's compat
 # shims and libthimsy (nano/test/host/compat/compat.mk), with g++ and make only. The display back end, the EGL wraps
 # and the display's KMS binding (display/DisplayKms.cpp) need libdrm, GBM and EGL headers, and
-# AudioAlsa.cpp alsa-lib's: they are not built here (G10 runs -fsyntax-only on them); the
+# AudioAlsa.cpp alsa-lib's: they are not built here (CI compiles them with Nano's Linux program); the
 # kernel's DRM uapi headers (drm.h, drm_mode.h) are found in PLAT_DRM_UAPI, after the system's own
 # include directories. Tests added since the catch-up's registries (CU-REG-NANO) are registered in
 # mk.d/<package>.mk, which this file includes.

@@ -64,6 +64,7 @@ struct Recorder {
     bool outputLights = true;  // a named output lights at the splash and the take-back
     // DISPLAY-2: the card's fd (-1: no colour calls at all), the lit CRTCs, the frame hook set.
     int fd = -1;
+    int lockHz = -1;  // the last lockRefresh; -1: none
     std::vector<Kms::LitCrtc> crtcs;
     void (*hook)() = nullptr;
 
@@ -124,6 +125,7 @@ class FakeKms : public Kms {
     int fd() const override { return r_->fd; }
     std::vector<LitCrtc> litCrtcs() const override { return r_->active ? r_->crtcs : std::vector<LitCrtc>(); }
     void lockRefresh(uint32_t hz) override {
+        r_->lockHz = (int)hz;
         if (hz != 0) r_->calls.push_back("lock(" + std::to_string(hz) + ")");  // none: not a word
     }
     void setFrameHook(void (*hook)()) override { r_->hook = hook; }
@@ -133,6 +135,11 @@ class FakeKms : public Kms {
 };
 
 bool alwaysSf() { return true; }
+
+// The log sink is process-wide and holds references to the test's locals: put back however it ends.
+struct LogSinkGuard {
+    ~LogSinkGuard() { nanocompat::setLogSink(nullptr); }
+};
 
 class DisplayTest : public compat_test::StoreTest {
  protected:
@@ -288,6 +295,14 @@ TEST_F(DisplayTest, DeviceTreeSourceFallsBackToDrm) {
     EXPECT_EQ(rec.joined(), "splash(-1) orientation rot=180");
 }
 
+TEST_F(DisplayTest, DeviceTreeSourceOverridesDrmNormal) {
+    property_set("ro.thimsy.device.panel.rotation_source", "device-tree");
+    property_set("ro.thimsy.device.panel.rotation", "270");
+    rec.orientation = "Normal";
+    make()->startScanout(-1, false, nullptr);
+    EXPECT_EQ(rec.joined(), "splash(-1) rot=270");
+}
+
 TEST_F(DisplayTest, FbconSourceFirst) {
     property_set("ro.thimsy.device.panel.rotation_source", "fbcon");
     property_set("ro.thimsy.device.panel.rotation", "270");
@@ -374,6 +389,7 @@ TEST_F(DisplayTest, ReleaseNeedsThePanel) {
 // the panel free and says so without a warning; only a panel Nano never had is a warning.
 TEST_F(DisplayTest, APanelTheMenuStoppedIsNotAWarning) {
     std::vector<std::pair<int, std::string>> lines;
+    LogSinkGuard guard;
     nanocompat::setLogSink([&](int prio, const char* tag, const char* msg) {
         if (strcmp(tag, "ThimsyDisplay") == 0) lines.emplace_back(prio, msg);
     });
@@ -401,7 +417,6 @@ TEST_F(DisplayTest, APanelTheMenuStoppedIsNotAWarning) {
         EXPECT_FALSE(d->releaseForChild());
         EXPECT_EQ(warnings(), 1);
     }
-    nanocompat::setLogSink(nullptr);
 }
 
 std::string propOr(const char* key, const char* def = "<unset>") {
@@ -458,7 +473,46 @@ TEST_F(DisplayTest, PanelMainIsNotTheOverlaysToWrite) {
     std::unique_ptr<nanoplat::Display> d = make();
     EXPECT_EQ(d->startScanout(-1, true, nullptr), -1);
     (void)d->reacquire();  // not released: lights nothing, writes nothing
+    publishPanelMainNow();
     EXPECT_EQ(propOr(kPanelMainConnectorKey, ""), "DSI-2");
+}
+
+// --- What Dual Screen's second screen asks (homeScreen, SecondScreenSeam.cpp) ----------------------
+
+TEST_F(DisplayTest, TheHomesScreenAsTheSecondScreenSeesIt) {
+    std::unique_ptr<nanoplat::Display> d = make();
+    EXPECT_FALSE(homeScreen().shown);  // nothing started
+    d->startScanout(-1, false, nullptr);
+    HomeScreen h = homeScreen();
+    EXPECT_TRUE(h.shown);
+    EXPECT_FALSE(h.onOutput);
+    EXPECT_FALSE(h.overlay);
+    EXPECT_EQ(h.splashes, 1u);
+    ASSERT_TRUE(d->releaseForChild());
+    EXPECT_FALSE(homeScreen().shown);  // the child's
+    property_set("sys.thimsy.display.output", "HDMI-A-1");
+    ASSERT_TRUE(d->reacquire());
+    h = homeScreen();
+    EXPECT_TRUE(h.shown);
+    EXPECT_TRUE(h.onOutput);
+    EXPECT_EQ(h.splashes, 2u);  // the take-back turned the second screen off: it is lit again
+    d.reset();
+    EXPECT_FALSE(homeScreen().shown);
+}
+
+// The overlay process says it is one, or the second screen over a game takes the home's path, which
+// wants a home that shows: the Quick Menu's and the Control Center's screen then stays dark.
+TEST_F(DisplayTest, TheOverlayProcessSaysItIsTheOverlay) {
+    std::unique_ptr<nanoplat::Display> d = make();
+    EXPECT_FALSE(homeScreen().overlay);
+    d->startScanout(-1, true, nullptr);
+    const HomeScreen h = homeScreen();
+    EXPECT_TRUE(h.overlay);
+    EXPECT_FALSE(h.shown);  // the game's
+    EXPECT_FALSE(h.onOutput);
+    EXPECT_EQ(h.splashes, 0u);
+    d.reset();
+    EXPECT_FALSE(homeScreen().overlay);
 }
 
 // The dock notice's ask (W37-screen, DISP-OUT): kept, read back, and handed to the session through
@@ -751,11 +805,65 @@ TEST_F(DisplayTest, AMonitorThatDoesNotLightIsNotTriedAgain) {
     EXPECT_EQ(rec.joined(), "");
 }
 
+// The screen given up for a move and not taken back: the caller is told, and that nothing shows
+// (MonitorModesSeam.cpp then ends the process, for the session to start Nano again).
+TEST_F(DisplayTest, AMoveWhoseTakeBackFailsShowsNothing) {
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(-1, false, nullptr);
+    rec.calls.clear();
+    rec.takeBackOk = false;
+    property_set("sys.thimsy.display.output", "HDMI-A-1");
+    EXPECT_TRUE(followRoute());
+    EXPECT_EQ(rec.joined(), "finish flips planes matrix stop use(HDMI-A-1) takeBack takeBack takeBack");
+    EXPECT_FALSE(homeScreen().shown);
+}
+
+// --- A monitor named but not connected: a ghost (NanoDockState.h, SYNC54 slice 6) -------------------
+
+TEST_F(DisplayTest, AGhostMonitorIsNotLitUntilItIsBack) {
+    property_set("sys.thimsy.display.output", "HDMI-A-1");
+    property_set("sys.thimsy.display.connected", "-");
+    rec.orientation = "Upside Down";
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(-1, false, nullptr);
+    EXPECT_EQ(rec.joined(), "splash(-1) orientation rot=180");  // the panel
+    EXPECT_EQ(propOr("sys.thimsy.display.shown"), "panel");
+    // Connected again before the session named the panel: the output's own key never changes.
+    rec.calls.clear();
+    property_set("sys.thimsy.display.connected", "HDMI-A-1");
+    EXPECT_TRUE(routePending());
+    EXPECT_TRUE(followRoute());
+    EXPECT_EQ(rec.joined(), "finish flips planes matrix stop use(HDMI-A-1) takeBack onOutput rot=0 rebuild");
+    EXPECT_EQ(propOr("sys.thimsy.display.shown"), "HDMI-A-1");
+}
+
+TEST_F(DisplayTest, AMonitorUnpluggedDuringAGameIsNotLitAtTheTakeBack) {
+    property_set("sys.thimsy.display.output", "HDMI-A-1");
+    property_set("sys.thimsy.display.connected", "DP-1,HDMI-A-1");
+    rec.orientation = "Upside Down";
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(-1, false, nullptr);
+    EXPECT_EQ(rec.joined(), "use(HDMI-A-1) splash(-1) onOutput rot=0");  // connected: no ghost
+    ASSERT_TRUE(d->releaseForChild());
+    property_set("sys.thimsy.display.connected", "DP-1");  // the output's name is held for the game
+    rec.calls.clear();
+    ASSERT_TRUE(d->reacquire());
+    EXPECT_EQ(rec.joined(), "takeBack orientation rot=180 rebuild");
+    EXPECT_EQ(rec.output, "");
+    EXPECT_EQ(propOr("sys.thimsy.display.shown"), "panel");
+    // The session names the panel now: Nano is there already.
+    rec.calls.clear();
+    property_set("sys.thimsy.display.output", "panel");
+    EXPECT_FALSE(followRoute());
+    EXPECT_EQ(rec.joined(), "");
+}
+
 TEST_F(DisplayTest, TheOverlayProcessNeverMoves) {
     std::unique_ptr<nanoplat::Display> d = make();
     d->startScanout(-1, true, nullptr);
     rec.calls.clear();   // the panel flips it read; the move below makes no call
     property_set("sys.thimsy.display.output", "HDMI-A-1");
+    EXPECT_FALSE(routePending());  // no frames kept coming for it
     EXPECT_FALSE(followRoute());
     EXPECT_EQ(rec.joined(), "");
 }
@@ -976,9 +1084,11 @@ TEST_F(FindConnectorTest, TheMainPanelOfTwo) {
     EXPECT_EQ(connectorNameById(9, 56, fakeCardIoctl), "DSI-2");
     EXPECT_EQ(connectorNameById(9, 99, fakeCardIoctl), "");
     EXPECT_FALSE(card.probed);
-    EXPECT_EQ(panelMainConnector(9, 56, 2, false, fakeCardIoctl), "DSI-2");
-    EXPECT_EQ(panelMainConnector(9, 56, 1, false, fakeCardIoctl), "");   // one panel: nothing to split
-    EXPECT_EQ(panelMainConnector(9, 56, 2, true, fakeCardIoctl), "");    // on the output: not the panels
+    EXPECT_EQ(panelMainConnector(9, 56, 2, 0, fakeCardIoctl), "DSI-2");
+    EXPECT_EQ(panelMainConnector(9, 56, 1, 0, fakeCardIoctl), "");    // one panel: nothing to split
+    EXPECT_EQ(panelMainConnector(9, 56, 2, 56, fakeCardIoctl), "");   // on the output: not the panels
+    // An output was named and could not be lit: both panels are lit in its place, and split as ever.
+    EXPECT_EQ(panelMainConnector(9, 56, 2, 70, fakeCardIoctl), "DSI-2");
 }
 
 TEST_F(FindConnectorTest, NoSuchConnector) {
@@ -1058,6 +1168,13 @@ TEST_F(DisplayTest, TheLockGoesToEverySplash) {
     rec.calls.clear();
     ASSERT_TRUE(d->reacquire());
     EXPECT_EQ(rec.joined(), "takeBack rot=0");  // no lock for the take-back
+    EXPECT_EQ(rec.lockHz, 0);                   // and the splash's taken off
+    ASSERT_TRUE(d->releaseForChild());
+    property_set("persist.gammaos.refresh.lock", "1");  // on again, at another rate
+    property_set("persist.gammaos.refresh.rate", "60");
+    rec.calls.clear();
+    ASSERT_TRUE(d->reacquire());
+    EXPECT_EQ(rec.joined(), "lock(60) takeBack rot=0");
 }
 
 // --- The colour over a fake card (DISPLAY-2) -------------------------------------------------------
@@ -1078,8 +1195,15 @@ struct FakeColourCard {
     std::vector<std::string> sets;                        // "<crtc>:<prop>=<blob or 0>" in order
     int destroyed = 0;
     bool refuseSet = false;
+    uint32_t refuseProp = 0;                              // this property alone is refused; 0: none
 };
 FakeColourCard* gColour = nullptr;
+
+// The card the fake ioctl answers for, for as long as this lives (a failed ASSERT leaves the test early).
+struct ColourCardInUse {
+    explicit ColourCardInUse(FakeColourCard* card) { gColour = card; }
+    ~ColourCardInUse() { gColour = nullptr; }
+};
 
 int fakeColourIoctl(int fd, unsigned long request, void* arg) {
     if (fd != 9 || gColour == nullptr) return -1;
@@ -1126,7 +1250,8 @@ int fakeColourIoctl(int fd, unsigned long request, void* arg) {
     }
     if (request == DRM_IOCTL_MODE_OBJ_SETPROPERTY) {
         auto* sp = static_cast<drm_mode_obj_set_property*>(arg);
-        if (gColour->refuseSet || sp->obj_type != DRM_MODE_OBJECT_CRTC) return -1;
+        if (gColour->refuseSet || sp->prop_id == gColour->refuseProp || sp->obj_type != DRM_MODE_OBJECT_CRTC)
+            return -1;
         if (sp->value != 0) {
             auto b = gColour->blobs.find((uint32_t)sp->value);
             if (b == gColour->blobs.end()) return -1;  // the kernel refuses an unknown blob
@@ -1173,7 +1298,7 @@ std::vector<drm_color_lut> lutEntries(const std::vector<uint8_t>& blob) {
 TEST(LinuxDisplayColour, ReadsTheCrtcsProperties) {
     FakeColourCard card;
     addCrtcs(&card);
-    gColour = &card;
+    ColourCardInUse use(&card);
     CrtcProps p = readCrtcProps(9, 31, fakeColourIoctl);
     EXPECT_EQ(p.ctmProp, 101u);
     EXPECT_EQ(p.gammaProp, 102u);
@@ -1195,14 +1320,13 @@ TEST(LinuxDisplayColour, ReadsTheCrtcsProperties) {
     // A gamma LUT of one entry is no ramp.
     card.crtcs[32][1].value = 1;
     EXPECT_EQ(readCrtcProps(9, 32, fakeColourIoctl).gammaProp, 0u);
-    gColour = nullptr;
 }
 
 TEST(LinuxDisplayColour, WritesBlobsAndClears) {
     using namespace android::nanocolour;
     FakeColourCard card;
     addCrtcs(&card);
-    gColour = &card;
+    ColourCardInUse use(&card);
     const CrtcProps p = readCrtcProps(9, 31, fakeColourIoctl);
     Settings s;
     s.nightLight = true;
@@ -1230,7 +1354,6 @@ TEST(LinuxDisplayColour, WritesBlobsAndClears) {
     card.refuseSet = true;
     EXPECT_FALSE(writeCrtcColour(9, 31, p, planFor(s, p.colour()), fakeColourIoctl));
     EXPECT_TRUE(card.blobs.empty());  // the blobs made are still let go
-    gColour = nullptr;
 }
 
 TEST(LinuxDisplayColour, TheFileForThePlaneHook) {
@@ -1421,7 +1544,119 @@ TEST_F(ColourDisplayTest, DcDimmingWithoutAFloorUsesTheGuess) {
     std::unique_ptr<nanoplat::Display> d = make();
     d->startScanout(-1, false, nullptr);
     present();
-    EXPECT_EQ(brightness(), std::to_string((int)(kPwmFloorGuess * 255 + 0.5)));
+    EXPECT_EQ(brightness(), "51");  // a fifth of 255
+}
+
+// Two built-in panels: each CRTC gets what its own properties take, the DC dim included.
+TEST_F(ColourDisplayTest, TwoPanelsEachByItsOwnProperties) {
+    backlight(1000, 100);
+    put(dir_ / "device.json", "{\"panels\": {\"count\": 2, \"pwm_floor\": 0.25}}");
+    property_set("persist.gammaos.dcdimmingemulation", "1");
+    property_set("persist.gammaos.nano.display.saturation", "50");
+    rec.crtcs = {{31, true}, {32, true}};
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(-1, false, nullptr);
+    EXPECT_EQ(propOr("sys.thimsy.display.colour"), "1");
+    present();
+    // CRTC 32 has no CTM: the dim alone, through its longer LUT.
+    EXPECT_EQ(card.sets, (std::vector<std::string>{"31:101=blob", "31:102=blob", "32:202=blob"}));
+    const uint16_t dimmed = (uint16_t)lround(0.659353290 * 65535);  // as DcDimmingHoldsTheFloor
+    std::vector<drm_color_lut> lut = lutEntries(card.setData[102]);
+    ASSERT_EQ(lut.size(), 256u);
+    EXPECT_EQ(lut[255].red, dimmed);
+    lut = lutEntries(card.setData[202]);
+    ASSERT_EQ(lut.size(), 1024u);
+    EXPECT_EQ(lut[1023].red, dimmed);
+}
+
+// The rows are offered by the screen Nano shows on. Hidden there, the other panel is left plain too.
+TEST_F(ColourDisplayTest, TheMainPanelDecidesTheCapability) {
+    property_set("persist.gammaos.nano.display.saturation", "50");
+    rec.crtcs = {{32, true}, {31, true}};
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(-1, false, nullptr);
+    EXPECT_EQ(propOr("sys.thimsy.display.colour"), "0");
+    present();
+    EXPECT_EQ(card.sets, (std::vector<std::string>{"32:202=0", "31:101=0", "31:102=0"}));
+}
+
+// One panel's LUT refused: the other panel has its colour, and the next change sets both of the
+// refused one's parts again, since what it holds is not known.
+TEST_F(ColourDisplayTest, ARefusedPanelIsSetWholeAtTheNextChange) {
+    property_set("persist.gammaos.nano.display.saturation", "50");
+    property_set("persist.thimsy.night_display.activated", "1");
+    rec.crtcs = {{31, true}, {32, true}};
+    card.refuseProp = 102;
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(-1, false, nullptr);
+    present();
+    EXPECT_EQ(card.sets, (std::vector<std::string>{"31:101=blob", "32:202=blob"}));
+    EXPECT_TRUE(card.blobs.empty());
+    card.sets.clear();
+    card.refuseProp = 0;
+    property_set("persist.thimsy.night_display.temperature", "3500");
+    present();
+    EXPECT_EQ(card.sets, (std::vector<std::string>{"31:101=blob", "31:102=blob", "32:202=blob"}));
+}
+
+// A panel the boot window's rescan lights after the splash gets the colour as well.
+TEST_F(ColourDisplayTest, ALatePanelGetsTheColour) {
+    property_set("persist.thimsy.night_display.activated", "1");
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(-1, false, nullptr);
+    present();
+    EXPECT_EQ(card.sets, (std::vector<std::string>{"31:101=0", "31:102=blob"}));
+    card.sets.clear();
+    rec.crtcs = {{31, true}, {32, true}};
+    publishPanelMainNow();
+    present();
+    EXPECT_EQ(card.sets, (std::vector<std::string>{"31:101=0", "31:102=blob", "32:202=blob"}));
+}
+
+// Every row of the colour is followed while Nano runs.
+TEST_F(ColourDisplayTest, EveryRowIsFollowed) {
+    property_set("persist.thimsy.night_display.activated", "1");
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(-1, false, nullptr);
+    present();
+    const struct { const char* key; const char* value; const char* set; } rows[] = {
+        {"persist.thimsy.night_display.temperature", "3500", "31:102=blob"},
+        {"persist.gammaos.nano.display.cal_r", "90", "31:102=blob"},
+        {"persist.gammaos.nano.display.cal_g", "80", "31:102=blob"},
+        {"persist.gammaos.nano.display.cal_b", "70", "31:102=blob"},
+        {"persist.gammaos.nano.display.saturation", "50", "31:101=blob"},
+        {"persist.gammaos.nano.display.reading", "1", "31:101=blob"},
+    };
+    for (const auto& r : rows) {
+        SCOPED_TRACE(r.key);
+        card.sets.clear();
+        property_set(r.key, r.value);
+        present();
+        EXPECT_EQ(card.sets, (std::vector<std::string>{r.set}));
+    }
+}
+
+// The backlight held at the floor, then the monitor becomes the main screen: in Dual Screen the panel
+// stays lit beside it, so it goes back to the level asked for, and is held again on the way back.
+TEST_F(ColourDisplayTest, AMoveToTheMonitorLetsTheFloorGo) {
+    backlight(1000, 100);
+    put(dir_ / "device.json", "{\"panels\": {\"pwm_floor\": 0.25}}");
+    property_set("persist.gammaos.dcdimmingemulation", "1");
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(-1, false, nullptr);
+    present();
+    EXPECT_EQ(brightness(), "250");
+    property_set("sys.thimsy.display.output", "HDMI-A-1");
+    rec.crtcs = {{31, false}};
+    ASSERT_TRUE(followRoute());
+    present();
+    EXPECT_EQ(brightness(), "100");
+    EXPECT_NE(compat_test::readFile(dir_ / "colour").find("\ndim 1.000000000\n"), std::string::npos);
+    property_set("sys.thimsy.display.output", "panel");
+    rec.crtcs = {{31, true}};
+    ASSERT_TRUE(followRoute());
+    present();
+    EXPECT_EQ(brightness(), "250");
 }
 
 // Docked on a monitor, the colour shows there but the panel's backlight is not touched.

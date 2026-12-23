@@ -165,8 +165,9 @@ class LinuxDisplay;
 // The display whose colour the frame hook applies (one per process; the frame hook is a plain
 // function pointer).
 std::atomic<LinuxDisplay*> sColourDisplay{nullptr};
-// The home's display, whose output followRoute moves (one per process: the one that splashed).
-std::atomic<LinuxDisplay*> sHomeDisplay{nullptr};
+// The process's started display (one per process): the home's, which splashed and whose output
+// followRoute moves, or the overlay's, which holds no card and answers homeScreen() alone.
+std::atomic<LinuxDisplay*> sProcessDisplay{nullptr};
 
 class LinuxDisplay : public nanoplat::Display {
  public:
@@ -189,6 +190,12 @@ class LinuxDisplay : public nanoplat::Display {
             routePending_.store(true);
             android::FrameFlag::wake();
         }));
+        // namedOutput() reads the connectors' facts too (a ghost): a monitor that comes back while the
+        // session still names it changes this key alone.
+        observers_.push_back(nanocompat::addPropertyObserver(kConnectedKey, [this](std::string_view, std::string_view) {
+            routePending_.store(true);
+            android::FrameFlag::wake();
+        }));
         observers_.push_back(nanocompat::addPropertyObserver(
             kPowerStateKey, [this](std::string_view, std::string_view value) {
                 if (value != "sleeping" && routePending_.load()) android::FrameFlag::wake();
@@ -200,7 +207,7 @@ class LinuxDisplay : public nanoplat::Display {
         LinuxDisplay* self = this;
         if (sColourDisplay.compare_exchange_strong(self, nullptr)) kms_->setFrameHook(nullptr);
         self = this;
-        sHomeDisplay.compare_exchange_strong(self, nullptr);
+        sProcessDisplay.compare_exchange_strong(self, nullptr);
     }
 
     LinuxDisplay(const LinuxDisplay&) = delete;
@@ -226,6 +233,7 @@ class LinuxDisplay : public nanoplat::Display {
             kms_->readPanelFlips(shown.empty() || shown == kPanelOutput);
             ALOGI("startScanout: the overlay process leaves the card to the game");
             overlay_ = true;
+            sProcessDisplay.store(this);  // homeScreen(): the second screen is drawn on the lease
             return -1;
         }
         // No SurfaceFlinger: the home's screen is always Nano's.
@@ -252,7 +260,7 @@ class LinuxDisplay : public nanoplat::Display {
             return -1;
         }
         scannedOut_ = true;
-        sHomeDisplay.store(this);
+        sProcessDisplay.store(this);
         followOutput();
         colourAfterSplash();
         return -1;
@@ -322,10 +330,12 @@ class LinuxDisplay : public nanoplat::Display {
     // also clears what an earlier Nano left.
     void publishPanelMain() { setProp(kPanelMainConnectorKey, kms_->panelMain()); }
 
-    // publishPanelMainNow (Display.h): a late panel lit by the boot window's rescan.
+    // publishPanelMainNow (Display.h): a late panel lit by the boot window's rescan. Its CRTC's colour
+    // properties are read now, so it gets the colour at the next present.
     void publishPanelMainIfHome() {
         if (overlay_ || released_ || !scannedOut_ || !kms_->active()) return;
         publishPanelMain();
+        colourAfterSplash();
     }
 
     // The dock notice's ask (Display.h): kept here and in kPanelNoticeKey, which the session's
@@ -343,7 +353,9 @@ class LinuxDisplay : public nanoplat::Display {
     }
 
     // followRoute (Display.h).
-    bool routePending() const { return routePending_.load() && prop(kPowerStateKey) != "sleeping"; }
+    bool routePending() const {
+        return !overlay_ && routePending_.load() && prop(kPowerStateKey) != "sleeping";
+    }
     bool followRoute() {
         if (!routePending_.load()) return false;
         if (overlay_ || released_ || !kms_->active()) {
@@ -515,8 +527,15 @@ class LinuxDisplay : public nanoplat::Display {
             s = settingsFrom(prop(kNightKey), prop(kNightTemperatureKey), prop(kCalRKey), prop(kCalGKey),
                              prop(kCalBKey), prop(kSaturationKey), prop(kReadingKey));
         }
-        // DC Dimming Emulation: the panel's backlight, so not while Nano shows on a monitor.
-        const double dim = onOutput_ ? 1.0 : dcDimming(on && parseOn(prop(kDcDimmingKey)));
+        // DC Dimming Emulation: the panel's backlight, so not while Nano shows on a monitor. A backlight
+        // still held at the floor goes back to its level: with the monitor as Dual Screen's main screen
+        // the panel stays lit, and nothing dims its picture.
+        double dim = 1.0;
+        if (!onOutput_) {
+            dim = dcDimming(on && parseOn(prop(kDcDimmingKey)));
+        } else if (raised_) {
+            dcDimming(false);
+        }
         for (const Kms::LitCrtc& c : crtcs) {
             auto it = props_.find(c.crtcId);
             if (it == props_.end() || (it->second.ctmProp == 0 && it->second.gammaProp == 0)) continue;
@@ -682,7 +701,7 @@ class LinuxDisplay : public nanoplat::Display {
 }  // namespace
 
 void publishPanelMainNow() {
-    LinuxDisplay* d = sHomeDisplay.load();
+    LinuxDisplay* d = sProcessDisplay.load();
     if (d != nullptr) d->publishPanelMainIfHome();
 }
 
@@ -812,9 +831,9 @@ std::string connectorNameById(int drmFd, uint32_t id, IoctlFn ioctlFn) {
     return connectorName(conn.connector_type, conn.connector_type_id);
 }
 
-std::string panelMainConnector(int drmFd, uint32_t menuConnectorId, size_t panelsLit, bool onOutput,
+std::string panelMainConnector(int drmFd, uint32_t menuConnectorId, size_t panelsLit, uint32_t outputConnectorId,
                                IoctlFn ioctlFn) {
-    if (onOutput || panelsLit < 2) return "";
+    if (panelsLit < 2 || menuConnectorId == outputConnectorId) return "";
     return connectorNameById(drmFd, menuConnectorId, ioctlFn);
 }
 
@@ -1013,17 +1032,17 @@ std::string colourFileText(const android::nanocolour::Settings& s) {
 }
 
 bool followRoute() {
-    LinuxDisplay* d = sHomeDisplay.load();
+    LinuxDisplay* d = sProcessDisplay.load();
     return d != nullptr && d->followRoute();
 }
 
 bool routePending() {
-    LinuxDisplay* d = sHomeDisplay.load();
+    LinuxDisplay* d = sProcessDisplay.load();
     return d != nullptr && d->routePending();
 }
 
 HomeScreen homeScreen() {
-    LinuxDisplay* d = sHomeDisplay.load();
+    LinuxDisplay* d = sProcessDisplay.load();
     return d != nullptr ? d->homeScreen() : HomeScreen();
 }
 
