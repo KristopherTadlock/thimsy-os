@@ -113,18 +113,28 @@ void Core::tick() {
     se.displayChangeMs = mDisplayChangeMs;
 
     // After a Close: the overlay must come back (draw, or at least run its loop, or be a new process).
+    // One that cannot draw at all runs its loop too: only a new process helps it. Once restarted, only
+    // the new process counts.
     if (mRecoverUntilMs != 0) {
-        const bool back = hb.frameSeq != mRecoverFrame || hb.pid != mRecoverPid ||
-                          (hb.gpuOpStartNs == 0 && hb.progressSeq != mRecoverProgress);
+        const bool back = hb.pid != mRecoverPid ||
+                          (!mRestartSent &&
+                           (hb.frameSeq != mRecoverFrame ||
+                            (hb.gpuOpStartNs == 0 && hb.state != nanorescue::OverlayState::GpuUnavailable &&
+                             hb.progressSeq != mRecoverProgress)));
         if (back) {
             mActions.log("nano-rescue: overlay recovered after the close");
             mRecoverUntilMs = 0;
-        } else if (now >= mRecoverUntilMs) {
+        } else if (now >= mRecoverUntilMs && !mRestartSent) {
             mActions.log("nano-rescue: overlay still stuck 5 s after the close: restarting it");
-            mActions.setDropInput(false);
+            if (!mShown) mActions.setDropInput(false);
             mActions.restartOverlay();
+            mRestartSent = true;
+            mRecoverUntilMs = now + kRestartMs;
+        } else if (now >= mRecoverUntilMs) {
+            mActions.log("nano-rescue: the restarted overlay did not come up");
             mRecoverUntilMs = 0;
         }
+        if (mRecoverUntilMs == 0) mLetComeBack = false;
     }
 
     if (mShown) {
@@ -154,12 +164,15 @@ void Core::tick() {
     // Summon edges.
     Verdict v = Verdict::None;
     if (in.showOverlay && !mLastShow) {
+        if (in.qsSummon != 0) mLetComeBack = false;   // the user asks for a menu: judged as ever
         v = mDetector.onSummon(now, in.qsSummon, hb, se);
     } else if (!in.showOverlay && mLastShow) {
         mDetector.onSummonCleared();
     }
     mLastShow = in.showOverlay;
-    if (v == Verdict::None) v = mDetector.tick(now, hb, se);
+    // Not while the overlay is given its time after a Close: show_overlay is still up and the GPU call
+    // the game blocked is still old, so the menu just closed would open again at once.
+    if (v == Verdict::None && !mLetComeBack) v = mDetector.tick(now, hb, se);
     if (v != Verdict::None) open(v, in);
 }
 
@@ -330,9 +343,22 @@ void Core::doClose() {
     mRecoverProgress = hb.progressSeq;
     mRecoverPid = hb.pid;
     mRecoverUntilMs = mClock.nowMs() + kRecoverMs;
-    // The framework raises Nano's home when the app dies (RootWindowContainer): leave show_overlay to it.
+    mRestartSent = false;
+    mLetComeBack = true;
     mShown = false;
     mSurface.show(false);
+    // The framework raises Nano's home when the app dies (RootWindowContainer): leave show_overlay to it.
+    // A system_server that did not answer raises nothing, so with the overlay down (the menu came from
+    // the function button's hold) the home is raised here, or the screen would stay black.
+    const Inputs in = mEnv.read();
+    if (r != CallResult::Ok && in.overlayHome && !in.focus.coldBootHome && !in.showOverlay) {
+        mActions.log("nano-rescue: system_server is stuck: raising Nano's home");
+        mActions.raiseHome();
+    } else {
+        // This menu answered the summon. Left set with the CPU Quick Menu setting on, the overlay would
+        // take the home's raise for a Quick Menu summon and leave it to this menu (overlayShow).
+        mActions.clearSummon(false);
+    }
     mActions.setRescueActive(false);
     mDetector.release();
     mPostedMs = 0;

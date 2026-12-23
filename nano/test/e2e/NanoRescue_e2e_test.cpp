@@ -613,13 +613,147 @@ TEST(RescueE2E, AnOverlayThatStaysStuckAfterTheCloseIsRestarted) {
     rig.core.key(Key::Right);
     rig.core.key(Key::A);
     ASSERT_EQ(rig.actions.terminated.size(), 1u);
-    rig.actions.dropInput = true;
-    rig.run(4900);
+    rig.env.alive = false;
+    EXPECT_TRUE(rig.actions.dropInput);
+    // show_overlay is still up and the overlay's GPU call still old: the menu that was just closed does
+    // not open again over it.
+    for (int i = 0; i < 98; i++) {
+        rig.run(50);
+        ASSERT_FALSE(rig.core.shown());
+    }
     EXPECT_EQ(rig.actions.overlayRestarts, 0);
     rig.run(200);
     EXPECT_EQ(rig.actions.overlayRestarts, 1);
     EXPECT_FALSE(rig.actions.dropInput);   // never leave the pad held back with nothing on screen
+    // Nor while the new overlay starts, which init counts as not running for a moment.
+    rig.env.in.overlayAlive = false;
+    rig.run(3000);
+    EXPECT_FALSE(rig.core.shown());
+    EXPECT_TRUE(rig.core.watchingRecovery());
+    rig.env.in.overlayAlive = true;
+    nanorescue::writerInit(rig.overlay.hb, deadPid());   // the new process, by its pid
+    rig.run(2000);
     EXPECT_FALSE(rig.core.watchingRecovery());
+    EXPECT_FALSE(rig.core.shown());
+    EXPECT_EQ(rig.actions.overlayRestarts, 1);
+}
+
+TEST(RescueE2E, AnOverlayThatNeverComesBackLeavesTheMenu) {
+    // The restart did not help either: the menu opens again (Restart and Power Off are the way out),
+    // with no row for the game that was closed.
+    Rig rig;
+    rig.actions.onKill = nullptr;
+    rig.overlay.raiseAndWedge();
+    rig.summon();
+    rig.run(850);
+    ASSERT_TRUE(rig.core.shown());
+    rig.core.key(Key::A);
+    rig.core.key(Key::Right);
+    rig.core.key(Key::A);
+    rig.env.alive = false;
+    rig.run(nanorescuecore::kRecoverMs + nanorescuecore::kRestartMs - 100);
+    EXPECT_FALSE(rig.core.shown());
+    rig.run(200);
+    ASSERT_TRUE(rig.core.shown());
+    EXPECT_EQ(rig.actions.overlayRestarts, 1);
+    EXPECT_TRUE(rig.actions.dropInput);
+    ASSERT_EQ(rig.core.menu().rowList().size(), 3u);
+    EXPECT_TRUE(rig.rowShows(0, "Resume", true));
+}
+
+TEST(RescueE2E, ASummonWhileTheOverlayIsStillStuckOpensTheMenu) {
+    // The user presses the function button again before the overlay is back: that is answered.
+    Rig rig;
+    rig.actions.onKill = nullptr;
+    rig.overlay.raiseAndWedge();
+    rig.summon();
+    rig.run(850);
+    ASSERT_TRUE(rig.core.shown());
+    rig.core.key(Key::A);
+    rig.core.key(Key::Right);
+    rig.core.key(Key::A);
+    rig.env.in.showOverlay = false;
+    rig.run(1000);
+    ASSERT_FALSE(rig.core.shown());
+    rig.summon();
+    EXPECT_TRUE(rig.core.shown());
+    // The overlay is restarted under the menu, which keeps the pads.
+    rig.run(nanorescuecore::kRecoverMs);
+    EXPECT_EQ(rig.actions.overlayRestarts, 1);
+    EXPECT_TRUE(rig.actions.dropInput);
+}
+
+TEST(RescueE2E, AnOverlayThatDiedIsReplacedAtOnceAndLeftToInitAfterTheClose) {
+    Rig rig;
+    rig.env.in.overlayAlive = false;
+    rig.summon();
+    ASSERT_TRUE(rig.core.shown());   // no waiting for a frame that cannot come
+    EXPECT_TRUE(rig.core.reason() == Verdict::OverlayDead);
+    EXPECT_EQ(rig.actions.suspended.size(), 1u);
+    rig.core.key(Key::A);
+    rig.core.key(Key::Right);
+    rig.core.key(Key::A);
+    ASSERT_EQ(rig.actions.terminated.size(), 1u);
+    rig.env.alive = false;
+    rig.run(1000);
+    EXPECT_FALSE(rig.core.shown());
+    // init has started it again: nothing to restart.
+    rig.env.in.overlayAlive = true;
+    nanorescue::writerInit(rig.overlay.hb, deadPid());
+    rig.run(6000);
+    EXPECT_FALSE(rig.core.shown());
+    EXPECT_EQ(rig.actions.overlayRestarts, 0);
+}
+
+TEST(RescueE2E, AnOverlayThatCannotDrawIsRestartedAfterTheClose) {
+    // It gave its layer up and only runs its loop: that is not coming back, a new process is.
+    Rig rig;
+    nanorescue::setState(rig.overlay.hb, nanorescue::OverlayState::GpuUnavailable);
+    rig.summon();
+    ASSERT_TRUE(rig.core.shown());
+    EXPECT_TRUE(rig.core.reason() == Verdict::GpuUnavailable);
+    rig.core.key(Key::A);
+    rig.core.key(Key::Right);
+    rig.core.key(Key::A);
+    ASSERT_EQ(rig.actions.terminated.size(), 1u);
+    rig.env.alive = false;
+    for (int i = 0; i < 102; i++) {
+        nanorescue::progress(rig.overlay.hb);
+        rig.run(50);
+    }
+    EXPECT_FALSE(rig.core.shown());
+    EXPECT_EQ(rig.actions.overlayRestarts, 1);
+    nanorescue::writerInit(rig.overlay.hb, deadPid());
+    rig.run(1000);
+    EXPECT_FALSE(rig.core.watchingRecovery());
+    EXPECT_FALSE(rig.core.shown());
+}
+
+TEST(RescueE2E, ACloseWithSystemServerStuckAndTheOverlayDownRaisesTheHome) {
+    // The function button held, nothing raised: the menu closes the game by itself. The framework, which
+    // raises Nano's home when an app dies, is what is stuck, so the rescue raises it.
+    for (bool answers : {false, true}) {
+        SCOPED_TRACE(answers ? "system_server answers the close" : "no answer");
+        Rig rig;
+        rig.env.in.overlayHome = true;
+        rig.env.in.fgPublished = true;
+        rig.env.in.appLaunched = true;
+        rig.env.in.systemStuck = true;
+        rig.env.in.functionHeldMs = nanostall::kHoldMs;
+        rig.core.tick();
+        ASSERT_TRUE(rig.core.shown());
+        rig.env.in.functionHeldMs = 0;
+        rig.actions.terminateResult = answers ? CallResult::Ok : CallResult::TimedOut;
+        rig.actions.steps.clear();
+        rig.core.key(Key::A);
+        rig.core.key(Key::Right);
+        rig.core.key(Key::A);
+        const std::string app = kRetroArch;
+        const Steps want = answers ? Steps{"terminate " + app, "clear summon", "menu down"}
+                                   : Steps{"terminate " + app, "kill " + app, "raise home", "menu down"};
+        EXPECT_EQ(rig.actions.steps, want);
+        EXPECT_TRUE(rig.actions.dropInput);   // the home takes the pads
+    }
 }
 
 TEST(RescueE2E, BlindModeStillClosesWithARightA) {
@@ -663,6 +797,26 @@ TEST(RescueE2E, TheSettingShowsTheCpuMenuAtOnceAndAtTheHomeHasNoCloseRow) {
     EXPECT_EQ(rig.actions.overlayLowered, 0);
     EXPECT_TRUE(rig.actions.dropInput);
     EXPECT_TRUE(rig.actions.resumed.empty());
+}
+
+TEST(RescueE2E, AfterTheSettingsCloseTheOverlayCanRaiseTheHome) {
+    // The overlay leaves a Quick Menu summon to this menu while the setting is on, and would leave the
+    // home's raise too if the summon stayed: the Close clears it before the menu counts as down, and
+    // leaves show_overlay to the framework.
+    Rig rig;
+    rig.env.in.forced = true;
+    rig.summon();
+    ASSERT_TRUE(rig.core.shown());
+    rig.actions.steps.clear();
+    rig.core.key(Key::A);
+    rig.core.key(Key::Right);
+    rig.core.key(Key::A);
+    EXPECT_FALSE(rig.core.shown());
+    EXPECT_EQ(rig.actions.steps, (Steps{std::string("terminate ") + kRetroArch, "clear summon", "menu down"}));
+    rig.env.in.qsSummon = 0;
+    rig.overlay.drawFrames(1);
+    rig.run(1000);
+    EXPECT_FALSE(rig.core.shown());
 }
 
 TEST(RescueE2E, OverAnAppResumeLowersTheSummonAndGivesThePadBack) {

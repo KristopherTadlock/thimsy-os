@@ -42,6 +42,8 @@ namespace nanorescuecore {
 
 // After a Close, the overlay must come back within this long, or it is restarted.
 constexpr int64_t kRecoverMs = 5000;
+// And a restarted one this long to be up, before a menu is opened over it again.
+constexpr int64_t kRestartMs = 10000;
 // After the menu's first frame is posted, it must be presented within this long, or the menu runs
 // blind (SurfaceFlinger is stuck too): input still works, with the same fixed layout.
 constexpr int64_t kPresentMs = 1000;
@@ -211,6 +213,8 @@ private:
     int64_t mRecoverUntilMs = 0;
     uint64_t mRecoverFrame = 0, mRecoverProgress = 0;
     uint32_t mRecoverPid = 0;
+    bool mRestartSent = false;   // the overlay was restarted, its new process is waited for
+    bool mLetComeBack = false;   // a Close sent, the overlay not judged until it is back or the user summons
     // Display changes (NanoGpuStall.h): the newest mark, the surface's count seen, the screen's state.
     int64_t mDisplayChangeMs = 0;
     uint64_t mDisplayChangesSeen = 0;

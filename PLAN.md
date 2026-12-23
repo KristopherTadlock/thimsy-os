@@ -414,8 +414,9 @@ Each row below acts only after **Yes** in its confirm dialog (section 4.5), exce
 
 After a Close:
 - Killing the app closes its GPU context. Mali, PowerVR and Adreno drivers then stop that context's jobs, which releases a GPU the app was holding. The overlay's blocked GL call returns.
-- The rescue watches the overlay's `frameSeq` for 5 s. If it still doesn't advance, it restarts the overlay service (`ctl.restart gammaos-nano-overlay`). Init SIGKILLs a process that ignores SIGTERM, so a process stuck in the driver goes away once the driver lets go. The overlay's existing start-up path then raises the home.
+- The rescue watches the overlay's `frameSeq` for 5 s. If it still doesn't advance, it restarts the overlay service (`ctl.restart gammaos-nano-overlay`) and gives the new process 10 s. Meanwhile the CPU menu doesn't open by itself (`show_overlay` is still up and the blocked GPU call still old, so it would come back the moment it was closed); a new summon opens it. If the overlay isn't back after that, the menu opens again, for Restart and Power Off. Init SIGKILLs a process that ignores SIGTERM, so a process stuck in the driver goes away once the driver lets go. The overlay's existing start-up path then raises the home.
 - `killing=1` and the launch properties are cleared the same way as in section 2.3, so the home comes back rather than a crash prompt.
+- The rescue clears `qs_summon`, so an overlay that leaves Quick Menu summons to it (section 5) raises the home. `show_overlay` is the framework's to raise; when system_server didn't answer the close and the overlay was down, the rescue raises the home itself, as Resume does.
 
 ### 4.8 The overlay's own watchdog
 
