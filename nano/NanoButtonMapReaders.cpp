@@ -46,6 +46,7 @@
 #include "NanoButtonMapArcade.h"
 #include "NanoBiosUtil.h"
 #include "NanoJson.h"
+#include "platform/seams/Folders.h"
 
 namespace android {
 namespace bmap {
@@ -87,8 +88,8 @@ bool parseInt(const std::string& s, int* out) {
 // rawStoragePath), /data/user/0 as /data/data. Any other /storage path gives "" (nothing read).
 std::string rawPath(const std::string& p) {
     static const std::pair<const char*, const char*> kMap[] = {
-        {"/storage/emulated/0", "/data/media/0"}, {"/sdcard", "/data/media/0"},
-        {"/storage/self/primary", "/data/media/0"}, {"/data/user/0", "/data/data"}};
+        {"/storage/emulated/0", NANO_INTERNAL_RAW}, {"/sdcard", NANO_INTERNAL_RAW},
+        {"/storage/self/primary", NANO_INTERNAL_RAW}, {"/data/user/0", "/data/data"}};
     for (const auto& m : kMap) {
         const size_t n = strlen(m.first);
         if (p.compare(0, n, m.first) == 0 && (p.size() == n || p[n] == '/')) return m.second + p.substr(n);
@@ -103,7 +104,7 @@ std::string rawPath(const std::string& p) {
                       && std::all_of(vol.begin(), vol.end(), [](char c) {
                              return isalnum((unsigned char)c) || c == '-' || c == ':' || c == ',';
                          });
-    return card ? "/mnt/media_rw/" + p.substr(kStorage.size()) : std::string();
+    return card ? NANO_VOLUMES_RAW "/" + p.substr(kStorage.size()) : std::string();
 }
 
 // rawPath under the test root; "" (which no read accepts) for a path rawPath refuses. With plain

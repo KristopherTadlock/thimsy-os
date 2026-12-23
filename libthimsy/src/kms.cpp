@@ -17,7 +17,7 @@ namespace kms {
 namespace {
 
 // The plane "type" property's values (the kernel's enum drm_plane_type, which uapi does not name).
-constexpr uint64_t kTypeOverlay = 0;
+[[maybe_unused]] constexpr uint64_t kTypeOverlay = 0;
 constexpr uint64_t kTypePrimary = 1;
 constexpr uint64_t kTypeCursor = 2;
 

@@ -53,6 +53,7 @@
 #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
 #include "NanoMenuStrings.h" // NanoLocale/LocaleInfo + nanoGetLocale/SetLocale/ApplyLocaleToSystem (System Language picker)
 #include "NanoOtaCheck.h"  // nano::kOnlineOtaEnabled for the System Update dialog
+#include "NanoFeatures.gen.h"
 #include "NanoPlatform.h" // nanoplat::Cap: the Power submenu's reboot modes (W6-caps), the Global Shaders rows (W26-shaders)
 #include "NanoSearchEngines.h"  // nanosearch: the Internet Search engines (CU-BROWSER)
 #include "stb_image.h"     // stbi_load for the cinfo hover background JPEG (impl lives in NanoMenuPS3Icons.cpp)
@@ -123,6 +124,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "platform/seams/PadOpen.h"       // Launch App's request to the home (CU-W40-D5-9)
 #include "platform/seams/Radios.h"        // the Quick Menu's Airplane Mode (CU-MENU-A-3)
 #include "platform/seams/ShaderCompile.h"  // the shader browser's roots (W40-D6c)
+#include "platform/seams/Folders.h"
 
 namespace android {
 
@@ -299,10 +301,10 @@ static void ps3BoxDownscaleRGBA(const uint8_t* src, int sw, int sh,
 static GLuint loadPs3IconTex(const char* file, int maxSize = 0) {
     char path[256];
     FILE* fp = nullptr;
-    snprintf(path, sizeof(path), "/data/system/nano_xmb/icons/%s", file);
+    snprintf(path, sizeof(path), NANO_STATE("nano_xmb/icons/%s"), file);
     fp = fopen(path, "rb");
     if (!fp) {
-        snprintf(path, sizeof(path), "/system/etc/nano_xmb/icons/%s", file);
+        snprintf(path, sizeof(path), NANO_ASSET("nano_xmb/icons/%s"), file);
         fp = fopen(path, "rb");
     }
     if (!fp) return 0;
@@ -708,7 +710,8 @@ NanoMenu::Ps3Item NanoMenu::makeDataItem(const Ps3DataItem* d, const std::string
     if (d->name && strstr(d->name, "%s")) it.label = fnText(d->name);
     if (d->desc)  it.desc  = strstr(d->desc, "%s") ? fnText(d->desc) : std::string(d->desc);
     // Linux's debugging rows are SSH, not adb: their own help text (parity-14).
-    if (const char* help = nanoseam::debug::helpText(it.label.c_str())) it.desc = help;
+    if constexpr (feature::kDebugging)
+        if (const char* help = nanoseam::debug::helpText(it.label.c_str())) it.desc = help;
     if (d->value) it.value = d->value;   // static informational default from the DATA tree
     // For a settings-bound row, store the LIVE current value: the DSi list and the Minima
     // selected-row preview draw it.value directly (the XMB path resolves live on its own), so
@@ -1308,7 +1311,7 @@ void NanoMenu::buildAppSubmenu(Ps3Level& out) {
         if (cached != mPs3AppIcons.end()) {
             appTex = cached->second;
         } else {
-            std::string path = "/data/system/nano_app_icons/" + pkg + ".png";
+            std::string path = NANO_STATE("nano_app_icons/") + pkg + ".png";
             appTex = loadColorIconTexAbs(path.c_str());
             if (appTex != 0) mPs3AppIcons[pkg] = appTex;   // cache successes only
         }
@@ -1345,7 +1348,7 @@ void NanoMenu::buildPinnedAppsSubmenu(Ps3Level& out) {
         if (cached != mPs3AppIcons.end()) {
             appTex = cached->second;
         } else {
-            std::string path = "/data/system/nano_app_icons/" + pkg + ".png";
+            std::string path = NANO_STATE("nano_app_icons/") + pkg + ".png";
             appTex = loadColorIconTexAbs(path.c_str());
             if (appTex != 0) mPs3AppIcons[pkg] = appTex;
         }
@@ -3229,7 +3232,7 @@ void NanoMenu::launchAndroidSettings() {
         commitLaunch(LaunchTuple()
                 .app(pkg.c_str())
                 .launchedPkg(pkg.c_str()));
-        const char* f = "/data/system/nano_launch_intent.txt";
+        const char* f = NANO_STATE("nano_launch_intent.txt");
         int ifd = open(f, O_WRONLY | O_CREAT | O_TRUNC, 0666);
         if (ifd >= 0) { ssize_t w = write(ifd, intent.c_str(), intent.size()); (void)w; close(ifd); chmod(f, 0644); }
         commitLaunch(LaunchTuple()
@@ -4895,7 +4898,7 @@ void NanoMenu::buildLaunchTargetAppSubmenu(Ps3Level& out) {
         auto cached = mPs3AppIcons.find(pkg);
         if (cached != mPs3AppIcons.end()) appTex = cached->second;
         else {
-            std::string path = "/data/system/nano_app_icons/" + pkg + ".png";
+            std::string path = NANO_STATE("nano_app_icons/") + pkg + ".png";
             appTex = loadColorIconTexAbs(path.c_str());
             if (appTex != 0) mPs3AppIcons[pkg] = appTex;
         }
@@ -6642,7 +6645,7 @@ static std::string nanoSearchUrl(const std::string& query) {
 // and written to the intent file because a URL routinely exceeds the 92-byte property limit.
 bool NanoMenu::writeUrlIntent(const std::string& comp, const std::string& url) {
     const std::string intent = "-n\t" + comp + "\t-a\tandroid.intent.action.VIEW\t-d\t" + url;
-    const char* f = "/data/system/nano_launch_intent.txt";
+    const char* f = NANO_STATE("nano_launch_intent.txt");
     int ifd = open(f, O_WRONLY | O_CREAT | O_TRUNC, 0666);
     if (ifd < 0) return false;
     ssize_t w = write(ifd, intent.c_str(), intent.size()); (void)w;
@@ -6864,7 +6867,8 @@ void NanoMenu::ps3XmbSelect() {
         // OA-83). The dialog then closes as every message dialog does, below. On Android the row stays
         // as it was, closing and doing nothing, until the OQ-RESET Cube check sets the firmware's
         // kRestoreDefaultsWired (CU-SEAM-SYS-10, CU-MENU-A-3).
-        if (mPs3DlgKind == 0 && mPs3DlgType == 3 && mPs3DlgTitle == "Restore Default Settings"
+        if constexpr (feature::kFactoryReset)
+            if (mPs3DlgKind == 0 && mPs3DlgType == 3 && mPs3DlgTitle == "Restore Default Settings"
                 && menusys::restoreDefaultsConfirmErases(mPs3DlgSel, nanoseam::factoryreset::restoreDefaultsErases())) {
             ALOGI("ps3menu: Restore Default Settings confirmed: erasing the user's data");
             nanoseam::factoryreset::request();
@@ -7060,7 +7064,7 @@ void NanoMenu::ps3XmbSelect() {
             else if (mFolderPickTarget == 7) { mFolderPickTarget = 0; boxartFolderSelect(it.payloadStr); }
             else if (mFolderPickTarget == 8) { mFolderPickTarget = 0; drasticCheatsFolderSelect(it.payloadStr); }
             else if (mFolderPickTarget == 10) { mFolderPickTarget = 0; esdeMediaFolderSelect(it.payloadStr); }
-            else if (mFolderPickTarget == 6) { stFolderPathSelect(it.payloadStr); }   // Syncthing: new folder path
+            else if (mFolderPickTarget == 6) { if constexpr (feature::kSyncthing) stFolderPathSelect(it.payloadStr); }   // Syncthing: new folder path
             else if (mFolderPickTarget == 13) { mFolderPickTarget = 0; feExtractToSelect(it.payloadStr); }   // File Explorer: Extract To...
             else gsFolderSelect(it.payloadStr);
             return;
@@ -7088,7 +7092,7 @@ void NanoMenu::ps3XmbSelect() {
         case PS3_NS_SHARE:  { nsOpenEditor(it.a, false); return; }  // Network Shares: edit one share
         case PS3_NS_ADD:    { nsAddShare(); return; }               // Network Shares: create one
         case PS3_NS_FIELD:  { nsEditField(it.a); return; }          // share editor: OSK / chooser / toggle
-        case PS3_ST_ROW:    { stSelectRow(it); return; }             // Syncthing screens
+        case PS3_ST_ROW:    { if constexpr (feature::kSyncthing) stSelectRow(it); return; }             // Syncthing screens
         case PS3_PHOTO_REFRESH: { photoRefresh(); return; }   // rescan the imported photo folders
         case PS3_PHOTO_FOLDER_ROW: { return; }   // a display row; removal is via the option (Y)
         case PS3_PHOTO_ALBUM: {   // a group-folder -> open its thumbnail grid
@@ -7232,7 +7236,8 @@ void NanoMenu::ps3XmbSelect() {
             // Settings: "Network Shares" opens the SMB/NFS/WebDAV/FTP share editor.
             if (it.label == "Network Shares") { nsOpenList(); return; }
             // Settings: "Syncthing" opens the client for the Syncthing daemon.
-            if (it.label == "Syncthing") { stOpenRoot(); return; }
+            if constexpr (feature::kSyncthing)
+                if (it.label == "Syncthing") { stOpenRoot(); return; }
             // Game Settings: re-read the ROM folders. The scan rebuilds each system's list from
             // disk, so deleted games disappear, and the Recently Played list is pruned with it.
             if (it.label == "Rescan Games") { gamesRefresh(); return; }
@@ -8223,7 +8228,7 @@ void NanoMenu::renderPs3Xmb() {
     photoTick();       // photo viewer: enter-fade easing + slideshow timers
     feTick();          // File Explorer: reap a finished copy/move/delete worker, refresh + report
     nsTick();          // Network Shares: follow a mount coming up or going away while the screen is open
-    stTick();          // Syncthing: run the refresh worker while a Syncthing screen is open
+    if constexpr (feature::kSyncthing) stTick();   // Syncthing: run the refresh worker while a Syncthing screen is open
     appInfoTick();     // App Information: async-refresh the level from the framework
     extPadsTick();     // External Controllers: the list again while it is shown
     shaderMetaTick();  // GammaShader: pick up custom shader params once SF publishes them
@@ -9419,8 +9424,8 @@ void NanoMenu::drawPs3CinfoBg(const char* focusLabel, const std::string& fanFile
         if (!mCinfoTex && !mCinfoTexTried) {
             mCinfoTexTried = true;
             const char* paths[2] = {
-                "/data/system/nano_xmb/backgrounds/cinfo-bg-photogallery.jpg",
-                "/system/etc/nano_xmb/backgrounds/cinfo-bg-photogallery.jpg" };
+                NANO_STATE("nano_xmb/backgrounds/cinfo-bg-photogallery.jpg"),
+                NANO_ASSET("nano_xmb/backgrounds/cinfo-bg-photogallery.jpg") };
             for (const char* p : paths) {
                 int w = 0, h = 0, n = 0;
                 stbi_uc* d = stbi_load(p, &w, &h, &n, 4);
@@ -10748,8 +10753,10 @@ static const Ps3SettingBinding kPs3Bindings[] = {
     // Virtual memory / swap. Stores the swap file size in MB (0 = off); gammaos-swap.sh
     // (init service) reads persist.gammaos.swap.size_mb and applies it. Presets here; the
     // Settings / TV Settings toolbox also allow a custom typed size.
+#if NANO_HAS_SWAP
     {"Virtual Memory", SettingSource::kProp, "persist.gammaos.swap.size_mb", "0",
      "0:Off,256:256 MB,512:512 MB,1024:1 GB,2048:2 GB,3072:3 GB,4096:4 GB,6144:6 GB,8192:8 GB"},
+#endif
     {"RetroArch Back Button Override", SettingSource::kProp, "persist.gammaos.retroarchoverride.backbutton", "0", "0:Off,1:On"},
     // The RG477V tile reads startselectled via getInt, so store 0/1 (a "false"/"true"
     // string parses to 0 = the LED never turns on). Label kept for the Settings leaf.
@@ -11087,8 +11094,8 @@ void NanoMenu::ensureEqPcmAsync() {
     std::thread([this]{
         std::vector<int16_t> pcm; int rate = 48000, ch = 2;
         const char* paths[] = {
-            "/data/system/nano_xmb/audio/preview.wav",   // dev override
-            "/system/etc/nano_xmb/audio/preview.wav",    // shipped asset
+            NANO_STATE("nano_xmb/audio/preview.wav"),   // dev override
+            NANO_ASSET("nano_xmb/audio/preview.wav"),    // shipped asset
         };
         for (const char* p : paths)
             if (loadWavPcm16(p, pcm, rate, ch)) {
@@ -12344,9 +12351,12 @@ const int kNumShaderTypes = GS_MENU_COUNT;
 // GammaShader's folder is the platform's (platform/seams/ShaderCompile.h, Root::GammaShader: each
 // build names it there once, OA-4); the files in it are the shared model's names. Each path is made
 // once, on first use, and kept.
+std::string shaderRootPath(nanoseam::shadercompile::Root root) {
+    if constexpr (feature::kGlobalShaders) return nanoseam::shadercompile::rootPath(root);
+    else return std::string();
+}
 const std::string& gsDirString() {
-    static const std::string dir =
-        nanoseam::shadercompile::rootPath(nanoseam::shadercompile::Root::GammaShader);
+    static const std::string dir = shaderRootPath(nanoseam::shadercompile::Root::GammaShader);
     return dir;
 }
 const char* gsMetaPath() { static const std::string p = gsDirString() + "/" GS_PARAM_META_FILE; return p.c_str(); }
@@ -12368,7 +12378,7 @@ const int kNumShaderRoots = (int)(sizeof(kShaderRoots) / sizeof(kShaderRoots[0])
 
 std::string gsRootPath(const GsRoot& r, const std::string& raDir) {
     if (r.raConfig && !raDir.empty()) return raDir + "/config";
-    return nanoseam::shadercompile::rootPath(r.kind);
+    return shaderRootPath(r.kind);
 }
 
 // The browser's roots as they are named now, for shaderc's --root list. Not only those that exist:
@@ -13037,7 +13047,7 @@ void NanoMenu::shaderCompileStart() {
     // one-time migration into the preset's override file, and its own saved values where the ones
     // there are another preset's (a restored backup). Where the driver runs, the launch policy does
     // both with the meta the compile just wrote, before it publishes the bundle.
-    if (nanoplat::get().has(nanoplat::Cap::CustomShaders)) {
+    if constexpr (feature::kGlobalShaders) if (nanoplat::get().has(nanoplat::Cap::CustomShaders)) {
         const bool driver = nanoseam::shadercompile::io() != nullptr;
         thimsy::shade::presetAtStart(gsFiles(), gsDirString(), shaderPresetNow(),
                                      !driver && isCustomShaderType(shaderCurType()));
@@ -13071,7 +13081,7 @@ void NanoMenu::shaderOpenBrowserDefault() {
     // Roots level first (Back target: GammaShader + the other roots).
     { Ps3Level lvl; buildShaderBrowser(std::string(), lvl); mPs3Stack.push_back(lvl); }
     // The RetroArch shaders root among the browser roots.
-    const std::string raRoot = nanoseam::shadercompile::rootPath(GsRootKind::RetroArchShaders);
+    const std::string raRoot = shaderRootPath(GsRootKind::RetroArchShaders);
     struct stat st;
     if (raRoot.empty() || stat(raRoot.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) return;
     { Ps3Level lvl; buildShaderBrowser(raRoot, lvl); mPs3Stack.push_back(lvl); }
@@ -13456,7 +13466,7 @@ void NanoMenu::applyThemeSetting(int themeKey, int sel) {
             break;
         }
         case 50: case 51: case 52: case 53: case 54: case 55: case 56: case 57: case 58: case 59: {
-            stDialogResult(themeKey, sel);   // Syncthing choosers and confirms
+            if constexpr (feature::kSyncthing) stDialogResult(themeKey, sel);   // Syncthing choosers and confirms
             break;
         }
         case 42:    // GammaShader: custom-shader disclaimer answered (Apply = option 1)

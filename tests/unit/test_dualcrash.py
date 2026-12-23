@@ -285,7 +285,7 @@ class HoldOnlyWhileTheSwapSettles(dual.Sections):
         call = dual.function(mm, "bool NanoMenu::mainScreenCall(int call, const std::string& args) {")
         # In the call's own thread (the render thread never waits), before the screens are asked to change back.
         self.assertIn("if (call == MSC_REVERT) nanoplat::get().pause->waitSent(nanoscreen::kSwapFreezeWaitMs);", call)
-        self.assertLess(call.index("waitSent("), call.index("nanoseam::monitormodes::displayCommand("))
+        self.assertLess(call.index("waitSent("), call.index("displayCommand("))
         # The wait is the GamePause seam's (CU-SYNC54): the firmware posts a wait ticket behind the
         # freeze, Linux sends synchronously. nano-144's queue settledBy is the worker's own order.
         pause_h = open(os.path.join(util.ROOT, "nano/NanoPlatform.h")).read()

@@ -77,7 +77,7 @@ class RomSeedGlue(util.TestCase):
         # review51: Dolphin's Config linked to the card by Keep Emulator Files on microSD is followed, only
         # to a card's emulator_config.
         self.assertIn("const std::string r = nanora::raRawPath(real);", glue)   # /storage/<card> links too
-        self.assertIn('if (r.compare(0, 14, "/mnt/media_rw/") != 0 || r.find("/emulator_config/") == std::string::npos)', glue)
+        self.assertIn('if (r.compare(0, sizeof(NANO_VOLUMES_RAW "/") - 1, NANO_VOLUMES_RAW "/") != 0 || r.find("/emulator_config/") == std::string::npos)', glue)
         self.assertIn("nanora::RaConfigLock lock;", glue)
         self.assertIn("sdUriGrant(pkg.c_str(), f.volume, f.rel)", glue)
         # The edit goes in only while the file is still as read.
@@ -97,7 +97,7 @@ class RomSeedGlue(util.TestCase):
         # A record outside the emulator's files, so a folder the user removed is not added back.
         self.assertIn("env.offered = offeredOf;", glue)
         self.assertIn("env.noteOffered = noteOffered;", glue)
-        self.assertIn('"/data/system/nano_romseed_offered.txt"', glue)
+        self.assertIn('NANO_STATE("nano_romseed_offered.txt")', glue)
         # ES-DE's ROM folder's system folders count, not only the scan locations.
         self.assertIn("romSeedCandidates(s, req.romsRoot)", glue)
         # No settings file is ever created here.
@@ -158,7 +158,7 @@ class RomSeedGlue(util.TestCase):
         self.assertIn('req.configuredRoot = esdeSettingsGet("ROMDirectory");', glue)
         # Recorded only when Nano's mkdir made the folder.
         self.assertIn("if (mkdir(p.c_str(), 0775) == 0) noteMade(p);", glue)
-        self.assertIn('constexpr const char* kMadeFile = "/data/system/nano_romseed_made.txt";', glue)
+        self.assertIn('const char* const kMadeFile = NANO_STATE("nano_romseed_made.txt");', glue)
         self.assertIn("constexpr int kLaterTries = 20;", glue)
         # review52: only for a settings file not there yet (a running emulator gets a run when its game
         # closes, not a look every 30 s while it is played), and each request has its own tries.
@@ -369,8 +369,8 @@ class RomSeedM64Library(util.TestCase):
         self.assertIn('property_get("sys.gammaos.gamepad.fg_pkg", fg, "");', front)
         self.assertIn("nanofocus::leftBehind(", front)
         # Nano's cache and record outside the app's files.
-        self.assertIn('"/data/system/nano_m64_hashes.txt"', glue)
-        self.assertIn('"/data/system/nano_m64_library.txt"', glue)
+        self.assertIn('NANO_STATE("nano_m64_hashes.txt")', glue)
+        self.assertIn('NANO_STATE("nano_m64_library.txt")', glue)
         follow = function_body(glue, "void NanoMenu::romSeedFollow() {")
         self.assertIn("env.library = [&req, &mounted](const nanoromseed::Seed& seed) {", follow)
         # Names and covers from what Nano knows: ES-DE's covers, Nano's scraped box, ES-DE's miximages; never downloaded.
@@ -393,7 +393,7 @@ class RomSeedM64Library(util.TestCase):
         M64SaveFolder.TheSameFolderFromNanoAndFromTheAppsList) and the start takes the list's header name."""
         (xmb,) = shipped(self, "NanoMenuXmb.cpp")
         meta = function_body(xmb, "static bool mupenRomMeta(")
-        self.assertIn('"/data/system/nano_mupen_rom_cache2.txt"', meta)
+        self.assertIn('NANO_CACHE("nano_mupen_rom_cache2.txt")', meta)
         self.assertIn("headerName = android::nanom64::javaString(first.data() + 0x20, 20);", meta)
         start = function_body(xmb, "bool android::NanoMenu::mupenDirectIntent(")
         self.assertIn("hname = android::nanom64::launchHeaderName(cfg, md5, hname);", start)

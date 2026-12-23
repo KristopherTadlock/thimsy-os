@@ -27,6 +27,7 @@
 #include <functional>
 #include <string>
 #include <vector>
+#include "platform/seams/Folders.h"
 
 namespace android {
 namespace nanoprompt {
@@ -35,10 +36,10 @@ constexpr int kSchema = 1;
 constexpr const char* kReqProp = "sys.gammaos.prompt.req";
 constexpr const char* kReplyProp = "sys.gammaos.prompt.reply";
 constexpr const char* kReadyProp = "sys.gammaos.prompt.ready";
-constexpr const char* kRequestFile = "/data/system/nano_prompt/current.json";
+const char* const kRequestFile = NANO_STATE("nano_prompt/current.json");
 // Passive banners (phase 3): an app's text toast or a Nano notice, nothing to answer.
 constexpr const char* kToastProp = "sys.gammaos.prompt.toast";
-constexpr const char* kToastFile = "/data/system/nano_prompt/toast.json";
+const char* const kToastFile = NANO_STATE("nano_prompt/toast.json");
 // The types this Nano shows, as the ready line lists them.
 constexpr const char* kTypes = "adb_wifi,adb_usb,usb_permission,battery_saver,brightness";
 constexpr int64_t kArmMs = 600;

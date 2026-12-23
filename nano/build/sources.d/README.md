@@ -1,6 +1,7 @@
 # sources.d: sources.txt's fragments
 
-Paths added to `../sources.txt`'s hand sections (`[linux]`, `[host]`, `[scrape]`, `[test-unit]`),
+Paths added to `../sources.txt`'s hand sections (`[linux]`, `[host]`, `[scrape]`, `[test-unit]`,
+`[android]`, `[android-drop]`),
 one file per work package, `<package>.txt`, in `sources.txt`'s format (CU-REG-NANO;
 `docs/linux/IMPLEMENTATION.md`, "Catch-up registries"):
 

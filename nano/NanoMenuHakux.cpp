@@ -37,6 +37,7 @@
 #include "NanoMenuUtils.h"
 #include "NanoSdMove.h"
 #include "NanoSystemsHeal.h"
+#include "platform/seams/Folders.h"
 
 namespace android {
 
@@ -70,13 +71,13 @@ std::string systemKey(const NanoMenu::XmbSystem& s) {
 bool readyForFolders() {
     for (int i = 0; i < 120; i++) {
         if (property_get_bool("sys.boot_completed", false) && isPrimaryStorageReady()
-            && nanosys::drivesServed("/mnt/media_rw", readSelfMounts()) && nanoNetBridgeUp())
+            && nanosys::drivesServed(NANO_VOLUMES_RAW, readSelfMounts()) && nanoNetBridgeUp())
             return true;
         sleep(1);
     }
     // What held it back, so a run that waits in vain is seen in the log (drives52: on the RG Cube an
     // empty vendor mount point made every run wait and give up without a word).
-    const std::string drive = nanosys::driveNotServed("/mnt/media_rw", readSelfMounts());
+    const std::string drive = nanosys::driveNotServed(NANO_VOLUMES_RAW, readSelfMounts());
     ALOGW("hakux: not ready after 120 s (boot %d, internal storage %d, drive not served: %s, net bridge %d); "
           "tried again at the next home start, systems save or closed game",
           property_get_bool("sys.boot_completed", false) ? 1 : 0, isPrimaryStorageReady() ? 1 : 0,
@@ -115,7 +116,7 @@ void NanoMenu::hakuxFoldersFollow() {
                     for (const auto& c : buildScanCandidates(s)) settings.candidates.push_back(c);
                     if (s.scanSources.empty()) {
                         settings.defaultScan = true;
-                        settings.makeable.push_back("/data/media/0/ROMs/" + s.romDir);
+                        settings.makeable.push_back(NANO_INTERNAL_RAW "/ROMs/" + s.romDir);
                     }
                 }
                 nanohakux::Env env;
@@ -126,7 +127,7 @@ void NanoMenu::hakuxFoldersFollow() {
                 env.running = [](const std::string& pkg) { return nanohakux::packageRunning(pkg); };
                 env.mounted = [](const std::string& v) {
                     struct stat vs;
-                    return v == "primary" || (stat(("/mnt/media_rw/" + v).c_str(), &vs) == 0 && S_ISDIR(vs.st_mode));
+                    return v == "primary" || (stat((NANO_VOLUMES_RAW "/" + v).c_str(), &vs) == 0 && S_ISDIR(vs.st_mode));
                 };
                 env.exists = [](const std::string& p) {
                     struct stat ps;

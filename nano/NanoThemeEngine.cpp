@@ -24,7 +24,9 @@
 #include <tinyxml2.h>          // parse ES-DE gamelist.xml for per-game metadata (matches the control)
 #include "nanosvg.h"           // vendored SVG parser (declarations; impl in libnanosvg_nano)
 #include "nanosvgrast.h"       // vendored SVG rasterizer
+#include "NanoFeatures.gen.h"
 #include "stb_image.h"         // stbi_info for raster art dimensions (impl in NanoMenuPS3Icons.cpp)
+#include "platform/seams/Folders.h"
 
 #include <android/imagedecoder.h>   // universal raster decode (webp/gif/heif/avif) - many ES-DE themes ship webp
 #include <png.h>                    // theme-art decode workers (libpng, as loadColorIconTexAbs)
@@ -59,8 +61,8 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 // Theme-set search roots. /data wins so a set can be adb-pushed during development; esdeUserThemes is
 // the ES-DE Android user theme folder (ES-DE/themes) so a user can just drop a theme set there
 // and pick it - the same location real ES-DE reads. It is watched for changes (esdeSdcardThemesTick).
-static const char* kEsdeDataDir = "/data/system/nano_esde_themes";
-static const char* kEsdeSystemDir = "/system/etc/nano_esde_themes";
+static const char* const kEsdeDataDir = NANO_STATE("nano_esde_themes");
+static const char* const kEsdeSystemDir = NANO_ASSET("nano_esde_themes");
 // The default theme set, and the one a set that fails to load falls back to: Colorful
 // (Simplified), which the Thimsy build installs in kEsdeSystemDir (mods/50-nano.sh).
 static const char* kEsdeDefaultSet = "colorful-simplified-es-de";
@@ -90,9 +92,9 @@ static std::string esdeSetDir(const std::string& name) {
 // then decodes nothing). Fixes the missing legend button icons / badges: the engine only
 // ever looked under /data, which nothing populated, so the glyphs never loaded.
 static std::string esdeAssetPath(const char* sub, const std::string& file) {
-    std::string dataP = std::string("/data/system/nano_esde_assets/") + sub + "/" + file;
+    std::string dataP = std::string(NANO_STATE("nano_esde_assets/")) + sub + "/" + file;
     if (access(dataP.c_str(), R_OK) == 0) return dataP;
-    std::string sysP = std::string("/system/etc/nano_esde_assets/") + sub + "/" + file;
+    std::string sysP = std::string(NANO_ASSET("nano_esde_assets/")) + sub + "/" + file;
     if (access(sysP.c_str(), R_OK) == 0) return sysP;
     return dataP;
 }
@@ -270,7 +272,7 @@ std::string NanoMenu::esdeEffectiveVariant(const std::string& selectedVariant, i
 // The theme keys the last boot built ("rep" / "repx": ensureEsdeTheme's representative-system load
 // and its variant-trigger reload, "foc": the first focused-system reload), one record per line with
 // \x1f between fields. Read at startup so those builds can start before EGL is up.
-static const char* kEsdePrebuildFile = "/data/system/nano_esde_prebuild";
+static const char* const kEsdePrebuildFile = NANO_STATE("nano_esde_prebuild");
 
 // nanoesde::Theme::setLocale's form, so equal locales give equal keys.
 static std::string esdeNormLocale(const std::string& in) {
@@ -1867,7 +1869,9 @@ static const char* const* esdeMediaExts(const std::string& subdir) {
 // reads, judged by its content as the reader judges it (NanoMenuPdf.cpp).
 static bool esdeManualOpens(const std::string& path) {
     if (nanomanual::kindOf(path) != nanomanual::Kind::Comic) return true;
-    return nanoarc::canRead(nanomanual::comicFormat(path, nanoarc::formatFromContent(path)));
+    if constexpr (feature::kArchives)
+        return nanoarc::canRead(nanomanual::comicFormat(path, nanoarc::formatFromContent(path)));
+    return false;
 }
 
 // Where a game's ES-DE media can be: the system folder names to try and the file names (without
@@ -2661,7 +2665,7 @@ static const char* kStarUnfilledSvg =
     "64,17.090983 Z\" style=\"fill:none;stroke:#ffffff;stroke-opacity:1;stroke-width:4;stroke-linejoin:round\"/></svg>";
 
 std::string NanoMenu::esdeDefaultStarPath(bool filled) {
-    static const char* kDir = "/data/system/nano_esde_themes/.defaults";
+    static const char* const kDir = NANO_STATE("nano_esde_themes/.defaults");
     std::string path = std::string(kDir) + (filled ? "/star_filled.svg" : "/star_unfilled.svg");
     if (access(path.c_str(), R_OK) != 0) {
         mkdir(kDir, 0755);
@@ -5969,9 +5973,9 @@ void NanoMenu::esdeDrawSystemStatus(const nanoesde::Element* e) {
     auto iconFor = [&](const char* customKey, const char* defName) -> std::string {
         std::string c = e->getPath((std::string("customIcon:") + customKey).c_str());
         if (!c.empty()) return c;
-        std::string dev = std::string("/data/system/nano_xmb/systemstatus/") + defName + ".svg";
+        std::string dev = std::string(NANO_STATE("nano_xmb/systemstatus/")) + defName + ".svg";
         if (access(dev.c_str(), R_OK) == 0) return dev;
-        return std::string("/system/etc/nano_xmb/systemstatus/") + defName + ".svg";
+        return std::string(NANO_ASSET("nano_xmb/systemstatus/")) + defName + ".svg";
     };
 
     // Assemble items left-to-right in ES-DE's order: bluetooth, wifi, battery icon, battery percent.

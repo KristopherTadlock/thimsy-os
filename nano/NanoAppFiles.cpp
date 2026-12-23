@@ -16,6 +16,7 @@
 
 #include "NanoAppFiles.h"
 #include "NanoBiosUtil.h"
+#include "platform/seams/Folders.h"
 
 #include <ctype.h>
 #include <dirent.h>
@@ -49,10 +50,11 @@ bool sdUnder(const std::string& a, const std::string& b) {
 
 bool sdTooBroad(const std::string& src, bool esdeItself) {
     const std::string c = sdCanon(src);
+    static constexpr size_t kCardLen = sizeof(NANO_VOLUMES_RAW "/") - 1;
     auto isRoot = [](const std::string& d) {
-        return d == "/data/media/0" || (d.compare(0, 14, "/mnt/media_rw/") == 0 && d.find('/', 14) == std::string::npos);
+        return d == NANO_INTERNAL_RAW || (d.compare(0, kCardLen, NANO_VOLUMES_RAW "/") == 0 && d.find('/', kCardLen) == std::string::npos);
     };
-    if (isRoot(c) || c == "/data/media" || c == "/mnt/media_rw" || c == "/" || c == "/data") return true;
+    if (isRoot(c) || c == "/data/media" || c == NANO_VOLUMES_RAW || c == "/" || c == "/data") return true;
     const size_t sl = c.find_last_of('/');
     const std::string parent = c.substr(0, sl);
     std::string base = c.substr(sl + 1);
@@ -74,8 +76,8 @@ bool sdTooBroad(const std::string& src, bool esdeItself) {
 std::string sdSourceRoot(const std::string& src, const std::string& pkg, const std::string& root) {
     const std::string c = sdCanon(src);
     if (!nanobios::safePath(c)) return std::string();
-    const std::string media = root + "/data/media/0", ext = media + "/Android/data", obb = media + "/Android/obb";
-    const std::string card = root + "/mnt/media_rw", data = root + "/data/data";
+    const std::string media = root + NANO_INTERNAL_RAW, ext = media + "/Android/data", obb = media + "/Android/obb";
+    const std::string card = root + NANO_VOLUMES_RAW, data = root + "/data/data";
     if (under(c, ext)) {   // only the emulator's own
         const std::string own = ext + "/" + pkg;
         return !pkg.empty() && pkgAfter(c, ext) == pkg && under(c, own) ? own : std::string();
@@ -116,8 +118,8 @@ std::string sdVolumeOf(const std::string& path, const std::string& root) {
         const std::string r = sdCanon(root);
         if (sdUnder(c, r)) c = c.size() == r.size() ? std::string("/") : c.substr(r.size());
     }
-    if (sdUnder(c, "/data/media/0")) return "primary";
-    static const char kCard[] = "/mnt/media_rw/";
+    if (sdUnder(c, NANO_INTERNAL_RAW)) return "primary";
+    static const char kCard[] = NANO_VOLUMES_RAW "/";
     if (c.compare(0, sizeof(kCard) - 1, kCard) != 0) return std::string();
     const std::string rest = c.substr(sizeof(kCard) - 1);
     return rest.substr(0, rest.find('/'));
@@ -676,7 +678,7 @@ std::string ppssppMemstickAt(const std::string& root) {
         if (stat((root + raw + "/PSP/SYSTEM/ppsspp.ini").c_str(), &st) == 0) return (long long)st.st_mtime;
         return access((root + raw + "/PSP").c_str(), F_OK) == 0 ? 0LL : -1LL;
     };
-    const long long a = used("/data/media/0/Android/data/org.ppsspp.ppsspp/files"), r = used("/data/media/0");
+    const long long a = used(NANO_INTERNAL_RAW "/Android/data/org.ppsspp.ppsspp/files"), r = used(NANO_INTERNAL_RAW);
     return r > a ? std::string("/storage/emulated/0") : app;
 }
 

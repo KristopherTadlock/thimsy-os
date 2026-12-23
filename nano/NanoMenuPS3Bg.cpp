@@ -23,6 +23,7 @@
 #include "NanoMenuPS3Bg.h"
 #include "NanoMenuPS3.h"
 #include "NanoMenuPS3Particles.h"
+#include "platform/seams/Folders.h"
 #include <android-base/properties.h>   // defer heavy home assets during the SetupWizard
 
 #include <math.h>
@@ -482,10 +483,10 @@ static inline float f16tof32(uint16_t h) {
 
 // Resolve an asset path: prefer the dev push dir, fall back to the shipped one.
 static bool resolveAsset(const char* sub, const char* file, char* out, size_t n) {
-    snprintf(out, n, "/data/system/nano_xmb/%s/%s", sub, file);
+    snprintf(out, n, NANO_STATE("nano_xmb/%s/%s"), sub, file);
     FILE* f = fopen(out, "rb");
     if (f) { fclose(f); return true; }
-    snprintf(out, n, "/system/etc/nano_xmb/%s/%s", sub, file);
+    snprintf(out, n, NANO_ASSET("nano_xmb/%s/%s"), sub, file);
     f = fopen(out, "rb");
     if (f) { fclose(f); return true; }
     return false;

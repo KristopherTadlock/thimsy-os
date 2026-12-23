@@ -32,6 +32,7 @@
 #include "NanoMenuPS3.h"
 #include "NanoMenuDrm.h"   // sDrmGlRotation / sDrmRotationDeg for the wallpaper crop scissor
 #include "NanoJson.h"
+#include "platform/seams/Folders.h"
 
 #include <android/imagedecoder.h>
 #include <android/bitmap.h>
@@ -202,7 +203,7 @@ static GLuint uploadRGBATex(const uint8_t* px, int w, int h) {
 // that into a tiny RGB565 read + upload. Keyed by path+mtime+size so a changed
 // source auto-invalidates. RGB565 raw (not JPEG) so there is NO new dependency and
 // zero decode on load. (issue: album loading slow)
-static const char* kThumbCacheDir = "/data/system/nano_thumb_cache";
+static const char* const kThumbCacheDir = NANO_CACHE("nano_thumb_cache");
 static const int   kThumbCacheVer = 1;
 static bool sThumbCacheDirReady = false;
 static void ensureThumbCacheDir() {
@@ -477,12 +478,12 @@ GLuint NanoMenu::musicEmbeddedArt(const std::string& path, int maxDim) {
 // ---------------------------------------------------------------------------
 int64_t NanoMenu::photoConfigStamp() const {
     struct stat st;
-    if (stat("/data/system/nano_photo.json", &st) != 0) return -1;
+    if (stat(NANO_STATE("nano_photo.json"), &st) != 0) return -1;
     return (int64_t)st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec;
 }
 
 bool NanoMenu::loadPhotoConfig() {
-    const char* path = "/data/system/nano_photo.json";
+    const char* path = NANO_STATE("nano_photo.json");
     mPhotoCfgLoadErr = false;
     int fd = open(path, O_RDONLY);
     if (fd < 0) { mPhotoCfgStamp = -1; return false; }   // absent: clean start, safe to save
@@ -574,8 +575,8 @@ void NanoMenu::savePhotoConfig() {
     }
     root.set("playlists") = std::move(pls);
     std::string text = njson::serialize(root, true);
-    const char* path = "/data/system/nano_photo.json";
-    const char* tmp = "/data/system/nano_photo.json.tmp";
+    const char* path = NANO_STATE("nano_photo.json");
+    const char* tmp = NANO_STATE("nano_photo.json.tmp");
     int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd < 0) { ALOGW("NanoMenu: cannot write %s (errno %d)", tmp, errno); return; }
     size_t off = 0; bool ok = true;
@@ -2124,10 +2125,10 @@ GLuint NanoMenu::pvIcon(int n) {
     if (it != mPvIconCache.end()) return it->second;
     char file[40]; snprintf(file, sizeof(file), "icon_%03d.png", n);
     char path[256]; int w = 0, h = 0;
-    snprintf(path, sizeof(path), "/data/system/nano_xmb/photoviewer/%s", file);
+    snprintf(path, sizeof(path), NANO_STATE("nano_xmb/photoviewer/%s"), file);
     GLuint tex = photoDecodeTex(path, 0, &w, &h);
     if (!tex) {
-        snprintf(path, sizeof(path), "/system/etc/nano_xmb/photoviewer/%s", file);
+        snprintf(path, sizeof(path), NANO_ASSET("nano_xmb/photoviewer/%s"), file);
         tex = photoDecodeTex(path, 0, &w, &h);
     }
     mPvIconCache[n] = tex;

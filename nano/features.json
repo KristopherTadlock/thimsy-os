@@ -1,0 +1,842 @@
+{
+ "$schema": "features.schema.json",
+ "features": [
+  {
+   "id": "overlay",
+   "title": "The Quick Menu over a running game",
+   "platforms": {
+    "firmware": "on",
+    "linux": "on",
+    "android": {"off": "planned: AL-18"}
+   },
+   "caps": ["OverlayApps"],
+   "seams": ["OverlayLayer", "OverlayLaunch", "MenuFeed", "Hud"]
+  },
+  {
+   "id": "cpu-quick-menu",
+   "title": "The Quick Menu drawn without the graphics chip",
+   "platforms": {
+    "firmware": "on",
+    "linux": "on",
+    "android": {"off": "an app is always drawn by the graphics chip"}
+   },
+   "caps": ["CpuQuickMenu"]
+  },
+  {
+   "id": "built-in-panels",
+   "title": "Which screens are built in",
+   "platforms": {
+    "firmware": "on",
+    "linux": "on",
+    "android": {"off": "planned: AL-05"}
+   },
+   "seams": ["Panels"]
+  },
+  {
+   "id": "dual-stack",
+   "title": "Two screens used as one tall screen",
+   "platforms": {
+    "firmware": "on",
+    "linux": "on",
+    "android": {"off": "the maker's system decides how two screens are used"}
+   },
+   "caps": ["DualStack"],
+   "settings": ["persist.gammaos.dualstack.*"]
+  },
+  {
+   "id": "dual-screen",
+   "title": "Two programs on two screens",
+   "platforms": {
+    "firmware": "on",
+    "linux": "on",
+    "android": {"off": "needs the system's own control of the second screen"}
+   },
+   "caps": ["DualScreen"],
+   "seams": ["SecondScreen"],
+   "settings": ["persist.gammaos.multidisplay.*", "persist.gammaos.nano.ndstheme.stack", "persist.gammaos.nano.ndstheme.gap"]
+  },
+  {
+   "id": "second-screen-apps",
+   "title": "Moving an app to the other screen",
+   "platforms": {
+    "firmware": "on",
+    "linux": {"off": "needs the session to move a running program's screen first"},
+    "android": {"off": "Android does not let an app move another app between screens"}
+   },
+   "caps": ["SecondScreenApps"]
+  },
+  {
+   "id": "control-center",
+   "title": "The dashboard on the bottom screen",
+   "platforms": {
+    "firmware": "on",
+    "linux": "on",
+    "android": {"off": "needs the system's own control of the second screen"}
+   },
+   "caps": ["ControlCenter"],
+   "seams": ["ControlCenter"],
+   "settings": ["persist.gammaos.nano.cc.*"]
+  },
+  {
+   "id": "external-display",
+   "title": "A television or monitor, its modes and mirroring",
+   "platforms": {
+    "firmware": "on",
+    "linux": "on",
+    "android": {"off": "the maker's system decides how a monitor is used"}
+   },
+   "caps": ["ExternalDisplay", "MonitorModes", "MirrorMode"],
+   "seams": ["MonitorModes", "Dock"],
+   "settings": ["persist.gammaos.display.mode", "persist.gammaos.display.audio", "persist.gammaos.display.delay.*", "persist.gammaos.sec_force_on", "persist.gammaos.secondary_home"]
+  },
+  {
+   "id": "display-colour",
+   "title": "Colour, night light and dimming of the screen",
+   "platforms": {
+    "firmware": "on",
+    "linux": "on",
+    "android": {"off": "Android does not let an app change the screen's colours"}
+   },
+   "caps": ["DisplayColour"],
+   "settings": ["night_display_activated", "night_display_color_temperature", "persist.gammaos.dcdimmingemulation"]
+  },
+  {
+   "id": "refresh-lock",
+   "title": "A fixed refresh rate",
+   "platforms": {
+    "firmware": "on",
+    "linux": "on",
+    "android": {"off": "Android does not let an app fix the refresh rate for games"}
+   },
+   "caps": ["RefreshLock"],
+   "settings": ["persist.gammaos.refresh.lock", "persist.gammaos.refresh.rate"]
+  },
+  {
+   "id": "bfi",
+   "title": "Black frame insertion",
+   "platforms": {
+    "firmware": "on",
+    "linux": "on",
+    "android": {"off": "needs control of every frame the screen shows"}
+   },
+   "caps": ["Bfi"],
+   "settings": ["persist.gammaos.bfi.*"]
+  },
+  {
+   "id": "global-shaders",
+   "title": "Shaders over every game",
+   "platforms": {
+    "firmware": "on",
+    "linux": "on",
+    "android": {"off": "Android does not let an app change another app's picture"}
+   },
+   "caps": ["GlobalShaders", "ShaderStatusEveryCustomType", "CustomShaders"],
+   "seams": ["ShaderCompile"],
+   "settings": ["persist.gammaos.shader.*"]
+  },
+  {
+   "id": "touch-viz",
+   "title": "Show Touches and Pointer Location",
+   "platforms": {
+    "firmware": "on",
+    "linux": "on",
+    "android": {"off": "Android's developer options own these settings"}
+   },
+   "caps": ["TouchViz"],
+   "seams": ["TouchViz"],
+   "settings": ["show_touches", "pointer_location"]
+  },
+  {
+   "id": "app-orientation",
+   "title": "A screen direction for each app",
+   "platforms": {
+    "firmware": "on",
+    "linux": "on",
+    "android": {"off": "planned: AL-12"}
+   },
+   "caps": ["AppOrientation"]
+  },
+  {
+   "id": "screen-saver",
+   "title": "A screen saver while idle",
+   "platforms": {
+    "firmware": "on",
+    "linux": "on",
+    "android": {"off": "Android has its own screen saver"}
+   },
+   "caps": ["ScreenSaver"]
+  },
+  {
+   "id": "stay-awake",
+   "title": "Stay Awake While Charging",
+   "platforms": {
+    "firmware": "on",
+    "linux": "on",
+    "android": {"off": "Android's developer options own this setting"}
+   },
+   "caps": ["StayAwake"],
+   "settings": ["stay_on_while_plugged_in"]
+  },
+  {
+   "id": "dark-theme",
+   "title": "The system's dark theme",
+   "platforms": {
+    "firmware": "on",
+    "linux": {"off": "Nano's themes have their own dark versions"},
+    "android": {"off": "planned: AL-12"}
+   },
+   "caps": ["DarkTheme"]
+  },
+  {
+   "id": "maker-tweaks",
+   "title": "Settings of Android's own system services",
+   "platforms": {
+    "firmware": "on",
+    "linux": {"off": "only Android's system services read these settings"},
+    "android": {"off": "only Thimsy OS's version of Android reads these settings"}
+   },
+   "settings": ["persist.gammaos.immersive", "persist.gammaos.display.tweaks", "persist.gammaos.display.unique_names", "persist.gammaos.force_client_comp", "persist.gammaos.desktop.fullscreen", "persist.gammaos.rotation_cooldown", "persist.gammaos.renderengine.backend", "persist.gammaos.vsync_period_ns", "persist.gammaos.square.sticky_ms", "persist.gammaos.sf.keep_underlay_on_shade", "persist.gammaos.ultra_low_power_saving_mode", "persist.gammaos.ultra_low_power_saving_freeze_exclude_packages", "persist.gammaos.retroarchoverride.backbutton", "persist.gammaos.taskbar.*", "persist.gammaos.wallpaper.force_multidisplay", "persist.gammaos.launch.guard.*", "persist.gammaos.drm.force_l3", "persist.gammaos.bg_process_limit", "persist.gammaos.gesture_wake_ignore", "persist.gammaos.qs.override_default_tiles", "persist.gammaos.ime.pin.*"]
+  },
+  {
+   "id": "multi-volume",
+   "title": "A volume for each output",
+   "platforms": {
+    "firmware": "on",
+    "linux": "on",
+    "android": {"off": "Android owns the volume of each output"}
+   },
+   "caps": ["MultiVolume"],
+   "settings": ["persist.gammaos.audio.multivolume"]
+  },
+  {
+   "id": "speaker-eq",
+   "title": "The speaker equaliser",
+   "platforms": {
+    "firmware": "on",
+    "linux": "on",
+    "android": {"off": "needs a part in the system's sound service"}
+   },
+   "caps": ["SpeakerEq"],
+   "settings": ["persist.sys.gammaeq.*", "persist.sys.spk.*"]
+  },
+  {
+   "id": "bluetooth-audio",
+   "title": "Bluetooth headphones and their volume",
+   "platforms": {
+    "firmware": "on",
+    "linux": "on",
+    "android": {"off": "Android owns Bluetooth sound"}
+   },
+   "caps": ["BluetoothAudio"]
+  },
+  {
+   "id": "charging-sounds",
+   "title": "A sound when the charger is plugged in",
+   "platforms": {
+    "firmware": "on",
+    "linux": "on",
+    "android": {"off": "Android plays its own charging sound"}
+   },
+   "caps": ["ChargingSounds"],
+   "settings": ["charging_sounds_enabled"]
+  },
+  {
+   "id": "lock-sounds",
+   "title": "Sounds on sleep and wake",
+   "platforms": {
+    "firmware": "on",
+    "linux": "on",
+    "android": {"off": "Android plays its own lock sounds"}
+   },
+   "caps": ["LockSounds"],
+   "settings": ["lockscreen_sounds_enabled"]
+  },
+  {
+   "id": "early-sound",
+   "title": "The boot sound, straight to the sound card",
+   "platforms": {
+    "firmware": "on",
+    "linux": {"off": "Linux has no sound before its sound system is up"},
+    "android": {"off": "an app does not start the device, so there is no boot sound"}
+   },
+   "sources": ["NanoBootChime.cpp"]
+  },
+  {
+   "id": "bluetooth-stability",
+   "title": "Keeping Bluetooth sound steady",
+   "platforms": {
+    "firmware": "on",
+    "linux": {"off": "Linux's Bluetooth sound does not go through Android's encoder"},
+    "android": {"off": "needs the system's own Bluetooth settings"}
+   },
+   "sources": ["NanoBtStable.cpp"]
+  },
+  {
+   "id": "swap",
+   "title": "Virtual Memory",
+   "platforms": {
+    "firmware": "on",
+    "linux": "on",
+    "android": {"off": "Android does not let an app change the swap file"}
+   },
+   "caps": ["Swap"],
+   "settings": ["persist.gammaos.swap.size_mb"]
+  },
+  {
+   "id": "cpu-profiles",
+   "title": "Performance Mode",
+   "platforms": {
+    "firmware": "on",
+    "linux": "on",
+    "android": {"off": "planned: AL-29"}
+   },
+   "caps": ["CpuProfiles"],
+   "seams": ["PerfMode"],
+   "settings": ["persist.gammaos.performance_mode"]
+  },
+  {
+   "id": "fan",
+   "title": "The fan",
+   "platforms": {
+    "firmware": "on",
+    "linux": "on",
+    "android": {"off": "planned: AL-29"}
+   },
+   "caps": ["Fan"],
+   "settings": ["persist.gammaos.fan_mode"]
+  },
+  {
+   "id": "leds",
+   "title": "Stick lights",
+   "platforms": {
+    "firmware": "on",
+    "linux": "on",
+    "android": {"off": "the maker's own app sets the lights"}
+   },
+   "caps": ["Leds"],
+   "settings": ["persist.gammaos.rgb.enable", "persist.gammaos.rgb.led_brightness", "persist.gammaos.rgb.scale_with_brightness", "persist.gammaos.rgb.effect", "persist.gammaos.rgb.effect_speed", "persist.gammaos.rgb.fade.*", "persist.gammaos.rgb.split", "persist.gammaos.rgb.color_split", "persist.gammaos.rgb.left_hex_custom", "persist.gammaos.rgb.right_hex_custom", "persist.gammaos.primary.rgb_hex", "persist.gammaos.primary.rgb_hex_custom", "persist.gammaos.startselectled", "persist.gammargb.control"]
+  },
+  {
+   "id": "led-follow",
+   "title": "Stick lights that follow the picture",
+   "platforms": {
+    "firmware": "on",
+    "linux": "on",
+    "android": {"off": "the maker's own app sets the lights"}
+   },
+   "caps": ["LedFollow"],
+   "seams": ["RgbFollow"],
+   "settings": ["persist.gammaos.rgb.fps", "persist.gammaos.rgb.sample.pre_fx", "persist.gammaos.rgb.saturation_boost"],
+   "sources": ["NanoMenuRgbFollow.cpp"]
+  },
+  {
+   "id": "slide-switch",
+   "title": "A slide or hinge",
+   "platforms": {
+    "firmware": "on",
+    "linux": "on",
+    "android": {"off": "the maker's system acts on the slide"}
+   },
+   "caps": ["SlideSwitch"],
+   "settings": ["persist.gammaos.rotate.*"]
+  },
+  {
+   "id": "accelerometer",
+   "title": "The motion sensor",
+   "platforms": {
+    "firmware": "on",
+    "linux": "on",
+    "android": {"off": "planned: AL-12"}
+   },
+   "caps": ["Accelerometer"],
+   "settings": ["persist.gammaos.nano.pspclock.parallax", "persist.gammaos.nano.pspclock.parallax.*"]
+  },
+  {
+   "id": "battery-saver",
+   "title": "Battery Saver",
+   "platforms": {
+    "firmware": "on",
+    "linux": {"off": "Linux has no battery saver; Performance Mode's profiles do this"},
+    "android": {"off": "Android owns Battery Saver"}
+   },
+   "caps": ["BatterySaver"],
+   "settings": ["low_power"]
+  },
+  {
+   "id": "device-info",
+   "title": "About this device",
+   "platforms": {
+    "firmware": "on",
+    "linux": "on",
+    "android": {"off": "planned: AL-12"}
+   },
+   "seams": ["DeviceInfo"]
+  },
+  {
+   "id": "factory-reset",
+   "title": "Erasing everything",
+   "platforms": {
+    "firmware": "on",
+    "linux": "on",
+    "android": {"off": "Android's settings do this; an app may not"}
+   },
+   "caps": ["FactoryReset"],
+   "seams": ["FactoryReset"]
+  },
+  {
+   "id": "reboot-recovery",
+   "title": "Restarting into recovery",
+   "platforms": {
+    "firmware": "on",
+    "linux": {"off": "Linux has no recovery system"},
+    "android": {"off": "planned: AL-29"}
+   },
+   "caps": ["RebootRecovery"]
+  },
+  {
+   "id": "reboot-safe-mode",
+   "title": "Restarting into safe mode",
+   "platforms": {
+    "firmware": "on",
+    "linux": "on",
+    "android": {"off": "planned: AL-29"}
+   },
+   "caps": ["RebootSafeMode"]
+  },
+  {
+   "id": "reboot-android",
+   "title": "Restarting into Android's own home",
+   "platforms": {
+    "firmware": "on",
+    "linux": {"off": "there is no Android to restart into"},
+    "android": {"off": "the launcher already runs on Android"}
+   },
+   "caps": ["RebootAndroid"]
+  },
+  {
+   "id": "updates",
+   "title": "System updates",
+   "platforms": {
+    "firmware": "on",
+    "linux": "on",
+    "android": {"off": "planned: AL-15"}
+   },
+   "caps": ["OtaUpdate"],
+   "seams": ["Updater"]
+  },
+  {
+   "id": "android-update-check",
+   "title": "Checking an Android system package",
+   "platforms": {
+    "firmware": "on",
+    "linux": {"off": "Linux updates are not Android packages"},
+    "android": {"off": "the launcher's updates are apps, not system packages"}
+   },
+   "sources": ["NanoOtaCheck.cpp"]
+  },
+  {
+   "id": "wifi",
+   "title": "Wi-Fi with an address of its own",
+   "platforms": {
+    "firmware": "on",
+    "linux": "on",
+    "android": {"off": "planned: AL-12"}
+   },
+   "seams": ["WifiConfig"]
+  },
+  {
+   "id": "radios",
+   "title": "Airplane mode and resetting the radios",
+   "platforms": {
+    "firmware": "on",
+    "linux": "on",
+    "android": {"off": "planned: AL-29"}
+   },
+   "caps": ["AirplaneMode", "ResetRadios"],
+   "seams": ["Radios"],
+   "settings": ["airplane_mode_on"]
+  },
+  {
+   "id": "bluetooth-pairing",
+   "title": "Pairing Bluetooth devices",
+   "platforms": {
+    "firmware": "on",
+    "linux": "on",
+    "android": {"off": "planned: AL-12"}
+   },
+   "seams": ["BtPairing"]
+  },
+  {
+   "id": "clock-settings",
+   "title": "The date, time and time zone",
+   "platforms": {
+    "firmware": "on",
+    "linux": "on",
+    "android": {"off": "planned: AL-12"}
+   },
+   "seams": ["Clock"],
+   "settings": ["auto_time"]
+  },
+  {
+   "id": "system-settings",
+   "title": "The system's own settings app",
+   "platforms": {
+    "firmware": "on",
+    "linux": {"off": "Nano's menus are the only settings"},
+    "android": {"off": "planned: AL-12"}
+   },
+   "caps": ["SystemSettingsApp"]
+  },
+  {
+   "id": "do-not-disturb",
+   "title": "Do Not Disturb",
+   "platforms": {
+    "firmware": "on",
+    "linux": {"off": "Linux has no notifications to silence"},
+    "android": {"off": "planned: AL-12"}
+   },
+   "caps": ["Dnd"],
+   "settings": ["zen_mode"]
+  },
+  {
+   "id": "location",
+   "title": "The location switch",
+   "platforms": {
+    "firmware": "on",
+    "linux": {"off": "Linux has no location service"},
+    "android": {"off": "planned: AL-12"}
+   },
+   "caps": ["LocationToggle"],
+   "settings": ["location_mode"]
+  },
+  {
+   "id": "notifications",
+   "title": "The system's notifications",
+   "platforms": {
+    "firmware": "on",
+    "linux": {"off": "Linux has no notification service"},
+    "android": {"off": "planned: AL-12"}
+   },
+   "caps": ["Notifications"]
+  },
+  {
+   "id": "system-keyboard",
+   "title": "Choosing the system's keyboard",
+   "platforms": {
+    "firmware": "on",
+    "linux": {"off": "Nano's keyboard is the only one"},
+    "android": {"off": "planned: AL-12"}
+   },
+   "caps": ["ImeSelect"],
+   "seams": ["Keyboards"]
+  },
+  {
+   "id": "debugging",
+   "title": "USB and wireless debugging",
+   "platforms": {
+    "firmware": "on",
+    "linux": "on",
+    "android": {"off": "Android's developer options own these settings"}
+   },
+   "caps": ["UsbDebugging", "WirelessDebugging"],
+   "seams": ["Debug"],
+   "settings": ["adb_enabled", "adb_wifi_enabled"]
+  },
+  {
+   "id": "network-shares",
+   "title": "Shared folders on the network",
+   "platforms": {
+    "firmware": "on",
+    "linux": "on",
+    "android": {"off": "planned: AL-29"}
+   },
+   "caps": ["NetworkShares", "NetworkSharesFuse"],
+   "seams": ["ShareSecrets"]
+  },
+  {
+   "id": "syncthing",
+   "title": "Syncthing",
+   "platforms": {
+    "firmware": "on",
+    "linux": "on",
+    "android": {"off": "Syncthing is an app of its own on Android"}
+   },
+   "caps": ["Syncthing"],
+   "seams": ["SyncthingPaths"],
+   "settings": ["persist.gammaos.syncthing.*"],
+   "sources": ["NanoSyncthing.cpp", "NanoMenuSyncthing.cpp"]
+  },
+  {
+   "id": "web-browser",
+   "title": "A web browser",
+   "platforms": {
+    "firmware": "on",
+    "linux": "on",
+    "android": {"off": "planned: AL-12"}
+   },
+   "caps": ["WebBrowser"],
+   "settings": ["persist.gammaos.nano.browser_pkg"]
+  },
+  {
+   "id": "browser-tabs",
+   "title": "Tabs in the web browser",
+   "platforms": {
+    "firmware": "on",
+    "linux": "on",
+    "android": {"off": "the player's own browser looks after its tabs"}
+   },
+   "caps": ["BrowserTabs"]
+  },
+  {
+   "id": "usb-transfer",
+   "title": "File Transfer to a computer",
+   "platforms": {
+    "firmware": "on",
+    "linux": "on",
+    "android": {"off": "Android does this itself when a computer is plugged in"}
+   },
+   "caps": ["Mtp"],
+   "seams": ["UsbTransfer", "WriteBuffer"],
+   "settings": ["persist.gammaos.nano.usb_mode"]
+  },
+  {
+   "id": "usb-role",
+   "title": "The USB port's direction",
+   "platforms": {
+    "firmware": "on",
+    "linux": "on",
+    "android": {"off": "Android and the maker own the USB port"}
+   },
+   "caps": ["TypecRole", "UsbRoleSwitch"],
+   "settings": ["persist.gammaos.usbcontrollerswitch"]
+  },
+  {
+   "id": "pad-transforms",
+   "title": "Changing what a controller sends",
+   "platforms": {
+    "firmware": "on",
+    "linux": "on",
+    "android": {"off": "planned: AL-30"}
+   },
+   "caps": ["PadTransforms"]
+  },
+  {
+   "id": "pad-actions",
+   "title": "Actions on controller buttons",
+   "platforms": {
+    "firmware": "on",
+    "linux": "on",
+    "android": {"off": "planned: AL-30"}
+   },
+   "caps": ["PadActions", "PerAppPadActions", "PadActionLaunch"],
+   "seams": ["PadOpen"]
+  },
+  {
+   "id": "pad-action-activity",
+   "title": "A button that opens an Android screen",
+   "platforms": {
+    "firmware": "on",
+    "linux": {"off": "Linux has no Android screens to open"},
+    "android": {"off": "planned: AL-30"}
+   },
+   "caps": ["PadActionActivity"]
+  },
+  {
+   "id": "mouse-mode",
+   "title": "The stick as a mouse",
+   "platforms": {
+    "firmware": "on",
+    "linux": "on",
+    "android": {"off": "planned: AL-30"}
+   },
+   "caps": ["MouseMode"]
+  },
+  {
+   "id": "screen-map",
+   "title": "Buttons that touch the screen",
+   "platforms": {
+    "firmware": "on",
+    "linux": "on",
+    "android": {"off": "planned: AL-30"}
+   },
+   "caps": ["ScreenMap"],
+   "settings": ["persist.gammaos.screenmap.enabled"]
+  },
+  {
+   "id": "app-button-mappings",
+   "title": "The system's button editor",
+   "platforms": {
+    "firmware": "on",
+    "linux": {"off": "the editor is an Android app; Nano's own rows do this"},
+    "android": {"off": "only Thimsy OS's version of Android has this editor"}
+   },
+   "caps": ["AppButtonMappings"]
+  },
+  {
+   "id": "applications",
+   "title": "The list of apps",
+   "platforms": {
+    "firmware": "on",
+    "linux": "on",
+    "android": {"off": "planned: AL-08"}
+   },
+   "caps": ["Applications"]
+  },
+  {
+   "id": "game-launch",
+   "title": "Starting games in their emulators",
+   "platforms": {
+    "firmware": "on",
+    "linux": "on",
+    "android": {"off": "planned: AL-10"}
+   },
+   "seams": ["Apps", "LaunchWatch", "EmulatorPaths"]
+  },
+  {
+   "id": "keep-running",
+   "title": "A game kept while the home shows",
+   "platforms": {
+    "firmware": "on",
+    "linux": "on",
+    "android": {"off": "planned: AL-06"}
+   },
+   "caps": ["KeepRunning"],
+   "settings": ["persist.gammaos.nano.background_pkgs"]
+  },
+  {
+   "id": "quick-resume",
+   "title": "Back in the game after power off",
+   "platforms": {
+    "firmware": "on",
+    "linux": "on",
+    "android": {"off": "planned: AL-19"}
+   },
+   "caps": ["QuickResume"],
+   "settings": ["persist.gammaos.nano.quick_resume"]
+  },
+  {
+   "id": "libretro-preview",
+   "title": "The saved game shown while RetroArch starts",
+   "platforms": {
+    "firmware": "on",
+    "linux": {"off": "RetroArch starts by itself; the runner is written for Android"},
+    "android": {"off": "the app starts RetroArch, and an app that is not Nano's may not be loaded into it"}
+   },
+   "sources": ["LibretroRunner.cpp"]
+  },
+  {
+   "id": "ds-player",
+   "title": "The built-in DS player",
+   "platforms": {
+    "firmware": "on",
+    "linux": {"off": "DraStic is an Android app"},
+    "android": {"off": "the launcher starts the player's own DS emulator"}
+   },
+   "sources": ["NanoMenuDrasticPark.cpp", "DrasticRunner.cpp", "DrasticGpu3d.cpp", "FakeJNI.cpp"]
+  },
+  {
+   "id": "game-menu",
+   "title": "The emulator's own menu",
+   "platforms": {
+    "firmware": "on",
+    "linux": "on",
+    "android": {"off": "planned: AL-16"}
+   },
+   "seams": ["GameMenu"]
+  },
+  {
+   "id": "hotkeys",
+   "title": "Hotkeys for every emulator",
+   "platforms": {
+    "firmware": "on",
+    "linux": "on",
+    "android": {"off": "planned: AL-20"}
+   },
+   "seams": ["HotkeyPaths"],
+   "settings": ["persist.gammaos.hotkeys.*"]
+  },
+  {
+   "id": "button-map",
+   "title": "The button map",
+   "platforms": {
+    "firmware": "on",
+    "linux": "on",
+    "android": {"off": "planned: AL-21"}
+   },
+   "seams": ["ButtonMapPaths"]
+  },
+  {
+   "id": "archives",
+   "title": "Games inside zip and 7z files",
+   "platforms": {
+    "firmware": "on",
+    "linux": "on",
+    "android": {"off": "planned: AL-11"}
+   },
+   "caps": ["ArchiveBrowsing"],
+   "sources": ["NanoArchive.cpp"]
+  },
+  {
+   "id": "manuals",
+   "title": "Reading manuals",
+   "platforms": {
+    "firmware": "on",
+    "linux": "on",
+    "android": {"off": "planned: AL-14"}
+   },
+   "caps": ["ManualViewer"],
+   "seams": ["Pdf"],
+   "sources": ["NanoMenuPdf.cpp"]
+  },
+  {
+   "id": "media",
+   "title": "Videos and music",
+   "platforms": {
+    "firmware": "on",
+    "linux": "on",
+    "android": {"off": "planned: later than the first release"}
+   },
+   "caps": ["MediaPlayback"]
+  },
+  {
+   "id": "ac3",
+   "title": "AC-3 sound in videos",
+   "platforms": {
+    "firmware": "on",
+    "linux": "on",
+    "android": {"off": "planned: later than the first release"}
+   },
+   "sources": ["NanoAc3.cpp"]
+  },
+  {
+   "id": "first-setup",
+   "title": "Setting up on the first start",
+   "platforms": {
+    "firmware": "on",
+    "linux": "on",
+    "android": {"off": "planned: AL-11"}
+   },
+   "seams": ["SetupInstall"]
+  },
+  {
+   "id": "library-files",
+   "title": "The game library's folders and files",
+   "platforms": {
+    "firmware": "on",
+    "linux": "on",
+    "android": "on"
+   },
+   "seams": ["Folders", "StorageNames", "StorePaths", "FileOps"]
+  },
+  {
+   "id": "downloads",
+   "title": "Downloads from the internet",
+   "platforms": {
+    "firmware": "on",
+    "linux": "on",
+    "android": {"off": "planned: AL-13"}
+   },
+   "seams": ["Http"]
+  }
+ ]
+}

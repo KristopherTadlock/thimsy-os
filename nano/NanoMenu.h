@@ -86,6 +86,7 @@
 #include "NanoReturnPlace.h" // find a launched ROM again in the lists, so the menu returns to its game
 #include "NanoSearchHome.h"  // the search view's home: the five recent games (+ See more...), then the favorites
 #include "NanoMenuRowRules.h" // rows shown only where their backend is in the image (CU-ROWS)
+#include "platform/seams/Folders.h"
 
 namespace nanoplat {
 struct PadActionApp;   // NanoPlatform.h: a Per-App Actions app (NanoMenu::perAppActionApps)
@@ -561,7 +562,7 @@ private:
     std::vector<std::pair<std::string,bool>> mCatOrder;
     int64_t mCatOrderCfgStamp = -1;
     bool mCatOrderStale = false;
-    std::string catOrderPath() const { return "/data/system/nano_categories.json"; }
+    std::string catOrderPath() const { return NANO_STATE("nano_categories.json"); }
     int64_t catOrderConfigStamp() const;
     void loadCatOrder();
     void saveCatOrder();
@@ -594,7 +595,7 @@ private:
     std::vector<std::string> romSeedCandidates(const XmbSystem& sys, const std::string& romsRoot);
     // DE cache path for a system's ROM list, keyed on the stable id.
     std::string xmbCachePath(const XmbSystem& sys) const {
-        return "/data/system/nano_xmb_cache/" + sys.id + ".list";
+        return NANO_CACHE("nano_xmb_cache/") + sys.id + ".list";
     }
     void scanRomPaths();
     void forceRescanAllSystems();
@@ -5284,7 +5285,7 @@ private:
     // Where scraped covers/fanart + index.json live. Default is internal storage; the Boxart
     // Folder setting (persist.gammaos.scraper.dir) moves it to any browsable folder, typically the
     // SD card. names.json (title overrides) always stays in the default internal dir.
-    static constexpr const char* kScrapeDefaultDir = "/data/system/nano_scrape";
+    static inline const char* const kScrapeDefaultDir = NANO_STATE("nano_scrape");
     std::string mScrapeCacheDir = kScrapeDefaultDir;
     std::string scrapeIndexPath() const { return mScrapeCacheDir + "/index.json"; }
     bool mScrapeDirAvail = true;           // the configured folder is reachable (external storage mounted)

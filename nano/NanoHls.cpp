@@ -26,6 +26,7 @@
 
 #include "NanoMediaFetch.h"   // the requests and the HLS text rules (CU-MEDIA-APPS)
 #include "platform/seams/Http.h"
+#include "platform/seams/Folders.h"
 
 #include <android/log.h>
 #define HLOGI(...) __android_log_print(ANDROID_LOG_INFO, "GammaOSNano", __VA_ARGS__)
@@ -50,7 +51,7 @@ static const int64_t kPunchStep     = 8LL * 1024 * 1024;
 
 // Where the stream's bytes are kept while they play (setTempDir; /data/system by default, as before).
 static std::string& tempDir() {
-    static std::string dir = "/data/system";
+    static std::string dir = NANO_STATE_DIR;
     return dir;
 }
 

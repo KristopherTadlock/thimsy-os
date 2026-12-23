@@ -41,12 +41,13 @@
 #include <vector>
 
 #include "NanoJson.h"
+#include "platform/seams/Folders.h"
 
 namespace android {
 namespace nanodsl {
 
 inline constexpr const char* kOwner = "ds-layouts";                      // the sidecar's owner name
-inline constexpr const char* kChoicesFile = "/data/system/nano_screen_layouts.json";
+inline const char* const kChoicesFile = NANO_STATE("nano_screen_layouts.json");
 // Of the geometry and the layout set. Recorded in the sidecar for diagnosis only: what Nano rewrites
 // follows the value and hash checks of run() (a key or Thimsy layout still Nano's, or one Nano's
 // formula gives), so a bump on its own rewrites nothing.
@@ -58,7 +59,7 @@ inline constexpr const char* kSeedlessPkg = "com.seedlessds.app";
 // (115) changed its layout system (Q11), so another version is left alone.
 inline constexpr long long kSeedlessVersionCode = 111;
 inline constexpr const char* kAzaharPkg = "org.azahar_emu.azahar";
-inline constexpr const char* kDataDir = "/system/etc/nano_ds_layouts";   // mods/ds-layouts
+inline const char* const kDataDir = NANO_ASSET("nano_ds_layouts");   // mods/ds-layouts
 // "1": Thimsy's sharp-bilinear shader in WatermelonDS (video_filtering=retroarch); off by default until
 // a Cube speed test (no-performance-regressions rule; OWNER_DECISIONS_45.md dslayout53-5).
 inline constexpr const char* kMelonShaderProp = "persist.gammaos.ds.melon_sharp";

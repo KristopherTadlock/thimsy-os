@@ -31,6 +31,7 @@
 
 #include "NanoMenu.h"
 #include "NanoPlatform.h"
+#include "platform/seams/Folders.h"
 
 namespace android {
 
@@ -97,7 +98,7 @@ void NanoMenu::netPollThreadFunc() {
         bool fromBridge = false;
         if (property_get_bool("persist.gammaos.net_bridge", true)
                 && property_get_int32("sys.gammaos.nano.net_generation", 0) > 0) {
-            int fd = open("/data/system/nano_net_state.txt", O_RDONLY | O_CLOEXEC);
+            int fd = open(NANO_STATE("nano_net_state.txt"), O_RDONLY | O_CLOEXEC);
             if (fd >= 0) {
                 char nb[512];
                 ssize_t n = read(fd, nb, sizeof(nb) - 1);

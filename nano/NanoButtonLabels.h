@@ -35,6 +35,7 @@
 #include <vector>
 
 #include "NanoButtonMap.h"
+#include "platform/seams/Folders.h"
 
 namespace android {
 namespace bmap {
@@ -42,7 +43,7 @@ namespace labels {
 
 constexpr size_t kMaxLabelChars = 24;                  // Unicode characters (owner question Q10)
 constexpr size_t kMaxFileBytes = 4u << 20;             // the labels file is read whole, at map open
-constexpr const char* kInternalPath = "/data/system/nano_button_labels.json";
+const char* const kInternalPath = NANO_STATE("nano_button_labels.json");
 constexpr const char* kEsdeRel = "nano/button_labels.json";   // under the ES-DE folder (store mode)
 constexpr const char* kEsdeProp = "persist.gammaos.nano.esde.dir";
 

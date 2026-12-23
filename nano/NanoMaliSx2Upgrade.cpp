@@ -29,6 +29,7 @@
 
 #include "NanoBiosCatalog.h"
 #include "NanoJson.h"
+#include "platform/seams/Folders.h"
 
 namespace android {
 namespace malisx2up {
@@ -248,7 +249,7 @@ Result upgrade(const Env& env) {
     };
 
     // hakuX: its list of packages (first: the driver in use is moved only with the new zip in it).
-    const std::string hakuxList = env.root + "/data/media/0/Android/data/" + kHakux + "/files/gpu_drivers";
+    const std::string hakuxList = env.root + NANO_INTERNAL_RAW "/Android/data/" + kHakux + "/files/gpu_drivers";
     zips(hakuxList, kHakux);
     // hakuX: the driver in use, when it came from an earlier release's package (also one this ran on
     // part way: meta.json moved, the marker not yet).
@@ -288,7 +289,7 @@ Result upgrade(const Env& env) {
         }
     }
     // The copy setup put in /sdcard/GPU Drivers on a fresh install (40-added-apps.sh).
-    zips(env.root + "/data/media/0/GPU Drivers", "");
+    zips(env.root + NANO_INTERNAL_RAW "/GPU Drivers", "");
 
     for (const auto& c : r.changed) ALOGI("malisx2: %s moved to %s", c.c_str(), np.version.c_str());
     for (const auto& n : r.notes) ALOGW("malisx2: %s", n.c_str());

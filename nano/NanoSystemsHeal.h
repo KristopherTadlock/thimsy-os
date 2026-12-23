@@ -26,6 +26,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include "platform/seams/Folders.h"
 
 namespace android {
 namespace njson {
@@ -35,7 +36,7 @@ namespace nanosys {
 
 // The build's game systems, which first-boot setup copies to /data/system/nano_systems.json. Only
 // some builds have it; without it Nano's own table is the default.
-inline constexpr const char* kBundledSystems = "/system/etc/gammaos/nano_systems.json";
+inline const char* const kBundledSystems = NANO_ASSET("gammaos/nano_systems.json");
 
 // Equivalent ROM folder names across nano / Daijishou / ES-DE / RetroArch, so a system's ROMs are
 // found regardless of which folder-naming convention the user organized by. ES-DE for example uses

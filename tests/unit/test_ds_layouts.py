@@ -202,6 +202,7 @@ class Engine(util.TestCase):
                 self.skipTest(f"neither the AOSP tree nor the patch has {rel}")
             with open(os.path.join(work, rel), "w", encoding="utf-8") as f:
                 f.write(text)
+        units.add_folders(work, patch)
         exe = self.path("provision")
         stubs = os.path.join(FIXTURE, "stubs")
         self.assertOk(util.run([gxx, "-std=c++17", "-Wall", "-Werror", "-I", stubs, "-I", units.GTEST, "-I", work,
@@ -364,9 +365,9 @@ class ScreenProfiles(util.TestCase):
         for want in ('kMelonShaderProp = "persist.gammaos.ds.melon_sharp"',
                      'kAzaharShaderProp = "persist.gammaos.ds.azahar_sharp"',
                      'kSeedlessDualProp = "persist.gammaos.ds.seedless_dual"',
-                     'kChoicesFile = "/data/system/nano_screen_layouts.json"',
+                     'kChoicesFile = NANO_STATE("nano_screen_layouts.json")',
                      'kOwner = "ds-layouts"', "kMelonVersionCode = 41", "kSeedlessVersionCode = 111",
-                     'kDataDir = "/system/etc/nano_ds_layouts"'):
+                     'kDataDir = NANO_ASSET("nano_ds_layouts")'):
             self.assertIn(want, header)
 
     def test_the_menu(self):

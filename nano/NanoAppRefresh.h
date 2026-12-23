@@ -27,6 +27,7 @@
 #include <functional>
 #include <string>
 #include <vector>
+#include "platform/seams/Folders.h"
 
 namespace android {
 namespace nanoapprefresh {
@@ -63,7 +64,7 @@ struct Report {
     std::vector<std::string> notes;   // one line per app acted on or left
 };
 
-inline constexpr const char* kAppsList = "/system/etc/gammaos/apps.list";
+inline const char* const kAppsList = NANO_ASSET("gammaos/apps.list");
 
 Report refresh(const Env& env, const std::string& appsListPath = kAppsList);
 

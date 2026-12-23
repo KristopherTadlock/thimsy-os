@@ -228,6 +228,17 @@ def sources_or_skip(case, rels, patch_text):
     return texts
 
 
+def add_folders(work, patch_text=None):
+    """platform/seams/Folders.h in WORK, a header alone that most of Nano's sources include."""
+    text, = nano_sources(["platform/seams/Folders.h"], patch_text)
+    if text is None:
+        return    # a tree from before AL-04: nothing there includes it
+    dest = os.path.join(work, "platform", "seams", "Folders.h")
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    with open(dest, "w", encoding="utf-8") as f:
+        f.write(text)
+
+
 class HostTests(util.TestCase):
     def build_and_run(self, name):
         gxx = shutil.which("g++")
@@ -245,6 +256,7 @@ class HostTests(util.TestCase):
                     f.write(text)
                 if rel in rels:
                     files.append(dest)
+            add_folders(work)
             exe = os.path.join(work, name)
             objs = []
             if len(files) == 3:
@@ -294,6 +306,7 @@ class HostTests(util.TestCase):
                 os.makedirs(os.path.dirname(dest), exist_ok=True)
                 with open(dest, "w", encoding="utf-8") as f:
                     f.write(text)
+            add_folders(work)
             env = None
             if data:
                 tree = os.path.join(work, "data")
@@ -1709,7 +1722,8 @@ class UsbDockWiring(util.TestCase):
         self.assertIn("    if (backgroundFirst(cap, was))\n"
                       "        return writeSmall(kDirtyBackgroundBytes, background) && writeSmall(kDirtyBytes, limit);\n"
                       "    return writeSmall(kDirtyBytes, limit) && writeSmall(kDirtyBackgroundBytes, background);\n", fw)
-        self.assertIn("bool wbufSetCap(int64_t cap, int64_t was) { return nanoseam::writebuffer::setCap(cap, was); }", mtp)
+        self.assertIn("bool wbufSetCap(int64_t cap, int64_t was) {\n"
+                      "    if constexpr (feature::kUsbTransfer) return nanoseam::writebuffer::setCap(cap, was);\n", mtp)
         self.assertIn("        mTypecLockFd = fd;   // held until the process exits\n        writeBufferStart();", mtp)
         loop = SdAdoptWiring.body(mtp, "void NanoMenu::writeBufferLoop() {")
         self.assertIn('pthread_setname_np(pthread_self(), "nano-wbuf");', loop)
@@ -2410,8 +2424,8 @@ class GamelistWriterWiring(util.TestCase):
     def test_a_restarted_nano_takes_mtp_over_before_its_startup_reads(self):
         patch = util.thimsy_patch(text=True)
         menu = section_new_side(patch, f"{NANO}/NanoMenu.cpp")
-        early = menu.index("    if (!sDrasticQrFastPath) typecStart();\n")
-        self.assertLess(menu.index("        sDrasticQrFastPath = drasticNanoAvailable()"), early)
+        early = menu.index("    if (!drasticQrFastPath()) typecStart();\n")
+        self.assertLess(menu.index("            sDrasticQrFastPath = drasticNanoAvailable()"), early)
         self.assertLess(early, menu.index("    startupPreloadStart();\n"))
         self.assertLess(early, menu.index("        initXmbSystems();\n"))
         self.assertIn("        typecStart();    // a monitor that offered power", menu)   # the render loop's call stays

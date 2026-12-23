@@ -53,6 +53,7 @@
 #include "NanoPlatform.h"
 #include "NanoSdMove.h"
 #include "NanoSliderHud.h"
+#include "platform/seams/Folders.h"
 
 namespace android {
 
@@ -813,7 +814,7 @@ void NanoMenu::prepareShutdown(const char* action) {
             // be stale if this DS game was launched with QR off and the user then
             // toggled it on mid-game via the overlay. nano_drastic_nano_rom.txt is
             // always the current DS ROM (written at every launch), so sync from it.
-            std::string dsRom = readPathFile("/data/system/nano_drastic_nano_rom.txt");
+            std::string dsRom = readPathFile(NANO_STATE("nano_drastic_nano_rom.txt"));
             if (!dsRom.empty()) setQrRomPath(dsRom);
             property_set("persist.gammaos.nano.qr_prepared", "1");
             property_set("persist.gammaos.nano.qr_core", "drastic");

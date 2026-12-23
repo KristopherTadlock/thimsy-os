@@ -366,6 +366,7 @@ void NanoAviDemux::feedPcmBlocking(const int16_t*, size_t) {}
 #include "NanoVideo.h"
 #include "NanoAudio.h"
 #include "NanoAc3.h"
+#include "NanoFeatures.gen.h"
 #include <media/NdkMediaCodec.h>
 #include <media/NdkMediaFormat.h>
 #include <unistd.h>
@@ -396,15 +397,17 @@ void NanoAviDemux::audioOpenDecoder() {
             AMediaFormat_delete(f);
         }
     } else if (mAudio.formatTag == 0x2000) {          // AC-3 -> liba52
-        mAc3 = new android::NanoAc3();
-        if (!mAc3->init()) { delete mAc3; mAc3 = nullptr; }
+        if constexpr (feature::kAc3) {
+            mAc3 = new android::NanoAc3();
+            if (!mAc3->init()) { delete mAc3; mAc3 = nullptr; }
+        }
     }
     // PCM (0x0001): no decoder state needed.
 }
 
 void NanoAviDemux::audioCloseDecoder() {
     if (mMp3Codec) { AMediaCodec_stop(mMp3Codec); AMediaCodec_delete(mMp3Codec); mMp3Codec = nullptr; }
-    if (mAc3) { delete mAc3; mAc3 = nullptr; }
+    if constexpr (feature::kAc3) { delete mAc3; mAc3 = nullptr; }
     mAc3Buf.clear();
 }
 
@@ -444,7 +447,8 @@ void NanoAviDemux::audioDecodeSample(const uint8_t* data, size_t len) {
         if (!mAc3) return;
         mAc3Buf.insert(mAc3Buf.end(), data, data + len);
         std::vector<int16_t> pcm; int rate = 48000;
-        int consumed = mAc3->decode(mAc3Buf.data(), (int)mAc3Buf.size(), pcm, rate);
+        int consumed = 0;
+        if constexpr (feature::kAc3) consumed = mAc3->decode(mAc3Buf.data(), (int)mAc3Buf.size(), pcm, rate);
         if (consumed > 0) mAc3Buf.erase(mAc3Buf.begin(), mAc3Buf.begin() + consumed);
         if (!pcm.empty()) audioFeedStereo(pcm.data(), pcm.size(), 2);  // liba52 emits interleaved stereo
     } else if (tag == 0x0055) {                       // MP3 via AMediaCodec

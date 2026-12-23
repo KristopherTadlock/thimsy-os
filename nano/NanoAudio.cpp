@@ -21,6 +21,7 @@
 #include "NanoTsDescramble.h"   // descramble scrambled-flagged .ts so its audio track extracts
 #include "NanoHls.h"   // in-process HTTP/HLS fetcher (IPTV audio over http)
 #include "NanoIcyDemux.h"   // custom streaming demuxer for radio Ogg/FLAC/AAC
+#include "NanoFeatures.gen.h"
 #include "NanoPlatform.h"   // the output streams (nanoplat::get().audio; AAudio on the firmware)
 
 #include <media/NdkMediaExtractor.h>
@@ -842,6 +843,8 @@ void NanoAudioPlayer::decodeThreadFunc(std::string /*path*/) {
     };
 
     if (useAc3) {
+        if constexpr (!feature::kAc3) mEos = true;   // no AC-3 decoder in this build: no sound
+        if constexpr (feature::kAc3) {
         // AC-3 -> int16 stereo via liba52. Each extractor access unit is one AC-3 frame.
         NanoAc3 ac3; ac3.init();
         const size_t kBuf = 8192;
@@ -859,6 +862,7 @@ void NanoAudioPlayer::decodeThreadFunc(std::string /*path*/) {
             if (!pcm.empty()) writeRing(pcm.data(), pcm.size());
             AMediaExtractor_advance(ex);
         }
+        }   // feature::kAc3
     } else if (rawPcm) {
         // Direct passthrough of extractor PCM samples (16-bit assumed; WAV).
         const size_t kBuf = 16384;

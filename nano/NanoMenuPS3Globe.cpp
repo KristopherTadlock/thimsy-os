@@ -21,6 +21,7 @@
 
 #include "NanoMenuPS3Globe.h"
 #include "NanoMenuPS3.h"
+#include "platform/seams/Folders.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -176,10 +177,10 @@ static GLuint linkProgram(const char* vsSrc, const char* fsSrc) {
 }
 
 static bool resolveAsset(const char* sub, const char* file, char* out, size_t n) {
-    snprintf(out, n, "/data/system/nano_xmb/%s/%s", sub, file);
+    snprintf(out, n, NANO_STATE("nano_xmb/%s/%s"), sub, file);
     FILE* f = fopen(out, "rb");
     if (f) { fclose(f); return true; }
-    snprintf(out, n, "/system/etc/nano_xmb/%s/%s", sub, file);
+    snprintf(out, n, NANO_ASSET("nano_xmb/%s/%s"), sub, file);
     f = fopen(out, "rb");
     if (f) { fclose(f); return true; }
     return false;

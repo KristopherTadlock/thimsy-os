@@ -36,6 +36,7 @@
 #include "NanoMenuSettingsTree.h"
 #include "NanoMenuStrings.h"
 #include "NanoI18n.h"
+#include "NanoFeatures.gen.h"
 #include "NanoPlatform.h"   // the settings dispatcher's stores and the capabilities (W6-caps, W26-shaders)
 #include "NanoPadMerge.h"   // Merge Controllers: its one key (External Controllers, OA-77)
 #include "NanoSettingRows.h"   // what a row stores and does (CU-W40-C8-1 to 3)
@@ -1143,6 +1144,7 @@ std::string settingsListOptions(const SettingNode& n) {
 }
 
 bool settingSupported(SettingSource src, const std::string& key) {
+    if (feature::settingOff(key.c_str())) return false;   // its feature is not in this build (nano/features.json)
     return nanoplat::get().settings->supports(platformSource(src), key);
 }
 
@@ -1332,7 +1334,8 @@ void NanoMenu::handleSettingsTreeSelect() {
             // worker, not the render thread (CU-MENU-A-3).
             std::thread([] { nanoseam::radios::resetRadios(); }).detach();
         } else if (node.id == "factory_reset") {
-            nanoseam::factoryreset::request();   // firmware: sys.gammaos.nano.factory_reset=1, as before
+            if constexpr (feature::kFactoryReset)
+                nanoseam::factoryreset::request();   // firmware: sys.gammaos.nano.factory_reset=1, as before
         } else if (node.id == "usb_mtp") {
             setUsbMode("mtp");    // kept up while a computer is connected (usbModeTick)
         } else if (node.id == "usb_charge") {

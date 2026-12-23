@@ -1,0 +1,51 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "Nano's features and the platforms that have them (docs/android-launcher/03-feature-switches.md)",
+ "type": "object",
+ "additionalProperties": false,
+ "required": ["features"],
+ "properties": {
+  "$schema": {"type": "string"},
+  "features": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/feature"}}
+ },
+ "$defs": {
+  "answer": {
+   "description": "on, or off with its reason. A reason that starts with 'planned: ' is work still to come.",
+   "oneOf": [
+    {"const": "on"},
+    {
+     "type": "object",
+     "additionalProperties": false,
+     "required": ["off"],
+     "properties": {"off": {"type": "string", "minLength": 12}}
+    }
+   ]
+  },
+  "names": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+  "feature": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["id", "title", "platforms"],
+   "properties": {
+    "id": {"type": "string", "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$"},
+    "title": {"type": "string", "minLength": 3},
+    "platforms": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": ["firmware", "linux", "android"],
+     "properties": {
+      "firmware": {"$ref": "#/$defs/answer"},
+      "linux": {"$ref": "#/$defs/answer"},
+      "android": {"$ref": "#/$defs/answer"}
+     }
+    },
+    "caps": {"$ref": "#/$defs/names", "description": "nanoplat::Cap values. Each belongs to one feature."},
+    "seams": {"$ref": "#/$defs/names", "description": "Headers of nano/platform/seams, without .h. Each belongs to one feature."},
+    "settings": {"$ref": "#/$defs/names", "description": "Setting keys. A * at the end stands for every key that starts so."},
+    "sources": {"$ref": "#/$defs/names", "description": "Files in nano/ built only where the feature is on."},
+    "assets": {"$ref": "#/$defs/names", "description": "Files in nano/ packed only where the feature is on."},
+    "parity": {"$ref": "#/$defs/names", "description": "Headings of docs/linux/PARITY.md that cover it."}
+   }
+  }
+ }
+}
