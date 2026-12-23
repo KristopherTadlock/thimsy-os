@@ -82,13 +82,6 @@ bool parseLaunchInfo(const std::string& text, LaunchInfo* out, std::string* err)
             info.rotation = static_cast<int>(r->asInt());
         }
     }
-    if (const json::Value* t = doc.find("first_frame_timeout_s")) {
-        if (!t->isNull()) {
-            if (!t->isInt() || t->asInt() < 1 || t->asInt() > 600)
-                return fail(err, "launch.json: \"first_frame_timeout_s\" is not a whole number of seconds (1-600)");
-            info.firstFrameTimeoutS = static_cast<int>(t->asInt());
-        }
-    }
     *out = std::move(info);
     return true;
 }

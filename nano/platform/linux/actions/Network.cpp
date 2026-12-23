@@ -1017,8 +1017,9 @@ class LinuxNetwork : public nanoplat::Network {
                 std::string evSsid;
                 const size_t q = line.find(" ssid=\"");
                 if (q != std::string::npos) {
-                    const size_t e = line.find('"', q + 7);
-                    if (e != std::string::npos) evSsid = decodeWpaText(line.substr(q + 7, e - q - 7));
+                    size_t e = q + 7;   // the closing quote: one in the name is written \"
+                    while (e < line.size() && line[e] != '"') e += line[e] == '\\' ? 2 : 1;
+                    if (e < line.size()) evSsid = decodeWpaText(line.substr(q + 7, e - q - 7));
                 }
                 std::lock_guard<std::mutex> g(watch_.mu);
                 watch_.tally.add(line, evSsid);

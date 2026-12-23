@@ -79,6 +79,8 @@ bool Ctrl::open(const std::string& path, const std::string& localDir, std::strin
     }
     fd_ = fd;
     local_ = name;
+    path_ = path;
+    localDir_ = localDir;
     return true;
 }
 
@@ -87,18 +89,34 @@ bool Ctrl::request(const std::string& command, std::string* reply, int timeoutMs
         if (err) *err = "not open";
         return false;
     }
+    if (unanswered_) {
+        // A reply that is late would be taken for this command's: a new socket, which it does not reach.
+        const std::string path = path_, localDir = localDir_;
+        if (!open(path, localDir, err)) return false;
+    }
+    const long long deadline = monotonicMs() + std::max(0, timeoutMs);
     ssize_t n;
-    do {
-        n = send(fd_, command.data(), command.size(), 0);
-    } while (n < 0 && errno == EINTR);
+    for (;;) {
+        n = send(fd_, command.data(), command.size(), MSG_DONTWAIT);
+        if (n >= 0 || (errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK)) break;
+        if (errno == EINTR) continue;
+        // The daemon's queue is full (it reads nothing): a blocking send would wait for it without end.
+        const long long left = deadline - monotonicMs();
+        if (left <= 0) {
+            if (err) *err = "no reply to " + command;
+            return false;
+        }
+        struct pollfd p = {fd_, POLLOUT, 0};
+        (void)poll(&p, 1, (int)left);
+    }
     if (n < 0 || (size_t)n != command.size()) {
         if (err) *err = std::string("send: ") + (n < 0 ? strerror(errno) : "short");
         return false;
     }
-    const long long deadline = monotonicMs() + std::max(0, timeoutMs);
     for (;;) {
         long long left = deadline - monotonicMs();
         if (left <= 0) {
+            unanswered_ = true;
             if (err) *err = "no reply to " + command;
             return false;
         }
@@ -110,7 +128,7 @@ bool Ctrl::request(const std::string& command, std::string* reply, int timeoutMs
             return false;
         }
         if (r == 0) continue;
-        char buf[4096];
+        char buf[4096];   // the daemon's own limit: it makes no longer reply (ctrl_iface.c, reply_size)
         do {
             n = recv(fd_, buf, sizeof(buf), 0);
         } while (n < 0 && errno == EINTR);
@@ -161,6 +179,7 @@ bool Ctrl::receive(std::string* msg, int timeoutMs, std::string* err) {
 void Ctrl::close() {
     if (fd_ >= 0) ::close(fd_);
     fd_ = -1;
+    unanswered_ = false;
     if (!local_.empty()) ::unlink(local_.c_str());
     local_.clear();
 }

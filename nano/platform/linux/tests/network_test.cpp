@@ -722,7 +722,8 @@ TEST_F(NetworkTest, NoBluetoothctlWhileTheDaemonsAreNotMeantToRun) {
     };
     for (const Case& c : {Case{"off", "true", "0", false}, Case{"unset", "true", "", false},
                           Case{"no Bluetooth", "false", "1", false}, Case{"no bus yet", "true", "1", false},
-                          Case{"no Bluetooth, bus", "", "1", true}}) {
+                          Case{"no Bluetooth, bus", "", "1", true},
+                          Case{"off, bus left", "true", "0", true}, Case{"unset, bus left", "true", "", true}}) {
         SCOPED_TRACE(c.what);
         props["ro.thimsy.device.bluetooth"] = c.hasBt;
         props["persist.thimsy.bluetooth.enabled"] = c.enabled;
@@ -1470,9 +1471,10 @@ TEST_F(ProbeTest, DestroyingTheNetworkStopsTheProbe) {
 // W40-D15b (CU-W40-D15-2): the forget after a failed join takes the wizard's settings for the SSID,
 // as Android drops a network's IP settings with it; another saved network of the same name keeps them.
 TEST_F(NetworkTest, ForgetFailedJoinRemovesItsSettings) {
-    std::string list = "network id / ssid / bssid / flags\n3\tCafe\tany\t[DISABLED]\n";
+    std::atomic<bool> twice{false};
     FakeWpaD wpa(sock(), [&](const std::string& c) -> std::string {
-        if (c == "LIST_NETWORKS") return list;
+        if (c == "LIST_NETWORKS")
+            return std::string(kListHeader) + "3\tCafe\tany\t[DISABLED]\n" + (twice ? "5\tCafe\tany\t\n" : "");
         return "OK\n";
     });
     ASSERT_TRUE(wpa.ok());
@@ -1483,7 +1485,7 @@ TEST_F(NetworkTest, ForgetFailedJoinRemovesItsSettings) {
     EXPECT_FALSE(exists(file));
 
     put(file, "ip=static\naddress=192.168.1.10\n");
-    list = "network id / ssid / bssid / flags\n3\tCafe\tany\t[DISABLED]\n5\tCafe\tany\t\n";
+    twice = true;
     EXPECT_TRUE(n->forgetFailedJoin(3, [] { return true; }));
     EXPECT_TRUE(exists(file));
 }
@@ -1608,4 +1610,49 @@ TEST_F(NetworkTest, TheWaitsCountTheAnswersTime) {
     slept = 0;
     EXPECT_FALSE(n->joinWifi("Home", 2, "password1", true));   // 12 s, no retry: four looks
     EXPECT_EQ(slept, 2000);
+}
+
+// PR 160: a saved network that did not connect is not reported as connected because another one is.
+TEST_F(NetworkTest, AnotherNetworksConnectionIsNotThisOnes) {
+    FakeWpaD wpa(sock(), [&](const std::string& c) -> std::string {
+        if (c == "LIST_NETWORKS") return std::string(kListHeader) + "1\tHome\tany\t\n2\tCafe\tany\t\n";
+        if (c == "STATUS") return "wpa_state=COMPLETED\nssid=Home\nid=1\n";
+        return "";
+    });
+    ASSERT_TRUE(wpa.ok());
+    EXPECT_FALSE(make()->connectSavedWifi(2));
+    EXPECT_EQ(slept, 25000);
+    EXPECT_EQ(wpa.count("ENABLE_NETWORK all"), 1);
+}
+
+// PR 160: a daemon that is there but does not say its state is not Wi-Fi off: the HUD keeps what it had.
+TEST_F(NetworkTest, NoStateIsNotOff) {
+    FakeWpaD wpa(sock(), [&](const std::string&) -> std::string { return "FAIL\n"; });
+    ASSERT_TRUE(wpa.ok());
+    btDefault = out("", 127);
+    Network::WifiLevel w = Network::kWifiLevel_Unknown;
+    Network::BtLevel b = Network::kBtLevel_Unknown;
+    int bars = 0, btCount = 0;
+    std::string ssid;
+    make()->pollState(w, bars, ssid, b, btCount);
+    EXPECT_EQ(w, Network::kWifiLevel_Unknown);
+}
+
+// PR 160: a quote in a network's name (written \" in the event) does not hide the failure's cause.
+TEST_F(NetworkTest, TheCauseForANameWithAQuote) {
+    FakeWpaD wpa(sock(), [&](const std::string& c) -> std::string {
+        if (c == "LIST_NETWORKS") return std::string(kListHeader) + "0\tJo\\\"s\tany\t\n";
+        if (c == "STATUS") return "wpa_state=SCANNING\n";
+        return "";
+    });
+    ASSERT_TRUE(wpa.ok());
+    auto n = make();
+    EXPECT_FALSE(n->joinWifi("Jo\"s", 2, "password1", true));   // false: the command did not fail
+    ASSERT_TRUE(wpa.push("<3>CTRL-EVENT-SSID-TEMP-DISABLED id=0 ssid=\"Jo\\\"s\" auth_failures=1 duration=10 reason=NO_IP"));
+    nanowifi::Fail reason = nanowifi::Fail::None;
+    for (int i = 0; i < 100 && reason != nanowifi::Fail::Dhcp; i++) {
+        usleep(10000);
+        reason = n->wifiNetState("Jo\"s").reason;
+    }
+    EXPECT_EQ(reason, nanowifi::Fail::Dhcp);
 }

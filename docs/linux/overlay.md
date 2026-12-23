@@ -467,7 +467,7 @@ The panel is dark from the old game's exit to the new game's first frame (the me
 
 ### 4.5 When the hook does not reach a game
 
-**How it is detected.** No hook connects to the overlay socket within `first_frame_timeout_s` (default 10 s, set per definition) of the launch while the game is still running, or the hook connects and reports `path none`. Typical reasons: a static binary, an fbdev app, a bundled libdrm or EGL resolved through `dlsym(handle)` in a way the hook misses, Vulkan on `VK_KHR_display`, or a name starting with `X` (2A.4).
+**How it is detected.** No hook connects to the overlay socket within `first_frame_timeout_s` (default 20 s, 1 to 300 s, set per definition) of the launch while the game is still running, or the hook connects and reports `path none`. Typical reasons: a static binary, an fbdev app, a bundled libdrm or EGL resolved through `dlsym(handle)` in a way the hook misses, Vulkan on `VK_KHR_display`, or a name starting with `X` (2A.4).
 
 **What happens.** The game keeps running: nothing is killed or relaunched. The overlay sets `sys.thimsy.overlay.path=none`, so padd's hotkey tap sends the profile's `menu` action (the emulator's own menu) instead of summon 1. The hold-quit and the hotkey actions work as usual.
 

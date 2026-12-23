@@ -496,6 +496,7 @@ TEST(OverlayPlaneProto, TheMirrors) {
     // A store value is one line of at most 91 bytes.
     EXPECT_EQ(keyValue(std::string(200, 'r')).size(), kKeyValueMax);
     EXPECT_EQ(keyValue("a\nb"), "a b");
+    EXPECT_EQ(keyValue("1:2:\tno\x1b"), "1:2: no ");   // a GL driver's log
 }
 
 // ---- Nano's side of the buffers --------------------------------------------------------------------
@@ -574,6 +575,11 @@ TEST(OverlayPlaneSize, ThePanelOrTheDockedOutput) {
     // A named output that is gone: the panel.
     s = predictSize(d.path(), "DP-1");
     EXPECT_EQ(s.w, 480);
+    // Just unplugged: its connector stays, without modes. The panel, as the home does.
+    connector(d, "card0-DP-2", "disconnected", "");
+    s = predictSize(d.path(), "DP-2");
+    EXPECT_EQ(s.w, 480);
+    EXPECT_EQ(s.h, 640);
     // Nothing at all.
     compat_test::ScratchDir empty;
     s = predictSize(empty.path(), "");
@@ -595,15 +601,16 @@ TEST(OverlayPlaneSize, TheCarriedSizesText) {
 
 TEST(OverlayPlaneSize, TheFirstFrameTimeout) {
     compat_test::ScratchDir d;
-    EXPECT_EQ(firstFrameTimeoutMs(d / "missing.json"), kDefaultFirstFrameTimeoutS * 1000);
+    // The definitions' rule (emulator-def.schema.json): 1 to 300 s, 20 when not given.
+    EXPECT_EQ(firstFrameTimeoutMs(d / "missing.json"), 20000);
     writeFile(d / "a.json", "{\"definition\": \"ppsspp\", \"first_frame_timeout_s\" : 4, \"argv\": []}");
     EXPECT_EQ(firstFrameTimeoutMs(d / "a.json"), 4000);
-    writeFile(d / "b.json", "{\"first_frame_timeout_s\": 0.25}");
-    EXPECT_EQ(firstFrameTimeoutMs(d / "b.json"), 1000);
+    writeFile(d / "b.json", "{\"first_frame_timeout_s\": 300}");
+    EXPECT_EQ(firstFrameTimeoutMs(d / "b.json"), 300000);
     writeFile(d / "c.json", "{\"first_frame_timeout_s\": 900}");
-    EXPECT_EQ(firstFrameTimeoutMs(d / "c.json"), 120000);
+    EXPECT_EQ(firstFrameTimeoutMs(d / "c.json"), 300000);
     writeFile(d / "d.json", "{\"definition\": \"x\"}");
-    EXPECT_EQ(firstFrameTimeoutMs(d / "d.json"), kDefaultFirstFrameTimeoutS * 1000);
+    EXPECT_EQ(firstFrameTimeoutMs(d / "d.json"), 20000);
 }
 
 // ---- The plane against a fake hook -----------------------------------------------------------------
@@ -843,9 +850,13 @@ TEST_F(PlaneTest, ASummonsPumpNeverLaysOutAgain) {
     EXPECT_TRUE(p->relayoutWanted());
     EXPECT_FALSE(relayoutOnTestThread.load());
     // A layout that disagrees with buffers already there (attach after `buffers`): the link thread is
-    // woken and lays out again once the layer is idle, not the attach's own pump.
+    // woken and lays out again once the layer is idle, not the attach's own pump. The layer that went
+    // hung up on the hook, which connects again.
     p->detach();
-    p->setActivity(false, false);
+    FakeHook again(sock);
+    ASSERT_TRUE(again.ok());
+    ASSERT_TRUE(again.send("buffers 0 3 0x34325241 0x0 1280 720 5120 premult\n", 3));
+    ASSERT_TRUE(compat_test::eventually([&] { return p->connected() && p->bufferSize().w == 1280; }));
     ASSERT_TRUE(p->attach(std::unique_ptr<Gpu>(new FakeGpu(&gpu)), 640, 480));
     ASSERT_TRUE(compat_test::eventually([&] { return relayouts.load() == 1; }));
     EXPECT_FALSE(relayoutOnTestThread.load());
@@ -1317,4 +1328,92 @@ TEST_F(PlaneTest, TheShotAnswerReachesTheWriter) {
     EXPECT_EQ(hook.next(), "shot 4\n");
     ASSERT_TRUE(hook.send("shot 4 640 480 2560\n", 1));
     ASSERT_TRUE(compat_test::eventually([&] { return !p->shotPending(); }));
+}
+
+// PR 160: what a lost hook asked for or was to be told never reaches the next one: neither the buffers
+// it wanted made nor the lines that waited behind a frame.
+TEST_F(PlaneTest, ALostHooksWorkIsNotTheNextOnes) {
+    std::unique_ptr<PlaneLayer> p = started();
+    ASSERT_TRUE(p->attach(std::unique_ptr<Gpu>(new FakeGpu(&gpu)), 480, 640));
+    {
+        FakeHook lost(sock);
+        ASSERT_TRUE(lost.ok());
+        ASSERT_TRUE(lost.send("alloc 0 3 0x34325241 480 640 premult 0x800000000000001\n"));
+        ASSERT_TRUE(compat_test::eventually([&] { return p->bufferSize().w == 480; }));   // read, not pumped
+    }
+    ASSERT_TRUE(compat_test::eventually([&] { return !p->connected(); }));
+    FakeHook second(sock);
+    ASSERT_TRUE(second.ok());
+    ASSERT_TRUE(compat_test::eventually([&] { return p->connected(); }));
+    p->pump();
+    EXPECT_EQ(gpu.count("alloc"), 0);
+    EXPECT_FALSE(p->present());         // no buffers of this hook's yet
+    EXPECT_EQ(second.next(200), "");    // no `buffers` it did not ask for
+
+    // Its own buffers; then a line and a shot wait behind a frame's fence while a third hook comes.
+    ASSERT_TRUE(second.send("buffers 0 3 0x34325241 0x0 480 640 1920 premult\n", 3));
+    ASSERT_TRUE(compat_test::eventually([&] { return p->present(); }));
+    EXPECT_EQ(second.next().compare(0, 6, "frame "), 0);
+    gpu.holdFences = true;
+    ASSERT_TRUE(p->present());
+    ASSERT_TRUE(p->sendVerb("turn 90"));
+    ASSERT_TRUE(p->requestShot());
+    FakeHook third(sock);
+    ASSERT_TRUE(third.ok());
+    ASSERT_TRUE(compat_test::eventually([&] { return !p->shotPending(); }));   // the second is lost
+    gpu.holdFences = false;
+    EXPECT_EQ(third.next(300), "");
+}
+
+// PR 160: a hook that connects right after a line is told the state that line made.
+TEST_F(PlaneTest, TheStateMovesWithItsLine) {
+    std::unique_ptr<PlaneLayer> p = started();
+    FakeHook first(sock);
+    ASSERT_TRUE(first.ok());
+    ASSERT_TRUE(compat_test::eventually([&] { return p->connected(); }));
+    ASSERT_TRUE(p->sendVerb("pause on"));
+    ASSERT_TRUE(p->sendVerb("show"));
+    EXPECT_EQ(first.next(), "pause on\n");
+    EXPECT_EQ(first.next(), "show\n");
+    FakeHook second(sock);
+    ASSERT_TRUE(second.ok());
+    EXPECT_EQ(second.next(), "pause on\n");
+    EXPECT_EQ(second.next(), "show\n");
+    ASSERT_TRUE(p->sendVerb("hide"));   // opens the gate too (2A.6)
+    EXPECT_EQ(second.next(), "hide\n");
+    FakeHook third(sock);
+    ASSERT_TRUE(third.ok());
+    EXPECT_EQ(third.next(300), "");
+}
+
+// PR 160: buffers sent again and again while nothing pumps: only the last set is kept and made.
+TEST_F(PlaneTest, BuffersSentAgainReplaceTheOnesWaiting) {
+    std::unique_ptr<PlaneLayer> p = started();
+    FakeHook hook(sock);
+    ASSERT_TRUE(hook.ok());
+    for (int i = 0; i < 10; i++) ASSERT_TRUE(hook.send("buffers 0 3 0x34325241 0x0 320 240 1280 premult\n", 3));
+    connectWithBuffers(p.get(), &hook);   // checks that three were imported
+    EXPECT_EQ(gpu.count("import 0 640x480"), 1);
+}
+
+// PR 160: a layer made again while the game runs. The hook sends its buffers once per connection, so
+// the layer that goes hangs up, and the hook that comes back draws on the new one.
+TEST_F(PlaneTest, ALayerMadeAgainPresentsAgain) {
+    std::unique_ptr<PlaneLayer> p = started();
+    FakeHook hook(sock);
+    connectWithBuffers(p.get(), &hook);
+    ASSERT_TRUE(p->present());
+    EXPECT_EQ(hook.next().compare(0, 6, "frame "), 0);
+    p->detach();
+    EXPECT_FALSE(p->connected());
+    EXPECT_EQ(p->bufferSize().w, 0);
+    EXPECT_EQ(hook.next(), "");   // hung up
+    ASSERT_TRUE(p->attach(std::unique_ptr<Gpu>(new FakeGpu(&gpu)), 640, 480));
+    EXPECT_FALSE(p->present());
+    FakeHook again(sock);
+    ASSERT_TRUE(again.ok());
+    ASSERT_TRUE(again.send("buffers 0 3 0x34325241 0x0 640 480 2560 premult\n", 3));
+    ASSERT_TRUE(compat_test::eventually([&] { return p->present(); }));
+    EXPECT_EQ(gpu.count("import "), 6);
+    EXPECT_EQ(again.next().compare(0, 6, "frame "), 0);
 }

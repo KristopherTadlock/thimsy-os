@@ -45,6 +45,10 @@
 #include <cutils/properties.h>
 #include <log/log.h>
 
+#include "NanoDockState.h"  // the ghost rule: a named monitor that is not connected
+#include "NanoEmuDefs.h"    // first_frame_timeout_s: its default and its limit
+#include "NanoJson.h"
+
 #include "../GamePause.h"
 #include "../Screenshot.h"
 #include "Display.h"
@@ -275,8 +279,8 @@ Alpha renderForm(Path path, Alpha buffersForm, bool opaqueLayer) {
 
 std::string keyValue(const std::string& text) {
     std::string v = text.substr(0, kKeyValueMax);
-    for (char& c : v)
-        if (c == '\n' || c == '\r') c = ' ';
+    for (char& c : v)   // a driver's log has tabs, and the stage refuses a line with one
+        if (static_cast<unsigned char>(c) < 0x20 || c == 0x7f) c = ' ';
     // Never end inside a UTF-8 sequence (the reasons are ASCII, but a driver's log may not be).
     if (text.size() > kKeyValueMax && !v.empty()) {
         size_t i = v.size() - 1;
@@ -467,14 +471,25 @@ Size predictSize(const std::string& drmSysfs, const std::string& output) {
         closedir(d);
     }
     std::sort(entries.begin(), entries.end());
-    auto connected = [&](const std::string& entry) {
+    auto statusOf = [&](const std::string& entry) {
         std::string status;
-        return readSmallFile(drmSysfs + "/" + entry + "/status", &status) && trimmed(status) == "connected";
+        return readSmallFile(drmSysfs + "/" + entry + "/status", &status) ? trimmed(status) : std::string();
     };
+    auto connected = [&](const std::string& entry) { return statusOf(entry) == "connected"; };
     std::string pick;
     if (!want.empty()) {
-        for (const std::string& e : entries)
-            if (connectorOfEntry(e) == want) pick = e;
+        // A monitor just unplugged is still named, and its connector still there, with no modes: the
+        // panel then, by the rule the home follows (Display.cpp namedOutput()).
+        for (const std::string& e : entries) {
+            if (connectorOfEntry(e) != want) continue;
+            const std::string status = statusOf(e);
+            android::nanodock::WakeFacts f;
+            f.known = status == "connected" || status == "disconnected";
+            f.monitorNamed = true;
+            f.monitorConnected = status == "connected";
+            if (!android::nanodock::ghostMonitor(f)) pick = e;
+            break;
+        }
     }
     if (pick.empty()) {
         for (const std::string& e : entries)
@@ -499,21 +514,13 @@ Size predictSize(const std::string& drmSysfs, const std::string& output) {
 }
 
 int firstFrameTimeoutMs(const std::string& launchJsonPath) {
-    const int def = kDefaultFirstFrameTimeoutS * 1000;
+    int s = 0;
     std::string text;
-    if (!readSmallFile(launchJsonPath, &text)) return def;
-    const std::string field = "\"first_frame_timeout_s\"";
-    size_t p = text.find(field);
-    if (p == std::string::npos) return def;
-    p += field.size();
-    while (p < text.size() && (text[p] == ' ' || text[p] == '\t' || text[p] == '\n' || text[p] == '\r')) p++;
-    if (p >= text.size() || text[p] != ':') return def;
-    p++;
-    char* end = nullptr;
-    const double s = strtod(text.c_str() + p, &end);
-    if (end == text.c_str() + p || !(s > 0)) return def;
-    const double clamped = std::min(120.0, std::max(1.0, s));
-    return static_cast<int>(clamped * 1000.0);
+    android::njson::Value root;
+    if (readSmallFile(launchJsonPath, &text, 1024 * 1024) && android::njson::parse(text, &root))
+        s = root.getInt("first_frame_timeout_s");
+    if (s < 1) s = android::nanoemudefs::LinuxLaunch().firstFrameTimeoutS;   // not given
+    return std::min(s, android::nanoemudefs::kMaxFirstFrameS) * 1000;
 }
 
 // ---- The plane layer -----------------------------------------------------------------------------
@@ -527,6 +534,10 @@ struct PlaneLayer::Job {
     Alpha alpha = Alpha::Premult;
     std::vector<uint64_t> mods;
     std::vector<int> fds;   // owned
+    uint64_t link = 0;      // the connection it came on (link_)
+    bool forSet() const { return kind == Kind::Import || kind == Kind::Alloc; }
+    bool forFrozen() const { return kind == Kind::Frozen || kind == Kind::DropFrozen; }
+    bool ofTheHook() const { return forSet() || kind == Kind::Frozen; }
     ~Job() {
         for (int fd : fds)
             if (fd >= 0) close(fd);
@@ -757,13 +768,32 @@ void PlaneLayer::loseLocked(const char* why) {
     bufs_.dropAll();
     bufSize_ = Size();
     gen_++;
-    hasFrozen_ = false;
+    link_++;
     shotPendingId_ = 0;   // parity-09: the hook that owed the picture is gone
     if (opts_.follow) opts_.follow->onLost();
+    // Nothing meant for this hook reaches the next one: its buffers are not made any more, and its lines
+    // are not sent (a new connection is told the gate and the menu as they are then). The frames stay,
+    // as their fences are still waited for; gen_ keeps them from being sent.
+    jobs_.clear();
     std::unique_ptr<Job> j(new Job());
     j->kind = Job::Kind::DropAll;
-    jobs_.push_back(std::move(j));
+    queueJobLocked(std::move(j));
+    outbox_.erase(std::remove_if(outbox_.begin(), outbox_.end(),
+                                 [](const std::unique_ptr<Out>& o) { return o->idx < 0; }),
+                  outbox_.end());
     freeCv_.notify_all();
+}
+
+// A job for pump(). It replaces a queued one for the same buffers, so a hook that sends its buffers
+// again and again while the menu is hidden (nothing pumps then) holds no more than one set of each.
+void PlaneLayer::queueJobLocked(std::unique_ptr<Job> j) {
+    for (auto it = jobs_.begin(); it != jobs_.end();) {
+        const Job& o = **it;
+        const bool replaced = (o.forSet() && j->forSet() && o.first == j->first) || (o.forFrozen() && j->forFrozen());
+        it = replaced ? jobs_.erase(it) : it + 1;
+    }
+    j->link = link_;
+    jobs_.push_back(std::move(j));
 }
 
 void PlaneLayer::acceptLocked(std::vector<KeyWrite>* /*writes*/, std::vector<std::string>* /*stage*/) {
@@ -870,7 +900,7 @@ void PlaneLayer::onMessageLocked(const Msg& m, std::vector<int>& fds, int64_t t,
             j->alpha = m.alpha;
             j->mods = m.mods;
             if (!alloc) j->fds.swap(fds);
-            jobs_.push_back(std::move(j));
+            queueJobLocked(std::move(j));
             // The set is gone until pump() has made the new one (its frames are not sent).
             bufs_.dropped(m.first);
             if (m.first == 0) {
@@ -924,7 +954,7 @@ void PlaneLayer::onMessageLocked(const Msg& m, std::vector<int>& fds, int64_t t,
             j->layout.pitch = m.pitch;
             j->layout.offset = m.offset;
             j->fds.swap(fds);
-            jobs_.push_back(std::move(j));
+            queueJobLocked(std::move(j));
             break;
         }
         case Kind::Shader:
@@ -1056,10 +1086,10 @@ void PlaneLayer::linkLoop() {
             }
             // A relayout (CU-OVERLAY-NANO-4) once the layer is idle: neither shown nor gated. Started
             // here, when the menu hides or the buffers change, never from a summon's pump, so no
-            // summon is lost. Once; the `hide` above has gone out first. A hook that came back at the
-            // layout's size needs none; with no hook's buffers (the connection was lost) it waits.
+            // summon is lost. Once; every line above (the `hide`) has gone out first. A hook that came
+            // back at the layout's size needs none; with no hook's buffers (it is lost) it waits.
             if (relayout_ && bufSize_.w > 0 && bufSize_.w == layout_.w && bufSize_.h == layout_.h) relayout_ = false;
-            if (relayout_ && !shown_ && !gated_ && bufSize_.w > 0) {
+            if (relayout_ && !shown_ && !gated_ && bufSize_.w > 0 && outbox_.empty()) {
                 doRelayout = true;
                 relayout_ = false;
                 relayoutAt = bufSize_;
@@ -1089,6 +1119,13 @@ void PlaneLayer::linkLoop() {
             const bool ok = opts_.stageSend(v, logFailure);
             std::lock_guard<std::mutex> lock(mu_);
             if (v == "heartbeat") stageFailLogged_ = !ok;
+        }
+        if (doRelayout) {
+            std::lock_guard<std::mutex> lock(mu_);
+            if (shown_ || gated_) {   // summoned while the stage was told: once it is hidden again
+                doRelayout = false;
+                relayout_ = true;
+            }
         }
         if (doRelayout) {
             // The game's mode is not the one the layout predicted (a TV, a mode set): this process
@@ -1209,7 +1246,16 @@ void PlaneLayer::detach() {
     {
         std::lock_guard<std::mutex> lock(mu_);
         if (gated_ && connected_) sendLocked("pause off\n", {});   // the game is never left gated
+        activityLocked(false, false);
         gen_++;
+        // The buffers go with the Gpu, and the hook sends them once per connection: it is hung up on, so
+        // it comes back (after 1 s) and sends them to the next layer. The link thread closes the socket
+        // (loseLocked) when it sees the hang-up; Follow Screen's map is that thread's.
+        if (connFd_ >= 0) shutdown(connFd_, SHUT_RDWR);
+        connected_ = false;
+        bufs_.dropAll();
+        bufSize_ = Size();
+        jobs_.clear();
         for (auto& o : outbox_) {
             if (!o->fenceDone && o->fence != nullptr) fences.push_back(o->fence);
             o->fence = nullptr;
@@ -1217,8 +1263,9 @@ void PlaneLayer::detach() {
         }
         layout_ = Size();
         relayout_ = false;
-        hasFrozen_ = false;
+        freeCv_.notify_all();
     }
+    wake();
     for (void* f : fences) gpu_->dropFence(f);
     gpu_->end();
     gpu_.reset();
@@ -1231,7 +1278,14 @@ void PlaneLayer::pump() {
         std::lock_guard<std::mutex> lock(mu_);
         jobs.swap(jobs_);
     }
+    // Whether the hook a job came from is still the one connected (mu_ held). A lost hook's buffers are
+    // not made; those made meanwhile go with the DropAll its loss queued.
+    const auto live = [this](const Job& j) { return j.link == link_; };
     for (auto& j : jobs) {
+        if (j->ofTheHook()) {
+            std::lock_guard<std::mutex> lock(mu_);
+            if (!live(*j)) continue;
+        }
         switch (j->kind) {
             case Job::Kind::Import: {
                 for (int i = j->first; i < j->first + kSetSize; i++) gpu_->dropTarget(i);
@@ -1242,6 +1296,7 @@ void PlaneLayer::pump() {
                     ALOGE("overlay: the hook's buffers of set %d cannot be imported", j->first);
                 }
                 std::lock_guard<std::mutex> lock(mu_);
+                if (!live(*j)) break;
                 if (ok) {
                     bufs_.made(j->first, j->n);
                     if (j->first == 0) bufAlpha_ = j->alpha;   // the linear set is always premultiplied
@@ -1270,6 +1325,7 @@ void PlaneLayer::pump() {
                 o->fds.swap(fds);
                 {
                     std::lock_guard<std::mutex> lock(mu_);
+                    if (!live(*j)) break;
                     bufs_.made(j->first, j->n);
                     if (j->first == 0) bufAlpha_ = j->alpha;
                     outbox_.push_back(std::move(o));
@@ -1281,8 +1337,6 @@ void PlaneLayer::pump() {
             case Job::Kind::Frozen: {
                 const bool ok = gpu_->importFrozen(j->fds.empty() ? -1 : j->fds[0], j->layout);
                 if (!ok) ALOGW("overlay: the paused frame cannot be imported: the menu goes over black");
-                std::lock_guard<std::mutex> lock(mu_);
-                hasFrozen_ = ok;
                 break;
             }
             case Job::Kind::DropAll:
@@ -1348,12 +1402,17 @@ bool PlaneLayer::sendVerb(const std::string& verb) {
         if (verb == "hide") {
             // Frames not yet sent never reach the hook: the next raise starts from its own first frame.
             gen_++;
-            hasFrozen_ = false;
             std::unique_ptr<Job> j(new Job());
             j->kind = Job::Kind::DropFrozen;
-            jobs_.push_back(std::move(j));
+            queueJobLocked(std::move(j));
         }
         if (!connected_) return false;
+        // The state moves with its line, not only with the setActivity() that follows: a hook that
+        // connects in between is told it (acceptLocked).
+        if (verb == "show") activityLocked(true, gated_);
+        else if (verb == "hide") activityLocked(false, false);   // the hook lifts its gate too
+        else if (verb == "pause on") activityLocked(shown_, true);
+        else if (verb == "pause off") activityLocked(shown_, false);
         std::unique_ptr<Out> o(new Out());
         o->line = verb + "\n";
         outbox_.push_back(std::move(o));
@@ -1392,12 +1451,16 @@ bool PlaneLayer::shotPending() const {
 void PlaneLayer::setActivity(bool shown, bool gated) {
     {
         std::lock_guard<std::mutex> lock(mu_);
-        const bool wasActive = shown_ || gated_;
-        shown_ = shown;
-        gated_ = gated;
-        if (!wasActive && (shown || gated)) nextBeatMs_ = now();   // the first beat arms the stage's watch
+        activityLocked(shown, gated);
     }
     wake();
+}
+
+void PlaneLayer::activityLocked(bool shown, bool gated) {
+    const bool wasActive = shown_ || gated_;
+    shown_ = shown;
+    gated_ = gated;
+    if (!wasActive && (shown || gated)) nextBeatMs_ = now();   // the first beat arms the stage's watch
 }
 
 void PlaneLayer::setOpaque(bool opaque) {

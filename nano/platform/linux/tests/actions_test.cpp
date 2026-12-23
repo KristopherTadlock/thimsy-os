@@ -606,3 +606,88 @@ TEST_F(ActionsTest, TimeZoneRefusesUnknownAndBadIds) {
     EXPECT_TRUE(nanolinux::actions::validZoneId("Etc/GMT-14"));
     EXPECT_FALSE(nanolinux::actions::validZoneId(std::string(65, 'a')));
 }
+
+// --- WpaCtrl.cpp with a daemon that is slow or stuck (PR 160) ---------------------------------------
+
+namespace {
+
+int boundDatagram(const std::string& path) {
+    const int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    struct sockaddr_un a;
+    memset(&a, 0, sizeof(a));
+    a.sun_family = AF_UNIX;
+    strncpy(a.sun_path, path.c_str(), sizeof(a.sun_path) - 1);
+    if (fd >= 0 && bind(fd, (struct sockaddr*)&a, sizeof(a)) == 0) return fd;
+    if (fd >= 0) close(fd);
+    return -1;
+}
+
+}  // namespace
+
+// The reply to a request that timed out is never taken for the next request's.
+TEST(WpaCtrl, ALateReplyIsNotTheNextOnes) {
+    compat_test::ScratchDir dir;
+    const int daemon = boundDatagram(dir / "wlan0");
+    ASSERT_GE(daemon, 0);
+    nanolinux::wpa::Ctrl c;
+    std::string err, reply;
+    ASSERT_TRUE(c.open(dir / "wlan0", dir.path(), &err)) << err;
+    EXPECT_FALSE(c.request("STATUS", &reply, 50, &err));
+    char buf[64];
+    struct sockaddr_un from;
+    socklen_t len = sizeof(from);
+    ASSERT_EQ(recvfrom(daemon, buf, sizeof(buf), 0, (struct sockaddr*)&from, &len), 6);
+    ASSERT_EQ(sendto(daemon, "LATE\n", 5, 0, (struct sockaddr*)&from, len), 5);
+    std::thread answers([daemon] {
+        struct pollfd p = {daemon, POLLIN, 0};
+        if (poll(&p, 1, 5000) <= 0) return;
+        char b[64];
+        struct sockaddr_un to;
+        socklen_t l = sizeof(to);
+        if (recvfrom(daemon, b, sizeof(b), 0, (struct sockaddr*)&to, &l) > 0)
+            (void)sendto(daemon, "3\n", 2, 0, (struct sockaddr*)&to, l);
+    });
+    const bool ok = c.request("ADD_NETWORK", &reply, 5000, &err);
+    answers.join();
+    close(daemon);
+    ASSERT_TRUE(ok) << err;
+    EXPECT_EQ(reply, "3\n");
+}
+
+// A daemon that no longer reads: once its queue is full a request still ends at its deadline.
+TEST(WpaCtrl, AFullQueueEndsAtTheDeadline) {
+    compat_test::ScratchDir dir;
+    const std::string path = dir / "wlan0";
+    const int daemon = boundDatagram(path);
+    ASSERT_GE(daemon, 0);
+    struct sockaddr_un a;
+    memset(&a, 0, sizeof(a));
+    a.sun_family = AF_UNIX;
+    strncpy(a.sun_path, path.c_str(), sizeof(a.sun_path) - 1);
+    // Each sender fills its own send buffer, so several of them fill the queue.
+    std::vector<int> senders;
+    bool full = false;
+    while (!full && senders.size() < 64) {
+        const int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+        if (fd < 0) break;
+        senders.push_back(fd);
+        ssize_t n = 0;
+        int sent = 0;
+        while ((n = sendto(fd, "x", 1, MSG_DONTWAIT, (struct sockaddr*)&a, sizeof(a))) == 1) sent++;
+        full = n < 0 && errno == EAGAIN && sent == 0;
+    }
+    EXPECT_TRUE(full);
+    nanolinux::wpa::Ctrl c;
+    std::string err, reply;
+    const bool opened = c.open(path, dir.path(), &err);
+    EXPECT_TRUE(opened) << err;
+    if (full && opened) {
+        const auto t0 = std::chrono::steady_clock::now();
+        EXPECT_FALSE(c.request("STATUS", &reply, 100, &err));
+        EXPECT_LT(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count(),
+                  3000);
+        EXPECT_NE(err.find("no reply"), std::string::npos);
+    }
+    for (int fd : senders) close(fd);
+    close(daemon);
+}

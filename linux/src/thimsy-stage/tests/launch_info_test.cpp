@@ -23,7 +23,6 @@ TEST(LaunchInfo, ReadsTheFieldsItUses) {
     EXPECT_EQ(l.kind, "retroarch");
     EXPECT_EQ(l.argv.size(), 4u);
     EXPECT_EQ(l.rom, "/storage/roms/snes/a.sfc");
-    EXPECT_EQ(l.firstFrameTimeoutS, 15);
     EXPECT_EQ(l.closeGraceMs, 5000);
     EXPECT_EQ(l.output, "DSI-1");
     EXPECT_TRUE(l.retroarch());
@@ -33,7 +32,6 @@ TEST(LaunchInfo, Defaults) {
     LaunchInfo l;
     ASSERT_TRUE(parseLaunchInfo(R"({"definition":"ppsspp"})", &l));
     EXPECT_EQ(l.display, "kms");
-    EXPECT_EQ(l.firstFrameTimeoutS, 10);
     EXPECT_EQ(l.closeGraceMs, LadderConfig().graceMs);
     EXPECT_FALSE(l.retroarch());
 }
@@ -56,7 +54,6 @@ TEST(LaunchInfo, Refusals) {
     EXPECT_NE(err.find("definition"), std::string::npos);
     EXPECT_FALSE(parseLaunchInfo(R"({"definition":"x","argv":"retroarch"})", &l, &err));
     EXPECT_FALSE(parseLaunchInfo(R"({"definition":"x","close":"kill"})", &l, &err));
-    EXPECT_FALSE(parseLaunchInfo(R"({"definition":"x","first_frame_timeout_s":0})", &l, &err));
     EXPECT_FALSE(parseLaunchInfo(R"({"definition":"x","close_grace_ms":-1})", &l, &err));
     EXPECT_FALSE(parseLaunchInfo(R"({"definition":"x","close_grace_ms":60001})", &l, &err));
     EXPECT_FALSE(parseLaunchInfo(R"({"definition":"x","close_grace_ms":"15000"})", &l, &err));
