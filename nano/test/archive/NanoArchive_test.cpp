@@ -12,6 +12,7 @@
 
 #include <dirent.h>
 #include <fcntl.h>
+#include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/statfs.h>
@@ -21,6 +22,7 @@
 #include <linux/magic.h>
 
 #include <fstream>
+#include <functional>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -832,6 +834,192 @@ TEST_F(ArchiveTest, ComicFixtureCbr) {
     ASSERT_EQ(first.err, Err::None);
     EXPECT_EQ(pngWidth(first.data), widths[0]);
 #endif
+}
+
+// ---- what is said when nothing came out, lists made to use up the memory, files that change ------
+
+// Runs `gStepDo` once, from the worker's own progress call, when gStepAt bytes are done.
+Progress* gStepProg = nullptr;
+uint64_t gStepAt = 0;
+std::function<void()> gStepDo;
+void stepOnProgress() {
+    if (!gStepDo || gStepProg->done.load() < gStepAt) return;
+    const std::function<void()> run = std::move(gStepDo);
+    gStepDo = nullptr;
+    run();
+}
+void stepAt(Progress& p, uint64_t bytesDone, std::function<void()> run) {
+    gStepProg = &p;
+    gStepAt = bytesDone;
+    gStepDo = std::move(run);
+    p.notify = stepOnProgress;
+}
+
+// Compress refuses to write into a tmpfs folder.
+bool onTmpfs(const std::string& dir) {
+    struct statfs fs;
+    return statfs(dir.c_str(), &fs) == 0 && fs.f_type == TMPFS_MAGIC;
+}
+
+TEST_F(ArchiveTest, NothingExtractedIsNotADone) {
+    // Only names and links that are never extracted: no empty folder is left either.
+    const std::string bad = zip("bad.zip", {{"../up.txt", "u"}, {"lnk", "/etc/passwd", false, -1, 0x0800, 0120777}});
+    ExtractResult r = extractAll(bad, tmp + "/out");
+    EXPECT_EQ(r.err, Err::Nothing);
+    EXPECT_EQ(r.unsafe, 1);
+    EXPECT_EQ(r.links, 1);
+    EXPECT_FALSE(exists(tmp + "/out"));
+
+    // A selection the archive no longer has (it was replaced since it was listed).
+    const std::string a = zip("a.zip", {{"sub/x.txt", "x"}});
+    const std::string dest = tmp + "/dest";
+    mkdir(dest.c_str(), 0755);
+    Progress p;
+    EXPECT_EQ(nanoarc::extract(a, "gone", dest, false, p).err, Err::Nothing);
+    EXPECT_EQ(countEntries(dest), 0);
+
+    // Its only file would go through a link in the destination.
+    mkdir((tmp + "/outside").c_str(), 0755);
+    ASSERT_EQ(symlink((tmp + "/outside").c_str(), (dest + "/sub").c_str()), 0);
+    r = extractAll(a, dest, false);
+    EXPECT_EQ(r.err, Err::Nothing);
+    EXPECT_EQ(r.unsafe, 1);
+    EXPECT_EQ(countEntries(tmp + "/outside"), 0);
+
+    // Everything there already is no failure.
+    mkdir((tmp + "/have").c_str(), 0755);
+    ASSERT_EQ(extractAll(a, tmp + "/have", false).err, Err::None);
+    r = extractAll(a, tmp + "/have", false);
+    EXPECT_EQ(r.err, Err::None);
+    EXPECT_EQ(r.existing, 1);
+}
+
+std::string deepName(int folders) {
+    std::string s;
+    for (int i = 0; i < folders; i++) s += "a/";
+    return s;
+}
+
+TEST_F(ArchiveTest, APathTooLongToDeleteAgainIsSkipped) {
+    const std::string a = zip("deep.zip", {{deepName(30000) + "f.txt", "f"}, {"ok.txt", "ok"}});
+    ExtractResult r = extractAll(a, tmp + "/out");
+    ASSERT_EQ(r.err, Err::None);
+    EXPECT_EQ(r.extracted, 1);
+    EXPECT_EQ(r.badNames, 1);
+    EXPECT_EQ(countEntries(r.dest), 1);
+}
+
+TEST_F(ArchiveTest, DeepFoldersAreTakenBack) {
+    const std::string a = zip("deep.zip", {{deepName(300) + "f.txt", std::string(1000, 'f')}, {"g.txt", std::string(1000, 'g')}});
+    Progress p;
+    stepAt(p, 1001, [&] { p.cancel = true; });   // in the second file, whichever that is
+    const ExtractResult r = nanoarc::extract(a, "", tmp + "/out", true, p);
+    EXPECT_EQ(r.err, Err::Cancelled);
+    EXPECT_TRUE(r.rolledBack);
+    EXPECT_FALSE(exists(tmp + "/out"));
+}
+
+TEST_F(ArchiveTest, ListsMadeToUseUpTheMemoryAreRefused) {
+    // Each name alone fits a path; the folders of all of them together, spelled out, are over 64 MB.
+    std::vector<ZEntry> deep;
+    for (int i = 0; i < 24; i++) deep.push_back({std::to_string(i) + "/" + deepName(1850) + "f", "f"});
+    ExtractResult r = extractAll(zip("folders.zip", deep), tmp + "/out");
+    EXPECT_EQ(r.err, Err::TooBig);
+    EXPECT_FALSE(exists(tmp + "/out"));
+
+    // Over 32 MB of names.
+    std::vector<ZEntry> names;
+    for (int i = 0; i < 520; i++) names.push_back({std::to_string(1000 + i) + std::string(65500, 'n'), "", false});
+    const std::string big = zip("names.zip", names);
+    const Index idx = nanoarc::readIndex(big);
+    EXPECT_EQ(idx.err, Err::TooBig);
+    EXPECT_TRUE(idx.entries.empty());
+    EXPECT_EQ(extractAll(big, tmp + "/out").err, Err::TooBig);
+    EXPECT_FALSE(exists(tmp + "/out"));
+}
+
+TEST_F(ArchiveTest, TakingBackNeverFollowsALink) {
+    const std::string a = zip("a.zip", {{"d/f0.txt", std::string(1000, '0')}, {"d/f1.txt", std::string(1000, '1')}});
+    const std::string outside = tmp + "/outside", out = tmp + "/out";
+    mkdir(outside.c_str(), 0755);
+    writeFile(outside + "/f0.txt", "mine");
+    writeFile(outside + "/f1.txt", "mine");
+    Progress p;
+    // While the second file is written, the folder is swapped for a link and Cancel is pressed.
+    stepAt(p, 1001, [&] {
+        EXPECT_EQ(rename((out + "/d").c_str(), (out + "/e").c_str()), 0);
+        EXPECT_EQ(symlink(outside.c_str(), (out + "/d").c_str()), 0);
+        p.cancel = true;
+    });
+    const ExtractResult r = nanoarc::extract(a, "", out, true, p);
+    EXPECT_EQ(r.err, Err::Cancelled);
+    EXPECT_FALSE(r.rolledBack);
+    EXPECT_EQ(readFile(outside + "/f0.txt"), "mine");   // both: libziparchive gives entries in its own order
+    EXPECT_EQ(readFile(outside + "/f1.txt"), "mine");
+}
+
+TEST_F(ArchiveTest, CompressFailsWhenAFileChangesItsSize) {
+    if (onTmpfs(tmp)) GTEST_SKIP() << "temp dir is tmpfs";
+    const std::string f = tmp + "/save.bin";
+    writeFile(f, std::string(200000, 's'));
+    Progress grows;
+    stepAt(grows, 1, [&] { std::ofstream(f, std::ios::binary | std::ios::app) << "more"; });
+    nanoarc::CompressResult c = nanoarc::compressToZip(f, grows);
+    EXPECT_EQ(c.err, Err::Read);
+    EXPECT_EQ(c.detail, f);
+    EXPECT_FALSE(exists(f + ".zip"));
+
+    writeFile(f, std::string(200000, 's'));
+    Progress shrinks;
+    stepAt(shrinks, 1, [&] { EXPECT_EQ(truncate(f.c_str(), 70000), 0); });
+    EXPECT_EQ(nanoarc::compressToZip(f, shrinks).err, Err::Read);
+    EXPECT_FALSE(exists(f + ".zip"));
+}
+
+TEST_F(ArchiveTest, CompressStaysInItsFolder) {
+    if (onTmpfs(tmp)) GTEST_SKIP() << "temp dir is tmpfs";
+    const std::string src = tmp + "/src", outside = tmp + "/outside";
+    mkdir(src.c_str(), 0755);
+    mkdir((src + "/sub").c_str(), 0755);
+    mkdir(outside.c_str(), 0755);
+    writeFile(src + "/a.txt", "first");
+    writeFile(src + "/sub/key", "game");
+    writeFile(outside + "/key", "mine");
+    // The tree was walked; now a folder in it becomes a link to one elsewhere.
+    Progress p;
+    stepAt(p, 1, [&] {
+        EXPECT_EQ(rename((src + "/sub").c_str(), (tmp + "/moved").c_str()), 0);
+        EXPECT_EQ(symlink(outside.c_str(), (src + "/sub").c_str()), 0);
+    });
+    nanoarc::CompressResult c = nanoarc::compressToZip(src, p);
+    EXPECT_EQ(c.err, Err::Read);
+    EXPECT_EQ(c.detail, src + "/sub/key");
+    EXPECT_FALSE(exists(src + ".zip"));
+
+    // Or a file becomes a FIFO, which must not hold the worker for ever.
+    ASSERT_EQ(unlink((src + "/sub").c_str()), 0);
+    writeFile(src + "/z.txt", "last");
+    Progress q;
+    stepAt(q, 1, [&] {
+        EXPECT_EQ(unlink((src + "/z.txt").c_str()), 0);
+        EXPECT_EQ(mkfifo((src + "/z.txt").c_str(), 0644), 0);
+    });
+    EXPECT_EQ(nanoarc::compressToZip(src, q).err, Err::Read);
+    EXPECT_FALSE(exists(src + ".zip"));
+}
+
+TEST_F(ArchiveTest, CompressRefusesFoldersWithoutEnd) {
+    if (onTmpfs(tmp)) GTEST_SKIP() << "temp dir is tmpfs";
+    const std::string src = tmp + "/src";
+    mkdir(src.c_str(), 0755);
+    std::string dir = src;
+    for (int i = 0; i < 300; i++) {
+        dir += "/a";
+        ASSERT_EQ(mkdir(dir.c_str(), 0755), 0);
+    }
+    Progress p;
+    EXPECT_EQ(nanoarc::compressToZip(src, p).err, Err::Read);
+    EXPECT_FALSE(exists(src + ".zip"));
 }
 
 }  // namespace

@@ -3516,6 +3516,8 @@
  "This archive's file names use an encoding that isn't supported.": "Die Dateinamen in diesem Archiv verwenden eine nicht unterstützte Kodierung.",
  "This 7z archive needs more memory to unpack than can be used safely.": "Dieses 7z-Archiv braucht zum Entpacken mehr Speicher, als sicher genutzt werden kann.",
  "Names this drive can't store skipped: %d": "Übersprungene Namen, die dieses Laufwerk nicht speichern kann: %d",
+ "Nothing was extracted.": "Es wurde nichts extrahiert.",
+ "This archive has too many files to open safely.": "Dieses Archiv enthält zu viele Dateien, um sicher geöffnet zu werden.",
  "The new folder and everything extracted into it were removed.": "Der neue Ordner und alles, was hinein entpackt wurde, wurden entfernt.",
  "Can't create a zip here. Open the folder and compress what's inside instead.": "Hier kann keine ZIP-Datei erstellt werden. Öffne den Ordner und komprimiere stattdessen seinen Inhalt.",
  "Links can't be compressed. Compress the file or folder it points to instead.": "Verknüpfungen können nicht komprimiert werden. Komprimiere stattdessen die Datei oder den Ordner, auf die sie zeigen.",

@@ -3516,6 +3516,8 @@
  "This archive's file names use an encoding that isn't supported.": "此壓縮檔的檔案名稱使用不支援的編碼。",
  "This 7z archive needs more memory to unpack than can be used safely.": "解壓縮此 7z 壓縮檔所需的記憶體超過可安全使用的量。",
  "Names this drive can't store skipped: %d": "已略過此磁碟機無法儲存的名稱：%d",
+ "Nothing was extracted.": "未解壓縮任何內容。",
+ "This archive has too many files to open safely.": "此壓縮檔中的檔案過多，無法安全開啟。",
  "The new folder and everything extracted into it were removed.": "新資料夾及解壓縮到其中的所有內容已移除。",
  "Can't create a zip here. Open the folder and compress what's inside instead.": "無法在此處建立 zip。請開啟資料夾並壓縮其中的內容。",
  "Links can't be compressed. Compress the file or folder it points to instead.": "無法壓縮連結。請改為壓縮連結指向的檔案或資料夾。",

@@ -3516,6 +3516,8 @@
  "This archive's file names use an encoding that isn't supported.": "Bu arşivdeki dosya adları desteklenmeyen bir kodlama kullanıyor.",
  "This 7z archive needs more memory to unpack than can be used safely.": "Bu 7z arşivini açmak, güvenle kullanılabilecekten daha fazla bellek gerektiriyor.",
  "Names this drive can't store skipped: %d": "Bu sürücünün saklayamadığı adlar atlandı: %d",
+ "Nothing was extracted.": "Hiçbir şey ayıklanmadı.",
+ "This archive has too many files to open safely.": "Bu arşivde güvenle açılamayacak kadar çok dosya var.",
  "The new folder and everything extracted into it were removed.": "Yeni klasör ve içine çıkarılan her şey kaldırıldı.",
  "Can't create a zip here. Open the folder and compress what's inside instead.": "Burada zip oluşturulamaz. Klasörü açın ve içindekileri sıkıştırın.",
  "Links can't be compressed. Compress the file or folder it points to instead.": "Bağlantılar sıkıştırılamaz. Bunun yerine işaret ettikleri dosyayı veya klasörü sıkıştırın.",

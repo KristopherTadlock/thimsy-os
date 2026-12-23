@@ -3518,6 +3518,8 @@
  "This archive's file names use an encoding that isn't supported.": "Tämän arkiston tiedostonimet käyttävät merkistöä, jota ei tueta.",
  "This 7z archive needs more memory to unpack than can be used safely.": "Tämän 7z-arkiston purkaminen vaatii enemmän muistia kuin voidaan turvallisesti käyttää.",
  "Names this drive can't store skipped: %d": "Ohitetut nimet, joita tämä asema ei voi tallentaa: %d",
+ "Nothing was extracted.": "Mitään ei purettu.",
+ "This archive has too many files to open safely.": "Arkistossa on liian monta tiedostoa turvallisesti avattavaksi.",
  "The new folder and everything extracted into it were removed.": "Uusi kansio ja kaikki siihen puretut poistettiin.",
  "Can't create a zip here. Open the folder and compress what's inside instead.": "Tähän ei voi luoda zip-tiedostoa. Avaa kansio ja pakkaa sen sisältö.",
  "Links can't be compressed. Compress the file or folder it points to instead.": "Linkkejä ei voi pakata. Pakkaa sen sijaan tiedosto tai kansio, johon ne osoittavat.",
