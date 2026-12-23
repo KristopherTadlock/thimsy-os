@@ -1,5 +1,6 @@
-"""The mods that need no downloads, on both bases, each run twice: the second run must change nothing,
-or refuse loudly and leave the tree as it was."""
+"""The mods that need no downloads, on both bases: each alone, then all in build.sh's order on one tree,
+twice (the second run changes nothing), and the first boot of the image they make. A mod that refuses
+leaves the tree as it was."""
 import io
 import json
 import os
@@ -12,18 +13,33 @@ from tests import util
 from tests.e2e.modrun import ModCase
 from tests.fixtures import setup_sandbox, systree
 
-OFFLINE = ("05", "12", "25", "27", "37", "45-armsx2", "45-dolphin", "45-replace", "47", "51", "55", "58")
+# These need the build's downloads (test_cache_mods.py). Every other mod runs in test_all_in_build_order.
+DOWNLOADS = {"10-update-emulators.sh", "15-update-apps.sh", "30-bundled-roms.sh", "40-added-apps.sh", "48-panvk.sh",
+             "50-nano.sh", "57-boot-sound.sh"}
 
 
 class OfflineMods(ModCase):
+    setup = None   # the 1.4.4 base's setup.sh, when not systree's
+
     def build(self, nano):
         top = self.path("nano" if nano else "v12")
         util.rmtree(top)
-        self.system = systree.build(os.path.join(top, "system"), nano)
+        self.system = systree.build(os.path.join(top, "system"), nano, self.setup)
         return self.system
 
     def setup_sh(self):
         return util.slurp(f"{self.system}/bin/setup.sh", text=True)
+
+    def will_boot(self):
+        """The trees built after this have the setup.sh the sandbox tests run: GammaOS's where an AOSP tree is."""
+        self.setup = setup_sandbox.first_boot_script()
+
+    def boot_script(self, mali_checks):
+        """The image's setup.sh for a sandbox, whose /dev is the build machine's: each of its MALI_CHECKS checks
+        for a Mali GPU looks for a file the test can make."""
+        text = self.setup_sh()
+        self.assertEqual(text.count("[ -e /dev/mali0 ]"), mali_checks)
+        return text.replace("[ -e /dev/mali0 ]", "[ -e /state/mali0 ]")
 
     # --- what each mod does
 
@@ -36,6 +52,13 @@ class OfflineMods(ModCase):
             self.assertIn("ro.build.user=gammaos\nro.build.host=localhost\n", prop)
             self.assertTrue(prop.endswith("ro.thimsy.version=9.9\n"))
             self.assertIn("ro.product.system.model=RG Cube", prop)
+        # A model or product name that says GammaOS (Windows shows the model for the MTP device).
+        self.build(True)
+        with open(f"{self.system}/build.prop", "a") as f:
+            f.write("ro.product.model=GammaOS Next\nro.product.vendor.name=gammaos_cube\nro.product.brand=GammaOS\n")
+        self.assertOk(self.run_mod("05"))
+        self.assertIn("\nro.product.model=Thimsy\nro.product.vendor.name=Thimsy\nro.product.brand=GammaOS\n",
+                      util.slurp(f"{self.system}/build.prop", text=True))
         # THIMSY_RELEASE names the build after the version; without it there is no release line.
         env = {"THIMSY_BUILD_VERSION": "Thimsy_OS_v1.0a", "THIMSY_VERSION": "1.0a"}
         self.build(True)
@@ -57,6 +80,21 @@ class OfflineMods(ModCase):
             self.assertNotEqual(proc.returncode, 0, bad)
             self.assertIn(f"{var} must be", proc.stderr)
 
+    def test_05_device_name_at_first_boot(self):
+        """A name an older install left (GammaOS) becomes Thimsy; a name the user chose stays."""
+        self.will_boot()
+        self.build(True)
+        self.assertOk(self.run_mod("05"))
+        for name, renamed in (("GammaOS Next", True), ("My console", False), ("", False)):
+            with self.subTest(name):
+                box = setup_sandbox.Sandbox(self.path("name-" + name.replace(" ", "-")), self.setup_sh())
+                box.apps([])
+                box._write("state/setting_device_name", name + "\n")
+                result = box.run()
+                self.assertEqual(result.returncode, 0, result.output + result.log)
+                self.assertIn("settings get global device_name", result.calls)
+                self.assertEqual("settings put global device_name Thimsy" in result.calls, renamed)
+
     def test_12_overlays(self):
         self.build(True)
         proc = self.assertOk(self.run_mod("12"))
@@ -64,7 +102,9 @@ class OfflineMods(ModCase):
         self.assertEqual(sorted(os.listdir(f"{self.system}/product/overlay")),
                          ["NavigationBarModeGestural", "ThemedIconsOverlay"])
         util.rmtree(f"{self.system}/product/overlay")
+        before = util.manifest(self.system)
         self.assertIn("no product overlays; skipping", self.assertOk(self.run_mod("12")).stdout)
+        self.assertEqual(util.manifest(self.system), before)
 
     def test_25_usb_mtp(self):
         for nano, anchor in ((True, "mkdir -p /data/setupcompleted"),
@@ -133,23 +173,27 @@ class OfflineMods(ModCase):
         self.assertTrue(self.shim_calls("curl"))
         self.assertEqual(util.manifest(self.system), before)
 
+    def check_armsx2_pack(self):
+        """MaliSX2 as ARMSX2 lists a driver, and the two preferences ARMSX2 2.9.2 takes into its settings at its
+        first start; nothing for /data or /data/data, whose owner and mode it would reset."""
+        app = "data/data/com.armsx2"
+        driver_id = "armsx2libmali-v0.7.1-malisx2-0.7.1-11f03ca291"
+        driver = f"{app}/files/drivers/{driver_id}"
+        with tarfile.open(f"{self.system}/etc/armsx2-malisx2.tar.gz") as t:
+            members = {m.name: m for m in t}
+            prefs = t.extractfile(f"{app}/shared_prefs/ARMSX2.xml").read().decode()
+        self.assertEqual(sorted(members), sorted([
+            f"{app}/files", f"{app}/files/drivers", driver, f"{driver}/cache", f"{driver}/libvulkan_malisx2.so",
+            f"{driver}/meta.json", f"{app}/shared_prefs", f"{app}/shared_prefs/ARMSX2.xml"]))
+        for name, m in members.items():
+            self.assertEqual((m.uid, m.gid, m.mode), (0, 0, 0o771 if m.isdir() else 0o660), name)
+        self.assertEqual(re.findall(r"<string .*", prefs), [f'<string name="customDriverId">{driver_id}</string>',
+                                                            '<string name="renderer">vulkan</string>'])
+
     def test_45_malisx2_nano(self):
         self.build(True)
         self.assertOk(self.run_mod("45-armsx2"))
-        pack = f"{self.system}/etc/armsx2-malisx2.tar.gz"
-        with tarfile.open(pack) as t:
-            members = {m.name: m for m in t}
-            prefs = t.extractfile("data/data/com.armsx2/shared_prefs/ARMSX2.xml").read().decode()
-        driver = "data/data/com.armsx2/files/drivers/armsx2libmali-v0.7.1-malisx2-0.7.1-11f03ca291"
-        self.assertIn(f"{driver}/libvulkan_malisx2.so", members)
-        self.assertIn(f"{driver}/meta.json", members)
-        self.assertNotIn(f"{driver}/README.md", members)
-        self.assertFalse([n for n in members if n in ("data", "data/data")])
-        self.assertEqual(members[f"{driver}/meta.json"].mode, 0o660)
-        self.assertEqual((members[f"{driver}/meta.json"].uid, members[driver].mode), (0, 0o771))
-        # The two preferences ARMSX2 2.9.2 takes into its settings at its first start.
-        self.assertIn('<string name="customDriverId">armsx2libmali-v0.7.1-malisx2-0.7.1-11f03ca291</string>', prefs)
-        self.assertIn('<string name="renderer">vulkan</string>', prefs)
+        self.check_armsx2_pack()
         setup = self.setup_sh()
         hook = setup.index("post_armsx2() {")
         self.assertRegex(setup[:hook], r"# thimsy: 45-armsx2-malisx2\.sh [0-9a-f]{16}\n$")
@@ -164,7 +208,7 @@ class OfflineMods(ModCase):
         self.assertRegex(setup, r"pm install /system/etc/ARMSX2-2\.9\.2\.apk\n\n# thimsy: 45-armsx2-malisx2\.sh "
                                 r"[0-9a-f]{16}\nif \[ ! -e /data/data/com\.armsx2/shared_prefs/ARMSX2\.xml \]; then\n"
                                 r"echo \"Setting up the MaliSX2 driver in ARMSX2\.\"\n")
-        self.assertTrue(os.path.isfile(f"{self.system}/etc/armsx2-malisx2.tar.gz"))
+        self.check_armsx2_pack()
 
     def test_45_skips_without_armsx2(self):
         self.build(True)
@@ -174,22 +218,12 @@ class OfflineMods(ModCase):
             self.assertIn("skipping", self.assertOk(self.run_mod(mod)).stdout)
         self.assertEqual(util.manifest(self.system), before)
 
-    def hook_in_setup(self, start, function):
-        """GammaOS's real setup.sh with the lines from START to the end of FUNCTION in the image's setup.sh."""
-        setup = self.setup_sh()
-        hook = setup[setup.index(start):setup.index("\n}\n", setup.index(function + "() {")) + 3]
-        text, proc = setup_sandbox.add_setup_steps(self.path("build"), util.slurp(setup_sandbox.SETUP_SOURCE, text=True),
-                                                   hook, function="add_setup_functions")
-        self.assertOk(proc)
-        return text
-
     def test_45_armsx2_hook_in_first_boot_setup(self):
         """A fresh ARMSX2 gets MaliSX2 and Vulkan; a setup re-run keeps the user's ARMSX2.xml (all its settings)."""
-        if not setup_sandbox.available():
-            self.skipTest(f"no {setup_sandbox.SETUP_SOURCE}")
+        self.will_boot()
         self.build(True)
         self.assertOk(self.run_mod("45-armsx2"))
-        text = self.hook_in_setup("post_armsx2() {", "post_armsx2")
+        text = self.boot_script(0)
         pack = util.slurp(f"{self.system}/etc/armsx2-malisx2.tar.gz")
         prefs = "data/data/com.armsx2/shared_prefs/ARMSX2.xml"
         driver = "data/data/com.armsx2/files/drivers/armsx2libmali-v0.7.1-malisx2-0.7.1-11f03ca291/meta.json"
@@ -197,8 +231,7 @@ class OfflineMods(ModCase):
             with self.subTest(rerun=rerun):
                 box = setup_sandbox.Sandbox(self.path(f"armsx2-{rerun}"), text)
                 box.apps(["ARMSX2 PS2 emulator|com.armsx2|/system/etc/ARMSX2-2.9.2.apk||post_armsx2"])
-                with open(os.path.join(box.root, "system/etc/armsx2-malisx2.tar.gz"), "wb") as f:
-                    f.write(pack)
+                box.etc("armsx2-malisx2.tar.gz", pack)
                 if rerun:
                     box.completed()
                     box.installed("com.armsx2")
@@ -232,15 +265,21 @@ class OfflineMods(ModCase):
         for rel in ("shaders/sharp-bilinear-simple.glsl", "shaders/sharp-bilinear-simple.slang"):
             self.assertIn("License: Public domain", util.slurp(os.path.join(src, rel), text=True))
         self.build(False)
+        before = util.manifest(self.system)
         self.assertIn("skipping", self.assertOk(self.run_mod("54-shaders")).stdout)
+        self.assertEqual(util.manifest(self.system), before)
 
     AZAHAR = "data/data/org.azahar_emu.azahar"
     AZAHAR_LINE = "Azahar 3DS emulator|org.azahar_emu.azahar|/system/etc/azahar-2127.1.1.apk||"
 
+    def list_app(self, line):
+        """Adds an app to apps.list, as 40-added-apps.sh does."""
+        with open(f"{self.system}/etc/gammaos/apps.list", "a") as f:
+            f.write(line + "\n")
+
     def azahar_system(self):
         self.build(True)
-        with open(f"{self.system}/etc/gammaos/apps.list", "a") as f:
-            f.write(self.AZAHAR_LINE + "\n")
+        self.list_app(self.AZAHAR_LINE)
 
     def test_45_azahar_malisx2(self):
         """Azahar's driver in use, as its GPU driver screen unpacks it, and a post-install hook that puts it there
@@ -287,15 +326,12 @@ class OfflineMods(ModCase):
                 self.assertEqual(util.manifest(self.system), before)
 
     def test_45_azahar_hook_in_first_boot_setup(self):
-        """GammaOS's real setup.sh: a new Azahar, or one still on the system driver, gets MaliSX2; a driver the
+        """First boot: a new Azahar, or one still on the system driver, gets MaliSX2; a driver the
         user picked, setup's mark, and a device without a Mali GPU stay as they are."""
-        if not setup_sandbox.available():
-            self.skipTest(f"no {setup_sandbox.SETUP_SOURCE}")
+        self.will_boot()
         self.azahar_system()
         self.assertOk(self.run_mod("45-azahar"))
-        text = self.hook_in_setup("# MaliSX2 as Azahar's Vulkan driver", "post_azahar")
-        self.assertEqual(text.count("[ -e /dev/mali0 ] || return 0\n"), 1)
-        text = text.replace("[ -e /dev/mali0 ]", "[ -e /state/mali0 ]")
+        text = self.boot_script(1)
         pack = util.slurp(f"{self.system}/etc/azahar-malisx2.tar.gz")
         driver = f"{self.AZAHAR}/files/gpu_driver"
         mark = f"{self.AZAHAR}/files/.thimsy_gpu_driver"
@@ -314,10 +350,8 @@ class OfflineMods(ModCase):
             with self.subTest(name):
                 box = setup_sandbox.Sandbox(self.path("azahar-" + name.replace(" ", "-").replace("'", "")), text)
                 box.apps([self.AZAHAR_LINE + "post_azahar"])
-                for rel, data in (("system/etc/azahar-malisx2.tar.gz", pack),
-                                  ("system/etc/malisx2-0.7.1.zip", util.slurp(f"{self.system}/etc/malisx2-0.7.1.zip"))):
-                    with open(os.path.join(box.root, rel), "wb") as f:
-                        f.write(data)
+                box.etc("azahar-malisx2.tar.gz", pack)
+                box.etc("malisx2-0.7.1.zip", util.slurp(f"{self.system}/etc/malisx2-0.7.1.zip"))
                 if mali:
                     box._write("state/mali0", "")
                 if before:
@@ -435,22 +469,18 @@ class OfflineMods(ModCase):
         self.assertIn(f"|{apk}||post_dolphin_replace", util.slurp(f"{self.system}/etc/gammaos/apps.list", text=True))
 
     def test_45_replace_dolphin_hook_in_first_boot_setup(self):
-        """GammaOS's real setup.sh with both of Dolphin's hooks: install_apps installs Dolphin, then the replace
+        """First boot with both of Dolphin's hooks: install_apps installs Dolphin, then the replace
         step runs (the sandbox's pm takes any APK, so it updates in place) and MaliSX2's hook after it."""
-        if not setup_sandbox.available():
-            self.skipTest(f"no {setup_sandbox.SETUP_SOURCE}")
+        self.will_boot()
         self.build(True)
         self.assertOk(self.run_mod("45-dolphin"))
         self.assertOk(self.run_mod("45-replace"))
-        text = self.hook_in_setup("# Whether Dolphin's INI file FILE sets KEY", "post_dolphin_replace")
+        text = self.boot_script(1)
         self.assertLess(text.index("post_dolphin() {"), text.index("post_dolphin_replace() {"))
-        # The sandbox shares the build machine's /dev.
-        text = text.replace("[ -e /dev/mali0 ]", "[ -e /state/mali0 ]")
         box = setup_sandbox.Sandbox(self.path("dolphin-replace"), text)
         apk = "/system/etc/dolphin-master-2609-197.apk"
         box.apps([f"Dolphin GameCube and Wii emulator|org.dolphinemu.dolphinemu|{apk}||post_dolphin_replace"])
-        with open(os.path.join(box.root, "system/etc/dolphin-malisx2.tar.gz"), "wb") as f:
-            f.write(util.slurp(f"{self.system}/etc/dolphin-malisx2.tar.gz"))
+        box.etc("dolphin-malisx2.tar.gz", util.slurp(f"{self.system}/etc/dolphin-malisx2.tar.gz"))
         box._write("state/mali0", "")
         result = box.run()
         self.assertEqual(result.returncode, 0, result.output + result.log)
@@ -521,24 +551,19 @@ class OfflineMods(ModCase):
         box = setup_sandbox.Sandbox(self.path(name), text)
         box.apps(["Dolphin GameCube and Wii emulator|org.dolphinemu.dolphinemu|"
                   "/system/etc/dolphin-master-2609-197.apk||post_dolphin"])
-        with open(os.path.join(box.root, "system/etc/dolphin-malisx2.tar.gz"), "wb") as f:
-            f.write(pack)
+        box.etc("dolphin-malisx2.tar.gz", pack)
         if mali:
             box._write("state/mali0", "")
         return box
 
     def test_45_dolphin_hook_in_first_boot_setup(self):
-        """GammaOS's real setup.sh: a new Dolphin, or one still on its defaults, gets MaliSX2 and Vulkan; the
+        """First boot: a new Dolphin, or one still on its defaults, gets MaliSX2 and Vulkan; the
         driver or backend a user picked, a driver a user installed, a Config folder on a card and a device
         without a Mali GPU stay as they are."""
-        if not setup_sandbox.available():
-            self.skipTest(f"no {setup_sandbox.SETUP_SOURCE}")
+        self.will_boot()
         self.build(True)
         self.assertOk(self.run_mod("45-dolphin"))
-        text = self.hook_in_setup("# Whether Dolphin's INI file FILE sets KEY", "post_dolphin")
-        # The sandbox shares the build machine's /dev.
-        self.assertEqual(text.count("[ -e /dev/mali0 ] || return 0\n"), 1)
-        text = text.replace("[ -e /dev/mali0 ]", "[ -e /state/mali0 ]")
+        text = self.boot_script(1)
         pack = util.slurp(f"{self.system}/etc/dolphin-malisx2.tar.gz")
         gfx, ini = f"{self.DOLPHIN_CONFIG}/GFX.ini", f"{self.DOLPHIN_CONFIG}/Dolphin.ini"
         meta = f"{self.DOLPHIN_DRIVER}/meta.json"
@@ -619,6 +644,18 @@ class OfflineMods(ModCase):
         self.assertEqual(util.slurp(os.path.join(box.root, gfx), text=True), malisx2)
         self.assertEqual(sorted(os.listdir(os.path.join(box.root, self.DOLPHIN_DRIVER))),
                          ["libvulkan_malisx2.so", "meta.json"])
+        # Storage full while an INI file is written: the user's file stays, whole.
+        full = text.replace("\n", "\nprintf() { return 1; }\n", 1)
+        box = self.dolphin_box("full", full, pack)
+        box.completed()
+        box.installed("org.dolphinemu.dolphinemu")
+        mine = {gfx: "[Settings]\nShowFPS = True\n", ini: "[General]\nISOPaths = 1\n[Core]\nCPUCore = 4\n"}
+        for rel, data in mine.items():
+            box._write(rel, data)
+        result = box.run(umask=0o077)
+        self.assertEqual(result.returncode, 0, result.output + result.log)
+        self.assertIn("warning: MaliSX2 was not set up in Dolphin", result.log)
+        self.assertEqual({rel: util.slurp(os.path.join(box.root, rel), text=True) for rel in mine}, mine)
         # No Mali GPU: Dolphin keeps its own defaults.
         box = self.dolphin_box("no-mali", text, pack, mali=False)
         result = box.run()
@@ -646,8 +683,10 @@ class OfflineMods(ModCase):
     def scummvm_nano(self, game=True):
         """The 1.4.4 base as 46-scummvm-game.sh finds it: ScummVM listed, BASS in the ROM pack."""
         self.build(True)
-        with open(f"{self.system}/etc/gammaos/apps.list", "a") as f:
-            f.write(self.SCUMMVM_APP + "\n")
+        self.list_app(self.SCUMMVM_APP)
+        self.rom_pack(game)
+
+    def rom_pack(self, game=True):
         files = {"sdcard/ROMs": None, "sdcard/ROMs/scummvm": None}
         if game:
             files.update({self.BASS: None, f"{self.BASS}/sky.dsk": b"dsk", f"{self.BASS}/sky.dnr": b"dnr",
@@ -747,25 +786,18 @@ class OfflineMods(ModCase):
             self.assertEqual(util.manifest(self.system), before)
 
     def test_46_hook_in_first_boot_setup(self):
-        """The hook in GammaOS's real setup.sh: writes the settings on a fresh install, then never again."""
-        if not setup_sandbox.available():
-            self.skipTest(f"no {setup_sandbox.SETUP_SOURCE}")
+        """First boot: the hook writes the settings on a fresh install, then never again."""
+        self.will_boot()
         self.scummvm_nano()
         self.assertOk(self.run_mod("46"))
-        setup = self.setup_sh()
-        start = setup.index("post_scummvm() {")
-        hook = setup[start:setup.index("\n}\n", start) + 3]
-        text, proc = setup_sandbox.add_setup_steps(self.path("build"), util.slurp(setup_sandbox.SETUP_SOURCE, text=True),
-                                                   hook, function="add_setup_functions")
-        self.assertOk(proc)
+        text = self.boot_script(0)
         pack = util.slurp(f"{self.system}/etc/scummvm.tar.zst")
         ini = "data/data/org.scummvm.scummvm/files/scummvm.ini"
         for name, rerun in (("fresh", False), ("rerun", True)):
             with self.subTest(name):
                 box = setup_sandbox.Sandbox(self.path(name), text)
                 box.apps([self.SCUMMVM_APP + "post_scummvm"])
-                with open(os.path.join(box.root, "system/etc/scummvm.tar.zst"), "wb") as f:
-                    f.write(pack)
+                box.etc("scummvm.tar.zst", pack)
                 if rerun:
                     box.completed()
                     box.installed("org.scummvm.scummvm")
@@ -797,8 +829,7 @@ class OfflineMods(ModCase):
     def hakux_nano(self):
         """The 1.4.4 base as 47-hakux-folder.sh finds it: hakuX listed."""
         self.build(True)
-        with open(f"{self.system}/etc/gammaos/apps.list", "a") as f:
-            f.write(self.HAKUX_APP + "\n")
+        self.list_app(self.HAKUX_APP)
 
     def test_47_hakux_nano(self):
         """hakuX's settings name the Xbox system's folder, and setup gives hakuX that folder first."""
@@ -840,32 +871,19 @@ class OfflineMods(ModCase):
             self.assertEqual(util.manifest(self.system), before)
 
     def test_47_hook_in_first_boot_setup(self):
-        """The hook in GammaOS's real setup.sh: the grant, then the settings, on a fresh install only."""
-        if not setup_sandbox.available():
-            self.skipTest(f"no {setup_sandbox.SETUP_SOURCE}")
+        """First boot: the grant, then the settings, on a fresh install only."""
+        self.will_boot()
         self.hakux_nano()
         self.assertOk(self.run_mod("47"))
-        setup = self.setup_sh()
-        start = setup.index("# Gives hakuX a folder")
-        hook = setup[start:setup.index("\n}\n", setup.index("post_hakux() {")) + 3]
-        text, proc = setup_sandbox.add_setup_steps(self.path("build"), util.slurp(setup_sandbox.SETUP_SOURCE, text=True),
-                                                   hook, function="add_setup_functions")
-        self.assertOk(proc)
+        text = self.boot_script(0)
         pack = util.slurp(f"{self.system}/etc/hakux.tar.zst")
         prefs = "data/data/com.rfandango.haku_x/shared_prefs/x1box_prefs.xml"
         for name, answer, rerun in (("fresh", "ok", False), ("refused", "fail", False), ("rerun", "ok", True)):
             with self.subTest(name):
                 box = setup_sandbox.Sandbox(self.path(name), text)
                 box.apps([self.HAKUX_APP + "post_hakux"])
-                with open(os.path.join(box.root, "system/etc/hakux.tar.zst"), "wb") as f:
-                    f.write(pack)
-                # NanoNetBridge: up, and answering uri_grant.
-                box._write("state/prop_sys_gammaos_nano_net_generation", "3\n")
-                box._write("fake/setprop", '#!/bin/bash\necho "setprop $*" >> /state/calls\n'
-                           'echo "$2" > /state/prop_$(echo "$1" | tr . _)\n'
-                           r'case "$1|$2" in sys.gammaos.nano.net_cmd\|*\|uri_grant\|com.rfandango.haku_x\|*)' '\n'
-                           f'  echo "{answer}|com.rfandango.haku_x" > /state/prop_sys_gammaos_nano_uri_grant ;;\nesac\n',
-                           0o755)
+                box.etc("hakux.tar.zst", pack)
+                box.bridge(answer)
                 if rerun:
                     box.completed()
                     box.installed("com.rfandango.haku_x")
@@ -902,8 +920,8 @@ class OfflineMods(ModCase):
                    "SHA256SUMS.txt": b"0000  libvulkan_panfrost.so\n"}
     HAKUX_12 = "pm install /system/etc/hakuX-1.3.0-a7cdb5a-thimsy1.apk\n"
 
-    def panvk_zip(self):
-        with zipfile.ZipFile(f"{self.system}/etc/{self.PANVK_ZIP}", "w") as z:
+    def panvk_zip(self, file=PANVK_ZIP):
+        with zipfile.ZipFile(f"{self.system}/etc/{file}", "w") as z:
             for name, data in self.PANVK_FILES.items():
                 z.writestr(name, data)
 
@@ -989,7 +1007,7 @@ class OfflineMods(ModCase):
         self.assertEqual(util.manifest(self.system), before)
 
     def panvk_cases(self, text, nano, etc):
-        """Runs the PanVK step in sandboxes with setup.sh TEXT (GammaOS's with the hook, or the 1.2 lines alone)."""
+        """Runs the PanVK step in sandboxes with setup.sh TEXT (the image's, or the 1.2 lines alone)."""
         app = "data/data/com.rfandango.haku_x"
         drv, mark = f"{app}/files/gpu_driver", f"{app}/files/.thimsy_gpu_driver"
         sd = "sdcard/Android/data/com.rfandango.haku_x"
@@ -1002,15 +1020,9 @@ class OfflineMods(ModCase):
             box = setup_sandbox.Sandbox(self.path(f"{nano}-" + re.sub(r"[^A-Za-z0-9]+", "_", name)), text)
             if nano:
                 box.apps([self.HAKUX_APP + "post_hakux"])
-                box._write("state/prop_sys_gammaos_nano_net_generation", "3\n")
-                box._write("fake/setprop", '#!/bin/bash\necho "setprop $*" >> /state/calls\n'
-                           'echo "$2" > /state/prop_$(echo "$1" | tr . _)\n'
-                           r'case "$1|$2" in sys.gammaos.nano.net_cmd\|*\|uri_grant\|com.rfandango.haku_x\|*)' '\n'
-                           '  echo "ok|com.rfandango.haku_x" > /state/prop_sys_gammaos_nano_uri_grant ;;\nesac\n',
-                           0o755)
+                box.bridge()
             for n, data in etc.items():
-                with open(os.path.join(box.root, "system/etc", n), "wb") as f:
-                    f.write(data)
+                box.etc(n, data)
             if mali:
                 box._write("state/mali0", "")
             if rerun or not nano:   # 1.2: setup.sh is only these lines, after hakuX's install
@@ -1099,28 +1111,17 @@ class OfflineMods(ModCase):
             check_set_up(box, result)
 
     def test_47_panvk_hook_in_first_boot_setup(self):
-        """GammaOS's real setup.sh: PanVK on a fresh or untouched hakuX with a Mali GPU; any choice of the user stays."""
-        if not setup_sandbox.available():
-            self.skipTest(f"no {setup_sandbox.SETUP_SOURCE}")
+        """First boot: PanVK on a fresh or untouched hakuX with a Mali GPU; any choice of the user stays."""
+        self.will_boot()
         self.hakux_panvk()
         self.assertOk(self.run_mod("47"))
-        setup = self.setup_sh()
-        start = setup.index("# Gives hakuX a folder")
-        hook = setup[start:setup.index("\n}\n", setup.index("post_hakux() {")) + 3]
-        # The sandbox's /dev is the host's: the Mali GPU's node is a file it can make.
-        self.assertIn("[ -e /dev/mali0 ]", hook)
-        hook = hook.replace("[ -e /dev/mali0 ]", "[ -e /state/mali0 ]")
-        text, proc = setup_sandbox.add_setup_steps(self.path("build"), util.slurp(setup_sandbox.SETUP_SOURCE, text=True),
-                                                   hook, function="add_setup_functions")
-        self.assertOk(proc)
+        text = self.boot_script(1)
         etc = {n: util.slurp(f"{self.system}/etc/{n}")
                for n in ("hakux.tar.zst", "hakux-panvk.tar.gz", self.PANVK_ZIP, "malisx2-0.7.1.zip")}
         self.panvk_cases(text, True, etc)
 
     def test_47_panvk_steps_12(self):
         """The 1.2 base's lines alone, run as setup.sh: the same cases as the 1.4.4 hook."""
-        if not util.have_userns():
-            self.skipTest("no user namespaces")
         self.hakux_12()
         self.assertOk(self.run_mod("47"))
         setup = self.setup_sh()
@@ -1198,7 +1199,9 @@ class OfflineMods(ModCase):
         self.assertFails(self.run_mod("58"), "no bootanimation.zip in the 1.4.4 system")
         self.build(False)
         util.rmtree(f"{self.system}/media")
+        before = util.manifest(self.system)
         self.assertIn("skipping", self.assertOk(self.run_mod("58")).stdout)
+        self.assertEqual(util.manifest(self.system), before)
 
     def test_write_through_refuses_links(self):
         """L10: a link in the image would make write_through write the build machine's own file."""
@@ -1215,9 +1218,11 @@ class OfflineMods(ModCase):
     def with_brave(self, nano):
         """A tree as 15-update-apps.sh leaves it: Brave listed (1.4.4) or installed by setup.sh (1.2)."""
         self.build(nano)
+        self.add_brave(nano)
+
+    def add_brave(self, nano):
         if nano:
-            with open(f"{self.system}/etc/gammaos/apps.list", "a") as f:
-                f.write("Brave|com.brave.browser|/system/etc/Brave_1.99.55_arm64.apk|minmem:1300000|\n")
+            self.list_app("Brave|com.brave.browser|/system/etc/Brave_1.99.55_arm64.apk|minmem:1300000|")
         else:
             path = f"{self.system}/bin/setup.sh"
             text = util.slurp(path, text=True).replace(
@@ -1267,8 +1272,7 @@ class OfflineMods(ModCase):
 
     def test_49_joey64_first_run_nano(self):
         self.build(True)
-        with open(f"{self.system}/etc/gammaos/apps.list", "a") as f:
-            f.write(self.JOEY64_APP + "\n")
+        self.list_app(self.JOEY64_APP)
         self.assertOk(self.run_mod("49"))
         self.assertIn(self.JOEY64_APP + "post_joey64", util.slurp(f"{self.system}/etc/gammaos/apps.list", text=True))
         setup = self.setup_sh()
@@ -1289,18 +1293,152 @@ class OfflineMods(ModCase):
         self.assertOk(self.run_mod("49"))
         self.assertEqual(util.manifest(self.system), before)
 
-    # --- idempotence
+    # --- all of them, as build.sh runs them
 
-    def test_second_run_changes_nothing(self):
+    ON = {"THIMSY_MONITOR_4K": "1"}   # build.sh sets it for the driver it ships
+
+    def build_for_all(self, nano):
+        """The base as the mods that need downloads leave it: every app of added-apps.txt installed by setup,
+        under its real file name, with the driver zips; Brave; the ROM pack; a current SurfaceFlinger."""
+        self.build(nano)
+        self.add_brave(nano)
+        etc = f"{self.system}/etc"
+        apps = systree.added_apps()
+        for app in apps:
+            if app["file"].startswith("malisx2-"):
+                systree.malisx2_zip(f"{etc}/{app['file']}")
+            elif app["file"].startswith("Mesa-PanVK-"):
+                self.panvk_zip(app["file"])
+            else:
+                systree.write(f"{etc}/{app['file']}", app["file"])
+        apks = [app for app in apps if app["kind"] == "apk"]
+        if nano:
+            # systree lists some of them under older names.
+            packages = {app["package"] for app in apks}
+            lines = util.slurp(f"{etc}/gammaos/apps.list", text=True).splitlines(True)
+            with open(f"{etc}/gammaos/apps.list", "w") as f:
+                f.writelines(a for a in lines if a.startswith("#") or a.split("|")[1] not in packages)
+            for app in apks:
+                self.list_app(f"{app['name']}|{app['package']}|/system/etc/{app['file']}||")
+            self.rom_pack()
+            systree.write(f"{self.system}/bin/surfaceflinger", b"\x7fELF\0ro.gammaos.display.y420\0", 0o755)
+        else:
+            # Without ScummVM: 46 downloads its game for this base (test_cache_mods.py).
+            setup = self.setup_sh()
+            start = setup.index('echo "Installing added apps."\n')
+            end = setup.index('echo "Granting read/write permissions to RetroArch."\n')
+            installs = "".join(f'echo "Installing {app["name"]}."\npm install /system/etc/{app["file"]}\n\n'
+                               for app in apks if app["package"] != "org.scummvm.scummvm")
+            systree.write(f"{self.system}/bin/setup.sh", setup[:start] + installs + setup[end:], 0o755)
+
+    def offline_mods(self):
+        """The mods in build.sh's order (its glob), without those that need downloads."""
+        mods = sorted(n for n in os.listdir(util.MODS) if n.endswith(".sh"))
+        self.assertLessEqual(DOWNLOADS, set(mods))
+        return [m for m in mods if m not in DOWNLOADS]
+
+    def hooks(self):
+        """{package: post-install hook} of apps.list."""
+        lines = util.slurp(f"{self.system}/etc/gammaos/apps.list", text=True).splitlines()
+        return {a.split("|")[1]: a.split("|")[4] for a in lines if not a.startswith("#")}
+
+    def test_all_in_build_order(self):
+        """Every mod on the tree the ones before it left, as in a build, then every mod again on the finished
+        tree: nothing changes. None skips an app added-apps.txt has (its pattern no longer fitting the file's
+        name would leave the app without its setup, and the build would not say so)."""
         for nano in (True, False):
-            for mod in OFFLINE:
-                with self.subTest(mod=mod, base="1.4.4" if nano else "1.2"):
-                    self.build(nano)
-                    self.assertOk(self.run_mod(mod))
-                    first = util.manifest(self.system)
-                    proc = self.run_mod(mod)
+            with self.subTest(base="1.4.4" if nano else "1.2"):
+                self.build_for_all(nano)
+                before = util.manifest(self.system)
+                for mod in self.offline_mods():
+                    self.assertOk(self.run_mod(mod, env=self.ON))
+                first = util.manifest(self.system)
+                setup = self.setup_sh()
+                self.assertOk(util.run(["bash", "-n", f"{self.system}/bin/setup.sh"]))
+                # One shell runs all of them: a second function of the same name would replace the first.
+                functions = re.findall(r"(?m)^(\w+) *\(\)", setup)
+                self.assertEqual(sorted(functions), sorted(set(functions)))
+                if nano:
+                    self.assertEqual({p: h for p, h in self.hooks().items() if h}, {
+                        "com.retroarch.aarch64": "post_retroarch", "org.ppsspp.ppsspp": "post_ppsspp",
+                        "com.brave.browser": "post_brave", "org.dolphinemu.dolphinemu": "post_dolphin_replace",
+                        "com.armsx2": "post_armsx2", "org.azahar_emu.azahar": "post_azahar",
+                        "com.joeysretro.joey64": "post_joey64", "com.rfandango.haku_x": "post_hakux",
+                        "org.scummvm.scummvm": "post_scummvm"})
+                    self.assertLessEqual({"post_dolphin", "hakux_gpu_driver"}, set(functions))
+                else:
+                    for call in ("brave_first_run", "dolphin_replace", "dolphin_malisx2", "hakux_gpu_driver"):
+                        self.assertEqual(len(re.findall(rf"(?m)^{call}$", setup)), 1, call)
+                    self.assertIn("/data/data/com.armsx2/shared_prefs/ARMSX2.xml", setup)
+                keys = [a.split("=")[0] for a in util.slurp(f"{self.system}/build.prop", text=True).splitlines()
+                        if "=" in a]
+                self.assertEqual(sorted(keys), sorted(set(keys)))
+                # A file or folder new in the image has no SELinux label but the one the mod gives it.
+                labelled = {c.split()[-1] for c in self.shim_calls("setfattr")}
+                self.assertEqual([p for p in sorted(set(first) - set(before))
+                                  if f"{self.system}/{p}" not in labelled], [])
+                for mod in self.offline_mods():
+                    proc = self.run_mod(mod, env=self.ON)
+                    if mod == "05-version.sh":   # its version line is not GammaOS's any more
+                        self.assertFails(proc, "build.prop has no GammaOS Next ro.lineage.version")
+                    else:
+                        self.assertOk(proc)
                     second = util.manifest(self.system)
-                    self.assertEqual(second, first, util.manifest_diff(first, second))
-                    if proc.returncode:
-                        self.assertTrue(proc.stderr.strip(), f"{mod} failed without saying why")
-                    util.rmtree(os.path.dirname(self.system))
+                    self.assertEqual(second, first, f"{mod}:\n{util.manifest_diff(first, second)}")
+        self.assertEqual(self.shim_calls("curl"), [])
+
+    def test_first_boot_with_every_hook(self):
+        """The first boot of the image all the mods make: every app installed (a hook that reads its standard
+        input would take the rest of apps.list away), each one set up, and no hook broken by another. Then
+        setup runs again, as at a switch between Nano and Android: what the user changed since stays."""
+        self.will_boot()
+        self.build_for_all(True)
+        gammaos = {p for p, h in self.hooks().items() if h}   # RetroArch and PPSSPP: GammaOS's payloads and hooks
+        for mod in self.offline_mods():
+            self.assertOk(self.run_mod(mod, env=self.ON))
+        box = setup_sandbox.Sandbox(self.path("box"), self.boot_script(3))   # Dolphin, Azahar, hakuX
+        lines = [a for a in util.slurp(f"{self.system}/etc/gammaos/apps.list", text=True).splitlines()
+                 if not a.startswith("#") and a.split("|")[1] not in gammaos]
+        box.apps(lines)
+        for name in os.listdir(f"{self.system}/etc"):
+            if name.endswith((".tar.gz", ".tar.zst", ".zip")) and not name.startswith(("ppsspp.", "roms.")):
+                box.etc(name, util.slurp(f"{self.system}/etc/{name}"))
+        box._write("state/mali0", "")
+        box.bridge()
+        usb = "svc usb setScreenUnlockedFunctions mtp"
+
+        def boot():
+            calls = os.path.join(box.root, "state/calls")
+            if os.path.exists(calls):
+                os.remove(calls)
+            result = box.run(umask=0o077)
+            self.assertEqual(result.returncode, 0, result.output + result.log)
+            self.assertIn("All settings have been applied successfully.", result.log)
+            self.assertNotRegex(result.output + result.log, "not found|syntax error|unknown post-install hook")
+            self.assertEqual([a for a in result.log.splitlines() if "warning:" in a and "roms.tar.zst" not in a], [])
+            return result
+
+        result = boot()
+        apks = [a.split("|")[2] for a in lines]
+        dolphin = next(a for a in apks if "/dolphin-" in a)
+        # Dolphin's replace step installs the image's build once more (the fake pm's copy is no such file).
+        want = [a for apk in apks for a in ([apk, apk] if apk == dolphin else [apk])]
+        self.assertEqual(result.installs(), want)
+        self.assertIn(usb, result.calls)
+        gfx, ini = f"{self.DOLPHIN_CONFIG}/GFX.ini", f"{self.DOLPHIN_CONFIG}/Dolphin.ini"
+        joey64, hakux = "data/data/com.joeysretro.joey64/files", "data/data/com.rfandango.haku_x"
+        made = [gfx, ini, "data/data/com.brave.browser/shared_prefs/com.brave.browser_preferences.xml",
+                "data/data/com.armsx2/shared_prefs/ARMSX2.xml", f"{self.AZAHAR}/files/gpu_driver/libvulkan_malisx2.so",
+                "data/data/org.scummvm.scummvm/files/scummvm.ini", f"{hakux}/shared_prefs/x1box_prefs.xml",
+                f"{hakux}/files/gpu_driver/libvulkan_panfrost.so", f"{joey64}/controls/all.json",
+                f"{joey64}/datastore/launcher_settings.preferences_pb"]
+        self.assertEqual([rel for rel in made if not os.path.isfile(os.path.join(box.root, rel))], [])
+        # The user's own: in Dolphin the system driver (an empty key) and OpenGL.
+        mine = {rel: "mine\n" for rel in made}
+        mine.update({gfx: "[Settings]\nDriverLibName = \n", ini: "[Core]\nGFXBackend = OGL\n"})
+        for rel, data in mine.items():
+            box._write(rel, data)
+        result = boot()
+        self.assertEqual({rel: util.slurp(os.path.join(box.root, rel), text=True) for rel in mine}, mine)
+        self.assertNotIn(usb, result.calls)
+        self.assertEqual(result.installs(), [dolphin])

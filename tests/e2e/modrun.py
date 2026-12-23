@@ -10,13 +10,12 @@ CLEAN_ENV = ("ESDE_APK", "SYSTEM_IMG", "REFRESH_CORES", "ALLOW_BUNDLED_CORES", "
 
 
 class ModCase(util.TestCase):
-    """self.run_mod(NAME) runs mods/NAME*.sh on self.system with self.cache."""
+    """self.run_mod(NAME) runs mods/NAME*.sh on self.system with self.cache. NAME is the start of its
+    file name, or all of it."""
 
     def setUp(self):
         super().setUp()
-        if not util.have_userns():
-            self.skipTest("no user namespaces (unshare -Ur)")
-        util.need(self, *TOOLS)
+        util.need_userns(self, *TOOLS)
         self.shims = util.shim_dir(self.tmp, "sudo", "setfattr", "curl", "sleep")
         self.log = self.path("shim.log")
         self.cache = self.path("cache")

@@ -3,9 +3,12 @@
 import io
 import json
 import os
+import re
 import subprocess
 import tarfile
 import zipfile
+
+from tests import util
 
 # The stock PPSSPP and RetroArch binds, set for the buttons' print (Android key codes), and
 # PPSSPP's hotkeys on the trigger keys (10-104/10-105) beside the trigger axes.
@@ -41,24 +44,8 @@ pm grant org.ppsspp.ppsspp android.permission.WRITE_EXTERNAL_STORAGE
 echo "Done."
 """
 
-SETUP_NANO = """#!/system/bin/sh
-step() { echo "$*"; }
-install_apps() {
-    case "$cond" in
-        minmem:*) ;;
-        maxmem:*) ;;
-    esac
-}
-post_retroarch() {
-    extract_archive /system/etc/retroarch.tar.zst
-}
-
-step "Starting configuration of the Thimsy system..."
-settings put secure navigation_mode 0
-install_apps
-mkdir -p /data/setupcompleted
-step "All settings have been applied successfully."
-"""
+# The 1.4.4 base's setup.sh: a script that runs (setup_sandbox).
+SETUP_NANO = util.slurp(os.path.join(util.TESTS, "fixtures", "setup_nano.sh"), text=True)
 
 APPS_LIST = """# display name | package | source | condition | post-install hook
 RetroArch|com.retroarch.aarch64|/system/etc/RetroArch_aarch64.apk||post_retroarch
@@ -121,8 +108,19 @@ def malisx2_zip(path, meta=None):
         z.writestr("README.md", "not extracted")
 
 
-def build(system, nano):
-    """Writes a fake /system at SYSTEM: the 1.4.4 (Nano) base when NANO, else the 1.2 base."""
+def added_apps():
+    """[{"kind": "apk" or "file", "file": ..., "name": ..., ...}] of mods/added-apps.txt, in its order."""
+    out = []
+    for line in util.slurp(os.path.join(util.MODS, "added-apps.txt"), text=True).splitlines():
+        if line.startswith(("apk ", "file ")):
+            kind, file, *fields = re.split(r" {2,}", line.strip())
+            out.append({"kind": kind, "file": file, **dict(f.split("=", 1) for f in fields)})
+    return out
+
+
+def build(system, nano, setup=None):
+    """Writes a fake /system at SYSTEM: the 1.4.4 (Nano) base when NANO, with SETUP as its setup.sh if
+    given, else the 1.2 base."""
     version = "GammaOS_Next_v1.4.4" if nano else "GammaOS_Next_Full_v1.2"
     write(f"{system}/build.prop", f"""# begin build properties
 ro.build.user=someone
@@ -148,9 +146,10 @@ ro.product.system.model=RG Cube
               "data/data/org.ppsspp.ppsspp": None}
     payload(f"{system}/etc/ppsspp.tar.zst" if nano else f"{system}/etc/ppsspp.tar.xz", ppsspp)
     if nano:
-        write(f"{system}/bin/setup.sh", SETUP_NANO, 0o755)
+        write(f"{system}/bin/setup.sh", setup or SETUP_NANO, 0o755)
         write(f"{system}/etc/gammaos/apps.list", APPS_LIST)
         os.makedirs(f"{system}/etc/nano_xmb/audio")
+        os.makedirs(f"{system}/etc/nano_xmb/buttonmap")
         write(f"{system}/etc/nano_esde_themes/slate-es-de.zip", b"PK stock theme")
     else:
         write(f"{system}/bin/setup.sh", SETUP_12, 0o755)

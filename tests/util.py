@@ -292,6 +292,17 @@ def have_userns():
     return _userns
 
 
+def need_userns(testcase, *tools):
+    """Skips TESTCASE without user namespaces or one of TOOLS. With THIMSY_NEED_USERNS=1 (GitHub's quick
+    tests) it fails instead: there a skip would leave the mods and the first-boot hooks unchecked."""
+    missing = [t for t in tools if not which(t)]
+    why = "no user namespaces (unshare -Ur)" if not have_userns() else "no " + ", ".join(missing) if missing else ""
+    if why and os.environ.get("THIMSY_NEED_USERNS") == "1":
+        testcase.fail("THIMSY_NEED_USERNS=1, but " + why)
+    if why:
+        testcase.skipTest(why)
+
+
 def shim_dir(parent, *names, extra=None):
     """A folder in PARENT holding the named shims from tests/shims (and EXTRA {name: script})."""
     d = os.path.join(parent, "shims")
