@@ -83,7 +83,8 @@ own. Put its aarch64 program (executable: `chmod +x`) in a folder of its own und
 A user definition runs a program under its own folder
 (`/storage/.config/thimsy/emulators/<id>/`); it may not set `LD_PRELOAD`
 (the session preloads the hook itself, `hook: preload`). `cwd` is the folder
-the program starts in, for one that reads and writes beside itself. Its
+the program starts in, for one that reads and writes beside itself; Nano makes
+it at the launch when it is the definition's own `config.home`. Its
 `defaults` are never read (one in a shipped definition's place keeps the
 shipped `defaults`), so pick the emulator in Game Systems once. `packages` is
 the Android name it stands for in the library's files, and Game Systems offers
