@@ -1111,6 +1111,7 @@ std::vector<Row> makeRows(const std::vector<EmuBind>& binds, const Drawing* dr, 
                 row.consoleName = b.name.empty() ? anchorName(base, dr, sa, base) + " " + dn : b.name;
             }
         }
+        row.consoleName = clipText(row.consoleName);   // a reader's name can be from the app's own file
         for (const auto& in : b.in) {
             const std::vector<Phys> ps = pad.physFor(in);
             for (Phys p : ps)

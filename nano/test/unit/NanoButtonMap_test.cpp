@@ -1573,3 +1573,37 @@ TEST(ButtonMapContext, QuickMenuRowOverThePlatformsBrowser) {
     EXPECT_FALSE(quickMenuMapRow(false, "emu:cog", profiles(), ""));
     EXPECT_FALSE(quickMenuMapRow(false, "emu:cog", profiles(), "com.brave.browser", "emu:cog"));
 }
+
+// Nano's view of gammapad's settings, from the properties as they are stored.
+TEST(ButtonMapPad, GamepadStateFromTheProperties) {
+    std::map<std::string, std::string> props;
+    auto prop = [&](const std::string& k) { auto it = props.find(k); return it == props.end() ? std::string() : it->second; };
+    GamepadState g = gamepadStateFrom(prop);
+    EXPECT_FALSE(g.running);
+    EXPECT_FALSE(g.swap);
+    EXPECT_FALSE(g.axisHotkeys);   // the caller's, from the platform
+    EXPECT_EQ("", g.remap);
+    props["init.svc.gammapad"] = "stopped";
+    EXPECT_FALSE(gamepadStateFrom(prop).running);
+    props["init.svc.gammapad"] = "running";
+    props["persist.gammaos.gamepad.abxy_swap"] = "1";
+    props["persist.gammaos.gamepad.remap_btn"] = "304:305";
+    g = gamepadStateFrom(prop);
+    EXPECT_TRUE(g.running);
+    EXPECT_TRUE(g.swap);
+    EXPECT_EQ("304:305", g.remap);
+    props["persist.gammaos.gamepad.abxy_swap"] = "0";
+    EXPECT_FALSE(gamepadStateFrom(prop).swap);
+}
+
+// The hotkeys section's fixed rows: Start opens Applications, Select switches the shader.
+TEST(ButtonMapHotkeys, TheFixedRowsNameTheirButtons) {
+    ReaderEnv env;
+    std::map<std::string, std::string> keys;
+    for (const auto& r : chordRows({}, env, cube(true), "Fn")) keys[r.action] = r.keys;
+    EXPECT_EQ("Fn", keys["Quick Menu"]);
+    EXPECT_EQ("Fn + Start", keys["Applications"]);
+    EXPECT_EQ("Fn + Select", keys["Shader on/off"]);
+    EXPECT_EQ("Fn + Volume", keys["Brightness"]);
+    EXPECT_EQ("Fn + B", keys["Button map"]);
+}
