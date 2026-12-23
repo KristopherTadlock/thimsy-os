@@ -36,9 +36,10 @@
 namespace android {
 namespace ps3bg {
 
-// Compile shaders, load wave geometry/sequence + month textures, create FBOs.
-// Returns true once everything is ready to render. Cheap to call every frame
-// until ready (it retries asset loads that have not yet succeeded).
+// Compile shaders, load wave geometry/sequence. Returns true once everything is
+// ready to render. Cheap to call every frame: what failed is tried again after
+// 2 s, then ever later up to a minute (waverules::Retry). Also false, until the
+// next try, while there is no memory for the frame textures.
 bool init();
 
 // Free all GL objects and CPU keyframe buffers.
