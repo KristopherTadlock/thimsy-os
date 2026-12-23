@@ -32,7 +32,8 @@ jobs:
           sudo apt-get update -q
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
             build-essential openjdk-21-jdk-headless python3 python3-pil util-linux \
-            libssl-dev zlib1g-dev libpng-dev libfreetype-dev device-tree-compiler e2fsprogs
+            libssl-dev zlib1g-dev libpng-dev libfreetype-dev device-tree-compiler e2fsprogs \
+            clang libc++-dev
 
       # Ubuntu 24.04 lets AppArmor refuse the capabilities of an unprivileged user namespace, which some
       # tests mount with.

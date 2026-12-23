@@ -2425,8 +2425,10 @@ Written from the source, after the owner's "write the security fixes for andriod
 
 ### lockdown58-4: uninstall, clear data, updates and another setup need an order
 - A property used to be the order: whoever could set it could uninstall an app, clear its data, flash a package or run the setup again. Now the property only says that an order waits. The order is a file in `/dev/nano_orders` (memory, 0700 system), named by a random token, with the verb, the arguments and the time in it; it is used once and lasts a short while (`NanoOrder` in C++ and Java, the same test lines for both).
-- Updates have a second giver that the specification missed: the Updater app. It writes orders too. The flasher takes the order before it stages anything, and Nano says "Failed" when it refuses.
+- Updates have a second giver that the specification missed: the Updater app. It writes orders too. The flasher takes the order before it stages anything, and Nano says "Failed" when it refuses. Nano writes out the unpacked package (`sync`) before it gives the order, so that a slow card doesn't use up the order's minute.
+- Android's own updater, `update_engine`, was a second way to write the system on devices with two slots: it runs as root and left the question of who may ask it to the policy. Both of its services now answer only root and system (the Updater app and Settings are system) and refuse every other call, `adb shell`'s too unless it is root. It stays in the image, because the Updater app calls it.
 - A first setup always runs. Another run needs an order that is kept in `/data/system/nano_orders` until the script has ended, so one that a restart cut short goes on.
+- Android's setup app runs as system, and the page that runs the setup script could be opened by any app, which then gave the order itself. None of its pages can be opened from outside any more: the others too, as each goes on to the page its caller names. Six were open for Google's setup, which isn't in the image; if somebody adds it later, it can't use them. Only the entry for a first boot stays open, and it starts at the first page.
 - Factory reset: nothing had read the property its row set, so the row did nothing. The row, and "Restore Default Settings", now ask (Cancel first) and open Android's own page, which asks again. Nano erases nothing itself.
 - Scripted button presses (`sys.gammaos.nano.nav`) work only while the switch of lockdown58-1 is on `log`; the power key's menu always does.
 
@@ -2442,3 +2444,4 @@ Written from the source, after the owner's "write the security fixes for andriod
 ### lockdown58, what is left
 - The image is still signed with Android's public test keys, and an update package is not checked against a signature: whoever can make someone install an app signed with the platform key, or hand over a package, gets past all of this. That needs keys of our own and is not part of this branch.
 - The other emulators' APKs were not opened to look for property writes (four were). The switch in lockdown58-1 is the way out if one does.
+- `update_engine` was found by review. Whether another service that runs as root also leaves the question of who may call it to the policy alone was not searched for.

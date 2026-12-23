@@ -68513,7 +68513,7 @@ index 621d1c1c9e8..f1e646083b6 100644
          // status + dumpsys bluetooth_manager); forking this large process and the
          // children loading the binder stack off the compressed image is the bulk of
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuOta.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuOta.cpp
-index 3f568ae08a5..eba6cb0e81e 100644
+index 3f568ae08a5..cd434b3e8ba 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuOta.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuOta.cpp
 @@ -43,7 +43,11 @@
@@ -69008,10 +69008,13 @@ index 3f568ae08a5..eba6cb0e81e 100644
          default:
              // A worker is running; swallow the accept (there is nothing to confirm).
              return true;
-@@ -621,16 +753,28 @@ bool NanoMenu::otaDialogAccept() {
+@@ -621,16 +753,30 @@ bool NanoMenu::otaDialogAccept() {
  // progress - no black gap, no surfaceflinger restart.
  void NanoMenu::otaStartFlash(const char* pkg) {
      const char* theme = mNdsTheme ? "dsi" : (mPs3Xmb ? "ps3" : "");
++    // The package was just unpacked, so this can take a while on a slow card. Before the order, which
++    // is good for a minute only (nanoorder::kMaxAgeMs).
++    sync();
 +    // What to install is an order: the flasher starts on the property, and installs nothing without
 +    // the order's file, which only system and root can write.
 +    nanoorder::Order order;
@@ -69030,8 +69033,8 @@ index 3f568ae08a5..eba6cb0e81e 100644
 +    property_set("sys.gammaos.ota.package", sent.c_str());
      property_set("sys.gammaos.ota.stageprog", "0");
      property_set("sys.gammaos.ota.staged", "");
+-    sync();
 +    property_set("sys.gammaos.ota.result", "");
-     sync();
      mOtaStage = OTA_PREPARING;
 -    otaSetDialog("System Update", "Preparing update...  0%\nDo not turn off the power.",
 +    otaSetDialog("System Update", otaPreparingBody(0),
@@ -129327,10 +129330,10 @@ index 00000000000..eef6200f414
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/order/NanoOrder.cpp b/frameworks/base/cmds/gammaos-nano/order/NanoOrder.cpp
 new file mode 100644
-index 00000000000..161b2e532f1
+index 00000000000..44a02b5a932
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/order/NanoOrder.cpp
-@@ -0,0 +1,346 @@
+@@ -0,0 +1,347 @@
 +/*
 + * Copyright (C) 2026 Thimsy OS
 + *
@@ -129353,7 +129356,7 @@ index 00000000000..161b2e532f1
 +#include <errno.h>
 +#include <fcntl.h>
 +#include <string.h>
-+#include <sys/random.h>
++#include <sys/syscall.h>
 +#include <time.h>
 +#include <unistd.h>
 +
@@ -129451,7 +129454,8 @@ index 00000000000..161b2e532f1
 +    unsigned char raw[kTokenLength / 2];
 +    size_t have = 0;
 +    while (have < sizeof(raw)) {
-+        const ssize_t n = getrandom(raw + have, sizeof(raw) - have, 0);
++        // The system call itself: the C library AOSP builds host tests with has no getrandom().
++        const long n = syscall(__NR_getrandom, raw + have, sizeof(raw) - have, 0);
 +        if (n < 0) {
 +            if (errno == EINTR) continue;
 +            return "";
@@ -272001,10 +272005,10 @@ index a3c3172e98c..1768c7a2f99 100644
 +}
 diff --git a/frameworks/base/cmds/gammaos-sharefs/NanoSecrets.cpp b/frameworks/base/cmds/gammaos-sharefs/NanoSecrets.cpp
 new file mode 100644
-index 00000000000..de737452d14
+index 00000000000..d5d13292a4f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-sharefs/NanoSecrets.cpp
-@@ -0,0 +1,209 @@
+@@ -0,0 +1,211 @@
 +/*
 + * Copyright (C) 2026 Thimsy OS
 + *
@@ -272027,6 +272031,7 @@ index 00000000000..de737452d14
 +#include <errno.h>
 +#include <fcntl.h>
 +#include <sys/stat.h>
++#include <sys/syscall.h>
 +#include <time.h>
 +#include <unistd.h>
 +
@@ -272106,7 +272111,8 @@ index 00000000000..de737452d14
 +// there by now stays: a password typed in the meantime is newer than the one being moved.
 +bool writeFile(int dir, const std::string& file, const std::string& value, uid_t owner, bool keep) {
 +    sweep(dir, file);
-+    const std::string tmp = "." + file + "." + std::to_string(gettid()) + ".tmp";
++    // The system call itself: the C library AOSP builds host tests with has no gettid().
++    const std::string tmp = "." + file + "." + std::to_string(syscall(__NR_gettid)) + ".tmp";
 +    unlinkat(dir, tmp.c_str(), 0);
 +    const int fd = openat(dir, tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
 +                          0600);
@@ -326153,6 +326159,72 @@ index db0aebe..d983465 100644
      /* ------------------------------------------------------------------ */
      /*  ListPreference  →  string property with fixed values              */
      /* ------------------------------------------------------------------ */
+diff --git a/packages/apps/SetupWizard/AndroidManifest.xml b/packages/apps/SetupWizard/AndroidManifest.xml
+index 0d01b0d57b3..97a8c0fb8c6 100644
+--- a/packages/apps/SetupWizard/AndroidManifest.xml
++++ b/packages/apps/SetupWizard/AndroidManifest.xml
+@@ -180,11 +180,15 @@
+             </intent-filter>
+         </activity>
+ 
++        <!-- Thimsy: every page is for the wizard alone. LineageSettingsActivity runs the setup script
++             as soon as it opens, and the others go on to the page their caller names; as system, so
++             an app must not be able to open any of them. (They were open for Google's setup, which
++             isn't in the image.) -->
+         <activity
+             android:name=".DeviceSpecificActivity"
+             android:label="@string/activity_label_empty"
+             android:immersive="true"
+-            android:exported="true"
++            android:exported="false"
+             android:windowSoftInputMode="stateAlwaysHidden">
+             <intent-filter>
+                 <action android:name="org.lineageos.setupwizard.DEVICE_SPECIFIC" />
+@@ -197,7 +201,7 @@
+             android:label="@string/activity_label_empty"
+             android:configChanges="mcc|mnc"
+             android:immersive="true"
+-            android:exported="true"
++            android:exported="false"
+             android:windowSoftInputMode="stateAlwaysHidden">
+             <intent-filter>
+                 <action android:name="org.lineageos.setupwizard.LINEAGE_SETTINGS" />
+@@ -210,7 +214,7 @@
+             android:label="@string/activity_label_empty"
+             android:configChanges="mcc|mnc"
+             android:immersive="true"
+-            android:exported="true"
++            android:exported="false"
+             android:windowSoftInputMode="stateAlwaysHidden">
+             <intent-filter>
+                 <action android:name="org.lineageos.setupwizard.NAVIGATION_SETTINGS" />
+@@ -249,7 +253,7 @@
+             android:label="@string/activity_label_empty"
+             android:configChanges="mcc|mnc"
+             android:immersive="true"
+-            android:exported="true"
++            android:exported="false"
+             android:windowSoftInputMode="stateAlwaysHidden">
+             <intent-filter>
+                 <action android:name="org.lineageos.setupwizard.LINEAGE_RESTORE_BACKUP" />
+@@ -262,7 +266,7 @@
+             android:label="@string/activity_label_empty"
+             android:configChanges="mcc|mnc"
+             android:immersive="true"
+-            android:exported="true"
++            android:exported="false"
+             android:windowSoftInputMode="stateAlwaysHidden">
+             <intent-filter>
+                 <action android:name="org.lineageos.setupwizard.THEME_SETTINGS" />
+@@ -275,7 +279,7 @@
+             android:label="@string/activity_label_empty"
+             android:configChanges="mcc|mnc"
+             android:immersive="true"
+-            android:exported="true"
++            android:exported="false"
+             android:windowSoftInputMode="stateAlwaysHidden">
+             <intent-filter>
+                 <action android:name="org.lineageos.setupwizard.LINEAGE_SETUP_COMPLETE" />
 diff --git a/packages/apps/SetupWizard/res/values/strings.xml b/packages/apps/SetupWizard/res/values/strings.xml
 index a157444fbdc..02124af4abc 100644
 --- a/packages/apps/SetupWizard/res/values/strings.xml
@@ -334812,6 +334884,231 @@ index 4624bdbe327..879940eda2d 100644
 +# Nano's orders and the passwords' store (thimsy_private_file).
 +allow system_server thimsy_private_file:dir rw_dir_perms;
 +allow system_server thimsy_private_file:file create_file_perms;
+diff --git a/system/update_engine/Android.bp b/system/update_engine/Android.bp
+index bc90c773abe..f6c17de05a9 100644
+--- a/system/update_engine/Android.bp
++++ b/system/update_engine/Android.bp
+@@ -1186,6 +1186,7 @@ cc_test {
+     srcs: [
+         ":update_engine_host_unittest_srcs",
+         "aosp/apex_handler_android_unittest.cc",
++        "aosp/binder_system_callers_unittest.cc",
+         "aosp/cleanup_previous_update_action_unittest.cc",
+         "aosp/dynamic_partition_control_android_unittest.cc",
+         "aosp/update_attempter_android_integration_test.cc",
+diff --git a/system/update_engine/aosp/binder_service_android.h b/system/update_engine/aosp/binder_service_android.h
+index 6bd1ee3ccf3..ac219cca903 100644
+--- a/system/update_engine/aosp/binder_service_android.h
++++ b/system/update_engine/aosp/binder_service_android.h
+@@ -28,13 +28,15 @@
+ 
+ #include "android/os/BnUpdateEngine.h"
+ #include "android/os/IUpdateEngineCallback.h"
++#include "update_engine/aosp/binder_system_callers.h"
+ #include "update_engine/aosp/service_delegate_android_interface.h"
+ #include "update_engine/common/service_observer_interface.h"
+ 
+ namespace chromeos_update_engine {
+ 
+-class BinderUpdateEngineAndroidService : public android::os::BnUpdateEngine,
+-                                         public ServiceObserverInterface {
++class BinderUpdateEngineAndroidService
++    : public SystemCallersOnly<android::os::BnUpdateEngine>,
++      public ServiceObserverInterface {
+  public:
+   explicit BinderUpdateEngineAndroidService(
+       ServiceDelegateAndroidInterface* service_delegate);
+diff --git a/system/update_engine/aosp/binder_service_stable_android.h b/system/update_engine/aosp/binder_service_stable_android.h
+index 212afaa69fd..f6e4aed4125 100644
+--- a/system/update_engine/aosp/binder_service_stable_android.h
++++ b/system/update_engine/aosp/binder_service_stable_android.h
+@@ -28,13 +28,14 @@
+ 
+ #include "android/os/BnUpdateEngineStable.h"
+ #include "android/os/IUpdateEngineStableCallback.h"
++#include "update_engine/aosp/binder_system_callers.h"
+ #include "update_engine/aosp/service_delegate_android_interface.h"
+ #include "update_engine/common/service_observer_interface.h"
+ 
+ namespace chromeos_update_engine {
+ 
+ class BinderUpdateEngineAndroidStableService
+-    : public android::os::BnUpdateEngineStable,
++    : public SystemCallersOnly<android::os::BnUpdateEngineStable>,
+       public ServiceObserverInterface {
+  public:
+   explicit BinderUpdateEngineAndroidStableService(
+diff --git a/system/update_engine/aosp/binder_system_callers.h b/system/update_engine/aosp/binder_system_callers.h
+new file mode 100644
+index 00000000000..299e4972e3c
+--- /dev/null
++++ b/system/update_engine/aosp/binder_system_callers.h
+@@ -0,0 +1,67 @@
++//
++// Copyright (C) 2026 Thimsy OS
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//      http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++//
++
++#ifndef UPDATE_ENGINE_AOSP_BINDER_SYSTEM_CALLERS_H_
++#define UPDATE_ENGINE_AOSP_BINDER_SYSTEM_CALLERS_H_
++
++#include <stdint.h>
++#include <sys/types.h>
++
++#include <base/logging.h>
++#include <binder/IPCThreadState.h>
++#include <binder/Parcel.h>
++#include <utils/Errors.h>
++
++namespace chromeos_update_engine {
++
++// Whether a process with the user id |uid| may use update_engine: root and
++// system (the Updater app, Settings and system_server are system), of any
++// Android user. update_engine writes partitions as root, and upstream leaves
++// the question of who may ask it to the SELinux policy alone, which stops
++// nobody on a device that boots permissive.
++constexpr bool IsSystemCaller(uid_t uid) {
++  return uid == 0 || uid % 100000 == 1000;
++}
++
++// The base of a binder service |Bn| that answers only root and system: every
++// call of anybody else is refused before its arguments are read, so a method
++// added later is covered too.
++template <typename Bn>
++class SystemCallersOnly : public Bn {
++ public:
++  android::status_t onTransact(uint32_t code,
++                               const android::Parcel& data,
++                               android::Parcel* reply,
++                               uint32_t flags) override {
++    const uid_t uid = android::IPCThreadState::self()->getCallingUid();
++    if (!IsSystemCaller(uid)) {
++      // Once for each caller in a row: the log is a file on /data.
++      if (uid != last_refused_) {
++        LOG(WARNING) << "Refused a call from uid " << uid;
++      }
++      last_refused_ = uid;
++      return android::PERMISSION_DENIED;
++    }
++    return Bn::onTransact(code, data, reply, flags);
++  }
++
++ private:
++  uid_t last_refused_{0};
++};
++
++}  // namespace chromeos_update_engine
++
++#endif  // UPDATE_ENGINE_AOSP_BINDER_SYSTEM_CALLERS_H_
+diff --git a/system/update_engine/aosp/binder_system_callers_unittest.cc b/system/update_engine/aosp/binder_system_callers_unittest.cc
+new file mode 100644
+index 00000000000..7abb70d12f7
+--- /dev/null
++++ b/system/update_engine/aosp/binder_system_callers_unittest.cc
+@@ -0,0 +1,92 @@
++//
++// Copyright (C) 2026 Thimsy OS
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//      http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++//
++
++#include "update_engine/aosp/binder_system_callers.h"
++
++#include <gtest/gtest.h>
++
++namespace chromeos_update_engine {
++
++namespace {
++
++// Stands in for BnUpdateEngine: counts the calls that reach the service.
++class FakeService {
++ public:
++  virtual ~FakeService() = default;
++  virtual android::status_t onTransact(uint32_t code,
++                                       const android::Parcel& /* data */,
++                                       android::Parcel* /* reply */,
++                                       uint32_t flags) {
++    calls++;
++    last_code = code;
++    last_flags = flags;
++    return android::OK;
++  }
++  int calls = 0;
++  uint32_t last_code = 0;
++  uint32_t last_flags = 0;
++};
++
++android::status_t CallAs(FakeService* service, uid_t uid, uint32_t code) {
++  auto* thread = android::IPCThreadState::self();
++  const int64_t before = thread->clearCallingIdentity();
++  thread->restoreCallingIdentity(static_cast<int64_t>(uid) << 32 | 1234);
++  android::Parcel data, reply;
++  const android::status_t status =
++      service->onTransact(code, data, &reply, /*flags=*/1);
++  thread->restoreCallingIdentity(before);
++  return status;
++}
++
++}  // namespace
++
++TEST(BinderSystemCallersTest, RootAndSystemAreServed) {
++  SystemCallersOnly<FakeService> service;
++  // Root, system (the Updater, Settings), and system of a second user.
++  for (uid_t uid : {0u, 1000u, 1001000u}) {
++    EXPECT_TRUE(IsSystemCaller(uid));
++    EXPECT_EQ(android::OK, CallAs(&service, uid, 7));
++  }
++  EXPECT_EQ(3, service.calls);
++  EXPECT_EQ(7u, service.last_code);
++  EXPECT_EQ(1u, service.last_flags);
++}
++
++TEST(BinderSystemCallersTest, NobodyElseReachesTheService) {
++  SystemCallersOnly<FakeService> service;
++  // An app, one of a second user, an isolated and a sandboxed one, adb's shell,
++  // Quick Resume's player, another user's uid 0, nobody.
++  for (uid_t uid : {10123u, 1010123u, 99001u, 20123u, 2000u, 6100u, 100000u,
++                    9999u}) {
++    EXPECT_FALSE(IsSystemCaller(uid));
++    for (uint32_t code = 1; code <= 14; code++) {
++      EXPECT_EQ(android::PERMISSION_DENIED, CallAs(&service, uid, code));
++    }
++    // What asks for the interface's name.
++    EXPECT_EQ(android::PERMISSION_DENIED, CallAs(&service, uid, 0x5f4e5446));
++  }
++  EXPECT_EQ(0, service.calls);
++}
++
++TEST(BinderSystemCallersTest, ARefusalChangesNothingForTheNextCaller) {
++  SystemCallersOnly<FakeService> service;
++  EXPECT_EQ(android::PERMISSION_DENIED, CallAs(&service, 10123, 1));
++  EXPECT_EQ(android::OK, CallAs(&service, 1000, 1));
++  EXPECT_EQ(android::PERMISSION_DENIED, CallAs(&service, 10123, 1));
++  EXPECT_EQ(1, service.calls);
++}
++
++}  // namespace chromeos_update_engine
 diff --git a/system/vold/model/PublicVolume.cpp b/system/vold/model/PublicVolume.cpp
 index 8613d216777..049d3ccebb4 100644
 --- a/system/vold/model/PublicVolume.cpp
