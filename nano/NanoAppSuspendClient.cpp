@@ -162,11 +162,11 @@ void resumeWhenAnswering(const std::string& pkg, int64_t requestNs, int timeoutM
         for (;;) {
             const int st = call(kResume, pkg, 1000, requestNs);
             if (st != kTimedOut && st != kTransport) {
-                ALOGI("appctl: resume of %s after the direct thaw: %s", pkg.c_str(), statusName(st));
+                ALOGI("appctl: the repeated resume of %s: %s", pkg.c_str(), statusName(st));
                 return;
             }
             if (std::chrono::steady_clock::now() >= until) {
-                ALOGW("appctl: system_server never answered the resume of %s after the direct thaw", pkg.c_str());
+                ALOGW("appctl: system_server never answered the repeated resume of %s", pkg.c_str());
                 return;
             }
             std::this_thread::sleep_for(std::chrono::seconds(1));

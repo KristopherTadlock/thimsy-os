@@ -93,7 +93,8 @@ bool closeFallbackAllowed(int status);
 // system_server does not answer. false: the kernel refused or pid has no binder.
 bool unfreezeBinder(int pid);
 
-// After a thaw done without system_server: sends pkg's resume (made at requestNs, when the thaw was)
+// After a thaw done without system_server (nano-rescue), or a resume system_server did not answer (the
+// firmware's GamePause): sends pkg's resume (made at requestNs, when the thaw or that resume was)
 // on a background thread, again every second while system_server does not answer, for up to
 // timeoutMs, so its freezer state (CachedAppOptimizer's frozen flag, the stickiness, the registry)
 // catches up with the thaw. A suspend made after requestNs wins over it, so it never thaws a newer
