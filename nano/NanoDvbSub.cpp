@@ -90,6 +90,12 @@ struct ObjectDef {
     int y = 0;
 };
 
+// What a file may ask for. A region is a part of the picture (up to 3840x2160), and those of a page do
+// not overlap; the subtitles of a long film take some tens of megabytes at most.
+constexpr int kMaxRegionSide = 4096;
+constexpr size_t kMaxRegionPixels = (size_t)3840 * 2160;      // all regions together
+constexpr size_t kMaxTimelineBytes = (size_t)64 * 1024 * 1024;
+
 struct Region {
     int id = 0;
     int version = -1;
@@ -146,19 +152,18 @@ enum {
 class DvbSubDecoder {
 public:
     // Output produced for one completed display set.
-    struct OutRegion {
-        int x = 0, y = 0, w = 0, h = 0;
-        std::vector<uint8_t> rgba;  // straight RGBA8, w*h*4
-    };
     struct DisplaySet {
         double pts = 0;
-        std::vector<OutRegion> regions;  // empty = clearing display set
+        std::vector<NanoDvbSub::Region> regions;  // empty = clearing display set
     };
 
-    DvbSubDecoder() {
+    explicit DvbSubDecoder(const std::atomic<bool>* abort) : mAbort(abort) {
         defaultClutInit();
         defaultDdsInit();
     }
+
+    // Nothing more is wanted: cancelled, or the timeline has all the memory it may have.
+    bool done() const { return mHeld > kMaxTimelineBytes || (mAbort && mAbort->load()); }
 
     int displayWidth() const { return mDisplay.widthMinus1 + 1; }
     int displayHeight() const { return mDisplay.heightMinus1 + 1; }
@@ -182,7 +187,7 @@ public:
         mPageUpdated = false;
 
         uint32_t sync = bs.read(8);
-        while (sync == 0x0f) {
+        while (sync == 0x0f && !done()) {
             decodeSegment(bs);
             sync = bs.read(8);
         }
@@ -193,11 +198,18 @@ public:
             DisplaySet ds;
             ds.pts = mPts;
             render(ds);
+            mHeld += bytesOf(ds);
             out.push_back(std::move(ds));
         }
     }
 
 private:
+    static size_t bytesOf(const DisplaySet& ds) {
+        size_t n = sizeof(ds);
+        for (const auto& r : ds.regions) n += sizeof(r) + r.palette.size() * 4 + r.runs.size();
+        return n;
+    }
+
     // ----- default CLUTs (EN 300-743 section 10), as in VLC ------------------
     static int16_t rgbToY(int r, int g, int b) { return (int16_t)((77 * r + 150 * g + 29 * b) / 256); }
     static int16_t rgbToU(int r, int g, int b) { return (int16_t)((-44 * r - 87 * g + 131 * b) / 256); }
@@ -312,14 +324,15 @@ private:
 
         int n = (segLen - 2) / 6;
         if (n <= 0) return;
-        mPage.regionDefs.reserve(n);
         for (int i = 0; i < n; i++) {
             RegionDef rd;
             rd.id = (int)bs.read(8);
             bs.skip(8);  // reserved
             rd.x = (int)bs.read(16);
             rd.y = (int)bs.read(16);
-            mPage.regionDefs.push_back(rd);
+            bool listed = false;
+            for (const auto& other : mPage.regionDefs) listed = listed || other.id == rd.id;
+            if (!listed) mPage.regionDefs.push_back(rd);
         }
     }
 
@@ -356,10 +369,17 @@ private:
 
         region->objects.clear();
 
+        // One that no screen could show is left out.
+        size_t others = 0;
+        for (const auto& r : mRegions) if (&r != region) others += r.pixbuf.size();
+        if (width > kMaxRegionSide || height > kMaxRegionSide ||
+            others + (size_t)width * (size_t)height > kMaxRegionPixels)
+            width = height = 0;
+
         // (Re)allocate the pixel buffer when the size changes.
         if (region->width != width || region->height != height) {
             size_t alloc = (size_t)width * (size_t)height;
-            region->pixbuf.assign(alloc, 0);
+            std::vector<uint8_t>(alloc, 0).swap(region->pixbuf);
             fill = !region->pixbuf.empty();
             // depth is implicitly reset to be re-set below
         }
@@ -519,6 +539,7 @@ private:
             for (auto& r : mRegions) {
                 for (auto& o : r.objects) {
                     if (o.id != id) continue;
+                    if (done()) return;
                     renderPdata(r, o.x, o.y, topField, topLen);
                     if (botLen) {
                         renderPdata(r, o.x, o.y + 1, botField, botLen);
@@ -688,6 +709,28 @@ private:
         out[3] = (uint8_t)(255 - c.T);  // T = transparency, alpha = 255 - T
     }
 
+    // The pixels as `out`'s runs. False when none of them can be seen.
+    static bool pack(const std::vector<uint8_t>& pixels, NanoDvbSub::Region& out) {
+        const bool small = out.palette.size() <= 16;
+        const size_t longest = small ? 16 : 256;
+        bool visible = false;
+        for (size_t i = 0; i < pixels.size();) {
+            size_t n = 1;
+            while (n < longest && i + n < pixels.size() && pixels[i + n] == pixels[i]) n++;
+            const uint8_t colour = pixels[i] < out.palette.size() ? pixels[i] : 0;
+            if (small) {
+                out.runs.push_back((uint8_t)(((n - 1) << 4) | colour));
+            } else {
+                out.runs.push_back((uint8_t)(n - 1));
+                out.runs.push_back(colour);
+            }
+            visible = visible || out.palette[colour][3] != 0;
+            i += n;
+        }
+        out.runs.shrink_to_fit();
+        return visible;
+    }
+
     // ----- compose the current page into output regions ---------------------
     void render(DisplaySet& ds) {
         if (!mHasPage) return;
@@ -719,28 +762,20 @@ private:
                 paletteSize = 256;
             }
 
-            OutRegion outr;
+            NanoDvbSub::Region outr;
             outr.x = baseX + rd.x;
             outr.y = baseY + rd.y;
             outr.w = region->width;
             outr.h = region->height;
-            outr.rgba.resize((size_t)outr.w * outr.h * 4);
-
-            for (int py = 0; py < region->height; py++) {
-                const uint8_t* src = region->pixbuf.data() + (size_t)py * region->width;
-                uint8_t* dst = outr.rgba.data() + (size_t)py * region->width * 4;
-                for (int px = 0; px < region->width; px++) {
-                    int idx = src[px];
-                    if (idx >= paletteSize) idx = 0;
-                    ycbcrToRgba(palette[idx], dst + px * 4);
-                }
-            }
-
-            ds.regions.push_back(std::move(outr));
+            outr.palette.resize((size_t)paletteSize);
+            for (int c = 0; c < paletteSize; c++) ycbcrToRgba(palette[c], outr.palette[(size_t)c].data());
+            if (pack(region->pixbuf, outr)) ds.regions.push_back(std::move(outr));
         }
     }
 
     // State.
+    const std::atomic<bool>* mAbort;
+    size_t mHeld = 0;            // bytes of the display sets so far
     double mPts = 0;
     bool mHasPts = false;
     bool mHasPage = false;
@@ -1052,6 +1087,28 @@ bool parsePesHeader(const std::vector<uint8_t>& pes, int64_t& pts,
 
 NanoDvbSub::~NanoDvbSub() { close(); }
 
+void NanoDvbSub::Region::paint(std::vector<uint8_t>& rgba) const {
+    const size_t pixels = (size_t)w * (size_t)h;
+    rgba.assign(pixels * 4, 0);
+    const bool small = palette.size() <= 16;
+    size_t at = 0;
+    for (size_t i = 0; i < runs.size();) {
+        size_t n = 0, colour = 0;
+        if (small) {
+            n = (size_t)(runs[i] >> 4) + 1;
+            colour = runs[i] & 0x0f;
+            i += 1;
+        } else {
+            if (i + 1 >= runs.size()) return;
+            n = (size_t)runs[i] + 1;
+            colour = runs[i + 1];
+            i += 2;
+        }
+        if (colour >= palette.size()) return;
+        for (; n > 0 && at < pixels; n--, at++) std::memcpy(&rgba[at * 4], palette[colour].data(), 4);
+    }
+}
+
 void NanoDvbSub::close() {
     mRegions.clear();
     mRegions.shrink_to_fit();
@@ -1084,7 +1141,7 @@ bool NanoDvbSub::open(const std::string& path, int pid, const std::atomic<bool>*
     const bool haveZero = findZero(fd, prog, zero, abort, zeroPts);
 
     // Each PES is decoded as it is complete, so only the timeline stays in memory.
-    DvbSubDecoder dec;
+    DvbSubDecoder dec(abort);
     std::vector<DvbSubDecoder::DisplaySet> sets;
     PesAssembler pesAsm;
     double lastPts = 0;
@@ -1101,8 +1158,9 @@ bool NanoDvbSub::open(const std::string& path, int pid, const std::atomic<bool>*
         if (haveLastPts) dec.decode(payload, payloadLen, lastPts, sets);   // without a PTS: goes with the last
     };
     eachPacket(fd, -1, abort, [&](const TsPacket& p) {
-        if (p.pid == subPid) pesAsm.feed(p, whole);
-        return true;
+        if (p.pid != subPid) return true;
+        pesAsm.feed(p, whole);
+        return !dec.done();
     });
     ::close(fd);
     if (abort && abort->load()) return false;   // cancelled (deselect/teardown)
@@ -1120,15 +1178,9 @@ bool NanoDvbSub::open(const std::string& path, int pid, const std::atomic<bool>*
         const double end = i + 1 < sets.size() ? sets[i + 1].pts : start + kLastDuration;
         if (end <= start) continue;
         for (auto& r : sets[i].regions) {
-            Region out;
-            out.startSec = start;
-            out.endSec = end;
-            out.x = r.x;
-            out.y = r.y;
-            out.w = r.w;
-            out.h = r.h;
-            out.rgba = std::move(r.rgba);
-            mRegions.push_back(std::move(out));
+            r.startSec = start;
+            r.endSec = end;
+            mRegions.push_back(std::move(r));
         }
     }
 

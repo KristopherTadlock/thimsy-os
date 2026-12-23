@@ -6,7 +6,7 @@
 // Reads an MPEG-TS file in pieces with a minimal TS demuxer (PAT -> PMT -> the DVB
 // subtitle elementary stream), reassembles the PES packets on the subtitle PID,
 // decodes the DVB subtitle segments inside them and produces a timeline of
-// ready-to-blit RGBA8 regions, each with an on-screen position and a time range.
+// palette pictures (regions), each with an on-screen position and a time range.
 //
 // Pure C++17 + the standard library only. No Android, no GL, no third-party
 // headers. Compiles both in the Android tree and standalone with g++.
@@ -15,6 +15,7 @@
 // the default CLUTs and the field interlacing) is a faithful translation of
 // VLC's modules/codec/dvbsub.c. The CLUT YCbCr->RGB conversion uses BT.601.
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <string>
@@ -22,13 +23,19 @@
 
 class NanoDvbSub {
 public:
-    // One decoded subtitle region: an RGBA8 bitmap (straight alpha, row-major,
-    // top to bottom) of size w*h placed at absolute screen position (x, y) on a
-    // canvas of displayWidth() x displayHeight(), visible for [startSec, endSec).
+    // One decoded subtitle region: a picture of size w*h placed at absolute
+    // screen position (x, y) on a canvas of displayWidth() x displayHeight(),
+    // visible for [startSec, endSec). It is kept as runs of one palette colour: a
+    // film has a thousand or more of these, each some hundred KB as RGBA.
     struct Region {
         double startSec = 0, endSec = 0;
         int x = 0, y = 0, w = 0, h = 0;
-        std::vector<uint8_t> rgba;
+        std::vector<std::array<uint8_t, 4>> palette;   // RGBA, straight alpha; 4, 16 or 256 colours
+        std::vector<uint8_t> runs;                     // up to 16 colours: (length - 1) << 4 | colour;
+                                                       // else two bytes: length - 1, colour
+
+        // The picture as RGBA8, straight alpha, row by row from the top: w * h * 4 bytes.
+        void paint(std::vector<uint8_t>& rgba) const;
     };
 
     NanoDvbSub() = default;

@@ -23,6 +23,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <array>
 #include <map>
 
 #include <gtest/gtest.h>
@@ -150,18 +151,42 @@ Bytes pageOf(int version, const std::vector<At>& regions, int timeout = 60, bool
     return segment(0x10, b, page);
 }
 
-// A 16-colour region filled with colour 1 of colour table 0.
-Bytes regionOf(int id, int version, int w, int h, const std::vector<At>& objects = {}, int page = 1) {
+constexpr int k16Colours = 0x48, k256Colours = 0x6c;   // a region's level and depth
+
+// A region filled with colour 1 of colour table 0.
+Bytes regionOf(int id, int version, int w, int h, const std::vector<At>& objects = {}, int page = 1,
+               int depth = k16Colours) {
     Bytes b = {(uint8_t)id, (uint8_t)((version << 4) | 0x08)};
     put16(b, w);
     put16(b, h);
-    append(b, {0x48, 0x00, 0x01, 0x10});              // level and depth 4 bit, colour table 0, fill colour 1
+    append(b, {(uint8_t)depth, 0x00, 0x01, 0x10});    // colour table 0, fill colour 1
     for (const At& o : objects) {
         put16(b, o.id);
         put16(b, o.x);
         put16(b, o.y);
     }
     return segment(0x11, b, page);
+}
+
+struct Colour { int id, y, cr, cb, transparency; };
+
+// Colours of colour table 0, for a region of either depth.
+Bytes coloursOf(int version, const std::vector<Colour>& colours, int page = 1) {
+    Bytes b = {0x00, (uint8_t)(version << 4)};
+    for (const Colour& c : colours)
+        append(b, {(uint8_t)c.id, 0x61, (uint8_t)c.y, (uint8_t)c.cr, (uint8_t)c.cb, (uint8_t)c.transparency});
+    return segment(0x12, b, page);
+}
+
+// An object: its top field's pixel data, used for both fields.
+Bytes objectOf(int id, const Bytes& field, int page = 1) {
+    Bytes b;
+    put16(b, id);
+    b.push_back(0x00);
+    put16(b, (int)field.size());
+    put16(b, 0);
+    append(b, field);
+    return segment(0x13, b, page);
 }
 
 // A whole subtitle: one region of w x h at (x, y).
@@ -197,6 +222,17 @@ int probed(const Ts& ts) {
     const Recording rec(ts.out);
     int pid = -1;
     return NanoDvbSub::probe(rec.path(), pid) ? pid : -1;
+}
+
+using Pixel = std::array<uint8_t, 4>;
+
+Pixel pixel(const NanoDvbSub::Region& r, int x, int y) {
+    Bytes rgba;
+    r.paint(rgba);
+    EXPECT_EQ(rgba.size(), (size_t)r.w * (size_t)r.h * 4);
+    const size_t at = ((size_t)y * (size_t)r.w + (size_t)x) * 4;
+    if (at + 4 > rgba.size()) return {};
+    return {rgba[at], rgba[at + 1], rgba[at + 2], rgba[at + 3]};
 }
 
 const std::vector<Stream> kUsual = {{0x02, kVideoPid, {}}, {0x03, kAudioPid, {}}, {0x06, kSubPid, kSubtitling}};
@@ -344,4 +380,93 @@ TEST(NanoDvbSub, ALostPacketCostsOneSubtitleAndARepeatedOneNone) {
     ASSERT_EQ(sub.regions().size(), 2u);
     EXPECT_EQ(sub.regions()[0].x, 1);
     EXPECT_EQ(sub.regions()[1].x, 3);
+}
+
+// ---- the pictures, and how much memory they may take ----
+
+TEST(NanoDvbSub, APictureIsPaintedAsItWasSent) {
+    for (const int depth : {k16Colours, k256Colours}) {
+        Ts ts;
+        ts.program(kUsual);
+        ts.video(kBroadcast);
+        Bytes s = pageOf(1, {{0, 0, 0}}, 60, true);
+        append(s, regionOf(0, 1, 720, 80, {{7, 2, 4}}, 1, depth));
+        append(s, coloursOf(1, {{1, 16, 128, 128, 0}, {2, 235, 128, 128, 0}}));
+        append(s, objectOf(7, {0x11, 0x21, 0x20, 0x00, 0xf0}));       // colours 2, 1, 2, then the line's end
+        ts.subtitle(kBroadcast + kSecond, s);
+        const Recording rec(ts.out);
+        NanoDvbSub sub;
+        ASSERT_TRUE(sub.open(rec.path(), kSubPid));
+        ASSERT_EQ(sub.regions().size(), 1u);
+        const NanoDvbSub::Region& r = sub.regions()[0];
+        const Pixel black = pixel(r, 0, 0), white = pixel(r, 2, 4);
+        EXPECT_NE(black, white);
+        EXPECT_EQ(black[3], 255);
+        EXPECT_EQ(white[3], 255);
+        EXPECT_EQ(pixel(r, 1, 4), black);
+        EXPECT_EQ(pixel(r, 3, 4), black);
+        EXPECT_EQ(pixel(r, 4, 4), white);
+        EXPECT_EQ(pixel(r, 5, 4), black);
+        EXPECT_EQ(pixel(r, 2, 5), white);                             // the other field's line
+        EXPECT_EQ(pixel(r, 2, 6), black);
+        EXPECT_EQ(pixel(r, 719, 79), black);
+        EXPECT_LT(r.runs.size(), 4000u);                              // of 57600 pixels
+    }
+}
+
+TEST(NanoDvbSub, ARegionNoScreenCouldShowIsLeftOut) {
+    Ts ts;
+    ts.program(kUsual);
+    ts.video(kBroadcast);
+    Bytes s = pageOf(1, {{0, 0, 0}, {1, 9, 0}}, 60, true);
+    append(s, regionOf(0, 1, 65535, 65535));
+    append(s, regionOf(1, 1, 8, 4));
+    ts.subtitle(kBroadcast + kSecond, s);
+    const Recording rec(ts.out);
+    NanoDvbSub sub;
+    ASSERT_TRUE(sub.open(rec.path(), kSubPid));
+    ASSERT_EQ(sub.regions().size(), 1u);
+    EXPECT_EQ(sub.regions()[0].x, 9);
+}
+
+// Each fits a screen; 256 of them would not fit the memory.
+TEST(NanoDvbSub, AllRegionsTogetherHaveALimit) {
+    Ts ts;
+    ts.program(kUsual);
+    ts.video(kBroadcast);
+    std::vector<At> all;
+    for (int id = 0; id < 256; id++) all.push_back({id, 0, 0});
+    Bytes s = pageOf(1, all, 60, true);
+    for (int id = 0; id < 256; id++) append(s, regionOf(id, 1, 1920, 1080));
+    ts.subtitle(kBroadcast + kSecond, s);
+    const Recording rec(ts.out);
+    NanoDvbSub sub;
+    ASSERT_TRUE(sub.open(rec.path(), kSubPid));
+    EXPECT_EQ(sub.regions().size(), 4u);
+}
+
+TEST(NanoDvbSub, ARegionListedTwiceShowsOnce) {
+    Ts ts;
+    ts.program(kUsual);
+    ts.video(kBroadcast);
+    Bytes s = pageOf(1, {{0, 1, 0}, {0, 2, 0}}, 60, true);
+    append(s, regionOf(0, 1, 8, 4));
+    ts.subtitle(kBroadcast + kSecond, s);
+    const Recording rec(ts.out);
+    NanoDvbSub sub;
+    ASSERT_TRUE(sub.open(rec.path(), kSubPid));
+    EXPECT_EQ(sub.regions().size(), 1u);
+}
+
+TEST(NanoDvbSub, ACancelledReadingLeavesNothing) {
+    Ts ts;
+    ts.program(kUsual);
+    ts.video(kBroadcast);
+    ts.subtitle(kBroadcast + kSecond, subtitleAt(1, 0, 0));
+    const Recording rec(ts.out);
+    const std::atomic<bool> abort{true};
+    NanoDvbSub sub;
+    EXPECT_FALSE(sub.open(rec.path(), kSubPid, &abort));
+    EXPECT_FALSE(sub.isOpen());
+    EXPECT_TRUE(sub.regions().empty());
 }
