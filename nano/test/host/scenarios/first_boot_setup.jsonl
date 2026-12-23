@@ -29,4 +29,4 @@
 {"expect_persist": {"key": "persist.gammaos.nano.setup_done", "equals": "1"}, "within_ms": 30000}
 {"expect": {"event": {"ev": "sys", "call": "setup provisioned"}}}
 {"expect_no_shell": ["settings put secure", "settings put global", "locksettings"]}
-{"expect": {"present_count_at_least": 10}, "note": "the home presents frames afterwards"}
+{"expect": {"event": {"ev": "present"}, "after": {"ev": "prop", "key": "persist.gammaos.nano.setup_done", "value": "1"}}, "note": "the home presents frames afterwards"}
