@@ -68,6 +68,12 @@ A later fragment may change a value an earlier one set only on a line preceded
 by `# override: <why>`; any other change is an error. Upstream option names are
 checked against a Buildroot tree with `--check --buildroot DIR`.
 
+A kernel fragment may turn on only what the family's imported kernel config
+(`gpl/generated/<family>/linux/config`) names, set or not: Kconfig drops any other
+line without an error. An option that config leaves out because its menu or
+dependency is off takes that one's line too, and `# needs: CONFIG_<that one>`
+right above its own.
+
 ## Building
 
 ```
