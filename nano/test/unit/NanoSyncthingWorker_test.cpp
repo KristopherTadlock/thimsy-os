@@ -27,8 +27,11 @@ struct Daemon {
 using Wanted = std::function<bool()>;
 
 bool within5s(const std::function<bool()>& done) {
-    for (int i = 0; i < 1000 && !done(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    return done();
+    for (int i = 0; i < 1000; i++) {
+        if (done()) return true;   // asked once only: take() and deliver() say yes one time
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return false;
 }
 
 Worker<int>::Fetch readsOf(const std::shared_ptr<Daemon>& d) {
