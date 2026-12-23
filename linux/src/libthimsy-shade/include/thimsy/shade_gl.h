@@ -160,7 +160,8 @@ typedef enum { TS_RUN_OK = 0, TS_RUN_NOTHING, TS_RUN_BUDGET, TS_RUN_GL_ERROR } t
 
 /* Runs every pass. Leaves the GL state it touched as it found it only for the state the hook needs
  * restored on path S2 (the caller saves and restores the rest; see libthimsy-plane's gl_state).
- * TS_RUN_NOTHING: the crop misses the display, and the target was cleared to black. */
+ * TS_RUN_NOTHING: there is nothing to draw. The target is black when a crop misses the display, and
+ * untouched when the SRC rectangle leaves the source. */
 ts_run_result ts_chain_run(ts_chain* c, const ts_frame* f);
 
 #ifdef __cplusplus

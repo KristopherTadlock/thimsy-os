@@ -36,12 +36,16 @@
  *   with its bundle freed before it runs; and ts_chain_forget for a chain whose context is gone.
  * - Bundle format 2 through the shared runner (nano/shade/gl, SHADE-CHAIN; slang-global-shaders.md
  *   12.4 on llvmpipe, with small presets written here: the corpus presets against RetroArch's own
- *   output wait for the build window): the bind table (a param's value, FrameCount with mod, OutputSize of an
- *   original scale, a legacy pass's COLOR); an unbound uniform refused; history and feedback that
- *   advance only with new frames (a replay changes nothing); a float target and its RGBA8 fallback
- *   with the note; border wrap and its edge fallback; a bundle only ES 3.10 runs on ES 3.0
- *   (unsupported); an unknown bundle format (unsupported); format 2 read from a folder; the test
- *   overlay's 50% grey; a plane's SRC rectangle and a composition canvas (7.2).
+ *   output wait for the build window): every kind of the bind table, sizes that no two passes share, a
+ *   legacy pass's COLOR, and an unbound uniform refused; the filters and wraps; every target format, the
+ *   RGBA8 fallback with its note, and the edge fallback of border wrap; where the last pass draws
+ *   (final-logical, fragcoord-last); history past its ring's length and feedback of any pass, which
+ *   advance only with new frames (a replay changes nothing); the test overlay's 50% grey; a plane's SRC
+ *   rectangle and a composition canvas (7.2).
+ * - Format 1's values by name, on a panel turned to 90.
+ * - What the runner answers when it cannot draw: a shader that does not compile or link, a missing source,
+ *   a bundle for a newer GLES, an unknown bundle format, a GL error; and format 2 read from a folder.
+ * - Every test must check something, leave no GL error and delete every GL object (run_test).
  *
  * Written, not yet compiled (OA-36). Run it as
  *   nice -n 19 make -C linux/src/libthimsy-shade -j1 check-gl
@@ -199,6 +203,22 @@ static void fbo_pixel(const fbo_target* t, int x, int y, unsigned char out[4]) {
     glBindFramebuffer(GL_FRAMEBUFFER, t->fbo);
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     glReadPixels(x, y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, out);
+}
+
+/* The GL objects alive in this context, by asking for every name a run of these tests can reach. */
+static int live_objects(void) {
+    GLuint i;
+    int n = 0;
+    for (i = 1; i < 4096; i++) {
+        if (glIsTexture(i)) n++;
+        if (glIsFramebuffer(i)) n++;
+        if (glIsRenderbuffer(i)) n++;
+        if (glIsBuffer(i)) n++;
+        if (glIsVertexArray(i)) n++;
+        if (glIsProgram(i)) n++;
+        if (glIsShader(i)) n++;
+    }
+    return n;
 }
 
 static int max3(const unsigned char* p) {
@@ -966,6 +986,87 @@ static const char kF2Outside[] = F2_VERTEX "uniform sampler2D Source;\n"
 static const char kF2Smallest[] = F2_VERTEX "uniform sampler2D Source;\nuniform sampler2D PassOutput0;\n"
                                             "void main() { FragColor = 0.5 * textureLod(Source, vTex, 4.0) + "
                                             "0.5 * textureLod(PassOutput0, vTex, 4.0); }\n#endif\n";
+static const char kF2Red[] = F2_VERTEX "void main() { FragColor = vec4(1.0, 0.0, 0.0, 1.0); }\n#endif\n";
+/* A fifth of green per frame, so one frame's output is told from the next. */
+static const char kF2Fifths[] = F2_VERTEX "uniform uint FrameCount;\n"
+                                          "void main() { FragColor = vec4(0.0, float(FrameCount) * 0.2, 0.0, 1.0); }\n#endif\n";
+/* Every value and texture a bind line can name, one per pixel column (kProbe says what each shows). A size
+ * shows its width and height in red and green, and half of width x 1/width and height x 1/height in blue
+ * and alpha: 128 when the reciprocals are right. */
+static const char kF2Probe[] = F2_VERTEX
+    "uniform vec4 SourceSize, OriginalSize, OutputSize, FinalViewportSize, PassOutputSize0, PassFeedbackSize1;\n"
+    "uniform vec4 OriginalHistorySize1;\n"
+    "uniform vec2 LutSize;\n"
+    "uniform sampler2D Original, Source, PassOutput0, PassFeedback1, Lut, OriginalHistory1;\n"
+    "uniform highp int FrameDirection;\n"
+    "uniform highp uint Rotation, FrameTimeDelta;\n"
+    "uniform float OriginalAspect, OriginalAspectRotated, OriginalFPS, Legacy;\n"
+    "uniform bool Subframes;\n"
+    "uniform vec4 Extra[2];\n"
+    "vec4 size(vec4 s) { return vec4(s.xy / 255.0, 0.5 * s.x * s.z, 0.5 * s.y * s.w); }\n"
+    "vec4 value(float v) { return vec4(v, 1.0, 0.0, 1.0); }\n"
+    "vec4 tex(sampler2D s) { return textureLod(s, vec2(0.5), 0.0); }\n"
+    "void main() {\n"
+    "    int i = int(gl_FragCoord.x);\n"
+    "    vec4 c = vec4(0.0);\n"
+    "    if (i == 0) c = size(SourceSize);\n"
+    "    if (i == 1) c = size(OriginalSize);\n"
+    "    if (i == 2) c = size(OutputSize);\n"
+    "    if (i == 3) c = size(FinalViewportSize);\n"
+    "    if (i == 4) c = size(PassOutputSize0);\n"
+    "    if (i == 5) c = size(PassFeedbackSize1);\n"
+    "    if (i == 6) c = size(OriginalHistorySize1);\n"
+    "    if (i == 7) c = vec4(LutSize / 255.0, 0.0, 1.0);\n"
+    "    if (i == 8) c = tex(Original);\n"
+    "    if (i == 9) c = tex(Source);\n"
+    "    if (i == 10) c = tex(PassOutput0);\n"
+    "    if (i == 11) c = tex(PassFeedback1);\n"
+    "    if (i == 12) c = tex(Lut);\n"
+    "    if (i == 13) c = tex(OriginalHistory1);\n"
+    "    if (i == 14) c = value(0.5 * float(FrameDirection));\n"
+    "    if (i == 15) c = value(float(Rotation));\n"
+    "    if (i == 16) c = value(0.5 * OriginalAspect);\n"
+    "    if (i == 17) c = value(0.5 * OriginalAspectRotated);\n"
+    "    if (i == 18) c = value(Subframes ? 1.0 : 0.0);\n"
+    "    if (i == 19) c = value(Legacy + Extra[0].x + Extra[1].x);\n"
+    "    if (i == 20) c = value(OriginalFPS / 100.0);\n"
+    "    if (i == 21) c = vec4(float(FrameTimeDelta) / 100000.0, float(FrameTimeDelta) / 1000000.0, 0.0, 1.0);\n"
+    "    FragColor = c;\n"
+    "}\n#endif\n";
+/* A uniform block, which thimsy-shaderc never writes and the bind table cannot name. */
+static const char kF2Block[] = F2_VERTEX "layout(std140) uniform Settings { float Amount; };\n"
+                                         "void main() { FragColor = vec4(Amount); }\n#endif\n";
+static const char kF2Broken[] = F2_VERTEX "void main() { FragColor = NoSuchThing; }\n#endif\n";
+/* Its fragment stage reads what its vertex stage never writes. */
+static const char kF2Unlinked[] = F2_VERTEX "in vec4 vMissing;\nvoid main() { FragColor = vMissing; }\n#endif\n";
+/* The pixel's own position in the target being drawn. */
+static const char kF2FragCoord[] = F2_VERTEX "void main() { FragColor = vec4(gl_FragCoord.xy / 255.0, 0.0, 1.0); }\n#endif\n";
+/* Original and the two before it, a colour each. */
+static const char kF2History2[] = F2_VERTEX
+    "uniform sampler2D Original, OriginalHistory1, OriginalHistory2;\n"
+    "void main() { FragColor = vec4(texture(Original, vTex).r, texture(OriginalHistory1, vTex).r, "
+    "texture(OriginalHistory2, vTex).r, 1.0); }\n#endif\n";
+/* 200, 100 and 50 of 255, and as whole numbers 100, 50 and 25. */
+static const char kF2Levels[] = F2_VERTEX "void main() { FragColor = vec4(200.0, 100.0, 50.0, 255.0) / 255.0; }\n#endif\n";
+static const char kF2Whole[] = "#if defined(VERTEX)\n"
+                               "layout(location = 0) in vec4 Position;\n"
+                               "uniform mat4 MVP;\n"
+                               "void main() { gl_Position = MVP * Position; }\n"
+                               "#elif defined(FRAGMENT)\n"
+                               "precision highp float;\nprecision highp int;\n"
+                               "out %svec4 FragColor;\n"
+                               "void main() { FragColor = %svec4(100, 50, 25, 1); }\n#endif\n";
+static const char kF2ReadWhole[] = F2_VERTEX "uniform highp %ssampler2D Source;\n"
+                                             "void main() { FragColor = vec4(vec3(texture(Source, vTex).rgb) / 255.0, 1.0); }\n"
+                                             "#endif\n";
+/* The copy for a GLES 2 context, red and blue exchanged so that it shows which variant ran. */
+static const char kF2Copy100[] = "#if defined(VERTEX)\n"
+                                 "attribute vec4 Position;\nattribute vec2 TexCoord;\n"
+                                 "uniform mat4 MVP;\nvarying vec2 vTex;\n"
+                                 "void main() { vTex = TexCoord; gl_Position = MVP * Position; }\n"
+                                 "#elif defined(FRAGMENT)\n"
+                                 "precision mediump float;\nvarying vec2 vTex;\nuniform sampler2D Source;\n"
+                                 "void main() { gl_FragColor = texture2D(Source, vTex).bgra; }\n#endif\n";
 /* A .glslp pass's vertex colour: RetroArch passes a constant white (CU-SHADERC-13). */
 static const char kF2Color[] = "#if defined(VERTEX)\n"
                                "layout(location = 0) in vec4 Position;\n"
@@ -1299,6 +1400,484 @@ static void test_f2_binds(const ts_gl_caps* caps) {
     glDeleteTextures(1, &src);
 }
 
+/* Lays one colour into LUT i of a bundle in memory. */
+static void flat_lut(ts_bundle* b, int i, unsigned char r, unsigned char g, unsigned char bl) {
+    const int n = b->manifest.sb.luts[i].width * b->manifest.sb.luts[i].height;
+    int k;
+    b->luts[i] = (unsigned char*)malloc((size_t)n * 4);
+    CHECK(b->luts[i] != NULL, "no memory for a LUT");
+    for (k = 0; k < n && b->luts[i] != NULL; k++) {
+        b->luts[i][k * 4] = r;
+        b->luts[i][k * 4 + 1] = g;
+        b->luts[i][k * 4 + 2] = bl;
+        b->luts[i][k * 4 + 3] = 255;
+    }
+}
+
+typedef struct {
+    const char* what;
+    unsigned char want[4];
+} probe_row;
+
+/* One row per probe column. (x, y) of column i is (x0 + i * dx, y0 + i * dy). */
+static void check_probe(const fbo_target* t, const probe_row* rows, int count, int x0, int dx, int y0, int dy) {
+    int i;
+    for (i = 0; i < count; i++) {
+        const unsigned char* w = rows[i].want;
+        unsigned char p[4] = {0};
+        fbo_pixel(t, x0 + i * dx, y0 + i * dy, p);
+        CHECK(same_rgb(p, w, 2) && p[3] + 2 >= w[3] && p[3] <= w[3] + 2, "%s shows %d %d %d %d, not %d %d %d %d", rows[i].what, p[0], p[1],
+              p[2], p[3], w[0], w[1], w[2], w[3]);
+    }
+}
+
+/* Every kind of the bind table that has a value of its own, in one pass that reads six textures: a 64x48
+ * picture, passes of 32x12, 16x6 and 40x20, and an 80x40 output, so no two sizes are alike. Frame 2 is
+ * looked at, blue after a white frame 1. */
+static void test_f2_bind_kinds(const ts_gl_caps* caps) {
+    static const char kItems[] =
+        "pass 0 p0 scale=original:0.5,original:0.25 filter=nearest wrap=edge mipmap=0 format=rgba8 variants=es300\n"
+        "pass 1 p1 scale=source:0.5,source:0.5 filter=nearest wrap=edge mipmap=0 format=rgba8 variants=es300\n"
+        "pass 2 p2 scale=absolute:40,absolute:20 filter=nearest wrap=edge mipmap=0 format=rgba8 variants=es300\n"
+        "lut Lut lut.rgba 8 4 nearest edge 0\nhistory 1\nfeedback 1\n"
+        "bind 0 MVP mvp\nbind 1 MVP mvp\nbind 1 FrameCount frame-count\nbind 2 MVP mvp\n"
+        "bind 2 SourceSize source-size\nbind 2 OriginalSize original-size\nbind 2 OutputSize output-size\n"
+        "bind 2 FinalViewportSize final-viewport-size\nbind 2 PassOutputSize0 pass-output-size:0\n"
+        "bind 2 PassFeedbackSize1 pass-feedback-size:1\nbind 2 OriginalHistorySize1 history-size:1\n"
+        "bind 2 LutSize lut-size:Lut vec2\nbind 2 Original original\nbind 2 Source source\n"
+        "bind 2 PassOutput0 pass-output:0\nbind 2 PassFeedback1 pass-feedback:1\nbind 2 Lut lut:Lut\n"
+        "bind 2 OriginalHistory1 history:1\nbind 2 FrameDirection frame-direction\nbind 2 Rotation rotation\n"
+        "bind 2 FrameTimeDelta frame-time-delta\nbind 2 OriginalAspect original-aspect\n"
+        "bind 2 OriginalAspectRotated original-aspect-rotated\nbind 2 OriginalFPS original-fps\n"
+        "bind 2 Legacy unset\nbind 2 Subframes subframes\nbind 2 Extra zero\n";
+    static const probe_row kProbe[] = {{"SourceSize", {16, 6, 128, 128}},
+                                       {"OriginalSize", {64, 48, 128, 128}},
+                                       {"OutputSize", {40, 20, 128, 128}},
+                                       {"FinalViewportSize", {80, 40, 128, 128}},
+                                       {"PassOutputSize0", {32, 12, 128, 128}},
+                                       {"PassFeedbackSize1", {16, 6, 128, 128}},
+                                       {"OriginalHistorySize1", {64, 48, 128, 128}},
+                                       {"LutSize, a vec2", {8, 4, 0, 255}},
+                                       {"Original", {0, 0, 255, 255}},
+                                       {"Source, pass 1 of this frame", {0, 102, 0, 255}},
+                                       {"PassOutput0", {255, 0, 0, 255}},
+                                       {"PassFeedback1, pass 1 of the last frame", {0, 51, 0, 255}},
+                                       {"Lut", {255, 255, 0, 255}},
+                                       {"OriginalHistory1", {255, 255, 255, 255}},
+                                       {"FrameDirection, an int", {128, 255, 0, 255}},
+                                       {"Rotation, a uint", {0, 255, 0, 255}},
+                                       {"OriginalAspect", {170, 255, 0, 255}},
+                                       {"OriginalAspectRotated", {170, 255, 0, 255}},
+                                       {"Subframes, a bool", {255, 255, 0, 255}},
+                                       {"zero in an array, and unset", {0, 255, 0, 255}},
+                                       {"OriginalFPS before a second has passed", {153, 255, 0, 255}},
+                                       {"FrameTimeDelta", {51, 5, 0, 255}}};
+    /* A third frame 0.98 s later closes the first window of a second: two frames in it. */
+    static const probe_row kLater[] = {{"OriginalFPS", {5, 255, 0, 255}}, {"FrameTimeDelta", {255, 250, 0, 255}}};
+    const char* text[3] = {kF2Red, kF2Fifths, kF2Probe};
+    char err[512] = "";
+    gs_status st = GS_STATUS_OK;
+    GLuint white = flat_source(64, 48, 255, 255, 255), blue = flat_source(64, 48, 0, 0, 255);
+    ts_bundle* b = f2_bundle(kItems, text, 3);
+    ts_chain* c;
+    fbo_target t;
+    ts_frame f;
+    if (b) flat_lut(b, 0, 255, 255, 0);
+    c = f2_chain(b, caps, &st, err, sizeof(err));
+    CHECK(c != NULL, "the probe chain: %s", err);
+    ts_bundle_free(b);
+    CHECK(fbo_make(&t, 80, 40), "an 80x40 target");
+    if (c) {
+        f = frame_onto(white, 64, 48, 0, &t, NULL);
+        f.frame_count = 1;
+        f.present_ns = 1000000000LL;
+        CHECK(ts_chain_run(c, &f) == TS_RUN_OK, "probe frame 1");
+        f.source_tex = blue;
+        f.frame_count = 2;
+        f.present_ns = 1020000000LL;
+        CHECK(ts_chain_run(c, &f) == TS_RUN_OK, "probe frame 2");
+        check_probe(&t, kProbe, (int)(sizeof(kProbe) / sizeof(kProbe[0])), 0, 2, 20, 0);
+        f.present_ns = 2000000000LL;
+        CHECK(ts_chain_run(c, &f) == TS_RUN_OK, "probe frame 3");
+        check_probe(&t, kLater, 2, 40, 2, 20, 0);
+        f.advance = 0;
+        f.present_ns = 5000000000LL;
+        CHECK(ts_chain_run(c, &f) == TS_RUN_OK, "probe replay");
+        check_probe(&t, kLater, 2, 40, 2, 20, 0); /* a replay is no frame: the times stay */
+        ts_chain_destroy(c);
+    }
+    fbo_free(&t);
+    glDeleteTextures(1, &white);
+    glDeleteTextures(1, &blue);
+}
+
+/* Format 1's values by name, on a panel turned to 90: a 30x20 picture (20x30 on the panel), an output of
+ * 96x48 (48x96), a pass of 15x10 and the probe of 24x12, so no two sizes are alike. */
+static void test_f1_uniforms(const ts_gl_caps* caps) {
+    static const char kSource[] = F1_VERTEX
+        "uniform vec2 uLogicalSize, uTargetSize, uPanelSize;\n"
+        "uniform vec4 OutputSize, FinalViewportSize, SourceSize, OriginalSize, FirstSize, PassOutputSize0;\n"
+        "uniform float uFrameCount, uScanAngleDeg;\n"
+        "uniform int FrameDirection;\n"
+        "uniform sampler2D First, PassOutput0, Lut;\n"
+        "vec4 size(vec4 s) { return vec4(s.xy / 255.0, 0.5 * s.x * s.z, 0.5 * s.y * s.w); }\n"
+        "void main() {\n"
+        "    int i = int(gl_FragCoord.x);\n"
+        "    vec4 c = vec4(0.0);\n"
+        "    if (i == 0) c = vec4(uLogicalSize / 255.0, 0.0, 1.0);\n"
+        "    if (i == 1) c = vec4(uTargetSize / 255.0, 0.0, 1.0);\n"
+        "    if (i == 2) c = vec4(uPanelSize / 255.0, 0.0, 1.0);\n"
+        "    if (i == 3) c = size(OutputSize);\n"
+        "    if (i == 4) c = size(FinalViewportSize);\n"
+        "    if (i == 5) c = size(SourceSize);\n"
+        "    if (i == 6) c = size(OriginalSize);\n"
+        "    if (i == 7) c = size(FirstSize);\n"
+        "    if (i == 8) c = size(PassOutputSize0);\n"
+        "    if (i == 9) c = vec4(uFrameCount / 255.0, uScanAngleDeg / 255.0, 0.5 * float(FrameDirection), 1.0);\n"
+        "    if (i == 10) c = TS_TEX(First, vec2(0.5));\n"
+        "    if (i == 11) c = TS_TEX(PassOutput0, vec2(0.5));\n"
+        "    if (i == 12) c = TS_TEX(Lut, vec2(0.5));\n"
+        "    TS_FRAG_COLOR = c;\n"
+        "}\n#endif\n";
+    static const char kRed[] = F1_VERTEX "void main() { TS_FRAG_COLOR = vec4(1.0, 0.0, 0.0, 1.0); }\n#endif\n";
+    static const probe_row kProbe[] = {{"uLogicalSize", {96, 48, 0, 255}},
+                                       {"uTargetSize", {24, 12, 0, 255}},
+                                       {"uPanelSize", {48, 96, 0, 255}},
+                                       {"OutputSize", {24, 12, 128, 128}},
+                                       {"FinalViewportSize", {96, 48, 128, 128}},
+                                       {"SourceSize", {15, 10, 128, 128}},
+                                       {"OriginalSize", {30, 20, 128, 128}},
+                                       {"an alias's size", {15, 10, 128, 128}},
+                                       {"PassOutputSize0", {15, 10, 128, 128}},
+                                       {"uFrameCount, uScanAngleDeg, FrameDirection", {7, 90, 128, 255}},
+                                       {"an alias", {255, 0, 0, 255}},
+                                       {"PassOutput0", {255, 0, 0, 255}},
+                                       {"a LUT", {255, 255, 0, 255}}};
+    GLuint src = flat_source(20, 30, 0, 0, 255);
+    ts_bundle* b = f1_bundle("pass 0 first.glsl scale=source:0.5 alias=First\n"
+                             "pass 1 probe.glsl scale=absolute:24,absolute:12\n"
+                             "lut Lut lut.rgba 8 4 nearest clamp 0\n", kRed);
+    int es;
+    if (b) {
+        b->sources[1 * TS_SOURCE_SLOTS] = strdup(kSource);
+        flat_lut(b, 0, 255, 255, 0);
+    }
+    for (es = 2; es <= 3 && b != NULL; es++) {
+        ts_gl_caps k = *caps;
+        char err[512] = "";
+        ts_chain* c;
+        k.gles_major = es;
+        c = ts_chain_create(b, &k, NULL, err, sizeof(err));
+        CHECK(c != NULL, "the format-1 probe chain, GLES %d: %s", es, err);
+        if (c) {
+            fbo_target t;
+            ts_frame f;
+            CHECK(fbo_make(&t, 48, 96), "a 48x96 target");
+            f = frame_onto(src, 20, 30, 90, &t, NULL);
+            f.frame_count = 7;
+            CHECK(ts_chain_run(c, &f) == TS_RUN_OK, "the format-1 probe runs");
+            /* Column i of the probe covers the user's columns 4 i to 4 i + 3: panel rows, near its right side. */
+            check_probe(&t, kProbe, (int)(sizeof(kProbe) / sizeof(kProbe[0])), 45, 0, 1, 4);
+            fbo_free(&t);
+            ts_chain_destroy(c);
+        }
+    }
+    ts_bundle_free(b);
+    glDeleteTextures(1, &src);
+}
+
+/* A pass's filter and wrap, on a 2x2 picture whose left column is black and right one white. */
+static void test_f2_sampling(const ts_gl_caps* caps) {
+    static const unsigned char kPx[16] = {0, 0, 0, 255, 255, 255, 255, 255, 0, 0, 0, 255, 255, 255, 255, 255};
+    static const struct {
+        const char* filter;
+        const char* wrap;
+        const char* source;
+        int size, x, lo, hi;
+    } kCases[] = {
+        /* 8 pixels across: column 3 is at texel 0.875, three eighths of the way from the black to the white. */
+        {"nearest", "edge", kF2Copy, 8, 3, 0, 4},
+        {"linear", "edge", kF2Copy, 8, 3, 90, 101},
+        {"unspec", "edge", kF2Copy, 8, 3, 90, 101},
+        /* 12 across a picture shown three times (kF2Outside): columns 0 and 2 are left of it, at -0.875 and
+         * -0.375 of its width. */
+        {"nearest", "edge", kF2Outside, 12, 0, 0, 4},
+        {"nearest", "edge", kF2Outside, 12, 2, 0, 4},
+        {"nearest", "repeat", kF2Outside, 12, 0, 0, 4},
+        {"nearest", "repeat", kF2Outside, 12, 2, 251, 255},
+        {"nearest", "mirror", kF2Outside, 12, 0, 251, 255},
+        {"nearest", "mirror", kF2Outside, 12, 2, 0, 4}};
+    GLuint src = texture_rgba(2, 2, kPx);
+    size_t i;
+    for (i = 0; i < sizeof(kCases) / sizeof(kCases[0]); i++) {
+        char items[512], err[512] = "";
+        const char* text[1];
+        gs_status st = GS_STATUS_OK;
+        ts_bundle* b;
+        ts_chain* c;
+        text[0] = kCases[i].source;
+        snprintf(items, sizeof(items),
+                 "pass 0 p0 scale=viewport:1,viewport:1 filter=%s wrap=%s mipmap=0 format=rgba8 variants=es300\n"
+                 "bind 0 MVP mvp\nbind 0 Source source\n",
+                 kCases[i].filter, kCases[i].wrap);
+        b = f2_bundle(items, text, 1);
+        c = f2_chain(b, caps, &st, err, sizeof(err));
+        CHECK(c != NULL, "%s and %s: %s", kCases[i].filter, kCases[i].wrap, err);
+        if (c) {
+            fbo_target t;
+            ts_frame f;
+            unsigned char p[4];
+            CHECK(fbo_make(&t, kCases[i].size, kCases[i].size), "a target");
+            f = frame_onto(src, 2, 2, 0, &t, NULL);
+            CHECK(ts_chain_run(c, &f) == TS_RUN_OK, "%s and %s run", kCases[i].filter, kCases[i].wrap);
+            fbo_pixel(&t, kCases[i].x, kCases[i].size / 2, p);
+            CHECK(p[0] >= kCases[i].lo && p[0] <= kCases[i].hi, "%s and %s: column %d of %d is %d, not %d to %d",
+                  kCases[i].filter, kCases[i].wrap, kCases[i].x, kCases[i].size, p[0], kCases[i].lo, kCases[i].hi);
+            fbo_free(&t);
+            ts_chain_destroy(c);
+        }
+        ts_bundle_free(b);
+    }
+    glDeleteTextures(1, &src);
+}
+
+/* Every target format, written by one pass and read by the next: the channels it has come back, the others
+ * as 0, and none falls back. */
+static void test_f2_formats(const ts_gl_caps* caps) {
+    GLuint src = flat_source(8, 8, 0, 0, 0);
+    int i;
+    for (i = 0; i < SB_FMT_COUNT; i++) {
+        const sb_format_row* row = &sb_format_rows()[i];
+        const char* name = row->name;
+        const int channels = strncmp(name, "rgba", 4) == 0 || strncmp(name, "rgb10", 5) == 0 || strncmp(name, "srgb", 4) == 0
+                                 ? 3
+                                 : strncmp(name, "rg", 2) == 0 ? 2 : 1;
+        const char* sign = strstr(name, "ui") != NULL ? "u" : "i";
+        unsigned char want[4] = {200, 100, 50, 255}, p[4] = {0};
+        char items[768], writer[1024], reader[1024], err[512] = "";
+        const char* text[2];
+        gs_status st = GS_STATUS_OK;
+        ts_bundle* b;
+        ts_chain* c;
+        int k;
+        if (row->is_int) {
+            snprintf(writer, sizeof(writer), kF2Whole, sign, sign);
+            snprintf(reader, sizeof(reader), kF2ReadWhole, sign);
+        }
+        for (k = 0; k < 3; k++) want[k] = (unsigned char)(k >= channels ? 0 : row->is_int ? want[k] / 2 : want[k]);
+        text[0] = row->is_int ? writer : kF2Levels;
+        text[1] = row->is_int ? reader : kF2Copy;
+        snprintf(items, sizeof(items),
+                 "pass 0 p0 scale=source:1,source:1 filter=nearest wrap=edge mipmap=0 format=%s variants=es300\n"
+                 "pass 1 p1 scale=viewport:1,viewport:1 filter=linear wrap=edge mipmap=0 format=rgba8 variants=es300\n"
+                 "bind 0 MVP mvp\nbind 1 MVP mvp\nbind 1 Source source\n",
+                 name);
+        b = f2_bundle(items, text, 2);
+        c = f2_chain(b, caps, &st, err, sizeof(err));
+        CHECK(c != NULL, "%s: %s", name, err);
+        if (c) {
+            CHECK(f2_run_pixel(c, src, 8, 8, NULL, 0, 4, 4, p) == TS_RUN_OK, "%s runs", name);
+            CHECK(ts_chain_note(c)[0] == '\0', "%s fell back: %s", name, ts_chain_note(c));
+            CHECK(same_rgb(p, want, 2), "%s comes back as %d %d %d, not %d %d %d", name, p[0], p[1], p[2], want[0],
+                  want[1], want[2]);
+            ts_chain_destroy(c);
+        }
+        ts_bundle_free(b);
+    }
+    glDeleteTextures(1, &src);
+}
+
+/* Where the last pass draws: straight into the target for viewport:1; into a target of its own, upright, for
+ * final-logical and fragcoord-last (a shader that reads gl_FragCoord), then turned. */
+static void test_f2_last_pass(const ts_gl_caps* caps) {
+    static const struct {
+        const char* option;
+        const char* line;
+        int x, y;
+    } kCases[] = {{"", "", 42, 20}, /* the panel's own pixel */
+                  {" final-logical", "", 20, 5},
+                  {"", "fragcoord-last\n", 20, 5},
+                  {"", "feedback 0\n", 20, 5}};
+    const char* text[1] = {kF2FragCoord};
+    GLuint src = flat_source(48, 64, 0, 0, 0);
+    size_t i;
+    for (i = 0; i < sizeof(kCases) / sizeof(kCases[0]); i++) {
+        char items[512], err[512] = "";
+        gs_status st = GS_STATUS_OK;
+        ts_bundle* b;
+        ts_chain* c;
+        snprintf(items, sizeof(items),
+                 "pass 0 p0 scale=viewport:1,viewport:1 filter=nearest wrap=edge mipmap=0 format=rgba8 variants=es300%s\n"
+                 "%sbind 0 MVP mvp\n",
+                 kCases[i].option, kCases[i].line);
+        b = f2_bundle(items, text, 1);
+        c = f2_chain(b, caps, &st, err, sizeof(err));
+        CHECK(c != NULL, "last pass%s %s: %s", kCases[i].option, kCases[i].line, err);
+        if (c) {
+            /* Panel (42, 20) of 48x64 turned to 90 is the user's (20, 5). */
+            fbo_target t;
+            ts_frame f;
+            unsigned char p[4];
+            CHECK(fbo_make(&t, 48, 64), "a 48x64 target");
+            f = frame_for(src, 48, 64, 90, t.fbo, NULL);
+            CHECK(ts_chain_run(c, &f) == TS_RUN_OK, "last pass%s %s runs", kCases[i].option, kCases[i].line);
+            fbo_pixel(&t, 42, 20, p); /* its centre, so half a pixel more, rounded either way */
+            CHECK((p[0] == kCases[i].x || p[0] == kCases[i].x + 1) && (p[1] == kCases[i].y || p[1] == kCases[i].y + 1),
+                  "last pass%s %s: gl_FragCoord is %d, %d, not %d, %d", kCases[i].option, kCases[i].line, p[0], p[1],
+                  kCases[i].x, kCases[i].y);
+            fbo_free(&t);
+            ts_chain_destroy(c);
+        }
+        ts_bundle_free(b);
+    }
+    glDeleteTextures(1, &src);
+}
+
+/* What the runner says when it cannot draw, and which variant it takes. */
+static void test_results(const ts_gl_caps* caps) {
+    static const char kBinds[] = "bind 0 MVP mvp\nbind 0 Source source\n";
+    static const struct {
+        const char* source;
+        const char* why;
+    } kBad[] = {{kF2Broken, "pass 0 fragment:"}, {kF2Unlinked, "pass 0 link:"}, {kF2Block, "pass 0: uniform block member"}};
+    char items[256], err[1024] = "";
+    const char* text[1] = {kF2Copy};
+    gs_status st = GS_STATUS_OK;
+    GLuint src = flat_source(16, 16, 200, 100, 50);
+    ts_gl_caps es2 = *caps;
+    unsigned char p[4];
+    ts_bundle* b;
+    ts_chain* c;
+    size_t i;
+    es2.gles_major = 2;
+    es2.gles_minor = 0;
+    snprintf(items, sizeof(items), "%s%s", F2_PASS0, kBinds);
+    for (i = 0; i < sizeof(kBad) / sizeof(kBad[0]); i++) {
+        const char* bad[1];
+        bad[0] = kBad[i].source;
+        b = f2_bundle(items, bad, 1);
+        c = f2_chain(b, caps, &st, err, sizeof(err));
+        CHECK(c == NULL && st == GS_STATUS_COMPILE_FAIL && strstr(err, kBad[i].why) != NULL,
+              "a broken shader is compile_fail, \"%s\" (%s)", kBad[i].why, err);
+        if (c) ts_chain_destroy(c);
+        ts_bundle_free(b);
+    }
+    b = f2_bundle(items, text, 0); /* the manifest names a variant whose source is not there */
+    c = f2_chain(b, caps, &st, err, sizeof(err));
+    CHECK(c == NULL && strcmp(err, "pass 0: no source for GLSL ES 300") == 0, "a missing source is refused (%s)", err);
+    if (c) ts_chain_destroy(c);
+    ts_bundle_free(b);
+    b = f1_bundle("pass 0 p.glsl\n", kF1Copy);
+    if (b) b->manifest.sb.needs = SB_NEEDS_ES300;
+    c = f2_chain(b, &es2, &st, err, sizeof(err));
+    CHECK(c == NULL && st == GS_STATUS_UNSUPPORTED && strcmp(err, "needs GLES 3.0") == 0,
+          "a format-1 bundle for ES 3.00 is unsupported on GLES 2 (%s)", err);
+    if (c) ts_chain_destroy(c);
+    ts_bundle_free(b);
+
+    /* A pass with both variants: 3.00 on GLES 3, 1.00 (which exchanges red and blue) on GLES 2. */
+    snprintf(items, sizeof(items),
+             "pass 0 p0 scale=viewport:1,viewport:1 filter=nearest wrap=edge mipmap=0 format=rgba8 variants=es100,es300\n%s",
+             kBinds);
+    b = f2_bundle(items, text, 1);
+    if (b) b->sources[0] = strdup(kF2Copy100);
+    for (i = 2; i <= 3; i++) {
+        c = f2_chain(b, i == 2 ? &es2 : caps, &st, err, sizeof(err));
+        CHECK(c != NULL, "a pass with two variants on GLES %d: %s", (int)i, err);
+        if (c == NULL) continue;
+        CHECK(f2_run_pixel(c, src, 16, 16, NULL, 0, 8, 8, p) == TS_RUN_OK, "a pass with two variants runs");
+        CHECK(i == 2 ? p[0] < 55 && p[2] > 195 : p[0] > 195 && p[2] < 55, "GLES %d ran the other variant (%d %d %d)",
+              (int)i, p[0], p[1], p[2]);
+        ts_chain_destroy(c);
+    }
+
+    c = f2_chain(b, caps, &st, err, sizeof(err));
+    CHECK(c != NULL, "copy chain: %s", err);
+    ts_bundle_free(b);
+    if (c) {
+        fbo_target t;
+        ts_frame f;
+        CHECK(fbo_make(&t, 16, 16), "16x16");
+        f = frame_for(src, 16, 16, 0, t.fbo, NULL);
+        f.src_x = 8;
+        f.src_w = 16;
+        f.src_h = 16;
+        CHECK(ts_chain_run(c, &f) == TS_RUN_NOTHING, "a SRC rectangle that leaves the picture draws nothing");
+        f.src_x = 0;
+        glEnable(0xFFFF); /* no such switch: an error is pending when the chain runs */
+        CHECK(ts_chain_run(c, &f) == TS_RUN_GL_ERROR, "a GL error is reported");
+        CHECK(ts_chain_run(c, &f) == TS_RUN_OK, "and does not convict the next frame");
+        fbo_free(&t);
+        ts_chain_destroy(c);
+    }
+    glDeleteTextures(1, &src);
+}
+
+/* The history ring past its length, before it is full, after a reset and over a change of the picture's
+ * size: frame k is grey 20 k. A frame that is not there yet reads as the one being drawn. */
+static void test_f2_history_ring(const ts_gl_caps* caps) {
+    static const struct {
+        int reset, size, one, two; /* which frames OriginalHistory1 and 2 are */
+    } kFrames[] = {{0, 16, 1, 1}, {0, 16, 1, 2}, {0, 16, 2, 1}, {0, 16, 3, 2}, {0, 16, 4, 3},
+                   {0, 8, 5, 4},  {0, 8, 6, 5},  {0, 8, 7, 6},  {1, 8, 9, 9},  {0, 8, 9, 10}};
+    const char* text[1] = {kF2History2};
+    char err[512] = "";
+    gs_status st = GS_STATUS_OK;
+    ts_bundle* b = f2_bundle(F2_PASS0 "history 2\nbind 0 MVP mvp\nbind 0 Original original\n"
+                                      "bind 0 OriginalHistory1 history:1\nbind 0 OriginalHistory2 history:2\n",
+                             text, 1);
+    ts_chain* c = f2_chain(b, caps, &st, err, sizeof(err));
+    fbo_target t;
+    int i;
+    CHECK(c != NULL, "history 2 chain: %s", err);
+    ts_bundle_free(b);
+    if (c == NULL) return;
+    CHECK(fbo_make(&t, 16, 16), "16x16");
+    for (i = 0; i < (int)(sizeof(kFrames) / sizeof(kFrames[0])); i++) {
+        const unsigned char grey = (unsigned char)(20 * (i + 1));
+        const unsigned char want[4] = {grey, (unsigned char)(20 * kFrames[i].one), (unsigned char)(20 * kFrames[i].two), 255};
+        GLuint src = flat_source(kFrames[i].size, kFrames[i].size, grey, grey, grey);
+        ts_frame f = frame_onto(src, kFrames[i].size, kFrames[i].size, 0, &t, NULL);
+        unsigned char p[4];
+        if (kFrames[i].reset) ts_chain_reset(c);
+        CHECK(ts_chain_run(c, &f) == TS_RUN_OK, "history frame %d", i + 1);
+        fbo_pixel(&t, 8, 8, p);
+        CHECK(same_rgb(p, want, 1), "history frame %d: now, 1 and 2 back are %d %d %d, not %d %d %d", i + 1, p[0], p[1],
+              p[2], want[0], want[1], want[2]);
+        glDeleteTextures(1, &src);
+    }
+    fbo_free(&t);
+    ts_chain_destroy(c);
+}
+
+/* A chain keeps no object of an old size or an old start: the same number is alive after either. */
+static void test_f2_objects(const ts_gl_caps* caps) {
+    const char* text[1] = {kF2Feedback};
+    char err[512] = "";
+    gs_status st = GS_STATUS_OK;
+    ts_bundle* b = f2_bundle(F2_PASS0 "history 1\nfeedback 0\nbind 0 MVP mvp\nbind 0 Source source\n"
+                                      "bind 0 PassFeedback0 pass-feedback:0\n",
+                             text, 1);
+    ts_chain* c = f2_chain(b, caps, &st, err, sizeof(err));
+    GLuint src = flat_source(16, 16, 200, 100, 50);
+    int i, k, alive = 0;
+    CHECK(c != NULL, "feedback and history chain: %s", err);
+    ts_bundle_free(b);
+    for (i = 0; i < 6 && c != NULL; i++) {
+        fbo_target t;
+        ts_frame f;
+        CHECK(fbo_make(&t, 16 + 8 * (i % 3), 16), "a target");
+        f = frame_onto(src, 16, 16, 0, &t, NULL);
+        if (i >= 3) ts_chain_reset(c);
+        for (k = 0; k < 3; k++) CHECK(ts_chain_run(c, &f) == TS_RUN_OK, "size %d, frame %d", i, k);
+        fbo_free(&t);
+        if (i == 0) alive = live_objects();
+        CHECK(live_objects() == alive, "%d GL objects are alive after change %d, not %d", live_objects(), i, alive);
+    }
+    if (c) ts_chain_destroy(c);
+    glDeleteTextures(1, &src);
+}
+
 /* History and feedback advance only with new frames (7.5): a replay (advance 0) changes nothing; a
  * reset (a target change, 9.7) starts them over. */
 static void test_f2_state(const ts_gl_caps* caps) {
@@ -1511,133 +2090,158 @@ static void test_f2_caps(const ts_gl_caps* caps) {
     glDeleteTextures(1, &grey);
 }
 
-static int write_text(const char* dir, const char* name, const char* text) {
+static int write_bytes(const char* dir, const char* name, const void* bytes, size_t n) {
     char path[1024];
     FILE* fp;
+    size_t wrote;
     snprintf(path, sizeof(path), "%s/%s", dir, name);
-    fp = fopen(path, "w");
+    fp = fopen(path, "wb");
     if (fp == NULL) return 0;
-    fputs(text, fp);
-    fclose(fp);
-    return 1;
+    wrote = fwrite(bytes, 1, n, fp);
+    return fclose(fp) == 0 && wrote == n;
 }
 
-/* Format 2 read from a folder (each variant its pass line lists, and only those), and a format this
- * build does not know reported as unsupported, "bundle format 3" (5.2). */
+static int write_text(const char* dir, const char* name, const char* text) {
+    return write_bytes(dir, name, text, strlen(text));
+}
+
+/* Format 2 read from a folder (each variant its pass line lists, and only those; its LUTs, at their size),
+ * the sources a chain writes there when asked (persist.gammaos.shader.debug), and a format this build does
+ * not know reported as unsupported, "bundle format 3" (5.2). */
 static void test_f2_folder(const ts_gl_caps* caps) {
+    static const char kItems[] =
+        "pass 0 p0 scale=source:1,source:1 filter=nearest wrap=edge mipmap=0 format=rgba8 variants=es100,es300\n"
+        "pass 1 p1 scale=viewport:1,viewport:1 filter=nearest wrap=edge mipmap=0 format=rgba8 variants=es300\n"
+        "lut Lut lut.rgba 2 2 nearest edge 0\n"
+        "bind 0 MVP mvp\nbind 0 Source source\nbind 1 MVP mvp\nbind 1 Source source\n";
+    static const char* const kFiles[] = {"manifest", "p0.es100.glsl", "p0.es300.glsl", "p1.es300.glsl", "lut.rgba",
+                                         "pass0.vert.glsl", "pass0.frag.glsl", "pass1.vert.glsl", "pass1.frag.glsl"};
+    static const unsigned char kLut[16] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
     char dir[] = "/tmp/thimsy-runner-test-XXXXXX";
     char path[1100];
-    char err[256] = "";
+    char text[2048];
+    char err[1200] = "";
     gs_status st = GS_STATUS_OK;
     ts_bundle* b;
-    (void)caps;
+    ts_chain* c;
+    size_t i;
     if (mkdtemp(dir) == NULL) {
         CHECK(0, "mkdtemp");
         return;
     }
-    CHECK(write_text(dir, "manifest", F2_HEADER F2_PASS0 "bind 0 MVP mvp\nbind 0 Source source\n") &&
-              write_text(dir, "p0.es300.glsl", kF2Copy),
+    snprintf(text, sizeof(text), "%s%s", F2_HEADER, kItems);
+    CHECK(write_text(dir, "manifest", text) && write_text(dir, "p0.es100.glsl", kF2Copy100) &&
+              write_text(dir, "p0.es300.glsl", kF2Copy) && write_text(dir, "p1.es300.glsl", kF2Half) &&
+              write_bytes(dir, "lut.rgba", kLut, sizeof(kLut)),
           "the bundle's files");
     b = ts_bundle_load_ex(dir, &st, err, sizeof(err));
-    CHECK(b != NULL && st == GS_STATUS_OK && b->sources[1] != NULL && b->sources[0] == NULL && b->sources[2] == NULL,
-          "format 2 loads the variants its pass lists, and only those (%s)", err);
+    CHECK(b != NULL && st == GS_STATUS_OK, "a format-2 folder loads (%s)", err);
+    if (b) {
+        CHECK(b->sources[0] && !strcmp(b->sources[0], kF2Copy100) && b->sources[1] && !strcmp(b->sources[1], kF2Copy) &&
+                  b->sources[2] == NULL && b->sources[TS_SOURCE_SLOTS] == NULL && b->sources[TS_SOURCE_SLOTS + 1] &&
+                  !strcmp(b->sources[TS_SOURCE_SLOTS + 1], kF2Half) && b->sources[TS_SOURCE_SLOTS + 2] == NULL,
+              "each pass has the variants its line lists, and only those");
+        CHECK(b->luts[0] && memcmp(b->luts[0], kLut, sizeof(kLut)) == 0, "the LUT's bytes");
+        CHECK(strcmp(ts_bundle_loaded_dir(b), dir) == 0 && ts_bundle_manifest(b)->sb.pass_count == 2, "the bundle's own folder");
+        c = ts_chain_create(b, caps, dir, err, sizeof(err));
+        CHECK(c != NULL, "a chain that writes its sources: %s", err);
+        if (c) {
+            char* dump;
+            snprintf(path, sizeof(path), "%s/pass1.frag.glsl", dir);
+            dump = ts_read_file(path, 65536, NULL);
+            CHECK(dump && !strncmp(dump, "#version 300 es\n#define FRAGMENT 1\n", 35) && strstr(dump, kF2Half) != NULL,
+                  "pass 1's fragment stage as the driver got it");
+            free(dump);
+            ts_chain_destroy(c);
+        }
+        ts_bundle_free(b);
+    }
+    CHECK(write_bytes(dir, "lut.rgba", kLut, 12), "a short LUT");
+    b = ts_bundle_load_ex(dir, &st, err, sizeof(err));
+    CHECK(b == NULL && st == GS_STATUS_PARSE_FAIL && strcmp(err, "lut Lut: lut.rgba is not 2x2 RGBA8") == 0,
+          "a LUT of another size is refused (%s)", err);
     ts_bundle_free(b);
     CHECK(write_text(dir, "manifest", "thimsy-bundle 3\nwhatever comes next\n"), "a format-3 manifest");
     b = ts_bundle_load_ex(dir, &st, err, sizeof(err));
     CHECK(b == NULL && st == GS_STATUS_UNSUPPORTED && strcmp(err, "bundle format 3") == 0,
           "an unknown format is unsupported, not parse_fail (%s)", err);
     ts_bundle_free(b);
-    snprintf(path, sizeof(path), "%s/manifest", dir);
-    remove(path);
-    snprintf(path, sizeof(path), "%s/p0.es300.glsl", dir);
-    remove(path);
-    rmdir(dir);
+    for (i = 0; i < sizeof(kFiles) / sizeof(kFiles[0]); i++) {
+        snprintf(path, sizeof(path), "%s/%s", dir, kFiles[i]);
+        remove(path);
+    }
+    CHECK(rmdir(dir) == 0, "the bundle's folder holds a file this test does not know");
 }
 
-/* A w x h picture whose left half is red and right half blue. */
-static GLuint halves_source(int w, int h) {
-    unsigned char* px = (unsigned char*)malloc((size_t)w * (size_t)h * 4);
-    GLuint tex;
-    int x, y;
-    CHECK(px != NULL, "no memory for a %dx%d picture", w, h);
-    if (px == NULL) return 0;
-    for (y = 0; y < h; y++)
-        for (x = 0; x < w; x++) {
-            unsigned char* q = px + (y * w + x) * 4;
-            q[0] = x < w / 2 ? 255 : 0;
-            q[1] = 0;
-            q[2] = x < w / 2 ? 0 : 255;
-            q[3] = 255;
-        }
-    tex = texture_rgba(w, h, px);
-    free(px);
-    return tex;
-}
-
-/* The test overlay (Android's debug multiply), a plane's SRC rectangle and a composition canvas. */
+/* The test overlay (Android's debug multiply), a plane's SRC rectangle and a composition canvas, on a panel
+ * at 0 and turned to 90. The chain is a copy, so the panel shows the panel's own picture both times. */
 static void test_f2_frame_shapes(const ts_gl_caps* caps) {
+    /* The canvas's rectangle is (8, 20, 40, 16) of 64x48: just inside and outside its corners and sides,
+     * and the four colours in it. */
+    static const int kCanvas[][3] = {{8, 20, RED},    {7, 20, BLACK},  {8, 19, BLACK},   {47, 35, WHITE}, {48, 35, BLACK},
+                                     {47, 36, BLACK}, {8, 36, BLACK},  {48, 20, BLACK},  {2, 2, BLACK},   {18, 24, RED},
+                                     {38, 24, GREEN}, {18, 32, BLUE},  {38, 32, WHITE}};
     char err[512] = "";
     gs_status st = GS_STATUS_OK;
-    unsigned char p[4];
     const char* text[1] = {kF2Copy};
     ts_bundle* b = f2_bundle(F2_PASS0 "bind 0 MVP mvp\nbind 0 Source source\n", text, 1);
     ts_chain* c = f2_chain(b, caps, &st, err, sizeof(err));
-    fbo_target t;
-    ts_frame f;
-    GLuint grey = flat_source(32, 24, 200, 200, 200);
-    GLuint halves = halves_source(64, 48);
+    GLuint quads = quads_source(32, 24, 0, 0, 32, 24, 0);
+    GLuint part = quads_source(64, 48, 32, 24, 32, 24, 0); /* black but for its lower right quarter */
+    int rotation;
+    size_t i;
     CHECK(c != NULL, "copy chain: %s", err);
-    if (c == NULL) {
-        ts_bundle_free(b);
-        glDeleteTextures(1, &grey);
-        glDeleteTextures(1, &halves);
-        return;
-    }
-    /* The test overlay: 200 x 128/255, whatever the chain. */
-    if (fbo_make(&t, 32, 24)) {
-        f = frame_for(grey, 32, 24, 0, t.fbo, NULL);
+    ts_bundle_free(b);
+    for (rotation = 0; rotation <= 90 && c != NULL; rotation += 90) {
+        fbo_target t;
+        ts_frame f;
+        unsigned char p[4];
+        int got[4];
+        /* The test overlay: the picture times 128/255, whatever the chain, over the whole output. */
+        CHECK(fbo_make(&t, 64, 48), "64x48");
+        f = frame_onto(quads, 32, 24, rotation, &t, NULL);
         f.test_overlay = 1;
         CHECK(ts_chain_run(c, &f) == TS_RUN_OK, "the test overlay runs");
-        fbo_pixel(&t, 10, 10, p);
-        CHECK(p[0] >= 98 && p[0] <= 103, "the test overlay is the picture times 50%% grey (%d)", p[0]);
+        quads_read(&t, 0, got);
+        CHECK_QUADS(got, kQuads, "the test overlay at %d", rotation);
+        fbo_pixel(&t, 48, 36, p); /* 230 */
+        CHECK(p[0] >= 114 && p[0] <= 117 && p[3] == 255, "the test overlay at %d is 50%% grey times the picture, opaque (%d, %d)",
+              rotation, p[0], p[3]);
         fbo_free(&t);
-    }
-    /* Surface on a plane that shows the right half (SRC x 32, w 32) at 2x: Original is that half. */
-    if (fbo_make(&t, 64, 96)) {
-        f = frame_for(halves, 64, 48, 0, t.fbo, NULL);
-        f.target_w = 64;
-        f.target_h = 96;
+        /* Surface on a plane that shows a quarter of the picture: Original is that quarter. */
+        CHECK(fbo_make(&t, 64, 96), "64x96");
+        f = frame_onto(part, 64, 48, rotation, &t, NULL);
         f.src_x = 32;
-        f.src_y = 0;
+        f.src_y = 24;
         f.src_w = 32;
-        f.src_h = 48;
+        f.src_h = 24;
         CHECK(ts_chain_run(c, &f) == TS_RUN_OK, "a SRC rectangle runs");
-        fbo_pixel(&t, 2, 50, p);
-        CHECK(p[2] > 200 && p[0] < 50, "the SRC rectangle's blue fills the CRTC-sized output (%d %d %d)", p[0], p[1], p[2]);
+        quads_read(&t, 0, got);
+        CHECK_QUADS(got, kQuads, "a SRC rectangle at %d", rotation);
+        fbo_pixel(&t, 0, 0, p);
+        CHECK(lit(p) == RED && p[3] == 255, "a SRC rectangle at %d fills the output's corner (%d %d %d %d)", rotation, p[0],
+              p[1], p[2], p[3]);
         fbo_free(&t);
-    }
-    /* Composition on a scaled plane: the 32x24 picture into (16, 12, 32, 24) of a 64x48 mode. */
-    if (fbo_make(&t, 64, 48)) {
-        f = frame_for(grey, 32, 24, 0, t.fbo, NULL);
-        f.target_w = 64;
-        f.target_h = 48;
+        /* Composition on a scaled plane: the picture into its rectangle of the mode. */
+        CHECK(fbo_make(&t, 64, 48), "64x48");
+        f = frame_onto(quads, 32, 24, rotation, &t, NULL);
         f.canvas_w = 64;
         f.canvas_h = 48;
-        f.canvas_x = 16;
-        f.canvas_y = 12;
-        f.canvas_dst_w = 32;
-        f.canvas_dst_h = 24;
+        f.canvas_x = 8;
+        f.canvas_y = 20;
+        f.canvas_dst_w = 40;
+        f.canvas_dst_h = 16;
         CHECK(ts_chain_run(c, &f) == TS_RUN_OK, "a composition canvas runs");
-        fbo_pixel(&t, 2, 2, p);
-        CHECK(max3(p) < 8, "the canvas is black outside the CRTC rectangle (%d %d %d)", p[0], p[1], p[2]);
-        fbo_pixel(&t, 32, 24, p);
-        CHECK(p[0] > 190, "the picture is inside it (%d)", p[0]);
+        for (i = 0; i < sizeof(kCanvas) / sizeof(kCanvas[0]); i++) {
+            fbo_pixel(&t, kCanvas[i][0], kCanvas[i][1], p);
+            CHECK(lit(p) == kCanvas[i][2] && (kCanvas[i][2] != BLACK || max3(p) < 8) && p[3] == 255,
+                  "a canvas at %d: panel (%d, %d) is %d %d %d %d", rotation, kCanvas[i][0], kCanvas[i][1], p[0], p[1], p[2], p[3]);
+        }
         fbo_free(&t);
     }
-    glDeleteTextures(1, &halves);
-    glDeleteTextures(1, &grey);
-    ts_chain_destroy(c);
-    ts_bundle_free(b);
+    glDeleteTextures(1, &quads);
+    glDeleteTextures(1, &part);
+    if (c) ts_chain_destroy(c);
 }
 
 /* What this context must offer: Mesa's llvmpipe has all of it, and a test that did without would pass on
@@ -1654,22 +2258,6 @@ static void test_caps(const ts_gl_caps* caps) {
     if (driver != NULL && strcmp(driver, "llvmpipe") == 0)
         CHECK(renderer != NULL && strstr(renderer, "llvmpipe") != NULL, "%s drew, not the llvmpipe that was asked for",
               renderer ? renderer : "?");
-}
-
-/* The GL objects alive in this context, by asking for every name a run of these tests can reach. */
-static int live_objects(void) {
-    GLuint i;
-    int n = 0;
-    for (i = 1; i < 4096; i++) {
-        if (glIsTexture(i)) n++;
-        if (glIsFramebuffer(i)) n++;
-        if (glIsRenderbuffer(i)) n++;
-        if (glIsBuffer(i)) n++;
-        if (glIsVertexArray(i)) n++;
-        if (glIsProgram(i)) n++;
-        if (glIsShader(i)) n++;
-    }
-    return n;
 }
 
 /* One test. It must have checked something, left no GL error and deleted every object it or a chain made:
@@ -1711,6 +2299,14 @@ int main(void) {
     RUN(test_other_state);
     RUN(test_chain_life);
     RUN(test_f2_binds);
+    RUN(test_f2_bind_kinds);
+    RUN(test_f1_uniforms);
+    RUN(test_f2_sampling);
+    RUN(test_f2_formats);
+    RUN(test_f2_last_pass);
+    RUN(test_results);
+    RUN(test_f2_history_ring);
+    RUN(test_f2_objects);
     RUN(test_f2_state);
     RUN(test_f2_caps);
     RUN(test_f2_frame_shapes);
