@@ -1345,7 +1345,8 @@ class HostTests(util.TestCase):
                      "ReturnPlace.TheExactPathBeatsAnEarlierSameFile", "ReturnPlace.EncodeDecodeRoundTrip",
                      "ReturnPlace.MalformedInputIsRefused", "ReturnPlace.TheEsdeHomeIsEitherFlag",
                      "ReturnPlace.ThePropertyIsOnlyForAHomeWithNoPlaceOfItsOwn",
-                     "ReturnPlace.TheHitsOwnGameWhateverTheListItWasOpenedFromHeld"):
+                     "ReturnPlace.TheHitsOwnGameWhateverTheListItWasOpenedFromHeld",
+                     "ReturnPlace.ManyGamesAreFoundAsEachIsAlone"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_search_home(self):

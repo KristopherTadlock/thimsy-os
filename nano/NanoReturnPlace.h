@@ -24,6 +24,8 @@
 
 #include <cstddef>
 #include <string>
+#include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace nanoreturnplace {
@@ -62,6 +64,37 @@ Place resolve(const Systems& systems, const std::string& sysId, const std::strin
     }
     if (sameSys >= 0) { out.kind = Kind::SameFile; out.sys = sameSys; out.game = sameGame; return out; }
     if (onlySys >= 0 && !sysId.empty()) { out.kind = Kind::SystemOnly; out.sys = onlySys; out.game = 0; }
+    return out;
+}
+
+// resolve() with no system id for each of WANTED (the favorites, a collection's games), in one pass over the
+// library instead of one for each. SAME can only say yes to two paths that end in the same file name.
+template <class Systems, class Same>
+std::vector<Place> resolveAll(const Systems& systems, const std::vector<std::string>& wanted, Same same) {
+    auto fileName = [](const std::string& path) {
+        const size_t slash = path.rfind('/');
+        return std::string_view(path).substr(slash == std::string::npos ? 0 : slash + 1);
+    };
+    std::vector<Place> out(wanted.size());
+    std::unordered_map<std::string_view, std::vector<size_t>> byName;
+    for (size_t w = 0; w < wanted.size(); w++) byName[fileName(wanted[w])].push_back(w);
+    if (byName.empty()) return out;
+    for (int s = 0; s < (int)systems.size(); s++) {
+        const auto& roms = systems[s].roms;
+        for (int r = 0; r < (int)roms.size(); r++) {
+            const auto it = byName.find(fileName(roms[r]));
+            if (it == byName.end()) continue;
+            for (size_t w : it->second) {
+                Place& p = out[w];
+                if (p.kind == Kind::Exact) continue;
+                if (roms[r] == wanted[w]) p.kind = Kind::Exact;
+                else if (p.kind == Kind::None && same(roms[r], wanted[w])) p.kind = Kind::SameFile;
+                else continue;
+                p.sys = s;
+                p.game = r;
+            }
+        }
+    }
     return out;
 }
 

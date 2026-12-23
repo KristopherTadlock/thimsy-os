@@ -1883,6 +1883,7 @@ private:
     // buildCollectionsSubmenu / buildCollectionSubmenu take Ps3Level& and MUST be declared after the
     // Ps3Level struct (see the note by buildRecentSubmenu) - they are, below.
     bool collectionResolveRom(const std::string& romPath, int* sysIdx, int* romIdx);
+    std::vector<nanoreturnplace::Place> collectionResolveRoms(const std::vector<std::string>& romPaths);   // each, in one pass
     // Item searchret: a game launched from the global search returns to its own system's game list with
     // that game selected, in every home theme. gsearchActivate notes the ROM; the launch's commit point
     // (noteLaunchPlace) turns it into a pending place; returnPlaceApply moves the menu there when the
