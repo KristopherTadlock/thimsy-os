@@ -709,6 +709,7 @@
     "nano:NanoI18n.h",
     "nano:NanoLaunch.h",
     "nano:NanoLaunchCommit.h",
+    "nano:NanoListMove.h",
     "nano:NanoMaliSx2Upgrade.h",
     "nano:NanoMenu.h",
     "nano:NanoMenuDrm.h",
@@ -1558,6 +1559,7 @@
    "includes": [
     "nano:NanoAppFiles.h",
     "nano:NanoAtomicFile.h",
+    "nano:NanoBiosUtil.h",
     "nano:NanoEsdeSystemName.h",
     "nano:NanoFocus.h",
     "nano:NanoHakuxSetup.h",

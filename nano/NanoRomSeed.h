@@ -277,9 +277,11 @@ struct Env {
     std::function<std::vector<std::string>(const std::string& pkg)> moreFilesOf;
     // Nano's own record (outside the emulator's files) of the folders it offered an emulator, as
     // sameFolderKey keys. A folder in it is not added again, so one the user removed stays removed.
-    // Both optional (no record = every run offers everything).
+    // Both optional (no record = every run offers everything). noteOffered answers whether the keys are kept
+    // now: a run whose folders are not is tried again (kLater, kNotRecorded), or a folder the user removes
+    // later would come back.
     std::function<std::set<std::string>(const std::string& pkg)> offered;
-    std::function<void(const std::string& pkg, const std::vector<std::string>& keys)> noteOffered;
+    std::function<bool(const std::string& pkg, const std::vector<std::string>& keys)> noteOffered;
     // romseed53: the folders the emulator holds a persisted grant for now (sameFolderKey keys; on the device
     // read from system_server's urigrants.xml, persistedGrants). A folder offered before and still listed in the
     // settings but not granted (the emulator reinstalled or its data cleared, which drops its grants, and its
@@ -304,6 +306,7 @@ bool persistedGrants(const std::string& file, const std::string& pkg, std::set<s
 // Seeds every emulator of `seeds` that has a writer. One Report each.
 std::vector<Report> sync(const Env& env, const std::vector<Seed>& seeds);
 inline constexpr const char* kNoSettingsYet = "no settings file yet";   // a kLater Report's note
+inline constexpr const char* kNotRecorded = "Nano's record not written";   // and another's (Env::noteOffered)
 // Every emulator is done for now (nothing is waiting for a later try).
 bool allSettled(const std::vector<Report>& reports);
 // romseed53 (review): the same, but an emulator that is no system's player (players) and only has no settings

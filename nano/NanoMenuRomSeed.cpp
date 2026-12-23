@@ -19,7 +19,8 @@
 //  - ES-DE's ROM folder changed (esdeStoreApplySettings), a bulk import of a ROMs folder was applied
 //    (gsAutoAddTick), the ES-DE card's systems were imported and scanned (esdeStoreTick);
 //  - the home started, a game or app closed (an emulator that was running is tried again), the
-//    systems were saved (hakuxFoldersFollow's three places).
+//    systems were saved (hakuxFoldersFollow's three places);
+//  - the background scan found a system's games in a folder that had none (copied in over USB, a card put in).
 // Nothing runs per frame: the key of the last finished run stops a repeat before any thread starts.
 
 #define LOG_TAG "NanoMenu"
@@ -51,6 +52,7 @@
 
 #include "NanoAppFiles.h"
 #include "NanoAtomicFile.h"
+#include "NanoBiosUtil.h"                     // isCardMoveFolder
 #include "NanoEsdeSystemName.h"
 #include "NanoFocus.h"
 #include "NanoHakuxSetup.h"
@@ -137,7 +139,7 @@ bool readyForSeeding() {
 }
 
 // Nano's record of the folders it offered each emulator ("package<TAB>key" lines), kept so a folder the
-// user removes in an emulator is not added back at the next boot. Delete the file to offer them again.
+// user removes in an emulator is not added back at the next boot. Delete the file and restart to offer them again.
 constexpr const char* kOfferedFile = "/data/system/nano_romseed_offered.txt";
 
 // The folders Nano made for a system that had none (sameFolderKey keys, one per line), kept so a made
@@ -159,16 +161,29 @@ bool readRecord(const char* file, std::string* out) {
     return lstat(file, &st) != 0 && errno == ENOENT;
 }
 
-// Lines added to a record: whole or not at all, so what it held is never lost.
-void addToRecord(const char* file, const std::string& lines) {
+// The records say which folders the user removed: one that is there and cannot be read is not an empty one,
+// or every removed folder would come back. Nothing is seeded then; the next trigger looks again.
+bool recordsReadable() {
     std::string all;
-    if (lines.empty()) return;
+    for (const char* file : {kOfferedFile, kMadeFile})
+        if (!readRecord(file, &all)) {
+            ALOGW("romseed: %s cannot be read: nothing seeded", file);
+            return false;
+        }
+    return true;
+}
+
+// Lines added to a record: whole or not at all, so what it held is never lost. Whether they are in it now.
+bool addToRecord(const char* file, const std::string& lines) {
+    std::string all;
+    if (lines.empty()) return true;
     // The home and the overlay each add to it: one at a time, so neither writes over the other's lines.
     nanora::RaConfigLock lock;
     bool ok = readRecord(file, &all);
     if (!all.empty() && all.back() != '\n') all += '\n';
     ok = ok && atomicfile::writeFile(file, all + lines, 0644, atomicfile::Sync::Folder);
     if (!ok) ALOGW("romseed: %s not written: %s", file, strerror(errno));
+    return ok;
 }
 
 std::set<std::string> madeFolders() {
@@ -181,12 +196,11 @@ std::set<std::string> madeFolders() {
     return out;
 }
 
-void noteMade(const std::string& path) {
+bool noteMade(const std::string& path) {
     nanoromseed::Folder f;
-    if (!nanoromseed::folderOf(path, &f)) return;
+    if (!nanoromseed::folderOf(path, &f)) return false;
     const std::string k = nanoromseed::sameFolderKey(nanoromseed::folderUri(f));
-    if (k.find('\n') != std::string::npos) return;
-    addToRecord(kMadeFile, k + "\n");
+    return k.find('\n') == std::string::npos && addToRecord(kMadeFile, k + "\n");
 }
 
 std::set<std::string> offeredOf(const std::string& pkg) {
@@ -201,11 +215,11 @@ std::set<std::string> offeredOf(const std::string& pkg) {
     return out;
 }
 
-void noteOffered(const std::string& pkg, const std::vector<std::string>& keys) {
+bool noteOffered(const std::string& pkg, const std::vector<std::string>& keys) {
     std::string lines;
     for (const auto& k : keys)
         if (k.find('\t') == std::string::npos && k.find('\n') == std::string::npos) lines += pkg + "\t" + k + "\n";
-    addToRecord(kOfferedFile, lines);
+    return addToRecord(kOfferedFile, lines);
 }
 
 bool dirThere(const std::string& p) {
@@ -452,16 +466,20 @@ void NanoMenu::romSeedFollow() {
         which.push_back(i);
         req.players.insert(playerOf(s));
         if (std::find(seeders.begin(), seeders.end(), nanoromseed::kM64Pkg) != seeders.end()) {
-            // Its games and their names, and the folders' times (a ROM copied in), are part of the key: a
-            // map lookup per game and a stat() per folder at the triggers, nothing per frame.
+            // Its games, their names and scraped covers, and the folders' times (a ROM copied in), are part of
+            // the key: map lookups per game and a stat() per folder at the triggers, nothing per frame.
             m64.push_back(i);
             uint64_t h = 1469598103934665603ull;
             for (const auto& rom : s.roms) {
-                const std::string part = rom + '\0' + m64Title(rom) + '\n';
+                const ScrapeEntry* se = scrapeEntryFor(rom);
+                const std::string part = rom + '\0' + m64Title(rom) + '\0' + (se ? se->box : std::string()) + '\n';
                 for (unsigned char c : part) { h ^= c; h *= 1099511628211ull; }
             }
             req.key += "m64:" + std::to_string((unsigned long long)h);
             for (const auto& d : s.activePaths) {
+                // Not a network share's: no emulator is given one, and a server that is gone would hold up the home.
+                nanoromseed::Folder given;
+                if (!nanoromseed::folderOf(d, &given)) continue;
                 struct stat dst;
                 if (stat(d.c_str(), &dst) == 0) req.key += ":" + std::to_string((long long)dst.st_mtim.tv_sec) + "." +
                                                           std::to_string((long long)dst.st_mtim.tv_nsec);
@@ -489,6 +507,8 @@ void NanoMenu::romSeedFollow() {
             if (req.key == sDoneKey) {
                 if (sAwait.empty()) return;
                 await = sAwait;
+            } else if (sPending && sNext.key == req.key) {
+                return;   // the same request waits for the worker already: not built again
             }
         }
         if (!await.empty()) {
@@ -544,7 +564,7 @@ void NanoMenu::romSeedFollow() {
         nanoThreadNormalPriority();
         int laterTries = 0;
         for (;;) {
-            if (readyForSeeding()) {
+            if (readyForSeeding() && recordsReadable()) {
                 std::vector<nanoromseed::SystemFolders> systems;
                 const std::set<std::string> made = madeFolders();
                 auto mounted = [](const std::string& v) {
@@ -614,8 +634,13 @@ void NanoMenu::romSeedFollow() {
                         const std::string parent = p.substr(0, slash);
                         if (!dirThere(parent) && mkdir(parent.c_str(), 0775) != 0 && errno != EEXIST) return false;
                         if (!dirThere(p)) {
-                            if (mkdir(p.c_str(), 0775) == 0) noteMade(p);   // made by Nano: never made again
-                            else if (errno != EEXIST) return false;
+                            // Made by Nano: never made again. One it could not note is taken back (it is
+                            // empty), or it would return each time the user deletes it.
+                            if (mkdir(p.c_str(), 0775) == 0) {
+                                if (!noteMade(p) && rmdir(p.c_str()) == 0) return false;
+                            } else if (errno != EEXIST) {
+                                return false;
+                            }
                         }
                         ALOGI("romseed: made %s", p.c_str());
                         return dirThere(p);
@@ -659,7 +684,7 @@ void NanoMenu::romSeedFollow() {
                         // The link names the card's raw mount, or /storage/<card> where that is not used
                         // (sdLinkTarget): both are edited through the raw mount.
                         const std::string r = nanora::raRawPath(real);
-                        if (r.compare(0, 14, "/mnt/media_rw/") != 0 || r.find("/emulator_config/") == std::string::npos)
+                        if (r.compare(0, 14, "/mnt/media_rw/") != 0 || !nanobios::isCardMoveFolder(r))
                             return false;   // not a link Nano made to a card's emulator_config
                         target = r + p.substr(slash);
                     }
@@ -709,10 +734,11 @@ void NanoMenu::romSeedFollow() {
                 // run when its game closes (romSeedFollow), and the rest wait for the next save or home start.
                 // Another emulator that can play a system but was never opened (no settings file) does not
                 // hold the run open (romseed53 review): its file is looked for at the next triggers (sAwait).
-                bool waitSettings = false;
+                std::vector<std::pair<std::string, std::string>> waitSettings;   // as sAwait
                 for (const auto& r : reports)
-                    waitSettings |= r.outcome == nanoromseed::Outcome::kLater && r.note == nanoromseed::kNoSettingsYet &&
-                                    req.players.count(r.pkg);
+                    if (r.outcome == nanoromseed::Outcome::kLater && r.note == nanoromseed::kNoSettingsYet &&
+                        req.players.count(r.pkg))
+                        waitSettings.emplace_back(r.pkg, r.file);
                 // romseed53-3: M64Plus FZ's library stopped for a game or app in front. The thread sleeps (a property
                 // read every 2 s, no file work) until the home is in front again, then the run goes on from Nano's
                 // cache, so it ends at the home without waiting for another trigger.
@@ -727,17 +753,21 @@ void NanoMenu::romSeedFollow() {
                     std::lock_guard<std::mutex> lk(sLock);
                     sDoneKey = req.key;
                     sAwait = std::move(await);
-                } else if (waitSettings && laterTries++ < kLaterTries) {
+                } else if (!waitSettings.empty() && laterTries < kLaterTries) {
                     // A fresh install sits at the home with nothing to start another run: an emulator whose
                     // settings file is not there yet (its setup is still running, or it has not started once)
-                    // is looked at again in half a minute, for a while (romlib52).
-                    bool newer = false;
-                    for (int i = 0; i < 30 && !newer; i++) {
-                        sleep(1);
-                        std::lock_guard<std::mutex> lk(sLock);
-                        newer = sPending;
+                    // is looked at again in half a minute, for a while (romlib52). Only that file is looked
+                    // for: the run itself, which lists every system's folders on every drive, waits for it.
+                    bool newer = false, there = false;
+                    while (!newer && !there && laterTries++ < kLaterTries) {
+                        for (int i = 0; i < 30 && !newer; i++) {
+                            sleep(1);
+                            std::lock_guard<std::mutex> lk(sLock);
+                            newer = sPending;
+                        }
+                        there = !newer && awaitedSettingsArrived(waitSettings);
                     }
-                    if (!newer) continue;   // else the newer request below runs instead
+                    if (there) continue;   // else the newer request below runs instead, or the next trigger's
                 } else if (libStopped) {
                     bool newer = false;
                     for (int quiet = 0; !newer && quiet < 3;) {   // the home in front for 6 s in a row
