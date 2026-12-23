@@ -1213,7 +1213,10 @@ class SprdDrm(util.TestCase):
         self.assertLessEqual(set(words([sprd_drm.TH40])), got)
 
     def test_all_modes_from_the_environment(self):
-        for value, nop in ((None, False), ("1", True), ("0", False), ("true", False), ("", False)):
+        with self.assertRaises(SystemExit) as e:     # not taken for off
+            patched(None, {"THIMSY_DP_ALL_MODES": "true"})
+        self.assertIn("THIMSY_DP_ALL_MODES must be 0 or 1", str(e.exception.code))
+        for value, nop in ((None, False), ("1", True), ("0", False), ("", False)):
             env = {} if value is None else {"THIMSY_DP_ALL_MODES": value}
             _, out = patched(None, env)
             self.assertEqual(word(out, 0x8ce8), B_MODE_FILTER if nop else B_LINK, value)
@@ -2113,7 +2116,7 @@ MUTEX_LOCK, MUTEX_UNLOCK = 0x37528 + 0x400000, 0x37924 - 0x8000
 class SprdDrmIrqLock(util.TestCase):
     """Fix F: pd_event off holds the threaded handler's mutex while it powers DisplayPort down
     (build 43, the panic when a dock was pulled during link training). Fix G (DP_GONE, build 53)
-    is pinned off here, so these are the modules up to build 52; SprdDrmDpGone tests it."""
+    is pinned off here, so these are the modules up to build 52; test_sprd_drm_dpgone.py tests it."""
 
     def setUp(self):
         super().setUp()
@@ -2307,9 +2310,10 @@ class SprdDrmIrqLock(util.TestCase):
             for lock in (True, False):
                 name, other = ("RELEASE_SHA256", "RELEASE_NOLOCK_SHA256")[::1 if lock else -1]
                 for all_modes in (True, False):
-                    out = sprd_drm.patch_module(ko, all_modes, irq_lock=lock)
+                    # Without fix F only the modules without EDID1440 are pinned.
+                    out = sprd_drm.patch_module(ko, all_modes, irq_lock=lock, edid1440=lock)
                     pins = {all_modes: hashlib.sha256(out).hexdigest(), not all_modes: "0" * 64}
-                    with mock.patch.multiple(sprd_drm, IRQ_LOCK=lock, **{name: pins, other: never}):
+                    with mock.patch.multiple(sprd_drm, IRQ_LOCK=lock, EDID1440=lock, **{name: pins, other: never}):
                         self.assertEqual(sprd_drm.patch_release(ko, all_modes), out)
                         env = {"THIMSY_DP_ALL_MODES": "1" if all_modes else "0"}
                         with mock.patch.dict(os.environ, env):

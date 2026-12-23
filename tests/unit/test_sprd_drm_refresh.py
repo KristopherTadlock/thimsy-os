@@ -313,7 +313,7 @@ class Refresh(util.TestCase):
     def setUp(self):
         super().setUp()
         # Fix G (DP_GONE, build 53) is pinned off: these are its pins before it (PREGONE_SHA256);
-        # test_vendor_patches.py SprdDrmDpGone has the release's.
+        # test_sprd_drm_dpgone.py and test_sprd_drm_shipped.py have the release's.
         pre = sprd_drm.PREGONE_SHA256
         pin = mock.patch.multiple(sprd_drm, DP_GONE=False, RELEASE_SHA256=pre["release"],
                                   TABLE1440_SHA256=pre["table1440"], REFRESH_SHA256=pre["refresh"],
@@ -615,8 +615,6 @@ class Refresh(util.TestCase):
         for text in (plan, readme):
             self.assertIn("REFRESH_MODES=1", text)
         self.assertRegex(plan, re.compile(r"Phase 2.*REFRESH_SHA256", re.S))
-        # The device step's sha256 is the module REFRESH_SHA256 pins now (with fix F).
-        self.assertIn("sha256 `%s`" % sprd_drm.REFRESH_SHA256, plan)
 
 
 if __name__ == "__main__":

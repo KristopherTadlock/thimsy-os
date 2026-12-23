@@ -166,7 +166,7 @@ class Edid1440(util.TestCase):
     def setUp(self):
         super().setUp()
         # Fix G (DP_GONE, build 53) is pinned off: these are its pins before it (PREGONE_SHA256);
-        # test_vendor_patches.py SprdDrmDpGone has the release's.
+        # test_sprd_drm_dpgone.py and test_sprd_drm_shipped.py have the release's.
         pre = sprd_drm.PREGONE_SHA256
         pin = mock.patch.multiple(sprd_drm, DP_GONE=False, RELEASE_SHA256=pre["release"],
                                   TABLE1440_SHA256=pre["table1440"], REFRESH_SHA256=pre["refresh"],
@@ -508,7 +508,7 @@ class Edid1440(util.TestCase):
                     self.assertEqual(got(True, edid1440=False), nolock[True])
                     with self.assertRaises(SystemExit) as e:
                         got(True)
-                    self.assertIn("edid1440=True) no longer gives the release's module", str(e.exception.code))
+                    self.assertIn("build with EDID_1440=0", str(e.exception.code))
 
     def test_build_name_and_log(self):
         """EDID1440 is build 44's default (owner, 2026-12-01; edid1440-3), so build.sh never names a
@@ -640,9 +640,8 @@ class Edid1440(util.TestCase):
         plan = util.slurp(os.path.join(util.ROOT, "display_modes_plan.md"), text=True)
         todo = util.slurp(os.path.join(util.ROOT, "TODO.md"), text=True)
         owner = util.slurp(os.path.join(util.ROOT, "OWNER_DECISIONS_44.md"), text=True)
-        for text in (readme, plan, todo):
+        for text in (readme, plan, todo):       # the pins they name: test_sprd_drm_shipped.py's test_docs
             self.assertIn("EDID_1440=0", text)
-            self.assertIn(sprd_drm.RELEASE_SHA256[True][:8], text)
         self.assertIn("## 10. One 1440p mode, its timing from the EDID", plan)
         self.assertIn("2173.5", plan)
         self.assertIn("1440p from the EDID (build 44 test)", todo)

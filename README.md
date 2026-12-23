@@ -2940,8 +2940,8 @@ and wake with a monitor attached at 1080p60 (eleven times), an unplug and a
 replug while asleep all came back right, with no interrupt storm. 4K at 30
 Hz, 4K at 60 Hz, 1080p at 120 Hz and 1440p haven't been run again with fix
 E yet. Fix F hasn't run on an RG Cube yet (TODO.md, Build 43 owner bug
-fixes); `IRQ_LOCK = False` in `scripts/sprd_drm.py` (with `EDID_1440=0`)
-builds MOD-Y1-E again. EDID1440 hasn't run on an RG Cube yet either (TODO.md,
+fixes); `IRQ_LOCK = False` and `DP_GONE = False` in `scripts/sprd_drm.py`,
+with `EDID_1440=0`, build MOD-Y1-E again. EDID1440 hasn't run on an RG Cube yet either (TODO.md,
 1440p from the EDID (build 44 test)).
 Build 53 adds fix G to every copy (`3576c5d6...` and recovery's `2af6bc5d...`;
 OWNER_DECISIONS_45.md dock53-3): a dock pulled while the screens sleep left the
@@ -3175,8 +3175,8 @@ On the 1.2 base (a build without `SYSTEM_IMG`) a monitor comes up at 1080p
 at 60 Hz as before, and there is no Output Resolution or Audio Output: Android's own
 framework has only the up to three modes the composer lists. Of all this,
 only the driver's changes above apply there (the link check, the width limit,
-the interrupt guard, the hot-plug fix, fix E and fix F, the plain module
-`ffa6102f...`, which hasn't run on an RG Cube with the 1.2 system). The
+the interrupt guard, the hot-plug fix, fixes E, F and G, the plain module
+`2af6bc5d...`, which hasn't run on an RG Cube with the 1.2 system). The
 composer fix (SLEEP; CT4K has no effect there) and the charging fix are left
 out by default; `COMPOSER_FIX=1` or `CHARGE_FIX=1` puts them in, a
 combination never run on an RG Cube.

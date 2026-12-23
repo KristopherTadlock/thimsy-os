@@ -1113,10 +1113,11 @@ Result run(std::vector<Pair> pairs, const Hooks& h) {
                 const Pair& pr = pairs[it.pair];
                 if (skipped(pr) || (it.result != 0 && it.result != 4) || srcReal[it.pair].empty()) continue;
                 const std::string src = join(srcReal[it.pair], it.rel);
-                // Its copy must still be on the card, whole (pulled out meanwhile?).
+                // Its copy must still be on the card, whole (pulled out meanwhile?), and a file: a link's
+                // size is its target's name's length.
                 struct stat st, sst;
                 if (lstat(join(pr.dst, it.rel).c_str(), &st) != 0 || lstat(src.c_str(), &sst) != 0
-                    || (S_ISREG(sst.st_mode) && st.st_size != sst.st_size)) {
+                    || !S_ISREG(st.st_mode) || (S_ISREG(sst.st_mode) && st.st_size != sst.st_size)) {
                     dstMissing = true;
                     continue;
                 }
