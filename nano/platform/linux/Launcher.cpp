@@ -40,20 +40,20 @@
 #include <memory>
 #include <mutex>
 #include <set>
-#include <thread>
 #include <utility>
 #include <vector>
 
 #include <cutils/properties.h>
 #include <log/log.h>
-#include <nanocompat/nanocompat.h>
 
 #include "Emulators.h"        // emulatorDefinitions, deviceFacts
 #include "GamePause.h"        // stagePath, sendStageVerb: a failed switch closes the launch
 #include "NanoJson.h"
 #include "NanoLaunch.h"       // readLaunchFileId
 #include "NanoLaunchCommit.h"
+#include "NanoLaunchGuard.h"  // launchIsGame: what a failed switch is called
 #include "NanoLocaleCode.h"   // System Language, read as the menu reads it (S-17)
+#include "NanoMenuRowRules.h"  // quickResumeOn, the rule NanoMenu reads too
 #include "NanoMenuUtils.h"    // setLaunchRomPath, setLaunchGame
 #include "NanoOrientToken.h"  // orienttoken::resolve (parity item 20)
 #include "NanoPkgList.h"      // Dual-Stack Display's packages (CU-DUAL-PANEL-8)
@@ -61,6 +61,7 @@
 #include "NanoRaConfig.h"     // kRaConfigLock, the provisioning runs' lock
 #include "NanoSearchEngines.h"  // nanosearch: the browser's search engine (CU-BROWSER)
 #include "ShellGate.h"        // platformExecve
+#include "SysSeams.h"         // requestAndWait: the switch's "next"
 #include "display/Display.h"  // the docked keys (DISP-OUT)
 
 extern char** environ;
@@ -82,9 +83,10 @@ const char kAppendFile[] = "ra-append.cfg";
 const char kAutoconfigDir[] = "ra-autoconfig";
 const char kSdlRotateVar[] = "THIMSY_SDL_ROTATE";
 const char kQuickResumeKey[] = "persist.gammaos.nano.quick_resume";
-const char kLaunchResumeKey[] = "sys.thimsy.launch.resume";
 const char kQrClosedKey[] = "persist.thimsy.qr.closed";
 const char kLaunchAutosaveKey[] = "sys.thimsy.launch.autosave";
+const char kRetroarchAutoStateKey[] = "persist.thimsy.retroarch.autostate";
+const char kLaunchNextKindKey[] = "sys.thimsy.launch.next_kind";
 // padd reads the same key (PADD-ROUTER, padd_settings.d/router.inc): one spelling (wave 3 merge).
 const char* const kGameDefinitionKey = ::thimsy::padd::kGameDefinitionKey;
 
@@ -191,15 +193,26 @@ bool makeDirs(const std::string& path, std::string* error) {
 }
 
 // A small file's text (parked.json: a handful of entries), at most 64 KiB; false when it cannot be read.
-bool readSmallFile(const std::string& path, std::string* out) {
+bool readSmallFile(const std::string& path, std::string* out, size_t maxBytes = 64u << 10) {
     out->clear();
     FILE* f = fopen(path.c_str(), "re");
     if (f == nullptr) return false;
     char buf[4096];
     size_t n;
-    while ((n = fread(buf, 1, sizeof buf, f)) > 0 && out->size() < (64u << 10)) out->append(buf, n);
+    while ((n = fread(buf, 1, sizeof buf, f)) > 0 && out->size() < maxBytes) out->append(buf, n);
     fclose(f);
     return true;
+}
+
+// RetroArch's main config is read whole (nanoprovision's limit is 16 MB too; a real one is ~100 KB).
+constexpr size_t kMaxRetroarchConfig = 16u << 20;
+
+// path's last change ("<seconds>.<nanoseconds> <size>"), "" when it is not there.
+std::string fileStamp(const std::string& path) {
+    struct stat st;
+    if (stat(path.c_str(), &st) != 0) return std::string();
+    return std::to_string((long long)st.st_mtim.tv_sec) + "." + std::to_string((long)st.st_mtim.tv_nsec) + " " +
+           std::to_string((long long)st.st_size);
 }
 
 // text to path through a temporary file renamed over it, so a reader never sees half a file.
@@ -595,6 +608,16 @@ class LinuxLauncherImpl : public LinuxLauncher {
                               "launch_intent"}) {
             handshake.keys[std::string(kKeyPrefix) + k] = getProp((std::string(kKeyPrefix) + k).c_str());
         }
+        // The overlay names a RetroArch game's core only in launch_game_core (setLaunchGame): Android's
+        // start hands it over in its intent, and nothing there reads launch_core for such a launch.
+        std::string& core = handshake.keys[std::string(kKeyPrefix) + "launch_core"];
+        if (core.empty() && handshake.keys[std::string(kKeyPrefix) + "launch_app"] == kRetroarchPackage)
+            core = getProp((std::string(kKeyPrefix) + "launch_game_core").c_str());
+        // What the session calls it if it does not start: Nano's rule, not the session's (MIT; I5).
+        const std::string prefix = kKeyPrefix;
+        property_set(kLaunchNextKindKey, nanolaunchguard::launchIsGame(handshake.keys[prefix + "launch_app"],
+                                                                       handshake.keys[prefix + "launch_game"])
+                                             ? "game" : "app");
         const nanoplat::LaunchRequest request = requestFor(handshake);
         std::string why;
         if (!launch(request, &why)) {
@@ -697,9 +720,10 @@ class LinuxLauncherImpl : public LinuxLauncher {
         // Quick Resume (parity-07): the toggle and the Cap, as NanoMenu's mQuickResumeEnabled;
         // the one-shot resume flag, read and cleared so only this launch auto-loads; and the
         // graceful-close record cleared at every launch, so it always belongs to the last game.
-        const bool cap = options_.quickResumeCap ? options_.quickResumeCap()
-                                                 : nanoplat::get().has(nanoplat::Cap::QuickResume);
-        c.quickResume = property_get_bool(kQuickResumeKey, true) && cap;
+        android::menurows::RowCaps caps;
+        caps.quickResume = options_.quickResumeCap ? options_.quickResumeCap()
+                                                   : nanoplat::get().has(nanoplat::Cap::QuickResume);
+        c.quickResume = android::menurows::quickResumeOn(property_get_bool(kQuickResumeKey, true), caps);
         c.resumeLoad = getProp(kLaunchResumeKey) == "1";
         if (c.resumeLoad) property_set(kLaunchResumeKey, "");
         property_set(kQrClosedKey, "");
@@ -725,6 +749,7 @@ class LinuxLauncherImpl : public LinuxLauncher {
                       why.c_str());
         }
         if (!q.plan.retroarch) return true;
+        facts->userAutoState = keepUserAutoState(q.plan);
         const std::string autoconfig = options_.runDir + "/" + kAutoconfigDir;
         std::string why;
         if (!prepareAutoconfig(autoconfig, options_.shippedAutoconfigDir,
@@ -733,6 +758,26 @@ class LinuxLauncherImpl : public LinuxLauncher {
         if (!writeFileAtomic(options_.runDir + "/" + kAppendFile, retroarchAppend(q.plan, *facts, autoconfig), error))
             return false;
         return true;
+    }
+
+    // The user's own savestate_auto_save and _load for this launch, and the record the next launch reads
+    // them back with (CU-GROUP-PARITY-A-2): one small file read and one key, once a RetroArch launch.
+    AutoState keepUserAutoState(const LaunchPlan& plan) const {
+        const std::string cfg = plan.configMain.empty() ? options_.retroarchConfig : plan.configMain;
+        std::string text;
+        readSmallFile(cfg, &text, kMaxRetroarchConfig);   // no file yet: RetroArch's defaults, both off
+        const std::string stamp = fileStamp(cfg);
+        const AutoState user = userAutoState(autoStateIn(text), stamp, parseAutoStateRecord(getProp(kRetroarchAutoStateKey)));
+        AutoStateRecord next;
+        next.present = true;
+        next.user = user;
+        next.appended = appendedAutoState(plan, user);
+        next.stamp = stamp;
+        const std::string value = autoStateRecordText(next);
+        if (getProp(kRetroarchAutoStateKey) != value && property_set(kRetroarchAutoStateKey, value.c_str()) != 0)
+            ALOGW("%s could not be kept; RetroArch's own Auto Save and Auto Load may read as Quick Resume's",
+                  kRetroarchAutoStateKey);
+        return user;
     }
 
     // O1's hand-off: launch.json, then the session's request; Nano exits after this.
@@ -775,65 +820,14 @@ class LinuxLauncherImpl : public LinuxLauncher {
             options_.sessionRequest(verb);
             return true;  // test hook: no answer channel
         }
-        // Watch request (this thread's write gives the seq) and done (every answer while waiting).
-        struct Seen { std::mutex mu; std::string value; std::vector<std::string> answers; };
-        auto seen = std::make_shared<Seen>();
-        const std::thread::id me = std::this_thread::get_id();
-        const int doneId = nanocompat::addPropertyObserver(
-            "sys.thimsy.session.done", [seen](std::string_view, std::string_view v) {
-                if (v.empty()) return;
-                std::lock_guard<std::mutex> lock(seen->mu);
-                if (seen->answers.size() >= 64) seen->answers.erase(seen->answers.begin());
-                seen->answers.emplace_back(v);
-            });
-        const int reqId = nanocompat::addPropertyObserver(
-            "sys.thimsy.session.request", [seen, me, verb](std::string_view, std::string_view v) {
-                if (std::this_thread::get_id() != me) return;
-                const std::string suffix = ":" + verb;
-                if (v.size() <= suffix.size() ||
-                    v.compare(v.size() - suffix.size(), suffix.size(), suffix) != 0)
-                    return;
-                std::lock_guard<std::mutex> lock(seen->mu);
-                if (seen->value.empty()) seen->value = std::string(v);
-            });
-        controlkeys::sessionRequest(verb);
-        nanocompat::removePropertyObserver(reqId);
-        std::string written;
-        {
-            std::lock_guard<std::mutex> lock(seen->mu);
-            written = seen->value;
+        // The one wait on the session's answers (SysSeams.h). The caller is a worker thread.
+        std::string why;
+        switch (sysseams::requestAndWait(verb, 5000, &why)) {
+            case sysseams::Answer::Ok: return true;
+            case sysseams::Answer::Error: return fail(error, why);
+            case sysseams::Answer::Unanswered: break;
         }
-        const std::string seq =
-            written.size() > verb.size() + 1 ? written.substr(0, written.size() - verb.size() - 1) : std::string();
-        bool digits = !seq.empty();
-        for (char c : seq) digits = digits && c >= '0' && c <= '9';
-        if (!digits) {
-            nanocompat::removePropertyObserver(doneId);
-            return fail(error, "next request sequence not seen");
-        }
-        const std::string prefix = seq + ":";
-        for (int waited = 0;; waited += 100) {
-            std::vector<std::string> candidates;
-            {
-                std::lock_guard<std::mutex> lock(seen->mu);
-                candidates = seen->answers;
-            }
-            candidates.push_back(getProp("sys.thimsy.session.done"));
-            for (const std::string& done : candidates) {
-                if (done.compare(0, prefix.size(), prefix) != 0) continue;
-                nanocompat::removePropertyObserver(doneId);
-                if (done.compare(prefix.size(), std::string::npos, "ok") == 0) return true;
-                const std::string kError = "error:";
-                return fail(error, done.compare(prefix.size(), kError.size(), kError) == 0
-                                       ? done.substr(prefix.size() + kError.size())
-                                       : done.substr(prefix.size()));
-            }
-            if (waited >= 5000) {
-                nanocompat::removePropertyObserver(doneId);
-                return fail(error, "no answer to " + verb + " in 5 s");
-            }
-            usleep(100000);
-        }
+        return fail(error, "no answer to " + verb);
     }
 
     void note(const char* name, const std::string& full) {
@@ -1146,6 +1140,7 @@ bool planFor(const nanoplat::LaunchRequest& request, const std::vector<emudefs::
     if (!context.cardRoot.empty()) vars["card"] = context.cardRoot;
     if (!def->configHome.empty()) vars["home"] = def->configHome;
     if (!def->configMain.empty()) vars["config"] = def->configMain;
+    plan->configMain = def->configMain;
     if (!core.empty()) {
         const std::string file = emudefs::coreFileName(*entry, core);
         if (file.empty() || def->coreDir.empty())
@@ -1325,6 +1320,55 @@ std::string reservedDevice(const std::string& playerValue) {
     return lower(playerValue.substr(a + 1, 9)) + " " + name;
 }
 
+AutoState autoStateIn(const std::string& cfgText) {
+    AutoState s;
+    for (const std::string& raw : android::nanoprovision::toLines(cfgText)) {
+        const std::string line = android::nanoprovision::trim(raw);
+        const size_t eq = line.find('=');
+        if (line.empty() || line[0] == '#' || eq == std::string::npos) continue;
+        const std::string key = android::nanoprovision::trim(line.substr(0, eq));
+        if (key != "savestate_auto_save" && key != "savestate_auto_load") continue;
+        std::string value = android::nanoprovision::trim(line.substr(eq + 1));
+        if (value.size() >= 2 && value.front() == '"' && value.back() == '"') value = value.substr(1, value.size() - 2);
+        (key == "savestate_auto_save" ? s.save : s.load) = value == "true" || value == "1";
+    }
+    return s;
+}
+
+AutoState appendedAutoState(const LaunchPlan& plan, const AutoState& user) {
+    AutoState s;
+    s.save = plan.quickResume || user.save;
+    s.load = plan.resumeLoad || user.load;
+    return s;
+}
+
+AutoState userAutoState(const AutoState& file, const std::string& stamp, const AutoStateRecord& last) {
+    if (!last.present) return file;
+    // Untouched since that launch (RetroArch saved nothing): what it said then still holds.
+    if (!stamp.empty() && stamp == last.stamp) return last.user;
+    AutoState s;
+    s.save = file.save == last.appended.save ? last.user.save : file.save;
+    s.load = file.load == last.appended.load ? last.user.load : file.load;
+    return s;
+}
+
+std::string autoStateRecordText(const AutoStateRecord& r) {
+    if (!r.present) return std::string();
+    std::string t;
+    for (bool b : {r.user.save, r.user.load, r.appended.save, r.appended.load}) t += b ? '1' : '0';
+    return t + " " + r.stamp;
+}
+
+AutoStateRecord parseAutoStateRecord(const std::string& text) {
+    AutoStateRecord r;
+    if (text.size() < 5 || text[4] != ' ' || text.find_first_not_of("01") != 4) return r;
+    r.present = true;
+    r.user = AutoState{text[0] == '1', text[1] == '1'};
+    r.appended = AutoState{text[2] == '1', text[3] == '1'};
+    r.stamp = text.substr(5);
+    return r;
+}
+
 std::string retroarchAppend(const LaunchPlan& plan, const GameFacts& facts, const std::string& autoconfigDir) {
     std::string out =
             "# Thimsy Nano's settings for this launch only (LAUNCH-NANO; LIBRARY-FORMAT.md 4.17), read after\n"
@@ -1346,9 +1390,11 @@ std::string retroarchAppend(const LaunchPlan& plan, const GameFacts& facts, cons
     // W40-D2b (CU-W40-D2-4): the keys the image's RetroArch relies on, every launch.
     // Quick Resume (parity-07, CU-QUICK-RESUME-2): both keys at every launch, "false" too, since
     // config_save_on_exit may keep a value in retroarch.cfg; a kept auto load would load an older
-    // state at a normal launch (LIBRARY-FORMAT.md 4.17).
-    cfgLine(&out, "savestate_auto_save", plan.quickResume ? "true" : "false");
-    cfgLine(&out, "savestate_auto_load", plan.resumeLoad ? "true" : "false");
+    // state at a normal launch (LIBRARY-FORMAT.md 4.17). RetroArch's own Auto Save and Auto Load
+    // stay the user's: on when the user has them on (CU-GROUP-PARITY-A-2).
+    const AutoState autoState = appendedAutoState(plan, facts.userAutoState);
+    cfgLine(&out, "savestate_auto_save", autoState.save ? "true" : "false");
+    cfgLine(&out, "savestate_auto_load", autoState.load ? "true" : "false");
     cfgLine(&out, "stdin_cmd_enable", "true");
     cfgLine(&out, "video_driver", "gl");
     // The picture's turn. Where a display plane can do it the hook takes it from here and RetroArch draws an

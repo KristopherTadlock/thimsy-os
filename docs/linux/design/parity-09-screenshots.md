@@ -46,7 +46,7 @@ On a Linux device with two panels, the Control Center's Screenshot tile shows an
 
 - `canScreenshot()` returns `true`, as Android's does. The tile can only be shown over a hooked game (CU-DUAL-PANEL-7: `controlCenterActive()` needs the overlay to hold the bottom panel, which the session only leases for a game with the hook), so the capture always has a hook to ask. The seam header allows any thread and a key read at most; this reads nothing.
 - `screenshot()` does not block (the tap runs on the Control Center's touch path). It asks the overlay's plane connection for one shot (`DisplayOverlayPlane::requestShot()`, below) and returns. One shot at a time: a tap while one is pending is ignored and logged, as a second `screencap` would simply overwrite or race on Android.
-- Update the file comment (line 31). `platform/seams/ControlCenter.h:41-42` is on the Android surface: its Linux remark stays as it is, and the Linux note lives in `platform/linux/ControlCenter.cpp` (review of #130).
+- Update the file comment (line 31). `platform/seams/ControlCenter.h`'s Linux remark says where the picture comes from and where it goes; the details are in `platform/linux/ControlCenter.cpp`.
 
 ### 2. The hook's side (`linux/src/libthimsy-plane`, MIT)
 

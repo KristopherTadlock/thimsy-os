@@ -1,5 +1,5 @@
 # Linux: Button Map for the Flycast and Mupen64Plus standalones
-> Design only. Part of the Linux parity plan of 2026-12-20 (plan item 11 of 20). No code in this PR yet.
+> Implemented in #132 (DECISIONS.md CU-PARITY-11); device checks pending. Part of the Linux parity plan of 2026-12-20 (plan item 11 of 20).
 
 ## Problem
 

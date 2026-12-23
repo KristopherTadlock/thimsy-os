@@ -121,6 +121,9 @@ constexpr const char* kKeyQrClosed = "persist.thimsy.qr.closed";
 // launch; nano/platform/linux/Launcher.cpp), "0" otherwise; only then can a graceful close save.
 constexpr const char* kKeyLaunchAutosave = "sys.thimsy.launch.autosave";
 constexpr const char* kKeyShutdownStarted = "sys.thimsy.shutdown_started";
+// "app" or "game": what Nano's switch is starting, by Nano's own rule, for the launch_failed notice's
+// argument if it never does. Read and cleared at the launch's end.
+constexpr const char* kKeyLaunchNextKind = "sys.thimsy.launch.next_kind";
 // The running launch's package (launch.json's "package"), for padd's Back hold (KEEPRUN).
 constexpr const char* kKeyGamePackage = "sys.thimsy.game.package";
 // Keep Running (parity item 19): the parked launches, "<n>:<package>" comma-separated, oldest first,

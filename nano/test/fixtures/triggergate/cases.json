@@ -1,0 +1,143 @@
+{
+  "note": "An analog trigger as a press and during a hotkey chord (nano/NanoTriggerGate.h, ChordGate; docs/linux/design/parity-10-padd-triggers.md). Nano's NanoTriggerGate_test runs it on the header, thimsy-padd's trigger_gate_test on core/TriggerGate, and gammapad's host test can once it takes the header. sides: left and right; present: the pad has the axis; key: it sends a key for it itself. Values are 0..255. steps: axis (out: what games read on that side then), chord, claim, adopt, release; edges: the key edges made, in order (L or R, + pressed, - let go; none where absent); game: what games read on both sides after the step.",
+  "cases": [
+    {
+      "name": "a press at half travel, a release below three eighths",
+      "sides": [{"present": true, "key": false}, {"present": true, "key": false}],
+      "steps": [
+        {"do": "axis", "side": 1, "value": 127, "out": 127, "edges": []},
+        {"do": "axis", "side": 1, "value": 128, "out": 128, "edges": ["R+"]},
+        {"do": "axis", "side": 1, "value": 255, "out": 255, "edges": []},
+        {"do": "axis", "side": 1, "value": 96, "out": 96, "edges": []},
+        {"do": "axis", "side": 1, "value": 95, "out": 95, "edges": ["R-"]},
+        {"do": "axis", "side": 1, "value": 200, "out": 200, "edges": ["R+"]}
+      ]
+    },
+    {
+      "name": "a side that sends its key itself makes no edge",
+      "sides": [{"present": true, "key": true}, {"present": true, "key": false}],
+      "steps": [
+        {"do": "axis", "side": 0, "value": 255, "out": 255, "edges": []},
+        {"do": "axis", "side": 1, "value": 255, "out": 255, "edges": ["R+"]}
+      ]
+    },
+    {
+      "name": "a pull during the chord is the chord's, its tail too",
+      "sides": [{"present": true, "key": false}, {"present": true, "key": false}],
+      "steps": [
+        {"do": "chord", "on": true, "game": [0, 0]},
+        {"do": "axis", "side": 1, "value": 255, "out": 0, "edges": ["R+"]},
+        {"do": "chord", "on": false, "game": [0, 0]},
+        {"do": "axis", "side": 1, "value": 100, "out": 0, "edges": []},
+        {"do": "axis", "side": 1, "value": 95, "out": 95, "edges": ["R-"]},
+        {"do": "axis", "side": 1, "value": 200, "out": 200, "edges": ["R+"]}
+      ]
+    },
+    {
+      "name": "held before the chord: the game's",
+      "sides": [{"present": true, "key": false}, {"present": true, "key": false}],
+      "steps": [
+        {"do": "axis", "side": 1, "value": 200, "out": 200, "edges": ["R+"]},
+        {"do": "chord", "on": true, "game": [0, 200]},
+        {"do": "axis", "side": 1, "value": 100, "out": 100, "edges": []},
+        {"do": "chord", "on": false, "game": [0, 100]}
+      ]
+    },
+    {
+      "name": "held before, let go in the chord: the chord's from there",
+      "sides": [{"present": true, "key": false}, {"present": true, "key": false}],
+      "steps": [
+        {"do": "axis", "side": 1, "value": 200, "out": 200, "edges": ["R+"]},
+        {"do": "chord", "on": true, "game": [0, 200]},
+        {"do": "axis", "side": 1, "value": 0, "out": 0, "edges": ["R-"]},
+        {"do": "axis", "side": 1, "value": 200, "out": 0, "edges": ["R+"]},
+        {"do": "chord", "on": false, "game": [0, 0]},
+        {"do": "axis", "side": 1, "value": 0, "out": 0, "edges": ["R-"]},
+        {"do": "axis", "side": 1, "value": 200, "out": 200, "edges": ["R+"]}
+      ]
+    },
+    {
+      "name": "part pulled is not held",
+      "sides": [{"present": true, "key": false}, {"present": true, "key": false}],
+      "steps": [
+        {"do": "axis", "side": 1, "value": 76, "out": 76, "edges": []},
+        {"do": "chord", "on": true, "game": [0, 0]},
+        {"do": "axis", "side": 1, "value": 76, "out": 0, "edges": []},
+        {"do": "chord", "on": false, "game": [0, 76]}
+      ]
+    },
+    {
+      "name": "held back at the next chord too",
+      "sides": [{"present": true, "key": false}, {"present": true, "key": false}],
+      "steps": [
+        {"do": "chord", "on": true, "game": [0, 0]},
+        {"do": "axis", "side": 1, "value": 255, "out": 0, "edges": ["R+"]},
+        {"do": "chord", "on": false, "game": [0, 0]},
+        {"do": "chord", "on": true, "game": [0, 0]},
+        {"do": "axis", "side": 1, "value": 255, "out": 0, "edges": []},
+        {"do": "axis", "side": 1, "value": 0, "out": 0, "edges": ["R-"]},
+        {"do": "chord", "on": false, "game": [0, 0]},
+        {"do": "axis", "side": 1, "value": 200, "out": 200, "edges": ["R+"]}
+      ]
+    },
+    {
+      "name": "a claimed trigger is the chord's",
+      "sides": [{"present": true, "key": true}, {"present": true, "key": true}],
+      "steps": [
+        {"do": "axis", "side": 1, "value": 200, "out": 200, "edges": []},
+        {"do": "chord", "on": true, "game": [0, 200]},
+        {"do": "claim", "side": 1, "game": [0, 0]},
+        {"do": "axis", "side": 1, "value": 150, "out": 0, "edges": []},
+        {"do": "chord", "on": false, "game": [0, 0]},
+        {"do": "axis", "side": 1, "value": 95, "out": 95, "edges": []}
+      ]
+    },
+    {
+      "name": "a claim with no chord is nothing",
+      "sides": [{"present": true, "key": true}, {"present": true, "key": true}],
+      "steps": [
+        {"do": "axis", "side": 1, "value": 200, "out": 200, "edges": []},
+        {"do": "claim", "side": 1, "game": [0, 200]}
+      ]
+    },
+    {
+      "name": "a lost pad's keys are let go, quiet until pulled again",
+      "sides": [{"present": true, "key": false}, {"present": true, "key": false}],
+      "steps": [
+        {"do": "axis", "side": 0, "value": 255, "out": 255, "edges": ["L+"]},
+        {"do": "axis", "side": 1, "value": 255, "out": 255, "edges": ["R+"]},
+        {"do": "release", "edges": ["L-", "R-"]},
+        {"do": "axis", "side": 0, "value": 255, "out": 255, "edges": []},
+        {"do": "axis", "side": 0, "value": 0, "out": 0, "edges": []},
+        {"do": "axis", "side": 0, "value": 255, "out": 255, "edges": ["L+"]}
+      ]
+    },
+    {
+      "name": "adopted while pulled in a chord: the game's, unseen by the hotkeys",
+      "sides": [{"present": true, "key": false}, {"present": true, "key": false}],
+      "steps": [
+        {"do": "chord", "on": true, "game": [0, 0]},
+        {"do": "adopt", "side": 1, "value": 200, "game": [0, 200]},
+        {"do": "axis", "side": 1, "value": 0, "out": 0, "edges": []},
+        {"do": "axis", "side": 1, "value": 200, "out": 0, "edges": ["R+"]}
+      ]
+    },
+    {
+      "name": "a trigger the pad lacks",
+      "sides": [{"present": false, "key": false}, {"present": true, "key": false}],
+      "steps": [
+        {"do": "chord", "on": true, "game": [0, 0]},
+        {"do": "axis", "side": 0, "value": 200, "edges": []},
+        {"do": "chord", "on": false, "game": [0, 0]}
+      ]
+    },
+    {
+      "name": "a value outside the scale is held to it",
+      "sides": [{"present": true, "key": false}, {"present": true, "key": false}],
+      "steps": [
+        {"do": "axis", "side": 1, "value": 300, "out": 255, "edges": ["R+"]},
+        {"do": "axis", "side": 1, "value": -4, "out": 0, "edges": ["R-"]}
+      ]
+    }
+  ]
+}

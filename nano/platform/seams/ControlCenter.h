@@ -39,7 +39,9 @@
 //   come from device.json's panels.touch, by video port (ro.thimsy.device.panels.touch.<port>), the
 //   main panel's the top one as for the backlights; "" when the device names none.
 // - A screenshot of the panel the app or game is on: the firmware's `screencap` of the content
-//   display into /sdcard/Pictures/Screenshots. Linux has none yet, so the tile does not show.
+//   display into /sdcard/Pictures/Screenshots. Linux's is the plane hook's picture of the game's
+//   panel, written into Pictures/Screenshots of the internal storage by platform/linux/Screenshot.cpp
+//   (CU-SHOT-1).
 //
 // readVolume, readPanelVolumes, setVolume, setPanelVolumes and screenshot may fork a shell and wait
 // on a binder call on the firmware: a worker thread, or debounced (the Control Center sends a

@@ -271,11 +271,12 @@ void Merger::apply(const SourceEvent& ev) {
                 if (t.abs != ev.code) continue;
                 const int32_t v = scaleTrigger(t.range, ev.value);
                 const Input in{ev.source, static_cast<uint16_t>(kTriggerKeyBase + t.abs)};
-                if (!t.down && v >= kTriggerPress) {
-                    t.down = true;
+                const bool down = nanotrig::pressed(t.down, v, kTriggerPress, kTriggerRelease);
+                if (down == t.down) continue;
+                t.down = down;
+                if (down) {
                     held_.insert(in);
-                } else if (t.down && v < kTriggerRelease) {
-                    t.down = false;
+                } else {
                     held_.erase(in);
                     suppressed_.erase(in);
                     adopted_.erase(in);

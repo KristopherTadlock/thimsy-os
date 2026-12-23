@@ -57,6 +57,7 @@
 
 #include "NanoPadStandard.h"
 #include "NanoPadTransform.h"
+#include "NanoTriggerGate.h"
 #include "core/Calibrate.h"
 #include "core/PadSpec.h"
 #include "core/Xform.h"
@@ -123,8 +124,8 @@ Layout computeLayout(const PadSpec& spec, const std::vector<std::optional<Source
 
 // An analog trigger of a merged pad on a layout with no analog trigger axis: a key, pressed at
 // kTriggerPress of the travel and let go below kTriggerRelease (out of kTriggerMax).
-constexpr int32_t kTriggerPress = 128;
-constexpr int32_t kTriggerRelease = 96;
+constexpr int32_t kTriggerPress = nanotrig::pressPoint(kTriggerMin, kTriggerMax);      // 128
+constexpr int32_t kTriggerRelease = nanotrig::releasePoint(kTriggerMin, kTriggerMax);  // 96
 // The input code standing for such a trigger's key (kTriggerKeyBase + its ABS_ code): above KEY_MAX,
 // so it is never a real key.
 constexpr uint16_t kTriggerKeyBase = 0x300;
