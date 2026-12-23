@@ -178,6 +178,21 @@ Bytes coloursOf(int version, const std::vector<Colour>& colours, int page = 1) {
     return segment(0x12, b, page);
 }
 
+// The canvas regions are placed on; with x or y, in a window of it.
+Bytes canvasOf(int version, int w, int h, int x = 0, int y = 0) {
+    const bool window = x > 0 || y > 0;
+    Bytes b = {(uint8_t)((version << 4) | (window ? 0x08 : 0x00))};
+    put16(b, w - 1);
+    put16(b, h - 1);
+    if (window) {
+        put16(b, x);
+        put16(b, w - 1);
+        put16(b, y);
+        put16(b, h - 1);
+    }
+    return segment(0x14, b);
+}
+
 // An object: its top field's pixel data, used for both fields.
 Bytes objectOf(int id, const Bytes& field, int page = 1) {
     Bytes b;
@@ -304,6 +319,75 @@ TEST(NanoDvbSub, SubtitlesOutOfOrderAreSorted) {
     EXPECT_EQ(sub.regions()[1].x, 5);
 }
 
+TEST(NanoDvbSub, ASubtitleGoesWhenItsTimeIsOut) {
+    Ts ts;
+    ts.program(kUsual);
+    ts.video(kBroadcast);
+    const auto shownFor = [](int version, int timeout) {
+        Bytes s = pageOf(version, {{0, version, 0}}, timeout, true);
+        append(s, regionOf(0, version, 8, 4));
+        return s;
+    };
+    ts.subtitle(kBroadcast + 1 * kSecond, shownFor(1, 2));
+    ts.subtitle(kBroadcast + 90 * kSecond, shownFor(2, 20));
+    ts.subtitle(kBroadcast + 95 * kSecond, shownFor(3, 0));       // says no time
+    const Recording rec(ts.out);
+    NanoDvbSub sub;
+    ASSERT_TRUE(sub.open(rec.path(), kSubPid));
+    ASSERT_EQ(sub.regions().size(), 3u);
+    EXPECT_DOUBLE_EQ(sub.regions()[0].endSec, 3.0);
+    EXPECT_DOUBLE_EQ(sub.regions()[1].endSec, 95.0);
+    EXPECT_DOUBLE_EQ(sub.regions()[2].endSec, 103.0);
+}
+
+// Broadcasters send a page again for those who tune in later.
+TEST(NanoDvbSub, APageSentAgainStaysAndIsKeptOnce) {
+    Ts ts;
+    ts.program(kUsual);
+    ts.video(kBroadcast);
+    for (const int at : {1, 5}) {
+        Bytes s = pageOf(1, {{0, 0, 0}}, 5, at == 1);
+        append(s, regionOf(0, 1, 8, 4));
+        ts.subtitle(kBroadcast + at * kSecond, s);
+    }
+    const Recording rec(ts.out);
+    NanoDvbSub sub;
+    ASSERT_TRUE(sub.open(rec.path(), kSubPid));
+    ASSERT_EQ(sub.regions().size(), 1u);
+    EXPECT_DOUBLE_EQ(sub.regions()[0].startSec, 1.0);
+    EXPECT_DOUBLE_EQ(sub.regions()[0].endSec, 10.0);
+}
+
+TEST(NanoDvbSub, ARegionMayChangeUnderTheSamePage) {
+    Ts ts;
+    ts.program(kUsual);
+    ts.video(kBroadcast);
+    ts.subtitle(kBroadcast + 1 * kSecond, subtitleAt(1, 0, 0, 8, 4));
+    Bytes s = pageOf(1, {{0, 0, 0}});
+    append(s, regionOf(0, 2, 8, 6));
+    ts.subtitle(kBroadcast + 3 * kSecond, s);
+    const Recording rec(ts.out);
+    NanoDvbSub sub;
+    ASSERT_TRUE(sub.open(rec.path(), kSubPid));
+    ASSERT_EQ(sub.regions().size(), 2u);
+    EXPECT_EQ(sub.regions()[0].h, 4);
+    EXPECT_DOUBLE_EQ(sub.regions()[0].endSec, 3.0);
+    EXPECT_EQ(sub.regions()[1].h, 6);
+}
+
+TEST(NanoDvbSub, OneSubtitleMayComeInTwoPieces) {
+    Ts ts;
+    ts.program(kUsual);
+    ts.video(kBroadcast);
+    ts.subtitle(kBroadcast + kSecond, pageOf(1, {{0, 0, 0}}, 60, true));
+    ts.subtitle(kBroadcast + kSecond, regionOf(0, 1, 8, 4));
+    const Recording rec(ts.out);
+    NanoDvbSub sub;
+    ASSERT_TRUE(sub.open(rec.path(), kSubPid));
+    ASSERT_EQ(sub.regions().size(), 1u);
+    EXPECT_DOUBLE_EQ(sub.regions()[0].startSec, 1.0);
+}
+
 // ---- which stream ----
 
 TEST(NanoDvbSub, OtherPrivateStreamsAreNotSubtitles) {
@@ -336,7 +420,40 @@ TEST(NanoDvbSub, AFileThatIsNoTransportStreamHasNone) {
     EXPECT_EQ(probed(none), -1);
 }
 
+// Two languages in one stream use the same region numbers, each on its own page.
+TEST(NanoDvbSub, OfTwoLanguagesInOneStreamTheFirstShows) {
+    Ts ts;
+    ts.program({{0x02, kVideoPid, {}},
+                {0x06, kSubPid, {0x59, 16, 'e', 'n', 'g', 0x10, 0, 1, 0, 1, 'd', 'e', 'u', 0x10, 0, 2, 0, 2}}});
+    ts.video(kBroadcast);
+    Bytes s;
+    for (const int page : {1, 2}) {
+        append(s, pageOf(1, {{0, page, 0}}, 60, true, page));
+        append(s, regionOf(0, 1, 8, 4, {}, page));
+    }
+    ts.subtitle(kBroadcast + kSecond, s);
+    const Recording rec(ts.out);
+    NanoDvbSub sub;
+    ASSERT_TRUE(sub.open(rec.path(), kSubPid));
+    ASSERT_EQ(sub.regions().size(), 1u);
+    EXPECT_EQ(sub.regions()[0].x, 1);
+}
+
 // ---- damaged recordings ----
+
+// Read past its end, the page would have no regions and clear the screen.
+TEST(NanoDvbSub, ASegmentCutOffChangesNothing) {
+    Ts ts;
+    ts.program(kUsual);
+    ts.video(kBroadcast);
+    ts.subtitle(kBroadcast + 1 * kSecond, subtitleAt(1, 0, 0));
+    ts.subtitle(kBroadcast + 3 * kSecond, {0x0f, 0x10, 0, 1, 0, 50, 60, 0x20});
+    const Recording rec(ts.out);
+    NanoDvbSub sub;
+    ASSERT_TRUE(sub.open(rec.path(), kSubPid));
+    ASSERT_EQ(sub.regions().size(), 1u);
+    EXPECT_DOUBLE_EQ(sub.regions()[0].endSec, 61.0);
+}
 
 TEST(NanoDvbSub, PacketsAreFoundAgainAfterMissingBytes) {
     Ts ts;
@@ -400,9 +517,8 @@ TEST(NanoDvbSub, APictureIsPaintedAsItWasSent) {
         ASSERT_EQ(sub.regions().size(), 1u);
         const NanoDvbSub::Region& r = sub.regions()[0];
         const Pixel black = pixel(r, 0, 0), white = pixel(r, 2, 4);
-        EXPECT_NE(black, white);
-        EXPECT_EQ(black[3], 255);
-        EXPECT_EQ(white[3], 255);
+        EXPECT_EQ(black, (Pixel{0, 0, 0, 255}));                      // sent as 16, video's black
+        EXPECT_EQ(white, (Pixel{255, 255, 255, 255}));                // sent as 235, video's white
         EXPECT_EQ(pixel(r, 1, 4), black);
         EXPECT_EQ(pixel(r, 3, 4), black);
         EXPECT_EQ(pixel(r, 4, 4), white);
@@ -412,6 +528,66 @@ TEST(NanoDvbSub, APictureIsPaintedAsItWasSent) {
         EXPECT_EQ(pixel(r, 719, 79), black);
         EXPECT_LT(r.runs.size(), 4000u);                              // of 57600 pixels
     }
+}
+
+// The table's two bytes would otherwise be read as pixels and a line's end.
+TEST(NanoDvbSub, AMapTableIsNoPicture) {
+    Ts ts;
+    ts.program(kUsual);
+    ts.video(kBroadcast);
+    Bytes s = pageOf(1, {{0, 0, 0}}, 60, true);
+    append(s, regionOf(0, 1, 8, 4, {{7, 0, 0}}));
+    append(s, coloursOf(1, {{1, 16, 128, 128, 0}, {2, 235, 128, 128, 0}}));
+    append(s, objectOf(7, {0x20, 0x11, 0xf0, 0x11, 0x20, 0x00, 0xf0}));
+    ts.subtitle(kBroadcast + kSecond, s);
+    const Recording rec(ts.out);
+    NanoDvbSub sub;
+    ASSERT_TRUE(sub.open(rec.path(), kSubPid));
+    ASSERT_EQ(sub.regions().size(), 1u);
+    EXPECT_EQ(pixel(sub.regions()[0], 0, 0), (Pixel{255, 255, 255, 255}));
+    EXPECT_EQ(pixel(sub.regions()[0], 1, 0), (Pixel{0, 0, 0, 255}));
+    EXPECT_EQ(pixel(sub.regions()[0], 0, 2), (Pixel{0, 0, 0, 255}));
+}
+
+// Colour 1 is red in both of the standard's tables, three quarters transparent in the large one.
+TEST(NanoDvbSub, WithoutAColourTableTheStandardsColoursShow) {
+    for (const int depth : {k16Colours, k256Colours}) {
+        Ts ts;
+        ts.program(kUsual);
+        ts.video(kBroadcast);
+        Bytes s = pageOf(1, {{0, 0, 0}}, 60, true);
+        append(s, regionOf(0, 1, 8, 4, {}, 1, depth));
+        ts.subtitle(kBroadcast + kSecond, s);
+        const Recording rec(ts.out);
+        NanoDvbSub sub;
+        ASSERT_TRUE(sub.open(rec.path(), kSubPid));
+        ASSERT_EQ(sub.regions().size(), 1u);
+        const uint8_t alpha = depth == k16Colours ? 255 : 63;
+        EXPECT_EQ(pixel(sub.regions()[0], 0, 0), (Pixel{255, 0, 0, alpha}));
+    }
+}
+
+TEST(NanoDvbSub, TheCanvasHoldsForTheSetsAfterIt) {
+    Ts ts;
+    ts.program(kUsual);
+    ts.video(kBroadcast);
+    ts.subtitle(kBroadcast + 1 * kSecond, subtitleAt(1, 5, 0));
+    Bytes hd = canvasOf(1, 1920, 1080, 10, 20);
+    append(hd, subtitleAt(2, 5, 0));
+    ts.subtitle(kBroadcast + 2 * kSecond, hd);
+    ts.subtitle(kBroadcast + 3 * kSecond, subtitleAt(3, 6, 0));
+    const Recording rec(ts.out);
+    NanoDvbSub sub;
+    ASSERT_TRUE(sub.open(rec.path(), kSubPid));
+    ASSERT_EQ(sub.regions().size(), 3u);
+    EXPECT_EQ(sub.regions()[0].canvasW, 720);
+    EXPECT_EQ(sub.regions()[0].canvasH, 576);
+    EXPECT_EQ(sub.regions()[1].canvasW, 1920);
+    EXPECT_EQ(sub.regions()[1].x, 15);
+    EXPECT_EQ(sub.regions()[1].y, 20);
+    EXPECT_EQ(sub.regions()[2].canvasW, 1920);
+    EXPECT_EQ(sub.regions()[2].canvasH, 1080);
+    EXPECT_EQ(sub.regions()[2].x, 16);
 }
 
 TEST(NanoDvbSub, ARegionNoScreenCouldShowIsLeftOut) {

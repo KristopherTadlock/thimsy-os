@@ -20,17 +20,13 @@ namespace {
 class BitReader {
 public:
     BitReader(const uint8_t* data, size_t len)
-        : mStart(data), mEnd(data + len), mLen(len) {}
+        : mStart(data), mLen(len) {}
 
-    // Total bytes in the buffer.
-    size_t bytes() const { return mLen; }
+    // Whole bytes not yet read.
+    size_t left() const { return mLen - std::min(mLen, (mBitPos + 7) / 8); }
 
-    // Current bit position from the start (in bits).
-    size_t pos() const { return mBitPos; }
-
-    // Pointer to the start of the buffer (for object-data field slicing).
-    const uint8_t* start() const { return mStart; }
-    const uint8_t* end() const { return mEnd; }
+    // The next byte (for object-data field slicing); byte-aligned positions only.
+    const uint8_t* here() const { return mStart + mBitPos / 8; }
 
     bool eof() const { return (mBitPos >> 3) >= mLen; }
 
@@ -62,7 +58,6 @@ public:
 
 private:
     const uint8_t* mStart;
-    const uint8_t* mEnd;
     size_t mLen;
     size_t mBitPos = 0;
 };
@@ -71,16 +66,14 @@ private:
 // DVB subtitle decoder state model (mirrors VLC's decoder_sys_t).
 // ---------------------------------------------------------------------------
 
-struct Color {  // a single CLUT entry stored as YCbCr + transparency
-    uint8_t Y = 0, Cr = 0, Cb = 0, T = 0xff;
-};
+using Rgba = std::array<uint8_t, 4>;   // straight alpha
 
 struct Clut {
     int id = 0;
     int version = -1;
-    Color c2b[4];
-    Color c4b[16];
-    Color c8b[256];
+    std::array<Rgba, 4> c2b{};
+    std::array<Rgba, 16> c4b{};
+    std::array<Rgba, 256> c8b{};
 };
 
 struct ObjectDef {
@@ -124,8 +117,7 @@ struct Display {
     int version = 0xff;
     int widthMinus1 = 720 - 1;
     int heightMinus1 = 576 - 1;
-    bool windowed = false;
-    int x = 0, y = 0, maxX = 0, maxY = 0;
+    int x = 0, y = 0;   // the window regions are placed in
 };
 
 // Segment types (EN 300-743 table 2).
@@ -154,53 +146,39 @@ public:
     // Output produced for one completed display set.
     struct DisplaySet {
         double pts = 0;
+        double until = 0;   // when it goes even if no other set comes: kNoEnd without a time-out
         std::vector<NanoDvbSub::Region> regions;  // empty = clearing display set
     };
 
-    explicit DvbSubDecoder(const std::atomic<bool>* abort) : mAbort(abort) {
+    static constexpr double kNoEnd = 1e18;
+
+    // `pages`: the page numbers to read, or -1 for all.
+    DvbSubDecoder(const int (&pages)[2], const std::atomic<bool>* abort)
+        : mPageIds{pages[0], pages[1]}, mAbort(abort) {
         defaultClutInit();
-        defaultDdsInit();
     }
 
     // Nothing more is wanted: cancelled, or the timeline has all the memory it may have.
     bool done() const { return mHeld > kMaxTimelineBytes || (mAbort && mAbort->load()); }
 
-    int displayWidth() const { return mDisplay.widthMinus1 + 1; }
-    int displayHeight() const { return mDisplay.heightMinus1 + 1; }
-
     // Feed one DVB subtitle PES payload (starting at data_identifier) plus its
-    // presentation time in seconds. Appends at most one DisplaySet to out.
+    // presentation time in seconds. The page as it is after it goes to out.
     void decode(const uint8_t* buf, size_t len, double ptsSec,
                 std::vector<DisplaySet>& out) {
-        if (len < 2) return;
-
-        // A change of PTS means a new display set; reset the DDS to SD default
-        // (VLC does this: a new PTS is a good sign we may get a fresh DDS).
-        if (mHasPts && ptsSec != mPts) defaultDdsInit();
-        mPts = ptsSec;
-        mHasPts = true;
-
         BitReader bs(buf, len);
         if (bs.read(8) != 0x20) return;  // data_identifier
         if (bs.read(8) != 0x00) return;  // subtitle_stream_id
 
-        mPageUpdated = false;
+        bool news = false;
+        while (!done() && bs.read(8) == 0x0f && decodeSegment(bs, news)) {}
 
-        uint32_t sync = bs.read(8);
-        while (sync == 0x0f && !done()) {
-            decodeSegment(bs);
-            sync = bs.read(8);
-        }
-        // End marker: (sync & 0x3f) == 0x3f, i.e. 0xff.
-
-        // VLC renders when a page exists and was (re)composed in this packet.
-        if (mHasPage && mPageUpdated) {
-            DisplaySet ds;
-            ds.pts = mPts;
-            render(ds);
-            mHeld += bytesOf(ds);
-            out.push_back(std::move(ds));
-        }
+        // Not only a new page version counts: regions, colours and objects can change under the same one.
+        if (!mHasPage || !news) return;
+        DisplaySet ds;
+        ds.pts = ptsSec;
+        ds.until = mPage.timeout > 0 ? ptsSec + mPage.timeout : kNoEnd;
+        render(ds);
+        add(std::move(ds), out);
     }
 
 private:
@@ -210,57 +188,56 @@ private:
         return n;
     }
 
-    // ----- default CLUTs (EN 300-743 section 10), as in VLC ------------------
-    static int16_t rgbToY(int r, int g, int b) { return (int16_t)((77 * r + 150 * g + 29 * b) / 256); }
-    static int16_t rgbToU(int r, int g, int b) { return (int16_t)((-44 * r - 87 * g + 131 * b) / 256); }
-    static int16_t rgbToV(int r, int g, int b) { return (int16_t)((131 * r - 110 * g - 21 * b) / 256); }
-
-    void defaultClutInit() {
-        // 4-entry CLUT.
-        for (int i = 0; i < 4; i++) {
-            int R = 0, G = 0, B = 0, T = 0;
-            if (!(i & 0x2) && !(i & 0x1)) T = 0xFF;
-            else if (!(i & 0x2) && (i & 0x1)) R = G = B = 0xFF;
-            else if ((i & 0x2) && !(i & 0x1)) R = G = B = 0;
-            else R = G = B = 0x7F;
-            mDefaultClut.c2b[i].Y  = (uint8_t)rgbToY(R, G, B);
-            mDefaultClut.c2b[i].Cb = (uint8_t)rgbToV(R, G, B);  // note: VLC stores V into Cb here
-            mDefaultClut.c2b[i].Cr = (uint8_t)rgbToU(R, G, B);  // and U into Cr (matches VLC source)
-            mDefaultClut.c2b[i].T  = (uint8_t)T;
-        }
-        // 16-entry CLUT.
-        for (int i = 0; i < 16; i++) {
-            int R = 0, G = 0, B = 0, T = 0;
-            if (!(i & 0x8)) {
-                if (!(i & 0x4) && !(i & 0x2) && !(i & 0x1)) {
-                    T = 0xFF;
-                } else {
-                    R = (i & 0x1) ? 0xFF : 0;
-                    G = (i & 0x2) ? 0xFF : 0;
-                    B = (i & 0x4) ? 0xFF : 0;
-                }
-            } else {
-                R = (i & 0x1) ? 0x7F : 0;
-                G = (i & 0x2) ? 0x7F : 0;
-                B = (i & 0x4) ? 0x7F : 0;
-            }
-            mDefaultClut.c4b[i].Y  = (uint8_t)rgbToY(R, G, B);
-            mDefaultClut.c4b[i].Cr = (uint8_t)rgbToV(R, G, B);
-            mDefaultClut.c4b[i].Cb = (uint8_t)rgbToU(R, G, B);
-            mDefaultClut.c4b[i].T  = (uint8_t)T;
-        }
-        // 256-entry CLUT: VLC memsets to 0xFF (opaque white-ish placeholder).
-        for (int i = 0; i < 256; i++) {
-            mDefaultClut.c8b[i].Y = mDefaultClut.c8b[i].Cr =
-                mDefaultClut.c8b[i].Cb = mDefaultClut.c8b[i].T = 0xFF;
-        }
+    static bool samePicture(const DisplaySet& a, const DisplaySet& b) {
+        return a.regions.size() == b.regions.size() &&
+               std::equal(a.regions.begin(), a.regions.end(), b.regions.begin(),
+                          [](const NanoDvbSub::Region& p, const NanoDvbSub::Region& q) {
+                              return p.x == q.x && p.y == q.y && p.w == q.w && p.h == q.h &&
+                                     p.canvasW == q.canvasW && p.canvasH == q.canvasH &&
+                                     p.palette == q.palette && p.runs == q.runs;
+                          });
     }
 
-    void defaultDdsInit() {
-        mDisplay.version = 0xff;  // an invalid version so it is always different
-        mDisplay.widthMinus1 = 720 - 1;
-        mDisplay.heightMinus1 = 576 - 1;
-        mDisplay.windowed = false;
+    void add(DisplaySet&& ds, std::vector<DisplaySet>& out) {
+        if (!out.empty() && out.back().pts == ds.pts) {   // one set in several PES: the later has all of it
+            mHeld -= bytesOf(out.back());
+            out.pop_back();
+        }
+        if (!out.empty() && out.back().pts <= ds.pts && ds.pts <= out.back().until &&
+            samePicture(out.back(), ds)) {                // sent again for those who tuned in later
+            out.back().until = std::max(out.back().until, ds.until);
+            return;
+        }
+        mHeld += bytesOf(ds);
+        out.push_back(std::move(ds));
+    }
+
+    // ----- default CLUTs (EN 300-743 section 10), given there as RGB ----------
+    static Rgba rgba(int r, int g, int b, int a) {
+        return {(uint8_t)r, (uint8_t)g, (uint8_t)b, (uint8_t)a};
+    }
+
+    void defaultClutInit() {   // colour 0 is transparent in each
+        mDefaultClut.c2b[1] = rgba(255, 255, 255, 255);
+        mDefaultClut.c2b[2] = rgba(0, 0, 0, 255);
+        mDefaultClut.c2b[3] = rgba(127, 127, 127, 255);
+        for (int i = 1; i < 16; i++) {
+            const int on = i < 8 ? 255 : 127;
+            mDefaultClut.c4b[(size_t)i] = rgba((i & 1) ? on : 0, (i & 2) ? on : 0, (i & 4) ? on : 0, 255);
+        }
+        for (int i = 1; i < 256; i++) {
+            if (i < 8) {
+                mDefaultClut.c8b[(size_t)i] = rgba((i & 1) ? 255 : 0, (i & 2) ? 255 : 0, (i & 4) ? 255 : 0, 63);
+                continue;
+            }
+            const bool upper = (i & 0x80) != 0, eighth = (i & 0x08) != 0;
+            const int base = upper && !eighth ? 127 : 0;
+            const int low = upper ? 43 : 85, high = upper ? 85 : 170;
+            const auto part = [&](int bit) {
+                return base + ((i & bit) ? low : 0) + ((i & (bit << 4)) ? high : 0);
+            };
+            mDefaultClut.c8b[(size_t)i] = rgba(part(1), part(2), part(4), !upper && eighth ? 127 : 255);
+        }
     }
 
     void freeAll() {
@@ -280,25 +257,31 @@ private:
     }
 
     // ----- segment dispatch -------------------------------------------------
-    void decodeSegment(BitReader& bs) {
-        int type = (int)bs.read(8);
-        bs.read(16);  // page_id - we accept any page id (single-program file)
-        int size = (int)bs.read(16);
+    // Reads one segment, within its own length. Sets `news` when it says something of the page's picture.
+    // False when the segment is cut off: the rest of the PES is not there.
+    bool decodeSegment(BitReader& bs, bool& news) {
+        const int type = (int)bs.read(8);
+        const int page = (int)bs.read(16);
+        const size_t size = bs.read(16);
+        if (size > bs.left()) return false;
+        BitReader seg(bs.here(), size);
+        bs.skipBytes(size);
+        if (mPageIds[0] >= 0 && page != mPageIds[0] && page != mPageIds[1]) return true;   // another language
 
         switch (type) {
-            case ST_PAGE_COMPOSITION:   decodePageComposition(bs, size); break;
-            case ST_REGION_COMPOSITION: decodeRegionComposition(bs, size); break;
-            case ST_CLUT_DEFINITION:    decodeClut(bs, size); break;
-            case ST_OBJECT_DATA:        decodeObject(bs, size); break;
-            case ST_DISPLAY_DEFINITION: decodeDisplayDefinition(bs, size); break;
-            case ST_ALTERNATE_CLUT:     bs.skipBytes(size); break;  // 10-bit/HDR not needed
-            case ST_ENDOFDISPLAY:       bs.skipBytes(size); break;
-            case ST_STUFFING:           bs.skipBytes(size); break;
-            default:                    bs.skipBytes(size); break;
+            case ST_PAGE_COMPOSITION:   if (decodePageComposition(seg)) news = true; break;
+            case ST_REGION_COMPOSITION: if (decodeRegionComposition(seg)) news = true; break;
+            case ST_CLUT_DEFINITION:    if (decodeClut(seg)) news = true; break;
+            case ST_OBJECT_DATA:        if (decodeObject(seg)) news = true; break;
+            case ST_DISPLAY_DEFINITION: decodeDisplayDefinition(seg); break;
+            default:                    break;   // end of display set, stuffing, 10-bit colours
         }
+        return true;
     }
 
-    void decodePageComposition(BitReader& bs, int segLen) {
+    // Each of these reads one segment; false when it is too short to be one.
+    bool decodePageComposition(BitReader& bs) {
+        if (bs.left() < 2) return false;
         int timeout = (int)bs.read(8);
         int version = (int)bs.read(4);
         int state = (int)bs.read(2);
@@ -309,22 +292,16 @@ private:
             freeAll();
         }
 
-        // Version unchanged: nothing to do.
-        if (mHasPage && mPage.version == version) {
-            bs.skipBytes(segLen - 2);
-            return;
-        }
+        // Version unchanged: the same page again.
+        if (mHasPage && mPage.version == version) return true;
 
         // New version: drop the old region defs.
         mPage.regionDefs.clear();
         mPage.version = version;
         mPage.timeout = timeout;
         mHasPage = true;
-        mPageUpdated = true;
 
-        int n = (segLen - 2) / 6;
-        if (n <= 0) return;
-        for (int i = 0; i < n; i++) {
+        while (bs.left() >= 6) {
             RegionDef rd;
             rd.id = (int)bs.read(8);
             bs.skip(8);  // reserved
@@ -334,17 +311,16 @@ private:
             for (const auto& other : mPage.regionDefs) listed = listed || other.id == rd.id;
             if (!listed) mPage.regionDefs.push_back(rd);
         }
+        return true;
     }
 
-    void decodeRegionComposition(BitReader& bs, int segLen) {
+    bool decodeRegionComposition(BitReader& bs) {
+        if (bs.left() < 10) return false;
         int id = (int)bs.read(8);
         int version = (int)bs.read(4);
 
         Region* region = findRegion(id);
-        if (region && region->version == version) {
-            bs.skip(8 * (segLen - 1) - 4);
-            return;
-        }
+        if (region && region->version == version) return true;
         if (!region) {
             mRegions.emplace_back();
             region = &mRegions.back();
@@ -396,8 +372,7 @@ private:
         region->clut = clut;
 
         // Object definitions follow (6 or 8 bytes each).
-        int processed = 10;
-        while (processed < segLen) {
+        while (bs.left() >= 6) {
             ObjectDef o;
             o.id = (int)bs.read(16);
             o.type = (int)bs.read(2);
@@ -405,25 +380,19 @@ private:
             o.x = (int)bs.read(12);
             bs.skip(4);  // reserved
             o.y = (int)bs.read(12);
-            processed += 6;
-            if (o.type == 0x01 || o.type == 0x02) {  // basic char / composite string
-                bs.read(8);  // fg pixel code
-                bs.read(8);  // bg pixel code
-                processed += 2;
-            }
+            if (o.type == 0x01 || o.type == 0x02) bs.skip(16);  // character(s): fg and bg pixel code
             region->objects.push_back(o);
         }
+        return true;
     }
 
-    void decodeClut(BitReader& bs, int segLen) {
+    bool decodeClut(BitReader& bs) {
+        if (bs.left() < 2) return false;
         int id = (int)bs.read(8);
         int version = (int)bs.read(4);
 
         Clut* clut = findClut(id);
-        if (clut && clut->version == version) {
-            bs.skip(8 * segLen - 12);
-            return;
-        }
+        if (clut && clut->version == version) return true;
         if (!clut) {
             mCluts.emplace_back();
             clut = &mCluts.back();
@@ -431,137 +400,98 @@ private:
 
         // Initialise to the default CLUT, then apply the entries (VLC resets
         // the CLUT to the default before parsing a new version).
-        std::memcpy(clut->c2b, mDefaultClut.c2b, sizeof(clut->c2b));
-        std::memcpy(clut->c4b, mDefaultClut.c4b, sizeof(clut->c4b));
-        std::memcpy(clut->c8b, mDefaultClut.c8b, sizeof(clut->c8b));
-
+        *clut = mDefaultClut;
         clut->id = id;
         clut->version = version;
         bs.skip(4);  // reserved
 
-        int processed = 2;
-        while (processed < segLen) {
-            int cid = (int)bs.read(8);
+        while (bs.left() >= 4) {
+            const size_t cid = bs.read(8);
             int type = (int)bs.read(3);
             bs.skip(4);
             bool fullRange = bs.read(1) != 0;
-            uint8_t y, cr, cb, t;
+            int y, cr, cb, t;
             if (fullRange) {
-                y  = (uint8_t)bs.read(8);
-                cr = (uint8_t)bs.read(8);
-                cb = (uint8_t)bs.read(8);
-                t  = (uint8_t)bs.read(8);
-                processed += 6;
+                if (bs.left() < 4) break;
+                y  = (int)bs.read(8);
+                cr = (int)bs.read(8);
+                cb = (int)bs.read(8);
+                t  = (int)bs.read(8);
             } else {
-                y  = (uint8_t)(bs.read(6) << 2);
-                cr = (uint8_t)(bs.read(4) << 4);
-                cb = (uint8_t)(bs.read(4) << 4);
-                t  = (uint8_t)(bs.read(2) << 6);
-                processed += 4;
+                y  = (int)bs.read(6) << 2;
+                cr = (int)bs.read(4) << 4;
+                cb = (int)bs.read(4) << 4;
+                t  = (int)bs.read(2) << 6;
             }
-            // VLC: luma 0 is treated as fully transparent.
-            if (y == 0) { cr = cb = 0; t = 0xff; }
-
-            if ((type & 0x04) && cid < 4) {
-                clut->c2b[cid] = {y, cr, cb, t};
-            }
-            if ((type & 0x02) && cid < 16) {
-                clut->c4b[cid] = {y, cr, cb, t};
-            }
-            if (type & 0x01) {
-                clut->c8b[cid] = {y, cr, cb, t};
-            }
+            const Rgba colour = ycbcrToRgba(y, cr, cb, t);
+            if ((type & 0x04) && cid < 4) clut->c2b[cid] = colour;
+            if ((type & 0x02) && cid < 16) clut->c4b[cid] = colour;
+            if (type & 0x01) clut->c8b[cid] = colour;
         }
+        return true;
     }
 
-    void decodeDisplayDefinition(BitReader& bs, int segLen) {
+    // The canvas holds until another one is defined: it need not come with every set.
+    void decodeDisplayDefinition(BitReader& bs) {
+        if (bs.left() < 5) return;
         int version = (int)bs.read(4);
-        if (mDisplay.version == version) {
-            bs.skip(8 * segLen - 4);
-            return;
-        }
-        mDisplay.version = version;
-        mDisplay.windowed = bs.read(1) != 0;
+        if (mDisplay.version == version) return;
+        bool windowed = bs.read(1) != 0;
+        if (windowed && bs.left() < 12) return;
         bs.skip(3);  // reserved
+        mDisplay.version = version;
         mDisplay.widthMinus1 = (int)bs.read(16);
         mDisplay.heightMinus1 = (int)bs.read(16);
-        if (mDisplay.windowed) {
+        mDisplay.x = mDisplay.y = 0;
+        if (windowed) {
             mDisplay.x = (int)bs.read(16);
-            mDisplay.maxX = (int)bs.read(16);
+            bs.skip(16);  // its right edge
             mDisplay.y = (int)bs.read(16);
-            mDisplay.maxY = (int)bs.read(16);
-        } else {
-            mDisplay.x = 0;
-            mDisplay.maxX = mDisplay.widthMinus1;
-            mDisplay.y = 0;
-            mDisplay.maxY = mDisplay.heightMinus1;
         }
     }
 
-    void decodeObject(BitReader& bs, int segLen) {
+    bool decodeObject(BitReader& bs) {
+        if (bs.left() < 7) return false;
         int id = (int)bs.read(16);
         bs.skip(4);  // version
         int codingMethod = (int)bs.read(2);
+        bs.skip(2);  // non_modifying_colour_flag, reserved
+        // Characters (method 1) are not produced by typical encoders and are not
+        // rendered here (VLC stores the raw codes but cannot map them).
+        if (codingMethod != 0x00) return false;
 
-        if (codingMethod > 1) {
-            bs.skip(8 * (segLen - 2) - 6);
-            return;
-        }
+        const size_t topLen = bs.read(16);
+        const size_t botLen = bs.read(16);
+        if (topLen + botLen > bs.left()) return false;
+        const uint8_t* topField = bs.here();
+        const uint8_t* botField = topField + topLen;
 
-        // Render only if some region references this object.
-        bool needed = false;
+        bool used = false;
         for (auto& r : mRegions) {
-            for (auto& o : r.objects) if (o.id == id) { needed = true; break; }
-            if (needed) break;
-        }
-        if (!needed) {
-            bs.skip(8 * (segLen - 2) - 6);
-            return;
-        }
-
-        bs.skip(1);  // non_modifying_colour_flag
-        bs.skip(1);  // reserved
-
-        if (codingMethod == 0x00) {
-            int topLen = (int)bs.read(16);
-            int botLen = (int)bs.read(16);
-            // Field data follows immediately, byte-aligned at this point.
-            const uint8_t* base = bs.start() + bs.pos() / 8;
-            const uint8_t* topField = base;
-            const uint8_t* botField = topField + topLen;
-
-            bs.skip(8 * (segLen - 7));
-
-            // Sanity check.
-            if (segLen < topLen + botLen + 7) return;
-            if (topField + topLen + botLen > bs.end()) return;
-
-            for (auto& r : mRegions) {
-                for (auto& o : r.objects) {
-                    if (o.id != id) continue;
-                    if (done()) return;
-                    renderPdata(r, o.x, o.y, topField, topLen);
-                    if (botLen) {
-                        renderPdata(r, o.x, o.y + 1, botField, botLen);
-                    } else {
-                        // Duplicate the top field into the bottom field rows.
-                        renderPdata(r, o.x, o.y + 1, topField, topLen);
-                    }
+            for (auto& o : r.objects) {
+                if (o.id != id) continue;
+                if (done()) return used;
+                used = true;
+                renderPdata(r, o.x, o.y, topField, topLen);
+                if (botLen) {
+                    renderPdata(r, o.x, o.y + 1, botField, botLen);
+                } else {
+                    // Duplicate the top field into the bottom field rows.
+                    renderPdata(r, o.x, o.y + 1, topField, topLen);
                 }
             }
         }
-        // codingMethod == 1 (characters) is not produced by typical encoders and
-        // is not rendered here (VLC stores the raw codes but cannot map them).
+        return used;
     }
 
     // Decode one field of pixel-code data into a region (mirrors VLC's
     // dvbsub_render_pdata + the 2/4/8bpp run-length decoders).
     void renderPdata(Region& region, int x, int y,
-                     const uint8_t* field, int fieldLen) {
+                     const uint8_t* field, size_t fieldLen) {
         if (region.pixbuf.empty()) return;
         if (y < 0 || x < 0 || y >= region.height || x >= region.width) return;
 
-        BitReader bs(field, (size_t)fieldLen);
+        BitReader bs(field, fieldLen);
         int offset = 0;
         uint8_t* rowBase = region.pixbuf.data() + (size_t)y * region.width;
 
@@ -578,12 +508,11 @@ private:
                 case 0x12:
                     pdata8bpp(bs, rowBase + x, region.width - x, offset);
                     break;
-                case 0x20:
-                case 0x21:
-                case 0x22:
-                    // Map tables: VLC does not use them (indices index the CLUT
-                    // directly at the region depth). Skip.
-                    break;
+                // Map tables: VLC does not use them (indices index the CLUT
+                // directly at the region depth). Skip their entries.
+                case 0x20: bs.skipBytes(2); break;    // 2 to 4 bit: 4 of 4 bits
+                case 0x21: bs.skipBytes(4); break;    // 2 to 8 bit: 4 of 8 bits
+                case 0x22: bs.skipBytes(16); break;   // 4 to 8 bit: 16 of 8 bits
                 case 0xf0:  // end of line
                     rowBase += 2 * region.width;
                     offset = 0;
@@ -695,18 +624,16 @@ private:
         s.align();
     }
 
-    // ----- CLUT colour conversion (BT.601, straight RGBA8) ------------------
-    static uint8_t clamp8(int v) { return v < 0 ? 0 : v > 255 ? 255 : (uint8_t)v; }
+    // ----- CLUT colour conversion (BT.601 video levels, straight RGBA8) -------
+    static int clamp8(double v) { return v <= 0.0 ? 0 : v >= 255.0 ? 255 : (int)std::lround(v); }
 
-    static void ycbcrToRgba(const Color& c, uint8_t out[4]) {
-        int Y = c.Y, Cr = c.Cr, Cb = c.Cb;
-        int R = (int)std::lround(Y + 1.402 * (Cr - 128));
-        int G = (int)std::lround(Y - 0.344136 * (Cb - 128) - 0.714136 * (Cr - 128));
-        int B = (int)std::lround(Y + 1.772 * (Cb - 128));
-        out[0] = clamp8(R);
-        out[1] = clamp8(G);
-        out[2] = clamp8(B);
-        out[3] = (uint8_t)(255 - c.T);  // T = transparency, alpha = 255 - T
+    static Rgba ycbcrToRgba(int y, int cr, int cb, int t) {
+        if (y == 0) return Rgba{};               // luma 0 is fully transparent
+        const double l = 1.164383 * (y - 16);    // black is 16, white 235
+        return rgba(clamp8(l + 1.596027 * (cr - 128)),
+                    clamp8(l - 0.391762 * (cb - 128) - 0.812968 * (cr - 128)),
+                    clamp8(l + 2.017232 * (cb - 128)),
+                    255 - t);                    // T = transparency
     }
 
     // The pixels as `out`'s runs. False when none of them can be seen.
@@ -735,12 +662,6 @@ private:
     void render(DisplaySet& ds) {
         if (!mHasPage) return;
 
-        int baseX = 0, baseY = 0;
-        if (mDisplay.windowed) {
-            baseX += mDisplay.x;
-            baseY += mDisplay.y;
-        }
-
         for (auto& rd : mPage.regionDefs) {
             Region* region = findRegion(rd.id);
             if (!region || region->pixbuf.empty()) continue;
@@ -749,37 +670,34 @@ private:
 
             // Resolve the palette for this region depth, falling back to the
             // default CLUTs when the referenced CLUT is missing (per spec).
-            const Color* palette;
-            int paletteSize;
+            const Clut& colours = clut ? *clut : mDefaultClut;
+            const Rgba* palette = colours.c8b.data();
+            size_t paletteSize = colours.c8b.size();
             if (region->depth == 1) {
-                palette = clut ? clut->c2b : mDefaultClut.c2b;
-                paletteSize = 4;
+                palette = colours.c2b.data();
+                paletteSize = colours.c2b.size();
             } else if (region->depth == 2) {
-                palette = clut ? clut->c4b : mDefaultClut.c4b;
-                paletteSize = 16;
-            } else {
-                palette = clut ? clut->c8b : mDefaultClut.c8b;
-                paletteSize = 256;
+                palette = colours.c4b.data();
+                paletteSize = colours.c4b.size();
             }
 
             NanoDvbSub::Region outr;
-            outr.x = baseX + rd.x;
-            outr.y = baseY + rd.y;
+            outr.x = mDisplay.x + rd.x;
+            outr.y = mDisplay.y + rd.y;
             outr.w = region->width;
             outr.h = region->height;
-            outr.palette.resize((size_t)paletteSize);
-            for (int c = 0; c < paletteSize; c++) ycbcrToRgba(palette[c], outr.palette[(size_t)c].data());
+            outr.canvasW = mDisplay.widthMinus1 + 1;
+            outr.canvasH = mDisplay.heightMinus1 + 1;
+            outr.palette.assign(palette, palette + paletteSize);
             if (pack(region->pixbuf, outr)) ds.regions.push_back(std::move(outr));
         }
     }
 
     // State.
+    int mPageIds[2];
     const std::atomic<bool>* mAbort;
     size_t mHeld = 0;            // bytes of the display sets so far
-    double mPts = 0;
-    bool mHasPts = false;
     bool mHasPage = false;
-    bool mPageUpdated = false;
 
     Page mPage;
     Display mDisplay;
@@ -914,12 +832,13 @@ struct Program {
     int videoPid = -1;            // the one NanoTsDemux plays: the first
     std::vector<int> audioPids;
     int subPid = -1;
+    int subPages[2] = {-1, -1};   // when the stream has several languages: the first one's two pages
 };
 
 // Parse a PMT section. The subtitle PID is that of the stream (stream_type 0x06) with a DVB
 // subtitling_descriptor (tag 0x59); without one, that of the first such stream that no descriptor says
-// is something else. Returns whether the section was a PMT.
-bool parsePmt(const std::vector<uint8_t>& s, Program& prog) {
+// is something else. With wantPid only that PID's stream counts. Returns whether the section was a PMT.
+bool parsePmt(const std::vector<uint8_t>& s, int wantPid, Program& prog) {
     if (s.size() < 12 || s[0] != 0x02 || !(s[5] & 0x01)) return false;   // table_id, current_next
     prog = Program();
     int sectionLen = ((s[1] & 0x0f) << 8) | s[2];
@@ -942,14 +861,35 @@ bool parsePmt(const std::vector<uint8_t>& s, Program& prog) {
             if (prog.videoPid < 0) prog.videoPid = pid;
         } else if (streamType == 0x06) {
             bool subtitles = false, other = false;
+            int pages[2] = {-1, -1};
             for (int d = i + 5; d + 2 <= descEnd; d += 2 + s[d + 1]) {
                 const int tag = s[d];
-                if (tag == 0x59) subtitles = true;
-                else if (tag == 0x6a || tag == 0x7a || tag == 0x7b || tag == 0x7c) audio = true;  // AC-3, E-AC-3, DTS, AAC
-                else if (tag != 0x0a && tag != 0x52) other = true;   // teletext and others; not a language or a stream number
+                if (tag == 0x59) {
+                    subtitles = true;
+                    // Eight bytes a language: its code, its type, its own page and the one it shares.
+                    const int body = d + 2, bodyEnd = std::min(body + s[d + 1], descEnd);
+                    for (int e = body + 8; e + 8 <= bodyEnd; e += 8) {
+                        if (s[e + 4] == s[body + 4] && s[e + 5] == s[body + 5]) continue;
+                        pages[0] = (s[body + 4] << 8) | s[body + 5];
+                        pages[1] = (s[body + 6] << 8) | s[body + 7];
+                    }
+                } else if (tag == 0x6a || tag == 0x7a || tag == 0x7b || tag == 0x7c) {
+                    audio = true;             // AC-3, E-AC-3, DTS, AAC
+                } else if (tag != 0x0a && tag != 0x52) {
+                    other = true;             // teletext and the like; a language or a stream number says nothing
+                }
             }
-            if (subtitles) { if (prog.subPid < 0) prog.subPid = pid; }
-            else if (!audio && !other && unnamed < 0) unnamed = pid;
+            if (wantPid >= 0 && pid != wantPid) {
+                // not the one asked for
+            } else if (subtitles) {
+                if (prog.subPid < 0) {
+                    prog.subPid = pid;
+                    prog.subPages[0] = pages[0];
+                    prog.subPages[1] = pages[1];
+                }
+            } else if (!audio && !other && unnamed < 0) {
+                unnamed = pid;
+            }
         }
         if (audio) prog.audioPids.push_back(pid);
         i = descEnd;
@@ -959,7 +899,7 @@ bool parsePmt(const std::vector<uint8_t>& s, Program& prog) {
 }
 
 // The first program's streams, from the file's head: read until its PMT names subtitles.
-void findProgram(int fd, const std::atomic<bool>* abort, Program& prog) {
+void findProgram(int fd, int wantPid, const std::atomic<bool>* abort, Program& prog) {
     int pmtPid = -1;
     SectionAssembler patAsm, pmtAsm;
     std::vector<uint8_t> section;
@@ -970,7 +910,7 @@ void findProgram(int fd, const std::atomic<bool>* abort, Program& prog) {
                 if (found >= 0 && found != pmtPid) { pmtPid = found; pmtAsm = SectionAssembler(); }
             }
         } else if (p.pid == pmtPid && pmtAsm.feed(p.payload, p.len, p.start, section)) {
-            parsePmt(section, prog);
+            parsePmt(section, wantPid, prog);
         }
         return prog.subPid < 0;
     });
@@ -1112,8 +1052,6 @@ void NanoDvbSub::Region::paint(std::vector<uint8_t>& rgba) const {
 void NanoDvbSub::close() {
     mRegions.clear();
     mRegions.shrink_to_fit();
-    mDisplayWidth = 720;
-    mDisplayHeight = 576;
     mOpen = false;
 }
 
@@ -1122,7 +1060,7 @@ bool NanoDvbSub::probe(const std::string& path, int& outPid) {
     const int fd = ::open(path.c_str(), O_RDONLY);
     if (fd < 0) return false;
     Program prog;
-    findProgram(fd, nullptr, prog);
+    findProgram(fd, -1, nullptr, prog);
     ::close(fd);
     outPid = prog.subPid;
     return outPid >= 0;
@@ -1134,14 +1072,14 @@ bool NanoDvbSub::open(const std::string& path, int pid, const std::atomic<bool>*
     if (fd < 0) return false;
 
     Program prog;
-    findProgram(fd, abort, prog);
+    findProgram(fd, pid, abort, prog);
     const int subPid = pid >= 0 ? pid : prog.subPid;
     if (subPid < 0) { ::close(fd); return false; }
     int64_t zeroPts = 0;
     const bool haveZero = findZero(fd, prog, zero, abort, zeroPts);
 
     // Each PES is decoded as it is complete, so only the timeline stays in memory.
-    DvbSubDecoder dec(abort);
+    DvbSubDecoder dec(prog.subPages, abort);
     std::vector<DvbSubDecoder::DisplaySet> sets;
     PesAssembler pesAsm;
     double lastPts = 0;
@@ -1166,16 +1104,16 @@ bool NanoDvbSub::open(const std::string& path, int pid, const std::atomic<bool>*
     if (abort && abort->load()) return false;   // cancelled (deselect/teardown)
     pesAsm.finish(whole);
 
-    mDisplayWidth = dec.displayWidth();
-    mDisplayHeight = dec.displayHeight();
-
-    // The timeline: a display set shows until the next one, which may be empty (it clears the screen).
+    // The timeline: a display set shows until its time is out or the next one comes, which may be empty (it
+    // clears the screen).
     constexpr double kLastDuration = 8.0;
     std::stable_sort(sets.begin(), sets.end(),
                      [](const DvbSubDecoder::DisplaySet& a, const DvbSubDecoder::DisplaySet& b) { return a.pts < b.pts; });
     for (size_t i = 0; i < sets.size(); i++) {
         const double start = sets[i].pts;
-        const double end = i + 1 < sets.size() ? sets[i + 1].pts : start + kLastDuration;
+        double end = sets[i].until;
+        if (i + 1 < sets.size()) end = std::min(end, sets[i + 1].pts);
+        else if (end >= DvbSubDecoder::kNoEnd) end = start + kLastDuration;
         if (end <= start) continue;
         for (auto& r : sets[i].regions) {
             r.startSec = start;

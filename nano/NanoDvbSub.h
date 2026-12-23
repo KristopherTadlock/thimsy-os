@@ -11,9 +11,11 @@
 // Pure C++17 + the standard library only. No Android, no GL, no third-party
 // headers. Compiles both in the Android tree and standalone with g++.
 //
-// The bitstream parsing (segment layout, the 2/4/8-bit run-length pixel decode,
-// the default CLUTs and the field interlacing) is a faithful translation of
-// VLC's modules/codec/dvbsub.c. The CLUT YCbCr->RGB conversion uses BT.601.
+// The bitstream parsing (segment layout, the 2/4/8-bit run-length pixel decode
+// and the field interlacing) is a faithful translation of VLC's
+// modules/codec/dvbsub.c. The default CLUTs, the page's time-out and the canvas
+// that holds between sets follow the standard instead; the CLUT YCbCr->RGB
+// conversion uses BT.601 video levels.
 
 #include <array>
 #include <atomic>
@@ -24,12 +26,13 @@
 class NanoDvbSub {
 public:
     // One decoded subtitle region: a picture of size w*h placed at absolute
-    // screen position (x, y) on a canvas of displayWidth() x displayHeight(),
+    // screen position (x, y) on a canvas of canvasW x canvasH,
     // visible for [startSec, endSec). It is kept as runs of one palette colour: a
     // film has a thousand or more of these, each some hundred KB as RGBA.
     struct Region {
         double startSec = 0, endSec = 0;
         int x = 0, y = 0, w = 0, h = 0;
+        int canvasW = 720, canvasH = 576;
         std::vector<std::array<uint8_t, 4>> palette;   // RGBA, straight alpha; 4, 16 or 256 colours
         std::vector<uint8_t> runs;                     // up to 16 colours: (length - 1) << 4 | colour;
                                                        // else two bytes: length - 1, colour
@@ -70,15 +73,10 @@ public:
 
     bool isOpen() const { return mOpen; }
 
-    int displayWidth() const { return mDisplayWidth; }
-    int displayHeight() const { return mDisplayHeight; }
-
     // The decoded regions, sorted by startSec.
     const std::vector<Region>& regions() const { return mRegions; }
 
 private:
     bool mOpen = false;
-    int mDisplayWidth = 720;
-    int mDisplayHeight = 576;
     std::vector<Region> mRegions;
 };

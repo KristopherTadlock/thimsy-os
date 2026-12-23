@@ -4125,10 +4125,6 @@ bool NanoMenu::renderVideoPlayer() {
         mVidSubTracks[mVidSubCur].dvb && mVidDvb && mVidDvbReady.load()) {
         double tc = mVideoTest->position();
         const std::vector<NanoDvbSub::Region>& regions = mVidDvb->regions();
-        int dw = mVidDvb->displayWidth(), dh = mVidDvb->displayHeight();
-        if (dw < 1) dw = 720;
-        if (dh < 1) dh = 576;
-        float sx = (float)W / (float)dw, sy = (float)H / (float)dh;
         size_t shown = 0;
         for (int ri = 0; ri < (int)regions.size(); ri++) {
             const NanoDvbSub::Region& r = regions[ri];
@@ -4149,6 +4145,7 @@ bool NanoMenu::renderVideoPlayer() {
                 glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, r.w, r.h, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
                 slot.first = ri;
             }
+            const float sx = (float)W / (float)r.canvasW, sy = (float)H / (float)r.canvasH;
             drawIconTex(slot.second, r.x * sx, r.y * sy, r.w * sx, r.h * sy, 1.0f, 1.0f, 1.0f, et);
         }
     }
