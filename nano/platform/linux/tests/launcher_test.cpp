@@ -1960,6 +1960,7 @@ TEST(LauncherHandOff, LaunchJsonFields) {
     ASSERT_TRUE(android::njson::parse(nanolinux::launcher::launchJson(plan, facts, vars), &v));
     EXPECT_EQ(v.getInt("version"), 1);
     EXPECT_EQ(v.getString("definition"), "ppsspp");
+    EXPECT_EQ(v.getString("definition_from"), "image");
     EXPECT_EQ(v.getString("kind"), "standalone");
     const android::njson::Value* argv = v.find("argv");
     ASSERT_TRUE(argv != nullptr && argv->isArray());
@@ -1983,6 +1984,15 @@ TEST(LauncherHandOff, LaunchJsonFields) {
     EXPECT_EQ(v.getString("system"), "psp");
     EXPECT_EQ(v.getString("package"), "org.ppsspp.ppsspp");
     EXPECT_EQ(v.find("sdl"), nullptr);   // the session's default, system: the definition's sdl is no preload
+    // The same emulator from a definition of the user's.
+    std::vector<emudefs::Definition> own = defs;
+    own[1].origin = emudefs::Origin::User;
+    LaunchPlan ownPlan;
+    ASSERT_TRUE(nanolinux::launcher::planFor(packageRequest("org.ppsspp.ppsspp", rom, "psp"), own, context(), &ownPlan,
+                                             &err));
+    android::njson::Value ownJson;
+    ASSERT_TRUE(android::njson::parse(nanolinux::launcher::launchJson(ownPlan, facts, vars), &ownJson));
+    EXPECT_EQ(ownJson.getString("definition_from"), "user");
     EXPECT_EQ(v.find("dual_stack"), nullptr);   // not on Dual-Stack Display's list
     // On the list (CU-DUAL-PANEL-8): the session leases it both panels.
     facts.dualStack = {"com.example.exampleds", "org.ppsspp.ppsspp"};

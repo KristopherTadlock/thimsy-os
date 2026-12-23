@@ -559,6 +559,28 @@ const char* kindName(Kind kind) {
     return "standalone";
 }
 
+namespace {
+
+// The top-level keys the schema and the plans it names have. Any other in a user definition is a typing
+// mistake its author gets told of.
+bool knownTopKey(const std::string& key) {
+    static const std::set<std::string> kKeys = {
+        "schema", "id", "name", "kind", "browser", "packages", "systems", "extensions", "cores", "config", "game_list",
+        "bios", "devices", "launch", "defaults", "core_options", "notes",
+        // Other plans' (the schema's description), and one older images had.
+        "files", "storage", "actions", "provision", "players", "folders"};
+    return kKeys.count(key) > 0;
+}
+
+// Why Linux cannot start a definition; "" when it can.
+std::string cannotStart(const Definition& def, const std::string& root) {
+    if (def.launch.empty()) return "it has no launch.linux entry";
+    if (installed(def, root)) return std::string();
+    return "its program " + def.launch[0].argv[0] + " is not there, or not executable (chmod +x)";
+}
+
+}  // namespace
+
 bool parse(const std::string& text, Origin origin, Definition* out, std::string* error, const std::string& userDir) {
     *out = Definition();
     out->origin = origin;
@@ -575,6 +597,9 @@ bool parse(const std::string& text, Origin origin, Definition* out, std::string*
         return fail("'schema' is not " + std::to_string(kSchema));
     if (!readString(root, "id", &out->id, &why, true)) return fail(why);
     if (!validId(out->id)) return fail("id \"" + out->id + "\" is not [a-z0-9][a-z0-9-]*");
+    if (origin == Origin::User)
+        for (const auto& kv : root.obj)
+            if (!knownTopKey(kv.first)) out->notes.push_back("unknown key \"" + kv.first + "\", not read");
     if (!readString(root, "name", &out->name, &why, true)) return fail(why);
     if (out->name.empty() || out->name.size() > 64) return fail("name is empty or longer than 64 bytes");
 
@@ -618,7 +643,8 @@ bool parse(const std::string& text, Origin origin, Definition* out, std::string*
         if (!readString(*cores, "dir", &out->coreDir, &why) || !readString(*cores, "info_dir", &out->coreInfoDir, &why))
             return fail(why);
         for (const std::string* p : {&out->coreDir, &out->coreInfoDir})
-            if (!p->empty() && !validPath(*p, false)) return fail("cores: \"" + *p + "\" is not an absolute path");
+            if (!p->empty() && (!validPath(*p, false) || p->find_first_of("{}") != std::string::npos))
+                return fail("cores: \"" + *p + "\" is not an absolute path with no placeholder");
     }
     if (out->kind == Kind::RetroArch && out->coreDir.empty()) return fail("a RetroArch definition needs cores.dir");
     if (out->extensionsFromCoreInfo && out->coreInfoDir.empty())
@@ -630,7 +656,8 @@ bool parse(const std::string& text, Origin origin, Definition* out, std::string*
         if (!readString(*cfg, "home", &out->configHome, &why) || !readString(*cfg, "main", &out->configMain, &why))
             return fail(why);
         for (const std::string* p : {&out->configHome, &out->configMain})
-            if (!p->empty() && !validPath(*p, false)) return fail("config: \"" + *p + "\" is not an absolute path");
+            if (!p->empty() && (!validPath(*p, false) || p->find_first_of("{}") != std::string::npos))
+                return fail("config: \"" + *p + "\" is not an absolute path with no placeholder");
     }
     if (!readString(root, "game_list", &out->gameList, &why)) return fail(why);
     if (!out->gameList.empty()) {
@@ -686,6 +713,21 @@ bool parse(const std::string& text, Origin origin, Definition* out, std::string*
 LoadResult load(const LoadOptions& options) {
     LoadResult result;
     std::set<std::string> ids;
+    auto addNotes = [&](const Definition& def) {
+        for (const std::string& note : def.notes) result.notes.push_back(def.file + ": " + note);
+    };
+    // A package another definition already stands for would start that one (byPackage), never this.
+    auto dropTakenPackages = [&](Definition* def) {
+        std::vector<std::string> kept;
+        for (const std::string& p : def->packages) {
+            const Definition* has = byPackage(result.defs, p);
+            if (!has || has->id == def->id)
+                kept.push_back(p);
+            else
+                def->notes.push_back("package \"" + p + "\" is already \"" + has->id + "\"'s, left out");
+        }
+        def->packages = std::move(kept);
+    };
     auto readDir = [&](const std::string& dir, Origin origin) {
         if (dir.empty()) return;
         const std::string path = options.root + dir;
@@ -711,6 +753,10 @@ LoadResult load(const LoadOptions& options) {
                                         " bytes");
                 continue;
             }
+            if (origin == Origin::User && options.readable && !options.readable(text, &error)) {
+                result.errors.push_back(file + ": " + error);
+                continue;
+            }
             Definition def;
             if (!parse(text, origin, &def, &error, origin == Origin::User ? dir : std::string())) {
                 result.errors.push_back(file + ": " + error);
@@ -719,6 +765,13 @@ LoadResult load(const LoadOptions& options) {
             // S-26b: safe mode sets the ports aside, wherever they come from.
             if (options.safeMode && def.kind == Kind::Port) continue;
             def.file = file;
+            // thimsy-session finds a launch's definition by this name: under another, no game would start.
+            if (origin == Origin::User && n != def.id + ".json") {
+                result.errors.push_back(file + ": a definition with the id \"" + def.id + "\" must be named " + def.id +
+                                        ".json");
+                continue;
+            }
+            const std::string why = origin == Origin::User ? cannotStart(def, options.root) : std::string();
             if (!ids.insert(def.id).second) {
                 Definition* old = nullptr;
                 for (Definition& have : result.defs)
@@ -734,6 +787,14 @@ LoadResult load(const LoadOptions& options) {
                                             "\" starts the libretro cores and cannot be replaced");
                     continue;
                 }
+                // A file still being made, or a program copied without its executable bit, takes no shipped
+                // emulator away.
+                if (!why.empty()) {
+                    result.errors.push_back(file + ": " + why + "; the shipped \"" + def.id + "\" stays in use");
+                    continue;
+                }
+                dropTakenPackages(&def);
+                addNotes(def);
                 def.replaces = old->file;
                 for (const std::string& p : old->packages)
                     if (std::find(def.packages.begin(), def.packages.end(), p) == def.packages.end())
@@ -741,7 +802,9 @@ LoadResult load(const LoadOptions& options) {
                 *old = std::move(def);
                 continue;
             }
-            for (const std::string& note : def.notes) result.notes.push_back(file + ": " + note);
+            if (origin == Origin::User) dropTakenPackages(&def);
+            if (!why.empty()) def.notes.push_back(why + ", so it is not offered");
+            addNotes(def);
             result.defs.push_back(std::move(def));
         }
     };

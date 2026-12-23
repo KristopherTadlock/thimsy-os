@@ -311,6 +311,7 @@ std::vector<std::string> gameEnvironment(char* const* base,
 // One launch as a definition's launch.linux entry describes it.
 struct LaunchPlan {
     std::string definition;           // the definition's id
+    bool userDefinition = false;      // it is the user's own file, not the image's
     std::string kind;                 // retroarch, standalone, port or app (nanoemudefs::kindName)
     std::string package;              // Nano's id for it: the request's package, else the definition's
     std::string entry;                // the launch.linux entry's id

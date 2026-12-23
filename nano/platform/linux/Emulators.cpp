@@ -36,6 +36,7 @@
 
 #include <cutils/properties.h>
 #include <log/log.h>
+#include <thimsy/json.h>
 
 #include "Launcher.h"
 #include "NanoEmuDefs.h"
@@ -582,12 +583,18 @@ void publishAppsListed(nanoplat::Emulators& emulators) {
 
 const char kUserDefinitionsDir[] = "/storage/.config/thimsy/emulators";
 
+bool sessionCanRead(const std::string& text, std::string* why) {
+    thimsy::json::Value doc;
+    return thimsy::json::parse(text, &doc, why);
+}
+
 const emudefs::LoadResult& emulatorDefinitions() {
     static emudefs::LoadResult result;
     static std::once_flag once;
     std::call_once(once, []() {
         emudefs::LoadOptions o;
         o.userDirs = {kUserDefinitionsDir};
+        o.readable = sessionCanRead;
         o.safeMode = emudefs::safeModeOn(prop(emudefs::kSafeModeKey));
         result = emudefs::load(o);
         logErrors(result);

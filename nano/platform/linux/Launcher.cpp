@@ -1327,6 +1327,7 @@ bool planFor(const nanoplat::LaunchRequest& request, const std::vector<emudefs::
     }
 
     plan->definition = def->id;
+    plan->userDefinition = def->origin == emudefs::Origin::User;
     plan->kind = emudefs::kindName(def->kind);
     plan->package = request.package.empty() ? definitionId(def) : request.package;
     plan->entry = entry->id;
@@ -1592,6 +1593,9 @@ std::string launchJson(const LaunchPlan& plan, const GameFacts& facts, const std
     njson::Value v = njson::Value::makeObject();
     v.set("version") = njson::Value::makeNumber(1);
     v.set("definition") = njson::Value::makeString(plan.definition);
+    // Which of two files with this id: one of the user's that Nano refused still lies in the user's folder,
+    // where the session looks first.
+    v.set("definition_from") = njson::Value::makeString(plan.userDefinition ? "user" : "image");
     v.set("kind") = njson::Value::makeString(plan.kind);
     njson::Value argv = njson::Value::makeArray();
     for (const std::string& a : plan.argv) argv.arr.push_back(njson::Value::makeString(a));

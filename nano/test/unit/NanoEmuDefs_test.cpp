@@ -160,6 +160,9 @@ TEST(NanoEmuDefs, RefusesWhatBreaksTheRules) {
                                        "extensions": "core_info"})"));
     // A settings-file game list needs the settings file.
     EXPECT_NE("(accepted)", refusal(R"({"schema": 1, "id": "x", "name": "X", "kind": "app", "game_list": "scummvm_ini"})"));
+    // Its own folder and settings file are plain paths: {home} and {config} come from them.
+    EXPECT_NE("(accepted)", refusal(R"({"schema": 1, "id": "x", "name": "X", "kind": "app",
+                                       "config": {"home": "/storage/{card}/x"}})"));
     // Entries: unknown keys, a relative or templated program, unknown placeholders, bad values.
     EXPECT_NE("(accepted)", refusal(withEntryKey("shell", "true")));
     EXPECT_NE("(accepted)", refusal(withEntryKey("hook", "\"inject\"")));
@@ -231,7 +234,9 @@ TEST(NanoEmuDefs, LoadsTheImagesThenTheUsers) {
     ASSERT_TRUE(writeFile(root + kUserDir + "/ppsspp.json", R"({"schema": 1, "id": "ppsspp", "name": "My PPSSPP",
       "kind": "standalone", "packages": ["my.ppsspp"], "systems": ["psp"],
       "launch": {"linux": [{"id": "ppsspp", "argv": ["/usr/bin/my-ppsspp"]}]}})"));
-    // A second user file with that id, and one with the libretro frontend's: both refused.
+    ASSERT_TRUE(mkdirs(root + "/usr/bin"));
+    ASSERT_TRUE(writeFile(root + "/usr/bin/my-ppsspp", "#!/bin/sh\n", 0755));
+    // A file not named after its id, and one with the libretro frontend's: both refused.
     ASSERT_TRUE(writeFile(root + kUserDir + "/ppsspp2.json", kPpsspp));
     ASSERT_TRUE(writeFile(root + kUserDir + "/retroarch.json", R"({"schema": 1, "id": "retroarch", "name": "Mine",
       "kind": "standalone", "systems": ["nes"], "launch": {"linux": [{"id": "ra", "argv": ["/usr/bin/duck"]}]}})"));
@@ -258,8 +263,87 @@ TEST(NanoEmuDefs, LoadsTheImagesThenTheUsers) {
     ASSERT_EQ(3u, r.errors.size());
     EXPECT_NE(std::string::npos, r.errors[0].find("broken.json"));
     EXPECT_NE(std::string::npos, r.errors[1].find("ppsspp2.json"));
-    EXPECT_NE(std::string::npos, r.errors[1].find("already defined"));
+    EXPECT_NE(std::string::npos, r.errors[1].find("must be named ppsspp.json"));
     EXPECT_NE(std::string::npos, r.errors[2].find("cannot be replaced"));
+}
+
+namespace {
+
+// A root with the shipped PPSSPP and the user's folder, for what one user file changes.
+struct UsersFile {
+    nanotest::TempDir dir{"emudefs_user"};
+    std::string root = dir.path();
+
+    UsersFile() {
+        if (root.empty()) return;
+        mkdirs(root + defs::kImageDir);
+        mkdirs(root + kUserDir);
+        mkdirs(root + "/usr/bin");
+        writeFile(root + defs::kImageDir + "/ppsspp.json", kPpsspp);
+        writeFile(root + "/usr/bin/ppsspp", "#!/bin/sh\n", 0755);
+    }
+    defs::LoadResult load(const std::string& name, const std::string& text) {
+        EXPECT_TRUE(writeFile(root + kUserDir + "/" + name, text));
+        defs::LoadOptions o;
+        o.root = root;
+        o.userDirs = {kUserDir};
+        return defs::load(o);
+    }
+};
+
+bool says(const std::vector<std::string>& lines, const std::string& what) {
+    for (const std::string& l : lines)
+        if (l.find(what) != std::string::npos) return true;
+    return false;
+}
+
+}  // namespace
+
+// PR 160: a user's file with a shipped id takes its place only when it can start.
+TEST(NanoEmuDefs, AHalfMadeReplacementLeavesTheShippedOne) {
+    UsersFile u;
+    ASSERT_FALSE(u.root.empty());
+    // No launch entry yet, or the key mistyped.
+    defs::LoadResult r = u.load("ppsspp.json", R"({"schema": 1, "id": "ppsspp", "name": "Mine", "kind": "standalone",
+      "systems": ["psp"], "lunch": {}})");
+    ASSERT_EQ(1u, r.defs.size());
+    EXPECT_EQ("PPSSPP", r.defs[0].name);
+    EXPECT_TRUE(defs::installed(r.defs[0], u.root));
+    EXPECT_TRUE(says(r.errors, "no launch.linux entry; the shipped \"ppsspp\" stays"));
+    // The program is there but was copied without its executable bit.
+    const std::string own = std::string(kUserDir) + "/ppsspp";
+    ASSERT_TRUE(mkdirs(u.root + own));
+    ASSERT_TRUE(writeFile(u.root + own + "/ppsspp", "#!/bin/sh\n", 0644));
+    const std::string mine = R"({"schema": 1, "id": "ppsspp", "name": "Mine", "kind": "standalone", "systems": ["psp"],
+      "colour": "red", "launch": {"linux": [{"id": "p", "argv": [")" + own + R"(/ppsspp", "{file.path}"]}]}})";
+    r = u.load("ppsspp.json", mine);
+    ASSERT_EQ(1u, r.defs.size());
+    EXPECT_EQ("PPSSPP", r.defs[0].name);
+    EXPECT_TRUE(says(r.errors, "chmod +x"));
+    ASSERT_EQ(0, chmod((u.root + own + "/ppsspp").c_str(), 0755));
+    r = u.load("ppsspp.json", mine);
+    ASSERT_EQ(1u, r.defs.size());
+    EXPECT_EQ("Mine", r.defs[0].name);
+    EXPECT_TRUE(r.errors.empty());
+    EXPECT_TRUE(says(r.notes, "unknown key \"colour\""));   // a replacement's notes are kept too
+}
+
+// PR 160: what a user's definition says to no effect is said in the log.
+TEST(NanoEmuDefs, AUsersDefinitionWithNoEffectSaysWhy) {
+    UsersFile u;
+    ASSERT_FALSE(u.root.empty());
+    // It claims PPSSPP's package: that keeps starting PPSSPP, and this one keeps its other name.
+    const defs::LoadResult r = u.load("duck.json", R"({"schema": 1, "id": "duck", "name": "Duck", "kind": "standalone",
+      "packages": ["org.ppsspp.ppsspp", "com.example.duck"], "systems": ["psp"], "extention": [".iso"],
+      "defaults": [{"system": "psp"}], "launch": {"linux": [{"id": "d", "argv": ["/usr/bin/duck"]}]}})");
+    ASSERT_EQ(2u, r.defs.size());
+    EXPECT_EQ((std::vector<std::string>{"com.example.duck"}), r.defs[1].packages);
+    EXPECT_EQ("ppsspp", defs::byPackage(r.defs, "org.ppsspp.ppsspp")->id);
+    EXPECT_TRUE(r.errors.empty());
+    ASSERT_EQ(3u, r.notes.size());
+    EXPECT_TRUE(says(r.notes, "duck.json: unknown key \"extention\""));
+    EXPECT_TRUE(says(r.notes, "package \"org.ppsspp.ppsspp\" is already \"ppsspp\"'s"));
+    EXPECT_TRUE(says(r.notes, "/usr/bin/duck is not there"));
 }
 
 TEST(NanoEmuDefs, SafeModeLoadsOnlyTheImagesAndNoPorts) {
