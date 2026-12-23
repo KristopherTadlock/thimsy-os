@@ -12,7 +12,7 @@ from typing import Dict, List, Optional, Tuple
 from .compose import (MARKER, Entries, composed_entries, dirty_nano, files_problems,
                       tracked_entries, worktree_entries, write_file)
 from .config import PATCH_REL, Layout, NanoTreeError, Upstream, base_from_fetch_script
-from .gitcache import Cache, Fork, posix
+from .gitcache import ZERO, Cache, Fork, posix
 from .patchfile import Patch, merge_outside, sha256
 from .series import (SERIES_REL, manifest_text, parse_manifest, part_bodies, patch_at_rev,
                      split_patch)
@@ -65,6 +65,9 @@ class Plan:
         self.write: Dict[str, Tuple[str, bytes]] = {}   # rel -> (mode, data)
         self.delete: List[str] = []
         self.conflicts: List[Tuple[str, str]] = []      # (rel, reason)
+        # rel -> (mode, data) of the old, nano/'s and the incoming version (None: there is none) of
+        # each file written with conflict markers in it
+        self.unmerged: Dict[str, List[Optional[Tuple[str, bytes]]]] = {}
 
 
 def merge_file(cache: Cache, ours: bytes, base: bytes, theirs: bytes, labels=("nano/", "old", "new")
@@ -146,6 +149,7 @@ def three_way(cache: Cache, O: Entries, T: Entries, M: Entries, labels=("nano/",
         plan.write[rel] = (mode, merged)
         if nconf:
             plan.conflicts.append((rel, "%d conflicting hunk(s), markers left in the file" % nconf))
+            plan.unmerged[rel] = [(o[0], od) if o else None, (mode, md), (t[0], td)]
     return plan
 
 
@@ -196,8 +200,23 @@ def _prune_dirs(top: str, d: str) -> None:
         d = os.path.dirname(d)
 
 
-def stage(fork: Fork, touched: List[str], modes: Dict[str, str]) -> None:
-    """Stage TOUCHED (paths relative to nano/) and set the index modes MODES."""
+def stage(fork: Fork, touched: List[str], modes: Dict[str, str], unmerged=None) -> None:
+    """Stage TOUCHED (paths relative to nano/) and set the index modes MODES. The files of UNMERGED
+    (Plan.unmerged) become unmerged entries instead, as git's own merge leaves them, so that
+    nothing is committed until they are settled and added again."""
+    unmerged = unmerged or {}
+    touched = [r for r in touched if r not in unmerged]
+    modes = {r: m for r, m in modes.items() if r not in unmerged}
+    recs = []
+    for rel, versions in sorted(unmerged.items()):
+        recs.append("0 %s\tnano/%s" % (ZERO, rel))
+        for number, version in enumerate(versions, 1):
+            if version is not None:
+                sha = fork.git("hash-object", "-w", "--no-filters", "--stdin", input=version[1])
+                recs.append("%s %s %d\tnano/%s" % (version[0], sha.decode().strip(), number, rel))
+    if recs:
+        fork.git("update-index", "-z", "--index-info",
+                 input=b"\0".join(r.encode("utf-8", "surrogateescape") for r in recs) + b"\0")
     if touched:
         paths = ["nano/" + r for r in sorted(set(touched))]
         fork.git("update-index", "--add", "--remove", "--replace", "-z", "--stdin",
@@ -230,10 +249,11 @@ def check_files(layout: Layout, cfg: Upstream, fork: Fork, cache: Optional[Cache
 
 def _work_in_the_way(layout: Layout, cfg: Upstream, fork: Fork, src: str, keep: set) -> List[str]:
     """The nano/ files whose content is only in the working tree (git has no copy) and which an
-    import of SRC, taking the files KEEP from it, would overwrite or remove."""
+    import of SRC, taking the files KEEP from it, would overwrite or remove. SRC holds fork-only
+    files too when compose wrote it."""
     lost = []
     tracked = tracked_entries(fork)
-    for rel in _unstaged_nano(fork, cfg):
+    for rel in _unstaged_nano(fork):
         path = os.path.join(layout.nano, *rel.split("/"))
         if not os.path.isfile(path):
             continue
@@ -241,7 +261,7 @@ def _work_in_the_way(layout: Layout, cfg: Upstream, fork: Fork, src: str, keep: 
             with open(path, "rb") as f, open(os.path.join(src, *rel.split("/")), "rb") as g:
                 if f.read() != g.read():
                     lost.append(rel)
-        elif rel in tracked:
+        elif rel in tracked and not cfg.is_fork_only(rel):
             lost.append(rel)
     return lost
 
@@ -270,14 +290,15 @@ def import_tree(layout: Layout, cfg: Upstream, fork: Fork, cache: Cache, src: st
             files.append(rel)
     files.sort()
     present = set(files)
-    ignored = {p[len("nano/"):] for p in fork.ignored(["nano/" + r for r in files])}
+    tracked = tracked_entries(fork)
+    # A tracked file that a rule matches is Nano's: left out, it would be removed below.
+    ignored = {p[len("nano/"):] for p in fork.ignored(["nano/" + r for r in files])} - set(tracked)
     for r in sorted(ignored):
         log("import-tree: skipped (ignored): %s" % r)
     files = [r for r in files if r not in ignored]
     assets = [r for r in files if cfg.is_asset(r)]
     ids = dict(zip(assets, cache.hash_files([os.path.join(src, *r.split("/")) for r in assets])))
     keep = [r for r in files if not cfg.is_asset(r) or base_tree.get(r, ("", ""))[1] != ids[r]]
-    tracked = tracked_entries(fork)
     lost = _work_in_the_way(layout, cfg, fork, src, set(keep))
     if lost:
         raise NanoTreeError("nano/ has unstaged changes or untracked files that the import would overwrite "
@@ -362,7 +383,7 @@ def import_blocks(layout: Layout, cfg: Upstream, fork: Fork, cache: Cache, old_b
                                                            else "changes")))
     touched, modes = apply_plan(layout, cfg, plan, base_tree, nano, cache)
     if stage_result:
-        stage(fork, touched, modes)
+        stage(fork, touched, modes, plan.unmerged)
     log("import: %d file(s) written, %d deleted, %d conflict(s)"
         % (len(plan.write), len(plan.delete), len(plan.conflicts)))
     return plan, touched
@@ -371,6 +392,9 @@ def import_blocks(layout: Layout, cfg: Upstream, fork: Fork, cache: Cache, old_b
 def import_patch(layout: Layout, cfg: Upstream, fork: Fork, cache: Cache, ref: Optional[str],
                  old: Optional[str], log=print) -> int:
     from .regen import regen_bytes
+    # The patch is regenerated from nano/ as it is on disk, so uncommitted nano/ files must not ride
+    # along (android-safety-4, as the merge driver held it).
+    _refuse_unsaved(fork, cfg)
     if ref:
         new_data = patch_at_rev(fork, ref)
         if new_data is None:
@@ -394,14 +418,6 @@ def import_patch(layout: Layout, cfg: Upstream, fork: Fork, cache: Cache, ref: O
             new_data = fork.show(incoming, PATCH_REL)
         else:
             new_data = layout.read_patch()
-        # This form finishes a merge: the regenerated block goes into the
-        # merge commit, so uncommitted nano/ files must not ride along
-        # (android-safety-4, as the merge driver held it).
-        dirty = _unstaged_nano(fork, cfg)
-        if dirty:
-            raise NanoTreeError(
-                "nano/ has unstaged changes or untracked files (%s); stage, stash or "
-                "remove them, then import again" % ", ".join(dirty[:5]))
     if old is None:
         if not ref:
             raise NanoTreeError("import-patch without REF needs --old REV (the commit whose patch "
@@ -700,7 +716,7 @@ def framework_of_running_merge(layout: Layout, cfg: Upstream, fork: Fork, on_dis
 _dirty_nano = dirty_nano
 
 
-def _unstaged_nano(fork: Fork, cfg: Upstream) -> List[str]:
+def _unstaged_nano(fork: Fork) -> List[str]:
     """nano/ paths whose working-tree state is not what a merge commit would
     hold: unstaged changes and untracked files (staged changes are fine --
     they are in the commit the regenerated patch joins)."""
@@ -712,11 +728,20 @@ def _unstaged_nano(fork: Fork, cfg: Upstream) -> List[str]:
             continue
         x, y = chr(rec[0]), chr(rec[1])
         path = rec[3:].decode("utf-8", "surrogateescape")
-        if not path.startswith("nano/") or cfg.is_fork_only(path[len("nano/"):]):
+        if not path.startswith("nano/"):
             continue
         if (x, y) == ("?", "?") or y not in " !":
             dirty.append(path[len("nano/"):])
     return sorted(dirty)
+
+
+def _refuse_unsaved(fork: Fork, cfg: Upstream) -> None:
+    """Stop when nano/ holds work that git has no copy of (fork-only files, which no import writes,
+    aside). An import that then fails halfway is undone with git and run again."""
+    dirty = [r for r in _unstaged_nano(fork) if not cfg.is_fork_only(r)]
+    if dirty:
+        raise NanoTreeError("nano/ has unstaged changes or untracked files (%s%s); stage, stash or remove "
+                            "them, then import again" % (", ".join(dirty[:5]), ", ..." if len(dirty) > 5 else ""))
 
 
 def _prune_store(store: str, age: float = 86400.0) -> None:
@@ -923,22 +948,23 @@ def import_base(layout: Layout, cfg: Upstream, fork: Fork, cache: Cache, new: st
     if missing:
         raise NanoTreeError("%d blob(s) of %s's Nano folder are missing from the cache: run "
                             "`nano_tree.py fetch --base %s`" % (len(missing), new[:12], new))
+    _refuse_unsaved(fork, cfg)
     nano = worktree_entries(fork, cache, layout.root)
     M = composed_entries(cfg, old_tree, nano)
     O = {r: e for r, e in old_tree.items() if not cfg.is_fork_only(r)}
     T = {r: e for r, e in new_tree.items() if not cfg.is_fork_only(r)}
     M = {r: e for r, e in M.items() if not cfg.is_fork_only(r)}
     plan = three_way(cache, O, T, M, labels=("nano/", "old base", "new base"))
-    old_base = cfg.base
-    cfg.base = new
-    cfg.save()
     touched, modes = apply_plan(layout, cfg, plan, new_tree, nano, cache)
     # Overlay asset files that the new base now carries unchanged are no longer needed in nano/.
     for rel, ent in sorted(nano.items()):
         if cfg.is_asset(rel) and rel not in plan.write and new_tree.get(rel) == ent:
             os.remove(os.path.join(layout.nano, *rel.split("/")))
             touched.append(rel)
-    stage(fork, touched, modes)
+    stage(fork, touched, modes, plan.unmerged)
+    # Only now: run again after a failure above, the merge must still start from the old base.
+    old_base, cfg.base = cfg.base, new
+    cfg.save()
     log("import-base: %s -> %s: %d written, %d deleted, %d conflict(s)"
         % (old_base[:12], new[:12], len(plan.write), len(plan.delete), len(plan.conflicts)))
     if plan.conflicts:

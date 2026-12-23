@@ -630,6 +630,29 @@ class Regen(Base):
         gone = [s.path for s in Patch.parse(self.patch()).sections if s.deleted]
         self.assertIn(NANO + "/ps3xmb/icons/y.png", gone)
 
+    def test_import_tree_keeps_what_the_folder_has(self):
+        """A tracked file that an ignore rule matches is in the folder, so it stays; unsaved work in a
+        fork-only file is not overwritten by the copy a composed folder holds."""
+        self.make_fork()
+        write(self.nano("platform/linux/p.cpp"), b"int p;\n")
+        self.g("add", "-A")
+        self.g("commit", "-q", "-m", "a fork-only file")
+        write(os.path.join(self.f, ".gitignore"), read(os.path.join(self.f, ".gitignore")) + b"new.*\nsecret.h\n")
+        applied = os.path.join(self.top, "composed-in%d" % self.n)
+        self.assertEqual(self.tool("compose", applied)[0], 0)
+        write(os.path.join(applied, "secret.h"), b"a local file\n")
+        rc, out, err = self.tool("import-tree", applied)
+        self.assertEqual(rc, 0, err)
+        self.assertIn("skipped (ignored): secret.h", out)
+        self.assertEqual(read(self.nano("new.cpp")), lines(4, " new"))
+        self.assertIn("new.cpp", self.index_modes())
+        self.assertFalse(os.path.exists(self.nano("secret.h")))
+        write(self.nano("platform/linux/p.cpp"), b"int unsaved;\n")
+        rc, out, err = self.tool("import-tree", applied)
+        self.assertEqual(rc, 1)
+        self.assertIn("overwrite or remove (platform/linux/p.cpp)", err)
+        self.assertEqual(read(self.nano("platform/linux/p.cpp")), b"int unsaved;\n")
+
     def test_compose_and_export(self):
         self.make_fork()
         out = os.path.join(self.top, "composed%d" % self.n)
@@ -745,6 +768,58 @@ class Imports(Base):
         self.assertEqual(rc, 1)
         self.assertIn("CONFLICT nano/a.cpp", err)
         self.assertIn(b"<<<<<<< nano/", read(self.nano("a.cpp")))
+        # As after git's own merge: no commit until the file is settled and added again.
+        self.assertIn("UU nano/a.cpp", self.g("status", "--porcelain").decode())
+        with self.assertRaises(AssertionError):
+            self.g("commit", "-q", "-m", "too early")
+        before = self.patch()
+        for added in (False, True):   # `git add` does not look at the markers, so regen does
+            if added:
+                self.g("add", "-A", "nano")
+            rc, out, err = self.tool("regen", "--force")
+            self.assertEqual(rc, 1)
+            self.assertIn("conflict markers left in nano/a.cpp", err)
+            self.assertEqual(self.patch(), before)
+        text = b"line8 both\n=======\nunder a heading\n"
+        a = read(self.nano("a.cpp"))
+        start, end = a.index(b"<<<<<<<"), a.index(b"\n", a.index(b">>>>>>>")) + 1
+        write(self.nano("a.cpp"), a[:start] + text + a[end:])
+        self.g("add", "-A", "nano")
+        self.assertEqual(self.tool("regen", "--force")[0], 0)
+        self.assertIn(b"+line8 both\n+=======\n", self.patch())
+        self.assertEqual(self.tool("regen", "--check")[0], 0)
+
+    def test_import_patch_refuses_unsaved_work(self):
+        """With a REF as without one: the regenerated patch would hold work that no commit has."""
+        self.make_fork()
+        self.commit_nano144(self.u.p1)
+        before = self.patch()
+        for rel in ("a.cpp", "stray.cpp"):
+            with self.subTest(rel=rel):
+                write(self.nano(rel), b"unsaved\n")
+                rc, out, err = self.tool("import-patch", "nano144")
+                self.assertEqual(rc, 1)
+                self.assertIn("nano/ has unstaged changes or untracked files (%s)" % rel, err)
+                self.assertEqual(read(self.nano(rel)), b"unsaved\n")
+                self.assertEqual(self.patch(), before)
+                self.g("clean", "-qfd", "--", "nano")
+                self.g("checkout", "-q", "--", "nano")
+        write(self.nano("platform/linux/fine.cpp"), b"never in the patch\n")
+        rc, out, err = self.tool("import-patch", "nano144")
+        self.assertEqual(rc, 0, err)
+
+    def test_a_link_on_this_side(self):
+        """nano-144 changes a file that is a symbolic link here: a conflict, not a merge with its target."""
+        self.make_fork()
+        link = self.g("hash-object", "-w", "--stdin", input=b"keep.h").decode().strip()
+        self.g("update-index", "--cacheinfo", "120000,%s,nano/a.cpp" % link)
+        self.g("commit", "-q", "-m", "a link")
+        self.g("checkout", "-q", "--", "nano")
+        self.commit_nano144(self.u.p2)
+        rc, out, err = self.tool("import-patch", "nano144")
+        self.assertEqual(rc, 1)
+        self.assertIn("CONFLICT nano/a.cpp: a symbolic link", err)
+        self.assertEqual(self.g("status", "--porcelain").strip(), b"")
 
     def test_import_patch_file_kinds(self):
         """nano-144 makes a file executable that this side edited, and turns another into a folder."""
@@ -1073,6 +1148,48 @@ class Imports(Base):
         block = Patch.parse(self.patch()).split_block(NANO + "/")[1]
         self.assertNotIn(b"keep.h", block)        # nano/ equals the new base there
         self.assertNotIn(b"upstream2", block)
+
+    def test_import_base_that_stops_halfway(self):
+        """The new base is recorded once nano/ is on it: after a failure nano/ is put back and the
+        command run again. Unsaved work, which could not be put back, stops it before it starts."""
+        self.make_fork()
+        write(self.nano("keep.h"), b"unsaved\n")
+        rc, out, err = self.tool("import-base", self.u.base2)
+        self.assertEqual(rc, 1)
+        self.assertIn("nano/ has unstaged changes or untracked files (keep.h)", err)
+        self.assertEqual(read(self.nano("keep.h")), b"unsaved\n")
+        self.g("checkout", "-q", "--", "nano")
+        real = importer.write_file
+
+        def full_disk(path, data, mode):
+            if path.endswith("keep.h"):
+                raise NanoTreeError("no space left")
+            real(path, data, mode)
+        with mock.patch.object(importer, "write_file", full_disk):
+            self.assertEqual(self.tool("import-base", self.u.base2)[0], 1)
+        self.assertIn(b"upstream2", read(self.nano("a.cpp")))
+        self.assertEqual(Upstream.load(self.f).base, self.u.base)
+        self.g("checkout", "-q", "--", "nano")
+        rc, out, err = self.tool("import-base", self.u.base2)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(Upstream.load(self.f).base, self.u.base2)
+        self.assertIn(b"line1 keep upstream2", read(self.nano("keep.h")))
+        self.assertEqual(self.tool("regen", "--check")[0], 0)
+
+    def test_import_base_conflict(self):
+        self.make_fork()
+        self.linux_edit("a.cpp", edit_line(read(self.nano("a.cpp")), 9, "line9 linux"))
+        rc, out, err = self.tool("import-base", self.u.base2)
+        self.assertEqual(rc, 1)
+        self.assertIn("CONFLICT nano/a.cpp", err)
+        self.assertEqual(Upstream.load(self.f).base, self.u.base2)   # what regen --force then builds on
+        self.assertIn("UU nano/a.cpp", self.g("status", "--porcelain").decode())
+        write(self.nano("a.cpp"), edit_line(edit_line(lines(10), 2, "line2 thimsy"), 9, "line9 both"))
+        self.g("add", "-A", "nano")
+        self.assertEqual(self.tool("regen", "--force")[0], 0)
+        self.assertIn(b"-line9 upstream2\n", self.patch())
+        self.assertIn(b"+line9 both\n", self.patch())
+        self.assertEqual(self.tool("regen", "--check")[0], 0)
 
 
 if __name__ == "__main__":
