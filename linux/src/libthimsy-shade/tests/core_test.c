@@ -281,7 +281,7 @@ static void test_settings_rules(void) {
     ts_settings_read(&st, &s);
     CHECK(s.type == GS_TYPE_UNKNOWN, "lcd is no alias: the dispatch sends it to CRT Simple, which draws nothing");
     ts_store_set(&st, "persist.gammaos.shader.type", "4x3-cropped");
-    ts_store_set(&st, "sys.gammaos.nano.launch_app", "com.dsemu.drastic");
+    ts_store_set(&st, "sys.thimsy.game.package", "com.dsemu.drastic");
     ts_settings_read(&st, &s);
     CHECK(s.crop_skipped, "no app_launched: the crop types act only on a launched app, as on Android");
     ts_store_set(&st, "sys.gammaos.nano.app_launched", "1");
@@ -289,7 +289,7 @@ static void test_settings_rules(void) {
     CHECK(!s.crop_skipped, "app_launched: cropped");
     ts_store_set(&st, "persist.gammaos.shader.4x3.exclude", "com.example.a, com.dsemu.drastic");
     ts_settings_read(&st, &s);
-    CHECK(s.crop_skipped, "4x3.exclude names the launched package");
+    CHECK(s.crop_skipped, "4x3.exclude names the running game's package");
     ts_store_set(&st, "persist.gammaos.shader.4x3.exclude", "");
     ts_settings_read(&st, &s);
     CHECK(!s.crop_skipped, "excluded no more");
