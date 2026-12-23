@@ -4622,6 +4622,12 @@
     "shim:compat/include/log/log.h"
    ]
   },
+  "platform/linux/tests/ac3decoder_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoAc3.h"
+   ]
+  },
   "platform/linux/tests/ac3frame_test.cpp": {
    "includes": [
     "android:media/Ac3Frame.h",

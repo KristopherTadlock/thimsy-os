@@ -494,7 +494,7 @@ void NanoAviDemux::workerFunc(double startSec) {
         if (sk >= 0.0) {
             i = seekSampleForTime(sk);
             if (mVideoSink) mVideoSink->flushFed(sk);
-            if (mAudioSink) { mAudioSink->seekFed(sk); mAc3Buf.clear(); if (mMp3Codec) AMediaCodec_flush(mMp3Codec); }
+            if (mAudioSink) { mAudioSink->seekFed(sk); mAc3Buf.clear(); if (mAc3) mAc3->reset(); if (mMp3Codec) AMediaCodec_flush(mMp3Codec); }
         }
         if (i >= (int) mSamples.size()) {
             // The end: stay for a repeat or a seek back, as the .ts demuxer does.
