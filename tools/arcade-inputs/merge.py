@@ -318,6 +318,8 @@ def apply_thimsy(core, rows, names, order_of=None, report=None):
         row["labels"] = labels_field([e["labels"][order[k] - 1] for k in range(1, n + 1)])
         add_extra(row, "names=thimsy")
         report["applied"] += 1
+    for name in sorted(set(names) - set(rows)):
+        report["not a set of this core: " + name] += 1
     return report
 
 
@@ -393,6 +395,8 @@ def lock_sha(lock_path, core):
         for line in f:
             parts = line.split()
             if len(parts) >= 2 and parts[0] == want:
+                if not re.fullmatch(r"[0-9a-f]{64}", parts[1]):
+                    raise MergeError("%s gives no SHA-256 for %s: %r" % (lock_path, want, parts[1]))
                 return parts[1]
     raise MergeError("%s does not lock %s" % (lock_path, want))
 
@@ -569,32 +573,38 @@ def mame2003_rows(controls_c, mame2003_c, xml_path, portnames=None, mismatches=N
 
 # ---- FinalBurn Neo, from fbneo_dump.cpp's output ----
 
-def read_dump(path):
-    """(GIT_VERSION, [driver]) from the harness output; a driver whose records are incomplete is an error."""
+def read_dump(path, report=None):
+    """(GIT_VERSION, [driver]) from the harness output. A record the harness does not write, one that is
+    there twice and a driver whose records are incomplete are errors; a driver that failed in the harness
+    ("X") has no records, and report names it: its game is not in the table."""
     version, drivers, cur = None, [], None
     with open(path, encoding="utf-8", errors="replace") as f:
-        for line in f:
+        for no, line in enumerate(f, 1):
             p = line.rstrip("\n").split("\t")
             kind = p[0]
-            if kind == "V":
-                version = p[1]
-            elif kind == "S":
-                if cur is not None:
-                    raise MergeError("driver %s has no end record" % cur["set"])
-                cur = {"set": p[1], "parent": "" if p[2] == "-" else p[2], "hw": int(p[3], 16),
-                       "flags": int(p[4], 16), "players": int(p[5]), "inputs": {}, "macros": {},
-                       "desc": collections.defaultdict(list)}
-            elif kind == "I" and cur is not None:
-                cur["inputs"][int(p[1])] = (int(p[2]), p[3], "\t".join(p[4:]))
-            elif kind == "M" and cur is not None:
-                cur["macros"][int(p[1])] = "\t".join(p[2:])
-            elif kind == "D" and cur is not None:
-                cur["desc"][p[1]].append((int(p[3]), int(p[4]), int(p[5]), p[6], "\t".join(p[7:])))
-            elif kind == "E":
-                if cur is None or cur["set"] != p[1]:
-                    raise MergeError("stray end record %r" % line)
-                drivers.append(cur)
-                cur = None
+            try:
+                if kind == "V" and version is None:
+                    version = p[1]
+                elif kind == "S" and cur is None:
+                    cur = {"set": p[1], "parent": "" if p[2] == "-" else p[2], "hw": int(p[3], 16),
+                           "flags": int(p[4], 16), "players": int(p[5]), "inputs": {}, "macros": {},
+                           "desc": collections.defaultdict(list)}
+                elif kind == "I" and cur is not None and int(p[1]) not in cur["inputs"]:
+                    cur["inputs"][int(p[1])] = (int(p[2]), p[3], "\t".join(p[4:]))
+                elif kind == "M" and cur is not None and int(p[1]) not in cur["macros"]:
+                    cur["macros"][int(p[1])] = "\t".join(p[2:])
+                elif kind == "D" and cur is not None and re.fullmatch(r"-|[IM][0-9]+", p[6]):
+                    cur["desc"][p[1]].append((int(p[3]), int(p[4]), int(p[5]), p[6], "\t".join(p[7:])))
+                elif kind == "E" and cur is not None and cur["set"] == p[1]:
+                    drivers.append(cur)
+                    cur = None
+                elif kind == "X" and cur is None:
+                    if report is not None:
+                        report["left out, its driver failed in the dump: " + p[1]] += 1
+                else:
+                    raise ValueError(kind)
+            except (IndexError, ValueError):
+                raise MergeError("%s:%d: not what fbneo_dump.cpp writes here: %r" % (path, no, line)) from None
     if version is None or cur is not None:
         raise MergeError("%s is not a complete fbneo_dump.cpp output" % path)
     return version, drivers
@@ -633,7 +643,7 @@ def fbneo_row(d, mame_games):
     fires = {}
     for idx in sorted(d["inputs"]):
         _, info, name = d["inputs"][idx]
-        m = re.fullmatch(r"(?:p1 fire|mouse button) (\d+)", info)
+        m = re.fullmatch(r"(?:p1 fire|mouse button) ([1-9][0-9]?)", info)
         if m and fb_player1(info, name) and int(m.group(1)) not in fires:
             fires[int(m.group(1))] = idx
     by_idx = {idx: k for k, idx in fires.items()}
@@ -705,9 +715,9 @@ def fbneo_row(d, mame_games):
             "layouts": layouts, "labels": labels_field(labels), "extras": ";".join(extras)}
 
 
-def fbneo_rows(dump_path, mame_games=None):
+def fbneo_rows(dump_path, mame_games=None, report=None):
     """fbneo's rows from the harness output; mame_games ({set: listxml game}) gives classes and ways."""
-    version, drivers = read_dump(dump_path)
+    version, drivers = read_dump(dump_path, report)
     # A BIOS's name is never a game, even where another driver shares it (FinalBurn Neo has two
     # "neogeo" drivers); and FinalBurn Neo runs the first driver of a name, so only that one counts.
     bioses = {d["set"] for d in drivers if d["flags"] & FB_BOARDROM}
@@ -719,6 +729,8 @@ def fbneo_rows(dump_path, mame_games=None):
         if fb_is_console(d) or d["set"] in bioses:
             continue
         if not re.fullmatch(r"[a-z0-9_]{1,64}", d["set"]):
+            if report is not None:
+                report["left out, not a set name Nano looks up: " + d["set"]] += 1
             continue
         row = fbneo_row(d, mame_games or {})
         seen.extend(row["layouts"][k] for k, _ in FB_DEVICES)
@@ -743,35 +755,90 @@ def fields(row):
     return out
 
 
+MAX_LINE = 1000        # bytes; Nano's reader takes 1024
+MAX_HEADER = 64 << 10  # bytes of all header lines (kMaxHeader)
+
+
+def check_layouts(layouts):
+    """The layouts as Nano's reader takes them, each name once (of two it would keep the last)."""
+    names = set()
+    for name, ids in layouts:
+        entries = ids.split(",")
+        if not re.fullmatch(r"[A-Za-z0-9_]{1,32}", name) or name in names or len(entries) > 32:
+            raise MergeError("layout %s is there twice, or not one Nano's reader takes" % name)
+        names.add(name)
+        for e in entries:
+            pad, eq, text = e.partition("=")
+            if (pad not in PAD_ORDER or not text) if eq else (e not in PAD_ORDER and e not in ("-", "")):
+                raise MergeError("layout %s: bad entry %r" % (name, e))
+    return names
+
+
+def check_row(name, row, layouts):
+    """Refuses a game line Nano's reader would refuse, or would show wrongly without a word: a name for
+    each button or none, and only layouts the table has. The limits are parseGame's
+    (NanoButtonMapArcade.cpp)."""
+    def number(value, most):
+        return re.fullmatch(r"[0-9]{1,4}", value) and int(value) <= most
+
+    b = row.get("buttons", "")
+    labels, extras = row.get("labels", ""), row.get("extras", "")
+    checks = {
+        "parent": not row.get("parent") or re.fullmatch(r"[a-z0-9_]{1,64}", row["parent"]),
+        "class": re.fullmatch(r"[a-z]{0,16}", row.get("class", "")),
+        "players": not row.get("players") or number(row["players"], 16),
+        "ways": not row.get("ways") or number(row["ways"], 16),
+        "buttons": not b or number(b[1:] if b[0] == "~" else b, 255),
+        # "dev" (mame2003_plus) is the layout named by the device type; type 1 is always there.
+        "layout": not row.get("layout") or all((x.partition(":")[2] if ":" in x else "1") in layouts
+                                               for x in row["layout"].split(";")),
+        "labels": not labels or (b.isdigit() and len(labels.split("|")) == int(b)),
+        "extras": not extras or all(re.fullmatch(r"keyboard|names=(thimsy|fbneo:[a-z0-9_]{1,64})|"
+                                                 r"([lr]_[xy]|%s)=[^=]+" % "|".join(PAD_ORDER), x)
+                                    for x in extras.split(";")),
+    }
+    for key, ok in checks.items():
+        if not ok:
+            raise MergeError("%s: bad %s %r (buttons %r)" % (name, key, row.get(key), b))
+
+
 def render(core, rows, layouts, header):
-    """The table's text: header, layouts, then the games sorted by set name with =parent clones."""
+    """The table's text: header, layouts, then the games sorted by set name with =parent clones. What
+    Nano's reader would refuse or misread is refused here, whichever reader it came from."""
     for name in rows:
         if not re.fullmatch(r"[a-z0-9_]{1,64}", name):
             raise MergeError("bad set name %r" % name)
     groups = CANON_GROUPS_BY_CORE.get(core, CANON_GROUPS)
     rows = {name: canon_row(dict(row), groups) for name, row in rows.items()}
     lines = []
+
+    def add(*parts):
+        line = "\t".join(parts)
+        if any(re.search(r"[\x00-\x1f\x7f]", x) for x in parts):
+            raise MergeError("a control character in %r" % line)
+        if len(line.encode()) > MAX_LINE:
+            raise MergeError("the line of %s is too long for Nano's reader" % " ".join(parts[:2]))
+        lines.append(line)
+
     for key in ("core", "lockSha256", "soSize", "soSha256", "upstream", "mame", "generator", "licence"):
-        value = header[key]
-        if not value or "\t" in value or "\n" in value:
-            raise MergeError("bad #%s %r" % (key, value))
-        lines.append("#%s\t%s" % (key, value))
-    lines.append("#columns\t" + "\t".join(COLUMNS))
+        if not header[key]:
+            raise MergeError("no #%s" % key)
+        add("#" + key, header[key])
+    add("#columns", *COLUMNS)
+    names = check_layouts(layouts)
     for name, ids in layouts:
-        if len(ids.split(",")) > 32 or len(name) > 32:
-            raise MergeError("layout %s is too long for Nano's reader" % name)
-        lines.append("#layout\t%s\t%s" % (name, ids))
+        add("#layout", name, ids)
+    if sum(len(x.encode()) + 1 for x in lines) >= MAX_HEADER:
+        raise MergeError("the header lines are too long for Nano's reader")
     for name in sorted(rows, key=lambda s: s.encode()):
         row = rows[name]
+        check_row(name, row, names)
         parent = row.get("parent") or ""
         mine = fields(row)
         if parent and parent in rows and not rows[parent].get("parent") and fields(rows[parent]) == mine:
-            lines.append("%s\t=%s" % (name, parent))
+            add(name, "=" + parent)
         else:
-            line = "\t".join([name, parent or "-"] + mine)
-            if len(line.encode()) > 1000:
-                raise MergeError("the line of %s is too long for Nano's reader" % name)
-            lines.append(line)
+            add(name, parent or "-", *mine)
     return "\n".join(lines) + "\n"
 
 
@@ -964,6 +1031,9 @@ def main(argv=None):
     size, so_sha = pins["soSize"], "-"
     if a.cores:
         size, so_sha = so_from_zip(a.cores, a.core, lock)
+        if size != pins["soSize"]:
+            raise MergeError("the locked %s core has %s bytes, pins.txt says %s: is its commit the old one too?"
+                             % (a.core, size, pins["soSize"]))
     if a.core == "mamearcade":
         src = os.path.join(a.src, "mame")
         with open(os.path.join(src, "arcade.flt"), encoding="utf-8") as f:
@@ -988,13 +1058,13 @@ def main(argv=None):
         apply_thimsy(a.core, rows, names, thimsy_order(m078, pn, button_order.from_masks), report)
     else:
         dump = os.path.join(a.src, "fbneo_dump.txt")
-        rows, layouts, git = fbneo_rows(dump, mame_games_for_classes(a.src))
+        rows, layouts, git = fbneo_rows(dump, mame_games_for_classes(a.src), report)
         root = os.path.join(a.src, "fbneo")
         if not os.path.isdir(os.path.join(root, "src", "burn", "drv")):
             raise MergeError("%s is missing (fbneo/build_fbneo_dump.sh clones it)" % root)
         inputs, pn = fbneo_src.scan_tree(root), portnames_for(a.src)
         apply_thimsy(a.core, rows, names, thimsy_order(inputs, pn, button_order.from_fbneo), report)
-        if not pins["commit"].startswith(git[3:]) or not git.startswith("GIT"):
+        if not re.fullmatch(r"GIT[0-9a-f]{7,40}", git) or not pins["commit"].startswith(git[3:]):
             raise MergeError("the dump is of %s, pins.txt says %s" % (git, pins["commit"]))
         version = "0.289"
     header = {"core": a.core, "lockSha256": lock, "soSize": size, "soSha256": so_sha,
