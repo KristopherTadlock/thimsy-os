@@ -570,7 +570,7 @@ def check_assets(rep: Report, linux: Path, repo: Optional[Path], data: Path) -> 
         rep.error("package/thimsy-data/assets.list does not keep everything (%s, OA-64 A45)"
                   % aa.EVERYTHING[0])
     mapper = aa.Mapper.from_blueprint(bp)
-    rows, _ = aa.read_assets(assets.read_text(encoding="utf-8"))
+    rows = aa.read_assets(assets.read_text(encoding="utf-8"))
     zips: Dict[str, str] = {}
     for row in rows:
         for written in aa.row_paths(row, zips):

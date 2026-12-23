@@ -191,8 +191,6 @@ def replaced_by(inst: str) -> Optional[str]:
             return by
     return None
 
-CHANGES_HEADING = "changes since the audit"
-COUNTS_AS_RE = re.compile(r"\b([A-Z][A-Za-z0-9-]+) counts as (REPLACE|ASK)\b")
 TOKEN_RE = re.compile(r"`([^`]+)`")
 RANGE_RE = re.compile(r"(\d+)\.\.(\d+)")
 BRACE_RE = re.compile(r"\{([^{}]*)\}")
@@ -309,21 +307,15 @@ class Row:
         self.archive = archive
 
 
-def read_assets(text: str) -> Tuple[List[Row], List[Tuple[str, str, int]]]:
-    """The table rows with a KEEP, REPLACE or ASK verdict, and the "counts as" changes."""
+def read_assets(text: str) -> List[Row]:
+    """The table rows with a KEEP, REPLACE or ASK verdict."""
     rows: List[Row] = []
-    changes: List[Tuple[str, str, int]] = []
-    section = ""
     cols: Optional[Tuple[int, int]] = None
     for n, raw in enumerate(text.splitlines(), 1):
         line = raw.rstrip()
         if line.startswith("#"):
-            section = line.lstrip("#").strip().lower()
             cols = None
             continue
-        if section == CHANGES_HEADING:
-            for mo in COUNTS_AS_RE.finditer(line):
-                changes.append((mo.group(1), mo.group(2), n))
         if not line.lstrip().startswith("|"):
             cols = None
             continue
@@ -343,7 +335,7 @@ def read_assets(text: str) -> Tuple[List[Row], List[Tuple[str, str, int]]]:
         tokens = TOKEN_RE.findall(path_cell)
         archive = bool(re.search(r"`[^`]+\.zip`\s*:", path_cell))
         rows.append(Row(n, kind, cells[cols[1]].split(" ", 1)[0].strip("*").upper(), tokens, archive))
-    return rows, changes
+    return rows
 
 
 def row_paths(row: Row, zips: Dict[str, str]) -> List[str]:
@@ -466,7 +458,7 @@ def generate(assets_text: str, mapper: Mapper,
              repo: Optional[Path] = None) -> Tuple[List[Entry], List[str]]:
     """The list's entries and ASSETS.md's unmapped paths; with repo, the
     keep-sha256 lines of THIMSY_PICTURES too."""
-    rows, _changes = read_assets(assets_text)
+    rows = read_assets(assets_text)
     entries: List[Entry] = [Entry("keep", EVERYTHING[0], EVERYTHING[1])]
     unmapped: List[str] = []
     zips: Dict[str, str] = {}
@@ -560,19 +552,6 @@ class Allowlist:
             if r.match(rel):
                 return True, e.pattern
         return False, "not on the list"
-
-
-def overlaps(entries: Sequence[Entry]) -> List[str]:
-    """Deny paths without a glob that a keep glob would match (the deny wins; listed for review)."""
-    al = Allowlist(entries)
-    out = []
-    for r, e in al.deny:
-        if has_glob(e.pattern):
-            continue
-        for kr, ke in al.keep:
-            if kr.match(e.pattern):
-                out.append("%s: keep %s, deny wins (%s)" % (e.pattern, ke.pattern, e.why))
-    return out
 
 
 # -- install -----------------------------------------------------------------
