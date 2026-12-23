@@ -29438,7 +29438,7 @@ index 00000000000..8355a9b36d0
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuButtonMap.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuButtonMap.cpp
 new file mode 100644
-index 00000000000..e99c25ccaf3
+index 00000000000..0987850edc0
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuButtonMap.cpp
 @@ -0,0 +1,1618 @@
@@ -30678,7 +30678,7 @@ index 00000000000..e99c25ccaf3
 +void NanoMenu::bmapInputLost(int fd) {
 +    if (!mBmap) return;
 +    NanoBmapUi* ui = mBmap.get();
-+    ui->fdPads.erase(fd);
++    for (auto it = ui->fdPads.begin(); it != ui->fdPads.end();) it = it->first.first == fd ? ui->fdPads.erase(it) : std::next(it);
 +    ui->absRange.erase(std::make_pair(fd, (int)ABS_X));
 +    ui->absRange.erase(std::make_pair(fd, (int)ABS_Y));
 +    ui->sticks.erase(fd);
