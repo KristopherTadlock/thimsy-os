@@ -104,12 +104,12 @@ std::vector<SupAction> Supervisor::nanoExited(Ms now, int gamePid, bool launchOv
     launchActMs_ = nanoShownAt_ == kNever ? 0 : now - nanoShownAt_;
     const bool launch = launchPending_;
     launchPending_ = false;
+    const bool restart = restartRequested_;
+    restartRequested_ = false;
+    restartKillAt_ = kNever;
     if (shutdown_) return out;
-    if (restartRequested_) {
-        restartRequested_ = false;
-        nano_.restartAt = now;
-        return out;
-    }
+    // A game Nano left, or its launch, comes before a restart asked for meanwhile: the card is the
+    // game's, and the Nano that starts after it is a fresh one anyway.
     if (gamePid > 0) {
         waitingForGame_ = true;
         nano_.restartAt = kNever;
@@ -120,6 +120,10 @@ std::vector<SupAction> Supervisor::nanoExited(Ms now, int gamePid, bool launchOv
     }
     // The session's launch: whatever the exit status, the card is free now.
     if (launch) return beginLaunch();
+    if (restart) {
+        nano_.restartAt = now;
+        return out;
+    }
     if (launchOver) {
         nano_.restartAt = now + launchCycleDelay(now);
         return out;
@@ -210,8 +214,11 @@ std::vector<SupAction> Supervisor::quitGame(Ms now, int pgid) {
     SupAction term{SupKind::SignalGroup, pgid, SIGTERM};
     out.push_back(cont);
     out.push_back(term);
-    quitPgid_ = pgid;
-    quitKillAt_ = now + config_.quitKillMs;
+    // Asked again for the same game, the SIGKILL still comes quitKillMs after the first request.
+    if (quitPgid_ != pgid) {
+        quitPgid_ = pgid;
+        quitKillAt_ = now + config_.quitKillMs;
+    }
     return out;
 }
 
@@ -223,6 +230,7 @@ std::vector<SupAction> Supervisor::restartNano(Ms now) {
     quickLaunches_ = 0;
     if (nano_.pid > 0) {
         restartRequested_ = true;
+        if (restartKillAt_ == kNever) restartKillAt_ = now + config_.restartKillMs;
         out.push_back({SupKind::SignalGroup, nano_.pid, SIGTERM});
         return out;
     }
@@ -258,6 +266,10 @@ std::vector<SupAction> Supervisor::onTick(Ms now) {
         quitPgid_ = 0;
         quitKillAt_ = kNever;
     }
+    if (!shutdown_ && nano_.pid > 0 && now >= restartKillAt_) {
+        restartKillAt_ = kNever;
+        out.push_back({SupKind::SignalGroup, nano_.pid, SIGKILL});
+    }
     return out;
 }
 
@@ -269,6 +281,7 @@ Ms Supervisor::nextDeadline() const {
         d = earliest(d, firstNanoStart_ + config_.deferredFallbackMs);
     }
     if (quitPgid_ > 0) d = earliest(d, quitKillAt_);
+    if (!shutdown_ && nano_.pid > 0) d = earliest(d, restartKillAt_);
     return d;
 }
 
