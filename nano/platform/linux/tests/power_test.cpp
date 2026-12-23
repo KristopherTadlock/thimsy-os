@@ -271,6 +271,7 @@ TEST_F(PowerTest, PowerActionsAreSessionRequests) {
     nanolinux::power::Options o;
     o.sessionRequest = [&](const std::string& v) { verbs.push_back(v); };
     std::unique_ptr<nanoplat::Power> p = nanolinux::power::create(o);
+    EXPECT_TRUE(p->powerActionClosesGame());   // the session closes the game: prepareShutdown sends no key
     p->powerAction("reboot");
     p->powerAction("shutdown");
     p->powerAction("recovery");

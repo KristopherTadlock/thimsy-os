@@ -19,6 +19,28 @@ Action tickDraw(Park& p, int64_t now, bool stepped, bool bannerUp = false, int64
 
 }  // namespace
 
+// One press over a game with the Quick Menu up is one step on the bar, whichever of the platform's report
+// and the key reaches Nano first (NanoMenuInput.cpp's volume branch, hudShownTick).
+TEST(HudPark, OnePressIsOneStepWhicheverComesFirst) {
+    const auto bar = [](bool overlay, bool shown, bool present, const char* order) {
+        int level = 10;   // as published before the press; the platform steps it to 11
+        for (const char* c = order; *c; ++c) {
+            if (*c == 'k' && !stepsOwnBar(overlay, shown, present)) level += 1;   // adjustVolume
+            if (*c == 's' && stepsOwnBar(overlay, shown, present)) level = 11;    // hudApplyStep
+        }
+        return level;
+    };
+    EXPECT_EQ(bar(true, true, true, "sk"), 11);    // the report first: the reported two steps
+    EXPECT_EQ(bar(true, true, true, "ks"), 11);
+    EXPECT_EQ(bar(false, false, true, "k"), 11);   // the home: Nano's key
+    EXPECT_EQ(bar(true, true, false, "k"), 11);    // the firmware: no steps
+}
+
+TEST(HudPark, TheParkedOverlayReadsNoKeyOfItsOwn) {
+    EXPECT_FALSE(stepsOwnBar(true, false, true));   // parked: hudParkedTick has the steps, no key is read
+    EXPECT_FALSE(stepsOwnBar(false, true, true));
+}
+
 TEST(HudPark, NothingWithoutAStep) {
     Park p;
     EXPECT_EQ(p.tick(1000, false, false, 0), Action::None);

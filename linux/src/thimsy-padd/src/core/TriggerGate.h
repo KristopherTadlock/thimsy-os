@@ -2,8 +2,9 @@
 // Copyright (c) 2026 Thimsy OS contributors
 //
 // Analog triggers during a hotkey chord (docs/linux/design/parity-10-padd-triggers.md;
-// HOTKEYS.md item 7, the owner's decision of 2026-12-16). Pure: no I/O, no clock. Written from
-// the documented rules of Android's gammapad TriggerGate, not copied: padd is MIT.
+// HOTKEYS.md item 7, the owner's decision of 2026-12-16). Pure: no I/O, no clock. The rules
+// are nano/NanoTriggerGate.h's ChordGate, shared with Android; this is padd's face of it, on padd's
+// trigger scale and with its key codes.
 //
 // One instance per padd device (a Mirror, the Merger), two triggers: 0 left, 1 right, on the
 // 0..255 scale scaleTrigger gives. A side with no key of its own (an xpad pad's ABS_Z/ABS_RZ
@@ -20,7 +21,8 @@
 #include <utility>
 #include <vector>
 
-#include "core/Merger.h"  // KeyEdge, kTriggerPress, kTriggerRelease
+#include "NanoTriggerGate.h"
+#include "core/Merger.h"  // KeyEdge
 
 namespace padd {
 
@@ -58,42 +60,32 @@ class TriggerGate {
     // turns on only after that report; or a Custom Button Action's rule), so it is the chord's,
     // as any trigger not the game's at a chord's start is, and not let through as held from
     // before. Nothing for a side not let through, or with no chord.
-    void claim(int t);
+    void claim(int t) { gate_.claim(t); }
 
     // The pad went away: appends the release of each synthetic key still sent, and no synthetic
     // key is sent again until its trigger is let go and pulled afresh.
-    void releaseKeys(std::vector<KeyEdge>* edges);
+    void releaseKeys(std::vector<KeyEdge>* edges) { append(gate_.releaseKeys(), edges); }
 
     // A trigger held when its device takes the pad (a Mirror's adopting sync, a merged pad
     // attaching): it counts as held from before, so a chord already on lets it through until
     // it is let go, and its synthetic key is unseen until it is released and pulled afresh.
-    void adopt(int t, int v255);
+    void adopt(int t, int v255) { gate_.adopt(t, v255); }
 
-    bool chord() const { return chord_; }
-    bool present(int t) const { return side(t).cfg.present; }
+    bool chord() const { return gate_.chord(); }
+    bool present(int t) const { return gate_.present(t); }
     // The game is not seeing this trigger's value now.
-    bool blocked(int t) const { return side(t).blocked; }
+    bool blocked(int t) const { return gate_.blocked(t); }
     // Its synthetic key is sent to the hotkey layer now.
-    bool syntheticDown(int t) const { return side(t).syntheticDown; }
-    uint16_t keyCode(int t) const { return side(t).cfg.keyCode; }
+    bool syntheticDown(int t) const { return gate_.keyDown(t); }
+    uint16_t keyCode(int t) const { return keyCode_[t == 1 ? 1 : 0]; }
     // The value games see for it now, on 0..255.
-    int output(int t) const { return side(t).blocked ? 0 : side(t).value; }
+    int output(int t) const { return gate_.output(t); }
 
  private:
-    struct Side {
-        TriggerSide cfg;
-        int value = 0;             // last value seen, 0..255
-        bool held = false;         // past the press point, until below the release point
-        bool blocked = false;      // the chord (or its tail) has it: games read 0
-        bool passThrough = false;  // held when the chord started: the game's until let go
-        bool syntheticDown = false;
-        bool suppressed = false;   // adopted or taken back: no synthetic key until let go
-    };
-    Side& side(int t) { return sides_[t == 1 ? 1 : 0]; }
-    const Side& side(int t) const { return sides_[t == 1 ? 1 : 0]; }
+    void append(const nanotrig::ChordGate::Edges& e, std::vector<KeyEdge>* edges) const;
 
-    Side sides_[2];
-    bool chord_ = false;
+    nanotrig::ChordGate gate_;
+    uint16_t keyCode_[2] = {0, 0};
 };
 
 }  // namespace padd

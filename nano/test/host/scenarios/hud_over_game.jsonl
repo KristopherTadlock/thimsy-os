@@ -13,8 +13,10 @@
 {"set_prop": {"sys.thimsy.hud.volume": "70"}, "note": "another step 100 ms on: the deadline moves (NanoHudPark_test counts the frames)"}
 {"expect": {"event": {"ev": "overlay", "op": "hide", "applied": true}}, "within_ms": 5000, "note": "gone about 1.5 s after the last step"}
 {"set_prop": {"sys.thimsy.hud.brightness": "126"}, "note": "function + Volume: the brightness bar"}
-{"expect": {"event": {"ev": "overlay", "op": "frame", "applied": true}}, "within_ms": 5000}
-{"expect": {"event": {"ev": "overlay", "op": "show", "applied": true, "stale": false}}, "within_ms": 5000}
-{"expect": {"event": {"ev": "overlay", "op": "hide", "applied": true}}, "within_ms": 5000}
-{"expect": {"exited": false}, "note": "still parked; the game was never paused"}
+{"expect": {"event": {"ev": "overlay", "op": "frame", "applied": true}, "after": {"ev": "overlay", "op": "hide"}}, "within_ms": 5000}
+{"expect": {"event": {"ev": "overlay", "op": "show", "applied": true, "stale": false}, "after": {"ev": "overlay", "op": "hide"}}, "within_ms": 5000}
+{"expect": {"event": {"ev": "overlay", "op": "hide", "applied": true}, "after": {"ev": "overlay", "op": "show"}}, "within_ms": 5000}
+{"expect_no_event": {"ev": "pause", "op": "pause"}, "note": "the game was never paused"}
+{"expect_no_event": {"ev": "input", "op": "silence", "on": true}, "note": "nor its pad silenced"}
+{"expect": {"exited": false}, "note": "still parked"}
 {"quit": true}

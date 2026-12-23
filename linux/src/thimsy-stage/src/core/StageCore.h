@@ -213,7 +213,10 @@ class StageCore {
     bool keepOverlay_ = false;      // close keep: enter Between when the game is gone, not finish()
     bool switched_ = false;         // a switch's next game: its spawn failure is status 4
     Ms betweenUntil_ = kNever;      // Between's deadline
-    bool sessionClose_ = false;     // a `close` from the session: finish() reports `closed <how>`
+    // A `close` from the session: finish() reports `closed <how>`. During a switch's `close keep` too: the
+    // game that is closing is the one Quick Resume's prime still names (Nano primes the next game only as it
+    // starts), so its graceful end is what the session records. In Between no game ends: nothing is reported.
+    bool sessionClose_ = false;
     // The ladder step the game ended in: at its main process's exit (gameExited, before the sweep-up
     // kill), else when the cgroup emptied (finish).
     Ladder::Step closedStep_ = Ladder::Step::Idle;

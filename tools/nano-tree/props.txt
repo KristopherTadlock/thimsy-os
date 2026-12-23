@@ -1048,6 +1048,7 @@ sys.gammaos.prompt.ready
 sys.gammaos.prompt.reply
 sys.gammaos.prompt.req
 sys.gammaos.prompt.toast
+sys.gammaos.prompt.toast_start
 sys.gammaos.retroarch.cfg_dir
 sys.gammaos.retroarch.healed
 sys.gammaos.rotate.state
@@ -1060,7 +1061,6 @@ sys.powerctl
 sys.screen.state
 sys.shutdown.requested
 sys.system_server.start_count
-sys.thimsy.launch.resume
 sys.thimsy.safe_mode
 sys.thimsy.shader.bundle
 sys.thimsy.shader.compile
