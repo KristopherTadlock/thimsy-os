@@ -222,6 +222,8 @@ struct BiosMatch {
     std::string zipPrefix;   // a dashboard in a zip (src): the folder of its xboxdash.xbe in it
     bool inZip = false;
     bool font = false;       // PUP: the font package
+    bool cutShort = false;   // PUP: a part of it is missing (isVitaPup)
+    uint64_t rank = 0;       // of several files found for one entry, the highest is the one installed
     std::vector<std::string> targets;   // where it is now (installed or already there)
     int installed = 0, already = 0, conflicts = 0, failed = 0;
 };
@@ -443,8 +445,11 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
                 }
             }
             if (m.file < 0 && lname.size() > 4 && lname.compare(lname.size() - 4, 4, ".zip") == 0) {
+                std::vector<ZipEntry> zdir;
+                const bool zip = zipDirectory(f.path, &zdir);
                 std::vector<std::string> members;
-                if (const ZipSet* zs = zipMatchSet(f.path, &members)) {
+                if (const ZipSet* zs = zip ? zipMatchSet(f.path, zdir, &members) : nullptr) {
+                    m.rank = members.size();   // the fuller of two sets
                     for (size_t i = 0; i < cat.size(); i++)
                         if (cat[i].match == MATCH_ZIPSET && zs->name == std::string(cat[i].name)) m.file = (int)i;
                     if (m.file >= 0) hashFile(f.path, &m.sha1, nullptr, true);
@@ -452,9 +457,8 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
                 // An Xbox dashboard in a zip: xboxdash.xbe with its data folder beside it, the tree
                 // under it going to C: as hakuX's own install takes a zip's. One with no data folder
                 // (hakuX's own install would take it) is said, as a folder's is.
-                std::vector<ZipEntry> zdir;
                 bool xbeOnly = false;
-                const bool dash = m.file < 0 && dashIdx >= 0 && zipDirectory(f.path, &zdir) && zipDashboard(zdir, &m.zipPrefix, &xbeOnly);
+                const bool dash = m.file < 0 && dashIdx >= 0 && zip && zipDashboard(zdir, &m.zipPrefix, &xbeOnly);
                 if (xbeOnly) {
                     dashFound = true;
                     lines.push_back(tfmt("%s: %s needs its xboxdashdata folder beside it; not installed", rowSystem(dashIdx).c_str(),
@@ -484,7 +488,7 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
             }
             if (m.file < 0 && f.size >= (1u << 20) && pupMain >= 0) {
                 uint32_t fw = 0;
-                if (isVitaPup(f.path, &fw)) {
+                if (isVitaPup(f.path, &fw, &m.cutShort)) {
                     // Sony's font package is far smaller than the system software.
                     m.font = f.size < (64u << 20);
                     m.file = m.font ? pupFont : pupMain;
@@ -534,6 +538,7 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
                         if (!ok) continue;
                     }
                     m.file = (int)i;
+                    if (!c.size) m.rank = f.size;   // of any size: the larger (a key or seed list grows, a cut one is short)
                     break;
                 }
             }
@@ -716,7 +721,9 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
             if (!m.src.empty()) matches.push_back(std::move(m));
         }
     }
-    std::stable_sort(matches.begin(), matches.end(), [](const BiosMatch& a, const BiosMatch& b) { return a.file < b.file; });
+    std::stable_sort(matches.begin(), matches.end(), [](const BiosMatch& a, const BiosMatch& b) {
+        return a.file != b.file ? a.file < b.file : a.rank > b.rank;
+    });
 
     // ---- 2. where each goes ----
     std::string raSys, scummExtra;
@@ -1235,7 +1242,15 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
         std::set<bool> kinds;
         for (size_t mi : pups) {
             BiosMatch& m = matches[mi];
-            if (present(m.font) || kinds.count(m.font)) { m.already++; continue; }
+            if (present(m.font)) { m.already++; continue; }
+            // Vita3K does not notice a package cut short (its pup.cpp): it would install a broken firmware, whose
+            // files then keep a whole one out.
+            if (m.cutShort) {
+                ALOGW("bios: %s is cut short: not given to Vita3K", m.src.c_str());
+                m.failed++;
+                continue;
+            }
+            if (kinds.count(m.font)) { m.already++; continue; }
             kinds.insert(m.font);
             todo.push_back(mi);
         }

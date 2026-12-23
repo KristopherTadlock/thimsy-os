@@ -406,7 +406,9 @@ const std::vector<File> kFiles = {
 #undef F
 #undef FN
 
-// "sp-*": any member whose name starts with "sp-" (a Neo Geo system BIOS).
+// "sp-*": any member whose name starts with "sp-" (a Neo Geo system BIOS: there are many, all of 128 KB or
+// more). It must be that large and whole; its version is the user's choice.
+const uint32_t kZipAnyMemberMin = 131072;
 const std::vector<ZipSet> kZipSets = {
     {"neogeo.zip",
      {{"sp-s3.sp1", 131072, 0x91b64be3, "720a3e20d26818632aedf2c2fd16c54f213543e1"},
@@ -724,6 +726,7 @@ bool preadAll(int fd, void* buf, size_t len, off_t off) {
     size_t got = 0;
     while (got < len) {
         const ssize_t n = pread(fd, (char*)buf + got, len - got, off + (off_t)got);
+        if (n < 0 && errno == EINTR) continue;
         if (n <= 0) return false;
         got += (size_t)n;
     }
@@ -973,7 +976,7 @@ const char* slotLayoutName(int kind) {
 
 bool nameMatches(const File& f, const std::string& name, uint64_t size) {
     if (f.match != MATCH_NAME || strcasecmp(name.c_str(), f.name) != 0) return false;
-    if (!f.size) return true;
+    if (!f.size) return size > 0;   // an empty file is none of them, and would keep the real one out for good
     return f.sizeMax ? size >= f.size && size <= f.sizeMax : size == f.size;
 }
 
@@ -1001,6 +1004,7 @@ bool hashFile(const std::string& path, std::string* sha1, std::string* md5, bool
     bool ok = true;
     for (;;) {
         const ssize_t n = read(fd, buf.data(), buf.size());
+        if (n < 0 && errno == EINTR) continue;
         if (n < 0) { ok = false; break; }
         if (n == 0) break;
         s.update(buf.data(), (size_t)n);
@@ -1015,6 +1019,37 @@ bool hashFile(const std::string& path, std::string* sha1, std::string* md5, bool
     return true;
 }
 
+namespace {
+
+// The entries of the central directory an end record (22 bytes, at offset at of the file) describes. False
+// when none is there: the record's signature stood inside a comment, or the zip is damaged.
+bool zipEntriesAt(int fd, const unsigned char* end, off_t at, std::vector<ZipEntry>* out) {
+    out->clear();
+    const uint16_t count = le16(end + 10);
+    const uint32_t cdSize = le32(end + 12), cdOff = le32(end + 16);
+    if (count > 4096 || cdOff == 0xffffffff || cdSize > (1u << 20) || (off_t)cdOff + (off_t)cdSize > at) return false;
+    std::vector<unsigned char> cd(cdSize);
+    if (!preadAll(fd, cd.data(), cd.size(), cdOff)) return false;
+    size_t p = 0;
+    for (int k = 0; k < count; k++) {
+        if (p + 46 > cd.size() || le32(&cd[p]) != 0x02014b50) return false;
+        ZipEntry z;
+        z.method = le16(&cd[p + 10]);
+        z.crc = le32(&cd[p + 16]);
+        z.csize = le32(&cd[p + 20]);
+        z.usize = le32(&cd[p + 24]);
+        const uint16_t nl = le16(&cd[p + 28]), xl = le16(&cd[p + 30]), cl = le16(&cd[p + 32]);
+        z.localOffset = le32(&cd[p + 42]);
+        if (p + 46 + nl > cd.size()) return false;
+        z.name.assign((const char*)&cd[p + 46], nl);
+        p += 46 + (size_t)nl + xl + cl;
+        out->push_back(std::move(z));
+    }
+    return true;
+}
+
+}  // namespace
+
 bool zipDirectory(const std::string& path, std::vector<ZipEntry>* out) {
     out->clear();
     const int fd = openRegular(path, true);   // the scan resolved links
@@ -1022,37 +1057,26 @@ bool zipDirectory(const std::string& path, std::vector<ZipEntry>* out) {
     struct stat st;
     bool ok = false;
     if (fstat(fd, &st) == 0 && st.st_size >= 22) {
-        // The end of central directory record: within the last 64 KiB + 22 bytes (its comment).
-        const off_t tail = std::min<off_t>(st.st_size, 65536 + 22);
-        std::vector<unsigned char> t((size_t)tail);
-        if (preadAll(fd, t.data(), t.size(), st.st_size - tail)) {
-            for (off_t i = tail - 22; i >= 0; i--) {
-                const unsigned char* e = &t[(size_t)i];
+        // The end of central directory record: the last 22 bytes but for the zip's comment (64 KiB at most).
+        // Nearly every zip's is in the last KiB, so that is read first (a card may hold thousands of zipped
+        // games). The bytes of a record can stand in a comment too: one with no directory behind it, or an
+        // empty one, does not end the search. At most 16 are tried.
+        std::vector<ZipEntry> got;
+        int tries = 16;
+        off_t back = 22;   // from the end of the file to the record
+        for (const off_t span : {(off_t)1024, (off_t)(65536 + 22)}) {
+            const off_t tail = std::min<off_t>(st.st_size, span);
+            std::vector<unsigned char> t((size_t)tail);
+            if (!preadAll(fd, t.data(), t.size(), st.st_size - tail)) break;
+            for (; back <= tail && tries > 0 && out->empty(); back++) {
+                const unsigned char* e = &t[(size_t)(tail - back)];
                 if (le32(e) != 0x06054b50) continue;
-                const uint16_t count = le16(e + 10);
-                const uint32_t cdSize = le32(e + 12), cdOff = le32(e + 16);
-                if (count == 0xffff || cdOff == 0xffffffff || count > 4096 || cdSize > (1u << 20)
-                    || (off_t)cdOff + cdSize > st.st_size) break;
-                std::vector<unsigned char> cd(cdSize);
-                if (!preadAll(fd, cd.data(), cd.size(), cdOff)) break;
-                size_t p = 0;
+                tries--;
+                if (!zipEntriesAt(fd, e, st.st_size - back, &got)) continue;
                 ok = true;
-                for (int k = 0; k < count; k++) {
-                    if (p + 46 > cd.size() || le32(&cd[p]) != 0x02014b50) { ok = false; break; }
-                    ZipEntry z;
-                    z.method = le16(&cd[p + 10]);
-                    z.crc = le32(&cd[p + 16]);
-                    z.csize = le32(&cd[p + 20]);
-                    z.usize = le32(&cd[p + 24]);
-                    const uint16_t nl = le16(&cd[p + 28]), xl = le16(&cd[p + 30]), cl = le16(&cd[p + 32]);
-                    z.localOffset = le32(&cd[p + 42]);
-                    if (p + 46 + nl > cd.size()) { ok = false; break; }
-                    z.name.assign((const char*)&cd[p + 46], nl);
-                    p += 46 + (size_t)nl + xl + cl;
-                    out->push_back(std::move(z));
-                }
-                break;
+                out->swap(got);
             }
+            if (!out->empty() || tail == st.st_size) break;
         }
     }
     close(fd);
@@ -1103,14 +1127,37 @@ std::string zipMemberSha1(const std::string& path, const ZipEntry& e) {
 
 const ZipSet* zipMatchSet(const std::string& path, std::vector<std::string>* found) {
     std::vector<ZipEntry> dir;
-    if (!zipDirectory(path, &dir)) return nullptr;
-    for (const auto& set : kZipSets) {
+    return zipDirectory(path, &dir) ? zipMatchSet(path, dir, found) : nullptr;
+}
+
+const ZipSet* zipMatchSet(const std::string& path, const std::vector<ZipEntry>& dir, std::vector<std::string>* found,
+                          const std::vector<ZipSet>& sets) {
+    std::vector<std::string> base(dir.size());   // each entry's file name, lower case
+    for (size_t i = 0; i < dir.size(); i++) {
+        const std::string n = zipSlashes(dir[i].name);
+        base[i] = lower(n.substr(n.find_last_of('/') + 1));
+    }
+    // An entry's SHA-1 ("" when it cannot be read, or is not what the directory says). Each entry is inflated
+    // once, however many sets name it, and a zip's no further than a budget: every member of every set together
+    // is 38 MB, so only a zip of false entries reaches it.
+    std::vector<std::string> sums(dir.size());
+    std::vector<bool> done(dir.size());
+    uint64_t budget = 256ull << 20;
+    auto sum = [&](size_t i) -> const std::string& {
+        const uint64_t cost = (uint64_t)dir[i].csize + dir[i].usize;
+        if (!done[i] && cost <= budget) {
+            done[i] = true;
+            budget -= cost;
+            sums[i] = zipMemberSha1(path, dir[i]);
+        }
+        return sums[i];
+    };
+    for (const auto& set : sets) {
         std::vector<std::string> ok;   // known members whose directory entry and contents match
         for (const auto& m : set.members) {
-            for (const auto& e : dir) {
-                std::string base = e.name.substr(e.name.find_last_of('/') + 1);
-                if (lower(base) != m.name || e.usize != m.size || e.crc != m.crc) continue;
-                if (*m.sha1 && zipMemberSha1(path, e) != m.sha1) continue;
+            for (size_t i = 0; i < dir.size(); i++) {
+                if (dir[i].usize != m.size || dir[i].crc != m.crc || base[i] != m.name) continue;
+                if (*m.sha1 && sum(i) != m.sha1) continue;
                 ok.push_back(m.name);
                 break;
             }
@@ -1121,11 +1168,9 @@ const ZipSet* zipMatchSet(const std::string& path, std::vector<std::string>* fou
             bool any = false;
             for (const char* n : group) {
                 const size_t len = strlen(n);
-                if (len && n[len - 1] == '*') {   // a prefix: any member so named
-                    for (const auto& e : dir) {
-                        const std::string base = lower(e.name.substr(e.name.find_last_of('/') + 1));
-                        if (base.compare(0, len - 1, n, len - 1) == 0) { any = true; break; }
-                    }
+                if (len && n[len - 1] == '*') {   // a prefix: any whole member so named, of a ROM's size
+                    for (size_t i = 0; i < dir.size() && !any; i++)
+                        any = dir[i].usize >= kZipAnyMemberMin && base[i].compare(0, len - 1, n, len - 1) == 0 && !sum(i).empty();
                 } else if (std::find(ok.begin(), ok.end(), std::string(n)) != ok.end()) {
                     any = true;
                 }
@@ -1186,11 +1231,28 @@ std::string ps2RomverLabel(const std::string& romver, int* region) {
     return zone + " v" + std::to_string(maj) + "." + romver.substr(2, 2);
 }
 
-bool isVitaPup(const std::string& path, uint32_t* fwVersion) {
+bool isVitaPup(const std::string& path, uint32_t* fwVersion, bool* cutShort) {
+    if (cutShort) *cutShort = false;
     const int fd = openRegular(path, true);   // the scan resolved links
     if (fd < 0) return false;
     unsigned char h[0x20];
+    struct stat st;
     const bool ok = preadAll(fd, h, sizeof(h), 0) && !memcmp(h, "SCEUF", 5);
+    if (ok && cutShort && fstat(fd, &st) == 0) {
+        // Its table, as Vita3K reads it (packages/src/pup.cpp): a count at 0x18, and from 0x80 a record of 32
+        // bytes for each part, its offset at 8 and its length at 16. A count that makes no sense says nothing.
+        const uint32_t count = le32(h + 0x18);
+        if (count > 0 && count <= 256) {
+            const uint64_t size = (uint64_t)st.st_size;
+            std::vector<unsigned char> rec(count * (size_t)32);
+            *cutShort = !preadAll(fd, rec.data(), rec.size(), 0x80);
+            for (size_t p = 0; p < rec.size() && !*cutShort; p += 32) {
+                const uint64_t off = le32(&rec[p + 8]) | ((uint64_t)le32(&rec[p + 12]) << 32);
+                const uint64_t len = le32(&rec[p + 16]) | ((uint64_t)le32(&rec[p + 20]) << 32);
+                *cutShort = off > size || len > size - off;
+            }
+        }
+    }
     close(fd);
     if (ok && fwVersion) *fwVersion = le32(h + 0x10);
     return ok;

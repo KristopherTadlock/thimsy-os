@@ -712,3 +712,163 @@ TEST(BiosCatalog, LayoutNamesAreTheDefinitionsSlots) {
     for (const auto& s : f.slots)
       if (s.flags & SLOTF_LAYOUT_ONLY) EXPECT_STRNE(slotLayoutName(s.kind), "") << f.name;
 }
+
+// An entry whose hash an earlier one has is never matched: the installer keeps the first of each.
+TEST(BiosCatalog, NoTwoFilesShareAHash) {
+  std::set<std::string> seen;
+  for (const auto& f : files())
+    for (const char* h : {f.sha1, f.md5})
+      if (*h) EXPECT_TRUE(seen.insert(h).second) << f.row << " " << f.name << " " << h;
+}
+
+// The installer (NanoBiosWorker.cpp) goes by these names and descriptions: another wording here would
+// change what it does without a word.
+TEST(BiosCatalog, WhatTheInstallerLooksForByNameIsThere) {
+  int fonts = 0, system = 0, databases = 0, machines = 0, saturn = 0;
+  for (const auto& f : files()) {
+    SCOPED_TRACE(f.name);
+    if (f.match == MATCH_PUP) {
+      const bool font = !strcmp(f.desc, "Font package");
+      (font ? fonts : system)++;
+      EXPECT_STREQ(font ? "PSP2UPDAT.PUP" : "PSVUPDAT.PUP", f.name);
+    }
+    if (f.match == MATCH_FOLDERSET) {
+      const bool db = strstr(f.name, "Databases") != nullptr;
+      (db ? databases : machines)++;
+      EXPECT_STREQ(db ? "Databases/msxromdb.xml" : "Machines/Shared Roms/MSX.rom", f.name);
+    }
+    // The Saturn's spare name is left out where one of these two is.
+    if (!strcmp(f.name, "mpr-17933.bin") || !strcmp(f.name, "sega_101.bin")) saturn++;
+    // Of several for an emulator's one BIOS setting, a known file's region is its description's first word.
+    for (const auto& s : f.slots)
+      if ((s.flags & SLOTF_SELECT) && f.match == MATCH_SHA1)
+        EXPECT_TRUE(!strncmp(f.desc, "USA", 3) || !strncmp(f.desc, "Europe", 6) || !strncmp(f.desc, "Japan", 5)) << f.desc;
+  }
+  EXPECT_EQ(1, fonts);
+  EXPECT_EQ(1, system);
+  EXPECT_EQ(1, databases);
+  EXPECT_EQ(1, machines);
+  EXPECT_EQ(2, saturn);
+}
+
+TEST(BiosCatalog, AnEmptyFileMatchesNoName) {
+  File f{};
+  f.match = MATCH_NAME; f.name = "keys.txt";
+  EXPECT_FALSE(nameMatches(f, "keys.txt", 0));
+  EXPECT_TRUE(nameMatches(f, "keys.txt", 1));
+}
+
+// The bytes of an end record inside a zip's comment do not hide the zip's own directory.
+TEST(BiosMatchers, ZipDirectoryPastARecordInTheComment) {
+  TempDir d("bios");
+  nanotest::ZipMember a; a.name = "a.bin"; a.data = bytes("hello");
+  nanotest::ZipMember b; b.name = "b.bin"; b.data = bytes("world");
+  std::vector<ZipEntry> dir;
+  std::vector<uint8_t> fake(22, 0);
+  nanotest::put32(fake, 0, 0x06054b50);
+  for (const bool empty : {true, false}) {   // one of an empty zip; one whose directory is nowhere
+    SCOPED_TRACE(empty);
+    if (!empty) {
+      nanotest::put16(fake, 10, 5);
+      nanotest::put32(fake, 16, 0x7fffffff);
+    }
+    auto z = nanotest::makeZip({a, b});
+    nanotest::put16(z, z.size() - 2, (uint16_t)fake.size());
+    z.insert(z.end(), fake.begin(), fake.end());
+    ASSERT_TRUE(nanotest::writeFile(d / "t.zip", z));
+    ASSERT_TRUE(zipDirectory(d / "t.zip", &dir));
+    ASSERT_EQ(2u, dir.size());
+    EXPECT_EQ("a.bin", dir[0].name);
+    EXPECT_EQ("b.bin", dir[1].name);
+  }
+}
+
+// Only the last KiB is read at first: a longer comment, or bytes after the zip, are looked past.
+TEST(BiosMatchers, ZipDirectoryBeforeALongComment) {
+  TempDir d("bios");
+  nanotest::ZipMember a; a.name = "a.bin"; a.data = bytes("hello");
+  std::vector<ZipEntry> dir;
+  for (const size_t n : {(size_t)1002, (size_t)1003, (size_t)65535}) {
+    SCOPED_TRACE(n);
+    auto z = nanotest::makeZip({a});
+    nanotest::put16(z, z.size() - 2, (uint16_t)n);
+    z.insert(z.end(), n, (uint8_t)'x');
+    ASSERT_TRUE(nanotest::writeFile(d / "t.zip", z));
+    EXPECT_TRUE(zipDirectory(d / "t.zip", &dir));
+    EXPECT_EQ(1u, dir.size());
+  }
+  auto z = nanotest::makeZip({a});
+  z.insert(z.end(), 3000, (uint8_t)0);   // padded, its record saying nothing of it
+  ASSERT_TRUE(nanotest::writeFile(d / "padded.zip", z));
+  EXPECT_TRUE(zipDirectory(d / "padded.zip", &dir));
+  EXPECT_EQ(1u, dir.size());
+}
+
+// A set of the test's own: one ROM known by its hash, and any system ROM ("sp-*").
+TEST(BiosMatchers, ZipMatchSetOnASetOfItsOwn) {
+  TempDir d("bios");
+  const std::vector<uint8_t> good = bytes("the right contents"), bad = bytes("not right contents");
+  ASSERT_EQ(good.size(), bad.size());
+  const std::string sha = sha1Hex(good.data(), good.size());
+  const uint32_t size = (uint32_t)good.size(), crc = (uint32_t)crc32(0, good.data(), (uInt)good.size());
+  ZipSet set;
+  set.name = "own.zip";
+  set.members.push_back({"a.rom", size, crc, sha.c_str()});
+  set.need.push_back({"a.rom"});
+  set.need.push_back({"sp-*"});
+  const std::vector<ZipSet> sets(1, set);
+  std::vector<std::string> found;
+  auto matches = [&](const std::vector<nanotest::ZipMember>& members) {
+    found.clear();
+    std::vector<ZipEntry> dir;
+    EXPECT_TRUE(nanotest::writeFile(d / "t.zip", nanotest::makeZip(members)));
+    EXPECT_TRUE(zipDirectory(d / "t.zip", &dir));
+    return zipMatchSet(d / "t.zip", dir, &found, sets) == &sets[0];
+  };
+  nanotest::ZipMember rom; rom.name = "a.rom"; rom.data = good; rom.method = 8;
+  nanotest::ZipMember lie; lie.name = "a.rom"; lie.data = bad; lie.fakeCrc = true; lie.crc = crc;
+  nanotest::ZipMember sp; sp.name = "sp-x.sp1"; sp.data.assign(131072, 7); sp.method = 8;
+  EXPECT_TRUE(matches({rom, sp}));
+  EXPECT_EQ(std::vector<std::string>(1, "a.rom"), found);
+  EXPECT_TRUE(matches({lie, rom, sp}));    // the good one of two: the cores look it up by its CRC32
+  EXPECT_FALSE(matches({lie, sp}));
+  EXPECT_FALSE(matches({rom}));            // no system ROM
+  nanotest::ZipMember folder = rom;        // in a folder, from Windows, in capitals
+  folder.name = "Old\\A.ROM";
+  EXPECT_TRUE(matches({folder, sp}));
+  nanotest::ZipMember tiny = sp;           // a note or an empty file so named is no system ROM
+  tiny.data = bytes("notes");
+  EXPECT_FALSE(matches({rom, tiny}));
+  nanotest::ZipMember damaged = sp;
+  damaged.fakeCrc = true;
+  damaged.crc = 1;
+  EXPECT_FALSE(matches({rom, damaged}));
+  EXPECT_TRUE(matches({rom, damaged, tiny, sp}));
+}
+
+// A Vita package whose table names a part past the end of the file is a download that broke off.
+TEST(BiosMatchers, IsVitaPupSaysWhenItIsCutShort) {
+  TempDir d("bios");
+  std::vector<uint8_t> h(0x200, 0);
+  memcpy(h.data(), "SCEUF", 5);
+  nanotest::put32(h, 0x18, 2);                                          // two parts
+  nanotest::put32(h, 0x88, 0xc0); nanotest::put32(h, 0x90, 0x40);       // 0xc0 to 0x100
+  nanotest::put32(h, 0xa8, 0x100); nanotest::put32(h, 0xb0, 0x100);     // to 0x200, the file's end
+  auto cut = [&](const std::vector<uint8_t>& data) {
+    bool c = true;
+    EXPECT_TRUE(nanotest::writeFile(d / "x.pup", data));
+    EXPECT_TRUE(isVitaPup(d / "x.pup", nullptr, &c));
+    return c;
+  };
+  EXPECT_FALSE(cut(h));
+  EXPECT_TRUE(cut(std::vector<uint8_t>(h.begin(), h.end() - 1)));
+  EXPECT_TRUE(cut(std::vector<uint8_t>(h.begin(), h.begin() + 0xa0)));  // within the table
+  auto big = h;
+  nanotest::put32(big, 0xb4, 0xffffffff);                               // a length of nearly 2^64
+  EXPECT_TRUE(cut(big));
+  auto odd = h;                                                         // no table as known: nothing is said
+  nanotest::put32(odd, 0x18, 0x10000);
+  EXPECT_FALSE(cut(odd));
+  nanotest::put32(odd, 0x18, 0);
+  EXPECT_FALSE(cut(odd));
+}
