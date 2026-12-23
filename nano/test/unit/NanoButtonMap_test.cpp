@@ -495,6 +495,51 @@ TEST(ButtonMapPad, SlotModelsByMember) {
     EXPECT_EQ(304, southEvdev(padModelForSlot(2, two, specs, gp)));
 }
 
+// Linux: thimsy-padd's device for a player (one layout, whatever pad is behind it). The codes stay the
+// device's; the printed names and the drawing are the external member's when it is in hand.
+TEST(ButtonMapPad, PaddsDeviceIsNamedByItsMember) {
+    DeviceId dev;
+    dev.vendor = 0x5448;
+    dev.product = 0x0001;
+    dev.name = "Thimsy Gamepad";
+    EXPECT_EQ(1, paddPlayerOf(dev));
+    DeviceId two = dev;
+    two.name = "Thimsy Player 2";
+    EXPECT_EQ(2, paddPlayerOf(two));
+    two.name = "Some Pad";
+    EXPECT_EQ(0, paddPlayerOf(two));
+    DeviceId android;
+    android.vendor = 0x045e;
+    android.product = 0x0b13;
+    android.name = "Thimsy Player 1";
+    EXPECT_EQ(0, paddPlayerOf(android));
+
+    nanoslots::Slots slots;
+    slots.ok = true;
+    nanoslots::Member own, xbox;
+    own.id = 0; own.player = 1; own.builtin = true;
+    own.vid = 0x5448; own.pid = 0x0001; own.name = "Thimsy Gamepad";
+    xbox.id = 7; xbox.player = 1;
+    xbox.vid = 0x045e; xbox.pid = 0x0b13; xbox.name = "Xbox Wireless Controller";
+    slots.members = {own, xbox};
+    const GamepadState gp;
+    const PadModel plain = padModelFor(dev, {}, gp);
+    const PadModel built = padModelForPadd(dev, slots, {}, gp, slotMemberByTag(slots, 1, 1));
+    const PadModel ext = padModelForPadd(dev, slots, {}, gp, slotMemberByTag(slots, 1, 2));
+    EXPECT_EQ(plain.id, built.id);
+    EXPECT_EQ(plain.labelOf(Phys::South), built.labelOf(Phys::South));
+    EXPECT_EQ("xbox", ext.id);
+    EXPECT_EQ("Xbox Wireless Controller", ext.name);
+    EXPECT_EQ("A", ext.labelOf(Phys::South));
+    EXPECT_EQ("LT", ext.labelOf(Phys::L2));
+    for (const char* face : {"FACE_SOUTH", "FACE_EAST", "FACE_NORTH", "FACE_WEST"})
+        EXPECT_EQ(buttonMapEvdev(face, plain), buttonMapEvdev(face, ext)) << face;
+    // L2 is a key on padd's device though an Xbox pad's own is an axis only.
+    EXPECT_EQ(Phys::L2, settingButton("BUTTON_L2", ext));
+    // No member line (padd is starting): the device's own.
+    EXPECT_EQ(plain.id, padModelForPadd(dev, nanoslots::Slots(), {}, gp, -1).id);
+}
+
 TEST(ButtonMapPad, SouthResolution) {
     EXPECT_EQ(96, southKeycode(cube(false)));
     EXPECT_EQ(305, southEvdev(cube(false)));

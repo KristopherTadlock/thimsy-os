@@ -75,6 +75,7 @@ class Provisioning(util.TestCase):
                      "M64PlayerMap.AUsersMapIsKept", "M64PlayerMap.ControllerEnableOffWaits",
                      "ProvisionRun.TheLockIsLetGoBetweenMultitapPasses", "ProvisionRun.AWaiterGetsTheLockWithTwoRunsAtOnce",
                      "ProvisionRun.RunsDoNotPileUpDuringTheBatch", "ProvisionRun.AFailedPassEndsTheRun",
+                     "ProvisionRun.LinuxWritesTheMultitapTableInItsOwnFolders",
                      "ProvisionRun.TheDolphinStepKnowsControllerEnable"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 

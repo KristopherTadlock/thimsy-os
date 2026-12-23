@@ -55,13 +55,13 @@ inline constexpr uint16_t kTapSummonRecord = 0xF5;
 
 // Every device padd makes has a phys starting so: player N's is "thimsy-padd/p<N>" ("Thimsy Gamepad" for
 // player 1, "Thimsy Player <N>" for 2 to 16); no real device has it. The players' devices have one
-// identity (bus 0006, 5448:0001) and one set of buttons and axes, whatever pad is behind them
+// identity (bus 0006, 5448:0001, the version being the player's number) and one set of buttons and axes, whatever pad is behind them
 // (docs/linux/controls.md 4.2), so an emulator is bound to them once, by name.
 inline constexpr const char* kPhysPrefix = "thimsy-padd/";
 inline constexpr const char* kPlayerNamePrefix = "Thimsy Player ";
-// sys.thimsy.padd.player.<N>: "<event node> <vendor>:<product> <name>" of player N's device, which the
-// launch reads to pin RetroArch's ports; padd publishes players 1 to kMaxPublishedPlayers. "" for a
-// player with no device. The name is the device's, not the pad's: pads are in kSlotsFile.
+// sys.thimsy.padd.player.<N>: "<event node> <vendor>:<product> <name>" of player N's device, whose
+// nodes the launch gives SDL in player order (Launcher.h's sdlDeviceOrder); padd publishes players 1 to
+// kMaxPublishedPlayers. "" for a player with no device. The name is the device's, not the pad's: pads are in kSlotsFile.
 inline constexpr const char* kPlayerKeyPrefix = "sys.thimsy.padd.player.";
 inline constexpr int kMaxPublishedPlayers = 16;
 // sys.thimsy.padd.merged: the external pad Merge Controllers feeds into Thimsy Gamepad (not one set to
@@ -199,8 +199,8 @@ inline constexpr const char* kSdlMappingFile = "gamecontrollerdb.txt";
 // kInputDir + "/" + kSdlMappingFile: SDL_GAMECONTROLLERCONFIG_FILE in every game's environment.
 inline constexpr const char* kSdlMappingPath = "/run/thimsy/input/gamecontrollerdb.txt";
 inline constexpr const char* kRetroarchAutoconfigFile = "autoconfig/udev/Thimsy Gamepad.cfg";
-// Players 2 to 16's: this directory and "Thimsy Player <N>.cfg". SDL needs no more than the one line: it
-// finds a mapping by the identity, which the players' devices share.
+// Players 2 to 16's: this directory and "Thimsy Player <N>.cfg". kSdlMappingFile has a line for each
+// player: their identities differ in the version, which is the player's number.
 inline constexpr const char* kRetroarchAutoconfigDir = "autoconfig/udev";
 
 // ---- the settings padd follows (Android's names: gammapad's and PhoneWindowManager's) ----

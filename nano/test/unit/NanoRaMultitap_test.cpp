@@ -892,6 +892,33 @@ TEST(RaMultitap, ThePassesOfTheShippedTableEnd) {
   EXPECT_EQ((total + 199) / 200, calls);
 }
 
+TEST(RaMultitap, LinuxsHomeFolderNamesAreTheDefaultFolders) {
+  // Linux (OA-86): before RetroArch's first start retroarch.cfg names no folder, and after it the same ones
+  // as "~/.config/retroarch/config". The files go under the settings folder both times, and it is one run:
+  // a file the user deleted in between stays deleted.
+  Ra ra;
+  const std::string tbl = ra.t / "games.json";
+  writeFile(tbl, table({row("Core", "Party", "\"input_libretro_device_p2\":\"257\"", "\"adapter_opt\":\"on\"")}));
+  Multitap m = ra.multitap(tbl);
+  const std::string home = ra.t / "";
+  m.raw = [home](const std::string& p) { return p.compare(0, 2, "~/") == 0 ? home + p.substr(2) : p; };
+  writeFile(ra.cfg, "# Thimsy's hotkey binds\n");
+  int written = 0;
+  std::string why;
+  ASSERT_EQ(MultitapRan::kDone, writeMultitapOnce(m, &written, &why)) << why;
+  EXPECT_EQ(2, written);
+  EXPECT_EQ("on", parse(readFile(ra.opt("Core", "Party")))["adapter_opt"]);
+  EXPECT_EQ("257", parse(readFile(ra.rmp("Core", "Party")))["input_libretro_device_p2"]);
+  ASSERT_EQ(0, unlink(ra.opt("Core", "Party").c_str()));
+  writeFile(ra.cfg, "rgui_config_directory = \"~/config\"\ninput_remapping_directory = \"~/config/remaps\"\n");
+  EXPECT_EQ(MultitapRan::kAlreadyDone, writeMultitapOnce(m, &written, &why)) << why;
+  EXPECT_FALSE(exists(ra.opt("Core", "Party")));
+  // The switches in a saved retroarch.cfg are the user's here too.
+  writeFile(tbl, table({row("Core", "Later", "\"input_libretro_device_p2\":\"257\"", "")}));
+  writeFile(ra.cfg, "rgui_config_directory = \"~/config\"\nauto_remaps_enable = \"false\"\n");
+  EXPECT_EQ(MultitapRan::kRemapsOff, writeMultitapOnce(m, &written, &why));
+}
+
 TEST(RaMultitap, ALockWaitedForIsBounded) {
   // The render thread writes a disc index under the config lock: it waits so long and no longer.
   TempDir t("ralock");

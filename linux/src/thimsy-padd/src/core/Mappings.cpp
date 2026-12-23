@@ -58,10 +58,17 @@ std::string sdlGuid(uint16_t bus, uint16_t vendor, uint16_t product, uint16_t ve
     return buf;
 }
 
-std::string sdlMapping(const Layout& l) {
+std::string sdlMappings(const Layout& l) {
+    std::string all;
+    for (int n = 1; n <= thimsy::padd::kMaxPublishedPlayers; ++n) all += sdlMapping(l, n);
+    return all;
+}
+
+std::string sdlMapping(const Layout& l, int player) {
     const std::map<uint16_t, int> b = buttonIndexes(l);
     const std::map<uint16_t, int> a = axisIndexes(l);
-    std::string m = sdlGuid(kBusVirtual, kVendor, kPadProduct, kVersion) + "," + kPadName + ",";
+    std::string m = sdlGuid(kBusVirtual, kVendor, kPadProduct, playerVersion(player)) + "," +
+                    playerDeviceName(player) + ",";
     auto btn = [&](const char* name, uint16_t code) {
         int i = indexOf(b, code);
         if (i >= 0) m += std::string(name) + ":b" + std::to_string(i) + ",";

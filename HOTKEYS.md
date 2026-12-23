@@ -92,6 +92,7 @@ a controller with no motor). Only player 1 drives that screen.
   single-player apps (PPSSPP, Azahar, WatermelonDS, SeedlessDS, ScummVM,
   Vita3K and the rest) player 1 only. To play together on one character,
   set both controllers to Player 1 in External Controllers.
+  On Linux RetroArch has 16 (`docs/linux/controls.md` 4.13).
 - **ABXY Swap applies to player 1 only.** Players 2 and up are always by
   position.
 - **Controller Enable off:** no players and no Merge; controllers reach

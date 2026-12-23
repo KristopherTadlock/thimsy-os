@@ -24,8 +24,8 @@
 // section 8, guard 3; DECISIONS.md CU-PADD-ROUTER-8, CU-W40-D3-1):
 //   on:  connects to padd's tap (SOCK_SEQPACKET, /run/thimsy/padd-tap.sock) and sends "intercept on"
 //        (kTapLeaseOn, one packet). padd then releases every held button and centres every axis on
-//        its pad and on every external pad's mirror, forwards nothing to them, grabs the keyboards,
-//        and sends all their events to the tap instead: one packet per batch of 8-byte
+//        every player's device, forwards nothing to them, grabs the keyboards, and sends player 1's
+//        and the keyboards' events to the tap instead (players 2 to 16 drive no menu): one packet per batch of 8-byte
 //        {type, code, value} records ending in SYN_REPORT. When the tap can't be reached, nothing is
 //        silenced: a game that keeps the pad is better than a menu that gets no input. The lease is
 //        then asked again at each read of the menu feed while the silence is still wanted
@@ -35,7 +35,7 @@
 //        standby connection (standby()). A closed connection gives its lease back at once too, so a
 //        Nano that dies while silenced gives the pad back.
 // sys.thimsy.padd.intercept is only padd's mirror of its state: Nano never writes it.
-// While silenced, the menu's input from every pad arrives only on the tap (docs/linux/controls.md
+// While silenced, the menu's input from player 1's pads arrives only on the tap (docs/linux/controls.md
 // 4.8): readTap() (the menu feed, nanoseam::readMenuFeed) turns its packets into struct input_event records, as
 // Nano's evdev loop reads them, and pollInput reads them after the device nodes. Each packet starts
 // with a pad record (type kTapPadRecord, code the player number: 1 is the built-in pad, 0 a grabbed

@@ -469,6 +469,119 @@ TEST(PlayerProvision, JsonPlayersAndSlots) {
     EXPECT_NE(slurp(made).find(kD1), std::string::npos);
 }
 
+// ---- Linux's own rules (mods/hotkeys/linux; docs/linux/DECISIONS.md OA-86), through the same engine ----
+
+TEST(LinuxPlayerProvision, RetroArchsSixteenPorts) {
+    const std::string app = appFolder();
+    ASSERT_TRUE(!app.empty());
+    const std::string file = app + "/retroarch.cfg";
+    // As RetroArch saves it: every key at its default, but a port the user reserved for a pad of their own.
+    std::string cfg = "input_max_users = \"16\"\n";
+    for (int n = 1; n <= 16; n++) {
+        const std::string p = "input_player" + std::to_string(n);
+        cfg += p + "_reserved_device = \"" + (n == 3 ? "My Pad" : "") + "\"\n" + p + "_device_reservation_type = \"" +
+               (n == 3 ? "2" : "0") + "\"\n" + p + "_analog_dpad_mode = \"0\"\n";
+    }
+    spit(file, cfg);
+    const auto rs = rules("linux/retroarch", "retroarch_cfg");
+    int ran = 0;
+    for (const auto& r : rs)
+        if (r.getString("mode") == "onceIfDefault") { nanohotkeys::provisionFile(file, r, state(app)); ran++; }
+    EXPECT_EQ(ran, 1);
+    const std::string t = slurp(file);
+    auto has = [&t](const std::string& line) { return t.find(line + "\n") != std::string::npos; };
+    EXPECT_TRUE(has("input_player1_reserved_device = \"Thimsy Gamepad\"")) << t;
+    EXPECT_TRUE(has("input_player1_analog_dpad_mode = \"0\""));
+    EXPECT_TRUE(has("input_player2_reserved_device = \"Thimsy Player 2\""));
+    EXPECT_TRUE(has("input_player2_device_reservation_type = \"1\""));
+    EXPECT_TRUE(has("input_player2_analog_dpad_mode = \"1\""));
+    EXPECT_TRUE(has("input_player3_reserved_device = \"My Pad\""));
+    EXPECT_TRUE(has("input_player3_device_reservation_type = \"2\""));
+    EXPECT_TRUE(has("input_player16_reserved_device = \"Thimsy Player 16\""));
+    // Once: a port the user frees afterwards stays free.
+    std::string freed = t;
+    const std::string two = "input_player2_reserved_device = \"Thimsy Player 2\"";
+    freed.replace(freed.find(two), two.size(), "input_player2_reserved_device = \"\"");
+    spit(file, freed);
+    for (const auto& r : rs)
+        if (r.getString("mode") == "onceIfDefault") nanohotkeys::provisionFile(file, r, state(app));
+    EXPECT_EQ(slurp(file), freed);
+}
+
+TEST(LinuxPlayerProvision, Mupen64PlussFourControllers) {
+    const auto rs = rules("linux/mupen64plus-fz", "ini");
+    ASSERT_EQ(rs.size(), 4u);
+    {   // No mupen64plus.cfg yet: the first rule makes it, so the first game has its players.
+        const std::string app = appFolder();
+        ASSERT_TRUE(!app.empty());
+        const std::string file = app + "/mupen64plus.cfg";
+        for (const auto& r : rs) nanohotkeys::provisionFile(file, r, state(app));
+        const std::string t = slurp(file);
+        for (int n = 1; n <= 4; n++) {
+            const std::string want = "[Input-SDL-Control" + std::to_string(n) + "]\n";
+            const size_t at = t.find(want);
+            ASSERT_TRUE(at != std::string::npos) << t;
+            const std::string section = t.substr(at, t.find("[Input-SDL", at + 1) - at);
+            EXPECT_NE(section.find("version = 2.000000\n"), std::string::npos) << section;
+            EXPECT_NE(section.find("mode = 1\n"), std::string::npos) << section;
+            const std::string name = n == 1 ? "Thimsy Gamepad" : "Thimsy Player " + std::to_string(n);
+            EXPECT_NE(section.find("name = \"" + name + "\"\n"), std::string::npos) << section;
+        }
+    }
+    {   // One the plugin saved: fully automatic, with the names it found (player 2's port had none); the
+        // third is the user's own manual set.
+        const std::string app = appFolder();
+        ASSERT_TRUE(!app.empty());
+        const std::string file = app + "/mupen64plus.cfg";
+        const std::string mine = "[Input-SDL-Control3]\n\nversion = 2.000000\nmode = 0\ndevice = 0\nname = \"My Pad\"\n";
+        spit(file, "[Core]\n\nVersion = 1.010000\n\n[Input-SDL-Control1]\n\nversion = 2.000000\nmode = 2\ndevice = 0\n"
+                   "name = \"Thimsy Gamepad\"\nplugged = True\n\n[Input-SDL-Control2]\n\nversion = 2.000000\nmode = 2\n"
+                   "device = -1\nname = \"\"\n\n" + mine);
+        for (const auto& r : rs) nanohotkeys::provisionFile(file, r, state(app));
+        const std::string t = slurp(file);
+        EXPECT_NE(t.find("mode = 1\ndevice = 0\nname = \"Thimsy Gamepad\"\nplugged = True\n"), std::string::npos) << t;
+        EXPECT_NE(t.find("mode = 1\ndevice = -1\nname = \"Thimsy Player 2\"\n"), std::string::npos) << t;
+        EXPECT_NE(t.find(mine), std::string::npos) << t;
+        EXPECT_NE(t.find("name = \"Thimsy Player 4\"\n"), std::string::npos) << t;
+    }
+}
+
+TEST(LinuxPlayerProvision, FlycastsPorts) {
+    const std::string app = appFolder();
+    ASSERT_TRUE(!app.empty());
+    const std::string file = app + "/emu.cfg";
+    spit(file, "[config]\nDreamcast.Region = 1\n\n[input]\ndevice1 = 0\ndevice2 = 10\ndevice3 = 4\ndevice4 = 10\n");
+    for (const auto& r : rules("linux/flycast", "ini", "input")) nanohotkeys::provisionFile(file, r, state(app));
+    EXPECT_EQ(slurp(file), "[config]\nDreamcast.Region = 1\n\n[input]\ndevice1 = 0\ndevice2 = 0\ndevice3 = 4\ndevice4 = 0\n");
+}
+
+TEST(LinuxPlayerProvision, Joey64sPlayers) {
+    // A Joey64 an earlier Thimsy Base set up: player 1 on the built-in pad, no one else.
+    const auto rs = rules("linux/joey64", "json_players");
+    ASSERT_EQ(rs.size(), 1u);
+    const std::string app = appFolder();
+    ASSERT_TRUE(!app.empty());
+    const std::string file = app + "/all.json";
+    spit(file, "{\"version\": 1, \"players\": [{\"device\": {\"kind\": \"builtin\"}, \"buttons\": {\"A\": \"k97\"}}]}");
+    nanohotkeys::provisionFile(file, rs[0], state(app));
+    njson::Value v;
+    ASSERT_TRUE(njson::parse(slurp(file), &v));
+    const njson::Value* players = v.find("players");
+    ASSERT_TRUE(players != nullptr);
+    ASSERT_EQ(players->arr.size(), 4u);
+    for (int n = 1; n <= 4; n++) {
+        const njson::Value* dev = players->arr[n - 1].find("device");
+        ASSERT_TRUE(dev != nullptr);
+        EXPECT_EQ(dev->getString("kind"), "pad");
+        EXPECT_EQ(dev->getString("name"), n == 1 ? "Thimsy Gamepad" : "Thimsy Player " + std::to_string(n));
+        EXPECT_EQ(dev->getString("descriptor"), "sdl:0600000048540000010000000" + std::to_string(n) + "000000");
+        const njson::Value* buttons = players->arr[n - 1].find("buttons");
+        ASSERT_TRUE(buttons != nullptr);
+        EXPECT_EQ(buttons->getString("A"), n == 1 ? "k97" : "k96");   // the user's own button stays
+        EXPECT_EQ(buttons->getString("Start"), "k108");
+    }
+}
+
 TEST(PlayerProvision, UnknownRulesFailClosed) {
     const std::string app = appFolder();
     ASSERT_TRUE(!app.empty());

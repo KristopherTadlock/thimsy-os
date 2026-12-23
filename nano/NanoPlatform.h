@@ -1081,10 +1081,9 @@ class GamePause {
 // service owns the numbers and applies the shared rule (NanoPadMerge.h's PlayerPlan); Nano only shows the
 // list and asks. The rows, the picker and the lights are NanoExtPads.h's, one copy for every platform.
 // The firmware's talks to gammapad: its slots file (/data/misc/gammapad/slots) and the
-// sys.gammaos.gamepad.* properties (platform/firmware/ExternalPads.cpp). Linux's talks to thimsy-padd
-// through the store (thimsy/padd_protocol.h; platform/linux/ExternalPads.cpp), whose player numbers still
-// follow the plan before the player slots and which has no Vibrate, identify or press reports yet
-// (docs/linux/DECISIONS.md CU-SYNC57-6). The host's lists nothing and records each request
+// sys.gammaos.gamepad.* properties (platform/firmware/ExternalPads.cpp). Linux's talks to thimsy-padd the
+// same way: its slots file, in the same format, and its keys in the store (thimsy/padd_protocol.h;
+// platform/linux/ExternalPads.cpp). The host's lists nothing and records each request
 // (platform/host/FakeExternalPads.cpp). Any thread; each call reads or writes a few store keys or one
 // small file and returns at once. A request is carried out a moment later, by the service: read the list
 // again.

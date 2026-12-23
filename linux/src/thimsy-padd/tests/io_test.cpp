@@ -411,7 +411,7 @@ TEST(Io, APlayersDeviceDiffersInNameAndPhysOnly) {
     }
     EXPECT_EQ(differ, (std::vector<std::string>{
                           "phys thimsy-padd/p1 | phys thimsy-padd/p16",
-                          "setup Thimsy Gamepad 0006:5448:0001 v1 ff16 | setup Thimsy Player 16 0006:5448:0001 v1 ff16"}));
+                          "setup Thimsy Gamepad 0006:5448:0001 v1 ff16 | setup Thimsy Player 16 0006:5448:0001 v16 ff16"}));
     EXPECT_EQ(std::count(one.begin(), one.end(), "ffbit " + std::to_string(FF_RUMBLE)), 1);
 }
 

@@ -6,10 +6,10 @@
 # name the game user could plant (CU-REVIEW-48). It runs before Joey64 starts, so it never races a first launch.
 #
 # The writers and the used-profile guard are mods/joey64/seed.sh's, which Android's setup hook uses too
-# (installed beside this file as seed.sh): the same player 1 buttons in controls/all.json, the same hotkeys.json
-# and toggleface.done bytes, and the same DataStore protobuf writer. Android binds players 1-4 to gammapad's slot
-# devices; here player 1 is the built-in pad and Joey64 maps the others, until this seed binds thimsy-padd's
-# players too (CU-PADSLOTS-8 item 5). What Linux adds is the folders, as plain paths under Android's own key
+# (installed beside this file as seed.sh): the same players 1-4 and buttons in controls/all.json, the same
+# hotkeys.json, connecting.json (the new-controller question answered Never) and toggleface.done bytes, and the
+# same DataStore protobuf writer. Android binds the players to gammapad's slot devices, Linux to thimsy-padd's
+# (OA-86): only the devices' descriptors and player 1's name differ. What Linux adds is the folders, as plain paths under Android's own key
 # names, which Joey64's Linux build reads (SettingsStore.kt and DataFolder.kt at the pinned release,
 # v0.2.18-linux1; Android's hold content:// URIs there):
 #   files/datastore/launcher_settings.preferences_pb (Joey64's root is JOEY64_HOME, item 4 section 2)
@@ -22,9 +22,7 @@
 #   shared_prefs/data_folder.xml (SharedPreferences XML, Joey64's KeyValueStore on Linux, item 4 section 3)
 #     tree                string, with a games drive only: the same folder, which is what Joey64 reads
 # setup_done stays unset, so Joey64 still offers its RetroAchievements sign-in, as on Android.
-# Nothing answers Continue on Play (savesettings/saves.json), as on Android (CU-JOEY64-LINUX-11), nor the
-# new-controller question (controls/connecting.json): Android's hook answers that one Never, with the players it
-# binds, and Linux will with its own (CU-PADSLOTS-8 item 5).
+# Nothing answers Continue on Play (savesettings/saves.json), as on Android (CU-JOEY64-LINUX-11).
 # Owners and modes: the caller's (the game user's); folders made here 0771 (Joey64's root 0700, as Joey64 makes
 # it), files 0660, as Android's hook leaves them.
 #
@@ -94,16 +92,16 @@ joey64_linux_first_run() {
 		return 1
 	fi
 	joey64_seed_guard "$ds" joey64_log "$home" "$files" "$files/controls" "$files/controls/all.json" \
-		"$files/controls/hotkeys.json" "$files/controls/toggleface.done" "$files/datastore" "$prefs" \
+		"$files/controls/hotkeys.json" "$files/controls/toggleface.done" "$files/controls/connecting.json" \
+		"$files/datastore" "$prefs" \
 		"$prefs/data_folder.xml" || return 0
 	joey64_log "answering Joey64's first-run questions"
 	# Nano's sharp bilinear rule (mods/hotkeys/linux/joey64.json) may have made files/video before this first
 	# start, with the parent's mode: Joey64's root is 0700 and files 0771 either way.
 	mkdir -p "$home" && chmod 0700 "$home" || return 1
 	joey64_mkdir "$files" && chmod 0771 "$files" && joey64_mkdir "$files/controls" && joey64_mkdir "$files/datastore" || return 1
-	# Player 1 on the built-in pad only, until this seed binds padd's players (CU-PADSLOTS-8 item 5).
-	joey64_controls "$files/controls" builtin || return 1
-	for f in all.json hotkeys.json toggleface.done; do
+	joey64_controls "$files/controls" padd || return 1
+	for f in all.json hotkeys.json toggleface.done connecting.json; do
 		[ ! -f "$files/controls/$f" ] || chmod 0660 "$files/controls/$f"
 	done
 	drive=$(joey64_games_drive) || drive=

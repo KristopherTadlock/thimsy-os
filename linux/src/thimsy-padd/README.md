@@ -65,7 +65,8 @@ What it does (the menus, the hotkeys, ABXY Swap, Mouse Mode and Thimsy Keys are 
   on (`persist.gammaos.gamepad.merge_external`, the default) the first external controller is too.
   Every other takes the lowest free number and keeps it; a number set by hand may be shared; the 17th
   controller waits, silent. A player's device is made when it gets a pad and stays, idle, while a game
-  runs. All have one identity and one layout. Players 2 to 16 are silent on the home, under the menu and
+  runs. All have one layout, and one identity but for the version, the player's number (CU-PLAYERS57-2).
+  Players 2 to 16 are silent on the home, under the menu and
   past the number of players the app takes (`/usr/share/thimsy/padd/players.txt`: `mods/gammapad/players.txt`
   and `linux/package/thimsy-padd/players-linux.txt`).
 - **What Nano reads and asks** (`thimsy/padd_protocol.h`): `sys.thimsy.padd.player.<N>`,

@@ -616,6 +616,16 @@ PadModel padModelForSlot(int player, const nanoslots::Slots& slots,
 // first), 1 or 0 (no face button yet) the built-in controls. -1: none.
 int slotMemberByTag(const nanoslots::Slots& slots, int player, int tag);
 
+// Linux: which player's device of thimsy-padd's dev is ("Thimsy Gamepad" 1, "Thimsy Player <N>" 2 to 16, at
+// 5448:0001); 0 for any other device.
+int paddPlayerOf(const DeviceId& dev);
+// Its pad model: the codes are the device's own (padModelFor: one layout, whatever pad is behind it); the
+// names on the buttons and the drawing are the external member's in hand, picked as padModelForSlot
+// picks it (lastMemberId; slotMemberByTag). The built-in controls, or no member: padModelFor's.
+PadModel padModelForPadd(const DeviceId& dev, const nanoslots::Slots& slots,
+                         const std::vector<PadSpec>& specs, const GamepadState& gp,
+                         int lastMemberId = -1);
+
 // Players with a member connected (standby/idle slots and waiting pads do
 // not count), from the slots file.
 int playersFromSlots(const nanoslots::Slots& slots);

@@ -1683,7 +1683,7 @@ private:
     // "<seq>;runner:libretro" / "runner:drastic" once; runnerSessionEnd
     // writes "<seq>;" when the runner is done (the main loop's first pass).
     bool mRunnerSessionActive = false;
-    PropEdge mSlotsGenEdge{"sys.gammaos.gamepad.slots_gen"};   // the QR loop's rescan trigger
+    PropEdge mSlotsGenEdge{nanoslots::names().slotsGen};   // the QR loop's rescan trigger
     int mSlotsGenRetry = 0;                     // find retries while that property does not exist yet
     nanoslots::SessionAck mRunnerAck;           // gammapad's answer to the session write, bounded 300 ms
     // NR-1: a write gammapad ignored (it started after it: it treats a value already set as an earlier
@@ -4063,7 +4063,7 @@ private:
     // starts waiting, from the slots file when slots_gen moves (NanoMenuPrompt.cpp). gammapad sends none.
     void waitingPadsPoll(int64_t now);
     extpads::WaitingAnnouncer mWaitingAnnouncer;
-    PropEdge mWaitingEdge{"sys.gammaos.gamepad.slots_gen"};
+    PropEdge mWaitingEdge{nanoslots::names().slotsGen};
     int64_t mWaitingCheckMs = 0;
     int64_t mWaitingBannerGen = 0;           // each notice has its own (negative) generation: never a toast's
     std::string bannerText(const nanoprompt::Banner& b);

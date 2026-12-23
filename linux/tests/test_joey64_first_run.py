@@ -15,8 +15,10 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -38,6 +40,24 @@ SHELLS = check_rcs.find_shells()
 SH = SHELLS[0] if SHELLS else None
 HOME = "/storage/.local/share/joey64"
 DRIVE = "/storage/9602-C755"
+
+
+def padd_identity():
+    """thimsy-padd's players' bus, vendor and product (PadSpec.h), as the kernel shows them."""
+    spec = (LINUX / "src/thimsy-padd/src/core/PadSpec.h").read_text(encoding="utf-8")
+    return [int(re.search(r"\b%s\s*=\s*(0x[0-9a-fA-F]+)" % k, spec).group(1), 16)
+            for k in ("kBusVirtual", "kVendor", "kPadProduct")]
+
+
+def padd_name(player):
+    return "Thimsy Gamepad" if player == 1 else "Thimsy Player %d" % player
+
+
+def joey64_descriptor(player):
+    """Joey64's descriptor of padd's player N: its Linux build's Identity.base (Evdev.kt at the pinned release),
+    SDL's GUID with a zero CRC as the device has a vendor and product; padd's version is the player's number."""
+    bus, vendor, product = padd_identity()
+    return "sdl:" + struct.pack("<8H", bus, 0, vendor, 0, product, 0, player, 0).hex()
 
 
 def decode_preferences(data: bytes) -> dict:
@@ -154,9 +174,9 @@ class FirstRun(FirstRunRoot):
                               '    <string name="tree">%s/emulator_config/joey64</string>\n</map>\n' % DRIVE)
 
     def test_the_controls_are_androids_bytes(self):
-        """The same writer as Android's hook: hotkeys.json and toggleface.done byte for byte, and player 1's
-        buttons. Android's four players are gammapad's slot devices; here player 1 is the built-in pad, the others
-        and the "new controller" question stay Joey64's until the seed binds padd's players (CU-PADSLOTS-8 item 5)."""
+        """The same writer as Android's hook: hotkeys.json and toggleface.done byte for byte, and the players'
+        buttons, for all four, and the "new controller" question answered Never. Android's four players are
+        gammapad's slot devices, here thimsy-padd's (OA-86): only the devices differ."""
         self.boot_card()
         self.assertEqual(self.run_seed().returncode, 0)
         ref = self.root / "ref"
@@ -164,17 +184,19 @@ class FirstRun(FirstRunRoot):
         proc = subprocess.run(SH + ["-c", ". '%s'\njoey64_controls '%s' slots\n" % (SEED.as_posix(), ref.as_posix())],
                               capture_output=True, text=True)
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        for name in ("hotkeys.json", "toggleface.done"):
+        for name in ("hotkeys.json", "toggleface.done", "connecting.json"):
             self.assertEqual((self.files / "controls" / name).read_bytes(), (ref / name).read_bytes(), name)
         here = json.loads((self.files / "controls/all.json").read_text(encoding="utf-8"))
         android = json.loads((ref / "all.json").read_text(encoding="utf-8"))
-        self.assertEqual([p["device"] for p in here["players"]], [{"kind": "builtin"}])
+        self.assertEqual([p["device"] for p in here["players"]],
+                         [{"kind": "pad", "descriptor": joey64_descriptor(n), "name": padd_name(n)}
+                          for n in range(1, 5)])
         self.assertEqual([p["device"]["name"] for p in android["players"]],
                          ["Thimsy Player %d" % n for n in range(1, 5)])
-        for p in android["players"]:
-            self.assertEqual({k: v for k, v in p.items() if k != "device"},
-                             {k: v for k, v in here["players"][0].items() if k != "device"})
-        self.assertFalse((self.files / "controls/connecting.json").exists())
+        self.assertEqual(len(here["players"]), 4)
+        for a, b in zip(android["players"], here["players"]):
+            self.assertEqual({k: v for k, v in a.items() if k != "device"},
+                             {k: v for k, v in b.items() if k != "device"})
         self.assertEqual(json.loads((ref / "connecting.json").read_text(encoding="utf-8")), {"ask": "Never"})
         hk = json.loads((self.files / "controls/hotkeys.json").read_text(encoding="utf-8"))
         self.assertEqual((hk["keys"]["Save"], hk["keys"]["Load"], hk["keys"]["FastForward"], hk["keys"]["Quit"]),
@@ -183,8 +205,8 @@ class FirstRun(FirstRunRoot):
                          ["players"][0]["buttons"]["A"], "k96")   # the bottom button
 
     def test_the_controls_writer_under_set_u(self):
-        """joey64-run runs with `set -u`: one player has no comma to pass, and four have three."""
-        for players, count in (("builtin", 1), ("slots", 4)):
+        """joey64-run runs with `set -u`: the last player has no comma to pass."""
+        for players, count in (("padd", 4), ("slots", 4)):
             out = self.root / players
             out.mkdir()
             proc = subprocess.run(SH + ["-uc", ". '%s'\njoey64_controls '%s' %s\n"
@@ -198,7 +220,7 @@ class FirstRun(FirstRunRoot):
         self.assertEqual(self.run_seed().returncode, 0)
         me = (os.getuid(), os.getgid()) if hasattr(os, "getuid") else None
         for f in ("files/controls/all.json", "files/controls/hotkeys.json", "files/controls/toggleface.done",
-                  "files/datastore/launcher_settings.preferences_pb", "shared_prefs/data_folder.xml"):
+                  "files/controls/connecting.json", "files/datastore/launcher_settings.preferences_pb", "shared_prefs/data_folder.xml"):
             st = os.stat(self.home / f)
             self.assertEqual(stat.S_IMODE(st.st_mode), 0o660, f)
             if me:
@@ -279,7 +301,7 @@ class FirstRun(FirstRunRoot):
     @unittest.skipIf(os.name == "nt", "links and FIFOs need a POSIX file system")
     def test_a_planted_link_or_fifo_is_never_followed(self):
         names = ["files", "files/controls", "files/controls/all.json", "files/controls/hotkeys.json",
-                 "files/controls/toggleface.done", "files/datastore", "shared_prefs", "shared_prefs/data_folder.xml"]
+                 "files/controls/toggleface.done", "files/controls/connecting.json", "files/datastore", "shared_prefs", "shared_prefs/data_folder.xml"]
         for kind in ("link", "fifo"):
             for name in names:
                 with self.subTest(kind=kind, name=name):
@@ -361,10 +383,9 @@ class JoeyRun(FirstRunRoot):
         })
         self.assertIn('<string name="tree">%s/emulator_config/joey64</string>' % DRIVE,
                       (self.home / "shared_prefs/data_folder.xml").read_text(encoding="utf-8"))
-        for name in ("all.json", "hotkeys.json", "toggleface.done"):
+        for name in ("all.json", "hotkeys.json", "toggleface.done", "connecting.json"):
             self.assertTrue((self.files / "controls" / name).is_file(), name)
-        # What Android's setup leaves to Joey64 is left here too: its two questions are asked (CU-JOEY64-LINUX-11).
-        self.assertFalse((self.files / "controls/connecting.json").exists())
+        # What Android's setup leaves to Joey64 is left here too: Continue on Play is asked (CU-JOEY64-LINUX-11).
         self.assertFalse((self.files / "savesettings").exists())
         self.assertEqual(out[:3], ["args=1", "arg=" + rom, "JOEY64_HOME=" + HOME])
 

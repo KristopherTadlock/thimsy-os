@@ -298,7 +298,8 @@ TEST(PlayerSlots, TheSharedPlayersTable) {
     b.run();
     EXPECT_EQ(b.host.routes, Strings{});  // no row it could not read
     const std::map<std::string, std::pair<int, int>> want = {  // package -> players, standby
-        {"com.retroarch.aarch64", {8, 0}},     {"com.flycast.emulator", {4, 0}},
+        {"com.retroarch.aarch64", {16, 0}},    {"com.flycast.emulator", {4, 4}},  // Linux's row, after Android's
+        {"com.retroarch", {16, 0}},            {"org.scummvm.scummvm.debug", {1, 0}},
         {"com.joeysretro.joey64", {4, 4}},     {"org.mupen64plusae.v3.fzurita", {4, 0}},
         {"org.devmiyax.yabasanshioro2", {2, 0}}, {"com.seedlessds.app", {1, 0}},
         {"emu:joey64-app", {4, 4}},            {"org.ppsspp.ppsspp", {1, 0}},         {"org.scummvm.scummvm", {1, 0}}};

@@ -147,6 +147,13 @@ std::set<std::string> runningPackages() {
     return out;
 }
 
+// Linux's provisioning state: no FUSE layer (ProvisionState::rawRequires), and thimsy-padd always runs, so
+// the players' devices are there whatever Android's Controller Enable key says.
+void onLinux(ProvisionState* s) {
+    s->rawRequires = false;
+    s->controllerEnable = true;
+}
+
 // RetroArch's packages: its profile's, else the builds Thimsy knows.
 std::vector<std::string> retroarchPackages(const std::vector<Profile>& profiles) {
     for (const auto& p : profiles)
@@ -548,8 +555,14 @@ static nanora::MultitapRan raMultitapLocked(const Host& host, const std::set<std
     nanora::Multitap m;
     m.maxFiles = kMultitapPass;
     m.maxMs = kMultitapPassMs;
-    m.raConfig = filesOf(host).launchCfg;
+    const RaFiles ra = filesOf(host);
+    m.raConfig = ra.launchCfg;
+    m.raw = ra.raw;
     m.sidecar = host.sidecar;
+    if (!host.androidSteps) {   // Linux: RetroArch's folders are its settings folder's own
+        m.defaultCfgDir = ra.defaultCfgDir;
+        nanora::raMakeDirLike(ra.defaultCfgDir);   // before RetroArch's first start: remaps/ goes in it
+    }
     m.retroarchRunning = skip.count("com.retroarch.aarch64") || skip.count("com.retroarch") ||
                          skip.count("com.retroarch.ra32");
     int written = 0;
@@ -633,7 +646,7 @@ void provisionWith(const Host& host, const std::string& skipPkg) {
     // as PPSSPP's External Display for Dual Screen) are provisioned.
     const bool hotkeysOn = property_get_bool("persist.gammaos.hotkeys.enable", true);
     ProvisionState state = host.state ? host.state() : provisionState();
-    if (!host.androidSteps) state.rawRequires = false;
+    if (!host.androidSteps) onLinux(&state);
     if (!host.sidecar.empty()) state.sidecar = host.sidecar;
     const MovedFolders moved = movedFolders();
     // Looked at again before the steps that write into emulators' own files: one started since this
@@ -665,8 +678,8 @@ void provisionWith(const Host& host, const std::string& skipPkg) {
     }
     // Per-game multitap files, once: with hotkeys off too. Last: the lock is let go between its passes, so
     // what was read above under it (the running apps, the moved folders) no longer holds after it.
-    // Android's cores and folders only so far (CU-SYNC57-6 names Linux's half).
-    if (host.androidSteps) raMultitapInPasses(host, lock, runningNow);
+    // The table's core folders are the cores' library names, the same on both builds (OA-86).
+    if (host.androidSteps || ra.ready) raMultitapInPasses(host, lock, runningNow);
     close(lock);   // releases the lock
 }
 
@@ -746,7 +759,7 @@ void provisionBeforeLaunchWith(const Host& host, const std::string& pkg, bool ke
     if (!host.androidSteps)
         in.state = [] {
             ProvisionState s = provisionState();
-            s.rawRequires = false;
+            onLinux(&s);
             return s;
         };
     in.nowMs = bootMs();

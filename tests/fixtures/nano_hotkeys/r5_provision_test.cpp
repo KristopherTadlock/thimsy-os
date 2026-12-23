@@ -315,6 +315,46 @@ TEST(ProvisionRun, AFailedPassEndsTheRun) {
     }
 }
 
+// Linux (Host::androidSteps false; OA-86): the table is written with RetroArch's Linux folders once its
+// settings folder is there, and Android's Controller Enable key does not keep the players' rules back.
+TEST(ProvisionRun, LinuxWritesTheMultitapTableInItsOwnFolders) {
+    const std::string work = workFolder("lock");
+    ASSERT_FALSE(work.empty());
+    locksIn(work);
+    int passes = 0;
+    std::string dir, cfg, opened;
+    nanora::testMultitap() = [&](const nanora::Multitap& m) {
+        passes++;
+        dir = m.defaultCfgDir;
+        cfg = m.raConfig;
+        opened = m.raw ? m.raw("~/.config") : "";
+        return nanora::MultitapRan::kDone;
+    };
+    nanohotkeys::Host h = nanohotkeys::nanoHost();
+    h.androidSteps = false;
+    h.profileDirs.clear();
+    bool ready = false;
+    h.files = [&] {
+        nanohotkeys::RaFiles f;
+        f.ready = ready;
+        f.defaultCfg = f.launchCfg = work + "/retroarch.cfg";
+        f.defaultCfgDir = work + "/config";
+        f.raw = [work](const std::string& p) { return p.compare(0, 2, "~/") == 0 ? work + p.substr(1) : p; };
+        return f;
+    };
+    nanohotkeys::provisionWith(h, "");
+    EXPECT_EQ(0, passes);   // no RetroArch in this image yet
+    ready = true;
+    nanohotkeys::provisionWith(h, "");
+    nanora::testMultitap() = nullptr;
+    EXPECT_EQ(1, passes);
+    EXPECT_EQ(work + "/config", dir);
+    EXPECT_EQ(work + "/retroarch.cfg", cfg);
+    EXPECT_EQ(work + "/.config", opened);
+    struct stat st;
+    EXPECT_EQ(0, stat(dir.c_str(), &st));   // made: the remaps folder goes in it
+}
+
 // PROV-2: both ways to the Dolphin step (a provisioning run, a launch) say whether Controller Enable is
 // on; unset is on. What the step does with it is NanoDolphinWii_test.cpp's.
 TEST(ProvisionRun, TheDolphinStepKnowsControllerEnable) {

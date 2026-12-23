@@ -11,12 +11,12 @@
     {
       "match": "sys.gammaos.gamepad.session",
       "disposition": "store-only",
-      "note": "Nano's app session for gammapad (nanoslots::kSessionProp, player_slots_plan.md 15.2), written at a launch and cleared after it: the store keeps it and nothing on Linux reads it until padd has the player slots (CU-SYNC57-6 item 5)."
+      "note": "Nano's app session for gammapad (nanoslots::kSessionProp, player_slots_plan.md 15.2), written at a launch and cleared after it: thimsy-padd watches the same key (thimsy/padd_protocol.h kSessionKey; OA-85)."
     },
     {
       "match": "sys.gammaos.gamepad.slots_gen",
       "disposition": "not-reached",
-      "note": "gammapad's change count of its slots file: no writer on Linux yet, so no launch waits for an answer (CU-SYNC57-6 item 5)."
+      "note": "gammapad's change count of its slots file: on Linux Nano reads thimsy-padd's own, sys.thimsy.padd.slots_gen (nanoslots::names(), set by platform/linux/ExternalPads.cpp's useSlotNames)."
     }
   ]
 }

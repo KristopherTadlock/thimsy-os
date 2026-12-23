@@ -3897,10 +3897,10 @@ index 00000000000..7e6cbb00a16
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoSlots_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSlots_test.cpp
 new file mode 100644
-index 00000000000..667301b210e
+index 00000000000..098294062bf
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSlots_test.cpp
-@@ -0,0 +1,684 @@
+@@ -0,0 +1,703 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -4285,12 +4285,31 @@ index 00000000000..667301b210e
 +    EXPECT_EQ(launchSessionTarget("runner:libretro", kPlayersText), "");
 +    EXPECT_EQ(launchSessionTarget("a;b", kPlayersText), "");
 +    EXPECT_EQ(launchSessionTarget(std::string(65, 'a'), kPlayersText), "");
++    // Linux's programs with no Android package (the emulator definitions'): by their id, which may hold
++    // '-', with their own rows; nowhere else is '-' a package's.
++    const char* linuxRows = "emu:joey64-app 4 standby=4\nemu:cog 1 menu\n";
++    EXPECT_EQ(launchSessionTarget("emu:joey64-app", linuxRows), "emu:joey64-app");
++    EXPECT_EQ(launchSessionTarget("emu:portmaster", linuxRows), "emu:portmaster");
++    EXPECT_EQ(launchSessionTarget("emu:cog", linuxRows), "");
++    for (const char* bad : {"emu:", "emu:a;b", "emu:a:b", "emu:a b", "com.foo-bar"})
++        EXPECT_EQ(launchSessionTarget(bad, linuxRows), "") << bad;
 +    // The value gammapad parses: "<seq>;<package>", the seq moving on.
 +    EXPECT_EQ(nextSessionValue("41;", launchSessionTarget("com.joeysretro.joey64", kPlayersText)),
 +              "42;com.joeysretro.joey64");
 +    EXPECT_FALSE(playersRowIsMenu(kPlayersText, "com.joeysretro.joey64"));
 +    EXPECT_TRUE(playersRowIsMenu(kPlayersText, "org.es_de.frontend"));
 +    EXPECT_FALSE(playersRowIsMenu("", "org.es_de.frontend"));
++}
++
++// The names the readers use are Android's until a platform says otherwise (Linux: externalpads_test.cpp).
++TEST(NanoSlots, TheNamesAreGammapadsByDefault) {
++    const Names n;
++    EXPECT_STREQ(n.slotsFile, kSlotsFile);
++    EXPECT_STREQ(n.slotsGen, kSlotsGenProp);
++    EXPECT_STREQ(n.playersFile, "/system/etc/gammapad/players.txt");
++    EXPECT_STREQ(n.enableKey, kEnableKey);
++    EXPECT_STREQ(n.serviceKey, "init.svc.gammapad");
++    EXPECT_STREQ(names().slotsFile, kSlotsFile);
 +}
 +
 +TEST(NanoSlots, TheHomeEndsAnAppSessionOnlyWhenNoAppIsLeft) {

@@ -245,9 +245,15 @@ def run(padd, made):
         with open("/sys/class/input/%s/device/capabilities/key" % names["Thimsy Player %d" % n], encoding="utf-8") as f:
             ids.add((vendor, f.read().strip()))
     check("they are one model with one set of keys", len(ids) == 1, ids)
+    versions = []
+    for n in range(1, 17):
+        node = names["Thimsy Gamepad" if n == 1 else "Thimsy Player %d" % n]
+        with open("/sys/class/input/%s/device/id/version" % node, encoding="utf-8") as f:
+            versions.append(int(f.read(), 16))
+    check("and only the version tells them apart: the player's number", versions == list(range(1, 17)), versions)
     print("         descriptors with 16 players and 17 controllers: %d" % padd.fds())
 
-    # A game with two players, then one with eight.
+    # Player 2 in a game, and RetroArch's ninth.
     two, nine = Reader(names["Thimsy Player 2"]), Reader(names["Thimsy Player 9"])
     made += [two, nine]
     pads[1].key(BTN_SOUTH, 1)
@@ -262,7 +268,8 @@ def run(padd, made):
     check("and lets go", two.read() == [(EV_KEY, BTN_SOUTH, 0)])
     pads[8].key(BTN_SOUTH, 1)
     pads[8].key(BTN_SOUTH, 0)
-    check("RetroArch's ninth player sends nothing", nine.read(0.3) == [])
+    check("RetroArch takes 16 players here: the ninth plays too",
+          nine.read(0.3, 2) == [(EV_KEY, BTN_SOUTH, 1), (EV_KEY, BTN_SOUTH, 0)])
     effect = bytearray(struct.pack("<HhHHHHH", 0x50, -1, 0, 0, 0, 200, 0) + b"\0\0" + struct.pack("<HH", 0x8000, 0x2000))
     effect += bytes(48 - len(effect))
     try:

@@ -89,9 +89,10 @@ inline bool raLockWithin(int fd, int waitMs) {
 // The per-game multitap writer (padmerge56 Q12) has its own host test; here it does nothing, unless a
 // test sets testMultitap (one pass of the writer).
 struct Multitap {
-    std::string raConfig, sidecar;
+    std::string raConfig, sidecar, defaultCfgDir;
     bool retroarchRunning = false;
     int maxFiles = 0, maxMs = 0;
+    std::function<std::string(const std::string&)> raw;
 };
 enum class MultitapRan : uint8_t { kDone, kFailed, kNoTable, kPart };
 inline std::function<MultitapRan(const Multitap&)>& testMultitap() {

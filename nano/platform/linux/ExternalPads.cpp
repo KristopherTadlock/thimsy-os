@@ -14,22 +14,24 @@
  * limitations under the License.
  */
 
-// The Linux external controllers (ExternalPads.h): thimsy-padd's keys in the store.
+// The Linux external controllers (ExternalPads.h): thimsy-padd's slots file and its keys in the store.
 
 #define LOG_TAG "ThimsyPads"
 
 #include "ExternalPads.h"
 
+#include <cstdio>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <cutils/properties.h>
 #include <log/log.h>
 
 #include "NanoExtPads.h"
-#include "thimsy/padd_protocol.h"
+#include "NanoSlots.h"
 
 namespace nanolinux {
 namespace externalpads {
@@ -37,83 +39,99 @@ namespace externalpads {
 namespace {
 
 namespace pp = thimsy::padd;
+namespace extpads = android::extpads;
 
-std::string prop(const std::string& key) {
+std::string trimmed(const std::string& s) {
+    const size_t b = s.find_first_not_of(" \t\r\n");
+    if (b == std::string::npos) return std::string();
+    return s.substr(b, s.find_last_not_of(" \t\r\n") - b + 1);
+}
+
+std::string prop(const char* key) {
     char v[PROPERTY_VALUE_MAX] = {};
-    property_get(key.c_str(), v, "");
+    property_get(key, v, "");
     return v;
 }
 
 class LinuxExternalPads : public nanoplat::ExternalPads {
  public:
-    bool available() override { return true; }
+    explicit LinuxExternalPads(Options options) : options_(std::move(options)) {
+        if (options_.bootId.empty())
+            options_.bootId = trimmed(android::nanoslots::readTextFile("/proc/sys/kernel/random/boot_id", 128));
+    }
+
+    bool available() override {
+        std::vector<nanoplat::ExternalPad> pads;
+        return read(&pads);
+    }
 
     std::vector<nanoplat::ExternalPad> list() override {
-        std::vector<nanoplat::ExternalPad> out;
-        // The built-in controls: always player 1 and always there, whatever padd's list of external
-        // pads holds (Android's slots file has a line for them).
-        nanoplat::ExternalPad builtIn;
-        builtIn.id = kBuiltInPadId;
-        builtIn.player = 1;
-        builtIn.builtIn = true;
-        out.push_back(builtIn);
-        for (const pp::PadPlace& p : pp::parsePads(prop(pp::kPadsKey))) {
-            nanoplat::ExternalPad pad;
-            pad.id = p.id;
-            pad.player = p.player;
-            pad.order = p.id;   // padd's handles count up as pads connect
-            if (p.player == 1) {
-                pad.name = pp::nameOfPlayerValue(prop(pp::kMergedKey));
-            } else if (p.player <= pp::kMaxPublishedPlayers) {
-                pad.name = pp::nameOfPlayerValue(prop(pp::kPlayerKeyPrefix + std::to_string(p.player)));
-            }
-            out.push_back(pad);
-        }
-        return out;
+        std::vector<nanoplat::ExternalPad> pads;
+        read(&pads);
+        return pads;
     }
 
     bool read(std::vector<nanoplat::ExternalPad>* out) override {
-        *out = list();
-        return true;
+        extpads::SlotsFile slots = extpads::parseSlots(
+                android::nanoslots::readTextFile(options_.slotsFile.c_str(), 256u << 10), options_.bootId);
+        *out = std::move(slots.pads);
+        return slots.ok;
     }
 
-    // padd's Router still has the plan before the player slots (its core/PadPlanV1.h): no Automatic
-    // (0), no player past the ones it publishes, and a number another pad holds is swapped. What it
-    // cannot do is not asked for, so the screen does not show a number that would not come.
+    // Never for the built-in controls: the screen offers no way to, and padd ignores one.
     bool assign(int id, int player) override {
-        if (player < 1 || player > pp::kMaxPublishedPlayers) return false;
-        // One request after another, each with a new seq, so padd acts on every one (it acts on a
-        // change of the key's value).
         std::lock_guard<std::mutex> lock(mutex_);
-        long seq = 0;
-        int lastId = 0, lastPlayer = 0;
-        if (!pp::parseAssign(prop(pp::kAssignKey), &seq, &lastId, &lastPlayer)) seq = 0;
-        const std::string v = pp::assignValue(seq + 1, id, player);
-        if (property_set(pp::kAssignKey, v.c_str()) != 0) {
-            ALOGW("pads: the request for pad %d as player %d could not be written", id, player);
-            return false;
-        }
-        return true;
+        const int seq = extpads::nextSeq(prop(pp::kAssignKey));
+        return put(pp::kAssignKey, extpads::formatAssign(seq, id, player));
     }
 
-    // padd has no vibrate, identify or press-report key yet (CU-SYNC57-6). list() says no pad can
-    // vibrate, so the screen shows no Vibrate prompt; identify is answered so that it is not asked
-    // again every frame.
-    bool vibrate(int /*id*/) override { return false; }
-    int lastVibrateSeq() const override { return -1; }
-    bool identify(bool /*on*/) override { return true; }
-    const char* pressedKey() const override { return ""; }
-    const char* vibratedKey() const override { return ""; }
+    bool vibrate(int id) override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        const int seq = extpads::nextSeq(prop(pp::kVibrateKey));
+        if (!put(pp::kVibrateKey, extpads::formatVibrate(seq, id))) return false;
+        vibrateSeq_ = seq;
+        return true;
+    }
+    int lastVibrateSeq() const override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return vibrateSeq_;
+    }
+
+    bool identify(bool on) override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        const int seq = extpads::nextSeq(prop(pp::kIdentifyKey));
+        return put(pp::kIdentifyKey, extpads::formatIdentify(seq, on));
+    }
+
+    const char* pressedKey() const override { return pp::kPressedKey; }
+    const char* vibratedKey() const override { return pp::kVibratedKey; }
     bool needsControllerEnable() const override { return false; }
 
  private:
-    std::mutex mutex_;
+    static bool put(const char* key, const std::string& value) {
+        if (property_set(key, value.c_str()) == 0) return true;
+        ALOGW("pads: %s could not be written: %s", key, value.c_str());
+        return false;
+    }
+
+    Options options_;
+    mutable std::mutex mutex_;   // one command after another, each with a new seq
+    int vibrateSeq_ = -1;
 };
 
 }  // namespace
 
-std::unique_ptr<nanoplat::ExternalPads> create() {
-    return std::unique_ptr<nanoplat::ExternalPads>(new LinuxExternalPads);
+std::unique_ptr<nanoplat::ExternalPads> create(Options options) {
+    return std::unique_ptr<nanoplat::ExternalPads>(new LinuxExternalPads(std::move(options)));
+}
+
+void useSlotNames() {
+    android::nanoslots::Names& n = android::nanoslots::names();
+    n.slotsFile = pp::kSlotsFile;
+    n.slotsGen = pp::kSlotsGenKey;
+    n.playersFile = pp::kPlayersFile;
+    n.enableKey = nullptr;
+    n.serviceKey = nullptr;
 }
 
 }  // namespace externalpads

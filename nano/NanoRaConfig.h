@@ -230,6 +230,10 @@ struct Multitap {
     // The memo of "recorded as of these files' state" (NanoRaConfig.cpp) trusts only files not changed
     // for this many seconds; a test sets 0 (it cannot age a file's ctime).
     int memoQuietSeconds = 2;
+    // A path as RetroArch's settings name it -> where Nano reads and writes it (nanohotkeys::RaFiles::raw):
+    // unset is raRawPath, the firmware's. Linux's opens "~/", as RetroArch saves its folders there, and a
+    // folder named so is the same one as its default (one record, not two).
+    std::function<std::string(const std::string&)> raw;
 };
 enum class MultitapRan : uint8_t {
     kDone,        // ran now (written counts the files made); recorded

@@ -47,7 +47,7 @@ DeviceSetup padSetup(const Layout& l, int ffEffectsMax, int player) {
     s.bus = kBusVirtual;
     s.vendor = kVendor;
     s.product = kPadProduct;
-    s.version = kVersion;
+    s.version = playerVersion(player);
     s.keys = l.padKeys;
     s.abs = l.padAbs;
     s.phys = playerPhys(player);

@@ -207,7 +207,7 @@ bool Replayer::createPlayer(int player, const Layout& layout, std::string* event
     eventNode->clear();  // no event node in a replay: "-"
     // Its keys and axes are the pad's (the setup pad lines): the counts say so.
     out_ << stamp() << "setup p" << player << " name=\"" << playerDeviceName(player) << "\" phys=\""
-         << playerPhys(player) << "\" keys=" << layout.padKeys.size() << " abs=" << layout.padAbs.size() << "\n";
+         << playerPhys(player) << "\" version=" << playerVersion(player) << " keys=" << layout.padKeys.size() << " abs=" << layout.padAbs.size() << "\n";
     playerRumble_[player] = Rumble();
     return true;
 }

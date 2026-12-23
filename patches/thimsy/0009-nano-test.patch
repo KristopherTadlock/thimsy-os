@@ -25443,10 +25443,10 @@ index 00000000000..951c97497b6
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoAbxy_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoAbxy_test.cpp
 new file mode 100644
-index 00000000000..cb88cd6ee45
+index 00000000000..d085e14554b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoAbxy_test.cpp
-@@ -0,0 +1,274 @@
+@@ -0,0 +1,285 @@
 +// NanoAbxy.h: Nano reading each pad's face buttons by its print (A confirms), from gammapad's source
 +// tag on Android and thimsy-padd's on Linux (docs/linux/controls.md 5.4). Driven through unswapWith
 +// with a fake pad check and a fake ABXY Swap, so no device and no property is needed: both builds run
@@ -25700,26 +25700,37 @@ index 00000000000..cb88cd6ee45
 +    EXPECT_EQ(tapKey(64), kTapKeyBase - 63);
 +}
 +
-+// Whose pad a device is (padmerge56 sections 6.1 and 8.2): gammapad's player devices by their phys. A
-+// thimsy-padd device names no player here yet, so every pad on Linux reads as a raw one and drives the
-+// menus, as before the player slots (DECISIONS.md CU-SYNC57-6 item 3).
++// Whose pad a device is (padmerge56 sections 6.1 and 8.2): gammapad's player devices, and Linux's
++// thimsy-padd's, by their phys.
 +TEST(Abxy, PlayerByPhys) {
 +    EXPECT_EQ(slotFromPhys("gammapad-virtual:p1"), 1);
 +    EXPECT_EQ(slotFromPhys("gammapad-virtual:p16"), 16);
 +    for (const char* none : {"gammapad-virtual", "gammapad-virtual:p0", "gammapad-virtual:p17", "gammapad-virtual:p01",
-+                             "gammapad-virtual:p2x", "thimsy-padd/p2/usb-1/input0", ""})
++                             "gammapad-virtual:p2x", "thimsy-padd/p0", "thimsy-padd/p17", "thimsy-padd/p01",
++                             "thimsy-padd/p2/usb-1/input0", "thimsy-padd/keys", "thimsy-padd/mouse", "thimsy-padd/",
++                             "usb-1/thimsy-padd/p2", ""})
 +        EXPECT_EQ(slotFromPhys(none), 0) << none;
++    EXPECT_EQ(slotFromPhys(nullptr), 0);
++    EXPECT_EQ(slotFromPhys("thimsy-padd/p1"), 1);
++    EXPECT_EQ(slotFromPhys("thimsy-padd/p16"), 16);
 +    EXPECT_TRUE(isGammapadPadPhys("gammapad-virtual"));
 +    EXPECT_TRUE(isGammapadPadPhys("gammapad-virtual:p3"));
 +    EXPECT_FALSE(isGammapadPadPhys("gammapad-virtual:p17"));
 +    EXPECT_EQ(classifyPlayer("gammapad-virtual:p2", true, true), 2);
-+    EXPECT_EQ(classifyPlayer("thimsy-padd/p1", true, true), -1);
-+    EXPECT_EQ(classifyPlayer("thimsy-padd/p2/usb-1/input0", true, true), -1);
++    EXPECT_EQ(classifyPlayer("thimsy-padd/p1", true, true), 1);
++    EXPECT_EQ(classifyPlayer("thimsy-padd/p2", true, true), 2);
++    // padd's keys and mouse are no controller, whatever they declare: they always reach the menus.
++    EXPECT_EQ(classifyPlayer("thimsy-padd/keys", true, true), 0);
++    EXPECT_EQ(classifyPlayer("thimsy-padd/mouse", false, false), 0);
++    EXPECT_EQ(classifyPlayer("gammapad-triggers", true, true), 0);
++    EXPECT_EQ(classifyPlayer("usb-1/input0", true, true), -1);
++    EXPECT_FALSE(menuEventAllowed(classifyPlayer("thimsy-padd/p2", true, true), true));
++    EXPECT_TRUE(menuEventAllowed(classifyPlayer("thimsy-padd/p1", true, true), true));
 +    EXPECT_EQ(classifyPlayer("gpio-keys/input0", false, true), 0);
 +    EXPECT_TRUE(menuEventAllowed(1, true));
 +    EXPECT_FALSE(menuEventAllowed(2, true));
 +    EXPECT_FALSE(menuEventAllowed(-1, true));
-+    EXPECT_TRUE(menuEventAllowed(-1, false));   // Linux today: no slot device, so every pad
++    EXPECT_TRUE(menuEventAllowed(-1, false));   // no slot device (Controller Enable off): every pad
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoAppFiles_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoAppFiles_test.cpp
 new file mode 100644
@@ -35360,10 +35371,10 @@ index 00000000000..96b594456fd
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp
 new file mode 100644
-index 00000000000..97e8ef4c4e0
+index 00000000000..ce1d4f34186
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp
-@@ -0,0 +1,1537 @@
+@@ -0,0 +1,1582 @@
 +// The button map's core (button_map_overlay_plan.md §9.2): the pad model and ABXY Swap (T3), the
 +// context (T4), the trigger rules, the art catalogue and retropad.json, the browser list's drift
 +// guard against gammapad's BrowserMode (T7) and the Button Map Button setting (T8).
@@ -35859,6 +35870,51 @@ index 00000000000..97e8ef4c4e0
 +    gp.running = gp.swap = true;
 +    EXPECT_EQ(96, southKeycode(padModelForSlot(2, two, specs, gp)));
 +    EXPECT_EQ(304, southEvdev(padModelForSlot(2, two, specs, gp)));
++}
++
++// Linux: thimsy-padd's device for a player (one layout, whatever pad is behind it). The codes stay the
++// device's; the printed names and the drawing are the external member's when it is in hand.
++TEST(ButtonMapPad, PaddsDeviceIsNamedByItsMember) {
++    DeviceId dev;
++    dev.vendor = 0x5448;
++    dev.product = 0x0001;
++    dev.name = "Thimsy Gamepad";
++    EXPECT_EQ(1, paddPlayerOf(dev));
++    DeviceId two = dev;
++    two.name = "Thimsy Player 2";
++    EXPECT_EQ(2, paddPlayerOf(two));
++    two.name = "Some Pad";
++    EXPECT_EQ(0, paddPlayerOf(two));
++    DeviceId android;
++    android.vendor = 0x045e;
++    android.product = 0x0b13;
++    android.name = "Thimsy Player 1";
++    EXPECT_EQ(0, paddPlayerOf(android));
++
++    nanoslots::Slots slots;
++    slots.ok = true;
++    nanoslots::Member own, xbox;
++    own.id = 0; own.player = 1; own.builtin = true;
++    own.vid = 0x5448; own.pid = 0x0001; own.name = "Thimsy Gamepad";
++    xbox.id = 7; xbox.player = 1;
++    xbox.vid = 0x045e; xbox.pid = 0x0b13; xbox.name = "Xbox Wireless Controller";
++    slots.members = {own, xbox};
++    const GamepadState gp;
++    const PadModel plain = padModelFor(dev, {}, gp);
++    const PadModel built = padModelForPadd(dev, slots, {}, gp, slotMemberByTag(slots, 1, 1));
++    const PadModel ext = padModelForPadd(dev, slots, {}, gp, slotMemberByTag(slots, 1, 2));
++    EXPECT_EQ(plain.id, built.id);
++    EXPECT_EQ(plain.labelOf(Phys::South), built.labelOf(Phys::South));
++    EXPECT_EQ("xbox", ext.id);
++    EXPECT_EQ("Xbox Wireless Controller", ext.name);
++    EXPECT_EQ("A", ext.labelOf(Phys::South));
++    EXPECT_EQ("LT", ext.labelOf(Phys::L2));
++    for (const char* face : {"FACE_SOUTH", "FACE_EAST", "FACE_NORTH", "FACE_WEST"})
++        EXPECT_EQ(buttonMapEvdev(face, plain), buttonMapEvdev(face, ext)) << face;
++    // L2 is a key on padd's device though an Xbox pad's own is an axis only.
++    EXPECT_EQ(Phys::L2, settingButton("BUTTON_L2", ext));
++    // No member line (padd is starting): the device's own.
++    EXPECT_EQ(plain.id, padModelForPadd(dev, nanoslots::Slots(), {}, gp, -1).id);
 +}
 +
 +TEST(ButtonMapPad, SouthResolution) {
@@ -59279,10 +59335,10 @@ index 00000000000..9a2235a054d
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoRaMultitap_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRaMultitap_test.cpp
 new file mode 100644
-index 00000000000..bca60ab1924
+index 00000000000..3f30fb51818
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRaMultitap_test.cpp
-@@ -0,0 +1,915 @@
+@@ -0,0 +1,942 @@
 +// Per-game RetroArch multitap files (padmerge56, player_slots_plan.md section 15.1.3, Q12;
 +// T-N19): writeMultitapOnce writes a game's .rmp / .opt once, only where none exists, holding the
 +// adapter keys over the user's core-level keys (RetroArch reads only the most specific file, so a
@@ -60175,6 +60231,33 @@ index 00000000000..bca60ab1924
 +  EXPECT_EQ(MultitapRan::kDone, ran) << why;
 +  EXPECT_GT(total, 1000);
 +  EXPECT_EQ((total + 199) / 200, calls);
++}
++
++TEST(RaMultitap, LinuxsHomeFolderNamesAreTheDefaultFolders) {
++  // Linux (OA-86): before RetroArch's first start retroarch.cfg names no folder, and after it the same ones
++  // as "~/.config/retroarch/config". The files go under the settings folder both times, and it is one run:
++  // a file the user deleted in between stays deleted.
++  Ra ra;
++  const std::string tbl = ra.t / "games.json";
++  writeFile(tbl, table({row("Core", "Party", "\"input_libretro_device_p2\":\"257\"", "\"adapter_opt\":\"on\"")}));
++  Multitap m = ra.multitap(tbl);
++  const std::string home = ra.t / "";
++  m.raw = [home](const std::string& p) { return p.compare(0, 2, "~/") == 0 ? home + p.substr(2) : p; };
++  writeFile(ra.cfg, "# Thimsy's hotkey binds\n");
++  int written = 0;
++  std::string why;
++  ASSERT_EQ(MultitapRan::kDone, writeMultitapOnce(m, &written, &why)) << why;
++  EXPECT_EQ(2, written);
++  EXPECT_EQ("on", parse(readFile(ra.opt("Core", "Party")))["adapter_opt"]);
++  EXPECT_EQ("257", parse(readFile(ra.rmp("Core", "Party")))["input_libretro_device_p2"]);
++  ASSERT_EQ(0, unlink(ra.opt("Core", "Party").c_str()));
++  writeFile(ra.cfg, "rgui_config_directory = \"~/config\"\ninput_remapping_directory = \"~/config/remaps\"\n");
++  EXPECT_EQ(MultitapRan::kAlreadyDone, writeMultitapOnce(m, &written, &why)) << why;
++  EXPECT_FALSE(exists(ra.opt("Core", "Party")));
++  // The switches in a saved retroarch.cfg are the user's here too.
++  writeFile(tbl, table({row("Core", "Later", "\"input_libretro_device_p2\":\"257\"", "")}));
++  writeFile(ra.cfg, "rgui_config_directory = \"~/config\"\nauto_remaps_enable = \"false\"\n");
++  EXPECT_EQ(MultitapRan::kRemapsOff, writeMultitapOnce(m, &written, &why));
 +}
 +
 +TEST(RaMultitap, ALockWaitedForIsBounded) {
