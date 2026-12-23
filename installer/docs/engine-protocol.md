@@ -272,10 +272,14 @@ Run before `build`; don't start the build when `ok` is false.
   from, when, and in which mode), when it has one. Keep backups unless the
   user insists: only `--backup` or `--path` removes them. `--scratch` first
   moves any backup an earlier engine version left in a job's `flash` folder
-  into its `backup` folder (listed as a `backup` item until then).
+  into its `backup` folder (listed as a `backup` item until then); chosen
+  together with that backup, it goes too. Files in `backup` the engine didn't
+  name (not `run-…`, not a partition's `.img`) are never listed.
 - `--path PATH` (repeatable): remove exactly these items (paths from
   `items`), e.g. after the user confirmed one backup run. A path that isn't
   a listed item fails with `bad_input` and nothing is removed.
+- An item that can't be removed doesn't stop the others: the run ends in an
+  error that names it and says how much was removed.
 - Without `--dry-run`, `clean` holds the workspace lock (see `busy`).
 
 ### `build --device ID --profile P --workspace DIR [--import PATH]... [--set K=V]... [--delete-downloads] --json`

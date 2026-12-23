@@ -1648,6 +1648,83 @@ fn clean_removes_only_what_the_engine_made() {
     assert!(!cache.join("fw.7z.001").exists());
 }
 
+/// A backup an early engine left in the scratch folder, chosen together with
+/// that folder: deleted, not moved out of the way and reported as deleted.
+#[test]
+fn clean_deletes_a_chosen_backup_with_the_scratch_folder_around_it() {
+    let fx = fixture(None);
+    let ws = fx.dir.path().join("ws");
+    let dir = job::job_dir(&ws, "testdev", "heavy");
+    let legacy = dir.join("flash/backup");
+    let fill = || {
+        std::fs::create_dir_all(&legacy).unwrap();
+        std::fs::write(legacy.join("prodnv.img"), [7u8; 100]).unwrap();
+        std::fs::write(dir.join("flash/super.img"), [7u8; 1000]).unwrap();
+    };
+    fill();
+    let clean = |kinds: &[&str], paths: &[PathBuf]| {
+        let freed = job::clean(&fx.catalog, &ws, kinds, paths).unwrap();
+        let there = |sub: &str| dir.join(sub).exists();
+        (freed, there("flash"), there("backup"))
+    };
+    assert_eq!(clean(&["scratch", "backup"], &[]), (1100, false, false));
+    fill();
+    let both = [dir.join("flash"), legacy.clone()];
+    assert_eq!(clean(&[], &both), (1100, false, false));
+    // The scratch folder alone: the backup is kept.
+    fill();
+    assert_eq!(clean(&[], &both[..1]), (1000, false, true));
+}
+
+/// Only what the engine names there is a backup.
+#[test]
+fn clean_leaves_the_users_own_files_in_the_backup_folder() {
+    let fx = fixture(None);
+    let ws = fx.dir.path().join("ws");
+    let backup = job::job_dir(&ws, "testdev", "heavy").join("backup");
+    for dir in ["run-20261112-171443", "my old console"] {
+        std::fs::create_dir_all(backup.join(dir)).unwrap();
+        std::fs::write(backup.join(dir).join("prodnv.img"), b"nv").unwrap();
+    }
+    // As the first engines kept them.
+    std::fs::write(backup.join("prodnv.img"), b"nv").unwrap();
+    std::fs::write(backup.join("notes.txt"), b"mine").unwrap();
+    assert_eq!(job::clean(&fx.catalog, &ws, &["backup"], &[]).unwrap(), 4);
+    let mut left: Vec<_> = std::fs::read_dir(&backup)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    left.sort();
+    assert_eq!(left, ["my old console", "notes.txt"]);
+}
+
+/// An item that can't be removed is named, and the others still go.
+#[cfg(unix)]
+#[test]
+fn clean_names_what_it_couldnt_remove() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = fixture(None);
+    let ws = fx.dir.path().join("ws");
+    let dir = job::job_dir(&ws, "testdev", "heavy");
+    let (work, out) = (dir.join("work"), dir.join("out"));
+    for d in [&work, &out] {
+        std::fs::create_dir_all(d).unwrap();
+        std::fs::write(d.join("x.pac"), [0u8; 100]).unwrap();
+    }
+    let mode = |m| std::fs::set_permissions(&work, std::fs::Permissions::from_mode(m)).unwrap();
+    mode(0o555);
+    // Root may write there all the same: nothing to see then.
+    if std::fs::write(work.join("probe"), b"").is_ok() {
+        return;
+    }
+    let err = job::clean(&fx.catalog, &ws, &["scratch", "image"], &[]).unwrap_err();
+    mode(0o755);
+    let msg = err.to_string();
+    assert!(msg.contains(&work.display().to_string()), "{msg}");
+    assert!(msg.contains("100 B of the rest was removed"), "{msg}");
+    assert!(work.join("x.pac").exists() && !out.exists());
+}
+
 #[test]
 fn space_counts_picked_files_and_refuses_fat32_and_unknown_drives() {
     let fx = good_fixture();

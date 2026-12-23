@@ -1054,6 +1054,13 @@ fn cache_kind(name: &str, known: &std::collections::HashSet<String>) -> Option<&
     legacy.then_some("scratch")
 }
 
+/// Whether an entry of a job's backup folder is one the engine made: a
+/// run's folder, or a partition's image (the first engines had no run
+/// folders). Anything else there is the user's.
+fn is_backup(name: &str) -> bool {
+    name.starts_with("run-") || name.contains(".img")
+}
+
 /// What `clean` could remove from a workspace: files in `cache/` the
 /// catalog names (and their leftovers), and the folders of jobs named
 /// `<device>-<profile>` for catalog devices and profiles. Nothing else in
@@ -1122,6 +1129,7 @@ pub fn cleanable(cat: &Catalog, workspace: &Path) -> Vec<CleanItem> {
             .into_iter()
             .flatten()
             .flatten()
+            .filter(|e| is_backup(&e.file_name().to_string_lossy()))
             .map(|e| e.path())
             .collect();
         runs.sort();
@@ -1169,9 +1177,46 @@ fn same_path(a: &Path, b: &Path) -> bool {
     norm(a) == norm(b)
 }
 
+/// Removes one item, with what belongs to it.
+fn remove_item(it: &CleanItem) -> Result<()> {
+    if it.kind == "scratch" && it.path.file_name().is_some_and(|n| n == "flash") {
+        if let Some(job) = it.path.parent() {
+            crate::flash::rescue_old_backups(job)?;
+        }
+    }
+    if it.kind == "downloads" {
+        // First: a file that then can't be removed isn't taken for checked.
+        let marker = PathBuf::from(format!("{}.ok", it.path.display()));
+        let _ = fs::remove_file(marker);
+    }
+    if fs::symlink_metadata(&it.path)?.is_dir() {
+        fs::remove_dir_all(&it.path)?
+    } else {
+        fs::remove_file(&it.path)?
+    }
+    if it.kind == "scratch" {
+        // A partial download goes with what's recorded about it.
+        let side = PathBuf::from(format!("{}.json", it.path.display()));
+        if it.path.extension().is_some_and(|x| x == "partial") {
+            let _ = fs::remove_file(side);
+        }
+    }
+    if it.kind == "image" {
+        // The job can no longer be flashed.
+        let _ = fs::remove_file(it.path.parent().unwrap().join("job.json"));
+    }
+    if it.kind == "backup" {
+        if let Some(parent) = it.path.parent() {
+            let _ = fs::remove_dir(parent); // only if now empty
+        }
+    }
+    Ok(())
+}
+
 /// Removes the chosen kinds, and the items listed in `paths` (each must be
 /// an item [`cleanable`] lists; otherwise nothing is removed and the
-/// command fails with `bad_input`). Returns bytes freed. Backups are
+/// command fails with `bad_input`). Returns bytes freed. An item that can't
+/// be removed doesn't stop the others; the error then names it. Backups are
 /// removed only when `backup` is asked for or their path is listed:
 /// removing a job's scratch folder first moves any backup left in it to
 /// the job's backup folder. Holds the workspace lock throughout.
@@ -1182,7 +1227,10 @@ pub fn clean(cat: &Catalog, workspace: &Path, kinds: &[&str], paths: &[PathBuf])
     } else {
         None
     };
-    let items = cleanable(cat, workspace);
+    let mut items = cleanable(cat, workspace);
+    // Backups first: one left in the scratch folder is moved to the backup
+    // folder when that goes, and would be missed here.
+    items.sort_by_key(|it| it.kind != "backup");
     for p in paths {
         if !items.iter().any(|it| same_path(&it.path, p)) {
             return Err(EngineError::new(
@@ -1196,42 +1244,23 @@ pub fn clean(cat: &Catalog, workspace: &Path, kinds: &[&str], paths: &[PathBuf])
         }
     }
     let mut freed = 0;
+    let mut kept = Vec::new();
     for it in items {
         let listed = paths.iter().any(|p| same_path(&it.path, p));
-        if !(kinds.contains(&it.kind) || listed) || !it.path.exists() {
-            continue;
+        if !(kinds.contains(&it.kind) || listed) || fs::symlink_metadata(&it.path).is_err() {
+            continue; // not chosen, or gone with another item
         }
-        if it.kind == "scratch" && it.path.file_name().is_some_and(|n| n == "flash") {
-            if let Some(job) = it.path.parent() {
-                crate::flash::rescue_old_backups(job)?;
-            }
+        match remove_item(&it) {
+            Ok(()) => freed += it.bytes,
+            Err(e) => kept.push(format!("{} ({e:#})", it.path.display())),
         }
-        if fs::symlink_metadata(&it.path)?.is_dir() {
-            fs::remove_dir_all(&it.path)?
-        } else {
-            fs::remove_file(&it.path)?
-        }
-        if it.kind == "downloads" {
-            let marker = PathBuf::from(format!("{}.ok", it.path.display()));
-            let _ = fs::remove_file(marker);
-        }
-        if it.kind == "scratch" {
-            // A partial download goes with what's recorded about it.
-            let side = PathBuf::from(format!("{}.json", it.path.display()));
-            if it.path.extension().is_some_and(|x| x == "partial") {
-                let _ = fs::remove_file(side);
-            }
-        }
-        if it.kind == "image" {
-            // The job can no longer be flashed.
-            let _ = fs::remove_file(it.path.parent().unwrap().join("job.json"));
-        }
-        if it.kind == "backup" {
-            if let Some(parent) = it.path.parent() {
-                let _ = fs::remove_dir(parent); // only if now empty
-            }
-        }
-        freed += it.bytes;
+    }
+    if !kept.is_empty() {
+        bail!(
+            "couldn't remove {}; {} of the rest was removed",
+            kept.join(", "),
+            util::human_bytes(freed)
+        );
     }
     Ok(freed)
 }
