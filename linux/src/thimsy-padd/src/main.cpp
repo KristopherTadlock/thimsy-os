@@ -19,7 +19,7 @@
 //   thimsy-padd [--device FILE] [--wait-ms N] [--no-hide] [--verbose]
 //   thimsy-padd --check [--device FILE]     read device.json's pad section and exit
 //
-// S02padd starts it in the background at boot; it runs until SIGTERM or SIGINT.
+// S02padd starts it in the background at boot; it runs until SIGTERM, SIGINT or SIGHUP.
 
 #include <dirent.h>
 #include <errno.h>
@@ -827,8 +827,10 @@ void Daemon::present(bool timedOut) {
     std::string err;
     pad_ = UinputSink::create(opt_.uinput, padSetup(layout, rumble_.maxEffects()), &err);
     if (!pad_) {
+        // Not from here: the pads grabbed and hidden so far are given back first (the end of run()).
         say("can't create the pad: %s", err.c_str());
-        exit(1);
+        failed_ = true;
+        return;
     }
     add(pad_->fd(), tag(kPad));
     // Thimsy Keys always stands (PADD-ROUTER): the router's keys and the overlay's key requests, with
@@ -1169,6 +1171,7 @@ int Daemon::run() {
         // Intercept is a lease (overlay.md section 8, guard 3): padd starts with it off whatever an
         // earlier padd or Nano left in the key, which is only its mirror now.
         control_->set(kInterceptKey, "0");
+        control_->setReady(false);  // an earlier padd that was killed left it "1"
         // An earlier padd may have stopped with the function button held: the session would turn
         // every Volume press into brightness (sys.thimsy.padd.fn, C-9b), and thimsy-rescue would
         // time a hold nobody is making (sys.thimsy.padd.fn_hold, CU-W40-D13-4).
@@ -1200,15 +1203,16 @@ int Daemon::run() {
     scan();
 
     bool running = true;
-    while (running) {
+    while (running && !failed_) {
         struct epoll_event evs[16];
         int n = epoll_wait(ep_, evs, 16, -1);
         if (n < 0) {
             if (errno == EINTR) continue;
             say("epoll_wait: %s", strerror(errno));
+            failed_ = true;
             break;
         }
-        for (int k = 0; k < n; ++k) {
+        for (int k = 0; k < n && !failed_; ++k) {
             Kind kind = static_cast<Kind>(evs[k].data.u64 >> 32);
             uint32_t idx = static_cast<uint32_t>(evs[k].data.u64);
             uint64_t ticks;
@@ -1329,7 +1333,6 @@ int Daemon::run() {
     rumble_.stopAll(nowNs(), &c);
     vibrate(c);
     router_.clearPlayers();
-    stopShaderWorker();
     releaseKeyboards();
     touches_.clear();
     if (control_) control_->set(thimsy::padd::kFnKey, "");
@@ -1348,7 +1351,9 @@ int Daemon::run() {
         if (!restoreNode(opt_.sysDir, opt_.devInputDir, h)) say("%s: its node was not put back", h.event.c_str());
     }
     if (control_) control_->setReady(false);
-    return 0;
+    // Last: a flip still being written waits for the disk, and S02padd kills padd after 2 s.
+    stopShaderWorker();
+    return failed_ ? 1 : 0;
 }
 
 void usage() {
