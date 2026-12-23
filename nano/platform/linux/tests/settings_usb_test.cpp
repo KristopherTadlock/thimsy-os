@@ -17,7 +17,7 @@
 // Parity-14's settings fragment (settings.d/usb.inc): USB Debugging and
 // Wireless Debugging are SSH. USB hides without the usb-debugging marker or
 // where the port is not a USB device (sys.thimsy.usb.supported); Wireless
-// hides without Wi-Fi (sys.thimsy.net.wifi). Values land where the session's
+// hides without Wi-Fi (sys.thimsy.net.wifi 0). Values land where the session's
 // Debug and Usb modules read them.
 
 #include "Capabilities.h"
@@ -96,6 +96,8 @@ TEST_F(UsbSettingsTest, WirelessHidesWithoutWifi) {
     ASSERT_TRUE(touch(features + "/usb-debugging"));
     std::unique_ptr<nanoplat::Settings> s = nanolinux::settings::create(nullptr);
     ASSERT_TRUE(s != nullptr);
+    EXPECT_TRUE(s->supports(SettingSource::kGlobal, "adb_wifi_enabled"));   // not known yet
+    property_set("sys.thimsy.net.wifi", "0");
     EXPECT_FALSE(s->supports(SettingSource::kGlobal, "adb_wifi_enabled"));
     property_set("sys.thimsy.net.wifi", "1");
     EXPECT_TRUE(s->supports(SettingSource::kGlobal, "adb_wifi_enabled"));

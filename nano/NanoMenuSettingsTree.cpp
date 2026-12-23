@@ -818,6 +818,8 @@ static bool settingsActionAvailable(const std::string& id) {
 static bool settingsHintAvailable(const std::string& id) {
     // Apps > "Manage apps from full Android Settings": only where that settings app exists.
     if (id == "apps_info") return nanoplat::get().has(nanoplat::Cap::SystemSettingsApp);
+    // Network & Internet > Wi-Fi: only where the device has Wi-Fi.
+    if (id == "wifi") return nanoplat::get().has(nanoplat::Cap::Wifi);
     return true;
 }
 

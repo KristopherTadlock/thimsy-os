@@ -75,7 +75,7 @@ Nano and settings:
   `THIMSY_SETTING_IF(UsbDebugging, Global, "adb_enabled", "persist.thimsy.usb.debug", AsIs)` and
   `THIMSY_SETTING_IF(WirelessDebugging, Global, "adb_wifi_enabled", "persist.thimsy.ssh.enabled", AsIs)`.
 - `Cap::UsbDebugging` becomes `marker("usb-debugging")` and `runtimeKey("sys.thimsy.usb.supported")`, so the row hides when the port is not a device (step 1).
-- A new capability, `Cap::WirelessDebugging` (`NanoPlatform.h`; the firmware answers true). Linux's rule: `marker("usb-debugging")` and `runtimeKey("sys.thimsy.net.wifi")`, a new key that D30net writes `1` when a Wi-Fi interface exists. The ARC-S has no Wi-Fi, so the row hides there.
+- A new capability, `Cap::WirelessDebugging` (`NanoPlatform.h`; the firmware answers true). Linux's rule: `marker("usb-debugging")` and `runtimeKey("sys.thimsy.net.wifi")`, a new key that D30net writes `1` when a Wi-Fi interface exists. The ARC-S has no Wi-Fi, so the row hides there. (Since 2026-12-23 the session's Wlan module writes the key and only `0` hides: `Cap::Wifi`, IMPLEMENTATION.md.)
 - Marker: `/usr/share/thimsy/features/usb-debugging`, installed by thimsy-session's package once the Debug module ships.
 - The help text in `nano/NanoMenuPS3Data.h:343` describes Android's adb. Linux gets its own text ("Log in over SSH with the password or key you set"); the text table gets a per-platform override for `adb_enabled` and `adb_wifi_enabled`.
 - `settings_sys_test`'s `AndroidOnlyRowsStayHidden` drops `adb_enabled` and `adb_wifi_enabled`.

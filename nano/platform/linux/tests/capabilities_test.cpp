@@ -238,6 +238,52 @@ TEST_F(CapabilityRulesTest, RuntimeKeysAreFollowed) {
     ASSERT_EQ(property_set("sys.thimsy.display.panels_split", "0"), 0);
 }
 
+// Cap::Wifi hides only on the session's "0" (its Wlan module); unset, before it is sure, it shows.
+TEST_F(CapabilityRulesTest, WifiShowsUntilTheSessionSaysNone) {
+    std::unique_ptr<nanoplat::Capabilities> caps = nanolinux::caps::create();
+    EXPECT_TRUE(caps->has(Cap::Wifi));    // unset
+    ASSERT_EQ(property_set("sys.thimsy.net.wifi", "0"), 0);
+    EXPECT_FALSE(caps->has(Cap::Wifi));   // the same object: the observer saw the write
+    EXPECT_FALSE(nanolinux::caps::create()->has(Cap::Wifi));   // set before the object is made
+    ASSERT_EQ(property_set("sys.thimsy.net.wifi", "1"), 0);
+    EXPECT_TRUE(caps->has(Cap::Wifi));    // a USB stick plugged in
+    ASSERT_EQ(property_set("sys.thimsy.net.wifi", "0"), 0);
+    EXPECT_FALSE(caps->has(Cap::Wifi));   // and pulled
+}
+
+// Airplane Mode and Reset Wi-Fi & Bluetooth hide only with no radio left. (Their capabilities also
+// need a feature define this program is built without, so the condition is asked alone.)
+TEST_F(CapabilityRulesTest, AirplaneModeAndResetNeedARadio) {
+    using nanolinux::caps::Source;
+    using nanolinux::caps::keyAnswer;
+    for (Cap cap : {Cap::AirplaneMode, Cap::ResetRadios}) {
+        const nanolinux::caps::Condition& c = nanolinux::caps::ruleFor(cap)->second;
+        EXPECT_EQ(c.source, Source::AnyRadio);
+        EXPECT_STREQ(c.name, "sys.thimsy.net.wifi");
+    }
+    EXPECT_FALSE(keyAnswer(Source::AnyRadio, "0", false));   // the ARC-S: nothing to turn off
+    EXPECT_TRUE(keyAnswer(Source::AnyRadio, "0", true));     // Bluetooth is left
+    EXPECT_TRUE(keyAnswer(Source::AnyRadio, "1", false));
+    EXPECT_TRUE(keyAnswer(Source::AnyRadio, "", false));     // not known yet
+}
+
+TEST_F(CapabilityRulesTest, WhatAKeySaysForEachSource) {
+    using nanolinux::caps::Source;
+    using nanolinux::caps::followsKey;
+    using nanolinux::caps::keyAnswer;
+    EXPECT_FALSE(keyAnswer(Source::RuntimeKey, "", true));
+    EXPECT_TRUE(keyAnswer(Source::RuntimeKey, "1", false));
+    EXPECT_TRUE(keyAnswer(Source::RuntimeKeyNotOff, "", false));
+    EXPECT_FALSE(keyAnswer(Source::RuntimeKeyNotOff, "0", true));   // Bluetooth is not Wi-Fi
+    EXPECT_FALSE(keyAnswer(Source::RuntimeKeyNotOff, "false", false));
+    EXPECT_FALSE(keyAnswer(Source::Marker, "1", true));
+    EXPECT_TRUE(followsKey(Source::RuntimeKey));
+    EXPECT_TRUE(followsKey(Source::RuntimeKeyNotOff));
+    EXPECT_TRUE(followsKey(Source::AnyRadio));
+    EXPECT_FALSE(followsKey(Source::DeviceFlag));
+    EXPECT_FALSE(followsKey(Source::None));
+}
+
 TEST_F(CapabilityRulesTest, FamilyHookActions) {
     ASSERT_EQ(property_set("ro.thimsy.family", "rk3566"), 0);
     ASSERT_EQ(mkdir((family + "/rk3566").c_str(), 0700), 0);

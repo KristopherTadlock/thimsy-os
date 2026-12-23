@@ -628,7 +628,7 @@ void NanoMenu::setupInstallContinue() {
 // With Wi-Fi on, Wi-Fi leads to the date and time found from the internet, which the user confirms
 // (or changes the zone on the globe and comes back); it falls through to the globe when no
 // connection comes up (tzAutoDetectAsync waits a few seconds for one). With Wi-Fi off it leads
-// straight to the globe.
+// straight to the globe. On a device without Wi-Fi (Cap::Wifi) its page is left out, both ways.
 void NanoMenu::advanceSetupStep() {
     if (mSetupTransitioning) return;
     int next = (int)mSetupStep + 1;
@@ -642,6 +642,7 @@ void NanoMenu::advanceSetupStep() {
     else if (mSetupStep == SETUP_SDCARD) next = (mSetupSdEsde || mSetupSdEmu) ? SETUP_SDMOVE : SETUP_BIOS;
     // The BIOS step installs from the card's folder by default: not when the card has gone.
     if (next == SETUP_BIOS && sdCardRoot().empty()) next = SETUP_FINISH;
+    next = setuprules::skipWifiPage(next, nanoplat::get().has(nanoplat::Cap::Wifi), SETUP_WIFI, SETUP_TIMEZONE);
     if (next >= SETUP_STEP_COUNT) return;
     // Keep ES-DE on the microSD card: this setup's choice, done later for a card it could not use.
     if (mSetupStep == SETUP_INSTALLING) esdeSdWant(std::string());
@@ -659,6 +660,7 @@ void NanoMenu::goBackSetupStep() {
     int prev = (int)mSetupStep - 1;
     if (mSetupStep == SETUP_TIMEZONE) prev = mSetupTzFromDt ? SETUP_DATETIME : SETUP_WIFI;
     else if (mSetupStep == SETUP_DATETIME) prev = SETUP_WIFI;
+    prev = setuprules::skipWifiPage(prev, nanoplat::get().has(nanoplat::Cap::Wifi), SETUP_WIFI, SETUP_LANGUAGE);
     mSetupTzFromDt = false;
     setupGoTo((SetupWizardStep)prev, true);
 }

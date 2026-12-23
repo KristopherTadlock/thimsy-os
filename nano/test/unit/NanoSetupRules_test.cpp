@@ -153,3 +153,18 @@ TEST(NanoSetupRules, APageThatHasNotStartedOrIsDoneHasNothingToCancel) {
     EXPECT_FALSE(setuprules::mayCancelMove(setuprules::kMoveStart, false, false));
     EXPECT_FALSE(setuprules::mayCancelMove(setuprules::kMoveDone, false, false));
 }
+
+// The setup's pages as NanoMenu::SetupWizardStep orders them: language, Wi-Fi, date and time, zone.
+TEST(NanoSetupRules, WithoutWifiGoingOnSkipsItsPageToTheZone) {
+    constexpr int kLanguage = 1, kWifi = 2, kDateTime = 3, kZone = 4;
+    EXPECT_EQ(setuprules::skipWifiPage(kWifi, false, kWifi, kZone), kZone);
+    EXPECT_EQ(setuprules::skipWifiPage(kWifi, true, kWifi, kZone), kWifi);
+    for (int page : {kLanguage, kDateTime, kZone})   // every other page stays
+        EXPECT_EQ(setuprules::skipWifiPage(page, false, kWifi, kZone), page);
+}
+
+TEST(NanoSetupRules, WithoutWifiGoingBackSkipsItsPageToTheLanguage) {
+    constexpr int kLanguage = 1, kWifi = 2;
+    EXPECT_EQ(setuprules::skipWifiPage(kWifi, false, kWifi, kLanguage), kLanguage);
+    EXPECT_EQ(setuprules::skipWifiPage(kWifi, true, kWifi, kLanguage), kWifi);
+}

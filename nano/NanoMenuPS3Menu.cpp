@@ -2177,7 +2177,8 @@ void NanoMenu::buildQuickMenuItems(std::vector<Ps3Item>& out) {
     if (!qsTileHidden("gammashader") && nanoplat::get().has(nanoplat::Cap::GlobalShaders))
         out.push_back(quickActionItem("Global Shaders", QA_SHADER_MENU, 16));
     if (ps3QuickActionAvailable(QA_NOTIFICATIONS)) out.push_back(quickActionItem("Notifications", QA_NOTIFICATIONS, 71));
-    quickLeafItem(out, "Wi-Fi",     nullptr, 85, "internet");
+    mQuickWifiShown = nanoplat::get().has(nanoplat::Cap::Wifi);
+    if (mQuickWifiShown) quickLeafItem(out, "Wi-Fi",     nullptr, 85, "internet");
     quickLeafItem(out, "Bluetooth", nullptr, 86, "bt");
     out.push_back(quickActionItem("Display",    QA_DISPLAY_MENU,    73));
     out.push_back(quickActionItem("Device",     QA_DEVICE_MENU,     81));
@@ -2999,6 +3000,7 @@ void NanoMenu::toggleQuickMenu() {
         return;
     }
     if (!mPs3MenuBuilt) initPs3Menu();
+    if (mQuickWifiShown != nanoplat::get().has(nanoplat::Cap::Wifi)) quickMenuRefresh();
     int quickIdx = (mPs3QuickCatIdx >= 0) ? mPs3QuickCatIdx : 0;
     if (quickIdx < 0 || quickIdx >= (int)mPs3Cats.size()) return;
     // Leaving the ES-DE menu (or a screen opened from it): the Quick Menu returns to the game list.

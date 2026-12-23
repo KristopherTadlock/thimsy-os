@@ -227,10 +227,10 @@ TEST(PlatformHas, AsksTheCapabilities) {
 }
 
 // The menu's row capabilities (CU-ROWS, parity plan item 6) from the platform's answers: each of
-// the five Caps false clears only its own field, and the firmware's answers (Android) show every row.
+// the six Caps false clears only its own field, and the firmware's answers (Android) show every row.
 TEST(RowCapsFrom, EachCapClearsOnlyItsRow) {
     const Cap gated[] = {Cap::QuickResume, Cap::KeepRunning, Cap::WebBrowser, Cap::AppOrientation,
-                         Cap::SlideSwitch};
+                         Cap::SlideSwitch, Cap::Wifi};
     for (Cap off : gated) {
         std::unique_ptr<nanoplat::Capabilities> caps = createFakeCapabilities({{off, false}});
         const android::menurows::RowCaps r = android::menurows::rowCapsFrom<Cap>(*caps);
@@ -239,6 +239,7 @@ TEST(RowCapsFrom, EachCapClearsOnlyItsRow) {
         EXPECT_EQ(r.webBrowser, off != Cap::WebBrowser) << capName(off);
         EXPECT_EQ(r.appOrientation, off != Cap::AppOrientation) << capName(off);
         EXPECT_EQ(r.slideSwitch, off != Cap::SlideSwitch) << capName(off);
+        EXPECT_EQ(r.wifi, off != Cap::Wifi) << capName(off);
         // Through the gates: the stored Quick Resume switch and the Network rows.
         EXPECT_EQ(android::menurows::quickResumeOn(true, r), off != Cap::QuickResume) << capName(off);
         EXPECT_EQ(android::menurows::featureRowShown("Internet Browser", r), off != Cap::WebBrowser)
@@ -261,6 +262,7 @@ TEST(RowCapsFrom, FirmwareShowsEveryRow) {
     EXPECT_TRUE(r.webBrowser);
     EXPECT_TRUE(r.appOrientation);
     EXPECT_TRUE(r.slideSwitch);
+    EXPECT_TRUE(r.wifi);
 }
 
 // --- The firmware's moved code ------------------------------------------------------------------

@@ -321,7 +321,8 @@ constexpr NativeSetting kNative[] = {
 // switches take (the key at once, the script on the actions' worker), never Android's table. A read
 // is the switch's state in that key ("1" on; "0" off or unset, as both scripts default off), not the
 // radio's live state: that needs wpa_supplicant or bluetoothctl and can block, and the menus read
-// these on the render thread. Bluetooth only on a device whose description says it has Bluetooth.
+// these on the render thread. Bluetooth only on a device whose description says it has Bluetooth,
+// Wi-Fi only where the device has it (Cap::Wifi).
 struct RadioSetting {
     const char* key;
     const char* switchKey;
@@ -664,11 +665,12 @@ class LinuxSettings : public nanoplat::Settings {
 
  private:
     // The radio switch this platform can turn for (source, key), or nullptr: none without the system
-    // actions, and Bluetooth only on a device that has it.
+    // actions, and each only on a device that has it.
     const RadioSetting* radio(SettingSource source, const std::string& key) const {
         const RadioSetting* r = radioFor(source, key);
         if (r == nullptr || radios_ == nullptr) return nullptr;
         if (r->bluetooth && !propIs(kDeviceBluetoothKey, "true")) return nullptr;
+        if (!r->bluetooth && !caps_->has(nanoplat::Cap::Wifi)) return nullptr;
         return r;
     }
 

@@ -4431,6 +4431,8 @@ bool NanoMenu::threadLoop() {
                         mCatOrderCfgStamp = catOrderConfigStamp();
                         mPs3CatsStale = true;
                     }
+                    // Wi-Fi came or went (a USB stick, or the session now sure that there is none).
+                    if (mQuickWifiShown != nanoplat::get().has(nanoplat::Cap::Wifi)) mPs3CatsStale = true;
                     // Music library: swap in finished scan results, and reload
                     // nano_music.json if the OTHER nano process edited it. Both set
                     // mMusicCatsStale so the Music column rebuilds below.
