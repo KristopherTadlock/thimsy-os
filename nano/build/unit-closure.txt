@@ -98,6 +98,7 @@ NanoWriteBuffer_test	NanoWriteBuffer.cpp	-
 ShadeCompile_test	-	-
 NanoAtomicFile_test	-	-
 NanoLowMem_test	-	-
+NanoControlCenterRules_test	-	-
 NanoDockWake_test	-	-
 NanoEmuDefs_test	NanoJson.cpp NanoDiscs.cpp NanoEmuDefs.cpp	zlib.h
 esde_theme_download_test	NanoJson.cpp NanoLaunch.cpp platform/firmware/StorageNames.cpp	-

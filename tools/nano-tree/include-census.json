@@ -394,6 +394,7 @@
   "NanoControlCenter.cpp": {
    "includes": [
     "lib:gles:GLES2/gl2.h",
+    "nano:NanoControlCenterRules.h",
     "nano:NanoI18n.h",
     "nano:NanoLaunch.h",
     "nano:NanoLaunchCommit.h",
@@ -401,6 +402,7 @@
     "nano:NanoMenuShaders.h",
     "nano:NanoMenuStrings.h",
     "nano:NanoMenuUtils.h",
+    "nano:NanoPhotoRules.h",
     "nano:NanoPlatform.h",
     "nano:NanoTriggerKeys.h",
     "nano:platform/seams/Apps.h",
@@ -6369,6 +6371,12 @@
     "nano:NanoConfirm.h"
    ]
   },
+  "test/unit/NanoControlCenterRules_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoControlCenterRules.h"
+   ]
+  },
   "test/unit/NanoCpuRaster_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -10535,6 +10543,12 @@
    "needs": {}
   },
   "test/unit/NanoConfirm_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoControlCenterRules_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],

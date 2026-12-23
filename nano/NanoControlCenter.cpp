@@ -2,9 +2,8 @@
 //
 // Shown on the BOTTOM panel of a dual-screen device (RG DS) while a SINGLE-SCREEN
 // (non-dual-stack) app is running fullscreen on the top panel, in nano overlay mode.
-// Live performance dashboard: CPU/GPU/temp/RAM/battery ring gauges, a best-effort FPS
-// hero, plus (M2) interactive brightness/volume sliders, Quick Clean, and a bottom-
-// screen sleep tile. Gated by persist.gammaos.nano.ps3xmb.controlcenter.
+// Live performance dashboard: CPU/GPU/temp/RAM/battery ring gauges, brightness and volume
+// sliders, and tiles (the bottom screen's sleep among them). Gated by persist.gammaos.nano.ps3xmb.controlcenter.
 //
 // The enabler lives in NanoMenu.cpp threadLoop (the overlay park branch) + the EGL
 // plumbing in NanoMenuRender.cpp (renderControlCenterFrame). This file owns the data
@@ -17,12 +16,14 @@
 
 #define LOG_TAG "GammaOSNano"
 #include "NanoMenu.h"
+#include "NanoControlCenterRules.h"
 #include "NanoMenuShaders.h"   // FONT_CHAR_H
 #include "NanoI18n.h"
 #include "NanoTriggerKeys.h"
 #include "NanoLaunch.h"        // shellQuote, isValidPackageName
 #include "NanoMenuStrings.h"   // nanoGetLocale (the cache rebakes per language)
 #include "NanoMenuUtils.h"     // setLaunchRomPath
+#include "NanoPhotoRules.h"    // dropLastChar
 #include "NanoLaunchCommit.h"  // commitLaunch: the launch handshake's writes
 #include "NanoPlatform.h"      // Cap::CpuProfiles and Cap::MouseMode gate two tiles
 #include "platform/seams/Apps.h"         // the bottom app's stop and launches (CU-W40-C1)
@@ -40,6 +41,8 @@
 #include <time.h>
 #include <linux/input.h>
 #include <algorithm>
+#include <deque>
+#include <functional>
 #include <map>
 #include <thread>
 #include <atomic>
@@ -78,7 +81,6 @@ struct CcStat {
     int   volCur = 0,  volMax = 15,  volMin = 0;   // master (STREAM_MUSIC = max of per-display when multi-volume on)
     int   volTop = 0,  volBot = 0;                 // per-display media volume (display 2 = top, display 0 = bottom)
     bool  multiVol = false;                        // persist.gammaos.audio.multivolume && !dualstack.active
-    int   fps = 60;
     int   hh = 0, mm = 0;
     bool  wifiOn = false;
     int64_t lastPollMs = 0;
@@ -103,6 +105,7 @@ CcStat sCc;
 // drags nothing.
 constexpr int kCcSlots = 5;
 int  sCcSlot = 0;
+int  sCcMinX = 0, sCcMinY = 0;   // where the digitizer's own range begins
 int  sCcIds[kCcSlots] = { -1, -1, -1, -1, -1 };
 bool sCcMulti = false;
 bool sCcDropped = false;   // a SYN_DROPPED: the rest of the packet is skipped, then the device is read
@@ -157,6 +160,12 @@ const char* ccBlBri(bool bottom) {
     }
     return bottom ? sBot.c_str() : sTop.c_str();
 }
+// Whether the platform names a backlight for the panel: without one its slider takes no touch.
+bool ccHasBacklight(bool bottom) {
+    static const bool sBot = !nanoseam::controlcenter::backlightName(true).empty();
+    static const bool sTop = !nanoseam::controlcenter::backlightName(false).empty();
+    return bottom ? sBot : sTop;
+}
 const char* ccBlMax(bool bottom) {
     static std::string sBot, sTop; static bool r = false;
     if (!r) {
@@ -189,10 +198,8 @@ void ccReadCpu() {
                 unsigned long long tot = u + n + s + idle + io + irq + sirq + st;
                 unsigned long long idl = idle + io;
                 if (sCc.prevTotal && tot > sCc.prevTotal) {
-                    unsigned long long dt = tot - sCc.prevTotal;
-                    unsigned long long di = (idl > sCc.prevIdle) ? (idl - sCc.prevIdle) : 0;
-                    int pct = (int)(100.0 * (double)(dt - di) / (double)dt);
-                    sCc.cpuPct = pct < 0 ? 0 : (pct > 100 ? 100 : pct);
+                    sCc.cpuPct = nanocc::busyPct(tot - sCc.prevTotal,
+                                                 idl > sCc.prevIdle ? idl - sCc.prevIdle : 0);
                 }
                 sCc.prevTotal = tot;
                 sCc.prevIdle = idl;
@@ -290,6 +297,38 @@ std::atomic<int> sWifiWant{0};
 std::atomic<int> sWifiPending{0};
 std::atomic<int64_t> sWifiHoldUntilMs{0};
 
+// The apps' starts and stops, off the render thread, one after another in the order they were asked
+// for: Close App pressed while the app still starts is not overtaken by that start.
+std::mutex sAppsMu;
+std::deque<std::function<void()>> sAppsJobs;
+bool sAppsBusy = false;
+void ccAppsRun(std::function<void()> job) {
+    std::lock_guard<std::mutex> lk(sAppsMu);
+    sAppsJobs.push_back(std::move(job));
+    if (sAppsBusy) return;
+    sAppsBusy = true;
+    std::thread([] {
+        for (;;) {
+            std::function<void()> next;
+            {
+                std::lock_guard<std::mutex> hold(sAppsMu);
+                if (sAppsJobs.empty()) { sAppsBusy = false; return; }
+                next = std::move(sAppsJobs.front());
+                sAppsJobs.pop_front();
+            }
+            next();
+        }
+    }).detach();
+}
+bool ccAppsWaiting() {
+    std::lock_guard<std::mutex> lk(sAppsMu);
+    return !sAppsJobs.empty();
+}
+
+// The exit watcher's answer and the launch it belongs to change together (mCcBottomGen, the streak and
+// the gone flag): an answer about the app before never counts for the next one.
+std::mutex sBottomMu;
+
 } // namespace
 
 void NanoMenu::pollControlCenterStats() {
@@ -380,7 +419,8 @@ int ccActState(int act, bool sleeping) {
                          if (!strcmp(v, "powersave")) return 1;
                          if (!strcmp(v, "max"))       return 2;
                          return 0;
-        case A_SPLITBRI: return property_get_int32("persist.gammaos.multidisplay.split_brightness", 0) ? 1 : 0;
+        // Settings stores true or false here, the menus 1 or 0.
+        case A_SPLITBRI: return property_get_bool("persist.gammaos.multidisplay.split_brightness", false) ? 1 : 0;
         case A_SHADER:   return property_get_bool("persist.gammaos.shader.enable", false) ? 1 : 0;
         case A_EQ:       return property_get_int32("persist.sys.gammaeq.enable", 0) ? 1 : 0;
         case A_MOUSE:    return property_get_int32("sys.gammaos.gamepad.mouse_active", 0) ? 1 : 0;
@@ -392,13 +432,19 @@ int ccActState(int act, bool sleeping) {
 // the platform has the profiles (Cap::CpuProfiles, S-4; CU-DEVINFO): always on the firmware, on Linux
 // once the family hook offers perf-max. The Mouse tile turns Mouse Mode on, so it shows only where
 // something answers the switch (Cap::MouseMode): gammapad on the firmware, thimsy-padd's marker on
-// Linux (PADD-MOUSE; CU-PADD-MOUSE-1). A hidden tile leaves its slot empty and takes no tap. The
-// answer is two atomic loads (no file or key is read), and the capability does not change while the
-// Control Center runs, so the static cache needs no stamp for it.
+// Linux (PADD-MOUSE; CU-PADD-MOUSE-1). Shader and Gamma EQ show where the platform has them, as their
+// rows in Settings do, and Split Bright where the platform keeps the setting. A hidden tile leaves its
+// slot empty and takes no tap. The answer reads no file or key and does not change while the Control
+// Center runs, so the static cache needs no stamp for it.
 bool ccTileShown(int act) {
     if (act == A_PERF)  return nanoplat::get().has(nanoplat::Cap::CpuProfiles);
     if (act == A_MOUSE) return nanoplat::get().has(nanoplat::Cap::MouseMode);
     if (act == A_SHOT)  return nanoseam::controlcenter::canScreenshot();
+    if (act == A_SHADER) return nanoplat::get().has(nanoplat::Cap::GlobalShaders);
+    if (act == A_EQ)    return nanoplat::get().has(nanoplat::Cap::SpeakerEq);
+    if (act == A_SPLITBRI)
+        return nanoplat::get().settings->supports(nanoplat::SettingSource::kProp,
+                                                  "persist.gammaos.multidisplay.split_brightness");
     return true;
 }
 } // namespace
@@ -635,6 +681,7 @@ void NanoMenu::renderCcPass(int pass) {
             float x = px[i] - sw*0.5f;
             if (st) drawRoundedRect(X(x), Y(sy), S(sw), S(sh), S(sw*0.5f), 0.16f, 0.17f, 0.21f, 1.0f);  // track
             if (dy) {
+                if (frac[i] > 1.0f) frac[i] = 1.0f;
                 float fh = sh * frac[i]; if (fh < sw) fh = (frac[i] > 0.01f) ? sw : 0;
                 if (fh > 0) drawRoundedRect(X(x), Y(sy + sh - fh), S(sw), S(fh), S(sw*0.5f), 0.85f, 0.90f, 1.0f, 1.0f);
             }
@@ -883,8 +930,14 @@ void NanoMenu::ccEnsureAppList() {
     if (!mAppsLoaded || gen != sLastGen) {
         loadInstalledApps();     // fills mAppEntries (pkg + label) from /data/system/packages.list + labels.txt
         sLastGen = gen;
+        mCcAppScroll = nanocc::firstAppRow(mCcAppScroll, (int)mAppEntries.size());
     }
 }
+
+// An app opens on the bottom panel only where the platform can put one there (Cap::SecondScreenApps:
+// the firmware's am start --display; not on Linux yet, CU-DUAL-PANEL-6). Elsewhere there is no
+// Applications page, and the screen options follow the dashboard.
+bool NanoMenu::ccHasAppsPage() { return nanoplat::get().has(nanoplat::Cap::SecondScreenApps); }
 
 // Page 1: the app-launcher grid. Real APK icons come from /data/system/nano_app_icons/<pkg>.png (written by
 // SystemServer), loaded once per package into the shared mPs3AppIcons cache. Drawn immediate (not in the static
@@ -910,7 +963,7 @@ void NanoMenu::renderCcApps(bool /*st*/, bool /*dy*/) {
     ccHeader("APPLICATIONS", X(10), Y(8), TS(11.0f), S(2.2f));
 
     ccEnsureAppList();
-    const int   cols = 5, visRows = 4;
+    const int   cols = nanocc::kAppCols, visRows = nanocc::kAppRows;
     const float cellW = 128.0f, rowH = 104.0f, iconSz = 56.0f, gridTop = 54.0f;
     int n = (int)mAppEntries.size();
     for (int i = 0; i < n; i++) {
@@ -925,25 +978,43 @@ void NanoMenu::renderCcApps(bool /*st*/, bool /*dy*/) {
         GLuint tex = 0;
         auto it = mPs3AppIcons.find(pkg);
         if (it != mPs3AppIcons.end()) tex = it->second;
-        else { std::string path = "/data/system/nano_app_icons/" + pkg + ".png";
-               tex = loadColorIconTexAbs(path.c_str()); if (tex) mPs3AppIcons[pkg] = tex; }
+        else {
+            // An icon that is not there is looked for again every 5 s, not in every frame.
+            static std::map<std::string, int64_t> sTried;
+            int64_t& tried = sTried[pkg];
+            const int64_t now = nowMs();
+            if (tried == 0 || now - tried >= 5000) {
+                tried = now;
+                std::string path = "/data/system/nano_app_icons/" + pkg + ".png";
+                tex = loadColorIconTexAbs(path.c_str());
+                if (tex) mPs3AppIcons[pkg] = tex;
+            }
+        }
         if (tex) drawIconTex(tex, X(icx - iconSz * 0.5f), Y(cellY + 8), S(iconSz), S(iconSz), 1.0f, 1.0f, 1.0f, 1.0f);
         else     drawRoundedRect(X(icx - iconSz * 0.5f), Y(cellY + 8), S(iconSz), S(iconSz), S(12.0f), 0.2f, 0.22f, 0.28f, 1.0f);
         // label (centred, truncated with an ellipsis to the cell width)
         std::string lbl = mAppEntries[i].label;
+        if (lbl.size() > 128) { lbl.resize(129); nanophoto::dropLastChar(&lbl); }   // far more than fits
         float sc = TS(11.0f), maxw = S(cellW - 18);
         if (measureText(lbl.c_str(), sc) > maxw) {
-            while (lbl.size() > 1 && measureText((lbl + "..").c_str(), sc) > maxw) lbl.pop_back();
+            while (lbl.size() > 1 && measureText((lbl + "..").c_str(), sc) > maxw) nanophoto::dropLastChar(&lbl);
             lbl += "..";
         }
         textC(lbl.c_str(), icx, cellY + 72, 11.0f, 0.82f, 0.85f, 0.92f, 1.0f);
+    }
+    // More rows than fit: a thin bar shows where the list stands (a finger moves it up and down).
+    const int rows = (n + cols - 1) / cols;
+    if (rows > visRows) {
+        const float trackH = rowH * (float)visRows - 14.0f, barH = trackH * (float)visRows / (float)rows;
+        const float barY = gridTop + 2.0f + (trackH - barH) * (float)mCcAppScroll / (float)(rows - visRows);
+        drawRoundedRect(X(634), Y(barY), S(4), S(barH), S(2), 0.6f, 0.66f, 0.8f, 0.8f);
     }
 }
 
 // Which app cell (design space) is under a press on the app grid? Mirrors renderCcApps' layout exactly.
 int NanoMenu::ccAppAt(float px, float py) {
     ccEnsureAppList();
-    const int cols = 5, visRows = 4;
+    const int cols = nanocc::kAppCols, visRows = nanocc::kAppRows;
     const float cellW = 128.0f, rowH = 104.0f, gridTop = 54.0f;
     int n = (int)mAppEntries.size();
     for (int i = 0; i < n; i++) {
@@ -962,9 +1033,8 @@ int NanoMenu::ccAppAt(float px, float py) {
 //   persist.gammaos.nano.cc.doubletapwake (bool)   - require TWO taps to wake the
 //       bottom screen, so brushing it while using the top-screen app does not wake it.
 //   persist.gammaos.nano.cc.sleeptimeout  (int ms) - idle auto-sleep delay, 0 = Never.
-static const int   kCcTimeoutMs[]  = {0, 15000, 30000, 60000, 120000, 300000};
-static const char* kCcTimeoutLbl[] = {"Never", "15s", "30s", "1 min", "2 min", "5 min"};
-static const int   kCcTimeoutCount = 6;
+static const char* kCcTimeoutLbl[] = {"Never", "15s", "30s", "1 min", "2 min", "5 min", "10 minutes"};
+static_assert(sizeof(kCcTimeoutLbl) / sizeof(kCcTimeoutLbl[0]) == nanocc::kTimeouts, "a label for each time");
 static const int   kCcSettingsRows = 2;
 
 // Row rect in the 640x480 design space, shared by the render and the hit-test so
@@ -1004,7 +1074,7 @@ void NanoMenu::renderCcSettings() {
         } else {
             label = trDyn("Screen Timeout");
             desc  = trDyn("Auto-sleep the bottom screen when idle");
-            for (int k = 0; k < kCcTimeoutCount; k++) if (kCcTimeoutMs[k] == tms) { valTxt = trDyn(kCcTimeoutLbl[k]); break; }
+            for (int k = 0; k < nanocc::kTimeouts; k++) if (nanocc::kTimeoutMs[k] == tms) { valTxt = trDyn(kCcTimeoutLbl[k]); break; }
             if (valTxt.empty()) { char b[32]; snprintf(b, sizeof(b), trDyn("%ds"), tms / 1000); valTxt = b; }
             on = (tms > 0);
         }
@@ -1038,10 +1108,7 @@ void NanoMenu::ccOnSettingsTap(float px, float py) {
             property_set("persist.gammaos.nano.cc.doubletapwake", dtw ? "0" : "1");
         } else {
             int tms = property_get_int32("persist.gammaos.nano.cc.sleeptimeout", 30000);
-            int idx = 0;
-            for (int k = 0; k < kCcTimeoutCount; k++) if (kCcTimeoutMs[k] == tms) { idx = k; break; }
-            idx = (idx + 1) % kCcTimeoutCount;
-            char b[16]; snprintf(b, sizeof(b), "%d", kCcTimeoutMs[idx]);
+            char b[16]; snprintf(b, sizeof(b), "%d", nanocc::nextTimeout(tms));
             property_set("persist.gammaos.nano.cc.sleeptimeout", b);
         }
         return;
@@ -1061,6 +1128,7 @@ static void clearLaunchedGame() {
 // closes the current one first. All the shell work runs off the render thread.
 void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
     if (pkg.empty()) return;
+    ccRestoreBacklightIfSlept();   // chosen while the panel still woke up: the app gets it at full light
     if (dualstackHas(pkg)) {
         // Dual-stack app: it spans BOTH panels (the framework DualStackController drives it because the
         // package is in persist.gammaos.dualstack.pkgs and dual-stack is enabled). Unlike a single-panel
@@ -1077,18 +1145,22 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
         if (cur != pkg) clearLaunchedGame();
         commitLaunch(LaunchTuple().app(pkg.c_str()));
         property_set("sys.gammaos.nano.app_launched", "1");
+        // It is on both panels and takes the pad and the touches: what kept them from the app under the
+        // Control Center ends here, since the Control Center is not up over this one to end it.
+        property_set("sys.gammaos.nano.cc.bottomapp", "");
+        property_set("sys.gammaos.nano.drop_input", "0");
         ccSetFocusDisplay(-1);
         mCcPage = 0;
         NanoMenu* self = this;
-        std::thread([self, cur, pkg]() {
+        ccAppsRun([self, cur, pkg]() {
             // Guard the exit+launch transition (same as overlayLaunchCommand): RootWindowContainer skips
             // its startHome handling while killing=1, so force-stopping the old app cannot make it raise
             // the home in the gap before the dual-stack app registers. Cleared once it is foreground.
             property_set("sys.gammaos.nano.killing", "1");
             nanoseam::apps::launchReplacing(cur, pkg);   // stop the old app, start this one (Apps.h)
-            for (int i = 0; i < 60; i++) { usleep(100000); if (self->overlayResolveForegroundPkg() == pkg) break; }
+            for (int i = 0; i < 60 && !ccAppsWaiting(); i++) { usleep(100000); if (self->overlayResolveForegroundPkg() == pkg) break; }
             property_set("sys.gammaos.nano.killing", "0");
-        }).detach();
+        });
         return;
     }
     // Current foreground is a DUAL-STACK app (it spans BOTH panels: DualStackController has forced
@@ -1130,16 +1202,16 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
             (void)ccPollTopTapDown();      // flush the top digitizer's backlog so a stale touch does not bounce focus
             mCcPage = 0;                   // when the CC settles it shows the dashboard, not the app grid
             NanoMenu* self = this;
-            std::thread([self, cur, pkg, td]() {
+            ccAppsRun([self, cur, pkg, td]() {
                 // Guard the exit+launch transition like the dual-stack branch/overlayLaunchCommand:
                 // RootWindowContainer skips its startHome handling while killing=1, so force-stopping the
                 // dual-stack app cannot make the framework raise home in the gap before the new app
                 // registers. Cleared once the new app is the resolved foreground.
                 property_set("sys.gammaos.nano.killing", "1");
                 nanoseam::apps::launchOnDisplay(cur, pkg, td);   // stop the dual-stack app, start on top
-                for (int i = 0; i < 60; i++) { usleep(100000); if (self->overlayResolveForegroundPkg() == pkg) break; }
+                for (int i = 0; i < 60 && !ccAppsWaiting(); i++) { usleep(100000); if (self->overlayResolveForegroundPkg() == pkg) break; }
                 property_set("sys.gammaos.nano.killing", "0");
-            }).detach();
+            });
             return;
         }
     }
@@ -1147,9 +1219,12 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
     mCcForceVisible = false;   // launching an app dismisses the KEY_ALL_APPLICATIONS overlay (app owns bottom)
     std::string prev = mCcBottomApp;
     mCcBottomApp = pkg;
-    mCcBottomGen.fetch_add(1, std::memory_order_acq_rel);   // invalidate any in-flight poll from a prior instance
-    mCcBottomAppGone.store(false, std::memory_order_release);
-    mCcBottomGoneStreak.store(0, std::memory_order_release);
+    {
+        std::lock_guard<std::mutex> lk(sBottomMu);
+        mCcBottomGen.fetch_add(1, std::memory_order_acq_rel);   // invalidate any in-flight poll from a prior instance
+        mCcBottomAppGone.store(false, std::memory_order_release);
+        mCcBottomGoneStreak.store(0, std::memory_order_release);
+    }
     mCcBottomWatchMs = nowMs() + 2500;   // grace: first poll lands ~1s later (launch+3.5s), after the app is up
     property_set("sys.gammaos.nano.cc.bottomapp", pkg.c_str());
     // Let InputDispatcher deliver motion to the apps again: with the CC hidden, the bottom digitizer
@@ -1161,7 +1236,7 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
     mCcPage = 0;   // when the CC returns it shows the dashboard, not the app grid
 
     // Close the old bottom app and start this one on the bottom display (Apps.h).
-    std::thread([prev, pkg, bd]{ nanoseam::apps::launchOnDisplay(prev, pkg, bd); }).detach();
+    ccAppsRun([prev, pkg, bd]{ nanoseam::apps::launchOnDisplay(prev, pkg, bd); });
 }
 
 // Detached ~1s poll: is the launched bottom app still present (a visible task OR the resumed activity on
@@ -1194,12 +1269,15 @@ void NanoMenu::ccPollBottomAppExit() {
         const bool present = nanoseam::apps::appPresent(pkg);   // Apps.h: visible task or resumed
         // Drop the result if the launch instance changed while we were polling (app was torn down and/or
         // a different app relaunched) - otherwise a stale "gone" would fire on a live app.
-        if (self->mCcBottomGen.load(std::memory_order_acquire) == gen) {
-            if (present) {
-                self->mCcBottomGoneStreak.store(0, std::memory_order_release);   // present -> reset debounce
-            } else {
-                int s = self->mCcBottomGoneStreak.fetch_add(1, std::memory_order_acq_rel) + 1;
-                if (s >= 3) self->mCcBottomAppGone.store(true, std::memory_order_release);   // ~3 consecutive -> exited
+        {
+            std::lock_guard<std::mutex> lk(sBottomMu);
+            if (self->mCcBottomGen.load(std::memory_order_acquire) == gen) {
+                if (present) {
+                    self->mCcBottomGoneStreak.store(0, std::memory_order_release);   // present -> reset debounce
+                } else {
+                    int s = self->mCcBottomGoneStreak.fetch_add(1, std::memory_order_acq_rel) + 1;
+                    if (s >= 3) self->mCcBottomAppGone.store(true, std::memory_order_release);   // ~3 consecutive -> exited
+                }
             }
         }
         self->mCcBottomPollBusy.store(false, std::memory_order_release);
@@ -1213,20 +1291,20 @@ void NanoMenu::ccPollBottomAppExit() {
 // without this the app would run orphaned and drop_input would stay stuck at 0, killing CC touch for the
 // next session). Render-thread only.
 void NanoMenu::ccEndBottomApp(bool stopApp) {
-    if (mCcBottomApp.empty()) {
-        // Nothing outstanding, but make sure the input isolation prop is not left cleared.
-        return;
-    }
+    if (mCcBottomApp.empty()) return;
     if (stopApp) {
         std::string bp = mCcBottomApp;
-        std::thread([bp] { nanoseam::apps::forceStop(bp); }).detach();
+        ccAppsRun([bp] { nanoseam::apps::forceStop(bp); });
     }
     mCcBottomApp.clear();
-    mCcBottomGen.fetch_add(1, std::memory_order_acq_rel);   // any in-flight poll for this instance is now stale
     property_set("sys.gammaos.nano.cc.bottomapp", "");
     property_set("sys.gammaos.nano.drop_input", "1");
-    mCcBottomAppGone.store(false, std::memory_order_release);
-    mCcBottomGoneStreak.store(0, std::memory_order_release);
+    {
+        std::lock_guard<std::mutex> lk(sBottomMu);
+        mCcBottomGen.fetch_add(1, std::memory_order_acq_rel);   // any in-flight poll for this instance is now stale
+        mCcBottomAppGone.store(false, std::memory_order_release);
+        mCcBottomGoneStreak.store(0, std::memory_order_release);
+    }
     // A finger may have been down/queued while the app owned the panel; flush any residual evdev events
     // and start the returning CC from a clean touch state so no stale edge fires a tile/slider back.
     ccDrainBottomTouch();
@@ -1387,10 +1465,7 @@ void NanoMenu::drawFocusRing(float t01) {
 // ---------------------------------------------------------------------------
 namespace {
 // writeSysfsInt is an existing NanoMenu member (NanoMenuSystem.cpp) - reused for backlight writes.
-void shellCmd(const char* cmd) {
-    FILE* f = popen(cmd, "r");
-    if (f) pclose(f);
-}
+int sCcAppScrollAt = 0;   // the Applications page's first row when the finger came down
 } // namespace
 
 // Read the BOTTOM digitizer (the seam's touchName(true): gt9xx-0 on the RG DS) and dispatch each
@@ -1407,8 +1482,10 @@ void NanoMenu::ccPollTouch() {
         bool oky = ioctl(bfd, EVIOCGABS(ABS_MT_POSITION_Y), &ay) == 0 && ay.maximum > ay.minimum;
         if (!okx) okx = ioctl(bfd, EVIOCGABS(ABS_X), &ax) == 0 && ax.maximum > ax.minimum;
         if (!oky) oky = ioctl(bfd, EVIOCGABS(ABS_Y), &ay) == 0 && ay.maximum > ay.minimum;
-        mCcRawMaxX = okx ? (float)ax.maximum : 640.0f;
-        mCcRawMaxY = oky ? (float)ay.maximum : 480.0f;
+        sCcMinX = okx ? ax.minimum : 0;
+        sCcMinY = oky ? ay.minimum : 0;
+        mCcRawMaxX = okx ? (float)ax.maximum - (float)ax.minimum : 640.0f;
+        mCcRawMaxY = oky ? (float)ay.maximum - (float)ay.minimum : 480.0f;
         ALOGI("NanoMenu CC: bottom digitizer %s raw range %gx%g",
               nanoseam::controlcenter::touchName(true).c_str(), mCcRawMaxX, mCcRawMaxY);
     }
@@ -1420,14 +1497,16 @@ void NanoMenu::ccPollTouch() {
             continue;
         }
         if (ev.type == EV_ABS) {
-            if      (ev.code == ABS_MT_POSITION_X) mCcRawX = ev.value;
-            else if (ev.code == ABS_MT_POSITION_Y) mCcRawY = ev.value;
-            else if (ev.code == ABS_X)             mCcRawX = ev.value;
-            else if (ev.code == ABS_Y)             mCcRawY = ev.value;
+            const bool known = sCcSlot >= 0 && sCcSlot < kCcSlots;   // a finger past those moves nothing
+            if      (ev.code == ABS_MT_POSITION_X) { if (known) mCcRawX = ev.value - sCcMinX; }
+            else if (ev.code == ABS_MT_POSITION_Y) { if (known) mCcRawY = ev.value - sCcMinY; }
+            else if (ev.code == ABS_X)             mCcRawX = ev.value - sCcMinX;
+            else if (ev.code == ABS_Y)             mCcRawY = ev.value - sCcMinY;
             else if (ev.code == ABS_MT_SLOT)      sCcSlot = ev.value;
             else if (ev.code == ABS_MT_TRACKING_ID) {
                 // Down while any contact is: one of two fingers lifting is no release.
-                if (sCcSlot >= 0 && sCcSlot < kCcSlots) sCcIds[sCcSlot] = ev.value;
+                if (known) sCcIds[sCcSlot] = ev.value;
+                else if (ev.value >= 0) sCcMulti = true;
                 bool any = ev.value >= 0;
                 for (int id : sCcIds) any = any || id >= 0;
                 mCcTouchDownRaw = any;
@@ -1488,6 +1567,7 @@ void NanoMenu::ccTouchFrame() {
             if (wake) { mCcSleeping = false; mCcSleepDir = +1; }
         } else {
             sWokeThisTouch = false;
+            sCcAppScrollAt = mCcAppScroll;
             // sliders live on the dashboard (page 0) only; on the app page a press starts a swipe/tap.
             mCcHeldSlider = (mCcPage == 0 && mCcPageOffset <= 0.001f && !sCcMulti) ? ccSliderAt(px, py) : -1;
             if (mCcHeldSlider >= 0) ccApplySlider(mCcHeldSlider, py);
@@ -1496,30 +1576,30 @@ void NanoMenu::ccTouchFrame() {
         mCcLastTouchMs = nowMs();                        // held/moving finger keeps the panel awake
         // held: drag a grabbed slider live (track Y only, so the finger can drift horizontally)
         if (mCcHeldSlider >= 0 && !sWokeThisTouch && !sCcMulti) ccApplySlider(mCcHeldSlider, py);
+        // on the app page a finger moving up or down takes the rows with it
+        const float mx = px - mCcDownX, my = py - mCcDownY;
+        if (mCcPage == 1 && ccHasAppsPage() && !sWokeThisTouch && !sCcMulti && fabsf(my) > fabsf(mx))
+            mCcAppScroll = nanocc::firstAppRow(sCcAppScrollAt - (int)lroundf(my / 104.0f), (int)mAppEntries.size());
     } else if (upEdge) {
         float ddx = px - mCcDownX, ddy = py - mCcDownY;
         bool swiped = false;
         // A big mostly-horizontal drag with no slider grabbed pages across the dashboard (0), the app
-        // grid (1) and the screen-options page (2). Left swipe -> next page, right swipe -> previous.
+        // grid (1, where there is one) and the screen-options page (last). Left swipe -> next page, right swipe -> previous.
         // The offset eases in the render.
         if (!sWokeThisTouch && !sCcMulti && mCcHeldSlider < 0 && fabsf(ddx) > 120.0f && fabsf(ddx) > 2.0f * fabsf(ddy)) {
-            if      (ddx < 0 && mCcPage < 2) { mCcPage++; swiped = true; }   // swipe left -> next page
+            if      (ddx < 0 && mCcPage < (ccHasAppsPage() ? 2 : 1)) { mCcPage++; swiped = true; }   // swipe left -> next page
             else if (ddx > 0 && mCcPage > 0) { mCcPage--; swiped = true; }   // swipe right -> previous page
         }
         // Otherwise a short press is a tap. Page 0 hits tiles/sliders; page 1 launches the app under it;
-        // page 2 toggles the screen option under it.
+        // the last page toggles the screen option under it.
         if (!swiped && !sWokeThisTouch && !sCcMulti && mCcHeldSlider < 0 && ddx*ddx + ddy*ddy < 400.0f
                 && mCcPageOffset >= 0.999f * (float)mCcPage && mCcPageOffset <= (float)mCcPage + 0.001f) {
             if (mCcPage == 0) ccOnTap(mCcDownX, mCcDownY);
-            else if (mCcPage == 1) {
+            else if (mCcPage == 1 && ccHasAppsPage()) {
                 int ai = ccAppAt(mCcDownX, mCcDownY);
-                // An app on the bottom panel is an app on the second panel (Cap::SecondScreenApps: the
-                // firmware's am start --display; not on Linux yet, CU-DUAL-PANEL-6).
-                if (ai >= 0 && ai < (int)mAppEntries.size() &&
-                        nanoplat::get().has(nanoplat::Cap::SecondScreenApps))
-                    ccLaunchBottomApp(mAppEntries[ai].packageName);
+                if (ai >= 0 && ai < (int)mAppEntries.size()) ccLaunchBottomApp(mAppEntries[ai].packageName);
             }
-            else if (mCcPage == 2) ccOnSettingsTap(mCcDownX, mCcDownY);
+            else ccOnSettingsTap(mCcDownX, mCcDownY);
         }
         // Flush the final volume the finger ended on (the drag debounced the intermediate writes).
         // Sliders: 2 = Master, 3 = Top screen, 4 = Bottom screen. When multi-volume is on, all volume
@@ -1538,11 +1618,10 @@ void NanoMenu::ccTouchFrame() {
         if (mCcHeldSlider == 0 || mCcHeldSlider == 1) {
             int v = (mCcHeldSlider == 0) ? sCc.briTop : sCc.briBot;
             if (mCcHeldSlider == 0 && property_get_bool("persist.gammaos.multidisplay.split_brightness", false)) {
-                char c[176];
-                snprintf(c, sizeof(c),
-                    "setprop sys.gammaos.multidisplay.split_brightness.d1.override %d; "
-                    "setprop persist.gammaos.multidisplay.split_brightness.d1.last %d", v, v);
-                shellCmd(c);
+                char c[16];
+                snprintf(c, sizeof(c), "%d", v);
+                property_set("sys.gammaos.multidisplay.split_brightness.d1.override", c);
+                property_set("persist.gammaos.multidisplay.split_brightness.d1.last", c);
             } else {
                 // Unified brightness: this is nano's own level too. The home re-asserts mBrightness
                 // (applyBrightness) the moment the app exits, and a fresh process after a DRM
@@ -1590,7 +1669,7 @@ void NanoMenu::ccOnTap(float px, float py) {
                     break;
                 }
                 case A_SPLITBRI: {
-                    int on = property_get_int32("persist.gammaos.multidisplay.split_brightness", 0);
+                    int on = property_get_bool("persist.gammaos.multidisplay.split_brightness", false);
                     property_set("persist.gammaos.multidisplay.split_brightness", on ? "0" : "1");
                     break;
                 }
@@ -1627,7 +1706,10 @@ void NanoMenu::ccOnTap(float px, float py) {
                     } else {
                         // Capture the CONTENT panel (the launched app on the other screen), NOT the
                         // CC's own panel: the platform's screenshot (CU-DUAL-PANEL-6).
-                        nanoseam::controlcenter::screenshot();
+                        // Off this thread: the firmware's waits for the picture to be written.
+                        static std::atomic<bool> sShooting{false};
+                        if (!sShooting.exchange(true))
+                            std::thread([] { nanoseam::controlcenter::screenshot(); sShooting.store(false); }).detach();
                     }
                     break;
                 case A_WIFI: {
@@ -1664,7 +1746,7 @@ int NanoMenu::ccSliderAt(float px, float py) {
     // Brightness sliders (LEFT card): 0 = top screen, 1 = bottom screen.
     { const float sy = 66, sh = 120; const float sx[2] = { 50, 100 };
       for (int i = 0; i < 2; i++)
-          if (px >= sx[i]-20 && px <= sx[i]+20 && py >= sy-12 && py <= sy+sh+12) return i; }
+          if (ccHasBacklight(i == 1) && px >= sx[i]-20 && px <= sx[i]+20 && py >= sy-12 && py <= sy+sh+12) return i; }
     // Volume sliders (VOLUME card): 2 = master, 3 = top screen, 4 = bottom screen. Top/bottom are only
     // grabbable when multi-volume is enabled (otherwise there is one system volume, driven by master).
     { const float sy = 282, sh = 100; const float sx[3] = { 48, 113, 178 };
@@ -1705,10 +1787,10 @@ void NanoMenu::ccApplySlider(int i, float py) {
         const float sy = 66, sh = 120;
         float frac = 1.0f - (py - sy) / sh; if (frac < 0) frac = 0; if (frac > 1) frac = 1;
         if (i == 0) {
-            int v = (int)lroundf(frac * sCc.briTopMax); if (v < 4) v = 4;
+            int v = (int)lroundf(frac * sCc.briTopMax); v = std::max(v, nanocc::darkestLevel(sCc.briTopMax));
             if (v != sCc.briTop) { writeSysfsInt(ccBlBri(false), v); sCc.briTop = v; }
         } else {
-            int v = (int)lroundf(frac * sCc.briBotMax); if (v < 4) v = 4;
+            int v = (int)lroundf(frac * sCc.briBotMax); v = std::max(v, nanocc::darkestLevel(sCc.briBotMax));
             if (v != sCc.briBot) { writeSysfsInt(ccBlBri(true), v); sCc.briBot = v; mCcSleepFromBri = v; }
         }
         return;
@@ -1739,8 +1821,9 @@ void NanoMenu::ccApplySlider(int i, float py) {
 // to restore on wake (never a value that is already effectively off).
 void NanoMenu::ccBeginSleep() {
     if (mCcSleeping || mCcSleepDir < 0) return;        // already sleeping / dimming
-    mCcSleepFromBri = readIntFile(ccBlBri(true), 128);
-    if (mCcSleepFromBri < 8) mCcSleepFromBri = 128;    // never capture an already-off value
+    // Never an already-off value, nor one the panel only passes while it still wakes up.
+    if (mCcSleepRamp >= 1.0f)
+        mCcSleepFromBri = nanocc::wakeLevel(readIntFile(ccBlBri(true), 0), readIntFile(ccBlMax(true), 255));
     mCcSleeping = true; mCcSleepDir = -1;              // graceful fade to off
 }
 
@@ -1753,7 +1836,7 @@ void NanoMenu::ccRestoreBacklightIfSlept() {
     // "awake, nothing to restore" or teardown during the 0.6s wake would leave the panel dimmed.
     if (!mCcSleeping && mCcSleepDir == 0 && mCcSleepRamp >= 1.0f) return;
     int restore = mCcSleepFromBri;
-    if (restore < 8) restore = readIntFile(ccBlMax(true), 128);
+    if (restore < 1) restore = readIntFile(ccBlMax(true), 128);
     writeSysfsInt(ccBlBri(true), restore);
     mCcSleeping = false; mCcSleepDir = 0; mCcSleepRamp = 1.0f;
 }

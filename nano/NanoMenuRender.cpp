@@ -5899,7 +5899,7 @@ void NanoMenu::setupSecondaryEglSurfaces() {
 // bright and elongated, the other a dim dot; both cross-fade with mCcPageOffset so the indicator
 // tracks the horizontal slide 1:1. Device-pixel sized so it adapts to any panel resolution.
 void NanoMenu::renderCcPageDots() {
-    const int nPages = 3;
+    const int nPages = ccHasAppsPage() ? 3 : 2;
     float dotR = (float)mHeight * 0.0105f;          // ~5px tall at 480; scales with the panel
     if (dotR < 2.0f) dotR = 2.0f;
     float gap  = dotR * 3.6f;                        // centre-to-centre spacing
@@ -6593,13 +6593,14 @@ void NanoMenu::renderControlCenterFrame() {
         glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT);
         int lo = (int)floorf(mCcPageOffset);
-        if (lo < 0) lo = 0; else if (lo > 1) lo = 1;   // the last transition starts at page 1 (1->2)
+        const int last = ccHasAppsPage() ? 1 : 0;      // the last transition starts at page 1 (1->2)
+        if (lo < 0) lo = 0; else if (lo > last) lo = last;
         float f = mCcPageOffset - (float)lo;
         float e = f * f * (3.0f - 2.0f * f);           // smoothstep slide within this segment
         auto drawCcPage = [&](int idx, float xoff) {
             mCcPassXoff = xoff;
             if      (idx == 0) renderControlCenterUI();   // dashboard
-            else if (idx == 1) renderCcApps(true, true);  // app grid
+            else if (idx == 1 && ccHasAppsPage()) renderCcApps(true, true);  // app grid
             else               renderCcSettings();        // screen options
         };
         if (e < 0.999f) drawCcPage(lo,     -e * (float)mWidth);

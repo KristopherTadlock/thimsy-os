@@ -1,0 +1,3 @@
+# The Control Center's rules that need no screen (NanoControlCenterRules.h).
+[test-unit]
+test/unit/NanoControlCenterRules_test.cpp
