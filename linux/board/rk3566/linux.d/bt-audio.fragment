@@ -10,4 +10,5 @@
 # The menu the loopback card sits in: ROCKNIX's config has it off, and Kconfig
 # then drops the card's line without a word.
 CONFIG_SND_DRIVERS=y
+# needs: CONFIG_SND_DRIVERS
 CONFIG_SND_ALOOP=m

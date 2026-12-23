@@ -19,8 +19,10 @@ from pathlib import Path
 
 LINUX = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(LINUX / "tools"))
+sys.path.insert(0, str(LINUX / "tools" / "thimsy-import"))
 
 import defconfig  # noqa: E402
+from thimsy_import import kconfig  # noqa: E402
 
 # IMPLEMENTATION.md E.3: every package, and the cores of the alpha and v1 sets.
 E3_PACKAGES = ["libthimsy", "thimsy-nano", "thimsy-data", "thimsy-session", "thimsy-padd",
@@ -38,46 +40,19 @@ LEFT_OUT = ["BR2_PACKAGE_LIBRETRO_MAMEARCADE", "BR2_PACKAGE_LIBRETRO_FLYCAST",
             "BR2_PACKAGE_DRASTIC"]
 
 
-def kconfig_values(path: Path) -> dict:
-    """CONFIG_X=value lines of a kernel fragment, or of a linux.d directory's fragments merged
-    in name order (a later value wins); "# CONFIG_X is not set" gives "n"."""
-    files = sorted(path.glob("*.fragment")) if path.is_dir() else [path]
-    have = {}
-    for f in files:
-        for line in f.read_text(encoding="utf-8").splitlines():
-            s = line.strip()
-            m = re.match(r"^# (CONFIG_\w+) is not set$", s)
-            if m:
-                have[m.group(1)] = "n"
-            elif s.startswith("CONFIG_"):
-                k, v = s.split("=", 1)
-                have[k] = v
-    return have
+def kernel_options(path: Path) -> dict:
+    """A kernel fragment's options, or a linux.d directory's merged, as thimsy-import reads them;
+    "# CONFIG_X is not set" gives "n". That each line is an option is defconfig.py's lint's."""
+    return dict(kconfig.read_fragments(kconfig.fragment_files(path)))
 
 
 CRITICAL = LINUX / "tools" / "thimsy-import" / "kernel-critical.conf"
 
 
-def critical_files() -> list:
-    """kernel-critical.conf, then kernel-critical.d/*.conf in name order (CU-REG-BUILD)."""
-    d = CRITICAL.parent / "kernel-critical.d"
-    return [CRITICAL] + (sorted(d.glob("*.conf")) if d.is_dir() else [])
-
-
-def critical_options(section: str) -> dict:
-    """One section ("[all]", "[RK3566]", ...) of tools/thimsy-import/kernel-critical.conf and
-    of every kernel-critical.d/*.conf."""
-    want = {}
-    for crit in critical_files():
-        cur = None
-        for line in crit.read_text(encoding="utf-8").splitlines():
-            s = line.strip()
-            if s.startswith("["):
-                cur = s
-            elif s and not s.startswith("#") and cur == section:
-                k, v = s.split("=", 1)
-                want[k] = v
-    return want
+def critical_options(family: str = "") -> dict:
+    """The [all] options of kernel-critical.conf and kernel-critical.d/*.conf, and FAMILY's
+    ("RK3566"), as the import's conformance check reads them."""
+    return {opt: want for opt, (want, _) in kconfig.read_critical_set(CRITICAL, family).items()}
 
 
 def run_main(*args: str):
@@ -238,55 +213,55 @@ class CommittedTree(unittest.TestCase):
         self.assertIn(("package/thimsy-gpu-pack/Config.in", softpipe), refs)
         self.assertNotIn(swrast, {s for _, s in refs})
 
-    def test_qemu_kernel_fragment_meets_kernel_critical(self):
-        # The QEMU kernel is mainline's arm64 defconfig plus board/qemu-aarch64-virt/linux.d,
-        # which thimsy-import's conformance check never sees: its fragments state every [all]
-        # option of kernel-critical.conf and kernel-critical.d itself (OA-29's user namespaces
-        # among them).
-        want = critical_options("[all]")
-        self.assertEqual(want.get("CONFIG_USER_NS"), "y")
-        self.assertEqual(want.get("CONFIG_NAMESPACES"), "y")
-        have = kconfig_values(LINUX / "board" / "qemu-aarch64-virt" / "linux.d")
-        for k, v in want.items():
-            with self.subTest(option=k):
-                self.assertEqual(have.get(k), v)
-
     def test_qemu_kernel_has_the_launch_audio_shares_and_pads_options(self):
         # W40-D16a (DECISIONS.md CU-W40-D16-1): the test disk states the same options as RK3566
         # for the launch cgroups, the Bluetooth loopback card, the share clients and the pads,
         # and the critical ones are every family's.
         for name in ("cgroup", "bt-audio", "shares", "pads"):
             with self.subTest(fragment=name):
-                rk = kconfig_values(LINUX / "board" / "rk3566" / "linux.d" / (name + ".fragment"))
-                qemu = kconfig_values(LINUX / "board" / "qemu-aarch64-virt" / "linux.d" / (name + ".fragment"))
+                rk = kernel_options(LINUX / "board" / "rk3566" / "linux.d" / (name + ".fragment"))
+                qemu = kernel_options(LINUX / "board" / "qemu-aarch64-virt" / "linux.d" / (name + ".fragment"))
                 self.assertTrue(rk)
                 self.assertEqual(qemu, rk)
-        every = critical_options("[all]")
+        every = critical_options()
         for opt, val in (("CONFIG_CGROUPS", "y"), ("CONFIG_SND_ALOOP", "m"), ("CONFIG_CIFS", "y"),
                          ("CONFIG_NFS_V4_1", "y")):
             self.assertEqual(every.get(opt), val, opt)
-        rk_only = critical_options("[RK3566]")
-        for opt in ("CONFIG_CGROUPS", "CONFIG_SND_ALOOP", "CONFIG_CIFS"):
-            self.assertNotIn(opt, rk_only)
 
-    def test_rk3566_kernel_fragment_meets_kernel_critical(self):
-        # board/rk3566/linux.d states every [all] and [RK3566] option of kernel-critical.conf
+    def test_every_familys_kernel_fragments_meet_kernel_critical(self):
+        # board/<family>/linux.d states every [all] and [<FAMILY>] option of kernel-critical.conf
         # and kernel-critical.d itself, so the conformance check holds whatever ROCKNIX's config
-        # has (the hardware video decoders of OA-64's A59 among them).
-        want = critical_options("[all]")
-        want.update(critical_options("[RK3566]"))
+        # has (the hardware video decoders of OA-64's A59 among them). A new family is held to its
+        # section from its first fragment on. The QEMU kernel is mainline's arm64 defconfig, which
+        # that check never sees: its fragments state the [all] options themselves (OA-29's user
+        # namespaces among them).
+        for opt in ("CONFIG_USER_NS", "CONFIG_NAMESPACES"):
+            self.assertEqual(critical_options().get(opt), "y", opt)
         for opt in ("CONFIG_VIDEO_HANTRO", "CONFIG_VIDEO_HANTRO_ROCKCHIP", "CONFIG_VIDEO_ROCKCHIP_VDEC"):
-            self.assertEqual(want.get(opt), "y", opt)
-        have = kconfig_values(LINUX / "board" / "rk3566" / "linux.d")
-        for k, v in want.items():
-            with self.subTest(option=k):
-                self.assertEqual(have.get(k), v)
+            self.assertEqual(critical_options("RK3566").get(opt), "y", opt)
+        dirs = {d.parent.name: d for d in (LINUX / "board").glob("*/linux.d")}
+        self.assertLessEqual({"rk3566", "qemu-aarch64-virt"}, set(dirs))
+        for family, d in dirs.items():
+            have = kernel_options(d)
+            for k, v in critical_options(family.upper()).items():
+                with self.subTest(family=family, option=k):
+                    self.assertEqual(have.get(k), v)
+
+    def test_every_critical_section_is_a_familys(self):
+        # A section no family has ("[rk3566]", "[RK3556]") would hold nobody to its options.
+        with open(str(LINUX / "catalog" / "families.json"), encoding="utf-8") as f:
+            families = {name.upper() for name in json.load(f)["families"]}
+        self.assertIn("RK3566", families)
+        for path in kconfig.critical_files(CRITICAL):
+            for section in re.findall(r"(?m)^\s*\[(.*)\]\s*$", path.read_text(encoding="utf-8")):
+                with self.subTest(file=path.name, section=section):
+                    self.assertTrue(section == "all" or section in families)
 
     def test_rk3566_portmaster_fragment_names_the_squashfs_choice_entry(self):
         # fs/squashfs/Kconfig since the threads= mount option: the user-settable name of the
         # per-CPU decompressor is the choice entry SQUASHFS_COMPILE_DECOMP_MULTI_PERCPU, and
         # SQUASHFS_DECOMP_MULTI_PERCPU has no prompt, so a fragment naming only the latter loses it.
-        have = kconfig_values(LINUX / "board" / "rk3566" / "linux.d" / "portmaster.fragment")
+        have = kernel_options(LINUX / "board" / "rk3566" / "linux.d" / "portmaster.fragment")
         self.assertEqual(have.get("CONFIG_SQUASHFS"), "y")
         self.assertEqual(have.get("CONFIG_SQUASHFS_COMPILE_DECOMP_MULTI_PERCPU"), "y")
         for other in ("CONFIG_SQUASHFS_CHOICE_DECOMP_BY_MOUNT", "CONFIG_SQUASHFS_COMPILE_DECOMP_SINGLE",
@@ -300,7 +275,7 @@ class CommittedTree(unittest.TestCase):
         # request API) and the m2m menu they depend on; the IOMMU the VPU sits behind; the
         # DMA-BUF system heap.
         frag = LINUX / "board" / "rk3566" / "linux.d" / "00-base.fragment"
-        have = kconfig_values(frag)
+        have = kernel_options(frag)
         for opt in ("CONFIG_MEDIA_SUPPORT", "CONFIG_MEDIA_PLATFORM_SUPPORT", "CONFIG_MEDIA_CONTROLLER",
                     "CONFIG_VIDEO_DEV", "CONFIG_V4L_MEM2MEM_DRIVERS", "CONFIG_VIDEO_HANTRO",
                     "CONFIG_VIDEO_HANTRO_ROCKCHIP", "CONFIG_VIDEO_ROCKCHIP_VDEC", "CONFIG_ROCKCHIP_IOMMU",
@@ -323,7 +298,7 @@ class CommittedTree(unittest.TestCase):
     def test_kernel_critical_has_vfat_nls_options(self):
         # DEVICE-CATALOG.md 6.2: the info FAT's firmware pack is mounted (vfat, utf8) before
         # any module loads; vfat also loads its default I/O charset's NLS (iso8859-1).
-        want = critical_options("[all]")
+        want = critical_options()
         for opt in ("CONFIG_FAT_FS", "CONFIG_VFAT_FS", "CONFIG_NLS", "CONFIG_NLS_CODEPAGE_437",
                     "CONFIG_NLS_ISO8859_1", "CONFIG_NLS_UTF8", "CONFIG_FW_LOADER"):
             with self.subTest(option=opt):
@@ -611,6 +586,7 @@ class Scratch(unittest.TestCase):
     def test_bad_fragment_lines(self):
         cases = {
             "BR2_FOO=bar\n": "value Kconfig does not read",
+            "BR2_FOO=m\n": "value Kconfig does not read",   # Buildroot has no modules
             "# override: why\n\nBR2_FOO=y\n": "not followed by a setting",
             "# override: why\n": "not followed by a setting",
             "# override:\nBR2_FOO=y\n": "needs a reason",
@@ -676,6 +652,47 @@ class Scratch(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("BR2_PACKAGE_THIMSY_FOOO is not defined", err)
         self.assertIn("BR2_PACKAGE_THIMSY_FOO_EXTRA is not defined", err)
+
+    def test_unknown_symbol_a_config_in_selects(self):
+        # Kconfig ignores a select of a symbol that does not exist: the library would be missing.
+        self.write("package/thimsy-foo/Config.in", 'config BR2_PACKAGE_THIMSY_FOO\n\tbool "foo"\n'
+                                                   '\tselect BR2_PACKAGE_ZLIB\n'
+                                                   '\tselect BR2_PACKAGE_THIMSY_FOO_EXTRA\n')
+        self.build()
+        code, _, err = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn("package/thimsy-foo/Config.in:4: BR2_PACKAGE_THIMSY_FOO_EXTRA is not defined", err)
+        self.assertNotIn("ZLIB", err)   # Buildroot's own: only --buildroot can tell
+
+    def test_fragment_in_no_target(self):
+        # Its packages would be in no image, and nothing would say so.
+        self.fragments["emulators"] = "BR2_PACKAGE_THIMSY_FOO=y\n"
+        self.build()
+        code, _, err = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn("configs/fragments/emulators.fragment is in no target", err)
+        self.targets["t_dev"]["fragments"].append("configs/fragments/emulators.fragment")   # by path
+        self.build()
+        self.assertEqual(self.check()[0], 0)
+
+    def test_target_kinds(self):
+        # A tier under a mistyped kind takes no features fragment: an image without its emulators.
+        self.targets["t_dev"]["kind"] = "teir"
+        self.hw_target("")
+        self.targets["t_hw"]["sdk_from"] = "t_hw"
+        self.build()
+        code, _, err = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn("t_dev: kind must be tier or hw, not 'teir'", err)
+        self.assertIn("t_hw: sdk_from must name a tier target, not 't_hw'", err)
+
+    def test_malformed_path(self):
+        # Buildroot passes over a patch folder that does not exist without a word.
+        self.fragments["pkgs"] += 'BR2_GLOBAL_PATCH_DIR="$(BR2_EXTERNAL_THIMSY_PATH)gpl/patches"\n'
+        self.build()
+        code, _, err = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn("malformed path in BR2_GLOBAL_PATCH_DIR", err)
 
     def test_unsourced_package(self):
         self.write("package/thimsy-bar/Config.in", 'config BR2_PACKAGE_THIMSY_BAR\n\tbool "bar"\n')
@@ -828,6 +845,19 @@ class Scratch(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("'# tiers:' names v9_9", err)
 
+    def test_tiers_line_that_is_not_read(self):
+        # Below a setting the line is a plain comment: a dev tool would go into the release.
+        for text, message in (("BR2_SOMETHING=y\n# tiers: dev\n", "late.fragment:2: one '# tiers:' line"),
+                              ("# tiers: dev\n# tiers: t_release\nBR2_SOMETHING=y\n",
+                               "late.fragment:2: one '# tiers:' line"),
+                              ("# tiers:\nBR2_SOMETHING=y\n", "late.fragment:1: '# tiers:' names nothing")):
+            with self.subTest(text=text):
+                self.feature("late", text)
+                self.build()
+                code, _, err = self.check()
+                self.assertEqual(code, 1)
+                self.assertIn(message, err)
+
     def test_feature_changing_a_value_needs_override(self):
         self.feature("bad", "# BR2_aarch64 is not set\n")
         self.build()
@@ -915,6 +945,49 @@ class Scratch(unittest.TestCase):
         code, _, err = self.check()
         self.assertEqual(code, 1)
         self.assertIn("board/fam/linux.d has no *.fragment file", err)
+
+    def kernel_errors(self, **fragments):
+        """The lint of board/fam/linux.d made of FRAGMENTS (name -> text)."""
+        shutil.rmtree(str(self.dir / "board/fam/linux.d"), True)
+        for name, text in fragments.items():
+            self.write("board/fam/linux.d/%s.fragment" % name, text)
+        return defconfig.kernel_fragment_problems(self.dir)
+
+    def test_kernel_fragment_lines(self):
+        # merge_config.sh skips a line it does not know without a word.
+        self.assertEqual(self.kernel_errors(
+            a='# A comment.\nCONFIG_A=y\nCONFIG_B=m\n\nCONFIG_S="a b"\nCONFIG_N=0x10\n# CONFIG_C is not set\n',
+            b="CONFIG_A=y\nCONFIG_C=n\n"), [])
+        for line in ("CONFIG_A", "CONFIG_A = y", "CONFIG_A=yes", "CONFIG_A=y ", "CONFG_A=y", "A=y"):
+            with self.subTest(line=line):
+                self.assertEqual(self.kernel_errors(a="CONFIG_Z=y\n%s\n" % line),
+                                 ["board/fam/linux.d/a.fragment:2: not a kernel option or a comment, so it would "
+                                  "be skipped: " + line])
+        self.assertIn("a.fragment:1: write '# CONFIG_X is not set' exactly",
+                      "".join(self.kernel_errors(a="#CONFIG_A is not set\n")))
+        self.assertEqual(self.kernel_errors(a="CONFIG_A=y\n", b="CONFIG_B=y\n# CONFIG_A is not set\n"),
+                         ["board/fam/linux.d/b.fragment:2: CONFIG_A is n here and y at "
+                          "board/fam/linux.d/a.fragment:1"])
+
+    def test_kernel_option_the_kernel_does_not_offer(self):
+        # ROCKNIX's RK3566 config has SND_DRIVERS off, so SND_ALOOP=m was dropped and Bluetooth
+        # headphones had no card to play through.
+        self.write("gpl/generated/fam/linux/config",
+                   "CONFIG_SND=y\n# CONFIG_SND_DRIVERS is not set\n# CONFIG_EROFS_FS is not set\n")
+        self.write("gpl/board/fam/linux/patches/0001-own.patch", "+config OWN_DRIVER\n+\tbool \"own\"\n")
+        self.assertEqual(self.kernel_errors(a="CONFIG_EROFS_FS=y\nCONFIG_OWN_DRIVER=y\n# CONFIG_GONE is not set\n"),
+                         [])
+        errors = self.kernel_errors(a="CONFIG_SND_ALOOP=m\n")
+        self.assertEqual(len(errors), 1)
+        self.assertIn("a.fragment:1: gpl/generated/fam/linux/config does not name CONFIG_SND_ALOOP", errors[0])
+        self.build()
+        code, _, err = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn(errors[0], err)
+        self.assertEqual(self.kernel_errors(a="# needs: CONFIG_SND_DRIVERS\nCONFIG_SND_ALOOP=m\n"),
+                         ["board/fam/linux.d/a.fragment:2: CONFIG_SND_ALOOP needs CONFIG_SND_DRIVERS, which is off"])
+        self.assertEqual(self.kernel_errors(a="# needs: CONFIG_SND_DRIVERS\nCONFIG_SND_ALOOP=m\n",
+                                            b="CONFIG_SND_DRIVERS=y\n"), [])
 
     def test_generated_config_in_follows_the_packages(self):
         self.write("package/Config.in", defconfig.GENERATED_CONFIG_IN + " (old)\n")

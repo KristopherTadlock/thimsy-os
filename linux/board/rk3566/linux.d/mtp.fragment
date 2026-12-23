@@ -16,5 +16,7 @@ CONFIG_USB_F_FS=y
 # Nano's transfer watch reads umtprd's /proc/<pid>/task/<tid>/io (rchar, wchar;
 # W40-D8e, CU-W40-D8-5): the file and its counts need these three.
 CONFIG_TASKSTATS=y
+# needs: CONFIG_TASKSTATS
 CONFIG_TASK_XACCT=y
+# needs: CONFIG_TASK_XACCT
 CONFIG_TASK_IO_ACCOUNTING=y
