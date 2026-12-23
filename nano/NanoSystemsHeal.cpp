@@ -198,6 +198,29 @@ bool folderHasRom(const std::string& path, const std::string& acceptExts) {
     return false;
 }
 
+std::string mergeExts(const std::string& a, const std::string& b) {
+    std::string out = a;
+    for (size_t pos = 0; pos < b.size();) {
+        const size_t end = std::min(b.find(',', pos), b.size());
+        const std::string ext = b.substr(pos, end - pos);
+        if (!ext.empty() && ("," + out + ",").find("," + ext + ",") == std::string::npos)
+            out += (out.empty() ? "" : ",") + ext;
+        pos = end + 1;
+    }
+    return out;
+}
+
+std::string autoAddExts(const std::string& platformExts) {
+    static const char* const kCommon =
+        ".nes,.fds,.unf,.unif,.sfc,.smc,.fig,.swc,.bs,.gb,.gbc,.gba,.agb,.n64,.z64,.v64,.ndd,.nds,.dsi,"
+        ".md,.gen,.smd,.bin,.sms,.sg,.gg,.pce,.sgx,.cue,.ccd,.chd,.iso,.cdi,.gdi,.mdf,.mds,.img,.pbp,"
+        ".cso,.m3u,.a26,.a78,.lnx,.ws,.wsc,.ngp,.ngc,.npc,.col,.int,.vec,.d64,.t64,.prg,.crt,.adf,.dsk,"
+        ".rom,.p8,.32x,.gcm,.ciso,.rvz,.wbfs,.cas,.tap,.j64,.jag,.vb,.min,.sv,.gam,.pc2,.xiso,"
+        // MAME4droid's computers and handhelds
+        ".2mg,.uef,.csw,.ccc,.atm,.tgc,.rpk,.mgt,.sad,.d77,.d88,.t77,.ddp,.st2,.cmd,.dmk,.ssd,.dsd,.hfe,.td0,.imd,.ipf";
+    return mergeExts(kCommon, platformExts);
+}
+
 // A folder name vold gives a volume: its file system's UUID (FAT and exFAT 1234-ABCD, NTFS sixteen hex
 // digits, ext4 8-4-4-4-12), hex digits and '-' only, or the volume's id when it has no UUID
 // (public:179,1). vold makes the folder before its file system check, which can take a while.

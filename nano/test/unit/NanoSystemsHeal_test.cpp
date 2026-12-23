@@ -1200,3 +1200,38 @@ TEST(ImageDefaultPlayer, ThePlatformsDefaultAmongItsPlayers) {
     EXPECT_EQ(imageDefaultPlayer({{"x", {"a", "", ""}}}, "x", {app("a")}), -1);
     EXPECT_EQ(imageDefaultPlayer({{"x", {"", "a", ""}}}, "x", {core("a")}), -1);
 }
+
+// ---- the folders the auto-add takes for systems ----
+
+// ROMs/wiiu holding only .wua files was passed over as empty: the common types have none of Wii U's.
+TEST(NanoSystemsAutoAdd, AFolderWithOnlyItsOwnPlatformsTypesIsFound) {
+    nanotest::TempDir t("autoadd");
+    mkdirs(t / "wiiu");
+    touch(t / "wiiu/Game.WUA");
+    mkdirs(t / "psx/Game");
+    touch(t / "psx/Game/Game.bin");
+    mkdirs(t / "n3ds");
+    touch(t / "n3ds/systeminfo.txt");
+    EXPECT_TRUE(folderHasRom(t / "wiiu", autoAddExts(".iso,.wua,.wux")));
+    EXPECT_FALSE(folderHasRom(t / "wiiu", autoAddExts("")));
+    // The common types still count beside the platform's.
+    EXPECT_TRUE(folderHasRom(t / "psx", autoAddExts(".chd,.cue")));
+    // ES-DE's note in a folder it made is no game.
+    EXPECT_FALSE(folderHasRom(t / "n3ds", autoAddExts(".3ds,.cci")));
+}
+
+TEST(NanoSystemsAutoAdd, MergeExtsKeepsEachTypeOnce) {
+    EXPECT_EQ(mergeExts(".gb,.gbc", ".gbc,.sgb,.gb"), ".gb,.gbc,.sgb");
+    EXPECT_EQ(mergeExts("", ".bs,.bs"), ".bs");
+    EXPECT_EQ(mergeExts(".gbc", ".gb"), ".gbc,.gb");   // no part of another
+    EXPECT_EQ(mergeExts(".gb", ""), ".gb");
+    EXPECT_EQ(mergeExts("", ""), "");
+}
+
+// The folder's own platform before one that comes earlier with its alias.
+TEST(NanoSystemsAutoAdd, AFoldersOwnPlatformComesBeforeItsAliases) {
+    const std::vector<std::string> ids = {"arcade", "mame"};
+    EXPECT_EQ(platformForFolder("MAME", ids), 1);
+    EXPECT_EQ(platformForFolder("mame2003", ids), 0);
+    EXPECT_EQ(platformForFolder("bios", ids), -1);
+}

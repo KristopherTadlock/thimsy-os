@@ -61,6 +61,14 @@ const std::vector<std::string>& splitOffFolders();
 // holds games.
 bool folderHasRom(const std::string& path, const std::string& acceptExts);
 
+// Two comma-separated lists of file types as one: a's, then those of b it does not have.
+std::string mergeExts(const std::string& a, const std::string& b);
+
+// The file types that make a ROM folder the auto-add knows (platformForFolder) a system: the common ones,
+// and platformExts, those of the folder's own platform (".wua" of a Wii U folder), which the common ones
+// lack for many. Broad on purpose: a system whose folder holds nothing it lists does not show.
+std::string autoAddExts(const std::string& platformExts);
+
 // Every drive vold has mounted (a folder in mediaRw, /mnt/media_rw) is mounted for apps too: its
 // /storage/<vol> is a mount point in mounts (/proc/self/mounts' text). The apps' mount can come
 // seconds after the raw one, and until then the drive's folders are not seen under /storage. A drive

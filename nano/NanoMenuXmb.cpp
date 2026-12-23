@@ -1790,6 +1790,16 @@ static std::string autoAddLower(const std::string& in);
 int nano_makeUniqueSystem(std::vector<NanoMenu::XmbSystem>& systems, const std::string& name,
                           const std::string& preferredId);
 
+// The file types of each catalog platform's games, by its id in lowercase: those any of its players opens.
+std::map<std::string, std::string> NanoMenu::emuPlatformExts() const {
+    std::map<std::string, std::string> out;
+    for (const auto& e : mEmuCatalog) {
+        std::string& all = out[autoAddLower(e.platformId)];
+        all = nanosys::mergeExts(all, nanosys::catalogExts(e.playerRegex, e.platformRegex));
+    }
+    return out;
+}
+
 // Satellaview, Super Game Boy, 64DD, Neo Geo CD and the like have systems of their own now
 // (nanosys::splitOffFolders), and the systems that scanned their folders through test 27 no longer
 // do. Once per config ("healVersion" 2), each such folder under a ROM root that holds games and that
@@ -1814,19 +1824,7 @@ void NanoMenu::splitFoldersHealTick() {
             if (!pid.empty() && std::find(mSplitHealIds.begin(), mSplitHealIds.end(), pid) == mSplitHealIds.end())
                 mSplitHealIds.push_back(pid);
         }
-        std::map<int, std::string> exts;   // each split-off platform's players' extensions
-        for (const auto& f : nanosys::splitOffFolders()) {
-            const int pi = nanosys::platformForFolder(f, mSplitHealIds);
-            if (pi < 0 || exts.count(pi)) continue;
-            std::string all;
-            for (const auto& e : mEmuCatalog) {
-                if (autoAddLower(e.platformId) != mSplitHealIds[pi]) continue;
-                XmbSystem tmp;
-                applyEmuEntryToSystem(tmp, e);
-                if (!tmp.acceptExts.empty()) all += (all.empty() ? "" : ",") + tmp.acceptExts;
-            }
-            exts[pi] = all;
-        }
+        const std::map<std::string, std::string> exts = emuPlatformExts();
         const std::vector<std::string> ids = mSplitHealIds, shares = mountedShareNames();
         mSplitHealScan.store(1, std::memory_order_release);
         std::thread([this, ids, exts, shares]() {
@@ -1844,8 +1842,8 @@ void NanoMenu::splitFoldersHealTick() {
                 }
                 closedir(d);
             }
-            auto found = nanosys::findSplitOffFolders(roots, ids, [&exts](int pi) {
-                const auto it = exts.find(pi);
+            auto found = nanosys::findSplitOffFolders(roots, ids, [&exts, &ids](int pi) {
+                const auto it = exts.find(ids[pi]);
                 return it == exts.end() ? std::string() : it->second;
             });
             { std::lock_guard<std::mutex> lk(mSplitHealLock); mSplitHealFound = std::move(found); }
@@ -1973,17 +1971,6 @@ static std::string autoAddLower(const std::string& in) {
     return o;
 }
 
-// Broad ROM-extension set used only for the bulk-add "does this folder hold ROMs" gate on the worker
-// thread (where the specific system's exts are not yet known). Deliberately lenient: the alias match
-// already excludes non-system folders, so this only needs to reject a matched-but-empty folder.
-static const char* kBulkAddGenericExts =
-    ".nes,.fds,.unf,.unif,.sfc,.smc,.fig,.swc,.bs,.gb,.gbc,.gba,.agb,.n64,.z64,.v64,.ndd,.nds,.dsi,"
-    ".md,.gen,.smd,.bin,.sms,.sg,.gg,.pce,.sgx,.cue,.ccd,.chd,.iso,.cdi,.gdi,.mdf,.mds,.img,.pbp,"
-    ".cso,.m3u,.a26,.a78,.lnx,.ws,.wsc,.ngp,.ngc,.npc,.col,.int,.vec,.d64,.t64,.prg,.crt,.adf,.dsk,"
-    ".rom,.p8,.32x,.gcm,.ciso,.rvz,.wbfs,.cas,.tap,.j64,.jag,.vb,.min,.sv,.gam,.pc2,.xiso,"
-    // MAME4droid's computers and handhelds
-    ".2mg,.uef,.csw,.ccc,.atm,.tgc,.rpk,.mgt,.sad,.d77,.d88,.t77,.ddp,.st2,.cmd,.dmk,.ssd,.dsd,.hfe,.td0,.imd,.ipf";
-
 // Kick an ES-DE-style bulk import off the RENDER thread. The read-only folder probe (opendir/readdir/
 // stat over the chosen root, which may be a slow NAS/FTP share) runs on a DETACHED worker so it can
 // never freeze the render heartbeat and trip the watchdog; the worker only produces a list of matched
@@ -2014,8 +2001,9 @@ void NanoMenu::gsAutoAddFromRoot(const std::string& root, bool quiet) {
         std::string pid = autoAddLower(mEmuCatalog[i].platformId);
         if (!pid.empty()) catIds.push_back({pid, i});
     }
+    const std::map<std::string, std::string> exts = emuPlatformExts();
 
-    std::thread([this, root, catIds]() {
+    std::thread([this, root, catIds, exts]() {
         std::vector<BulkAddCand> cands;
         std::vector<std::string> ids;
         for (const auto& kv : catIds) ids.push_back(kv.first);
@@ -2035,7 +2023,9 @@ void NanoMenu::gsAutoAddFromRoot(const std::string& root, bool quiet) {
                 const int pi = nanosys::platformForFolder(name, ids);
                 const int ci = pi < 0 ? -1 : catIds[pi].second;
                 if (ci < 0) continue;   // not a recognised system folder (media / gamelists / etc.)
-                if (!nanosys::folderHasRom(full, kBulkAddGenericExts)) continue;   // empty -> skip
+                const auto types = exts.find(ids[pi]);
+                if (!nanosys::folderHasRom(full, nanosys::autoAddExts(types == exts.end() ? std::string() : types->second)))
+                    continue;   // empty -> skip
 
                 BulkAddCand c; c.folder = full; c.catIdx = ci; cands.push_back(std::move(c));
             }
