@@ -32458,10 +32458,10 @@ index 00000000000..2faffd02744
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapArcade_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapArcade_test.cpp
 new file mode 100644
-index 00000000000..dfbe848abf0
+index 00000000000..654b653e6fe
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapArcade_test.cpp
-@@ -0,0 +1,820 @@
+@@ -0,0 +1,875 @@
 +// The button map's arcade tables (NanoButtonMapArcade): the bounded binary search over a sorted
 +// table, one "=parent" step, the refusals, and each core's RetroPad -> game button layout. The
 +// fixtures (test/fixtures/buttonmap/arcade) are excerpts of the tables tools/arcade-inputs writes
@@ -32475,7 +32475,10 @@ index 00000000000..dfbe848abf0
 +#include <cstdio>
 +#include <fstream>
 +#include <initializer_list>
++#include <map>
++#include <set>
 +#include <string>
++#include <utility>
 +#include <vector>
 +
 +#include "NanoButtonMapArcade.h"
@@ -32519,6 +32522,58 @@ index 00000000000..dfbe848abf0
 +    EXPECT_EQ("mame2003_plus.tsv", tableFor("mame2003_plus"));
 +    EXPECT_EQ("fbneo.tsv", tableFor("fbneo"));
 +    EXPECT_EQ("", tableFor("snes9x"));
++}
++
++// The tables the image ships (the build repo's mods/buttonmap-arcade) by the reader's own rules: a line it
++// refuses means no button names for that game, and nothing says so. Each line is read in a small table of
++// its own, with its parent's line where it names one; some are looked up in the whole file as well.
++TEST(ArcadeTable, EveryShippedLineIsRead) {
++    const std::string thimsy = nanotest::buildRepo("mods/buttonmap-arcade/mame.tsv");
++    if (thimsy.empty()) GTEST_SKIP() << "the build repo's mods/buttonmap-arcade is not reachable (THIMSY_DIR)";
++    struct Core {
++        const char* name;
++        std::vector<std::pair<int, bool>> settings;   // device type, MAME's button profiles
++    };
++    const std::vector<Core> cores = {{"mamearcade", {{1, true}, {1, false}}},
++                                     {"mame2003_plus", {{1, false}, {257, false}, {513, false}, {769, false}}},
++                                     {"fbneo", {{1, false}, {517, false}, {261, false}}}};
++    // What a layout may name: RetroPad's buttons, "-" or nothing for none.
++    const std::set<std::string> pads = {"", "-", "b", "a", "y", "x", "l", "r", "l2", "r2", "l3", "r3"};
++    for (const Core& c : cores) {
++        const std::string file = thimsy + "/mods/buttonmap-arcade/" + tableFor(c.name);
++        ArcadeHeader h;
++        ASSERT_TRUE(readArcadeHeader(file, &h)) << file;
++        EXPECT_EQ(std::string(c.name), h.core);
++        EXPECT_TRUE(h.soSize > 0) << file;   // else the note on a table made for another core never shows
++        for (const auto& layout : h.layouts)
++            for (const std::string& id : layout.second)
++                EXPECT_TRUE(pads.count(id.substr(0, id.find('='))) == 1) << file << " " << layout.first << ": " << id;
++        std::map<std::string, std::string> lines;   // set -> its line
++        std::ifstream in(file, std::ios::binary);
++        for (std::string line; std::getline(in, line);)
++            if (line.empty() || line[0] != '#') lines[line.substr(0, line.find('\t'))] = line + "\n";
++        ASSERT_FALSE(lines.empty()) << file;
++        int n = 0;
++        for (const auto& kv : lines) {
++            std::string text = kv.second;
++            const size_t eq = text.find("\t=");
++            if (eq != std::string::npos) {
++                const auto parent = lines.find(text.substr(eq + 2, text.size() - eq - 3));
++                if (parent != lines.end())
++                    text = parent->first < kv.first ? parent->second + text : text + parent->second;
++            }
++            ArcadeGame g;
++            const Lookup r = lookupArcadeText("#core\tx\n" + text, kv.first, &g);
++            EXPECT_EQ(Lookup::kFound, r) << file << ": " << kv.second;
++            if (r != Lookup::kFound) continue;
++            if (n++ % 97 == 0) {
++                EXPECT_EQ(Lookup::kFound, lookupArcadeGame(file, kv.first, &g)) << file << ": " << kv.first;
++            }
++            if (g.viaParent) continue;
++            for (const auto& s : c.settings)
++                EXPECT_TRUE(layoutFor(g, h, c.name, s.first, s.second).ok) << file << " " << s.first << ": " << kv.second;
++        }
++    }
 +}
 +
 +TEST(ArcadeLookup, HitMissAndHeader) {
@@ -59706,190 +59761,4 @@ index 00000000000..ccb8d11b3f8
 +    EXPECT_TRUE(ot::parseApps(R"({"apps":[]})").empty());
 +    EXPECT_TRUE(ot::parseApps(R"([1,2])").empty());
 +    EXPECT_TRUE(ot::parseApps(R"({"version":1})").empty());
-+}
-diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoOskText_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoOskText_test.cpp
-new file mode 100644
-index 00000000000..2a5ac806915
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoOskText_test.cpp
-@@ -0,0 +1,152 @@
-+/*
-+ * Copyright (C) 2026 The Thimsy OS Project
-+ *
-+ * Licensed under the Apache License, Version 2.0 (the "License");
-+ * you may not use this file except in compliance with the License.
-+ * You may obtain a copy of the License at
-+ *
-+ *      http://www.apache.org/licenses/LICENSE-2.0
-+ *
-+ * Unless required by applicable law or agreed to in writing, software
-+ * distributed under the License is distributed on an "AS IS" BASIS,
-+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-+ * See the License for the specific language governing permissions and
-+ * limitations under the License.
-+ */
-+
-+// Tests the on-screen keyboard's text rules (NanoOskText.h).
-+
-+#include <gtest/gtest.h>
-+
-+#include <string>
-+
-+#include "NanoOskText.h"
-+
-+namespace android {
-+namespace {
-+
-+using namespace nanoosk;
-+
-+TEST(NanoOskText, TheCaretStepsOverWholeCharacters) {
-+    const std::string s = "a\xc3\xa9\xe0\xb8\x81";   // a é ก
-+    EXPECT_EQ(nextStart(s, 0), 1);
-+    EXPECT_EQ(nextStart(s, 1), 3);
-+    EXPECT_EQ(nextStart(s, 3), 6);
-+    EXPECT_EQ(nextStart(s, 6), 6);
-+    EXPECT_EQ(prevStart(s, 6), 3);
-+    EXPECT_EQ(prevStart(s, 3), 1);
-+    EXPECT_EQ(prevStart(s, 0), 0);
-+    EXPECT_EQ(prevStart(s, 99), 3);   // a caret left past a text that got shorter
-+}
-+
-+TEST(NanoOskText, TypingGoesInAtTheCaret) {
-+    std::string s = "ac";
-+    int caret = 1;
-+    insertAtCaret(s, caret, "\xc3\xa9");
-+    EXPECT_EQ(s, "a\xc3\xa9""c");
-+    EXPECT_EQ(caret, 3);
-+    caret = 50;
-+    insertAtCaret(s, caret, "d");
-+    EXPECT_EQ(s, "a\xc3\xa9""cd");
-+    EXPECT_EQ(caret, 5);
-+}
-+
-+TEST(NanoOskText, TextPastTheLimitIsCutBetweenCharacters) {
-+    std::string s(kTextCap - 3, 'x');
-+    int caret = (int)s.size();
-+    insertAtCaret(s, caret, "\xc3\xa9\xc3\xa9");   // four bytes, room for three
-+    EXPECT_EQ(s.size(), kTextCap - 1);
-+    EXPECT_EQ(s.substr(s.size() - 2), "\xc3\xa9");
-+    EXPECT_EQ(caret, (int)s.size());
-+    insertAtCaret(s, caret, "yz");
-+    EXPECT_EQ(s.size(), kTextCap);
-+    insertAtCaret(s, caret, "!");
-+    EXPECT_EQ(s.size(), kTextCap);
-+    EXPECT_EQ(s.back(), 'y');
-+}
-+
-+TEST(NanoOskText, APastedPasswordLosesItsLineEnd) {
-+    EXPECT_EQ(cleanPaste("hunter2\r\n", 100), "hunter2");
-+    EXPECT_EQ(cleanPaste("\n\thunter2", 100), "hunter2");
-+    EXPECT_EQ(cleanPaste(" two words ", 100), " two words ");   // spaces are the text's own
-+}
-+
-+TEST(NanoOskText, APasteOfSeveralLinesBecomesOneLine) {
-+    EXPECT_EQ(cleanPaste("one\r\n\ttwo\nthree", 100), "one two three");
-+}
-+
-+TEST(NanoOskText, APasteBringsNoInvisibleOrBrokenCharacters) {
-+    EXPECT_EQ(cleanPaste("a\x1b[0mb\x7f", 100), "a[0mb");
-+    EXPECT_EQ(cleanPaste("\xef\xbb\xbf""a\xe2\x80\xae""b\xe2\x80\x8b""c", 100), "abc");   // BOM, RLO, ZWSP
-+    EXPECT_EQ(cleanPaste("a\xff\xc3", 100), "a");
-+    EXPECT_EQ(cleanPaste("a\xc0\xaf""b", 100), "ab");           // an overlong slash
-+    EXPECT_EQ(cleanPaste("a\xed\xa0\x80""b", 100), "ab");       // a surrogate
-+    EXPECT_EQ(cleanPaste(std::string("ab\0cd", 5), 100), "ab");
-+    // The joiners that Persian and Indic text need stay.
-+    EXPECT_EQ(cleanPaste("a\xe2\x80\x8c""b", 100), "a\xe2\x80\x8c""b");
-+}
-+
-+TEST(NanoOskText, APasteIsCutBetweenCharacters) {
-+    EXPECT_EQ(cleanPaste("ab\xc3\xa9", 3), "ab");
-+    EXPECT_EQ(cleanPaste("ab\xc3\xa9", 4), "ab\xc3\xa9");
-+    EXPECT_EQ(cleanPaste("ab\nc", 3), "ab");
-+}
-+
-+TEST(NanoOskText, WipingOverwritesTheText) {
-+    std::string s = "a password that is too long to be kept inside the string object";
-+    const char* p = s.data();
-+    const size_t n = s.size();
-+    wipe(s);
-+    EXPECT_TRUE(s.empty());
-+    ASSERT_EQ(s.data(), p);   // the same memory, still the string's own
-+    for (size_t i = 0; i < n; i++) EXPECT_EQ(p[i], '\0') << i;
-+}
-+
-+float ten(int, int) { return 10.0f; }
-+
-+TEST(NanoOskText, AShortTextIsShownWhole) {
-+    int start = -1, end = -1;
-+    float before = -1.0f;
-+    visibleText("abcde", 2, 100.0f, ten, &start, &end, &before);
-+    EXPECT_EQ(start, 0);
-+    EXPECT_EQ(end, 5);
-+    EXPECT_FLOAT_EQ(before, 20.0f);
-+}
-+
-+TEST(NanoOskText, ALongTextIsShownAroundTheCaret) {
-+    const std::string s(50, 'a');
-+    int start = -1, end = -1;
-+    float before = -1.0f;
-+    visibleText(s, 25, 100.0f, ten, &start, &end, &before);
-+    EXPECT_EQ(start, 17);
-+    EXPECT_EQ(end, 27);
-+    EXPECT_FLOAT_EQ(before, 80.0f);
-+    visibleText(s, 50, 100.0f, ten, &start, &end, &before);   // at the end the room is used up
-+    EXPECT_EQ(start, 40);
-+    EXPECT_EQ(end, 50);
-+    visibleText(s, 0, 100.0f, ten, &start, &end, &before);
-+    EXPECT_EQ(start, 0);
-+    EXPECT_EQ(end, 10);
-+}
-+
-+TEST(NanoOskText, ALongTextIsMeasuredOnlyWhereItIsShown) {
-+    const std::string s(100000, 'a');
-+    int start = 0, end = 0, asked = 0;
-+    float before = 0.0f;
-+    visibleText(s, 50000, 100.0f, [&](int, int) { asked++; return 10.0f; }, &start, &end, &before);
-+    EXPECT_LE(asked, 12);
-+}
-+
-+float thirty(int) { return 30.0f; }
-+
-+TEST(NanoOskText, TheFocusedCandidateIsInView) {
-+    EXPECT_EQ(firstCandidate(0, -1, 9, 100.0f, thirty), 0);
-+    EXPECT_EQ(firstCandidate(0, 2, 9, 100.0f, thirty), 0);   // three fit
-+    EXPECT_EQ(firstCandidate(0, 3, 9, 100.0f, thirty), 1);
-+    EXPECT_EQ(firstCandidate(4, 3, 9, 100.0f, thirty), 3);
-+    EXPECT_EQ(firstCandidate(8, -1, 4, 100.0f, thirty), 0);  // the list got shorter
-+    EXPECT_EQ(firstCandidate(0, 5, 9, 10.0f, thirty), 5);    // one wider than the bar
-+}
-+
-+}  // namespace
-+}  // namespace android
-diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoOtaVersion_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoOtaVersion_test.cpp
-new file mode 100644
-index 00000000000..fc9d037b138
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoOtaVersion_test.cpp
-@@ -0,0 +1,22 @@
-+#include "NanoOtaCheck.h"
-+
-+#include <gtest/gtest.h>
-+
-+using nano::otaCompareVersions;
-+
-+TEST(OtaVersion, ComparesDottedPartsNumerically) {
-+    EXPECT_GT(otaCompareVersions("1.10", "1.9"), 0);
-+    EXPECT_LT(otaCompareVersions("1.9", "1.10"), 0);
-+    EXPECT_EQ(otaCompareVersions("1.2", "1.2"), 0);
-+    EXPECT_EQ(otaCompareVersions("1.2", "1.2.0"), 0);
-+    EXPECT_EQ(otaCompareVersions("01.002", "1.2"), 0);
-+    EXPECT_GT(otaCompareVersions("2", "1.99.99"), 0);
-+    EXPECT_GT(otaCompareVersions("1.3.1", "1.3"), 0);
-+    EXPECT_GT(otaCompareVersions("1.0b", "1.0a"), 0);    // a suffix breaks a tie as text
-+    EXPECT_GT(otaCompareVersions("1.10a", "1.9b"), 0);   // but only after the number
-+    EXPECT_GT(otaCompareVersions("1.0a", "1.0"), 0);
-+    EXPECT_EQ(otaCompareVersions("", ""), 0);
-+    EXPECT_GT(otaCompareVersions("1", ""), 0);
-+    // Parts longer than any integer type compare by their digits.
-+    EXPECT_GT(otaCompareVersions("1.123456789012345678901234567890", "1.99999999999999999999"), 0);
 +}
