@@ -615,6 +615,8 @@ class Image:
         self.f.close()
 
     def read(self, lba: int, count: int = 1) -> bytes:
+        if lba * self.ss >= self.size:   # a damaged header may name any LBA
+            return b""
         self.f.seek(lba * self.ss)
         return self.f.read(count * self.ss)
 
@@ -1120,7 +1122,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                          "formatted, and after an update either half of each pair and "
                          "a waiting trial's entries 7 to 9")
     ap.add_argument("--family", choices=sorted(FAMILIES) + ["none"],
-                    help="the SoC family (idbloader rules); from the path if omitted")
+                    help="the SoC family (idbloader rules); from a board's genimage.cfg path "
+                         "if omitted. An image needs it; none leaves the idbloader unchecked")
     ap.add_argument("--layout", choices=("thimsy", "none"), default="thimsy",
                     help="check E.6's names, types and tiling (default) or only GPT rules")
     ap.add_argument("--release", metavar="VERSION",
@@ -1136,6 +1139,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = ap.parse_args(argv)
     if bool(args.release) != bool(args.device):
         ap.error("--release and --device go together")
+    if args.genimage and (args.mode == "card" or args.idbloader_size is not None):
+        ap.error("--mode card and --idbloader-size go with an image, not with --genimage")
+    if args.mode == "card" and args.release:
+        ap.error("--release and --device go with a written image: a card's GUIDs are random")
     if args.genimage and args.sector_size != 512:
         ap.error("--sector-size goes with an image: genimage writes 512-byte sectors only")
     if args.info_mib is not None and not info_mib_allowed(args.info_mib):
@@ -1145,6 +1152,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     family = args.family
     if family is None:
         family = family_from_path(args.path)
+        if family is None and not args.genimage and args.layout == "thimsy":
+            ap.error("--family is needed to check the idbloader: %s, or none to leave it "
+                     "unchecked" % ", ".join(sorted(FAMILIES)))
     if family == "none":
         family = None
     try:
@@ -1157,8 +1167,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                               thimsy=args.layout == "thimsy", ss=args.sector_size,
                               idbloader_size=args.idbloader_size, release=args.release,
                               device=args.device, info_mib=args.info_mib)
-    except OSError as exc:
-        print("gpt_check: %s" % exc, file=sys.stderr)
+    except (OSError, UnicodeDecodeError) as exc:
+        print("gpt_check: %s: %s" % (args.path, exc), file=sys.stderr)
         return 2
     rep.info["family"] = family
     if args.json:

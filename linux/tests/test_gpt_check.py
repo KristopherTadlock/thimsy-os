@@ -204,6 +204,12 @@ class GptCheckTest(unittest.TestCase):
         patch(self.img, SS + 0x48, struct.pack("<Q", 3))   # entries LBA, CRC not updated
         self.assertFails(self.check(), "primary GPT header: CRC32")
 
+    def test_header_naming_an_lba_past_any_disk(self):
+        """Findings, not a traceback from seeking there."""
+        write_image(self.img)
+        patch(self.img, SS + 0x48, b"\xff" * 8)
+        self.assertFails(self.check(), "primary GPT header: CRC32", "primary entry array: CRC32")
+
     def test_backup_header_missing(self):
         write_image(self.img)
         patch(self.img, (TOTAL - 1) * SS, b"\0" * 8)
@@ -709,10 +715,38 @@ class GptCheckTest(unittest.TestCase):
             old = sys.stderr
             sys.stderr = null
             try:
-                rc = gpt_check.main([missing])
+                rc = gpt_check.main([missing, "--family", "rk3566"])
             finally:
                 sys.stderr = old
         self.assertEqual(rc, 2)
+
+    def test_cli_refuses_options_it_would_ignore(self):
+        write_image(self.img)
+        cases = [
+            (["--genimage", "--mode", "card"], "not with --genimage"),
+            (["--genimage", "--idbloader-size", "9"], "not with --genimage"),
+            (["--genimage", "--sector-size", "4096"], "512-byte sectors only"),
+            (["--mode", "card", "--release", "1.2.0", "--device", "x"], "GUIDs are random"),
+            ([], "--family is needed"),
+        ]
+        for args, needle in cases:
+            with self.subTest(args=args):
+                err = io.StringIO()
+                with redirect_stderr(err), self.assertRaises(SystemExit) as cm:
+                    self.run_cli(self.img, *args)
+                self.assertEqual(cm.exception.code, 2)
+                self.assertIn(needle, " ".join(err.getvalue().split()))
+        self.assertEqual(self.run_cli(self.img, "--family", "none")[0], 0)
+
+    def test_cli_unreadable_cfg(self):
+        cfg = os.path.join(self.tmp, "genimage.cfg")
+        with open(cfg, "wb") as f:
+            f.write(b"# caf\xe9\n")
+        err = io.StringIO()
+        with redirect_stderr(err):
+            rc, _ = self.run_cli(cfg, "--genimage", "--family", "rk3566")
+        self.assertEqual(rc, 2)
+        self.assertIn("genimage.cfg", err.getvalue())
 
 
 if __name__ == "__main__":
