@@ -270,7 +270,64 @@ class ExpansionTest(unittest.TestCase):
         self.assertIn("removes or changes WHENCE", str(cm.exception))
 
 
+    def test_a_patch_the_import_would_not_see_stops(self):
+        new = "diff --git a/brcm/a.txt b/brcm/a.txt\nnew file mode 100644\n"
+        kf_dev = "projects/ROCKNIX/devices/RK3566/patches/kernel-firmware"
+        for where in (KF + "/patches/aarch64", KF + "/patches/20260309", KF + "/patches/20260309/aarch64",
+                      "projects/ROCKNIX/patches/kernel-firmware", "projects/ROCKNIX/patches/kernel-firmware/aarch64",
+                      "projects/ROCKNIX/patches/kernel-firmware/20260309", kf_dev):
+            with self.subTest(where=where), c.TempDir() as tmp:
+                src = c.copy_fixture(tmp)
+                (src / where).mkdir(parents=True)
+                (src / where / "01-x.patch").write_text(new, encoding="utf-8")
+                code, _o, err = c.run(tmp / "out", "RK3566", src)
+                self.assertEqual(code, 2)
+                self.assertIn(where + "/01-x.patch", err)
+        with c.TempDir() as tmp:
+            src = c.copy_fixture(tmp)
+            # other families' and other packages' folders are not RK3566's
+            for where in ("projects/ROCKNIX/devices/H700/patches/kernel-firmware", KF + "/patches/x86_64"):
+                (src / where).mkdir(parents=True)
+                (src / where / "01-x.patch").write_text(new, encoding="utf-8")
+            code, _o, err = c.run(tmp / "out", "RK3566", src)
+            self.assertEqual(code, 0, err)
+            mk = src / KF / "package.mk"
+            mk.write_text(mk.read_text(encoding="utf-8").replace(
+                'PKG_TOOLCHAIN="manual"', 'PKG_TOOLCHAIN="manual"\nPKG_PATCH_DIRS="brcm"'), encoding="utf-8")
+            code, _o, err = c.run(tmp / "out2", "RK3566", src)
+            self.assertEqual(code, 2)
+            self.assertIn("sets PKG_PATCH_DIRS", err)
+
+    def test_a_patch_whose_files_cannot_be_named_stops(self):
+        for text, what in (
+                ("--- a/brcm/x.txt\n+++ b/brcm/x.txt\n@@ -1 +1 @@\n-a\n+b\n", "not a git patch"),
+                ("diff --git a/a b.txt b/a b.txt\n@@ -1 +1 @@\n-a\n+b\n", "file name not understood"),
+                ('diff --git "a/\\303.txt" "b/\\303.txt"\n', "file name not understood")):
+            with self.subTest(what=what), self.assertRaises(firmware.ImportError_) as cm:
+                firmware.patch_files(text, "p.patch")
+            self.assertIn(what, str(cm.exception))
+
+    def test_a_patch_that_changes_a_licence_line_stops(self):
+        with self.assertRaises(firmware.ImportError_) as cm:
+            firmware.patch_whence("diff --git a/WHENCE b/WHENCE\n@@ -1,2 +1,2 @@\n File: a/b.txt\n"
+                                  "-Licence: Redistributable.\n+Licence: Unknown\n", "p.patch")
+        self.assertIn("removes or changes WHENCE", str(cm.exception))
+
+
 class PackagesTest(unittest.TestCase):
+    def test_package_variables(self):
+        def var(text):
+            return firmware.package_var(text, "PKG_VERSION", "x/package.mk")
+        self.assertIsNone(var('#PKG_VERSION="1"\nMY_PKG_VERSION="2"\nPKG_URL="${PKG_VERSION}"\n'))
+        for text in ('PKG_VERSION="1.2"', "PKG_VERSION='1.2'", "PKG_VERSION=1.2", 'PKG_VERSION="1.2"  # pin'):
+            self.assertEqual(var('PKG_NAME="x"\n%s\n' % text), "1.2", text)
+        # the first was taken, whatever the shell ended with
+        for text in ('PKG_VERSION="2"', '  PKG_VERSION="2"', 'PKG_VERSION+="-rc1"',
+                     '[ "${DEVICE}" = "RK3566" ] && PKG_VERSION="2"'):
+            with self.subTest(text=text), self.assertRaises(firmware.ImportError_) as cm:
+                var('PKG_VERSION="1"\n%s\n' % text)
+            self.assertIn("x/package.mk, line 2: PKG_VERSION set twice", str(cm.exception))
+
     def test_extra_firmware_by_family(self):
         with c.TempDir() as tmp:
             code, _o, err = c.run(tmp, "RK3566", None, "--extra-firmware", str(EXTRA))

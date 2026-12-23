@@ -22,7 +22,8 @@ ROCKNIX names firmware in these places, all read here and never run:
    add to WHENCE), with the package's extra-firmware/ folder copied over it. A file a patch
    adds or changes is in it only when that WHENCE lists it: copy-firmware.sh copies nothing
    else, so a patch that adds a file and no WHENCE entry changes nothing ROCKNIX installs
-   (firmware.json lists such files under "patch_files_not_installed"). After the copy come
+   (firmware.json lists such files under "patch_files_not_installed"). A patch in any other
+   folder scripts/unpack applies stops the import. After the copy come
    ROCKNIX's fixes (remove, link, move,
    copy), read from makeinstall_target's lines as data; a line this module does not know
    stops the import, and a scripts/cleanup.sh found by find_file_path stops it too (exit 3).
@@ -47,8 +48,9 @@ import hashlib
 import re
 from collections import OrderedDict
 
-from . import fwinstall
+from . import fwinstall, patches
 from .linuxmk import LinuxMk
+from .options import _value
 from .rocknix import GuardStop, ImportError_, normalise_newlines
 
 FORMAT = 2
@@ -218,9 +220,18 @@ def dat_lists(tree, family: str, arch: str, pkg_dir) -> list:
     return [(p, tree.resolve(p) is not None) for p in lists]
 
 
-def package_var(text: str, key: str):
-    m = re.search(r'^%s="([^"]*)"\s*$' % re.escape(key), text, re.M)
-    return m.group(1) if m else None
+def package_var(text: str, key: str, where: str):
+    """KEY's value in a package.mk, or None when it is never set. One plain KEY=value at the
+    top level is read; a second one, an append or one under a condition stops the import."""
+    rx = re.compile(r"^(\s*|.*(?:&&|\|\||;)\s*)%s(\+?=)(.*)$" % re.escape(key))
+    hits = [(n, m) for n, m in ((n, rx.match(line)) for n, line in enumerate(text.splitlines(), 1)
+                                if not line.lstrip().startswith("#")) if m]
+    if not hits:
+        return None
+    n, m = hits[-1]
+    if len(hits) > 1 or m.group(1) or m.group(2) != "=":
+        raise _by_hand(where, n, "%s set twice or under a condition" % key, m.group(0))
+    return _value(m.group(3))[0]
 
 
 # --- the copied tree -----------------------------------------------------------------------
@@ -364,7 +375,10 @@ _DIFF = re.compile(r"^diff --git a/(\S+) b/(\S+)$")
 
 def patch_files(text: str, rel: str) -> list:
     """[(path, "added"|"changed")] a kernel-firmware patch touches, WHENCE left out (see
-    patch_whence). A binary patch, a deletion or a rename stops the import (a hand port)."""
+    patch_whence). A binary patch, a deletion, a rename or a patch that is not git's stops the
+    import (a hand port)."""
+    if not re.search(r"^diff --git ", text, re.M):
+        raise ImportError_("%s is not a git patch: port it by hand" % rel)
     out = []
     cur = None
     new = False
@@ -380,6 +394,8 @@ def patch_files(text: str, rel: str) -> list:
                 raise ImportError_("%s renames %s: port it by hand" % (rel, m.group(1)))
             cur, new = m.group(2), False
             continue
+        if line.startswith("diff --git "):
+            raise ImportError_("%s: file name not understood, port it by hand: %s" % (rel, line))
         if line.startswith("new file mode"):
             new = True
         elif line.startswith("deleted file mode"):
@@ -390,7 +406,7 @@ def patch_files(text: str, rel: str) -> list:
     return out
 
 
-_WHENCE_ENTRY = re.compile(r"^(File|RawFile|Link):")
+_WHENCE_ENTRY = re.compile(r"^(File|RawFile|Link|Licen[cs]e):")
 
 
 def patch_whence(text: str, rel: str) -> Whence:
@@ -417,6 +433,18 @@ def patch_whence(text: str, rel: str) -> Whence:
         elif line.startswith("-") and _WHENCE_ENTRY.match(line[1:]):
             raise ImportError_("%s removes or changes WHENCE's %r: port it by hand" % (rel, line[1:].strip()))
     return parse_whence("\n".join(added))
+
+
+def check_patch_places(tree, family: str, arch: str, kf, mk_text: str, version) -> None:
+    """Stop when scripts/unpack would apply a kernel-firmware patch from a folder other than
+    the package's patches/ (patches.py has the order): only that one is read here."""
+    if re.search(r"^[^#\n]*\bPKG_PATCH_DIRS\b", mk_text, re.M):
+        raise ImportError_("%s sets PKG_PATCH_DIRS: port its patches by hand" % tree.rel(kf / "package.mk"))
+    for _label, d in patches.source_dirs(tree, family, version or "", [], arch, KF_NAME, kf)[1:]:
+        found = sorted(d.glob("*.patch")) if d != kf / "patches" else []
+        if found:
+            raise ImportError_("%s: ROCKNIX applies it to kernel-firmware from a folder this import does "
+                               "not read: port it by hand" % tree.rel(found[0]))
 
 
 def patch_added_text(text: str, path: str):
@@ -862,9 +890,9 @@ def collect(tree, family: str, arch: str, builtin: list, cfg80211, option_firmwa
     else:
         mk_rel = tree.rel(kf / "package.mk")
         mk_text = tree.read_text(kf / "package.mk")
-        out.lf_tag = package_var(mk_text, "PKG_VERSION")
-        out.lf_sha256 = package_var(mk_text, "PKG_SHA256")
-        url = package_var(mk_text, "PKG_URL")
+        out.lf_tag = package_var(mk_text, "PKG_VERSION", mk_rel)
+        out.lf_sha256 = package_var(mk_text, "PKG_SHA256", mk_rel)
+        url = package_var(mk_text, "PKG_URL", mk_rel)
         if url and out.lf_tag:
             url = url.replace("${PKG_VERSION}", out.lf_tag).replace("$PKG_VERSION", out.lf_tag)
         out.lf_url = url if url and "$" not in url else None
@@ -878,6 +906,7 @@ def collect(tree, family: str, arch: str, builtin: list, cfg80211, option_firmwa
                         out.file_sums[("rocknix", tree.rel(p))] = _sum(tree.read_bytes(p))
             patched = []
             pwhence = Whence()
+            check_patch_places(tree, family, arch, kf, mk_text, out.lf_tag)
             pd = kf / "patches"
             if pd.is_dir():
                 for p in sorted(pd.glob("*.patch")):
@@ -962,9 +991,9 @@ def collect(tree, family: str, arch: str, builtin: list, cfg80211, option_firmwa
             raise ImportError_("FIRMWARE names %s, which is not a package in the tree" % pkg)
         prel = tree.rel(pdir / "package.mk")
         ptext = tree.read_text(pdir / "package.mk")
-        ver = package_var(ptext, "PKG_VERSION") or ""
-        lic = package_var(ptext, "PKG_LICENSE")
-        site = package_var(ptext, "PKG_SITE")
+        ver = package_var(ptext, "PKG_VERSION", prel) or ""
+        lic = package_var(ptext, "PKG_LICENSE", prel)
+        site = package_var(ptext, "PKG_SITE", prel)
         rec = OrderedDict([("name", pkg), ("version", ver), ("licence", lic), ("site", site),
                            ("origin", origin)])
         if pkg == EF_NAME:
