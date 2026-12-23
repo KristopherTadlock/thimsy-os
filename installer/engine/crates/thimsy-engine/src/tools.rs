@@ -158,6 +158,11 @@ pub fn run(
 /// counted on. If the app goes away before the first answer, the tool is
 /// killed; after it, the tool is left to finish (stopping a write halfway
 /// is worse, and every further step is still confirmed one by one).
+///
+/// This leans on how the bundled `spd_dump` behaves (check it when its
+/// commit changes): on stdout it prints nothing but its questions, one left
+/// without an answer ends it with exit code 1, and it starts no other
+/// program.
 pub fn run_answering<A: Into<Answer>>(
     inv: &Invocation,
     cwd: &Path,
