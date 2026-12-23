@@ -36727,6 +36727,427 @@ index 00000000000..0cedfac6281
 +
 +}  // namespace rumbleroute
 +}  // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoScrapeFetch.h b/frameworks/base/cmds/gammaos-nano/NanoScrapeFetch.h
+new file mode 100644
+index 00000000000..e70270064ac
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoScrapeFetch.h
+@@ -0,0 +1,103 @@
++// SPDX-License-Identifier: Apache-2.0
++// Copyright (C) 2026 The Thimsy OS Project
++//
++// What a scrape may fetch and what counts as a file it has (NanoScraper.cpp, NanoScrapeQueue.cpp): an
++// address with a login in it is only ever asked for encrypted, no answer leads into the home network, and an
++// empty or broken picture is no picture. Plain POSIX, no libcurl, so the host tests read it
++// (test/unit/NanoScrapeFetch_test.cpp).
++#pragma once
++
++#include <cstddef>
++#include <cstdint>
++#include <cstring>
++#include <string>
++
++#include <fcntl.h>
++#include <netinet/in.h>
++#include <sys/socket.h>
++#include <sys/stat.h>
++#include <unistd.h>
++
++namespace nanoscrapefetch {
++
++// An address holds a login: ScreenScraper's picture addresses repeat the account's and the developer's.
++inline bool carriesLogin(const std::string& url) {
++    std::string low = url;
++    for (char& c : low)
++        if (c >= 'A' && c <= 'Z') c = (char)(c + ('a' - 'A'));
++    return low.find("password=") != std::string::npos || low.find("apikey=") != std::string::npos;
++}
++
++// The address to ask for: https in place of http when it holds a login; "" for anything but the two.
++inline std::string fetchUrl(const std::string& url) {
++    auto starts = [&url](const char* scheme) {
++        for (size_t i = 0; scheme[i]; i++)
++            if (i >= url.size() || (url[i] | 0x20) != (scheme[i] | 0x20)) return false;
++        return true;
++    };
++    if (starts("https://")) return url;
++    if (!starts("http://")) return std::string();
++    return carriesLogin(url) ? "https" + url.substr(4) : url;
++}
++
++// SA (a sockaddr of this family) is on the internet: not this device, the home network or a link of it. The
++// art sites answer with nothing else, so an answer that leads there is a trick or a mistake. Shared
++// (100.64.0.0/10) and test (198.18.0.0/15) ranges pass: providers and some VPNs use them for real traffic.
++inline bool publicAddress(int family, const void* sa) {
++    auto v4 = [](const unsigned char* b) {
++        return !(b[0] == 0 || b[0] == 10 || b[0] == 127 || (b[0] == 169 && b[1] == 254) ||
++                 (b[0] == 172 && (b[1] & 0xF0) == 16) || (b[0] == 192 && b[1] == 168) || b[0] >= 224);
++    };
++    if (family == AF_INET) {
++        struct sockaddr_in in;
++        memcpy(&in, sa, sizeof(in));
++        unsigned char b[4];
++        memcpy(b, &in.sin_addr, sizeof(b));
++        return v4(b);
++    }
++    if (family != AF_INET6) return false;
++    struct sockaddr_in6 in6;
++    memcpy(&in6, sa, sizeof(in6));
++    unsigned char b[16];
++    memcpy(b, &in6.sin6_addr, sizeof(b));
++    size_t zeros = 0;
++    while (zeros < 16 && b[zeros] == 0) zeros++;
++    if (zeros >= 15) return false;                                             // :: and ::1
++    if (zeros == 10 && b[10] == 0xFF && b[11] == 0xFF) return v4(b + 12);      // an IPv4 address in IPv6
++    if ((b[0] & 0xFE) == 0xFC || b[0] == 0xFF) return false;                   // fc00::/7, multicast
++    return !(b[0] == 0xFE && (b[1] & 0x80) == 0x80);                           // fe80::/10, fec0::/10
++}
++
++// The first N bytes of a picture Nano can draw, so an error page is none. 12 bytes tell all of them.
++inline bool isPictureHead(const unsigned char* b, size_t n) {
++    if (n < 4) return false;
++    if (b[0] == 0x89 && b[1] == 'P' && b[2] == 'N' && b[3] == 'G') return true;
++    if (b[0] == 0xFF && b[1] == 0xD8 && b[2] == 0xFF) return true;   // JPEG
++    if (b[0] == 'G' && b[1] == 'I' && b[2] == 'F') return true;
++    if (b[0] == 'B' && b[1] == 'M') return true;
++    return n >= 12 && memcmp(b, "RIFF", 4) == 0 && memcmp(b + 8, "WEBP", 4) == 0;
++}
++
++// The first bytes of a regular file (never a folder's or a pipe's): how many were read.
++inline size_t fileHead(const std::string& path, void* out, size_t size) {
++    const int fd = open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
++    if (fd < 0) return 0;
++    struct stat st;
++    const ssize_t n = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) ? read(fd, out, size) : 0;
++    close(fd);
++    return n > 0 ? (size_t)n : 0;
++}
++
++// A picture is there, not only its name: an empty file, a folder or an error page is not the game's art.
++inline bool pictureThere(const std::string& path) {
++    unsigned char b[12] = {0};
++    return isPictureHead(b, fileHead(path, b, sizeof(b)));
++}
++
++// The same for a manual or a video, whose kinds the user may bring: a file with something in it.
++inline bool fileThere(const std::string& path) {
++    struct stat st;
++    return stat(path.c_str(), &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0;
++}
++
++}  // namespace nanoscrapefetch
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoScrapeMatch.h b/frameworks/base/cmds/gammaos-nano/NanoScrapeMatch.h
+new file mode 100644
+index 00000000000..2b62210f9c6
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoScrapeMatch.h
+@@ -0,0 +1,306 @@
++// SPDX-License-Identifier: Apache-2.0
++// Copyright (C) 2026 The Thimsy OS Project
++//
++// Which of a scrape service's answers is the game that was asked for, and in which order its pictures are
++// tried (NanoScraper.cpp). A search returns a list whose first game is often another one (Doom II for Doom),
++// so the names are compared: the same name first, then the closest. Plain C++ only: Android's Nano, the
++// Linux build and both scrape services share it, and the host tests read it
++// (test/unit/NanoScrapeMatch_test.cpp).
++#pragma once
++
++#include <algorithm>
++#include <cstddef>
++#include <cstdint>
++#include <set>
++#include <string>
++#include <tuple>
++#include <utility>
++#include <vector>
++
++#include "NanoSearchMatch.h"   // fold: letters without case and accents
++
++namespace nanoscrapematch {
++
++// A file's name or a typed title as a service is asked about it: without the region and version tags in
++// brackets, "_" and "." as spaces. A bracket that never closes is a space, and a name that is all brackets
++// keeps what they hold.
++inline std::string cleanName(const std::string& in) {
++    auto closing = [&in](size_t open) {
++        const char o = in[open], c = o == '(' ? ')' : ']';
++        int depth = 0;
++        for (size_t i = open; i < in.size(); i++) {
++            if (in[i] == o) depth++;
++            else if (in[i] == c && --depth == 0) return i;
++        }
++        return std::string::npos;
++    };
++    auto spaced = [](const std::string& s) {   // one space between words, none at the ends
++        std::string t;
++        bool gap = false;
++        for (char c : s) {
++            if (c == ' ' || c == '_' || c == '.') { gap = true; continue; }
++            if (gap && !t.empty()) t += ' ';
++            gap = false;
++            t += c;
++        }
++        return t;
++    };
++    std::string out, all;
++    for (size_t i = 0; i < in.size(); i++) {
++        const char c = in[i];
++        if (c == '(' || c == '[') {
++            const size_t end = closing(i);
++            if (end != std::string::npos) i = end;
++            else out += ' ';
++        } else if (c != ')' && c != ']') {
++            out += c;
++        }
++    }
++    out = spaced(out);
++    if (!out.empty()) return out;
++    for (char c : in) all += c == '(' || c == ')' || c == '[' || c == ']' ? ' ' : c;
++    return spaced(all);
++}
++
++// The character at S[I], and how many bytes it takes; a broken one is one byte and U+FFFD.
++inline size_t decode(const std::string& s, size_t i, uint32_t* c) {
++    const unsigned char b = (unsigned char)s[i];
++    *c = b;
++    if (b < 0x80) return 1;
++    *c = 0xFFFD;
++    const size_t n = b >= 0xF0 ? 4 : b >= 0xE0 ? 3 : b >= 0xC2 ? 2 : 0;
++    if (n == 0 || i + n > s.size()) return 1;
++    uint32_t v = b & (0xFFu >> (n + 1));
++    for (size_t k = 1; k < n; k++) {
++        const unsigned char d = (unsigned char)s[i + k];
++        if ((d & 0xC0) != 0x80) return 1;
++        v = (v << 6) | (d & 0x3Fu);
++    }
++    *c = v;
++    return n;
++}
++
++struct Word {
++    std::string text;
++    bool hyphen;   // a hyphen follows it: the X of X-Men is no number
++};
++
++// The words of a title, folded. A new one starts at a space or sign, at a number after a letter (Tekken3),
++// at a capital after a small letter (SimCity), and where Japanese or Chinese meets anything else.
++inline std::vector<Word> splitWords(const std::string& s) {
++    enum Kind { kGap, kLower, kUpper, kDigit, kLetter, kWide };
++    std::vector<Word> out;
++    std::string word;
++    Kind last = kGap;
++    auto end = [&](bool hyphen) {
++        std::string f;
++        nanosearchmatch::fold(word, &f);
++        if (!f.empty()) out.push_back(Word{f, hyphen});
++        word.clear();
++    };
++    for (size_t i = 0; i < s.size();) {
++        uint32_t c = 0;
++        const size_t at = i, n = decode(s, i, &c);
++        i += n;
++        if (c >= 0xFF01 && c <= 0xFF5E) c -= 0xFEE0;   // full-width letters, digits and signs
++        if (c == '\'' || c == '`' || c == 0xB4 || c == 0x2018 || c == 0x2019) continue;   // Diddy's is diddys
++        if ((c >= 0x2160 && c <= 0x216B) || (c >= 0x2170 && c <= 0x217B)) {   // a Roman number in one character
++            end(false);
++            out.push_back(Word{std::to_string((c - 0x2160) % 16 + 1), false});
++            last = kGap;
++            continue;
++        }
++        Kind k = kGap;
++        if (c >= 'a' && c <= 'z') k = kLower;
++        else if (c >= 'A' && c <= 'Z') k = kUpper;
++        else if (c >= '0' && c <= '9') k = kDigit;
++        else if (c >= 0xC0 && c < 0x2000 && c != 0xD7 && c != 0xF7) k = kLetter;
++        else if (c >= 0x2C00 && c != 0xFFFD && c != 0x30FB && !(c >= 0x3000 && c <= 0x3004) &&
++                 !(c >= 0x3008 && c <= 0x3020)) k = kWide;
++        if (k == kGap) {
++            end(c == '-');
++            last = kGap;
++            continue;
++        }
++        if (last != kGap && ((k == kDigit && last != kDigit) || (k == kUpper && last == kLower) ||
++                             (k == kWide) != (last == kWide))) end(false);
++        if (c < 0x80) word += (char)c;
++        else word.append(s, at, n);
++        last = k;
++    }
++    end(false);
++    return out;
++}
++
++// The number a word is, in digits or in Roman ones up to 39; 0: none. A first word is never a Roman number
++// (X-COM, V-Rally), and 007 is a name.
++inline int numberOf(const Word& w, bool first) {
++    const std::string& t = w.text;
++    if (t.empty()) return 0;
++    if (t.find_first_not_of("0123456789") == std::string::npos)
++        return t.size() > 4 || (t.size() > 2 && t[0] == '0') ? 0 : std::stoi(t);
++    if (first || (t.size() == 1 && w.hyphen) || t.find_first_not_of("ivx") != std::string::npos) return 0;
++    static const char* const kOnes[] = {"", "i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix"};
++    size_t tens = 0;
++    while (tens < t.size() && t[tens] == 'x') tens++;
++    if (tens > 3) return 0;
++    for (int ones = 0; ones < 10; ones++)
++        if (t.compare(tens, std::string::npos, kOnes[ones]) == 0) return (int)tens * 10 + ones;
++    return 0;
++}
++
++// A title made ready to be compared.
++struct Name {
++    std::string raw;                  // its words run together, as they are written
++    std::string key;                  // the same with every number in digits
++    std::vector<size_t> marks;        // where a word of key starts, and its end
++    std::vector<std::string> words;   // key's, sorted
++    std::set<int> sequels;            // 2 to 39: Doom and Doom II are two games
++    bool atWord(size_t p) const { return std::find(marks.begin(), marks.end(), p) != marks.end(); }
++};
++
++inline Name makeName(const std::string& title) {
++    Name n;
++    std::vector<Word> words = splitWords(cleanName(title)), kept;
++    // "Legend of Zelda, The" is "The Legend of Zelda", and "&" is "and".
++    for (const Word& w : words)
++        if (w.text != "the" && w.text != "a" && w.text != "an" && w.text != "and") kept.push_back(w);
++    if (kept.empty()) kept = words;
++    bool disc = false;   // the number of a disc is not the game's
++    for (const Word& w : kept) {
++        const int v = numberOf(w, n.raw.empty());
++        const std::string text = v > 0 ? std::to_string(v) : w.text;
++        n.marks.push_back(n.key.size());
++        n.raw += w.text;
++        n.key += text;
++        n.words.push_back(text);
++        if (v >= 2 && v <= 39 && !disc) n.sequels.insert(v);
++        disc = w.text == "disc" || w.text == "disk" || w.text == "cd";
++    }
++    n.marks.push_back(n.key.size());
++    std::sort(n.words.begin(), n.words.end());
++    return n;
++}
++
++// How well a title is the wanted one, best first.
++enum Rank { kSame, kSameNumbers, kSameWords, kStart, kInside, kAllWords, kNone };
++
++// kSameNumbers: Final Fantasy VII and 7. kStart, kInside: one title holds the other whole, at its start (a
++// subtitle) or further in (The Legend of Zelda: ...), and never a part of a word (Doom in Doomsday).
++// kAllWords, only when allWords is set: HAVE holds every word of WANT somewhere. Two titles with other
++// numbers are other games.
++inline Rank rankName(const Name& want, const Name& have, bool allWords) {
++    if (want.raw.empty() || have.raw.empty()) return kNone;
++    if (want.raw == have.raw) return kSame;
++    if (want.key == have.key) return kSameNumbers;
++    if (want.sequels != have.sequels) return kNone;
++    if (want.words == have.words) return kSameWords;
++    const bool longer = have.key.size() > want.key.size();
++    const Name &part = longer ? want : have, &whole = longer ? have : want;
++    Rank best = kNone;
++    if (part.raw.size() >= 4)
++        for (size_t p = whole.key.find(part.key); p != std::string::npos; p = whole.key.find(part.key, p + 1))
++            if (whole.atWord(p) && whole.atWord(p + part.key.size())) best = std::min(best, p == 0 ? kStart : kInside);
++    if (best == kNone && allWords && want.words.size() >= 2 &&
++        std::includes(have.words.begin(), have.words.end(), want.words.begin(), want.words.end())) best = kAllWords;
++    return best;
++}
++
++// One game of a service's answer: every name it has there, and whether it is of the system asked for.
++struct Listed {
++    std::vector<std::string> names;
++    bool system = true;
++};
++
++// The game of the list that is WANTED: of its system first, then by rank, then the nearest in length, then as
++// listed. -1: none of them is it.
++inline int closestGame(const std::string& wanted, const std::vector<Listed>& games, bool allWords) {
++    const Name want = makeName(wanted);
++    int found = -1;
++    std::tuple<bool, int, size_t> best;
++    for (size_t i = 0; i < games.size(); i++)
++        for (const std::string& name : games[i].names) {
++            const Name have = makeName(name);
++            const Rank r = rankName(want, have, allWords);
++            if (r == kNone) continue;
++            const size_t a = want.key.size(), b = have.key.size();
++            const std::tuple<bool, int, size_t> score(!games[i].system, (int)r, a > b ? a - b : b - a);
++            if (found >= 0 && !(score < best)) continue;
++            best = score;
++            found = (int)i;
++        }
++    return found;
++}
++
++// One picture, manual or video of a game's answer.
++struct Medium {
++    std::string type, region, url, format;
++};
++
++// The places in ALL to try for one of TYPES (best first), best first: a wanted region's, in the order of
++// REGIONS, then any other region's. At most MOST, each address once.
++inline std::vector<size_t> mediaOrder(const std::vector<Medium>& all, const std::vector<std::string>& types,
++                                      const std::vector<std::string>& regions, size_t most = 4) {
++    std::vector<size_t> out;
++    auto add = [&](size_t i) {
++        if (all[i].url.empty() || out.size() >= most) return;
++        for (size_t o : out)
++            if (all[o].url == all[i].url) return;
++        out.push_back(i);
++    };
++    for (const std::string& region : regions)
++        for (const std::string& type : types)
++            for (size_t i = 0; i < all.size(); i++)
++                if (all[i].type == type && all[i].region == region) add(i);
++    for (const std::string& type : types)
++        for (size_t i = 0; i < all.size(); i++)
++            if (all[i].type == type) add(i);
++    return out;
++}
++
++// The text of the most wanted region among (region, text) pairs, else the first there is.
++inline std::string textByRegion(const std::vector<std::pair<std::string, std::string>>& texts,
++                                const std::vector<std::string>& regions) {
++    for (const std::string& region : regions)
++        for (const auto& t : texts)
++            if (t.first == region && !t.second.empty()) return t.second;
++    for (const auto& t : texts)
++        if (!t.second.empty()) return t.second;
++    return std::string();
++}
++
++// A row of the platform table: the ids of one system at ScreenScraper and at TheGamesDB (-1: not there).
++struct PlatformRow {
++    const char* key;   // small letters and digits
++    int ss;
++    int tgdb;
++};
++
++// The row of a system: of the first of its NAMES (its folder, its short name, its name) that the table has,
++// whole, so both ids are always one system's. nullptr: none.
++template <size_t N>
++const PlatformRow* platformRow(const PlatformRow (&rows)[N], const std::vector<std::string>& names) {
++    for (const std::string& name : names) {
++        std::string key;
++        for (char c : name) {
++            if (c >= 'A' && c <= 'Z') c = (char)(c + ('a' - 'A'));
++            if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) key += c;
++        }
++        if (key.empty()) continue;
++        for (const PlatformRow& r : rows)
++            if (key == r.key) return &r;
++    }
++    return nullptr;
++}
++
++// A platform id the user typed: a whole number above 0, else -1 (no id: the table's counts).
++inline int typedPlatformId(const std::string& typed) {
++    const size_t a = typed.find_first_not_of(' '), b = typed.find_last_not_of(' ');
++    if (a == std::string::npos) return -1;
++    const std::string t = typed.substr(a, b - a + 1);
++    if (t.size() > 6 || t.find_first_not_of("0123456789") != std::string::npos) return -1;
++    const int v = std::stoi(t);
++    return v > 0 ? v : -1;
++}
++
++}  // namespace nanoscrapematch
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoScrapePlan.h b/frameworks/base/cmds/gammaos-nano/NanoScrapePlan.h
 new file mode 100644
 index 00000000000..33b47c50ec1
@@ -36968,10 +37389,10 @@ index 00000000000..33b47c50ec1
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoScrapeQueue.cpp b/frameworks/base/cmds/gammaos-nano/NanoScrapeQueue.cpp
 new file mode 100644
-index 00000000000..b2aed691c47
+index 00000000000..4bb05f62e2a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoScrapeQueue.cpp
-@@ -0,0 +1,575 @@
+@@ -0,0 +1,577 @@
 +/*
 + * Copyright (C) 2026 GammaOS
 + *
@@ -36989,6 +37410,7 @@ index 00000000000..b2aed691c47
 +#define LOG_TAG "GammaOSNanoScrape"
 +
 +#include "NanoScrapeQueue.h"
++#include "NanoScrapeFetch.h"
 +#include "NanoJson.h"
 +#include "NanoScraperDevCreds.h"   // compiled-in (obfuscated) ScreenScraper dev creds
 +
@@ -37507,7 +37929,8 @@ index 00000000000..b2aed691c47
 +        for (const auto& n : j.haveNames)
 +            for (const char* const* e = exts; *e; e++) {
 +                const std::string p = d + mt.subdir + "/" + n + *e;
-+                if (access(p.c_str(), F_OK) == 0 && !isAndroidGamesIcon(p)) return true;
++                const bool there = mt.kind == EXTRA_IMAGE ? nanoscrapefetch::pictureThere(p) : nanoscrapefetch::fileThere(p);
++                if (there && !isAndroidGamesIcon(p)) return true;
 +            }
 +    return false;
 +}
@@ -38263,27 +38686,35 @@ index 00000000000..043c4391e43
 +    return 0;
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoScraper.cpp b/frameworks/base/cmds/gammaos-nano/NanoScraper.cpp
-index f80b74c26f9..48c5f55d46d 100644
+index f80b74c26f9..57b232b0e30 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoScraper.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoScraper.cpp
-@@ -13,8 +13,10 @@
+@@ -13,22 +13,35 @@
   */
  
  #include "NanoScraper.h"
++#include "NanoScrapeFetch.h"
++#include "NanoScrapeMatch.h"
 +#include "NanoScrapeQueue.h"   // isAndroidGamesIcon
  #include "NanoJson.h"
  #include "NanoI18n.h"    // trDyn() runtime translation of hardcoded UI strings
 +#include "NanoScummvmList.h"
  
  #include <cctype>
++#include <cstddef>
  #include <cstdint>
-@@ -25,10 +27,16 @@
+ #include <cstdio>
++#include <cstdlib>
+ #include <cstring>
+ #include <algorithm>
+ #include <string>
  #include <vector>
  
  #include <fcntl.h>
 +#include <errno.h>
-+#include <strings.h>
++#include <sys/socket.h>
  #include <sys/stat.h>
++#include <sys/statvfs.h>
 +#include <utils/SystemClock.h>
  #include <unistd.h>
  #include <zlib.h>
@@ -38294,7 +38725,7 @@ index f80b74c26f9..48c5f55d46d 100644
  
  #include <log/log.h>
  
-@@ -39,6 +47,14 @@
+@@ -39,6 +52,14 @@
  namespace android {
  namespace nanoscraper {
  
@@ -38309,7 +38740,7 @@ index f80b74c26f9..48c5f55d46d 100644
  // ---------------------------------------------------------------------------
  // Small utilities
  // ---------------------------------------------------------------------------
-@@ -52,17 +68,6 @@ std::string cacheKey(const std::string& romPath) {
+@@ -52,17 +73,6 @@ std::string cacheKey(const std::string& romPath) {
      return std::string(buf);
  }
  
@@ -38327,30 +38758,65 @@ index f80b74c26f9..48c5f55d46d 100644
  
  static bool fileExistsNonEmpty(const std::string& path, off_t* sizeOut = nullptr) {
      struct stat st;
-@@ -105,28 +110,173 @@ static bool looksLikeImage(const std::string& path) {
-     return false;
+@@ -71,78 +81,309 @@ static bool fileExistsNonEmpty(const std::string& path, off_t* sizeOut = nullptr
+     return true;
  }
  
--// curl GET into outPath. getParams are URL-encoded via --data-urlencode. Returns
--// true if a non-empty file was written (HTTP-level success is checked by the
--// caller, which inspects the body for API error markers / image magic).
--static bool curlToFile(const char* curl, const std::string& url,
+-static std::string readFile(const std::string& path, size_t maxBytes) {
++// Largest API answer read. A search for a common word is some hundred KB; one over this fails the request
++// rather than being cut short.
++static constexpr curl_off_t kMaxApiBytes = 8ll << 20;
++
++// The whole file; "" when it cannot be read to its end. A read() may give it in parts.
++static std::string readFile(const std::string& path) {
+     std::string out;
+-    int fd = open(path.c_str(), O_RDONLY);
++    int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+     if (fd < 0) return out;
+     struct stat st;
+-    if (fstat(fd, &st) == 0 && st.st_size > 0) {
+-        size_t n = (size_t)st.st_size;
+-        if (n > maxBytes) n = maxBytes;
+-        out.resize(n);
+-        ssize_t rd = read(fd, &out[0], n);
+-        if (rd > 0) out.resize((size_t)rd); else out.clear();
++    if (fstat(fd, &st) == 0 && st.st_size > 0 && st.st_size <= kMaxApiBytes) {
++        out.resize((size_t)st.st_size);
++        size_t got = 0;
++        while (got < out.size()) {
++            const ssize_t rd = read(fd, &out[got], out.size() - got);
++            if (rd <= 0) break;
++            got += (size_t)rd;
++        }
++        if (got < out.size()) out.clear();
+     }
+     close(fd);
+     return out;
+ }
+ 
+-// Recognize the leading bytes of the common raster formats we can decode, so an
+-// HTML/text error page returned with HTTP 200 is rejected as "no media".
+-static bool looksLikeImage(const std::string& path) {
 +static bool looksLikePdf(const std::string& path) {
 +    char b[1024];
-+    int fd = open(path.c_str(), O_RDONLY);
-+    if (fd < 0) return false;
-+    ssize_t n = read(fd, b, sizeof(b));
-+    close(fd);
-+    return n >= 5 && memmem(b, (size_t)n, "%PDF-", 5) != nullptr;
++    const size_t n = nanoscrapefetch::fileHead(path, b, sizeof(b));
++    return n >= 5 && memmem(b, n, "%PDF-", 5) != nullptr;
 +}
 +
 +static bool looksLikeVideo(const std::string& path) {
-+    unsigned char b[12] = {0};
-+    int fd = open(path.c_str(), O_RDONLY);
-+    if (fd < 0) return false;
-+    ssize_t n = read(fd, b, sizeof(b));
-+    close(fd);
-+    if (n < 12) return false;
+     unsigned char b[12] = {0};
+-    int fd = open(path.c_str(), O_RDONLY);
+-    if (fd < 0) return false;
+-    ssize_t n = read(fd, b, sizeof(b));
+-    close(fd);
+-    if (n < 4) return false;
+-    if (b[0] == 0x89 && b[1] == 'P' && b[2] == 'N' && b[3] == 'G') return true;    // PNG
+-    if (b[0] == 0xFF && b[1] == 0xD8 && b[2] == 0xFF)              return true;     // JPEG
+-    if (b[0] == 'G'  && b[1] == 'I'  && b[2] == 'F')               return true;     // GIF
+-    if (b[0] == 'B'  && b[1] == 'M')                               return true;     // BMP
+-    if (n >= 12 && b[0]=='R'&&b[1]=='I'&&b[2]=='F'&&b[3]=='F'
+-        && b[8]=='W'&&b[9]=='E'&&b[10]=='B'&&b[11]=='P')           return true;     // WEBP
++    if (nanoscrapefetch::fileHead(path, b, sizeof(b)) < sizeof(b)) return false;
 +    if (b[4] == 'f' && b[5] == 't' && b[6] == 'y' && b[7] == 'p')               return true;   // MP4 / MOV
 +    if (b[0] == 0x1A && b[1] == 0x45 && b[2] == 0xDF && b[3] == 0xA3)           return true;   // MKV / WebM
 +    if (!memcmp(b, "RIFF", 4) && !memcmp(b + 8, "AVI ", 4))                     return true;   // AVI
@@ -38364,13 +38830,14 @@ index f80b74c26f9..48c5f55d46d 100644
 +
 +// ArtDest::keep: the picture already at a destination's name, any image type ("" = none). The scrape
 +// service checks it before the lookup too (NanoScrapeWorker.cpp). An Android Games helper icon is not
-+// the game's own picture: a scraped cover takes its place (the helper never replaces unmarked art).
++// the game's own picture: a scraped cover takes its place (the helper never replaces unmarked art). Nor is
++// an empty file, a folder or something that is no picture: it would keep the game without art for good.
 +std::string existingArt(const std::string& to, bool keep) {
 +    if (!keep || to.empty()) return std::string();
 +    const size_t sl = to.find_last_of('/'), dot = to.find_last_of('.');
 +    const std::string stem = dot != std::string::npos && (sl == std::string::npos || dot > sl) ? to.substr(0, dot) : to;
 +    for (const char* e : {".png", ".jpg", ".jpeg", ".webp"})
-+        if (access((stem + e).c_str(), R_OK) == 0 && !isAndroidGamesIcon(stem + e)) return stem + e;
++        if (nanoscrapefetch::pictureThere(stem + e) && !isAndroidGamesIcon(stem + e)) return stem + e;
 +    return std::string();
 +}
 +
@@ -38385,12 +38852,6 @@ index f80b74c26f9..48c5f55d46d 100644
 +        if (stem + e != to) unlink((stem + e).c_str());
 +}
 +
-+// GET into outPath. getParams are URL-encoded into the query. Returns true if the transfer finished
-+// and a non-empty file was written (HTTP-level success is checked by the caller, which inspects the
-+// body for API error markers / image magic). A large media download (largeMedia) fails on an HTTP
-+// error and gives up only when the transfer stalls, not after timeoutSec, so a big manual on a slow
-+// link completes and a cut-off one is never kept. cancelled (may be empty) is polled during the
-+// transfer; it stops it at once.
 +thread_local DownloadReporter tReporter;
 +thread_local std::string tDownloading;   // what the art download in progress is, for tReporter
 +
@@ -38422,18 +38883,29 @@ index f80b74c26f9..48c5f55d46d 100644
 +    curl_off_t lastBytes;
 +    curl_off_t maxBytes;
 +    curl_off_t written;
++    curl_off_t roomCheckAt;   // the free space is looked at once this much is written; -1: never
 +};
 +
 +// Largest file kept per kind. A server that sends no Content-Length (or a wrong one) is still
 +// stopped here, so a hostile or broken URL cannot fill the card.
-+static constexpr curl_off_t kMaxApiBytes = 32ll << 20;     // API responses and images
++static constexpr curl_off_t kMaxImageBytes = 32ll << 20;
 +static constexpr curl_off_t kMaxManualBytes = 512ll << 20;
 +static constexpr curl_off_t kMaxVideoBytes = 1024ll << 20;
++// Manuals and videos stop while this much is still free, so that a scrape never leaves a game no room to
++// save or Nano none for its lists. Looked at every kRoomStep bytes.
++static constexpr uint64_t kKeepFreeBytes = 128ull << 20;
++static constexpr curl_off_t kRoomStep = 16ll << 20;
 +
 +static size_t writeToFile(char* data, size_t size, size_t count, void* user) {
 +    Transfer& t = *static_cast<Transfer*>(user);
 +    const size_t n = size * count;
 +    if (t.written + (curl_off_t)n > t.maxBytes) return 0;   // aborts the transfer
++    if (t.roomCheckAt >= 0 && t.written >= t.roomCheckAt) {
++        t.roomCheckAt = t.written + kRoomStep;
++        struct statvfs vfs;   // a share may tell no size at all: not limited
++        if (fstatvfs(t.fd, &vfs) == 0 && vfs.f_blocks > 0 &&
++            (uint64_t)vfs.f_bavail * (uint64_t)vfs.f_frsize < kKeepFreeBytes) return 0;
++    }
 +    t.written += (curl_off_t)n;
 +    return write(t.fd, data, n) == (ssize_t)n ? n : 0;
 +}
@@ -38452,12 +38924,54 @@ index f80b74c26f9..48c5f55d46d 100644
 +    return 0;
 +}
 +
-+static bool curlToFile(const std::string& url,
-                        const std::vector<std::pair<std::string, std::string>>& getParams,
++// Opens a connection for libcurl, but none into the home network (nanoscrapefetch::publicAddress).
++static curl_socket_t openPublic(void*, curlsocktype, struct curl_sockaddr* a) {
++    // From the start of *a: the address can be longer than its addr member (curl/curl.h).
++    const char* const sa = reinterpret_cast<const char*>(a) + offsetof(struct curl_sockaddr, addr);
++    if (!nanoscrapefetch::publicAddress(a->family, sa)) {
++        ALOGW("scraper: refusing an address in the local network");
++        return CURL_SOCKET_BAD;
++    }
++    return socket(a->family, a->socktype | SOCK_CLOEXEC, a->protocol);
++}
++
++// The network's proxy (thimsy-session sets it for the Linux scraper) is usually in the home network, and it
++// makes the connections itself.
++static bool behindProxy() {
++    for (const char* name : {"http_proxy", "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY"}) {
++        const char* v = getenv(name);
++        if (v && *v) return true;
++    }
+     return false;
+ }
+ 
+-// curl GET into outPath. getParams are URL-encoded via --data-urlencode. Returns
+-// true if a non-empty file was written (HTTP-level success is checked by the
+-// caller, which inspects the body for API error markers / image magic).
+-static bool curlToFile(const char* curl, const std::string& url,
+-                       const std::vector<std::pair<std::string, std::string>>& getParams,
 -                       const std::string& outPath, int timeoutSec) {
-+                       const std::string& outPath, int timeoutSec, bool largeMedia = false,
-+                       const std::function<bool()>& cancelled = nullptr,
-+                       curl_off_t maxBytes = kMaxApiBytes) {
++// How a transfer ended.
++enum class Got {
++    Yes,       // the file is there and not empty
++    No,        // the network, the server or a cancel: worth asking again
++    Gone,      // the server has no such file
++    Unsaved,   // it could not be written here, or is too large
++};
++
++// How long a picture may take in all; it is given up sooner when nothing comes.
++static constexpr int kPictureSecs = 300;
++
++// GET into outPath. With getParams (URL-encoded into the query) it is a request to a service's API: its
++// answer is read whatever the HTTP status, since the services say in it what is wrong. Without, it is a
++// file from an address the service gave: an HTTP error is no file, and what is saved is on the disk before
++// this returns, so that a rename after it never leaves an empty picture behind a power cut. A large media
++// download (largeMedia) gives up only when the transfer stalls, not after timeoutSec, so a big manual on a
++// slow link completes. cancelled (may be empty) is polled during the transfer; it stops it at once.
++static Got curlToFile(const std::string& url,
++                      const std::vector<std::pair<std::string, std::string>>& getParams,
++                      const std::string& outPath, int timeoutSec, bool largeMedia,
++                      const std::function<bool()>& cancelled, curl_off_t maxBytes) {
      unlink(outPath.c_str());
 -    std::string cmd = shellQuote(curl);
 -    cmd += " -s -L --max-time " + std::to_string(timeoutSec);
@@ -38474,54 +38988,176 @@ index f80b74c26f9..48c5f55d46d 100644
 -    char drain[256];
 -    while (fread(drain, 1, sizeof(drain), f) > 0) { /* curl writes to -o; drain stdout */ }
 -    pclose(f);
+-    return fileExistsNonEmpty(outPath);
++    const bool api = !getParams.empty();
 +    // Media URLs come from the scraping service's answer: never file://, ftp:// or the like.
-+    if (strncasecmp(url.c_str(), "https://", 8) != 0 && strncasecmp(url.c_str(), "http://", 7) != 0) {
++    std::string full = nanoscrapefetch::fetchUrl(url);
++    if (full.empty()) {
 +        ALOGW("scraper: refusing to download a non-http URL");
-+        return false;
++        return Got::Gone;
 +    }
 +    CURL* h = threadHandle();
-+    if (!h) return false;
-+    std::string full = url;
++    if (!h) return Got::No;
 +    for (size_t i = 0; i < getParams.size(); i++) {
 +        char* k = curl_easy_escape(h, getParams[i].first.data(), (int)getParams[i].first.size());
 +        char* v = curl_easy_escape(h, getParams[i].second.data(), (int)getParams[i].second.size());
 +        if (k && v) full += std::string(i == 0 ? "?" : "&") + k + "=" + v;
 +        curl_free(k); curl_free(v);
 +    }
-+    const int fd = open(outPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666);
-+    if (fd < 0) return false;
-+    Transfer t{fd, &cancelled, tReporter && !tDownloading.empty(), uptimeMillis(), 0, maxBytes, 0};
++    // Made new, never through a link another app put there. An API answer can hold the logins.
++    const int fd = open(outPath.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, api ? 0600 : 0666);
++    if (fd < 0) return Got::Unsaved;
++    Transfer t{fd, &cancelled, tReporter && !tDownloading.empty(), uptimeMillis(), 0, maxBytes, 0, largeMedia ? 0 : -1};
 +    curl_easy_reset(h);   // options only: the open connections stay
 +    curl_easy_setopt(h, CURLOPT_URL, full.c_str());
-+    curl_easy_setopt(h, CURLOPT_PROTOCOLS_STR, "http,https");
-+    // A redirect too; a request that carries the logins is never sent on unencrypted.
-+    curl_easy_setopt(h, CURLOPT_REDIR_PROTOCOLS_STR, getParams.empty() ? "http,https" : "https");
++    // A request that carries the logins is never sent on unencrypted, by a redirect either.
++    const char* const protocols = api || nanoscrapefetch::carriesLogin(full) ? "https" : "http,https";
++    curl_easy_setopt(h, CURLOPT_PROTOCOLS_STR, protocols);
++    curl_easy_setopt(h, CURLOPT_REDIR_PROTOCOLS_STR, protocols);
 +    curl_easy_setopt(h, CURLOPT_MAXFILESIZE_LARGE, maxBytes);
 +    curl_easy_setopt(h, CURLOPT_FOLLOWLOCATION, 1L);
++    curl_easy_setopt(h, CURLOPT_MAXREDIRS, 5L);
++    curl_easy_setopt(h, CURLOPT_CONNECTTIMEOUT, 30L);
 +    curl_easy_setopt(h, CURLOPT_USERAGENT, "gammaos-nano-scraper");
 +    curl_easy_setopt(h, CURLOPT_NOSIGNAL, 1L);
 +    curl_easy_setopt(h, CURLOPT_WRITEFUNCTION, writeToFile);
 +    curl_easy_setopt(h, CURLOPT_WRITEDATA, &t);
++    if (!behindProxy()) curl_easy_setopt(h, CURLOPT_OPENSOCKETFUNCTION, openPublic);
 +    if (cancelled || t.report) {
 +        curl_easy_setopt(h, CURLOPT_NOPROGRESS, 0L);
 +        curl_easy_setopt(h, CURLOPT_XFERINFOFUNCTION, onProgress);
 +        curl_easy_setopt(h, CURLOPT_XFERINFODATA, &t);
 +    }
-+    if (largeMedia) {
++    if (!api) {
 +        curl_easy_setopt(h, CURLOPT_FAILONERROR, 1L);
 +        curl_easy_setopt(h, CURLOPT_LOW_SPEED_LIMIT, 1024L);
-+        curl_easy_setopt(h, CURLOPT_LOW_SPEED_TIME, 30L);
-+        curl_easy_setopt(h, CURLOPT_TIMEOUT, 7200L);
-+    } else {
-+        curl_easy_setopt(h, CURLOPT_TIMEOUT, (long)timeoutSec);
++        curl_easy_setopt(h, CURLOPT_LOW_SPEED_TIME, largeMedia ? 30L : 60L);
 +    }
++    curl_easy_setopt(h, CURLOPT_TIMEOUT, largeMedia ? 7200L : (long)timeoutSec);
 +    const CURLcode rc = curl_easy_perform(h);
-+    close(fd);
-+    if (rc != CURLE_OK) { unlink(outPath.c_str()); return false; }
-     return fileExistsNonEmpty(outPath);
++    long status = 0;
++    curl_easy_getinfo(h, CURLINFO_RESPONSE_CODE, &status);
++    bool saved = rc != CURLE_OK || api || fsync(fd) == 0;
++    if (close(fd) != 0) saved = false;
++    if (rc == CURLE_OK && saved && fileExistsNonEmpty(outPath)) return Got::Yes;
++    unlink(outPath.c_str());
++    if (rc == CURLE_HTTP_RETURNED_ERROR && (status == 404 || status == 410)) return Got::Gone;
++    if (rc == CURLE_OK && saved) return api ? Got::No : Got::Gone;   // an empty file
++    return rc == CURLE_OK || rc == CURLE_WRITE_ERROR || rc == CURLE_FILESIZE_EXCEEDED ? Got::Unsaved : Got::No;
++}
++
++// Asks a service's API (its URL, which holds no login, and the parameters); "" when no answer came.
++static std::string askApi(const std::string& url, const std::vector<std::pair<std::string, std::string>>& params,
++                          const std::string& resp, const std::function<bool()>& cancelled) {
++    if (curlToFile(url, params, resp, 30, false, cancelled, kMaxApiBytes) != Got::Yes) return std::string();
++    const std::string body = readFile(resp);
++    unlink(resp.c_str());
++    return body;
++}
++
++// Fetches the first of urls that the service really has into to. Only a picture that is not there, or is
++// none, makes way for the next one: a server that cannot be reached now is asked again at the next scrape,
++// rather than leaving the game with a lesser picture for good.
++static Got fetchPicture(const std::vector<std::string>& urls, const std::string& to, const std::string& tmpTag,
++                        const char* what, const std::function<bool()>& cancelled) {
++    if (urls.empty()) return Got::Gone;
++    const std::string tmp = to + ".tmp-" + tmpTag;
++    Downloading d(what);
++    for (const std::string& url : urls) {
++        const Got got = curlToFile(url, {}, tmp, kPictureSecs, false, cancelled, kMaxImageBytes);
++        if (got == Got::Gone) continue;
++        if (got != Got::Yes) return got;
++        if (!nanoscrapefetch::pictureThere(tmp)) { unlink(tmp.c_str()); continue; }
++        if (rename(tmp.c_str(), to.c_str()) != 0) { unlink(tmp.c_str()); return Got::Unsaved; }
++        return Got::Yes;
++    }
++    return Got::Gone;
++}
++
++// The cover or the fan art (bit 1 or 2, as in ScrapeOutcome::kept): the one already at dest (an ArtDest name,
++// or "" for cached, in the cache folder) with keep, else fetched. True when the service could not be reached
++// for it.
++static bool takeArt(const std::vector<std::string>& urls, const std::string& dest, const std::string& cached,
++                    bool keep, int bit, const std::string& tmpTag, const std::function<bool()>& cancelled,
++                    ScrapeOutcome* r) {
++    std::string& file = bit == 1 ? r->boxFile : r->fanFile;
++    const std::string have = existingArt(dest, keep);
++    if (!have.empty()) { file = have; r->kept |= bit; return false; }
++    const std::string to = dest.empty() ? cached : dest;
++    if (!dest.empty()) mkdirsFor(to);
++    const Got got = fetchPicture(urls, to, tmpTag, bit == 1 ? "Cover" : "Fan Art", cancelled);
++    if (got == Got::Yes) { file = to; dropOtherArt(dest); }
++    return got == Got::No;
  }
  
-@@ -282,9 +432,17 @@ static const PlatRow kPlatforms[] = {
+ // CRC32 of a file (zlib), capped: very large images/ISOs are not worth hashing
+-// (and ScreenScraper matches CD games by name anyway). Returns "" when skipped.
+-static std::string crc32File(const std::string& path, off_t maxBytes) {
++// (and ScreenScraper matches CD games by name anyway). Returns "" when skipped, and when the file could not
++// be read to its end or changed its size meanwhile (a card pulled, a copy going on): part of a file has
++// another CRC. A cancel stops it.
++static std::string crc32File(const std::string& path, off_t maxBytes, const std::function<bool()>& cancelled) {
+     off_t sz = 0;
+     if (!fileExistsNonEmpty(path, &sz) || sz > maxBytes) return std::string();
+     int fd = open(path.c_str(), O_RDONLY);
+     if (fd < 0) return std::string();
+     uLong crc = crc32(0L, Z_NULL, 0);
+     std::vector<unsigned char> buf(256 * 1024);
+-    ssize_t n;
+-    while ((n = read(fd, buf.data(), buf.size())) > 0)
++    ssize_t n = 0;
++    off_t total = 0;
++    while (total <= sz && !(cancelled && cancelled()) && (n = read(fd, buf.data(), buf.size())) > 0) {
+         crc = crc32(crc, buf.data(), (uInt)n);
++        total += n;
++    }
+     close(fd);
++    if (n != 0 || total != sz) return std::string();
+     char hex[9];
+     snprintf(hex, sizeof(hex), "%08lx", (unsigned long)crc);
+     return std::string(hex);
+@@ -158,30 +399,6 @@ static std::string stripExt(const std::string& name) {
+     return (d == std::string::npos) ? name : name.substr(0, d);
+ }
+ 
+-// Clean a display name for a name-based query: drop bracketed/parenthesized
+-// region/version tags and collapse separators to spaces (es-de does similar).
+-static std::string cleanQueryName(const std::string& in) {
+-    std::string out;
+-    int depth = 0;
+-    for (char c : in) {
+-        if (c == '(' || c == '[') { depth++; continue; }
+-        if (c == ')' || c == ']') { if (depth > 0) depth--; continue; }
+-        if (depth > 0) continue;
+-        if (c == '_' || c == '.') c = ' ';
+-        out += c;
+-    }
+-    // collapse runs of spaces + trim
+-    std::string t;
+-    bool sp = false;
+-    for (char c : out) {
+-        if (c == ' ') { sp = true; continue; }
+-        if (sp && !t.empty()) t += ' ';
+-        sp = false;
+-        t += c;
+-    }
+-    return t;
+-}
+-
+ // Decode the handful of HTML entities the APIs return in metadata text (es-de does
+ // the same). In-place, conservative; leaves unknown entities untouched.
+ static void htmlUnescape(std::string& s) {
+@@ -212,8 +429,7 @@ Engine engineFromName(const std::string& name) {
+ // platform id). Keyed by lowercased folder/short name with common aliases.
+ // Covers the systems GammaOS ships plus the usual retro set; extend as needed.
+ // ---------------------------------------------------------------------------
+-struct PlatRow { const char* key; int ss; int tgdb; };
+-static const PlatRow kPlatforms[] = {
++static const nanoscrapematch::PlatformRow kPlatforms[] = {
+     // Nintendo
+     {"nes",3,7}, {"famicom",3,7}, {"fds",106,4936}, {"famicomdisksystem",106,4936},
+     {"snes",4,6}, {"sfc",4,6}, {"superfamicom",4,6}, {"satellaview",107,6},
+@@ -282,9 +498,17 @@ static const PlatRow kPlatforms[] = {
      {"odyssey2",104,4927}, {"o2em",104,4927},
      {"channelf",80,-1},   // es-de has no TheGamesDB platform id for Channel F
      {"pico8",234,-1}, {"openbor",214,-1},   // game engines: ScreenScraper only
@@ -38540,7 +39176,35 @@ index f80b74c26f9..48c5f55d46d 100644
  };
  
  PlatformIds platformForSystem(const std::string& romDir,
-@@ -315,6 +473,61 @@ PlatformIds platformForSystem(const std::string& romDir,
+@@ -292,29 +516,78 @@ PlatformIds platformForSystem(const std::string& romDir,
+                               const std::string& name,
+                               const std::string& manualSsId) {
+     PlatformIds out;
+-    if (!manualSsId.empty()) {
+-        int v = atoi(manualSsId.c_str());
+-        if (v > 0) out.ss = v;
+-    }
+-    auto strip = [](const std::string& s) {
+-        std::string o;
+-        for (char c : s) { unsigned char u = (unsigned char)c; if (isalnum(u)) o += (char)tolower(u); }
+-        return o;
+-    };
+-    const std::string keys[3] = { strip(romDir), strip(shortname), strip(name) };
+-    for (const std::string& k : keys) {
+-        if (k.empty()) continue;
+-        for (const auto& r : kPlatforms) {
+-            if (k == r.key) {
+-                if (out.ss < 0)   out.ss = r.ss;
+-                if (out.tgdb < 0) out.tgdb = r.tgdb;
+-                if (out.ss > 0 && out.tgdb > 0) return out;
+-            }
+-        }
++    if (const auto* row = nanoscrapematch::platformRow(kPlatforms, {romDir, shortname, name})) {
++        out.ss = row->ss;
++        out.tgdb = row->tgdb;
+     }
++    const int typed = nanoscrapematch::typedPlatformId(manualSsId);
++    if (typed > 0) out.ss = typed;
      return out;
  }
  
@@ -38560,49 +39224,57 @@ index f80b74c26f9..48c5f55d46d 100644
 +};
 +const int kExtraMediaCount = (int)(sizeof(kExtraMedia) / sizeof(kExtraMedia[0]));
 +
-+// Record where the service has an extra medium, for fetchExtraMedia.
-+static void offerExtraMedia(ExtraMediaJob& x, const std::string& url, const std::string& ext) {
-+    if (url.empty()) return;
-+    x.offered = true;
-+    x.url = url;
-+    x.ext = ext;
++// Record where the service has an extra medium, for fetchExtraMedia: (address, format), best first.
++static void offerExtraMedia(ExtraMediaJob& x, std::vector<std::pair<std::string, std::string>> offers) {
++    x.offered = !offers.empty();
++    if (offers.empty()) return;
++    x.url = offers[0].first;
++    x.ext = offers[0].second;
++    offers.erase(offers.begin());
++    x.others = std::move(offers);
 +}
 +
 +bool fetchExtraMedia(ExtraMediaJob& x, const std::string& tmpTag, const std::function<bool()>& cancelled) {
 +    if (!x.offered) return false;
-+    std::string ext = x.ext;
 +    const int kind = kExtraMedia[x.type].kind;
 +    // Only the extensions the media lookup knows, so a saved file is always found again.
 +    static const char* kImg[] = {"png", "jpg", "jpeg", "webp", nullptr};
 +    static const char* kVid[] = {"mp4", "mkv", "webm", "avi", nullptr};
 +    static const char* kPdf[] = {"pdf", nullptr};
 +    const char** known = kind == EXTRA_PDF ? kPdf : kind == EXTRA_VIDEO ? kVid : kImg;
-+    for (auto& c : ext) c = (char)tolower((unsigned char)c);
-+    bool extOk = false;
-+    for (const char** e = known; *e; e++) if (ext == *e) extOk = true;
-+    if (!extOk) ext = known[0];
-+    if (ext == "jpeg") ext = "jpg";
++    const curl_off_t cap = kind == EXTRA_VIDEO ? kMaxVideoBytes : kind == EXTRA_PDF ? kMaxManualBytes : kMaxImageBytes;
++    std::vector<std::pair<std::string, std::string>> offers = {{x.url, x.ext}};
++    offers.insert(offers.end(), x.others.begin(), x.others.end());
 +    mkdirsFor(x.stem);
-+    const std::string dest = x.stem + "." + ext, tmp = dest + ".tmp-" + tmpTag;
-+    std::vector<std::pair<std::string, std::string>> none;
 +    Downloading what(kExtraMedia[x.type].one);
-+    const curl_off_t cap = kind == EXTRA_VIDEO ? kMaxVideoBytes : kind == EXTRA_PDF ? kMaxManualBytes : kMaxApiBytes;
-+    bool ok = curlToFile(x.url, none, tmp, 60, kind != EXTRA_IMAGE, cancelled, cap);
-+    if (ok && !(kind == EXTRA_PDF ? looksLikePdf(tmp) : kind == EXTRA_VIDEO ? looksLikeVideo(tmp) : looksLikeImage(tmp))) {
-+        x.offered = false;   // what the service has is not a usable file: treat it as not offered
-+        ok = false;
++    for (const auto& offer : offers) {
++        std::string ext = offer.second;
++        for (auto& c : ext) c = (char)tolower((unsigned char)c);
++        bool extOk = false;
++        for (const char** e = known; *e; e++) if (ext == *e) extOk = true;
++        if (!extOk) ext = known[0];
++        if (ext == "jpeg") ext = "jpg";
++        const std::string dest = x.stem + "." + ext, tmp = dest + ".tmp-" + tmpTag;
++        const Got got = curlToFile(offer.first, {}, tmp, kPictureSecs, kind != EXTRA_IMAGE, cancelled, cap);
++        if (got == Got::Gone) continue;
++        if (got != Got::Yes) return false;
++        const bool usable = kind == EXTRA_PDF ? looksLikePdf(tmp) : kind == EXTRA_VIDEO ? looksLikeVideo(tmp)
++                                              : nanoscrapefetch::pictureThere(tmp);
++        if (!usable) { unlink(tmp.c_str()); continue; }
++        if (rename(tmp.c_str(), dest.c_str()) != 0) { unlink(tmp.c_str()); return false; }
++        for (const char** e = known; *e; e++)
++            if (ext != *e) unlink((x.stem + "." + *e).c_str());
++        x.written = dest;
++        return true;
 +    }
-+    if (!ok || rename(tmp.c_str(), dest.c_str()) != 0) { unlink(tmp.c_str()); return false; }
-+    for (const char** e = known; *e; e++)
-+        if (ext != *e) unlink((x.stem + "." + *e).c_str());
-+    x.written = dest;
-+    return true;
++    x.offered = false;   // the service has no usable file of it: treat it as not offered
++    return false;
 +}
 +
  // ---------------------------------------------------------------------------
  // Region preference + media selection
  // ---------------------------------------------------------------------------
-@@ -338,6 +551,37 @@ static const off_t kHashMaxBytes = 128LL * 1024 * 1024;
+@@ -338,6 +611,37 @@ static const off_t kHashMaxBytes = 128LL * 1024 * 1024;
  // ---------------------------------------------------------------------------
  // ScreenScraper.fr
  // ---------------------------------------------------------------------------
@@ -38640,7 +39312,7 @@ index f80b74c26f9..48c5f55d46d 100644
  static ScrapeOutcome scrapeScreenScraper(const Credentials& cred,
                                           const std::string& romPath,
                                           const std::string& displayName,
-@@ -346,7 +590,9 @@ static ScrapeOutcome scrapeScreenScraper(const Credentials& cred,
+@@ -346,7 +650,9 @@ static ScrapeOutcome scrapeScreenScraper(const Credentials& cred,
                                           const std::string& cacheDir,
                                           const std::string& tmpTag,
                                           const std::string& queryName,
@@ -38651,7 +39323,7 @@ index f80b74c26f9..48c5f55d46d 100644
      ScrapeOutcome r;
      if (cred.ssDevId.empty() || cred.ssDevPw.empty()) {
          r.credMissing = true;
-@@ -354,44 +600,96 @@ static ScrapeOutcome scrapeScreenScraper(const Credentials& cred,
+@@ -354,44 +660,85 @@ static ScrapeOutcome scrapeScreenScraper(const Credentials& cred,
          return r;
      }
      const std::string key   = cacheKey(romPath);
@@ -38671,7 +39343,7 @@ index f80b74c26f9..48c5f55d46d 100644
 +    // as a ROM: search by the game's name instead. So is a file with no CRC (one too big to hash)
 +    // of a system ScreenScraper has no id for: jeuInfos.php needs one of the two.
 +    bool byName = romPath.size() > 4 && romPath.compare(romPath.size() - 4, 4, ".app") == 0;
-+    const std::string crc = byName ? std::string() : crc32File(romPath, kHashMaxBytes);
++    const std::string crc = byName ? std::string() : crc32File(romPath, kHashMaxBytes, cancelled);
 +    if (!byName && plat.ss <= 0 && crc.empty()) byName = true;
  
      std::vector<std::pair<std::string, std::string>> q = {
@@ -38685,7 +39357,7 @@ index f80b74c26f9..48c5f55d46d 100644
 -    std::string crc = crc32File(romPath, kHashMaxBytes);
 -    if (!crc.empty()) q.push_back({"crc", crc});
 -    off_t fsz = 0; if (fileExistsNonEmpty(romPath, &fsz)) q.push_back({"romtaille", std::to_string((long long)fsz)});
-+    const std::string recherche = cleanQueryName(queryName.empty() ? stripExt(baseName(romPath)) : queryName);
++    const std::string recherche = nanoscrapematch::cleanName(queryName.empty() ? stripExt(baseName(romPath)) : queryName);
 +    if (byName) {
 +        q.push_back({"recherche", recherche});
 +    } else {
@@ -38697,21 +39369,23 @@ index f80b74c26f9..48c5f55d46d 100644
 -    if (!curlToFile(curl, "https://api.screenscraper.fr/api2/jeuInfos.php", q, resp, 30)) {
 +    const char* api = byName ? "https://api.screenscraper.fr/api2/jeuRecherche.php"
 +                             : "https://api.screenscraper.fr/api2/jeuInfos.php";
-+    if (!curlToFile(api, q, resp, 30, false, cancelled)) {
++    const std::string body = askApi(api, q, resp, cancelled);
++    if (body.empty()) {
          r.networkFail = true; r.error = trDyn("ScreenScraper request failed"); return r;
      }
-     std::string body = readFile(resp, 2 * 1024 * 1024);
-     unlink(resp.c_str());
+-    std::string body = readFile(resp, 2 * 1024 * 1024);
+-    unlink(resp.c_str());
 -    // ScreenScraper returns a plain-text error (not JSON) on auth / quota / no-game.
-+    // ScreenScraper returns a plain-text error (not JSON) on auth / quota / no-game. Only "not found"
-+    // says the game is unknown; anything else (bad login, quota or thread limits, a server error
-+    // page, a cut-off reply) is a temporary failure, tried again next time.
-     if (body.empty() || (body[0] != '{' && body[0] != '[')) {
+-    if (body.empty() || (body[0] != '{' && body[0] != '[')) {
 -        if (body.find("identifiants") != std::string::npos || body.find("login") != std::string::npos
 -            || body.find("Erreur") != std::string::npos) {
 -            r.networkFail = true;
 -            r.error = std::string(trDyn("ScreenScraper: ")) + (body.size() > 120 ? body.substr(0, 120) : body);
 -        } else {
++    // ScreenScraper returns a plain-text error (not JSON) on auth / quota / no-game. Only "not found"
++    // says the game is unknown; anything else (bad login, quota or thread limits, a server error
++    // page, a cut-off reply) is a temporary failure, tried again next time.
++    if (body[0] != '{' && body[0] != '[') {
 +        if (body.find("non trouv") != std::string::npos) {
 +            r.notFound = true;
              r.error = "No match";
@@ -38736,36 +39410,43 @@ index f80b74c26f9..48c5f55d46d 100644
 +        if (!byName) {
 +            jeu = rp->find("jeu");
 +        } else if (const njson::Value* jeux = rp->find("jeux")) {
-+            // Best match first, but a search also returns games that only share a word: take the
-+            // first whose name is the searched one, or holds it or is held in it. No match is a
-+            // list holding one empty game.
-+            auto key = [](const std::string& t) {
-+                std::string k;
-+                for (unsigned char c : t) if (isalnum(c)) k += (char)tolower(c);
-+                return k;
-+            };
-+            const std::string want = key(recherche);
-+            if (jeux->isArray() && !want.empty())
-+                for (const auto& g : jeux->arr) {
-+                    const njson::Value* noms = g.isObject() ? g.find("noms") : nullptr;
++            // A search also returns games that only share a word, and the first is often another one of a
++            // series: the one whose name is asked for, else the closest. No match is a list holding one
++            // empty game.
++            if (jeux->isArray()) {
++                std::vector<nanoscrapematch::Listed> listed(jeux->arr.size());
++                for (size_t i = 0; i < listed.size(); i++) {
++                    const njson::Value* noms = jeux->arr[i].isObject() ? jeux->arr[i].find("noms") : nullptr;
 +                    if (!noms || !noms->isArray()) continue;
-+                    for (const auto& nm : noms->arr) {
-+                        const std::string k = key(nm.getString("text"));
-+                        if (k == want || (std::min(k.size(), want.size()) >= 4 &&
-+                                          (k.find(want) != std::string::npos || want.find(k) != std::string::npos))) {
-+                            jeu = &g;
-+                            break;
-+                        }
-+                    }
-+                    if (jeu) break;
++                    for (const auto& nm : noms->arr) listed[i].names.push_back(nm.getString("text"));
 +                }
++                const int at = nanoscrapematch::closestGame(recherche, listed, false);
++                if (at >= 0) jeu = &jeux->arr[(size_t)at];
++            }
 +        }
 +    }
 +    if (!jeu || !jeu->isObject()) { r.notFound = true; r.error = "No match"; return r; }
  
      std::vector<std::string> regs = regionOrder(cred.region);
  
-@@ -477,35 +775,39 @@ static ScrapeOutcome scrapeScreenScraper(const Credentials& cred,
+@@ -463,13 +810,9 @@ static ScrapeOutcome scrapeScreenScraper(const Credentials& cred,
+     if (const njson::Value* nt = jeu->find("note")) { std::string v = nt->getString("text"); if (!v.empty()) r.rating = v + "/20"; }
+     if (const njson::Value* ds = jeu->find("dates")) {
+         if (ds->isArray() && !ds->arr.empty()) {
+-            std::string first, picked;
+-            for (const auto& d : ds->arr) {
+-                std::string rg = d.getString("region"), tx = d.getString("text");
+-                if (first.empty()) first = tx;
+-                for (const std::string& want : regs) if (rg == want && picked.empty()) picked = tx;
+-            }
+-            r.releaseDate = picked.empty() ? first : picked;
++            std::vector<std::pair<std::string, std::string>> dates;
++            for (const auto& d : ds->arr) dates.emplace_back(d.getString("region"), d.getString("text"));
++            r.releaseDate = nanoscrapematch::textByRegion(dates, regs);
+         }
+     }
+     if (const njson::Value* dv = jeu->find("developpeur")) r.developer = dv->getString("text");
+@@ -477,110 +820,107 @@ static ScrapeOutcome scrapeScreenScraper(const Credentials& cred,
      htmlUnescape(r.synopsis); htmlUnescape(r.genre); htmlUnescape(r.players);
      htmlUnescape(r.developer); htmlUnescape(r.publisher); htmlUnescape(r.releaseDate);
  
@@ -38775,71 +39456,68 @@ index f80b74c26f9..48c5f55d46d 100644
  
 -    // Pick the best media url among a list of acceptable types, region-preferred.
 -    auto pick = [&](const std::vector<std::string>& types) -> std::string {
-+    // Pick the best medium among a list of acceptable types, region-preferred.
-+    auto pickMedia = [&](const std::vector<std::string>& types) -> const njson::Value* {
-         // First pass: exact type + region preference. Second pass: type, any region.
-         for (const std::string& want : regs) {
-             for (const std::string& ty : types)
-                 for (const auto& m : medias->arr) {
-                     if (m.getString("type") != ty) continue;
-                     if (m.getString("region") != want) continue;
+-        // First pass: exact type + region preference. Second pass: type, any region.
+-        for (const std::string& want : regs) {
+-            for (const std::string& ty : types)
+-                for (const auto& m : medias->arr) {
+-                    if (m.getString("type") != ty) continue;
+-                    if (m.getString("region") != want) continue;
 -                    std::string u = m.getString("url");
 -                    if (!u.empty()) return u;
-+                    if (!m.getString("url").empty()) return &m;
-                 }
-         }
-         for (const std::string& ty : types)
-             for (const auto& m : medias->arr) {
-                 if (m.getString("type") != ty) continue;
+-                }
+-        }
+-        for (const std::string& ty : types)
+-            for (const auto& m : medias->arr) {
+-                if (m.getString("type") != ty) continue;
 -                std::string u = m.getString("url");
 -                if (!u.empty()) return u;
-+                if (!m.getString("url").empty()) return &m;
-             }
+-            }
 -        return std::string();
-+        return nullptr;
-+    };
-+    auto pick = [&](const std::vector<std::string>& types) -> std::string {
-+        const njson::Value* m = pickMedia(types);
-+        return m ? m->getString("url") : std::string();
+-    };
+-
+-    auto download = [&](const std::string& url, const std::string& destFinal) -> bool {
+-        if (url.empty()) return false;
+-        std::string tmp = destFinal + ".tmp-" + tmpTag;
+-        std::vector<std::pair<std::string, std::string>> none;
+-        if (!curlToFile(curl, url, none, tmp, 60)) return false;
+-        if (!looksLikeImage(tmp)) { unlink(tmp.c_str()); return false; }
+-        if (rename(tmp.c_str(), destFinal.c_str()) != 0) { unlink(tmp.c_str()); return false; }
+-        return true;
++    std::vector<nanoscrapematch::Medium> all;
++    for (const auto& m : medias->arr) {
++        nanoscrapematch::Medium e;
++        e.type = m.getString("type");
++        e.region = m.getString("region");
++        e.url = m.getString("url");
++        e.format = m.getString("format");
++        all.push_back(std::move(e));
++    }
++    auto urls = [&](const std::vector<std::string>& types) {
++        std::vector<std::string> out;
++        for (size_t i : nanoscrapematch::mediaOrder(all, types, regs)) out.push_back(all[i].url);
++        return out;
      };
  
--    auto download = [&](const std::string& url, const std::string& destFinal) -> bool {
-+    auto download = [&](const std::string& url, const std::string& destFinal, const char* what) -> bool {
-         if (url.empty()) return false;
-         std::string tmp = destFinal + ".tmp-" + tmpTag;
-         std::vector<std::pair<std::string, std::string>> none;
--        if (!curlToFile(curl, url, none, tmp, 60)) return false;
-+        Downloading d(what);
-+        if (!curlToFile(url, none, tmp, 60, false, cancelled)) return false;
-         if (!looksLikeImage(tmp)) { unlink(tmp.c_str()); return false; }
-         if (rename(tmp.c_str(), destFinal.c_str()) != 0) { unlink(tmp.c_str()); return false; }
-         return true;
-@@ -514,16 +816,40 @@ static ScrapeOutcome scrapeScreenScraper(const Credentials& cred,
-     if (wantBox) {
-         // Cover = box-2D (es-de media_cover); 3D box is the fallback.
-         std::string u = pick({"box-2D", "box-3D"});
+-    if (wantBox) {
+-        // Cover = box-2D (es-de media_cover); 3D box is the fallback.
+-        std::string u = pick({"box-2D", "box-3D"});
 -        if (download(u, cacheDir + "/" + key + ".box.png")) r.boxFile = cacheDir + "/" + key + ".box.png";
-+        const std::string to = dest.box.empty() ? cacheDir + "/" + key + ".box.png" : dest.box;
-+        const std::string have = existingArt(dest.box, dest.keep);
-+        if (!have.empty()) { r.boxFile = have; r.kept |= 1; }
-+        else {
-+            if (!dest.box.empty()) mkdirsFor(to);
-+            if (download(u, to, "Cover")) { r.boxFile = to; dropOtherArt(dest.box); }
-+        }
-     }
-     if (wantFan) {
-         // Background = fanart (es-de media_fanart); fall back to an in-game
-         // screenshot then the title screen when no dedicated fanart exists.
-         std::string u = pick({"fanart", "ss", "sstitle"});
+-    }
+-    if (wantFan) {
+-        // Background = fanart (es-de media_fanart); fall back to an in-game
+-        // screenshot then the title screen when no dedicated fanart exists.
+-        std::string u = pick({"fanart", "ss", "sstitle"});
 -        if (download(u, cacheDir + "/" + key + ".fan.jpg")) r.fanFile = cacheDir + "/" + key + ".fan.jpg";
-+        const std::string to = dest.fan.empty() ? cacheDir + "/" + key + ".fan.jpg" : dest.fan;
-+        const std::string have = existingArt(dest.fan, dest.keep);
-+        if (!have.empty()) { r.fanFile = have; r.kept |= 2; }
-+        else {
-+            if (!dest.fan.empty()) mkdirsFor(to);
-+            if (download(u, to, "Fan Art")) { r.fanFile = to; dropOtherArt(dest.fan); }
-+        }
-+    }
++    bool unreachable = false;
++    // Cover = box-2D (es-de media_cover); 3D box is the fallback.
++    if (wantBox)
++        unreachable |= takeArt(urls({"box-2D", "box-3D"}), dest.box, cacheDir + "/" + key + ".box.png", dest.keep, 1,
++                               tmpTag, cancelled, &r);
++    // Background = fanart (es-de media_fanart); fall back to an in-game screenshot then the title screen when
++    // no dedicated fanart exists.
++    if (wantFan)
++        unreachable |= takeArt(urls({"fanart", "ss", "sstitle"}), dest.fan, cacheDir + "/" + key + ".fan.jpg",
++                               dest.keep, 2, tmpTag, cancelled, &r);
 +    if (extras) {
 +        for (auto& x : *extras) {
 +            std::vector<std::string> types;
@@ -38850,57 +39528,116 @@ index f80b74c26f9..48c5f55d46d 100644
 +                types.push_back(list.substr(s, c - s));
 +                s = c + 1;
 +            }
-+            if (const njson::Value* m = pickMedia(types)) offerExtraMedia(x, m->getString("url"), m->getString("format"));
++            std::vector<std::pair<std::string, std::string>> offers;
++            for (size_t i : nanoscrapematch::mediaOrder(all, types, regs)) offers.emplace_back(all[i].url, all[i].format);
++            offerExtraMedia(x, std::move(offers));
 +        }
      }
      r.ok = !r.boxFile.empty() || !r.fanFile.empty();
 -    if (!r.ok && r.error.empty()) r.error = "No usable media";
++    if (unreachable && !r.ok) { r.networkFail = true; r.error = trDyn("ScreenScraper request failed"); }
      return r;
  }
  
-@@ -532,7 +858,7 @@ static ScrapeOutcome scrapeScreenScraper(const Credentials& cred,
+ // ---------------------------------------------------------------------------
+ // TheGamesDB resource maps (genre / developer / publisher id -> name). The game
  // records reference these by numeric id; the names live in three separate static
- // lists. We fetch them ONCE per scrape (the first TheGamesDB game), cache them in
- // a file-static, and free them when the worker finishes (freeTgdbResources, called
+-// lists. We fetch them ONCE per scrape (the first TheGamesDB game), cache them in
+-// a file-static, and free them when the worker finishes (freeTgdbResources, called
 -// from the scrape worker). The scrape worker is single-threaded and only one scrape
-+// from the scrape worker). TheGamesDB jobs run on one thread and only one scrape
- // runs at a time, so no locking is needed. Nothing is held at idle.
+-// runs at a time, so no locking is needed. Nothing is held at idle.
++// lists. Each is fetched ONCE per scrape (at the first TheGamesDB game that has such
++// an id; tried at most three times when it fails), cached in a file-static, and freed
++// when the worker finishes (freeTgdbResources, called from the scrape worker). TheGamesDB
++// jobs run on one thread and only one scrape runs at a time, so no locking is needed.
++// Nothing is held at idle.
  // ---------------------------------------------------------------------------
  namespace {
-@@ -544,12 +870,12 @@ TgdbResMaps gTgdbRes;
+-struct TgdbResMaps {
+-    std::map<int, std::string> genre, developer, publisher;
++struct TgdbResMap {
++    std::map<int, std::string> names;
++    int tries = 0;
+     bool loaded = false;
+ };
+-TgdbResMaps gTgdbRes;
++TgdbResMap gTgdbGenres, gTgdbDevelopers, gTgdbPublishers;
  
  // Fetch one resource endpoint (Genres/Developers/Publishers) and fold its
- // {idstr:{id,name}} object into id->name.
+-// {idstr:{id,name}} object into id->name.
 -void loadTgdbResMap(const char* curl, const std::string& key, const char* endpoint,
-+void loadTgdbResMap(const std::string& key, const char* endpoint,
++// {idstr:{id,name}} object into id->name. false: no usable answer.
++bool loadTgdbResMap(const std::string& key, const char* endpoint,
                      const char* member, const std::string& resp,
 -                    std::map<int, std::string>& out) {
 +                    std::map<int, std::string>& out, const std::function<bool()>& cancelled) {
      std::vector<std::pair<std::string, std::string>> q = {{"apikey", key}};
      std::string url = std::string("https://api.thegamesdb.net/v1/") + endpoint;
 -    if (!curlToFile(curl, url, q, resp, 30)) return;
-+    if (!curlToFile(url, q, resp, 30, false, cancelled)) return;
-     std::string body = readFile(resp, 4 * 1024 * 1024);
-     unlink(resp.c_str());
+-    std::string body = readFile(resp, 4 * 1024 * 1024);
+-    unlink(resp.c_str());
++    const std::string body = askApi(url, q, resp, cancelled);
      njson::Value root;
-@@ -564,12 +890,12 @@ void loadTgdbResMap(const char* curl, const std::string& key, const char* endpoi
+-    if (body.empty() || !njson::parse(body, &root)) return;
++    if (body.empty() || !njson::parse(body, &root)) return false;
+     const njson::Value* data = root.find("data");
+     const njson::Value* m = data ? data->find(member) : nullptr;
+-    if (!m || !m->isObject()) return;
++    if (!m || !m->isObject()) return false;
+     for (const auto& kv : m->obj) {
+         int id = kv.second.getInt("id", -1);
+         std::string nm = kv.second.getString("name");
+         if (id >= 0 && !nm.empty()) out[id] = nm;
      }
++    return true;
  }
  
 -void ensureTgdbResMaps(const char* curl, const std::string& key, const std::string& resp) {
-+void ensureTgdbResMaps(const std::string& key, const std::string& resp, const std::function<bool()>& cancelled) {
-     if (gTgdbRes.loaded) return;
-     gTgdbRes.loaded = true;   // set first: a failed fetch is not retried per ROM
+-    if (gTgdbRes.loaded) return;
+-    gTgdbRes.loaded = true;   // set first: a failed fetch is not retried per ROM
 -    loadTgdbResMap(curl, key, "Genres",     "genres",     resp, gTgdbRes.genre);
 -    loadTgdbResMap(curl, key, "Developers", "developers", resp, gTgdbRes.developer);
 -    loadTgdbResMap(curl, key, "Publishers", "publishers", resp, gTgdbRes.publisher);
-+    loadTgdbResMap(key, "Genres",     "genres",     resp, gTgdbRes.genre, cancelled);
-+    loadTgdbResMap(key, "Developers", "developers", resp, gTgdbRes.developer, cancelled);
-+    loadTgdbResMap(key, "Publishers", "publishers", resp, gTgdbRes.publisher, cancelled);
+-}
+-
+-// Map the first known id in a game's int-array field to its resource name.
+-std::string firstResName(const njson::Value* game, const char* field,
+-                         const std::map<int, std::string>& m) {
++// The name of the first known id in a game's int-array field (which is also the list's name in the
++// endpoint's answer). The list is only asked for when the game has such an id.
++std::string tgdbResName(const njson::Value* game, const char* field, const char* endpoint, TgdbResMap& map,
++                        const std::string& key, const std::string& resp, const std::function<bool()>& cancelled) {
+     const njson::Value* a = game ? game->find(field) : nullptr;
+-    if (!a || !a->isArray()) return "";
++    if (!a || !a->isArray() || a->arr.empty()) return "";
++    if (!map.loaded && map.tries < 3) {
++        map.tries++;
++        map.loaded = loadTgdbResMap(key, endpoint, field, resp, map.names, cancelled);
++    }
+     for (const auto& e : a->arr) {
+         if (!e.isNumber()) continue;
+-        auto it = m.find(e.asInt());
+-        if (it != m.end()) return it->second;
++        auto it = map.names.find(e.asInt());
++        if (it != map.names.end()) return it->second;
+     }
+     return "";
+ }
+@@ -589,10 +929,9 @@ std::string firstResName(const njson::Value* game, const char* field,
+ // Free the cached TheGamesDB resource maps (called by the scrape worker on finish so
+ // nothing lingers at idle). Idempotent.
+ void freeTgdbResources() {
+-    gTgdbRes.genre.clear();
+-    gTgdbRes.developer.clear();
+-    gTgdbRes.publisher.clear();
+-    gTgdbRes.loaded = false;
++    gTgdbGenres = TgdbResMap();
++    gTgdbDevelopers = TgdbResMap();
++    gTgdbPublishers = TgdbResMap();
  }
  
- // Map the first known id in a game's int-array field to its resource name.
-@@ -606,7 +932,9 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
+ // ---------------------------------------------------------------------------
+@@ -606,7 +945,9 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
                                        const std::string& cacheDir,
                                        const std::string& tmpTag,
                                        const std::string& queryName,
@@ -38911,7 +39648,7 @@ index f80b74c26f9..48c5f55d46d 100644
      ScrapeOutcome r;
      if (cred.tgdbKey.empty()) {
          r.credMissing = true;
-@@ -614,7 +942,7 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
+@@ -614,42 +955,56 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
          return r;
      }
      const std::string key   = cacheKey(romPath);
@@ -38920,16 +39657,34 @@ index f80b74c26f9..48c5f55d46d 100644
      // A user title override drives the name query (still cleaned of region/version
      // tags); otherwise the filename stem as before.
      const std::string qname = queryName.empty()
-@@ -629,7 +957,7 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
+-        ? cleanQueryName(stripExt(baseName(romPath)))
+-        : cleanQueryName(queryName);
++        ? nanoscrapematch::cleanName(stripExt(baseName(romPath)))
++        : nanoscrapematch::cleanName(queryName);
+ 
+     // 1) ByGameName -> game id. fields includes "platform" so we can prefer a
+-    // result on the requested platform; filter[platform] also narrows server-side.
++    // result on the requested platform; filter[platform] also narrows server-side. "alternates" are a
++    // game's other names, which the search matches too.
+     std::vector<std::pair<std::string, std::string>> q = {
+         {"apikey", cred.tgdbKey},
+-        {"fields", "players,publishers,developers,genres,overview,platform,rating,release_date"},
++        {"fields", "players,publishers,developers,genres,overview,platform,rating,release_date,alternates"},
          {"name", qname},
      };
      if (plat.tgdb > 0) q.push_back({"filter[platform]", std::to_string(plat.tgdb)});
 -    if (!curlToFile(curl, "https://api.thegamesdb.net/v1/Games/ByGameName", q, resp, 30)) {
-+    if (!curlToFile("https://api.thegamesdb.net/v1/Games/ByGameName", q, resp, 30, false, cancelled)) {
++    const std::string body = askApi("https://api.thegamesdb.net/v1/Games/ByGameName", q, resp, cancelled);
++    if (body.empty()) {
          r.networkFail = true; r.error = trDyn("TheGamesDB request failed"); return r;
      }
-     std::string body = readFile(resp, 2 * 1024 * 1024);
-@@ -641,7 +969,12 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
+-    std::string body = readFile(resp, 2 * 1024 * 1024);
+-    unlink(resp.c_str());
+     njson::Value root;
+-    if (body.empty() || !njson::parse(body, &root)) { r.networkFail = true; r.error = trDyn("TheGamesDB: bad response"); return r; }
++    if (!njson::parse(body, &root)) { r.networkFail = true; r.error = trDyn("TheGamesDB: bad response"); return r; }
+     int code = root.getInt("code", 0);
+     if (code == 403 || code == 401) { r.networkFail = true; r.error = trDyn("TheGamesDB: invalid API key"); return r; }
  
      const njson::Value* data = root.find("data");
      const njson::Value* games = data ? data->find("games") : nullptr;
@@ -38942,16 +39697,41 @@ index f80b74c26f9..48c5f55d46d 100644
 +    }
  
      int gameId = -1;
-     // Prefer a game on the requested platform; otherwise the first result.
-@@ -662,12 +995,14 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
+-    // Prefer a game on the requested platform; otherwise the first result.
+-    const njson::Value* gsel = nullptr;
+-    if (plat.tgdb > 0)
+-        for (const auto& g : games->arr)
+-            if (g.getInt("platform", -1) == plat.tgdb) { gsel = &g; break; }
+-    if (!gsel) gsel = &games->arr[0];
++    // The game whose name is asked for, else the closest, on the requested platform before any other. The
++    // first result is often another one of a series (Sonic 2 for Sonic): it is no match for being first.
++    std::vector<nanoscrapematch::Listed> listed(games->arr.size());
++    for (size_t i = 0; i < listed.size(); i++) {
++        const njson::Value& g = games->arr[i];
++        listed[i].system = plat.tgdb <= 0 || g.getInt("platform", -1) == plat.tgdb;
++        listed[i].names.push_back(g.getString("game_title"));
++        const njson::Value* alternates = g.find("alternates");
++        if (alternates && alternates->isArray())
++            for (const auto& a : alternates->arr)
++                if (a.isString()) listed[i].names.push_back(a.str);
++    }
++    const int at = nanoscrapematch::closestGame(qname, listed, true);
++    if (at < 0) { r.notFound = true; r.error = "No match"; return r; }
++    const njson::Value* gsel = &games->arr[(size_t)at];
+     gameId = gsel->getInt("id", -1);
+     r.title = gsel->getString("game_title");
+     if (gameId < 0) { r.error = "No match"; return r; }
+@@ -662,12 +1017,13 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
      r.rating = gsel->getString("rating");
      r.releaseDate = gsel->getString("release_date");
      if (r.releaseDate.size() > 10) r.releaseDate = r.releaseDate.substr(0, 10);
 -    ensureTgdbResMaps(curl, cred.tgdbKey, resp);
-+    ensureTgdbResMaps(cred.tgdbKey, resp, cancelled);
-     r.genre     = firstResName(gsel, "genres",     gTgdbRes.genre);
-     r.developer = firstResName(gsel, "developers", gTgdbRes.developer);
-     r.publisher = firstResName(gsel, "publishers", gTgdbRes.publisher);
+-    r.genre     = firstResName(gsel, "genres",     gTgdbRes.genre);
+-    r.developer = firstResName(gsel, "developers", gTgdbRes.developer);
+-    r.publisher = firstResName(gsel, "publishers", gTgdbRes.publisher);
++    r.genre     = tgdbResName(gsel, "genres",     "Genres",     gTgdbGenres,     cred.tgdbKey, resp, cancelled);
++    r.developer = tgdbResName(gsel, "developers", "Developers", gTgdbDevelopers, cred.tgdbKey, resp, cancelled);
++    r.publisher = tgdbResName(gsel, "publishers", "Publishers", gTgdbPublishers, cred.tgdbKey, resp, cancelled);
      htmlUnescape(r.synopsis); htmlUnescape(r.rating);
      htmlUnescape(r.genre); htmlUnescape(r.developer); htmlUnescape(r.publisher);
 +    // A lookup for the metadata alone (scrapeRom's metaOnly): no images request.
@@ -38959,81 +39739,94 @@ index f80b74c26f9..48c5f55d46d 100644
  
      // 2) Images -> boxart + fanart filenames. es-de fetches all image types and
      // filters client-side (no filter[type]) so screenshot/titlescreen remain as
-@@ -675,7 +1010,7 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
+@@ -675,13 +1031,12 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
      std::vector<std::pair<std::string, std::string>> q2 = {
          {"apikey", cred.tgdbKey}, {"games_id", std::to_string(gameId)},
      };
 -    if (!curlToFile(curl, "https://api.thegamesdb.net/v1/Games/Images", q2, resp, 30)) {
-+    if (!curlToFile("https://api.thegamesdb.net/v1/Games/Images", q2, resp, 30, false, cancelled)) {
++    const std::string body2 = askApi("https://api.thegamesdb.net/v1/Games/Images", q2, resp, cancelled);
++    if (body2.empty()) {
          r.networkFail = true; r.error = trDyn("TheGamesDB images request failed"); return r;
      }
-     std::string body2 = readFile(resp, 2 * 1024 * 1024);
-@@ -698,6 +1033,7 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
+-    std::string body2 = readFile(resp, 2 * 1024 * 1024);
+-    unlink(resp.c_str());
+     njson::Value root2;
+-    if (body2.empty() || !njson::parse(body2, &root2)) { r.networkFail = true; r.error = trDyn("TheGamesDB: bad images response"); return r; }
++    if (!njson::parse(body2, &root2)) { r.networkFail = true; r.error = trDyn("TheGamesDB: bad images response"); return r; }
+     const njson::Value* d2 = root2.find("data");
+     if (!d2) { r.error = "No media"; return r; }
+     std::string base;
+@@ -698,56 +1053,94 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
          if (byId && byId->isArray()) arr = byId;
          else if (!images->obj.empty() && images->obj[0].second.isArray()) arr = &images->obj[0].second;
      }
 +    r.matched = true;
      if (base.empty() || !arr) { r.error = "No media"; return r; }
  
-     auto findImg = [&](const char* type, const char* sidePref) -> std::string {
-@@ -712,11 +1048,12 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
-         return anyType;
+-    auto findImg = [&](const char* type, const char* sidePref) -> std::string {
+-        std::string anyType;
++    // Every image of a type: those of the side asked for first, any other after them.
++    auto findImg = [&](const char* type, const char* sidePref) {
++        std::vector<std::string> out, rest;
+         for (const auto& im : arr->arr) {
+-            if (im.getString("type") != type) continue;
+-            std::string fn = im.getString("filename");
+-            if (fn.empty()) continue;
+-            if (sidePref && im.getString("side") == sidePref) return base + fn;
+-            if (anyType.empty()) anyType = base + fn;
++            const std::string fn = im.getString("filename");
++            if (fn.empty() || im.getString("type") != type) continue;
++            (!sidePref || im.getString("side") == sidePref ? out : rest).push_back(base + fn);
+         }
+-        return anyType;
+-    };
+-
+-    auto download = [&](const std::string& url, const std::string& destFinal) -> bool {
+-        if (url.empty()) return false;
+-        std::string tmp = destFinal + ".tmp-" + tmpTag;
+-        std::vector<std::pair<std::string, std::string>> none;
+-        if (!curlToFile(curl, url, none, tmp, 60)) return false;
+-        if (!looksLikeImage(tmp)) { unlink(tmp.c_str()); return false; }
+-        if (rename(tmp.c_str(), destFinal.c_str()) != 0) { unlink(tmp.c_str()); return false; }
+-        return true;
++        out.insert(out.end(), rest.begin(), rest.end());
++        if (out.size() > 4) out.resize(4);
++        return out;
      };
  
--    auto download = [&](const std::string& url, const std::string& destFinal) -> bool {
-+    auto download = [&](const std::string& url, const std::string& destFinal, const char* what) -> bool {
-         if (url.empty()) return false;
-         std::string tmp = destFinal + ".tmp-" + tmpTag;
-         std::vector<std::pair<std::string, std::string>> none;
--        if (!curlToFile(curl, url, none, tmp, 60)) return false;
-+        Downloading d(what);
-+        if (!curlToFile(url, none, tmp, 60, false, cancelled)) return false;
-         if (!looksLikeImage(tmp)) { unlink(tmp.c_str()); return false; }
-         if (rename(tmp.c_str(), destFinal.c_str()) != 0) { unlink(tmp.c_str()); return false; }
-         return true;
-@@ -724,30 +1061,91 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
- 
-     if (wantBox) {
-         std::string u = findImg("boxart", "front");
+-    if (wantBox) {
+-        std::string u = findImg("boxart", "front");
 -        if (download(u, cacheDir + "/" + key + ".box.png")) r.boxFile = cacheDir + "/" + key + ".box.png";
-+        const std::string to = dest.box.empty() ? cacheDir + "/" + key + ".box.png" : dest.box;
-+        const std::string have = existingArt(dest.box, dest.keep);
-+        if (!have.empty()) { r.boxFile = have; r.kept |= 1; }
-+        else {
-+            if (!dest.box.empty()) mkdirsFor(to);
-+            if (download(u, to, "Cover")) { r.boxFile = to; dropOtherArt(dest.box); }
-+        }
-     }
-     if (wantFan) {
-         std::string u = findImg("fanart", nullptr);
+-    }
+-    if (wantFan) {
+-        std::string u = findImg("fanart", nullptr);
 -        if (download(u, cacheDir + "/" + key + ".fan.jpg")) r.fanFile = cacheDir + "/" + key + ".fan.jpg";
-+        const std::string to = dest.fan.empty() ? cacheDir + "/" + key + ".fan.jpg" : dest.fan;
-+        const std::string have = existingArt(dest.fan, dest.keep);
-+        if (!have.empty()) { r.fanFile = have; r.kept |= 2; }
-+        else {
-+            if (!dest.fan.empty()) mkdirsFor(to);
-+            if (download(u, to, "Fan Art")) { r.fanFile = to; dropOtherArt(dest.fan); }
-+        }
-+    }
++    bool unreachable = false;
++    if (wantBox)
++        unreachable |= takeArt(findImg("boxart", "front"), dest.box, cacheDir + "/" + key + ".box.png", dest.keep, 1,
++                               tmpTag, cancelled, &r);
++    if (wantFan)
++        unreachable |= takeArt(findImg("fanart", nullptr), dest.fan, cacheDir + "/" + key + ".fan.jpg", dest.keep, 2,
++                               tmpTag, cancelled, &r);
 +    if (extras) {
 +        for (auto& x : *extras) {
 +            const ExtraMediaType& t = kExtraMedia[x.type];
 +            if (!t.tgdbType) continue;
-+            std::string fn;
++            std::vector<std::pair<std::string, std::string>> offers;
 +            for (const auto& im : arr->arr) {
 +                if (im.getString("type") != t.tgdbType) continue;
 +                if (t.tgdbSide && im.getString("side") != t.tgdbSide) continue;
-+                fn = im.getString("filename");
-+                if (!fn.empty()) break;
++                const std::string fn = im.getString("filename");
++                if (fn.empty() || offers.size() >= 4) continue;
++                const size_t dot = fn.find_last_of('.');
++                offers.emplace_back(base + fn, dot == std::string::npos ? std::string() : fn.substr(dot + 1));
 +            }
-+            if (fn.empty()) continue;
-+            size_t dot = fn.find_last_of('.');
-+            std::string ext = (dot == std::string::npos) ? std::string() : fn.substr(dot + 1);
-+            offerExtraMedia(x, base + fn, ext);
++            offerExtraMedia(x, std::move(offers));
 +        }
      }
      r.ok = !r.boxFile.empty() || !r.fanFile.empty();
 -    if (!r.ok && r.error.empty()) r.error = "No usable media";
++    if (unreachable && !r.ok) { r.networkFail = true; r.error = trDyn("TheGamesDB images request failed"); }
      return r;
  }
  
@@ -39048,9 +39841,7 @@ index f80b74c26f9..48c5f55d46d 100644
 +        {"softname", cred.ssSoftname.empty() ? std::string("gammaos-nano") : cred.ssSoftname},
 +        {"output", "json"}, {"ssid", cred.ssUser}, {"sspassword", cred.ssPass},
 +    };
-+    if (!curlToFile("https://api.screenscraper.fr/api2/ssuserInfos.php", q, resp, 30, false, cancelled)) return 1;
-+    const std::string body = readFile(resp, 256 * 1024);
-+    unlink(resp.c_str());
++    const std::string body = askApi("https://api.screenscraper.fr/api2/ssuserInfos.php", q, resp, cancelled);
 +    njson::Value root;
 +    if (body.empty() || body[0] != '{' || !njson::parse(body, &root)) return 1;
 +    const njson::Value* rp = root.find("response");
@@ -39091,10 +39882,10 @@ index f80b74c26f9..48c5f55d46d 100644
  
  } // namespace nanoscraper
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoScraper.h b/frameworks/base/cmds/gammaos-nano/NanoScraper.h
-index 7b4e9412c26..717fa4fec1f 100644
+index 7b4e9412c26..749de0223c8 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoScraper.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoScraper.h
-@@ -13,18 +13,20 @@
+@@ -13,18 +13,23 @@
   */
  
  // Boxart / cover scraper engine for GammaOS Nano. Self-contained (no GL): fetches
@@ -39107,19 +39898,22 @@ index 7b4e9412c26..717fa4fec1f 100644
  // account, or a TheGamesDB API key); the engine reports a clear error when they
 -// are missing. The caller (NanoMenuScraper.cpp) runs scrapeRom() on a worker
 -// thread and consumes the written files on the render thread.
-+// are missing. The caller (NanoMenuScraper.cpp) runs scrapeRom() on worker
-+// threads and consumes the written files on the render thread.
++// are missing. The scrape service (NanoScrapeWorker.cpp) runs scrapeRom() on its
++// threads: TheGamesDB games on one thread only, ScreenScraper's on as many as the
++// account allows. The homes only queue games and read what it wrote.
  
  #ifndef GAMMAOS_NANO_SCRAPER_H
  #define GAMMAOS_NANO_SCRAPER_H
  
++#include <cstring>
 +#include <functional>
  #include <string>
++#include <utility>
 +#include <vector>
  
  namespace android {
  namespace nanoscraper {
-@@ -64,8 +66,37 @@ PlatformIds platformForSystem(const std::string& romDir,
+@@ -64,8 +69,39 @@ PlatformIds platformForSystem(const std::string& romDir,
                                const std::string& name,
                                const std::string& manualSsId);
  
@@ -39140,12 +39934,14 @@ index 7b4e9412c26..717fa4fec1f 100644
 +
 +// One extra medium to fetch for a game: the kExtraMedia index and the destination path without its
 +// extension (the service's file format picks it). scrapeRom sets offered, with the url and format,
-+// when the service has the medium; fetchExtraMedia sets written when the file is saved.
++// when the service has the medium, and the others it has to try in turn when that one is not there;
++// fetchExtraMedia sets written when the file is saved.
 +struct ExtraMediaJob {
 +    int type = 0;
 +    std::string stem;
 +    bool offered = false;
 +    std::string url, ext;
++    std::vector<std::pair<std::string, std::string>> others;   // url and format
 +    std::string written;
 +};
 +
@@ -39158,7 +39954,7 @@ index 7b4e9412c26..717fa4fec1f 100644
      bool networkFail = false;   // could not reach / authenticate the API
      bool credMissing = false;   // required credentials are not configured
      std::string title;          // matched game title (best effort)
-@@ -83,16 +114,55 @@ struct ScrapeOutcome {
+@@ -83,16 +119,55 @@ struct ScrapeOutcome {
  };
  
  // Scrape one ROM. Writes "<key>.box.png" / "<key>.fan.jpg" into cacheDir (key =
@@ -39183,14 +39979,14 @@ index 7b4e9412c26..717fa4fec1f 100644
 +// ("" = none, or keep is off).
 +std::string existingArt(const std::string& to, bool keep);
 +
-+// /storage/<volume> or /mnt/media_rw/<volume>: never made by a mkdir (with the card out that would
-+// put a folder where the card mounts).
++// /storage/<volume>, /mnt/media_rw/<volume> or a network share's /mnt/shares/<name>: never made by a mkdir
++// (with the card out or the share away that would put a folder where it mounts).
 +inline bool isVolumeRoot(const std::string& p) {
-+    for (const char* pre : {"/storage/", "/mnt/media_rw/"}) {
++    for (const char* pre : {"/storage/", "/mnt/media_rw/", "/mnt/shares/"}) {
 +        const size_t n = strlen(pre);
-+        if (p.compare(0, n, pre) == 0 && p.find('/', n) == std::string::npos) return true;
++        if (p + "/" == pre || (p.compare(0, n, pre) == 0 && p.find('/', n) == std::string::npos)) return true;
 +    }
-+    return p == "/storage" || p == "/mnt/media_rw";
++    return false;
 +}
  ScrapeOutcome scrapeRom(Engine engine, const Credentials& cred,
                          const std::string& romPath, const std::string& displayName,
@@ -39217,7 +40013,7 @@ index 7b4e9412c26..717fa4fec1f 100644
  
  // Stable 64-bit FNV-1a hex key for a rom path (cache filename stem).
  std::string cacheKey(const std::string& romPath);
-@@ -102,6 +172,11 @@ std::string cacheKey(const std::string& romPath);
+@@ -102,6 +177,11 @@ std::string cacheKey(const std::string& romPath);
  // calls this when it finishes so nothing is held at idle. Idempotent.
  void freeTgdbResources();
  

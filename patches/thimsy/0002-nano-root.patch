@@ -46488,7 +46488,7 @@ index 00000000000..0769852f53c
 +}  // namespace nanovideo
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoFileJob.cpp b/frameworks/base/cmds/gammaos-nano/NanoFileJob.cpp
 new file mode 100644
-index 00000000000..cb30a9115a5
+index 00000000000..3ea80ce5d12
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoFileJob.cpp
 @@ -0,0 +1,1396 @@
@@ -46538,7 +46538,7 @@ index 00000000000..cb30a9115a5
 +#include <thread>
 +#include <unordered_map>
 +
-+#include "NanoScraper.h"   // isVolumeRoot (needs <string.h> first)
++#include "NanoScraper.h"   // isVolumeRoot
 +
 +namespace android {
 +namespace nanofilejob {
