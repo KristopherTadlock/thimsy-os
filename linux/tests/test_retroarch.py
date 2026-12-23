@@ -169,8 +169,12 @@ class Patches(unittest.TestCase):
         self.assertLess(init.index("drm_thimsy_turn_begin(fd);"), init.index("drm_get_resources(fd)"))
         (free,) = [h for h in ctx if "drm_thimsy_turn_end(drm->fd, false);" in h]
         self.assertLess(free.index("drm_restore_crtc();"), free.index("drm_thimsy_turn_end(drm->fd, false);"))
-        # The way back: every failure of the mode set reads the output again and starts over, once.
-        self.assertIn("   if (gfx_ctx_drm_unturn(drm))\n      goto again;", added)
+        # The way back: every failure of the mode set reads the output again and starts over, once, asking for the
+        # panel's own size (the one it was given came from the turned modes, and the panel lists no such mode).
+        back = added[added.index("   if (gfx_ctx_drm_unturn(drm))\n"):]
+        steps = [back.index(s) for s in ("if (settings->uints.video_rotation % 2)", "width          = height;",
+                                         "height         = asked;", "goto again;")]
+        self.assertEqual(steps, sorted(steps))
         self.assertIn("drm_thimsy_turn_end(g_drm_fd, true);", added)
 
     def test_what_lies_on_its_side_is_left_out(self):

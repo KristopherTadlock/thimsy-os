@@ -34,11 +34,11 @@ Signed-off-by: Thimsy <thimsy@users.noreply.github.com>
  command.c                     |   6 ++
  gfx/common/drm_common.c       | 137 +++++++++++++++++++++++++++++++++++++++---
  gfx/common/drm_common.h       |  14 +++++
- gfx/drivers_context/drm_ctx.c | 104 ++++++++++++++++++++++++++++----
+ gfx/drivers_context/drm_ctx.c | 113 ++++++++++++++++++++++++++++++----
  gfx/video_driver.c            |   4 +-
  input/input_driver.c          |   4 +-
  retroarch.c                   |   3 +
- 7 files changed, 248 insertions(+), 24 deletions(-)
+ 7 files changed, 257 insertions(+), 24 deletions(-)
 
 diff --git a/command.c b/command.c
 --- a/command.c
@@ -413,12 +413,21 @@ diff --git a/gfx/drivers_context/drm_ctx.c b/gfx/drivers_context/drm_ctx.c
  
     if ((ret  = drmModeSetCrtc(g_drm_fd,
           g_crtc_id, fb->fb_id, 0, 0, &g_connector_id, 1, g_drm_mode)) < 0)
-@@ -914,6 +992,8 @@ static bool gfx_ctx_drm_set_video_mode(void *data,
+@@ -914,6 +992,17 @@ static bool gfx_ctx_drm_set_video_mode(void *data,
     return true;
  
  error:
 +   if (gfx_ctx_drm_unturn(drm))
++   {
++      /* The size asked for was read from the turned modes. */
++      if (settings->uints.video_rotation % 2)
++      {
++         unsigned asked = width;
++         width          = height;
++         height         = asked;
++      }
 +      goto again;
++   }
     gfx_ctx_drm_destroy_resources(drm);
     RARCH_ERR("[KMS] Error when switching mode.\n");
  
