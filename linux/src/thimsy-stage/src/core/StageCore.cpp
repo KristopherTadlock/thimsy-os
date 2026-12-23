@@ -191,6 +191,9 @@ Acts StageCore::resetOverlay(Ms now, const std::string& why) {
     if (overlay_.running()) {
         killPending_ = true;
         out.push_back(Act::signalOverlay(SIGKILL));
+    } else if (setup_.overlay) {
+        // Between two crashes, or given up: a player who asks for the menu gets another try at once.
+        overlay_.startNow(now);
     }
     return out;
 }

@@ -29,7 +29,8 @@
 //                 reset leaves it, and the rescue's exit drops it. The stage is the rescue's init,
 //                 so it keeps the service state the overlay reads (kKeyRescueSvc).
 //   heartbeat     Watchdog.h; when it fires, or at padd's `overlay-reset`, the overlay's reasons go,
-//                 the overlay is killed and started again at once. The game keeps running.
+//                 the overlay is killed and started again at once. The game keeps running. An overlay-reset
+//                 also starts one that waits after a crash or was given up.
 //   path          the hook's path, kept for `status`; `path none` emits the miss record (Act Miss).
 //   unplug        Output.h: an external output gone for 2 s runs `close`. Not while parked: the game
 //                 is on no screen then, and its unpark names the one it comes back on.

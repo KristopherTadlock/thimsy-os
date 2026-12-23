@@ -1720,3 +1720,45 @@ TEST(StageCore, AGameThatStaysOnItsScreenIsNotTimed) {
     m.r.core.overlayExited(1510);
     EXPECT_EQ(count(m.r.core.rescueExited(1520), ActKind::Exit, kExitDone), 1);
 }
+
+// ---- A reset with no overlay to kill ----------------------------------------------------------------
+
+// The 10 s hold is the player's last way to the Quick Menu: it must work above all when the overlay is not
+// there, in the wait after a crash and once it was given up.
+TEST(StageCore, AnOverlayResetStartsAnOverlayThatWaitsAfterACrash) {
+    Running r(false);
+    r.core.overlayExited(1000);   // due at 2000
+    Acts a = r.verb(1200, "overlay-reset");
+    EXPECT_EQ(count(a, ActKind::SignalOverlay), 0);
+    EXPECT_EQ(r.core.nextDeadline(), 1200);
+    EXPECT_EQ(count(r.core.onTick(1200), ActKind::StartOverlay), 1);
+}
+
+TEST(StageCore, AnOverlayResetStartsAnOverlayThatWasGivenUp) {
+    Running r(false);
+    Ms t = 1000;
+    for (int i = 0; i < 5; ++i) {
+        r.core.overlayExited(t);
+        if (i == 4) break;
+        t = r.core.overlay().restartAt();
+        ASSERT_EQ(count(r.core.onTick(t), ActKind::StartOverlay), 1) << i;
+        r.core.overlayStarted(t, 60 + i);
+        t += 100;
+    }
+    ASSERT_TRUE(r.core.overlay().gaveUp());
+    r.verb(t + 100, "overlay-reset");
+    EXPECT_EQ(count(r.core.onTick(t + 100), ActKind::StartOverlay), 1);
+    r.core.overlayStarted(t + 100, 70);
+    EXPECT_TRUE(r.core.overlay().running());
+    EXPECT_FALSE(r.core.overlay().gaveUp());
+}
+
+TEST(StageCore, AnOverlayResetStartsNoneForALaunchWithoutOne) {
+    StageCore c(StageConfig(), setupFor(false, false));
+    c.start(0);
+    c.gameSpawned(0, 100);
+    c.cgroupPopulated(0);
+    c.verb(100, parseVerb("overlay-reset"), false);
+    EXPECT_EQ(c.nextDeadline(), kNever);
+    EXPECT_EQ(count(c.onTick(100), ActKind::StartOverlay), 0);
+}

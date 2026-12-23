@@ -105,3 +105,47 @@ TEST(Respawn, AHoldKeepsADueRestartWaiting) {
     r.hold(false);
     EXPECT_TRUE(r.due(5000));
 }
+
+TEST(Respawn, StartNowEndsAWaitAndKeepsTheCount) {
+    Respawner r;
+    run(&r, 0, 10);
+    ASSERT_TRUE(r.exited(100, false));
+    r.startNow(200);
+    EXPECT_TRUE(r.due(200));
+    EXPECT_EQ(r.crashesInWindow(200), 1);
+}
+
+TEST(Respawn, StartNowTakesAGiveUpBackWithAFreshCount) {
+    Respawner r;
+    for (int i = 0; i < 5; ++i) {
+        run(&r, i * 10, 10 + i);
+        r.exited(i * 10 + 5, true);
+    }
+    ASSERT_TRUE(r.gaveUp());
+    r.startNow(100);
+    EXPECT_FALSE(r.gaveUp());
+    EXPECT_TRUE(r.due(100));
+    run(&r, 100, 20);
+    ASSERT_TRUE(r.exited(200, false));
+    EXPECT_EQ(r.restartAt(), 1200);   // the first crash again
+}
+
+TEST(Respawn, StartNowLeavesARunningAParkedAndAStoppedChildAlone) {
+    Respawner running;
+    run(&running, 0, 10);
+    running.startNow(100);
+    EXPECT_EQ(running.nextDeadline(), kNever);
+    Respawner parked;
+    run(&parked, 0, 10);
+    parked.park(true);
+    parked.exited(50, false);
+    parked.startNow(100);
+    parked.park(false);
+    EXPECT_FALSE(parked.due(100));
+    Respawner stopped;
+    run(&stopped, 0, 10);
+    stopped.stop();
+    stopped.exited(50, false);
+    stopped.startNow(100);
+    EXPECT_FALSE(stopped.due(100));
+}
