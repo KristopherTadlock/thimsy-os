@@ -38,7 +38,8 @@
 #
 # Same rules as thimsy-padd/Makefile: out of tree (O, default ~/.cache/thimsy/libthimsy-shade), a
 # MemAvailable floor, compilers at nice 19 under a 3 GiB address space limit, tests under a timeout.
-# GitHub runs check with every pull request (tests/run.sh cxx); the rest is by hand. Run it as
+# GitHub runs check (tests/run.sh cxx) and check-gl (a step of host-tests.yml) with every pull request;
+# the rest is by hand. Run it as
 #   nice -n 19 make -C linux/src/libthimsy-shade -j1 check
 
 O ?= $(HOME)/.cache/thimsy/libthimsy-shade
@@ -92,6 +93,8 @@ $(PATCH): $(PATCH_DIR)/series $(wildcard $(PATCH_DIR)/*.patch) | guard
 CXX_WARN := -Wall -Wextra -Werror -Wshadow
 .SUFFIXES:
 .SECONDARY:
+# A file whose rule failed is made again: a reference dump that stopped half way would pass for whole.
+.DELETE_ON_ERROR:
 
 all: guard $(O)/rel/libthimsy-shade.a
 
@@ -140,16 +143,14 @@ check-core: guard $(O)/test/core_test $(O)/test/shade_chain_cxx.o
 
 # SHADE-CHAIN: the shared planner and bundle reader are C11 that also compiles as C++ (Android's bundle
 # runner includes them from C++ at SA1), as PixelGrid_cxx.o holds the detector to.
-$(O)/test/shade_chain_cxx.o: $(SRC)/tests/shade_chain_cxx.cpp $(NANO_SHADE)/ShadeChainPlan.h $(NANO_SHADE)/ShadeBundle.h \
-		$(NANO_SHADE)/GlobalShaderModel.h | guard
+$(O)/test/shade_chain_cxx.o: $(SRC)/tests/shade_chain_cxx.cpp | guard
 	@mkdir -p $(@D)
-	$(CC_RUN) $(CXX) -std=c++17 $(CXX_WARN) -O2 -I$(NANO_SHADE) -c $< -o $@
+	$(CC_RUN) $(CXX) -std=c++17 $(CXX_WARN) -O2 -I$(NANO_SHADE) -MMD -MP -c $< -o $@
 
 # The shared GL runner as C++ too (it needs the GLES headers, as check-gl does).
-$(O)/test/ShadeGlRunner_cxx.o: $(NANO_SHADE)/gl/ShadeGlRunner.c $(NANO_SHADE)/gl/ShadeGlRunner.h \
-		$(NANO_SHADE)/ShadeChainPlan.h $(NANO_SHADE)/ShadeBundle.h | guard
+$(O)/test/ShadeGlRunner_cxx.o: $(NANO_SHADE)/gl/ShadeGlRunner.c | guard
 	@mkdir -p $(@D)
-	$(CC_RUN) $(CXX) -x c++ -std=c++17 $(CXX_WARN) -O2 -I$(NANO_SHADE) -c $< -o $@
+	$(CC_RUN) $(CXX) -x c++ -std=c++17 $(CXX_WARN) -O2 -I$(NANO_SHADE) -MMD -MP -c $< -o $@
 
 check-crop: guard $(O)/test/android_crop_test
 	$(TEST_ENV) $(TEST_RUN) $(O)/test/android_crop_test

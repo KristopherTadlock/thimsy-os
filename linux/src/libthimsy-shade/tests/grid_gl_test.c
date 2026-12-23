@@ -26,7 +26,7 @@
  * and Pass B's two taps per axis (build 47's, the recon axes forced from mode 3 to 2) against the
  * tap tables as planned. It prints the table and checks nothing.
  *
- * Every check encodes a rule; no hash is copied from output. Written, not yet compiled (OA-36).
+ * Every check encodes a rule; no hash is copied from output. GitHub runs it (host-tests.yml).
  */
 #define _POSIX_C_SOURCE 200809L
 

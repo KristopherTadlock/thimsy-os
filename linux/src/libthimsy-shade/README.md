@@ -32,4 +32,4 @@ The pixel grid runs on path S1 in the hook's own context and on path S2 in the g
 the raw lines for grids under 1.5 texels per pixel only while the tracker asks, and Pass B reads tap
 tables for them (nano-144 3ba12d96).
 GitHub compiles the core and runs `make check` with every pull request into linux-next
-(`tests/run.sh cxx`); `check-gl` runs by hand only.
+(`tests/run.sh cxx`) and `make check-gl` (a step of its own in `host-tests.yml`).

@@ -86,6 +86,12 @@ jobs:
           THIMSY_NEED_USERNS: 1   # the network shares' mount test fails, not skips, without them
         run: tests/run.sh cxx
 
+      # Every built-in shader compiled and drawn, the runner's rules and the pixel grid's passes, on Mesa's
+      # llvmpipe: no GPU and no display.
+      - name: The global shaders on Mesa's software driver
+        if: ${{ !cancelled() && steps.base.outcome == 'success' }}
+        run: make -C linux/src/libthimsy-shade -j1 check-gl O="$HOME/.cache/thimsy/shade-gl"
+
       # How the session gives up root for Nano, a game and the helpers can only be tested by root, so the
       # suite above skips those cases. Each drops its rights in a child of its own; nothing is mounted
       # and nothing outside the test is changed.
