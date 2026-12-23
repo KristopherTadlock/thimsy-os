@@ -317,6 +317,14 @@ void MouseMode::comboKeys(const std::vector<KeyEdge>& edges, bool allowed, int64
     }
 }
 
+void MouseMode::keysGone(const std::set<uint16_t>& codes) {
+    if (codes.count(BTN_SELECT)) selectHeld_ = false;
+    if (codes.count(BTN_TR)) r1Held_ = false;
+    if (selectHeld_ && r1Held_) return;
+    comboSince_ = -1;
+    comboFired_ = false;
+}
+
 bool MouseMode::takeToggle(int64_t nowNs) {
     if (comboSince_ < 0 || comboFired_ || nowNs - comboSince_ < kComboNs) return false;
     comboFired_ = true;

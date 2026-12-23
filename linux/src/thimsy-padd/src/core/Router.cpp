@@ -48,8 +48,13 @@ void Router::emitPad(std::vector<OutEvent> evs) {
     }
 }
 
+bool Router::mouseComboAllowed() const {
+    return chords_.config().bindings && !hot_.launch().empty() && !browserInFront_;
+}
+
 void Router::updateMouse() {
-    if (mouse_.takeToggle(now_)) {
+    // Asked again as the hold ends: Controller Bindings, the game or the browser may have changed under it.
+    if (mouse_.takeToggle(now_) && mouseComboAllowed()) {
         mouseWanted_ = !mouseWanted_;
         host_->set(pp::kMouseActiveKey, mouseWanted_ ? "1" : "0");
         host_->route(std::string("Select + R1 held: mouse mode ") + (mouseWanted_ ? "on" : "off"));
@@ -92,7 +97,7 @@ KeyHook Router::hookFor(int controller) {
     return [this, controller](const std::vector<KeyEdge>& edges) {
         // Mouse Mode's combo (Select + R1 held 2 s) on player 1's pad, before anything takes the keys.
         if (controller == Chords::kBuiltIn) {
-            mouse_.comboKeys(edges, chords_.config().bindings && !hot_.launch().empty() && !browserInFront_, now_);
+            mouse_.comboKeys(edges, mouseComboAllowed(), now_);
         }
         // A button with a Custom Button Action is the action's, press and release (core/ButtonActions.h);
         // the rest go to the Start+Select tracker and the hotkey layer as they came.
@@ -404,6 +409,7 @@ void Router::stopMerge(int id) {
         chords_.keysGone(Chords::kBuiltIn, gone);
         buttons_.keysGone(Chords::kBuiltIn, gone);
         startSelect_.keysGone(Chords::kBuiltIn, gone);
+        mouse_.keysGone(gone);
         if (!out.empty()) emitPad(out);
     }
     if (lastPressed_ == id) lastPressed_ = -1;

@@ -255,6 +255,23 @@ TEST(MouseMode, TheComboHeldTwoSeconds) {
     EXPECT_FALSE(m.takeToggle(7000 * kMs));
 }
 
+// A pad that goes with a button of the combo held lets nobody finish it with the other button.
+TEST(MouseMode, AComboKeyWhosePadWentIsNotHeld) {
+    MouseMode m;
+    m.configure(twoSticks(), true);
+    m.comboKeys({{BTN_SELECT, true}}, true, 0);
+    m.keysGone({BTN_SELECT, BTN_SOUTH});
+    m.comboKeys({{BTN_TR, true}}, true, 100 * kMs);
+    EXPECT_EQ(m.nextDeadlineNs(), -1);
+    EXPECT_FALSE(m.takeToggle(9000 * kMs));
+    m.comboKeys({{BTN_SELECT, true}}, true, 10000 * kMs);  // both held now
+    m.keysGone({BTN_SOUTH});
+    EXPECT_EQ(m.nextDeadlineNs(), 12000 * kMs);
+    m.keysGone({BTN_SELECT, BTN_TR});
+    EXPECT_EQ(m.nextDeadlineNs(), -1);
+    EXPECT_FALSE(m.takeToggle(20000 * kMs));
+}
+
 // ---- in the Router ----
 
 namespace {
@@ -547,4 +564,33 @@ TEST(RouterMouseMode, WhatWasLetGoInTheBrowserIsNotHeldAfterIt) {
     a.host.calls.clear();
     a.key(BTN_EAST, 1, 70);   // the first press after it clicks
     EXPECT_TRUE(a.host.has("mouse BTN_LEFT 1"));
+}
+
+TEST(RouterMouseMode, TheComboEndsWithThePadThatHeldIt) {
+    Arc a;
+    plug(&a);
+    a.set(pp::kStagePidKey, "4242", 1);
+    send(&a, EV_KEY, BTN_SELECT, 1, 100);
+    send(&a, EV_KEY, BTN_TR, 1, 100);
+    ASSERT_EQ(a.router->mouse().nextDeadlineNs(), 2100 * kMs);
+    a.router->padLeft(0, 1000 * kMs);
+    EXPECT_EQ(a.router->mouse().nextDeadlineNs(), -1);
+    a.router->tick(2100 * kMs);
+    EXPECT_NE(a.host.store[pp::kMouseActiveKey], "1");
+    EXPECT_FALSE(a.router->mouse().active());
+}
+
+// Controller Bindings turned off during the hold writes the switch "0": the hold's end must not turn it on.
+TEST(RouterMouseMode, ControllerBindingsOffDuringTheComboStaysOff) {
+    Arc a;
+    a.set(pp::kStagePidKey, "4242", 1);
+    a.set(pp::kMouseActiveKey, "1", 2);
+    a.key(BTN_SELECT, 1, 100);
+    a.key(BTN_TR, 1, 100);
+    a.set(pp::kBindingsKey, "0", 1000);
+    ASSERT_EQ(a.host.store[pp::kMouseActiveKey], "0");
+    a.router->tick(2100 * kMs);
+    EXPECT_EQ(a.host.store[pp::kMouseActiveKey], "0");
+    a.set(pp::kBindingsKey, "1", 3000);
+    EXPECT_FALSE(a.router->mouse().active());
 }

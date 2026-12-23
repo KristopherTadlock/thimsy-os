@@ -85,6 +85,9 @@ class MouseMode {
     // Player 1's key edges (the key hook's): the combo. allowed: Controller Bindings on and a game in
     // front.
     void comboKeys(const std::vector<KeyEdge>& edges, bool allowed, int64_t nowNs);
+    // Keys that left without being let go (their pad went, or is another player's now): no longer held here,
+    // so a new press of the other button does not finish the combo.
+    void keysGone(const std::set<uint16_t>& codes);
     // The combo was held kComboNs: true once per hold (the caller toggles the switch).
     bool takeToggle(int64_t nowNs);
 
