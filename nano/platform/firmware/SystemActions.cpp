@@ -30,6 +30,7 @@
 #include <thread>
 #include <unistd.h>
 
+#include "NanoLaunch.h"   // shellQuote
 #include "NanoPlatform.h"
 #include "SystemActions.h"
 
@@ -99,9 +100,7 @@ class FirmwareSystemActions : public nanoplat::SystemActions {
     }
 
     void setTimeZone(const std::string& tz) override {
-        char cmd[256];
-        snprintf(cmd, sizeof(cmd), "setprop persist.sys.timezone %s", tz.c_str());
-        system(cmd);
+        system(("setprop persist.sys.timezone " + nanolaunch::shellQuote(tz)).c_str());
     }
 };
 

@@ -418,12 +418,12 @@ HL_TESTS += firmware_menufeed_test
 hl_objs_firmware_menufeed_test := $(HL_O)/obj/platform/firmware/MenuFeed.o
 # The system seams (SEAM-SYS, and USB-TRANSFER's UsbTransfer): fake_sys_test links the host's fakes and firmware_sys_test the
 # firmware's, which define the same functions, so neither set is in HL_PLATFORM_SRCS; the firmware's
-# run their commands through the record-only shell gate.
+# run their commands through the record-only shell gate (Clock.cpp's with NanoLaunch.cpp's shellQuote).
 HL_TESTS += fake_sys_test firmware_sys_test
 hl_extra_fake_sys_test := $(patsubst %,$(HL_O)/obj/platform/host/%.o,FakePerfMode FakeFactoryReset FakeRadios FakeClock \
 	UsbTransfer)
 hl_extra_firmware_sys_test := $(patsubst %,$(HL_O)/obj/platform/firmware/%.o,PerfMode FactoryReset Radios Clock \
-	UsbTransfer)
+	UsbTransfer) $(HL_O)/obj/NanoLaunch.o
 # The storage names (CU-W40-C1-6): NanoLaunch.cpp, linked into the firmware tests below, respells
 # through the seam, so every program here links the host's names.
 HL_PLATFORM_SRCS += platform/host/StorageNames.cpp

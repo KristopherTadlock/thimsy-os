@@ -2602,6 +2602,7 @@
   },
   "platform/firmware/BtPairing.cpp": {
    "includes": [
+    "nano:NanoLaunch.h",
     "nano:NanoPlatform.h",
     "nano:platform/seams/BtPairing.h"
    ]
@@ -2625,6 +2626,7 @@
   },
   "platform/firmware/Clock.cpp": {
    "includes": [
+    "nano:NanoLaunch.h",
     "nano:platform/seams/Clock.h"
    ]
   },
@@ -2989,6 +2991,7 @@
   },
   "platform/firmware/SystemActions.cpp": {
    "includes": [
+    "nano:NanoLaunch.h",
     "nano:NanoPlatform.h",
     "nano:platform/firmware/SystemActions.h"
    ]
