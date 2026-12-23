@@ -96,7 +96,7 @@
 
 #include <cutils/properties.h>
 
-namespace { std::string shaderPresetPath(); }   // below, with the shader menu's files
+namespace android { namespace { std::string shaderPresetPath(); } }   // below, with the shader menu's files
 
 // The shader that is on, by the shared model's rules (shade/GlobalShaderModel.h): GS_TYPE_OFF unless
 // persist.gammaos.shader.enable is true as SurfaceFlinger reads it.
