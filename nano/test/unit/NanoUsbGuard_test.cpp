@@ -630,6 +630,9 @@ TEST(UsbGuard, CardScansWaitWhileAComputerWrites) {
     r.update(true, 100, 0, false, 0);
     EXPECT_TRUE(r.update(true, 100, 4 * kMiB, false, 1000));
     for (int64_t t = 2000; t <= 120000; t += 1000) EXPECT_TRUE(r.update(true, 100, 4 * kMiB, true, t)) << t;
+    // Closed: the scans still wait kWriteHoldMs from there.
+    EXPECT_TRUE(r.update(true, 100, 4 * kMiB, false, 120000 + usbguard::kWriteHoldMs - 1));
+    EXPECT_FALSE(r.update(true, 100, 4 * kMiB, false, 120000 + usbguard::kWriteHoldMs));
     // Receiving alone, with nothing written, never starts it; nor does an unplug keep it.
     usbguard::Writing n;
     n.update(true, 100, 0, false, 0);
@@ -824,25 +827,28 @@ TEST(UsbGuard, TheMtpHostHasTheEndpointsOpen) {
     EXPECT_FALSE(usbguard::isMtpEndpoint("/storage/emulated/0/a.zip"));
     EXPECT_FALSE(usbguard::isMtpEndpoint(""));
     EXPECT_FALSE(usbguard::isMtpEndpoint(nullptr));
+    // The names as /proc/<pid>/cmdline has them on the Cube: another spelling would find no host by name.
+    const char* const kApp = "android.process.media";
+    const char* const kModule = "com.android.providers.media.module";
     // The RG Cube in test 43: the module runs (the FUSE daemon) without the endpoints, MtpServer runs
     // in android.process.media with them open. Its process is the host, whatever the order.
-    EXPECT_EQ(usbguard::pickMtpHost({candidate(1909, usbguard::kMediaModuleProcess, false),
-                                     candidate(2172, usbguard::kMtpAppProcess, true)}), 2172);
-    EXPECT_EQ(usbguard::pickMtpHost({candidate(2172, usbguard::kMtpAppProcess, true),
-                                     candidate(1909, usbguard::kMediaModuleProcess, false)}), 2172);
+    EXPECT_EQ(usbguard::pickMtpHost({candidate(1909, kModule, false),
+                                     candidate(2172, kApp, true)}), 2172);
+    EXPECT_EQ(usbguard::pickMtpHost({candidate(2172, kApp, true),
+                                     candidate(1909, kModule, false)}), 2172);
     // A build whose module runs MtpServer: the module.
-    EXPECT_EQ(usbguard::pickMtpHost({candidate(2172, usbguard::kMtpAppProcess, false),
-                                     candidate(1909, usbguard::kMediaModuleProcess, true)}), 1909);
+    EXPECT_EQ(usbguard::pickMtpHost({candidate(2172, kApp, false),
+                                     candidate(1909, kModule, true)}), 1909);
     // Before MtpServer opens them: android.process.media, else the module.
-    EXPECT_EQ(usbguard::pickMtpHost({candidate(1909, usbguard::kMediaModuleProcess, false),
-                                     candidate(2172, usbguard::kMtpAppProcess, false)}), 2172);
-    EXPECT_EQ(usbguard::pickMtpHost({candidate(1909, usbguard::kMediaModuleProcess, false)}), 1909);
+    EXPECT_EQ(usbguard::pickMtpHost({candidate(1909, kModule, false),
+                                     candidate(2172, kApp, false)}), 2172);
+    EXPECT_EQ(usbguard::pickMtpHost({candidate(1909, kModule, false)}), 1909);
     // A process of another name counts only with the endpoints open (another device's MTP app).
-    EXPECT_EQ(usbguard::pickMtpHost({candidate(2172, usbguard::kMtpAppProcess, false),
+    EXPECT_EQ(usbguard::pickMtpHost({candidate(2172, kApp, false),
                                      candidate(3001, "com.vendor.mtp", true)}), 3001);
     EXPECT_EQ(usbguard::pickMtpHost({candidate(3001, "system_server", false)}), 0);
     EXPECT_EQ(usbguard::pickMtpHost({}), 0);
-    EXPECT_EQ(usbguard::pickMtpHost({candidate(0, usbguard::kMtpAppProcess, true)}), 0);
+    EXPECT_EQ(usbguard::pickMtpHost({candidate(0, kApp, true)}), 0);
 }
 
 // PR 160's review: the watchdog searched all of /proc on the render thread every 3 s.
