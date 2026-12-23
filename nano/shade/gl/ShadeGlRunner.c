@@ -306,7 +306,7 @@ static GLuint sgr_compile_stage_(GLenum stage, int version, int bare, const char
 static GLuint sgr_link_(int version, int bare, const char* src, char* err, size_t err_len, const char* debug_dir,
                         int pass) {
     GLuint vs, fs, prog;
-    GLint ok = 0;
+    GLint ok = 0, attribs = 0;
     vs = sgr_compile_stage_(GL_VERTEX_SHADER, version, bare, src, err, err_len, debug_dir, pass);
     if (vs == 0) return 0;
     fs = sgr_compile_stage_(GL_FRAGMENT_SHADER, version, bare, src, err, err_len, debug_dir, pass);
@@ -323,6 +323,11 @@ static GLuint sgr_link_(int version, int bare, const char* src, char* err, size_
     glBindAttribLocation(prog, 0, "aPosition");
     glBindAttribLocation(prog, 0, "Position");
     glBindAttribLocation(prog, 1, "TexCoord");
+    /* COLOR is a constant (sgr_attribs_), and an array enabled at its location would win over it. So it
+     * goes to the last location, which a game whose context this runs in (path S2) hardly uses: the
+     * linker's own choice is the next free one, 2, where games keep an array of theirs. */
+    glGetIntegerv(GL_MAX_VERTEX_ATTRIBS, &attribs);
+    if (attribs > 2) glBindAttribLocation(prog, (GLuint)attribs - 1, "COLOR");
     glLinkProgram(prog);
     glDeleteShader(vs);
     glDeleteShader(fs);
