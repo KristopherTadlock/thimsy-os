@@ -4,11 +4,13 @@
 // Test 12.3 (docs/linux/slang-global-shaders.md): the bundle manifest's writer against its parser,
 // both in nano/shade/ShadeBundle.h, for every item of formats 1 and 2; the parser's strictness; the
 // deps file, the published value and the SHA-256 the cache key and the names use. The parser runs
-// in games and in SurfaceFlinger on files from storage, so a wrong refusal or a missed one matters;
-// the fuzzer (shade_bundle_fuzzer.cpp) covers what the table does not.
+// in games and in SurfaceFlinger on files from storage, so a wrong refusal or a missed one matters.
+// The round trips cannot see a mistake the writer and the parser share, so the text and the tables
+// are also held to values written out here.
 #include "shade/ShadeBundle.h"
 
 #include <clocale>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -21,6 +23,7 @@
 #include <gtest/gtest.h>
 
 extern "C" int shade_bundle_c11_check(void);
+extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size);  // shade_bundle_fuzzer.cpp
 
 namespace {
 
@@ -172,6 +175,8 @@ void expectSameManifest(const sb_manifest* a, const sb_manifest* b) {
         EXPECT_STREQ(p.sx.param, q.sx.param);
         EXPECT_EQ(p.sy.type, q.sy.type);
         EXPECT_EQ(p.sy.factor, q.sy.factor);
+        EXPECT_STREQ(p.sy.param, q.sy.param);
+        EXPECT_EQ(p.scale_given, q.scale_given);
         EXPECT_EQ(p.filter, q.filter);
         EXPECT_EQ(p.wrap, q.wrap);
         EXPECT_EQ(p.mipmap, q.mipmap);
@@ -235,6 +240,159 @@ TEST(ShadeBundle, Format2RoundTripsEveryItemAndBindKind) {
     EXPECT_NE(std::string::npos, text.find("bind 2 crt_glow pass-output:1\n"));
     EXPECT_NE(std::string::npos, text.find("bind 3 InputSize source-size vec2\n"));
     EXPECT_NE(std::string::npos, text.find("source /data/media/0/GammaShader/crt dir/crt-geom.slangp\n"));
+}
+
+TEST(ShadeBundle, Format2TextIsWhatTheDesignSays) {
+    Tables a;
+    fillFormat2(a.m.get());
+    a.m->passes[3].final_logical = 1;
+    EXPECT_EQ(
+        "thimsy-bundle 2\n"
+        "target composition\n"
+        "target-from preset\n"
+        "needs es310\n"
+        "geometry quad01\n"
+        "preamble bare\n"
+        "source /data/media/0/GammaShader/crt dir/crt-geom.slangp\n"
+        "compiler thimsy-shaderc 1.0.0 glslang=15.1.0 spirv-cross=vulkan-sdk-1.4.304.0\n"
+        "pass 0 pass0 scale=source:2,original:0.25 filter=linear wrap=border mipmap=0 format=rgba16f variants=es100,es300\n"
+        "pass 1 pass1 scale=original:0.5,absolute:240 filter=nearest wrap=edge mipmap=1 format=srgb8 alias=crt_glow variants=es300\n"
+        "pass 2 pass2 scale=absolute:320,viewport:1 filter=unspec wrap=repeat mipmap=0 format=r32ui mod=2 variants=es310\n"
+        "pass 3 pass3 scale=viewport:1,source:2 filter=linear wrap=mirror mipmap=1 format=rgba8 final-logical variants=es300,sksl,spirv\n"
+        "builtin crt-simple\n"
+        "param CURVATURE file:CURVATURE 0.5 0 1 0.05\n"
+        "param BLOOM_STRENGTH file:BLOOM_STRENGTH -1.25 -3 3 0\n"
+        "lut shadowMask lut-shadowMask.rgba 6 4 nearest repeat 1\n"
+        "lut SamplerLUT lut-SamplerLUT.rgba 1024 32 linear edge 0\n"
+        "history 3\n"
+        "feedback 1\n"
+        "fragcoord-last\n"
+        "bind 0 TUV.MVP mvp\n"
+        "bind 0 TPV.OutputSize output-size\n"
+        "bind 0 TPF.FinalViewportSize final-viewport-size\n"
+        "bind 0 TPF.FrameCount frame-count\n"
+        "bind 0 TPF.FrameDirection frame-direction\n"
+        "bind 0 TPF.Rotation rotation\n"
+        "bind 0 TPF.OriginalAspect original-aspect\n"
+        "bind 0 TPF.OriginalAspectRotated original-aspect-rotated\n"
+        "bind 0 TPF.OriginalFPS original-fps\n"
+        "bind 0 TPF.FrameTimeDelta frame-time-delta\n"
+        "bind 0 TPF.TotalSubFrames subframes\n"
+        "bind 0 Original original\n"
+        "bind 0 TUF.OriginalSize original-size\n"
+        "bind 0 Source source\n"
+        "bind 0 TPF.SourceSize source-size\n"
+        "bind 1 OriginalHistory3 history:3\n"
+        "bind 1 TPF.OriginalHistorySize3 history-size:3\n"
+        "bind 2 crt_glow pass-output:1\n"
+        "bind 2 TPF.PassOutputSize1 pass-output-size:1\n"
+        "bind 0 crt_glowFeedback pass-feedback:1\n"
+        "bind 0 TPF.PassFeedbackSize1 pass-feedback-size:1\n"
+        "bind 3 shadowMask lut:shadowMask\n"
+        "bind 3 TPF.shadowMaskSize lut-size:shadowMask\n"
+        "bind 3 TPF.BLOOM_STRENGTH param:BLOOM_STRENGTH\n"
+        "bind 3 TPF.HDRMode zero\n"
+        "bind 3 COLOR_unknown unset\n"
+        "bind 3 InputSize source-size vec2\n",
+        write(a.m.get()));
+    Tables b;
+    std::string err;
+    ASSERT_EQ(SB_PARSE_OK, parse(write(a.m.get()), &b, &err)) << err;
+    expectSameManifest(a.m.get(), b.m.get());
+}
+
+TEST(ShadeBundle, FormatRowsAreWhatTheirNamesSay) {
+    // r8ui: one channel of 8 bits, unsigned integers. A wrong size here is a wrong memory budget
+    // (7.6), a wrong flag a filter GLES refuses. The two names with channels of their own come first.
+    for (int i = 0; i < SB_FMT_COUNT; i++) {
+        const sb_format_row& r = sb_format_rows()[i];
+        ASSERT_NE(nullptr, r.name) << i;
+        const std::string name = r.name;
+        SCOPED_TRACE(name);
+        int bytes = 4;
+        std::string kind;
+        if (name != "srgb8" && name != "rgb10a2") {
+            const size_t digits = name.find_first_of("0123456789");
+            const size_t after = name.find_first_not_of("0123456789", digits);
+            ASSERT_NE(std::string::npos, digits);
+            const std::string channels = name.substr(0, digits);
+            ASSERT_TRUE(channels == "r" || channels == "rg" || channels == "rgba");
+            bytes = static_cast<int>(channels.size()) * atoi(name.c_str() + digits) / 8;
+            if (after != std::string::npos) kind = name.substr(after);
+            ASSERT_TRUE(kind == "" || kind == "f" || kind == "ui" || kind == "i");
+        }
+        EXPECT_EQ(bytes, r.bytes);
+        EXPECT_EQ(kind == "f" ? 1 : 0, r.is_float);
+        EXPECT_EQ(kind == "ui" || kind == "i" ? 1 : 0, r.is_int);
+        EXPECT_EQ(name == "rgba8" || name == "rgba16f" || name == "srgb8" ? 1 : 0, r.in_f1);
+        for (int k = 0; k < i; k++) EXPECT_STRNE(r.name, sb_format_rows()[k].name);
+    }
+}
+
+TEST(ShadeBundle, SamplerKindsAndVariantFilesAreTheRunners) {
+    // The runner gives a texture unit to exactly these kinds; every other one sets a number.
+    std::string samplers;
+    for (int k = 0; k < SB_BIND_KIND_COUNT; k++)
+        if (sb_bind_kind_rows()[k].sampler) samplers += std::string(sb_bind_kind_rows()[k].name) + " ";
+    EXPECT_EQ("original source history pass-output pass-feedback lut ", samplers);
+    const struct {
+        unsigned bit;
+        int stage;
+        const char* file;
+    } files[] = {
+        {SB_VARIANT_ES100, 0, "pass0.es100.glsl"}, {SB_VARIANT_ES300, 0, "pass0.es300.glsl"},
+        {SB_VARIANT_ES310, 0, "pass0.es310.glsl"}, {SB_VARIANT_SKSL, 0, "pass0.sksl"},
+        {SB_VARIANT_SPIRV, 0, "pass0.vert.spv"},   {SB_VARIANT_SPIRV, 1, "pass0.frag.spv"},
+    };
+    for (const auto& f : files) {
+        char name[SB_FILE_MAX];
+        EXPECT_EQ(static_cast<int>(strlen(f.file)), sb_variant_file("pass0", f.bit, f.stage, name, sizeof(name)));
+        EXPECT_STREQ(f.file, name);
+    }
+    char name[SB_FILE_MAX];
+    EXPECT_EQ(-1, sb_variant_file("pass0", SB_VARIANT_ES100 | SB_VARIANT_ES300, 0, name, sizeof(name)));
+}
+
+TEST(ShadeBundle, ReadersSurviveDamagedText) {
+    // The fuzz target over real files with a few bytes changed, dropped or doubled, the same ones
+    // every run. It aborts when a manifest that parsed does not write back to itself, and the
+    // sanitizers this test is built with catch a read past the end.
+    Tables f2;
+    fillFormat2(f2.m.get());
+    const std::string seeds[] = {
+        write(f2.m.get()),
+        "needs es100\nbuiltin blur-fill\npass 0 down.glsl scale=viewport:@uResScale filter=linear wrap=clamp\n"
+        "pass 1 blur_h.glsl scale=source:1,absolute:240 format=rgba16f alias=x mod=2\npass 2 b.glsl final-logical\n"
+        "param uMask shader.mask 0.5 0 1 0.05\nhistory 2\nfeedback 0\nfragcoord-last\n",
+        "4096 1733600000123456789 1733600000987654321 /data/media/0/GammaShader/my presets/crt.slangp\n1 2 3 /a\n",
+        "16 lut-mask.rgba\n0 param_meta\n15 pass0.es300.glsl\n16 manifest\n",
+        "composition:3f2a00112233445566778899aabbccdd",
+        "composition preset\n",
+        "CURV|Curvature|0.5|0|1|0.05\nBLOOM|Bloom, strength|-1.25|-3|3|0\n",
+    };
+    const char bytes[] = " \t\r\n=:,.|@#/-+eE019afz_[]\x01\x7f\xff";
+    uint32_t state = 1;
+    const auto next = [&state](size_t below) {
+        state = state * 1664525u + 1013904223u;
+        return static_cast<size_t>(state >> 16) % below;
+    };
+    for (const std::string& seed : seeds) {
+        for (int copy = 0; copy < 400; copy++) {
+            std::string s = seed;
+            for (size_t edits = next(4); edits > 0 && s.size() > 1; edits--) {
+                const size_t at = next(s.size()), n = 1 + next(24);
+                switch (next(4)) {
+                    case 0: s[at] = bytes[next(sizeof(bytes) - 1)]; break;
+                    case 1: s[at] = static_cast<char>(next(256)); break;
+                    case 2: s.erase(at, n); break;
+                    default: s.insert(at, s.substr(next(s.size()), n)); break;
+                }
+            }
+            // A copy of just its own size, so the sanitizer sees a read past the end.
+            const std::vector<uint8_t> exact(s.begin(), s.end());
+            EXPECT_EQ(0, LLVMFuzzerTestOneInput(exact.data(), exact.size()));
+        }
+    }
 }
 
 TEST(ShadeBundle, Format1ReadsTheBuiltInsAsManifestCDoes) {
