@@ -2718,7 +2718,8 @@ bool NanoMenu::appLeftOpen(const std::string& pkg) {
     if (!nanoplat::get().launcher->runningEmulators().count(pkg)) return false;
     if (nanoplat::get().pause->parks()) return true;   // Linux: a parked launch, or the game in front
     // Android: Keep Running in Background, on the second screen, in front, or at work in the background.
-    return nanoPkgListHas(keeprule::kBackgroundPkgsKey, pkg)
+    using keeprule::kBackgroundPkgsKey;   // by its bare name: tools/nano-tree's key census reads it
+    return nanoPkgListHas(kBackgroundPkgsKey, pkg)
            || android::base::GetProperty("sys.gammaos.nano.panel_app", "") == pkg
            || (property_get_bool("sys.gammaos.nano.app_launched", false)
                && android::base::GetProperty("sys.gammaos.nano.launch_app", "") == pkg)
