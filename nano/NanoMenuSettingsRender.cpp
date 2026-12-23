@@ -122,6 +122,12 @@ void NanoMenu::renderSettingsTree() {
 
             float rightEdge = mWidth - pad - 4.0f * sf;
 
+            if (!settingsValueKnown(nodeIdx)) {   // still being read: not its default, which can be wrong
+                drawText("...", rightEdge - measureText("...", valueScale), y + rowH * 0.22f, valueScale,
+                         0.55f, 0.55f, 0.60f, 0.90f);
+                continue;
+            }
+
             switch (node.type) {
             case SettingNodeType::kCategory:
             case SettingNodeType::kScreen: {

@@ -859,7 +859,6 @@ void NanoMenu::openSettingsTree() {
     settingsTreeGetChildren(-1, mSettingsTreeVisible);
     mSettingsTreeSelected = 0;
     mSettingsTreeScrollTop = 0;
-    mSettingsValuesDirty = true;
     mDisplayDirty = true;
     startSettingsValueRefresh();
 }
@@ -874,7 +873,6 @@ void NanoMenu::settingsTreePushCategory(int nodeIdx) {
     settingsTreeGetChildren(nodeIdx, mSettingsTreeVisible);
     mSettingsTreeSelected = 0;
     mSettingsTreeScrollTop = 0;
-    mSettingsValuesDirty = true;
     mDisplayDirty = true;
     startSettingsValueRefresh();
 }
@@ -894,7 +892,6 @@ bool NanoMenu::settingsTreePop() {
     // controller's row, where the PS3 menus keep it.
     if (popped >= (int)mSettingsBuiltNodes) settingsExtPadsSelect(mExtPadId, mSettingsExtPadsListSel);
     mSettingsTreeScrollTop = 0;
-    mSettingsValuesDirty = true;
     mDisplayDirty = true;
     startSettingsValueRefresh();
     return true;
@@ -1166,36 +1163,55 @@ bool ps3BindingSupported(const Ps3SettingBinding* b) {
     return b == nullptr || settingSupported(b->source, b->key);
 }
 
+// A row with a stored value this platform keeps: what the refresh below reads.
+static bool settingsRowStored(const SettingNode& n) {
+    return n.source != SettingSource::kNone && n.type != SettingNodeType::kCategory && settingSupported(n.source, n.key);
+}
+
+// The shown rows' stored values, read on a thread (a Settings-provider read takes a command each) and
+// shown row by row as they come. Until its first value comes a row shows "..." and a press on it does
+// nothing (settingsValueKnown).
 void NanoMenu::startSettingsValueRefresh() {
-    std::vector<int> visible = mSettingsTreeVisible;
-    std::vector<SettingNode> nodes = mSettingsNodes;
+    struct Row {
+        int idx;
+        SettingSource source;
+        std::string key, def;
+    };
+    std::vector<Row> rows;
+    for (int idx : mSettingsTreeVisible) {
+        if (idx < 0 || idx >= (int)mSettingsNodes.size()) continue;
+        const SettingNode& n = mSettingsNodes[idx];
+        if (settingsRowStored(n)) rows.push_back({idx, n.source, n.key, n.defaultVal});
+    }
+    if (rows.empty()) return;
     unsigned began;
     {
         std::lock_guard<std::mutex> lk(mSettingsValueMutex);
         began = mSettingsValueWrites;
     }
-    std::thread([this, visible, nodes, began]() {
-        std::unordered_map<int, std::string> cache;
-        for (int idx : visible) {
-            if (idx < 0 || idx >= (int)nodes.size()) continue;
-            const auto& n = nodes[idx];
-            if (n.source == SettingSource::kNone) continue;
-            if (n.type == SettingNodeType::kCategory) continue;
-            if (!settingSupported(n.source, n.key)) continue;   // hidden: shows its default (W6-caps)
-            cache[idx] = readSettingValue(n.source, n.key, n.defaultVal);
-        }
-        {
-            std::lock_guard<std::mutex> lk(mSettingsValueMutex);
-            for (auto& kv : cache) {
+    std::thread([this, running = mWorkerExit.enter(), rows, began] {
+        for (const Row& r : rows) {
+            if (mWorkerExit.quitting()) return;   // ~NanoMenu: the cache is its member
+            std::string val = readSettingValue(r.source, r.key, r.def);
+            if (mWorkerExit.quitting()) return;
+            {
+                std::lock_guard<std::mutex> lk(mSettingsValueMutex);
                 // A row changed since this read began keeps what was saved: the read may be older.
-                const auto w = mSettingsValueWritten.find(kv.first);
+                const auto w = mSettingsValueWritten.find(r.idx);
                 if (w == mSettingsValueWritten.end() || w->second <= began)
-                    mSettingsValueCache[kv.first] = std::move(kv.second);
+                    mSettingsValueCache[r.idx] = std::move(val);
             }
+            mDisplayDirty = true;
         }
-        mSettingsValuesDirty = false;
-        mDisplayDirty = true;
     }).detach();
+}
+
+bool NanoMenu::settingsValueKnown(int nodeIdx) const {
+    {
+        std::lock_guard<std::mutex> lk(mSettingsValueMutex);
+        if (mSettingsValueCache.count(nodeIdx) != 0) return true;
+    }
+    return nodeIdx < 0 || nodeIdx >= (int)mSettingsNodes.size() || !settingsRowStored(mSettingsNodes[nodeIdx]);
 }
 
 std::string NanoMenu::getSettingsCachedValue(int nodeIdx) const {
@@ -1230,6 +1246,7 @@ void NanoMenu::airplaneModeApply(bool on) {
 
 void NanoMenu::settingsToggleValue(int nodeIdx) {
     if (nodeIdx < 0 || nodeIdx >= (int)mSettingsNodes.size()) return;
+    if (!settingsValueKnown(nodeIdx)) return;   // not read yet: there is nothing to turn round
     const auto& n = mSettingsNodes[nodeIdx];
     std::string cur = getSettingsCachedValue(nodeIdx);
     const bool isOn = settingrows::toggleIsOn(n.key, cur);
@@ -1280,6 +1297,7 @@ void NanoMenu::settingsToggleValue(int nodeIdx) {
 
 void NanoMenu::settingsCycleListValue(int nodeIdx, int direction) {
     if (nodeIdx < 0 || nodeIdx >= (int)mSettingsNodes.size()) return;
+    if (!settingsValueKnown(nodeIdx)) return;   // not read yet: no place to step from
     const auto& n = mSettingsNodes[nodeIdx];
     auto opts = parseListOptions(settingsListOptions(n));
     if (opts.empty()) return;
@@ -1344,6 +1362,7 @@ void NanoMenu::handleSettingsTreeSelect() {
         settingsCycleListValue(nodeIdx, 1);
         break;
     case SettingNodeType::kText: {
+        if (!settingsValueKnown(nodeIdx)) break;   // not read yet: the keyboard opens on the stored text
         mSettingsEditNodeIdx = nodeIdx;
         std::string prompt = node.label;
         std::string cur = getSettingsCachedValue(nodeIdx);

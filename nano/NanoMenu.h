@@ -882,6 +882,7 @@ private:
     void handleSettingsTreeRight();
     void startSettingsValueRefresh();
     std::string getSettingsCachedValue(int nodeIdx) const;
+    bool settingsValueKnown(int nodeIdx) const;   // false until a stored value's first read ends
     void settingsCacheSaved(int nodeIdx, const std::string& val);   // a value just saved, as the row shows it
     // Saves a setting for a menu. False: the store refused it (a value too long, a write that failed)
     // and the user was told, so the caller keeps showing the stored value. Menu thread.
@@ -7117,7 +7118,6 @@ private:
     int mSettingsTreeScrollTop;
     int mSettingsEditNodeIdx;
     nanoconfirm::Confirm mSettingsConfirm;   // an action that erases (Factory Reset) asks first, on No
-    bool mSettingsValuesDirty;
     mutable std::mutex mSettingsValueMutex;
     // The rows saved from the tree, each with its place in the order of saves (under that mutex).
     std::unordered_map<int, unsigned> mSettingsValueWritten;
