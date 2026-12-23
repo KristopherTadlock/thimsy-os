@@ -100,7 +100,9 @@ Source layout:
   drivers, with a fake clock in its tests), `Router`
   (what the daemon does with each pad, key and setting, and its store writes), `Players`,
   `Mappings`, `Replay` (the trace runner, which drives the Router), `InputCodes` (names, generated
-  by `tools/gen-input-codes.py` from `linux/input-event-codes.h`).
+  by `tools/gen-input-codes.py` from `linux/input-event-codes.h`), and three small rules of the daemon's:
+  `ScanPlan` (when it looks for nodes again), `NodeAccess` (the rights a hidden node is given back
+  with) and `HeldKeys` (a grabbed keyboard's keys the menu must be told are up).
 - The hotkey rules are Nano's own (OA-73): `NanoHotkeyCombo.h`, `NanoDeviceKeysRules.h` and
   `NanoPadStandard.h`, Merge Controllers' `NanoPadMerge.h` and `NanoRumbleRoute.h`, the player
   LEDs' `NanoPadLights.h`, and the pad settings' `NanoPadTransform.h` and `NanoPadRemap.h` (these two

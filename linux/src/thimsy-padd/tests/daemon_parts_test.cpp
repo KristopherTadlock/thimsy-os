@@ -1,19 +1,22 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Thimsy OS contributors
 //
-// The daemon's decisions that need no kernel:
-// when it looks for nodes again (core/ScanPlan.h),
-// a grabbed keyboard's held keys (core/HeldKeys.h).
+// The daemon's decisions that need no kernel: when it looks for nodes again (core/ScanPlan.h), the
+// rights a hidden node is given back with (core/NodeAccess.h) and a grabbed keyboard's held keys
+// (core/HeldKeys.h).
 #include <linux/input.h>
 
 #include <cstdint>
+#include <cstdio>
 #include <string>
 #include <vector>
 
 #include "core/HeldKeys.h"
+#include "core/NodeAccess.h"
 #include "core/ScanPlan.h"
 #include "gtest/gtest.h"
 #include "padd_test_util.h"
+#include "thimsy/atomic_file.h"
 
 using namespace padd;
 using padd_test::Strings;
@@ -21,6 +24,8 @@ using padd_test::fmt;
 
 namespace {
 constexpr int64_t kSec = 1000 * 1000000LL;
+constexpr gid_t kInput = 104;
+constexpr gid_t kNoGroup = static_cast<gid_t>(-1);
 }  // namespace
 
 TEST(ScanPlan, AReplugUnderTheSameNumberIsSeen) {
@@ -65,6 +70,42 @@ TEST(ScanPlan, TheEarliestWaitIsNext) {
     EXPECT_FALSE(p.waits("event2"));
     EXPECT_TRUE(p.waits("event7"));
     EXPECT_EQ(p.nextNs(), 4 * kSec);
+}
+
+TEST(NodeAccess, TheKernelsRightsBecomeThePolicys) {
+    // A pad plugged in later: padd hid the node before the session's policy reached it.
+    const NodeAccess a = givenBack({0600, 0, 0}, kInput);
+    EXPECT_EQ(a.mode, 0660u);
+    EXPECT_EQ(a.uid, 0u);
+    EXPECT_EQ(a.gid, kInput);
+    // A node an earlier padd had hidden was never seen: the same.
+    EXPECT_EQ(givenBack(NodeAccess(), kInput).gid, kInput);
+}
+
+TEST(NodeAccess, RightsSomeoneSetAreKept) {
+    const NodeAccess policy = givenBack({0660, 0, kInput}, kInput);
+    EXPECT_EQ(policy.mode, 0660u);
+    EXPECT_EQ(policy.gid, kInput);
+    const NodeAccess other = givenBack({0640, 5, 6}, kInput);
+    EXPECT_EQ(other.mode, 0640u);
+    EXPECT_EQ(other.uid, 5u);
+    EXPECT_EQ(other.gid, 6u);
+}
+
+TEST(NodeAccess, WithoutTheGroupTheNodeStaysRoots) {
+    const NodeAccess a = givenBack({0600, 0, 0}, kNoGroup);
+    EXPECT_EQ(a.mode, 0600u);
+    EXPECT_EQ(a.gid, 0u);
+}
+
+TEST(NodeAccess, IsTheImagesNodePolicy) {
+    std::string conf;
+    const std::string path = padd_test::linuxDir() + "/board/common/rootfs-overlay/etc/mdev.d/nano.conf";
+    ASSERT_TRUE(thimsy::readFile(path, &conf)) << path;
+    char line[96];
+    snprintf(line, sizeof line, "\ninput/event[0-9]+ root:%s %04o\n", kInputNodeGroup,
+             static_cast<unsigned>(kInputNodeMode));
+    EXPECT_NE(conf.find(line), std::string::npos) << line;
 }
 
 TEST(HeldKeys, AKeyboardUnpluggedWithKeysHeldLetsThemGo) {

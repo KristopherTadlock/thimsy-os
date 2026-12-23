@@ -56,6 +56,7 @@
 #include "core/Mappings.h"
 #include "core/Merger.h"
 #include "core/Mirror.h"
+#include "core/NodeAccess.h"
 #include "core/PadClass.h"
 #include "core/PadSpec.h"
 #include "core/Players.h"
@@ -173,12 +174,16 @@ bool restoreNode(const std::string& sysDir, const std::string& devInputDir, cons
         return false;
     }
     const std::string path = devInputDir + "/" + h.event;
-    if (mknod(path.c_str(), S_IFCHR | (h.mode & 07777), makedev(h.major, h.minor)) != 0) {
+    // As it was, or with the node policy's rights where padd was quicker than the policy
+    // (core/NodeAccess.h), so games can open it.
+    const struct group* gr = getgrnam(kInputNodeGroup);
+    const NodeAccess a = givenBack({h.mode, h.uid, h.gid}, gr ? gr->gr_gid : static_cast<gid_t>(-1));
+    if (mknod(path.c_str(), S_IFCHR | (a.mode & 07777), makedev(h.major, h.minor)) != 0) {
         return errno == EEXIST;  // already back (the kernel, or someone else): left as it is
     }
-    if (chown(path.c_str(), h.uid, h.gid) != 0) say("%s: chown: %s", path.c_str(), strerror(errno));
+    if (chown(path.c_str(), a.uid, a.gid) != 0) say("%s: chown: %s", path.c_str(), strerror(errno));
     // chmod past the umask.
-    if (chmod(path.c_str(), h.mode & 07777) != 0) say("%s: chmod: %s", path.c_str(), strerror(errno));
+    if (chmod(path.c_str(), a.mode & 07777) != 0) say("%s: chmod: %s", path.c_str(), strerror(errno));
     return true;
 }
 
@@ -529,12 +534,12 @@ bool Daemon::takeSource(const NodeEntry& n, const EvdevSource::Paths& paths, std
     if (src.grab && src.role != Role::Rumble && !s->grab()) {
         say("%s: EVIOCGRAB failed: %s", n.event.c_str(), strerror(errno));
     }
-    if (src.hide && opt_.hide && !s->hide()) {
-        say("%s: can't hide: %s", s->path().c_str(), strerror(errno));
-    }
     if (!add(s->fd(), tag(kSource, static_cast<uint32_t>(i)))) {
         say("%s: epoll: %s", n.event.c_str(), strerror(errno));
         return false;
+    }
+    if (src.hide && opt_.hide && !s->hide()) {
+        say("%s: can't hide: %s", s->path().c_str(), strerror(errno));
     }
     if (opt_.verbose) say("%s -> %s", n.event.c_str(), src.id.c_str());
     (*taken)[i] = true;
