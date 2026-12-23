@@ -419,32 +419,45 @@ bool wbufSetCap(int64_t cap, int64_t was) { return nanoseam::writebuffer::setCap
 // is looked at by its path below FUSE (/data/media/<user>/..., /mnt/media_rw/<volume>/...), the same
 // file the MediaProvider module's /storage names. A link that is below FUSE already is looked at
 // through the fd link, which walks no path. Read-only, from /proc: the fd links, their flags, and
-// the files' sizes and times.
-std::vector<usbguard::OpenFile> mtpHostWriteFiles(int pid) {
+// the files' sizes and times. *unread: one of them, or the list, could not be looked at
+// (usbguard::lookFailed), so a file that is not listed may still be open.
+std::vector<usbguard::OpenFile> mtpHostWriteFiles(int pid, bool* unread) {
     std::vector<usbguard::OpenFile> out;
+    *unread = false;
     char dir[64];
     snprintf(dir, sizeof dir, "/proc/%d/fd", pid);
     DIR* d = opendir(dir);
-    if (!d) return out;
+    if (!d) {
+        *unread = usbguard::lookFailed(errno);
+        return out;
+    }
     struct timespec wall = {};
     clock_gettime(CLOCK_REALTIME, &wall);
     const int64_t nowMs = (int64_t)wall.tv_sec * 1000 + wall.tv_nsec / 1000000;
-    char p[96], tgt[512], info[512];
+    char p[96], tgt[4096], info[512];   // tgt: a long name in Japanese alone can take 765 bytes
     std::string lower;
     while (dirent* e = readdir(d)) {
         if (e->d_name[0] < '0' || e->d_name[0] > '9') continue;
         snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
         const ssize_t n = readlink(p, tgt, sizeof(tgt) - 1);
+        if (n < 0 && usbguard::lookFailed(errno)) *unread = true;
         if (n <= 0 || n >= (ssize_t)sizeof(tgt) - 1) continue;   // none, or cut short
         tgt[n] = 0;
         if (!usbguard::storageLookPath(tgt, lower)) continue;
         char ip[96];
         snprintf(ip, sizeof ip, "/proc/%d/fdinfo/%s", pid, e->d_name);
-        if (!readProcFile(ip, info, sizeof info)) continue;
+        if (!readProcFile(ip, info, sizeof info)) {
+            if (usbguard::lookFailed(errno)) *unread = true;
+            continue;
+        }
         const char* fl = strstr(info, "flags:");
         if (!fl || (strtol(fl + 6, nullptr, 8) & O_ACCMODE) == O_RDONLY) continue;
         struct stat st;
-        if (stat(lower.empty() ? p : lower.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) continue;
+        if (stat(lower.empty() ? p : lower.c_str(), &st) != 0) {
+            if (usbguard::lookFailed(errno)) *unread = true;
+            continue;
+        }
+        if (!S_ISREG(st.st_mode)) continue;
         usbguard::OpenFile f;
         f.key = ((uint64_t)st.st_dev << 40) ^ (uint64_t)st.st_ino;
         f.dev = st.st_dev;
@@ -1338,7 +1351,7 @@ void NanoMenu::mtpActivityTick() {
     look.bytes = moved;
     if (look.up && mMtpStall.needsDetail(moved)) {
         look.detail = true;
-        look.files = mtpHostWriteFiles(pid);
+        look.files = mtpHostWriteFiles(pid, &look.filesUnread);
         look.pendingIo = mtpStoragePending(threadWaiting, mtpStorageBusy(look.files, now),
                                            !mMtpStall.copyDevs(look.files).empty());
     }

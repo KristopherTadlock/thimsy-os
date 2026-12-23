@@ -1753,7 +1753,7 @@ class UsbDockWiring(util.TestCase):
         self.assertIn("    if (mMtpStall.update(look, now)) {\n", mtp)
         stuck = mtp[mtp.index("    if (mMtpStall.update(look, now)) {\n"):mtp.index("    } else if (mMtpStall.takeStopNotice()) {\n")]
         self.assertIn("            usbApplyAsync(usbModeProp());\n", stuck)
-        self.assertIn("        look.files = mtpHostWriteFiles(pid);\n", mtp)
+        self.assertIn("        look.files = mtpHostWriteFiles(pid, &look.filesUnread);\n", mtp)
         # Test 48: "stopped" is logged once per stop, after kStallNoticeMs with no progress, not at
         # every pause of a copy the card throttles.
         self.assertIn("    } else if (mMtpStall.takeStopNotice()) {\n", mtp)
@@ -1847,7 +1847,7 @@ class UsbDockWiring(util.TestCase):
         self.assertEqual(bp.count('"NanoWriteBuffer.cpp",'), 2)
         # The stall watch: the copy's files first, then whether their storage is busy; the whole
         # system's backlog counts only while the copy's devices are not known (review 49).
-        self.assertIn("        look.files = mtpHostWriteFiles(pid);\n"
+        self.assertIn("        look.files = mtpHostWriteFiles(pid, &look.filesUnread);\n"
                       "        look.pendingIo = mtpStoragePending(threadWaiting, mtpStorageBusy(look.files, now),\n"
                       "                                           !mMtpStall.copyDevs(look.files).empty());\n", mtp)
         self.assertIn("    if (devsKnown) return false;", mtp)
@@ -1904,7 +1904,7 @@ class UsbDockWiring(util.TestCase):
         self.assertIn("        const MtpHost host = mtpFindHost(scanAll, &scanned);\n", mtp)
         self.assertIn("    if (mMtpLookPid > 0 && !mtpSameHost(mMtpLookPid, mMtpLookName)) {\n", mtp)
         self.assertIn("        if (!usbguard::storageLookPath(tgt, lower)) continue;\n", mtp)
-        self.assertIn("        if (stat(lower.empty() ? p : lower.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) continue;\n",
+        self.assertIn("        if (stat(lower.empty() ? p : lower.c_str(), &st) != 0) {\n",
                       mtp)
         # The host search reads /proc only: it writes nothing.
         body = mtp[mtp.index("MtpHost mtpFindHost(bool scanAll, bool* scanned) {"):]
