@@ -604,65 +604,10 @@ void NanoMenu::favoritesResort(const std::string& romPath) {
 // keepTop: a gamelist loaded for the first time stays at its top.
 void NanoMenu::favoritesResort(int owner, std::string keepRom, bool keepTop) {
     if (owner < 0 || owner >= (int)mXmbSystems.size()) return;
-    const auto& roms = mXmbSystems[owner].roms;
-    if (keepRom.empty()) {
-        for (const auto& lvl : mPs3Stack) {
-            if (lvl.sysIdx != owner || lvl.sel < 0 || lvl.sel >= (int)lvl.items.size()) continue;
-            const Ps3Item& it = lvl.items[lvl.sel];
-            if (it.kind == PS3_ROM && it.b >= 0 && it.b < (int)roms.size()) keepRom = roms[it.b];
-        }
-    }
-    const bool esdeHere = mEsdeSysSel >= 0 && mEsdeSysSel < (int)mEsdeSysList.size() && mEsdeSysList[mEsdeSysSel] == owner;
-    const std::string esdeRom = (esdeHere && mEsdeGameSel >= 0 && mEsdeGameSel < (int)roms.size()) ? roms[mEsdeGameSel] : std::string();
-    const std::string ctxRom = (mPs3OptCtxKind == PS3_ROM && mPs3OptCtxA == owner && mPs3OptCtxB >= 0 && mPs3OptCtxB < (int)roms.size())
-                               ? roms[mPs3OptCtxB] : std::string();
-    // Each open level's focused game, while the indexes still point at it.
-    auto romAt = [this](const Ps3Item& it) {
-        return it.kind == PS3_ROM && it.a >= 0 && it.a < (int)mXmbSystems.size() && it.b >= 0
-                       && it.b < (int)mXmbSystems[it.a].roms.size()
-                   ? mXmbSystems[it.a].roms[it.b] : std::string();
-    };
-    std::vector<std::string> selBefore;
-    for (const auto& lvl : mPs3Stack)
-        selBefore.push_back(lvl.sel >= 0 && lvl.sel < (int)lvl.items.size() ? romAt(lvl.items[lvl.sel]) : std::string());
-    const std::vector<std::string> romsBefore = roms;
+    // The Favourites themselves changed, so the lists are built again even where no game moved.
+    const std::vector<std::string> before = mXmbSystems[owner].roms;
     applyRomNameOverrides(mXmbSystems[owner]);
-    // Search results point in by index too: old index -> new index.
-    if (!mGSearchResults.empty() || !mSearchResults.empty()) {
-        std::unordered_map<std::string, int> now;
-        for (size_t i = 0; i < roms.size(); i++) now.emplace(roms[i], (int)i);
-        auto remap = [&](int& idx) {
-            if (idx < 0 || idx >= (int)romsBefore.size()) return;
-            auto it = now.find(romsBefore[idx]);
-            if (it != now.end()) idx = it->second;
-        };
-        for (auto& gr : mGSearchResults) if (gr.kind == PS3_ROM && gr.a == owner) remap(gr.b);
-        for (auto& sr : mSearchResults) if (sr.sysIdx == owner) remap(sr.gameIdx);
-    }
-    rebuildOpenRomLevels(owner, keepRom);
-    if (!esdeRom.empty() && !(keepTop && mEsdeGameSel == 0)) {
-        auto ri = std::find(roms.begin(), roms.end(), esdeRom);
-        if (ri != roms.end()) mEsdeGameSel = (int)(ri - roms.begin());
-    }
-    // The lists that point into the system by index: collections, Favourites, Recently Played.
-    for (size_t li = 0; li < mPs3Stack.size(); li++) {
-        Ps3Level& lvl = mPs3Stack[li];
-        const std::string& keepPath = selBefore[li];
-        const int keep = lvl.sel;
-        if (lvl.collectionIdx >= 0) buildCollectionSubmenu(lvl.collectionIdx, lvl);
-        else if (lvl.title == "Favorites") buildFavoritesSubmenu(lvl);
-        else if (!lvl.items.empty() && lvl.items[0].kind == PS3_RECENT) buildRecentSubmenu(lvl);
-        else continue;
-        const int n = (int)lvl.items.size();
-        lvl.sel = keep >= n ? n - 1 : keep;
-        if (lvl.sel < 0) lvl.sel = 0;
-        for (int i = 0; i < n && !keepPath.empty(); i++)
-            if (romAt(lvl.items[i]) == keepPath) { lvl.sel = i; break; }
-    }
-    if (!ctxRom.empty()) {
-        auto ri = std::find(roms.begin(), roms.end(), ctxRom);
-        if (ri != roms.end()) mPs3OptCtxB = (int)(ri - roms.begin());
-    }
+    gamesMoved(owner, before, keepRom, keepTop);
     mPs3CatsStale = true;
     mDisplayDirty = true;
 }
@@ -3205,22 +3150,15 @@ void NanoMenu::refreshListsAfterHide() {
     for (size_t s = 0; s < mXmbSystems.size(); s++) {
         XmbSystem& sys = mXmbSystems[s];
         const size_t before = sys.roms.size();
-        applyRomNameOverrides(sys);
-        if (sys.roms.size() == before) continue;
-        sys.pathExists = !sys.roms.empty();
-        rebuildOpenRomLevels((int)s, std::string());
+        resortGames((int)s);
+        if (sys.roms.size() != before) sys.pathExists = !sys.roms.empty();
     }
     if (dropHiddenRecents()) saveXmbRecent();
-    for (auto& lvl : mPs3Stack) {
-        int keep = lvl.sel;
-        if (lvl.collectionIdx >= 0) buildCollectionSubmenu(lvl.collectionIdx, lvl);
-        else if (lvl.title == "Favorites") buildFavoritesSubmenu(lvl);
-        else if (!lvl.items.empty() && lvl.items[0].kind == PS3_RECENT) buildRecentSubmenu(lvl);
-        else continue;
-        const int n = (int)lvl.items.size();
-        if (keep >= n) keep = n - 1;
-        lvl.sel = keep < 0 ? 0 : keep;
-    }
+    for (auto* stack : gameStacks())
+        for (auto& lvl : *stack) {
+            const int keep = lvl.sel;
+            if (rebuildGamesLevel(lvl)) lvl.sel = std::max(0, std::min(keep, (int)lvl.items.size() - 1));
+        }
     mPs3CatsStale = true;   // per-system game counts, and a system whose last game was hidden
     mDisplayDirty = true;
 }
@@ -3441,6 +3379,7 @@ void NanoMenu::gameDelete(bool withMedia) {
     for (size_t s = 0; s < mXmbSystems.size(); s++) {
         XmbSystem& os = mXmbSystems[s];
         bool changed = false;
+        const std::vector<std::string> before = os.roms;
         for (const auto& f : files) {
             auto fi = std::find(os.roms.begin(), os.roms.end(), f);
             if (fi == os.roms.end()) continue;
@@ -3462,10 +3401,7 @@ void NanoMenu::gameDelete(bool withMedia) {
             ok = close(cfd) == 0 && ok;
             if (!ok || rename(tmp.c_str(), cachePath.c_str()) != 0) unlink(tmp.c_str());
         }
-        rebuildOpenRomLevels((int)s, std::string());
-        if (mEsdeSysSel >= 0 && mEsdeSysSel < (int)mEsdeSysList.size() && mEsdeSysList[mEsdeSysSel] == (int)s
-            && mEsdeGameSel >= (int)os.roms.size())
-            mEsdeGameSel = os.roms.empty() ? 0 : (int)os.roms.size() - 1;
+        gamesMoved((int)s, before);
     }
     refreshListsAfterHide();
     if (!mPs3Stack.empty() && isGameOptionsLevel(mPs3Stack.back()) && !gameOptResolve()) mPs3Stack.pop_back();

@@ -27,6 +27,7 @@
 #include <map>
 #include <unordered_map>
 #include <unordered_set>
+#include <array>
 #include <atomic>
 #include <memory>
 #include <mutex>
@@ -3833,8 +3834,17 @@ private:
     void buildDataSubmenu(const Ps3DataItem* node, Ps3Level& out, const std::string& hidePrefix = std::string());
     bool themeSettingRowVisible(const char* name) const;   // hide theme-irrelevant appearance rows per active theme
     void buildRomSubmenu(int sysIdx, Ps3Level& out);
-    std::string openRomLevelSelectedPath(int sysIdx) const;   // highlighted ROM path of an open ROM level (empty if none)
-    void rebuildOpenRomLevels(int sysIdx, const std::string& keepPath);   // rebuild open ROM levels in place, highlight kept on keepPath
+    // A system's games changed or changed places (before: its list until now). Everything that points at one
+    // of them by its place follows it: the open lists and those kept for the Quick Menu's and Applications'
+    // way back, the option menu, the search results, the ES-DE gamelist. keepRom: the game the system's own
+    // list goes to (empty: the one it is on); keepTop: a gamelist at its top stays there.
+    void gamesMoved(int sysIdx, const std::vector<std::string>& before, const std::string& keepRom = std::string(),
+                    bool keepTop = false);
+    // applyRomNameOverrides for a system whose lists may be open: names, order and hidden games again, then
+    // gamesMoved. False when nothing changed.
+    bool resortGames(int sysIdx, const std::string& keepRom = std::string(), bool keepTop = false);
+    bool rebuildGamesLevel(Ps3Level& lvl);   // a collection's, the Favourites or Recently Played; false: another
+    std::string rowRom(const Ps3Item& it) const;   // the game a row starts, "" for none
     // Quick Menu (nano legacy global actions): the Power submenu builder, the
     // performance-mode side-panel chooser, and the kill-apps backend.
     void buildQuickPowerSubmenu(Ps3Level& out);
@@ -3910,6 +3920,8 @@ private:
     };
     QsReturn mQsReturn;
     QsReturn mAppsReturn;        // where openApplicationsView was called from
+    // Every stack that may hold a list of games: the open one, and the two put back later.
+    std::array<std::vector<Ps3Level>*, 3> gameStacks() { return {{&mPs3Stack, &mQsReturn.stack, &mAppsReturn.stack}}; }
     bool mAppsSummoned = false;  // Anbernic + Start raised the overlay on it over an app: closing resumes the app
     void launchAndroidSettings(); // Quick Menu -> launch the device's own Settings app (runtime-resolved)
     // Overlay-only per-app Orientation submenu for the foreground app.
@@ -5048,8 +5060,11 @@ private:
     void esdeNoteWrite(const std::string& path, const long long* stamp = nullptr);   // a file Nano wrote: not a change made elsewhere
     void esdeStoreRefresh(int kinds);
     struct EsdePlaces {
-        std::vector<std::string> level;                            // each open level's focused entry (esdePlaceKey)
-        std::vector<std::string> levelColl;                        // each open level's collection, if it is one
+        struct Stack {
+            std::vector<std::string> level;                        // each level's focused entry (esdePlaceKey)
+            std::vector<std::string> levelColl;                    // each level's collection, if it is one
+        };
+        Stack stacks[3];                                           // of gameStacks()
         std::map<std::string, std::vector<std::string>> roms;     // each system's list (by id), before
         std::string ctxSys, ctx, esdeSys, esde;                    // the option menu's game, the ES-DE list's
         std::string ctxColl, ctxRecent;                            // the option menu's collection, recent game
@@ -5057,6 +5072,7 @@ private:
     std::string esdePlaceKey(const Ps3Item& it) const;
     EsdePlaces esdePlacesTake();
     void esdePlacesRestore(const EsdePlaces& p);
+    bool mPlacesHeld = false;   // between the two: esdePlacesRestore moves what points at the games, once
     // Emulators as ES-DE labels them (a game's <altemulator>, a system's <alternativeEmulator>), read
     // only by the one-time import (OA-55 Q5); a shipped build kept a game's choice ES-DE has no label
     // for in nano/emulators.json.

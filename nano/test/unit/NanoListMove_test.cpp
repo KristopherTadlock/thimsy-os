@@ -1,0 +1,73 @@
+// Whatever points at a game by its place in a list follows the game when the list changes (NanoListMove.h):
+// the lists open in the home, those kept behind the Quick Menu, the option menu. What NanoMenu does with it
+// is played by the host scenarios games_moved_*.jsonl.
+
+#include <gtest/gtest.h>
+
+#include <string>
+#include <vector>
+
+#include "NanoListMove.h"
+
+using android::listmove::highlightedRow;
+using android::listmove::Moved;
+
+namespace {
+
+using List = std::vector<std::string>;
+
+TEST(ListMove, AGameFoundLaterMovesTheOnesAfterIt) {
+    const List before = {"b", "c"}, now = {"a", "b", "c"};
+    const Moved m(before, now);
+    EXPECT_EQ(1, m.of(0));
+    EXPECT_EQ(2, m.of(1));
+    EXPECT_EQ(2, m.highlight(1));
+}
+
+TEST(ListMove, AGameThatLeftIsNoOther) {
+    const List before = {"a", "b", "c"}, now = {"a", "c"};
+    const Moved m(before, now);
+    EXPECT_EQ(0, m.of(0));
+    EXPECT_EQ(-1, m.of(1));   // not "c", which has its place now
+    EXPECT_EQ(1, m.of(2));
+    EXPECT_EQ(1, m.highlight(1));
+}
+
+TEST(ListMove, TheHighlightStaysInAListThatGotShorter) {
+    const List before = {"a", "b", "c"}, one = {"a"}, none;
+    EXPECT_EQ(0, Moved(before, one).highlight(2));
+    EXPECT_EQ(0, Moved(before, none).highlight(2));
+    EXPECT_EQ(-1, Moved(before, none).of(2));
+}
+
+TEST(ListMove, APlaceOutsideTheListIsNoGame) {
+    const List same = {"a", "b"};
+    const Moved m(same, same);
+    EXPECT_EQ(1, m.of(1));
+    EXPECT_EQ(-1, m.of(-1));
+    EXPECT_EQ(-1, m.of(2));
+    EXPECT_EQ(1, m.highlight(7));
+}
+
+TEST(ListMove, ANewOrderMovesEveryGame) {
+    const List before = {"a", "b", "c"}, now = {"c", "a", "b"};   // "c" was starred
+    const Moved m(before, now);
+    EXPECT_EQ(1, m.of(0));
+    EXPECT_EQ(2, m.of(1));
+    EXPECT_EQ(0, m.of(2));
+}
+
+TEST(ListMove, TheRowOfARebuiltList) {
+    const auto self = [](const std::string& row) { return row; };
+    bool found = false;
+    EXPECT_EQ(2, highlightedRow(List{"a", "b", "c"}, self, "c", 1, &found));
+    EXPECT_TRUE(found);
+    EXPECT_EQ(1, highlightedRow(List{"a", "b"}, self, "c", 1, &found));   // gone: as near as it was
+    EXPECT_FALSE(found);
+    EXPECT_EQ(0, highlightedRow(List{"a"}, self, "c", 1));
+    EXPECT_EQ(0, highlightedRow(List{}, self, "c", 1));
+    EXPECT_EQ(1, highlightedRow(List{"", "b"}, self, "", 1, &found));     // a row that names no game
+    EXPECT_FALSE(found);
+}
+
+}  // namespace

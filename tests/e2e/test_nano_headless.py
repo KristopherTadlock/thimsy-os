@@ -197,6 +197,9 @@ class ScenarioFormat(util.TestCase):
             '{"boot": {}}\n{"press": "A", "hold_ms": true}',
             '{"boot": {}}\n{"expect_launch": {}}',                   # any launch: names nothing
             '{"boot": {}}\n{"child_exit": {"after_ms": "500"}}',
+            '{"boot": {}}\n{"write_file": {"path": "/sdcard/a"}}',   # no text
+            '{"boot": {}}\n{"write_file": {"path": "a", "text": ""}}',
+            '{"boot": {}}\n{"write_file": {"path": "/system/etc/a", "text": ""}}',
             '{"boot": {}}\nnot json',
             '{"boot": {"devices": [{"node": "event0", "keys": ["WARP"]}]}}',
             '{"boot": {"volumes": {"id": "9602-C755"}}}',

@@ -1102,7 +1102,7 @@ void NanoMenu::scraperReloadFromDisk() {
     if (mPs3DlgFanTex) { glDeleteTextures(1, &mPs3DlgFanTex); mPs3DlgFanTex = 0; }
 
     // Re-apply titles so renamed/newly-scraped games show their name immediately.
-    for (auto& sys : mXmbSystems) applyRomNameOverrides(sys);
+    for (int i = 0; i < (int)mXmbSystems.size(); i++) resortGames(i);
     applyRomNameOverridesToRecents();
     mPs3CatsStale = true;
     mDisplayDirty = true;
@@ -1177,7 +1177,7 @@ void NanoMenu::scraperStorageTick() {
     scraperFreeBoxart();
     if (mPs3DlgBoxTex) { glDeleteTextures(1, &mPs3DlgBoxTex); mPs3DlgBoxTex = 0; mPs3DlgBoxW = mPs3DlgBoxH = 0; }
     if (mPs3DlgFanTex) { glDeleteTextures(1, &mPs3DlgFanTex); mPs3DlgFanTex = 0; }
-    for (auto& sys : mXmbSystems) applyRomNameOverrides(sys);
+    for (int i = 0; i < (int)mXmbSystems.size(); i++) resortGames(i);
     applyRomNameOverridesToRecents();
     mPs3CatsStale = true;
     mDisplayDirty = true;
@@ -1370,7 +1370,7 @@ void NanoMenu::gsClearSystemArt(int sysIdx) {
     if (mPs3DlgBoxTex) { glDeleteTextures(1, &mPs3DlgBoxTex); mPs3DlgBoxTex = 0; mPs3DlgBoxW = mPs3DlgBoxH = 0; }
     if (mPs3DlgFanTex) { glDeleteTextures(1, &mPs3DlgFanTex); mPs3DlgFanTex = 0; }
     // Scraped titles came from the manifest; rebuild the display names from filenames/overrides.
-    for (auto& sys : mXmbSystems) applyRomNameOverrides(sys);
+    for (int i = 0; i < (int)mXmbSystems.size(); i++) resortGames(i);
     applyRomNameOverridesToRecents();
     mPs3CatsStale = true;
     mDisplayDirty = true;
@@ -1847,9 +1847,10 @@ void NanoMenu::scraperDrainResults() {
         // A scrape supplies a matched game title: refresh the display names so each scraped game shows
         // its title instead of the ROM filename right away (not only after the next rescan). A manual
         // Rename/Edit Title still wins (applyRomNameOverrides checks the override first).
-        for (auto& sys : mXmbSystems)
-            if (std::any_of(sys.roms.begin(), sys.roms.end(), [&](const std::string& r) { return roms.count(r) > 0; }))
-                applyRomNameOverrides(sys);
+        for (int i = 0; i < (int)mXmbSystems.size(); i++) {
+            const auto& have = mXmbSystems[i].roms;
+            if (std::any_of(have.begin(), have.end(), [&](const std::string& r) { return roms.count(r) > 0; })) resortGames(i);
+        }
         applyRomNameOverridesToRecents();
         mPs3CatsStale = true;       // refresh columns so new boxart + titles show (Phase 3)
         mDisplayDirty = true;

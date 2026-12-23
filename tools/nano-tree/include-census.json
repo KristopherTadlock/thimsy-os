@@ -1426,6 +1426,7 @@
     "nano:NanoKeepRule.h",
     "nano:NanoLaunch.h",
     "nano:NanoLaunchCommit.h",
+    "nano:NanoListMove.h",
     "nano:NanoMenu.h",
     "nano:NanoMenuDrm.h",
     "nano:NanoMenuPS3.h",
@@ -6679,6 +6680,12 @@
     "nano:test/unit/nano_test_fs.h"
    ]
   },
+  "test/unit/NanoListMove_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoListMove.h"
+   ]
+  },
   "test/unit/NanoLocaleCode_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -10907,6 +10914,12 @@
    "needs": {}
   },
   "test/unit/NanoLaunch_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoListMove_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],

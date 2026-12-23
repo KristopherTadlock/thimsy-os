@@ -89,7 +89,7 @@ LOG_NOISE = ("glstub: ", " nanostub: ", "loaded embedded PNG icon", "failed to l
 
 STEPS = ("boot", "expect", "expect_prop", "expect_persist", "expect_file", "expect_launch", "expect_no_shell",
          "expect_no_event", "expect_shader", "expect_order", "expect_no_launch",
-         "press", "events", "feed", "frames", "barrier", "capture", "wait_ms", "set_prop", "child_exit", "quit")
+         "press", "events", "feed", "frames", "barrier", "capture", "wait_ms", "set_prop", "write_file", "child_exit", "quit")
 MODIFIERS = ("within_ms", "hold_ms", "device", "note")
 BOOT_FIELDS = ("props", "devices", "display", "shell", "barrier", "files", "record_props", "volumes",
                "emulators", "caps", "http", "overlay", "quick_resume", "settings",
@@ -435,6 +435,10 @@ def _validate(kind: str, step: Dict[str, Any], where: str, first: bool) -> None:
     elif kind == "set_prop":
         if not isinstance(v, dict) or not all(isinstance(k, str) and isinstance(x, str) for k, x in v.items()):
             raise ScenarioError("%s: set_prop maps keys to string values" % where)
+    elif kind == "write_file":
+        if not isinstance(v, dict) or set(v) != {"path", "text"} or not isinstance(v["text"], str) or \
+                not str(v["path"]).startswith("/") or str(v["path"]).startswith(IMAGE_ROOTS):
+            raise ScenarioError("%s: write_file takes an absolute jail path outside the image and its text" % where)
     elif kind == "child_exit":
         if not isinstance(v, dict) or set(v) - {"status", "after_ms"}:
             raise ScenarioError("%s: child_exit takes status and after_ms" % where)
@@ -994,6 +998,11 @@ class HeadlessRun:
             time.sleep(v * self.time_scale / 1000.0)
         elif kind == "set_prop":
             self.layout.write_props(v)
+        elif kind == "write_file":
+            p = self.layout.resolve(v["path"])
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, "w", encoding="utf-8", newline="") as f:
+                f.write(v["text"])
         elif kind == "child_exit":
             self.child_exit(v, step)
         elif kind == "quit":

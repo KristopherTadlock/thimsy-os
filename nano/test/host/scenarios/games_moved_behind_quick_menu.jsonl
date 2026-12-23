@@ -1,0 +1,20 @@
+# A game found by the periodic scan (every 30 s) while the Quick Menu covers a system's list: Nano's rows
+# name a game by its place, and the new one takes the first place. Closing the menu shows the list on the
+# game it was left on, and A starts that game, not the one that has its old place now.
+{"boot": {"props": {"persist.gammaos.nano.theme": "xmb", "persist.gammaos.nano.grab_input": "1"}, "files": {"/storage/1234-ABCD/ROMs/snes/B Game.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/C Game.sfc": "not a real ROM\n"}, "shell": {"rules": [{"match": "am start", "status": 0}]}, "emulators": {"cores": ["snes9x_libretro_android.so"]}}}
+{"expect": {"present_count_at_least": 5}, "within_ms": 30000}
+{"wait_ms": 2000, "note": "the storage is found and the ROMs are scanned"}
+{"press": "DPAD_DOWN", "note": "from Applications to the SNES"}
+{"wait_ms": 300}
+{"press": "A", "hold_ms": 80}
+{"wait_ms": 500}
+{"press": "DPAD_DOWN", "note": "from B Game to C Game"}
+{"wait_ms": 300}
+{"press": "MODE", "note": "the Quick Menu, on its release"}
+{"wait_ms": 500}
+{"write_file": {"path": "/storage/1234-ABCD/ROMs/snes/A Game.sfc", "text": "not a real ROM\n"}}
+{"expect_file": {"path": "/data/system/nano_xmb_cache/snes.list", "contains": "/ROMs/snes/A Game.sfc\n"}, "within_ms": 60000, "note": "written once the menu's lists have the scan's games"}
+{"press": "MODE", "note": "back to the list"}
+{"wait_ms": 500}
+{"press": "A", "hold_ms": 80}
+{"expect_launch": {"kind": "Core", "core": "snes9x", "rom_endswith": "/ROMs/snes/C Game.sfc"}, "within_ms": 10000}

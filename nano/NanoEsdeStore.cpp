@@ -1721,10 +1721,15 @@ std::string NanoMenu::esdePlaceKey(const Ps3Item& it) const {
 
 NanoMenu::EsdePlaces NanoMenu::esdePlacesTake() {
     EsdePlaces p;
-    for (const auto& lvl : mPs3Stack) {
-        p.level.push_back(lvl.sel >= 0 && lvl.sel < (int)lvl.items.size() ? esdePlaceKey(lvl.items[lvl.sel]) : std::string());
-        p.levelColl.push_back(lvl.collectionIdx >= 0 && lvl.collectionIdx < (int)mXmbCollections.size()
-                                  ? mXmbCollections[lvl.collectionIdx].name : std::string());
+    mPlacesHeld = true;
+    const auto stacks = gameStacks();
+    for (size_t k = 0; k < stacks.size(); k++) {
+        for (const auto& lvl : *stacks[k]) {
+            p.stacks[k].level.push_back(lvl.sel >= 0 && lvl.sel < (int)lvl.items.size() ? esdePlaceKey(lvl.items[lvl.sel])
+                                                                                        : std::string());
+            p.stacks[k].levelColl.push_back(lvl.collectionIdx >= 0 && lvl.collectionIdx < (int)mXmbCollections.size()
+                                                ? mXmbCollections[lvl.collectionIdx].name : std::string());
+        }
     }
     for (const auto& s : mXmbSystems) p.roms[s.id] = s.roms;
     if (mPs3OptCtxKind == PS3_COLLECTION && mPs3OptCtxA >= 0 && mPs3OptCtxA < (int)mXmbCollections.size())
@@ -1752,41 +1757,49 @@ void NanoMenu::esdePlacesRestore(const EsdePlaces& p) {
         for (size_t i = 0; i < mXmbCollections.size(); i++) if (mXmbCollections[i].name == name) return (int)i;
         return -1;
     };
+    // Every system changed before this, so a list of several systems' games has its highlight right only at
+    // the end: whether the game a waiting launch would start is still there is asked then.
+    const bool launchWaits = mLaunchPending, menuOpen = mPs3OptActive;   // the option menu's game: below, by its path
+    mLaunchPending = false;
+    mPlacesHeld = false;
+    bool focusGone = false;
     for (int s = 0; s < (int)mXmbSystems.size(); s++) {
         const XmbSystem& sys = mXmbSystems[s];
         auto before = p.roms.find(sys.id);
         if (before != p.roms.end() && before->second == sys.roms) continue;
-        rebuildOpenRomLevels(s, std::string());
-        if (before == p.roms.end()) continue;
-        std::unordered_map<std::string, int> now;
-        for (size_t i = 0; i < sys.roms.size(); i++) now.emplace(sys.roms[i], (int)i);
-        auto remap = [&](int& idx) {
-            if (idx < 0 || idx >= (int)before->second.size()) return;
-            auto it = now.find(before->second[idx]);
-            idx = it == now.end() ? -1 : it->second;
-        };
-        for (auto& gr : mGSearchResults) if (gr.kind == PS3_ROM && gr.a == s) remap(gr.b);
-        for (auto& sr : mSearchResults) if (sr.sysIdx == s) remap(sr.gameIdx);
+        gamesMoved(s, before != p.roms.end() ? before->second : std::vector<std::string>());
     }
+    mPs3OptActive = menuOpen;
     applyRomNameOverridesToRecents();
-    for (size_t li = 0; li < mPs3Stack.size() && li < p.levelColl.size(); li++) {
-        if (p.levelColl[li].empty()) continue;
-        const int c = collIdx(p.levelColl[li]);
-        if (c < 0) { mPs3Stack.resize(li); break; }   // a collection that went closes with what is over it
-        mPs3Stack[li].collectionIdx = c;
+    const auto stacks = gameStacks();
+    for (size_t k = 0; k < stacks.size(); k++) {
+        std::vector<Ps3Level>& stack = *stacks[k];
+        const std::vector<std::string>& coll = p.stacks[k].levelColl;
+        for (size_t li = 0; li < stack.size() && li < coll.size(); li++) {
+            if (coll[li].empty()) continue;
+            const int c = collIdx(coll[li]);
+            if (c < 0) { stack.resize(li); break; }   // a collection that went closes with what is over it
+            stack[li].collectionIdx = c;
+        }
     }
     refreshListsAfterHide();   // the collection, Favourites and Recently Played lists
-    for (auto& lvl : mPs3Stack) {
-        if (lvl.collectionIdx >= 0 || lvl.title != "Collections") continue;
-        const int keep = lvl.sel;
-        buildCollectionsSubmenu(lvl);
-        lvl.sel = std::max(0, std::min(keep, (int)lvl.items.size() - 1));
-    }
-    for (size_t li = 0; li < mPs3Stack.size() && li < p.level.size(); li++) {
-        if (p.level[li].empty()) continue;
-        Ps3Level& lvl = mPs3Stack[li];
-        for (int i = 0; i < (int)lvl.items.size(); i++)
-            if (esdePlaceKey(lvl.items[i]) == p.level[li]) { lvl.sel = i; break; }
+    for (size_t k = 0; k < stacks.size(); k++) {
+        std::vector<Ps3Level>& stack = *stacks[k];
+        const std::vector<std::string>& focused = p.stacks[k].level;
+        for (auto& lvl : stack) {
+            if (lvl.collectionIdx >= 0 || lvl.title != "Collections") continue;
+            const int keep = lvl.sel;
+            buildCollectionsSubmenu(lvl);
+            lvl.sel = std::max(0, std::min(keep, (int)lvl.items.size() - 1));
+        }
+        for (size_t li = 0; li < stack.size() && li < focused.size(); li++) {
+            if (focused[li].empty()) continue;
+            Ps3Level& lvl = stack[li];
+            const auto at = std::find_if(lvl.items.begin(), lvl.items.end(),
+                                         [&](const Ps3Item& it) { return esdePlaceKey(it) == focused[li]; });
+            if (at != lvl.items.end()) lvl.sel = (int)(at - lvl.items.begin());
+            else if (&stack == &mPs3Stack && li + 1 == stack.size()) focusGone = true;
+        }
     }
     if (!p.ctxColl.empty() && mPs3OptCtxKind == PS3_COLLECTION) {
         mPs3OptCtxA = collIdx(p.ctxColl);
@@ -1818,9 +1831,11 @@ void NanoMenu::esdePlacesRestore(const EsdePlaces& p) {
     if (!p.esde.empty()) {
         int s, r;
         find(p.esdeSys, p.esde, &s, &r);
-        if (s >= 0 && r >= 0) mEsdeGameSel = r;
-        else if (s >= 0) mEsdeGameSel = std::min(mEsdeGameSel, std::max(0, (int)mXmbSystems[s].roms.size() - 1));
+        if (s >= 0) mEsdeGameSel = r >= 0 ? r : std::min(mEsdeGameSel, std::max(0, (int)mXmbSystems[s].roms.size() - 1));
+        if ((s < 0 || r < 0) && mEsdeInGamelist && mPs3Stack.empty()) focusGone = true;
     }
+    mLaunchPending = launchWaits;
+    if (launchWaits && focusGone) cancelPendingLaunch();
     mPs3CatsStale = true;
     mDisplayDirty = true;
 }

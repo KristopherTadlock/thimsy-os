@@ -67,6 +67,7 @@ deadline), `hold_ms` (`press`), `device` (`press`: the node, default the first d
 | `capture` | file name | the next present is written to `<jail>/run/thimsy/headless/<name>` (binary PPM, top row first) |
 | `wait_ms` | N | sleeps |
 | `set_prop` | {key: value} | writes properties as another process would (the store watches) |
+| `write_file` | `{"path": "/storage/...", "text": text}` | writes a file while Nano runs, as a computer copying a game does; not among the image's folders |
 | `child_exit` | `{"status": 0, "after_ms": 500}` | the launched game ends: waits for Nano to exit, then starts it again in the same jail, as the session would |
 | `quit` | `true` | asks Nano to exit and waits for it |
 
@@ -180,6 +181,7 @@ The runner talks to `nano-headless` through `/run/thimsy/headless/` (`nano/platf
 | `quick_resume_stale.jsonl` | parity-07: armed with no record (a normal exit on an older image, a forced power-off): the prime is cleared, no launch, no one-shot flag |
 | `quick_resume_cap_off.jsonl` | parity-07: no `Cap::QuickResume` (no RetroArch marker): armed with a record, no resume at boot; a game launched from the XMB primes nothing |
 | `launch_recent_fallback.jsonl` | OA-38: a Recently Played game whose core cannot run here starts with the image's default, and Recently Played still names its own core afterwards |
+| `games_moved_behind_quick_menu.jsonl`, `games_moved_in_collection.jsonl` | a game the periodic scan finds moves the others in their system's list: A still starts the game the highlight is on, in the list the Quick Menu covered and in an open collection (35 s each: the scan's interval) |
 | `setting_persisted.jsonl` | Font Size changed: a `setting` event for system `font_scale` from the fake settings dispatcher, `persist.gammaos.nano.fontscale` in `persist.props` (where Linux keeps it), still there after exit, and no `settings` command |
 | `global_shaders.jsonl` | Quick Menu > Global Shaders: CRT picked, Scanline Size stepped twice, Reset to Defaults; each time `persist.props` holds Nano's text and the shader runner reads the same type and value (`expect_shader`) |
 | `global_shader_parameters.jsonl` | a custom preset's saved values and target (`slang-global-shaders.md` 9, test 12.8): two presets in the cache; Apply To republishes the same bundle with nothing compiled; a slider writes `.shader_params` at each step and the override file on its confirm; another preset and back, each with its own values and target; Reset to Defaults; no preset file written |

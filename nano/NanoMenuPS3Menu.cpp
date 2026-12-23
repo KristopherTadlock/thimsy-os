@@ -48,6 +48,7 @@
 #include "NanoMenuDrm.h"   // sDrmGlRotation / sDrmRotationDeg for ticker scissor
 #include "NanoMenuUtils.h" // setLaunchRomPath for the Applications launch
 #include "NanoLaunchCommit.h" // commitLaunch: the launch handshake's writes
+#include "NanoListMove.h"  // where each game of a changed list is now
 #include "NanoKeepRule.h"  // Keep Running in Background's list, shared with thimsy-padd and thimsy-session
 #include "NanoPkgList.h"   // the per-app package lists (Dual-Stack Display's and the rest)
 #include "shade/GlobalShaderModel.h" // the global shaders' types, parameters, files and status (W26-shaders)
@@ -1127,47 +1128,75 @@ void NanoMenu::buildRomSubmenu(int sysIdx, Ps3Level& out) {
     }
 }
 
-// The ROM path highlighted in an OPEN ROM list level of this system (empty if none is open).
-// Read BEFORE a call that re-sorts the system's ROM vector (applyRomNameOverrides after a
-// rename or a banner title landing): the level's items index the vector by position, so the
-// index is meaningless once the order changed and only the path identifies the game.
-std::string NanoMenu::openRomLevelSelectedPath(int sysIdx) const {
-    if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return std::string();
-    const XmbSystem& sys = mXmbSystems[sysIdx];
-    for (const auto& lvl : mPs3Stack) {
-        if (lvl.sysIdx != sysIdx) continue;
-        if (lvl.sel < 0 || lvl.sel >= (int)lvl.items.size()) continue;
-        const Ps3Item& it = lvl.items[lvl.sel];
-        if (it.kind != PS3_ROM || it.b < 0 || it.b >= (int)sys.roms.size()) continue;
-        return sys.roms[it.b];
-    }
-    return std::string();
+std::string NanoMenu::rowRom(const Ps3Item& it) const {
+    if (it.kind == PS3_RECENT) return it.a >= 0 && it.a < (int)mXmbRecent.size() ? mXmbRecent[it.a].romPath : std::string();
+    if (it.kind != PS3_ROM || it.a < 0 || it.a >= (int)mXmbSystems.size()) return std::string();
+    const std::vector<std::string>& roms = mXmbSystems[it.a].roms;
+    return it.b >= 0 && it.b < (int)roms.size() ? roms[it.b] : std::string();
 }
 
-// Rebuild every OPEN ROM list level of this system in place (labels and order from the
-// system's current display names) and put the highlight back on keepPath, falling back to
-// the old index when that game is gone. Both the rename and the DS banner titles re-sort the
-// list under an open level; before this the level kept its old labels (or a stale index)
-// until the user backed out and re-entered. In the DSi theme the list scroll snaps to the
-// restored highlight instead of easing across the whole list.
-void NanoMenu::rebuildOpenRomLevels(int sysIdx, const std::string& keepPath) {
+bool NanoMenu::rebuildGamesLevel(Ps3Level& lvl) {
+    if (lvl.collectionIdx >= 0) buildCollectionSubmenu(lvl.collectionIdx, lvl);
+    else if (lvl.title == "Favorites") buildFavoritesSubmenu(lvl);
+    else if (!lvl.items.empty() && lvl.items[0].kind == PS3_RECENT) buildRecentSubmenu(lvl);
+    else return false;
+    return true;
+}
+
+bool NanoMenu::resortGames(int sysIdx, const std::string& keepRom, bool keepTop) {
+    if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return false;
+    XmbSystem& sys = mXmbSystems[sysIdx];
+    if (mPlacesHeld) { applyRomNameOverrides(sys); return true; }   // a card's reload, which moves everything at its end
+    const std::vector<std::string> before = sys.roms, names = sys.displayNames;
+    applyRomNameOverrides(sys);
+    if (before == sys.roms && names == sys.displayNames) return false;
+    gamesMoved(sysIdx, before, keepRom, keepTop);
+    return true;
+}
+
+// Called for one system right after its list changed, so every other system's places are still right. A list
+// is built again (its names may be new too) with the highlight on the game it was on. In the DSi theme the
+// open list's scroll snaps to it instead of easing across the whole list.
+void NanoMenu::gamesMoved(int sysIdx, const std::vector<std::string>& before, const std::string& keepRom, bool keepTop) {
     if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return;
-    const XmbSystem& sys = mXmbSystems[sysIdx];
-    for (auto& lvl : mPs3Stack) {
-        if (lvl.sysIdx != sysIdx) continue;
-        int keep = lvl.sel;
-        buildRomSubmenu(sysIdx, lvl);
-        const int n = (int)lvl.items.size();
-        int found = -1;
-        if (!keepPath.empty()) {
-            for (int i = 0; i < n; i++) {
-                const Ps3Item& it = lvl.items[i];
-                if (it.kind == PS3_ROM && it.b >= 0 && it.b < (int)sys.roms.size() && sys.roms[it.b] == keepPath) { found = i; break; }
-            }
-        }
-        if (found >= 0) { lvl.sel = found; if (mNdsTheme) mListWrapSnap = true; }
-        else { if (keep >= n) keep = n - 1; lvl.sel = keep < 0 ? 0 : keep; }
+    const listmove::Moved moved(before, mXmbSystems[sysIdx].roms);
+    for (auto& gr : mGSearchResults) if (gr.kind == PS3_ROM && gr.a == sysIdx) gr.b = moved.of(gr.b);
+    for (auto& sr : mSearchResults) if (sr.sysIdx == sysIdx) sr.gameIdx = moved.of(sr.gameIdx);
+    if (!mDiscLaunch.search && mDiscLaunch.sys == sysIdx && moved.of(mDiscLaunch.game) >= 0)
+        mDiscLaunch.game = moved.of(mDiscLaunch.game);   // the disc chooser's game (one that left: discGate refuses)
+    bool focusGone = false;   // the game a launch that waits would start (it presses A again when it can)
+    if (mEsdeSysSel >= 0 && mEsdeSysSel < (int)mEsdeSysList.size() && mEsdeSysList[mEsdeSysSel] == sysIdx) {
+        if (mEsdeInGamelist && mPs3Stack.empty() && mEsdeGameSel >= 0 && mEsdeGameSel < (int)before.size())
+            focusGone = moved.of(mEsdeGameSel) < 0;
+        if (!(keepTop && mEsdeGameSel == 0)) mEsdeGameSel = moved.highlight(mEsdeGameSel);
     }
+    if (mPs3OptCtxKind == PS3_ROM && mPs3OptCtxA == sysIdx && mPs3OptCtxB >= 0) {
+        mPs3OptCtxB = moved.of(mPs3OptCtxB);
+        if (mPs3OptCtxB < 0) mPs3OptActive = false;   // the game left the list: its menu closes
+    }
+    auto romNow = [this](const Ps3Item& it) { return rowRom(it); };
+    for (auto* stack : gameStacks()) {
+        for (size_t li = 0; li < stack->size(); li++) {
+            Ps3Level& lvl = (*stack)[li];
+            const bool own = lvl.sysIdx == sysIdx;
+            const int was = lvl.sel;
+            std::string keep;
+            if (was >= 0 && was < (int)lvl.items.size()) {
+                const Ps3Item& it = lvl.items[was];
+                if (it.kind != PS3_ROM || it.a != sysIdx) keep = rowRom(it);
+                else if (it.b >= 0 && it.b < (int)before.size()) keep = before[it.b];
+            }
+            if (own && !keepRom.empty()) keep = keepRom;
+            if (own) buildRomSubmenu(sysIdx, lvl);
+            else if (!rebuildGamesLevel(lvl)) continue;
+            bool found = false;
+            lvl.sel = listmove::highlightedRow(lvl.items, romNow, keep, was, &found);
+            if (stack != &mPs3Stack) continue;
+            if (own && mNdsTheme && lvl.sel != was) mListWrapSnap = true;
+            if (li + 1 == stack->size() && !keep.empty() && !found) focusGone = true;
+        }
+    }
+    if (focusGone && mLaunchPending) cancelPendingLaunch();   // never the game that took its place
     mDisplayDirty = true;
 }
 
@@ -13901,7 +13930,7 @@ void NanoMenu::closePs3Dialog(bool apply) {
                     // Titles From ROM on/off: re-derive every game name now (banner title vs file
                     // name) and rebuild the carousel; the titles were parsed at scan time.
                     if (!strcmp(b->label, "Titles From ROM")) {
-                        for (auto& sys : mXmbSystems) applyRomNameOverrides(sys);
+                        for (int i = 0; i < (int)mXmbSystems.size(); i++) resortGames(i);
                         applyRomNameOverridesToRecents();
                         mPs3CatsStale = true;
                         mDisplayDirty = true;
@@ -15660,7 +15689,8 @@ void NanoMenu::xmbOptAction(const std::string& act) {
                     if (hit) { owner = (int)s; break; }
                 }
             }
-            if (owner >= 0 && owner < (int)mXmbSystems.size()) applyRomNameOverrides(mXmbSystems[owner]);
+            // The new title re-sorts the list: every open list, with the highlight on the renamed game.
+            resortGames(owner, romPath);
             applyRomNameOverridesToRecents();
             saveXmbRecent();   // persist the patched recents name so it survives a reboot
             // Keep the scrape manifest title in sync if a scrape entry already exists, so
@@ -15670,18 +15700,6 @@ void NanoMenu::xmbOptAction(const std::string& act) {
                 if (nn.empty()) { /* leave the scraped title as-is on revert */ }
                 else mi->second.title = nn;
                 saveScrapeIndex();
-            }
-            // If the renamed game's ROM column is currently open, rebuild it in place so
-            // the new label shows immediately (mPs3CatsStale only rebuilds the category
-            // tops, not open stack levels), with the highlight kept on the renamed game:
-            // the new title re-sorts the list, so its old index points at another game.
-            if (owner >= 0) rebuildOpenRomLevels(owner, romPath);
-            // The ES-DE gamelist keeps the renamed game focused the same way.
-            if (owner >= 0 && mEsdeSysSel >= 0 && mEsdeSysSel < (int)mEsdeSysList.size()
-                && mEsdeSysList[mEsdeSysSel] == owner) {
-                const auto& roms = mXmbSystems[owner].roms;
-                auto ri = std::find(roms.begin(), roms.end(), romPath);
-                if (ri != roms.end()) mEsdeGameSel = (int)(ri - roms.begin());
             }
             // An open Game Options shows the new title.
             for (auto& lvl : mPs3Stack)
