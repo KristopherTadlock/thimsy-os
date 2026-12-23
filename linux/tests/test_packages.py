@@ -540,6 +540,41 @@ class CommittedRecipes(unittest.TestCase):
             if "$(APPLY_PATCHES)" in mk.read_text(encoding="utf-8"):
                 self.assertFalse((patches / mk.parent.name).is_dir(), mk.parent.name)
 
+    def test_gnu_patch_takes_every_hunk(self):
+        """CU-FIRST-IMAGE-9: Buildroot applies patches with GNU patch and no fuzz. That reads a hunk with
+        fewer lines of context after its change than before as one at the end of the file, where git does
+        not mind; nine hunks of Cog's tabs patch, edited by hand, were refused. Only a file's last hunk
+        can be there, and only one that starts at line 1 can have less context before."""
+        seen = 0
+        for patch in sorted(LINUX.glob("gpl/patches/**/*.patch")) + sorted(LINUX.glob("package/**/*.patch")):
+            lines = patch.read_text(encoding="utf-8", errors="replace").split("\n")
+            hunks, i = [], 0        # (line, file's number, old start, context before, context after)
+            files = 0
+            while i < len(lines):
+                files += lines[i].startswith("--- ") and lines[i + 1].startswith("+++ ")
+                m = re.match(r"@@ -(\d+)(?:,(\d+))? \+\d+(?:,(\d+))? @@", lines[i])
+                i += 1
+                if not m:
+                    continue
+                at, body = i, []
+                old, new = int(m[2] or 1), int(m[3] or 1)
+                while old > 0 or new > 0:
+                    c = lines[i][:1] or " "
+                    old -= c in " -"
+                    new -= c in " +"
+                    body += [c] if c != "\\" else []
+                    i += 1
+                text = "".join(body)
+                hunks.append((at, files, int(m[1]), len(text) - len(text.lstrip(" ")), len(text) - len(text.rstrip(" "))))
+            for n, (at, f, start, before, after) in enumerate(hunks):
+                seen += 1
+                where = "%s:%d" % (patch.relative_to(LINUX), at)
+                if after < before:
+                    self.assertTrue(n + 1 == len(hunks) or hunks[n + 1][1] != f, where)
+                if before < after:
+                    self.assertLessEqual(start, 1, where)
+        self.assertGreater(seen, 50)
+
     def test_the_browsers_gstreamer_has_libavfilter(self):
         # gst-libav 1.24's meson.build requires it, and thimsy-ffmpeg leaves it out otherwise.
         mk = (LINUX / "gpl/package/thimsy-ffmpeg/thimsy-ffmpeg.mk").read_text(encoding="utf-8")
