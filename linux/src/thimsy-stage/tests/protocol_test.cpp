@@ -196,8 +196,12 @@ TEST(Protocol, WhoIsOnStageSock) {
 }
 
 TEST(Protocol, ALaunchedProgramMayOnlyAskForItsLease) {
-    EXPECT_TRUE(launchMaySend(parseVerb("lease").kind));
-    for (const char* verb : {"close", "close now", "close keep", "pause", "resume", "ra QUIT", "heartbeat",
+    // Its lease, and whether its picture is on the screen that lease is of.
+    for (const char* verb : {"lease", "lease shown", "lease refused"}) {
+        EXPECT_EQ(parseVerb(verb).kind, VerbKind::Lease) << verb;
+        EXPECT_TRUE(launchMaySend(parseVerb(verb).kind)) << verb;
+    }
+    for (const char* verb : {"lease shown now", "close", "close now", "close keep", "pause", "resume", "ra QUIT", "heartbeat",
                              "heartbeat off", "overlay-reset", "rescue-active 1", "path a", "status", "park", "x"}) {
         EXPECT_FALSE(launchMaySend(parseVerb(verb).kind)) << verb;
     }

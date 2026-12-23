@@ -4,7 +4,7 @@
 // The stage's two wire protocols (docs/linux/overlay.md 4.2), parsed and formatted here, pure.
 //
 // stage.sock (/run/thimsy/stage.sock, SOCK_SEQPACKET; peers: uid nano or root, and a game or an app for
-// `lease` alone, any other verb answered "error denied"). One verb per packet,
+// `lease` and its two reports alone, any other verb answered "error denied"). One verb per packet,
 // ASCII, no newline needed (a trailing "\n" is ignored). Every verb is answered with one packet,
 // "ok", "error <why>" or, for status, "status ...", sent without waiting: a client that closed at
 // once (nanoplat::GamePause sends one packet on a fresh connection and closes) loses nothing.
@@ -169,7 +169,8 @@ enum class SignalRoute { Done, AskSession, KillCgroup, GiveUp };
 SignalRoute routeSignal(int err, int sig, bool channelOpen);
 
 // Who is on stage.sock: the stage's own user and root may send every verb; a launched game or app
-// (its plane hook) `lease` only, for its own display lease; anyone else is refused.
+// (its plane hook) `lease`, `lease shown` and `lease refused` only, for its own display
+// lease; anyone else is refused.
 enum class PeerClass { Trusted, Launch, Refused };
 PeerClass classifyPeer(uid_t uid, uid_t self);
 bool launchMaySend(VerbKind k);

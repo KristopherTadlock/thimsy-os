@@ -44,7 +44,7 @@ namespace stage {
 namespace {
 
 constexpr size_t kMaxConnections = 16;
-constexpr size_t kMaxLaunchConnections = 4;   // of those, the game's own (its hook's `lease`)
+constexpr size_t kMaxLaunchConnections = 4;   // of those, the game's own (its hook's `lease`, `lease shown`...)
 constexpr size_t kMaxLine = 4096;
 
 Ms monotonicMs() {
@@ -129,7 +129,7 @@ class Stage {
     int leaseFd_ = -1;   // DUAL-1: the second screen's lease, for every overlay this launch starts
     int gameLeaseFd_ = -1;   // Keep Running: the game's lease since its last unpark, for its hook's `lease`
     int parkConn_ = -1;      // the stage.sock connection waiting for `park`'s answer
-    std::set<int> launchConns_;   // stage.sock connections of the game or app: `lease` only
+    std::set<int> launchConns_;   // stage.sock connections of the game or app: `lease` and its reports
     Ms deniedAt_ = -1000;
     ino_t sockIno_ = 0;      // the socket file this stage bound (unlinked only while it is still ours)
     bool ownSocketFile_ = false;
