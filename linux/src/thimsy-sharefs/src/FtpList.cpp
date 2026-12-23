@@ -171,6 +171,7 @@ bool parseUnix(const std::string& line, time_t now, Entry* out) {
             const size_t arrow = e.name.find(" -> ");
             if (arrow != std::string::npos) e.name.erase(arrow);
             e.size = 0;
+            e.link = true;
         }
         if (!goodName(e.name)) return false;
         const int d = atoi(day.c_str());
@@ -223,11 +224,11 @@ bool parseMlsdLine(const std::string& raw, Entry* out) {
     if (type == "dir") {
         e.dir = true;
         e.size = 0;
-    } else if (type == "file" || type.compare(0, 8, "os.unix=") == 0) {
-        // A link (OS.unix=slink:...) is listed as a file.
-        e.dir = false;
-    } else {
-        return false;   // cdir, pdir, or a type this client does not know
+    } else if (type.compare(0, 13, "os.unix=slink") == 0 || type.compare(0, 15, "os.unix=symlink") == 0) {
+        e.link = true;   // "OS.unix=slink:/target" or "OS.unix=symlink"
+        e.size = 0;      // the length of its target's name, not of a file
+    } else if (type != "file") {
+        return false;   // cdir, pdir, a device, or a type this client does not know
     }
     *out = e;
     return true;

@@ -30,6 +30,7 @@
 #include <algorithm>
 #include <functional>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -37,6 +38,7 @@
 #include "Backend.h"
 #include "DavXml.h"
 #include "FsCore.h"
+#include "FtpLinks.h"
 #include "FtpList.h"
 #include "Options.h"
 #include "ShareTypes.h"
@@ -311,18 +313,25 @@ TEST(SharefsFtp, Mlsd) {
         "type=pdir;modify=20260101120000; ..\r\n"
         "type=dir;modify=20260102030405;UNIX.mode=0755; PS1\r\n"
         "Type=File;Size=1024;Modify=20260102030405.123; Crash Bandicoot (USA).chd\r\n"
-        "type=OS.unix=slink:/x;size=4; link\r\n"
+        "type=OS.unix=slink:/x;size=4;modify=20260102030405; link\r\n"
+        "type=OS.unix=symlink;size=4; another link\r\n"
+        "type=OS.unix=chr-1/3; null\r\n"
         "type=weird; skipped\r\n"
         "no facts here\r\n";
     const std::vector<Entry> e = parseListing(listing, true, 0);
-    ASSERT_EQ(e.size(), 3u);
+    ASSERT_EQ(e.size(), 4u);
     EXPECT_EQ(e[0].name, "PS1");
     EXPECT_TRUE(e[0].dir);
     EXPECT_EQ(e[0].mtime, static_cast<time_t>(1767323045));
     EXPECT_EQ(e[1].name, "Crash Bandicoot (USA).chd");
     EXPECT_EQ(e[1].size, 1024u);
     EXPECT_FALSE(e[1].dir);
+    EXPECT_FALSE(e[1].link);
     EXPECT_EQ(e[2].name, "link");
+    EXPECT_TRUE(e[2].link);
+    EXPECT_EQ(e[2].size, 0u);
+    EXPECT_EQ(e[3].name, "another link");
+    EXPECT_TRUE(e[3].link);
 }
 
 TEST(SharefsFtp, UnixAndDosList) {
@@ -351,6 +360,8 @@ TEST(SharefsFtp, UnixAndDosList) {
     EXPECT_EQ(e[2].mtime, static_cast<time_t>(1577836800));
     EXPECT_EQ(e[3].name, "roms");
     EXPECT_FALSE(e[3].dir);
+    EXPECT_TRUE(e[3].link);
+    EXPECT_FALSE(e[2].link);
     EXPECT_EQ(e[4].name, "onegroup.txt");
     EXPECT_EQ(e[4].size, 7u);
     EXPECT_EQ(e[5].name, "Saturn");
@@ -371,6 +382,42 @@ TEST(SharefsFtp, Replies) {
     EXPECT_TRUE(hasReply(refused, 550));
     EXPECT_FALSE(hasReply("250 CWD ok\r\n550 x 350 : no such file\r\n", 350));
     EXPECT_FALSE(hasReply("", 350));
+}
+
+TEST(SharefsFtp, WhereAFolderIs) {
+    // The sign-in's own PWD, then the one asked for.
+    const std::string replies = "230 ok\r\n257 \"/home\" is here\r\n250 ok\r\n257 \"/disk/my roms\" is here\r\n";
+    EXPECT_EQ(pwdFolder(replies), "/disk/my roms");
+    EXPECT_EQ(pwdFolder("257 \"/a \"\"b\"\" c\"\r\n"), "/a \"b\" c");
+    EXPECT_EQ(pwdFolder("257 \"/\"\r\n"), "/");
+    EXPECT_EQ(pwdFolder("250 257 \"/x\"\r\n"), "");
+    EXPECT_EQ(pwdFolder("257 /x\r\n"), "");
+}
+
+TEST(SharefsFtp, LinkedFoldersNeverLeadRoundInACircle) {
+    FtpLinks l;
+    EXPECT_FALSE(l.follow("/", "roms", "/disk/roms"));   // nothing to judge it by yet
+    l.setBase("/srv/share");
+    EXPECT_TRUE(l.follow("/", "roms", "/disk/roms"));
+    EXPECT_EQ(l.placeOf("/roms/PS1"), "/disk/roms/PS1");
+    EXPECT_EQ(l.placeOf("/saves"), "/srv/share/saves");
+    EXPECT_TRUE(l.follow("/", "roms2", "/disk/roms"));      // the same folder twice is no circle
+    EXPECT_FALSE(l.follow("/", "self", "/srv/share"));      // the folder it is in
+    EXPECT_FALSE(l.follow("/", "up", "/srv"));              // one above it
+    EXPECT_FALSE(l.follow("/", "all", "/"));
+    EXPECT_FALSE(l.follow("/roms/PS1", "back", "/disk/roms"));
+    EXPECT_FALSE(l.follow("/roms", "home", "/srv/share"));  // round through the share's own folder
+    EXPECT_TRUE(l.follow("/", "near", "/srv/share2"));      // a longer name, not a folder inside
+    // Two folders with a link to each other.
+    EXPECT_TRUE(l.follow("/a", "to b", "/srv/share/b"));
+    EXPECT_FALSE(l.follow("/a/to b", "to a", "/srv/share/a"));
+    // Listed again with the link gone.
+    l.forgetIn("/");
+    EXPECT_EQ(l.placeOf("/roms/PS1"), "/srv/share/roms/PS1");
+    EXPECT_EQ(l.placeOf("/a/to b"), "/srv/share/b");
+    // A server that only repeats the way it was asked for: one link deep.
+    EXPECT_TRUE(l.follow("/", "x", "/srv/share/x"));
+    EXPECT_FALSE(l.follow("/x", "x", "/srv/share/x/x"));
 }
 
 // ---- The attribute cache -------------------------------------------------------------------------
@@ -473,7 +520,9 @@ class FakeBackend : public Backend {
         if (!it->second.dir) return -ENOTDIR;
         out->clear();
         for (const auto& n : nodes) {
-            if (n.first != "/" && parentPath(n.first) == dir) out->push_back(entryOf(n.first, n.second));
+            if (n.first == "/" || parentPath(n.first) != dir) continue;
+            out->push_back(entryOf(n.first, n.second));
+            out->back().link = links.count(n.first) != 0;
         }
         if (onList) onList();
         return 0;
@@ -535,6 +584,7 @@ class FakeBackend : public Backend {
     }
 
     std::map<std::string, Node> nodes;
+    std::set<std::string> links;     // the nodes that are links, shown as what they point to
     int stats = 0;
     int lists = 0;
     int reads = 0;
@@ -829,6 +879,18 @@ TEST_F(SharefsFs, FoldersAndRemovals) {
     struct stat st;
     EXPECT_EQ(fs.getattr("/games", 0, &st), -ENOENT);
     EXPECT_EQ(fs.rmdir("/"), -EBUSY);
+}
+
+TEST_F(SharefsFs, RemovingALinkedFolderRemovesOnlyTheLink) {
+    FsCore fs = make();
+    server.links = {"/games"};
+    // In use, and not empty: neither matters, and what it holds stays.
+    EXPECT_EQ(fs.rmdir("/games"), 0);
+    EXPECT_EQ(server.dirRemovals, 0);
+    EXPECT_EQ(server.nodes.count("/games"), 0u);
+    EXPECT_EQ(server.nodes.count("/games/a.bin"), 1u);
+    struct stat st;
+    EXPECT_EQ(fs.getattr("/games", 0, &st), -ENOENT);
 }
 
 TEST_F(SharefsFs, RenameRules) {

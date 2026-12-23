@@ -79,6 +79,15 @@ order (`nano/NanoShareConfig.h` `ShareError`, the names the session writes into
   an offset for reads, STOR for a whole file, MKD, DELE, RMD, RNFR and RNTO. `--tls` is AUTH TLS on
   the control port (explicit), or TLS from the start on port 990 (implicit). Paths are relative to
   the folder the server signs the user in to. A name with a line break is refused (EINVAL).
+- **Links on an FTP share** show and open as the file or folder they point to. The server's listing
+  marks them without saying what they are, so each costs one request more (a folder) or two (a file)
+  when its folder is listed; nothing else does. Left out of the listing: a link to nothing, one the
+  server refuses to follow, and one to a folder on the way to it, which would lead round in a circle
+  (`FtpLinks.h`). If the server stops answering while asked, the listing fails: a save's link must not
+  look like a missing save. Deleting or renaming a link acts on the link, a linked folder's too
+  (`rmdir` removes the link, whatever is in the folder); a program that empties a folder before it
+  removes it empties the linked one. Writing to a link in place writes the file it points to; a file
+  renamed over a link takes the link's place, and what it pointed to stays as it was.
 - **Attributes** are kept 10 s, a folder at a time: looking up a file lists its folder once, and the
   next lookups in it are answered from that listing, however many files it has. The kernel keeps them
   5 s more.

@@ -447,6 +447,13 @@ int FsCore::rmdir(const std::string& path) {
     int r = lookup(path, &e);
     if (r != 0) return r;
     if (!e.dir) return -ENOTDIR;
+    if (e.link) {
+        // Only the link goes, whatever is in the folder it points to.
+        r = backend_.removeFile(path);
+        if (r != 0) return r;
+        cache_.forget(path);
+        return 0;
+    }
     // Asked of the server, not the cache: a WebDAV DELETE takes everything in the folder.
     std::vector<Entry> inside;
     r = backend_.list(path, &inside);

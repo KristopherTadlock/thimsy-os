@@ -51,6 +51,7 @@ class Curl {
         // which sends them before that: a kept connection is then still in the last request's folder.
         std::vector<std::string> commands;
         bool keepReplies = false;           // FTP: the server's reply lines into Response.replies
+        bool attributes = false;            // FTP, with noBody: the file's size and time into Response
         long timeoutMs = 0;                 // 0: only the low-speed limit
     };
     struct Response {
@@ -58,6 +59,8 @@ class Curl {
         long status = 0;                    // HTTP status, or FTP's last reply code
         std::string body;
         std::string replies;                // with keepReplies
+        int64_t size = -1;                  // with attributes; -1: the server did not say
+        int64_t mtime = -1;
         std::string error;                  // curl's message, for the log
     };
 

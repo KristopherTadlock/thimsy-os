@@ -29,11 +29,12 @@
 
 namespace thimsysharefs {
 
-// One MLSD line; false for the folder itself and its parent (cdir, pdir), an unknown type, or a
-// line that is not one.
+// One MLSD line; false for the folder itself and its parent (cdir, pdir), a device, an unknown type,
+// or a line that is not one. A link has link set and nothing else but its name and its own date: MLSD
+// and LIST do not say what it points to (FtpBackend asks).
 bool parseMlsdLine(const std::string& line, Entry* out);
 // One LIST line. A Unix date without a year is this year's, or last year's when that would put it
-// more than a day after now. A link is listed as a file (LIST does not say what it points at).
+// more than a day after now. A link is as MLSD's.
 bool parseListLine(const std::string& line, time_t now, Entry* out);
 // A whole listing (CR LF or LF lines).
 std::vector<Entry> parseListing(const std::string& text, bool mlsd, time_t now);

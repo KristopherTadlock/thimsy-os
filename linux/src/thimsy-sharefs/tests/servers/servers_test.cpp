@@ -41,6 +41,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -199,6 +200,8 @@ class Share {
     bool dav() const { return kind_ == Kind::Dav; }
     // The folder the share shows, which is one folder below the server's own.
     std::string root() const { return dir_ + "/served/My share"; }
+    // A folder of the same user that the share does not hold.
+    std::string outside() const { return dir_ + "/other disk"; }
     std::string spool() const { return dir_ + "/spool"; }
 
     Options options() const {
@@ -554,6 +557,127 @@ void bigFolder(Share& s) {
     EXPECT_TRUE(find(l, "Game 2999 (USA).zip") != nullptr);
 }
 
+// ---- Links on an FTP server ----------------------------------------------------------------------
+
+std::vector<std::string> namesOf(const std::vector<Entry>& l) {
+    std::vector<std::string> names;
+    for (const Entry& e : l) names.push_back(e.name);
+    std::sort(names.begin(), names.end());
+    return names;
+}
+
+int timesIn(const std::string& text, const std::string& what) {
+    int n = 0;
+    for (size_t at = text.find(what); at != std::string::npos; at = text.find(what, at + 1)) n++;
+    return n;
+}
+
+bool isLink(const std::string& path) {
+    struct stat st;
+    return lstat(path.c_str(), &st) == 0 && S_ISLNK(st.st_mode);
+}
+
+// other disk/one.sav and other disk/roms, and links to them in the share.
+void makeLinks(const Share& s) {
+    fs::create_directories(s.outside() + "/roms");
+    put(s.outside() + "/one.sav", "a save");
+    put(s.outside() + "/roms/game.bin", content(5000));
+    const struct timespec times[2] = {{kOldTime, 0}, {kOldTime, 0}};
+    ASSERT_EQ(utimensat(AT_FDCWD, (s.outside() + "/one.sav").c_str(), times, 0), 0);
+    fs::create_symlink(s.outside() + "/one.sav", s.root() + "/my #1.sav");
+    fs::create_symlink(s.outside() + "/roms", s.root() + "/roms");
+}
+
+void linksShow(Share& s) {
+    makeLinks(s);
+    put(s.root() + "/plain.txt", "plain");
+    fs::create_directories(s.root() + "/a");
+    fs::create_directories(s.root() + "/b");
+    fs::create_symlink("roms", s.root() + "/a link to a link");
+    fs::create_symlink("gone", s.root() + "/to nothing");
+    fs::create_symlink("to itself", s.root() + "/to itself");
+    fs::create_symlink(".", s.root() + "/to its folder");
+    fs::create_symlink("..", s.root() + "/up");
+    fs::create_symlink("../b", s.root() + "/a/to b");
+    fs::create_symlink("../a", s.root() + "/b/to a");
+    fs::create_symlink(s.root(), s.outside() + "/roms/back");
+    Client c(s);
+    ASSERT_EQ(c.probe(), "");
+    const std::vector<Entry> top = c.list("/");
+    EXPECT_EQ(namesOf(top), (std::vector<std::string>{"a", "a link to a link", "b", "my #1.sav", "plain.txt", "roms"}));
+    const Entry* save = find(top, "my #1.sav");
+    ASSERT_TRUE(save != nullptr);
+    EXPECT_FALSE(save->dir);
+    EXPECT_EQ(save->size, 6u);
+    EXPECT_EQ(save->mtime, kOldTime);
+    EXPECT_EQ(c.read("/my #1.sav"), "a save");
+    const Entry* roms = find(top, "roms");
+    ASSERT_TRUE(roms != nullptr);
+    EXPECT_TRUE(roms->dir);
+    EXPECT_EQ(namesOf(c.list("/roms")), std::vector<std::string>{"game.bin"});
+    EXPECT_TRUE(c.read("/roms/game.bin") == content(5000));
+    EXPECT_EQ(namesOf(c.list("/a link to a link")), std::vector<std::string>{"game.bin"});
+    EXPECT_EQ(namesOf(c.list("/a")), std::vector<std::string>{"to b"});
+    EXPECT_EQ(c.list("/a/to b").size(), 0u);
+    Entry e;
+    EXPECT_EQ(c->stat("/roms", &e), 0);
+    EXPECT_TRUE(e.dir);
+    EXPECT_EQ(c->stat("/my #1.sav", &e), 0);
+    EXPECT_EQ(e.size, 6u);
+    EXPECT_EQ(c->stat("/to nothing", &e), -ENOENT);
+}
+
+void linksChange(Share& s) {
+    makeLinks(s);
+    fs::create_symlink("roms", s.root() + "/roms too");
+    const std::string link = s.root() + "/my #1.sav";
+    const std::string target = s.outside() + "/one.sav";
+    Client c(s);
+    ASSERT_EQ(c.probe(), "");
+    // Written in place: into the file it points to, and the link stays.
+    EXPECT_EQ(c.upload("/my #1.sav", "written"), 0);
+    EXPECT_TRUE(isLink(link));
+    EXPECT_EQ(get(target), "written");
+    // Renamed, then deleted: the link alone.
+    c.list("/");
+    EXPECT_EQ(c->rename("/my #1.sav", "/two.sav", false, true), 0);
+    EXPECT_TRUE(isLink(s.root() + "/two.sav"));
+    EXPECT_EQ(c->removeFile("/two.sav"), 0);
+    EXPECT_FALSE(there(s.root() + "/two.sav"));
+    EXPECT_EQ(get(target), "written");
+    // A new file renamed over a link takes the link's place; what it pointed to stays.
+    fs::create_symlink(target, link);
+    put(s.root() + "/new.tmp", "new");
+    c.list("/");
+    EXPECT_EQ(c->rename("/new.tmp", "/my #1.sav", false, true), 0);
+    EXPECT_FALSE(isLink(link));
+    EXPECT_EQ(get(link), "new");
+    EXPECT_EQ(get(target), "written");
+    // A linked folder, through the file system: not empty, and still only the link goes.
+    FsOptions fo;
+    fo.spoolDir = s.spool();
+    FsCore core(*c.b, fo, [] { return int64_t{0}; });
+    EXPECT_EQ(core.rmdir("/roms too"), 0);
+    EXPECT_FALSE(there(s.root() + "/roms too"));
+    EXPECT_TRUE(isLink(s.root() + "/roms"));
+    EXPECT_EQ(get(s.outside() + "/roms/game.bin").size(), 5000u);
+}
+
+// A share without links is listed as before: no request more.
+void noLinksNoQuestions(Share& s) {
+    fs::create_directories(s.root() + "/roms");
+    for (int i = 0; i < 20; i++) put(s.root() + "/roms/" + std::to_string(i) + ".bin", "x");
+    Client c(s);
+    ASSERT_EQ(c.probe(), "");
+    EXPECT_EQ(c.list("/").size(), 1u);
+    EXPECT_EQ(c.list("/roms").size(), 20u);
+    EXPECT_EQ(c.list("/").size(), 1u);
+    const std::string sent = s.commands();
+    EXPECT_NE(sent.find("\"CWD"), std::string::npos) << sent;
+    EXPECT_EQ(sent.find("\"SIZE"), std::string::npos) << sent;
+    EXPECT_LE(timesIn(sent, "\"PWD"), timesIn(sent, "\"USER")) << sent;   // curl's own, one a sign-in
+}
+
 }  // namespace
 
 #define ON_EVERY_SERVER(name, check)                      \
@@ -567,6 +691,14 @@ ON_EVERY_SERVER(Reads, reads)
 ON_EVERY_SERVER(Writes, writes)
 ON_EVERY_SERVER(ChangesInAListedFolder, changes)
 ON_EVERY_SERVER(ABigFolder, bigFolder)
+
+#define ON_EVERY_FTP_SERVER(name, check)                  \
+    TEST(ShareServersFtp, name) { on(Kind::Ftp, check); } \
+    TEST(ShareServersOldFtp, name) { on(Kind::OldFtp, check); }
+
+ON_EVERY_FTP_SERVER(LinksShowWhatTheyPointTo, linksShow)
+ON_EVERY_FTP_SERVER(ChangesToALinkLeaveItsTarget, linksChange)
+ON_EVERY_FTP_SERVER(NoLinksNoQuestions, noLinksNoQuestions)
 
 TEST(ShareServersOldFtp, ListsWithList) {
     on(Kind::OldFtp, [](Share& s) {
