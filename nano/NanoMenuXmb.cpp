@@ -2853,12 +2853,18 @@ bool NanoMenu::collectionResolveRom(const std::string& romPath, int* sysIdx, int
     return true;
 }
 
+// collectionResolveRom for each of a list, in one pass over the library.
+std::vector<nanoreturnplace::Place> NanoMenu::collectionResolveRoms(const std::vector<std::string>& romPaths) {
+    return nanoreturnplace::resolveAll(mXmbSystems, romPaths,
+                                       [](const std::string& a, const std::string& b) { return sameFile(a, b); });
+}
+
 void NanoMenu::buildCollectionsSubmenu(Ps3Level& out) {
     out.items.clear(); out.sel = 0; out.title = "Collections";
     for (size_t i = 0; i < mXmbCollections.size(); i++) {
         int cnt = 0;
-        for (const auto& r : mXmbCollections[i].roms)
-            if (collectionResolveRom(r, nullptr, nullptr)) cnt++;
+        for (const auto& p : collectionResolveRoms(mXmbCollections[i].roms))
+            if (p.kind != nanoreturnplace::Kind::None) cnt++;
         Ps3Item it;
         it.label = mXmbCollections[i].name;
         it.kind = PS3_COLLECTION; it.a = (int)i;
@@ -2878,9 +2884,11 @@ void NanoMenu::buildCollectionSubmenu(int colIdx, Ps3Level& out) {
     if (colIdx < 0 || colIdx >= (int)mXmbCollections.size()) return;
     const XmbCollection& c = mXmbCollections[colIdx];
     out.title = c.name;
-    for (const auto& romPath : c.roms) {
-        int s = -1, r = -1;
-        if (!collectionResolveRom(romPath, &s, &r)) continue;   // skip games whose system is gone/disabled
+    const std::vector<nanoreturnplace::Place> places = collectionResolveRoms(c.roms);
+    for (size_t i = 0; i < c.roms.size(); i++) {
+        const std::string& romPath = c.roms[i];
+        const int s = places[i].sys, r = places[i].game;
+        if (s < 0) continue;   // skip games whose system is gone/disabled
         const XmbSystem& sys = mXmbSystems[s];
         Ps3Item it;
         it.label = (r >= 0 && r < (int)sys.displayNames.size()) ? sys.displayNames[r] : romPath;
@@ -3021,9 +3029,11 @@ void NanoMenu::toggleFavorite(const std::string& romPath) {
 // collection's game list. Games whose system is gone/disabled are skipped.
 void NanoMenu::buildFavoritesSubmenu(Ps3Level& out) {
     out.items.clear(); out.sel = 0; out.title = "Favorites";
-    for (const auto& romPath : mXmbFavorites) {
-        int s = -1, r = -1;
-        if (!collectionResolveRom(romPath, &s, &r)) continue;
+    const std::vector<nanoreturnplace::Place> places = collectionResolveRoms(mXmbFavorites);
+    for (size_t i = 0; i < mXmbFavorites.size(); i++) {
+        const std::string& romPath = mXmbFavorites[i];
+        const int s = places[i].sys, r = places[i].game;
+        if (s < 0) continue;
         const XmbSystem& sys = mXmbSystems[s];
         Ps3Item it;
         it.label = (r >= 0 && r < (int)sys.displayNames.size()) ? sys.displayNames[r] : romPath;
@@ -3980,6 +3990,8 @@ bool NanoMenu::launchSelectedAppShortcut() {
         property_set("sys.gammaos.nano.xmb_return_game", buf);
         commitLaunch(LaunchTuple().returnRecent("0"));
     }
+    noteLaunchPlace(recent ? -1 : s, rom);   // a search hit: the menu returns to its system's list, as for any game
+    if (mOverlayMode) returnPlaceApply(false);
     mSearchActive = false; mOskActive = false;
     launchInstalledApp(pkg, false);
     if (!mOverlayMode) {

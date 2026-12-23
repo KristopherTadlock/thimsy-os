@@ -84,6 +84,7 @@ NanoScreenRoles_test	-	-
 NanoScummvmList_test	NanoScummvmList.cpp	-
 NanoSdAdopt_test	NanoJson.cpp NanoSdAdopt.cpp	-
 NanoSearchHome_test	-	-
+NanoSearchMatch_test	-	-
 NanoSettingRows_test	-	-
 NanoSoc_test	-	-
 NanoStorageUse_test	-	-

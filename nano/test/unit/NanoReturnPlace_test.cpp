@@ -147,3 +147,29 @@ TEST(ReturnPlace, TheHitsOwnGameWhateverTheListItWasOpenedFromHeld) {
     EXPECT_EQ(p.sys, 1);
     EXPECT_EQ(p.game, 2);
 }
+
+// The favorites and a collection's games are found in one pass: each as resolve finds it alone.
+TEST(ReturnPlace, ManyGamesAreFoundAsEachIsAlone) {
+    std::vector<Sys> sys = lists();
+    sys.push_back({"psx2", {"/data/media/0/roms/psx/FF7.m3u", "/sdcard/roms/psx/Crash.cue"}});
+    const std::vector<std::string> wanted = {
+        "/sdcard/roms/psx/FF7.m3u",         // exact
+        "/data/media/0/roms/nes/Zelda.nes", // another spelling
+        "/data/media/0/roms/psx/FF7.m3u",   // exact in a later system: it beats the same file before it
+        "/sdcard/roms/nes/Gone.nes",        // no such game
+        "/sdcard/roms/snes/Mario.nes",      // the file name of a game in another folder
+        "/sdcard/roms/psx/FF7.m3u",         // twice in the list
+    };
+    const std::vector<Place> got = resolveAll(sys, wanted, sameSpelling);
+    ASSERT_EQ(got.size(), wanted.size());
+    for (size_t i = 0; i < wanted.size(); i++) {
+        const Place alone = resolve(sys, "", wanted[i], sameSpelling);
+        EXPECT_EQ(got[i].kind, alone.kind) << wanted[i];
+        EXPECT_EQ(got[i].sys, alone.sys) << wanted[i];
+        EXPECT_EQ(got[i].game, alone.game) << wanted[i];
+    }
+    EXPECT_EQ(got[2].kind, Kind::Exact);
+    EXPECT_EQ(got[2].sys, 3);
+    EXPECT_EQ(got[3].kind, Kind::None);
+    EXPECT_EQ(got[4].kind, Kind::None);
+}

@@ -244,6 +244,8 @@ void NanoMenu::iptvPublish(std::vector<IptvChannel>& ch, std::vector<IptvCat>& c
     }
     mIptvReady.store(true);
     mIptvDirty.store(true);
+    mStreamLists.fetch_add(1);   // an open search looks again
+    requestFrame();
 }
 
 void NanoMenu::iptvFetchThreadFunc() {
@@ -252,6 +254,12 @@ void NanoMenu::iptvFetchThreadFunc() {
     bool urlChanged = (iptvResolveUrl() != iptvReadMarker());
     bool stale = urlChanged || iptvCacheStale();
     bool downloaded = false;
+    // The list from before is there at once: its refresh can take long, or fail.
+    if (stale && !urlChanged && !mIptvReady.load() && iptvCacheExists()) {
+        std::vector<IptvChannel> ch;
+        std::vector<IptvCat> cat;
+        if (iptvParseM3u(kIptvCache, ch, cat)) iptvPublish(ch, cat);
+    }
     if (stale) {
         if (iptvDownloadIndex(kIptvCacheTmp)) {
             if (rename(kIptvCacheTmp, kIptvCache) == 0) {
@@ -302,19 +310,6 @@ void NanoMenu::iptvEnsureLoaded() {
         std::lock_guard<std::mutex> lk(mIptvMutex);
         if (mIptvStatus.empty()) mIptvStatus = "Loading channel list...";
     }
-}
-
-// Synchronous variant for global search: if the channel list is not loaded yet, parse it
-// inline from the on-disk cache (no network) so this very search includes IPTV channels,
-// then kick the background 24h refresh. The one-time parse (~a few hundred ms) runs in the
-// caller's own process, so it is immune to the two-process publish race the async path has.
-void NanoMenu::iptvEnsureLoadedSync() {
-    if (!mIptvReady.load() && iptvCacheExists()) {
-        std::vector<IptvChannel> ch;
-        std::vector<IptvCat> cat;
-        if (iptvParseM3u(kIptvCache, ch, cat)) iptvPublish(ch, cat);
-    }
-    iptvFetchAsync();   // background refresh (24h-gated); no-op if already running
 }
 
 // Render thread: live toggle-hide for the Video column + rebuild the open groups screen.

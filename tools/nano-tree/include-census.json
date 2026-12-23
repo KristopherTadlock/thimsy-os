@@ -1655,6 +1655,7 @@
     "nano:NanoMenu.h",
     "nano:NanoMenuPS3.h",
     "nano:NanoMenuUtils.h",
+    "nano:NanoSearchMatch.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/utils/SystemClock.h"
    ]
@@ -2192,6 +2193,11 @@
   "NanoSdMove.h": {
    "includes": [
     "nano:NanoAppFiles.h"
+   ]
+  },
+  "NanoSearchMatch.h": {
+   "includes": [
+    "nano:NanoSearchHome.h"
    ]
   },
   "NanoSetupRules.h": {
@@ -7063,6 +7069,12 @@
     "nano:NanoSearchHome.h"
    ]
   },
+  "test/unit/NanoSearchMatch_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoSearchMatch.h"
+   ]
+  },
   "test/unit/NanoSettingRows_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -11291,6 +11303,12 @@
    "needs": {}
   },
   "test/unit/NanoSearchHome_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoSearchMatch_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],

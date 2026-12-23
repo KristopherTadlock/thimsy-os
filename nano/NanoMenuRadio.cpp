@@ -256,6 +256,8 @@ void NanoMenu::radioPublish(std::vector<RadioStation>& st, std::vector<RadioCat>
     }
     mRadioReady.store(true);
     mRadioDirty.store(true);
+    mStreamLists.fetch_add(1);   // an open search looks again
+    requestFrame();
 }
 
 void NanoMenu::radioFetchThreadFunc() {
@@ -263,6 +265,12 @@ void NanoMenu::radioFetchThreadFunc() {
     bool urlChanged = (radioResolveUrl() != radioReadMarker());
     bool stale = urlChanged || radioCacheStale();
     bool downloaded = false;
+    // The list from before is there at once: its refresh can take long, or fail.
+    if (stale && !urlChanged && !mRadioReady.load() && radioCacheExists()) {
+        std::vector<RadioStation> st;
+        std::vector<RadioCat> cat;
+        if (radioParseM3u(kRadioCache, st, cat)) radioPublish(st, cat);
+    }
     if (stale) {
         if (radioDownloadIndex(kRadioCacheTmp)) {
             if (rename(kRadioCacheTmp, kRadioCache) == 0) {
@@ -313,17 +321,6 @@ void NanoMenu::radioEnsureLoaded() {
         std::lock_guard<std::mutex> lk(mRadioMutex);
         if (mRadioStatus.empty()) mRadioStatus = "Loading station list...";
     }
-}
-
-// Synchronous variant for global search: parse the on-disk cache inline if not loaded so this
-// search includes stations even without first opening the browser, then kick the 24h refresh.
-void NanoMenu::radioEnsureLoadedSync() {
-    if (!mRadioReady.load() && radioCacheExists()) {
-        std::vector<RadioStation> st;
-        std::vector<RadioCat> cat;
-        if (radioParseM3u(kRadioCache, st, cat)) radioPublish(st, cat);
-    }
-    radioFetchAsync();
 }
 
 // Render thread: live toggle-hide for the Music column + rebuild the open stations screen.

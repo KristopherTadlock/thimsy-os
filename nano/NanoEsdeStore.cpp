@@ -1835,7 +1835,8 @@ void NanoMenu::esdePlacesRestore(const EsdePlaces& p) {
         if ((s < 0 || r < 0) && mEsdeInGamelist && mPs3Stack.empty()) focusGone = true;
     }
     mLaunchPending = launchWaits;
-    if (launchWaits && focusGone) cancelPendingLaunch();
+    if (launchWaits && focusGone && !gsearchLaunchWaits()) cancelPendingLaunch();
+    gsearchLibraryChanged();
     mPs3CatsStale = true;
     mDisplayDirty = true;
 }

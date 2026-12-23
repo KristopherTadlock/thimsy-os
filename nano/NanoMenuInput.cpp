@@ -395,6 +395,7 @@ void NanoMenu::handleSelect() {
     // to ps3XmbSelect -> wizConfirm; otherwise it falls through to the legacy text
     // menu below and "selects" item 0 (RetroArch), wrongly launching it.
     if (mPs3Xmb || mPs3WizActive) {
+        if (gsearchLaunchWaits() && !ndsInModal()) return;   // the launch that waits is a search result's, not this row's
         // DSi carousel: A enters/drills the focused card (buttons navigate only; launch is touch-only).
         // Minima list: A OPENS the row - enters a category / drills a submenu / LAUNCHES a leaf, matching
         // NextUI's "A OPEN" paradigm (a discrete button press, so stick drift is not a concern here).

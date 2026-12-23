@@ -4978,6 +4978,7 @@ if (sRingPrimedCount >= 2) {
             // A multi-disc game's chooser was answered: that launch, on the chosen disc (not the
             // chooser again, and on DSi not a button select, which never launches).
             if (mDiscLaunch.chosen >= 0) discChosen(mDiscLaunch.chosen);
+            else if (mGSearchWaits) gsearchStartWaiting();   // a search result: the menu is on something else
             else handleSelect();
             // The A release came long ago, so stamp the launch effect here, unless A is still held
             // (its release then starts it, as for a normal press).
