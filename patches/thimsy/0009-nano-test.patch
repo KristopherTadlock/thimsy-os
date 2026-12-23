@@ -32291,10 +32291,10 @@ index 00000000000..d0a6c90a941
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
 new file mode 100644
-index 00000000000..822446aaabf
+index 00000000000..67751290c95
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
-@@ -0,0 +1,5046 @@
+@@ -0,0 +1,5204 @@
 +// The button map's per-emulator readers on fixture trees laid out like the device (T1, T2), and
 +// build()'s rows through the pad model. Each fixture is an excerpt of a shipped config (RetroArch's
 +// payload) or written from the emulator's format at the shipped version (button_map_overlay_plan.md §3).
@@ -35766,6 +35766,7 @@ index 00000000000..822446aaabf
 +    p.m64Cfg = "/storage/.config/mupen64plus/mupen64plus.cfg";
 +    p.m64DataDir = "/usr/share/mupen64plus";
 +    p.seedlessData = "/storage/.config/seedlessds";
++    p.seedlessBoundTriggerIsNoShoulder = true;
 +    p.joey64Files = "/storage/.local/share/joey64/files";
 +    p.portsSystem = "ports";
 +    return p;
@@ -36082,6 +36083,163 @@ index 00000000000..822446aaabf
 +    ReaderEnv a = e;
 +    a.paths.seedlessData.clear();
 +    EXPECT_EQ(Source::kDefaults, readEmulator(a, c, cat()).source);
++}
++
++// SeedlessDS's triggers with _AnalogTriggers on (CU-SEEDLESS-LINUX-4). Linux's program: a trigger is
++// what key 104/105 is bound to, and L/R only while it is bound to nothing. The Android app: its axis
++// presses L/R whatever the key does (EmulatorActivity.onGenericMotionEvent, 1.0.1).
++namespace {
++
++struct SeedlessTriggers {
++    std::map<std::string, std::string> linuxRows;   // Thimsy Gamepad, Linux's paths
++    ReadResult android;                             // the same files in the Android app's folder
++};
++
++SeedlessTriggers seedlessTriggers(const std::string& keymap, const std::string& config) {
++    nanotest::TempDir t("bmapseedless");
++    const std::string r = realDir(t);
++    const std::string head = "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n";
++    for (const char* data : {"/storage/.config/seedlessds", "/data/data/com.seedlessds.app"}) {
++        writeFile(r + data + "/shared_prefs/keymap.xml", head + keymap + "</map>\n");
++        if (!config.empty()) writeFile(r + data + "/shared_prefs/seedless_config.xml", head + config + "</map>\n");
++    }
++    const Context c = game("seedlessds", "nds");
++    const PadModel pad = thimsyPad();
++    SeedlessTriggers out;
++    out.linuxRows = rows(build(linuxEnvAt(r), c, pad, cat()), pad);
++    ReaderEnv a;
++    a.root = r;
++    a.dev = cubeDev();
++    out.android = readSeedlessDs(a, c);
++    return out;
++}
++
++std::string seedlessInt(const char* name, int value) {
++    return std::string("    <int name=\"") + name + "\" value=\"" + std::to_string(value) + "\" />\n";
++}
++const std::string kSeedlessVer = seedlessInt("_KeyMapVer", 2);
++const std::string kAnalogOn = "    <boolean name=\"_AnalogTriggers\" value=\"true\" />\n";
++const std::string kAnalogOff = "    <boolean name=\"_AnalogTriggers\" value=\"false\" />\n";
++const std::vector<Input> kAndroidL = {Input::key(102), Input::axis(aaxis::kLTrigger, 1)};
++const std::vector<Input> kAndroidR = {Input::key(103), Input::axis(aaxis::kRTrigger, 1)};
++
++}  // namespace
++
++// Two DS keys with one key code: both programs give it to the first of A, B, X, Y, L, R, Start, Select,
++// Up, Down, Left, Right (KeyMap.buttons; keymap_read), and the other has nothing. SeedlessDS's key map
++// screen writes such a file: DS Up on the top button removes DS Y's own entry, which is 100 by default.
++TEST(ButtonMapSeedlessDoubles, TheDPadOnAButtonsDefaultLeavesItToTheButton) {
++    SeedlessTriggers t = seedlessTriggers(kSeedlessVer + seedlessInt("k_0", 100), kAnalogOff);
++    EXPECT_EQ("Top", t.linuxRows["btn-y"]);
++    EXPECT_EQ(std::vector<Input>{Input::key(100)}, bind(t.android, "btn-y")->in);
++    // DS Up keeps what is fixed in the programs, the stick and the hat, and not the button.
++    const std::vector<Input> fixedUp = {Input::axis(aaxis::kY, -1), Input::axis(aaxis::kHatY, -1)};
++    EXPECT_EQ(fixedUp, bind(t.android, "dpad-up")->in);
++}
++
++TEST(ButtonMapSeedlessDoubles, TheDPadOnAMovedButtonIsTheDPads) {
++    // DS Y moved to the left stick's click: the top button is DS Up's alone.
++    SeedlessTriggers t = seedlessTriggers(kSeedlessVer + seedlessInt("k_0", 100) + seedlessInt("k_7", 106), kAnalogOff);
++    EXPECT_EQ("L3", t.linuxRows["btn-y"]);
++    EXPECT_EQ(std::vector<Input>{Input::key(106)}, bind(t.android, "btn-y")->in);
++    const std::vector<Input> up = {Input::key(100), Input::axis(aaxis::kY, -1), Input::axis(aaxis::kHatY, -1)};
++    EXPECT_EQ(up, bind(t.android, "dpad-up")->in);
++}
++
++TEST(ButtonMapSeedlessDoubles, OfTwoButtonsTheFirstInTheProgramsOrderHasIt) {
++    // DS Select on DS A's default: A is before it.
++    SeedlessTriggers t = seedlessTriggers(kSeedlessVer + seedlessInt("k_11", 96), kAnalogOff);
++    EXPECT_EQ("Bottom", t.linuxRows["btn-a"]);
++    EXPECT_EQ("\xE2\x80\x94", t.linuxRows["btn-select"]);
++    EXPECT_TRUE(bind(t.android, "btn-select")->in.empty());
++}
++
++TEST(ButtonMapSeedlessDoubles, OfTwoDPadKeysTheFirstHasIt) {
++    // DS Down on DS Up's default: Up is before it.
++    SeedlessTriggers t = seedlessTriggers(kSeedlessVer + seedlessInt("k_1", 19), kAnalogOff);
++    const std::vector<Input> up = {Input::key(19), Input::axis(aaxis::kY, -1), Input::axis(aaxis::kHatY, -1)};
++    const std::vector<Input> down = {Input::axis(aaxis::kY, 1), Input::axis(aaxis::kHatY, 1)};
++    EXPECT_EQ(up, bind(t.android, "dpad-up")->in);
++    EXPECT_EQ(down, bind(t.android, "dpad-down")->in);
++}
++
++TEST(ButtonMapSeedlessDoubles, TheRowsKeepTheirOrder) {
++    const SeedlessTriggers t = seedlessTriggers(kSeedlessVer, kAnalogOff);
++    std::vector<std::string> ids;
++    for (const auto& b : t.android.binds) ids.push_back(b.id);
++    EXPECT_EQ((std::vector<std::string>{"dpad-up", "dpad-down", "dpad-left", "dpad-right", "btn-a", "btn-b", "btn-x",
++                                        "btn-y", "btn-l", "btn-r", "btn-start", "btn-select"}), ids);
++}
++
++TEST(ButtonMapSeedlessTriggers, UnboundTheyAreLAndR) {
++    SeedlessTriggers t = seedlessTriggers(kSeedlessVer, kAnalogOn);
++    EXPECT_EQ("L1 / L2", t.linuxRows["btn-l"]);
++    EXPECT_EQ("R1 / R2", t.linuxRows["btn-r"]);
++    EXPECT_EQ(kAndroidL, bind(t.android, "btn-l")->in);
++    EXPECT_EQ(kAndroidR, bind(t.android, "btn-r")->in);
++}
++
++TEST(ButtonMapSeedlessTriggers, OneBoundToADsKeyIsThatKeyAlone) {
++    SeedlessTriggers t = seedlessTriggers(kSeedlessVer + seedlessInt("k_5", 104), kAnalogOn);   // DS B
++    EXPECT_EQ("L2", t.linuxRows["btn-b"]);
++    EXPECT_EQ("L1", t.linuxRows["btn-l"]);
++    EXPECT_EQ("R1 / R2", t.linuxRows["btn-r"]);   // the other trigger is still R
++    EXPECT_EQ(std::vector<Input>{Input::key(104)}, bind(t.android, "btn-b")->in);
++    EXPECT_EQ(kAndroidL, bind(t.android, "btn-l")->in);   // the app: B by the key, L by the axis
++}
++
++TEST(ButtonMapSeedlessTriggers, OneBoundToAFunctionIsNotR) {
++    SeedlessTriggers t = seedlessTriggers(kSeedlessVer + seedlessInt("s_4", 105), kAnalogOn);   // Swap screens
++    EXPECT_EQ("L1 / L2", t.linuxRows["btn-l"]);
++    EXPECT_EQ("R1", t.linuxRows["btn-r"]);
++    EXPECT_EQ(kAndroidR, bind(t.android, "btn-r")->in);
++}
++
++TEST(ButtonMapSeedlessTriggers, BoundToLAndRTheyAreShownOnce) {
++    SeedlessTriggers t = seedlessTriggers(kSeedlessVer + seedlessInt("k_8", 104) + seedlessInt("k_9", 105), kAnalogOn);
++    EXPECT_EQ("L2", t.linuxRows["btn-l"]);
++    EXPECT_EQ("R2", t.linuxRows["btn-r"]);
++    EXPECT_EQ((std::vector<Input>{Input::key(104), Input::axis(aaxis::kLTrigger, 1)}), bind(t.android, "btn-l")->in);
++}
++
++TEST(ButtonMapSeedlessTriggers, CrossedTheyAreEachOthersShoulder) {
++    SeedlessTriggers t = seedlessTriggers(kSeedlessVer + seedlessInt("k_8", 105) + seedlessInt("k_9", 104), kAnalogOn);
++    EXPECT_EQ("R2", t.linuxRows["btn-l"]);
++    EXPECT_EQ("L2", t.linuxRows["btn-r"]);
++}
++
++TEST(ButtonMapSeedlessTriggers, OnlyTheProfileInUseBindsThem) {
++    // Profile 2 is in use: profile 1's binds do not count, profile 2's own do.
++    const std::string other = kSeedlessVer + seedlessInt("_KeyMapId", 1) + seedlessInt("k_5", 104) + seedlessInt("s_4", 105);
++    SeedlessTriggers t = seedlessTriggers(other, kAnalogOn);
++    EXPECT_EQ("L1 / L2", t.linuxRows["btn-l"]);
++    EXPECT_EQ("R1 / R2", t.linuxRows["btn-r"]);
++    t = seedlessTriggers(other + seedlessInt("p1_s_4", 104), kAnalogOn);
++    EXPECT_EQ("L1", t.linuxRows["btn-l"]);
++    EXPECT_EQ("R1 / R2", t.linuxRows["btn-r"]);
++}
++
++TEST(ButtonMapSeedlessTriggers, AnOldFilesDsKeysAreForgottenItsFunctionsAreNot) {
++    SeedlessTriggers t = seedlessTriggers(seedlessInt("_KeyMapVer", 1) + seedlessInt("k_5", 104) + seedlessInt("s_4", 105),
++                                          kAnalogOn);
++    EXPECT_EQ("Right", t.linuxRows["btn-b"]);
++    EXPECT_EQ("L1 / L2", t.linuxRows["btn-l"]);
++    EXPECT_EQ("R1", t.linuxRows["btn-r"]);
++}
++
++TEST(ButtonMapSeedlessTriggers, OffTheyAreOnlyTheirBinds) {
++    SeedlessTriggers t = seedlessTriggers(kSeedlessVer + seedlessInt("k_5", 104), kAnalogOff);
++    EXPECT_EQ("L2", t.linuxRows["btn-b"]);
++    EXPECT_EQ("L1", t.linuxRows["btn-l"]);
++    EXPECT_EQ("R1", t.linuxRows["btn-r"]);
++    EXPECT_EQ(std::vector<Input>{Input::key(102)}, bind(t.android, "btn-l")->in);
++}
++
++TEST(ButtonMapSeedlessTriggers, NoSettingsFileIsOn) {
++    SeedlessTriggers t = seedlessTriggers(kSeedlessVer + seedlessInt("k_5", 104), "");
++    EXPECT_EQ("L2", t.linuxRows["btn-b"]);
++    EXPECT_EQ("L1", t.linuxRows["btn-l"]);
++    EXPECT_EQ("R1 / R2", t.linuxRows["btn-r"]);
 +}
 +
 +// Joey64 (CU-JOEY64-LINUX-3): one reader for both builds. Its files carry Android key codes on Linux too
@@ -43708,10 +43866,10 @@ index 00000000000..0be91629c2a
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoDsLayout_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDsLayout_test.cpp
 new file mode 100644
-index 00000000000..b96b9513349
+index 00000000000..60ffc8a0fd3
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDsLayout_test.cpp
-@@ -0,0 +1,2308 @@
+@@ -0,0 +1,2327 @@
 +// DS and 3DS screen profiles (NanoDsLayout.h, dslayout53): the geometry on every screen size
 +// GammaOS runs at, the choice file, each app's settings text, and the launch step's ownership rule.
 +#include "NanoDsLayout.h"
@@ -45260,6 +45418,25 @@ index 00000000000..b96b9513349
 +    v.p.seedlessVersion = -1;    // no prefs-version: not set up
 +    EXPECT_EQ(run(v.p).ran, Ran::kNotSetUp);
 +    EXPECT_EQ(v.writes, 0);
++}
++
++// _RotationMode is the place's: 0 where the system turns the window (Linux), so the program never turns
++// the picture back out of the user's Screen Orientation. Nano's own 0 stays Nano's, a 1 from before is
++// brought to 0, and a rotation picked in SeedlessDS itself is the user's: nothing is written over it.
++TEST(DsLayoutRun, SeedlessDsRotationIsThePlaces) {
++    World w(kSeedlessPkg);
++    const std::string cfg = w.p.seedlessData + "/shared_prefs/seedless_config.xml";
++    ASSERT_EQ(run(w.p).ran, Ran::kWritten);
++    EXPECT_EQ(w.pref(cfg, "_RotationMode"), "1");
++    w.p.seedlessRotation = 0;
++    ASSERT_EQ(run(w.p).ran, Ran::kWritten);
++    EXPECT_EQ(w.pref(cfg, "_RotationMode"), "0");
++    EXPECT_EQ(run(w.p).ran, Ran::kUnchanged);
++    std::string t = slurp(cfg);
++    prefSet(&t, {{"_RotationMode", "int", "2"}});
++    spit(cfg, t);
++    EXPECT_EQ(run(w.p).ran, Ran::kKept);
++    EXPECT_EQ(w.pref(cfg, "_RotationMode"), "2");
 +}
 +
 +TEST(DsLayoutRun, AzaharWritesTheIniAndTheSwapPreference) {
@@ -50782,12 +50959,12 @@ index 00000000000..6c1f7242088
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoKeepRule_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoKeepRule_test.cpp
 new file mode 100644
-index 00000000000..98c791e9d95
+index 00000000000..969939602db
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoKeepRule_test.cpp
-@@ -0,0 +1,87 @@
-+// NanoKeepRule: Keep Running in Background's package list and what is never kept, read by Nano,
-+// thimsy-padd and thimsy-session (CU-GROUP-PARITY-B-1).
+@@ -0,0 +1,129 @@
++// NanoKeepRule: Keep Running in Background's package list, what is never kept, and what a launch means for
++// the parked apps, read by Nano, thimsy-padd and thimsy-session (CU-GROUP-PARITY-B-1, CU-BATCH-NEXT1-1).
 +#include <gtest/gtest.h>
 +
 +#include <map>
@@ -50872,6 +51049,48 @@ index 00000000000..98c791e9d95
 +        EXPECT_FALSE(neverKept(pkg)) << pkg;
 +        EXPECT_FALSE(nanolaunchguard::isEscApp(pkg)) << pkg;
 +    }
++}
++
++namespace {
++
++struct Parked {
++    int n;
++    std::string package;
++    std::string rom;
++    bool closing;
++};
++
++std::string choice(const std::vector<Parked>& parked, const char* pkg, const char* rom, const char* url = "") {
++    const ParkedChoice c = parkedChoice(parked, pkg, rom, url);
++    return std::string(c.use == ParkedUse::Launch ? "launch" : c.use == ParkedUse::Resume ? "resume " : "replace ") +
++           (c.n > 0 ? std::to_string(c.n) : "");
++}
++
++}  // namespace
++
++TEST(NanoKeepRule, TheSameContentComesBackAndOtherContentMakesWay) {
++    const std::vector<Parked> parked = {{3, "a.b", "/x", false}, {5, "emu:cog", "", false}, {6, "a.b", "/y", false}};
++    EXPECT_EQ(choice(parked, "a.b", "/y"), "resume 6");
++    EXPECT_EQ(choice(parked, "a.b", ""), "resume 6");      // Applications: whatever it holds
++    EXPECT_EQ(choice(parked, "a.b", "/x"), "replace 6");   // the newest counts
++    EXPECT_EQ(choice(parked, "emu:cog", ""), "resume 5");
++    EXPECT_EQ(choice(parked, "emu:cog", "", "https://example.org/"), "replace 5");
++    EXPECT_EQ(choice(parked, "c.d", "/x"), "launch");
++    EXPECT_EQ(choice(parked, "", ""), "launch");
++}
++
++// A copy whose ladder runs neither comes back nor is closed again, whoever had it closed; its end is waited
++// for, and an older or newer copy that stays is still the answer.
++TEST(NanoKeepRule, ACopyThatClosesIsWaitedForAndNeverChosen) {
++    const std::vector<Parked> closing = {{3, "a.b", "/x", true}, {4, "c.d", "/x", false}};
++    EXPECT_EQ(choice(closing, "a.b", "/x"), "launch");
++    EXPECT_EQ(choice(closing, "a.b", "/y"), "launch");
++    EXPECT_TRUE(parkedCloses(closing, "a.b"));
++    EXPECT_FALSE(parkedCloses(closing, "c.d"));
++    EXPECT_FALSE(parkedCloses(closing, "e.f"));
++    EXPECT_FALSE(parkedCloses(closing, ""));
++    EXPECT_EQ(choice({{3, "a.b", "/x", true}, {4, "a.b", "/x", false}}, "a.b", "/x"), "resume 4");
++    EXPECT_EQ(choice({{3, "a.b", "/x", false}, {4, "a.b", "/x", true}}, "a.b", "/x"), "resume 3");
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoLaunchDisk_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLaunchDisk_test.cpp
 new file mode 100644
@@ -59202,357 +59421,3 @@ index 00000000000..cdac455bc16
 +}
 +
 +}  // namespace
-diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoPadLights_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoPadLights_test.cpp
-new file mode 100644
-index 00000000000..9b92dda796f
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoPadLights_test.cpp
-@@ -0,0 +1,214 @@
-+// Player LEDs and lightbars (NanoPadLights.h) on the shared cases (test/fixtures/padlights/cases.json:
-+// each driver's LED names and the writes that show a player number; where a pad's LEDs are looked
-+// for), and the sysfs side on a fake /sys tree. Plain C++ and NanoJson: also built and run on the host.
-+
-+#include <gtest/gtest.h>
-+#include <sys/stat.h>
-+#include <unistd.h>
-+
-+#include <fstream>
-+#include <sstream>
-+#include <string>
-+#include <vector>
-+
-+#include "NanoJson.h"
-+#include "NanoPadLights.h"
-+#include "nano_test_fs.h"
-+#include "nano_test_util.h"
-+
-+using namespace android;
-+using padlights::LedWrite;
-+
-+namespace {
-+
-+njson::Value cases() {
-+    std::ifstream f(nanotest::fixture("padlights/cases.json"), std::ios::binary);
-+    std::ostringstream s;
-+    s << f.rdbuf();
-+    njson::Value doc;
-+    EXPECT_TRUE(njson::parse(s.str(), &doc));
-+    return doc;
-+}
-+
-+std::string fmt(const std::vector<LedWrite>& ws) {
-+    std::string out;
-+    for (const LedWrite& w : ws) out += w.led + "/" + w.file + "=" + w.value + "; ";
-+    return out;
-+}
-+
-+std::string barName(padlights::Bar b) {
-+    switch (b) {
-+        case padlights::Bar::None: return "none";
-+        case padlights::Bar::Ps5: return "ps5";
-+        case padlights::Bar::Nintendo: return "nintendo";
-+        case padlights::Bar::Ps3: return "ps3";
-+    }
-+    return "?";
-+}
-+
-+std::string readText(const std::string& path) {
-+    std::ifstream f(path, std::ios::binary);
-+    std::ostringstream s;
-+    s << f.rdbuf();
-+    return s.str();
-+}
-+
-+void writeText(const std::string& path, const std::string& text) {
-+    std::ofstream f(path, std::ios::binary | std::ios::trunc);
-+    f << text;
-+}
-+
-+// mkdir -p.
-+bool makeDirs(const std::string& path) {
-+    for (size_t i = 1; i <= path.size(); ++i) {
-+        if (i == path.size() || path[i] == '/') {
-+            const std::string p = path.substr(0, i);
-+            struct stat st;
-+            if (stat(p.c_str(), &st) != 0 && mkdir(p.c_str(), 0755) != 0) return false;
-+        }
-+    }
-+    return true;
-+}
-+
-+// An LED class device as sysfs shows it: <leds>/<name>/brightness (and multi_intensity).
-+void makeLed(const std::string& leds, const std::string& name, bool multi = false) {
-+    ASSERT_TRUE(makeDirs(leds + "/" + name));
-+    writeText(leds + "/" + name + "/brightness", "0\n");
-+    if (multi) writeText(leds + "/" + name + "/multi_intensity", "0 0 128\n");
-+}
-+
-+}  // namespace
-+
-+TEST(PadLights, SharedDriverCases) {
-+    const njson::Value doc = cases();
-+    const njson::Value* list = doc.find("drivers");
-+    ASSERT_TRUE(list && list->isArray() && !list->arr.empty());
-+    int checked = 0;
-+    for (const auto& c : list->arr) {
-+        const std::string name = c.getString("name");
-+        std::vector<std::string> names;
-+        for (const auto& n : c.find("leds")->arr) names.push_back(n.str);
-+        const padlights::LedSet set = padlights::classifyLeds(names);
-+        EXPECT_EQ(barName(set.bar), c.getString("bar")) << name;
-+        for (const auto& w : c.find("writes")->arr) {
-+            const int player = (int)w.arr[0].num;
-+            std::string want;
-+            for (const auto& s : w.arr[1].arr) want += s.str + "; ";
-+            EXPECT_EQ(fmt(padlights::ledWrites(set, player)), want) << name << ", player " << player;
-+            ++checked;
-+        }
-+    }
-+    EXPECT_GE(checked, 40);
-+}
-+
-+TEST(PadLights, SharedSearchCases) {
-+    const njson::Value doc = cases();
-+    const njson::Value* list = doc.find("search");
-+    ASSERT_TRUE(list && list->isArray() && !list->arr.empty());
-+    for (const auto& c : list->arr) {
-+        std::vector<std::string> want;
-+        for (const auto& d : c.find("dirs")->arr) want.push_back(d.str);
-+        EXPECT_EQ(padlights::ledSearchDirs(c.getString("path")), want) << c.getString("note");
-+    }
-+}
-+
-+TEST(PadLights, Names) {
-+    EXPECT_TRUE(padlights::isHidDeviceName("0005:054C:0CE6.0003"));
-+    EXPECT_TRUE(padlights::isHidDeviceName("0003:045e:028e.000a"));
-+    EXPECT_FALSE(padlights::isHidDeviceName("0005:054C:0CE6"));
-+    EXPECT_FALSE(padlights::isHidDeviceName("hci0:256"));
-+    EXPECT_TRUE(padlights::isUsbDeviceName("1-1"));
-+    EXPECT_TRUE(padlights::isUsbDeviceName("3-1.4.2"));
-+    EXPECT_FALSE(padlights::isUsbDeviceName("1-1:1.0"));
-+    EXPECT_FALSE(padlights::isUsbDeviceName("usb1"));
-+    EXPECT_FALSE(padlights::isUsbDeviceName("serial1-0"));
-+    EXPECT_FALSE(padlights::isUsbDeviceName("-1"));
-+    EXPECT_FALSE(padlights::isUsbDeviceName("1-"));
-+    std::string_view colour, function;
-+    padlights::splitLedName("input8:white:player-1", &colour, &function);
-+    EXPECT_EQ(colour, "white");
-+    EXPECT_EQ(function, "player-1");
-+    padlights::splitLedName("input8:red", &colour, &function);
-+    EXPECT_EQ(colour, "input8");
-+    EXPECT_EQ(function, "red");
-+    padlights::splitLedName("0003:054C:0268.0005::sony2", &colour, &function);
-+    EXPECT_EQ(colour, "");
-+    EXPECT_EQ(function, "sony2");
-+    padlights::splitLedName("xpad0", &colour, &function);
-+    EXPECT_EQ(function, "");
-+}
-+
-+// The walk on a fake sysfs: an xpad LED two levels above the input device, a DualSense's on its HID
-+// device, the first leds/ with known names winning, and a pad with none.
-+TEST(PadLights, FindsAndWritesThroughSysfs) {
-+    nanotest::TempDir t("padlights");
-+    ASSERT_FALSE(t.path().empty());
-+    const std::string usb = t / "devices/platform/fc800000.usb/usb1/1-1";
-+    const std::string xEvent = usb + "/1-1:1.0/input/input7/event7";
-+    ASSERT_TRUE(makeDirs(xEvent));
-+    makeLed(usb + "/leds", "xpad0");
-+    // The input device's own keyboard LEDs (input-leds) come first on the way up and are not the pad's.
-+    makeLed(usb + "/1-1:1.0/input/input7/leds", "input7::numlock");
-+
-+    std::string dir;
-+    padlights::LedSet s = padlights::findLeds(xEvent, &dir);
-+    EXPECT_EQ(dir, usb + "/leds");
-+    EXPECT_EQ(s.ring, "xpad0");
-+    int failed = -1;
-+    std::string err;
-+    std::vector<LedWrite> w = padlights::showPlayer(xEvent, 3, &failed, &err);
-+    EXPECT_EQ(fmt(w), "xpad0/brightness=8; ");
-+    EXPECT_EQ(failed, 0) << err;
-+    EXPECT_EQ(readText(usb + "/leds/xpad0/brightness"), "8");
-+
-+    const std::string hid = t / "devices/platform/fc800000.usb/usb1/1-2/1-2:1.3/0003:054C:0CE6.0004";
-+    const std::string dsEvent = hid + "/input/input12/event12";
-+    ASSERT_TRUE(makeDirs(dsEvent));
-+    makeLed(hid + "/leds", "input12:rgb:indicator", /*multi=*/true);
-+    for (int k = 1; k <= 5; ++k) makeLed(hid + "/leds", "input12:white:player-" + std::to_string(k));
-+    // An LED on the USB device above the HID device is never reached.
-+    makeLed(t / "devices/platform/fc800000.usb/usb1/1-2/leds", "xpad9");
-+    w = padlights::showPlayer(dsEvent, 2, &failed, &err);
-+    EXPECT_EQ(w.size(), 7u);
-+    EXPECT_EQ(failed, 0) << err;
-+    EXPECT_EQ(readText(hid + "/leds/input12:white:player-1/brightness"), "0");
-+    EXPECT_EQ(readText(hid + "/leds/input12:white:player-2/brightness"), "1");
-+    EXPECT_EQ(readText(hid + "/leds/input12:white:player-4/brightness"), "1");
-+    EXPECT_EQ(readText(hid + "/leds/input12:rgb:indicator/multi_intensity"), "64 0 0");
-+    EXPECT_EQ(readText(hid + "/leds/input12:rgb:indicator/brightness"), "255");
-+    EXPECT_EQ(readText(t / "devices/platform/fc800000.usb/usb1/1-2/leds/xpad9/brightness"), "0\n");
-+
-+    // No LEDs at all (an Xbox One pad): nothing written, nothing failed.
-+    const std::string bare = t / "devices/virtual/misc/uhid/0005:045E:0B13.0001/input/input20/event11";
-+    ASSERT_TRUE(makeDirs(bare));
-+    w = padlights::showPlayer(bare, 2, &failed, &err);
-+    EXPECT_TRUE(w.empty());
-+    EXPECT_EQ(failed, 0);
-+
-+    // A known LED whose file cannot be written (its brightness is a directory here): counted.
-+    const std::string hid2 = t / "devices/virtual/misc/uhid/0005:057E:2009.0003";
-+    const std::string proEvent = hid2 + "/input/input21/event21";
-+    ASSERT_TRUE(makeDirs(proEvent));
-+    for (int k = 1; k <= 4; ++k) makeLed(hid2 + "/leds", "0005:057E:2009.0003:green:player-" + std::to_string(k));
-+    ASSERT_EQ(remove((hid2 + "/leds/0005:057E:2009.0003:green:player-3/brightness").c_str()), 0);
-+    ASSERT_TRUE(makeDirs(hid2 + "/leds/0005:057E:2009.0003:green:player-3/brightness"));
-+    err.clear();
-+    w = padlights::showPlayer(proEvent, 1, &failed, &err);
-+    EXPECT_EQ(w.size(), 4u);
-+    EXPECT_EQ(failed, 1);
-+    EXPECT_EQ(err, hid2 + "/leds/0005:057E:2009.0003:green:player-3/brightness");
-+    EXPECT_EQ(readText(hid2 + "/leds/0005:057E:2009.0003:green:player-1/brightness"), "1");
-+}
-+
-+TEST(PadLights, EventSysPathResolvesTheClassLink) {
-+    nanotest::TempDir t("padlights");
-+    ASSERT_FALSE(t.path().empty());
-+    const std::string real = t / "devices/x/1-1/1-1:1.0/input/input7/event7";
-+    ASSERT_TRUE(makeDirs(real));
-+    ASSERT_TRUE(makeDirs(t / "class/input"));
-+    ASSERT_EQ(symlink("../../devices/x/1-1/1-1:1.0/input/input7/event7", (t / "class/input/event7").c_str()), 0);
-+    char want[PATH_MAX];
-+    ASSERT_NE(realpath(real.c_str(), want), nullptr);
-+    EXPECT_EQ(padlights::eventSysPath(t.path(), "event7"), std::string(want));
-+    EXPECT_EQ(padlights::eventSysPath(t.path(), "event99"), "");
-+}
-diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoPadMerge_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoPadMerge_test.cpp
-new file mode 100644
-index 00000000000..3e29e09beda
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoPadMerge_test.cpp
-@@ -0,0 +1,128 @@
-+// Merge Controllers and player numbers (NanoPadMerge.h) on the cases thimsy-padd's Router is held to
-+// as well (test/fixtures/players/cases.json): arrivals, unplugs, the switch and the External
-+// Controllers sub-section's reassignments (OA-77). Plain C++ and NanoJson: also built and run on the
-+// host.
-+
-+#include <gtest/gtest.h>
-+
-+#include <fstream>
-+#include <map>
-+#include <sstream>
-+#include <string>
-+#include <utility>
-+#include <vector>
-+
-+#include "NanoJson.h"
-+#include "NanoPadMerge.h"
-+#include "nano_test_fs.h"
-+#include "nano_test_util.h"
-+
-+using namespace android;
-+using padmerge::PlayerPlan;
-+
-+namespace {
-+
-+njson::Value cases() {
-+    std::ifstream f(nanotest::fixture("players/cases.json"), std::ios::binary);
-+    std::ostringstream s;
-+    s << f.rdbuf();
-+    njson::Value doc;
-+    EXPECT_TRUE(njson::parse(s.str(), &doc));
-+    return doc;
-+}
-+
-+std::string kindName(PlayerPlan::Change::Kind k) {
-+    switch (k) {
-+        case PlayerPlan::Change::Kind::Mirror: return "mirror";
-+        case PlayerPlan::Change::Kind::Unmirror: return "unmirror";
-+        case PlayerPlan::Change::Kind::Merge: return "merge";
-+        case PlayerPlan::Change::Kind::Unmerge: return "unmerge";
-+    }
-+    return "?";
-+}
-+
-+std::string fmt(const std::vector<PlayerPlan::Change>& cs) {
-+    std::string out;
-+    for (const auto& c : cs) out += kindName(c.kind) + " " + std::to_string(c.id) + " " + std::to_string(c.player) + "; ";
-+    return out;
-+}
-+
-+std::string fmtWant(const njson::Value& want) {
-+    std::string out;
-+    for (const auto& w : want.arr) {
-+        out += w.arr[0].str + " " + std::to_string((int)w.arr[1].num) + " " + std::to_string((int)w.arr[2].num) + "; ";
-+    }
-+    return out;
-+}
-+
-+}  // namespace
-+
-+// Every step through PlayerPlan, and each reassignment through reassigned as well (what Nano shows at
-+// once, before the platform answers): the same numbers as the plan's.
-+TEST(PadMerge, SharedPlayerCases) {
-+    const njson::Value doc = cases();
-+    const njson::Value* list = doc.find("cases");
-+    ASSERT_TRUE(list && list->isArray() && !list->arr.empty());
-+    int steps = 0;
-+    for (const auto& c : list->arr) {
-+        const std::string name = c.getString("name");
-+        PlayerPlan plan;
-+        EXPECT_TRUE(plan.merge()) << name;   // on unless the player turned it off
-+        int n = 0;
-+        for (const auto& st : c.find("steps")->arr) {
-+            const std::string what = st.getString("do");
-+            const std::map<int, int> before = plan.players();
-+            std::vector<PlayerPlan::Change> got;
-+            if (what == "arrive") got = plan.arrive((int)st.getInt("id"));
-+            else if (what == "leave") got = plan.leave((int)st.getInt("id"));
-+            else if (what == "merge") got = plan.setMerge(st.getBool("on"));
-+            else if (what == "assign") {
-+                const auto next = padmerge::reassigned(before, (int)st.getInt("id"), (int)st.getInt("player"),
-+                                                       plan.merge());
-+                got = plan.assign((int)st.getInt("id"), (int)st.getInt("player"));
-+                EXPECT_EQ(next.has_value(), !got.empty()) << name << ", step " << n;
-+                if (next) EXPECT_EQ(*next, plan.players()) << name << ", step " << n;
-+            } else {
-+                ADD_FAILURE() << name << ": unknown step " << what;
-+            }
-+            EXPECT_EQ(fmt(got), fmtWant(*st.find("want"))) << name << ", step " << n;
-+            std::vector<std::pair<int, int>> players, want;
-+            for (int id : plan.order()) players.push_back({id, plan.playerOf(id)});
-+            for (const auto& p : st.find("players")->arr) want.push_back({(int)p.arr[0].num, (int)p.arr[1].num});
-+            EXPECT_EQ(players, want) << name << ", step " << n;
-+            const int merged = plan.merged() ? *plan.merged() : -1;
-+            EXPECT_EQ(merged, (int)st.getInt("merged")) << name << ", step " << n;
-+            n++;
-+            steps++;
-+        }
-+    }
-+    EXPECT_GE(steps, 100);
-+}
-+
-+// One key, on unless set to 0; the retired persist.gammaos.gamepad.merge is never read.
-+TEST(PadMerge, MergeOnReadsTheOneKey) {
-+    const njson::Value doc = cases();
-+    const njson::Value* list = doc.find("merge_on");
-+    ASSERT_TRUE(list && list->isArray() && !list->arr.empty());
-+    for (const auto& c : list->arr) {
-+        std::map<std::string, std::string> store;
-+        store[padmerge::kMergeKey] = c.getString("value");
-+        // The retired key, made from the new one so that no literal names it (tools/nano-tree/props.txt).
-+        const std::string key = padmerge::kMergeKey;
-+        store[key.substr(0, key.size() - std::string("_external").size())] = c.getString("old_value");
-+        std::vector<std::string> read;
-+        auto get = [&](const std::string& k) {
-+            read.push_back(k);
-+            return store[k];
-+        };
-+        EXPECT_EQ(padmerge::mergeOn(get), c.getBool("want")) << c.getString("value");
-+        EXPECT_EQ(read, std::vector<std::string>{padmerge::kMergeKey});
-+    }
-+}
-+
-+TEST(PadMerge, BoolValue) {
-+    for (const char* on : {"1", "true", "on", "yes", "y"}) EXPECT_TRUE(padmerge::boolValue(on, false)) << on;
-+    for (const char* off : {"0", "false", "off", "no", "n"}) EXPECT_FALSE(padmerge::boolValue(off, true)) << off;
-+    EXPECT_TRUE(padmerge::boolValue("", true));
-+    EXPECT_FALSE(padmerge::boolValue("maybe", false));
-+}
