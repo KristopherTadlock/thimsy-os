@@ -3536,6 +3536,8 @@
  "Adjust settings for connection to the Internet.": "התאם את הגדרות החיבור לאינטרנט.",
  "Cannot launch this game": "לא ניתן להפעיל את המשחק",
  "Its file name contains a tab or line break. Rename the file and try again.": "שם הקובץ מכיל טאב או מעבר שורה. שנה את שם הקובץ ונסה שוב.",
+ "This emulator cannot open a file or folder with an apostrophe (') in its name. Rename it and try again.": "האמולטור הזה לא יכול לפתוח קובץ או תיקייה עם גרש (') בשם. שנה את השם ונסה שוב.",
+ "The launch arguments of its system are not valid. Check Launch Args and Intent Template in Game Systems.": "ארגומנטי ההפעלה של המערכת אינם תקינים. בדוק את ארגומנטי הפעלה ואת תבנית Intent במערכות משחק.",
  "Copying the update package...  %d%%": "מעתיק את חבילת העדכון...  %d%%",
  "Not enough space to verify the update: %s needed, %s free.": "אין מספיק מקום לאימות העדכון: נדרש %s, פנוי %s.",
  "PS Vita font package installed in Vita3K": "חבילת הגופנים של PS Vita הותקנה ב-Vita3K",

@@ -947,3 +947,31 @@ TEST(NanoLaunchQuoted, EscapedQuoteAndLiteralText) {
     ASSERT_TRUE(buildLaunchIntent("-n a/.B -e cli_params \"-ui simple\"", "", v, toks));
     EXPECT_EQ(toks.back(), "-ui simple");
 }
+
+// What the player is told: the emulator's own limit is not a tab, and a mistake in Launch Args is not the
+// game's name.
+TEST(NanoLaunchQuoted, RefusalSaysWhy) {
+    const struct {
+        const char* tmpl;
+        const char* args;
+        const char* path;
+        LaunchRefusal why;
+    } cases[] = {
+        {kMameTmpl, "", "/sdcard/ROMs/adam/Dragon's Lair (USA).ddp", LaunchRefusal::Quote},
+        {kMameTmpl, "", "/sdcard/ROMs/it's/Game.dsk", LaunchRefusal::Quote},
+        {kMameTmpl, "", "/sdcard/ROMs/adam/A\tB.dsk", LaunchRefusal::Name},
+        {kRaTmpl, "", "/sdcard/ROMs/adam/A\nB.dsk", LaunchRefusal::Name},
+        {kRaTmpl, "-e cli \"-cart {file.path}\"", "/sdcard/ROMs/adam/A.dsk", LaunchRefusal::Template},
+        {kRaTmpl, "-e cli \"-cart", "/sdcard/ROMs/adam/A.dsk", LaunchRefusal::Template},
+        {kRaTmpl, "", "/sdcard/ROMs/adam/Dragon's Lair (USA).dsk", LaunchRefusal::None},   // no limit there
+    };
+    for (const auto& c : cases) {
+        SCOPED_TRACE(c.path);
+        LaunchVars v;
+        v.filePath = c.path;
+        std::vector<std::string> toks;
+        LaunchRefusal why = LaunchRefusal::Template;
+        EXPECT_EQ(buildLaunchIntent(c.tmpl, c.args, v, toks, &why), c.why == LaunchRefusal::None);
+        EXPECT_TRUE(why == c.why) << (int)why;
+    }
+}

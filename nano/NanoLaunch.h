@@ -101,6 +101,14 @@ bool usesFileContent(const std::string& tmpl, const std::string& extraArgs);
 // /storage/emulated/0/..., /mnt/media_rw/<vol>/... as /storage/<vol>/...; anything else unchanged.
 std::string storagePath(const std::string& path);
 
+// Why buildLaunchIntent refused, for the message the player gets.
+enum class LaunchRefusal : int {
+    None,
+    Template,   // the template or the extra launch args are malformed, or need an ID there is none of
+    Name,       // a value it uses is not tokenSafe: a tab or line break in the file's name
+    Quote,      // a value cannot be one argument of a quoted token: a ' in the file's or a folder's name
+};
+
 // Split an am-start template (plus the system's extra launch args) on whitespace, then
 // substitute {file.uri} / {file.path} / {file.mime} / {file.content} / {file.storagepath} /
 // {file.storagedir} (storagePath of {file.path}, and its folder) inside each token, so a value
@@ -115,9 +123,10 @@ std::string storagePath(const std::string& path);
 //
 // Returns false (tokens cleared) when the template is malformed (an unclosed '"', text right after
 // one, a misplaced ' in a quoted token), when a value the template actually uses is not tokenSafe
-// or breaks a quoted token's rule, or is an empty {file.content}.
+// or breaks a quoted token's rule, or is an empty {file.content}. *why, when given, says which.
 bool buildLaunchIntent(const std::string& tmpl, const std::string& extraArgs,
-                       const LaunchVars& vars, std::vector<std::string>& tokens);
+                       const LaunchVars& vars, std::vector<std::string>& tokens,
+                       LaunchRefusal* why = nullptr);
 
 // The tab separated form for /data/system/nano_launch_intent.txt.
 std::string joinTabbed(const std::vector<std::string>& tokens);

@@ -3534,6 +3534,8 @@
  "Adjust settings for connection to the Internet.": "インターネットに接続するための設定をします。",
  "Cannot launch this game": "このゲームを起動できません",
  "Its file name contains a tab or line break. Rename the file and try again.": "ファイル名にタブまたは改行が含まれています。ファイル名を変更してもう一度お試しください。",
+ "This emulator cannot open a file or folder with an apostrophe (') in its name. Rename it and try again.": "このエミュレーターは、名前にアポストロフィ (') を含むファイルやフォルダーを開けません。名前を変更してもう一度お試しください。",
+ "The launch arguments of its system are not valid. Check Launch Args and Intent Template in Game Systems.": "このシステムの起動引数が正しくありません。ゲームシステムの「起動引数」と「インテント テンプレート」を確認してください。",
  "Copying the update package...  %d%%": "アップデートパッケージをコピー中...  %d%%",
  "Not enough space to verify the update: %s needed, %s free.": "アップデートを確認するための空き容量が足りません: 必要 %s、空き %s。",
  "PS Vita font package installed in Vita3K": "PS VitaのフォントパッケージをVita3Kにインストールしました",

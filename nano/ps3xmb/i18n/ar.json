@@ -3536,6 +3536,8 @@
  "Adjust settings for connection to the Internet.": "اضبط إعدادات الاتصال بالإنترنت.",
  "Cannot launch this game": "تعذّر تشغيل هذه اللعبة",
  "Its file name contains a tab or line break. Rename the file and try again.": "يحتوي اسم الملف على علامة جدولة أو فاصل أسطر. أعد تسمية الملف وحاول مرة أخرى.",
+ "This emulator cannot open a file or folder with an apostrophe (') in its name. Rename it and try again.": "لا يستطيع هذا المحاكي فتح ملف أو مجلد يحتوي اسمه على فاصلة عليا ('). أعد تسميته وحاول مرة أخرى.",
+ "The launch arguments of its system are not valid. Check Launch Args and Intent Template in Game Systems.": "وسائط تشغيل نظام هذه اللعبة غير صالحة. تحقق من «وسائط التشغيل» و«قالب Intent» في «أنظمة الألعاب».",
  "Copying the update package...  %d%%": "جارٍ نسخ حزمة التحديث...  %d%%",
  "Not enough space to verify the update: %s needed, %s free.": "لا توجد مساحة كافية للتحقق من التحديث: المطلوب %s، والمتاح %s.",
  "PS Vita font package installed in Vita3K": "تم تثبيت حزمة خطوط PS Vita في Vita3K",

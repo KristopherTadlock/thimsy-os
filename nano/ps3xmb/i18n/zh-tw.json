@@ -3534,6 +3534,8 @@
  "Adjust settings for connection to the Internet.": "調整網際網路連線設定。",
  "Cannot launch this game": "無法啟動此遊戲",
  "Its file name contains a tab or line break. Rename the file and try again.": "檔案名稱包含 Tab 或換行字元。請重新命名檔案後再試一次。",
+ "This emulator cannot open a file or folder with an apostrophe (') in its name. Rename it and try again.": "此模擬器無法開啟名稱中有撇號 (') 的檔案或資料夾。請重新命名後再試一次。",
+ "The launch arguments of its system are not valid. Check Launch Args and Intent Template in Game Systems.": "該系統的啟動引數無效。請在「遊戲系統」中檢查「啟動引數」和「意圖範本」。",
  "Copying the update package...  %d%%": "正在複製更新套件...  %d%%",
  "Not enough space to verify the update: %s needed, %s free.": "空間不足，無法驗證更新：需要 %s，可用 %s。",
  "PS Vita font package installed in Vita3K": "PS Vita 字型套件已安裝到 Vita3K",

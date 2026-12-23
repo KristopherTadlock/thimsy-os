@@ -4168,12 +4168,14 @@ void NanoMenu::overlayLaunchGame() {
         if (!launchFileIdFor(launchIntent, launchArgs, gameFile, romName, lv.fileContent)) { mReturnPlaceRom.clear(); mReturnPlaceSys.clear(); return; }   // refused (item searchret)
         std::string direct;
         std::vector<std::string> toks;
+        nanolaunch::LaunchRefusal why = nanolaunch::LaunchRefusal::None;
         if (mupenDirectIntent(pkg, gameFile, lv.fileUri, false, direct)) {
             cmd = "am start " + direct + " 2>/dev/null";
-        } else if (nanolaunch::buildLaunchIntent(launchIntent, launchArgs, lv, toks)) {
+        } else if (nanolaunch::buildLaunchIntent(launchIntent, launchArgs, lv, toks, &why)) {
             cmd = "am start " + nanolaunch::joinShell(toks) + " --grant-read-uri-permission 2>/dev/null";
         } else {
-            showUnlaunchableNameMsg(romName);
+            showUnlaunchableMsg(romName, why);
+            mReturnPlaceRom.clear(); mReturnPlaceSys.clear();   // refused: no pending place (item searchret)
             return;
         }
     } else {

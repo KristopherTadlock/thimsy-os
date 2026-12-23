@@ -343,12 +343,18 @@ std::string parentDir(const std::string& path) {
 }  // namespace
 
 bool buildLaunchIntent(const std::string& tmpl, const std::string& extraArgs,
-                       const LaunchVars& vars, std::vector<std::string>& tokens) {
+                       const LaunchVars& vars, std::vector<std::string>& tokens, LaunchRefusal* why) {
+    auto refuse = [&](LaunchRefusal r) {
+        tokens.clear();
+        if (why) *why = r;
+        return false;
+    };
     tokens.clear();
+    if (why) *why = LaunchRefusal::None;
     // An empty ID would start the app on no game ("-d" with nothing after it takes the next option).
-    if (vars.fileContent.empty() && usesFileContent(tmpl, extraArgs)) return false;
+    if (vars.fileContent.empty() && usesFileContent(tmpl, extraArgs)) return refuse(LaunchRefusal::Template);
     std::vector<TemplateToken> parts;
-    if (!splitTemplate(tmpl, parts) || !splitTemplate(extraArgs, parts)) return false;
+    if (!splitTemplate(tmpl, parts) || !splitTemplate(extraArgs, parts)) return refuse(LaunchRefusal::Template);
     const std::string sPath = storagePath(vars.filePath), sDir = parentDir(sPath);
     const struct { const char* name; const std::string* value; } kVars[] = {
         {"{file.uri}", &vars.fileUri}, {"{file.path}", &vars.filePath}, {"{file.mime}", &vars.fileMime},
@@ -370,12 +376,13 @@ bool buildLaunchIntent(const std::string& tmpl, const std::string& extraArgs,
                     if (t.compare(i, len, v.name) == 0) { value = v.value; break; }
                 }
                 if (value) {
+                    if (p.quoted && !inSpan) return refuse(LaunchRefusal::Template);
+                    // Only a value the template uses matters: a tab in {file.path} under a {file.uri}-only
+                    // template is irrelevant.
+                    if (!tokenSafe(*value)) return refuse(LaunchRefusal::Name);
                     // A leading '-' could make the argument an option where it is not an option's value.
-                    if (p.quoted && (!inSpan || value->empty() || (*value)[0] == '-'
-                                     || value->find('\'') != std::string::npos)) {
-                        tokens.clear();
-                        return false;
-                    }
+                    if (p.quoted && (value->empty() || (*value)[0] == '-' || value->find('\'') != std::string::npos))
+                        return refuse(LaunchRefusal::Quote);
                     out += *value;
                     i += len;
                     continue;
@@ -386,12 +393,9 @@ bool buildLaunchIntent(const std::string& tmpl, const std::string& extraArgs,
         }
         tokens.push_back(std::move(out));
     }
-    // Only a substituted value (or a line break inside a quoted token) can make a token unsafe; a
-    // value the template never uses (a tab in {file.path} under a {file.uri}-only template) is
-    // irrelevant.
-    for (const std::string& t : tokens) {
-        if (!tokenSafe(t)) { tokens.clear(); return false; }
-    }
+    // The values are safe, so only the template's own text (a line break inside a quoted token) is left.
+    for (const std::string& t : tokens)
+        if (!tokenSafe(t)) return refuse(LaunchRefusal::Template);
     return true;
 }
 

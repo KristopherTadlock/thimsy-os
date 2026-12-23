@@ -3534,6 +3534,8 @@
  "Adjust settings for connection to the Internet.": "Настройте параметры подключения к Интернету.",
  "Cannot launch this game": "Не удаётся запустить эту игру",
  "Its file name contains a tab or line break. Rename the file and try again.": "Имя файла содержит табуляцию или перевод строки. Переименуйте файл и повторите попытку.",
+ "This emulator cannot open a file or folder with an apostrophe (') in its name. Rename it and try again.": "Этот эмулятор не может открыть файл или папку с апострофом (') в имени. Переименуйте и повторите попытку.",
+ "The launch arguments of its system are not valid. Check Launch Args and Intent Template in Game Systems.": "Аргументы запуска этой системы неверны. Проверьте «Аргументы запуска» и «Шаблон намерения» в разделе «Игровые системы».",
  "Copying the update package...  %d%%": "Копирование пакета обновления...  %d%%",
  "Not enough space to verify the update: %s needed, %s free.": "Недостаточно места для проверки обновления: нужно %s, свободно %s.",
  "PS Vita font package installed in Vita3K": "Пакет шрифтов PS Vita установлен в Vita3K",
