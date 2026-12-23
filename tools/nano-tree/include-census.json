@@ -3044,6 +3044,33 @@
     "shim:compat/include/utils/Log.h"
    ]
   },
+  "platform/firmware/SfOverlay.cpp": {
+   "includes": [
+    "lib:egl:EGL/egl.h",
+    "lib:egl:EGL/eglext.h",
+    "lib:gles:GLES2/gl2.h",
+    "nano:NanoDisplayTargetSf.h",
+    "nano:NanoDockState.h",
+    "nano:NanoMenu.h",
+    "nano:NanoMenuDrm.h",
+    "shim:compat/include/cutils/properties.h",
+    "shim:compat/include/utils/Log.h",
+    "shim:compat/include/utils/SystemClock.h",
+    "shim:compat/include/utils/Timers.h",
+    "stub:compat/stubs/include/gui/DisplayCaptureArgs.h",
+    "stub:compat/stubs/include/gui/LayerState.h",
+    "stub:compat/stubs/include/gui/Surface.h",
+    "stub:compat/stubs/include/gui/SurfaceComposerClient.h",
+    "stub:compat/stubs/include/gui/SurfaceControl.h",
+    "stub:compat/stubs/include/gui/SyncScreenCaptureListener.h",
+    "stub:compat/stubs/include/ui/DisplayMode.h",
+    "stub:compat/stubs/include/ui/DisplayState.h",
+    "stub:compat/stubs/include/ui/GraphicBuffer.h",
+    "stub:compat/stubs/include/ui/LayerStack.h",
+    "stub:compat/stubs/include/ui/PixelFormat.h",
+    "stub:compat/stubs/include/ui/Rect.h"
+   ]
+  },
   "platform/firmware/SfWindow.cpp": {
    "includes": [
     "lib:egl:EGL/egl.h",
@@ -10152,6 +10179,47 @@
    ],
    "needs": {}
   },
+  "platform/firmware/SfOverlay.cpp": {
+   "modules": [
+    "gammaos-nano"
+   ],
+   "needs": {
+    "lib:egl": [
+     "EGL/egl.h",
+     "EGL/eglext.h"
+    ],
+    "lib:freetype": [
+     "ft2build.h"
+    ],
+    "lib:gles": [
+     "GLES2/gl2.h",
+     "GLES2/gl2ext.h"
+    ],
+    "lib:libdrm": [
+     "drm.h",
+     "drm_mode.h"
+    ],
+    "stub": [
+     "android/hardware_buffer.h",
+     "android/looper.h",
+     "android/sensor.h",
+     "binder/IBinder.h",
+     "gui/DisplayCaptureArgs.h",
+     "gui/LayerState.h",
+     "gui/Surface.h",
+     "gui/SurfaceComposerClient.h",
+     "gui/SurfaceControl.h",
+     "gui/SyncScreenCaptureListener.h",
+     "ui/DisplayMode.h",
+     "ui/DisplayState.h",
+     "ui/GraphicBuffer.h",
+     "ui/LayerStack.h",
+     "ui/PixelFormat.h",
+     "ui/Rect.h",
+     "ui/StaticDisplayInfo.h"
+    ]
+   }
+  },
   "platform/firmware/SfWindow.cpp": {
    "modules": [
     "gammaos-nano"
@@ -11519,6 +11587,7 @@
    "platform/firmware/SecondScreen.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Settings.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/SetupInstall.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
+   "platform/firmware/SfOverlay.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/SfWindow.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/ShaderCompile.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/ShareSecrets.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",

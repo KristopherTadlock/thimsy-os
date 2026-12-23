@@ -4269,7 +4269,8 @@ if (sRingPrimedCount >= 2) {
                     if (ccIdleMs > 0 && !mCcSleeping && mCcSleepDir >= 0 && (ccNowMs - mCcLastTouchMs) >= ccIdleMs) {
                         ccBeginSleep();
                     }
-                    followDisplay0();   // a monitor plugged in during the Control Center: its panels go off
+                    if constexpr (feature::kCompositor)
+                        followDisplay0();   // a monitor plugged in during the Control Center: its panels go off
                     renderControlCenterFrame();
                     // Focus ring over the TOP app: here the CC pins the controller to the top, so a focus
                     // change fires a top-panel ring. The CC just rendered the bottom; present the ring on
@@ -4407,13 +4408,14 @@ if (sRingPrimedCount >= 2) {
                     if (nowMs >= sParkDisplayAtMs) {   // ~1 s
                         sParkDisplayAtMs = nowMs + 1000;
                         std::vector<uint64_t> ids;
-                        for (const PhysicalDisplayId& id : SurfaceComposerClient::getPhysicalDisplayIds())
-                            ids.push_back(id.value);
+                        if constexpr (feature::kCompositor) ids = sfDisplayIds();
                         const std::string mode =
                                 android::base::GetProperty("persist.gammaos.display.mode", "docked");
                         mParkIds = std::move(ids);
                         mParkMode = mode;
-                        if (mDualPanel || mParkMode == "dual") followDisplay0();
+                        if constexpr (feature::kCompositor) {
+                            if (mDualPanel || mParkMode == "dual") followDisplay0();
+                        }
                     }
                 }
                 panelAppTick();   // dual screen: the panel's app exiting while a game runs
@@ -4423,8 +4425,10 @@ if (sRingPrimedCount >= 2) {
             // current logical size so a forced portrait orientation reflows the XMB
             // to a real portrait layout (not a rotated/truncated landscape one). On the display
             // showing layer stack 0 first: a monitor plugged in while parked took it.
-            followDisplay0();
-            overlayUpdateSurfaceSize();
+            if constexpr (feature::kCompositor) {
+                followDisplay0();
+                overlayUpdateSurfaceSize();
+            }
         }
 
         // GammaOS: prop-driven DS ROM launch for automation (perf loop / adb).
@@ -5633,7 +5637,7 @@ if (sRingPrimedCount >= 2) {
                 mDisplayDirty = true;
                 mSettledMs = 0;
             }
-            followDisplay0();
+            if constexpr (feature::kCompositor) followDisplay0();
             // GammaOS: Defensive recovery for the secondary (wallpaper-only)
             // displays. After exiting a DualStack app, DualStackController
             // tears down its forced tall size via clearForcedDisplaySize,

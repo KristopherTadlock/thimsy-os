@@ -1069,6 +1069,7 @@ private:
     // readyToRun: a layer of SurfaceFlinger's (platform/firmware/SfWindow.cpp; feature::kCompositor), or
     // the app's window (platform/android/WindowMenu.cpp, the Window seam; feature::kAppWindow).
     status_t sfMakeWindow();
+    static std::vector<uint64_t> sfDisplayIds();   // the displays it has (platform/firmware/SfOverlay.cpp)
     status_t windowMake();
 
     // ---- Overlay XMB (NanoMenuOverlay.cpp) ----------------------------------

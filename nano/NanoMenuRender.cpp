@@ -361,57 +361,6 @@ static bool loadPngFromMemory(const uint8_t* pngData, int pngSize, GLuint* outTe
     return true;
 }
 
-GLuint NanoMenu::overlayCaptureInProcess(int* outW, int* outH) {
-    const std::vector<PhysicalDisplayId> ids =
-            SurfaceComposerClient::getPhysicalDisplayIds();
-    if (ids.empty()) return 0;
-    // The display the overlay is on (followDisplay0: a monitor while one is the screen).
-    followDisplay0();
-    DisplayId did = ids.front();
-    for (const PhysicalDisplayId& pid : ids)
-        if (SurfaceComposerClient::getPhysicalDisplayToken(pid) == mDisplayToken) { did = pid; break; }
-
-    gui::CaptureArgs args;
-    sp<SyncScreenCaptureListener> listener = new SyncScreenCaptureListener();
-    if (ScreenshotClient::captureDisplay(did, args, listener) != NO_ERROR)
-        return 0;
-    ScreenCaptureResults res = listener->waitForResults();
-    if (!res.fenceResult.ok() || res.buffer == nullptr) return 0;
-
-    sp<GraphicBuffer> buf = res.buffer;
-    void* base = nullptr;
-    if (buf->lock(GraphicBuffer::USAGE_SW_READ_OFTEN, &base) != NO_ERROR || !base)
-        return 0;
-    const int w = (int)buf->getWidth();
-    const int h = (int)buf->getHeight();
-    const int stride = (int)buf->getStride();
-
-    GLuint tex = 0;
-    glGenTextures(1, &tex);
-    glBindTexture(GL_TEXTURE_2D, tex);
-    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-    if (stride == w) {
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0,
-                     GL_RGBA, GL_UNSIGNED_BYTE, base);
-    } else {
-        // GLES2 has no GL_UNPACK_ROW_LENGTH; repack rows tightly.
-        std::vector<uint8_t> tight((size_t)w * h * 4);
-        const uint8_t* src = (const uint8_t*)base;
-        for (int y = 0; y < h; y++)
-            memcpy(&tight[(size_t)y * w * 4], src + (size_t)y * stride * 4, (size_t)w * 4);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0,
-                     GL_RGBA, GL_UNSIGNED_BYTE, tight.data());
-    }
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    buf->unlock();
-    if (outW) *outW = w;
-    if (outH) *outH = h;
-    return tex;
-}
-
 void NanoMenu::overlayCaptureBackground() {
     // Snapshot the current screen (the just-frozen foreground app) so the opaque
     // overlay can show a static, blurred+tinted backdrop of it (task-switcher
@@ -420,7 +369,8 @@ void NanoMenu::overlayCaptureBackground() {
     // overlay layer is still hidden at this point, so the capture is the app.
     // Fast path: in-process SurfaceFlinger capture (~50ms, no process spawn).
     int capW = mWidth, capH = mHeight;
-    GLuint rawTex = overlayCaptureInProcess(&capW, &capH);
+    GLuint rawTex = 0;
+    if constexpr (feature::kCompositor) rawTex = overlayCaptureInProcess(&capW, &capH);
     if (rawTex == 0) {
         // Fallback: spawn the screencap binary (~1s) + PNG load.
         const char* path = "/data/local/tmp/nano_overlay_bg.png";
