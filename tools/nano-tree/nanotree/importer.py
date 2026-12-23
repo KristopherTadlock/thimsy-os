@@ -94,6 +94,10 @@ def three_way(cache: Cache, O: Entries, T: Entries, M: Entries, labels=("nano/",
         o, t, m = O.get(rel), T.get(rel), M.get(rel)
         if o == t or m == t:
             continue
+        if t is not None and t[0] not in ("100644", "100755"):
+            # write_file would make an ordinary file holding the link's target.
+            plan.conflicts.append((rel, "a symbolic link on the incoming side; nano/ holds only files"))
+            continue
         if m == o:
             if t is None:
                 plan.delete.append(rel)
@@ -104,7 +108,9 @@ def three_way(cache: Cache, O: Entries, T: Entries, M: Entries, labels=("nano/",
             todo.append((rel, "take-content", o, t, m))  # only our mode changed
             continue
         if o is not None and t is not None and m is not None and o[1] == t[1]:
-            continue  # only their mode changed and ours changed too: keep ours
+            if o[0] == m[0]:  # only their mode changed, only our content
+                todo.append((rel, "take-mode", o, t, m))
+            continue
         if t is None:
             plan.conflicts.append((rel, "deleted on the incoming side, changed in nano/"))
             continue
@@ -122,6 +128,9 @@ def three_way(cache: Cache, O: Entries, T: Entries, M: Entries, labels=("nano/",
             continue
         if kind == "take-content":
             plan.write[rel] = (m[0], blobs[t[1]])
+            continue
+        if kind == "take-mode":
+            plan.write[rel] = (t[0], blobs[m[1]])
             continue
         od = blobs[o[1]] if o else b""
         td, md = blobs[t[1]], blobs[m[1]]
@@ -144,6 +153,15 @@ def apply_plan(layout: Layout, cfg: Upstream, plan: Plan, base_tree: Entries, na
     touched: List[str] = []
     modes: Dict[str, str] = {}
     deleted = set(cfg.deleted)
+    # Deletions first: a file may have become a folder, or a folder a file.
+    for rel in plan.delete:
+        dest = os.path.join(layout.nano, *rel.split("/"))
+        if os.path.exists(dest):
+            os.remove(dest)
+            _prune_dirs(layout.nano, os.path.dirname(dest))
+        touched.append(rel)
+        if cfg.is_asset(rel) and rel in base_tree:
+            deleted.add(rel)
     for rel, (mode, data) in sorted(plan.write.items()):
         dest = os.path.join(layout.nano, *rel.split("/"))
         if cfg.is_asset(rel):
@@ -157,14 +175,6 @@ def apply_plan(layout: Layout, cfg: Upstream, plan: Plan, base_tree: Entries, na
         write_file(dest, data, mode)
         touched.append(rel)
         modes[rel] = mode
-    for rel in plan.delete:
-        dest = os.path.join(layout.nano, *rel.split("/"))
-        if os.path.exists(dest):
-            os.remove(dest)
-            _prune_dirs(layout.nano, os.path.dirname(dest))
-        touched.append(rel)
-        if cfg.is_asset(rel) and rel in base_tree:
-            deleted.add(rel)
     if deleted != set(cfg.deleted):
         cfg.deleted = sorted(deleted)
         cfg.save()
@@ -186,7 +196,7 @@ def stage(fork: Fork, touched: List[str], modes: Dict[str, str]) -> None:
     """Stage TOUCHED (paths relative to nano/) and set the index modes MODES."""
     if touched:
         paths = ["nano/" + r for r in sorted(set(touched))]
-        fork.git("update-index", "--add", "--remove", "-z", "--stdin",
+        fork.git("update-index", "--add", "--remove", "--replace", "-z", "--stdin",
                  input=b"\0".join(p.encode("utf-8", "surrogateescape") for p in paths) + b"\0")
     current = tracked_entries(fork)
     plus = [r for r, m in modes.items() if m == "100755" and current.get(r, ("",))[0] != "100755"]

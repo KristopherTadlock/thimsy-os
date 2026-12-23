@@ -142,7 +142,7 @@ class Upstream_(object):
             "a.cpp": edit_line(lines(10), 9, "line9 upstream2"),
         })
 
-    def commit_from(self, parent, nano_changes, outside=None, exe=()):
+    def commit_from(self, parent, nano_changes, outside=None, exe=(), links=()):
         index = os.path.join(self.dir, ".git", "tmp-index")
         env = {"GIT_INDEX_FILE": index}
         if os.path.exists(index):
@@ -155,7 +155,8 @@ class Upstream_(object):
                 git(self.dir, "update-index", "--force-remove", "--", path, env=env)
                 continue
             sha = git(self.dir, "hash-object", "-w", "--stdin", input=data).decode().strip()
-            mode = "100755" if path[len(NANO) + 1:] in exe else "100644"
+            rel = path[len(NANO) + 1:]
+            mode = "100755" if rel in exe else "120000" if rel in links else "100644"
             git(self.dir, "update-index", "--add", "--cacheinfo", "%s,%s,%s" % (mode, sha, path), env=env)
         tree = git(self.dir, "write-tree", env=env).decode().strip()
         os.remove(index)
@@ -677,6 +678,41 @@ class Imports(Base):
         self.assertIn("CONFLICT nano/a.cpp", err)
         self.assertIn(b"<<<<<<< nano/", read(self.nano("a.cpp")))
 
+    def test_import_patch_file_kinds(self):
+        """nano-144 makes a file executable that this side edited, and turns another into a folder."""
+        self.make_fork()
+        ours = edit_line(read(self.nano("keep.h")), 3, "line3 linux")
+        self.linux_edit("keep.h", ours)
+        self.commit_nano144(self.nano144_with({"keep.h": lines(5, " keep"), "run.sh": None,
+                                               "run.sh/part": b"no newline at the end"}, "p5", exe=["keep.h"]))
+        rc, out, err = self.tool("import-patch", "nano144")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(self.index_modes()["keep.h"], "100755")
+        self.assertEqual(read(self.nano("keep.h")), ours)
+        self.assertEqual(read(self.nano("run.sh/part")), b"no newline at the end")
+        self.assertEqual(self.tool("regen", "--check")[0], 0)
+
+    def test_import_patch_conflicts_without_hunks(self):
+        """What can't be merged line by line is a conflict, and nano/'s version stays."""
+        self.make_fork()
+        write(self.nano("keep.h"), edit_line(read(self.nano("keep.h")), 3, "line3 linux"))
+        write(self.nano("ps3xmb/icons/x.png"), b"\x89PNG\0x-linux")
+        os.remove(self.nano("run.sh"))
+        self.assertEqual(self.tool("regen")[0], 0)
+        self.g("add", "-A")
+        self.g("commit", "-q", "-m", "linux edit")
+        self.commit_nano144(self.nano144_with(
+            {"keep.h": None, "ps3xmb/icons/x.png": b"\x89PNG\0x-nano144", "run.sh": b"#!/bin/sh\n",
+             "link.h": b"keep.h"}, "p6", links=["link.h"]))
+        rc, out, err = self.tool("import-patch", "nano144")
+        self.assertEqual(rc, 1)
+        for want in ("nano/keep.h: deleted on the incoming side, changed in nano/",
+                     "nano/ps3xmb/icons/x.png: binary file changed on both sides",
+                     "nano/run.sh: changed on the incoming side, deleted in nano/",
+                     "nano/link.h: a symbolic link on the incoming side"):
+            self.assertIn("CONFLICT " + want, err)
+        self.assertEqual(self.g("status", "--porcelain").strip(), b"")
+
     def test_round_trip(self):
         """Importing nano-144's change into an unchanged nano/ gives back exactly its block."""
         self.make_fork()
@@ -769,9 +805,10 @@ class Imports(Base):
         self.g("commit", "-q", "--no-edit")
         self.assertEqual(self.tool("regen", "--check")[0], 0)
 
-    def nano144_with(self, nano_changes, tag):
+    def nano144_with(self, nano_changes, tag, **kinds):
         """nano-144's patch: P0 plus NANO_CHANGES, and the outside moved on (other p-TAG)."""
-        c = self.u.commit_from(self.u.p0_commit, nano_changes, outside={"other/file.txt": lines(3, " other " + tag)})
+        c = self.u.commit_from(self.u.p0_commit, nano_changes,
+                               outside={"other/file.txt": lines(3, " other " + tag)}, **kinds)
         return self.u.diff(self.u.base, c)
 
     def test_fork_only_change_from_nano144_is_a_conflict(self):
