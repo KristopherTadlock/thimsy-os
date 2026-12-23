@@ -455,3 +455,96 @@ TEST(RouterMouseMode, CursorModeOutlivesTheMenuOverTheBrowser) {
     EXPECT_TRUE(a.router->browser().cursorMode());
     EXPECT_EQ(a.host.store[pp::kSessionRequestKey], "");   // nothing was switched: no banner
 }
+
+namespace {
+
+// A pad with a stick, merged into Thimsy Gamepad (Merge Controllers is on by default).
+void plug(Arc* a) {
+    NodeInfo n;
+    n.name = "Pad";
+    n.bus = BUS_USB;
+    n.vendor = 0x1234;
+    n.product = 1;
+    SourceCaps c;
+    c.keys = {BTN_SOUTH, BTN_EAST, BTN_NORTH, BTN_WEST, BTN_TL, BTN_TR, BTN_SELECT, BTN_START};
+    for (uint16_t axis : {ABS_X, ABS_Y}) c.abs[axis] = AbsInfo{0, kStickMin, kStickMax, 0, 0, 0};
+    a->router->padArrived(0, n, c, 0);
+    ASSERT_TRUE(a->router->isMerged(0));
+}
+void send(Arc* a, uint16_t type, uint16_t code, int value, int64_t ms) {
+    SourceEvent e;
+    e.type = type;
+    e.code = code;
+    e.value = value;
+    a->router->externalEvent(0, e, ms * kMs);
+    SourceEvent syn;
+    syn.type = EV_SYN;
+    syn.code = SYN_REPORT;
+    a->router->externalEvent(0, syn, ms * kMs);
+}
+// Where Thimsy Gamepad's left stick was last put, left to right.
+std::string stickX(const Host& h) {
+    const std::string head = "pad ABS_X ";
+    std::string v = "0";
+    for (const std::string& c : h.calls) {
+        if (c.compare(0, head.size(), head) == 0) v = c.substr(head.size());
+    }
+    return v;
+}
+
+}  // namespace
+
+// Browser Mode and Mouse Mode hand the pad to each other: whichever way it goes, a stick the player holds
+// is the new mode's alone, and Thimsy Gamepad's stays centred.
+TEST(RouterMouseMode, AStickHeldAsTheBrowserTakesOverDoesNotStayPushed) {
+    Arc a;
+    plug(&a);
+    a.set(pp::kStagePidKey, "4242", 1);
+    a.set(pp::kMouseActiveKey, "1", 2);
+    send(&a, EV_ABS, ABS_X, kStickMax, 10);
+    ASSERT_EQ(stickX(a.host), "0");   // the pointer's
+    a.set(pp::kGameBrowserKey, "1", 20);
+    ASSERT_TRUE(a.router->browser().active());
+    ASSERT_FALSE(a.router->mouse().active());
+    EXPECT_EQ(stickX(a.host), "0");
+    send(&a, EV_ABS, ABS_X, 0, 30);
+    EXPECT_EQ(stickX(a.host), "0");
+}
+
+TEST(RouterMouseMode, AStickPushedInTheBrowserIsThePointersWhenItCloses) {
+    Arc a;
+    plug(&a);
+    a.set(pp::kStagePidKey, "4242", 1);
+    a.set(pp::kMouseActiveKey, "1", 2);
+    a.set(pp::kGameBrowserKey, "1", 3);
+    ASSERT_TRUE(a.router->browser().active());
+    send(&a, EV_ABS, ABS_X, kStickMax, 10);
+    a.set(pp::kGameBrowserKey, "0", 20);
+    ASSERT_TRUE(a.router->mouse().active());
+    EXPECT_EQ(stickX(a.host), "0");
+    EXPECT_EQ(a.router->mouse().nextDeadlineNs(), 20 * kMs);   // and the pointer moves with it
+}
+
+TEST(RouterMouseMode, WhatWasLetGoInTheBrowserIsNotHeldAfterIt) {
+    Arc a;
+    plug(&a);
+    a.set(pp::kStagePidKey, "4242", 1);
+    a.set(pp::kMouseActiveKey, "1", 2);
+    send(&a, EV_ABS, ABS_X, kStickMax, 10);
+    a.key(BTN_EAST, 1, 11);   // the ARC's bottom button: a click
+    ASSERT_TRUE(a.host.has("mouse BTN_LEFT 1"));
+    a.set(pp::kGameBrowserKey, "1", 20);
+    send(&a, EV_ABS, ABS_X, 0, 30);
+    a.key(BTN_EAST, 0, 31);
+    // The Quick Menu over the browser: Browser Mode steps aside, and no old push moves the pointer.
+    ASSERT_TRUE(a.router->tapRequest(7, pp::kTapLeaseOn, 40 * kMs));
+    ASSERT_FALSE(a.router->browser().active());
+    ASSERT_TRUE(a.router->mouse().active());
+    EXPECT_EQ(a.router->mouse().nextDeadlineNs(), -1);
+    ASSERT_TRUE(a.router->tapRequest(7, pp::kTapLeaseOff, 50 * kMs));
+    a.set(pp::kGameBrowserKey, "0", 60);
+    ASSERT_TRUE(a.router->mouse().active());
+    a.host.calls.clear();
+    a.key(BTN_EAST, 1, 70);   // the first press after it clicks
+    EXPECT_TRUE(a.host.has("mouse BTN_LEFT 1"));
+}

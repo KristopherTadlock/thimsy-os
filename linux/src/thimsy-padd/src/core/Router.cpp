@@ -37,6 +37,7 @@ static_assert(pm::PlayerPlan::kBuiltIn == Players::kBuiltIn, "the built-in pad i
 Router::Router(PadSpec spec, RouterHost* host) : spec_(std::move(spec)), host_(host) {}
 
 void Router::emitPad(std::vector<OutEvent> evs) {
+    if (browser_.active()) mouse_.follow(evs);  // Browser Mode's filter keeps the pad from Mouse Mode's
     browser_.filter(&evs, now_);
     mouse_.filter(&evs, now_);
     if (!evs.empty()) host_->padEvents(evs);
@@ -61,6 +62,12 @@ void Router::updateMouse() {
     // The device is shared with Browser Mode (updateBrowser): it stays while either runs.
     if (on && !browser_.active()) host_->mouseDevice(true);
     mouse_.setActive(on, now_, &out);
+    if (!on && browser_.active()) {
+        // Browser Mode has just taken the pad and centred it: the sticks Mouse Mode gives back are the
+        // browser's, and an axis put back here would stay deflected.
+        out.erase(std::remove_if(out.begin(), out.end(), [](const OutEvent& e) { return e.dev == Dev::Pad; }),
+                  out.end());
+    }
     if (!out.empty()) host_->padEvents(out);
     if (!on && !browser_.active()) host_->mouseDevice(false);
     host_->route(on ? "mouse mode on" : "mouse mode off");

@@ -284,6 +284,23 @@ void MouseMode::filter(std::vector<OutEvent>* evs, int64_t nowNs) {
     if (active_ && nextStep_ < 0 && moving()) nextStep_ = nowNs;
 }
 
+void MouseMode::follow(const std::vector<OutEvent>& evs) {
+    for (const OutEvent& e : evs) {
+        if (e.dev != Dev::Pad) continue;
+        if (e.type == EV_KEY && keys_.count(e.code)) {
+            if (e.value != 0) {
+                held_.insert(e.code);
+            } else {
+                held_.erase(e.code);
+                suppressed_.erase(e.code);
+            }
+        } else if (e.type == EV_ABS) {
+            auto it = axes_.find(e.code);
+            if (it != axes_.end()) it->second.value = e.value;
+        }
+    }
+}
+
 void MouseMode::comboKeys(const std::vector<KeyEdge>& edges, bool allowed, int64_t nowNs) {
     for (const KeyEdge& e : edges) {
         if (e.code == BTN_SELECT) selectHeld_ = e.down;
