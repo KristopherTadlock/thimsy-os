@@ -435,7 +435,10 @@ void NanoMenu::romSeedFollow() {
         any = true;
         std::string pkgs;
         for (const auto& p : seeders) pkgs += p + ",";
+        // The player is listed installed or not: installed since, it still has to be seeded.
+        if (nanoseam::romSeedInstalled(playerOf(s))) pkgs += "+";
         req.key += systemKey(s, pkgs);   // an emulator installed or removed since changes it too
+        for (const auto& d : s.activePaths) req.key += d + ";";   // a folder whose first games the scan found since
         which.push_back(i);
         req.players.insert(playerOf(s));
         if (std::find(seeders.begin(), seeders.end(), nanoromseed::kM64Pkg) != seeders.end()) {

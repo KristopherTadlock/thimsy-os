@@ -268,6 +268,9 @@ class RomSeed53(util.TestCase):
         body = function_body(glue, "void NanoMenu::romSeedFollow() {")
         self.assertIn("std::vector<std::string> seeders = seedersOf(s);", body)
         self.assertIn("req.key += systemKey(s, pkgs);", body)
+        # A player installed since, and a folder the scan found games in since, change the key too.
+        self.assertIn('if (nanoseam::romSeedInstalled(playerOf(s))) pkgs += "+";', body)
+        self.assertIn('for (const auto& d : s.activePaths) req.key += d + ";";', body)
         # The systems are copied only after the done key (review51: a library is not copied at every trigger).
         self.assertLess(body.index("if (!awaitedSettingsArrived(await)) return;"), body.index("for (size_t i : which) req.systems.push_back(mXmbSystems[i]);"))
         self.assertIn("if (playerSeeds && s.isStandalone() && s.scanSources.empty()", body)
