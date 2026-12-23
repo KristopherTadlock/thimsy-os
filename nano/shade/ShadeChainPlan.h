@@ -206,8 +206,9 @@ static inline unsigned scp_pick_variant(unsigned bits, const scp_caps* c) {
 
 /* Plans m for the context c. Returns 1 when the chain can run (out->status GS_STATUS_OK, possibly
  * with notes), 0 with GS_STATUS_UNSUPPORTED (no variant for this context: "needs GLES 3.0" or "needs
- * GLES 3.1") or GS_STATUS_COMPILE_FAIL (an integer target the context cannot render) and the
- * reason. The same notes and reasons on both builds. */
+ * GLES 3.1"; or a preset's texture larger than the context takes, which would read black with no word
+ * of why) or GS_STATUS_COMPILE_FAIL (an integer target the context cannot render) and the reason. The
+ * same notes and reasons on both builds. */
 static inline int scp_plan_load(const sb_manifest* m, const scp_caps* c, scp_load* out) {
     int i;
     char what[96];
@@ -225,6 +226,15 @@ static inline int scp_plan_load(const sb_manifest* m, const scp_caps* c, scp_loa
         if (m->needs == SB_NEEDS_ES310 && !es31) {
             out->status = GS_STATUS_UNSUPPORTED;
             snprintf(out->reason, sizeof(out->reason), "needs GLES 3.1");
+            return 0;
+        }
+    }
+    for (i = 0; i < m->lut_count; i++) {
+        const sb_lut* l = &m->luts[i];
+        if (c->max_texture_size > 0 && (l->width > c->max_texture_size || l->height > c->max_texture_size)) {
+            out->status = GS_STATUS_UNSUPPORTED;
+            snprintf(out->reason, sizeof(out->reason), "texture %s is %dx%d, this GPU takes %d", l->name, l->width,
+                     l->height, c->max_texture_size);
             return 0;
         }
     }
