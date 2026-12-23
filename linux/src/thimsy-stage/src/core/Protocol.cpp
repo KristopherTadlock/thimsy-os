@@ -50,6 +50,16 @@ bool parseInt(std::string_view s, int* out) {
     return true;
 }
 
+// A connector's name, or "-" for the built-in screen: it becomes part of a sysfs path.
+bool validOutput(std::string_view s) {
+    if (s.empty() || s.size() > 32) return false;
+    for (char c : s) {
+        const bool ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-';
+        if (!ok) return false;
+    }
+    return true;
+}
+
 Verb invalid(std::string why) {
     Verb v;
     v.kind = VerbKind::Invalid;
@@ -143,11 +153,22 @@ Verb parseAny(std::string_view packet, bool channel) {
         v.kind = VerbKind::Park;
         return v;
     }
-    if (!channel && word == "lease" && rest.empty()) {
+    if (!channel && word == "lease") {
+        if (!rest.empty() && rest != "shown" && rest != "refused")
+            return invalid("lease takes nothing, \"shown\" or \"refused\"");
         v.kind = VerbKind::Lease;
+        v.arg = std::string(rest);
         return v;
     }
-    if (channel && word == "unpark" && rest.empty()) {
+    if (channel && word == "unpark") {
+        if (!rest.empty()) {
+            std::string_view turn;
+            const std::string_view output = firstWord(rest, &turn);
+            if (!validOutput(output) || !parseInt(turn, &v.rotation) ||
+                (v.rotation != 0 && v.rotation != 90 && v.rotation != 180 && v.rotation != 270))
+                return invalid("unpark takes nothing, or an output and a rotation");
+            v.arg = std::string(output);
+        }
         v.kind = VerbKind::Unpark;
         return v;
     }

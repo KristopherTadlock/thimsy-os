@@ -31,7 +31,8 @@
 //   heartbeat     Watchdog.h; when it fires, or at padd's `overlay-reset`, the overlay's reasons go,
 //                 the overlay is killed and started again at once. The game keeps running.
 //   path          the hook's path, kept for `status`; `path none` emits the miss record (Act Miss).
-//   unplug        Output.h: an external output gone for 2 s runs `close`.
+//   unplug        Output.h: an external output gone for 2 s runs `close`. Not while parked: the game
+//                 is on no screen then, and its unpark names the one it comes back on.
 //   park          Keep Running (parity item 19): the overlay's `park` adds the run-state reason park
 //                 (the cgroup freezer) and is answered `ok` once cgroup.events reads frozen 1, or
 //                 `error frozen` after kParkFreezeMs (the reason is dropped, the game thaws). Parked:
@@ -41,6 +42,10 @@
 //                 it for its ladder. The session's `unpark` (with the game's new lease) serves
 //                 stage.sock again, thaws the game, restarts both children and answers `unparked`;
 //                 the game's plane hook asks `lease` for the lease and moves the game onto it.
+//   a move        an `unpark` that names another output than the one the game was on. The hook says
+//                 `lease shown` once the game's picture is there. `lease refused`, no word within
+//                 kMoveSteps seconds of the game running, or the game ending meanwhile: the launch
+//                 closes by its ladder (the game saves) and ends with status 4, the home's notice.
 //   SIGTERM       the stage's own: `close`; a second one: `close now`.
 #pragma once
 
@@ -84,11 +89,15 @@ constexpr const char* kNoHookWhy = "no-hook";
 constexpr Ms kParkFreezeMs = 500;
 // How often the freeze is read while it is awaited, beside cgroup.events' inotify.
 constexpr Ms kParkPollMs = 50;
+// How long a game that comes back on another screen has to show there, in steps of its own running time.
+constexpr Ms kMoveStepMs = 1000;
+constexpr int kMoveSteps = 10;
 
 constexpr int kExitDone = 0;
 constexpr int kExitSpawnFailed = 1;
 constexpr int kExitUnkillable = 3;
-constexpr int kExitSwitchFailed = 4;  // a switch after the old game closed did not start the new one
+constexpr int kExitSwitchFailed = 4;  // a switch after the old game closed did not start the new one, or a
+                                      // game that came back could not move to the other screen
 
 struct StageConfig {
     LadderConfig ladder;
@@ -229,6 +238,9 @@ class StageCore {
     // Keep Running (parity item 19).
     Acts parkDone(Ms now);
     Acts parkFailed(Ms now, const std::string& why);
+    // The game came back on another screen, runs, and has not shown there yet.
+    bool moving() const;
+    Acts moveFailed(Ms now, const std::string& why);
     bool parked_ = false;        // frozen behind the home, the children stopped
     // The launch keys (stage display, first frame, start) went at a park and are another launch's until
     // the unpark, through a parked launch's close too: its exit clears none of them.
@@ -238,6 +250,9 @@ class StageCore {
     Ms parkPollAt_ = kNever;     // the next read of cgroup.events while the freeze is awaited
     Ms parkKillAt_ = kNever;     // SIGKILL to a child that ignored the park's SIGTERM
     bool hasLease_ = false;
+    int leaseRotation_ = -1;     // the last unpark's rotation, for the hook's `lease`; -1: none named
+    int moveLeft_ = 0;           // the steps a move has left; kept through a park
+    Ms moveTickAt_ = kNever;
     bool stopping_ = false;         // finish(): waiting for the overlay and the rescue to exit
     Ms overlayStopAt_ = kNever;     // SIGKILL to a child (overlay, rescue) that ignored SIGTERM
     Ms exitAt_ = kNever;            // exit even if a child's exit never shows

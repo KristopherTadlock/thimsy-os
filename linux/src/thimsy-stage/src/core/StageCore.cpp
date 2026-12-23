@@ -285,6 +285,7 @@ Acts StageCore::spawnFailed(Ms now, const std::string& why) {
 Acts StageCore::gameExited(Ms now) {
     if (done_ || mainExited_ || state_ == GameState::Starting || state_ == GameState::Gone) return {};
     if (state_ == GameState::Between) return {};
+    if (moving()) exitStatus_ = kExitSwitchFailed;   // it ended itself over its new screen
     mainExited_ = true;
     // parity-07: the step the game's main process ended in, before mainExited() moves the ladder on
     // to sweep up what is left of the cgroup (that kill is not how the game ended).
@@ -315,6 +316,7 @@ Acts StageCore::cgroupEmptied(Ms now) {
         state_ == GameState::Between)
         return {};
     if (!inCgroup_ && !mainExited_) return {};   // the game has not joined yet
+    if (moving()) exitStatus_ = kExitSwitchFailed;   // as in gameExited, which may come second
     Acts out{Act::log("the game's cgroup is empty")};
     if (keepOverlay_) {
         append(&out, enterBetween(now));
@@ -356,6 +358,7 @@ Acts StageCore::nextGame(Ms, const LaunchInfo& info, long long bootMs) {
     setup_.launch = info;
     if (bootMs > 0) setup_.bootMs = bootMs;
     switched_ = true;
+    moveLeft_ = 0;
     betweenUntil_ = kNever;
     state_ = GameState::Starting;
     gamePid_ = 0;
@@ -610,8 +613,15 @@ StageCore::Answer StageCore::verb(Ms now, const Verb& v, bool fromChannel) {
         case VerbKind::Lease:
             if (!hasLease_ || parked_) {
                 a.reply = "error no lease";
+            } else if (v.arg == "shown") {
+                if (moveLeft_ > 0) a.acts.push_back(Act::log("the game shows on its new screen"));
+                moveLeft_ = 0;
+            } else if (v.arg == "refused") {
+                if (state_ == GameState::Running && ladder_.step() == Ladder::Step::Idle)
+                    a.acts = moveFailed(now, "the plane hook cannot show it there");
             } else {
                 a.reply = "lease";
+                if (leaseRotation_ >= 0) a.reply += " " + std::to_string(leaseRotation_);
                 a.withLease = true;
             }
             break;
@@ -629,6 +639,22 @@ StageCore::Answer StageCore::verb(Ms now, const Verb& v, bool fromChannel) {
             parkKillAt_ = kNever;
             overlay_.park(false);
             rescue_.park(false);
+            {
+                // Still moving from an earlier unpark: parked again before the game had shown there.
+                bool moved = moveLeft_ > 0;
+                std::string& output = setup_.launch.output;
+                if (!v.arg.empty()) {
+                    const std::string to = v.arg == "-" ? std::string() : v.arg;
+                    moved = moved || to != output;
+                    output = to;
+                    leaseRotation_ = v.rotation;
+                }
+                moveLeft_ = moved ? kMoveSteps : 0;
+                moveTickAt_ = moved ? now + kMoveStepMs : kNever;
+                if (moved)
+                    a.acts.push_back(Act::log("the game moves to " + (output.empty() ? "the built-in screen" : output)));
+            }
+            unplug_.reset(isExternalConnector(setup_.launch.output));
             // stage.sock first: the game's hook asks it for the lease as soon as the game runs.
             a.acts.push_back(Act::serveSock(true));
             a.acts.push_back(Act::setKey(kKeyStageDisplay, setup_.display));
@@ -679,6 +705,7 @@ Acts StageCore::parkDone(Ms now) {
     parkPollAt_ = kNever;
     parked_ = true;
     keysGivenUp_ = true;
+    unplug_.reset(false);   // nothing of it is on a screen: the unpark names the next one
     Acts out{Act::reply("ok"), Act::log("parked: the game's cgroup is frozen; the overlay and the rescue stop")};
     overlay_.park(true);
     rescue_.park(true);
@@ -706,6 +733,19 @@ Acts StageCore::parkFailed(Ms now, const std::string& why) {
     Acts out{Act::log("park failed (" + why + "): the game runs on")};
     append(&out, runState_.remove(now, kReasonPark));
     out.push_back(Act::reply(why));
+    return out;
+}
+
+bool StageCore::moving() const {
+    return moveLeft_ > 0 && state_ == GameState::Running && !parked_ && ladder_.step() == Ladder::Step::Idle;
+}
+
+// The game saves as at any close; status 4 has the session bring the home up with its notice.
+Acts StageCore::moveFailed(Ms now, const std::string& why) {
+    moveLeft_ = 0;
+    exitStatus_ = kExitSwitchFailed;
+    Acts out{Act::log("the game cannot move to the other screen (" + why + "): closing it")};
+    append(&out, close(now));
     return out;
 }
 
@@ -799,7 +839,13 @@ Acts StageCore::onTick(Ms now) {
     }
     if (overlay_.due(now)) append(&out, startOverlay(now));
     if (rescue_.due(now)) append(&out, startRescue(now));
-    if (state_ != GameState::Between && unplug_.fire(now)) {
+    if (moving() && now >= moveTickAt_) {
+        moveTickAt_ = now + kMoveStepMs;
+        // Held (a menu over it, a sleep, a park) it draws nothing: only its own time counts.
+        if (runState_.reasons() == 0 && --moveLeft_ == 0) append(&out, moveFailed(now, "no picture in time"));
+    }
+    // Not while a park is awaited: done, it drops the watch; refused, the unplug closes the game then.
+    if (state_ != GameState::Between && !parkPending_ && unplug_.fire(now)) {
         out.push_back(Act::log("the game's output has been disconnected for 2 s: closing the game"));
         append(&out, close(now));
     }
@@ -814,7 +860,8 @@ Ms StageCore::nextDeadline() const {
     d = earliest(d, watchdog_.nextDeadline());
     d = earliest(d, overlay_.nextDeadline());
     d = earliest(d, rescue_.nextDeadline());
-    if (state_ != GameState::Between) d = earliest(d, unplug_.nextDeadline());   // as onTick
+    if (state_ != GameState::Between && !parkPending_) d = earliest(d, unplug_.nextDeadline());   // as onTick
+    if (moving()) d = earliest(d, moveTickAt_);
     if (parkPending_) d = earliest(d, earliest(parkDeadline_, parkPollAt_));
     d = earliest(d, parkKillAt_);
     return d;

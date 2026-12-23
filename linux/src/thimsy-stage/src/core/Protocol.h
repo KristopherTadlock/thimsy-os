@@ -27,7 +27,10 @@
 //                             ("error frozen", the game thawed again); then the overlay and
 //                             thimsy-rescue are stopped and the session is told `parked`
 //   lease                     the kept game's plane hook, after a resume: answered "lease" with the
-//                             game's new display lease (SCM_RIGHTS), or "error no lease"
+//                             game's new display lease (SCM_RIGHTS), or "error no lease". With the
+//                             screen's rotation after it ("lease 90") when the unpark named one
+//   lease shown               the hook: the game's picture is on the new lease's screen
+//   lease refused             the hook: that is another screen, and the game cannot be shown there
 //
 // The launch channel (fd 3, a SOCK_SEQPACKET socketpair the session made; overlay.md 4.2):
 //   stage -> session  "hello 1"                     the protocol's version, first
@@ -52,9 +55,12 @@
 //                     "freeze sleep" | "thaw sleep"
 //                     "close" | "close now"         the session closes the game (power, STAGE-2)
 //                     "next"                      start the new game launch.json names (Between only)
-//                     "unpark"                      (+ the game's new display lease, or no fd) a parked
+//                     "unpark [<output>|- <rotation>]" (+ the game's new display lease, or no fd) a parked
 //                                                   launch comes back: the stage serves stage.sock
-//                                                   again, thaws the game, restarts its children
+//                                                   again, thaws the game, restarts its children. The
+//                                                   screen it comes back on: an external connector or
+//                                                   "-" for the built-in one, and its rotation as in
+//                                                   launch.json. Nothing: the one it was on
 //   stage -> session  "between"                   the old game is gone, the overlay kept (a switch)
 //                     "next-failed <why>"         next refused (e.g. display); the stage stays Between
 #pragma once
@@ -109,8 +115,10 @@ struct Verb {
     VerbKind kind = VerbKind::Invalid;
     unsigned reason = 0;   // Pause, Resume
     std::string arg;       // Ra: the command; Path: the path letter or "none";
-                           // RescueActive: "0" or "1"; Invalid: why
+                           // RescueActive: "0" or "1"; Lease: "", "shown" or "refused";
+                           // Unpark: the output, "-" or ""; Invalid: why
     std::string why;       // Path: the reason the hook gave ("" when none)
+    int rotation = -1;     // Unpark: the output's (0, 90, 180, 270), with arg
 };
 
 // A stage.sock packet. Freeze and thaw are refused here (they come on the launch channel only).

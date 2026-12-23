@@ -1549,3 +1549,174 @@ TEST(StageCore, AnUnparkFromStageSockIsRefused) {
     EXPECT_TRUE(a.acts.empty());
     EXPECT_TRUE(c.parked());
 }
+
+// ---- Keep Running and the TV: the launch comes back on another screen -------------------------------
+
+namespace {
+
+// A kept game on `output` ("" for the built-in screen), parked at 0 and its children gone.
+struct Moved {
+    explicit Moved(const std::string& output) : r(false, on(output), true) {
+        r.core.rescueStarted(0, 70);
+        r.verb(0, "park");
+        r.core.cgroupFrozen(0, true);
+        r.core.overlayExited(0);
+        r.core.rescueExited(0);
+        r.core.onTick(1000);   // the look at whether they went
+        r.core.setHasLease(true);
+    }
+    static StageSetup on(const std::string& output) {
+        StageSetup s = withRescue();
+        s.launch.output = output;
+        s.watchOutput = isExternalConnector(output);
+        return s;
+    }
+    // Every tick until `until`, as the shell's loop makes them; what they did.
+    Acts run(Ms until) {
+        Acts all;
+        while (r.core.nextDeadline() <= until) {
+            for (Act& a : r.core.onTick(r.core.nextDeadline())) all.push_back(a);
+        }
+        return all;
+    }
+    // The children of an unpark at `now` are up, so no timer but the move's and the unplug's is left.
+    void unpark(Ms now, const std::string& packet) {
+        r.channel(now, packet);
+        r.core.overlayStarted(now, 51);
+        r.core.rescueStarted(now, 71);
+    }
+    Running r;
+};
+
+}  // namespace
+
+TEST(StageCore, AnUnplugWhileParkedClosesNothing) {
+    Moved m("HDMI-A-1");
+    m.r.core.outputChanged(2000, false);
+    EXPECT_EQ(m.r.core.nextDeadline(), kNever);
+    EXPECT_TRUE(stagetest::effects(m.r.core.onTick(60000)).empty());
+    EXPECT_TRUE(m.r.core.parked());
+}
+
+TEST(StageCore, AnUnplugJustBeforeTheParkIsForgottenByIt) {
+    StageSetup s = setupFor(false);
+    s.launch.output = "HDMI-A-1";
+    s.watchOutput = true;
+    Running r(false, s, true);
+    r.core.outputChanged(100, false);   // due at 2100
+    r.verb(2090, "park");
+    EXPECT_EQ(count(r.core.onTick(2100), ActKind::SignalGame), 0);   // the freeze is awaited
+    r.core.cgroupFrozen(2110, true);
+    r.core.overlayExited(2120);
+    r.core.onTick(3110);
+    EXPECT_EQ(r.core.nextDeadline(), kNever);
+    EXPECT_TRUE(r.core.parked());
+}
+
+TEST(StageCore, AnUnplugIsStillDueAfterAParkThatFailed) {
+    StageSetup s = setupFor(false);
+    s.launch.output = "HDMI-A-1";
+    s.watchOutput = true;
+    Running r(false, s, true);
+    r.core.outputChanged(100, false);
+    r.verb(2000, "park");
+    Acts a = r.core.onTick(2000 + kParkFreezeMs);   // the game is on the gone screen still
+    EXPECT_EQ(count(a, ActKind::Reply, "error frozen"), 1);
+    EXPECT_EQ(count(a, ActKind::SignalGame, SIGTERM), 1);
+}
+
+TEST(StageCore, AGameFromTheTvComesBackOnTheBuiltInScreenUnwatched) {
+    Moved m("HDMI-A-1");
+    m.unpark(1000, "unpark - 90");
+    EXPECT_FALSE(m.r.core.parked());
+    StageCore::Answer a = m.r.core.verb(1010, parseVerb("lease"), false);
+    EXPECT_EQ(a.reply, "lease 90");
+    EXPECT_TRUE(a.withLease);
+    EXPECT_EQ(m.r.reply(1050, "lease shown"), "ok");
+    m.r.core.outputChanged(1100, false);   // the TV's state says nothing about it any more
+    EXPECT_EQ(m.r.core.nextDeadline(), kNever);
+}
+
+TEST(StageCore, AGameFromTheBuiltInScreenIsWatchedOnTheTv) {
+    Moved m("");
+    m.unpark(1000, "unpark HDMI-A-1 0");
+    m.r.verb(1050, "lease shown");
+    m.r.core.outputChanged(1060, true);
+    EXPECT_EQ(m.r.core.nextDeadline(), kNever);
+    m.r.core.outputChanged(5000, false);
+    EXPECT_EQ(m.r.core.nextDeadline(), 7000);
+    EXPECT_EQ(count(m.r.core.onTick(7000), ActKind::SignalGame, SIGTERM), 1);
+    m.r.core.gameExited(7100);
+    m.r.core.cgroupEmptied(7100);
+    m.r.core.overlayExited(7110);
+    EXPECT_EQ(count(m.r.core.rescueExited(7120), ActKind::Exit, kExitDone), 1);   // as at any unplug
+}
+
+TEST(StageCore, ATvThatGoesAsTheGameComesBackIsAnUnplug) {
+    Moved m("");
+    m.unpark(1000, "unpark HDMI-A-1 0");
+    m.r.core.outputChanged(1000, false);   // the shell's first look
+    EXPECT_EQ(count(m.run(2999), ActKind::SignalGame), 0);
+    EXPECT_EQ(count(m.r.core.onTick(3000), ActKind::SignalGame, SIGTERM), 1);
+}
+
+TEST(StageCore, AGameTheHookCannotMoveIsClosedWithItsSaveAndTheNotice) {
+    Moved m("HDMI-A-1");
+    m.unpark(1000, "unpark - 0");
+    EXPECT_EQ(count(m.r.verb(1100, "lease refused"), ActKind::SignalGame, SIGTERM), 1);   // the ladder's first step
+    m.r.core.gameExited(1500);
+    m.r.core.cgroupEmptied(1500);
+    m.r.core.overlayExited(1510);
+    EXPECT_EQ(count(m.r.core.rescueExited(1520), ActKind::Exit, kExitSwitchFailed), 1);
+}
+
+TEST(StageCore, AMovedGameThatShowsNothingIsClosedAfterItsTime) {
+    Moved m("HDMI-A-1");
+    m.unpark(1000, "unpark - 0");
+    EXPECT_EQ(count(m.run(1000 + kMoveSteps * kMoveStepMs - 1), ActKind::SignalGame), 0);
+    EXPECT_EQ(count(m.r.core.onTick(1000 + kMoveSteps * kMoveStepMs), ActKind::SignalGame, SIGTERM), 1);
+}
+
+TEST(StageCore, AMovedGameHeldUnderAMenuLosesNoTime) {
+    Moved m("HDMI-A-1");
+    m.unpark(1000, "unpark - 0");
+    m.run(3000);   // two of its steps
+    m.r.verb(3100, "pause menu");
+    EXPECT_EQ(count(m.run(60000), ActKind::SignalGame), 0);
+    m.r.verb(60500, "resume menu");
+    EXPECT_EQ(count(m.run(60000 + (kMoveSteps - 2) * kMoveStepMs - 1), ActKind::SignalGame), 0);
+    EXPECT_EQ(count(m.run(60000 + (kMoveSteps - 2) * kMoveStepMs), ActKind::SignalGame, SIGTERM), 1);
+}
+
+TEST(StageCore, AMovedGameThatEndsBeforeItShowsLeavesTheNotice) {
+    Moved m("HDMI-A-1");
+    m.unpark(1000, "unpark - 0");
+    m.r.core.gameExited(1500);
+    m.r.core.cgroupEmptied(1500);
+    m.r.core.overlayExited(1510);
+    EXPECT_EQ(count(m.r.core.rescueExited(1520), ActKind::Exit, kExitSwitchFailed), 1);
+}
+
+TEST(StageCore, AMoveCutShortByAParkIsStillAMoveAtTheNextUnpark) {
+    Moved m("HDMI-A-1");
+    m.unpark(1000, "unpark - 0");
+    m.r.verb(1100, "park");
+    m.r.core.cgroupFrozen(1100, true);
+    m.r.core.overlayExited(1110);
+    m.r.core.rescueExited(1110);
+    m.run(2100);
+    EXPECT_EQ(m.r.core.nextDeadline(), kNever);   // no time runs while it is parked
+    m.unpark(50000, "unpark");   // the same screen as the last time
+    EXPECT_EQ(m.r.core.verb(50010, parseVerb("lease"), false).reply, "lease 0");
+    EXPECT_EQ(count(m.run(50000 + kMoveSteps * kMoveStepMs), ActKind::SignalGame, SIGTERM), 1);
+}
+
+TEST(StageCore, AGameThatStaysOnItsScreenIsNotTimed) {
+    Moved m("HDMI-A-1");
+    m.unpark(1000, "unpark HDMI-A-1 0");
+    EXPECT_EQ(m.r.core.nextDeadline(), kNever);
+    m.r.core.gameExited(1500);
+    m.r.core.cgroupEmptied(1500);
+    m.r.core.overlayExited(1510);
+    EXPECT_EQ(count(m.r.core.rescueExited(1520), ActKind::Exit, kExitDone), 1);
+}
