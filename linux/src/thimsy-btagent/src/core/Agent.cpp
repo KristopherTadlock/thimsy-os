@@ -284,7 +284,7 @@ void Agent::onPairCmd(const std::string& value) {
     clearPasskey();
     if (seen_[keys::kPairReply] == "cancel") setKey(keys::kPairReply, "");   // an old Back
     log("pairing " + cmd.mac + " (" + cmd.mode + ")");
-    result("pairing");   // Nano knows the agent took it (else it pairs without the agent)
+    result("pairing");   // Nano knows the agent took it (else the registration fails)
     bus_.pair(path, cmd.mode == "ask" ? kPairAskTimeoutMs : kPairTimeoutMs);
 }
 

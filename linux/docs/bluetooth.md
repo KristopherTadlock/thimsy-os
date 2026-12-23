@@ -11,7 +11,7 @@ W7-BT-1 to -12, CU-BT-AGENT-1 to -11, CU-AUDIO-BT-1 to -10 and CU-BT-MEDIA-1. Fe
 | Piece | Where | Licence | What it does |
 |---|---|---|---|
 | `D35bluetooth` | `board/common/rootfs-overlay/etc/init.d/deferred/` | MIT | Starts D-Bus, `bluetoothd` and `thimsy-btagent` when the device has Bluetooth and the switch is on; stops them in reverse order (`init.md`). |
-| BlueZ (`bluetoothd`, `bluetoothctl`) | Buildroot's `bluez5_utils` | GPL-2.0+ / LGPL-2.1+ | The stack. Nano's Network runs `bluetoothctl` for the state, scans, pairing without the agent, trust, connect and remove. |
+| BlueZ (`bluetoothd`, `bluetoothctl`) | Buildroot's `bluez5_utils` | GPL-2.0+ / LGPL-2.1+ | The stack. Nano's Network runs `bluetoothctl` for the state, scans, trust, connect and remove. |
 | `thimsy-btagent` | `src/thimsy-btagent/` | MIT, links libdbus | BlueZ's default pairing agent: takes pairing questions to the wizard and answers with the user's choice; reconnects pads after a wake. Also the media player BlueZ's AVRCP target calls for a headphone's or car's buttons (Media buttons, below). |
 | Nano's Linux Network | `nano/platform/linux/actions/Network.cpp` | Apache-2.0 | The wizard's and the legacy screen's Bluetooth calls (`nanoplat::Network`). |
 | The `BtPairing` seam | `nano/platform/seams/BtPairing.h` | Apache-2.0 | The wizard's discoverable window, its answer to a registration request, a pairing with a PIN. |
@@ -90,8 +90,10 @@ in the run directory (tmpfs) for the pairing, as Android's `pair_reply` property
 ### Without the agent
 
 An image without the package, or an agent that died: `sys.thimsy.btagent.ready` is not `1`, or the
-agent does not take a pair command within 3 s. Nano then pairs as before (no questions, logged), and
-registration requests from other devices cannot be accepted.
+agent does not take a pair command within 3 s. The wizard's Register then fails with its own message
+and nothing is paired (logged): bluetoothctl's pairing would accept the device without showing or
+asking for a code. Switching Bluetooth off and on starts the agent again. Registration requests from
+other devices cannot be accepted either.
 
 ## The `BtPairing` seam
 

@@ -18,7 +18,7 @@
 # after bluetoothd and stops first (BT-AGENT, linux/docs/bluetooth.md): it
 # registers itself as BlueZ's default agent once bluetoothd is on the bus,
 # and takes pairing questions to Nano's wizard. Without it (an image without
-# the package) Bluetooth still works and pairing asks nothing, as before.
+# the package) Bluetooth still works, but Register pairs nothing.
 # Its output goes to /run/thimsy/log/btagent.log.
 #
 # Bluetooth audio (AUDIO-BT, linux/docs/bluetooth.md "Bluetooth audio"):
@@ -233,7 +233,7 @@ agent_path() {
 start_agent() {
 	pid_of "$AGENT_PID" "$AGENT_NAME" && return 0
 	if ! agent_path; then
-		thimsy_log $TAG "no thimsy-btagent on this image: pairing asks nothing"
+		thimsy_log $TAG "no thimsy-btagent on this image: Nano cannot register devices"
 		return 0
 	fi
 	mkdir -p "${AGENT_LOG%/*}"

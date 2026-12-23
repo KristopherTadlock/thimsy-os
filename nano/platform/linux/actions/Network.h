@@ -55,8 +55,9 @@
 // the mode (sys.thimsy.bt.pair_cmd: "ask" for "--ask", "pin" with the PIN, "auto" for none), the
 // agent pairs it on its own bus connection and takes each question to the wizard
 // (sys.gammaos.bt.pair_request/pair_reply, as gammaos-net does on Android), and Nano waits for its
-// result (sys.thimsy.bt.pair_result), then trusts and connects as before. An agent that does not
-// take the command within 3 s, or no agent, leaves the old pairing without questions (logged).
+// result (sys.thimsy.bt.pair_result), then trusts and connects as before. When an agent does not
+// take the command within 3 s, or none runs, "--ask" and a PIN fail (logged) and nothing is paired;
+// only "" pairs without it.
 // Accepting an inbound request (btConfirmInbound) is the agent's sys.thimsy.bt.inbound_reply; the
 // discoverable window and the refusal are the BtPairing seam's (btSetDiscoverable and
 // btConfirmInbound below). setBtRadio is the whole Bluetooth switch
@@ -103,7 +104,8 @@ struct Options {
     std::function<actions::RunResult(const std::vector<std::string>& argv, int timeoutMs)> run;
     // The waits between looks at a connection in progress; empty: usleep.
     std::function<void(int ms)> sleep;
-    // CLOCK_MONOTONIC milliseconds, for the Bluetooth back-off; empty: clock_gettime.
+    // CLOCK_MONOTONIC milliseconds, for the Bluetooth back-off, the probe's cache and the limits of
+    // the waits for a connection; empty: clock_gettime.
     std::function<long long()> nowMs;
     // D35bluetooth's system bus: no socket, no bluetoothd to ask.
     std::string busSocket = "/run/dbus/system_bus_socket";
