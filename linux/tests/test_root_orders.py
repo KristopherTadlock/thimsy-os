@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 import unittest
+import xml.etree.ElementTree as ET
 from collections import Counter
 from pathlib import Path
 
@@ -103,6 +104,16 @@ class Orders(unittest.TestCase):
         self.assertIn("c.uid = kSyncthingUid;", text)
         self.assertIn("applyLaunchViews(views,", text)
         self.assertNotIn("dropPrivileges(", text)
+
+    def test_only_nano_and_root_pair_a_keyboard(self):
+        """BlueZ lets every user call it; a keyboard a game let in would press Nano's buttons."""
+        conf = ET.parse(OVERLAY / "etc/dbus-1/system.d/thimsy-nano.conf").getroot()
+        rules = {(k, v): [(r.tag, r.attrib) for r in p] for p in conf for k, v in p.attrib.items()}
+        bluez = {"send_destination": "org.bluez"}
+        self.assertEqual(rules.pop(("group", "nano")), [("allow", bluez)])
+        # By user, which dbus-daemon applies after every file's default and group rules.
+        others = sorted(name for name in users() if name != "nano")
+        self.assertEqual(rules, {("user", name): [("deny", bluez)] for name in others})
 
     def test_an_event_node_is_only_read(self):
         """The image's rule: group input reads. padd's pads are the session's exception."""

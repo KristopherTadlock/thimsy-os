@@ -2304,7 +2304,8 @@ class BtPack(unittest.TestCase):
 
     def test_nanos_bus_policy_goes_into_the_pack(self):
         """W40-D14b: Nano runs as nano and its system actions run bluetoothctl, so the bus lets the
-        nano group call org.bluez (send only; owning the name stays root's). The policy belongs to
+        nano group call org.bluez (send only; owning the name stays root's), and refuses the users
+        Nano is not (ROOT-ORDERS-11; test_root_orders has the whole list). The policy belongs to
         devices with Bluetooth, with the bus."""
         rel = "etc/dbus-1/system.d/thimsy-nano.conf"
         self.assertIn(rel, bt_pack.EXTRA)
@@ -2312,7 +2313,8 @@ class BtPack(unittest.TestCase):
         root = ET.parse(str(LINUX / "board/common/rootfs-overlay" / rel)).getroot()
         self.assertEqual(root.tag, "busconfig")
         policies = root.findall("policy")
-        self.assertEqual([p.attrib for p in policies], [{"group": "nano"}])
+        self.assertEqual(policies[0].attrib, {"group": "nano"})
+        self.assertEqual({r.tag for p in policies[1:] for r in p}, {"deny"})
         self.assertEqual([(r.tag, r.attrib) for r in policies[0]],
                          [("allow", {"send_destination": "org.bluez"})])
         code, _, err = self.run_pack()
