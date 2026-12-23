@@ -12,7 +12,7 @@
 
 #include "io/bundle_internal.h"
 
-const char* const ts_store_sys_keys[] = {"sys.thimsy.shader.bundle", "sys.gammaos.nano.launch_app",
+const char* const ts_store_sys_keys[] = {"sys.thimsy.shader.bundle", "sys.thimsy.game.package",
                                          "sys.gammaos.nano.app_launched", NULL};
 
 /* persist.props is small (a few KiB); 1 MiB is far above any real one. */

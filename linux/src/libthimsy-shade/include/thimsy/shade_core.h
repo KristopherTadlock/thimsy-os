@@ -51,9 +51,9 @@ typedef struct {
     int dropped; /* kept keys that did not fit (TS_STORE_MAX) or were too long */
 } ts_store;
 
-/* persist.gammaos.shader.*, sys.thimsy.shader.*, sys.gammaos.nano.launch_app and .app_launched, and
- * persist.gammaos.bfi.enable, .mode and .black_floor (Black Frame Insertion, parity item 15: read by
- * libthimsy-plane's hook). */
+/* persist.gammaos.shader.*, sys.thimsy.shader.*, sys.thimsy.game.package (the running game's, from the
+ * session), sys.gammaos.nano.app_launched, and persist.gammaos.bfi.enable, .mode and .black_floor
+ * (Black Frame Insertion, parity item 15: read by libthimsy-plane's hook). */
 int ts_store_key_kept(const char* key);
 
 void ts_store_clear(ts_store* st);

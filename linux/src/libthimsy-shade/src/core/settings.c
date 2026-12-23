@@ -83,9 +83,11 @@ void ts_settings_read(const ts_store* st, ts_settings* out) {
      * session clears it when the game ends, so inside a game it is 1). They skip a package in
      * 4x3.exclude, and one whose 4x3.window.<package> is false: on Linux every game draws its
      * picture into its whole frame, Android's window case (global-shaders.md 4.3, 4.4), so turning
-     * the window mode off leaves nothing to project. */
+     * the window mode off leaves nothing to project. The running game's package is the session's
+     * sys.thimsy.game.package: Android's sys.gammaos.nano.launch_app is empty here by the time a
+     * game runs, because Linux's launcher clears the handshake once it has handed the launch over. */
     if (gs_type_is_crop(out->type)) {
-        const char* app = ts_store_get(st, "sys.gammaos.nano.launch_app");
+        const char* app = ts_store_get(st, "sys.thimsy.game.package");
         if (!gs_parse_bool(ts_store_get(st, "sys.gammaos.nano.app_launched"), 0)) out->crop_skipped = 1;
         if (app && app[0]) {
             char suffix[TS_STORE_KEY_MAX];

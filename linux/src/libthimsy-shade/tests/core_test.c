@@ -36,7 +36,8 @@ static int s_tests, s_failed;
         }                                                    \
     } while (0)
 
-static int near(float a, float b) { return fabsf(a - b) <= 1e-3f * (1.0f + fabsf(b)); }
+/* A float's rounding and the fixtures' seven digits, far under a tenth of a pixel on any screen. */
+static int near(float a, float b) { return fabsf(a - b) <= 1e-3f + 1e-5f * fabsf(b); }
 
 static const char* dir_env(const char* name, const char* fallback) {
     const char* v = getenv(name);
@@ -49,17 +50,26 @@ static char* fixture(const char* name, size_t* len) {
     return ts_read_file(path, 1L << 20, len);
 }
 
-/* Splits text into lines in place; calls fn for each line that is not blank or a comment. */
-static void each_line(char* text, void (*fn)(char* line, int lineno)) {
-    char* save = NULL;
-    char* line;
-    int n = 0;
-    for (line = strtok_r(text, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
+/* Splits text into lines in place; calls fn for each line that is not blank or a comment, without the
+ * spaces around it and with its number in the file. Returns how many there were. */
+static int each_line(char* text, void (*fn)(char* line, int lineno)) {
+    char* line = text;
+    int n = 0, rows = 0;
+    while (line != NULL) {
+        char* end = strchr(line, '\n');
+        size_t len;
+        if (end != NULL) *end++ = '\0';
         n++;
-        while (*line == ' ') line++;
-        if (*line == '\0' || *line == '#') continue;
-        fn(line, n);
+        while (*line == ' ' || *line == '\t') line++;
+        len = strlen(line);
+        while (len > 0 && (line[len - 1] == ' ' || line[len - 1] == '\t' || line[len - 1] == '\r')) line[--len] = '\0';
+        if (len > 0 && *line != '#') {
+            fn(line, n);
+            rows++;
+        }
+        line = end;
     }
+    return rows;
 }
 
 static int read_floats(const char** cur, float* out, int n) {
@@ -72,52 +82,59 @@ static int read_floats(const char** cur, float* out, int n) {
     return 1;
 }
 
+/* Whether the row's next word is word; *cur moves past it only then. */
+static int next_is(const char** cur, const char* word) {
+    const char* p = *cur;
+    char tok[16];
+    if (!ts_text_token(&p, tok, sizeof(tok)) || strcmp(tok, word) != 0) return 0;
+    *cur = p;
+    return 1;
+}
+
+static int at_end(const char* cur) { return cur[strspn(cur, " \t")] == '\0'; }
+
 /* ---- Crop ------------------------------------------------------------------------------------- */
 
 static void crop_line(char* line, int lineno) {
     char kind[8], crop[8], size[16];
-    float in[4];
-    const char* cur;
-    const char* arrow = strstr(line, "->");
+    float in[4], want[16] = {0};
+    const char* cur = line;
     ts_crop c;
     ts_crop_size sz;
-    if (arrow == NULL || sscanf(line, "%7s %7s %15s", kind, crop, size) != 3) {
+    int proj, none, ok, i;
+    if (!ts_text_token(&cur, kind, sizeof(kind)) || !ts_text_token(&cur, crop, sizeof(crop)) ||
+        !ts_text_token(&cur, size, sizeof(size)) || !read_floats(&cur, in, 4) || !next_is(&cur, "->")) {
         CHECK(0, "crop_cases.txt:%d: unreadable", lineno);
+        return;
+    }
+    proj = strcmp(kind, "proj") == 0;
+    if ((!proj && strcmp(kind, "unif") != 0) || (strcmp(crop, "4x3") != 0 && strcmp(crop, "8x7") != 0) ||
+        (strcmp(size, "android") != 0 && strcmp(size, "output") != 0)) {
+        CHECK(0, "crop_cases.txt:%d: no such case: %s %s %s", lineno, kind, crop, size);
         return;
     }
     c = strcmp(crop, "8x7") == 0 ? TS_CROP_8X7 : TS_CROP_4X3;
     sz = strcmp(size, "output") == 0 ? TS_CROP_SIZE_OUTPUT : TS_CROP_SIZE_ANDROID;
-    cur = line + strlen(kind) + strlen(crop) + strlen(size) + 3;
-    if (!read_floats(&cur, in, 4)) {
-        CHECK(0, "crop_cases.txt:%d: inputs", lineno);
+    none = next_is(&cur, "none");
+    if ((!none && !read_floats(&cur, want, proj ? 6 : 16)) || !at_end(cur)) {
+        CHECK(0, "crop_cases.txt:%d: unreadable after ->", lineno);
         return;
     }
-    cur = arrow + 2;
-    if (strcmp(kind, "proj") == 0) {
+    if (proj) {
         ts_projection p;
-        float want[6];
-        const int ok = ts_crop_projection(c, sz, in[0], in[1], in[2], in[3], &p);
-        if (strstr(cur, "none")) {
-            CHECK(!ok, "crop_cases.txt:%d: expected no projection", lineno);
-            return;
-        }
-        CHECK(ok && read_floats(&cur, want, 6), "crop_cases.txt:%d: no projection", lineno);
-        if (!ok) return;
+        ok = ts_crop_projection(c, sz, in[0], in[1], in[2], in[3], &p);
+        CHECK(ok == !none, "crop_cases.txt:%d: %s projection", lineno, ok ? "a" : "no");
+        if (!ok || none) return;
         CHECK(near(p.game_x, want[0]) && near(p.game_y, want[1]) && near(p.game_w, want[2]) && near(p.game_h, want[3]) &&
                   near(p.width, want[4]) && near(p.height, want[5]),
               "crop_cases.txt:%d: got %g %g %g %g %g %g", lineno, p.game_x, p.game_y, p.game_w, p.game_h, p.width,
               p.height);
     } else {
         ts_crop_uniforms u;
-        float want[16];
-        int i, ok2 = 1;
-        const int ok = ts_crop_uniforms_make(c, sz, in[0], in[1], in[2], in[3], &u);
-        if (strstr(cur, "none")) {
-            CHECK(!ok, "crop_cases.txt:%d: expected nothing to draw", lineno);
-            return;
-        }
-        CHECK(ok && read_floats(&cur, want, 16), "crop_cases.txt:%d: no uniforms", lineno);
-        if (!ok) return;
+        int ok2 = 1;
+        ok = ts_crop_uniforms_make(c, sz, in[0], in[1], in[2], in[3], &u);
+        CHECK(ok == !none, "crop_cases.txt:%d: %s to draw", lineno, ok ? "something" : "nothing");
+        if (!ok || none) return;
         for (i = 0; i < 4; i++) ok2 &= near(u.dst[i], want[i]);
         for (i = 0; i < 6; i++) ok2 &= near(u.display_to_texel.m[i], want[4 + i]);
         ok2 &= near(u.scale[0], want[10]) && near(u.scale[1], want[11]);
@@ -131,37 +148,45 @@ static void crop_line(char* line, int lineno) {
 /* ---- Rotation --------------------------------------------------------------------------------- */
 
 static void rotation_line(char* line, int lineno) {
-    char kind[8];
-    float v[8];
-    const char* cur;
-    if (sscanf(line, "%7s", kind) != 1) return;
-    cur = line + strlen(kind);
+    static const struct {
+        const char* kind;
+        int in, out; /* the numbers before and after the arrow */
+    } kKinds[] = {{"size", 3, 2}, {"l2p", 5, 2}, {"uv", 5, 2}, {"final", 6, 2}, {"shader", 2, 1}};
+    const size_t kinds = sizeof(kKinds) / sizeof(kKinds[0]);
+    char kind[8] = "";
+    float v[8] = {0};
+    const char* cur = line;
+    size_t k = 0;
+    ts_vec2 p;
+    if (ts_text_token(&cur, kind, sizeof(kind)))
+        while (k < kinds && strcmp(kKinds[k].kind, kind) != 0) k++;
+    else
+        k = kinds;
+    if (k == kinds) {
+        CHECK(0, "rotation_cases.txt:%d: unknown kind %s", lineno, kind);
+        return;
+    }
+    if (!read_floats(&cur, v, kKinds[k].in) || !next_is(&cur, "->") ||
+        !read_floats(&cur, v + kKinds[k].in, kKinds[k].out) || !at_end(cur)) {
+        CHECK(0, "rotation_cases.txt:%d: unreadable", lineno);
+        return;
+    }
     if (strcmp(kind, "size") == 0) {
         int lw, lh;
-        CHECK(read_floats(&cur, v, 3) && (cur = strstr(cur, "->") + 2) && read_floats(&cur, v + 3, 2), "rotation_cases.txt:%d", lineno);
         ts_logical_size((int)v[0], (int)v[1], (int)v[2], &lw, &lh);
         CHECK(lw == (int)v[3] && lh == (int)v[4], "rotation_cases.txt:%d: got %dx%d", lineno, lw, lh);
     } else if (strcmp(kind, "l2p") == 0) {
-        ts_vec2 p;
-        CHECK(read_floats(&cur, v, 5) && (cur = strstr(cur, "->") + 2) && read_floats(&cur, v + 5, 2), "rotation_cases.txt:%d", lineno);
         p = ts_affine_apply(ts_logical_to_panel((int)v[0], (int)v[1], (int)v[2]), v[3], v[4]);
         CHECK(near(p.x, v[5]) && near(p.y, v[6]), "rotation_cases.txt:%d: got %g %g", lineno, p.x, p.y);
     } else if (strcmp(kind, "uv") == 0) {
-        ts_vec2 p;
-        CHECK(read_floats(&cur, v, 5) && (cur = strstr(cur, "->") + 2) && read_floats(&cur, v + 5, 2), "rotation_cases.txt:%d", lineno);
         p = ts_affine_apply(ts_logical_to_source_uv((int)v[0], (int)v[1], (int)v[2]), v[3], v[4]);
         CHECK(near(p.x, v[5]) && near(p.y, v[6]), "rotation_cases.txt:%d: got %g %g", lineno, p.x, p.y);
     } else if (strcmp(kind, "final") == 0) {
-        ts_vec2 p;
-        CHECK(read_floats(&cur, v, 6) && (cur = strstr(cur, "->") + 2) && read_floats(&cur, v + 6, 2), "rotation_cases.txt:%d", lineno);
         p = ts_affine_apply(ts_target_to_logical_final((int)v[0], (int)v[1], (int)v[2], (int)v[3]), v[4], v[5]);
         CHECK(near(p.x, v[6]) && near(p.y, v[7]), "rotation_cases.txt:%d: got %g %g", lineno, p.x, p.y);
-    } else if (strcmp(kind, "shader") == 0) {
-        CHECK(read_floats(&cur, v, 2) && (cur = strstr(cur, "->") + 2) && read_floats(&cur, v + 2, 1), "rotation_cases.txt:%d", lineno);
+    } else {
         CHECK(ts_shader_rotation((int)v[0], (int)v[1]) == (int)v[2], "rotation_cases.txt:%d: got %d", lineno,
               ts_shader_rotation((int)v[0], (int)v[1]));
-    } else {
-        CHECK(0, "rotation_cases.txt:%d: unknown kind %s", lineno, kind);
     }
 }
 
@@ -197,47 +222,74 @@ static void test_affines(void) {
 static ts_store s_store;
 static ts_settings s_settings;
 
+/* store_expected.txt's kinds of row, and how many of each were read. */
+enum { ROW_KEPT, ROW_COUNT, ROW_ENABLED, ROW_TYPE, ROW_PARAM, ROW_ORIENTATION, ROW_KINDS };
+static const char* const kRowKinds[ROW_KINDS] = {"kept", "count", "enabled", "type", "param", "orientation"};
+static int s_rows[ROW_KINDS];
+
 static void store_line(char* line, int lineno) {
-    char kind[16];
-    if (sscanf(line, "%15s", kind) != 1) return;
-    if (strcmp(kind, "kept") == 0) {
+    static const char* const kOrient[] = {"auto", "vertical", "horizontal"};
+    const char* cur = line;
+    char kind[16] = "", word[64];
+    float want = 0.0f;
+    int k = 0, i, found = 0;
+    if (ts_text_token(&cur, kind, sizeof(kind)))
+        while (k < ROW_KINDS && strcmp(kRowKinds[k], kind) != 0) k++;
+    else
+        k = ROW_KINDS;
+    if (k == ROW_KINDS) {
+        CHECK(0, "store_expected.txt:%d: unknown kind %s", lineno, kind);
+        return;
+    }
+    s_rows[k]++;
+    if (k == ROW_KEPT) {
         char key[TS_STORE_KEY_MAX];
-        char want[TS_STORE_VALUE_MAX];
-        const char* eq = strstr(line, " = ");
+        char value[TS_STORE_VALUE_MAX];
         const char* got;
         char* nl;
-        if (eq == NULL || sscanf(line + 5, "%127s", key) != 1) {
+        if (!ts_text_token(&cur, key, sizeof(key)) || strncmp(cur, " = ", 3) != 0 ||
+            !ts_text_copy(value, sizeof(value), cur + 3)) {
             CHECK(0, "store_expected.txt:%d: unreadable", lineno);
             return;
         }
-        ts_text_copy(want, sizeof(want), eq + 3);
-        while ((nl = strstr(want, "<NL>")) != NULL) { /* the fixture's spelling of a newline */
+        while ((nl = strstr(value, "<NL>")) != NULL) { /* the fixture's spelling of a newline */
             *nl = '\n';
             memmove(nl + 1, nl + 4, strlen(nl + 4) + 1);
         }
         got = ts_store_get(&s_store, key);
-        CHECK(got && strcmp(got, want) == 0, "store_expected.txt:%d: %s is '%s'", lineno, key, got ? got : "(unset)");
-    } else if (strcmp(kind, "count") == 0) {
-        CHECK(s_store.count == atoi(line + 6), "store_expected.txt:%d: %d keys kept", lineno, s_store.count);
-    } else if (strcmp(kind, "enabled") == 0) {
-        CHECK(s_settings.enabled == atoi(line + 8), "store_expected.txt:%d", lineno);
-    } else if (strcmp(kind, "type") == 0) {
-        CHECK(strcmp(gs_type_name(s_settings.type), line + 5) == 0, "store_expected.txt:%d: type %s", lineno,
-              gs_type_name(s_settings.type));
-    } else if (strcmp(kind, "param") == 0) {
-        char suffix[64];
-        float want;
-        int i, found = 0;
-        if (sscanf(line + 6, "%63s %f", suffix, &want) != 2) return;
-        for (i = 0; i < GS_PARAM_COUNT; i++) {
-            if (strcmp(gs_param_row_get(i)->suffix, suffix) != 0) continue;
-            found = 1;
-            CHECK(near(s_settings.params[i], want), "store_expected.txt:%d: %s is %g", lineno, suffix, s_settings.params[i]);
-        }
-        CHECK(found, "store_expected.txt:%d: no param %s", lineno, suffix);
-    } else if (strcmp(kind, "orientation") == 0) {
-        const char* names[] = {"auto", "vertical", "horizontal"};
-        CHECK(strcmp(names[s_settings.blur_orientation], line + 12) == 0, "store_expected.txt:%d", lineno);
+        CHECK(got && strcmp(got, value) == 0, "store_expected.txt:%d: %s is '%s'", lineno, key, got ? got : "(unset)");
+        return;
+    }
+    if (!ts_text_token(&cur, word, sizeof(word)) ||
+        ((k == ROW_COUNT || k == ROW_ENABLED) && !ts_text_float(word, &want)) ||
+        (k == ROW_PARAM && !read_floats(&cur, &want, 1)) || !at_end(cur)) {
+        CHECK(0, "store_expected.txt:%d: unreadable", lineno);
+        return;
+    }
+    switch (k) {
+        case ROW_COUNT:
+            CHECK(s_store.count == (int)want, "store_expected.txt:%d: %d keys kept", lineno, s_store.count);
+            break;
+        case ROW_ENABLED:
+            CHECK(s_settings.enabled == (int)want, "store_expected.txt:%d: enabled is %d", lineno, s_settings.enabled);
+            break;
+        case ROW_TYPE:
+            CHECK(strcmp(gs_type_name(s_settings.type), word) == 0, "store_expected.txt:%d: type %s", lineno,
+                  gs_type_name(s_settings.type));
+            break;
+        case ROW_PARAM:
+            for (i = 0; i < GS_PARAM_COUNT; i++) {
+                if (strcmp(gs_param_row_get(i)->suffix, word) != 0) continue;
+                found = 1;
+                CHECK(near(s_settings.params[i], want), "store_expected.txt:%d: %s is %g", lineno, word,
+                      s_settings.params[i]);
+            }
+            CHECK(found, "store_expected.txt:%d: no param %s", lineno, word);
+            break;
+        default:
+            CHECK(strcmp(kOrient[s_settings.blur_orientation], word) == 0, "store_expected.txt:%d: orientation %s", lineno,
+                  kOrient[s_settings.blur_orientation]);
+            break;
     }
 }
 
@@ -257,8 +309,93 @@ static void test_store(void) {
     ts_settings_read(&s_store, &s_settings);
     expected = fixture("store_expected.txt", &len);
     CHECK(expected != NULL, "store_expected.txt readable");
-    if (expected) each_line(expected, store_line);
+    if (expected == NULL) return;
+    memset(s_rows, 0, sizeof(s_rows));
+    each_line(expected, store_line);
     free(expected);
+    for (i = 0; i < ROW_KINDS; i++) CHECK(s_rows[i] > 0, "store_expected.txt has no %s row", kRowKinds[i]);
+    CHECK(s_rows[ROW_KEPT] == s_store.count, "store_expected.txt names %d of the %d keys kept", s_rows[ROW_KEPT],
+          s_store.count);
+}
+
+/* What the reader keeps and what it leaves out, beyond the fixture's well-formed file. */
+static void test_store_rules(void) {
+    static const char* const kKept[] = {
+        "persist.gammaos.bfi.enable", "persist.gammaos.bfi.mode", "persist.gammaos.bfi.black_floor",
+        "sys.thimsy.shader.bundle", "sys.thimsy.game.package", "sys.gammaos.nano.app_launched",
+    };
+    static const char* const kLeft[] = {"persist.gammaos.bfi.preset", "persist.gammaos.shader", "sys.thimsy.game.pid",
+                                        "sys.gammaos.shader.status"};
+    static const char kText[] =
+        "persist.gammaos.shader.type=lcd3x\nsys.gammaos.nano.app_launched=1\n"
+        "persist.gammaos.shader.type=crt-simple\npersist.gammaos.bfi.mode=2";
+    static ts_store st;
+    char key[TS_STORE_KEY_MAX];
+    char value[TS_STORE_VALUE_MAX + 1];
+    const char* got;
+    size_t i;
+    int n;
+    for (i = 0; i < sizeof(kKept) / sizeof(kKept[0]); i++) CHECK(ts_store_key_kept(kKept[i]), "%s is kept", kKept[i]);
+    for (i = 0; i < sizeof(kLeft) / sizeof(kLeft[0]); i++) CHECK(!ts_store_key_kept(kLeft[i]), "%s is not kept", kLeft[i]);
+
+    ts_store_clear(&st);
+    CHECK(ts_store_parse_persist(&st, kText, sizeof(kText) - 1) == 3 && st.count == 2, "three lines read, two keys");
+    got = ts_store_get(&st, "persist.gammaos.shader.type");
+    CHECK(got && strcmp(got, "crt-simple") == 0, "a key written twice: the last line, as libthimsy reads it");
+    got = ts_store_get(&st, "persist.gammaos.bfi.mode");
+    CHECK(got && strcmp(got, "2") == 0, "a last line without its newline");
+    CHECK(ts_store_get(&st, "sys.gammaos.nano.app_launched") == NULL, "a sys.* key never comes from the persist file");
+
+    /* What does not fit is left out whole and counted, never cut. */
+    ts_store_clear(&st);
+    memset(value, 'x', sizeof(value));
+    value[TS_STORE_VALUE_MAX] = '\0';
+    ts_store_set(&st, "persist.gammaos.shader.custom.preset", value);
+    CHECK(st.count == 0 && st.dropped == 1, "a value one character too long");
+    value[TS_STORE_VALUE_MAX - 1] = '\0';
+    ts_store_set(&st, "persist.gammaos.shader.custom.preset", value);
+    got = ts_store_get(&st, "persist.gammaos.shader.custom.preset");
+    CHECK(got && strcmp(got, value) == 0 && st.dropped == 1, "the longest value that fits");
+    for (n = st.count; n < TS_STORE_MAX; n++) {
+        snprintf(key, sizeof(key), "persist.gammaos.shader.key%d", n);
+        ts_store_set(&st, key, "1");
+    }
+    CHECK(st.count == TS_STORE_MAX && st.dropped == 1, "as many keys as the store holds");
+    ts_store_set(&st, "persist.gammaos.shader.type", "lcd3x");
+    CHECK(st.count == TS_STORE_MAX && st.dropped == 2 && ts_store_get(&st, "persist.gammaos.shader.type") == NULL,
+          "one key more");
+    ts_store_set(&st, key, "2");
+    got = ts_store_get(&st, key);
+    CHECK(got && strcmp(got, "2") == 0 && st.dropped == 2, "a full store still takes a new value for a key it holds");
+}
+
+/* Each switch by its own key, and the fields that are copied as they are. */
+static void test_settings_fields(void) {
+    static const char* const kSwitches[GS_SWITCH_COUNT] = {"crt-simple.half_res", "fast", "lcd3x.half_res", "lcd.half_res"};
+    static ts_store st;
+    ts_settings s;
+    char key[TS_STORE_KEY_MAX];
+    int i, j;
+    for (i = 0; i < GS_SWITCH_COUNT; i++) {
+        ts_store_clear(&st);
+        snprintf(key, sizeof(key), "persist.gammaos.shader.%s", kSwitches[i]);
+        ts_store_set(&st, key, "true");
+        ts_settings_read(&st, &s);
+        for (j = 0; j < GS_SWITCH_COUNT; j++)
+            CHECK(s.switches[j] == (i == j), "%s alone: switch %d is %d", kSwitches[i], j, s.switches[j]);
+    }
+    CHECK(s.custom_preset[0] == '\0' && s.res_scale[0] == '\0' && s.scanline_density[0] == '\0' && !s.debug,
+          "unset: no preset, automatic scale and density, no debug");
+    ts_store_set(&st, "persist.gammaos.shader.custom.preset", "/storage/roms/GammaShader/crt/zfast crt.slangp");
+    ts_store_set(&st, "persist.gammaos.shader.custom.res_scale", "1/2");
+    ts_store_set(&st, "persist.gammaos.shader.custom.scanline_density", "fine");
+    ts_store_set(&st, "persist.gammaos.shader.debug", "1");
+    ts_settings_read(&st, &s);
+    CHECK(strcmp(s.custom_preset, "/storage/roms/GammaShader/crt/zfast crt.slangp") == 0, "the preset's path: %s",
+          s.custom_preset);
+    CHECK(strcmp(s.res_scale, "1/2") == 0 && strcmp(s.scanline_density, "fine") == 0, "Resolution Scale %s, Scanline Density %s",
+          s.res_scale, s.scanline_density);
+    CHECK(s.debug == 1, "debug");
 }
 
 static void test_settings_rules(void) {
@@ -281,7 +418,7 @@ static void test_settings_rules(void) {
     ts_settings_read(&st, &s);
     CHECK(s.type == GS_TYPE_UNKNOWN, "lcd is no alias: the dispatch sends it to CRT Simple, which draws nothing");
     ts_store_set(&st, "persist.gammaos.shader.type", "4x3-cropped");
-    ts_store_set(&st, "sys.gammaos.nano.launch_app", "com.dsemu.drastic");
+    ts_store_set(&st, "sys.thimsy.game.package", "com.dsemu.drastic");
     ts_settings_read(&st, &s);
     CHECK(s.crop_skipped, "no app_launched: the crop types act only on a launched app, as on Android");
     ts_store_set(&st, "sys.gammaos.nano.app_launched", "1");
@@ -289,7 +426,7 @@ static void test_settings_rules(void) {
     CHECK(!s.crop_skipped, "app_launched: cropped");
     ts_store_set(&st, "persist.gammaos.shader.4x3.exclude", "com.example.a, com.dsemu.drastic");
     ts_settings_read(&st, &s);
-    CHECK(s.crop_skipped, "4x3.exclude names the launched package");
+    CHECK(s.crop_skipped, "4x3.exclude names the running game's package");
     ts_store_set(&st, "persist.gammaos.shader.4x3.exclude", "");
     ts_settings_read(&st, &s);
     CHECK(!s.crop_skipped, "excluded no more");
@@ -528,13 +665,12 @@ static ts_manifest s_m;
 static void sizes_line(char* line, int lineno) {
     char bundle[64];
     const char* cur = line;
-    const char* arrow = strstr(line, "->");
     float dims[4];
     float values[TS_MAX_PARAMS];
     ts_size sizes[TS_MAX_PASSES], orig, view;
     char tok[64];
     int i;
-    if (arrow == NULL || !ts_text_token(&cur, bundle, sizeof(bundle)) || !load_manifest(bundle, &s_m)) {
+    if (!ts_text_token(&cur, bundle, sizeof(bundle)) || !load_manifest(bundle, &s_m)) {
         CHECK(0, "pass_sizes.txt:%d: bundle", lineno);
         return;
     }
@@ -543,31 +679,39 @@ static void sizes_line(char* line, int lineno) {
         CHECK(0, "pass_sizes.txt:%d: sizes", lineno);
         return;
     }
-    while (cur < arrow && ts_text_token(&cur, tok, sizeof(tok))) {
-        char* eq = strchr(tok, '=');
+    while (!next_is(&cur, "->")) {
+        char* eq;
         int p;
-        if (eq == NULL) break;
+        if (!ts_text_token(&cur, tok, sizeof(tok)) || (eq = strchr(tok, '=')) == NULL) {
+            CHECK(0, "pass_sizes.txt:%d: neither <param>=<value> nor ->", lineno);
+            return;
+        }
         *eq = '\0';
         p = ts_manifest_param(&s_m, tok);
-        CHECK(p >= 0, "pass_sizes.txt:%d: no param %s", lineno, tok);
-        if (p >= 0) ts_text_float(eq + 1, &values[p]);
+        if (p < 0 || !ts_text_float(eq + 1, &values[p])) {
+            CHECK(0, "pass_sizes.txt:%d: no param %s, or no number for it", lineno, tok);
+            return;
+        }
     }
     orig.width = (int)dims[0];
     orig.height = (int)dims[1];
     view.width = (int)dims[2];
     view.height = (int)dims[3];
-    CHECK(ts_pass_sizes(&s_m, orig, view, values, 8192, 0, sizes), "pass_sizes.txt:%d: sizes refused", lineno);
-    cur = arrow + 2;
+    if (!ts_pass_sizes(&s_m, orig, view, values, 8192, 0, sizes)) {
+        CHECK(0, "pass_sizes.txt:%d: sizes refused", lineno);
+        return;
+    }
     for (i = 0; i < s_m.sb.pass_count; i++) {
         int w = 0, h = 0;
-        if (!ts_text_token(&cur, tok, sizeof(tok)) || sscanf(tok, "%dx%d", &w, &h) != 2) {
+        char more;
+        if (!ts_text_token(&cur, tok, sizeof(tok)) || sscanf(tok, "%dx%d%c", &w, &h, &more) != 2) {
             CHECK(0, "pass_sizes.txt:%d: %d passes expected", lineno, s_m.sb.pass_count);
             return;
         }
         CHECK(sizes[i].width == w && sizes[i].height == h, "pass_sizes.txt:%d: pass %d is %dx%d", lineno, i,
               sizes[i].width, sizes[i].height);
     }
-    CHECK(!ts_text_token(&cur, tok, sizeof(tok)), "pass_sizes.txt:%d: more sizes than passes", lineno);
+    CHECK(at_end(cur), "pass_sizes.txt:%d: more sizes than passes", lineno);
 }
 
 static void test_manifest_rules(void) {
@@ -727,6 +871,14 @@ static void test_status(void) {
     CHECK(gs_status_parse("") == GS_STATUS_OK && gs_status_parse("weird") == GS_STATUS_OTHER &&
               strcmp(gs_status_reason(GS_STATUS_OTHER), "Incompatible") == 0,
           "unset is ok; anything else is flagged");
+    /* The hook writes these three and Nano reads them back: two of them are no failure of the preset. */
+    gs_status_format(GS_STATUS_UNSUPPORTED, 0, 0, out, sizeof(out));
+    CHECK(gs_status_parse(out) == GS_STATUS_UNSUPPORTED && gs_status_is_failure(GS_STATUS_UNSUPPORTED), "unsupported (%s)", out);
+    gs_status_format(GS_STATUS_COMPILING, 0, 0, out, sizeof(out));
+    CHECK(gs_status_parse(out) == GS_STATUS_COMPILING && !gs_status_is_failure(GS_STATUS_COMPILING), "compiling (%s)", out);
+    gs_status_format(GS_STATUS_NO_FLOAT_BUFFERS, 0, 0, out, sizeof(out));
+    CHECK(gs_status_parse(out) == GS_STATUS_NO_FLOAT_BUFFERS && !gs_status_is_failure(GS_STATUS_NO_FLOAT_BUFFERS),
+          "no_float_buffers (%s)", out);
 }
 
 /* ---- Format 2 through the shared parser (SHADE-CHAIN) ----------------------------------------- */
@@ -739,6 +891,18 @@ static const char kF2Manifest[] =
     "feedback 0\n"
     "bind 0 MVP mvp\nbind 0 Source source\nbind 1 MVP mvp\nbind 1 Source source\n"
     "bind 1 PassFeedback0 pass-feedback:0\nbind 1 Strength param:Strength\n";
+
+/* Sets LC_NUMERIC to an installed locale whose decimal point is a comma; its name, or NULL for none
+ * (LC_NUMERIC is then "C"). */
+static const char* set_comma_locale(void) {
+    static const char* const kNames[] = {"de_DE.UTF-8", "fr_FR.UTF-8", "es_ES.UTF-8", "it_IT.UTF-8", "nl_NL.UTF-8",
+                                         "pl_PL.UTF-8", "pt_BR.UTF-8", "ru_RU.UTF-8", "sv_SE.UTF-8"};
+    size_t i;
+    for (i = 0; i < sizeof(kNames) / sizeof(kNames[0]); i++)
+        if (setlocale(LC_NUMERIC, kNames[i]) != NULL && strcmp(localeconv()->decimal_point, ",") == 0) return kNames[i];
+    setlocale(LC_NUMERIC, "C");
+    return NULL;
+}
 
 static void test_format2_manifest(void) {
     static ts_manifest m, copy;
@@ -774,8 +938,7 @@ static void test_format2_manifest(void) {
     }
     {
         /* The manifest always uses '.', whatever LC_NUMERIC says: the hook parses it inside games. */
-        const char* loc = setlocale(LC_NUMERIC, "de_DE.UTF-8");
-        if (loc == NULL) loc = setlocale(LC_NUMERIC, "fr_FR.UTF-8");
+        const char* loc = set_comma_locale();
         if (loc != NULL) {
             CHECK(ts_manifest_parse_ex(kF2Manifest, strlen(kF2Manifest), &m, &st, err, sizeof(err)) &&
                       near(m.sb.params[0].def, 0.5f) && near(m.sb.passes[0].sx.factor, 0.5f),
@@ -802,7 +965,9 @@ static void test_format2_manifest(void) {
             }
             setlocale(LC_NUMERIC, "C");
         } else {
-            printf("core_test: no comma-decimal locale installed; the locale case was not run\n");
+            /* scripts/ci_host_libraries.sh makes German for GitHub's runners: there the case must run. */
+            CHECK(strcmp(dir_env("GITHUB_ACTIONS", ""), "true") != 0, "no locale with a decimal comma on a CI runner");
+            printf("core_test: no locale with a decimal comma is installed; the locale case was not run\n");
         }
     }
 }
@@ -811,6 +976,10 @@ static void test_format2_manifest(void) {
 
 static const char* fake_env_cache(const char* name) {
     return strcmp(name, "THIMSY_SHADER_CACHE") == 0 ? "/tmp/cache" : NULL;
+}
+static const char* fake_env_empty(const char* name) {
+    (void)name;
+    return "";
 }
 static const char* fake_env_none(const char* name) {
     (void)name;
@@ -833,8 +1002,11 @@ static void test_published_bundle(void) {
               strcmp(dir, "/storage/.cache/thimsy/shaders/0123456789abcdef0123456789abcdef") == 0,
           "the bundle's folder is the key under the cache (%s)", dir);
     CHECK(strcmp(ts_shader_cache_root(fake_env_cache), "/tmp/cache") == 0 &&
-              strcmp(ts_shader_cache_root(fake_env_none), "/storage/.cache/thimsy/shaders") == 0,
-          "the cache root: THIMSY_SHADER_CACHE, else the device's");
+              strcmp(ts_shader_cache_root(fake_env_none), "/storage/.cache/thimsy/shaders") == 0 &&
+              strcmp(ts_shader_cache_root(fake_env_empty), "/storage/.cache/thimsy/shaders") == 0,
+          "the cache root: THIMSY_SHADER_CACHE, else (unset or empty) the device's");
+    CHECK(ts_bundle_dir(&s, "/c", dir, 36) && !ts_bundle_dir(&s, "/c", dir, 35) && dir[0] == '\0',
+          "a folder name that does not fit is refused, never cut (%s)", dir);
     ts_store_set(&st, "sys.thimsy.shader.bundle", "/storage/.cache/thimsy/shaders/0123abcd");
     ts_settings_read(&st, &s);
     CHECK(s.bundle_bad && s.bundle[0] == '\0' && !ts_bundle_dir(&s, "/c", dir, sizeof(dir)),
@@ -864,7 +1036,7 @@ static void test_target_effective(void) {
             if (kChoices[a] != GS_TARGET_PRESET)
                 CHECK(r.target == kChoices[a] && r.origin == GS_ORIGIN_MENU, "the menu first (%d %d)", a, b);
             else if (kChoices[b] != GS_TARGET_PRESET)
-                CHECK(r.target == kChoices[b], "then the published target (%d)", b);
+                CHECK(r.target == kChoices[b] && r.origin == GS_ORIGIN_PRESET, "then the published target (%d)", b);
             else
                 CHECK(r.target == GS_TARGET_SURFACE && r.origin == GS_ORIGIN_DEFAULT, "then surface");
             for (own_i = 1; own_i < 3; own_i++) {
@@ -1010,13 +1182,39 @@ static void test_chain_plan(void) {
         CHECK(scp_history_slot(&h, 2) == slot, "History2 is A while C draws");
     }
     {
+        /* Past the ring's end, where a game spends all but its first frames: always the frames before. */
+        scp_history h;
+        int slots[8];
+        int i, k;
+        scp_history_init(&h, 2);
+        for (i = 0; i < 8; i++) {
+            slots[i] = scp_history_next(&h);
+            CHECK(slots[i] >= 0 && slots[i] < 3, "frame %d goes into slot %d of 3", i, slots[i]);
+            scp_history_push(&h, slots[i]);
+            for (k = 1; k <= 2; k++)
+                CHECK(scp_history_slot(&h, k) == (i >= k ? slots[i - k] : -1), "frame %d: History%d is slot %d", i, k,
+                      scp_history_slot(&h, k));
+            CHECK(scp_history_slot(&h, 0) == -1 && scp_history_slot(&h, 3) == -1, "frame %d: no History0 or 3", i);
+        }
+        scp_history_init(&h, 0);
+        scp_history_push(&h, scp_history_next(&h));
+        CHECK(scp_history_next(&h) == -1 && scp_history_slot(&h, 1) == -1, "a preset without history keeps no frame");
+    }
+    {
         scp_timing t;
         int i;
         scp_timing_init(&t);
         CHECK(near(t.fps, 60.0f), "60 until measured");
-        for (i = 0; i <= 31; i++) scp_timing_present(&t, 1000000000LL + (int64_t)i * 33333333LL); /* a window of 31 frames over just over a second */
+        /* a window of 31 frames over just over a second */
+        for (i = 0; i <= 31; i++) scp_timing_present(&t, 1000000000LL + (int64_t)i * 33333333LL);
         CHECK(near(t.fps, 30.0f) && t.delta_us == 33333, "30 frames a second, 33333 us apart (%g, %u)", (double)t.fps,
               (unsigned)t.delta_us);
+        /* The game goes on at 60: the rate stays until the next window closes, 60 frames later. */
+        for (i = 1; i <= 59; i++) scp_timing_present(&t, 2033333323LL + (int64_t)i * 16666667LL);
+        CHECK(near(t.fps, 30.0f) && t.delta_us == 16666, "within the second window (%g, %u)", (double)t.fps,
+              (unsigned)t.delta_us);
+        scp_timing_present(&t, 2033333323LL + 60 * 16666667LL);
+        CHECK(near(t.fps, 60.0f), "the second window counts its own frames only (%g)", (double)t.fps);
     }
     {
         float mvp[16];
@@ -1024,6 +1222,15 @@ static void test_chain_plan(void) {
         scp_mvp(unit, 64, 48, mvp);
         CHECK(near(mvp[0], 2.0f) && near(mvp[5], 2.0f) && near(mvp[12], -1.0f) && near(mvp[13], -1.0f),
               "a plain target's MVP maps 0..1 to -1..1");
+    }
+    {
+        /* A panel turned a quarter: x comes from v, y from u. Column by column, as GL takes it. */
+        static const float kWant[16] = {0, 2, 0, 0, -2, 0, 0, 0, 0, 0, 1, 0, 1, -1, 0, 1};
+        const scp_affine turned = {{0.0f, -64.0f, 64.0f, 48.0f, 0.0f, 0.0f}};
+        float mvp[16];
+        int i;
+        scp_mvp(turned, 64, 48, mvp);
+        for (i = 0; i < 16; i++) CHECK(near(mvp[i], kWant[i]), "a turned target's MVP, entry %d: %g", i, (double)mvp[i]);
     }
     {
         scp_geometry g;
@@ -1048,7 +1255,7 @@ static void run_fixture(const char* name, void (*fn)(char*, int)) {
     size_t len = 0;
     char* text = fixture(name, &len);
     CHECK(text != NULL, "%s readable", name);
-    if (text) each_line(text, fn);
+    if (text) CHECK(each_line(text, fn) > 0, "%s has no rows", name);
     free(text);
 }
 
@@ -1058,6 +1265,8 @@ int main(void) {
     run_fixture("crop_cases.txt", crop_line);
     run_fixture("rotation_cases.txt", rotation_line);
     test_store();
+    test_store_rules();
+    test_settings_fields();
     test_settings_rules();
     test_manifest_rules();
     run_fixture("pass_sizes.txt", sizes_line);
