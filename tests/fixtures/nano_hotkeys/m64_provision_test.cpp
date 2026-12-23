@@ -30,6 +30,7 @@ using namespace android;
 namespace {
 std::string gLabel;
 bool gRefuse = false;
+int gRefuseWith = EACCES;
 std::map<std::string, std::string> gLabelled;
 
 std::string fdPath(int fd) {
@@ -67,7 +68,7 @@ extern "C" ssize_t lgetxattr(const char* path, const char* name, void* value, si
 }
 
 extern "C" int fsetxattr(int fd, const char* name, const void* value, size_t size, int) __THROW {
-    if (gRefuse || strcmp(name, "security.selinux") != 0) { errno = EACCES; return -1; }
+    if (gRefuse || strcmp(name, "security.selinux") != 0) { errno = gRefuseWith; return -1; }
     gLabelled[fdPath(fd)] = std::string(static_cast<const char*>(value), size ? size - 1 : 0);
     return 0;
 }
@@ -79,7 +80,7 @@ const char kAppLabel[] = "u:object_r:app_data_file:s0:c512,c768";
 
 struct LabelScope {
     explicit LabelScope(bool refuse = false) { gLabel = kAppLabel; gRefuse = refuse; gLabelled.clear(); }
-    ~LabelScope() { gLabel.clear(); gRefuse = false; gLabelled.clear(); gFileLabels.clear(); }
+    ~LabelScope() { gLabel.clear(); gRefuse = false; gRefuseWith = EACCES; gLabelled.clear(); gFileLabels.clear(); }
 };
 
 const char kCfg[] = "/data/data/org.mupen64plusae.v3.fzurita/files/Profiles/controller.cfg";
@@ -403,4 +404,22 @@ TEST(M64Provision, FileThatCantBeLabelledIsStillMade) {
     provisionCfg(app);
     EXPECT_EQ(thimsySection(), slurp(app + "/files/Profiles/controller.cfg"));
     EXPECT_FALSE(exists(app + "/files/Profiles/controller.cfg.nanohotkeys"));
+}
+
+TEST(M64Provision, FullDiskKeepsTheOldFile) {
+    // The disk has no room for the new file's label: the user's controller.cfg stays, not one the app cannot open.
+    LabelScope labels(true);
+    gRefuseWith = ENOSPC;
+    const std::string app = appFolder();
+    ASSERT_TRUE(!app.empty());
+    ASSERT_EQ(0, mkdir((app + "/files/Profiles").c_str(), 0700));
+    const std::string file = app + "/files/Profiles/controller.cfg";
+    const std::string mine = "[My Pad]\nmap=0:22,\n";
+    spit(file, mine);
+    provisionCfg(app);
+    EXPECT_EQ(mine, slurp(file));
+    EXPECT_FALSE(exists(file + ".nanohotkeys"));
+    gRefuse = false;   // room again: the next run writes it
+    provisionCfg(app);
+    EXPECT_NE(std::string::npos, slurp(file).find("[Thimsy]"));
 }

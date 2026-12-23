@@ -146,6 +146,9 @@ static bool wantValue(const std::string& mode, const std::string& sep, bool pres
 // new file; otherwise nothing is written if the emulator changed the file since it was read.
 bool copyFolderLabel(int dirFd, int fd);   // below, with the stickClicks helpers
 
+// A full or failing disk, not a file system or a user that has no say over owners and labels.
+static bool diskFailed(int err) { return err == ENOSPC || err == EDQUOT || err == EIO; }
+
 bool writeLines(Target& t, const std::vector<std::string>& lines, bool fresh) {
     const bool haveBefore = !fresh && t.haveRead;
     if (!fresh && !haveBefore) return false;
@@ -158,17 +161,29 @@ bool writeLines(Target& t, const std::vector<std::string>& lines, bool fresh) {
     if (fd < 0) return false;
     FILE* o = fdopen(fd, "w");
     if (!o) { close(fd); unlinkat(t.dfd, tmp.c_str(), 0); return false; }
-    for (const auto& l : lines) fprintf(o, "%s\n", l.c_str());
-    bool ok = fflush(o) == 0 && !ferror(o) && fsync(fileno(o)) == 0;
+    for (const auto& l : lines) {
+        fwrite(l.data(), 1, l.size(), o);   // by its length: a damaged file's line can hold a NUL byte
+        fputc('\n', o);
+    }
+    bool ok = fflush(o) == 0 && !ferror(o);
+    // Owner, mode and label, then the sync, which covers them. Shared storage, a FAT card and Nano as its own
+    // user (Linux) may refuse them, and the app reads the file all the same; when the disk failed, the file
+    // could be one the app cannot open, so the old one stays.
     struct stat mine;
     if (fstat(fileno(o), &mine) == 0) {
         if ((mine.st_uid != t.dirSt.st_uid || mine.st_gid != t.dirSt.st_gid)
-            && fchown(fileno(o), t.dirSt.st_uid, t.dirSt.st_gid) != 0)
-            ALOGW("provision: chown %s failed", t.path.c_str());
+            && fchown(fileno(o), t.dirSt.st_uid, t.dirSt.st_gid) != 0) {
+            if (diskFailed(errno)) ok = false;
+            ALOGW("provision: chown %s failed: %s", t.path.c_str(), strerror(errno));
+        }
         const mode_t mode = haveBefore ? (t.readSt.st_mode & 0666) : 0660;
         if ((mine.st_mode & 07777) != mode) fchmod(fileno(o), mode);
     }
-    if (!copyFolderLabel(t.dfd, fileno(o))) ALOGW("provision: label %s failed: %s", t.path.c_str(), strerror(errno));
+    if (!copyFolderLabel(t.dfd, fileno(o))) {
+        if (diskFailed(errno)) ok = false;
+        ALOGW("provision: label %s failed: %s", t.path.c_str(), strerror(errno));
+    }
+    ok = ok && fsync(fileno(o)) == 0;
     ok = fclose(o) == 0 && ok;
     struct stat now;
     if (ok && haveBefore && (fstatat(t.dfd, t.name.c_str(), &now, AT_SYMLINK_NOFOLLOW) != 0
@@ -182,6 +197,13 @@ bool writeLines(Target& t, const std::vector<std::string>& lines, bool fresh) {
     if (!ok || renameat(t.dfd, tmp.c_str(), t.dfd, t.name.c_str()) != 0) {
         unlinkat(t.dfd, tmp.c_str(), 0);
         return false;
+    }
+    if (t.syncFolder) {
+        const int d = openat(t.dfd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);   // t.dfd is O_PATH
+        if (d >= 0) {
+            fsync(d);
+            close(d);
+        }
     }
     ALOGI("provision: wrote %s", t.path.c_str());
     return true;
@@ -1332,6 +1354,7 @@ bool provisionFile(const std::string& path, const njson::Value& rule, const Rule
         if (slash == std::string::npos || !makeFolders(path.substr(0, slash), levels) || !openTarget(path, &t))
             return false;
     }
+    t.syncFolder = onceRule;
     struct stat stt;
     const std::string format = rule.getString("format", "ini");
     // An app stopped while it saved its preferences leaves "<file>.bak", which Android puts back over the file at

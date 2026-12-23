@@ -534,3 +534,13 @@ TEST(ProvisionFileXml, WaitsWhileAndroidsBackupIsThere) {
     EXPECT_TRUE(prov::provisionFile(xml, r, withSidecar(sc)));
     EXPECT_EQ("<map>\n    <string name=\"pref_filter\">7</string>\n</map>\n", slurp(xml));
 }
+
+// A line of a damaged file that holds a NUL byte is kept whole when another key is written.
+TEST(ProvisionFile, ALineWithANulByteIsKept) {
+    nanotest::TempDir dir("provision");
+    const std::string ini = dir / "a.ini";
+    const std::string damaged = std::string("a = 1") + '\0' + "rest\n";
+    spit(ini, "[s]\nk = 0\n" + damaged);
+    EXPECT_TRUE(prov::provisionFile(ini, prov::iniSetRule("s", {{"k", "1"}})));
+    EXPECT_EQ("[s]\nk = 1\n" + damaged, slurp(ini));
+}
