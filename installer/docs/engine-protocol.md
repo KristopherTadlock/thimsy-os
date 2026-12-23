@@ -806,12 +806,18 @@ with its BL31 images replaced by SRC's (decision 18) — SRC is a BL31
 ELF, a FIT read from the unit, or an extract directory; a BL3X trust
 image and a signed FIT are refused. Each BL31 image of a FIT source must
 carry at least one hash node, and every hash must verify (a bad read of
-the unit must not be blessed with fresh hashes); an extract directory
+the unit must not be blessed with fresh hashes), and the source's default
+configuration must load every one of them; an extract directory
 must record `source_kind` `fit` or `extract` with
 `source_hashes_verified` true, or `elf` with false, and is otherwise
 refused (re-extract it with `bl31_fit.py extract`). The release FIT
 itself may have BL31 images without hash nodes: the new images follow
-the template, and the read-back compares their bytes.
+the template, and the read-back compares their bytes. A FIT is also refused
+when it has an image whose data is both inside and outside it, a property,
+image or configuration there twice, no configuration, a default
+configuration that names a missing image, or a BL31 image named by anything
+but `firmware` and `loadables`; and a BL31 is refused that would be loaded
+over an image the default configuration loads.
 `--bl31` and `--out` go together (`bad_input` alone). The result must fit the 8 MiB
 uboot partition; `--out` may not overwrite the FIT, the source, or a
 file inside an extract source. Result:

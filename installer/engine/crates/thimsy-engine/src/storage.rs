@@ -1756,7 +1756,8 @@ mod tests {
             o.dry_run = dry_run;
             let rep = Reporter::new(std::sync::Arc::new(TakeOut(root.clone(), stage)));
             let err = prepare(&cat, &o, &rep).unwrap_err();
-            assert_eq!(crate::error::code_of(&err).0, Code::DriveChanged, "{stage}");
+            let code = crate::error::code_of(&err).0;
+            assert_eq!(code, Code::DriveChanged, "{stage}");
             assert!(std::fs::read_dir(&root).unwrap().next().is_none());
         }
     }
