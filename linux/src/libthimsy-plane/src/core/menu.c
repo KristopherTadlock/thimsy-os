@@ -101,7 +101,7 @@ static void release(tp_menu* m, int idx) {
 /* thimsy-rescue's buffer is still on screen after its hide or its loss: it comes down. */
 static int rescue_left(const tp_menu* m) { return !m->rescue && is_rescue_slot(m->plane); }
 
-int tp_menu_gate(const tp_menu* m) { return m->pause_on && m->path != TP_MP_NONE; }
+int tp_menu_gate(const tp_menu* m) { return m->pause_on && m->path != TP_MP_NONE && !m->display_gone; }
 
 static void sync_gate(tp_menu* m) {
     const int g = tp_menu_gate(m);
@@ -215,6 +215,7 @@ void tp_menu_new_config(tp_menu* m) { m->config_gen++; }
 
 void tp_menu_display_gone(tp_menu* m) {
     int i;
+    m->display_gone = 1;
     for (i = 0; i < TP_MENU_SLOTS; i++) m->buf[i] = TP_BUF_ABSENT;
     m->ready = m->plane = m->inflight_old = m->rescue_ready = -1;
     m->inflight = 0;
@@ -228,6 +229,13 @@ void tp_menu_display_gone(tp_menu* m) {
         m->hide_pending = 0;
         ev(m, TP_EV_HIDDEN, 0);
     }
+    sync_gate(m);
+}
+
+void tp_menu_display_back(tp_menu* m) {
+    if (!m->display_gone) return;
+    m->display_gone = 0;
+    tp_menu_frozen_changed(m);
     sync_gate(m);
 }
 

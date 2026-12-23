@@ -143,6 +143,7 @@ typedef struct {
     int putback_fails; /* (d)'s put-backs refused in a row */
     int64_t putback_since_ns; /* the first of them */
     int gate_last;     /* tp_menu_gate as last reported (TP_EV_GATE) */
+    int display_gone;  /* torn down, and the game's next one not seen yet: nothing to hold it for */
 
     int connected;
     int64_t alive_ns;  /* the overlay's last line */
@@ -186,8 +187,12 @@ void tp_menu_use(tp_menu* m, int first);
 
 /* The game tore its display down (gbm_device_destroy or eglTerminate, its video reinit): the shell
  * freed every buffer and framebuffer of the menu, so nothing is on screen and no set exists. `show`
- * and the gate stay as the overlay asked; the shell re-sends the buffers at the game's next flip. */
+ * and the pause stay as the overlay asked, but the gate opens: the game has to run up to its first
+ * flip on the new display before the menu can come back over it. */
 void tp_menu_display_gone(tp_menu* m);
+/* That flip came: the gate holds again if the pause still stands, and (d) wants the frozen frame
+ * again. The shell sends the buffers again. Nothing when no display went. */
+void tp_menu_display_back(tp_menu* m);
 
 /* The game's mode set changed the picture's size or mode: a new configuration (TEST_ONLY again). */
 void tp_menu_new_config(tp_menu* m);

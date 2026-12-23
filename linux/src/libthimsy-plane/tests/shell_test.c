@@ -28,6 +28,9 @@
  *   reinit          a global shader on, the game destroys its GBM device and terminates its EGL
  *                   display and starts again: nothing of the old device is used, and the new one is
  *                   shaded
+ *   reinit_paused   the same with the menu up and the gate closed: the game reaches its first flip on
+ *                   the new device, the overlay gets new buffers, the menu comes up and the gate holds
+ *                   again; and with an overlay that has gone silent, the game is let go for good
  *   fork            the game forks under the closed gate with the menu up: the child's swap and flip go
  *                   straight through, and the parent's menu and gate are as they were
  *   loader          a library opened with dlopen gets the hook's functions from dlsym, for the names it
@@ -924,6 +927,61 @@ static void scenario_reinit(void) {
         CHECK(fk_gbm_live_bos() == 0, "round %d: the ring was freed before the device", round);
         no_violations();
     }
+}
+
+/* The game's video goes while the Quick Menu is up and holds it. */
+static void game_video_gone(game* g) {
+    game_stop(g);
+    drmModeRmFB(g->fd, g->fbs[0]);
+    drmModeRmFB(g->fd, g->fbs[1]);
+    gbm_device_destroy(g->gbm);
+    eglTerminate(fk_egl_display());
+}
+
+static void scenario_reinit_paused(void) {
+    overlay o;
+    game g;
+    int f;
+    dev_h700();
+    CHECK(connect_game(&o, &g, 640, 480) && ov_expect(&o, "buffers 0 3 ", 1000), "connected");
+    ov_send(&o, "pause on");
+    ov_send(&o, "frame 0");
+    ov_send(&o, "show");
+    CHECK(ov_expect(&o, "shown", 1000), "shown over the paused game");
+    game_video_gone(&g);
+    ov_send(&o, "heartbeat");
+    game_start(&g, 640, 480); /* its swap and its mode set pass, or the scenario ends here */
+    CHECK(ov_expect(&o, "buffers 0 3 0x34325241 0x0 640 480 2560 ", 1000), "new buffers: '%s'", s_got);
+    ov_send(&o, "frame 1");
+    CHECK(ov_expect(&o, "shown", 1000) && covers(31, 640, 480), "the menu is up again:\n%s", fk_log());
+    game_run(&g, EVENT);
+    sleep_ms(150);
+    CHECK(frames(&g) == 0, "and the gate holds (%d frames)", frames(&g));
+    ov_send(&o, "hide");
+    CHECK(ov_expect(&o, "hidden", 1000), "hidden");
+    sleep_ms(100);
+    CHECK(frames(&g) > 2, "the game goes on");
+
+    ov_send(&o, "pause on");
+    ov_send(&o, "frame 0");
+    ov_send(&o, "show");
+    CHECK(ov_expect(&o, "shown", 1000), "shown again");
+    ov_send(&o, "pause off"); /* the game's thread has to end */
+    sleep_ms(50);
+    game_stop(&g);
+    ov_send(&o, "pause on");
+    sleep_ms(50);
+    game_video_gone(&g);
+    sleep_ms(2300); /* the overlay says nothing more */
+    game_start(&g, 640, 480);
+    game_run(&g, EVENT);
+    sleep_ms(50);
+    f = frames(&g);
+    sleep_ms(150);
+    CHECK(frames(&g) > f + 2 && fk_plane_fb(31) == 0, "a silent overlay does not hold the new display (%d -> %d)", f,
+          frames(&g));
+    game_stop(&g);
+    no_violations();
 }
 
 /* The game forks (a helper program, a crash handler) with the menu up and the gate closed. The child
@@ -3925,6 +3983,7 @@ static const scenario kScenarios[] = {
     {"demotion", scenario_demotion}, {"x_name", scenario_x_name}, {"path_b", scenario_path_b},
     {"path_d", scenario_path_d},   {"modeset", scenario_modeset}, {"afbc", scenario_afbc},
     {"reinit", scenario_reinit},   {"gate_listener", scenario_gate_listener},
+    {"reinit_paused", scenario_reinit_paused},
     {"plane_rect", scenario_plane_rect}, {"no_float", scenario_no_float},
     {"output_filter", scenario_output_filter}, {"output_gone", scenario_output_gone},
     {"output_none", scenario_output_none},     {"colour", scenario_colour},

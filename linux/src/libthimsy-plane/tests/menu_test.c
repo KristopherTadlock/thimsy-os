@@ -939,6 +939,51 @@ static void test_display_gone(void) {
     CHECK(strcmp(events(&m), "shown") == 0, "shown again for the new device");
 }
 
+/* The same with the game paused: the gate opens, or the game could never reach the first flip that
+ * brings the menu back, and closes again at that flip. The watchdog runs in between. */
+static void test_display_gone_paused(void) {
+    tp_menu m;
+    tp_menu_plan p;
+    tp_menu_facts f = facts_plane();
+    int64_t next;
+    start(&m, &f, 0);
+    tp_menu_display_back(&m);
+    CHECK(strcmp(events(&m), "") == 0, "no display went: nothing");
+    tp_menu_pause(&m, 1, 0);
+    tp_menu_frame(&m, 0, 0);
+    tp_menu_show(&m, 0);
+    tp_menu_plan_solo(&m, 0, &p);
+    tp_menu_committed(&m, &p, 1, 1, 0, 0);
+    events(&m);
+    tp_menu_display_gone(&m);
+    CHECK(!tp_menu_gate(&m) && m.pause_on && m.want_shown && strcmp(events(&m), "gate:0") == 0,
+          "the game may run, the pause and the show are kept");
+    tp_menu_pause(&m, 1, 10 * MS);
+    CHECK(!tp_menu_gate(&m), "no pause holds a game without a display");
+    tp_menu_display_back(&m);
+    CHECK(tp_menu_gate(&m) && strcmp(events(&m), "gate:1") == 0, "held again at its first flip");
+    tp_menu_set_made(&m, 0, 3);
+    tp_menu_frame(&m, 1, 20 * MS);
+    tp_menu_plan_solo(&m, 20 * MS, &p);
+    tp_menu_committed(&m, &p, 1, 1, 0, 21 * MS);
+    CHECK(strcmp(events(&m), "shown") == 0, "and the menu is up");
+
+    tp_menu_display_gone(&m);
+    CHECK(tp_menu_tick(&m, 2020 * MS, &next) && !m.want_shown && !m.pause_on, "a silent overlay is given up");
+    events(&m);
+    tp_menu_display_back(&m);
+    CHECK(!tp_menu_gate(&m) && strcmp(events(&m), "") == 0, "and the new display is not held");
+
+    f.menu_plane = 0;
+    start(&m, &f, 0);
+    tp_menu_pause(&m, 1, 0);
+    events(&m);
+    tp_menu_display_gone(&m);
+    events(&m);
+    tp_menu_display_back(&m);
+    CHECK(strcmp(events(&m), "frozen gate:1") == 0, "(d): Nano gets the new display's frame");
+}
+
 /* ---- The CPU Quick Menu (W40-D13b) -------------------------------------------------------------- */
 
 static int rescue_slot(int i) { return TP_MENU_RESCUE_FIRST + i; }
@@ -1107,6 +1152,7 @@ int main(void) {
     test_gate_needs_a_path();
     test_inflight_settles();
     test_display_gone();
+    test_display_gone_paused();
     test_rescue_over_overlay();
     test_rescue_alone_and_lost();
     test_rescue_path_d();

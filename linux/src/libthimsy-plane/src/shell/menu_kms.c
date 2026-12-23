@@ -1011,6 +1011,8 @@ void tp_menu_drain_locked(void) {
 void tp_menu_attach_locked(void) {
     if (tp_g.attached || tp_g.drm_fd < 0 || tp_g.forked) return;
     tp_g.attached = 1;
+    tp_menu_display_back(M); /* after a teardown: a pause that still stands holds the game's next flip */
+    tp_menu_drain_locked();
     if (tp_overlay_wanted() || tp_rescue_wanted()) wake_thread();
 }
 
@@ -1141,19 +1143,27 @@ void tp_menu_rescue_on_message_locked(const tp_rmsg* m, int* fds, int nfds, int6
 
 /* ---- The hook's thread ------------------------------------------------------------------------ */
 
+/* Set 0 for an overlay that has none: the game attached again after its video reinit. A menu that is
+ * wanted meanwhile gets the whole probe here, since no summon will come to make it. */
+static void set0_again(void) {
+    if (MK->probed)
+        read_mode();
+    else if (M->want_shown || M->pause_on)
+        probe();
+    else
+        pre_probe();
+    send_set0();
+    set_facts();
+}
+
 int64_t tp_menu_thread_locked(int64_t now) {
     int64_t next = 0;
     tp_menu_plan p;
-    if (!tp_g.attached) return 0;
-    /* Attached again after the game's video reinit, with the overlay still there. */
-    if (M->connected && !MK->set0_sent && fd_ok() && !tp_menu_busy(M)) {
-        pre_probe();
-        send_set0();
-        set_facts();
-    }
+    /* Never over a set that is on screen; a menu that is only wanted is what needs it. */
+    if (tp_g.attached && M->connected && !MK->set0_sent && fd_ok() && M->plane < 0 && !M->inflight) set0_again();
     if (tp_menu_tick(M, now, &next)) tp_log("no heartbeat from the overlay for 2 s: the menu is down, the gate lifted");
     tp_menu_drain_locked();
-    if (MK->vblank_pending) return next;
+    if (!tp_g.attached || MK->vblank_pending) return next; /* no display: the watchdog alone */
     if (now >= MK->solo_retry_ns && !tp_bfi_carries_menu_locked()) {
         tp_menu_plan_solo(M, now, &p);
         if (p.touch) {
