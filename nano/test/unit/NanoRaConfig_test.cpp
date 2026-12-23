@@ -931,3 +931,31 @@ TEST(RaConfig, RemoveFileIfAsksFirstAndFollowsNoLink) {
   EXPECT_NE(0, access(f.c_str(), F_OK));
   EXPECT_EQ(ENOENT, raRemoveFileIf(f, yes));
 }
+
+// An emulator saves its file while Nano's new text for it is being written: what it saved stays. A test's
+// `may` stands for that moment, after Nano looked at the file.
+TEST(RaConfig, ReplaceFileKeepsWhatWasSavedMeanwhile) {
+  TempDir t("racfg");
+  const std::string f = t / "Thimsy Nunchuk.ini";
+  writeFile(f, "old\n");
+  EXPECT_EQ(ECANCELED, raReplaceFile(f, "nano's\n", [&](bool exists, const std::string& now) {
+    EXPECT_TRUE(exists);
+    EXPECT_EQ("old\n", now);
+    writeFile(f, "the player's\n");
+    return true;
+  }));
+  EXPECT_EQ("the player's\n", slurp(f));
+  // Deleted meanwhile: not made again.
+  EXPECT_EQ(ECANCELED, raReplaceFile(f, "nano's\n", [&](bool, const std::string&) { return unlink(f.c_str()) == 0; }));
+  EXPECT_NE(0, access(f.c_str(), F_OK));
+  // Not there, and made meanwhile.
+  EXPECT_EQ(EEXIST, raReplaceFile(f, "nano's\n", [&](bool exists, const std::string&) {
+    writeFile(f, "the player's\n");
+    return !exists;
+  }));
+  EXPECT_EQ("the player's\n", slurp(f));
+  EXPECT_NE(0, access((f + ".nanotmp").c_str(), F_OK));
+  // Left alone, it is replaced.
+  EXPECT_EQ(0, raReplaceFile(f, "nano's\n", [](bool, const std::string&) { return true; }));
+  EXPECT_EQ("nano's\n", slurp(f));
+}
