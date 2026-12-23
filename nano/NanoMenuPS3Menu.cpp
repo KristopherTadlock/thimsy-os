@@ -11014,11 +11014,11 @@ static bool ps3SliderSpec(const char* options, float& mn, float& mx, float& step
     return true;
 }
 
-// Format a slider value to its scale (decimal places), trimming the float noise.
+// Format a slider value to its scale (decimal places), trimming the float noise: the text a shader's
+// value is saved as, so the row never shows another one.
 static std::string ps3FormatNum(float v, int scale) {
-    if (scale < 0) scale = 0; if (scale > 4) scale = 4;
-    char buf[32];
-    snprintf(buf, sizeof(buf), "%.*f", scale, v);
+    char buf[48];
+    gs_format_value(v, scale, buf, sizeof(buf));
     return std::string(buf);
 }
 
@@ -12604,6 +12604,11 @@ void NanoMenu::loadShaderParamMeta() {
         char* nl = strchr(line, '\n'); if (nl) *nl = '\0';
         gs_param_meta m;
         if (!gs_param_meta_parse(line, strlen(line), &m)) continue;
+        // One row for a parameter the list names twice (two passes that declare it): the values are
+        // written row by row, and a second row would put its own over the first's.
+        if (std::any_of(mShaderParams.begin(), mShaderParams.end(),
+                        [&m](const ShaderParam& p) { return p.id == m.id; }))
+            continue;
         ShaderParam sp;
         sp.id = m.id; sp.label = m.desc;
         sp.def = m.initial; sp.mn = m.min; sp.mx = m.max; sp.step = m.step; sp.dec = m.decimals;
