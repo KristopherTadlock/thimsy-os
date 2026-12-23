@@ -313,6 +313,20 @@ TEST(ButtonLabels, UnknownFieldsKeptAndNewerAndDamagedFilesLeftAlone) {
     writeFile(path, "{\"items\":[],\"pad\":\"" + std::string(L::kMaxFileBytes, 'x') + "\"}");
     EXPECT_EQ(L::Status::kDamaged, L::readLabels(path, "arcade:sf2", &m));
     EXPECT_EQ(L::Status::kDamaged, L::writeEdit(path, e));
+    // A save that would take the file past the bound is refused, the file as it was: it could not be read
+    // again, and every label in it would be gone from the map.
+    const std::string head = "{\"items\":[],\"pad\":\"", tail = "\"}";
+    const std::string full = head + std::string(L::kMaxFileBytes - head.size() - tail.size(), 'x') + tail;
+    writeFile(path, full);
+    EXPECT_EQ(L::Status::kOk, L::readLabels(path, "arcade:sf2", &m));
+    EXPECT_EQ(L::Status::kIoError, L::writeEdit(path, e));
+    EXPECT_EQ(full, slurp(path));
+    EXPECT_NE(0, access((path + ".tmp").c_str(), F_OK));
+    // More values than a file of that size can hold as Nano writes it: not built in memory.
+    std::string many = "{\"items\":[0";
+    for (size_t i = 0; i < L::kMaxFileValues; i++) many += ",0";
+    writeFile(path, many + "]}");
+    EXPECT_EQ(L::Status::kDamaged, L::readLabels(path, "arcade:sf2", &m));
     // The texts a failed save shows.
     EXPECT_EQ(std::string("Your labels file could not be read; nothing was changed"), L::statusText(L::Status::kDamaged));
     EXPECT_EQ(std::string("Labels file is from a newer Thimsy; not changed"), L::statusText(L::Status::kNewer));

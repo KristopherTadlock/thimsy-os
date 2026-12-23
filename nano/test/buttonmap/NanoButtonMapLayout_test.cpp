@@ -482,7 +482,9 @@ TEST(ButtonMapNavInput, ButtonsByPositionThroughThePadModel) {
     EXPECT_EQ(Phys::West, c.toggle);
     GamepadState swap;
     swap.running = swap.swap = true;
-    EXPECT_EQ(Phys::East, navConfigFor(padModel(s, swap)).back);
+    // With gammapad running and ABXY Swap on, the bottom button still sends BTN_EAST to Nano (the swap
+    // reaches the game's pad only: NanoButtonMap_test's southEvdev(cube(true, true))).
+    EXPECT_EQ(Phys::South, navConfigFor(padModel(s, swap)).back);
     NavInput in(c);
     EXPECT_EQ(NavAction::kClose, in.button(Phys::South, true, 0));
     EXPECT_EQ(NavAction::kClose, in.button(Phys::Start, true, 0));
@@ -826,6 +828,46 @@ TEST(ButtonMapLabelsLayout, ConfirmBox) {
             EXPECT_TRUE(render(s, assets(), L, 0, &px));
         }
     }
+}
+
+// The answer the box is on shows in every look: its button in the accent colour, the other not (the DSi
+// and Minima looks draw their chips in the accent too, and both answers were drawn as chips).
+TEST(ButtonMapLabelsLayout, ConfirmAnswerShows) {
+    Scene s = labelledScene(true);
+    s.editing = s.confirm = true;
+    s.selRow = 0;
+    for (const Palette& pal : {paletteXmb(), paletteDsi(), paletteMinima()}) {
+        s.pal = pal;
+        for (bool yes : {false, true}) {
+            s.confirmYes = yes;
+            Layout L;
+            ASSERT_TRUE(layout(s, assets(), 720, 720, &L));
+            std::vector<uint8_t> px;
+            ASSERT_TRUE(render(s, assets(), L, 0, &px));
+            // Beside the word, inside the button's round end.
+            auto isAccent = [&](const Rect& b) {
+                const uint8_t* p = &px[((size_t)(b.y + b.h / 2) * L.w + b.x + b.h / 2) * 4];
+                return p[0] == pal.accent.r && p[1] == pal.accent.g && p[2] == pal.accent.b;
+            };
+            EXPECT_EQ(yes, isAccent(L.yesBox));
+            EXPECT_EQ(!yes, isAccent(L.noBox));
+        }
+    }
+}
+
+// A name cut in the middle of a character is drawn, not thrown on; the fallback fonts are enough.
+TEST(ButtonMapLabelsLayout, CutCharacterAndFallbackFontAlone) {
+    Scene s = labelledScene(true);
+    ASSERT_FALSE(s.rows.empty());
+    s.rows[0].console = std::string(200, 'w') + "\xE3\x81";
+    Layout L;
+    EXPECT_TRUE(layout(s, assets(), 640, 480, &L));
+    Assets a = assets();
+    a.fallbackFonts = {a.fontPath};
+    a.fontPath = "/nonexistent.ttf";
+    EXPECT_TRUE(layout(s, a, 640, 480, &L));
+    a.fallbackFonts.clear();
+    EXPECT_FALSE(layout(s, a, 640, 480, &L));
 }
 
 // Cases 23, 24: a chip says what the button does after its keys, clipped at 14 characters; a crowded

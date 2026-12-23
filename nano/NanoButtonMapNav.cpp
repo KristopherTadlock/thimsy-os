@@ -50,8 +50,14 @@ std::vector<float> Nav::pageStarts() const {
 }
 
 // The last page starts at an item, so the scroll goes that far (with room below on that page)
-// rather than stopping where the content's end meets the body's.
-float Nav::maxScroll() const { return pageStarts().back(); }
+// rather than stopping where the content's end meets the body's. A last item taller than the body goes on
+// to its own end.
+float Nav::maxScroll() const {
+    const float last = pageStarts().back();
+    if (mModel.itemY.empty() || mModel.itemH.size() != mModel.itemY.size()) return last;
+    const float end = (float)(mModel.itemY.back() + mModel.itemH.back() - mModel.viewH);
+    return end > last + 0.5f ? end : last;
+}
 
 void Nav::clamp() { mScroll = std::clamp(mScroll, 0.0f, maxScroll()); }
 
@@ -334,6 +340,11 @@ NavAction NavInput::button(Phys p, bool down, int64_t ms) {
 
 NavAction NavInput::stick(float x, float y, int64_t ms) {
     const float ax = fabsf(x), ay = fabsf(y);
+    mStickOut = std::max(ax, ay) >= mCfg.release;
+    if (mStickWait) {
+        if (mStickOut) return NavAction::kNone;
+        mStickWait = false;
+    }
     NavAction want = NavAction::kNone;
     const float need = mHeldByStick && mHeld != NavAction::kNone ? mCfg.release : mCfg.deadzone;
     if (std::max(ax, ay) >= need) {
@@ -355,6 +366,13 @@ NavAction NavInput::stick(float x, float y, int64_t ms) {
     mHeldPhys = Phys::kCount;
     hold(want, ms);
     return want;
+}
+
+void NavInput::drop() {
+    mHeld = NavAction::kNone;
+    mHeldPhys = Phys::kCount;
+    mHeldByStick = false;
+    mStickWait = mStickOut;
 }
 
 NavAction NavInput::tick(int64_t ms) {

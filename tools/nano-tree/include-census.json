@@ -6364,6 +6364,13 @@
     "nano:test/unit/nano_test_util.h"
    ]
   },
+  "test/unit/NanoButtonMapNav_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoButtonLabelEdit.h",
+    "nano:NanoButtonMapNav.h"
+   ]
+  },
   "test/unit/NanoButtonMapReaders_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -7710,6 +7717,7 @@
     "drastic_nano_shared_srcs",
     "gammaos-nano",
     "gammaos_nano_buttonmap_tests",
+    "gammaos_nano_unit_tests",
     "nano-buttonmap"
    ],
    "needs": {}
@@ -10586,6 +10594,12 @@
    "needs": {}
   },
   "test/unit/NanoButtonMapNano_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoButtonMapNav_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],

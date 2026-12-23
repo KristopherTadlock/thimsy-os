@@ -3968,6 +3968,7 @@ private:
     void bmapOpenForChord(int code, const bmap::DeviceId& dev, bool notAnbernic);
     bool screenChordKey(int fd, int code);           // the Switch Screen Button on this pad
     bool bmapKey(int fd, int type, int code, int value);   // while open: every key; true = taken
+    void bmapInputLost(int fd);                      // inputEventsLost's part: what that pad held in the map
     int padModelCode(int fd, int code) const;
     void bmapTouchFrame();
     // Per-game labels (wiibmap53, NanoButtonLabels.h): the map opened from the Quick Menu's Button Map
@@ -3982,6 +3983,7 @@ private:
     void bmapEditNav(int navAction);                 // a bmap::NavAction in edit mode
     void bmapEditRebuild();
     void bmapEditSubmit(const std::string& typed);
+    bool bmapEditStoreReady();                       // a label can be saved now, where the map was read from
     bool bmapEditKeyboardOpen() const;               // the editor's keyboard is up: its keys and touch are the keyboard's
     void bmapEditKeyboardDrop();                     // that keyboard gone at once, nothing submitted (bmapClose)
     std::string bmapGameTitle(const std::string& romPath);   // the title Nano's lists show for a game

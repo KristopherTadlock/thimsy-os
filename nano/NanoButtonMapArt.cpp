@@ -55,6 +55,7 @@ Palette paletteDsi() {
     p.body = {0xED, 0xED, 0xED, 255};
     p.chip = {52, 130, 214, 255};
     p.chipText = {255, 255, 255, 255};
+    p.chipDim = {214, 228, 244, 255};
     p.line = {90, 120, 160, 255};
     p.radius = 60;
     p.accentBar = false;
@@ -70,6 +71,7 @@ Palette paletteMinima() {
     p.textDim = {160, 160, 160, 255};
     p.chip = {255, 196, 0, 255};
     p.chipText = {20, 20, 20, 255};
+    p.chipDim = {90, 70, 10, 255};
     p.line = {200, 180, 120, 255};
     p.radius = 45;
     p.accentBar = false;
@@ -96,7 +98,8 @@ Scene sceneFor(const MapResult& r, const PadModel& pad) {
     char buf[256];
     s.title = r.consoleName;
     s.subtitle = r.emulatorName;
-    if (!r.padName.empty()) s.subtitle += (s.subtitle.empty() ? "" : " \xC2\xB7 ") + r.padName;
+    // The pad's own name for itself, of any length.
+    if (!r.padName.empty()) s.subtitle += (s.subtitle.empty() ? "" : " \xC2\xB7 ") + chipLabel(r.padName, 60);
     s.drawing = r.drawing;
     switch (r.source) {
         case bmap::Source::kConfig:
@@ -259,11 +262,15 @@ struct Font {
     std::vector<FT_Face> faces;   // the first, then fallbacks
     Font(const std::string& path, const std::vector<std::string>& more) {
         if (FT_Init_FreeType(&lib) != 0) { lib = nullptr; return; }
+        open(path);   // a theme's font that does not read leaves the others
+        for (const auto& m : more) open(m);
+    }
+    // Outlines only: a font of bitmaps has the sizes it has, in formats shapeLine does not draw.
+    void open(const std::string& path) {
         FT_Face f = nullptr;
-        if (FT_New_Face(lib, path.c_str(), 0, &f) == 0) faces.push_back(f);
-        else return;
-        for (const auto& m : more)
-            if (FT_New_Face(lib, m.c_str(), 0, &f) == 0) faces.push_back(f);
+        if (FT_New_Face(lib, path.c_str(), 0, &f) != 0) return;
+        if (FT_IS_SCALABLE(f)) faces.push_back(f);
+        else FT_Done_Face(f);
     }
     ~Font() {
         for (FT_Face f : faces) FT_Done_Face(f);
@@ -288,7 +295,7 @@ uint32_t nextCp(const std::string& t, size_t* i) {
     const int n = cp < 0x80 ? 1 : cp < 0xE0 ? 2 : cp < 0xF0 ? 3 : 4;
     if (n > 1) cp &= (0x7F >> n);
     for (int k = 1; k < n && *i + k < t.size(); k++) cp = (cp << 6) | ((unsigned char)t[*i + k] & 0x3F);
-    *i += n;
+    *i = std::min(*i + n, t.size());   // a sequence the text's end cuts
     return cp;
 }
 
@@ -320,12 +327,12 @@ Shaped shapeLine(Font& f, const std::string& logical, int px, bool measureOnly) 
         prevFace = face;
         FT_Vector shift = {pen & 63, 0};
         FT_Set_Transform(face, nullptr, &shift);
-        const bool loaded = FT_Load_Glyph(face, gi, FT_LOAD_DEFAULT | FT_LOAD_NO_HINTING) == 0;
+        const bool loaded = FT_Load_Glyph(face, gi, FT_LOAD_NO_BITMAP | FT_LOAD_NO_HINTING) == 0;
         const bool drawn = loaded && !measureOnly && FT_Render_Glyph(face->glyph, FT_RENDER_MODE_NORMAL) == 0;
         FT_Set_Transform(face, nullptr, nullptr);
         if (!loaded) continue;
         const FT_GlyphSlot s = face->glyph;
-        if (drawn) {
+        if (drawn && s->bitmap.pixel_mode == FT_PIXEL_MODE_GRAY && s->bitmap.pitch >= (int)s->bitmap.width) {
             Glyph g;
             g.x = (int)(pen >> 6) + s->bitmap_left;
             g.y = -s->bitmap_top;
@@ -343,8 +350,10 @@ Shaped shapeLine(Font& f, const std::string& logical, int px, bool measureOnly) 
 
 int measure(Font& f, const std::string& t, int px) { return shapeLine(f, t, px, true).advance; }
 
-// Greedy word wrap; a word wider than the line is split between characters.
-std::vector<std::string> wrap(Font& f, const std::string& text, int px, int maxW) {
+// Greedy word wrap; a word wider than the line is split between characters. Splitting measures every start
+// of the word, so a text past any the panel is given (a page of it) is cut, not measured for minutes.
+std::vector<std::string> wrap(Font& f, const std::string& whole, int px, int maxW) {
+    const std::string text = whole.size() > 1024 ? chipLabel(whole, 512) : whole;
     std::vector<std::string> lines;
     if (measure(f, text, px) <= maxW || maxW <= 0) { lines.push_back(text); return lines; }
     std::string cur;
@@ -896,7 +905,7 @@ Fitted fitChips(std::vector<Lab> labs, const bmap::Drawing& dr, int availW, int 
     Fitted out;
     float s = 0;
     Placed p{};
-    for (int round = 0; round < 64; round++) {
+    for (;;) {   // each round takes one chip off, or is the last
         float lo = 0.01f, hi = std::min(availW / dr.vb[2], availH / dr.vb[3]);
         // To a quarter pixel of the drawing's longer side (more steps move nothing on screen).
         const float extent = std::max(dr.vb[2], dr.vb[3]);
@@ -1218,7 +1227,7 @@ bool doLayout(Font& f, const Scene& sc, const Assets& as, int w, int h, int px, 
     if (portrait) {
         const int need = headerH + std::min(contentH, viewMax) + m.pad / 2 + footerH;
         ph = std::min(h - 2 * margin, need);
-        viewH = std::min(contentH, viewMax);
+        viewH = std::max(0, std::min(contentH, viewMax));
     }
     const int px0 = (w - pw) / 2, py0 = (h - ph) / 2;
     L.panel = {px0, py0, pw, ph};
@@ -1366,13 +1375,24 @@ struct Canvas {
 
 uint32_t abgr(Rgba c) { return (uint32_t)c.a << 24 | (uint32_t)c.b << 16 | (uint32_t)c.g << 8 | c.r; }
 
+// The text on a fill: dark on a light one (as Nano's own dialogs do on their accent).
+Rgba onFill(Rgba c) {
+    return 299 * c.r + 587 * c.g + 114 * c.b > 128 * 1000 ? Rgba{20, 20, 20, 255} : Rgba{255, 255, 255, 255};
+}
+
+// a with this share of b in it, opaque.
+Rgba mixed(Rgba a, Rgba b, float share) {
+    auto m = [share](uint8_t x, uint8_t y) { return (uint8_t)lroundf(x + ((float)y - (float)x) * share); };
+    return {m(a.r, b.r), m(a.g, b.g), m(a.b, b.b), 255};
+}
+
 Rgba roleColor(const Scene& sc, const TextBox& t) {
     const Palette& p = sc.pal;
     Rgba c = p.text;
     switch (t.role) {
         case Role::kSubtitle: case Role::kHeader: case Role::kFooter: case Role::kPage: c = p.textDim; break;
         case Role::kBadge: case Role::kSection: case Role::kKeys: case Role::kLabelUser: c = p.accent; break;
-        case Role::kChip: c = p.chipText; break;
+        case Role::kChip: return t.dim ? p.chipDim : p.chipText;
         default: break;
     }
     if (t.dim || (sc.greyed && (t.role == Role::kBody || t.role == Role::kKeys))) c = p.textDim;
@@ -1417,8 +1437,9 @@ bool render(const Scene& sc, const Assets& as, const Layout& L, float scrollPx, 
     std::unique_ptr<NSVGrasterizer, void (*)(NSVGrasterizer*)> rast(nullptr, nsvgDeleteRasterizer);
     for (const auto& it : L.items) {
         if (it.y + it.h <= scroll || it.y >= scroll + L.body.h) continue;
-        // At rest only whole items show; while the content moves the body's edge cuts them.
-        if (!moving && (it.y < scroll - 0.5f || it.y + it.h > scroll + L.body.h + 0.5f)) continue;
+        // At rest only whole items show (one taller than the body never is: the edge cuts it); while the
+        // content moves the body's edge cuts them.
+        if (!moving && it.h <= L.body.h && (it.y < scroll - 0.5f || it.y + it.h > scroll + L.body.h + 0.5f)) continue;
         if (it.selected) {   // the edit mode's row: a bar of the accent colour behind it
             Rgba bar = sc.pal.accent;
             bar.a = 70;
@@ -1488,10 +1509,18 @@ bool render(const Scene& sc, const Assets& as, const Layout& L, float scrollPx, 
     if (sc.confirm && L.confirmBox.w > 0) {
         cv.roundRect(L.confirmBox, rad, sc.pal.accent);
         cv.roundRect({L.confirmBox.x + 2, L.confirmBox.y + 2, L.confirmBox.w - 4, L.confirmBox.h - 4}, rad, sc.pal.panel);
-        Rgba off = sc.pal.chip;
-        cv.roundRect(sc.confirmYes ? L.noBox : L.yesBox, L.noBox.h / 2, off);
-        cv.roundRect(sc.confirmYes ? L.yesBox : L.noBox, L.noBox.h / 2, sc.pal.accent);
-        for (const auto& t : L.confirmTexts) cv.text(f, t, 0, sc.pal.text);
+        // The answer the box is on in the accent colour, the other a shade off the panel: two of the
+        // looks draw their chips in the accent, and the two answers looked alike.
+        const Rgba on = sc.pal.accent, off = mixed(sc.pal.panel, sc.pal.text, 0.18f);
+        cv.roundRect(L.noBox, L.noBox.h / 2, sc.confirmYes ? off : on);
+        cv.roundRect(L.yesBox, L.yesBox.h / 2, sc.confirmYes ? on : off);
+        // The question's lines, then No and Yes (doLayout).
+        const size_t n = L.confirmTexts.size();
+        for (size_t i = 0; i < n; i++) {
+            Rgba c = sc.pal.text;
+            if (i + 2 >= n) c = onFill((i + 1 == n) == sc.confirmYes ? on : off);
+            cv.text(f, L.confirmTexts[i], 0, c);
+        }
     }
     const float ts = std::max(6.0f, L.smallPx * 0.6f);
     const float ax = sc.rtl ? L.body.x + ts : L.body.r() - ts;

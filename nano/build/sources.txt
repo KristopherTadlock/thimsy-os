@@ -441,6 +441,7 @@ NanoDeviceKeys.cpp
 NanoButtonMap.cpp
 NanoButtonMapReaders.cpp
 NanoButtonMapArcade.cpp
+NanoButtonMapNav.cpp
 NanoRaConfig.cpp
 NanoOwnedFiles.cpp
 NanoArcadeRemap.cpp
@@ -473,6 +474,7 @@ test/unit/NanoBiosCatalog_test.cpp
 test/unit/NanoBiosUtil_test.cpp
 test/unit/NanoButtonMapArcade_test.cpp
 test/unit/NanoButtonMapNano_test.cpp
+test/unit/NanoButtonMapNav_test.cpp
 test/unit/NanoButtonMapReaders_test.cpp
 test/unit/NanoButtonMap_test.cpp
 test/unit/NanoCanvasTurn_test.cpp
