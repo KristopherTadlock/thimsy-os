@@ -60,6 +60,9 @@ device tests we need and we can do them later"). New ones are added here as the 
   radio.
 - [ ] **Recordings and live channels (R-62, R-96).** Subtitles in time and place, also after a seek and a track switch.
 - [ ] **HEIC photos and an imported JPEG system icon (R-31).** Both are shown the right way up.
+- [ ] **Edit a connected network share (R-151), on Linux too.** Change the server, then the password to a wrong one, then back:
+  it reconnects by itself, and says "Sign-in refused" for the wrong one. While a file is copied on it or a game runs from it,
+  the edit is refused with the reason. Steps: TEST-PLAN.md, "Catch-up SHARES".
 - [ ] **File Transfer after a replug and after a game (R-21).**
 
 ## 4. Linux, RG ARC-D and RG ARC-S
@@ -103,4 +106,4 @@ device tests we need and we can do them later"). New ones are added here as the 
 
 ## To be added when the work is merged
 
-Network shares that reconnect after an edit, Canyon's wide and smooth landscapes, links on FTP shares.
+Canyon's wide and smooth landscapes, links on FTP shares.
