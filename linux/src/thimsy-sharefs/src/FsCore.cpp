@@ -91,15 +91,16 @@ FsCore::Handle* FsCore::handle(uint64_t fh) {
 }
 
 FsCore::Handle* FsCore::writer(const std::string& path) {
+    if (path.empty()) return nullptr;   // a removed file has no name: not another removed one's writer
     for (auto& h : handles_) {
         if (h.second.spool >= 0 && h.second.path == path) return &h.second;
     }
     return nullptr;
 }
 
-int FsCore::lookup(const std::string& path, Entry* out) {
 // What a server answers is kept from when the answer came: a big folder's listing can take longer
 // than the cache keeps it, and counted from the request it would have expired on arrival.
+int FsCore::lookup(const std::string& path, Entry* out) {
     if (path.empty()) return -ENOENT;   // a file removed while it was open
     switch (cache_.lookup(path, clock_(), out)) {
         case AttrCache::Lookup::Found: return 0;
@@ -193,11 +194,36 @@ int FsCore::newSpool(int* fd) {
     return 0;
 }
 
-int FsCore::download(const std::string& path, int fd) {
+int FsCore::fetch(const std::string& path, uint64_t off, size_t len, uint64_t* size, std::string* out) {
+    out->clear();
+    for (;;) {
+        std::string part;
+        const int r = backend_.read(path, off + out->size(), len - out->size(), &part);
+        if (r < 0) return r;
+        const bool nothing = part.empty();
+        if (out->empty()) {
+            *out = std::move(part);
+        } else {
+            *out += part;
+        }
+        if (out->size() >= len || off + out->size() >= *size) return 0;
+        if (!nothing) continue;   // a server may answer a range in part (RFC 9110, 15.3.7): the rest
+        // Nothing where there should be more: a shorter file by now, or a server that fails.
+        Entry e;
+        const int s = backend_.stat(path, &e);
+        if (s != 0) return s;
+        cache_.forget(path);
+        if (e.dir || off + out->size() < e.size) return -EIO;
+        *size = e.size;
+        return 0;
+    }
+}
+
+int FsCore::download(const std::string& path, uint64_t size, int fd) {
     uint64_t off = 0;
     for (;;) {
         std::string data;
-        const int r = backend_.read(path, off, kDownloadChunk, &data);
+        const int r = fetch(path, off, kDownloadChunk, &size, &data);
         if (r < 0) return r;
         if (!data.empty()) {
             const int w = writeAll(fd, data.data(), data.size(), off);
@@ -227,6 +253,7 @@ int FsCore::open(const std::string& path, int flags, uint64_t* fh) {
     if (e.dir) return -EISDIR;   // folders are opened with opendir, which libfuse answers itself
     Handle h;
     h.path = path;
+    h.size = e.size;
     if (writing) {
         if (o_.readOnly) return -EROFS;
         r = newSpool(&h.spool);
@@ -234,7 +261,7 @@ int FsCore::open(const std::string& path, int flags, uint64_t* fh) {
         if ((flags & O_TRUNC) != 0) {
             h.dirty = true;
         } else {
-            r = download(path, h.spool);
+            r = download(path, e.size, h.spool);
             if (r != 0) {
                 close(h.spool);
                 return r;
@@ -253,6 +280,7 @@ int FsCore::create(const std::string& path, uint64_t* fh) {
     const int r = newSpool(&h.spool);
     if (r != 0) return r;
     h.dirty = true;   // an empty file is still sent
+    h.unsent = true;
     *fh = nextFh_++;
     handles_[*fh] = std::move(h);
     cache_.forget(path);
@@ -273,9 +301,10 @@ int FsCore::read(uint64_t fh, char* buf, size_t size, uint64_t off) {
     const uint64_t bufEnd = h->bufStart + h->buf.size();
     const bool inBuffer = h->bufValid && off >= h->bufStart && (off + size <= bufEnd || (h->bufAtEnd && off <= bufEnd));
     if (!inBuffer) {
+        if (h->path.empty()) return -ENOENT;   // removed while open (an empty path is the share's folder)
         const size_t want = std::max(size, o_.readAhead);
         std::string data;
-        const int r = backend_.read(h->path, off, want, &data);
+        const int r = fetch(h->path, off, want, &h->size, &data);
         if (r < 0) {
             h->bufValid = false;
             return r;
@@ -317,7 +346,7 @@ int FsCore::truncate(const std::string& path, uint64_t size, uint64_t fh) {
     int fd = -1;
     r = newSpool(&fd);
     if (r != 0) return r;
-    if (size > 0) r = download(path, fd);
+    if (size > 0) r = download(path, e.size, fd);
     if (r == 0 && ftruncate(fd, static_cast<off_t>(size)) != 0) r = -errno;
     if (r == 0) r = backend_.upload(path, fd, size);
     close(fd);
@@ -346,6 +375,7 @@ int FsCore::send(Handle& h) {
     const int r = backend_.upload(h.path, h.spool, size);
     if (r != 0) return r;
     h.dirty = false;
+    h.unsent = false;
     noteWritten(h.path, size);
     return 0;
 }
@@ -388,17 +418,17 @@ int FsCore::mkdir(const std::string& path) {
 
 int FsCore::unlink(const std::string& path) {
     if (o_.readOnly) return -EROFS;
-    Entry e;
-    int r = lookup(path, &e);
-    // A new file not sent yet exists only here.
-    Handle* w = writer(path);
-    if (r == -ENOENT && w != nullptr) {
+    // A new file not sent yet exists only here: the server would refuse to remove it.
+    const Handle* w = writer(path);
+    if (w != nullptr && w->unsent) {
         for (auto& h : handles_) {
             if (h.second.path == path) h.second.path.clear();
         }
         cache_.forget(path);
         return 0;
     }
+    Entry e;
+    int r = lookup(path, &e);
     if (r != 0) return r;
     if (e.dir) return -EISDIR;
     r = backend_.removeFile(path);

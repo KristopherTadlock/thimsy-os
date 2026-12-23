@@ -21,11 +21,13 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <functional>
 #include <map>
 #include <string>
@@ -471,7 +473,10 @@ class FakeBackend : public Backend {
         auto it = nodes.find(path);
         if (it == nodes.end()) return -ENOENT;
         const std::string& d = it->second.data;
-        *out = off >= d.size() ? std::string() : d.substr(static_cast<size_t>(off), len);
+        const size_t end = std::min(d.size(), stopsAt);
+        *out = off >= end ? std::string()
+                          : d.substr(static_cast<size_t>(off),
+                                     std::min({len, mostPerRead, end - static_cast<size_t>(off)}));
         return 0;
     }
     int upload(const std::string& path, int fd, uint64_t size) override {
@@ -526,6 +531,8 @@ class FakeBackend : public Backend {
     int uploads = 0;
     int dirRemovals = 0;
     bool failUploads = false;
+    size_t mostPerRead = SIZE_MAX;   // sends no more than this for one request
+    size_t stopsAt = SIZE_MAX;       // sends nothing from here on, whatever the file's size
     std::function<void()> onList;    // as a listing is answered
 };
 
@@ -602,6 +609,62 @@ TEST_F(SharefsFs, ReadsAhead) {
     EXPECT_EQ(fs.open("/games", O_RDONLY, &fh), -EISDIR);
 }
 
+TEST_F(SharefsFs, AServerThatSendsLessThanAskedEndsNoFileEarly) {
+    std::string content;
+    for (int i = 0; i < 600 * 1024; i++) content.push_back(static_cast<char>('a' + i % 23));
+    server.nodes["/games/a.bin"].data = content;
+    server.mostPerRead = 100 * 1024;
+    FsCore fs = make();
+    uint64_t fh = 0;
+    ASSERT_EQ(fs.open("/games/a.bin", O_RDONLY, &fh), 0);
+    std::vector<char> buf(128 * 1024);
+    std::string got;
+    for (;;) {
+        const int n = fs.read(fh, buf.data(), buf.size(), got.size());
+        ASSERT_GE(n, 0);
+        if (n == 0) break;
+        got.append(buf.data(), static_cast<size_t>(n));
+    }
+    EXPECT_TRUE(got == content);
+    ASSERT_EQ(fs.release(fh), 0);
+    // Changed in place (a memory card): the whole file goes back, not its first part.
+    ASSERT_EQ(fs.open("/games/a.bin", O_RDWR, &fh), 0);
+    ASSERT_EQ(fs.write(fh, "X", 1, 0), 1);
+    ASSERT_EQ(fs.release(fh), 0);
+    content[0] = 'X';
+    EXPECT_TRUE(server.nodes["/games/a.bin"].data == content);
+}
+
+TEST_F(SharefsFs, AServerThatStopsBeforeTheEndIsAnError) {
+    server.stopsAt = 300 * 1024;   // of 600
+    FsCore fs = make();
+    uint64_t fh = 0;
+    ASSERT_EQ(fs.open("/games/a.bin", O_RDONLY, &fh), 0);
+    std::vector<char> buf(128 * 1024);
+    EXPECT_EQ(fs.read(fh, buf.data(), buf.size(), 0), 128 * 1024);
+    EXPECT_EQ(fs.read(fh, buf.data(), buf.size(), 256 * 1024), -EIO);
+    ASSERT_EQ(fs.release(fh), 0);
+    // Nothing is sent back from half a file.
+    EXPECT_EQ(fs.open("/games/a.bin", O_RDWR, &fh), -EIO);
+    EXPECT_EQ(fs.truncate("/games/a.bin", 400 * 1024, 0), -EIO);
+    EXPECT_EQ(fs.openHandles(), 0u);
+    EXPECT_EQ(server.uploads, 0);
+}
+
+TEST_F(SharefsFs, AFileMadeShorterOnTheServerEndsWhereItEndsNow) {
+    FsCore fs = make();
+    uint64_t fh = 0;
+    ASSERT_EQ(fs.open("/games/a.bin", O_RDONLY, &fh), 0);
+    server.nodes["/games/a.bin"].data = "short";
+    char buf[16] = {};
+    EXPECT_EQ(fs.read(fh, buf, sizeof buf, 0), 5);
+    EXPECT_EQ(fs.read(fh, buf, sizeof buf, 5), 0);
+    struct stat st;
+    ASSERT_EQ(fs.getattr("/games/a.bin", 0, &st), 0);
+    EXPECT_EQ(st.st_size, 5);
+    EXPECT_EQ(fs.release(fh), 0);
+}
+
 TEST_F(SharefsFs, ASlowListingIsKeptFromWhenItCame) {
     server.onList = [this] { clock += 12000; };   // longer than a listing is kept
     FsCore fs = make();
@@ -612,6 +675,35 @@ TEST_F(SharefsFs, ASlowListingIsKeptFromWhenItCame) {
     EXPECT_EQ(fs.getattr("/games/a.bin", 0, &st), 0);
     EXPECT_EQ(fs.getattr("/games/missing", 0, &st), -ENOENT);
     EXPECT_EQ(server.lists, 2);
+}
+
+TEST_F(SharefsFs, AFileRemovedWhileItIsOpen) {
+    // libfuse gives no path for such a file (FuseGlue.cpp makes it empty), only the handle.
+    FsCore fs = make();
+    uint64_t reader = 0;
+    ASSERT_EQ(fs.open("/games/a.bin", O_RDONLY, &reader), 0);
+    ASSERT_EQ(fs.unlink("/games/a.bin"), 0);
+    char c = 0;
+    struct stat st;
+    EXPECT_EQ(fs.read(reader, &c, 1, 0), -ENOENT);
+    EXPECT_EQ(server.reads, 0);   // an empty path is the share's folder: never asked for
+    EXPECT_EQ(fs.getattr("", reader, &st), -ENOENT);
+    EXPECT_EQ(fs.release(reader), 0);
+    // Two new files, removed before they were ever sent: each handle keeps its own content.
+    uint64_t one = 0;
+    uint64_t two = 0;
+    ASSERT_EQ(fs.create("/one", &one), 0);
+    ASSERT_EQ(fs.create("/two", &two), 0);
+    ASSERT_EQ(fs.write(one, "1", 1, 0), 1);
+    ASSERT_EQ(fs.write(two, "22", 2, 0), 2);
+    EXPECT_EQ(fs.unlink("/one"), 0);
+    EXPECT_EQ(fs.unlink("/two"), 0);
+    ASSERT_EQ(fs.getattr("", two, &st), 0);
+    EXPECT_EQ(st.st_size, 2);
+    EXPECT_EQ(fs.getattr("/two", 0, &st), -ENOENT);
+    EXPECT_EQ(fs.release(one), 0);
+    EXPECT_EQ(fs.release(two), 0);
+    EXPECT_EQ(server.uploads, 0);
 }
 
 TEST_F(SharefsFs, ATemporaryFileRenamedOverTheOldOne) {
