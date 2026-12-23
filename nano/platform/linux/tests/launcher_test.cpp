@@ -46,11 +46,13 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <set>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -2128,6 +2130,48 @@ class LauncherParkedTest : public LauncherTest {
  protected:
     const std::string rom = "/storage/1234-ABCD/ROMs/snes/a.sfc";
 
+    void SetUp() override {
+        LauncherTest::SetUp();
+        nanolinux::launcher::setParkedProvision([this](const std::string& package) {
+            // The writers stand down for an emulator that runs: it must be gone by now.
+            provisioned.push_back(package + (installed->runningEmulators().count(package) ? " (running)" : ""));
+            requests.push_back("provision");
+        });
+    }
+    void TearDown() override {
+        if (ending.joinable()) ending.join();
+        nanolinux::launcher::setParkedProvision(nullptr);
+        LauncherTest::TearDown();
+    }
+
+    std::string list() const { return options.runDir + "/parked.json"; }
+    std::string other(int n, bool closing) const {
+        return R"([{"n": )" + std::to_string(n) +
+               R"(, "definition": "retroarch", "package": "com.retroarch.aarch64", "rom": "/other.sfc")" +
+               (closing ? R"(, "closing": true}])" : "}]");
+    }
+    // thimsy-session's part: the parked launch named closes (listed as closing), and has ended after a
+    // moment. launch.json is not there yet: nothing was written for the new game before the close.
+    void sessionCloses(int n) {
+        options.sessionRequest = [this, n](const std::string& verb) {
+            requests.push_back(verb);
+            if (verb != "launch:close:" + std::to_string(n)) return;
+            EXPECT_NE(access((options.runDir + "/launch.json").c_str(), F_OK), 0);
+            putFile(list(), other(n, true));
+            endSoon();
+        };
+    }
+    void endSoon() {
+        ending = std::thread([this] {
+            usleep(120 * 1000);
+            putFile(list(), "[]");
+        });
+    }
+
+    std::vector<std::string> provisioned;
+    std::thread ending;
+    std::function<void()> listed;   // run once parked.json is written, before the hand-off
+
     // RetroArch's launch of rom handed off with parked.json holding PARKED.
     void handOff(const std::string& parked) {
         using Leave = LinuxLauncher::Leave;
@@ -2140,6 +2184,7 @@ class LauncherParkedTest : public LauncherTest {
         ASSERT_TRUE(f != nullptr);
         fputs(parked.c_str(), f);
         fclose(f);
+        if (listed) listed();
         android::commitLaunch(LaunchTuple()
                                       .romPath(rom)
                                       .game("snes", rom, "/c/snes9x_libretro_android.so")
@@ -2157,19 +2202,97 @@ class LauncherParkedTest : public LauncherTest {
 TEST_F(LauncherParkedTest, TheSamePackageAndContentIsResumed) {
     handOff(R"([{"n": 4, "definition": "retroarch", "package": "com.retroarch.aarch64", "rom": ")" + rom +
             R"(", "parked_at": 1}])");
-    EXPECT_EQ(requests, (std::vector<std::string>{"launch:resume:4"}));
+    EXPECT_EQ(requests, (std::vector<std::string>{"launch:resume:4"}));   // its files are its own
+    EXPECT_TRUE(provisioned.empty());
 }
 
-// The same package with another game: replaced (closed by its ladder, then this launch).
-TEST_F(LauncherParkedTest, TheSamePackageWithAnotherGameIsReplaced) {
-    handOff(R"([{"n": 5, "definition": "retroarch", "package": "com.retroarch.aarch64", "rom": "/other.sfc"}])");
-    EXPECT_EQ(requests, (std::vector<std::string>{"launch:replace:5"}));
+// The same package with another game: the parked one is closed by its ladder first, and once it has
+// ended the new game's settings are written, then the launch is asked for. Written while it was there,
+// they were skipped, and a DS layout picked meanwhile never reached the new game.
+TEST_F(LauncherParkedTest, TheSamePackageWithAnotherGameIsClosedThenProvisionedThenLaunched) {
+    sessionCloses(5);
+    handOff(other(5, false));
+    EXPECT_EQ(requests, (std::vector<std::string>{"launch:close:5", "provision", "launch"}));
+    EXPECT_EQ(provisioned, (std::vector<std::string>{"com.retroarch.aarch64"}));   // and it ran no more
+}
+
+// One the session closes already (or ends for its memory) is waited for, not asked again.
+TEST_F(LauncherParkedTest, OneThatClosesAlreadyIsWaitedFor) {
+    listed = [this] { endSoon(); };
+    handOff(other(6, true));
+    EXPECT_EQ(requests, (std::vector<std::string>{"provision", "launch"}));
+    EXPECT_EQ(provisioned, (std::vector<std::string>{"com.retroarch.aarch64"}));
+}
+
+// One that was there when the menu wrote the settings, and has ended since (evicted for its memory): the
+// new program reads the files, so they are written now. Only a package on the Keep Running list can.
+TEST_F(LauncherParkedTest, OneThatEndedMeanwhileIsProvisionedAfterAll) {
+    property_set("persist.gammaos.nano.background_pkgs", "com.seedlessds.app,com.retroarch.aarch64");
+    handOff("[]");
+    property_set("persist.gammaos.nano.background_pkgs", "");
+    EXPECT_EQ(requests, (std::vector<std::string>{"provision", "launch"}));
+}
+
+TEST_F(LauncherParkedTest, WithNothingParkedAndNoListTheMenusRunIsEnough) {
+    handOff("[]");
+    EXPECT_EQ(requests, (std::vector<std::string>{"launch"}));
+    EXPECT_TRUE(provisioned.empty());
+}
+
+// The session does not close it: the launch asks for the replace as before, and writes nothing.
+TEST_F(LauncherParkedTest, WithNoAnswerToTheCloseTheSessionReplacesIt) {
+    options.parkedAskWaitMs = 100;
+    handOff(other(5, false));
+    EXPECT_EQ(requests, (std::vector<std::string>{"launch:close:5", "launch:replace:5"}));
+    EXPECT_TRUE(provisioned.empty());
+}
+
+// It does not end in time: the launch goes on (the session waits for the end itself), and the files of a
+// program that may still write them are left alone.
+TEST_F(LauncherParkedTest, OneThatDoesNotEndInTimeKeepsItsFiles) {
+    options.parkedCloseWaitMs = 100;
+    handOff(other(5, true));
+    EXPECT_EQ(requests, (std::vector<std::string>{"launch"}));
+    EXPECT_TRUE(provisioned.empty());
+}
+
+// The overlay's switch takes the same way, between two games and over a kept app.
+TEST_F(LauncherParkedTest, ASwitchClosesTheParkedCopyFirstToo) {
+    script("exit 0\n");
+    options.start = nanolinux::launcher::Start::HandOff;
+    ASSERT_TRUE(mkdir(options.runDir.c_str(), 0755) == 0 || errno == EEXIST);
+    for (const bool parkOld : {false, true}) {
+        SCOPED_TRACE(parkOld);
+        unlink((options.runDir + "/launch.json").c_str());
+        requests.clear();
+        provisioned.clear();
+        sessionCloses(8);
+        putFile(list(), other(8, false));
+        installed = make();
+        installed->commit(LaunchTuple().romPath(rom)
+                                  .game("snes", rom, "/c/snes9x_libretro_android.so")
+                                  .core("/c/snes9x_libretro_android.so")
+                                  .app("com.retroarch.aarch64"));
+        std::string err;
+        ASSERT_TRUE(installed->switchFromHandshake(&err, parkOld)) << err;
+        ending.join();
+        EXPECT_EQ(requests, (std::vector<std::string>{"launch:close:8", "provision", parkOld ? "next:park" : "next"}));
+        EXPECT_EQ(provisioned, (std::vector<std::string>{"com.retroarch.aarch64"}));
+    }
 }
 
 // Another package's parked launch stays parked: a plain launch.
 TEST_F(LauncherParkedTest, AnotherPackagesParkedLaunchIsLeftAlone) {
     handOff(R"([{"n": 6, "definition": "ppsspp", "package": "org.ppsspp.ppsspp", "rom": ""}])");
     EXPECT_EQ(requests, (std::vector<std::string>{"launch"}));
+    EXPECT_TRUE(provisioned.empty());   // written before the menu ended, as at any launch
+}
+
+// Nor is it waited for while it closes.
+TEST_F(LauncherParkedTest, AnotherPackagesCloseIsNotWaitedFor) {
+    handOff(R"([{"n": 6, "definition": "ppsspp", "package": "org.ppsspp.ppsspp", "rom": "", "closing": true}])");
+    EXPECT_EQ(requests, (std::vector<std::string>{"launch"}));
+    EXPECT_TRUE(provisioned.empty());
 }
 
 // A parked emulator still runs for every writer of its files (hotkeys, DS layouts, ROM folders), with
@@ -2214,6 +2337,9 @@ TEST(LauncherParked, TheEmulatorsFromParkedJson) {
               (std::set<std::string>{"com.seedlessds.app", "org.ppsspp.ppsspp"}));
     EXPECT_EQ(parkedEmulators(R"([{"n": 1, "definition": "joey64-app", "package": "emu:joey64-app"}])", o),
               (std::set<std::string>{"com.joeysretro.joey64", "emu:joey64-app"}));
+    // One that closes writes its settings as it does: it runs until it has ended.
+    EXPECT_EQ(parkedEmulators(R"([{"n": 1, "definition": "seedlessds", "package": "com.seedlessds.app", "closing": true}])", o),
+              (std::set<std::string>{"com.seedlessds.app"}));
     for (const char* none : {"", "[", "{}", "[]", "[3]", R"([{"n": 1}])"})
         EXPECT_TRUE(parkedEmulators(none, o).empty()) << none;
 }
@@ -2251,6 +2377,22 @@ TEST(LauncherParked, TheChoiceFromParkedJson) {
     EXPECT_EQ(c.kind, ParkedChoice::Kind::Replace);
     EXPECT_EQ(c.n, 7);
     EXPECT_EQ(parkedChoice(parkedJsonOfTwo(), "a.b", "/x").n, 9);   // the newest of one package wins
+}
+
+// One that closes is neither resumed nor replaced; it is told apart from one that is gone.
+TEST(LauncherParked, AClosingEntryIsNoChoice) {
+    using nanolinux::launcher::parkedChoice;
+    using nanolinux::launcher::parkedClosing;
+    using Kind = nanolinux::launcher::ParkedChoice::Kind;
+    const std::string list = R"([{"n": 7, "package": "a.b", "rom": "/x", "closing": true}, {"n": 8, "package": "c.d", "rom": "/y"}])";
+    EXPECT_EQ(parkedChoice(list, "a.b", "/x").kind, Kind::Launch);
+    EXPECT_EQ(parkedChoice(list, "a.b", "/z").kind, Kind::Launch);
+    EXPECT_TRUE(parkedClosing(list, "a.b"));
+    EXPECT_FALSE(parkedClosing(list, "c.d"));
+    EXPECT_FALSE(parkedClosing(list, "e.f"));
+    EXPECT_FALSE(parkedClosing(list, ""));
+    for (const char* none : {"", "[", "{}", "[3]"}) EXPECT_FALSE(parkedClosing(none, "a.b")) << none;
+    EXPECT_EQ(nanolinux::launcher::parkedCloseVerb(7), "launch:close:7");
 }
 
 // A refused launch is not handed over: no launch.json, no request.

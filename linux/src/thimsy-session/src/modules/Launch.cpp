@@ -393,6 +393,7 @@ std::string parkedJson(const std::vector<ParkedEntry>& entries) {
         o.set("package", e.package);
         o.set("rom", e.rom);
         o.set("parked_at", e.parkedAt);
+        if (e.closing) o.set("closing", true);
         list.push(std::move(o));
     }
     json::WriteOptions opts;
@@ -705,6 +706,10 @@ class LaunchModule : public Module {
     void writeSpecBack(Context& ctx);
     // The newest parked launch of this package that is not closing; -1 without one.
     int parkedOfPackage(const std::string& package) const;
+    // The newest one that is closing (its program may still write its files); -1 without one.
+    int closingOfPackage(const std::string& package) const;
+    // The launch in a_ starts once parked_[i], which closes, has ended (kTimerReplace: closeLimitMs at most).
+    void waitForClosing(Context& ctx, size_t i);
     void refuseNext(Context& ctx, const std::string& why);
     // A new launch from launch.json into a_ (parsed and checked against its definition); "" when
     // ready, else "error:<why>" with a_ cleared.
@@ -713,6 +718,7 @@ class LaunchModule : public Module {
     std::string holdNano(Context& ctx);
     std::string resumeParked(Context& ctx, const Request& r, int n);
     std::string replaceParked(Context& ctx, const Request& r, int n);
+    std::string closeForLaunch(Context& ctx, int n);
     // onLaunchReady's start of a new launch (the cgroups, the stage or the game).
     void startLaunch(Context& ctx);
     void resumeLaunch(Context& ctx);
@@ -968,7 +974,7 @@ std::string LaunchModule::onNextRequest(Context& ctx, const Request& r) {
         refuseNext(ctx, err);
         return "";
     }
-    if (parkedOfPackage(packageOf(spec)) >= 0) {
+    if (parkedOfPackage(packageOf(spec)) >= 0 || closingOfPackage(packageOf(spec)) >= 0) {
         // Keep Running: the app is parked behind the home. Another copy of it over the same settings
         // would not do, and its own stage has it frozen: this launch ends, then that one comes back.
         ctx.log("next game " + spec.definition + " is parked: this launch ends and it comes back");
@@ -1022,6 +1028,20 @@ int LaunchModule::parkedOfPackage(const std::string& package) const {
     return -1;
 }
 
+int LaunchModule::closingOfPackage(const std::string& package) const {
+    for (size_t i = parked_.size(); i-- > 0;) {
+        if (parked_[i].closing && packageOf(parked_[i].spec) == package) return static_cast<int>(i);
+    }
+    return -1;
+}
+
+void LaunchModule::waitForClosing(Context& ctx, size_t i) {
+    a_.replaceN = parked_[i].n;
+    ctx.setTimerIn(kTimerReplace, closeLimitMs(parked_[i].spec.closeGraceMs));
+    ctx.log("the launch of " + a_.spec.definition + " waits for parked launch " + std::to_string(a_.replaceN) +
+            ", which closes");
+}
+
 // Nano is held already, and the launch before has let go of the screen. The app may be parked (Launcher's
 // parkedChoice rule): the same content, or none asked, comes back; other content closes it first.
 void LaunchModule::startThen(Context& ctx, const Then& then) {
@@ -1051,6 +1071,12 @@ void LaunchModule::startThen(Context& ctx, const Then& then) {
         closeParked(ctx, static_cast<size_t>(i), false, "replaced by a launch of " + then.spec.definition);
         return;
     }
+    const int closing = closingOfPackage(packageOf(then.spec));
+    if (closing >= 0) {
+        phase_ = Phase::WaitingForReplace;
+        waitForClosing(ctx, static_cast<size_t>(closing));
+        return;
+    }
     startLaunch(ctx);
 }
 
@@ -1059,10 +1085,14 @@ std::string LaunchModule::onRequest(Context& ctx, const Request& r) {
     // Keep Running (parity item 19): Nano's Launcher asks for a parked launch of the package it starts.
     if (const int n = parkedArg(r.arg, "resume")) return resumeParked(ctx, r, n);
     if (const int n = parkedArg(r.arg, "replace")) return replaceParked(ctx, r, n);
-    if (!r.arg.empty()) return "error:launch takes no argument";   // but resume:<n> and replace:<n>
+    if (const int n = parkedArg(r.arg, "close")) return closeForLaunch(ctx, n);
+    if (!r.arg.empty()) return "error:launch takes no argument";   // but resume:<n>, replace:<n> and close:<n>
     if (phase_ != Phase::Idle) return "error:a launch is already starting or running";
     const std::string err = prepareLaunch(ctx, r);
     if (!err.empty()) return err;
+    // Never two copies of one app over the same files: one that still closes ends first.
+    const int closing = closingOfPackage(packageOf(a_.spec));
+    if (closing >= 0) waitForClosing(ctx, static_cast<size_t>(closing));
     return holdNano(ctx);
 }
 
@@ -1143,6 +1173,16 @@ std::string LaunchModule::replaceParked(Context& ctx, const Request& r, int n) {
     closeParked(ctx, static_cast<size_t>(i), false, "replaced by a launch of " + a_.spec.definition);
     ctx.setTimerIn(kTimerReplace, closeLimitMs(parked_[static_cast<size_t>(i)].spec.closeGraceMs));
     return holdNano(ctx);
+}
+
+// `launch:close:<n>`: the same package with another game, asked before Nano writes that game's settings,
+// which the parked program still has in memory (CU-SEEDLESS-LINUX-9). Its ladder runs now, in any phase;
+// Nano sees its end in parked.json, then writes, then asks for the launch.
+std::string LaunchModule::closeForLaunch(Context& ctx, int n) {
+    const int i = parkedIndex(n);
+    if (i < 0 || parked_[static_cast<size_t>(i)].closing) return "error:no parked launch " + std::to_string(n);
+    closeParked(ctx, static_cast<size_t>(i), false, "Nano starts another game in it");
+    return "ok";
 }
 
 // The home that starts next says "The app did not start" or "The game did not start"; nothing named
@@ -2118,18 +2158,20 @@ void LaunchModule::finishParked(Context& ctx, size_t i) {
 
 void LaunchModule::publishParked(Context& ctx) {
     std::vector<ParkedEntry> entries;
+    std::vector<ParkedEntry> staying;   // the key's: one on its way out is never resumed or replaced again
     for (const Active& p : parked_) {
-        if (p.closing) continue;   // on its way out: never resumed or replaced again
         ParkedEntry e;
         e.n = p.n;
         e.definition = p.spec.definition;
         e.package = packageOf(p.spec);
         e.rom = p.spec.rom;
         e.parkedAt = p.parkedAt;
+        e.closing = p.closing;
         entries.push_back(e);
+        if (!p.closing) staying.push_back(e);
     }
     ConfigStore& s = ctx.store();
-    const std::string key = parkedKey(entries);
+    const std::string key = parkedKey(staying);
     if (s.get(kKeyParked) != key) s.set(kKeyParked, key);
     std::string err;
     AtomicWriteOptions opts;

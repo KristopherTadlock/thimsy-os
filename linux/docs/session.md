@@ -799,7 +799,8 @@ Design: `docs/linux/design/parity-19-keep-running.md`; DECISIONS KEEPRUN-1 to -8
   A launch that is not kept is answered `close` (its ladder thaws it): going home ends it.
 - **The list.** `sys.thimsy.launch.parked` is `<n>:<package>` comma-separated, oldest first;
   `/run/thimsy/parked.json` is a JSON array of `{n, definition, package, rom, parked_at}` (an
-  atomic write). A parked launch being closed is left out of both.
+  atomic write). A parked launch being closed is left out of the key; in the file it has
+  `"closing": true` until its processes have gone, since its program may write its settings until then.
 - **`<seq>:launch:resume:<n>`** (Nano's Launcher, the same package and content, or no content): Nano is
   held as for a launch; once it has gone the module takes master, makes a new lease and sends it with
   `unpark`; the keys and `oom_score_adj` come back and the request is answered `ok` (padd, seeing the
@@ -809,6 +810,12 @@ Design: `docs/linux/design/parity-19-keep-running.md`; DECISIONS KEEPRUN-1 to -8
   the parked launch gets `close` (its ladder; it saves); Nano is held; the new launch starts once the
   parked launch's stage has exited and its cgroups are removed, or once its ladder is well over (its
   `close_grace_ms` and 7 s, so 10 s by default), when what is left is killed.
+- **`<seq>:launch:close:<n>`** (Nano's Launcher, before a launch of the same package with other content;
+  in any phase, a game in front included): the parked launch gets `close`, nothing starts, Nano is not
+  held, and the answer is `ok` at once. Nano waits until the file no longer lists it, writes the new
+  game's settings, and asks for the launch. `launch:replace` is its way when the close was not taken.
+- **A launch of a package whose parked copy still closes** (`launch`, `next` or `next:park`) starts once
+  that has ended, at the replace's limit at the latest. Another package's does not wait.
 - **`<seq>:next:park`** (the overlay, for a launch over a kept app): launch.json is checked and kept, and
   the answer is `ok` at once. It starts when the running launch parks, or ends, with Nano still down;
   with neither in the running launch's `close_grace_ms` and 7 s (10 s by default) it is dropped. A `<seq>:next` between games whose package is parked ends the

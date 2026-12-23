@@ -10,7 +10,8 @@
 // and at the thaw, a hung stage, the eMMC jail asked for each child),
 // refusals, Nano not exiting, leftovers at start and the session stopping. Keep Running (parity item
 // 19) on testing/fake_kms.h: a kept launch's own lease, the park (keys, lease, oom_score_adj,
-// parked.json), the resume with a new lease, the replace by the ladder, a second launch beside a
+// parked.json), the resume with a new lease, the replace by the ladder, the close Nano asks for before
+// it writes the next game's settings (and the launches that wait for its end), a second launch beside a
 // parked one, power, sleep, a parked stage's exit, and eviction by PSI or MemAvailable.
 //
 // The fake spawn forks a real child (its own process group, parked in pause()), so the pids the
@@ -1681,11 +1682,17 @@ TEST(KeepRunning, TheImagesRuleAndTheParkedList) {
     EXPECT_EQ(v[0]["parked_at"].asInt(), 1234);
     EXPECT_EQ(v[1]["package"].asString(), "emu:portmaster-gui");
     EXPECT_EQ(v[1]["rom"].asString(), "");
+    EXPECT_TRUE(v[1]["closing"].isNull());   // written only for one that closes
+    e[1].closing = true;
+    ASSERT_TRUE(json::parse(launch::parkedJson(e), &v));
+    EXPECT_TRUE(v[0]["closing"].isNull());
+    EXPECT_TRUE(v[1]["closing"].asBool());
     ASSERT_TRUE(json::parse(launch::parkedJson({}), &v));
     EXPECT_EQ(v.size(), 0u);
     EXPECT_EQ(launch::parkedArg("resume:12", "resume"), 12);
     EXPECT_EQ(launch::parkedArg("replace:3", "replace"), 3);
     EXPECT_EQ(launch::parkedArg("replace:3", "resume"), 0);
+    EXPECT_EQ(launch::parkedArg("close:4", "close"), 4);
     EXPECT_EQ(launch::parkedArg("resume:", "resume"), 0);
     EXPECT_EQ(launch::parkedArg("resume:-1", "resume"), 0);
     EXPECT_EQ(launch::parkedArg("resume:1x", "resume"), 0);
@@ -2026,6 +2033,138 @@ TEST_F(KeepRunningTest, AReplaceRunsTheLadderToItsEndThenLaunches) {
     ASSERT_EQ(services.spawnedPids.size(), spawned + 1);   // the new launch's stage
     EXPECT_EQ(services.answers.back(), "5:ok");
     EXPECT_TRUE(isDir(cg("/launch-2")));
+}
+
+namespace {
+const char kPpssppOther[] = R"({"version": 1, "definition": "ppsspp", "kind": "standalone",
+  "argv": ["/usr/bin/ppsspp", "/r/b.iso"], "package": "org.ppsspp.ppsspp", "rom": "/r/b.iso"})";
+}  // namespace
+
+// Nano closes the parked copy before it writes the next game's settings (CU-SEEDLESS-LINUX-9): the ladder
+// runs while Nano is up, parked.json names the launch as closing until it has ended, and then it is gone.
+TEST_F(KeepRunningTest, ACloseForALaunchIsListedUntilItsEnd) {
+    startKeep();
+    const Run a = run("1");
+    parkIt(a);
+    EXPECT_EQ(send("4:launch:close:9"), "error:no parked launch 9");
+    EXPECT_EQ(send("4:launch:close:1"), "ok");
+    EXPECT_EQ(stageRecvOn(a.end), "close");
+    EXPECT_EQ(key("sys.thimsy.launch.parked"), "");   // never resumed or replaced again
+    json::Value v = parkedJson();
+    ASSERT_EQ(v.size(), 1u);
+    EXPECT_EQ(v[0]["n"].asInt(), 1);
+    EXPECT_EQ(v[0]["package"].asString(), "org.ppsspp.ppsspp");
+    EXPECT_TRUE(v[0]["closing"].asBool());
+    EXPECT_EQ(send("5:launch:close:1"), "error:no parked launch 1");   // asked once
+    services.endChild(a.game, SIGTERM);
+    stageRecvOn(a.end);
+    EXPECT_EQ(parkedJson().size(), 1u);   // its stage is still there
+    services.endChild(a.stage, SIGTERM);
+    EXPECT_EQ(parkedJson().size(), 0u);
+    EXPECT_EQ(services.ended, 1);   // Nano ran on: only the park brought it back
+    writeAt(services.root() + "/run/thimsy/launch.json", kPpssppOther);
+    const size_t spawned = services.spawnedPids.size();
+    EXPECT_EQ(send("6:launch"), "");
+    host->launchReady();
+    EXPECT_EQ(services.spawnedPids.size(), spawned + 1);
+}
+
+// A launch of an app whose parked copy still closes (Nano waited no longer, or something else closed it)
+// starts at its end; another app's launch does not wait.
+TEST_F(KeepRunningTest, ALaunchOfAnAppThatStillClosesWaitsForItsEnd) {
+    startKeep();
+    const Run a = run("1");
+    parkIt(a);
+    EXPECT_EQ(send("4:launch:close:1"), "ok");
+    writeAt(services.root() + "/run/thimsy/launch.json", kPpssppOther);
+    const size_t spawned = services.spawnedPids.size();
+    EXPECT_EQ(send("5:launch"), "");
+    host->launchReady();
+    EXPECT_EQ(services.spawnedPids.size(), spawned);
+    services.endChild(a.game, SIGTERM);
+    stageRecvOn(a.end);
+    services.endChild(a.stage, SIGTERM);
+    EXPECT_EQ(services.spawnedPids.size(), spawned + 1);
+    EXPECT_EQ(services.answers.back(), "5:ok");
+}
+
+TEST_F(KeepRunningTest, AnotherAppsLaunchDoesNotWaitForOneThatCloses) {
+    startKeep();
+    const Run a = run("1");
+    parkIt(a);
+    EXPECT_EQ(send("4:launch:close:1"), "ok");
+    writeAt(services.root() + "/run/thimsy/launch.json", kRetroarchLaunch);
+    const size_t spawned = services.spawnedPids.size();
+    EXPECT_EQ(send("5:launch"), "");
+    host->launchReady();
+    EXPECT_EQ(services.spawnedPids.size(), spawned + 1);
+}
+
+// And one that never ends is killed at the replace's limit, with the launch going on.
+TEST_F(KeepRunningTest, ALaunchThatWaitsForAHungCloseGoesOnAtTheLimit) {
+    startKeep();
+    const Run a = run("1");
+    parkIt(a);
+    EXPECT_EQ(send("4:launch:close:1"), "ok");
+    writeAt(services.root() + "/run/thimsy/launch.json", kPpssppOther);
+    const size_t spawned = services.spawnedPids.size();
+    EXPECT_EQ(send("5:launch"), "");
+    host->launchReady();
+    services.clock += launch::kReplaceWaitMs;
+    host->tick();
+    EXPECT_TRUE(services.logged("its ladder did not end within 10 s for a replace"));
+    EXPECT_EQ(services.spawnedPids.size(), spawned + 1);
+    services.reportKilled(a.game);
+    services.reportKilled(a.stage);
+}
+
+// The overlay's switch over another app: the launch that waited for that app's end waits for the closing
+// copy too.
+TEST_F(KeepRunningTest, ASwitchToAnAppThatStillClosesWaitsForItsEnd) {
+    startKeep();
+    const Run a = run("1");
+    parkIt(a);
+    writeAt(services.root() + "/run/thimsy/launch.json", kRetroarchLaunch);
+    const Run b = run("2");
+    ASSERT_GT(b.game, 0);
+    EXPECT_EQ(send("4:launch:close:1"), "ok");   // over a running game too
+    writeAt(services.root() + "/run/thimsy/launch.json", kPpssppOther);
+    EXPECT_EQ(send("5:next:park"), "ok");
+    const size_t spawned = services.spawnedPids.size();
+    const int ended = services.ended;
+    services.endChild(b.game, SIGTERM);
+    stageRecvOn(b.end);
+    services.endChild(b.stage, SIGTERM);
+    EXPECT_EQ(services.spawnedPids.size(), spawned);
+    services.endChild(a.game, SIGTERM);
+    services.endChild(a.stage, SIGTERM);
+    EXPECT_EQ(services.spawnedPids.size(), spawned + 1);
+    EXPECT_EQ(services.ended, ended);   // Nano stayed down
+}
+
+// Between two games the same: no second copy beside the one that closes; the launch in front ends first.
+TEST_F(KeepRunningTest, ANextGameInAnAppThatStillClosesWaitsForItsEnd) {
+    startKeep();
+    const Run a = run("1");
+    parkIt(a);
+    writeAt(services.root() + "/run/thimsy/launch.json", kRetroarchLaunch);
+    const Run b = run("2");
+    ASSERT_GT(b.game, 0);
+    services.endChild(b.game, SIGTERM);
+    EXPECT_EQ(stageRecvOn(b.end), "exited " + std::to_string(b.game) + " signal 15");
+    ASSERT_TRUE(stageSendOn(b.end, "between"));
+    host->fdReady(b.chan);
+    EXPECT_EQ(send("4:launch:close:1"), "ok");
+    writeAt(services.root() + "/run/thimsy/launch.json", kPpssppOther);
+    EXPECT_EQ(send("5:next"), "");
+    EXPECT_EQ(services.answers.back(), "5:ok");
+    EXPECT_EQ(stageRecvOn(b.end), "close");
+    const size_t spawned = services.spawnedPids.size();
+    services.endChild(b.stage, SIGTERM);
+    EXPECT_EQ(services.spawnedPids.size(), spawned);
+    services.endChild(a.game, SIGTERM);
+    services.endChild(a.stage, SIGTERM);
+    EXPECT_EQ(services.spawnedPids.size(), spawned + 1);
 }
 
 // Parity item 4 over a kept app: the overlay hands the next launch in (`next:park`), then has the stage

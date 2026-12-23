@@ -658,7 +658,11 @@ protocol, stage_core, launch, router_lease, libthimsy config). Device checks, fr
   the plane hook logs its re-target. Repeat with PPSSPP and a game. (Checks 1 and 2 are Q7's test: if
   they fail, the option stays off and PARITY records the gap.)
 - [ ] **3. Park PPSSPP with game A, start game B in PPSSPP.** A closes through its ladder (its save is on
-  disk), then B starts.
+  disk), then B starts. The same from the Quick Menu over a RetroArch game.
+- [ ] **3b. The same in SeedlessDS, with another DS layout (then a swap, then a dock to a TV) picked in Nano
+  while A is parked.** B starts in the new layout, sized for the screen it is on; the log has `its parked
+  launch ended after N ms`, then `ds layouts: com.seedlessds.app` without `running`. A key bound in A's own
+  key map is still bound in B.
 - [ ] **4. Park an app, play and quit a RetroArch game.** The app is still parked; resume it.
 - [ ] **5. Back held 3 s over the kept app; Close App over a resumed kept app.** Home, the app kept; the
   close ends it at once.

@@ -321,11 +321,12 @@ struct ParkedEntry {
     std::string package;   // launch.json's "package", else the definition's id
     std::string rom;
     Ms parkedAt = 0;
+    bool closing = false;   // its ladder runs: in parked.json until it has ended ("closing"), not in the key
 };
 // sys.thimsy.launch.parked's value and parked.json's text (a JSON array, oldest first).
 std::string parkedKey(const std::vector<ParkedEntry>& entries);
 std::string parkedJson(const std::vector<ParkedEntry>& entries);
-// "resume:<n>" or "replace:<n>": the parked launch's number; 0 for anything else.
+// "resume:<n>", "replace:<n>" or "close:<n>": the parked launch's number; 0 for anything else.
 int parkedArg(const std::string& arg, const char* verb);
 // "exited <pid> code <n>" or "exited <pid> signal <n>" from a waitpid status.
 std::string exitedMessage(pid_t pid, int waitStatus);

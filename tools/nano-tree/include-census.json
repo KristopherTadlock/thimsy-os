@@ -4280,6 +4280,8 @@
   "platform/linux/main_linux.cpp": {
    "includes": [
     "nano:NanoBootSequence.h",
+    "nano:NanoDsLayoutApply.h",
+    "nano:NanoHotkeys.h",
     "nano:NanoMenu.h",
     "nano:NanoPlatform.h",
     "nano:platform/linux/ControlKeys.h",

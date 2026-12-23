@@ -180,6 +180,12 @@ struct Options {
     // One stage.sock verb for a failed switch ("close"); empty: GamePause's sendStageVerb.
     std::function<bool(const std::string& verb)> stageVerb;
     std::string stagePath;  // "" = $THIMSY_STAGE_SOCK, else /run/thimsy/stage.sock
+    // How long a parked launch's close for the next one may take (setParkedProvision): the session's
+    // answer to the request, and the program's end. The second is under the stage's 20 s between two
+    // games (thimsy-stage StageCore.h betweenMs) and over the ladder of a program with SeedlessDS's 5 s
+    // of grace (9 s). Shorter in tests.
+    int parkedAskWaitMs = 5000;
+    int parkedCloseWaitMs = 15000;
     // The lock every provisioning run takes before it writes an emulator's settings ("": the
     // hotkeys' and RetroArch's, nanora::kRaConfigLock), held while a config rotation is written.
     std::string provisionLock;
@@ -441,12 +447,12 @@ bool prepareAutoconfig(const std::string& dir, const std::string& shippedDir, co
 
 // Keep Running in Background (KEEPRUN, parity item 19): what a start does when thimsy-session has a
 // launch of the same package parked behind the home (/run/thimsy/parked.json, linux/docs/session.md
-// "Parked launches": an array of {n, definition, package, rom, parked_at}). Resume: the same package
+// "Parked launches": an array of {n, definition, package, rom, parked_at, closing}). Resume: the same package
 // with the same content, or a start with no content (an app, or a standalone from Applications), as
 // Android's warm start. Replace: the same package with other content; Android hands the running app
 // the new intent, which no Linux program can take, so the session closes the parked one by its
 // definition's ladder (it saves as at any quit), then launches. Launch: nothing of the package is
-// parked (another package's parked launch stays parked). The newest matching entry wins.
+// parked (another package's parked launch stays parked), or it is closing. The newest matching entry wins.
 struct ParkedChoice {
     enum class Kind { Launch, Resume, Replace };
     Kind kind = Kind::Launch;
@@ -456,6 +462,11 @@ ParkedChoice parkedChoice(const std::string& parkedJson, const std::string& pack
 // The session request for a choice: kLaunchVerb, or kLaunchVerb + ":resume:<n>" / ":replace:<n>" (the
 // Launch module owns the "launch" prefix, so its argument is "resume:<n>").
 std::string parkedVerb(const ParkedChoice& choice);
+// The request that closes parked launch n by its ladder and starts nothing: kLaunchVerb + ":close:<n>".
+// Nano sends it before a Replace, so the new game's settings are written with the old program gone.
+std::string parkedCloseVerb(int n);
+// Whether a parked launch of the package is closing now ("closing": it stays listed until it has ended).
+bool parkedClosing(const std::string& parkedJson, const std::string& package);
 // The session's list of parked launches, under Options::runDir.
 extern const char kParkedJsonFile[];
 
@@ -509,8 +520,8 @@ std::string definitionId(const android::nanoemudefs::Definition* def);
 // same program: Joey64's own library is Joey64 running), else the executable's (emulatorIdFor), else nothing.
 std::set<std::string> runningEmulatorsAt(const std::string& procRoot, const std::string& gamePid,
                                          const Options& options, const std::string& definition = std::string());
-// The emulators of the parked launches (kParkedJsonFile's text): each entry's package and its
-// definition's ids. The session clears the game's keys at a park, but the frozen program still has its
+// The emulators of the parked launches (kParkedJsonFile's text), closing ones too: each entry's package
+// and its definition's ids. The session clears the game's keys at a park, but the frozen program still has its
 // settings in memory and writes them when it goes on or is closed, so to every writer of an emulator's
 // files it runs, as a kept app does on Android, whose process the /proc scan finds.
 std::set<std::string> parkedEmulators(const std::string& parkedJson, const Options& options);
@@ -565,6 +576,14 @@ class LinuxLauncher : public nanoplat::Launcher {
 
 // `display` is the platform's (may be null: no hand-off of the panel); it must outlive the launcher.
 std::unique_ptr<LinuxLauncher> create(nanoplat::Display* display, const Options& options = Options());
+
+// Writes what Nano writes into a package's own files before it starts (its hotkey rules, its DS layout).
+// Every launcher calls it when a parked launch of the package was closed for the one starting, since the
+// launch's own run (NanoMenu::emuSettingsSyncLaunch) found the program still there (CU-SEEDLESS-LINUX-9),
+// and for any package on the Keep Running list with no copy left: one may have ended since that run.
+// main_linux.cpp sets it, before any launch: the steps link the menu's writers, which the launcher does
+// not. Empty: nothing is written.
+void setParkedProvision(std::function<void(const std::string& package)> provision);
 
 // The installed platform's launcher when it is a LinuxLauncher, else nullptr.
 LinuxLauncher* linuxLauncher();
