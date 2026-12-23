@@ -291,13 +291,16 @@ static inline size_t gs_point_(char* text) {
     return dn - 1;
 }
 
-/* The text Nano stores for a value: printf's %.*f with the row's decimals (0 to 4), with a '.' in
+/* The most decimals a value is written with. */
+#define GS_DECIMALS_MAX 6
+
+/* The text Nano stores for a value: printf's %.*f with the row's decimals (0 to GS_DECIMALS_MAX), with a '.' in
  * every locale, and "0.00" for a value a hair under 0 (a slider that crosses 0 lands there), not
  * "-0.00", which would count as another value than the preset's own 0. The return is snprintf's. */
 static inline int gs_format_value(float v, int decimals, char* out, size_t out_len) {
     int n;
     if (decimals < 0) decimals = 0;
-    if (decimals > 4) decimals = 4;
+    if (decimals > GS_DECIMALS_MAX) decimals = GS_DECIMALS_MAX;
     n = snprintf(out, out_len, "%.*f", decimals, (double)v);
     if (n < 0 || out == NULL || (size_t)n >= out_len) return n;
     n -= (int)gs_point_(out);
@@ -720,11 +723,29 @@ static inline float gs_param_number_(const char* text) {
     return gs_clampf(gs_parse_float(text, &ok), -1e9f, 1e9f);
 }
 
+/* The decimals v needs to be written as itself, from least up: 2 for 0.25, 3 for 0.031. A value no
+ * short decimal says (pi, 1/3) stops at 4, or later while 4 would lose more than a hundredth of it.
+ * v is within +-1e9 (gs_param_number_), so the product fits. */
+static inline int gs_decimals_(float v, int least) {
+    const double a = v < 0.0f ? -(double)v : (double)v;
+    double scale = 1.0;
+    int d;
+    for (d = 0; d < least; d++) scale *= 10.0;
+    for (; d < GS_DECIMALS_MAX; d++, scale *= 10.0) {
+        const double shown = (double)(long long)(a * scale + 0.5) / scale;
+        const double off = shown < a ? a - shown : shown - a;
+        if (off <= a * (d < 4 ? 5e-7 : 0.01)) break;
+    }
+    return d;
+}
+
 /* Parses one line (len bytes, no newline needed; a trailing \r is ignored). 0 for an empty line or
  * one with fewer than six fields. Numbers are strtof's (gs_param_number_). A step that is not above 0
  * becomes (max - min) / 100, then 0.01 if that is not above 0 either, and one under a ten-thousandth of
- * the range becomes that; the decimals follow the step
- * (0 from 1, 1 from 0.1, 2 from 0.01, else 3), as Nano's Parameters rows always did. */
+ * the range becomes that. The decimals are at least the step's size (0 from 1, 1 from 0.1, 2 from
+ * 0.01, else 3), and as many as the step, the range's ends and the initial value need to be written as
+ * themselves: every value the slider can reach is a sum of those, and all of a preset's values are
+ * written when one of them moves. With the step's size alone a step of 0.25 was saved as 0.2. */
 static inline int gs_param_meta_parse(const char* line, size_t len, gs_param_meta* out) {
     const char* f[6] = {NULL, NULL, NULL, NULL, NULL, NULL};
     size_t flen[6] = {0, 0, 0, 0, 0, 0};
@@ -763,6 +784,10 @@ static inline int gs_param_meta_parse(const char* line, size_t len, gs_param_met
     if (out->step <= 0.0f) out->step = 0.01f;
     if (out->step < (out->max - out->min) / 10000.0f) out->step = (out->max - out->min) / 10000.0f;
     out->decimals = out->step >= 1.0f ? 0 : (out->step >= 0.1f ? 1 : (out->step >= 0.01f ? 2 : 3));
+    out->decimals = gs_decimals_(out->step, out->decimals);
+    out->decimals = gs_decimals_(out->min, out->decimals);
+    out->decimals = gs_decimals_(out->max, out->decimals);
+    out->decimals = gs_decimals_(out->initial, out->decimals);
     return 1;
 }
 

@@ -343,3 +343,49 @@ TEST(ShaderOverride, AHairUnderZeroIsZero) {
     EXPECT_STREQ("-0.01", buf);
     EXPECT_FALSE(gs_override_differs(-1.1e-8f, 0.0f, 2));
 }
+
+// The decimals a preset's values are shown and saved with: enough for every value its slider reaches,
+// and for the value it starts at, which is written too when another slider moves.
+TEST(ShaderParamMeta, TheDecimalsSayEveryValueOfTheSlider) {
+    const struct {
+        const char* line;
+        int decimals;
+    } rows[] = {
+        {"A|Name|0.5|0|1|0.05", 2},   // as always
+        {"A|Name|1|0|10|1", 0},
+        {"A|Name|1|0|2|0.1", 1},
+        {"A|Name|0|0|1|0.005", 3},
+        {"A|Name|0|0|2|0.25", 2},     // was 1: 0.25 was saved as 0.2
+        {"A|Name|0|0|10|2.5", 1},     // was 0
+        {"A|Name|0|0|1|0.125", 3},
+        {"A|Name|0|0|1|0.0001", 4},   // was 3: a step changed nothing
+        {"A|Name|1.5|0.5|8.5|1", 1},  // the range starts between the steps
+        {"A|Name|0.031|0|0.125|0.01", 3},   // the preset's own value is finer than its step
+        {"A|Name|0|-3.14159265|3.14159265|0.0174532925", 4},   // no short decimal
+        {"A|Name|0|0|0.001|0.00001", 5},
+    };
+    for (const auto& r : rows) {
+        gs_param_meta m;
+        ASSERT_EQ(gs_param_meta_parse(r.line, strlen(r.line), &m), 1) << r.line;
+        EXPECT_EQ(r.decimals, m.decimals) << r.line;
+    }
+    // One step of 0.25, from the slider to the file and back; and the file an older version wrote for
+    // the same step, which goes on being read as the value the picture had.
+    gs_param_meta m;
+    const std::string meta = "A|Name|0|0|2|0.25";
+    ASSERT_EQ(gs_param_meta_parse(meta.data(), meta.size(), &m), 1);
+    std::vector<gs_override_entry> e(1);
+    strcpy(e[0].id, m.id);
+    e[0].initial = m.initial;
+    e[0].value = m.min + m.step;
+    e[0].decimals = m.decimals;
+    const std::string text = format(e);
+    EXPECT_NE(text.find("param A 0.25\n"), std::string::npos) << text;
+    e[0].value = m.initial;
+    EXPECT_EQ(applyTo(text, &e), 1);
+    EXPECT_FLOAT_EQ(e[0].value, 0.25f);
+    const std::string older = "thimsy-overrides 1\npreset " + std::string(kPreset) + "\nparam A 0.2\n";
+    EXPECT_EQ(applyTo(older, &e), 1);
+    EXPECT_FLOAT_EQ(e[0].value, 0.2f);
+    EXPECT_EQ(valuesText(older), "A=0.2\n");
+}

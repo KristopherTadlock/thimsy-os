@@ -11014,11 +11014,11 @@ static bool ps3SliderSpec(const char* options, float& mn, float& mx, float& step
     return true;
 }
 
-// Format a slider value to its scale (decimal places), trimming the float noise.
+// Format a slider value to its scale (decimal places), trimming the float noise: the text a shader's
+// value is saved as, so the row never shows another one.
 static std::string ps3FormatNum(float v, int scale) {
-    if (scale < 0) scale = 0; if (scale > 4) scale = 4;
-    char buf[32];
-    snprintf(buf, sizeof(buf), "%.*f", scale, v);
+    char buf[48];
+    gs_format_value(v, scale, buf, sizeof(buf));
     return std::string(buf);
 }
 
