@@ -277,6 +277,12 @@ TEST(NanoSystemsHeal, NumberedCatalogSystemMatchesByItsFolder) {
     EXPECT_EQ(std::count(ids.begin(), ids.end(), "colecovision"), 0);
 }
 
+// A handheld card's short folder name: only ES-DE's names say that FC is the NES.
+TEST(NanoSystemsHeal, AShortFolderNameIsItsConsole) {
+    EXPECT_TRUE(sameSystem(catalogMade("fc", "FC", "FC"), core("nes", "mesen_libretro_android.so")));
+    EXPECT_FALSE(sameSystem(catalogMade("fc", "FC", "FC"), core("snes", "snes9x_libretro_android.so")));
+}
+
 TEST(NanoSystemsHeal, OverlappingFoldersAreOneSystem) {
     SysCore a = core("mine", "fceumm_libretro_android.so", false);
     a.folders = {"/storage/1234-ABCD/Games/Retro"};
