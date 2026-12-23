@@ -1060,13 +1060,21 @@ static inline void sb_put_(sb_out_* o, const char* fmt, ...) {
 }
 
 /* A float as the shortest text strtof reads back to the same value: %.9g is always exact for a
- * float; shorter forms are tried first so the manifest stays readable. */
+ * float; shorter forms are tried first so the manifest stays readable. printf and strtof both follow
+ * the process's locale, so the decimal point it wrote becomes '.' at the end (sb_float_ reads it). */
 static inline void sb_float_text(float v, char* out, size_t cap) {
+    const struct lconv* lc = localeconv();
+    const char* dp = lc != NULL && lc->decimal_point != NULL ? lc->decimal_point : ".";
+    char* at;
     int prec;
+    if (cap == 0) return;
     for (prec = 6; prec <= 9; prec++) {
         snprintf(out, cap, "%.*g", prec, (double)v);
-        if (strtof(out, NULL) == v) return;
+        if (strtof(out, NULL) == v) break;
     }
+    if (dp[0] == '\0' || strcmp(dp, ".") == 0 || (at = strstr(out, dp)) == NULL) return;
+    *at = '.';
+    memmove(at + 1, at + strlen(dp), strlen(at + strlen(dp)) + 1);
 }
 
 static inline void sb_put_axis_(sb_out_* o, const sb_scale_axis* a) {

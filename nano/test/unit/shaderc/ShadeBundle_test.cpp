@@ -8,6 +8,7 @@
 // the fuzzer (shade_bundle_fuzzer.cpp) covers what the table does not.
 #include "shade/ShadeBundle.h"
 
+#include <clocale>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -400,6 +401,28 @@ TEST(ShadeBundle, FloatsAreShortAndExact) {
     char buf[32];
     sb_float_text(0.1f, buf, sizeof(buf));
     EXPECT_STREQ("0.1", buf);
+}
+
+TEST(ShadeBundle, ACommaLocaleDoesNotChangeTheText) {
+    Tables a;
+    fillFormat2(a.m.get());
+    const std::string text = write(a.m.get());
+    const char* loc = setlocale(LC_NUMERIC, "de_DE.UTF-8");
+    if (loc == nullptr) loc = setlocale(LC_NUMERIC, "fr_FR.UTF-8");
+    if (loc == nullptr) GTEST_SKIP() << "no locale with a decimal comma is installed";
+    char half[32], tiny[32];
+    sb_float_text(-2.75f, half, sizeof(half));
+    sb_float_text(1.5e-7f, tiny, sizeof(tiny));
+    const std::string there = write(a.m.get());
+    Tables b;
+    std::string err;
+    const int read = parse(there, &b, &err);
+    setlocale(LC_NUMERIC, "C");
+    EXPECT_STREQ("-2.75", half);
+    EXPECT_STREQ("1.5e-07", tiny);
+    EXPECT_EQ(text, there);
+    ASSERT_EQ(SB_PARSE_OK, read) << err;
+    expectSameManifest(a.m.get(), b.m.get());
 }
 
 TEST(ShadeBundle, DepsRoundTripWithSpacesInPaths) {
