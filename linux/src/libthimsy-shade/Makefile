@@ -76,6 +76,8 @@ TEST_ENV = THIMSY_SHADE_FIXTURES=$(SRC)/tests/fixtures THIMSY_SHADE_BUILTIN=$(SR
 	ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1
 
 GL_LIBS := -lEGL -lGLESv2
+# The calls grid_gl_test can make the driver refuse (its __wrap_ functions).
+GRID_GL_WRAP := -Wl,--wrap=glTexImage2D,--wrap=glFenceSync,--wrap=glGetError
 GL_TEST_ENV = THIMSY_SHADE_BUILTIN=$(SRC)/../thimsy-shaders/builtin LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe EGL_PLATFORM=surfaceless ASAN_OPTIONS=detect_leaks=0 \
 	UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1
 
@@ -223,7 +225,7 @@ $(O)/test/runner_test: $(SRC)/tests/runner_test.c $(CORE_NAMES:%=$(O)/asan/%.o) 
 $(O)/test/grid_gl_test: $(SRC)/tests/grid_gl_test.c $(CORE_NAMES:%=$(O)/asan/%.o) $(NANO_NAMES:%=$(O)/asan/nano/%.o) \
 		$(IO_NAMES:%=$(O)/asan/%.o) $(GL_NAMES:%=$(O)/asan/%.o) | guard
 	@mkdir -p $(@D)
-	$(CC_RUN) $(CC) $(STD) $(WARN) $(ASAN_FLAGS) $(INC) $^ $(GL_LIBS) $(LIBS) -o $@
+	$(CC_RUN) $(CC) $(STD) $(WARN) $(ASAN_FLAGS) $(INC) $^ $(GRID_GL_WRAP) $(GL_LIBS) $(LIBS) -o $@
 
 # Android's reference for the grid's GPU passes (tests/fixtures/pixel_grid/dump_reference.cpp, as
 # tests/unit/test_thimsy_pixel_grid.py builds it): five cases' frames, profiles, raw lines, plans and
@@ -272,7 +274,7 @@ bench-grid: guard $(O)/bench/grid_bench_old $(O)/bench/grid_bench_new
 # the times), on the same reference frames as check-gl.
 $(O)/bench/grid_gl_bench: $(SRC)/tests/grid_gl_test.c $(CORE_NAMES:%=$(O)/rel/%.o) $(NANO_NAMES:%=$(O)/rel/nano/%.o) 		$(IO_NAMES:%=$(O)/rel/%.o) $(GL_NAMES:%=$(O)/rel/%.o) | guard
 	@mkdir -p $(@D)
-	$(CC_RUN) $(CC) $(STD) $(WARN) -O2 -g $(INC) $^ $(GL_LIBS) $(LIBS) -o $@
+	$(CC_RUN) $(CC) $(STD) $(WARN) -O2 -g $(INC) $^ $(GRID_GL_WRAP) $(GL_LIBS) $(LIBS) -o $@
 
 bench-grid-gl: guard $(O)/bench/grid_gl_bench $(O)/grid-dumps/case_vonly/plan.json
 	$(GL_TEST_ENV) THIMSY_GRID_DUMPS=$(O)/grid-dumps THIMSY_GRID_BENCH=1 $(RUN) timeout 600 $(O)/bench/grid_gl_bench

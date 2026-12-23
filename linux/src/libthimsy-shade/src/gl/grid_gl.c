@@ -16,8 +16,9 @@
  * built at their first use, so 4:3 and 8:7 Cropped with Sharpen Pixels off never build them; one
  * that does not build turns detection off and Pass C still draws (CU-GRID-3, CU-GRID-6).
  *
- * Every pass sets the state it needs: the hook's frame context has no other user, the runner sets its
- * own state before each of its passes, and on path S2 the hook saves the game's state around them.
+ * Every pass sets the state the hook's own passes change; what only a game changes (shade_grid.h) is
+ * the caller's to put away. The hook's frame context has no other user, the runner sets its own state
+ * before each of its passes, and on path S2 the hook saves and restores the game's state around them.
  */
 #define _POSIX_C_SOURCE 200809L
 
@@ -30,6 +31,11 @@
 #include <string.h>
 
 #define TS_GRID_READBACKS 3
+/* What the GPU had no memory for is asked for again after this many frames, not on every one. */
+#define TS_GRID_REST 30
+/* This many of Pass A's readbacks refused in a row (a second and a half at 60 frames a second): the
+ * driver does not do them. */
+#define TS_GRID_REFUSALS 4
 
 typedef struct {
     GLuint pbo;
@@ -46,6 +52,7 @@ typedef struct {
     pg_recon_axis axis;
     int valid;
     int count; /* taps per pixel along the axis */
+    int rest;  /* frames until a refused table is made again */
 } tap_table;
 
 struct ts_grid {
@@ -62,6 +69,7 @@ struct ts_grid {
     GLenum read_type; /* GL_HALF_FLOAT or GL_FLOAT; 0 until the first readback */
     readback rb[TS_GRID_READBACKS];
     uint64_t next_seq;
+    int refused, rest; /* readbacks refused in a row, and the frames until the next is tried */
     /* Pass B */
     GLint b_image, b_axis_x, b_axis_y, b_range, b_upright_to_native;
     GLint t_image, t_taps_x, t_taps_y, t_count, t_image_max, t_upright_to_native;
@@ -594,15 +602,18 @@ static void drain_errors(void) {
     }
 }
 
-/* (Re)makes a texture and framebuffer of w x h in internal format fmt. 0 when it is not complete: the
- * frame is then drawn without it, so the refusal's error is not left for the shader pass to find, and
- * the size is kept negated, so a size the GPU has no memory for is not asked for again every frame. */
+/* (Re)makes a texture and framebuffer of w x h in internal format fmt. 0 when it is refused: the frame
+ * is then drawn without it, so the refusal's error is not left for the shader pass to find, and the
+ * size is kept negated, so a size the GPU has no memory for is not asked for again every frame. The
+ * error is asked for as well as completeness: a driver without memory for the new size may leave the
+ * texture at the old one, which is complete. */
 static int make_target(GLuint* tex, GLuint* fbo, int* cur_w, int* cur_h, int w, int h, GLenum internal, GLenum format,
                   GLenum type) {
     if (*tex && *cur_w == w && *cur_h == h) return 1;
     if (*cur_w == -w && *cur_h == -h) return 0;
     if (*tex == 0) glGenTextures(1, tex);
     if (*fbo == 0) glGenFramebuffers(1, fbo);
+    drain_errors(); /* the check below is of this target alone */
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, *tex);
     glTexImage2D(GL_TEXTURE_2D, 0, (GLint)internal, w, h, 0, format, type, NULL);
@@ -612,7 +623,7 @@ static int make_target(GLuint* tex, GLuint* fbo, int* cur_w, int* cur_h, int w, 
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     glBindFramebuffer(GL_FRAMEBUFFER, *fbo);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, *tex, 0);
-    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE || glGetError() != GL_NO_ERROR) {
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         drain_errors();
         *cur_w = -w;
@@ -632,6 +643,16 @@ static void set_mat3(GLint loc, const pg_affine* a) {
 
 /* ---- Pass A and its readback ------------------------------------------------------------------ */
 
+/* Pass A was refused, for the reason the caller wrote to g->err: often no memory for a moment, so it is
+ * tried again after a rest, and only refusals in a row turn detection off for this context. The error
+ * is not left for the shader pass to find. */
+static int profile_refused(ts_grid* g) {
+    drain_errors();
+    g->rest = TS_GRID_REST;
+    if (++g->refused >= TS_GRID_REFUSALS) g->detect = 0;
+    return 0;
+}
+
 int ts_grid_profile(ts_grid* g, unsigned int source_tex, int source_w, int source_h, int want_lines, uint32_t tag) {
     const int len = source_w > source_h ? source_w : source_h;
     /* The raw lines' rows only when the tracker wants them: most frames draw and read 4 rows. */
@@ -641,6 +662,10 @@ int ts_grid_profile(ts_grid* g, unsigned int source_tex, int source_w, int sourc
     size_t bytes;
     if (g == NULL || !g->detect || source_w <= 0 || source_h <= 0 || len > PG_MAX_LEN || len > g->max_texture_size)
         return 0;
+    if (g->rest > 0) {
+        g->rest--;
+        return 0;
+    }
     if (!ensure_built(g)) return 0;
     for (i = 0; i < TS_GRID_READBACKS; i++)
         if (g->rb[i].seq == 0) r = &g->rb[i];
@@ -651,10 +676,10 @@ int ts_grid_profile(ts_grid* g, unsigned int source_tex, int source_w, int sourc
         /* PG_PASS_A_ROWS high once, so asking for the lines never reallocates. */
         if (!make_target(&g->profile_tex, &g->profile_fbo, &cur_w, &unused_h, len, PG_PASS_A_ROWS, GL_RGBA16F, GL_RGBA,
                          GL_HALF_FLOAT)) {
-            g->detect = 0; /* a float target the driver will not render to: nothing is detected here */
             g->profile_w = 0;
-            snprintf(g->err, sizeof(g->err), "Pass A's RGBA16F target of %d x %d is not complete", len, PG_PASS_A_ROWS);
-            return 0;
+            snprintf(g->err, sizeof(g->err), "the driver refused Pass A's RGBA16F target of %d x %d", len,
+                     PG_PASS_A_ROWS);
+            return profile_refused(g);
         }
         g->profile_w = len;
     }
@@ -684,15 +709,15 @@ int ts_grid_profile(ts_grid* g, unsigned int source_tex, int source_w, int sourc
     glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     if (glGetError() != GL_NO_ERROR) {
-        /* The driver refused the readback: detection is off for this context, and the error is not
-         * left for the shader pass to find. */
-        drain_errors();
-        g->detect = 0;
         snprintf(g->err, sizeof(g->err), "the driver refused Pass A's readback");
-        return 0;
+        return profile_refused(g);
     }
     r->fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
-    if (r->fence == 0) return 0;
+    if (r->fence == 0) {
+        snprintf(g->err, sizeof(g->err), "the driver refused the fence of Pass A's readback");
+        return profile_refused(g);
+    }
+    g->refused = 0;
     r->w = source_w;
     r->h = source_h;
     r->rows = rows;
@@ -750,10 +775,14 @@ static int same_axis(const pg_recon_axis* a, const pg_recon_axis* b) {
 
 /* An axis's tap table (pg_axis_taps, pg_pack_taps) as an RGBA16F texture r->size x PG_TAP_ROWS, made
  * again only when the axis changes (Android's tapTable): the CPU work runs at a lock change, never on
- * the frames between. 0 when it cannot be made. */
+ * the frames between. 0 when it cannot be made; one the GPU refused is tried again after a rest. */
 static GLuint tap_table_of(ts_grid* g, const pg_recon_axis* r, tap_table* t) {
     int n;
     if (t->valid && t->tex && same_axis(r, &t->axis)) return t->tex;
+    if (t->rest > 0) {
+        t->rest--;
+        return 0;
+    }
     if (r->size <= 0 || r->size > PG_MAX_LEN || r->size > g->max_texture_size) return 0;
     if (g->tap_cache == NULL) g->tap_cache = (pg_tap_cache*)malloc(sizeof(pg_tap_cache));
     if (g->tap_runs == NULL) g->tap_runs = (pg_tap_run*)malloc(sizeof(pg_tap_run) * PG_MAX_LEN);
@@ -764,6 +793,7 @@ static GLuint tap_table_of(ts_grid* g, const pg_recon_axis* r, tap_table* t) {
     t->count = pg_tap_count(g->tap_runs, n);
     pg_pack_taps(g->tap_runs, n, g->tap_halves);
     if (t->tex == 0) glGenTextures(1, &t->tex);
+    drain_errors(); /* the check below is of this table alone */
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, t->tex);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 2);
@@ -775,8 +805,14 @@ static GLuint tap_table_of(ts_grid* g, const pg_recon_axis* r, tap_table* t) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
     glBindTexture(GL_TEXTURE_2D, 0);
+    t->valid = glGetError() == GL_NO_ERROR;
+    if (!t->valid) {
+        /* No texels, or the last axis's: never drawn from. */
+        drain_errors();
+        t->rest = TS_GRID_REST;
+        return 0;
+    }
     t->axis = *r;
-    t->valid = 1;
     return t->tex;
 }
 
