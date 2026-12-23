@@ -9842,10 +9842,10 @@ index 00000000000..70ca5b7eede
 +}  // namespace thimsy
 diff --git a/frameworks/base/cmds/gammaos-nano/shade/gl/ShadeGlRunner.c b/frameworks/base/cmds/gammaos-nano/shade/gl/ShadeGlRunner.c
 new file mode 100644
-index 00000000000..2eaacdd2230
+index 00000000000..fc210c5caff
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/shade/gl/ShadeGlRunner.c
-@@ -0,0 +1,1265 @@
+@@ -0,0 +1,1278 @@
 +/* SPDX-License-Identifier: Apache-2.0 OR MIT
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -10636,6 +10636,7 @@ index 00000000000..2eaacdd2230
 +    GLuint original_tex;      /* the picture itself, or its logical copy (or the canvas) */
 +    int original_is_game;     /* original_tex is the caller's texture: no mipmaps made on it */
 +    scp_affine original_xform; /* Original's logical pixels to original_tex's coordinates */
++    scp_affine picture_xform;  /* format 1's uOriginalFromLogical: the output's logical pixels, or a crop's texels */
 +    scp_size sizes[SB_MAX_PASSES];
 +} sgr_run_;
 +
@@ -10828,7 +10829,7 @@ index 00000000000..2eaacdd2230
 +        const sgr_slot_* s = &pp->slots[i];
 +        switch (s->kind) {
 +            case U_TARGET_TO_LOGICAL: sgr_set_mat3_(s->loc, target_to_logical); break;
-+            case U_ORIGINAL_FROM_LOGICAL: sgr_set_mat3_(s->loc, r->original_xform); break;
++            case U_ORIGINAL_FROM_LOGICAL: sgr_set_mat3_(s->loc, r->picture_xform); break;
 +            case U_LOGICAL_SIZE: glUniform2f(s->loc, (float)r->lw, (float)r->lh); break;
 +            case U_TARGET_SIZE: glUniform2f(s->loc, (float)tw, (float)th); break;
 +            case U_FRAME_COUNT_F: glUniform1f(s->loc, (float)scp_pass_frame_count(pass, f->frame_count)); break;
@@ -10847,7 +10848,7 @@ index 00000000000..2eaacdd2230
 +                break;
 +            case U_LOGICAL_TO_PANEL: sgr_set_mat3_(s->loc, f->logical_to_panel); break;
 +            case U_LOGICAL_FROM_PANEL: sgr_set_mat3_(s->loc, f->logical_from_panel); break;
-+            case U_ORIGINAL_FROM_PANEL: sgr_set_mat3_(s->loc, scp_affine_mul(r->original_xform, f->logical_from_panel)); break;
++            case U_ORIGINAL_FROM_PANEL: sgr_set_mat3_(s->loc, scp_affine_mul(r->picture_xform, f->logical_from_panel)); break;
 +            case U_PANEL_SIZE: glUniform2f(s->loc, (float)f->panel_w, (float)f->panel_h); break;
 +            case U_SCAN_ANGLE_DEG: glUniform1f(s->loc, f->scan_angle_deg); break;
 +            case U_PARAM: glUniform1f(s->loc, sgr_param_(c, f, s->index)); break;
@@ -11051,6 +11052,11 @@ index 00000000000..2eaacdd2230
 +        r.original_is_game = 0;
 +        r.original_xform = scp_affine_scale(1.0f / (float)r.ow, 1.0f / (float)r.oh);
 +    }
++    /* The built-ins ask for the picture at a pixel of the output, which may have another size than the
++     * picture (a plane that scales it). The crop kernel asks in the picture's own texels. */
++    r.picture_xform = f->have_crop ? r.original_xform
++                                   : scp_affine_mul(r.original_xform, scp_affine_scale((float)r.ow / (float)r.lw,
++                                                                                       (float)r.oh / (float)r.lh));
 +
 +    /* This frame's Original goes into the history ring before the passes, so OriginalHistory1 is the
 +     * frame before it, on a replay too (7.5). */
@@ -11079,6 +11085,14 @@ index 00000000000..2eaacdd2230
 +     * size, so its OutputSize is the size it really draws at, then the copy. */
 +    direct_final = !(m->passes[last].final_logical || m->fragcoord_last || c->feedback_read[last]) &&
 +                   sgr_viewport_one_(&m->passes[last].sx) && sgr_viewport_one_(&m->passes[last].sy);
++    /* A pass that is read back turns to its other texture before any pass draws, not when its own turn
++     * comes: PassFeedback is the last frame's output also for a pass that runs before the one it names. */
++    for (i = 0; i <= last; i++) {
++        sgr_target_* t = &c->targets[i];
++        if (!c->feedback_read[i]) continue;
++        if (!sgr_target_make_(c, t, r.sizes[i].w, r.sizes[i].h, 1, c->load.passes[i].format, i)) return SGR_RUN_GL_ERROR;
++        if (f->advance) t->cur = 1 - t->cur;
++    }
 +    for (i = 0; i <= last; i++) {
 +        sgr_target_* t = &c->targets[i];
 +        if (i == last && direct_final) {
@@ -11094,7 +11108,6 @@ index 00000000000..2eaacdd2230
 +        }
 +        if (!sgr_target_make_(c, t, r.sizes[i].w, r.sizes[i].h, c->feedback_read[i], c->load.passes[i].format, i))
 +            return SGR_RUN_GL_ERROR;
-+        if (t->two && f->advance) t->cur = 1 - t->cur;
 +        if (f2)
 +            sgr_draw_f2_(c, &r, f, i, t->fbo[t->cur], t->w, t->h, scp_affine_scale((float)t->w, (float)t->h));
 +        else
