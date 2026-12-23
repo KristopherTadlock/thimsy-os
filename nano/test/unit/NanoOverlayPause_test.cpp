@@ -1610,6 +1610,40 @@ TEST(DualFocus, OnlyAMenuOrKeyboardTheUserOpenedTakesTheMouse) {
 
 // ---- PR 160: the header's review ----
 
+TEST(OverlayPauseQueue, AWaitBehindARetryWaitsThoughAnotherGamesResumeComesAfterIt) {
+    // The screens are about to swap back under g (waitSent) while g's suspend waits to be tried again, and
+    // the menu over another app closes meanwhile: that resume runs, but the wait still ends only once g has
+    // been tried again, or the screens changed under a running game.
+    Request resumeOther = req(Kind::kResume);
+    resumeOther.target = pkg("other");
+    FakeDrivers d;
+    d.engages[Driver::kAppCtl] = Sent::kRetry;
+    PauseWorker w(d);
+    PauseQueue q;
+    q.post(pauseReq(pkg("g")));
+    PauseQueue::Next n = q.take(w.remembers(), 0);
+    const Outcome o = w.handle(n.request);
+    ASSERT_TRUE(q.scheduleRetry(n, o.retryRequest, 200));
+    const uint64_t wait = q.post(req(Kind::kWait));
+    const uint64_t resume = q.post(resumeOther);
+    EXPECT_EQ(0, q.nextDueMs(0));
+    n = q.take(w.remembers(), 0);
+    EXPECT_EQ(Kind::kResume, n.request.kind);
+    w.handle(n.request);
+    q.finish(n);
+    EXPECT_TRUE(q.done(resume));
+    EXPECT_FALSE(q.done(wait));
+    EXPECT_EQ(200, q.nextDueMs(0));   // and now only the retry is next
+    d.engages.clear();
+    n = q.take(w.remembers(), 200);
+    EXPECT_EQ(Outcome::kPaused, w.handle(n.request).what);
+    q.finish(n);
+    n = q.take(w.remembers(), 200);
+    EXPECT_EQ(Kind::kWait, n.request.kind);
+    q.finish(n);
+    EXPECT_TRUE(q.done(wait));
+}
+
 TEST(OverlayPauseWorker, ARaiseOverAnotherAppSendsAnUnansweredResumeAgain) {
     // The earlier game is not in any hold after this: its resume must still arrive.
     FakeDrivers d;

@@ -710,26 +710,10 @@ class PauseQueue {
             if (isRetry(e.request)) return e.request.target;
         return Target();
     }
-    // When the front request may run: 0 when it may now (or nothing waits), else its due time.
-    // A request behind a waiting retry that may run now (its canceller was already taken with it,
-    // or a recover) makes this 0: take() reaches it.
+    // When a request may run: 0 when take() has one for now (or nothing waits), else the time the
+    // scheduled retry in front is due.
     int64_t nextDueMs(int64_t nowMs) const {
-        for (size_t i = 0; i < mQueue.size(); i++) {
-            const Request& r = mQueue[i].request;
-            if (!isRetry(r) || r.dueMs <= nowMs) return 0;
-            // A waiting retry: only a request behind it that neither cancels it (post() removed
-            // it then) nor waits for it may run first: a recover, or a resume/close of another
-            // game. A waitSent behind it waits.
-            for (size_t j = i + 1; j < mQueue.size(); j++) {
-                const Request& b = mQueue[j].request;
-                if (b.kind == Kind::kRecover) return 0;
-                if ((b.kind == Kind::kResume || b.kind == Kind::kClose) && b.target.valid() &&
-                    b.target != r.target)
-                    return 0;
-            }
-            return r.dueMs;
-        }
-        return 0;
+        return mQueue.empty() || runnableAt(nowMs) < mQueue.size() ? 0 : mQueue.front().request.dueMs;
     }
 
     // One step of the worker: the request to carry out (run), and the tickets it settles (its own,
@@ -753,12 +737,9 @@ class PauseQueue {
     //     must still undo the hold. `held` is PauseWorker::remembers(), which counts a menu hold let
     //     run and a scheduled retry too: its resume must still forget it. A resume of another game
     //     does not pair with this pause.
-    //   - A scheduled retry not yet due is stepped over only by a request that cancels it (post()
-    //     already removed it then) or a recover; a waitSent behind it waits, so the caller must not
-    //     take while nextDueMs says the retry is the next thing due.
+    //   - A scheduled retry not yet due is stepped over by what runnableAt says may go first.
     Next take(bool held, int64_t nowMs = 0) {
-        size_t at = 0;
-        while (at < mQueue.size() && isRetry(mQueue[at].request) && mQueue[at].request.dueMs > nowMs) at++;
+        const size_t at = runnableAt(nowMs);
         Next n;
         n.request = std::move(mQueue[at].request);
         n.ticket = mQueue[at].ticket;
@@ -805,6 +786,23 @@ class PauseQueue {
         uint64_t ticket;
     };
     static bool isRetry(const Request& r) { return r.kind == Kind::kPause && r.attempt > 0; }
+    // The request that may run at nowMs: the front one, unless it is a scheduled retry not due yet
+    // (scheduleRetry puts it in front). Then the first behind it that has nothing to do with it: a
+    // recover, or a resume or close of another game. What cancels it has removed it (post()), and a
+    // waitSent behind it waits, whatever comes after that. mQueue.size() when nothing may run.
+    size_t runnableAt(int64_t nowMs) const {
+        if (mQueue.empty()) return 0;
+        const Request& front = mQueue.front().request;
+        if (!isRetry(front) || front.dueMs <= nowMs) return 0;
+        for (size_t i = 1; i < mQueue.size(); i++) {
+            const Request& r = mQueue[i].request;
+            if (r.kind == Kind::kRecover) return i;
+            if ((r.kind == Kind::kResume || r.kind == Kind::kClose) && r.target.valid() &&
+                r.target != front.target)
+                return i;
+        }
+        return mQueue.size();
+    }
     // Whether posting `r` cancels a scheduled retry of `t`: the game is let go (a resume of it or
     // of every game, an abandon, a letRun, its close), or a new pause supersedes the old ask (the
     // same game with a new set of reasons, or another game raised over it).
