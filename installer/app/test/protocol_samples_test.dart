@@ -324,6 +324,18 @@ void main() {
       });
     }
 
+    test('error-newer-package.jsonl', () async {
+      final s = sample('error-newer-package.jsonl');
+      final engine = FakeEngine(step: Duration.zero)
+        ..newerPackage = s.of<ErrorEvent>().single;
+      final run = engine.build(
+        device: cube,
+        profile: 'medium',
+        workspace: '/ws',
+      );
+      same(await run.events.toList(), s);
+    });
+
     test('space.jsonl', () async {
       final real = sample('space.jsonl').of<SpaceEvent>().single.space;
       final info = await fake.space(
@@ -397,6 +409,7 @@ void main() {
   for (final (name, code) in [
     ('error-wrong-device.jsonl', 'wrong_device'),
     ('error-device-not-found.jsonl', 'device_not_found'),
+    ('error-newer-package.jsonl', 'newer_package'),
   ]) {
     test('$name: $code, with a hint, then a failed result', () {
       final s = sample(name);

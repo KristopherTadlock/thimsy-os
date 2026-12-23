@@ -769,6 +769,7 @@ class _CrashingBuild extends FakeEngine {
     required String workspace,
     List<String> imports = const [],
     bool deleteDownloads = false,
+    PackageChoice package = PackageChoice.ask,
   }) => _ListRun([
     const StageEvent('fetch', 'Downloading'),
     const ErrorEvent(
