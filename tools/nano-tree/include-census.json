@@ -2524,7 +2524,6 @@
     "nano:platform/seams/OverlayLayer.h",
     "nano:platform/seams/PadOpen.h",
     "nano:platform/seams/Panels.h",
-    "nano:platform/seams/Pdf.h",
     "nano:platform/seams/PerfMode.h",
     "nano:platform/seams/Radios.h",
     "nano:platform/seams/SecondScreen.h",
