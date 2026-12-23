@@ -61,6 +61,7 @@ static unsigned s_own_events;       /* held frames that kept their own event, fo
 static char s_cookie;               /* the wake-up vblank events' user data */
 static int s_passed;                /* a flip of the game's went to the kernel since BFI last stopped */
 static int s_released;              /* BFI stopped, and nothing of the hook's is in the game's way any more */
+static int s_reread;                /* the mode may be another by now: the CRTC is read again at the next hold */
 
 /* A synthetic event of a flip held while BFI stops: due only once the thread has sent the frame. */
 #define TP_BFI_NOT_DUE INT64_MAX
@@ -103,13 +104,31 @@ static int64_t mode_period_ns(const drmModeModeInfo* m) {
     return 16666667;
 }
 
+/* Ctm's or gamma's black taken off bfi_crtc at once, by blocking property sets, where no commit of
+ * the hook's is to carry the colour back: a frame that was not held, a legacy flip, a teardown. The
+ * game's own commits never carry it, so the picture would stay at the Black Floor. 0 when there is no
+ * such black (any more). */
+static int colour_undo_locked(void) {
+    if (!tp_g.bfi_black_on || tp_g.bfi_black_mode == TP_BFI_MODE_LAYER) return 0;
+    if (tp_colour_set_locked(tp_g.bfi_crtc) != 0) return -EINVAL;
+    tp_g.bfi_black_on = 0;
+    tp_g.bfi_restore_tries = 0;
+    return 0;
+}
+
 /* The CRTC BFI runs on: its index (for the vblank waits), its mode's size and refresh. Read again
- * when the CRTC changes or after a mode set. */
+ * when the CRTC changes, after a mode set, and when BFI starts (a mode set while it was off is not
+ * told here). bfi_crtc itself stays through a mode set: what is on it may have to be taken back. */
 static void read_crtc_locked(uint32_t crtc) {
     drmModeCrtcPtr c;
     drmModeResPtr res;
     int i;
-    if (crtc == 0 || crtc == tp_g.bfi_crtc) return;
+    if (crtc == 0 || (crtc == tp_g.bfi_crtc && !s_reread)) return;
+    if (crtc != tp_g.bfi_crtc) { /* the black of the CRTC it leaves says nothing about this one */
+        colour_undo_locked();
+        tp_g.bfi_black_on = 0;
+    }
+    s_reread = 0;
     tp_g.bfi_crtc = crtc;
     tp_g.bfi_crtc_index = -1;
     tp_g.bfi_mode_w = tp_g.bfi_mode_h = 0;
@@ -135,7 +154,7 @@ static void read_crtc_locked(uint32_t crtc) {
 }
 
 /* The CRTC an atomic game's primary plane is on (the plane's own, else the game's CRTC), read once
- * per plane and forgotten with the device (tp_bfi_teardown_locked). */
+ * per plane and forgotten at a mode set and with the device (tp_bfi_teardown_locked). */
 static uint32_t s_plane, s_crtc;
 
 static uint32_t plane_crtc_locked(int fd, uint32_t plane) {
@@ -149,8 +168,7 @@ static uint32_t plane_crtc_locked(int fd, uint32_t plane) {
         s_crtc = p->crtc_id;
         drmModeFreePlane(p);
     }
-    if (s_crtc == 0) s_crtc = tp_g.crtc_id;
-    return s_crtc;
+    return s_crtc != 0 ? s_crtc : tp_g.crtc_id; /* not on one yet: asked again at the next frame */
 }
 
 /* Takes the published keys and says whether BFI runs: enabled, the hook's thread up (it is the one
@@ -167,6 +185,7 @@ static int refresh_locked(void) {
     tp_bfi_set_enabled(&tp_g.bfi, s.enabled);
     tp_bfi_set_menu_up(&tp_g.bfi, menu_up_locked());
     active = tp_bfi_active(&tp_g.bfi) && tp_g.thread_started && tp_g.drm_fd >= 0 && !tp_stack_active_locked();
+    if (active && !tp_g.bfi_active) s_reread = 1;
     tp_g.bfi_active = active;
     if (active)
         s_released = 0;
@@ -301,12 +320,12 @@ static void read_colour_props_locked(void) {
     drmModeObjectPropertiesPtr props;
     uint32_t i;
     if (tp_g.bfi_props_crtc == tp_g.bfi_crtc && tp_g.bfi_crtc != 0) return;
-    tp_g.bfi_props_crtc = tp_g.bfi_crtc;
     tp_g.bfi_ctm_prop = tp_g.bfi_gamma_prop = 0;
     tp_g.bfi_gamma_size = 0;
     if (tp_g.drm_fd < 0 || tp_g.bfi_crtc == 0) return;
     props = drmModeObjectGetProperties(tp_g.drm_fd, tp_g.bfi_crtc, DRM_MODE_OBJECT_CRTC);
-    if (props == NULL) return;
+    if (props == NULL) return; /* asked again at the next black refresh */
+    tp_g.bfi_props_crtc = tp_g.bfi_crtc;
     for (i = 0; i < props->count_props; i++) {
         drmModePropertyPtr p = drmModeGetProperty(tp_g.drm_fd, props->props[i]);
         if (p == NULL) continue;
@@ -580,6 +599,8 @@ static int commit_black_locked(const tp_bfi_event* owed) {
     int r;
     if (mode == TP_BFI_MODE_LAYER) {
         if (!ensure_black_fb_locked()) return -ENOMEM;
+        /* The Mode was ctm or gamma until now, and that black is still on the CRTC. */
+        if ((r = colour_undo_locked()) != 0) return r;
         r = show_fb_locked(tp_g.bfi_black_fb, ev, ud);
     } else {
         if (!ensure_black_blob_locked(mode)) return -ENOMEM;
@@ -599,8 +620,8 @@ static int commit_black_locked(const tp_bfi_event* owed) {
  * BFI has stopped, so the game's own commits go on meanwhile and a non-blocking one may be refused
  * behind them. Layer's black is replaced by the game's next frame anyway. Ctm's and gamma's is not
  * (the game's commits do not carry the colour), so after a refusal the colour goes back with a
- * blocking commit, which waits for the game's instead of being refused; only after three of those
- * fail is it left (logged). */
+ * blocking commit, which waits for the game's instead of being refused; after three of those fail,
+ * each property is set by itself, and only when that fails too is it left (logged). */
 static int restore_locked(void) {
     tp_bfi_event owed;
     int took;
@@ -629,6 +650,7 @@ static int restore_locked(void) {
     }
     if (took) put_back_event_locked(&owed);
     if (++tp_g.bfi_restore_tries >= (tp_g.bfi_black_mode == TP_BFI_MODE_LAYER ? 3 : 4)) {
+        if (colour_undo_locked() == 0 && !tp_g.bfi_black_on) return 0;
         if (tp_g.bfi_black_mode == TP_BFI_MODE_LAYER)
             tp_log("bfi: the black refresh could not be taken away (%d): the game's next frame replaces it", r);
         else
@@ -698,7 +720,10 @@ static int commit_pending_locked(void) {
     }
     tp_g.bfi_copy = 0;
     if (r == 0) {
-        if (tp_g.bfi_black_mode == TP_BFI_MODE_LAYER || colour) tp_g.bfi_black_on = 0;
+        if (tp_g.bfi_black_mode == TP_BFI_MODE_LAYER || colour)
+            tp_g.bfi_black_on = 0;
+        else
+            colour_undo_locked(); /* a legacy flip now, or no memory for the merge: the frame went without it */
     } else if (took) {
         put_back_event_locked(&owed);
     }
@@ -923,18 +948,25 @@ void tp_bfi_wait_after_hold(int fd) {
 }
 
 void tp_bfi_passed_locked(int modeset) {
-    if (modeset) tp_g.bfi_crtc = 0; /* the mode, its size and refresh are read again */
-    if (!tp_g.bfi_active) {
-        /* One that is never held (a mode set, a target flip, a fence) while BFI stops: the frame still
-         * held is older than it, and it replaced layer's black. */
-        if (tp_g.bfi_black_mode == TP_BFI_MODE_LAYER) tp_g.bfi_black_on = 0;
-        if (tp_g.bfi_pending.kind != 0) drop_pending_locked();
-        return;
+    if (modeset) {
+        s_reread = 1;         /* the mode, its size and refresh */
+        s_plane = s_crtc = 0; /* the plane may be on another CRTC now */
     }
+    /* The frame that went through replaced layer's black; the colour's is still on the CRTC. */
+    if (tp_g.bfi_black_mode == TP_BFI_MODE_LAYER)
+        tp_g.bfi_black_on = 0;
+    else
+        colour_undo_locked();
+    /* The frame still held is older than it (a mode set, a target flip or a fence is never held). */
+    if (tp_g.bfi_pending.kind != 0) drop_pending_locked();
+    if (!tp_g.bfi_active) return;
     s_passed = 1;
-    tp_bfi_content_shown(&tp_g.bfi, tp_now_ns());
-    if (tp_g.bfi_black_mode == TP_BFI_MODE_LAYER) tp_g.bfi_black_on = 0;
-    if (tp_g.bfi_pending.kind != 0) drop_pending_locked(); /* older than the frame that went through */
+    /* After a mode set the game may show nothing new for long, or have turned the CRTC off, and a
+     * black commit refused there would count as a miss: the cadence starts again at its next flip. */
+    if (modeset)
+        tp_bfi_restart(&tp_g.bfi);
+    else
+        tp_bfi_content_shown(&tp_g.bfi, tp_now_ns());
 }
 
 void tp_bfi_fb_removed_locked(uint32_t fb_id) {
@@ -1034,6 +1066,7 @@ int64_t tp_bfi_thread_locked(int64_t now_ns, int64_t vbl_ns, unsigned vbl_seq) {
 
 void tp_bfi_teardown_locked(void) {
     int i;
+    colour_undo_locked(); /* the CRTC may be the next device's too, and nothing else gives it its colour back */
     drop_pending_locked();
     /* The device goes: no commit carries a real event any more; the game may still read them. */
     for (i = 0; i < tp_g.bfi_event_count; i++) {
@@ -1051,6 +1084,7 @@ void tp_bfi_teardown_locked(void) {
     tp_g.bfi_last_flip_ns = 0;
     tp_bfi_init(&tp_g.bfi, tp_g.bfi_refresh_ns);
     tp_g.bfi_started = 0;
+    tp_g.bfi_active = 0; /* until the next device's first flip */
     tp_g.bfi_vbl_failed = 0; /* a revoked lease's waits fail; the next device's need not */
     s_passed = 0;
     s_released = 1; /* nothing of the hook's is on the next device */

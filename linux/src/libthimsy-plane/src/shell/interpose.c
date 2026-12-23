@@ -207,6 +207,7 @@ TP_EXPORT EGLBoolean eglTerminate(EGLDisplay dpy) {
     if (dpy != EGL_NO_DISPLAY && !tp_g.forked) {
         pthread_mutex_lock(&tp_g.lock);
         if (dpy == tp_g.dpy) {
+            tp_bfi_teardown_locked(); /* its frame and its black, while the buffers and the fd are there */
             tp_menu_quad_forget_locked(); /* path (c)'s imports live on this display */
             tp_shade_teardown_locked("the game terminated its EGL display");
             tp_g.dpy = EGL_NO_DISPLAY;
@@ -1144,9 +1145,10 @@ void tp_colour_bfi_forget_locked(void) {
     s_bfi_colour.fd = -1;
 }
 
-int tp_colour_add_locked(drmModeAtomicReqPtr req, uint32_t crtc) {
+/* The kept plan for crtc, made when there is none; NULL without a CRTC or a device. */
+static const colour_plan* bfi_colour_plan_locked(uint32_t crtc) {
     colour_plan* p = &s_bfi_colour.plan;
-    if (crtc == 0 || tp_g.drm_fd < 0) return -1;
+    if (crtc == 0 || tp_g.drm_fd < 0) return NULL;
     if (!s_bfi_colour.valid || s_bfi_colour.fd != tp_g.drm_fd || s_bfi_colour.crtc != crtc) {
         uint32_t ctm_prop, gamma_prop;
         uint64_t gamma_size;
@@ -1170,7 +1172,17 @@ int tp_colour_add_locked(drmModeAtomicReqPtr req, uint32_t crtc) {
             p->set_gamma = 1;
         }
     }
-    return colour_plan_add(req, crtc, p);
+    return p;
+}
+
+int tp_colour_add_locked(drmModeAtomicReqPtr req, uint32_t crtc) {
+    const colour_plan* p = bfi_colour_plan_locked(crtc);
+    return p != NULL ? colour_plan_add(req, crtc, p) : -1;
+}
+
+int tp_colour_set_locked(uint32_t crtc) {
+    const colour_plan* p = bfi_colour_plan_locked(crtc);
+    return p != NULL && colour_plan_set(tp_g.drm_fd, crtc, p) ? 0 : -1;
 }
 
 int tp_stack_active_locked(void) { return s_stack.active; }
@@ -1719,8 +1731,10 @@ static int set_crtc_once(int fd, uint32_t crtc_id, uint32_t buffer_id, uint32_t 
         tp_shade_mode_changed_locked();
         tp_menu_mode_changed_locked();
     }
-    /* A frame shown by set-CRTC is not held: BFI's cadence counts it as shown content. */
-    if (r == 0 && buffer_id != 0 && tp_bfi_on_fast()) tp_bfi_passed_locked(mode_changed);
+    /* A frame shown by set-CRTC is not held: BFI's cadence counts it as shown content. The game's CRTC
+     * turned off takes no commit: BFI waits for the next frame, as after a new mode. */
+    if (r == 0 && tp_bfi_on_fast() && (buffer_id != 0 || crtc_id == tp_g.crtc_id))
+        tp_bfi_passed_locked(buffer_id == 0 || mode_changed);
     if (live) {
         if (modeset && r == 0)
             tp_menu_after_modeset_locked();

@@ -26,7 +26,7 @@
 O ?= $(HOME)/.cache/thimsy/libthimsy-plane
 MEM_FLOOR_KB ?= 6000000
 LIMIT_AS ?= 3221225472
-TEST_TIMEOUT ?= 120
+TEST_TIMEOUT ?= 180
 
 SRC := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 SHADE ?= $(abspath $(SRC)/../libthimsy-shade)

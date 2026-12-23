@@ -170,6 +170,16 @@
  *   bfi_rescue_link a connected rescue link with no menu shown leaves BFI running
  *   bfi_banner      a banner on its own plane over the running game leaves BFI running, its frames
  *                   carried by BFI's commits, a stalled game's repeats too; the pause gate stops BFI
+ *   bfi_ctm_stalled, bfi_gamma_stalled
+ *                   Modes ctm and gamma, the Black Floor 0.25 on the CRTC: a stalled game's frame comes
+ *                   back between the black, and the colour is back once BFI is turned off
+ *   bfi_ctm_modeset, bfi_ctm_legacy, bfi_ctm_reinit, bfi_ctm_device
+ *                   ctm's black on the CRTC when the game sets a mode, goes on with legacy flips, or
+ *                   destroys its GBM device or its EGL display: the colour comes back each time
+ *   bfi_modeset     a new mode with no flip after it, and the CRTC off: no black commit is made there,
+ *                   none is refused, and BFI runs again at the next flips
+ *   bfi_mode_while_off
+ *                   a 120 Hz mode set while BFI is off: turned on, every 60 fps frame is shown
  *   bfi_fence       an atomic game whose commits set OUT_FENCE_PTR: none is held (each fence is
  *                   written at the call), BFI stays off for the launch
  *
@@ -3628,7 +3638,8 @@ static void* bfi_game_loop(void* arg) {
     bfi_game* b = (bfi_game*)arg;
     drmEventContext ctx;
     const int64_t start = mono_ns();
-    int i = 0;
+    const int first = __atomic_load_n(&b->flips, __ATOMIC_ACQUIRE); /* run again: the flips go on counting */
+    int i = first;
     memset(&ctx, 0, sizeof(ctx));
     ctx.version = 2;
     ctx.page_flip_handler = bfi_on_flip;
@@ -3663,7 +3674,7 @@ static void* bfi_game_loop(void* arg) {
         }
         i++;
         if (b->period_ns > 0) {
-            const int64_t next = start + (int64_t)i * b->period_ns, now = mono_ns();
+            const int64_t next = start + (int64_t)(i - first) * b->period_ns, now = mono_ns();
             if (next > now) usleep((useconds_t)((next - now) / 1000));
         }
     }
@@ -3677,11 +3688,11 @@ static void bfi_game_start(bfi_game* b, int atomic, uint32_t mhz) {
     memset(b, 0, sizeof(*b));
     s_bfi = b;
     b->atomic = atomic;
-    fk_crtc_refresh_mhz(CRTC, mhz);
     if (atomic)
         atomic_game_start(&b->g, 640, 480);
     else
         game_start(&b->g, 640, 480);
+    fk_crtc_refresh_mhz(CRTC, mhz); /* after the legacy game's mode set, which gives the CRTC whole Hz */
     fd = memfd_create("tp-game-fd", MFD_CLOEXEC);
     if (fd < 0 || ftruncate(fd, (off_t)(FK_DUMB_MAP_STRIDE * BFI_HANDLES)) != 0)
         CHECK(0, "no memfd for the game's fd: %s", strerror(errno));
@@ -4117,6 +4128,218 @@ static void scenario_bfi_banner(void) {
     no_violations();
 }
 
+/* 1 while the CRTC's CTM or GAMMA_LUT is at the Black Floor of 0.25 the scenarios below set. */
+static int bfi_dark(void) {
+    static uint16_t lut[256 * 3];
+    uint64_t m[9];
+    const int n = fk_crtc_gamma(CRTC, lut, 256);
+    if (fk_crtc_ctm(CRTC, m) && m[0] == 0x40000000ull && m[4] == m[0] && m[8] == m[0] && m[1] == 0) return 1;
+    return n == 256 && lut[0] == 0 && lut[255 * 3] == 16384 && lut[255 * 3 + 2] == 16384;
+}
+
+/* Waits until bfi_dark() is want, up to ms. */
+static int bfi_wait_dark(int want, int ms) {
+    const int64_t end = mono_ns() + (int64_t)ms * 1000000LL;
+    while (bfi_dark() != want) {
+        if (mono_ns() > end) return 0;
+        usleep(500);
+    }
+    return 1;
+}
+
+/* An atomic game with BFI in Mode ctm or gamma, no colour file, at 20 Hz (each refresh is long enough
+ * to act within it); it runs until its first black refreshes, and then shows nothing new. */
+static void bfi_colour_start(bfi_game* b, const char* mode) {
+    char text[160];
+    snprintf(text, sizeof(text),
+             "persist.gammaos.bfi.enable=true\npersist.gammaos.bfi.mode=%s\npersist.gammaos.bfi.black_floor=0.25\n", mode);
+    write_settings(text);
+    dev_h700();
+    fk_crtc_colour(CRTC, strcmp(mode, "gamma") == 0 ? 256 : 0);
+    bfi_game_start(b, 1, 20000);
+    fk_strict_flips(1);
+    sleep_ms(50);
+    fk_log_clear();
+    bfi_run(b);
+    sleep_ms(300);
+    CHECK(bfi_wait_dark(1, 1000), "%s: the black refresh is the CRTC's colour at the Black Floor:\n%s", mode, fk_log());
+    bfi_stop(b);
+}
+
+static void bfi_colour_stalled(const char* mode) {
+    bfi_game b;
+    char off[160];
+    bfi_colour_start(&b, mode);
+    CHECK(bfi_wait_dark(0, 1000) && bfi_wait_dark(1, 1000) && bfi_wait_dark(0, 1000) && bfi_wait_dark(1, 1000),
+          "%s: a stalled game's frame comes back between the black:\n%s", mode, fk_log());
+    snprintf(off, sizeof(off),
+             "persist.gammaos.bfi.enable=false\npersist.gammaos.bfi.mode=%s\npersist.gammaos.bfi.black_floor=0.25\n", mode);
+    write_settings(off);
+    sleep_ms(400);
+    CHECK(!bfi_dark(), "%s: turned off, the colour is back:\n%s", mode, fk_log());
+    bfi_events_ok(&b, mode);
+    no_violations();
+}
+
+static void scenario_bfi_ctm_stalled(void) { bfi_colour_stalled("ctm"); }
+
+static void scenario_bfi_gamma_stalled(void) { bfi_colour_stalled("gamma"); }
+
+/* The game sets a mode during a ctm black refresh, and shows that one frame for a while (loading, say). */
+static void scenario_bfi_ctm_modeset(void) {
+    bfi_game b;
+    drmModeAtomicReqPtr req;
+    int mark;
+    bfi_colour_start(&b, "ctm");
+    CHECK(bfi_wait_dark(1, 1000), "black");
+    req = drmModeAtomicAlloc();
+    drmModeAtomicAddProperty(req, PRIMARY, PROP_FB_ID, b.g.fbs[0]);
+    drmModeAtomicAddProperty(req, PRIMARY, PROP_CRTC_ID, CRTC);
+    CHECK(drmModeAtomicCommit(b.g.fd, req, DRM_MODE_ATOMIC_ALLOW_MODESET, NULL) == 0, "the mode set");
+    drmModeAtomicFree(req);
+    CHECK(!bfi_dark(), "its frame is not shown at the Black Floor:\n%s", fk_log());
+    mark = fk_log_lines();
+    sleep_ms(400);
+    CHECK(!bfi_dark() && log_find("atomic", mark, "40.CTM=", NULL) < 0, "nor later, with no flip after it:\n%s", fk_log());
+    bfi_run(&b);
+    CHECK(bfi_wait_dark(1, 1000), "BFI runs again at its next flips:\n%s", fk_log());
+    bfi_stop(&b);
+    bfi_events_ok(&b, "a mode set");
+    no_violations();
+}
+
+/* The game goes on with legacy flips, which cannot carry the colour: black is made by layer from then
+ * on, and ctm's does not stay on the CRTC. */
+static void scenario_bfi_ctm_legacy(void) {
+    bfi_game b;
+    int i, dark = 0;
+    bfi_colour_start(&b, "ctm");
+    CHECK(bfi_wait_dark(1, 1000), "black");
+    b.atomic = 0;
+    bfi_run(&b);
+    CHECK(bfi_wait_dark(0, 500), "the first legacy frame takes the black CTM away:\n%s", fk_log());
+    for (i = 0; i < 40; i++) {
+        dark |= bfi_dark();
+        sleep_ms(10);
+    }
+    CHECK(!dark && fk_log_count("map-dumb") == 1, "black is the black buffer from now on:\n%s", fk_log());
+    bfi_stop(&b);
+    bfi_events_ok(&b, "legacy after atomic");
+    no_violations();
+}
+
+/* The game reinitialises its video during a ctm black refresh: the next device's frames are on the
+ * same CRTC, and with no colour file nothing else would ever set its CTM. The EGL display first, which
+ * takes the hook's buffers with it, then the device. */
+static void scenario_bfi_ctm_reinit(void) {
+    bfi_game b;
+    int mark;
+    bfi_colour_start(&b, "ctm");
+    CHECK(bfi_wait_dark(1, 1000), "black");
+    eglTerminate(fk_egl_display());
+    CHECK(!bfi_dark(), "the colour is back before the display goes:\n%s", fk_log());
+    mark = fk_log_lines();
+    sleep_ms(150);
+    CHECK(!bfi_dark() && fk_log_index("atomic", mark) < 0, "nothing of BFI's after it:\n%s", fk_log());
+    gbm_device_destroy(b.g.gbm);
+    no_violations();
+}
+
+/* The same with the device alone, as a game without an EGL display of its own has it. */
+static void scenario_bfi_ctm_device(void) {
+    bfi_game b;
+    bfi_colour_start(&b, "ctm");
+    drmModeRmFB(b.g.fd, b.g.fbs[0]);
+    drmModeRmFB(b.g.fd, b.g.fbs[1]);
+    CHECK(bfi_wait_dark(1, 1000), "black");
+    gbm_device_destroy(b.g.gbm);
+    CHECK(!bfi_dark(), "the colour is back before the device goes:\n%s", fk_log());
+    CHECK(fk_blobs_live() == 0, "and the hook's blobs are gone (%d)", fk_blobs_live());
+    sleep_ms(150);
+    CHECK(!bfi_dark(), "no black refresh after it");
+    no_violations();
+}
+
+static int bfi_set_mode(const bfi_game* b, uint32_t hz) {
+    drmModeModeInfo mode;
+    uint32_t conn = 70;
+    memset(&mode, 0, sizeof(mode));
+    mode.hdisplay = 640;
+    mode.vdisplay = 480;
+    mode.vrefresh = hz;
+    return drmModeSetCrtc(b->g.fd, CRTC, b->g.fbs[0], 0, 0, &conn, 1, &mode);
+}
+
+/* A legacy game sets a mode and flips nothing for a while, then turns its CRTC off and on again. A
+ * black flip refused there would count as a miss, and three turn BFI off for the launch. */
+static void scenario_bfi_modeset(void) {
+    bfi_game b;
+    char seq[512];
+    int busy = 0, mark;
+    write_settings("persist.gammaos.bfi.enable=true\npersist.gammaos.bfi.mode=layer\npersist.gammaos.bfi.black_floor=0.1\n");
+    dev_h700();
+    bfi_game_start(&b, 0, 60000);
+    sleep_ms(50);
+    fk_log_clear();
+    bfi_run(&b);
+    sleep_ms(300);
+    bfi_stop(&b);
+    CHECK(bfi_set_mode(&b, 50) == 0, "a new mode");
+    mark = fk_log_lines();
+    sleep_ms(300);
+    CHECK(fk_log_index("flip", mark) < 0, "nothing is flipped over its frame until the game does:\n%s", fk_log());
+    bfi_run(&b);
+    sleep_ms(400);
+    bfi_stop(&b);
+    bfi_sequence(&b, mark, seq, sizeof(seq), &busy);
+    CHECK(count_char(seq, 'b') >= 4, "BFI runs in the new mode (%s)", seq);
+    CHECK(drmModeSetCrtc(b.g.fd, CRTC, 0, 0, 0, NULL, 0, NULL) == 0, "the CRTC off");
+    mark = fk_log_lines();
+    sleep_ms(300);
+    CHECK(fk_log_index("flip", mark) < 0, "nothing is flipped on a CRTC that is off:\n%s", fk_log());
+    CHECK(bfi_set_mode(&b, 50) == 0, "and on again");
+    mark = fk_log_lines();
+    bfi_run(&b);
+    sleep_ms(500);
+    bfi_stop(&b);
+    bfi_sequence(&b, mark, seq, sizeof(seq), &busy);
+    CHECK(count_char(seq, 'b') >= 4, "BFI runs again (%s)", seq);
+    bfi_events_ok(&b, "mode sets");
+    no_violations();
+}
+
+/* The mode the cadence goes by is the one on the CRTC when BFI starts, not the one it stopped in. */
+static void scenario_bfi_mode_while_off(void) {
+    bfi_game b;
+    char seq[512];
+    int busy = 0, mark, flips;
+    write_settings("persist.gammaos.bfi.enable=true\npersist.gammaos.bfi.mode=layer\npersist.gammaos.bfi.black_floor=0.1\n");
+    dev_h700();
+    bfi_game_start(&b, 0, 60000);
+    sleep_ms(50);
+    fk_log_clear();
+    bfi_run(&b);
+    sleep_ms(300);
+    write_settings("persist.gammaos.bfi.enable=false\npersist.gammaos.bfi.mode=layer\npersist.gammaos.bfi.black_floor=0.1\n");
+    sleep_ms(300);
+    bfi_stop(&b);
+    CHECK(bfi_set_mode(&b, 120) == 0, "a 120 Hz mode while BFI is off");
+    write_settings("persist.gammaos.bfi.enable=true\npersist.gammaos.bfi.mode=layer\npersist.gammaos.bfi.black_floor=0.1\n");
+    sleep_ms(100);
+    mark = fk_log_lines();
+    flips = bfi_count(&b.flips);
+    b.period_ns = 16666667;
+    bfi_run(&b);
+    sleep_ms(1000);
+    bfi_stop(&b);
+    flips = bfi_count(&b.flips) - flips;
+    bfi_sequence(&b, mark, seq, sizeof(seq), &busy);
+    CHECK(count_char(seq, 'b') >= 10 && count_char(seq, 'c') * 10 >= flips * 8,
+          "at 120 Hz the 60 fps frames are shown (%d of %d): %s", count_char(seq, 'c'), flips, seq);
+    bfi_events_ok(&b, "a mode set while off");
+    no_violations();
+}
+
 /* An atomic game whose commits set OUT_FENCE_PTR (the kernel writes the fence's fd into the game's
  * memory at the commit): a held copy would write it later, into memory the game may have reused, so
  * no such commit is held and BFI stays off for the launch. */
@@ -4371,6 +4594,10 @@ static const scenario kScenarios[] = {
     {"bfi_bypass", scenario_bfi_bypass},       {"bfi_toggle", scenario_bfi_toggle},
     {"bfi_rescue_link", scenario_bfi_rescue_link}, {"bfi_banner", scenario_bfi_banner},
     {"bfi_fence", scenario_bfi_fence},
+    {"bfi_ctm_stalled", scenario_bfi_ctm_stalled}, {"bfi_gamma_stalled", scenario_bfi_gamma_stalled},
+    {"bfi_ctm_modeset", scenario_bfi_ctm_modeset}, {"bfi_ctm_legacy", scenario_bfi_ctm_legacy},
+    {"bfi_ctm_reinit", scenario_bfi_ctm_reinit}, {"bfi_ctm_device", scenario_bfi_ctm_device},
+    {"bfi_modeset", scenario_bfi_modeset}, {"bfi_mode_while_off", scenario_bfi_mode_while_off},
     {"retarget", scenario_retarget},         {"retarget_bfi", scenario_retarget_bfi},
     {"fork", scenario_fork},                 {"loader", scenario_loader},
     {"junk", scenario_junk},                 {"reconnect", scenario_reconnect},

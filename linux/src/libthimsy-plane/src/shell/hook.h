@@ -370,7 +370,8 @@ typedef struct {
     uint32_t bfi_mode_w, bfi_mode_h;
     int64_t bfi_refresh_ns;
     uint32_t bfi_plane, bfi_fb_prop; /* an atomic game's primary plane and its FB_ID property */
-    int bfi_black_on;             /* the CRTC shows black (layer: the black buffer; ctm, gamma: the colour) */
+    int bfi_black_on;             /* bfi_crtc shows black (layer: the black buffer; ctm, gamma: the colour).
+                                   * With the colour it stays 1 until the colour is back, whatever shows */
     int bfi_black_mode;           /* the mode the black on screen was made in */
     int bfi_restore_tries;
     int bfi_vbl_failed;           /* drmWaitVBlank failed: the thread ticks by the clock */
@@ -758,7 +759,8 @@ int tp_bfi_hold_atomic_locked(int fd, drmModeAtomicReqPtr req, uint32_t flags, v
                               const tp_atomic_scan* scan);
 /* After a held blocking atomic commit, without the lock: waits one vblank, as the commit would. */
 void tp_bfi_wait_after_hold(int fd);
-/* A game frame went through without being held while BFI is on (modeset: it set a mode). */
+/* A game frame went through without being held while BFI is on (modeset: it set a mode, or turned the
+ * CRTC off). A black made by the CRTC's colour is taken away here, since no such frame carries it. */
 void tp_bfi_passed_locked(int modeset);
 /* The game removed a framebuffer: a held frame on it is dropped (its event still sent). */
 void tp_bfi_fb_removed_locked(uint32_t fb_id);
@@ -782,6 +784,9 @@ int tp_commit_game_req_locked(int fd, drmModeAtomicReqPtr req, uint32_t flags, v
 /* Adds the colour file's CTM and GAMMA_LUT for crtc to req (0, the identity, for a property the
  * file does not set), from a plan kept until the file changes. 0 when added. */
 int tp_colour_add_locked(drmModeAtomicReqPtr req, uint32_t crtc);
+/* The same colour put on crtc at once, by blocking property sets (a legacy game's CRTC too). 0 when
+ * the CRTC took it. */
+int tp_colour_set_locked(uint32_t crtc);
 void tp_colour_bfi_forget_locked(void);
 /* With tp_g.lock held: the hook's own state on the game's CRTC goes with its device or its lease (Refresh
  * Rate Lock's blob, the colour's, the fd still open), and after a re-target lit the screen, the colour
