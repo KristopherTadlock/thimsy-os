@@ -28,12 +28,6 @@ THIMSY_COG_CONF_OPTS = \
 	-Dcog_dbus_control=user \
 	-Dwayland_weston_direct_display=false
 
-THIMSY_COG_PATCH_DIR = $(BR2_EXTERNAL_THIMSY_PATH)/gpl/patches/thimsy-cog/$(THIMSY_COG_VERSION)
-define THIMSY_COG_APPLY_THIMSY_PATCHES
-	$(APPLY_PATCHES) $(@D) $(THIMSY_COG_PATCH_DIR) \*.patch
-endef
-THIMSY_COG_POST_PATCH_HOOKS += THIMSY_COG_APPLY_THIMSY_PATCHES
-
 define THIMSY_COG_INSTALL_START_AND_MARKER
 	$(INSTALL) -D -m 0755 $(THIMSY_COG_PKGDIR)/cog-start \
 		$(TARGET_DIR)/usr/libexec/thimsy/cog-start

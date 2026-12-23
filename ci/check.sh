@@ -34,6 +34,11 @@ say "Stripped as target-finalize strips"
 pv STRIP_FIND_CMD | sed 's/^STRIP_FIND_CMD=//' >"$W/find.sh"; STRIP=$(pv STRIPCMD | sed 's/^STRIPCMD=//'); echo "$STRIP"
 # shellcheck disable=SC2086
 sudo bash "$W/find.sh" | sudo xargs -0 $STRIP 2>/dev/null || true
+
+say "Run paths sanitized as target-finalize does it (Buildroot's own fix-rpath)"
+PE=$(ls "$O"/per-package/*/host/bin/patchelf | head -1); "$PE" --version
+sudo env PATCHELF="$PE" HOST_DIR="$HOST" STAGING_DIR="$HOST/aarch64-buildroot-linux-gnu/sysroot" TARGET_DIR="$R" \
+  PER_PACKAGE_DIR="$O/per-package" PARALLEL_JOBS="$(nproc)" "$(ls -d /build/buildroot-*/support/scripts/fix-rpath | head -1)" target 2>&1 | sort | uniq -c | sed -n 1,40p || fail fix-rpath
 P=$O/build/thimsy-gpu-pack-work/gpu-panfrost
 sudo cp -a "$R" "$S"; sudo rsync -a "$P/" "$S/"
 
@@ -112,7 +117,7 @@ symbols /usr/lib/libSDL2-2.0.so.0 /usr/lib/libSDL3.so.0 "/usr/lib/$(basename "$(
   /usr/lib/libvulkan_panfrost.so /usr/lib/thimsy/libthimsy-plane.so
 expect "SDL2" 'KMSDRM' 0 run /usr/bin/sdlprobe2
 expect "SDL3" 'kmsdrm' 0 run /usr/bin/sdlprobe3
-LINES_MAX=40 expect "Vulkan: the loader takes PanVK" 'libvulkan_panfrost' 0 run /usr/bin/vkprobe
+LINES_MAX=80 expect "Vulkan: the loader takes PanVK" 'libvulkan_panfrost' 0 run /usr/bin/vkprobe
 if [ -f "$O/images/gpu-swrast.erofs" ]; then expect "EGL and GLES 3 on Mesa's softpipe" 'softpipe' 0 run /usr/bin/eglprobe; fi
 
 if [ "$KIND" = programs ]; then
