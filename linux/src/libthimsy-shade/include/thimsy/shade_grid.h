@@ -102,7 +102,13 @@ int ts_grid_unpack_f32(const float* rgba, size_t row_floats, int width, int heig
 /* A map as glUniformMatrix3fv takes it (column-major, transpose GL_FALSE). */
 void ts_grid_mat3(const pg_affine* a, float out[9]);
 
-/* ---- The GPU passes (GLES 3, the hook's frame context) ---------------------------------------- */
+/* ---- The GPU passes (GLES 3, the hook's frame context) ----------------------------------------
+ *
+ * All of them run on the thread that has the context, and leave their own bindings and state behind. In
+ * a game's context (path S2) the caller saves and restores the game's state, and before the passes puts
+ * away what they do not set: sampler objects on units 0 to 2, pixel pack and unpack buffers, the unpack
+ * row length and skips, rasterizer discard and the sample coverage switches (shade_pass.c's gl_save and
+ * gl_neutral). source_tex is always a texture of the hook's own: its filter and wrap are changed. */
 
 typedef struct ts_grid ts_grid;
 
@@ -130,7 +136,8 @@ const char* ts_grid_error(const ts_grid* g);
  * with tag. want_lines (pg_tracker_wants_lines, as the worker last published it) draws and reads the
  * PG_EXACT_LINES raw lines per axis too; otherwise the four profile rows alone. At most three
  * readbacks are in flight; with three, this frame is not profiled. Returns 1 when a readback was
- * queued. A driver that refuses the readback turns detection off. */
+ * queued. After one the driver refused (no memory for a moment, say) the next 30 frames are not
+ * profiled; four refused in a row turn detection off. */
 int ts_grid_profile(ts_grid* g, unsigned int source_tex, int source_w, int source_h, int want_lines, uint32_t tag);
 
 /* The oldest readback whose fence has signalled, unpacked into horizontal and vertical (with its raw

@@ -20,6 +20,11 @@
  * - The GLES 2 variant: Pass C alone, the same plain crop, no detection and no Pass B.
  * - The passes built at first use: a grid draws the plain crop before Pass A is built, then
  *   profiles; on GLES 3 without float colour buffers it still draws the plain crop (CU-GRID-3).
+ * - A game in a locale with a decimal comma: the detection passes build as in any other.
+ * - A driver without memory for a moment (the __wrap_ functions below refuse the call and raise the
+ *   error): no picture from a texture of another size or from a tap table that was never filled, no
+ *   error left behind, and the grid works again when the memory is back; detection goes off only
+ *   when the refusals go on.
  *
  * THIMSY_GRID_BENCH=1 (make bench-grid-gl) times the GPU passes instead, build 47's against today's,
  * per content type on llvmpipe (CU-GRID-6): Pass A's four rows against its twenty (the raw lines),
@@ -34,6 +39,7 @@
 #include <EGL/eglext.h>
 #include <GLES3/gl3.h>
 
+#include <locale.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -56,6 +62,41 @@ static int s_tests, s_failed;
     } while (0)
 
 #define SIZE 720
+
+/* ---- A driver that refuses (the Makefile's GRID_GL_WRAP) --------------------------------------- */
+
+static int s_refuse_textures, s_refuse_fences;
+static GLenum s_raised = GL_NO_ERROR;
+
+void __real_glTexImage2D(GLenum target, GLint level, GLint internal, GLsizei w, GLsizei h, GLint border, GLenum format,
+                         GLenum type, const void* pixels);
+void __wrap_glTexImage2D(GLenum target, GLint level, GLint internal, GLsizei w, GLsizei h, GLint border, GLenum format,
+                         GLenum type, const void* pixels);
+GLsync __real_glFenceSync(GLenum condition, GLbitfield flags);
+GLsync __wrap_glFenceSync(GLenum condition, GLbitfield flags);
+GLenum __real_glGetError(void);
+GLenum __wrap_glGetError(void);
+
+/* Refused, the texture keeps the image it had. */
+void __wrap_glTexImage2D(GLenum target, GLint level, GLint internal, GLsizei w, GLsizei h, GLint border, GLenum format,
+                         GLenum type, const void* pixels) {
+    if (s_refuse_textures)
+        s_raised = GL_OUT_OF_MEMORY;
+    else
+        __real_glTexImage2D(target, level, internal, w, h, border, format, type, pixels);
+}
+
+GLsync __wrap_glFenceSync(GLenum condition, GLbitfield flags) {
+    if (!s_refuse_fences) return __real_glFenceSync(condition, flags);
+    s_raised = GL_OUT_OF_MEMORY;
+    return 0;
+}
+
+GLenum __wrap_glGetError(void) {
+    const GLenum raised = s_raised;
+    s_raised = GL_NO_ERROR;
+    return raised != GL_NO_ERROR ? raised : __real_glGetError();
+}
 
 static int egl_up(void) {
     PFNEGLGETPLATFORMDISPLAYEXTPROC get_platform_display =
@@ -561,6 +602,31 @@ done:
     free(py);
 }
 
+/* ---- A game in a locale with a decimal comma --------------------------------------------------- */
+
+/* The hook's shaders are built inside the game's process: a Qt game with System Language on German
+ * runs in de_DE. */
+static void test_comma_locale(const ts_gl_caps* caps) {
+    char err[512] = "";
+    ts_grid* g;
+    GLuint tex;
+    if (setlocale(LC_NUMERIC, "de_DE.UTF-8") == NULL || strcmp(localeconv()->decimal_point, ",") != 0) {
+        /* scripts/ci_host_libraries.sh makes German for GitHub's runners: there the case must run. */
+        const char* ci = getenv("GITHUB_ACTIONS");
+        setlocale(LC_NUMERIC, "C");
+        CHECK(ci == NULL || strcmp(ci, "true") != 0, "no locale with a decimal comma on a CI runner");
+        printf("grid_gl_test: de_DE.UTF-8 is not installed; the locale case was not run\n");
+        return;
+    }
+    g = ts_grid_create(caps, err, sizeof(err));
+    tex = texture_rgba(SIZE, SIZE, NULL);
+    CHECK(g != NULL && ts_grid_profile(g, tex, SIZE, SIZE, 0, 5) && ts_grid_detects(g),
+          "a comma locale: Pass A builds and is queued (%s)", g ? ts_grid_error(g) : err);
+    setlocale(LC_NUMERIC, "C");
+    glDeleteTextures(1, &tex);
+    if (g) ts_grid_destroy(g);
+}
+
 /* ---- The GPU passes' cost, build 47's against today's (THIMSY_GRID_BENCH=1) -------------------- */
 
 static double now_ms(void) {
@@ -768,6 +834,90 @@ static void bench(const char* dir, const ts_gl_caps* caps) {
     ts_grid_destroy(g);
 }
 
+/* ---- A driver without memory for a moment ------------------------------------------------------ */
+
+/* Sharpen Pixels' plan for a bilinear picture of nw x nh pixels over the whole frame. */
+static int bilinear_plan(int nw, int nh, ts_grid_plan* plan) {
+    ts_settings s;
+    pg_axis_lock lx, ly;
+    memset(&s, 0, sizeof(s));
+    s.enabled = 1;
+    s.crop_reconstruct = 1;
+    s.type = GS_TYPE_4X3_CROPPED;
+    pg_axis_lock_init(&lx);
+    pg_axis_lock_init(&ly);
+    lx.locked = ly.locked = 1;
+    lx.grid.type = ly.grid.type = PG_BILINEAR;
+    lx.grid.origin = ly.grid.origin = 0.0;
+    lx.grid.s = (double)SIZE / nw;
+    lx.grid.n = nw;
+    ly.grid.s = (double)SIZE / nh;
+    ly.grid.n = nh;
+    return ts_grid_plan_make(TS_GRID_SHARPEN, &s, 0, SIZE, SIZE, &lx, &ly, plan) && plan->plan.reconstruct;
+}
+
+#define SOON 60 /* frames within which the grid must have tried again */
+
+static void test_refusals(const ts_gl_caps* caps) {
+    static ts_grid_plan coarse, other, fine;
+    unsigned char* picture = generated_frame(0, 0, 0);
+    char err[512] = "";
+    ts_grid* g = ts_grid_create(caps, err, sizeof(err));
+    GLuint tex = 0, recon = 0;
+    int i;
+    CHECK(picture != NULL && g != NULL, "refusals: the grid (%s)", err);
+    if (picture == NULL || g == NULL) goto done;
+    CHECK(bilinear_plan(256, 224, &coarse) && coarse.plan.recon_x.mode == 2 && bilinear_plan(320, 240, &other) &&
+              other.plan.recon_x.mode == 2 && bilinear_plan(512, 448, &fine) && fine.plan.recon_x.mode == 3,
+          "refusals: the plans");
+    tex = texture_rgba(SIZE, SIZE, picture);
+
+    /* Pass B's target at a new size: the texture still has the old one, and is not used for it. */
+    CHECK(ts_grid_reconstruct(g, tex, &coarse, 0) != 0, "refusals: Pass B draws");
+    s_refuse_textures = 1;
+    CHECK(ts_grid_reconstruct(g, tex, &other, 0) == 0, "a refused target is not drawn at the old size");
+    CHECK(glGetError() == GL_NO_ERROR, "a refused target leaves no error for the shader pass");
+    s_refuse_textures = 0;
+    CHECK(ts_grid_reconstruct(g, tex, &coarse, 0) != 0, "Pass B draws again after a refused target");
+
+    /* A tap table: not taken as made, and made once there is memory. */
+    s_refuse_textures = 1;
+    CHECK(ts_grid_reconstruct(g, tex, &fine, 0) == 0, "a refused tap table is not drawn from");
+    CHECK(glGetError() == GL_NO_ERROR, "a refused tap table leaves no error for the shader pass");
+    s_refuse_textures = 0;
+    for (i = 0; recon == 0 && i < SOON; i++) recon = ts_grid_reconstruct(g, tex, &fine, 0);
+    CHECK(recon != 0, "a refused tap table is made again");
+    if (recon) {
+        ts_grid* fresh = ts_grid_create(caps, err, sizeof(err));
+        const GLuint want_tex = fresh ? ts_grid_reconstruct(fresh, tex, &fine, 0) : 0;
+        unsigned char* got = read_texture(recon, 512, 448);
+        unsigned char* want = want_tex ? read_texture(want_tex, 512, 448) : NULL;
+        CHECK(got && want && memcmp(got, want, (size_t)512 * 448 * 4) == 0,
+              "after a refused tap table Pass B's picture is a new grid's");
+        free(got);
+        free(want);
+        if (fresh) ts_grid_destroy(fresh);
+    }
+
+    /* Pass A: one refusal is not the end of detection, refusals that go on are. */
+    s_refuse_fences = 1;
+    CHECK(ts_grid_profile(g, tex, SIZE, SIZE, 0, 1) == 0 && ts_grid_detects(g), "one refused readback: still detecting");
+    CHECK(glGetError() == GL_NO_ERROR, "a refused readback leaves no error for the shader pass");
+    s_refuse_fences = 0;
+    for (i = 0; i < SOON && !ts_grid_profile(g, tex, SIZE, SIZE, 0, 2); i++) {
+    }
+    CHECK(i < SOON, "a refused readback is tried again");
+    s_refuse_fences = 1;
+    for (i = 0; i < 10 * SOON && ts_grid_detects(g); i++) ts_grid_profile(g, tex, SIZE, SIZE, 0, 3);
+    CHECK(!ts_grid_detects(g) && strstr(ts_grid_error(g), "fence") != NULL, "a driver that never does it: off (%s)",
+          ts_grid_error(g));
+done:
+    s_refuse_textures = s_refuse_fences = 0;
+    if (tex) glDeleteTextures(1, &tex);
+    if (g) ts_grid_destroy(g);
+    free(picture);
+}
+
 int main(void) {
     static const struct {
         const char* name;
@@ -800,6 +950,8 @@ int main(void) {
     for (i = 0; i < sizeof(kCases) / sizeof(kCases[0]); i++) run_case(dir, kCases[i].name, kCases[i].crop_y, &caps);
     test_flip_and_es2(&caps);
     test_first_use(&caps);
+    test_comma_locale(&caps);
+    test_refusals(&caps);
     printf("grid_gl_test: %d checks, %d failed\n", s_tests, s_failed);
     return s_failed ? 1 : 0;
 }
