@@ -675,6 +675,21 @@ class Scratch(unittest.TestCase):
         self.build()
         self.assertEqual(self.check()[0], 0)
 
+    def test_fragment_file_nobody_reads(self):
+        # Only *.fragment right in features/ is merged: the package would be in no image.
+        self.build()
+        for name in ("features/foo.frag", "features/foo.fragment.txt", "features/audio/foo.fragment",
+                     "extra/foo.fragment", "foo.config"):
+            with self.subTest(name=name):
+                self.write("configs/fragments/" + name, "BR2_PACKAGE_THIMSY_FOO=y\n")
+                code, _, err = self.check()
+                self.assertEqual(code, 1)
+                self.assertIn("configs/fragments/%s is in no target" % name, err)
+                (self.dir / "configs/fragments" / name).unlink()
+        for name in ("features/README.md", "features/.foo.fragment.swp", "features/foo.fragment~"):
+            self.write("configs/fragments/" + name, "x\n")
+        self.assertEqual(self.check()[0], 0)
+
     def test_target_kinds(self):
         # A tier under a mistyped kind takes no features fragment: an image without its emulators.
         self.targets["t_dev"]["kind"] = "teir"
@@ -686,19 +701,88 @@ class Scratch(unittest.TestCase):
         self.assertIn("t_dev: kind must be tier or hw, not 'teir'", err)
         self.assertIn("t_hw: sdk_from must name a tier target, not 't_hw'", err)
 
-    def test_malformed_path(self):
-        # Buildroot passes over a patch folder that does not exist without a word.
-        self.fragments["pkgs"] += 'BR2_GLOBAL_PATCH_DIR="$(BR2_EXTERNAL_THIMSY_PATH)gpl/patches"\n'
-        self.build()
+    def test_targets_json_mistakes(self):
+        # Each of these was read as something else: published, a target without fragments or
+        # without its emulators, the settings of one fragment written twice, a file outside linux/.
+        good = {"kind": "tier", "fragments": ["base", "pkgs", "dev"]}
+        for change, message in (
+                ({"publish": "false"}, "t_dev: publish must be true or false, not 'false'"),
+                ({"fragments": "base"}, "t_dev: fragments must be a list"),
+                ({"fragments": []}, "t_dev: fragments must be a list"),
+                ({"fragments": ["base", "../other/x.fragment"]}, "t_dev: fragments must be a list"),
+                ({"fragments": ["base", "/x.fragment"]}, "t_dev: fragments must be a list"),
+                ({"fragments": ["base", "pkgs", "base"]}, "t_dev: names the fragment base twice"),
+                ({"fragments": ["base", "pkgs", "configs/fragments/pkgs.fragment"]},
+                 "t_dev: names the fragment pkgs twice"),
+                ({"kind": None}, "t_dev: kind must be tier or hw, not None"),
+                ({"fragment": ["dev"]}, "t_dev: unknown key fragment")):
+            with self.subTest(change=change):
+                self.targets["t_dev"] = dict(good, **change)
+                self.build(generate=False)
+                for mode in ("--check", "--list", "--info=t_dev", "--build=t_dev"):
+                    code, out, err = run_main("--linux", str(self.dir), mode)
+                    self.assertEqual((code, out), (1, ""), mode)
+                    self.assertIn(message, err)
+        for text in ('[]', '{}', '{"targets": []}', '{"targets": {"t_dev": "base"}}'):
+            with self.subTest(text=text):
+                self.write("configs/targets.json", text)
+                self.assertEqual(self.check()[0], 1)
+
+    def test_targets_json_with_a_key_twice(self):
+        # A merge can leave both sides' target: json takes the last and says nothing.
+        self.build(generate=False)
+        text = (self.dir / "configs" / "targets.json").read_text(encoding="utf-8")
+        self.write("configs/targets.json",
+                   text.replace('"targets": {', '"targets": {"t_dev": {"kind": "tier", "fragments": ["base"]},'))
         code, _, err = self.check()
         self.assertEqual(code, 1)
-        self.assertIn("malformed path in BR2_GLOBAL_PATCH_DIR", err)
+        self.assertIn("there twice in one object: t_dev", err)
+
+    def test_shared_fragment_named_by_its_path(self):
+        # It is the same fragment: the flavour's features join it.
+        self.targets["t_dev"]["fragments"] = ["base", "pkgs", "configs/fragments/dev.fragment"]
+        self.feature("tool", "# tiers: dev\nBR2_SOMETHING_DEV=y\n")
+        code, err = self.build()
+        self.assertEqual(code, 0, err)
+        self.assertIn("BR2_SOMETHING_DEV=y", self.build_text("t_dev"))
+        self.assertNotIn("BR2_SOMETHING_DEV", self.build_text("t_release"))
+
+    def test_malformed_path(self):
+        # Buildroot passes over a patch folder that does not exist without a word.
+        pkgs = self.fragments["pkgs"]
+        for path in ("$(BR2_EXTERNAL_THIMSY_PATH)gpl/patches", "$(BR2_EXTERNAL_THIMSY)/gpl/patches",
+                     "$(BR2_EXTERNAL)/gpl/patches"):
+            with self.subTest(path=path):
+                self.fragments["pkgs"] = pkgs + 'BR2_GLOBAL_PATCH_DIR="%s"\n' % path
+                self.build()
+                code, _, err = self.check()
+                self.assertEqual(code, 1)
+                self.assertIn("malformed path in BR2_GLOBAL_PATCH_DIR", err)
 
     def test_unsourced_package(self):
         self.write("package/thimsy-bar/Config.in", 'config BR2_PACKAGE_THIMSY_BAR\n\tbool "bar"\n')
         self.build()
         code, _, err = self.check()
         self.assertIn("package/thimsy-bar/Config.in is not sourced", err)
+
+    def test_unsourced_package_of_the_gpl_tree(self):
+        # gpl/package/Config.in is written by hand: without its line there the option does not exist.
+        foo = 'config BR2_PACKAGE_THIMSY_COG\n\tbool "cog"\n'
+        line = 'source "$BR2_EXTERNAL_THIMSY_PATH/%s/Config.in"\n'
+        top = (self.dir / "Config.in").read_text(encoding="utf-8")
+        self.write("Config.in", top + line % "gpl/package")
+        self.write("gpl/package/Config.in", "# nothing\n")
+        self.write("gpl/package/thimsy-cog/Config.in", foo)
+        self.fragments["pkgs"] += "BR2_PACKAGE_THIMSY_COG=y\n"
+        self.build()
+        code, _, err = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn("gpl/package/thimsy-cog/Config.in is not sourced", err)
+        self.assertIn("BR2_PACKAGE_THIMSY_COG is not defined in any Config.in", err)
+        self.write("gpl/package/Config.in", line % "gpl/package/thimsy-cog")
+        self.assertEqual(self.check()[0], 0)
+        self.write("gpl/package/Config.in", line % "gpl/package/thimsy-cog" + line % "gpl/package/gone")
+        self.assertIn("gpl/package/Config.in:2 sources a missing file: gpl/package/gone/Config.in", self.check()[2])
 
     def test_libthimsy_packages_sit_in_the_thimsy_menu(self):
         # CU-SHADER-PKG-9: libthimsy, libthimsy-* and thimsy-* under "Thimsy"; libretro-*
@@ -745,6 +829,13 @@ class Scratch(unittest.TestCase):
         del self.pending["generated/x/defconfig.fragment"]
         self.build(generate=False)
         self.assertEqual(self.check()[0], 1)
+        # Written at last: still named by its target, and the entry can go.
+        self.pending = {"generated/x/defconfig.fragment": "Phase 2a"}
+        self.write("generated/x/defconfig.fragment", "BR2_SOMETHING=y\n")
+        self.build()
+        code, _, err = self.check("-v")
+        self.assertEqual(code, 0, err)
+        self.assertIn("generated/x/defconfig.fragment exists now; drop it from pending_paths", err)
 
     def test_check_finds_stale_and_orphan_defconfigs(self):
         self.build()
@@ -778,6 +869,12 @@ class Scratch(unittest.TestCase):
         self.build()
         code, _, err = self.check()
         self.assertIn("t_hw is published but its SDK comes from t_dev", err)
+        # Neither side naming a version is no agreement.
+        self.fragments["base"] = self.fragments["base"].replace("BR2_GCC_VERSION_14_X=y\n", "\n")
+        self.fragments["hw"] = self.fragments["hw"].replace("BR2_TOOLCHAIN_EXTERNAL_GCC_13=y\n", "\n").replace(
+            "# override: no toolchain of its own\n            # BR2_GCC_VERSION_14_X is not set\n", "\n")
+        self.build()
+        self.assertIn("t_hw states GCC None for its SDK", self.check()[2])
 
     # -- CU-REG-BUILD: package-owned fragments --------------------------------
 
@@ -858,6 +955,19 @@ class Scratch(unittest.TestCase):
                 self.assertEqual(code, 1)
                 self.assertIn(message, err)
 
+    def test_tiers_line_written_wrong(self):
+        # It is only a comment then: the dev tool would go into every release.
+        for line in ("# tier: dev", "# Tiers: dev", "# tiers = dev", "# tiers : dev", "## tiers: dev", "# tiers dev"):
+            with self.subTest(line=line):
+                self.feature("tool", line + "\nBR2_SOMETHING=y\n")
+                self.build()
+                code, _, err = self.check()
+                self.assertEqual(code, 1)
+                self.assertIn("tool.fragment:1: write '# tiers: dev'", err)
+        self.feature("tool", "# For every\n# tier the dev and release images are built from.\nBR2_SOMETHING=y\n")
+        self.build()
+        self.assertEqual(self.check()[0], 0)
+
     def test_feature_changing_a_value_needs_override(self):
         self.feature("bad", "# BR2_aarch64 is not set\n")
         self.build()
@@ -889,6 +999,21 @@ class Scratch(unittest.TestCase):
                 self.assertIn("(%s=y)" % sym, err)
         self.feature("console", "# tiers: dev\nBR2_PACKAGE_STRACE=y\n")
         self.build()
+        self.assertEqual(self.check()[0], 0)
+
+    def test_what_dev_fragment_turns_on_stays_in_the_dev_images(self):
+        self.fragments["dev"] = (textwrap.dedent(self.fragments["dev"])
+                                 + "BR2_PACKAGE_LIBDRM_INSTALL_TESTS=y\nBR2_PACKAGE_ANDROID_TOOLS=y\n")
+        self.feature("gpu", "BR2_PACKAGE_LIBDRM_INSTALL_TESTS=y\n")
+        self.build()
+        code, _, err = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn("t_release (marked publish): BR2_PACKAGE_LIBDRM_INSTALL_TESTS=y "
+                      "(configs/fragments/features/gpu.fragment:1) is for development images", err)
+        self.assertNotIn("t_dev (", err)
+        self.feature("gpu", "# tiers: dev\nBR2_PACKAGE_LIBDRM_INSTALL_TESTS=y\n")
+        # USB Debugging's own fragment needs the package adbd is in.
+        self.feature("adbd", "BR2_PACKAGE_ANDROID_TOOLS=y\nBR2_PACKAGE_ANDROID_TOOLS_ADBD=y\n")
         self.assertEqual(self.check()[0], 0)
 
     def test_adbd_only_from_the_usb_debugging_fragment(self):
@@ -968,6 +1093,17 @@ class Scratch(unittest.TestCase):
         self.assertEqual(self.kernel_errors(a="CONFIG_A=y\n", b="CONFIG_B=y\n# CONFIG_A is not set\n"),
                          ["board/fam/linux.d/b.fragment:2: CONFIG_A is n here and y at "
                           "board/fam/linux.d/a.fragment:1"])
+
+    def test_kernel_fragment_nobody_reads(self):
+        # Buildroot gets linux.d's *.fragment only: the driver would be missing.
+        for name in ("wifi.config", "wifi/a.fragment"):
+            with self.subTest(name=name):
+                self.write("board/fam/linux.d/README.md", "Not a fragment.\n")
+                self.write("board/fam/linux.d/" + name, "CONFIG_A=y\n")
+                self.assertEqual(defconfig.kernel_fragment_problems(self.dir),
+                                 ["board/fam/linux.d/%s: not read: a kernel fragment is "
+                                  "board/fam/linux.d/<name>.fragment" % name])
+                (self.dir / "board/fam/linux.d" / name).unlink()
 
     def test_kernel_option_the_kernel_does_not_offer(self):
         # ROCKNIX's RK3566 config has SND_DRIVERS off, so SND_ALOOP=m was dropped and Bluetooth
