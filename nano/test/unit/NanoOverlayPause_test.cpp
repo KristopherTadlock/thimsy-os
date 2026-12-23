@@ -9,6 +9,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <map>
 #include <string>
 #include <vector>
@@ -474,6 +475,10 @@ class FakeDrivers : public Drivers {
         auto it = undos.find(d);
         return it == undos.end() ? Sent::kOk : it->second;
     }
+    void undoLater(Driver d, const Target& t, int64_t madeNs) override {
+        calls.push_back(std::string("later ") + driverName(d) + " " + who(t) +
+                        (madeNs ? " @" + std::to_string(madeNs) : std::string()));
+    }
     void waitInFront(const std::string& p) override { calls.push_back("front " + p); }
     void waitGone(const Target& t) override { calls.push_back("gone " + who(t)); }
     void close(const Target& t, int64_t) override { calls.push_back("close " + who(t)); }
@@ -879,22 +884,28 @@ TEST(OverlayPauseWorker, AResumeOfARunningAppSendsNothing) {
 
 TEST(OverlayPauseWorker, ASuspendWithNoAnswerStillGetsItsResume) {
     // system_server did not answer the suspend in time: the call may still land, so the app counts as
-    // held and the resume that dismissing the menu makes is sent, not dropped.
+    // held and the resume that dismissing the menu makes is sent, not dropped. A resume with no answer is
+    // sent again until it has one. It may have run by the next raise, so that raise suspends the app
+    // again: taken as still frozen, the game would run on under the menu.
     FakeDrivers d;
     d.engages[Driver::kAppCtl] = Sent::kUnknown;
     PauseWorker w(d);
     EXPECT_EQ(Outcome::kPaused, w.handle(pauseReq(pkg("a.b"))).what);
     EXPECT_TRUE(w.held());
     d.calls.clear();
-    // A resume with no answer leaves it counted as frozen: the next hide tries again.
     d.undos[Driver::kAppCtl] = Sent::kUnknown;
-    EXPECT_EQ(Outcome::kStillPaused, w.handle(req(Kind::kResume)).what);
-    EXPECT_TRUE(w.held());
-    EXPECT_EQ(Outcome::kNothing, w.handle(pauseReq(pkg("a.b"))).what);   // the next raise: no second suspend
+    Request resume = req(Kind::kResume);
+    resume.madeNs = 20;   // sent again as made then: a suspend made since wins over it
+    EXPECT_EQ(Outcome::kStillPaused, w.handle(resume).what);
+    EXPECT_TRUE(w.held());                      // the next hide tries again
+    EXPECT_FALSE(w.heldTarget(pkg("a.b")));     // but the overlay may ask for the suspend again
+    EXPECT_EQ(Outcome::kPaused, w.handle(pauseReq(pkg("a.b"))).what);
+    EXPECT_TRUE(w.heldTarget(pkg("a.b")));
     d.undos[Driver::kAppCtl] = Sent::kOk;
     EXPECT_EQ(Outcome::kResumed, w.handle(req(Kind::kResume)).what);
     EXPECT_FALSE(w.held());
-    EXPECT_EQ(d.calls, (std::vector<std::string>{"undo appctl a.b", "undo appctl a.b", "forget appctl"}));
+    EXPECT_EQ(d.calls, (std::vector<std::string>{"undo appctl a.b @20", "later appctl a.b @20", "choice a.b",
+                                                 "engage appctl a.b", "undo appctl a.b", "forget appctl"}));
 }
 
 TEST(OverlayPauseWorker, AFailedSuspendLeavesItRunningAndAFailedResumeLeavesItFrozen) {
@@ -1020,7 +1031,7 @@ TEST(OverlayPauseWorker, TheClockStandsAsideWhileTheMenuFreezesTheGame) {
     PauseWorker w(d);
     w.handle(pauseReq(pkg("g"), kReasonMenu));
     d.calls.clear();
-    EXPECT_EQ(Outcome::kNothing, w.handle(pauseReq(pkg("g"))).what);
+    EXPECT_EQ(Outcome::kNothing, w.handle(pauseReq(pkg("g"), kReasonMenu | kReasonClock)).what);
     EXPECT_EQ(Outcome::kNothing, w.handle(pauseReq(pkg("g"), kReasonMenu)).what);   // the clock goes
     EXPECT_TRUE(d.calls.empty());
     EXPECT_EQ(Driver::kAppCtl, w.menuDriver());
@@ -1311,8 +1322,8 @@ TEST(SecondPad, EverythingElseIsAsBefore) {
 
 TEST(SuspendRetry, NotFrozenIsARetryForASuspendOnly) {
     EXPECT_EQ(Sent::kRetry, sentOutcome(AppCtlOp::kSuspend, status::kNotFrozen));
-    EXPECT_NE(Sent::kRetry, sentOutcome(AppCtlOp::kResume, status::kNotFrozen));
-    EXPECT_NE(Sent::kRetry, sentOutcome(AppCtlOp::kTerminate, status::kNotFrozen));
+    EXPECT_EQ(Sent::kFailed, sentOutcome(AppCtlOp::kResume, status::kNotFrozen));
+    EXPECT_EQ(Sent::kFailed, sentOutcome(AppCtlOp::kTerminate, status::kNotFrozen));
     EXPECT_EQ(Sent::kOk, sentOutcome(AppCtlOp::kSuspend, status::kOk));
     EXPECT_EQ(Sent::kUnknown, sentOutcome(AppCtlOp::kSuspend, status::kTimedOut));
     EXPECT_EQ(200, suspendRetryDelayMs(0));
@@ -1331,4 +1342,267 @@ TEST(SuspendRetry, CloseKeyNamesForTheLogs) {
     EXPECT_STREQ("Back", closeKeyName(158));
     EXPECT_STREQ("L2", closeKeyName(0x138));
     EXPECT_STREQ("other", closeKeyName(9999));
+}
+
+// The service's answers by number, as they come over binder (tests/unit/test_nano_app_control.py holds the
+// names to system_server's): what each one makes of a suspend, a resume and a close.
+TEST(SuspendRetry, EveryAnswerOfTheServiceEndsEachRequestAsItShould) {
+    struct Row {
+        int status;
+        Sent suspend, resume, terminate;
+    };
+    const Row rows[] = {
+        {0, Sent::kOk, Sent::kOk, Sent::kOk},
+        {1, Sent::kOk, Sent::kFailed, Sent::kFailed},         // partly frozen: held; partly thawed: not let go
+        {2, Sent::kFailed, Sent::kFailed, Sent::kFailed},     // unsupported
+        {3, Sent::kFailed, Sent::kFailed, Sent::kFailed},     // refused
+        {4, Sent::kFailed, Sent::kOk, Sent::kOk},             // not running
+        {5, Sent::kFailed, Sent::kFailed, Sent::kFailed},     // denied
+        {6, Sent::kFailed, Sent::kOk, Sent::kFailed},         // a later request won: nothing left to resume
+        {7, Sent::kRetry, Sent::kFailed, Sent::kFailed},      // nothing frozen, binder busy
+        {-1, Sent::kFailed, Sent::kFailed, Sent::kFailed},    // no service
+        {-2, Sent::kUnknown, Sent::kUnknown, Sent::kUnknown}, // no answer in time: it may still land
+        {-3, Sent::kUnknown, Sent::kUnknown, Sent::kUnknown}, // the call failed on the way
+    };
+    for (const Row& r : rows) {
+        EXPECT_EQ(r.suspend, sentOutcome(AppCtlOp::kSuspend, r.status)) << r.status;
+        EXPECT_EQ(r.resume, sentOutcome(AppCtlOp::kResume, r.status)) << r.status;
+        EXPECT_EQ(r.terminate, sentOutcome(AppCtlOp::kTerminate, r.status)) << r.status;
+    }
+}
+
+// ---- a close of another game, and what lets a scheduled suspend go ----
+
+TEST(OverlayPauseQueue, ACloseOfAnotherGameTakesNothingFromTheRest) {
+    // A main screen change's resume of g still waits when Close App closes the app in front of it: g runs
+    // again. Dropped with the close, it stayed frozen with nothing left to wake it.
+    Request named = req(Kind::kResume);
+    named.target = pkg("g");
+    for (const Request& r : {named, req(Kind::kResume), req(Kind::kLetRun)}) {
+        FakeDrivers d;
+        PauseWorker w(d);
+        PauseQueue q;
+        q.post(pauseReq(pkg("g")));
+        drain(q, w);
+        d.calls.clear();
+        q.post(r);
+        q.post(closeReq(pkg("other")));
+        drain(q, w);
+        EXPECT_EQ(d.calls, (std::vector<std::string>{"undo appctl g", "forget appctl", "close other"}));
+        EXPECT_FALSE(w.held());
+    }
+    // And a pause of g is still made: dropped, g ran on under its menu.
+    FakeDrivers d;
+    PauseWorker w(d);
+    PauseQueue q;
+    q.post(pauseReq(pkg("g")));
+    q.post(closeReq(pkg("other")));
+    drain(q, w);
+    EXPECT_EQ(d.calls, (std::vector<std::string>{"choice g", "engage appctl g", "close other"}));
+    EXPECT_TRUE(w.heldTarget(pkg("g")));
+}
+
+namespace {
+// Each request that may meet a scheduled suspend of g, and whether it cancels it.
+struct Canceller {
+    const char* name;
+    Request request;
+    bool cancels;
+};
+std::vector<Canceller> cancellers() {
+    Request resumeOther = req(Kind::kResume);
+    resumeOther.target = pkg("other");
+    return {
+        {"resume", req(Kind::kResume), true},
+        {"abandon, exit key", req(Kind::kAbandon, true), true},   // g reads its exit key: never frozen now
+        {"let run", req(Kind::kLetRun), true},                    // g saves
+        {"close", closeReq(pkg("g")), true},
+        {"pause of another game", pauseReq(pkg("other")), true},
+        {"resume of another game", resumeOther, false},
+        {"close of another game", closeReq(pkg("other")), false},
+        {"wait", req(Kind::kWait), false},
+    };
+}
+}  // namespace
+
+TEST(OverlayPauseQueue, WhatLetsTheGameGoCancelsItsScheduledSuspend) {
+    for (const Canceller& c : cancellers()) {
+        FakeDrivers d;
+        d.engages[Driver::kAppCtl] = Sent::kRetry;
+        PauseWorker w(d);
+        PauseQueue q;
+        const uint64_t pause = q.post(pauseReq(pkg("g")));
+        const PauseQueue::Next n = q.take(w.remembers(), 0);
+        const Outcome o = w.handle(n.request);
+        ASSERT_TRUE(q.scheduleRetry(n, o.retryRequest, 200)) << c.name;
+        q.post(c.request);
+        EXPECT_EQ(c.cancels, q.done(pause)) << c.name;
+        EXPECT_EQ(!c.cancels, q.retryTarget() == pkg("g")) << c.name;
+    }
+}
+
+TEST(OverlayPauseQueue, ASuspendIsNotScheduledAgainOnceTheGameIsLetGo) {
+    // The menu closes while the worker is still trying to freeze the game: the try comes back with
+    // nothing frozen and is not scheduled behind the resume, or the game would freeze after its menu.
+    for (const Canceller& c : cancellers()) {
+        FakeDrivers d;
+        d.engages[Driver::kAppCtl] = Sent::kRetry;
+        PauseWorker w(d);
+        PauseQueue q;
+        const uint64_t pause = q.post(pauseReq(pkg("g")));
+        const PauseQueue::Next n = q.take(w.remembers(), 0);
+        q.post(c.request);   // while the worker is in handle()
+        const Outcome o = w.handle(n.request);
+        EXPECT_EQ(!c.cancels, q.scheduleRetry(n, o.retryRequest, 200)) << c.name;
+        EXPECT_EQ(c.cancels, q.done(pause)) << c.name;
+        if (!c.cancels) continue;
+        d.engages.clear();
+        d.calls.clear();
+        drain(q, w);
+        EXPECT_EQ(0, std::count(d.calls.begin(), d.calls.end(), "engage appctl g")) << c.name;
+        EXPECT_FALSE(w.heldTarget(pkg("g"))) << c.name;
+    }
+}
+
+// ---- an undo that failed or had no answer ----
+
+TEST(OverlayPauseWorker, ARaiseAfterAFailedResumeKeepsTheOldHoldWhenTheSuspendIsRefused) {
+    FakeDrivers d;
+    PauseWorker w(d);
+    w.handle(pauseReq(pkg("g")));
+    d.undos[Driver::kAppCtl] = Sent::kFailed;
+    w.handle(req(Kind::kResume));
+    d.engages[Driver::kAppCtl] = Sent::kFailed;
+    EXPECT_EQ(Outcome::kLeftRunning, w.handle(pauseReq(pkg("g"))).what);
+    EXPECT_TRUE(w.held());   // it may still be frozen by the first: this raise's hide resumes it
+    d.undos.clear();
+    EXPECT_EQ(Outcome::kResumed, w.handle(req(Kind::kResume)).what);
+    EXPECT_FALSE(w.held());
+}
+
+TEST(OverlayPauseWorker, AKeptGameWhoseResumeHadNoAnswerIsNotForgotten) {
+    // Keep Running in Background under a launch from the overlay: forgotten, it stayed frozen behind the
+    // next app. The resume is sent again, and the next raise tries once more.
+    FakeDrivers d;
+    PauseWorker w(d);
+    w.handle(pauseReq(pkg("g")));
+    d.undos[Driver::kAppCtl] = Sent::kUnknown;
+    d.calls.clear();
+    EXPECT_EQ(Outcome::kStillPaused, w.handle(req(Kind::kAbandon, false, true)).what);
+    EXPECT_EQ(d.calls, (std::vector<std::string>{"undo appctl g", "later appctl g"}));
+    EXPECT_TRUE(w.held());
+    d.undos.clear();
+    d.calls.clear();
+    w.handle(pauseReq(pkg("next")));
+    EXPECT_EQ(d.calls, (std::vector<std::string>{"undo appctl g", "forget appctl", "choice next", "engage appctl next"}));
+}
+
+TEST(OverlayPauseWorker, AThawBeforeTheExitKeyWithNoAnswerIsSentAgain) {
+    // The game is asked to save and quit: it can only once it is thawed. The hold ends with it.
+    FakeDrivers d;
+    PauseWorker w(d);
+    w.handle(pauseReq(pkg("g")));
+    d.undos[Driver::kAppCtl] = Sent::kUnknown;
+    d.calls.clear();
+    EXPECT_EQ(Outcome::kLeftForClose, w.handle(req(Kind::kAbandon, true)).what);
+    EXPECT_EQ(d.calls, (std::vector<std::string>{"undo appctl g", "later appctl g", "forget appctl"}));
+    EXPECT_FALSE(w.held());
+}
+
+TEST(OverlayPauseWorker, ALetRunWithNoAnswerIsNotFrozenAgainByTheClock) {
+    // The thaw may land while the game saves: a change of the clock's reason does not freeze it again.
+    FakeDrivers d;
+    PauseWorker w(d);
+    w.handle(pauseReq(pkg("g")));
+    d.undos[Driver::kAppCtl] = Sent::kUnknown;
+    EXPECT_EQ(Outcome::kStillPaused, w.handle(req(Kind::kLetRun)).what);
+    d.calls.clear();
+    w.handle(pauseReq(pkg("g"), kReasonMenu | kReasonClock));
+    w.handle(pauseReq(pkg("g"), kReasonMenu));
+    EXPECT_TRUE(d.calls.empty());
+    // The menu's close still resumes it.
+    d.undos.clear();
+    EXPECT_EQ(Outcome::kResumed, w.handle(req(Kind::kResume)).what);
+    EXPECT_FALSE(w.held());
+}
+
+// ---- a close ends every hold on the game ----
+
+TEST(OverlayPauseWorker, ACloseEndsTheClocksHoldToo) {
+    FakeDrivers d;
+    PauseWorker w(d);
+    w.handle(pauseReq(pkg("g"), kReasonClock));
+    w.handle(pauseReq(pkg("g"), kReasonClock | kReasonMenu));
+    d.calls.clear();
+    w.handle(closeReq(pkg("other")));   // another game's: g's holds stand
+    EXPECT_EQ(d.calls, (std::vector<std::string>{"close other"}));
+    EXPECT_TRUE(w.rearmDue());
+    d.calls.clear();
+    w.handle(closeReq(pkg("g")));
+    EXPECT_EQ(d.calls, (std::vector<std::string>{"close g", "forget appctl", "gone g", "undo lifecycle g",
+                                                 "forget lifecycle"}));
+    EXPECT_FALSE(w.held());
+}
+
+TEST(OverlayPauseQueue, ACloseThatTakesOverAResumeLeavesNoPauseActivityBehind) {
+    // The clock has let the game go and its resume still waits when the game is closed. The overlay holds
+    // nothing any more, so no abandon follows the close: the close itself ends the pause activity, which
+    // was started again every 30 s for a game that was gone.
+    FakeDrivers d;
+    PauseWorker w(d);
+    PauseQueue q;
+    q.post(pauseReq(pkg("g"), kReasonClock));
+    drain(q, w);
+    d.calls.clear();
+    q.post(req(Kind::kResume));
+    q.post(closeReq(pkg("g")));
+    drain(q, w);
+    EXPECT_EQ(d.calls, (std::vector<std::string>{"close g", "gone g", "undo lifecycle g", "forget lifecycle"}));
+    EXPECT_FALSE(w.rearmDue());
+}
+
+// ---- the driver, its fallback and the clock when a suspend does not take at once ----
+
+TEST(OverlayPauseWorker, OnlyADefiniteNoTurnsToTheFallback) {
+    // No answer: the freeze may still land, and the pause activity in front of a frozen app would only
+    // queue behind it. Busy: tried again, with the clock standing aside meanwhile.
+    for (Sent answer : {Sent::kUnknown, Sent::kRetry}) {
+        FakeDrivers d;
+        d.choice = choiceFrom("appctl", "lifecycle");
+        d.engages[Driver::kAppCtl] = answer;
+        PauseWorker w(d);
+        Request r = pauseReq(pkg("g"), kReasonMenu | kReasonClock);
+        r.madeNs = 10;
+        const Outcome o = w.handle(r);
+        EXPECT_EQ(d.calls, (std::vector<std::string>{"choice g", "engage appctl g @10"}));
+        EXPECT_EQ(answer == Sent::kRetry, o.retry);
+        if (o.retry) {
+            EXPECT_EQ(10, o.retryRequest.madeNs);   // as first made: a resume made since wins
+        }
+    }
+}
+
+TEST(OverlayPauseWorker, AFallbackThatIsBusyIsTriedAgain) {
+    FakeDrivers d;
+    d.choice = choiceFrom("retroarch_cmd", "appctl");
+    d.engages[Driver::kRetroArchCmd] = Sent::kFailed;   // its port is off
+    d.engages[Driver::kAppCtl] = Sent::kRetry;
+    PauseWorker w(d);
+    const Outcome o = w.handle(pauseReq(pkg("com.retroarch")));
+    ASSERT_TRUE(o.retry);
+    EXPECT_FALSE(w.held());
+    d.engages[Driver::kAppCtl] = Sent::kOk;
+    EXPECT_EQ(Outcome::kPaused, w.handle(o.retryRequest).what);
+    EXPECT_EQ(Driver::kAppCtl, w.menuDriver());
+}
+
+// ---- the mouse under a touch-only raise ----
+
+TEST(DualFocus, OnlyAMenuOrKeyboardTheUserOpenedTakesTheMouse) {
+    for (RaiseKind k : {RaiseKind::QuickMenu, RaiseKind::Applications, RaiseKind::ButtonMap, RaiseKind::PowerHold,
+                        RaiseKind::Keyboard, RaiseKind::ControlCenter})
+        EXPECT_TRUE(raiseTakesMouse(k)) << static_cast<int>(k);
+    // What comes by itself leaves a game played with a mouse its mouse.
+    for (RaiseKind k : {RaiseKind::Prompt, RaiseKind::Toast, RaiseKind::Clock})
+        EXPECT_FALSE(raiseTakesMouse(k)) << static_cast<int>(k);
 }

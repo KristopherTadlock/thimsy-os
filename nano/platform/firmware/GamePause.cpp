@@ -123,7 +123,8 @@ constexpr int kFrontWaitMs = 1500;   // the game back in front after the finish,
 constexpr int kGoneWaitMs = 3000;    // the closing game's processes ending, before the finish
 constexpr int kAbandonWaitMs = kGoneWaitMs + 3000;   // and the am calls around it
 constexpr int kAppCtlCallMs = 1500;  // one thimsy_app_control call (nano-144's client worker)
-constexpr int kCloseWaitMs = kAppCtlCallMs + 3000;   // a terminate, then a force-stop when it had no answer
+// A terminate, then a force-stop when it had no answer, and the game gone before another driver's pause ends.
+constexpr int kCloseWaitMs = kAppCtlCallMs + 3000 + kGoneWaitMs;
 
 // The hotkey profiles' "pause" objects, for overlaypause::choiceForPackage.
 std::vector<overlaypause::ProfilePause> pauseProfiles() {
@@ -550,6 +551,16 @@ class FirmwareGamePause : public nanoplat::GamePause, private overlaypause::Driv
             break;
         }
         return Sent::kOk;
+    }
+
+    // Only system_server can leave an undo unanswered (sentOutcome's kUnknown). Its call may still land,
+    // or never have been sent (too many calls waiting already): the resume is sent again until
+    // system_server answers, so the game does not stay frozen with the menu gone. It carries when it was
+    // made, so a later suspend of the game wins over it.
+    void undoLater(Driver d, const Target& t, int64_t madeNs) override {
+        if (d != Driver::kAppCtl) return;
+        ALOGW("pause: no answer to the resume of %s; sent again until system_server answers", t.pkg.c_str());
+        nanoappctl::resumeWhenAnswering(t.pkg, madeNs);
     }
 
     // Until ActivityManager reports the package's activity resumed again (it has focus, so an exit
