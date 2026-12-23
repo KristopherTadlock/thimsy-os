@@ -332,6 +332,28 @@ jobs:
           name: tools-Windows
           path: out/*
 
+  # Waits for no other job: GitHub cancels one that finds no free Mac for 15 minutes, and with it goes
+  # every job that needs it.
+  app-tests:
+    name: App tests
+    runs-on: ubuntu-22.04
+    defaults:
+      run:
+        working-directory: installer/app
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          channel: stable
+          flutter-version: 3.50.0
+          cache: true
+      - run: flutter pub get --enforce-lockfile
+      - run: flutter analyze --no-pub
+      - run: flutter test --no-pub
+
   app:
     name: App (${{ matrix.os }})
     needs: [engine, tools-unix, tools-windows]
