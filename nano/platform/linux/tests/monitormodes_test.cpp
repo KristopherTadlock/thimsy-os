@@ -570,11 +570,13 @@ TEST(MonitorModes, MainScreenAsksTheSession) {
     reply.error = "game";
     EXPECT_FALSE(mm::mainCommand("try panel game org.ppsspp.ppsspp", ask, &out));
     EXPECT_STREQ(nanoscreen::mainRefusalMessage(out), "Close the game to change the main screen");
+    EXPECT_TRUE(nanoscreen::displayCallAnswered(false, out));    // refused: nothing to take back
     reply.error = "trial";
     EXPECT_FALSE(mm::mainCommand("try panel", ask, &out));
     EXPECT_STREQ(nanoscreen::mainRefusalMessage(out), "Wait a moment, then try again");
     reply.state = SessionReply::State::Unanswered;
     EXPECT_FALSE(mm::mainCommand("try panel", ask, &out));
     EXPECT_STREQ(nanoscreen::mainRefusalMessage(out), "Wait a moment, then try again");
+    EXPECT_FALSE(nanoscreen::displayCallAnswered(false, out));   // the session may still make the swap: Nano reverts it
     EXPECT_FALSE(mm::mainCommand("try panel", nullptr, &out));
 }

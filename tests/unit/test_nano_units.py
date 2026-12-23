@@ -1755,17 +1755,25 @@ class EmuSyncLocalKeys(util.TestCase):
 
 
 class MonitorModeDialogs(util.TestCase):
-    def test_dialogs_clear_the_dual_screen_flag(self):
-        """Output Resolution and Keep This Resolution? clear the Dual-Screen App prompt's
-        flag: a prompt closed without an answer leaves it set, and X on the new dialog would then answer
-        the prompt (adding its app to the run-on-primary list) instead of choosing a mode."""
+    def test_dialogs_clear_what_an_earlier_one_left(self):
+        """Output Resolution, Main Screen and their two trials clear what a dialog closed without an
+        answer (a raise of the overlay, a power hold) leaves set: the Dual-Screen App prompt's flag and a
+        shader parameter's slider, which would take X's answer, and an information page's flags, which
+        would draw that page instead."""
         text, = nano_sources(["NanoMenuMonitorMode.cpp"])
         self.assertIsNotNone(text)
-        for name in ("monitorModeChooser", "monitorModeAsk"):
+
+        def body_of(name):
             start = text.index(f"void NanoMenu::{name}(")
-            body = text[start:text.index("\n}\n", start)]
-            reset = body.index("mPs3DlgDualScreen = false; mPs3DlgDualScreenPkg.clear();")
-            self.assertLess(reset, body.index("mPs3DlgActive = true;"), name)
+            return text[start:text.index("\n}\n", start)]
+        for name in ("monitorModeChooser", "monitorModeAsk", "mainScreenOpen", "mainScreenAsk"):
+            body = body_of(name)
+            self.assertLess(body.index("screenDialogClear();"), body.index("mPs3DlgThemeKey = "), name)
+            self.assertLess(body.index("mPs3DlgThemeKey = "), body.index("mPs3DlgActive = true;"), name)
+        clear = body_of("screenDialogClear")
+        for left in ("mPs3DlgDualScreen = false; mPs3DlgDualScreenPkg.clear();", "mShaderParamEdit = -1;",
+                     "mPs3DlgBinding = nullptr;", "mPs3DlgGameInfo = false;", "mPs3DlgHelp = false;"):
+            self.assertIn(left, clear)
 
     def test_auto_mode_listed_once(self):
         """Item res1440row (build 44): Output Resolution lists each mode once. The entry Auto runs at is

@@ -50,6 +50,13 @@ inline std::string mainTryArgs(bool panel, const std::string& gamePkg) {
     return a;
 }
 
+// Whether a `cmd display` call was answered: it worked, or it says why not ("Error: REASON"). A call cut off
+// at its time limit, or one the session left waiting ("Error: busy (the session did not answer)"), was not:
+// the change may have been made all the same, or be made after Nano stopped waiting.
+inline bool displayCallAnswered(bool ok, const std::string& out) {
+    return ok || (out.find("Error: ") != std::string::npos && out.find("did not answer") == std::string::npos);
+}
+
 // The seconds a trial runs, from what `gammaos-main try panel` printed ("trial panel 15"); -1 when
 // it printed something else.
 inline int mainTrialSeconds(const std::string& out) {
@@ -118,8 +125,8 @@ inline long swapSettleMs(const char* value) {
     return v < kSwapSettleMinMs ? kSwapSettleMinMs : (v > kSwapAfterTryMs ? kSwapAfterTryMs : v);
 }
 inline constexpr long kSwapAfterRevertMs = 6000;
-// The longest a game is held before system_server has answered the swap (the call is 3.5 s at most); the
-// answer sets every hold after it. Never held for good.
+// The longest a game is held before system_server has answered the swap (the call is cut off after 10 s, and so
+// is the revert that follows one with no answer); the answer sets every hold after it. Never held for good.
 inline constexpr long kSwapHoldMaxMs = 25000;
 // The game is held still again this long before the prompt ends (Nano's own revert, sent when the countdown
 // ends, is the first thing to swap the screens back; system_server's own comes a second after it).
@@ -141,7 +148,7 @@ inline constexpr long swapHoldAfterAnswer(long nowMs, bool keep, long tryAnswere
 
 // When the prompt ends, counted from when system_server answered the swap (not from when the overlay draws
 // it): trialSecs is what the call printed, trialCapSecs the longest prompt. system_server's own trial ends a
-// second later.
+// second later. Keep This Resolution? too, whose seconds are rounded up: never after that trial's end.
 inline long swapPromptEndMs(int trialSecs, long doneMs, int trialCapSecs) {
     const int secs = trialSecs - 1 < 1 ? 1 : (trialSecs - 1 > trialCapSecs ? trialCapSecs : trialSecs - 1);
     return doneMs + 1000L * secs;

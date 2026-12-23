@@ -4331,23 +4331,27 @@ private:
     void monitorModeTick();                          // per-frame: a call's result, the dialog's countdown
     void monitorOutputTick();                        // per-frame: the platform's held mode (Linux: its timers, a re-splash)
     void drmTakeSize();                              // mWidth/mHeight from the lit DRM display (readyToRun, a re-splash)
-    void monitorModeResult(int call, bool ok, const std::string& out);
+    void monitorModeResult(int call, bool ok, const std::string& out, long doneMs);
     void monitorModeChooser(const monmode::List& list);   // the side panel (theme key 68)
     void monitorModeChosen(int themeKey, int sel);   // a chooser's pick: Auto, or a mode to try
-    void monitorModeAsk(const monmode::Trial& trial);   // Keep This Resolution? (theme key 70)
+    void monitorModeAsk(const monmode::Trial& trial, long endMs);   // Keep This Resolution? (theme key 70), until endMs
     void monitorModeAnswer(bool keep);               // its answer; B, a close and the timeout revert
     void monitorModeRevert();
     void monitorModeBody(long nowMs);                // its text, with the seconds left
     bool monitorModeDlgGuard();                      // its first moments: input ignored, the cursor on Revert
+    // A new resolution is being asked for, on trial or taken back (reading the list changes nothing).
+    bool monitorModeChanging() const {
+        return (mMonModeCall != MMC_NONE && mMonModeCall != MMC_LIST) || mMonTrialOpen || mMonModeRevertDue;
+    }
+    void screenDialogClear();                        // before this file's dialogs: nothing left of an earlier one
     std::mutex mMonModeMutex;
     int mMonModeCall = MMC_NONE;                     // the call running (render thread only)
     bool mMonModeDone = false;                       // its result is in (under mMonModeMutex)
     bool mMonModeOk = false;                         // it exited 0 (under mMonModeMutex)
     std::string mMonModeOut;                         // what it printed (under mMonModeMutex)
+    long mMonModeDoneMs = 0;                         // when it returned, uptime (under mMonModeMutex)
     bool mMonModeRevertDue = false;                  // a revert asked for while another call ran
     std::vector<monmode::Mode> mMonModeChoices;      // the open chooser's modes, after its Auto row
-    std::string mMonModeHeldWhy;                     // why the monitor ran at the mode it had when the chooser opened
-    monmode::Mode mMonModeHeld;                      // that mode
     monmode::Mode mMonModeTried;                     // the mode the running try asks for
     bool mMonTrialOpen = false;                      // the Keep This Resolution? dialog is up
     long mMonTrialShownMs = 0, mMonTrialEndMs = 0;
@@ -4373,6 +4377,8 @@ private:
     const char* mMainAnswerWhy = nullptr;            // who answers, for the log: "timeout" from the countdown
     void mainScreenRevert();
     bool mainScreenDlgGuard();                       // its first moments: input ignored, the cursor on Keep
+    // The main screen is being changed, on trial or changed back.
+    bool mainScreenChanging() const { return mMainCall != MSC_NONE || mMainTrialOpen || mMainRevertDue; }
     std::mutex mMainMutex;
     int mMainCall = MSC_NONE;                        // the call running (render thread only)
     bool mMainDone = false;                          // its result is in (under mMainMutex)

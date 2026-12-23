@@ -121,6 +121,17 @@ std::string NanoMenu::monitorModeSig() {
     return std::string(v) + (monitorModeLocked() ? "|game" : "");
 }
 
+// What an earlier dialog can leave behind when the overlay or a menu reset closed it without an answer, cleared
+// before one of this file's dialogs opens: a shader parameter's slider or a Dual-Screen App prompt left open
+// would take this dialog's answer, and an information page would be drawn in its place.
+void NanoMenu::screenDialogClear() {
+    mPs3DlgOptions.clear(); mPs3DlgSwatch.clear();
+    mPs3DlgSlider = false; mPs3DlgBinding = nullptr; mShaderParamEdit = -1;
+    mPs3DlgIllust = 0; mPs3DlgNotice.clear(); mPs3DlgBody.clear();
+    mPs3DlgRomInfo = false; mPs3DlgAppInfo = false; mPs3DlgGameInfo = false; mPs3DlgHelp = false;
+    mPs3DlgDualScreen = false; mPs3DlgDualScreenPkg.clear();
+}
+
 void NanoMenu::monitorModeRows(Ps3Level& out, int qa, bool forget) {
     const bool locked = monitorModeLocked();
     auto row = [&](const char* label, const char* desc, int b, const std::string& value) {
@@ -157,6 +168,12 @@ void NanoMenu::monitorModeOpen(int row) {
         showXmbMessage(trDyn("Close the game to change the resolution"));
         return;
     }
+    // While the main screen changes or is on trial, nothing else changes the screens: a dialog opened now
+    // would also stand in Keep This Main Screen?'s place, and the trial would be given back unasked.
+    if (mainScreenChanging()) {
+        showXmbMessage(trDyn("Wait a moment, then try again"));
+        return;
+    }
     // With the built-in screen as the main screen the monitor may show nothing at all, so a new
     // resolution could not be judged there.
     if (row == kRowResolution && mainScreenNow() == "panel") {
@@ -184,14 +201,24 @@ bool NanoMenu::monitorModeCall(int call, const std::string& args) {
         mMonModeOut.clear();
     }
     ALOGI("monitor mode: %s", args.c_str());
-    std::thread([this, args] {
+    std::thread([this, call, args] {
         nanoThreadNormalPriority();
         std::string out;
         const bool ok = nanoseam::monitormodes::displayCommand("gammaos-monitor-mode", args, &out);
+        const long doneMs = (long)android::uptimeMillis();
+        // No answer to a try, or none Nano can read: the mode may be running with nobody asked to keep it. It
+        // is taken back here, where the overlay need not be up, before Nano says it could not switch.
+        monmode::Trial trial;
+        if (call == MMC_TRY && !(ok ? monmode::parseTrial(out, &trial) : nanoscreen::displayCallAnswered(ok, out))) {
+            ALOGW("monitor mode: no usable answer to %s, reverting", args.c_str());
+            std::string back;
+            nanoseam::monitormodes::displayCommand("gammaos-monitor-mode", "revert", &back);
+        }
         {
             std::lock_guard<std::mutex> lk(mMonModeMutex);
             mMonModeOut = out;
             mMonModeOk = ok;
+            mMonModeDoneMs = doneMs;
             mMonModeDone = true;
         }
         FrameFlag::wake();   // monitorModeTick takes it on the next frame
@@ -202,12 +229,14 @@ bool NanoMenu::monitorModeCall(int call, const std::string& args) {
 void NanoMenu::monitorModeTick() {
     if (mMonModeCall != MMC_NONE) {
         bool done = false, ok = false;
+        long doneMs = 0;
         std::string out;
         {
             std::lock_guard<std::mutex> lk(mMonModeMutex);
             if (mMonModeDone) {
                 done = true;
                 ok = mMonModeOk;
+                doneMs = mMonModeDoneMs;
                 out.swap(mMonModeOut);
                 mMonModeDone = false;
             }
@@ -215,7 +244,7 @@ void NanoMenu::monitorModeTick() {
         if (done) {
             const int call = mMonModeCall;
             mMonModeCall = MMC_NONE;
-            monitorModeResult(call, ok, out);
+            monitorModeResult(call, ok, out, doneMs);
         }
     }
     if (mMonModeRevertDue && mMonModeCall == MMC_NONE) {
@@ -237,7 +266,7 @@ void NanoMenu::monitorModeTick() {
     monitorModeBody(now);
 }
 
-void NanoMenu::monitorModeResult(int call, bool ok, const std::string& out) {
+void NanoMenu::monitorModeResult(int call, bool ok, const std::string& out, long doneMs) {
     mExtDisplaySig.clear();   // the rows show what the monitor runs at now
     mDisplayDirty = true;
     if (!ok) ALOGW("monitor mode: call %d failed: %s", call, out.c_str());
@@ -250,17 +279,22 @@ void NanoMenu::monitorModeResult(int call, bool ok, const std::string& out) {
             }
             // Only over the list it was opened from, with nothing else up.
             if (mPs3DlgActive || mPs3Stack.empty() || mPs3Stack.back().screenKind != EXT_DISPLAY) return;
+            if (mainScreenChanging()) return;   // picked meanwhile: its prompt needs the place
             monitorModeChooser(list);
             return;
         }
         case MMC_TRY: {
             monmode::Trial trial;
             if (ok && monmode::parseTrial(out, &trial)) {
-                if (mPs3DlgActive) {   // something else is up: the trial is not kept
+                // Counted from when system_server answered, as Keep This Main Screen? is: the result waits
+                // while the overlay is closed, and the trial may be over by the time this runs.
+                const long end = nanoscreen::swapPromptEndMs(trial.seconds, doneMs, kTrialSecs);
+                // Something else is up, or too little time is left to answer: the trial is not kept.
+                if (mPs3DlgActive || end - (long)android::uptimeMillis() <= kGuardMs) {
                     monitorModeRevert();
                     return;
                 }
-                monitorModeAsk(trial);
+                monitorModeAsk(trial, end);
                 return;
             }
             char buf[256];
@@ -304,16 +338,9 @@ void NanoMenu::monitorModeChooser(const monmode::List& list) {
     int native = -1;
     mMonModeChoices = monmode::withoutAuto(all, list.autoMode,
                                            monmode::nativeIndex(all, list.nativeWidth, list.nativeHeight), &native);
-    mMonModeHeld = cur;
-    mMonModeHeldWhy = list.why;
-    mPs3DlgOptions.clear(); mPs3DlgSwatch.clear();
-    mPs3DlgSlider = false; mPs3DlgKind = 1; mPs3DlgType = 0; mPs3DlgThemeKey = kKeyResolution;
-    mPs3DlgBinding = nullptr;
-    mPs3DlgIllust = 0; mPs3DlgNotice.clear(); mPs3DlgRomInfo = false; mPs3DlgAppInfo = false;
-    // A Dual-Screen App prompt closed without an answer leaves its flag set; X would answer it.
-    mPs3DlgDualScreen = false; mPs3DlgDualScreenPkg.clear();
+    screenDialogClear();
+    mPs3DlgKind = 1; mPs3DlgType = 0; mPs3DlgThemeKey = kKeyResolution;
     mPs3DlgTitle = "Output Resolution";
-    mPs3DlgBody.clear();
     if (list.autoMode.valid())
         mPs3DlgOptions.push_back(autoWords(modeLabel(list.autoMode)));
     else
@@ -343,14 +370,27 @@ void NanoMenu::monitorModeChosen(int themeKey, int sel) {
         showXmbMessage(trDyn("Close the game to change the resolution"));
         return;
     }
+    // As it is now, not as it was when the list opened: another monitor may have been plugged in since.
+    char v[PROPERTY_VALUE_MAX] = {};
+    property_get(kMonitorModeProp, v, "");
+    monmode::Mode held;
+    std::string why;
+    if (!monmode::parseProp(v, &held, &why)) {
+        showXmbMessage(trDyn("No monitor is connected"));
+        return;
+    }
+    if (mainScreenNow() == "panel") {   // as in monitorModeOpen
+        showXmbMessage(trDyn("Make the monitor the main screen first"));
+        return;
+    }
     if (sel == 0) {   // Auto: what system_server picks, so no trial
         // A kept mode that is Auto's is listed only as Auto: this drops it from the store, and the
         // monitor stays at that mode.
-        if (mMonModeHeldWhy != "auto") monitorModeCall(MMC_AUTO, "auto");
+        if (why != "auto") monitorModeCall(MMC_AUTO, "auto");
         return;
     }
     const monmode::Mode m = mMonModeChoices[sel - 1];
-    if (monmode::sameMode(m, mMonModeHeld)) return;   // what the monitor runs at already
+    if (monmode::sameMode(m, held)) return;   // what the monitor runs at already
     mMonModeTried = m;
     // parseMode let only digits and a dot into the rate.
     char args[64];
@@ -358,14 +398,12 @@ void NanoMenu::monitorModeChosen(int themeKey, int sel) {
     monitorModeCall(MMC_TRY, args);
 }
 
-// Keep This Resolution? (theme key 70), once the mode is active. It ends a second before
-// system_server's own revert, so Keep never comes too late.
-void NanoMenu::monitorModeAsk(const monmode::Trial& trial) {
+// Keep This Resolution? (theme key 70), once the mode is active, until endMs: before system_server's
+// own revert (monitorModeResult), so Keep never comes too late.
+void NanoMenu::monitorModeAsk(const monmode::Trial& trial, long endMs) {
     const long now = (long)android::uptimeMillis();
-    mPs3DlgOptions.clear(); mPs3DlgSwatch.clear();
-    mPs3DlgSlider = false; mPs3DlgKind = 0; mPs3DlgType = 1; mPs3DlgThemeKey = kKeyTrial; mPs3DlgBinding = nullptr;
-    mPs3DlgIllust = 0; mPs3DlgNotice.clear(); mPs3DlgRomInfo = false; mPs3DlgAppInfo = false;
-    mPs3DlgDualScreen = false; mPs3DlgDualScreenPkg.clear();   // as in monitorModeChooser
+    screenDialogClear();
+    mPs3DlgKind = 0; mPs3DlgType = 1; mPs3DlgThemeKey = kKeyTrial;
     mPs3DlgTitle = "Keep This Resolution?";
     mPs3DlgOptions.push_back("Keep");   mPs3DlgSwatch.push_back(-1);
     mPs3DlgOptions.push_back("Revert"); mPs3DlgSwatch.push_back(-1);
@@ -375,7 +413,7 @@ void NanoMenu::monitorModeAsk(const monmode::Trial& trial) {
     mPs3DlgActive = true; mPs3DlgAnim = 0.0f; mPs3DlgClosing = false; mPs3DlgBlurValid = false;
     mMonTrialOpen = true;
     mMonTrialShownMs = now;
-    mMonTrialEndMs = now + 1000L * std::min(std::max(trial.seconds - 1, 1), kTrialSecs);
+    mMonTrialEndMs = endMs;
     mMonTrialNow = modeLabel(trial.mode);
     mMonTrialBack = modeLabel(trial.revert);
     monitorModeBody(now);
@@ -446,14 +484,14 @@ void NanoMenu::mainScreenRows(Ps3Level& out, int qa) {
 
 // Main Screen (theme key 71): Monitor or Built-in Screen, the cursor on the one that is main now.
 void NanoMenu::mainScreenOpen() {
-    if (mMainCall != MSC_NONE || mMainTrialOpen || mMonTrialOpen) return;   // one change at a time
-    mPs3DlgOptions.clear(); mPs3DlgSwatch.clear();
-    mPs3DlgSlider = false; mPs3DlgKind = 1; mPs3DlgType = 0; mPs3DlgThemeKey = kKeyMain;
-    mPs3DlgBinding = nullptr;
-    mPs3DlgIllust = 0; mPs3DlgNotice.clear(); mPs3DlgRomInfo = false; mPs3DlgAppInfo = false;
-    mPs3DlgDualScreen = false; mPs3DlgDualScreenPkg.clear();   // as in monitorModeChooser
+    if (mainScreenChanging()) return;   // one change at a time
+    if (monitorModeChanging()) {   // the monitor's resolution, whose prompt needs the place this chooser takes
+        showXmbMessage(trDyn("Wait a moment, then try again"));
+        return;
+    }
+    screenDialogClear();
+    mPs3DlgKind = 1; mPs3DlgType = 0; mPs3DlgThemeKey = kKeyMain;
     mPs3DlgTitle = "Main Screen";
-    mPs3DlgBody.clear();
     mPs3DlgOptions.push_back("Monitor");         mPs3DlgSwatch.push_back(-1);
     mPs3DlgOptions.push_back("Built-in Screen"); mPs3DlgSwatch.push_back(-1);
     const int sel = mainScreenNow() == "panel" ? 1 : 0;
@@ -507,6 +545,8 @@ void NanoMenu::mainScreenChosen(int sel) {
 bool NanoMenu::mainScreenCall(int call, const std::string& args) {
     if (mMainCall != MSC_NONE) return false;
     mMainCall = call;
+    // The screens blank while their modes are applied: no GPU lock-up for nano-rescue, as in monitorModeCall.
+    if (call != MSC_KEEP) displaySettle(15000);
     {
         std::lock_guard<std::mutex> lk(mMainMutex);
         mMainDone = false;
@@ -520,6 +560,14 @@ bool NanoMenu::mainScreenCall(int call, const std::string& args) {
         if (call == MSC_REVERT) nanoplat::get().pause->waitSent(nanoscreen::kSwapFreezeWaitMs);
         std::string out;
         const bool ok = nanoseam::monitormodes::displayCommand("gammaos-main", args, &out);
+        // No answer: the screens may have been swapped all the same, or be swapped now, with nobody asked to keep
+        // it. The trial is ended here, where the overlay need not be up; the game stays held meanwhile.
+        const bool answered = nanoscreen::displayCallAnswered(ok, out);
+        if (call == MSC_TRY && !answered) {
+            ALOGW("main screen: no answer to %s, reverting", args.c_str());
+            std::string back;
+            nanoseam::monitormodes::displayCommand("gammaos-main", "revert", &back);
+        }
         const long doneMs = (long)android::uptimeMillis();
         // A game held for the swap is let go on the answer's own time: mainScreenTick runs only while the
         // overlay draws, and a Quick Menu closed at once would leave it held to the longest hold. It is
@@ -533,7 +581,10 @@ bool NanoMenu::mainScreenCall(int call, const std::string& args) {
             const long settleMs = mSwapSettleMs.load();
             ALOGI("main screen: system_server answered the swap %ld ms after it was asked (ok %d), settle wait %ld ms",
                   doneMs - mSwapAskedMs.load(), ok ? 1 : 0, settleMs);
-            mSwapHoldUntilMs.store((int64_t)nanoscreen::swapHoldAtTryResult(ok, secs, doneMs, kTrialSecs, settleMs));
+            if (answered)
+                mSwapHoldUntilMs.store((int64_t)nanoscreen::swapHoldAtTryResult(ok, secs, doneMs, kTrialSecs, settleMs));
+            else   // the screens may still swap back, as after any revert
+                mSwapHoldUntilMs.store((int64_t)(doneMs + nanoscreen::kSwapAfterRevertMs));
             mSwapRevertHoldMs.store((int64_t)nanoscreen::swapRevertHoldAtTryResult(ok, secs, doneMs, kTrialSecs));
             swapArmRefreeze(nanoscreen::swapRefreezeAtTryResult(ok, secs, doneMs, kTrialSecs, settleMs));
         }
@@ -678,6 +729,11 @@ void NanoMenu::mainScreenResult(int call, bool ok, const std::string& out, long 
         mScreensSwapDoneMs = doneMs;
         mScreensSwapWasRevert = call == MSC_REVERT;   // its swap back may be put off (nanoscreen::swapScreensChangeMs)
     }
+    const bool answered = nanoscreen::displayCallAnswered(ok, out);
+    if (call == MSC_TRY && !answered) {   // mainScreenCall reverted it
+        mScreensSwapDoneMs = doneMs;
+        mScreensSwapWasRevert = true;
+    }
     switch (call) {
         case MSC_TRY: {
             const int secs = ok ? nanoscreen::mainTrialSeconds(out) : -1;
@@ -702,7 +758,8 @@ void NanoMenu::mainScreenResult(int call, bool ok, const std::string& out, long 
                 if (mSwapFroze) mSwapHoldUntilMs.store((int64_t)(doneMs + mSwapSettleMs.load()));
                 photoShowBanner(trDyn("Setting changed"));
             } else {
-                swapRefused();   // refused: nothing changed, the game runs again
+                // With no answer the game waits out the hold mainScreenCall set: the screens may be changing.
+                if (answered) swapRefused();   // refused: nothing changed, the game runs again
                 showXmbMessage(trDyn(nanoscreen::mainRefusalMessage(out)), std::string(), 300);
             }
             return;
@@ -732,10 +789,8 @@ void NanoMenu::mainScreenResult(int call, bool ok, const std::string& out, long 
 // second before that, counted from its answer (mainScreenResult), so Keep never comes too late.
 void NanoMenu::mainScreenAsk(long endMs) {
     const long now = (long)android::uptimeMillis();
-    mPs3DlgOptions.clear(); mPs3DlgSwatch.clear();
-    mPs3DlgSlider = false; mPs3DlgKind = 0; mPs3DlgType = 1; mPs3DlgThemeKey = kKeyMainTrial; mPs3DlgBinding = nullptr;
-    mPs3DlgIllust = 0; mPs3DlgNotice.clear(); mPs3DlgRomInfo = false; mPs3DlgAppInfo = false;
-    mPs3DlgDualScreen = false; mPs3DlgDualScreenPkg.clear();   // as in monitorModeChooser
+    screenDialogClear();
+    mPs3DlgKind = 0; mPs3DlgType = 1; mPs3DlgThemeKey = kKeyMainTrial;
     mPs3DlgTitle = "Keep This Main Screen?";
     mPs3DlgOptions.push_back("Keep");   mPs3DlgSwatch.push_back(-1);
     mPs3DlgOptions.push_back("Revert"); mPs3DlgSwatch.push_back(-1);
