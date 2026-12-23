@@ -1793,10 +1793,12 @@ sets the Wii Remote up for you (host-tested only, not yet tried on the Cube):
   Classic Controller (by position as on a SNES pad: A right, B bottom, X top,
   Y left; ZL/ZR on L2/R2) for the games that support it, such as Mario Kart Wii,
   Xenoblade and Monster Hunter Tri; the remote held sideways (1 bottom, 2 right)
-  for Donkey Kong Country Returns, Kirby, Super Paper Mario and Pokémon Battle
-  Revolution; and special layouts for New Super Mario Bros. Wii, both Mario
-  Galaxy games, both Zeldas, the Metroid games, the Star Wars and Spider-Man
-  games, Tomb Raider, Silent Hill and Mario Super Sluggers. A Classic Controller
+  for Donkey Kong Country Returns, Kirby and Pokémon Battle Revolution; and
+  special layouts for New Super Mario Bros. Wii, Super Paper Mario (sideways;
+  hold R2 to point at the screen with the right stick, for Tippi), both Mario
+  Galaxy games, both Zeldas, the Metroid games (Prime 3 fires missiles with the
+  right face button and jumps with R1), the Star Wars and Spider-Man games, Tomb
+  Raider, Silent Hill and Mario Super Sluggers. A Classic Controller
   game also has the GameCube pad unplugged for that game only, so no press
   counts twice. Skyward Sword's layout is experimental (the sword can misfire).
 - **ABXY Swap** moves player 1's face buttons for Wii games as for every other emulator (players 2 and up are always by position).

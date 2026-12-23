@@ -509,7 +509,7 @@
    "profile": "Thimsy Metroid Prime 3",
    "sidevice0": null,
    "title": "Metroid Prime 3: Corruption",
-   "reason": "Absolute stick aim plus gesture buttons.",
+   "reason": "Absolute stick aim plus gesture buttons; missiles (D-pad Down in the game) on the right face button.",
    "actions": [
     {
      "control": "IR",
@@ -524,6 +524,11 @@
     {
      "control": "Buttons/B",
      "action": "Jump",
+     "basis": "known"
+    },
+    {
+     "control": "D-Pad/Down",
+     "action": "Missile",
      "basis": "known"
     },
     {
@@ -986,10 +991,10 @@
   },
   {
    "id3": "R8P",
-   "profile": "Thimsy Sideways",
+   "profile": "Thimsy Super Paper Mario",
    "sidevice0": null,
    "title": "Super Paper Mario",
-   "reason": "Tippi = pointer plus Wii A (L1); stylish moves = R1.",
+   "reason": "Sideways; Tippi = hold R2, point with the right stick, plus Wii A (L1); stylish moves = R1.",
    "actions": [
     {
      "control": "D-Pad",
@@ -1010,6 +1015,11 @@
      "control": "Buttons/A",
      "action": "Flip",
      "basis": "known"
+    },
+    {
+     "control": "Hotkeys/Sideways Hold",
+     "action": "Point for Tippi",
+     "basis": "reason"
     },
     {
      "control": "IR",
@@ -1169,12 +1179,17 @@
   {
    "name": "Thimsy Metroid Prime 3",
    "file": "profiles/metroid_prime_3.ini",
-   "about": "Metroid Prime 3: the right stick aims and springs back, gestures on the D-pad"
+   "about": "Metroid Prime 3: the right stick aims and springs back, missiles on the right face button, gestures on the D-pad"
   },
   {
    "name": "Thimsy Metroid Other M",
    "file": "profiles/metroid_other_m.ini",
    "about": "Metroid: Other M: hold L2 for first person"
+  },
+  {
+   "name": "Thimsy Super Paper Mario",
+   "file": "profiles/super_paper_mario.ini",
+   "about": "Super Paper Mario: sideways, hold R2 to point with the right stick"
   },
   {
    "name": "Thimsy Gestures",
@@ -1232,6 +1247,11 @@
    "name": "GameSettings/R8P.ini",
    "version": 2,
    "sha256": "02e859342f4b5891b93dd7b3b7b58cb2f675f8abf319d4e895e51660eb92b2a7"
+  },
+  {
+   "name": "GameSettings/R8P.ini",
+   "version": 3,
+   "sha256": "a9aed172a49173ce8992f37541610c98a23f64b2c196626fbe6997f6adb8b168"
   },
   {
    "name": "GameSettings/RFE.ini",
@@ -1579,9 +1599,19 @@
    "sha256": "91a137efdf0d9c54a943f0f0667b9bc80c56439894955ca26936740ff975cfc9"
   },
   {
+   "name": "Thimsy Metroid Prime 3 P2.ini",
+   "version": 2,
+   "sha256": "3ee91e41e9df60abe44a16b9d16eee1a03f7f73f52e0a9aa165caace880dba2c"
+  },
+  {
    "name": "Thimsy Metroid Prime 3 P3.ini",
    "version": 1,
    "sha256": "6bdf3466b57149395e05c2d4193614bea7b3326d0652921f08b99c8a9f3be561"
+  },
+  {
+   "name": "Thimsy Metroid Prime 3 P3.ini",
+   "version": 2,
+   "sha256": "a6d0154bd586ac512be73e9cc1c82646afcd7aaf50845a6159c18d76f93e859f"
   },
   {
    "name": "Thimsy Metroid Prime 3 P4.ini",
@@ -1589,9 +1619,19 @@
    "sha256": "89e0caaf0f455b131967b2da2676bb14bec6b628c2ee2a7cefff058258cd10c6"
   },
   {
+   "name": "Thimsy Metroid Prime 3 P4.ini",
+   "version": 2,
+   "sha256": "c04063f4077c6654ae98b504ef93f98d8ba0f8ca2b5cd454a5b94224c0aead25"
+  },
+  {
    "name": "Thimsy Metroid Prime 3.ini",
    "version": 1,
    "sha256": "02ff4f174b1f95c5e0fb2bf945a416edfe5ef0b3a0c91d6df7efdc248313ca0b"
+  },
+  {
+   "name": "Thimsy Metroid Prime 3.ini",
+   "version": 2,
+   "sha256": "4d9439dd39813fa1957c647e6d65b3630dc5ccff068bfaea5ee2af648db1216f"
   },
   {
    "name": "Thimsy NSMB Wii P2.ini",
@@ -1727,6 +1767,26 @@
    "name": "Thimsy Sluggers.ini",
    "version": 1,
    "sha256": "0733f5bb417609f1f63c9c27ccafd9fee24374537e8e51e515912fe0cddda2aa"
+  },
+  {
+   "name": "Thimsy Super Paper Mario P2.ini",
+   "version": 1,
+   "sha256": "b855623859fb82a44446ce49b82a5a73ce2627036da96d36f1512c5155160254"
+  },
+  {
+   "name": "Thimsy Super Paper Mario P3.ini",
+   "version": 1,
+   "sha256": "2a9f8553a2d7ddf1359a99b042f0113014fda2d7da9dc954023a49915922a14f"
+  },
+  {
+   "name": "Thimsy Super Paper Mario P4.ini",
+   "version": 1,
+   "sha256": "5d1dc8286fd89663a28e5689c0f871cca56db9e687eda164e92c27f525edc191"
+  },
+  {
+   "name": "Thimsy Super Paper Mario.ini",
+   "version": 1,
+   "sha256": "b6d728af66060d98523e2395ff2e1873ce73e57155057fba9d82d5e90fc25d41"
   },
   {
    "name": "Thimsy Twilight Princess P2.ini",

@@ -1,7 +1,7 @@
 """Thimsy's Wii Remote layouts for Dolphin (wiictl53): Dolphin bound no Wii Remote button on Android,
 so Wii games ignored the pad and the button map was blank.
 
-- The data (mods/dolphin-wii): 12 profiles and the per-game table, written by
+- The data (mods/dolphin-wii): 13 profiles and the per-game table, written by
   tools/dolphin-wii/wii_layouts.py (--check: the files, the history of shipped hashes and the unit
   tests' copy are what it writes); every owner game in the table.
 - Nano's step (NanoDolphinWii, all of test/unit/NanoDolphinWii_test.cpp, built with g++ as Soong
@@ -10,7 +10,7 @@ so Wii games ignored the pad and the button map was blank.
   the files Dolphin never writes while it runs; its calls in provisioning and before every Dolphin
   launch, and the Wii Layouts switch.
 - The image: 56-dolphin-wii.sh installs the data in /system/etc/nano_dolphin_wii.
-- The files for the owner's Cube now (wii_layouts.py --apply): 12 profiles and 29 game files.
+- The files for the owner's Cube now (wii_layouts.py --apply): 13 profiles and 29 game files.
 """
 import json
 import os
@@ -28,7 +28,8 @@ TESTS = ("DolphinWiiData.TheTableAndItsProfilesLoad", "DolphinWiiData.EveryGameN
          "DolphinWiiData.HistoryHasTheShippedHashes", "DolphinWiiData.AnyPadNameHashesAsShipped",
          "DolphinWiiLint.Nunchuk", "DolphinWiiLint.Sideways", "DolphinWiiLint.Classic", "DolphinWiiLint.NsmbWii",
          "DolphinWiiLint.MarioGalaxy", "DolphinWiiLint.TwilightPrincess", "DolphinWiiLint.SkywardSword",
-         "DolphinWiiLint.MetroidPrime3", "DolphinWiiLint.MetroidOtherM", "DolphinWiiLint.Gestures",
+         "DolphinWiiLint.MetroidPrime3", "DolphinWiiLint.MetroidOtherM", "DolphinWiiLint.SuperPaperMario",
+         "DolphinWiiLint.Gestures",
          "DolphinWiiLint.NunchukPlus", "DolphinWiiLint.Sluggers", "DolphinWiiLint.ThePositionRule",
          "DolphinWiiRun.AMissingProfileIsWrittenWhole", "DolphinWiiRun.AProfileTheUserSavedIsKept",
          "DolphinWiiRun.AnEarlierShippedVersionIsUpdated", "DolphinWiiRun.TheProfileFoldersAreMadeLikeConfig",
@@ -51,7 +52,9 @@ TESTS = ("DolphinWiiData.TheTableAndItsProfilesLoad", "DolphinWiiData.EveryGameN
          "DolphinWiiRun.Slots56RenamesBeforeThePinStepSoItsTriggersMove",
          "DolphinWiiRun.ControllerEnableOffKeepsTheRealPad",
          "DolphinWiiRun.ControllerEnableOffAfterTheRenameUndoesNothing",
-         "DolphinWiiRun.Slots56CompletesAUsersOwnProfile", "DolphinWiiData.UserProfileCopyChangesOnlyTheDeviceLine")
+         "DolphinWiiRun.Slots56CompletesAUsersOwnProfile", "DolphinWiiData.UserProfileCopyChangesOnlyTheDeviceLine",
+         "DolphinWiiRun.ABindAddedToThimsysLayoutIsKept", "DolphinWiiRun.ALeakSavedWithTheRemotesSourceIsPutBack",
+         "DolphinWiiRun.ALaunchIntoACachedDolphinIsWatched")
 HEADERS = ("NanoJson.h", "NanoOwnedFiles.h", "NanoRaConfig.h", "NanoTriggerPins.h", "NanoDolphinWii.h",
            "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h")
 HELPERS = ("NanoJson.cpp", "NanoOwnedFiles.cpp", "NanoRaConfig.cpp", "NanoTriggerPins.cpp", "NanoDolphinWii.cpp")
@@ -80,7 +83,7 @@ def load_tool():
 class NanoStep(util.TestCase):
     def test_dolphin_wii(self):
         """Every case of NanoDolphinWii_test.cpp (its comments have them), on the shipped data."""
-        # A run writes the 48 profile files and the game files, each fsynced: minutes in a loaded VM on its
+        # A run writes the 52 profile files and the game files, each fsynced: minutes in a loaded VM on its
         # disk, past the runner's 300 s. The scratch folders go to tmpfs where there is one; the one test
         # that needs a disk file system (a folder made unwritable) keeps its own folder on /var/tmp.
         env = {"TMPDIR": "/dev/shm"} if os.access("/dev/shm", os.W_OK) else None
@@ -237,6 +240,30 @@ class Data(util.TestCase):
         self.assertTrue(any("basis" in p for p in problems), problems)
         self.assertTrue(any("named twice" in p for p in problems), problems)
 
+    def test_profile_lint(self):
+        """The shipped profiles have nothing a player would find dead or the wrong way round
+        (profile_problems, run by --check and so by the image build too), and it sees each such mistake:
+        among them Metroid Prime 3 without its missile and Super Paper Mario without a pointer, both
+        shipped once."""
+        tool = load_tool()
+        good = {n: p[1] for n, p in tool.PROFILES.items()}
+        self.assertEqual(tool.profile_problems(good), [])
+        for name, key, value, want in (
+                ("Thimsy Gestures", "Buttons/A", "True", "names no button"),
+                ("Thimsy Gestures", "Buttons/A", None, "Buttons/A is not bound"),
+                ("Thimsy Metroid Prime 3", "D-Pad/Down", None, "D-Pad/Down is not bound"),
+                ("Thimsy Gestures", "IR/Dead Zone", "`Button A`", "not a value"),
+                ("Thimsy Nunchuk", "Extension", "Nunchuck", "Extension = Nunchuck"),
+                ("Thimsy Nunchuk", "Extension", "None", "the extension is None"),
+                ("Thimsy Nunchuk", "Nunchuk/Stick/Up", "`Axis 1+`", "points another way"),
+                ("Thimsy Skyward Sword", "Swing/Left", "`Axis 14-` & !`Button R1`", "points another way")):
+            lines = [(k, value if k == key else v) for k, v in good[name] if k != key or value is not None]
+            problems = tool.profile_problems({name: lines})
+            self.assertTrue(any(want in p for p in problems), (name, key, value, problems))
+        r8p = {"games": [{"id3": "R8P", "profile": "Thimsy Sideways", "actions": [
+            {"control": "IR", "action": "Tippi", "basis": "reason"}]}]}
+        self.assertTrue(any("never on the screen" in p for p in tool.action_problems(r8p)))
+
     def test_history_keeps_every_version(self):
         """A shipped hash is never dropped (Nano updates only what has a shipped hash)."""
         games = json.loads(util.slurp(os.path.join(DATA, "games.json"), text=True))
@@ -254,13 +281,13 @@ class Data(util.TestCase):
             self.assertTrue(raw.startswith(b"# Thimsy profile v1\n[Profile]\nDevice = Android/1/@PAD@\n"), f)
 
     def test_apply_files(self):
-        """The files for the owner's Cube (design 4.3): 48 profiles (12 layouts x players 1-4) and 29 game files, each with its path
+        """The files for the owner's Cube (design 4.3): 52 profiles (13 layouts x players 1-4) and 29 game files, each with its path
         on the card, the pad's name filled in."""
         out = self.path("apply")
         proc = util.run([sys.executable, "-I", TOOL, "--apply", out, "1234-ABCD"])
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         lines = util.slurp(os.path.join(out, "manifest.txt"), text=True).splitlines()
-        self.assertEqual(len(lines), 77)
+        self.assertEqual(len(lines), 81)
         local, dev = lines[0].split("\t")
         self.assertEqual(dev, "/storage/1234-ABCD/emulator_config/dolphin/Config/Profiles/Wiimote/Thimsy Nunchuk.ini")
         # Player 1's profile names the slot device by default (the

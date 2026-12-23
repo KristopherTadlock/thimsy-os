@@ -992,6 +992,8 @@ TEST(ButtonMapDolphin, WiiMetroidPrime3Gestures) {
     EXPECT_EQ("Right stick", m["Pointer"]);
     EXPECT_EQ(label(pad, {Phys::South, Phys::R2}), m["btn-a"]);
     EXPECT_EQ(0u, m.count("dpad"));   // the D-pad is the gestures'
+    EXPECT_EQ(label(pad, {Phys::East}), m["dpad-down"]);   // but for the missile, the game's D-pad Down
+    EXPECT_EQ("R1", m["btn-b"]);
 }
 
 TEST(ButtonMapDolphin, WiiGesturesGrip) {
@@ -1233,7 +1235,7 @@ TEST(ButtonMapDolphin, EveryShippedProfileParses) {
     int n = 0;
     for (const char* stem : {"nunchuk", "sideways", "classic", "nsmb_wii", "mario_galaxy", "twilight_princess",
                              "skyward_sword", "metroid_prime_3", "metroid_other_m", "gestures", "nunchuk_plus",
-                             "sluggers"}) {
+                             "sluggers", "super_paper_mario"}) {
         const std::string text = wiiProfile(stem);
         ASSERT_FALSE(text.empty()) << stem;
         std::istringstream in(text);

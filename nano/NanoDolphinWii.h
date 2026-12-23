@@ -44,7 +44,8 @@
 // A profile that cannot be written now (a card error) never costs its games their files. While
 // Dolphin has a process only the profiles and the 3-letter files are done (Dolphin reads them when a
 // game starts and never writes them); WiimoteNew.ini and the <ID6>.ini files, which Dolphin writes,
-// wait for the next run. The sidecar is read once a run (not once a file). Both Config
+// wait for the next run (the leak repair's record of the launched game does not: it is Nano's own
+// file). The sidecar is read once a run (not once a file). Both Config
 // folders, through Move Emulator Files' links to the card (owner decision wiictl53-card: unlike
 // gpudef-dolphin-3, Thimsy adds its own files there too). No Android dependency: host-tested.
 #pragma once
