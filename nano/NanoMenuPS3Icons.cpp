@@ -402,9 +402,9 @@ GLuint NanoMenu::ndsFrameTexAccented() {
     // Decode the base sprite once and keep its pixels (cheap to re-tint on later accent changes).
     if (mNdsFrameBasePx.empty()) {
         char path[256]; int w = 0, h = 0; std::vector<uint8_t> px;
-        snprintf(path, sizeof(path), NANO_STATE("nano_xmb/nds/nds_frame.png"));
+        snprintf(path, sizeof(path), "%s", NANO_STATE("nano_xmb/nds/nds_frame.png"));
         if (!decodeRGBA(path, nullptr, 0, &w, &h, &px, false)) {
-            snprintf(path, sizeof(path), NANO_ASSET("nano_xmb/nds/nds_frame.png"));
+            snprintf(path, sizeof(path), "%s", NANO_ASSET("nano_xmb/nds/nds_frame.png"));
             if (!decodeRGBA(path, nullptr, 0, &w, &h, &px, false)) return mNdsFrameTex;
         }
         if (w < 2 || h < 2) return mNdsFrameTex;
@@ -526,9 +526,9 @@ GLuint NanoMenu::mpJacket() {
     char path[256];
     std::vector<uint8_t> px; int w = 0, h = 0;
     // Colour cover art (grey music-note plate); keep its real RGB (monoWhite=false).
-    snprintf(path, sizeof(path), NANO_STATE("nano_xmb/assets/icon_fw_track.png"));
+    snprintf(path, sizeof(path), "%s", NANO_STATE("nano_xmb/assets/icon_fw_track.png"));
     if (!decodeRGBA(path, nullptr, 0, &w, &h, &px, false)) {
-        snprintf(path, sizeof(path), NANO_ASSET("nano_xmb/assets/icon_fw_track.png"));
+        snprintf(path, sizeof(path), "%s", NANO_ASSET("nano_xmb/assets/icon_fw_track.png"));
         if (!decodeRGBA(path, nullptr, 0, &w, &h, &px, false)) { mMpJacketTex = 0; return 0; }
     }
     mMpJacketTex = uploadRGBA(px.data(), w, h, /*wantMipmap=*/true);

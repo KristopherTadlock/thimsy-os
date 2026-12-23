@@ -22056,7 +22056,7 @@ index 21032a0bc5d..d1d02ed16a0 100644
  
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Icons.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Icons.cpp
-index a778ea7da0d..3d060282688 100644
+index a778ea7da0d..31902300d39 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Icons.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Icons.cpp
 @@ -49,6 +49,7 @@
@@ -22108,10 +22108,10 @@ index a778ea7da0d..3d060282688 100644
      if (mNdsFrameBasePx.empty()) {
          char path[256]; int w = 0, h = 0; std::vector<uint8_t> px;
 -        snprintf(path, sizeof(path), "/data/system/nano_xmb/nds/nds_frame.png");
-+        snprintf(path, sizeof(path), NANO_STATE("nano_xmb/nds/nds_frame.png"));
++        snprintf(path, sizeof(path), "%s", NANO_STATE("nano_xmb/nds/nds_frame.png"));
          if (!decodeRGBA(path, nullptr, 0, &w, &h, &px, false)) {
 -            snprintf(path, sizeof(path), "/system/etc/nano_xmb/nds/nds_frame.png");
-+            snprintf(path, sizeof(path), NANO_ASSET("nano_xmb/nds/nds_frame.png"));
++            snprintf(path, sizeof(path), "%s", NANO_ASSET("nano_xmb/nds/nds_frame.png"));
              if (!decodeRGBA(path, nullptr, 0, &w, &h, &px, false)) return mNdsFrameTex;
          }
          if (w < 2 || h < 2) return mNdsFrameTex;
@@ -22144,10 +22144,10 @@ index a778ea7da0d..3d060282688 100644
      std::vector<uint8_t> px; int w = 0, h = 0;
      // Colour cover art (grey music-note plate); keep its real RGB (monoWhite=false).
 -    snprintf(path, sizeof(path), "/data/system/nano_xmb/assets/icon_fw_track.png");
-+    snprintf(path, sizeof(path), NANO_STATE("nano_xmb/assets/icon_fw_track.png"));
++    snprintf(path, sizeof(path), "%s", NANO_STATE("nano_xmb/assets/icon_fw_track.png"));
      if (!decodeRGBA(path, nullptr, 0, &w, &h, &px, false)) {
 -        snprintf(path, sizeof(path), "/system/etc/nano_xmb/assets/icon_fw_track.png");
-+        snprintf(path, sizeof(path), NANO_ASSET("nano_xmb/assets/icon_fw_track.png"));
++        snprintf(path, sizeof(path), "%s", NANO_ASSET("nano_xmb/assets/icon_fw_track.png"));
          if (!decodeRGBA(path, nullptr, 0, &w, &h, &px, false)) { mMpJacketTex = 0; return 0; }
      }
      mMpJacketTex = uploadRGBA(px.data(), w, h, /*wantMipmap=*/true);
