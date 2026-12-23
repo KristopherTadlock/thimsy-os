@@ -1,5 +1,5 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/Android.bp b/frameworks/base/cmds/gammaos-nano/Android.bp
-index 0f747c9a45c..5ad09ad436b 100644
+index 0f747c9a45c..bcf9dac06d9 100644
 --- a/frameworks/base/cmds/gammaos-nano/Android.bp
 +++ b/frameworks/base/cmds/gammaos-nano/Android.bp
 @@ -45,8 +45,18 @@ cc_binary {
@@ -59,7 +59,7 @@ index 0f747c9a45c..5ad09ad436b 100644
          "NanoMenuSetupWizard.cpp",
          "NanoMenuStrings.cpp",
          "NanoBtStable.cpp",
-@@ -111,13 +134,67 @@ cc_binary {
+@@ -111,13 +134,68 @@ cc_binary {
          "NanoAacDec.cpp",
          "NanoCea608.cpp",
          "NanoScraper.cpp",
@@ -84,6 +84,7 @@ index 0f747c9a45c..5ad09ad436b 100644
 +        "NanoTriggerPins.cpp",   // emulators' saved L2/R2 key pins moved to the trigger axes (host-tested)
 +        "NanoDolphinWii.cpp",    // Thimsy's Wii Remote layouts for Dolphin (host-tested)
 +        "NanoDsLayout.cpp",      // DS/3DS screen profiles: geometry, choices, the apps' settings (host-tested)
++        "NanoDsLayoutIo.cpp",    // ... their files, read and written
 +        "NanoDsLayoutApply.cpp", // ... written before WatermelonDS, SeedlessDS or Azahar starts
 +        "NanoArcadeRemap.cpp",   // Thimsy's per-game arcade remaps at launch (host-tested)
 +        "NanoFileJob.cpp",       // copy engine (folder copies, microSD moves, File Explorer)
@@ -127,7 +128,7 @@ index 0f747c9a45c..5ad09ad436b 100644
          "LibretroRunner.cpp",
          "FakeJNI.cpp",
          "DrasticRunner.cpp",
-@@ -133,8 +210,10 @@ cc_binary {
+@@ -133,8 +211,10 @@ cc_binary {
          "liba52_nano",   // AC-3 decoder (no AC-3 codec on the device)
          "libtinyxml2",   // XML DOM parser for the ES-DE theme engine (NanoEsdeTheme)
          "libnanosvg_nano",   // SVG rasterizer for ES-DE theme logos (NanoThemeEngine)
@@ -140,7 +141,7 @@ index 0f747c9a45c..5ad09ad436b 100644
          "libgammaos_sharecfg",
      ],
  
-@@ -143,14 +222,13 @@ cc_binary {
+@@ -143,14 +223,13 @@ cc_binary {
          "jni_headers",
          "native_headers",   // <android/imagedecoder.h> + <android/bitmap.h> (photo viewer decode)
          "libgammargb_process_headers",   // shared GammaRGB colour pipeline (parity with SF sampler)
@@ -156,7 +157,7 @@ index 0f747c9a45c..5ad09ad436b 100644
          "libbinder_ndk",
          "libcutils",
          "liblog",
-@@ -172,21 +250,29 @@ cc_binary {
+@@ -172,21 +251,29 @@ cc_binary {
          "libandroid",   // APerformanceHint (ADPF render-thread hint session)
          "libaaudio",    // GammaEQ audio preview + music player output (AAudio)
          "libmediandk",  // music player decode: AMediaExtractor + AMediaCodec -> PCM
@@ -190,7 +191,7 @@ index 0f747c9a45c..5ad09ad436b 100644
          "nano_xmb_icons",
          "nano_xmb_normalmaps",
          "nano_xmb_glass",
-@@ -204,13 +290,64 @@ cc_binary {
+@@ -204,13 +291,64 @@ cc_binary {
          "nano_xmb_photoviewer",
          "nano_xmb_backgrounds",
          "nano_xmb_systemstatus",
@@ -256,7 +257,7 @@ index 0f747c9a45c..5ad09ad436b 100644
  // Vendored liba52 (a52dec 0.7.4, GPL-2) - AC-3 decoder. The device has no hardware
  // or software AC-3 codec, so NanoAc3 uses this to decode AC-3 audio in .ts / MKV / VOB.
  // Pure-C generic path (no SIMD / djbfft / memalign); -w because the 2002-era source
-@@ -249,6 +386,7 @@ cc_library_static {
+@@ -249,6 +387,7 @@ cc_library_static {
  // source is not clean under Soong's warning set (same treatment as liba52_nano).
  cc_library_static {
      name: "libnanosvg_nano",
@@ -264,7 +265,7 @@ index 0f747c9a45c..5ad09ad436b 100644
      srcs: ["nanosvg/nanosvg_impl.c"],
      local_include_dirs: ["nanosvg"],
      export_include_dirs: ["nanosvg"],
-@@ -323,14 +461,76 @@ sh_binary {
+@@ -323,14 +462,76 @@ sh_binary {
      src: "nano-pmdown.sh",
  }
  
@@ -342,7 +343,7 @@ index 0f747c9a45c..5ad09ad436b 100644
  // /system/etc/nano_xmb/<sub_dir>/; the renderer also checks
  // /data/system/nano_xmb/ first so assets can be pushed during development
  // without rebuilding the system image.
-@@ -340,18 +540,6 @@ prebuilt_etc {
+@@ -340,18 +541,6 @@ prebuilt_etc {
      sub_dir: "nano_xmb/fonts",
  }
  
@@ -361,7 +362,7 @@ index 0f747c9a45c..5ad09ad436b 100644
  // ES-DE built-in asset SVGs the theme engine falls back to when a theme does not
  // ship its own: the helpsystem button glyphs (the legend icons at the bottom of
  // every view), the per-controller badge icons, and the metadata badge icons.
-@@ -388,12 +576,6 @@ prebuilt_etc {
+@@ -388,12 +577,6 @@ prebuilt_etc {
      sub_dir: "nano_xmb/gradients",
  }
  
@@ -374,7 +375,7 @@ index 0f747c9a45c..5ad09ad436b 100644
  prebuilt_etc {
      name: "nano_xmb_icons",
      srcs: ["ps3xmb/icons/*.png"],
-@@ -423,7 +605,27 @@ prebuilt_etc {
+@@ -423,7 +606,27 @@ prebuilt_etc {
  // /data/system/nano_xmb/audio/ first (dev override), else this install path.
  prebuilt_etc {
      name: "nano_xmb_audio",
@@ -403,7 +404,7 @@ index 0f747c9a45c..5ad09ad436b 100644
      sub_dir: "nano_xmb/audio",
  }
  
-@@ -510,6 +712,13 @@ prebuilt_etc {
+@@ -510,6 +713,13 @@ prebuilt_etc {
          "ps3xmb/i18n/ar.json",
          "ps3xmb/i18n/tr.json",
          "ps3xmb/i18n/pl.json",
@@ -417,7 +418,7 @@ index 0f747c9a45c..5ad09ad436b 100644
      ],
      sub_dir: "gammaos-nano/i18n",
  }
-@@ -543,7 +752,12 @@ prebuilt_etc {
+@@ -543,7 +753,12 @@ prebuilt_etc {
  // first, this is the bundled fallback).
  prebuilt_etc {
      name: "nano_xmb_nds",
@@ -431,7 +432,7 @@ index 0f747c9a45c..5ad09ad436b 100644
      sub_dir: "nano_xmb/nds",
  }
  
-@@ -558,6 +772,32 @@ prebuilt_etc {
+@@ -558,6 +773,32 @@ prebuilt_etc {
      sub_dir: "nano_xmb/daijishou",
  }
  
@@ -464,7 +465,7 @@ index 0f747c9a45c..5ad09ad436b 100644
  // Source files shared with the drastic-nano binary. drastic-nano
  // reuses the DRM rendering stack, DrasticRunner lifecycle, and
  // FakeJNI shim from gammaos-nano; wrapping them in a filegroup lets
-@@ -567,11 +807,435 @@ filegroup {
+@@ -567,11 +808,435 @@ filegroup {
      name: "drastic_nano_shared_srcs",
      srcs: [
          "NanoMenuDrm.cpp",
@@ -16823,10 +16824,10 @@ index 00000000000..7239ad9d222
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp
 new file mode 100644
-index 00000000000..dd330b91de0
+index 00000000000..ae013078446
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp
-@@ -0,0 +1,1910 @@
+@@ -0,0 +1,1922 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -17330,8 +17331,8 @@ index 00000000000..dd330b91de0
 +    return false;
 +}
 +
-+BrowserState browserState(bool gammapadRunning, bool bindingsEnabled) {
-+    if (!gammapadRunning) return BrowserState::kNeedsControllerEnable;
++BrowserState browserState(bool gammapadRunning, bool bindingsEnabled, bool always) {
++    if (!gammapadRunning && !always) return BrowserState::kNeedsControllerEnable;
 +    if (!bindingsEnabled) return BrowserState::kBindingsOff;
 +    return BrowserState::kActive;
 +}
@@ -18060,6 +18061,10 @@ index 00000000000..dd330b91de0
 +                         : ctx.browserPkg == "com.brave.browser"           ? "Brave"
 +                                                                           : ctx.browserPkg;
 +        r.source = Source::kConfig;
++        // thimsy-padd's Browser Mode knows buttons by position, whatever codes the pad in hand sends Nano
++        // (browser.json's names are gammapad's, whose BTN_X is the left button and BTN_Y the top one).
++        const bool byPosition = env.paths.browserPadAlways;
++        const bool faceSwap = byPosition && gamepadStateFrom([&](const std::string& k) { return env.prop_(k); }).swap;
 +        auto codePhys = [&](const std::string& c, std::vector<Phys>* out) {
 +            static const std::pair<const char*, int> kEv[] = {
 +                {"BTN_A", BTN_A}, {"BTN_B", BTN_B}, {"BTN_X", BTN_X}, {"BTN_Y", BTN_Y}, {"BTN_TL", BTN_TL},
@@ -18068,6 +18073,14 @@ index 00000000000..dd330b91de0
 +            if (c == "LSTICK") { for (Phys p : {Phys::LUp, Phys::LDown, Phys::LLeft, Phys::LRight}) out->push_back(p); return true; }
 +            if (c == "RSTICK") { for (Phys p : {Phys::RUp, Phys::RDown, Phys::RLeft, Phys::RRight}) out->push_back(p); return true; }
 +            if (c == "DPAD") { for (Phys p : {Phys::DUp, Phys::DDown, Phys::DLeft, Phys::DRight}) out->push_back(p); return true; }
++            static const std::pair<const char*, Phys> kFace[] = {
++                {"BTN_A", Phys::South}, {"BTN_B", Phys::East}, {"BTN_X", Phys::West}, {"BTN_Y", Phys::North}};
++            for (const auto& e : kFace) {
++                if (!byPosition || c != e.first) continue;
++                const Phys p = faceSwap ? swappedPhys(e.second) : e.second;
++                if (pad.has(p)) out->push_back(p);
++                return pad.has(p);
++            }
 +            for (const auto& e : kEv) {
 +                if (c != e.first) continue;
 +                // BrowserMode reads gammapad's codes, before Nano swaps them back.
@@ -18739,10 +18752,10 @@ index 00000000000..dd330b91de0
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h
 new file mode 100644
-index 00000000000..e3fbe2b23ff
+index 00000000000..5d7856f4a04
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h
-@@ -0,0 +1,666 @@
+@@ -0,0 +1,672 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -19000,7 +19013,9 @@ index 00000000000..e3fbe2b23ff
 +// The browser list is always shown; when gammapad's BrowserMode is not running it is greyed with
 +// one line saying what to turn on.
 +enum class BrowserState : uint8_t { kActive, kNeedsControllerEnable, kBindingsOff };
-+BrowserState browserState(bool gammapadRunning, bool bindingsEnabled);
++// always: the platform's own pad service runs Browser Mode with no Controller Enable to turn on
++// (ReaderPaths::browserPadAlways).
++BrowserState browserState(bool gammapadRunning, bool bindingsEnabled, bool always = false);
 +const char* browserHint(BrowserState s);   // "" when active
 +
 +// ---- the art and data ----
@@ -19271,6 +19286,10 @@ index 00000000000..e3fbe2b23ff
 +    // app's /data/data/com.joeysretro.joey64/files. Its files carry Android key codes on both builds
 +    // (the fork's shared core), so readJoey64 is one reader that ignores sdlPads (CU-JOEY64-LINUX-3).
 +    std::string joey64Files;
++    // ---- the browser ----
++    // Browser Mode is thimsy-padd's: it runs whenever Controller Bindings is on (there is no Controller
++    // Enable), and it reads the buttons by position after ABXY Swap. false: gammapad's.
++    bool browserPadAlways = false;
 +    // The system whose games are PortMaster ports, each a launch script with its .gptk ("": none).
 +    std::string portsSystem;
 +};
@@ -35936,10 +35955,10 @@ index 00000000000..12a4da63046
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoDsLayoutApply.cpp b/frameworks/base/cmds/gammaos-nano/NanoDsLayoutApply.cpp
 new file mode 100644
-index 00000000000..57828c728b7
+index 00000000000..f452bd511b3
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoDsLayoutApply.cpp
-@@ -0,0 +1,125 @@
+@@ -0,0 +1,110 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -35972,6 +35991,7 @@ index 00000000000..57828c728b7
 +#include <utils/Log.h>
 +
 +#include "NanoDsLayout.h"
++#include "NanoDsLayoutIo.h"
 +#include "NanoOwnedFiles.h"
 +#include "NanoRaConfig.h"
 +#include "platform/seams/EmulatorPaths.h"
@@ -35980,22 +36000,6 @@ index 00000000000..57828c728b7
 +namespace nanodsl {
 +
 +namespace {
-+
-+bool readFile(const std::string& path, std::string* out) {
-+    const int fd = open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
-+    if (fd < 0) return false;
-+    struct stat st;
-+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size > (16 << 20)) {
-+        close(fd);
-+        return false;
-+    }
-+    out->clear();
-+    char buf[16384];
-+    ssize_t n;
-+    while ((n = read(fd, buf, sizeof buf)) > 0) out->append(buf, (size_t)n);
-+    close(fd);
-+    return n == 0;
-+}
 +
 +// The game the launch starts, as setLaunchGame recorded it (NanoMenuUtils.h): the property, or the
 +// file beside it when the path is too long for a property.
@@ -36106,6 +36110,144 @@ index 00000000000..98e574cc099
 +// game it starts: sys.gammaos.nano.launch_game). Under the RetroArch config lock (provisioning's),
 +// waited for at most ~200 ms; never while the app has a process. Logs "ds layouts: N ms".
 +void beforeLaunch(const std::string& pkg);
++
++}  // namespace nanodsl
++}  // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoDsLayoutIo.cpp b/frameworks/base/cmds/gammaos-nano/NanoDsLayoutIo.cpp
+new file mode 100644
+index 00000000000..52090203ecb
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoDsLayoutIo.cpp
+@@ -0,0 +1,88 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#include "NanoDsLayoutIo.h"
++
++#include <errno.h>
++#include <fcntl.h>
++#include <sys/stat.h>
++#include <unistd.h>
++
++#include <vector>
++
++#include "NanoRaConfig.h"
++
++namespace android {
++namespace nanodsl {
++
++bool readFile(const std::string& path, std::string* out) {
++    const int fd = open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
++    if (fd < 0) return false;
++    struct stat st;
++    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size > (16 << 20)) {
++        close(fd);
++        return false;
++    }
++    out->clear();
++    char buf[16384];
++    ssize_t n;
++    while ((n = read(fd, buf, sizeof buf)) > 0) out->append(buf, (size_t)n);
++    close(fd);
++    return n == 0;
++}
++
++namespace {
++
++int mkdirsLike(const std::string& path) {
++    std::vector<std::string> todo;
++    std::string p = path;
++    struct stat st;
++    while (!p.empty() && lstat(p.c_str(), &st) != 0) {
++        todo.push_back(p);
++        const size_t slash = p.find_last_of('/');
++        if (slash == std::string::npos) return EINVAL;
++        p = p.substr(0, slash);
++    }
++    for (auto it = todo.rbegin(); it != todo.rend(); ++it)
++        if (const int err = nanora::raMakeDirLike(*it)) return err;
++    return 0;
++}
++
++}  // namespace
++
++Io fileIo(const std::string& root) {
++    Io io;
++    io.read = [root](const std::string& path, std::string* out) { return readFile(root + path, out); };
++    io.write = [root](const std::string& path, const std::string& text) {
++        return nanora::raEditFile(root + path, [&](std::string* t) {
++            if (*t == text) return false;
++            *t = text;
++            return true;
++        });
++    };
++    io.create = [root](const std::string& path, const std::string& text) {
++        return nanora::raReplaceFile(root + path, text, [](bool, const std::string&) { return true; });
++    };
++    io.isDir = [root](const std::string& path) {
++        struct stat st;
++        return stat((root + path).c_str(), &st) == 0 && S_ISDIR(st.st_mode);
++    };
++    io.mkdirs = [root](const std::string& path) { return mkdirsLike(root + path); };
++    return io;
++}
++
++}  // namespace nanodsl
++}  // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoDsLayoutIo.h b/frameworks/base/cmds/gammaos-nano/NanoDsLayoutIo.h
+new file mode 100644
+index 00000000000..3406fa6c45e
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoDsLayoutIo.h
+@@ -0,0 +1,38 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The DS screen layout step's files (NanoDsLayout.h's Io), the same on every platform that has them: a
++// read takes a regular file of at most 16 MiB and follows no link in its place; writes go through
++// NanoRaConfig.h's raEditFile, raReplaceFile and raMakeDirLike (no link followed, a temporary renamed
++// over, owner and mode kept, a new file or folder its parent's owner). What differs is the platform's:
++// the firmware adds its relabel step.
++
++#pragma once
++
++#include <string>
++
++#include "NanoDsLayout.h"
++
++namespace android {
++namespace nanodsl {
++
++bool readFile(const std::string& path, std::string* out);
++
++// Every path under `root` ("" on a device). relabel is left unset.
++Io fileIo(const std::string& root = std::string());
 +
 +}  // namespace nanodsl
 +}  // namespace android
@@ -48108,6 +48250,78 @@ index fb225e75288..6a535285798 100644
  std::string serialize(const Value& v, bool pretty = true);
  
  } // namespace njson
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoKeepRule.h b/frameworks/base/cmds/gammaos-nano/NanoKeepRule.h
+new file mode 100644
+index 00000000000..a0446de1ecb
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoKeepRule.h
+@@ -0,0 +1,66 @@
++// SPDX-License-Identifier: Apache-2.0 OR MIT
++// Copyright (C) 2026 The Thimsy OS Project
++//
++// Keep Running in Background's rule (parity item 19; docs/linux/DECISIONS.md KEEPRUN-1,
++// CU-GROUP-PARITY-B-1): which packages are on its list, and which are never kept whatever the list
++// says. Nano's launch guard and package lists, thimsy-padd's Back hold and thimsy-session's park read
++// this one copy, so it is Apache-2.0 OR MIT (decision I5).
++//
++// A per-app package list is a comma-separated value in <base>, continued in <base>_1, <base>_2, ... so
++// a long list fits the ~91-character value cap (NanoPkgList.h writes them). Header only and plain C++:
++// the store is read through GET (std::string(const std::string& key)), at a launch or an event, never
++// per frame.
++#pragma once
++
++#include <string>
++#include <vector>
++
++namespace android {
++namespace keeprule {
++
++// Keep Running in Background's list, written by an app's options.
++constexpr const char kBackgroundPkgsKey[] = "persist.gammaos.nano.background_pkgs";
++
++// Continuations read at most (a few hundred packages), so a store that answers every key ends too.
++constexpr int kMaxParts = 64;
++
++// The list's packages in order, trimmed, empty items left out. The first empty continuation ends it; an
++// empty base does not (its continuations are read, as Nano always has).
++template <typename Get>
++std::vector<std::string> listRead(const Get& get, const std::string& base) {
++    std::vector<std::string> out;
++    for (int part = 0; part <= kMaxParts; part++) {
++        const std::string value = get(part == 0 ? base : base + "_" + std::to_string(part));
++        if (part > 0 && value.empty()) break;
++        for (size_t start = 0; start <= value.size();) {
++            size_t end = value.find(',', start);
++            if (end == std::string::npos) end = value.size();
++            const std::string item = value.substr(start, end - start);
++            const size_t first = item.find_first_not_of(" \t");
++            if (first != std::string::npos)
++                out.push_back(item.substr(first, item.find_last_not_of(" \t") - first + 1));
++            start = end + 1;
++        }
++    }
++    return out;
++}
++
++// Whether PKG is on the list by its whole name (an empty PKG never is).
++template <typename Get>
++bool listHas(const Get& get, const std::string& base, const std::string& pkg) {
++    if (pkg.empty()) return false;
++    for (const std::string& p : listRead(get, base))
++        if (p == pkg) return true;
++    return false;
++}
++
++// RetroArch and the DS player (DraStic) are never kept running behind the home: they quit and save on
++// ESC. Their package names contain "retroarch" or "drastic", in any case.
++inline bool neverKept(const std::string& pkg) {
++    std::string low;
++    for (char c : pkg) low += (c >= 'A' && c <= 'Z') ? static_cast<char>(c + 32) : c;
++    return low.find("retroarch") != std::string::npos || low.find("drastic") != std::string::npos;
++}
++
++}  // namespace keeprule
++}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoLaunch.cpp b/frameworks/base/cmds/gammaos-nano/NanoLaunch.cpp
 new file mode 100644
 index 00000000000..0ef69932ca7
@@ -49107,10 +49321,10 @@ index 00000000000..dafc3384a6f
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoLaunchGuard.h b/frameworks/base/cmds/gammaos-nano/NanoLaunchGuard.h
 new file mode 100644
-index 00000000000..d692f52a79d
+index 00000000000..13a99c50b5f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoLaunchGuard.h
-@@ -0,0 +1,142 @@
+@@ -0,0 +1,141 @@
 +// Launch guard (item launchhang): what a launch from Nano does about the app that is already
 +// running, decided from the state alone, so a hung or leftover instance never blocks the next
 +// launch (owner, 2026-12-09: a RetroArch game that hung left every later game stuck until
@@ -49122,6 +49336,8 @@ index 00000000000..d692f52a79d
 +
 +#include <cstdint>
 +#include <string>
++
++#include "NanoKeepRule.h"   // RetroArch and the DS player, by package name
 +
 +namespace nanolaunchguard {
 +
@@ -49174,11 +49390,8 @@ index 00000000000..d692f52a79d
 +    int escWaitMs = 0;        // for EscThenForceStop
 +};
 +
-+inline bool isEscApp(const std::string& pkg) {
-+    std::string p;
-+    for (char c : pkg) p += (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c;
-+    return p.find("retroarch") != std::string::npos || p.find("drastic") != std::string::npos;
-+}
++// The apps that quit and save on ESC, which is why Keep Running never keeps them: one list.
++inline bool isEscApp(const std::string& pkg) { return android::keeprule::neverKept(pkg); }
 +
 +// Whether a launch is a game's or an app's, for what a failed one is called ("The game did not start"
 +// or "The app did not start"): LAUNCH_GAME is sys.gammaos.nano.launch_game.
