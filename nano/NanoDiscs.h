@@ -82,7 +82,8 @@ std::string ldciText(int index, const std::string& imagePath);
 // The image_path to write for disc `index` of discs (parsed for the path RetroArch is handed): its
 // corePath, or, when RetroArch's own disc index file (ldciText, from a game it ran) names one of these
 // discs under another spelling of their folder (/storage/emulated/0/... for /sdcard/...), that
-// spelling, as RetroArch and the core named it.
+// spelling, as RetroArch and the core named it. A file that names another place (the game was moved
+// with it) changes nothing.
 std::string ldciImagePath(const std::string& ldciText, const std::vector<Disc>& discs, int index);
 // The 0-based disc index in a disc index file's text; -1 when it is not one.
 int ldciIndex(const std::string& text);
