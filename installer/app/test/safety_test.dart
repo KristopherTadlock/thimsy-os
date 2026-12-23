@@ -402,8 +402,7 @@ void main() {
       expect(s.space, isNull);
     });
 
-    test('another folder or package chosen during the space check starts '
-        'no build', () async {
+    test('a choice changed during the space check starts no build', () async {
       final engine = ControlledEngine();
       final s = await toBuild(engine);
       for (final change in <void Function()>[
@@ -1247,6 +1246,7 @@ void main() {
       await until(() => s.job != null);
       await toReviewState(s);
       s.install();
+      await until(() => engine.flashes.isNotEmpty);
       expect(flashCalls(engine), ['flash full']);
       await engine.builds.single.finish();
       await settle();
