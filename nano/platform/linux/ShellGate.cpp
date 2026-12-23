@@ -172,8 +172,10 @@ void shapeInto(char* out, size_t cap, const char* w0, const char* w1) {
 // child's count and shapes reach the owner. Updates take a spin lock in that mapping whose word is the
 // holder's pid: a parent thread holding it at fork time still releases it (the memory is shared), a
 // holder that died with it held (runArgv SIGKILLs a child that overruns its timeout) is found with
-// kill(pid, 0) == ESRCH and the lock broken, and a waiter gives up after a bounded wait rather than
-// hang (it then counts without recording).
+// kill(pid, 0) == ESRCH and the lock broken. If the dead holder's pid is another program's by now, the
+// waiter takes the lock over after a bounded wait, once, so that no later call waits again. Should the
+// holder be alive after all (it holds the lock for microseconds), the worst is a shape recorded wrong or
+// twice: every index is checked and every slot ends in a '\0' nobody writes over.
 
 constexpr size_t kShapeMax = sizeof(ExecPlan::shape);
 constexpr size_t kSlots = 128;
@@ -210,11 +212,11 @@ Registry* registry() {
 bool isOwner(const Registry* r) { return getpid() == r->owner; }
 
 // Async-signal-safe; keeps errno.
-bool lockRegistry(Registry* r) {
+void lockRegistry(Registry* r) {
     const int self = getpid();
     const int savedErrno = errno;
     bool ok = false;
-    for (long i = 0; i < 2000000 && !ok; i++) {
+    for (int i = 0; i < 200000 && !ok; i++) {
         int holder = 0;
         if (__atomic_compare_exchange_n(&r->lock, &holder, self, false, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
             ok = true;
@@ -226,8 +228,8 @@ bool lockRegistry(Registry* r) {
             sched_yield();
         }
     }
+    if (!ok) __atomic_store_n(&r->lock, self, __ATOMIC_SEQ_CST);
     errno = savedErrno;
-    return ok;
 }
 
 void unlockRegistry(Registry* r) { __atomic_store_n(&r->lock, 0, __ATOMIC_RELEASE); }
@@ -239,7 +241,7 @@ void unlockRegistry(Registry* r) { __atomic_store_n(&r->lock, 0, __ATOMIC_RELEAS
 bool countRefusal(const char* shape, bool logNow) {
     Registry* r = registry();
     __atomic_add_fetch(&r->total, 1, __ATOMIC_SEQ_CST);
-    if (!lockRegistry(r)) return false;
+    lockRegistry(r);
     bool fresh = true;
     unsigned used = r->used;
     for (unsigned i = 0; i < used && i < kSlots; i++) {
@@ -273,7 +275,7 @@ void flushPending() {
         return;
     std::vector<std::string> shapes;
     bool overflow = false;
-    if (!lockRegistry(r)) return;
+    lockRegistry(r);
     for (unsigned i = 0; i < r->used && i < kSlots; i++) {
         if (!r->logged[i]) {
             shapes.push_back(r->shapes[i]);
@@ -303,9 +305,11 @@ Recorder gRecorder;
 Routes gRoutes;
 std::map<FILE*, int> gSynthetic;              // popen() streams the gate made: their wait status
 
-void noteRefused(const std::string& shape, const std::string& what) {
+// The shape only, never the command: its other words may be a password, a key or an address with one
+// in it (a button's command is the player's own text).
+void noteRefused(const std::string& shape) {
     if (countRefusal(shape.c_str(), isOwner(registry())))
-        ALOGW("refused (OA-4: not on the allow-list; logged once per shape): %s: %s", shape.c_str(), what.c_str());
+        ALOGW("refused (OA-4: not on the allow-list; logged once per shape): %s", shape.c_str());
 }
 
 void noteRouted(const std::string& shape) {
@@ -347,11 +351,13 @@ std::string routeGet(const std::string& key, const std::string& def) {
 struct Token {
     enum Type { Word, Sep, Redir } type;
     std::string text;      // Word: after quote removal; Sep: the operator; Redir: the operator
+    bool expands;          // Word: sh would put something else in its place ($HOME, "`date`")
 };
 
 bool isOpChar(char c) { return c == ';' || c == '&' || c == '|' || c == '(' || c == ')' || c == '`' || c == '\n'; }
 
-std::vector<Token> lexShell(std::string_view s) {
+// *WHOLE becomes false when a quote is never closed: sh runs nothing of such a string.
+std::vector<Token> lexShell(std::string_view s, bool* whole) {
     std::vector<Token> out;
     size_t i = 0, n = s.size();
     while (i < n) {
@@ -362,7 +368,7 @@ std::vector<Token> lexShell(std::string_view s) {
             continue;
         }
         if (c == '$' && i + 1 < n && s[i + 1] == '(') {
-            out.push_back({Token::Sep, "$("});
+            out.push_back({Token::Sep, "$(", false});
             i += 2;
             continue;
         }
@@ -371,18 +377,18 @@ std::vector<Token> lexShell(std::string_view s) {
             if (c == '&') i++;
             i++;
             while (i < n && (s[i] == '>' || s[i] == '<' || s[i] == '&' || s[i] == '|')) i++;
-            out.push_back({Token::Redir, std::string(s.substr(b, i - b))});
+            out.push_back({Token::Redir, std::string(s.substr(b, i - b)), false});
             continue;
         }
         if (isOpChar(c)) {
             size_t b = i;
             if ((c == '&' || c == '|' || c == ';') && i + 1 < n && s[i + 1] == c) i++;
             i++;
-            out.push_back({Token::Sep, std::string(s.substr(b, i - b))});
+            out.push_back({Token::Sep, std::string(s.substr(b, i - b)), false});
             continue;
         }
         // A word: up to an unquoted blank or operator.
-        Token t{Token::Word, ""};
+        Token t{Token::Word, "", false};
         size_t begin = i;
         bool digitsOnly = true;
         while (i < n) {
@@ -395,7 +401,10 @@ std::vector<Token> lexShell(std::string_view s) {
                 digitsOnly = false;
             } else if (c == '\'') {
                 size_t e = s.find('\'', i + 1);
-                if (e == std::string_view::npos) e = n;
+                if (e == std::string_view::npos) {
+                    e = n;
+                    *whole = false;
+                }
                 t.text.append(s.substr(i + 1, e - i - 1));
                 i = e < n ? e + 1 : n;
                 digitsOnly = false;
@@ -406,13 +415,16 @@ std::vector<Token> lexShell(std::string_view s) {
                         t.text += s[i + 1];
                         i += 2;
                     } else {
+                        if (s[i] == '$' || s[i] == '`') t.expands = true;
                         t.text += s[i++];
                     }
                 }
                 if (i < n) i++;
+                else *whole = false;
                 digitsOnly = false;
             } else {
                 if (c < '0' || c > '9') digitsOnly = false;
+                if (c == '$') t.expands = true;
                 t.text += c;
                 i++;
             }
@@ -420,7 +432,7 @@ std::vector<Token> lexShell(std::string_view s) {
         // "2>": a descriptor number glued to a redirection belongs to it.
         if (digitsOnly && i < n && (s[i] == '>' || s[i] == '<')) {
             while (i < n && (s[i] == '>' || s[i] == '<' || s[i] == '&')) i++;
-            out.push_back({Token::Redir, std::string(s.substr(begin, i - begin))});
+            out.push_back({Token::Redir, std::string(s.substr(begin, i - begin)), false});
             continue;
         }
         out.push_back(std::move(t));
@@ -441,15 +453,19 @@ struct Simple {
     std::vector<std::string> words;                        // redirections and their targets dropped
     std::vector<std::pair<std::string, std::string>> redirs;  // (operator, target)
     std::string op;                                           // the operator before it ("" for the first)
+    bool expands = false;                                     // a word of it is one sh would expand
 };
 
-std::vector<Simple> splitSimple(const std::vector<Token>& toks) {
+// *WHOLE becomes false when an operator has no command where sh asks for one ("&& reboot",
+// "reboot &&", "; ; reboot"): sh calls that a syntax error and runs nothing.
+std::vector<Simple> splitSimple(const std::vector<Token>& toks, bool* whole) {
     std::vector<Simple> out;
     Simple cur;
     bool target = false;
     for (const Token& t : toks) {
         if (t.type == Token::Sep) {
             if (!cur.words.empty() || !cur.redirs.empty()) out.push_back(cur);
+            else if (t.text != "\n") *whole = false;
             // A newline after && or || only continues the line.
             const std::string op = t.text == "\n" && cur.words.empty() && cur.redirs.empty() &&
                                            (cur.op == "&&" || cur.op == "||")
@@ -472,8 +488,10 @@ std::vector<Simple> splitSimple(const std::vector<Token>& toks) {
             continue;
         }
         cur.words.push_back(t.text);
+        if (t.expands) cur.expands = true;
     }
     if (!cur.words.empty() || !cur.redirs.empty()) out.push_back(cur);
+    else if (cur.op == "&&" || cur.op == "||") *whole = false;
     return out;
 }
 
@@ -573,6 +591,22 @@ std::string routeTool(const std::string& w) {
     return "";
 }
 
+// The words are a call a route carries out as the Android tool does. Any other option or number of
+// words gets the tool's usage text there and changes nothing, so it is refused ("reboot --help" must
+// not reboot). W[0] is the tool, whose name is TOOL.
+bool routeCallOk(const std::string& tool, const std::vector<std::string>& w) {
+    const size_t n = w.size();
+    auto isReason = [&](size_t i) { return !w[i].empty() && w[i][0] != '-'; };
+    if (tool == "setprop") return n == 3 && !hasOption(w[1]);                // KEY VALUE
+    if (tool == "getprop") return (n == 2 || n == 3) && !hasOption(w[1]);    // KEY [DEFAULT]
+    if (tool == "reboot") {                                                  // [-p] [REASON]
+        const size_t i = n > 1 && w[1] == "-p" ? 2 : 1;
+        return i == n || (i + 1 == n && isReason(i));
+    }
+    return (n == 3 || (n == 4 && isReason(3))) && w[1] == "power" &&         // svc power reboot|shutdown [REASON]
+           (w[2] == "reboot" || w[2] == "shutdown");
+}
+
 Decision classifyImpl(std::string_view s, int depth);
 
 const char* const kAssignmentShape = "(assignment only)";
@@ -600,24 +634,19 @@ Command decideSimple(const Simple& sc, int depth) {
         }
     }
 
-    // A route: the tool first, with no assignment or wrapper before it.
+    // A route: the tool first, with no assignment or wrapper before it, and only words sh would
+    // leave as they are (the gate expands nothing, so "$HOME" would be stored as it stands).
     const std::string tool = routeTool(w[0]);
-    if (!tool.empty() && harmless) {
-        const size_t nargs = w.size() - 1;
-        if ((tool == "setprop" || tool == "getprop") && nargs >= 1) {
-            c.verdict = Verdict::Route;
+    if (!tool.empty() && harmless && !sc.expands && routeCallOk(tool, w)) {
+        c.verdict = Verdict::Route;
+        if (tool == "setprop" || tool == "getprop") {
             c.route = tool;
             c.shape = tool + " " + w[1];
-        } else if (tool == "reboot") {
-            c.verdict = Verdict::Route;
+        } else {
             c.route = "powerctl";
-            c.shape = "reboot";
-        } else if (tool == "svc" && nargs >= 2 && w[1] == "power" && (w[2] == "reboot" || w[2] == "shutdown")) {
-            c.verdict = Verdict::Route;
-            c.route = "powerctl";
-            c.shape = "svc power " + w[2];
+            c.shape = tool == "svc" ? "svc power " + w[2] : tool;
         }
-        if (c.verdict == Verdict::Route) return c;
+        return c;
     }
 
     // Refused. sh -c STRING (or bash -c) is named after the first refused command inside it.
@@ -638,13 +667,14 @@ Command decideSimple(const Simple& sc, int depth) {
 
 Decision classifyImpl(std::string_view s, int depth) {
     Decision d;
-    std::vector<Token> toks = lexShell(s);
+    bool whole = true;      // false: sh would call it a syntax error
+    std::vector<Token> toks = lexShell(s, &whole);
     bool complex = false;   // a pipe, background job, subshell or command substitution
     for (const Token& t : toks) {
         if (t.type == Token::Sep && t.text != ";" && t.text != "&&" && t.text != "||" && t.text != "\n")
             complex = true;
     }
-    std::vector<Simple> simple = splitSimple(toks);
+    std::vector<Simple> simple = splitSimple(toks, &whole);
     if (simple.empty()) {
         d.shape = "(empty)";
         return d;
@@ -674,6 +704,9 @@ Decision classifyImpl(std::string_view s, int depth) {
         // subshell or mixed with each other.
         d.verdict = Verdict::Refuse;
         d.shape = d.commands.front().shape + (complex ? " (in a pipe or subshell)" : " (mixed with a route)");
+    } else if (!whole) {
+        d.verdict = Verdict::Refuse;
+        d.shape = d.commands.front().shape + " (not a whole command)";
     } else if (anyRoute) {
         d.verdict = Verdict::Route;
     } else {
@@ -707,7 +740,7 @@ std::pair<int, std::string> runRoutes(const Decision& d) {
             if (baseName(a[0]) == "svc") {   // svc power reboot|shutdown [reason]
                 v = a[2] == "shutdown" ? "shutdown" : "reboot";
                 if (a.size() > 3) v += "," + a[3];
-            } else {   // reboot [-p | reason]
+            } else {   // reboot [-p] [reason]
                 v = "reboot";
                 for (size_t j = 1; j < a.size(); j++) {
                     if (a[j] == "-p") v = "shutdown";
@@ -808,7 +841,7 @@ std::vector<std::string> refusedShapes() {
     flushPending();
     std::vector<std::string> out;
     Registry* r = registry();
-    if (!lockRegistry(r)) return out;
+    lockRegistry(r);
     for (unsigned i = 0; i < r->used && i < kSlots; i++) out.push_back(r->shapes[i]);
     unlockRegistry(r);
     return out;
@@ -828,15 +861,14 @@ void resetForTests() {
         gRoutes = Routes();
     }
     Registry* r = registry();
-    if (lockRegistry(r)) {
-        r->used = 0;
-        __atomic_store_n(&r->total, 0, __ATOMIC_SEQ_CST);
-        __atomic_store_n(&r->unlogged, 0, __ATOMIC_SEQ_CST);
-        r->overflow = 0;
-        memset(r->logged, 0, sizeof r->logged);
-        memset(r->shapes, 0, sizeof r->shapes);
-        unlockRegistry(r);
-    }
+    lockRegistry(r);
+    r->used = 0;
+    __atomic_store_n(&r->total, 0, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&r->unlogged, 0, __ATOMIC_SEQ_CST);
+    r->overflow = 0;
+    memset(r->logged, 0, sizeof r->logged);
+    memset(r->shapes, 0, sizeof r->shapes);
+    unlockRegistry(r);
 }
 
 void setRegistryLockHolderForTests(int pid) { __atomic_store_n(&registry()->lock, pid, __ATOMIC_SEQ_CST); }
@@ -881,7 +913,7 @@ extern "C" int __wrap_system(const char* command) {
         }
         case Verdict::Refuse:
         default:
-            noteRefused(d.shape, command);
+            noteRefused(d.shape);
             return waitStatusFor(127);
     }
 }
@@ -907,7 +939,7 @@ extern "C" FILE* __wrap_popen(const char* command, const char* mode) {
         }
         case Verdict::Refuse:
         default:
-            noteRefused(d.shape, command);
+            noteRefused(d.shape);
             return syntheticStream(mode, "", waitStatusFor(127));
     }
 }

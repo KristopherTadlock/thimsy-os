@@ -12,11 +12,15 @@ FAKE_SPD_HASH=1 also logs "sha256 PARTITION HEX" for each written file.
 FAKE_SPD_WAIT=SECONDS waits that long for the "device" before connecting.
 read_part returns what a device running the job's firmware holds: the
 partition's PAC entry (zeros past its end, or zeros when it has none).
+ask (installer/tools/spd_dump.patch) asks before going on: "yes" runs the
+rest of the command line, any other line is commands to run in its place.
 
 Faults, like the real tool's:
 FAKE_SPD_SHORT_WRITE=PART: the device stops answering halfway through
   writing PART; like load_partition() it logs "unexpected response" and
   "written" < "target", then carries on and exits 0.
+FAKE_SPD_SHORT_WRITE_AGAIN=PART: the same, but only when PART is written
+  again.
 FAKE_SPD_SHORT_READ=PART: reading PART stops halfway (a short packet ends
   dump_partition() without an error line); the backup file is half size.
 FAKE_SPD_BIG_READ_FAIL=PART: FDL2 refuses the large reads FDL2's offer
@@ -26,6 +30,13 @@ FAKE_SPD_NO_PROMPT=1: an old or forked spd_dump that never asks before
   writing or erasing.
 FAKE_SPD_UPDATE_MISMATCH=PART: the device runs another base: reading PART
   returns different bytes.
+FAKE_SPD_BAD_WRITE=PART[:TIMES]: PART is reported written, but the device
+  holds other bytes, the first TIMES times (once by default).
+FAKE_SPD_READ_BACK_SHORT=PART: reading PART after it was written stops
+  halfway, and the run goes on (as with FAKE_SPD_SHORT_READ).
+FAKE_SPD_READ_BACK_DIES=PART: the connection breaks when PART is read after
+  it was written: exit 1.
+FAKE_SPD_NO_RESET=1: the device doesn't take the restart: exit 1.
 FAKE_SPD_SWAP=FILE: another program changes FILE, one of those to write,
   while the device is awaited (the same size, other bytes).
 FAKE_SPD_NO_DEVICE=1: the device never shows up: like the real tool when
@@ -59,6 +70,7 @@ def log_line(text):
     sys.stderr.write(text + "\n"); sys.stderr.flush()
 connected = False
 slow_reads = False
+writes = {}  # how often each partition was written
 log = open(os.environ.get("FAKE_SPD_LOG", os.devnull), "a", buffering=1)
 def confirm(what):
     if os.environ.get("FAKE_SPD_NO_PROMPT"):
@@ -68,6 +80,23 @@ def confirm(what):
     line = sys.stdin.readline()
     if line.strip().lower() != "yes":
         sys.stderr.write("operation is not confirmed\n"); sys.exit(1)
+
+def ask(rest):
+    """What to run next: `rest`, or what the answer says instead."""
+    sys.stdout.write('Answer "yes" to go on, or say what to do instead: ')
+    sys.stdout.flush()
+    line = "\n"
+    while line and not line.strip():
+        line = sys.stdin.readline()
+    if not line.endswith("\n"):
+        sys.stderr.write("operation is not confirmed\n"); sys.exit(1)
+    words = line.split()
+    return rest if words == ["yes"] else words
+
+def bad_write(name):
+    """Whether PART's last write went wrong (FAKE_SPD_BAD_WRITE)."""
+    part, _, times = os.environ.get("FAKE_SPD_BAD_WRITE", "").partition(":")
+    return part == name and 0 < writes.get(name, 0) <= int(times or 1)
 
 def pac_entries():
     """The job's PAC: its path, [(id, file, offset, size)] and the XML config."""
@@ -109,7 +138,8 @@ def read_device(name, size, out):
             with open(image, "rb") as f:
                 f.seek(off); data = f.read(min(esize, size))
             break
-    if data and os.environ.get("FAKE_SPD_UPDATE_MISMATCH", "").lower() == name.lower():
+    base = os.environ.get("FAKE_SPD_UPDATE_MISMATCH", "").lower() == name.lower()
+    if data and (base or bad_write(name)):
         data = bytes([data[0] ^ 0xFF]) + data[1:]
     with open(out, "wb") as o:
         o.write(data)
@@ -163,6 +193,13 @@ while i < len(args):
         if not os.path.isdir(os.path.dirname(out) or "."): sys.exit("fopen(dump) failed")
         got = int(size, 0)
         if os.environ.get("FAKE_SPD_SHORT_READ") == name: got //= 2
+        if name in writes:
+            if os.environ.get("FAKE_SPD_READ_BACK_DIES") == name:
+                log.write(f"read_part {name} broke off\n")
+                sys.exit("usb_recv failed : LIBUSB_ERROR_NO_DEVICE")
+            if os.environ.get("FAKE_SPD_READ_BACK_SHORT") == name:
+                got //= 2
+                log_line("unexpected response (0x0084)")
         if os.environ.get("FAKE_SPD_BIG_READ_FAIL") == name and not slow_reads:
             read_device(name, got // 2, out)
             log.write(f"read_part {name} {size} {out} refused\n")
@@ -178,9 +215,11 @@ while i < len(args):
     elif a == "write_part":
         name, f = args[i+1], args[i+2]
         confirm("write partition")
+        writes[name] = writes.get(name, 0) + 1
         size = os.path.getsize(f)
         log_line(f"file size : 0x{size:x}")
-        if os.environ.get("FAKE_SPD_SHORT_WRITE") == name:
+        again = writes[name] > 1 and os.environ.get("FAKE_SPD_SHORT_WRITE_AGAIN") == name
+        if again or os.environ.get("FAKE_SPD_SHORT_WRITE") == name:
             log.write(f"write_part {name} {f} short\n")
             log_line("unexpected response (0x00fe)")
             log_line(f"load_partition: {name}, target: 0x{size:x}, written: 0x{size // 2:x}")
@@ -204,6 +243,11 @@ while i < len(args):
     elif a == "erase_part":
         confirm("erase partition")
         log.write(f"erase_part {args[i+1]}\n"); i += 2
+    elif a == "ask":
+        log.write("ask\n")
+        args, i = ask(args[i+1:]), 0
+    elif a == "reset" and os.environ.get("FAKE_SPD_NO_RESET"):
+        sys.exit("unexpected response (0x00fe)")
     elif a in ("reset", "power_off", "disable_transcode"):
         log.write(a + "\n"); i += 1
     else:

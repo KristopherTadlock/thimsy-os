@@ -5060,3 +5060,39 @@ TEST(ButtonMapDolphin, MotionOrAChordShowsTheChord) {
     EXPECT_FALSE(two->dim);
     EXPECT_EQ("B + L1", rowKeys(*two, pad));   // the first input written reads last (dolphinExpression)
 }
+
+// Games where FinalBurn Neo gives one pad button two things to do (fbneo.tsv's lines): each has its row
+// with that button. The second used to be missing: Forgotten Worlds showed no way to turn.
+TEST(ButtonMapArcade, APadButtonThatDoesTwoThingsHasTwoRows) {
+    const PadModel pad = cube();
+    nanotest::TempDir t("bmaparc");
+    ReaderEnv e = arcadeEnv(t, {});
+    e.arcadeDir = realDir(t) + "/arcade";
+    writeFile(e.arcadeDir + "/fbneo.tsv",
+              "#core\tfbneo\n"
+              "#layout\tp113\tb,a,x,a,l=BCD,r=CD,l2=ABC,r2=AB\n"
+              "#layout\tp87\tr,b,a,b,a\n"
+              "#layout\tp97\ty,x,l,l=Rotate Left,r=Rotate Right\n"
+              "forgottn\t-\ttwinstick\t2\t8\t5\tc:p87;m:p87;6:p87\t"
+              "Attack|No Attack|Rotate (digital)|Turn - (digital)|Turn + (digital)\n"
+              "gondo\t-\ttwinstick\t2\t8\t3\tc:p97;m:p97;6:p97\t||Fire 3 (Rotate)\n"
+              "irrmaze\t-\tneogeo\t1\t\t4\tc:p113;m:p113;6:p113\n");
+    const std::string roms = "/storage/emulated/0/ROMs/arcade/";
+    auto m = rows(build(e, game("retroarch", "arcade", "fbneo", roms + "forgottn.zip"), pad, cat()), pad);
+    EXPECT_EQ("R1", m["btn-1"]);
+    EXPECT_EQ("B", m["btn-2"]);
+    EXPECT_EQ("A", m["Rotate (digital)"]);
+    EXPECT_EQ("B", m["Turn - (digital)"]);
+    EXPECT_EQ("A", m["Turn + (digital)"]);
+    // A macro on a game button's pad button.
+    m = rows(build(e, game("retroarch", "arcade", "fbneo", roms + "gondo.zip"), pad, cat()), pad);
+    EXPECT_EQ("L1", m["Rotate Left"]);
+    EXPECT_EQ("L1", m["Fire 3 (Rotate)"]);
+    EXPECT_EQ("R1", m["Rotate Right"]);
+    // Two of the Neo Geo's buttons, each on the drawing.
+    m = rows(build(e, game("retroarch", "arcade", "fbneo", roms + "irrmaze.zip"), pad, cat()), pad);
+    EXPECT_EQ("B", m["btn-a"]);
+    EXPECT_EQ("A", m["btn-b"]);
+    EXPECT_EQ("X", m["btn-c"]);
+    EXPECT_EQ("A", m["btn-d"]);
+}

@@ -65,6 +65,8 @@ constexpr const char kBundleKey[] = "sys.thimsy.shader.bundle";
 constexpr const char kCompileKey[] = "sys.thimsy.shader.compile";
 constexpr const char kTargetNowKey[] = "sys.gammaos.shader.custom.target_now";
 constexpr const char kErrorFile[] = ".shader_error";
+// The longest value a property holds (PROPERTY_VALUE_MAX less its NUL).
+constexpr size_t kPropertyBytes = 91;
 
 // ---- The limits (4.10) -------------------------------------------------------------------------
 
@@ -719,6 +721,16 @@ inline void loadSavedValues(ShadeIo& io, const std::string& userDir, const std::
         io.removeFile(joinPath_(userDir, GS_PARAM_VALUES_FILE));
 }
 
+// A file of .params', made with its folders when they are not there yet.
+inline bool writeParamsFile_(ShadeIo& io, const std::string& userDir, const std::string& path, const std::string& text) {
+    const std::string dir = joinPath_(userDir, GS_OVERRIDE_DIR);
+    io.makeDir(dir);
+    if (io.writeFile(path, text)) return true;
+    io.makeDir(userDir);   // no GammaShader folder yet
+    io.makeDir(dir);
+    return io.writeFile(path, text);
+}
+
 // The preset's override file, whole; "" (nothing differs from the preset's own) removes it.
 inline bool writeOverrides(ShadeIo& io, const std::string& userDir, const std::string& canonical,
                            const std::string& text) {
@@ -727,12 +739,47 @@ inline bool writeOverrides(ShadeIo& io, const std::string& userDir, const std::s
         io.removeFile(path);
         return true;
     }
-    const std::string dir = joinPath_(userDir, GS_OVERRIDE_DIR);
-    io.makeDir(dir);
-    if (io.writeFile(path, text)) return true;
-    io.makeDir(userDir);   // no GammaShader folder yet
-    io.makeDir(dir);
-    return io.writeFile(path, text);
+    return writeParamsFile_(io, userDir, path, text);
+}
+
+// ---- The preset the setting names (gs_preset_value_is_file) ------------------------------------
+
+inline std::string presetPathFile_(const std::string& userDir, const std::string& path) {
+    char name[SB_KEY_HEX + 1];
+    sb_path_name(path.c_str(), name);
+    return joinPath_(joinPath_(userDir, GS_OVERRIDE_DIR), name) + GS_PRESET_PATH_EXT;
+}
+
+// The path of the preset that a value of kPresetKey stands for: the value itself, or the line of the
+// file it names. "" when that file is gone or is not the one that was written (its name is its
+// line's), which every reader treats as a preset that is gone.
+inline std::string presetPathOf(ShadeIo& io, const std::string& value) {
+    if (!gs_preset_value_is_file(value.c_str())) return value;
+    std::string text;
+    if (!io.readFile(value, &text) || text.size() < 2 || text.back() != '\n') return std::string();
+    text.pop_back();
+    char name[SB_KEY_HEX + 1];
+    sb_path_name(text.c_str(), name);
+    const size_t at = value.size() - (sizeof(GS_PRESET_PATH_EXT) - 1) - SB_KEY_HEX;
+    if (text[0] != '/' || value.compare(at, SB_KEY_HEX, name) != 0) return std::string();
+    return text;
+}
+
+// The value of kPresetKey for the preset at path. One that fits is stored as it is; for a longer one
+// the file is written first, so the setting never names a file that is not there. The file is kept
+// when another preset is picked: it is a line, and a saved setting may name it. false: it cannot be
+// stored (a full card, a path no line can hold), and the setting is to be left as it is.
+inline bool presetValueFor(ShadeIo& io, const std::string& userDir, const std::string& path, std::string* value) {
+    if (path.size() <= kPropertyBytes) {
+        *value = path;
+        return true;
+    }
+    if (path[0] != '/' || path.find('\n') != std::string::npos) return false;
+    const std::string file = presetPathFile_(userDir, path);
+    if (file.size() > kPropertyBytes) return false;
+    if (presetPathOf(io, file) != path && !writeParamsFile_(io, userDir, file, path + "\n")) return false;
+    *value = file;
+    return true;
 }
 
 // The one-time migration (9.6), and what a preset being picked away from keeps: with no override
@@ -902,7 +949,7 @@ class ShadeLauncher {
     const std::string& lastWhy() const { return lastWhy_; }
 
  private:
-    std::string currentPreset() { return io_.canonical(io_.getProperty(kPresetKey)); }
+    std::string currentPreset() { return io_.canonical(presetPathOf(io_, io_.getProperty(kPresetKey))); }
     bool customOn_() {
         return gs_type_is_custom(gs_current_type(io_.getProperty("persist.gammaos.shader.enable").c_str(),
                                                  io_.getProperty("persist.gammaos.shader.type").c_str())) != 0;
@@ -937,11 +984,12 @@ class ShadeLauncher {
 
     void start() {
         const std::string raw = io_.getProperty(kPresetKey);
-        const std::string preset = io_.canonical(raw);
+        const std::string path = presetPathOf(io_, raw);
+        const std::string preset = io_.canonical(path);
         gone_ = preset.empty() && !raw.empty();
         if (preset.empty()) {
             clearPublished();
-            writeError(raw.empty() ? std::string() : "the preset is gone: " + raw + "\n");
+            writeError(raw.empty() ? std::string() : "the preset is gone: " + (path.empty() ? raw : path) + "\n");
             if (!raw.empty()) io_.setProperty(kCompileKey, "parse_fail");
             return;
         }

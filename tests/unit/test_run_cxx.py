@@ -91,12 +91,13 @@ class RunCxx(util.TestCase):
         with open(self.log, encoding="utf-8") as f:
             return proc, f.read().splitlines()
 
-    def scenarios(self, refuse="", creates="1", python_exit="0", composed=False, assets=""):
+    def scenarios(self, refuse="", creates="1", python_exit="0", composed=False, assets="", only=""):
         if composed:
             os.makedirs(self.path("root/work/nano-composed"), exist_ok=True)
         proc = util.run([os.path.join(self.bin, "bash"), self.path("root/tests/run.sh"), "scenarios"],
                         env={"PATH": self.bin, "HOME": self.path("home"), "CXX_LOG": self.log,
                              "REFUSE": refuse, "MAKE_CREATES": creates, "PYTHON_EXIT": python_exit,
+                             "THIMSY_SCENARIO": only,
                              "THIMSY_NANO_ASSETS": assets, "THIMSY_NANO_HEADLESS": "",
                              "THIMSY_SHADE_SETTINGS": "", "THIMSY_SCENARIOS_REQUIRED": "",
                              "THIMSY_TEST_MODE": ""})
@@ -184,6 +185,11 @@ class RunCxx(util.TestCase):
         self.assertIn("[mode=slow required=1", play[0])
         self.assertIn("/nano-host/headless/nano-headless", play[0])
         self.assertIn("/libthimsy-shade/rel/thimsy-shade-settings", play[0])
+        # The jail's and the runner's own tests go with them, but not with one scenario by name.
+        self.assertIn("-k JailRun -k RunnerWithAFakeNano", play[0])
+        _, log = self.scenarios(only="launch_game.jsonl")
+        self.assertNotIn("-k JailRun", log[-1])
+        self.assertIn("-k NanoHeadless", log[-1])
         # No composed tree and no THIMSY_NANO_ASSETS: no export, the scenarios play without assets.
         self.assertFalse([line for line in log if "export-assets" in line], log)
         self.assertIn("assets=]", play[0])

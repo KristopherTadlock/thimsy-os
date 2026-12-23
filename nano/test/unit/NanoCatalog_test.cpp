@@ -122,6 +122,19 @@ TEST(Catalog, EachPlatformIsMadeFromItsFolders) {
     }
 }
 
+// The short and variant names only the auto-add knows, over the catalogue itself.
+TEST(Catalog, TheAutoAddKnowsShortFolderNames) {
+    const std::vector<std::string> ids = platformIds();
+    for (const auto& [folder, want] : std::map<std::string, std::string>{
+             {"PS", "psx"}, {"FC", "nes"}, {"SFC", "snes"}, {"amiga600", "amiga"}, {"amiga1200", "amiga"},
+             {"mark3", "master"}, {"cps", "mame"}}) {
+        const int i = android::nanosys::autoAddPlatform(folder, ids);
+        ASSERT_GE(i, 0) << folder;
+        EXPECT_EQ(ids[i], want) << folder;
+    }
+    for (size_t i = 0; i < ids.size(); i++) EXPECT_EQ((int)i, android::nanosys::autoAddPlatform(ids[i], ids)) << ids[i];
+}
+
 // A folder name is one platform's: a system scans every name of its folder's group, so a name in two of
 // them would list one console's games under the other too.
 TEST(Catalog, NoFolderNameIsTwoPlatforms) {
@@ -333,7 +346,7 @@ TEST(Catalog, Mame4droidSystems) {
                 const std::string dir = "/storage/1234-ABCD/ROMs/" + p.uid;
                 nanolaunch::LaunchVars lv;
                 lv.filePath = "/mnt/media_rw/1234-ABCD/ROMs/" + p.uid + "/" + name;
-                lv.fileUri = nanolaunch::safContentUri(lv.filePath, "");
+                lv.fileUri = nanolaunch::safContentUri(lv.filePath);
                 std::vector<std::string> toks;
                 ASSERT_TRUE(nanolaunch::buildLaunchIntent(am, "", lv, toks));
                 const std::vector<std::string> head = {"-n", "com.seleuco.mame4d2024/com.seleuco.mame4droid.MAME4droid",

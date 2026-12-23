@@ -134,6 +134,8 @@ struct Snapshot {
     std::vector<PendingFolder> pendingFolders;
     Options options;
     GuiCfg gui;
+    bool defaultsRead = false;                          // the config names a path for new folders:
+    std::string newFolderPath;                          // where a folder accepted by itself goes ("~": the home)
     std::vector<std::string> discoveryErrors;           // "server: error" lines from /rest/system/discovery
     std::vector<std::string> listeners;                 // "addr: ok|error" from connectionServiceStatus
     bool logRead = false;                               // the tail of the log, read while its screen is open
@@ -184,6 +186,7 @@ public:
     // Daemon options and GUI: only the members of `change` are changed.
     bool patchOptions(const njson::Value& change, std::string& err);
     bool patchGui(const njson::Value& change, std::string& err);
+    bool patchFolderDefaults(const njson::Value& change, std::string& err);   // what a new folder starts with
     bool restart(std::string& err);
 
     // Tail of the daemon log (most recent last), for the Logs screen.

@@ -822,6 +822,9 @@ struct ArcadeFound {
     std::string words;                              // "Spinner", "Light gun"; "" for a stick
     std::map<std::string, std::string> anchorNames; // "btn-1" -> "Weak Punch"
     std::map<std::string, ArcadeLabel> labels;      // map value (an anchor, or a text row's name) -> its label
+    // RetroPad button -> a further map value: what else it does in the game (two game buttons, or one and
+    // a macro). Each has its own row.
+    std::vector<std::pair<std::string, std::string>> also;
     bool otherCore = false;
     bool found = false;                             // the game's line was read
     bool tableOnly = false;                         // mahjong, keypad, gambling: no drawing
@@ -957,11 +960,11 @@ void arcadeLayer(const ReaderEnv& env, const Context& ctx, const Catalog& cat, c
         used.insert(a);
         return a;
     };
-    // What each RetroPad button does (arcade::retroPadNames): a row without an anchor says it.
-    const std::map<std::string, std::string> padNames = arcade::retroPadNames(game, lay);
     if (game.buttonsKnown) {
         for (const char* p : kPads) (*map)[p] = std::string();
-        for (const auto& kv : lay.button) {
+        std::vector<std::pair<std::string, int>> buttons(lay.button.begin(), lay.button.end());
+        buttons.insert(buttons.end(), lay.more.begin(), lay.more.end());
+        for (const auto& kv : buttons) {
             if (!isPad(kv.first)) continue;
             const int k = kv.second;
             const std::string label = arcade::gameLabel(game, k);
@@ -970,19 +973,21 @@ void arcadeLayer(const ReaderEnv& env, const Context& ctx, const Catalog& cat, c
             else if (*drawing == "driving") anchor = drivingAnchor(label);
             else if (!neo) anchor = "btn-" + std::to_string(k);
             const std::string button = "button" + std::to_string(k), number = "Button " + std::to_string(k);
+            std::string row = anchor;
             if (!anchor.empty() && has(anchor)) {
-                (*map)[kv.first] = anchor;
                 if (!label.empty()) out->anchorNames[anchor] = label;
                 out->labels[anchor] = {button, label, std::string()};
             } else {
-                auto n = padNames.find(kv.first);
-                const std::string text = n != padNames.end() ? n->second : number;
-                (*map)[kv.first] = text;
+                // A row without an anchor says what the button does.
+                row = label.empty() ? number : label;
                 // A row named by its text: the first to take a text keeps it (a game button before a
                 // macro or an extra with the same words, which share its row), so the row's id stays
                 // the game button's and its user label follows that button (wiibmap53 review).
-                out->labels.emplace(text, ArcadeLabel{button, text == number ? std::string() : text, number});
+                out->labels.emplace(row, ArcadeLabel{button, row == number ? std::string() : row, number});
             }
+            std::string& first = (*map)[kv.first];
+            if (first.empty()) first = row;
+            else out->also.emplace_back(kv.first, row);
         }
         (*map)["select"] = neo ? "btn-select" : "btn-coin";
         (*map)["start"] = "btn-start";
@@ -990,6 +995,8 @@ void arcadeLayer(const ReaderEnv& env, const Context& ctx, const Catalog& cat, c
         out->labels["btn-start"] = {"start", std::string(), std::string()};
         for (const auto& kv : lay.macro) {
             if (!isPad(kv.first)) continue;
+            // A macro on a game button's pad button: both, each in its row.
+            if (!(*map)[kv.first].empty()) out->also.emplace_back(kv.first, (*map)[kv.first]);
             // The Neo Geo's own Select button (FinalBurn Neo puts it on L3): the panel's Select, and
             // RetroArch's Select is then the coin.
             if (neo && kv.second == "Select" && has("btn-select")) {
@@ -1310,22 +1317,30 @@ ReadResult readRetroArch(const ReaderEnv& env, const Context& ctx, const Catalog
         for (const char* p : kPre) if (v.compare(0, strlen(p), p) == 0) return true;
         return false;
     };
+    auto rowOf = [&](const std::string& v) {
+        return anchorLike(v) ? bindFor(&res.binds, v) : bindFor(&res.binds, "", v);
+    };
     for (int s = 0; s < 24; s++) {
         const int t = remap[s];
         if (t < 0 || phys[s].empty()) continue;
         auto it = map.find(kRaRemapNames[t]);
         if (it == map.end() || it->second.empty()) continue;
-        EmuBind* b = anchorLike(it->second) ? bindFor(&res.binds, it->second) : bindFor(&res.binds, "", it->second);
+        EmuBind* b = rowOf(it->second);
         for (const auto& in : phys[s]) addIn(&b->in, in);
         auto n = notes.find(kRaRemapNames[t]);
         if (n != notes.end()) b->note = n->second;
+        for (const auto& more : arcadeFound.also) {
+            if (more.first != kRaRemapNames[t]) continue;
+            EmuBind* other = rowOf(more.second);
+            for (const auto& in : phys[s]) addIn(&other->in, in);
+        }
     }
     // A console button nothing presses still gets its row ("—").
     for (const auto& kv : map) {
         if (kv.second.empty() || kv.first == "dpad" || kv.first == "lstick" || kv.first == "rstick") continue;
-        if (anchorLike(kv.second)) bindFor(&res.binds, kv.second);
-        else bindFor(&res.binds, "", kv.second);
+        rowOf(kv.second);
     }
+    for (const auto& more : arcadeFound.also) rowOf(more.second);
     // An arcade game's own names (wiibmap53, owner question Q3): Thimsy's labels of its rows ("Weak
     // Punch" on game button 1, the "In game" column), the console column the panel's own name ("1" on
     // the drawing, "Button 1", "Macro" in words), set once every bind exists (bindFor tells binds apart

@@ -130,6 +130,10 @@ enum Cmd {
         device: String,
         #[arg(long)]
         install: bool,
+        /// Windows: replace another maker's driver for the device's download
+        /// mode with Unisoc's, once the device connects.
+        #[arg(long, conflicts_with = "install")]
+        replace: bool,
     },
     /// List a U-Boot FIT, or put a unit's own BL31 into it (decision 18):
     /// --bl31 is an ELF, a FIT read from the unit, or an extract directory.
@@ -400,7 +404,15 @@ fn main() {
         Cmd::Prepare { job, mode } => cli::Command::Prepare { job, mode },
         Cmd::Flash { job, mode, dry_run } => cli::Command::Flash { job, mode, dry_run },
         Cmd::Unlock { device } => cli::Command::Unlock { device },
-        Cmd::Drivers { device, install } => cli::Command::Drivers { device, install },
+        Cmd::Drivers {
+            device,
+            install,
+            replace,
+        } => cli::Command::Drivers {
+            device,
+            install,
+            replace,
+        },
         Cmd::Bl31 { fit, bl31, out } => cli::Command::Bl31 { fit, bl31, out },
         Cmd::Preseed {
             device,

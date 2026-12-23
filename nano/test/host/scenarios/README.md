@@ -5,7 +5,8 @@
 checked through what Nano writes and does. `tests/run.sh scenarios` builds `nano-headless` (which
 needs the libraries of `nano/test/host/DEPS.md`) and `thimsy-shade-settings`, then plays
 every file but those of `pending.json` through `tests/e2e/test_nano_headless.py`; that mode never
-skips, so a guard refusal, a missing library or a jail the machine cannot make fails it. CI plays them
+skips, so a guard refusal, a missing library or a jail the machine cannot make fails it. It also runs that
+file's tests of the runner itself, where a stand-in for Nano crashes, hangs or leaves. CI plays them
 on every pull request (`host-tests.yml`, "Host scenarios"). (`slow` mode plays them too, skipping
 while `nano-headless` is not built.) The parser and runner are `tests/e2e/nano_scenario.py`; the
 jail is `tests/e2e/nano_jail.py`.
@@ -204,7 +205,8 @@ The runner talks to `nano-headless` through `/run/thimsy/headless/` (`nano/platf
 | `quick_resume_stale.jsonl` | parity-07: armed with no record (a normal exit on an older image, a forced power-off): the prime is cleared, no launch, no one-shot flag |
 | `quick_resume_cap_off.jsonl` | parity-07: no `Cap::QuickResume` (no RetroArch marker): armed with a record, no resume at boot; a game launched from the XMB primes nothing |
 | `older_image_state.jsonl` | what only an older image leaves, cleared once at the home's start with Quick Resume off: a prime whose core is no libretro core's file (no launch), and the performance mode a DS game's own setting had parked, applied again through the PerfMode seam (a `sys` event `perf powersave`, no setclock script) |
-| `launch_recent_fallback.jsonl` | OA-38: a Recently Played game whose core cannot run here starts with the image's default, and Recently Played still names its own core afterwards |
+| `launch_recent_fallback.jsonl` | OA-38: a Recently Played game whose own core cannot run here starts with the image's default, and Recently Played still names its own core afterwards |
+| `launch_recent_system_emulator.jsonl` | a Recently Played game whose system's emulator was changed since it was played starts with the system's, and Recently Played names that one afterwards |
 | `games_moved_behind_quick_menu.jsonl`, `games_moved_in_collection.jsonl`, `games_moved_under_search.jsonl` | a game the periodic scan finds moves the others in their system's list: A still starts the game the highlight is on, in the list the Quick Menu covered, in an open collection and in the open search (35 s each: the scan's interval) |
 | `setting_persisted.jsonl` | Font Size changed: a `setting` event for system `font_scale` from the fake settings dispatcher, `persist.gammaos.nano.fontscale` in `persist.props` (where Linux keeps it), still there after exit, and no `settings` command |
 | `global_shaders.jsonl` | Quick Menu > Global Shaders: CRT picked, Scanline Size stepped twice, Reset to Defaults; each time `persist.props` holds Nano's text and the shader runner reads the same type and value (`expect_shader`) |

@@ -99,6 +99,7 @@ static std::string feArcErrorText(nanoarc::Err e) {
         case nanoarc::Err::Unsupported: return trDyn("This archive is encrypted or uses a method that isn't supported.");
         case nanoarc::Err::Open:        return trDyn("The archive could not be opened.");
         case nanoarc::Err::NameEncoding: return trDyn("This archive's file names use an encoding that isn't supported.");
+        case nanoarc::Err::TooBig:      return trDyn("This archive has too many files to open safely.");
         default:                        return trDyn("The archive is damaged and could not be read.");
     }
 }
@@ -126,6 +127,7 @@ static std::string feExtractMessage(const nanoarc::ExtractResult& r) {
         case Err::Method:     return trDyn("This archive uses a compression method that isn't supported.");
         case Err::NoMemory:   msg = trDyn("This 7z archive needs more memory to unpack than can be used safely."); break;
         case Err::NoFreeName: return trDyn("Could not find a free name in this folder.");
+        case Err::Nothing:    msg = trDyn("Nothing was extracted."); break;
         default:              msg = feArcErrorText(r.err); break;
     }
     auto line = [&](const char* fmt, int n) { if (n > 0) { msg += "\n"; msg += feFmt(fmt, n); } };
@@ -136,7 +138,7 @@ static std::string feExtractMessage(const nanoarc::ExtractResult& r) {
     line(trDyn("Encrypted files skipped: %d"), r.encrypted);
     line(trDyn("Files with an unsupported compression method skipped: %d"), r.unsupported);
     line(trDyn("Names this drive can't store skipped: %d"), r.badNames);
-    if (r.rolledBack) msg += std::string("\n") + trDyn("The new folder and everything extracted into it were removed.");
+    if (r.rolledBack && r.err != Err::Nothing) msg += std::string("\n") + trDyn("The new folder and everything extracted into it were removed.");
     return msg;
 }
 static std::string feCompressMessage(const nanoarc::CompressResult& r) {

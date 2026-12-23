@@ -109,6 +109,12 @@ typedef struct {
     int place;
     int canvas_w, canvas_h;
     float canvas_dst[4];
+    /* Resolution Scale and Scanline Density for a preset on the whole screen, as stored ("" is Auto);
+     * res_scale NULL: neither applies (Just Games, the built-ins), and Original is the whole picture.
+     * low_res: the preset draws a low-resolution screen's lines (scp_low_res_preset). */
+    const char* res_scale;
+    const char* scanline_density;
+    int low_res;
     /* The final target: a framebuffer (0 for a window's framebuffer 0) of target_w x target_h pixels,
      * and the logical viewport (the chain's output size). final_to_logical maps the target's
      * gl_FragCoord pixels to logical pixels. */

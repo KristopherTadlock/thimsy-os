@@ -10,6 +10,8 @@
 
 #include <cutils/properties.h>
 
+#include "shade/ShadeFileIo.h"
+
 namespace thimsy {
 namespace shaderc {
 namespace platform {
@@ -17,7 +19,8 @@ namespace platform {
 bool presetFromProperty(std::string* out) {
     char buf[PROPERTY_VALUE_MAX] = {0};
     property_get("persist.gammaos.shader.custom.preset", buf, "");
-    *out = buf;
+    shade::FileShadeIo files;
+    *out = shade::presetPathOf(files, buf);  // a long path is in a file the setting names
     return true;
 }
 

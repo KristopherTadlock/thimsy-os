@@ -873,3 +873,18 @@ TEST(ArcadeNames, ThimsysNamesFollowEachCoresLayout) {
         EXPECT_EQ("Grenade", names.at(c.grenade)) << where;
     }
 }
+
+// FinalBurn Neo puts two of Forgotten Worlds' buttons on one pad button, twice: the first is the pad's
+// button, the other stays in `more`; one past the game's buttons is in neither.
+TEST(ArcadeLayout, TwoGameButtonsOnOnePadButton) {
+    const std::string t = "#core\tfbneo\n#layout\tp87\tr,b,a,b,a,r\n"
+                          "forgottn\t-\ttwinstick\t2\t8\t5\tc:p87;m:p87;6:p87\n";
+    ArcadeHeader h;
+    ArcadeGame g;
+    ASSERT_EQ(Lookup::kFound, lookupArcadeText(t, "forgottn", &g, &h));
+    const ArcadeLayout l = layoutFor(g, h, "fbneo", 1, false);
+    const std::map<std::string, int> first = {{"a", 3}, {"b", 2}, {"r", 1}};
+    const std::vector<std::pair<std::string, int>> more = {{"b", 4}, {"a", 5}};
+    EXPECT_EQ(first, l.button);
+    EXPECT_EQ(more, l.more);
+}

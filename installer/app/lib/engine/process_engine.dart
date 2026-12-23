@@ -194,6 +194,10 @@ class ProcessEngine extends Engine {
       ]);
 
   @override
+  EngineRun replaceDriver({required String device}) =>
+      _start(['drivers', '--device', device, '--replace']);
+
+  @override
   EngineRun sdcardWrite({
     required String device,
     required String image,

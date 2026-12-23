@@ -500,3 +500,40 @@ TEST_F(AgentTest, AControllerThatComesBackLateAfterAWakeIsAskedAgain) {
     EXPECT_EQ(bus.calls.size(), (size_t)Agent::kPowerTries);
     EXPECT_EQ(agent.nextDeadline(), -1);
 }
+
+// The headphones that played when the device went to sleep come back after the pads, as Android's
+// stack brings back the last ones when it turns Bluetooth on. Others that are registered do not.
+TEST_F(AgentTest, WakeReconnectsTheHeadphonesConnectedAtTheSleep) {
+    const std::string kBuds = "/org/bluez/hci0/dev_00_00_00_00_00_01";
+    const std::string kSpeaker = "/org/bluez/hci0/dev_00_00_00_00_00_02";
+    agent.start();
+    bus.devices[kPad] = dev(kPadMac, "Pad", true, true, true, false);
+    bus.devices[kSpeaker] = dev("00:00:00:00:00:02", "Speaker", true, true);
+    bus.devices[kSpeaker].audio = true;
+    bus.devices[kBuds] = dev("00:00:00:00:00:01", "Buds", true, true, false, true);
+    bus.devices[kBuds].audio = true;
+    nano(keys::kPowerState, "sleeping");
+    EXPECT_TRUE(bus.calls.empty());
+    bus.devices[kBuds].connected = false;
+    nano(keys::kResume, "1");
+    agent.poweredDone(true);
+    nano(keys::kPowerState, "awake");
+    EXPECT_EQ(bus.calls.back(), "connect " + kPad);
+    // Asleep again before their turn: they are still the ones to bring back.
+    nano(keys::kPowerState, "sleeping");
+    nano(keys::kResume, "2");
+    agent.poweredDone(true);
+    nano(keys::kPowerState, "awake");
+    agent.connectDone(kPad, false);
+    EXPECT_EQ(bus.calls.back(), "connect " + kBuds);
+    agent.connectDone(kBuds, true);
+    EXPECT_EQ(agent.nextDeadline(), -1);
+
+    // Switched off by the user since: a sleep with none connected brings none back.
+    nano(keys::kPowerState, "sleeping");
+    nano(keys::kResume, "3");
+    agent.poweredDone(true);
+    agent.connectDone(kPad, false);
+    EXPECT_EQ(bus.calls.back(), "connect " + kPad);
+    EXPECT_EQ(agent.nextDeadline(), -1);
+}

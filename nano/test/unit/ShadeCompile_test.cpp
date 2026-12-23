@@ -726,6 +726,108 @@ TEST(ShadeCompileValues, LeavingAPresetNeverTakesOrEmptiesAnothers) {
     EXPECT_TRUE(io4.written.empty());
 }
 
+// ---- A preset whose path is too long for its setting --------------------------------------------
+
+// A preset's path of n bytes.
+static std::string pathOf(size_t n) {
+    const std::string head = std::string(kUser) + "/", tail = ".slangp";
+    return head + std::string(n - head.size() - tail.size(), 'x') + tail;
+}
+
+static std::string pathFile(const std::string& path) {
+    char name[SB_KEY_HEX + 1];
+    sb_path_name(path.c_str(), name);
+    return std::string(kUser) + "/.params/" + name + ".path";
+}
+
+TEST(ShadeCompilePath, OneThatFitsIsStoredAsItIs) {
+    FakeIo io;
+    std::string value;
+    ASSERT_TRUE(presetValueFor(io, kUser, pathOf(91), &value));
+    EXPECT_EQ(value, pathOf(91));
+    EXPECT_EQ(presetPathOf(io, value), pathOf(91));
+    EXPECT_TRUE(io.written.empty());
+}
+
+TEST(ShadeCompilePath, ALongerOneIsInAFileTheSettingNames) {
+    FakeIo io;
+    std::string value;
+    ASSERT_TRUE(presetValueFor(io, kUser, pathOf(92), &value));
+    EXPECT_EQ(value, pathFile(pathOf(92)));
+    EXPECT_LE(value.size(), 91u);
+    EXPECT_EQ(io.text(value), pathOf(92) + "\n");
+    EXPECT_EQ(presetPathOf(io, value), pathOf(92));
+    // Picked again: the file is there already.
+    ASSERT_TRUE(presetValueFor(io, kUser, pathOf(92), &value));
+    EXPECT_EQ(io.written.size(), 1u);
+    // Another preset's leaves it: the setting may still name it until that pick is stored.
+    ASSERT_TRUE(presetValueFor(io, kUser, pathOf(300), &value));
+    EXPECT_EQ(presetPathOf(io, value), pathOf(300));
+    EXPECT_EQ(presetPathOf(io, pathFile(pathOf(92))), pathOf(92));
+}
+
+TEST(ShadeCompilePath, OneThatCannotBeStoredGivesNoValue) {
+    FakeIo io;
+    std::string value = "before";
+    io.full.push_back(pathFile(pathOf(92)));  // a full card
+    EXPECT_FALSE(presetValueFor(io, kUser, pathOf(92), &value));
+    EXPECT_FALSE(presetValueFor(io, kUser, pathOf(92) + "\n.slangp", &value));  // not one line
+    EXPECT_FALSE(presetValueFor(io, kUser, "GammaShader" + pathOf(92), &value));
+    EXPECT_EQ(value, "before");
+    EXPECT_TRUE(io.written.empty());
+}
+
+TEST(ShadeCompilePath, AnyOtherValueIsThePathItself) {
+    FakeIo io;
+    const std::string hex(32, 'a');
+    for (const std::string& v :
+         {std::string(), std::string("/user/GammaShader/crt.slangp"), "/user/GammaShader/.params/" + hex + ".slangp",
+          "/user/GammaShader/" + hex + ".path", "/user/GammaShader/.params/" + std::string(32, 'A') + ".path",
+          "/user/GammaShader/.params/" + hex + "a.path", ".params/" + hex + ".path"})
+        EXPECT_EQ(presetPathOf(io, v), v);
+}
+
+TEST(ShadeCompilePath, ADamagedFileNamesNoPreset) {
+    FakeIo io;
+    const std::string file = pathFile(pathOf(92));
+    EXPECT_EQ(presetPathOf(io, file), "");  // gone
+    for (const std::string& text : {std::string(), std::string("\n"), pathOf(92), pathOf(92).substr(0, 60) + "\n",
+                                    pathOf(93) + "\n"}) {
+        io.put(file, text);
+        EXPECT_EQ(presetPathOf(io, file), "") << text;
+    }
+    // The next pick of that preset writes it again.
+    std::string value;
+    ASSERT_TRUE(presetValueFor(io, kUser, pathOf(92), &value));
+    EXPECT_EQ(presetPathOf(io, value), pathOf(92));
+}
+
+TEST(ShadeCompilePath, TheLauncherCompilesThePresetTheFileNames) {
+    FakeIo io;
+    const std::string preset = pathOf(200), error = std::string(kUser) + "/" + kErrorFile;
+    std::string value;
+    ASSERT_TRUE(presetValueFor(io, kUser, preset, &value));
+    customOn(io, value);
+    ShadeLauncher l(io, config());
+    l.moment(Moment::Boot, true);  // its card is not in yet
+    EXPECT_EQ(io.text(error), "the preset is gone: " + preset + "\n");
+    EXPECT_FALSE(l.presetBack());
+    io.put(preset, "shaders = 1\n");
+    EXPECT_TRUE(l.presetBack());
+    l.moment(Moment::Boot, true);
+    ASSERT_EQ(io.spawned.size(), 1u);
+    EXPECT_EQ(io.spawned[0].preset, preset);
+    // The file itself gone: said with the only name there is, and never a compile of something else.
+    FakeIo io2;
+    io2.put(preset, "shaders = 1\n");
+    customOn(io2, value);
+    ShadeLauncher l2(io2, config());
+    l2.moment(Moment::Boot, true);
+    EXPECT_TRUE(io2.spawned.empty());
+    EXPECT_EQ(io2.props[kCompileKey], "parse_fail");
+    EXPECT_EQ(io2.text(error), "the preset is gone: " + value + "\n");
+}
+
 TEST(ShadeCompileValues, ASlidersStepWritesOnlyTheValues) {
     FakeIo io;
     valuesOf(io, "CURV=0.75\n", kPreset);

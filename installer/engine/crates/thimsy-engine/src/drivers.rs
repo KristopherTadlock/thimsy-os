@@ -2,8 +2,10 @@
 //! device's download mode that `spd_dump` can use: Unisoc's own ("SPRD U2S
 //! Diag", sprdvcom; unlocking needs it too) or WinUSB. When neither is
 //! installed, the bundled Unisoc driver package is, behind one UAC prompt.
-//! Linux needs a udev rule that lets the logged-in user open the device,
-//! written once through `pkexec`. macOS needs nothing.
+//! Another maker's driver for it is replaced only when the user says so.
+//! Linux needs a udev rule that lets the user at the computer open the
+//! device, written once through `pkexec`; nothing is set up for a remote
+//! session. macOS needs nothing.
 
 use crate::catalog::{Device, UsbId};
 use crate::error::{Code, EngineError};
@@ -434,7 +436,7 @@ fn inf_flat_covers(flat: &str, vid: u16, pid: u16) -> bool {
 #[cfg(windows)]
 fn store_covers(ids: &[(u16, u16)]) -> Vec<bool> {
     let mut covered = vec![false; ids.len()];
-    for_each_published(|t| {
+    for_each_published(|_, t| {
         let flat = inf_flat(t);
         for (i, &(v, p)) in ids.iter().enumerate() {
             covered[i] |= inf_flat_covers(&flat, v, p);
@@ -443,10 +445,10 @@ fn store_covers(ids: &[(u16, u16)]) -> Vec<bool> {
     covered
 }
 
-/// Calls `f` with the text of each published third-party package
-/// (`<Windows>\INF\oem*.inf`).
+/// Calls `f` with the name and the text of each published third-party
+/// package (`<Windows>\INF\oem*.inf`).
 #[cfg(windows)]
-fn for_each_published(mut f: impl FnMut(&str)) {
+fn for_each_published(mut f: impl FnMut(&str, &str)) {
     let Ok(files) = std::fs::read_dir(windows_dir().join("INF")) else {
         return;
     };
@@ -454,10 +456,74 @@ fn for_each_published(mut f: impl FnMut(&str)) {
         let name = e.file_name().to_string_lossy().to_ascii_lowercase();
         if name.starts_with("oem") && name.ends_with(".inf") {
             if let Ok(b) = std::fs::read(e.path()) {
-                f(&decode_inf(&b));
+                f(&name, &decode_inf(&b));
             }
         }
     }
+}
+
+/// Who a driver package is from (`Provider = %Name%`, with the name under
+/// `[Strings]`), as Windows shows it.
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn inf_provider(text: &str) -> Option<String> {
+    let value = |key: &str| {
+        text.lines().find_map(|l| {
+            let (k, v) = l.split_once('=')?;
+            let v = v.split(';').next()?.trim().trim_matches('"').trim();
+            (k.trim().eq_ignore_ascii_case(key) && !v.is_empty()).then(|| v.to_string())
+        })
+    };
+    let name = value("Provider")?;
+    match name.strip_prefix('%').and_then(|n| n.strip_suffix('%')) {
+        Some(key) => value(key),
+        None => Some(name),
+    }
+}
+
+/// Of the published `packages` (file name, text): another maker's driver
+/// for one of `ids` that none of them gives a driver `spd_dump` can use
+/// (who it's from, and its file).
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn other_package(packages: &[(String, String)], ids: &[(u16, u16)]) -> Option<String> {
+    let flat: Vec<String> = packages.iter().map(|(_, t)| inf_flat(t)).collect();
+    ids.iter()
+        .filter(|&&(v, p)| !flat.iter().any(|t| inf_flat_covers(t, v, p)))
+        .find_map(|&(v, p)| {
+            let at = flat
+                .iter()
+                .position(|t| inf_names(t, v, p) && t.contains("ADDSERVICE="))?;
+            let (file, text) = &packages[at];
+            Some(match inf_provider(text) {
+                Some(by) => format!("{by}, {file}"),
+                None => file.clone(),
+            })
+        })
+}
+
+/// [`other_package`] of this computer.
+#[cfg(windows)]
+fn published_other(ids: &[(u16, u16)]) -> Option<String> {
+    let mut ours = Vec::new();
+    for_each_published(|name, text| {
+        let flat = inf_flat(text);
+        if ids.iter().any(|&(v, p)| inf_names(&flat, v, p)) {
+            ours.push((name.to_string(), text.to_string()));
+        }
+    });
+    other_package(&ours, ids)
+}
+
+#[cfg(not(windows))]
+fn published_other(_ids: &[(u16, u16)]) -> Option<String> {
+    None
+}
+
+/// Another maker's driver (`driver`) has the device: what the user is asked
+/// before `drivers --replace` replaces it.
+pub(crate) fn other_driver_error(message: String, driver: &str) -> EngineError {
+    EngineError::new(Code::OtherDriver, message)
+        .hint("Windows uses another driver for the device in download mode: {driver}. If you agree, the installer replaces it with Unisoc's. The other driver stays on this computer. To go back to it later, connect the device in download mode, open it in Device Manager, choose Update driver and pick the other driver from the list.")
+        .fill("{driver}", driver)
 }
 
 /// The Windows folder, from the system (not the environment).
@@ -515,6 +581,17 @@ pub fn install_for(d: &Device, host: Host, rep: &Reporter) -> Result<()> {
             Ok(())
         }
     }
+}
+
+/// `drivers --replace`, the user's yes to replacing another maker's driver
+/// ([`Code::OtherDriver`]): Windows gives the device Unisoc's driver when
+/// it next connects in download mode. Other hosts have nothing to replace.
+pub fn replace_for(d: &Device, host: Host, rep: &Reporter) -> Result<()> {
+    if host != Host::Windows || !needs_setup(d, host) {
+        rep.info("No driver needed on this computer");
+        return Ok(());
+    }
+    test_replace(d, rep).unwrap_or_else(|| platform_replace(d, rep))
 }
 
 /// The flash's driver step: Windows installs Unisoc's driver when no
@@ -651,15 +728,108 @@ pub const UNISOC_DRIVER_FILES: &[&str] = &[
     "i386/WdfCoInstaller01009.dll",
 ];
 
-/// The script the elevated PowerShell runs: copies the driver package's
+/// The script the elevated PowerShell runs to install the driver package
+/// ([`package_script`]) with Windows' own `pnputil`: exits with pnputil's
+/// exit code (0 also when Windows had no device to give it to yet), or with
+/// one of its own when it didn't get that far ([`install_problem`]).
+pub fn driver_script(src: &Path, files: &[(String, String)]) -> String {
+    package_script(
+        src,
+        files,
+        r#"  $pnputil = Join-Path ([Environment]::SystemDirectory) 'pnputil.exe'
+  $code = 20004
+  & $pnputil '/add-driver' (Join-Path $pkg 'sprdvcom.inf') '/install'
+  $code = $LASTEXITCODE
+  # 259: installed, no device to give it to right now.
+  if ($code -eq 259) { $code = 0 }
+"#,
+    )
+}
+
+/// The C# [`replace_script`] compiles: `[ThimsyNewDev]::Switch` gives the
+/// connected devices of a hardware ID the driver of an .inf, whatever
+/// Windows would choose.
+const NEWDEV_CS: &str = r#"using System;
+using System.Runtime.InteropServices;
+public static class ThimsyNewDev {
+    [DllImport("newdev.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool UpdateDriverForPlugAndPlayDevicesW(IntPtr parent, string hardwareId, string infPath, uint flags, out bool reboot);
+    // FORCE | NONINTERACTIVE: replace the device's driver, and fail rather
+    // than wait on a dialog nobody sees. 0, or the Windows error read right
+    // after the call; -1 for a failure Windows gave no error for.
+    public static int Switch(string hardwareId, string infPath, out bool reboot) {
+        if (UpdateDriverForPlugAndPlayDevicesW(IntPtr.Zero, hardwareId, infPath, 5, out reboot)) return 0;
+        int e = Marshal.GetLastWin32Error();
+        return e != 0 ? e : -1;
+    }
+}"#;
+
+/// The script the elevated PowerShell runs to replace another maker's
+/// driver. Windows only does that while the device is connected, and
+/// download mode lasts seconds, so it waits for the device: up to 5
+/// minutes, or until the engine (process `engine`) ends. Then it gives
+/// whichever of the USB IDs `ids` is there the driver of the package
+/// ([`package_script`]). Exits with 0 or [`RESTART`] once that's done, or
+/// with one of its own codes. The other driver's package isn't touched.
+pub fn replace_script(
+    src: &Path,
+    files: &[(String, String)],
+    ids: &[(u16, u16)],
+    engine: u32,
+) -> String {
+    let ids: Vec<String> = ids
+        .iter()
+        .map(|(v, p)| ps_literal(&format!("USB\\VID_{v:04X}&PID_{p:04X}")))
+        .collect();
+    let mut install = format!("  $code = 20001\n  $ids = @({})\n", ids.join(", "));
+    install.push_str(&format!(
+        "  # Held from here on, so it's the engine that ends, not a later process\n  # with its ID.\n  $engine = [System.Diagnostics.Process]::GetProcessById({engine})\n"
+    ));
+    install.push_str(
+        r#"  # What Add-Type compiles goes where nobody else can change it.
+  $env:TEMP = $dir
+  $env:TMP = $dir
+  Add-Type -TypeDefinition @'
+"#,
+    );
+    install.push_str(NEWDEV_CS);
+    install.push_str(
+        r#"
+'@
+  $inf = Join-Path $pkg 'sprdvcom.inf'
+  # ERROR_NO_SUCH_DEVINST (0xE000020B): that ID isn't connected.
+  $noDevice = -536870389
+  $code = 20007
+  $failures = 0
+  $until = [DateTime]::UtcNow.AddMinutes(5)
+  while ($code -eq 20007 -and [DateTime]::UtcNow -lt $until -and -not $engine.HasExited) {
+    foreach ($id in $ids) {
+      $restart = $false
+      $e = [ThimsyNewDev]::Switch($id, $inf, [ref]$restart)
+      if ($e -eq 0) {
+        if ($restart) { $code = 3010 } else { $code = 0 }
+        break
+      }
+      # The device may have gone meanwhile: a few tries before giving up.
+      if ($e -ne $noDevice) {
+        $failures++
+        if ($failures -ge 3) { $code = 20008; break }
+      }
+    }
+    if ($code -eq 20007) { Start-Sleep -Milliseconds 200 }
+  }
+"#,
+    );
+    package_script(src, files, &install)
+}
+
+/// What every elevated driver script does: copies the driver package's
 /// `files` (path in the package, SHA-256) from `src` into a new folder only
 /// administrators and SYSTEM can change (`<ProgramData>\Thimsy
 /// Installer\driver-<random GUID>`), checks each copy is the file the
-/// engine hashed, installs the package with Windows' own `pnputil`,
-/// removes the folder and exits with pnputil's exit code (0 also when
-/// Windows had no device to give it to yet), or with one of its own when it
-/// didn't get that far ([`install_problem`]).
-pub fn driver_script(src: &Path, files: &[(String, String)]) -> String {
+/// engine hashed, runs `install` (which sets `$code`, with the package in
+/// `$pkg`), removes the folder and exits with `$code`.
+fn package_script(src: &Path, files: &[(String, String)], install: &str) -> String {
     let mut s = String::from(ADMIN_PRELUDE);
     s.push_str(
         r#"$dir = Join-Path $root ('driver-' + [guid]::NewGuid().ToString())
@@ -688,14 +858,9 @@ try {
             h = ps_literal(&sha.to_ascii_uppercase())
         ));
     }
+    s.push_str(install);
     s.push_str(
-        r#"  $pnputil = Join-Path ([Environment]::SystemDirectory) 'pnputil.exe'
-  $code = 20004
-  & $pnputil '/add-driver' (Join-Path $pkg 'sprdvcom.inf') '/install'
-  $code = $LASTEXITCODE
-  # 259: installed, no device to give it to right now.
-  if ($code -eq 259) { $code = 0 }
-} catch {
+        r#"} catch {
   if ($code -eq 0) { $code = 20001 }
 } finally {
   if ($made) { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
@@ -724,6 +889,10 @@ const DECLINED: i32 = 1223;
 #[cfg_attr(not(any(windows, test)), allow(dead_code))]
 const RESTART: i32 = 3010;
 
+/// [`replace_script`]: the device never came in download mode.
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+const NO_DEVICE_CAME: i32 = 20007;
+
 /// Why an elevated install that ended with `code` failed: the script's own
 /// codes (from 20001, apart from any of pnputil's), or pnputil's.
 #[cfg_attr(not(any(windows, test)), allow(dead_code))]
@@ -737,6 +906,8 @@ fn install_problem(code: Option<i32>) -> String {
         Some(20003) => "the driver package changed before it could be installed".into(),
         Some(20004) => "Windows' pnputil couldn't be started".into(),
         Some(20006) => UNSAFE_ROOT.into(),
+        Some(NO_DEVICE_CAME) => "the device didn't connect in download mode".into(),
+        Some(20008) => "Windows refused; it notes why in INF\\setupapi.dev.log".into(),
         Some(c) => format!("exit code {c}; Windows notes why in INF\\setupapi.dev.log"),
         None => "it was still running after 10 minutes".into(),
     }
@@ -811,6 +982,67 @@ fn install_ids(
     Ok(())
 }
 
+/// Replaces another maker's driver for the device's download mode with the
+/// Unisoc driver package behind one elevated run: `run(script, allowed)`
+/// calls `allowed` once the user accepted the UAC prompt, and returns the
+/// script's exit code as in [`install_ids`]. Only then is the device asked
+/// for: download mode doesn't last long enough for a UAC prompt.
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn replace_ids(
+    d: &Device,
+    package: &dyn Fn() -> Result<Package>,
+    rep: &Reporter,
+    run: &mut dyn FnMut(&str, &dyn Fn()) -> Result<Option<i32>>,
+) -> Result<()> {
+    let (src, files) = package()?;
+    rep.stage("driver", "Replacing the USB driver");
+    rep.info("Windows asks for permission to replace the driver");
+    let script = replace_script(&src, &files, &usb_ids(d), std::process::id());
+    let step = crate::resolve::trs(&d.guides.download_mode, &d.name)
+        .into_iter()
+        .next();
+    let allowed = || {
+        rep.prompt(
+            "enter_download_mode",
+            step.as_ref()
+                .map_or("Connect the device in download mode", |s| s.title.as_str()),
+            step.as_ref().map_or("", |s| s.body.as_str()),
+            None,
+        );
+    };
+    let code = run(&script, &allowed)?;
+    match code {
+        Some(0) => {
+            rep.info("Windows gives the device Unisoc's driver now");
+            return Ok(());
+        }
+        Some(RESTART) => {
+            rep.warn("Windows wants a restart to finish replacing the driver; if the device isn't found, restart the computer and try again");
+            return Ok(());
+        }
+        _ => {}
+    }
+    let why = install_problem(code);
+    if code == Some(NO_DEVICE_CAME) {
+        return Err(EngineError::new(
+            Code::DeviceNotFound,
+            format!("the driver wasn't replaced: {why}"),
+        )
+        .hint("Repeat the download-mode steps, then try again.")
+        .into());
+    }
+    let e = EngineError::new(
+        Code::ToolFailed,
+        format!("the driver wasn't replaced ({why})"),
+    );
+    Err(if code == Some(DECLINED) {
+        e.hint("Accept the Windows permission prompt, or install Unisoc's USB driver from the UnisocTools of GammaOS Next's installation guide.")
+    } else {
+        e.hint("Install Unisoc's USB driver from the UnisocTools of GammaOS Next's installation guide, then try again.")
+    }
+    .into())
+}
+
 /// The bundled driver package: its folder and each file's SHA-256.
 #[cfg_attr(not(any(windows, test)), allow(dead_code))]
 fn bundled_package() -> Result<Package> {
@@ -824,8 +1056,17 @@ fn bundled_package() -> Result<Package> {
 }
 
 /// Installs Unisoc's driver when an ID of the device has no driver
-/// `spd_dump` can use, or in any case with `again` (Windows only).
+/// `spd_dump` can use, or in any case with `again` (Windows only). Another
+/// maker's driver is asked about first: this may be what replaces it.
 fn install(d: &Device, again: bool, rep: &Reporter) -> Result<()> {
+    let ids = usb_ids(d);
+    if let Some(found) = test_other().or_else(|| published_other(&ids)) {
+        return Err(other_driver_error(
+            format!("Windows has another driver for the device in download mode ({found}); it wasn't replaced, and nothing was written"),
+            &found,
+        )
+        .into());
+    }
     if let Some(r) = test_install(d, again, rep) {
         return r;
     }
@@ -855,9 +1096,23 @@ fn platform_install(d: &Device, again: bool, rep: &Reporter) -> Result<()> {
         },
         &mut |script| {
             ran.set(true);
-            run_elevated(script)
+            run_elevated(script, &|| {})
         },
     )
+}
+
+#[cfg(windows)]
+fn platform_replace(d: &Device, rep: &Reporter) -> Result<()> {
+    replace_ids(d, &bundled_package, rep, &mut run_elevated)
+}
+
+#[cfg(not(windows))]
+fn platform_replace(_d: &Device, _rep: &Reporter) -> Result<()> {
+    Err(EngineError::new(
+        Code::UnsupportedHost,
+        "a Windows driver can only be replaced on Windows",
+    )
+    .into())
 }
 
 #[cfg(not(windows))]
@@ -885,14 +1140,16 @@ pub(crate) fn powershell_path() -> Result<PathBuf> {
 }
 
 /// Runs `script` in a hidden, elevated Windows PowerShell (one UAC prompt)
-/// and waits for it, for 10 minutes at most (it takes seconds): its exit
-/// code, [`DECLINED`] when the prompt was declined, or None when it hasn't
-/// ended. The elevated process inherits none of the engine's handles.
+/// and waits for it, for 10 minutes at most (an install takes seconds): its
+/// exit code, [`DECLINED`] when the prompt was declined, or None when it
+/// hasn't ended. `allowed` is called once the prompt was accepted. The
+/// elevated process inherits none of the engine's handles.
 #[cfg(windows)]
-fn run_elevated(script: &str) -> Result<Option<i32>> {
+fn run_elevated(script: &str, allowed: &dyn Fn()) -> Result<Option<i32>> {
     Ok(match Process::launch(script)? {
         None => Some(DECLINED),
         Some(p) => {
+            allowed();
             p.wait(10 * 60 * 1000);
             p.exit_code()
         }
@@ -1116,6 +1373,16 @@ fn test_install(_d: &Device, _again: bool, _rep: &Reporter) -> Option<Result<()>
     None
 }
 
+#[cfg(not(test))]
+fn test_replace(_d: &Device, _rep: &Reporter) -> Option<Result<()>> {
+    None
+}
+
+#[cfg(not(test))]
+fn test_other() -> Option<String> {
+    None
+}
+
 #[cfg(all(not(test), not(windows)))]
 fn test_driver() -> bool {
     false
@@ -1131,15 +1398,7 @@ fn test_install(d: &Device, again: bool, rep: &Reporter) -> Option<Result<()>> {
     Some(install_ids(
         d,
         again,
-        &|| {
-            Ok((
-                PathBuf::from(r"C:\Program Files\Thimsy Installer\engine\tools\unisoc-driver"),
-                UNISOC_DRIVER_FILES
-                    .iter()
-                    .map(|f| (f.to_string(), "0".repeat(64)))
-                    .collect(),
-            ))
-        },
+        &test_package,
         rep,
         &|v, p| covered_all(&[(v, p)]),
         &mut |_| {
@@ -1151,6 +1410,38 @@ fn test_install(d: &Device, again: bool, rep: &Reporter) -> Option<Result<()>> {
     ))
 }
 
+/// Test hook: the same for `drivers --replace`.
+#[cfg(test)]
+fn test_replace(d: &Device, rep: &Reporter) -> Option<Result<()>> {
+    let code = test::ELEVATED_EXIT.with(|c| c.get())?;
+    Some(replace_ids(d, &test_package, rep, &mut |_, allowed| {
+        if code != DECLINED {
+            allowed();
+        }
+        if code == 0 {
+            test::DRIVER.with(|w| w.set(true));
+            test::OTHER.with(|o| *o.borrow_mut() = None);
+        }
+        Ok(Some(code))
+    }))
+}
+
+#[cfg(test)]
+fn test_package() -> Result<Package> {
+    Ok((
+        PathBuf::from(r"C:\Program Files\Thimsy Installer\engine\tools\unisoc-driver"),
+        UNISOC_DRIVER_FILES
+            .iter()
+            .map(|f| (f.to_string(), "0".repeat(64)))
+            .collect(),
+    ))
+}
+
+#[cfg(test)]
+fn test_other() -> Option<String> {
+    test::OTHER.with(|o| o.borrow().clone())
+}
+
 #[cfg(all(test, not(windows)))]
 fn test_driver() -> bool {
     test::DRIVER.with(|w| w.get())
@@ -1158,12 +1449,14 @@ fn test_driver() -> bool {
 
 #[cfg(test)]
 pub(crate) mod test {
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
     thread_local! {
         /// Some(code): `install` runs the Windows path with this exit code.
         pub static ELEVATED_EXIT: Cell<Option<i32>> = const { Cell::new(None) };
         /// What the driver store says (non-Windows test builds).
         pub static DRIVER: Cell<bool> = const { Cell::new(false) };
+        /// Another maker's driver the store has for download mode.
+        pub static OTHER: RefCell<Option<String>> = const { RefCell::new(None) };
     }
 }
 
@@ -1340,19 +1633,150 @@ pub(crate) mod tests {
             s.contains("finally {\n  if ($made) { Remove-Item -LiteralPath $dir -Recurse -Force")
         );
         assert!(s.trim_end().ends_with("exit $code"));
-        // Its own codes are all explained, and none is a small one, as
-        // pnputil's are.
-        for part in s.split("code = ").skip(1) {
+        explains_its_codes(&s);
+        // The encoded form PowerShell decodes back to the script.
+        let enc = encode_command("exit 0");
+        assert_eq!(enc, "ZQB4AGkAdAAgADAA");
+    }
+
+    /// A script's own codes are all explained, and none is a small one, as
+    /// pnputil's are.
+    fn explains_its_codes(script: &str) {
+        for part in script.split("code = ").skip(1) {
             let digits: String = part.chars().take_while(char::is_ascii_digit).collect();
             let Ok(code) = digits.parse::<i32>() else {
                 continue; // $LASTEXITCODE
             };
             let why = install_problem(Some(code));
-            assert!(code == 0 || !why.contains("exit code"), "{code}: {why}");
+            assert!(
+                code == 0 || code == RESTART || !why.contains("exit code"),
+                "{code}: {why}"
+            );
         }
-        // The encoded form PowerShell decodes back to the script.
-        let enc = encode_command("exit 0");
-        assert_eq!(enc, "ZQB4AGkAdAAgADAA");
+    }
+
+    #[test]
+    fn replace_script_waits_for_the_device_and_leaves_the_other_package() {
+        let (src, files) = package().unwrap();
+        let s = replace_script(&src, &files, &[(0x1782, 0x4d00), (0x1782, 0x4d0a)], 4321);
+        // The same checked copy of the package as an install.
+        let install = driver_script(&src, &files);
+        let copied = install.split("  $pnputil").next().unwrap();
+        assert!(s.starts_with(copied));
+        assert!(s.contains("  $ids = @('USB\\VID_1782&PID_4D00', 'USB\\VID_1782&PID_4D0A')\n"));
+        assert!(s.contains("GetProcessById(4321)"));
+        // Compiled in the folder only administrators can change.
+        let temp = s.find("$env:TMP = $dir").unwrap();
+        assert!(s.find("New-AdminFolder $dir $false").unwrap() < temp);
+        assert!(temp < s.find("Add-Type").unwrap());
+        // A here-string ends at the start of a line.
+        assert!(s.contains("@'\nusing System;") && s.contains("}\n'@\n"));
+        assert!(s.contains("-not $engine.HasExited"));
+        assert!(s.contains("AddMinutes(5)"));
+        // 0xE000020B as PowerShell's Int32.
+        assert!(s.contains(&format!("$noDevice = {}\n", 0xE000_020B_u32 as i32)));
+        // No package is removed: the way back stays.
+        assert!(!s.contains("delete-driver") && !s.contains("remove-device"));
+        explains_its_codes(&s);
+        assert!(s.trim_end().ends_with("exit $code"));
+        // Windows takes a command line of 32,767 characters at most.
+        let long = PathBuf::from(format!("C:\\{}", "x".repeat(250)));
+        let hashed: Vec<_> = files
+            .iter()
+            .map(|(f, _)| (f.clone(), "0".repeat(64)))
+            .collect();
+        let s = replace_script(&long, &hashed, &[(0x1782, 0x4d00)], u32::MAX);
+        let len = encode_command(&s).len();
+        assert!(len < 31_000, "{len}");
+    }
+
+    #[test]
+    fn another_makers_driver_is_only_replaced_when_asked() {
+        let cat = crate::catalog::Catalog::bundled().unwrap();
+        let d = cat.device("anbernic-rg-cube").unwrap();
+        let sink = std::sync::Arc::new(crate::events::MemorySink::default());
+        let rep = Reporter::new(sink.clone());
+        let set = |code: Option<i32>, other: Option<&str>| {
+            test::ELEVATED_EXIT.with(|c| c.set(code));
+            test::OTHER.with(|o| *o.borrow_mut() = other.map(str::to_string));
+        };
+        // The flash's driver step and `drivers --install` ask first: the
+        // elevated script isn't run.
+        set(Some(0), Some("Acme, oem7.inf"));
+        for r in [
+            ensure_for_flash(d, Host::Windows, &rep),
+            install_for(d, Host::Windows, &rep),
+        ] {
+            let err = r.unwrap_err();
+            assert_eq!(crate::error::code_of(&err).0, Code::OtherDriver);
+            let shown = crate::error::shown_hint(&err).unwrap();
+            assert!(shown.contains("download mode: Acme, oem7.inf."), "{shown}");
+            assert!(shown.contains("Device Manager"), "{shown}");
+        }
+        // Declined, no device, refused by Windows: said, and the device is
+        // only asked for once Windows allowed it.
+        let prompts = || {
+            let events = std::mem::take(&mut *sink.0.lock().unwrap());
+            let asks = |e: &&crate::events::Event| matches!(e, crate::events::Event::Prompt { .. });
+            events.iter().filter(asks).count()
+        };
+        prompts();
+        for (code, says, want, asked) in [
+            (DECLINED, "declined", Code::ToolFailed, 0),
+            (NO_DEVICE_CAME, "didn't connect", Code::DeviceNotFound, 1),
+            (20008, "setupapi.dev.log", Code::ToolFailed, 1),
+        ] {
+            set(Some(code), Some("Acme, oem7.inf"));
+            let err = replace_for(d, Host::Windows, &rep).unwrap_err();
+            assert_eq!(crate::error::code_of(&err).0, want);
+            assert!(err.to_string().contains(says), "{err}");
+            assert_eq!(prompts(), asked, "{code}");
+        }
+        // Replaced: the flash goes on from there (Windows' own test run
+        // looks in the real driver store for that).
+        set(Some(0), Some("Acme, oem7.inf"));
+        replace_for(d, Host::Windows, &rep).unwrap();
+        assert_eq!(prompts(), 1);
+        #[cfg(not(windows))]
+        ensure_for_flash(d, Host::Windows, &rep).unwrap();
+        set(Some(RESTART), None);
+        replace_for(d, Host::Windows, &rep).unwrap();
+        // Nothing to replace elsewhere.
+        set(None, None);
+        replace_for(d, Host::Linux, &rep).unwrap();
+        test::DRIVER.with(|w| w.set(false));
+    }
+
+    #[test]
+    fn finds_another_makers_driver_for_download_mode() {
+        let ids = [(0x1782, 0x4d00)];
+        let of = |texts: &[&str]| {
+            let packages: Vec<(String, String)> = texts
+                .iter()
+                .enumerate()
+                .map(|(i, t)| (format!("oem{i}.inf"), t.to_string()))
+                .collect();
+            other_package(&packages, &ids)
+        };
+        let acme = "[Version]\r\nProvider = %Maker% ; who\r\n[M]\r\n%D% = I, USB\\VID_1782&PID_4D00\r\n[I.Services]\r\nAddService = acmeser,2,S\r\n[Strings]\r\nMaker = \"Acme Inc.\"\r\n";
+        let unisoc = "%D% = I, USB\\VID_1782&PID_4D00\r\nAddService=sprdvcom,2,S\r\n";
+        let unnamed = "%D% = I, USB\\VID_1782&PID_4D00\r\nAddService=other,2,S\r\n";
+        let elsewhere = "%D% = I, USB\\VID_18D1&PID_4EE0\r\nAddService=other,2,S\r\n";
+        assert_eq!(of(&[]), None);
+        assert_eq!(of(&[elsewhere]), None);
+        assert_eq!(
+            of(&[elsewhere, acme]).as_deref(),
+            Some("Acme Inc., oem1.inf")
+        );
+        assert_eq!(of(&[unnamed]).as_deref(), Some("oem0.inf"));
+        // With one the installer can use there too, Windows' choice shows
+        // once the device is connected.
+        assert_eq!(of(&[acme, unisoc]), None);
+        assert_eq!(
+            inf_provider("Provider=\"Direct\"\n").as_deref(),
+            Some("Direct")
+        );
+        assert_eq!(inf_provider("Provider=%Gone%\n"), None);
     }
 
     /// A script run by Windows PowerShell, as the installer runs them.
@@ -1374,13 +1798,18 @@ pub(crate) mod tests {
     #[cfg(windows)]
     #[test]
     fn windows_powershell_parses_the_driver_script() {
+        // Without what both have and the C#, the second time: a command line
+        // only holds so much.
         let (src, files) = package().unwrap();
-        let s = driver_script(&src, &files);
-        let check = format!(
-            "$e = $null; [void][System.Management.Automation.Language.Parser]::ParseInput({}, [ref]$null, [ref]$e); $e.Count",
-            ps_literal(&s)
-        );
-        assert_eq!(powershell(&check), "0", "{s}");
+        let replace = replace_script(&src, &files, &[(0x1782, 0x4d00)], 1);
+        let replace = replace.replace(ADMIN_PRELUDE, "").replace(NEWDEV_CS, "x");
+        for s in [driver_script(&src, &files), replace] {
+            let check = format!(
+                "$e = $null; [void][System.Management.Automation.Language.Parser]::ParseInput({}, [ref]$null, [ref]$e); $e.Count",
+                ps_literal(&s)
+            );
+            assert_eq!(powershell(&check), "0", "{s}");
+        }
     }
 
     #[test]

@@ -10,7 +10,7 @@ use crate::host::Host;
 use crate::job::{self, JobRecord};
 use crate::pac::{self, Pac};
 use crate::resolve;
-use crate::tools::{self, Invocation};
+use crate::tools::{self, Answer, Invocation};
 use crate::util;
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -80,6 +80,9 @@ pub struct SpdPlan {
     /// `update_check`), read back from the device (the PAC entry's size)
     /// and compared with the PAC before the first write.
     pub base: Vec<Write>,
+    /// The writes that are read back and compared with their image once
+    /// everything is written (recipe `read_back`).
+    pub read_back: Vec<Write>,
 }
 
 /// Device-unique data (NV, calibration, factory test results) that is never
@@ -94,6 +97,12 @@ const USERDATA: &str = "userdata";
 /// "yes" to confirm the "write partition" command: `, no newline).
 pub const SPD_PROMPT: &str = "Answer \"yes\"";
 
+/// Has the bundled `spd_dump` ask before it goes on (a command of
+/// `installer/tools/spd_dump.patch`): "yes" runs the rest of its command
+/// line, any other line is commands to run in place of that rest.
+/// Unanswered, it stops and leaves the device in its loader.
+const SPD_ASK: &str = "ask";
+
 /// Where `spd_dump partition_list` writes the device's table (in the run's
 /// backup folder).
 pub const DEVICE_PARTITIONS: &str = "device-partitions.xml";
@@ -106,7 +115,9 @@ pub const DEVICE_INFO: &str = "device.json";
 /// `sha256sum -c` reads it.
 pub const BACKUP_SUMS: &str = "SHA256SUMS";
 
-/// File (in the run's backup folder) an update-mode base check reads.
+/// File (in the run's backup folder) a partition is read into to be
+/// compared: an update's base before the first write, or what was just
+/// written (never the same partition).
 fn base_file(partition: &str) -> String {
     format!("check-{}.img", partition.to_ascii_lowercase())
 }
@@ -175,7 +186,12 @@ fn check_names(plan: &SpdPlan) -> Result<()> {
         .backups
         .iter()
         .map(|b| file_for(&b.partition))
-        .chain(plan.base.iter().map(|b| base_file(&b.partition)));
+        .chain(
+            plan.base
+                .iter()
+                .chain(&plan.read_back)
+                .map(|b| base_file(&b.partition)),
+        );
     let erased = plan
         .writes
         .iter()
@@ -423,6 +439,17 @@ pub fn spd_plan(d: &Device, p: &Pac, mode: Mode) -> Result<SpdPlan> {
             bail!("update mode has nothing to check the device's base with (update_check)");
         }
     }
+    // A misspelt name would silently check nothing.
+    for id in &f.read_back {
+        if !p.entries.iter().any(|e| &e.id == id && e.size > 0) {
+            bail!("read_back names {id}, which isn't a PAC entry with data");
+        }
+    }
+    let read_back = writes
+        .iter()
+        .filter(|w| f.read_back.contains(&w.entry))
+        .cloned()
+        .collect();
     let plan = SpdPlan {
         fdl,
         backups,
@@ -430,6 +457,7 @@ pub fn spd_plan(d: &Device, p: &Pac, mode: Mode) -> Result<SpdPlan> {
         erases,
         checks,
         base,
+        read_back,
     };
     check_names(&plan)?;
     Ok(plan)
@@ -441,11 +469,51 @@ fn file_for(name: &str) -> String {
     format!("{}.img", name.to_ascii_lowercase())
 }
 
-/// The `spd_dump` command line. The device's partition table, the backups
-/// and the update-mode base images are read into `run_dir` (the run's
-/// backup folder, relative to the flash folder it runs in). `slow_reads`:
-/// read 4 KB at a time, whatever FDL2 offers (after the FDLs, which keep
-/// their own message sizes).
+/// The run's backup folder as `spd_dump` gets it: relative to the flash
+/// folder it runs in.
+fn run_arg(run_dir: &Path) -> String {
+    let name = run_dir.file_name().unwrap_or_default();
+    format!("../backup/{}", name.to_string_lossy())
+}
+
+/// `spd_dump` commands that read each of `parts`, at its image's size, into
+/// the run's backup folder (as in [`spd_invocation`]) to be compared.
+fn read_commands(parts: &[Write], run_dir: &str) -> Vec<String> {
+    let mut args = Vec::new();
+    for b in parts {
+        args.extend([
+            "read_part".into(),
+            b.partition.clone(),
+            "0".into(),
+            format!("0x{:x}", b.bytes),
+            format!("{run_dir}/{}", base_file(&b.partition)),
+        ]);
+    }
+    args
+}
+
+/// `spd_dump` commands that write each of `parts` from the flash folder;
+/// each is confirmed.
+fn write_commands(parts: &[Write]) -> Vec<String> {
+    let mut args = Vec::new();
+    for w in parts {
+        args.extend([
+            "write_part".into(),
+            w.partition.clone(),
+            file_for(&w.partition),
+        ]);
+    }
+    args
+}
+
+/// The `spd_dump` command line. With something to read back
+/// (`plan.read_back`), it asks once everything is written and erased, and
+/// goes on with what it's told then (see [`SpdRun::written`]).
+///
+/// The device's partition table, the backups and the update-mode base
+/// images are read into `run_dir` (the run's backup folder, relative to the
+/// flash folder it runs in). `slow_reads`: read 4 KB at a time, whatever
+/// FDL2 offers (after the FDLs, which keep their own message sizes).
 pub fn spd_invocation(d: &Device, plan: &SpdPlan, run_dir: &str, slow_reads: bool) -> Invocation {
     let f = d.flash.as_ref().unwrap();
     let mut args = vec!["--wait".to_string(), f.wait_seconds.to_string()];
@@ -472,26 +540,14 @@ pub fn spd_invocation(d: &Device, plan: &SpdPlan, run_dir: &str, slow_reads: boo
             format!("{run_dir}/{}.img", b.partition),
         ]);
     }
-    for b in &plan.base {
-        args.extend([
-            "read_part".into(),
-            b.partition.clone(),
-            "0".into(),
-            format!("0x{:x}", b.bytes),
-            format!("{run_dir}/{}", base_file(&b.partition)),
-        ]);
-    }
-    let mut confirms = 0;
-    for w in &plan.writes {
-        args.extend([
-            "write_part".into(),
-            w.partition.clone(),
-            file_for(&w.partition),
-        ]);
-        confirms += 1;
-    }
+    args.extend(read_commands(&plan.base, run_dir));
+    args.extend(write_commands(&plan.writes));
     for e in &plan.erases {
         args.extend(["erase_part".into(), e.clone()]);
+    }
+    let mut confirms = plan.writes.len() + plan.erases.len();
+    if !plan.read_back.is_empty() {
+        args.push(SPD_ASK.into());
         confirms += 1;
     }
     args.push("reset".into());
@@ -618,6 +674,29 @@ fn check_base(plan: &SpdPlan, run_dir: &Path, entries: &[job::EntryHash]) -> Res
     )
     .hint("This device doesn't run a matching Thimsy or GammaOS build, so it can't be updated. Use a full install instead (it erases the device).")
     .into())
+}
+
+/// Compares what `spd_dump` read of `parts` into the run's folder with
+/// their images: the ones that differ, and the ones that couldn't be read
+/// in full. The files are removed.
+fn compare_read_back(
+    parts: &[Write],
+    run_dir: &Path,
+    entries: &[job::EntryHash],
+) -> (Vec<Write>, Vec<Write>) {
+    let (mut differ, mut unread) = (Vec::new(), Vec::new());
+    for w in parts {
+        let path = run_dir.join(base_file(&w.partition));
+        let whole = fs::metadata(&path).is_ok_and(|m| m.len() == w.bytes);
+        let sha = util::sha256_file(&path, |_, _| {}).ok().filter(|_| whole);
+        match (sha, entry_hash(entries, w.index)) {
+            (Some(sha), Ok(want)) if sha == want => {}
+            (Some(_), Ok(_)) => differ.push(w.clone()),
+            _ => unread.push(w.clone()),
+        }
+        let _ = fs::remove_file(&path);
+    }
+    (differ, unread)
 }
 
 fn entry_hash(entries: &[job::EntryHash], index: usize) -> Result<&str> {
@@ -803,7 +882,13 @@ fn windows_problem(seen: &SpdConnect) -> Option<anyhow::Error> {
             format!("Windows hasn't given it a driver ({found})")
         }
         (Some(found), _) => {
-            format!("Windows gives it another driver ({found}) instead of Unisoc's or WinUSB")
+            return Some(
+                crate::drivers::other_driver_error(
+                    format!("the device is connected in download mode, but Windows gives it another driver ({found}) instead of Unisoc's or WinUSB; nothing was written"),
+                    found,
+                )
+                .into(),
+            );
         }
         (None, Some(why)) => format!("Windows gave it a driver the installer can't use ({why})"),
         _ => return None,
@@ -818,6 +903,42 @@ fn windows_problem(seen: &SpdConnect) -> Option<anyhow::Error> {
     )
 }
 
+/// The USB IDs `d` has in download mode (all of its IDs when the catalog
+/// marks none as such).
+fn download_mode_ids(d: &Device) -> Vec<(u16, u16)> {
+    let usb = &d.identify.usb;
+    let marked = usb.iter().any(|u| u.mode == "download");
+    usb.iter()
+        .filter(|u| !marked || u.mode == "download")
+        .map(|u| (u.vid, u.pid))
+        .collect()
+}
+
+/// Refuses to go on with more than one device in download mode: they all
+/// have the same USB ID, `spd_dump` takes whichever answers first, and a
+/// full install erases it. USB that can't be listed stops nothing.
+fn only_one_device(d: &Device, rep: &Reporter) -> Result<()> {
+    let ids = download_mode_ids(d);
+    let connected = match crate::detect::scan_ids() {
+        Ok(seen) => seen.iter().filter(|id| ids.contains(id)).count(),
+        Err(e) => {
+            rep.warn(format!(
+                "couldn't check that only one device is in download mode: {e:#}"
+            ));
+            return Ok(());
+        }
+    };
+    if connected < 2 {
+        return Ok(());
+    }
+    Err(EngineError::new(
+        Code::MoreThanOneDevice,
+        format!("{connected} devices are connected in download mode, and the installer can't tell which one to install on; nothing was written"),
+    )
+    .hint("Unplug every device except the one you want to install on. Then repeat the download-mode steps and try again.")
+    .into())
+}
+
 /// Before a run after one that stopped in the reads: the device is still
 /// in download mode's loader there (with the same USB ID), which won't
 /// start again. Waits, polling every `poll`, until it's gone (turned off)
@@ -825,19 +946,7 @@ fn windows_problem(seen: &SpdConnect) -> Option<anyhow::Error> {
 /// can't be listed: a second run against the loader still running can't
 /// work.
 fn wait_for_restart(d: &Device, timeout: Duration, poll: Duration) -> Result<()> {
-    let ids: Vec<(u16, u16)> = {
-        let download: Vec<_> = d
-            .identify
-            .usb
-            .iter()
-            .filter(|u| u.mode == "download")
-            .collect();
-        let all: Vec<_> = d.identify.usb.iter().collect();
-        if download.is_empty() { all } else { download }
-            .into_iter()
-            .map(|u| (u.vid, u.pid))
-            .collect()
-    };
+    let ids = download_mode_ids(d);
     let present = || crate::detect::scan_ids().map(|seen| seen.iter().any(|id| ids.contains(id)));
     // Gone, then back.
     for want in [false, true] {
@@ -1174,6 +1283,13 @@ pub enum SpdProgress {
         done: u64,
         total: u64,
     },
+    /// The partition being read back after it was written. `done` and
+    /// `total` count only these reads.
+    ReadBack {
+        partition: String,
+        done: u64,
+        total: u64,
+    },
 }
 
 /// Follows `spd_dump`'s output while it flashes: progress, and the signs
@@ -1190,6 +1306,10 @@ pub struct SpdWatch {
     read_total: u64,
     /// A read ended short.
     short_read: bool,
+    /// Once everything is written: what's being read back (partition,
+    /// bytes), and whether finished. A read that fails then is no reason
+    /// to stop: nothing is being written any more.
+    reading_back: Option<Vec<(String, u64, bool)>>,
 }
 
 impl SpdWatch {
@@ -1216,7 +1336,38 @@ impl SpdWatch {
             read_total: reads.iter().map(|r| r.1).sum(),
             reads,
             short_read: false,
+            reading_back: None,
         }
+    }
+
+    /// Everything is written: from now on `spd_dump` reads these back.
+    fn read_back(&mut self, parts: &[Write]) {
+        let parts = parts.iter().map(|w| (w.partition.clone(), w.bytes, false));
+        self.reading_back = Some(parts.collect());
+    }
+
+    /// Progress of a read after the writes: the same lines as before them.
+    fn read_back_line(&mut self, l: &str) -> Option<SpdProgress> {
+        let parts = self.reading_back.as_mut()?;
+        let (name, now) = if let Some(rest) = l.strip_prefix("reading:") {
+            let (name, rest) = rest.split_once(',')?;
+            (name, Some(pac::parse_num(rest.split(" of ").next()?)?))
+        } else {
+            let rest = l.strip_prefix("dump_partition:")?;
+            (rest.split(['+', ',']).next()?, None)
+        };
+        let i = parts
+            .iter()
+            .position(|p| !p.2 && p.0.eq_ignore_ascii_case(name.trim()))?;
+        // The ones before it have ended, whole or not.
+        let before: u64 = parts[..i].iter().map(|p| p.1).sum();
+        let done = before + now.map_or(parts[i].1, |n| n.min(parts[i].1));
+        parts[i].2 = now.is_none();
+        Some(SpdProgress::ReadBack {
+            partition: parts[i].0.clone(),
+            done,
+            total: parts.iter().map(|p| p.1).sum(),
+        })
     }
 
     /// Whether a planned read ended short or never finished: when the run
@@ -1275,6 +1426,9 @@ impl SpdWatch {
     /// the reads or writes have got; fails when the run must stop at once.
     pub fn line(&mut self, line: &str, checked: bool) -> Result<Option<SpdProgress>> {
         let l = line.trim();
+        if self.reading_back.is_some() {
+            return Ok(self.read_back_line(l));
+        }
         if l.contains("unexpected response") {
             return Err(write_failed(format!(
                 "spd_dump got an unexpected response from the device ({l})"
@@ -1416,6 +1570,14 @@ fn check_reference(rec: &JobRecord) -> Result<()> {
 #[derive(Debug, Serialize)]
 pub struct FlashResult {
     pub backup: Option<PathBuf>,
+    /// Whether the device was restarted: false when everything was written,
+    /// but `spd_dump` ended before that, so the user restarts it by hand.
+    /// None on a dry run.
+    pub restarted: Option<bool>,
+    /// Whether what was written was read back and is right: false when it
+    /// couldn't be read. None on a dry run, or when the recipe reads
+    /// nothing back.
+    pub verified: Option<bool>,
     pub commands: Vec<String>,
 }
 
@@ -1731,11 +1893,14 @@ pub fn flash(cat: &Catalog, opts: &FlashOptions, rep: &Reporter) -> Result<Flash
         rep.info(format!("Dry run: {}", inv.display()));
         return Ok(FlashResult {
             backup: None,
+            restarted: None,
+            verified: None,
             commands: vec![inv.display()],
         });
     }
     // One run at a time per workspace, for the whole flash.
     let _lock = job::lock_workspace(&job::workspace_of(&opts.job))?;
+    only_one_device(d, rep)?;
     check_reference(&rec)?;
     let entries = check_image(&rec, &load_prepared(&flash_dir, &rec.sha256), rep)?;
 
@@ -1758,13 +1923,9 @@ pub fn flash(cat: &Catalog, opts: &FlashOptions, rep: &Reporter) -> Result<Flash
         .into_iter()
         .next();
     let mut slow_reads = false;
-    let (run_dir, inv) = loop {
+    let (run_dir, inv, installed) = loop {
         let run_dir = new_backup_run(&backup_root, "")?;
-        let run_arg = format!(
-            "../backup/{}",
-            run_dir.file_name().unwrap().to_string_lossy()
-        );
-        let inv = spd_invocation(d, &plan, &run_arg, slow_reads);
+        let inv = spd_invocation(d, &plan, &run_arg(&run_dir), slow_reads);
         if slow_reads {
             rep.stage("wait_device", "Connect the device in download mode again");
         } else {
@@ -1806,7 +1967,7 @@ pub fn flash(cat: &Catalog, opts: &FlashOptions, rep: &Reporter) -> Result<Flash
             slow_reads = true;
             continue;
         }
-        ran?;
+        let installed = ran?;
         if !problems.is_empty() {
             return Err(EngineError::new(
                 Code::ToolFailed,
@@ -1818,13 +1979,17 @@ pub fn flash(cat: &Catalog, opts: &FlashOptions, rep: &Reporter) -> Result<Flash
             )
             .into());
         }
-        break (run_dir, inv);
+        break (run_dir, inv, installed);
     };
-    rep.stage("reboot", "Restarting the device");
-    rep.info("The device restarts into Thimsy. The first boot takes a few minutes.");
+    if installed.restarted {
+        rep.stage("reboot", "Restarting the device");
+        rep.info("The device restarts into Thimsy. The first boot takes a few minutes.");
+    }
     let _ = fs::remove_dir_all(&flash_dir);
     Ok(FlashResult {
         backup: run_dir.exists().then_some(run_dir),
+        restarted: Some(installed.restarted),
+        verified: installed.verified,
         commands: vec![inv.display()],
     })
 }
@@ -1832,11 +1997,12 @@ pub fn flash(cat: &Catalog, opts: &FlashOptions, rep: &Reporter) -> Result<Flash
 /// How often [wait_for_restart] looks for the device.
 const RESTART_POLL: Duration = Duration::from_millis(500);
 
-/// After a run, whether or not it worked: the base images (not backups)
-/// are removed, and the backups stay where `spd_dump` read them, in the
-/// job's backup folder. Returns what's missing or wrong in them.
+/// After a run, whether or not it worked: the images read to be compared
+/// (not backups) are removed, and the backups stay where `spd_dump` read
+/// them, in the job's backup folder. Returns what's missing or wrong in
+/// them.
 fn close_backup_run(plan: &SpdPlan, run_dir: &Path, d: &Device, mode: Mode) -> Vec<String> {
-    for b in &plan.base {
+    for b in plan.base.iter().chain(&plan.read_back) {
         let _ = fs::remove_file(run_dir.join(base_file(&b.partition)));
     }
     let problems = finish_backups(plan, run_dir);
@@ -1848,6 +2014,26 @@ fn close_backup_run(plan: &SpdPlan, run_dir: &Path, d: &Device, mode: Mode) -> V
     // A run that never got to read anything leaves no empty folder.
     let _ = fs::remove_dir(run_dir);
     problems
+}
+
+/// Answers `spd_dump`'s question `n` with `commands` (`writes` of them are
+/// writes, which it confirms), then to ask again and then to restart the
+/// device.
+fn go_on(
+    n: usize,
+    after: &mut AfterWrites,
+    mut commands: Vec<String>,
+    writes: usize,
+    rep: &Reporter,
+) -> Answer {
+    commands.extend([SPD_ASK.to_string(), "reset".to_string()]);
+    let line = commands.join(" ");
+    rep.info(format!("spd_dump goes on with: {line}"));
+    after.ask = n + writes + 1;
+    Answer::Instead {
+        line,
+        more: writes + 1,
+    }
 }
 
 /// One `spd_dump` run of a flash.
@@ -1862,11 +2048,166 @@ struct SpdRun<'a> {
     step: Option<&'a crate::catalog::Step>,
 }
 
+/// Where a run is once its checks before the first write passed.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Phase {
+    /// Writing and erasing, or writing again what didn't read back right.
+    Writing,
+    /// Everything is written; it's being read back.
+    ReadingBack,
+    /// Only the restart is left.
+    Restarting,
+}
+
+/// How far a run has got with what it wrote (see [`SpdRun::written`]).
+#[derive(Debug)]
+struct AfterWrites {
+    phase: Phase,
+    /// Which of spd_dump's questions is its next [`SPD_ASK`]; the ones
+    /// before it confirm a write or an erase.
+    ask: usize,
+    /// What's read back, or written again.
+    parts: Vec<Write>,
+    /// Some of it was written again already.
+    again: bool,
+    /// Whether everything that was to be read back could be.
+    all_read: bool,
+}
+
+/// How a run that wrote everything left the device.
+#[derive(Debug, PartialEq)]
+struct Installed {
+    restarted: bool,
+    /// None: the recipe reads nothing back.
+    verified: Option<bool>,
+}
+
 impl SpdRun<'_> {
+    /// Everything is written and erased, and `spd_dump` asks what to do now
+    /// (its question `n`). First it's told to read the recipe's partitions
+    /// back. When it asks again, they're compared: if they're right, or
+    /// couldn't be read, it goes on and restarts the device. Those that
+    /// differ are written again and read back, once; if one still differs,
+    /// this fails, and the device stays as it is, in its loader.
+    ///
+    /// Nothing here can stop a write halfway: `spd_dump` only asks between
+    /// its commands.
+    fn written(
+        &self,
+        n: usize,
+        after: &mut AfterWrites,
+        watch: &mut SpdWatch,
+        flash_dir: &Path,
+        rep: &Reporter,
+    ) -> Result<Answer> {
+        if after.phase == Phase::Writing {
+            watch.finish()?;
+            if !after.again {
+                rep.info("Everything is written");
+                rep.stage("verify", "Checking the installation");
+            }
+            after.phase = Phase::ReadingBack;
+            if !self.room_to_read_back(&after.parts, flash_dir) {
+                rep.warn("too little free space to read anything back, so it isn't checked");
+                after.all_read = false;
+                after.phase = Phase::Restarting;
+                return Ok(Answer::Planned);
+            }
+            watch.read_back(&after.parts);
+            let commands = read_commands(&after.parts, &run_arg(self.run_dir));
+            return Ok(go_on(n, after, commands, 0, rep));
+        }
+        let names = |parts: &[Write]| {
+            let names: Vec<&str> = parts.iter().map(|w| w.partition.as_str()).collect();
+            names.join(", ")
+        };
+        let (mut differ, unread) = compare_read_back(&after.parts, self.run_dir, self.entries);
+        if !unread.is_empty() {
+            rep.warn(format!(
+                "couldn't read {} back from the device, so it isn't checked",
+                names(&unread)
+            ));
+            after.all_read = false;
+            if after.again {
+                // It was wrong before: nothing says it's right now.
+                differ.extend(unread);
+            }
+        }
+        if differ.is_empty() {
+            if after.all_read {
+                rep.info("What was written reads back right");
+            }
+            after.phase = Phase::Restarting;
+            return Ok(Answer::Planned);
+        }
+        let names = names(&differ);
+        // Written again only from files that are still right themselves.
+        let source_is_right = differ.iter().all(|w| {
+            let path = flash_dir.join(file_for(&w.partition));
+            let sha = util::sha256_file(&path, |_, _| {});
+            entry_hash(self.entries, w.index).is_ok_and(|want| sha.is_ok_and(|s| s == want))
+        });
+        if after.again || !source_is_right {
+            let why = if after.again {
+                "after writing it twice"
+            } else {
+                "and its file on this computer changed"
+            };
+            return Err(EngineError::new(
+                Code::InstallNotVerified,
+                format!("everything was written, but {names} doesn't read back as it was written, {why}; the device wasn't restarted"),
+            )
+            .hint("{partition} didn't read back as it was written. Keep the device connected, and don't unplug or restart it yet: it may not start. When you're ready to install again, repeat the download-mode steps, with another cable or USB port if you can, and run the installation again.")
+            .fill("{partition}", names)
+            .into());
+        }
+        rep.warn(format!(
+            "{names} doesn't read back as it was written; writing it again"
+        ));
+        let writes = differ.len();
+        *watch = SpdWatch::new(&SpdPlan {
+            fdl: Vec::new(),
+            backups: Vec::new(),
+            writes: differ.clone(),
+            erases: Vec::new(),
+            checks: Vec::new(),
+            base: Vec::new(),
+            read_back: Vec::new(),
+        });
+        after.phase = Phase::Writing;
+        after.again = true;
+        after.parts = differ;
+        let commands = write_commands(&after.parts);
+        Ok(go_on(n, after, commands, writes, rep))
+    }
+
+    /// Whether `parts` fit on the workspace's drive. When it's short, the
+    /// unpacked images that are written and never needed again (super, the
+    /// biggest, among them) make room; the run removes them at its end
+    /// anyway.
+    fn room_to_read_back(&self, parts: &[Write], flash_dir: &Path) -> bool {
+        let need: u64 = parts.iter().map(|w| w.bytes).sum::<u64>() + (16 << 20);
+        // Not known: spd_dump finds out, with everything written.
+        let fits = || !crate::disk::probe(self.run_dir).is_ok_and(|p| p.free < need);
+        if fits() {
+            return true;
+        }
+        let kept = |w: &Write| self.plan.read_back.iter().any(|r| r.index == w.index);
+        for w in self.plan.writes.iter().filter(|w| !kept(w)) {
+            let _ = fs::remove_file(flash_dir.join(file_for(&w.partition)));
+        }
+        fits()
+    }
+
     /// Runs `inv`. Returns its outcome, and whether it stopped while
     /// reading, before anything was confirmed (so nothing was written),
     /// in a way a run reading 4 KB at a time may get past.
-    fn attempt(&self, inv: &Invocation, flash_dir: &Path, rep: &Reporter) -> (Result<()>, bool) {
+    fn attempt(
+        &self,
+        inv: &Invocation,
+        flash_dir: &Path,
+        rep: &Reporter,
+    ) -> (Result<Installed>, bool) {
         let (d, opts, plan, run_dir) = (self.d, self.opts, self.plan, self.run_dir);
         // The prompt stays up while spd_dump waits for the device; the
         // install stage starts when the device answers (its first
@@ -1882,6 +2223,16 @@ impl SpdRun<'_> {
         // Set when the engine stopped spd_dump with its own error, which
         // is reported as it is.
         let ours = std::cell::Cell::new(false);
+        // The last planned answer, if there's something to read back, is
+        // to the question after the last write and erase.
+        let reads_back = !plan.read_back.is_empty();
+        let after = std::cell::RefCell::new(AfterWrites {
+            phase: Phase::Writing,
+            ask: inv.stdin.len() - usize::from(reads_back),
+            parts: plan.read_back.clone(),
+            again: false,
+            all_read: true,
+        });
         let on_line = |line: &str| -> Result<()> {
             if !connected.get() {
                 if opts.host == Host::Windows {
@@ -1928,16 +2279,24 @@ impl SpdRun<'_> {
                     done,
                     total,
                 }) => rep.progress_for("Reading {partition}", &partition, done, total),
+                Some(SpdProgress::ReadBack {
+                    partition,
+                    done,
+                    total,
+                }) => rep.progress_for("Checking {partition}", &partition, done, total),
                 None => {}
             }
             Ok(())
         };
-        // Nothing is confirmed until the device's partition table matches,
+        // Nothing is confirmed until no other device is in download mode
+        // (one may have joined while this one was waited for; the device
+        // keeps its USB ID in the loader), its partition table matches,
         // every backup was read in full, (update mode) the device holds
         // the base the update relies on, and the files to write are still
         // the ones checked.
-        let approve = |n: usize| {
+        let approve = |n: usize| -> Result<Answer> {
             if n == 0 {
+                only_one_device(d, rep)?;
                 let (text, table) = read_device_table(run_dir)?;
                 if let Err(e) = write_device_info(run_dir, d, opts.mode, &text) {
                     rep.warn(format!(
@@ -1955,11 +2314,15 @@ impl SpdRun<'_> {
                 check_ready(self.ready, flash_dir)?;
                 checked.set(true);
             }
-            Ok(())
+            let mut after = after.borrow_mut();
+            if n < after.ask {
+                return Ok(Answer::Planned);
+            }
+            self.written(n, &mut after, &mut watch.borrow_mut(), flash_dir, rep)
         };
         let ran = tools::run_answering(inv, flash_dir, rep, on_line, approve);
         let connected = connected.get();
-        let watch = watch.into_inner();
+        let (watch, after) = (watch.into_inner(), after.into_inner());
         let ran = ran.and_then(|()| watch.finish());
         let code = ran.as_ref().err().map(|e| crate::error::code_of(e).0);
         // Past the device's partition table (read first), stopped in or
@@ -1970,6 +2333,24 @@ impl SpdRun<'_> {
             && !checked.get()
             && run_dir.join(DEVICE_PARTITIONS).exists()
             && watch.read_trouble();
+        let verified = reads_back.then_some(after.phase == Phase::Restarting && after.all_read);
+        let ran = ran.map(|()| Installed {
+            restarted: true,
+            verified,
+        });
+        if code == Some(Code::ToolFailed) && !ours.get() && after.phase != Phase::Writing {
+            // Everything was written and erased; only reading it back or
+            // the restart broke off.
+            rep.warn(format!(
+                "everything was written, but spd_dump stopped before it restarted the device ({:#})",
+                ran.unwrap_err()
+            ));
+            let done = Installed {
+                restarted: false,
+                verified,
+            };
+            return (Ok(done), false);
+        }
         let ran = ran.map_err(|e| {
             let code = crate::error::code_of(&e).0;
             if ours.get() {
@@ -2078,6 +2459,7 @@ mod tests {
             erases: vec!["userdata".into()],
             checks: vec![],
             base: vec![],
+            read_back: vec![],
         };
         let inv = spd_invocation(d, &plan, "backup", false);
         let s = inv.display();
@@ -2242,6 +2624,7 @@ mod tests {
             erases: vec![],
             checks: vec![],
             base: vec![],
+            read_back: vec![],
         }
     }
 
@@ -2270,6 +2653,44 @@ mod tests {
             partition: p.to_string(),
             bytes,
         }
+    }
+
+    #[test]
+    fn two_devices_in_download_mode_are_refused() {
+        use crate::detect::test::{DEVICES, FAIL};
+        let cat = crate::catalog::Catalog::bundled().unwrap();
+        let d = cat.device("anbernic-rg-cube").unwrap();
+        let sink = std::sync::Arc::new(crate::events::MemorySink::default());
+        let rep = Reporter::new(sink.clone());
+        let check = |connected: &[(u16, u16)]| {
+            let list = connected.iter().map(|(v, p)| (*v, *p, None)).collect();
+            DEVICES.with(|d| *d.borrow_mut() = Some(list));
+            let r = only_one_device(d, &rep);
+            DEVICES.with(|d| *d.borrow_mut() = None);
+            r
+        };
+        let (cube, other) = ((0x1782, 0x4d00), (0x1234, 0x0001));
+        // Not connected yet, connected, and beside something else.
+        check(&[]).unwrap();
+        check(&[cube]).unwrap();
+        check(&[other, cube, other]).unwrap();
+        assert!(sink.0.lock().unwrap().is_empty());
+        for connected in [vec![cube, cube], vec![cube, other, cube, cube]] {
+            let err = check(&connected).unwrap_err();
+            let (code, hint) = crate::error::code_of(&err);
+            assert_eq!(code, Code::MoreThanOneDevice, "{err}");
+            let n = connected.iter().filter(|c| **c == cube).count();
+            assert!(err.to_string().starts_with(&format!("{n} devices")));
+            assert!(err.to_string().ends_with("nothing was written"), "{err}");
+            assert!(hint.unwrap().starts_with("Unplug every device except"));
+        }
+        // USB that can't be listed is said, and stops nothing.
+        FAIL.with(|f| f.set(true));
+        let went_on = only_one_device(d, &rep);
+        FAIL.with(|f| f.set(false));
+        went_on.unwrap();
+        let said = format!("{:?}", sink.0.lock().unwrap().last().unwrap());
+        assert!(said.contains("only one device is in download mode"), "{said}");
     }
 
     #[test]
@@ -2477,6 +2898,71 @@ mod tests {
     }
 
     #[test]
+    fn spd_output_shows_what_is_read_back() {
+        let plan = plan_writing(&[("boot_a", 0x1000), ("super", 0x10), ("dtb_a", 0x800)]);
+        let mut w = SpdWatch::new(&plan);
+        for (name, bytes) in [("boot_a", 0x1000), ("super", 0x10), ("dtb_a", 0x800)] {
+            let line = format!("load_partition: {name}, target: 0x{bytes:x}, written: 0x{bytes:x}");
+            w.line(&line, true).unwrap();
+        }
+        w.read_back(&[planned("boot_a", 0x1000), planned("dtb_a", 0x800)]);
+        let got = |w: &mut SpdWatch, line: &str| w.line(line, true).unwrap();
+        let read_back = |partition: &str, done| {
+            Some(SpdProgress::ReadBack {
+                partition: partition.to_string(),
+                done,
+                total: 0x1800,
+            })
+        };
+        let line = "reading: boot_a, 0x400 of 0x1000";
+        assert_eq!(got(&mut w, line), read_back("boot_a", 0x400));
+        // One that stops isn't a failed install: the next one follows.
+        assert_eq!(got(&mut w, "unexpected response (0x0084)"), None);
+        let line = "dump_partition: boot_a+0x0, target: 0x1000, read: 0x400";
+        assert_eq!(got(&mut w, line), read_back("boot_a", 0x1000));
+        let line = "reading: dtb_a, 0x400 of 0x800";
+        assert_eq!(got(&mut w, line), read_back("dtb_a", 0x1400));
+        let line = "dump_partition: dtb_a+0x0, target: 0x800, read: 0x800";
+        assert_eq!(got(&mut w, line), read_back("dtb_a", 0x1800));
+        assert_eq!(got(&mut w, line), None);
+        assert_eq!(got(&mut w, "reading: super, 0x1 of 0x10"), None);
+        w.finish().unwrap();
+    }
+
+    fn names(parts: Vec<Write>) -> Vec<String> {
+        parts.into_iter().map(|w| w.partition).collect()
+    }
+
+    #[test]
+    fn what_was_read_back_is_compared_with_the_images() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut plan = plan_writing(&[("boot_a", 4), ("dtb_a", 4), ("dtbo_a", 4), ("logo", 4)]);
+        let entries: Vec<job::EntryHash> = plan
+            .writes
+            .iter()
+            .map(|w| job::EntryHash {
+                index: w.index,
+                id: w.entry.clone(),
+                size: w.bytes,
+                sha256: util::sha256_hex(b"good"),
+            })
+            .collect();
+        // Right, other bytes, cut short, and never read.
+        for (name, data) in [("boot_a", "good"), ("dtb_a", "evil"), ("dtbo_a", "goo")] {
+            fs::write(dir.path().join(base_file(name)), data).unwrap();
+        }
+        let (differ, unread) = compare_read_back(&plan.writes, dir.path(), &entries);
+        assert_eq!(names(differ), ["dtb_a"]);
+        assert_eq!(names(unread), ["dtbo_a", "logo"]);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+        // No checksum to compare with: not checked, not wrong.
+        fs::write(dir.path().join(base_file("boot_a")), "good").unwrap();
+        plan.writes.truncate(1);
+        let (differ, unread) = compare_read_back(&plan.writes, dir.path(), &[]);
+        assert_eq!((names(differ).len(), names(unread).len()), (0, 1));
+    }
+
+    #[test]
     fn a_partial_write_stops_the_flash() {
         let plan = plan_writing(&[("super", 0x15e000000)]);
         // load_partition breaks off on an unexpected response, says how far
@@ -2549,14 +3035,19 @@ mod tests {
         // A driver spd_dump can't use stops the wait at once...
         match windows_wait_action(&seen, found.as_deref()) {
             WaitAction::Stop(e) => {
-                assert_eq!(crate::error::code_of(&e).0, Code::DeviceNotFound);
+                assert_eq!(crate::error::code_of(&e).0, Code::OtherDriver);
                 assert!(
                     e.to_string().contains(
                         "Windows gives it another driver (usbser Ports COM5) instead of Unisoc's or WinUSB"
                     ),
                     "{e}"
                 );
-                assert!(hint(&e).contains("SPRD U2S Diag"), "{}", hint(&e));
+                // Replaced only with the user's yes, which this asks for.
+                let shown = crate::error::shown_hint(&e).unwrap();
+                assert!(
+                    shown.contains("download mode: usbser Ports COM5. If you agree"),
+                    "{shown}"
+                );
             }
             other => panic!("{other:?}"),
         }

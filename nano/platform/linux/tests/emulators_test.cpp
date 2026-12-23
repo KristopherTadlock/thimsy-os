@@ -302,6 +302,26 @@ TEST_F(DefinitionsTest, ApplicationsListsTheAppDefinitionsThatRunHere) {
     EXPECT_EQ(got, (std::vector<std::string>{"org.example.tool=a Tool", "emu:portmaster-gui=PortMaster"}));
 }
 
+// Per-App Actions and Launch App listed PortMaster twice, its games and its browser: the games' row says so.
+TEST_F(DefinitionsTest, PerAppActionsTellsPortMastersGamesFromItsBrowser) {
+    define(emudefs::kImageDir, "portmaster", kPortsDef);
+    define(emudefs::kImageDir, "portmaster-gui", kPortsGuiDef);
+    install("/usr/share/thimsy/portmaster/run-port");
+    std::optional<std::vector<nanoplat::PadActionApp>> apps = make({"rk3566", 1024})->padActionApps();
+    ASSERT_TRUE(apps.has_value());
+    ASSERT_EQ(apps->size(), 1u);
+    EXPECT_EQ((*apps)[0].label, "PortMaster");   // the only one of the name
+    install("/usr/share/thimsy/portmaster/start");
+    auto emus = make({"rk3566", 1024});
+    apps = emus->padActionApps();
+    ASSERT_TRUE(apps.has_value());
+    std::vector<std::string> got;
+    for (const nanoplat::PadActionApp& a : *apps) got.push_back(a.id + "=" + a.label);
+    EXPECT_EQ(got, (std::vector<std::string>{"portmaster-gui=PortMaster", "portmaster=PortMaster games"}));
+    ASSERT_EQ(emus->platformSystems().size(), 1u);
+    EXPECT_EQ(emus->platformSystems()[0].name, "PortMaster");   // the playlist's name stays
+}
+
 // Parity item 19 (Q6): a standalone with an "app" launch entry (one that starts it with no content) is
 // in Applications under its first package, the key Android's background_pkgs holds; one without such an
 // entry (Mupen64Plus, which has no screen of its own) is not.
@@ -1579,7 +1599,11 @@ TEST_F(ShippedDefinitions, TheMenusListTheSameAppsOnEveryDevice) {
                                                  "org.ppsspp.ppsspp=PPSSPP", "org.scummvm.scummvm=ScummVM"}))
             << f.family;
         got.clear();
-        for (const nanoplat::PadActionApp& a : *scopes) got.push_back(a.id);
+        std::set<std::string> labels;   // no two rows alike
+        for (const nanoplat::PadActionApp& a : *scopes) {
+            got.push_back(a.id);
+            EXPECT_TRUE(labels.insert(a.label).second) << a.label;
+        }
         EXPECT_EQ(got, (std::vector<std::string>{"cog", "flycast", "joey64", "mupen64plus", "portmaster-gui",
                                                  "portmaster", "ppsspp", "retroarch", "scummvm", "seedlessds",
                                                  "yabasanshiro2"}))

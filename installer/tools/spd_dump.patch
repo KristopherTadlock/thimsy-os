@@ -856,7 +856,7 @@ index f8ba370..f139022 100644
  	DBG_LOG("load_partition: %s, target: 0x%llx, written: 0x%llx\n",
  			name, (long long)len, (long long)offset);
  	fclose(fi);
-@@ -1182,13 +1867,153 @@ found:
+@@ -1182,13 +1867,192 @@ found:
  
  #define REOPEN_FREQ 2
  
@@ -996,6 +996,45 @@ index f8ba370..f139022 100644
 +}
 +#endif
 +
++/* "ask": lets the caller look before the commands go on, say at what was
++   just read back. "yes" goes on with the rest of the command line; any
++   other line is commands to run in its place. Without an answer (stdin
++   closed) this stops here and leaves the device in its loader.
++   Returns the new argv and its length in *count, or NULL to go on. */
++static char **ask_next(char **argv, int *count) {
++	size_t size = 0x10000, len = 0;
++	char *line = malloc(size), *word, **next;
++	int c, n = 1;
++	if (!line) ERR_EXIT("malloc failed\n");
++	printf("Answer \"yes\" to go on, or say what to do instead: ");
++	fflush(stdout);
++	/* The end of the line of the answer before, if it's still there. */
++	do c = getchar(); while (c == '\r' || c == '\n');
++	for (; c != EOF && c != '\n'; c = getchar()) {
++		if (len + 1 >= size) ERR_EXIT("the answer is too long\n");
++		line[len++] = c;
++	}
++	/* Half a line is no answer. */
++	if (c == EOF) ERR_EXIT("operation is not confirmed\n");
++	line[len] = 0;
++	/* The words, argv[0] before them and NULL after them. */
++	next = malloc((len / 2 + 3) * sizeof(*next));
++	if (!next) ERR_EXIT("malloc failed\n");
++	next[0] = argv[0];
++	for (word = strtok(line, " \t\r"); word; word = strtok(NULL, " \t\r"))
++		next[n++] = word;
++	next[n] = NULL;
++	if (n == 1) ERR_EXIT("operation is not confirmed\n");
++	if (n == 2 && !strcmp(next[1], "yes")) {
++		free(next);
++		free(line);
++		return NULL;
++	}
++	/* Never freed: the commands to come are in there. */
++	*count = n;
++	return next;
++}
++
  int main(int argc, char **argv) {
  #if USE_LIBUSB
  	libusb_device_handle *device;
@@ -1011,7 +1050,7 @@ index f8ba370..f139022 100644
  	int wait = 300 * REOPEN_FREQ;
  	const char *tty = "/dev/ttyUSB0";
  	int verbose = 0, fdl_loaded = 0;
-@@ -1197,6 +2022,11 @@ int main(int argc, char **argv) {
+@@ -1197,6 +2061,11 @@ int main(int argc, char **argv) {
  	int keep_charge = 0, end_data = 1, blk_size = 0;
  	int secure_boot = 0;
  
@@ -1023,7 +1062,7 @@ index f8ba370..f139022 100644
  #if USE_LIBUSB
  	(void)tty;
  	ret = libusb_init(NULL);
-@@ -1223,7 +2053,75 @@ int main(int argc, char **argv) {
+@@ -1223,7 +2092,75 @@ int main(int argc, char **argv) {
  	}
  
  	for (i = 0; ; i++) {
@@ -1100,7 +1139,7 @@ index f8ba370..f139022 100644
  		device = libusb_open_device_with_vid_pid(NULL, 0x1782, 0x4d00);
  		if (device) break;
  		if (i >= wait)
-@@ -1239,7 +2137,7 @@ int main(int argc, char **argv) {
+@@ -1239,7 +2176,7 @@ int main(int argc, char **argv) {
  	}
  
  #if USE_LIBUSB
@@ -1109,7 +1148,7 @@ index f8ba370..f139022 100644
  #else
  	io = spdio_init(serial, 0);
  #endif
-@@ -1258,18 +2156,25 @@ int main(int argc, char **argv) {
+@@ -1258,18 +2195,25 @@ int main(int argc, char **argv) {
  				// Required for smartphones.
  				// Is there a way to do the same with usb-serial?
  #if USE_LIBUSB
@@ -1135,7 +1174,7 @@ index f8ba370..f139022 100644
  				if (recv_type(io) != BSL_REP_VER)
  					ERR_EXIT("ver expected\n");
  
-@@ -1292,17 +2197,35 @@ int main(int argc, char **argv) {
+@@ -1292,17 +2236,35 @@ int main(int argc, char **argv) {
  					encode_msg(io, BSL_CMD_EXEC_DATA, NULL, 0);
  					send_and_check(io);
  				}
@@ -1172,7 +1211,7 @@ index f8ba370..f139022 100644
  				}
  				if (recv_type(io) != BSL_REP_VER)
  					ERR_EXIT("ver expected\n");
-@@ -1330,8 +2253,23 @@ int main(int argc, char **argv) {
+@@ -1330,8 +2292,23 @@ int main(int argc, char **argv) {
  				send_and_check(io);
  
  				if (keep_charge) {
@@ -1197,7 +1236,7 @@ index f8ba370..f139022 100644
  				}
  
  			} else {
-@@ -1347,9 +2285,10 @@ int main(int argc, char **argv) {
+@@ -1347,9 +2324,10 @@ int main(int argc, char **argv) {
  				if (!ret) ERR_EXIT("timeout reached\n");
  				ret = recv_type(io);
  				// Is it always bullshit?
@@ -1210,7 +1249,7 @@ index f8ba370..f139022 100644
  					ERR_EXIT("unexpected response (0x%04x)\n", ret);
  			}
  
-@@ -1448,7 +2387,7 @@ int main(int argc, char **argv) {
+@@ -1448,7 +2426,16 @@ int main(int argc, char **argv) {
  			if (offset + size < offset)
  				ERR_EXIT("64-bit limit reached\n");
  			dump_partition(io, name, offset, size, fn,
@@ -1218,4 +1257,13 @@ index f8ba370..f139022 100644
 +					blk_size ? (unsigned)blk_size : read_step());
  			argc -= 5; argv += 5;
  
++		} else if (!strcmp(argv[1], "ask")) {
++			int count = 0;
++			char **next = ask_next(argv, &count);
++			if (next) {
++				argc = count; argv = next;
++			} else {
++				argc -= 1; argv += 1;
++			}
++
  		} else if (!strcmp(argv[1], "partition_list")) {

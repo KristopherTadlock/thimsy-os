@@ -1690,6 +1690,18 @@ static void test_rescue_painted_in_place(void) {
     CHECK(strcmp(events(&m), "presented:1") == 0, "painted in place: presented at once");
     tp_menu_plan_solo(&m, 0, &p);
     CHECK(!p.touch, "nothing to commit");
+    /* Two quick keys before the hook commits: the first goes into the other buffer, the second into
+     * the one on screen, which is then the newest. The first must not go up over it. */
+    tp_menu_rescue_frame(&m, 0);
+    CHECK(m.ready == rescue_slot(0), "the first key's frame waits");
+    tp_menu_rescue_frame(&m, 1);
+    CHECK(strcmp(events(&m), "presented:1") == 0, "the second key's frame is on screen");
+    CHECK(m.ready == -1 && m.buf[rescue_slot(0)] == TP_BUF_FREE, "the older one is dropped, free to paint");
+    tp_menu_plan_solo(&m, 0, &p);
+    CHECK(!p.touch, "and never put out");
+    tp_menu_rescue_frame(&m, 0);
+    tp_menu_plan_solo(&m, 0, &p);
+    CHECK(p.touch && p.idx == rescue_slot(0), "the third key's frame goes up as usual");
 }
 
 /* Which server the hook speaks to: a game (1001) or an app (1002) is not Nano's user. */

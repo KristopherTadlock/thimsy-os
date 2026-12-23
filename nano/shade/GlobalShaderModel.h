@@ -860,6 +860,31 @@ static inline int gs_param_values_next(const char* text, size_t len, size_t* pos
 #define GS_OVERRIDE_EXT ".ovr"
 #define GS_OVERRIDE_HEADER "thimsy-overrides 1"
 
+/* ---- A custom preset whose path is too long for its setting ----------------------------------- */
+
+/* persist.gammaos.shader.custom.preset holds the preset's path, and a property at most 91 bytes. A
+ * longer path is the one line of GammaShader/.params/<name>.path (<name> as the override file's, made
+ * from that line), and the setting holds that file's path. Any other value is the preset's path itself,
+ * as every value stored before this was: a preset ends in .glslp or .slangp. */
+#define GS_PRESET_PATH_EXT ".path"
+
+/* Whether a value of the setting names such a file. */
+static inline int gs_preset_value_is_file(const char* value) {
+    static const char kDir[] = "/" GS_OVERRIDE_DIR "/";
+    const size_t dir = sizeof(kDir) - 1, name = 32, ext = sizeof(GS_PRESET_PATH_EXT) - 1;
+    const size_t n = value ? strlen(value) : 0;
+    const char* p;
+    size_t i;
+    if (n < dir + name + ext || value[0] != '/') return 0;
+    p = value + n - (dir + name + ext);
+    if (memcmp(p, kDir, dir) != 0 || strcmp(p + dir + name, GS_PRESET_PATH_EXT) != 0) return 0;
+    for (i = 0; i < name; i++) {
+        const char c = p[dir + i];
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return 0;
+    }
+    return 1;
+}
+
 /* One parameter of the preset that is on, as the override file sees it: the meta's id, initial
  * value and decimals, and the current value (the initial until an override or a slider sets it). */
 typedef struct {

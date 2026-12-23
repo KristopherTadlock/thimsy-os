@@ -3897,7 +3897,8 @@ void NanoMenu::overlayLaunchGame() {
     bool fromRecent = false;
     if (mXmbSystemIndex == -1) {                  // Recently Played
         if (mXmbGameIndex < 0 || mXmbGameIndex >= (int)mXmbRecent.size()) return;
-        const XmbRecentEntry& re = mXmbRecent[mXmbGameIndex];
+        XmbRecentEntry re = mXmbRecent[mXmbGameIndex];
+        recentTakeEmulator(re);   // its system's may have changed since it was played
         romPath = re.romPath; romDir = re.romDir; coreSo = re.coreSo;
         launchPkg = re.launchPkg; launchIntent = re.launchIntent; standalone = re.standalone;
         romName = re.displayName; fromRecent = true;
@@ -3954,7 +3955,7 @@ void NanoMenu::overlayLaunchGame() {
     // device, warn instead of replacing the running app with an emulator that immediately dies.
     if (standalone) {
         if (!packageInstalled(launchPkg)) { showEmuMissingMsg(romName, true); return; }
-    } else if (!coreSoExists(coreSo)) {
+    } else if (coreSo.empty() || !coreSoExists(coreSo)) {   // "" counts as there: no core to check
         showEmuMissingMsg(romName, false); return;
     }
 
@@ -3974,17 +3975,19 @@ void NanoMenu::overlayLaunchGame() {
     if (standalone) {
         pkg = launchPkg;
         nanolaunch::LaunchVars lv;
-        lv.fileUri = nanolaunch::safContentUri(nanolaunch::diskSpelling(gameFile), romDir);
+        lv.fileUri = nanolaunch::safContentUri(nanolaunch::diskSpelling(gameFile));
         lv.filePath = nanolaunch::appVisiblePath(gameFile);
         if (!launchFileIdFor(launchIntent, launchArgs, gameFile, romName, lv.fileContent)) { mReturnPlaceRom.clear(); mReturnPlaceSys.clear(); return; }   // refused (item searchret)
         std::string direct;
         std::vector<std::string> toks;
+        nanolaunch::LaunchRefusal why = nanolaunch::LaunchRefusal::None;
         if (mupenDirectIntent(pkg, gameFile, lv.fileUri, false, direct)) {
             cmd = "am start " + direct + " 2>/dev/null";
-        } else if (nanolaunch::buildLaunchIntent(launchIntent, launchArgs, lv, toks)) {
+        } else if (nanolaunch::buildLaunchIntent(launchIntent, launchArgs, lv, toks, &why)) {
             cmd = "am start " + nanolaunch::joinShell(toks) + " --grant-read-uri-permission 2>/dev/null";
         } else {
-            showUnlaunchableNameMsg(romName);
+            showUnlaunchableMsg(romName, why);
+            mReturnPlaceRom.clear(); mReturnPlaceSys.clear();   // refused: no pending place (item searchret)
             return;
         }
     } else {
@@ -4025,6 +4028,7 @@ void NanoMenu::overlayLaunchGame() {
         if (mXmbGameIndex >= 0 && mXmbGameIndex < (int)mXmbRecent.size()) esdeGamelistPlayed(mXmbRecent[mXmbGameIndex].romPath);
         if (mXmbGameIndex > 0 && mXmbGameIndex < (int)mXmbRecent.size()) {
             XmbRecentEntry moved = mXmbRecent[mXmbGameIndex];
+            recentTakeEmulator(moved);   // as the home records it
             mXmbRecent.erase(mXmbRecent.begin() + mXmbGameIndex);
             mXmbRecent.insert(mXmbRecent.begin(), moved);
             saveXmbRecent();

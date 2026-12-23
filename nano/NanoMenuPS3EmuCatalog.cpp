@@ -819,20 +819,12 @@ bool NanoMenu::setGameEmulators(const std::vector<std::string>& romPaths, const 
             return false;
         }
     }
-    // Recently Played records the emulator a game was started with, and the overlay launches from
-    // that record: give the game's entry its system's current emulator, then its own, if it has one.
+    // Recently Played records the emulator a game was started with: give the game's entry the one it
+    // starts with now, so a pick taken away does not stay in it.
     bool changed = false;
     for (auto& re : mXmbRecent) {
         if (!keys.count(gameEmuKey(re.romPath))) continue;
-        const int si = recentSystemIndex(re);
-        if (si < 0) continue;
-        const XmbSystem& sys = mXmbSystems[si];
-        XmbSystem g;   // just the system's launch fields
-        g.launchType = sys.launchType; g.coreSo = sys.coreSo; g.launchPkg = sys.launchPkg;
-        g.packageName = sys.packageName; g.launchIntent = sys.launchIntent;
-        applyGameEmulator(re.romPath, g);
-        re.coreSo = g.coreSo; re.launchPkg = g.launchPkg; re.launchIntent = g.launchIntent;
-        re.standalone = g.isStandalone();
+        recentTakeEmulator(re);
         changed = true;
     }
     if (changed) saveXmbRecent();

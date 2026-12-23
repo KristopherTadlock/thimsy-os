@@ -84,6 +84,7 @@ void ts_gl_caps_to_plan(const ts_gl_caps* caps, scp_caps* out) {
 
 struct ts_chain {
     ts_manifest m;     /* the chain's own copy: the shared runner points at m.sb */
+    int low_res;       /* the preset draws a low-resolution screen's lines (scp_low_res_preset) */
     sgr_chain* chain;
 };
 
@@ -103,6 +104,7 @@ ts_chain* ts_chain_create_ex(const ts_bundle* b, const ts_gl_caps* caps, const c
         return NULL;
     }
     ts_manifest_copy(&c->m, &b->manifest);
+    c->low_res = scp_low_res_preset(c->m.sb.source);
     ts_gl_caps_to_plan(caps, &pc);
     in.m = &c->m.sb;
     in.sources = (const char* const*)b->sources;
@@ -271,6 +273,9 @@ ts_run_result ts_chain_run(ts_chain* c, const ts_frame* f) {
     g.present_ns = f->present_ns;
     g.budget_bytes = f->budget_px > 0 ? (long long)f->budget_px * 4 : 0;
     g.test_overlay = f->test_overlay;
+    g.res_scale = f->res_scale;
+    g.scanline_density = f->scanline_density;
+    g.low_res = c->low_res;
 
     rr = sgr_chain_run(c->chain, &g);
     switch (rr) {

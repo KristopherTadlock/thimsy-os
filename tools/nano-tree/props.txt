@@ -751,6 +751,7 @@ sys.gammaos.retroarch.healed
 sys.gammaos.rotate.state
 sys.gammaos.screenmap.active
 sys.gammaos.shader.custom.target_now
+sys.gammaos.shader.preset_files
 sys.gammaos.shader.status
 sys.gammaos.shutdown_started
 sys.gammaos.syncthing.restart

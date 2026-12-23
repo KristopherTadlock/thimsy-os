@@ -396,15 +396,19 @@ anything changed, missing or from another image is read and checked again.
 (`partitions_full`), user data erased; NV/calibration partitions are backed up
 and never written or erased. `update`: only `partitions_update`; data kept;
 the device must already run the matching base (below). Streams stages
-`check`, `driver`, `prepare`, `wait_device`, `flash`, `reboot`, with a
-`prompt` (`enter_download_mode`) for the physical step. `--dry-run` prints
+`check`, `driver`, `prepare`, `wait_device`, `flash`, `verify`, `reboot`,
+with a `prompt` (`enter_download_mode`) for the physical step. `--dry-run` prints
 the tool command as a `log` and in `commands`, and touches no device (and
 takes no lock). Final:
 ```json
-{"type":"result","ok":true,"backup":"DIR/backup/run-20261112-171443","commands":["spd_dump --wait 300 …"]}
+{"type":"result","ok":true,"backup":"DIR/backup/run-20261112-171443","commands":["spd_dump --wait 300 …"],"restarted":true,"verified":true}
 ```
 `backup`: this run's backup folder (null on a dry run). `commands`: the tool
-command lines run (or that would run).
+command lines run (or that would run). `restarted`: false when everything
+was written but the device has to be restarted by hand (there's no `reboot`
+stage then). `verified`: false when not everything could be read back to
+check it, null when the recipe reads nothing back. Both are null on a dry
+run. The app says so next to "Thimsy is written".
 
 The plan is made from the recipe and the firmware's own config first (a dry
 run and `prepare` make it too), and refused, with nothing written, when:
@@ -420,6 +424,12 @@ run and `prepare` make it too), and refused, with nothing written, when:
 Before anything is written:
 - The workspace lock is taken (`busy` otherwise; the workspace is the folder
   holding `jobs/`), and held until the command ends.
+- Only one device may be in download mode: they all have the same USB ID, and
+  `spd_dump` takes whichever answers first. Two or more end the command with
+  `more_than_one_device`. Counted when the command starts, before anything
+  else is done, and again right before the first confirmation, since another
+  one may have been connected meanwhile. If USB devices can't be listed, a
+  `warn` `log` says so and the flash goes on.
 - The image must be the one its package names (`reference_sha256` in
   `job.json`, which jobs from engines before 0.1.0 test 18 don't have) and
   the one `build` recorded (size, sha256 and every PAC
@@ -519,9 +529,9 @@ Errors while flashing:
   another program`, when opening it is refused).
 
   Errors: a port in use, another driver, or a lasting problem with the
-  driver end the run at once (`device_not_found`, nothing written): a
-  port in use says to close Unisoc's tools; another driver points to
-  Device Manager and the SPRD U2S Diag driver; a problem (`WinUSB
+  driver end the run at once (`device_not_found`, or `other_driver`;
+  nothing written): a port in use says to close Unisoc's tools; another
+  driver offers to replace it (`drivers --replace`); a problem (`WinUSB
   USBDevice problem 10`, `no driver USB problem 28`) suggests another USB
   port. No driver without a problem keeps it waiting, since Windows may
   still be installing one. When another program holds the WinUSB device
@@ -583,8 +593,40 @@ Errors while flashing:
   written in full, and unless `spd_dump` asked to confirm every write and
   erase. Only once the first write was confirmed does the message start with
   "flashing stopped partway: the device may not start until the install is
-  run again, from download mode". What was written isn't read back, and
-  nothing records how far a stopped run got: the next one starts over.
+  run again, from download mode". Nothing records how far a stopped run
+  got: the next one starts over.
+
+What was written is read back before the restart (stage `verify`,
+"Checking the installation", progress label `Checking {partition}` with a
+bar of its own):
+- Which partitions: the recipe's `read_back`, as far as the mode writes
+  them. For the RG Cube those are boot, init_boot, vendor_boot, dtb, dtbo
+  and every vbmeta, both slots: 388 MB in a full install, 216 MB in an
+  update. Not `super` (reading it takes as long as writing it), nor the
+  bootloaders (splloader, uboot, sml, trustos, teecfg): nobody has seen
+  whether those read back exactly as sent.
+- With something to read back, the command line has `ask` before `reset`, a
+  command of `installer/tools/spd_dump.patch`: `Answer "yes" to go on, or
+  say what to do instead:`. "yes" runs the rest of the command line, any
+  other line is commands to run in its place, and no answer (stdin closed)
+  ends `spd_dump` with the device still in its loader. So the engine
+  decides after looking, over the same connection: a second `spd_dump` run
+  would need the device in download mode again.
+- At the first `ask` everything is written and erased. The engine answers
+  with a `read_part` for each partition, into this run's backup folder, and
+  `ask reset`. At the next one it compares each with its PAC entry's sha256
+  and deletes it. All the same: "yes", and the device restarts.
+- One that differs is written again, from the file on this computer (whose
+  sha256 is checked again first), read back and compared, once. If it still
+  differs, the command fails with `install_not_verified` naming it, and the
+  device isn't restarted.
+- One that can't be read isn't called wrong: a `warn` log says so,
+  `verified` is false and the device restarts, as before this check
+  existed. The same when there's no room for the copies on the drive (the
+  unpacked images that aren't needed any more are deleted first). Only one
+  that already differed once counts as wrong when it can't be read again.
+- When `spd_dump` ends early in this stage, everything was already written
+  and erased, so the command still ends well, with `restarted` false.
 
 Backups go straight to a new folder per run, `DIR/backup/run-<UTC
 time>/<partition>.img` (the final `backup` field), outside the scratch
@@ -601,7 +643,7 @@ on-device confirmation). For `guided` devices it returns
 `{"type":"result","ok":false,...}` with code `unlock_guided`; the app shows
 `guides.unlock` instead.
 
-### `drivers --device ID [--install] --json`
+### `drivers --device ID [--install | --replace] --json`
 ```json
 {"type":"result","ok":true,"status":"ok|missing|not_required","detail":"…"}
 ```
@@ -624,12 +666,32 @@ on-device confirmation). For `guided` devices it returns
   script's own codes start at 20001, any other is pnputil's). It also runs
   when a driver is there already, to repair one. `flash` does the same in
   its `driver` stage, but only when `missing`.
+- Windows, another maker's driver: it is only replaced after the user's yes.
+  Both `--install` and `flash` end with `other_driver`, with nothing
+  installed, when a published package of another maker names a download-mode
+  ID that has neither Unisoc's driver nor WinUSB; `flash` also does when
+  `spd_dump` finds such a driver on the device, whatever else is installed.
+  The hint names the driver and says how to go back to it.
+  `--replace` is the yes. It streams the `driver` stage and starts an
+  elevated script like `--install`'s (one UAC prompt, the same checked copy
+  of the package). Windows only takes a driver over another one while the
+  device is connected, and download mode is too short for a UAC prompt, so
+  the `enter_download_mode` prompt comes once the UAC prompt was accepted:
+  the script then waits up to 5 minutes for the device (and stops when the
+  engine ends) and gives it Unisoc's driver
+  (`UpdateDriverForPlugAndPlayDevices`). `device_not_found` when it never
+  came, `tool_failed` when it was declined or Windows refused. The other
+  package isn't removed. Windows may keep the choice for that USB port only,
+  so the app says to use the same one. Other hosts have nothing to replace.
 - Linux: `ok` when the engine runs as root, or a udev rule in
   `/etc/udev/rules.d`, `/run/udev/rules.d` or the `udev/rules.d` folders of
   `/usr/local/lib`, `/usr/lib` and `/lib` (a file hides those of the same
   name in later folders) matches each ID and gives this user access: the
   `uaccess` tag (in a file before `73-seat-late.rules`, with a login
-  manager running), a mode for everyone, or a group the user is in. A
+  manager running), a mode for everyone, or a group the user is in. The tag
+  gives access to whoever sits at the computer. A remote session (SSH) gets
+  none from it, and the installer sets nothing up for one: install at the
+  computer the device is plugged into. A
   connected device the user can't open is `missing` whatever the rules
   say, and so is a rule whose conditions the engine doesn't know.
   `--install` writes `/etc/udev/rules.d/70-thimsy-installer.rules`
@@ -648,16 +710,27 @@ A failed `drivers` ends with the current state:
 (`status`/`detail` are left out only when the device itself is unknown.)
 
 ## Error codes
-`device_not_found`, `wrong_device`, `full_install_needed`, `download_failed`,
-`hash_mismatch`, `not_enough_space`, `busy`, `tool_missing`, `tool_failed`,
-`unsupported_host`, `profile_unavailable`, `unlock_guided`, `cancelled`,
-`bad_input`, `bad_package`, `internal`, `drive_protected`, `drive_too_small`,
-`drive_changed`, `write_failed`, `verify_failed`, `preseed_exists`.
+`device_not_found`, `wrong_device`, `more_than_one_device`,
+`install_not_verified`, `other_driver`, `full_install_needed`,
+`download_failed`, `hash_mismatch`, `not_enough_space`, `busy`, `tool_missing`,
+`tool_failed`, `unsupported_host`, `profile_unavailable`, `unlock_guided`,
+`cancelled`, `bad_input`, `bad_package`, `internal`, `drive_protected`,
+`drive_too_small`, `drive_changed`, `write_failed`, `verify_failed`,
+`preseed_exists`.
 
 - `device_not_found`: the device never answered in its flashing mode (or, on
   Linux, couldn't be opened); nothing was written.
 - `wrong_device`: the connected device's partition table doesn't match the
   firmware; nothing was written.
+- `more_than_one_device`: two or more devices are in download mode; nothing
+  was written. The hint says to unplug the others.
+- `install_not_verified`: everything was written, but a partition the device
+  starts from doesn't read back as written, also after writing it again.
+  The device wasn't restarted and is still in its loader. The hint names the
+  partition and says to keep the device connected and not to restart it yet.
+- `other_driver` (Windows): another maker's driver has the device's download
+  mode; nothing was written or replaced. The hint names it and says how to go
+  back to it. Ask, then `drivers --replace`.
 - `full_install_needed`: `flash --mode update` on a device that doesn't run
   the matching base; nothing was written. Offer `--mode full`.
 - `busy`: another build, flash or clean is using the workspace (its

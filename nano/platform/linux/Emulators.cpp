@@ -455,13 +455,22 @@ bool coreHiddenOn(const std::vector<emudefs::Definition>& defs, const std::strin
 std::vector<nanoplat::PadActionApp> padActionAppsFor(const std::vector<emudefs::Definition>& defs,
                                                      const emudefs::DeviceFacts& facts, const std::string& root) {
     std::vector<nanoplat::PadActionApp> out;
+    std::set<std::string> ports;
     const emudefs::Definition* retroarch = emudefs::libretroFrontend(defs);
     for (const emudefs::Definition& def : defs) {
         if (def.kind == emudefs::Kind::RetroArch && def.origin == emudefs::Origin::Image && &def != retroarch)
             continue;   // one core's: its games run as RetroArch's definition
         if (!emudefs::installed(def, root) || !emudefs::visibleOn(def, facts)) continue;
         out.push_back({def.id, def.name.empty() ? def.id : def.name});
+        if (def.kind == emudefs::Kind::Port) ports.insert(def.id);
     }
+    // PortMaster's ports and its own browser have one name: the ports' row says that it is the games'.
+    // nano/ps3xmb/i18n has "PortMaster games".
+    for (nanoplat::PadActionApp& p : out)
+        if (ports.count(p.id) && std::any_of(out.begin(), out.end(), [&](const nanoplat::PadActionApp& o) {
+                return o.id != p.id && lower(o.label) == lower(p.label);
+            }))
+            p.label += " games";
     std::stable_sort(out.begin(), out.end(), [](const nanoplat::PadActionApp& a, const nanoplat::PadActionApp& b) {
         return lower(a.label) < lower(b.label);
     });

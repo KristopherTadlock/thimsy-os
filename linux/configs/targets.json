@@ -45,8 +45,5 @@
       "fragments": ["common", "hw-common", "hw-qemu-aarch64"]
     }
   },
-  "pending_paths": {
-    "gpl/board/rk3566/linux/patches": "Phase 2a (FlipBase's subtree merge)",
-    "gpl/board/rk3566/uboot/patches": "Phase 2a (FlipBase's subtree merge)"
-  }
+  "pending_paths": {}
 }

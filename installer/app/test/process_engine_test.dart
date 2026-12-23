@@ -301,6 +301,14 @@ void main() {
       );
     });
 
+    test('replacing the driver is asked for in so many words', () async {
+      await engine.replaceDriver(device: 'd').events.drain<void>();
+      expect(
+        engine.stderrLog.last,
+        'args: drivers --device d --replace --lang en --json',
+      );
+    });
+
     test('a failed clean throws, with or without an error line', () async {
       final ok = await engine.clean(workspace: '/w', paths: const ['/w/a']);
       expect(ok.data['freed'], 5);

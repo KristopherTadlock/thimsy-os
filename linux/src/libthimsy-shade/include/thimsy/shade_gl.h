@@ -150,6 +150,11 @@ typedef struct {
      * canvas_dst_h (the plane's CRTC rectangle), where the source part is scaled with the plane's
      * linear filter. canvas_w 0 means no canvas. */
     int canvas_w, canvas_h, canvas_x, canvas_y, canvas_dst_w, canvas_dst_h;
+    /* Resolution Scale and Scanline Density (ts_settings.res_scale, .scanline_density) for a custom
+     * preset on Whole Screen; res_scale NULL for everything else, which gets the whole picture
+     * (ShadeChainPlan.h scp_original_plan). */
+    const char* res_scale;
+    const char* scanline_density;
     /* persist.gammaos.shader.test_overlay: the picture times 50% grey instead of the chain. */
     int test_overlay;
     /* The game's present time (monotonic ns) for OriginalFPS and FrameTimeDelta; 0 unknown. */

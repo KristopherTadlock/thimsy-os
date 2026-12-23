@@ -629,7 +629,8 @@ bmap::MenuFocus NanoMenu::bmapMenuFocus() {
             break;
         case PS3_RECENT:
             if (it.a >= 0 && it.a < (int)mXmbRecent.size()) {
-                const XmbRecentEntry& re = mXmbRecent[it.a];
+                XmbRecentEntry re = mXmbRecent[it.a];
+                recentTakeEmulator(re);   // the one it starts with now
                 const int sysIdx = recentSystemIndex(re);
                 f.item = bmap::MenuFocus::kRecent;
                 f.systemId = sysIdx >= 0 ? mXmbSystems[sysIdx].romDir : re.romDir;

@@ -4590,6 +4590,7 @@
   "platform/linux/rescue/RescueLinux.h": {
    "includes": [
     "libthimsy:thimsy/padd_protocol.h",
+    "nano:NanoGpuStall.h",
     "nano:NanoRescueCore.h",
     "nano:NanoRescueInput.h",
     "nano:NanoRescueShm.h"
@@ -4981,6 +4982,7 @@
   "platform/linux/tests/rescue_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
+    "missing:InputPolicy.h",
     "missing:rescue/RescueLinux.h",
     "missing:rescue/RescueSocket.h",
     "nano:NanoCpuRaster.h",
@@ -5419,6 +5421,7 @@
   },
   "shaderc/PlatformAndroid.cpp": {
    "includes": [
+    "nano:shade/ShadeFileIo.h",
     "nano:shaderc/Platform.h",
     "shim:compat/include/cutils/properties.h"
    ]
@@ -6788,7 +6791,8 @@
   "test/unit/NanoSyncthingRules_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
-    "nano:NanoSyncthingRules.h"
+    "nano:NanoSyncthingRules.h",
+    "nano:test/unit/nano_test_fs.h"
    ]
   },
   "test/unit/NanoSyncthingWorker_test.cpp": {

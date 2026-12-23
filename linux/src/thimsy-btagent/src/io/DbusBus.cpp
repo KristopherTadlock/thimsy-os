@@ -238,6 +238,7 @@ DeviceInfo deviceOf(const std::string& path, const Props& p) {
     const uint32_t kind = (number(p, "Class") >> 8) & 0x1F;   // the major device class
     const std::string icon = str(p, "Icon");
     d.input = kind == 0x05 || icon.compare(0, 6, "input-") == 0;
+    d.audio = kind == 0x04 || icon.compare(0, 6, "audio-") == 0;
     return d;
 }
 

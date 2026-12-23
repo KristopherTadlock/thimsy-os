@@ -1,3 +1,3567 @@
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoIdlePolicy_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoIdlePolicy_test.cpp
+new file mode 100644
+index 00000000000..c74e772bb29
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoIdlePolicy_test.cpp
+@@ -0,0 +1,167 @@
++// The menu's screen timeout (NanoIdlePolicy.h): what keeps the screen on, what pauses Nano's own
++// timer, who runs the timer, and its dim and sleep.
++
++#include <gtest/gtest.h>
++
++#include <initializer_list>
++
++#include "NanoIdlePolicy.h"
++
++using namespace android::nanoidle;
++
++namespace {
++
++// Each of MenuState's fields set alone.
++MenuState only(bool MenuState::*field) {
++    MenuState s;
++    s.*field = true;
++    return s;
++}
++
++}  // namespace
++
++TEST(IdlePolicy, AnIdleMenuHoldsNothing) {
++    const MenuState idle;
++    EXPECT_FALSE(holdScreen(idle));
++    EXPECT_FALSE(pauseTimer(idle));
++}
++
++TEST(IdlePolicy, BusyStatesHoldTheScreen) {
++    // A computer copying files, a scrape, an update, a video in Nano's player.
++    for (bool MenuState::*f : {&MenuState::scrapeRunning, &MenuState::otaInProgress,
++                               &MenuState::otaCopying, &MenuState::mtpActive,
++                               &MenuState::videoPlaying}) {
++        EXPECT_TRUE(holdScreen(only(f)));
++        EXPECT_TRUE(pauseTimer(only(f)));
++    }
++}
++
++TEST(IdlePolicy, AHeldDirectionHoldsTheScreen) {
++    // Scrolling by holding a direction: Android saw only the first press, so Nano holds the screen
++    // until the release; where Nano runs the timer itself, it counts again from the release.
++    EXPECT_TRUE(holdScreen(only(&MenuState::navHeld)));
++    EXPECT_TRUE(pauseTimer(only(&MenuState::navHeld)));
++}
++
++TEST(IdlePolicy, OtherStatesOnlyPauseNanosTimer) {
++    // A launch or a Power press began with a press (user activity already); the wizard, a game, a
++    // panel app and a video are pinned by PowerManagerService itself.
++    for (bool MenuState::*f : {&MenuState::launchInFlight, &MenuState::powerPress,
++                               &MenuState::setupWizard,
++                               &MenuState::appLaunched, &MenuState::panelApp,
++                               &MenuState::mediaPlaying}) {
++        EXPECT_FALSE(holdScreen(only(f)));
++        EXPECT_TRUE(pauseTimer(only(f)));
++    }
++}
++
++TEST(IdlePolicy, WhoRunsTheTimer) {
++    // Any home: DRM-direct (the RG DS, Linux), or drawn through SurfaceFlinger with nothing grabbed
++    // (the RG Cube's cold-boot home, whose d-pad, stick and touch the framework never sees:
++    // review44 round 1).
++    EXPECT_TRUE(ownsTimeout(false));
++    EXPECT_FALSE(ownsTimeout(true));   // the resident overlay (the Cube's home after a game)
++}
++
++TEST(IdlePolicy, AHomeThatRunsTheTimerPinsThePanel) {
++    // sys.gammaos.nano.own_timeout: PowerManagerService pins the panel while the home times it.
++    const MenuState idle;
++    EXPECT_TRUE(pinsForOwnTimer(true, idle));
++    EXPECT_FALSE(pinsForOwnTimer(false, idle));   // the overlay: PowerManagerService runs it
++    // Every state that only pauses Nano's timer keeps the pin, but an app on the panel in Dual
++    // Screen: Android's timeout counts that app's input.
++    for (bool MenuState::*f : {&MenuState::launchInFlight, &MenuState::powerPress,
++                               &MenuState::setupWizard,
++                               &MenuState::appLaunched, &MenuState::mediaPlaying,
++                               &MenuState::scrapeRunning, &MenuState::navHeld}) {
++        EXPECT_TRUE(pinsForOwnTimer(true, only(f)));
++    }
++    EXPECT_FALSE(pinsForOwnTimer(true, only(&MenuState::panelApp)));
++}
++
++TEST(IdlePolicy, TheSettingsNever) {
++    EXPECT_EQ(240000, timeoutFromSetting(240000));   // the Cube's 4 minutes
++    EXPECT_EQ(15000, timeoutFromSetting(15000));
++    EXPECT_EQ(-1, timeoutFromSetting(-1));            // Nano's Never
++    EXPECT_EQ(-1, timeoutFromSetting(2147483647LL));  // Android's Never (Integer.MAX_VALUE)
++    EXPECT_EQ(-1, timeoutFromSetting(0));             // nothing read
++}
++
++TEST(IdlePolicy, TheDimMatchesPowerManager) {
++    EXPECT_EQ(3000, dimLeadMs(15000));     // a fifth of a short timeout
++    EXPECT_EQ(7000, dimLeadMs(60000));     // at most 7 s
++    EXPECT_EQ(7000, dimLeadMs(240000));
++    EXPECT_EQ(7000, dimLeadMs(1800000));
++}
++
++TEST(IdlePolicy, FifteenSeconds) {
++    const int64_t t = 15000, last = 100000;
++    EXPECT_EQ(Phase::Awake, idlePhase(last, last, t));
++    EXPECT_EQ(Phase::Awake, idlePhase(last + 11999, last, t));
++    EXPECT_EQ(Phase::Dim, idlePhase(last + 12000, last, t));
++    EXPECT_EQ(Phase::Dim, idlePhase(last + 14999, last, t));
++    EXPECT_EQ(Phase::Sleep, idlePhase(last + 15000, last, t));
++}
++
++TEST(IdlePolicy, FourMinutes) {
++    const int64_t t = 240000, last = 5000;
++    EXPECT_EQ(Phase::Awake, idlePhase(last + 232999, last, t));
++    EXPECT_EQ(Phase::Dim, idlePhase(last + 233000, last, t));
++    EXPECT_EQ(Phase::Sleep, idlePhase(last + 240000, last, t));
++    EXPECT_EQ(Phase::Sleep, idlePhase(last + 999999, last, t));
++}
++
++TEST(IdlePolicy, ThirtyMinutes) {
++    const int64_t t = 1800000;
++    EXPECT_EQ(Phase::Awake, idlePhase(1792999, 0, t));
++    EXPECT_EQ(Phase::Dim, idlePhase(1793000, 0, t));
++    EXPECT_EQ(Phase::Sleep, idlePhase(1800000, 0, t));
++}
++
++TEST(IdlePolicy, NeverStaysAwake) {
++    EXPECT_EQ(Phase::Awake, idlePhase(10000000, 0, -1));
++    EXPECT_EQ(Phase::Awake, idlePhase(10000000, 0, 0));
++}
++
++TEST(IdlePolicy, InputWhileDimmedBrightensIt) {
++    const int64_t t = 60000;
++    EXPECT_EQ(Phase::Dim, idlePhase(55000, 0, t));
++    // A press at 55 s: the timer counts from it again.
++    EXPECT_EQ(Phase::Awake, idlePhase(55001, 55000, t));
++    EXPECT_EQ(Phase::Dim, idlePhase(55000 + 53000, 55000, t));
++    EXPECT_EQ(Phase::Sleep, idlePhase(55000 + 60000, 55000, t));
++}
++
++TEST(IdlePolicy, TheDimLevelIsLowerButNeverOff) {
++    EXPECT_EQ(26, dimLevel(255));   // about 10 %
++    EXPECT_EQ(26, dimLevel(128));
++    EXPECT_EQ(20, dimLevel(30));    // at least 10 lower
++    EXPECT_EQ(1, dimLevel(8));      // never off
++    EXPECT_EQ(1, dimLevel(1));
++}
++
++// PR 160: a panel's range is not always 0 to 255; the lights HAL's is.
++TEST(IdlePolicy, TheLightsHalTakesTheLevelOutOf255) {
++    for (int level = 0; level <= 255; level++) EXPECT_EQ(level, lightsHalLevel(level, 255));
++    EXPECT_EQ(128, lightsHalLevel(2048, 4095));
++    EXPECT_EQ(255, lightsHalLevel(4095, 4095));
++    EXPECT_EQ(123, lightsHalLevel(15, 31));
++    EXPECT_EQ(1, lightsHalLevel(1, 4095));   // on stays on
++    EXPECT_EQ(0, lightsHalLevel(0, 4095));   // off
++}
++
++// Stay Awake While Charging (parity-13): pauseTimer waits while it is on and outside power is
++// in; holdScreen does not change (PowerManagerService honours the setting for the overlay).
++TEST(IdlePolicy, StayAwakeOnPowerPausesTheTimer) {
++    EXPECT_TRUE(pauseTimer(only(&MenuState::stayAwakeOnPower)));
++    EXPECT_FALSE(holdScreen(only(&MenuState::stayAwakeOnPower)));
++}
++
++TEST(IdlePolicy, StayAwakeSettingValues) {
++    EXPECT_FALSE(stayAwakeSettingOn(""));
++    EXPECT_FALSE(stayAwakeSettingOn("0"));
++    EXPECT_TRUE(stayAwakeSettingOn("1"));    // AC
++    EXPECT_TRUE(stayAwakeSettingOn("2"));    // USB
++    EXPECT_TRUE(stayAwakeSettingOn("7"));    // all, what Nano writes
++    EXPECT_TRUE(stayAwakeSettingOn("true"));
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoImageCap_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoImageCap_test.cpp
+new file mode 100644
+index 00000000000..9db41da7cd2
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoImageCap_test.cpp
+@@ -0,0 +1,37 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#include <gtest/gtest.h>
++
++#include "NanoImageCap.h"
++
++using android::nanoimage::sizeOk;
++
++TEST(NanoImageCap, OrdinaryPicturesAreDecoded) {
++    EXPECT_TRUE(sizeOk(1, 1));
++    EXPECT_TRUE(sizeOk(1920, 1080));
++    EXPECT_TRUE(sizeOk(7680, 4320));   // 8K
++    EXPECT_TRUE(sizeOk(16384, 2000));
++}
++
++TEST(NanoImageCap, SizesThatTakeTooMuchMemoryAreRefused) {
++    EXPECT_FALSE(sizeOk(0, 100));
++    EXPECT_FALSE(sizeOk(100, -1));
++    EXPECT_FALSE(sizeOk(16385, 1));
++    EXPECT_FALSE(sizeOk(16384, 16384));
++    EXPECT_FALSE(sizeOk(65535, 65535));             // the largest a JPEG header can state
++    EXPECT_FALSE(sizeOk(2147483647, 2147483647));   // the product stays in 64 bits
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoJson_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoJson_test.cpp
+new file mode 100644
+index 00000000000..6c1f7242088
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoJson_test.cpp
+@@ -0,0 +1,139 @@
++#include "NanoJson.h"
++
++#include <climits>
++#include <cmath>
++#include <string>
++
++#include <gtest/gtest.h>
++
++using android::njson::Value;
++using android::njson::parse;
++using android::njson::serialize;
++
++namespace {
++bool parses(const std::string& s) {
++    Value v;
++    return parse(s, &v);
++}
++}  // namespace
++
++TEST(NanoJson, Grammar) {
++    Value v;
++    ASSERT_TRUE(parse(" {\"a\":[1,2.5,-3e2,true,false,null,\"x\"],\"b\":{}} ", &v));
++    ASSERT_TRUE(v.isObject());
++    const Value* a = v.find("a");
++    ASSERT_NE(a, nullptr);
++    ASSERT_EQ(a->arr.size(), 7u);
++    EXPECT_EQ(a->arr[2].num, -300.0);
++    EXPECT_TRUE(a->arr[3].b);
++    EXPECT_TRUE(a->arr[5].isNull());
++    EXPECT_TRUE(v.find("b")->isObject());
++    EXPECT_EQ(v.getString("missing", "d"), "d");
++
++    for (const char* bad : {"", "{", "[1,]", "{\"a\":1,}", "{\"a\" 1}", "\"abc", "\"\\u12\"", "\"\\q\"",
++                            "[1] x", "tru", "nul", "{1:2}", "[1 2]"})
++        EXPECT_FALSE(parses(bad)) << bad;
++}
++
++TEST(NanoJson, Strings) {
++    Value v;
++    ASSERT_TRUE(parse("\"\\\"\\\\\\/\\b\\f\\n\\r\\t\"", &v));
++    EXPECT_EQ(v.str, "\"\\/\b\f\n\r\t");
++    ASSERT_TRUE(parse("\"\\u00e9\\ud83d\\ude00\"", &v));
++    EXPECT_EQ(v.str, "\xC3\xA9\xF0\x9F\x98\x80");
++    ASSERT_TRUE(parse("{\"a\\u0000b\":1}", &v));
++    EXPECT_EQ(v.obj[0].first.size(), 3u);
++}
++
++TEST(NanoJson, LoneSurrogatesBecomeReplacementCharacters) {
++    Value v;
++    ASSERT_TRUE(parse("\"\\ud800x\"", &v));
++    EXPECT_EQ(v.str, "\xEF\xBF\xBDx");
++    ASSERT_TRUE(parse("\"\\udc00\"", &v));
++    EXPECT_EQ(v.str, "\xEF\xBF\xBD");
++    // A high surrogate followed by an escape that is not a low one: both kept, the first replaced.
++    ASSERT_TRUE(parse("\"\\ud800\\u0041\"", &v));
++    EXPECT_EQ(v.str, "\xEF\xBF\xBD" "A");
++}
++
++TEST(NanoJson, Numbers) {
++    Value v;
++    for (const char* ok : {"0", "-0", "7", "-12", "1.5", "1e3", "1E-3", "-0.25e+2", "123456789012"})
++        EXPECT_TRUE(parses(ok)) << ok;
++    for (const char* bad : {"+1", "01", "-01", "1.", ".5", "-", "1e", "1e+", "0x10", "inf", "nan", "1-2", "--1"})
++        EXPECT_FALSE(parses(bad)) << bad;
++    ASSERT_TRUE(parse("-0.25e+2", &v));
++    EXPECT_EQ(v.num, -25.0);
++}
++
++TEST(NanoJson, AsIntClamps) {
++    Value v;
++    ASSERT_TRUE(parse("[1e300,-1e300,42.9,-7.9,2147483647,1e999]", &v));
++    EXPECT_EQ(v.arr[0].asInt(), INT_MAX);
++    EXPECT_EQ(v.arr[1].asInt(), INT_MIN);
++    EXPECT_EQ(v.arr[2].asInt(), 42);
++    EXPECT_EQ(v.arr[3].asInt(), -7);
++    EXPECT_EQ(v.arr[4].asInt(), INT_MAX);
++    EXPECT_EQ(v.arr[5].asInt(), INT_MAX);   // strtod overflow gives inf
++    EXPECT_EQ(Value::makeNumber(std::nan("")).asInt(5), 5);
++    EXPECT_EQ(Value::makeString("3").asInt(9), 9);
++}
++
++TEST(NanoJson, DepthLimit) {
++    const int max = android::njson::kMaxDepth;
++    EXPECT_TRUE(parses(std::string(max, '[') + std::string(max, ']')));
++    EXPECT_FALSE(parses(std::string(max + 1, '[') + std::string(max + 1, ']')));
++    std::string objs;
++    for (int i = 0; i < max + 1; i++) objs += "{\"a\":";
++    objs += "1" + std::string(max + 1, '}');
++    EXPECT_FALSE(parses(objs));
++    // Far beyond the limit: refused without exhausting the stack.
++    EXPECT_FALSE(parses(std::string(200000, '[')));
++}
++
++TEST(NanoJson, NonFiniteNumbersSerializeAsNull) {
++    Value a = Value::makeArray();
++    a.arr.push_back(Value::makeNumber(INFINITY));
++    a.arr.push_back(Value::makeNumber(-INFINITY));
++    a.arr.push_back(Value::makeNumber(std::nan("")));
++    a.arr.push_back(Value::makeNumber(1e300));
++    a.arr.push_back(Value::makeNumber(-3));
++    const std::string out = serialize(a, false);
++    EXPECT_EQ(out, "[null,null,null,1e+300,-3]");
++    EXPECT_TRUE(parses(out));
++}
++
++TEST(NanoJson, RoundTrip) {
++    const std::string text =
++        "{\"name\":\"Caf\xC3\xA9 \\\"x\\\"\",\"list\":[1,-2,0.5,true,false,null,[]],"
++        "\"obj\":{\"k\":\"\\n\\t\\u0001\"},\"empty\":{}}";
++    Value v;
++    ASSERT_TRUE(parse(text, &v));
++    for (bool pretty : {false, true}) {
++        const std::string out = serialize(v, pretty);
++        Value w;
++        ASSERT_TRUE(parse(out, &w)) << out;
++        EXPECT_EQ(serialize(w, pretty), out);
++    }
++    EXPECT_EQ(serialize(v, false), text);
++    // Insertion order is kept and set() replaces in place.
++    Value o;
++    o.set("b") = Value::makeNumber(1);
++    o.set("a") = Value::makeNumber(2);
++    o.set("b") = Value::makeString("x");
++    EXPECT_EQ(serialize(o, false), "{\"b\":\"x\",\"a\":2}");
++}
++
++// Another app's file can be 16 MB of "[0,0,...": the reader says how many values it takes.
++TEST(NanoJson, ValueLimit) {
++    Value v;
++    const std::string text = "{\"a\":[1,2],\"b\":null}";   // the object, the list, 1, 2, null
++    EXPECT_TRUE(parse(text, &v, 5));
++    EXPECT_FALSE(parse(text, &v, 4));
++    EXPECT_FALSE(parse("1", &v, 0));
++    std::string many = "[0";
++    for (int i = 0; i < 200000; i++) many += ",0";
++    many += "]";
++    EXPECT_FALSE(parse(many, &v, 100000));
++    EXPECT_TRUE(parse(many, &v));   // no limit unless asked for
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoKeepRule_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoKeepRule_test.cpp
+new file mode 100644
+index 00000000000..1f008cd916a
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoKeepRule_test.cpp
+@@ -0,0 +1,129 @@
++// NanoKeepRule: Keep Running in Background's package list, what is never kept, and what a launch means for
++// the parked apps, read by Nano, thimsy-padd and thimsy-session (CU-GROUP-PARITY-B-1, CU-BATCH-NEXT1-1).
++#include <gtest/gtest.h>
++
++#include <map>
++
++#include "NanoKeepRule.h"
++#include "NanoLaunchGuard.h"
++
++using namespace android::keeprule;
++
++namespace {
++
++struct Store {
++    std::map<std::string, std::string> keys;
++    std::string operator()(const std::string& k) const {
++        auto it = keys.find(k);
++        return it == keys.end() ? std::string() : it->second;
++    }
++};
++
++using List = std::vector<std::string>;
++const std::string kBase = kBackgroundPkgsKey;
++
++}  // namespace
++
++TEST(NanoKeepRule, TheListsKeyIsTheOneAppOptionsWrite) {
++    EXPECT_EQ(kBase, "persist.gammaos.nano.background_pkgs");
++}
++
++TEST(NanoKeepRule, AnEmptyStoreIsAnEmptyList) {
++    const Store s;
++    EXPECT_TRUE(listRead(s, kBase).empty());
++    EXPECT_FALSE(listHas(s, kBase, "org.ppsspp.ppsspp"));
++}
++
++TEST(NanoKeepRule, SpacesAndEmptyItemsAreLeftOut) {
++    Store s;
++    s.keys[kBase] = " org.ppsspp.ppsspp ,,\tcom.flycast.emulator\t, ,";
++    EXPECT_EQ(listRead(s, kBase), (List{"org.ppsspp.ppsspp", "com.flycast.emulator"}));
++}
++
++TEST(NanoKeepRule, ContinuationsAreReadUntilAGap) {
++    Store s;
++    s.keys[kBase] = "a.a";
++    s.keys[kBase + "_1"] = "b.b,c.c";
++    s.keys[kBase + "_2"] = "d.d";
++    s.keys[kBase + "_4"] = "after.the.gap";
++    EXPECT_EQ(listRead(s, kBase), (List{"a.a", "b.b", "c.c", "d.d"}));
++    EXPECT_TRUE(listHas(s, kBase, "d.d"));
++    EXPECT_FALSE(listHas(s, kBase, "after.the.gap"));
++}
++
++// An empty base does not end the list: the one answer for Nano's rows, padd's Back hold and the
++// session's park, which had two.
++TEST(NanoKeepRule, AnEmptyBaseStillReadsItsContinuations) {
++    Store s;
++    s.keys[kBase + "_1"] = "org.ppsspp.ppsspp";
++    EXPECT_EQ(listRead(s, kBase), (List{"org.ppsspp.ppsspp"}));
++}
++
++TEST(NanoKeepRule, OnlyAWholeNameIsOnTheList) {
++    Store s;
++    s.keys[kBase] = "org.ppsspp.ppsspp";
++    EXPECT_TRUE(listHas(s, kBase, "org.ppsspp.ppsspp"));
++    EXPECT_FALSE(listHas(s, kBase, "org.ppsspp"));
++    EXPECT_FALSE(listHas(s, kBase, "org.ppsspp.ppsspp2"));
++    EXPECT_FALSE(listHas(s, kBase, ""));
++}
++
++TEST(NanoKeepRule, AStoreThatAnswersEveryKeyEnds) {
++    const auto always = [](const std::string&) { return std::string("x"); };
++    EXPECT_EQ(listRead(always, kBase).size(), static_cast<size_t>(kMaxParts + 1));
++}
++
++TEST(NanoKeepRule, RetroArchIsNeverKeptInAnyCase) {
++    for (const char* pkg : {"com.retroarch.aarch64", "com.retroarch", "org.RetroArch.dev"}) {
++        EXPECT_TRUE(neverKept(pkg)) << pkg;
++        // The launch guard's ESC apps are the same ones: Nano's way home and its launches ask that name.
++        EXPECT_TRUE(nanolaunchguard::isEscApp(pkg)) << pkg;
++    }
++    for (const char* pkg : {"org.ppsspp.ppsspp", "emu:portmaster-gui", "com.flycast.emulator",
++                            "com.example.dsplayer", ""}) {
++        EXPECT_FALSE(neverKept(pkg)) << pkg;
++        EXPECT_FALSE(nanolaunchguard::isEscApp(pkg)) << pkg;
++    }
++}
++
++namespace {
++
++struct Parked {
++    int n;
++    std::string package;
++    std::string rom;
++    bool closing;
++};
++
++std::string choice(const std::vector<Parked>& parked, const char* pkg, const char* rom, const char* url = "") {
++    const ParkedChoice c = parkedChoice(parked, pkg, rom, url);
++    return std::string(c.use == ParkedUse::Launch ? "launch" : c.use == ParkedUse::Resume ? "resume " : "replace ") +
++           (c.n > 0 ? std::to_string(c.n) : "");
++}
++
++}  // namespace
++
++TEST(NanoKeepRule, TheSameContentComesBackAndOtherContentMakesWay) {
++    const std::vector<Parked> parked = {{3, "a.b", "/x", false}, {5, "emu:cog", "", false}, {6, "a.b", "/y", false}};
++    EXPECT_EQ(choice(parked, "a.b", "/y"), "resume 6");
++    EXPECT_EQ(choice(parked, "a.b", ""), "resume 6");      // Applications: whatever it holds
++    EXPECT_EQ(choice(parked, "a.b", "/x"), "replace 6");   // the newest counts
++    EXPECT_EQ(choice(parked, "emu:cog", ""), "resume 5");
++    EXPECT_EQ(choice(parked, "emu:cog", "", "https://example.org/"), "replace 5");
++    EXPECT_EQ(choice(parked, "c.d", "/x"), "launch");
++    EXPECT_EQ(choice(parked, "", ""), "launch");
++}
++
++// A copy whose ladder runs neither comes back nor is closed again, whoever had it closed; its end is waited
++// for, and an older or newer copy that stays is still the answer.
++TEST(NanoKeepRule, ACopyThatClosesIsWaitedForAndNeverChosen) {
++    const std::vector<Parked> closing = {{3, "a.b", "/x", true}, {4, "c.d", "/x", false}};
++    EXPECT_EQ(choice(closing, "a.b", "/x"), "launch");
++    EXPECT_EQ(choice(closing, "a.b", "/y"), "launch");
++    EXPECT_TRUE(parkedCloses(closing, "a.b"));
++    EXPECT_FALSE(parkedCloses(closing, "c.d"));
++    EXPECT_FALSE(parkedCloses(closing, "e.f"));
++    EXPECT_FALSE(parkedCloses(closing, ""));
++    EXPECT_EQ(choice({{3, "a.b", "/x", true}, {4, "a.b", "/x", false}}, "a.b", "/x"), "resume 4");
++    EXPECT_EQ(choice({{3, "a.b", "/x", false}, {4, "a.b", "/x", true}}, "a.b", "/x"), "resume 3");
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoLaunchDisk_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLaunchDisk_test.cpp
+new file mode 100644
+index 00000000000..24d1e4060bf
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLaunchDisk_test.cpp
+@@ -0,0 +1,86 @@
++/*
++ * Copyright (C) 2026 GammaOS
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// nanolaunch::volumePrefixLength and diskSpelling (item dolfix): a game's content URI spells its
++// folders as the volume lists them. Apart from NanoLaunch_test, which needs the launch templates
++// and NanoJson, so the repo's host tests can run these without an AOSP tree.
++
++#include "NanoLaunch.h"
++#include "nano_test_fs.h"
++
++#include <sys/stat.h>
++
++#include <cstring>
++#include <fstream>
++#include <string>
++
++#include <gtest/gtest.h>
++
++using namespace nanolaunch;
++
++TEST(NanoLaunchUri, VolumePrefixLength) {
++    EXPECT_EQ(volumePrefixLength("/data/media/0/ROMs/gc/G.rvz"), strlen("/data/media/0/"));
++    EXPECT_EQ(volumePrefixLength("/sdcard/ROMs/gc/G.rvz"), strlen("/sdcard/"));
++    EXPECT_EQ(volumePrefixLength("/storage/emulated/0/ROMs/gc/G.rvz"), strlen("/storage/emulated/0/"));
++    EXPECT_EQ(volumePrefixLength("/storage/1A2B-3C4D/Roms/G.rvz"), strlen("/storage/1A2B-3C4D/"));
++    const std::string cube = "00000000-0000-0000-0000-000000000001";
++    EXPECT_EQ(volumePrefixLength("/mnt/media_rw/" + cube + "/Roms/GameCube/G.rvz"),
++              strlen("/mnt/media_rw/") + cube.size() + 1);
++    for (const char* none : {"/storage/emulated/ROMs/G.rvz", "/storage/self/primary/ROMs/G.rvz", "/storage/",
++                             "/storage//ROMs/G.rvz", "/storage/1A2B-3C4D", "/mnt/smb/x/G.rvz", "G.rvz", ""}) {
++        EXPECT_EQ(volumePrefixLength(none), 0u) << none;
++        EXPECT_EQ(diskSpelling(none), none) << none;
++    }
++}
++
++// The owner's card in test 44: the GameCube scan folder spelled "ROMs/gamecube", the card's own
++// folders "Roms/GameCube". The game's URI must spell them as the card does.
++TEST(NanoLaunchUri, DiskSpellingFollowsTheFolders) {
++    nanotest::TempDir tmp{"diskspelling"};
++    const std::string root = tmp.path() + "/";
++    ASSERT_EQ(0, mkdir((tmp / "Roms").c_str(), 0755));
++    ASSERT_EQ(0, mkdir((tmp / "Roms/GameCube").c_str(), 0755));
++    ASSERT_EQ(0, mkdir((tmp / "Roms/GameCube/Twin Snakes").c_str(), 0755));
++    { std::ofstream o(tmp / "Roms/GameCube/F-Zero GX (USA).rvz"); }
++    EXPECT_EQ(diskSpelling(root + "ROMs/gamecube/F-Zero GX (USA).rvz", root.size()),
++              root + "Roms/GameCube/F-Zero GX (USA).rvz");
++    EXPECT_EQ(diskSpelling(root + "roms/GAMECUBE/twin snakes/Disc 1.rvz", root.size()),
++              root + "Roms/GameCube/Twin Snakes/Disc 1.rvz");
++    // Spelled right already: unchanged. The file name stays as given.
++    EXPECT_EQ(diskSpelling(root + "Roms/GameCube/f-zero gx (usa).rvz", root.size()),
++              root + "Roms/GameCube/f-zero gx (usa).rvz");
++    // From the first folder that is not there, the rest as given.
++    EXPECT_EQ(diskSpelling(root + "ROMS/Wii/sub/G.rvz", root.size()), root + "Roms/Wii/sub/G.rvz");
++    EXPECT_EQ(diskSpelling(root + "Other/gamecube/G.rvz", root.size()), root + "Other/gamecube/G.rvz");
++    // "." and ".." are kept, and so is everything after them.
++    EXPECT_EQ(diskSpelling(root + "roms/../roms/G.rvz", root.size()), root + "Roms/../roms/G.rvz");
++    // Nothing before `keep` is touched, and a `keep` that does not end a folder changes nothing.
++    EXPECT_EQ(diskSpelling(root + "ROMs/gamecube/G.rvz", root.size() - 1), root + "ROMs/gamecube/G.rvz");
++    EXPECT_EQ(diskSpelling(root + "ROMs/G.rvz", 0), root + "ROMs/G.rvz");
++    EXPECT_EQ(diskSpelling("ROMs/G.rvz", 100), "ROMs/G.rvz");
++}
++
++// On a volume that tells case apart (a host's, an ext4 drive), the exact name wins over a
++// look-alike listed before it.
++TEST(NanoLaunchUri, DiskSpellingPrefersTheExactName) {
++    nanotest::TempDir tmp{"diskexact"};
++    const std::string root = tmp.path() + "/";
++    for (const char* d : {"ROMs", "roms", "Roms", "ROMs/gc", "roms/GC"})
++        ASSERT_EQ(0, mkdir((tmp / d).c_str(), 0755)) << d;
++    EXPECT_EQ(diskSpelling(root + "ROMs/gc/G.rvz", root.size()), root + "ROMs/gc/G.rvz");
++    EXPECT_EQ(diskSpelling(root + "roms/GC/G.rvz", root.size()), root + "roms/GC/G.rvz");
++    EXPECT_EQ(diskSpelling(root + "Roms/G.rvz", root.size()), root + "Roms/G.rvz");
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoLaunchGuard_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLaunchGuard_test.cpp
+new file mode 100644
+index 00000000000..ccb13b2d661
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLaunchGuard_test.cpp
+@@ -0,0 +1,145 @@
++#include <gtest/gtest.h>
++
++#include "NanoLaunchGuard.h"
++
++using namespace nanolaunchguard;
++
++namespace {
++const char* kRa = "com.retroarch.aarch64";
++const char* kPpsspp = "org.ppsspp.ppsspp";
++const char* kBrave = "com.brave.browser";
++
++Input make(const std::string& target, const std::string& oldPkg, Drew drew = Drew::Unknown) {
++    Input in;
++    in.target = target;
++    in.old.pkg = oldPkg;
++    in.old.escApp = isEscApp(oldPkg);
++    in.old.drew = drew;
++    return in;
++}
++}  // namespace
++
++TEST(LaunchGuard, NothingRunningNothingToDo) {
++    EXPECT_EQ(decide(make(kRa, "")).step, Step::Nothing);
++    Input in = make(kRa, kRa);
++    in.old.running = false;   // a stale record: no process
++    EXPECT_EQ(decide(in).step, Step::Nothing);
++}
++
++TEST(LaunchGuard, TheSameLiveSessionIsResumedNotKilled) {
++    Input in = make(kRa, kRa, Drew::Yes);
++    in.sameSession = true;
++    EXPECT_EQ(decide(in).step, Step::Resume);
++    in.old.drew = Drew::Unknown;   // started outside Nano: still resumed
++    EXPECT_EQ(decide(in).step, Step::Resume);
++}
++
++TEST(LaunchGuard, ADifferentGameOfTheRunningEmulatorSavesFirst) {
++    // Another ROM with RetroArch: the same package, not the same session.
++    Decision d = decide(make(kRa, kRa, Drew::Yes));
++    EXPECT_EQ(d.step, Step::EscThenForceStop);
++    EXPECT_EQ(d.escWaitMs, kEscWaitMs);
++    // Another emulator replaces it: it saves too.
++    EXPECT_EQ(decide(make(kPpsspp, kRa, Drew::Yes)).step, Step::EscThenForceStop);
++    // Any other app has no ESC save to wait for, a DS player the user installed included.
++    EXPECT_FALSE(isEscApp("org.example.ds"));
++    EXPECT_EQ(decide(make(kRa, "org.example.ds", Drew::Unknown)).step, Step::ForceStopNow);
++}
++
++TEST(LaunchGuard, AnInstanceThatNeverDrewAWindowIsStoppedAtOnce) {
++    // The owner's hang: RetroArch's record with no window, the next game queued behind it.
++    Decision d = decide(make(kRa, kRa, Drew::No));
++    EXPECT_EQ(d.step, Step::ForceStopNow);
++    EXPECT_EQ(d.escWaitMs, 0);
++    EXPECT_EQ(decide(make(kPpsspp, kRa, Drew::No)).step, Step::ForceStopNow);
++    EXPECT_EQ(decide(make(kBrave, kPpsspp, Drew::No)).step, Step::ForceStopNow);
++    // It is not resumed even when it is the same session.
++    Input in = make(kRa, kRa, Drew::No);
++    in.sameSession = true;
++    EXPECT_EQ(decide(in).step, Step::ForceStopNow);
++}
++
++TEST(LaunchGuard, KeepRunningAppsDoNotBlockAnotherLaunch) {
++    Input in = make(kPpsspp, kBrave);
++    in.old.keepAlive = true;
++    EXPECT_EQ(decide(in).step, Step::LeaveRunning);
++    // Even one that hangs: left alone for another package ...
++    in.old.drew = Drew::No;
++    EXPECT_EQ(decide(in).step, Step::LeaveRunning);
++    // ... but it cannot be started over its own dead instance.
++    Input same = make(kBrave, kBrave, Drew::No);
++    same.old.keepAlive = true;
++    EXPECT_EQ(decide(same).step, Step::ForceStopNow);
++    // Its warm start (the same package, responsive) is not a kill.
++    Input warm = make(kBrave, kBrave);
++    warm.old.keepAlive = true;
++    EXPECT_EQ(decide(warm).step, Step::Nothing);
++}
++
++TEST(LaunchGuard, AStandaloneAppIsStoppedUnlessKept) {
++    EXPECT_EQ(decide(make(kRa, kPpsspp)).step, Step::ForceStopNow);
++    EXPECT_EQ(decide(make(kRa, kPpsspp, Drew::Yes)).step, Step::ForceStopNow);
++    EXPECT_EQ(decide(make(kBrave, kPpsspp, Drew::Unknown)).escWaitMs, 0);
++}
++
++TEST(LaunchGuard, TheDualScreenPanelAppIsNeverEscClosedAndKeepsItsRule) {
++    Input in = make(kRa, kBrave);
++    in.old.onPanel = true;
++    EXPECT_EQ(decide(in).step, Step::ForceStopNow);
++    in.old.keepAlive = true;
++    EXPECT_EQ(decide(in).step, Step::LeaveRunning);
++    // Only a RetroArch-like package on the panel is still not asked to save with ESC.
++    Input odd = make(kPpsspp, kRa, Drew::Yes);
++    odd.old.onPanel = true;
++    EXPECT_EQ(decide(odd).step, Step::ForceStopNow);
++}
++
++TEST(LaunchGuard, WhatTheOldAppDrew) {
++    // Nano launched RetroArch at 1000 ms.
++    EXPECT_EQ(drewFrom(kRa, kRa, kRa, 1000, 3000), Drew::Yes);
++    EXPECT_EQ(drewFrom(kRa, kRa, "", 1000, 5000), Drew::Unknown);            // 4 s: still starting
++    EXPECT_EQ(drewFrom(kRa, kRa, "", 1000, 1000 + kNeverDrewMs), Drew::No);   // 20 s: stuck
++    EXPECT_EQ(drewFrom(kRa, kRa, kBrave, 1000, 40000), Drew::No);             // another app's window is not its
++    EXPECT_EQ(drewFrom(kRa, kBrave, "", 1000, 40000), Drew::Unknown);         // not the app Nano launched
++    EXPECT_EQ(drewFrom(kRa, kRa, "", 0, 40000), Drew::Unknown);               // no start time: unknown
++    EXPECT_EQ(drewFrom("", kRa, "", 1000, 40000), Drew::Unknown);
++}
++
++TEST(LaunchGuard, TheLaunchedAppIsUsedOnlyWhereTheOverlayHasNoRecord) {
++    // Another package that Nano launched and lost track of (the Back hold clears the overlay's record).
++    EXPECT_TRUE(useLaunchedApp(kPpsspp, true, kRa, "", true, Drew::Unknown));
++    // Not when nothing was launched, or no app is started (a move between screens).
++    EXPECT_FALSE(useLaunchedApp(kPpsspp, false, kRa, "", true, Drew::Unknown));
++    EXPECT_FALSE(useLaunchedApp(kPpsspp, true, kRa, "", false, Drew::Unknown));
++    EXPECT_FALSE(useLaunchedApp("", true, kRa, "", true, Drew::Unknown));
++    // Never the second screen's app.
++    EXPECT_FALSE(useLaunchedApp(kBrave, true, kRa, kBrave, true, Drew::Unknown));
++    // The same package: a game that was left saving or never drew, not a kept app's warm start.
++    EXPECT_TRUE(useLaunchedApp(kRa, true, kRa, "", true, Drew::Unknown));
++    EXPECT_TRUE(useLaunchedApp(kBrave, true, kBrave, "", true, Drew::No));
++    EXPECT_FALSE(useLaunchedApp(kBrave, true, kBrave, "", true, Drew::Unknown));
++    EXPECT_FALSE(useLaunchedApp(kBrave, true, kBrave, "", true, Drew::Yes));
++}
++
++TEST(LaunchGuard, AStuckLaunchIsGivenUpAfterTwelveSeconds) {
++    EXPECT_FALSE(startFailed(true, false, false, kStartWatchMs));        // not past it yet
++    EXPECT_TRUE(startFailed(true, false, false, kStartWatchMs + 1));
++    EXPECT_FALSE(startFailed(true, true, false, 60000));                 // it drew
++    EXPECT_FALSE(startFailed(false, false, false, 60000));               // a warm start is not watched
++    EXPECT_FALSE(startFailed(true, false, true, 60000));                 // the old app is still closing
++}
++
++TEST(LaunchGuard, TheOverlayDropsOnlyOnAnAppThatDrew) {
++    EXPECT_TRUE(launchReady(true, true, true));
++    EXPECT_FALSE(launchReady(true, false, true));    // the hung record is the resumed activity too
++    EXPECT_TRUE(launchReady(false, false, true));    // a warm start: the foreground app is enough
++    EXPECT_FALSE(launchReady(false, true, false));
++}
++
++TEST(LaunchGuard, AFailedLaunchIsCalledAGameOrAnApp) {
++    EXPECT_TRUE(launchIsGame(kRa, "/roms/snes/a.sfc"));
++    EXPECT_TRUE(launchIsGame(kRa, ""));                 // RetroArch with no record of the ROM
++    EXPECT_TRUE(launchIsGame(kPpsspp, "/roms/psp/a.iso"));
++    EXPECT_FALSE(launchIsGame(kPpsspp, ""));            // PPSSPP on its own menu
++    EXPECT_FALSE(launchIsGame(kBrave, ""));
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoLaunch_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLaunch_test.cpp
+new file mode 100644
+index 00000000000..7eaa155664f
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLaunch_test.cpp
+@@ -0,0 +1,1040 @@
++/*
++ * Copyright (C) 2026 GammaOS
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#include "NanoLaunch.h"
++#include "NanoJson.h"
++#include "nano_test_fs.h"
++
++#include <dirent.h>
++#include <stdio.h>
++#include <sys/stat.h>
++#include <unistd.h>
++
++#include <algorithm>
++#include <cctype>
++#include <cstring>
++#include <fstream>
++#include <set>
++#include <sstream>
++#include <string>
++#include <vector>
++
++#include <gtest/gtest.h>
++
++using namespace nanolaunch;
++namespace njson = android::njson;
++
++namespace {
++
++// ---------------------------------------------------------------------------------------------
++// Frozen copies of the launch builders as they were before NanoLaunch (test 22), used to prove
++// that ordinary ROM paths still produce byte-identical intents.
++// ---------------------------------------------------------------------------------------------
++
++std::string oldEncodeSeg(const std::string& in) {
++    std::string o;
++    for (char c : in) {
++        if (c == ' ') o += "%20";
++        else if (c == '(') o += "%28";
++        else if (c == ')') o += "%29";
++        else if (c == '&') o += "%26";
++        else if (c == '+') o += "%2B";
++        else if (c == '!') o += "%21";
++        else if (c == '\'') o += "%27";
++        else o += c;
++    }
++    return o;
++}
++
++// NanoMenuXmb.cpp buildSafTree (known prefixes; the overlay copy is identical for those).
++std::string oldSafUri(const std::string& fullRomPath) {
++    std::string filename = fullRomPath;
++    { size_t ls = filename.rfind('/'); if (ls != std::string::npos) filename = filename.substr(ls + 1); }
++    std::string outFilename = oldEncodeSeg(filename);
++    std::string volumeId = "primary", relPath, work;
++    bool external = false;
++    if (fullRomPath.rfind("/data/media/0/", 0) == 0) relPath = fullRomPath.substr(14);
++    else if (fullRomPath.rfind("/sdcard/", 0) == 0) relPath = fullRomPath.substr(8);
++    else if (fullRomPath.rfind("/storage/emulated/0/", 0) == 0) relPath = fullRomPath.substr(20);
++    else if (fullRomPath.rfind("/mnt/media_rw/", 0) == 0) { work = fullRomPath.substr(14); external = true; }
++    else if (fullRomPath.rfind("/storage/", 0) == 0) { work = fullRomPath.substr(9); external = true; }
++    if (external) {
++        size_t sl1 = work.find('/');
++        if (sl1 != std::string::npos) {
++            volumeId = work.substr(0, sl1);
++            size_t lastSl = work.rfind('/');
++            relPath = (lastSl > sl1) ? work.substr(sl1 + 1, lastSl - sl1 - 1) : "";
++        }
++    } else {
++        size_t lastSl = relPath.rfind('/');
++        relPath = (lastSl != std::string::npos) ? relPath.substr(0, lastSl) : "";
++    }
++    std::string relDir;
++    size_t pos = 0;
++    while (pos <= relPath.size()) {
++        size_t sl = relPath.find('/', pos);
++        std::string seg = relPath.substr(pos, (sl == std::string::npos ? relPath.size() : sl) - pos);
++        if (!seg.empty()) { if (!relDir.empty()) relDir += "%2F"; relDir += oldEncodeSeg(seg); }
++        if (sl == std::string::npos) break;
++        pos = sl + 1;
++    }
++    std::string treeRoot = volumeId + "%3A" + relDir;
++    return "content://com.android.externalstorage.documents/tree/" + treeRoot + "/document/" +
++           treeRoot + "%2F" + outFilename;
++}
++
++std::string oldSpaceSplitTabbed(const std::string& intent) {
++    std::string tab;
++    const char* p = intent.c_str();
++    while (*p) {
++        while (*p == ' ') p++;
++        if (!*p) break;
++        if (!tab.empty()) tab += '\t';
++        const char* s = p;
++        while (*p && *p != ' ') p++;
++        tab.append(s, p - s);
++    }
++    return tab;
++}
++
++// launchXmbGame, system list.
++std::string oldHomeIntent(const std::string& tmpl, const std::string& args, const std::string& uri,
++                          const std::string& path) {
++    std::string intent = tmpl;
++    if (!args.empty()) intent += " " + args;
++    auto subst = [&](const char* token, const std::string& val) {
++        size_t p, tl = strlen(token);
++        while ((p = intent.find(token)) != std::string::npos) intent.replace(p, tl, val);
++    };
++    subst("{file.uri}", uri);
++    subst("{file.path}", path);
++    subst("{file.mime}", "application/octet-stream");
++    return oldSpaceSplitTabbed(intent);
++}
++
++// launchXmbGame, Recently Played: first {file.uri} only.
++std::string oldRecentsIntent(const std::string& tmpl, const std::string& uri) {
++    std::string intent = tmpl;
++    size_t pos = intent.find("{file.uri}");
++    if (pos != std::string::npos) intent.replace(pos, 10, uri);
++    return oldSpaceSplitTabbed(intent);
++}
++
++// overlayLaunchGame: the `am start` argument string (first {file.uri} only, shell-quoted).
++std::string oldOverlayArgs(const std::string& tmpl, const std::string& uri) {
++    std::string intent = tmpl;
++    size_t pos = intent.find("{file.uri}");
++    if (pos != std::string::npos) intent.replace(pos, 10, shellQuote(uri));
++    return intent;
++}
++
++// mupenDirectIntent's join.
++std::string oldMupenJoin(const std::vector<std::string>& tok, bool tabbed) {
++    std::string out;
++    for (size_t i = 0; i < tok.size(); i++) {
++        if (tabbed) {
++            if (i) out += '\t';
++            out += tok[i];
++        } else {
++            if (i) out += ' ';
++            if (tok[i] == "-es") { out += "--es"; continue; }
++            out += (tok[i].compare(0, 1, "-") == 0) ? tok[i] : shellQuote(tok[i]);
++        }
++    }
++    return out;
++}
++
++// NanoMenuPS3EmuCatalog.cpp normalizeWs: how a Daijishou template becomes launchIntent.
++std::string normalizeWs(const std::string& in) {
++    std::string s;
++    bool sp = false;
++    for (char c : in) {
++        if (c == ' ' || c == '\t' || c == '\n' || c == '\r') sp = true;
++        else { if (sp && !s.empty()) s += ' '; sp = false; s += c; }
++    }
++    return s;
++}
++
++// ---------------------------------------------------------------------------------------------
++
++// The argv /bin/sh makes of an argument string (each arg terminated by \x1f).
++std::string shellArgv(const std::string& args) {
++    std::string cmd = "printf '%s\\037' " + args;
++    std::string out;
++    FILE* f = popen(cmd.c_str(), "r");
++    if (!f) return "<popen failed>";
++    char buf[4096];
++    size_t n;
++    while ((n = fread(buf, 1, sizeof(buf), f)) > 0) out.append(buf, n);
++    pclose(f);
++    return out;
++}
++
++std::string argvOf(const std::vector<std::string>& toks) {
++    std::string out;
++    for (const auto& t : toks) out += t + '\x1f';
++    return out;
++}
++
++std::string exeDir() {
++    char buf[4096];
++    ssize_t n = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
++    if (n <= 0) return ".";
++    buf[n] = 0;
++    std::string p = buf;
++    size_t sl = p.rfind('/');
++    return sl == std::string::npos ? "." : p.substr(0, sl);
++}
++
++std::string daijishouDir() {
++    if (const char* e = getenv("NANO_DAIJISHOU_DIR")) return e;
++    return exeDir() + "/ps3xmb/daijishou";
++}
++
++struct Template {
++    std::string where;
++    std::string tmpl;
++};
++
++std::vector<Template> cataloguePlayers();
++
++// The templates the old builders below could take, and the built-in systems'. {file.content} and quoted
++// tokens are newer (NanoLaunchFileId, NanoLaunchQuoted); NanoLaunchCatalogue builds every player's.
++std::vector<Template> bundledTemplates() {
++    std::vector<Template> out = {
++        {"kXmbSystemDefs N64", "-n com.joeysretro.joey64/com.joeysretro.joey64.MainActivity -a android.intent.action.VIEW -d {file.uri}"},
++        {"kXmbSystemDefs NDS", "-a me.magnum.melonds.dev.LAUNCH_ROM -n me.magnum.melondualds/me.magnum.melonds.ui.emulator.EmulatorActivity -e uri {file.uri}"},
++        {"kXmbSystemDefs PSP", "-n org.ppsspp.ppsspp/.PpssppActivity -a android.intent.action.VIEW -d {file.uri} -t application/octet-stream --activity-clear-task --activity-clear-top"},
++        {"kXmbSystemDefs DC", "-n com.flycast.emulator/com.flycast.emulator.MainActivity -a android.intent.action.VIEW -d {file.uri}"},
++    };
++    for (const Template& p : cataloguePlayers())
++        if (!usesFileContent(p.tmpl, "") && p.tmpl.find('"') == std::string::npos) out.push_back(p);
++    return out;
++}
++
++// Every player of the catalogue, its template as Nano keeps it. A file Nano could not read is a system
++// without emulators to choose: a failure here, not a shorter list.
++std::vector<Template> cataloguePlayers() {
++    std::vector<Template> out;
++    const std::string dir = daijishouDir();
++    DIR* d = opendir(dir.c_str());
++    if (!d) return out;
++    std::vector<std::string> files;
++    for (dirent* e = readdir(d); e; e = readdir(d)) {
++        std::string n = e->d_name;
++        if (n.size() > 5 && n.compare(n.size() - 5, 5, ".json") == 0) files.push_back(n);
++    }
++    closedir(d);
++    std::sort(files.begin(), files.end());
++    for (const auto& n : files) {
++        std::ifstream f(dir + "/" + n);
++        std::stringstream ss;
++        ss << f.rdbuf();
++        njson::Value root;
++        const bool parsed = njson::parse(ss.str(), &root) && root.isObject();
++        const njson::Value* pl = parsed ? root.find("playerList") : nullptr;
++        const bool listed = pl && pl->isArray();
++        EXPECT_TRUE(listed) << n << " has no playerList Nano can read";
++        if (!listed) continue;
++        for (const njson::Value& p : pl->arr)
++            out.push_back({n + ": " + p.getString("name"), normalizeWs(p.getString("amStartArguments"))});
++    }
++    return out;
++}
++
++int count(const std::string& s, const std::string& sub) {
++    int c = 0;
++    for (size_t p = s.find(sub); p != std::string::npos; p = s.find(sub, p + sub.size())) c++;
++    return c;
++}
++
++std::vector<std::string> tokensOf(const std::string& tmpl, const std::string& args,
++                                  const std::string& uri, const std::string& path) {
++    LaunchVars v;
++    v.fileUri = uri;
++    v.filePath = path;
++    std::vector<std::string> t;
++    EXPECT_TRUE(buildLaunchIntent(tmpl, args, v, t));
++    return t;
++}
++
++}  // namespace
++
++// ---------------------------------------------------------------------------------------------
++// Equivalence: every bundled template, ordinary ROM paths.
++// ---------------------------------------------------------------------------------------------
++
++TEST(NanoLaunchEquivalence, BundledTemplatesFound) {
++    // 4 built-in + the Daijishou catalogue (several hundred players).
++    EXPECT_GT(bundledTemplates().size(), 400u) << "Daijishou dir: " << daijishouDir();
++}
++
++TEST(NanoLaunchEquivalence, SafUriUnchangedForOrdinaryNames) {
++    for (const char* p : {"/storage/emulated/0/ROMs/psx/Game.chd", "/data/media/0/ROMs/psx/Game.chd",
++                          "/sdcard/ROMs/nes/Super Mario Bros. (World).nes",
++                          "/sdcard/ROMs/gba/sub dir/Pokemon - Emerald (USA).gba",
++                          "/mnt/media_rw/1234-ABCD/ROMs/psx/Game.chd",
++                          "/storage/1234-ABCD/Roms/n64/Mario Kart 64 (USA).z64",
++                          "/sdcard/ROMs/snes/Tom & Jerry + Friends! 'Rev 1'.sfc",
++                          "/sdcard/ROMs/psx/Game.chd" /* top level of ROMs/<dir> */}) {
++        EXPECT_EQ(oldSafUri(p), safContentUri(p)) << p;
++    }
++}
++
++// The old encoder left everything outside " ()&+!'" raw; the provider decodes either form to the
++// same document id, but the URI text changes for these.
++TEST(NanoLaunchEquivalence, SafUriNowEncodesReservedChars) {
++    const std::string p = "/sdcard/ROMs/gba/Pokemon - Emerald (USA, Europe) [!] #1 100%.gba";
++    EXPECT_NE(oldSafUri(p), safContentUri(p));
++    EXPECT_EQ(safContentUri(p),
++              "content://com.android.externalstorage.documents/tree/primary%3AROMs%2Fgba/document/"
++              "primary%3AROMs%2Fgba%2FPokemon%20-%20Emerald%20%28USA%2C%20Europe%29%20%5B%21%5D%20%231%20100%25.gba");
++}
++
++TEST(NanoLaunchEquivalence, HomeSystemListPath) {
++    const std::string full = "/data/media/0/ROMs/psx/Game.chd";   // sys.roms[] form
++    const std::string path = appVisiblePath(full);                  // /sdcard/ROMs/psx/Game.chd
++    const std::string ext = "/mnt/media_rw/1234-ABCD/ROMs/psx/Game.chd";
++    int n = 0;
++    for (const auto& t : bundledTemplates()) {
++        for (const std::string& rom : {full, ext}) {
++            const std::string uri = safContentUri(rom);
++            ASSERT_EQ(oldSafUri(rom), uri);
++            const std::string p = appVisiblePath(rom);
++            EXPECT_EQ(oldHomeIntent(t.tmpl, "", uri, p), joinTabbed(tokensOf(t.tmpl, "", uri, p))) << t.where;
++            EXPECT_EQ(oldHomeIntent(t.tmpl, "--ez nano true -e X y", uri, p),
++                      joinTabbed(tokensOf(t.tmpl, "--ez nano true -e X y", uri, p))) << t.where;
++        }
++        n++;
++    }
++    EXPECT_EQ(path, "/sdcard/ROMs/psx/Game.chd");
++    EXPECT_GT(n, 0);
++}
++
++// Recently Played used to substitute only the first {file.uri}; templates without {file.path} /
++// {file.mime} must not change. The others used to hand the emulator the literal placeholder.
++TEST(NanoLaunchEquivalence, HomeRecentsPath) {
++    const std::string rom = "/sdcard/ROMs/psx/Game.chd";   // recents store the app-visible path
++    const std::string uri = safContentUri(rom);
++    int same = 0, fixed = 0;
++    for (const auto& t : bundledTemplates()) {
++        const std::string now = joinTabbed(tokensOf(t.tmpl, "", uri, rom));
++        const std::string before = oldRecentsIntent(t.tmpl, uri);
++        if (t.tmpl.find("{file.path}") == std::string::npos &&
++            t.tmpl.find("{file.mime}") == std::string::npos && count(t.tmpl, "{file.uri}") <= 1) {
++            EXPECT_EQ(before, now) << t.where;
++            same++;
++        } else {
++            EXPECT_TRUE(before.find("{file.") != std::string::npos) << t.where;
++            EXPECT_EQ(now.find("{file."), std::string::npos) << t.where;
++            EXPECT_EQ(oldHomeIntent(t.tmpl, "", uri, rom), now) << t.where;   // now matches the system list
++            fixed++;
++        }
++    }
++    printf("[ recents ] %d templates unchanged, %d now substitute {file.path}/{file.mime}\n", same, fixed);
++}
++
++// The overlay ran `am start <template>` through /bin/sh; compare the argv am receives.
++TEST(NanoLaunchEquivalence, OverlayPath) {
++    const std::string rom = "/storage/emulated/0/ROMs/psx/Game.chd";
++    const std::string uri = safContentUri(rom);
++    int same = 0, fixed = 0;
++    for (const auto& t : bundledTemplates()) {
++        const auto toks = tokensOf(t.tmpl, "", uri, appVisiblePath(rom));
++        const std::string now = shellArgv(joinShell(toks));
++        EXPECT_EQ(argvOf(toks), now) << t.where;
++        const std::string before = shellArgv(oldOverlayArgs(t.tmpl, uri));
++        if (t.tmpl.find("{file.path}") == std::string::npos &&
++            t.tmpl.find("{file.mime}") == std::string::npos) {
++            EXPECT_EQ(before, now) << t.where;
++            same++;
++        } else {
++            EXPECT_TRUE(before.find("{file.") != std::string::npos) << t.where;
++            fixed++;
++        }
++    }
++    printf("[ overlay ] %d templates unchanged, %d now substitute {file.path}/{file.mime}\n", same, fixed);
++}
++
++TEST(NanoLaunchEquivalence, MupenJoinOrdinaryValues) {
++    const std::string K = "paulscode.android.mupen64plusae.ActivityHelper.Keys.";
++    const std::string fu = fileUri("/storage/emulated/0/ROMs/n64/Mario Kart 64 (USA).z64");
++    const std::vector<std::string> flat = {
++        "-n", "org.mupen64plusae.v3.fzurita/paulscode.android.mupen64plusae.game.GameActivity",
++        "-a", "android.intent.action.MAIN", "-d", fu,
++        "-es", K + "ROM_PATH", fu, "-es", K + "ROM_MD5", "0123456789ABCDEF0123456789ABCDEF",
++        "-es", K + "ROM_CRC", "3E5055B6 2E92DA52", "-es", K + "ROM_HEADER_NAME", "MARIOKART64",
++        "-es", K + "ROM_GOOD_NAME", "Mario Kart 64 (U) [!]", "-es", K + "ROM_DISPLAY_NAME",
++        "Mario Kart 64 (USA)", "-es", K + "ROM_ART_PATH", ""};
++    std::vector<AmArg> args = {
++        {"-n", {flat[1]}}, {"-a", {flat[3]}}, {"-d", {fu}},
++        {"-es", {K + "ROM_PATH", fu}}, {"-es", {K + "ROM_MD5", flat[11]}},
++        {"-es", {K + "ROM_CRC", flat[14]}}, {"-es", {K + "ROM_HEADER_NAME", flat[17]}},
++        {"-es", {K + "ROM_GOOD_NAME", flat[20]}}, {"-es", {K + "ROM_DISPLAY_NAME", flat[23]}},
++        {"-es", {K + "ROM_ART_PATH", ""}}};
++    std::string tab, sh;
++    ASSERT_TRUE(joinAmArgs(args, true, tab));
++    ASSERT_TRUE(joinAmArgs(args, false, sh));
++    EXPECT_EQ(oldMupenJoin(flat, true), tab);
++    EXPECT_EQ(shellArgv(oldMupenJoin(flat, false)), shellArgv(sh));
++    // The old file URI encoder.
++    std::string old = "file://";
++    for (unsigned char c : std::string("/storage/emulated/0/ROMs/n64/Mario Kart 64 (USA).z64")) {
++        if (isalnum(c) || c == '/' || c == '.' || c == '-' || c == '_' || c == '~') old += (char)c;
++        else { char e[4]; snprintf(e, sizeof e, "%%%02X", c); old += e; }
++    }
++    EXPECT_EQ(old, fu);
++}
++
++// ---------------------------------------------------------------------------------------------
++// The findings.
++// ---------------------------------------------------------------------------------------------
++
++const char* kRaTmpl =
++    "-n com.retroarch.aarch64/com.retroarch.browser.retroactivity.RetroActivityFuture -e ROM {file.path} -e LIBRETRO cap32";
++
++TEST(NanoLaunchIntent, SpaceInNameStaysOneToken) {
++    auto t = tokensOf(kRaTmpl, "", "", "/storage/1234-ABCD/Roms/amstradcpc/Chase H.Q. (UK).dsk");
++    ASSERT_EQ(t.size(), 8u);
++    EXPECT_EQ(t[4], "/storage/1234-ABCD/Roms/amstradcpc/Chase H.Q. (UK).dsk");
++    EXPECT_EQ(t[7], "cap32");
++}
++
++TEST(NanoLaunchIntent, NameCannotInjectComponent) {
++    auto t = tokensOf(kRaTmpl, "", "",
++                      "/storage/1234-ABCD/Roms/amstradcpc/x -n com.android.settings/.DevelopmentSettings .dsk");
++    ASSERT_EQ(t.size(), 8u);
++    EXPECT_EQ(t[1], "com.retroarch.aarch64/com.retroarch.browser.retroactivity.RetroActivityFuture");
++    EXPECT_EQ(std::count(t.begin(), t.end(), std::string("-n")), 1);
++}
++
++TEST(NanoLaunchIntent, HashPercentKeptInPathEncodedInUri) {
++    const std::string rom = "/sdcard/ROMs/psx/Game #1 100%.chd";
++    const std::string uri = safContentUri(rom);
++    EXPECT_EQ(uri, "content://com.android.externalstorage.documents/tree/primary%3AROMs%2Fpsx/document/"
++                   "primary%3AROMs%2Fpsx%2FGame%20%231%20100%25.chd");
++    auto t = tokensOf("-d {file.uri} -e P {file.path}", "", uri, rom);
++    ASSERT_EQ(t.size(), 5u);
++    EXPECT_EQ(t[1], uri);
++    EXPECT_EQ(t[4], rom);
++}
++
++TEST(NanoLaunchIntent, TabOrNewlineRejected) {
++    LaunchVars v;
++    std::vector<std::string> t;
++    for (const char* bad : {"/sdcard/a\tb.nes", "/sdcard/a\nb.nes", "/sdcard/a\rb.nes"}) {
++        v.filePath = bad;
++        EXPECT_FALSE(buildLaunchIntent(kRaTmpl, "", v, t)) << bad;
++        EXPECT_TRUE(t.empty());
++    }
++    v.filePath = "/sdcard/ok.nes";
++    v.fileUri = "content://x/a\nb";
++    EXPECT_FALSE(buildLaunchIntent("-d {file.uri}", "", v, t));
++}
++
++// Only the values a template uses matter: the content URI is percent-encoded, so a tab in the
++// file name is harmless to a {file.uri}-only template and refused for a {file.path} one.
++TEST(NanoLaunchIntent, TabOnlyRefusedWhereUsed) {
++    const std::string rom = "/sdcard/ROMs/psp/Tab\there.iso";
++    LaunchVars v;
++    v.fileUri = safContentUri(rom);
++    v.filePath = rom;
++    EXPECT_NE(v.fileUri.find("Tab%09here.iso"), std::string::npos);
++    std::vector<std::string> t;
++    ASSERT_TRUE(buildLaunchIntent(
++        "-n org.ppsspp.ppsspp/.PpssppActivity -a android.intent.action.VIEW -d {file.uri}", "", v, t));
++    EXPECT_EQ(t.back(), v.fileUri);
++    EXPECT_FALSE(buildLaunchIntent(kRaTmpl, "", v, t));
++    EXPECT_TRUE(t.empty());
++    EXPECT_FALSE(buildLaunchIntent("-d {file.uri}", "-e ROM {file.path}", v, t));   // via launch args
++}
++
++TEST(NanoLaunchIntent, PlaceholderInNameIsNotExpanded) {
++    const std::string rom = "/sdcard/ROMs/x/{file.path}{file.uri}.iso";
++    auto t = tokensOf("-d {file.uri} -e ROM {file.path}", "", "content://u", rom);
++    ASSERT_EQ(t.size(), 5u);
++    EXPECT_EQ(t[1], "content://u");
++    EXPECT_EQ(t[4], rom);
++}
++
++TEST(NanoLaunchIntent, ReplaceAllAdvances) {
++    EXPECT_EQ(replaceAll("a{x}b{x}", "{x}", "{x}{x}"), "a{x}{x}b{x}{x}");
++    EXPECT_EQ(replaceAll("aaa", "a", "aa"), "aaaaaa");
++    EXPECT_EQ(replaceAll("abc", "", "z"), "abc");
++}
++
++TEST(NanoLaunchIntent, EveryPlaceholderEveryToken) {
++    auto t = tokensOf("-d {file.uri} -t {file.mime} --es A {file.uri}|{file.path}", "-e B {file.path}",
++                      "content://u", "/p q");
++    std::vector<std::string> want = {"-d", "content://u", "-t", "application/octet-stream", "--es", "A",
++                                     "content://u|/p q", "-e", "B", "/p q"};
++    EXPECT_EQ(t, want);
++}
++
++TEST(NanoLaunchIntent, ShellJoinQuotesValues) {
++    std::vector<std::string> t = {"-n", "a.b/.C", "-e", "ROM", "/x/it's $(id) `id`;.nes", "--activity-clear-task"};
++    const std::string s = joinShell(t);
++    EXPECT_EQ(s.compare(0, 3, "-n "), 0);
++    EXPECT_NE(s.find("--activity-clear-task"), std::string::npos);
++    EXPECT_EQ(shellArgv(s), argvOf(t));
++}
++
++TEST(NanoLaunchMupen, DashLeadingValuesQuoted) {
++    std::vector<AmArg> args = {{"-n", {"org.mupen64plusae.v3.fzurita/x"}},
++                               {"-es", {"k.ROM_HEADER_NAME", "-;touch PWNED;"}},
++                               {"-es", {"k.ROM_DISPLAY_NAME", "-$(echo injected)"}},
++                               {"-es", {"k.ROM_ART_PATH", ""}}};
++    std::string sh;
++    ASSERT_TRUE(joinAmArgs(args, false, sh));
++    EXPECT_NE(sh.find("'-;touch PWNED;'"), std::string::npos) << sh;
++    EXPECT_NE(sh.find("'-$(echo injected)'"), std::string::npos) << sh;
++    EXPECT_EQ(shellArgv(sh), argvOf({"-n", "org.mupen64plusae.v3.fzurita/x", "--es", "k.ROM_HEADER_NAME",
++                                     "-;touch PWNED;", "--es", "k.ROM_DISPLAY_NAME", "-$(echo injected)",
++                                     "--es", "k.ROM_ART_PATH", ""}));
++    std::string tab;
++    ASSERT_TRUE(joinAmArgs(args, true, tab));
++    EXPECT_EQ(tab, "-n\torg.mupen64plusae.v3.fzurita/x\t-es\tk.ROM_HEADER_NAME\t-;touch PWNED;\t-es\t"
++                   "k.ROM_DISPLAY_NAME\t-$(echo injected)\t-es\tk.ROM_ART_PATH\t");
++}
++
++TEST(NanoLaunchMupen, TabInValueRejected) {
++    std::string out = "stale";
++    EXPECT_FALSE(joinAmArgs({{"-es", {"k", "a\tb"}}}, true, out));
++    EXPECT_TRUE(out.empty());
++    EXPECT_FALSE(joinAmArgs({{"-es", {"k", "a\nb"}}}, false, out));
++}
++
++TEST(NanoLaunchUri, UrlEncodeUnreservedOnly) {
++    EXPECT_EQ(urlEncode("AZaz09-._~"), "AZaz09-._~");
++    EXPECT_EQ(urlEncode(" #%&+!'()[],;=@$/?:"), "%20%23%25%26%2B%21%27%28%29%5B%5D%2C%3B%3D%40%24%2F%3F%3A");
++    EXPECT_EQ(urlEncode("\xC3\xA9"), "%C3%A9");
++    EXPECT_EQ(fileUri("/a b/c#.z64"), "file:///a%20b/c%23.z64");
++}
++
++TEST(NanoLaunchUri, SafSubfoldersAndVolumes) {
++    EXPECT_EQ(safContentUri("/storage/ABCD-1234/Roms/n64/sub/G.z64"),
++              "content://com.android.externalstorage.documents/tree/ABCD-1234%3ARoms%2Fn64%2Fsub/document/"
++              "ABCD-1234%3ARoms%2Fn64%2Fsub%2FG.z64");
++    EXPECT_EQ(safContentUri("/sdcard/G.z64"),
++              "content://com.android.externalstorage.documents/tree/primary%3A/document/primary%3A%2FG.z64");
++    // A network share is on no volume: its own folders, from the home and the overlay alike. The overlay used
++    // to name internal storage's ROMs/<system>, where another file of the same name can be.
++    EXPECT_EQ(safContentUri("/mnt/shares/nas/n64/G.z64"),
++              "content://com.android.externalstorage.documents/tree/primary%3Amnt%2Fshares%2Fnas%2Fn64/document/"
++              "primary%3Amnt%2Fshares%2Fnas%2Fn64%2FG.z64");
++}
++
++TEST(NanoLaunchUri, AppVisiblePath) {
++    EXPECT_EQ(appVisiblePath("/data/media/0/ROMs/a.nes"), "/sdcard/ROMs/a.nes");
++    EXPECT_EQ(appVisiblePath("/mnt/media_rw/AB-CD/a.nes"), "/storage/AB-CD/a.nes");
++    EXPECT_EQ(appVisiblePath("/storage/emulated/0/a.nes"), "/storage/emulated/0/a.nes");
++}
++
++// The shader preset's canonical path starts here (NanoMenuPS3Menu.cpp shaderCanonicalPreset).
++TEST(NanoLaunchUri, InternalRawPath) {
++    EXPECT_EQ(internalRawPath("/sdcard/GammaShader/a.slangp"), "/data/media/0/GammaShader/a.slangp");
++    EXPECT_EQ(internalRawPath("/storage/emulated/0/GammaShader/a.slangp"), "/data/media/0/GammaShader/a.slangp");
++    EXPECT_EQ(internalRawPath("/data/media/0/GammaShader/a.slangp"), "/data/media/0/GammaShader/a.slangp");
++    EXPECT_EQ(internalRawPath("/sdcard"), "/data/media/0");   // the folder itself
++    EXPECT_EQ(internalRawPath("/storage/emulated/0"), "/data/media/0");
++    // Not internal storage: a longer name, a card, another tree.
++    EXPECT_EQ(internalRawPath("/sdcard2/a.slangp"), "/sdcard2/a.slangp");
++    EXPECT_EQ(internalRawPath("/storage/emulated/01/a"), "/storage/emulated/01/a");
++    EXPECT_EQ(internalRawPath("/storage/AB-CD/a.slangp"), "/storage/AB-CD/a.slangp");
++    EXPECT_EQ(internalRawPath("/system/etc/nano_shaders/a"), "/system/etc/nano_shaders/a");
++    EXPECT_EQ(internalRawPath(""), "");
++}
++
++// How many tokens an am option takes with its values, for the options the catalogue uses; 0 for any other word.
++static size_t optionTokens(const std::string& o) {
++    for (const char* one : {"-n", "-a", "-c", "-d", "-t"})
++        if (o == one) return 2;
++    for (const char* two : {"-e", "--es", "--ez", "--ei", "--esa"})
++        if (o == two) return 3;
++    return o.compare(0, 11, "--activity-") == 0 ? 1 : 0;
++}
++
++// Every player of the catalogue, none left out: the game's name reaches the app whatever it holds, no
++// {file.*} is left for the app to read, and each option has its values, so none takes the next option for
++// one ("-d" with nothing after it).
++TEST(NanoLaunchCatalogue, EveryPlayerIsBuiltWhateverTheFileIsCalled) {
++    const std::vector<Template> players = cataloguePlayers();
++    ASSERT_FALSE(players.empty()) << daijishouDir();
++    auto varsFor = [](const std::string& rom) {
++        LaunchVars v;
++        v.fileUri = safContentUri(rom);
++        v.filePath = appVisiblePath(rom);
++        v.fileContent = "sky";
++        return v;
++    };
++    const LaunchVars plain = varsFor("/mnt/media_rw/1234-ABCD/ROMs/x/Game.bin");
++    const LaunchVars odd = varsFor("/mnt/media_rw/1234-ABCD/ROMs/x y/A -n b.c/.D; $(id) {file.uri} \"1\".bin");
++    for (const Template& p : players) {
++        SCOPED_TRACE(p.where + ": " + p.tmpl);
++        std::vector<std::string> toks, oddToks;
++        EXPECT_TRUE(buildLaunchIntent(p.tmpl, "", plain, toks));
++        EXPECT_TRUE(buildLaunchIntent(p.tmpl, "", odd, oddToks));
++        EXPECT_EQ(toks.size(), oddToks.size());
++        for (const std::string& t : toks) EXPECT_EQ(t.find("{file."), std::string::npos) << t;
++        EXPECT_EQ(std::count(toks.begin(), toks.end(), std::string("-n")), 1);
++        for (size_t i = 0; i < toks.size();) {
++            const size_t n = optionTokens(toks[i]);
++            EXPECT_TRUE(n > 0 && i + n <= toks.size()) << "at " << toks[i];
++            if (n == 0) break;
++            for (size_t k = i + 1; k < i + n && k < toks.size(); k++)
++                EXPECT_TRUE(!toks[k].empty() && optionTokens(toks[k]) == 0) << toks[i] << " takes " << toks[k];
++            i += n;
++        }
++        // Without the ID its game file should hold, such a player is not started at all.
++        LaunchVars noId = plain;
++        noId.fileContent.clear();
++        EXPECT_EQ(buildLaunchIntent(p.tmpl, "", noId, toks), !usesFileContent(p.tmpl, ""));
++    }
++}
++
++// SeedlessDS's LaunchGame alias reads the ROM from the rom_path extra (a file path, not a URI).
++TEST(NanoLaunchSeedlessDs, TemplateBuildsLaunchGameIntent) {
++    std::vector<Template> found;
++    for (const auto& t : bundledTemplates())
++        if (t.where == "NintendoDS.json: nds - SeedlessDS" || t.where == "NintendoDSi.json: ndsi - SeedlessDS")
++            found.push_back(t);
++    ASSERT_EQ(found.size(), 2u);
++    for (const auto& t : found) {
++        for (const std::string& rom : {std::string("/data/media/0/ROMs/nds/Mario Kart DS (USA) [!].nds"),
++                                       std::string("/mnt/media_rw/1234-ABCD/ROMs/nds/Game #1.zip")}) {
++            const std::string path = appVisiblePath(rom);
++            const auto toks = tokensOf(t.tmpl, "", safContentUri(rom), path);
++            const std::vector<std::string> want = {"-n", "com.seedlessds.app/com.seedlessds.app.LaunchGame",
++                                                   "-e", "rom_path", path, "--activity-clear-task"};
++            EXPECT_EQ(toks, want) << t.where;
++            EXPECT_TRUE(isValidComponent(toks[1]));
++            EXPECT_EQ(joinTabbed(toks), "-n\tcom.seedlessds.app/com.seedlessds.app.LaunchGame\t-e\trom_path\t" + path +
++                                            "\t--activity-clear-task") << t.where;
++            EXPECT_EQ(shellArgv(joinShell(toks)), argvOf(want)) << t.where;
++        }
++    }
++}
++
++TEST(NanoLaunchValidate, PackageNames) {
++    for (const char* ok : {"com.retroarch.aarch64", "org.ppsspp.ppsspp", "a", "com.foo_bar.Baz9"})
++        EXPECT_TRUE(isValidPackageName(ok)) << ok;
++    for (const char* bad : {"", "a.b';touch PWNED_PKG;'", "a b", "a.b/c", "a.b\n", "$(id)", "a-b",
++                            "a;b", "com.foo`id`"})
++        EXPECT_FALSE(isValidPackageName(bad)) << bad;
++    EXPECT_FALSE(isValidPackageName(std::string(256, 'a')));
++    EXPECT_TRUE(isValidComponent("org.example.ds/.GameActivity"));
++    EXPECT_TRUE(isValidComponent("a.b/a.b.Outer$Inner"));
++    for (const char* bad : {"a.b", "a.b/", "/C", "a.b/C D", "a.b/C;id", "a b/C", "a.b/C/D"})
++        EXPECT_FALSE(isValidComponent(bad)) << bad;
++}
++
++TEST(NanoLaunchValidate, RepoNames) {
++    for (const char* ok : {"art-book-next-es-de", "slate-es-de", "Theme_2.0", "a"})
++        EXPECT_TRUE(isValidRepoName(ok)) << ok;
++    for (const char* bad : {"", ".", "..", ".dl_stage", "../x", "a/b", "a b", "a;b", "a\nb", "$(id)",
++                            "a\\b"})
++        EXPECT_FALSE(isValidRepoName(bad)) << bad;
++    EXPECT_TRUE(isValidRepoName(std::string(64, 'a')));
++    EXPECT_FALSE(isValidRepoName(std::string(65, 'a')));
++}
++
++TEST(NanoLaunchValidate, ResumableCoreIsACoresFile) {
++    EXPECT_TRUE(resumableCore("/data/data/com.retroarch.aarch64/cores/snes9x_libretro_android.so"));
++    EXPECT_TRUE(resumableCore("/data/data/com.retroarch.aarch64/cores/not_there_libretro_android.so"));
++    // A name an older image's own player armed, no core at all, and a path that names no file.
++    for (const char* c : {"nds", "", "snes9x_libretro_android.so", "/data/cores/", "/data/cores/.so", ".so"})
++        EXPECT_FALSE(resumableCore(c)) << c;
++}
++
++TEST(NanoLaunchShell, QuoteRoundTrip) {
++    for (const char* s : {"", "plain", "it's", "'", "$(id)", "a\nb", "-x", "`id`;|&<>"})
++        EXPECT_EQ(shellArgv(shellQuote(s)), std::string(s) + '\x1f') << s;
++}
++
++// ---------------------------------------------------------------------------------------------
++// Recently Played storage.
++// ---------------------------------------------------------------------------------------------
++
++static bool sameRecord(const RecentRecord& a, const RecentRecord& b) {
++    return a.romPath == b.romPath && a.coreSo == b.coreSo && a.launchPkg == b.launchPkg &&
++           a.launchIntent == b.launchIntent && a.displayName == b.displayName &&
++           a.systemName == b.systemName && a.romDir == b.romDir;
++}
++
++TEST(NanoLaunchRecents, RoundTripOddNames) {
++    std::vector<RecentRecord> in = {
++        {"/data/media/0/ROMs/gba/a\nx\ncom.retroarch.aarch64\n-n x/.y; touch /data/pwned_as_root #.gba",
++         "mgba_libretro_android.so", "", "", "a\n", "gba", "gba"},
++        {"/sdcard/ROMs/n64/Tab\there\\back\\nslash\r.z64", "", "org.mupen64plusae.v3.fzurita",
++         "-n org.mupen64plusae.v3.fzurita/paulscode.android.mupen64plusae.SplashActivity -d {file.uri}",
++         "Tab\there", "N64", "n64"},
++        {"/sdcard/ROMs/x/#nano-recent v2", "", "", "", "", "", ""},
++        {"/sdcard/ROMs/psx/Game.chd", "", "", "", "", "", ""},
++    };
++    const std::string data = serializeRecents(in);
++    EXPECT_EQ(data.compare(0, 16, "#nano-recent v2\n"), 0);
++    EXPECT_EQ((size_t)std::count(data.begin(), data.end(), '\n'), in.size() + 1);
++    auto out = parseRecents(data, 100);
++    ASSERT_EQ(out.size(), in.size());
++    for (size_t i = 0; i < in.size(); i++) EXPECT_TRUE(sameRecord(in[i], out[i])) << i;
++    EXPECT_TRUE(out[0].launchPkg.empty());   // the newline trick no longer makes it standalone
++    EXPECT_TRUE(out[0].launchIntent.empty());
++    EXPECT_EQ(parseRecents(data, 2).size(), 2u);
++    EXPECT_TRUE(parseRecents(serializeRecents({}), 10).empty());
++}
++
++TEST(NanoLaunchRecents, MigratesLegacyFormat) {
++    const std::string legacy =
++        "/sdcard/ROMs/nes/Mario.nes\nnestopia_libretro_android.so\n\n\nMario\nNES\nnes\n\n"
++        "/sdcard/ROMs/psp/Game.iso\n\norg.ppsspp.ppsspp\n-n org.ppsspp.ppsspp/.PpssppActivity -d {file.uri}\n"
++        "Game\nPSP\npsp\n\n";
++    auto out = parseRecents(legacy, 100);
++    ASSERT_EQ(out.size(), 2u);
++    EXPECT_EQ(out[0].romPath, "/sdcard/ROMs/nes/Mario.nes");
++    EXPECT_EQ(out[0].coreSo, "nestopia_libretro_android.so");
++    EXPECT_EQ(out[0].romDir, "nes");
++    EXPECT_EQ(out[1].launchPkg, "org.ppsspp.ppsspp");
++    EXPECT_EQ(out[1].launchIntent, "-n org.ppsspp.ppsspp/.PpssppActivity -d {file.uri}");
++    EXPECT_EQ(out[1].systemName, "PSP");
++    // Re-saved in the new format, nothing lost.
++    auto again = parseRecents(serializeRecents(out), 100);
++    ASSERT_EQ(again.size(), 2u);
++    for (size_t i = 0; i < 2; i++) EXPECT_TRUE(sameRecord(out[i], again[i]));
++}
++
++TEST(NanoLaunchRecents, LegacyBlankLineDoesNotEatNextEntry) {
++    // An extra blank line before an entry used to skip the next character as well ("/sdcard..."
++    // became "sdcard...").
++    const std::string legacy = "\n/sdcard/ROMs/nes/A.nes\na.so\n\n\nA\nNES\nnes\n\n\n"
++                               "/sdcard/ROMs/nes/B.nes\nb.so\n\n\nB\nNES\nnes\n\n";
++    auto out = parseRecents(legacy, 100);
++    ASSERT_EQ(out.size(), 2u);
++    EXPECT_EQ(out[0].romPath, "/sdcard/ROMs/nes/A.nes");
++    EXPECT_EQ(out[1].romPath, "/sdcard/ROMs/nes/B.nes");
++}
++
++TEST(NanoLaunchRecents, LegacyMaxAndTruncated) {
++    const std::string legacy = "/a\nc\n\n\nA\nS\nd\n\n/b\nc\n\n\nB\nS\nd\n\n/c\nc";
++    EXPECT_EQ(parseRecents(legacy, 1).size(), 1u);
++    auto all = parseRecents(legacy, 10);
++    ASSERT_EQ(all.size(), 3u);
++    EXPECT_EQ(all[2].romPath, "/c");
++    EXPECT_EQ(all[2].coreSo, "c");
++    EXPECT_TRUE(all[2].romDir.empty());
++}
++
++// ---------------------------------------------------------------------------------------------
++// {file.content}: the game ID a launch file holds (ScummVM's <name>.scummvm files).
++// ---------------------------------------------------------------------------------------------
++
++TEST(NanoLaunchFileId, FirstLineTrimmed) {
++    EXPECT_EQ(launchFileId("sky"), "sky");
++    EXPECT_EQ(launchFileId("sky\n"), "sky");
++    EXPECT_EQ(launchFileId("  sky \r\nsecond line"), "sky");
++    EXPECT_EQ(launchFileId("monkey2-vga_en\n"), "monkey2-vga_en");
++    EXPECT_EQ(launchFileId(std::string(64, 'a')), std::string(64, 'a'));
++}
++
++TEST(NanoLaunchFileId, RejectsWhatIsNotAnId) {
++    const std::vector<std::string> bads = {"", "\n", "   \n", "\nsky", "sky tower", "-n evil/.Activity", "-n", "--help",
++                                  "file:///sdcard/x", "content://x", "sky;reboot", "sky\tx",
++                                  "../sky", std::string(65, 'a'), std::string("sk\0y", 4)};
++    for (const std::string& bad : bads) {
++        EXPECT_EQ(launchFileId(bad), "") << bad;
++    }
++}
++
++TEST(NanoLaunchFileId, ReadsFileAndRefusesMissing) {
++    nanotest::TempDir tmp{"launchid"};
++    const std::string f = tmp / "Beneath a Steel Sky.scummvm";
++    {
++        std::ofstream o(f);
++        o << "sky\n";
++    }
++    EXPECT_EQ(readLaunchFileId(f), "sky");
++    EXPECT_EQ(readLaunchFileId(tmp / "missing.scummvm"), "");
++    EXPECT_EQ(readLaunchFileId(tmp.path()), "");   // a folder
++    const std::string big = tmp / "big.scummvm";
++    {
++        std::ofstream o(big);
++        o << "sky\n" << std::string(10000, 'x');
++    }
++    EXPECT_EQ(readLaunchFileId(big), "sky");
++}
++
++TEST(NanoLaunchFileId, ToleratesAByteOrderMark) {
++    EXPECT_EQ(launchFileId("\xEF\xBB\xBFsky\r\n"), "sky");
++    EXPECT_EQ(launchFileId("\xEF\xBB\xBF"), "");
++    EXPECT_EQ(launchFileId("\xEF\xBBsky"), "");
++}
++
++TEST(NanoLaunchFileId, NeverWaitsOnAFifo) {
++    nanotest::TempDir tmp{"launchfifo"};
++    const std::string fifo = tmp / "game.scummvm";
++    ASSERT_EQ(mkfifo(fifo.c_str(), 0600), 0);
++    EXPECT_EQ(readLaunchFileId(fifo), "");
++}
++
++TEST(NanoLaunchFileId, ScummvmTemplatePassesTheId) {
++    const std::string dir = daijishouDir();
++    std::ifstream f(dir + "/ScummVM.json");
++    std::stringstream ss;
++    ss << f.rdbuf();
++    njson::Value root;
++    ASSERT_TRUE(njson::parse(ss.str(), &root)) << dir;
++    std::string tmpl;
++    for (const njson::Value& p : root.find("playerList")->arr)
++        if (p.getString("uniqueId") == "scummvm.org.scummvm.scummvm") tmpl = normalizeWs(p.getString("amStartArguments"));
++    ASSERT_FALSE(tmpl.empty());
++    EXPECT_TRUE(usesFileContent(tmpl, ""));
++
++    LaunchVars v;
++    v.filePath = "/sdcard/ROMs/scummvm/Beneath a Steel Sky.scummvm";
++    v.fileUri = safContentUri("/data/media/0/ROMs/scummvm/Beneath a Steel Sky.scummvm");
++    v.fileContent = "sky";
++    std::vector<std::string> toks;
++    ASSERT_TRUE(buildLaunchIntent(tmpl, "", v, toks));
++    const std::vector<std::string> want = {"-n", "org.scummvm.scummvm/org.scummvm.scummvm.SplashActivity",
++                                           "-a", "android.intent.action.MAIN",
++                                           "-c", "android.intent.category.LAUNCHER", "-d", "sky"};
++    EXPECT_EQ(toks, want);
++    EXPECT_TRUE(isValidComponent(toks[1]));
++    EXPECT_EQ(shellArgv(joinShell(toks)), argvOf(want));
++
++    // No ID: refused, rather than starting ScummVM with "-d" swallowing nothing.
++    v.fileContent.clear();
++    EXPECT_FALSE(buildLaunchIntent(tmpl, "", v, toks));
++    EXPECT_TRUE(toks.empty());
++}
++
++TEST(NanoLaunchFileId, OnlyWhereUsed) {
++    EXPECT_FALSE(usesFileContent(kRaTmpl, ""));
++    EXPECT_TRUE(usesFileContent("-n a/.B", "-e GAME {file.content}"));
++    // A template without {file.content} never needs it.
++    LaunchVars v;
++    v.filePath = "/sdcard/ROMs/x/a.bin";
++    std::vector<std::string> toks;
++    EXPECT_TRUE(buildLaunchIntent(kRaTmpl, "", v, toks));
++    // An ID in the file name is never expanded from the name itself.
++    v.filePath = "/sdcard/ROMs/x/{file.content}.bin";
++    v.fileContent = "sky";
++    ASSERT_TRUE(buildLaunchIntent(kRaTmpl, "", v, toks));
++    EXPECT_EQ(toks[4], "/sdcard/ROMs/x/{file.content}.bin");
++}
++
++// ---------------------------------------------------------------------------------------------
++// Quoted tokens: an argument string the app splits again (MAME4droid's cli_params).
++// ---------------------------------------------------------------------------------------------
++
++namespace {
++
++// MAME4droid's split_in_args (src/osd/myosd/droid/myosd_droid.cpp, MAME4droid-current), verbatim
++// but for the types: how the cli_params extra becomes MAME's arguments.
++std::vector<std::string> mame4droidSplit(const std::string& command) {
++    std::vector<std::string> qargs;
++    int len = (int)command.length();
++    bool sqot = false;
++    int arglen;
++    for (int i = 0; i < len; i++) {
++        int start = i;
++        if (command[i] == '\'') sqot = true;
++        if (sqot) {
++            i++;
++            start++;
++            while (i < len && command[i] != '\'') i++;
++            if (i < len) sqot = false;
++            arglen = i - start;
++            i++;
++        } else {
++            while (i < len && command[i] != ' ') i++;
++            arglen = i - start;
++        }
++        qargs.push_back(command.substr(start, arglen));
++    }
++    return qargs;
++}
++
++const char kMameTmpl[] =
++    "-n com.seleuco.mame4d2024/com.seleuco.mame4droid.MAME4droid -a android.intent.action.VIEW -d apple2gs "
++    "-e cli_params \"-rompath '{file.storagedir};/storage/emulated/0/Android/data/com.seleuco.mame4d2024/files/roms' "
++    "-gameio joy -flop3 '{file.storagepath}'\" --activity-clear-task --activity-clear-top";
++
++bool mameTokens(const std::string& path, std::vector<std::string>& toks) {
++    LaunchVars v;
++    v.filePath = path;
++    v.fileUri = safContentUri(path);
++    return buildLaunchIntent(kMameTmpl, "", v, toks);
++}
++
++std::vector<std::string> mameArgs(const std::string& storageFile) {
++    const size_t sl = storageFile.rfind('/');
++    return {"-rompath", storageFile.substr(0, sl) + ";/storage/emulated/0/Android/data/com.seleuco.mame4d2024/files/roms",
++            "-gameio", "joy", "-flop3", storageFile};
++}
++
++}  // namespace
++
++TEST(NanoLaunchQuoted, StoragePath) {
++    EXPECT_EQ(storagePath("/sdcard/ROMs/coco/a.ccc"), "/storage/emulated/0/ROMs/coco/a.ccc");
++    EXPECT_EQ(storagePath("/data/media/0/ROMs/coco/a.ccc"), "/storage/emulated/0/ROMs/coco/a.ccc");
++    EXPECT_EQ(storagePath("/mnt/media_rw/1234-ABCD/ROMs/coco/a.ccc"), "/storage/1234-ABCD/ROMs/coco/a.ccc");
++    EXPECT_EQ(storagePath("/storage/emulated/0/ROMs/a.ccc"), "/storage/emulated/0/ROMs/a.ccc");
++    EXPECT_EQ(storagePath("/storage/1234-ABCD/a.ccc"), "/storage/1234-ABCD/a.ccc");
++    EXPECT_EQ(storagePath("/mnt/shares/nas/a.ccc"), "/mnt/shares/nas/a.ccc");
++}
++
++TEST(NanoLaunchQuoted, OneTokenThatSplitsIntoMameArguments) {
++    std::vector<std::string> toks;
++    ASSERT_TRUE(mameTokens("/sdcard/ROMs/apple2gs/Space Quest (USA).2mg", toks));
++    ASSERT_EQ(toks.size(), 11u);
++    EXPECT_EQ(toks[5], "apple2gs");
++    EXPECT_EQ(toks[6], "-e");
++    EXPECT_EQ(toks[7], "cli_params");
++    EXPECT_EQ(mame4droidSplit(toks[8]), mameArgs("/storage/emulated/0/ROMs/apple2gs/Space Quest (USA).2mg"));
++    EXPECT_EQ(toks[9], "--activity-clear-task");
++    // Through the intent file (tab separated) and through /bin/sh, the same arguments.
++    std::vector<std::string> tabbed;
++    { std::stringstream ss(joinTabbed(toks)); std::string f; while (std::getline(ss, f, '\t')) tabbed.push_back(f); }
++    EXPECT_EQ(tabbed, toks);
++    EXPECT_EQ(shellArgv(joinShell(toks)), argvOf(toks));
++    // A card's game.
++    ASSERT_TRUE(mameTokens("/storage/1234-ABCD/ROMs/apple2gs/Game.2mg", toks));
++    EXPECT_EQ(mame4droidSplit(toks[8]), mameArgs("/storage/1234-ABCD/ROMs/apple2gs/Game.2mg"));
++}
++
++// Hostile file names: each either stays one MAME argument, one intent token and one shell word, or the
++// launch is refused.
++TEST(NanoLaunchQuoted, InjectionSafe) {
++    const std::string dir = "/sdcard/ROMs/apple2gs/";
++    const char* kept[] = {
++        "a b  c.2mg", "$(echo injected).2mg", "`echo injected`.2mg", "a;echo injected;b.2mg", "a && echo injected.2mg", "a|b>c<d.2mg",
++        "-flop1 x.2mg", "--x.2mg", "\"q\".2mg", "a\"b.2mg", "a\\\\b.2mg", "{file.storagepath}.2mg",
++        "{file.path} -cart x.2mg", "a*?[b].2mg", "ünïcödé ゲーム.2mg", "$HOME.2mg", "~.2mg", "#x.2mg", "%s%n.2mg",
++    };
++    for (const char* n : kept) {
++        SCOPED_TRACE(n);
++        const std::string path = dir + n;
++        std::vector<std::string> toks;
++        ASSERT_TRUE(mameTokens(path, toks));
++        ASSERT_EQ(toks.size(), 11u);
++        EXPECT_EQ(mame4droidSplit(toks[8]), mameArgs("/storage/emulated/0/ROMs/apple2gs/" + std::string(n)));
++        EXPECT_EQ(shellArgv(joinShell(toks)), argvOf(toks));
++        const std::string tabbed = joinTabbed(toks);
++        EXPECT_EQ(std::count(tabbed.begin(), tabbed.end(), '\t'), 10);
++    }
++    const char* refused[] = {
++        "it's.2mg",                                            // ends the '...' argument
++        "x' -autoboot_script '/sdcard/evil.lua",               // would add MAME options
++        "x'",
++        "a\nb.2mg", "a\rb.2mg", "a\tb.2mg",                    // not one intent token / line
++    };
++    for (const char* n : refused) {
++        SCOPED_TRACE(n);
++        std::vector<std::string> toks = {"stale"};
++        EXPECT_FALSE(mameTokens(dir + n, toks));
++        EXPECT_TRUE(toks.empty());
++    }
++    // A folder name can end the argument too.
++    std::vector<std::string> toks;
++    EXPECT_FALSE(mameTokens("/sdcard/ROMs/it's/Game.2mg", toks));
++    EXPECT_FALSE(mameTokens(std::string("/sdcard/ROMs/a\nb/Game.2mg"), toks));
++    // A value that would start the argument with '-' (not an absolute path) is refused in a quoted
++    // token; the same value outside one is an ordinary token, as before.
++    LaunchVars v;
++    v.filePath = "-autoboot_script";
++    EXPECT_FALSE(buildLaunchIntent("-n a/.B -e cli_params \"-cart '{file.path}'\"", "", v, toks));
++    ASSERT_TRUE(buildLaunchIntent("-n a/.B -e ROM {file.path}", "", v, toks));
++    EXPECT_EQ(toks.back(), "-autoboot_script");
++    v.filePath.clear();   // empty: no argument at all
++    EXPECT_FALSE(buildLaunchIntent("-n a/.B -e cli_params \"-cart '{file.path}'\"", "", v, toks));
++}
++
++TEST(NanoLaunchQuoted, MalformedTemplatesAreRefused) {
++    LaunchVars v;
++    v.filePath = "/sdcard/ROMs/coco/a.ccc";
++    std::vector<std::string> toks;
++    for (const char* t : {
++             "-n a/.B -e cli_params \"-cart '{file.storagepath}'",          // unclosed
++             "-n a/.B -e cli_params \"-cart '{file.storagepath}'\"x",       // text after the closing quote
++             "-n a/.B -e cli_params \"-cart {file.storagepath}\"",          // placeholder outside '...'
++             "-n a/.B -e cli_params \"-cart x'{file.storagepath}'\"",       // span not at an argument's start
++             "-n a/.B -e cli_params \"-cart '{file.storagepath}'x\"",       // text after a span
++             "-n a/.B -e cli_params \"-cart '{file.storagepath}\"",         // unclosed span
++             "-n a/.B -e cli_params \"-cart  '{file.storagepath}'\"",       // two spaces: an empty argument
++             "-n a/.B -e cli_params \" -cart '{file.storagepath}'\"",       // leading space
++             "-n a/.B -e cli_params \"-cart '{file.storagepath}' \"",       // trailing space
++             "-n a/.B -e cli_params \"-cart\t'{file.storagepath}'\"",       // a tab between arguments
++             "-n a/.B -e cli_params \"\"",                                  // empty
++         }) {
++        SCOPED_TRACE(t);
++        toks = {"stale"};
++        EXPECT_FALSE(buildLaunchIntent(t, "", v, toks));
++        EXPECT_TRUE(toks.empty());
++    }
++    // The extra launch args follow the same rules.
++    EXPECT_FALSE(buildLaunchIntent("-n a/.B", "-e cli_params \"-cart {file.path}\"", v, toks));
++    ASSERT_TRUE(buildLaunchIntent("-n a/.B", "-e cli_params \"-cart '{file.path}'\"", v, toks));
++    EXPECT_EQ(mame4droidSplit(toks.back()), (std::vector<std::string>{"-cart", "/sdcard/ROMs/coco/a.ccc"}));
++}
++
++TEST(NanoLaunchQuoted, EscapedQuoteAndLiteralText) {
++    LaunchVars v;
++    v.filePath = "/sdcard/ROMs/oric/Zorgons Revenge.tap";
++    std::vector<std::string> toks;
++    ASSERT_TRUE(buildLaunchIntent(
++        "-n a/.B -e cli_params \"-autoboot_delay '4' -autoboot_command 'cload\\\"\\\"\\n' -cass '{file.storagepath}'\" -d oric1",
++        "", v, toks));
++    ASSERT_EQ(toks.size(), 7u);
++    EXPECT_EQ(toks[4], "-autoboot_delay '4' -autoboot_command 'cload\"\"\\n' -cass '/storage/emulated/0/ROMs/oric/Zorgons Revenge.tap'");
++    EXPECT_EQ(mame4droidSplit(toks[4]),
++              (std::vector<std::string>{"-autoboot_delay", "4", "-autoboot_command", "cload\"\"\\n", "-cass",
++                                        "/storage/emulated/0/ROMs/oric/Zorgons Revenge.tap"}));
++    EXPECT_EQ(toks[6], "oric1");
++    // A '"' inside an unquoted token is still a literal character, as before.
++    ASSERT_TRUE(buildLaunchIntent("-n a/.B -e X a\"b", "", v, toks));
++    EXPECT_EQ(toks.back(), "a\"b");
++    // Text with no placeholder in a quoted token needs no span.
++    ASSERT_TRUE(buildLaunchIntent("-n a/.B -e cli_params \"-ui simple\"", "", v, toks));
++    EXPECT_EQ(toks.back(), "-ui simple");
++}
++
++// What the player is told: the emulator's own limit is not a tab, and a mistake in Launch Args is not the
++// game's name.
++TEST(NanoLaunchQuoted, RefusalSaysWhy) {
++    const struct {
++        const char* tmpl;
++        const char* args;
++        const char* path;
++        LaunchRefusal why;
++    } cases[] = {
++        {kMameTmpl, "", "/sdcard/ROMs/adam/Dragon's Lair (USA).ddp", LaunchRefusal::Quote},
++        {kMameTmpl, "", "/sdcard/ROMs/it's/Game.dsk", LaunchRefusal::Quote},
++        {kMameTmpl, "", "/sdcard/ROMs/adam/A\tB.dsk", LaunchRefusal::Name},
++        {kRaTmpl, "", "/sdcard/ROMs/adam/A\nB.dsk", LaunchRefusal::Name},
++        {kRaTmpl, "-e cli \"-cart {file.path}\"", "/sdcard/ROMs/adam/A.dsk", LaunchRefusal::Template},
++        {kRaTmpl, "-e cli \"-cart", "/sdcard/ROMs/adam/A.dsk", LaunchRefusal::Template},
++        {kRaTmpl, "", "/sdcard/ROMs/adam/Dragon's Lair (USA).dsk", LaunchRefusal::None},   // no limit there
++    };
++    for (const auto& c : cases) {
++        SCOPED_TRACE(c.path);
++        LaunchVars v;
++        v.filePath = c.path;
++        std::vector<std::string> toks;
++        LaunchRefusal why = LaunchRefusal::Template;
++        EXPECT_EQ(buildLaunchIntent(c.tmpl, c.args, v, toks, &why), c.why == LaunchRefusal::None);
++        EXPECT_TRUE(why == c.why) << (int)why;
++    }
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoListMove_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoListMove_test.cpp
+new file mode 100644
+index 00000000000..59d63b919c9
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoListMove_test.cpp
+@@ -0,0 +1,73 @@
++// Whatever points at a game by its place in a list follows the game when the list changes (NanoListMove.h):
++// the lists open in the home, those kept behind the Quick Menu, the option menu. What NanoMenu does with it
++// is played by the host scenarios games_moved_*.jsonl.
++
++#include <gtest/gtest.h>
++
++#include <string>
++#include <vector>
++
++#include "NanoListMove.h"
++
++using android::listmove::highlightedRow;
++using android::listmove::Moved;
++
++namespace {
++
++using List = std::vector<std::string>;
++
++TEST(ListMove, AGameFoundLaterMovesTheOnesAfterIt) {
++    const List before = {"b", "c"}, now = {"a", "b", "c"};
++    const Moved m(before, now);
++    EXPECT_EQ(1, m.of(0));
++    EXPECT_EQ(2, m.of(1));
++    EXPECT_EQ(2, m.highlight(1));
++}
++
++TEST(ListMove, AGameThatLeftIsNoOther) {
++    const List before = {"a", "b", "c"}, now = {"a", "c"};
++    const Moved m(before, now);
++    EXPECT_EQ(0, m.of(0));
++    EXPECT_EQ(-1, m.of(1));   // not "c", which has its place now
++    EXPECT_EQ(1, m.of(2));
++    EXPECT_EQ(1, m.highlight(1));
++}
++
++TEST(ListMove, TheHighlightStaysInAListThatGotShorter) {
++    const List before = {"a", "b", "c"}, one = {"a"}, none;
++    EXPECT_EQ(0, Moved(before, one).highlight(2));
++    EXPECT_EQ(0, Moved(before, none).highlight(2));
++    EXPECT_EQ(-1, Moved(before, none).of(2));
++}
++
++TEST(ListMove, APlaceOutsideTheListIsNoGame) {
++    const List same = {"a", "b"};
++    const Moved m(same, same);
++    EXPECT_EQ(1, m.of(1));
++    EXPECT_EQ(-1, m.of(-1));
++    EXPECT_EQ(-1, m.of(2));
++    EXPECT_EQ(1, m.highlight(7));
++}
++
++TEST(ListMove, ANewOrderMovesEveryGame) {
++    const List before = {"a", "b", "c"}, now = {"c", "a", "b"};   // "c" was starred
++    const Moved m(before, now);
++    EXPECT_EQ(1, m.of(0));
++    EXPECT_EQ(2, m.of(1));
++    EXPECT_EQ(0, m.of(2));
++}
++
++TEST(ListMove, TheRowOfARebuiltList) {
++    const auto self = [](const std::string& row) { return row; };
++    bool found = false;
++    EXPECT_EQ(2, highlightedRow(List{"a", "b", "c"}, self, "c", 1, &found));
++    EXPECT_TRUE(found);
++    EXPECT_EQ(1, highlightedRow(List{"a", "b"}, self, "c", 1, &found));   // gone: as near as it was
++    EXPECT_FALSE(found);
++    EXPECT_EQ(0, highlightedRow(List{"a"}, self, "c", 1));
++    EXPECT_EQ(0, highlightedRow(List{}, self, "c", 1));
++    EXPECT_EQ(1, highlightedRow(List{"", "b"}, self, "", 1, &found));     // a row that names no game
++    EXPECT_FALSE(found);
++}
++
++}  // namespace
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoLocaleCode_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLocaleCode_test.cpp
+new file mode 100644
+index 00000000000..ea326dab7a1
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLocaleCode_test.cpp
+@@ -0,0 +1,77 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// nano/NanoLocaleCode.h: persist.sys.locale to the code of Nano's translation file, for the menu, the
++// CPU Quick Menu and a game's LANG on Linux.
++
++#include "NanoLocaleCode.h"
++
++#include <gtest/gtest.h>
++
++using android::nanolocale::i18nCodeForLocale;
++using android::nanolocale::subtags;
++
++TEST(LocaleCode, TheLanguageIsTheFilesName) {
++    EXPECT_EQ(i18nCodeForLocale("en-US"), "en");
++    EXPECT_EQ(i18nCodeForLocale(""), "en");
++    EXPECT_EQ(i18nCodeForLocale("es-ES"), "es");
++    EXPECT_EQ(i18nCodeForLocale("es"), "es");
++    EXPECT_EQ(i18nCodeForLocale("pt-BR"), "pt");
++    EXPECT_EQ(i18nCodeForLocale("JA-JP"), "ja");
++    EXPECT_EQ(i18nCodeForLocale("es_ES"), "es");        // the POSIX spelling too
++    EXPECT_EQ(i18nCodeForLocale("id-ID"), "id");        // no translation: the caller shows English
++    EXPECT_EQ(i18nCodeForLocale("sr-Latn-RS"), "sr");
++}
++
++TEST(LocaleCode, AndroidsOlderSpellings) {
++    EXPECT_EQ(i18nCodeForLocale("iw-IL"), "he");
++    EXPECT_EQ(i18nCodeForLocale("he-IL"), "he");
++    EXPECT_EQ(i18nCodeForLocale("no-NO"), "nb");
++    EXPECT_EQ(i18nCodeForLocale("nb-NO"), "nb");
++}
++
++// Chinese: the script where one is written, else the region.
++TEST(LocaleCode, ChineseIsSplitByScriptThenRegion) {
++    EXPECT_EQ(i18nCodeForLocale("zh"), "zh-cn");
++    EXPECT_EQ(i18nCodeForLocale("zh-CN"), "zh-cn");
++    EXPECT_EQ(i18nCodeForLocale("zh-SG"), "zh-cn");
++    EXPECT_EQ(i18nCodeForLocale("zh-TW"), "zh-tw");
++    EXPECT_EQ(i18nCodeForLocale("zh-HK"), "zh-tw");
++    EXPECT_EQ(i18nCodeForLocale("zh-MO"), "zh-tw");
++    EXPECT_EQ(i18nCodeForLocale("zh-Hant"), "zh-tw");
++    EXPECT_EQ(i18nCodeForLocale("zh-Hant-TW"), "zh-tw");
++    EXPECT_EQ(i18nCodeForLocale("zh-Hant-HK"), "zh-tw");
++    EXPECT_EQ(i18nCodeForLocale("zh-Hant-CN"), "zh-tw");
++    EXPECT_EQ(i18nCodeForLocale("zh-Hans-CN"), "zh-cn");
++    EXPECT_EQ(i18nCodeForLocale("zh-Hans-HK"), "zh-cn");
++    EXPECT_EQ(i18nCodeForLocale("zh-Hans-MO"), "zh-cn");
++}
++
++// The code names a translation file: no path, no empty language.
++TEST(LocaleCode, OnlyAPlainLanguageComesThrough) {
++    EXPECT_EQ(i18nCodeForLocale("../../etc/passwd"), "en");
++    EXPECT_EQ(i18nCodeForLocale("-ES"), "en");
++    EXPECT_EQ(i18nCodeForLocale("_ES"), "en");
++    EXPECT_EQ(i18nCodeForLocale("e-ES"), "en");
++    EXPECT_EQ(i18nCodeForLocale("english-US"), "en");
++}
++
++TEST(LocaleCode, Subtags) {
++    EXPECT_EQ(subtags("zh-Hant-TW"), (std::vector<std::string>{"zh", "hant", "tw"}));
++    EXPECT_EQ(subtags("es_ES"), (std::vector<std::string>{"es", "es"}));
++    EXPECT_EQ(subtags("de--DE-"), (std::vector<std::string>{"de", "de"}));
++    EXPECT_TRUE(subtags("").empty());
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoLogUrl_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLogUrl_test.cpp
+new file mode 100644
+index 00000000000..eeb7fe9bafd
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLogUrl_test.cpp
+@@ -0,0 +1,42 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// nano/NanoLogUrl.h: nothing of a stream's login or token reaches the log.
++
++#include "NanoLogUrl.h"
++
++#include <gtest/gtest.h>
++
++TEST(NanoLogUrl, KeepsTheSchemeAndTheHost) {
++    EXPECT_EQ("http://tv.example.com", logUrl("http://tv.example.com/live/anna/secret/12.m3u8"));
++    EXPECT_EQ("https://tv.example.com:8443", logUrl("https://tv.example.com:8443/get.php?username=anna&password=secret"));
++    EXPECT_EQ("https://tv.example.com", logUrl("https://tv.example.com?token=secret"));
++    EXPECT_EQ("https://tv.example.com", logUrl("https://tv.example.com#secret"));
++    EXPECT_EQ("http://tv.example.com", logUrl("http://tv.example.com"));
++    EXPECT_EQ("http://[2001:db8::1]:80", logUrl("http://[2001:db8::1]:80/x"));
++}
++
++TEST(NanoLogUrl, DropsTheLogin) {
++    EXPECT_EQ("http://tv.example.com", logUrl("http://anna:secret@tv.example.com/a.ts"));
++    EXPECT_EQ("http://tv.example.com", logUrl("http://anna:se@cret@tv.example.com/a.ts"));
++    EXPECT_EQ("http://tv.example.com", logUrl("http://tv.example.com/a?next=http://anna:secret@x"));
++}
++
++TEST(NanoLogUrl, AFileIsNamedAndAnythingElseIsNot) {
++    EXPECT_EQ("/storage/emulated/0/Music/a b.mp3", logUrl("/storage/emulated/0/Music/a b.mp3"));
++    EXPECT_EQ("(address without a scheme)", logUrl("anna:secret@tv.example.com/a"));
++    EXPECT_EQ("(address without a scheme)", logUrl(""));
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoLowMem_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLowMem_test.cpp
+new file mode 100644
+index 00000000000..30ad197bcea
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLowMem_test.cpp
+@@ -0,0 +1,33 @@
++// NanoLowMem: the low-memory rule (parity item 18, CU-BROWSER): MemTotal parsing and the cutoff.
++#include <gtest/gtest.h>
++
++#include "NanoLowMem.h"
++
++using namespace android::lowmem;
++
++TEST(NanoLowMem, ParsesMemTotal) {
++    EXPECT_EQ(memTotalKb("MemTotal:        1913408 kB\nMemFree: 1 kB\n"), 1913408);
++    EXPECT_EQ(memTotalKb("MemFree: 1 kB\nMemTotal:\t1300000 kB"), 1300000);
++    EXPECT_EQ(memAvailableKb("MemTotal: 1 kB\nMemAvailable: 204800 kB\n"), 204800);
++}
++
++TEST(NanoLowMem, MissingOrBadLine) {
++    EXPECT_EQ(memTotalKb(""), -1);
++    EXPECT_EQ(memTotalKb("MemFree: 1 kB\n"), -1);
++    EXPECT_EQ(memTotalKb("MemTotal: lots kB\n"), -1);
++    EXPECT_EQ(memTotalKb("MemTotal: 1300000\n"), -1);          // no unit
++    EXPECT_EQ(memTotalKb("MemTotal: 1300000 MB\n"), -1);
++    EXPECT_EQ(memTotalKb("MemTotal: -5 kB\n"), -1);
++    EXPECT_EQ(memTotalKb(" MemTotal: 1300000 kB\n"), -1);      // not at a line's start
++    EXPECT_EQ(memTotalKb("MemTotalExtra: 5 kB\n"), -1);
++    EXPECT_EQ(memAvailableKb("MemTotal: 5 kB\n"), -1);
++}
++
++TEST(NanoLowMem, Cutoff) {
++    EXPECT_EQ(kLowMemKb, 1300000);
++    EXPECT_TRUE(lowMemory(1300000));    // Android's cutoff itself is low (Fulguris there)
++    EXPECT_FALSE(lowMemory(1300001));
++    EXPECT_TRUE(lowMemory(1024000));    // the ARC-S
++    EXPECT_FALSE(lowMemory(1913408));   // the ARC-D
++    EXPECT_TRUE(lowMemory(-1));         // unreadable: the safe side
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoM64Library_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoM64Library_test.cpp
+new file mode 100644
+index 00000000000..ee6b6b989f3
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoM64Library_test.cpp
+@@ -0,0 +1,1524 @@
++// M64Plus FZ's game library written by Nano (NanoM64Library, romseed53-3 option (b)): the ROM header and MD5
++// as the app computes them in each byte order, zipped ROMs, Nano's cache, romInfoCache.cfg as the app reads
++// it (fixtures from the owner's own file, build 52), the merge rules and the whole run on a scratch folder.
++
++#include <gtest/gtest.h>
++
++#include <ctype.h>
++#include <stdio.h>
++#include <string.h>
++#include <sys/stat.h>
++#include <sys/time.h>
++#include <unistd.h>
++
++#include <map>
++#include <set>
++#include <string>
++#include <vector>
++
++#include "NanoM64Library.h"
++#include "nano_test_fs.h"
++#include "nano_test_zip.h"
++
++using namespace android;
++using namespace android::nanom64;
++using android::nanoromseed::Folder;
++using android::nanoromseed::Outcome;
++
++namespace {
++
++// The owner's files/romInfoCache.cfg (M64Plus FZ 3.0.335 on the Cube, pulled 2026-12-16): two homebrew
++// games its own scan found in primary:ROMs/n64, both played. No headerName or zipPathUri: written by an
++// older version.
++const char kOwnerCfg[] =
++    "[03AF8F67EE32C964EEEAFE75647A85D2]\n"
++    "goodName=Telocation Gemini\n"
++    "baseName=Telocation Gemini\n"
++    "romPathUri=content://com.android.externalstorage.documents/tree/primary%3AROMs%2Fn64/document/primary%3AROMs%2Fn64%2FTelocation%20Gemini.n64\n"
++    "artPath=/data/user/0/org.mupen64plusae.v3.fzurita/files/CoverArt/dummy\n"
++    "crc=E4928616 B520CB65\n"
++    "countryCode=0\n"
++    "lastPlayed=1733585389\n"
++    "[EB0B4D1541E40103C48C05F7BAA78C41]\n"
++    "goodName=The Swoop 64\n"
++    "baseName=The Swoop 64\n"
++    "romPathUri=content://com.android.externalstorage.documents/tree/primary%3AROMs%2Fn64/document/primary%3AROMs%2Fn64%2FThe%20Swoop%2064.n64\n"
++    "artPath=/data/user/0/org.mupen64plusae.v3.fzurita/files/CoverArt/dummy\n"
++    "crc=83455ED5 961B8D79\n"
++    "countryCode=0\n"
++    "lastPlayed=1733585333\n";
++
++// A cartridge in big-endian (.z64) order: the header the app checks, a name, a country, and filler.
++std::string z64Rom(const std::string& name, uint8_t country, size_t size, uint32_t crc1 = 0x12345678,
++                   uint32_t crc2 = 0x9ABCDEF0) {
++    std::string r(size, '\0');
++    const uint8_t head[4] = {0x80, 0x37, 0x12, 0x40};
++    memcpy(&r[0], head, 4);
++    for (int i = 0; i < 4; i++) {
++        r[0x10 + i] = (char)(crc1 >> (24 - 8 * i));
++        r[0x14 + i] = (char)(crc2 >> (24 - 8 * i));
++    }
++    for (size_t i = 0; i < 20; i++) r[0x20 + i] = i < name.size() ? name[i] : ' ';
++    r[0x3E] = (char)country;
++    for (size_t i = 0x1000; i < size; i++) r[i] = (char)((i * 2654435761u) >> 13);
++    return r;
++}
++std::string toV64(std::string r) {
++    for (size_t i = 0; i + 1 < r.size(); i += 2) std::swap(r[i], r[i + 1]);
++    return r;
++}
++std::string toN64(std::string r) {
++    for (size_t i = 0; i + 3 < r.size(); i += 4) { std::swap(r[i], r[i + 3]); std::swap(r[i + 1], r[i + 2]); }
++    return r;
++}
++std::string upper(std::string s) {
++    for (auto& c : s) c = (char)toupper((unsigned char)c);
++    return s;
++}
++std::string md5Of(const std::string& z64) { return upper(RomMd5::plain(z64)); }
++
++bool put(const std::string& path, const std::string& bytes) { return nanotest::writeFile(path, bytes.data(), bytes.size()); }
++std::string get(const std::string& path) {
++    std::string s;
++    FILE* f = fopen(path.c_str(), "rb");
++    if (!f) return s;
++    char b[65536];
++    size_t n;
++    while ((n = fread(b, 1, sizeof(b), f)) > 0) s.append(b, n);
++    fclose(f);
++    return s;
++}
++std::string zipOf(const std::vector<nanotest::ZipMember>& m) {
++    const std::vector<uint8_t> z = nanotest::makeZip(m);
++    return std::string(z.begin(), z.end());
++}
++nanotest::ZipMember member(const std::string& name, const std::string& data, int method) {
++    nanotest::ZipMember m;
++    m.name = name;
++    m.data.assign(data.begin(), data.end());
++    m.method = method;
++    return m;
++}
++Scan scanOf(const std::string& path) {
++    Scan s;
++    EXPECT_TRUE(scanFile(path, nullptr, &s)) << path;
++    return s;
++}
++
++}  // namespace
++
++// ---- the header and the MD5 ----
++
++TEST(M64Header, TheSameGameInEveryByteOrder) {
++    const std::string z = z64Rom("SUPER MARIO 64", 0x45, 3 * (1u << 20) + 4096);
++    for (const std::string& bytes : {z, toV64(z), toN64(z)}) {
++        const Header h = parseHeader((const uint8_t*)bytes.data(), bytes.size());
++        EXPECT_TRUE(h.valid);
++        EXPECT_FALSE(h.ndd);
++        EXPECT_EQ("12345678 9ABCDEF0", h.crc);
++        EXPECT_EQ("SUPER MARIO 64", h.name);   // the spaces after it trimmed
++        EXPECT_EQ(69, h.country);              // 'E' USA, Byte.toString
++        // The MD5 the app keys the game by: of the .z64 bytes whatever the file's order, upper-case.
++        RomMd5 m;
++        m.update((const uint8_t*)bytes.data(), bytes.size());
++        EXPECT_EQ(md5Of(z), m.finish());
++    }
++    // Fed in any pieces: the same.
++    RomMd5 m;
++    const std::string v = toV64(z);
++    for (size_t at = 0; at < v.size(); at += 777777) m.update((const uint8_t*)v.data() + at, std::min<size_t>(777777, v.size() - at));
++    EXPECT_EQ(md5Of(z), m.finish());
++    EXPECT_EQ("d41d8cd98f00b204e9800998ecf8427e", RomMd5::plain(""));
++    EXPECT_EQ("900150983cd24fb0d6963f7d28e17f72", RomMd5::plain("abc"));
++}
++
++// MD5s worked out apart from RomMd5: FileUtil.computeMd5's loop (1 MiB reads into one reused array, swapped
++// in place) re-done in Python with hashlib (scratchpad m64fx/md5ref.py, review53 m64seed53). A .v64 of odd
++// length and an .n64 not a whole number of words: the app's swap takes a byte left in its array from the
++// read before (or a 0 on the first), so the MD5 is not the .z64's.
++TEST(M64Header, Md5sAnIndependentReferenceWorkedOut) {
++    auto fileMd5 = [](const std::string& bytes) {
++        nanotest::TempDir t("m64md5");
++        const std::string p = t / "rom";
++        EXPECT_TRUE(put(p, bytes));
++        Scan s;
++        EXPECT_TRUE(scanFile(p, nullptr, &s));
++        return s.items.size() == 1 ? s.items[0].md5 : std::string();
++    };
++    const std::string even = z64Rom("SUPER MARIO 64", 0x45, 3 * (1u << 20) + 4096);
++    for (const std::string& b : {even, toV64(even), toN64(even)}) EXPECT_EQ("CA4BB9852C473864C2E1AAAE5D758F42", fileMd5(b));
++    const std::string odd = z64Rom("ODD V64", 0x45, 2 * (1u << 20) + 0x1000 + 3);
++    EXPECT_EQ("D41002F7AA8C4230D3F22139817F84E7", fileMd5(toV64(odd)));
++    EXPECT_EQ("316BF32FA5520C82F1D614357E2FEBBF", fileMd5(odd));
++    const std::string n2 = z64Rom("SHORT N64", 0x50, (1u << 20) + 0x1000 + 2);
++    EXPECT_EQ("F938B272B966C996B08FE5836109691B", fileMd5(toN64(n2)));
++    EXPECT_EQ("9D3B6FE071957EFBCD35C112B5BDEF3B", fileMd5(n2));
++    EXPECT_EQ("B2F4BEF28D3C809947A958EF6D686D3C", fileMd5(toV64(z64Rom("SMALL V64", 0x4a, 0x2001))));
++}
++
++TEST(M64Header, CountryCodesAsTheAppWritesThem) {
++    struct { uint8_t b; int code; } cases[] = {{0x45, 69}, {0x4a, 74}, {0x50, 80}, {0x58, 88}, {0x00, 0}, {0x07, 7},
++                                               {0xFF, -1}, {0x70, 112}, {0x37, -1}, {0x99, -1}, {0x55, 85}};
++    for (const auto& c : cases) {
++        const std::string z = z64Rom("X", c.b, 0x1000);
++        EXPECT_EQ(c.code, parseHeader((const uint8_t*)z.data(), z.size()).country) << (int)c.b;
++    }
++}
++
++TEST(M64Header, NamesAsJavaReadsThem) {
++    // ASCII: the spaces and NULs at the ends go, inside they stay.
++    const uint8_t a[20] = {' ', 'Z', 'E', 'L', 'D', 'A', ' ', ' ', 'M', 'A', 'J', 'O', 'R', 'A', 0, 0, 0, 0, 0, 0};
++    EXPECT_EQ("ZELDA  MAJORA", javaString(a, 20));
++    // Shift-JIS half-width katakana (a Japanese cartridge): each byte one U+FFFD.
++    const uint8_t sj[6] = {0xC4, 0xDE, 0xD7, 'A', 0xB4, 0x20};
++    EXPECT_EQ("\xEF\xBF\xBD\xEF\xBF\xBD\xEF\xBF\xBD" "A\xEF\xBF\xBD", javaString(sj, 6));
++    // Valid UTF-8 stays; a sequence cut short is one U+FFFD; an overlong form is two.
++    const uint8_t u[] = {0xC3, 0xA9, 'x', 0xE3, 0x81, 'y', 0xC0, 0xAF};
++    EXPECT_EQ("\xC3\xA9x\xEF\xBF\xBDy\xEF\xBF\xBD\xEF\xBF\xBD", javaString(u, sizeof(u)));
++    EXPECT_EQ("", javaString((const uint8_t*)"\0\0  ", 4));
++}
++
++TEST(M64Header, DisksShortFilesAndOthers) {
++    // A 64DD disk (Japan): no name, country from its first bytes.
++    std::string d(0x1000, '\0');
++    const uint8_t id[4] = {0xe8, 0x48, 0xd3, 0x16};
++    memcpy(&d[0], id, 4);
++    d[4] = 0x10;
++    for (int i : {0x18, 0x19, 0x1a, 0x1b, 0xe6, 0xe7}) d[i] = (char)0xff;
++    const Header h = parseHeader((const uint8_t*)d.data(), d.size());
++    EXPECT_TRUE(h.ndd);
++    EXPECT_FALSE(h.valid);
++    EXPECT_EQ(74, h.country);
++    EXPECT_EQ("", h.name);
++    // The disk pattern with an ID the app does not know: no disk, region unknown, and no name either
++    // (RomHeader sets tempName = "" for the pattern whatever the ID; review53 m64seed53).
++    std::string u = d;
++    for (int i = 0; i < 4; i++) u[i] = (char)(0x11 * (i + 1));
++    for (size_t i = 0; i < 20; i++) u[0x20 + i] = 'N';
++    const Header hu = parseHeader((const uint8_t*)u.data(), u.size());
++    EXPECT_FALSE(hu.ndd);
++    EXPECT_EQ(-1, hu.country);
++    EXPECT_EQ("", hu.name);
++    // Shorter than the header the app reads: no ROM.
++    const std::string z = z64Rom("TINY", 0x45, 0x1000);
++    EXPECT_FALSE(parseHeader((const uint8_t*)z.data(), kHeaderSize - 1).valid);
++    const std::string junk(0x1000, 'x');
++    EXPECT_FALSE(parseHeader((const uint8_t*)junk.data(), junk.size()).valid);
++}
++
++// ---- files ----
++
++TEST(M64Scan, RomFilesZipsAndTheRest) {
++    nanotest::TempDir t("m64scan");
++    const std::string z = z64Rom("ROM ONE", 0x45, 2 * (1u << 20));
++    ASSERT_TRUE(put(t / "a.z64", z));
++    ASSERT_TRUE(put(t / "b.v64", toV64(z)));
++    ASSERT_TRUE(put(t / "c.n64", toN64(z)));
++    for (const char* n : {"a.z64", "b.v64", "c.n64"}) {
++        const Scan s = scanOf(t / n);
++        EXPECT_EQ('R', s.kind) << n;
++        ASSERT_EQ(1u, s.items.size());
++        EXPECT_EQ(md5Of(z), s.items[0].md5) << n;
++        EXPECT_EQ("", s.items[0].entry);
++    }
++    ASSERT_TRUE(put(t / "readme.txt", std::string(500, 'r')));
++    EXPECT_EQ('N', scanOf(t / "readme.txt").kind);
++    ASSERT_TRUE(put(t / "short.z64", z.substr(0, 100)));
++    EXPECT_EQ('N', scanOf(t / "short.z64").kind);
++    std::string sevenZ(300, '\0');
++    const uint8_t m7[4] = {0x7a, 0x37, 0xaf, 0xbc};
++    memcpy(&sevenZ[0], m7, 4);
++    ASSERT_TRUE(put(t / "game.7z", sevenZ));
++    EXPECT_EQ('U', scanOf(t / "game.7z").kind);   // left to the app's own scan
++    // A link is not followed.
++    ASSERT_EQ(0, symlink((t / "a.z64").c_str(), (t / "link.z64").c_str()));
++    Scan s;
++    EXPECT_FALSE(scanFile(t / "link.z64", nullptr, &s));
++}
++
++TEST(M64Scan, ZippedRoms) {
++    nanotest::TempDir t("m64zip");
++    const std::string one = z64Rom("ZIPPED ONE", 0x50, (1u << 20) + 8);
++    const std::string two = z64Rom("ZIPPED TWO", 0x4a, 300000);
++    // Stored and deflated, a v64 inside, a folder in the name, a text file first.
++    ASSERT_TRUE(put(t / "set.zip", zipOf({member("readme.txt", "hello", 8), member("roms/One (Europe).z64", one, 8),
++                                          member("Two (Japan).v64", toV64(two), 0)})));
++    const Scan s = scanOf(t / "set.zip");
++    EXPECT_EQ('Z', s.kind);
++    ASSERT_EQ(2u, s.items.size());
++    EXPECT_EQ("One (Europe).z64", s.items[0].entry);   // the entry's file name, as new File(name).getName()
++    EXPECT_EQ(md5Of(one), s.items[0].md5);
++    EXPECT_EQ(80, s.items[0].header.country);
++    EXPECT_EQ("Two (Japan).v64", s.items[1].entry);
++    EXPECT_EQ(md5Of(two), s.items[1].md5);
++    EXPECT_EQ("ZIPPED TWO", s.items[1].header.name);
++    // Ten entries in a row that are no ROM end the look (cacheZipFast's chances).
++    std::vector<nanotest::ZipMember> many;
++    for (int i = 0; i < 10; i++) many.push_back(member("note" + std::to_string(i) + ".txt", "x", 0));
++    many.push_back(member("late.z64", one, 0));
++    ASSERT_TRUE(put(t / "late.zip", zipOf(many)));
++    const Scan late = scanOf(t / "late.zip");
++    EXPECT_EQ('Z', late.kind);
++    EXPECT_TRUE(late.items.empty());
++    many.erase(many.begin());   // nine: found
++    ASSERT_TRUE(put(t / "nine.zip", zipOf(many)));
++    EXPECT_EQ(1u, scanOf(t / "nine.zip").items.size());
++    // An encrypted entry: the app's reader gives up; Nano leaves the zip to it.
++    std::string enc = zipOf({member("a.z64", one, 0)});
++    const size_t eocd = enc.size() - 22;
++    const uint32_t cdOff = (uint8_t)enc[eocd + 16] | (uint8_t)enc[eocd + 17] << 8 | (uint8_t)enc[eocd + 18] << 16 |
++                           (uint32_t)(uint8_t)enc[eocd + 19] << 24;
++    enc[cdOff + 8] |= 1;
++    ASSERT_TRUE(put(t / "enc.zip", enc));
++    EXPECT_EQ('U', scanOf(t / "enc.zip").kind);
++    // Not a zip after all (a cut file): left to the app.
++    const std::string cut = zipOf({member("a.z64", one, 0)});
++    ASSERT_TRUE(put(t / "cut.zip", cut.substr(0, cut.size() - 30)));
++    EXPECT_EQ('U', scanOf(t / "cut.zip").kind);
++}
++
++TEST(M64Scan, StopsWhenAGameComesToTheFront) {
++    nanotest::TempDir t("m64stop");
++    ASSERT_TRUE(put(t / "big.z64", z64Rom("BIG", 0x45, 4u << 20)));
++    int calls = 0;
++    Scan s;
++    EXPECT_FALSE(scanFile(t / "big.z64", [&] { return ++calls > 2; }, &s));
++    EXPECT_TRUE(s.items.empty());
++}
++
++TEST(M64Cache, ReadBackAsWritten) {
++    Cache c;
++    CacheEntry rom;
++    rom.size = 8388608;
++    rom.mtime = 1765900000123456789ll;
++    rom.scan.kind = 'R';
++    Item it;
++    it.md5 = "03AF8F67EE32C964EEEAFE75647A85D2";
++    it.header.crc = "E4928616 B520CB65";
++    it.header.country = -1;
++    it.header.valid = true;
++    it.header.name = "TELOCATION\tGEMINI \xEF\xBF\xBD";
++    rom.scan.items.push_back(it);
++    c["/storage/emulated/0/ROMs/n64/Telocation Gemini.n64"] = rom;
++    CacheEntry zip = rom;
++    zip.scan.kind = 'Z';
++    zip.scan.items[0].entry = "Game (USA).z64";
++    zip.scan.items.push_back(zip.scan.items[0]);
++    zip.scan.items[1].header.ndd = true;
++    zip.scan.items[1].header.valid = false;
++    c["/storage/1A2B-3C4D/ROMs/n64/Set.zip"] = zip;
++    CacheEntry none;
++    none.size = 3;
++    c["/storage/emulated/0/ROMs/n64/notes.txt"] = none;
++    const Cache back = parseCache(cacheText(c));
++    ASSERT_EQ(3u, back.size());
++    EXPECT_EQ(cacheText(c), cacheText(back));
++    const auto& b = back.at("/storage/1A2B-3C4D/ROMs/n64/Set.zip");
++    EXPECT_EQ(rom.mtime, b.mtime);
++    EXPECT_EQ("Game (USA).z64", b.scan.items[1].entry);
++    EXPECT_TRUE(b.scan.items[1].header.ndd);
++    EXPECT_EQ(it.header.name, b.scan.items[0].header.name);
++    // A damaged line is dropped, the rest kept.
++    EXPECT_EQ(3u, parseCache(cacheText(c) + "garbage\tline\n").size());
++}
++
++// ---- romInfoCache.cfg ----
++
++TEST(M64Cfg, TheOwnersFileAsTheAppReadsIt) {
++    std::vector<Section> s;
++    std::string why;
++    ASSERT_TRUE(parseCfg(kOwnerCfg, &s, &why)) << why;
++    ASSERT_EQ(3u, s.size());   // the part before the first section, then two games
++    EXPECT_EQ("03AF8F67EE32C964EEEAFE75647A85D2", s[1].name);
++    EXPECT_EQ("Telocation Gemini", cfgValue(s[1], "goodName"));
++    EXPECT_EQ("1733585389", cfgValue(s[1], "lastPlayed"));
++    EXPECT_EQ("0", cfgValue(s[2], "countryCode"));
++    EXPECT_EQ("", cfgValue(s[2], "headerName"));
++    EXPECT_EQ(kOwnerCfg, cfgText(s));
++    // The URI the app wrote is the one Nano writes for the same file.
++    EXPECT_EQ(cfgValue(s[1], "romPathUri"), documentUri(Folder{"primary", "ROMs/n64"}, "Telocation Gemini.n64"));
++    Folder f;
++    ASSERT_TRUE(documentOf(cfgValue(s[2], "romPathUri"), &f));
++    EXPECT_EQ("primary", f.volume);
++    EXPECT_EQ("ROMs/n64/The Swoop 64.n64", f.rel);
++    EXPECT_EQ(gameKey("/storage/emulated/0/ROMs/n64/The Swoop 64.n64"), gameKey(f));
++    EXPECT_EQ(gameKey("/sdcard/roms/N64/the swoop 64.n64"), gameKey(f));
++}
++
++// One game, whichever of storage's names its path is under (platform/seams/StorageNames.h).
++TEST(M64GameKey, EveryNameOfAFolderIsOneKey) {
++    const std::string internal = gameKey("/storage/emulated/0/ROMs/n64/A.z64");
++    EXPECT_EQ("primary:roms/n64/a.z64", internal);
++    for (const char* p : {"/data/media/0/ROMs/n64/A.z64", "/sdcard/ROMs/n64/A.z64",
++                          "/storage/self/primary/ROMs/n64/A.z64"})
++        EXPECT_EQ(internal, gameKey(p)) << p;
++    const std::string card = gameKey("/storage/1A2B-3C4D/ROMs/n64/A.z64");
++    EXPECT_EQ("1a2b-3c4d:roms/n64/a.z64", card);
++    EXPECT_EQ(card, gameKey("/mnt/media_rw/1A2B-3C4D/ROMs/n64/A.z64"));
++    EXPECT_EQ("", gameKey("/mnt/media_rw/1A2B-3C4D"));   // a volume's root is no game
++    EXPECT_EQ("", gameKey("/sdcard"));
++}
++
++TEST(M64Cfg, ValuesAndLinesTheReaderStopsAt) {
++    std::vector<Section> s;
++    std::string why;
++    // The last of a key counts; spaces around are trimmed; an empty value is none; comments are kept.
++    ASSERT_TRUE(parseCfg("# made by hand\n[A]\n crc = 1 \ncrc=2\nbaseName=\n; x\n\n[ B ]\nk=v=w\n", &s, &why)) << why;
++    ASSERT_EQ(3u, s.size());
++    EXPECT_EQ("2", cfgValue(s[1], "crc"));
++    EXPECT_EQ("", cfgValue(s[1], "baseName"));
++    EXPECT_EQ("B", s[2].name);
++    EXPECT_EQ("v=w", cfgValue(s[2], "k"));
++    for (const char* bad : {"[A]\ngoodName\n", "[A]\n=v\n", "[A]\n [\n", "[]\n", "[ ]\n", "[A\n", "[A]\nx\rcrc=1\n"}) {
++        EXPECT_FALSE(parseCfg(bad, &s, &why)) << bad;
++        EXPECT_FALSE(why.empty());
++    }
++    // CRLF line ends are read as the app's reader does.
++    ASSERT_TRUE(parseCfg("[A]\r\ncrc=1\r\n", &s, &why));
++    EXPECT_EQ("1", cfgValue(s[1], "crc"));
++}
++
++TEST(M64Names, FromEsdeOrTheFileName) {
++    std::string g, b;
++    namesFor("Super Mario 64", "Super Mario 64 (USA).z64", &g, &b);
++    EXPECT_EQ("Super Mario 64", g);
++    EXPECT_EQ("Super Mario 64", b);
++    namesFor("", "Legend of Zelda, The - Ocarina of Time (USA) (Rev 2) [!].z64", &g, &b);
++    EXPECT_EQ("Legend of Zelda, The - Ocarina of Time (USA) (Rev 2)", g);
++    EXPECT_EQ("Legend of Zelda, The - Ocarina of Time", b);
++    namesFor("Wave Race 64 (Shindou Edition)", "x.z64", &g, &b);
++    EXPECT_EQ("Wave Race 64 (Shindou Edition)", g);
++    EXPECT_EQ("Wave Race 64", b);
++    namesFor(" Line\none ", "x.z64", &g, &b);
++    EXPECT_EQ("Line one", g);   // one line, trimmed
++    namesFor("", "(Proto).n64", &g, &b);
++    EXPECT_EQ("(Proto)", g);
++    EXPECT_EQ("(Proto)", b);
++    namesFor("", "noext", &g, &b);
++    EXPECT_EQ("noext", g);
++}
++
++// ---- the merge ----
++
++namespace {
++
++Want want(const std::string& z64, const std::string& file, const std::string& title = std::string()) {
++    Want w;
++    w.md5 = md5Of(z64);
++    namesFor(title, file, &w.goodName, &w.baseName);
++    w.romPathUri = documentUri(Folder{"primary", "ROMs/n64"}, file);
++    const Header h = parseHeader((const uint8_t*)z64.data(), z64.size());
++    w.crc = h.crc;
++    w.headerName = h.name;
++    w.countryCode = std::to_string(h.country);
++    w.artName = "thimsy_" + w.md5 + ".png";
++    return w;
++}
++
++const std::string kArt = kAppArtDir;
++
++Section section(const std::string& text, const std::string& md5) {
++    std::vector<Section> s;
++    std::string why;
++    EXPECT_TRUE(parseCfg(text, &s, &why)) << why;
++    for (const auto& x : s)
++        if (x.name == md5) return x;
++    return Section();
++}
++
++}  // namespace
++
++TEST(M64Merge, NewGamesJoinTheOwnersAndTheirsAreKept) {
++    const std::string mario = z64Rom("SUPER MARIO 64", 0x45, 0x2000);
++    const Want w = want(mario, "Super Mario 64 (USA).z64", "Super Mario 64");
++    auto never = [](const Section&) { return false; };
++    MergeOut m = merge(kOwnerCfg, false, {w}, Record(), never, kArt);
++    EXPECT_EQ(1, m.added);
++    // The owner's two games, byte for byte, then Nano's.
++    ASSERT_EQ(0u, m.text.find(kOwnerCfg));
++    const std::string added = m.text.substr(strlen(kOwnerCfg));
++    EXPECT_EQ("[" + w.md5 + "]\n"
++              "goodName=Super Mario 64\n"
++              "baseName=Super Mario 64\n"
++              "romPathUri=content://com.android.externalstorage.documents/tree/primary%3AROMs%2Fn64/document/"
++              "primary%3AROMs%2Fn64%2FSuper%20Mario%2064%20(USA).z64\n"
++              "artPath=/data/user/0/org.mupen64plusae.v3.fzurita/files/CoverArt/thimsy_" + w.md5 + ".png\n"
++              "crc=12345678 9ABCDEF0\n"
++              "headerName=SUPER MARIO 64\n"
++              "countryCode=69\n",
++              added);
++    ASSERT_EQ(1u, m.record.size());
++    EXPECT_EQ('W', m.record.at(w.md5).state);
++    // Again: nothing changes.
++    MergeOut again = merge(m.text, false, {w}, m.record, never, kArt);
++    EXPECT_EQ(m.text, again.text);
++    EXPECT_EQ(0, again.added + again.updated + again.removed);
++    // A game of the app's own (its MD5) is never written over, even when Nano knows a better name.
++    Want theirs = w;
++    theirs.md5 = "03AF8F67EE32C964EEEAFE75647A85D2";
++    theirs.romPathUri = documentUri(Folder{"primary", "ROMs/n64"}, "Telocation Gemini.n64");
++    theirs.goodName = "Better Name";
++    MergeOut kept = merge(kOwnerCfg, false, {theirs}, Record(), never, kArt);
++    EXPECT_EQ(kOwnerCfg, kept.text);
++    ASSERT_EQ(1u, kept.record.size());
++    EXPECT_EQ('A', kept.record.at(theirs.md5).state);   // noted as the app's, with nothing of Nano's
++    EXPECT_EQ("", kept.record.at(theirs.md5).fp);
++    // Nor added twice under another MD5 when the app lists the same file (a zipped .v64's MD5 may differ).
++    theirs.md5 = "11111111111111111111111111111111";
++    kept = merge(kOwnerCfg, false, {theirs}, Record(), never, kArt);
++    EXPECT_EQ(kOwnerCfg, kept.text);
++}
++
++TEST(M64Merge, NanosSectionsFollowTheFileAndKeepWhatTheAppAdded) {
++    const std::string mario = z64Rom("SUPER MARIO 64", 0x45, 0x2000);
++    auto never = [](const Section&) { return false; };
++    Want w = want(mario, "Super Mario 64 (USA).z64");
++    MergeOut m = merge("", true, {w}, Record(), never, kArt);
++    // The app plays it: lastPlayed added (its save rewrites the file in its own order).
++    std::string played = m.text + "lastPlayed=1765900000\n";
++    Record rec = m.record;
++    // ES-DE's name arrives, and the file moved to a subfolder: Nano's section follows, lastPlayed stays.
++    w.goodName = w.baseName = "Super Mario 64";
++    w.romPathUri = documentUri(Folder{"primary", "ROMs/n64"}, "Nintendo/Super Mario 64 (USA).z64");
++    MergeOut u = merge(played, false, {w}, rec, never, kArt);
++    EXPECT_EQ(1, u.updated);
++    const Section s = section(u.text, w.md5);
++    EXPECT_EQ("Super Mario 64", cfgValue(s, "goodName"));
++    EXPECT_EQ(w.romPathUri, cfgValue(s, "romPathUri"));
++    EXPECT_EQ("1765900000", cfgValue(s, "lastPlayed"));
++    EXPECT_EQ(fingerprint(s), u.record.at(w.md5).fp);
++    // The user picks a cover in the app (artPath changed): the section is theirs from now on.
++    std::string picked = u.text;
++    const std::string art = "artPath=" + kArt + "/thimsy_" + w.md5 + ".png";
++    picked.replace(picked.find(art), art.size(), "artPath=" + kArt + "/my cover.jpg");
++    w.goodName = "Another Name";
++    MergeOut mine = merge(picked, false, {w}, u.record, never, kArt);
++    EXPECT_EQ(picked, mine.text);
++    EXPECT_EQ('A', mine.record.at(w.md5).state);
++    // And never removed by Nano, even when its file is gone.
++    MergeOut gone = merge(picked, false, {}, mine.record, [](const Section&) { return true; }, kArt);
++    EXPECT_EQ(picked, gone.text);
++}
++
++TEST(M64Merge, WhatTheAppRemovedStaysRemovedAndGoneFilesGo) {
++    const std::string a = z64Rom("GAME A", 0x45, 0x2000), b = z64Rom("GAME B", 0x50, 0x2000, 1, 2);
++    const Want wa = want(a, "A.z64"), wb = want(b, "B.z64");
++    auto never = [](const Section&) { return false; };
++    MergeOut m = merge(kOwnerCfg, false, {wa, wb}, Record(), never, kArt);
++    ASSERT_EQ(2, m.added);
++    m.record[wa.md5].artSig = "/sdcard/ES-DE/downloaded_media/n64/covers/A.png|1|2";   // Nano copied A's cover
++    // "Remove from library" on A in the app.
++    std::vector<Section> s;
++    std::string why;
++    ASSERT_TRUE(parseCfg(m.text, &s, &why));
++    std::vector<Section> left;
++    for (const auto& x : s)
++        if (x.name != wa.md5) left.push_back(x);
++    const std::string removed = cfgText(left);
++    MergeOut r = merge(removed, false, {wa, wb}, m.record, never, kArt);
++    EXPECT_EQ(removed, r.text);   // not added back
++    EXPECT_EQ('X', r.record.at(wa.md5).state);
++    EXPECT_EQ((std::vector<std::string>{wa.artName}), r.artGone);   // Nano's copy of its cover goes too
++    MergeOut r2 = merge(removed, false, {wa, wb}, r.record, never, kArt);
++    EXPECT_EQ(removed, r2.text);
++    // B's file is gone: Nano's section goes; the owner's games stay whatever the check says.
++    MergeOut g = merge(removed, false, {}, r2.record, [](const Section&) { return true; }, kArt);
++    EXPECT_EQ(1, g.removed);
++    EXPECT_EQ(std::string(kOwnerCfg), g.text);
++    EXPECT_EQ(0u, g.record.count(wb.md5));
++    // Not gone (a card that is out): kept.
++    MergeOut k = merge(removed, false, {}, r2.record, never, kArt);
++    EXPECT_EQ(removed, k.text);
++    // The app's data cleared (no file): everything is added again, the record forgotten.
++    MergeOut fresh = merge("", true, {wa, wb}, r2.record, never, kArt);
++    EXPECT_EQ(2, fresh.added);
++    EXPECT_EQ('W', fresh.record.at(wa.md5).state);
++}
++
++TEST(M64Merge, SeveralOfNanosGamesGoneAtOnceAreAddedAgain) {
++    // Not the user's "Remove from library" (one game at a time): a stale save by the app, its "clear gallery",
++    // its own scan without the grant, a save cut short. One gone stays gone; two or more come back.
++    const std::string a = z64Rom("GAME A", 0x45, 0x2000), b = z64Rom("GAME B", 0x50, 0x2000, 1, 2),
++                      c = z64Rom("GAME C", 0x4a, 0x2000, 3, 4);
++    const Want wa = want(a, "A.z64"), wb = want(b, "B.z64"), wc = want(c, "C.z64");
++    auto never = [](const Section&) { return false; };
++    MergeOut m = merge(kOwnerCfg, false, {wa, wb, wc}, Record(), never, kArt);
++    ASSERT_EQ(3, m.added);
++    m.record[wb.md5].artSig = "/media/b.png|1|2";   // Nano copied B's cover
++    // The file back to the owner's two games only (all three of Nano's gone).
++    MergeOut r = merge(kOwnerCfg, false, {wa, wb, wc}, m.record, never, kArt);
++    EXPECT_TRUE(r.reset);
++    EXPECT_EQ(3, r.added);
++    EXPECT_EQ(m.text, r.text);
++    EXPECT_EQ('W', r.record.at(wa.md5).state);
++    EXPECT_EQ("/media/b.png|1|2", r.record.at(wb.md5).artSig);   // its cover is still Nano's
++    EXPECT_TRUE(r.artGone.empty());
++    // Two of three gone: the same.
++    std::vector<Section> s;
++    std::string why;
++    ASSERT_TRUE(parseCfg(m.text, &s, &why));
++    std::vector<Section> onlyC;
++    for (const auto& x : s)
++        if (x.name != wa.md5 && x.name != wb.md5) onlyC.push_back(x);
++    MergeOut r2 = merge(cfgText(onlyC), false, {wa, wb, wc}, m.record, never, kArt);
++    EXPECT_TRUE(r2.reset);
++    EXPECT_EQ(2, r2.added);
++    // A game gone for good with no file now: forgotten, Nano's copy of its cover goes.
++    MergeOut r3 = merge(kOwnerCfg, false, {wa, wc}, m.record, never, kArt);
++    EXPECT_EQ(2, r3.added);
++    EXPECT_EQ(0u, r3.record.count(wb.md5));
++    EXPECT_EQ((std::vector<std::string>{wb.artName}), r3.artGone);
++}
++
++TEST(M64Merge, ASectionTheAppTookOverLetsNanosCoverGoOnlyWhenItNamesAnother) {
++    const std::string a = z64Rom("GAME A", 0x45, 0x2000);
++    Want w = want(a, "A.z64");
++    auto never = [](const Section&) { return false; };
++    MergeOut m = merge("", true, {w}, Record(), never, kArt);
++    m.record[w.md5].artSig = "/media/a.png|1|2";
++    // The app's single-file scan rewrote it with its own cover: Nano's copy is not used any more.
++    std::string theirs = m.text;
++    const std::string art = "artPath=" + kArt + "/thimsy_" + w.md5 + ".png";
++    theirs.replace(theirs.find(art), art.size(), "artPath=" + kArt + "/Game A.png");
++    MergeOut t = merge(theirs, false, {w}, m.record, never, kArt);
++    EXPECT_EQ('A', t.record.at(w.md5).state);
++    EXPECT_EQ((std::vector<std::string>{w.artName}), t.artGone);
++    // Only the name changed by the user (the cover still Nano's file): the cover stays.
++    std::string renamed = m.text;
++    renamed.replace(renamed.find("goodName=A"), 10, "goodName=My A");
++    MergeOut k = merge(renamed, false, {w}, m.record, never, kArt);
++    EXPECT_EQ('A', k.record.at(w.md5).state);
++    EXPECT_TRUE(k.artGone.empty());
++}
++
++TEST(M64Merge, APendingRecordAfterAWriteThatDidOrDidNotHappen) {
++    const std::string a = z64Rom("GAME A", 0x45, 0x2000), b = z64Rom("GAME B", 0x50, 0x2000, 1, 2);
++    Want wa = want(a, "A.z64");
++    const Want wb = want(b, "B.z64");
++    auto never = [](const Section&) { return false; };
++    MergeOut first = merge(kOwnerCfg, false, {wa}, Record(), never, kArt);
++    // Next: B added and A renamed; the record saved pending, then the write lost (Nano stopped).
++    wa.goodName = "Game A";
++    MergeOut next = merge(first.text, false, {wa, wb}, first.record, never, kArt);
++    ASSERT_EQ(1, next.added);
++    ASSERT_EQ(1, next.updated);
++    Record pending = parseRecord(recordText(next.record));
++    for (auto& kv : pending) {
++        kv.second.state = 'P';
++        if (kv.first == wa.md5) kv.second.fp += "," + first.record.at(wa.md5).fp;
++    }
++    // Not written: A is still Nano's (its old fingerprint), B is not 'X' but added now.
++    MergeOut lost = merge(first.text, false, {wa, wb}, pending, never, kArt);
++    EXPECT_EQ(1, lost.added);
++    EXPECT_EQ(1, lost.updated);
++    EXPECT_EQ(next.text, lost.text);
++    EXPECT_EQ('W', lost.record.at(wb.md5).state);
++    // Written (the record's final save lost): both Nano's, nothing to do; B removed when its file goes.
++    MergeOut done = merge(next.text, false, {wa, wb}, pending, never, kArt);
++    EXPECT_EQ(next.text, done.text);
++    EXPECT_EQ(0, done.added + done.updated);
++    EXPECT_EQ(fingerprint(section(next.text, wa.md5)), done.record.at(wa.md5).fp);
++    MergeOut g = merge(next.text, false, {wa}, pending, [](const Section&) { return true; }, kArt);
++    EXPECT_EQ(1, g.removed);
++}
++
++// ---- one save folder from Nano's start and from the app's list ----
++
++TEST(M64SaveFolder, TheSameFolderFromNanoAndFromTheAppsList) {
++    // Nano's direct start: GameActivity reads no region (0, "(Demo)") and gets launchHeaderName. The list:
++    // its section's countryCode and headerName (goodName when there is none).
++    auto listFolder = [](const std::string& cfg, const std::string& md5) {
++        const Section s = section(cfg, md5);
++        const std::string h = cfgValue(s, "headerName");
++        return gameDataName(h.empty() ? cfgValue(s, "goodName") : h, std::stoi(cfgValue(s, "countryCode")), md5);
++    };
++    struct Case { std::string name; std::string rom; };
++    std::string sj = z64Rom("", 0x4a, 0x2000);
++    const uint8_t kana[] = {0xC4, 0xDE, 0xD7, 0xB4, 0xD3, 0xDD};   // a Japanese cartridge's half-width katakana
++    memcpy(&sj[0x20], kana, sizeof(kana));
++    std::string blank = z64Rom("", 0x45, 0x2000);   // homebrew: no header name
++    const Case cases[] = {{"USA", z64Rom("SUPER MARIO 64", 0x45, 0x2000)}, {"Japan", sj}, {"blank", blank},
++                          {"slash", z64Rom("F/A-18: \"HORNET\"", 0x50, 0x2000)}};
++    for (const auto& c : cases) {
++        nanotest::TempDir t("m64folder");
++        const std::string p = t / ("rom.z64");
++        ASSERT_TRUE(put(p, toV64(c.rom)));
++        const Scan s = scanOf(p);
++        ASSERT_EQ(1u, s.items.size());
++        const Item& it = s.items[0];
++        EXPECT_EQ("0", listCountry(it)) << c.name;
++        Want w;
++        w.md5 = it.md5;
++        namesFor("", c.name + " (World).z64", &w.goodName, &w.baseName);
++        w.romPathUri = documentUri(Folder{"primary", "ROMs/n64"}, c.name + ".v64");
++        w.crc = it.header.crc;
++        w.headerName = it.header.name;
++        w.countryCode = listCountry(it);
++        const MergeOut m = merge(kOwnerCfg, false, {w}, Record(), [](const Section&) { return false; }, kArt);
++        const std::string nano = gameDataName(launchHeaderName(m.text, it.md5, it.header.name), 0, it.md5);
++        EXPECT_EQ(listFolder(m.text, it.md5), nano) << c.name;
++        EXPECT_EQ(" (Demo) " + it.md5, nano.substr(nano.size() - 8 - it.md5.size())) << c.name;
++    }
++    // The blank header: the list uses the goodName, and so does Nano's start.
++    // The owner's homebrew (the app's own sections, no headerName): Nano's start uses their goodName as the list.
++    EXPECT_EQ("Telocation Gemini", launchHeaderName(kOwnerCfg, "03AF8F67EE32C964EEEAFE75647A85D2", "TELO"));
++    EXPECT_EQ("Telocation Gemini (Demo) 03AF8F67EE32C964EEEAFE75647A85D2",
++              gameDataName("Telocation Gemini", 0, "03AF8F67EE32C964EEEAFE75647A85D2"));
++    // Not in the library: the header's own name.
++    EXPECT_EQ("ZELDA", launchHeaderName(kOwnerCfg, "0123456789ABCDEF0123456789ABCDEF", "ZELDA"));
++    EXPECT_EQ("FA-18 HORNET (E) X", gameDataName("F/A-18: \"HORNET\"", 0x50, "X"));
++    EXPECT_EQ("A (Unknown) X", gameDataName("A", -1, "X"));
++    // Zips and 64DD disks start through the app's list: their region as the header gives it.
++    Item zipped;
++    zipped.entry = "Game (Europe).z64";
++    zipped.header.valid = true;
++    zipped.header.country = 80;
++    EXPECT_EQ("80", listCountry(zipped));
++    Item disk;
++    disk.header.ndd = true;
++    disk.header.country = 74;
++    EXPECT_EQ("74", listCountry(disk));
++}
++
++TEST(M64Merge, ZippedGamesAndRecords) {
++    const std::string z = z64Rom("ZIPPED", 0x45, 0x2000);
++    Want w = want(z, "x");
++    w.romPathUri = "Zipped (USA).z64";
++    w.zipPathUri = documentUri(Folder{"1A2B-3C4D", "ROMs/n64"}, "Zipped (USA).zip");
++    MergeOut m = merge("", true, {w}, Record(), [](const Section&) { return false; }, kArt);
++    const Section s = section(m.text, w.md5);
++    EXPECT_EQ("Zipped (USA).z64", cfgValue(s, "romPathUri"));
++    EXPECT_EQ(w.zipPathUri, cfgValue(s, "zipPathUri"));
++    Record r = m.record;
++    r["0123456789ABCDEF0123456789ABCDEF"] = Owned{'X', "", "", "", false};
++    r[w.md5].artSig = "/a b/c.png|10|20";
++    EXPECT_EQ(recordText(r), recordText(parseRecord(recordText(r))));
++    EXPECT_EQ(2u, parseRecord(recordText(r) + "bad line\n").size());
++}
++
++// ---- the run ----
++
++namespace {
++
++struct Box {
++    nanotest::TempDir t{"m64lib"};
++    std::string data, art, cache, record;
++    std::set<std::string> runningPkgs;
++    bool stopNow = false, failWrite = false, failRead = false, dropFinalRecord = false;
++    std::set<std::string> unreadable;   // files scan cannot read now
++    int writes = 0, scans = 0;
++    std::map<std::string, std::string> backups;
++    std::set<std::string> mountedVols = {"primary", "1A2B-3C4D"};
++
++    Box() {
++        mkdir((t / "primary").c_str(), 0755);
++        mkdir((t / "primary/ROMs").c_str(), 0755);
++        mkdir((t / "primary/ROMs/n64").c_str(), 0755);
++        mkdir((t / "card").c_str(), 0755);
++        mkdir((t / "card/ROMs").c_str(), 0755);
++        mkdir((t / "card/ROMs/n64").c_str(), 0755);
++        mkdir((t / "app").c_str(), 0755);
++        mkdir((t / "media").c_str(), 0755);
++    }
++    std::string n64() { return t / "primary/ROMs/n64"; }
++    std::string cardN64() { return t / "card/ROMs/n64"; }
++    std::string cfgPath() { return t / "app/files/romInfoCache.cfg"; }
++    LibEnv env() {
++        LibEnv e;
++        e.pathOf = [this](const Folder& f) { return t / ((f.volume == "primary" ? "primary/" : "card/") + f.rel); };
++        e.mounted = [this](const std::string& v) { return mountedVols.count(v) > 0; };
++        e.stop = [this] { return stopNow; };
++        e.running = [this](const std::string& p) { return runningPkgs.count(p) > 0; };
++        e.readApp = [this](const std::string& p, std::string* out) {
++            struct stat st;
++            if (failRead || stat(p.c_str(), &st) != 0) return false;
++            *out = get(p);
++            return true;
++        };
++        e.writeApp = [this](const std::string& p, const std::string& original, const std::string& text) {
++            if (failWrite || !stillAsRead(p, original, [this](const std::string& f, std::string* out) {
++                    if (failRead) return false;
++                    *out = get(f);
++                    return true;
++                }))
++                return false;
++            mkdir((t / "app/files").c_str(), 0755);
++            writes++;
++            return put(p, text);
++        };
++        e.writeArt = [this](const std::string& p, const std::string& bytes) {
++            struct stat st;
++            if (stat((t / "app/files").c_str(), &st) != 0) return false;   // the app's files/ comes with the library
++            mkdir((t / "app/files/CoverArt").c_str(), 0755);
++            return put(p, bytes);
++        };
++        e.removeArt = [](const std::string& p) { unlink(p.c_str()); };
++        e.backup = [this](const std::string& pkg, const std::string&, const std::string& text) {
++            if (!backups.count(pkg)) backups[pkg] = text;
++            return true;
++        };
++        e.readCache = [this] { return cache; };
++        e.writeCache = [this](const std::string& s) { cache = s; };
++        e.readRecord = [this] { return record; };
++        e.writeRecord = [this](const std::string& s) {
++            // dropFinalRecord: Nano stops after the library's write, before the record's final save.
++            if (dropFinalRecord && s.find("\tP\t") == std::string::npos) return;
++            record = s;
++        };
++        e.scan = [this](const std::string& p, const std::function<bool()>& stop, Scan* out) {
++            scans++;
++            return !unreadable.count(p) && scanFile(p, stop, out);
++        };
++        e.cfgFile = cfgPath();
++        e.artDir = t / "app/files/CoverArt";
++        return e;
++    }
++    std::vector<Folder> folders() { return {Folder{"primary", "ROMs/n64"}, Folder{"1A2B-3C4D", "ROMs/n64"}}; }
++};
++
++std::string png(int seed) {
++    std::string p = "\x89PNG\r\n\x1a\n";
++    p += std::string(64, (char)seed);
++    return p;
++}
++
++void touchLater(const std::string& path) {
++    struct timeval tv[2];
++    gettimeofday(&tv[0], nullptr);
++    tv[0].tv_sec += 100;
++    tv[1] = tv[0];
++    utimes(path.c_str(), tv);
++}
++
++}  // namespace
++
++TEST(M64Run, AFreshInstallGetsEveryGameNamedWithItsCover) {
++    Box b;
++    const std::string mario = z64Rom("SUPER MARIO 64", 0x45, 0x30000), zelda = z64Rom("ZELDA", 0x4a, 0x20000, 7, 8),
++                      kart = z64Rom("MARIOKART64", 0x50, 0x10000, 9, 10);
++    ASSERT_TRUE(put(b.n64() + "/Super Mario 64 (USA).z64", mario));
++    ASSERT_TRUE(put(b.n64() + "/Zelda (Japan).v64", toV64(zelda)));
++    ASSERT_TRUE(put(b.n64() + "/notes.txt", "hello"));
++    ASSERT_TRUE(put(b.n64() + "/.hidden.z64", mario));
++    mkdir((b.cardN64() + "/Europe").c_str(), 0755);
++    ASSERT_TRUE(put(b.cardN64() + "/Europe/Mario Kart 64 (Europe).zip", zipOf({member("Mario Kart 64 (Europe).n64", toN64(kart), 8)})));
++    ASSERT_TRUE(put(b.t / "media/mario.png", png(1)));
++    ASSERT_TRUE(put(b.t / "media/kart.jpg", std::string("\xFF\xD8\xFF\xE0", 4) + std::string(40, 'j')));
++    ASSERT_TRUE(put(b.t / "media/not-an-image.png", std::string(40, 'n')));
++    std::map<std::string, Game> games;
++    games[gameKey("/storage/emulated/0/ROMs/n64/Super Mario 64 (USA).z64")] =
++        Game{"Super Mario 64", {b.t / "media/missing.png", b.t / "media/mario.png"}};
++    games[gameKey("/storage/1A2B-3C4D/ROMs/n64/Europe/Mario Kart 64 (Europe).zip")] =
++        Game{"", {b.t / "media/not-an-image.png", b.t / "media/kart.jpg"}};
++    auto r = syncLibrary(b.env(), b.folders(), games);
++    ASSERT_EQ((int)Outcome::kSeeded, (int)r.outcome) << r.note;
++    EXPECT_EQ("3 added, 0 updated, 0 removed", r.note);
++    const std::string cfg = get(b.cfgPath());
++    const Section m = section(cfg, md5Of(mario)), z = section(cfg, md5Of(zelda)), k = section(cfg, md5Of(kart));
++    EXPECT_EQ("Super Mario 64", cfgValue(m, "goodName"));
++    EXPECT_EQ("Zelda (Japan)", cfgValue(z, "goodName"));   // no ES-DE name: the file's
++    EXPECT_EQ("Zelda", cfgValue(z, "baseName"));
++    EXPECT_EQ("ZELDA", cfgValue(z, "headerName"));
++    EXPECT_EQ("0", cfgValue(z, "countryCode"));    // Nano starts it directly: the app reads 0 (one save folder)
++    EXPECT_EQ("80", cfgValue(k, "countryCode"));   // zipped: started through the app's list, the header's region
++    EXPECT_EQ("Mario Kart 64 (Europe).n64", cfgValue(k, "romPathUri"));
++    EXPECT_EQ(documentUri(Folder{"1A2B-3C4D", "ROMs/n64"}, "Europe/Mario Kart 64 (Europe).zip"), cfgValue(k, "zipPathUri"));
++    EXPECT_EQ(std::string(kAppArtDir) + "/thimsy_" + md5Of(mario) + ".png", cfgValue(m, "artPath"));
++    EXPECT_EQ(std::string(kAppArtDir) + "/thimsy_" + md5Of(kart) + ".jpg", cfgValue(k, "artPath"));
++    EXPECT_EQ(png(1), get(b.t / ("app/files/CoverArt/thimsy_" + md5Of(mario) + ".png")));
++    EXPECT_EQ("", get(b.t / ("app/files/CoverArt/thimsy_" + md5Of(zelda) + ".png")));   // none on the device: never downloaded
++    EXPECT_TRUE(b.backups.empty());   // there was no file to keep
++    // Again: nothing is read or written.
++    const int writes = b.writes;
++    EXPECT_EQ(4, b.scans);   // three games and the notes, each once
++    r = syncLibrary(b.env(), b.folders(), games);
++    EXPECT_EQ((int)Outcome::kUnchanged, (int)r.outcome) << r.note;
++    EXPECT_EQ(writes, b.writes);
++    EXPECT_EQ(4, b.scans);   // all from Nano's cache
++}
++
++TEST(M64Run, AGameStartedAmongTheCoversLeavesTheRestForLater) {
++    // Review54: no work during a game, the covers included. Stopped after the first cover: the library
++    // and the record are written, the run says "later" (so it runs again at the home), and that run
++    // copies the cover left.
++    Box b;
++    const std::string mario = z64Rom("SUPER MARIO 64", 0x45, 0x30000), kart = z64Rom("MARIOKART64", 0x50, 0x10000, 9, 10);
++    ASSERT_TRUE(put(b.n64() + "/Super Mario 64 (USA).z64", mario));
++    ASSERT_TRUE(put(b.n64() + "/Mario Kart 64 (USA).z64", kart));
++    ASSERT_TRUE(put(b.t / "media/mario.png", png(1)));
++    ASSERT_TRUE(put(b.t / "media/kart.png", png(2)));
++    std::map<std::string, Game> games;
++    games[gameKey("/storage/emulated/0/ROMs/n64/Super Mario 64 (USA).z64")] = Game{"Super Mario 64", {b.t / "media/mario.png"}};
++    games[gameKey("/storage/emulated/0/ROMs/n64/Mario Kart 64 (USA).z64")] = Game{"Mario Kart 64", {b.t / "media/kart.png"}};
++    int covers = 0;
++    LibEnv e = b.env();
++    const auto writeArt = e.writeArt;
++    e.writeArt = [&](const std::string& p, const std::string& bytes) {
++        const bool ok = writeArt(p, bytes);
++        if (ok) covers++;
++        return ok;
++    };
++    e.stop = [&] { return covers > 0; };   // a game comes to the front once a cover is copied
++    auto r = syncLibrary(e, b.folders(), games);
++    EXPECT_EQ((int)Outcome::kLater, (int)r.outcome) << r.note;
++    EXPECT_EQ(1, covers);
++    const std::string cfg = get(b.cfgPath());
++    EXPECT_EQ("Super Mario 64", cfgValue(section(cfg, md5Of(mario)), "goodName"));
++    EXPECT_EQ("Mario Kart 64", cfgValue(section(cfg, md5Of(kart)), "goodName"));
++    // At the home again: the cover left is copied, the library stays as it is.
++    e.stop = [] { return false; };
++    r = syncLibrary(e, b.folders(), games);
++    EXPECT_EQ((int)Outcome::kUnchanged, (int)r.outcome) << r.note;
++    EXPECT_EQ(2, covers);
++    EXPECT_EQ(png(1), get(b.t / ("app/files/CoverArt/thimsy_" + md5Of(mario) + ".png")));
++    EXPECT_EQ(png(2), get(b.t / ("app/files/CoverArt/thimsy_" + md5Of(kart) + ".png")));
++}
++
++TEST(M64Run, TheOwnersLibraryKeepsItsGamesAndANewRomJoins) {
++    Box b;
++    mkdir((b.t / "app/files").c_str(), 0755);
++    ASSERT_TRUE(put(b.cfgPath(), kOwnerCfg));
++    const std::string mario = z64Rom("SUPER MARIO 64", 0x45, 0x30000);
++    ASSERT_TRUE(put(b.n64() + "/Super Mario 64 (USA).z64", mario));
++    auto r = syncLibrary(b.env(), b.folders(), {});
++    ASSERT_EQ((int)Outcome::kSeeded, (int)r.outcome) << r.note;
++    std::string cfg = get(b.cfgPath());
++    EXPECT_EQ(0u, cfg.find(kOwnerCfg));   // their games and lastPlayed as they were
++    EXPECT_EQ(kOwnerCfg, b.backups.at(kPkg));   // the file kept once before the first edit
++    // A new ROM copied in: it joins at the next run; the first one's cached MD5 is used.
++    const std::string kart = z64Rom("MARIOKART64", 0x45, 0x10000, 3, 4);
++    ASSERT_TRUE(put(b.n64() + "/Mario Kart 64 (USA).z64", kart));
++    r = syncLibrary(b.env(), b.folders(), {});
++    EXPECT_EQ("1 added, 0 updated, 0 removed", r.note);
++    cfg = get(b.cfgPath());
++    EXPECT_NE(std::string::npos, cfg.find("[" + md5Of(kart) + "]"));
++    // Played in the app (lastPlayed in Nano's section): kept when Nano's name changes.
++    cfg += "lastPlayed=1765900001\n";
++    ASSERT_TRUE(put(b.cfgPath(), cfg));
++    std::map<std::string, Game> games;
++    games[gameKey("/storage/emulated/0/ROMs/n64/Mario Kart 64 (USA).z64")] = Game{"Mario Kart 64", {}};
++    r = syncLibrary(b.env(), b.folders(), games);
++    EXPECT_EQ("0 added, 1 updated, 0 removed", r.note);
++    const Section k = section(get(b.cfgPath()), md5Of(kart));
++    EXPECT_EQ("Mario Kart 64", cfgValue(k, "goodName"));
++    EXPECT_EQ("1765900001", cfgValue(k, "lastPlayed"));
++    // The ROM deleted: Nano's section goes, the owner's stay (their files are not here, and not Nano's).
++    unlink((b.n64() + "/Mario Kart 64 (USA).z64").c_str());
++    r = syncLibrary(b.env(), b.folders(), games);
++    EXPECT_EQ("0 added, 0 updated, 1 removed", r.note);
++    cfg = get(b.cfgPath());
++    EXPECT_EQ(std::string::npos, cfg.find(md5Of(kart)));
++    EXPECT_EQ(0u, cfg.find(kOwnerCfg));
++    // A ROM changed in place (another dump under the same name): read again, the old section replaced.
++    const std::string mario2 = z64Rom("SUPER MARIO 64", 0x50, 0x30000);
++    ASSERT_TRUE(put(b.n64() + "/Super Mario 64 (USA).z64", mario2));
++    touchLater(b.n64() + "/Super Mario 64 (USA).z64");
++    r = syncLibrary(b.env(), b.folders(), games);
++    EXPECT_EQ("1 added, 0 updated, 1 removed", r.note);
++}
++
++TEST(M64Run, NotWhileTheAppRunsOrAGameIsInFront) {
++    Box b;
++    ASSERT_TRUE(put(b.n64() + "/A.z64", z64Rom("A", 0x45, 0x10000)));
++    ASSERT_TRUE(put(b.n64() + "/B.z64", z64Rom("B", 0x45, 0x10000, 5, 6)));
++    b.runningPkgs = {kPkg};
++    auto r = syncLibrary(b.env(), b.folders(), {});
++    EXPECT_EQ((int)Outcome::kLater, (int)r.outcome);
++    EXPECT_EQ("running", r.note);
++    EXPECT_EQ("", get(b.cfgPath()));
++    b.runningPkgs.clear();
++    b.stopNow = true;
++    r = syncLibrary(b.env(), b.folders(), {});
++    EXPECT_EQ((int)Outcome::kLater, (int)r.outcome);
++    EXPECT_EQ(kStopped, r.note);
++    EXPECT_EQ("", get(b.cfgPath()));
++    b.stopNow = false;
++    r = syncLibrary(b.env(), b.folders(), {});
++    EXPECT_EQ("2 added, 0 updated, 0 removed", r.note);
++    // A write that fails: tried again later, nothing recorded as written.
++    ASSERT_TRUE(put(b.n64() + "/C.z64", z64Rom("C", 0x45, 0x10000, 7, 8)));
++    b.failWrite = true;
++    r = syncLibrary(b.env(), b.folders(), {});
++    EXPECT_EQ((int)Outcome::kLater, (int)r.outcome);
++    EXPECT_EQ("write failed", r.note);
++    // The record was saved pending: C is not taken as removed by the app, it is added at the next run.
++    b.failWrite = false;
++    r = syncLibrary(b.env(), b.folders(), {});
++    EXPECT_EQ("1 added, 0 updated, 0 removed", r.note);
++    EXPECT_EQ('W', parseRecord(b.record).at(md5Of(z64Rom("C", 0x45, 0x10000, 7, 8))).state);
++}
++
++TEST(M64Run, ALibraryThatIsThereButCannotBeReadIsNeverWrittenOver) {
++    Box b;
++    mkdir((b.t / "app/files").c_str(), 0755);
++    ASSERT_TRUE(put(b.cfgPath(), kOwnerCfg));
++    ASSERT_TRUE(put(b.n64() + "/A.z64", z64Rom("A", 0x45, 0x10000)));
++    b.failRead = true;   // EIO, a short read through FUSE, a file too big for the reader
++    auto r = syncLibrary(b.env(), b.folders(), {});
++    EXPECT_EQ((int)Outcome::kLater, (int)r.outcome);
++    EXPECT_EQ("romInfoCache.cfg cannot be read", r.note);
++    EXPECT_EQ(kOwnerCfg, get(b.cfgPath()));
++    EXPECT_EQ(0, b.writes);
++    EXPECT_TRUE(b.backups.empty());
++    b.failRead = false;
++    r = syncLibrary(b.env(), b.folders(), {});
++    EXPECT_EQ("1 added, 0 updated, 0 removed", r.note);
++    EXPECT_EQ(0u, get(b.cfgPath()).find(kOwnerCfg));
++    EXPECT_EQ(kOwnerCfg, b.backups.at(kPkg));
++}
++
++TEST(M64Run, StillAsReadTellsAbsentFromUnreadable) {
++    nanotest::TempDir t("m64still");
++    const std::string p = t / "romInfoCache.cfg";
++    auto reads = [](const std::string& f, std::string* out) { *out = get(f); return true; };
++    auto fails = [](const std::string&, std::string*) { return false; };
++    EXPECT_TRUE(stillAsRead(p, "", fails));    // absent: a new library may be made
++    EXPECT_FALSE(stillAsRead(p, "x", reads));  // it was there when read
++    ASSERT_TRUE(put(p, kOwnerCfg));
++    EXPECT_FALSE(stillAsRead(p, "", fails));   // there and unreadable: never "absent"
++    EXPECT_FALSE(stillAsRead(p, "", reads));   // made since it was read
++    EXPECT_TRUE(stillAsRead(p, kOwnerCfg, reads));
++    EXPECT_FALSE(stillAsRead(p, kOwnerCfg, fails));
++    ASSERT_TRUE(put(p, ""));
++    EXPECT_TRUE(stillAsRead(p, "", reads));    // there and empty
++}
++
++TEST(M64Run, AFileThatCannotBeReadNowKeepsItsGame) {
++    Box b;
++    const std::string a = z64Rom("A", 0x45, 0x10000);
++    const std::string p = b.n64() + "/A.z64";
++    ASSERT_TRUE(put(p, a));
++    ASSERT_TRUE(put(b.t / "media/a.png", png(4)));
++    std::map<std::string, Game> games;
++    games[gameKey("/storage/emulated/0/ROMs/n64/A.z64")] = Game{"", {b.t / "media/a.png"}};
++    auto r = syncLibrary(b.env(), b.folders(), games);
++    ASSERT_EQ("1 added, 0 updated, 0 removed", r.note);
++    const std::string cfg = get(b.cfgPath());
++    // Changed (still being copied) and not readable for a moment: its game, lastPlayed and cover stay.
++    touchLater(p);
++    b.unreadable.insert(p);
++    r = syncLibrary(b.env(), b.folders(), games);
++    EXPECT_EQ((int)Outcome::kUnchanged, (int)r.outcome) << r.note;
++    EXPECT_EQ(cfg, get(b.cfgPath()));
++    EXPECT_EQ(png(4), get(b.t / ("app/files/CoverArt/thimsy_" + md5Of(a) + ".png")));
++    b.unreadable.clear();
++    r = syncLibrary(b.env(), b.folders(), games);
++    EXPECT_EQ((int)Outcome::kUnchanged, (int)r.outcome) << r.note;
++}
++
++TEST(M64Run, NanoStoppedBetweenTheLibraryAndItsRecordLosesNothing) {
++    Box b;
++    const std::string a = z64Rom("A", 0x45, 0x10000);
++    ASSERT_TRUE(put(b.n64() + "/A.z64", a));
++    ASSERT_TRUE(put(b.t / "media/a.png", png(5)));
++    std::map<std::string, Game> games;
++    games[gameKey("/storage/emulated/0/ROMs/n64/A.z64")] = Game{"", {b.t / "media/a.png"}};
++    mkdir((b.t / "app/files").c_str(), 0755);   // the cover is copied before the library is written
++    b.dropFinalRecord = true;
++    auto r = syncLibrary(b.env(), b.folders(), games);
++    ASSERT_EQ("1 added, 0 updated, 0 removed", r.note);
++    EXPECT_NE(std::string::npos, b.record.find("\tP\t"));   // only the pending record got saved
++    b.dropFinalRecord = false;
++    // Next run: the section and the cover are known as Nano's.
++    r = syncLibrary(b.env(), b.folders(), games);
++    EXPECT_EQ((int)Outcome::kUnchanged, (int)r.outcome) << r.note;
++    EXPECT_EQ('W', parseRecord(b.record).at(md5Of(a)).state);
++    const std::string cover = b.t / ("app/files/CoverArt/thimsy_" + md5Of(a) + ".png");
++    EXPECT_EQ(png(5), get(cover));
++    // So when the ROM is deleted, its game and Nano's copy of the cover go.
++    unlink((b.n64() + "/A.z64").c_str());
++    r = syncLibrary(b.env(), b.folders(), games);
++    EXPECT_EQ("0 added, 0 updated, 1 removed", r.note);
++    struct stat st;
++    EXPECT_NE(0, stat(cover.c_str(), &st));
++}
++
++TEST(M64Run, ACardThatIsOutKeepsItsGamesAndAFileTheAppCannotReadIsLeftAlone) {
++    Box b;
++    const std::string a = z64Rom("ON CARD", 0x45, 0x10000);
++    ASSERT_TRUE(put(b.cardN64() + "/On Card.z64", a));
++    auto r = syncLibrary(b.env(), b.folders(), {});
++    ASSERT_EQ("1 added, 0 updated, 0 removed", r.note);
++    const std::string cache = b.cache;
++    b.mountedVols = {"primary"};
++    r = syncLibrary(b.env(), b.folders(), {});
++    EXPECT_EQ((int)Outcome::kUnchanged, (int)r.outcome) << r.note;
++    EXPECT_NE(std::string::npos, get(b.cfgPath()).find(md5Of(a)));
++    EXPECT_EQ(cache, b.cache);   // its MD5 kept for when it is back
++    // A library file the app would stop reading part way: left alone.
++    ASSERT_TRUE(put(b.cfgPath(), std::string(kOwnerCfg) + "garbage line\n"));
++    r = syncLibrary(b.env(), b.folders(), {});
++    EXPECT_EQ((int)Outcome::kSkipped, (int)r.outcome);
++    EXPECT_EQ(std::string(kOwnerCfg) + "garbage line\n", get(b.cfgPath()));
++}
++
++TEST(M64Run, CoversTheAppDownloadedAreKept) {
++    Box b;
++    const std::string a = z64Rom("A", 0x45, 0x10000);
++    ASSERT_TRUE(put(b.n64() + "/A.z64", a));
++    auto r = syncLibrary(b.env(), b.folders(), {});   // no cover on the device yet
++    ASSERT_EQ((int)Outcome::kSeeded, (int)r.outcome);
++    const std::string dest = b.t / ("app/files/CoverArt/thimsy_" + md5Of(a) + ".png");
++    // The app's own art download (its scan with "download art") fills the place Nano named.
++    mkdir((b.t / "app/files/CoverArt").c_str(), 0755);
++    ASSERT_TRUE(put(dest, png(7)));
++    ASSERT_TRUE(put(b.t / "media/a.png", png(2)));
++    std::map<std::string, Game> games;
++    games[gameKey("/storage/emulated/0/ROMs/n64/A.z64")] = Game{"", {b.t / "media/a.png"}};
++    syncLibrary(b.env(), b.folders(), games);
++    EXPECT_EQ(png(7), get(dest));
++    // Nano's own copy is renewed when its source changes, and goes with its game.
++    Box c;
++    ASSERT_TRUE(put(c.n64() + "/A.z64", a));
++    ASSERT_TRUE(put(c.t / "media/a.png", png(2)));
++    games.clear();
++    games[gameKey("/storage/emulated/0/ROMs/n64/A.z64")] = Game{"", {c.t / "media/a.png"}};
++    syncLibrary(c.env(), c.folders(), games);
++    const std::string cdest = c.t / ("app/files/CoverArt/thimsy_" + md5Of(a) + ".png");
++    EXPECT_EQ(png(2), get(cdest));
++    ASSERT_TRUE(put(c.t / "media/a.png", png(3) + "x"));
++    touchLater(c.t / "media/a.png");
++    syncLibrary(c.env(), c.folders(), games);
++    EXPECT_EQ(png(3) + "x", get(cdest));
++    unlink((c.n64() + "/A.z64").c_str());
++    syncLibrary(c.env(), c.folders(), games);
++    struct stat st;
++    EXPECT_NE(0, stat(cdest.c_str(), &st));
++}
++
++// ---- the review of PR 160 (2026-12-23) ----
++
++namespace {
++
++// The library without these games, as the app saves it after its "Remove from library".
++std::string without(const std::string& text, const std::set<std::string>& md5s) {
++    std::vector<Section> s, left;
++    std::string why;
++    EXPECT_TRUE(parseCfg(text, &s, &why)) << why;
++    for (const auto& x : s)
++        if (!md5s.count(x.name)) left.push_back(x);
++    return cfgText(left);
++}
++
++bool never(const Section&) { return false; }
++
++}  // namespace
++
++TEST(M64Scan, ADamagedRomInAZipIsLeftToTheApp) {
++    nanotest::TempDir t("m64crc");
++    const std::string one = z64Rom("ONE", 0x45, 0x3000), two = z64Rom("TWO", 0x45, 0x3000, 1, 2);
++    nanotest::ZipMember bad = member("Two.z64", two, 8);
++    bad.fakeCrc = true;
++    bad.crc = 0x12345678;
++    ASSERT_TRUE(put(t / "bad.zip", zipOf({bad})));
++    EXPECT_EQ('U', scanOf(t / "bad.zip").kind);
++    // The good one before it is listed.
++    ASSERT_TRUE(put(t / "half.zip", zipOf({member("One.z64", one, 8), bad})));
++    const Scan half = scanOf(t / "half.zip");
++    EXPECT_EQ('z', half.kind);   // what the rest holds is not known
++    ASSERT_EQ(1u, half.items.size());
++    EXPECT_EQ(md5Of(one), half.items[0].md5);
++    // Another size than the zip's directory gives.
++    std::string size = zipOf({member("One.z64", one, 0)});
++    const size_t eocd = size.size() - 22;
++    const uint32_t cdOff = (uint8_t)size[eocd + 16] | (uint8_t)size[eocd + 17] << 8 | (uint8_t)size[eocd + 18] << 16 |
++                           (uint32_t)(uint8_t)size[eocd + 19] << 24;
++    size[cdOff + 24] ^= 1;
++    ASSERT_TRUE(put(t / "size.zip", size));
++    EXPECT_EQ('U', scanOf(t / "size.zip").kind);
++}
++
++TEST(M64Scan, AFileTooBigForAGameIsNotReadToItsEnd) {
++    nanotest::TempDir t("m64big");
++    ASSERT_TRUE(put(t / "huge.z64", z64Rom("HUGE", 0x45, 0x2000)));
++    ASSERT_EQ(0, truncate((t / "huge.z64").c_str(), (128 << 20) + 1));   // a sparse file
++    int calls = 0;   // asked before each read of a ROM
++    Scan s;
++    EXPECT_TRUE(scanFile(t / "huge.z64", [&] { calls++; return false; }, &s));
++    EXPECT_EQ('U', s.kind);
++    EXPECT_TRUE(s.items.empty());
++    EXPECT_EQ(0, calls);
++}
++
++TEST(M64Scan, ZippedNamesTheAppWouldReadAsAnotherAreLeftToIt) {
++    nanotest::TempDir t("m64names");
++    const std::string one = z64Rom("ONE", 0x45, 0x3000);
++    // The last one's line break would add lines to romInfoCache.cfg, and the app would lose what comes after.
++    const nanotest::ZipMember space = member(" One.z64", one, 0), old = member("Pok\x82mon.z64", one, 0),
++                              lines = member("Game\n[X].z64", one, 0);
++    ASSERT_TRUE(put(t / "names.zip", zipOf({space, old, lines})));
++    EXPECT_EQ('U', scanOf(t / "names.zip").kind);
++    ASSERT_TRUE(put(t / "one.zip", zipOf({space, old, lines, member("Pok\xC3\xA9mon.z64", one, 0)})));
++    const Scan s = scanOf(t / "one.zip");
++    EXPECT_EQ('Z', s.kind);
++    ASSERT_EQ(1u, s.items.size());
++    EXPECT_EQ("Pok\xC3\xA9mon.z64", s.items[0].entry);
++}
++
++TEST(M64Cache, AnEntryNameWithALineBreakIsReadAgain) {
++    // Written by a build before review54: the name would add lines to romInfoCache.cfg.
++    CacheEntry zip;
++    zip.size = 100;
++    zip.mtime = 5;
++    zip.scan.kind = 'Z';
++    Item it;
++    it.entry = "Game.z64";
++    it.md5 = "03AF8F67EE32C964EEEAFE75647A85D2";
++    it.header.crc = "E4928616 B520CB65";
++    it.header.valid = true;
++    zip.scan.items.push_back(it);
++    Cache c;
++    c["/a/good.zip"] = zip;
++    zip.scan.items[0].entry = "Game\n[X].z64";
++    c["/a/old.zip"] = zip;
++    const Cache back = parseCache(cacheText(c));
++    EXPECT_EQ(1u, back.size());
++    EXPECT_EQ(1u, back.count("/a/good.zip"));
++}
++
++TEST(M64Merge, WhatAnEarlierBuildRecordedIsStillKnown) {
++    // Nano's record as a build before this one wrote it. A changed format or fingerprint (its hash, the keys in
++    // it) would make every one of Nano's games the app's for good and bring back the ones the user removed.
++    const std::string nanos = "0123456789ABCDEF0123456789ABCDEF", removed = "FEDCBA9876543210FEDCBA9876543210";
++    const std::string text = "[" + nanos + "]\n"
++                             "goodName=Super Mario 64\n"
++                             "baseName=Super Mario 64\n"
++                             "romPathUri=content://com.android.externalstorage.documents/tree/primary%3AROMs%2Fn64/document/"
++                             "primary%3AROMs%2Fn64%2FSuper%20Mario%2064.z64\n"
++                             "artPath=/data/user/0/org.mupen64plusae.v3.fzurita/files/CoverArt/thimsy_" + nanos + ".png\n"
++                             "crc=12345678 9ABCDEF0\n"
++                             "headerName=SUPER MARIO 64\n"
++                             "countryCode=0\n"
++                             "lastPlayed=1765900000\n";
++    // The fingerprint worked out apart from the code, in Python.
++    const std::string record = nanos + "\tW\tc7e7b213888bf6ee\tthimsy_" + nanos + ".png\t/media/a.png|1|2\n" +
++                               removed + "\tX\t\t\t\n";
++    EXPECT_EQ(record, recordText(parseRecord(record)));
++    Want w = want(z64Rom("SUPER MARIO 64", 0x45, 0x2000), "Super Mario 64.z64", "Mario 64");
++    w.md5 = nanos;
++    w.artName = "thimsy_" + nanos + ".png";
++    Want out = want(z64Rom("GAME B", 0x50, 0x2000, 1, 2), "B.z64");
++    out.md5 = removed;
++    const MergeOut m = merge(text, false, {w, out}, parseRecord(record), never, kArt);
++    EXPECT_EQ(1, m.updated);   // still Nano's: its new title is taken
++    EXPECT_EQ(0, m.added);     // still removed
++    EXPECT_EQ("Mario 64", cfgValue(section(m.text, nanos), "goodName"));
++    EXPECT_EQ("1765900000", cfgValue(section(m.text, nanos), "lastPlayed"));
++}
++
++TEST(M64Merge, AGameOfTheAppsOwnTheUserRemovedStaysOut) {
++    Want w = want(z64Rom("TELO", 0x45, 0x2000), "Telocation Gemini.n64");
++    w.md5 = "03AF8F67EE32C964EEEAFE75647A85D2";   // listed by the app's own scan
++    const MergeOut m = merge(kOwnerCfg, false, {w}, Record(), never, kArt);
++    ASSERT_EQ('A', m.record.at(w.md5).state);
++    const Record saved = parseRecord(recordText(m.record));
++    const std::string removed = without(kOwnerCfg, {w.md5});
++    const MergeOut r = merge(removed, false, {w}, saved, never, kArt);
++    EXPECT_EQ(removed, r.text);
++    EXPECT_EQ(0, r.added);
++    EXPECT_EQ('X', r.record.at(w.md5).state);
++    // With its file gone too there is nothing to keep out.
++    EXPECT_TRUE(merge(removed, false, {}, saved, never, kArt).record.empty());
++}
++
++TEST(M64Merge, SeveralGamesRemovedTwiceStayRemoved) {
++    const Want wa = want(z64Rom("GAME A", 0x45, 0x2000), "A.z64"), wb = want(z64Rom("GAME B", 0x50, 0x2000, 1, 2), "B.z64"),
++               wc = want(z64Rom("GAME C", 0x4a, 0x2000, 3, 4), "C.z64");
++    const MergeOut m = merge(kOwnerCfg, false, {wa, wb, wc}, Record(), never, kArt);
++    const MergeOut back = merge(without(m.text, {wa.md5, wb.md5}), false, {wa, wb, wc}, m.record, never, kArt);
++    ASSERT_EQ(2, back.added);   // once: it may have been the app
++    const Record saved = parseRecord(recordText(back.record));
++    EXPECT_TRUE(saved.at(wa.md5).again);
++    EXPECT_FALSE(saved.at(wc.md5).again);
++    const std::string removed = without(back.text, {wa.md5, wb.md5});
++    const MergeOut r = merge(removed, false, {wa, wb, wc}, saved, never, kArt);
++    EXPECT_EQ(removed, r.text);
++    EXPECT_FALSE(r.reset);
++    EXPECT_EQ('X', r.record.at(wa.md5).state);
++    EXPECT_EQ('X', r.record.at(wb.md5).state);
++    // Every one gone (the app's "clear gallery"): added again, however often.
++    const MergeOut all = merge(kOwnerCfg, false, {wa, wb, wc}, saved, never, kArt);
++    EXPECT_EQ(3, all.added);
++}
++
++TEST(M64Merge, ACoverALaterSectionOfTheSameGameNamesStays) {
++    const Want w = want(z64Rom("GAME A", 0x45, 0x2000), "A.z64");
++    MergeOut m = merge("", true, {w}, Record(), never, kArt);
++    m.record[w.md5].artSig = "/media/a.png|1|2";
++    std::string first = m.text;
++    const std::string art = "artPath=" + kArt + "/" + w.artName;
++    first.replace(first.find(art), art.size(), "artPath=" + kArt + "/Game A.png");
++    const std::string both = first + m.text;   // the game twice: the app reads the last, with Nano's cover
++    const MergeOut r = merge(both, false, {w}, m.record, never, kArt);
++    EXPECT_EQ(both, r.text);
++    EXPECT_TRUE(r.artGone.empty());
++}
++
++TEST(M64Merge, TheSameFileUnderAnotherGrantIsNotAddedTwice) {
++    // The app was given ROMs, Nano gives it ROMs/n64; a zipped .v64's MD5 differs between the two.
++    Want w = want(z64Rom("GAME A", 0x45, 0x2000), "x");
++    w.romPathUri = "Game A.v64";
++    w.zipPathUri = documentUri(Folder{"primary", "ROMs/n64"}, "Game A.zip");
++    const std::string theirs = "[11111111111111111111111111111111]\ngoodName=Game A\nromPathUri=Game A.v64\nzipPathUri=" +
++                               documentUri(Folder{"primary", "ROMs"}, "n64/Game A.zip") + "\n";
++    const MergeOut r = merge(theirs, false, {w}, Record(), never, kArt);
++    EXPECT_EQ(theirs, r.text);
++    w.romPathUri = "Game B.v64";   // another ROM of that zip
++    EXPECT_EQ(1, merge(theirs, false, {w}, Record(), never, kArt).added);
++}
++
++TEST(M64Run, TheAppStartedWhileACoverIsCopiedKeepsItsLibrary) {
++    Box b;
++    const std::string a = z64Rom("A", 0x45, 0x10000);
++    mkdir((b.t / "app/files").c_str(), 0755);
++    ASSERT_TRUE(put(b.cfgPath(), kOwnerCfg));
++    ASSERT_TRUE(put(b.n64() + "/A.z64", a));
++    ASSERT_TRUE(put(b.t / "media/a.png", png(4)));
++    std::map<std::string, Game> games;
++    games[gameKey("/storage/emulated/0/ROMs/n64/A.z64")] = Game{"", {b.t / "media/a.png"}};
++    LibEnv e = b.env();
++    const auto writeArt = e.writeArt;
++    e.writeArt = [&](const std::string& p, const std::string& bytes) {
++        b.runningPkgs.insert(kPkg);
++        return writeArt(p, bytes);
++    };
++    auto r = syncLibrary(e, b.folders(), games);
++    EXPECT_EQ((int)Outcome::kLater, (int)r.outcome);
++    EXPECT_EQ("running", r.note);
++    EXPECT_EQ(0, b.writes);
++    EXPECT_EQ(kOwnerCfg, get(b.cfgPath()));
++    // Closed: the game joins, and the cover copied before is known as Nano's.
++    b.runningPkgs.clear();
++    r = syncLibrary(b.env(), b.folders(), games);
++    EXPECT_EQ("1 added, 0 updated, 0 removed", r.note);
++    EXPECT_FALSE(parseRecord(b.record).at(md5Of(a)).artSig.empty());
++}
++
++TEST(M64Run, AGameLostToTheAppStartingDuringTheWriteIsAddedAgain) {
++    Box b;
++    const std::string a = z64Rom("A", 0x45, 0x10000);
++    mkdir((b.t / "app/files").c_str(), 0755);
++    ASSERT_TRUE(put(b.cfgPath(), kOwnerCfg));
++    ASSERT_TRUE(put(b.n64() + "/A.z64", a));
++    LibEnv e = b.env();
++    const auto writeApp = e.writeApp;
++    e.writeApp = [&](const std::string& p, const std::string& original, const std::string& text) {
++        b.runningPkgs.insert(kPkg);
++        return writeApp(p, original, text);
++    };
++    auto r = syncLibrary(e, b.folders(), {});
++    EXPECT_EQ((int)Outcome::kLater, (int)r.outcome);
++    EXPECT_EQ(1, b.writes);
++    ASSERT_TRUE(put(b.cfgPath(), kOwnerCfg));   // the app saves the list it had read before
++    b.runningPkgs.clear();
++    r = syncLibrary(b.env(), b.folders(), {});
++    EXPECT_EQ("1 added, 0 updated, 0 removed", r.note);   // one game missing, but not removed by the user
++}
++
++TEST(M64Run, AGameRemovedAfterAnUpdateThatFailedStaysRemoved) {
++    Box b;
++    const std::string a = z64Rom("A", 0x45, 0x10000);
++    mkdir((b.t / "app/files").c_str(), 0755);
++    ASSERT_TRUE(put(b.cfgPath(), kOwnerCfg));
++    ASSERT_TRUE(put(b.n64() + "/A.z64", a));
++    ASSERT_EQ((int)Outcome::kSeeded, (int)syncLibrary(b.env(), b.folders(), {}).outcome);
++    std::map<std::string, Game> games;
++    games[gameKey("/storage/emulated/0/ROMs/n64/A.z64")] = Game{"Game A", {}};
++    b.failWrite = true;
++    EXPECT_EQ("write failed", syncLibrary(b.env(), b.folders(), games).note);
++    EXPECT_EQ('U', parseRecord(b.record).at(md5Of(a)).state);
++    b.failWrite = false;
++    ASSERT_TRUE(put(b.cfgPath(), kOwnerCfg));   // removed in the app
++    EXPECT_EQ((int)Outcome::kUnchanged, (int)syncLibrary(b.env(), b.folders(), games).outcome);
++    EXPECT_EQ(kOwnerCfg, get(b.cfgPath()));
++    EXPECT_EQ('X', parseRecord(b.record).at(md5Of(a)).state);
++}
++
++TEST(M64Run, AGameWhoseRemovalFailedGoesAtTheNextRun) {
++    Box b;
++    const std::string a = z64Rom("A", 0x45, 0x10000);
++    ASSERT_TRUE(put(b.n64() + "/A.z64", a));
++    ASSERT_TRUE(put(b.t / "media/a.png", png(4)));
++    std::map<std::string, Game> games;
++    games[gameKey("/storage/emulated/0/ROMs/n64/A.z64")] = Game{"", {b.t / "media/a.png"}};
++    ASSERT_EQ("1 added, 0 updated, 0 removed", syncLibrary(b.env(), b.folders(), games).note);
++    const std::string cover = b.t / ("app/files/CoverArt/thimsy_" + md5Of(a) + ".png");
++    ASSERT_EQ(png(4), get(cover));
++    ASSERT_EQ(0, unlink((b.n64() + "/A.z64").c_str()));
++    b.failWrite = true;
++    EXPECT_EQ("write failed", syncLibrary(b.env(), b.folders(), games).note);
++    EXPECT_EQ(png(4), get(cover));   // still listed, so still with its cover
++    // The section is still known as Nano's: else the deleted game would stay in the app's list for good.
++    b.failWrite = false;
++    EXPECT_EQ("0 added, 0 updated, 1 removed", syncLibrary(b.env(), b.folders(), games).note);
++    EXPECT_EQ("", get(b.cfgPath()));
++    EXPECT_EQ("", get(cover));
++}
++
++TEST(M64Run, AFolderThatCannotBeOpenedKeepsItsGames) {
++    Box b;
++    ASSERT_TRUE(put(b.n64() + "/A.z64", z64Rom("A", 0x45, 0x10000)));
++    ASSERT_EQ("1 added, 0 updated, 0 removed", syncLibrary(b.env(), b.folders(), {}).note);
++    const std::string cfg = get(b.cfgPath()), cache = b.cache;
++    // A link to itself: it is there and opens for nobody, root neither.
++    ASSERT_EQ(0, rename(b.n64().c_str(), (b.t / "away").c_str()));
++    ASSERT_EQ(0, symlink("n64", b.n64().c_str()));
++    EXPECT_EQ((int)Outcome::kUnchanged, (int)syncLibrary(b.env(), b.folders(), {}).outcome);
++    EXPECT_EQ(cfg, get(b.cfgPath()));
++    EXPECT_EQ(cache, b.cache);   // what its files hold is not read again when it opens
++    // Deleted: its game goes.
++    ASSERT_EQ(0, unlink(b.n64().c_str()));
++    EXPECT_EQ("0 added, 0 updated, 1 removed", syncLibrary(b.env(), b.folders(), {}).note);
++}
++
++TEST(M64Run, ACardThatShowsNothingForAMomentKeepsItsGames) {
++    // Its own mount is up (mounted says so), the folder apps see is empty, then not there at all.
++    Box b;
++    ASSERT_TRUE(put(b.cardN64() + "/On Card.z64", z64Rom("ON CARD", 0x45, 0x10000)));
++    ASSERT_EQ("1 added, 0 updated, 0 removed", syncLibrary(b.env(), b.folders(), {}).note);
++    const std::string cfg = get(b.cfgPath()), cache = b.cache;
++    ASSERT_EQ(0, rename((b.t / "card").c_str(), (b.t / "out").c_str()));
++    for (const bool empty : {true, false}) {
++        ASSERT_EQ(0, empty ? mkdir((b.t / "card").c_str(), 0755) : rmdir((b.t / "card").c_str()));
++        EXPECT_EQ((int)Outcome::kUnchanged, (int)syncLibrary(b.env(), b.folders(), {}).outcome) << empty;
++        EXPECT_EQ(cfg, get(b.cfgPath())) << empty;
++        EXPECT_EQ(cache, b.cache) << empty;
++    }
++    // The card shows its files, and the folder is not among them: deleted.
++    ASSERT_EQ(0, mkdir((b.t / "card").c_str(), 0755));
++    ASSERT_EQ(0, mkdir((b.t / "card/Music").c_str(), 0755));
++    EXPECT_EQ("0 added, 0 updated, 1 removed", syncLibrary(b.env(), b.folders(), {}).note);
++}
++
++TEST(M64Run, AZipThatCannotBeReadAnyMoreKeepsItsGame) {
++    Box b;
++    const std::string zip = zipOf({member("A.z64", z64Rom("A", 0x45, 0x10000), 0)});
++    ASSERT_TRUE(put(b.n64() + "/A.zip", zip));
++    ASSERT_EQ("1 added, 0 updated, 0 removed", syncLibrary(b.env(), b.folders(), {}).note);
++    const std::string cfg = get(b.cfgPath());
++    ASSERT_TRUE(put(b.n64() + "/A.zip", zip.substr(0, zip.size() - 30)));   // cut short: still being copied
++    EXPECT_EQ((int)Outcome::kUnchanged, (int)syncLibrary(b.env(), b.folders(), {}).outcome);
++    EXPECT_EQ(cfg, get(b.cfgPath()));
++}
++
++TEST(M64Run, AZipWithADamagedRomKeepsTheGamesListedFromIt) {
++    Box b;
++    const std::string one = z64Rom("ONE", 0x45, 0x10000), two = z64Rom("TWO", 0x45, 0x10000, 1, 2);
++    const std::string path = b.n64() + "/Set.zip";
++    ASSERT_TRUE(put(path, zipOf({member("One (USA).z64", one, 0), member("Two (USA).z64", two, 0)})));
++    ASSERT_EQ("2 added, 0 updated, 0 removed", syncLibrary(b.env(), b.folders(), {}).note);
++    ASSERT_TRUE(put(b.cfgPath(), get(b.cfgPath()) + "lastPlayed=1765900000\n"));   // the last section's
++    ASSERT_EQ("1765900000", cfgValue(section(get(b.cfgPath()), md5Of(two)), "lastPlayed"));
++    // Copied again, and its second ROM came out damaged: the game stays in the list with what the app added.
++    nanotest::ZipMember bad = member("Two (USA).z64", two, 0);
++    bad.fakeCrc = true;
++    bad.crc = 0x12345678;
++    ASSERT_TRUE(put(path, zipOf({member("One (USA).z64", one, 0), bad})));
++    touchLater(path);
++    for (int run = 0; run < 2; run++) {   // read, then from Nano's cache
++        syncLibrary(b.env(), b.folders(), {});
++        const std::string cfg = get(b.cfgPath());
++        EXPECT_EQ("1765900000", cfgValue(section(cfg, md5Of(two)), "lastPlayed")) << run;
++        EXPECT_EQ(md5Of(one), section(cfg, md5Of(one)).name) << run;
++    }
++    // A whole zip without it: its game goes.
++    ASSERT_TRUE(put(path, zipOf({member("One (USA).z64", one, 0)})));
++    syncLibrary(b.env(), b.folders(), {});
++    EXPECT_EQ("", section(get(b.cfgPath()), md5Of(two)).name);
++}
++
++TEST(M64Run, ACoverPutOverNanosCopyIsKept) {
++    const std::string a = z64Rom("A", 0x45, 0x10000), mine = png(9) + "mine";
++    for (const bool runBetween : {true, false}) {
++        Box b;
++        ASSERT_TRUE(put(b.n64() + "/A.z64", a));
++        ASSERT_TRUE(put(b.t / "media/a.png", png(2)));
++        std::map<std::string, Game> games;
++        games[gameKey("/storage/emulated/0/ROMs/n64/A.z64")] = Game{"", {b.t / "media/a.png"}};
++        syncLibrary(b.env(), b.folders(), games);
++        const std::string dest = b.t / ("app/files/CoverArt/thimsy_" + md5Of(a) + ".png");
++        ASSERT_EQ(png(2), get(dest));
++        ASSERT_TRUE(put(dest, mine));   // the app's download, or the user's own picture
++        if (runBetween) {
++            ASSERT_TRUE(put(b.t / "media/a.png", png(3) + "x"));   // Nano's source is new: not copied over it
++            touchLater(b.t / "media/a.png");
++            syncLibrary(b.env(), b.folders(), games);
++            EXPECT_EQ(mine, get(dest));
++        }
++        unlink((b.n64() + "/A.z64").c_str());   // the game goes, the picture stays
++        EXPECT_EQ("0 added, 0 updated, 1 removed", syncLibrary(b.env(), b.folders(), games).note);
++        EXPECT_EQ(mine, get(dest)) << runBetween;
++    }
++}
++
++TEST(M64Run, ACopyOfAGameDoesNotMoveItsSaveFolder) {
++    const std::string rom = z64Rom("TWICE", 0x45, 0x10000);
++    const std::string zip = zipOf({member("Twice (USA).z64", rom, 8)});
++    // Both new: the ROM file, which Nano starts directly (region 0), though the zip comes first by name.
++    Box both;
++    ASSERT_TRUE(put(both.n64() + "/A.zip", zip));
++    ASSERT_TRUE(put(both.n64() + "/B.z64", rom));
++    EXPECT_EQ("1 added, 0 updated, 0 removed", syncLibrary(both.env(), both.folders(), {}).note);
++    Section s = section(get(both.cfgPath()), md5Of(rom));
++    EXPECT_EQ("0", cfgValue(s, "countryCode"));
++    EXPECT_EQ("", cfgValue(s, "zipPathUri"));
++    EXPECT_EQ("B", cfgValue(s, "goodName"));
++    // A copy added later, before or after it by name: the section stays as it is.
++    Box romFirst;
++    ASSERT_TRUE(put(romFirst.n64() + "/B.z64", rom));
++    syncLibrary(romFirst.env(), romFirst.folders(), {});
++    ASSERT_TRUE(put(romFirst.n64() + "/A.zip", zip));
++    EXPECT_EQ((int)Outcome::kUnchanged, (int)syncLibrary(romFirst.env(), romFirst.folders(), {}).outcome);
++    Box zipFirst;
++    ASSERT_TRUE(put(zipFirst.n64() + "/C.zip", zip));
++    syncLibrary(zipFirst.env(), zipFirst.folders(), {});
++    ASSERT_TRUE(put(zipFirst.n64() + "/B.z64", rom));
++    EXPECT_EQ((int)Outcome::kUnchanged, (int)syncLibrary(zipFirst.env(), zipFirst.folders(), {}).outcome);
++    s = section(get(zipFirst.cfgPath()), md5Of(rom));
++    EXPECT_EQ("69", cfgValue(s, "countryCode"));
++}
++
++TEST(M64Run, AGameWithNoHeaderNameKeepsItsSaveFolderWhenItsTitleChanges) {
++    // The app names the folder by the section's headerName, or by its goodName when there is none.
++    Box b;
++    const std::string rom = z64Rom("", 0x45, 0x10000), md5 = md5Of(rom);
++    auto folder = [&] { return gameDataName(launchHeaderName(get(b.cfgPath()), md5, ""), 0, md5); };
++    ASSERT_TRUE(put(b.n64() + "/Homebrew (World).z64", rom));
++    ASSERT_EQ("1 added, 0 updated, 0 removed", syncLibrary(b.env(), b.folders(), {}).note);
++    EXPECT_EQ("Homebrew (World) (Demo) " + md5, folder());
++    std::map<std::string, Game> games;
++    Game& game = games[gameKey("/storage/emulated/0/ROMs/n64/Homebrew (World).z64")];
++    game.title = "My Homebrew";   // scraped later
++    ASSERT_EQ("0 added, 1 updated, 0 removed", syncLibrary(b.env(), b.folders(), games).note);
++    EXPECT_EQ("My Homebrew", cfgValue(section(get(b.cfgPath()), md5), "goodName"));
++    EXPECT_EQ("Homebrew (World) (Demo) " + md5, folder());
++    // Listed by a build that wrote no headerName for it: the folder in use is the goodName's.
++    std::string old = get(b.cfgPath());
++    const std::string line = "headerName=Homebrew (World)\n";
++    ASSERT_NE(std::string::npos, old.find(line));
++    old.erase(old.find(line), line.size());
++    ASSERT_TRUE(put(b.cfgPath(), old));
++    Record rec = parseRecord(b.record);
++    rec[md5].fp = fingerprint(section(old, md5));
++    b.record = recordText(rec);
++    EXPECT_EQ("My Homebrew (Demo) " + md5, folder());
++    game.title = "Another Title";
++    ASSERT_EQ("0 added, 1 updated, 0 removed", syncLibrary(b.env(), b.folders(), games).note);
++    EXPECT_EQ("Another Title", cfgValue(section(get(b.cfgPath()), md5), "goodName"));
++    EXPECT_EQ("My Homebrew (Demo) " + md5, folder());
++}
++
++TEST(M64Run, TheRomsOfOneZipAreNamedEachByItsOwnName) {
++    Box b;
++    const std::string one = z64Rom("ONE", 0x45, 0x10000), two = z64Rom("TWO", 0x45, 0x10000, 1, 2);
++    ASSERT_TRUE(put(b.n64() + "/Set.zip", zipOf({member("One (USA).z64", one, 8), member("Two (USA).z64", two, 8)})));
++    ASSERT_TRUE(put(b.n64() + "/Three.zip", zipOf({member("x.z64", z64Rom("THREE", 0x45, 0x10000, 3, 4), 8)})));
++    std::map<std::string, Game> games;
++    games[gameKey("/storage/emulated/0/ROMs/n64/Set.zip")] = Game{"The Set", {}};
++    games[gameKey("/storage/emulated/0/ROMs/n64/Three.zip")] = Game{"Game Three", {}};
++    EXPECT_EQ("3 added, 0 updated, 0 removed", syncLibrary(b.env(), b.folders(), games).note);
++    const std::string cfg = get(b.cfgPath());
++    EXPECT_EQ("One (USA)", cfgValue(section(cfg, md5Of(one)), "goodName"));
++    EXPECT_EQ("Two (USA)", cfgValue(section(cfg, md5Of(two)), "goodName"));
++    EXPECT_EQ("Game Three", cfgValue(section(cfg, md5Of(z64Rom("THREE", 0x45, 0x10000, 3, 4))), "goodName"));
++}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoMaliSx2Upgrade_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoMaliSx2Upgrade_test.cpp
 new file mode 100644
 index 00000000000..2fbaa4ee4d2
@@ -17943,10 +21507,10 @@ index 00000000000..80d336f988c
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoSyncthingRules_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSyncthingRules_test.cpp
 new file mode 100644
-index 00000000000..e15cebeb15a
+index 00000000000..1c80628cf66
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSyncthingRules_test.cpp
-@@ -0,0 +1,125 @@
+@@ -0,0 +1,161 @@
 +// SPDX-License-Identifier: Apache-2.0
 +// Copyright (C) 2026 The Thimsy OS Project
 +//
@@ -17954,10 +21518,15 @@ index 00000000000..e15cebeb15a
 +
 +#include "NanoSyncthingRules.h"
 +
++#include <sys/stat.h>
++#include <unistd.h>
++
 +#include <string>
 +#include <vector>
 +
 +#include <gtest/gtest.h>
++
++#include "nano_test_fs.h"
 +
 +using namespace android;
 +using namespace android::nanost;
@@ -18004,6 +21573,37 @@ index 00000000000..e15cebeb15a
 +    EXPECT_TRUE(openToNetwork("[::]:8384"));
 +    EXPECT_TRUE(openToNetwork("192.168.1.5:8384"));
 +    EXPECT_TRUE(openToNetwork("localhost.example:8384"));
++}
++
++// Auto Accept Folders put them in the daemon's home, where the player cannot reach them.
++TEST(NanoSyncthingRules, FoldersAcceptedByThemselvesGoIntoTheSyncthingFolder) {
++    const std::string root = "/data/media/0/Syncthing";
++    EXPECT_EQ(R"({"path":"/data/media/0/Syncthing","ignorePerms":true})", sent(newFolderDefaults("~", false, root)));
++    EXPECT_EQ(R"({"path":"/data/media/0/Syncthing","ignorePerms":true})", sent(newFolderDefaults("", false, root)));
++    EXPECT_EQ("{}", sent(newFolderDefaults(root, true, root)));                             // set already
++    EXPECT_EQ("{}", sent(newFolderDefaults("/mnt/media_rw/1234-ABCD/Sync", true, root)));   // the player's choice
++    EXPECT_EQ("{}", sent(newFolderDefaults("~", false, "")));
++}
++
++TEST(NanoSyncthingRules, AnAcceptedFolderIsOpenedToTheGames) {
++    nanotest::TempDir t("stfolder");
++    const auto mode = [](const std::string& p) {
++        struct stat st = {};
++        return stat(p.c_str(), &st) == 0 ? (int)(st.st_mode & 0777) : -1;
++    };
++    const std::string own = t / "Saves", open = t / "Music", link = t / "Link";
++    ASSERT_EQ(0, mkdir(own.c_str(), 0700));
++    ASSERT_EQ(0, chmod(own.c_str(), 0700));
++    ASSERT_EQ(0, mkdir(open.c_str(), 0750));
++    ASSERT_EQ(0, chmod(open.c_str(), 0750));
++    ASSERT_EQ(0, symlink(own.c_str(), link.c_str()));
++    EXPECT_FALSE(openAcceptedFolder(link));   // never what a link names
++    EXPECT_EQ(0700, mode(own));
++    EXPECT_TRUE(openAcceptedFolder(own));
++    EXPECT_EQ(0775, mode(own));
++    EXPECT_FALSE(openAcceptedFolder(open));   // somebody's own bits
++    EXPECT_EQ(0750, mode(open));
++    EXPECT_FALSE(openAcceptedFolder(t / "gone"));
 +}
 +
 +// Two devices offer a folder named Saves: the second gets its own directory.
@@ -18074,10 +21674,10 @@ index 00000000000..e15cebeb15a
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoSyncthingWorker_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSyncthingWorker_test.cpp
 new file mode 100644
-index 00000000000..12325d05f69
+index 00000000000..c48316924a6
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSyncthingWorker_test.cpp
-@@ -0,0 +1,136 @@
+@@ -0,0 +1,139 @@
 +// SPDX-License-Identifier: Apache-2.0
 +// Copyright (C) 2026 The Thimsy OS Project
 +//
@@ -18107,8 +21707,11 @@ index 00000000000..12325d05f69
 +using Wanted = std::function<bool()>;
 +
 +bool within5s(const std::function<bool()>& done) {
-+    for (int i = 0; i < 1000 && !done(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(5));
-+    return done();
++    for (int i = 0; i < 1000; i++) {
++        if (done()) return true;   // asked once only: take() and deliver() say yes one time
++        std::this_thread::sleep_for(std::chrono::milliseconds(5));
++    }
++    return false;
 +}
 +
 +Worker<int>::Fetch readsOf(const std::shared_ptr<Daemon>& d) {
@@ -18287,10 +21890,10 @@ index 00000000000..22d7bd863d9
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoSystemsHeal_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSystemsHeal_test.cpp
 new file mode 100644
-index 00000000000..97314dc219e
+index 00000000000..c3e287292f2
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSystemsHeal_test.cpp
-@@ -0,0 +1,1478 @@
+@@ -0,0 +1,1542 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -18764,6 +22367,31 @@ index 00000000000..97314dc219e
 +    EXPECT_TRUE(sameEmulator(coreLaunch("a.so"), coreLaunch("a.so")));
 +    EXPECT_FALSE(sameEmulator(coreLaunch("a.so"), coreLaunch("b.so")));
 +    EXPECT_FALSE(sameEmulator(coreLaunch(""), appLaunch("", "")));
++}
++
++// Recently Played after the system's emulator was changed: the new one, an app or a core.
++TEST(NanoSystemsHeal, ARecentGameStartsWithItsSystemsEmulatorAsItIsNow) {
++    const SeededLaunch played = coreLaunch("snes9x.so");
++    const SeededLaunch core = coreLaunch("bsnes.so"), app = appLaunch("com.explusalpha.Snes9xPlus", "-d {file.uri}");
++    EXPECT_EQ(recentLaunch(played, &core, nullptr).coreSo, "bsnes.so");
++    EXPECT_EQ(recentLaunch(played, &app, nullptr).launchPkg, "com.explusalpha.Snes9xPlus");
++    EXPECT_EQ(recentLaunch(played, &app, nullptr).launchIntent, "-d {file.uri}");
++    EXPECT_EQ(recentLaunch(app, &core, nullptr).coreSo, "bsnes.so");
++    EXPECT_EQ(recentLaunch(app, &core, nullptr).launchPkg, "");
++}
++
++// A game with an emulator of its own keeps it, whatever its system's is now.
++TEST(NanoSystemsHeal, ARecentGameKeepsItsOwnEmulator) {
++    const SeededLaunch played = coreLaunch("snes9x.so"), system = coreLaunch("bsnes.so"), own = coreLaunch("mesen-s.so");
++    EXPECT_EQ(recentLaunch(played, &system, &own).coreSo, "mesen-s.so");
++    EXPECT_EQ(recentLaunch(played, nullptr, &own).coreSo, "mesen-s.so");
++}
++
++// A game whose system is gone, or has no emulator on this device, starts with what it was played with.
++TEST(NanoSystemsHeal, ARecentGameWithoutItsSystemStartsAsItWasPlayed) {
++    const SeededLaunch played = coreLaunch("snes9x.so"), none = coreLaunch("");
++    EXPECT_EQ(recentLaunch(played, nullptr, nullptr).coreSo, "snes9x.so");
++    EXPECT_EQ(recentLaunch(played, &none, nullptr).coreSo, "snes9x.so");
 +}
 +
 +// One row of the picker is Active, also where the catalog starts one app in two ways.
@@ -19537,6 +23165,45 @@ index 00000000000..97314dc219e
 +    EXPECT_EQ(platformForFolder("MAME", ids), 1);
 +    EXPECT_EQ(platformForFolder("mame2003", ids), 0);
 +    EXPECT_EQ(platformForFolder("bios", ids), -1);
++}
++
++// The names of handheld cards and of ES-DE's variants that no alias group has.
++TEST(NanoSystemsAutoAdd, ShortAndVariantFolderNamesAreTheirConsoles) {
++    const std::vector<std::string> ids = {"amiga", "amigacd32", "cps1", "cps2", "cps3", "fbneo", "fds", "gc", "mame",
++                                          "master", "nes", "ps2", "ps3", "psp", "psx", "sg-1000", "snes"};
++    auto platform = [&](const char* folder) {
++        const int i = autoAddPlatform(folder, ids);
++        return i < 0 ? std::string() : ids[i];
++    };
++    for (const auto& [folder, want] : std::vector<std::pair<const char*, const char*>>{
++             {"PS", "psx"}, {"ps", "psx"}, {"FC", "nes"}, {"SFC", "snes"}, {"amiga600", "amiga"},
++             {"Amiga1200", "amiga"}, {"mark3", "master"}, {"cps", "mame"}})
++        EXPECT_EQ(platform(folder), want) << folder;
++    // A name that is another system's stays that one's.
++    for (const char* own : {"ps2", "ps3", "psp", "cps1", "cps2", "cps3", "fds", "gc", "amigacd32", "fbneo", "sg-1000"})
++        EXPECT_EQ(platform(own), own);
++    EXPECT_EQ(platform("media"), "");
++    EXPECT_EQ(platform(""), "");
++    // A platform the catalog calls by the name itself comes first; one it has not is not made up.
++    EXPECT_EQ(autoAddPlatform("PS", {"psx", "ps"}), 1);
++    EXPECT_EQ(autoAddPlatform("PS", {"nes"}), -1);
++    // A system does not begin to scan these folders by itself.
++    for (const auto& a : romFolderAliases("psx")) EXPECT_NE(a, "ps");
++    for (const auto& a : romFolderAliases("nes")) EXPECT_NE(a, "fc");
++}
++
++// A system the player made for such a folder keeps it: its games are not listed under PlayStation too.
++TEST(NanoSystemsAutoAdd, APlayersSystemKeepsItsFolder) {
++    SysCore psx = core("psx", "mednafen_psx_hw_libretro_android.so");
++    SysCore mine = core("my_playstation", "pcsx_rearmed_libretro_android.so", false);
++    mine.folders = {"/mnt/media_rw/1234-ABCD/Roms/PS/"};
++    EXPECT_EQ(systemOfFolder({psx, mine}, "/mnt/media_rw/1234-ABCD/ROMs/PS"), 1);   // cards ignore case
++    EXPECT_EQ(systemOfFolder({psx, mine}, "/data/media/0/ROMs/PS"), -1);            // another PS folder
++    EXPECT_EQ(systemOfFolder({psx, mine}, "/mnt/media_rw/1234-ABCD/ROMs/PS/Disc 1"), -1);
++    const SysCore named = catalogMade("ps", "PS", "PS");   // by its name, with no folder chosen
++    EXPECT_EQ(systemOfFolder({psx, named}, "/data/media/0/ROMs/PS"), 1);
++    EXPECT_EQ(systemOfFolder({named, mine}, "/mnt/media_rw/1234-ABCD/ROMs/PS"), 1);   // the chosen one first
++    EXPECT_EQ(systemOfFolder({psx}, "/"), -1);
 +}
 +
 +// The picker's order among cores and among apps is by name, and the first that runs is taken from it.
@@ -26058,10 +29725,10 @@ index 00000000000..0cdb64c7460
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/ShadeCompile_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/ShadeCompile_test.cpp
 new file mode 100644
-index 00000000000..e067cc4bf1f
+index 00000000000..837c9c07f81
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/ShadeCompile_test.cpp
-@@ -0,0 +1,1630 @@
+@@ -0,0 +1,1732 @@
 +// The shared launch policy of thimsy-shaderc (nano/shade/ShadeCompile.h; slang-global-shaders.md
 +// 4.9 to 4.11): the lookup that reuses a bundle without hashing, the mapping from how shaderc ended
 +// to what Nano and the runners are told, and the moments, one compile at a time. A fake ShadeIo
@@ -26788,6 +30455,108 @@ index 00000000000..e067cc4bf1f
 +    valuesOf(io4, "CURV=0.75\n", "");
 +    migrateOverrides(io4, kUser, "");
 +    EXPECT_TRUE(io4.written.empty());
++}
++
++// ---- A preset whose path is too long for its setting --------------------------------------------
++
++// A preset's path of n bytes.
++static std::string pathOf(size_t n) {
++    const std::string head = std::string(kUser) + "/", tail = ".slangp";
++    return head + std::string(n - head.size() - tail.size(), 'x') + tail;
++}
++
++static std::string pathFile(const std::string& path) {
++    char name[SB_KEY_HEX + 1];
++    sb_path_name(path.c_str(), name);
++    return std::string(kUser) + "/.params/" + name + ".path";
++}
++
++TEST(ShadeCompilePath, OneThatFitsIsStoredAsItIs) {
++    FakeIo io;
++    std::string value;
++    ASSERT_TRUE(presetValueFor(io, kUser, pathOf(91), &value));
++    EXPECT_EQ(value, pathOf(91));
++    EXPECT_EQ(presetPathOf(io, value), pathOf(91));
++    EXPECT_TRUE(io.written.empty());
++}
++
++TEST(ShadeCompilePath, ALongerOneIsInAFileTheSettingNames) {
++    FakeIo io;
++    std::string value;
++    ASSERT_TRUE(presetValueFor(io, kUser, pathOf(92), &value));
++    EXPECT_EQ(value, pathFile(pathOf(92)));
++    EXPECT_LE(value.size(), 91u);
++    EXPECT_EQ(io.text(value), pathOf(92) + "\n");
++    EXPECT_EQ(presetPathOf(io, value), pathOf(92));
++    // Picked again: the file is there already.
++    ASSERT_TRUE(presetValueFor(io, kUser, pathOf(92), &value));
++    EXPECT_EQ(io.written.size(), 1u);
++    // Another preset's leaves it: the setting may still name it until that pick is stored.
++    ASSERT_TRUE(presetValueFor(io, kUser, pathOf(300), &value));
++    EXPECT_EQ(presetPathOf(io, value), pathOf(300));
++    EXPECT_EQ(presetPathOf(io, pathFile(pathOf(92))), pathOf(92));
++}
++
++TEST(ShadeCompilePath, OneThatCannotBeStoredGivesNoValue) {
++    FakeIo io;
++    std::string value = "before";
++    io.full.push_back(pathFile(pathOf(92)));  // a full card
++    EXPECT_FALSE(presetValueFor(io, kUser, pathOf(92), &value));
++    EXPECT_FALSE(presetValueFor(io, kUser, pathOf(92) + "\n.slangp", &value));  // not one line
++    EXPECT_FALSE(presetValueFor(io, kUser, "GammaShader" + pathOf(92), &value));
++    EXPECT_EQ(value, "before");
++    EXPECT_TRUE(io.written.empty());
++}
++
++TEST(ShadeCompilePath, AnyOtherValueIsThePathItself) {
++    FakeIo io;
++    const std::string hex(32, 'a');
++    for (const std::string& v :
++         {std::string(), std::string("/user/GammaShader/crt.slangp"), "/user/GammaShader/.params/" + hex + ".slangp",
++          "/user/GammaShader/" + hex + ".path", "/user/GammaShader/.params/" + std::string(32, 'A') + ".path",
++          "/user/GammaShader/.params/" + hex + "a.path", ".params/" + hex + ".path"})
++        EXPECT_EQ(presetPathOf(io, v), v);
++}
++
++TEST(ShadeCompilePath, ADamagedFileNamesNoPreset) {
++    FakeIo io;
++    const std::string file = pathFile(pathOf(92));
++    EXPECT_EQ(presetPathOf(io, file), "");  // gone
++    for (const std::string& text : {std::string(), std::string("\n"), pathOf(92), pathOf(92).substr(0, 60) + "\n",
++                                    pathOf(93) + "\n"}) {
++        io.put(file, text);
++        EXPECT_EQ(presetPathOf(io, file), "") << text;
++    }
++    // The next pick of that preset writes it again.
++    std::string value;
++    ASSERT_TRUE(presetValueFor(io, kUser, pathOf(92), &value));
++    EXPECT_EQ(presetPathOf(io, value), pathOf(92));
++}
++
++TEST(ShadeCompilePath, TheLauncherCompilesThePresetTheFileNames) {
++    FakeIo io;
++    const std::string preset = pathOf(200), error = std::string(kUser) + "/" + kErrorFile;
++    std::string value;
++    ASSERT_TRUE(presetValueFor(io, kUser, preset, &value));
++    customOn(io, value);
++    ShadeLauncher l(io, config());
++    l.moment(Moment::Boot, true);  // its card is not in yet
++    EXPECT_EQ(io.text(error), "the preset is gone: " + preset + "\n");
++    EXPECT_FALSE(l.presetBack());
++    io.put(preset, "shaders = 1\n");
++    EXPECT_TRUE(l.presetBack());
++    l.moment(Moment::Boot, true);
++    ASSERT_EQ(io.spawned.size(), 1u);
++    EXPECT_EQ(io.spawned[0].preset, preset);
++    // The file itself gone: said with the only name there is, and never a compile of something else.
++    FakeIo io2;
++    io2.put(preset, "shaders = 1\n");
++    customOn(io2, value);
++    ShadeLauncher l2(io2, config());
++    l2.moment(Moment::Boot, true);
++    EXPECT_TRUE(io2.spawned.empty());
++    EXPECT_EQ(io2.props[kCompileKey], "parse_fail");
++    EXPECT_EQ(io2.text(error), "the preset is gone: " + value + "\n");
 +}
 +
 +TEST(ShadeCompileValues, ASlidersStepWritesOnlyTheValues) {

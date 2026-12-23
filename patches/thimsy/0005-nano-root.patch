@@ -1,3 +1,249 @@
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoPrompt.h b/frameworks/base/cmds/gammaos-nano/NanoPrompt.h
+new file mode 100644
+index 00000000000..6f37898a82f
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoPrompt.h
+@@ -0,0 +1,240 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// Nano mode's pop-ups (nano_systemui_plan.md 5.2): what system_server asks for, the dialog's
++// controls and its press rule, the replies, and the layout. No Android code: host tested
++// (test/unit/NanoPrompt_test.cpp). NanoMenuPrompt.cpp reads the properties, draws and takes input.
++//
++// Nothing is allowed without a fresh press: the dialog arms kArmMs after its first fully visible
++// frame, focus starts on Deny and the box unticked, and Allow needs a key press and its release
++// (or a touch and its lift) both after arming, with Allow focused. B, Back or a timeout deny.
++#pragma once
++
++#include <cstdint>
++#include <functional>
++#include <string>
++#include <vector>
++
++namespace android {
++namespace nanoprompt {
++
++constexpr int kSchema = 1;
++constexpr const char* kReqProp = "sys.gammaos.prompt.req";
++constexpr const char* kReplyProp = "sys.gammaos.prompt.reply";
++constexpr const char* kReadyProp = "sys.gammaos.prompt.ready";
++constexpr const char* kRequestFile = "/data/system/nano_prompt/current.json";
++// Passive banners (phase 3): an app's text toast or a Nano notice, nothing to answer.
++constexpr const char* kToastProp = "sys.gammaos.prompt.toast";
++constexpr const char* kToastFile = "/data/system/nano_prompt/toast.json";
++// The types this Nano shows, as the ready line lists them.
++constexpr const char* kTypes = "adb_wifi,adb_usb,usb_permission,battery_saver,brightness";
++constexpr int64_t kArmMs = 600;
++// Nano closes a pop-up itself, as a deny, this long after its timeout: a lost system_server never
++// leaves the layer up.
++constexpr int64_t kOwnExpiryGraceMs = 2000;
++// Untrusted text is cut to this many code points.
++constexpr size_t kMaxText = 64;
++// A toast's text, in code points.
++constexpr size_t kMaxToast = 200;
++
++// usb_permission: an app asks for a USB device or accessory (no "Always" box, D21). battery_saver:
++// the first "Turn on Battery Saver?". brightness: Settings' Brightness level, Nano's bar (Left and
++// Right change it, nothing to grant).
++enum class Type { None, AdbWifi, AdbUsb, UsbPermission, BatterySaver, Brightness };
++
++struct Request {
++    int64_t id = 0;
++    std::string nonce;
++    Type type = Type::None;
++    int64_t timeoutMs = 0;
++    int display = 0;
++    std::string ssid, bssid, fingerprint;
++    std::string appLabel, appPkg, device;   // usb_permission
++    bool accessory = false;                 // usb_permission: an accessory, not a device
++    bool audioWarning = false;              // usb_permission: it could record audio
++    int saverLevel = 0;                     // battery_saver: the schedule's level (10 to 75 %); 0: turn on now
++    bool checkbox = false;
++};
++
++// A passive banner: an app's text toast, or a notice named by key (Nano owns its text; arg fills
++// it). Never answered, never takes the controller.
++struct Banner {
++    int64_t gen = 0;
++    bool notice = false;
++    std::string text;      // the toast's text, cleaned and cut
++    std::string pkg;       // the toast's app
++    std::string key, arg;  // the notice
++    int64_t durationMs = 0;
++};
++// The one notice that is about the start of the Nano that reads it: thimsy-session writes launch_failed
++// as it starts the home again after a switch whose next game never started, so the home finds it already
++// there. kToastStartProp holds the generation of the last one shown, so a later start does not say it
++// again.
++constexpr const char* kLaunchFailedKey = "launch_failed";
++constexpr const char* kToastStartProp = "sys.gammaos.prompt.toast_start";
++// Whether a banner found at the first look is shown: only that notice, by the home, once. Anything else
++// there is from before.
++inline bool shownAtStart(const Banner& b, bool overlay, const std::string& lastShown) {
++    return !overlay && b.notice && b.key == kLaunchFailedKey && std::to_string((long long)b.gen) != lastShown;
++}
++// sys.gammaos.prompt.toast: "<gen>" (show) or "<gen>|hide" (gone before its time). False if bad.
++bool parseToastProp(const std::string& v, int64_t* gen, bool* hide);
++
++// One banner on screen at a time: the same text again while it shows is dropped, and a new one
++// starts at least kBannerGapMs after the one before (the newest waiting one wins).
++constexpr int64_t kBannerGapMs = 2000;
++struct BannerSlot {
++    Banner cur;            // text: what is drawn (a notice's resolved text)
++    bool up = false;
++    int64_t startMs = 0, untilMs = 0;
++    Banner pending;
++    bool hasPending = false;
++    int64_t lastStartMs = -kBannerGapMs;
++
++    // b.text already holds what is drawn. True when what is shown changed.
++    bool offer(const Banner& b, int64_t now);
++    bool hide(int64_t gen, int64_t now);
++    bool tick(int64_t now);
++};
++
++// sys.gammaos.prompt.req: "<id>.<seq>", "<id>.<seq>|cancel", "cancel" or empty.
++struct ReqValue {
++    enum Kind { Empty, Show, Cancel, CancelAll, Bad };
++    Kind kind = Empty;
++    int64_t id = 0;
++    int64_t seq = 0;
++};
++ReqValue parseReq(const std::string& v);
++
++enum class ParseResult { Ok, BadJson, BadVersion, WrongId, Unsupported, BadFields };
++// The request file's text, for the request id expectId. Every string is checked and cut.
++ParseResult parseRequest(const std::string& json, int64_t expectId, Request* out);
++// toast.json for banner expectGen. Every string is checked and cut; a notice's key is one Nano knows
++// only if its caller says so (the text is Nano's).
++ParseResult parseToast(const std::string& json, int64_t expectGen, Banner* out);
++// A package name: letters, digits, '_' and '.', at most 255 characters.
++bool validPackage(const std::string& s);
++
++// Untrusted text made safe to show: valid UTF-8 only, no controls, line breaks or bidi controls,
++// at most maxCodePoints.
++std::string cleanText(const std::string& s, size_t maxCodePoints);
++// A key fingerprint "AB:CD:...": 16 hex pairs, 47 characters.
++bool validFingerprint(const std::string& s);
++// A BSSID "aa:bb:cc:dd:ee:ff".
++bool validBssid(const std::string& s);
++
++// Replies (sys.gammaos.prompt.reply), at most 91 characters. Only an allow carries the nonce.
++std::string replyState(int64_t id, int64_t seq, const char* state, int64_t shownMs);
++std::string replyAnswer(int64_t id, int64_t seq, const std::string& nonce, int64_t shownMs, bool allow,
++                        int64_t pressMs, bool always);
++// sys.gammaos.prompt.ready: "<pid>|<schema>|<types>|<home, overlay or handoff>".
++std::string readyValue(int pid, const char* mode);
++// The pid a ready value names (0 when malformed), and whether it says handoff.
++int readyPid(const std::string& v, bool* handoff);
++// Whether a /proc/<pid>/cmdline is a gammaos-nano process: its first argument ends in
++// "/gammaos-nano", as system_server checks it.
++bool nanoCmdline(const std::string& cmdline);
++
++enum class Focus { Checkbox, Deny, Allow };
++enum class Key { None, Up, Down, Left, Right, Confirm, Cancel };
++// Touch targets.
++enum class Target { None, Checkbox, Deny, Allow };
++
++// One pop-up on screen.
++struct Dialog {
++    Request req;
++    int64_t seq = 0;
++    int64_t shownMs = 0;   // the first fully visible frame; 0 until then
++    bool checked = false;
++    Focus focus = Focus::Deny;
++    int allowCode = -1;    // the key pressed on Allow after arming, waiting for its release
++    Target touchTarget = Target::None;
++    bool answered = false;
++    bool allowed = false;
++    int64_t pressMs = 0;
++    int adjust = 0;        // brightness: Left and Right steps not yet applied (the caller takes them)
++    bool barDrag = false;  // brightness: a touch that began on the bar sets the level while it is held
++
++    void open(const Request& r, int64_t s);
++    bool armed(int64_t now) const { return shownMs > 0 && now - shownMs >= kArmMs; }
++    float armFraction(int64_t now) const;
++    bool expired(int64_t now) const { return shownMs > 0 && now - shownMs >= req.timeoutMs + kOwnExpiryGraceMs; }
++    int secondsLeft(int64_t now) const;
++    // A key: value 1 press, 0 release, 2 repeat (ignored). code tells keys apart for the press and
++    // release pairing. True when the dialog was answered by it.
++    bool key(Key k, int code, int value, int64_t now);
++    // A touch's press and lift on a target.
++    bool touchDown(Target t, int64_t now);
++    bool touchUp(Target t, int64_t now);
++    void answer(bool allow, int64_t now);
++    bool hasCheckbox() const { return req.checkbox; }
++};
++
++// The layout, in screen pixels.
++struct Rect {
++    float x = 0, y = 0, w = 0, h = 0;
++    bool contains(float px, float py) const { return px >= x && px < x + w && py >= y && py < y + h; }
++};
++// The brightness bar by touch: a touch on the bar, or within its own height above or below it.
++bool barHit(const Rect& bar, float px, float py);
++// The level (1 to 255) for a touch at x px on the bar, in 5 % steps; past either end, the end.
++int barLevel(const Rect& bar, float px);
++struct Line {
++    std::string text;
++    float x = 0, y = 0;    // top left of the line
++    float em = 0;
++    float w = 0;
++    int role = 0;          // kTitle, kLabel, kValue, kCheck, kFooter
++};
++constexpr int kTitle = 0, kLabel = 1, kValue = 2, kCheck = 3, kFooter = 4;
++
++// The texts, in the language shown. rows: (text, untrusted value). Untrusted values are cut to one
++// line with "..."; Nano's own texts wrap and the whole dialog gets smaller until they fit.
++struct Texts {
++    std::string title;
++    std::vector<std::pair<std::string, bool>> rows;
++    std::string check;     // empty: no box
++    std::string deny, allow;   // allow empty: one button (deny's place, centred)
++    std::string footer;    // the countdown; its width is reserved for the widest value
++    float bar = -1.0f;     // a level bar (0 to 1) below the rows; below 0: none
++};
++
++// measure(text, em): the text's width at an em height in pixels.
++using MeasureAt = std::function<float(const std::string&, float)>;
++
++struct Layout {
++    Rect panel, box, deny, allow, checkRow, bar;
++    std::vector<Line> lines;
++    float scale = 1.0f;    // the dialog's size relative to its full size
++    float buttonEm = 0;
++    bool fits = false;     // Nano's own texts are all shown, none cut
++};
++
++constexpr float kMinScale = 0.6f;
++Layout layout(const Texts& t, float screenW, float screenH, const MeasureAt& measure);
++
++// A banner's box, near the foot of the screen: at most kBannerLines lines; Nano's own notice text
++// must fit (fits), an app's toast text is cut with "..." on the last line.
++constexpr int kBannerLines = 2;
++struct BannerLayout {
++    Rect box;
++    std::vector<Line> lines;
++    bool fits = false;
++};
++BannerLayout bannerLayout(const std::string& text, float screenW, float screenH, const MeasureAt& measure);
++
++}  // namespace nanoprompt
++}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoProvisionFile.cpp b/frameworks/base/cmds/gammaos-nano/NanoProvisionFile.cpp
 new file mode 100644
 index 00000000000..f2135582bf8
@@ -19508,7 +19754,7 @@ index 00000000000..3f3ed3325a9
 +
 +}  // namespace nanostorage
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSyncthing.cpp b/frameworks/base/cmds/gammaos-nano/NanoSyncthing.cpp
-index e3a9c639583..12f87c793fd 100644
+index e3a9c639583..361859f0e61 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoSyncthing.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSyncthing.cpp
 @@ -28,28 +28,39 @@
@@ -19629,8 +19875,15 @@ index e3a9c639583..12f87c793fd 100644
          op.urAccepted            = o->getInt("urAccepted") > 0;
          if (const njson::Value* m = o->find("minHomeDiskFree"); m && m->isObject()) op.minHomeDiskFreePct = m->getInt("value", 1);
      }
-@@ -287,8 +295,9 @@ bool Client::fetchSnapshot(Snapshot& out, int timeoutMs) {
+@@ -285,10 +293,16 @@ bool Client::fetchSnapshot(Snapshot& out, int timeoutMs) {
+         s.gui.address = g->getString("address"); s.gui.user = g->getString("user");
+         s.gui.passwordSet = !g->getString("password").empty(); s.gui.useTLS = g->getBool("useTLS");
      }
++    if (const njson::Value* d = cfg.find("defaults"); d && d->isObject())
++        if (const njson::Value* f = d->find("folder"); f && f->isObject()) {
++            s.defaultsRead = true;
++            s.newFolderPath = f->getString("path");
++        }
  
      for (const FolderCfg& f : s.folders) {
 +        if (stopped()) return false;
@@ -19640,7 +19893,7 @@ index e3a9c639583..12f87c793fd 100644
          FolderStatus& x = s.folderStatus[f.id];
          x.state = fst.getString("state"); x.error = fst.getString("error");
          x.stateChanged = fst.getString("stateChanged");
-@@ -298,6 +307,7 @@ bool Client::fetchSnapshot(Snapshot& out, int timeoutMs) {
+@@ -298,6 +312,7 @@ bool Client::fetchSnapshot(Snapshot& out, int timeoutMs) {
          x.pullErrors = fst.getInt("pullErrors");
      }
  
@@ -19648,7 +19901,7 @@ index e3a9c639583..12f87c793fd 100644
      njson::Value conns; std::string e3;
      if (getJson("/rest/system/connections", conns, e3, timeoutMs))
          if (const njson::Value* c = conns.find("connections"); c && c->isObject())
-@@ -312,11 +322,13 @@ bool Client::fetchSnapshot(Snapshot& out, int timeoutMs) {
+@@ -312,11 +327,13 @@ bool Client::fetchSnapshot(Snapshot& out, int timeoutMs) {
      if (getJson("/rest/stats/device", stats, e4, timeoutMs) && stats.isObject())
          for (const auto& kv : stats.obj) s.connections[kv.first].lastSeen = kv.second.getString("lastSeen");
      for (const DeviceCfg& d : s.devices) {
@@ -19664,7 +19917,7 @@ index e3a9c639583..12f87c793fd 100644
      njson::Value pd; std::string e5;
      if (getJson("/rest/cluster/pending/devices", pd, e5, timeoutMs) && pd.isObject())
          for (const auto& kv : pd.obj) {
-@@ -340,13 +352,28 @@ bool Client::fetchSnapshot(Snapshot& out, int timeoutMs) {
+@@ -340,13 +357,28 @@ bool Client::fetchSnapshot(Snapshot& out, int timeoutMs) {
      return true;
  }
  
@@ -19699,7 +19952,7 @@ index e3a9c639583..12f87c793fd 100644
      obj.set("id") = njson::Value::makeString(f.id);
      obj.set("label") = njson::Value::makeString(f.label);
      obj.set("path") = njson::Value::makeString(f.path);
-@@ -356,52 +383,58 @@ bool Client::putFolder(const FolderCfg& f, std::string& err) {
+@@ -356,52 +388,58 @@ bool Client::putFolder(const FolderCfg& f, std::string& err) {
      obj.set("fsWatcherEnabled") = njson::Value::makeBool(f.fsWatcherEnabled);
      obj.set("ignorePerms") = njson::Value::makeBool(f.ignorePerms);
      njson::Value devs = njson::Value::makeArray();
@@ -19784,7 +20037,7 @@ index e3a9c639583..12f87c793fd 100644
      obj.set("deviceID") = njson::Value::makeString(d.id);
      obj.set("name") = njson::Value::makeString(d.name);
      obj.set("addresses") = strArrayValue(d.addresses.empty() ? std::vector<std::string>{"dynamic"} : d.addresses);
-@@ -409,67 +442,40 @@ bool Client::putDevice(const DeviceCfg& d, std::string& err) {
+@@ -409,67 +447,44 @@ bool Client::putDevice(const DeviceCfg& d, std::string& err) {
      obj.set("introducer") = njson::Value::makeBool(d.introducer);
      obj.set("autoAcceptFolders") = njson::Value::makeBool(d.autoAcceptFolders);
      if (!d.compression.empty()) obj.set("compression") = njson::Value::makeString(d.compression);
@@ -19858,6 +20111,10 @@ index e3a9c639583..12f87c793fd 100644
 -    return sendJson("PATCH", "/rest/config/gui", v, err);
 +bool Client::patchGui(const njson::Value& change, std::string& err) {
 +    return sendJson("PATCH", "/rest/config/gui", change, err);
++}
++
++bool Client::patchFolderDefaults(const njson::Value& change, std::string& err) {
++    return sendJson("PATCH", "/rest/config/defaults/folder", change, err);
  }
  
  bool Client::restart(std::string& err)  { return post("/rest/system/restart", err); }
@@ -19865,7 +20122,7 @@ index e3a9c639583..12f87c793fd 100644
  
  bool Client::fetchLog(std::vector<std::string>& lines, int maxLines, std::string& err) {
      njson::Value v;
-@@ -563,51 +569,20 @@ const char* folderTypeLabel(const std::string& t) {
+@@ -563,51 +578,20 @@ const char* folderTypeLabel(const std::string& t) {
  }
  
  // ---- folder paths ------------------------------------------------------------------------
@@ -19924,7 +20181,7 @@ index e3a9c639583..12f87c793fd 100644
  
  const char* folderStateLabel(const std::string& s) {
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSyncthing.h b/frameworks/base/cmds/gammaos-nano/NanoSyncthing.h
-index 88f85184ead..3f5921d71b0 100644
+index 88f85184ead..c07618a1811 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoSyncthing.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSyncthing.h
 @@ -14,13 +14,16 @@
@@ -20004,8 +20261,12 @@ index 88f85184ead..3f5921d71b0 100644
  struct Snapshot {
      bool apiOk = false;                // the daemon answered
      std::string error;                 // why not, when !apiOk
-@@ -135,27 +136,36 @@ struct Snapshot {
+@@ -133,29 +134,40 @@ struct Snapshot {
+     std::vector<PendingFolder> pendingFolders;
+     Options options;
      GuiCfg gui;
++    bool defaultsRead = false;                          // the config names a path for new folders:
++    std::string newFolderPath;                          // where a folder accepted by itself goes ("~": the home)
      std::vector<std::string> discoveryErrors;           // "server: error" lines from /rest/system/discovery
      std::vector<std::string> listeners;                 // "addr: ok|error" from connectionServiceStatus
 -    uint32_t seq = 0;
@@ -20049,7 +20310,7 @@ index 88f85184ead..3f5921d71b0 100644
      bool rescanFolder(const std::string& id, std::string& err);
      bool overrideFolder(const std::string& id, std::string& err);   // send-only: push local state
      bool revertFolder(const std::string& id, std::string& err);     // receive-only: drop local changes
-@@ -163,19 +173,18 @@ public:
+@@ -163,19 +175,19 @@ public:
      bool setIgnores(const std::string& id, const std::vector<std::string>& lines, std::string& err);
  
      // Device mutations.
@@ -20069,12 +20330,13 @@ index 88f85184ead..3f5921d71b0 100644
 +    // Daemon options and GUI: only the members of `change` are changed.
 +    bool patchOptions(const njson::Value& change, std::string& err);
 +    bool patchGui(const njson::Value& change, std::string& err);
++    bool patchFolderDefaults(const njson::Value& change, std::string& err);   // what a new folder starts with
      bool restart(std::string& err);
 -    bool shutdown(std::string& err);
  
      // Tail of the daemon log (most recent last), for the Logs screen.
      bool fetchLog(std::vector<std::string>& lines, int maxLines, std::string& err);
-@@ -191,6 +200,7 @@ private:
+@@ -191,6 +203,7 @@ private:
      bool getJson(const std::string& path, njson::Value& out, std::string& err, int timeoutMs = 4000);
      bool sendJson(const char* method, const std::string& path, const njson::Value& v, std::string& err);
      bool post(const std::string& path, std::string& err);
@@ -20082,7 +20344,7 @@ index 88f85184ead..3f5921d71b0 100644
      std::string mApiKey;
  };
  
-@@ -202,12 +212,14 @@ const char* folderTypeLabel(const std::string& type);
+@@ -202,12 +215,14 @@ const char* folderTypeLabel(const std::string& type);
  const char* folderStateLabel(const std::string& state);
  
  // ---- folder paths ------------------------------------------------------------------------
@@ -20105,10 +20367,10 @@ index 88f85184ead..3f5921d71b0 100644
  bool isRemovableFolderPath(const std::string& path);   // on a removable card (FAT: no permission bits)
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSyncthingRules.h b/frameworks/base/cmds/gammaos-nano/NanoSyncthingRules.h
 new file mode 100644
-index 00000000000..e61d6e53d4e
+index 00000000000..aeff47cff6a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSyncthingRules.h
-@@ -0,0 +1,147 @@
+@@ -0,0 +1,171 @@
 +// SPDX-License-Identifier: Apache-2.0
 +// Copyright (C) 2026 The Thimsy OS Project
 +//
@@ -20116,6 +20378,8 @@ index 00000000000..e61d6e53d4e
 +// path, what is sent when one thing changed, which row stays highlighted when a list is built again.
 +// Header only and plain C++, for the unit tests.
 +#pragma once
++
++#include <sys/stat.h>
 +
 +#include <algorithm>
 +#include <cstddef>
@@ -20180,6 +20444,28 @@ index 00000000000..e61d6e53d4e
 +    std::string path = base;
 +    for (int n = 2; taken(path); n++) path = base + " " + std::to_string(n);
 +    return path;
++}
++
++// What to change in the daemon's defaults for a new folder, so that the folders it accepts by itself
++// (Auto Accept Folders) go into root, Nano's own Syncthing folder. Its factory path is "~", its home,
++// which the player cannot reach. now: the path it has; usable: whether that is a place for folders at
++// all, so one chosen in the web interface stays. No permission bits, as in every folder made here:
++// cards have none. An empty object when there is nothing to change.
++inline njson::Value newFolderDefaults(const std::string& now, bool usable, const std::string& root) {
++    njson::Value change = njson::Value::makeObject();
++    if (root.empty() || now == root || usable) return change;
++    change.set("path") = njson::Value::makeString(root);
++    change.set("ignorePerms") = njson::Value::makeBool(true);
++    return change;
++}
++
++// The daemon makes a folder it accepts by itself for its own user only (0700), which hides it from the
++// games and apps it is for: it gets the bits of the folders beside it. One that others may enter
++// already is left as it is. Whether it was changed.
++inline bool openAcceptedFolder(const std::string& path) {
++    struct stat st;
++    if (lstat(path.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) || (st.st_mode & 077) != 0) return false;
++    return chmod(path.c_str(), (st.st_mode & 07777) | 0775) == 0;
 +}
 +
 +// A folder's "devices" with one device added or taken out. The others keep all the daemon stores for
@@ -20523,10 +20809,10 @@ index 00000000000..53ffbb14303
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.cpp b/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.cpp
 new file mode 100644
-index 00000000000..64844278cdb
+index 00000000000..dce7628bd33
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.cpp
-@@ -0,0 +1,727 @@
+@@ -0,0 +1,756 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -20665,6 +20951,18 @@ index 00000000000..64844278cdb
 +    for (size_t i = 0; i < platformIds.size(); i++)
 +        for (const auto& n : names)
 +            if (platformIds[i] == n) return (int)i;
++    return -1;
++}
++
++int autoAddPlatform(const std::string& folder, const std::vector<std::string>& platformIds) {
++    const int known = platformForFolder(folder, platformIds);
++    if (known >= 0) return known;
++    static const std::pair<const char*, const char*> kNames[] = {
++        {"ps", "psx"}, {"fc", "nes"}, {"amiga600", "amiga"}, {"amiga1200", "amiga"},
++        {"mark3", "mastersystem"}, {"cps", "arcade"},
++    };
++    for (const auto& n : kNames)
++        if (strcasecmp(folder.c_str(), n.first) == 0) return platformForFolder(n.second, platformIds);
 +    return -1;
 +}
 +
@@ -20899,6 +21197,17 @@ index 00000000000..64844278cdb
 +    return false;
 +}
 +
++int systemOfFolder(const std::vector<SysCore>& systems, const std::string& path) {
++    const std::string want = lowerAscii(trimSlashes(path)), name = lowerAscii(baseName(path));
++    if (name.empty()) return -1;
++    for (size_t i = 0; i < systems.size(); i++)
++        for (const auto& f : systems[i].folders)
++            if (lowerAscii(trimSlashes(f)) == want) return (int)i;
++    for (size_t i = 0; i < systems.size(); i++)
++        if (lowerAscii(systems[i].id) == name || lowerAscii(baseName(systems[i].romDir)) == name) return (int)i;
++    return -1;
++}
++
 +std::vector<SplitAdd> splitFolderAdds(const std::vector<SysCore>& systems, const std::vector<FoundFolder>& found,
 +                                      const std::vector<std::string>& platformIds) {
 +    std::vector<SplitAdd> out;
@@ -20987,6 +21296,12 @@ index 00000000000..64844278cdb
 +
 +bool sameEmulator(const SeededLaunch& a, const SeededLaunch& b) {
 +    return a.libretro == b.libretro && (a.libretro ? a.coreSo == b.coreSo : a.packageName == b.packageName);
++}
++
++const SeededLaunch& recentLaunch(const SeededLaunch& recorded, const SeededLaunch* system, const SeededLaunch* own) {
++    if (own) return *own;
++    if (system && !(system->launchPkg.empty() && system->coreSo.empty())) return *system;
++    return recorded;
 +}
 +
 +int activeRow(const std::vector<SeededLaunch>& rows, const SeededLaunch& own) {
@@ -21256,10 +21571,10 @@ index 00000000000..64844278cdb
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.h b/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.h
 new file mode 100644
-index 00000000000..a4686df1265
+index 00000000000..26b51a15b45
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.h
-@@ -0,0 +1,372 @@
+@@ -0,0 +1,389 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -21310,6 +21625,12 @@ index 00000000000..a4686df1265
 +// else the first (in platformIds order) of its romFolderAliases. platformIds are lowercase; the
 +// result indexes them, -1 when none matches.
 +int platformForFolder(const std::string& folder, const std::vector<std::string>& platformIds);
++
++// platformForFolder for the folder auto-add, which also knows names no alias group has: PS and FC of
++// handheld cards, ES-DE's amiga600, amiga1200 and mark3, and its cps (any CP System board: Arcade). They
++// are not in the groups because a system scans its whole group by itself: the games of a player's own
++// system for such a folder would then be listed twice.
++int autoAddPlatform(const std::string& folder, const std::vector<std::string>& platformIds);
 +
 +// Folder names Nano's own systems scanned as another's through test 27 (Satellaview, Sufami Turbo and
 +// Super Game Boy games as SNES ones, 64DD as N64, Neo Geo CD as Neo Geo, SuperGrafx as TurboGrafx-16,
@@ -21371,6 +21692,12 @@ index 00000000000..a4686df1265
 +// "tgcd" TurboGrafx-CD), the same ES-DE system (esdesys::esdePlatformSystemName: "3ds" is n3ds), a
 +// chosen folder named like the other's, or chosen folders one inside the other.
 +bool sameSystem(const SysCore& a, const SysCore& b);
++
++// The system that has the ROM folder path already, as an index into systems: the one that chose it, else
++// the one named like it (its id or its own folder's name), any case; -1 when none. The auto-add asks it
++// of a folder only autoAddPlatform knows, so a system the player made for one keeps it. Paths are
++// compared as written.
++int systemOfFolder(const std::vector<SysCore>& systems, const std::string& path);
 +
 +struct CoreRepair {
 +    size_t index;         // into the systems given
@@ -21471,6 +21798,11 @@ index 00000000000..a4686df1265
 +
 +// Whether two launches start the same emulator: the same core, or the same app (whatever its intent).
 +bool sameEmulator(const SeededLaunch& a, const SeededLaunch& b);
++
++// The launch a Recently Played entry starts with: the game's own emulator (own) when it has one, else
++// its system's as it is now, else what was recorded when the game was played. system is null when the
++// entry's system is not known or has no emulator for it here; one that names no emulator counts as null.
++const SeededLaunch& recentLaunch(const SeededLaunch& recorded, const SeededLaunch* system, const SeededLaunch* own);
 +
 +// The one of rows (a platform's players in the picker, as launches) that own, a system's launch, uses:
 +// the same emulator started the same way (DuckStation and DuckStation (Legacy) are one app with two

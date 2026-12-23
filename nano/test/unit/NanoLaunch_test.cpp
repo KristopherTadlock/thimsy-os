@@ -209,7 +209,10 @@ struct Template {
     std::string tmpl;
 };
 
-// Standalone (non-RetroArch-core) templates: the ones a system's launchIntent carries.
+std::vector<Template> cataloguePlayers();
+
+// The templates the old builders below could take, and the built-in systems'. {file.content} and quoted
+// tokens are newer (NanoLaunchFileId, NanoLaunchQuoted); NanoLaunchCatalogue builds every player's.
 std::vector<Template> bundledTemplates() {
     std::vector<Template> out = {
         {"kXmbSystemDefs N64", "-n com.joeysretro.joey64/com.joeysretro.joey64.MainActivity -a android.intent.action.VIEW -d {file.uri}"},
@@ -217,6 +220,15 @@ std::vector<Template> bundledTemplates() {
         {"kXmbSystemDefs PSP", "-n org.ppsspp.ppsspp/.PpssppActivity -a android.intent.action.VIEW -d {file.uri} -t application/octet-stream --activity-clear-task --activity-clear-top"},
         {"kXmbSystemDefs DC", "-n com.flycast.emulator/com.flycast.emulator.MainActivity -a android.intent.action.VIEW -d {file.uri}"},
     };
+    for (const Template& p : cataloguePlayers())
+        if (!usesFileContent(p.tmpl, "") && p.tmpl.find('"') == std::string::npos) out.push_back(p);
+    return out;
+}
+
+// Every player of the catalogue, its template as Nano keeps it. A file Nano could not read is a system
+// without emulators to choose: a failure here, not a shorter list.
+std::vector<Template> cataloguePlayers() {
+    std::vector<Template> out;
     const std::string dir = daijishouDir();
     DIR* d = opendir(dir.c_str());
     if (!d) return out;
@@ -232,17 +244,13 @@ std::vector<Template> bundledTemplates() {
         std::stringstream ss;
         ss << f.rdbuf();
         njson::Value root;
-        if (!njson::parse(ss.str(), &root) || !root.isObject()) continue;
-        const njson::Value* pl = root.find("playerList");
-        if (!pl || !pl->isArray()) continue;
-        for (const njson::Value& p : pl->arr) {
-            if (!p.isObject()) continue;
-            std::string am = normalizeWs(p.getString("amStartArguments"));
-            // {file.content} and quoted tokens are newer than the old builders these compare against
-            // (see NanoLaunchFileId, NanoLaunchQuoted).
-            if (am.empty() || usesFileContent(am, "") || am.find('"') != std::string::npos) continue;
-            out.push_back({n + ": " + p.getString("name"), am});
-        }
+        const bool parsed = njson::parse(ss.str(), &root) && root.isObject();
+        const njson::Value* pl = parsed ? root.find("playerList") : nullptr;
+        const bool listed = pl && pl->isArray();
+        EXPECT_TRUE(listed) << n << " has no playerList Nano can read";
+        if (!listed) continue;
+        for (const njson::Value& p : pl->arr)
+            out.push_back({n + ": " + p.getString("name"), normalizeWs(p.getString("amStartArguments"))});
     }
     return out;
 }
@@ -282,8 +290,7 @@ TEST(NanoLaunchEquivalence, SafUriUnchangedForOrdinaryNames) {
                           "/storage/1234-ABCD/Roms/n64/Mario Kart 64 (USA).z64",
                           "/sdcard/ROMs/snes/Tom & Jerry + Friends! 'Rev 1'.sfc",
                           "/sdcard/ROMs/psx/Game.chd" /* top level of ROMs/<dir> */}) {
-        EXPECT_EQ(oldSafUri(p), safContentUri(p, "")) << p;
-        EXPECT_EQ(oldSafUri(p), safContentUri(p, "psx")) << p;
+        EXPECT_EQ(oldSafUri(p), safContentUri(p)) << p;
     }
 }
 
@@ -291,8 +298,8 @@ TEST(NanoLaunchEquivalence, SafUriUnchangedForOrdinaryNames) {
 // same document id, but the URI text changes for these.
 TEST(NanoLaunchEquivalence, SafUriNowEncodesReservedChars) {
     const std::string p = "/sdcard/ROMs/gba/Pokemon - Emerald (USA, Europe) [!] #1 100%.gba";
-    EXPECT_NE(oldSafUri(p), safContentUri(p, ""));
-    EXPECT_EQ(safContentUri(p, ""),
+    EXPECT_NE(oldSafUri(p), safContentUri(p));
+    EXPECT_EQ(safContentUri(p),
               "content://com.android.externalstorage.documents/tree/primary%3AROMs%2Fgba/document/"
               "primary%3AROMs%2Fgba%2FPokemon%20-%20Emerald%20%28USA%2C%20Europe%29%20%5B%21%5D%20%231%20100%25.gba");
 }
@@ -304,7 +311,7 @@ TEST(NanoLaunchEquivalence, HomeSystemListPath) {
     int n = 0;
     for (const auto& t : bundledTemplates()) {
         for (const std::string& rom : {full, ext}) {
-            const std::string uri = safContentUri(rom, "");
+            const std::string uri = safContentUri(rom);
             ASSERT_EQ(oldSafUri(rom), uri);
             const std::string p = appVisiblePath(rom);
             EXPECT_EQ(oldHomeIntent(t.tmpl, "", uri, p), joinTabbed(tokensOf(t.tmpl, "", uri, p))) << t.where;
@@ -321,7 +328,7 @@ TEST(NanoLaunchEquivalence, HomeSystemListPath) {
 // {file.mime} must not change. The others used to hand the emulator the literal placeholder.
 TEST(NanoLaunchEquivalence, HomeRecentsPath) {
     const std::string rom = "/sdcard/ROMs/psx/Game.chd";   // recents store the app-visible path
-    const std::string uri = safContentUri(rom, "");
+    const std::string uri = safContentUri(rom);
     int same = 0, fixed = 0;
     for (const auto& t : bundledTemplates()) {
         const std::string now = joinTabbed(tokensOf(t.tmpl, "", uri, rom));
@@ -343,7 +350,7 @@ TEST(NanoLaunchEquivalence, HomeRecentsPath) {
 // The overlay ran `am start <template>` through /bin/sh; compare the argv am receives.
 TEST(NanoLaunchEquivalence, OverlayPath) {
     const std::string rom = "/storage/emulated/0/ROMs/psx/Game.chd";
-    const std::string uri = safContentUri(rom, "psx");
+    const std::string uri = safContentUri(rom);
     int same = 0, fixed = 0;
     for (const auto& t : bundledTemplates()) {
         const auto toks = tokensOf(t.tmpl, "", uri, appVisiblePath(rom));
@@ -416,7 +423,7 @@ TEST(NanoLaunchIntent, NameCannotInjectComponent) {
 
 TEST(NanoLaunchIntent, HashPercentKeptInPathEncodedInUri) {
     const std::string rom = "/sdcard/ROMs/psx/Game #1 100%.chd";
-    const std::string uri = safContentUri(rom, "");
+    const std::string uri = safContentUri(rom);
     EXPECT_EQ(uri, "content://com.android.externalstorage.documents/tree/primary%3AROMs%2Fpsx/document/"
                    "primary%3AROMs%2Fpsx%2FGame%20%231%20100%25.chd");
     auto t = tokensOf("-d {file.uri} -e P {file.path}", "", uri, rom);
@@ -443,7 +450,7 @@ TEST(NanoLaunchIntent, TabOrNewlineRejected) {
 TEST(NanoLaunchIntent, TabOnlyRefusedWhereUsed) {
     const std::string rom = "/sdcard/ROMs/psp/Tab\there.iso";
     LaunchVars v;
-    v.fileUri = safContentUri(rom, "");
+    v.fileUri = safContentUri(rom);
     v.filePath = rom;
     EXPECT_NE(v.fileUri.find("Tab%09here.iso"), std::string::npos);
     std::vector<std::string> t;
@@ -518,18 +525,16 @@ TEST(NanoLaunchUri, UrlEncodeUnreservedOnly) {
 }
 
 TEST(NanoLaunchUri, SafSubfoldersAndVolumes) {
-    EXPECT_EQ(safContentUri("/storage/ABCD-1234/Roms/n64/sub/G.z64", ""),
+    EXPECT_EQ(safContentUri("/storage/ABCD-1234/Roms/n64/sub/G.z64"),
               "content://com.android.externalstorage.documents/tree/ABCD-1234%3ARoms%2Fn64%2Fsub/document/"
               "ABCD-1234%3ARoms%2Fn64%2Fsub%2FG.z64");
-    EXPECT_EQ(safContentUri("/sdcard/G.z64", ""),
+    EXPECT_EQ(safContentUri("/sdcard/G.z64"),
               "content://com.android.externalstorage.documents/tree/primary%3A/document/primary%3A%2FG.z64");
-    // Unknown prefix: ROMs/<romDir> (overlay) or the path's own dirs (home).
-    EXPECT_EQ(safContentUri("/mnt/smb/x/G.z64", "n64"),
-              "content://com.android.externalstorage.documents/tree/primary%3AROMs%2Fn64/document/"
-              "primary%3AROMs%2Fn64%2FG.z64");
-    EXPECT_EQ(safContentUri("/mnt/smb/x/G.z64", ""),
-              "content://com.android.externalstorage.documents/tree/primary%3Amnt%2Fsmb%2Fx/document/"
-              "primary%3Amnt%2Fsmb%2Fx%2FG.z64");
+    // A network share is on no volume: its own folders, from the home and the overlay alike. The overlay used
+    // to name internal storage's ROMs/<system>, where another file of the same name can be.
+    EXPECT_EQ(safContentUri("/mnt/shares/nas/n64/G.z64"),
+              "content://com.android.externalstorage.documents/tree/primary%3Amnt%2Fshares%2Fnas%2Fn64/document/"
+              "primary%3Amnt%2Fshares%2Fnas%2Fn64%2FG.z64");
 }
 
 TEST(NanoLaunchUri, AppVisiblePath) {
@@ -553,6 +558,53 @@ TEST(NanoLaunchUri, InternalRawPath) {
     EXPECT_EQ(internalRawPath(""), "");
 }
 
+// How many tokens an am option takes with its values, for the options the catalogue uses; 0 for any other word.
+static size_t optionTokens(const std::string& o) {
+    for (const char* one : {"-n", "-a", "-c", "-d", "-t"})
+        if (o == one) return 2;
+    for (const char* two : {"-e", "--es", "--ez", "--ei", "--esa"})
+        if (o == two) return 3;
+    return o.compare(0, 11, "--activity-") == 0 ? 1 : 0;
+}
+
+// Every player of the catalogue, none left out: the game's name reaches the app whatever it holds, no
+// {file.*} is left for the app to read, and each option has its values, so none takes the next option for
+// one ("-d" with nothing after it).
+TEST(NanoLaunchCatalogue, EveryPlayerIsBuiltWhateverTheFileIsCalled) {
+    const std::vector<Template> players = cataloguePlayers();
+    ASSERT_FALSE(players.empty()) << daijishouDir();
+    auto varsFor = [](const std::string& rom) {
+        LaunchVars v;
+        v.fileUri = safContentUri(rom);
+        v.filePath = appVisiblePath(rom);
+        v.fileContent = "sky";
+        return v;
+    };
+    const LaunchVars plain = varsFor("/mnt/media_rw/1234-ABCD/ROMs/x/Game.bin");
+    const LaunchVars odd = varsFor("/mnt/media_rw/1234-ABCD/ROMs/x y/A -n b.c/.D; $(id) {file.uri} \"1\".bin");
+    for (const Template& p : players) {
+        SCOPED_TRACE(p.where + ": " + p.tmpl);
+        std::vector<std::string> toks, oddToks;
+        EXPECT_TRUE(buildLaunchIntent(p.tmpl, "", plain, toks));
+        EXPECT_TRUE(buildLaunchIntent(p.tmpl, "", odd, oddToks));
+        EXPECT_EQ(toks.size(), oddToks.size());
+        for (const std::string& t : toks) EXPECT_EQ(t.find("{file."), std::string::npos) << t;
+        EXPECT_EQ(std::count(toks.begin(), toks.end(), std::string("-n")), 1);
+        for (size_t i = 0; i < toks.size();) {
+            const size_t n = optionTokens(toks[i]);
+            EXPECT_TRUE(n > 0 && i + n <= toks.size()) << "at " << toks[i];
+            if (n == 0) break;
+            for (size_t k = i + 1; k < i + n && k < toks.size(); k++)
+                EXPECT_TRUE(!toks[k].empty() && optionTokens(toks[k]) == 0) << toks[i] << " takes " << toks[k];
+            i += n;
+        }
+        // Without the ID its game file should hold, such a player is not started at all.
+        LaunchVars noId = plain;
+        noId.fileContent.clear();
+        EXPECT_EQ(buildLaunchIntent(p.tmpl, "", noId, toks), !usesFileContent(p.tmpl, ""));
+    }
+}
+
 // SeedlessDS's LaunchGame alias reads the ROM from the rom_path extra (a file path, not a URI).
 TEST(NanoLaunchSeedlessDs, TemplateBuildsLaunchGameIntent) {
     std::vector<Template> found;
@@ -564,7 +616,7 @@ TEST(NanoLaunchSeedlessDs, TemplateBuildsLaunchGameIntent) {
         for (const std::string& rom : {std::string("/data/media/0/ROMs/nds/Mario Kart DS (USA) [!].nds"),
                                        std::string("/mnt/media_rw/1234-ABCD/ROMs/nds/Game #1.zip")}) {
             const std::string path = appVisiblePath(rom);
-            const auto toks = tokensOf(t.tmpl, "", safContentUri(rom, ""), path);
+            const auto toks = tokensOf(t.tmpl, "", safContentUri(rom), path);
             const std::vector<std::string> want = {"-n", "com.seedlessds.app/com.seedlessds.app.LaunchGame",
                                                    "-e", "rom_path", path, "--activity-clear-task"};
             EXPECT_EQ(toks, want) << t.where;
@@ -751,7 +803,7 @@ TEST(NanoLaunchFileId, ScummvmTemplatePassesTheId) {
 
     LaunchVars v;
     v.filePath = "/sdcard/ROMs/scummvm/Beneath a Steel Sky.scummvm";
-    v.fileUri = safContentUri("/data/media/0/ROMs/scummvm/Beneath a Steel Sky.scummvm", "");
+    v.fileUri = safContentUri("/data/media/0/ROMs/scummvm/Beneath a Steel Sky.scummvm");
     v.fileContent = "sky";
     std::vector<std::string> toks;
     ASSERT_TRUE(buildLaunchIntent(tmpl, "", v, toks));
@@ -823,7 +875,7 @@ const char kMameTmpl[] =
 bool mameTokens(const std::string& path, std::vector<std::string>& toks) {
     LaunchVars v;
     v.filePath = path;
-    v.fileUri = safContentUri(path, "");
+    v.fileUri = safContentUri(path);
     return buildLaunchIntent(kMameTmpl, "", v, toks);
 }
 
@@ -957,4 +1009,32 @@ TEST(NanoLaunchQuoted, EscapedQuoteAndLiteralText) {
     // Text with no placeholder in a quoted token needs no span.
     ASSERT_TRUE(buildLaunchIntent("-n a/.B -e cli_params \"-ui simple\"", "", v, toks));
     EXPECT_EQ(toks.back(), "-ui simple");
+}
+
+// What the player is told: the emulator's own limit is not a tab, and a mistake in Launch Args is not the
+// game's name.
+TEST(NanoLaunchQuoted, RefusalSaysWhy) {
+    const struct {
+        const char* tmpl;
+        const char* args;
+        const char* path;
+        LaunchRefusal why;
+    } cases[] = {
+        {kMameTmpl, "", "/sdcard/ROMs/adam/Dragon's Lair (USA).ddp", LaunchRefusal::Quote},
+        {kMameTmpl, "", "/sdcard/ROMs/it's/Game.dsk", LaunchRefusal::Quote},
+        {kMameTmpl, "", "/sdcard/ROMs/adam/A\tB.dsk", LaunchRefusal::Name},
+        {kRaTmpl, "", "/sdcard/ROMs/adam/A\nB.dsk", LaunchRefusal::Name},
+        {kRaTmpl, "-e cli \"-cart {file.path}\"", "/sdcard/ROMs/adam/A.dsk", LaunchRefusal::Template},
+        {kRaTmpl, "-e cli \"-cart", "/sdcard/ROMs/adam/A.dsk", LaunchRefusal::Template},
+        {kRaTmpl, "", "/sdcard/ROMs/adam/Dragon's Lair (USA).dsk", LaunchRefusal::None},   // no limit there
+    };
+    for (const auto& c : cases) {
+        SCOPED_TRACE(c.path);
+        LaunchVars v;
+        v.filePath = c.path;
+        std::vector<std::string> toks;
+        LaunchRefusal why = LaunchRefusal::Template;
+        EXPECT_EQ(buildLaunchIntent(c.tmpl, c.args, v, toks, &why), c.why == LaunchRefusal::None);
+        EXPECT_TRUE(why == c.why) << (int)why;
+    }
 }

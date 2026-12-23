@@ -1251,6 +1251,65 @@ static void test_chain_plan(void) {
     }
 }
 
+/* Resolution Scale and Scanline Density on the whole screen (global-shaders.md 5.3): the preset's name,
+ * the picture's size and the size the passes are told, by the settings. */
+static void test_original_plan(void) {
+    static const struct {
+        const char* path;
+        int low_res;
+    } kPaths[] = {{"/storage/roms/GammaShader/crt/zfast.slangp", 1},
+                  {"/storage/roms/GammaShader/My CRT.glslp", 1},
+                  {"/storage/roms/GammaShader/Dot-Matrix/a.slangp", 1},
+                  {"/storage/roms/GammaShader/cyclon", 1},
+                  {"/storage/roms/GammaShader/interpolation/sharp-bilinear.slangp", 0},
+                  {"/storage/roms/GammaShader/cr", 0}, /* a word cut off by the end */
+                  {"", 0},
+                  {NULL, 0}};
+    static const struct {
+        const char *res, *density;
+        int low_res, w, h, copied;
+        int picture_w, picture_h, told_w, told_h;
+    } kPlans[] = {
+        /* A player who never opened the menu, on an upright panel: no copy, only the lines' size. */
+        {"", "", 1, 640, 480, 0, 640, 480, 107, 80},
+        {"auto", "auto", 1, 640, 480, 0, 640, 480, 107, 80},
+        {"", "", 0, 640, 480, 0, 640, 480, 640, 480},
+        /* A copy that is made anyway is made smaller, for a low-resolution preset only. */
+        {"", "", 1, 640, 480, 1, 320, 240, 107, 80},
+        {"", "", 0, 640, 480, 1, 640, 480, 640, 480},
+        /* Auto by the screen's height: 0.4 at 720 rows, a quarter from 1080, never over 384 rows. */
+        {"", "off", 1, 1280, 720, 1, 512, 288, 512, 288},
+        {"", "off", 1, 1920, 1080, 1, 480, 270, 480, 270},
+        {"", "off", 1, 3840, 2160, 1, 683, 384, 683, 384},
+        {"", "off", 1, 640, 480, 0, 640, 480, 320, 240},
+        /* A value the player picked: for every preset, on every panel. */
+        {"1/2", "", 0, 640, 480, 0, 320, 240, 320, 240},
+        {"3/4", "off", 1, 640, 480, 0, 480, 360, 480, 360},
+        {"1/2", "", 1, 1920, 1080, 0, 960, 540, 320, 180},
+        {"full", "off", 1, 640, 480, 1, 640, 480, 640, 480},
+        {"full", "", 1, 640, 480, 0, 640, 480, 107, 80},
+        {"1/8", "", 0, 3, 2, 0, 2, 1, 2, 1},
+        /* The density's three periods, and its limits. */
+        {"full", "fine", 1, 1920, 1080, 0, 1920, 1080, 427, 240},
+        {"full", "coarse", 1, 1920, 1080, 0, 1920, 1080, 240, 135},
+        {"full", "coarse", 1, 320, 240, 0, 320, 240, 85, 64},
+        {"full", "fine", 0, 640, 480, 0, 640, 480, 640, 480}};
+    size_t i;
+    for (i = 0; i < sizeof(kPaths) / sizeof(kPaths[0]); i++)
+        CHECK(scp_low_res_preset(kPaths[i].path) == kPaths[i].low_res, "%s: a low-resolution preset is %d",
+              kPaths[i].path ? kPaths[i].path : "no path", kPaths[i].low_res);
+    for (i = 0; i < sizeof(kPlans) / sizeof(kPlans[0]); i++) {
+        const scp_size whole = {kPlans[i].w, kPlans[i].h};
+        const scp_original o = scp_original_plan(kPlans[i].res, kPlans[i].density, kPlans[i].low_res, whole, whole.h,
+                                                 kPlans[i].copied);
+        CHECK(o.picture.w == kPlans[i].picture_w && o.picture.h == kPlans[i].picture_h && o.told.w == kPlans[i].told_w &&
+                  o.told.h == kPlans[i].told_h,
+              "scale '%s', density '%s', %dx%d (low-res %d, copied %d): picture %dx%d told %dx%d", kPlans[i].res,
+              kPlans[i].density, whole.w, whole.h, kPlans[i].low_res, kPlans[i].copied, o.picture.w, o.picture.h, o.told.w,
+              o.told.h);
+    }
+}
+
 static void run_fixture(const char* name, void (*fn)(char*, int)) {
     size_t len = 0;
     char* text = fixture(name, &len);
@@ -1278,6 +1337,7 @@ int main(void) {
     test_published_bundle();
     test_target_effective();
     test_chain_plan();
+    test_original_plan();
     printf("%d tests, %d failed\n", s_tests, s_failed);
     return s_failed ? 1 : 0;
 }

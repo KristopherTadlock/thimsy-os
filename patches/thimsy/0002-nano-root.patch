@@ -23168,10 +23168,10 @@ index 00000000000..4e733e92e77
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoArchive.cpp b/frameworks/base/cmds/gammaos-nano/NanoArchive.cpp
 new file mode 100644
-index 00000000000..bfe202b85c2
+index 00000000000..5202ac40a03
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoArchive.cpp
-@@ -0,0 +1,1006 @@
+@@ -0,0 +1,1121 @@
 +#define LOG_TAG "NanoArchive"
 +
 +#include "NanoArchive.h"
@@ -23180,6 +23180,7 @@ index 00000000000..bfe202b85c2
 +#include <dirent.h>
 +#include <errno.h>
 +#include <fcntl.h>
++#include <limits.h>
 +#include <stdio.h>
 +#include <stdlib.h>
 +#include <string.h>
@@ -23213,6 +23214,14 @@ index 00000000000..bfe202b85c2
 +
 +constexpr uint64_t kSpaceMargin = 8ull << 20;   // the same spare room the folder copy keeps
 +constexpr UInt32 k7zNoFolder = 0xFFFFFFFFu;
++
++// What an archive's list may hold, so that a small file made to declare a huge one cannot use up a
++// 1 GB device's memory: entries, all their names together, and all the folders one extraction makes.
++constexpr size_t kMaxEntries = 262144;
++constexpr size_t kMaxNameBytes = 32u << 20;
++constexpr size_t kMaxFolderBytes = 64u << 20;
++// Folders inside each other that Compress goes into (it calls itself for each).
++constexpr int kMaxZipDepth = 256;
 +
 +bool endsWithNoCase(const std::string& s, const char* suffix) {
 +    const size_t n = strlen(suffix);
@@ -23352,6 +23361,13 @@ index 00000000000..bfe202b85c2
 +    return fstatat(dir.get(), comps.back().c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0 ? 1 : 0;
 +}
 +
++// Removes a file (or with AT_REMOVEDIR an empty folder) under rootFd, never through a link.
++bool removeUnder(int rootFd, const std::string& path, int flags) {
++    const std::vector<std::string> comps = splitPath(path);
++    unique_fd dir(openSubdir(rootFd, comps, comps.size() - 1, false));
++    return dir.ok() && unlinkat(dir.get(), comps.back().c_str(), flags) == 0;
++}
++
 +bool validUtf8(const std::string& s) {
 +    for (size_t i = 0; i < s.size();) {
 +        const unsigned char c = (unsigned char)s[i];
@@ -23393,7 +23409,17 @@ index 00000000000..bfe202b85c2
 +    const std::vector<RawEntry>& entries() const { return mEntries; }
 +
 +  protected:
++    // Adds an entry to the list; false when the list is over what is held (open gives TooBig then).
++    bool add(RawEntry e) {
++        mNameBytes += e.name.size();
++        if (mEntries.size() >= kMaxEntries || mNameBytes > kMaxNameBytes) return false;
++        mEntries.push_back(std::move(e));
++        return true;
++    }
++
++  private:
 +    std::vector<RawEntry> mEntries;
++    size_t mNameBytes = 0;
 +};
 +
 +// libziparchive keeps inflating until the deflate stream ends and checks the length only then, so
@@ -23458,7 +23484,7 @@ index 00000000000..bfe202b85c2
 +            e.unsupported = ze.method != kCompressStored && ze.method != kCompressDeflated;
 +            e.ref = (uint32_t)mZips.size();
 +            mZips.push_back(ze);
-+            mEntries.push_back(std::move(e));
++            if (!add(std::move(e))) { EndIteration(cookie); return Err::TooBig; }
 +        }
 +        EndIteration(cookie);
 +        return r == -1 ? Err::None : Err::Corrupt;
@@ -23489,16 +23515,20 @@ index 00000000000..bfe202b85c2
 +// Every allocation the 7z decoder makes goes through here, and the live total is capped, so a header
 +// that declares absurd sizes (or a BCJ2 folder's extra buffers on top of a big block) gets a clean
 +// SZ_ERROR_MEM instead of an out-of-memory kill. The cap sits above k7zBlockCap so a block that
-+// passes the up-front check still has room for the file list and the decoder state.
++// passes the up-front check still has room for the file list and the decoder state. While the list is
++// read there is no block yet, and the cap is far lower: the list is packed too, so a small file can
++// declare a huge one.
 +constexpr uint64_t kSzMemCap = k7zBlockCap + (64ull << 20);
++constexpr uint64_t kSzOpenCap = 128ull << 20;
 +constexpr size_t kSzHeader = 16;   // keeps malloc's 16-byte alignment for the caller
 +struct SzMem {
 +    ISzAlloc vt;
 +    mutable uint64_t live = 0;
++    uint64_t cap = kSzOpenCap;
 +};
 +void* szAlloc(ISzAllocPtr p, size_t size) {
 +    const SzMem* m = reinterpret_cast<const SzMem*>(p);
-+    if (size == 0 || size > kSzMemCap - m->live) return nullptr;
++    if (size == 0 || size > m->cap - m->live) return nullptr;
 +    uint8_t* b = static_cast<uint8_t*>(malloc(size + kSzHeader));
 +    if (!b) return nullptr;
 +    memcpy(b, &size, sizeof(size));
@@ -23592,9 +23622,11 @@ index 00000000000..bfe202b85c2
 +            return r == SZ_ERROR_UNSUPPORTED ? Err::Unsupported
 +                 : r == SZ_ERROR_PROGRESS    ? Err::Cancelled
 +                 : r == SZ_ERROR_READ        ? Err::Open
++                 : r == SZ_ERROR_MEM         ? Err::TooBig
 +                                             : Err::Corrupt;
 +        }
 +        mDbOpen = true;
++        mMem.cap = kSzMemCap;
 +        mFolderState.assign(mDb.db.NumFolders, -1);
 +        std::vector<UInt16> name;
 +        for (UInt32 i = 0; i < mDb.NumFiles; i++) {
@@ -23617,7 +23649,7 @@ index 00000000000..bfe202b85c2
 +                e.unsupported = st == 2;
 +            }
 +            e.ref = i;
-+            mEntries.push_back(std::move(e));
++            if (!add(std::move(e))) return Err::TooBig;
 +        }
 +        return Err::None;
 +    }
@@ -23734,7 +23766,6 @@ index 00000000000..bfe202b85c2
 +        Err err = Err::Open;
 +        mReader = rar::open(path, &items, &err);
 +        if (!mReader) return err == Err::None ? Err::Open : err;
-+        mEntries.reserve(items.size());
 +        for (size_t i = 0; i < items.size(); i++) {
 +            RawEntry e;
 +            e.name = std::move(items[i].name);
@@ -23744,7 +23775,7 @@ index 00000000000..bfe202b85c2
 +            e.encrypted = items[i].encrypted;
 +            e.unsupported = items[i].unsupported;
 +            e.ref = (uint32_t)i;
-+            mEntries.push_back(std::move(e));
++            if (!add(std::move(e))) return Err::TooBig;
 +        }
 +        return Err::None;
 +    }
@@ -23773,13 +23804,29 @@ index 00000000000..bfe202b85c2
 +// ---- zip creation -------------------------------------------------------------------------------
 +
 +struct ZipItem {
-+    std::string path, name;
++    std::string rel, name;   // where it is under the source ("": the source itself); its name in the zip
 +    bool isDir = false;
 +    uint64_t size = 0;
 +    time_t mtime = 0;
 +};
 +
-+Err writeZip(FILE* f, const std::vector<ZipItem>& items, Progress& prog, std::string* detail) {
++std::string zipItemPath(const std::string& src, const std::string& rel) {
++    return rel.empty() ? src : src + "/" + rel;
++}
++
++// Opens a file of the source, whose folder is rootFd, one folder at a time as openSubdir does: a link
++// that took a folder's place since the tree was walked is not followed. O_NONBLOCK: nor does a FIFO
++// that took the file's hold the worker.
++int openZipItem(const std::string& src, int rootFd, const std::string& rel) {
++    const int flags = O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC;
++    if (rel.empty()) return open(src.c_str(), flags);
++    const std::vector<std::string> comps = splitPath(rel);
++    unique_fd dir(openSubdir(rootFd, comps, comps.size() - 1, false));
++    return dir.ok() ? openat(dir.get(), comps.back().c_str(), flags) : -1;
++}
++
++Err writeZip(FILE* f, const std::string& src, int rootFd, const std::vector<ZipItem>& items, Progress& prog,
++             std::string* detail) {
 +    ZipWriter w(f);
 +    std::vector<uint8_t> buf(1 << 16);
 +    // ZipWriter fails with errno still set by the fwrite that failed.
@@ -23790,20 +23837,31 @@ index 00000000000..bfe202b85c2
 +            if (w.StartEntryWithTime(it.name + "/", 0, it.mtime) != 0 || w.FinishEntry() != 0) return ioErr();
 +            continue;
 +        }
-+        unique_fd in(open(it.path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC));
-+        if (!in.ok()) { *detail = it.path; return Err::Read; }
++        unique_fd in(openZipItem(src, rootFd, it.rel));
++        struct stat st;
++        if (!in.ok() || fstat(in.get(), &st) != 0 || !S_ISREG(st.st_mode)) {
++            *detail = zipItemPath(src, it.rel);
++            return Err::Read;
++        }
 +        // Level 6 rather than ZipWriter's default 9: far faster on these cores for a few percent.
 +        if (w.StartEntryWithTime(it.name, ZipWriter::kCompress | ZipWriter::kDefaultCompression, it.mtime) != 0)
 +            return ioErr();
 +        // Stops at the size the limits were checked against, should the file grow meanwhile.
-+        for (uint64_t left = it.size; left > 0;) {
++        uint64_t left = it.size;
++        while (left > 0) {
 +            const ssize_t n = read(in.get(), buf.data(), (size_t)std::min<uint64_t>(buf.size(), left));
 +            if (n < 0 && errno == EINTR) continue;
-+            if (n < 0) { *detail = it.path; return Err::Read; }
++            if (n < 0) { *detail = zipItemPath(src, it.rel); return Err::Read; }
 +            if (n == 0) break;
 +            if (w.WriteBytes(buf.data(), (size_t)n) != 0) return ioErr();
 +            left -= (uint64_t)n;
 +            if (!step(prog, (uint64_t)n)) return Err::Cancelled;
++        }
++        // A file that grew or shrank would be in the zip cut short, and the player may delete the
++        // original next: no zip then, as File Explorer's Copy fails.
++        if (left > 0 || fstat(in.get(), &st) != 0 || (uint64_t)st.st_size != it.size) {
++            *detail = zipItemPath(src, it.rel);
++            return Err::Read;
 +        }
 +        if (w.FinishEntry() != 0) return ioErr();
 +    }
@@ -23924,7 +23982,7 @@ index 00000000000..bfe202b85c2
 +    if ((res.err = src->open(archive, &prog)) != Err::None) return res;
 +
 +    // Pick what is extracted, and where each piece goes relative to the destination.
-+    struct Item { const RawEntry* e; std::vector<std::string> comps; };
++    struct Item { const RawEntry* e; std::string path; };
 +    std::vector<Item> files, dirs;
 +    const size_t innerSlash = inner.find_last_of('/');
 +    const size_t strip = innerSlash == std::string::npos ? 0 : innerSlash + 1;
@@ -23938,7 +23996,9 @@ index 00000000000..bfe202b85c2
 +        }
 +        if (!inner.empty() && clean != inner && clean.compare(0, inner.size() + 1, inner + "/") != 0) continue;
 +        if (e.isLink) { res.links++; continue; }
-+        Item it{&e, splitPath(clean.substr(strip))};
++        // Folders could be made one by one past what a path can name, and then not be deleted again.
++        if (dest.size() + 1 + clean.size() - strip >= PATH_MAX) { res.badNames++; continue; }
++        Item it{&e, clean.substr(strip)};
 +        if (e.isDir) { dirs.push_back(std::move(it)); continue; }
 +        if (e.encrypted) { res.encrypted++; continue; }
 +        if (e.unsupported) { res.unsupported++; continue; }
@@ -23948,6 +24008,7 @@ index 00000000000..bfe202b85c2
 +        res.err = res.encrypted >= res.unsupported ? Err::Encrypted : Err::Method;
 +        return res;
 +    }
++    if (files.empty() && dirs.empty()) { res.err = Err::Nothing; return res; }
 +    for (const Item& it : files) res.needBytes = std::max(res.needBytes, src->blockSize(*it.e));
 +    if (res.needBytes > k7zBlockCap) { res.err = Err::BlockTooBig; return res; }
 +    res.needBytes = 0;
@@ -23976,22 +24037,31 @@ index 00000000000..bfe202b85c2
 +    }
 +    uint64_t need = kSpaceMargin, total = 0;
 +    std::set<std::string> folders;
++    size_t folderBytes = 0;
++    auto addFolder = [&](std::string f) {
++        const size_t n = f.size() + sizeof(f);
++        if (folders.insert(std::move(f)).second) folderBytes += n;
++        return folderBytes <= kMaxFolderBytes;
++    };
 +    std::vector<const Item*> todo;
 +    for (const Item& it : files) {
++        const std::vector<std::string> comps = splitPath(it.path);
 +        if (!newFolder) {
-+            const int there = existsUnder(root.get(), it.comps);
++            const int there = existsUnder(root.get(), comps);
 +            if (there == 1) { res.existing++; continue; }
 +            if (there == 2) { res.unsafe++; continue; }
 +        }
 +        // A single entry declaring more than the drive has free is refused here, before its
 +        // rounding or the running sum can wrap (a zip64 size field is attacker-chosen).
 +        if (known && it.e->size > avail) { need = it.e->size; break; }
-+        for (size_t i = 1; i < it.comps.size(); i++) folders.insert(joinComps(it.comps, i));
++        for (size_t i = 1; i < comps.size(); i++)
++            if (!addFolder(joinComps(comps, i))) { res.err = Err::TooBig; return res; }
 +        need = satAdd(need, satAdd(it.e->size / cluster * cluster, it.e->size % cluster ? cluster : 0));
 +        total = satAdd(total, it.e->size);
 +        todo.push_back(&it);
 +    }
-+    for (const Item& it : dirs) folders.insert(joinComps(it.comps, it.comps.size()));
++    for (const Item& it : dirs)
++        if (!addFolder(it.path)) { res.err = Err::TooBig; return res; }
 +    need = satAdd(need, (uint64_t)folders.size() * cluster);
 +    ALOGI("extract %s: %llu bytes needed, %llu free", archive.c_str(), (unsigned long long)need,
 +          (unsigned long long)avail);
@@ -24041,18 +24111,19 @@ index 00000000000..bfe202b85c2
 +    for (size_t i = 0; res.err == Err::None && i < todo.size(); i++) {
 +        const Item& it = *todo[i];
 +        if (prog.cancel.load(std::memory_order_relaxed)) { res.err = Err::Cancelled; break; }
-+        unique_fd dir(openSubdir(root.get(), it.comps, it.comps.size() - 1, true, made));
++        const std::vector<std::string> comps = splitPath(it.path);
++        unique_fd dir(openSubdir(root.get(), comps, comps.size() - 1, true, made));
 +        if (!dir.ok()) {
-+            if (dirFailed(it.comps, it.comps.size() - 1)) break;
++            if (dirFailed(comps, comps.size() - 1)) break;
 +            continue;
 +        }
-+        const char* leaf = it.comps.back().c_str();
++        const char* leaf = comps.back().c_str();
 +        unique_fd out(openat(dir.get(), leaf, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0664));
 +        if (!out.ok()) {
 +            if (errno == EEXIST) { res.existing++; continue; }
 +            if (nameRefused(errno)) { res.badNames++; continue; }
 +            res.err = writeErr(errno);
-+            res.detail = joinComps(it.comps, it.comps.size()) + ": " + strerror(errno);
++            res.detail = it.path + ": " + strerror(errno);
 +            break;
 +        }
 +        int sysErr = 0;
@@ -24060,26 +24131,39 @@ index 00000000000..bfe202b85c2
 +        if (close(out.release()) != 0 && w == Err::None) { sysErr = errno; w = writeErr(sysErr); }
 +        if (w == Err::None) {
 +            res.extracted++;
-+            if (newFolder) madeFiles.push_back(joinComps(it.comps, it.comps.size()));
++            if (newFolder) madeFiles.push_back(it.path);
 +            continue;
 +        }
 +        unlinkat(dir.get(), leaf, 0);   // never leave a partial file behind
 +        if (w == Err::Method) { res.unsupported++; continue; }
 +        res.err = w;
-+        if (w == Err::Write) res.detail = joinComps(it.comps, it.comps.size()) + ": " + strerror(sysErr);
++        if (w == Err::Write) res.detail = it.path + ": " + strerror(sysErr);
 +    }
++    // Every file was turned down: a link in the way, a name the drive refuses, a method the decoder
++    // lacks after all.
++    if (res.err == Err::None && !files.empty() && res.extracted == 0 && res.existing == 0)
++        res.err = res.unsupported ? Err::Method : Err::Nothing;
 +    // Folder entries last: files make their own folders, so this only adds the empty ones, and a
 +    // failure on the first file leaves no folder skeleton behind.
 +    for (size_t i = 0; res.err == Err::None && i < dirs.size(); i++) {
-+        unique_fd d(openSubdir(root.get(), dirs[i].comps, dirs[i].comps.size(), true, made));
-+        if (!d.ok() && dirFailed(dirs[i].comps, dirs[i].comps.size())) break;
++        const std::vector<std::string> comps = splitPath(dirs[i].path);
++        unique_fd d(openSubdir(root.get(), comps, comps.size(), true, made));
++        if (!d.ok() && dirFailed(comps, comps.size())) break;
++    }
++    // On its drive before it is called done, as File Explorer's Copy: a card often says only now that it
++    // did not take the data, and the player may delete the archive next.
++    if (res.err == Err::None && res.extracted > 0 && syncfs(root.get()) != 0) {
++        const int e = errno;
++        res.err = writeErr(e);
++        res.detail = res.dest + ": " + strerror(e);
 +    }
 +    // A failed or cancelled Extract Here takes back what it wrote: its files, then its folders
 +    // deepest first (each was made after its parent), then the folder it created. Only paths this
-+    // run created are touched, so nothing that was there before can be removed.
++    // run created are touched, and no link is followed to them, so nothing that was there before can
++    // be removed.
 +    if (newFolder && res.err != Err::None) {
-+        for (const std::string& f : madeFiles) unlinkat(root.get(), f.c_str(), 0);
-+        for (auto d = madeDirs.rbegin(); d != madeDirs.rend(); ++d) unlinkat(root.get(), d->c_str(), AT_REMOVEDIR);
++        for (const std::string& f : madeFiles) removeUnder(root.get(), f, 0);
++        for (auto d = madeDirs.rbegin(); d != madeDirs.rend(); ++d) removeUnder(root.get(), *d, AT_REMOVEDIR);
 +        res.rolledBack = unlinkat(parent.get(), madeName.c_str(), AT_REMOVEDIR) == 0;
 +        if (res.rolledBack) res.extracted = 0;
 +    }
@@ -24117,35 +24201,61 @@ index 00000000000..bfe202b85c2
 +    };
 +    std::set<std::pair<dev_t, ino_t>> seenDirs;   // a folder reached twice is a loop: zip it once
 +    seenDirs.insert({st.st_dev, st.st_ino});
-+    std::function<bool(const std::string&, const std::string&)> walk =
-+        [&](const std::string& dir, const std::string& name) {
-+            std::vector<std::string> kids;
-+            DIR* d = opendir(dir.c_str());
-+            if (!d) { res.err = Err::Read; res.detail = dir; return false; }
++    const bool isDir = S_ISDIR(st.st_mode);
++    // The source folder, held open: everything in it is reached from here and never through a link, so
++    // one put in a folder's place meanwhile cannot bring files from elsewhere into the zip.
++    unique_fd root;
++    if (isDir) {
++        root.reset(open(srcPath.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
++        if (!root.ok()) { res.err = Err::Read; res.detail = srcPath; return res; }
++    }
++    struct Kid { std::string name; struct stat st; };
++    std::function<bool(const std::string&, const std::string&, int)> walk =
++        [&](const std::string& rel, const std::string& name, int depth) {
++            auto unreadable = [&](const std::string& r) {
++                res.err = Err::Read;
++                res.detail = zipItemPath(srcPath, r);
++                return false;
++            };
++            const std::vector<std::string> comps = rel.empty() ? std::vector<std::string>() : splitPath(rel);
++            const int dirFd = depth > kMaxZipDepth ? -1 : openSubdir(root.get(), comps, comps.size(), false);
++            DIR* d = dirFd < 0 ? nullptr : fdopendir(dirFd);
++            if (!d) {
++                if (dirFd >= 0) close(dirFd);
++                return unreadable(rel);
++            }
++            std::vector<Kid> kids;
 +            while (struct dirent* e = readdir(d)) {
-+                if (strcmp(e->d_name, ".") != 0 && strcmp(e->d_name, "..") != 0) kids.push_back(e->d_name);
++                if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0) continue;
++                Kid k;
++                k.name = e->d_name;
++                const bool cancelled = prog.cancel.load(std::memory_order_relaxed);
++                if (cancelled || fstatat(dirfd(d), e->d_name, &k.st, AT_SYMLINK_NOFOLLOW) != 0) {
++                    closedir(d);
++                    if (!cancelled) return unreadable(rel.empty() ? k.name : rel + "/" + k.name);
++                    res.err = Err::Cancelled;
++                    return false;
++                }
++                kids.push_back(std::move(k));
 +            }
 +            closedir(d);
-+            std::sort(kids.begin(), kids.end());
-+            for (const std::string& k : kids) {
++            std::sort(kids.begin(), kids.end(), [](const Kid& a, const Kid& b) { return a.name < b.name; });
++            for (const Kid& k : kids) {
 +                if (prog.cancel.load(std::memory_order_relaxed)) { res.err = Err::Cancelled; return false; }
-+                const std::string path = dir + "/" + k, nm = name + "/" + k;
-+                struct stat ks;
-+                if (lstat(path.c_str(), &ks) != 0) { res.err = Err::Read; res.detail = path; return false; }
-+                if (S_ISLNK(ks.st_mode)) {
++                const std::string r = rel.empty() ? k.name : rel + "/" + k.name, nm = name + "/" + k.name;
++                if (S_ISLNK(k.st.st_mode)) {
 +                    res.links++;
-+                } else if (S_ISDIR(ks.st_mode)) {
-+                    if (ks.st_ino != 0 && !seenDirs.insert({ks.st_dev, ks.st_ino}).second) { res.links++; continue; }
-+                    if (!add({path, nm, true, 0, ks.st_mtime}) || !walk(path, nm)) return false;
-+                } else if (S_ISREG(ks.st_mode)) {
-+                    if (!add({path, nm, false, (uint64_t)ks.st_size, ks.st_mtime})) return false;
++                } else if (S_ISDIR(k.st.st_mode)) {
++                    if (k.st.st_ino != 0 && !seenDirs.insert({k.st.st_dev, k.st.st_ino}).second) { res.links++; continue; }
++                    if (!add({r, nm, true, 0, k.st.st_mtime}) || !walk(r, nm, depth + 1)) return false;
++                } else if (S_ISREG(k.st.st_mode)) {
++                    if (!add({r, nm, false, (uint64_t)k.st.st_size, k.st.st_mtime})) return false;
 +                }
 +            }
 +            return true;
 +        };
-+    const bool isDir = S_ISDIR(st.st_mode);
-+    if (!add({srcPath, base, isDir, isDir ? 0 : (uint64_t)st.st_size, st.st_mtime})) return res;
-+    if (isDir && !walk(srcPath, base)) return res;
++    if (!add({"", base, isDir, isDir ? 0 : (uint64_t)st.st_size, st.st_mtime})) return res;
++    if (isDir && !walk("", base, 1)) return res;
 +
 +    int fd = -1;
 +    for (int n = 1; n < 1000; n++) {
@@ -24168,7 +24278,12 @@ index 00000000000..bfe202b85c2
 +    }
 +    prog.total.store(total, std::memory_order_relaxed);
 +    if (prog.notify) prog.notify();
-+    res.err = writeZip(f, items, prog, &res.detail);
++    res.err = writeZip(f, srcPath, root.get(), items, prog, &res.detail);
++    if (res.err == Err::None && (fflush(f) != 0 || fsync(fileno(f)) != 0)) {   // as extract's syncfs
++        const int e = errno;
++        res.err = writeErr(e);
++        res.detail = strerror(e);
++    }
 +    if (fclose(f) != 0 && res.err == Err::None) {
 +        res.err = writeErr(errno);
 +        res.detail = strerror(errno);
@@ -24180,10 +24295,10 @@ index 00000000000..bfe202b85c2
 +}  // namespace nanoarc
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoArchive.h b/frameworks/base/cmds/gammaos-nano/NanoArchive.h
 new file mode 100644
-index 00000000000..42f144f3a9c
+index 00000000000..29ef419dc82
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoArchive.h
-@@ -0,0 +1,165 @@
+@@ -0,0 +1,169 @@
 +// Archive reading, extraction and zip creation for the File Explorer.
 +//
 +// Zip goes through libziparchive (read) and ZipWriter (create, deflate); 7z through the LZMA SDK
@@ -24235,11 +24350,13 @@ index 00000000000..42f144f3a9c
 +    Write,
 +    Read,
 +    NoFreeName,
-+    TooBig,        // over ZipWriter's limits (no zip64): 4 GB, 65,535 entries; readEntry: over maxBytes
++    TooBig,        // Compress: over ZipWriter's limits (no zip64), 4 GB or 65,535 entries; readEntry:
++                   // over maxBytes; opening or extracting: a list longer than is held in memory
 +    BadName,       // a name ZipWriter cannot store (not valid UTF-8)
 +    TmpfsDest,     // the zip would land on a RAM-backed folder (a storage root or a share's parent)
 +    Link,          // Compress was asked to zip a link
 +    Cancelled,
++    Nothing,       // extract: no file or folder of the selection could be extracted, or none is there
 +};
 +
 +constexpr uint64_t k7zBlockCap = 512ull << 20;
@@ -24291,7 +24408,7 @@ index 00000000000..42f144f3a9c
 +    std::string dest;     // where it went: the created folder when newFolder was set
 +    std::string detail;   // for Write: the file and the reason
 +    int extracted = 0, existing = 0, unsafe = 0, links = 0, encrypted = 0, unsupported = 0;
-+    int badNames = 0;          // names the destination's filesystem refuses (exFAT "a:b", too long)
++    int badNames = 0;          // names the destination refuses (exFAT "a:b"), or too long for a path
 +    bool rolledBack = false;   // newFolder: a failure or cancel removed everything this run wrote
 +    uint64_t needBytes = 0, freeBytes = 0;   // NoSpaceCheck; BlockTooBig puts the block size in needBytes
 +};
@@ -24300,7 +24417,8 @@ index 00000000000..42f144f3a9c
 +// A selected file or folder lands under its own name, so "a/b" extracts as dest/b. With newFolder,
 +// dest is created, taking the first free name of "dest", "dest (2)", ...; if that extraction then
 +// fails or is cancelled, the folder and everything this run put in it are removed again. Otherwise
-+// dest must exist and existing files in it are skipped, never overwritten.
++// dest must exist and existing files in it are skipped, never overwritten. The files are on their drive
++// when it returns with None.
 +ExtractResult extract(const std::string& archive, const std::string& inner, const std::string& dest,
 +                      bool newFolder, Progress& prog);
 +
@@ -24311,7 +24429,8 @@ index 00000000000..42f144f3a9c
 +    int links = 0;        // links inside a folder are skipped: ZipWriter cannot store them
 +};
 +
-+// Zips a file or folder (deflate) to "<name>.zip" beside it, or "<name> (2).zip", ... if taken.
++// Zips a file or folder (deflate) to "<name>.zip" beside it, or "<name> (2).zip", ... if taken. A file
++// that changes its size meanwhile fails it (Read). The zip is on its drive when it returns with None.
 +CompressResult compressToZip(const std::string& src, Progress& prog);
 +
 +// A RAR reader from outside this file, for .cbr comic book manuals (OA-42; CU-PDF). A build defines
@@ -40746,7 +40865,7 @@ index 00000000000..3757b0dee37
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapArcade.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMapArcade.cpp
 new file mode 100644
-index 00000000000..45e37c0b5bb
+index 00000000000..465f22d1059
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapArcade.cpp
 @@ -0,0 +1,708 @@
@@ -41122,7 +41241,7 @@ index 00000000000..45e37c0b5bb
 +        out.joy.push_back(e.empty() ? std::string("-") : e);
 +        if (e == "-" || e.empty()) continue;
 +        if (game.buttonsKnown && k > game.buttons) continue;
-+        if (!out.button.count(e)) out.button[e] = k;
++        if (!out.button.emplace(e, k).second) out.more.emplace_back(e, k);
 +    }
 +    for (const std::string& e : game.extras) {
 +        const size_t eq = e.find('=');
@@ -41460,10 +41579,10 @@ index 00000000000..45e37c0b5bb
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapArcade.h b/frameworks/base/cmds/gammaos-nano/NanoButtonMapArcade.h
 new file mode 100644
-index 00000000000..37075681b33
+index 00000000000..397342bb0f2
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapArcade.h
-@@ -0,0 +1,222 @@
+@@ -0,0 +1,225 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -41562,7 +41681,10 @@ index 00000000000..37075681b33
 +struct ArcadeLayout {
 +    bool ok = false;
 +    std::string name;                         // the header layout used
-+    std::map<std::string, int> button;        // RetroPad id -> game button (1-based)
++    std::map<std::string, int> button;        // RetroPad id -> game button (1-based), its first
++    // A RetroPad button's further game buttons, in the layout's order: FinalBurn Neo puts two on one in
++    // a few games (Forgotten Worlds' "No Attack" and "Turn - (digital)" on B). MAME's cores never do.
++    std::vector<std::pair<std::string, int>> more;
 +    // The layout's numbered entries in order: the RetroPad id the core reads for its button 1, 2 ...
 +    // ("-" none), whatever the game has. libretro MAME's joystick button j (JOYCODE_1_BUTTONj) is
 +    // joy[j-1] (input_retro.cpp: items ITEM_ID_BUTTON1 + j read button_mapping[j], 7 and 8 L3 and R3).
@@ -41643,11 +41765,11 @@ index 00000000000..37075681b33
 +// game must not get a "Button 3" over its button 1). True when anything changed.
 +bool applyMameCfg(const MameCfgButtons& cfg, ArcadeLayout* layout, int buttons = -1);
 +
-+// ---- build 44: a name for each RetroPad button (the Button Map's rows, RetroArch's Quick Menu) ----
++// ---- build 44: a name for each RetroPad button (RetroArch's Quick Menu) ----
 +
 +// What each RetroPad button does in the game with this layout, by RetroArch's names for the pad:
 +// "b", "a", "y", "x", "l", "r", "l2", "r2", "l3", "r3" -> the game button it presses by its name
-+// (gameLabel), else "Button k"; a macro or a button with no number ("3x Punch", "AB", "Select"); an
++// (gameLabel; of two on one pad button the first), else "Button k"; a macro or a button with no number ("3x Punch", "AB", "Select"); an
 +// extra on a pad (MAME's pedals: "r2" -> "Accelerate"). "select" -> "Coin", "start" -> "Start".
 +// "up", "down", "left", "right" -> the stick's directions in words, or the class's control (a dial's
 +// or a wheel's left and right: "Spinner", "Steering wheel"; a trackball's or a gun's four: "Trackball",
@@ -44019,10 +44141,10 @@ index 00000000000..419374c70ba
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp
 new file mode 100644
-index 00000000000..240af3f39f1
+index 00000000000..e3460ec8e73
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp
-@@ -0,0 +1,4494 @@
+@@ -0,0 +1,4509 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -44847,6 +44969,9 @@ index 00000000000..240af3f39f1
 +    std::string words;                              // "Spinner", "Light gun"; "" for a stick
 +    std::map<std::string, std::string> anchorNames; // "btn-1" -> "Weak Punch"
 +    std::map<std::string, ArcadeLabel> labels;      // map value (an anchor, or a text row's name) -> its label
++    // RetroPad button -> a further map value: what else it does in the game (two game buttons, or one and
++    // a macro). Each has its own row.
++    std::vector<std::pair<std::string, std::string>> also;
 +    bool otherCore = false;
 +    bool found = false;                             // the game's line was read
 +    bool tableOnly = false;                         // mahjong, keypad, gambling: no drawing
@@ -44982,11 +45107,11 @@ index 00000000000..240af3f39f1
 +        used.insert(a);
 +        return a;
 +    };
-+    // What each RetroPad button does (arcade::retroPadNames): a row without an anchor says it.
-+    const std::map<std::string, std::string> padNames = arcade::retroPadNames(game, lay);
 +    if (game.buttonsKnown) {
 +        for (const char* p : kPads) (*map)[p] = std::string();
-+        for (const auto& kv : lay.button) {
++        std::vector<std::pair<std::string, int>> buttons(lay.button.begin(), lay.button.end());
++        buttons.insert(buttons.end(), lay.more.begin(), lay.more.end());
++        for (const auto& kv : buttons) {
 +            if (!isPad(kv.first)) continue;
 +            const int k = kv.second;
 +            const std::string label = arcade::gameLabel(game, k);
@@ -44995,19 +45120,21 @@ index 00000000000..240af3f39f1
 +            else if (*drawing == "driving") anchor = drivingAnchor(label);
 +            else if (!neo) anchor = "btn-" + std::to_string(k);
 +            const std::string button = "button" + std::to_string(k), number = "Button " + std::to_string(k);
++            std::string row = anchor;
 +            if (!anchor.empty() && has(anchor)) {
-+                (*map)[kv.first] = anchor;
 +                if (!label.empty()) out->anchorNames[anchor] = label;
 +                out->labels[anchor] = {button, label, std::string()};
 +            } else {
-+                auto n = padNames.find(kv.first);
-+                const std::string text = n != padNames.end() ? n->second : number;
-+                (*map)[kv.first] = text;
++                // A row without an anchor says what the button does.
++                row = label.empty() ? number : label;
 +                // A row named by its text: the first to take a text keeps it (a game button before a
 +                // macro or an extra with the same words, which share its row), so the row's id stays
 +                // the game button's and its user label follows that button (wiibmap53 review).
-+                out->labels.emplace(text, ArcadeLabel{button, text == number ? std::string() : text, number});
++                out->labels.emplace(row, ArcadeLabel{button, row == number ? std::string() : row, number});
 +            }
++            std::string& first = (*map)[kv.first];
++            if (first.empty()) first = row;
++            else out->also.emplace_back(kv.first, row);
 +        }
 +        (*map)["select"] = neo ? "btn-select" : "btn-coin";
 +        (*map)["start"] = "btn-start";
@@ -45015,6 +45142,8 @@ index 00000000000..240af3f39f1
 +        out->labels["btn-start"] = {"start", std::string(), std::string()};
 +        for (const auto& kv : lay.macro) {
 +            if (!isPad(kv.first)) continue;
++            // A macro on a game button's pad button: both, each in its row.
++            if (!(*map)[kv.first].empty()) out->also.emplace_back(kv.first, (*map)[kv.first]);
 +            // The Neo Geo's own Select button (FinalBurn Neo puts it on L3): the panel's Select, and
 +            // RetroArch's Select is then the coin.
 +            if (neo && kv.second == "Select" && has("btn-select")) {
@@ -45335,22 +45464,30 @@ index 00000000000..240af3f39f1
 +        for (const char* p : kPre) if (v.compare(0, strlen(p), p) == 0) return true;
 +        return false;
 +    };
++    auto rowOf = [&](const std::string& v) {
++        return anchorLike(v) ? bindFor(&res.binds, v) : bindFor(&res.binds, "", v);
++    };
 +    for (int s = 0; s < 24; s++) {
 +        const int t = remap[s];
 +        if (t < 0 || phys[s].empty()) continue;
 +        auto it = map.find(kRaRemapNames[t]);
 +        if (it == map.end() || it->second.empty()) continue;
-+        EmuBind* b = anchorLike(it->second) ? bindFor(&res.binds, it->second) : bindFor(&res.binds, "", it->second);
++        EmuBind* b = rowOf(it->second);
 +        for (const auto& in : phys[s]) addIn(&b->in, in);
 +        auto n = notes.find(kRaRemapNames[t]);
 +        if (n != notes.end()) b->note = n->second;
++        for (const auto& more : arcadeFound.also) {
++            if (more.first != kRaRemapNames[t]) continue;
++            EmuBind* other = rowOf(more.second);
++            for (const auto& in : phys[s]) addIn(&other->in, in);
++        }
 +    }
 +    // A console button nothing presses still gets its row ("—").
 +    for (const auto& kv : map) {
 +        if (kv.second.empty() || kv.first == "dpad" || kv.first == "lstick" || kv.first == "rstick") continue;
-+        if (anchorLike(kv.second)) bindFor(&res.binds, kv.second);
-+        else bindFor(&res.binds, "", kv.second);
++        rowOf(kv.second);
 +    }
++    for (const auto& more : arcadeFound.also) rowOf(more.second);
 +    // An arcade game's own names (wiibmap53, owner question Q3): Thimsy's labels of its rows ("Weak
 +    // Punch" on game button 1, the "In game" column), the console column the panel's own name ("1" on
 +    // the drawing, "Button 1", "Macro" in words), set once every bind exists (bindFor tells binds apart

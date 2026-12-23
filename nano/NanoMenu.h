@@ -95,6 +95,9 @@
 namespace nanoplat {
 struct PadActionApp;   // NanoPlatform.h: a Per-App Actions app (NanoMenu::perAppActionApps)
 }  // namespace nanoplat
+namespace nanolaunch {
+enum class LaunchRefusal : int;   // NanoLaunch.h: why a game's launch intent could not be made
+}  // namespace nanolaunch
 namespace nanoseam { namespace setupinstall { enum class Result : int; } }   // platform/seams/SetupInstall.h
 namespace setuprules { enum class Page : int; }   // NanoSetupRules.h
 
@@ -642,7 +645,7 @@ private:
     bool romParentDirReachable(const std::string& romPath);  // true if the file's folder is stat-able
     void recentRemoveAt(int idx);     // drop one Recently Played row (a live stat proved it is gone)
     void showRomMissingMsg(const std::string& displayName);
-    void showUnlaunchableNameMsg(const std::string& displayName);   // tab / line break in the file name
+    void showUnlaunchableMsg(const std::string& displayName, nanolaunch::LaunchRefusal why);   // buildLaunchIntent refused
     // {file.content} for a launch: the ID in the game file when the template uses it ("" when it
     // does not). False, with a message shown, when it is used and the file holds no valid ID.
     bool launchFileIdFor(const std::string& tmpl, const std::string& args, const std::string& romPath,
@@ -4583,6 +4586,8 @@ private:
     bool emuDefaultsStored();                 // the store exists (seeded), readable or not
     bool emuDefaultsSave(const std::map<std::string, EmuDefault>& defaults);
     int recentSystemIndex(const XmbRecentEntry& re) const;   // the system a recent entry belongs to, -1 if none
+    // Gives re the emulator it starts with now (nanosys::recentLaunch). True when it is the game's own pick.
+    bool recentTakeEmulator(XmbRecentEntry& re);
     void openGameEmulatorPicker(int sysIdx, const std::string& romPath);
     std::string mGameEmuRom;                    // the game the emulator picker is open for
     // Game Options (the ES-DE gamelist's Select): one game's settings as a menu level.
