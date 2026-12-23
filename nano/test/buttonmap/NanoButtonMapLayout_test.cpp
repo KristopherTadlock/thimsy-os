@@ -1100,7 +1100,6 @@ const Exception kCalloutExceptions[] = {
     // With in-game labels the Cube's chips are wide; these lines pass a neighbour's middle (never
     // another line or chip).
     {"n3ds", 720, 720, Variant::kLabels, "%sbtn-x runs over btn-r"},
-    {"wii_classic", 720, 720, Variant::kLabels, "%sbtn-l runs over btn-zl"},
     {"jaguar", 720, 720, Variant::kLabels, "%skey-2 runs over btn-pause"},
     {"jaguar", 2560, 1440, Variant::kLabels, "%skey-2 runs over btn-pause"},
     {"gamecube", 640, 480, Variant::kLabels, "%sbtn-start runs over btn-l"},
@@ -1211,6 +1210,20 @@ TEST(ButtonMapLayout, CalloutRulesCatchALineThroughAButton) {
     L.items[0].chips = {Rect{340, 785, 60, 30}};
     p = calloutProblems(L, dr, false);
     for (const auto& q : p) EXPECT_EQ(std::string::npos, q.find("runs over")) << q;
+}
+
+// The Classic Controller on the Cube with a label on every chip: the line of + ran across L. L's chip and
+// +'s trade places: neither line comes near another control's middle, and no chip is lost for it.
+TEST(ButtonMapLayout, ClassicControllerPlusKeepsOffL) {
+    const Drawing* dr = assets().catalog->drawing("wii_classic");
+    ASSERT_TRUE(dr != nullptr);
+    Layout L;
+    ASSERT_TRUE(layout(calloutScene(*dr, true), assets(), 720, 720, &L));
+    EXPECT_EQ(std::vector<std::string>(), calloutProblems(L, *dr, true)) << dump(L);
+    std::set<std::string> shown;
+    for (const auto& it : L.items) shown.insert(it.anchors.begin(), it.anchors.end());
+    EXPECT_EQ(1u, shown.count("btn-l")) << dump(L);
+    EXPECT_EQ(1u, shown.count("btn-plus")) << dump(L);
 }
 
 // Case 31: the 3DS (the owner's report): nothing under the drawing, each side's chips in the order of

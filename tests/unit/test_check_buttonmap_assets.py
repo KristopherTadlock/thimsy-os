@@ -353,9 +353,8 @@ class Callouts(util.TestCase):
         readable = ("n3ds", "nds", "wii", "wii_remote", "wii_sideways", "wii_classic", "gamecube", "dualshock",
                     "psp", "n64", "saturn", "dreamcast", "snes", "megadrive", "modern", "xbox", "arcade1",
                     "arcade2", "arcade3", "arcade4", "arcade6", "neogeo")
-        # The Wii Classic's L over ZL with labels on the Cube is an accepted exception of the layout test
-        # (kCalloutExceptions); the Mega Drive's X with labels and the DualShock's Square (a graze in the
-        # layout test, kGrazes) on three monitors are the model's guessed widths (the layout test, with
+        # The Wii Classic's L and the Mega Drive's X with labels, and the DualShock's Square (a graze in the
+        # layout test, kGrazes) on three monitors, are the model's guessed widths (the layout test, with
         # the real font, passes them).
         known = ("wii_classic 720x720 24px labelled: the leader of btn-l runs over btn-zl",
                  "megadrive 720x720 24px labelled: the leader of btn-x runs over dpad-down") + tuple(
