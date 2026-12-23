@@ -379,7 +379,14 @@ fn dispatch(
                 host,
             };
             let r = flash::flash(&cat, &opts, rep)?;
-            out(json!({"type": "result", "ok": true, "backup": r.backup, "commands": r.commands}));
+            out(json!({
+                "type": "result",
+                "ok": true,
+                "backup": r.backup,
+                "commands": r.commands,
+                "restarted": r.restarted,
+                "verified": r.verified,
+            }));
         }
         Command::Unlock { device } => {
             flash::unlock(&cat, &device, rep)?;

@@ -538,6 +538,66 @@ fn the_app_going_away_during_the_checks_gets_no_answer() {
 
 #[cfg(unix)]
 #[test]
+fn an_answer_may_take_the_place_of_the_planned_one() {
+    let dir = tempfile::tempdir().unwrap();
+    // Told "more", it asks twice more than it was going to.
+    let exe = script(
+        dir.path(),
+        "asker",
+        r#"#!/usr/bin/env bash
+ask() { printf 'Answer "yes" to go on: '; read -r a || exit 1; echo "got:$a"; }
+ask
+[ "$a" = "more please" ] && { ask; ask; }
+exit 0
+"#,
+    );
+    let (rep, _) = quiet();
+    let i = inv("asker", &[], &["yes"], Some(crate::flash::SPD_PROMPT));
+    let run = |first: tools::Answer| {
+        let mut got = Vec::new();
+        let mut asked = Vec::new();
+        let ran = tools::run_exe(
+            &exe,
+            &i,
+            dir.path(),
+            &rep,
+            |l| {
+                if let Some((_, answer)) = l.split_once("got:") {
+                    got.push(answer.to_string());
+                }
+                Ok(())
+            },
+            |n| {
+                asked.push(n);
+                Ok(if n == 0 {
+                    first.clone()
+                } else {
+                    tools::Answer::Planned
+                })
+            },
+        );
+        (ran, got, asked)
+    };
+    let (ran, got, asked) = run(tools::Answer::Planned);
+    ran.unwrap();
+    assert_eq!((got, asked), (vec!["yes".to_string()], vec![0]));
+    let instead = |more| tools::Answer::Instead {
+        line: "more please".to_string(),
+        more,
+    };
+    // Each further question is approved and answered too.
+    let (ran, got, asked) = run(instead(2));
+    ran.unwrap();
+    assert_eq!(got, ["more please", "yes", "yes"]);
+    assert_eq!(asked, [0, 1, 2]);
+    // One question more than was said: it isn't answered.
+    let (ran, got, _) = run(instead(1));
+    assert!(ran.is_err());
+    assert_eq!(got, ["more please", "yes"]);
+}
+
+#[cfg(unix)]
+#[test]
 fn a_failing_tick_stops_a_quiet_tool() {
     let dir = tempfile::tempdir().unwrap();
     let exe = script(dir.path(), "quiet", "#!/usr/bin/env bash\nsleep 30\n");
