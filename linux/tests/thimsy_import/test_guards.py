@@ -51,7 +51,7 @@ class GuardTest(unittest.TestCase):
         self.assertIn("wrote 0, removed 0", out)
 
     def test_firmware_block_and_unpack_order_are_guarded(self):
-        edit(self.src, MK, "rtw88/rtw8821c_fw.bin ${PKG_BUILD}", "rtw88/rtw8821c_fw_v2.bin ${PKG_BUILD}")
+        edit(self.src, MK, "rtw88/rtw8821c_fw.bin ${PKG_BUILD}", "rtl_bt/rtl8723ds_fw.bin ${PKG_BUILD}")
         code, _o, err = c.run(self.out, "H700", self.src)
         self.assertEqual(code, 3)
         self.assertIn(":pre_make_target:elif#1", err)

@@ -270,7 +270,165 @@ class ExpansionTest(unittest.TestCase):
         self.assertIn("removes or changes WHENCE", str(cm.exception))
 
 
+    def test_a_patch_the_import_would_not_see_stops(self):
+        new = "diff --git a/brcm/a.txt b/brcm/a.txt\nnew file mode 100644\n"
+        kf_dev = "projects/ROCKNIX/devices/RK3566/patches/kernel-firmware"
+        for where in (KF + "/patches/aarch64", KF + "/patches/20260309", KF + "/patches/20260309/aarch64",
+                      "projects/ROCKNIX/patches/kernel-firmware", "projects/ROCKNIX/patches/kernel-firmware/aarch64",
+                      "projects/ROCKNIX/patches/kernel-firmware/20260309", kf_dev):
+            with self.subTest(where=where), c.TempDir() as tmp:
+                src = c.copy_fixture(tmp)
+                (src / where).mkdir(parents=True)
+                (src / where / "01-x.patch").write_text(new, encoding="utf-8")
+                code, _o, err = c.run(tmp / "out", "RK3566", src)
+                self.assertEqual(code, 2)
+                self.assertIn(where + "/01-x.patch", err)
+        with c.TempDir() as tmp:
+            src = c.copy_fixture(tmp)
+            # other families' and other packages' folders are not RK3566's
+            for where in ("projects/ROCKNIX/devices/H700/patches/kernel-firmware", KF + "/patches/x86_64"):
+                (src / where).mkdir(parents=True)
+                (src / where / "01-x.patch").write_text(new, encoding="utf-8")
+            code, _o, err = c.run(tmp / "out", "RK3566", src)
+            self.assertEqual(code, 0, err)
+            mk = src / KF / "package.mk"
+            mk.write_text(mk.read_text(encoding="utf-8").replace(
+                'PKG_TOOLCHAIN="manual"', 'PKG_TOOLCHAIN="manual"\nPKG_PATCH_DIRS="brcm"'), encoding="utf-8")
+            code, _o, err = c.run(tmp / "out2", "RK3566", src)
+            self.assertEqual(code, 2)
+            self.assertIn("sets PKG_PATCH_DIRS", err)
+
+    def test_a_patch_whose_files_cannot_be_named_stops(self):
+        for text, what in (
+                ("--- a/brcm/x.txt\n+++ b/brcm/x.txt\n@@ -1 +1 @@\n-a\n+b\n", "not a git patch"),
+                ("diff --git a/a b.txt b/a b.txt\n@@ -1 +1 @@\n-a\n+b\n", "file name not understood"),
+                ('diff --git "a/\\303.txt" "b/\\303.txt"\n', "file name not understood")):
+            with self.subTest(what=what), self.assertRaises(firmware.ImportError_) as cm:
+                firmware.patch_files(text, "p.patch")
+            self.assertIn(what, str(cm.exception))
+
+    def test_a_patch_that_changes_a_licence_line_stops(self):
+        with self.assertRaises(firmware.ImportError_) as cm:
+            firmware.patch_whence("diff --git a/WHENCE b/WHENCE\n@@ -1,2 +1,2 @@\n File: a/b.txt\n"
+                                  "-Licence: Redistributable.\n+Licence: Unknown\n", "p.patch")
+        self.assertIn("removes or changes WHENCE", str(cm.exception))
+
+
+    def test_a_chosen_link_must_lead_to_a_file(self):
+        for links in ({"a/l.bin": "a/missing.bin"}, {"a/l.bin": "a/l.bin"}, {"a/l.bin": "a/m.bin", "a/m.bin": "a/l.bin"},
+                      {"a/l.bin": "a/folder"}):
+            w = firmware.Whence()
+            for p in list(links) + ["a/folder/x.bin"]:
+                w.files[p] = "L"
+            w.links.update(links)
+            t = firmware.build_tree(w, "t", [], [])
+            with self.subTest(links=links), self.assertRaises(firmware.ImportError_) as cm:
+                t.chosen("a/l.bin")
+            self.assertIn("WHENCE's link a/l.bin leads to", str(cm.exception))
+            self.assertEqual(t.chosen("a/folder/x.bin").path, "a/folder/x.bin")   # the others stay usable
+
+    def test_overlay_over_a_link_changes_the_links_target(self):
+        """cp -r writes through a link that is already there (tried with GNU cp 8.32)."""
+        w = firmware.Whence()
+        for p in ("a/real.bin", "a/l.bin", "a/other.bin"):
+            w.files[p] = "L"
+        w.links.update({"a/l.bin": "a/real.bin", "a/other.bin": "a/real.bin"})
+        t = firmware.build_tree(w, "t", [("a/l.bin", "ov/a/l.bin")], [])
+        self.assertEqual(t.nodes["a/real.bin"].source, {"kind": "rocknix", "path": "ov/a/l.bin"})
+        self.assertEqual(t.nodes["a/real.bin"].replaces, "linux-firmware a/real.bin")
+        self.assertEqual((t.nodes["a/l.bin"].link_to, t.nodes["a/other.bin"].link_to), ("a/real.bin", "a/real.bin"))
+
+    def test_link_to_a_file_the_overlay_replaces(self):
+        """The RTL8821CS's Bluetooth config: WHENCE links it to rtl8761b_config.bin, which
+        ROCKNIX's overlay replaces. RK3566's lists install both; H700's only the link, which
+        was recorded with linux-firmware's own bytes."""
+        with c.TempDir() as tmp:
+            src = c.copy_fixture(tmp)
+            overlay = src / KF / "extra-firmware" / "rtl_bt"
+            (overlay / "rtl8821cs_config.bin").rename(overlay / "rtl8761b_config.bin")
+            wh = tmp / "WHENCE"
+            wh.write_text((c.FIXTURE / "linux-firmware" / "WHENCE").read_text(encoding="utf-8").replace(
+                "File: rtl_bt/rtl8821cs_config.bin\n",
+                "File: rtl_bt/rtl8761b_config.bin\nLink: rtl_bt/rtl8821cs_config.bin -> rtl8761b_config.bin\n"),
+                encoding="utf-8")
+            for fam in ("RK3566", "H700"):
+                code, _o, err = c.run(tmp / "out", fam, src, "--whence", str(wh))
+                self.assertEqual(code, 0, err)
+            path, target = "rtl_bt/rtl8821cs_config.bin", "rtl_bt/rtl8761b_config.bin"
+            replaced = {"kind": "rocknix", "path": KF + "/extra-firmware/" + target}
+            rk = by_path(fw(tmp / "out", "RK3566"))
+            self.assertEqual(rk[target]["source"], replaced)
+            self.assertEqual((rk[path]["link_to"], rk[path]["source"]["kind"]), (target, "linux-firmware"))
+            doc = fw(tmp / "out", "H700")
+            for load in ("file", "builtin"):
+                e = by_path(doc, load)[path]
+                self.assertEqual(e["source"], replaced, load)
+                self.assertNotIn("link_to", e)
+                self.assertIn("a WHENCE link to " + target, e["note"])
+                self.assertNotIn(target, by_path(doc, load))
+            self.assertIn("rtl8761b_config.bin", [d["name"] for d in doc["downloads"]])
+
+    def link(self, path: Path, target: str, real: bool) -> None:
+        if real:
+            os.symlink(target, str(path))
+        else:
+            path.write_bytes(target.encode("utf-8"))       # a checkout with core.symlinks=false
+
+    def test_a_link_in_rocknix_s_own_files_stops(self):
+        """GitHub's raw address of a link gives its target's name, not the target's bytes."""
+        for real in (False,) if os.name == "nt" else (False, True):
+            with self.subTest(real=real), c.TempDir() as tmp:
+                src = c.copy_fixture(tmp)
+                ov = src / KF / "extra-firmware"
+                self.link(ov / "panels" / "x.panel", "anbernic,rg28xx-panel.panel", real)
+                code, _o, err = c.run(tmp / "out", "RK3566", src)     # RK3566 takes no panel
+                self.assertEqual(code, 0, err)
+                self.link(ov / "rtl_bt" / "rtl8723ds_config.bin", "rtl8821cs_config.bin", real)
+                code, _o, err = c.run(tmp / "out", "RK3566", src)
+                self.assertEqual(code, 2)
+                self.assertIn("extra-firmware/rtl_bt/rtl8723ds_config.bin is a symbolic link", err)
+                ef = tmp / "ef" / "RK3566"
+                ef.mkdir(parents=True)
+                (ef / "a.bin").write_bytes(b"\0a")
+                self.link(ef / "b.bin", "a.bin", real)
+                code, _o, err = c.run(tmp / "out2", "RK3566", None, "--extra-firmware", str(tmp / "ef"))
+                self.assertEqual(code, 2)
+                self.assertIn("RK3566/b.bin is a symbolic link", err)
+
+
 class PackagesTest(unittest.TestCase):
+    def test_extra_firmware_takes_what_the_shells_star_takes(self):
+        with c.TempDir() as tmp:
+            ef = tmp / "ef" / "RK3566"
+            (ef / "d").mkdir(parents=True)
+            (ef / ".git").mkdir()
+            for name in ("a.bin", ".gitattributes", ".git/x", "d/.kept"):
+                (ef / name).write_bytes(b"\0")
+            code, _o, err = c.run(tmp / "out", "RK3566", None, "--extra-firmware", str(tmp / "ef"))
+            self.assertEqual(code, 0, err)
+            self.assertEqual([e["path"] for e in fw(tmp / "out", "RK3566")["entries"]
+                              if e["source"]["kind"] == "rocknix-extra-firmware"], ["a.bin", "d/.kept"])
+
+    def test_extra_firmware_checkout_without_the_familys_folder_stops(self):
+        with c.TempDir() as tmp:
+            (tmp / "ef").mkdir()
+            code, _o, err = c.run(tmp / "out", "RK3566", None, "--extra-firmware", str(tmp / "ef"))
+            self.assertEqual(code, 2)
+            self.assertIn("has no files in RK3566", err)
+
+    def test_package_variables(self):
+        def var(text):
+            return firmware.package_var(text, "PKG_VERSION", "x/package.mk")
+        self.assertIsNone(var('#PKG_VERSION="1"\nMY_PKG_VERSION="2"\nPKG_URL="${PKG_VERSION}"\n'))
+        for text in ('PKG_VERSION="1.2"', "PKG_VERSION='1.2'", "PKG_VERSION=1.2", 'PKG_VERSION="1.2"  # pin'):
+            self.assertEqual(var('PKG_NAME="x"\n%s\n' % text), "1.2", text)
+        # the first was taken, whatever the shell ended with
+        for text in ('PKG_VERSION="2"', '  PKG_VERSION="2"', 'PKG_VERSION+="-rc1"',
+                     '[ "${DEVICE}" = "RK3566" ] && PKG_VERSION="2"'):
+            with self.subTest(text=text), self.assertRaises(firmware.ImportError_) as cm:
+                var('PKG_VERSION="1"\n%s\n' % text)
+            self.assertIn("x/package.mk, line 2: PKG_VERSION set twice", str(cm.exception))
+
     def test_extra_firmware_by_family(self):
         with c.TempDir() as tmp:
             code, _o, err = c.run(tmp, "RK3566", None, "--extra-firmware", str(EXTRA))
@@ -342,6 +500,24 @@ class PackagesTest(unittest.TestCase):
                                           '    "RK3566") rsync -a RK3566/ x ;;', "  esac"], "blk")
 
 
+    def test_extra_firmware_label_that_is_a_pattern_stops(self):
+        # read as a literal name, "*" or RK35* matched no family: "copies nothing for RK3566"
+        for lab in ("*", "RK35*", "RK3566|SM*"):
+            for lines in (["  %s) cp -a COMMON/* ${INSTALL}/$(get_full_firmware_dir) ;;" % lab],
+                          ["  %s)" % lab, "    cp -a COMMON/* ${INSTALL}/$(get_full_firmware_dir)", "  ;;"]):
+                with self.subTest(lab=lab, lines=len(lines)), self.assertRaises(firmware.ImportError_) as cm:
+                    firmware.extra_firmware_dirs(["  case ${DEVICE} in"] + lines, "p.mk:f()", 13)
+                self.assertIn("p.mk:f(), line 14: ", str(cm.exception))
+
+    def test_extra_firmware_second_copy_for_a_family_stops(self):
+        cp = "cp -a %s/* ${INSTALL}/$(get_full_firmware_dir)"
+        for lines in (["RK3566)", cp % "RK3566", cp % "COMMON", ";;"],
+                      ["RK3566) %s ;;" % (cp % "RK3566"), "SM8550|RK3566) %s ;;" % (cp % "COMMON")]):
+            with self.assertRaises(firmware.ImportError_) as cm:
+                firmware.extra_firmware_dirs(lines, "blk")
+            self.assertIn("a second copy for RK3566", str(cm.exception))
+
+
 class FixesTest(unittest.TestCase):
     def installed(self) -> "OrderedDict[str, firmware.Node]":
         t = firmware.build_tree(whence(), "20260309", [], [])
@@ -392,6 +568,7 @@ class FixesTest(unittest.TestCase):
         self.assertIn("qcom/sm8250/adsp.mbn", files)
         self.assertNotIn("qcom/sm8250/Thundercomm/RB5/adsp.mbn", files)
         files = self.installed()
+        files["qcom/sdm845/adsp.mbn"] = firmware.Node("qcom/sdm845/adsp.mbn", {"kind": "linux-firmware"}, None)
         firmware.apply_fixes(files, fx, self.facts("SDM845"))
         self.assertIn("qcom/sdm845/wlanmdsp.mbn", files)
         self.assertIn("ath10k/WCN3990/hw1.0/wlanmdsp.mbn", files)
@@ -447,6 +624,57 @@ class FixesTest(unittest.TestCase):
         self.assertIn("port it by hand", str(cm.exception))
         with self.assertRaises(firmware.ImportError_):
             firmware.read_fixes(['  if [ "${TARGET_ARCH}" = "arm" ]; then'], "blk")
+
+    REMOVE = '[ "${TARGET_ARCH}" != "x86_64" ] && rm -fr ${FW_TARGET_DIR}/'
+
+    def stops(self, lines, what, first=1):
+        with self.assertRaises(firmware.ImportError_) as cm:
+            firmware.read_fixes(lines, "p.mk:f()", first)
+        self.assertIn(what, str(cm.exception))
+
+    def test_else_of_a_family_if_stops(self):
+        # it was read with the if's own condition: b.bin removed for RK3566 only
+        self.stops(['if [ ${DEVICE} = "RK3566" ]; then', self.REMOVE + "a.bin", "else", self.REMOVE + "b.bin", "fi"],
+                   "p.mk:f(), line 38: the else of a family's if", 36)
+        self.stops(["else"], "the else of a family's if")
+
+    def test_a_fix_inside_the_copy_loops_own_if_stops(self):
+        head = "if find_file_path config/kernel-firmware.dat; then"
+        self.stops([head, self.REMOVE + "a.bin", "fi"], "a condition this import does not model")
+        self.stops([head, 'FW_LISTS="x"', "else", self.REMOVE + "a.bin", "fi"],
+                   "a condition this import does not model")
+        self.stops([head, 'if [ ${DEVICE} = "SM8250" ]; then',
+                    "mv ${FW_TARGET_DIR}/a/* ${FW_TARGET_DIR}/b/", "fi", "fi"],
+                   "a condition this import does not model")
+
+    def test_remove_of_a_folder_with_a_slash(self):
+        fx = firmware.read_fixes([self.REMOVE + "brcm/"], "blk")
+        files = self.installed()
+        firmware.apply_fixes(files, fx, self.facts())
+        self.assertFalse([p for p in files if p.startswith("brcm/")])
+        self.assertIn("rtw88/rtw8821c_fw.bin", files)
+
+    def test_a_pattern_the_import_reads_otherwise_than_the_shell_stops(self):
+        for pat in ("brcm/{a,b}.bin", "${X}/a.bin", "a[[:digit:]].bin", "a\\*.bin", "/"):
+            with self.subTest(pat=pat):
+                self.stops([self.REMOVE + pat], "pattern not understood")
+        self.stops(["for i in ${FW_TARGET_DIR}/rtl_bt/{a,b}.bin; do"], "pattern not understood")
+
+    def test_a_move_or_copy_that_cannot_be_done_stops(self):
+        adsp = "qcom/sm8250/Thundercomm/RB5"
+        for fx, what in (({"kind": "move", "from": "nosuch", "to": "brcm"}, "nothing is installed under nosuch"),
+                         ({"kind": "move", "from": "brcm*", "to": "brcm"}, "nothing is installed under brcm*"),
+                         ({"kind": "move", "from": adsp, "to": "nosuch"}, "nosuch is not a folder"),
+                         ({"kind": "copy", "from": "ath3k-1.fw", "to": "brcm/renamed.fw"}, "is not a folder"),
+                         ({"kind": "copy", "from": "nosuch.fw", "to": "brcm"}, "nosuch.fw is not installed")):
+            with self.subTest(fx=fx), self.assertRaises(firmware.ImportError_) as cm:
+                firmware.apply_fixes(self.installed(), [fx], self.facts())
+            self.assertIn(what, str(cm.exception))
+        files = self.installed()
+        files["rtl8821cs_fw"] = files["ath3k-1.fw"]
+        with self.assertRaises(firmware.ImportError_) as cm:
+            firmware.apply_fixes(files, self.fixes(), self.facts("RK3588"))
+        self.assertIn("rtl8821cs_fw is already installed", str(cm.exception))
 
 
 class PolicyTest(unittest.TestCase):
@@ -574,8 +802,50 @@ class PolicyTest(unittest.TestCase):
     def test_unknown_builtin_line_stops(self):
         lines = ['elif [ "${DEVICE}" = "X" ]; then',
                  "  cp $(get_build_dir kernel-firmware)/.copied-firmware/qcom/a/* ${PKG_BUILD}/external-firmware/"]
-        with self.assertRaises(Exception):
-            firmware.parse_builtin_block(lines, "blk")
+        with self.assertRaises(firmware.ImportError_) as cm:
+            firmware.parse_builtin_block(lines, "p.mk:elif#1", 93)
+        self.assertIn("p.mk:elif#1, line 94: glob copy not supported", str(cm.exception))
+
+    def test_builtin_block_reads_what_the_block_does(self):
+        head = 'elif [ "${DEVICE}" = "X" ]; then'
+        mkdir = "mkdir -p ${PKG_BUILD}/external-firmware"
+        cp = "cp -Lv $(get_build_dir kernel-firmware)/.copied-firmware/%s ${PKG_BUILD}/external-firmware%s"
+        self.assertEqual(firmware.parse_builtin_block(
+            [head, mkdir + "/qcom/a", cp % ("qcom/a/b.mbn", "/qcom/a"), cp % ("c.bin", "/qcom/"),
+             cp % ("d.bin", "")], "blk"),
+            [("kernel-firmware", "qcom/a/b.mbn", "qcom/a/b.mbn"), ("kernel-firmware", "c.bin", "qcom/c.bin"),
+             ("kernel-firmware", "d.bin", "d.bin")])
+        for line, what in (
+                (cp % ("a/b.bin", "/a/renamed.bin"), "a folder the block does not make"),
+                (cp % ("a/{b,c}.bin", "/a"), "glob copy not supported"),
+                ('FW_LIST="a/b.bin"', "firmware line not understood"),
+                ("FW_LIST=\"$(find ${PKG_BUILD}/external-firmware -type f -name '*.bin' | sort | xargs)\"",
+                 "firmware line not understood"),
+                ('${PKG_BUILD}/scripts/config --set-str CONFIG_EXTRA_FIRMWARE "${FW_LIST} more.bin"',
+                 "firmware line not understood")):
+            with self.subTest(line=line), self.assertRaises(firmware.ImportError_) as cm:
+                firmware.parse_builtin_block([head, mkdir + "/a", line], "blk")
+            self.assertIn(what, str(cm.exception))
+
+    def test_builtin_file_nobody_supplies_or_two_do_stops(self):
+        cp = ("      cp -Lv $(get_build_dir kernel-firmware)/.copied-firmware/%s "
+              "${PKG_BUILD}/external-firmware/rtl_bt\n")
+        fw_bin = cp % "rtl_bt/rtl8821cs_fw.bin"
+        for more, what in ((cp % "rtl_bt", "rtl_bt is not a file of WHENCE"),
+                           (cp % "rtl_bt/nosuch.bin", "rtl_bt/nosuch.bin is not a file of WHENCE"),
+                           (cp % "other/rtl8821cs_fw.bin", "rtl_bt/rtl8821cs_fw.bin comes from two places")):
+            with self.subTest(more=more), c.TempDir() as tmp:
+                src = c.copy_fixture(tmp)
+                mk = src / "projects/ROCKNIX/packages/linux/package.mk"
+                text = mk.read_text(encoding="utf-8")
+                self.assertIn(fw_bin, text)
+                mk.write_text(text.replace(fw_bin, fw_bin + more), encoding="utf-8")
+                wh = tmp / "WHENCE"
+                wh.write_text("File: other/rtl8821cs_fw.bin\n" + (c.FIXTURE / "linux-firmware" / "WHENCE").read_text(
+                    encoding="utf-8"), encoding="utf-8")
+                code, _o, err = c.run(tmp / "out", "H700", src, "--whence", str(wh))
+                self.assertEqual(code, 2)
+                self.assertIn(what, err)
 
 
 class GuardTest(unittest.TestCase):
