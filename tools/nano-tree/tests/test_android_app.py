@@ -112,20 +112,25 @@ class Check(unittest.TestCase):
 
     READELF = ("  0x01 (NEEDED)       Shared library: [libc.so]\n  0x01 (NEEDED)       Shared library: [libgui.so]\n"
                "   Num:    Value          Size Type    Bind   Vis       Ndx Name\n"
-               "     1: 0000000000000000     0 FUNC    GLOBAL DEFAULT   UND __system_property_get@LIBC (2)\n"
+               "     1: 0000000000000000     0 FUNC    GLOBAL DEFAULT   UND __system_property_set@LIBC (2)\n"
                "     2: 0000000000001000    12 FUNC    GLOBAL DEFAULT    14 leaked\n")
 
     def test_library(self):
         lib = android_build.library(self.READELF)
-        self.assertEqual(lib, {"needed": ["libc.so", "libgui.so"], "undefined": ["__system_property_get"],
+        self.assertEqual(lib, {"needed": ["libc.so", "libgui.so"], "undefined": ["__system_property_set"],
                                "exported": ["leaked"]})
 
     def test_problems(self):
         found = {"stand_ins": ["x.h", "y.h"], "stubs": ["f()"]}
         got = android_build.problems(found, {"stand_ins": ["x.h"], "stubs": []}, android_build.library(self.READELF))
         self.assertEqual(len(got), 5, got)
-        clean = {"needed": ["libc.so"], "undefined": ["open"], "exported": []}
+        nm = ("libnano_core.a:NanoMenu.cpp.o:                  U open\n"
+              "libnano_core.a:NanoMenu.cpp.o:                  U nanondk_property_get\n"
+              "libthimsy/libthimsy.a:x.cpp.o:                  U __system_property_get\n")
+        self.assertEqual(len(android_build.property_calls(nm)), 1)
+        clean = {"needed": ["libc.so"], "undefined": ["open", "__system_property_get"], "exported": []}
         self.assertEqual(android_build.problems(found, found, clean), [])
+        self.assertEqual(len(android_build.problems(found, found, clean, android_build.property_calls(nm))), 1)
 
 
 if __name__ == "__main__":

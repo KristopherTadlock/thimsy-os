@@ -14,13 +14,15 @@
 # limitations under the License.
 """Checks a finished build of Nano for the Android app (docs/android-launcher/02-android-build.md).
 
-  android_build.py check --build build/android --readelf <ndk>/.../llvm-readelf [--write]
+  android_build.py check --build build/android --readelf <ndk>/.../llvm-readelf --nm <ndk>/.../llvm-nm
+                         [--write]
 
 It fails when
   - the build used a stand-in header, or needed a generated stub, that nano/build/android-build.json does
     not list. Both lists may only shrink: --write drops what is no longer needed, and adds nothing unless
     the file does not exist yet;
-  - libnano_app.so asks another library for an Android property function (Nano's settings are its own);
+  - one of Nano's own files, or libthimsy, calls an Android property function (its settings are its own).
+    The compiler's runtime may: it reads the processor's type that way;
   - it needs a library an app may not load, or exports a name.
 
 Fork-only; Python 3.8 or later, standard library only.
@@ -38,6 +40,7 @@ from typing import Dict, List, Sequence
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 BUDGET = os.path.join(ROOT, "nano", "build", "android-build.json")
 STAND_IN_DIRS = ("nano/compat/include/", "nano/compat/stubs/include/")
+OWN_ARCHIVES = ("libnano_core.a", "libnano_platform_android.a", "libnano_compat.a", "libthimsy/libthimsy.a")
 # The NDK's public libraries (its stable list for apps) that Nano links.
 ALLOWED_LIBS = {"libEGL.so", "libGLESv2.so", "libGLESv3.so", "libandroid.so", "libbinder_ndk.so", "libc.so", "libdl.so",
                 "libjnigraphics.so", "liblog.so", "libm.so", "libmediandk.so", "libnativewindow.so", "libz.so"}
@@ -78,11 +81,19 @@ def library(readelf: str) -> Dict[str, List[str]]:
     return {"needed": sorted(needed), "undefined": sorted(undefined), "exported": sorted(exported)}
 
 
-def problems(found: Dict[str, List[str]], budget: Dict[str, List[str]], lib: Dict[str, List[str]]) -> List[str]:
+def property_calls(nm: str) -> List[str]:
+    """The Android property functions in `nm -u -A` of Nano's own archives, each with its file."""
+    return sorted(ln.strip() for ln in nm.splitlines() if re.search(r"\bU __system_property_\w+$", ln.strip()))
+
+
+def problems(found: Dict[str, List[str]], budget: Dict[str, List[str]], lib: Dict[str, List[str]],
+             properties: Sequence[str] = ()) -> List[str]:
     out = []
     for key, what in (("stand_ins", "stand-in header"), ("stubs", "generated stub")):
         out += ["a new %s: %s" % (what, n) for n in found[key] if n not in budget.get(key, [])]
-    out += ["libnano_app.so calls Android's own %s" % n for n in lib["undefined"] if "system_property" in n]
+    out += ["Android's own properties: %s" % n for n in properties]
+    out += ["libnano_app.so calls Android's own %s" % n for n in lib["undefined"]
+            if "system_property" in n and n != "__system_property_get"]
     out += ["libnano_app.so needs %s, which is not on the list of libraries for apps" % n for n in lib["needed"]
             if n not in ALLOWED_LIBS]
     out += ["libnano_app.so exports %s" % n for n in lib["exported"]]
@@ -98,11 +109,13 @@ def main(argv: Sequence[str] = None) -> int:
     ap.add_argument("command", choices=["check"])
     ap.add_argument("--build", required=True)
     ap.add_argument("--readelf", required=True)
+    ap.add_argument("--nm", required=True)
     ap.add_argument("--write", action="store_true")
     a = ap.parse_args(argv)
     with open(os.path.join(a.build, "stubgen", "android", "dropped-stubs.cpp"), encoding="utf-8") as f:
         found = {"stand_ins": stand_ins(_run(["ninja", "-C", a.build, "-t", "deps"])), "stubs": stubs(f.read())}
     lib = library(_run([a.readelf, "--wide", "--dynamic", "--dyn-syms", os.path.join(a.build, "libnano_app.so")]))
+    calls = property_calls(_run([a.nm, "-u", "-A"] + [os.path.join(a.build, n) for n in OWN_ARCHIVES]))
     budget = {}
     new = not os.path.isfile(BUDGET)
     if not new:
@@ -116,7 +129,7 @@ def main(argv: Sequence[str] = None) -> int:
             json.dump(keep, f, indent=1)
             f.write("\n")
         budget = keep
-    bad = problems(found, budget, lib)
+    bad = problems(found, budget, lib, calls)
     for key in found:
         for n in budget.get(key, []):
             if n not in found[key]:

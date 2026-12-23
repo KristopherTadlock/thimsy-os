@@ -126,6 +126,7 @@ target_link_options(nano_app PRIVATE
     "LINKER:--whole-archive" "$<TARGET_FILE:nano_core>" "$<TARGET_FILE:nano_platform_android>"
     "$<TARGET_FILE:nano_compat>" "LINKER:--no-whole-archive"
     "LINKER:--version-script=${NANO_DIR}/cmake/nano_app.map" "LINKER:--no-gc-sections" "LINKER:--no-undefined" "LINKER:--error-limit=0" "LINKER:--build-id=sha1"
+    "LINKER:--trace-symbol=__system_property_get"
     "LINKER:-z,max-page-size=16384")
 add_dependencies(nano_app nano_core nano_platform_android nano_compat)
 set_target_properties(nano_app PROPERTIES LINK_DEPENDS "${NANO_DIR}/cmake/nano_app.map")

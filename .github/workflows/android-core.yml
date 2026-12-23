@@ -74,7 +74,8 @@ jobs:
         run: |
           write=""; [ -f nano/build/android-build.json ] || write=--write
           python3 tools/nano-tree/android_build.py check --build build/android $write \
-            --readelf "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+            --readelf "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" \
+            --nm "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
           ls -l build/android/libnano_app.so
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
