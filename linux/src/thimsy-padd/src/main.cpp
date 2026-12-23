@@ -211,6 +211,7 @@ constexpr int64_t kBuzzSlackNs = 100 * 1000000LL;
 struct PadSlot {
     std::string event;
     HiddenNode node;      // its /dev/input node as it was, for restoreNode
+    NodeClassInput cls;   // what it was taken by, asked again when Devices to Capture changes
     bool hidden = false;  // padd unlinked it (or an earlier padd had)
     int player = 0;       // the player it feeds, 0 while it waits for a number
     std::string sysPath;  // its node's real sysfs path, from which its LEDs are found
@@ -699,6 +700,7 @@ void Daemon::openPad(const NodeEntry& n, const EvdevSource::Paths& paths) {
     m->node.major = n.major;
     m->node.minor = n.minor;
     m->sysPath = n.sysPath;
+    m->cls = n.cls;
     m->src = std::move(s);
 
     size_t i = 0;
@@ -1080,7 +1082,8 @@ void Daemon::rearmRumble() {
 }
 
 // Every setting the controls follow, read again on any change (Control's fd): the router applies
-// them; a pad newly named in Devices to Capture is taken at once.
+// them; a pad newly named in Devices to Capture is taken at once, and one only its name there had taken is
+// let go when it is named no more.
 void Daemon::applyControl() {
     const MotorLevel motor = router_.motorLevel();
     router_.applySettings(nowNs());
@@ -1092,6 +1095,11 @@ void Daemon::applyControl() {
     std::string devices = control_->get(kDevicesKey);
     if (devices != devicesToCapture_) {
         devicesToCapture_ = devices;
+        const std::vector<std::string> capture = parseDeviceList(devices);
+        for (size_t i = 0; i < pads_.size(); ++i) {
+            if (!pads_[i] || classifyNode(pads_[i]->cls, capture).cls == NodeClass::External) continue;
+            closePad(i, "no longer in Devices to Capture: left to games", /*restore=*/true);
+        }
         if (router_.merger()) scan();
     }
 }
