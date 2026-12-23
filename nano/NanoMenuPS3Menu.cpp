@@ -12604,6 +12604,11 @@ void NanoMenu::loadShaderParamMeta() {
         char* nl = strchr(line, '\n'); if (nl) *nl = '\0';
         gs_param_meta m;
         if (!gs_param_meta_parse(line, strlen(line), &m)) continue;
+        // One row for a parameter the list names twice (two passes that declare it): the values are
+        // written row by row, and a second row would put its own over the first's.
+        if (std::any_of(mShaderParams.begin(), mShaderParams.end(),
+                        [&m](const ShaderParam& p) { return p.id == m.id; }))
+            continue;
         ShaderParam sp;
         sp.id = m.id; sp.label = m.desc;
         sp.def = m.initial; sp.mn = m.min; sp.mx = m.max; sp.step = m.step; sp.dec = m.decimals;

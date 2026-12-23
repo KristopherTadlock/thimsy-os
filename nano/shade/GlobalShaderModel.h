@@ -294,8 +294,8 @@ static inline size_t gs_point_(char* text) {
 /* The most decimals a value is written with. */
 #define GS_DECIMALS_MAX 6
 
-/* The text Nano stores for a value: printf's %.*f with the row's decimals (0 to GS_DECIMALS_MAX), with a '.' in
- * every locale, and "0.00" for a value a hair under 0 (a slider that crosses 0 lands there), not
+/* The text Nano stores for a value: printf's %.*f with the row's decimals (0 to GS_DECIMALS_MAX), with a
+ * '.' in every locale, and "0.00" for a value a hair under 0 (a slider that crosses 0 lands there), not
  * "-0.00", which would count as another value than the preset's own 0. The return is snprintf's. */
 static inline int gs_format_value(float v, int decimals, char* out, size_t out_len) {
     int n;
@@ -541,8 +541,8 @@ static inline int gs_shader_target_format(gs_target_resolved r, char* out, size_
 }
 
 /* Reads the first line of text[0..len): a strict target, one space, a strict origin other than
- * menu, then the end of the line (a trailing \r is allowed). 1 with *out set, else 0, so a damaged
- * or foreign file reads as "not known yet" and never as a target. */
+ * menu (the default's is always surface), then the end of the line (a trailing \r is allowed). 1 with
+ * *out set, else 0, so a damaged or foreign file reads as "not known yet" and never as a target. */
 static inline int gs_shader_target_parse(const char* text, size_t len, gs_target_resolved* out) {
     size_t end = 0, sp;
     gs_target_resolved r;
@@ -554,6 +554,7 @@ static inline int gs_shader_target_parse(const char* text, size_t len, gs_target
     if (sp == end) return 0;
     if (!gs_target_parse_strict(text, sp, &r.target)) return 0;
     if (!gs_target_origin_parse(text + sp + 1, end - sp - 1, &r.origin) || r.origin == GS_ORIGIN_MENU) return 0;
+    if (r.origin == GS_ORIGIN_DEFAULT && r.target != GS_TARGET_SURFACE) return 0;
     *out = r;
     return 1;
 }
@@ -739,8 +740,9 @@ static inline int gs_decimals_(float v, int least) {
     return d;
 }
 
-/* Parses one line (len bytes, no newline needed; a trailing \r is ignored). 0 for an empty line or
- * one with fewer than six fields. Numbers are strtof's (gs_param_number_). A step that is not above 0
+/* Parses one line (len bytes, no newline needed; a trailing \r is ignored). 0 for an empty line,
+ * one with fewer than six fields, or an id that is empty or too long to hold (cut short it could name
+ * another parameter). Numbers are strtof's (gs_param_number_). A step that is not above 0
  * becomes (max - min) / 100, then 0.01 if that is not above 0 either, and one under a ten-thousandth of
  * the range becomes that. The decimals are at least the step's size (0 from 1, 1 from 0.1, 2 from
  * 0.01, else 3), and as many as the step, the range's ends and the initial value need to be written as
@@ -769,7 +771,7 @@ static inline int gs_param_meta_parse(const char* line, size_t len, gs_param_met
         pos++;
         start = pos;
     }
-    if (n < 6) return 0;
+    if (n < 6 || flen[0] == 0 || flen[0] >= sizeof(out->id)) return 0;
     gs_copy_field_(out->id, sizeof(out->id), f[0], flen[0]);
     gs_copy_field_(out->desc, sizeof(out->desc), f[1], flen[1]);
     gs_copy_field_(num, sizeof(num), f[2], flen[2]);
@@ -801,7 +803,8 @@ static inline int gs_param_values_line(const char* id, float value, int decimals
 
 /* Reads the next id=value line of .shader_params from text[*pos..len), as the custom chains read
  * it (GammaGLSLShaderChain.cpp): spaces trimmed around the line, the id and the value, empty lines
- * and lines starting with '#' or without '=' skipped, the value strtof's (0 for text) and never
+ * and lines starting with '#' or without '=' skipped, and those whose id is empty or longer than id
+ * holds (cut short it could name another parameter), the value strtof's (0 for text) and never
  * clamped: the chains use what the file says. Returns 1 with id and *value set, 0 at the end. */
 static inline int gs_param_values_next(const char* text, size_t len, size_t* pos, char* id, size_t id_len,
                                        float* value) {
@@ -820,6 +823,7 @@ static inline int gs_param_values_next(const char* text, size_t len, size_t* pos
         ks = s;
         ke = eq;
         while (ke > ks && (text[ke - 1] == ' ' || text[ke - 1] == '\t')) ke--;
+        if (ke == ks || ke - ks >= id_len) continue;
         vs = eq + 1;
         ve = e;
         while (vs < ve && (text[vs] == ' ' || text[vs] == '\t')) vs++;
@@ -904,6 +908,18 @@ static inline int gs_override_differs(float value, float initial, int decimals) 
     return strcmp(a, b) != 0;
 }
 
+/* Whether entries[i] gets a param line: one that can be written, not at the preset's own value, and the
+ * last with its id. For a repeated id (a meta with the parameter twice) the last entry is the value, as
+ * a reader applying the lines in order would leave it. */
+static inline int gs_override_written_(const gs_override_entry* entries, int n, int i) {
+    const gs_override_entry* e = &entries[i];
+    int j;
+    if (!gs_override_entry_ok_(e) || !gs_override_differs(e->value, e->initial, e->decimals)) return 0;
+    for (j = i + 1; j < n; j++)
+        if (gs_override_same_id_(&entries[j], e)) return 0;
+    return 1;
+}
+
 /* The override file's text for entries[0..n) and the preset at canonical_preset, with a param
  * line only for a value that differs from the preset's own (and is finite, with an id a param
  * line can hold). Returns the bytes the text needs, without the NUL, snprintf's way (out may be
@@ -911,21 +927,13 @@ static inline int gs_override_differs(float value, float initial, int decimals) 
  * instead, and for a preset path a preset line cannot hold (empty, or with a newline). */
 static inline int gs_override_format(const gs_override_entry* entries, int n, const char* canonical_preset,
                                      char* out, size_t out_len) {
-    int need = 0, i, any = 0;
+    int need = 0, i;
     if (entries == NULL || n <= 0 || canonical_preset == NULL || canonical_preset[0] == '\0' ||
         strchr(canonical_preset, '\n') != NULL || strchr(canonical_preset, '\r') != NULL)
         return 0;
-    for (i = 0; i < n; i++) {
-        const gs_override_entry* e = &entries[i];
-        int j, later = 0;
-        if (!gs_override_entry_ok_(e)) continue;
-        /* A repeated id (a meta with the parameter twice): the last entry is the value, as a
-         * reader applying the lines in order would leave it, so only it is written. */
-        for (j = i + 1; j < n; j++)
-            if (gs_override_same_id_(&entries[j], e)) later = 1;
-        if (!later && gs_override_differs(e->value, e->initial, e->decimals)) any = 1;
-    }
-    if (!any) return 0;
+    for (i = 0; i < n; i++)
+        if (gs_override_written_(entries, n, i)) break;
+    if (i == n) return 0;
 #define GS_OVR_ADD(...)                                                                                                \
     do {                                                                                                               \
         const int wrote_ = snprintf(out != NULL && (size_t)need < out_len ? out + need : NULL,                         \
@@ -936,11 +944,7 @@ static inline int gs_override_format(const gs_override_entry* entries, int n, co
     for (i = 0; i < n; i++) {
         const gs_override_entry* e = &entries[i];
         char num[48];
-        int j, later = 0;
-        if (!gs_override_entry_ok_(e)) continue;
-        for (j = i + 1; j < n; j++)
-            if (gs_override_same_id_(&entries[j], e)) later = 1;
-        if (later || !gs_override_differs(e->value, e->initial, e->decimals)) continue;
+        if (!gs_override_written_(entries, n, i)) continue;
         gs_format_value(e->value, e->decimals, num, sizeof(num));
         GS_OVR_ADD("param %s %s\n", e->id, num);
     }
@@ -1046,8 +1050,8 @@ static inline int gs_override_valid(const char* text, size_t len, const char* ca
 }
 
 /* Reads an override file into entries[0..n): each param line whose id an entry has sets that
- * entry's value (a later line for one id wins); an id no entry has is ignored. Returns how many
- * param lines were applied; 0 for a file that is not this preset's override file, with no entry
+ * entry's value, every entry's of a repeated id (a later line for one id wins); an id no entry has is
+ * ignored. Returns how many param lines were applied; 0 for a file that is not this preset's override file, with no entry
  * touched, so a bad file means no overrides and never a part of them. */
 static inline int gs_override_apply(const char* text, size_t len, const char* canonical_preset,
                                     gs_override_entry* entries, int n) {
@@ -1059,16 +1063,16 @@ static inline int gs_override_apply(const char* text, size_t len, const char* ca
         const char* token;
         size_t id_len, token_len;
         float value;
-        int i;
+        int i, found = 0;
         if (++line_no <= 2) continue; /* the header and the preset line, checked above */
         if (gs_override_param_line_(text + start, line_len, &id, &id_len, &token, &token_len, &value) != 1) continue;
         for (i = 0; i < n; i++) {
             if (strlen(entries[i].id) == id_len && memcmp(entries[i].id, id, id_len) == 0) {
                 entries[i].value = value;
-                applied++;
-                break;
+                found = 1;
             }
         }
+        applied += found;
     }
     return applied;
 }
@@ -1151,7 +1155,7 @@ static inline gs_rows_source gs_param_rows_source(const char* canonical, gs_rows
  * override file existed, which the caller has established from GS_PARAM_VALUES_PRESET_FILE. Entries start at their initial values and take the file's values for the
  * ids they have (an id the preset no longer declares is dropped); the caller then writes
  * gs_override_format's text, or no file when it returns 0. Returns how many entries differ from
- * the preset's own, the lines that would be written. */
+ * the preset's own, the lines gs_override_format writes. */
 static inline int gs_override_migrate(const char* values_text, size_t len, gs_override_entry* entries, int n) {
     size_t pos = 0;
     int i, differing = 0;
@@ -1162,13 +1166,8 @@ static inline int gs_override_migrate(const char* values_text, size_t len, gs_ov
     if (values_text != NULL)
         while (gs_param_values_next(values_text, len, &pos, id, sizeof(id), &value))
             for (i = 0; i < n; i++)
-                if (strcmp(entries[i].id, id) == 0) {
-                    entries[i].value = value;
-                    break;
-                }
-    for (i = 0; i < n; i++)
-        if (gs_finite(entries[i].value) && gs_override_differs(entries[i].value, entries[i].initial, entries[i].decimals))
-            differing++;
+                if (strcmp(entries[i].id, id) == 0) entries[i].value = value;
+    for (i = 0; i < n; i++) differing += gs_override_written_(entries, n, i);
     return differing;
 }
 

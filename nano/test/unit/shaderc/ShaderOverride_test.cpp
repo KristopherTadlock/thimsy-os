@@ -389,3 +389,74 @@ TEST(ShaderParamMeta, TheDecimalsSayEveryValueOfTheSlider) {
     EXPECT_FLOAT_EQ(e[0].value, 0.2f);
     EXPECT_EQ(valuesText(older), "A=0.2\n");
 }
+
+TEST(ShaderParamMeta, AnIdTooLongIsRefusedAndNeverCutToAnother) {
+    const std::string longest(GS_PARAM_ID_MAX - 1, 'A');   // the longest id a row holds
+    const std::string longer = longest + "B";
+    gs_param_meta m;
+    const std::string row = longest + "|Name|0|0|1|0.1", bad = longer + "|Name|0|0|1|0.1", none = "|Name|0|0|1|0.1";
+    ASSERT_EQ(gs_param_meta_parse(row.data(), row.size(), &m), 1);
+    EXPECT_EQ(longest, m.id);
+    EXPECT_EQ(gs_param_meta_parse(bad.data(), bad.size(), &m), 0);
+    EXPECT_EQ(gs_param_meta_parse(none.data(), none.size(), &m), 0);
+    // And in .shader_params: the line is skipped, the next one read.
+    const std::string values = longer + "=5\n=6\n" + longest + "=7\n";
+    char id[GS_PARAM_ID_MAX];
+    float value = 0.0f;
+    size_t pos = 0;
+    ASSERT_EQ(gs_param_values_next(values.data(), values.size(), &pos, id, sizeof(id), &value), 1);
+    EXPECT_EQ(longest, id);
+    EXPECT_FLOAT_EQ(7.0f, value);
+    EXPECT_EQ(gs_param_values_next(values.data(), values.size(), &pos, id, sizeof(id), &value), 0);
+}
+
+TEST(ShaderOverride, ARepeatedIdReadsBackAsItIsWritten) {
+    // A meta with SCANLINE_WEIGHT twice: its saved value goes to both entries, so the next write
+    // keeps it, and the migration counts the one line it stands for.
+    std::vector<gs_override_entry> e = entries();
+    e[1].value = e[1].initial;
+    e.push_back(e[1]);
+    EXPECT_EQ(applyTo(format(entries()), &e), 1);
+    EXPECT_FLOAT_EQ(2.0f, e[1].value);
+    EXPECT_FLOAT_EQ(2.0f, e[3].value);
+    EXPECT_EQ(format(entries()), format(e));
+    const std::string values = "SCANLINE_WEIGHT=2.0\n";
+    EXPECT_EQ(gs_override_migrate(values.data(), values.size(), e.data(), (int)e.size()), 1);
+    EXPECT_EQ(format(entries()), format(e));
+    // An id that cannot be written is not counted as a line either.
+    strcpy(e[0].id, "NOT-AN-ID");
+    const std::string bad = "NOT-AN-ID=0.75\n";
+    EXPECT_EQ(gs_override_migrate(bad.data(), bad.size(), e.data(), (int)e.size()), 0);
+    EXPECT_TRUE(format(e).empty());
+}
+
+// The built-in tables hold what their readers take for granted: a type's rows stand together, the
+// menu's places are all taken once, and a slider's numbers are written exactly at its decimals.
+TEST(ShaderModelTables, TheRowsHoldTogether) {
+    int listed = 0;
+    for (int i = 0; i < GS_TYPE_COUNT; i++) listed += gs_type_rows()[i].menu_index >= 0 ? 1 : 0;
+    EXPECT_EQ(GS_MENU_COUNT, listed);
+    for (int i = 0; i < GS_MENU_COUNT; i++) EXPECT_NE(GS_TYPE_UNKNOWN, gs_menu_type(i)) << i;
+    for (int t = GS_TYPE_CRT_SIMPLE; t < GS_TYPE_UNKNOWN; t++) {
+        const gs_type type = (gs_type)t;
+        EXPECT_EQ(type, gs_type_rows()[t].type);
+        EXPECT_EQ(type, gs_type_parse(gs_type_name(type)));
+        int n = 0;
+        const int first = gs_param_first(type, &n);
+        for (int i = first; i < first + n; i++) EXPECT_EQ(type, gs_param_row_get(i)->type) << i;
+    }
+    for (int i = 0; i < GS_PARAM_COUNT; i++) {
+        const gs_param_row* r = gs_param_row_get(i);
+        SCOPED_TRACE(r->suffix);
+        EXPECT_LE(r->lo, r->min);
+        EXPECT_LE(r->min, r->def);
+        EXPECT_LE(r->def, r->max);
+        EXPECT_LE(r->max, r->hi);
+        const float written[] = {r->min, r->max, r->step, r->def};
+        for (float v : written) {
+            char text[48];
+            gs_format_value(v, r->decimals, text, sizeof(text));
+            EXPECT_EQ(v, strtof(text, nullptr)) << text;
+        }
+    }
+}
