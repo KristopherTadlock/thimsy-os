@@ -298,15 +298,14 @@ class Daemon : public UinputSink::FfHandler, public RouterHost {
     // Mouse Mode (core/MouseMode.h): the pointer exists only while it is on, as gammapad makes its
     // virtual mouse on demand.
     void mouseDevice(bool on) override {
+        mouseWanted_ = on;
+        mouseRetryAt_ = 0;
         if (!on) {
             mouse_.reset();
             say("%s gone", kMouseName);
             return;
         }
-        std::string err;
-        mouse_ = UinputSink::create(opt_.uinput, mouseSetup(), &err);
-        if (mouse_) say("%s made", kMouseName);
-        else say("can't create %s: %s", kMouseName, err.c_str());
+        makeMouse();
     }
     bool stage(const std::string& verb) override {
         std::string answer, err;
@@ -369,6 +368,7 @@ class Daemon : public UinputSink::FfHandler, public RouterHost {
     // ScanPlan::kRetryNs.
     void closeSource(int i, const char* why, bool gone);
     void emit(const std::vector<OutEvent>& evs);
+    void makeMouse();
     void vibrate(const std::vector<VibCommand>& cmds);
     void rearmRumble() { armTimer(rumbleTimer_, rumble_.nextDeadlineNs()); }
     void applyControl();
@@ -399,6 +399,8 @@ class Daemon : public UinputSink::FfHandler, public RouterHost {
     std::set<std::string> rejected_;         // nodes already reported as not ours
     std::unique_ptr<UinputSink> pad_, keys_;
     std::unique_ptr<UinputSink> mouse_;  // Thimsy Virtual Mouse, while Mouse Mode is on
+    bool mouseWanted_ = false;           // Mouse Mode is on, whether or not the device could be made
+    int64_t mouseRetryAt_ = 0;           // when it is tried again after a failure, 0 none failed
     Rumble rumble_;
     std::unique_ptr<Control> control_;
     std::unique_ptr<TapServer> tap_;
@@ -892,8 +894,19 @@ void Daemon::closeSource(int i, const char* why, bool gone) {
     router_.dropSource(i, nowNs());
 }
 
+void Daemon::makeMouse() {
+    std::string err;
+    mouse_ = UinputSink::create(opt_.uinput, mouseSetup(), &err);
+    if (mouse_) say("%s made", kMouseName);
+    else if (mouseRetryAt_ == 0) say("can't create %s: %s; tried again every second", kMouseName, err.c_str());
+    mouseRetryAt_ = mouse_ ? 0 : nowNs() + ScanPlan::kRetryNs;
+}
+
 void Daemon::emit(const std::vector<OutEvent>& evs) {
     if (evs.empty()) return;
+    // Mouse Mode takes the pad's controls from the game whether or not its device stands: without
+    // another try they would do nothing until the mode is turned off and on.
+    if (mouseWanted_ && !mouse_ && nowNs() >= mouseRetryAt_) makeMouse();
     if (pad_ && !pad_->write(evs, Dev::Pad)) say("pad write: %s", strerror(errno));
     if (keys_ && !keys_->write(evs, Dev::Keys)) say("keyboard write: %s", strerror(errno));
     if (mouse_ && !mouse_->write(evs, Dev::Mouse)) say("mouse write: %s", strerror(errno));
