@@ -26,6 +26,7 @@ import subprocess
 import sys
 import time
 import unittest
+from unittest import mock
 
 from tests import util
 from tests.e2e import nano_jail, nano_scenario
@@ -842,6 +843,8 @@ while True:
                 import signal
                 signal.signal(signal.SIGABRT, lambda *a: (print("the main thread's stack", flush=True), os._exit(1)))
                 time.sleep(120)
+            if os.environ.get("FAKE_SHELL_AT_QUIT"):
+                event("shell", fn="system", cmd="stop fake-service", rule=-1, status=127)
             if os.environ.get("FAKE_ASAN_AT_QUIT"):
                 sys.stderr.write("==1==ERROR: AddressSanitizer: heap-use-after-free on address 0x1\n"); sys.stderr.flush()
             event("exit", code=0); sys.exit(0)
@@ -852,6 +855,8 @@ while True:
     if capture:
         open(capture, "wb").write(b"P6\n2 1\n255\n" + b"\0" * 6); event("capture", n=n, path=capture, ok=True, w=2, h=1); capture = None
     event("present", n=n, slot=0, w=2, h=1)
+    if n == 5 and os.environ.get("FAKE_LEAVES"):
+        event("exit", code=0); sys.exit(0)
     try:
         pending += os.read(pad, 240)
     except BlockingIOError:
@@ -970,6 +975,20 @@ class RunnerWithAFakeNano(util.TestCase):
             self.run_text(FAKE_SCENARIO, "crash", env={"FAKE_CRASH_BEFORE_DO_LAUNCH": "1"})
         self.assertIn("launch", str(cm.exception))
 
+    def test_an_end_nobody_asked_for_fails_the_scenario(self):
+        """Nano leaves with status 0 in the middle: what it did before still meets the steps that follow."""
+        with self.assertRaises(nano_scenario.ScenarioFailure) as cm:
+            self.run_text('{"boot": {"shell": {"unexpected": "allow"}}}\n{"expect": {"present_count_at_least": 5}}\n'
+                          '{"wait_ms": 1000}\n{"press": "DPAD_RIGHT"}\n{"expect": {"event": {"ev": "start"}}}\n'
+                          '{"quit": true}', "leaves", env={"FAKE_LEAVES": "1"})
+        self.assertIn("ended by itself (status 0) before fake:", str(cm.exception))
+
+    def test_a_shell_command_on_the_way_out_is_checked(self):
+        with self.assertRaises(nano_scenario.ScenarioFailure) as cm:
+            self.run_text('{"boot": {"shell": {"rules": [{"match": "settings get "}]}}}\n'
+                          '{"expect": {"present_count_at_least": 1}}', "way-out", env={"FAKE_SHELL_AT_QUIT": "1"})
+        self.assertIn("stop fake-service", str(cm.exception))
+
     def test_a_sanitizer_report_fails_the_scenario(self):
         with self.assertRaises(nano_scenario.ScenarioFailure) as cm:
             self.run_text('{"boot": {"shell": {"unexpected": "allow"}}}\n{"expect": {"present_count_at_least": 1}}\n'
@@ -1044,6 +1063,98 @@ class RunnerChecks(util.TestCase):
         with self.assertRaises(nano_scenario.ScenarioFailure) as cm:
             run.wait_for(lambda: False, 60000, "a frame")
         self.assertIn("ended (status -6) before a frame", str(cm.exception))
+
+    def test_nano_ends_only_where_the_scenario_has_it_end(self):
+        def alive(events, status, kind="expect", overlay=False, end_expected=False):
+            run = self.run_over(events)
+            run.boot["overlay"] = overlay
+            run.proc = _Proc(status)
+            run.end_expected = end_expected
+            run.check_alive(kind, "t:2")
+        ended = [{"ev": "start"}, {"ev": "exit", "code": 0}]
+        launched = [{"ev": "start"}, dict(self.LAUNCH_EVENT), {"ev": "exit", "code": 0}]
+        alive(ended, None)
+        alive(launched, 0)                            # the home's hand-off
+        alive(ended, 0, end_expected=True)            # after a quit step
+        for events, status, more, said in (
+                (ended, 0, {}, "ended by itself (status 0) before t:2"),
+                (launched, 0, {"overlay": True}, "ended by itself"),          # the overlay stays
+                (launched + ended, 0, {}, "ended by itself"),                 # an earlier process's launch
+                (launched, -6, {}, "died of signal 6"),
+                (launched, 0, {"kind": "press"}, "nothing takes t:2"),
+                (ended, 0, {"kind": "frames", "end_expected": True}, "nothing takes t:2")):
+            with self.assertRaises(nano_scenario.ScenarioFailure) as cm:
+                alive(events, status, **more)
+            self.assertIn(said, str(cm.exception))
+
+    def test_play_checks_between_the_steps_and_after_the_quit(self):
+        def play(leaves, at_quit):
+            """A Nano over recorded events that ends at the first step when LEAVES, and writes AT_QUIT's
+            events at the end."""
+            run = self.run_over([{"ev": "start"}, {"ev": "present", "n": 1}])
+            run.steps = nano_scenario.parse('{"boot": {}}\n{"wait_ms": 1}\n{"expect": {"present_count_at_least": 1}}', "p")
+            run.prepare = lambda: None
+            run.context = lambda: ""
+
+            def start():
+                run.starts, run.proc = 1, _Proc(None)
+
+            def sleep(seconds):
+                run.proc.returncode = 0 if leaves else None
+
+            def stop():
+                if run.running():
+                    run.events.all += at_quit
+                    run.proc.returncode = 0
+            run.start, run.stop = start, stop
+            with mock.patch.object(nano_scenario.time, "sleep", sleep):
+                run.play()
+        play(False, [])
+        with self.assertRaises(nano_scenario.ScenarioFailure) as cm:
+            play(True, [])
+        self.assertIn("ended by itself (status 0) before p:3", str(cm.exception))
+        with self.assertRaises(nano_scenario.ScenarioFailure) as cm:
+            play(False, [{"ev": "shell", "cmd": "stop some-service", "rule": -1}])
+        self.assertIn("stop some-service", str(cm.exception))
+
+    def test_child_exit_needs_a_launch(self):
+        run = self.run_over([{"ev": "start"}, {"ev": "exit", "code": 0}])
+        run.proc = _Proc(0)
+        with self.assertRaises(nano_scenario.ScenarioFailure) as cm:
+            run.do({"_kind": "child_exit", "_where": "t:3", "child_exit": {"after_ms": 0}})
+        self.assertIn("t:3: Nano ended without a launch", str(cm.exception))
+
+    def test_a_capture_must_be_written(self):
+        run = self.run_over([{"ev": "start"}])
+        run.captures = ["/run/thimsy/headless/a.ppm"]
+        done = {"ev": "capture", "path": "/run/thimsy/headless/a.ppm", "ok": True}
+        for events in ([], [dict(done, ok=False)], [dict(done, path="/run/thimsy/headless/b.ppm")]):
+            run.events.all = events
+            with self.assertRaises(nano_scenario.ScenarioFailure) as cm:
+                run.check_captures()
+            self.assertIn("a.ppm", str(cm.exception))
+        run.events.all = [done]
+        run.check_captures()
+
+    def test_a_failure_shows_the_value_at_the_end_of_the_wait(self):
+        run = self.run_over([{"ev": "start"}])
+        values = ["first", "second"]
+        run.prop_now = lambda key: values.pop(0) if len(values) > 1 else values[0]
+        with self.assertRaises(nano_scenario.ScenarioFailure) as cm:
+            run.do({"_kind": "expect_prop", "_where": "t:2", "within_ms": 1, "expect_prop": {"key": "k", "equals": "x"}})
+        self.assertIn("now 'second'", str(cm.exception))
+
+    def test_a_folder_is_there_too(self):
+        run = self.run_over([])
+        run.layout.resolve = lambda inside: self.path("jail" + inside)
+        self.assertTrue(run._file_holds({"path": "/a", "exists": False}))
+        self.assertFalse(run._file_holds({"path": "/a", "exists": True}))
+        os.makedirs(self.path("jail", "a"))
+        self.assertFalse(run._file_holds({"path": "/a", "exists": False}))
+        self.assertFalse(run._file_holds({"path": "/a", "exists": True}))
+        self.write("jail/b", "text")
+        self.assertTrue(run._file_holds({"path": "/b", "exists": True}))
+        self.assertFalse(run._file_holds({"path": "/b", "exists": False}))
 
     def test_the_handshake_alone_is_no_launch(self):
         """G7-launch-b: a launch is the fake launcher's event; keys written, or a clean exit after

@@ -28,9 +28,16 @@ The same scenarios run before and after each G7 step (the platform interfaces), 
 3. It starts `nano-headless` in the jail (user, mount and pid namespaces, chroot; ASan with
    address-space randomisation off), and plays the steps.
 4. At the end it sends `quit`, waits for Nano to exit, and fails the scenario if Nano ran a shell
-   command no rule answers (the host's shell gate never executes anything: it records the command
-   and answers from the rules). If Nano does not exit, the runner lists its threads and aborts it, so
+   command no rule answers, on its way out included (the host's shell gate never executes anything:
+   it records the command and answers from the rules), or if a `capture` was not written. If Nano does
+   not exit, the runner lists its threads and aborts it, so
    the failure shows where the main thread waits.
+
+Nano may end only where the scenario has it end: at a `quit`, before an `expect` with `"exited": true`,
+or after a launch (not with `overlay`, whose Nano stays). Before every step and at the end the runner
+fails a scenario whose Nano has ended anywhere else, with status 0 too: what it did before would go on
+meeting the steps that follow. After such an end only checks can follow, no step Nano must take
+(`press`, `events`, `feed`, `frames`, `barrier`, `capture`).
 
 `sys.boot_completed` is 0 at the start and the host sets it at Nano's first frame, as Linux does; the
 ROM scan starts after it, so a scenario waits a second or two before it opens a system.

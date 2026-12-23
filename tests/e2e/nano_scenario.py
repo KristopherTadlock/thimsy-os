@@ -7,7 +7,8 @@ step is "boot". The runner writes the jail, the boot properties and nano-headles
 starts it, plays the steps against the event log and the jail's files, and at the end asks Nano to
 quit and checks that no shell command went unanswered (the host's shell gate is record-only).
 Every nano-headless process must end with status 0 (a signal, such as ASan's abort, or any other
-status fails the scenario), and its output must carry no sanitizer report (SANITIZER_MARKERS).
+status fails the scenario), and only where the scenario has it end (HeadlessRun.check_alive), and its
+output must carry no sanitizer report (SANITIZER_MARKERS).
 
 Standard library only; Python 3.8 or later.
 """
@@ -23,7 +24,7 @@ import struct
 import subprocess
 import time
 import zipfile
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 from tests.e2e.nano_jail import (HEADLESS_DIR, LOG_FILE, PERSIST_FILE, RUN_DIR, SYSTEM_ETC, Fifos, Jail, JailLayout,
                                  read_persist)
@@ -79,6 +80,8 @@ SETTINGS_RULES = [
     {"match": "settings get system font_scale ", "stdout": "1.0\n"},
 ]
 LAUNCH_PREFIX = "sys.gammaos.nano."
+# The steps a Nano that has ended cannot take: the FIFOs are held open here, so writing to them works on.
+STEPS_NANO_TAKES = ("press", "events", "feed", "frames", "barrier", "capture")
 DEFAULT_WITHIN_MS = 10000
 # Lines of a sanitizer report in nano-headless's output (ASan, LSan, UBSan, TSan).
 SANITIZER_MARKERS = ("ERROR: AddressSanitizer", "ERROR: LeakSanitizer", "WARNING: ThreadSanitizer",
@@ -850,6 +853,8 @@ class HeadlessRun:
         self.log_path = os.path.join(self.work, "nano-headless.log")
         self.starts = 0
         self.quit_sent = False   # a quit was asked for: a process still there is stuck
+        self.end_expected = False   # a step had this process end (quit, or expect's exited)
+        self.captures: List[str] = []   # the files the capture steps asked for
         # (start number, status) of every process that has ended: Popen's returncode, so -N for
         # a signal. check_exits() fails the scenario on any but 0.
         self.exits: List[Tuple[int, int]] = []
@@ -912,6 +917,7 @@ class HeadlessRun:
                "GLSTUB_QUIET": "0"}
         env.update(self.env)
         self.starts += 1
+        self.end_expected = False
         log = open(self.log_path, "ab")
         try:
             argv = ["/opt/nano/" + os.path.basename(self.binary), "--host-config", HEADLESS_DIR + "/host.json"]
@@ -961,14 +967,43 @@ class HeadlessRun:
         if problems:
             raise ScenarioFailure("; ".join(problems))
 
+    def launched_out(self) -> bool:
+        """Whether this process may have ended for a game it launched: the home does, the overlay
+        instance stays."""
+        return not self.boot.get("overlay", False) and \
+            any(e.get("ev") == "launch" for e in self.events.since_start())
+
+    def check_alive(self, kind: str, before: str) -> None:
+        """Fails when Nano has ended though nothing had it end (a quit, expect's exited, a launch): a
+        clean end too, since what the process did before it would go on meeting the steps that follow."""
+        if self.proc is None or self.running():
+            return
+        self.check_exits()   # a signal or another status says more
+        self.events.poll()   # all it wrote: it has ended
+        if not self.end_expected and not self.launched_out():
+            raise ScenarioFailure("nano-headless ended by itself (status 0) before %s" % before)
+        if kind in STEPS_NANO_TAKES:
+            raise ScenarioFailure("nano-headless has ended: nothing takes %s" % before)
+
+    def check_captures(self) -> None:
+        """Every capture a step asked for was written (a "capture" event, ok)."""
+        written = [e.get("path") for e in self.events.all if e.get("ev") == "capture" and e.get("ok") is True]
+        missing = [p for p in self.captures if p not in written]
+        if missing:
+            raise ScenarioFailure("captures that were not written: %s" % ", ".join(missing))
+
     def abort_stuck(self) -> None:
         """Nano did not end: the names and wait channels of its threads, then SIGABRT, on which the
         sanitizer writes the main thread's stack to the output (handle_abort)."""
         below = self.jail.descendants(self.proc.pid)
         if not below:
             return
+        try:
+            tids = sorted(os.listdir("/proc/%d/task" % below[-1]), key=int)
+        except OSError:
+            tids = []   # it ended meanwhile: the failure that brought us here is the one to report
         with open(self.log_path, "a", encoding="utf-8") as log:
-            for tid in sorted(os.listdir("/proc/%d/task" % below[-1]), key=int):
+            for tid in tids:
                 info = []
                 for what in ("comm", "wchan"):
                     try:
@@ -1005,10 +1040,13 @@ class HeadlessRun:
         try:
             self.start()
             for step in self.steps[1:]:
+                self.check_alive(step["_kind"], step["_where"])
                 self.do(step)
-            self.check_shell()
+            self.check_alive("", "the scenario's end")
             self.stop()   # a quit; a process that does not end on it is killed, and that fails below
             self.check_exits()
+            self.check_captures()
+            self.check_shell()   # last: Nano's way out runs commands too
         except ScenarioFailure as e:
             raise ScenarioFailure("%s\n%s" % (e, self.context()))
         finally:
@@ -1019,21 +1057,24 @@ class HeadlessRun:
     def within(self, step: Dict[str, Any]) -> float:
         return step.get("within_ms", DEFAULT_WITHIN_MS) * self.time_scale
 
-    def wait_for(self, cond: Callable[[], bool], ms: float, what: str) -> None:
+    def wait_for(self, cond: Callable[[], bool], ms: float, what: Union[str, Callable[[], str]]) -> None:
+        """Waits until COND holds. WHAT says what for in a failure; a function is called only then, so
+        that it can show the values as they are at the end of the wait."""
         end = time.monotonic() + ms / 1000.0
         while True:
             self.events.poll()
             if cond():
                 return
             if time.monotonic() >= end:
-                raise ScenarioFailure("timed out after %d ms waiting for %s" % (ms, what))
+                raise ScenarioFailure("timed out after %d ms waiting for %s" % (ms, what() if callable(what) else what))
             if self.proc is not None and self.proc.poll() is not None and not cond():
                 # One last look: the process may have written its last events just before it ended.
                 self.events.poll()
                 if cond():
                     return
                 # Only Nano's own process changes what a step waits for: it will not come any more.
-                raise ScenarioFailure("nano-headless ended (status %s) before %s" % (self.proc.poll(), what))
+                raise ScenarioFailure("nano-headless ended (status %s) before %s" % (
+                    self.proc.poll(), what() if callable(what) else what))
             time.sleep(0.02)
 
     def presents(self) -> int:
@@ -1048,9 +1089,10 @@ class HeadlessRun:
         where = step["_where"]
         if kind == "expect":
             self.wait_for(lambda: self._expect(v), self.within(step), "%s %s" % (where, json.dumps(v)))
+            self.end_expected = self.end_expected or v.get("exited") is True
         elif kind == "expect_prop":
             self.wait_for(lambda: match_value(self.prop_now(v["key"]), v), self.within(step),
-                          "%s %s (now %r)" % (where, json.dumps(v), self.prop_now(v["key"])))
+                          lambda: "%s %s (now %r)" % (where, json.dumps(v), self.prop_now(v["key"])))
         elif kind == "expect_persist":
             p = self.layout.path(PERSIST_FILE)
             self.wait_for(lambda: os.path.exists(p) and match_value(read_persist(p).get(v["key"], ""), v),
@@ -1058,11 +1100,16 @@ class HeadlessRun:
         elif kind == "expect_file":
             self.wait_for(lambda: self._file_holds(v), self.within(step), "%s %s" % (where, json.dumps(v)))
         elif kind == "expect_shader":
-            self.wait_for(lambda: shader_matches(self.shader_settings(), v), self.within(step),
-                          "%s %s (the runner reads %s)" % (where, json.dumps(v), json.dumps(self.shader_settings())))
+            read: List[Dict[str, str]] = [{}]   # the last answer
+
+            def holds() -> bool:
+                read[0] = self.shader_settings()
+                return shader_matches(read[0], v)
+            self.wait_for(holds, self.within(step),
+                          lambda: "%s %s (the runner reads %s)" % (where, json.dumps(v), json.dumps(read[0])))
         elif kind == "expect_launch":
             self.wait_for(lambda: self._launched(v), self.within(step),
-                          "%s launch %s (launches %s; handshake now %s)" % (
+                          lambda: "%s launch %s (launches %s; handshake now %s)" % (
                               where, json.dumps(v), json.dumps([e for _, e in self.launches()]),
                               json.dumps(self.handshake())))
             self.launch_from = self.launch_matched + 1   # this launch is used up
@@ -1112,7 +1159,8 @@ class HeadlessRun:
         elif kind == "barrier":
             self.fifos.control("barrier %s" % ("on" if v else "off"))
         elif kind == "capture":
-            self.fifos.control("capture %s" % (HEADLESS_DIR + "/" + v))
+            self.captures.append(HEADLESS_DIR + "/" + v)
+            self.fifos.control("capture %s" % self.captures[-1])
         elif kind == "wait_ms":
             time.sleep(v * self.time_scale / 1000.0)
         elif kind == "set_prop":
@@ -1128,6 +1176,7 @@ class HeadlessRun:
             self.quit_sent = True
             self.fifos.control("quit")
             self.wait_for(lambda: not self.running(), self.within(step), "%s nano-headless to exit" % where)
+            self.end_expected = True
             self.check_exits()
 
     def shader_settings(self) -> Dict[str, str]:
@@ -1136,8 +1185,11 @@ class HeadlessRun:
         if not tool:
             raise ScenarioFailure("%s is not set: build libthimsy-shade's thimsy-shade-settings "
                                   "(make -C linux/src/libthimsy-shade tools) and name it there" % SHADE_SETTINGS_ENV)
-        r = subprocess.run([tool, "--persist", self.layout.path(PERSIST_FILE), "--run-dir", self.layout.path(RUN_DIR)],
-                           capture_output=True, text=True, timeout=30)
+        try:
+            r = subprocess.run([tool, "--persist", self.layout.path(PERSIST_FILE), "--run-dir",
+                                self.layout.path(RUN_DIR)], capture_output=True, text=True, timeout=30)
+        except subprocess.TimeoutExpired:
+            raise ScenarioFailure("thimsy-shade-settings did not end in 30 s")
         if r.returncode != 0:
             raise ScenarioFailure("thimsy-shade-settings failed (%d): %s" % (r.returncode, r.stderr.strip()))
         return parse_shade_settings(r.stdout)
@@ -1179,9 +1231,9 @@ class HeadlessRun:
 
     def _file_holds(self, v: Dict[str, Any]) -> bool:
         p = self.layout.resolve(v["path"])
-        if not os.path.isfile(p):
-            return v.get("exists") is False
         if v.get("exists") is False:
+            return not os.path.lexists(p)   # a folder of that name is there too
+        if not os.path.isfile(p):
             return False
         with open(p, "r", encoding="utf-8", errors="replace") as f:
             text = f.read()
@@ -1246,6 +1298,9 @@ class HeadlessRun:
                       % step["_where"])
         self.quit_sent = False
         self.check_exits()   # the hand-off is a clean exit, never a crash
+        self.events.poll()
+        if not self.launched_out():
+            raise ScenarioFailure("%s: Nano ended without a launch" % step["_where"])
         time.sleep(v.get("after_ms", 500) * self.time_scale / 1000.0)
         self.layout.write_props(CHILD_END_PROPS)
         self.start()
