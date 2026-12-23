@@ -70,6 +70,10 @@ void tp_shade_note_settings(tp_shade_state* s, int64_t now, int on) {
     else if (s->disabled_since_ns == 0) s->disabled_since_ns = now;
 }
 
+void tp_shade_note_compiled(tp_shade_state* s, uint32_t settings_generation) {
+    s->settings_shown = settings_generation - 1;
+}
+
 int tp_shade_should_reshade(const tp_shade_state* s, int64_t now, uint32_t settings_generation, int on) {
     if (s->path != TP_PATH_S1 || s->owned_by_sdl) return 0;
     if (s->last_flip_ns == 0) return 0;                      /* no game frame yet */

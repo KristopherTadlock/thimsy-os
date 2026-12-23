@@ -142,6 +142,12 @@ static void test_reshade_and_free(void) {
     st.last_reshade_ns = 1040 * ms;
     CHECK(!tp_shade_should_reshade(&st, 1060 * ms, 3, 1), "the menu's cap limits re-shades");
     CHECK(tp_shade_should_reshade(&st, 1100 * ms, 3, 1), "after the cap");
+    st.settings_shown = 3; /* the re-shade that asked for the new shader drew with the one before */
+    CHECK(!tp_shade_should_reshade(&st, 1100 * ms, 3, 1), "while it compiles there is nothing new to show");
+    tp_shade_note_compiled(&st, 3);
+    CHECK(tp_shade_should_reshade(&st, 1100 * ms, 3, 1), "compiled while the game is paused: re-shade with it");
+    CHECK(!tp_shade_should_reshade(&st, 1010 * ms, 3, 1), "compiled while the game flips: its next flip takes it");
+    st.settings_shown = 1;
     CHECK(tp_shade_should_reshade(&st, 1100 * ms, 3, 0), "off with a hook buffer on screen: the game's frame goes back");
     st.ring_on_screen = 0;
     CHECK(!tp_shade_should_reshade(&st, 1100 * ms, 3, 0), "off with the game's own frame on screen: no modeset");

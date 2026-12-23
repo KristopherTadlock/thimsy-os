@@ -583,6 +583,7 @@ void tp_shade_compile_on_thread(const char* dir) {
         tp_g.shade.status_passes = ts_bundle_manifest(b)->sb.pass_count;
         snprintf(tp_g.shade.reason, sizeof(tp_g.shade.reason), "%s", ts_chain_note(chain));
         if (strcmp(tp_g.wanted_dir, dir) == 0) tp_g.wanted_dir[0] = '\0';
+        tp_shade_note_compiled(&tp_g.shade, tp_g.settings_used);
     }
     report_locked();
     pthread_mutex_unlock(&tp_g.lock);
