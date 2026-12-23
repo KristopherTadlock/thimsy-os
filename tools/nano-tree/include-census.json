@@ -5918,6 +5918,7 @@
     "gtest:gtest/gtest.h",
     "nano:NanoAppFiles.h",
     "nano:NanoFileJob.h",
+    "nano:NanoScraper.h",
     "nano:test/unit/nano_test_fs.h"
    ]
   },

@@ -26,6 +26,7 @@
 
 #include "NanoAppFiles.h"
 #include "NanoFileJob.h"
+#include "NanoScraper.h"   // isVolumeRoot
 #include "nano_test_fs.h"
 
 using namespace android::nanofilejob;
@@ -2114,4 +2115,11 @@ TEST_F(FileJob, ExplorerCopyOfASetuidProgramIsNotOne) {
   struct stat st;
   ASSERT_EQ(0, lstat((root + "/copied/a.sav").c_str(), &st));
   EXPECT_EQ(0755, (int)(st.st_mode & 07777));
+}
+
+TEST(VolumeRoot, WhereACardOrAShareMountsIsNeverMade) {
+  for (const char* p : {"/storage", "/storage/1234-ABCD", "/mnt/media_rw/1234-ABCD", "/mnt/shares", "/mnt/shares/nas"})
+    EXPECT_TRUE(android::nanoscraper::isVolumeRoot(p)) << p;
+  for (const char* p : {"/storage/1234-ABCD/ES-DE", "/mnt/shares/nas/ES-DE", "/mnt/shared", "/data/media/0", "/mnt"})
+    EXPECT_FALSE(android::nanoscraper::isVolumeRoot(p)) << p;
 }

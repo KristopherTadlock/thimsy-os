@@ -434,7 +434,8 @@ class HostTests(util.TestCase):
                      "EmuMove.TheCardFillingUpPartWayKeepsWhatDidNotCopy",
                      "EmuMove.NoEmulatorThatCopiesLeavesEverythingAsItWas", "EmuMove.AMissingFolderIsNamedAsMissing",
                      "EmuMove.AnEmulatorLeftOutMakesNoFoldersOnTheCard", "FileJob.MoveCountsItsBytes",
-                     "FileJob.ABigFilesBytesCountAsTheyAreWritten"):
+                     "FileJob.ABigFilesBytesCountAsTheyAreWritten",
+                     "VolumeRoot.WhereACardOrAShareMountsIsNeverMade"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_bios_installer(self):
@@ -1948,6 +1949,18 @@ class UsbDockWiring(util.TestCase):
         usb = os.path.join(util.AOSP, "packages/modules/adb/daemon/usb.cpp")
         if os.path.isfile(usb):
             self.assertIn('kPropertyUsbDisabled = "sys.usb.adb.disabled";', util.slurp(usb, text=True))
+
+
+class FileJobWiring(util.TestCase):
+    def test_the_stand_in_knows_the_same_volume_roots(self):
+        """NanoFileJob's tests are built with a stand-in for NanoScraper.h: its isVolumeRoot (which folders a
+        copy or a scrape never makes) is the real one, or those tests would hold another rule."""
+        def rule(text):
+            at = text.index("inline bool isVolumeRoot(")
+            return text[at:text.index("\n}\n", at)]
+        with open(os.path.join(FILEJOB_STUBS, "NanoScraper.h"), encoding="utf-8") as f:
+            stand_in = f.read()
+        self.assertEqual(rule(stand_in), rule(nano_side(util.thimsy_patch(text=True), "NanoScraper.h")))
 
 
 class ScrapeSkipWiring(util.TestCase):

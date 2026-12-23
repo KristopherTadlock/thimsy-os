@@ -18,12 +18,14 @@
 //
 // Both services require user-supplied credentials (a ScreenScraper developer
 // account, or a TheGamesDB API key); the engine reports a clear error when they
-// are missing. The caller (NanoMenuScraper.cpp) runs scrapeRom() on worker
-// threads and consumes the written files on the render thread.
+// are missing. The scrape service (NanoScrapeWorker.cpp) runs scrapeRom() on its
+// threads: TheGamesDB games on one thread only, ScreenScraper's on as many as the
+// account allows. The homes only queue games and read what it wrote.
 
 #ifndef GAMMAOS_NANO_SCRAPER_H
 #define GAMMAOS_NANO_SCRAPER_H
 
+#include <cstring>
 #include <functional>
 #include <string>
 #include <utility>
@@ -136,14 +138,14 @@ struct ArtDest {
 // ("" = none, or keep is off).
 std::string existingArt(const std::string& to, bool keep);
 
-// /storage/<volume> or /mnt/media_rw/<volume>: never made by a mkdir (with the card out that would
-// put a folder where the card mounts).
+// /storage/<volume>, /mnt/media_rw/<volume> or a network share's /mnt/shares/<name>: never made by a mkdir
+// (with the card out or the share away that would put a folder where it mounts).
 inline bool isVolumeRoot(const std::string& p) {
-    for (const char* pre : {"/storage/", "/mnt/media_rw/"}) {
+    for (const char* pre : {"/storage/", "/mnt/media_rw/", "/mnt/shares/"}) {
         const size_t n = strlen(pre);
-        if (p.compare(0, n, pre) == 0 && p.find('/', n) == std::string::npos) return true;
+        if (p + "/" == pre || (p.compare(0, n, pre) == 0 && p.find('/', n) == std::string::npos)) return true;
     }
-    return p == "/storage" || p == "/mnt/media_rw";
+    return false;
 }
 ScrapeOutcome scrapeRom(Engine engine, const Credentials& cred,
                         const std::string& romPath, const std::string& displayName,
