@@ -15138,10 +15138,10 @@ index 00000000000..0cdb64c7460
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/ShadeCompile_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/ShadeCompile_test.cpp
 new file mode 100644
-index 00000000000..a20bab19e7f
+index 00000000000..342ebba1ef6
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/ShadeCompile_test.cpp
-@@ -0,0 +1,1251 @@
+@@ -0,0 +1,1310 @@
 +// The shared launch policy of thimsy-shaderc (nano/shade/ShadeCompile.h; slang-global-shaders.md
 +// 4.9 to 4.11): the lookup that reuses a bundle without hashing, the mapping from how shaderc ended
 +// to what Nano and the runners are told, and the moments, one compile at a time. A fake ShadeIo
@@ -15270,6 +15270,15 @@ index 00000000000..a20bab19e7f
 +           "\nneeds es300\ngeometry quad01\npreamble bare\n";
 +}
 +
++// The bundle's file list (ShadeBundle.h) for the files it holds now, as a compile leaves it.
++void listFiles(FakeIo& io, const std::string& key) {
++    const std::string dir = std::string(kCache) + "/" + key;
++    std::string list;
++    for (const char* n : {"param_meta", "pass0.es300.glsl", "manifest"})
++        if (io.has(dir + "/" + n)) list += std::to_string(io.text(dir + "/" + n).size()) + " " + n + "\n";
++    io.put(dir + "/files", list, 110 * kSec);
++}
++
 +// A preset and its include, compiled into key at 100 s, the deps proven at 110 s.
 +void cached(FakeIo& io, const std::string& key, const std::string& man = manifest()) {
 +    io.put(kPreset, "shaders = 1\n", 100 * kSec);
@@ -15284,6 +15293,8 @@ index 00000000000..a20bab19e7f
 +    }
 +    io.put(dir + "/deps", deps, 110 * kSec);
 +    io.put(dir + "/param_meta", "CURV|Curvature|0.5|0|1|0.05\n", 110 * kSec);
++    io.put(dir + "/pass0.es300.glsl", "void main() {}\n", 110 * kSec);
++    listFiles(io, key);
 +    io.put(indexPath(kPreset), key + std::string("\n"), 110 * kSec);
 +}
 +
@@ -15401,6 +15412,52 @@ index 00000000000..a20bab19e7f
 +        io.put(std::string(kCache) + "/" + kKeyA + "/deps", "", 110 * kSec);
 +        EXPECT_EQ(lookup(io, kCache, kPreset).why, "bad deps");
 +    }
++}
++
++TEST(ShadeCompile, ABundleTheCardDamagedIsCompiledAgain) {
++    const std::string dir = std::string(kCache) + "/" + kKeyA;
++    const auto why = [&](void (*damage)(FakeIo&, const std::string&)) {
++        FakeIo io;
++        cached(io, kKeyA);
++        damage(io, dir);
++        const Lookup l = lookup(io, kCache, kPreset);
++        EXPECT_EQ(l.need, Need::Compile);
++        EXPECT_EQ(l.key, kKeyA);  // the damaged one's
++        return l.why;
++    };
++    // A shader cut short, and one that is gone.
++    EXPECT_EQ(why([](FakeIo& io, const std::string& d) { io.put(d + "/pass0.es300.glsl", "void", 110 * kSec); }),
++              "damaged: pass0.es300.glsl");
++    EXPECT_EQ(why([](FakeIo& io, const std::string& d) { io.removeFile(d + "/pass0.es300.glsl"); }),
++              "damaged: pass0.es300.glsl");
++    // A manifest cut at a line's end reads well, but not to its size.
++    EXPECT_EQ(why([](FakeIo& io, const std::string& d) { io.put(d + "/manifest", "thimsy-bundle 2\n", 110 * kSec); }),
++              "damaged: manifest");
++    // The list itself: none (a bundle from before it was written), empty, and cut short.
++    EXPECT_EQ(why([](FakeIo& io, const std::string& d) { io.removeFile(d + "/files"); }), "damaged: files");
++    EXPECT_EQ(why([](FakeIo& io, const std::string& d) { io.put(d + "/files", "", 110 * kSec); }), "damaged: files");
++    EXPECT_EQ(why([](FakeIo& io, const std::string& d) { io.put(d + "/files", "28 param_meta\n", 110 * kSec); }),
++              "damaged: files");
++}
++
++TEST(ShadeCompile, ADamagedBundleThatIsOnIsTakenOffUntilItIsWholeAgain) {
++    // The compile publishes the same key; a runner that gave up on the bundle looks again only
++    // when the published value changes.
++    FakeIo io;
++    customOn(io);
++    cached(io, kKeyA);
++    ShadeLauncher l(io, config());
++    l.moment(Moment::Boot, true);
++    ASSERT_EQ(io.props[kBundleKey], std::string("surface:") + kKeyA);
++    io.removeFile(std::string(kCache) + "/" + kKeyA + "/pass0.es300.glsl");
++    l.moment(Moment::PresetPicked, true);  // the user picks it again
++    ASSERT_EQ(io.spawned.size(), 1u);
++    EXPECT_EQ(l.lastWhy(), "damaged: pass0.es300.glsl");
++    EXPECT_EQ(io.props[kBundleKey], "");
++    cached(io, kKeyA);
++    io.put(kStatus, "ok\n");
++    l.ended(exited(0));
++    EXPECT_EQ(io.props[kBundleKey], std::string("surface:") + kKeyA);
 +}
 +
 +TEST(ShadeCompile, AFileWrittenWithinTwoSecondsOfTheDepsIsUnproven) {
@@ -16028,6 +16085,7 @@ index 00000000000..a20bab19e7f
 +    customOn(io);
 +    cached(io, kKeyA);
 +    io.removeFile(std::string(kCache) + "/" + kKeyA + "/param_meta");
++    listFiles(io, kKeyA);
 +    io.put(std::string(kUser) + "/" + GS_PARAM_META_FILE, "OLD|Old|1|0|2|1\n");
 +    io.put(std::string(kUser) + "/" + GS_TARGET_FILE, "composition preset\n");
 +    ShadeLauncher l(io, config());
@@ -16038,6 +16096,7 @@ index 00000000000..a20bab19e7f
 +    EXPECT_EQ(io.text(std::string(kUser) + "/" + GS_TARGET_FILE), "surface default\n");
 +    // A manifest with no target: no bundle, and no other preset's target file either.
 +    io.put(std::string(kCache) + "/" + kKeyA + "/manifest", "thimsy-bundle 2\n", 110 * kSec);
++    listFiles(io, kKeyA);
 +    io.put(std::string(kUser) + "/" + GS_TARGET_FILE, "composition preset\n");
 +    l.moment(Moment::PresetPicked, true);
 +    EXPECT_EQ(io.props[kCompileKey], "compile_fail");
@@ -19312,20 +19371,23 @@ index 00000000000..55d3230d4c3
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShadeBundle_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShadeBundle_test.cpp
 new file mode 100644
-index 00000000000..0afdc69124d
+index 00000000000..f79670a27ed
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShadeBundle_test.cpp
-@@ -0,0 +1,480 @@
+@@ -0,0 +1,666 @@
 +// SPDX-License-Identifier: Apache-2.0 OR MIT
 +// Copyright (C) 2026 The Thimsy OS Project
 +//
 +// Test 12.3 (docs/linux/slang-global-shaders.md): the bundle manifest's writer against its parser,
 +// both in nano/shade/ShadeBundle.h, for every item of formats 1 and 2; the parser's strictness; the
 +// deps file, the published value and the SHA-256 the cache key and the names use. The parser runs
-+// in games and in SurfaceFlinger on files from storage, so a wrong refusal or a missed one matters;
-+// the fuzzer (shade_bundle_fuzzer.cpp) covers what the table does not.
++// in games and in SurfaceFlinger on files from storage, so a wrong refusal or a missed one matters.
++// The round trips cannot see a mistake the writer and the parser share, so the text and the tables
++// are also held to values written out here.
 +#include "shade/ShadeBundle.h"
 +
++#include <clocale>
++#include <cstdint>
 +#include <cstdio>
 +#include <cstdlib>
 +#include <cstring>
@@ -19338,6 +19400,7 @@ index 00000000000..0afdc69124d
 +#include <gtest/gtest.h>
 +
 +extern "C" int shade_bundle_c11_check(void);
++extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size);  // shade_bundle_fuzzer.cpp
 +
 +namespace {
 +
@@ -19489,6 +19552,8 @@ index 00000000000..0afdc69124d
 +        EXPECT_STREQ(p.sx.param, q.sx.param);
 +        EXPECT_EQ(p.sy.type, q.sy.type);
 +        EXPECT_EQ(p.sy.factor, q.sy.factor);
++        EXPECT_STREQ(p.sy.param, q.sy.param);
++        EXPECT_EQ(p.scale_given, q.scale_given);
 +        EXPECT_EQ(p.filter, q.filter);
 +        EXPECT_EQ(p.wrap, q.wrap);
 +        EXPECT_EQ(p.mipmap, q.mipmap);
@@ -19552,6 +19617,159 @@ index 00000000000..0afdc69124d
 +    EXPECT_NE(std::string::npos, text.find("bind 2 crt_glow pass-output:1\n"));
 +    EXPECT_NE(std::string::npos, text.find("bind 3 InputSize source-size vec2\n"));
 +    EXPECT_NE(std::string::npos, text.find("source /data/media/0/GammaShader/crt dir/crt-geom.slangp\n"));
++}
++
++TEST(ShadeBundle, Format2TextIsWhatTheDesignSays) {
++    Tables a;
++    fillFormat2(a.m.get());
++    a.m->passes[3].final_logical = 1;
++    EXPECT_EQ(
++        "thimsy-bundle 2\n"
++        "target composition\n"
++        "target-from preset\n"
++        "needs es310\n"
++        "geometry quad01\n"
++        "preamble bare\n"
++        "source /data/media/0/GammaShader/crt dir/crt-geom.slangp\n"
++        "compiler thimsy-shaderc 1.0.0 glslang=15.1.0 spirv-cross=vulkan-sdk-1.4.304.0\n"
++        "pass 0 pass0 scale=source:2,original:0.25 filter=linear wrap=border mipmap=0 format=rgba16f variants=es100,es300\n"
++        "pass 1 pass1 scale=original:0.5,absolute:240 filter=nearest wrap=edge mipmap=1 format=srgb8 alias=crt_glow variants=es300\n"
++        "pass 2 pass2 scale=absolute:320,viewport:1 filter=unspec wrap=repeat mipmap=0 format=r32ui mod=2 variants=es310\n"
++        "pass 3 pass3 scale=viewport:1,source:2 filter=linear wrap=mirror mipmap=1 format=rgba8 final-logical variants=es300,sksl,spirv\n"
++        "builtin crt-simple\n"
++        "param CURVATURE file:CURVATURE 0.5 0 1 0.05\n"
++        "param BLOOM_STRENGTH file:BLOOM_STRENGTH -1.25 -3 3 0\n"
++        "lut shadowMask lut-shadowMask.rgba 6 4 nearest repeat 1\n"
++        "lut SamplerLUT lut-SamplerLUT.rgba 1024 32 linear edge 0\n"
++        "history 3\n"
++        "feedback 1\n"
++        "fragcoord-last\n"
++        "bind 0 TUV.MVP mvp\n"
++        "bind 0 TPV.OutputSize output-size\n"
++        "bind 0 TPF.FinalViewportSize final-viewport-size\n"
++        "bind 0 TPF.FrameCount frame-count\n"
++        "bind 0 TPF.FrameDirection frame-direction\n"
++        "bind 0 TPF.Rotation rotation\n"
++        "bind 0 TPF.OriginalAspect original-aspect\n"
++        "bind 0 TPF.OriginalAspectRotated original-aspect-rotated\n"
++        "bind 0 TPF.OriginalFPS original-fps\n"
++        "bind 0 TPF.FrameTimeDelta frame-time-delta\n"
++        "bind 0 TPF.TotalSubFrames subframes\n"
++        "bind 0 Original original\n"
++        "bind 0 TUF.OriginalSize original-size\n"
++        "bind 0 Source source\n"
++        "bind 0 TPF.SourceSize source-size\n"
++        "bind 1 OriginalHistory3 history:3\n"
++        "bind 1 TPF.OriginalHistorySize3 history-size:3\n"
++        "bind 2 crt_glow pass-output:1\n"
++        "bind 2 TPF.PassOutputSize1 pass-output-size:1\n"
++        "bind 0 crt_glowFeedback pass-feedback:1\n"
++        "bind 0 TPF.PassFeedbackSize1 pass-feedback-size:1\n"
++        "bind 3 shadowMask lut:shadowMask\n"
++        "bind 3 TPF.shadowMaskSize lut-size:shadowMask\n"
++        "bind 3 TPF.BLOOM_STRENGTH param:BLOOM_STRENGTH\n"
++        "bind 3 TPF.HDRMode zero\n"
++        "bind 3 COLOR_unknown unset\n"
++        "bind 3 InputSize source-size vec2\n",
++        write(a.m.get()));
++    Tables b;
++    std::string err;
++    ASSERT_EQ(SB_PARSE_OK, parse(write(a.m.get()), &b, &err)) << err;
++    expectSameManifest(a.m.get(), b.m.get());
++}
++
++TEST(ShadeBundle, FormatRowsAreWhatTheirNamesSay) {
++    // r8ui: one channel of 8 bits, unsigned integers. A wrong size here is a wrong memory budget
++    // (7.6), a wrong flag a filter GLES refuses. The two names with channels of their own come first.
++    for (int i = 0; i < SB_FMT_COUNT; i++) {
++        const sb_format_row& r = sb_format_rows()[i];
++        ASSERT_NE(nullptr, r.name) << i;
++        const std::string name = r.name;
++        SCOPED_TRACE(name);
++        int bytes = 4;
++        std::string kind;
++        if (name != "srgb8" && name != "rgb10a2") {
++            const size_t digits = name.find_first_of("0123456789");
++            const size_t after = name.find_first_not_of("0123456789", digits);
++            ASSERT_NE(std::string::npos, digits);
++            const std::string channels = name.substr(0, digits);
++            ASSERT_TRUE(channels == "r" || channels == "rg" || channels == "rgba");
++            bytes = static_cast<int>(channels.size()) * atoi(name.c_str() + digits) / 8;
++            if (after != std::string::npos) kind = name.substr(after);
++            ASSERT_TRUE(kind == "" || kind == "f" || kind == "ui" || kind == "i");
++        }
++        EXPECT_EQ(bytes, r.bytes);
++        EXPECT_EQ(kind == "f" ? 1 : 0, r.is_float);
++        EXPECT_EQ(kind == "ui" || kind == "i" ? 1 : 0, r.is_int);
++        EXPECT_EQ(name == "rgba8" || name == "rgba16f" || name == "srgb8" ? 1 : 0, r.in_f1);
++        for (int k = 0; k < i; k++) EXPECT_STRNE(r.name, sb_format_rows()[k].name);
++    }
++}
++
++TEST(ShadeBundle, SamplerKindsAndVariantFilesAreTheRunners) {
++    // The runner gives a texture unit to exactly these kinds; every other one sets a number.
++    std::string samplers;
++    for (int k = 0; k < SB_BIND_KIND_COUNT; k++)
++        if (sb_bind_kind_rows()[k].sampler) samplers += std::string(sb_bind_kind_rows()[k].name) + " ";
++    EXPECT_EQ("original source history pass-output pass-feedback lut ", samplers);
++    const struct {
++        unsigned bit;
++        int stage;
++        const char* file;
++    } files[] = {
++        {SB_VARIANT_ES100, 0, "pass0.es100.glsl"}, {SB_VARIANT_ES300, 0, "pass0.es300.glsl"},
++        {SB_VARIANT_ES310, 0, "pass0.es310.glsl"}, {SB_VARIANT_SKSL, 0, "pass0.sksl"},
++        {SB_VARIANT_SPIRV, 0, "pass0.vert.spv"},   {SB_VARIANT_SPIRV, 1, "pass0.frag.spv"},
++    };
++    for (const auto& f : files) {
++        char name[SB_FILE_MAX];
++        EXPECT_EQ(static_cast<int>(strlen(f.file)), sb_variant_file("pass0", f.bit, f.stage, name, sizeof(name)));
++        EXPECT_STREQ(f.file, name);
++    }
++    char name[SB_FILE_MAX];
++    EXPECT_EQ(-1, sb_variant_file("pass0", SB_VARIANT_ES100 | SB_VARIANT_ES300, 0, name, sizeof(name)));
++}
++
++TEST(ShadeBundle, ReadersSurviveDamagedText) {
++    // The fuzz target over real files with a few bytes changed, dropped or doubled, the same ones
++    // every run. It aborts when a manifest that parsed does not write back to itself, and the
++    // sanitizers this test is built with catch a read past the end.
++    Tables f2;
++    fillFormat2(f2.m.get());
++    const std::string seeds[] = {
++        write(f2.m.get()),
++        "needs es100\nbuiltin blur-fill\npass 0 down.glsl scale=viewport:@uResScale filter=linear wrap=clamp\n"
++        "pass 1 blur_h.glsl scale=source:1,absolute:240 format=rgba16f alias=x mod=2\npass 2 b.glsl final-logical\n"
++        "param uMask shader.mask 0.5 0 1 0.05\nhistory 2\nfeedback 0\nfragcoord-last\n",
++        "4096 1733600000123456789 1733600000987654321 /data/media/0/GammaShader/my presets/crt.slangp\n1 2 3 /a\n",
++        "16 lut-mask.rgba\n0 param_meta\n15 pass0.es300.glsl\n16 manifest\n",
++        "composition:3f2a00112233445566778899aabbccdd",
++        "composition preset\n",
++        "CURV|Curvature|0.5|0|1|0.05\nBLOOM|Bloom, strength|-1.25|-3|3|0\n",
++    };
++    const char bytes[] = " \t\r\n=:,.|@#/-+eE019afz_[]\x01\x7f\xff";
++    uint32_t state = 1;
++    const auto next = [&state](size_t below) {
++        state = state * 1664525u + 1013904223u;
++        return static_cast<size_t>(state >> 16) % below;
++    };
++    for (const std::string& seed : seeds) {
++        for (int copy = 0; copy < 400; copy++) {
++            std::string s = seed;
++            for (size_t edits = next(4); edits > 0 && s.size() > 1; edits--) {
++                const size_t at = next(s.size()), n = 1 + next(24);
++                switch (next(4)) {
++                    case 0: s[at] = bytes[next(sizeof(bytes) - 1)]; break;
++                    case 1: s[at] = static_cast<char>(next(256)); break;
++                    case 2: s.erase(at, n); break;
++                    default: s.insert(at, s.substr(next(s.size()), n)); break;
++                }
++            }
++            // A copy of just its own size, so the sanitizer sees a read past the end.
++            const std::vector<uint8_t> exact(s.begin(), s.end());
++            EXPECT_EQ(0, LLVMFuzzerTestOneInput(exact.data(), exact.size()));
++        }
++    }
 +}
 +
 +TEST(ShadeBundle, Format1ReadsTheBuiltInsAsManifestCDoes) {
@@ -19673,6 +19891,11 @@ index 00000000000..0afdc69124d
 +        {"a kind with a stray argument", replaced("TUV.MVP mvp", "TUV.MVP mvp:1")},
 +        {"a kind without its argument", replaced("pass-output:1", "pass-output")},
 +        {"trailing bind text", replaced("source-size vec2", "source-size vec3")},
++        {"text after history", replaced("history 3\n", "history 3 4\n")},
++        {"text after feedback", replaced("feedback 1\n", "feedback 1 2\n")},
++        {"text after fragcoord-last", replaced("fragcoord-last\n", "fragcoord-last 1\n")},
++        {"a long word after needs", replaced("needs es310\n", "needs es310 a-word-longer-than-the-value\n")},
++        {"mod twice, the first 0", replaced(" mod=2 ", " mod=0 mod=2 ")},
 +        {"a pass file with a slash", replaced("pass 0 pass0 ", "pass 0 sub/pass0 ")},
 +        {"a lut file outside", replaced("lut-shadowMask.rgba", "../lut.rgba")},
 +        {"a bind of a pass that does not exist", base + "bind 9 TPF.X mvp\n"},
@@ -19718,6 +19941,28 @@ index 00000000000..0afdc69124d
 +    char buf[32];
 +    sb_float_text(0.1f, buf, sizeof(buf));
 +    EXPECT_STREQ("0.1", buf);
++}
++
++TEST(ShadeBundle, ACommaLocaleDoesNotChangeTheText) {
++    Tables a;
++    fillFormat2(a.m.get());
++    const std::string text = write(a.m.get());
++    const char* loc = setlocale(LC_NUMERIC, "de_DE.UTF-8");
++    if (loc == nullptr) loc = setlocale(LC_NUMERIC, "fr_FR.UTF-8");
++    if (loc == nullptr) GTEST_SKIP() << "no locale with a decimal comma is installed";
++    char half[32], tiny[32];
++    sb_float_text(-2.75f, half, sizeof(half));
++    sb_float_text(1.5e-7f, tiny, sizeof(tiny));
++    const std::string there = write(a.m.get());
++    Tables b;
++    std::string err;
++    const int read = parse(there, &b, &err);
++    setlocale(LC_NUMERIC, "C");
++    EXPECT_STREQ("-2.75", half);
++    EXPECT_STREQ("1.5e-07", tiny);
++    EXPECT_EQ(text, there);
++    ASSERT_EQ(SB_PARSE_OK, read) << err;
++    expectSameManifest(a.m.get(), b.m.get());
 +}
 +
 +TEST(ShadeBundle, DepsRoundTripWithSpacesInPaths) {
@@ -19796,6 +20041,145 @@ index 00000000000..0afdc69124d
 +}
 +
 +TEST(ShadeBundle, CompilesAsC11) { EXPECT_EQ(1, shade_bundle_c11_check()); }
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShaderCache_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShaderCache_test.cpp
+new file mode 100644
+index 00000000000..e84498b54b9
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShaderCache_test.cpp
+@@ -0,0 +1,133 @@
++// SPDX-License-Identifier: Apache-2.0 OR MIT
++// Copyright (C) 2026 The Thimsy OS Project
++//
++// The bundle cache on a real folder (docs/linux/slang-global-shaders.md 4.9): a published bundle's
++// file list, what counts as a whole bundle, and a damaged one replaced by the next compile. No
++// glslang: the files are made up here, so make check runs it (ShadercTool_test.cpp has the compiler).
++#include <cstdio>
++#include <cstdlib>
++#include <string>
++#include <utility>
++#include <vector>
++
++#include <sys/stat.h>
++#include <unistd.h>
++
++#include <gtest/gtest.h>
++
++#include "shaderc/Cache.h"
++
++using namespace thimsy::shaderc;
++
++namespace {
++
++const char kKey[] = "0123456789abcdef0123456789abcdef";
++
++using BundleFiles = std::vector<std::pair<std::string, std::string>>;
++
++BundleFiles bundle(const std::string& pass = "void main() {}\n") {
++    BundleFiles f;
++    f.push_back(std::make_pair(std::string("lut-mask.rgba"), std::string(16, '\xff')));
++    f.push_back(std::make_pair(std::string("manifest"), std::string("thimsy-bundle 2\n")));
++    f.push_back(std::make_pair(std::string("deps"), std::string("1 2 3 /a\n")));
++    f.push_back(std::make_pair(std::string("param_meta"), std::string()));
++    f.push_back(std::make_pair(std::string("atime"), std::string("100\n")));
++    f.push_back(std::make_pair(std::string("pass0.es300.glsl"), pass));
++    return f;
++}
++
++class ShaderCache : public ::testing::Test {
++protected:
++    void SetUp() override {
++        std::string tmpl = testing::TempDir();
++        if (tmpl.empty() || tmpl.back() != '/') tmpl += "/";
++        tmpl += "shadercache-XXXXXX";
++        std::vector<char> buf(tmpl.begin(), tmpl.end());
++        buf.push_back('\0');
++        ASSERT_NE(nullptr, mkdtemp(buf.data()));
++        mDir = buf.data();
++        mCache = mDir + "/cache";
++    }
++    void TearDown() override {
++        if (mDir.empty()) return;
++        const std::string cmd = "rm -rf '" + mDir + "'";
++        if (system(cmd.c_str()) != 0) fprintf(stderr, "could not remove %s\n", mDir.c_str());
++    }
++
++    std::string path(const std::string& name) const { return mCache + "/" + kKey + "/" + name; }
++
++    void put(const std::string& name, const std::string& data) const {
++        FILE* f = fopen(path(name).c_str(), "wb");
++        ASSERT_NE(nullptr, f) << name;
++        EXPECT_EQ(data.size(), fwrite(data.data(), 1, data.size(), f));
++        fclose(f);
++    }
++
++    std::string get(const std::string& name) const {
++        std::string out;
++        FILE* f = fopen(path(name).c_str(), "rb");
++        if (f == nullptr) return "(none)";
++        char buf[256];
++        size_t n;
++        while ((n = fread(buf, 1, sizeof(buf), f)) > 0) out.append(buf, n);
++        fclose(f);
++        return out;
++    }
++
++    std::string mDir, mCache;
++};
++
++}  // namespace
++
++TEST_F(ShaderCache, APublishedBundleListsItsFilesWithTheManifestLast) {
++    EXPECT_FALSE(cacheHas(mCache, kKey));
++    cachePublish(mCache, kKey, bundle());
++    EXPECT_EQ("16 lut-mask.rgba\n0 param_meta\n15 pass0.es300.glsl\n16 manifest\n", get("files"));
++    EXPECT_TRUE(cacheHas(mCache, kKey));
++    // deps and the use stamp are written again while the bundle is used: not in the list.
++    cacheRewriteDeps(mCache, kKey, "10 20 30 /a longer path\n");
++    cacheStamp(mCache, kKey);
++    EXPECT_TRUE(cacheHas(mCache, kKey));
++}
++
++TEST_F(ShaderCache, ADamagedBundleIsNotWholeAndTheNextPublishReplacesIt) {
++    const std::string list = "16 lut-mask.rgba\n0 param_meta\n15 pass0.es300.glsl\n16 manifest\n";
++    const struct {
++        const char* file;
++        const char* text;  // nullptr: the file is gone
++    } damage[] = {
++        {"pass0.es300.glsl", ""},
++        {"pass0.es300.glsl", nullptr},
++        {"lut-mask.rgba", "short"},
++        {"manifest", "thimsy-"},
++        {"files", nullptr},
++        {"files", ""},
++        {"files", "16 lut-mask.rgba\n0 param_meta\n"},                              // cut at a line's end
++        {"files", "16 lut-mask.rgba\n0 param_meta\n15 pass0.es300.glsl\n16 manif"},  // and inside one
++        {"files", "16 ../lut-mask.rgba\n16 manifest\n"},
++    };
++    for (const auto& d : damage) {
++        SCOPED_TRACE(std::string(d.file) + (d.text ? std::string(": ") + d.text : std::string(" gone")));
++        cachePublish(mCache, kKey, bundle());
++        ASSERT_TRUE(cacheHas(mCache, kKey));
++        if (d.text == nullptr) {
++            EXPECT_EQ(0, unlink(path(d.file).c_str()));
++        } else {
++            put(d.file, d.text);
++        }
++        EXPECT_FALSE(cacheHas(mCache, kKey));
++        cachePublish(mCache, kKey, bundle());
++        EXPECT_TRUE(cacheHas(mCache, kKey));
++        EXPECT_EQ("void main() {}\n", get("pass0.es300.glsl"));
++        EXPECT_EQ(list, get("files"));
++    }
++}
++
++TEST_F(ShaderCache, AWholeBundleAnotherShadercPublishedIsKept) {
++    cachePublish(mCache, kKey, bundle("first\n"));
++    cachePublish(mCache, kKey, bundle("second\n"));
++    EXPECT_EQ("first\n", get("pass0.es300.glsl"));
++    // The temporary folder is gone either way.
++    struct stat st;
++    EXPECT_NE(0, stat((mCache + "/" + kKey + ".tmp-" + std::to_string(static_cast<long>(getpid()))).c_str(), &st));
++}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShaderOverride_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShaderOverride_test.cpp
 new file mode 100644
 index 00000000000..777567732d3
@@ -20903,10 +21287,10 @@ index 00000000000..ac576bb6b53
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShadercTool_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShadercTool_test.cpp
 new file mode 100644
-index 00000000000..3afc315e2e6
+index 00000000000..8299c66ecc0
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShadercTool_test.cpp
-@@ -0,0 +1,323 @@
+@@ -0,0 +1,343 @@
 +// SPDX-License-Identifier: Apache-2.0 OR MIT
 +// Copyright (C) 2026 The Thimsy OS Project
 +//
@@ -21183,6 +21567,26 @@ index 00000000000..3afc315e2e6
 +    EXPECT_FALSE(exists(mCache + "/index"));
 +}
 +
++TEST_F(ShadercTool, APresetTheRunnerWouldRefuseIsRefusedHere) {
++    // One input more than a bundle's bind lines may name, across two legacy passes: the uniforms
++    // RetroArch does not know are bound too, as unset.
++    const auto pass = [](int count) {
++        std::string s = "#version 110\n";
++        for (int i = 0; i < count; i++) s += "uniform float Foo" + std::to_string(i) + ";\n";
++        return s + "void main() {}\n";
++    };
++    put("big.glslp", "shaders = 2\nshader0 = a.glsl\nshader1 = b.glsl\n");
++    put("a.glsl", pass(SB_MAX_BINDS / 2));
++    put("b.glsl", pass(SB_MAX_BINDS / 2));
++    CompileOutcome out = compile("big.glslp");
++    EXPECT_EQ(GS_STATUS_OK, out.status) << statusFileText(out);
++    put("b.glsl", pass(SB_MAX_BINDS / 2 + 1));
++    out = compile("big.glslp");
++    EXPECT_EQ(GS_STATUS_COMPILE_FAIL, out.status);
++    ASSERT_FALSE(out.messages.empty());
++    EXPECT_EQ("the preset is too big: its passes use 2049 shader inputs, at most 2048 can be set", out.messages[0]);
++}
++
 +TEST_F(ShadercTool, LegacyGlslPreset) {
 +    put("l.glslp", "shaders = 1\nshader0 = l.glsl\n");
 +    put("l.glsl",
@@ -21244,19 +21648,22 @@ index 00000000000..c19dde4dc16
 +# Until then ShadercCorpus fails when a corpus is given, and is skipped without one.
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/shade_bundle_fuzzer.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/shade_bundle_fuzzer.cpp
 new file mode 100644
-index 00000000000..8b3d23a05e4
+index 00000000000..97570c71cc8
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/shade_bundle_fuzzer.cpp
-@@ -0,0 +1,61 @@
+@@ -0,0 +1,65 @@
 +// SPDX-License-Identifier: Apache-2.0 OR MIT
 +// Copyright (C) 2026 The Thimsy OS Project
 +//
 +// libFuzzer target for the readers of nano/shade/ShadeBundle.h and the shared model's file readers
 +// (docs/linux/slang-global-shaders.md 12.3): the manifest parser (both formats), the deps file, the
-+// published sys.thimsy.shader.bundle value, .shader_target and .shader_param_meta. They read files
-+// from storage inside games and SurfaceFlinger, so a crash there is the worst failure. A parse that
-+// succeeds must also write back to text that parses to the same result. SL1 is done when this has
-+// run for an hour clean (make fuzz in nano/shaderc).
++// file list, the published sys.thimsy.shader.bundle value, .shader_target and .shader_param_meta.
++// They read files from storage inside games and SurfaceFlinger, so a crash there is the worst
++// failure. A parse that succeeds must also write back to text that parses to the same result.
++//
++// The long run is make fuzz in nano/shaderc, by hand: SL1 is done when it has run for an hour clean.
++// What runs with every make check is ShadeBundle_test.cpp's ReadersSurviveDamagedText, which calls
++// this function with a few thousand damaged copies of real files.
 +#include <cstddef>
 +#include <cstdint>
 +#include <cstdlib>
@@ -21269,18 +21676,18 @@ index 00000000000..8b3d23a05e4
 +
 +extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
 +    const char* text = reinterpret_cast<const char*>(data);
-+    static std::vector<sb_param> params(32);
-+    static std::vector<sb_bind> binds(64);
++    static std::vector<sb_param> params(SB_MAX_PARAMS);
++    static std::vector<sb_bind> binds(SB_MAX_BINDS);
 +    static std::unique_ptr<sb_manifest> m(new sb_manifest);
-+    sb_manifest_init(m.get(), params.data(), 32, binds.data(), 64);
++    sb_manifest_init(m.get(), params.data(), SB_MAX_PARAMS, binds.data(), SB_MAX_BINDS);
 +    char err[256];
 +    if (sb_manifest_parse(text, size, m.get(), err, sizeof(err)) == SB_PARSE_OK) {
 +        std::vector<char> out(sb_manifest_write(m.get(), nullptr, 0) + 1);
 +        sb_manifest_write(m.get(), out.data(), out.size());
-+        static std::vector<sb_param> p2(32);
-+        static std::vector<sb_bind> b2(64);
++        static std::vector<sb_param> p2(SB_MAX_PARAMS);
++        static std::vector<sb_bind> b2(SB_MAX_BINDS);
 +        static std::unique_ptr<sb_manifest> again(new sb_manifest);
-+        sb_manifest_init(again.get(), p2.data(), 32, b2.data(), 64);
++        sb_manifest_init(again.get(), p2.data(), SB_MAX_PARAMS, b2.data(), SB_MAX_BINDS);
 +        if (sb_manifest_parse(out.data(), out.size() - 1, again.get(), err, sizeof(err)) != SB_PARSE_OK) abort();
 +        std::vector<char> out2(sb_manifest_write(again.get(), nullptr, 0) + 1);
 +        sb_manifest_write(again.get(), out2.data(), out2.size());
@@ -21292,6 +21699,7 @@ index 00000000000..8b3d23a05e4
 +    sb_dep d;
 +    while (sb_dep_next(text, size, &pos, &d, &bad)) {
 +    }
++    sb_files_ok(text, size, [](void*, const char*, long long) { return 1; }, nullptr);
 +
 +    const std::string s(text, size);  // NUL-terminated copy for the string readers
 +    gs_target_choice t;

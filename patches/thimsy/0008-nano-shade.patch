@@ -6454,10 +6454,10 @@ index 00000000000..2d98c222c33
 +#endif /* THIMSY_PIXEL_GRID_H */
 diff --git a/frameworks/base/cmds/gammaos-nano/shade/ShadeBundle.h b/frameworks/base/cmds/gammaos-nano/shade/ShadeBundle.h
 new file mode 100644
-index 00000000000..64921ff0038
+index 00000000000..8064b6c479c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/shade/ShadeBundle.h
-@@ -0,0 +1,1378 @@
+@@ -0,0 +1,1443 @@
 +/* SPDX-License-Identifier: Apache-2.0 OR MIT
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -6466,17 +6466,17 @@ index 00000000000..64921ff0038
 + * thimsy-shaderc writes for a RetroArch preset. One copy for every reader and the writer (5.5,
 + * OA-73): libthimsy-shade (the Linux hook and Nano's home), Android's bundle runner, Nano's info
 + * row, and thimsy-shaderc, whose writer is sb_manifest_write below, so writer and parser cannot
-+ * drift. Also here: the bundle's deps file, the published sys.thimsy.shader.bundle value
-+ * (<target>:<key>), the cache key's SHA-256 and the 32-digit names the cache index and Nano's
-+ * per-preset override files use (4.9, 9.6).
++ * drift. Also here: the bundle's deps file and its file list, the published
++ * sys.thimsy.shader.bundle value (<target>:<key>), the cache key's SHA-256 and the 32-digit names
++ * the cache index and Nano's per-preset override files use (4.9, 9.6).
 + *
 + * C11 that also compiles as C++: header-only, static inline, no heap and no global state, as
 + * GlobalShaderModel.h is. Licensed Apache-2.0 OR MIT, so the MIT programs may include it (I5).
 + *
 + * sb_manifest is large (about 64 KB, the format-2 limits); allocate it, do not put it on a small
 + * stack. Its parameter and bind tables are arrays the caller owns (sb_manifest_init), sized for
-+ * what the caller accepts: a format-1 reader may give 128 and 0, a format-2 reader 1024 and as many
-+ * binds as it wants to allow.
++ * what the caller accepts: a format-1 reader may give 128 and 0, a format-2 reader SB_MAX_PARAMS and
++ * SB_MAX_BINDS.
 + *
 + * The parser is strict within a format (5.2): an unknown item, a missing required item or a value
 + * outside its set refuses the whole manifest, so a mistake in shaderc shows at once. A first line
@@ -6511,6 +6511,12 @@ index 00000000000..64921ff0038
 +#define SB_MAX_LUTS 64
 +#define SB_MAX_PARAMS 1024
 +#define SB_MAX_HISTORY 32
++/* What a runner reads of one bundle: its bind lines, the bytes of its manifest and of each shader
++ * file, and the bytes of the whole bundle. shaderc refuses a preset that needs more, so it never
++ * publishes a bundle the runner then refuses. Raise one here and both sides follow. */
++#define SB_MAX_BINDS 2048
++#define SB_MAX_SOURCE_BYTES (1u << 20)
++#define SB_MAX_BUNDLE_BYTES (64u << 20)
 +/* Format 1's (shade_core.h's TS_MAX_*), kept for the built-in bundles. */
 +#define SB_F1_MAX_PASSES 32
 +#define SB_F1_MAX_PARAMS 128
@@ -6847,6 +6853,13 @@ index 00000000000..64921ff0038
 +    return 1;
 +}
 +
++/* Whether nothing but spaces and tabs is left; *cur then shows what is. (sb_tok_ says 0 for a token
++ * too long for its buffer as well.) */
++static inline int sb_end_(const char** cur) {
++    while (**cur == ' ' || **cur == '\t') (*cur)++;
++    return **cur == '\0';
++}
++
 +/* The rest of the line after leading spaces, into out. 0 when empty or too long. */
 +static inline int sb_rest_(const char* cur, char* out, size_t cap) {
 +    size_t n;
@@ -7062,7 +7075,7 @@ index 00000000000..64921ff0038
 +    const char* cur = rest;
 +    long index;
 +    sb_pass* p;
-+    int have[7] = {0, 0, 0, 0, 0, 0, 0}; /* scale filter wrap mipmap format variants alias/mod (format 2 duplicates) */
++    int have[8] = {0, 0, 0, 0, 0, 0, 0, 0}; /* scale filter wrap mipmap format variants alias mod (format 2 duplicates) */
 +    if (!sb_tok_(&cur, tok, sizeof(tok)) || !sb_int_(tok, 0, sb_max_passes(m->format) - 1, &index))
 +        return sb_fail_(err, err_len, line, "pass needs an index within the format's limit", tok);
 +    if (index != m->pass_count) return sb_fail_(err, err_len, line, "passes must be numbered in order from 0", tok);
@@ -7146,8 +7159,8 @@ index 00000000000..64921ff0038
 +            memcpy(p->alias, v, strlen(v) + 1);
 +        } else if (!strcmp(tok, "mod")) {
 +            long mod;
++            slot = 7;
 +            if (!sb_int_(v, 0, 1L << 30, &mod)) return sb_fail_(err, err_len, line, "bad mod", v);
-+            if (m->format >= 2 && p->frame_count_mod) return sb_fail_(err, err_len, line, "option given twice", tok);
 +            p->frame_count_mod = (int)mod;
 +        } else {
 +            return sb_fail_(err, err_len, line, "unknown pass option", tok);
@@ -7191,7 +7204,7 @@ index 00000000000..64921ff0038
 +    p->step = vals[3];
 +    if (p->min > p->max || p->def < p->min || p->def > p->max || p->step < 0.0f)
 +        return sb_fail_(err, err_len, line, "param range is inconsistent", p->uniform);
-+    if (sb_tok_(&cur, tok, sizeof(tok))) return sb_fail_(err, err_len, line, "trailing text", tok);
++    if (!sb_end_(&cur)) return sb_fail_(err, err_len, line, "trailing text", cur);
 +    m->param_count++;
 +    return 1;
 +}
@@ -7221,7 +7234,7 @@ index 00000000000..64921ff0038
 +    if (!sb_tok_(&cur, tok, sizeof(tok)) || !sb_parse_wrap_(tok, &l->wrap) || !sb_tok_(&cur, tok, sizeof(tok)) ||
 +        !sb_parse_flag_(tok, &l->mipmap))
 +        return sb_fail_(err, err_len, line, "lut needs filter wrap mipmap", l->name);
-+    if (sb_tok_(&cur, tok, sizeof(tok))) return sb_fail_(err, err_len, line, "trailing text", tok);
++    if (!sb_end_(&cur)) return sb_fail_(err, err_len, line, "trailing text", cur);
 +    m->lut_count++;
 +    return 1;
 +}
@@ -7267,7 +7280,7 @@ index 00000000000..64921ff0038
 +    if (sb_tok_(&cur, tok, sizeof(tok))) {
 +        if (strcmp(tok, "vec2") != 0) return sb_fail_(err, err_len, line, "trailing text", tok);
 +        b->vec2 = 1;
-+        if (sb_tok_(&cur, tok, sizeof(tok))) return sb_fail_(err, err_len, line, "trailing text", tok);
++        if (!sb_end_(&cur)) return sb_fail_(err, err_len, line, "trailing text", cur);
 +    }
 +    m->bind_count++;
 +    return 1;
@@ -7389,7 +7402,7 @@ index 00000000000..64921ff0038
 +        if (line == 1 && !strcmp(word, "thimsy-bundle")) {
 +            char v[32];
 +            long f;
-+            if (!sb_tok_(&cur, v, sizeof(v)) || !sb_int_(v, 0, 1000000, &f) || sb_tok_(&cur, word, sizeof(word)))
++            if (!sb_tok_(&cur, v, sizeof(v)) || !sb_int_(v, 0, 1000000, &f) || !sb_end_(&cur))
 +                return sb_fail_(err, err_len, line, "thimsy-bundle needs a format number", NULL);
 +            if (f != 2) {
 +                if (err && err_len) snprintf(err, err_len, "bundle format %ld", f);
@@ -7407,7 +7420,7 @@ index 00000000000..64921ff0038
 +            else if (!strcmp(v, "es300")) m->needs = SB_NEEDS_ES300;
 +            else if (!strcmp(v, "es310")) m->needs = SB_NEEDS_ES310;
 +            else return sb_fail_(err, err_len, line, "unknown GLSL level", v);
-+            if (sb_tok_(&cur, v, sizeof(v))) return sb_fail_(err, err_len, line, "trailing text", v);
++            if (!sb_end_(&cur)) return sb_fail_(err, err_len, line, "trailing text", cur);
 +            seen.needs = 1;
 +        } else if (!strcmp(word, "pass")) {
 +            if (!sb_parse_pass_(cur, m, err, err_len, line)) return SB_PARSE_FAIL;
@@ -7421,7 +7434,7 @@ index 00000000000..64921ff0038
 +            t = gs_type_parse(name);
 +            if (t == GS_TYPE_UNKNOWN || gs_type_is_custom(t) || strcmp(gs_type_name(t), name) != 0)
 +                return sb_fail_(err, err_len, line, "builtin names a built-in type by its name", name);
-+            if (sb_tok_(&cur, name, sizeof(name))) return sb_fail_(err, err_len, line, "trailing text", name);
++            if (!sb_end_(&cur)) return sb_fail_(err, err_len, line, "trailing text", cur);
 +            m->builtin = t;
 +            seen.builtin = 1;
 +        } else if (!strcmp(word, "lut")) {
@@ -7432,6 +7445,7 @@ index 00000000000..64921ff0038
 +            if (seen.history && m->format >= 2) return sb_fail_(err, err_len, line, "history listed twice", NULL);
 +            if (!sb_tok_(&cur, v, sizeof(v)) || !sb_int_(v, 0, sb_max_history(m->format), &d))
 +                return sb_fail_(err, err_len, line, "history depth is beyond the format's limit", NULL);
++            if (!sb_end_(&cur)) return sb_fail_(err, err_len, line, "trailing text", cur);
 +            m->history = (int)d;
 +            seen.history = 1;
 +        } else if (!strcmp(word, "feedback")) {
@@ -7439,10 +7453,12 @@ index 00000000000..64921ff0038
 +            long p;
 +            if (!sb_tok_(&cur, v, sizeof(v)) || !sb_int_(v, 0, sb_max_passes(m->format) - 1, &p))
 +                return sb_fail_(err, err_len, line, "feedback needs a pass index", NULL);
++            if (!sb_end_(&cur)) return sb_fail_(err, err_len, line, "trailing text", cur);
 +            if (m->feedback[p] && m->format >= 2) return sb_fail_(err, err_len, line, "feedback listed twice", v);
 +            m->feedback[p] = 1;
 +        } else if (!strcmp(word, "fragcoord-last")) {
 +            if (seen.fragcoord && m->format >= 2) return sb_fail_(err, err_len, line, "fragcoord-last listed twice", NULL);
++            if (!sb_end_(&cur)) return sb_fail_(err, err_len, line, "trailing text", cur);
 +            m->fragcoord_last = 1;
 +            seen.fragcoord = 1;
 +        } else if (m->format >= 2 && !strcmp(word, "target")) {
@@ -7450,7 +7466,7 @@ index 00000000000..64921ff0038
 +            if (seen.target) return sb_fail_(err, err_len, line, "target listed twice", NULL);
 +            if (!sb_tok_(&cur, v, sizeof(v)) || !gs_target_parse_strict(v, strlen(v), &m->target))
 +                return sb_fail_(err, err_len, line, "target is surface or composition", NULL);
-+            if (sb_tok_(&cur, v, sizeof(v))) return sb_fail_(err, err_len, line, "trailing text", v);
++            if (!sb_end_(&cur)) return sb_fail_(err, err_len, line, "trailing text", cur);
 +            seen.target = 1;
 +        } else if (m->format >= 2 && !strcmp(word, "target-from")) {
 +            char v[32];
@@ -7458,19 +7474,19 @@ index 00000000000..64921ff0038
 +            if (!sb_tok_(&cur, v, sizeof(v)) || !gs_target_origin_parse(v, strlen(v), &m->target_from) ||
 +                m->target_from == GS_ORIGIN_MENU)
 +                return sb_fail_(err, err_len, line, "target-from is preset, pragma or default", NULL);
-+            if (sb_tok_(&cur, v, sizeof(v))) return sb_fail_(err, err_len, line, "trailing text", v);
++            if (!sb_end_(&cur)) return sb_fail_(err, err_len, line, "trailing text", cur);
 +            seen.target_from = 1;
 +        } else if (m->format >= 2 && !strcmp(word, "geometry")) {
 +            char v[32];
 +            if (seen.geometry) return sb_fail_(err, err_len, line, "geometry listed twice", NULL);
-+            if (!sb_tok_(&cur, v, sizeof(v)) || strcmp(v, "quad01") != 0 || sb_tok_(&cur, v, sizeof(v)))
++            if (!sb_tok_(&cur, v, sizeof(v)) || strcmp(v, "quad01") != 0 || !sb_end_(&cur))
 +                return sb_fail_(err, err_len, line, "geometry is quad01", NULL);
 +            m->geometry_quad01 = 1;
 +            seen.geometry = 1;
 +        } else if (m->format >= 2 && !strcmp(word, "preamble")) {
 +            char v[32];
 +            if (seen.preamble) return sb_fail_(err, err_len, line, "preamble listed twice", NULL);
-+            if (!sb_tok_(&cur, v, sizeof(v)) || strcmp(v, "bare") != 0 || sb_tok_(&cur, v, sizeof(v)))
++            if (!sb_tok_(&cur, v, sizeof(v)) || strcmp(v, "bare") != 0 || !sb_end_(&cur))
 +                return sb_fail_(err, err_len, line, "preamble is bare", NULL);
 +            m->preamble_bare = 1;
 +            seen.preamble = 1;
@@ -7514,13 +7530,21 @@ index 00000000000..64921ff0038
 +}
 +
 +/* A float as the shortest text strtof reads back to the same value: %.9g is always exact for a
-+ * float; shorter forms are tried first so the manifest stays readable. */
++ * float; shorter forms are tried first so the manifest stays readable. printf and strtof both follow
++ * the process's locale, so the decimal point it wrote becomes '.' at the end (sb_float_ reads it). */
 +static inline void sb_float_text(float v, char* out, size_t cap) {
++    const struct lconv* lc = localeconv();
++    const char* dp = lc != NULL && lc->decimal_point != NULL ? lc->decimal_point : ".";
++    char* at;
 +    int prec;
++    if (cap == 0) return;
 +    for (prec = 6; prec <= 9; prec++) {
 +        snprintf(out, cap, "%.*g", prec, (double)v);
-+        if (strtof(out, NULL) == v) return;
++        if (strtof(out, NULL) == v) break;
 +    }
++    if (dp[0] == '\0' || strcmp(dp, ".") == 0 || (at = strstr(out, dp)) == NULL) return;
++    *at = '.';
++    memmove(at + 1, at + strlen(dp), strlen(at + strlen(dp)) + 1);
 +}
 +
 +static inline void sb_put_axis_(sb_out_* o, const sb_scale_axis* a) {
@@ -7665,6 +7689,47 @@ index 00000000000..64921ff0038
 +        return 1;
 +    }
 +    return 0;
++}
++
++/* ---- The file list (4.9) ---------------------------------------------------------------------- */
++
++/* <key>/files: the size of every file a compile put in the bundle, one line each, "<size> <name>".
++ * The manifest is the last line, so a list that was cut short shows. deps and atime are not in it:
++ * they are written again while the bundle is used. Whoever is about to reuse a bundle (the launch
++ * policy, shaderc) checks it with sb_files_ok, so one the card has damaged is compiled again; the
++ * runners do not read it. */
++#define SB_FILES_NAME "files"
++
++/* Whether the bundle's file name has size bytes. */
++typedef int (*sb_file_check)(void* ctx, const char* name, long long size);
++
++static inline int sb_file_format(long long size, const char* name, char* out, size_t out_len) {
++    return snprintf(out, out_len, "%lld %s\n", size, name);
++}
++
++/* 1 when the list is whole and has() holds for each of its lines, in order; else 0. */
++static inline int sb_files_ok(const char* text, size_t len, sb_file_check has, void* ctx) {
++    size_t pos = 0;
++    int whole = 0;
++    if (len == 0 || text[len - 1] != '\n') return 0;
++    while (pos < len) {
++        char buf[SB_FILE_MAX + 32];
++        char tok[32];
++        const char* cur = buf;
++        long long size;
++        size_t e = pos, n;
++        while (text[e] != '\n') e++; /* the last byte is one */
++        n = e - pos;
++        if (n >= sizeof(buf) || memchr(text + pos, '\0', n) != NULL) return 0;
++        memcpy(buf, text + pos, n);
++        buf[n] = '\0';
++        pos = e + 1;
++        if (!sb_tok_(&cur, tok, sizeof(tok)) || !sb_ll_(tok, &size) || *cur != ' ' || !sb_is_bundle_file_(cur + 1, 2) ||
++            !has(ctx, cur + 1, size))
++            return 0;
++        whole = strcmp(cur + 1, "manifest") == 0;
++    }
++    return whole;
 +}
 +
 +/* ---- The published value (4.11) --------------------------------------------------------------- */
@@ -8411,10 +8476,10 @@ index 00000000000..daf13f09880
 +#endif /* THIMSY_SHADE_CHAIN_PLAN_H */
 diff --git a/frameworks/base/cmds/gammaos-nano/shade/ShadeCompile.h b/frameworks/base/cmds/gammaos-nano/shade/ShadeCompile.h
 new file mode 100644
-index 00000000000..627eae6c329
+index 00000000000..b6f111becb0
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/shade/ShadeCompile.h
-@@ -0,0 +1,1152 @@
+@@ -0,0 +1,1187 @@
 +// SPDX-License-Identifier: Apache-2.0 OR MIT
 +// Copyright (C) 2026 The Thimsy OS Project
 +//
@@ -8437,6 +8502,9 @@ index 00000000000..627eae6c329
 +//                  compiler made (its manifest's compiler line is not the installed one's,
 +//                  ShadeConfig::compiler: a system update changed shaderc, glslang or SPIRV-Cross)
 +//                  is compiled again too: the key holds the compiler, so the rerun makes a new one.
++//                  So is a bundle with a file missing or cut short (a card that lost data): its
++//                  file list says what a compile wrote (ShadeBundle.h's sb_files_ok), and without
++//                  this check the runner would refuse the same bundle at every start.
 +//   one at a time  a moment while a compile runs is kept, and acted on when it ends; a result for a
 +//                  preset that is no longer the one on is not published.
 +//   the result     ok: the bundle's key with the effective target; a failure: no bundle. The
@@ -8587,7 +8655,7 @@ index 00000000000..627eae6c329
 +
 +struct Lookup {
 +    Need need = Need::NoPreset;
-+    std::string key;  // with Reuse
++    std::string key;  // with Reuse; with Compile, the damaged bundle's, else ""
 +    std::string why;  // with Compile, for the log: "no index", "changed: <path>", ...
 +};
 +
@@ -8649,6 +8717,26 @@ index 00000000000..627eae6c329
 +    return std::string();
 +}
 +
++// The first of a bundle's files that is not what its file list says, the list itself when that is
++// missing or cut short, or "" for a whole bundle. One stat a file.
++inline std::string damagedFile(ShadeIo& io, const std::string& dir) {
++    struct Check {
++        ShadeIo* io;
++        const std::string* dir;
++        std::string bad;
++    } check = {&io, &dir, SB_FILES_NAME};
++    std::string text;
++    if (!io.readFile(joinPath_(dir, SB_FILES_NAME), &text)) return check.bad;
++    const sb_file_check has = [](void* ctx, const char* name, long long size) -> int {
++        Check* c = static_cast<Check*>(ctx);
++        FileStat st;
++        if (c->io->statFile(joinPath_(*c->dir, name), &st) && st.size == size) return 1;
++        c->bad = name;
++        return 0;
++    };
++    return sb_files_ok(text.data(), text.size(), has, &check) ? std::string() : check.bad;
++}
++
 +// Whether the cached bundle for presetCanonical can be used as it is (4.9). compiler: the installed
 +// compiler's line (ShadeConfig::compiler); "" leaves the bundle's own unchecked. The index names the
 +// key the compiler that wrote it worked out, and only a rerun works out another, so without this
@@ -8680,6 +8768,12 @@ index 00000000000..627eae6c329
 +            l.why = "compiler changed: " + (by.empty() ? std::string("none named") : by);
 +            return l;
 +        }
++    }
++    const std::string damaged = damagedFile(io, dir);
++    if (!damaged.empty()) {
++        l.key = key;
++        l.why = "damaged: " + damaged;
++        return l;
 +    }
 +    FileStat depsSt;
 +    std::string deps;
@@ -9311,6 +9405,12 @@ index 00000000000..627eae6c329
 +            reuse(l.key, preset);
 +            return;
 +        }
++        // A damaged bundle that is on is taken off: the compile publishes the same key, and a
++        // runner that gave up on it looks again only when the value changes.
++        gs_target_choice onTarget;
++        char onKey[SB_KEY_HEX + 1];
++        if (sb_published_parse(io_.getProperty(kBundleKey).c_str(), &onTarget, onKey) && l.key == onKey)
++            io_.setProperty(kBundleKey, "");
 +        job_ = CompileJob();
 +        job_.binary = cfg_.binary;
 +        job_.preset = preset;
@@ -11468,10 +11568,10 @@ index 00000000000..1b56ab26b66
 +}  // namespace thimsy
 diff --git a/frameworks/base/cmds/gammaos-nano/shaderc/CMakeLists.txt b/frameworks/base/cmds/gammaos-nano/shaderc/CMakeLists.txt
 new file mode 100644
-index 00000000000..9fb23e672f2
+index 00000000000..82cd8597d7c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/shaderc/CMakeLists.txt
-@@ -0,0 +1,150 @@
+@@ -0,0 +1,152 @@
 +# SPDX-License-Identifier: Apache-2.0 OR MIT
 +# Copyright (C) 2026 The Thimsy OS Project
 +#
@@ -11606,6 +11706,8 @@ index 00000000000..9fb23e672f2
 +    target_compile_options(shade_bundle_c11 PRIVATE -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes)
 +    shaderc_test(shade_bundle_tests
 +        SOURCES "${SHADERC_TEST_DIR}/ShadeBundle_test.cpp" "${SHADERC_TEST_DIR}/ShaderOverride_test.cpp"
++                "${SHADERC_TEST_DIR}/ShaderCache_test.cpp" Cache.cpp
++                "${SHADERC_TEST_DIR}/shade_bundle_fuzzer.cpp"
 +        LIBS shade_bundle_c11)
 +    shaderc_test(shaderc_front_tests
 +        SOURCES "${SHADERC_TEST_DIR}/ShadercPragma_test.cpp" "${SHADERC_TEST_DIR}/ShadercTarget_test.cpp"
@@ -11624,10 +11726,10 @@ index 00000000000..9fb23e672f2
 +endif()
 diff --git a/frameworks/base/cmds/gammaos-nano/shaderc/Cache.cpp b/frameworks/base/cmds/gammaos-nano/shaderc/Cache.cpp
 new file mode 100644
-index 00000000000..49fe274975b
+index 00000000000..6af91c6ef82
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/shaderc/Cache.cpp
-@@ -0,0 +1,270 @@
+@@ -0,0 +1,300 @@
 +// SPDX-License-Identifier: Apache-2.0 OR MIT
 +// Copyright (C) 2026 The Thimsy OS Project
 +#include "Cache.h"
@@ -11657,12 +11759,7 @@ index 00000000000..49fe274975b
 +
 +std::string errnoText(const std::string& what) { return "cache: " + what + ": " + strerror(errno); }
 +
-+bool isKeyName(const std::string& s) {
-+    if (s.size() != SB_KEY_HEX) return false;
-+    for (char c : s)
-+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
-+    return true;
-+}
++bool isKeyName(const std::string& s) { return sb_is_key_(s.data(), s.size()) != 0; }
 +
 +void writeAll(int fd, const std::string& data, const std::string& path) {
 +    size_t off = 0;
@@ -11743,6 +11840,26 @@ index 00000000000..49fe274975b
 +    return out;
 +}
 +
++// The bundle's file list (ShadeBundle.h): every file but those written again later, the manifest
++// last.
++std::string filesText(const std::vector<std::pair<std::string, std::string>>& files) {
++    std::string out, manifest;
++    for (const auto& f : files) {
++        if (f.first == "deps" || f.first == "atime") continue;
++        char line[SB_FILE_MAX + 32];
++        sb_file_format(static_cast<long long>(f.second.size()), f.first.c_str(), line, sizeof(line));
++        (f.first == "manifest" ? manifest : out) += line;
++    }
++    return out + manifest;
++}
++
++// sb_file_check over a folder on the disk; ctx is its path.
++int fileHasSize(void* ctx, const char* name, long long size) {
++    struct stat st;
++    return stat((*static_cast<const std::string*>(ctx) + "/" + name).c_str(), &st) == 0 && S_ISREG(st.st_mode) &&
++           static_cast<long long>(st.st_size) == size;
++}
++
 +}  // namespace
 +
 +std::string cacheKey(const std::deque<ReadFile>& files, const std::string& flags) {
@@ -11808,8 +11925,15 @@ index 00000000000..49fe274975b
 +}
 +
 +bool cacheHas(const std::string& cacheDir, const std::string& key) {
-+    struct stat st;
-+    return stat((cacheDir + "/" + key + "/manifest").c_str(), &st) == 0 && S_ISREG(st.st_mode);
++    std::string dir = cacheDir + "/" + key;
++    FILE* f = fopen((dir + "/" SB_FILES_NAME).c_str(), "re");
++    if (f == nullptr) return false;
++    std::string text;
++    char buf[1024];
++    size_t n;
++    while ((n = fread(buf, 1, sizeof(buf), f)) > 0) text.append(buf, n);
++    fclose(f);
++    return sb_files_ok(text.data(), text.size(), fileHasSize, &dir) != 0;
 +}
 +
 +void cachePublish(const std::string& cacheDir, const std::string& key,
@@ -11820,18 +11944,26 @@ index 00000000000..49fe274975b
 +    if (mkdir(tmp.c_str(), 0755) != 0) compileFail(errnoText(tmp));
 +    try {
 +        for (const auto& f : files) writeNew(tmp + "/" + f.first, f.second);
++        writeNew(tmp + "/" SB_FILES_NAME, filesText(files));
 +        syncDir(tmp);
 +    } catch (...) {
 +        removeTree(tmp);
 +        throw;
 +    }
 +    const std::string dst = cacheDir + "/" + key;
-+    if (rename(tmp.c_str(), dst.c_str()) != 0) {
-+        const int e = errno;
-+        removeTree(tmp);
++    int failed = rename(tmp.c_str(), dst.c_str()) == 0 ? 0 : errno;
++    if (failed == EEXIST || failed == ENOTEMPTY) {
 +        // Another shaderc published the same key first: the same bundle, by construction (4.9).
-+        if (e == EEXIST || e == ENOTEMPTY) return;
-+        errno = e;
++        if (cacheHas(cacheDir, key)) {
++            removeTree(tmp);
++            return;
++        }
++        removeTree(dst);  // a damaged one, which this compile was run to replace
++        failed = rename(tmp.c_str(), dst.c_str()) == 0 ? 0 : errno;
++    }
++    if (failed != 0) {
++        removeTree(tmp);
++        errno = failed;
 +        compileFail(errnoText(dst));
 +    }
 +    syncDir(cacheDir);
@@ -11900,10 +12032,10 @@ index 00000000000..49fe274975b
 +}  // namespace thimsy
 diff --git a/frameworks/base/cmds/gammaos-nano/shaderc/Cache.h b/frameworks/base/cmds/gammaos-nano/shaderc/Cache.h
 new file mode 100644
-index 00000000000..de4bec9df7f
+index 00000000000..eaf1275c8c5
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/shaderc/Cache.h
-@@ -0,0 +1,64 @@
+@@ -0,0 +1,66 @@
 +// SPDX-License-Identifier: Apache-2.0 OR MIT
 +// Copyright (C) 2026 The Thimsy OS Project
 +//
@@ -11934,12 +12066,14 @@ index 00000000000..de4bec9df7f
 +// The deps file's text: one sb_dep line per file read (ShadeBundle.h).
 +std::string depsText(const std::deque<ReadFile>& files);
 +
-+// Whether <cache>/<key>/manifest exists.
++// Whether <cache>/<key> is a whole bundle: every file its file list names is there with its size
++// (ShadeBundle.h's sb_files_ok). False for one the card has damaged.
 +bool cacheHas(const std::string& cacheDir, const std::string& key);
 +
-+// Writes the bundle into <cache>/<key>.tmp-<pid>/ and renames it to <cache>/<key>/. When the rename
-+// finds the key already published (another shaderc, the same bytes by construction), the temporary
-+// folder is removed and that counts as success. Throws compile_fail on an I/O error.
++// Writes the bundle and its file list into <cache>/<key>.tmp-<pid>/ and renames that to
++// <cache>/<key>/. When the rename finds the key already published (another shaderc, the same bytes by
++// construction), the temporary folder is removed and that counts as success; a damaged bundle there
++// is replaced. Throws compile_fail on an I/O error.
 +void cachePublish(const std::string& cacheDir, const std::string& key,
 +                  const std::vector<std::pair<std::string, std::string>>& files);
 +
@@ -11970,10 +12104,10 @@ index 00000000000..de4bec9df7f
 +#endif  // THIMSY_SHADERC_CACHE_H
 diff --git a/frameworks/base/cmds/gammaos-nano/shaderc/Compiler.cpp b/frameworks/base/cmds/gammaos-nano/shaderc/Compiler.cpp
 new file mode 100644
-index 00000000000..43e896daf41
+index 00000000000..26e70324bb6
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/shaderc/Compiler.cpp
-@@ -0,0 +1,258 @@
+@@ -0,0 +1,265 @@
 +// SPDX-License-Identifier: Apache-2.0 OR MIT
 +// Copyright (C) 2026 The Thimsy OS Project
 +#include "Compiler.h"
@@ -12084,6 +12218,9 @@ index 00000000000..43e896daf41
 +            // The format-2 manifest (5.2).
 +            size_t bindCount = 0;
 +            for (const PassBuild& b : builds) bindCount += b.binds.size();
++            if (bindCount > SB_MAX_BINDS)
++                compileFail("the preset is too big: its passes use " + std::to_string(bindCount) + " shader inputs, at most " +
++                            std::to_string(SB_MAX_BINDS) + " can be set");
 +            std::vector<sb_param> params(std::max<size_t>(1, f.params.size()));
 +            std::vector<sb_bind> binds(std::max<size_t>(1, bindCount));
 +            std::unique_ptr<sb_manifest> m(new sb_manifest);
@@ -12192,7 +12329,11 @@ index 00000000000..43e896daf41
 +                }
 +            }
 +            size_t total = 0;
-+            for (const auto& fl : files) total += fl.second.size();
++            for (const auto& fl : files) {
++                total += fl.second.size();
++                if ((fl.first == "manifest" || extLower(fl.first) == "glsl") && fl.second.size() > SB_MAX_SOURCE_BYTES)
++                    compileFail("the preset is too big: its " + fl.first + " is over " + std::to_string(SB_MAX_SOURCE_BYTES >> 20) + " MB");
++            }
 +            if (total > o.maxBundleBytes) compileFail("the bundle is over " + std::to_string(o.maxBundleBytes >> 20) + " MB");
 +
 +            if (!o.dryRun) {
@@ -12234,7 +12375,7 @@ index 00000000000..43e896daf41
 +}  // namespace thimsy
 diff --git a/frameworks/base/cmds/gammaos-nano/shaderc/Compiler.h b/frameworks/base/cmds/gammaos-nano/shaderc/Compiler.h
 new file mode 100644
-index 00000000000..7824039673f
+index 00000000000..97db8af6d0a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/shaderc/Compiler.h
 @@ -0,0 +1,58 @@
@@ -12270,7 +12411,7 @@ index 00000000000..7824039673f
 +    bool sksl = false;                 // 4.8: not built until a device needs it (SA2)
 +    bool spirv = false;
 +    bool dryRun = false;               // compile everything, write nothing (the corpus test, 12.2)
-+    size_t maxBundleBytes = 64u << 20; // 4.10's output limit
++    size_t maxBundleBytes = SB_MAX_BUNDLE_BYTES;  // 4.10's output limit
 +};
 +
 +struct CompileOutcome {
@@ -12957,19 +13098,22 @@ index 00000000000..823362a0deb
 +}  // namespace thimsy
 diff --git a/frameworks/base/cmds/gammaos-nano/shaderc/Makefile b/frameworks/base/cmds/gammaos-nano/shaderc/Makefile
 new file mode 100644
-index 00000000000..3d3752abecd
+index 00000000000..323536960f8
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/shaderc/Makefile
-@@ -0,0 +1,137 @@
+@@ -0,0 +1,141 @@
 +# SPDX-License-Identifier: Apache-2.0 OR MIT
 +# Copyright (C) 2026 The Thimsy OS Project
 +#
 +# thimsy-shaderc's host build (c++ and make only), for its tests (docs/linux/slang-global-shaders.md 12).
 +#
-+#   make check          check-bundle and check-front (no glslang needed)
++#   make check          check-bundle and check-front (no glslang needed); GitHub runs these
++#                       (tests/run.sh cxx), the targets after them are by hand
 +#   make check-bundle     test 12.3: ShadeBundle.h's writer against its parser, ShadeBundle.h and
 +#                       GlobalShaderModel.h also compiled as C11; reads the shipped format-1 built-ins.
-+#                       And test 12.7: the per-preset override file (9.6) in GlobalShaderModel.h
++#                       And test 12.7: the per-preset override file (9.6) in GlobalShaderModel.h,
++#                       the bundle cache on a real folder (Cache.cpp), and the fuzz target over a
++#                       few thousand damaged copies of real files, the same ones every run
 +#   make check-front      tests 12.1 and 12.6 and the semantic table, over in-memory files
 +#   make check-tool     the tool end to end with the host's glslang and SPIRV-Cross (TOOL_LIBS)
 +#   make check-corpus   test 12.2: CORPUS=<RetroArch's slang shaders> (the list: corpus/expected.tsv)
@@ -12980,7 +13124,7 @@ index 00000000000..3d3752abecd
 +#
 +# Same rules as libthimsy-shade's Makefile: out of tree (O, default ~/.cache/thimsy/shaderc), a
 +# MemAvailable floor, compilers at nice 19 under a 3 GiB address space limit, tests under a timeout.
-+# Builds are paused (OA-36): this file is written, not yet run. Run it as
++# Run it as
 +#   nice -n 19 make -C nano/shaderc -j1 check
 +
 +O ?= $(HOME)/.cache/thimsy/shaderc
@@ -13049,9 +13193,10 @@ index 00000000000..3d3752abecd
 +# ShadeBundle.h as C11, as libthimsy-shade compiles it.
 +$(O)/test/ShadeBundle_c11.o: $(TESTS)/ShadeBundle_c11.c | guard
 +	@mkdir -p $(@D)
-+	$(CC_RUN) $(CC) -std=c11 -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes $(ASAN) -I$(NANO) -c $< -o $@
++	$(CC_RUN) $(CC) -std=c11 -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes $(ASAN) -I$(NANO) -MMD -MP -c $< -o $@
 +
 +$(O)/bin/shade_bundle_tests: $(O)/test/ShadeBundle_test.o $(O)/test/ShaderOverride_test.o \
++		$(O)/test/ShaderCache_test.o $(O)/asan/Cache.o $(O)/test/shade_bundle_fuzzer.o \
 +		$(O)/test/ShadeBundle_c11.o | guard
 +	@mkdir -p $(@D)
 +	$(CC_RUN) $(CXX) $(ASAN) $^ -o $@
@@ -14150,13 +14295,13 @@ index 00000000000..6299858322e
 +#endif  // THIMSY_SHADERC_PRESET_H
 diff --git a/frameworks/base/cmds/gammaos-nano/shaderc/README.md b/frameworks/base/cmds/gammaos-nano/shaderc/README.md
 new file mode 100644
-index 00000000000..5fde3656fa0
+index 00000000000..2992cd7c7a5
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/shaderc/README.md
 @@ -0,0 +1,45 @@
 +# thimsy-shaderc
 +
-+One RetroArch preset (`.slangp`, or a legacy `.glslp`) to one cached bundle of GLSL ES that the global-shader runners draw: Linux's `libthimsy-shade` in the overlay hook, and Android's bundle runner from phase SA1. The design is [`docs/linux/slang-global-shaders.md`](../../docs/linux/slang-global-shaders.md), section 4 (the compiler) and 5 (the bundle); this folder is its phase SL1. Written, uncompiled (OA-36).
++One RetroArch preset (`.slangp`, or a legacy `.glslp`) to one cached bundle of GLSL ES that the global-shader runners draw: Linux's `libthimsy-shade` in the overlay hook, and Android's bundle runner from phase SA1. The design is [`docs/linux/slang-global-shaders.md`](../../docs/linux/slang-global-shaders.md), section 4 (the compiler) and 5 (the bundle); this folder is its phase SL1. GitHub runs its tests that need no glslang (`make check`) with every pull request into linux-next; the tool's own tests, the corpus and the hour of fuzzing are by hand and still to be done.
 +
 +Licensed Apache-2.0 OR MIT (`../LICENSE` and `LICENSE.MIT`), like `nano/shade/`, so the MIT programs may use what is shared (I5). It links glslang (BSD-3-Clause and others) and SPIRV-Cross (Apache-2.0), and compiles `nano/stb_image.h` (public domain or MIT).
 +
@@ -14171,9 +14316,9 @@ index 00000000000..5fde3656fa0
 +1. Reads the preset and its `#reference` chain (`Preset.cpp`), only under the allowed roots (`--root`, default the preset browser's three folders, plus the preset's own folder).
 +2. Runs the text pass over each pass (`Preprocess.cpp`): includes with numeric `#line`, `#pragma stage`, `name`, `format`, `parameter`, `include_optional` and `thimsy_target`.
 +3. Decides the preset's own target with `gs_target_resolve()` (`nano/shade/GlobalShaderModel.h`; key, then pragma, then surface) and writes `.shader_param_meta` and `.shader_target` before compiling anything.
-+4. Hashes every file read into the cache key. A published key is only re-stamped (its `deps` rewritten).
++4. Hashes every file read into the cache key. A published key is only re-stamped (its `deps` rewritten), unless the bundle is damaged.
 +5. Compiles each `.slang` pass with glslang to SPIR-V, checks slang's rules and semantics with SPIRV-Cross's reflection, and emits GLSL ES 3.00 (retried at 3.10 when SPIRV-Cross asks for it) and 1.00 where reflection allows (`BackendSlang.cpp`). A `.glsl` pass keeps its text and its uniforms are read from the declarations (`Legacy.cpp`).
-+6. Decodes the LUTs to raw RGBA8 (`Image.cpp`), writes the format-2 manifest with `nano/shade/ShadeBundle.h`'s writer, reads it back with its parser, and publishes the bundle by one rename (`Cache.cpp`), then the index and the eviction (eight kept).
++6. Decodes the LUTs to raw RGBA8 (`Image.cpp`), writes the format-2 manifest with `nano/shade/ShadeBundle.h`'s writer, reads it back with its parser, and publishes the bundle with a list of its files by one rename (`Cache.cpp`), then the index and the eviction (eight kept).
 +7. Writes the status file: `ok`, `parse_fail` or `compile_fail`, then up to 4 KB of `<file>:<line>: message` lines; warnings start `warning:`.
 +
 +Exit status: 0 ok, 1 parse_fail, 2 compile_fail, 64 usage. Who starts it, as which user and with which limits is the launch policy's (`nano/shade/ShadeCompile.h` and the session's request, package SHADER-CUSTOM).
@@ -14198,7 +14343,7 @@ index 00000000000..5fde3656fa0
 +## Build and test
 +
 +- Linux image: `linux/package/thimsy-shaderc` (CMake), with `linux/package/glslang` and `linux/package/spirv-cross`; selected by `linux/configs/fragments/features/shaderc.fragment`.
-+- Host: `nice -n 19 make -C nano/shaderc -j1 check` runs tests 12.1, 12.3 and 12.6 (no glslang needed); `check-tool` runs the tool end to end and `check-corpus CORPUS=...` test 12.2 with the host's glslang and SPIRV-Cross; `fuzz` builds the libFuzzer target. CMake: `-DTHIMSY_SHADERC_BUILD_TESTS=ON`. The tests are in `nano/test/unit/shaderc/`.
++- Host: `nice -n 19 make -C nano/shaderc -j1 check` runs tests 12.1, 12.3, 12.6 and 12.7 and the cache's (no glslang needed); `check-tool` runs the tool end to end and `check-corpus CORPUS=...` test 12.2 with the host's glslang and SPIRV-Cross; `fuzz` builds the libFuzzer target for a long run (`check` runs the same function over a few thousand damaged files). CMake: `-DTHIMSY_SHADERC_BUILD_TESTS=ON`. The tests are in `nano/test/unit/shaderc/`.
 diff --git a/frameworks/base/cmds/gammaos-nano/shaderc/Semantics.cpp b/frameworks/base/cmds/gammaos-nano/shaderc/Semantics.cpp
 new file mode 100644
 index 00000000000..2ba71b2adb6
