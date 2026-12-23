@@ -62,27 +62,6 @@ static std::string normalizeWs(const std::string& in) {
     return s;
 }
 
-// Extract a dotted, comma-separated extension list from a Daijishou
-// acceptedFilenameRegex by reading its first (?:a|b|c) alternation group.
-static std::string extsFromRegex(const std::string& rx) {
-    size_t a = rx.find("(?:");
-    if (a == std::string::npos) return "";
-    size_t b = rx.find(')', a);
-    if (b == std::string::npos) return "";
-    std::string grp = rx.substr(a + 3, b - a - 3);
-    std::string out, tok;
-    auto flush = [&]() {
-        if (!tok.empty() && tok.find('\\') == std::string::npos) {
-            if (!out.empty()) out += ",";
-            out += "." + tok;
-        }
-        tok.clear();
-    };
-    for (char c : grp) { if (c == '|') flush(); else tok += c; }
-    flush();
-    return out;
-}
-
 void NanoMenu::loadEmuCatalog() {
     if (!mEmuCatalog.empty()) return;
     const char* dirs[2] = {
@@ -635,8 +614,7 @@ void NanoMenu::applyEmuEntryToSystem(XmbSystem& s, const EmuCatEntry& e) {
         s.coreSo.clear(); s.packageName = package; s.launchPkg = package;
         s.launchIntent = e.amArgs;   // tokens ({file.uri} etc.) preserved for launchXmbGame
     }
-    std::string exts = extsFromRegex(e.playerRegex);
-    if (exts.empty()) exts = extsFromRegex(e.platformRegex);
+    const std::string exts = nanosys::catalogExts(e.playerRegex, e.platformRegex);
     if (!exts.empty()) s.acceptExts = exts;
 }
 

@@ -408,6 +408,31 @@ std::string playerLabel(const std::string& name) {
     return name;
 }
 
+// The names between open and the ')' after it, split at '|'; one with a backslash is no plain name.
+static std::vector<std::string> regexNames(const std::string& rx, const std::string& open) {
+    std::vector<std::string> out;
+    const size_t a = rx.find(open);
+    const size_t end = a == std::string::npos ? a : rx.find(')', a);
+    if (end == std::string::npos) return out;
+    for (size_t pos = a + open.size(); pos < end;) {
+        const size_t bar = std::min(rx.find('|', pos), end);
+        const std::string name = rx.substr(pos, bar - pos);
+        if (!name.empty() && name.find('\\') == std::string::npos) out.push_back(name);
+        pos = bar + 1;
+    }
+    return out;
+}
+
+std::string catalogExts(const std::string& playerRegex, const std::string& platformRegex) {
+    const std::vector<std::string> left = regexNames(platformRegex, "(?<!");
+    std::string all, out;
+    for (const std::string& ext : regexNames(playerRegex, "(?:")) {
+        all += (all.empty() ? "." : ",.") + ext;
+        if (std::find(left.begin(), left.end(), ext) == left.end()) out += (out.empty() ? "." : ",.") + ext;
+    }
+    return out.empty() ? all : out;
+}
+
 bool sameEmulator(const SeededLaunch& a, const SeededLaunch& b) {
     return a.libretro == b.libretro && (a.libretro ? a.coreSo == b.coreSo : a.packageName == b.packageName);
 }

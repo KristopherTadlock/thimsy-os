@@ -418,6 +418,23 @@ TEST(NanoSystemsHeal, PlayerLabel) {
     EXPECT_EQ(playerLabel("Retroarch 64 - Beetle Cygne"), "Beetle Cygne (RetroArch)");
 }
 
+// The file types a system lists with a catalog player: the player's, less those its platform leaves out.
+TEST(NanoSystemsHeal, CatalogExtsLeaveOutThePlatforms) {
+    const std::string any = R"(^(?!(?:\._|\.).*).*$)";   // every file that is not hidden
+    // DuckStation opens a .bin, but PlayStation's list leaves the tracks beside a .cue out.
+    EXPECT_EQ(catalogExts("^(.*).(?:bin|chd|cue|psexe)$", R"(^(?!(?:\._|\.).*).*(?<!bin)$)"), ".chd,.cue,.psexe");
+    EXPECT_EQ(catalogExts("^(.*).(?:lst|chd|zip|bin)$", R"(^(?!(?:\._|\.).*).*(?<!bin|chd)$)"), ".lst,.zip");
+    // Never a system that lists nothing.
+    EXPECT_EQ(catalogExts("^(.*).(?:bin)$", R"(^(?!(?:\._|\.).*).*(?<!bin)$)"), ".bin");
+    // A platform that leaves none out: a Mega Drive .bin is a game.
+    EXPECT_EQ(catalogExts("^(.*).(?:md|bin)$", any), ".md,.bin");
+    // A name with a regex in it is no file type; an empty one, or no list, gives none.
+    EXPECT_EQ(catalogExts(R"(^(.*).(?:gb|z\.ip||gbc)$)", any), ".gb,.gbc");
+    EXPECT_EQ(catalogExts("^(.*)$", any), "");
+    EXPECT_EQ(catalogExts("^(.*).(?:gb", any), "");
+    EXPECT_EQ(catalogExts("", ""), "");
+}
+
 namespace {
 
 SeededLaunch coreLaunch(const std::string& so) {

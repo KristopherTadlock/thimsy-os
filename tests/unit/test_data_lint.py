@@ -336,7 +336,8 @@ class Lists(util.TestCase):
                 continue
             self.assertIn(f["player"], catalog, f"nano-systems.txt:{n}")
             player, platform_regex = catalog[f["player"]]
-            exts = ns.exts_from_regex(player.get("acceptedFilenameRegex", "")) or ns.exts_from_regex(platform_regex)
+            exts = (ns.exts_from_regex(player.get("acceptedFilenameRegex", ""), platform_regex)
+                    or ns.exts_from_regex(platform_regex))
             self.assertTrue(any(exts.split(",")), f"nano-systems.txt:{n}: no file extensions")
 
 
