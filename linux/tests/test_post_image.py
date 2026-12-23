@@ -171,7 +171,7 @@ class Rig:
             "PATH": str(self.fakebin) + os.pathsep + os.environ.get("PATH", ""),
         })
         for k in ("THIMSY_TIER_DIR", "THIMSY_DEVICES", "THIMSY_BUILD_TARGET", "FAKE_FAIL",
-                  "FAKE_GPT_RC", "FAKE_EROFS_BYTES", "FAKE_GENIMAGE_GPT"):
+                  "FAKE_GPT_BAD", "FAKE_EROFS_BYTES", "FAKE_GENIMAGE_GPT"):
             self.env.pop(k, None)
 
     def kernel_and_dtbs(self, devices: List[str]) -> None:
@@ -643,10 +643,14 @@ class Rk3566OtherRunsTest(unittest.TestCase):
         self.run_ok("hw", "--family=rk3566", THIMSY_DEVICES="anbernic-rg-arc-s")
 
     def test_gpt_check_failure_fails_the_build(self) -> None:
-        r = self.run1("hw", "--family=rk3566", FAKE_GPT_RC="1")
+        """A good card after the bad one does not save the build, and the bad one is not left where
+        build.sh's next "card" run, for another device, would copy it from."""
+        r = self.run1("hw", "--family=rk3566", FAKE_GPT_BAD=ARC[0], THIMSY_DEVICES=" ".join(ARC))
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn("the GPT check failed for: anbernic-rg-arc-d", r.stdout)
+        self.assertIn("the GPT check failed for: %s\n" % ARC[0], r.stdout)
         self.assertIn("40-gpt-check.sh failed", r.stdout)
+        self.assertEqual([p.name for p in self.rig.bin.glob("thimsy-*.img*")],
+                         ["thimsy-%s.img" % ARC[1]])
 
     def test_root_larger_than_its_slot(self) -> None:
         r = self.run1("hw", "--family=rk3566", FAKE_EROFS_BYTES=str(1024 ** 3 + 4096))

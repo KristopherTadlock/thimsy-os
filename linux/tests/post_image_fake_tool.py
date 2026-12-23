@@ -24,7 +24,7 @@ can be followed end to end without Buildroot:
     and the 1 MiB tail after it; "basic" adds a second Microsoft basic data
     entry (a vold breach);
   * fit.py build writes cards/<id>/fit/boot.img with the THIMSFIT header;
-  * gpt_check.py exits with $FAKE_GPT_RC (default 0).
+  * gpt_check.py fails for the device $FAKE_GPT_BAD names.
 
 FAKE_FAIL=NAME makes that tool exit 1; FAKE_EROFS_BYTES pads mkfs.erofs's
 output to that size (sparse).
@@ -279,7 +279,7 @@ def main(argv: List[str]) -> int:
     if name == "fit.py":
         return fit_py(args)
     if name == "gpt_check.py":
-        return int(os.environ.get("FAKE_GPT_RC", "0"))
+        return int(args[args.index("--device") + 1] == os.environ.get("FAKE_GPT_BAD"))
     print("fake tool: unknown %s" % name, file=sys.stderr)
     return 2
 
