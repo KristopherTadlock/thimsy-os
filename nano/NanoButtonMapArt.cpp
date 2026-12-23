@@ -1482,11 +1482,9 @@ bool render(const Scene& sc, const Assets& as, const Layout& L, float scrollPx, 
                             for (int x = 0; x < box.w; x++) {
                                 const uint8_t* q = &pix[((size_t)y * box.w + x) * 4];
                                 if (!q[3]) continue;
-                                // nanosvg writes premultiplied colour.
-                                const float a = q[3] / 255.0f;
-                                Rgba c{(uint8_t)std::min(255.0f, q[0] / a), (uint8_t)std::min(255.0f, q[1] / a),
-                                       (uint8_t)std::min(255.0f, q[2] / a), 255};
-                                cv.blend(box.x + x, box.y + dy + y, c, (sc.greyed ? 0.5f : 1.0f) * a);
+                                // nsvgRasterize's colour is not premultiplied.
+                                const Rgba c{q[0], q[1], q[2], 255};
+                                cv.blend(box.x + x, box.y + dy + y, c, (sc.greyed ? 0.5f : 1.0f) * (q[3] / 255.0f));
                             }
                     }
                     nsvgDelete(img);
