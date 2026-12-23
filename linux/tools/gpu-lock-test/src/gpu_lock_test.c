@@ -837,6 +837,7 @@ static void handle_events(void) {
             SDL_GameControllerOpen(ev.cdevice.which);
             break;
         case SDL_KEYDOWN:
+            if (ev.key.repeat) break; /* a held key would start its mode again and again */
             if (ev.key.keysym.sym >= SDLK_1 && ev.key.keysym.sym <= SDLK_5) digit = ev.key.keysym.sym - SDLK_1 + 1;
             if (ev.key.keysym.sym >= SDLK_KP_1 && ev.key.keysym.sym <= SDLK_KP_5) {
                 digit = ev.key.keysym.sym - SDLK_KP_1 + 1;
