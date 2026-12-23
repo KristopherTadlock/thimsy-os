@@ -520,7 +520,12 @@ class SpaceInfo {
   final int buildNeed;
   final int flashNeed;
   final int cached;
+
+  /// Bytes of everything the build uses, whether downloaded or not.
   final int downloads;
+
+  /// The part of [downloads] that files already here stand in for.
+  final int imported;
 
   /// Why [ok] is false: `not_enough_space`, `fat32` (the drive can't hold
   /// the image) or `probe_failed` (free space couldn't be read); null from
@@ -534,6 +539,7 @@ class SpaceInfo {
     this.flashNeed = 0,
     this.cached = 0,
     this.downloads = 0,
+    this.imported = 0,
     this.reason,
   });
   factory SpaceInfo.fromJson(Map<String, dynamic> j) => SpaceInfo(
@@ -544,8 +550,12 @@ class SpaceInfo {
     flashNeed: _i(j['flash_need']),
     cached: _i(j['cached']),
     downloads: _i(j['downloads']),
+    imported: _i(j['imported']),
     reason: j['reason'] as String?,
   );
+
+  /// What "Delete downloaded files" removes: never the user's own files.
+  int get deletableDownloads => downloads > imported ? downloads - imported : 0;
 }
 
 /// One removable thing in the workspace (from `clean --dry-run`).

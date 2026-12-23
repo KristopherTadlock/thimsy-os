@@ -1,9 +1,15 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'engine.dart';
 
 /// Canned engine for widget tests and `--dart-define=FAKE_ENGINE=true`.
-/// Answers in the same shapes as the real engine, after [step] per event.
+/// Answers in the same shapes as the real engine, after [step] per event;
+/// test/protocol_samples_test.dart holds it to the engine's own samples.
+///
+/// The catalog is a small stand-in, not a copy: the RG Cube and the Linux
+/// boot-card devices are as the real one lists them, the others are there
+/// for the screens (some can be built here that can't be in reality).
 class FakeEngine extends Engine {
   final Duration step;
   final String host;
@@ -20,11 +26,14 @@ class FakeEngine extends Engine {
   /// Free bytes the fake `space` reports (tests change it to "free up").
   int freeBytes;
 
-  /// How many times `flash` fails with `not_enough_space` before working.
+  /// How many times a real `flash` fails with `not_enough_space` before
+  /// working.
   int flashSpaceFailures;
 
-  /// Errors the next flashes fail with (after their check stage), in order;
-  /// e.g. `full_install_needed` or `device_not_found`.
+  /// Errors the next real flashes fail with, in order and in the stage
+  /// the engine finds them in ([_failsIn]); e.g. `full_install_needed` or
+  /// `device_not_found`. A dry run unpacks nothing and looks for no device,
+  /// so it uses up neither.
   final List<ErrorEvent> flashErrors = [];
 
   /// When set, `space` answers `ok: false` with this `reason` (`fat32`,
@@ -113,9 +122,11 @@ class FakeEngine extends Engine {
     },
   ];
 
-  static const buildNeed = 19000000000;
-  static const flashNeed = 7722216910;
-  static const downloadsBytes = 2680000000;
+  /// The RG Cube's sizes: the image, everything a build downloads, and the
+  /// Thimsy package's part of that.
+  static const imageBytes = 7722216910;
+  static const downloadsBytes = 4630279714;
+  static const packageBytes = 2072038912;
 
   FakeEngine({
     this.step = const Duration(milliseconds: 250),
@@ -207,6 +218,8 @@ class FakeEngine extends Engine {
     'blocks': <String>[],
   };
 
+  /// Stands in for a device that installs over fastboot: connected before
+  /// installing, and unlocked by the engine.
   static const _rp4 = {
     'id': 'retroid-pocket-4-pro',
     'name': 'Retroid Pocket 4 Pro',
@@ -224,7 +237,7 @@ class FakeEngine extends Engine {
         'android': 'none',
       },
     },
-    'notes': ['Not yet supported.'],
+    'notes': <String>[],
     'blocks': <String>[],
   };
 
@@ -451,14 +464,19 @@ class FakeEngine extends Engine {
   }) async {
     calls.add('resolve $device $profile');
     await _tick();
-    final available = profile == 'medium';
+    final d = DeviceInfo.fromJson(_device(device));
+    final available = d.buildable && profile == 'medium';
     final automatedUnlock = device == 'retroid-pocket-4-pro';
     return Plan.fromJson({
       'type': 'plan',
       'device': device,
       'profile': profile,
       'available': available,
-      'unavailable_reason': available ? null : 'Not published yet',
+      'unavailable_reason': available
+          ? null
+          : d.buildable
+          ? 'Not published yet'
+          : '${d.name} isn\'t supported by this version of the installer yet.',
       'emulators': [
         {
           'id': 'retroarch',
@@ -483,8 +501,8 @@ class FakeEngine extends Engine {
       'settings': [
         {'key': 'nano.theme', 'value': 'esde', 'source': 'profile'},
       ],
-      'download_bytes': 4800000000,
-      'disk_bytes': 19000000000,
+      'download_bytes': downloadsBytes,
+      'disk_bytes': _need().need,
       'partitions': ['super', 'vendor_boot_a', 'vendor_boot_b', 'logo'],
       'partitions_full': ['super', 'vendor_boot_a', 'vendor_boot_b', 'logo'],
       'partitions_update': ['super', 'logo'],
@@ -601,6 +619,28 @@ class FakeEngine extends Engine {
     );
   }
 
+  /// What a build and an install need, as the engine works it out: the
+  /// build's downloads and image with 5% to spare; the install's image, the
+  /// partitions unpacked from it and the downloads that are kept.
+  static ({int build, int flash, int need}) _need({
+    int imported = 0,
+    bool deleteDownloads = false,
+  }) {
+    final fresh = downloadsBytes - imported;
+    final build = fresh + imageBytes;
+    final buildNeed = build + build ~/ 20;
+    final flashNeed =
+        imageBytes +
+        imageBytes +
+        imageBytes ~/ 20 +
+        (deleteDownloads ? 0 : fresh);
+    return (
+      build: buildNeed,
+      flash: flashNeed,
+      need: max(buildNeed, flashNeed),
+    );
+  }
+
   @override
   Future<SpaceInfo> space({
     required String device,
@@ -614,21 +654,20 @@ class FakeEngine extends Engine {
       '${imports.isEmpty ? '' : ' import ${imports.join(' ')}'}',
     );
     await _tick();
-    // Picked files aren't downloaded, so they aren't counted.
-    final downloads = imports.isEmpty ? downloadsBytes : 0;
-    final need = buildNeed - (deleteDownloads ? downloads : 0);
-    final reason = spaceReason;
-    if (reason != null) {
-      return SpaceInfo(need: 0, free: 0, ok: false, reason: reason);
-    }
+    // Picked files stand in for the Thimsy package, used where they are.
+    final imported = imports.isEmpty ? 0 : packageBytes;
+    final n = _need(imported: imported, deleteDownloads: deleteDownloads);
+    final reason =
+        spaceReason ?? (freeBytes >= n.need ? null : 'not_enough_space');
     return SpaceInfo(
-      need: need,
-      free: freeBytes,
-      ok: freeBytes >= need,
-      buildNeed: need,
-      flashNeed: flashNeed,
-      downloads: downloads,
-      reason: freeBytes >= need ? null : 'not_enough_space',
+      need: n.need,
+      free: reason == 'probe_failed' ? 0 : freeBytes,
+      ok: reason == null,
+      buildNeed: n.build,
+      flashNeed: n.flash,
+      downloads: downloadsBytes,
+      imported: imported,
+      reason: reason,
     );
   }
 
@@ -656,17 +695,30 @@ class FakeEngine extends Engine {
                 .trim(),
     );
     await _tick();
-    if (dryRun) {
-      return ResultEvent(true, {
-        'type': 'result',
-        'ok': true,
-        'items': [
-          for (final i in cleanable) {...i, 'path': full(i)},
-        ],
-        'freed': 0,
-      });
-    }
-    final failure = cleanFailure;
+    // What was there before cleaning, whatever was chosen.
+    final items = [
+      for (final i in cleanable) {...i, 'path': full(i)},
+    ];
+    ResultEvent result(int freed) => ResultEvent(true, {
+      'type': 'result',
+      'ok': true,
+      'items': items,
+      'freed': freed,
+    });
+    if (dryRun) return result(0);
+    final unknown = paths
+        .where((p) => !items.any((i) => i['path'] == p))
+        .firstOrNull;
+    final failure =
+        cleanFailure ??
+        (unknown == null
+            ? null
+            : ErrorEvent(
+                code: 'bad_input',
+                message:
+                    '$unknown isn\'t something clean can remove (see clean '
+                    '--dry-run); nothing was removed',
+              ));
     if (failure != null) {
       // What ProcessEngine does with an error and `ok: false`.
       throw EngineException(
@@ -683,12 +735,7 @@ class FakeEngine extends Engine {
       return chosen;
     });
     freeBytes += freed;
-    return ResultEvent(true, {
-      'type': 'result',
-      'ok': true,
-      'items': const [],
-      'freed': freed,
-    });
+    return result(freed);
   }
 
   @override
@@ -724,7 +771,9 @@ class FakeEngine extends Engine {
           'ok': true,
           'job': job,
           'image': '$job/out/Thimsy.pac',
-          'bytes': 7722216910,
+          'bytes': imageBytes,
+          'sha256': 'ab' * 32,
+          'matches_reference': true,
         }),
       ],
       log: _logPath('build', '$device-$profile', workspace: workspace),
@@ -764,7 +813,12 @@ class FakeEngine extends Engine {
             done: i,
             total: 4,
           ),
-        ResultEvent(true, {'type': 'result', 'ok': true, 'files': 60}),
+        const ResultEvent(true, {
+          'type': 'result',
+          'ok': true,
+          'files': 60,
+          'bytes': imageBytes,
+        }),
       ],
       log: _logPath('prepare', _jobName(job), job: job),
     );
@@ -777,78 +831,102 @@ class FakeEngine extends Engine {
     FlashMode mode = FlashMode.full,
   }) {
     calls.add('flash ${mode.name}${dryRun ? ' dry' : ''}');
-    final device = _deviceFromJob(job);
+    final hostError = _hostError(_deviceFromJob(job));
     final log = _logPath('flash', _jobName(job), job: job);
-    if (flashSpaceFailures > 0) {
-      flashSpaceFailures--;
+    if (dryRun) {
       return _script(
         () => [
-          const StageEvent('check', 'Checking the image'),
-          const ErrorEvent(
-            code: 'not_enough_space',
-            message:
-                'Not enough free space to prepare the partitions: needs '
-                '7.7 GB, 2.0 GB available.',
-            hint: 'Free up space on the workspace drive.',
-          ),
-          ResultEvent(false, {'type': 'result', 'ok': false}),
+          const StageEvent('check', 'Checking the build'),
+          if (hostError != null)
+            LogEvent('warn', '${hostError.message} (dry run continues)'),
+          const LogEvent('info', 'Dry run: $_flashCommand'),
+          const ResultEvent(true, {
+            'type': 'result',
+            'ok': true,
+            'backup': null,
+            'commands': [_flashCommand],
+          }),
         ],
         log: log,
       );
     }
-    if (flashErrors.isNotEmpty) {
-      final error = flashErrors.removeAt(0);
+    final events = <EngineEvent>[
+      const StageEvent('check', 'Checking the build'),
+      const StageEvent('driver', 'Checking the USB driver'),
+      const StageEvent('prepare', 'Preparing the partitions'),
+      const StageEvent('wait_device', 'Connect the device in download mode'),
+      const PromptEvent(
+        id: 'enter_download_mode',
+        title: 'Hold Back and plug in the cable',
+        body: 'Keep holding until installation starts.',
+      ),
+      const StageEvent('flash', 'Installing Thimsy'),
+      for (var i = 1; i <= 4; i++)
+        ProgressEvent(stage: 'flash', label: 'super', done: i, total: 4),
+      const StageEvent('reboot', 'Restarting'),
+    ];
+    final error = hostError ?? _nextFlashError();
+    if (error != null) {
+      final stage = _failsIn[error.code] ?? 'check';
+      final at = events.indexWhere((e) => e is StageEvent && e.stage == stage);
       return _script(
         () => [
-          const StageEvent('check', 'Checking the image'),
+          // The prompt too, when it's the device that never came.
+          ...events.take(stage == 'wait_device' ? at + 2 : at + 1),
           error,
-          ResultEvent(false, {'type': 'result', 'ok': false}),
-        ],
-        log: log,
-      );
-    }
-    final hostErr = _hostError(device);
-    if (hostErr != null) {
-      return _script(
-        () => [
-          hostErr,
-          ResultEvent(false, {'type': 'result', 'ok': false}),
+          const ResultEvent(false, {'type': 'result', 'ok': false}),
         ],
         log: log,
       );
     }
     return _script(
       () => [
-        const StageEvent('check', 'Checking the image'),
-        const StageEvent('driver', 'Checking the USB driver'),
-        const StageEvent('prepare', 'Preparing the partitions'),
-        const StageEvent('wait_device', 'Connect the device in download mode'),
-        const PromptEvent(
-          id: 'enter_download_mode',
-          title: 'Hold Back and plug in the cable',
-          body: 'Keep holding until installation starts.',
-        ),
-        const StageEvent('flash', 'Installing Thimsy'),
-        for (var i = 1; i <= 4; i++)
-          ProgressEvent(stage: 'flash', label: 'super', done: i, total: 4),
-        const StageEvent('reboot', 'Restarting'),
+        ...events,
         ResultEvent(true, {
           'type': 'result',
           'ok': true,
-          'backup': '$job/backup',
+          'backup': '$job/backup/run-20261110-081500',
+          'commands': const [_flashCommand],
         }),
       ],
       log: log,
     );
   }
 
+  static const _flashCommand = 'spd_dump --wait 300 write_part super super.img';
+
+  /// The stage a real flash is in when it finds each of these (see
+  /// docs/protocol-samples/error-*.jsonl); anything else, in its check.
+  static const _failsIn = {
+    'not_enough_space': 'prepare',
+    'device_not_found': 'wait_device',
+    'wrong_device': 'flash',
+    'full_install_needed': 'flash',
+    'tool_failed': 'flash',
+  };
+
+  ErrorEvent? _nextFlashError() {
+    if (flashSpaceFailures > 0) {
+      flashSpaceFailures--;
+      return const ErrorEvent(
+        code: 'not_enough_space',
+        message:
+            'Not enough free space to prepare the partitions: needs '
+            '7.7 GB, 2.0 GB available.',
+        hint: 'Free up space on the workspace drive.',
+      );
+    }
+    return flashErrors.isEmpty ? null : flashErrors.removeAt(0);
+  }
+
+  /// The device of a job folder (`<device>-<profile>`).
   String _deviceFromJob(String job) {
-    final name = job.split(RegExp(r'[\\/]')).last;
+    final name = _jobName(job);
     for (final d in (_catalogJson['devices'] as List)) {
       final id = (d as Map)['id'] as String;
-      if (name.startsWith(id)) return id;
+      if (name.startsWith('$id-')) return id;
     }
-    return 'anbernic-rg-cube';
+    throw ArgumentError.value(job, 'job', 'not one of the fake devices');
   }
 
   @override
@@ -1016,12 +1094,13 @@ class FakeEngine extends Engine {
     storageFailure = null;
     return _script(
       () => [
-        const StageEvent('storage_layout', 'Preparing storage'),
-        const StageEvent('storage_copy', 'Preparing storage'),
+        // Refused before anything on the card changes.
         if (failure != null) ...[
           failure,
           ResultEvent(false, {'type': 'result', 'ok': false}),
-        ] else
+        ] else ...[
+          const StageEvent('storage_layout', 'Preparing storage'),
+          const StageEvent('storage_copy', 'Preparing storage'),
           ResultEvent(true, {
             'type': 'result',
             'ok': true,
@@ -1034,6 +1113,7 @@ class FakeEngine extends Engine {
             'failed': storageFailed,
             'unplaced': ['mystery.zip'],
           }),
+        ],
       ],
       log: dryRun ? null : _logPath('storage', ''),
     );
@@ -1072,14 +1152,19 @@ class FakeEngine extends Engine {
   }
 }
 
+/// Ends like a real run: one that is cancelled before its result says so
+/// and fails.
 class _FakeRun implements EngineRun {
   final StreamController<EngineEvent> _out = StreamController();
-  StreamSubscription<EngineEvent>? _sub;
-  bool _closed = false;
+  late final StreamSubscription<EngineEvent> _sub;
+  bool _sawResult = false;
 
   _FakeRun(Stream<EngineEvent> Function() source, {bool keepOpen = false}) {
     _sub = source().listen(
-      _out.add,
+      (e) {
+        if (e is ResultEvent) _sawResult = true;
+        _out.add(e);
+      },
       onDone: () {
         if (!keepOpen) _close();
       },
@@ -1087,9 +1172,7 @@ class _FakeRun implements EngineRun {
   }
 
   void _close() {
-    if (_closed) return;
-    _closed = true;
-    _out.close();
+    if (!_out.isClosed) _out.close();
   }
 
   @override
@@ -1097,7 +1180,11 @@ class _FakeRun implements EngineRun {
 
   @override
   Future<void> cancel() async {
-    await _sub?.cancel();
+    await _sub.cancel();
+    if (!_sawResult && !_out.isClosed) {
+      _out.add(const ErrorEvent(code: 'cancelled', message: '', local: true));
+      _out.add(const ResultEvent(false, {'type': 'result', 'ok': false}));
+    }
     _close();
   }
 }

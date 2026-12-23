@@ -361,6 +361,8 @@ void main() {
         engine.calls,
         contains('space /ws import /dl/rg.tar.001 /dl/rg.tar.002'),
       );
+      // Only what is still downloaded can be deleted afterwards.
+      expect(find.textContaining('saves about 2.6 GB'), findsOneWidget);
       // The build-time check (Start build) passes them too.
       engine.calls.clear();
       await tap(tester, key('start-build'));
@@ -379,7 +381,7 @@ void main() {
     testWidgets('space dialog → clean scratch → Check again starts the build', (
       tester,
     ) async {
-      // 15 GB free, 19 GB needed; the scratch folder holds 5.9 GB.
+      // 15 GB free, 20.5 GB needed; the scratch folder holds 5.9 GB.
       final engine = FakeEngine(step: Duration.zero, freeBytes: 15000000000);
       await start(tester, engine);
       await toBuildStep(tester);

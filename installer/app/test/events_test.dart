@@ -138,5 +138,19 @@ void main() {
       expect(plan.guides.unlock.single.link, 'https://x');
       expect(plan.guides.firstBoot, isEmpty);
     });
+
+    test('space: files the user picked are not downloads to delete', () {
+      SpaceInfo space(int imported) => SpaceInfo.fromJson({
+        'type': 'space',
+        'ok': true,
+        'need': 20,
+        'free': 50,
+        'downloads': 10,
+        'imported': imported,
+      });
+      expect(space(0).deletableDownloads, 10);
+      expect(space(4).deletableDownloads, 6);
+      expect(space(10).deletableDownloads, 0);
+    });
   });
 }

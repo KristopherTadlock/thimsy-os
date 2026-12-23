@@ -338,7 +338,7 @@ void main() {
 
   testWidgets('dry run without a device', (tester) async {
     final engine = FakeEngine(step: Duration.zero, detectDevice: 'other');
-    await start(tester, engine);
+    final s = await start(tester, engine);
     await pickAndBuild(tester, 'anbernic-rg-cube');
     await tap(tester, key('backed-up'));
     await next(tester);
@@ -351,6 +351,8 @@ void main() {
     await tap(tester, key('confirm-install-yes'));
     expect(engine.calls, contains('flash full dry'));
     expect(find.text('Dry run complete'), findsOneWidget);
+    // Only the build was checked: nothing asked for the device.
+    expect(s.flashRun.stage, 'check');
 
     // A dry run can't turn into a real install from the install screen:
     // no switch there, and "Run again" repeats the dry run.
@@ -468,7 +470,7 @@ void main() {
         find.descendant(
           of: key('space-notice'),
           matching: find.textContaining(
-            'needs 19.0 GB, 5.0 GB available on D:',
+            'needs 20.5 GB, 5.0 GB available on D:',
           ),
         ),
         findsOneWidget,
@@ -480,7 +482,7 @@ void main() {
         find.descendant(
           of: key('space-dialog'),
           matching: find.text(
-            'Not enough free space: needs 19.0 GB, 5.0 GB available on D:. '
+            'Not enough free space: needs 20.5 GB, 5.0 GB available on D:. '
             'Choose another folder or free up space.',
           ),
         ),
@@ -537,7 +539,7 @@ void main() {
       await next(tester);
       await tester.enterText(key('workspace-field'), '/ws');
       await tester.pumpAndSettle();
-      expect(find.textContaining('saves about 2.7 GB'), findsOneWidget);
+      expect(find.textContaining('saves about 4.6 GB'), findsOneWidget);
       await tap(tester, key('delete-downloads'));
       expect(engine.calls, contains('space /ws delete'));
       await tap(tester, key('start-build'));
