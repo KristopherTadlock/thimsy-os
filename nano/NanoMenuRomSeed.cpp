@@ -163,6 +163,8 @@ bool readRecord(const char* file, std::string* out) {
 void addToRecord(const char* file, const std::string& lines) {
     std::string all;
     if (lines.empty()) return;
+    // The home and the overlay each add to it: one at a time, so neither writes over the other's lines.
+    nanora::RaConfigLock lock;
     bool ok = readRecord(file, &all);
     if (!all.empty() && all.back() != '\n') all += '\n';
     ok = ok && atomicfile::writeFile(file, all + lines, 0644, atomicfile::Sync::Folder);

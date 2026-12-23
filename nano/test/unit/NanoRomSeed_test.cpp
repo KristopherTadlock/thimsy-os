@@ -2034,3 +2034,111 @@ TEST(RomSeedPlan, YabaGetsTheSaturnFolders) {
     EXPECT_EQ("1A2B-3C4D", y->folders[0].volume);
     EXPECT_EQ("Roms/Sega Saturn", y->folders[0].rel);
 }
+
+// ---- PR 160 round six ----
+
+// The app's data was cleared (or it was installed again) and the app, or a first-run hook, made its settings
+// file before Nano looked: it holds no folder setting and no grant, so the folders are offered again. A list
+// the user emptied keeps the setting, and stays empty; so does one while a folder is still granted.
+TEST(RomSeedSync, SettingsAnAppMadeAfreshGetTheFoldersAgain) {
+    Disk d;
+    d.record = true;
+    d.grantState = true;
+    d.installed = {"com.armsx2"};
+    d.files[kArmsx2File] = prefsWith("");
+    const std::vector<Seed> seeds = {twoSeeds()[0]};
+    std::vector<Report> r = sync(d.env(), seeds);
+    ASSERT_EQ((int)Outcome::kSeeded, (int)r[0].outcome) << r[0].note;
+    const std::string fresh = prefsWith("    <boolean name=\"setupComplete\" value=\"true\" />\n");
+    // The setting gone, the grant still held: not a new app; nothing is offered.
+    d.files[kArmsx2File] = fresh;
+    r = sync(d.env(), seeds);
+    EXPECT_EQ((int)Outcome::kUnchanged, (int)r[0].outcome) << r[0].note;
+    EXPECT_EQ(fresh, d.files[kArmsx2File]);
+    // The user emptied the list: it stays so, granted or not.
+    d.granted.clear();
+    const std::string emptied = prefsWith("    <string name=\"romsDirs\">[]</string>\n");
+    d.files[kArmsx2File] = emptied;
+    r = sync(d.env(), seeds);
+    EXPECT_EQ((int)Outcome::kUnchanged, (int)r[0].outcome) << r[0].note;
+    EXPECT_EQ(emptied, d.files[kArmsx2File]);
+    // Data cleared: no setting, no grant.
+    d.files[kArmsx2File] = fresh;
+    r = sync(d.env(), seeds);
+    EXPECT_EQ((int)Outcome::kSeeded, (int)r[0].outcome) << r[0].note;
+    EXPECT_NE(std::string::npos, d.files[kArmsx2File].find("Sony%20Playstation%202"));
+    EXPECT_NE(std::string::npos, d.files[kArmsx2File].find("setupComplete"));
+    EXPECT_EQ(1u, d.granted.count("com.armsx2|" + kPs2));
+}
+
+// YabaSanshiro 2's data cleared, and Nano's BIOS setup wrote its settings first: the folders come back. The list
+// emptied in the app ("") stays empty.
+TEST(RomSeedSync, YabaSettingsMadeByTheBiosSetupGetTheFoldersAgain) {
+    Disk d;
+    d.record = true;
+    d.installed = {kYaba2Pkg};
+    const std::vector<Seed> seeds = {{kYaba2Pkg, {F("primary", "ROMs/saturn")}}};
+    std::vector<Report> r = sync(d.env(), seeds);
+    ASSERT_EQ((int)Outcome::kSeeded, (int)r[0].outcome) << r[0].note;
+    const std::string emptied = prefsWith("    <string name=\"pref_game_directory\"></string>\n");
+    d.files[kYabaFile] = emptied;
+    r = sync(d.env(), seeds);
+    EXPECT_EQ((int)Outcome::kUnchanged, (int)r[0].outcome) << r[0].note;
+    EXPECT_EQ(emptied, d.files[kYabaFile]);
+    d.files[kYabaFile] = prefsWith("    <string name=\"pref_bios_type\">file</string>\n");
+    r = sync(d.env(), seeds);
+    EXPECT_EQ((int)Outcome::kSeeded, (int)r[0].outcome) << r[0].note;
+    EXPECT_NE(std::string::npos, d.files[kYabaFile].find("/storage/emulated/0/ROMs/saturn;"));
+    EXPECT_NE(std::string::npos, d.files[kYabaFile].find("pref_bios_type"));
+}
+
+// A byte order mark before the first section (an editor on a PC adds one): the section is found, never written a
+// second time, which would override the user's folders.
+TEST(RomSeedWriters, AByteOrderMarkHidesNoSection) {
+    const std::string bom = "\xEF\xBB\xBF";
+    EXPECT_EQ(bom + "[General]\nISOPath0 = " + kGc + "\nISOPath1 = " + kWii + "\nISOPaths = 2\n",
+              merged(mergeDolphin, bom + "[General]\nISOPath0 = " + kGc + "\nISOPaths = 1\n", {kGc, kWii}, Result::kMerged));
+    merged(mergeFlycast, bom + "[config]\nDreamcast.ContentPath = /storage/emulated/0/Mine\n", {"/storage/emulated/0/ROMs/dc"},
+           Result::kUnchanged);
+}
+
+// Android writes no comment in a settings file; one that has some was edited by hand and is left alone.
+TEST(RomSeedWriters, ASettingsFileWithACommentIsLeftAlone) {
+    merged(mergeArmsx2, prefsWith("    <!-- <string name=\"romsDirs\">[]</string> -->\n"), {kPs2}, Result::kSkip);
+}
+
+// A folder name that is no UTF-8 (a card written by an old system) never goes into an emulator's settings.
+TEST(RomSeedFolders, ANameThatIsNotUtf8IsRefused) {
+    Folder f;
+    EXPECT_TRUE(folderOf("/sdcard/Roms/Pok\xC3\xA9mon", &f));
+    EXPECT_TRUE(folderOf("/sdcard/Roms/\xE3\x82\xB2\xE3\x83\xBC\xE3\x83\xA0", &f));
+    EXPECT_TRUE(folderOf("/sdcard/Roms/\xF0\x9F\x8E\xAE", &f));
+    for (const char* p : {"/sdcard/Roms/Pok\xE9mon", "/sdcard/Roms/x\xC3", "/sdcard/Roms/\xC0\xAF", "/sdcard/Roms/\xE0\x80\xAF",
+                          "/sdcard/Roms/\xED\xA0\x80", "/sdcard/Roms/\xF5\x80\x80\x80", "/sdcard/\x80/x"})
+        EXPECT_FALSE(folderOf(p, &f)) << p;
+}
+
+// Long runs of '/' and '&' cost no more than their length.
+TEST(RomSeedFolders, LongRunsAreReadInOneGo) {
+    const std::string slashes(300000, '/');
+    EXPECT_EQ("primary:roms", sameFolderKey(std::string(kTree) + "primary%3A" + slashes + "Roms" + slashes));
+    EXPECT_EQ("primary:", sameFolderKey(std::string(kTree) + "primary%3A" + slashes));
+    merged(mergeAzahar, prefsWith("    <string name=\"game_path\">" + std::string(300000, '&') + "</string>\n"), {kPs2},
+           Result::kUnchanged);
+}
+
+// ES-DE's other systems of the same emulators.
+TEST(RomSeedSeeders, JapaneseSaturnAndTriforce) {
+    EXPECT_EQ((std::vector<std::string>{kRetroarchPkg, kYaba2Pkg}), seedersFor({"saturnjp"}, kRetroarchPkg, true));
+    EXPECT_EQ((std::vector<std::string>{"org.dolphinemu.dolphinemu"}), seedersFor({"triforce"}, "", false));
+}
+
+// A system whose folder is the ROMs folder itself: RetroArch starts there, never in the folder above it.
+TEST(RomSeedPlan, RetroArchGetsARomsFolderThatIsASystemsOwn) {
+    const std::vector<Seed> seeds =
+        planFor("/storage/emulated/0/Games/Roms", {{"psx", kRetroarchPkg, {"/storage/emulated/0/Games/Roms"}}});
+    const Seed* ra = seedOf(seeds, kRetroarchPkg);
+    ASSERT_NE(nullptr, ra);
+    ASSERT_EQ(1u, ra->folders.size());
+    EXPECT_EQ("Games/Roms", ra->folders[0].rel);
+}

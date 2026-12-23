@@ -417,7 +417,7 @@ class RomSeedSeedlessAndYaba(util.TestCase):
         header, engine, glue = shipped(self, "NanoRomSeed.h", "NanoRomSeed.cpp", "NanoMenuRomSeed.cpp")
         self.assertIn('inline constexpr const char* kYaba2Pkg = "org.devmiyax.yabasanshioro2";', header)
         self.assertIn("inline constexpr int kYaba2VersionCode = 372;", header)
-        self.assertIn("{kYaba2Pkg, {\"saturn\"}},", engine)
+        self.assertIn("{kYaba2Pkg, {\"saturn\", \"saturnjp\"}},", engine)
         self.assertIn("mergeSeedless, nullptr, false, false, true},", engine)
         self.assertIn("true, kYaba2VersionCode},", engine)   # the note's path is the seam's (SYNC54 slice 2)
         self.assertIn("env.versionNoteOf", glue)
