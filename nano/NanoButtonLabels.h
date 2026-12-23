@@ -42,6 +42,8 @@ namespace labels {
 
 constexpr size_t kMaxLabelChars = 24;                  // Unicode characters (owner question Q10)
 constexpr size_t kMaxFileBytes = 4u << 20;             // the labels file is read whole, at map open
+// The values in it (each about 100 bytes in memory): more than a file Nano wrote of that size can hold.
+constexpr size_t kMaxFileValues = kMaxFileBytes / 16;
 constexpr const char* kInternalPath = "/data/system/nano_button_labels.json";
 constexpr const char* kEsdeRel = "nano/button_labels.json";   // under the ES-DE folder (store mode)
 constexpr const char* kEsdeProp = "persist.gammaos.nano.esde.dir";

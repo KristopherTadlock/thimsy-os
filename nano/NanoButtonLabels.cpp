@@ -277,7 +277,7 @@ namespace {
 
 // The file's root, checked: an object whose "items" (when there) is an array. *version its version.
 bool parseRoot(const std::string& text, njson::Value* root, int* version) {
-    if (!njson::parse(text, root) || !root->isObject()) return false;
+    if (!njson::parse(text, root, kMaxFileValues) || !root->isObject()) return false;
     const njson::Value* items = root->find("items");
     if (items && !items->isArray()) return false;
     *version = root->getInt("version", 1);
@@ -370,12 +370,13 @@ Status applyEdit(const std::string& text, bool exists, const Edit& e, std::strin
     if (e.resetGame) {
         labels.obj.clear();
     } else if (!e.control.empty()) {
-        for (const auto& id : e.alsoRemove) {
-            if (id.empty() || id == e.control) continue;
-            auto gone = std::find_if(labels.obj.begin(), labels.obj.end(),
-                                     [&](const std::pair<std::string, njson::Value>& kv) { return kv.first == id; });
-            if (gone != labels.obj.end()) labels.obj.erase(gone);
-        }
+        std::set<std::string> gone(e.alsoRemove.begin(), e.alsoRemove.end());
+        gone.erase(e.control);
+        gone.erase(std::string());
+        if (!gone.empty())
+            labels.obj.erase(std::remove_if(labels.obj.begin(), labels.obj.end(),
+                                            [&](const std::pair<std::string, njson::Value>& kv) { return gone.count(kv.first) != 0; }),
+                             labels.obj.end());
         auto it = std::find_if(labels.obj.begin(), labels.obj.end(),
                                [&](const std::pair<std::string, njson::Value>& kv) { return kv.first == e.control; });
         if (label.empty()) {
@@ -418,6 +419,7 @@ Status writeEdit(const std::string& path, const Edit& e) {
     const Status s = applyEdit(text, exists, e, &next);
     if (s != Status::kOk) return s;
     if (exists ? next == text : next.empty()) return Status::kOk;   // nothing changed: nothing written
+    if (next.size() > kMaxFileBytes) return Status::kIoError;       // it could not be read again
     // The card's nano/ folder may not be there yet (a library moved before this file existed).
     const std::string dir = path.substr(0, path.find_last_of('/'));
     if (!dir.empty() && endsWith(dir, "/nano")) mkdir(dir.c_str(), 0775);
@@ -467,9 +469,9 @@ bool userLabelFromGroup(const LabelMap& user, const std::string& control, const 
 std::vector<std::string> clearFor(const LabelMap& user, const std::string& control,
                                   const std::vector<std::string>& aliases, bool reset) {
     std::vector<std::string> out;
+    std::set<std::string> seen;
     auto add = [&](const std::string& k) {
-        if (!k.empty() && k != control && user.count(k) && std::find(out.begin(), out.end(), k) == out.end())
-            out.push_back(k);
+        if (!k.empty() && k != control && user.count(k) && seen.insert(k).second) out.push_back(k);
     };
     for (const auto& a : aliases) add(a);
     // A folded row: its id is the group of others.
