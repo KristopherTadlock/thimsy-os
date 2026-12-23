@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import os
 import shutil
+import stat
 import sys
 import tempfile
 
@@ -63,8 +64,22 @@ def _git_dir(repo: str) -> str:
     return d if os.path.isdir(d) else repo
 
 
+def _remove_cache(path: str) -> None:
+    def writable(func, p, _exc):  # git's pack files are read-only, which stops Windows
+        os.chmod(p, stat.S_IWRITE)
+        func(p)
+    shutil.rmtree(path, onerror=writable)
+
+
 def fetch_from_cache(cache: Cache, src: str, base: str) -> None:
     src_objects = _objects_dir(src)
+    # Before anything is removed or made: a wrong folder must not cost the cache there is.
+    if cache.exists() and os.path.samefile(src_objects, _objects_dir(cache.path)):
+        raise NanoTreeError("%s is this checkout's own cache" % src)
+    if not Cache(src).has_commit(base):
+        raise NanoTreeError("%s does not hold the base commit %s" % (src, base))
+    if cache.exists():
+        _remove_cache(cache.path)
     init_cache(cache.path)
     dest_objects = os.path.join(cache.git_dir, "objects")
     os.makedirs(os.path.join(dest_objects, "info"), exist_ok=True)
@@ -140,8 +155,6 @@ def cmd_fetch(args) -> int:
     if args.from_cache:
         if cache.exists() and not args.force:
             raise NanoTreeError("%s already exists; pass --force to make it again" % cache.path)
-        if cache.exists():
-            shutil.rmtree(cache.path)
         fetch_from_cache(cache, os.path.abspath(args.from_cache), base)
     else:
         fetch_network(cache, cfg, base, offline=args.offline or os.environ.get("NANO_TREE_OFFLINE") == "1")

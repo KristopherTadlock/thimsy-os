@@ -588,6 +588,35 @@ class Regen(Base):
         self.assertEqual(self.tool("regen", "--force")[0], 0)
         self.assertEqual(self.patch(), self.u.p0)
 
+    def test_import_tree_again(self):
+        """An import over a nano/ in use: work git has no copy of is never overwritten or removed, a
+        folder that is not Nano's is refused, and an asset deleted in the AOSP tree is deleted."""
+        self.make_fork()
+        applied = self.u.applied(self.u.p1_commit, os.path.join(self.top, "again%d" % self.n))
+        for rel in ("a.cpp", "keep.h", "n2.cpp"):   # changed there, deleted there, new there
+            with self.subTest(rel=rel):
+                write(self.nano(rel), b"not in git\n")
+                rc, out, err = self.tool("import-tree", applied)
+                self.assertEqual(rc, 1)
+                self.assertIn("untracked files that the import would overwrite or remove (%s)" % rel, err)
+                self.assertEqual(read(self.nano(rel)), b"not in git\n")
+                self.g("clean", "-qfd", "--", "nano")
+                self.g("checkout", "-q", "--", "nano")
+        write(self.nano("mine.h"), b"nothing to do with the import\n")
+        rc, out, err = self.tool("import-tree", os.path.dirname(applied))
+        self.assertEqual(rc, 1)
+        self.assertIn("no Android.bp", err)
+        self.assertTrue(os.path.isfile(self.nano("a.cpp")))
+        os.remove(os.path.join(applied, "ps3xmb", "icons", "y.png"))
+        self.tool("import-tree", applied)
+        self.assertEqual(Upstream.load(self.f).deleted, ["ps3xmb/icons/y.png"])
+        self.assertIn(b"line8 nano144", read(self.nano("a.cpp")))
+        self.assertFalse(os.path.exists(self.nano("keep.h")))
+        self.assertTrue(os.path.isfile(self.nano("mine.h")))
+        self.assertEqual(self.tool("regen")[0], 0)
+        gone = [s.path for s in Patch.parse(self.patch()).sections if s.deleted]
+        self.assertIn(NANO + "/ps3xmb/icons/y.png", gone)
+
     def test_compose_and_export(self):
         self.make_fork()
         out = os.path.join(self.top, "composed%d" % self.n)
@@ -631,6 +660,16 @@ class Regen(Base):
         self.assertEqual(self.tool("regen", "--check")[0], 0)
         rc, out, err = self.tool("fetch", "--offline")  # complete: nothing to do
         self.assertEqual(rc, 0, err)
+        # --force remakes the cache only once the new source is known to be good.
+        for src, why in ((self.f, "does not hold the base commit"), (self.top, "is not a git repository"),
+                         (cache, "own cache")):
+            rc, out, err = self.tool("fetch", "--force", "--from-cache", src)
+            self.assertEqual(rc, 1)
+            self.assertIn(why, err)
+            self.assertEqual(self.tool("fetch", "--offline")[0], 0)
+        rc, out, err = self.tool("fetch", "--force", "--from-cache", self.u.dir)
+        self.assertEqual(rc, 0, err)
+        self.assertTrue(os.path.isfile(os.path.join(cache, ".git", "objects", "info", "alternates")))
 
 
 class Imports(Base):
@@ -988,7 +1027,7 @@ class Imports(Base):
 
     def test_import_base(self):
         self.make_fork()
-        rc, out, err = self.tool("import-base", self.u.base2)
+        rc, out, err = self.tool("import-base", self.u.base2[:12])   # recorded in full all the same
         self.assertEqual(rc, 0, err)
         cfg = Upstream.load(self.f)
         self.assertEqual(cfg.base, self.u.base2)

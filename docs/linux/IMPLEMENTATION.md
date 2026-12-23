@@ -121,7 +121,7 @@ That trial used porcelain `git diff` on Windows git, whose output follows user a
 | `import-patch REF` | Three-way import of `nano-144`'s Nano changes into `nano/` (A.5) |
 | `merge-patch` | What the merge driver runs (A.5) |
 | `import-base NEW` | Moves `nano/` to a new GammaOS base (A.5) |
-| `import-tree DIR` | Copies an applied AOSP folder (the developer's `frameworks/base/cmds/gammaos-nano`) into `nano/` under the A.2 rule, with modes, skipping paths `git check-ignore` matches; the path for changes made in the AOSP tree |
+| `import-tree DIR` | Copies an applied AOSP folder (the developer's `frameworks/base/cmds/gammaos-nano`) into `nano/` under the A.2 rule, with modes, skipping paths `git check-ignore` matches; refuses to overwrite or remove unstaged or untracked work in `nano/`, and records base assets the folder no longer has in `upstream.json`'s `deleted`; the path for changes made in the AOSP tree |
 | `install-driver` | Writes the merge drivers' lines into `.git/config` (`nanopatch` for the patch, `nanoblock` for `block.sha256`; git does not version them); `status` warns when they are missing |
 | `merge-block` | What the `nanoblock` driver runs for `block.sha256` (A.5) |
 | `export-assets OUT` | Installs Nano's runtime assets the way `Android.bp`'s `prebuilt_etc` modules do (`srcs` globs to `sub_dir`), from the composed tree, for the Linux image and the host E2E root |

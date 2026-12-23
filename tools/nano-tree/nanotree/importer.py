@@ -224,10 +224,29 @@ def check_files(layout: Layout, cfg: Upstream, fork: Fork, cache: Optional[Cache
 # import-tree
 
 
+def _work_in_the_way(layout: Layout, cfg: Upstream, fork: Fork, src: str, keep: set) -> List[str]:
+    """The nano/ files whose content is only in the working tree (git has no copy) and which an
+    import of SRC, taking the files KEEP from it, would overwrite or remove."""
+    lost = []
+    tracked = tracked_entries(fork)
+    for rel in _unstaged_nano(fork, cfg):
+        path = os.path.join(layout.nano, *rel.split("/"))
+        if not os.path.isfile(path):
+            continue
+        if rel in keep:
+            with open(path, "rb") as f, open(os.path.join(src, *rel.split("/")), "rb") as g:
+                if f.read() != g.read():
+                    lost.append(rel)
+        elif rel in tracked:
+            lost.append(rel)
+    return lost
+
+
 def import_tree(layout: Layout, cfg: Upstream, fork: Fork, cache: Cache, src: str, log=print) -> int:
     src = os.path.abspath(src)
-    if not os.path.isdir(src):
-        raise NanoTreeError("%s is not a directory" % src)
+    if not os.path.isfile(os.path.join(src, "Android.bp")):
+        # Any other folder would be copied into nano/ whole, and nano/'s own files removed.
+        raise NanoTreeError("%s is not an applied Nano folder (it has no Android.bp)" % src)
     if not cache.has_commit(cfg.base):
         raise NanoTreeError("the cache lacks the base commit %s: run nano_tree.py fetch" % cfg.base)
     cache.alternates = [fork.objects_dir()]
@@ -246,6 +265,7 @@ def import_tree(layout: Layout, cfg: Upstream, fork: Fork, cache: Cache, src: st
                 continue
             files.append(rel)
     files.sort()
+    present = set(files)
     ignored = {p[len("nano/"):] for p in fork.ignored(["nano/" + r for r in files])}
     for r in sorted(ignored):
         log("import-tree: skipped (ignored): %s" % r)
@@ -254,6 +274,11 @@ def import_tree(layout: Layout, cfg: Upstream, fork: Fork, cache: Cache, src: st
     ids = dict(zip(assets, cache.hash_files([os.path.join(src, *r.split("/")) for r in assets])))
     keep = [r for r in files if not cfg.is_asset(r) or base_tree.get(r, ("", ""))[1] != ids[r]]
     tracked = tracked_entries(fork)
+    lost = _work_in_the_way(layout, cfg, fork, src, set(keep))
+    if lost:
+        raise NanoTreeError("nano/ has unstaged changes or untracked files that the import would overwrite "
+                            "or remove (%s%s); stage, commit or stash them, then import again"
+                            % (", ".join(lost[:5]), ", ..." if len(lost) > 5 else ""))
     patch_modes = {}
     for s in Patch.parse(layout.read_patch()).block_sections(cfg.prefix):
         m = s.new_mode()
@@ -293,6 +318,12 @@ def import_tree(layout: Layout, cfg: Upstream, fork: Fork, cache: Cache, src: st
             _prune_dirs(layout.nano, os.path.dirname(dp))
         touched.append(rel)
         log("import-tree: removed %s" % rel)
+    deleted = sorted(r for r in base_tree if cfg.is_asset(r) and r not in present)
+    if deleted != sorted(cfg.deleted):
+        for rel in sorted(set(deleted) - set(cfg.deleted)):
+            log("import-tree: the base's %s is deleted (upstream.json \"deleted\")" % rel)
+        cfg.deleted = deleted
+        cfg.save()
     stage(fork, touched, modes)
     log("import-tree: %d files from %s (%d assets that differ from the base)"
         % (len(keep), src, len([r for r in keep if cfg.is_asset(r)])))
@@ -880,6 +911,7 @@ def import_base(layout: Layout, cfg: Upstream, fork: Fork, cache: Cache, new: st
     from .regen import regen
     if not cache.has_commit(new):
         raise NanoTreeError("the cache lacks %s: run `nano_tree.py fetch --base %s` first" % (new, new))
+    new = cache.git("rev-parse", "--verify", new).decode().strip()  # upstream.json holds the full id
     cache.alternates = [fork.objects_dir()]
     old_tree = cache.ls_tree("%s:%s" % (cfg.base, cfg.path))
     new_tree = cache.ls_tree("%s:%s" % (new, cfg.path))
