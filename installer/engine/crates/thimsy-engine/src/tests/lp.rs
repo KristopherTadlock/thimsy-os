@@ -128,6 +128,11 @@ fn replace_and_extract_across_two_extents_inside_a_container() {
         out[data.len()..].iter().all(|&b| b == 0),
         "tail zero-filled"
     );
+    // One byte more than it holds: refused before anything is written.
+    let big = vec![1u8; (4 * MIB + 1) as usize];
+    let res = s.replace("system_a", &mut &big[..], big.len() as u64, &mut |_, _| {});
+    assert!(res.unwrap_err().to_string().contains("system_a holds"));
+    assert!(s.read_partition("system_a").unwrap() == out);
     // odm untouched, container prefix untouched.
     assert!(s.read_partition("odm_a").unwrap().iter().all(|&b| b == 0));
     let mut head = vec![0u8; prefix];
