@@ -667,10 +667,7 @@ pub fn build(cat: &Catalog, opts: &BuildOptions, rep: &Reporter) -> Result<JobRe
     let mut opened = None;
     if let (Some(paths), From::Picked | From::Folder) = (&local, from) {
         let what = describe_package(paths, from, &opts.imports);
-        let p = open(paths, &what).map_err(|e| match from {
-            From::Picked => name_next_part(e, paths),
-            _ => e,
-        })?;
+        let p = open(paths, &what).map_err(|e| name_next_part(e, paths))?;
         opened = Some((p, what));
     }
     let dir = job_dir(&opts.workspace, &d.id, &opts.profile);
@@ -899,7 +896,7 @@ enum From {
     Download,
 }
 
-/// A picked package of numbered parts that is cut short: the part after the
+/// The user's package of numbered parts is cut short: the part after the
 /// last one is named, as it may be missing or still downloading.
 fn name_next_part(mut e: anyhow::Error, paths: &[PathBuf]) -> anyhow::Error {
     if let (Some(next), Some(ee)) = (

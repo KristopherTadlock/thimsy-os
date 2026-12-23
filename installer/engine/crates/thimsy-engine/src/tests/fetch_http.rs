@@ -23,6 +23,11 @@ enum Mode {
     StallAfter(usize),
     /// Resumes are answered from the wrong offset.
     WrongRange,
+    /// Every answer ends after this much, and every other request is
+    /// refused (HTTP 503).
+    Pieces(usize),
+    /// Each version is a whole response, headers included (see [`reply`]).
+    Raw,
 }
 
 /// Serves `data` at any path. Returns the base URL and a request counter.
@@ -92,6 +97,26 @@ fn serve_versions(
                     );
                     s.write_all(head.as_bytes())
                         .and_then(|_| s.write_all(&data))
+                }
+                (Mode::Raw, _) => s.write_all(&data),
+                (Mode::Pieces(_), _) if n % 2 == 1 => s.write_all(
+                    b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                ),
+                (Mode::Pieces(cut), from) => {
+                    let from = from.unwrap_or(0);
+                    let status = match from {
+                        0 => "200 OK",
+                        _ => "206 Partial Content",
+                    };
+                    let head = format!(
+                        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nContent-Range: bytes {from}-{}/{}\r\nConnection: close\r\n\r\n",
+                        data.len() - from,
+                        data.len() - 1,
+                        data.len()
+                    );
+                    let end = data.len().min(from + cut);
+                    s.write_all(head.as_bytes())
+                        .and_then(|_| s.write_all(&data[from..end]))
                 }
                 (Mode::NotFound, _) => s.write_all(
                     b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
@@ -374,4 +399,153 @@ fn a_missing_package_is_a_download_failure_with_the_catalogs_note() {
     assert_eq!(hint.as_deref(), Some("Get it from the release page."));
     assert_eq!(hits.load(Ordering::SeqCst), 1);
     assert!(crate::fetch::cached_package(&ws.path().join("c"), &package(&url)).is_none());
+}
+
+/// A response for [`Mode::Raw`]: the status and headers, then `body`.
+fn reply(head: &str, body: &[u8]) -> Vec<u8> {
+    let mut r = format!("HTTP/1.1 {head}\r\nConnection: close\r\n\r\n").into_bytes();
+    r.extend_from_slice(body);
+    r
+}
+
+/// Leaves `have` in `dir` as an interrupted download of `file` from `url`:
+/// 200000 bytes in all, last modified on 1 January.
+fn leave_partial(dir: &std::path::Path, file: &str, url: &str, sha256: &str, have: &[u8]) {
+    std::fs::write(dir.join(format!("{file}.partial")), have).unwrap();
+    let info = serde_json::json!({"url": url, "sha256": sha256, "size": 200_000, "etag": null, "last_modified": JANUARY});
+    std::fs::write(dir.join(format!("{file}.partial.json")), info.to_string()).unwrap();
+}
+
+const JANUARY: &str = "Thu, 01 Jan 2026 00:00:00 GMT";
+const JUNE: &str = "Mon, 01 Jun 2026 00:00:00 GMT";
+
+#[test]
+fn a_resume_goes_on_when_the_server_does_not_say_the_total() {
+    let data = pattern(200_000, 16);
+    let part = reply(
+        "206 Partial Content\r\nContent-Length: 120000\r\nContent-Range: bytes 80000-199999/*",
+        &data[80_000..],
+    );
+    let (url, hits, _) = serve_versions(vec![part], Mode::Raw);
+    let ws = tempfile::tempdir().unwrap();
+    let cache = quick_cache(ws.path());
+    let a = art(&data, &url);
+    let have = &data[..80_000];
+    leave_partial(ws.path(), "x.bin", &a.urls[0], &a.sha256, have);
+    assert_eq!(std::fs::read(cache.get(&a, &rep()).unwrap()).unwrap(), data);
+    assert_eq!(hits.load(Ordering::SeqCst), 1);
+}
+
+/// The answer to a resume is a whole file of another size (an error page, or
+/// another release): refused unread, and the download can still go on later.
+#[test]
+fn a_file_of_another_size_is_refused_and_the_partial_download_kept() {
+    let data = pattern(200_000, 17);
+    let page = reply("200 OK\r\nContent-Length: 5000", &data[..5000]);
+    let (url, hits, _) = serve_versions(vec![page], Mode::Raw);
+    let ws = tempfile::tempdir().unwrap();
+    let cache = quick_cache(ws.path());
+    let a = art(&data, &url);
+    let have = &data[..80_000];
+    leave_partial(ws.path(), "x.bin", &a.urls[0], &a.sha256, have);
+    let err = cache.get(&a, &rep()).unwrap_err();
+    assert_eq!(crate::error::code_of(&err).0, Code::DownloadFailed);
+    assert!(err.to_string().contains("5000 bytes"), "{err}");
+    assert_eq!(hits.load(Ordering::SeqCst), 3);
+    let kept = std::fs::read(ws.path().join("x.bin.partial")).unwrap();
+    assert_eq!(kept, have);
+}
+
+/// Connection losses far apart don't add up: only three attempts in a row
+/// that get nothing end a download.
+#[test]
+fn a_long_download_survives_many_interruptions() {
+    let data = pattern(200_000, 18);
+    let (url, hits) = serve(data.clone(), Mode::Pieces(40_000));
+    let ws = tempfile::tempdir().unwrap();
+    let cache = quick_cache(ws.path());
+    let a = art(&data, &url);
+    assert_eq!(std::fs::read(cache.get(&a, &rep()).unwrap()).unwrap(), data);
+    assert!(hits.load(Ordering::SeqCst) >= 9, "five pieces");
+}
+
+/// A package's bytes aren't checked until all are here, so two versions of
+/// it must never be joined: a newer date on the server starts it over.
+#[test]
+fn a_package_that_changed_on_the_server_is_not_continued() {
+    let old = pattern(200_000, 19);
+    let new = pattern(200_000, 20);
+    let tail = format!(
+        "206 Partial Content\r\nContent-Length: 120000\r\nContent-Range: bytes 80000-199999/200000\r\nLast-Modified: {JUNE}"
+    );
+    let whole = format!("200 OK\r\nContent-Length: 200000\r\nLast-Modified: {JUNE}");
+    let replies = vec![reply(&tail, &new[80_000..]), reply(&whole, &new)];
+    let (url, hits, _) = serve_versions(replies, Mode::Raw);
+    let ws = tempfile::tempdir().unwrap();
+    let cache = quick_cache(ws.path());
+    let pkg = package(&url);
+    leave_partial(ws.path(), "p.tar", &pkg.urls[0], "", &old[..80_000]);
+    let paths = cache.download_package(&pkg, &rep()).unwrap();
+    assert_eq!(std::fs::read(&paths[0]).unwrap(), new);
+    assert_eq!(hits.load(Ordering::SeqCst), 2);
+}
+
+/// The old version's bytes couldn't be removed: what is recorded about them
+/// must stay the old version's, or the next run would continue them as the
+/// new one's.
+#[test]
+fn a_partial_download_is_never_recorded_as_a_newer_version() {
+    let new = pattern(200_000, 21);
+    let whole = format!("200 OK\r\nContent-Length: 200000\r\nLast-Modified: {JUNE}");
+    let (url, _, _) = serve_versions(vec![reply(&whole, &new)], Mode::Raw);
+    let ws = tempfile::tempdir().unwrap();
+    let cache = quick_cache(ws.path());
+    let pkg = package(&url);
+    leave_partial(ws.path(), "p.tar", &pkg.urls[0], "", &[1; 80_000]);
+    let kept = ws.path().join("p.tar.partial");
+    let mut perms = std::fs::metadata(&kept).unwrap().permissions();
+    perms.set_readonly(true);
+    std::fs::set_permissions(&kept, perms).unwrap();
+    if std::fs::File::options().append(true).open(&kept).is_ok() {
+        return; // root may write anything
+    }
+    cache.download_package(&pkg, &rep()).unwrap_err();
+    let info = std::fs::read_to_string(ws.path().join("p.tar.partial.json")).unwrap();
+    assert!(info.contains(JANUARY), "{info}");
+}
+
+/// Nothing says how large a package is but the catalog's estimate: one far
+/// over it is refused, whether the server says its size or not.
+#[test]
+fn a_package_far_larger_than_the_catalog_says_is_refused() {
+    let endless = vec![7u8; (16 << 20) + 100_000];
+    let huge = "200 OK\r\nContent-Length: 99000000000";
+    for (answer, said) in [
+        (reply(huge, b""), "99000000000 bytes"),
+        (reply("200 OK", &endless), "larger than expected"),
+    ] {
+        let (url, _, _) = serve_versions(vec![answer], Mode::Raw);
+        let ws = tempfile::tempdir().unwrap();
+        let cache = quick_cache(ws.path());
+        let err = cache.download_package(&package(&url), &rep()).unwrap_err();
+        assert_eq!(crate::error::code_of(&err).0, Code::DownloadFailed);
+        assert!(err.to_string().contains(said), "{err}");
+        assert!(!ws.path().join("p.tar.partial").exists());
+    }
+}
+
+/// A full drive is told as one, not as a bad connection.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_full_drive_is_said_to_be_full() {
+    let data = pattern(100_000, 22);
+    let (url, hits) = serve(data.clone(), Mode::Ranges);
+    let ws = tempfile::tempdir().unwrap();
+    let cache = quick_cache(ws.path());
+    std::os::unix::fs::symlink("/dev/full", ws.path().join("x.bin.partial")).unwrap();
+    let err = cache.get(&art(&data, &url), &rep()).unwrap_err();
+    let (code, hint) = crate::error::code_of(&err);
+    assert_eq!(code, Code::NotEnoughSpace, "{err:#}");
+    assert!(hint.unwrap().contains("more free space"));
+    assert_eq!(hits.load(Ordering::SeqCst), 1);
 }
