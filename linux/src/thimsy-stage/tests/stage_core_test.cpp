@@ -1787,3 +1787,27 @@ TEST(StageCore, AKeptGameThatSleptAsItWasParkedComesBackThawed) {
         EXPECT_EQ(count(c.onTick(63000), ActKind::SignalOverlay, SIGKILL), 1);
     }
 }
+
+// ---- The menu's watch after a park that failed ------------------------------------------------------
+
+// A GPU that hangs keeps the game from freezing and stops the overlay's heartbeat: the park is refused and
+// no beat arms the watch again, so the watch from before it must go on.
+TEST(StageCore, AMenuThatHangsInAFailedParkIsStillReset) {
+    Parkable p;
+    StageCore& c = p.r.core;
+    p.r.verb(0, "heartbeat");
+    p.park(100);
+    EXPECT_EQ(count(c.onTick(600), ActKind::Reply, "error frozen"), 1);
+    EXPECT_EQ(c.nextDeadline(), 2600);   // from zero
+    EXPECT_EQ(count(c.onTick(2600), ActKind::SignalOverlay, SIGKILL), 1);
+}
+
+TEST(StageCore, AMenuThatClosesInAFailedParkIsNotWatched) {
+    Parkable p;
+    StageCore& c = p.r.core;
+    p.r.verb(0, "heartbeat");
+    p.park(100);
+    p.r.verb(200, "heartbeat off");
+    EXPECT_EQ(count(c.onTick(600), ActKind::Reply, "error frozen"), 1);
+    EXPECT_EQ(c.nextDeadline(), kNever);
+}

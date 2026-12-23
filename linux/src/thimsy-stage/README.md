@@ -72,7 +72,7 @@ What it does:
   end stops both children (SIGTERM, SIGKILL after 1 s) and the stage exits once both have gone.
 - **Watches the heartbeat.** While the menu is shown the overlay sends `heartbeat` every 500 ms
   and `heartbeat off` when it hides. 2 s without one (on `CLOCK_MONOTONIC`; never while the
-  session's sleep holds the game; restarted from zero by `thaw sleep`; not armed during a park) drops the overlay's reasons,
+  session's sleep holds the game; restarted from zero by `thaw sleep`; held while a park is awaited) drops the overlay's reasons,
   kills the overlay and starts it again at once. padd's 10 s emergency, `overlay-reset`, does the
   same, and also starts an overlay that waits after a crash or was given up. The game keeps running.
 - **The HDMI unplug.** For a launch on an external output (HDMI, DP, ...), the stage reads the
