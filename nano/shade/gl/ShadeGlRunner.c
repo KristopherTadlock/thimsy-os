@@ -788,6 +788,7 @@ typedef struct {
     GLuint original_tex;      /* the picture itself, or its logical copy (or the canvas) */
     int original_is_game;     /* original_tex is the caller's texture: no mipmaps made on it */
     scp_affine original_xform; /* Original's logical pixels to original_tex's coordinates */
+    scp_affine picture_xform;  /* format 1's uOriginalFromLogical: the output's logical pixels, or a crop's texels */
     scp_size sizes[SB_MAX_PASSES];
 } sgr_run_;
 
@@ -980,7 +981,7 @@ static void sgr_draw_f1_(sgr_chain* c, const sgr_run_* r, const sgr_frame* f, in
         const sgr_slot_* s = &pp->slots[i];
         switch (s->kind) {
             case U_TARGET_TO_LOGICAL: sgr_set_mat3_(s->loc, target_to_logical); break;
-            case U_ORIGINAL_FROM_LOGICAL: sgr_set_mat3_(s->loc, r->original_xform); break;
+            case U_ORIGINAL_FROM_LOGICAL: sgr_set_mat3_(s->loc, r->picture_xform); break;
             case U_LOGICAL_SIZE: glUniform2f(s->loc, (float)r->lw, (float)r->lh); break;
             case U_TARGET_SIZE: glUniform2f(s->loc, (float)tw, (float)th); break;
             case U_FRAME_COUNT_F: glUniform1f(s->loc, (float)scp_pass_frame_count(pass, f->frame_count)); break;
@@ -999,7 +1000,7 @@ static void sgr_draw_f1_(sgr_chain* c, const sgr_run_* r, const sgr_frame* f, in
                 break;
             case U_LOGICAL_TO_PANEL: sgr_set_mat3_(s->loc, f->logical_to_panel); break;
             case U_LOGICAL_FROM_PANEL: sgr_set_mat3_(s->loc, f->logical_from_panel); break;
-            case U_ORIGINAL_FROM_PANEL: sgr_set_mat3_(s->loc, scp_affine_mul(r->original_xform, f->logical_from_panel)); break;
+            case U_ORIGINAL_FROM_PANEL: sgr_set_mat3_(s->loc, scp_affine_mul(r->picture_xform, f->logical_from_panel)); break;
             case U_PANEL_SIZE: glUniform2f(s->loc, (float)f->panel_w, (float)f->panel_h); break;
             case U_SCAN_ANGLE_DEG: glUniform1f(s->loc, f->scan_angle_deg); break;
             case U_PARAM: glUniform1f(s->loc, sgr_param_(c, f, s->index)); break;
@@ -1203,6 +1204,11 @@ sgr_run_result sgr_chain_run(sgr_chain* c, const sgr_frame* f) {
         r.original_is_game = 0;
         r.original_xform = scp_affine_scale(1.0f / (float)r.ow, 1.0f / (float)r.oh);
     }
+    /* The built-ins ask for the picture at a pixel of the output, which may have another size than the
+     * picture (a plane that scales it). The crop kernel asks in the picture's own texels. */
+    r.picture_xform = f->have_crop ? r.original_xform
+                                   : scp_affine_mul(r.original_xform, scp_affine_scale((float)r.ow / (float)r.lw,
+                                                                                       (float)r.oh / (float)r.lh));
 
     /* This frame's Original goes into the history ring before the passes, so OriginalHistory1 is the
      * frame before it, on a replay too (7.5). */

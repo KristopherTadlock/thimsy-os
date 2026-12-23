@@ -169,6 +169,53 @@ static int same_rgb(const unsigned char* a, const unsigned char* b, int tol) {
     return 1;
 }
 
+/* A picture in four colours, one per quarter, as they lie on the panel. The colours are bright enough that
+ * Blur Fill takes none for a black bar, and that a built-in's darkest line leaves them recognisable. */
+enum { BLACK = 0, RED = 1, GREEN = 2, BLUE = 4, WHITE = 7 };
+static const int kQuads[4] = {RED, GREEN, BLUE, WHITE}; /* top left, top right, bottom left, bottom right */
+
+/* Which channels of a pixel are lit: one of the names above, or a sum of them. */
+static int lit(const unsigned char* p) { return (p[0] > 60 ? RED : 0) | (p[1] > 60 ? GREEN : 0) | (p[2] > 60 ? BLUE : 0); }
+
+/* The four colours in the rectangle (rx, ry, rw, rh) of a black w x h texture. y_up: the texture's rows
+ * run from the panel's bottom, as path S2's copy of framebuffer 0. */
+static GLuint quads_source(int w, int h, int rx, int ry, int rw, int rh, int y_up) {
+    unsigned char* px = (unsigned char*)calloc((size_t)w * (size_t)h, 4);
+    GLuint tex;
+    int x, y, k;
+    CHECK(px != NULL, "no memory for a %dx%d picture", w, h);
+    if (px == NULL) return 0;
+    for (y = 0; y < h; y++)
+        for (x = 0; x < w; x++) {
+            unsigned char* q = px + ((y_up ? h - 1 - y : y) * w + x) * 4;
+            q[3] = 255;
+            if (x < rx || x >= rx + rw || y < ry || y >= ry + rh) continue;
+            k = kQuads[(x >= rx + rw / 2 ? 1 : 0) + (y >= ry + rh / 2 ? 2 : 0)];
+            q[0] = k == WHITE ? 230 : (k & RED) ? 255 : 40;
+            q[1] = k == WHITE ? 230 : (k & GREEN) ? 255 : 40;
+            q[2] = k == WHITE ? 230 : (k & BLUE) ? 255 : 40;
+        }
+    tex = texture_rgba(w, h, px);
+    free(px);
+    return tex;
+}
+
+/* What the target shows at the middle of each quarter, in kQuads' order. y_up: the target was drawn with
+ * its rows from the panel's bottom. */
+static void quads_read(const fbo_target* t, int y_up, int out[4]) {
+    int k;
+    for (k = 0; k < 4; k++) {
+        const int x = t->w / 4 + (k & 1) * (t->w / 2), y = t->h / 4 + (k >> 1) * (t->h / 2);
+        unsigned char p[4] = {0};
+        fbo_pixel(t, x, y_up ? t->h - 1 - y : y, p);
+        out[k] = lit(p);
+    }
+}
+
+#define CHECK_QUADS(got, want, what, ...)                                                                        \
+    CHECK(memcmp(got, want, sizeof(int) * 4) == 0, what ": the quarters are %d %d %d %d, not %d %d %d %d", __VA_ARGS__, \
+          (got)[0], (got)[1], (got)[2], (got)[3], (want)[0], (want)[1], (want)[2], (want)[3])
+
 static const char* builtin_dir(void) {
     const char* v = getenv("THIMSY_SHADE_BUILTIN");
     return v && *v ? v : "../thimsy-shaders/builtin";
@@ -197,6 +244,14 @@ static ts_frame frame_for(GLuint src, int pw, int ph, int rotation, GLuint fbo, 
     f.param_values = values;
     f.advance = 1;
     f.crop = -1;
+    return f;
+}
+
+/* A src_w x src_h source onto t, whatever t's size. */
+static ts_frame frame_onto(GLuint src, int src_w, int src_h, int rotation, const fbo_target* t, const float* values) {
+    ts_frame f = frame_for(src, src_w, src_h, rotation, t->fbo, values);
+    f.target_w = t->w;
+    f.target_h = t->h;
     return f;
 }
 
@@ -374,6 +429,42 @@ static void test_crt_scan_direction(const ts_gl_caps* caps) {
     }
     ts_chain_destroy(chain);
     ts_bundle_free(b);
+}
+
+/* ---- A built-in on an output of another size than the picture --------------------------------- */
+
+/* The hook draws a picture that the game's plane scales at the size the plane shows it: a built-in chosen
+ * while such a game is paused gets that output. At the shipped defaults, as GLSL ES 1.00 (the paths a
+ * GLES 2 context takes) and 3.00, at every rotation: the whole picture fills the output. */
+static void test_builtins_scaled(const ts_gl_caps* caps) {
+    int i, es, r;
+    for (i = 0; i < 4; i++) { /* CRT Simple, LCD3x, LCD, Blur Fill */
+        ts_bundle* b = load_builtin(kBuiltins[i]);
+        if (b == NULL) continue;
+        for (es = 2; es <= 3; es++) {
+            char err[1024] = "";
+            ts_gl_caps c = *caps;
+            ts_chain* chain;
+            c.gles_major = es;
+            chain = ts_chain_create(b, &c, NULL, err, sizeof(err));
+            CHECK(chain != NULL, "%s: %s", kBuiltins[i], err);
+            for (r = 0; r < 360 && chain != NULL; r += 90) {
+                GLuint src = quads_source(32, 24, 0, 0, 32, 24, 0);
+                fbo_target t;
+                ts_frame f;
+                int got[4];
+                CHECK(fbo_make(&t, 96, 64), "a 96x64 target");
+                f = frame_onto(src, 32, 24, r, &t, NULL);
+                CHECK(ts_chain_run(chain, &f) == TS_RUN_OK, "%s at %d runs", kBuiltins[i], r);
+                quads_read(&t, 0, got);
+                CHECK_QUADS(got, kQuads, "%s at %d, GLSL ES %d.00, 32x24 onto 96x64", kBuiltins[i], r, es == 2 ? 1 : 3);
+                fbo_free(&t);
+                glDeleteTextures(1, &src);
+            }
+            if (chain) ts_chain_destroy(chain);
+        }
+        ts_bundle_free(b);
+    }
 }
 
 /* ---- 4:3 Cropped and 8:7 Cropped -------------------------------------------------------------- */
@@ -1203,6 +1294,7 @@ int main(void) {
     test_builtins_compile(&caps);
     test_rotations(&caps);
     test_crt_scan_direction(&caps);
+    test_builtins_scaled(&caps);
     test_crops(&caps);
     test_blur_fill_letterbox(&caps);
     test_budget(&caps);
