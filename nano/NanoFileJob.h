@@ -139,9 +139,9 @@ std::string sizeText(uint64_t bytes);   // "133.69 GB", "5.0 MB", "12 KB"
 
 // ---- files ----
 enum CopyMode {
-    COPY_NEW = 0,       // through dst.nanocopy, renamed only where nothing is (EEXIST otherwise)
+    COPY_NEW = 0,       // through dst.nanocopy (a hash for a very long name), renamed only where nothing is (EEXIST otherwise)
     COPY_REPLACE,       // through dst.nanocopy, renamed over what is there
-    COPY_EXCL_DIRECT,   // dst itself, made new (O_EXCL), with the source's mode
+    COPY_EXCL_DIRECT,   // dst itself, made new (O_EXCL), with the source's mode (never setuid or setgid)
     COPY_FSYNC = 0x100, // flag: flushed before it counts (else the caller syncs its filesystem, syncDir)
 };
 // Copies an open regular file. Every write and the close are checked, and the copy must hold exactly
@@ -163,9 +163,11 @@ int syncDir(const std::string& path, const CopyIo* io = nullptr);
 std::string realParent(const std::string& p);   // its folder with links resolved, and its own name
 
 // ---- File Explorer ----
-// A copy of a file, folder or link (links copied as links; sockets, FIFOs and devices left out).
+// A copy of a file, folder or link (links copied as links; sockets, FIFOs and devices left out), flushed
+// to its drive before it counts as done.
 bool treeCopy(const std::string& src, const std::string& dst, const CopyIo* io = nullptr);
-// The same, then what was copied is deleted from src (never through a link; what was left out stays).
+// The same, then what was copied is deleted from src (never through a link; what was left out, or
+// has no whole copy there any more, stays).
 bool treeMove(const std::string& src, const std::string& dst, const CopyIo* io = nullptr);
 bool treeRemove(const std::string& p);   // never through a link
 // name in the folder dfd and everything under it, removed by descriptor (never through a link): for

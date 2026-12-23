@@ -1713,3 +1713,50 @@ TEST_F(FileJob, ExplorerCopyAndMoveNeverReplaceAFile) {
   EXPECT_EQ("mine", get(root + "/copied/a.sav"));
   EXPECT_TRUE(listFiles(src) == before);
 }
+
+// ---- its files ----
+
+// A name with no room for ".nanocopy" after it (255 bytes are the most a name can have).
+TEST_F(FileJob, AVeryLongNameMoves) {
+  const std::string name = std::string(246, 'n') + ".sav";
+  put(src + "/" + name, "long");
+  const Result r = run({movePair()}, testHooks());
+  EXPECT_TRUE(r.committed);
+  EXPECT_EQ(0, r.counters.fail);
+  EXPECT_EQ("long", get(card + "/" + name));
+  EXPECT_EQ(4, countFiles(card));   // and no temporary file
+  EXPECT_FALSE(exists(src));
+}
+
+TEST_F(FileJob, ExplorerNeverCopiesThroughALinkOrOntoAFile) {
+  ASSERT_EQ(0, symlink(outside.c_str(), (root + "/lnk").c_str()));
+  EXPECT_FALSE(treeCopy(src, root + "/lnk"));
+  EXPECT_EQ(2, countFiles(outside));
+  mkdirs(root + "/internal/empty");
+  put(root + "/file", "x");
+  EXPECT_FALSE(treeMove(root + "/internal/empty", root + "/file"));
+  EXPECT_TRUE(isDir(root + "/internal/empty"));
+}
+
+TEST_F(FileJob, ExplorerCopyIsNotDoneUntilItsDriveHasIt) {
+  CopyIo io;
+  io.syncfs = [](int) { errno = EIO; return -1; };
+  EXPECT_FALSE(treeCopy(src, root + "/copied", &io));
+  EXPECT_EQ(3, countFiles(src));
+}
+
+TEST_F(FileJob, ExplorerMoveKeepsAFileWhoseCopyIsGone) {
+  CopyIo io;
+  io.syncfs = [&](int) { return unlink((root + "/moved/a.sav").c_str()); };
+  EXPECT_FALSE(treeMove(src, root + "/moved", &io));
+  EXPECT_EQ("AAAA", get(src + "/a.sav"));
+  EXPECT_FALSE(exists(src + "/sub"));
+}
+
+TEST_F(FileJob, ExplorerCopyOfASetuidProgramIsNotOne) {
+  ASSERT_EQ(0, chmod((src + "/a.sav").c_str(), 04755));
+  ASSERT_TRUE(treeCopy(src, root + "/copied"));
+  struct stat st;
+  ASSERT_EQ(0, lstat((root + "/copied/a.sav").c_str(), &st));
+  EXPECT_EQ(0755, (int)(st.st_mode & 07777));
+}

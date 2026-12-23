@@ -168,7 +168,8 @@ bool linkFolder(std::string* path, const std::string& linkTo, const Hooks& h) {
     }
     if (symlink(linkTo.c_str(), src.c_str()) != 0) {
         ALOGW("ps3menu: move: link %s -> %s failed: %s", src.c_str(), linkTo.c_str(), strerror(errno));
-        if (had) rename(aside.c_str(), src.c_str());
+        if (had && rename(aside.c_str(), src.c_str()) != 0)
+            ALOGW("ps3menu: move: %s could not be put back from %s: %s", src.c_str(), aside.c_str(), strerror(errno));
         return false;
     }
     if (lchown(src.c_str(), pst.st_uid, pst.st_gid) != 0) ALOGW("ps3menu: move: chown %s failed", src.c_str());
@@ -183,15 +184,23 @@ bool treeCopyRec(const std::string& src, const std::string& dst, const std::stri
     struct stat st;
     if (lstat(from.c_str(), &st) != 0) return false;
     if (S_ISDIR(st.st_mode)) {
-        if (mkdir(to.c_str(), st.st_mode & 07777) != 0 && errno != EEXIST) return false;
+        if (mkdir(to.c_str(), st.st_mode & 07777) != 0) {
+            struct stat tst;   // a folder there already is used, never a link to one (or a file)
+            if (errno != EEXIST || lstat(to.c_str(), &tst) != 0 || !S_ISDIR(tst.st_mode)) return false;
+        }
         if (copied) copied->emplace_back(rel, true);
-        DIR* d = opendir(from.c_str());
-        if (!d) return false;
+        const int fd = open(from.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        DIR* d = fd >= 0 ? fdopendir(fd) : nullptr;
+        if (!d) { if (fd >= 0) close(fd); return false; }
         std::vector<std::string> names;
-        while (dirent* e = readdir(d))
-            if (strcmp(e->d_name, ".") && strcmp(e->d_name, "..")) names.push_back(e->d_name);
-        closedir(d);
         bool ok = true;
+        for (;;) {
+            errno = 0;
+            dirent* e = readdir(d);
+            if (!e) { if (errno != 0) ok = false; break; }   // a card pulled out part way is not the end of the list
+            if (strcmp(e->d_name, ".") && strcmp(e->d_name, "..")) names.push_back(e->d_name);
+        }
+        closedir(d);
         for (const auto& n : names)
             if (!treeCopyRec(src, dst, rel.empty() ? n : rel + "/" + n, io, copied)) ok = false;
         return ok;
@@ -219,6 +228,17 @@ bool treeCopyRec(const std::string& src, const std::string& dst, const std::stri
 bool isTempName(const char* name) {   // copyFd's
     const size_t n = strlen(name), k = sizeof(".nanocopy") - 1;
     return n > k && strcmp(name + n - k, ".nanocopy") == 0;
+}
+
+// The temporary file of dst's copy, beside it: <name>.nanocopy, or a hash of a name too long for that.
+static std::string tempFor(const std::string& dst) {
+    const std::string name = nameOf(dst);
+    if (name.size() + sizeof(".nanocopy") - 1 <= NAME_MAX) return dst + ".nanocopy";
+    uint64_t hash = 14695981039346656037ull;   // FNV-1a
+    for (const char ch : name) hash = (hash ^ (unsigned char)ch) * 1099511628211ull;
+    char buf[40];
+    snprintf(buf, sizeof(buf), "%016llx.nanocopy", (unsigned long long)hash);
+    return join(dirOf(dst), buf);
 }
 
 std::string sizeText(uint64_t bytes) {
@@ -307,7 +327,7 @@ bool copyFd(int in, const std::string& dst, int flags, const CopyIo* io) {
     const int mode = flags & 0xff;
     struct stat sst;
     if (fstat(in, &sst) != 0) return false;
-    const std::string target = mode == COPY_EXCL_DIRECT ? dst : dst + ".nanocopy";
+    const std::string target = mode == COPY_EXCL_DIRECT ? dst : tempFor(dst);
     const int oflags = O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, perm = mode == COPY_EXCL_DIRECT ? 0644 : 0664;
     int out = open(target.c_str(), oflags, perm);
     if (out < 0 && errno == EEXIST && mode != COPY_EXCL_DIRECT) {   // an earlier copy's, cut short
@@ -345,7 +365,7 @@ bool copyFd(int in, const std::string& dst, int flags, const CopyIo* io) {
         ok = false;
         err = EIO;
     }
-    if (ok && mode == COPY_EXCL_DIRECT && fchmod(out, sst.st_mode & 07777) != 0) ALOGW("ps3menu: copy: chmod %s failed", dst.c_str());
+    if (ok && mode == COPY_EXCL_DIRECT && fchmod(out, sst.st_mode & 0777) != 0) ALOGW("ps3menu: copy: chmod %s failed", dst.c_str());
     if (close(out) != 0 && ok) { ok = false; err = errno ? errno : EIO; }
     if (ok && mode != COPY_EXCL_DIRECT) {
         const int r = mode == COPY_REPLACE ? (rename(target.c_str(), dst.c_str()) == 0 ? 0 : errno)
@@ -372,7 +392,14 @@ bool copyFile(const std::string& src, const std::string& dst, int flags, const C
 }
 
 bool treeCopy(const std::string& src, const std::string& dst, const CopyIo* io) {
-    return treeCopyRec(src, dst, std::string(), io, nullptr);
+    if (!treeCopyRec(src, dst, std::string(), io, nullptr)) return false;
+    // On its drive before it is called done: a card that refuses the data often says so only now, and
+    // the user may delete the original next.
+    if (const int err = syncDir(dst, io)) {
+        ALOGW("fe: copy: flushing %s failed: %s", dst.c_str(), strerror(err));
+        return false;
+    }
+    return true;
 }
 
 bool treeMove(const std::string& src, const std::string& dst, const CopyIo* io) {
@@ -386,6 +413,15 @@ bool treeMove(const std::string& src, const std::string& dst, const CopyIo* io) 
     }
     bool ok = true;
     for (auto it = copied.rbegin(); it != copied.rend(); ++it) {
+        // A file goes only while its copy is there, whole (the card pulled out meanwhile?).
+        struct stat from, to;
+        if (!it->second
+            && (lstat(join(real, it->first).c_str(), &from) != 0 || lstat(join(dst, it->first).c_str(), &to) != 0
+                || (from.st_mode & S_IFMT) != (to.st_mode & S_IFMT) || (S_ISREG(from.st_mode) && from.st_size != to.st_size))) {
+            ALOGW("fe: move: the copy of %s is not there; it is kept", join(real, it->first).c_str());
+            ok = false;
+            continue;
+        }
         if (unlinkNoFollow(join(real, it->first), it->second ? AT_REMOVEDIR : 0)) continue;
         // A folder still holding what was left out (a FIFO, say) stays with it.
         if (it->second && (errno == ENOTEMPTY || errno == EEXIST)) continue;
