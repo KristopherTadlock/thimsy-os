@@ -28,6 +28,8 @@ namespace {
 
 enum Timer { kTimerSettle = 1, kTimerMainTrial = 2 };
 
+constexpr const char* kGamePidKey = "sys.thimsy.game.pid";
+
 // One lease's objects for both panels of a Dual-Stack game (CU-DUAL-PANEL-8): the first set's, then
 // the second's.
 std::vector<uint32_t> stackedObjects(const std::vector<kms::LeaseSet>& sets) {
@@ -58,6 +60,7 @@ class DualScreenModule : public Module {
         d.watch(kKeyDisplayMode);
         d.watch(kKeyDisplayMain);
         d.watch(kKeyDisplayPanelMain);
+        d.watch(kGamePidKey);   // a kept app that comes back asks for no descriptors (launchFds)
     }
 
     bool start(Context& ctx) override {
@@ -129,12 +132,11 @@ class DualScreenModule : public Module {
         // Screen?, has gone for the launch, so nothing can answer it; and the game holds the main
         // screen's lease until the launch ends, so the trial's timer must not change the main screen
         // under it. The monitor is the main screen again before the leases are planned.
-        if (trialOpen_) {
-            trialOpen_ = false;
-            ctx.cancelTimer(kTimerMainTrial);
-            ctx.log("dual: Main Screen's trial was not kept before the launch: the monitor is the main screen again");
-        }
+        endTrialForLaunch(ctx);
+        launched_ = held_ = false;   // a launch that ended unseen holds nothing
         const DualArrangement a = evaluate(ctx, false);
+        launched_ = held_ = true;    // the game's until onLaunchEnded, whatever is plugged in
+        atLaunch_ = a;
         // Dual Screen's two screens, else a two-panel device's (CU-DUAL-PANEL-5).
         const bool panels = !a.active && panelsPublished_.active;
         if (!a.active && !panels) return;
@@ -228,7 +230,12 @@ class DualScreenModule : public Module {
         env.set("THIMSY_OUTPUT", mainNow_ == kMainPanel ? std::string(kDisplayPanel) : leases_[0].connector);
     }
 
-    void onLaunchEnded(Context& ctx) override { release(ctx); }
+    // Before Nano starts, which reads what is arranged now: a monitor that came during the game too.
+    void onLaunchEnded(Context& ctx) override {
+        release(ctx);
+        launched_ = false;
+        evaluate(ctx, false);
+    }
 
  private:
     struct Lease {
@@ -338,6 +345,38 @@ class DualScreenModule : public Module {
         ctx.log(std::string("display leases ") + (ok ? "work here (" : "do not work here (") + why + ")");
     }
 
+    // Nothing can answer Keep This Main Screen? any more: the trial is not kept.
+    void endTrialForLaunch(Context& ctx) {
+        if (!trialOpen_) return;
+        trialOpen_ = false;
+        ctx.cancelTimer(kTimerMainTrial);
+        ctx.log("dual: Main Screen's trial was not kept before the launch: the monitor is the main screen again");
+    }
+
+    // The rule's answer, or what the running game leaves of it (heldDualArrangement). f.main is read
+    // again when a trial ends here.
+    DualArrangement arrangementNow(Context& ctx, DualFacts* f, bool force) {
+        DualArrangement now = chooseDualArrangement(*f);
+        if (force || !(launched_ || ctx.gamePgid() > 0)) {
+            held_ = waiting_ = false;
+            return now;
+        }
+        if (!held_) {   // a kept app is back on the screen; launchFds has done this for a launch
+            held_ = true;
+            atLaunch_ = published_;
+            if (trialOpen_) {
+                endTrialForLaunch(ctx);
+                f->main = ctx.store().get(kKeyDisplayMain);
+                atLaunch_ = now = chooseDualArrangement(*f);
+            }
+        }
+        const DualArrangement a = heldDualArrangement(now, atLaunch_, f->connected);
+        const bool waits = a != now;
+        if (waits && !waiting_) ctx.log("held while the game runs: " + now.why);
+        waiting_ = waits;
+        return a;
+    }
+
     DualArrangement evaluate(Context& ctx, bool force) {
         DualFacts f;
         f.mode = ctx.store().get(kKeyDisplayMode);
@@ -348,7 +387,7 @@ class DualScreenModule : public Module {
         f.connected = connectedConnectors(ctx.sysfs());
         f.panels = panels_;
         f.mainPanel = ctx.store().get(kKeyDisplayPanelMain);
-        const DualArrangement a = chooseDualArrangement(f);
+        const DualArrangement a = arrangementNow(ctx, &f, force);
         const PanelArrangement p = choosePanelArrangement(f, a.active);
         if (force || p != panelsPublished_) {
             if (panels_ > 1 && (p.active != panelsPublished_.active || force)) ctx.log(p.why);
@@ -383,6 +422,10 @@ class DualScreenModule : public Module {
     std::string below_;   // a Dual-Stack game's lower panel (its one lease holds both), else ""
     std::string mainNow_;
     bool trialOpen_ = false;   // Main Screen's trial: the built-in screen is main until kept or its end
+    bool launched_ = false;    // between launchFds and onLaunchEnded (the game has no pid at first)
+    bool held_ = false;        // a game has the screen: atLaunch_ is what it started with
+    bool waiting_ = false;     // the rule says something else since; for the log, once
+    DualArrangement atLaunch_;
 };
 
 }  // namespace

@@ -28,7 +28,8 @@
 //     sys.gammaos.display.second, which nano-144's system_server sets to the second screen's display
 //     id, is "1" while arranged and "-1" otherwise, so Nano's Main Screen row shows.
 // While a game runs arranged so, the module leases the main screen to the game and the second to
-// the overlay (kms::planLeases), and gives both back when the launch ends.
+// the overlay (kms::planLeases), and gives both back when the launch ends. The arrangement is the
+// launch's until then (heldDualArrangement): a monitor that comes meanwhile waits for the game's end.
 #pragma once
 
 #include <map>
@@ -164,6 +165,25 @@ inline DualArrangement chooseDualArrangement(const DualFacts& f) {
     a.secondOutput = panelMain ? monitor : panel;
     a.mainNow = panelMain ? kMainPanel : kMainMonitor;
     a.why = "dual: " + a.mainOutput + " is the main screen, " + a.secondOutput + " the second";
+    return a;
+}
+
+// What stands while a game runs: `now` is the rule's answer, `atLaunch` what stood as the game took the
+// screen. A game cannot change its screen, and the overlay has the lease of that launch or none, so an
+// arrangement goes with an unplug or the mode, but no other one takes its place before the game's end
+// (as DisplayRoute holds Nano's output). Otherwise a monitor plugged in beside a game on the built-in
+// screen would be named the main screen, and the Quick Menu on that game would ignore the touchscreen.
+inline DualArrangement heldDualArrangement(const DualArrangement& now, const DualArrangement& atLaunch,
+                                           const std::map<std::string, bool>& connected) {
+    if (!now.active || now == atLaunch) return now;
+    const auto on = [&connected](const std::string& name) {
+        const auto it = connected.find(name);
+        return it != connected.end() && it->second;
+    };
+    if (atLaunch.active && on(atLaunch.mainOutput) && on(atLaunch.secondOutput)) return atLaunch;
+    DualArrangement a;
+    a.cap = now.cap;
+    a.why = "the screens the game started with are gone";
     return a;
 }
 
