@@ -11,12 +11,15 @@
 //
 //   the moments    a preset picked, a custom type enabled, boot with one already set (each looks the
 //                  bundle up, and reuses it or compiles), and an Apply To change (republishes the same
-//                  key with the new effective target, and compiles nothing, 9.7)
+//                  key with the new effective target, and compiles nothing, 9.7). A preset that was
+//                  not there (its card or drive not in yet) is looked up as at boot once it is
 //   the lookup     <cache>/index/<sb_path_name(preset)> names the key; the bundle is reused when its
 //                  manifest is there and every deps line still matches the file's size, mtime and
 //                  ctime. A file whose mtime is within kCoarseNs of the deps file's own mtime is
 //                  unproven (FAT keeps mtime to 2 s, as git's index treats racy entries): compiled
-//                  again, and a rerun whose hash matches only rewrites deps. A bundle another
+//                  again, and a rerun whose hash matches only rewrites deps. One dated later than
+//                  that (copied from a PC whose clock is ahead, or a device that starts with its
+//                  clock behind) is proven: an edit would give it the time of the edit. A bundle another
 //                  compiler made (its manifest's compiler line is not the installed one's,
 //                  ShadeConfig::compiler: a system update changed shaderc, glslang or SPIRV-Cross)
 //                  is compiled again too: the key holds the compiler, so the rerun makes a new one.
@@ -173,7 +176,7 @@ enum class Need { Reuse, Compile, NoPreset };
 
 struct Lookup {
     Need need = Need::NoPreset;
-    std::string key;  // with Reuse; with Compile, the damaged bundle's, else ""
+    std::string key;  // with Reuse, else ""
     std::string why;  // with Compile, for the log: "no index", "changed: <path>", ...
 };
 
@@ -289,7 +292,6 @@ inline Lookup lookup(ShadeIo& io, const std::string& cacheDir, const std::string
     }
     const std::string damaged = damagedFile(io, dir);
     if (!damaged.empty()) {
-        l.key = key;
         l.why = "damaged: " + damaged;
         return l;
     }
@@ -313,7 +315,7 @@ inline Lookup lookup(ShadeIo& io, const std::string& cacheDir, const std::string
             l.why = std::string("changed: ") + d.path;
             return l;
         }
-        if (d.mtime_ns + kCoarseNs > depsSt.mtimeNs) {
+        if (d.mtime_ns > depsSt.mtimeNs - kCoarseNs && d.mtime_ns < depsSt.mtimeNs + kCoarseNs) {
             l.why = std::string("unproven: ") + d.path;
             return l;
         }
@@ -820,6 +822,7 @@ class ShadeLauncher {
     void moment(Moment m, bool customOn) {
         if (m == Moment::TypeDisabled || !customOn) {
             pending_ = false;
+            gone_ = false;
             if (!running_) clearPublished();
             return;
         }
@@ -879,6 +882,18 @@ class ShadeLauncher {
         io_.setProperty(kCompileKey, text);
     }
 
+    // A preset picked while another one's compile runs waits for its end, and shaderc writes the
+    // list and target of the one it compiles as soon as it has parsed it, which can be after the
+    // pick removed them: removed again, for as long as the new preset waits.
+    void keepListClear() {
+        if (running_ && pending_ && currentPreset() != job_.preset) forgetPresetFiles();
+    }
+
+    // The last look found no file at the preset's path, and there is one now: the card or games
+    // drive it is on was put in, or mounted, after Nano started. Costs one realpath a call, and only
+    // while a preset is gone.
+    bool presetBack() { return gone_ && !currentPreset().empty(); }
+
     bool running() const { return running_; }
     const CompileJob& job() const { return job_; }
     // The browser's roots changed (a RetroArch Folder moved): the next compile's list.
@@ -923,6 +938,7 @@ class ShadeLauncher {
     void start() {
         const std::string raw = io_.getProperty(kPresetKey);
         const std::string preset = io_.canonical(raw);
+        gone_ = preset.empty() && !raw.empty();
         if (preset.empty()) {
             clearPublished();
             writeError(raw.empty() ? std::string() : "the preset is gone: " + raw + "\n");
@@ -935,11 +951,13 @@ class ShadeLauncher {
             reuse(l.key, preset);
             return;
         }
-        // A damaged bundle that is on is taken off: the compile publishes the same key, and a
-        // runner that gave up on it looks again only when the value changes.
+        // A bundle that is on and is damaged, or evicted (by a compile an earlier Nano process
+        // left running), is taken off: the compile may publish the same key, and a runner that
+        // gave up on it looks again only when the value changes.
         gs_target_choice onTarget;
         char onKey[SB_KEY_HEX + 1];
-        if (sb_published_parse(io_.getProperty(kBundleKey).c_str(), &onTarget, onKey) && l.key == onKey)
+        if (sb_published_parse(io_.getProperty(kBundleKey).c_str(), &onTarget, onKey) &&
+            !damagedFile(io_, joinPath_(cfg_.cacheDir, onKey)).empty())
             io_.setProperty(kBundleKey, "");
         job_ = CompileJob();
         job_.binary = cfg_.binary;
@@ -1018,13 +1036,14 @@ class ShadeLauncher {
     }
 
     // Apply To: the published key again, with the new effective target. Nothing when none is
-    // published (a compile that ends publishes with the target as it is then).
+    // published (a compile that ends publishes with the target as it is then). A bundle that is no
+    // longer there to publish is looked up again, so the choice is not lost without a word.
     void republish() {
         gs_target_choice t;
         char key[SB_KEY_HEX + 1];
         const std::string cur = io_.getProperty(kBundleKey);
         if (!sb_published_parse(cur.c_str(), &t, key)) return;
-        publishKey(key);
+        if (!publishKey(key) && !running_) start();
     }
 
     ShadeIo& io_;
@@ -1032,6 +1051,7 @@ class ShadeLauncher {
     CompileJob job_;
     bool running_ = false;
     bool pending_ = false;
+    bool gone_ = false;  // the preset that is on was not there at the last look
     std::string lastWhy_;
 };
 
@@ -1154,11 +1174,16 @@ class ShadeDriver {
             act = true;
         }
         picked_ = false;
+        if (!act && on && launcher_.presetBack()) {
+            m = Moment::Boot;
+            act = true;
+        }
         if (act) launcher_.moment(m, on);
         if (ended) {
             launcher_.ended(end);
             ends_++;
         }
+        launcher_.keepListClear();
         last_ = now;
         have_ = true;
         ShadeShown s;

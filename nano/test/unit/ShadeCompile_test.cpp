@@ -309,7 +309,6 @@ TEST(ShadeCompile, ABundleTheCardDamagedIsCompiledAgain) {
         damage(io, dir);
         const Lookup l = lookup(io, kCache, kPreset);
         EXPECT_EQ(l.need, Need::Compile);
-        EXPECT_EQ(l.key, kKeyA);  // the damaged one's
         return l.why;
     };
     // A shader cut short, and one that is gone.
@@ -347,6 +346,54 @@ TEST(ShadeCompile, ADamagedBundleThatIsOnIsTakenOffUntilItIsWholeAgain) {
     EXPECT_EQ(io.props[kBundleKey], std::string("surface:") + kKeyA);
 }
 
+// The bundle and its index are gone, as after an eviction.
+void evict(FakeIo& io, const std::string& key) {
+    const std::string dir = std::string(kCache) + "/" + key;
+    for (const char* n : {"manifest", "files", "deps", "param_meta", "pass0.es300.glsl"}) io.removeFile(dir + "/" + n);
+    io.removeFile(indexPath(kPreset));
+}
+
+TEST(ShadeCompile, AnEvictedBundleThatIsOnIsTakenOffUntilItIsBack) {
+    // A game launched while the home's compile of another preset ran: the overlay's Nano reused this
+    // one, then that compile ended and evicted it. The runner gave up on it, and the same value
+    // published again would not make it look again.
+    FakeIo io;
+    customOn(io);
+    cached(io, kKeyA);
+    ShadeLauncher l(io, config());
+    l.moment(Moment::Boot, true);
+    ASSERT_EQ(io.props[kBundleKey], std::string("surface:") + kKeyA);
+    evict(io, kKeyA);
+    l.moment(Moment::PresetPicked, true);  // the user picks it again
+    ASSERT_EQ(io.spawned.size(), 1u);
+    EXPECT_EQ(l.lastWhy(), "no index");
+    EXPECT_EQ(io.props[kBundleKey], "");
+    cached(io, kKeyA);
+    io.put(kStatus, "ok\n");
+    l.ended(exited(0));
+    EXPECT_EQ(io.props[kBundleKey], std::string("surface:") + kKeyA);
+}
+
+TEST(ShadeCompile, ApplyToCompilesABundleThatIsGone) {
+    FakeIo io;
+    customOn(io);
+    cached(io, kKeyA);
+    ShadeLauncher l(io, config());
+    l.moment(Moment::Boot, true);
+    evict(io, kKeyA);
+    io.props[kMenuTargetKey] = "composition";
+    l.moment(Moment::TargetChanged, true);
+    ASSERT_EQ(io.spawned.size(), 1u);  // not left at the old target under "ok"
+    EXPECT_EQ(io.props[kCompileKey], "compiling");
+    l.moment(Moment::TargetChanged, true);  // while it runs: its end publishes the choice
+    EXPECT_EQ(io.spawned.size(), 1u);
+    cached(io, kKeyA);
+    io.put(kStatus, "ok\n");
+    l.ended(exited(0));
+    EXPECT_EQ(io.props[kBundleKey], std::string("composition:") + kKeyA);
+    EXPECT_EQ(io.props[kCompileKey], "ok");
+}
+
 TEST(ShadeCompile, AFileWrittenWithinTwoSecondsOfTheDepsIsUnproven) {
     // FAT keeps mtime to 2 s: an edit just after the compile could keep the size and the mtime.
     FakeIo io;
@@ -356,6 +403,25 @@ TEST(ShadeCompile, AFileWrittenWithinTwoSecondsOfTheDepsIsUnproven) {
     EXPECT_EQ(lookup(io, kCache, kPreset).need, Need::Reuse);
     deps.st.mtimeNs = 100 * kSec + kCoarseNs - 1;
     EXPECT_EQ(lookup(io, kCache, kPreset).why, std::string("unproven: ") + kPreset);
+}
+
+TEST(ShadeCompile, AFileDatedInTheFutureIsNotCompiledAtEveryStart) {
+    // Copied from a PC whose clock is ahead, or a device that starts with its clock behind. The
+    // rerun's deps file cannot pass that date, so "unproven" held at every start and every game.
+    FakeIo io;
+    cached(io, kKeyA);
+    FakeIo::File& deps = io.files[std::string(kCache) + "/" + kKeyA + "/deps"];
+    deps.st.mtimeNs = 100 * kSec - kCoarseNs;  // the preset's mtime is 100 s: 2 s and more after is proven
+    EXPECT_EQ(lookup(io, kCache, kPreset).need, Need::Reuse);
+    deps.st.mtimeNs = 5 * kSec;  // years behind, both files
+    EXPECT_EQ(lookup(io, kCache, kPreset).need, Need::Reuse);
+    // Just after it the two times cannot be told apart.
+    deps.st.mtimeNs = 100 * kSec - kCoarseNs + 1;
+    EXPECT_EQ(lookup(io, kCache, kPreset).why, std::string("unproven: ") + kPreset);
+    // An edit takes the time of the edit, so it still shows.
+    deps.st.mtimeNs = 5 * kSec;
+    io.files[kPreset].st.mtimeNs = 6 * kSec;
+    EXPECT_EQ(lookup(io, kCache, kPreset).why, std::string("changed: ") + kPreset);
 }
 
 TEST(ShadeCompile, ABundleAnotherCompilerMadeIsCompiledAgain) {
@@ -1440,6 +1506,37 @@ TEST(ShadeCompileDriver, APresetPickedAsACompileEndsIsCompiledOnce) {
     EXPECT_FALSE(d.launcher().running());
 }
 
+TEST(ShadeCompileDriver, AListWrittenAfterThePickIsNotTheNewPresets) {
+    // The compile that runs parses its preset after the next one was picked. Its list under the new
+    // preset's name would have a slider save the new preset's file from the old one's parameters.
+    const std::string target = std::string(kUser) + "/" + GS_TARGET_FILE;
+    FakeIo io;
+    customOn(io);
+    io.put(kPreset, "shaders = 1\n");
+    io.put(kOther, "shaders = 1\n");
+    ShadeDriver d(io, config());
+    d.tick();
+    ASSERT_EQ(io.spawned.size(), 1u);
+    io.put(kMeta, "CURV|Curvature|0.5|0|1|0.05\n");
+    d.tick();
+    EXPECT_TRUE(io.has(kMeta));  // its own, shown while it compiles
+    io.props[kPresetKey] = kOther;
+    d.tick();
+    EXPECT_FALSE(io.has(kMeta));
+    io.put(kMeta, "CURV|Curvature|0.5|0|1|0.05\n");
+    io.put(target, "composition preset\n");
+    d.tick();
+    EXPECT_FALSE(io.has(kMeta));
+    EXPECT_FALSE(io.has(target));
+    // Picked back before it ended: the list is its own again.
+    io.props[kPresetKey] = kPreset;
+    d.tick();
+    io.put(kMeta, "CURV|Curvature|0.5|0|1|0.05\n");
+    d.tick();
+    EXPECT_TRUE(io.has(kMeta));
+    EXPECT_EQ(io.spawned.size(), 1u);
+}
+
 TEST(ShadeCompileDriver, APickOrATargetWhileItCompilesIsInTheResult) {
     FakeIo io;
     customOn(io);
@@ -1463,6 +1560,36 @@ TEST(ShadeCompileDriver, APickOrATargetWhileItCompilesIsInTheResult) {
     EXPECT_EQ(io.props[kBundleKey], std::string("composition:") + kKeyA);
     EXPECT_EQ(io.text(kMeta), "CURV|Curvature|0.5|0|1|0.05\n");
     EXPECT_EQ(d.shown().compile, "ok");
+}
+
+TEST(ShadeCompileDriver, APresetOnADriveMountedLaterIsLookedUpThen) {
+    FakeIo io;
+    customOn(io);
+    cached(io, kKeyA);
+    const FakeIo::File preset = io.files[kPreset];
+    io.removeFile(kPreset);  // Nano starts before the drive is there
+    ShadeDriver d(io, config());
+    d.tick();
+    EXPECT_EQ(d.shown().compile, "parse_fail");
+    EXPECT_EQ(d.shown().errorLine, std::string("the preset is gone: ") + kPreset);
+    EXPECT_FALSE(d.tick());  // still gone
+    io.files[kPreset] = preset;
+    EXPECT_TRUE(d.tick());
+    EXPECT_EQ(d.shown().compile, "ok");
+    EXPECT_EQ(io.props[kBundleKey], std::string("surface:") + kKeyA);
+    EXPECT_TRUE(io.spawned.empty());
+    EXPECT_FALSE(d.tick());  // once
+    // Turned off while it is gone, it stays off when it comes back.
+    io.removeFile(kPreset);
+    d.picked();
+    d.tick();
+    ASSERT_EQ(d.shown().compile, "parse_fail");
+    io.props["persist.gammaos.shader.enable"] = "0";
+    d.tick();
+    io.files[kPreset] = preset;
+    d.tick();
+    EXPECT_EQ(io.props[kBundleKey], "");
+    EXPECT_EQ(d.shown().compile, "");
 }
 
 TEST(ShadeCompileDriver, AFailureShowsTheFirstLineOfTheError) {
