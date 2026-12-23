@@ -2807,7 +2807,6 @@ private:
     bool mWaveHalfActive  = false;
     bool mIconsHalfActive = false;
     bool mClockHalfActive = false;
-    bool mControlCenterEnabled = false; // persist.gammaos.nano.ps3xmb.controlcenter (bottom-screen dashboard over a single-screen app)
     // Bottom-panel PSP clock reveal (own scalar, independent of the F12 summon mPspClockReveal).
     // 1 while the bottom clock is enabled (set once per frame in render()), 0 when it is turned off;
     // consumed by renderPspClockSecondary.
@@ -6789,7 +6788,7 @@ private:
 
     // --- bottom-screen Control Center (NanoControlCenter.cpp) -----------------
     // Live dashboard on the bottom panel while a single-screen (non-dual-stack) app runs on top.
-    bool  controlCenterActive();           // prop + overlay + app-launched + single-screen + dual-screen gate
+    bool  controlCenterActive();           // switch (read live) + overlay + app-launched + single-screen + dual-screen gate
     void  renderControlCenterFrame();      // EGL: set up + present the CC on the secondary panel
     void  ccHideForIme();                  // hide the CC secondary layer so the pinned bottom-panel IME shows
     void  hideControlCenterLayer();        // hide the CC secondary layer on teardown

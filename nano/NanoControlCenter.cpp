@@ -32,6 +32,8 @@
 #include "platform/seams/DeviceInfo.h"   // the GPU, temperature and battery readouts
 #include <cutils/properties.h>
 #include <sys/system_properties.h>
+// Exported by libc but declared only in its internal header, as in NanoMenu.cpp.
+extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include <GLES2/gl2.h>
 #include <math.h>
 #include <stdio.h>
@@ -1877,9 +1879,22 @@ void NanoMenu::ccUpdateSleep() {
 // the overlay is up (show_overlay=1), which the show_overlay gate below already excludes, so the
 // bottom panel is free for the dashboard during app play in either theme.
 bool NanoMenu::controlCenterActive() {
-    if (!mControlCenterEnabled) return false;
-    if (!nanoplat::get().has(nanoplat::Cap::ControlCenter)) return false;   // CU-DUAL-PANEL-3
     if (!mOverlayMode) return false;
+    // The switch (Settings > Thimsy Toolbox > Control Centre), read live: the home's Settings and the Quick
+    // Menu's are two processes, and either may turn it. Its serial tells a change without a read by name.
+    static const prop_info* sOnPi = nullptr;
+    static uint32_t sOnSerial = 0;
+    static bool sOnRead = false, sOn = false;
+    if (!sOnPi) sOnPi = __system_property_find("persist.gammaos.nano.ps3xmb.controlcenter");
+    if (!sOnPi) return false;   // never set: off
+    const uint32_t serial = __system_property_serial(sOnPi);
+    if (!sOnRead || serial != sOnSerial) {
+        sOnRead = true;
+        sOnSerial = serial;
+        sOn = property_get_bool("persist.gammaos.nano.ps3xmb.controlcenter", false);
+    }
+    if (!sOn) return false;
+    if (!nanoplat::get().has(nanoplat::Cap::ControlCenter)) return false;   // CU-DUAL-PANEL-3
     if (property_get_bool("sys.gammaos.nano.show_overlay", false)) return false;
     if (!property_get_bool("sys.gammaos.nano.app_launched", false)) return false;
     if (!hasSecondaryDisplay()) return false;

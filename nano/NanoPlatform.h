@@ -798,7 +798,7 @@ enum class Cap {
     // device check of OQ-LEASES; DECISIONS.md CU-DUAL-15).
     SecondScreenApps,
     // The Control Center: the dashboard on a two-panel device's bottom panel while an app runs on the
-    // top (NanoControlCenter.cpp) and its rows (Control Centre Double Tap, Control Centre Timeout).
+    // top (NanoControlCenter.cpp) and its rows (Control Centre, Control Centre Double Tap and Timeout).
     // The firmware: the overlay draws it on the second panel's SurfaceFlinger surface. Linux: on the
     // bottom panel's lease, while the session splits the panels (DECISIONS.md CU-DUAL-PANEL-5, -7).
     ControlCenter,

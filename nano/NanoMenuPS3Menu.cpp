@@ -959,8 +959,8 @@ bool NanoMenu::themeSettingRowVisible(const char* name) const {
     if (is("Bottom Clock") || is("Bottom Clock FPS") || is("Bottom Wallpaper")) return mNdsHadSecondary;
     // Screen Calibration drives the RK356x display controller of the RG DS and RG DS Plus.
     if (is("Screen Calibration")) return screencal::supported();
-    // The Control Centre lives on the dual-screen bottom panel, so its options only make sense there.
-    if (is("Control Centre Double Tap") || is("Control Centre Timeout"))
+    // The Control Centre lives on the dual-screen bottom panel, so its switch and options only make sense there.
+    if (is("Control Centre") || is("Control Centre Double Tap") || is("Control Centre Timeout"))
         return mNdsHadSecondary && nanoplat::get().has(nanoplat::Cap::ControlCenter);   // CU-DUAL-PANEL-3
     if (is("Settings Theme") || is("ES-DE Media Folder")) return mEsdeTheme || mEsdeSettingsMinima;
     // The swivel/slide sensor settings, hidden on a device that has no slide: the build says so
@@ -11078,8 +11078,9 @@ static const Ps3SettingBinding kPs3Bindings[] = {
     {"Widevine L3 Compatibility Mode", SettingSource::kProp, "persist.gammaos.drm.force_l3", "true",
      "false:Off,true:On"},
     // Control Centre (dual-screen bottom-panel) options - shown only on a dual-screen device (RG DS).
-    // Read live: doubletapwake by ccPollTouch (NanoControlCenter.cpp), sleeptimeout by the CC idle
-    // check (NanoMenu.cpp); 0 = Never auto-sleep.
+    // Read live: the switch by controlCenterActive, doubletapwake by ccPollTouch (NanoControlCenter.cpp),
+    // sleeptimeout by the CC idle check (NanoMenu.cpp); 0 = Never auto-sleep.
+    {"Control Centre", SettingSource::kProp, "persist.gammaos.nano.ps3xmb.controlcenter", "0", "0:Off,1:On"},
     {"Control Centre Double Tap", SettingSource::kProp, "persist.gammaos.nano.cc.doubletapwake", "0", "0:Off,1:On"},
     {"Control Centre Timeout", SettingSource::kProp, "persist.gammaos.nano.cc.sleeptimeout", "30000",
      "15000:15 seconds,30000:30 seconds,60000:1 minute,120000:2 minutes,300000:5 minutes,600000:10 minutes,0:Never"},
