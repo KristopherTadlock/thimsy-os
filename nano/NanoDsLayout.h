@@ -268,7 +268,8 @@ RectF seedlessXform(const RectF& r, int w, int h, const Nudge& n);
 // the left one: _ScreenSwap stays false, swap is done by the targets). Single: identity.
 SeedlessNudges seedlessNudges(const Geometry& g, int w, int h);
 // seedless_config keys for a geometry and mode; ctrl_layout keys for nudges.
-std::vector<Pref> seedlessConfig(const Geometry& g, Mode mode, bool swap);
+// rotation: _RotationMode (Places::seedlessRotation).
+std::vector<Pref> seedlessConfig(const Geometry& g, Mode mode, bool swap, int rotation = 1);
 std::vector<Pref> seedlessCtrl(const SeedlessNudges& n);
 // Java's String.hashCode of a UTF-8 string (over its UTF-16 units).
 int32_t javaHash(const std::string& utf8);
@@ -374,6 +375,10 @@ struct Places {
     bool melonShader = false;   // kMelonShaderProp
     bool azaharShader = false;  // kAzaharShaderProp
     bool seedlessDual = false;  // kSeedlessDualProp
+    // SeedlessDS's _RotationMode: 1 (landscape) for the Android app, whose request the system's own
+    // Screen Orientation overrides; 0 (none) where the program turns its picture inside the window the
+    // system has already turned (Linux, CU-SEEDLESS-LINUX-9).
+    int seedlessRotation = 1;
     Io io;
 };
 enum class Ran : uint8_t {

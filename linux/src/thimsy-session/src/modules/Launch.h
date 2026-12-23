@@ -38,11 +38,14 @@
 // and Nano comes back while the launch stays: parked, frozen, its cgroups and processes kept, its
 // game at oom_score_adj 900. A `launch` of the same package brings it back with a new lease (passed with
 // `unpark`), or, for other content or a page, closes it by its ladder, waits for it to end, then starts
-// launch.json (parkedChoice); Nano's request says neither. Any number may be parked beside the active launch. A launch from the Quick Menu over a kept app (`next:park`)
-// starts when that app has parked, and one of a parked app (`next`) brings it back once the game in
-// front has closed, both without Nano in between. Memory pressure (PSI, or MemAvailable without it)
-// ends the oldest, at most one a second; a power-off closes them all with the active one; a sleep
-// leaves them frozen. Parked launches are listed in sys.thimsy.launch.parked and /run/thimsy/parked.json.
+// launch.json (parkedChoice); Nano's request says neither. Before a launch with other content Nano asks
+// `launch:close:<n>` and writes the new game's settings once parked.json no longer lists the copy; a launch
+// that comes while one still closes waits for its end, so an app never runs twice. Any number may be parked
+// beside the active launch. A launch from the Quick Menu over a kept app (`next:park`) starts when that app
+// has parked, and one of a parked app (`next`) brings it back once the game in front has closed, both
+// without Nano in between. Memory pressure (PSI, or MemAvailable without it) ends the oldest, at most one a
+// second; a power-off closes them all with the active one; a sleep leaves them frozen. Parked launches are
+// listed in sys.thimsy.launch.parked and /run/thimsy/parked.json.
 //
 // Without thimsy-stage the module forks the game itself (step 3 with no stage: /dev/null and the
 // game log for its stdio, no overlay socket) and freezes its cgroup itself at a sleep: the old
@@ -50,7 +53,8 @@
 // writes sys.thimsy.game.pid itself) still works through the supervisor's WatchGame.
 //
 // MIT, like the rest of the session (I5): the definition's kind and the launch.json fields are read
-// as data; no Nano code is used.
+// as data; of Nano's code only the shared rules under Apache-2.0 OR MIT are used (NanoKeepRule.h,
+// NanoLowMem.h).
 #pragma once
 
 #include <sys/types.h>
@@ -63,6 +67,7 @@
 #include <utility>
 #include <vector>
 
+#include "NanoKeepRule.h"
 #include "core/Accounts.h"
 #include "core/Module.h"
 #include "thimsy/json.h"
@@ -127,7 +132,7 @@ constexpr const char* kKeyLaunchNextKind = "sys.thimsy.launch.next_kind";
 // The running launch's package (launch.json's "package"), for padd's Back hold (KEEPRUN).
 constexpr const char* kKeyGamePackage = "sys.thimsy.game.package";
 // Keep Running (parity item 19): the parked launches, "<n>:<package>" comma-separated, oldest first,
-// and the same with their definitions and content in parked.json, for programs that want more than that.
+// and the same with their definitions and content in parked.json, the closing ones too (Nano reads it).
 constexpr const char* kKeyParked = "sys.thimsy.launch.parked";
 // Nano's guard while its overlay switches apps ("1"); the overlay ends with its stage before it could
 // clear it when the switch goes through a park.
@@ -327,24 +332,20 @@ struct ParkedEntry {
     std::string package;   // launch.json's "package", else the definition's id
     std::string rom;
     Ms parkedAt = 0;
+    bool closing = false;   // its ladder runs: in parked.json until it has ended ("closing"), not in the key
 };
-// sys.thimsy.launch.parked's value and parked.json's text (a JSON array, oldest first).
+// sys.thimsy.launch.parked's value (those that stay: one that closes is never resumed or replaced) and
+// parked.json's text (a JSON array, oldest first, the closing ones marked).
 std::string parkedKey(const std::vector<ParkedEntry>& entries);
 std::string parkedJson(const std::vector<ParkedEntry>& entries);
-// What a launch means for the parked ones, `entries` being those that are not closing, oldest first
-// (the newest match wins). Resume: the same package with the same content, or none asked (Applications):
-// it comes back as it was. Replace: the same package with other content, or any page for a browser (the
-// user may have browsed away from the one it started on): no Linux program takes a new game or page while
-// it runs, so the parked one is closed by its ladder (it saves; the browser keeps its tabs), then the new
-// launch starts. Launch: this package is not parked; another package's parked launch stays parked. One
-// rule for a launch from the home and for one that follows another (startThen, onNextRequest).
-enum class ParkedUse { Launch, Resume, Replace };
-struct ParkedChoice {
-    ParkedUse use = ParkedUse::Launch;
-    int n = 0;   // the parked launch's number (Resume, Replace)
-};
-ParkedChoice parkedChoice(const std::vector<ParkedEntry>& entries, const std::string& package,
-                          const std::string& rom, const std::string& url = std::string());
+// What a launch means for the parked ones: Nano's launcher and this module ask one rule
+// (nano/NanoKeepRule.h), and this module's answer, on its own list at the request, is the one that counts.
+// One rule for a launch from the home and for one that follows another (startThen, onNextRequest).
+using android::keeprule::ParkedChoice;
+using android::keeprule::ParkedUse;
+using android::keeprule::parkedChoice;
+// "close:<n>": the parked launch Nano asks to have closed before a launch; 0 for anything else.
+int parkedCloseArg(const std::string& arg);
 // "exited <pid> code <n>" or "exited <pid> signal <n>" from a waitpid status.
 std::string exitedMessage(pid_t pid, int waitStatus);
 

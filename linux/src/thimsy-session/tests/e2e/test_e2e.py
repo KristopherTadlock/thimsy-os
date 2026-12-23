@@ -351,7 +351,7 @@ def wait_for(pred, timeout: float = 30.0, what: str = "condition"):
         if v:
             return v
         if time.monotonic() > end:
-            raise AssertionError("timed out waiting for " + what)
+            raise AssertionError("timed out waiting for " + what + SessionCase.report())
         time.sleep(delay)
         delay = min(delay * 2, 0.1)
 
@@ -404,6 +404,24 @@ class SessionCase(unittest.TestCase):
     tmp = None
     r = None
     stderr = None
+    running = None   # the class whose session runs now
+
+    @staticmethod
+    def report() -> str:
+        """What the running session did, for a wait that timed out: its log, the tools it ran, and
+        the last request with its answer. A fault seen once on a runner is read from this."""
+        case = SessionCase.running
+        if case is None:
+            return ""
+        out = ["", "--- %s: the session %s" % (
+            case.__name__, "runs" if case.proc.poll() is None else "exited %s" % case.proc.returncode)]
+        for key in ("sys.thimsy.session.request", "sys.thimsy.session.done"):
+            out.append("%s=%s" % (key, case.r.read("/run/thimsy/props/" + key)))
+        for name in ("/run/thimsy/log/session.log", "/commands.log"):
+            lines = case.r.read(name).splitlines()
+            out.append("--- %s (the last %d of %d lines)" % (name, min(len(lines), 150), len(lines)))
+            out += lines[-150:]
+        return "\n".join(out + ["---"])
 
     @classmethod
     def prepare(cls, r: Root) -> None:
@@ -421,6 +439,7 @@ class SessionCase(unittest.TestCase):
         cls.stderr = open(os.path.join(cls.tmp.name, "stderr.log"), "w")
         cls.proc = subprocess.Popen([BIN, "--root", cls.r.root, "--fake-hw", "--tooldir", cls.r.tools],
                                     stdin=subprocess.DEVNULL, stdout=cls.stderr, stderr=cls.stderr, env=env)
+        SessionCase.running = cls
         wait_for(lambda: "thimsy-session: started" in cls.r.read("/dev/kmsg") or cls.proc.poll() is not None,
                  what="start")
         if cls.proc.poll() is not None:
@@ -430,6 +449,7 @@ class SessionCase(unittest.TestCase):
     def tearDownClass(cls) -> None:
         """Stops the session as init does, and fails the class when it had died before, does not
         stop, ends with an error or left a sanitizer report. clean_up runs after this."""
+        SessionCase.running = None
         if not cls.proc:
             return
         ended = cls.proc.poll()

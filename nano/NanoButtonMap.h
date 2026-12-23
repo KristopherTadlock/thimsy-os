@@ -524,6 +524,10 @@ struct ReaderPaths {
     // SeedlessDS's data folder, which holds shared_prefs/keymap.xml and seedless_config.xml ("": the
     // Android app's /data/data/com.seedlessds.app; Linux: its definition's config.home, parity-17).
     std::string seedlessData;
+    // With SeedlessDS's _AnalogTriggers on, a trigger whose key code (104/105) has a DS key or a
+    // function is only that, and L/R while its code has neither (its Linux program). false: the
+    // Android app, whose trigger axes always press L/R (DECISIONS.md CU-SEEDLESS-LINUX-4).
+    bool seedlessBoundTriggerIsNoShoulder = false;
     // Joey64's files folder, which holds controls/ (all.json, games/, hotkeys.json); "": the Android
     // app's /data/data/com.joeysretro.joey64/files. Its files carry Android key codes on both builds
     // (the fork's shared core), so readJoey64 is one reader that ignores sdlPads (CU-JOEY64-LINUX-3).

@@ -603,7 +603,8 @@ with the launch cgroups (`src/io/Cgroup.h`) and the supervisor's hold of Nano (`
    `port` needs a definition that says `port` (OA-45), and safe mode starts no port. A refusal is
    answered `<seq>:error:<why>` and Nano's exit is handled as any exit 0 (it comes back at once).
 2. The session holds Nano: its exit, whatever the status, does not start it again. If Nano has not
-   exited 5 s after the request, the launch is dropped (`error:Nano did not exit`).
+   exited 5 s after the request, the launch is dropped (`error:Nano did not exit`). The request always
+   counts as made before the exit: as the session reaps Nano it first reads what Nano wrote.
 3. Once Nano has gone (its card is closed, so master is free), the session makes
    `/sys/fs/cgroup/thimsy/launch-<n>/` with `stage/` and `game/` below it (cgroup v2, mounted by the
    session when init has not; `<n>` counts up from 1) and writes `sys.thimsy.game.definition`.
@@ -808,12 +809,13 @@ Design: `docs/linux/design/parity-19-keep-running.md`; DECISIONS KEEPRUN-1 to -8
   A launch that is not kept is answered `close` (its ladder thaws it): going home ends it.
 - **The list.** `sys.thimsy.launch.parked` is `<n>:<package>` comma-separated, oldest first;
   `/run/thimsy/parked.json` is a JSON array of `{n, definition, package, rom, parked_at}` (an
-  atomic write). A parked launch being closed is left out of both.
+  atomic write). A parked launch being closed is left out of the key; in the file it has
+  `"closing": true` until its processes have gone, since its program may write its settings until then.
 - **A `<seq>:launch` of a parked package.** Nano asks as for any launch; the module reads launch.json and
-  compares it with the parked launches as they are then (`launch::parkedChoice`; DECISIONS.md
-  CU-GROUP-PARITY-B-2). The same content, or none (Applications), resumes; other content, or a page for a
-  browser (`url`), replaces. An app that has ended meanwhile starts as any other. One rule for a launch
-  from the home and for one that follows another.
+  compares it with the parked launches as they are then (`parkedChoice` in `nano/NanoKeepRule.h`; DECISIONS.md
+  CU-GROUP-PARITY-B-2, CU-BATCH-NEXT1-1). The same content, or none (Applications), resumes; other content, or
+  a page for a browser (`url`), replaces. An app that has ended meanwhile starts as any other. One rule for a
+  launch from the home and for one that follows another.
 - **Resume.** Nano is held as for a launch; once it has gone the module takes master, makes a new lease and sends it with
   `unpark`; the keys and `oom_score_adj` come back and the request is answered `ok` (padd, seeing the
   same stage pid back, lets go of every held key into the game). Without a lease the stage is told
@@ -822,6 +824,14 @@ Design: `docs/linux/design/parity-19-keep-running.md`; DECISIONS KEEPRUN-1 to -8
   the parked launch gets `close` (its ladder; it saves); Nano is held; the new launch starts once the
   parked launch's stage has exited and its cgroups are removed, or once its ladder is well over (its
   `close_grace_ms` and 7 s, so 10 s by default), when what is left is killed.
+- **`<seq>:launch:close:<n>`** (Nano's Launcher, before a launch that would replace, by the same rule on the
+  file; in any phase, a game in front included): the parked launch gets `close`, nothing starts, Nano is not
+  held, and the answer is `ok` at once, or `error:no parked launch <n>` for one that is gone or closing
+  already. Nano waits until the file no longer lists it, writes the new game's settings, and asks for the
+  launch. When the close was not taken, that `launch` replaces it.
+- **A launch of a package whose parked copy still closes** (`launch`, `next` or `next:park`; Nano, memory
+  pressure or its stage's end closed it) starts once that has ended, at the replace's limit at the latest. It
+  is never brought back, and another package's launch does not wait.
 - **`<seq>:next:park`** (the overlay, for a launch over a kept app): launch.json is checked and kept, and
   the answer is `ok` at once; refused, launch.json is the running launch's own again. It starts when the
   running launch parks, or ends, with Nano still down; with neither in the running launch's `close_grace_ms` and 7 s (10 s by default) it is dropped. A `<seq>:next` between games whose package is parked ends the
@@ -832,8 +842,13 @@ Design: `docs/linux/design/parity-19-keep-running.md`; DECISIONS KEEPRUN-1 to -8
   watched for priority events only (the
   kernel's poll of a trigger always says readable), else MemAvailable read once a second (under 100 MB); either ends the oldest parked launch
   (`cgroup.kill`), at most one a second. Nothing is watched while none is parked.
+- **A copy that dies as it is asked for.** When the parked game or its stage ends between the request and
+  Nano's exit (the kernel's OOM killer takes a parked app first), the app starts anew from launch.json once
+  the old copy has gone, as after an eviction. A parked game that has ended is `closing` until its stage goes.
 - **Power and sleep.** A power-off or reboot sends every parked launch `close` (or `close now`) with
-  the active launch; the wait is one ladder's. A sleep freezes and thaws only the active launch.
+  the active launch, or alone when the home is in front, and one that was about to come back with them; one
+  that closes already is only waited for. The shutdown goes on once all of them have ended, and waits at
+  most the longest ladder. A sleep freezes and thaws only the active launch.
 
 ### Drives
 
@@ -979,7 +994,7 @@ so they agree. Each is written by one module only.
 | `sys.thimsy.game.definition` | SESSION-LAUNCH's `Launch` module | PADD-ACTIONS (per-emulator action sets); the overlay | The running launch's definition id (Other keys, above). |
 | `sys.thimsy.game.package` | SESSION-LAUNCH's `Launch` module | padd's Back hold (is this app on Keep Running's list) | The running launch's package, from launch.json; empty with none, and while it is parked. |
 | `sys.thimsy.game.browser` | SESSION-LAUNCH's `Launch` module | thimsy-padd (`BrowserMode`) | `1` while the running launch's definition is a web browser (CU-BROWSER), so the pad drives the page; empty otherwise. |
-| `sys.thimsy.launch.parked` | SESSION-LAUNCH's `Launch` module | nothing yet (a check on the device) | The parked launches (Parked launches, above). |
+| `sys.thimsy.launch.parked` | SESSION-LAUNCH's `Launch` module | nothing yet (a check on the device; Nano reads `parked.json`) | The parked launches that stay (Parked launches, above). |
 | `sys.thimsy.bt.resume` | BT-AGENT's `BtSleep` module, after a wake that follows a sleep it powered Bluetooth off for | `thimsy-btagent` (`bluetooth.md`) | A number that changes at each such wake (the session's clock in ms): power the controller on and reconnect the trusted input devices. |
 | `sys.thimsy.btagent.ready` | `thimsy-btagent` (not a module) | `BtSleep`; Nano's Linux Network | `1` while the pairing agent is BlueZ's default agent. |
 | `sys.thimsy.leds.follow` | RGB-FOLLOW's sampler at Sampling FPS: Nano at the home (`NanoMenuRgbFollow.cpp` with the shared `NanoRgbFollow.h`, `#RRGGBB`, W40-D12), and over a game the plane hook (W40-D12b) | RGB-LED's `Leds` module | Follow Screen's colour: `RRGGBB` for every LED, or `RRGGBB,RRGGBB` for the left and the right side (`#` allowed). Shown as it comes (the sampler applied the brightness), with a fade of one sample period. Unset: no sample yet (the LEDs stay dark in Follow Screen). |

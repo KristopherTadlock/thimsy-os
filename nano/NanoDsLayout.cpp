@@ -1180,9 +1180,9 @@ SeedlessNudges seedlessNudges(const Geometry& g, int w, int h) {
     return n;
 }
 
-std::vector<Pref> seedlessConfig(const Geometry& g, Mode mode, bool swap) {
+std::vector<Pref> seedlessConfig(const Geometry& g, Mode mode, bool swap, int rotation) {
     std::vector<Pref> v{pb("_IntegerScale", false), pb("_DsKeepRatio", true), pb("_DsSameSize", false),
-                        pi("_RotationMode", 1), pi("_ExtDisplayDelay", 0), pi("_DefaultLayout", 0),
+                        pi("_RotationMode", rotation), pi("_ExtDisplayDelay", 0), pi("_DefaultLayout", 0),
                         pb("_ScreenSwap", false)};
     if (mode == Mode::kDual) {
         for (const Pref& p : {pi("_DualScreenPreset", swap ? 2 : 1), pi("_ExtDisplayType", 2),
@@ -1785,7 +1785,7 @@ Result run(const Places& p) {
         Edit cfg;
         cfg.path = dir + "/" + seedlessConfigName(profiles);
         cfg.create = true;
-        cfg.prefs = seedlessConfig(g, s.mode, g.swap);
+        cfg.prefs = seedlessConfig(g, s.mode, g.swap, p.seedlessRotation);
         cfg.extraPrefs = {{"_CurrentFx", "string", "sharp_bilinear"}};
         Edit ctrl;
         ctrl.path = dir + "/ctrl_layout.xml";
@@ -1855,7 +1855,7 @@ Result run(const Places& p) {
                 // Size-independent (Auto is its own layout).
                 for (const auto& pr : edits[0].prefs) kv[0].push_back({recKey(pr), pr.value});
             } else if (p.pkg == kSeedlessPkg) {
-                for (const auto& pr : seedlessConfig(cg, m, cg.swap)) kv[0].push_back({recKey(pr), pr.value});
+                for (const auto& pr : seedlessConfig(cg, m, cg.swap, p.seedlessRotation)) kv[0].push_back({recKey(pr), pr.value});
                 const SeedlessNudges cn = m == Mode::kDual ? SeedlessNudges() : seedlessNudges(cg, z.w, z.h);
                 for (const auto& pr : seedlessCtrl(cn)) kv[1].push_back({recKey(pr), pr.value});
             } else {
