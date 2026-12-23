@@ -1926,6 +1926,17 @@ TEST(LauncherPads, TheAutoconfigFolder) {
     ASSERT_TRUE(nanolinux::launcher::prepareAutoconfig(d / "ra", d / "shipped", padd, &err)) << err;
     EXPECT_NE(lstat((d / "ra/udev/Later.cfg").c_str(), &st), 0);
     EXPECT_EQ(lstat((d / "ra/udev/Thimsy Gamepad.cfg").c_str(), &st), 0);
+    // A link under the marker's temporary name is not written through.
+    f = fopen((d / "settings").c_str(), "w");
+    ASSERT_TRUE(f != nullptr);
+    fputs("keep", f);
+    fclose(f);
+    ASSERT_EQ(unlink((d / "ra/udev/.thimsy-linked").c_str()), 0);
+    ASSERT_EQ(symlink((d / "settings").c_str(), (d / "ra/udev/.thimsy-linked.tmp").c_str()), 0);
+    ASSERT_TRUE(nanolinux::launcher::prepareAutoconfig(d / "ra", d / "shipped", padd, &err)) << err;
+    EXPECT_EQ(compat_test::readFile(d / "settings"), "keep");
+    ASSERT_EQ(lstat((d / "ra/udev/.thimsy-linked").c_str(), &st), 0);
+    EXPECT_TRUE(S_ISREG(st.st_mode));
     // No shipped set (a tier without the package): only padd's.
     ASSERT_TRUE(nanolinux::launcher::prepareAutoconfig(d / "ra2", d / "none", padd, &err)) << err;
     EXPECT_EQ(lstat((d / "ra2/udev/Thimsy Gamepad.cfg").c_str(), &st), 0);

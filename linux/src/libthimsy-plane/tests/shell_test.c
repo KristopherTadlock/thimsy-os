@@ -2922,7 +2922,7 @@ static void scenario_osk_overlay_gone(void) {
     dev_h700();
     CHECK(connect_game(&o, &g, 640, 480), "the hook connects");
     CHECK(thimsy_plane_osk_open(THIMSY_PLANE_OSK_TEXT) == 1, "the game asks for the keyboard");
-    snprintf(req, sizeof(req), "%s/run/sys.gammaos.nano.osk_req", s_dir);
+    snprintf(req, sizeof(req), "%s/sys.gammaos.nano.osk_req", osk_dir);
     CHECK(unlink(req) == 0, "Nano takes the request");
     CHECK(thimsy_plane_osk_poll(text, sizeof(text)) == THIMSY_PLANE_OSK_SHOWN, "its keyboard is up");
     sleep_ms(100);

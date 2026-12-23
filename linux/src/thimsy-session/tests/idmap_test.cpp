@@ -23,7 +23,7 @@ using namespace thimsy::session;
 
 namespace {
 
-const char kOptions[] = "noatime,nodev,nosuid,noexec";  // VolumePolicy's ext4 options
+const char kOptions[] = "noatime,nodev,nosuid,noexec,nosymfollow";  // VolumePolicy's ext4 options
 const char kStage[] = "/run/thimsy/session/stage/sda1";
 const char kDir[] = "/storage/0b1c2d3e-0000-4000-8000-00000000abcd";
 
@@ -35,7 +35,7 @@ std::string flagNames(unsigned long f) {
     static const Name kNames[] = {
         {MS_BIND, "bind"},     {MS_PRIVATE, "private"}, {MS_MOVE, "move"},       {MS_REMOUNT, "remount"},
         {MS_RDONLY, "ro"},     {MS_NOSUID, "nosuid"},   {MS_NODEV, "nodev"},     {MS_NOEXEC, "noexec"},
-        {MS_NOATIME, "noatime"}, {MS_DIRSYNC, "dirsync"},
+        {MS_NOATIME, "noatime"}, {MS_DIRSYNC, "dirsync"}, {256, "nosymfollow"},
     };
     std::string s;
     for (const Name& n : kNames) {
@@ -171,7 +171,7 @@ std::string joined(const std::vector<std::string>& v) {
 
 const std::vector<std::string> kStaged = {
     std::string("mkdir ") + kStage,
-    std::string("mount /dev/sda1 ") + kStage + " ext4 nosuid,nodev,noexec,noatime",
+    std::string("mount /dev/sda1 ") + kStage + " ext4 nosuid,nodev,noexec,noatime,nosymfollow",
     std::string("owner ") + kStage,
     std::string("statvfs ") + kStage,
 };
@@ -342,7 +342,7 @@ TEST(Idmap, AnyFailedStepFallsBackToReadOnly) {
         EXPECT_EQ(res.idmapError, std::string(c.why) + strerror(c.err));
         ASSERT_GE(sys.calls.size(), 2u);
         EXPECT_EQ(sys.calls[sys.calls.size() - 2],
-                  std::string("mount - ") + kStage + " bind,remount,ro,nosuid,nodev,noexec,noatime");
+                  std::string("mount - ") + kStage + " bind,remount,ro,nosuid,nodev,noexec,noatime,nosymfollow");
         EXPECT_EQ(sys.calls.back(), std::string("mount ") + kStage + " " + kDir + " move");
         EXPECT_EQ(sys.mounted, std::set<std::string>({kDir}));
         EXPECT_TRUE(sys.openFds.empty());
@@ -423,7 +423,7 @@ TEST(Idmap, TakingTheTopFolderChownsOnlyItAndRemountsWritable) {
     EXPECT_TRUE(still);
     EXPECT_EQ(joined(sys.calls), joined({
                                      std::string("mkdir ") + kStage,
-                                     std::string("mount /dev/sda1 ") + kStage + " ext4 nosuid,nodev,noexec,noatime",
+                                     std::string("mount /dev/sda1 ") + kStage + " ext4 nosuid,nodev,noexec,noatime,nosymfollow",
                                      std::string("chown ") + kStage + " 1000:1000",
                                      std::string("umount ") + kDir + " detach",
                                      std::string("mount ") + kStage + " " + kDir + " move",

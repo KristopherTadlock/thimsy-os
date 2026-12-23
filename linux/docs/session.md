@@ -300,14 +300,30 @@ never a mount inside it (`pts`, `shm`).
 |---|---|---|
 | `nano.conf` | `dri/card*` | `video` |
 | | `dri/renderD*` | `render` |
-| | `input/event*` (padd's pad among them) | `input` |
+| | `input/event*`, to read only (0640); padd's gamepads 0660, a port's own devices `uinput` 0660 ("Input devices" below) | `input` |
 | | `snd/*` | `audio` |
 | | `uinput` | `uinput` (a port's game only, OA-45) |
 | `video.conf` | `video*`, `media*` (the V4L2 decoders) | `video` |
 
-All are `root:<group> 0660`. Every backlight's `brightness` is `root:nano 0664`. Groups come from
+All but the event nodes are `root:<group> 0660`. Every backlight's `brightness` is `root:nano 0664`. Groups come from
 `/etc/group` (users.table: `nano` 1000 in `video`, `render`, `input` and `audio`; `uinput` with no
 member). Until Nano runs as `nano` (L3) it is root, and the groups change nothing for it.
+
+**Input devices (ROOT-ORDERS-5, `src/core/InputNodes.h`).** Writing to an event node presses its
+buttons for every reader, so the group only reads. The session decides each node before anyone but root
+can open it, at every `input` uevent, when padd's list changes, and when a port starts or has ended:
+
+| Device | Owner and mode | Nano | The session's key reader |
+|---|---|---|---|
+| Hardware; padd's Thimsy Keys and Virtual Mouse | `root:input` 0640 | reads | reads, if it has the keys |
+| padd's gamepads: Thimsy Gamepad and the mirrors | `root:input` 0660, for force feedback | the home reads; the overlay leaves them to padd's tap | reads a mirror with a power or volume key |
+| A virtual device that is not on padd's list and appeared while a port's launch lives | `root:uinput` 0660 | no | no |
+| Any other virtual device (a headset's buttons, by BlueZ) | `root:input` 0640 | reads | reads, if it has the keys |
+
+padd's list is `/run/thimsy/input/devices` (`thimsy/input_devices.h`): a line `inputNN pad`, `keys` or
+`mouse` for each device padd has made. An unlisted virtual device waits 250 ms for it, root's own
+meanwhile. The session's Launch module says when a port may live: from before its first process until its
+cgroup is empty, parked ones included.
 
 **The game pid.** Before the session signals `sys.thimsy.game.pid` (Quit Game, sleep's stop), it
 checks that the process's real uid is the games' user (root until the switch, then `nano`) and that
@@ -620,7 +636,8 @@ with the launch cgroups (`src/io/Cgroup.h`) and the supervisor's hold of Nano (`
    (empty with no cgroup) in its environment; its output goes to `/run/thimsy/log/stage.log`. It
    writes `sys.thimsy.stage.pid` and answers the request `ok`.
 5. At the stage's `spawn` the session forks the game into `launch-<n>/game`: its own session and
-   process group (`setsid`), `RLIMIT_RTPRIO` 0, `no_new_privs` as nano, the stdio the stage passed (stdin, stdout, stderr; a
+   process group (`setsid`), `RLIMIT_RTPRIO` 0, `no_new_privs`, its own user and its own view of the
+   files (Users, below), the stdio the stage passed (stdin, stdout, stderr; a
    missing stdout is the stderr pipe, a missing stdin `/dev/null`), `cwd` when the file names one,
    and the game environment (below). It writes `sys.thimsy.game.pid` and answers `spawned <pid>`
    with the game's pidfd. One game at a time: a second `spawn` is answered `spawn-failed` unless a
@@ -662,14 +679,55 @@ definition needs the stage and is refused. A Nano whose launcher still forks the
 (LAUNCH-NANO's test switch, `THIMSY_LAUNCH_FORK=1` in Nano's environment) writes `sys.thimsy.game.pid` and exits; the session waits for that
 game as before.
 
-**Users.** The stage and the game run as the user Nano runs as, `nano`, since OA-27's switch
-(W40-D14c: `kNanoRunsAsNano` in `Session.cpp`, `kRunAsNano` in `modules/Launch.h`); the `nano`
-user, its groups, the node policy and FAT's `uid=` options are in the image since L1 (W40-D14a).
-Both run as
-`nano` (1000) in the groups `video`, `render`, `input` and `audio` from `/etc/group`; a port's game
-also in `uinput` (OA-45), the stage never; and `launch-<n>/game` with its `cgroup.procs`,
-`cgroup.threads`, `cgroup.subtree_control`, `cgroup.kill`, `cgroup.freeze` and `cgroup.events` is
-given to `nano`. Each process joins its cgroup as root, before it drops to `nano`.
+**Users (ROOT-ORDERS-1).** What can order something of root (a factory reset, an update, a
+power-off, SSH) is what may write the store, `/run/thimsy/props` and `persist.props`: group `nano`.
+So nothing Nano launches is in it, nor runs as `nano`:
+
+| Runs as | What | Groups |
+|---|---|---|
+| `nano` (1000) | Nano, its overlay, the rescue screen, the stage, the scraper, the shader compiler, File Transfer, the share helpers | `video`, `render`, `input`, `audio`, `library` |
+| `game` (1001) | RetroArch, the standalone emulators, the ports (`kind` `retroarch`, `standalone`, `port`) | the same, and `uinput` for a port (OA-45) |
+| `app` (1002) | Nano's Apps (`kind` `app`) | the same as an emulator's |
+| `syncthing` (1004) | the Syncthing daemon, which any program can steer through its page (ROOT-ORDERS-9) | `library` |
+
+The kind is the definition's, never the file's alone (step 1). All have `no_new_privs` and no
+capability. A launch whose user cannot be taken, or whose views (below) cannot be made, is refused:
+nothing falls back to `nano`. `launch-<n>/game` with its `cgroup.procs`, `cgroup.threads`,
+`cgroup.subtree_control`, `cgroup.kill`, `cgroup.freeze` and `cgroup.events` is given to `nano`, for
+the stage. Each process joins its cgroup as root, before it drops.
+
+The stage cannot signal another user's game, so it asks on the launch channel: `signal term`,
+`signal cont` or `signal kill`, and the session signals the process group of that launch's own game.
+The message carries no pid. The plane hook's sockets (`overlay.sock`, `rescue.sock`, `stage.sock`) are
+0666 and look at the peer's user: the first two take root, their own user, `game` and `app`; on
+`stage.sock` a launched program may send `lease` and nothing else (`error denied`).
+
+**What a launch sees of the files (ROOT-ORDERS-2, `core/LaunchViews.h`).** On the disk everything stays
+`nano`'s, so Nano, File Transfer and Syncthing work as before. In the launch's own mount namespace the
+shared folders are mounted again with `nano`'s id mapped to the launch's user (idmapped mounts), so it
+reads, writes, renames and deletes everything there, and what it makes is `nano`'s on the disk:
+
+| Path | A game | An app |
+|---|---|---|
+| The emulators' config folders of `first_boot_tree`, `/storage/.local`, `/storage/.cache`, `/storage/ports`, `/storage/emulated/0` | read and write | read and write |
+| `/storage/<id>`, FAT, exFAT and ext drives | read and write | read and write |
+| `/mnt/shares/<name>` | read and write through group `library` | the same |
+| `/storage/.cache/thimsy` (compiled shaders) | read | read |
+| `/storage/.cache/thimsy-sharefs` | hidden | hidden |
+| The browser's `/storage/.local/share/cog` and `/storage/.cache/cog` | hidden | read and write |
+| `/storage/.config/thimsy` | covered: only `localtime`, `data/media/0` and, for a definition of the user's own, its folder in `emulators/` | the same |
+| `/tmp` | the user's own (`/run/thimsy-tmp/<uid>`) | the same |
+| Anything else | as its owner and mode say | the same |
+
+An ext drive made on a PC, which is mounted idmapped for Nano already, is mapped from a second mount of
+the device at the session's private staging point. A drive that cannot be mapped keeps its plain mount
+and a line in the log; any other failure refuses the launch. An ejected drive goes from a running
+launch too.
+
+**What a launch reads of the settings (ROOT-ORDERS-3, the GameStore module).** The plane hook, the
+equalizer and the ALSA plugin read a few keys inside the game. The session copies those, and no
+others, to `/run/thimsy/game` (root's, readable by all) and gives the launch `THIMSY_RUN_DIR` and
+`THIMSY_PERSIST_FILE` for it, over anything a definition sets.
 
 **The eMMC jail.** The stage and the game get the mount namespace Nano gets (the Nano section above;
 decision I40, `core/NanoJail.h`): every eMMC node masked by `/dev/null`, `/sys/class/typec` and
@@ -869,12 +927,16 @@ A drive is checked, then mounted at `/storage/<id>` with plan 7.3's options:
 
 | Filesystem | Check | Mount options |
 |---|---|---|
-| vfat | `fsck.fat -a`, only when the boot-sector state bit or FAT[1]'s clean bit says dirty | `utf8,shortname=mixed,dirsync,noatime,nodev,nosuid,noexec,flush,uid=1000,gid=1000,fmask=0022,dmask=0022` |
-| exfat | `fsck.exfat -p`, always (the plan's choice until Phase 0 times it) | `dirsync,noatime,nodev,nosuid,noexec,uid=1000,gid=1000,fmask=0022,dmask=0022` |
-| ext4 | `e2fsck -p`, always | `noatime,nodev,nosuid,noexec` |
+| vfat | `fsck.fat -a`, only when the boot-sector state bit or FAT[1]'s clean bit says dirty | `utf8,shortname=mixed,dirsync,noatime,nodev,nosuid,noexec,flush,uid=1000,gid=1003,fmask=0002,dmask=0002` |
+| exfat | `fsck.exfat -p`, always (the plan's choice until Phase 0 times it) | `dirsync,noatime,nodev,nosuid,noexec,uid=1000,gid=1003,fmask=0002,dmask=0002` |
+| ext4 | `e2fsck -p`, always | `noatime,nodev,nosuid,noexec,nosymfollow` |
 
-FAT and exFAT keep no owners, so their files look owned by `nano` (OA-27): files 0644, folders 0755.
+FAT and exFAT keep no owners, so their files look owned by `nano` (OA-27) and group `library`
+(ROOT-ORDERS-2), which the games and the apps are in: files and folders 0775.
 Nothing on the card changes, so Android sees the same card.
+
+`nosymfollow`: Nano, File Transfer, Syncthing and root follow no symbolic link on a card, so none leads
+them off it (ROOT-ORDERS-2). A launched game or app does follow them, in its own view.
 
 Every drive mount carries `nosuid` and `nodev`: the options above say so, and on a device the
 session's own mount calls add both whatever the options say (`kDriveMountFlags` in
@@ -1087,7 +1149,7 @@ factory reset, clock) and the settings rows (`settings.d/session-sys.inc`, SEAM-
 | `reboot:safe` | SafeMode | `persist.thimsy.safe_mode_next=1`, then the reboot. | `ok`; `error:cannot write ...` |
 | `wifi:on`, `wifi:off` | Radios | `D30net start` or `stop` (W40-D14b, CU-W40-D14-7). Radios' jobs run one at a time in the order asked, output to `/run/thimsy/log/session-tools.log`; each is killed after 30 s. | `ok` when the script exits 0; `error:exit N`; `error:timed out`; `error:could not run` |
 | `wifi:apply:<iface>:<hex id>` | Radios | `wpa-action <iface> APPLY <id>`: the saved network's address, routes and DNS (NET-WIFI, CU-NET-WIFI-10). The interface is 1 to 15 of `[A-Za-z0-9_.-]` and must have `/sys/class/net/<iface>/wireless`; the id is 1 to 64 lower-case hex digits. | as above; `error:not a wireless interface`; `error:bad interface name`, `error:bad network id` at once |
-| `bt:on`, `bt:off` | Radios | `D35bluetooth start` or `stop` (D-Bus, bluetoothd, the agent). Nano then runs `bluetoothctl` itself; the bus lets group `nano` call `org.bluez` (`/etc/dbus-1/system.d/thimsy-nano.conf`, in the Bluetooth pack). | as above; `error:none` when the device has no Bluetooth (the script's 3) or the image no D35bluetooth (`bt:off` is then `ok`) |
+| `bt:on`, `bt:off` | Radios | `D35bluetooth start` or `stop` (D-Bus, bluetoothd, the agent). Nano then runs `bluetoothctl` itself; the bus lets group `nano`, and not a game, an app or Syncthing (ROOT-ORDERS-11), call `org.bluez` (`/etc/dbus-1/system.d/thimsy-nano.conf`, in the Bluetooth pack). | as above; `error:none` when the device has no Bluetooth (the script's 3) or the image no D35bluetooth (`bt:off` is then `ok`) |
 
 **Keys they watch.**
 
@@ -1247,9 +1309,9 @@ the loop never waits: the child resolves the server (getaddrinfo), then calls `m
 
 | Type | Calls, in order | Options |
 |---|---|---|
-| SMB | `cifs` `vers=3`, then `vers=2.1` when the server answers that it does not speak 3 | `ip=<address>`, `port=`, `uid=1000,forceuid,gid=1000,forcegid,file_mode=0664,dir_mode=0775,iocharset=utf8`, `domain=`, `username=`, `password=` last (a comma written twice) |
+| SMB | `cifs` `vers=3`, then `vers=2.1` when the server answers that it does not speak 3 | `ip=<address>`, `port=`, `uid=1000,forceuid,gid=1003,forcegid,file_mode=0664,dir_mode=0775,iocharset=utf8`, `domain=`, `username=`, `password=` last (a comma written twice) |
 | NFS | `nfs` `vers=3` (as Android's libnfs), then `nfs4` `vers=4.1` unless the server refused the device | `proto=tcp` (`tcp6`), `nolock` (no `rpc.statd`), `soft,timeo=100,retrans=2`, `addr=` |
-| WebDAV, FTP | `fuse.thimsy-sharefs`, once thimsy-sharefs reached the server (below) | `fd=<the opened /dev/fuse>,rootmode=40000,user_id=1000,group_id=1000,allow_other,default_permissions`; the source is the server's URL without the sign-in |
+| WebDAV, FTP | `fuse.thimsy-sharefs`, once thimsy-sharefs reached the server (below) | `fd=<the opened /dev/fuse>,rootmode=40000,user_id=1000,group_id=1003,allow_other,default_permissions`; the source is the server's URL without the sign-in |
 
 **WebDAV and FTP** (CU-WEBDAV). The attempt is the client itself, `/usr/libexec/thimsy/thimsy-sharefs`,
 a child of the session that stays while the share is mounted. The session opens `/dev/fuse`, puts the
@@ -1384,7 +1446,7 @@ the documented paths and keys and shares no code with Nano (I5).
   and the module starts it again after 1 s, as init does on Android), nice
   10, best-effort I/O at the lowest level, `oom_score_adj` 300. Output to
   `/run/thimsy/log/syncthing.log`, cut back to nothing when it passes 1 MiB (looked at every 10
-  minutes while it runs). The home is made mode 0700 and the daemon's user's before each start, on the
+  minutes while it runs). The home is made mode 0700 and nano's before each start, on the
   folder's own descriptor: `/storage/.config/thimsy` lets nano replace a name it owns, so a link
   where the home was is refused and the daemon is not started (the problem is published). Nothing
   below the home is changed by the session; a home that root's daemon of an earlier image filled is
@@ -1394,16 +1456,22 @@ the documented paths and keys and shares no code with Nano (I5).
   read-only at `/run/thimsy/syncthing/pack` (autoclear: the loop device goes with the namespace),
   covers `/storage/.config` with an empty read-only tmpfs that shows only the home and the time zone
   file, covers `/run/thimsy` the same way showing only the pack (and `resolv.conf` if it lived
-  there), and makes `/storage/thimsy` read-only. Uid 0 without capabilities still owns root's
-  files, so it also covers `/dev` with an empty read-only tmpfs that shows only `null`, `zero`,
-  `full`, `random` and `urandom` (no disks, no loop control), binds `/sys` over itself read-only and
-  not recursively (configfs, the cgroup tree and debugfs below it are hidden), and makes
-  `/proc/sys`, `/proc/sysrq-trigger`, `/proc/irq` and `/proc/bus` read-only, as a container runtime
-  does. Then it becomes nano (1000:1000; `kRunAsNano`, on since OA-27's switch, W40-D14c; the home
-  is nano's already). With `kRunAsNano` off it would drop every capability (bounding set
-  too), lock `SECBIT_NOROOT` and set `no_new_privs`, still able to signal root's processes and talk
-  as root to services that trust uid 0; running as nano removes that. A failure
-  there exits 126 before the program runs; the reason is in the log.
+  there), and makes `/storage/thimsy` read-only. It also covers `/dev` with an empty read-only tmpfs
+  that shows only `null`, `zero`, `full`, `random` and `urandom` (no disks, no loop control), binds
+  `/sys` over itself read-only and not recursively (configfs, the cgroup tree and debugfs below it are
+  hidden), and makes `/proc/sys`, `/proc/sysrq-trigger`, `/proc/irq` and `/proc/bus` read-only, as a
+  container runtime does. A failure there exits 126 before the program runs; the reason is in the log.
+- **Its user and its files** (ROOT-ORDERS-9): `syncthing` (1004:1004), with group `library`,
+  `no_new_privs` and no capability. The daemon's page has no password on the device, so it may do no
+  more than a game may. It gets views as a launch does (`core/LaunchViews.h` `planSyncthingViews`),
+  in which `nano`'s files are its own: `/storage/emulated/0`, `/storage/ports`, `/storage/.local`
+  without the browser's folder, each drive, and its home; `/storage/.cache` is hidden and `/tmp` is its
+  own. On the disk everything stays `nano`'s, which is how Nano reads `config.xml`. All of it is
+  `noexec`, and `/bin`, `/sbin`, `/usr/bin`, `/usr/sbin` and `/usr/libexec` are empty in its namespace,
+  so a Syncthing setting that names a command (an external versioner) runs nothing.
+- **A drive put in while it runs** appears in its namespace by itself, but with the plain mount. When
+  `sys.thimsy.volumes.serial` moves and a drive is there that the daemon has no view of, the module
+  restarts it 3 s after the last change.
 - **Supervision:** a daemon that ends while switched on is started again after 2 s, 5 s, 10 s, 30 s,
   then every 60 s (back to 2 s after a run of a minute or more); after 1 s when it ended with 0 or 3
   (its own shutdown or restart). Switching off or a restart sends SIGTERM to its group, and SIGKILL
@@ -1411,7 +1479,7 @@ the documented paths and keys and shares no code with Nano (I5).
   daemon an earlier one left (SIGTERM, SIGKILL after 10 s) before it starts its own. When the session
   stops, the daemon is sent SIGTERM and its pid file kept.
 - **Timers:** none while it is off; while it runs, the log check every 10 minutes; while stopping, the
-  SIGKILL deadline; while waiting to start again, the back-off.
+  SIGKILL deadline; after a new drive, the restart's 3 s; while waiting to start again, the back-off.
 - **Fake hardware:** the tool directory's `syncthing` with the same arguments, under the root
   (`--home=<root>/storage/.config/thimsy/syncthing`), with no namespace and no change of user; the
   pack file under the root still decides whether it starts. The E2E's `Syncthing`,
@@ -1474,7 +1542,7 @@ time; this covers a Nano restarted mid-compile.
 - Killed after 60 s (`cgroup.kill`, its processes and its process group).
 - nice 10, idle I/O, `oom_score_adj` 500, and `SCHED_IDLE` whenever a game runs (at the start, then
   every second, every thread).
-- As Nano's user, as Syncthing (`io/Privileges.h`, shared by both): uid 0 with every capability
+- As Nano's user (`io/Privileges.h`): uid 0 with every capability
   dropped, `SECBIT_NOROOT` and `no_new_privs` until OA-27's switch, then nano (1000:1000), with
   `/run/thimsy/shaderc` given to nano. The child joins the cgroup as root, then drops, then opens the
   stderr file (with `O_NOFOLLOW`, as Nano's user), so a link left in the folder gains nothing.
@@ -1636,7 +1704,8 @@ PA-255). Nano's rows keep Android's global `adb_enabled` and `adb_wifi_enabled` 
   `TCPLOCALADDR`, or `TCPLOCALIP`), admitted only while USB Debugging is on; any other peer only
   while Wireless Debugging is on and `sys.thimsy.ssh.wifi_trusted_now` is `1` (an unset switch on
   a dev image: as before). With `persist.thimsy.ssh.any_network=1` D50ssh still runs the gate, with
-  `THIMSY_SSH_REACH=any`, which drops only the local-network ranges.
+  `THIMSY_SSH_REACH=any`, which drops only the local-network ranges. A connection from the device
+  itself is refused whatever the switches say (ROOT-ORDERS-7).
 
 | Verb | Does | Answer |
 |---|---|---|

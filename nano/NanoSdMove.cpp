@@ -47,6 +47,7 @@
 #include "NanoScrapeQueue.h"
 #include "NanoSdAdopt.h"
 #include "NanoSdMove.h"
+#include "NanoSharedFiles.h"
 #include "NanoMenuUtils.h"
 #include "NanoRaConfig.h"
 #include "platform/seams/Apps.h"
@@ -256,13 +257,7 @@ static bool sdLoadXmlTwice(tinyxml2::XMLDocument& doc, const std::string& path) 
 
 static bool sdWriteFile(const std::string& path, const std::string& text) {
     sdMkdirs(path.substr(0, path.find_last_of('/')));
-    const std::string tmp = path + ".nanotmp";
-    const int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0664);
-    if (fd < 0) return false;
-    bool ok = write(fd, text.data(), text.size()) == (ssize_t)text.size();
-    ok = close(fd) == 0 && ok;
-    if (!ok || rename(tmp.c_str(), path.c_str()) != 0) { unlink(tmp.c_str()); return false; }
-    return true;
+    return nanoshared::replaceFile(path, text, 0664, false, ".nanotmp");
 }
 
 // An app has a process (its package name, or a :name process of it).
@@ -2612,13 +2607,7 @@ static bool sdAppPathSafe(const std::string& appRoot, const std::string& path) {
 // the old file or the new one, never part of it).
 static bool sdWriteFileSync(const std::string& path, const std::string& text) {
     sdMkdirs(path.substr(0, path.find_last_of('/')));
-    const std::string tmp = path + ".nanotmp";
-    const int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0664);
-    if (fd < 0) return false;
-    bool ok = write(fd, text.data(), text.size()) == (ssize_t)text.size();
-    ok = fsync(fd) == 0 && ok;
-    ok = close(fd) == 0 && ok;
-    if (!ok || rename(tmp.c_str(), path.c_str()) != 0) { unlink(tmp.c_str()); return false; }
+    if (!nanoshared::replaceFile(path, text, 0664, true, ".nanotmp")) return false;
     const int dfd = open(path.substr(0, path.find_last_of('/')).c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (dfd >= 0) { fsync(dfd); close(dfd); }
     return true;

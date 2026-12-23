@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "core/AudioRoute.h"   // androidBool, the one copy of Android's boolean rule
+#include "core/InputNodes.h"
 #include "io/Evdev.h"
 #include "io/Sysfs.h"
 #include "thimsy/config.h"
@@ -172,7 +173,8 @@ class JackModule : public Module {
         switches_.clear();
         const Sysfs& fs = ctx.sysfs();
         for (const std::string& n : fs.list("/sys/class/input")) {
-            if (n.compare(0, 5, "event") != 0) continue;
+            // A jack is hardware: a switch a port made for itself is none (core/InputNodes.h).
+            if (n.compare(0, 5, "event") != 0 || inputNode(fs, n).isVirtual) continue;
             std::string sw;
             if (!fs.readLine("/sys/class/input/" + n + "/device/capabilities/sw", &sw)) continue;
             if (capabilityHas(sw, SW_HEADPHONE_INSERT) || capabilityHas(sw, SW_MICROPHONE_INSERT)) {

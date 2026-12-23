@@ -116,6 +116,15 @@ TEST(PadClass, UinputPathsAreVirtualAndUhidPathsAreNot) {
     EXPECT_FALSE(isUinputPath(""));
 }
 
+TEST(PadClass, AVirtualDeviceIsNoSourceOnceThePadStands) {
+    NodeClassInput real, made;
+    made.isVirtual = true;
+    EXPECT_TRUE(mayBeSource(real, false));
+    EXPECT_TRUE(mayBeSource(real, true));   // the built-in pad's driver bound again
+    EXPECT_TRUE(mayBeSource(made, false));   // at boot: a driver that gives its device no parent
+    EXPECT_FALSE(mayBeSource(made, true));   // later it is a port's, whatever its name says
+}
+
 TEST(PadClass, DeviceList) {
     EXPECT_EQ(parseDeviceList(""), std::vector<std::string>{});
     EXPECT_EQ(parseDeviceList(" a ;b;;  ; c d "), (std::vector<std::string>{"a", "b", "c d"}));

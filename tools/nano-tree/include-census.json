@@ -99,6 +99,7 @@
     "lib:lzma-sdk:7zCrc.h",
     "lib:lzma-sdk:7zFile.h",
     "nano:NanoArchive.h",
+    "nano:NanoSharedFiles.h",
     "shim:compat/include/android-base/unique_fd.h",
     "shim:compat/include/log/log.h"
    ]
@@ -185,6 +186,7 @@
     "nano:NanoBiosWorker.h",
     "nano:NanoI18n.h",
     "nano:NanoJson.h",
+    "nano:NanoSharedFiles.h",
     "shim:compat/include/log/log.h"
    ]
   },
@@ -477,6 +479,7 @@
     "nano:NanoLaunch.h",
     "nano:NanoMenu.h",
     "nano:NanoPlatform.h",
+    "nano:NanoSharedFiles.h",
     "nano:NanoSystemsHeal.h",
     "nano:platform/seams/StorePaths.h",
     "shim:compat/include/cutils/properties.h",
@@ -515,6 +518,7 @@
     "nano:NanoFileJob.h",
     "nano:NanoI18n.h",
     "nano:NanoScraper.h",
+    "nano:NanoSharedFiles.h",
     "shim:compat/include/log/log.h"
    ]
   },
@@ -1148,6 +1152,7 @@
     "nano:NanoMenuUtils.h",
     "nano:NanoMoveApp.h",
     "nano:NanoOrientToken.h",
+    "nano:NanoOskFiles.h",
     "nano:NanoOverlayPause.h",
     "nano:NanoOverlayRaise.h",
     "nano:NanoPlatform.h",
@@ -1525,6 +1530,7 @@
     "nano:NanoScrapePlan.h",
     "nano:NanoScraper.h",
     "nano:NanoSdAdopt.h",
+    "nano:NanoSharedFiles.h",
     "nano:platform/seams/StorePaths.h",
     "nano:stb_image.h",
     "shim:compat/include/cutils/properties.h",
@@ -1738,6 +1744,7 @@
     "nano:NanoPlatform.h",
     "nano:NanoScummvmList.h",
     "nano:NanoSdMove.h",
+    "nano:NanoSharedFiles.h",
     "nano:NanoSystemsHeal.h",
     "nano:platform/seams/Apps.h",
     "nano:platform/seams/EmulatorPaths.h",
@@ -1997,6 +2004,7 @@
     "nano:NanoScrapeQueue.h",
     "nano:NanoScraper.h",
     "nano:NanoScummvmList.h",
+    "nano:NanoSharedFiles.h",
     "shim:compat/include/log/log.h",
     "shim:compat/include/utils/SystemClock.h"
    ]
@@ -2047,6 +2055,7 @@
     "nano:NanoScraper.h",
     "nano:NanoSdAdopt.h",
     "nano:NanoSdMove.h",
+    "nano:NanoSharedFiles.h",
     "nano:platform/seams/Apps.h",
     "nano:platform/seams/FileOps.h",
     "shim:compat/include/cutils/properties.h",
@@ -2084,6 +2093,11 @@
     "nano:platform/seams/ShareSecrets.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h"
+   ]
+  },
+  "NanoSharedFiles.h": {
+   "includes": [
+    "nano:platform/seams/PrivatePlaces.h"
    ]
   },
   "NanoSyncthing.cpp": {
@@ -3626,6 +3640,7 @@
    "includes": [
     "lib:libcurl:curl/curl.h",
     "nano:NanoProxyKey.h",
+    "nano:NanoSharedFiles.h",
     "nano:platform/seams/Http.h"
    ]
   },
@@ -4152,6 +4167,7 @@
   },
   "platform/linux/display/DisplayOverlayPlane.cpp": {
    "includes": [
+    "libthimsy:thimsy/users.h",
     "nano:platform/linux/GamePause.h",
     "nano:platform/linux/Screenshot.h",
     "nano:platform/linux/display/Display.h",
@@ -4437,6 +4453,7 @@
   },
   "platform/linux/rescue/RescueSocket.cpp": {
    "includes": [
+    "libthimsy:thimsy/users.h",
     "missing:rescue/RescueSocket.h",
     "shim:compat/include/log/log.h"
    ]
@@ -6214,6 +6231,12 @@
     "nano:NanoOrientToken.h"
    ]
   },
+  "test/unit/NanoOskFiles_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoOskFiles.h"
+   ]
+  },
   "test/unit/NanoOtaVersion_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -6456,6 +6479,12 @@
    "includes": [
     "gtest:gtest/gtest.h",
     "nano:NanoSetupTzLookup.h"
+   ]
+  },
+  "test/unit/NanoSharedFiles_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoSharedFiles.h"
    ]
   },
   "test/unit/NanoSlots_test.cpp": {
@@ -10040,6 +10069,12 @@
    ],
    "needs": {}
   },
+  "test/unit/NanoOskFiles_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "test/unit/NanoOtaVersion_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
@@ -10251,6 +10286,12 @@
    "needs": {}
   },
   "test/unit/NanoSetupTzLookup_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoSharedFiles_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],

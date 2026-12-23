@@ -93,6 +93,12 @@ int faceTagForExternal(const NodeInfo& node);
 using PadCodes = android::bmap::PadCodes;
 PadCodes padCodesOf(const NodeInfo& node);
 
+// Whether a node may be taken for one of device.json's sources, by its name. A driver may give its
+// input device no parent, so a virtual one can be a source; but only before the pad stands. A port
+// may make a device with a source's name later (OA-45), and its presses would come out of the
+// built-in pad, which presses Nano's menu (ROOT-ORDERS-5).
+inline bool mayBeSource(const NodeClassInput& n, bool padStands) { return !(n.isVirtual && padStands); }
+
 // A player's device's phys (UI_SET_PHYS): "thimsy-padd/p<player>", the same whatever pad is behind it.
 std::string playerPhys(int player);
 using thimsy::padd::kPhysPrefix;  // thimsy/padd_protocol.h, which Nano on Linux compiles too

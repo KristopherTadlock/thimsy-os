@@ -1,3 +1,157 @@
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoSearchHome.h b/frameworks/base/cmds/gammaos-nano/NanoSearchHome.h
+new file mode 100644
+index 00000000000..63b639bc939
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoSearchHome.h
+@@ -0,0 +1,148 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// Item searchhome (owner, 2026-12-10): while the search bar is empty, the search view shows the five
++// games played most recently (then a "See more..." row when there are more), and below them the
++// favorites. "See more..." opens a second full-screen list of ALL recently played games. This is the pure
++// part: from the recents list (newest first) and the favorites list, pick which rows the home view shows and
++// in what order. Sort rules (owner, 2026-12-10): Recently Played is by TIME, newest first (the order the
++// recents list is kept in); every other list the search shows (Favorites here, the typed results in the
++// menu code) is ALPHABETICAL by display name, case-insensitive (compareNames below).
++// No Android calls: Android's Nano and the Linux build (nanoplat) share it; host-tested
++// (test/unit/NanoSearchHome_test.cpp).
++#pragma once
++
++#include <algorithm>
++#include <cstddef>
++#include <string>
++#include <unordered_set>
++#include <vector>
++
++namespace nanosearchhome {
++
++// How many recent games the home view shows at most (the owner asked for five).
++constexpr size_t kMaxRecent = 5;
++
++// A recently played game. KEY is the same game whichever way its path is spelled (the caller passes
++// NanoMenu::hiddenKey of the path), EXISTS says the game's file is still there.
++struct Recent {
++    std::string key;
++    bool exists = true;
++};
++
++// A favorite, as the caller resolved it in the game lists. KEY as above. NAME is the display name the
++// Favorites section is sorted by. RESOLVED is false for a favorite whose system is gone (the Favorites
++// page leaves those out too).
++struct Fav {
++    std::string key;
++    bool resolved = true;
++    std::string name;
++};
++
++// SeeMore is the sixth row of the Recently Played area: it opens the full list.
++enum class Section { Recent, Favorite, SeeMore };
++
++// One row of a list: SRC is the index into the recents or the favorites array that was given (unused for
++// SeeMore).
++struct Row {
++    Section section;
++    size_t src;
++};
++
++// Compare two display names for the alphabetical lists: case-insensitive, by bytes after folding the
++// ASCII letters. Locale-independent on purpose (strcasecmp follows the C library's locale; this does not),
++// so the same list sorts the same on every device and on the Linux build. Returns <0, 0 or >0.
++inline int compareNames(const std::string& a, const std::string& b) {
++    const size_t n = std::min(a.size(), b.size());
++    for (size_t i = 0; i < n; i++) {
++        unsigned char x = (unsigned char)a[i], y = (unsigned char)b[i];
++        if (x >= 'A' && x <= 'Z') x = (unsigned char)(x + 32);
++        if (y >= 'A' && y <= 'Z') y = (unsigned char)(y + 32);
++        if (x != y) return x < y ? -1 : 1;
++    }
++    if (a.size() == b.size()) return 0;
++    return a.size() < b.size() ? -1 : 1;
++}
++
++// The playable recents, in the order given (newest first): a game whose file is gone or whose key came
++// before is skipped, so a missing or repeated game never takes a slot. Returns indexes into RECENTS.
++inline std::vector<size_t> playableRecents(const std::vector<Recent>& recents) {
++    std::vector<size_t> out;
++    std::unordered_set<std::string> seen;
++    for (size_t i = 0; i < recents.size(); i++) {
++        if (!recents[i].exists) continue;
++        if (!seen.insert(recents[i].key).second) continue;
++        out.push_back(i);
++    }
++    return out;
++}
++
++// Every playable recent game, newest first: the "See more..." list.
++inline std::vector<Row> buildAllRecents(const std::vector<Recent>& recents) {
++    std::vector<Row> rows;
++    for (size_t i : playableRecents(recents)) rows.push_back({Section::Recent, i});
++    return rows;
++}
++
++// The home view. Recently Played first: the newest MAXRECENT playable games (time order, newest first),
++// then a SeeMore row only when more playable games exist than are shown (with five or fewer there is
++// nothing more to see, so no row). Then Favorites: every favorite once (a repeated key keeps its first
++// place), unresolved ones skipped, no limit, ALPHABETICAL by name (compareNames; equal names keep the
++// order given). A game that is both recent and a favorite is shown in both sections, on purpose: the
++// owner asked for the favorites "below that", whole.
++inline std::vector<Row> build(const std::vector<Recent>& recents, const std::vector<Fav>& favs,
++                              size_t maxRecent = kMaxRecent) {
++    std::vector<Row> rows;
++    const std::vector<size_t> play = playableRecents(recents);
++    const size_t shown = std::min(play.size(), maxRecent);
++    for (size_t k = 0; k < shown; k++) rows.push_back({Section::Recent, play[k]});
++    if (shown > 0 && play.size() > shown) rows.push_back({Section::SeeMore, 0});
++    std::unordered_set<std::string> seen;
++    std::vector<size_t> fav;
++    for (size_t i = 0; i < favs.size(); i++) {
++        if (!favs[i].resolved) continue;
++        if (!seen.insert(favs[i].key).second) continue;
++        fav.push_back(i);
++    }
++    std::stable_sort(fav.begin(), fav.end(), [&](size_t a, size_t b) {
++        return compareNames(favs[a].name, favs[b].name) < 0;
++    });
++    for (size_t i : fav) rows.push_back({Section::Favorite, i});
++    return rows;
++}
++
++
++// Item searchui52 (owner, build 51): the search view looks the same whichever list it was opened from.
++// The ES-DE home draws the shared XMB chrome (instead of its own list) for a native menu level or a modal;
++// the search is one of those modals and it stays drawn while its keyboard is open. This is the whole rule
++// for that choice, with the flags the renderer has: before, the search's keyboard (a modal that hides the
++// plain modal rule) drew the ES-DE home over the search view when no menu level was open (opened from the
++// platform list) and the search view when one was (opened from Game Options in a game list).
++struct EsdeRoute {
++    bool searchActive = false;      // the search view is open
++    bool modalOpen = false;         // any modal (ndsInModal)
++    bool keyboardOpen = false;      // the on-screen keyboard is open
++    bool wizardOnThisPanel = false; // the Wi-Fi / Bluetooth wizard is open and the keyboard shares its panel
++    bool nativeMenuLevel = false;   // a menu level is open (mPs3Stack not empty)
++    bool discList = false;          // the disc picker's own ES-DE list is the modal
++};
++inline bool esdeDrawsXmbChrome(const EsdeRoute& r) {
++    if (r.searchActive) return true;   // the search view and its keyboard, from wherever the search was opened
++    if (r.discList) return false;
++    return (r.modalOpen && (!r.keyboardOpen || r.wizardOnThisPanel)) || r.nativeMenuLevel;
++}
++
++}  // namespace nanosearchhome
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSettingRows.h b/frameworks/base/cmds/gammaos-nano/NanoSettingRows.h
 new file mode 100644
 index 00000000000..580b7ce97ec
@@ -903,6 +1057,253 @@ index 00000000000..aacd1e4b4b7
 +}  // namespace nanoshare
 +
 +#endif  // NANO_SHARE_CONFIG_H
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoSharedFiles.h b/frameworks/base/cmds/gammaos-nano/NanoSharedFiles.h
+new file mode 100644
+index 00000000000..11323381add
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoSharedFiles.h
+@@ -0,0 +1,241 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// Files Nano writes, reads and moves in folders that other programs may write too: the games folder,
++// a chosen Boxart Folder, an ES-DE folder. Whoever can write there can leave a link under the name
++// Nano is about to use, or in a folder's place, so that Nano's own rights carry the write somewhere
++// else (ROOT-ORDERS-8). So here:
++//   - a new file is made under a temporary name that is removed first and never opened if it is there
++//     (O_EXCL), and takes the real name by a rename, which replaces a link and does not follow it;
++//   - a folder reached through a link is used, as Move to SD card leaves links on purpose, unless the
++//     link leads into Nano's and the system's own places (privateRoots) and the path did not say so.
++//     The folder is held open, so what was checked is what is written;
++//   - only a regular file is read, and none of Nano's own through somebody's link.
++// The private places are Linux's (platform/seams/PrivatePlaces.h); on Android no path is under them and
++// only the first rule acts.
++#pragma once
++
++#include <errno.h>
++#include <fcntl.h>
++#include <limits.h>
++#include <stddef.h>
++#include <stdio.h>
++#include <string.h>
++#include <sys/stat.h>
++#include <unistd.h>
++
++#include <string>
++#include <vector>
++
++#include "platform/seams/PrivatePlaces.h"
++
++namespace nanoshared {
++
++inline std::vector<std::string>& privateRoots() {   // tests add their own
++    static std::vector<std::string> roots = nanoseam::privateplaces::roots();
++    return roots;
++}
++
++inline bool isUnder(const std::string& path, const std::string& root) {
++    return path.compare(0, root.size(), root) == 0 && (path.size() == root.size() || path[root.size()] == '/');
++}
++
++inline bool isPrivate(const std::string& path) {
++    for (const std::string& r : privateRoots()) {
++        if (isUnder(path, r)) return true;
++    }
++    return false;
++}
++
++// Whether a path that was asked for may lead to `real`: one that names a private place itself, or
++// Nano's own tree (a link into the settings store on Linux) but for internal storage's place in it.
++inline bool mayLeadTo(const std::string& asked, const std::string& real) {
++    if (!isPrivate(real)) return true;
++    if (asked.find("/../") != std::string::npos) return false;
++    return isPrivate(asked) || (isUnder(asked, nanoseam::privateplaces::ownTree()) &&
++                                !isUnder(asked, nanoseam::privateplaces::sharedInOwnTree()));
++}
++
++// Where an open descriptor really is; "" when the kernel does not say.
++inline std::string realPathOf(int fd) {
++    char name[32], buf[PATH_MAX];
++    snprintf(name, sizeof name, "/proc/self/fd/%d", fd);
++    const ssize_t n = readlink(name, buf, sizeof buf);
++    return n <= 0 || static_cast<size_t>(n) >= sizeof buf ? std::string() : std::string(buf, static_cast<size_t>(n));
++}
++
++inline bool checkOpened(const std::string& asked, int* fd) {
++    const std::string real = realPathOf(*fd);
++    if (!real.empty() && mayLeadTo(asked, real)) return true;
++    close(*fd);
++    *fd = -1;
++    errno = ELOOP;
++    return false;
++}
++
++// The folder, to use its names through (O_PATH). -1 with errno; ELOOP: a link leads out of bounds.
++inline int openFolder(const std::string& dir) {
++    int fd = open(dir.c_str(), O_PATH | O_DIRECTORY | O_CLOEXEC);
++    if (fd >= 0) checkOpened(dir, &fd);
++    return fd;
++}
++
++// A regular file to read. -1 with errno; ELOOP as above, EINVAL: something else (a FIFO, a folder).
++inline int openRead(const std::string& path) {
++    int fd = open(path.c_str(), O_RDONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
++    if (fd < 0) return -1;
++    struct stat st;
++    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
++        close(fd);
++        errno = EINVAL;
++        return -1;
++    }
++    checkOpened(path, &fd);
++    return fd;
++}
++
++inline std::string folderOf(const std::string& path) {
++    const size_t slash = path.find_last_of('/');
++    return slash == std::string::npos ? "." : slash == 0 ? "/" : path.substr(0, slash);
++}
++inline std::string nameOf(const std::string& path) { return path.substr(path.find_last_of('/') + 1); }
++
++// A new file under the name itself; what has the name now is removed first. -1 with errno.
++inline int createNew(const std::string& path, mode_t mode) {
++    const int dir = openFolder(folderOf(path));
++    if (dir < 0) return -1;
++    unlinkat(dir, nameOf(path).c_str(), 0);
++    const int fd = openat(dir, nameOf(path).c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode);
++    const int err = errno;
++    close(dir);
++    errno = err;
++    return fd;
++}
++
++// Whether what is written in this folder stays out of Nano's own places; false with errno.
++inline bool mayWriteIn(const std::string& dir) {
++    const int fd = openFolder(dir);
++    if (fd < 0) return false;
++    close(fd);
++    return true;
++}
++
++// A file that takes the place of `path` once it is whole. Until commit() the old one stays; without
++// it nothing is left behind.
++class NewFile {
++ public:
++    explicit NewFile(const std::string& path, mode_t mode = 0600, const std::string& suffix = ".tmp")
++        : name_(nameOf(path)), tmp_(name_ + suffix) {
++        if (name_.empty()) {
++            errno = EISDIR;
++            return;
++        }
++        dir_ = openFolder(folderOf(path));
++        if (dir_ < 0) return;
++        unlinkat(dir_, tmp_.c_str(), 0);   // an earlier try's, or whatever somebody left there
++        fd_ = openat(dir_, tmp_.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode);
++        made_ = fd_ >= 0;
++    }
++    ~NewFile() {
++        const int err = errno;
++        if (fd_ >= 0) close(fd_);
++        if (made_) unlinkat(dir_, tmp_.c_str(), 0);
++        if (dir_ >= 0) close(dir_);
++        errno = err;
++    }
++    NewFile(const NewFile&) = delete;
++    NewFile& operator=(const NewFile&) = delete;
++
++    bool ok() const { return fd_ >= 0; }
++    int fd() const { return fd_; }
++
++    bool write(const void* data, size_t size) {
++        const char* p = static_cast<const char*>(data);
++        while (size > 0) {
++            const ssize_t n = ::write(fd_, p, size);
++            if (n < 0 && errno == EINTR) continue;
++            if (n <= 0) return false;
++            p += n;
++            size -= static_cast<size_t>(n);
++        }
++        return true;
++    }
++    bool write(const std::string& text) { return write(text.data(), text.size()); }
++
++    // sync: on the disk before it takes the name.
++    bool commit(bool sync) {
++        if (fd_ < 0) return false;
++        bool good = !sync || fsync(fd_) == 0;
++        good = close(fd_) == 0 && good;
++        fd_ = -1;
++        if (!good || renameat(dir_, tmp_.c_str(), dir_, name_.c_str()) != 0) return false;
++        made_ = false;
++        return true;
++    }
++
++ private:
++    std::string name_, tmp_;
++    int dir_ = -1;
++    int fd_ = -1;
++    bool made_ = false;
++};
++
++// The whole text as `path`. The folder must be there.
++inline bool replaceFile(const std::string& path, const std::string& text, mode_t mode, bool sync,
++                        const std::string& suffix = ".tmp") {
++    NewFile f(path, mode, suffix);
++    return f.ok() && f.write(text) && f.commit(sync);
++}
++
++inline bool copyFile(const std::string& src, const std::string& dst, mode_t mode = 0600) {
++    const int in = openRead(src);
++    if (in < 0) return false;
++    NewFile out(dst, mode);
++    bool good = out.ok();
++    std::vector<char> buf(128 * 1024);
++    while (good) {
++        const ssize_t n = read(in, buf.data(), buf.size());
++        if (n < 0 && errno == EINTR) continue;
++        if (n < 0) good = false;
++        if (n <= 0) break;
++        good = out.write(buf.data(), static_cast<size_t>(n));
++    }
++    close(in);
++    return good && out.commit(true);
++}
++
++// A rename on one file system, else a copy; the source stays whole on any failure.
++inline bool moveFile(const std::string& src, const std::string& dst) {
++    const int from = openFolder(folderOf(src));
++    if (from < 0) return false;
++    const int to = openFolder(folderOf(dst));
++    if (to < 0) {
++        close(from);
++        return false;
++    }
++    bool good = renameat(from, nameOf(src).c_str(), to, nameOf(dst).c_str()) == 0;
++    if (!good && errno == EXDEV) {
++        good = copyFile(src, dst);
++        if (good) unlinkat(from, nameOf(src).c_str(), 0);
++    }
++    const int err = errno;
++    close(from);
++    close(to);
++    errno = err;
++    return good;
++}
++
++}  // namespace nanoshared
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSliderHud.h b/frameworks/base/cmds/gammaos-nano/NanoSliderHud.h
 index f5ca32a9296..3ec588aec46 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoSliderHud.h

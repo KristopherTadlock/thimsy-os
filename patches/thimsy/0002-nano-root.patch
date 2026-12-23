@@ -23075,13 +23075,14 @@ index 00000000000..4e733e92e77
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoArchive.cpp b/frameworks/base/cmds/gammaos-nano/NanoArchive.cpp
 new file mode 100644
-index 00000000000..04cb79644d7
+index 00000000000..bfe202b85c2
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoArchive.cpp
-@@ -0,0 +1,1000 @@
+@@ -0,0 +1,1006 @@
 +#define LOG_TAG "NanoArchive"
 +
 +#include "NanoArchive.h"
++#include "NanoSharedFiles.h"
 +
 +#include <dirent.h>
 +#include <errno.h>
@@ -23858,6 +23859,11 @@ index 00000000000..04cb79644d7
 +    if (res.needBytes > k7zBlockCap) { res.err = Err::BlockTooBig; return res; }
 +    res.needBytes = 0;
 +
++    if (!nanoshared::mayWriteIn(newFolder ? parentOf(dest) : dest)) {   // a link into Nano's own places
++        res.err = Err::Write;
++        res.detail = dest + ": " + strerror(errno);
++        return res;
++    }
 +    unique_fd root;
 +    if (!newFolder) {
 +        root.reset(open(dest.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
@@ -29028,10 +29034,10 @@ index 00000000000..6c7762dba0b
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.cpp b/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.cpp
 new file mode 100644
-index 00000000000..545acd4f899
+index 00000000000..3afece41742
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.cpp
-@@ -0,0 +1,1493 @@
+@@ -0,0 +1,1490 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -29059,6 +29065,7 @@ index 00000000000..545acd4f899
 +#include "NanoAppFiles.h"
 +#include "NanoI18n.h"
 +#include "NanoJson.h"
++#include "NanoSharedFiles.h"
 +
 +#include <dirent.h>
 +#include <errno.h>
@@ -30480,11 +30487,7 @@ index 00000000000..545acd4f899
 +        const std::string text = njson::serialize(root, true);
 +        if (!list.arr.empty() && text != njson::serialize(manifest, true)) {
 +            mkdir((R + L.manifestDir).c_str(), 0770);
-+            const std::string tmp = manifestPath + ".tmp";
-+            const int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0660);
-+            bool ok = fd >= 0 && write(fd, text.data(), text.size()) == (ssize_t)text.size() && fsync(fd) == 0;
-+            if (fd >= 0) ok = close(fd) == 0 && ok;
-+            if (!ok || rename(tmp.c_str(), manifestPath.c_str()) != 0) { unlink(tmp.c_str()); ALOGW("bios: the manifest could not be written"); }
++            if (!nanoshared::replaceFile(manifestPath, text, 0660, true)) ALOGW("bios: the manifest could not be written");
 +        }
 +    }
 +

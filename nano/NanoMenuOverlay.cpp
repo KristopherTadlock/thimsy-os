@@ -66,6 +66,7 @@
 #include "NanoI18n.h"         // trDyn for the Switch Screen notice
 #include "NanoCloseLabel.h"   // Close Game / Close App and its confirmation
 #include "NanoFocus.h"        // who has focus when the overlay is raised
+#include "NanoOskFiles.h"      // the keyboard bridge's files, in a folder nobody vouches for
 #include "NanoRescueShm.h"    // the heartbeat nano-rescue watches
 #include "platform/seams/Apps.h"           // force-stops (CU-W40-C1)
 #include "platform/seams/Keyboards.h"      // the input-method switches (CU-W40-C1)
@@ -2045,7 +2046,7 @@ void NanoMenu::overlayCancelAppOsk() {
     mOskOverApp = false;
     mOskAppReqId.clear();
     property_set("sys.gammaos.nano.osk_gen", "");
-    if (!dir.empty()) unlink((dir + "/nano_osk_live.txt").c_str());
+    nanoosk::removeText(dir, "nano_osk_live.txt");
     property_set("sys.gammaos.nano.osk_done", ("cancel:" + id).c_str());
 }
 
@@ -3300,7 +3301,7 @@ bool NanoMenu::overlayLaunchUrl(const std::string& pkg, const std::string& comp,
 // OOM-killed the instant it cold-starts under a heavy WebView. Instead the app asks
 // nano to host its own lightweight OSK over the live app:
 //   app  writes the current field text to <filesDir>/nano_osk_in.txt
-//   app  setprop sys.gammaos.nano.osk_dir  <filesDir>
+//   app  setprop sys.gammaos.nano.osk_dir  <filesDir>   (Linux: always the bridge's own folder)
 //   app  setprop sys.gammaos.nano.osk_type text|password
 //   app  setprop sys.gammaos.nano.osk_hint <label>  (optional: shown above the field)
 //   app  setprop sys.gammaos.nano.osk_req  <id>     (triggers us)
@@ -3316,17 +3317,8 @@ bool NanoMenu::overlayLaunchUrl(const std::string& pkg, const std::string& comp,
 // during an app-hosted OSK session.
 void NanoMenu::oskPublishLive() {
     if (!mOskOverApp || mOskAppDir.empty()) return;
-    std::string p = mOskAppDir + "/nano_osk_live.txt";
-    std::string tmp = p + ".tmp";
-    FILE* f = fopen(tmp.c_str(), "wb");
-    if (!f) return;
-    if (!mOskQuery.empty()) fwrite(mOskQuery.data(), 1, mOskQuery.size(), f);
-    fflush(f);
-    int fd = fileno(f);
-    if (fd >= 0) fsync(fd);          // buffer must be on disk before the gen bump
-    fclose(f);
-    chmod(tmp.c_str(), 0644);
-    if (rename(tmp.c_str(), p.c_str()) != 0) { unlink(tmp.c_str()); return; }
+    // On disk before the gen bump.
+    if (!nanoosk::writeText(mOskAppDir, "nano_osk_live.txt", mOskQuery)) return;
     char v[80];
     snprintf(v, sizeof v, "%s:%u", mOskAppReqId.c_str(), ++mOskAppGen);
     property_set("sys.gammaos.nano.osk_gen", v);
@@ -3485,7 +3477,7 @@ void NanoMenu::overlayOskPoll() {
             mOskOverApp = false;
             mOskAppReqId.clear();
             property_set("sys.gammaos.nano.osk_gen", "");
-            if (!dir.empty()) unlink((dir + "/nano_osk_live.txt").c_str());
+            nanoosk::removeText(dir, "nano_osk_live.txt");
             ALOGI("osk bridge: %s answered cancel", id.c_str());
             property_set("sys.gammaos.nano.osk_done", ("cancel:" + id).c_str());
             property_set("sys.gammaos.nano.show_overlay", "0");
@@ -3538,17 +3530,8 @@ void NanoMenu::overlayOskPoll() {
     mOskAppReqId = req;
 
     std::string pre;
-    {
-        std::string p = mOskAppDir + "/nano_osk_in.txt";
-        FILE* f = fopen(p.c_str(), "rb");
-        if (f) {
-            char buf[8192]; size_t n;
-            while ((n = fread(buf, 1, sizeof buf, f)) > 0) pre.append(buf, n);
-            fclose(f);
-        } else {
-            ALOGW("osk bridge: can't read %s: %s", p.c_str(), strerror(errno));
-        }
-    }
+    if (!nanoosk::readText(mOskAppDir, "nano_osk_in.txt", &pre))
+        ALOGW("osk bridge: can't read %s/nano_osk_in.txt: %s", mOskAppDir.c_str(), strerror(errno));
     bool masked = (strcmp(type, "password") == 0);
     ALOGI("osk bridge: opening %s (%s, %zu bytes)", req, type, pre.size());
 
@@ -3560,15 +3543,13 @@ void NanoMenu::overlayOskPoll() {
     std::string id = mOskAppReqId;
     std::string outDir = mOskAppDir;
     openOskForPassword(hint, [this, id, outDir](const std::string& val) {
-        std::string p = outDir + "/nano_osk_out.txt";
-        FILE* f = fopen(p.c_str(), "wb");
-        if (f) { fwrite(val.data(), 1, val.size(), f); fclose(f); chmod(p.c_str(), 0644); }
-        else ALOGW("osk bridge: can't write %s: %s", p.c_str(), strerror(errno));
+        if (!nanoosk::writeText(outDir, "nano_osk_out.txt", val))
+            ALOGW("osk bridge: can't write %s/nano_osk_out.txt: %s", outDir.c_str(), strerror(errno));
         ALOGI("osk bridge: %s answered ok", id.c_str());
         mOskOverApp = false;
         mOskAppReqId.clear();
         property_set("sys.gammaos.nano.osk_gen", "");
-        unlink((outDir + "/nano_osk_live.txt").c_str());
+        nanoosk::removeText(outDir, "nano_osk_live.txt");
         property_set("sys.gammaos.nano.osk_done", ("ok:" + id).c_str());
         property_set("sys.gammaos.nano.show_overlay", "0");
         overlayHide();

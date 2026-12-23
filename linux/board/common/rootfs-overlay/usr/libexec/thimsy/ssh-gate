@@ -7,9 +7,13 @@
 # stdin and stdout and the peer in TCPREMOTEADDR ("a.b.c.d:port", or
 # "[v6]:port" with a "%interface" on link-local addresses; a bare a.b.c.d is
 # taken too, in case a BusyBox leaves the port off). Allowed (decision
-# OA-3): 10/8, 172.16/12, 192.168/16, 169.254/16, 127/8, fc00::/7,
-# fe80::/10, ::1, and IPv4 peers written as ::ffff:a.b.c.d. Anything else,
-# or no address at all, closes the connection without a word.
+# OA-3): 10/8, 172.16/12, 192.168/16, 169.254/16, fc00::/7, fe80::/10, and
+# IPv4 peers written as ::ffff:a.b.c.d. Anything else, or no address at all,
+# closes the connection without a word.
+#
+# Never the device itself (ROOT-ORDERS-7): SSH logs in as root, and a game or
+# an app runs here as a user of its own, so a connection from loopback or
+# from any address this device has is refused, whatever the settings say.
 #
 # Debugging (parity-14): the USB cable's peer is admitted only while
 # persist.thimsy.usb.debug=1. It is the computer at 10.73.0.2 reached on the
@@ -20,8 +24,7 @@
 # session says the joined network is trusted or allowed
 # (sys.thimsy.ssh.wifi_trusted_now=1, the Debug module). On a dev image an
 # unset persist.thimsy.ssh.enabled is D50ssh's default, on, and admits as
-# before parity-14. Loopback stays admitted: it is the device itself. Fails
-# closed when a key is missing.
+# before parity-14. Fails closed when a key is missing.
 #
 # THIMSY_SSH_REACH=any (D50ssh, persist.thimsy.ssh.any_network=1) drops only
 # the local-network ranges; the debugging rules above still apply, so USB
@@ -38,7 +41,7 @@ lan_peer() {
 	'' | *[!0-9.]*) ;;
 	*)
 		case $_a in
-		10.* | 127.* | 192.168.* | 169.254.* | 172.1[6-9].* | 172.2[0-9].* | 172.3[01].*)
+		10.* | 192.168.* | 169.254.* | 172.1[6-9].* | 172.2[0-9].* | 172.3[01].*)
 			return 0
 			;;
 		esac
@@ -46,7 +49,7 @@ lan_peer() {
 		;;
 	esac
 	case $_a in
-	::1 | f[cd][0-9a-f][0-9a-f]:* | fe[89ab][0-9a-f]:*) return 0 ;;
+	f[cd][0-9a-f][0-9a-f]:* | fe[89ab][0-9a-f]:*) return 0 ;;
 	esac
 	return 1
 }
@@ -72,6 +75,65 @@ unwrap() {
 	esac
 }
 
+# hex6 ADDR: HEX6_OUT is an IPv6 address as 32 hex digits, as
+# /proc/net/if_inet6 writes it; "" when it is not one.
+hex6() {
+	HEX6_OUT=
+	_head=${1%%::*}
+	_tail=
+	case $1 in
+	*::*) _tail=${1#*::} ;;
+	esac
+	_h=
+	_n=0
+	_t=
+	_oifs=$IFS
+	IFS=:
+	for _g in $_head; do
+		_g=0000$_g
+		_h=$_h${_g#"${_g%????}"}
+		_n=$((_n + 1))
+	done
+	for _g in $_tail; do
+		_g=0000$_g
+		_t=$_t${_g#"${_g%????}"}
+		_n=$((_n + 1))
+	done
+	IFS=$_oifs
+	while [ "$_n" -lt 8 ]; do
+		_h=${_h}0000
+		_n=$((_n + 1))
+	done
+	[ "$_n" -eq 8 ] && HEX6_OUT=$_h$_t
+}
+
+# own_addr ADDR: true when this device has ADDR on any interface, or when that
+# cannot be told. The kernel's lists: /proc/net/fib_trie names an IPv4 address
+# ("|-- 192.168.1.5") and then what it is ("/32 host LOCAL").
+own_addr() {
+	case $1 in
+	*:*)
+		hex6 "$1"
+		[ -n "$HEX6_OUT" ] && [ -r "$R/proc/net/if_inet6" ] || return 0
+		while read -r _addr _rest; do
+			[ "$_addr" = "$HEX6_OUT" ] && return 0
+		done <"$R/proc/net/if_inet6"
+		;;
+	*)
+		[ -r "$R/proc/net/fib_trie" ] || return 0
+		_here=
+		while read -r _x _y _z _rest; do
+			case "$_x $_y $_z" in
+			"|-- $1 "*) _here=1 ;;
+			"|-- "* | "+-- "*) _here= ;;
+			"/32 host LOCAL") [ -n "$_here" ] && return 0 ;;
+			esac
+		done <"$R/proc/net/fib_trie"
+		;;
+	esac
+	return 1
+}
+
 [ "$#" -gt 0 ] || exit 2
 unwrap "${TCPREMOTEADDR:-}"
 peer=$UNWRAP_OUT
@@ -85,10 +147,9 @@ else
 	lan_peer "$peer" || exit 1
 fi
 case $peer in
-127.* | ::1)
-	exec "$@"
-	;;
+127.* | ::1) exit 1 ;;
 esac
+own_addr "$peer" && exit 1
 local_addr=${TCPLOCALADDR:-}
 if [ -z "$local_addr" ] && [ -n "${TCPLOCALIP:-}" ]; then
 	local_addr=$TCPLOCALIP

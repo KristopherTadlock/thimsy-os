@@ -46,6 +46,7 @@
 #include "NanoI18n.h"
 #include "NanoJson.h"
 #include "NanoPlatform.h"
+#include "NanoSharedFiles.h"
 #include "NanoSystemsHeal.h"
 #include "platform/seams/StorePaths.h"
 #include "NanoLaunch.h"
@@ -103,17 +104,7 @@ static bool esdeWriteAtomic(const std::string& path, const std::string& text, co
         for (size_t i = under.size() + 1; i <= parent.size(); i++)
             if (i == parent.size() || parent[i] == '/') ::mkdir(parent.substr(0, i).c_str(), 0775);
     }
-    const std::string tmp = path + ".nanotmp";
-    const int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0664);
-    if (fd < 0) return false;
-    bool ok = write(fd, text.data(), text.size()) == (ssize_t)text.size();
-    ok = fsync(fd) == 0 && ok;
-    ok = close(fd) == 0 && ok;
-    if (!ok || rename(tmp.c_str(), path.c_str()) != 0) {
-        unlink(tmp.c_str());
-        return false;
-    }
-    return true;
+    return nanoshared::replaceFile(path, text, 0664, true, ".nanotmp");
 }
 
 static bool esdeReadFile(const std::string& path, std::string* out) {

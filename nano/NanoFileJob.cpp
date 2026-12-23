@@ -19,6 +19,7 @@
 #include "NanoFileJob.h"
 #include "NanoAppFiles.h"
 #include "NanoI18n.h"
+#include "NanoSharedFiles.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -309,6 +310,7 @@ bool copyFd(int in, const std::string& dst, int flags, const CopyIo* io) {
     if (fstat(in, &sst) != 0) return false;
     const std::string target = mode == COPY_EXCL_DIRECT ? dst : dst + ".nanocopy";
     const int oflags = O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, perm = mode == COPY_EXCL_DIRECT ? 0644 : 0664;
+    if (!nanoshared::mayWriteIn(nanoshared::folderOf(target))) return false;   // a link into Nano's own places
     int out = open(target.c_str(), oflags, perm);
     if (out < 0 && errno == EEXIST && mode != COPY_EXCL_DIRECT) {   // an earlier copy's, cut short
         unlink(target.c_str());

@@ -31,6 +31,7 @@
 #include <vector>
 
 #include "core/Types.h"
+#include "thimsy/users.h"
 
 namespace thimsy {
 namespace session {
@@ -40,9 +41,11 @@ constexpr int kMaxShares = 4;
 // The directory the shares mount under: a small tmpfs the module mounts over the root's empty
 // /mnt/shares (the root is read-only), so a share's mount point can be made.
 constexpr const char kSharesRoot[] = "/mnt/shares";
-// Who owns an SMB share's files: nano, Nano's user (NanoJail.h; OA-29's 1000).
-constexpr unsigned kNanoUid = 1000;
-constexpr unsigned kNanoGid = 1000;
+// Who owns an SMB share's files: nano, Nano's user (OA-29's 1000), and group library, which a game or
+// an app writes them with (ROOT-ORDERS-1). kNanoGid is the share client's own group.
+constexpr unsigned kNanoUid = THIMSY_UID_NANO;
+constexpr unsigned kNanoGid = THIMSY_GID_NANO;
+constexpr unsigned kLibraryGid = THIMSY_GID_LIBRARY;
 // The longest value a key holds (libthimsy's kMaxValueLength; Android's PROP_VALUE_MAX - 1).
 constexpr size_t kMaxValue = 91;
 

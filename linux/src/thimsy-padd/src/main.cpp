@@ -65,6 +65,7 @@
 #include "io/EvdevSource.h"
 #include "io/UinputSink.h"
 #include "thimsy/atomic_file.h"
+#include "thimsy/input_devices.h"
 #include "thimsy/watch.h"
 
 namespace padd {
@@ -321,11 +322,13 @@ class Daemon : public UinputSink::FfHandler, public RouterHost {
     void mouseDevice(bool on) override {
         if (!on) {
             mouse_.reset();
+            publishDevices();
             say("%s gone", kMouseName);
             return;
         }
         std::string err;
         mouse_ = UinputSink::create(opt_.uinput, mouseSetup(), &err);
+        publishDevices();
         if (mouse_) say("%s made", kMouseName);
         else say("can't create %s: %s", kMouseName, err.c_str());
     }
@@ -394,6 +397,9 @@ class Daemon : public UinputSink::FfHandler, public RouterHost {
     PadSlot* slot(int id) {
         return id >= 0 && static_cast<size_t>(id) < pads_.size() ? pads_[id].get() : nullptr;
     }
+    // Writes the list of the devices padd has made (thimsy/input_devices.h), when it changed. Each
+    // is listed right after it is made: until then the session leaves its node root's own.
+    void publishDevices();
     void scan();
     bool takeSource(const NodeEntry& n, const EvdevSource::Paths& paths, std::vector<bool>* taken);
     void openPad(const NodeEntry& n, const EvdevSource::Paths& paths);
@@ -444,6 +450,8 @@ class Daemon : public UinputSink::FfHandler, public RouterHost {
     std::vector<std::unique_ptr<EvdevSource>> open_;
     std::map<std::string, int> openEvents_;  // eventN -> source
     std::set<std::string> rejected_;         // nodes already reported as not ours
+    std::string devicesText_;        // the list as last written
+    bool devicesWritten_ = false;
     std::unique_ptr<UinputSink> pad_, keys_;
     std::unique_ptr<UinputSink> mouse_;  // Thimsy Virtual Mouse, while Mouse Mode is on
     Rumble rumble_;
@@ -614,6 +622,7 @@ void Daemon::scan() {
         for (size_t i = 0; i < spec_.sources.size(); ++i) {
             if (!taken[i] && spec_.sources[i].match.name == n.name) candidate = true;
         }
+        candidate = candidate && mayBeSource(n.cls, router_.merger() != nullptr);
         if (candidate && takeSource(n, paths, &taken)) continue;
         // Any other gamepad is an external pad (controls.md 4.1), decided from sysfs, so nothing
         // else (keyboards, the power key, padd's own devices, a port's uinput pad) is opened.
@@ -709,6 +718,7 @@ bool Daemon::createPlayer(int player, const Layout& layout, std::string* eventNo
     }
     *eventNode = eventNodeOf(opt_.sysDir, p->sink->sysName());
     players_[player] = std::move(p);
+    publishDevices();
     say("%s made (%s)", playerDeviceName(player).c_str(), eventNode->empty() ? "?" : eventNode->c_str());
     return true;
 }
@@ -718,6 +728,7 @@ void Daemon::destroyPlayer(int player) {
     say("%s goes", playerDeviceName(player).c_str());
     epoll_ctl(ep_, EPOLL_CTL_DEL, players_[player]->sink->fd(), nullptr);
     players_[player].reset();  // UI_DEV_DESTROY: games see the device go
+    publishDevices();
     rearmRumble();
 }
 
@@ -918,6 +929,7 @@ void Daemon::present(bool timedOut) {
     // device.json's KEY_* buttons.
     keys_ = UinputSink::create(opt_.uinput, thimsyKeysSetup(layout), &err);
     if (!keys_) say("can't create the keyboard: %s; the hotkey router's keys go nowhere", err.c_str());
+    publishDevices();
     armTimer(waitTimer_, 0);
     writeMappings(layout);
     // Intercept and ABXY Swap before the sources' state, so a button held now goes where they say.
@@ -1042,6 +1054,28 @@ void Daemon::applyControl() {
         devicesToCapture_ = devices;
         if (router_.merger()) scan();
     }
+}
+
+void Daemon::publishDevices() {
+    thimsy::padd::InputDeviceList devices;
+    if (pad_) devices[pad_->sysName()] = thimsy::padd::DeviceKind::Pad;
+    if (keys_) devices[keys_->sysName()] = thimsy::padd::DeviceKind::Keys;
+    if (mouse_) devices[mouse_->sysName()] = thimsy::padd::DeviceKind::Mouse;
+    for (const auto& p : players_) {
+        if (p) devices[p->sink->sysName()] = thimsy::padd::DeviceKind::Pad;
+    }
+    const std::string text = thimsy::padd::inputDevicesText(devices);
+    if (devicesWritten_ && text == devicesText_) return;
+    thimsy::AtomicWriteOptions o;
+    o.durable = false;  // tmpfs
+    std::string err;
+    if (!thimsy::makeDirs(opt_.inputDir) ||
+        !thimsy::writeFileAtomic(opt_.inputDir + "/" + thimsy::padd::kInputDevicesFile, text, o, &err)) {
+        say("%s: can't write the list of devices: %s", opt_.inputDir.c_str(), err.empty() ? strerror(errno) : err.c_str());
+        return;
+    }
+    devicesText_ = text;
+    devicesWritten_ = true;
 }
 
 void Daemon::writeMappings(const Layout& layout) {
@@ -1281,6 +1315,7 @@ int Daemon::run() {
     if (booting_) armTimer(settleTimer_, nowNs() + kBootSettleNs);
 
     armTimer(waitTimer_, nowNs() + static_cast<int64_t>(opt_.waitMs) * 1000000);
+    publishDevices();   // an earlier padd's list goes: its devices went with it
     scan();
     if (companionsDue_) syncCompanions();
 
