@@ -2998,7 +2998,7 @@ class TestSshPasswd(WorldCase):
         self.passwd("--stdin", stdin=b"s3cret pass\n")
         self.assertEqual(self.stored(), sha512_crypt("s3cret pass", "$6$FakeSalt") + "\n")
         self.assertEqual([c["args"] for c in self.w.calls() if c["tool"] == "cryptpw"],
-                         [["-m", "sha512"]])
+                         [["-m", "sha512", "-S", default_hash().split("$")[2]], ["-m", "sha512"]])
         self.assertNotIn("s3cret", self.w.log.read_text(encoding="utf-8"))
         for f in (self.w.root / "storage").rglob("*"):
             if f.is_file():

@@ -85,9 +85,27 @@ else
 fi
 [ -n "$pw" ] || die "the password is empty; nothing changed"
 # Everybody knows the dev images' default: a release image never takes it (CU-FIRST-IMAGE-8).
-if [ "$pw" = thimsy ]; then
-	thimsy_build_prop ro.thimsy.build.type release
-	[ "$BUILD_PROP_OUT" = dev ] || die "that password is public; choose another; nothing changed"
+# Known by its hash in D50ssh ($6$<salt>$...), so its text is not here either.
+thimsy_build_prop ro.thimsy.build.type release
+if [ "$BUILD_PROP_OUT" != dev ]; then
+	public=
+	while IFS= read -r line; do
+		case $line in
+		DEFAULT_HASH=*)
+			public=${line#*=\'}
+			public=${public%\'}
+			break
+			;;
+		esac
+	done < "$D50"
+	case $public in
+	\$6\$?*\$?*) ;;
+	*) die "D50ssh names no public password to compare with; nothing changed" ;;
+	esac
+	salt=${public#\$6\$}
+	salt=${salt%%\$*}
+	h=$(printf '%s\n' "$pw" | "$CRYPTPW" -m sha512 -S "$salt") || die "cryptpw failed; nothing changed"
+	[ "$h" != "$public" ] || die "that password is public: choose another; nothing changed"
 fi
 
 h=$(printf '%s\n' "$pw" | "$CRYPTPW" -m sha512) || die "cryptpw failed; nothing changed"
