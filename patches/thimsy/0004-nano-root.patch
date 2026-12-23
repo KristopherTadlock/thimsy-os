@@ -55971,10 +55971,10 @@ index 00000000000..0a3259bff70
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoUsbGuard.cpp b/frameworks/base/cmds/gammaos-nano/NanoUsbGuard.cpp
 new file mode 100644
-index 00000000000..27f513eb2fc
+index 00000000000..91a1dfe785d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoUsbGuard.cpp
-@@ -0,0 +1,486 @@
+@@ -0,0 +1,518 @@
 +// GammaOS Nano: the USB link to a computer, kept steady under a file transfer.
 +//
 +// Copies to the Cube over File Transfer (MTP) failed partway through. Three things in Nano could
@@ -56048,10 +56048,13 @@ index 00000000000..27f513eb2fc
 +    }
 +    if (!pending_ || gap) {
 +        pending_ = true;
-+        pendingMs_ = nowMs;
++        pendingMs_ = aloneMs_ = nowMs;
 +    }
++    // The computer counts as gone once the link has been without it for kUnplugMs too: one look that
++    // finds the link down (the computer setting it up again) while the flag is down is no unplug.
++    if (hostLink) aloneMs_ = nowMs;
 +    const int64_t held = nowMs - pendingMs_;
-+    const bool edge = raw ? held >= kPlugMs : (held >= kUnplugMs && !hostLink) || held >= kUnplugMaxMs;
++    const bool edge = raw ? held >= kPlugMs : nowMs - aloneMs_ >= kUnplugMs || held >= kUnplugMaxMs;
 +    if (edge) {
 +        on_ = raw;
 +        pending_ = false;
@@ -56139,9 +56142,9 @@ index 00000000000..27f513eb2fc
 +bool countsRefused(int err) { return err == EACCES || err == EPERM; }
 +
 +void MtpCount::update(int pid, bool read, const std::vector<ThreadIo>& threads) {
-+    std::vector<ThreadIo> mtp;
++    std::vector<Known> mtp;
 +    for (const ThreadIo& t : threads)
-+        if (counts_(t.comm.c_str()) && t.rchar >= 0 && t.wchar >= 0) mtp.push_back(t);
++        if (counts_(t.comm.c_str()) && t.rchar >= 0 && t.wchar >= 0) mtp.push_back(Known{t, 0});
 +    if (pid <= 0 || !read) {   // nothing to measure: unknown until a look reads the threads again
 +        pid_ = 0;
 +        last_.clear();
@@ -56154,10 +56157,11 @@ index 00000000000..27f513eb2fc
 +        moved_ = written_ = 0;
 +        return;
 +    }
-+    for (const ThreadIo& t : mtp) {
++    for (const Known& m : mtp) {
++        const ThreadIo& t = m.io;
 +        const ThreadIo* before = nullptr;
-+        for (const ThreadIo& l : last_)
-+            if (l.tid == t.tid) before = &l;
++        for (const Known& l : last_)
++            if (l.io.tid == t.tid) before = &l.io;
 +        // A thread new since the last look started after it, and so did an id used again (counts
 +        // lower than before): all of their counts.
 +        const bool same = before && t.rchar >= before->rchar && t.wchar >= before->wchar;
@@ -56166,7 +56170,13 @@ index 00000000000..27f513eb2fc
 +        moved_ += r + w;
 +        written_ += w;
 +    }
-+    last_ = mtp;
++    const size_t seen = mtp.size();
++    for (const Known& l : last_) {
++        bool here = false;
++        for (size_t i = 0; i < seen; i++) here = here || mtp[i].io.tid == l.io.tid;
++        if (!here && l.missed < kThreadKeepLooks) mtp.push_back(Known{l.io, l.missed + 1});
++    }
++    last_.swap(mtp);
 +}
 +
 +bool Activity::update(bool up, int pid, int64_t bytes, int64_t nowMs) {
@@ -56196,6 +56206,10 @@ index 00000000000..27f513eb2fc
 +        active_ = false;
 +    }
 +    return active_;
++}
++
++bool lookFailed(int err) {
++    return err == EMFILE || err == ENFILE || err == ENOMEM;
 +}
 +
 +bool Stall::needsDetail(int64_t bytes) const {
@@ -56233,15 +56247,11 @@ index 00000000000..27f513eb2fc
 +    const int64_t moved = bytes_ >= 0 && look.bytes >= 0 ? look.bytes - bytes_ : -1;
 +    bytes_ = look.bytes;
 +    lastMs_ = nowMs;
-+    if (!look.up || look.bytes < 0 || (moved < 0 && !gap)) {
++    if (!look.up || moved < 0 || gap) {
 +        // No computer on the link, no host to measure, or a new host (the old one's transfer died
-+        // with it): nothing to reset.
++        // with it): nothing to reset. Looks far apart (a stalled thread) say nothing about the time
++        // between: the transfer may have ended, and a file written now be another program's.
 +        disarm();
-+        return false;
-+    }
-+    if (gap || moved < 0) {
-+        // Looks far apart (a suspended SoC, a stalled thread): nothing is known about the time between.
-+        unwatch();
 +        return false;
 +    }
 +    if (moved * 1000 >= kActiveBytesPerSec * dt) {   // files are moving
@@ -56264,36 +56274,58 @@ index 00000000000..27f513eb2fc
 +            // written back. The file this transfer opens next is what a stall would hold, so stay
 +            // armed and look again once the card has settled. Disarming here left the next file's
 +            // jam unwatched (test 44: 52 of 1500 files to the card, then no reset).
-+            if (look.pendingIo) return false;
++            // The same when the files could not be looked at.
++            if (look.pendingIo || look.filesUnread) return false;
 +            // Nothing half received and the card idle: the transfer ended, or it was a read.
 +            disarm();
 +            return false;
 +        }
 +        quietMs_ = grewMs_ = nowMs;
++        quietBytes_ = look.bytes;
 +        return false;
 +    }
-+    // A thread still waiting on the card, or the kernel still writing back: the card is slow, not stuck.
-+    bool progress = look.pendingIo;
-+    bool grew = false;
-+    for (OpenFile& w : watch_) {
++    bool grew = look.bytes - quietBytes_ >= kStallQuietBytes;   // a slow computer still sends
++    bool unsure = false;
++    std::vector<OpenFile> still;   // open now
++    for (const OpenFile& w : watch_) {
 +        const OpenFile* now = nullptr;
 +        for (const OpenFile& f : look.files)
 +            if (f.key == w.key) now = &f;
-+        if (!now) {   // closed: the transfer ended (or the computer cancelled it)
-+            disarm();
-+            return false;
-+        }
-+        if (now->size != w.size) {   // any byte is progress
-+            w.size = now->size;
-+            grew = true;
++        if (now) {
++            if (now->size != w.size) grew = true;   // any byte is progress
++            still.push_back(*now);
++        } else if (look.filesUnread) {
++            unsure = true;   // closed, or only not looked at
++            still.push_back(w);
++        } else {
++            grew = true;   // closed: received whole, cancelled, or another program's
 +        }
 +    }
++    for (const OpenFile& f : look.files) {
++        if (f.ageMs > kStallFreshMs) continue;
++        bool known = false;
++        for (const OpenFile& o : still) known = known || o.key == f.key;
++        if (known) continue;
++        still.push_back(f);   // opened since: the transfer's next file, or another program's
++        grew = true;
++    }
++    watch_.swap(still);
++    if (watch_.empty()) {
++        // The last one closed: the transfer ended (or the computer cancelled it), unless the card is
++        // busy, as above: the next file's create may be waiting for it.
++        if (look.pendingIo) unwatch();
++        else disarm();
++        return false;
++    }
 +    if (grew) grewMs_ = nowMs;
-+    if (progress || grew) {
++    // A thread still waiting on the card, or the kernel still writing back: the card is slow, not stuck.
++    if (look.pendingIo || unsure || grew) {
 +        quietMs_ = nowMs;
++        quietBytes_ = look.bytes;
 +        // Only the card busy, the file not a byte bigger for a minute: told once, as the stop is
 +        // not (a hung card, or another writer keeping the writeback up, holds the watch for good).
-+        if (!grew && !busyTold_ && nowMs - grewMs_ >= kStallBusyNoticeMs) busyTold_ = busyNotice_ = true;
++        if (look.pendingIo && !grew && !busyTold_ && nowMs - grewMs_ >= kStallBusyNoticeMs)
++            busyTold_ = busyNotice_ = true;
 +        return false;
 +    }
 +    // Told once per watch: a flicker of the card's writeback inside a real stop starts the count
@@ -56463,10 +56495,10 @@ index 00000000000..27f513eb2fc
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoUsbGuard.h b/frameworks/base/cmds/gammaos-nano/NanoUsbGuard.h
 new file mode 100644
-index 00000000000..d622d0185b8
+index 00000000000..782280cd2da
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoUsbGuard.h
-@@ -0,0 +1,499 @@
+@@ -0,0 +1,526 @@
 +// The USB link to a computer kept steady under a file transfer, and a dock (NanoUsbGuard.cpp has why).
 +#pragma once
 +
@@ -56497,6 +56529,7 @@ index 00000000000..d622d0185b8
 +    bool on_ = false;
 +    bool pending_ = false;
 +    int64_t pendingMs_ = 0, lastMs_ = 0;
++    int64_t aloneMs_ = 0;   // down with no computer on the link since then
 +};
 +
 +constexpr int kMissChecks = 2;   // watchdog checks in a row that see MTP gone before it is set up again
@@ -56598,10 +56631,15 @@ index 00000000000..d622d0185b8
 +    int64_t rchar = 0, wchar = 0;
 +};
 +
++constexpr int kThreadKeepLooks = 10;   // a thread's last counts are kept this many looks without it
++
 +// MTP's own byte counts, from its threads (isMtpThread, or the platform responder's
 +// isResponderThread; others are left out). A thread's counts go with it (the AsyncIO worker ends
 +// with each file), so each look adds what each thread moved since the look before, and the totals
 +// only grow. A new host, or a look that could not read the threads, starts them again.
++// A look can miss a thread that still runs (its io file could not be read, or another thread ended
++// while the kernel listed them), so a thread's last counts are kept for kThreadKeepLooks: back
++// again, it adds what it moved meanwhile, not all it ever moved, which would look like a transfer.
 +class MtpCount {
 +public:
 +    // counts: which threads are MTP's.
@@ -56613,8 +56651,12 @@ index 00000000000..d622d0185b8
 +
 +private:
 +    bool (*counts_)(const char*);
++    struct Known {
++        ThreadIo io;
++        int missed = 0;   // looks since it was last seen
++    };
 +    int pid_ = 0;
-+    std::vector<ThreadIo> last_;
++    std::vector<Known> last_;
 +    int64_t moved_ = -1, written_ = -1;
 +};
 +
@@ -56661,6 +56703,11 @@ index 00000000000..d622d0185b8
 +    uint64_t dev = 0;    // the storage it is on (st_dev), for storagePending
 +};
 +
++// A look at one of the host's files that failed with this errno says nothing about the file: it was
++// not closed or deleted (ENOENT), Nano or the kernel had no descriptor or memory left for the look. A
++// refusal is not among them: it never passes, and would hold the watch for good.
++bool lookFailed(int err);
++
 +// One look (about once a second) for the stuck-transfer watchdog.
 +struct StallLook {
 +    bool up = false;               // File Transfer up with a computer, the host found
@@ -56668,7 +56715,9 @@ index 00000000000..d622d0185b8
 +    bool detail = false;           // pendingIo and files were read (Stall::needsDetail asked for them)
 +    bool pendingIo = false;        // the storage still takes the copy (storagePending)
 +    std::vector<OpenFile> files;   // the storage files the host has open for writing (the other work's
-+                                   // in its process too: only the ones open when MTP's flow stopped are watched)
++                                   // in its process too: only the ones written lately are watched)
++    bool filesUnread = false;      // some of them could not be looked at (lookFailed): one that is not
++                                   // in files may still be open
 +};
 +
 +// A transfer to the Cube that stopped and never ends. On the RG Cube the MTP host sometimes stops
@@ -56683,6 +56732,15 @@ index 00000000000..d622d0185b8
 +// writeback) is no ended transfer: the watchdog stays armed for the next file. Any byte of progress
 +// starts the count again. Then one reset, and none until files move
 +// again (and at most one per kStallRetryMs).
++//
++// Several files may be watched, as the host's process does other work too and nothing says which file
++// is MTP's. One that closes is no longer watched, and the others still are; one opened meanwhile is
++// watched as well (a slow copy of small files is a new file at each look). Both count as progress, and
++// so do kStallQuietBytes that came in since the last progress, however slowly: the host writes the
++// file in pieces of 2 or 3 MiB, so a slow computer's file keeps its size for longer than kStallMs.
++// The transfer ended when none is left. Where a look cannot tell, nothing is reset: a file that could
++// not be looked at (StallLook::filesUnread) starts the count again, and after looks far apart files
++// must move again first.
 +//
 +// The watch starts on the first quiet look, before anything says the transfer stopped: a copy the
 +// card throttles parks the host's threads for a second or more between bursts, and each park is a
@@ -56721,7 +56779,8 @@ index 00000000000..d622d0185b8
 +    bool told_ = false, notice_ = false;   // this watch's stop was told; a notice not taken yet
 +    bool busyTold_ = false, busyNotice_ = false;   // the same for the card still busy
 +    int64_t bytes_ = -1, lastMs_ = 0, quietMs_ = 0, grewMs_ = 0, resetMs_ = 0;   // grewMs_: a watched file last grew
-+    std::vector<OpenFile> watch_;   // the files being received when the flow stopped
++    int64_t quietBytes_ = 0;        // MTP's count at quietMs_
++    std::vector<OpenFile> watch_;   // the files being received since the flow stopped
 +};
 +
 +// The storage still taking a copy (StallLook::pendingIo): an MTP thread waits on it (state D), the

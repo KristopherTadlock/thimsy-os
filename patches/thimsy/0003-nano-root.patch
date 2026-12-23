@@ -17432,7 +17432,7 @@ index 00000000000..104abf54795
 +
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuMtp.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuMtp.cpp
-index 8c9eff8851b..d4dd1eed112 100644
+index 8c9eff8851b..3bc56019e3c 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuMtp.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuMtp.cpp
 @@ -1,30 +1,85 @@
@@ -17583,7 +17583,7 @@ index 8c9eff8851b..d4dd1eed112 100644
          std::string p = std::string("/config/usb_gadget/g1/configs/b.1/") + e->d_name;
          char tgt[256]; ssize_t n = readlink(p.c_str(), tgt, sizeof(tgt) - 1);
          if (n > 0) { tgt[n] = 0; if (strstr(tgt, "ffs.mtp")) { linked = true; break; } }
-@@ -83,24 +146,325 @@ bool mtpFunctionLinked() {
+@@ -83,24 +146,338 @@ bool mtpFunctionLinked() {
      return linked;
  }
  
@@ -17864,17 +17864,22 @@ index 8c9eff8851b..d4dd1eed112 100644
 +// is looked at by its path below FUSE (/data/media/<user>/..., /mnt/media_rw/<volume>/...), the same
 +// file the MediaProvider module's /storage names. A link that is below FUSE already is looked at
 +// through the fd link, which walks no path. Read-only, from /proc: the fd links, their flags, and
-+// the files' sizes and times.
-+std::vector<usbguard::OpenFile> mtpHostWriteFiles(int pid) {
++// the files' sizes and times. *unread: one of them, or the list, could not be looked at
++// (usbguard::lookFailed), so a file that is not listed may still be open.
++std::vector<usbguard::OpenFile> mtpHostWriteFiles(int pid, bool* unread) {
 +    std::vector<usbguard::OpenFile> out;
++    *unread = false;
 +    char dir[64];
 +    snprintf(dir, sizeof dir, "/proc/%d/fd", pid);
 +    DIR* d = opendir(dir);
-+    if (!d) return out;
++    if (!d) {
++        *unread = usbguard::lookFailed(errno);
++        return out;
++    }
 +    struct timespec wall = {};
 +    clock_gettime(CLOCK_REALTIME, &wall);
 +    const int64_t nowMs = (int64_t)wall.tv_sec * 1000 + wall.tv_nsec / 1000000;
-+    char p[96], tgt[512], info[512];
++    char p[96], tgt[4096], info[512];   // tgt: a long name in Japanese alone can take 765 bytes
 +    std::string lower;
      while (dirent* e = readdir(d)) {
          if (e->d_name[0] < '0' || e->d_name[0] > '9') continue;
@@ -17884,16 +17889,24 @@ index 8c9eff8851b..d4dd1eed112 100644
 -        if (n > 0 && strcmp(buf, "com.android.providers.media.module") == 0) { found = atoi(e->d_name); break; }
 +        snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
 +        const ssize_t n = readlink(p, tgt, sizeof(tgt) - 1);
++        if (n < 0 && usbguard::lookFailed(errno)) *unread = true;
 +        if (n <= 0 || n >= (ssize_t)sizeof(tgt) - 1) continue;   // none, or cut short
 +        tgt[n] = 0;
 +        if (!usbguard::storageLookPath(tgt, lower)) continue;
 +        char ip[96];
 +        snprintf(ip, sizeof ip, "/proc/%d/fdinfo/%s", pid, e->d_name);
-+        if (!readProcFile(ip, info, sizeof info)) continue;
++        if (!readProcFile(ip, info, sizeof info)) {
++            if (usbguard::lookFailed(errno)) *unread = true;
++            continue;
++        }
 +        const char* fl = strstr(info, "flags:");
 +        if (!fl || (strtol(fl + 6, nullptr, 8) & O_ACCMODE) == O_RDONLY) continue;
 +        struct stat st;
-+        if (stat(lower.empty() ? p : lower.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) continue;
++        if (stat(lower.empty() ? p : lower.c_str(), &st) != 0) {
++            if (usbguard::lookFailed(errno)) *unread = true;
++            continue;
++        }
++        if (!S_ISREG(st.st_mode)) continue;
 +        usbguard::OpenFile f;
 +        f.key = ((uint64_t)st.st_dev << 40) ^ (uint64_t)st.st_ino;
 +        f.dev = st.st_dev;
@@ -17921,7 +17934,7 @@ index 8c9eff8851b..d4dd1eed112 100644
      if (pid <= 0) return;
      char p[64], v[16];
      snprintf(p, sizeof p, "/proc/%d/oom_score_adj", pid);
-@@ -108,183 +472,1232 @@ void mtpSetMediaModuleAdj(int pid, int adj) {
+@@ -108,183 +485,1232 @@ void mtpSetMediaModuleAdj(int pid, int adj) {
      writeSmallFile(p, v);
  }
  
@@ -18297,7 +18310,7 @@ index 8c9eff8851b..d4dd1eed112 100644
 +                ALOGW("typec: /data/system/nano_typec.lock: %s; USB is not watched until it opens", strerror(errno));
 +            mTypecLockTold = true;
 +            return;
-+        }
+         }
 +        if (flock(fd, LOCK_EX | LOCK_NB) != 0) { close(fd); return; }
 +        mTypecLockFd = fd;   // held until the process exits
 +        writeBufferStart();  // the lock holder sizes the write buffer, as it owns the MTP watch
@@ -18431,7 +18444,7 @@ index 8c9eff8851b..d4dd1eed112 100644
 +        } else {
 +            if (write(fd, "sink", 4) != 4) err = errno;
 +            close(fd);
-         }
++        }
 +        if (err) ALOGW("prswap: power_role sink: %s", strerror(err));
 +        else ALOGI("prswap: power_role sink written");
      }).detach();
@@ -18927,7 +18940,7 @@ index 8c9eff8851b..d4dd1eed112 100644
 +    look.bytes = moved;
 +    if (look.up && mMtpStall.needsDetail(moved)) {
 +        look.detail = true;
-+        look.files = mtpHostWriteFiles(pid);
++        look.files = mtpHostWriteFiles(pid, &look.filesUnread);
 +        look.pendingIo = mtpStoragePending(threadWaiting, mtpStorageBusy(look.files, now),
 +                                           !mMtpStall.copyDevs(look.files).empty());
 +    }
