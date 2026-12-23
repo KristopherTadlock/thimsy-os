@@ -3123,7 +3123,15 @@ void NanoMenu::openGameEmulatorPicker(int sysIdx, const std::string& romPath) {
     const std::string uid = emuPlatformFor(sys);
     bool noneReady = false;
     if (!uid.empty()) {
-        for (int i : emuPlatformChoices(uid, noneReady))
+        std::vector<int> choices = emuPlatformChoices(uid, noneReady);
+        if (uid == "mame") {   // an arcade folder holds games for FinalBurn Neo too
+            bool noneOfFbneo = false;
+            for (int i : emuPlatformChoices("fbneo", noneOfFbneo))
+                if (!noneOfFbneo && std::none_of(choices.begin(), choices.end(), [&](int c) {
+                        return emuEntryLabel(c) == emuEntryLabel(i); }))
+                    choices.push_back(i);
+        }
+        for (int i : choices)
             row(emuEntryLabel(i), i, cur && cur->amArgs == mEmuCatalog[i].amArgs);
     } else {
         const std::string filter = sys.shortname.empty() ? sys.name : sys.shortname;
