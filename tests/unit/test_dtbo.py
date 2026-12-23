@@ -499,6 +499,8 @@ class Check(util.TestCase):
         self.assertEqual(pd.pdo_limits(0x04019028), (5000, 400))
         self.assertEqual(pd.pdo_limits(0xC0DC213C), (11000, 3000))   # PPS 3.3-11 V 3 A
         self.assertEqual(pd.pdo_limits(0x0002D0C8)[0], 9000)   # fixed 9 V 2 A
+        self.assertEqual(pd.pdo_limits(1 << 30 | 180 << 20 | 100 << 10), (9000, None))   # battery 5-9 V
+        self.assertEqual(pd.pdo_limits(2 << 30 | 240 << 20 | 100 << 10), (12000, None))   # variable 5-12 V
 
     def test_patched_passes(self):
         pd.check_entry(fx.fdt(patched()))
@@ -644,6 +646,16 @@ class Check(util.TestCase):
             [("__overlay__", [("extcon", fx.u32(0x11, 0x22))], [])]))
         fails(t, "/soc/aon/usb@a00000 extcon is <0x00000011 0x00000022>, cell at byte 0 is not extcon_gpio's "
                  "phandle <0x00000007>")
+
+    def test_what_the_merge_check_looks_for(self):
+        """Every edit but the jeita tables, by its place and name: one left out would not be looked for."""
+        root = pd.parse_fdt(fx.fdt(patched()), "t").root
+        pd_node, connector = "/fragment@5/__overlay__", "/fragment@5/__overlay__/connector"
+        self.assertEqual([(path, name) for path, name, _ in pd.expected_edits(root) if "jeita" not in name],
+                         [(connector, "data-role"), (connector, "sink-pdos"), (connector, "source-pdos"),
+                          ("/fragment@7/__overlay__", "use_pdhub_c2c"), ("/fragment@3/__overlay__", "use_pdhub_c2c"),
+                          ("/fragment@2/__overlay__", "use_pdhub_c2c"), (pd_node, "vbus-supply"),
+                          ("/fragment@3/__overlay__", "extcon")])
 
     def test_merge_check_skipped_without_fdtoverlay(self):
         base = self.write("vendor_boot.img", fx.vendor_boot(fx.base_dt()))
