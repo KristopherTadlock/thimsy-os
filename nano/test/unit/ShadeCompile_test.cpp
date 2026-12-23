@@ -1531,6 +1531,36 @@ TEST(ShadeCompileDriver, APickOrATargetWhileItCompilesIsInTheResult) {
     EXPECT_EQ(d.shown().compile, "ok");
 }
 
+TEST(ShadeCompileDriver, APresetOnADriveMountedLaterIsLookedUpThen) {
+    FakeIo io;
+    customOn(io);
+    cached(io, kKeyA);
+    const FakeIo::File preset = io.files[kPreset];
+    io.removeFile(kPreset);  // Nano starts before the drive is there
+    ShadeDriver d(io, config());
+    d.tick();
+    EXPECT_EQ(d.shown().compile, "parse_fail");
+    EXPECT_EQ(d.shown().errorLine, std::string("the preset is gone: ") + kPreset);
+    EXPECT_FALSE(d.tick());  // still gone
+    io.files[kPreset] = preset;
+    EXPECT_TRUE(d.tick());
+    EXPECT_EQ(d.shown().compile, "ok");
+    EXPECT_EQ(io.props[kBundleKey], std::string("surface:") + kKeyA);
+    EXPECT_TRUE(io.spawned.empty());
+    EXPECT_FALSE(d.tick());  // once
+    // Turned off while it is gone, it stays off when it comes back.
+    io.removeFile(kPreset);
+    d.picked();
+    d.tick();
+    ASSERT_EQ(d.shown().compile, "parse_fail");
+    io.props["persist.gammaos.shader.enable"] = "0";
+    d.tick();
+    io.files[kPreset] = preset;
+    d.tick();
+    EXPECT_EQ(io.props[kBundleKey], "");
+    EXPECT_EQ(d.shown().compile, "");
+}
+
 TEST(ShadeCompileDriver, AFailureShowsTheFirstLineOfTheError) {
     FakeIo io;
     customOn(io);

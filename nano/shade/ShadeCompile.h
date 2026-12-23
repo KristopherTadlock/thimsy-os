@@ -11,7 +11,8 @@
 //
 //   the moments    a preset picked, a custom type enabled, boot with one already set (each looks the
 //                  bundle up, and reuses it or compiles), and an Apply To change (republishes the same
-//                  key with the new effective target, and compiles nothing, 9.7)
+//                  key with the new effective target, and compiles nothing, 9.7). A preset that was
+//                  not there (its card or drive not in yet) is looked up as at boot once it is
 //   the lookup     <cache>/index/<sb_path_name(preset)> names the key; the bundle is reused when its
 //                  manifest is there and every deps line still matches the file's size, mtime and
 //                  ctime. A file whose mtime is within kCoarseNs of the deps file's own mtime is
@@ -821,6 +822,7 @@ class ShadeLauncher {
     void moment(Moment m, bool customOn) {
         if (m == Moment::TypeDisabled || !customOn) {
             pending_ = false;
+            gone_ = false;
             if (!running_) clearPublished();
             return;
         }
@@ -880,6 +882,11 @@ class ShadeLauncher {
         io_.setProperty(kCompileKey, text);
     }
 
+    // The last look found no file at the preset's path, and there is one now: the card or games
+    // drive it is on was put in, or mounted, after Nano started. Costs one realpath a call, and only
+    // while a preset is gone.
+    bool presetBack() { return gone_ && !currentPreset().empty(); }
+
     bool running() const { return running_; }
     const CompileJob& job() const { return job_; }
     // The browser's roots changed (a RetroArch Folder moved): the next compile's list.
@@ -924,6 +931,7 @@ class ShadeLauncher {
     void start() {
         const std::string raw = io_.getProperty(kPresetKey);
         const std::string preset = io_.canonical(raw);
+        gone_ = preset.empty() && !raw.empty();
         if (preset.empty()) {
             clearPublished();
             writeError(raw.empty() ? std::string() : "the preset is gone: " + raw + "\n");
@@ -1036,6 +1044,7 @@ class ShadeLauncher {
     CompileJob job_;
     bool running_ = false;
     bool pending_ = false;
+    bool gone_ = false;  // the preset that is on was not there at the last look
     std::string lastWhy_;
 };
 
@@ -1158,6 +1167,10 @@ class ShadeDriver {
             act = true;
         }
         picked_ = false;
+        if (!act && on && launcher_.presetBack()) {
+            m = Moment::Boot;
+            act = true;
+        }
         if (act) launcher_.moment(m, on);
         if (ended) {
             launcher_.ended(end);
