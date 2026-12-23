@@ -83,8 +83,9 @@ struct Decision {
 // The decision for a system() or popen() command. Pure.
 Decision classifyCommand(std::string_view shellCommand);
 
-// The shape of a command whose words are WORDS (the command word first): the word and, when the next
-// word looks like a subcommand (lower-case letters, digits, '-' and '_'), that word too.
+// The shape of a command whose words are WORDS (the command word first): the word and, for the Android
+// tools that have subcommands (am, cmd, settings, ...), the next word too when it looks like one
+// (lower-case letters, digits, '-' and '_'). Any other program's words are its arguments: never shown.
 std::string shapeOf(const std::vector<std::string>& words);
 
 // The decision for an exec. No allocation, no lock: safe between fork and exec.

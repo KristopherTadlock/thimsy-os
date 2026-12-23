@@ -339,8 +339,8 @@ TEST_F(ShellGateTest, KeywordsAndUnknownWrappersAreRefused) {
         EXPECT_EQ(classifyCommand(c).verdict, Verdict::Refuse) << c;
     }
     EXPECT_EQ(classifyCommand("su -c 'am start x'").shape, std::string("su"));
-    EXPECT_EQ(classifyCommand("! am start x").shape, std::string("! am"));
-    EXPECT_EQ(classifyCommand("if true; then am start x; fi").shape, std::string("if true"));
+    EXPECT_EQ(classifyCommand("! am start x").shape, std::string("!"));
+    EXPECT_EQ(classifyCommand("if true; then am start x; fi").shape, std::string("if"));
     EXPECT_EQ(classifyCommand("nohup").shape, std::string("nohup"));
 }
 
@@ -358,6 +358,9 @@ TEST_F(ShellGateTest, ShapesNameTheSubcommandOnly) {
     EXPECT_EQ(shapeOf({"chown", "-R", "system:system"}), std::string("chown"));
     EXPECT_EQ(shapeOf({"cmd", "bluetooth_manager", "enable"}), std::string("cmd bluetooth_manager"));
     EXPECT_EQ(shapeOf({}), std::string("(no command)"));
+    // Another program's next word is an argument.
+    EXPECT_EQ(shapeOf({"echo", "hunter2"}), std::string("echo"));
+    EXPECT_EQ(shapeOf({"/system/bin/am", "start"}), std::string("/system/bin/am start"));
 }
 
 // ------------------------------------------------------------------------------------- routes
@@ -383,6 +386,10 @@ TEST_F(ShellGateTest, RoutesAreRecognised) {
     EXPECT_EQ(classifyCommand("X=1 setprop a 1").verdict, Verdict::Refuse);
     EXPECT_EQ(classifyCommand("setprop a 1 > /tmp/x").verdict, Verdict::Refuse);
     EXPECT_EQ(classifyCommand("svc power").verdict, Verdict::Refuse);
+    // By name or in Android's two folders, nowhere else.
+    EXPECT_EQ(classifyCommand("/system/xbin/reboot").verdict, Verdict::Route);
+    for (const char* c : {"/system/bin/x/reboot", "/system/xbin/x/reboot", "/vendor/bin/reboot", "./reboot"})
+        EXPECT_EQ(classifyCommand(c).verdict, Verdict::Refuse) << c;
 }
 
 // A pad button's Run Shell Command is text a player typed: what sh or the Android tool would not carry
@@ -657,12 +664,18 @@ TEST_F(ShellGateTest, ExecRefusalsInChildrenAreLoggedByTheParentOncePerShape) {
     EXPECT_EQ(log.lines.size(), 4u);
 }
 
-// A command may hold a password.
+// A command may hold a password, as its second word too.
 TEST_F(ShellGateTest, TheLogHasTheShapeOnly) {
     LogCapture log;
+    EXPECT_EQ(refuseExecQuietly({"/usr/bin/sshpass", "s3cret"}), 42);
+    system("echo s3cret | sudo -S mount /x");
+    system("sh -c 'passwd2 s3cret'");
     system("curl -s -H 'Authorization: Bearer s3cret' 'https://user:s3cret@h/x'");
     pclose(popen("gammaos-net wifi configure Home wpa2 s3cret", "r"));
     system("setprop sys.a s3cret");
+    EXPECT_EQ(log.count("/usr/bin/sshpass (an exec"), 1u);
+    EXPECT_EQ(log.count("): echo"), 1u);
+    EXPECT_EQ(log.count("): sh -c: passwd2"), 1u);
     EXPECT_EQ(log.count("): curl"), 1u);
     EXPECT_EQ(log.count("): gammaos-net wifi"), 1u);
     EXPECT_EQ(log.count("): setprop sys.a"), 1u);
