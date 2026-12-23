@@ -623,13 +623,12 @@ fn flash_plan_backs_up_nv_and_never_writes_protected_partitions() {
         ["prodnv"]
     );
     assert_eq!(full.erases, ["userdata", "metadata"]);
-    assert_eq!(
-        full.fdl,
-        vec![
-            ("FDL".to_string(), 0x5500),
-            ("FDL2".to_string(), 0x9efffe00)
-        ]
-    );
+    let fdl: Vec<(&str, usize, u64)> = full
+        .fdl
+        .iter()
+        .map(|f| (f.id.as_str(), f.index, f.address))
+        .collect();
+    assert_eq!(fdl, [("FDL", 0, 0x5500), ("FDL2", 1, 0x9efffe00)]);
     let upd = flash::spd_plan(d, &p, flash::Mode::Update).unwrap();
     assert!(upd.erases.is_empty());
     assert_eq!(upd.writes.len(), 3);

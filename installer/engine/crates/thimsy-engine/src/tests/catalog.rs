@@ -127,6 +127,15 @@ fn rejects_malformed_catalogs() {
     );
     let flash = "flash: { method: spd, update: [Super, DTBO], update_check: [BOOT] }\n";
     Catalog::from_files(files(&[("devices/d.yaml", &format!("{DEV}{flash}"))])).unwrap();
+    // Nor is a partition written and then erased.
+    let flash = "flash: { method: spd, writes_full: [boot_a, super], erase_full: [Super] }\n";
+    let err = Catalog::from_files(files(&[("devices/d.yaml", &format!("{DEV}{flash}"))]))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("Super is in both writes_full and erase_full"),
+        "{err}"
+    );
     let old_root = "version: t\nrelease: R\nsystems: { heavy: x }\n";
     assert!(Catalog::from_files(vec![("catalog.yaml".into(), old_root.into())]).is_err());
 }

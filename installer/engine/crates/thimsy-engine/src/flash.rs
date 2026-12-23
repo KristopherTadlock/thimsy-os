@@ -14,7 +14,7 @@ use crate::tools::{self, Invocation};
 use crate::util;
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -54,10 +54,19 @@ pub struct Write {
     pub bytes: u64,
 }
 
+/// A loader sent to the device's memory before anything else.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Fdl {
+    pub id: String,
+    /// Position in the PAC of the entry `address` belongs to.
+    pub index: usize,
+    pub address: u64,
+}
+
 /// What will happen, computed before anything touches the device.
 #[derive(Debug, Clone, Serialize)]
 pub struct SpdPlan {
-    pub fdl: Vec<(String, u64)>,
+    pub fdl: Vec<Fdl>,
     /// Partitions read off the device first, each at its full size.
     pub backups: Vec<Write>,
     pub writes: Vec<Write>,
@@ -75,6 +84,10 @@ pub struct SpdPlan {
 /// Device-unique data (NV, calibration, factory test results) that is never
 /// written or erased, whatever a recipe or PAC says.
 const PROTECTED: &[&str] = &["prodnv", "miscdata", "nvram", "nvdata", "persist", "calinv"];
+
+/// The one partition a fresh install erases although recipes list its entry
+/// in `never_write`: Android formats it on the first boot.
+const USERDATA: &str = "userdata";
 
 /// What `spd_dump` prints when it wants an operation confirmed (`Answer
 /// "yes" to confirm the "write partition" command: `, no newline).
@@ -96,6 +109,89 @@ fn base_file(partition: &str) -> String {
 /// Records which image the files in `flash/` were unpacked from.
 const STAMP: &str = ".image-sha256";
 
+/// Whether a partition's name can also name its files (in `flash/` and the
+/// run's backup folder, on every OS) and stand on `spd_dump`'s command line:
+/// letters, digits, `_`, `-` and `.`, as firmware uses. Never a path, an
+/// option or a name Windows keeps for itself.
+fn plain_partition(name: &str) -> bool {
+    crate::storage::plain_name(name)
+        && !name.starts_with(['-', '.'])
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+}
+
+/// Refuses an image bigger than the partition it goes to (or, for an
+/// update's check, is compared with): `spd_dump` would only find out when it
+/// gets there, with earlier partitions already written.
+fn check_fits(cfg: &pac::Config, w: &Write) -> Result<()> {
+    // Outside the table: see `unchecked_partitions`.
+    let Some(t) = cfg.partition(&w.partition) else {
+        return Ok(());
+    };
+    if t.mib < pac::REST_OF_DISK && w.bytes > t.mib << 20 {
+        bail!(
+            "this firmware's image for {} is {} bytes, more than its {} MiB partition holds; nothing was written",
+            w.partition,
+            w.bytes,
+            t.mib
+        );
+    }
+    Ok(())
+}
+
+/// Every partition's name must be usable as a file name, and every file of
+/// the run must have a name of its own, ignoring case (as Windows and macOS
+/// do): two images in one file would write one of them to both partitions.
+fn check_names(plan: &SpdPlan) -> Result<()> {
+    let names = plan
+        .fdl
+        .iter()
+        .map(|f| &f.id)
+        .chain(
+            plan.backups
+                .iter()
+                .chain(&plan.writes)
+                .chain(&plan.base)
+                .map(|w| &w.partition),
+        )
+        .chain(&plan.erases);
+    for n in names {
+        if !plain_partition(n) {
+            bail!("this firmware names a partition {n:?}, which the installer can't use; nothing was written");
+        }
+    }
+    let unpacked = plan
+        .fdl
+        .iter()
+        .map(|f| file_for(&f.id))
+        .chain(plan.writes.iter().map(|w| file_for(&w.partition)));
+    let read = plan
+        .backups
+        .iter()
+        .map(|b| file_for(&b.partition))
+        .chain(plan.base.iter().map(|b| base_file(&b.partition)));
+    let erased = plan
+        .writes
+        .iter()
+        .map(|w| &w.partition)
+        .chain(&plan.erases)
+        .map(|n| n.to_ascii_lowercase());
+    once_each("written", unpacked)?;
+    once_each("read", read)?;
+    once_each("written or erased", erased)
+}
+
+fn once_each(what: &str, names: impl Iterator<Item = String>) -> Result<()> {
+    let mut seen = BTreeSet::new();
+    for n in names {
+        if !seen.insert(n.clone()) {
+            bail!("{n} would be {what} more than once by this install; nothing was written");
+        }
+    }
+    Ok(())
+}
+
 pub fn spd_plan(d: &Device, p: &Pac, mode: Mode) -> Result<SpdPlan> {
     let f = d.flash.as_ref().context("device has no flash recipe")?;
     let cfg = p.config()?;
@@ -111,13 +207,20 @@ pub fn spd_plan(d: &Device, p: &Pac, mode: Mode) -> Result<SpdPlan> {
     }
     let mut fdl = Vec::new();
     for id in &f.fdl {
-        let c = cfg
-            .file(id)
-            .with_context(|| format!("PAC config has no {id}"))?;
+        // The entry and its own load address, never a file that happens to
+        // have the loader's name.
+        let (e, c) = pairs
+            .iter()
+            .find(|(e, _)| &e.id == id && e.size > 0)
+            .with_context(|| format!("the PAC has no {id} with data"))?;
         if c.base == 0 {
             bail!("{id} has no load address in the PAC config");
         }
-        fdl.push((id.clone(), c.base));
+        fdl.push(Fdl {
+            id: id.clone(),
+            index: e.index,
+            address: c.base,
+        });
     }
     let mut backups = Vec::new();
     let mut writes = Vec::new();
@@ -128,7 +231,7 @@ pub fn spd_plan(d: &Device, p: &Pac, mode: Mode) -> Result<SpdPlan> {
             let part = cfg.partition(block).with_context(|| {
                 format!("backup partition {block} isn't in the PAC's partition table")
             })?;
-            if part.mib == pac::REST_OF_DISK {
+            if part.mib == 0 || part.mib >= pac::REST_OF_DISK {
                 bail!("backup partition {block} has no fixed size");
             }
             backups.push(Write {
@@ -186,6 +289,30 @@ pub fn spd_plan(d: &Device, p: &Pac, mode: Mode) -> Result<SpdPlan> {
         if PROTECTED.contains(&n.as_str()) || backed_up.contains(&n) {
             bail!("refusing to {what} protected partition {name}");
         }
+    }
+    // `never_write` names PAC entries, but protects their partitions: from
+    // another entry that writes the same one, and from being erased.
+    let never: Vec<&String> = pairs
+        .iter()
+        .filter(|(e, _)| f.never_write.contains(&e.id))
+        .filter_map(|(_, c)| c.block.as_ref())
+        .collect();
+    let kept = |name: &str| never.iter().any(|n| n.eq_ignore_ascii_case(name));
+    if let Some(w) = writes.iter().find(|w| kept(&w.partition)) {
+        bail!(
+            "refusing to write {}: the recipe says it's never written (never_write), but {} writes it",
+            w.partition,
+            w.entry
+        );
+    }
+    if let Some(e) = erases
+        .iter()
+        .find(|e| kept(e) && !e.eq_ignore_ascii_case(USERDATA))
+    {
+        bail!("refusing to erase {e}: the recipe says it's never written (never_write)");
+    }
+    for w in &writes {
+        check_fits(&cfg, w)?;
     }
     // Every partition touched is checked against the device's table before
     // the first write, except the boot-area ones the recipe names as outside
@@ -273,12 +400,14 @@ pub fn spd_plan(d: &Device, p: &Pac, mode: Mode) -> Result<SpdPlan> {
                 if !checks.iter().any(|(n, _)| n.eq_ignore_ascii_case(block)) {
                     checks.push((block.clone(), t.mib));
                 }
-                base.push(Write {
+                let image = Write {
                     entry: e.id.clone(),
                     index: e.index,
                     partition: block.clone(),
                     bytes: e.size,
-                });
+                };
+                check_fits(&cfg, &image)?;
+                base.push(image);
                 found = true;
             }
             if !found {
@@ -289,14 +418,16 @@ pub fn spd_plan(d: &Device, p: &Pac, mode: Mode) -> Result<SpdPlan> {
             bail!("update mode has nothing to check the device's base with (update_check)");
         }
     }
-    Ok(SpdPlan {
+    let plan = SpdPlan {
         fdl,
         backups,
         writes,
         erases,
         checks,
         base,
-    })
+    };
+    check_names(&plan)?;
+    Ok(plan)
 }
 
 /// File name used while flashing: the device partition name (unique), or
@@ -314,8 +445,8 @@ pub fn spd_invocation(d: &Device, plan: &SpdPlan, run_dir: &str, slow_reads: boo
     let f = d.flash.as_ref().unwrap();
     let mut args = vec!["--wait".to_string(), f.wait_seconds.to_string()];
     args.extend(["keep_charge".into(), "1".into()]);
-    for (id, base) in &plan.fdl {
-        args.extend(["fdl".into(), file_for(id), format!("0x{base:x}")]);
+    for Fdl { id, address, .. } in &plan.fdl {
+        args.extend(["fdl".into(), file_for(id), format!("0x{address:x}")]);
     }
     if slow_reads {
         args.extend(["blk_size".into(), "0x1000".into()]);
@@ -1302,8 +1433,8 @@ fn ready_files(
     let _ = fs::remove_file(flash_dir.join(DEVICE_PARTITIONS));
     // (file name, PAC entry) for everything spd_dump reads.
     let mut files: Vec<(String, &pac::Entry)> = Vec::new();
-    for (id, _) in &plan.fdl {
-        files.push((file_for(id), p.find(id)?));
+    for l in &plan.fdl {
+        files.push((file_for(&l.id), &p.entries[l.index]));
     }
     for w in &plan.writes {
         files.push((file_for(&w.partition), &p.entries[w.index]));
@@ -1792,7 +1923,18 @@ mod tests {
         let cat = Catalog::bundled().unwrap();
         let d = cat.device("anbernic-rg-cube").unwrap();
         let plan = SpdPlan {
-            fdl: vec![("FDL".into(), 0x65000800), ("FDL2".into(), 0xb4fffe00)],
+            fdl: vec![
+                Fdl {
+                    id: "FDL".into(),
+                    index: 0,
+                    address: 0x65000800,
+                },
+                Fdl {
+                    id: "FDL2".into(),
+                    index: 1,
+                    address: 0xb4fffe00,
+                },
+            ],
             backups: vec![Write {
                 entry: "ProdNV".into(),
                 index: 2,

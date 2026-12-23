@@ -387,6 +387,17 @@ takes no lock). Final:
 `backup`: this run's backup folder (null on a dry run). `commands`: the tool
 command lines run (or that would run).
 
+The plan is made from the recipe and the firmware's own config first (a dry
+run and `prepare` make it too), and refused, with nothing written, when:
+- an image is bigger than the partition it goes to or is compared with;
+- two images would go to one partition, a partition would be written and
+  erased, or two files of the run would have the same name (ignoring case);
+- a partition the recipe's `never_write` entries belong to would be written
+  by another entry, or erased (`userdata` may be erased: a fresh install
+  does);
+- a partition's name isn't plain letters, digits, `_`, `-` and `.`: it also
+  names files on this computer.
+
 Before anything is written:
 - The workspace lock is taken (`busy` otherwise; the workspace is the folder
   holding `jobs/`), and held until the command ends.

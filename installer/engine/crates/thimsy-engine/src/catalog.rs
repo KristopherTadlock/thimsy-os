@@ -572,6 +572,17 @@ impl Catalog {
                         d.id
                     );
                 }
+                // Written, then erased: the image would be gone.
+                if let Some(both) = f
+                    .erase_full
+                    .iter()
+                    .find(|e| f.writes_full.iter().any(|w| w.eq_ignore_ascii_case(e)))
+                {
+                    bail!(
+                        "device {}: {both} is in both writes_full and erase_full",
+                        d.id
+                    );
+                }
                 if f.method == "spd" && d.buildable() {
                     if f.writes_full.is_empty() {
                         bail!("device {}: flash recipe has no writes_full", d.id);
