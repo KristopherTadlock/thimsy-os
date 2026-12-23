@@ -510,7 +510,7 @@ static void game_buffers(game* g, uint32_t w, uint32_t h) {
     }
 }
 
-static void game_start(game* g, uint32_t w, uint32_t h) {
+static void game_start_at(game* g, uint32_t w, uint32_t h, int swapped) {
     drmModeModeInfo mode;
     uint32_t conn = 70;
     int i;
@@ -520,7 +520,7 @@ static void game_start(game* g, uint32_t w, uint32_t h) {
     g->h = h;
     g->gbm = gbm_create_device(g->fd);
     fk_egl_make_game_current();
-    eglSwapBuffers(fk_egl_display(), fk_egl_game_surface()); /* the hook learns the display */
+    if (swapped) eglSwapBuffers(fk_egl_display(), fk_egl_game_surface()); /* the hook learns the display */
     for (i = 0; i < 2; i++) {
         struct drm_mode_create_dumb cd;
         uint32_t handles[4] = {0, 0, 0, 0}, pitches[4] = {0, 0, 0, 0}, offsets[4] = {0, 0, 0, 0};
@@ -539,6 +539,8 @@ static void game_start(game* g, uint32_t w, uint32_t h) {
     mode.vrefresh = 60;
     drmModeSetCrtc(g->fd, CRTC, g->fbs[0], 0, 0, &conn, 1, &mode);
 }
+
+static void game_start(game* g, uint32_t w, uint32_t h) { game_start_at(g, w, h, 1); }
 
 static int game_flip(game* g, int i, uint32_t flags) {
     eglSwapBuffers(fk_egl_display(), fk_egl_game_surface());
@@ -1998,6 +2000,27 @@ static void scenario_turn(void) {
           "every flip shows one of three turned buffers (%d distinct):\n%s", distinct, fk_log());
     CHECK(log_count_with("addfb", " 480x640") == 3, "three turned buffers, made once:\n%s", fk_log());
     /* The game's teardown frees the turn's buffers with the rest. */
+    drmModeRmFB(g.fd, g.fbs[0]);
+    drmModeRmFB(g.fd, g.fbs[1]);
+    gbm_device_destroy(g.gbm);
+    eglTerminate(fk_egl_display());
+    CHECK(fk_gbm_live_bos() == 0, "the turn's buffers were freed before the device");
+    no_violations();
+}
+
+/* A game that lights the output before its first swap (SDL3): the hook does not know its display yet, and
+ * still turns that frame and every one after it. */
+static void scenario_turn_early(void) {
+    game g;
+    int i, mark;
+    turn_env("90");
+    dev_arc_portrait();
+    mark = fk_log_lines();
+    game_start_at(&g, 640, 480, 0);
+    CHECK(hook_frames(&g, mark, 480, 640, NULL) == 1, "the first frame goes out turned:\n%s", fk_log());
+    mark = fk_log_lines();
+    for (i = 0; i < 6; i++) game_flip(&g, i, EVENT);
+    CHECK(hook_frames(&g, mark, 480, 640, NULL) == 6, "and so does every flip:\n%s", fk_log());
     drmModeRmFB(g.fd, g.fbs[0]);
     drmModeRmFB(g.fd, g.fbs[1]);
     gbm_device_destroy(g.gbm);
@@ -4541,6 +4564,7 @@ static const scenario kScenarios[] = {
     {"shot", scenario_shot},                   {"shot_scaled", scenario_shot_scaled},
     {"shot_turned", scenario_shot_turned},
     {"turn", scenario_turn},                   {"turn_shaded", scenario_turn_shaded},
+    {"turn_early", scenario_turn_early},
     {"turn_landscape", scenario_turn_landscape},
     {"turn_live", scenario_turn_live},         {"turn_live_port", scenario_turn_live_port},
     {"rescue_a", scenario_rescue_a},           {"rescue_d", scenario_rescue_d},

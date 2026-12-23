@@ -1468,6 +1468,9 @@ static uint32_t turn_copy_locked(int fd, uint32_t fb_id, int degrees, int delta)
     const int effective = (degrees + delta) % 360;
     const int live = delta != 0;
     tp_turn_box box;
+    /* THIMSY_TURN_COPY's program may light the output before its first swap, which is where its display is
+     * learned (SDL3 does): the hook's own display then. */
+    if (degrees != 0 && tp_g.ctx == EGL_NO_CONTEXT && tp_g.dpy == EGL_NO_DISPLAY) tp_g.own_gl = 1;
     if (!ensure_context()) return turn_failed_locked("no GLES context with dma-buf import");
     if (!make_current(&sv)) return turn_failed_locked("cannot make the hook's context current");
     if (tp_g.turn_must && tp_g.turn_fence >= 0) wait_fence(tp_g.turn_fence);
