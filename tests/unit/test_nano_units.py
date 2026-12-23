@@ -991,9 +991,11 @@ class HostTests(util.TestCase):
         layout: MAME's button profiles on and off (sf2, kof98, samsho2, samsho4, mk2, tekken3, pacman,
         OutRun's gear on button 3 and its pedals), MAME 2003-Plus's device types, FinalBurn Neo's table per
         device (no .rmp is Classic; sf2, kof98, mk, kinst, outrun, robotron); the label clean-up, the
-        extras, and the installed core's size against the table's."""
+        extras, and the installed core's size against the table's. And every line of the shipped tables
+        (mods/buttonmap-arcade) is one the reader takes."""
         proc = self.build_and_run_plain("bmaparcade")
-        for name in ("ArcadeKey.NormalisesTheZipName", "ArcadeLookup.HitMissAndHeader",
+        for name in ("ArcadeKey.NormalisesTheZipName", "ArcadeTable.EveryShippedLineIsRead",
+                     "ArcadeLookup.HitMissAndHeader",
                      "ArcadeLookup.CloneTakesItsParentsLine", "ArcadeLookup.ParentChainFollowedOneStepOnly",
                      "ArcadeLookup.MalformedLinesAreRefused", "ArcadeLookup.UnsortedTableIsRefused",
                      "ArcadeLookup.LastBlockIsClampedToTheFile", "ArcadeLookup.OverlongLineIsBounded",

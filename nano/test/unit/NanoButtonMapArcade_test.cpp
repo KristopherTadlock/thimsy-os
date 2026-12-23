@@ -11,7 +11,10 @@
 #include <cstdio>
 #include <fstream>
 #include <initializer_list>
+#include <map>
+#include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "NanoButtonMapArcade.h"
@@ -55,6 +58,58 @@ TEST(ArcadeTable, TablesForTheShippedCores) {
     EXPECT_EQ("mame2003_plus.tsv", tableFor("mame2003_plus"));
     EXPECT_EQ("fbneo.tsv", tableFor("fbneo"));
     EXPECT_EQ("", tableFor("snes9x"));
+}
+
+// The tables the image ships (the build repo's mods/buttonmap-arcade) by the reader's own rules: a line it
+// refuses means no button names for that game, and nothing says so. Each line is read in a small table of
+// its own, with its parent's line where it names one; some are looked up in the whole file as well.
+TEST(ArcadeTable, EveryShippedLineIsRead) {
+    const std::string thimsy = nanotest::buildRepo("mods/buttonmap-arcade/mame.tsv");
+    if (thimsy.empty()) GTEST_SKIP() << "the build repo's mods/buttonmap-arcade is not reachable (THIMSY_DIR)";
+    struct Core {
+        const char* name;
+        std::vector<std::pair<int, bool>> settings;   // device type, MAME's button profiles
+    };
+    const std::vector<Core> cores = {{"mamearcade", {{1, true}, {1, false}}},
+                                     {"mame2003_plus", {{1, false}, {257, false}, {513, false}, {769, false}}},
+                                     {"fbneo", {{1, false}, {517, false}, {261, false}}}};
+    // What a layout may name: RetroPad's buttons, "-" or nothing for none.
+    const std::set<std::string> pads = {"", "-", "b", "a", "y", "x", "l", "r", "l2", "r2", "l3", "r3"};
+    for (const Core& c : cores) {
+        const std::string file = thimsy + "/mods/buttonmap-arcade/" + tableFor(c.name);
+        ArcadeHeader h;
+        ASSERT_TRUE(readArcadeHeader(file, &h)) << file;
+        EXPECT_EQ(std::string(c.name), h.core);
+        EXPECT_TRUE(h.soSize > 0) << file;   // else the note on a table made for another core never shows
+        for (const auto& layout : h.layouts)
+            for (const std::string& id : layout.second)
+                EXPECT_TRUE(pads.count(id.substr(0, id.find('='))) == 1) << file << " " << layout.first << ": " << id;
+        std::map<std::string, std::string> lines;   // set -> its line
+        std::ifstream in(file, std::ios::binary);
+        for (std::string line; std::getline(in, line);)
+            if (line.empty() || line[0] != '#') lines[line.substr(0, line.find('\t'))] = line + "\n";
+        ASSERT_FALSE(lines.empty()) << file;
+        int n = 0;
+        for (const auto& kv : lines) {
+            std::string text = kv.second;
+            const size_t eq = text.find("\t=");
+            if (eq != std::string::npos) {
+                const auto parent = lines.find(text.substr(eq + 2, text.size() - eq - 3));
+                if (parent != lines.end())
+                    text = parent->first < kv.first ? parent->second + text : text + parent->second;
+            }
+            ArcadeGame g;
+            const Lookup r = lookupArcadeText("#core\tx\n" + text, kv.first, &g);
+            EXPECT_EQ(Lookup::kFound, r) << file << ": " << kv.second;
+            if (r != Lookup::kFound) continue;
+            if (n++ % 97 == 0) {
+                EXPECT_EQ(Lookup::kFound, lookupArcadeGame(file, kv.first, &g)) << file << ": " << kv.first;
+            }
+            if (g.viaParent) continue;
+            for (const auto& s : c.settings)
+                EXPECT_TRUE(layoutFor(g, h, c.name, s.first, s.second).ok) << file << " " << s.first << ": " << kv.second;
+        }
+    }
 }
 
 TEST(ArcadeLookup, HitMissAndHeader) {
