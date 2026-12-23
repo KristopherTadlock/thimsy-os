@@ -3,7 +3,9 @@
 #include "core/HotkeyRouter.h"
 
 #include <dirent.h>
+#include <errno.h>
 #include <linux/input.h>
+#include <string.h>
 
 #include <algorithm>
 #include <cctype>
@@ -270,7 +272,13 @@ HotkeyProfiles loadHotkeyProfiles(const std::vector<std::string>& dirs, std::vec
         std::vector<std::string> names;
         while (struct dirent* e = readdir(d)) {
             const std::string n = e->d_name;
-            if (n.size() > 5 && n[0] != '.' && n.compare(n.size() - 5, 5, ".json") == 0) names.push_back(n);
+            if (n.size() <= 5 || n[0] == '.' || n.compare(n.size() - 5, 5, ".json") != 0) continue;
+            if (names.size() >= kMaxHotkeyProfileFiles) {
+                if (warnings) warnings->push_back(dir + ": more than " + std::to_string(kMaxHotkeyProfileFiles) +
+                                                  " profiles, the rest left out");
+                break;
+            }
+            names.push_back(n);
         }
         closedir(d);
         std::sort(names.begin(), names.end());
@@ -278,8 +286,9 @@ HotkeyProfiles loadHotkeyProfiles(const std::vector<std::string>& dirs, std::vec
             const std::string path = dir + "/" + n;
             std::string text, err;
             HotkeyProfile p;
-            if (!thimsy::readFile(path, &text)) {
-                if (warnings) warnings->push_back(path + ": can't read");
+            if (!thimsy::readRegularFile(path, &text, kMaxHotkeyProfileBytes)) {
+                const int e = errno;
+                if (warnings) warnings->push_back(path + ": can't read: " + strerror(e));
                 continue;
             }
             if (!parseHotkeyProfile(text, &p, &err)) {

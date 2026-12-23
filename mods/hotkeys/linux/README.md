@@ -44,5 +44,6 @@ under `/storage/.config/thimsy/data`), which a factory reset clears.
 
 A user's own profile goes in `/storage/.config/thimsy/hotkeys/`, as a whole
 profile; inside an action, a `"linux"` object replaces the action on Linux.
+thimsy-padd reads regular files there, no links, up to 256 KB each and 256 in all.
 
 Licensed under the Apache License, Version 2.0, as the rest of `mods/`.
