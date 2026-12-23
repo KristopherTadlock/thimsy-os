@@ -41697,10 +41697,10 @@ index 00000000000..22c82a65310
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoCatalog_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoCatalog_test.cpp
 new file mode 100644
-index 00000000000..9d61bf3f4c8
+index 00000000000..e99ea16071d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoCatalog_test.cpp
-@@ -0,0 +1,349 @@
+@@ -0,0 +1,360 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -41823,6 +41823,17 @@ index 00000000000..9d61bf3f4c8
 +        if (esde == ids[i] || !android::esdesys::esdeKnownSystem(esde) || esdeUsers[esde] > 1) continue;
 +        EXPECT_EQ((int)i, android::nanosys::platformForFolder(esde, ids)) << "ES-DE folder " << esde;
 +    }
++}
++
++// A folder name is one platform's: a system scans every name of its folder's group, so a name in two of
++// them would list one console's games under the other too.
++TEST(Catalog, NoFolderNameIsTwoPlatforms) {
++    std::map<std::string, std::string> owner;
++    for (const auto& id : platformIds())
++        for (const auto& name : android::nanosys::romFolderAliases(id)) {
++            const auto had = owner.emplace(name, id);
++            EXPECT_TRUE(had.second) << name << " is a folder of " << had.first->second << " and of " << id;
++        }
 +}
 +
 +// Every player starts a valid component; a placeholder other than {file.*} (Daijisho's {tags.*}) is
@@ -50230,10 +50241,10 @@ index 00000000000..4e4eb4637a8
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeSystemName_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeSystemName_test.cpp
 new file mode 100644
-index 00000000000..b8f1ab19e1b
+index 00000000000..5d87f2a1b89
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeSystemName_test.cpp
-@@ -0,0 +1,212 @@
+@@ -0,0 +1,213 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -50284,6 +50295,7 @@ index 00000000000..b8f1ab19e1b
 +    EXPECT_EQ("tg16", emuCatalogAlias("pcengine"));
 +    EXPECT_EQ("lynx", emuCatalogAlias("atarilynx"));
 +    EXPECT_EQ("coleco", emuCatalogAlias("colecovision"));
++    EXPECT_EQ("mame", emuCatalogAlias("arcade"));
 +    EXPECT_EQ("", emuCatalogAlias("saturn"));
 +    EXPECT_EQ("", emuCatalogAlias(""));
 +    EXPECT_TRUE(emuCatalogPlatformOf("wonderswan", "ws"));

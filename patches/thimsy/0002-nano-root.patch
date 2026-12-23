@@ -45202,10 +45202,10 @@ index 00000000000..f42620cf26a
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEsdeSystemName.cpp b/frameworks/base/cmds/gammaos-nano/NanoEsdeSystemName.cpp
 new file mode 100644
-index 00000000000..f422ad68ba1
+index 00000000000..684420cdd98
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEsdeSystemName.cpp
-@@ -0,0 +1,226 @@
+@@ -0,0 +1,227 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -45286,6 +45286,7 @@ index 00000000000..f422ad68ba1
 +        {"pcenginecd", "tgcd"}, {"megadrive", "genesis"}, {"md", "genesis"}, {"ps1", "psx"}, {"ps", "psx"},
 +        {"psvita", "vita"}, {"gamecube", "gc"}, {"segacd", "segacd"}, {"megacd", "segacd"}, {"32x", "sega32x"},
 +        {"wonderswan", "ws"}, {"wonderswancolor", "wsc"}, {"atarilynx", "lynx"}, {"colecovision", "coleco"},
++        {"arcade", "mame"},
 +    };
 +    const std::string low = lower(name);
 +    for (const auto& a : kAlias)
