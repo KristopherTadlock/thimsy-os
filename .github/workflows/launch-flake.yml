@@ -1,0 +1,38 @@
+# Scratch, never to be merged: repeats thimsy-session's launch E2E to find a launch that is lost.
+name: Launch flake (scratch)
+
+on:
+  push:
+    branches: [linux-launch-flake-ci]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: launch-flake-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  repeat:
+    name: ${{ matrix.mode }} ${{ matrix.shard }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [idle, load]
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Build the session (sanitized, as make e2e runs it)
+        run: make -C linux/src/thimsy-session -j"$(nproc)" O=/tmp/ts /tmp/ts/asan/thimsy-session
+      - name: The launch asked for during a mount, once
+        if: ${{ !cancelled() }}
+        run: bash tools/launch-flake/repeat.sh /tmp/ts/asan/thimsy-session 1 1 ALaunchAskedDuringAMount
+      - name: The two launches that were lost, repeated
+        if: ${{ !cancelled() }}
+        env:
+          LANES: ${{ matrix.mode == 'load' && '12' || '1' }}
+        run: bash tools/launch-flake/repeat.sh /tmp/ts/asan/thimsy-session 900 "$LANES" ALaunchThroughTheStage ALaunchWithNoStage

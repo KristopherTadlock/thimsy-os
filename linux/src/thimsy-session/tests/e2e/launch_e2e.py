@@ -24,7 +24,8 @@ import os
 import signal
 import unittest
 
-from test_e2e import NANO_SETS, TOOL, Root, SessionCase, wait_for
+from test_e2e import (BASIC_DATA, CARD1_TABLE, NANO_SETS, SLOT1, TOOL, Root, SessionCase, exfat_image, gpt_image,
+                      wait_for)
 
 # A Nano that launches through the session: its first run writes launch.json and the request, then
 # exits 0; later runs stay. LAUNCH_DEF names the definition (a file under the tree's definitions).
@@ -275,6 +276,53 @@ class ALaunchWithNoStage(LaunchCase):
         self.assertFalse(os.path.exists(self.cgroup("/launch-1")))
         self.assertEqual(self.prop("sys.thimsy.game.pid"), "")
         self.assertIn("Launch: launch 1 ends: the game ended", self.log())
+
+
+# A Nano that asks for its launch while the session mounts a drive: it waits for the mount to begin.
+NANO_REQUESTS_IN_A_MOUNT = NANO_REQUESTS.replace(
+    'if [ "$n" = 1 ]; then\n',
+    'if [ "$n" = 1 ]; then\n'
+    '\twhile [ ! -e "$R/mounting" ]; do sleep 0.01; done\n')
+
+# The drive's mount, which ends only once Nano has exited (a zombie: the session, which waits for this
+# mount, has not reaped it). Bounded under the session's own 10 s for a mount.
+SLOW_MOUNT = TOOL + r"""R=$THIMSY_ROOT
+nano=$(cat "$R/run/thimsy/nano.pid")
+: > "$R/mounting"
+i=0
+while [ $i -lt 400 ]; do
+	if grep -q '^State:[[:space:]]*Z' "/proc/$nano/status"; then
+		echo "mount-saw nano gone" >> "$R/commands.log"
+		break
+	fi
+	i=$((i + 1))
+	sleep 0.01
+done
+"""
+
+
+class ALaunchAskedDuringAMount(LaunchCase):
+    """A drive's check ends and the session mounts the drive as it reaps the check; meanwhile Nano asks
+    for a launch and exits. The same reaping then finds Nano's exit, with the request still unread:
+    the request is read first, so the launch starts and Nano does not come back in its place."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        prepare_launch(r, "fakeemu", with_stage=False)
+        r.tool("thimsy-nano", NANO_REQUESTS_IN_A_MOUNT)
+        r.tool("mount", SLOW_MOUNT)
+        r.write("/dev/mmcblk1", gpt_image(CARD1_TABLE + [(5, BASIC_DATA, "games")]))
+        r.write("/dev/mmcblk1p5", exfat_image(0x9602C755, "THIMSY"))
+        r.partition(SLOT1, "mmcblk1", 5, "games")
+
+    def test_the_launch_is_not_lost(self):
+        self.uevent("add", "mmcblk1p5", "partition", "PARTN=5\nPARTNAME=games\n")
+        wait_for(self.game_line, what="the game")
+        self.assertEqual(self.ran("mount-saw"), ["mount-saw nano gone"])   # the order this test is about
+        self.assertEqual(self.prop("sys.thimsy.session.done"), "1:ok")
+        self.sync()
+        self.assertEqual(self.nano_starts(), 1)
+        self.assertEqual((self.volume("9602-C755") or {}).get("state"), "mounted")
 
 
 class ALaunchThatIsRefused(LaunchCase):
