@@ -700,6 +700,10 @@ TEST(DolphinWiiRun, OnlyProfilesAndGameFilesWhileDolphinRuns) {
     EXPECT_TRUE(exists(gs(t, "SOU")));
     EXPECT_EQ(owner(), slurp(t / "files/Config/WiimoteNew.ini"));
     EXPECT_FALSE(nanoowned::migrationDone(t / "owned.json", std::string(dolwii::kFillId) + (t / "files/Config")));
+    // Dolphin MMJR writes the same folder.
+    p.running = {"org.dolphinemu.mmjr"};
+    EXPECT_TRUE(dolwii::run(p).ran == dolwii::Ran::kRunning);
+    EXPECT_EQ(owner(), slurp(t / "files/Config/WiimoteNew.ini"));
     p.running.clear();
     dolwii::run(p);
     EXPECT_TRUE(isNunchuk(slurp(t / "files/Config/WiimoteNew.ini")));

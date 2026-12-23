@@ -1179,7 +1179,7 @@ Result run(const Places& p) {
     }
     // While Dolphin has a process (a cached one too) only the files it reads and never writes: the
     // profiles and the 3-letter game files.
-    const bool running = p.running.count(kPackage) > 0;
+    const bool running = p.running.count(kPackage) + p.running.count(kPackageMmjr) > 0;
     if (running) r.ran = Ran::kRunning;
     Run run{p, r, p.padName, {}, {}, false};
     run.load();
