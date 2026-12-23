@@ -3,8 +3,8 @@
 //
 // The I/O layer as far as it runs without a device: sysfs listing, event reading from a socket,
 // the uinput setup sequence and force-feedback handshake through a recording ioctl, the control
-// key through a real config store, and the tap socket. Grabbing, hiding and real uinput need root
-// on a device (Phase 0 (c)).
+// key through a real config store, and the tap socket. Grabbing, hiding, letting go of held keys and
+// real uinput need a kernel's own devices and root: daemon_e2e.py runs the daemon on those, in CI.
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/input.h>
@@ -708,6 +708,44 @@ TEST(Io, TapTellsOfAClientASendFoundGone) {
     EXPECT_EQ(t->clients(), 0u);
     EXPECT_EQ(t->takeGone(), added);  // once, for its lease
     EXPECT_TRUE(t->takeGone().empty());
+    t.reset();
+    removeTree(d);
+}
+
+TEST(Io, ASlowTapClientMissesPacketsAndKeepsItsConnection) {
+    // The parked overlay reads seldom while another menu has the pad. Taken for gone, it would lose its
+    // lease and its summons; and neither it nor a client that went may cost the others a packet.
+    std::string d = scratch();
+    std::string path = d + "/tap.sock";
+    std::string err;
+    std::unique_ptr<TapServer> t = TapServer::create(path, &err);
+    ASSERT_NE(t, nullptr) << err;
+    int slow = connectSeqpacket(path), went = connectSeqpacket(path), menu = connectSeqpacket(path);
+    ASSERT_GE(slow, 0);
+    ASSERT_GE(went, 0);
+    ASSERT_GE(menu, 0);
+    const std::vector<int> added = t->acceptClients();
+    ASSERT_EQ(added.size(), 3u);
+    close(went);
+    const int sent = 4000;  // far more than a socket holds
+    int got = 0;
+    TapRecord r[8];
+    for (int i = 0; i < sent; ++i) {
+        t->send({{Dev::Tap, EV_ABS, ABS_X, i}, {Dev::Tap, EV_SYN, SYN_REPORT, 0}});
+        if (recv(menu, r, sizeof r, MSG_DONTWAIT) == 24 && r[1].value == i) ++got;
+    }
+    EXPECT_EQ(got, sent);
+    EXPECT_EQ(t->takeGone(), std::vector<int>{added[1]});
+    EXPECT_EQ(t->clients(), 2u);
+    int kept = 0;
+    while (recv(slow, r, sizeof r, MSG_DONTWAIT) == 24) ++kept;
+    EXPECT_GT(kept, 0);
+    EXPECT_LT(kept, sent);  // its socket was full
+    t->sendSummon(1, 1, 7);
+    EXPECT_EQ(recv(slow, r, sizeof r, MSG_DONTWAIT), 24);  // read again, it is served again
+    EXPECT_EQ(r[1].type, kTapSummonRecord);
+    close(slow);
+    close(menu);
     t.reset();
     removeTree(d);
 }

@@ -128,7 +128,8 @@ deliberate change of behaviour, `make golden` rewrites the goldens; review the d
 committing. The trace format is described in `src/core/Replay.h`.
 
 `tests/daemon_e2e.py` runs the daemon as root on a kernel's own uinput and uhid devices: grabbing,
-hiding, 16 players, a pad that drops out in a game, a restart. CI runs it; `make check` does not.
+hiding, 16 players, a pad that drops out in a game, a restart, a keyboard as the menu opens and closes.
+CI runs it; `make check` does not.
 
 Not testable without the hardware: force feedback on a vibrator or a pad, LEDs, Bluetooth, and what
 emulators make of the devices (controls.md device checks C-1 to C-17).

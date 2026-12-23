@@ -18,6 +18,7 @@ import os
 import select
 import shutil
 import signal
+import socket
 import struct
 import subprocess
 import sys
@@ -32,6 +33,8 @@ PLAYERS = [os.path.join(REPO, "mods", "gammapad", "players.txt"),
 
 EV_SYN, EV_KEY, EV_ABS, EV_FF = 0, 1, 3, 0x15
 BTN_SOUTH, BTN_EAST, BTN_START, BTN_BACK = 0x130, 0x131, 0x13b, 0x116
+KEY_A, KEY_B, KEY_C = 30, 48, 46
+TAP_PAD_RECORD = 0xf6    # thimsy/padd_protocol.h's kTapPadRecord; player 0 is a keyboard
 EVENT = struct.Struct("llHHi")
 failed = []
 
@@ -85,15 +88,21 @@ REPORT = bytes.fromhex(
     "c0")
 # The same as a Joystick: the kernel numbers its buttons from 0x120 (BTN_TRIGGER), so it has no gamepad button.
 JOYSTICK = REPORT[:3] + b"\x04" + REPORT[4:]
+# A USB keyboard's boot report: a bit for each modifier, an unused byte, six keys held.
+KEYBOARD = bytes.fromhex(
+    "05010906a101"          # Generic Desktop, Keyboard, Collection
+    "050719e029e71500250175019508" "8102" "950175088103"    # the modifiers, and the unused byte
+    "9506750815002565050719002965" "8100"    # the keys
+    "c0")
 
 
 class Pad:
     """A controller through uhid, with its own address."""
     count = 0
 
-    def __init__(self, number, bus=3, report=REPORT):
+    def __init__(self, number, bus=3, report=REPORT, name=None):
         self.number = number
-        self.name = "Test Pad %d" % number
+        self.name = name or "Test Pad %d" % number
         self.uniq = "02:00:00:00:00:%02x" % number
         self.fd = os.open("/dev/uhid", os.O_RDWR | os.O_NONBLOCK)
         self.buttons = 0
@@ -113,6 +122,16 @@ class Pad:
 
     def close(self):
         os.close(self.fd)
+
+
+class Keyboard(Pad):
+    def __init__(self, number):
+        super().__init__(number, report=KEYBOARD, name="Test Keyboard")
+
+    def hold(self, *usages):
+        """The keys down now, as HID numbers them (4 is A, 5 is B, 6 is C)."""
+        data = bytes(2) + bytes(usages).ljust(6, b"\0")
+        os.write(self.fd, struct.pack("<IH4096s", 12, len(data), data))
 
 
 def nodes():
@@ -208,6 +227,55 @@ class Padd:
 
     def fds(self):
         return len(os.listdir("/proc/%d/fd" % self.proc.pid))
+
+
+def tapped(menu):
+    """The keys in the tap's next packet: [(player, code, value)]."""
+    if not select.select([menu], [], [], 0.1)[0]:
+        return []
+    player, got = None, []
+    for kind, code, value in struct.iter_unpack("<HHi", menu.recv(4096)):
+        if kind == TAP_PAD_RECORD:
+            player = code
+        elif kind == EV_KEY:
+            got.append((player, code, value))
+    return got
+
+
+def keyboard(padd, made):
+    """A keyboard over a game, in the menu over it, and after. A key held as the menu opens must be let go
+    before the grab: after it the kernel gives the release to padd alone, and the game holds the key on."""
+    board = Keyboard(50)
+    made.append(board)
+    node = "/dev/input/%s" % until(lambda: nodes().get(board.name))
+    until(lambda: os.path.exists(node))
+    game = Reader(os.path.basename(node))
+    made.append(game)
+
+    def reads(code, value):
+        return until(lambda: (EV_KEY, code, value) in game.read(0.1, 99), 3)
+
+    board.hold(4)
+    check("a keyboard's key is the game's", reads(KEY_A, 1))
+    menu = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    made.append(menu)
+    menu.connect(padd.work + "/tap.sock")
+    menu.send(b"intercept on")
+    check("held as the menu opens, it is let go for the game", reads(KEY_A, 0))
+    until(lambda: padd.get("sys.thimsy.padd.intercept") == "1")
+    board.hold(4, 5)
+    check("a key typed in the menu is the menu's", until(lambda: (0, KEY_B, 1) in tapped(menu), 3))
+    got = game.read(0.3, 99)
+    check("and not the game's", got == [], got)
+    menu.send(b"intercept off")
+    until(lambda: padd.get("sys.thimsy.padd.intercept") == "0")
+    got = game.read(0.4, 99)  # longer than the kernel waits before it repeats a key
+    board.hold()
+    got += game.read(0.3, 99)
+    check("still held as the menu closes, it sends the game nothing", got == [], got)
+    board.hold(6)
+    check("the next key is the game's again", reads(KEY_C, 1))
+    board.hold()
 
 
 def run(padd, made):
@@ -380,6 +448,7 @@ def run(padd, made):
           until(lambda: old.uniq not in padd.slots() and os.path.exists(node)), padd.slots())
     time.sleep(1.5)  # past the wait after which padd looks at the node again
     check("and it stays a game's", old.uniq not in padd.slots() and os.path.exists(node), padd.slots())
+    keyboard(padd, made)
     check("padd is still there", padd.proc.poll() is None)
 
 
