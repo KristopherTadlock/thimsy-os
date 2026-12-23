@@ -673,6 +673,24 @@ TEST_F(MergerTest, AKeptTriggerKeyHoldsTheAxisAtRest) {
     EXPECT_EQ(feed(*m, kSticks, {{EV_ABS, ABS_Z, 1100}}), (Strings{"pad ABS_Z 255", "pad SYN_REPORT 0"}));
 }
 
+// A trigger held as its source goes is no release of L2 to the hook: it is reported with the keys gone.
+TEST_F(MergerTest, ATriggerHeldAsItsSourceGoesIsNotLetGo) {
+    std::vector<KeyEdge> seen;
+    m->setKeyHook([&](const std::vector<KeyEdge>& edges) {
+        seen.insert(seen.end(), edges.begin(), edges.end());
+        return std::set<uint16_t>{};
+    });
+    feed(*m, kSticks, {{EV_ABS, ABS_Z, 1100}});
+    ASSERT_EQ(seen, (std::vector<KeyEdge>{{BTN_TL2, true}}));
+    seen.clear();
+    std::vector<OutEvent> out;
+    std::set<uint16_t> gone;
+    m->dropSource(kSticks, &out, &gone);
+    EXPECT_TRUE(seen.empty());
+    EXPECT_EQ(gone, (std::set<uint16_t>{BTN_TL2}));
+    EXPECT_EQ(padd_test::fmt(out), (Strings{"pad ABS_Z 0", "pad SYN_REPORT 0"}));  // the game has it at rest
+}
+
 // The ARC-like layout has no trigger axes: the gate has no sides and nothing changes (a
 // merged pad's triggers are BTN_TL2/BTN_TR2 keys there, withheld as before).
 TEST(Merger, NoTriggerAxesNoGate) {

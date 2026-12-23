@@ -37,6 +37,7 @@ static_assert(pm::PlayerPlan::kBuiltIn == Players::kBuiltIn, "the built-in pad i
 Router::Router(PadSpec spec, RouterHost* host) : spec_(std::move(spec)), host_(host) {}
 
 void Router::emitPad(std::vector<OutEvent> evs) {
+    if (browser_.active()) mouse_.follow(evs);  // Browser Mode's filter keeps the pad from Mouse Mode's
     browser_.filter(&evs, now_);
     mouse_.filter(&evs, now_);
     if (!evs.empty()) host_->padEvents(evs);
@@ -47,8 +48,13 @@ void Router::emitPad(std::vector<OutEvent> evs) {
     }
 }
 
+bool Router::mouseComboAllowed() const {
+    return chords_.config().bindings && !hot_.launch().empty() && !browserInFront_;
+}
+
 void Router::updateMouse() {
-    if (mouse_.takeToggle(now_)) {
+    // Asked again as the hold ends: Controller Bindings, the game or the browser may have changed under it.
+    if (mouse_.takeToggle(now_) && mouseComboAllowed()) {
         mouseWanted_ = !mouseWanted_;
         host_->set(pp::kMouseActiveKey, mouseWanted_ ? "1" : "0");
         host_->route(std::string("Select + R1 held: mouse mode ") + (mouseWanted_ ? "on" : "off"));
@@ -61,6 +67,12 @@ void Router::updateMouse() {
     // The device is shared with Browser Mode (updateBrowser): it stays while either runs.
     if (on && !browser_.active()) host_->mouseDevice(true);
     mouse_.setActive(on, now_, &out);
+    if (!on && browser_.active()) {
+        // Browser Mode has just taken the pad and centred it: the sticks Mouse Mode gives back are the
+        // browser's, and an axis put back here would stay deflected.
+        out.erase(std::remove_if(out.begin(), out.end(), [](const OutEvent& e) { return e.dev == Dev::Pad; }),
+                  out.end());
+    }
     if (!out.empty()) host_->padEvents(out);
     if (!on && !browser_.active()) host_->mouseDevice(false);
     host_->route(on ? "mouse mode on" : "mouse mode off");
@@ -85,7 +97,7 @@ KeyHook Router::hookFor(int controller) {
     return [this, controller](const std::vector<KeyEdge>& edges) {
         // Mouse Mode's combo (Select + R1 held 2 s) on player 1's pad, before anything takes the keys.
         if (controller == Chords::kBuiltIn) {
-            mouse_.comboKeys(edges, chords_.config().bindings && !hot_.launch().empty() && !browserInFront_, now_);
+            mouse_.comboKeys(edges, mouseComboAllowed(), now_);
         }
         // A button with a Custom Button Action is the action's, press and release (core/ButtonActions.h);
         // the rest go to the Start+Select tracker and the hotkey layer as they came.
@@ -161,6 +173,7 @@ void Router::syncSource(int source, const std::set<uint16_t>& keys, const std::m
                         int64_t nowNs) {
     if (!merger_) return;
     now_ = nowNs;
+    dockWake_.padGone(dockPadBuiltIn(source));  // what is held is told below: its release must come through
     std::vector<OutEvent> out;
     merger_->syncSource(source, keys, abs, &out);
     if (!out.empty()) emitPad(out);
@@ -170,10 +183,21 @@ void Router::syncSource(int source, const std::set<uint16_t>& keys, const std::m
 void Router::dropSource(int source, int64_t nowNs) {
     if (!merger_) return;
     now_ = nowNs;
+    // As stopMerge: the source went, the player did not let go, so no tap and no action comes of it.
     std::vector<OutEvent> out;
-    merger_->dropSource(source, &out);
+    std::set<uint16_t> gone;
+    merger_->dropSource(source, &out, &gone);
+    builtInKeysGone(gone);
+    dockWake_.padGone(dockPadBuiltIn(source));
     if (!out.empty()) emitPad(out);
     runActions();
+}
+
+void Router::builtInKeysGone(const std::set<uint16_t>& gone) {
+    chords_.keysGone(Chords::kBuiltIn, gone);
+    buttons_.keysGone(Chords::kBuiltIn, gone);
+    startSelect_.keysGone(Chords::kBuiltIn, gone);
+    mouse_.keysGone(gone);
 }
 
 // ---- external pads ----
@@ -229,6 +253,7 @@ void Router::syncExternal(int id, const std::set<uint16_t>& keys, const std::map
     if (it == pads_.end()) return;
     PadRec& p = it->second;
     now_ = nowNs;
+    dockWake_.padGone(id);  // as syncSource
     std::vector<OutEvent> out;
     if (p.merged) {
         if (merger_ && merger_->hasMerged()) {
@@ -394,9 +419,7 @@ void Router::stopMerge(int id) {
         std::vector<OutEvent> out;
         std::set<uint16_t> gone;
         merger_->detachMerged(&out, &gone);
-        chords_.keysGone(Chords::kBuiltIn, gone);
-        buttons_.keysGone(Chords::kBuiltIn, gone);
-        startSelect_.keysGone(Chords::kBuiltIn, gone);
+        builtInKeysGone(gone);
         if (!out.empty()) emitPad(out);
     }
     if (lastPressed_ == id) lastPressed_ = -1;

@@ -356,11 +356,16 @@ class Router {
     KeyHook hookFor(int controller);
     // Thimsy Gamepad's events, through Mouse Mode (core/MouseMode.h), to the host.
     void emitPad(std::vector<OutEvent> evs);
+    // Select + R1 may toggle Mouse Mode: Controller Bindings on, a game in front that is not the browser.
+    bool mouseComboAllowed() const;
     // Mouse Mode follows its switch, Controller Bindings, the game and the pad; the combo's toggle.
     void updateMouse();
     // Browser Mode follows the browser in front, Controller Bindings and the intercept lease;
     // Mouse Mode is off while it runs (CU-BROWSER).
     void updateBrowser();
+    // Thimsy Gamepad's keys that left with their device (a built-in source, the merged pad): every reader of
+    // the built-in controller's keys forgets them, as none was let go.
+    void builtInKeysGone(const std::set<uint16_t>& gone);
     bool storeSwap();
     bool stickClicks() const;
     void runActions();
