@@ -85,7 +85,8 @@ class EveryIncludedHeaderIsAvailable(util.TestCase):
         problems = []
         checked = 0
         for name, (headers, helpers, test) in sorted(PROGRAMS.items()):
-            have = set(headers) | set(helpers) | {test}
+            # Every runner puts Folders.h beside the sources itself (units.add_folders).
+            have = set(headers) | set(helpers) | {test, "platform/seams/Folders.h"}
             todo = [r for r in list(helpers) + [test] + list(headers) if r.endswith((".h", ".cpp"))]
             seen = set()
             while todo:
