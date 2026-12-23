@@ -26,7 +26,7 @@
         180,
         270
       ],
-      "description": "Clockwise rotation that turns the native mode into the landscape image the user sees."
+      "description": "Clockwise rotation that turns the native mode into the landscape image the user sees. Not 0 on a panel mounted sideways: the OS then turns every program's picture (docs/linux/DECISIONS.md CU-TURN)."
     },
     "rotation_source": {
       "enum": [

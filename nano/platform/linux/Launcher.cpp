@@ -88,7 +88,6 @@ const char kSdlRotateVar[] = "THIMSY_SDL_ROTATE";
 const char kQuickResumeKey[] = "persist.gammaos.nano.quick_resume";
 const char kQrClosedKey[] = "persist.thimsy.qr.closed";
 const char kLaunchAutosaveKey[] = "sys.thimsy.launch.autosave";
-const char kRetroarchTurnedKey[] = "persist.thimsy.retroarch.turned";
 const char kRetroarchAutoStateKey[] = "persist.thimsy.retroarch.autostate";
 const char kLaunchNextKindKey[] = "sys.thimsy.launch.next_kind";
 // padd reads the same key (PADD-ROUTER, padd_settings.d/router.inc): one spelling (wave 3 merge).
@@ -767,12 +766,6 @@ class LinuxLauncherImpl : public LinuxLauncher {
                       why.c_str());
         }
         if (!q.plan.retroarch) return true;
-        // A turned RetroArch may save the widget keys below as false (config_save_on_exit): from now on
-        // an unturned launch writes them true again (CU-GROUP-W40-8).
-        if (launchRotation(*facts) != 0 && !facts->raTurnedBefore &&
-            property_set(kRetroarchTurnedKey, "1") != 0)
-            ALOGW("%s could not be kept; RetroArch's widgets may stay off on an unturned picture",
-                  kRetroarchTurnedKey);
         facts->userAutoState = keepUserAutoState(q.plan);
         const std::string autoconfig = options_.runDir + "/" + kAutoconfigDir;
         std::string why;
@@ -1016,7 +1009,6 @@ GameFacts gameFactsNow() {
     const std::string rot = trimmed(getProp(kPanelRotationKey));
     if (rot == "90" || rot == "180" || rot == "270") f.panelRotation = atoi(rot.c_str());
     f.accelTurn = atoi(trimmed(getProp(display::kAccelTurnKey)).c_str());   // Auto's turn (parity item 20)
-    f.raTurnedBefore = trimmed(getProp(kRetroarchTurnedKey)) == "1";
     for (int n = 1; n <= kPlayers; n++)
         f.players.push_back(getProp((std::string(thimsy::padd::kPlayerKeyPrefix) + std::to_string(n)).c_str()));
     f.dualStack = nanoPkgListRead(kDualstackPkgsProp);
@@ -1472,23 +1464,11 @@ std::string retroarchAppend(const LaunchPlan& plan, const GameFacts& facts, cons
     cfgLine(&out, "savestate_auto_load", autoState.load ? "true" : "false");
     cfgLine(&out, "stdin_cmd_enable", "true");
     cfgLine(&out, "video_driver", "gl");
-    const int rotation = launchRotation(facts);
-    cfgLine(&out, "video_rotation", std::to_string(rotation / 90));
-    // gfx_display and the input overlays draw with the unturned MVP (overlay.md 3.3), so a turned
-    // picture turns them off. An unturned launch where a turned run may have been (a turned panel's,
-    // docked or on Dual Screen's monitor; any panel's once a RetroArch launch was turned there, by the
-    // app's Screen Orientation or by Auto) writes them true (CU-W40-D2-8, CU-GROUP-W40-8): where
-    // RetroArch's config_save_on_exit saved the turned run's false into retroarch.cfg, leaving them
-    // out would keep them off there. A device that never turned RetroArch writes none of the three,
-    // and a user's own false stands.
-    const bool panelTurned =
-            facts.panelRotation == 90 || facts.panelRotation == 180 || facts.panelRotation == 270;
-    if (rotation != 0 || panelTurned || facts.raTurnedBefore) {
-        const char* widgets = rotation != 0 ? "false" : "true";
-        cfgLine(&out, "menu_enable_widgets", widgets);
-        cfgLine(&out, "video_font_enable", widgets);
-        cfgLine(&out, "input_overlay_enable", widgets);
-    }
+    // The picture's turn. Where a display plane can do it the hook takes it from here and RetroArch draws an
+    // upright screen; where none can, RetroArch turns its picture itself and leaves out what would lie on its
+    // side: its widgets, messages and input overlays (gpl/patches/retroarch 0007, CU-TURN-5). It decides, not
+    // this file, so the user's own settings for the three stand at every launch.
+    cfgLine(&out, "video_rotation", std::to_string(launchRotation(facts) / 90));
     return out;
 }
 

@@ -373,7 +373,9 @@ static void* thread_main(void* arg) {
                     const uint32_t copied = tp_bfi_copy_frame_locked(tp_g.drm_fd, fb);
                     if (copied != 0) fb = copied;
                 }
-                if (tp_bfi_active_locked() || tp_menu_reshade_locked(fb) ||
+                if (tp_g.turn_must && fb == tp_g.last_game_fb) {
+                    /* Its copy failed: what is on screen stays, never the frame sideways. */
+                } else if (tp_bfi_active_locked() || tp_menu_reshade_locked(fb) ||
                     (tp_g.have_setcrtc && tp_real.drmModeSetCrtc != NULL &&
                      tp_real.drmModeSetCrtc(tp_g.drm_fd, tp_g.crtc_id, fb, 0, 0, tp_g.setcrtc_conn,
                                             tp_g.setcrtc_conn_count, &tp_g.setcrtc_mode) == 0)) {

@@ -49,7 +49,7 @@ diff --git a/src/video/kmsdrm/SDL_kmsdrm_thimsy.c b/src/video/kmsdrm/SDL_kmsdrm_
  static int s_gate_on;
  
  /* ---- The plane hook's entry points, looked up at run time (overlay.md 2A.2) ------------------ */
-@@ -186,6 +191,7 @@ int KMSDRM_Thimsy_Rotation(void)
+@@ -210,6 +215,7 @@ int KMSDRM_Thimsy_Rotation(void)
          }
          if (!THIMSY_ParseBool(SDL_getenv("THIMSY_SDL_ROTATE"), 1)) {
              r = 0;
@@ -57,7 +57,7 @@ diff --git a/src/video/kmsdrm/SDL_kmsdrm_thimsy.c b/src/video/kmsdrm/SDL_kmsdrm_
          }
          s_rotation = r;
          SDL_LogDebug(SDL_LOG_CATEGORY_VIDEO, "Thimsy: panel rotation %d (clockwise)", r);
-@@ -593,9 +599,96 @@ void KMSDRM_Thimsy_DestroySurfacesEnd(SDL_VideoDevice *_this, SDL_Window *window
+@@ -617,9 +623,96 @@ void KMSDRM_Thimsy_DestroySurfacesEnd(SDL_VideoDevice *_this, SDL_Window *window
      }
  }
  

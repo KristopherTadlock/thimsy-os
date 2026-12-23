@@ -1159,8 +1159,8 @@ new file mode 100644
 +   waiting_for_flip, as its legacy flips pass). */
 +int THIMSY_PlaneFlip(const THIMSY_DrmFns *d, int fd, THIMSY_Plane *pl, uint32_t fb_id, void *user_data);
 +
-+/* Takes the plane off the CRTC with a blocking commit and frees the mode blob, before SDL puts the
-+   CRTC's old framebuffer back with its legacy set-CRTC. */
++/* Takes the plane off the CRTC with a blocking commit, its rotation back at none, and frees the mode
++   blob, before SDL puts the CRTC's old framebuffer back with its legacy set-CRTC. */
 +void THIMSY_PlaneOff(const THIMSY_DrmFns *d, int fd, THIMSY_Plane *pl);
 +
 +#endif /* SDL_kmsdrm_thimsy_plane_h_ */
@@ -1168,7 +1168,7 @@ diff --git a/src/video/kmsdrm/SDL_kmsdrm_thimsy_plane.c b/src/video/kmsdrm/SDL_k
 new file mode 100644
 --- /dev/null
 +++ b/src/video/kmsdrm/SDL_kmsdrm_thimsy_plane.c
-@@ -0,0 +1,363 @@
+@@ -0,0 +1,365 @@
 +/*
 +  Thimsy OS changes to Simple DirectMedia Layer
 +  Copyright (C) 2026 Thimsy OS contributors
@@ -1520,6 +1520,8 @@ new file mode 100644
 +        if (req) {
 +            d->AtomicAddProperty(req, pl->plane_id, pl->fb, 0);
 +            d->AtomicAddProperty(req, pl->plane_id, pl->crtc, 0);
++            /* The kernel keeps it on the plane, and whoever uses the plane next may not set it. */
++            d->AtomicAddProperty(req, pl->plane_id, pl->rotation, DRM_MODE_ROTATE_0);
 +            d->AtomicCommit(fd, req, DRM_MODE_ATOMIC_ALLOW_MODESET, NULL);
 +            d->AtomicFree(req);
 +        }
@@ -1536,7 +1538,7 @@ diff --git a/src/video/kmsdrm/SDL_kmsdrm_thimsy.h b/src/video/kmsdrm/SDL_kmsdrm_
 new file mode 100644
 --- /dev/null
 +++ b/src/video/kmsdrm/SDL_kmsdrm_thimsy.h
-@@ -0,0 +1,90 @@
+@@ -0,0 +1,102 @@
 +/*
 +  Thimsy OS changes to Simple DirectMedia Layer
 +  Copyright (C) 2026 Thimsy OS contributors
@@ -1569,6 +1571,8 @@ new file mode 100644
 +     THIMSY_OUTPUT          the connector the game is to use, "DSI-1", "HDMI-A-1"
 +     THIMSY_SDL_ROTATE      0 turns the rotation contract off (device checks only)
 +     THIMSY_SDL_PLANE       0 never tries the rotating plane: raw GL always takes copy (i) (Z5, Z6)
++     THIMSY_TURN_COPY       auto when the plane hook turns the pictures of a program that does not (the
++                            session sets it for a port that may bring its own SDL): SDL then says it does
 +     THIMSY_SDL_GATE_AUDIO  1 pauses the game's SDL audio devices while the hook's pause gate holds
 +                            (check Z11's fix; off unless Z11 fails, then set per emulator) */
 +
@@ -1585,6 +1589,16 @@ new file mode 100644
 +
 +/* The panel's clockwise rotation for this process (0 with THIMSY_SDL_ROTATE=0). */
 +extern int KMSDRM_Thimsy_Rotation(void);
++
++/* The turn of a panel mounted sideways where the plane hook does it (Thimsy OS docs/linux/DECISIONS.md
++   CU-TURN-1; the values are the hook's plane.h's). TurnFd: 1 when the hook turns the pictures shown on this
++   descriptor of the card, 0 when it cannot, -1 without a hook that sees them. TurnsItself: SDL turns this
++   descriptor's pictures (an OpenGL ES window), so THIMSY_TURN_COPY=auto leaves them alone. */
++#define THIMSY_TURN_OFF 0
++#define THIMSY_TURN_ON 1
++#define THIMSY_TURN_SELF 3
++extern int KMSDRM_Thimsy_TurnFd(int fd, int how);
++extern void KMSDRM_Thimsy_TurnsItself(int fd);
 +
 +/* The size SDL reports for a mode: the picture's, landscape on a portrait panel. */
 +extern void KMSDRM_Thimsy_ModeSize(const drmModeModeInfo *mode, int *w, int *h);
@@ -1631,7 +1645,7 @@ diff --git a/src/video/kmsdrm/SDL_kmsdrm_thimsy.c b/src/video/kmsdrm/SDL_kmsdrm_
 new file mode 100644
 --- /dev/null
 +++ b/src/video/kmsdrm/SDL_kmsdrm_thimsy.c
-@@ -0,0 +1,809 @@
+@@ -0,0 +1,833 @@
 +/*
 +  Thimsy OS changes to Simple DirectMedia Layer
 +  Copyright (C) 2026 Thimsy OS contributors
@@ -1805,6 +1819,30 @@ new file mode 100644
 +        looked = 1;
 +    }
 +    return fn ? fn(handle, name) : dlsym(handle, name);
++}
++
++/* The hook's part in a turned picture (plane.h's thimsy_plane_turn_fd): what it answers for fd, -1 without
++   a hook that has it. */
++int KMSDRM_Thimsy_TurnFd(int fd, int how)
++{
++    static int (*fn)(int, int);
++    static int looked;
++    if (!looked) {
++        void *p = hook_symbol("thimsy_plane_turn_fd");
++        if (p) {
++            SDL_memcpy(&fn, &p, sizeof(p));
++        }
++        looked = 1;
++    }
++    return fn ? fn(fd, how) : -1;
++}
++
++void KMSDRM_Thimsy_TurnsItself(int fd)
++{
++    const char *copy = SDL_getenv("THIMSY_TURN_COPY");
++    if (fd >= 0 && copy && SDL_strcmp(copy, "auto") == 0 && THIMSY_ParseBool(SDL_getenv("THIMSY_SDL_ROTATE"), 1)) {
++        (void)KMSDRM_Thimsy_TurnFd(fd, THIMSY_TURN_SELF);
++    }
 +}
 +
 +/* ---- Process-wide ---------------------------------------------------------------------------- */

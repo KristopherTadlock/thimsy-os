@@ -720,6 +720,7 @@ TEST(LaunchSpec, TheGamesEnvironment) {
     EXPECT_FALSE(e.has(launch::kTurnCopyVar));
     GameInfo t = g;
     t.extra["rotation_mode"] = "hook";
+    t.extra["rotation"] = "90";
     Env te;
     launch::overlayEnvironment(t, true, exists, &te);
     EXPECT_EQ(te.get("THIMSY_TURN_COPY"), "1");
@@ -735,12 +736,34 @@ TEST(LaunchSpec, TheGamesEnvironment) {
     t.extra["rotation_mode"] = "sdl";
     Env ts;
     launch::overlayEnvironment(t, true, exists, &ts);
-    EXPECT_FALSE(ts.has("THIMSY_TURN_COPY"));
+    EXPECT_EQ(ts.get("THIMSY_TURN_COPY"), "auto");   // a port (CU-TURN-6, below)
     t.extra["rotation_mode"] = "hook";
     t.display = "wayland";
     Env tw;
     launch::overlayEnvironment(t, true, exists, &tw);
     EXPECT_FALSE(tw.has("THIMSY_TURN_COPY"));
+    // CU-TURN-6: a port on a turned panel: whatever its script starts is turned, except what turns itself.
+    // An emulator on Thimsy's SDL, a port that turns nothing, one without the hook, and an unturned output
+    // get none.
+    auto turnCopy = [&](const char* kind, const char* mode, const char* hook, const char* rotation) {
+        GameInfo p = g;
+        p.kind = kind;
+        p.display = "kms";
+        p.extra["rotation_mode"] = mode;
+        p.extra["hook"] = hook;
+        p.extra["rotation"] = rotation;
+        Env pe;
+        launch::overlayEnvironment(p, true, exists, &pe);
+        return pe.has(launch::kTurnCopyVar) ? pe.get(launch::kTurnCopyVar) : std::string("unset");
+    };
+    EXPECT_EQ(turnCopy("port", "sdl", "preload", "90"), "auto");
+    EXPECT_EQ(turnCopy("port", "sdl", "preload", "180"), "auto");
+    EXPECT_EQ(turnCopy("port", "hook", "preload", "270"), "1");
+    EXPECT_EQ(turnCopy("port", "sdl", "preload", "0"), "unset");
+    EXPECT_EQ(turnCopy("port", "hook", "preload", "0"), "unset");
+    EXPECT_EQ(turnCopy("port", "sdl", "none", "90"), "unset");
+    EXPECT_EQ(turnCopy("port", "none", "preload", "90"), "unset");
+    EXPECT_EQ(turnCopy("standalone", "sdl", "preload", "90"), "unset");
     // From launch.json as Nano writes it: rotation_mode reaches the environment through GameInfo::extra.
     launch::Spec hs;
     ASSERT_TRUE(launch::parseSpec(R"({"definition": "p", "kind": "port", "argv": ["/a"], "rotation": 90,
@@ -1912,6 +1935,75 @@ TEST_F(KeepRunningTest, AKeptLaunchParksBehindTheHomeAndResumes) {
     EXPECT_FALSE(kms.master);
     EXPECT_TRUE(kms.leases.empty());
     EXPECT_FALSE(isDir(cg("/launch-1")));
+}
+
+// CU-TURN-11: a plane that turned the game's picture keeps its rotation in the kernel when the game loses
+// its lease, and Nano's plain mode set would be shown with it. The session puts the plane upright first.
+TEST_F(KeepRunningTest, APlaneAParkedGameLeftTurnedIsUprightBeforeNano) {
+    kms.rotation = {{50, DRM_MODE_ROTATE_0}, {57, DRM_MODE_ROTATE_90}};
+    kms.planeCrtc = {{57, 85}};
+    startKeep();
+    const Run a = run("1");
+    ASSERT_GT(a.game, 0);
+    EXPECT_TRUE(kms.kmsCalls.empty());   // a running game's planes are its own
+    parkIt(a);
+    EXPECT_EQ(services.ended, 1);   // Nano comes back
+    EXPECT_EQ(kms.kmsCalls, std::vector<std::string>({"atomic 57 fb 0 crtc 0 rotation 1"}));
+    ASSERT_GE(kms.calls.size(), 2u);
+    EXPECT_EQ(kms.calls[kms.calls.size() - 2], "revoke 1");
+    EXPECT_EQ(kms.calls.back(), "drop_master");
+    EXPECT_EQ(kms.rotation[57], static_cast<uint64_t>(DRM_MODE_ROTATE_0));
+    EXPECT_FALSE(kms.master);
+    EXPECT_TRUE(services.logged("plane 57 was left turned"));
+}
+
+// The same for a game that has no lease and was killed: before its stage hears of the exit, so what the
+// stage shows between two games is upright too. While another process of the game's lives, not yet.
+TEST_F(KeepRunningTest, APlaneAKilledGameLeftTurnedIsUprightBeforeTheNextPicture) {
+    writeAt(services.root() + "/run/thimsy/launch.json", kRetroarchLaunch);
+    kms.rotation = {{57, DRM_MODE_ROTATE_270}};
+    kms.planeCrtc = {{57, 85}};
+    startKeep();
+    Run a = run("1");
+    ASSERT_GT(a.game, 0);
+    EXPECT_FALSE(kms.master);
+    services.endChild(a.game, SIGKILL);
+    EXPECT_EQ(kms.kmsCalls, std::vector<std::string>({"atomic 57 fb 0 crtc 0 rotation 1"}));
+    EXPECT_FALSE(kms.master);   // the stage's own programs, and Nano, take it next
+    EXPECT_EQ(stageRecvOn(a.end), "exited " + std::to_string(a.game) + " signal 9");
+    services.endChild(a.stage, SIGTERM);
+    EXPECT_EQ(services.ended, 1);
+    EXPECT_EQ(kms.kmsCalls.size(), 1u);   // nothing left to put right
+
+    kms.kmsCalls.clear();
+    kms.rotation = {{57, DRM_MODE_ROTATE_270}};
+    kms.planeCrtc = {{57, 85}};
+    a = run("2");
+    ASSERT_GT(a.game, 0);
+    writeAt(cg("/launch-2/game/cgroup.events"), "populated 1\nfrozen 0\n");
+    services.endChild(a.game, SIGTERM);   // the port's script ended, its program goes on
+    EXPECT_TRUE(kms.kmsCalls.empty());
+    stageRecvOn(a.end);
+    writeAt(cg("/launch-2/game/cgroup.events"), "populated 0\nfrozen 0\n");
+    services.endChild(a.stage, SIGTERM);
+    EXPECT_EQ(services.ended, 2);
+    EXPECT_EQ(kms.kmsCalls, std::vector<std::string>({"atomic 57 fb 0 crtc 0 rotation 1"}));
+}
+
+// Another program that still holds the card is never in the way: the launch ends as it did.
+TEST_F(KeepRunningTest, ACardAnotherHoldsIsLeftAlone) {
+    writeAt(services.root() + "/run/thimsy/launch.json", kRetroarchLaunch);
+    kms.rotation = {{57, DRM_MODE_ROTATE_270}};
+    startKeep();
+    const Run a = run("1");
+    ASSERT_GT(a.game, 0);
+    kms.masterHeldElsewhere = true;
+    services.endChild(a.game, SIGTERM);
+    EXPECT_EQ(stageRecvOn(a.end), "exited " + std::to_string(a.game) + " signal 15");
+    services.endChild(a.stage, SIGTERM);
+    EXPECT_EQ(services.ended, 1);
+    EXPECT_TRUE(kms.kmsCalls.empty());
+    EXPECT_TRUE(services.logged("planes are not looked at"));
 }
 
 // Section 1: not kept at or below the cutoff, without the marker, or off the list: no lease, and a

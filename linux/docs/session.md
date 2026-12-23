@@ -167,7 +167,6 @@ listed under System modules.
 | `sys.thimsy.padd.fn_used` | thimsy-session | A running count, one more at each Volume press used as brightness: padd counts the function button as used in a chord (no Quick Menu on release, no hold to quit; CU-PADD-CHORDS-4). |
 | `sys.thimsy.shutdown_started` | session | `1` from the first step of every power-off or reboot the session runs (OA-17). With Nano's `sys.gammaos.shutdown_started` it tells the Power hold's watch a shutdown is under way. |
 | `persist.thimsy.qr.closed` | session (Launch) | `graceful` when a shutdown close saved the game (the stage's `closed graceful`, for a launch whose `sys.thimsy.launch.autosave` is `1`), so the next boot may Quick Resume it (parity-07, DECISIONS.md CU-QUICK-RESUME-4). Written at the launch's end, before Nano returns; a power-off or reboot that closed the game through the stage waits for that end (at most 7 s) before it flushes and syncs. Nano's Launcher clears it at every launch; a normal or non-saving close instead writes `persist.gammaos.nano.qr_prepared=0`. |
-| `persist.thimsy.retroarch.turned` | Nano (Launcher) | `1` once a RetroArch launch was turned on this device: from then on an unturned launch writes RetroArch's three widget keys on, because a turned one may have saved them off (DECISIONS.md CU-GROUP-W40-8). The session does not read it. |
 | `persist.thimsy.retroarch.autostate` | Nano (Launcher) | The user's own Auto Save State and Auto Load State in RetroArch, what the last launch appended over them, and the config file's stamp then (DECISIONS.md CU-GROUP-PARITY-A-2). The session does not read it. |
 | `sys.thimsy.launch.next_kind` | Nano (Launcher) | `game` or `app`: what a switch from the Quick Menu is about to start, written before its `next`. The Launch module reads it for the `launch_failed` notice's words and clears it at the launch's end. |
 | `sys.thimsy.launch.autosave` | Nano (Launcher) | `1` when the launch starting now has RetroArch's auto save (a RetroArch launch with Quick Resume on and `Cap::QuickResume`), else `0`; read and cleared by the Launch module at the launch's end for `persist.thimsy.qr.closed` (parity-07). |
@@ -494,7 +493,8 @@ code in libthimsy's `thimsy/kms.h`):
   rule (safe mode, or no hook copy installed for the game's ABI), which would otherwise find the
   session master of the card and show nothing.
 - **At the launch's end** (`onLaunchEnded`), and when the session stops, it revokes both leases,
-  drops master and closes the card, before Nano is started again.
+  puts the planes a program left turned upright (below, "Planes left turned"), drops master and closes
+  the card, before Nano is started again.
 
 ### Deferred services
 
@@ -698,8 +698,8 @@ writes the stage's `close`, `close_grace_ms` and `first_frame_timeout_s`, and th
 `package`, `entry`, `exit_key`, `close_key`, `rotation_mode`, `sdl_program` and `dual_stack` (`1` for a
 Dual-Stack Display game, CU-DUAL-PANEL-8; else left out), which the session keeps in
 `extra`; for a browser `browser` (`1`) and, when it is opened on a page, `url`, which the session compares with
-a parked browser and passes to nothing (a `rotation_mode` of `hook` gives the game `THIMSY_TURN_COPY=1` while the hook is in it, DECISIONS.md
-CU-W40-D4-4). Its `env` holds the definition's variables and Nano's: the three pad variables, `LANG`, `LANGUAGE`
+a parked browser and passes to nothing (on a turned output, while the hook is in the game, a `rotation_mode` of `hook`
+gives it `THIMSY_TURN_COPY=1` and a port's `sdl` gives it `auto`; DECISIONS.md CU-W40-D4-4, CU-TURN-6). Its `env` holds the definition's variables and Nano's: the three pad variables, `LANG`, `LANGUAGE`
 and `LC_MESSAGES` from System Language, and `THIMSY_OUTPUT` while docked, or in Dual Screen with the
 monitor as the main screen (DECISIONS.md CU-REVIEW-35); never `ALSA_CARD`):
 
@@ -796,10 +796,17 @@ Design: `docs/linux/design/parity-19-keep-running.md`; DECISIONS KEEPRUN-1 to -8
   (descriptor 9, `THIMSY_DRM_LEASE_FD`), and gives it `THIMSY_STAGE_SOCK`. A launch that is not kept
   runs as before, and the log says why.
 - **`parked`** (from its stage, after the overlay's `park`): each game process's `oom_score_adj`
-  becomes 900 (the old value kept), the lease is revoked, master dropped and the card closed,
+  becomes 900 (the old value kept), the lease is revoked, the planes it left turned put upright, master dropped and the card closed,
   `sys.thimsy.game.pid`, `sys.thimsy.stage.pid`, `sys.thimsy.game.definition` and
   `sys.thimsy.game.package` are cleared, and Nano comes back. The launch's cgroups and processes stay.
   A launch that is not kept is answered `close` (its ladder thaws it): going home ends it.
+- **Planes left turned** (CU-TURN-11). The kernel keeps a plane's `rotation` when its program is parked,
+  killed or loses its lease, and the next program's plain mode set would be shown with it or refused.
+  So `kms::uprightPlanes` puts each such plane off and upright: after a kept launch's lease is revoked;
+  when a launch's game has ended, before its stage hears of it (not while another process of the game's
+  lives: then at the launch's end); and when Dual Screen's leases end. The Launch module opens the card
+  for it where it does not hold it; a card another program is master of is left alone. session.log names
+  each plane. A plane that was not turned gets no commit.
 - **The list.** `sys.thimsy.launch.parked` is `<n>:<package>` comma-separated, oldest first;
   `/run/thimsy/parked.json` is a JSON array of `{n, definition, package, rom, parked_at}` (an
   atomic write). A parked launch being closed is left out of the key; in the file it has

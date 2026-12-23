@@ -36,6 +36,16 @@ typedef struct {
     uint64_t zpos_min, zpos_max, zpos_value;
     int alpha, blend;        /* has the "alpha" / "pixel blend mode" properties */
     uint32_t crtc_id;        /* the plane's state at the start */
+    /* A plane whose driver checks its state (`strict`), in TEST_ONLY and real commits: a framebuffer
+     * needs a CRTC and the CRTC a framebuffer; the framebuffer's modifier must be one the plane lists
+     * (above); the source must lie on the framebuffer; the size on screen must be the source's, turned
+     * with it, unless the plane can_scale; the rotation must be one of `rotations`. `rotations` gives the
+     * plane a "rotation" property with those DRM_MODE_ROTATE_* and _REFLECT_* bits (0: none), and
+     * pitch64_rotated makes it refuse a quarter turn of a buffer whose line is no multiple of 64 pixels
+     * (rockchip_drm_vop2.c's rule for AFBC). */
+    int strict;
+    uint32_t rotations;
+    int can_scale, pitch64_rotated;
 } fk_plane;
 
 #define FK_AFBC_MOD 0x0800000000000071ull /* an AFBC modifier the fake offers */
@@ -48,11 +58,13 @@ void fk_refuse_plane(uint32_t plane_id, int refuse);
 /* Sets a plane's framebuffer as if an earlier commit had (a game's start state). */
 void fk_set_plane_fb(uint32_t plane_id, uint32_t crtc_id, uint32_t fb_id);
 
-int fk_cap_atomic(void);
+int fk_cap_atomic(void); /* 1 when any open file has it (they are kept per file) */
 int fk_cap_universal(void);
 uint32_t fk_plane_fb(uint32_t plane_id);
 uint32_t fk_plane_crtc(uint32_t plane_id);
 uint64_t fk_plane_prop(uint32_t plane_id, const char* name); /* the value an atomic commit set */
+/* Sets a plane's property as if a program before had left it so. */
+void fk_set_plane_prop(uint32_t plane_id, const char* name, uint64_t value);
 /* A live framebuffer's size: 1 with *w and *h set, 0 when fb_id names none. */
 int fk_fb_size(uint32_t fb_id, uint32_t* w, uint32_t* h);
 /* The CRTC's next count page flips are refused with EBUSY and change nothing, as the kernel refuses
@@ -125,6 +137,8 @@ int fk_blobs_live(void); /* blobs made by drmModeCreatePropertyBlob and not dest
 #define FK_PROP_MODE_ID 303u
 #define FK_PROP_ACTIVE 304u
 #define FK_PROP_OUT_FENCE_PTR 305u /* a CRTC's: the kernel writes the out-fence fd at the pointer */
+#define FK_PROP_IN_FENCE_FD 306u /* a plane's, listed while fk_in_fence is on */
+void fk_in_fence(int on);
 #define FK_PROP_FB_ID 1u   /* a plane's */
 #define FK_PROP_CRTC_ID 2u /* a plane's */
 
@@ -135,6 +149,8 @@ int fk_gbm_live_bos(void);
 /* ---- EGL -------------------------------------------------------------------------------------- */
 
 void* fk_egl_display(void);
+/* The surfaceless platform the hook makes its own display on: offered unless turned off. */
+void fk_egl_surfaceless(int on);
 /* A GLES 3 context and a 640x480 window surface, current on the calling thread (a game's). */
 void fk_egl_make_game_current(void);
 void* fk_egl_game_surface(void);
@@ -145,6 +161,8 @@ void* fk_egl_game_surface(void);
  * the call; 0, the default that fk_reset sets, leaves the destination alone. */
 void fk_gl_read_fill(uint32_t rgba);
 int fk_gl_reads(void);
+/* The viewport (x, y, width, height) the last glDrawArrays drew into. */
+void fk_gl_draw_view(int out[4]);
 
 /* ---- Misuse ----------------------------------------------------------------------------------- */
 

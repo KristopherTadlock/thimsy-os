@@ -64,7 +64,7 @@ RETROARCH_SHADERS_TARBALL = $(or $(THIMSY_SRC_DIR),$(DL_DIR)/thimsy-src)/emulato
 
 # RetroArch's configure is its own (qb/), not autoconf. KMS/DRM with EGL and
 # OpenGL ES 3.x, ALSA and libudev; no X11, Wayland, Qt, PulseAudio, SDL or
-# Vulkan (no Vulkan on Mali, decision D11). The option names are
+# Vulkan (its cores and shaders are OpenGL ES's here, decision D11). The option names are
 # qb/config.params.sh's at v1.22.2. The stdin command interface has no option:
 # qb/config.libs.sh turns HAVE_STDIN_CMD on when the C library has fcntl, and
 # HAVE_COMMAND with it; RETROARCH_CHECK_CONFIG holds both (CU-RA-PATCH-4).

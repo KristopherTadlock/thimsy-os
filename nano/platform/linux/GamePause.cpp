@@ -187,7 +187,8 @@ void LinuxGamePause::setVerbSender(VerbSender sender) {
 // Parity item 20, section 6: turn the running program as the overlay hides. launch.json says how
 // it was launched (its rotation, rotation_mode, sdl_program, close); the new launch rotation is
 // the panel's plus the token's turn. RetroArch turns itself (THIMSY_ROTATION through the stage's
-// `ra` verb), Thimsy's SDL turns itself (`rotation <deg>` on overlay.sock, read at its next swap),
+// `ra` verb), Thimsy's SDL turns itself (`rotation <deg>` on overlay.sock, read at its next swap; for a
+// Vulkan window, whose turn is the plane hook's, the hook takes the same line, CU-TURN-7),
 // and a program that only took its turn at launch is turned by the hook's copy (`turn <delta>`,
 // the per-frame GPU work Q9 accepts for those programs until their next launch).
 bool LinuxGamePause::turnLive(const std::string& token) {

@@ -761,6 +761,7 @@ The detector's state is per game. It starts over when the mode, the `SRC` rectan
 
 Unchanged from `GS:145-155`:
 - The chain runs in the picture's logical orientation, with `Rotation` 0.
+- A program the plane hook turns (CU-TURN: a Vulkan window, RetroArch on a rotating plane) hands the runner an upright frame: the chain runs with no turn, and a plane or the turned copy turns its output. The rest of this section is for a program that draws turned.
 - On a portrait panel, the runner adds one derotation pass for `Original` and history when a chain samples them by `TexCoord`.
 - The last pass draws rotated into the scanout buffer, unless it is `fragcoord-last`, which renders logical and is then copied.
 - The surface target's `SRC` and `CRTC` rectangles are converted to logical space before sizing.
