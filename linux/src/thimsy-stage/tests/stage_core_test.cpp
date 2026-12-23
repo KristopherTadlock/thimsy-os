@@ -4,7 +4,9 @@
 // thimsy-stage's core end to end, with a fake clock (overlay.md section 11, O1's unit tests).
 #include <signal.h>
 
+#include <functional>
 #include <string>
+#include <vector>
 
 #include "core/StageCore.h"
 #include "gtest/gtest.h"
@@ -470,6 +472,100 @@ TEST(StageCore, StatusLine) {
 TEST(StageCore, NoTimerWhileNothingIsPending) {
     Running r(false);
     EXPECT_EQ(r.core.nextDeadline(), kNever);   // no per-frame or idle wake-ups
+}
+
+// The shell sleeps until nextDeadline(): a timer missing there never fires, and one that stays due after its
+// tick keeps the stage spinning. Each timer the core has, alone: reported for its moment, nothing done a
+// millisecond earlier, done then, and no longer due.
+TEST(StageCore, EveryTimerWakesTheStageOnceAtItsMoment) {
+    struct Timer {
+        const char* name;
+        bool retroarch;
+        std::function<void(StageCore&)> setUp;
+        Ms at;
+        ActKind does;
+        int num;   // the signal, 0 for the rest
+    };
+    const auto verb = [](StageCore& c, Ms now, const char* packet) { c.verb(now, parseVerb(packet), false); };
+    const auto parked = [&verb](StageCore& c) {
+        verb(c, 100, "park");
+        c.cgroupFrozen(100, true);
+    };
+    const std::vector<Timer> timers = {
+        {"the ladder's grace", false, [&](StageCore& c) { verb(c, 100, "close"); }, 3100, ActKind::SignalGame, SIGTERM},
+        {"the ladder's SIGTERM", false,
+         [&](StageCore& c) {
+             verb(c, 100, "close");
+             c.onTick(3100);
+         },
+         6100, ActKind::CgroupKill, 0},
+        {"an unkillable game", false, [&](StageCore& c) { verb(c, 100, "close now"); }, 10100, ActKind::SignalOverlay,
+         SIGTERM},
+        {"a switch that never comes", false,
+         [&](StageCore& c) {
+             verb(c, 0, "close keep");
+             c.gameExited(100);
+             c.cgroupEmptied(100);
+         },
+         20100, ActKind::SignalOverlay, SIGTERM},
+        {"a hung menu", false, [&](StageCore& c) { verb(c, 100, "heartbeat"); }, 2100, ActKind::SignalOverlay, SIGKILL},
+        {"the overlay's restart", false, [](StageCore& c) { c.overlayExited(100); }, 1100, ActKind::StartOverlay, 0},
+        {"the rescue's restart", false, [](StageCore& c) { c.rescueExited(100); }, 1100, ActKind::StartRescue, 0},
+        {"an unplugged screen", false, [](StageCore& c) { c.outputChanged(100, false); }, 2100, ActKind::SignalGame,
+         SIGTERM},
+        {"RetroArch's answer at the resume", true,
+         [&](StageCore& c) {
+             verb(c, 100, "pause");
+             c.raStatus(130, RaStatus::kPlaying);
+             verb(c, 5000, "resume");
+         },
+         5500, ActKind::WriteRa, 0},
+        {"the next look at a park's freeze", false, [&](StageCore& c) { verb(c, 100, "park"); }, 150,
+         ActKind::CheckCgroup, 0},
+        {"a park that does not freeze", false,
+         [&](StageCore& c) {
+             verb(c, 100, "park");
+             c.onTick(590);
+         },
+         600, ActKind::Reply, 0},
+        {"a child that outlives the park", false, parked, 1100, ActKind::SignalOverlay, SIGKILL},
+        {"a child that outlives the launch", false, [](StageCore& c) { c.cgroupEmptied(100); }, 1100,
+         ActKind::SignalOverlay, SIGKILL},
+        {"a child that never goes", false,
+         [](StageCore& c) {
+             c.cgroupEmptied(100);
+             c.onTick(1100);
+         },
+         2100, ActKind::Exit, 0},
+    };
+    for (const Timer& t : timers) {
+        SCOPED_TRACE(t.name);
+        StageSetup s = setupFor(t.retroarch);
+        s.rescue = true;
+        s.watchOutput = true;
+        Running r(t.retroarch, s, true);
+        r.core.rescueStarted(0, 70);
+        ASSERT_EQ(r.core.nextDeadline(), kNever);
+        t.setUp(r.core);
+        EXPECT_EQ(r.core.nextDeadline(), t.at);
+        EXPECT_TRUE(stagetest::effects(r.core.onTick(t.at - 1)).empty());
+        EXPECT_EQ(count(r.core.onTick(t.at), t.does, t.num), 1);
+        EXPECT_GT(r.core.nextDeadline(), t.at);
+    }
+}
+
+// The screen comes back or goes for good with the next game (nextGame reads it again): between games the
+// unplug closes nothing, and the time it was due must not keep the stage awake until the switch.
+TEST(StageCore, AnUnplugBetweenGamesNeitherClosesNorSpins) {
+    StageSetup s = setupFor(false);
+    s.watchOutput = true;
+    Running r(false, s, true);
+    r.verb(0, "close keep");
+    r.core.gameExited(100);
+    r.core.cgroupEmptied(100);
+    r.core.outputChanged(1000, false);
+    EXPECT_TRUE(stagetest::effects(r.core.onTick(3000)).empty());
+    EXPECT_EQ(r.core.nextDeadline(), 20100);
 }
 
 TEST(StageCore, ARefusedVerbIsAnswered) {
@@ -1127,6 +1223,29 @@ TEST(StageCore, AParkIsAnsweredOnlyOnceTheGameIsFrozen) {
     EXPECT_EQ(l.reply, "lease");
     EXPECT_TRUE(l.withLease);
     EXPECT_EQ(count(p.unpark(70020), ActKind::ChannelSend, "unpark-failed not parked"), 1);
+}
+
+// The menu is still up while the overlay waits for the park's answer, so its heartbeats go on, one of them
+// perhaps read just after the freeze. Its `heartbeat off` never comes: stage.sock is given up.
+TEST(StageCore, HeartbeatsAroundAParkArmNothing) {
+    Parkable p;
+    StageCore& c = p.r.core;
+    p.r.verb(0, "heartbeat");
+    p.park(100);
+    EXPECT_EQ(p.r.reply(120, "heartbeat"), "ok");
+    c.cgroupFrozen(150, true);
+    EXPECT_EQ(p.r.reply(151, "heartbeat"), "ok");
+    c.overlayExited(200);
+    c.rescueExited(200);
+    c.onTick(1150);
+    EXPECT_EQ(c.nextDeadline(), kNever);   // the parked stage sleeps
+    p.unpark(60000);
+    c.overlayStarted(60000, 51);
+    c.rescueStarted(60000, 71);
+    EXPECT_TRUE(stagetest::effects(c.onTick(60000)).empty());   // the new overlay is left alone
+    EXPECT_EQ(c.nextDeadline(), kNever);
+    p.r.verb(61000, "heartbeat");   // its own menu is watched again
+    EXPECT_EQ(count(c.onTick(63000), ActKind::SignalOverlay, SIGKILL), 1);
 }
 
 TEST(StageCore, AParkThatDoesNotFreezeIn500MsIsRefusedAndTheGameRunsOn) {

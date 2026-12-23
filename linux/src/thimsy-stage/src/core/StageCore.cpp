@@ -530,6 +530,10 @@ StageCore::Answer StageCore::verb(Ms now, const Verb& v, bool fromChannel) {
             }
             break;
         case VerbKind::Heartbeat:
+            // The overlay beats on while it waits for the park's answer, and its `heartbeat off` finds no
+            // stage.sock any more: a watch armed here would keep a parked stage awake and kill the
+            // overlay of the unpark.
+            if (parked_ || parkPending_) break;
             if (!watchdog_.armed()) a.acts.push_back(Act::log("heartbeat: the menu is shown, the watch is armed"));
             watchdog_.beat(now);
             break;
@@ -792,7 +796,7 @@ Ms StageCore::nextDeadline() const {
     d = earliest(d, watchdog_.nextDeadline());
     d = earliest(d, overlay_.nextDeadline());
     d = earliest(d, rescue_.nextDeadline());
-    d = earliest(d, unplug_.nextDeadline());
+    if (state_ != GameState::Between) d = earliest(d, unplug_.nextDeadline());   // as onTick
     if (parkPending_) d = earliest(d, earliest(parkDeadline_, parkPollAt_));
     d = earliest(d, parkKillAt_);
     return d;
