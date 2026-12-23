@@ -40,6 +40,11 @@ void Router::emitPad(std::vector<OutEvent> evs) {
     browser_.filter(&evs, now_);
     mouse_.filter(&evs, now_);
     if (!evs.empty()) host_->padEvents(evs);
+    // gammapad's toast; padd writes none, so the session shows it (its Launch module).
+    if (browser_.takeCursorToggle()) {
+        host_->set(pp::kSessionRequestKey,
+                   std::string(pp::kBrowserCursorVerb) + (browser_.cursorMode() ? ":on" : ":off"));
+    }
 }
 
 void Router::updateMouse() {
@@ -504,7 +509,6 @@ void Router::applySettings(int64_t nowNs) {
     // Mouse Mode's rows and switch. Controller Bindings turning off turns it off (gammapad's
     // setAllowed); the tile can still turn it on, and it then waits for Bindings.
     mouse_.setConfig(mouseConfigFrom(get));
-    browser_.setConfig(mouseConfigFrom(get));
     browser_.setCombo(chords_.config().combo);   // gammapad's hotkeyCombo: its buttons only chord
     browserInFront_ = host_->get(pp::kGameBrowserKey) == "1";
     mouseWanted_ = mouseWanted(host_->get(pp::kMouseActiveKey));

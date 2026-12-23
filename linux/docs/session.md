@@ -93,7 +93,7 @@ key (it watches the file, so writing the same text twice is two requests), excep
 request that repeats the last one handled (the same `<seq>`, verb and argument) is ignored: that is
 one write seen twice. Nano takes its next `<seq>` from the key's value (that number plus one, or 1
 when the value has none), so the last request is remembered only while the key has held nothing
-else: an unnumbered request (padd's `pad-shell`, `quit-game` and `dock-wake`), a value that is no
+else: an unnumbered request (padd's `pad-shell`, `quit-game`, `dock-wake` and `browser-cursor`), a value that is no
 request, or an empty key forgets it, and the `1:` that Nano then writes is acted on. Without a
 `<seq>` the answer starts with the verb instead (`quit-game:error:no game`). Values follow the
 store's limit of 91 bytes.
@@ -105,6 +105,7 @@ store's limit of 91 bytes.
 | `quit-game` | The running game's process group (`sys.thimsy.game.pid`): SIGCONT and SIGTERM, then SIGKILL after 3 s. The fallback where no stage runs or its channel takes nothing (padd's profile quit, PADD-ROUTER). | `error:no game` when none runs |
 | `launch` | Starts the launch `/run/thimsy/launch.json` describes, once Nano has exited (Launches, below; the Launch module's verb). | `ok` once the stage (or, with no stage, the game) runs; `error:...` when the file or its definition is refused, a launch already runs, or Nano does not exit within 5 s. Nano has exited by then; the answer is for the log and for other requesters |
 | `next` | Starts the next game `/run/thimsy/launch.json` names in the running launch, only while its stage is `Between` (a switch from the Quick Menu over a game: Launches, "A switch"; the Launch module's verb). `next:park` instead starts it once the running, kept launch has parked ("Parked launches"). | `ok` once the stage has the new game's pid (`spawned`); `error:not between games` when the launch is not between games (nothing is sent to the stage), or `error:<why>` when the file or its definition is refused or the spawn fails in `Between`, and the session then sends the stage `close`, which ends the launch (status 4, the home with the `launch_failed` notice) |
+| `browser-cursor:<on\|off>` | Shows Nano's banner "Cursor mode on" or "Cursor mode off" over the browser, as gammapad does on Android; thimsy-padd asks for it, unnumbered, when Select + A changes the mode (CU-GROUP-PARITY-B-5). Nothing is done to the launch. | `ok`; `error:no browser runs` when the running launch is not a browser; `error:browser-cursor takes on or off` |
 | `eject:<id>` | Unmounts a mounted drive fully (`umount`, never a remount: plan 7.3); `state` becomes `ejected`. | `error:...` when there is no such mounted drive or it is busy |
 | `scrape` | Starts `thimsy-nano-scrape` unless it runs (as `sys.gammaos.nano.scrape_run` does). | `ok` |
 | `restart-nano` | Stops Nano and starts it again at once (the Android `park_restart` trigger's job; also Nano's own ask when Display > Screen Orientation changes the home's turn on the panel, ORIENT CU-W40-D4-2). | `ok` |

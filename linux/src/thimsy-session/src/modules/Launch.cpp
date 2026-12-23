@@ -28,6 +28,7 @@
 #include "io/Privileges.h"
 #include "io/Proc.h"
 #include "thimsy/atomic_file.h"
+#include "thimsy/padd_protocol.h"
 
 namespace thimsy {
 namespace session {
@@ -632,6 +633,7 @@ class LaunchModule : public Module {
     void declare(Declarations& d) override {
         d.verb("launch");
         d.verb("next");
+        d.verb(padd::kBrowserCursorVerb);
         d.sleepStep(SleepPhase::PreSuspend, kFreezeRank, "freeze");
         d.sleepStep(SleepPhase::PostWake, kThawRank, "thaw");
     }
@@ -1083,6 +1085,13 @@ void LaunchModule::startThen(Context& ctx, const Then& then) {
 
 std::string LaunchModule::onRequest(Context& ctx, const Request& r) {
     if (r.name == "next") return onNextRequest(ctx, r);
+    if (r.name == padd::kBrowserCursorVerb) {
+        // padd's Browser Mode (Select + A); the words are gammapad's.
+        if (r.arg != "on" && r.arg != "off") return "error:browser-cursor takes on or off";
+        if (phase_ != Phase::Running || !a_.spec.browser) return "error:no browser runs";
+        return writeNanoToast(ctx, r.arg == "on" ? "Cursor mode ON" : "Cursor mode OFF") ? "ok"
+                                                                                        : "error:not written";
+    }
     if (!r.arg.empty()) return "error:launch takes no argument";
     if (phase_ != Phase::Idle) return "error:a launch is already starting or running";
     // Keep Running (parity item 19): the app may be parked behind the home. The choice is made here,

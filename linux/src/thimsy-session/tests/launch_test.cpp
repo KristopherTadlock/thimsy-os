@@ -2111,6 +2111,32 @@ TEST_F(KeepRunningTest, APageReplacesAParkedBrowserAndItsPlainStartBringsItBack)
     EXPECT_EQ(services.answers.back(), "3:ok");
 }
 
+// padd's Browser Mode turned its cursor on or off: gammapad's toast, as Nano's banner, while the browser is
+// in front and at no other time.
+TEST_F(KeepRunningTest, TheBrowsersCursorModeIsSaidInABanner) {
+    writeAt(services.root() + "/usr/share/thimsy/emulators/cog.json", R"({"id": "cog", "kind": "app", "browser": true})");
+    writeAt(services.root() + "/run/thimsy/launch.json", R"({"version": 1, "definition": "cog", "kind": "app",
+        "argv": ["/c"], "package": "emu:cog", "browser": "1"})");
+    startKeep();
+    EXPECT_EQ(send("browser-cursor:on"), "error:no browser runs");
+    const Run a = run("1");
+    EXPECT_EQ(send("browser-cursor:on"), "ok");
+    const std::string toast = services.root() + "/storage/.config/thimsy/data/system/nano_prompt/toast.json";
+    json::Value v;
+    ASSERT_TRUE(json::parse(readAt(toast), &v));
+    EXPECT_EQ(v["kind"].asString(), "toast");
+    EXPECT_EQ(v["text"].asString(), "Cursor mode ON");
+    EXPECT_EQ(key("sys.gammaos.prompt.toast"), "1");
+    EXPECT_EQ(send("browser-cursor:off"), "ok");
+    ASSERT_TRUE(json::parse(readAt(toast), &v));
+    EXPECT_EQ(v["text"].asString(), "Cursor mode OFF");
+    EXPECT_EQ(key("sys.gammaos.prompt.toast"), "2");
+    EXPECT_EQ(send("browser-cursor"), "error:browser-cursor takes on or off");
+    services.endChild(a.game, SIGTERM);
+    stageRecvOn(a.end);
+    services.endChild(a.stage, SIGTERM);
+}
+
 // A page that follows a kept game (next:park), with the browser parked: the same rule.
 TEST_F(KeepRunningTest, APageThatFollowsAGameReplacesTheParkedBrowserToo) {
     const std::string launchJson = services.root() + "/run/thimsy/launch.json";
