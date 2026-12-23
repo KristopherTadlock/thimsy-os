@@ -20,6 +20,7 @@ MODULE = os.path.join(EVIDENCE, "test42", "charge", "modules", "sprd-charger-man
 # The module that ran on the RG Cube (charge/cm2/NOTES.md "On-device results").
 TESTED = os.path.join(EVIDENCE, "test42", "charge", "cm2", "sprd-charger-manager-CM12.ko")
 TEST41_DLKM = os.path.join(EVIDENCE, "vendor_dlkm_a-test41.img")
+MODULE_SHA256 = "ed5b042e799d94a249274af21588399e24e5fe36988ab4a876f005e3234dcf8f"
 MODULE_LOAD = os.path.join(util.ROOT, "out", ".dock", "modules.load")
 MODULE_LOAD_CHARGER = os.path.join(EVIDENCE, "test42", "charge", "modules", "modules.load.charger")
 # A modules.load with what reorder_modules needs (patch_vendor_dlkm.py).
@@ -28,11 +29,46 @@ PATCHED_SHA256 = "0818274eeb1f1230ff2f7ad0f0262156d0aa45fe182dc58ae0d6437e20b198
 PD10W_SHA256 = "fe3b3de41f95d0698883ee6cc80105e3a8caf6e037332a40ff4f62db1e9c20d9"
 TCPM = os.path.join(util.ROOT, "out", "dp-evidence", "test42", "charge", "modules", "sprd_tcpm.ko")
 TCPM_SHA256 = "b3ec27ea269b397c0811219f1eee88a2672913457bf4c53560e3dac355a6f1a6"
+# PATCHES and PD10W_PATCHES, as test_pins writes them out.
+TABLES_SHA256 = "fcaf77fe914fe3249a700a72582bec822ed627239145037a8d51a049e500e534"
 CALL26, JUMP26 = 283, 282       # R_AARCH64_CALL26, R_AARCH64_JUMP26
+FCHG_CHANGE = range(0x12040, 0x12158, 4)        # sprd_fchg_change, the function the cave takes over
+# Its words the patch writes. The module loader fills in every other one (test_pd10w_relocated_words).
+CAVE_PATCHED = {addr + 4 * i for addr, old, _ in sprd_cm.PATCHES + sprd_cm.PD10W_PATCHES
+                for i in range(len(old)) if addr != sprd_cm.HOOK}
 
 
 def word(ko, addr):
     return struct.unpack_from("<I", ko, sprd_cm.TEXT_OFFSET + addr)[0]
+
+
+def sha256(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def write_words(ko, addr, words):
+    struct.pack_into("<%dI" % len(words), ko, sprd_cm.TEXT_OFFSET + addr, *words)
+
+
+def made_up():
+    """A file with the stock words the patch looks for (sprd_cm.py's tables) at their places and zeros
+    everywhere else. The maker's module is not in git; with this one, and its hash in place of the
+    stock module's, what the patch writes and refuses is checked wherever the tests run."""
+    ko = bytearray(sprd_cm.TEXT_OFFSET + sprd_cm.TEXT_SIZE)
+    for addr, old, _ in sprd_cm.PD10W_PATCHES + sprd_cm.PATCHES:    # 0x12058 is in both: PATCHES has
+        write_words(ko, addr, old)                                  # its stock word, PD10W PDHUB's ret
+    return bytes(ko)
+
+
+def known(ko):
+    """KO taken for the stock module."""
+    return mock.patch.object(sprd_cm, "MODULE_SHA256", sha256(ko))
+
+
+def patched_made_up(pd10w):
+    ko = made_up()
+    with known(ko):
+        return sprd_cm.patch_module(ko, pd10w=pd10w)
 
 
 def run_cave(words, base, regs, memory):
@@ -82,7 +118,6 @@ def run_pd10w(ko, kind, hub, psy, port):
     saved = {r: regs[r] for r in SAVED}
     memory = {("desc", 216): kind, ("desc", 912): hub}
     memory.update({("port", off): value for off, value in (port or {}).items()})
-    relocated = {off for _, off in text_relocations(ko)}
     flags, pc, ran = (False, True, False, True), 0x12040, []
 
     def get(r):
@@ -129,7 +164,7 @@ def run_pd10w(ko, kind, hub, psy, port):
                 assert regs["x1"] == "page of " + what, regs["x1"]
             regs["x1"], pc = ("page of " if op == "adrp" else "") + what, pc + 4
             continue
-        assert pc not in relocated, hex(pc)
+        assert pc in CAVE_PATCHED, hex(pc)
         op, _, args = a64.disassemble(pc, word(ko, pc)).partition(" ")
         args, nxt = args.split(", "), pc + 4
         if op in ("ldr", "ldrb"):
@@ -419,8 +454,8 @@ class SprdCm(util.TestCase):
             sprd_cm._apply(stock, sprd_cm.PD10W_PATCHES)
 
     def test_pd10w_words(self):
-        """The new words decode as the comments say (tests/a64.py), and every one of them, and every
-        word that replaced, lies in sprd_fchg_change after PDHUB's 7 words and carries no relocation."""
+        """The new words decode as the comments say (tests/a64.py), and every one of them lies in
+        sprd_fchg_change after PDHUB's 7 words (0x12058 is PDHUB's ret)."""
         text = {addr + 4 * i: a64.disassemble(addr + 4 * i, w)
                 for addr, _, new in sprd_cm.PD10W_PATCHES for i, w in enumerate(new)}
         self.assertEqual(text, {
@@ -442,27 +477,15 @@ class SprdCm(util.TestCase):
             0x12140: "ldr w17, [x16]", 0x12144: "sbfx x17, x17, #0, #26",
             0x12148: "add x16, x16, x17, lsl #2", 0x1214c: "br x16",
             0x12150: "csinc w9, wzr, w13, ne", 0x12154: "b 0x21a8"})
-        ko = self.module()
-        relocated = {off for _, off in text_relocations(ko)}
-        for addr, old, _ in sprd_cm.PD10W_PATCHES:
-            for i in range(len(old)):
-                a = addr + 4 * i
-                self.assertTrue(0x1205c <= a < 0x12158 or a == 0x12058, hex(a))
-                self.assertNotIn(a, relocated, hex(a))
-                if a != 0x12058:                    # (PDHUB's ret)
-                    self.assertEqual(word(ko, a), old[i], hex(a))
+        self.assertEqual([hex(a) for a in text if not (0x1205c <= a < 0x12158 or a == 0x12058)], [])
 
     def test_pd10w_flow(self):
         """Every way through the cave: each branch goes to a patched word, a relocated word the cave
         runs (the two adrp/add pairs, x1 only), CALLW or 0x21a8; each word that falls through falls on
         one of those; bl goes only to CALLW, adr names only the two live bl words, br is CALLW's;
-        sprd_fchg_change's last two words are not reached."""
-        ko = self.module()
-        out = sprd_cm.patch_module(ko, pd10w=True)
-        patched = {addr + 4 * i for addr, old, _ in sprd_cm.PATCHES + sprd_cm.PD10W_PATCHES
-                   for i in range(len(old)) if addr != sprd_cm.HOOK}
-        ok = patched | set(RELOCATED_RUN)
-        targets = set()
+        sprd_fchg_change's last two words, the result's tail, are entered only by the b at 0x12128."""
+        out = patched_made_up(pd10w=True)
+        ok = CAVE_PATCHED | set(RELOCATED_RUN)
         for a in sorted(ok):
             if a in RELOCATED_RUN:
                 self.assertIn(a + 4, ok, hex(a))
@@ -471,7 +494,6 @@ class SprdCm(util.TestCase):
             op = t[0]
             if op in ("b", "cbz", "cbnz", "bl") or op.startswith("b."):
                 target = int(t[-1], 16)
-                targets.add(target)
                 self.assertTrue(target in ok or target == sprd_cm.RETURN, (hex(a), hex(target)))
                 if op == "bl":
                     self.assertEqual(target, sprd_cm.CALLW, hex(a))
@@ -483,15 +505,18 @@ class SprdCm(util.TestCase):
             if op not in ("b", "br", "ret"):
                 self.assertIn(a + 4, ok, hex(a))   # falls through (or a bl returns) onto ok words
             self.assertFalse(t[0].startswith("?"), hex(a))
-        # sprd_fchg_change's epilogue (0x12150, 0x12154) is now the result's tail, entered only by
-        # the b at 0x12128; every word of the function is a patched word or a relocated word.
-        self.assertEqual((word(ko, 0x12150), word(ko, 0x12154)), (0xf85f8e5e, 0xd65f03c0))
         entries = [a for a in ok if a not in RELOCATED_RUN and a != 0x12150 - 4
                    and a64.disassemble(a, word(out, a)).split(" ")[-1] == "0x12150"]
         self.assertEqual(entries, [0x12128])
+
+    def test_pd10w_relocated_words(self):
+        """In the stock module every word of sprd_fchg_change that the patch leaves alone is one the
+        loader fills in, and no word it writes is."""
+        ko = self.module()
         relocated = {off for _, off in text_relocations(ko)}
-        self.assertEqual([a for a in range(0x12040, 0x12158, 4) if a not in patched | relocated], [])
-        # The relocated words it runs: adrp x1 and add x1, x1 into .rodata, as the loader fills them.
+        self.assertEqual(set(FCHG_CHANGE) & relocated, set(FCHG_CHANGE) - CAVE_PATCHED)
+        self.assertNotIn(sprd_cm.HOOK, relocated)
+        # The relocated words the cave runs: adrp x1 and add x1, x1 into .rodata, as the loader fills them.
         secs, relocs, _ = elf(ko)
         text = [i for i, s in enumerate(secs) if s[0] == ".text"][0]
         rodata = [i for i, s in enumerate(secs) if s[0] == ".rodata"][0]
@@ -529,9 +554,7 @@ class SprdCm(util.TestCase):
         and request a PD source's detach leaves), or an explicit 5 V PD (or PD_PPS) contract of
         1000/1500/2000/2500/3000 mA. DCP (2) only for UNKNOWN, no hub and an explicit 3000 mA
         contract; else PDHUB's."""
-        ko = self.module()
-        out = sprd_cm.patch_module(ko, pd10w=True)
-        cm1 = sprd_cm.patch_module(ko)
+        out, cm1 = patched_made_up(pd10w=True), patched_made_up(pd10w=False)
         contracts = [("no psy", False, None),
                      ("type-c 3 A", True, {1312: 5, 1148: 3000, 1140: 0, 1152: 5000, 897: 0}),
                      ("type-c 3 A, stale", True, {1312: 5, 1148: 3000, 1140: 3000, 1152: 5000, 897: 1})]
@@ -552,7 +575,7 @@ class SprdCm(util.TestCase):
 
     def test_pd10w_cave_edges(self):
         """The contract gates one at a time, for an UNKNOWN source with no hub."""
-        out = sprd_cm.patch_module(self.module(), pd10w=True)
+        out = patched_made_up(pd10w=True)
         good = {1312: 6, 1148: 3000, 1140: 3000, 1152: 5000, 897: 1}
         cases = [
             ({}, 2),
@@ -595,9 +618,6 @@ class SprdCm(util.TestCase):
         util.vendor_file(self, TCPM)
         ko = util.slurp(TCPM)
         sprd_cm.check_tcpm(ko)
-        self.assertEqual(sprd_cm.TCPM_SHA256, TCPM_SHA256)
-        with self.assertRaises(SystemExit):
-            sprd_cm.check_tcpm(ko + b"\0")
         secs, relocs, funcs = elf(ko)
         text = [i for i, s in enumerate(secs) if s[0] == ".text"][0]
         base = secs[text][2]
@@ -736,22 +756,10 @@ class SprdCm(util.TestCase):
         start, end = funcs["sprd_tcpm_pd_rx_handler"]
         self.assertTrue(start <= 0xbca8 < 0xbce4 < end)
 
-    def test_wrong_module(self):
-        with self.assertRaises(SystemExit):
-            sprd_cm.patch_module(b"\0" * 4096)
-        with self.assertRaises(SystemExit):
-            sprd_cm.patch_module(b"\0" * 4096, pd10w=True)
-
-    def test_refuses_its_own_output(self):
-        out = sprd_cm.patch_module(self.module())
-        with self.assertRaises(SystemExit):
-            sprd_cm.patch_module(out)
-
     def test_tested(self):
         """The release build's patch: CM12 of the stock module is, byte for byte, the module that ran on
         the RG Cube in test 42; any other input, or a patch that no longer gives that module, stops it."""
         ko = self.module()
-        self.assertEqual(sprd_cm.TESTED_SHA256, PD10W_SHA256)
         out = sprd_cm.patch_tested(ko)
         self.assertEqual(out, sprd_cm.patch_module(ko, pd10w=True))
         self.assertEqual(hashlib.sha256(out).hexdigest(), sprd_cm.TESTED_SHA256)
@@ -790,6 +798,70 @@ class SprdCm(util.TestCase):
         self.assertIn(b"depends=sprd_tcpm,sprd_battery_info", info)
 
 
+class PatchWithoutTheModule(util.TestCase):
+    """What holds without the maker's files, so on GitHub too: the pins, the words, and what the patch
+    writes and refuses, on a made-up file."""
+
+    def test_pins(self):
+        """The files the patch is for and the module it must give, and every word it looks for and
+        writes, are those of the module that ran on the RG Cube in test 42. A change here is a new
+        patch: it needs the stock modules at hand, the tests that skip without them, and a run on the
+        Cube, before the pins may follow it."""
+        self.assertEqual((sprd_cm.MODULE_SHA256, sprd_cm.TESTED_SHA256, sprd_cm.TCPM_SHA256),
+                         (MODULE_SHA256, PD10W_SHA256, TCPM_SHA256))
+        self.assertEqual((sprd_cm.TEXT_OFFSET, sprd_cm.TEXT_SIZE), (0x6000, 0x122ac))
+        table = "".join("%x %s %s\n" % (addr, ["%08x" % w for w in old], ["%08x" % w for w in new])
+                        for addr, old, new in sprd_cm.PATCHES + sprd_cm.PD10W_PATCHES)
+        self.assertEqual(sha256(table.encode()), TABLES_SHA256)
+
+    def test_writes_the_tables(self):
+        """patch_module writes its tables' words and nothing else; patch_tested, the release's, gives
+        PDHUB with PD10W, and stops when that is not the module that was tested."""
+        ko = made_up()
+        want = bytearray(ko)
+        for addr, _, new in sprd_cm.PATCHES:
+            write_words(want, addr, new)
+        with known(ko):
+            self.assertEqual(sprd_cm.patch_module(ko), want)
+        for addr, _, new in sprd_cm.PD10W_PATCHES:
+            write_words(want, addr, new)
+        with known(ko):
+            self.assertEqual(sprd_cm.patch_module(ko, pd10w=True), want)
+            with mock.patch.object(sprd_cm, "TESTED_SHA256", sha256(want)):
+                self.assertEqual(sprd_cm.patch_tested(ko), want)
+            with self.assertRaises(SystemExit) as e:
+                sprd_cm.patch_tested(ko)
+            self.assertIn("tested on the RG Cube", str(e.exception))
+
+    def test_refuses_another_file(self):
+        ko = made_up()
+        for patch in (sprd_cm.patch_module, sprd_cm.patch_tested):
+            with self.assertRaises(SystemExit) as e:
+                patch(ko)
+            self.assertIn("not the module this patch is for", str(e.exception))
+
+    def test_refuses_another_word(self):
+        """Each word it would replace must be the stock one, should the hash ever let another file in."""
+        for a in sorted({sprd_cm.HOOK} | CAVE_PATCHED):
+            ko = bytearray(made_up())
+            ko[sprd_cm.TEXT_OFFSET + a] ^= 1
+            with self.subTest(hex(a)), known(ko):
+                with self.assertRaises(SystemExit) as e:
+                    sprd_cm.patch_module(ko, pd10w=True)
+                self.assertIn("unexpected code at", str(e.exception))
+
+    def test_check_tcpm(self):
+        """It gives the module back whole (what it returns goes into the image) or stops the build."""
+        ko = b"a made-up sprd_tcpm.ko"
+        with self.assertRaises(SystemExit):
+            sprd_cm.check_tcpm(ko)
+        with mock.patch.object(sprd_cm, "TCPM_SHA256", sha256(ko)):
+            self.assertEqual(sprd_cm.check_tcpm(ko), ko)
+            for bad in (ko + b"\0", ko[:-1] + b"p", b""):
+                with self.assertRaises(SystemExit):
+                    sprd_cm.check_tcpm(bad)
+
+
 class VendorDlkmCharger(util.TestCase):
     """patch_vendor_dlkm.py's charger manager step (build.sh CHARGE_FIX)."""
 
@@ -803,13 +875,6 @@ class VendorDlkmCharger(util.TestCase):
         self.assertIs(full[dlkm.CHARGER], sprd_cm.patch_tested)
         self.assertIs(full[dlkm.TCPM], sprd_cm.check_tcpm)
         self.assertEqual(sorted(dlkm.changes(True, False)), sorted([dlkm.MODULE, dlkm.MODULE_LIST]))
-
-    def test_check_tcpm(self):
-        util.vendor_file(self, TCPM)
-        ko = util.slurp(TCPM)
-        self.assertEqual(sprd_cm.check_tcpm(ko), ko)
-        with self.assertRaises(SystemExit):
-            sprd_cm.check_tcpm(ko[:-1] + b"\1")
 
     def run_main(self, *args):
         seen = {}
