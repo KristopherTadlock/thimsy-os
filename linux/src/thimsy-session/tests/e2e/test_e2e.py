@@ -2638,6 +2638,37 @@ class NetworkShareRefused(SessionCase):
         self.assertIn("not mounted: signin", self.log())
 
 
+def share_keys(slot: int, **fields: str) -> str:
+    """A persist file holding one switched-on share."""
+    keys = {"persist.gammaos.share.%d.%s" % (slot, f): v for f, v in dict(fields, enabled="1").items()}
+    return "".join("%s=%s\n" % (k, keys[k]) for k in sorted(keys))
+
+
+class NfsShareOfAVersion4Server(SessionCase):
+    """An NFS server without rpcbind (the fake mount of version 3 exits with ECONNREFUSED, 111): the
+    same attempt goes on to version 4.1, and the share is mounted with no error."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.write("/storage/.config/thimsy/persist.props",
+                share_keys(2, name="Exports", type="nfs", host="192.168.1.20", path="/volume1/media"), 0o600)
+        r.tool("mount", TOOL + 'case "$*" in *"-t nfs "*) exit 111 ;; esac\n')
+
+    def test_both_versions_are_tried_and_the_share_goes_down(self):
+        target = self.r.p("/mnt/shares/Exports")
+        self.logs("share 2 mounted")
+        self.assertEqual(self.ran("mount -t nfs"), [
+            "mount -t nfs -o vers=3,proto=tcp,mountproto=tcp,nolock,soft,timeo=100,retrans=2,addr=192.168.1.20,"
+            "mountaddr=192.168.1.20 192.168.1.20:/volume1/media " + target,
+            "mount -t nfs4 -o vers=4.1,proto=tcp,soft,timeo=100,retrans=2,addr=192.168.1.20 "
+            "192.168.1.20:/volume1/media " + target])
+        self.assertEqual(self.prop("sys.gammaos.share.2.error"), "")
+        self.assertTrue(os.path.isdir(target))
+        self.r.persist_replace("")   # Nano's Remove Share
+        wait_for(lambda: "umount -l " + target in self.commands(), what="the share taken down")
+        wait_for(lambda: not os.path.exists(target), what="the share's folder removed")
+
+
 # --- SYNCTHING (linux/docs/session.md, "Syncthing") ----------------------------------------------
 
 # The daemon's stand-in: logs its command line and the two variables the module adds, then runs.
@@ -2797,6 +2828,47 @@ class WebdavShare(NetworkShares):
         # unmount: rmdir once the tool is done), so the folder is waited for, not read at once.
         wait_for(lambda: not os.path.exists(target), what="the share's folder removed")
         self.assertEqual(self.prop("sys.gammaos.share.3.error"), "")
+        self.assertIsNone(self.proc.poll())
+
+
+class FtpsShare(SessionCase):
+    """An FTP share over TLS goes to the same client, which is told the protocol and the encryption."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.write("/storage/.config/thimsy/persist.props",
+                share_keys(4, name="Ftp", type="ftp", host="192.168.1.10", path="roms", user="kris",
+                           **{"pass": SHARE_PASS_HEX, "tls": "1"}), 0o600)
+        r.tool("thimsy-sharefs", SHAREFS)
+
+    def test_a_share_is_mounted(self):
+        self.logs("share 4 mounted")
+        started = self.ran("thimsy-sharefs --slot")
+        self.assertEqual(len(started), 1)
+        self.assertTrue(started[0].startswith(
+            "thimsy-sharefs --slot 4 --name Ftp --type ftp --host 192.168.1.10 --port 0 --path roms --user kris "),
+            started[0])
+        self.assertIn(" --tls", started[0])
+        self.assertNotIn("pw,1", started[0])
+        mounts = self.ran("mount -t fuse.thimsy-sharefs")
+        self.assertEqual(len(mounts), 1)
+        self.assertTrue(mounts[0].endswith(" ftps://192.168.1.10/roms " + self.r.p("/mnt/shares/Ftp")), mounts[0])
+
+
+class WebdavShareClientEnds(SessionCase):
+    """thimsy-sharefs ends while its share is mounted (here at once, with 21: the server went away): the
+    dead mount is taken down, Nano reads why, and a new client is started after the 5 s back-off."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.write("/storage/.config/thimsy/persist.props", dav_persist("1"), 0o600)
+        r.tool("thimsy-sharefs", SHAREFS.replace("exec sleep 1000\n", "exit 21\n"))
+
+    def test_the_share_is_mounted_again(self):
+        self.logs("thimsy-sharefs serving /mnt/shares/Dav ended (unreachable), mounting it again")
+        wait_for(lambda: self.prop("sys.gammaos.share.3.error") == "unreachable", what="the reason")
+        self.assertIn("umount -l " + self.r.p("/mnt/shares/Dav"), self.commands())
+        wait_for(lambda: len(self.ran("thimsy-sharefs --slot 3")) >= 2, what="a new client")
         self.assertIsNone(self.proc.poll())
 
 

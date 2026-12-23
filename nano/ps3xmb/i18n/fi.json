@@ -3537,6 +3537,8 @@
  "PS Vita font package installed in Vita3K": "PS Vitan fonttipaketti asennettu Vita3K:hon",
  "PS Vita system software installed in Vita3K": "PS Vitan järjestelmäohjelmisto asennettu Vita3K:hon",
  "The share settings could not be saved.": "Jaon asetuksia ei voitu tallentaa.",
+ "Another share already has this name.": "Toisella jaolla on jo tämä nimi.",
+ "Another share with this name is switched on. Rename one of them first.": "Toinen samanniminen jako on käytössä. Nimeä ensin toinen niistä uudelleen.",
  "The name is too long.": "Nimi on liian pitkä.",
  "The server address is too long.": "Palvelimen osoite on liian pitkä.",
  "The path is too long.": "Polku on liian pitkä.",

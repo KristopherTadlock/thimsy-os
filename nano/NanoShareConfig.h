@@ -109,6 +109,10 @@ void deleteShare(int slot);
 // The first unused slot, or 0 when all of them are taken.
 int firstFreeSlot();
 
+// The slot of another share with this name (onlyOn: one that is switched on), or 0. A share's folder is
+// its name, so two switched-on shares of one name would be mounted over each other.
+int otherShareNamed(const std::string& name, int slot, bool onlyOn);
+
 // Set the enabled flag, which is what starts or stops the mount (init's trigger on Android,
 // thimsy-session's key watch on Linux).
 void setShareEnabled(int slot, bool enabled);

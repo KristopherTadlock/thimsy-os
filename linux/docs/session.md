@@ -1253,7 +1253,7 @@ the loop never waits: the child resolves the server (getaddrinfo), then calls `m
 a child of the session that stays while the share is mounted. The session opens `/dev/fuse`, puts the
 password in a pipe (never an argument), makes the spool folder `/storage/.cache/thimsy-sharefs/<n>`
 (nano's, 0700, no link followed on the way, CU-WEBDAV-12), and starts the client as nano (uid and gid 1000, no other groups, no new privileges)
-with those as descriptors 3 to 6. The client reaches the share's folder and signs in. It then writes
+with those as descriptors 3 to 6; the client refuses to serve as root. The client reaches the share's folder and signs in. It then writes
 `probed` on its status pipe (the session watches it, `Context::watchFd`), and the session mounts
 `fuse.thimsy-sharefs` at `/mnt/shares/<name>` (making that folder only now, so a share still being
 reached shows no empty folder, CU-WEBDAV-13) and writes `go`; or it exits with 20 + the error
@@ -1272,7 +1272,9 @@ keys tries at once. An edit of a share that is mounted waits for its next mount,
 Nano switches a share off for a rename or a new type (the user switches it on again), and off and
 on for TLS, Allow Self-Signed and Read Only; the Planner remounts a mounted share whose Read Only
 changed, because the session can see the off and on as one unchanged value (CU-SHARES-7). A rename
-is mounted again under the new folder. Switching it off takes it down. Each attempt's calls and the
+is mounted again under the new folder. Switching it off takes it down. Two switched-on shares of one
+name would be one folder: the one that is mounted there keeps it (else the lower slot), and the other
+reports `failed` until the folder is free. Nano does not let two shares have one name. Each attempt's calls and the
 kernel's answers, never the password, are in `/run/thimsy/log/shares.log`.
 
 **The network and sleep.** While a share is switched on the module reads `/proc/net/route`,

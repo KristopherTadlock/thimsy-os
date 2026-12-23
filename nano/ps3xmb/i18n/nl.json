@@ -3535,6 +3535,8 @@
  "PS Vita font package installed in Vita3K": "PS Vita-lettertypepakket geïnstalleerd in Vita3K",
  "PS Vita system software installed in Vita3K": "PS Vita-systeemsoftware geïnstalleerd in Vita3K",
  "The share settings could not be saved.": "De instellingen van de share konden niet worden opgeslagen.",
+ "Another share already has this name.": "Een andere share heeft deze naam al.",
+ "Another share with this name is switched on. Rename one of them first.": "Een andere share met deze naam is ingeschakeld. Hernoem eerst een van beide.",
  "The name is too long.": "De naam is te lang.",
  "The server address is too long.": "Het serveradres is te lang.",
  "The path is too long.": "Het pad is te lang.",

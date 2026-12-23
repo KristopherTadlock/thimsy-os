@@ -613,6 +613,21 @@ void Planner::unmountSlot(Slot& s) {
     s.mountedConfig = Config();
 }
 
+bool Planner::nameTaken(int n) const {
+    if (n < 1 || n > kMaxShares) return false;
+    const Slot& s = slot(n);
+    const std::string mp = mountPoint(s.config.name);
+    if ((s.mounted && s.mountedAt == mp) || (s.busy && s.attemptAt == mp)) return false;   // it has it
+    bool taken = false;
+    for (int i = 1; i <= kMaxShares; i++) {
+        const Slot& o = slot(i);
+        if (i == n) continue;
+        if ((o.mounted && o.mountedAt == mp) || (o.busy && o.attemptAt == mp)) return true;
+        if (i < n && o.config.enabled && o.config.present() && !o.problem && o.config.name == s.config.name) taken = true;
+    }
+    return taken;
+}
+
 bool Planner::remountNeeded(const Config& mounted, const std::string& mountedAt, const Config& now) {
     return mountPoint(now.name) != mountedAt || now.readOnly != mounted.readOnly;
 }
@@ -767,7 +782,7 @@ std::vector<ShareStep> Planner::due(Ms now) {
     unmounts_.clear();
     for (int n = 1; n <= kMaxShares; n++) {
         Slot& s = slot(n);
-        if (!wanted(s) || s.mounted || s.busy || s.nextTry > now) continue;
+        if (!wanted(s) || s.mounted || s.busy || s.nextTry > now || nameTaken(n)) continue;
         s.busy = true;
         s.attemptAt = mountPoint(s.config.name);
         s.attemptSig = s.config.signature();
@@ -798,15 +813,20 @@ void Planner::lost(int n, const std::string& mp, Error error, Ms now) {
 Ms Planner::nextDeadline() const {
     if (!unmounts_.empty()) return 0;
     Ms next = kNever;
-    for (const Slot& s : slots_) {
-        if (wanted(s) && !s.mounted && !s.busy) next = earliest(next, s.nextTry);
+    for (int n = 1; n <= kMaxShares; n++) {
+        const Slot& s = slot(n);
+        if (wanted(s) && !s.mounted && !s.busy && !nameTaken(n)) next = earliest(next, s.nextTry);
     }
     return next;
 }
 
 Error Planner::error(int n) const {
     if (n < 1 || n > kMaxShares) return Error::None;
-    return slot(n).error;
+    const Slot& s = slot(n);
+    if (s.error != Error::None || s.mounted || !s.config.enabled || !s.config.present()) return s.error;
+    // Down, and it stays down: edited into a config problem while it was mounted, or another share
+    // has its folder.
+    return s.problem || nameTaken(n) ? Error::Failed : Error::None;
 }
 
 bool Planner::mounted(int n) const {

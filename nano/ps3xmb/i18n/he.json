@@ -3537,6 +3537,8 @@
  "PS Vita font package installed in Vita3K": "חבילת הגופנים של PS Vita הותקנה ב-Vita3K",
  "PS Vita system software installed in Vita3K": "תוכנת המערכת של PS Vita הותקנה ב-Vita3K",
  "The share settings could not be saved.": "לא ניתן היה לשמור את הגדרות השיתוף.",
+ "Another share already has this name.": "לשיתוף אחר כבר יש את השם הזה.",
+ "Another share with this name is switched on. Rename one of them first.": "שיתוף אחר בשם הזה מופעל. יש לשנות קודם את השם של אחד מהם.",
  "The name is too long.": "השם ארוך מדי.",
  "The server address is too long.": "כתובת השרת ארוכה מדי.",
  "The path is too long.": "הנתיב ארוך מדי.",

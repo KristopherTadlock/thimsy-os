@@ -96,6 +96,17 @@ static std::string nsTypeProblem(const ShareConfig& c) {
            " shares yet. Choose another share type.";
 }
 
+// Why share c cannot be switched on, as a short sentence, or "" when it can: it is incomplete, of a
+// type this platform does not mount (never on Android, which mounts all four), or another share that
+// is on has its name, and so its folder. A share that is on already is not asked about the last.
+static std::string nsProblem(const ShareConfig& c) {
+    std::string problem = nanoshare::shareProblem(c);
+    if (problem.empty()) problem = nsTypeProblem(c);
+    if (problem.empty() && !c.enabled && nanoshare::otherShareNamed(c.name, c.slot, true) != 0)
+        problem = trDyn("Another share with this name is switched on. Rename one of them first.");
+    return problem;
+}
+
 // What each protocol calls the thing that goes in the "path" field, and what a blank port means.
 // Getting this wrong is the most common reason a share does not mount, so the row says the right
 // word for the protocol the user picked rather than a generic "Path".
@@ -211,10 +222,8 @@ void NanoMenu::buildShareEditor(Ps3Level& out) {
     };
 
     // Enabled sits at the top but is only meaningful once the share is complete; say why when it
-    // is not, instead of letting the user turn on a mount that cannot succeed. A type this platform
-    // does not mount counts too (nsTypeProblem; never on Android, which mounts all four).
-    std::string problem = nanoshare::shareProblem(c);
-    if (problem.empty()) problem = nsTypeProblem(c);
+    // is not, instead of letting the user turn on a mount that cannot succeed.
+    const std::string problem = nsProblem(c);
     { Ps3Item it; it.label = "Enabled"; it.kind = PS3_NS_FIELD; it.a = NSF_ENABLED;
       it.value = c.enabled ? "On" : "Off";
       if (!problem.empty()) { it.value = "Off"; it.desc = problem; }
@@ -321,8 +330,12 @@ void NanoMenu::nsAddShare() {
     // (the first type the platform offers, which is SMB wherever any is).
     ShareConfig c;
     c.slot = slot;
-    char b[32]; snprintf(b, sizeof(b), "Share %d", slot);
-    c.name = b;
+    // "Share <slot>", or the first such name no other share has: one of the four is always free.
+    for (int n = 0; n <= kMaxShares; n++) {
+        char b[32]; snprintf(b, sizeof(b), "Share %d", n == 0 ? slot : n);
+        c.name = b;
+        if (nanoshare::otherShareNamed(c.name, slot, false) == 0) break;
+    }
     const std::vector<ShareType> offered = nsOfferedTypes();
     c.type = offered.empty() ? ShareType::kSmb : offered.front();
     nanoshare::saveShare(c);
@@ -397,8 +410,7 @@ void NanoMenu::nsToggleEnabled() {
     if (!c.enabled) {
         // Refuse to enable something that cannot mount, and say what is missing. Otherwise the
         // daemon fails in the log and the UI just sits on "Connecting..." forever.
-        std::string problem = nanoshare::shareProblem(c);
-        if (problem.empty()) problem = nsTypeProblem(c);
+        const std::string problem = nsProblem(c);
         if (!problem.empty()) {
             feInfoDialog("Cannot Connect Yet", problem);
             return;
@@ -567,6 +579,10 @@ void NanoMenu::nsEditField(int field) {
                 if (v.empty() || v == "." || v == "..") return;   // keep the old name
                 if (v == c.name) return;
                 if (v.size() > nanoshare::kMaxPropValue) { cannotSave("The name is too long."); return; }
+                if (nanoshare::otherShareNamed(v, slot, false) != 0) {
+                    cannotSave("Another share already has this name.");
+                    return;
+                }
                 // The mount point is derived from the name, so a rename has to take the old mount
                 // down; the user turns it back on and it comes up under the new folder.
                 if (c.enabled) nanoshare::setShareEnabled(slot, false);

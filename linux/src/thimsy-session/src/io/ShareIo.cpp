@@ -5,13 +5,11 @@
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
-#include <grp.h>
 #include <netdb.h>
 #include <netinet/in.h>
 #include <signal.h>
 #include <string.h>
 #include <sys/mount.h>
-#include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -23,6 +21,7 @@
 #include <vector>
 
 #include "core/Module.h"
+#include "io/Privileges.h"
 #include "io/Proc.h"
 #include "io/Sysfs.h"
 
@@ -73,10 +72,8 @@ bool makeDirs(const std::string& path) {
     return true;
 }
 
-// mkdir -p for a folder that root makes and then gives to nano, never following a link on the
-// way (CU-WEBDAV-12): the data partition can be edited on a PC, and a link anywhere in the path
-// would have root hand the link's target to nano. Each part is made, then opened relative to the
-// one before with O_NOFOLLOW. The last part's descriptor, or -1 with *err.
+// makePrivateDir's walk: each part is made, then opened relative to the one before with O_NOFOLLOW.
+// The last part's descriptor, or -1 with *err.
 int openDirsNoFollow(const std::string& path, std::string* err) {
     if (path.empty() || path[0] != '/') {
         *err = path + " is not an absolute path";
@@ -282,22 +279,10 @@ bool placeFds(const std::vector<std::pair<int, int>>& moves, std::string* err) {
     return true;
 }
 
-// In the client's child before exec: nano, with no other groups, and no way back to more (a setuid
-// program it might run gains nothing). The session is root; the client never is.
-bool becomeNano(std::string* err) {
-    if (setgroups(0, nullptr) != 0 || setgid(kNanoGid) != 0 || setuid(kNanoUid) != 0) {
-        *err = std::string("cannot become nano: ") + strerror(errno);
-        return false;
-    }
-    if (getuid() != kNanoUid || geteuid() != kNanoUid || getgid() != kNanoGid || getegid() != kNanoGid) {
-        *err = "cannot become nano: still another user";
-        return false;
-    }
-    if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) {
-        *err = std::string("PR_SET_NO_NEW_PRIVS: ") + strerror(errno);
-        return false;
-    }
-    return true;
+// Signals a child's process group, or the child alone while it has not made its group yet (it does so
+// itself after the fork, so a signal right after a start would otherwise reach nobody).
+void signalChild(pid_t pid, int sig) {
+    if (kill(-pid, sig) != 0) kill(pid, sig);
 }
 
 class SystemShareIo : public ShareIo {
@@ -373,7 +358,7 @@ class SystemShareIo : public ShareIo {
         for (auto& e : clients_) {
             if (e.second.pid == pid && e.second.phase == Phase::Probing) e.second.cancelled = true;
         }
-        kill(-pid, SIGKILL);
+        signalChild(pid, SIGKILL);
     }
 
     bool unmount(const std::string& mountPoint, std::string* err) override {
@@ -439,7 +424,7 @@ class SystemShareIo : public ShareIo {
     void stopClients() override {
         for (auto& e : clients_) {
             Client& cl = e.second;
-            if (cl.pid > 0) kill(-cl.pid, SIGTERM);
+            if (cl.pid > 0) signalChild(cl.pid, SIGTERM);
             cl.phase = Phase::Done;   // the module has stopped: nothing more is reported
             if (cl.statusFd >= 0) ctx_.unwatchFd(cl.statusFd);
             closeAll(cl);
@@ -561,19 +546,13 @@ class SystemShareIo : public ShareIo {
                     return false;
                 }
             } else {
-                const int dfd = openDirsNoFollow(spool, err);
-                if (dfd < 0) return false;
-                if (fchown(dfd, kNanoUid, kNanoGid) != 0 || fchmod(dfd, 0700) != 0) {
-                    const int e = errno;
-                    close(dfd);
-                    *err = "cannot give " + spool + " to nano: " + strerror(e);
-                    return false;
-                }
-                close(dfd);
+                if (!makePrivateDir(spool, kNanoUid, kNanoGid, err)) return false;
             }
             if (!placeFds({{fuseFd, kFuseFd}, {pwRead, kPasswordFd}, {stWrite, kStatusFd}, {goRead, kGoFd}}, err))
                 return false;
-            return fake || becomeNano(err);
+            // Nano, with no other groups and no way back to more: the session is root, the client
+            // never is.
+            return fake || dropPrivileges(true, kNanoUid, kNanoGid, err);
         };
         const unsigned id = nextClient_++;
         cl.pid = ctx_.spawn(std::move(s), [this, id](pid_t, int waitStatus) { clientExited(id, waitStatus); });
@@ -590,7 +569,7 @@ class SystemShareIo : public ShareIo {
         if (!ctx_.watchFd(cl.statusFd, kStatusFdIdBase + c.slot)) {
             // Its "probed" would never be seen: no client rather than one that waits for nothing.
             ctx_.log(tag + ": cannot watch thimsy-sharefs's status");
-            kill(-cl.pid, SIGKILL);
+            signalChild(cl.pid, SIGKILL);
             cl.phase = Phase::Done;
             closeAll(cl);
             clients_[id] = std::move(cl);   // until its exit is reaped
@@ -683,6 +662,16 @@ class SystemShareIo : public ShareIo {
 };
 
 }  // namespace
+
+bool makePrivateDir(const std::string& path, uid_t uid, gid_t gid, std::string* err) {
+    const int fd = openDirsNoFollow(path, err);
+    if (fd < 0) return false;
+    // On the descriptor, not the name: the folder that was opened, whatever the name leads to now.
+    const int e = fchown(fd, uid, gid) == 0 && fchmod(fd, 0700) == 0 ? 0 : errno;
+    close(fd);
+    if (e != 0) *err = "cannot give " + path + " to user " + std::to_string(uid) + ": " + strerror(e);
+    return e == 0;
+}
 
 std::unique_ptr<ShareIo> makeShareIo(Context& ctx) {
     return std::unique_ptr<ShareIo>(new SystemShareIo(ctx));

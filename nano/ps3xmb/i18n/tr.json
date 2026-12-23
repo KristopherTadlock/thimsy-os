@@ -3535,6 +3535,8 @@
  "PS Vita font package installed in Vita3K": "PS Vita yazı tipi paketi Vita3K'ya yüklendi",
  "PS Vita system software installed in Vita3K": "PS Vita sistem yazılımı Vita3K'ya yüklendi",
  "The share settings could not be saved.": "Paylaşım ayarları kaydedilemedi.",
+ "Another share already has this name.": "Başka bir paylaşım zaten bu ada sahip.",
+ "Another share with this name is switched on. Rename one of them first.": "Bu ada sahip başka bir paylaşım açık. Önce birinin adını değiştirin.",
  "The name is too long.": "Ad çok uzun.",
  "The server address is too long.": "Sunucu adresi çok uzun.",
  "The path is too long.": "Yol çok uzun.",

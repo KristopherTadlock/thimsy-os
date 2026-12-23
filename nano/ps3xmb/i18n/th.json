@@ -3537,6 +3537,8 @@
  "PS Vita font package installed in Vita3K": "ติดตั้งแพ็กเกจฟอนต์ PS Vita ใน Vita3K แล้ว",
  "PS Vita system software installed in Vita3K": "ติดตั้งซอฟต์แวร์ระบบ PS Vita ใน Vita3K แล้ว",
  "The share settings could not be saved.": "บันทึกการตั้งค่าการแชร์ไม่ได้",
+ "Another share already has this name.": "มีการแชร์อื่นใช้ชื่อนี้อยู่แล้ว",
+ "Another share with this name is switched on. Rename one of them first.": "การแชร์อื่นที่ใช้ชื่อนี้เปิดอยู่ โปรดเปลี่ยนชื่ออันใดอันหนึ่งก่อน",
  "The name is too long.": "ชื่อยาวเกินไป",
  "The server address is too long.": "ที่อยู่เซิร์ฟเวอร์ยาวเกินไป",
  "The path is too long.": "เส้นทางยาวเกินไป",
