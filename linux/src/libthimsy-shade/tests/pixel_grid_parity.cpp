@@ -652,6 +652,142 @@ TEST(PixelGridParity, SmoothContentAndFineHolds) {
     run(coarse, g, 7000, 12, 1, &now, "coarse asked");
 }
 
+// Pass A's readback is RGBA halves, which each copy unpacks itself: the only way profiles reach either
+// tracker on a device.
+TEST(PixelGridParity, ReadBackThroughHalves) {
+    for (Scale m : {Scale::Bilinear, Scale::Nearest, Scale::Sharp}) {
+        Pair pair;
+        pair.readback = true;
+        int64_t now = 0;
+        const std::string label = std::string("halves ") + name(m);
+        if (!run(pair, game(320, 224, m), 8320, 3, 1, &now, label)) continue;
+        // Android's LocksThroughHalfPrecisionProfiles.
+        EXPECT_TRUE(pair.c->x.lock.locked) << label;
+    }
+    // A fine grid, whose raw lines come through the halves too, and only when asked for.
+    Pair fine;
+    fine.readback = true;
+    fine.onlyAsked = true;
+    int64_t now = 0;
+    run(fine, game(512, 448, Scale::Bilinear), 7200, 8, 1, &now, "halves, fine");
+}
+
+// Every kind of half, infinite, not a number and negative ones too, in every place of a small readback
+// with padded rows, and what is refused.
+TEST(PixelGridParity, UnpackProfilesEdges) {
+    CBuffer<pg_profile> px{cAlloc<pg_profile>()};
+    CBuffer<pg_profile> py{cAlloc<pg_profile>()};
+    CBuffer<float> lx{cAllocN<float>(PG_LINES_LEN)};
+    CBuffer<float> ly{cAllocN<float>(PG_LINES_LEN)};
+    px->lines = lx.get();
+    py->lines = ly.get();
+    const uint16_t values[] = {0x0000, 0x8000, 0x0001, 0x03ff, 0x0400, 0x3555, 0x3c00,
+                               0xbc00, 0x7bff, 0xfbff, 0x7c00, 0xfc00, 0x7e00, 0xfe00};
+    const size_t kinds = sizeof(values) / sizeof(values[0]);
+    struct Size2 {
+        int w, h;
+    };
+    for (const Size2& n : {Size2{23, 9}, Size2{9, 23}, Size2{PG_MAX_LEN, 3}})
+        for (int lines : {0, 2, kExactLines}) {
+            const std::string label = std::to_string(n.w) + "x" + std::to_string(n.h) + " with " +
+                                      std::to_string(lines) + " lines";
+            const size_t rowTexels = static_cast<size_t>(std::max(n.w, n.h)) + 5;
+            const size_t rowBytes = rowTexels * 4 * sizeof(uint16_t);
+            std::vector<uint16_t> image((4 + 2 * static_cast<size_t>(lines)) * rowTexels * 4);
+            for (size_t i = 0; i < image.size(); i++) image[i] = values[(i + i / kinds) % kinds];
+            AxisProfile x, y;
+            EXPECT_TRUE(unpackProfiles(image.data(), rowBytes, n.w, n.h, &x, &y, lines)) << label;
+            EXPECT_TRUE(pg_unpack_profiles(image.data(), rowBytes, n.w, n.h, px.get(), py.get(), lines)) << label;
+            EXPECT_TRUE(same(x, *px) && same(y, *py)) << label;
+            for (int j = 0; j < px->n; j++)
+                EXPECT_TRUE(std::isfinite(px->e[j]) && px->e[j] >= 0.f && std::isfinite(px->max_b[j]) &&
+                            px->max_b[j] >= 0.f)
+                        << label << " index " << j;
+        }
+    const std::vector<uint16_t> image((4 + 2 * 9) * 32 * 4, 0x3c00);
+    const size_t rowBytes = 32 * 4 * sizeof(uint16_t);
+    struct Refused {
+        const char* what;
+        const uint16_t* data;
+        size_t rowBytes;
+        int w, h, lines;
+    };
+    const Refused refused[] = {
+            {"no image", nullptr, rowBytes, 16, 8, 0},
+            {"rows too short for the width", image.data(), 15 * 4 * sizeof(uint16_t), 16, 8, 0},
+            {"rows too short for the height", image.data(), 15 * 4 * sizeof(uint16_t), 8, 16, 0},
+            {"no width", image.data(), rowBytes, 0, 8, 0},
+            {"no height", image.data(), rowBytes, 16, 0, 0},
+            {"fewer than no lines", image.data(), rowBytes, 16, 8, -1},
+    };
+    for (const Refused& r : refused) {
+        AxisProfile x, y;
+        EXPECT_FALSE(unpackProfiles(r.data, r.rowBytes, r.w, r.h, &x, &y, r.lines)) << r.what;
+        EXPECT_FALSE(pg_unpack_profiles(r.data, r.rowBytes, r.w, r.h, px.get(), py.get(), r.lines)) << r.what;
+    }
+    // The port's own limits: its arrays are fixed.
+    EXPECT_FALSE(pg_unpack_profiles(image.data(), rowBytes, 16, 8, px.get(), py.get(), PG_EXACT_LINES + 1));
+    EXPECT_FALSE(pg_unpack_profiles(image.data(), static_cast<size_t>(PG_MAX_LEN + 1) * 8, PG_MAX_LEN + 1, 8, px.get(),
+                                    py.get(), 0));
+    py->lines = nullptr;
+    EXPECT_FALSE(pg_unpack_profiles(image.data(), rowBytes, 16, 8, px.get(), py.get(), 2));
+    EXPECT_TRUE(pg_unpack_profiles(image.data(), rowBytes, 16, 8, px.get(), py.get(), 0));
+}
+
+// A region of a wider image (its rows padded, its first texel not the image's), fewer raw lines than
+// Pass A reads, and one axis alone.
+TEST(PixelGridParity, ProfilesOfARegion) {
+    CBuffer<pg_profile> px{cAlloc<pg_profile>()};
+    CBuffer<pg_profile> py{cAlloc<pg_profile>()};
+    CBuffer<float> lx{cAllocN<float>(PG_LINES_LEN)};
+    CBuffer<float> ly{cAllocN<float>(PG_LINES_LEN)};
+    px->lines = lx.get();
+    py->lines = ly.get();
+    pg_tuning tun;
+    pg_tuning_default(&tun);
+    Frame f = blank(96, 80);
+    drawNoise(f, 1, 0, 0, 96, 80);
+    const int left = 7, top = 5, w = 60, h = 50;
+    Frame cut = blank(w, h);
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++)
+            cut.set(x, y, Rgb{f.get(left + x, top + y, 0), f.get(left + x, top + y, 1), f.get(left + x, top + y, 2)});
+    for (int lines : {0, 2, kExactLines}) {
+        AxisProfile x, y;
+        computeProfiles(f.rgba.data(), 96 * 4, left, top, w, h, Tuning(), &x, &y, lines);
+        EXPECT_TRUE(pg_compute_profiles(f.rgba.data(), 96 * 4, left, top, w, h, &tun, px.get(), py.get(), lines));
+        EXPECT_TRUE(same(x, *px) && same(y, *py)) << lines << " lines";
+        // The region alone gives the same.
+        EXPECT_TRUE(pg_compute_profiles(cut.rgba.data(), static_cast<size_t>(w) * 4, 0, 0, w, h, &tun, px.get(),
+                                        py.get(), lines));
+        EXPECT_TRUE(same(x, *px) && same(y, *py)) << lines << " lines, cut out";
+        px->n = py->n = 0;
+        EXPECT_TRUE(pg_compute_profiles(f.rgba.data(), 96 * 4, left, top, w, h, &tun, nullptr, py.get(), lines));
+        EXPECT_TRUE(same(y, *py)) << lines << " lines, the vertical axis alone";
+        EXPECT_TRUE(pg_compute_profiles(f.rgba.data(), 96 * 4, left, top, w, h, &tun, px.get(), nullptr, lines));
+        EXPECT_TRUE(same(x, *px)) << lines << " lines, the horizontal axis alone";
+    }
+}
+
+// Axes as long as wide screens' and up to the port's longest, in frames a few rows high: the spectrum,
+// the events and the exact fits at the ends of its fixed arrays.
+TEST(PixelGridParity, LongAxes) {
+    struct Case {
+        int fw, nw, nh;
+    };
+    for (const Case& c : {Case{PG_MAX_LEN, 1024, 16}, Case{PG_MAX_LEN, 3072, 48}, Case{2560, 1920, 48}}) {
+        Pair pair;
+        int64_t now = 0;
+        const std::string label = "long axis " + std::to_string(c.nw) + " on " + std::to_string(c.fw);
+        for (int i = 0; i < 3; i++) {
+            Frame f = blank(c.fw, 64);
+            draw(f, pixelArt(c.nw, c.nh, 9500 + i), Scale::Bilinear, 0, 0, c.fw, 64);
+            now += kFrameNs;
+            if (!pair.push(f, now, label + " frame " + std::to_string(i))) break;
+        }
+    }
+}
+
 // --- nano-144 builds 49 and 50: sharp grids, fractions, the snap-back and verifyLock ---------------
 
 // Pushes `count` frames made by `frame` (each made after the one before it was pushed, so it may read
