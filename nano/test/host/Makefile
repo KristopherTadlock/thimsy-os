@@ -177,6 +177,28 @@ $(call unit_bin,$(1)): $(call unit_objs,$(1)) $(COMPAT_ASAN_LIB) $(COMPAT_LIBTHI
 endef
 $(foreach p,$(UNIT_PROGRAMS),$(eval $(call UNIT_RULE,$(p))))
 
+# These also run built with the flags Nano has (Android.bp's gammaos_nano_json_fastmath_tests), as
+# <program>.fastmath: under -ffast-math a check for NaN written as v == v is always true. Compiled only:
+# at the link the flag would change the whole program's rounding of tiny numbers. Without -Werror: the
+# optimiser gives GCC warnings the ordinary build, which has it, does not.
+FASTMATH_PROGRAMS := NanoFastMath_test NanoJson_test
+FASTMATH_FLAGS := -O2 -ffast-math -fno-math-errno -fno-trapping-math
+fastmath_of = $(patsubst %,%.fastmath,$(filter $(FASTMATH_PROGRAMS),$(1)))
+fastmath_objs = $(UNIT_O)/obj-fastmath/test/unit/$(1).o $(patsubst %.cpp,$(UNIT_O)/obj-fastmath/%.o,$(UNIT_SRCS_$(1)))
+
+$(UNIT_O)/obj-fastmath/%.o: $(NANO)/%.cpp | host-guard compat-guard
+	@mkdir -p $(@D)
+	$(COMPAT_CC_RUN) $(CXX) $(UNIT_STD) $(filter-out -Werror,$(UNIT_WARN)) $(UNIT_FLAGS) $(FASTMATH_FLAGS) \
+		$(UNIT_CPPFLAGS) -MMD -MP -c $< -o $@
+
+define FASTMATH_RULE
+$(call unit_bin,$(1).fastmath): $(call fastmath_objs,$(1)) $(COMPAT_ASAN_LIB) $(COMPAT_LIBTHIMSY_ASAN) | host-guard compat-guard
+	@mkdir -p $$(@D)
+	$$(COMPAT_CC_RUN) $$(CXX) $$(UNIT_FLAGS) $$(filter %.o,$$^) $$(GTEST_LIBS) $$(call unit_ldlibs,$$(UNIT_NEEDS_$(1))) \
+		$$(NANOCOMPAT_ASAN_LIBS) -o $$@
+endef
+$(foreach p,$(FASTMATH_PROGRAMS),$(eval $(call FASTMATH_RULE,$(p))))
+
 # Runs the programs $(1) under the name $(2); prints each one's output and a total; fails if any
 # program fails, or if there is none to run (a misspelt PROGRAMS=). Totals come from the stand-in's
 # "N tests, M failed" line, or GoogleTest's own lines.
@@ -223,10 +245,12 @@ endef
 UNIT0_RUNNABLE := $(filter-out $(UNIT_NODATA),$(UNIT0_SELECTED))
 nodata_skips = $(foreach p,$(filter $(UNIT_NODATA),$(1)),echo "SKIP $(p): needs the base's $(UNIT_ASSETS_$(p)) (set NANO_DATA, or run: py -3.12 tools/nano-tree/nano_tree.py compose work/nano-composed)";)
 
-check-unit-0: host-guard $(foreach p,$(UNIT0_RUNNABLE),$(call unit_bin,$(p)))
+UNIT0_RUN := $(UNIT0_RUNNABLE) $(call fastmath_of,$(UNIT0_RUNNABLE))
+
+check-unit-0: host-guard $(foreach p,$(UNIT0_RUN),$(call unit_bin,$(p)))
 	@$(foreach p,$(filter-out $(UNIT0_SELECTED),$(UNIT_SELECTED)),echo "not in check-unit-0: $(p) (needs $(UNIT_NEEDS_$(p)))";)
 	@$(call nodata_skips,$(UNIT0_SELECTED))
-	@$(call UNIT_RUN,$(UNIT0_RUNNABLE),check-unit-0)
+	@$(call UNIT_RUN,$(UNIT0_RUN),check-unit-0)
 
 ifneq ($(filter check-unit,$(MAKECMDGOALS)),)
 $(call probe_headers,$(sort $(foreach p,$(UNIT_SELECTED),$(UNIT_NEEDS_$(p)))))
@@ -234,10 +258,12 @@ endif
 UNIT_HEADERS_OK := $(foreach p,$(UNIT_SELECTED),$(if $(call missing_of,$(UNIT_NEEDS_$(p))),,$(p)))
 UNIT_RUNNABLE := $(filter-out $(UNIT_NODATA),$(UNIT_HEADERS_OK))
 
-check-unit: host-guard $(foreach p,$(UNIT_RUNNABLE),$(call unit_bin,$(p)))
+UNIT_RUN_ALL := $(UNIT_RUNNABLE) $(call fastmath_of,$(UNIT_RUNNABLE))
+
+check-unit: host-guard $(foreach p,$(UNIT_RUN_ALL),$(call unit_bin,$(p)))
 	@$(foreach p,$(filter-out $(UNIT_HEADERS_OK),$(UNIT_SELECTED)),echo "SKIP $(p): missing $(call missing_of,$(UNIT_NEEDS_$(p)))";)
 	@$(call nodata_skips,$(UNIT_HEADERS_OK))
-	@$(call UNIT_RUN,$(UNIT_RUNNABLE),check-unit)
+	@$(call UNIT_RUN,$(UNIT_RUN_ALL),check-unit)
 
 list-unit:
 	@$(foreach p,$(UNIT_PROGRAMS),printf '%s\t%s\t%s\t%s\t%s\n' '$(p)' '$(if $(filter $(p),$(UNIT0_PROGRAMS)),check-unit-0,check-unit)' \
@@ -526,6 +552,7 @@ clean:
 	@test -n "$(O)" && test "$(O)" != "/"
 	rm -rf -- "$(UNIT_O)" "$(O)/syntax" "$(HEADLESS_O)" "$(HL_O)" "$(O)/lists.mk"
 
--include $(wildcard $(UNIT_O)/obj/*.d $(UNIT_O)/obj/*/*.d $(UNIT_O)/obj/*/*/*.d $(HEADLESS_O)/obj/*.d \
+-include $(wildcard $(UNIT_O)/obj/*.d $(UNIT_O)/obj/*/*.d $(UNIT_O)/obj/*/*/*.d \
+	$(UNIT_O)/obj-fastmath/*.d $(UNIT_O)/obj-fastmath/*/*/*.d $(HEADLESS_O)/obj/*.d \
 	$(HEADLESS_O)/obj/*/*.d $(HEADLESS_O)/obj/*/*/*.d $(HEADLESS_O)/obj/*/*/*/*.d \
 	$(HL_O)/obj/*.d $(HL_O)/obj/*/*/*.d $(HL_O)/obj/*/*/*/*/*.d)

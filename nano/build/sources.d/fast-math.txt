@@ -1,0 +1,3 @@
+# The number checks that must hold under -ffast-math (NanoJson.h, NanoMonitorPolicy.cpp, shade/GlobalShaderModel.h).
+[test-unit]
+test/unit/NanoFastMath_test.cpp

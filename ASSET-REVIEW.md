@@ -69,9 +69,9 @@ Thimsy's defaults matter for how often a user meets these:
 
 | Asset(s) | Owner | Note |
 |---|---|---|
-| `ps3xmb/fonts/ps3-rodin-bold.ttf`, `ps3-rodin-light.ttf` | Sony (Fontworks) | Only Regular is opened; drop them from the `nano_xmb_fonts` glob |
+| `ps3xmb/fonts/ps3-rodin-bold.ttf`, `ps3-rodin-light.ttf` | Sony (Fontworks) | Only Regular is opened. **Done:** `nano_xmb_fonts` lists the fonts it installs, without these |
 | `ps3xmb/icons/xmb_icon_psn.png` | Sony (the PSN/PlayStation logo) | Never loaded; drop it with the icon set |
-| `ps3xmb/wave/wave_boot.bin` (5.5 MB) | Sony (boot-wave capture) | The boot intro is gone; the `wave/*.bin` glob still installs it |
+| `ps3xmb/wave/wave_boot.bin` (5.5 MB) | Sony (boot-wave capture) | The boot intro is gone. **Done:** `nano_xmb_wave` lists the files it installs, without it |
 | `ps3xmb/gradients/month_bg_00..23.png` | PS3 month colours (upstream port) | The background is now computed in the shader; remove the `nano_xmb_gradients` module |
 | `ps3xmb/assets/icon_fw_folder.png` | Sony, PLAUSIBLE (PS3 music folder icon) | Never loaded; installed by the `assets/*.png` glob |
 | `ps3xmb/textures/noise.png` | Unknown | Never loaded; remove the `nano_xmb_textures` module |

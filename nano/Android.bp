@@ -228,7 +228,7 @@ cc_binary {
     shared_libs: [
         "libbase",
         "libbinder",
-        "libcrypto",   // share password keystream, via libgammaos_sharecfg
+        "libcrypto",   // the BIOS catalogue's hashes, and the share password keystream (libgammaos_sharecfg)
         "libssl",      // libcurl's TLS
         "libbinder_ndk",
         "libcutils",
@@ -351,8 +351,8 @@ prebuilt_etc {
 
 // Vendored liba52 (a52dec 0.7.4, GPL-2) - AC-3 decoder. The device has no hardware
 // or software AC-3 codec, so NanoAc3 uses this to decode AC-3 audio in .ts / MKV / VOB.
-// Pure-C generic path (no SIMD / djbfft / memalign); -w because the 2002-era source
-// is not -Werror clean. config.h lives in liba52/include.
+// Pure-C generic path (no SIMD / djbfft / memalign); its warnings are no errors, since the
+// 2002-era source is not clean. config.h lives in liba52/include.
 cc_library_static {
     name: "liba52_nano",
     srcs: [
@@ -383,7 +383,7 @@ cc_library_static {
 
 // Vendored nanosvg (github.com/memononen/nanosvg, zlib license) - header-only SVG
 // parser + rasterizer. The ES-DE theme engine rasterizes theme logo/console SVGs to
-// RGBA and uploads them as GL textures. Built -w because the upstream single-header
+// RGBA and uploads them as GL textures. Its warnings are no errors: the upstream single-header
 // source is not clean under Soong's warning set (same treatment as liba52_nano).
 cc_library_static {
     name: "libnanosvg_nano",
@@ -535,9 +535,15 @@ sh_binary {
 // /system/etc/nano_xmb/<sub_dir>/; the renderer also checks
 // /data/system/nano_xmb/ first so assets can be pushed during development
 // without rebuilding the system image.
+// The fonts Nano opens; ps3-rodin-bold.ttf and ps3-rodin-light.ttf beside them are not installed.
 prebuilt_etc {
     name: "nano_xmb_fonts",
-    srcs: ["ps3xmb/fonts/*.ttf"],
+    srcs: [
+        "ps3xmb/fonts/akrobat-regular.ttf",
+        "ps3xmb/fonts/akrobat-semibold.ttf",
+        "ps3xmb/fonts/fontawesome-webfont.ttf",
+        "ps3xmb/fonts/ps3-rodin-regular.ttf",
+    ],
     sub_dir: "nano_xmb/fonts",
 }
 
@@ -565,9 +571,13 @@ prebuilt_etc {
     sub_dir: "nano_esde_assets/badges",
 }
 
+// Not wave_boot.bin (5.5 MB): it was the boot intro's, which is gone.
 prebuilt_etc {
     name: "nano_xmb_wave",
-    srcs: ["ps3xmb/wave/*.bin"],
+    srcs: [
+        "ps3xmb/wave/wave_geo.bin",
+        "ps3xmb/wave/wave_seq2.bin",
+    ],
     sub_dir: "nano_xmb/wave",
 }
 
@@ -945,13 +955,15 @@ cc_test_host {
     ],
 }
 
-// NanoJson as gammaos-nano builds it: under -ffast-math a std::isnan/isfinite check can fold away.
+// The number checks as gammaos-nano builds them: under -ffast-math a std::isnan/isfinite check can fold away.
 cc_test_host {
     name: "gammaos_nano_json_fastmath_tests",
     defaults: ["gammaos_nano_test_defaults"],
     srcs: [
+        "test/unit/NanoFastMath_test.cpp",
         "test/unit/NanoJson_test.cpp",
         "NanoJson.cpp",
+        "NanoMonitorPolicy.cpp",
     ],
     cflags: [
         "-O2",

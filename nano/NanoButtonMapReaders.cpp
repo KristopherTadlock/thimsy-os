@@ -4547,7 +4547,7 @@ bool yabaGetInt(const njson::Value& v, int* out) {
     double d;
     if (v.isNumber()) {
         d = v.num;
-        if (d != d) return false;
+        if (njson::isNaN(d)) return false;   // not d != d: -ffast-math folds it
         // The range first: a cast of a double outside int64's is undefined (UBSan's float-cast-overflow).
         if (d > -9.2e18 && d < 9.2e18 && d == (double)(int64_t)d) {
             *out = (int)(int32_t)(uint32_t)(uint64_t)(int64_t)d;
@@ -4558,7 +4558,7 @@ bool yabaGetInt(const njson::Value& v, int* out) {
         if (s.empty()) return false;
         char* end = nullptr;
         d = strtod(s.c_str(), &end);
-        if (!end || *end || d != d) return false;
+        if (!end || *end || njson::isNaN(d)) return false;
     } else {
         return false;
     }

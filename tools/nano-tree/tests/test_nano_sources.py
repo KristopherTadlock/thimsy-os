@@ -24,6 +24,9 @@ SOURCES = os.path.join(NANO, "build", "sources.txt")
 HAVE = os.path.isfile(SOURCES) and os.path.isfile(os.path.join(NANO, "Android.bp"))
 # drastic-nano's test: its production file is a sibling outside nano/ (C.1).
 NOT_HOST_TESTS = {"test/unit/DsScreenLayout_test.cpp"}
+# (module, .cpp) for a header a hand-listed module only takes inline functions from.
+HEADER_ONLY = {("gammaos_nano_filejob_tests", "NanoScraper.cpp"),       # isVolumeRoot
+               ("gammaos_nano_esde_theme_fuzzer", "NanoJson.cpp")}      # njson::nonFinite
 
 
 def _nano_files():
@@ -153,6 +156,24 @@ class AgainstAndroidBp(unittest.TestCase):
         tests = sorted(set(expand_globs(globbed, self.files)) - NOT_HOST_TESTS)
         self.assertEqual(sorted(self.src.test_production()), sorted(production))
         self.assertEqual(sorted(self.src.test_programs()), tests)
+
+    def test_the_other_host_modules_list_what_they_link(self):
+        """The host tests, tools and fuzzers whose srcs Android.bp lists by hand, and only an AOSP build
+        links: every file is there, and so is the .cpp of every header of Nano's that their files reach."""
+        modules = [m for m in self.bp.of_type("cc_test_host", "cc_binary_host", "cc_fuzz")
+                   if m.name != "gammaos_nano_unit_tests"]   # test_test_unit, and check-unit links it
+        self.assertGreater(len(modules), 5)
+        census = include_census.Census()
+        fileset = set(self.files)
+        problems = []
+        for m in modules:
+            srcs = [s for s in self.bp.srcs(m) if not s.startswith(":")]
+            problems += ["%s: no %s" % (m.name, s) for s in srcs if s not in fileset]
+            for h in sorted(census.reach([s for s in srcs if s in fileset])):
+                cpp = os.path.splitext(h)[0] + ".cpp"
+                if h.endswith(".h") and cpp in fileset and cpp not in srcs and (m.name, cpp) not in HEADER_ONLY:
+                    problems.append("%s: uses %s without %s" % (m.name, h, cpp))
+        self.assertEqual(problems, [])
 
     def test_listed_files_exist(self):
         fileset = set(self.files)
