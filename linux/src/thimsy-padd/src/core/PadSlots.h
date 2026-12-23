@@ -6,7 +6,8 @@
 // Android's frameworks/native/services/gammapad/PadSlots.h (patches/thimsy/0013-frameworks-native.patch),
 // whose tests are gammapad's PadSlots_test.cpp: the players.txt grammar, when players 2 to 16 may send
 // (decideGate), which devices exist (SlotLifecycle), which of several pads has an axis (axisWins), a controller's key and the nodes that belong to it,
-// Nano's commands and the reports back, the Vibrate rule and the slots file. padd uses it as it is, so
+// Nano's commands and the reports back, which events are a command's echo (outputEcho), the Vibrate rule
+// and the slots file. padd uses it as it is, so
 // Linux decides as Android does. Do not edit it here: change gammapad's and copy the piece again;
 // tests/unit/test_padd_slots_parity.py compares the two and names the piece that differs.
 //
@@ -568,6 +569,14 @@ class PressReporter {
     std::vector<std::pair<int, int64_t>> mRecent;  // newest first
     int64_t mSeq = 0;
 };
+
+// What the pad is told, not what it says: a vibration or light command written to a node comes back on
+// it as an event (seen on the Cube's kernel 5.4). Passed on to the slot's device, a vibration went
+// uinput -> gammapad -> the pad and round again: the pad vibrated without end (test 57, player 2).
+inline bool outputEcho(int type) {
+    return type == 0x15 || type == 0x17 ||   // EV_FF, EV_FF_STATUS
+           type == 0x11 || type == 0x12;     // EV_LED, EV_SND
+}
 
 // ---- §7.7 Vibrate decision (T-G22..T-G25) ----
 inline constexpr int kVibrateEffectKey = -2;
