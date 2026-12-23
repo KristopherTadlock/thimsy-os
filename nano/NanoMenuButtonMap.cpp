@@ -528,7 +528,9 @@ bmap::MenuFocus NanoMenu::bmapMenuFocus() {
               || mEsdeViewerActive || mEsdeMenuActive || mSetupWizardActive || mScrapeProgActive || mGpTestActive
               || mGpCalibActive || mGpCaptureActive || mCpActive || mPs3BrightSlider || mPhotoMultiActive
               || mWifiManageActive || mPspClockOn || mMenuState == MENU_WIFI || mMenuState == MENU_BT
-              || mMenuState == MENU_SETTINGS;
+              || mMenuState == MENU_SETTINGS
+              // Add to Playlist, over a column of songs, photos or videos with no player open.
+              || mMpPlChooserActive || mPvPlChooserActive || mVidPlChooserActive;
     if (f.modal || !mPs3Xmb) return f;
     auto fromSystem = [&](int sysIdx, bmap::MenuFocus::Item item) {
         if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return false;
