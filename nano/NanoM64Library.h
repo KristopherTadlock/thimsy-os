@@ -41,8 +41,9 @@
 // Nano's rules: computed on the seeding worker at the home (stops the moment a game or app is in front:
 // tried again at the next trigger), each file read once (cached by path, size and time), written only
 // while the app is not running, atomically, owned and labelled as the app's. Sections the app or the user
-// made or changed are never touched; Nano removes only sections it wrote, for files that are gone, and
-// never adds back a section the app removed.
+// made or changed are never touched; Nano removes only sections it wrote, for files that are gone (not merely
+// unreadable, nor on a drive that shows nothing now), and never adds back a section the app removed (see merge
+// for several gone at once). A cover is removed only while it is Nano's copy and no section names it.
 #pragma once
 
 #include <stdint.h>
@@ -196,12 +197,14 @@ std::string fingerprint(const Section& s);
 // Nano's record of the sections it wrote: md5 -> state ('W' written and still as written, 'X' removed by
 // the app or the user: never added again, 'P' pending: saved just before Nano writes the library, so a
 // write that fails or a stop between the two writes loses nothing: Nano's if there with one of its
-// fingerprints, forgotten (not 'X') if not), its fingerprints (','-separated: the new one and, while
-// pending, the one before), the cover's file name and, when Nano copied the cover, where from
-// ("<path>|<size>|<mtime>").
+// fingerprints, forgotten (not 'X') if not; 'U' the same for a section that was in the file before that
+// write: missing, it was removed; 'A' the app's own section of a game Nano would list: missing, it was removed
+// too), its fingerprints (','-separated: the new one and, while pending, the one before), the cover's file name
+// and, when Nano copied the cover, where from ("<path>|<size>|<mtime>").
 struct Owned {
     char state = 'W';
     std::string fp, artName, artSig;
+    bool again = false;   // 'W' only (the record's 'R'): added again once after a loss of some of the games
 };
 using Record = std::map<std::string, Owned>;
 Record parseRecord(const std::string& text);
@@ -217,9 +220,10 @@ struct MergeOut {
 // The library with wants merged in. text: the file (parseCfg took it), "" with fresh = no file yet (the
 // record is then forgotten: the app's data was cleared). gone(section): whether a section Nano wrote and
 // no want names is for a file that is gone. A want whose MD5 or file (romPathUri and zipPathUri, URL-decoded)
-// a section of the app's has, is left to the app's. One of Nano's sections missing from the file: the
-// app's "Remove from library" ('X', never added again). Two or more at once: not the user (a stale save by
-// the app, its "clear gallery", its own scan without the grant, a cut-short save): added again.
+// a section of the app's has, is left to the app's. One of Nano's sections, or of the app's for a game wanted,
+// missing from the file: the app's "Remove from library" ('X', never added again). Two or more at once: not the
+// user (a stale save by the app, its "clear gallery", its own scan without the grant, a cut-short save): added
+// again; but those of them that were added again before, while other games are still there, stay removed.
 MergeOut merge(const std::string& text, bool fresh, const std::vector<Want>& wants, const Record& record,
                const std::function<bool(const Section&)>& gone, const std::string& appArtDir);
 
