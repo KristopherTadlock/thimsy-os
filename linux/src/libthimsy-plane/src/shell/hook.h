@@ -56,6 +56,7 @@ typedef struct {
     void (*gbm_device_destroy)(struct gbm_device*);
     EGLBoolean (*eglSwapBuffers)(EGLDisplay, EGLSurface);
     EGLBoolean (*eglTerminate)(EGLDisplay);
+    EGLBoolean (*eglDestroyContext)(EGLDisplay, EGLContext);
     void* (*dlsym)(void*, const char*);
     /* The output filter's queries (PLANE-DISPLAY, interpose.c). */
     drmModeResPtr (*drmModeGetResources)(int);
@@ -449,6 +450,8 @@ void tp_shade_teardown_locked(const char* why);
 /* Path S2, in the game's context at its swap (tp_g.lock held): frees the chain and the copy 10 s
  * after the shader went off (global-shaders.md 3.5), with the game's GL state put back. */
 void tp_shade_s2_free_locked(void);
+/* The game's context that path S2's objects are in is gone, or going (tp_g.lock held): forgets them. */
+void tp_shade_s2_forget_locked(void);
 
 /* Forgets an import (tp_g.lock held): a framebuffer was removed or replaced. */
 void tp_shade_drop_import_locked(const tp_fb* fb);
@@ -702,6 +705,8 @@ void tp_menu_quad_drop_locked(int idx);
 
 /* The game's display or contexts are going: forget every import and cached GL name. */
 void tp_menu_quad_forget_locked(void);
+/* This context is being destroyed: the next one may get its address, but not its GL names. */
+void tp_menu_quad_context_gone_locked(EGLContext ctx);
 
 
 /* ---- Black Frame Insertion (shell/bfi_kms.c; parity item 15) ---------------------------------- */

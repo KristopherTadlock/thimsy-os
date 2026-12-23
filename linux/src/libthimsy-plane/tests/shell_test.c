@@ -151,6 +151,9 @@
  *                   frame, and the shader goes on
  *   mode_refused    a mode set the kernel refuses is not the one set again for a re-shade; nor is
  *                   anything once the game turned its CRTC off
+ *   shade_s2        no surfaceless contexts: the shader draws in the game's context at its swap (path
+ *                   S2) and the game's own buffers are flipped; again in a new context after the game
+ *                   destroyed its first; and a bundle that cannot be read leaves the one before it
  *   second_gbm      a second GBM device on the game's fd: the first one, which the shader's buffers are
  *                   on, is destroyed, and they go before it
  */
@@ -3731,6 +3734,50 @@ static void scenario_second_gbm(void) {
     no_violations();
 }
 
+/* Swaps and flips until a swap was drawn over (path S2: the pass before the real swap). */
+static int s2_drawn(game* g, int tries) {
+    int i;
+    for (i = 0; i < tries; i++) {
+        int draw;
+        fk_log_clear();
+        CHECK(game_flip(g, i, EVENT) == 0, "the game flips");
+        draw = log_find("gl-draw", 0, NULL, NULL);
+        if (draw >= 0 && log_find("swap", draw, NULL, NULL) > draw) return 1;
+        sleep_ms(20);
+    }
+    return 0;
+}
+
+static void scenario_shade_s2(void) {
+    game g;
+    char dir[600], path[600];
+    int i, still = 1;
+    unsetenv("THIMSY_OVERLAY_SOCK"); /* the shader alone */
+    snprintf(dir, sizeof(dir), "%s/cache", s_dir);
+    mkdir(dir, 0700);
+    setenv("THIMSY_SHADER_CACHE", dir, 1);
+    write_settings(kBuiltinOn);
+    dev_h700();
+    fk_egl_no_surfaceless();
+    game_start(&g, 640, 480);
+    CHECK(s2_drawn(&g, 100), "the shader draws before the game's swap:\n%s", fk_log());
+    CHECK(!shaded_flip_seen(&g, 0) && fk_gbm_live_bos() == 0, "and the game's own buffer is flipped:\n%s", fk_log());
+
+    /* The game makes its context again (a new window): the chain is built in that one. */
+    eglDestroyContext(fk_egl_display(), eglGetCurrentContext());
+    fk_egl_make_game_current();
+    CHECK(s2_drawn(&g, 100), "shaded in the new context:\n%s", fk_log());
+
+    /* A custom preset whose bundle is not there: the shader before it goes on. */
+    snprintf(path, sizeof(path), "%s/run/sys.thimsy.shader.bundle", s_dir);
+    write_text_file(path, "surface:" BUNDLE_KEY);
+    write_settings(kCustomOn);
+    sleep_ms(400);
+    for (i = 0; i < 10; i++) still = s2_drawn(&g, 1) && still;
+    CHECK(still, "each frame is still drawn over:\n%s", fk_log());
+    no_violations();
+}
+
 static const scenario kScenarios[] = {
     {"hidden", scenario_hidden},   {"path_a", scenario_path_a}, {"gate_solo", scenario_gate_solo},
     {"demotion", scenario_demotion}, {"x_name", scenario_x_name}, {"path_b", scenario_path_b},
@@ -3770,6 +3817,7 @@ static const scenario kScenarios[] = {
     {"refresh_refused_atomic", scenario_refresh_refused_atomic}, {"bfi_menu", scenario_bfi_menu},
     {"retarget_atomic", scenario_retarget_atomic}, {"flip_busy", scenario_flip_busy},
     {"mode_refused", scenario_mode_refused},   {"second_gbm", scenario_second_gbm},
+    {"shade_s2", scenario_shade_s2},
 };
 
 /* Every THIMSY_* variable of the caller's goes: run from inside a staged game, the scenarios would

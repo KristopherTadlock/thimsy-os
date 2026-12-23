@@ -216,6 +216,20 @@ TP_EXPORT EGLBoolean eglTerminate(EGLDisplay dpy) {
     return tp_real.eglTerminate(dpy);
 }
 
+/* Record-only: path S2's objects and path (c)'s are in the game's context, and the next context may get
+ * the address of this one, where their names would be other objects'. */
+TP_EXPORT EGLBoolean eglDestroyContext(EGLDisplay dpy, EGLContext ctx) {
+    tp_real_resolve();
+    if (tp_real.eglDestroyContext == NULL) return EGL_FALSE;
+    if (ctx != EGL_NO_CONTEXT && !tp_g.forked) {
+        pthread_mutex_lock(&tp_g.lock);
+        if (ctx == tp_g.s2_ctx) tp_shade_s2_forget_locked();
+        tp_menu_quad_context_gone_locked(ctx);
+        pthread_mutex_unlock(&tp_g.lock);
+    }
+    return tp_real.eglDestroyContext(dpy, ctx);
+}
+
 /* ---- The display extras (PLANE-DISPLAY; DECISIONS.md CU-PLANE-DISPLAY) ------------------------- */
 
 /* Three things the hook does to a game's display besides the menu and the shader, each at a mode set

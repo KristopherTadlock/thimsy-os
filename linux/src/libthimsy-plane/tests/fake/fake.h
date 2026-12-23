@@ -146,6 +146,9 @@ void* fk_egl_display(void);
 /* A GLES 3 context and a 640x480 window surface, current on the calling thread (a game's). */
 void fk_egl_make_game_current(void);
 void* fk_egl_game_surface(void);
+/* The display has no EGL_KHR_surfaceless_context, so the hook makes no context of its own and shades
+ * in the game's at its swap (path S2). */
+void fk_egl_no_surfaceless(void);
 
 /* ---- GLES ------------------------------------------------------------------------------------- */
 

@@ -69,6 +69,12 @@ void tp_menu_quad_forget_locked(void) {
     s_ctx_next = 0;
 }
 
+void tp_menu_quad_context_gone_locked(EGLContext ctx) {
+    int i;
+    for (i = 0; i < QUAD_CTX; i++)
+        if (s_ctx[i].ctx == ctx) memset(&s_ctx[i], 0, sizeof(s_ctx[i]));
+}
+
 static EGLImageKHR image_of(EGLDisplay dpy, int idx) {
     tp_menu_buf* b = &tp_g.mk.bufs[idx];
     EGLint a[32];
