@@ -69,6 +69,14 @@ class _HomeShellState extends State<HomeShell> {
     );
   }
 
+  /// The engine's texts come in the language on screen, however it came
+  /// about: chosen, back to the system's, or the system's own changed.
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _state.useEffectiveLocale(Localizations.localeOf(context));
+  }
+
   @override
   void dispose() {
     _lifecycle.dispose();

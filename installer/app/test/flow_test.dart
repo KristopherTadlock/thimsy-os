@@ -88,10 +88,11 @@ class _HostRefusingEngine extends FakeEngine {
   }
 }
 
-/// A fake whose engine process dies during build, and whose catalog
-/// can be made to fail.
+/// A fake whose engine process dies during build (while [failBuild]), and
+/// whose catalog can be made to fail.
 class _CrashingEngine extends FakeEngine {
   bool failCatalog;
+  bool failBuild = true;
   _CrashingEngine({this.failCatalog = false}) : super(step: Duration.zero);
 
   @override
@@ -112,16 +113,28 @@ class _CrashingEngine extends FakeEngine {
     List<String> imports = const [],
     bool deleteDownloads = false,
     PackageChoice package = PackageChoice.ask,
-  }) => _Run([
-    const StageEvent('fetch', 'Downloading'),
-    const ErrorEvent(
-      code: 'engine_crashed',
-      message: 'exit code 3',
-      local: true,
-      args: {'exit': '3'},
-    ),
-    ResultEvent(false, {'type': 'result', 'ok': false}),
-  ]);
+  }) {
+    if (!failBuild) {
+      return super.build(
+        device: device,
+        profile: profile,
+        workspace: workspace,
+        imports: imports,
+        deleteDownloads: deleteDownloads,
+        package: package,
+      );
+    }
+    return _Run([
+      const StageEvent('fetch', 'Downloading'),
+      const ErrorEvent(
+        code: 'engine_crashed',
+        message: 'exit code 3',
+        local: true,
+        args: {'exit': '3'},
+      ),
+      ResultEvent(false, {'type': 'result', 'ok': false}),
+    ]);
+  }
 }
 
 class _Run implements EngineRun {
@@ -662,6 +675,37 @@ void main() {
       await tap(tester, key('lang-system'));
       expect(find.text('Choose your device'), findsOneWidget);
       expect(store.value, isNull);
+      // The engine's texts go back too, not only the app's own.
+      expect(engine.language, 'en');
+      expect(engine.calls.where((c) => c == 'catalog'), hasLength(3));
+    });
+
+    testWidgets('from a saved language back to the system one', (tester) async {
+      final system = tester.platformDispatcher;
+      system.localesTestValue = const [Locale('fr', 'CA')];
+      addTearDown(system.clearLocalesTestValue);
+      final engine = FakeEngine(step: Duration.zero);
+      await start(tester, engine, store: MemoryStore('de'));
+      Finder title(String code) =>
+          find.text(lookupAppLocalizations(Locale(code)).deviceTitle);
+      expect(title('de'), findsOneWidget);
+
+      // A change of the system's language leaves the chosen one alone.
+      system.localesTestValue = const [Locale('es')];
+      await tester.pumpAndSettle();
+      expect(title('de'), findsOneWidget);
+      expect(engine.language, 'de');
+
+      await tap(tester, key('language-button'));
+      await tap(tester, key('lang-system'));
+      expect(title('es'), findsOneWidget);
+      expect(engine.language, 'es');
+
+      // Now the system's language is followed.
+      system.localesTestValue = const [Locale('fr', 'CA')];
+      await tester.pumpAndSettle();
+      expect(title('fr'), findsOneWidget);
+      expect(engine.language, 'fr');
     });
 
     testWidgets('a saved language is used at start (zh-tw)', (tester) async {
@@ -745,6 +789,12 @@ void main() {
       ),
       findsOneWidget,
     );
+
+    // The same page builds again, and the error is gone.
+    engine.failBuild = false;
+    await tap(tester, key('start-build'));
+    expect(key('run-error'), findsNothing);
+    expect(key('build-complete'), findsOneWidget);
   });
 
   testWidgets('Android shows the later-version notice', (tester) async {
