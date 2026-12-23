@@ -2019,8 +2019,8 @@ void NanoMenu::gsAutoAddFromRoot(const std::string& root, bool quiet) {
                 struct stat st;
                 if (stat(full.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) continue;
 
-                // The ES-DE name or the catalog's, through the folder's alias group.
-                const int pi = nanosys::platformForFolder(name, ids);
+                // The ES-DE name or the catalog's, through the folder's alias group, or a short one ("PS").
+                const int pi = nanosys::autoAddPlatform(name, ids);
                 const int ci = pi < 0 ? -1 : catIds[pi].second;
                 if (ci < 0) continue;   // not a recognised system folder (media / gamelists / etc.)
                 const auto types = exts.find(ids[pi]);
@@ -2103,7 +2103,17 @@ void NanoMenu::gsAutoAddTick() {
         nameLower = autoAddLower(nameLower);
         std::string platformId = mEmuCatalog[c.catIdx].platformId;
         std::string platformIdLower = autoAddLower(platformId);
-        int ex = findExisting(nameLower, platformIdLower);
+        // A folder no alias group has (nanosys::autoAddPlatform) may have a system the player made for it.
+        int ex = -1;
+        if (nanosys::platformForFolder(nameLower, {platformIdLower}) < 0) {
+            std::vector<nanosys::SysCore> cur;
+            for (const auto& s : mXmbSystems) {
+                cur.push_back(systemCore(s));
+                for (auto& f : cur.back().folders) f = nanobios::rawView(f);
+            }
+            ex = nanosys::systemOfFolder(cur, nanobios::rawView(full));
+        }
+        if (ex < 0) ex = findExisting(nameLower, platformIdLower);
         if (ex >= 0 && scummvmListed(mXmbSystems[ex].romDir, mXmbSystems[ex].launchPkg)) continue;   // its games are ScummVM's list
 
         if (ex >= 0) {

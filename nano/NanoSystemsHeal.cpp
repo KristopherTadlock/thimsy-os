@@ -139,6 +139,18 @@ int platformForFolder(const std::string& folder, const std::vector<std::string>&
     return -1;
 }
 
+int autoAddPlatform(const std::string& folder, const std::vector<std::string>& platformIds) {
+    const int known = platformForFolder(folder, platformIds);
+    if (known >= 0) return known;
+    static const std::pair<const char*, const char*> kNames[] = {
+        {"ps", "psx"}, {"fc", "nes"}, {"amiga600", "amiga"}, {"amiga1200", "amiga"},
+        {"mark3", "mastersystem"}, {"cps", "arcade"},
+    };
+    for (const auto& n : kNames)
+        if (strcasecmp(folder.c_str(), n.first) == 0) return platformForFolder(n.second, platformIds);
+    return -1;
+}
+
 const std::vector<std::string>& splitOffFolders() {
     static const std::vector<std::string> kFolders = {
         "satellaview", "bsx", "sufami", "sufamiturbo", "sgb", "supergameboy", "n64dd", "64dd",
@@ -368,6 +380,17 @@ bool sameSystem(const SysCore& a, const SysCore& b) {
         for (const auto& fb : b.folders)
             if (sameOrInside(fa, fb)) return true;
     return false;
+}
+
+int systemOfFolder(const std::vector<SysCore>& systems, const std::string& path) {
+    const std::string want = lowerAscii(trimSlashes(path)), name = lowerAscii(baseName(path));
+    if (name.empty()) return -1;
+    for (size_t i = 0; i < systems.size(); i++)
+        for (const auto& f : systems[i].folders)
+            if (lowerAscii(trimSlashes(f)) == want) return (int)i;
+    for (size_t i = 0; i < systems.size(); i++)
+        if (lowerAscii(systems[i].id) == name || lowerAscii(baseName(systems[i].romDir)) == name) return (int)i;
+    return -1;
 }
 
 std::vector<SplitAdd> splitFolderAdds(const std::vector<SysCore>& systems, const std::vector<FoundFolder>& found,

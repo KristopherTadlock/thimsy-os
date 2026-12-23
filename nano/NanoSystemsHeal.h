@@ -49,6 +49,12 @@ std::vector<std::string> romFolderAliases(const std::string& romDir);
 // result indexes them, -1 when none matches.
 int platformForFolder(const std::string& folder, const std::vector<std::string>& platformIds);
 
+// platformForFolder for the folder auto-add, which also knows names no alias group has: PS and FC of
+// handheld cards, ES-DE's amiga600, amiga1200 and mark3, and its cps (any CP System board: Arcade). They
+// are not in the groups because a system scans its whole group by itself: the games of a player's own
+// system for such a folder would then be listed twice.
+int autoAddPlatform(const std::string& folder, const std::vector<std::string>& platformIds);
+
 // Folder names Nano's own systems scanned as another's through test 27 (Satellaview, Sufami Turbo and
 // Super Game Boy games as SNES ones, 64DD as N64, Neo Geo CD as Neo Geo, SuperGrafx as TurboGrafx-16,
 // ZX81 as ZX Spectrum) and add-ons without a system of their own then, each now in an alias group of
@@ -109,6 +115,12 @@ struct SysCore {
 // "tgcd" TurboGrafx-CD), the same ES-DE system (esdesys::esdePlatformSystemName: "3ds" is n3ds), a
 // chosen folder named like the other's, or chosen folders one inside the other.
 bool sameSystem(const SysCore& a, const SysCore& b);
+
+// The system that has the ROM folder path already, as an index into systems: the one that chose it, else
+// the one named like it (its id or its own folder's name), any case; -1 when none. The auto-add asks it
+// of a folder only autoAddPlatform knows, so a system the player made for one keeps it. Paths are
+// compared as written.
+int systemOfFolder(const std::vector<SysCore>& systems, const std::string& path);
 
 struct CoreRepair {
     size_t index;         // into the systems given
