@@ -41642,10 +41642,10 @@ index 00000000000..22c82a65310
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoCatalog_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoCatalog_test.cpp
 new file mode 100644
-index 00000000000..c04b1f599a2
+index 00000000000..9d61bf3f4c8
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoCatalog_test.cpp
-@@ -0,0 +1,327 @@
+@@ -0,0 +1,349 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -41803,6 +41803,28 @@ index 00000000000..c04b1f599a2
 +            EXPECT_TRUE(std::regex_search(rx, m, exts)) << "no extension list in " << rx;
 +        }
 +    }
++}
++
++// A disc's .bin tracks are not listed as games of their own beside its .cue, whichever player is picked,
++// and every player still has file types to list.
++TEST(Catalog, DiscTracksAreNotGames) {
++    const std::set<std::string> kDiscs = {"psx", "saturn", "segacd", "dreamcast", "atomiswave"};
++    std::set<std::string> seen;
++    for (const auto& p : catalog()) {
++        const njson::Value* pf = p.root.find("platform");
++        ASSERT_NE(nullptr, pf);
++        const std::string platform = pf->getString("acceptedFilenameRegex");
++        for (const njson::Value* v : p.players) {
++            SCOPED_TRACE(v->getString("uniqueId"));
++            const std::string exts =
++                android::nanosys::catalogExts(v->getString("acceptedFilenameRegex"), platform);
++            EXPECT_FALSE(exts.empty());
++            if (!kDiscs.count(p.uid)) continue;
++            seen.insert(p.uid);
++            EXPECT_EQ(std::string::npos, (exts + ",").find(".bin,")) << exts;
++        }
++    }
++    EXPECT_EQ(kDiscs, seen);
 +}
 +
 +// The button map draws every platform's controller (or none, for the book reader and the like).

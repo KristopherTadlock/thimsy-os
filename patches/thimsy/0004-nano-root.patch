@@ -47652,10 +47652,10 @@ index 00000000000..53ffbb14303
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.cpp b/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.cpp
 new file mode 100644
-index 00000000000..ee0e4f8d88b
+index 00000000000..d9d3233dd18
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.cpp
-@@ -0,0 +1,643 @@
+@@ -0,0 +1,682 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -48066,6 +48066,45 @@ index 00000000000..ee0e4f8d88b
 +    return name;
 +}
 +
++// The names between open and the ')' after it, split at '|'; one with a backslash is no plain name.
++static std::vector<std::string> regexNames(const std::string& rx, const std::string& open) {
++    std::vector<std::string> out;
++    const size_t a = rx.find(open);
++    const size_t end = a == std::string::npos ? a : rx.find(')', a);
++    if (end == std::string::npos) return out;
++    for (size_t pos = a + open.size(); pos < end;) {
++        const size_t bar = std::min(rx.find('|', pos), end);
++        const std::string name = rx.substr(pos, bar - pos);
++        if (!name.empty() && name.find('\\') == std::string::npos) out.push_back(name);
++        pos = bar + 1;
++    }
++    return out;
++}
++
++std::string catalogExts(const std::string& playerRegex, const std::string& platformRegex) {
++    const std::vector<std::string> left = regexNames(platformRegex, "(?<!");
++    std::string all, out;
++    for (const std::string& ext : regexNames(playerRegex, "(?:")) {
++        all += (all.empty() ? "." : ",.") + ext;
++        if (std::find(left.begin(), left.end(), ext) == left.end()) out += (out.empty() ? "." : ",.") + ext;
++    }
++    return out.empty() ? all : out;
++}
++
++bool sameEmulator(const SeededLaunch& a, const SeededLaunch& b) {
++    return a.libretro == b.libretro && (a.libretro ? a.coreSo == b.coreSo : a.packageName == b.packageName);
++}
++
++int activeRow(const std::vector<SeededLaunch>& rows, const SeededLaunch& own) {
++    int first = -1;
++    for (size_t i = 0; i < rows.size(); i++) {
++        if (!sameEmulator(rows[i], own)) continue;
++        if (own.libretro || rows[i].launchIntent == own.launchIntent) return (int)i;
++        if (first < 0) first = (int)i;
++    }
++    return first;
++}
++
 +std::vector<size_t> playerChoices(const std::vector<Player>& players, const std::function<bool(const Player&)>& runs,
 +                                  bool* noneReady) {
 +    std::vector<size_t> ready, all;
@@ -48301,10 +48340,10 @@ index 00000000000..ee0e4f8d88b
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.h b/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.h
 new file mode 100644
-index 00000000000..9e94e161126
+index 00000000000..bf83f98fb28
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.h
-@@ -0,0 +1,340 @@
+@@ -0,0 +1,355 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -48493,6 +48532,21 @@ index 00000000000..9e94e161126
 +
 +// How the emulator picker shows a player: "RetroArch 64 - mgba" -> "mgba (RetroArch)".
 +std::string playerLabel(const std::string& name);
++
++// The file types of a catalog player's games (".cue,.chd"), from the two acceptedFilenameRegex: the
++// player's first (?:a|b) group, without the types the platform's closing (?<!a|b) leaves out. Daijisho
++// lists a file only when both allow it: a PlayStation game's .bin tracks are not games beside its .cue,
++// though DuckStation opens a .bin. The player's own when that leaves none; "" when it names none.
++// scripts/nano_systems.py does the same.
++std::string catalogExts(const std::string& playerRegex, const std::string& platformRegex);
++
++// Whether two launches start the same emulator: the same core, or the same app (whatever its intent).
++bool sameEmulator(const SeededLaunch& a, const SeededLaunch& b);
++
++// The one of rows (a platform's players in the picker, as launches) that own, a system's launch, uses:
++// the same emulator started the same way (DuckStation and DuckStation (Legacy) are one app with two
++// intents), else the first with the same emulator (an intent edited by hand); -1 when none is.
++int activeRow(const std::vector<SeededLaunch>& rows, const SeededLaunch& own);
 +
 +// The player of a catalog platform (`uid`, its id) that is its image default
 +// (findImageDefault), as an index into players; -1 when there is no default or it is
