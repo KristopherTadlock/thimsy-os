@@ -643,6 +643,7 @@ class LaunchModule : public Module {
     void onFdReady(Context& ctx, int fd, int id) override;
     void onLaunchReady(Context& ctx) override;
     Ms closeGame(Context& ctx, bool now) override;
+    bool stillClosing(Context& ctx) override;
     void gameEnvironment(Context& ctx, const GameInfo& game, Env& env) override;
     void onSleepStep(Context& ctx, SleepPhase phase, const std::string& id) override;
 
@@ -729,6 +730,11 @@ class LaunchModule : public Module {
     // Parked launch i comes back for the request, or makes way for a_ (prepared): parkedChoice's two.
     std::string resumeParked(Context& ctx, const Request& r, size_t i);
     void replaceParked(Context& ctx, size_t i);
+    // A launch taken out of the list for a resume that does not happen, listed again; one that has lost
+    // its game or its stage since is ended there.
+    void backToParked(Context& ctx, Active p);
+    // That copy cannot come back: launch.json starts as a new launch at its end.
+    void startInsteadOfResume(Context& ctx);
     // `launch:close:<n>`: Nano has it closed before it writes the next game's settings.
     std::string closeForLaunch(Context& ctx, int n);
     // onLaunchReady's start of a new launch (the cgroups, the stage or the game).
@@ -771,6 +777,8 @@ class LaunchModule : public Module {
     void park(Context& ctx);
     void saveOom(Context& ctx, Active* a);
     void restoreOom(Context& ctx, Active* a);
+    // Whether a launch that was parked still has its game, its stage and their channel.
+    static bool canComeBack(const Active& p) { return p.gamePid > 0 && p.stagePid > 0 && p.channel >= 0; }
     int parkedIndex(int n) const;
     int parkedByChannel(int fd) const;
     void readParkedChannel(Context& ctx, size_t i);
@@ -862,7 +870,9 @@ void LaunchModule::cleanLeftovers(Context& ctx) {
 
 void LaunchModule::stop(Context& ctx) {
     then_ = Then();
-    // Parked launches end with the session too (a respawned session finds and kills leftovers anyway).
+    // Parked launches end with the session too (a respawned session finds and kills leftovers anyway), one
+    // that was about to come back among them.
+    if (phase_ == Phase::WaitingForNano && a_.resume) parked_.push_back(a_);
     for (size_t i = 0; i < parked_.size(); ++i) {
         Active& p = parked_[i];
         killLaunchOf(ctx, p);
@@ -1206,6 +1216,41 @@ std::string LaunchModule::resumeParked(Context& ctx, const Request& r, size_t i)
     return "";
 }
 
+void LaunchModule::backToParked(Context& ctx, Active p) {
+    p.resume = false;
+    p.answered = true;
+    const bool whole = canComeBack(p);
+    parked_.push_back(p);
+    if (whole) {
+        publishParked(ctx);
+        watchPressure(ctx);
+        return;
+    }
+    killParked(ctx, parked_.size() - 1, p.gamePid > 0 ? "its stage ended" : "its game ended");
+    checkParked(ctx);
+}
+
+// The game or the stage of the copy that was to come back died while Nano was going (the kernel's OOM
+// killer takes a parked app first). The user asked for the app, so it starts anew from launch.json, which
+// Nano wrote for this request, once nothing of the old copy is left: as after an eviction a moment earlier.
+void LaunchModule::startInsteadOfResume(Context& ctx) {
+    const Active gone = a_;
+    ctx.log("parked launch " + std::to_string(gone.n) + " ended before it could come back: " +
+            gone.spec.definition + " starts anew");
+    a_ = Active();
+    const std::string err = prepareLaunch(ctx, gone.request);
+    if (!err.empty()) {
+        a_.request = gone.request;
+        backToParked(ctx, gone);
+        failStart(ctx, err.compare(0, 6, "error:") == 0 ? err.substr(6) : err);
+        return;
+    }
+    a_.replaceN = gone.n;
+    phase_ = Phase::WaitingForReplace;
+    ctx.setTimerIn(kTimerReplace, closeLimitMs(gone.spec.closeGraceMs));
+    backToParked(ctx, gone);   // finishParked starts a_, at once when nothing is left
+}
+
 // The same package with another game (Q4), or a browser asked for a page: a_ is the new launch, checked
 // already, so a bad launch.json leaves the parked launch alone. The parked one is closed by its ladder
 // (it saves as at any quit), and the new launch starts once it has ended, closeLimitMs at most.
@@ -1257,7 +1302,11 @@ void LaunchModule::onLaunchReady(Context& ctx) {
     }
     ctx.cancelTimer(kTimerNanoExit);
     if (a_.resume) {
-        resumeLaunch(ctx);
+        if (canComeBack(a_)) {
+            resumeLaunch(ctx);
+        } else {
+            startInsteadOfResume(ctx);
+        }
         return;
     }
     if (a_.replaceN > 0 && parkedIndex(a_.replaceN) >= 0) {
@@ -1736,8 +1785,13 @@ void LaunchModule::gameExited(Context& ctx, pid_t pid, int st) {
             p.gamePid = 0;
             ctx.log("parked launch " + std::to_string(p.n) + "'s game " + std::to_string(pid) + " ended (" +
                     howEnded(st) + ")");
-            // Its stage sees the cgroup empty and exits; the launch is reaped then.
+            // Its stage sees the cgroup empty and exits; the launch is reaped then. Until it has, there is
+            // nothing to bring back: a launch of the app waits for the end and starts it anew.
             if (p.channel >= 0) sendPacket(p.channel, exitedMessage(pid, st));
+            if (!p.closing) {
+                p.closing = true;
+                publishParked(ctx);
+            }
             checkParked(ctx);
             return;
         }
@@ -1766,10 +1820,20 @@ Ms LaunchModule::closeGame(Context& ctx, bool now) {
     };
     size_t closed = 0;
     then_ = Then();   // nothing starts after this
+    if (phase_ == Phase::WaitingForNano) {
+        // Asked for, and Nano has not gone yet: it does not start any more. A copy that was to come back
+        // closes with the other parked ones.
+        ctx.cancelLaunch();
+        ctx.cancelTimer(kTimerNanoExit);
+        ctx.cancelTimer(kTimerReplace);
+        answer(ctx, "error:the session closes everything");
+        const Active asked = a_;
+        phase_ = Phase::Idle;
+        a_ = Active();
+        if (asked.resume) backToParked(ctx, asked);
+    }
     if (phase_ == Phase::WaitingForReplace) {
         // The launch that waits for a parked one's ladder does not start any more; the ladder goes on.
-        const int i = parkedIndex(a_.replaceN);
-        waitFor(i >= 0 ? parked_[static_cast<size_t>(i)].spec : Spec());
         answer(ctx, "error:the session closes everything");
         ctx.cancelTimer(kTimerReplace);
         phase_ = Phase::Idle;
@@ -1777,13 +1841,14 @@ Ms LaunchModule::closeGame(Context& ctx, bool now) {
         ctx.launchEnded();
     }
     for (size_t i = 0; i < parked_.size(); ++i) {
-        if (parked_[i].closing) continue;
         waitFor(parked_[i].spec);
+        // One that closes already (a launch replaces it, or Nano asked) is only waited for: it may be saving.
+        if (parked_[i].closing && !now) continue;
         closeParked(ctx, i, now, now ? "the session closes everything now" : "power-off or reboot");
         ++closed;
     }
     if (closed > 0) {
-        ctx.log("power: closing " + std::to_string(closed) + " parked launch(es) beside the active one");
+        ctx.log("power: closing " + std::to_string(closed) + " parked launch(es)");
     }
     if (phase_ != Phase::Starting && phase_ != Phase::Running && phase_ != Phase::Between &&
         phase_ != Phase::StartingNext)
@@ -1798,6 +1863,10 @@ Ms LaunchModule::closeGame(Context& ctx, bool now) {
     waitFor(a_.spec);
     if (phase_ == Phase::StartingNext) waitFor(a_.nextSpec);   // the stage may have the next game already
     return wait;
+}
+
+bool LaunchModule::stillClosing(Context&) {
+    return std::any_of(parked_.begin(), parked_.end(), [](const Active& p) { return p.closing; });
 }
 
 void LaunchModule::killLaunch(Context& ctx) { killLaunchOf(ctx, a_); }
@@ -2263,14 +2332,12 @@ void LaunchModule::onTimer(Context& ctx, int id) {
             ctx.cancelLaunch();
             ctx.log("Nano did not exit within 5 s of its launch request: the launch is dropped");
             answer(ctx, "error:Nano did not exit");
-            if (a_.resume) {   // a resume that did not happen: the launch stays parked
-                a_.resume = false;
-                parked_.push_back(a_);
-                publishParked(ctx);
-                watchPressure(ctx);
+            {
+                const Active asked = a_;
+                phase_ = Phase::Idle;
+                a_ = Active();
+                if (asked.resume) backToParked(ctx, asked);   // it did not come back: it stays parked
             }
-            phase_ = Phase::Idle;
-            a_ = Active();
             return;
         case kTimerReplace: {
             // The parked launch's ladder took too long: what is left of it is killed, and the new

@@ -95,7 +95,7 @@ Android has no count limit; lmkd kills background processes under memory pressur
 
 ### 7. Power-off and sleep
 
-- **Power-off, reboot, the 7 s hold** (`Session::power`): the active launch's ladder runs as today; each parked launch's stage gets `close`, which thaws it and runs the same ladder, all in parallel, so the total stays the longest ladder's (6 s by default, a definition's `close.grace_ms` and 3 s otherwise) plus the kill.
+- **Power-off, reboot, the 7 s hold** (`Session::power`): the active launch's ladder runs as today; each parked launch's stage gets `close`, which thaws it and runs the same ladder, all in parallel, so the total stays the longest ladder's (6 s by default, a definition's `close.grace_ms` and 3 s otherwise) plus the kill. With the home in front the parked ones close the same way, and the shutdown waits for the last of them, not only for the game in front (CU-BATCH-NEXT1-3).
 - **Sleep:** the session freezes and thaws only the active launch. Parked launches stay frozen through a sleep and a wake.
 
 ### 8. Standalone emulators in Applications (Q6)

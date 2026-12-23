@@ -2005,6 +2005,163 @@ TEST_F(KeepRunningTest, ASecondLaunchBesideAParkedOneAndThePowerOff) {
     EXPECT_EQ(services.ended, endedBefore + 1);
 }
 
+// At the home no game is in front, and the parked app gets its ladder all the same: the shutdown waits
+// while it saves. One that closes already is waited for by its own grace, and asked nothing more.
+TEST_F(KeepRunningTest, APowerOffAtTheHomeWaitsForTheParkedApps) {
+    startKeep();
+    const Run a = run("1");
+    parkIt(a);
+    EXPECT_EQ(key("sys.thimsy.game.pid"), "");
+    EXPECT_FALSE(host->stillClosing());
+    EXPECT_EQ(host->closeGame(false), launch::kStageCloseWaitMs);
+    EXPECT_EQ(stageRecvOn(a.end), "close");
+    EXPECT_TRUE(host->stillClosing());
+    services.endChild(a.game, SIGTERM);
+    EXPECT_EQ(stageRecvOn(a.end), "exited " + std::to_string(a.game) + " signal 15");
+    EXPECT_TRUE(host->stillClosing());   // its stage reports and goes
+    services.endChild(a.stage, SIGTERM);
+    EXPECT_FALSE(host->stillClosing());
+    EXPECT_EQ(host->closeGame(false), 0);
+}
+
+TEST_F(KeepRunningTest, APowerOffWaitsForACopyThatClosesAlready) {
+    writeAt(services.root() + "/run/thimsy/launch.json",
+            R"({"version": 1, "definition": "ppsspp", "kind": "standalone", "argv": ["/usr/bin/ppsspp", "/r/a.iso"],
+                "package": "org.ppsspp.ppsspp", "rom": "/r/a.iso", "close_grace_ms": 15000})");
+    startKeep();
+    const Run a = run("1");
+    parkIt(a);
+    EXPECT_EQ(send("2:launch:close:1"), "ok");
+    EXPECT_EQ(stageRecvOn(a.end), "close");
+    EXPECT_EQ(host->closeGame(false), launch::stageCloseWaitMs(15000));
+    EXPECT_TRUE(host->stillClosing());
+    services.endChild(a.game, SIGTERM);
+    EXPECT_EQ(stageRecvOn(a.end), "exited " + std::to_string(a.game) + " signal 15");   // and no second close
+    services.endChild(a.stage, SIGTERM);
+    EXPECT_FALSE(host->stillClosing());
+}
+
+// The launch that waits for the copy it replaces is dropped at a power-off; the copy's ladder goes on.
+TEST_F(KeepRunningTest, APowerOffDuringAReplaceWaitsForTheOldGameAlone) {
+    startKeep();
+    const Run a = run("1");
+    parkIt(a);
+    writeAt(services.root() + "/run/thimsy/launch.json", kOtherGame);
+    EXPECT_EQ(send("2:launch"), "");
+    host->launchReady();
+    EXPECT_EQ(stageRecvOn(a.end), "close");
+    const size_t spawned = services.spawnedPids.size();
+    EXPECT_EQ(host->closeGame(false), launch::kStageCloseWaitMs);
+    EXPECT_TRUE(host->stillClosing());
+    services.endChild(a.game, SIGTERM);
+    services.endChild(a.stage, SIGTERM);
+    EXPECT_FALSE(host->stillClosing());
+    EXPECT_EQ(services.spawnedPids.size(), spawned);   // nothing starts in a shutdown
+}
+
+// A power-off between the request that brings a copy back and Nano's exit: it is closed as the others are.
+TEST_F(KeepRunningTest, APowerOffClosesACopyThatWasAboutToComeBack) {
+    startKeep();
+    const Run a = run("1");
+    parkIt(a);
+    EXPECT_EQ(send("2:launch"), "");
+    EXPECT_EQ(host->closeGame(false), launch::kStageCloseWaitMs);
+    EXPECT_EQ(stageRecvOn(a.end), "close");   // and no unpark
+    EXPECT_EQ(services.cancels, 1);
+    EXPECT_EQ(services.answers.back(), "2:error:the session closes everything");
+    services.endChild(a.game, SIGTERM);
+    services.endChild(a.stage, SIGTERM);
+    EXPECT_FALSE(isDir(cg("/launch-1")));
+    EXPECT_FALSE(host->stillClosing());
+}
+
+// The kernel's OOM killer takes a parked app first. When it does between the request and Nano's exit, the
+// app the user asked for starts anew once the old copy has gone; Nano does not come back in its place.
+TEST_F(KeepRunningTest, AResumeWhoseGameDiesBeforeNanoGoesStartsTheAppAnew) {
+    startKeep();
+    const Run a = run("1");
+    parkIt(a);
+    const int ended = services.ended;
+    const size_t spawned = services.spawnedPids.size();
+    EXPECT_EQ(send("2:launch"), "");
+    services.endChild(a.game, SIGKILL);
+    EXPECT_EQ(stageRecvOn(a.end), "exited " + std::to_string(a.game) + " signal 9");
+    host->launchReady();
+    EXPECT_EQ(services.spawnedPids.size(), spawned);   // the old stage is not gone yet
+    services.reportKilled(a.stage);
+    EXPECT_FALSE(isDir(cg("/launch-1")));
+    ASSERT_EQ(services.spawnedPids.size(), spawned + 1);
+    EXPECT_TRUE(isDir(cg("/launch-2")));
+    EXPECT_EQ(services.answers.back(), "2:ok");
+    EXPECT_EQ(services.ended, ended);
+    EXPECT_EQ(parkedJson().size(), 0u);
+}
+
+TEST_F(KeepRunningTest, AResumeWhoseStageDiesBeforeNanoGoesStartsTheAppAnew) {
+    startKeep();
+    const Run a = run("1");
+    parkIt(a);
+    const int ended = services.ended;
+    const size_t spawned = services.spawnedPids.size();
+    EXPECT_EQ(send("2:launch"), "");
+    services.endChild(a.stage, SIGKILL);
+    host->launchReady();
+    EXPECT_EQ(services.spawnedPids.size(), spawned);   // the frozen game goes first
+    services.reportKilled(a.game);
+    ASSERT_EQ(services.spawnedPids.size(), spawned + 1);
+    EXPECT_EQ(services.answers.back(), "2:ok");
+    EXPECT_EQ(services.ended, ended);
+}
+
+TEST_F(KeepRunningTest, AResumeOfACopyThatHasWhollyGoneStartsTheAppAtOnce) {
+    startKeep();
+    const Run a = run("1");
+    parkIt(a);
+    const size_t spawned = services.spawnedPids.size();
+    EXPECT_EQ(send("2:launch"), "");
+    services.endChild(a.game, SIGKILL);
+    services.endChild(a.stage, SIGTERM);
+    host->launchReady();
+    EXPECT_FALSE(isDir(cg("/launch-1")));
+    EXPECT_EQ(services.spawnedPids.size(), spawned + 1);
+    EXPECT_EQ(services.answers.back(), "2:ok");
+}
+
+// The same, and Nano never goes: the launch is dropped, and the dead copy is not listed as parked again.
+TEST_F(KeepRunningTest, ACopyThatDiesAsNanoStaysIsNotListedAgain) {
+    startKeep();
+    const Run a = run("1");
+    parkIt(a);
+    EXPECT_EQ(send("2:launch"), "");
+    services.endChild(a.game, SIGKILL);
+    services.clock += launch::kNanoExitWaitMs;
+    host->tick();
+    EXPECT_EQ(services.answers.back(), "2:error:Nano did not exit");
+    EXPECT_EQ(key("sys.thimsy.launch.parked"), "");
+    services.reportKilled(a.stage);
+    EXPECT_EQ(parkedJson().size(), 0u);
+    EXPECT_FALSE(isDir(cg("/launch-1")));
+}
+
+// A parked game that has died is not brought back while its stage goes: its launch waits, then starts anew.
+TEST_F(KeepRunningTest, AParkedGameThatHasDiedIsNotBroughtBack) {
+    startKeep();
+    const Run a = run("1");
+    parkIt(a);
+    services.endChild(a.game, SIGKILL);
+    EXPECT_EQ(stageRecvOn(a.end), "exited " + std::to_string(a.game) + " signal 9");
+    EXPECT_EQ(key("sys.thimsy.launch.parked"), "");
+    ASSERT_EQ(parkedJson().size(), 1u);
+    EXPECT_TRUE(parkedJson()[0]["closing"].asBool());
+    const size_t spawned = services.spawnedPids.size();
+    EXPECT_EQ(send("2:launch"), "");
+    host->launchReady();
+    EXPECT_EQ(services.spawnedPids.size(), spawned);
+    services.endChild(a.stage, SIGTERM);
+    EXPECT_EQ(services.spawnedPids.size(), spawned + 1);
+    EXPECT_EQ(services.answers.back(), "2:ok");
+}
+
 TEST_F(KeepRunningTest, AParkedLaunchWhoseStageEndsIsReaped) {
     startKeep();
     const Run a = run("1");

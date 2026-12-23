@@ -835,8 +835,13 @@ Design: `docs/linux/design/parity-19-keep-running.md`; DECISIONS KEEPRUN-1 to -8
   watched for priority events only (the
   kernel's poll of a trigger always says readable), else MemAvailable read once a second (under 100 MB); either ends the oldest parked launch
   (`cgroup.kill`), at most one a second. Nothing is watched while none is parked.
+- **A copy that dies as it is asked for.** When the parked game or its stage ends between the request and
+  Nano's exit (the kernel's OOM killer takes a parked app first), the app starts anew from launch.json once
+  the old copy has gone, as after an eviction. A parked game that has ended is `closing` until its stage goes.
 - **Power and sleep.** A power-off or reboot sends every parked launch `close` (or `close now`) with
-  the active launch; the wait is one ladder's. A sleep freezes and thaws only the active launch.
+  the active launch, or alone when the home is in front, and one that was about to come back with them; one
+  that closes already is only waited for. The shutdown goes on once all of them have ended, and waits at
+  most the longest ladder. A sleep freezes and thaws only the active launch.
 
 ### Drives
 
