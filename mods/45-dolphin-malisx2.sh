@@ -69,16 +69,17 @@ dolphin_ini_has() {
     grep -qi "^[[:space:]]*\$2[[:space:]]*=" "\$1" 2>/dev/null
 }
 
-# Adds KEY = VALUE to [SECTION] of Dolphin's INI file FILE, making the file if need be.
+# Adds KEY = VALUE to [SECTION] of Dolphin's INI file FILE, making the file if need be. A write that
+# fails (storage full) leaves FILE as it was.
 dolphin_ini_add() {
     local file=\$1 section=\$2 line added=0
     mkdir -p "\${file%/*}" || return 1
     {
         if [ -f "\$file" ]; then
             while IFS= read -r line || [ -n "\$line" ]; do
-                printf '%s\n' "\$line"
+                printf '%s\n' "\$line" || return 1
                 if [ \$added = 0 ] && [ "\$line" = "[\$section]" ]; then
-                    printf '%s = %s\n' "\$3" "\$4"
+                    printf '%s = %s\n' "\$3" "\$4" || return 1
                     added=1
                 fi
             done <"\$file"

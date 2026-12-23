@@ -111,12 +111,7 @@ class OfflineMods(ModCase):
         systree.payload(pack, files)
         before = util.manifest(self.system)
         self.assertFails(self.run_mod("27"), "controls.ini: unexpected face-button binds")
-        after = util.manifest(self.system)
-        self.assertEqual(after.pop("product/usr/keylayout/Vendor_484b_Product_1101.kl")[0], "file")
-        self.assertEqual(after.pop("product/usr/idc/Vendor_484b_Product_1101.idc")[0], "file")
-        for rel in ("product/usr", "product/usr/keylayout", "product/usr/idc"):
-            after.pop(rel)
-        self.assertEqual(after, before)
+        self.assertEqual(util.manifest(self.system), before)
 
     def test_37_esde_skipped_without_apk(self):
         for nano in (True, False):
