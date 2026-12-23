@@ -167,22 +167,8 @@ std::string readMetaFile(const std::string& path) {
     return out;
 }
 
-bool removalDropsPlayer(const std::string& adapter, const std::string& path,
-                        const std::vector<std::string>& interfaces) {
-    if (adapter.empty() || path != adapter) return false;
-    for (const std::string& i : interfaces) {
-        if (i == "org.bluez.Adapter1" || i == "org.bluez.Media1") return true;
-    }
-    return false;
-}
-
-bool additionOffersPlayer(const std::string& adapter, const std::string& path,
-                          const std::vector<std::string>& interfaces) {
-    if (path.empty() || (!adapter.empty() && path != adapter)) return false;
-    for (const std::string& i : interfaces) {
-        if (i == "org.bluez.Media1") return true;
-    }
-    return false;
+bool offersPlayer(const std::vector<std::string>& interfaces) {
+    return std::find(interfaces.begin(), interfaces.end(), "org.bluez.Media1") != interfaces.end();
 }
 
 MediaBridge::MediaBridge(Keys& keys, MediaBus& bus, std::function<std::string(const std::string&)> readFile,

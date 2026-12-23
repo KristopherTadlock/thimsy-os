@@ -433,32 +433,16 @@ TEST(Media, ATrackWhoseFileCannotBeReadDoesNotShowTheLastTracks) {
     EXPECT_EQ(r.bridge.state().artist, "Band");
 }
 
-// Review of #72: a controller that goes while bluetoothd stays takes the registered player with it.
-TEST(Media, AControllerThatGoesTakesThePlayer) {
-    const std::string hci = "/org/bluez/hci0";
-    EXPECT_TRUE(removalDropsPlayer(hci, hci, {"org.freedesktop.DBus.Properties", "org.bluez.Adapter1"}));
-    EXPECT_TRUE(removalDropsPlayer(hci, hci, {"org.bluez.Media1"}));
-    EXPECT_FALSE(removalDropsPlayer(hci, hci, {"org.bluez.LEAdvertisingManager1"}));
-    EXPECT_FALSE(removalDropsPlayer(hci, hci, {}));
-    EXPECT_FALSE(removalDropsPlayer(hci, hci + "/dev_AA_BB_CC_DD_EE_FF", {"org.bluez.Device1"}));   // a headphone
-    EXPECT_FALSE(removalDropsPlayer(hci, "/org/bluez/hci1", {"org.bluez.Adapter1"}));   // another controller
-    EXPECT_FALSE(removalDropsPlayer("", hci, {"org.bluez.Adapter1"}));                  // none known
-}
-
-// Review round 2 (B3): the player is registered when a controller's media interface appears
+// The player is registered where BlueZ has a media interface, when it is found and when one appears
 // (InterfacesAdded), not by asking BlueZ for its objects every two seconds for as long as no
-// controller is there.
+// controller is there (review round 2, B3).
 TEST(Media, AControllersMediaInterfaceBringsThePlayer) {
-    const std::string hci = "/org/bluez/hci0";
     // A controller appearing: BlueZ names every interface of the new object.
-    EXPECT_TRUE(additionOffersPlayer("", hci, {"org.freedesktop.DBus.Introspectable", "org.bluez.Adapter1",
-                                               "org.bluez.Media1"}));
-    EXPECT_TRUE(additionOffersPlayer(hci, hci, {"org.bluez.Media1"}));   // the interface alone, later
-    EXPECT_FALSE(additionOffersPlayer("", hci, {"org.bluez.Adapter1"}));  // no media interface (yet)
-    EXPECT_FALSE(additionOffersPlayer(hci, hci + "/dev_AA_BB_CC_DD_EE_FF", {"org.bluez.Device1"}));   // a headphone
-    EXPECT_FALSE(additionOffersPlayer(hci, "/org/bluez/hci1", {"org.bluez.Media1"}));   // not the agent's controller
-    EXPECT_FALSE(additionOffersPlayer("", "", {"org.bluez.Media1"}));
-    EXPECT_FALSE(additionOffersPlayer(hci, hci, {}));
+    EXPECT_TRUE(offersPlayer({"org.freedesktop.DBus.Introspectable", "org.bluez.Adapter1", "org.bluez.Media1"}));
+    EXPECT_TRUE(offersPlayer({"org.bluez.Media1"}));      // the interface alone, later
+    EXPECT_FALSE(offersPlayer({"org.bluez.Adapter1"}));   // no media interface (yet)
+    EXPECT_FALSE(offersPlayer({"org.bluez.Device1"}));    // a headphone
+    EXPECT_FALSE(offersPlayer({}));
 }
 
 TEST(Media, AMissingFileKeepsTheStatus) {

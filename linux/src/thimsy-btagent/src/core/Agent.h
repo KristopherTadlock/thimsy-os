@@ -25,8 +25,10 @@
 // minute. One question at a time: a second device asking meanwhile is refused ("busy").
 //
 // After a wake, thimsy-session's BtSleep module writes sys.thimsy.bt.resume: the agent powers the
-// controller on and connects the paired, trusted input devices that are not connected, one at a
-// time, at most kMaxReconnect, each bounded by kConnectTimeoutMs and all by kResumeMaxMs.
+// controllers on and connects the paired, trusted input devices that are not connected, one at a
+// time, at most kMaxReconnect; each bounded by kConnectTimeoutMs and all by kResumeMaxMs. A controller that is not
+// back yet (one that starts again after a suspend is gone for a moment) is asked again every
+// kPowerRetryMs, kPowerTries times in all.
 #pragma once
 
 #include <cstdint>
@@ -45,6 +47,7 @@ using Ms = int64_t;
 // What the agent knows of a device (org.bluez.Device1's properties).
 struct DeviceInfo {
     bool known = false;   // BlueZ has the object
+    std::string path;     // its object path, under the controller that knows it
     std::string mac;
     std::string name;     // Alias (BlueZ's Name, else the address with dashes)
     bool paired = false;
@@ -52,6 +55,19 @@ struct DeviceInfo {
     bool connected = false;
     bool input = false;   // a HID device: Class's major class 0x05, or an Icon of "input-*"
 };
+
+// The path of the device with that address among BlueZ's devices, for a pairing; "" for none. With
+// two controllers (a USB stick beside the built-in one) both may know the device: the one it is not
+// paired with yet is where the user found it (bluetoothctl's scan runs on one of them, and not
+// always on the first), so that one is taken first.
+std::string deviceToPair(const std::vector<DeviceInfo>& devices, const std::string& mac);
+
+// How long to wait before a registration with BlueZ that failed is tried again, given the wait
+// before that try (0: the first failure): kRetryFirstMs, then twice as long each time, at most
+// kRetryMaxMs.
+constexpr Ms kRetryFirstMs = 2000;
+constexpr Ms kRetryMaxMs = 30000;
+Ms nextRetryMs(Ms last);
 
 // BlueZ, as the agent uses it. Calls that BlueZ answers later report back through the Agent's
 // pairDone, poweredDone and connectDone; the others are short (D-Bus calls of under a second).
@@ -67,13 +83,13 @@ class Bus {
     virtual void reject(uint64_t call, const std::string& why, bool canceled = false) = 0;
 
     virtual DeviceInfo device(const std::string& path) = 0;
-    // The object path of `mac` under the controller, "" when BlueZ does not know the device.
-    virtual std::string devicePath(const std::string& mac) = 0;
-    // The paired devices (paths), for a reconnect.
-    virtual std::vector<std::string> pairedDevices() = 0;
+    // Every device BlueZ knows, on every controller. False: BlueZ did not answer.
+    virtual bool listDevices(std::vector<DeviceInfo>* out) = 0;
 
     // Device1.Pair (answer: Agent::pairDone), Device1.CancelPairing, Trusted=true, Device1.Connect
-    // (answer: Agent::connectDone), Adapter1.Powered=true (answer: Agent::poweredDone).
+    // (answer: Agent::connectDone), Adapter1.Powered=true on every controller (answer:
+    // Agent::poweredDone, ok when one took it). Each answer always comes, also when the call could
+    // not be sent, and never from inside the call.
     virtual void pair(const std::string& path, int timeoutMs) = 0;
     virtual void cancelPairing(const std::string& path) = 0;
     virtual void setTrusted(const std::string& path) = 0;
@@ -98,6 +114,8 @@ class Agent {
     static constexpr int kMaxReconnect = 4;            // input devices connected after a wake
     static constexpr int kConnectTimeoutMs = 8000;     // each
     static constexpr int kPowerTimeoutMs = 5000;
+    static constexpr int kPowerTries = 5;              // after a wake, while no controller powers on
+    static constexpr Ms kPowerRetryMs = 2000;
     static constexpr Ms kResumeMaxMs = 40000;          // the whole reconnect
     static constexpr const char* kAutoPin = "0000";    // gammaos-net's and Android's default PIN
 
@@ -196,6 +214,8 @@ class Agent {
     bool resuming_ = false;
     bool powering_ = false;
     Ms resumeDeadline_ = 0;
+    int powerTries_ = 0;                        // failed ones of this wake
+    Ms powerAgainAt_ = -1;                      // the next try, or -1
     std::deque<std::string> reconnect_;
     std::string connecting_;
 };

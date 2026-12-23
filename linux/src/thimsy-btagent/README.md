@@ -20,7 +20,7 @@ wizard already reads on Android:
   `sys.gammaos.nano.media`, and Nano's `sys.gammaos.nano.media.*` keys and
   `/data/system/nano_media_meta.json` become what the remote shows, as NanoMediaBridge does on
   Android (`linux/docs/bluetooth.md`, Media buttons).
-- **After a wake**, `sys.thimsy.bt.resume` (thimsy-session's BtSleep module): the controller is
+- **After a wake**, `sys.thimsy.bt.resume` (thimsy-session's BtSleep module): the controllers are
   powered on and the paired, trusted input devices are connected again, bounded.
 
 `D35bluetooth` starts it after `bluetoothd` and stops it first; it waits for `org.bluez` on the bus
@@ -32,8 +32,9 @@ implementation, AFL-2.1 or GPL-2.0+, dynamically), so it is in the Bluetooth pac
 Layout: `src/core/` is pure (the decisions in `Agent`, the media player in `MediaBridge`, the key
 formats in `Protocol`) and tested over a fake bus (`tests/agent_test.cpp`, `tests/media_test.cpp`,
 `tests/protocol_test.cpp`); `src/io/DbusBus.cpp` is the libdbus
-side; `src/main.cpp` the poll loop. MIT (I5): nothing of Nano (`nano/`, Apache-2.0) is copied or
+side, tested on a bus of the test's own with a small bluetoothd played beside it
+(`tests/bus/bus_test.cpp`); `src/main.cpp` the poll loop. MIT (I5): nothing of Nano (`nano/`, Apache-2.0) is copied or
 linked; the key formats are written from the wizard's documented behaviour.
 
 Build on the host with `nice -n 19 make -C linux/src/thimsy-btagent -j1 check` (the tests need no
-libdbus); the image builds it with CMake (`linux/package/thimsy-btagent`).
+libdbus) and `check-bus` (libdbus and dbus-daemon); the image builds it with CMake (`linux/package/thimsy-btagent`).

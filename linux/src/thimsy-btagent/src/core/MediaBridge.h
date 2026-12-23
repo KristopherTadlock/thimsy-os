@@ -106,20 +106,13 @@ int64_t secondsUs(const std::string& value);
 // link, except a link that only root (or the reader) can have made and can change, such as /data
 // (CU-REVIEW-47): nano's /data/system replaced by a link does not take root's read elsewhere.
 std::string readMetaFile(const std::string& path);
-// BlueZ's ObjectManager said interfaces left the object at path (InterfacesRemoved). True when the
-// player registered on the controller `adapter` went with them: the controller itself
-// (org.bluez.Adapter1) or its media interface (org.bluez.Media1) left that object. bluetoothd stays
-// (no NameOwnerChanged), so the player has to be registered again once a controller is there.
-bool removalDropsPlayer(const std::string& adapter, const std::string& path,
-                        const std::vector<std::string>& interfaces);
-
-// BlueZ's ObjectManager said interfaces came to the object at path (InterfacesAdded). True when the
-// player can be registered now: the media interface (org.bluez.Media1) came to the controller the
-// agent uses (`adapter`), or to any object when it knows no controller yet ("": the interface is
-// only ever a controller's). This, not a timer, is what brings the registration when a controller
-// appears after the agent started or comes back after it went.
-bool additionOffersPlayer(const std::string& adapter, const std::string& path,
-                          const std::vector<std::string>& interfaces);
+// The interfaces of an object BlueZ has, or those that came to one (ObjectManager's InterfacesAdded).
+// True when the player is to be registered there: it has the media interface (org.bluez.Media1),
+// which only a controller has. Every controller that has it gets the player, as BlueZ keeps players
+// for each apart: headphones on a USB stick see only the stick's. The signal, not a timer, is what
+// brings the registration when a controller appears after the agent started or comes back after it
+// went (BlueZ dropped the player with it).
+bool offersPlayer(const std::vector<std::string>& interfaces);
 
 class MediaBridge {
  public:

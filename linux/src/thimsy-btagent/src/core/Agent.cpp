@@ -4,6 +4,9 @@
 // The pairing agent's decisions (Agent.h).
 #include "core/Agent.h"
 
+#include <strings.h>
+
+#include <algorithm>
 #include <utility>
 
 #include "core/Protocol.h"
@@ -18,6 +21,20 @@ const char* const kWatched[] = {keys::kPairCmd, keys::kPairReply, keys::kInbound
                                 keys::kResume, keys::kPowerState};
 
 }  // namespace
+
+std::string deviceToPair(const std::vector<DeviceInfo>& devices, const std::string& mac) {
+    std::string paired;
+    for (const DeviceInfo& d : devices) {
+        if (!d.known || strcasecmp(d.mac.c_str(), mac.c_str()) != 0) continue;
+        if (!d.paired) return d.path;
+        if (paired.empty()) paired = d.path;
+    }
+    return paired;
+}
+
+Ms nextRetryMs(Ms last) {
+    return last <= 0 ? kRetryFirstMs : std::min(last * 2, kRetryMaxMs);
+}
 
 Agent::Agent(Bus& bus, Keys& keys, std::function<Ms()> now, std::function<void(const std::string&)> log)
     : bus_(bus), keys_(keys), now_(std::move(now)), log_(std::move(log)) {}
@@ -268,7 +285,13 @@ void Agent::onPairCmd(const std::string& value) {
         result("error:busy");
         return;
     }
-    const std::string path = bus_.devicePath(cmd.mac);
+    std::vector<DeviceInfo> devices;
+    if (!bus_.listDevices(&devices)) {
+        result("error:no answer");
+        log("pair " + cmd.mac + ": BlueZ does not answer");
+        return;
+    }
+    const std::string path = deviceToPair(devices, cmd.mac);
     if (path.empty()) {
         result("error:unknown device");
         log("pair " + cmd.mac + ": BlueZ does not know the device");
@@ -390,6 +413,7 @@ void Agent::onResume(const std::string& value) {
     resuming_ = true;
     powering_ = true;
     resumeDeadline_ = now_() + kResumeMaxMs;
+    powerTries_ = 0;
     log("wake: powering the controller on");
     bus_.powerOn(kPowerTimeoutMs);
 }
@@ -401,15 +425,16 @@ void Agent::onPowerState(const std::string& value) {
 void Agent::poweredDone(bool ok) {
     if (!resuming_ || !powering_) return;
     powering_ = false;
-    if (!ok) {
-        endResume("the controller did not power on");
+    std::vector<DeviceInfo> devices;
+    if (!ok || !bus_.listDevices(&devices)) {
+        if (++powerTries_ >= kPowerTries) endResume("the controller did not power on");
+        else powerAgainAt_ = now_() + kPowerRetryMs;
         return;
     }
     reconnect_.clear();
-    for (const std::string& path : bus_.pairedDevices()) {
-        if ((int)reconnect_.size() >= kMaxReconnect) break;
-        const DeviceInfo d = bus_.device(path);
-        if (d.known && d.paired && d.trusted && d.input && !d.connected) reconnect_.push_back(path);
+    for (const DeviceInfo& d : devices) {
+        if (!d.known || !d.paired || !d.trusted || d.connected) continue;
+        if (d.input && (int)reconnect_.size() < kMaxReconnect) reconnect_.push_back(d.path);
     }
     nextConnect();
 }
@@ -436,6 +461,7 @@ void Agent::endResume(const std::string& why) {
     if (!why.empty()) log("wake: stopped (" + why + ")");
     resuming_ = false;
     powering_ = false;
+    powerAgainAt_ = -1;
     reconnect_.clear();
     connecting_.clear();
 }
@@ -459,12 +485,18 @@ void Agent::tick() {
         refusePending("no answer in time", false);
     }
     if (resuming_ && now >= resumeDeadline_) endResume("it took too long");
+    if (powerAgainAt_ >= 0 && now >= powerAgainAt_) {
+        powerAgainAt_ = -1;
+        powering_ = true;
+        bus_.powerOn(kPowerTimeoutMs);
+    }
 }
 
 Ms Agent::nextDeadline() const {
     Ms next = -1;
     if (pending_.active) next = pending_.deadline;
     if (resuming_ && (next < 0 || resumeDeadline_ < next)) next = resumeDeadline_;
+    if (powerAgainAt_ >= 0 && (next < 0 || powerAgainAt_ < next)) next = powerAgainAt_;
     return next;
 }
 

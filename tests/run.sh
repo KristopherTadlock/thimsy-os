@@ -219,9 +219,10 @@ case "$mode" in
     suite thimsy-eq thimsy-eq -C linux/src/thimsy-eq check O="$out/thimsy-eq"
     suite thimsy-btagent thimsy-padd -C linux/src/thimsy-btagent check O="$out/thimsy-btagent"
     # Its check builds the cores' tests only, which need no libdbus. The program itself, with
-    # io/DbusBus.cpp, builds where pkg-config finds libdbus-1's development files (as on CI).
+    # io/DbusBus.cpp, builds where pkg-config finds libdbus-1's development files (as on CI), and
+    # check-bus then runs that file against a bus and a bluetoothd of the test's own.
     if pkg-config --exists dbus-1 2>/dev/null; then
-      suite thimsy-btagent-program thimsy-padd -C linux/src/thimsy-btagent all O="$out/thimsy-btagent"
+      suite thimsy-btagent-program thimsy-padd -C linux/src/thimsy-btagent all check-bus O="$out/thimsy-btagent"
     else
       echo "=== thimsy-btagent-program: skipped: no libdbus-1 development files (pkg-config dbus-1)"
     fi
