@@ -2436,6 +2436,7 @@ bool NanoMenu::vidOpenTitleRun() {
         mVidTsDemux.close();
         isTs = false;
     }
+    if (isTs) mVidTsDemux.measure();
     // AVI: the NDK extractor has no AVI support, so demux it in-process and feed the HW
     // MPEG-4/Xvid/DivX decoder. Gate on a successful parse + a known video mime; otherwise
     // fall through to the normal open() (which will simply fail for AVI, as today).
@@ -3741,7 +3742,10 @@ void NanoMenu::videoTick() {
     // done. We NEVER join before done on this path - a wedged binder just keeps the spinner up.
     if (mVidOpenInProgress.load(std::memory_order_relaxed)) {
         bool overDeadline = (mEffectTime - mVidOpenStartT) > 30.0f;
-        if ((mVidOpenCancelReq || overDeadline) && mVideoTest) mVideoTest->requestOpenCancel();
+        if ((mVidOpenCancelReq || overDeadline) && mVideoTest) {
+            mVideoTest->requestOpenCancel();
+            mVidTsDemux.cancelOpen();
+        }
         if (mVidOpenDone.load(std::memory_order_acquire)) {
             if (mVidOpenThread.joinable()) mVidOpenThread.join();
             bool ok = mVidOpenOk.load(std::memory_order_relaxed) && !mVidOpenCancelReq && !overDeadline;

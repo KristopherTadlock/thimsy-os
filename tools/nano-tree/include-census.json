@@ -471,7 +471,8 @@
   },
   "NanoDvbSub.cpp": {
    "includes": [
-    "nano:NanoDvbSub.h"
+    "nano:NanoDvbSub.h",
+    "nano:NanoTsRead.h"
    ]
   },
   "NanoEmuDefs.cpp": {
@@ -2278,7 +2279,8 @@
    "includes": [
     "nano:NanoAacDec.h",
     "nano:NanoAc3.h",
-    "nano:NanoCea608.h"
+    "nano:NanoCea608.h",
+    "nano:NanoTsRead.h"
    ]
   },
   "NanoTsDescramble.cpp": {
@@ -6866,6 +6868,12 @@
     "nano:test/unit/nano_test_util.h"
    ]
   },
+  "test/unit/NanoTsRead_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoTsRead.h"
+   ]
+  },
   "test/unit/NanoTypec_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -10845,6 +10853,12 @@
    "needs": {}
   },
   "test/unit/NanoTriggerPins_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoTsRead_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],

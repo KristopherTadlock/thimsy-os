@@ -7,8 +7,8 @@
 // track, discards the in-band captions, and (through our binder-bridged descramble
 // data source) re-parses the whole container on every open/seek - slow and heavy.
 //
-// NanoTsDemux reads the file ONCE with its own buffered fd reader, parses PAT/PMT
-// once (enumerating every audio PID + the video PID + the PCR PID), and on a single
+// NanoTsDemux reads the file ONCE with its own buffered fd reader, parses PAT/PMT at the open and
+// follows them (every audio PID + the video PID + the PCR PID), and on a single
 // worker thread routes, from ONE read pointer: the video PID's PES to NanoVideo (fed
 // mode -> HW MPEG-2 codec), the SELECTED audio PID's PES through liba52 (NanoAc3) into
 // a NanoAudioPlayer fed ring, and (when enabled) the video user_data to a CEA-608
@@ -17,6 +17,9 @@
 // O(1) PID re-route on the shared clock. It ignores the CA_descriptor and transport
 // scrambling bits entirely (the payload is clear), so no descramble shim, no binder,
 // and no system MPEG2TSExtractor (whose AC-3 parser crashes on these captures).
+//
+// How the stream is read (packets, tables, times, gaps, places in the file) is in NanoTsRead.h, which the
+// host tests build; here are the threads, the decoders and the two sinks.
 //
 // Lazy + self-contained: nothing is allocated until open(); stop()/close() join the
 // worker and free everything.
@@ -36,6 +39,7 @@
 #include "NanoAc3.h"
 #include "NanoAacDec.h"
 #include "NanoCea608.h"
+#include "NanoTsRead.h"
 
 class NanoVideo;   // defined at global scope (NanoVideo.h is outside any namespace)
 
@@ -56,10 +60,13 @@ public:
     NanoTsDemux() = default;
     ~NanoTsDemux();
 
-    // Parse PAT/PMT (one bounded head read) + estimate duration/bitrate from PCR
-    // (head + tail). Fills audioTracks()/videoPid()/duration(). Returns false if the
-    // file is not an MPEG-TS with a parseable program.
+    // Parse PAT/PMT (one bounded head read) + a first estimate of the duration from the head's PCR.
+    // Fills audioTracks()/videoPid()/duration(). Returns false if the file is not an MPEG-TS with a
+    // parseable program.
     bool open(const std::string& path);
+    // Read the clock at some places of the file, for the right duration() and for seeks (up to 16 reads
+    // of 56 KB). For a file that will be played here, after open() and before start().
+    void measure();
     // Live variant: parse PAT/PMT from an HLS byte stream (NanoHls) instead of a file. The
     // HLS segments are MPEG-TS, so the same single-read-pointer demux feeds both the picture
     // and the audio - this is what locks live A/V together (vs the old two-connection path).
@@ -68,6 +75,8 @@ public:
     // adopted (this object stops + deletes it in close()). Returns false if the stream is not
     // a parseable muxed MPEG-TS program (so the caller can fall back to the two-connection path).
     bool openFromHls(NanoHls* hls);
+    // Any thread: an openFromHls() that waits for a slow or dead channel gives up.
+    void cancelOpen() { mCancelOpen.store(true); }
     void close();
 
     const std::vector<AudioTrack>& audioTracks() const { return mAudio; }
@@ -106,15 +115,14 @@ public:
     // with no second arm. Set after preroll so the un-mute always follows it (race-free).
     bool liveAudioReady() const { return mLiveAudioReady.load(); }
 
-    // The audio-clock origin (seconds, normalized to the video PTS base): (first audio PES PTS -
-    // mPtsBaseUs)/1e6, valid once both the first audio PES and the video base are seen. The host arms
+    // The audio-clock origin (seconds from the first picture): the first decoded audio PES's time. The host arms
     // the audio clock to THIS, not the video's first frame PTS - on a broadcast capture the first
     // audio PES and first video frame can carry PTS that differ by seconds, so anchoring the audio
     // clock to the video origin leaves the audio content offset by that gap (the 2s lip-sync bug).
-    // Re-derived after each seek (mAudioFirstPtsUs resets) so the post-seek origin is correct too.
+    // Re-derived after each seek; false from seek() on until sound of the new place was decoded.
     bool audioOriginSec(double& outSec) const;
 
-    // Seek near targetSec (byte estimate from the PCR bitrate), repositioning the single
+    // Seek near targetSec (the place is found by the PCR), repositioning the single
     // read pointer and flushing BOTH sinks so video + audio resume together (in sync) at
     // the new position.
     void seek(double targetSec);
@@ -129,26 +137,30 @@ public:
 
 private:
     // ---- demux internals ----
-    struct PidPes {                 // per-PID PES reassembly state
-        std::vector<uint8_t> buf;   // accumulated PES bytes since the last PUSI
-        bool started = false;
+    struct AudInfo {                // what comes with a piece of audio ES
+        int type = 0;               // 0x81 AC-3, 0x0f AAC
+        bool timed = false;
+        int64_t t = 0;              // mClock's time, when timed
+        bool fresh = false;         // the first of another track
+        bool broken = false;        // packets are missing before it
     };
     void workerFunc(double startSec);
-    void handlePacket(const uint8_t* p);   // route one 188-byte packet
+    void handlePacket(const uint8_t* raw); // route one 188-byte packet
+    void routeAudio(int track);
+    void programChanged();                 // the PMT names other PIDs than before
     void flushAudioPes();                  // decode whatever audio PES is pending
-    void emitAudioPes(const uint8_t* pes, size_t len, int64_t ptsUs);
-    void decodeAudioES(const uint8_t* es, size_t esLen);   // AC-3/AAC -> PCM -> fed ring (worker or aud thread)
+    void emitAudioPes(bool cut);           // mAudioPes is complete
+    void decodeAudioES(const uint8_t* es, size_t esLen, const AudInfo& info);   // AC-3/AAC -> PCM -> fed ring (worker or aud thread)
+    bool placeSound(int64_t t);            // same thread: silence for what is missing, false for what was heard
+    size_t feedSound(const int16_t* pcm, size_t n);
     void audDecoderFunc();                 // live: decode mLiveAudQ off the demux thread
     void flushVideoPes();                  // feed whatever video PES is pending
-    void emitVideoPes(const uint8_t* pes, size_t len);
+    void emitVideoPes();                   // mVideoPes is complete
     void vidFeederFunc();                  // live: drain mLiveVidQ into the video sink off the demux thread
     void scanVideoUserData(const uint8_t* es, size_t len, double ptsSec);
     void ccReorderFlush(size_t keep);        // feed buffered cc_data to the decoder in PTS (display) order
-    off64_t estimateByteForTime(double sec) const;
-    // Accurate seek: bisect the file by the real PCR (recorded .ts only) so a far seek lands within
-    // ~0.5s of the target instead of undershooting via the flat VBR bitrate estimate. Falls back to
-    // estimateByteForTime when there is no usable PCR or it does not converge. Worker-thread only.
-    off64_t pcrSeekByte(double targetSec);
+    off64_t seekByte(double targetSec);      // recorded .ts; worker only
+    int64_t pcrFrom(off64_t from, std::vector<uint8_t>& buf, off64_t& at);
     // Read len bytes at byte offset `pos` from the active source (file fd or, for live, the
     // HLS byte stream). Returns bytes read, 0/-1 on EOF/teardown. The live read blocks until
     // bytes arrive at the live edge (NanoHls::readAt), so the worker paces to the stream.
@@ -171,25 +183,32 @@ private:
     int mAlign = 0;                  // byte offset of the first 0x47 sync
 
     // program model (from PMT)
-    int mPmtPid = -1;
     int mPcrPid = -1;
     int mVideoPid = -1;
     int mVideoStreamType = 0;                // PMT stream_type of the video ES (0x02 MPEG-2, etc)
     int mVideoW = 0, mVideoH = 0;            // SPS-derived dimensions (H.264); 0 = hint/unknown
     std::vector<uint8_t> mVidSps, mVidPps;   // H.264 csd (annexB, with start codes) from the head
-    int64_t mPtsBaseUs = -1;                 // first video PTS (us); subtracted so position starts at 0
-    int64_t mAudioFirstPtsUs = -1;           // first audio PES PTS (us) since open/seek; the audio-clock origin
-    std::vector<AudioTrack> mAudio;
+    std::vector<AudioTrack> mAudio;          // as at the open: the player's list
     double mDurationSec = 0.0;
-    double mFirstPcr = -1.0;
-    double mBytesPerSec = 0.0;
+    nanots::TsMap mMap;                      // where each time is in the file; empty for live
+    std::atomic<bool> mCancelOpen{false};
+
+    // What plays now. Set by open() and start(), then the worker's alone.
+    nanots::TsTables mTables;
+    std::vector<nanots::TsStream> mTracks;   // mAudio's tracks, at the PIDs they have now
+    nanots::TsClock mClock;
+    int mTrack = -1;                         // index in mTracks
+    int mAudPid = -1, mAudType = 0;
+    int mVidPid = -1;
+    bool mFreshTrack = false;                // the next piece of sound is the first of another track
+    bool mAudioCut = false;                  // packets are missing before the next piece of sound
 
     // worker
     std::thread mWorker;
     std::atomic<bool> mStop{false};
-    std::atomic<int> mSelPid{-1};            // currently routed audio PID
-    std::atomic<int> mPendSelPid{-1};        // requested switch (-1 = none)
+    std::atomic<int> mPendTrack{-1};         // requested audio track (-1 = none)
     std::atomic<double> mPendSeek{-1.0};     // requested seek sec (-1 = none)
+    std::atomic<bool> mSeeking{false};       // the worker has taken it and is not there yet
     NanoAudioPlayer* mSink = nullptr;
     NanoVideo* mVideoSink = nullptr;         // picture sink (fed mode); null = audio-only
 
@@ -207,6 +226,7 @@ private:
     // feeder drops pre-seek AUs already in flight (the worker also clears the queue on seek).
     struct LiveAu { std::vector<uint8_t> es; int64_t ptsUs; uint32_t gen; bool eos = false; };
     std::deque<LiveAu> mLiveVidQ;
+    size_t mLiveVidBytes = 0;                // guarded by mLiveVidMx, as the queue
     std::mutex mLiveVidMx;
     std::condition_variable mLiveVidCv;
     std::thread mVidFeeder;
@@ -215,23 +235,27 @@ private:
     // video pushes) starved it (the worker spends its time on video), so the worker routes audio ES
     // into this queue and a dedicated thread decodes it - the same way the file path runs audio on
     // its own decode thread. Keeps the audio decoder fed continuously regardless of the video pace.
-    std::deque<std::vector<uint8_t>> mLiveAudQ;
+    struct LiveSound { std::vector<uint8_t> es; AudInfo info; };
+    std::deque<LiveSound> mLiveAudQ;
+    size_t mLiveAudBytes = 0;                // guarded by mLiveAudMx, as the queue
     std::mutex mLiveAudMx;
     std::condition_variable mLiveAudCv;
     std::thread mAudDecoder;
+    // The decoding thread's (the worker for a file, mAudDecoder for live): the decoders, their buffers, mSound.
     NanoAc3 mAc3;
     NanoAacDec mAac;                         // AAC decoder (live .ts AAC PID); idle for AC-3 streams
-    PidPes mAudioPes;
+    nanots::TsSoundLine mSound;              // AC-3 only
+    std::atomic<int64_t> mAudioOrigin{-1};   // ticks: the first sound's time since the open or a seek
+    nanots::TsPes mAudioPes;
     std::vector<uint8_t> mAc3Buf;            // AC-3 ES accumulator across PES
     std::vector<uint8_t> mAacBuf;            // AAC (ADTS) ES accumulator across PES
     bool mAudioFedOpen = false;              // worker-only: the fed ring has been opened (eager or lazy)
     std::atomic<bool> mLiveAudioReady{false};// set after the fed ring is open+prerolled+playing (arm gate)
-    int mStreamRate = 48000;
 
     // CEA-608
     std::atomic<bool> mCcEnable{false};
     std::atomic<int> mCcChannel{0};
-    PidPes mVideoPes;                        // video PES reassembly (picture + caption probe)
+    nanots::TsPes mVideoPes;                        // video PES reassembly (picture + caption probe)
     bool mVideoStartedFeed = false;          // worker-only: a sequence header has been fed (clean codec start)
     std::mutex mCueMx;
     std::vector<Cue> mCues;                  // shared snapshot (guarded by mCueMx); worker writes, UI reads

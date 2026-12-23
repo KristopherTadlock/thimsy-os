@@ -73,6 +73,8 @@ public:
     // Bytes fetched so far (lets the caller pre-buffer before opening the extractor, so a
     // raw-codec container probe has the full setup headers and is not racing the first byte).
     int64_t produced() const { return mProduced.load(); }
+    // Nothing more will come: the end, or a dead address.
+    bool finished() const { return mDone.load(); }
 
     // The folder of the temp files (default /data/system). For the host tests; set it before start().
     static void setTempDir(const std::string& dir);

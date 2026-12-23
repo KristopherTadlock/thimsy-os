@@ -12,6 +12,8 @@
 
 #include "NanoDvbSub.h"
 
+#include "NanoTsRead.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -714,11 +716,16 @@ private:
 };
 
 // ---------------------------------------------------------------------------
-// Minimal MPEG-TS reading: the program's streams, the player's zero, the subtitle PES.
+// Minimal MPEG-TS reading: the program's streams, the player's zero, the subtitle PES. The packets, the
+// tables' sections and the times are read as NanoTsDemux does (NanoTsRead.h).
 // ---------------------------------------------------------------------------
 
-constexpr int TS_PACKET = 188;
-constexpr int64_t kPtsWrap = int64_t(1) << 33;            // a PTS has 33 bits: it starts again after 26.5 hours
+using nanots::pesPts;
+using nanots::ptsDiff;
+using nanots::SectionAssembler;
+using nanots::TsPacket;
+
+constexpr int TS_PACKET = nanots::kPacket;
 constexpr int64_t kHeadBudget = 8 * 1024 * 1024;          // PAT, PMT and the first pictures are at the head
 constexpr size_t kMaxPes = 6 + 0xffff;                    // the largest PES whose length is given
 
@@ -731,14 +738,6 @@ long findTsAlignment(const uint8_t* d, size_t n) {
     }
     return -1;
 }
-
-struct TsPacket {
-    int pid = 0;
-    bool start = false;               // a section or PES begins in it
-    int cc = 0;                       // continuity counter
-    const uint8_t* payload = nullptr;
-    int len = 0;
-};
 
 // Calls fn(packet) for the file's packets that carry a payload, until fn returns false, `budget` bytes
 // were read (-1: all) or `abort` is set. Reads in pieces: a recording can have gigabytes. A file that
@@ -766,72 +765,11 @@ void eachPacket(int fd, int64_t budget, const std::atomic<bool>* abort, Fn&& fn)
         pos += (int64_t)nPkts * TS_PACKET;
         for (int i = 0; i < nPkts; i++) {
             const uint8_t* pkt = chunk.data() + (size_t)i * TS_PACKET;
-            if (pkt[0] != 0x47 || (pkt[1] & 0x80)) continue;   // out of step, or received with errors
-            const int afc = (pkt[3] >> 4) & 0x03;
-            if (!(afc & 0x01)) continue;                       // no payload
-            const int off = afc == 0x03 ? 5 + pkt[4] : 4;
-            if (off >= TS_PACKET) continue;
             TsPacket p;
-            p.pid = ((pkt[1] & 0x1f) << 8) | pkt[2];
-            p.start = (pkt[1] & 0x40) != 0;
-            p.cc = pkt[3] & 0x0f;
-            p.payload = pkt + off;
-            p.len = TS_PACKET - off;
+            if (!nanots::readPacket(pkt, p)) continue;
             if (!fn(p)) return;
         }
     }
-}
-
-// Section reassembler for PSI (PAT/PMT). Collects payload across TS packets
-// using payload_unit_start_indicator and the pointer_field.
-struct SectionAssembler {
-    std::vector<uint8_t> buf;
-    int expectLen = -1;  // total section length (incl. header) or -1
-
-    // Feed a TS payload. Returns a complete section in 'section' if one is ready.
-    bool feed(const uint8_t* payload, int len, bool pusi, std::vector<uint8_t>& section) {
-        const uint8_t* p = payload;
-        int remaining = len;
-        if (pusi) {
-            if (remaining < 1) return false;
-            int ptr = p[0];
-            p += 1; remaining -= 1;
-            if (ptr > remaining) ptr = remaining;
-            // Bytes before the pointer belong to a previous section; ignore for
-            // simplicity (PAT/PMT here start fresh at the pointer).
-            p += ptr; remaining -= ptr;
-            buf.clear();
-            expectLen = -1;
-        }
-        if (buf.empty() && !pusi) return false;  // waiting for a start
-        buf.insert(buf.end(), p, p + remaining);
-        if (expectLen < 0 && buf.size() >= 3) {
-            int sectionLen = ((buf[1] & 0x0f) << 8) | buf[2];
-            expectLen = sectionLen + 3;  // 3-byte prefix before section_length field count
-        }
-        if (expectLen > 0 && (int)buf.size() >= expectLen) {
-            section.assign(buf.begin(), buf.begin() + expectLen);
-            buf.clear();
-            expectLen = -1;
-            return true;
-        }
-        return false;
-    }
-};
-
-// Parse the PAT section, return the first program's PMT PID (-1 if none).
-int parsePat(const std::vector<uint8_t>& s) {
-    if (s.size() < 8 || s[0] != 0x00 || !(s[5] & 0x01)) return -1;   // table_id, current_next
-    int sectionLen = ((s[1] & 0x0f) << 8) | s[2];
-    int end = 3 + sectionLen - 4;  // minus CRC32
-    int i = 8;  // skip table_id, len, transport_stream_id(2), ver/cur(1), sec_num, last_sec_num
-    while (i + 4 <= end && i + 4 <= (int)s.size()) {
-        int programNumber = (s[i] << 8) | s[i + 1];
-        int pid = ((s[i + 2] & 0x1f) << 8) | s[i + 3];
-        i += 4;
-        if (programNumber != 0) return pid;  // network PID has program_number 0
-    }
-    return -1;
 }
 
 // What the PMT says of the program.
@@ -913,30 +851,14 @@ void findProgram(int fd, int wantPid, const std::atomic<bool>* abort, Program& p
     eachPacket(fd, kHeadBudget, abort, [&](const TsPacket& p) {
         if (p.pid == 0) {
             if (patAsm.feed(p.payload, p.len, p.start, section)) {
-                const int found = parsePat(section);
-                if (found >= 0 && found != pmtPid) { pmtPid = found; pmtAsm = SectionAssembler(); }
+                const std::vector<int> found = nanots::patPrograms(section);
+                if (!found.empty() && found[0] != pmtPid) { pmtPid = found[0]; pmtAsm = SectionAssembler(); }
             }
         } else if (p.pid == pmtPid && pmtAsm.feed(p.payload, p.len, p.start, section)) {
             parsePmt(section, wantPid, prog);
         }
         return prog.subPid < 0;
     });
-}
-
-// The PTS (90 kHz) of the PES that begins at `pes`; false when it is not one or has none.
-bool pesPts(const uint8_t* pes, size_t len, int64_t& pts) {
-    if (len < 14 || pes[0] != 0x00 || pes[1] != 0x00 || pes[2] != 0x01) return false;
-    if ((pes[6] & 0xc0) != 0x80 || !(pes[7] & 0x80) || pes[8] < 5) return false;
-    const uint8_t* p = pes + 9;
-    pts = ((int64_t)(p[0] & 0x0e) << 29) | ((int64_t)p[1] << 22) | ((int64_t)(p[2] & 0xfe) << 14) |
-          ((int64_t)p[3] << 7) | (int64_t)(p[4] >> 1);
-    return true;
-}
-
-// a - b for two PTS less than 13 hours apart, whichever side of the counter's wrap each is on.
-int64_t ptsDiff(int64_t a, int64_t b) {
-    int64_t d = (a - b) & (kPtsWrap - 1);
-    return d >= kPtsWrap / 2 ? d - kPtsWrap : d;
 }
 
 // The PTS the player calls 0 (NanoDvbSub::Zero). False when the head has none.

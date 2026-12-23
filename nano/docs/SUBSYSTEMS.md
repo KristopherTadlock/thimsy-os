@@ -70,7 +70,7 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
 
 ## Demuxers + codecs
 
-- `NanoTsDemux.cpp` / `.h`, `NanoTsDescramble.cpp` / `.h` — MPEG-TS demux + CA masking.
+- `NanoTsRead.h`, `NanoTsDemux.cpp` / `.h`, `NanoTsDescramble.cpp` / `.h` — MPEG-TS demux + CA masking.
 - `NanoAviDemux.cpp` / `.h` — RIFF/AVI container parser.
 - `NanoHls.cpp` / `.h`, `NanoIcyDemux.cpp` / `.h` — HLS fetch + raw stream demux.
 - `NanoDvbSub.cpp` / `.h`, `NanoCea608.cpp` / `.h` — subtitle/caption decoders.
