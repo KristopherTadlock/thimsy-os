@@ -117,7 +117,12 @@ public:
     // Every ~50 ms while armed(), and on input.
     Verdict tick(int64_t nowMs, const nanorescue::Snapshot& hb, const Env& env) {
         if (mLatched != Verdict::None) return Verdict::None;
-        if (!eligible(env)) return Verdict::None;
+        if (!eligible(env)) {
+            // The overlay draws nothing while the screen is off, so a summon's wait for its frame starts
+            // when the screen is on: a home raised during the sleep is no stall at the wake.
+            mSummonMs = nowMs;
+            return Verdict::None;
+        }
         // Function button held with nothing raised.
         if (env.functionHeldMs >= kHoldMs && !env.summonDuringHold && !env.showOverlay && env.systemStuck)
             return latch(Verdict::HoldNoSummon);
