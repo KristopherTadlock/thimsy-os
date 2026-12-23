@@ -1,12 +1,12 @@
 # Linux: SeedlessDS as the DS emulator
-> Part of the Linux parity plan of 2026-12-20 (plan item 17 of 21). The thimsy-os side is implemented on this branch (see "Status"); the fork side (the core's Linux platform layer and the frontend) waits for the owner's clearance to clone and push the forks.
+> Part of the Linux parity plan of 2026-12-20 (plan item 17 of 21). Implemented on both sides: thimsy-os's, and the forks' (the core's Linux platform layer and the frontend), which the package pins since 2026-12-22 (see "Status"). Device checks are owed.
 
 > **Owner decisions, 2026-12-20.** Light profile only, and SeedlessDS is the Nintendo DS default on Linux. DraStic leaves the images (plan item 3) and melonDS DS is the interim default until this item lands. Round 2 (#138): all SeedlessDS Linux code (the core's platform layer and the frontend) lives in the owner's fork, and thimsy-os only packages the build; SeedlessDS's own app screens are ported too, as plan item 21. This item replaces CU-CORES-10, which called SeedlessDS "platform-impossible".
 
 ## Status
 
-- **thimsy-os, done on this branch** (DECISIONS.md CU-SEEDLESS-LINUX-1 to -8): the definition `mods/emulators/seedlessds.json` (the only `nds` default; DraStic's default removed), the schema's and NanoEmuDefs' `seedlessds` BIOS slot, the BIOS worker's Linux folder, the EmulatorPaths seam's `seedlessDataDir()` and `dsLayoutPlaces()` (firmware: the gathering `NanoDsLayoutApply.cpp` did, moved verbatim; Linux: `platform/linux/DsLayoutPlaces.cpp` and `EmulatorPaths.cpp`'s `dsLayoutPlacesFor`; host: nothing), `ReaderPaths::seedlessData` and the Button Map reader's SDL translation by position, the Linux hotkey profile through the new `provision_paths` key, the Buildroot package (pending its fork pin) and its feature fragment, the golden layout table, and the host tests for each case. Docs: DECISIONS, PARITY (PA-212 rewritten, PA-270 to PA-273), FEATURE-GAPS Q-14, Q-23a, Q-23b, TODO.md device checks.
-- **Left for the fork work** (needs the owner's clearance; this machine has no clone of either fork and its rules allow no download): the core's Linux platform layer (Ordered implementation, part 1), the frontend and its tests (part 2), then the pin in `linux/package/seedlessds/seedlessds.mk` (`SEEDLESSDS_VERSION = TODO` today, so `lint_packages.py` reports the package pending and an image build cannot fetch it: until the pin, an image leaves `features/seedlessds.fragment` out and puts the `melondsds` default back, TODO.md).
+- **thimsy-os, done on this branch** (DECISIONS.md CU-SEEDLESS-LINUX-1 to -8): the definition `mods/emulators/seedlessds.json` (the only `nds` default; DraStic's default removed), the schema's and NanoEmuDefs' `seedlessds` BIOS slot, the BIOS worker's Linux folder, the EmulatorPaths seam's `seedlessDataDir()` and `dsLayoutPlaces()` (firmware: the gathering `NanoDsLayoutApply.cpp` did, moved verbatim; Linux: `platform/linux/DsLayoutPlaces.cpp` and `EmulatorPaths.cpp`'s `dsLayoutPlacesFor`; host: nothing), `ReaderPaths::seedlessData` and the Button Map reader's SDL translation by position, the Linux hotkey profile through the new `provision_paths` key, the Buildroot package and its feature fragment, the golden layout table, and the host tests for each case. Docs: DECISIONS, PARITY (PA-212 rewritten, PA-270 to PA-273), FEATURE-GAPS Q-14, Q-23a, Q-23b, TODO.md device checks.
+- **The fork work, done 2026-12-22:** the core's Linux platform layer (`KristopherTadlock/SeedlessDS-Core`, branch `linux/platform-layer`, 0a951ef2) and the frontend with its tests (`KristopherTadlock/SeedlessDS`, branch `linux/frontend`, 00e46d75), each an open pull request in its fork. `linux/package/seedlessds` pins them (CU-SEEDLESS-PIN-1) and Buildroot builds the package (CU-SEEDLESS-PIN-2).
 - **Done when it landed (batch parity-3):** parity-03's interim `{"system": "nds", "core": "melondsds"}` is out of `retroarch.json` (the core stays a pick), and #124's deletion of `drastic.json` stands.
 - **Open:** question 2 (where the core's platform layer is based). Save states across platforms are settled by OA-53 and OA-55 (CU-SEEDLESS-LINUX-5): no owner question.
 
@@ -135,7 +135,7 @@ Files: `linux/CMakeLists.txt` (installs `/usr/bin/seedlessds` and `/usr/share/se
 - Plan item 11 (#132, Button Map for standalones): same `ReaderPaths` area; no overlap in readers.
 - Plan item 6 (hide rows with no backend): the DraStic folder rows stay hidden; SeedlessDS adds none.
 - Plan item 21 (SeedlessDS screens): builds on this item's frontend and package; this item lands first.
-- The fork work (parts 1 and 2) merges in the forks before the package pins its commit.
+- The fork work (parts 1 and 2). The package pins the heads of the forks' open pull requests, so those merge without squashing or rebasing (CU-SEEDLESS-PIN-1).
 
 ## Risks
 
@@ -178,9 +178,9 @@ Files: `linux/CMakeLists.txt` (installs `/usr/bin/seedlessds` and `/usr/share/se
 
 ## Acceptance criteria
 
-- [ ] SeedlessDS-Core builds `SEEDLESS_PLATFORM=linux` with no Android symbol; Android's build is unchanged.
-- [ ] The app fork has `linux/` and its `core` submodule points at `KristopherTadlock/SeedlessDS-Core`; its Linux job builds and runs `linux/tests`.
-- [ ] thimsy-os has `linux/package/seedlessds` pinned to one app fork commit, and no SeedlessDS source; every source is a pinned download kept by `legal-info`. (Recipe done; pin pending.)
+- [x] SeedlessDS-Core builds `SEEDLESS_PLATFORM=linux` with no Android symbol; Android's build is unchanged. (The fork's CI.)
+- [x] The app fork has `linux/` and its `core` submodule points at `KristopherTadlock/SeedlessDS-Core`; its Linux job builds and runs `linux/tests`.
+- [x] thimsy-os has `linux/package/seedlessds` pinned to one app fork commit, and no SeedlessDS source; every source is a pinned download kept by `legal-info`. (Pinned to 00e46d75.)
 - [x] `seedlessds.json` is the only `nds` default; `retroarch.json` has no `melondsds` default.
 - [x] The Linux hotkey profile, reader paths and DS layout use `/storage/.config/seedlessds`; no `/data/data/com.seedlessds.app` literal is read on Linux.
 - [x] DECISIONS supersedes CU-CORES-10 with CU-SEEDLESS-LINUX entries; PA-212, Q-14 and Q-23a updated.

@@ -1,21 +1,59 @@
-# TODO(G10): the hashes are filled in at the first download, which is not
-# allowed now: the fork's first Linux release (item 14) publishes the tarball
-# and SHA256SUMS. With BR2_DOWNLOAD_FORCE_CHECK_HASHES the build refuses these
-# files until then, and linux/tools/lint_packages.py reports the package as
-# pending. One line per file:
-# sha256  <hash>  joey64-0.2.18-linux-aarch64.tar.gz
-# sha256  <hash>  joey64-0.2.18-source.tar.gz
-# sha256  <hash>  share/joey64/licenses/joey64.txt
-# sha256  <hash>  share/joey64/licenses/gpl-3.0.txt
-# sha256  <hash>  share/joey64/licenses/gpl-2.0.txt
-# sha256  <hash>  share/joey64/licenses/mupen64plus.txt
-# sha256  <hash>  share/joey64/licenses/gliden64.txt
-# sha256  <hash>  share/joey64/licenses/parallel-rdp.txt
-# sha256  <hash>  share/joey64/licenses/apache-2.0.txt
-# sha256  <hash>  share/joey64/licenses/mpl-2.0.txt
-# sha256  <hash>  share/joey64/licenses/librashader.txt
-# sha256  <hash>  share/joey64/licenses/vosk.txt
-# sha256  <hash>  share/joey64/licenses/miniupnpc.txt
-# sha256  <hash>  share/joey64/licenses/libnatpmp.txt
-# sha256  <hash>  share/joey64/licenses/zlib.txt
-# sha256  <hash>  share/joey64/SOURCE.txt
+# The fork's release v0.2.18-linux1 (KristopherTadlock/Joey64 at
+# 8fdec0f51a5a93cc24801b57d833e1e2e8437c6e), hashed from the release's own
+# files on 2026-12-22, as a draft and again once it was published (its
+# SHA256SUMS and GitHub's digests agree).
+sha256  675a9ac04d342dfb0379db974be0fc6fa16c984a34379845e3439772c945eb38  joey64-0.2.18-linux1-linux-aarch64.tar.gz
+# The core's source, attached to the same release (SOURCE.txt's offer).
+sha256  7c6a7998bee77e1ed43a9f1f8610643615a83125a565ebc13bc9e2c8ed9ef7c0  joey64-core-959868eb5ff73ad9c86ec83a48eded1aa454a0f4-source.tar.gz
+# OpenJDK's source for the trimmed runtime in jre/: Temurin 21.0.13.1+2, from
+# the hash Adoptium publishes beside it (GitHub's digest of the file agrees).
+sha256  427e3eaec042f61c93258b5a42c86f3ddbad45a2ba95132dd4a3e3c07414bc8c  OpenJDK21U-jdk-sources_21.0.13.1_2.tar.gz
+# The fork's source at the tag, as Buildroot's github helper downloads it.
+sha256  112bdfd037bfa26d154469be86b0e35cdec587b96d5f542e2660e95325117a00  joey64-0.2.18-linux1-source.tar.gz
+# Every licence text in the tarball, and its source offer.
+sha256  b72ba911aec07eb5135c7eb129c31d3481daee1f9976fae92edabb8f113d205e  share/joey64/licenses/joey64.txt
+sha256  96fbec97fbc35cbc9334de113e8b3d0770731ee1b8aba6c4f8ab2511edc0a25c  share/joey64/licenses/androidx.txt
+sha256  c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4  share/joey64/licenses/apache-2.0.txt
+sha256  7ea444209892a020b6caa20f5b9d29bbb403e8633cf48efafb4beac20faeea7d  share/joey64/licenses/apache-commons.txt
+sha256  45b04b90802a907e78747ced938184bc6b1f8c5ecf0efa28269165e3b214b8d3  share/joey64/licenses/ares.txt
+sha256  4ae5ad28b3ac5288704274cd52f88550d46f05226ac9b7cafb2b9bf6ab3e1d09  share/joey64/licenses/compose-multiplatform.txt
+sha256  24b0dd079016170bf2ec3222c1b19fd247cce4cbc1dda8676d433c60a81a86f1  share/joey64/licenses/cxd4.txt
+sha256  c528176f3281324b4706503db63381ebc03922a5c4f82c249db212c22b7a6d53  share/joey64/licenses/gliden64.txt
+sha256  8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643  share/joey64/licenses/gpl-2.0.txt
+sha256  3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986  share/joey64/licenses/gpl-3.0.txt
+sha256  a853c2ffec17057872340eee242ae4d96cbf2b520ae27d903e1b2fef1a5f9d1c  share/joey64/licenses/lgpl-3.0.txt
+sha256  04df2842dbe937e549bacf50d4b7a30cd7d3cc986a534d9a9ab91a9c34445c9d  share/joey64/licenses/libnatpmp.txt
+sha256  52220ea54844daa81ad0a80f24a1c330e7adfd9e5ad0b7c446bf2561ef472923  share/joey64/licenses/libpng.txt
+sha256  7842679be540335b064c27f60c29e8864cc9337106c7423de6a9ec3ebd63f136  share/joey64/licenses/librashader.txt
+sha256  380387afde0e54cd53c42bb0baeb243cda038c8eada5e39501ce0b8906c620de  share/joey64/licenses/libretro-common.txt
+sha256  72f3d9b09727fcf0835d69c8100f064db7eb38f7c004cc38869456ec932103b6  share/joey64/licenses/libretro-database.txt
+sha256  ced01fd45c153b0c6b0d8fc3ae597de6ffdefcb9302ec3a2a9125920740d7b6c  share/joey64/licenses/lightning.txt
+sha256  773b553db1a0170b2bfd84e43026c75fb74bdba44026540150defd3e9e10b092  share/joey64/licenses/lz4.txt
+sha256  27614f2e2b62705e40e3c8c974e81c031dc6b228065211f7d4e18aac671adf9c  share/joey64/licenses/lzma-sdk.txt
+sha256  f5b8643e0cfba7b86e5cba5ce11e3fc4d8de1a303f4759f29e2c2a9fdd016ece  share/joey64/licenses/miniupnpc.txt
+sha256  69c15395f33bc9ce8e1d8b6cef42b7e49cdec4c6f5233d4b9cfc4bfa335f97f9  share/joey64/licenses/mpl-2.0.txt
+sha256  89fcd852796e21c1cca18df77fb98b89810e71fc3eb1a78e19bf2a2b011eb1a1  share/joey64/licenses/mupen64plus.txt
+sha256  8349cc6b4f8255c9e9845a01a2c10a3087d16aa2a4d65b35d3125769fa36f2f4  share/joey64/licenses/noto-cjk.txt
+sha256  1dda6bcad9946b3598b15d21cbd42e7a980bb816af7a7f604c9895ae9f0a3819  share/joey64/licenses/okio.txt
+sha256  aa50f8c25d2fe5bad5a33c797c6b515fb695885e0e0b6933a4458d93136ea35b  share/joey64/licenses/openjdk.txt
+sha256  a59282fb9dd27622de345403bef70987b37a8deff6f845e707b077627f570ecc  share/joey64/licenses/org-json.txt
+sha256  20e7ec2bd2eaff06a2537c702107a759ef1161d239a8ef7755e1a02fad94f17b  share/joey64/licenses/parallel-rdp.txt
+sha256  61586805ce49cec5de00e788f53812bf72c3d78947677730c202d7cdc014271e  share/joey64/licenses/parallel-rsp.txt
+sha256  70d542b251f1b03cc80d1e0644f0012aa6af92a7169f6316ee3823e45e2b94e0  share/joey64/licenses/protobuf.txt
+sha256  aab69c3d88f6c0e7a4713feea37e199c5e2fc5b6c7aee650f874a6c26433ac22  share/joey64/licenses/rcheevos.txt
+sha256  e970a8b2dc262d445acc93bcec4f2e0de83899cbf19668167f49087d1c2e1dab  share/joey64/licenses/retroarch-autoconfig.txt
+sha256  0249b8aec9d5151aecd2934a77ffbcaacd614f9e47f9db42709fece6bbd63589  share/joey64/licenses/rmg.txt
+sha256  ca7bda6706925c1aa61dd9566482215989aec4fe6093654c92296a747d30f2e6  share/joey64/licenses/rsp-hle.txt
+sha256  472cbe7c25441df63e9c7864b43eb3c0f4b3df950c66a76224e6cfe1eae843fb  share/joey64/licenses/rubik-ofl.txt
+sha256  43b56793cb838d3b64cbd531ad286a5523b367c103a0fa7e15691971e09e6d48  share/joey64/licenses/sdl-gamecontrollerdb.txt
+sha256  c4c126dae9dd3977477af907a791f2f83006c7ffbb99e3492629e272ab8283c5  share/joey64/licenses/sdl2.txt
+sha256  394c91aa0f14ab239bd5a37dfa026cda236aff7a299e90b91c813e38ea35e258  share/joey64/licenses/skiko.txt
+sha256  3a8522678e17483b17b1b51d7c2c40510d5c8e5a8a69a95763f90833e5e89071  share/joey64/licenses/slf4j.txt
+sha256  29725e84e899ca0b15e3eb03e901a0113e84528202ce8612f3be2997bc400ede  share/joey64/licenses/sqlite-jdbc.txt
+sha256  0c74a638177030fae44e0a5be0de51f4ee75e80ef2a5f6a577b1a1169902aff5  share/joey64/licenses/tabler-icons.txt
+sha256  cf7d9734c347bc8a373c32945dbcf6d371dd4b9695fe67720eaf1e1f4d14aa4e  share/joey64/licenses/vosk.txt
+sha256  b9aa730d2ff716520a553f0949a78fd8d1709dcbaf89ff5a197018c06ba4a6d7  share/joey64/licenses/xxhash.txt
+sha256  7af765e234ced2ccc3192b6a4bb3fbb9aa21c29df089e1bad6444b4f5fc17358  share/joey64/licenses/xz-java.txt
+sha256  108bf9853fc8aa87af01b66bc5f8cbf32917524dc942e8d0312e87bab3fda42c  share/joey64/licenses/zlib.txt
+sha256  237a91ceb06239a8a195a79440aa01337743bd7cc15fd9345f4f5de0106cb67c  share/joey64/licenses/zstd.txt
+sha256  95b235c9376131058c8d7b3c7b49bc53034cca69e9e6bfbfde0cd2fe25e52223  share/joey64/SOURCE.txt

@@ -1,13 +1,14 @@
-"""The YabaSanshiro 2 Linux frontend's settings parser (tools/yabasanshiro2/linux),
-compiled and run on the host: the header is pure so no SDL or core is needed."""
+"""The YabaSanshiro 2 Linux frontend's settings parser and player rule (tools/yabasanshiro2/linux),
+compiled and run on the host: the headers are pure so no SDL or core is needed."""
 import os
+import re
 import shutil
 import subprocess
 import tempfile
 
 from tests import util
 
-HEADER = os.path.join(util.ROOT, "tools/yabasanshiro2/linux/yaba_linux_config.h")
+FRONTEND = os.path.join(util.ROOT, "tools/yabasanshiro2/linux")
 
 MAIN = r'''
 #include <cassert>
@@ -93,19 +94,118 @@ int main() {
 '''
 
 
-class YabaSanshiro2LinuxConfig(util.TestCase):
-    def test_settings_parser(self):
+# Players follow their device (patch 0012's rule on Linux; build 8).
+PLAYERS_MAIN = r'''
+#include <cassert>
+#include "yaba_linux_players.h"
+// The ports' pads as ids, given the pads and the ids the ports had.
+struct Got { int one, two; };
+static Got assign(const std::vector<YabaPad>& pads, int one = -1, int two = -1) {
+    const int current[kYabaPlayers] = {one, two};
+    int out[kYabaPlayers];
+    yabaAssignPads(pads, current, out);
+    return {out[0] < 0 ? -1 : pads[out[0]].id, out[1] < 0 ? -1 : pads[out[1]].id};
+}
+static bool is(Got g, int one, int two) { return g.one == one && g.two == two; }
+int main() {
+    assert(yabaPlayerFromPhys("thimsy-padd/p1\n") == 1);
+    assert(yabaPlayerFromPhys("thimsy-padd/p1") == 1);
+    assert(yabaPlayerFromPhys("thimsy-padd/p2/usb-xhci-hcd.0.auto-1/input0\n") == 2);
+    assert(yabaPlayerFromPhys("thimsy-padd/p12/x/usb-1/input0") == 12);
+    assert(yabaPlayerFromPhys("thimsy-padd/keys") == 0);
+    assert(yabaPlayerFromPhys("thimsy-padd/p") == 0);
+    assert(yabaPlayerFromPhys("thimsy-padd/p2x") == 0);
+    assert(yabaPlayerFromPhys("usb-xhci-hcd.0.auto-1/input0") == 0);
+    assert(yabaPlayerFromPhys("") == 0);
+    assert(yabaPhysFile("/dev/input/event5") == "/sys/class/input/event5/device/phys");
+    assert(yabaPhysFile("/dev/input/js0") == "/sys/class/input/js0/device/phys");
+    assert(yabaPhysFile("/dev/hidraw0").empty() && yabaPhysFile("").empty());
+    assert(yabaPhysFile("/dev/input/").empty() && yabaPhysFile("/dev/input/../x").empty());
+
+    // padd's numbers decide, not the order the pads came in.
+    assert(is(assign({{10, 1}}), 10, -1));
+    assert(is(assign({{11, 2}, {10, 1}}), 10, 11));
+    // Extra pads drive nobody: padd's player 3 and up, or a device padd did not make.
+    assert(is(assign({{12, 3}, {10, 1}, {13, 4}, {14, 0}}), 10, -1));
+    // Player 2 joins mid-game, leaves (player 3 does not take the place) and is back as a new device.
+    assert(is(assign({{10, 1}, {12, 3}, {11, 2}}, 10, -1), 10, 11));
+    assert(is(assign({{10, 1}, {12, 3}}, 10, 11), 10, -1));
+    assert(is(assign({{10, 1}, {12, 3}, {15, 2}}, 10, -1), 10, 15));
+    // Two pads swapped in External Controllers: padd makes both again with their new numbers.
+    assert(is(assign({{10, 1}, {21, 3}, {22, 2}}, 10, 11), 10, 22));
+    // Player 1's pad missing: the first pad that is not player 2's, until its own is back.
+    assert(is(assign({{11, 2}, {12, 3}, {13, 4}}, 10, 11), 12, 11));
+    assert(is(assign({{11, 2}, {14, 0}}), 14, 11));
+    assert(is(assign({{11, 2}}), -1, 11));
+    assert(is(assign({{11, 2}, {12, 3}, {16, 1}}, 12, 11), 16, 11));
+    // padd not running: the pads in order, and a pad keeps the port it has.
+    assert(is(assign({}), -1, -1));
+    assert(is(assign({{1, 0}, {2, 0}, {3, 0}}), 1, 2));
+    assert(is(assign({{2, 0}}, 1, 2), -1, 2));
+    assert(is(assign({{2, 0}, {4, 0}}, -1, 2), 4, 2));
+    assert(is(assign({{1, 0}, {3, 0}}, 1, 2), 1, 3));
+    return 0;
+}
+'''
+
+
+class YabaSanshiro2Linux(util.TestCase):
+    def compile_and_run(self, source):
         cxx = shutil.which("c++") or shutil.which("g++")
         if not cxx:
             self.skipTest("no C++ compiler")
         with tempfile.TemporaryDirectory() as td:
             src = os.path.join(td, "main.cpp")
             with open(src, "w", encoding="utf-8") as f:
-                f.write(MAIN)
+                f.write(source)
             exe = os.path.join(td, "cfg_test")
             built = subprocess.run([cxx, "-std=c++17", "-Wall", "-Wextra", "-Werror",
-                                    "-I" + os.path.dirname(HEADER), src, "-o", exe],
+                                    "-I" + FRONTEND, src, "-o", exe],
                                    capture_output=True, text=True)
             self.assertEqual(built.returncode, 0, built.stderr)
             ran = subprocess.run([exe], capture_output=True, text=True)
             self.assertEqual(ran.returncode, 0, ran.stderr)
+
+    def test_settings_parser(self):
+        self.compile_and_run(MAIN)
+
+    def test_players_follow_their_device(self):
+        self.compile_and_run(PLAYERS_MAIN)
+
+    def test_the_player_phys_is_padds(self):
+        """The frontend's copy of the prefix is libthimsy's padd_protocol.h one and playerPhys's "p<N>"."""
+        header = util.slurp(os.path.join(FRONTEND, "yaba_linux_players.h"), text=True)
+        copy = re.search(r'kYabaPlayerPhys\[\] = "([^"]*)"', header).group(1)
+        protocol = util.slurp(os.path.join(util.ROOT, "libthimsy/include/thimsy/padd_protocol.h"), text=True)
+        prefix = re.search(r'kPhysPrefix = "([^"]*)"', protocol).group(1)
+        self.assertEqual(copy, prefix + "p")
+        padclass = util.slurp(os.path.join(util.ROOT, "linux/src/thimsy-padd/src/core/PadClass.cpp"), text=True)
+        self.assertRegex(padclass, r'std::string playerPhys\(int player\) \{ return '
+                                   r'std::string\(kPhysPrefix\) \+ "p" \+ std::to_string\(player\); \}')
+
+    def test_the_frontend_plays_the_rule(self):
+        """main.cpp reads the ports through yabaAssignPads at the start and at each pad event, and lets a
+        port's held buttons go before its pad is closed."""
+        main = util.slurp(os.path.join(FRONTEND, "main.cpp"), text=True)
+        self.assertIn("ev.type == SDL_JOYDEVICEADDED || ev.type == SDL_JOYDEVICEREMOVED", main)
+        self.assertIn("if (pads_changed) updatePads();", main)
+        self.assertIn("yabaAssignPads(pads, current, next);", main)
+        close = main[main.index("void closePort(int p) {"):]
+        close = close[:close.index("\n}")]
+        self.assertLess(close.index("PerKeyUp("), close.index("SDL_GameControllerClose("))
+        self.assertEqual(main.count("SDL_GameControllerOpen("), 1)
+        self.assertEqual(main.count("SDL_GameControllerClose("), 1)
+
+    def test_one_thread_has_the_window(self):
+        """The drawing thread has the window; this one keeps the shared context with no surface, and a
+        resize takes the window back and gives it up again (CU-YABA8-LINUX-2)."""
+        main = util.slurp(os.path.join(FRONTEND, "main.cpp"), text=True)
+        self.assertIn("SDL_GL_MakeCurrent(nullptr, g_sub_ctx)", main)
+        self.assertNotIn("SDL_GL_MakeCurrent(g_window, g_sub_ctx)", main)
+        self.assertEqual(main.count("VIDOGL.Resize("), 1)
+        body = main[main.index("void resizeCore("):]
+        body = body[:body.index("\n}")]
+        steps = ["SDL_GL_MakeCurrent(g_window, nullptr)", "VdpRevoke();", "YuiUseOGLOnThisThread();",
+                 "OSDChangeCore(", "VIDOGL.Resize(", "VdpResume();", "YuiRevokeOGLOnThisThread();"]
+        at = [body.index(s) for s in steps]
+        self.assertEqual(at, sorted(at))

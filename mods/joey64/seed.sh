@@ -27,10 +27,11 @@ joey64_varint() {
     fi
 }
 
-# One DataStore preference: joey64_pb_put KEY bool|str|set VALUE (the value of a bool is ignored: true).
+# One DataStore preference: joey64_pb_put KEY bool|str|set VALUE (the value of a bool is ignored: true; it may
+# be left out, also under the `set -u` Linux's joey64-run runs with).
 # A map entry is field 1 of the file: its key (field 1) and its Value (field 2).
 joey64_pb_put() {
-    local key=$1 kind=$2 s=$3 n vs inner=0 body
+    local key=$1 kind=$2 s=${3-} n vs inner=0 body
     n=${#s}
     case $kind in
         bool) vs=2 ;;
@@ -50,7 +51,8 @@ joey64_pb_put() {
 }
 
 # One N64 player on a device, by position (A on the bottom button, B on the left, Z on L2, the C buttons on the
-# right stick): joey64_player DEVICE_JSON [,] (the comma of every player but the last).
+# right stick): joey64_player DEVICE_JSON [,] (the comma of every player but the last, which may be left out under
+# `set -u` too).
 joey64_player() {
     cat <<PLAYER
   {
@@ -61,7 +63,7 @@ joey64_player() {
     "CUp": "a14-", "CDown": "a14+", "CLeft": "a11-", "CRight": "a11+"
    },
    "stick": "LeftStick"
-  }$2
+  }${2-}
 PLAYER
 }
 
@@ -72,8 +74,8 @@ PLAYER
 # PLAYERS is what players the build has:
 #   slots    players 1-4 on Thimsy Players 1-4 by descriptor (player_slots_plan.md section 15.7), and
 #            connecting.json asking Never: Android, whose gammapad has those devices.
-#   builtin  player 1 on the built-in pad, the other three and the question left to Joey64: Linux, until
-#            thimsy-padd has a fixed device for each player (docs/linux/DECISIONS.md CU-SYNC57-6).
+#   builtin  player 1 on the built-in pad, the other three and the question left to Joey64: Linux, until its seed
+#            binds thimsy-padd's players 1-4 too (docs/linux/DECISIONS.md CU-PADSLOTS-8 item 5).
 joey64_controls() {
     local dir=$1 players=$2 wrote_all=0
     if [ ! -e "$dir/all.json" ]; then

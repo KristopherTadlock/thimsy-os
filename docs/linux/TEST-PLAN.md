@@ -552,17 +552,17 @@ Round 2 (2026-12-14):
 - [ ] Phase 0, Mupen64Plus: `--configdir`, `--datadir` and `--plugindir` as in the definition; saves in `/storage/.local/share/mupen64plus/save`; a SIGTERM writes the cartridge save (else `close.step` becomes `key` with `KEY_ESC`); GLideN64 and Rice both draw on Panfrost.
 - [ ] Build check (CU-CORES-12, -13): Flycast and Mupen64Plus build against thimsy-sdl2 (Thimsy's SDL2, which `features/sdl.fragment` selects in every tier; their own SDL2 lines were dropped at the wave 3 merge, CU-WAVE3-5) and open a window on KMSDRM; the image has `/usr/lib/libretro/doublecherrygb_libretro.so` and `/usr/share/libretro/info/doublecherrygb_libretro.info` as links to the files with the capitals.
 
-### YABA2-LINUX: YabaSanshiro 2 on Linux, the Saturn default (CU-YABA2-LINUX-1): written, host-tested, not built
+### YABA2-LINUX: YabaSanshiro 2 on Linux, the Saturn default (CU-YABA2-LINUX-1): written, host-tested, built by Buildroot (2026-12-22); no device yet
 
-- [ ] The first Buildroot build of `linux/package/yabasanshiro2`: the CMake option names, the aarch64 devMiyax dynarec, libchdr redirected to the pinned archive, the `external_zlib` project kept out of `all` (`EXCLUDE_FROM_ALL TRUE`), and the patch hook's series-name check.
-- [ ] Async rendering's second GL context on KMSDRM: `YuiRevokeOGLOnThisThread` makes the shared sub-context current on the window surface; check that the render thread's `YuiUseOGLOnThisThread` then gets the main context without `EGL_BAD_ACCESS`, else release instead (`SDL_GL_MakeCurrent(window, NULL)`).
+- [x] The first Buildroot build of `linux/package/yabasanshiro2` (CU-YABA8-LINUX-3).
+- [ ] Async rendering's second GL context on KMSDRM: the frontend keeps the shared context with no surface while the drawing thread has the window (`YuiRevokeOGLOnThisThread`, CU-YABA8-LINUX-2; works on X11 with Mesa). On the device the log must not have "the shared context without a surface" (the driver lacks surfaceless contexts; the frontend then releases the context, and what this thread asks of GL is lost), and a game must show a picture and survive a window size change.
 - [ ] F8 closes the game and flushes backup RAM (`YabFlushBackups`), Close from the Quick Menu sends F8, and F2/F4/F6 save, load and fast-forward; fast forward's swap interval 0 is taken or the core's throttle holds.
 - [ ] Sound through SDL on ALSA/dmix, the custom shader (filter 7 with `custom_shader=`), and square-screen centring on the ARC-D.
 - [ ] The pad: every Saturn button by position through padd, and an edit of `keymap_v2.json` (A and B swapped) taking effect at the next start and shown the same by the Button Map.
 - [ ] A BIOS installed by Setup's BIOS installer is the one the game boots with (`bios=` in `yabasanshiro2.ini`), and `bios=builtin` chosen by hand stays.
 - [ ] The default: a Saturn game on a fresh card starts in YabaSanshiro 2 and shows its first frame, on a light family (RK3566) and on a strong one (RK3588 or the Snapdragon 865 class); its speed on each.
 - [ ] After eleven F2 presses in one game `states/<game code>/` holds 10 states, F4 loads the newest, and another game's folder is unchanged (CU-GROUP-SYNC54-INSTALLER-8).
-- [ ] A pad connected while a game runs plays (pull request #155).
+- [ ] Players follow their device (build 8, CU-YABA8-LINUX-1), in a two-player game with Merge Controllers on and then off: the built-in controls are player 1; padd's player 2 pad connected mid-game plays player 2 at once; unplugged while it holds a direction and a button, both are let go; plugged in again it is player 2 again; padd's player 3 drives nobody; two pads swapped in External Controllers swap in the game. The log names each player's pad (`yabasanshiro2: player 2: ...`).
 
 ### Non-root Nano on Linux and Android (nonroot_nano_plan.md): Linux L1 to L3 built (W40-D14a to -D14c, 2026-12-12); the device checks next (follows OA-14, 2026-11-26)
 
