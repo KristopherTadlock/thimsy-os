@@ -39,6 +39,7 @@
 // NanoMenuInput.cpp: the request is read only when its serial changes.
 extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 
+#include <android-base/properties.h>
 #include <cutils/properties.h>
 #include <log/log.h>
 #include <utils/SystemClock.h>

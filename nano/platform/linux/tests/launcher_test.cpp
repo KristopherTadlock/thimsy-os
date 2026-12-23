@@ -2473,6 +2473,11 @@ TEST_F(LauncherTest, TheSwitchWaitsForTheSessionsOwnAnswer) {
     script("exit 0\n");
     options.start = nanolinux::launcher::Start::HandOff;
     options.sessionRequest = nullptr;
+    // The control keys' own request writer: an earlier test's installPlatform() left one that writes nothing.
+    nanolinux::controlkeys::Handlers handlers;
+    handlers.launch = [](const nanolinux::controlkeys::LaunchRequest&) {};
+    handlers.runHook = [](const std::string&) {};
+    nanolinux::controlkeys::install(handlers);
     std::vector<std::string> stageVerbs;
     options.stageVerb = [&](const std::string& v) { stageVerbs.push_back(v); return true; };
     std::unique_ptr<LinuxLauncher> l = make();
