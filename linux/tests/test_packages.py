@@ -1931,6 +1931,35 @@ class AllowlistParsing(unittest.TestCase):
             code, _, err = quiet(aa.main, ["install", "--list", str(tmp / "list"), str(tmp / "src"), str(tmp / "d")])
             self.assertEqual((code, sorted(p.name for p in (tmp / "d").iterdir())), (0, want), err)
 
+    def test_no_assets_is_an_error(self):
+        """A SRC that is missing or empty must stop the build, not make an image without Nano's assets."""
+        tmp = Path(tempfile.mkdtemp(prefix="thimsy-assets-"))
+        self.addCleanup(shutil.rmtree, str(tmp), True)
+        (tmp / "list").write_text("keep\t**/*\tx\n", encoding="utf-8")
+        (tmp / "empty" / ".thimsy-licences").mkdir(parents=True)
+        (tmp / "empty" / ".thimsy-licences" / "NOTICE").write_text("x", encoding="utf-8")
+        for cmd in ("install", "filter"):
+            for src in ("missing", "empty"):
+                code, _, err = quiet(aa.main, [cmd, "--list", str(tmp / "list"), str(tmp / src),
+                                               str(tmp / (cmd + src))])
+                self.assertEqual(code, 1, (cmd, src))
+                self.assertIn("no assets in", err)
+
+    def test_buildroots_own_files_stay_out_of_the_image(self):
+        """SRC is the package's build folder: Buildroot keeps its stamps there and, while the install
+        runs, .files-list.before, a list of the whole image with times and inode numbers."""
+        tmp = Path(tempfile.mkdtemp(prefix="thimsy-assets-"))
+        self.addCleanup(shutil.rmtree, str(tmp), True)
+        (tmp / "list").write_text("keep\t**/*\tx\n", encoding="utf-8")
+        for name in (".stamp_built", ".files-list.before", ".files-list.txt", "nano_xmb/a.png", "theme/.keep"):
+            p = tmp / "src" / name
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(name, encoding="utf-8")
+        code, _, err = quiet(aa.main, ["install", "--list", str(tmp / "list"), str(tmp / "src"), str(tmp / "d")])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(sorted(p.relative_to(tmp / "d").as_posix() for p in (tmp / "d").rglob("*") if p.is_file()),
+                         ["nano_xmb/a.png", "theme/.keep"])
+
     def test_install_refuses_symlinks(self):
         tmp = Path(tempfile.mkdtemp(prefix="thimsy-assets-"))
         self.addCleanup(shutil.rmtree, str(tmp), True)
