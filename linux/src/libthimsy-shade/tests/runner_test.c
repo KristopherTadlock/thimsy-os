@@ -28,6 +28,9 @@
  *   as passes:N).
  * - S2: a y-up source and framebuffer 0, with the last pass drawn straight in or through its own
  *   target; the picture comes out the right way up.
+ * - Path S2's surroundings: blend, scissor, culling, depth, stencil, a closed colour mask, a vertex array
+ *   and a buffer left set by the game; a chain made in a second context that shares this one's objects,
+ *   with its bundle freed before it runs; and ts_chain_forget for a chain whose context is gone.
  * - Bundle format 2 through the shared runner (nano/shade/gl, SHADE-CHAIN; slang-global-shaders.md
  *   12.4 on llvmpipe, with small presets written here: the corpus presets against RetroArch's own
  *   output wait for the build window): the bind table (a param's value, FrameCount with mod, OutputSize of an
@@ -92,31 +95,61 @@ static const char kF1Where[] = F1_VERTEX "void main() { TS_FRAG_COLOR = vec4(ste
 static const char kF1Mirror[] = F1_VERTEX "uniform sampler2D Source;\n"
                                           "void main() { TS_FRAG_COLOR = TS_TEX(Source, vec2(1.0 - vTex.x, vTex.y)); }\n#endif\n";
 
-static int egl_up(EGLDisplay* dpy_out) {
+static EGLDisplay s_dpy = EGL_NO_DISPLAY;
+static EGLConfig s_cfg;
+static EGLSurface s_surf = EGL_NO_SURFACE; /* the window's stand-in: framebuffer 0 */
+static EGLContext s_ctx = EGL_NO_CONTEXT;  /* the context the tests run in */
+
+static EGLContext make_context(EGLContext share) {
+    static const EGLint kContext[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
+    return eglCreateContext(s_dpy, s_cfg, share, kContext);
+}
+
+static EGLSurface make_surface(void) {
+    static const EGLint kPbuffer[] = {EGL_WIDTH, WIN_W, EGL_HEIGHT, WIN_H, EGL_NONE};
+    return eglCreatePbufferSurface(s_dpy, s_cfg, kPbuffer);
+}
+
+static int egl_up(void) {
     PFNEGLGETPLATFORMDISPLAYEXTPROC get_platform_display =
         (PFNEGLGETPLATFORMDISPLAYEXTPROC)eglGetProcAddress("eglGetPlatformDisplayEXT");
-    EGLDisplay dpy = EGL_NO_DISPLAY;
-    EGLConfig cfg;
     EGLint n = 0;
-    EGLSurface surf;
-    EGLContext ctx;
     static const EGLint kConfig[] = {EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
                                      EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8,
                                      EGL_NONE};
-    static const EGLint kPbuffer[] = {EGL_WIDTH, WIN_W, EGL_HEIGHT, WIN_H, EGL_NONE};
-    static const EGLint kContext[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
-    if (get_platform_display) dpy = get_platform_display(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, NULL);
-    if (dpy == EGL_NO_DISPLAY) dpy = eglGetDisplay(EGL_DEFAULT_DISPLAY);
-    if (dpy == EGL_NO_DISPLAY || !eglInitialize(dpy, NULL, NULL)) return 0;
+    if (get_platform_display) s_dpy = get_platform_display(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, NULL);
+    if (s_dpy == EGL_NO_DISPLAY) s_dpy = eglGetDisplay(EGL_DEFAULT_DISPLAY);
+    if (s_dpy == EGL_NO_DISPLAY || !eglInitialize(s_dpy, NULL, NULL)) return 0;
     if (!eglBindAPI(EGL_OPENGL_ES_API)) return 0;
-    if (!eglChooseConfig(dpy, kConfig, &cfg, 1, &n) || n < 1) return 0;
-    surf = eglCreatePbufferSurface(dpy, cfg, kPbuffer);
-    if (surf == EGL_NO_SURFACE) return 0;
-    ctx = eglCreateContext(dpy, cfg, EGL_NO_CONTEXT, kContext);
-    if (ctx == EGL_NO_CONTEXT) return 0;
-    if (!eglMakeCurrent(dpy, surf, surf, ctx)) return 0;
-    *dpy_out = dpy;
-    return 1;
+    if (!eglChooseConfig(s_dpy, kConfig, &s_cfg, 1, &n) || n < 1) return 0;
+    s_surf = make_surface();
+    if (s_surf == EGL_NO_SURFACE) return 0;
+    s_ctx = make_context(EGL_NO_CONTEXT);
+    if (s_ctx == EGL_NO_CONTEXT) return 0;
+    return eglMakeCurrent(s_dpy, s_surf, s_surf, s_ctx) ? 1 : 0;
+}
+
+/* A second context, made current: one that shares s_ctx's objects as the hook's compile thread's does,
+ * or one of its own. second_down destroys it and goes back to s_ctx. */
+typedef struct {
+    EGLSurface surf;
+    EGLContext ctx;
+} second_context;
+
+static void second_down(second_context* s) {
+    eglMakeCurrent(s_dpy, s_surf, s_surf, s_ctx);
+    if (s->ctx != EGL_NO_CONTEXT) eglDestroyContext(s_dpy, s->ctx);
+    if (s->surf != EGL_NO_SURFACE) eglDestroySurface(s_dpy, s->surf);
+    s->ctx = EGL_NO_CONTEXT;
+    s->surf = EGL_NO_SURFACE;
+}
+
+static int second_up(second_context* s, int share) {
+    s->surf = make_surface();
+    s->ctx = make_context(share ? s_ctx : EGL_NO_CONTEXT);
+    if (s->surf != EGL_NO_SURFACE && s->ctx != EGL_NO_CONTEXT && eglMakeCurrent(s_dpy, s->surf, s->surf, s->ctx)) return 1;
+    second_down(s);
+    return 0;
 }
 
 /* ---- Helpers ---------------------------------------------------------------------------------- */
@@ -844,15 +877,10 @@ static const int kWhereOnPanel[4][4] = {
 static const int kMirrorOnPanel[4][4] = {
     {GREEN, RED, WHITE, BLUE}, {BLUE, WHITE, RED, GREEN}, {GREEN, RED, WHITE, BLUE}, {BLUE, WHITE, RED, GREEN}};
 
-/* Bundle b at every rotation, with the source's and the target's rows from the top or the bottom, each on
- * its own; the picture and the output have different sizes and shapes. Frees b. */
-static void check_orientation(const ts_gl_caps* caps, ts_bundle* b, const char* what, const int want[4][4]) {
-    char err[512] = "";
-    ts_chain* c = b ? ts_chain_create(b, caps, NULL, err, sizeof(err)) : NULL;
+/* Chain c at every rotation, with the source's and the target's rows from the top or the bottom, each on
+ * its own; the picture and the output have different sizes and shapes. */
+static void run_orientation(ts_chain* c, const char* what, const int want[4][4]) {
     int r, up;
-    CHECK(c != NULL, "%s: %s", what, err);
-    ts_bundle_free(b);
-    if (c == NULL) return;
     for (r = 0; r < 4; r++) {
         for (up = 0; up < 4; up++) {
             const int source_up = up & 1, target_up = up >> 1;
@@ -872,6 +900,16 @@ static void check_orientation(const ts_gl_caps* caps, ts_bundle* b, const char* 
             glDeleteTextures(1, &src);
         }
     }
+}
+
+/* run_orientation of bundle b, which is freed before the chain runs, as the hook does. */
+static void check_orientation(const ts_gl_caps* caps, ts_bundle* b, const char* what, const int want[4][4]) {
+    char err[512] = "";
+    ts_chain* c = b ? ts_chain_create(b, caps, NULL, err, sizeof(err)) : NULL;
+    CHECK(c != NULL, "%s: %s", what, err);
+    ts_bundle_free(b);
+    if (c == NULL) return;
+    run_orientation(c, what, want);
     ts_chain_destroy(c);
 }
 
@@ -895,6 +933,136 @@ static void test_orientation(const ts_gl_caps* caps) {
     check_orientation(caps, f2_bundle(kOwnF2, where, 1), "format 2, where, own target", kWhereOnPanel);
     check_orientation(caps, f2_bundle(straight, mirror, 1), "format 2, mirror", kMirrorOnPanel);
     check_orientation(caps, f2_bundle(kOwnF2, mirror, 1), "format 2, mirror, own target", kMirrorOnPanel);
+}
+
+/* The mirror through a target of its own, in format 2. */
+static ts_bundle* own_mirror(void) {
+    const char* text[1] = {kF2Mirror};
+    return f2_bundle("pass 0 p0 scale=source:1,source:1 filter=nearest wrap=edge mipmap=0 format=rgba8 variants=es300\n"
+                     "bind 0 MVP mvp\nbind 0 Source source\n",
+                     text, 1);
+}
+
+/* Path S2 runs in the game's context, between two of its draws: whatever the game left set, the chain
+ * draws the same picture. */
+static void test_other_state(const ts_gl_caps* caps) {
+    static const GLfloat kZeros[16] = {0};
+    static const char* const kWhat[3] = {"format 1", "format 2", "a legacy pass's COLOR"};
+    static const int kWhite[4] = {WHITE, WHITE, WHITE, WHITE};
+    const char* color[1] = {kF2Color};
+    ts_bundle* bundles[3];
+    GLuint vao = 0, vbo = 0, depth = 0;
+    int i;
+    bundles[0] = f1_bundle("pass 0 p.glsl scale=source:1 filter=nearest\n", kF1Mirror);
+    bundles[1] = own_mirror();
+    bundles[2] = f2_bundle(F2_PASS0 "bind 0 MVP mvp\n", color, 1);
+    glGenVertexArrays(1, &vao);
+    glGenBuffers(1, &vbo);
+    glGenRenderbuffers(1, &depth);
+    for (i = 0; i < 3; i++) {
+        char err[512] = "";
+        ts_chain* c = bundles[i] ? ts_chain_create(bundles[i], caps, NULL, err, sizeof(err)) : NULL;
+        GLuint src;
+        fbo_target t;
+        ts_frame f;
+        ts_run_result rr;
+        int got[4];
+        CHECK(c != NULL, "%s: %s", kWhat[i], err);
+        ts_bundle_free(bundles[i]);
+        if (c == NULL) continue;
+        src = quads_source(32, 24, 0, 0, 32, 24, 0);
+        CHECK(fbo_make(&t, 48, 64), "a 48x64 target");
+        /* Depth and stencil for the game's tests to fail against. */
+        glBindRenderbuffer(GL_RENDERBUFFER, depth);
+        glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, 48, 64);
+        glBindRenderbuffer(GL_RENDERBUFFER, 0);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, depth);
+        CHECK(glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE, "the target with depth and stencil");
+        f = frame_onto(src, 32, 24, 90, &t, NULL);
+
+        glEnableVertexAttribArray(2); /* vertex array 0 has an array of the game's, all 0 */
+        glVertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, 0, kZeros);
+        glBindVertexArray(vao);
+        glBindBuffer(GL_ARRAY_BUFFER, vbo);
+        glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)sizeof(kZeros), kZeros, GL_STATIC_DRAW);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_ZERO, GL_ONE);
+        glEnable(GL_SCISSOR_TEST);
+        glScissor(0, 0, 1, 1);
+        glEnable(GL_CULL_FACE);
+        glCullFace(GL_FRONT_AND_BACK);
+        glEnable(GL_DEPTH_TEST);
+        glDepthFunc(GL_NEVER);
+        glEnable(GL_STENCIL_TEST);
+        glStencilFunc(GL_NEVER, 0, 0xff);
+        glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+        glClearColor(1.0f, 1.0f, 1.0f, 1.0f);
+        glViewport(0, 0, 1, 1);
+        glActiveTexture(GL_TEXTURE5);
+
+        rr = ts_chain_run(c, &f);
+
+        glDisable(GL_BLEND);
+        glBlendFunc(GL_ONE, GL_ZERO);
+        glDisable(GL_SCISSOR_TEST);
+        glDisable(GL_CULL_FACE);
+        glCullFace(GL_BACK);
+        glDisable(GL_DEPTH_TEST);
+        glDepthFunc(GL_LESS);
+        glDisable(GL_STENCIL_TEST);
+        glStencilFunc(GL_ALWAYS, 0, 0xff);
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        glBindVertexArray(0);
+        glBindBuffer(GL_ARRAY_BUFFER, 0);
+        glDisableVertexAttribArray(2);
+        glActiveTexture(GL_TEXTURE0);
+
+        CHECK(rr == TS_RUN_OK, "%s in another program's GL state: run gave %d", kWhat[i], (int)rr);
+        quads_read(&t, 0, got);
+        CHECK_QUADS(got, i == 2 ? kWhite : kMirrorOnPanel[1], "%s in another program's GL state", kWhat[i]);
+        fbo_free(&t);
+        glDeleteTextures(1, &src);
+        ts_chain_destroy(c);
+    }
+    glDeleteRenderbuffers(1, &depth);
+    glDeleteBuffers(1, &vbo);
+    glDeleteVertexArrays(1, &vao);
+}
+
+/* The two contexts a chain meets on path S2: it is made on the hook's compile thread, in a context that
+ * shares the game's objects, and runs in the game's; and when the game's context is gone, its memory is
+ * freed with no GL call that could hit another context's objects. */
+static void test_chain_life(const ts_gl_caps* caps) {
+    second_context s;
+    char err[512] = "";
+    ts_bundle* b = own_mirror();
+    ts_chain* c;
+    if (b == NULL) return; /* counted by f2_bundle */
+    CHECK(second_up(&s, 1), "a second context that shares this one's objects");
+    c = ts_chain_create(b, caps, NULL, err, sizeof(err));
+    second_down(&s);
+    CHECK(c != NULL, "a chain made in a shared context: %s", err);
+    if (c) {
+        run_orientation(c, "made in a shared context", kMirrorOnPanel);
+        ts_chain_destroy(c);
+    }
+    CHECK(second_up(&s, 0), "a second context of its own");
+    c = ts_chain_create(b, caps, NULL, err, sizeof(err));
+    CHECK(c != NULL, "a chain in a context of its own: %s", err);
+    if (c) run_orientation(c, "in a context of its own", kMirrorOnPanel);
+    second_down(&s);
+    if (c) {
+        /* This context's chain has the same object names as the lost one's: forgetting that leaves it whole. */
+        ts_chain* here = ts_chain_create(b, caps, NULL, err, sizeof(err));
+        CHECK(here != NULL, "a chain here: %s", err);
+        ts_chain_forget(c);
+        CHECK(glGetError() == GL_NO_ERROR, "forgetting a chain makes no GL call");
+        if (here) {
+            run_orientation(here, "after another context's chain was forgotten", kMirrorOnPanel);
+            ts_chain_destroy(here);
+        }
+    }
+    ts_bundle_free(b);
 }
 
 /* The bind table: a param's live value and its default, FrameCount with its pass's mod, OutputSize of
@@ -1316,9 +1484,8 @@ static void test_f2_frame_shapes(const ts_gl_caps* caps) {
 }
 
 int main(void) {
-    EGLDisplay dpy = EGL_NO_DISPLAY;
     ts_gl_caps caps;
-    if (!egl_up(&dpy)) {
+    if (!egl_up()) {
         fprintf(stderr, "runner_test: no EGL pbuffer context (run with LIBGL_ALWAYS_SOFTWARE=1 and Mesa installed)\n");
         return 1;
     }
@@ -1333,6 +1500,8 @@ int main(void) {
     test_s2_window(&caps);
     if (caps.gles_major >= 3) {
         test_orientation(&caps);
+        test_other_state(&caps);
+        test_chain_life(&caps);
         test_f2_binds(&caps);
         test_f2_state(&caps);
         test_f2_caps(&caps);
@@ -1341,8 +1510,10 @@ int main(void) {
         CHECK(0, "llvmpipe should give GLES 3 for the format-2 tests");
     }
     test_f2_folder();
-    eglMakeCurrent(dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
-    eglTerminate(dpy);
+    eglMakeCurrent(s_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+    eglDestroyContext(s_dpy, s_ctx);
+    eglDestroySurface(s_dpy, s_surf);
+    eglTerminate(s_dpy);
     printf("runner_test: %d checks, %d failed\n", s_tests, s_failed);
     return s_failed ? 1 : 0;
 }
