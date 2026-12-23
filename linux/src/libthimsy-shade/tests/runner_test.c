@@ -640,6 +640,9 @@ static const char kF2History[] = F2_VERTEX "uniform sampler2D OriginalHistory1;\
 static const char kF2Feedback[] = F2_VERTEX "uniform sampler2D Source;\nuniform sampler2D PassFeedback0;\n"
                                             "void main() { FragColor = 0.5 * texture(PassFeedback0, vTex) + "
                                             "0.5 * texture(Source, vTex); }\n#endif\n";
+static const char kF2FeedbackOf1[] = F2_VERTEX "uniform sampler2D Source;\nuniform sampler2D PassFeedback1;\n"
+                                               "void main() { FragColor = 0.5 * texture(PassFeedback1, vTex) + "
+                                               "0.5 * texture(Source, vTex); }\n#endif\n";
 static const char kF2OutputSize[] = F2_VERTEX "uniform vec4 OutputSize;\n"
                                               "void main() { FragColor = vec4(OutputSize.x / 255.0, "
                                               "OutputSize.y / 255.0, 0.0, 1.0); }\n#endif\n";
@@ -911,6 +914,38 @@ static void test_f2_state(const ts_gl_caps* caps) {
             fbo_free(&t);
         }
         if (c) ts_chain_destroy(c);
+        ts_bundle_free(b);
+    }
+    {
+        /* Pass 0 reads back pass 1, which runs after it: still the last frame's output, not the one before
+         * that, and cleared to 0 on the first frame. */
+        const char* text[2] = {kF2FeedbackOf1, kF2Copy};
+        ts_bundle* b = f2_bundle(
+            "pass 0 p0 scale=source:1,source:1 filter=nearest wrap=edge mipmap=0 format=rgba8 variants=es300\n"
+            "pass 1 p1 scale=viewport:1,viewport:1 filter=nearest wrap=edge mipmap=0 format=rgba8 variants=es300\n"
+            "feedback 1\nbind 0 MVP mvp\nbind 0 Source source\nbind 0 PassFeedback1 pass-feedback:1\n"
+            "bind 1 MVP mvp\nbind 1 Source source\n",
+            text, 2);
+        ts_chain* c = f2_chain(b, caps, &st, err, sizeof(err));
+        CHECK(c != NULL, "later feedback chain: %s", err);
+        if (c) {
+            static const int kWant[3] = {128, 191, 223}; /* a half, three quarters, seven eighths */
+            int i;
+            CHECK(fbo_make(&t, 16, 16), "16x16");
+            f = frame_for(red, 16, 16, 0, t.fbo, NULL);
+            for (i = 0; i < 3; i++) {
+                CHECK(ts_chain_run(c, &f) == TS_RUN_OK, "later feedback frame %d", i + 1);
+                fbo_pixel(&t, 8, 8, p);
+                CHECK(p[0] > kWant[i] - 4 && p[0] < kWant[i] + 4, "frame %d reads back a later pass's last output: %d, not %d",
+                      i + 1, p[0], kWant[i]);
+            }
+            f.advance = 0;
+            CHECK(ts_chain_run(c, &f) == TS_RUN_OK, "later feedback replay");
+            fbo_pixel(&t, 8, 8, p);
+            CHECK(p[0] > kWant[2] - 4 && p[0] < kWant[2] + 4, "a replay reads the same frame back (%d)", p[0]);
+            fbo_free(&t);
+            ts_chain_destroy(c);
+        }
         ts_bundle_free(b);
     }
     {

@@ -1231,6 +1231,14 @@ sgr_run_result sgr_chain_run(sgr_chain* c, const sgr_frame* f) {
      * size, so its OutputSize is the size it really draws at, then the copy. */
     direct_final = !(m->passes[last].final_logical || m->fragcoord_last || c->feedback_read[last]) &&
                    sgr_viewport_one_(&m->passes[last].sx) && sgr_viewport_one_(&m->passes[last].sy);
+    /* A pass that is read back turns to its other texture before any pass draws, not when its own turn
+     * comes: PassFeedback is the last frame's output also for a pass that runs before the one it names. */
+    for (i = 0; i <= last; i++) {
+        sgr_target_* t = &c->targets[i];
+        if (!c->feedback_read[i]) continue;
+        if (!sgr_target_make_(c, t, r.sizes[i].w, r.sizes[i].h, 1, c->load.passes[i].format, i)) return SGR_RUN_GL_ERROR;
+        if (f->advance) t->cur = 1 - t->cur;
+    }
     for (i = 0; i <= last; i++) {
         sgr_target_* t = &c->targets[i];
         if (i == last && direct_final) {
@@ -1246,7 +1254,6 @@ sgr_run_result sgr_chain_run(sgr_chain* c, const sgr_frame* f) {
         }
         if (!sgr_target_make_(c, t, r.sizes[i].w, r.sizes[i].h, c->feedback_read[i], c->load.passes[i].format, i))
             return SGR_RUN_GL_ERROR;
-        if (t->two && f->advance) t->cur = 1 - t->cur;
         if (f2)
             sgr_draw_f2_(c, &r, f, i, t->fbo[t->cur], t->w, t->h, scp_affine_scale((float)t->w, (float)t->h));
         else
