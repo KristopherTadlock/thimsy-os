@@ -225,14 +225,19 @@ Run before `build`; don't start the build when `ok` is false.
 - `need` is the larger of `build_need` (downloads still missing plus the
   working image, with 5% headroom) and `flash_need` (the finished image, the
   partitions flashing unpacks next to it, and the new cache files unless
-  `--delete-downloads`).
+  `--delete-downloads`). Room the job's folder already takes isn't asked for
+  again: the working image a stopped build left counts towards both, and the
+  last finished image and the partitions unpacked from it, which the new
+  image replaces, towards `flash_need`.
 - `--import`: the same files and folders `build --import` will get. A Thimsy
   package (or all its parts) or unpacked official firmware, picked or found
   in a picked folder, is used where it is and isn't counted as a download or
   as disk use; the official firmware's download parts found by name and size
   in a picked folder are copied into the cache, so they count as disk use but
-  not as downloads. `imported`: download bytes the picks stand in for;
-  `cached`: download bytes already in the workspace's cache; `downloads`:
+  not as downloads. The `thimsy-build` folder shipped with the app counts like
+  a picked folder. `imported`: download bytes all these stand in for;
+  `cached`: download bytes already in the workspace's cache, unfinished
+  downloads included; `downloads`:
   every download the build uses. A package isn't pinned by the catalog, so
   until it's on hand its size is the catalog's estimate (`approx_size`), and
   its real size once it's picked, found or downloaded.
@@ -267,10 +272,14 @@ Run before `build`; don't start the build when `ok` is false.
   from, when, and in which mode), when it has one. Keep backups unless the
   user insists: only `--backup` or `--path` removes them. `--scratch` first
   moves any backup an earlier engine version left in a job's `flash` folder
-  into its `backup` folder (listed as a `backup` item until then).
+  into its `backup` folder (listed as a `backup` item until then); chosen
+  together with that backup, it goes too. Files in `backup` the engine didn't
+  name (not `run-…`, not a partition's `.img`) are never listed.
 - `--path PATH` (repeatable): remove exactly these items (paths from
   `items`), e.g. after the user confirmed one backup run. A path that isn't
   a listed item fails with `bad_input` and nothing is removed.
+- An item that can't be removed doesn't stop the others: the run ends in an
+  error that names it and says how much was removed.
 - Without `--dry-run`, `clean` holds the workspace lock (see `busy`).
 
 ### `build --device ID --profile P --workspace DIR [--import PATH]... [--set K=V]... [--delete-downloads] --json`
@@ -342,6 +351,10 @@ Final:
 - The workspace drive is checked first (as `space` does): `not_enough_space`
   when it's too full; `bad_input` when it's FAT32 (no file over 4 GiB) or
   its free space can't be checked.
+- `--delete-downloads` deletes the downloads the build used once it's
+  finished, never files the user picked. A build that fails keeps them.
+- A build that fails, even in its last stage, leaves the job's last finished
+  image and `job.json` as they were.
 - `job.json` records the image's sha256 and each PAC entry's, the
   package's `reference_sha256` and its `release` (when it names one).
 - `--set` isn't supported by `build` yet (no build step applies settings):

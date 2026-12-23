@@ -357,7 +357,7 @@ fn a_package_is_downloaded_without_a_known_size_and_kept() {
     assert_eq!(cache.download_package(&pkg, &rep()).unwrap(), paths);
     assert_eq!(hits.load(Ordering::SeqCst), n, "not downloaded again");
     // Forgotten (it failed its checks): downloaded again next time.
-    cache.forget_package(&pkg);
+    cache.forget_package(&pkg).unwrap();
     assert!(crate::fetch::cached_package(&dir, &pkg).is_none());
     cache.download_package(&pkg, &rep()).unwrap();
     assert!(hits.load(Ordering::SeqCst) > n);

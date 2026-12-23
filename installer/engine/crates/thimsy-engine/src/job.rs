@@ -26,11 +26,13 @@ pub struct BuildOptions {
     pub imports: Vec<PathBuf>,
     pub overrides: Vec<(String, String)>,
     pub host: Host,
-    /// Delete each download as soon as its last use is done.
+    /// Delete the downloads once the build is finished. A build that fails
+    /// keeps them, so the next try doesn't need the network.
     pub delete_downloads: bool,
 }
 
-/// Free-space check for a build, counting downloads already in the cache.
+/// Free-space check for a build, counting what is already here: downloads in
+/// the cache, and files of the job the build uses or replaces.
 #[derive(Debug, Clone, Serialize)]
 pub struct SpaceCheck {
     #[serde(rename = "type")]
@@ -45,20 +47,25 @@ pub struct SpaceCheck {
     pub hint: Option<String>,
     pub build_need: u64,
     pub flash_need: u64,
-    /// Download bytes already in the cache.
+    /// Download bytes already in the cache (unfinished downloads too).
     pub cached: u64,
-    /// Download bytes the picked files (`--import`) stand in for.
+    /// Download bytes the picked files (`--import`) and the Thimsy build
+    /// shipped with the installer stand in for.
     pub imported: u64,
     /// Every download this build uses, per the catalog.
     pub downloads: u64,
 }
 
-/// What the user's picked files and folders stand in for, in download
-/// bytes: used where they are (never copied), or copied into the cache.
+/// What of a build's downloads is here already, in download bytes. Each
+/// file counts once, for the copy `build` takes.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub struct FromImports {
-    pub in_place: u64,
-    pub copied: u64,
+struct OnHand {
+    /// In the cache.
+    cached: u64,
+    /// The user's files, used where they are (never copied).
+    in_place: u64,
+    /// The user's files, copied into the cache.
+    copied: u64,
 }
 
 /// Where a build's Thimsy package is.
@@ -108,34 +115,71 @@ fn total_len(paths: &[PathBuf]) -> u64 {
         .sum()
 }
 
-/// The downloads `imports` make unnecessary, the way `build` uses them: the
-/// package (or all its parts) used in place; the unpacked official
-/// firmware, which makes its download parts unnecessary; its download parts
-/// by name and size, copied into the cache.
-pub fn from_imports(d: &Device, profile: &str, imports: &[PathBuf]) -> FromImports {
-    let mut r = FromImports::default();
-    if imports.is_empty() {
-        return r;
-    }
+/// The size of the file at `path`, 0 when there is none.
+fn len_of(path: &Path) -> u64 {
+    fs::metadata(path)
+        .ok()
+        .filter(|m| m.is_file())
+        .map_or(0, |m| m.len())
+}
+
+/// Which downloads of a build aren't needed any more, the way `build` looks
+/// for them: the unpacked official firmware, which makes its download parts
+/// unnecessary; else each part in the cache, or by name and size among
+/// `imports`, copied into the cache; and the package, `at`. What an
+/// unfinished download has counts too: it's continued, or removed first.
+fn on_hand(
+    d: &Device,
+    pkg: Option<&crate::catalog::Package>,
+    at: Option<&PackageAt>,
+    imports: &[PathBuf],
+    cache_dir: &Path,
+) -> OnHand {
+    let mut r = OnHand::default();
+    let partial = |file: &str| len_of(&cache_dir.join(format!("{file}.partial")));
     if let Some(src) = &d.source {
         if crate::fetch::find_unpacked(imports, &src.contains, src.container.size).is_some() {
             r.in_place += src.parts.iter().map(|p| p.size).sum::<u64>();
         } else {
-            r.copied += src
-                .parts
-                .iter()
-                .filter(|p| crate::fetch::find_in(imports, &p.file, p.size).is_some())
-                .map(|p| p.size)
-                .sum::<u64>();
+            for p in &src.parts {
+                if len_of(&cache_dir.join(&p.file)) == p.size {
+                    r.cached += p.size;
+                } else if crate::fetch::find_in(imports, &p.file, p.size).is_some() {
+                    r.copied += p.size;
+                } else {
+                    r.cached += partial(&p.file).min(p.size);
+                }
+            }
         }
     }
-    let folders: Vec<PathBuf> = imports.iter().filter(|p| p.is_dir()).cloned().collect();
-    if let Ok(PackageAt::Picked(f) | PackageAt::Folder(f)) =
-        locate_package(d, profile, imports, &folders, None)
-    {
-        r.in_place += total_len(&f);
+    match (at, pkg) {
+        (Some(PackageAt::Picked(f) | PackageAt::Folder(f)), _) => r.in_place += total_len(f),
+        (Some(PackageAt::Cached(f)), _) => r.cached += total_len(f),
+        (Some(PackageAt::Download), Some(pkg)) => {
+            let here: u64 = crate::fetch::package_files(pkg)
+                .into_iter()
+                .map(|f| match crate::fetch::downloaded(cache_dir, f) {
+                    Some(path) => len_of(&path),
+                    None => partial(f),
+                })
+                .sum();
+            r.cached += here.min(pkg.approx_size);
+        }
+        _ => {}
     }
     r
+}
+
+/// Room a job's folder already takes that its next build doesn't need anew:
+/// the working image a stopped run left (used, or removed before another is
+/// unpacked), and what the finished image replaces (the last image, and the
+/// partitions unpacked from it).
+fn job_leftovers(job: &Path, src: &Source, output: &str) -> (u64, u64) {
+    let working = job.join("work").join(&src.contains);
+    let work = len_of(&working) + len_of(&working.with_extension("partial"));
+    let flash = job.join("flash");
+    let unpacked = dir_size(&flash).saturating_sub(dir_size(&flash.join("backup")));
+    (work, len_of(&job.join("out").join(output)) + unpacked)
 }
 
 /// The largest single file a build of `profile` writes (FAT32 can't hold
@@ -163,30 +207,31 @@ pub fn check_space(
     let d = cat.device(device)?;
     let mut sp = resolve::space(d, profile);
     let cache_dir = workspace.join("cache");
+    // Where `build` looks: the imports, then the build shipped with the app.
+    let mut places = imports.to_vec();
+    places.extend(bundled_build_dirs());
+    let folders: Vec<PathBuf> = places.iter().filter(|p| p.is_dir()).cloned().collect();
     // The package's real size once it's here; until then the catalog's
     // estimate. (Problems with it are for `build` to report.)
-    let folders: Vec<PathBuf> = imports.iter().filter(|p| p.is_dir()).cloned().collect();
     let at = locate_package(d, profile, imports, &folders, Some(&cache_dir)).ok();
+    let pkg = d.packages.get(profile);
     if let Some(PackageAt::Picked(f) | PackageAt::Folder(f) | PackageAt::Cached(f)) = &at {
-        let approx = d.packages.get(profile).map_or(0, |p| p.approx_size);
+        let approx = pkg.map_or(0, |p| p.approx_size);
         sp.downloads = sp.downloads - approx.min(sp.downloads) + total_len(f);
     }
-    let mut cached: u64 = d
-        .source
-        .iter()
-        .flat_map(|s| s.parts.iter())
-        .filter(|a| fs::metadata(cache_dir.join(&a.file)).is_ok_and(|m| m.len() == a.size))
-        .map(|a| a.size)
-        .sum();
-    if let Some(PackageAt::Cached(f)) = &at {
-        cached += total_len(f);
-    }
-    let cached = cached.min(sp.downloads);
-    let imp = from_imports(d, profile, imports);
+    let here = on_hand(d, pkg, at.as_ref(), &places, &cache_dir);
+    let cached = here.cached.min(sp.downloads);
     // Picked files used in place take no room; copies of them do (counted
     // like downloads, but not as cached).
-    let in_place = imp.in_place.min(sp.downloads - cached);
-    let (build_need, flash_need) = sp.need(cached, in_place, delete_downloads);
+    let in_place = here.in_place.min(sp.downloads - cached);
+    let (mut build_need, mut flash_need) = sp.need(cached, in_place, delete_downloads);
+    if let Some(src) = &d.source {
+        let job = job_dir(workspace, &d.id, profile);
+        let (work, replaced) = job_leftovers(&job, src, &output_name(d, profile));
+        let work = work.min(sp.image);
+        build_need = build_need.saturating_sub(work + work / 20);
+        flash_need = flash_need.saturating_sub(work.saturating_add(replaced));
+    }
     let need = build_need.max(flash_need);
     let (free, reason, hint) = match crate::disk::probe(workspace) {
         Err(_) => (
@@ -216,7 +261,7 @@ pub fn check_space(
         build_need,
         flash_need,
         cached,
-        imported: imp.in_place + imp.copied,
+        imported: here.in_place + here.copied,
         downloads: sp.downloads,
     })
 }
@@ -432,11 +477,7 @@ pub fn prepare_source(
 ) -> Result<PathBuf> {
     let d = cat.device(device)?;
     let src = d.source.as_ref().context("device has no source firmware")?;
-    let cache = Cache::new(workspace.join("cache"), imports.to_vec())?;
-    let mut parts = Vec::new();
-    for p in &src.parts {
-        parts.push(cache.get(p, rep)?);
-    }
+    let _lock = lock_workspace(workspace)?;
     let out_dir = workspace.join("source");
     fs::create_dir_all(&out_dir)?;
     let out = out_dir.join(&src.contains);
@@ -444,6 +485,11 @@ pub fn prepare_source(
         && util::sha256_file(&out, |_, _| {})? == src.container.sha256
     {
         return Ok(out);
+    }
+    let cache = Cache::new(workspace.join("cache"), imports.to_vec())?;
+    let mut parts = Vec::new();
+    for p in &src.parts {
+        parts.push(cache.get(p, rep)?);
     }
     let tmp = out.with_extension("partial");
     archive::extract_one(
@@ -482,6 +528,17 @@ pub fn output_name(d: &Device, profile: &str) -> String {
     format!("{}-thimsy-{profile}.pac", d.id)
 }
 
+/// Whether the file at `path` is the official firmware `src` names.
+fn is_source(path: &Path, src: &Source, rep: &Reporter) -> bool {
+    if len_of(path) != src.container.size {
+        return false;
+    }
+    let sha = util::sha256_file(path, |d, t| {
+        rep.progress("Checking the unpacked firmware", d, t)
+    });
+    sha.is_ok_and(|sha| sha == src.container.sha256)
+}
+
 /// Writes the official firmware to `tmp`, from the user's unpacked copy or
 /// from its download `parts`, and checks it against the catalog.
 fn unpack_source(
@@ -511,7 +568,10 @@ fn unpack_source(
             )?;
         }
         (None, "file") => {
-            let mut i = File::open(&parts[0])?;
+            let part = parts
+                .first()
+                .context("the catalog names no file for this firmware")?;
+            let mut i = File::open(part)?;
             let mut o = File::create(tmp)?;
             let n = i.metadata()?.len();
             util::copy_exact(&mut i, &mut o, n, &mut |d| {
@@ -524,11 +584,22 @@ fn unpack_source(
         rep.progress("Checking the unpacked firmware", d, t)
     })?;
     if got != src.container.sha256 {
+        let want = &src.container.sha256;
+        // The user's own copy is found again on every try: it's named, and
+        // without it the firmware is downloaded.
+        if let Some(from) = unpacked {
+            return Err(EngineError::new(
+                Code::HashMismatch,
+                format!("{} has sha256 {got}, expected {want}", from.display()),
+            )
+            .hint("The file is damaged or a different version. Delete it and download again.")
+            .into());
+        }
         return Err(EngineError::new(
             Code::HashMismatch,
             format!(
-                "the unpacked {} has sha256 {got}, expected {}",
-                src.contains, src.container.sha256
+                "the unpacked {} has sha256 {got}, expected {want}",
+                src.contains
             ),
         )
         .into());
@@ -648,7 +719,9 @@ pub fn build(cat: &Catalog, opts: &BuildOptions, rep: &Reporter) -> Result<JobRe
             let what = describe_package(&paths, from, &[]);
             open(&paths, &what)
                 .and_then(|p| p.verify(&what, true, rep).map(|()| (p, what)))
-                .inspect_err(|_| cache.forget_package(pkg))
+                .inspect_err(|_| {
+                    let _ = cache.forget_package(pkg);
+                })
         }
     };
     let (package, what) = checked?;
@@ -668,46 +741,60 @@ pub fn build(cat: &Catalog, opts: &BuildOptions, rep: &Reporter) -> Result<JobRe
         .clone()
         .unwrap_or_else(|| cat.root.release.clone());
 
-    let mut state = load_state(&dir);
-    if state.assembling || !working.exists() {
-        state.extracted = false;
-    }
+    // Firmware a stopped run unpacked is used only when it's all there and
+    // still the one the catalog names.
+    let state = load_state(&dir);
+    let extracted = state.extracted && !state.assembling && is_source(&working, src, rep);
     // The official firmware's download parts, only when they'll be unpacked.
     let mut parts = Vec::new();
-    if !state.extracted && unpacked.is_none() {
+    if !extracted && unpacked.is_none() {
         for p in &src.parts {
             parts.push(cache.get(p, rep)?);
         }
     }
 
-    if !state.extracted {
+    if !extracted {
         rep.stage("extract", "Unpacking the firmware");
         let tmp = working.with_extension("partial");
+        // What a stopped run left makes room first: the space check counts
+        // on it.
+        for old in [&working, &tmp] {
+            // Never the firmware the user chose, wherever it is.
+            if unpacked.as_deref().is_some_and(|u| same_path(u, old)) {
+                continue;
+            }
+            match fs::remove_file(old) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                    return Err(e).with_context(|| format!("removing {}", old.display()));
+                }
+                _ => {}
+            }
+        }
         if let Err(e) = unpack_source(src, unpacked.as_deref(), &parts, &tmp, rep) {
             // A download may have been damaged since it was checked: the
             // next try checks them all again and replaces what is bad.
-            for a in &src.parts {
-                cache.recheck(a);
+            if unpacked.is_none() {
+                for a in &src.parts {
+                    cache.recheck(a);
+                }
             }
             return Err(e);
         }
         fs::rename(&tmp, &working)?;
-        state = State {
+        let state = State {
             extracted: true,
             assembling: false,
         };
         save_state(&dir, &state)?;
-        if opts.delete_downloads {
-            for (a, p) in src.parts.iter().zip(&parts) {
-                remove_download(&cache, a, p, rep);
-            }
-        }
     } else {
         rep.info("Firmware already unpacked");
     }
 
     rep.stage("assemble", "Building Thimsy for your device");
-    state.assembling = true;
+    let state = State {
+        extracted: true,
+        assembling: true,
+    };
     save_state(&dir, &state)?;
     for (i, op) in m.build.iter().enumerate() {
         rep.info(format!(
@@ -718,12 +805,6 @@ pub fn build(cat: &Catalog, opts: &BuildOptions, rep: &Reporter) -> Result<JobRe
         ));
         run_op(op, &working, &package, &opts.profile, &release, rep)
             .with_context(|| format!("build step {} ({})", i + 1, describe(op)))?;
-    }
-
-    // A downloaded package goes once it's used (a picked one never does).
-    if opts.delete_downloads && downloaded {
-        cache.forget_package(pkg);
-        rep.info(format!("Deleted {what} to save space"));
     }
 
     rep.stage("validate", "Checking the result");
@@ -755,15 +836,12 @@ pub fn build(cat: &Catalog, opts: &BuildOptions, rep: &Reporter) -> Result<JobRe
     rep.info("The image matches the reference build exactly");
 
     rep.stage("publish", "Finishing");
-    // Partitions unpacked from an earlier image must never be flashed with
-    // this one.
-    let flash_dir = dir.join("flash");
-    crate::flash::rescue_old_backups(&dir)?;
-    if flash_dir.exists() {
-        fs::remove_dir_all(&flash_dir)
-            .with_context(|| format!("removing {}", flash_dir.display()))?;
-    }
-    fs::rename(&working, &final_path)?;
+    // On the drive before anything says it's finished.
+    OpenOptions::new()
+        .write(true)
+        .open(&working)
+        .and_then(|f| f.sync_all())
+        .with_context(|| format!("writing {}", working.display()))?;
     let rec = JobRecord {
         engine: crate::VERSION.into(),
         catalog: cat.root.version.clone(),
@@ -778,10 +856,39 @@ pub fn build(cat: &Catalog, opts: &BuildOptions, rep: &Reporter) -> Result<JobRe
         release: m.release.clone(),
         entries,
     };
-    util::write_atomic(&dir.join("job.json"), &serde_json::to_vec_pretty(&rec)?)?;
-    fs::write(dir.join("plan.json"), serde_json::to_vec_pretty(&plan)?)?;
+    // Everything that still needs room or can be refused comes before the
+    // image is replaced: a failure leaves the last build ready to install.
+    // After that there are only two renames.
+    let new_record = dir.join("job.json.new");
+    util::write_atomic(&new_record, &serde_json::to_vec_pretty(&rec)?)?;
+    // Partitions unpacked from an earlier image must never be flashed with
+    // this one.
+    let flash_dir = dir.join("flash");
+    crate::flash::rescue_old_backups(&dir)?;
+    if flash_dir.exists() {
+        fs::remove_dir_all(&flash_dir)
+            .with_context(|| format!("removing {}", flash_dir.display()))?;
+    }
     save_state(&dir, &State::default())?;
+    fs::rename(&working, &final_path)
+        .with_context(|| format!("replacing {}", final_path.display()))?;
+    fs::rename(&new_record, dir.join("job.json"))?;
     let _ = fs::remove_dir(&work);
+
+    // The downloads this build used (the user's own files never go).
+    if opts.delete_downloads {
+        if unpacked.is_none() {
+            for a in &src.parts {
+                remove_download(&cache, a, rep);
+            }
+        }
+        if downloaded {
+            match cache.forget_package(pkg) {
+                Ok(()) => rep.info(format!("Deleted {what} to save space")),
+                Err(e) => rep.warn(format!("couldn't delete {what}: {e}")),
+            }
+        }
+    }
     Ok(rec)
 }
 
@@ -849,14 +956,17 @@ fn describe_package(paths: &[PathBuf], from: From, chosen: &[PathBuf]) -> String
     }
 }
 
-fn remove_download(cache: &Cache, a: &Artifact, p: &Path, rep: &Reporter) {
-    if fs::remove_file(p).is_ok() {
-        let _ = fs::remove_file(cache.dir.join(format!("{}.ok", a.file)));
-        rep.info(format!(
+/// Deletes `a` from the cache, if it's there. The build is finished by now:
+/// one that can't be deleted is only told.
+fn remove_download(cache: &Cache, a: &Artifact, rep: &Reporter) {
+    match cache.forget(&a.file) {
+        Ok(true) => rep.info(format!(
             "Deleted {} ({}) to save space",
             a.file,
             util::human_bytes(a.size)
-        ));
+        )),
+        Ok(false) => {}
+        Err(e) => rep.warn(format!("couldn't delete {}: {e}", a.file)),
     }
 }
 
@@ -945,6 +1055,13 @@ fn cache_kind(name: &str, known: &std::collections::HashSet<String>) -> Option<&
     legacy.then_some("scratch")
 }
 
+/// Whether an entry of a job's backup folder is one the engine made: a
+/// run's folder, or a partition's image (the first engines had no run
+/// folders). Anything else there is the user's.
+fn is_backup(name: &str) -> bool {
+    name.starts_with("run-") || name.contains(".img")
+}
+
 /// What `clean` could remove from a workspace: files in `cache/` the
 /// catalog names (and their leftovers), and the folders of jobs named
 /// `<device>-<profile>` for catalog devices and profiles. Nothing else in
@@ -1013,6 +1130,7 @@ pub fn cleanable(cat: &Catalog, workspace: &Path) -> Vec<CleanItem> {
             .into_iter()
             .flatten()
             .flatten()
+            .filter(|e| is_backup(&e.file_name().to_string_lossy()))
             .map(|e| e.path())
             .collect();
         runs.sort();
@@ -1060,9 +1178,46 @@ fn same_path(a: &Path, b: &Path) -> bool {
     norm(a) == norm(b)
 }
 
+/// Removes one item, with what belongs to it.
+fn remove_item(it: &CleanItem) -> Result<()> {
+    if it.kind == "scratch" && it.path.file_name().is_some_and(|n| n == "flash") {
+        if let Some(job) = it.path.parent() {
+            crate::flash::rescue_old_backups(job)?;
+        }
+    }
+    if it.kind == "downloads" {
+        // First: a file that then can't be removed isn't taken for checked.
+        let marker = PathBuf::from(format!("{}.ok", it.path.display()));
+        let _ = fs::remove_file(marker);
+    }
+    if fs::symlink_metadata(&it.path)?.is_dir() {
+        fs::remove_dir_all(&it.path)?
+    } else {
+        fs::remove_file(&it.path)?
+    }
+    if it.kind == "scratch" {
+        // A partial download goes with what's recorded about it.
+        let side = PathBuf::from(format!("{}.json", it.path.display()));
+        if it.path.extension().is_some_and(|x| x == "partial") {
+            let _ = fs::remove_file(side);
+        }
+    }
+    if it.kind == "image" {
+        // The job can no longer be flashed.
+        let _ = fs::remove_file(it.path.parent().unwrap().join("job.json"));
+    }
+    if it.kind == "backup" {
+        if let Some(parent) = it.path.parent() {
+            let _ = fs::remove_dir(parent); // only if now empty
+        }
+    }
+    Ok(())
+}
+
 /// Removes the chosen kinds, and the items listed in `paths` (each must be
 /// an item [`cleanable`] lists; otherwise nothing is removed and the
-/// command fails with `bad_input`). Returns bytes freed. Backups are
+/// command fails with `bad_input`). Returns bytes freed. An item that can't
+/// be removed doesn't stop the others; the error then names it. Backups are
 /// removed only when `backup` is asked for or their path is listed:
 /// removing a job's scratch folder first moves any backup left in it to
 /// the job's backup folder. Holds the workspace lock throughout.
@@ -1073,7 +1228,10 @@ pub fn clean(cat: &Catalog, workspace: &Path, kinds: &[&str], paths: &[PathBuf])
     } else {
         None
     };
-    let items = cleanable(cat, workspace);
+    let mut items = cleanable(cat, workspace);
+    // Backups first: one left in the scratch folder is moved to the backup
+    // folder when that goes, and would be missed here.
+    items.sort_by_key(|it| it.kind != "backup");
     for p in paths {
         if !items.iter().any(|it| same_path(&it.path, p)) {
             return Err(EngineError::new(
@@ -1087,42 +1245,23 @@ pub fn clean(cat: &Catalog, workspace: &Path, kinds: &[&str], paths: &[PathBuf])
         }
     }
     let mut freed = 0;
+    let mut kept = Vec::new();
     for it in items {
         let listed = paths.iter().any(|p| same_path(&it.path, p));
-        if !(kinds.contains(&it.kind) || listed) || !it.path.exists() {
-            continue;
+        if !(kinds.contains(&it.kind) || listed) || fs::symlink_metadata(&it.path).is_err() {
+            continue; // not chosen, or gone with another item
         }
-        if it.kind == "scratch" && it.path.file_name().is_some_and(|n| n == "flash") {
-            if let Some(job) = it.path.parent() {
-                crate::flash::rescue_old_backups(job)?;
-            }
+        match remove_item(&it) {
+            Ok(()) => freed += it.bytes,
+            Err(e) => kept.push(format!("{} ({e:#})", it.path.display())),
         }
-        if fs::symlink_metadata(&it.path)?.is_dir() {
-            fs::remove_dir_all(&it.path)?
-        } else {
-            fs::remove_file(&it.path)?
-        }
-        if it.kind == "downloads" {
-            let marker = PathBuf::from(format!("{}.ok", it.path.display()));
-            let _ = fs::remove_file(marker);
-        }
-        if it.kind == "scratch" {
-            // A partial download goes with what's recorded about it.
-            let side = PathBuf::from(format!("{}.json", it.path.display()));
-            if it.path.extension().is_some_and(|x| x == "partial") {
-                let _ = fs::remove_file(side);
-            }
-        }
-        if it.kind == "image" {
-            // The job can no longer be flashed.
-            let _ = fs::remove_file(it.path.parent().unwrap().join("job.json"));
-        }
-        if it.kind == "backup" {
-            if let Some(parent) = it.path.parent() {
-                let _ = fs::remove_dir(parent); // only if now empty
-            }
-        }
-        freed += it.bytes;
+    }
+    if !kept.is_empty() {
+        bail!(
+            "couldn't remove {}; {} of the rest was removed",
+            kept.join(", "),
+            util::human_bytes(freed)
+        );
     }
     Ok(freed)
 }
@@ -1130,7 +1269,16 @@ pub fn clean(cat: &Catalog, workspace: &Path, kinds: &[&str], paths: &[PathBuf])
 pub fn load_job(dir: &Path) -> Result<JobRecord> {
     let raw = fs::read(dir.join("job.json"))
         .with_context(|| format!("{} has no finished build", dir.display()))?;
-    Ok(serde_json::from_slice(&raw)?)
+    let mut rec: JobRecord = serde_json::from_slice(&raw)?;
+    // The image is in the job's own folder, also when the workspace has been
+    // moved or renamed since. (Flashing checks its sha256.)
+    if let Some(name) = rec.image.file_name() {
+        let here = dir.join("out").join(name);
+        if here.is_file() {
+            rec.image = here;
+        }
+    }
+    Ok(rec)
 }
 
 fn describe(op: &Op) -> String {

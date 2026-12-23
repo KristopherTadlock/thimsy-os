@@ -363,22 +363,29 @@ pub fn package_in_folders(
     Ok(None)
 }
 
-/// The package `pkg` (or each of its parts) as an earlier run downloaded
-/// it into `cache_dir`, if that download finished.
-pub fn cached_package(cache_dir: &Path, pkg: &Package) -> Option<Vec<PathBuf>> {
-    let files: Vec<&str> = if pkg.parts.is_empty() {
+/// The files the package `pkg` is downloaded as: itself, or its parts.
+pub(crate) fn package_files(pkg: &Package) -> Vec<&str> {
+    if pkg.parts.is_empty() {
         vec![pkg.file.as_str()]
     } else {
         pkg.parts.iter().map(|p| p.file.as_str()).collect()
-    };
-    files
+    }
+}
+
+/// The package file `file` in `cache_dir`, if its download finished.
+pub(crate) fn downloaded(cache_dir: &Path, file: &str) -> Option<PathBuf> {
+    let path = cache_dir.join(file);
+    let done = fs::read_to_string(cache_dir.join(format!("{file}.ok")))
+        .is_ok_and(|m| m.trim() == DOWNLOADED);
+    (done && path.is_file()).then_some(path)
+}
+
+/// The package `pkg` (or each of its parts) as an earlier run downloaded
+/// it into `cache_dir`, if that download finished.
+pub fn cached_package(cache_dir: &Path, pkg: &Package) -> Option<Vec<PathBuf>> {
+    package_files(pkg)
         .into_iter()
-        .map(|f| {
-            let path = cache_dir.join(f);
-            let done = fs::read_to_string(cache_dir.join(format!("{f}.ok")))
-                .is_ok_and(|m| m.trim() == DOWNLOADED);
-            (done && path.is_file()).then_some(path)
-        })
+        .map(|f| downloaded(cache_dir, f))
         .collect()
 }
 
@@ -529,16 +536,31 @@ impl Cache {
         Ok(out)
     }
 
+    /// Removes the finished download `file` from the cache, and says whether
+    /// it was there. Its marker goes first: a file that then can't be removed
+    /// is at least not taken for a checked one.
+    pub fn forget(&self, file: &str) -> std::io::Result<bool> {
+        let removed = |r: std::io::Result<()>| match r {
+            Ok(()) => Ok(true),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e),
+        };
+        removed(fs::remove_file(self.marker_for(file)))?;
+        removed(fs::remove_file(self.dir.join(file)))
+    }
+
     /// Removes a downloaded package (or its parts) from the cache, so the
-    /// next try downloads it again.
-    pub fn forget_package(&self, pkg: &Package) {
-        let files: Vec<&str> = std::iter::once(pkg.file.as_str())
-            .chain(pkg.parts.iter().map(|p| p.file.as_str()))
-            .collect();
-        for f in files {
-            let _ = fs::remove_file(self.dir.join(f));
-            let _ = fs::remove_file(self.marker_for(f));
+    /// next try downloads it again. Goes on after a file that can't be
+    /// removed, and returns the last such error.
+    pub fn forget_package(&self, pkg: &Package) -> std::io::Result<()> {
+        let mut result = Ok(());
+        let parts = pkg.parts.iter().map(|p| p.file.as_str());
+        for f in std::iter::once(pkg.file.as_str()).chain(parts) {
+            if let Err(e) = self.forget(f) {
+                result = Err(e);
+            }
         }
+        result
     }
 
     /// Downloads `a` into the cache from the first of its addresses that

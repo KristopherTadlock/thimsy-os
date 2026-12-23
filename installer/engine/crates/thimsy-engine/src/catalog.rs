@@ -520,8 +520,13 @@ impl Catalog {
                 }
             }
         }
+        let plain = |f: &str| !f.is_empty() && !f.contains(['/', '\\']) && f != "." && f != "..";
         let mut profile_ids = std::collections::HashSet::new();
         for p in &self.profiles {
+            // Part of a job folder's name, and `clean` deletes in there.
+            if !plain(&p.id) {
+                bail!("profile {:?}: its id must be a plain name", p.id);
+            }
             if !profile_ids.insert(&p.id) {
                 bail!("duplicate profile {}", p.id);
             }
@@ -538,8 +543,10 @@ impl Catalog {
             Ok(())
         };
         let mut seen = std::collections::HashSet::new();
-        let plain = |f: &str| !f.is_empty() && !f.contains(['/', '\\']) && f != "." && f != "..";
         for d in &self.devices {
+            if !plain(&d.id) {
+                bail!("device {:?}: its id must be a plain name", d.id);
+            }
             if !seen.insert(&d.id) {
                 bail!("duplicate device {}", d.id);
             }
