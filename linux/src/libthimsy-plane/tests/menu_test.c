@@ -979,6 +979,27 @@ static void test_modeset(void) {
     CHECK(p.touch && p.idx == 0 && p.test_first, "up again after it, tested again");
 }
 
+/* The game sets a mode after the hide and before the flip that would take the menu down: the mode set's
+ * own take-down is the answer. Kept as a frame for later, the hide was never answered and the hook
+ * stayed busy with a menu that is not there. */
+static void test_modeset_after_hide(void) {
+    tp_menu m;
+    tp_menu_plan p;
+    tp_menu_facts f = facts_plane();
+    start(&m, &f, 0);
+    tp_menu_frame(&m, 0, 0);
+    tp_menu_show(&m, 0);
+    game_commit(&m, 0, &p);
+    game_commit(&m, 16 * MS, &p);
+    events(&m);
+    tp_menu_hide(&m, 20 * MS);
+    tp_menu_plan_modeset(&m, &p);
+    CHECK(p.touch && p.idx == -1 && !p.keep, "down before the mode set, for good");
+    tp_menu_committed(&m, &p, 1, 1, 0, 21 * MS);
+    CHECK(strcmp(events(&m), "release:0 hidden") == 0, "its buffer back, the hide answered");
+    CHECK(!tp_menu_busy(&m) && m.ready < 0, "pass-through again, no old picture kept for the next menu");
+}
+
 /* Black Frame Insertion goes on under what does not pause the game and has a plane of its own. */
 static void test_what_stops_bfi(void) {
     tp_menu m;
@@ -1347,6 +1368,7 @@ int main(void) {
     test_set_gone_on_screen();
     test_watchdog_and_loss();
     test_modeset();
+    test_modeset_after_hide();
     test_what_stops_bfi();
     test_path_c();
     test_linear_set_and_stale();

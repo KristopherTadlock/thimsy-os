@@ -578,7 +578,7 @@ void tp_menu_plan_modeset(tp_menu* m, tp_menu_plan* p) {
     if (m->plane < 0 || m->plane_mech == TP_MECH_QUAD) return;
     p->touch = 1;
     p->mech = m->plane_mech;
-    p->keep = 1;
+    p->keep = m->want_shown && !rescue_left(m); /* a menu on its way out does not come back after it */
     p->put_back = m->plane_mech == TP_MECH_PRIMARY;
 }
 

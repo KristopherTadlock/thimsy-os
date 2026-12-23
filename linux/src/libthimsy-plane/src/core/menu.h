@@ -221,7 +221,8 @@ void tp_menu_plan_game(tp_menu* m, tp_menu_plan* p);
  * change at once; (a) and (d) once the game has been silent for 2 frame periods or is gated. */
 void tp_menu_plan_solo(tp_menu* m, int64_t now, tp_menu_plan* p);
 
-/* Before the game's mode set while the menu is on screen: take it down and keep its frame. */
+/* Before the game's mode set while the menu is on screen: take it down, and keep its frame for after
+ * it unless the menu was going away already. */
 void tp_menu_plan_modeset(tp_menu* m, tp_menu_plan* p);
 
 /* A commit was accepted (ok 1) or refused. blocking: the hook's own commit, complete on return.
