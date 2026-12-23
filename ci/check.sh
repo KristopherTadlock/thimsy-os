@@ -85,8 +85,12 @@ int main(int n, char **v) {
 C
 aarch64-linux-gnu-gcc -o /tmp/get /tmp/get.c -Wl,--unresolved-symbols=ignore-all -L$P/usr/lib -l:libcurl.so.4
 get() { qemu-aarch64-static -cpu cortex-a53 -L $P -E LD_LIBRARY_PATH=$P/usr/lib "$@"; }
+# qemu's -L falls back to the runner's own files, so the runner's certificates are away for both tries.
+sudo mv /etc/ssl/certs /etc/ssl/certs.runner
 get /tmp/get https://github.com/ || fail "no HTTPS"
-sudo mv $P/etc/ssl/certs/ca-certificates.crt /tmp/away.crt; get /tmp/get https://github.com/ && fail "HTTPS without certificates"; sudo mv /tmp/away.crt $P/etc/ssl/certs/ca-certificates.crt
+sudo mv $P/etc/ssl/certs /tmp/certs.away
+rc=0; get /tmp/get https://github.com/ || rc=$?; [ $rc != 0 ] || fail "HTTPS without certificates"
+sudo mv /tmp/certs.away $P/etc/ssl/certs; sudo mv /etc/ssl/certs.runner /etc/ssl/certs
 run
 head -c 4096 /dev/zero >/tmp/none.nds; run /tmp/none.nds
 find /tmp/h -type f 2>/dev/null | head -40 || true
