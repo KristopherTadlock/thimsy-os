@@ -202,7 +202,8 @@ class Programs(util.TestCase):
 
     def test_rescue_input(self):
         """Every way a pad reports the D-pad and face buttons, and the function button's hold."""
-        self.run_program("rescueinput")
+        self.expect_passed(self.run_program("rescueinput"),
+                           "RescueInput.AHeldBackIsTheFunctionHoldWhereBackDoublesAsThatButton")
 
     def test_rescue_processes(self):
         """Without system_server, nano-rescue acts on the package's own processes only: on a uid other

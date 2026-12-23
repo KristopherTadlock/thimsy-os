@@ -57,9 +57,10 @@ struct AxisRange {
 class Decoder {
 public:
     // isFunction: the device's function button (NanoDeviceKeys). isBack: its Back key, which acts as
-    // B in the menu.
-    Decoder(std::function<bool(int)> isFunction, std::function<bool(int)> isBack)
-        : mIsFunction(std::move(isFunction)), mIsBack(std::move(isBack)) {}
+    // B in the menu. backHolds: Back doubles as the function button (a device with none), so a held
+    // Back is timed as that button's hold; it still acts as B, at the press.
+    Decoder(std::function<bool(int)> isFunction, std::function<bool(int)> isBack, bool backHolds = false)
+        : mIsFunction(std::move(isFunction)), mIsBack(std::move(isBack)), mBackHolds(backHolds) {}
 
     // The stick's range on device fd (EVIOCGABS), for the half-way threshold.
     void setRange(int fd, int axis, AxisRange r) { mRanges[{fd, axis}] = r; }
@@ -108,6 +109,14 @@ public:
                     if (wasDown) return Key::Function;
                 }
                 return std::nullopt;
+            }
+            if (mBackHolds && mIsBack && mIsBack(code)) {
+                if (value == 1) {
+                    if (mFunctionDownMs < 0) mFunctionDownMs = nowMs;
+                    mFunctionFd = fd;
+                } else if (value == 0) {
+                    clearHold();
+                }
             }
             if (value == 0) return std::nullopt;
             const bool repeat = value == 2;
@@ -168,6 +177,7 @@ public:
 
 private:
     std::function<bool(int)> mIsFunction, mIsBack;
+    bool mBackHolds = false;
     std::map<std::pair<int, int>, AxisRange> mRanges;
     std::map<std::pair<int, int>, int> mAxisDir;
     int64_t mFunctionDownMs = -1;

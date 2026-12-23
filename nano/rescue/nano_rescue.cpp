@@ -62,6 +62,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <condition_variable>
 #include <fstream>
 #include <map>
 #include <memory>
@@ -375,8 +376,10 @@ std::vector<int> pidsOfPackage(Packages& packages, const std::string& pkg) {
 
 // ---- Env ------------------------------------------------------------------------------------------
 
+// What the loop tells the ping thread about the function button, and hears back.
 struct InputState {
     std::mutex m;
+    std::condition_variable longHold;   // functionHeldMs reached kPingFromMs
     int64_t functionHeldMs = 0;
     bool summonDuringHold = false;
     std::atomic<bool> systemStuck{false};
@@ -732,18 +735,17 @@ void propertyWatcher(int efd) {
 }
 
 // While the function button is held past a second: is system_server answering? (D5: a 2 s hold opens
-// the menu only when it is not.)
-void pingWatcher(InputState* st, nanorescueinput::Decoder* decoder, std::mutex* decoderLock) {
+// the menu only when it is not.) Asleep the rest of the time. The decoder is the loop's alone: this
+// thread knows the hold from what the loop writes in InputState.
+constexpr int64_t kPingFromMs = 1000;
+void pingWatcher(InputState* st) {
     for (;;) {
-        int64_t held;
         {
-            std::lock_guard<std::mutex> lk(*decoderLock);
-            held = decoder->functionHeldMs(monoMs());
-        }
-        if (held < 1000) {
-            st->systemStuck.store(false);
-            usleep(100000);
-            continue;
+            std::unique_lock<std::mutex> lk(st->m);
+            if (st->functionHeldMs < kPingFromMs) {
+                st->systemStuck.store(false);
+                st->longHold.wait(lk, [st] { return st->functionHeldMs >= kPingFromMs; });
+            }
         }
         const int status = nanoappctl::call(nanoappctl::kPing, "", 500);
         // No service at all (Android mode, system_server restarting) is not a hang.
@@ -798,37 +800,35 @@ int main() {
         ev.data.fd = propFd;
         epoll_ctl(ep, EPOLL_CTL_ADD, propFd, &ev);
     }
-    std::mutex decoderLock;
     nanorescueinput::Decoder decoder([](int c) { return devkeys::isFunctionCode(c); },
-                                     [](int c) { return devkeys::current().isBack(c); });
+                                     [](int c) { return devkeys::current().isBack(c); },
+                                     devkeys::current().sharedBack);
     nanorescueinput::HoldWatch holdWatch;
     Devices devices(ep, decoder);
+    devices.watchHotplug();   // first: a pad that comes while the others are opened is seen
     devices.openAll();
-    devices.watchHotplug();
 
     std::thread(propertyWatcher, propFd).detach();
-    std::thread(pingWatcher, &inputState, &decoder, &decoderLock).detach();
+    std::thread(pingWatcher, &inputState).detach();
 
     raisePriority();
     if (mlockall(MCL_CURRENT | MCL_FUTURE) != 0) ALOGW("mlockall: %s", strerror(errno));
     ALOGI("ready");
 
     std::string lastLocale = GetProperty("persist.sys.locale", "");
+    nanorescuecore::Pace pace;
     epoll_event evs[16];
     for (;;) {
-        bool held;
-        {
-            std::lock_guard<std::mutex> lk(decoderLock);
-            held = decoder.functionHeld();
-        }
-        const int timeout = (core.wantsTick() || held) ? (int)nanorescuecore::kTickMs : 1000;
-        const int n = epoll_wait(ep, evs, 16, timeout);
+        const bool wasHeld = decoder.functionHeld();
+        const int n = epoll_wait(ep, evs, 16, pace.waitMs(monoMs(), core.wantsTick() || wasHeld));
         const int64_t now = monoMs();
+        bool look = false;   // a property was written, a key went to the menu, or the hold began or ended
         for (int i = 0; i < n; i++) {
             const int fd = evs[i].data.fd;
             if (fd == propFd) {
                 uint64_t v;
                 if (::read(propFd, &v, sizeof(v)) < 0) {}
+                look = true;
                 continue;
             }
             if (devices.isInotify(fd)) {
@@ -848,25 +848,24 @@ int main() {
                 // Not an event from before the menu opened, nor the release of the press (or hold)
                 // that opened it (nanorescueinput::menuKey, forMenu).
                 const int64_t evMs = (int64_t)e.input_event_sec * 1000 + e.input_event_usec / 1000;
-                const bool shown = core.shown();
-                const int64_t openedMs = core.openedAtMs();
-                std::optional<nanoconfirm::Key> key;
-                {
-                    std::lock_guard<std::mutex> lk(decoderLock);
-                    key = nanorescueinput::menuKey(decoder, fd, e.type, e.code, e.value, now, evMs, shown,
-                                                   openedMs);
+                const std::optional<nanoconfirm::Key> key = nanorescueinput::menuKey(
+                        decoder, fd, e.type, e.code, e.value, now, evMs, core.shown(), core.openedAtMs());
+                if (key) {
+                    core.key(*key);
+                    look = true;
                 }
-                if (key) core.key(*key);
             }
         }
+        const bool held = decoder.functionHeld();
+        look = look || held != wasHeld;
+        if (!pace.due(now, core.wantsTick() || held, look)) continue;
         // The hold, for the no-summon take-over.
+        holdWatch.update(held, propBool("sys.gammaos.nano.show_overlay"));
         {
-            std::lock_guard<std::mutex> lk(decoderLock);
-            const bool h = decoder.functionHeld();
-            holdWatch.update(h, propBool("sys.gammaos.nano.show_overlay"));
-            std::lock_guard<std::mutex> lk2(inputState.m);
+            std::lock_guard<std::mutex> lk(inputState.m);
             inputState.functionHeldMs = decoder.functionHeldMs(now);
             inputState.summonDuringHold = holdWatch.summonDuringHold();
+            if (inputState.functionHeldMs >= kPingFromMs) inputState.longHold.notify_one();
         }
         core.tick();
         if (!core.shown()) {

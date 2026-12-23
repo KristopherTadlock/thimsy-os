@@ -1545,3 +1545,17 @@ TEST(RescueE2E, ASurfaceFlingerStuckAsTheRescueStartsStillTakesTheClose) {
     ASSERT_EQ(actions.terminated.size(), 1u);
     EXPECT_EQ(actions.terminated[0], kRetroArch);
 }
+
+TEST(RescuePace, ControllerEventsDoNotMakeTheLoopLookAtTheSystem) {
+    nanorescuecore::Pace pace;
+    EXPECT_TRUE(pace.due(5000, false, false));   // the first look is at once
+    int looks = 0;
+    for (int64_t t = 5002; t <= 7000; t += 2) looks += pace.due(t, false, false);   // a stick in a game
+    EXPECT_EQ(looks, 2);
+    EXPECT_EQ(pace.waitMs(7400, false), 600);
+    EXPECT_TRUE(pace.due(7400, false, true));    // a summon: at once
+    EXPECT_EQ(pace.waitMs(7410, true), 40);
+    EXPECT_FALSE(pace.due(7449, true, false));
+    EXPECT_TRUE(pace.due(7450, true, false));
+    EXPECT_EQ(pace.waitMs(9000, true), 0);       // late: no wait
+}
