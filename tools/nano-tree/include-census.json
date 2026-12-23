@@ -1112,6 +1112,7 @@
     "lib:gles:GLES2/gl2.h",
     "lib:gles:GLES2/gl2ext.h",
     "lib:libpng:png.h",
+    "nano:NanoCanyonGround.h",
     "nano:NanoMenuMusicCanyon.h",
     "nano:NanoMenuPS3.h",
     "shim:compat/include/utils/Log.h"
@@ -6094,6 +6095,12 @@
     "nano:NanoCanvasTurn.h"
    ]
   },
+  "test/unit/NanoCanyonGround_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoCanyonGround.h"
+   ]
+  },
   "test/unit/NanoCatalog_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -10161,6 +10168,12 @@
    "needs": {}
   },
   "test/unit/NanoCanvasTurn_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoCanyonGround_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],

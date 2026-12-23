@@ -273,6 +273,10 @@ mMpActive branches BEFORE the mPs3TzActive checks in each handler. mpFmtTime HH:
   over ~0.5s while the wave morph ramps the opposite way, so they dissolve. Lazy init
   on first switch (ps3canyon::init/reset in mpCycleVis); freed on leaving Now-Playing
   (ps3canyon::shutdown in closeMusicPlayer). Lattice 160x192 (web is 200x256).
+  THE GROUND (NanoCanyonGround.h, 2026-12-23, owner): it differs from the port in two
+  ways. A landscape's negative width counts (nine were drawn 24 units wide instead of 98
+  to 276). The camera stays at 0 and the ground's movement is added up per frame, kept
+  within 100 tiles: placed by the whole distance flown, it raced while landscapes faded.
 - Globe visualizer (vis 2): SQUARE cycles Waves -> Canyon -> Globe. A compact port of
   the REAL XMB web globe (globe_mp.js / MPGlobe) in NanoMenuMusicGlobe.cpp (ps3mpglobe).
   The firmware globe ships 2.1GB of captured DXT1 patch tiles + HDR LUTs + per-scene

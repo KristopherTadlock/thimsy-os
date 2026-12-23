@@ -773,3 +773,10 @@ What GitHub Actions showed is in DECISIONS.md CU-TURN-10. vkms has no AFBC, no V
 - [ ] 3. RG ARC-D: all of them are there right after a boot, with Wi-Fi off, after a sleep, and after `rmmod rtw88_8821cs` (a crashed driver), also when `D30net` is run again then. The key stays `1`.
 - [ ] 4. RG ARC-S with a USB Wi-Fi stick whose driver was loaded by hand (nothing loads modules when a device is plugged in): the rows come at once at the home, and go about 10 s after it is pulled. After a sleep with the stick in, they are still there.
 - [ ] 5. A device with a second panel and Wi-Fi: the Control Center's Wi-Fi tile is there, and turning Wi-Fi off leaves it.
+
+### The Canyon music visualizer (Android and Linux, 2026-12-23): written, uncompiled; device checks owed
+
+- [ ] 1. Music player, a song playing, Square until "Canyon" (it starts at its first landscape, 7 s each). The ground moves forward the whole time, also while one landscape fades into the next: it does not race, flicker or run backwards. Some landscapes are fast by themselves (the 16th, at about 1:45, most of all).
+- [ ] 2. From about 4:47 to 5:35 (landscapes 42 to 48) the ground reaches from side to side where it is in view, not a narrow strip. When the ground turns into one of these (about 3:20, 4:45 and 6:28) or out of it (3:26, 5:32, 6:36) it closes to a strip for up to a second and opens again: say whether that looks right.
+- [ ] 3. Pause and go on, the next song, Square round to Canyon again, leave the player and come back: the ground moves on, or starts afresh, with no jump. The same after an hour or more with Screen Timeout on Never.
+- [ ] 4. On an H700 or RK3566 device, Canyon runs as smoothly as in the last build.
