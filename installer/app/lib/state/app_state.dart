@@ -386,6 +386,11 @@ class AppState extends ChangeNotifier {
   final RunState flashRun = RunState();
   EngineRun? _flashHandle;
 
+  /// Replacing another maker's USB driver (`other_driver`), which the user
+  /// agreed to on the install screen. Forgotten when an install starts.
+  final RunState driverRun = RunState();
+  EngineRun? _driverHandle;
+
   /// Set by [install]; cleared when the build, journey or mode changes.
   FlashConfirmation? _confirmed;
 
@@ -414,6 +419,7 @@ class AppState extends ChangeNotifier {
   bool get busy =>
       buildRun.running ||
       flashRun.running ||
+      driverRun.running ||
       unlockRun.running ||
       cardRun.running ||
       storageRun.running ||
@@ -1141,6 +1147,7 @@ class AppState extends ChangeNotifier {
     final c = _confirmed;
     if (busy || _shutDown || c == null || c.job != job) return;
     if (!c.dry && imagePreparing) return;
+    driverRun.reset();
     flashRun.reset();
     flashRun.running = true;
     flashRunDry = c.dry;
@@ -1167,16 +1174,39 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// The user's yes to replacing another maker's USB driver, after an
+  /// install that stopped for it.
+  void replaceDriver() {
+    final d = deviceId;
+    if (busy || _shutDown || d == null) return;
+    if (flashRun.error?.code != 'other_driver') return;
+    driverRun.reset();
+    driverRun.running = true;
+    notifyListeners();
+    final run = engine.replaceDriver(device: d);
+    _driverHandle = run;
+    _follow(
+      run,
+      driverRun,
+      onDone: () {
+        if (identical(_driverHandle, run)) _driverHandle = null;
+      },
+    );
+  }
+
   /// The build, journey or mode changed: the confirmed install and its
   /// result no longer apply, and Review must be passed again.
   void _invalidateFlash([WizardStep back = WizardStep.review]) {
     _confirmed = null;
     if (!flashRun.running) flashRun.reset();
+    if (!driverRun.running) driverRun.reset();
     if (furthest.index > back.index) furthest = back;
   }
 
-  /// Stop on the install screen: stops the install.
+  /// Stop on the install screen: stops the install, or replacing the
+  /// driver.
   Future<void> cancelFlash() async {
+    await _driverHandle?.cancel();
     await _flashHandle?.cancel();
   }
 
@@ -1481,6 +1511,7 @@ class AppState extends ChangeNotifier {
     _spaceDebounce?.cancel();
     final handles = [
       _flashHandle,
+      _driverHandle,
       _buildHandle,
       _unlockHandle,
       _cardHandle,
@@ -1825,16 +1856,18 @@ class AppState extends ChangeNotifier {
     }
     unlockRun.reset();
     flashRun.reset();
+    driverRun.reset();
     _confirmed = null;
     firstBootChecks.clear();
     final handles = [
       _buildHandle,
       _flashHandle,
+      _driverHandle,
       _unlockHandle,
       _cardHandle,
       _storageHandle,
     ];
-    _buildHandle = _flashHandle = _unlockHandle = null;
+    _buildHandle = _flashHandle = _unlockHandle = _driverHandle = null;
     _cardHandle = _storageHandle = null;
     await Future.wait([
       for (final h in handles)

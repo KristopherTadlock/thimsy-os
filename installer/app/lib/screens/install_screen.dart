@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../engine/engine.dart';
 import '../l10n/app_localizations.dart';
 import '../state/app_state.dart';
 import '../widgets/common.dart';
@@ -14,11 +15,25 @@ class InstallScreen extends StatelessWidget {
     await s.cancelFlash();
   }
 
+  /// Another maker's driver has the device: replaced only after a yes.
+  Future<void> _replaceDriver(
+    BuildContext context,
+    AppState s,
+    ErrorEvent e,
+  ) async {
+    if (await confirmReplaceDriver(context, e.hint ?? e.message)) {
+      s.replaceDriver();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     final s = context.watch<AppState>();
     final run = s.flashRun;
+    // Replacing the driver, after an install that stopped for it.
+    final driver = s.driverRun;
+    final replaced = driver.ok;
     final code = run.failed ? run.error?.code : null;
     // The engine refused an update: repeating it would fail the same way.
     final needsFull = code == 'full_install_needed';
@@ -29,7 +44,9 @@ class InstallScreen extends StatelessWidget {
     // then installing.
     final String title;
     String? subtitle;
-    if (s.flashRunDry) {
+    if (driver.running) {
+      title = l.gettingReadyTitle;
+    } else if (s.flashRunDry) {
       title = l.dryRun;
     } else if (run.running &&
         (stage == null ||
@@ -58,19 +75,40 @@ class InstallScreen extends StatelessWidget {
           MacAccessoryNotice(name),
           const SizedBox(height: 12),
         ],
-        RunView(
-          run,
-          idleText: l.ready,
-          errorExtra: (e) =>
-              e.code == 'full_install_needed' ? l.fullInstallNeededBody : null,
-          errorAction: (e) => e.code == 'full_install_needed'
-              ? FilledButton(
-                  key: const ValueKey('switch-to-full'),
-                  onPressed: s.busy ? null : s.switchToFullInstall,
-                  child: Text(l.switchToFull),
-                )
-              : null,
-        ),
+        if (driver.running || driver.result != null) ...[
+          RunView(driver),
+          if (replaced)
+            Notice(
+              key: const ValueKey('driver-replaced'),
+              icon: Icons.check_circle,
+              title: l.driverReplaced,
+              body: l.driverReplacedBody,
+              color: Colors.green,
+            ),
+          const SizedBox(height: 12),
+        ],
+        // Once its driver was replaced, that install's error is dealt with.
+        if (!driver.running && !replaced)
+          RunView(
+            run,
+            idleText: l.ready,
+            errorExtra: (e) => e.code == 'full_install_needed'
+                ? l.fullInstallNeededBody
+                : null,
+            errorAction: (e) => switch (e.code) {
+              'full_install_needed' => FilledButton(
+                key: const ValueKey('switch-to-full'),
+                onPressed: s.busy ? null : s.switchToFullInstall,
+                child: Text(l.switchToFull),
+              ),
+              'other_driver' => FilledButton(
+                key: const ValueKey('replace-driver'),
+                onPressed: s.busy ? null : () => _replaceDriver(context, s, e),
+                child: Text(l.replaceDriver),
+              ),
+              _ => null,
+            },
+          ),
         // The device never entered download mode, wasn't the only one there,
         // or was written wrong: the steps again, then Run again (the same
         // confirmed install).
@@ -125,13 +163,15 @@ class InstallScreen extends StatelessWidget {
               ),
               const SizedBox(width: 12),
             ],
-            if (!run.running && !(run.ok && !s.flashRunDry))
+            if (!run.running &&
+                !driver.running &&
+                !(run.ok && !s.flashRunDry))
               OutlinedButton(
                 key: const ValueKey('back-to-review'),
                 onPressed: () => s.goTo(WizardStep.review),
                 child: Text(l.backToReview),
               ),
-            if (run.running)
+            if (run.running || driver.running)
               OutlinedButton(
                 key: const ValueKey('stop-install'),
                 onPressed: () => _stop(context, s),

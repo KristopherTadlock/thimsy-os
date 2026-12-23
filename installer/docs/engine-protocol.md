@@ -529,9 +529,9 @@ Errors while flashing:
   another program`, when opening it is refused).
 
   Errors: a port in use, another driver, or a lasting problem with the
-  driver end the run at once (`device_not_found`, nothing written): a
-  port in use says to close Unisoc's tools; another driver points to
-  Device Manager and the SPRD U2S Diag driver; a problem (`WinUSB
+  driver end the run at once (`device_not_found`, or `other_driver`;
+  nothing written): a port in use says to close Unisoc's tools; another
+  driver offers to replace it (`drivers --replace`); a problem (`WinUSB
   USBDevice problem 10`, `no driver USB problem 28`) suggests another USB
   port. No driver without a problem keeps it waiting, since Windows may
   still be installing one. When another program holds the WinUSB device
@@ -643,7 +643,7 @@ on-device confirmation). For `guided` devices it returns
 `{"type":"result","ok":false,...}` with code `unlock_guided`; the app shows
 `guides.unlock` instead.
 
-### `drivers --device ID [--install] --json`
+### `drivers --device ID [--install | --replace] --json`
 ```json
 {"type":"result","ok":true,"status":"ok|missing|not_required","detail":"…"}
 ```
@@ -666,6 +666,23 @@ on-device confirmation). For `guided` devices it returns
   script's own codes start at 20001, any other is pnputil's). It also runs
   when a driver is there already, to repair one. `flash` does the same in
   its `driver` stage, but only when `missing`.
+- Windows, another maker's driver: it is only replaced after the user's yes.
+  Both `--install` and `flash` end with `other_driver`, with nothing
+  installed, when a published package of another maker names a download-mode
+  ID that has neither Unisoc's driver nor WinUSB; `flash` also does when
+  `spd_dump` finds such a driver on the device, whatever else is installed.
+  The hint names the driver and says how to go back to it.
+  `--replace` is the yes. It streams the `driver` stage and starts an
+  elevated script like `--install`'s (one UAC prompt, the same checked copy
+  of the package). Windows only takes a driver over another one while the
+  device is connected, and download mode is too short for a UAC prompt, so
+  the `enter_download_mode` prompt comes once the UAC prompt was accepted:
+  the script then waits up to 5 minutes for the device (and stops when the
+  engine ends) and gives it Unisoc's driver
+  (`UpdateDriverForPlugAndPlayDevices`). `device_not_found` when it never
+  came, `tool_failed` when it was declined or Windows refused. The other
+  package isn't removed. Windows may keep the choice for that USB port only,
+  so the app says to use the same one. Other hosts have nothing to replace.
 - Linux: `ok` when the engine runs as root, or a udev rule in
   `/etc/udev/rules.d`, `/run/udev/rules.d` or the `udev/rules.d` folders of
   `/usr/local/lib`, `/usr/lib` and `/lib` (a file hides those of the same
@@ -691,11 +708,12 @@ A failed `drivers` ends with the current state:
 
 ## Error codes
 `device_not_found`, `wrong_device`, `more_than_one_device`,
-`install_not_verified`, `full_install_needed`, `download_failed`, `hash_mismatch`,
-`not_enough_space`, `busy`, `tool_missing`, `tool_failed`,
-`unsupported_host`, `profile_unavailable`, `unlock_guided`, `cancelled`,
-`bad_input`, `bad_package`, `internal`, `drive_protected`, `drive_too_small`,
-`drive_changed`, `write_failed`, `verify_failed`, `preseed_exists`.
+`install_not_verified`, `other_driver`, `full_install_needed`,
+`download_failed`, `hash_mismatch`, `not_enough_space`, `busy`, `tool_missing`,
+`tool_failed`, `unsupported_host`, `profile_unavailable`, `unlock_guided`,
+`cancelled`, `bad_input`, `bad_package`, `internal`, `drive_protected`,
+`drive_too_small`, `drive_changed`, `write_failed`, `verify_failed`,
+`preseed_exists`.
 
 - `device_not_found`: the device never answered in its flashing mode (or, on
   Linux, couldn't be opened); nothing was written.
@@ -707,6 +725,9 @@ A failed `drivers` ends with the current state:
   starts from doesn't read back as written, also after writing it again.
   The device wasn't restarted and is still in its loader. The hint names the
   partition and says to keep the device connected and not to restart it yet.
+- `other_driver` (Windows): another maker's driver has the device's download
+  mode; nothing was written or replaced. The hint names it and says how to go
+  back to it. Ask, then `drivers --replace`.
 - `full_install_needed`: `flash --mode update` on a device that doesn't run
   the matching base; nothing was written. Offer `--mode full`.
 - `busy`: another build, flash or clean is using the workspace (its

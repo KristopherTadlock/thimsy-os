@@ -919,6 +919,7 @@ class FakeEngine extends Engine {
     'wrong_device': 'flash',
     'full_install_needed': 'flash',
     'tool_failed': 'flash',
+    'other_driver': 'wait_device',
     'install_not_verified': 'verify',
   };
 
@@ -994,6 +995,31 @@ class FakeEngine extends Engine {
           ? "Unisoc's USB driver will be installed for 1782:4d00 the first time you flash"
           : 'No udev rule gives access to 1782:4d00',
     });
+  }
+
+  @override
+  EngineRun replaceDriver({required String device}) {
+    calls.add('drivers $device replace');
+    final failure = driversFailure;
+    return _script(
+      () => [
+        const StageEvent('driver', 'Replacing the USB driver'),
+        if (failure == null)
+          const PromptEvent(
+            id: 'enter_download_mode',
+            title: 'Hold Back and plug in the cable',
+            body: 'Keep holding until installation starts.',
+          ),
+        ?failure,
+        ResultEvent(failure == null, {
+          'type': 'result',
+          'ok': failure == null,
+          'status': failure == null ? 'ok' : 'missing',
+          'detail': '',
+        }),
+      ],
+      log: _logPath('drivers', device),
+    );
   }
 
   @override

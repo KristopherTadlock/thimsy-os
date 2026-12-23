@@ -28,6 +28,9 @@ pub enum Code {
     /// Everything was written, but a boot partition doesn't read back as
     /// written, even after writing it again.
     InstallNotVerified,
+    /// Windows: another maker's driver has the device in download mode. It
+    /// is replaced only when the user says so.
+    OtherDriver,
     /// Update mode refused: the device doesn't run the base the update
     /// relies on.
     FullInstallNeeded,
@@ -67,6 +70,7 @@ impl Code {
             Code::BadPackage => "bad_package",
             Code::Busy => "busy",
             Code::InstallNotVerified => "install_not_verified",
+            Code::OtherDriver => "other_driver",
             Code::FullInstallNeeded => "full_install_needed",
             Code::DriveProtected => "drive_protected",
             Code::DriveTooSmall => "drive_too_small",

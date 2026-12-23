@@ -166,15 +166,18 @@ fn where_each_command_logs() {
         (u.command, u.detail.as_deref()),
         ("unlock", Some("anbernic-rg-cube"))
     );
-    let d = |install| Command::Drivers {
+    let d = |install, replace| Command::Drivers {
         device: "anbernic-rg-cube".into(),
         install,
+        replace,
     };
-    assert_eq!(t(d(true)).unwrap().dir, Some(user.clone()));
-    assert_eq!(t(d(true)).unwrap().command, "drivers");
+    for changes in [d(true, false), d(false, true)] {
+        let u = t(changes).unwrap();
+        assert_eq!((u.dir, u.command), (Some(user.clone()), "drivers"));
+    }
 
     // Not logged.
-    assert_eq!(t(d(false)), None);
+    assert_eq!(t(d(false, false)), None);
     assert_eq!(t(Command::Catalog), None);
     assert_eq!(t(Command::Detect { watch: false }), None);
     assert_eq!(

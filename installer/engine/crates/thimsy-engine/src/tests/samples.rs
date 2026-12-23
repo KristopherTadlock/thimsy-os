@@ -290,6 +290,7 @@ fn samples_catalog_resolve_space_detect_drivers() {
         Command::Drivers {
             device: "anbernic-rg-cube".into(),
             install: true,
+            replace: false,
         },
     );
     crate::drivers::test::ELEVATED_EXIT.with(|c| c.set(None));

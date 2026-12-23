@@ -352,6 +352,78 @@ void main() {
     expect(key('run-again'), findsOneWidget);
   });
 
+  group("another maker's driver on Windows", () {
+    const what =
+        'Windows uses another driver for the device in download mode: '
+        "usbser. If you agree, the installer replaces it with Unisoc's.";
+    FakeEngine blocked() => FakeEngine(step: Duration.zero)
+      ..flashErrors.add(
+        const ErrorEvent(
+          code: 'other_driver',
+          message: 'Windows gives it another driver (usbser)',
+          hint: what,
+        ),
+      );
+    List<String> driverCalls(FakeEngine e) =>
+        e.calls.where((c) => c.startsWith('drivers')).toList();
+
+    testWidgets('is replaced only after a yes, then Run again installs', (
+      tester,
+    ) async {
+      final engine = blocked();
+      await start(tester, engine);
+      await toReview(tester);
+      await install(tester);
+      expect(find.text(en.errTitleOtherDriver), findsOneWidget);
+      engine.calls.clear();
+
+      // Asked first, with what is replaced; no changes nothing.
+      await tap(tester, key('replace-driver'));
+      expect(key('confirm-replace-driver'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: key('confirm-replace-driver'),
+          matching: find.text(what),
+        ),
+        findsOneWidget,
+      );
+      await tap(tester, key('confirm-replace-driver-no'));
+      expect(driverCalls(engine), isEmpty);
+      expect(key('replace-driver'), findsOneWidget);
+
+      await tap(tester, key('replace-driver'));
+      await tap(tester, key('confirm-replace-driver-yes'));
+      expect(driverCalls(engine), ['drivers $cube replace']);
+      expect(key('driver-replaced'), findsOneWidget);
+      expect(find.text(en.errTitleOtherDriver), findsNothing);
+      expect(flashes(engine), isEmpty);
+
+      await tap(tester, key('run-again'));
+      expect(flashes(engine), ['flash full']);
+      expect(key('driver-replaced'), findsNothing);
+      expect(key('install-complete'), findsOneWidget);
+    });
+
+    testWidgets('a replacement that fails says why and can be repeated', (
+      tester,
+    ) async {
+      final engine = blocked()
+        ..driversFailure = const ErrorEvent(
+          code: 'tool_failed',
+          message: "the driver wasn't replaced (declined)",
+          hint: 'Accept the Windows permission prompt.',
+        );
+      await start(tester, engine);
+      await toReview(tester);
+      await install(tester);
+      await tap(tester, key('replace-driver'));
+      await tap(tester, key('confirm-replace-driver-yes'));
+      expect(find.textContaining('Accept the Windows'), findsOneWidget);
+      expect(key('driver-replaced'), findsNothing);
+      expect(key('replace-driver'), findsOneWidget);
+    });
+  });
+
   testWidgets('an install that ends without a restart or a full check says '
       'so', (tester) async {
     final engine = FakeEngine(step: Duration.zero);

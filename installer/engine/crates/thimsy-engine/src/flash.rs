@@ -882,7 +882,13 @@ fn windows_problem(seen: &SpdConnect) -> Option<anyhow::Error> {
             format!("Windows hasn't given it a driver ({found})")
         }
         (Some(found), _) => {
-            format!("Windows gives it another driver ({found}) instead of Unisoc's or WinUSB")
+            return Some(
+                crate::drivers::other_driver_error(
+                    format!("the device is connected in download mode, but Windows gives it another driver ({found}) instead of Unisoc's or WinUSB; nothing was written"),
+                    found,
+                )
+                .into(),
+            );
         }
         (None, Some(why)) => format!("Windows gave it a driver the installer can't use ({why})"),
         _ => return None,
@@ -3029,14 +3035,19 @@ mod tests {
         // A driver spd_dump can't use stops the wait at once...
         match windows_wait_action(&seen, found.as_deref()) {
             WaitAction::Stop(e) => {
-                assert_eq!(crate::error::code_of(&e).0, Code::DeviceNotFound);
+                assert_eq!(crate::error::code_of(&e).0, Code::OtherDriver);
                 assert!(
                     e.to_string().contains(
                         "Windows gives it another driver (usbser Ports COM5) instead of Unisoc's or WinUSB"
                     ),
                     "{e}"
                 );
-                assert!(hint(&e).contains("SPRD U2S Diag"), "{}", hint(&e));
+                // Replaced only with the user's yes, which this asks for.
+                let shown = crate::error::shown_hint(&e).unwrap();
+                assert!(
+                    shown.contains("download mode: usbser Ports COM5. If you agree"),
+                    "{shown}"
+                );
             }
             other => panic!("{other:?}"),
         }

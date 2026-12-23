@@ -347,6 +347,34 @@ Future<bool> confirmStopInstall(BuildContext context) async {
   return stop ?? false;
 }
 
+/// Asks before another maker's USB driver is replaced. [what] is the
+/// engine's text: which driver, and how to go back to it.
+Future<bool> confirmReplaceDriver(BuildContext context, String what) async {
+  final l = AppLocalizations.of(context);
+  final replace = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      key: const ValueKey('confirm-replace-driver'),
+      icon: const Icon(Icons.usb),
+      title: Text(l.replaceDriverTitle),
+      content: SingleChildScrollView(child: Text(what)),
+      actions: [
+        TextButton(
+          key: const ValueKey('confirm-replace-driver-no'),
+          onPressed: () => Navigator.of(ctx).pop(false),
+          child: Text(l.cancel),
+        ),
+        FilledButton(
+          key: const ValueKey('confirm-replace-driver-yes'),
+          onPressed: () => Navigator.of(ctx).pop(true),
+          child: Text(l.replaceDriver),
+        ),
+      ],
+    ),
+  );
+  return replace ?? false;
+}
+
 /// What the user chose in the not-enough-space dialog.
 enum SpaceChoice { chooseFolder, freeUp, checkAgain, cancel }
 
@@ -506,6 +534,7 @@ String? errorTitleFor(AppLocalizations l, String code) => switch (code) {
   'wrong_device' => l.errTitleWrongDevice,
   'more_than_one_device' => l.errTitleMoreThanOneDevice,
   'install_not_verified' => l.errTitleInstallNotVerified,
+  'other_driver' => l.errTitleOtherDriver,
   'download_failed' => l.errTitleDownloadFailed,
   'hash_mismatch' => l.errTitleHashMismatch,
   'not_enough_space' => l.spaceTitle,

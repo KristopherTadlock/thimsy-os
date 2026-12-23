@@ -116,6 +116,11 @@ abstract class Engine {
   /// reports a failure (a declined or failed install).
   Future<ResultEvent> drivers({required String device, bool install = false});
 
+  /// `drivers --replace` (Windows): the user's yes to replacing another
+  /// maker's driver (the error code `other_driver`) with Unisoc's. Prompts
+  /// for the device once Windows' permission prompt was accepted.
+  EngineRun replaceDriver({required String device});
+
   /// `sdcard-write`: writes a Thimsy Linux boot card onto the whole
   /// drive [drive] (never a partition). [confirmSize] is the exact drive
   /// size in bytes the user confirmed; the engine refuses any other size

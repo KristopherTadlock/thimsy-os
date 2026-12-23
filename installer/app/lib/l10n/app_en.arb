@@ -196,6 +196,10 @@
   "connectSubtitle": "Use a data USB cable plugged straight into this computer.",
   "driverNeeded": "A USB driver is needed",
   "installDriver": "Install driver",
+  "replaceDriver": "Replace driver",
+  "replaceDriverTitle": "Replace the USB driver?",
+  "driverReplaced": "The USB driver was replaced",
+  "driverReplacedBody": "Unplug the device and press Run again. When the installer asks for it, repeat the download-mode steps on the same USB port.",
   "connected": "Connected: {label}",
   "@connected": {
     "placeholders": {
@@ -326,6 +330,7 @@
   "errTitleToolMissing": "A tool the installer needs is missing",
   "errTitleToolFailed": "The flashing tool reported a problem",
   "errTitleInstallNotVerified": "The installation didn't pass its check",
+  "errTitleOtherDriver": "Windows uses another driver for the device",
   "errTitleProfileUnavailable": "This profile isn't available for this device",
   "errTitleUnlockGuided": "This device is unlocked by following the steps",
   "errTitleBadInput": "The installer can't use what was chosen",

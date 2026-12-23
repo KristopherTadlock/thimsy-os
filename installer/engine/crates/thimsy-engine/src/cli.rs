@@ -78,6 +78,7 @@ pub enum Command {
     Drivers {
         device: String,
         install: bool,
+        replace: bool,
     },
     /// Put a unit's own BL31 into a FIT (decision 18), or list a FIT.
     Bl31 {
@@ -616,9 +617,15 @@ fn dispatch(
                 );
             }
         }
-        Command::Drivers { device, install } => {
+        Command::Drivers {
+            device,
+            install,
+            replace,
+        } => {
             let d = cat.device(&device)?;
-            if install {
+            if replace {
+                drivers::replace_for(d, host, rep)?;
+            } else if install {
                 drivers::install_for(d, host, rep)?;
             }
             let st = drivers::status(d, host);
