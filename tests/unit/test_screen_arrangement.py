@@ -22,6 +22,9 @@ REL_CHECK = "frameworks/base/cmds/gammaos-nano/test/java/GammaosScreenArrangemen
 NANO = "frameworks/base/cmds/gammaos-nano"
 NANO_FILES = os.path.join(util.ROOT, "nano")
 SOURCES = (REL_DISPLAY + "/GammaosScreenArrangement.java", REL_DISPLAY + "/GammaosEdid.java", REL_CHECK)
+# How many checks GammaosScreenArrangementCheck runs at least: fewer means some were lost, in a merge or
+# by a main that ends early. Raise it when checks are added.
+MIN_CHECKS = 429
 
 
 def new_file(patch, rel):
@@ -117,7 +120,9 @@ class ScreenArrangement(util.TestCase):
                                    + sources, timeout=300))
             proc = self.assertOk(util.run([java, "-cp", classes,
                                            "com.android.server.display.GammaosScreenArrangementCheck"]))
-            self.assertIn("all passed", proc.stdout)
+            ran = re.search(r"all passed, (\d+) checks", proc.stdout)
+            self.assertIsNotNone(ran, proc.stdout)
+            self.assertGreaterEqual(int(ran.group(1)), MIN_CHECKS)
         finally:
             util.rmtree(work)
 
@@ -313,3 +318,56 @@ class CrashGuardWiring(util.TestCase):
                  "--- a/x/B.java\n+++ b/x/B.java\n@@ -1,2 +1,2 @@\n keep\n-a\n+b\n@@ -9 +9 @@\n-c\n+d\n")
         self.assertEqual(section_post(patch, "x/B.java"), "\nkeep\nb\n\nd\n")
         self.assertIsNone(section_post(patch, "x/C.java"))
+
+
+class NanoSide(util.TestCase):
+    """What Nano keeps a copy of by itself: the names it reads and the times it waits by. On Linux, Nano
+    holds the monitor's mode itself with the copy in NanoMonitorPolicy.h (its answers are held to the
+    Java's by tools/nano-tree/tests/test_monitor_policy.py; the times are in no answer)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.patch = util.thimsy_patch(text=True)
+        cls.java = new_file(cls.patch, SOURCES[0])
+
+    def nano(self, name):
+        text = shipped_text(self.patch, f"{NANO}/{name}")
+        self.assertIsNotNone(text, name)
+        return text
+
+    def value(self, text, pattern):
+        m = re.search(pattern, text)
+        self.assertIsNotNone(m, pattern)
+        return m.group(1)
+
+    def java_number(self, name):
+        return float(self.value(self.java, r"static final (?:long|int|float) %s = ([\d.]+)f?;" % name))
+
+    def cpp_number(self, text, name):
+        return float(self.value(text, r"constexpr \w+ %s = ([\d.]+)f?;" % name))
+
+    def test_nano_reads_the_names_system_server_writes(self):
+        # The dock notice's two names are in test_dual_switch.py.
+        def prop(name):
+            return self.value(self.java, r'static final String %s = "([^"]+)";' % name)
+        screens = self.nano("NanoMenuMonitorMode.cpp")
+        self.assertIn(f'constexpr const char* kMonitorModeProp = "{prop("MONITOR_MODE_PROP")}";', screens)
+        self.assertIn(f'constexpr const char* kMainNowProp = "{prop("MAIN_NOW_PROP")}";', screens)
+        # External Display > Mode writes the value LogicalDisplayMapper arranges the screens by.
+        self.assertIn(f'SettingSource::kProp, "{prop("MODE_PROP")}", "docked",',
+                      self.nano("NanoMenuSettingsTree.cpp"))
+
+    def test_linux_holds_a_monitor_by_the_same_times(self):
+        policy = self.nano("NanoMonitorPolicy.h")
+        for java, cpp in (("TRIAL_MS", "kTrialMs"), ("VERIFY_MS", "kVerifyMs"), ("APPLYING_MS", "kApplyingMs"),
+                          ("CRASH_KEEPS", "kCrashKeeps"), ("MIN_DUAL_HZ", "kMinDualHz")):
+            self.assertEqual(self.java_number(java), self.cpp_number(policy, cpp), java)
+
+    def test_nano_waits_as_long_as_system_server_takes(self):
+        # Keep This Resolution? and Keep This Main Screen? count down system_server's trial.
+        self.assertEqual(self.java_number("TRIAL_MS"),
+                         1000 * self.cpp_number(self.nano("NanoMenuMonitorMode.cpp"), "kTrialSecs"))
+        # A revert right after a swap is applied once SWAP_GAP_MS is over, by a watch that looks once a
+        # second: the game stays held until then, or the screens swap under it while it draws.
+        self.assertLessEqual(self.java_number("SWAP_GAP_MS") + 1000,
+                             self.cpp_number(self.nano("NanoScreenChoice.h"), "kSwapAfterRevertMs"))

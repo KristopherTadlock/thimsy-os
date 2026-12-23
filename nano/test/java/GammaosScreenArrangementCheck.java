@@ -31,10 +31,15 @@ import java.util.Map;
  * display modes (test/README.md has the command). Exits 1 on a failure.
  */
 public final class GammaosScreenArrangementCheck {
+    private static int sChecks;
     private static int sFailures;
 
+    /** Compares as text; null equals only null, never the text "null". */
     private static void check(String what, Object expected, Object actual) {
-        if (!String.valueOf(expected).equals(String.valueOf(actual))) {
+        sChecks++;
+        final boolean same = expected == null || actual == null ? expected == actual
+                : expected.toString().equals(actual.toString());
+        if (!same) {
             System.out.println("FAIL " + what + ": expected " + expected + ", got " + actual);
             sFailures++;
         }
@@ -609,6 +614,9 @@ public final class GammaosScreenArrangementCheck {
                 "SKG", "10056", -1, "H27S17"), ktcEdid.key());
         check("EDID KTC key is stable", ktcEdid.key(), GammaosEdid.parse(ktc256).key());
         check("EDID KTC key is 16 hex digits", true, ktcEdid.key().matches("[0-9a-f]{16}"));
+        // The key itself, as every console has it in MODES_FILE: with another key for the same
+        // monitor an update would forget the mode its owner chose.
+        check("EDID KTC key, as stored", "9a0f97044f3c5cf7", ktcEdid.key());
         check("EDID KTC and Hisense keys differ", false, ktcEdid.key().equals(tvEdid.key()));
         final int[] kw2 = {2560, 1920, 1920, 1280};
         final int[] kh2 = {1440, 1080, 1080, 720};
@@ -671,6 +679,7 @@ public final class GammaosScreenArrangementCheck {
         check("EDID no year", -1, bare.modelYear);
         check("EDID no name or year: key made", GammaosScreenArrangement.monitorKey("AAA", "1", -1, null),
                 bare.key());
+        check("EDID no name or year: key, as stored", "dc6aa5074cd4016e", bare.key());
         // A model year (week 0xFF) and a blank name.
         final byte[] model = edid(0x0421, 1, fhd, nameDescriptor());
         model[16] = (byte) 0xff;
@@ -793,7 +802,8 @@ public final class GammaosScreenArrangementCheck {
                 GammaosScreenArrangement.monitorKey("DEL", "41200", -1, null) != null);
         check("no key", null, GammaosScreenArrangement.monitorKey(null, "", 2021, "TV"));
 
-        // The store, and its applying markers.
+        // The store, and its applying markers. The file's name stays too: an update reads it.
+        check("store file", "gammaos_monitor_modes.txt", GammaosScreenArrangement.MODES_FILE);
         final GammaosScreenArrangement.MonitorModes store =
                 GammaosScreenArrangement.MonitorModes.parse("mode 00ff 2560x1440@60\n"
                         + "mode 0a0b 1920x1080@120\n# note\nmode BAD 1920x1080@60\n"
@@ -1083,7 +1093,7 @@ public final class GammaosScreenArrangementCheck {
             System.out.println(sFailures + " failed");
             System.exit(1);
         }
-        System.out.println("GammaosScreenArrangementCheck: all passed");
+        System.out.println("GammaosScreenArrangementCheck: all passed, " + sChecks + " checks");
     }
 
     private static int autoMode(int[] widths, int[] heights, float[] rates, int atConnect) {
