@@ -49,6 +49,7 @@
 #define STBI_ONLY_BMP
 #define STBI_NO_FAILURE_STRINGS
 #include "stb_image.h"
+#include "platform/seams/Folders.h"
 
 #include <GLES2/gl2.h>
 #include <png.h>
@@ -315,9 +316,9 @@ void NanoMenu::initGlassIcons() {
     auto loadAsset = [&](const char* file) -> GLuint {
         char path[256];
         std::vector<uint8_t> px; int w = 0, h = 0;
-        snprintf(path, sizeof(path), "/data/system/nano_xmb/assets/%s", file);
+        snprintf(path, sizeof(path), NANO_STATE("nano_xmb/assets/%s"), file);
         if (!decodeRGBA(path, nullptr, 0, &w, &h, &px, false)) {
-            snprintf(path, sizeof(path), "/system/etc/nano_xmb/assets/%s", file);
+            snprintf(path, sizeof(path), NANO_ASSET("nano_xmb/assets/%s"), file);
             if (!decodeRGBA(path, nullptr, 0, &w, &h, &px, false)) return 0;
         }
         return uploadRGBA(px.data(), w, h);
@@ -339,9 +340,9 @@ void NanoMenu::initGlassIcons() {
 GLuint NanoMenu::loadPs3NmapTex(const char* file) {
     char path[256];
     std::vector<uint8_t> px; int w = 0, h = 0;
-    snprintf(path, sizeof(path), "/data/system/nano_xmb/normalmaps/%s", file);
+    snprintf(path, sizeof(path), NANO_STATE("nano_xmb/normalmaps/%s"), file);
     if (!decodeRGBA(path, nullptr, 0, &w, &h, &px, false)) {
-        snprintf(path, sizeof(path), "/system/etc/nano_xmb/normalmaps/%s", file);
+        snprintf(path, sizeof(path), NANO_ASSET("nano_xmb/normalmaps/%s"), file);
         if (!decodeRGBA(path, nullptr, 0, &w, &h, &px, false)) return 0;
     }
     return uploadRGBA(px.data(), w, h);
@@ -354,9 +355,9 @@ GLuint NanoMenu::loadPs3NmapTex(const char* file) {
 GLuint NanoMenu::ndsLoadTex(const char* name) {
     char path[256];
     std::vector<uint8_t> px; int w = 0, h = 0;
-    snprintf(path, sizeof(path), "/data/system/nano_xmb/nds/%s.png", name);
+    snprintf(path, sizeof(path), NANO_STATE("nano_xmb/nds/%s.png"), name);
     if (!decodeRGBA(path, nullptr, 0, &w, &h, &px, false)) {
-        snprintf(path, sizeof(path), "/system/etc/nano_xmb/nds/%s.png", name);
+        snprintf(path, sizeof(path), NANO_ASSET("nano_xmb/nds/%s.png"), name);
         if (!decodeRGBA(path, nullptr, 0, &w, &h, &px, false)) return 0;
     }
     if (w < 2 || h < 2) return 0;
@@ -401,9 +402,9 @@ GLuint NanoMenu::ndsFrameTexAccented() {
     // Decode the base sprite once and keep its pixels (cheap to re-tint on later accent changes).
     if (mNdsFrameBasePx.empty()) {
         char path[256]; int w = 0, h = 0; std::vector<uint8_t> px;
-        snprintf(path, sizeof(path), "/data/system/nano_xmb/nds/nds_frame.png");
+        snprintf(path, sizeof(path), "%s", NANO_STATE("nano_xmb/nds/nds_frame.png"));
         if (!decodeRGBA(path, nullptr, 0, &w, &h, &px, false)) {
-            snprintf(path, sizeof(path), "/system/etc/nano_xmb/nds/nds_frame.png");
+            snprintf(path, sizeof(path), "%s", NANO_ASSET("nano_xmb/nds/nds_frame.png"));
             if (!decodeRGBA(path, nullptr, 0, &w, &h, &px, false)) return mNdsFrameTex;
         }
         if (w < 2 || h < 2) return mNdsFrameTex;
@@ -473,9 +474,9 @@ GLuint NanoMenu::mpIcon(int n) {
     std::vector<uint8_t> px; int w = 0, h = 0;
     // These are full-colour PNGs (silver/grey glyphs, dark drop-shadow plates); keep
     // their real RGB (monoWhite=false) so the panel does not turn into white blocks.
-    snprintf(path, sizeof(path), "/data/system/nano_xmb/audioplayer/%s", file);
+    snprintf(path, sizeof(path), NANO_STATE("nano_xmb/audioplayer/%s"), file);
     if (!decodeRGBA(path, nullptr, 0, &w, &h, &px, false)) {
-        snprintf(path, sizeof(path), "/system/etc/nano_xmb/audioplayer/%s", file);
+        snprintf(path, sizeof(path), NANO_ASSET("nano_xmb/audioplayer/%s"), file);
         if (!decodeRGBA(path, nullptr, 0, &w, &h, &px, false)) { mMpIconCache[n] = 0; return 0; }
     }
     GLuint tex = uploadRGBA(px.data(), w, h, /*wantMipmap=*/true);
@@ -502,9 +503,9 @@ GLuint NanoMenu::vidIcon(int n) {
     snprintf(file, sizeof(file), "icon_%03d.png", n);
     char path[256];
     std::vector<uint8_t> px; int w = 0, h = 0;
-    snprintf(path, sizeof(path), "/data/system/nano_xmb/videoplayer/%s", file);
+    snprintf(path, sizeof(path), NANO_STATE("nano_xmb/videoplayer/%s"), file);
     if (!decodeRGBA(path, nullptr, 0, &w, &h, &px, false)) {
-        snprintf(path, sizeof(path), "/system/etc/nano_xmb/videoplayer/%s", file);
+        snprintf(path, sizeof(path), NANO_ASSET("nano_xmb/videoplayer/%s"), file);
         if (!decodeRGBA(path, nullptr, 0, &w, &h, &px, false)) { mVidIconCache[n] = 0; return 0; }
     }
     GLuint tex = uploadRGBA(px.data(), w, h, /*wantMipmap=*/true);
@@ -525,9 +526,9 @@ GLuint NanoMenu::mpJacket() {
     char path[256];
     std::vector<uint8_t> px; int w = 0, h = 0;
     // Colour cover art (grey music-note plate); keep its real RGB (monoWhite=false).
-    snprintf(path, sizeof(path), "/data/system/nano_xmb/assets/icon_fw_track.png");
+    snprintf(path, sizeof(path), "%s", NANO_STATE("nano_xmb/assets/icon_fw_track.png"));
     if (!decodeRGBA(path, nullptr, 0, &w, &h, &px, false)) {
-        snprintf(path, sizeof(path), "/system/etc/nano_xmb/assets/icon_fw_track.png");
+        snprintf(path, sizeof(path), "%s", NANO_ASSET("nano_xmb/assets/icon_fw_track.png"));
         if (!decodeRGBA(path, nullptr, 0, &w, &h, &px, false)) { mMpJacketTex = 0; return 0; }
     }
     mMpJacketTex = uploadRGBA(px.data(), w, h, /*wantMipmap=*/true);
@@ -900,10 +901,10 @@ GLuint NanoMenu::nmapForIcon(int iconIndex) {
         if (name) {
             char path[256];
             std::vector<uint8_t> px; int w = 0, h = 0;
-            snprintf(path, sizeof(path), "/data/system/nano_xmb/icons_ui/%s.png", name);
+            snprintf(path, sizeof(path), NANO_STATE("nano_xmb/icons_ui/%s.png"), name);
             bool ok = decodeRGBA(path, nullptr, 0, &w, &h, &px, true);
             if (!ok) {
-                snprintf(path, sizeof(path), "/system/etc/nano_xmb/icons_ui/%s.png", name);
+                snprintf(path, sizeof(path), NANO_ASSET("nano_xmb/icons_ui/%s.png"), name);
                 ok = decodeRGBA(path, nullptr, 0, &w, &h, &px, true);
             }
             if (ok && w >= 4 && h >= 4) tex = bevelFromRGBA(px.data(), w, h);
@@ -929,10 +930,10 @@ GLuint NanoMenu::uiIconTexForIcon(int iconIndex) {
     if (!name) return 0;
     char path[256];
     std::vector<uint8_t> px; int w = 0, h = 0;
-    snprintf(path, sizeof(path), "/data/system/nano_xmb/icons_ui/%s.png", name);
+    snprintf(path, sizeof(path), NANO_STATE("nano_xmb/icons_ui/%s.png"), name);
     bool ok = decodeRGBA(path, nullptr, 0, &w, &h, &px, false);
     if (!ok) {
-        snprintf(path, sizeof(path), "/system/etc/nano_xmb/icons_ui/%s.png", name);
+        snprintf(path, sizeof(path), NANO_ASSET("nano_xmb/icons_ui/%s.png"), name);
         ok = decodeRGBA(path, nullptr, 0, &w, &h, &px, false);
     }
     if (ok && w >= 4 && h >= 4) return uploadRGBA(px.data(), w, h);
@@ -1197,15 +1198,15 @@ void NanoMenu::resolveSystemIcon(const std::string& ref, GLuint* outTex, GLuint*
     char path[512];
     if (ref.compare(0, 10, "retroarch:") == 0) {
         std::string name = ref.substr(10);
-        snprintf(path, sizeof(path), "/data/system/nano_xmb/icons_retroarch/%s.png", name.c_str());
+        snprintf(path, sizeof(path), NANO_STATE("nano_xmb/icons_retroarch/%s.png"), name.c_str());
         ok = decodeRGBA(path, nullptr, 0, &w, &h, &px, true);
         if (!ok) {
-            snprintf(path, sizeof(path), "/system/etc/nano_xmb/icons_retroarch/%s.png", name.c_str());
+            snprintf(path, sizeof(path), NANO_ASSET("nano_xmb/icons_retroarch/%s.png"), name.c_str());
             ok = decodeRGBA(path, nullptr, 0, &w, &h, &px, true);
         }
     } else if (ref.compare(0, 5, "core:") == 0) {
         std::string name = ref.substr(5);
-        snprintf(path, sizeof(path), "/data/system/nano_icons/%s.png", name.c_str());
+        snprintf(path, sizeof(path), NANO_STATE("nano_icons/%s.png"), name.c_str());
         ok = decodeRGBA(path, nullptr, 0, &w, &h, &px, true);
     } else if (ref.compare(0, 5, "file:") == 0) {
         std::string p = ref.substr(5);
@@ -1234,9 +1235,9 @@ bool NanoMenu::decodeRetroIconRGBA(const std::string& name, std::vector<uint8_t>
                                    int* w, int* h) {
     if (!outPx || !w || !h) return false;
     char path[512];
-    snprintf(path, sizeof(path), "/data/system/nano_xmb/icons_retroarch/%s.png", name.c_str());
+    snprintf(path, sizeof(path), NANO_STATE("nano_xmb/icons_retroarch/%s.png"), name.c_str());
     if (decodeRGBA(path, nullptr, 0, w, h, outPx, true)) return true;
-    snprintf(path, sizeof(path), "/system/etc/nano_xmb/icons_retroarch/%s.png", name.c_str());
+    snprintf(path, sizeof(path), NANO_ASSET("nano_xmb/icons_retroarch/%s.png"), name.c_str());
     return decodeRGBA(path, nullptr, 0, w, h, outPx, true);
 }
 

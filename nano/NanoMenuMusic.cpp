@@ -31,6 +31,7 @@
 #include "NanoMenuMusicGlobe.h"
 #include "NanoMenuShaders.h"   // kEffectNames/kActiveEffects for the extra wallpaper-effect visualizers
 #include "NanoJson.h"
+#include "platform/seams/Folders.h"
 
 #include <dirent.h>
 #include <fcntl.h>
@@ -100,12 +101,12 @@ static std::string stripExt(const std::string& name) {
 // ---------------------------------------------------------------------------
 int64_t NanoMenu::musicConfigStamp() const {
     struct stat st;
-    if (stat("/data/system/nano_music.json", &st) != 0) return -1;
+    if (stat(NANO_STATE("nano_music.json"), &st) != 0) return -1;
     return (int64_t)st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec;
 }
 
 bool NanoMenu::loadMusicConfig() {
-    const char* path = "/data/system/nano_music.json";
+    const char* path = NANO_STATE("nano_music.json");
     mMusicCfgLoadErr = false;
     int fd = open(path, O_RDONLY);
     if (fd < 0) { mMusicCfgStamp = -1; return false; }   // absent: clean start, safe to save
@@ -221,8 +222,8 @@ void NanoMenu::saveMusicConfig() {
     root.set("playlists") = std::move(pls);
     std::string text = njson::serialize(root, true);
 
-    const char* path = "/data/system/nano_music.json";
-    const char* tmp = "/data/system/nano_music.json.tmp";
+    const char* path = NANO_STATE("nano_music.json");
+    const char* tmp = NANO_STATE("nano_music.json.tmp");
     int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd < 0) { ALOGW("NanoMenu: cannot write %s (errno %d)", tmp, errno); return; }
     size_t off = 0; bool ok = true;

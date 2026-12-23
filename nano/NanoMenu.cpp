@@ -118,6 +118,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "NanoMenuSysRules.h"   // the calibrating key's follower (CU-MENU-A)
 #include "NanoFeatures.gen.h"
 #include "NanoPadTransform.h"   // padxform::kCalibratingKey, the key padd watches (C-5a)
+#include "platform/seams/Folders.h"
 
 extern int gEarlyDrmFd;
 
@@ -639,7 +640,7 @@ status_t NanoMenu::readyToRunSetup() {
 
     // Diagnostic: write DRM splash result to file (logcat overflows)
     {
-        int logfd = open("/data/local/tmp/drm_grab.log", O_WRONLY|O_APPEND|O_CREAT, 0644);
+        int logfd = open(NANO_SCRATCH("drm_grab.log"), O_WRONLY|O_APPEND|O_CREAT, 0644);
         if (logfd >= 0) {
             char buf[256];
             int n = snprintf(buf, sizeof(buf),
@@ -3064,9 +3065,9 @@ if (sRingPrimedCount >= 2) {
                         // main menu instead of the primed game.
                         {
                             const char* src =
-                                    "/data/system/nano_drastic_qr_intent.txt";
+                                    NANO_STATE("nano_drastic_qr_intent.txt");
                             const char* dst =
-                                    "/data/system/nano_launch_intent.txt";
+                                    NANO_STATE("nano_launch_intent.txt");
                             int sfd = open(src, O_RDONLY);
                             if (sfd >= 0) {
                                 char buf[4096];
@@ -3386,7 +3387,7 @@ if (sRingPrimedCount >= 2) {
                     // Try native libretro launch from DE cache first.
                     // This runs the game directly in NanoMenu's EGL context,
                     // bypassing the Android framework entirely (~T+3.5s).
-                    std::string cacheDir = "/data/system/nano_cache";
+                    std::string cacheDir = NANO_CACHE("nano_cache");
                     std::string cachedCore = cacheDir + "/cores/";
                     std::string cachedRom = cacheDir + "/rom/";
                     std::string romFile, coreFile;
@@ -5603,7 +5604,7 @@ if (sRingPrimedCount >= 2) {
             // When storage comes up, auto-load the active submenu's content
             // so the user sees the entries as soon as they are available.
             if (!mStorageReady) {
-                if (access("/data/media/0", R_OK) == 0) {
+                if (access(NANO_INTERNAL_RAW, R_OK) == 0) {
                     mStorageReady = true;
                     mDisplayDirty = true;
                     if (mMenuState == MENU_RECENT) loadRecentPlaylist();
@@ -6067,8 +6068,8 @@ if (sRingPrimedCount >= 2) {
                 if (!pendingCacheWrites.empty()) {
                     std::thread([writes = std::move(pendingCacheWrites)]() {
                         for (const auto& wr : writes) {
-                            mkdir("/data/system/nano_xmb_cache", 0755);
-                            std::string cp = "/data/system/nano_xmb_cache/" + wr.first + ".list";
+                            mkdir(NANO_CACHE("nano_xmb_cache"), 0755);
+                            std::string cp = NANO_CACHE("nano_xmb_cache/") + wr.first + ".list";
                             int cfd = open(cp.c_str(), O_WRONLY|O_CREAT|O_TRUNC, 0644);
                             if (cfd < 0) continue;
                             for (const auto& r : wr.second) {

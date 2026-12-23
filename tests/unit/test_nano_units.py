@@ -228,6 +228,17 @@ def sources_or_skip(case, rels, patch_text):
     return texts
 
 
+def add_folders(work, patch_text=None):
+    """platform/seams/Folders.h in WORK, a header alone that most of Nano's sources include."""
+    text, = nano_sources(["platform/seams/Folders.h"], patch_text)
+    if text is None:
+        return    # a tree from before AL-04: nothing there includes it
+    dest = os.path.join(work, "platform", "seams", "Folders.h")
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    with open(dest, "w", encoding="utf-8") as f:
+        f.write(text)
+
+
 class HostTests(util.TestCase):
     def build_and_run(self, name):
         gxx = shutil.which("g++")
@@ -245,6 +256,7 @@ class HostTests(util.TestCase):
                     f.write(text)
                 if rel in rels:
                     files.append(dest)
+            add_folders(work)
             exe = os.path.join(work, name)
             objs = []
             if len(files) == 3:
@@ -294,6 +306,7 @@ class HostTests(util.TestCase):
                 os.makedirs(os.path.dirname(dest), exist_ok=True)
                 with open(dest, "w", encoding="utf-8") as f:
                     f.write(text)
+            add_folders(work)
             env = None
             if data:
                 tree = os.path.join(work, "data")

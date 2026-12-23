@@ -19,6 +19,7 @@
 #include "NanoBiosUtil.h"
 #include "NanoAppFiles.h"
 #include "NanoBiosCatalog.h"
+#include "platform/seams/Folders.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -63,10 +64,10 @@ std::string rawView(const std::string& p) {
         return p.compare(0, n, pre) == 0 && (p.size() == n || p[n] == '/');
     };
     for (const char* pre : {"/storage/emulated/0", "/storage/self/primary", "/sdcard"})
-        if (starts(pre)) return "/data/media/0" + p.substr(strlen(pre));
+        if (starts(pre)) return NANO_INTERNAL_RAW + p.substr(strlen(pre));
     if (starts("/storage/emulated")) return "/data/media" + p.substr(17);   // another user
     if (starts("/data/user/0")) return "/data/data" + p.substr(12);
-    if (p.compare(0, 9, "/storage/") == 0 && !starts("/storage/self") && p.size() > 9) return "/mnt/media_rw/" + p.substr(9);
+    if (p.compare(0, 9, "/storage/") == 0 && !starts("/storage/self") && p.size() > 9) return NANO_VOLUMES_RAW "/" + p.substr(9);
     return p;
 }
 
@@ -137,7 +138,7 @@ void setPlainRoots(const std::vector<std::string>& roots) {
 Owner ownerFor(const std::string& c, const std::string& pkg, const std::string& root) {
     Owner o;
     o.pkg = pkg;
-    const std::string media = root + "/data/media/0", ext = media + "/Android/data", obb = media + "/Android/obb";
+    const std::string media = root + NANO_INTERNAL_RAW, ext = media + "/Android/data", obb = media + "/Android/obb";
     const std::string data = root + "/data/data", sys = root + "/data/system/drastic-nano";
     if (c == ext || c == obb || under(c, obb)) {
         o.kind = OWN_REFUSED;
@@ -149,7 +150,7 @@ Owner ownerFor(const std::string& c, const std::string& pkg, const std::string& 
         o.kind = OWN_SHARED;
     } else if (c == sys || under(c, sys)) {
         o.kind = OWN_SYSTEM;
-    } else if (under(c, root + "/mnt/media_rw")) {
+    } else if (under(c, root + NANO_VOLUMES_RAW)) {
         o.kind = OWN_NONE;
     } else if (underPlainRoot(c, root)) {
         o.kind = OWN_NONE;
@@ -241,7 +242,7 @@ int openDir(const std::string& dir, int* out, const Packages* pk, const std::str
         int next = openat(fd, part.c_str(), O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
         int err = next < 0 ? (errno ? errno : EIO) : 0;
         // A card that is not in, or the storage itself: never made here.
-        if (err == ENOENT && pk && dirName(path) != root + "/mnt/media_rw" && path != root + "/data/media/0"
+        if (err == ENOENT && pk && dirName(path) != root + NANO_VOLUMES_RAW && path != root + NANO_INTERNAL_RAW
             && dirName(path) != root + "/data/data") {
             const Owner o = ownerFor(path, pkg, root);
             if (o.kind == OWN_REFUSED) {
@@ -528,7 +529,7 @@ std::string iniPlainSet(const std::string& ini, const char* key, const std::stri
 }
 
 int appOwnerUid(const std::string& path, const std::string& root) {
-    for (const std::string& base : {root + "/data/data", root + "/data/media/0/Android/data"}) {
+    for (const std::string& base : {root + "/data/data", root + NANO_INTERNAL_RAW "/Android/data"}) {
         if (!under(path, base)) continue;
         const std::string pkg = pkgAfter(path, base);
         struct stat st;

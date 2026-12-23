@@ -19,6 +19,7 @@
 #include "NanoHakuxSetup.h"
 
 #include "NanoAppFiles.h"
+#include "platform/seams/Folders.h"
 
 #include <dirent.h>
 #include <fcntl.h>
@@ -323,7 +324,7 @@ Outcome sync(const Env& env, const Settings& settings) {
     for (const auto& f : folders) uris.push_back(folderUri(f));
     // A system folder made when missing, also once deleted after hakuX was given it.
     for (const auto& f : folders) {
-        const std::string path = "/data/media/0/" + f.rel;
+        const std::string path = NANO_INTERNAL_RAW "/" + f.rel;
         if (f.volume != "primary" || !contains(settings.makeable, path) || env.exists(path)) continue;
         int fd;
         const int err = nanobios::openDir(env.root + path, &fd, &pk, std::string(), nullptr, env.root);

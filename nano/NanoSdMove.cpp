@@ -51,6 +51,7 @@
 #include "NanoRaConfig.h"
 #include "platform/seams/Apps.h"
 #include "platform/seams/FileOps.h"
+#include "platform/seams/Folders.h"
 
 #include <cutils/properties.h>
 #include <utils/SystemClock.h>
@@ -86,9 +87,9 @@ namespace android {
 
 static const char* const kBackupRoot = appdef::kBackupRoot;
 static const char* const kEsdeInternal = appdef::kEsdeInternal;
-static const char* const kEsdeStage = "/data/system/nano_esde_stage";
-static const char* const kEsdeStageMerged = "/data/system/nano_esde_stage_merged";
-static const char* const kEsdeCardOrig = "/data/system/nano_esde_card_orig";   // what kEsdeStageMerged replaces
+static const char* const kEsdeStage = NANO_STATE("nano_esde_stage");
+static const char* const kEsdeStageMerged = NANO_STATE("nano_esde_stage_merged");
+static const char* const kEsdeCardOrig = NANO_STATE("nano_esde_card_orig");   // what kEsdeStageMerged replaces
 
 // The files under dir, relative to it.
 static void sdListFiles(const std::string& dir, const std::string& rel, std::vector<std::string>* out) {
@@ -105,7 +106,7 @@ static void sdListFiles(const std::string& dir, const std::string& rel, std::vec
     }
     closedir(d);
 }
-static const char* const kBiosManifestPath = "/data/system/nano_bios/installed.json";   // NanoBiosInstall.cpp
+static const char* const kBiosManifestPath = NANO_STATE("nano_bios/installed.json");   // NanoBiosInstall.cpp
 static const char* const kEmuSdProp = "persist.gammaos.nano.emu_sd";   // emulator files kept on the card: "1"
 static const char* const kEmuSdCardProp = "persist.gammaos.nano.emu_sd_card";   // the card adopted last (its id)
 static const char* const kEmuSdSkipProp = "sys.gammaos.nano.emu_sd_skip";   // a card left alone this boot (Not Now)
@@ -118,7 +119,7 @@ static const char* const kEmuSdOfferedProp = "sys.gammaos.nano.emu_sd_offered";
 // A card adopted with Keep This Device's: its files never synced go to the card until all have been.
 static const char* const kEmuSdAppWinsProp = "persist.gammaos.nano.emu_sd_appwins";
 // Held (exclusive) by a move of emulator files, shared by a settings sync: never both at once.
-static const char* const kEmuMoveLock = "/data/system/nano_emu_move.lock";
+static const char* const kEmuMoveLock = NANO_STATE("nano_emu_move.lock");
 // Keep ES-DE on the microSD card, chosen in setup: the card's id until Nano uses its ES-DE folder,
 // "-" for none (or done), "" on a device set up before this was kept (esdeSdTick).
 static const char* const kEsdeSdProp = "persist.gammaos.nano.esde_sd";
@@ -147,7 +148,7 @@ static const char* const kVita3kPkg = "org.vita3k.emulator";
 static const char* const kVita3kConfig = appdef::kVita3kConfig;
 static const char* const kVita3kDefPref = appdef::kVita3kDefPref;
 static const char* const kDolphinPkg = "org.dolphinemu.dolphinemu";
-static const char* const kDolphinUserDir = "/data/media/0/Android/data/org.dolphinemu.dolphinemu/files";
+static const char* const kDolphinUserDir = NANO_INTERNAL_RAW "/Android/data/org.dolphinemu.dolphinemu/files";
 static const char* const kAzaharPkg = "org.azahar_emu.azahar";
 static const char* const kAzaharPrefs = appdef::kAzaharPrefs;
 static const char* const kHakuxPkg = "com.rfandango.haku_x";
@@ -1075,7 +1076,7 @@ void NanoMenu::esdeMoveStart() {
         // One on internal storage moves; one elsewhere (another card, a USB drive, a share) is copied.
         FileCopyPair p{m, card + "/downloaded_media"};
         const std::string cm = sdCanon(m), cardVol = sdCanon(sd);
-        p.move = sdUnder(cm, "/data/media/0") || sdUnder(cm, cardVol);
+        p.move = sdUnder(cm, NANO_INTERNAL_RAW) || sdUnder(cm, cardVol);
         p.backup = backup + "/downloaded_media";
         all.push_back(p);
     }
@@ -1216,7 +1217,7 @@ bool NanoMenu::esdeSdTick() {
         return false;
     }
     if (mEsdeSdLockFd < 0) {
-        const int fd = open("/data/system/nano_esde_sd.lock", O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+        const int fd = open(NANO_STATE("nano_esde_sd.lock"), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
         if (fd < 0) return false;
         if (flock(fd, LOCK_EX | LOCK_NB) != 0) { close(fd); return false; }
         mEsdeSdLockFd = fd;
@@ -1289,17 +1290,17 @@ static bool sdExists(const std::string& dir) {
 
 // An argument too long for the command property goes in this file (NanoUriGrant.argFile), which
 // only root and system can write; the command then names it: "<package>|@<token>".
-static std::string sdUriArgFile(const std::string& token) { return "/data/system/nano_uri_grant_" + token + ".txt"; }
+static std::string sdUriArgFile(const std::string& token) { return NANO_STATE("nano_uri_grant_") + token + ".txt"; }
 
 // Argument files a Nano that was stopped mid-command left (each is deleted once answered): those
 // over a minute old, well past the longest wait for an answer, so not one in use.
 static void sdUriArgSweep() {
-    DIR* d = opendir("/data/system");
+    DIR* d = opendir(NANO_STATE_DIR);
     if (!d) return;
     const time_t now = time(nullptr);
     while (dirent* e = readdir(d)) {
         if (strncmp(e->d_name, "nano_uri_grant_", 15) != 0) continue;
-        const std::string p = std::string("/data/system/") + e->d_name;
+        const std::string p = std::string(NANO_STATE("")) + e->d_name;
         struct stat st;
         if (lstat(p.c_str(), &st) == 0 && S_ISREG(st.st_mode) && now - st.st_mtime > 60) unlink(p.c_str());
     }
@@ -1766,7 +1767,7 @@ static bool sdPutCopyInPlace(const std::string& from, const std::string& dest, u
 static uint64_t sdInternalSpare() {
     struct statvfs sv;
     uint64_t spare = 1024ull * 1024 * 1024;
-    if (statvfs("/data/media/0", &sv) == 0) spare = std::max<uint64_t>(spare, (uint64_t)sv.f_blocks * sv.f_frsize / 20);
+    if (statvfs(NANO_INTERNAL_RAW, &sv) == 0) spare = std::max<uint64_t>(spare, (uint64_t)sv.f_blocks * sv.f_frsize / 20);
     return spare;
 }
 
@@ -2569,9 +2570,9 @@ void NanoMenu::emuSettingsSyncAsync(const std::string& card, bool appWins, bool 
 // the emulators it has folders for are pointed at them, the others' files move to it.
 // ---------------------------------------------------------------------------
 
-static const char* const kEmuSyncBase = "/data/system/nano_emu_sync.txt";
+static const char* const kEmuSyncBase = NANO_STATE("nano_emu_sync.txt");
 // Folder grants the settings that came from the card need, not yet given (pkg, volume, folder per line).
-static const char* const kEmuSyncGrants = "/data/system/nano_emu_grants.txt";
+static const char* const kEmuSyncGrants = NANO_STATE("nano_emu_grants.txt");
 // A game is starting: a sync running in either Nano stops between files so the game's own goes first.
 // Its value is when it was asked (uptime ms); an ask older than a few seconds (a launch that gave up
 // waiting) no longer stops anything.
@@ -2753,7 +2754,7 @@ int NanoMenu::emuSettingsSync(const std::string& card, const std::string& onlyPk
     if (card.empty() || (!launching && biosWorkerBusy())) return 0;   // a BIOS install writes emulator settings too
     std::unique_lock<std::mutex> lk(sEmuSyncMutex, std::defer_lock);
     // And one at a time across the two Nano processes (the home, the resident overlay).
-    const int lockFd = open("/data/system/nano_emu_sync.lock", O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    const int lockFd = open(NANO_STATE("nano_emu_sync.lock"), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
     if (lockFd < 0) return 0;
     struct LockEnd { int fd; ~LockEnd() { close(fd); } } lockEnd{lockFd};
     if (launching) {
@@ -2821,7 +2822,7 @@ int NanoMenu::emuSettingsSync(const std::string& card, const std::string& onlyPk
         if (!onlyPkg.empty() && onlyPkg != it.pkg) continue;
         if (launching && it.many) continue;   // the game waits for this: left to the home screen's syncs
         if (!installed(it.pkg)) continue;
-        const std::string appRoot = it.media ? std::string("/data/media/0/Android/data/") + it.pkg + "/files"
+        const std::string appRoot = it.media ? std::string(NANO_INTERNAL_RAW "/Android/data/") + it.pkg + "/files"
                                              : std::string("/data/data/") + it.pkg;
         struct stat rst;
         if (lstat(appRoot.c_str(), &rst) != 0 || !S_ISDIR(rst.st_mode)) continue;   // never started (media), or a link
@@ -3109,7 +3110,7 @@ int NanoMenu::emuSettingsSync(const std::string& card, const std::string& onlyPk
         if (sdWriteFileSync(tmp, emusync::baseSave(base))) {
             chmod(tmp.c_str(), 0600);
             if (rename(tmp.c_str(), kEmuSyncBase) == 0) {
-                const int dfd = open("/data/system", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+                const int dfd = open(NANO_STATE_DIR, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
                 if (dfd >= 0) { fsync(dfd); close(dfd); }
             }
         }
@@ -3188,7 +3189,7 @@ static void emuCardLinks(const std::string& id,
                          const std::function<std::string(const std::string&, const std::string&, bool)>& to) {
     struct LinkDir { std::string appRoot, dir, pkg; };
     std::vector<std::pair<LinkDir, std::string>> links;   // folder, link name
-    const LinkDir dolphin{"/data/media/0/Android/data/org.dolphinemu.dolphinemu", kDolphinUserDir, kDolphinPkg};
+    const LinkDir dolphin{NANO_INTERNAL_RAW "/Android/data/org.dolphinemu.dolphinemu", kDolphinUserDir, kDolphinPkg};
     for (const char* part : {"Config", "GameSettings", "StateSaves", "GC", "Wii", "Load", "ResourcePacks", "ScreenShots", "GBA"})
         links.push_back({dolphin, part});
     // hakuX: the whole-folder link of an earlier build (until its hard disk is copied to internal
@@ -3560,7 +3561,7 @@ void NanoMenu::emuSdAdoptDone(bool ok) {
 // move points the emulators at it. Launches wait while that runs (emuSdAdopting).
 void NanoMenu::emuSdAdoptBegin(const std::string& card, bool appWins) {
     if (mEmuSdLockFd < 0) {   // one Nano process adopts a card (two would start two moves)
-        const int fd = open("/data/system/nano_emu_sd.lock", O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+        const int fd = open(NANO_STATE("nano_emu_sd.lock"), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
         if (fd < 0) return;
         if (flock(fd, LOCK_EX | LOCK_NB) != 0) { close(fd); mEmuSdCard.clear(); return; }   // tried again
         mEmuSdLockFd = fd;
@@ -4152,9 +4153,9 @@ void NanoMenu::sdMoveFinish(int kind, bool cancelled, int failed) {
         esdeAddCardSystems();
     } else if (kind == 3) {
         // Nano's own copies of what is now in the ES-DE folder (the game emulators stay: OA-46).
-        for (const char* f : {"/data/system/nano_favorites.txt", "/data/system/nano_esde_unfavorites.txt",
-                              "/data/system/nano_hidden_games.txt", "/data/system/nano_collections.txt",
-                              "/data/system/nano_scrape/names.json"})
+        for (const char* f : {NANO_STATE("nano_favorites.txt"), NANO_STATE("nano_esde_unfavorites.txt"),
+                              NANO_STATE("nano_hidden_games.txt"), NANO_STATE("nano_collections.txt"),
+                              NANO_STATE("nano_scrape/names.json")})
             unlink(f);
         // The labels went with them, when they read (wiibmap53); one that did not is left in place.
         {

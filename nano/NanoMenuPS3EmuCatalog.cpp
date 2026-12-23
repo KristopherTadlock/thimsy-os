@@ -21,6 +21,7 @@
 #include "NanoLaunch.h"
 #include "NanoSystemsHeal.h"
 #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
+#include "platform/seams/Folders.h"
 
 #include <dirent.h>
 #include <stdio.h>
@@ -85,8 +86,8 @@ static std::string extsFromRegex(const std::string& rx) {
 void NanoMenu::loadEmuCatalog() {
     if (!mEmuCatalog.empty()) return;
     const char* dirs[2] = {
-        "/data/system/nano_xmb/daijishou",
-        "/system/etc/nano_xmb/daijishou",
+        NANO_STATE("nano_xmb/daijishou"),
+        NANO_ASSET("nano_xmb/daijishou"),
     };
     std::vector<std::string> files;
     std::string base;
@@ -693,7 +694,7 @@ void NanoMenu::gsEmulatorChosen(XmbSystem& s) {
 
 // ---- Per-game emulator (Game Options > Emulator) ----
 
-static const char* kGameEmusPath = "/data/system/nano_game_emulators.json";
+static const char* const kGameEmusPath = NANO_STATE("nano_game_emulators.json");
 // Set in it once the picks are this file's alone: the one-time import of ES-DE's labels is done or
 // had nothing to import (OA-55 Q5).
 static const char* kGameEmusImported = "labelsImported";
@@ -891,7 +892,7 @@ bool NanoMenu::applyGameEmulator(const std::string& romPath, XmbSystem& s) {
 // The device's store of the image's default emulators: {"version": 1, "systems": {<key>: {"core":
 // "<core>_libretro_android.so"} or {"package": "...", "intent": "..."}}}, keyed by the system's ROM
 // folder (the built-in systems' id) or its id. Written once, on the first run (seedEmuDefaults).
-static const char* kEmuDefaultsPath = "/data/system/nano_emu_defaults.json";
+static const char* const kEmuDefaultsPath = NANO_STATE("nano_emu_defaults.json");
 
 void NanoMenu::loadEmuDefaults() {
     mEmuDefaultsLoaded = true;

@@ -18,6 +18,7 @@
 #include "NanoJson.h"
 #include "shade/GlobalShaderModel.h"   // the Global Shaders list (gs_menu_type), as the Quick Menu's
 #include "NanoTextWrap.h"   // textwrap::clusterBreak for wrapTextToWidth
+#include "platform/seams/Folders.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -124,12 +125,12 @@ static void vScanDirRecursive(const std::string& dir, std::vector<std::string>& 
 // ---------------------------------------------------------------------------
 int64_t NanoMenu::videoConfigStamp() const {
     struct stat st;
-    if (stat("/data/system/nano_video.json", &st) != 0) return -1;
+    if (stat(NANO_STATE("nano_video.json"), &st) != 0) return -1;
     return (int64_t)st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec;
 }
 
 bool NanoMenu::loadVideoConfig() {
-    const char* path = "/data/system/nano_video.json";
+    const char* path = NANO_STATE("nano_video.json");
     mVideoCfgLoadErr = false;
     int fd = open(path, O_RDONLY);
     if (fd < 0) { mVideoCfgStamp = -1; return false; }   // absent: clean start, safe to save
@@ -261,8 +262,8 @@ void NanoMenu::saveVideoConfig() {
     root.set("playlists") = std::move(pls);
     std::string text = njson::serialize(root, true);
 
-    const char* path = "/data/system/nano_video.json";
-    const char* tmp = "/data/system/nano_video.json.tmp";
+    const char* path = NANO_STATE("nano_video.json");
+    const char* tmp = NANO_STATE("nano_video.json.tmp");
     int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd < 0) { VLOGW("NanoMenu: cannot write %s (errno %d)", tmp, errno); return; }
     size_t off = 0; bool ok = true;

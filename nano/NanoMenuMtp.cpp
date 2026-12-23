@@ -56,6 +56,7 @@
 #include "platform/seams/DeviceInfo.h"   // writeBufferMounts (CU-W40-C1)
 #include "platform/seams/WriteBuffer.h"   // setting the cap (CU-W40-D8-6)
 #include "platform/seams/UsbTransfer.h"  // who sets the gadget up (CU-W40-D8-2)
+#include "platform/seams/Folders.h"
 
 #include <binder/IServiceManager.h>
 #include <cutils/properties.h>
@@ -778,7 +779,7 @@ void NanoMenu::typecTick() {
     if (mTypecLockFd < 0) {
         if (mTypecLockTryMs != 0 && now - mTypecLockTryMs < 5000) return;
         mTypecLockTryMs = now;
-        const int fd = open("/data/system/nano_typec.lock", O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+        const int fd = open(NANO_STATE("nano_typec.lock"), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
         if (fd < 0) return;
         if (flock(fd, LOCK_EX | LOCK_NB) != 0) { close(fd); return; }
         mTypecLockFd = fd;   // held until the process exits

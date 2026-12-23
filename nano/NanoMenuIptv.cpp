@@ -30,6 +30,7 @@
 #include "NanoMenuPS3.h"
 #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
 #include "NanoMediaFetch.h" // the list fetch through the Http seam (CU-MEDIA-APPS)
+#include "platform/seams/Folders.h"
 
 #include <algorithm>
 #include <cctype>
@@ -50,10 +51,10 @@
 namespace android {
 
 static const char* kIptvDefaultUrl = "https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8";
-static const char* kIptvCache     = "/data/system/nano_iptv_ftv.m3u8";
-static const char* kIptvCacheTmp  = "/data/system/nano_iptv_ftv.m3u8.tmp";
-static const char* kIptvUrlMarker = "/data/system/nano_iptv_ftv.url";   // URL the cache was fetched from
-static const char* kIptvCacheOld  = "/data/system/nano_iptv.m3u";   // legacy iptv-org cache (removed on first run)
+static const char* const kIptvCache     = NANO_CACHE("nano_iptv_ftv.m3u8");
+static const char* const kIptvCacheTmp  = NANO_CACHE("nano_iptv_ftv.m3u8.tmp");
+static const char* const kIptvUrlMarker = NANO_CACHE("nano_iptv_ftv.url");   // URL the cache was fetched from
+static const char* const kIptvCacheOld  = NANO_CACHE("nano_iptv.m3u");   // legacy iptv-org cache (removed on first run)
 
 // The playlist URL: a user override from Settings > Video Settings if set + valid, else the
 // default Free-TV list. (persist.gammaos.nano.iptv.url, OSK-entered.)

@@ -29,6 +29,7 @@
 #include "platform/seams/ControlCenter.h" // volume, backlights, screenshot (CU-DUAL-PANEL-6)
 #include "platform/seams/SecondScreen.h"   // the bottom panel where the platform lights it (CU-DUAL-PANEL-7)
 #include "platform/seams/DeviceInfo.h"   // the GPU, temperature and battery readouts
+#include "platform/seams/Folders.h"
 #include <cutils/properties.h>
 #include <sys/system_properties.h>
 #include <GLES2/gl2.h>
@@ -925,7 +926,7 @@ void NanoMenu::renderCcApps(bool /*st*/, bool /*dy*/) {
         GLuint tex = 0;
         auto it = mPs3AppIcons.find(pkg);
         if (it != mPs3AppIcons.end()) tex = it->second;
-        else { std::string path = "/data/system/nano_app_icons/" + pkg + ".png";
+        else { std::string path = NANO_STATE("nano_app_icons/") + pkg + ".png";
                tex = loadColorIconTexAbs(path.c_str()); if (tex) mPs3AppIcons[pkg] = tex; }
         if (tex) drawIconTex(tex, X(icx - iconSz * 0.5f), Y(cellY + 8), S(iconSz), S(iconSz), 1.0f, 1.0f, 1.0f, 1.0f);
         else     drawRoundedRect(X(icx - iconSz * 0.5f), Y(cellY + 8), S(iconSz), S(iconSz), S(12.0f), 0.2f, 0.22f, 0.28f, 1.0f);

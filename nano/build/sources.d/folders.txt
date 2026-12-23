@@ -1,0 +1,3 @@
+# Where Nano's own files are (docs/android-launcher/04-folder-roots.md): platform/seams/Folders.h's test.
+[test-unit]
+test/unit/NanoFolders_test.cpp

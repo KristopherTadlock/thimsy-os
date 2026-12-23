@@ -1,6 +1,7 @@
 // NanoI18n - see NanoI18n.h.
 #include "NanoI18n.h"
 #include "NanoJson.h"
+#include "platform/seams/Folders.h"
 
 #include <cctype>
 #include <cerrno>
@@ -146,10 +147,10 @@ void i18nLoad(const char* localeCode) {
         char path[256];
         std::string text;
         // /data override first (user/OTA editable), then the shipped resource.
-        snprintf(path, sizeof(path), "/data/system/nano_i18n/%s.json", code.c_str());
+        snprintf(path, sizeof(path), NANO_STATE("nano_i18n/%s.json"), code.c_str());
         if (!i18nReadFile(path, &text)) {
             text.clear();
-            snprintf(path, sizeof(path), "/system/etc/gammaos-nano/i18n/%s.json", code.c_str());
+            snprintf(path, sizeof(path), NANO_ASSET("gammaos-nano/i18n/%s.json"), code.c_str());
             if (!i18nReadFile(path, &text)) text.clear();
         }
         slot = buildMap(text);

@@ -826,7 +826,7 @@
     "linux": "on",
     "android": "on"
    },
-   "seams": ["StorageNames", "StorePaths", "FileOps"]
+   "seams": ["Folders", "StorageNames", "StorePaths", "FileOps"]
   },
   {
    "id": "downloads",

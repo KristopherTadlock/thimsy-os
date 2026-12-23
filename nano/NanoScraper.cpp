@@ -17,6 +17,7 @@
 #include "NanoJson.h"
 #include "NanoI18n.h"    // trDyn() runtime translation of hardcoded UI strings
 #include "NanoScummvmList.h"
+#include "platform/seams/Folders.h"
 
 #include <cctype>
 #include <cstdint>
@@ -50,7 +51,7 @@ namespace nanoscraper {
 // The scrape services' answers carry the account and developer keys in their URLs: written on
 // internal storage only, never in the cache folder (on the microSD card in the ES-DE folder).
 static std::string respDir() {
-    static const char* const kDir = "/data/system/nano_scrape";
+    static const char* const kDir = NANO_STATE("nano_scrape");
     mkdir(kDir, 0700);
     return kDir;
 }

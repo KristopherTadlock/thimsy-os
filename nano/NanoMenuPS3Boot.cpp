@@ -10,6 +10,7 @@
 #include "NanoBootChime.h"     // direct-ALSA early-audio engine (bypasses AudioFlinger)
 #include "NanoFeatures.gen.h"
 #include "NanoPlatform.h"      // nanoplat::get().boot: the boot sound's wait for the sound system
+#include "platform/seams/Folders.h"
 
 #include <math.h>
 #include <unistd.h>       // access() for the audio path fallback
@@ -29,9 +30,9 @@ namespace android {
 // Resolve a menu-audio wav (dev override first, then the bundled install path).
 static std::string dsiAudioPath(const char* file) {
     char p[256];
-    snprintf(p, sizeof(p), "/data/system/nano_xmb/audio/%s", file);
+    snprintf(p, sizeof(p), NANO_STATE("nano_xmb/audio/%s"), file);
     if (access(p, R_OK) == 0) return std::string(p);
-    snprintf(p, sizeof(p), "/system/etc/nano_xmb/audio/%s", file);
+    snprintf(p, sizeof(p), NANO_ASSET("nano_xmb/audio/%s"), file);
     return std::string(p);
 }
 
@@ -208,8 +209,8 @@ static constexpr int     kBootSoundWaitMs = 60000;
 void NanoMenu::bootSoundStart() {
     // Its own setting (persist.gammaos.nano.boot_sound, default on), apart from the navigation sounds.
     if (!mEsdeTheme || !property_get_bool("persist.gammaos.nano.boot_sound", true)) return;
-    std::string path = "/data/system/nano_xmb/audio/esde_boot.mp3";   // a development override first
-    if (access(path.c_str(), R_OK) != 0) path = "/system/etc/nano_xmb/audio/esde_boot.mp3";
+    std::string path = NANO_STATE("nano_xmb/audio/esde_boot.mp3");   // a development override first
+    if (access(path.c_str(), R_OK) != 0) path = NANO_ASSET("nano_xmb/audio/esde_boot.mp3");
     if (access(path.c_str(), R_OK) != 0) return;
     gBootSfxState.store(0);
     std::thread([path]() {

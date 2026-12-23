@@ -35,11 +35,12 @@
 #include <map>
 #include <string>
 #include <vector>
+#include "platform/seams/Folders.h"
 
 namespace android {
 namespace nanoowned {
 
-inline constexpr const char* kOwnedFile = "/data/system/nano_pads_owned.json";
+inline const char* const kOwnedFile = NANO_STATE("nano_pads_owned.json");
 // D1 (arcade_controls_plan.md §6.3): mame_buttons_profiles "disabled" made "enabled" once.
 inline constexpr const char* kMameProfilesD1 = "mame_buttons_profiles_d1";
 constexpr size_t kMaxSidecar = 1u << 20;   // a write that would make it larger is refused
