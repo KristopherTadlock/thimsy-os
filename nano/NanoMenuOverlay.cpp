@@ -306,7 +306,8 @@ static int overlaySignalPackage(const char* pkg, int sig) {
     // the device looks frozen. Writing the marker for a pid we then fail to stop
     // is harmless (a redundant SIGCONT later).
     if (sig == SIGSTOP) {
-        int fd = open(kOverlayFrozenMarker, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+        unlink(kOverlayFrozenMarker);   // made new: the shell can leave a link under this name
+        int fd = open(kOverlayFrozenMarker, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
         if (fd >= 0) {
             for (int pid : pids) {
                 char line[16];
@@ -3344,7 +3345,7 @@ bool NanoMenu::overlayLaunchUrl(const std::string& pkg, const std::string& comp,
 //   app  setprop sys.gammaos.nano.osk_req  <id>     (triggers us)
 //   app  setprop sys.gammaos.nano.osk_abort <id>    (its field went away: close, answer cancel)
 //   we   raise the overlay (drop_input=1) in OSK-only mode, prefilled
-//   commit -> write <filesDir>/nano_osk_out.txt, setprop osk_done ok:<id>, dismiss
+//   commit -> write <filesDir>/nano_osk_out.txt, setprop osk_done ok:<id> (cancel:<id> if it can't), dismiss
 //   cancel -> setprop osk_done cancel:<id>, dismiss
 // Text travels through a file (props cap at 91 bytes; URLs/fields exceed that).
 // Live typing: stream the current OSK buffer to the requesting app so the field
@@ -3580,14 +3581,15 @@ void NanoMenu::overlayOskPoll() {
     std::string id = mOskAppReqId;
     std::string outDir = mOskAppDir;
     openOskForPassword(hint, [this, id, outDir](const std::string& val) {
-        if (!nanoosk::writeText(outDir, "nano_osk_out.txt", val))
-            ALOGW("osk bridge: can't write %s/nano_osk_out.txt: %s", outDir.c_str(), strerror(errno));
-        ALOGI("osk bridge: %s answered ok", id.c_str());
+        // Without the file the app would read an older text, or none, as the answer.
+        const bool saved = nanoosk::writeText(outDir, "nano_osk_out.txt", val);
+        if (!saved) ALOGW("osk bridge: can't write %s/nano_osk_out.txt: %s", outDir.c_str(), strerror(errno));
+        ALOGI("osk bridge: %s answered %s", id.c_str(), saved ? "ok" : "cancel");
         mOskOverApp = false;
         mOskAppReqId.clear();
         property_set("sys.gammaos.nano.osk_gen", "");
         nanoosk::removeText(outDir, "nano_osk_live.txt");
-        property_set("sys.gammaos.nano.osk_done", ("ok:" + id).c_str());
+        property_set("sys.gammaos.nano.osk_done", ((saved ? "ok:" : "cancel:") + id).c_str());
         property_set("sys.gammaos.nano.show_overlay", "0");
         overlayHide();
     });

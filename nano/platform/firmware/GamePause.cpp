@@ -240,7 +240,8 @@ RaStatus retroArchStatus() {
 }
 
 void writeFile(const char* path, const std::string& text) {
-    const int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    unlink(path);   // made new: the shell can leave a link in this folder
+    const int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (fd < 0) {
         ALOGW("pause: cannot write %s", path);
         return;
