@@ -10708,7 +10708,7 @@ index 971fea80a7a..3675b575e73 100644
  
  #endif // GAMMAOS_NANO_MENU_UTILS_H
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuVideo.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuVideo.cpp
-index 0fa4e98c671..b510d9f704e 100644
+index 0fa4e98c671..458b46b81eb 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuVideo.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuVideo.cpp
 @@ -4,6 +4,9 @@
@@ -11792,7 +11792,31 @@ index 0fa4e98c671..b510d9f704e 100644
          if (!t.cues.empty()) mVidSubTracks.push_back(std::move(t));
      }
      // Matroska embedded subtitles: the platform extractor lists NONE, so demux the container directly
-@@ -2346,6 +2408,7 @@ void NanoMenu::vidOpenTitleAudio(const std::string& file) {
+@@ -2291,8 +2353,10 @@ void NanoMenu::vidDvbSelect(const std::string& file, int pid) {
+     mVidDvb = new NanoDvbSub();
+     NanoDvbSub* dvb = mVidDvb;
+     std::string path = file; int p = pid;
+-    mVidDvbThread = std::thread([this, dvb, path, p]() {
+-        dvb->open(path, p, &mVidDvbAbort);
++    // The subtitle times count from the same zero as the position they are compared with.
++    const NanoDvbSub::Zero zero = mVidTsMode ? NanoDvbSub::Zero::FirstVideo : NanoDvbSub::Zero::EarliestStream;
++    mVidDvbThread = std::thread([this, dvb, path, p, zero]() {
++        dvb->open(path, p, &mVidDvbAbort, zero);
+         mVidDvbReady.store(true);
+         mVidDvbLoading.store(false);
+     });
+@@ -2303,8 +2367,8 @@ void NanoMenu::vidDvbFree() {
+     mVidDvbAbort.store(true);                   // unblock a long streaming decode
+     if (mVidDvbThread.joinable()) mVidDvbThread.join();
+     if (mVidDvb) { mVidDvb->close(); delete mVidDvb; mVidDvb = nullptr; }
+-    if (mVidDvbTex) { glDeleteTextures(1, &mVidDvbTex); mVidDvbTex = 0; }
+-    mVidDvbTexRegion = -1;
++    for (auto& t : mVidDvbTexs) glDeleteTextures(1, &t.second);
++    mVidDvbTexs.clear();
+     mVidDvbReady.store(false); mVidDvbLoading.store(false);
+     mVidDvbPath.clear(); mVidDvbPid = -1;
+ }
+@@ -2346,6 +2410,7 @@ void NanoMenu::vidOpenTitleAudio(const std::string& file) {
  // openBegin. Reads mVidPending. mVidTsMode/mVidAviMode are set TRUE the instant the demuxer is
  // started so a late cancel reliably tears it down. Polls mVidOpenCancelReq between steps.
  bool NanoMenu::vidOpenTitleRun() {
@@ -11800,7 +11824,7 @@ index 0fa4e98c671..b510d9f704e 100644
      const std::string& file = mVidPending.file;
      int w = mVidPending.w, h = mVidPending.h;
      // Worker thread: wait out any in-flight async mVidAudio release from the previous title's
-@@ -2401,7 +2464,7 @@ bool NanoMenu::vidOpenTitleRun() {
+@@ -2401,7 +2466,7 @@ bool NanoMenu::vidOpenTitleRun() {
      if (isTs) {
          int vw = w > 0 ? w : 720, vh = h > 0 ? h : 480;     // size hint; FORMAT_CHANGED corrects it
          bool fedOk = mVideoTest->openAsyncRunFed(mVidTsDemux.videoMime(), vw, vh, mVidTsVideoFmt);
@@ -11809,7 +11833,7 @@ index 0fa4e98c671..b510d9f704e 100644
          if (mVidOpenCancelReq) { mVidTsDemux.close(); return false; }
          if (!fedOk) {
              mVidTsDemux.close();
-@@ -2440,8 +2503,7 @@ bool NanoMenu::vidOpenTitleRun() {
+@@ -2440,8 +2505,7 @@ bool NanoMenu::vidOpenTitleRun() {
          std::vector<uint8_t> csd;
          if (mVidAviDemux.videoCsd(csd) && !csd.empty())
              AMediaFormat_setBuffer(fmt, "csd-0", csd.data(), csd.size());
@@ -11819,7 +11843,7 @@ index 0fa4e98c671..b510d9f704e 100644
          if (mVidOpenCancelReq) { mVidAviDemux.close(); return false; }
          if (!fedOk) {
              mVidAviDemux.close();
-@@ -2523,6 +2585,8 @@ void NanoMenu::vidCloseTitleAudio(bool async) {
+@@ -2523,6 +2587,8 @@ void NanoMenu::vidCloseTitleAudio(bool async) {
  
  // Seek, routed to the demuxer for .ts (repositions the single read pointer + flushes both
  // the video codec and the audio ring) or to mVidAudio's own extractor otherwise.
@@ -11828,7 +11852,7 @@ index 0fa4e98c671..b510d9f704e 100644
  void NanoMenu::vidAudioSeek(double sec) {
      if (mVidTsMode) {
          mVidTsDemux.seek(sec);
-@@ -2536,10 +2600,11 @@ void NanoMenu::vidAudioSeek(double sec) {
+@@ -2536,10 +2602,11 @@ void NanoMenu::vidAudioSeek(double sec) {
      else if (mVidHasAudio) mVidAudio.seek(sec);
  }
  
@@ -11842,7 +11866,7 @@ index 0fa4e98c671..b510d9f704e 100644
      return mVideoTest ? mVideoTest->duration() : 0.0;
  }
  
-@@ -2606,6 +2671,7 @@ void NanoMenu::vidAudioSwitchJoin() {
+@@ -2606,6 +2673,7 @@ void NanoMenu::vidAudioSwitchJoin() {
  // ===========================================================================
  static std::string vFmtTime(double s) {
      if (s < 0) s = 0;
@@ -11850,7 +11874,7 @@ index 0fa4e98c671..b510d9f704e 100644
      int t = (int)s;                         // floor (web Math.floor), not round, so 12.7s reads 0:12
      int h = t / 3600, m = (t % 3600) / 60, sec = t % 60;
      char b[24];
-@@ -2652,6 +2718,7 @@ void NanoMenu::vidBeginOpen(const VidPending& p) {
+@@ -2652,6 +2720,7 @@ void NanoMenu::vidBeginOpen(const VidPending& p) {
      // async-frees through the same mVidDying path, so the player's codec create (spawned only once
      // mVidPrevCodecFreed) naturally waits for the wallpaper decoder to finish releasing.
      if (mWpVideoTop) wpVideoStop();
@@ -11858,7 +11882,7 @@ index 0fa4e98c671..b510d9f704e 100644
      // Supersede any in-flight open: cancel its worker so this join is fast (a still-running worker
      // would otherwise block the render thread here), and drop any pending deferred open. Never
      // move-assign a joinable thread.
-@@ -2663,6 +2730,9 @@ void NanoMenu::vidBeginOpen(const VidPending& p) {
+@@ -2663,6 +2732,9 @@ void NanoMenu::vidBeginOpen(const VidPending& p) {
      }
      vidCloseTitleAudio();   // stop any prior demux/audio (it feeds mVideoTest) before freeing it
      if (mVideoTest) { vidAsyncFree(mVideoTest); mVideoTest = nullptr; }   // never block the render thread on teardown
@@ -11868,7 +11892,7 @@ index 0fa4e98c671..b510d9f704e 100644
  
      mVidIsStream = p.isStream;
      mVidPending = p;
-@@ -2673,7 +2743,7 @@ void NanoMenu::vidBeginOpen(const VidPending& p) {
+@@ -2673,7 +2745,7 @@ void NanoMenu::vidBeginOpen(const VidPending& p) {
          if (p.isStream) photoShowBanner(trDyn("Could not open this channel"));
          return;
      }
@@ -11877,7 +11901,7 @@ index 0fa4e98c671..b510d9f704e 100644
  
      // Fresh on-open player state (was inline in openVideoPlayer/openIptvStream).
      mVidActive = true;
-@@ -2682,11 +2752,13 @@ void NanoMenu::vidBeginOpen(const VidPending& p) {
+@@ -2682,11 +2754,13 @@ void NanoMenu::vidBeginOpen(const VidPending& p) {
      mVidOsd = false;
      mVidHintUntil = mEffectTime + 4.0f;
      mVidTransientUntil = 0.0f; mVidDispModeUntil = 0.0f;
@@ -11893,7 +11917,7 @@ index 0fa4e98c671..b510d9f704e 100644
      mVidSceneOpen = mVidSceneClosing = false;
      mVidResumeAsk = false; mVidResumeSel = 0; mVidResumeAskSec = 0.0;
      mVidResumeDirty = false; mVidResumeSaveT = mEffectTime;
-@@ -2703,7 +2775,7 @@ void NanoMenu::vidBeginOpen(const VidPending& p) {
+@@ -2703,7 +2777,7 @@ void NanoMenu::vidBeginOpen(const VidPending& p) {
      // teardown is still pending, DEFER - videoTick spawns the worker the moment the decoder frees.
      // The spinner shows during the defer; nothing blocks the render thread.
      if (mVidPrevCodecFreed.load(std::memory_order_acquire)) {
@@ -11902,7 +11926,7 @@ index 0fa4e98c671..b510d9f704e 100644
          vidSpawnOpenWorker();
      } else {
          VLOGI("vidBeginOpen: defer worker (prev codec not freed) stream=%d", (int)mVidIsStream);
-@@ -2728,8 +2800,6 @@ void NanoMenu::vidSpawnOpenWorker() {
+@@ -2728,8 +2802,6 @@ void NanoMenu::vidSpawnOpenWorker() {
  void NanoMenu::vidAdoptOpen() {
      mVidAudioStarted = false;
      mVidPlaying = true;
@@ -11911,7 +11935,7 @@ index 0fa4e98c671..b510d9f704e 100644
      double startPos = 0.0;
      bool prompting = false;
      if (!mVidIsStream) {
-@@ -2737,7 +2807,7 @@ void NanoMenu::vidAdoptOpen() {
+@@ -2737,7 +2809,7 @@ void NanoMenu::vidAdoptOpen() {
          bool resumable = (rs > 0.0);
          if (mVidPending.resumeChoice == 1 && resumable) {        // "Resume" / auto-advance: seek now
              if (mVideoTest) mVideoTest->seek(rs);
@@ -11920,7 +11944,7 @@ index 0fa4e98c671..b510d9f704e 100644
              mVidHintUntil = mEffectTime + 1.5f;
              startPos = rs;
          } else if (mVidPending.resumeChoice == 0) {              // "Play from Beginning": start at 0
-@@ -2795,7 +2865,7 @@ void NanoMenu::vidStepRetryNext() {
+@@ -2795,7 +2867,7 @@ void NanoMenu::vidStepRetryNext() {
      }
  }
  
@@ -11929,7 +11953,7 @@ index 0fa4e98c671..b510d9f704e 100644
  // second engine on the same URL (the picture slews to the audio clock; the slew only
  // re-anchors pacing, never seeks, so it is safe for live streams). No .ts/.avi demuxer,
  // no subtitles/chapters (live HLS has none here). Returns false if the picture failed.
-@@ -2803,8 +2873,9 @@ void NanoMenu::vidStepRetryNext() {
+@@ -2803,8 +2875,9 @@ void NanoMenu::vidStepRetryNext() {
  // openAsyncRunUrl, then a second audio engine on the same URL), reusing the GL from
  // vidBeginOpen's openBegin. Reads mVidStreamList[mVidIdx]. Polls mVidOpenCancelReq.
  bool NanoMenu::vidOpenStreamRun() {
@@ -11940,7 +11964,7 @@ index 0fa4e98c671..b510d9f704e 100644
      vidAudioSwitchJoin();   // wait out a prior title's in-flight async mVidAudio release before reopening (worker thread)
      mVidTsMode = false; mVidTsAudio = false; mVidHasAudio = false;
      mVidTsDemux.close();
-@@ -2846,8 +2917,7 @@ bool NanoMenu::vidOpenStreamRun() {
+@@ -2846,8 +2919,7 @@ bool NanoMenu::vidOpenStreamRun() {
                  if (!sps.empty()) AMediaFormat_setBuffer(fmt, "csd-0", sps.data(), sps.size());
                  if (!pps.empty()) AMediaFormat_setBuffer(fmt, "csd-1", pps.data(), pps.size());
              }
@@ -11950,7 +11974,7 @@ index 0fa4e98c671..b510d9f704e 100644
              if (mVidOpenCancelReq) { mVidTsDemux.close(); return false; }
              if (fedOk) {
                  mVidTsMode = true;   // set BEFORE start so a late cancel reliably closes the demuxer
-@@ -2922,7 +2992,11 @@ void NanoMenu::vidCaptureResume() {
+@@ -2922,7 +2994,11 @@ void NanoMenu::vidCaptureResume() {
      if (!mVideoTest || mVidList.empty() || mVidIdx < 0 || mVidIdx >= (int)mVidList.size()) return;
      int vi = mVidList[mVidIdx];
      if (vi < 0 || vi >= (int)mVideos.size()) return;
@@ -11962,7 +11986,7 @@ index 0fa4e98c671..b510d9f704e 100644
      // Only offer Resume when the user got at least 10 minutes in (user request): short watches
      // restart cleanly with no prompt. Still drop a near-finished title (within 5s / past 97%).
      double rs = (dur > 0.0 && p >= 600.0 && p < dur - 5.0 && p < dur * 0.97) ? p : 0.0;
-@@ -2934,8 +3008,9 @@ void NanoMenu::vidResumeConfirm() {
+@@ -2934,8 +3010,9 @@ void NanoMenu::vidResumeConfirm() {
      if (!mVidResumeAsk) return;
      mVidResumeAsk = false;
      if (mVidResumeSel == 0) {                       // Resume
@@ -11974,7 +11998,7 @@ index 0fa4e98c671..b510d9f704e 100644
          mVidHintUntil = mEffectTime + 1.5f;
      } else {                                        // Play from beginning
          if (mVidIdx >= 0 && mVidIdx < (int)mVidList.size()) {
-@@ -2958,6 +3033,7 @@ void NanoMenu::closeVideoPlayer() {
+@@ -2958,6 +3035,7 @@ void NanoMenu::closeVideoPlayer() {
      // Capture the Resume position before the leave fade (the decoder is still alive here;
      // it is freed later in videoTick once the fade completes).
      vidCaptureResume();
@@ -11982,7 +12006,7 @@ index 0fa4e98c671..b510d9f704e 100644
      if (mVidResumeDirty) { saveVideoConfig(); mVidResumeDirty = false; }
      // Begin the leave fade; the decoder is freed once mVidEnterT reaches 0 (videoTick),
      // so the last frame fades out instead of cutting to black.
-@@ -3070,6 +3146,12 @@ void NanoMenu::wpVideoStop() {
+@@ -3070,6 +3148,12 @@ void NanoMenu::wpVideoStop() {
  // frame from renderEsde's video branch with the resolved path (or "" to stop). Borrows the single HW
  // decoder while active (stops the wallpaper), which is fine because the ES-DE home draws its own
  // background, not the wallpaper.
@@ -11995,7 +12019,7 @@ index 0fa4e98c671..b510d9f704e 100644
  void NanoMenu::esdeBgVideoStop() {
      if (mEsdeBgVideoThread.joinable()) {
          if (mEsdeBgVideo) mEsdeBgVideo->requestOpenCancel();
-@@ -3078,53 +3160,171 @@ void NanoMenu::esdeBgVideoStop() {
+@@ -3078,53 +3162,171 @@ void NanoMenu::esdeBgVideoStop() {
          mVidTeardownExempt.store(prevExempt, std::memory_order_relaxed);
      }
      if (mEsdeBgVideo) { vidAsyncFree(mEsdeBgVideo); mEsdeBgVideo = nullptr; }
@@ -12177,7 +12201,7 @@ index 0fa4e98c671..b510d9f704e 100644
  // Per-frame: adopt a finished open (start playback), loop at end of stream, and re-open after the decoder
  // was handed to the video player / an app and has since come free. Called once per home frame (both themes).
  void NanoMenu::wpVideoTick() {
-@@ -3148,7 +3348,7 @@ void NanoMenu::wpVideoTick() {
+@@ -3148,7 +3350,7 @@ void NanoMenu::wpVideoTick() {
          // Also do NOT re-open the wallpaper while the ES-DE theme background video owns the single
          // HW decoder (esdeBgVideoTick stopped the wallpaper on purpose for an Animated ES-DE scheme).
          if (mWpTopIsVideo && !mWpPathTop.empty() && mWpPathTop != mWpVideoRefused && (mNdsTheme || !mXmbWave) && !mVidActive
@@ -12186,7 +12210,7 @@ index 0fa4e98c671..b510d9f704e 100644
                  && mVidPrevCodecFreed.load(std::memory_order_acquire))
              wpVideoStart(mWpPathTop);
          return;
-@@ -3188,9 +3388,9 @@ void NanoMenu::vidPreviewStart(const std::string& path) {
+@@ -3188,9 +3390,9 @@ void NanoMenu::vidPreviewStart(const std::string& path) {
      int wHint = 0, hHint = 0;
      if (NanoVideo::probe(path, m)) { wHint = m.width; hHint = m.height; }
      NanoVideo* v = new NanoVideo();
@@ -12197,7 +12221,7 @@ index 0fa4e98c671..b510d9f704e 100644
      mVidPreviewAdopted = false;
      mVidPreviewOpenDone.store(false, std::memory_order_relaxed);
      mVidPreviewOpenOk.store(false, std::memory_order_relaxed);
-@@ -3215,7 +3415,25 @@ void NanoMenu::vidPreviewStop() {
+@@ -3215,7 +3417,25 @@ void NanoMenu::vidPreviewStop() {
      mVidPreviewPath.clear();
  }
  
@@ -12223,7 +12247,7 @@ index 0fa4e98c671..b510d9f704e 100644
      // Desired preview = the focused cell's video in the Video Wallpaper picker.
      std::string want;
      const bool inVidPicker = mWpVideoPick && !mPs3Stack.empty()
-@@ -3244,8 +3462,16 @@ void NanoMenu::vidPreviewTick() {
+@@ -3244,8 +3464,16 @@ void NanoMenu::vidPreviewTick() {
          if (mVidPreviewOpenDone.load(std::memory_order_acquire)) {
              if (mVidPreviewThread.joinable()) mVidPreviewThread.join();
              if (mVidPreviewOpenOk.load(std::memory_order_relaxed)) { mVidPreviewDec->play(); mVidPreviewAdopted = true; }
@@ -12241,7 +12265,7 @@ index 0fa4e98c671..b510d9f704e 100644
      } else if (mVidPreviewDec && mVidPreviewDec->ended()) {
          mVidPreviewDec->seek(0.0); mVidPreviewDec->play();   // seamless loop
      }
-@@ -3261,6 +3487,8 @@ bool NanoMenu::drawVidPreviewInto(float x, float y, float w, float h) {
+@@ -3261,6 +3489,8 @@ bool NanoMenu::drawVidPreviewInto(float x, float y, float w, float h) {
  }
  
  void NanoMenu::videoHardFree(bool sync) {
@@ -12250,7 +12274,7 @@ index 0fa4e98c671..b510d9f704e 100644
      // An open worker may be in flight (slow/wedged extractor/codec/network). Cancel it and
      // settle the thread BEFORE the normal teardown so mVideoTest is fully owned here.
      if (mVidOpenInProgress.load()) {
-@@ -3323,9 +3551,16 @@ void NanoMenu::vidShowTransient(const std::string& text, float ms) {
+@@ -3323,9 +3553,16 @@ void NanoMenu::vidShowTransient(const std::string& text, float ms) {
  
  void NanoMenu::vidTogglePlay() {
      if (!mVideoTest) return;
@@ -12268,7 +12292,7 @@ index 0fa4e98c671..b510d9f704e 100644
      mVidPlaying = !mVidPlaying;
      if (mVidPlaying) mVideoTest->play(); else mVideoTest->pause();
      // audio play/pause is reconciled in videoTick (single source of truth)
-@@ -3333,14 +3568,15 @@ void NanoMenu::vidTogglePlay() {
+@@ -3333,14 +3570,15 @@ void NanoMenu::vidTogglePlay() {
  }
  
  void NanoMenu::vidSeek(double deltaSec) {
@@ -12286,7 +12310,7 @@ index 0fa4e98c671..b510d9f704e 100644
      mVidHintUntil = mEffectTime + 1.5f;
  }
  
-@@ -3377,10 +3613,10 @@ void NanoMenu::vidStepTitle(int dir) {
+@@ -3377,10 +3615,10 @@ void NanoMenu::vidStepTitle(int dir) {
  
  // ---- transport extras (web vidStop/vidScan/vidSlow/vidStepFrame/vidFlash) -----
  void NanoMenu::vidStop() {
@@ -12300,7 +12324,7 @@ index 0fa4e98c671..b510d9f704e 100644
      mVidPlaying = false; mVidStopped = true; mVidRate = 1.0;
      mVidTransientUntil = 0.0f;
      mVidHintUntil = mEffectTime + 1.5f;
-@@ -3394,7 +3630,7 @@ void NanoMenu::vidStop() {
+@@ -3394,7 +3632,7 @@ void NanoMenu::vidStop() {
  }
  
  void NanoMenu::vidScan(int dir) {
@@ -12309,7 +12333,7 @@ index 0fa4e98c671..b510d9f704e 100644
      static const double kMag[4] = {1.5, 10.0, 30.0, 120.0};
      double cur = mVidRate;
      bool sameDir = (dir > 0 && cur > 1.0) || (dir < 0 && cur < -1.0);
-@@ -3408,14 +3644,14 @@ void NanoMenu::vidScan(int dir) {
+@@ -3408,14 +3646,14 @@ void NanoMenu::vidScan(int dir) {
      mVidStopped = false; mVidPlaying = true;
      mVidScanLastTick = -1.0; mVidScanPos = mVideoTest->position();
      mVideoTest->pause();                       // timer-driven from here (videoTick)
@@ -12326,7 +12350,7 @@ index 0fa4e98c671..b510d9f704e 100644
      mVidRate = dir > 0 ? 0.5 : -0.5;
      mVidStopped = false; mVidPlaying = true;
      mVidScanLastTick = -1.0; mVidScanPos = mVideoTest->position();
-@@ -3425,34 +3661,36 @@ void NanoMenu::vidSlow(int dir) {
+@@ -3425,34 +3663,36 @@ void NanoMenu::vidSlow(int dir) {
  }
  
  void NanoMenu::vidStepFrame(int dir) {
@@ -12369,7 +12393,7 @@ index 0fa4e98c671..b510d9f704e 100644
          vidShowTransient(trDyn("Return to Beginning"), 1000.0f);
          mVidHintUntil = mEffectTime + 1.5f;
      } else {
-@@ -3521,7 +3759,7 @@ void NanoMenu::videoTick() {
+@@ -3521,7 +3761,7 @@ void NanoMenu::videoTick() {
      }
      // Change Icon busy dialog auto-advances to the result (web vidCreateIcon ~650ms timer).
      if (mVidDlgActive && mVidDlgKind == 2 && mEffectTime >= mVidDlgBusyUntil)
@@ -12378,7 +12402,7 @@ index 0fa4e98c671..b510d9f704e 100644
      float dt = mFrameDt; if (dt < 0.0f || dt > 0.2f) dt = 0.016f;
      // 400ms smoothstep enter/leave (web vidEnterT). Eases toward 1 while active, 0 when
      // closing; the decoder is freed once fully faded out.
-@@ -3549,7 +3787,7 @@ void NanoMenu::videoTick() {
+@@ -3549,7 +3789,7 @@ void NanoMenu::videoTick() {
      if (!mVidActive || !mVideoTest) return;
  
      // Debounced touch-scrub commit: once the finger has rested on a target for ~0.18s
@@ -12387,7 +12411,7 @@ index 0fa4e98c671..b510d9f704e 100644
      // caps the heavy blocking audio-thread seek at controller frequency so a fast
      // drag can never freeze the render heartbeat (the watchdog-abort this fixes).
      if (mVidScrubPending && (mEffectTime - mVidScrubInputT) >= 0.18f) {
-@@ -3570,12 +3808,14 @@ void NanoMenu::videoTick() {
+@@ -3570,12 +3810,14 @@ void NanoMenu::videoTick() {
          mVidScanPos += mVidRate * sdt;
          if (mVidScanPos <= 0.0) {              // hit the start: resume normal play
              mVidRate = 1.0; mVideoTest->seek(0.0); mVideoTest->play();
@@ -12403,7 +12427,7 @@ index 0fa4e98c671..b510d9f704e 100644
          }
      } else {
          mVidScanLastTick = -1.0;
-@@ -3669,10 +3909,10 @@ void NanoMenu::videoTick() {
+@@ -3669,10 +3911,10 @@ void NanoMenu::videoTick() {
      }
  
      // A-B repeat: loop back to A once playback passes B.
@@ -12416,7 +12440,7 @@ index 0fa4e98c671..b510d9f704e 100644
      }
  
      // End of stream: repeat / auto-advance / stop (web vidOnEnded).
-@@ -3685,13 +3925,18 @@ void NanoMenu::videoTick() {
+@@ -3685,13 +3927,18 @@ void NanoMenu::videoTick() {
              // prev/next.
              mVidPlaying = false; mVidStopped = true; mVideoTest->pause();
              photoShowBanner(trDyn("Stream unavailable"));
@@ -12437,7 +12461,7 @@ index 0fa4e98c671..b510d9f704e 100644
          } else {
              mVidPlaying = false; mVidStopped = true; mVideoTest->pause();
              vidCaptureResume();   // finished at the tail -> clears the Resume bookmark
-@@ -3746,15 +3991,18 @@ bool NanoMenu::renderVideoPlayer() {
+@@ -3746,15 +3993,18 @@ bool NanoMenu::renderVideoPlayer() {
      if (mVidOpenInProgress.load(std::memory_order_relaxed)) {
          int W = mWidth, H = mHeight;
          drawQuad(0, 0, (float)W, (float)H, 0.0f, 0.0f, 0.0f, 1.0f);   // black
@@ -12459,7 +12483,7 @@ index 0fa4e98c671..b510d9f704e 100644
          }
          return true;
      }
-@@ -3776,9 +4024,19 @@ bool NanoMenu::renderVideoPlayer() {
+@@ -3776,9 +4026,19 @@ bool NanoMenu::renderVideoPlayer() {
              const char* t = trDyn("Preparing chapters...");
              drawText(t, (W - measureText(t, tfs)) * 0.5f, ps3::baselineToTopY(H * 0.5f + H * 0.09f, tfs),
                       tfs, 1.0f, 1.0f, 1.0f, 0.95f * et);
@@ -12479,7 +12503,7 @@ index 0fa4e98c671..b510d9f704e 100644
  
      // Layer 1: the video frame at the chosen Screen Mode (0 Normal .. 4 Double Scale,
      // mapped 1:1 in NanoVideo::draw). updateFrame latches the newest decoded frame.
-@@ -3797,7 +4055,7 @@ bool NanoMenu::renderVideoPlayer() {
+@@ -3797,7 +4057,7 @@ bool NanoMenu::renderVideoPlayer() {
          // moment past the chapter start, so we capture real content rather than a black cut/fade. Captured
          // once per chapter; previews fill in for chapters as they are watched or jumped to via Scene Search.
          if (!mVidChapters.empty() && mVidPlaying && mVidRate == 1.0 &&
@@ -12488,7 +12512,57 @@ index 0fa4e98c671..b510d9f704e 100644
              mVideoTest->firstFrameReady()) {
              double pos = mVideoTest->position();
              int ci = vidCurrentChapter(pos);
-@@ -3892,7 +4150,7 @@ bool NanoMenu::renderVideoPlayer() {
+@@ -3858,32 +4118,35 @@ bool NanoMenu::renderVideoPlayer() {
+     }
+ 
+     // Layer 1b (DVB): bitmap subtitle regions (NanoDvbSub), scaled from the DVB
+-    // display canvas to the screen. Decoded off-thread; drawn only once ready. The
+-    // region bitmap is cached in mVidDvbTex and only re-uploaded when it changes.
++    // display canvas to the screen. Decoded off-thread; drawn only once ready. Each
++    // region on screen has its own texture (two lines are often two regions), made
++    // once when the region comes on.
+     if (mVidSubCur >= 0 && mVidSubCur < (int)mVidSubTracks.size() &&
+         mVidSubTracks[mVidSubCur].dvb && mVidDvb && mVidDvbReady.load()) {
+         double tc = mVideoTest->position();
+         const std::vector<NanoDvbSub::Region>& regions = mVidDvb->regions();
+-        int dw = mVidDvb->displayWidth(), dh = mVidDvb->displayHeight();
+-        if (dw < 1) dw = 720;
+-        if (dh < 1) dh = 576;
+-        float sx = (float)W / (float)dw, sy = (float)H / (float)dh;
++        size_t shown = 0;
+         for (int ri = 0; ri < (int)regions.size(); ri++) {
+             const NanoDvbSub::Region& r = regions[ri];
+-            if (tc < r.startSec || tc >= r.endSec) continue;
+-            if (r.w <= 0 || r.h <= 0 || (int)r.rgba.size() < r.w * r.h * 4) continue;
+-            if (mVidDvbTexRegion != ri || !mVidDvbTex) {
+-                if (!mVidDvbTex) glGenTextures(1, &mVidDvbTex);
+-                glBindTexture(GL_TEXTURE_2D, mVidDvbTex);
++            if (tc < r.startSec) break;                    // sorted by their start
++            if (tc >= r.endSec) continue;
++            if (shown == mVidDvbTexs.size()) mVidDvbTexs.emplace_back(-1, 0u);
++            auto& slot = mVidDvbTexs[shown++];
++            if (slot.first != ri) {
++                std::vector<uint8_t> rgba;
++                r.paint(rgba);
++                if (!slot.second) glGenTextures(1, &slot.second);
++                glBindTexture(GL_TEXTURE_2D, slot.second);
+                 glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+                 glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+                 glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+                 glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+                 glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+-                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, r.w, r.h, 0, GL_RGBA, GL_UNSIGNED_BYTE, r.rgba.data());
+-                mVidDvbTexRegion = ri;
++                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, r.w, r.h, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
++                slot.first = ri;
+             }
+-            drawIconTex(mVidDvbTex, r.x * sx, r.y * sy, r.w * sx, r.h * sy, 1.0f, 1.0f, 1.0f, et);
++            const float sx = (float)W / (float)r.canvasW, sy = (float)H / (float)r.canvasH;
++            drawIconTex(slot.second, r.x * sx, r.y * sy, r.w * sx, r.h * sy, 1.0f, 1.0f, 1.0f, et);
+         }
+     }
+ 
+@@ -3892,7 +4155,7 @@ bool NanoMenu::renderVideoPlayer() {
      if (mVidBuffering) {
          drawLoadingSpinner(W * 0.5f, H * 0.5f, H * 0.06f, et * 0.9f);
          float tfs = ps3::fontScale(24.0f);
@@ -12497,7 +12571,7 @@ index 0fa4e98c671..b510d9f704e 100644
          float bwid = measureText(bt, tfs);
          drawText(bt, W * 0.5f - bwid * 0.5f, ps3::baselineToTopY(H * 0.5f + H * 0.07f, tfs),
                   tfs, 1.0f, 1.0f, 1.0f, 0.9f * et);
-@@ -3916,13 +4174,16 @@ bool NanoMenu::renderVideoPlayer() {
+@@ -3916,13 +4179,16 @@ bool NanoMenu::renderVideoPlayer() {
              if (mVidIdx >= 0 && mVidIdx < (int)mVidStreamList.size()) title = mVidStreamList[mVidIdx].name;
              title += trDyn("   (Live)");
          } else if (!mVidList.empty() && mVidIdx >= 0 && mVidIdx < (int)mVidList.size()) {
@@ -12516,7 +12590,7 @@ index 0fa4e98c671..b510d9f704e 100644
          {
              const char* arrow = "\xE2\x80\xB9";   // U+2039
              float afs = ps3::fontScale(56.0f);
-@@ -3932,11 +4193,26 @@ bool NanoMenu::renderVideoPlayer() {
+@@ -3932,11 +4198,26 @@ bool NanoMenu::renderVideoPlayer() {
              float so = H * 0.003f;
              drawText(arrow, ax + so, ay + so, afs, 0.0f, 0.0f, 0.0f, 0.55f * barA);
              drawText(arrow, ax, ay, afs, 0.86f, 0.92f, 1.0f, 0.96f * barA);
@@ -12543,7 +12617,7 @@ index 0fa4e98c671..b510d9f704e 100644
          drawQuad(bx, by, bw * frac, bh, 1.0f, 1.0f, 1.0f, 0.95f * barA);      // fill
          // Chapter markers (web 12766): white ticks at each chapter time.
          if (mVidChapters.size() > 1) {
-@@ -4052,19 +4328,17 @@ static const VidCp kVidCp[] = {
+@@ -4052,19 +4333,17 @@ static const VidCp kVidCp[] = {
  };
  static const int kVidCpCount = (int)(sizeof(kVidCp) / sizeof(kVidCp[0]));
  
@@ -12569,7 +12643,7 @@ index 0fa4e98c671..b510d9f704e 100644
  // side (see ps3::mediaGrid), adapting to any size/aspect instead of the letterboxed XMB frame.
  // Video's cy = y0 + gy*rowH (gy grows downward), so y0 is the top (gy==gyLo) row anchor placed so
  // the row block is centred vertically on the panel.
-@@ -4128,9 +4402,10 @@ NanoMenu::MediaOptDlg NanoMenu::mediaOptDlgGeom(const char* title,
+@@ -4128,9 +4407,10 @@ NanoMenu::MediaOptDlg NanoMenu::mediaOptDlgGeom(const char* title,
  }
  
  // Draw the shared XMB-style option dialog (solid dark panel, title, rows). alpha fades it with
@@ -12582,7 +12656,7 @@ index 0fa4e98c671..b510d9f704e 100644
      MediaOptDlg g = mediaOptDlgGeom(title, opts, sel);
      float A = alpha; if (A <= 0.0f) return;
      float base = (mWidth < mHeight ? mWidth : mHeight);
-@@ -4150,11 +4425,18 @@ void NanoMenu::drawMediaOptDialog(const char* title,
+@@ -4150,11 +4430,18 @@ void NanoMenu::drawMediaOptDialog(const char* title,
      // Rows.
      float rowsTop = y + g.pad + g.titleH;
      float emp = ps3::emPx(g.rowFs);
@@ -12601,7 +12675,7 @@ index 0fa4e98c671..b510d9f704e 100644
          if (s) drawRoundedRect(x + g.pad * 0.45f, ry + g.rowH * 0.12f, g.w - g.pad * 0.9f,
                                 g.rowH * 0.76f, rad * 0.45f, 0.20f, 0.46f, 0.86f, 0.60f * A);   // XMB-blue
          float ow = measureText(opts[i].c_str(), g.rowFs);
-@@ -4198,19 +4480,28 @@ void NanoMenu::drawMediaOptDialog(const char* title,
+@@ -4198,19 +4485,28 @@ void NanoMenu::drawMediaOptDialog(const char* title,
      }
  }
  
@@ -12643,7 +12717,7 @@ index 0fa4e98c671..b510d9f704e 100644
  }
  static const char* kVidScreenModes[] = {"Normal", "Full Screen", "Original", "Zoom", "Double Scale"};
  static const char* kVidRepeatModes[] = {"Repeat Off", "Repeat On", "Title Repeat", "A-B Repeat", "Folder Repeat"};
-@@ -4218,7 +4509,7 @@ static const char* kVidRepeatModes[] = {"Repeat Off", "Repeat On", "Title Repeat
+@@ -4218,7 +4514,7 @@ static const char* kVidRepeatModes[] = {"Repeat Off", "Repeat On", "Title Repeat
  void NanoMenu::vidPanelToggle() { if (mVidCpOpen) vidPanelClose(); else vidPanelOpen(); }
  
  void NanoMenu::vidPanelOpen(bool byTouch) {
@@ -12652,7 +12726,7 @@ index 0fa4e98c671..b510d9f704e 100644
      mVidPanelTouch = byTouch;
      mVidCpOpen = true; mVidCpClosing = false; mVidSubOpen = false;
      mVidCpSel = vidCpDefault(); mVidCpSelPrev = mVidCpSel;
-@@ -4262,10 +4553,11 @@ void NanoMenu::vidPanelMove(int dx, int dy) {
+@@ -4262,10 +4558,11 @@ void NanoMenu::vidPanelMove(int dx, int dy) {
      for (int i = 0; i < kVidCpCount; i++) {
          if (i == mVidCpSel) continue;
          const VidCp& b = kVidCp[i];
@@ -12666,7 +12740,7 @@ index 0fa4e98c671..b510d9f704e 100644
          float along = dx ? adx : ady, perp = dx ? ady : adx;
          float d = along + perp * 3.0f;
          if (d < bestd) { bestd = d; best = i; }
-@@ -4288,15 +4580,15 @@ void NanoMenu::vidSubBuild(int kind) {
+@@ -4288,15 +4585,15 @@ void NanoMenu::vidSubBuild(int kind) {
              for (const auto& a : mVidAudTracks) mVidSubOpts.push_back(a.name);
              mVidSubSel = (mVidAudCur >= 0 && mVidAudCur < (int)mVidAudTracks.size()) ? mVidAudCur : 0; break;
          case 6: mVidSubLabel = "Global Shaders";  // system-wide display shader (persist.gammaos.shader.*)
@@ -12687,7 +12761,7 @@ index 0fa4e98c671..b510d9f704e 100644
                  mVidSubSel = idx;
              }
              break;
-@@ -4369,9 +4661,9 @@ void NanoMenu::vidSubConfirm() {
+@@ -4369,9 +4666,9 @@ void NanoMenu::vidSubConfirm() {
          case 6:   // global display shader
              if (sel >= 0 && sel < kVidShaderCount) {
                  if (sel == 0) property_set("persist.gammaos.shader.enable", "0");
@@ -12699,7 +12773,7 @@ index 0fa4e98c671..b510d9f704e 100644
                  mVidDispModeUntil = mEffectTime + 1.8f;
              }
              mVidSubOpen = false; break;
-@@ -4404,152 +4696,26 @@ void NanoMenu::vidPanelActivate() {
+@@ -4404,152 +4701,26 @@ void NanoMenu::vidPanelActivate() {
      else if (!strcmp(a, "goto"))       vidGoToOpen();
      else if (!strcmp(a, "scene"))      vidSceneOpen();
      else if (!strcmp(a, "audio")) {
@@ -12857,7 +12931,7 @@ index 0fa4e98c671..b510d9f704e 100644
  }
  
  // UI-scale mirror of pvUiScale/mpUiScale (file-static in NanoMenuPhotos/Music, not
-@@ -4576,11 +4742,19 @@ void NanoMenu::drawVideoPanel(float closeT) {
+@@ -4576,11 +4747,19 @@ void NanoMenu::drawVideoPanel(float closeT) {
      float y0 = vl.y0;
      float colW = vl.colW, rowH = vl.rowH, sz = vl.sz;
      float pulse = 0.5f + 0.5f * sinf(mEffectTime * 2.0f * 3.14159265f / 1.5f);
@@ -12877,7 +12951,7 @@ index 0fa4e98c671..b510d9f704e 100644
          // Focus grow matches audio/photo (1.18x, not 1.5x) so the focused glyph stays
          // inside the row pitch instead of overrunning its neighbours.
          float baseScale = focus ? 1.18f : 1.0f;
-@@ -4634,13 +4808,13 @@ void NanoMenu::drawVideoPanel(float closeT) {
+@@ -4634,13 +4813,13 @@ void NanoMenu::drawVideoPanel(float closeT) {
      // dropped per user request - meaningless on a touch panel.)
      if (mVidCpSel >= 0 && mVidCpSel < kVidCpCount) {
          const VidCp& b = kVidCp[mVidCpSel];
@@ -12895,7 +12969,7 @@ index 0fa4e98c671..b510d9f704e 100644
          }
          float ls = (sz * 0.42f) / 16.0f, lw = measureText(lab.c_str(), ls);
          drawText(lab.c_str(), vl.cx - lw * 0.5f, ps3::baselineToTopY(vl.labBaseY, ls), ls, 0.96f, 0.96f, 0.96f, A);
-@@ -4652,8 +4826,8 @@ void NanoMenu::drawVideoPanel(float closeT) {
+@@ -4652,8 +4831,8 @@ void NanoMenu::drawVideoPanel(float closeT) {
          float ih = sz, cx = vl.cx, ty = vl.labBaseY + rowH * 0.75f;
          float fs = (ih * 0.42f) / 16.0f;
          int lvl = mVidVolLevel;
@@ -12906,7 +12980,7 @@ index 0fa4e98c671..b510d9f704e 100644
          else if (lvl > 0)  snprintf(nm, sizeof(nm), "+%d", lvl);
          else               snprintf(nm, sizeof(nm), "%d", lvl);
          drawText(nm, cx - measureText(nm, fs) * 0.5f, ps3::baselineToTopY(ty, fs), fs, 1, 1, 1, A);
-@@ -4661,6 +4835,31 @@ void NanoMenu::drawVideoPanel(float closeT) {
+@@ -4661,6 +4840,31 @@ void NanoMenu::drawVideoPanel(float closeT) {
          float my = ty + ih * 0.25f;
          float totalW = 9 * segW + 8 * gp, x0s = cx - totalW * 0.5f;
          int filled = lvl + 5;                                  // -4 -> 1 seg, 0 -> 5, +4 -> 9
@@ -12938,7 +13012,7 @@ index 0fa4e98c671..b510d9f704e 100644
          for (int i = 0; i < 9; i++) {
              float fx = x0s + i * (segW + gp);
              if (i < filled) drawQuad(fx, my, segW, hh, 0.470f, 0.882f, 1.0f, 0.95f * A);   // rgba(120,225,255)
-@@ -4672,10 +4871,29 @@ void NanoMenu::drawVideoPanel(float closeT) {
+@@ -4672,10 +4876,29 @@ void NanoMenu::drawVideoPanel(float closeT) {
      }
  
      // Option list -> the shared XMB-style modal dialog (Screen Mode / Repeat / Audio /
@@ -12970,7 +13044,7 @@ index 0fa4e98c671..b510d9f704e 100644
      }
  }
  
-@@ -4702,10 +4920,14 @@ void NanoMenu::vidGoToActivate() {
+@@ -4702,10 +4925,14 @@ void NanoMenu::vidGoToActivate() {
      double target = mVidGoToH * 3600.0 + mVidGoToM * 60.0 + mVidGoToS;
      double dur = mVideoTest ? vidDuration() : 0.0;
      if (dur > 0.0 && target > dur) {
@@ -12987,7 +13061,7 @@ index 0fa4e98c671..b510d9f704e 100644
      mVidGoToOpen = false; mVidHintUntil = mEffectTime + 1.5f;
  }
  void NanoMenu::vidGoToClose() { mVidGoToOpen = false; }
-@@ -4713,8 +4935,10 @@ void NanoMenu::vidGoToClose() { mVidGoToOpen = false; }
+@@ -4713,8 +4940,10 @@ void NanoMenu::vidGoToClose() { mVidGoToOpen = false; }
  void NanoMenu::drawVideoGoTo() {
      int W = mWidth, H = mHeight; float et = mVidEnterT;
      drawQuad(0, 0, (float)W, (float)H, 0, 0, 0, 0.72f * et);
@@ -12999,7 +13073,7 @@ index 0fa4e98c671..b510d9f704e 100644
      drawText(title, (W - tw) * 0.5f, ps3::baselineToTopY(H * 0.36f, ts), ts, 1, 1, 1, 0.95f * et);
  
      char hb[8], mb[8], sb[8];
-@@ -4730,6 +4954,25 @@ void NanoMenu::drawVideoGoTo() {
+@@ -4730,6 +4959,25 @@ void NanoMenu::drawVideoGoTo() {
          float w = measureText(seg[i], fh);
          bool foc = (segField[i] == mVidGoToField);
          if (foc) { float pad = fh * 0.1f; drawQuad(x - pad, by - fh * 0.6f, w + pad * 2.0f, fh * 1.2f, 1, 1, 1, 0.18f * et); }
@@ -13025,7 +13099,7 @@ index 0fa4e98c671..b510d9f704e 100644
          float c = foc ? 1.0f : 0.88f;
          drawText(seg[i], x, ps3::baselineToTopY(by + fh * 0.4f, fh), fh, c, c, c, et);
          x += w;
-@@ -4737,7 +4980,29 @@ void NanoMenu::drawVideoGoTo() {
+@@ -4737,7 +4985,29 @@ void NanoMenu::drawVideoGoTo() {
      float fs = ps3::fontScale(20.0f);
      const char* foot = trDyn("Up/Down  Adjust     Left/Right  Field     Cross  Enter     Circle  Back");
      float fw = measureText(foot, fs);
@@ -13056,7 +13130,7 @@ index 0fa4e98c671..b510d9f704e 100644
  }
  
  // Resume / Play-from-beginning prompt shown on opening a partly-watched video.
-@@ -4751,6 +5016,8 @@ void NanoMenu::drawVideoResume(float et) {
+@@ -4751,6 +5021,8 @@ void NanoMenu::drawVideoResume(float et) {
      // Darken the just-opened (paused) video frame behind the dialog so it reads,
      // exactly like the fullscreen XMB dialogs darken the blurred menu behind them.
      drawQuad(0, 0, (float)W, (float)H, 0, 0, 0, 0.78f * A);
@@ -13065,7 +13139,7 @@ index 0fa4e98c671..b510d9f704e 100644
  
      { ps3::LayoutParams lp; lp.panelW = mWidth; lp.panelH = mHeight; lp.uiScale = mPs3UiScale; ps3::layoutCompute(lp); }
      setGlyphAtlasAA(true);
-@@ -4775,20 +5042,33 @@ void NanoMenu::drawVideoResume(float et) {
+@@ -4775,20 +5047,33 @@ void NanoMenu::drawVideoResume(float et) {
      drawQuad(ps3::gFrameX, Y(innerBot), ps3::gFrameW, divLw, 1.0f, 1.0f, 1.0f, 0.55f * A);
  
      // Body: where playback was last stopped, centred like the confirm dialogs.
@@ -13102,7 +13176,7 @@ index 0fa4e98c671..b510d9f704e 100644
  }
  
  // Video-player modal dialog (info / confirm / busy), drawn in the same XMB message-dialog
-@@ -4826,7 +5106,7 @@ void NanoMenu::vidDlgActivate() {                  // Cross
+@@ -4826,7 +5111,7 @@ void NanoMenu::vidDlgActivate() {                  // Cross
              int vi = (mVidIdx >= 0 && mVidIdx < (int)mVidList.size()) ? mVidList[mVidIdx] : -1;
              mVidIconGrabPath = (vi >= 0 && vi < (int)mVideos.size()) ? mVideos[vi].file : std::string();
              mVidIconGrabPending = !mVidIconGrabPath.empty();
@@ -13111,7 +13185,7 @@ index 0fa4e98c671..b510d9f704e 100644
              mVidDlgBusyUntil = mEffectTime + 0.65f;
          } else mVidDlgActive = false;
      } else mVidDlgActive = false;                   // confirm -> No
-@@ -4841,6 +5121,8 @@ void NanoMenu::drawVideoDialog(float et) {
+@@ -4841,6 +5126,8 @@ void NanoMenu::drawVideoDialog(float et) {
      int W = mWidth, H = mHeight;
      float A = (et > 0.0f) ? et : 1.0f;
      drawQuad(0, 0, (float)W, (float)H, 0, 0, 0, 0.78f * A);   // darken behind the modal
@@ -13120,7 +13194,7 @@ index 0fa4e98c671..b510d9f704e 100644
      { ps3::LayoutParams lp; lp.panelW = mWidth; lp.panelH = mHeight; lp.uiScale = mPs3UiScale; ps3::layoutCompute(lp); }
      setGlyphAtlasAA(true);
      mTextOutlineRatio = 0.5f;
-@@ -4872,16 +5154,31 @@ void NanoMenu::drawVideoDialog(float et) {
+@@ -4872,16 +5159,31 @@ void NanoMenu::drawVideoDialog(float et) {
      if (mVidDlgKind == 1) {                          // confirm: Yes / No (glowing selected)
          const char* opt[2] = { "Yes", "No" };
          float bxc = XC(VW * 0.5f) - DS(110.0f), byv = Y(innerTop + 470.0f);
@@ -13153,7 +13227,7 @@ index 0fa4e98c671..b510d9f704e 100644
      }
      // busy (kind 2): no button hint (web busy dialogs)
  }
-@@ -4972,6 +5269,14 @@ void NanoMenu::vidChapterPrecacheBegin(double resumeAt) {
+@@ -4972,6 +5274,14 @@ void NanoMenu::vidChapterPrecacheBegin(double resumeAt) {
      mVidPlaying = false;                        // hold real playback until previews are cached (or timeout)
  }
  
@@ -13168,7 +13242,7 @@ index 0fa4e98c671..b510d9f704e 100644
  // Render thread: drive the pre-cache seek sweep one step per frame. Seeks the player to each un-cached
  // chapter, lets the decoder settle briefly, grabs the frame into that chapter's texture, and moves on.
  // On the overall timeout (or once all chapters are done) it seeks back to the resume position and starts
-@@ -4983,7 +5288,7 @@ void NanoMenu::vidChapterPrecacheTick() {
+@@ -4983,7 +5293,7 @@ void NanoMenu::vidChapterPrecacheTick() {
          if (mVideoTest) {
              mVidRate = 1.0;
              mVideoTest->seek(mVidChapPreResumeAt);
@@ -13177,7 +13251,7 @@ index 0fa4e98c671..b510d9f704e 100644
              mVidPlaying = true;
              mVideoTest->play();
          }
-@@ -5031,7 +5336,7 @@ void NanoMenu::vidJumpToChapter(int idx) {
+@@ -5031,7 +5341,7 @@ void NanoMenu::vidJumpToChapter(int idx) {
      double t = mVidChapters[idx].t;
      mVidRate = 1.0;
      mVideoTest->seek(t);
@@ -13186,7 +13260,7 @@ index 0fa4e98c671..b510d9f704e 100644
      if (mVidPlaying) mVideoTest->play();
  }
  
-@@ -5040,7 +5345,7 @@ void NanoMenu::vidSceneOpen() {
+@@ -5040,7 +5350,7 @@ void NanoMenu::vidSceneOpen() {
      double cur = mVideoTest ? mVideoTest->position() : 0.0;
      int sel = 0;
      for (size_t i = 0; i < mVidChapters.size(); i++) if (cur >= mVidChapters[i].t) sel = (int)i;
@@ -13195,7 +13269,7 @@ index 0fa4e98c671..b510d9f704e 100644
      mVidSceneOpen = true; mVidSceneClosing = false;
      mVidSceneAnimStart = mEffectTime; mVidSceneFocusStart = mEffectTime;
      vidPanelClose();                          // web: v.panel = false
-@@ -5069,7 +5374,7 @@ void NanoMenu::vidSceneActivate() {
+@@ -5069,7 +5379,7 @@ void NanoMenu::vidSceneActivate() {
      if (mVideoTest) {
          mVidRate = 1.0;
          mVideoTest->seek(t);
@@ -13204,7 +13278,7 @@ index 0fa4e98c671..b510d9f704e 100644
          if (mVidPlaying) mVideoTest->play();
      }
      mVidSceneOpen = false; mVidSceneClosing = true; mVidSceneCloseStart = mEffectTime;
-@@ -5088,6 +5393,8 @@ void NanoMenu::drawVideoScene(float closeT) {
+@@ -5088,6 +5398,8 @@ void NanoMenu::drawVideoScene(float closeT) {
  
      // Dim backdrop (web rgba(0,0,0,0.72)).
      drawQuad(0, 0, (float)W, (float)H, 0, 0, 0, 0.72f * A);
@@ -13213,7 +13287,7 @@ index 0fa4e98c671..b510d9f704e 100644
  
      // Title (web round(CH*0.034) at CW*0.10, CH*0.16, left, dark shadow).
      {
-@@ -5108,10 +5415,46 @@ void NanoMenu::drawVideoScene(float closeT) {
+@@ -5108,10 +5420,46 @@ void NanoMenu::drawVideoScene(float closeT) {
      float rowH = th + H * 0.10f;                     // cell + label + spacing
      float lblFs = ps3::fontScale(22.0f);             // web round(CH*0.022)
  
@@ -13262,7 +13336,7 @@ index 0fa4e98c671..b510d9f704e 100644
  
          // Cell contents: the captured chapter preview frame if we have one (grabbed live from the player
          // as the chapter was watched/jumped to), else the web's gray placeholder. The thumb texture is a
-@@ -5146,11 +5489,18 @@ void NanoMenu::drawVideoScene(float closeT) {
+@@ -5146,11 +5494,18 @@ void NanoMenu::drawVideoScene(float closeT) {
          drawText(lbl, cx, ps3::baselineToTopY(cy + th + H * 0.034f, lblFs), lblFs, lc, lc, lc, (sel ? 1.0f : 0.85f) * A);   // web cy+th+CH*0.034
      }
  
