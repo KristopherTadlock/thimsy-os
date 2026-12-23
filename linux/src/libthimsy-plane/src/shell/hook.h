@@ -756,6 +756,10 @@ void tp_menu_thread_unlocked(void);
 int tp_menu_page_flip_locked(int fd, uint32_t crtc_id, uint32_t fb_id, uint32_t flags, void* user_data, int* handled);
 int tp_menu_atomic_locked(int fd, drmModeAtomicReqPtr req, uint32_t flags, void* user_data, uint32_t plane,
                           uint32_t fb_prop, uint32_t out_fb, int* handled);
+/* BFI shows the last frame again (a stalled game): 1 when the menu's plane had a change and one
+ * NONBLOCK commit with event flags ev carried it with fb on the game's plane, or with the colour back on the
+ * CRTC (fb 0); 0 to repeat without it. */
+int tp_menu_bfi_repeat_locked(uint32_t crtc_id, uint32_t fb, uint32_t ev, void* user_data);
 uint32_t tp_menu_flip_flags(uint32_t flags); /* DRM_MODE_PAGE_FLIP_ASYNC dropped while the menu is up */
 void tp_menu_game_commit_locked(int ok);
 void tp_menu_before_modeset_locked(void);
@@ -839,6 +843,9 @@ int tp_bfi_events_fast(void);
 void tp_bfi_publish_settings(const ts_store* store);
 /* 1 while BFI runs: enabled, the hook's thread up, no menu, not stacked, not disabled. */
 int tp_bfi_active_locked(void);
+/* 1 while every frame BFI shows, new or shown again, carries the menu plane's changes: the menu's own
+ * blocking commits then keep out of its cadence. */
+int tp_bfi_carries_menu_locked(void);
 /* The interposers, tp_g.lock held, BFI on: 1 when the game's frame is held for a content refresh
  * (the call returns 0 to the game at once), or, while BFI stops, for the thread's next tick; 0 to go
  * on as without BFI. An atomic hold copies req. */

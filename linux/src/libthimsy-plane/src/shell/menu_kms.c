@@ -819,6 +819,12 @@ static uint32_t game_other_plane(void) {
     return tp_g.show_plane != 0 && tp_g.show_plane != MK->primary && tp_g.show_crtc_prop != 0 ? tp_g.show_plane : 0;
 }
 
+/* The plane with the game's frames, the primary or another, and its FB_ID property. 0 when neither is known. */
+static uint32_t game_plane(uint32_t* fb_prop) {
+    *fb_prop = tp_g.show_plane != 0 ? tp_g.show_fb_prop : MK->primary_props.fb_id;
+    return tp_g.show_plane != 0 ? tp_g.show_plane : MK->primary;
+}
+
 /* Path (d): Nano's frame on the primary, or the game's put back. */
 static int primary_commit(const tp_menu_plan* p) {
     const tp_plane_props* pp = &MK->primary_props;
@@ -1185,7 +1191,7 @@ int64_t tp_menu_thread_locked(int64_t now) {
     if (tp_menu_tick(M, now, &next)) tp_log("no heartbeat from the overlay for 2 s: the menu is down, the gate lifted");
     tp_menu_drain_locked();
     if (MK->vblank_pending) return next;
-    if (now >= MK->solo_retry_ns) {
+    if (now >= MK->solo_retry_ns && !tp_bfi_carries_menu_locked()) {
         tp_menu_plan_solo(M, now, &p);
         if (p.touch) {
             solo(&p, now);
@@ -1303,6 +1309,36 @@ int tp_menu_atomic_locked(int fd, drmModeAtomicReqPtr req, uint32_t flags, void*
     return 0;
 }
 
+int tp_menu_bfi_repeat_locked(uint32_t crtc_id, uint32_t fb, uint32_t ev, void* user_data) {
+    tp_menu_plan p;
+    drmModeAtomicReqPtr req;
+    uint32_t prop;
+    const uint32_t plane = game_plane(&prop);
+    int ok, r;
+    if (crtc_id != tp_g.crtc_id || !atomic_ready() || plane == 0) return 0;
+    tp_menu_plan_game(M, &p);
+    if (!p.touch) return 0;
+    req = drmModeAtomicAlloc();
+    if (req == NULL) return 0;
+    ok = (fb != 0 ? need(req, plane, prop, fb) : tp_colour_add_locked(req, crtc_id)) == 0 &&
+         add_plane(req, p.idx) == 0;
+    if (ok && p.test_first && (r = commit(req, DRM_MODE_ATOMIC_TEST_ONLY, NULL)) != 0) {
+        ok = 0;
+        count_refusal(r, p.idx, 1);
+    }
+    if (ok && (r = commit(req, DRM_MODE_ATOMIC_NONBLOCK | ev, user_data)) != 0) {
+        ok = 0;
+        count_refusal(r, p.idx, 0);
+    }
+    tp_real.drmModeAtomicFree(req);
+    if (ok) {
+        note_on_plane(p.idx);
+        tp_menu_committed(M, &p, 1, 0, 0, tp_now_ns());
+    }
+    tp_menu_drain_locked();
+    return ok;
+}
+
 uint32_t tp_menu_flip_flags(uint32_t flags) {
     if (M->plane >= 0 && M->plane_mech != TP_MECH_QUAD) return flags & ~(uint32_t)DRM_MODE_PAGE_FLIP_ASYNC;
     return flags;
@@ -1375,7 +1411,7 @@ int tp_menu_can_solo_primary(void) { return MK->game_atomic || MK->caps_atomic =
 int tp_menu_reshade_locked(uint32_t fb) {
     drmModeAtomicReqPtr req;
     uint32_t plane, prop;
-    int r;
+    int r, ours, placed;
     if (fb == 0 || !fd_ok()) return 0;
     if (M->plane >= 0 && M->plane_mech == TP_MECH_PRIMARY) {
         /* (d): Nano's frame covers the primary; the re-shaded frame becomes its frozen picture. */
@@ -1386,14 +1422,18 @@ int tp_menu_reshade_locked(uint32_t fb) {
     }
     if (!tp_menu_can_solo_primary()) return 0;
     if (!MK->probed) probe();
-    plane = tp_g.show_plane != 0 ? tp_g.show_plane : MK->primary;
-    prop = tp_g.show_plane != 0 ? tp_g.show_fb_prop : MK->primary_props.fb_id;
+    plane = game_plane(&prop);
     if (!atomic_ready() || plane == 0) return 0;
     req = drmModeAtomicAlloc();
     if (req == NULL) return 0;
+    /* The buffer's rectangle with it, as a game's commit carries it (interpose.c's rect_wanted): a frame
+     * turned while the game is paused does not have the one the plane holds. */
+    ours = fb != tp_g.last_game_fb && tp_g.rect_rewrite;
+    placed = (ours || tp_g.rect_on_plane) && tp_shade_rect_add_locked(req, plane, !ours);
     r = need(req, plane, prop, fb) == 0 ? commit(req, 0, NULL) : -1;
     tp_real.drmModeAtomicFree(req);
     if (r != 0) return 0;
+    if (placed) tp_g.rect_on_plane = ours;
     tp_g.last_shown_fb = fb;
     tp_menu_committed(M, NULL, 1, 1, 0, tp_now_ns()); /* it completes any commit before it */
     tp_menu_frozen_changed(M); /* (d) under the gate, before Nano's frame is up: the new frozen frame */

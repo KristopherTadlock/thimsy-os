@@ -195,6 +195,24 @@ class Prefs(unittest.TestCase):
             if r["class"] == "M":
                 self.assertTrue(r["ini"].startswith("device.*."), r["match"])
 
+    def test_search_engines_are_one_list(self):
+        """The Internet Search row's choices and the schema's values are NanoSearchEngines.h's engines, in
+        its order: an engine only one of them knows would be offered and then search Google."""
+        def text(name):
+            with open(os.path.join(NANO, name), encoding="utf-8", newline="") as f:
+                return f.read()
+        table = text("NanoSearchEngines.h").split("kEngines[] = {", 1)[1].split("};", 1)[0]
+        engines = re.findall(r'\{\s*"([^"]*)",\s*"([^"]*)"', table)
+        self.assertEqual(len(engines), 6)
+        key = "persist.gammaos.nano.search_engine"
+        row = re.search(r'\{"Internet Search", SettingSource::kProp, "%s", "([^"]*)",\s*"([^"]*)"\}' % re.escape(key),
+                        text("NanoMenuPS3Menu.cpp"))
+        self.assertIsNotNone(row)
+        self.assertEqual(row.group(1), engines[0][0])
+        self.assertEqual([tuple(c.split(":", 1)) for c in row.group(2).split(",")], engines)
+        pref = self.row(key)
+        self.assertEqual((pref["default"], pref["values"]), (engines[0][0], [k for k, _ in engines]))
+
     def test_oa41_rules(self):
         # The button-action rules (global and per-app) and the A/B swap are device only: they never travel,
         # not even to a unit of the same model.

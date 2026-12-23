@@ -93,7 +93,7 @@ key (it watches the file, so writing the same text twice is two requests), excep
 request that repeats the last one handled (the same `<seq>`, verb and argument) is ignored: that is
 one write seen twice. Nano takes its next `<seq>` from the key's value (that number plus one, or 1
 when the value has none), so the last request is remembered only while the key has held nothing
-else: an unnumbered request (padd's `pad-shell`, `quit-game` and `dock-wake`), a value that is no
+else: an unnumbered request (padd's `pad-shell`, `quit-game`, `dock-wake` and `browser-cursor`), a value that is no
 request, or an empty key forgets it, and the `1:` that Nano then writes is acted on. Without a
 `<seq>` the answer starts with the verb instead (`quit-game:error:no game`). Values follow the
 store's limit of 91 bytes.
@@ -105,6 +105,7 @@ store's limit of 91 bytes.
 | `quit-game` | The running game's process group (`sys.thimsy.game.pid`): SIGCONT and SIGTERM, then SIGKILL after 3 s. The fallback where no stage runs or its channel takes nothing (padd's profile quit, PADD-ROUTER). | `error:no game` when none runs |
 | `launch` | Starts the launch `/run/thimsy/launch.json` describes, once Nano has exited (Launches, below; the Launch module's verb). | `ok` once the stage (or, with no stage, the game) runs; `error:...` when the file or its definition is refused, a launch already runs, or Nano does not exit within 5 s. Nano has exited by then; the answer is for the log and for other requesters |
 | `next` | Starts the next game `/run/thimsy/launch.json` names in the running launch, only while its stage is `Between` (a switch from the Quick Menu over a game: Launches, "A switch"; the Launch module's verb). `next:park` instead starts it once the running, kept launch has parked ("Parked launches"). | `ok` once the stage has the new game's pid (`spawned`); `error:not between games` when the launch is not between games (nothing is sent to the stage), or `error:<why>` when the file or its definition is refused or the spawn fails in `Between`, and the session then sends the stage `close`, which ends the launch (status 4, the home with the `launch_failed` notice) |
+| `browser-cursor:<on\|off>` | Shows Nano's banner "Cursor mode on" or "Cursor mode off" over the browser, as gammapad does on Android; thimsy-padd asks for it, unnumbered, when Select + A changes the mode (CU-GROUP-PARITY-B-5). Nothing is done to the launch. | `ok`; `error:no browser runs` when the running launch is not a browser; `error:browser-cursor takes on or off` |
 | `eject:<id>` | Unmounts a mounted drive fully (`umount`, never a remount: plan 7.3); `state` becomes `ejected`. | `error:...` when there is no such mounted drive or it is busy |
 | `scrape` | Starts `thimsy-nano-scrape` unless it runs (as `sys.gammaos.nano.scrape_run` does). | `ok` |
 | `restart-nano` | Stops Nano and starts it again at once (the Android `park_restart` trigger's job; also Nano's own ask when Display > Screen Orientation changes the home's turn on the panel, ORIENT CU-W40-D4-2). | `ok` |
@@ -132,7 +133,7 @@ listed under System modules.
 | `sys.thimsy.game.pid` | the session (Launches); Nano only through LAUNCH-NANO's test switch, for images whose launcher still forks | The pid of the running game (its process group leader), written when the game starts and cleared when it ends. The session stops, continues and quits that group; when Nano has exited and left a game of its own running, the session clears the key once that game ends. |
 | `sys.thimsy.stage.pid` | the session (Launches) | The pid of the launch's `thimsy-stage` while it runs; empty otherwise, and on a launch with no stage. padd's hotkey layer acts while it is set (`controls.md` 6). |
 | `sys.thimsy.game.definition` | the session (Launches) | The running launch's emulator definition id (`retroarch`, `ppsspp`, a port's definition), from Nano's launch until the launch has ended; empty otherwise. padd's per-emulator action sets read it (PADD-ACTIONS). |
-| `sys.thimsy.game.start_ms` | `thimsy-stage` | When the launch's stage started, in ms of `CLOCK_BOOTTIME` (the clock Nano's `elapsedRealtime` reads); cleared when the stage exits. Nano's launch guard measures its 20 s and 30 s rules from it on Linux (`platform/linux/LaunchWatch.cpp`, DECISIONS.md CU-W40-C3). |
+| `sys.thimsy.game.start_ms` | `thimsy-stage` | When the launch's stage started, in ms of `CLOCK_BOOTTIME` (the clock Nano's `elapsedRealtime` reads); cleared when the stage exits or parks (a parked launch's end clears nothing: the keys are the next launch's). Nano's launch guard measures its 20 s and 30 s rules from it on Linux (`platform/linux/LaunchWatch.cpp`, DECISIONS.md CU-W40-C3). |
 | `sys.thimsy.game.drawn` | `thimsy-stage` | The launch's definition id once the game's first frame reached the plane hook (the hook's first `path` on `stage.sock`; the overlay's `path none no-hook` does not count); empty from the stage's start until then, and cleared when the stage exits. Nano's launch guard reads it as Android's `win_drawn_pkg` (CU-W40-C3). |
 | `sys.gammaos.nano.app_launched`, `sys.gammaos.nano.app_drawn` | Nano; the session | Android's framework sets them when an app starts and clears them when it returns to the home. On Linux Nano's launcher sets `app_launched=1` when it takes a launch (so its menu's exit path does not wait for it); the session sets both back to `0` when the game Nano left running ends, and before it starts Nano with no game running (a stale `1` would read as a game in front of Nano). |
 | `sys.gammaos.nano.media.state`, `sys.gammaos.nano.media.kind` | Nano; the session | Nano's now-playing state (`bluetooth.md`: `thimsy-btagent` shows it to a Bluetooth remote). Nano's players run in its own process and its way out publishes nothing, so the session sets them to an idle Nano's values (`stopped`, `none`) when Nano exits, for a launch or a crash, and before it starts a Nano: a remote does not show "playing" through a game. The next Nano publishes its own state at its first frame. `.pos`, `.dur` and `.meta` are left as they were. |
@@ -694,8 +695,9 @@ emulator definition's `launch.linux` entry; written, uncompiled, DECISIONS.md CU
 writes the stage's `close`, `close_grace_ms` and `first_frame_timeout_s`, and the strings `system`, `core`,
 `package`, `entry`, `exit_key`, `close_key`, `rotation_mode`, `sdl_program` and `dual_stack` (`1` for a
 Dual-Stack Display game, CU-DUAL-PANEL-8; else left out), which the session keeps in
-`extra` (on a turned output, while the hook is in the game, a `rotation_mode` of `hook` gives it `THIMSY_TURN_COPY=1`
-and a port's `sdl` gives it `auto`; DECISIONS.md CU-W40-D4-4, CU-TURN-6). Its `env` holds the definition's variables and Nano's: the three pad variables, `LANG`, `LANGUAGE`
+`extra`; for a browser `browser` (`1`) and, when it is opened on a page, `url`, which the session compares with
+a parked browser and passes to nothing (on a turned output, while the hook is in the game, a `rotation_mode` of `hook`
+gives it `THIMSY_TURN_COPY=1` and a port's `sdl` gives it `auto`; DECISIONS.md CU-W40-D4-4, CU-TURN-6). Its `env` holds the definition's variables and Nano's: the three pad variables, `LANG`, `LANGUAGE`
 and `LC_MESSAGES` from System Language, and `THIMSY_OUTPUT` while docked, or in Dual Screen with the
 monitor as the main screen (DECISIONS.md CU-REVIEW-35); never `ALSA_CARD`):
 
@@ -783,7 +785,7 @@ Design: `docs/linux/design/parity-19-keep-running.md`; DECISIONS KEEPRUN-1 to -8
 (CI compiles); the marker ships off until device checks 1 and 2 pass.
 
 - **Who is kept.** A launch whose launch.json `package` is on `persist.gammaos.nano.background_pkgs`
-  (base and `_1`, `_2`, ...; `thimsy/pkg_list.h`), not RetroArch or the DS player, on an image with
+  (base and `_1`, `_2`, ...; `nano/NanoKeepRule.h`), not RetroArch or the DS player, on an image with
   `/usr/share/thimsy/features/keep-running` and MemTotal above 1300000 kB (`nano/NanoLowMem.h`; an
   unreadable MemTotal counts as low), run by the stage on KMS with the plane hook, with no Dual
   Screen lease and `sys.thimsy.display.leases` = 1. The session writes `sys.thimsy.keep_running`
@@ -799,12 +801,16 @@ Design: `docs/linux/design/parity-19-keep-running.md`; DECISIONS KEEPRUN-1 to -8
 - **The list.** `sys.thimsy.launch.parked` is `<n>:<package>` comma-separated, oldest first;
   `/run/thimsy/parked.json` is a JSON array of `{n, definition, package, rom, parked_at}` (an
   atomic write). A parked launch being closed is left out of both.
-- **`<seq>:launch:resume:<n>`** (Nano's Launcher, the same package and content, or no content): Nano is
-  held as for a launch; once it has gone the module takes master, makes a new lease and sends it with
+- **A `<seq>:launch` of a parked package.** Nano asks as for any launch; the module reads launch.json and
+  compares it with the parked launches as they are then (`launch::parkedChoice`; DECISIONS.md
+  CU-GROUP-PARITY-B-2). The same content, or none (Applications), resumes; other content, or a page for a
+  browser (`url`), replaces. An app that has ended meanwhile starts as any other. One rule for a launch
+  from the home and for one that follows another.
+- **Resume.** Nano is held as for a launch; once it has gone the module takes master, makes a new lease and sends it with
   `unpark`; the keys and `oom_score_adj` come back and the request is answered `ok` (padd, seeing the
   same stage pid back, lets go of every held key into the game). Without a lease the stage is told
   `close` and the answer is `error:<why>`.
-- **`<seq>:launch:replace:<n>`** (the same package with other content): launch.json is checked first;
+- **Replace** (a browser keeps its tabs: it writes them down at its close): launch.json is checked first;
   the parked launch gets `close` (its ladder; it saves); Nano is held; the new launch starts once the
   parked launch's stage has exited and its cgroups are removed, or once its ladder is well over (its
   `close_grace_ms` and 7 s, so 10 s by default), when what is left is killed.
@@ -815,7 +821,8 @@ Design: `docs/linux/design/parity-19-keep-running.md`; DECISIONS KEEPRUN-1 to -8
 - **Beside the active launch** any number may be parked. A parked stage or game that exits is reaped,
   its cgroups removed and the list updated, without starting Nano.
 - **Memory.** While one is parked: a PSI trigger on `/proc/pressure/memory` (`some 200000 1000000`),
-  else MemAvailable read once a second (under 100 MB); either ends the oldest parked launch
+  watched for priority events only (the
+  kernel's poll of a trigger always says readable), else MemAvailable read once a second (under 100 MB); either ends the oldest parked launch
   (`cgroup.kill`), at most one a second. Nothing is watched while none is parked.
 - **Power and sleep.** A power-off or reboot sends every parked launch `close` (or `close now`) with
   the active launch; the wait is one ladder's. A sleep freezes and thaws only the active launch.
@@ -923,7 +930,7 @@ child's exit comes back to it), the session's log, `request()` to run any reques
 (`sleep`, `poweroff`, `brightness:40`, another module's verb), the game's process group, whether
 Nano runs, timers, and `gameEnvironment()`. Two more since SESSION-LAUNCH (CU-SESSION-LAUNCH-2):
 `watchFd()` puts a descriptor of the module's into the session's epoll loop (`onFdReady` while it is
-readable or hung up), and `holdNanoForLaunch()` holds Nano for a launch the module starts itself
+readable or hung up; with `priorityOnly`, on a priority event such as a PSI trigger's instead of readable), and `holdNanoForLaunch()` holds Nano for a launch the module starts itself
 (`onLaunchReady` once Nano has gone; `cancelLaunch()` or `launchEnded()` let it come back). One
 module holds Nano at a time; the Launch module is the one that does.
 
@@ -962,9 +969,12 @@ so they agree. Each is written by one module only.
 | `sys.thimsy.display.docked`, `.output`, `.hdmi`, `.external` | DISP-OUT's `DisplayRoute` module | Nano (its Linux Display reads `.output`; `Cap::ExternalDisplay` reads `.external`); the session's sound card for Nano and AUDIO-ROUTE (`.docked`); STAGE-2's unplug ladder (`.hdmi` with `.docked`); LAUNCH-NANO's `THIMSY_OUTPUT` (`.output`) | Docked output, above. |
 | `sys.thimsy.dock.idle` | DOZE's `Doze` module (W40-D7d) | PADD-ACTIONS' dock wake (thimsy-padd asks the session's `wake` for a button, at most once per 2 s, under a game and at the home unless Nano's own sleep loop holds the screen off); Nano's Linux Dock seam (its home sleep loop wakes on a button) | `1` while the device dozes docked (a TV or monitor connected, on outside power, a sleep turned into a doze that a button wakes); `0` otherwise (The docked doze, above; DECISIONS.md CU-W40-D7-4). |
 | `sys.thimsy.game.definition` | SESSION-LAUNCH's `Launch` module | PADD-ACTIONS (per-emulator action sets); the overlay | The running launch's definition id (Other keys, above). |
+| `sys.thimsy.game.package` | SESSION-LAUNCH's `Launch` module | padd's Back hold (is this app on Keep Running's list) | The running launch's package, from launch.json; empty with none, and while it is parked. |
+| `sys.thimsy.game.browser` | SESSION-LAUNCH's `Launch` module | thimsy-padd (`BrowserMode`) | `1` while the running launch's definition is a web browser (CU-BROWSER), so the pad drives the page; empty otherwise. |
+| `sys.thimsy.launch.parked` | SESSION-LAUNCH's `Launch` module | nothing yet (a check on the device) | The parked launches (Parked launches, above). |
 | `sys.thimsy.bt.resume` | BT-AGENT's `BtSleep` module, after a wake that follows a sleep it powered Bluetooth off for | `thimsy-btagent` (`bluetooth.md`) | A number that changes at each such wake (the session's clock in ms): power the controller on and reconnect the trusted input devices. |
 | `sys.thimsy.btagent.ready` | `thimsy-btagent` (not a module) | `BtSleep`; Nano's Linux Network | `1` while the pairing agent is BlueZ's default agent. |
-| `sys.thimsy.leds.follow` | RGB-FOLLOW's sampler at Sampling FPS: Nano at the home (`NanoMenuRgbFollow.cpp` with the shared `NanoRgbFollow.h`, `#RRGGBB`, W40-D12), and over a game the plane hook (W40-D12b, still to do) | RGB-LED's `Leds` module | Follow Screen's colour: `RRGGBB` for every LED, or `RRGGBB,RRGGBB` for the left and the right side (`#` allowed). Shown as it comes (the sampler applied the brightness), with a fade of one sample period. Unset: no sample yet (the LEDs stay dark in Follow Screen). |
+| `sys.thimsy.leds.follow` | RGB-FOLLOW's sampler at Sampling FPS: Nano at the home (`NanoMenuRgbFollow.cpp` with the shared `NanoRgbFollow.h`, `#RRGGBB`, W40-D12), and over a game the plane hook (W40-D12b) | RGB-LED's `Leds` module | Follow Screen's colour: `RRGGBB` for every LED, or `RRGGBB,RRGGBB` for the left and the right side (`#` allowed). Shown as it comes (the sampler applied the brightness), with a fade of one sample period. Unset: no sample yet (the LEDs stay dark in Follow Screen). |
 | `sys.thimsy.padd.startselect` | thimsy-padd, only while `persist.gammaos.startselectled` is `1` (`core/StartSelect.h`, CU-RGB-LED-12) | RGB-LED's `Leds` module | `1` while Start and Select are held together on a pad, `0` after; written on a change only. Its turning `1` flashes the LEDs when Start+Select LED is on. |
 | a game's `ALSA_CARD` | AUDIO-ROUTE's `AudioCard` module, as a game-environment contribution, chosen at the launch | the game (ALSA's `default`, `default`'s `CARD` argument in 20-route.conf) | From SESSION-LAUNCH on (the session forks every game) this module contribution is the game's one source of `ALSA_CARD`, and Nano's launcher does not set it; the session's own code puts no `ALSA_CARD` in a game's environment. Until then a game Nano starts inherits Nano's `ALSA_CARD` (Sound card, above). Nano's own `ALSA_CARD` stays the session's choice (Sound card, above): `AudioCard` adds only `THIMSY_AUDIO_ROUTE` to Nano's environment. |
 | `sys.thimsy.audio.headphones` | EQ's `Jack` module, on every change | thimsy-eq's plugin (Speaker Only); AUDIO-BT's Multi-Volume | `1` while a plug is in the headphone jack, else `0`. From the jack's extcon (`HEADPHONE=1` or `MICROPHONE=1`, Android's source), re-read at each extcon uevent, or from its input switch (`SW_HEADPHONE_INSERT`, `SW_MICROPHONE_INSERT`), read with `EVIOCGSW` every 500 ms only while Enable EQ with Speaker Only, or Multi-Volume, needs it (DECISIONS.md CU-EQ-9). |
@@ -1654,7 +1664,7 @@ Nothing per frame: a timer runs only while a command runs. Fake hardware runs th
 | `/run/thimsy/session/stage` | a private bind of itself, made before Nano starts; ext2/3/4 drives are mounted at `stage/<dev>` before they move to `/storage/<id>` (Drives) |
 | `/run/thimsy/log/session.log` | its own log (the modules' lines start with the module's name); `padd.log`, `scrape.log`, `fsck.log`, `deferred.log`, `session-tools.log` for the programs it starts (a module's programs log to `session-tools.log` unless it names a file); Nano's own output is `log/nano/nano.log` |
 | `/dev/kmsg` | markers: `thimsy-session: started`, `nano started`, `nano exited`, `deferred services starting`, `doze`, `sleep`, `awake`, `poweroff requested`; a launch's `Launch: launch <n>: stage <pid> ...`, `Launch: launch <n>: game <pid> ...`, `Launch: launch <n> ended` |
-| `/run/thimsy/launch.json` | read: the launch Nano asked for (Launches) |
+| `/run/thimsy/launch.json` | read: the launch Nano asked for (Launches); written back, still its writer's file, when a parked launch comes back or a waiting one is dropped, so it names the running game |
 | `/run/thimsy/usb/umtprd.conf`, `umtprd.pid`, `ffs/` | USB file transfer: the responder's config and pid, and FunctionFS (USB file transfer, above); `/run/thimsy/log/umtprd.log` its output |
 | `/run/thimsy/mtp/<slot>` | the 16 drive slots the responder serves, a read-only shared tmpfs with each mounted drive bound into its slot while a computer is connected |
 | `/run/thimsy/log/pad-shell.log` | a button action's shell command's output (Button actions' shell commands) |

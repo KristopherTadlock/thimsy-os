@@ -73,6 +73,7 @@ class TheImportScriptPins(unittest.TestCase):
         self.assertIn("-ac 2 -ar 48000 -sample_fmt s16", text)
         self.assertIn("-map_metadata -1", text)
         self.assertIn("-bitexact", text)
+        self.assertIn("ffmpeg -nostdin ", text)
 
 
 @unittest.skipUnless(BASH and SCRIPT.is_file(), "needs bash")
@@ -136,6 +137,19 @@ class TheImportScript(unittest.TestCase):
         args = (self.dir / "ffmpeg.args").read_text()
         for want in ("-ac\n2\n", "-ar\n48000\n", "-sample_fmt\ns16\n"):
             self.assertIn(want, args)
+
+    def test_every_sound_of_a_longer_list_is_converted(self):
+        # ffmpeg reads its standard input for keys unless told not to, and the loop's is the list: the
+        # second sound was silently left out.
+        body = b"fake ogg"
+        sha = hashlib.sha256(body).hexdigest()
+        self.tool("curl", 'while [ $# -gt 0 ]; do [ "$1" = -o ] && out="$2"; shift; done\n'
+                          "printf '%s' > \"$out\"\n" % base64.b64encode(body).decode())
+        self.tool("ffmpeg", 'keys=1\nfor last; do [ "$last" = -nostdin ] && keys=0; done\n'
+                            '[ $keys = 0 ] || cat > /dev/null\nprintf "wav" > "$last"\n')
+        r = self.run_script(source_list="a/X.ogg|%s|x.wav\na/Y.ogg|%s|y.wav" % (sha, sha))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(sorted(p.name for p in self.out.iterdir()), ["x.wav", "y.wav"])
 
 
 if __name__ == "__main__":

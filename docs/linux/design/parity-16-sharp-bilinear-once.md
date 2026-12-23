@@ -29,7 +29,7 @@ The same first-run sharp bilinear defaults on Linux as on Android, set once and 
 
 ## Not in scope
 
-- Dolphin, Joey64, Azahar, WatermelonDS and SeedlessDS sharp bilinear: no Linux package (FEATURE-GAPS Q-21, Q-23b).
+- Dolphin, Azahar and WatermelonDS sharp bilinear: no Linux package (FEATURE-GAPS Q-21, Q-23b). *(SeedlessDS and Joey64 have one since #138 and #143: SeedlessDS by the shared layout step, Joey64 by `mods/hotkeys/linux/joey64.json`.)*
 - DraStic: Linux's DraStic gets no DS layout files (Q-23b), and owner54 does not touch it.
 - The other parts of the SYNC54 stack, already reviewed in #110-#114.
 

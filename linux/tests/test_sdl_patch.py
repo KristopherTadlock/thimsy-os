@@ -624,7 +624,7 @@ class VulkanTest(unittest.TestCase):
     def test_joey64_is_not_refused_on_a_turned_panel(self):
         # Joey64 turns its own picture (CU-JOEY64-LINUX-12): joey64-run sets THIMSY_SDL_ROTATE=0
         # (test_joey64_first_run.py runs it), with which SDL's rotation, the one the refusal asks for,
-        # is 0; and its definitions ask for no copy of the plane hook's, the other reason to refuse.
+        # is 0; and its definition asks for no copy of the plane hook's, the other reason to refuse.
         run = (LINUX / "package" / "joey64" / "joey64-run").read_text(encoding="utf-8")
         self.assertRegex(run, r"(?m)^\tTHIMSY_SDL_ROTATE=0$")
         self.assertRegex(run, r"(?m)^\texport JOEY64_ROTATION THIMSY_SDL_ROTATE$")
@@ -633,9 +633,8 @@ class VulkanTest(unittest.TestCase):
             off = rotation[rotation.index('if (!THIMSY_ParseBool(SDL_getenv("THIMSY_SDL_ROTATE"), 1)) {'):]
             self.assertLess(off.index("r = 0;"), off.index("}"), name)
             self.assertLess(off.index("}"), off.index("s_rotation = r;"), name)
-        for d in ("joey64.json", "joey64-app.json"):
-            launches = json.loads((LINUX.parent / "mods" / "emulators" / d).read_text(encoding="utf-8"))["launch"]
-            self.assertEqual([e["rotation"]["mode"] for e in launches["linux"]], ["none"], d)
+        d = json.loads((LINUX.parent / "mods" / "emulators" / "joey64.json").read_text(encoding="utf-8"))
+        self.assertEqual([e["rotation"]["mode"] for e in d["launch"]["linux"]], ["none", "none"])   # a game, its library
 
     def test_environment_documented(self):
         header = new_file("sdl3", KMS + "SDL_kmsdrm_thimsy_vulkan.h")

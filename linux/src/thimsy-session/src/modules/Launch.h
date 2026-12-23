@@ -36,9 +36,9 @@
 // display leases working, gets its own lease of the panel (the module is master, the lessor). When its
 // stage reports `parked` (the overlay's way home, the game frozen) the lease is revoked, master dropped
 // and Nano comes back while the launch stays: parked, frozen, its cgroups and processes kept, its
-// game at oom_score_adj 900. `launch:resume:<n>` brings it back with a new lease (passed with `unpark`);
-// `launch:replace:<n>` closes it by its ladder, waits for it to end, then starts launch.json. Any number
-// may be parked beside the active launch. A launch from the Quick Menu over a kept app (`next:park`)
+// game at oom_score_adj 900. A `launch` of the same package brings it back with a new lease (passed with
+// `unpark`), or, for other content or a page, closes it by its ladder, waits for it to end, then starts
+// launch.json (parkedChoice); Nano's request says neither. Any number may be parked beside the active launch. A launch from the Quick Menu over a kept app (`next:park`)
 // starts when that app has parked, and one of a parked app (`next`) brings it back once the game in
 // front has closed, both without Nano in between. Memory pressure (PSI, or MemAvailable without it)
 // ends the oldest, at most one a second; a power-off closes them all with the active one; a sleep
@@ -127,7 +127,7 @@ constexpr const char* kKeyLaunchNextKind = "sys.thimsy.launch.next_kind";
 // The running launch's package (launch.json's "package"), for padd's Back hold (KEEPRUN).
 constexpr const char* kKeyGamePackage = "sys.thimsy.game.package";
 // Keep Running (parity item 19): the parked launches, "<n>:<package>" comma-separated, oldest first,
-// and the same with their definitions and content in parked.json (Nano's Launcher reads it).
+// and the same with their definitions and content in parked.json, for programs that want more than that.
 constexpr const char* kKeyParked = "sys.thimsy.launch.parked";
 // Nano's guard while its overlay switches apps ("1"); the overlay ends with its stage before it could
 // clear it when the switch goes through a park.
@@ -200,6 +200,7 @@ struct Spec {
     Ms closeGraceMs = 3000;        // the stage's graceful step (kStageGraceMs without the field)
     std::string cwd;               // the game's working directory; "" leaves the session's
     std::string rom;
+    std::string url;   // the page a browser launch opens; "" for a plain start of the browser
     bool browser = false;   // the definition says so (CU-BROWSER); launch.json alone never does
     std::map<std::string, std::string> extra;   // every top-level string field
     std::string text;                           // launch.json itself (writeSpecBack)
@@ -327,8 +328,20 @@ struct ParkedEntry {
 // sys.thimsy.launch.parked's value and parked.json's text (a JSON array, oldest first).
 std::string parkedKey(const std::vector<ParkedEntry>& entries);
 std::string parkedJson(const std::vector<ParkedEntry>& entries);
-// "resume:<n>" or "replace:<n>": the parked launch's number; 0 for anything else.
-int parkedArg(const std::string& arg, const char* verb);
+// What a launch means for the parked ones, `entries` being those that are not closing, oldest first
+// (the newest match wins). Resume: the same package with the same content, or none asked (Applications):
+// it comes back as it was. Replace: the same package with other content, or any page for a browser (the
+// user may have browsed away from the one it started on): no Linux program takes a new game or page while
+// it runs, so the parked one is closed by its ladder (it saves; the browser keeps its tabs), then the new
+// launch starts. Launch: this package is not parked; another package's parked launch stays parked. One
+// rule for a launch from the home and for one that follows another (startThen, onNextRequest).
+enum class ParkedUse { Launch, Resume, Replace };
+struct ParkedChoice {
+    ParkedUse use = ParkedUse::Launch;
+    int n = 0;   // the parked launch's number (Resume, Replace)
+};
+ParkedChoice parkedChoice(const std::vector<ParkedEntry>& entries, const std::string& package,
+                          const std::string& rom, const std::string& url = std::string());
 // "exited <pid> code <n>" or "exited <pid> signal <n>" from a waitpid status.
 std::string exitedMessage(pid_t pid, int waitStatus);
 

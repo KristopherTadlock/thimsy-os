@@ -311,6 +311,7 @@ struct LaunchPlan {
     std::map<int, std::vector<android::nanoemudefs::RotationSetting>> rotationValues;
     bool sdl = false;                 // an SDL program
     bool browser = false;             // a browser definition (CU-BROWSER): launch.json says so
+    std::string url;                  // the page a browser opens; "" for its own start
     bool retroarch = false;           // RetroArch: the append config is written
     bool quickResume = false;         // parity-07: append savestate_auto_save (the close saves)
     bool resumeLoad = false;          // parity-07: append savestate_auto_load (this resume launch only)
@@ -430,24 +431,10 @@ AutoStateRecord parseAutoStateRecord(const std::string& text);
 bool prepareAutoconfig(const std::string& dir, const std::string& shippedDir, const std::string& paddProfile,
                        std::string* error);
 
-// Keep Running in Background (KEEPRUN, parity item 19): what a start does when thimsy-session has a
-// launch of the same package parked behind the home (/run/thimsy/parked.json, linux/docs/session.md
-// "Parked launches": an array of {n, definition, package, rom, parked_at}). Resume: the same package
-// with the same content, or a start with no content (an app, or a standalone from Applications), as
-// Android's warm start. Replace: the same package with other content; Android hands the running app
-// the new intent, which no Linux program can take, so the session closes the parked one by its
-// definition's ladder (it saves as at any quit), then launches. Launch: nothing of the package is
-// parked (another package's parked launch stays parked). The newest matching entry wins.
-struct ParkedChoice {
-    enum class Kind { Launch, Resume, Replace };
-    Kind kind = Kind::Launch;
-    int n = 0;   // the parked launch's number (Resume, Replace)
-};
-ParkedChoice parkedChoice(const std::string& parkedJson, const std::string& package, const std::string& rom);
-// The session request for a choice: kLaunchVerb, or kLaunchVerb + ":resume:<n>" / ":replace:<n>" (the
-// Launch module owns the "launch" prefix, so its argument is "resume:<n>").
-std::string parkedVerb(const ParkedChoice& choice);
-// The session's list of parked launches, under Options::runDir.
+// The session's list of the launches parked behind the home (Keep Running, KEEPRUN; linux/docs/session.md
+// "Parked launches"), under Options::runDir: an array of {n, definition, package, rom, parked_at}. A start
+// does not read it: the request is kLaunchVerb whatever is parked, and the session resumes or replaces a
+// parked launch of the same package itself.
 extern const char kParkedJsonFile[];
 
 // /run/thimsy/launch.json's text (linux/docs/session.md, "Launches": version 1, definition, kind, argv,

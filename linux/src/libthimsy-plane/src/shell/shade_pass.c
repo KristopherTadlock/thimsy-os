@@ -936,9 +936,9 @@ void tp_shade_mode_changed_locked(void) {
 
 /* What a custom preset draws for the game's plane (7.2), with the effective target: 1 with *g set
  * when it differs from shading the whole buffer at its size (the plane takes a rectangle of it, or
- * scales it); 0 to shade as before. A re-shade keeps the last frame's geometry, since its commit
- * changes only the framebuffer. Known only for atomic games that set the plane's rectangle; a plane
- * that also rotates keeps the whole-buffer path (logged once; check SL-3). */
+ * scales it); 0 to shade as before. A re-shade keeps the last frame's geometry. Known only for
+ * atomic games that set the plane's rectangle; a plane that also rotates keeps the whole-buffer path
+ * (logged once; check SL-3). */
 static int plan_geometry_locked(int fd, const tp_fb* fb, int advance, scp_geometry* g) {
     scp_rect src, dst;
     int mode_w = 0, mode_h = 0;
@@ -948,9 +948,8 @@ static int plan_geometry_locked(int fd, const tp_fb* fb, int advance, scp_geomet
      * buffer). Checked first: a live turn sent while the game is paused must not re-shade with the
      * geometry the unturned frame had. */
     if (tp_turn_active()) return 0;
-    /* A re-shade (the game paused) keeps what the plane holds: the hook's re-shade commit changes only
-     * the framebuffer, so a new target or type shows from the game's next frame (as the pixel grid's
-     * locks do, 7.3.2). */
+    /* A re-shade (the game paused) keeps the last frame's geometry, so a new target or type shows from
+     * the game's next frame (as the pixel grid's locks do, 7.3.2). */
     if (!advance) {
         if (!s_geom_valid) return 0;
         *g = s_geom_committed;
@@ -1463,7 +1462,7 @@ static uint32_t turn_copy_locked(int fd, uint32_t fb_id, int degrees, int delta)
     tp_fb* fb;
     tp_scanout* out;
     GLuint tex;
-    uint32_t w, h;
+    uint32_t w, h, pic_w, pic_h;
     float m[9];
     const int effective = (degrees + delta) % 360;
     const int live = delta != 0;
@@ -1491,6 +1490,20 @@ static uint32_t turn_copy_locked(int fd, uint32_t fb_id, int degrees, int delta)
      * one it fills it exactly, as before. */
     w = tp_turn_swaps(degrees) ? fb->height : fb->width;
     h = tp_turn_swaps(degrees) ? fb->width : fb->height;
+    pic_w = fb->width;
+    pic_h = fb->height;
+    if (live && (tp_g.plane_rect_mask & 0xffu) == 0xffu && tp_g.plane_rect[6] != 0 && tp_g.plane_rect[7] != 0) {
+        /* The game's plane scales its frame: the buffer is the real mode's, and the picture has the
+         * shape the plane showed it in. */
+        int mode_w = 0, mode_h = 0;
+        plane_mode(fd, tp_g.plane_rect_plane, &mode_w, &mode_h);
+        if (mode_w > 0 && mode_h > 0) {
+            w = (uint32_t)mode_w;
+            h = (uint32_t)mode_h;
+            pic_w = (uint32_t)tp_g.plane_rect[6];
+            pic_h = (uint32_t)tp_g.plane_rect[7];
+        }
+    }
     if (!turn_program_locked() || !turn_ensure_ring(fd, fb, w, h)) {
         restore_current(&sv);
         return turn_failed_locked(tp_g.turn_program ? "no scanout buffer the plane accepts" : "the copy's program did not build");
@@ -1498,8 +1511,8 @@ static uint32_t turn_copy_locked(int fd, uint32_t fb_id, int degrees, int delta)
     out = &tp_g.turn_ring[tp_g.turn_ring_next];
     tp_g.turn_ring_next = (tp_g.turn_ring_next + 1) % tp_g.turn_ring_count;
     if (live) {
-        box = tp_turn_fit(effective, fb->width, fb->height, w, h);
-        tp_turn_uv_fit(effective, fb->width, fb->height, w, h, m);
+        box = tp_turn_fit(effective, pic_w, pic_h, w, h);
+        tp_turn_uv_fit(effective, pic_w, pic_h, w, h, m);
     } else {
         box.x = box.y = 0;
         box.w = w;

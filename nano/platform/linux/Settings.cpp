@@ -34,6 +34,7 @@
 #include <log/log.h>
 
 #include "Capabilities.h"   // globalShadersShipped (W26-shaders)
+#include "display/AccelKey.h"
 #include "NanoCanvasTurn.h"  // canvasturn::homeTurnFor: the Screen Orientation row (ORIENT W40-D4b)
 #include "shade/GlobalShaderModel.h"   // GS_KEY_PREFIX: the global shader settings (W26-shaders)
 #include "thimsy/padd_protocol.h"
@@ -48,7 +49,7 @@ using nanoplat::SettingSource;
 // The Screen Orientation row and where Nano shows (display/Display.h's kHomeOrientationKey and
 // kShownKey; not included here, so the settings build without the display).
 constexpr const char kHomeOrientationKey[] = "persist.gammaos.nano.orientation";
-constexpr const char kAccelTurnKey[] = "sys.thimsy.accel.turn";   // the Accel module's (IIO-ACCEL)
+using display::kAccelTurnKey;   // the Accel module's (IIO-ACCEL)
 constexpr const char kHomeTurnKey[] = "sys.thimsy.display.home_turn";   // the Display's, shown
 constexpr const char kShownKey[] = "sys.thimsy.display.shown";
 constexpr const char kShownPanel[] = "panel";

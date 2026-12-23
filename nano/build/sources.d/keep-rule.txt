@@ -1,0 +1,3 @@
+# Keep Running in Background's rule (NanoKeepRule.h, header only, shared with thimsy-padd and thimsy-session).
+[test-unit]
+test/unit/NanoKeepRule_test.cpp

@@ -20,7 +20,8 @@ What it does:
   `sys.thimsy.stage.display=kms`, and clears it when it exits. For Nano's launch guard (C3) it also
   writes `sys.thimsy.game.start_ms` (its start on `CLOCK_BOOTTIME`) and clears
   `sys.thimsy.game.drawn`, which it sets to the launch's definition at the hook's first `path` (the
-  game's first frame; the overlay's `path none no-hook` is not one). Both are cleared at its exit.
+  game's first frame; the overlay's `path none no-hook` is not one). Both are cleared at its exit
+  (or at a park, after which they are the next launch's and a parked launch's end leaves them alone).
 - **Supervises the game** through the pidfd the session sends with `spawned`, and its cgroup
   (`/sys/fs/cgroup/thimsy/launch-<n>/game`, found as the sibling of the stage's own cgroup):
   `cgroup.events` is watched with inotify, `cgroup.freeze` and `cgroup.kill` are written. When the
