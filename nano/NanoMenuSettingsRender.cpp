@@ -117,7 +117,9 @@ void NanoMenu::renderSettingsTree() {
             float labelB = sel ? 1.0f : 0.88f;
             float labelA = (node.type == SettingNodeType::kInfo) ? 0.65f : 1.0f;
 
-            drawText(trDyn(node.label.c_str()), textX, textY, rowScale,
+            // A controller's own name is not a text of Nano's: shown as it is.
+            const bool named = node.type == SettingNodeType::kExtPad;
+            drawText(named ? node.label.c_str() : trDyn(node.label.c_str()), textX, textY, rowScale,
                      labelR, labelG, labelB, labelA);
 
             float rightEdge = mWidth - pad - 4.0f * sf;

@@ -8,9 +8,8 @@
  * uses a parent-index stack; the render thread reads cached property
  * values that a background thread refreshes.
  *
- * All user-visible strings are in English. The string table approach
- * (id-based lookup) is designed so a future translation layer can
- * override labels by id without changing the tree structure.
+ * Labels are in English here and translated as they are drawn (trDyn);
+ * test/i18n_check.py checks that every language has them.
  */
 
 #define LOG_TAG "GammaOSNano"
@@ -513,7 +512,7 @@ void NanoMenu::buildSettingsTree() {
         b.toggle("dual_focus", "Dual Focus",
                  SettingSource::kProp, "persist.gammaos.multidisplay.dual_focus", "false");
         b.toggle("split_brightness", "Split Brightness",
-                 SettingSource::kProp, "persist.gammaos.multidisplay.split_brightness", "false");
+                 SettingSource::kProp, "persist.gammaos.multidisplay.split_brightness", "0");
       b.endCategory();
 
       // -- IME --
@@ -647,15 +646,15 @@ void NanoMenu::buildSettingsTree() {
         b.toggle("rgb_scale", "Scale with Display Brightness",
                  SettingSource::kProp, "persist.gammaos.rgb.scale_with_brightness", "1");
         b.toggle("rgb_fade", "Fade Enable",
-                 SettingSource::kProp, "persist.gammaos.rgb.fade.enable", "true");
+                 SettingSource::kProp, "persist.gammaos.rgb.fade.enable", "1");
         b.text("rgb_fade_fps", "Fade FPS",
                SettingSource::kProp, "persist.gammaos.rgb.fade.fps", "60");
         b.toggle("rgb_pre_fx", "Pre-FX Sampling",
-                 SettingSource::kProp, "persist.gammaos.rgb.sample.pre_fx", "true");
+                 SettingSource::kProp, "persist.gammaos.rgb.sample.pre_fx", "1");
         b.text("rgb_effect", "Effect Name",
                SettingSource::kProp, "persist.gammaos.rgb.effect", "");
         b.toggle("rgb_split", "Split LEDs",
-                 SettingSource::kProp, "persist.gammaos.rgb.split", "false");
+                 SettingSource::kProp, "persist.gammaos.rgb.split", "0");
         b.text("rgb_sat_boost", "Saturation Boost",
                SettingSource::kProp, "persist.gammaos.rgb.saturation_boost", "1.4");
       b.endCategory();
@@ -903,7 +902,8 @@ std::string NanoMenu::settingsTreeBreadcrumb() const {
         int idx = mSettingsNavStack[i];
         if (idx >= 0 && idx < (int)mSettingsNodes.size()) {
             if (!trail.empty()) trail += " > ";
-            trail += trDyn(mSettingsNodes[idx].label.c_str());
+            const SettingNode& n = mSettingsNodes[idx];
+            trail += n.type == SettingNodeType::kExtPad ? n.label.c_str() : trDyn(n.label.c_str());   // a controller's own name
         }
     }
     if (trail.empty()) trail = trDyn("Settings");
