@@ -50,16 +50,17 @@ per_device_config_plan.md phase 0b, user_emulators_plan.md 1a).
 ## An emulator you install yourself
 
 An emulator Thimsy does not ship runs like any other from a definition of its
-own. Put its aarch64 program in a folder of its own under
+own. Put its aarch64 program (executable: `chmod +x`) in a folder of its own under
 `/storage/.config/thimsy/emulators/<id>/` and the definition beside that folder,
-`/storage/.config/thimsy/emulators/<id>.json`. For a program called `exampleds`:
+`/storage/.config/thimsy/emulators/<id>.json` (the file's name is the definition's
+`id`). For a program called `exampleds`:
 
     {
       "schema": 1,
       "id": "exampleds",
       "name": "Example DS",
       "kind": "standalone",
-      "packages": ["com.example.exampleds"],
+      "packages": ["me.magnum.melonds"],
       "systems": ["nds"],
       "extensions": [".nds", ".zip"],
       "config": {"home": "/storage/.config/exampleds",
@@ -85,9 +86,17 @@ A user definition runs a program under its own folder
 the program starts in, for one that reads and writes beside itself. Its
 `defaults` are never read (one in a shipped definition's place keeps the
 shipped `defaults`), so pick the emulator in Game Systems once. `packages` is
-the Android name it stands for in the library's files, and the program keeps
+the Android name it stands for in the library's files, and Game Systems offers
+it in that app's place: name an app its list has for the system (melonDS's
+`me.magnum.melonds` for `nds`), as the list has no row for any other name. A name a
+shipped emulator already stands for stays that one's. The program keeps
 its settings and saves under its own config home. BIOS files an emulator
 needs are yours to put in its folder: Install Your Own BIOS Files knows the
 shipped emulators' folders only.
+
+If it does not show up, or a shipped emulator stays where yours should be, look
+for `emulator definition` in `/run/thimsy/log/nano/nano.log` after Nano has
+started: each file that was refused is there with the reason, and so is
+anything in it that has no effect.
 
 Licence: Apache-2.0, as the rest of this repository (LICENSE, NOTICE).

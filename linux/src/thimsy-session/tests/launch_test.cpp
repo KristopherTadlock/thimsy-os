@@ -694,6 +694,8 @@ TEST(LaunchSpec, TheDefinitionDecidesTheKindAndOnlyAPortGetsToBeOne) {
     EXPECT_EQ(launch::definitionDirs(false)[0], launch::kUserDefinitions);
     ASSERT_EQ(launch::definitionDirs(true).size(), 1u);
     EXPECT_EQ(launch::definitionDirs(true)[0], launch::kShippedDefinitions);
+    EXPECT_EQ(launch::definitionDirs(false, "user"), launch::definitionDirs(false));
+    EXPECT_EQ(launch::definitionDirs(false, "image"), launch::definitionDirs(true));
 }
 
 TEST(LaunchSpec, GroupsUinputOnlyForAPort) {
@@ -1259,6 +1261,26 @@ TEST_F(LaunchTest, Refusals) {
     EXPECT_TRUE(services.spawned.empty());
     removeTree(services.root() + "/run/thimsy/launch.json");
     EXPECT_EQ(send("7:launch"), "error:no /run/thimsy/launch.json");
+}
+
+// PR 160: a file of the user's that Nano refused (cut short, or RetroArch's id) stays in the user's folder.
+// The launch Nano built from the shipped definition starts all the same.
+TEST_F(LaunchTest, AShippedLaunchIgnoresTheUsersFile) {
+    startHost();
+    const std::string users = services.root() + "/storage/.config/thimsy/emulators";
+    writeAt(users + "/ppsspp.json", R"({"id": "ppsspp", )");
+    writeAt(services.root() + "/run/thimsy/launch.json",
+            R"({"definition": "ppsspp", "definition_from": "user", "argv": ["/usr/bin/ppsspp"]})");
+    EXPECT_EQ(send("1:launch").rfind("error:/storage/.config/thimsy/emulators/ppsspp.json is not", 0), 0u);
+    EXPECT_EQ(services.holds, 0);
+    writeAt(users + "/retroarch.json", R"({"id": "retroarch", "kind": "standalone"})");
+    writeAt(services.root() + "/run/thimsy/launch.json",
+            R"({"definition": "retroarch", "definition_from": "elsewhere", "argv": ["/a"]})");
+    EXPECT_EQ(send("2:launch"), "error:launch.json: \"definition_from\" must be user or image");
+    writeAt(services.root() + "/run/thimsy/launch.json",
+            R"({"definition": "retroarch", "definition_from": "image", "kind": "retroarch", "argv": ["/a"]})");
+    EXPECT_EQ(send("3:launch"), "");   // answered when the game runs
+    EXPECT_EQ(services.holds, 1);
 }
 
 // PR 160: Nano has gone by the time a launch from the home is refused, and nobody reads the answer: the
