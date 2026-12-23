@@ -6,21 +6,21 @@ Subject: [PATCH] 0004 tabs: tab list, restore, discard, tab bar, multi-view
 
 SPDX-License-Identifier: MIT
 ---
- core/cog-browser.c                      |   77 +++++
- core/cog-browser.h                      |   21 +
- core/cog-shell.c                        |   11 +
- core/cog-shell.h                        |    3 
- core/cog-tabs.c                         |  380 +++++++++++++++++++++++++++
- core/cog-tabs.h                         |   67 +++++
- core/cog.h                              |    1 
- core/meson.build                        |    2 
- launcher/cog-launcher.c                 |  437 ++++++++++++++++++++++++++++++-
- platform/common/cog-gl-utils.c          |  168 ++++++++++++
- platform/common/cog-gl-utils.h          |    8 +
- platform/common/meson.build             |    3 
- platform/drm/cog-drm-gles-renderer.c    |  118 ++++++++
- platform/drm/cog-drm-modeset-renderer.c |  134 ++++++++-
- platform/drm/cog-platform-drm.c         |   46 ++-
+ core/cog-browser.c                      |  77 +++++++++
+ core/cog-browser.h                      |  21 +++
+ core/cog-shell.c                        |  11 ++
+ core/cog-shell.h                        |   3 +
+ core/cog-tabs.c                         | 380 +++++++++++++++++++++++++++++++++++++++++++++
+ core/cog-tabs.h                         |  67 ++++++++
+ core/cog.h                              |   1 +
+ core/meson.build                        |   2 +
+ launcher/cog-launcher.c                 | 437 ++++++++++++++++++++++++++++++++++++++++++++++++++--
+ platform/common/cog-gl-utils.c          | 168 ++++++++++++++++++++
+ platform/common/cog-gl-utils.h          |   8 +
+ platform/common/meson.build             |   3 +
+ platform/drm/cog-drm-gles-renderer.c    | 118 +++++++++++++-
+ platform/drm/cog-drm-modeset-renderer.c | 134 ++++++++++++++--
+ platform/drm/cog-platform-drm.c         |  46 ++++--
  15 files changed, 1431 insertions(+), 45 deletions(-)
  create mode 100644 core/cog-tabs.c
  create mode 100644 core/cog-tabs.h
@@ -653,7 +653,7 @@ index 0000000..ad627d7
 +
 +G_END_DECLS
 diff --git a/core/cog.h b/core/cog.h
-index 68843ce..5f0c2b1 100644
+index 68843ce..aee05d7 100644
 --- a/core/cog.h
 +++ b/core/cog.h
 @@ -22,6 +22,7 @@
@@ -685,7 +685,7 @@ index 8965e62..408b0b0 100644
  
  cogcore_dependencies = [
 diff --git a/launcher/cog-launcher.c b/launcher/cog-launcher.c
-index 849f8e9..88834a2 100644
+index c793ae2..624e6a1 100644
 --- a/launcher/cog-launcher.c
 +++ b/launcher/cog-launcher.c
 @@ -124,10 +124,24 @@ struct _CogLauncher {
@@ -713,7 +713,7 @@ index 849f8e9..88834a2 100644
  static void
  on_action_quit(G_GNUC_UNUSED GAction *action, G_GNUC_UNUSED GVariant *param, CogLauncher *launcher)
  {
-@@ -248,12 +262,12 @@ on_action_browser_back(G_GNUC_UNUSED GAction *action, G_GNUC_UNUSED GVariant *pa
+@@ -248,13 +262,13 @@ on_action_browser_back(G_GNUC_UNUSED GAction *action, G_GNUC_UNUSED GVariant *pa
      if (webkit_web_view_can_go_back(view))
          webkit_web_view_go_back(view);
      else
@@ -728,6 +728,7 @@ index 849f8e9..88834a2 100644
 +    tabs_quit(launcher);
      return G_SOURCE_CONTINUE;
  }
+ 
 @@ -274,6 +288,7 @@ on_notify_web_view(CogShell *shell, GParamSpec *arg G_GNUC_UNUSED, CogLauncher *
  {
      WebKitWebView *web_view = cog_shell_get_web_view(shell);
@@ -1430,7 +1431,7 @@ index 92475ac..723951f 100644
  
  cogplatformcommon_lib = static_library('cogplatformcommon',
 diff --git a/platform/drm/cog-drm-gles-renderer.c b/platform/drm/cog-drm-gles-renderer.c
-index 8b86bc3..ef17f1b 100644
+index 8b86bc3..f5cd208 100644
 --- a/platform/drm/cog-drm-gles-renderer.c
 +++ b/platform/drm/cog-drm-gles-renderer.c
 @@ -49,6 +49,11 @@ typedef struct {
@@ -1534,7 +1535,7 @@ index 8b86bc3..ef17f1b 100644
  
      int drm_fd = gbm_device_get_fd(self->gbm_device);
  
-@@ -140,6 +207,8 @@ cog_drm_gles_renderer_handle_egl_image(void *data, struct wpe_fdo_egl_exported_i
+@@ -140,8 +207,10 @@ cog_drm_gles_renderer_handle_egl_image(void *data, struct wpe_fdo_egl_exported_i
      }
  
      self->next_bo = bo;
@@ -1543,6 +1544,8 @@ index 8b86bc3..ef17f1b 100644
      if (drmModePageFlip(drm_fd, self->crtc_id, fb_id, DRM_MODE_PAGE_FLIP_EVENT, self)) {
 +        self->flip = (CogBrowserFlip){0}; /* no flip, so no event */
          g_warning("%s: Cannot schedule page flip (%s)", __func__, g_strerror(errno));
+         return;
+     }
 @@ -159,7 +228,9 @@ cog_drm_gles_renderer_handle_page_flip(int fd, unsigned frame, unsigned sec, uns
      }
      self->current_bo = g_steal_pointer(&self->next_bo);
@@ -1633,7 +1636,7 @@ index 8b86bc3..ef17f1b 100644
  
  CogDrmRenderer *
 diff --git a/platform/drm/cog-drm-modeset-renderer.c b/platform/drm/cog-drm-modeset-renderer.c
-index c1c91c2..ea81790 100644
+index c1c91c2..b2f8ab8 100644
 --- a/platform/drm/cog-drm-modeset-renderer.c
 +++ b/platform/drm/cog-drm-modeset-renderer.c
 @@ -79,6 +79,7 @@ struct buffer_object {
@@ -1653,7 +1656,7 @@ index c1c91c2..ea81790 100644
  
      struct gbm_device *gbm_dev;
  
-@@ -120,12 +123,14 @@ destroy_buffer(CogDrmModesetRenderer *renderer, struct buffer_object *buffer)
+@@ -120,13 +123,15 @@ destroy_buffer(CogDrmModesetRenderer *renderer, struct buffer_object *buffer)
      gbm_bo_destroy(buffer->bo);
  
      if (buffer->export.resource) {
@@ -1671,7 +1674,8 @@ index c1c91c2..ea81790 100644
 +                                                                                 buffer->export.shm_buffer);
          buffer->export.shm_buffer = NULL;
      }
-@@ -453,12 +458,78 @@ drm_commit_buffer(CogDrmModesetRenderer *self, struct buffer_object *buffer)
+ 
+@@ -453,14 +458,80 @@ drm_commit_buffer(CogDrmModesetRenderer *self, struct buffer_object *buffer)
          g_warning("failed to schedule a page flip: %s", g_strerror(errno));
  }
  
@@ -1752,15 +1756,17 @@ index c1c91c2..ea81790 100644
 -        drm_commit_buffer(self, buffer);
 +        commit_view_buffer(exportable_data, buffer);
          return;
-@@ -477,6 +548,6 @@ on_export_buffer_resource(void *data, struct wl_resource *buffer_resource)
+     }
  
+@@ -478,19 +549,27 @@ on_export_buffer_resource(void *data, struct wl_resource *buffer_resource)
      buffer = drm_create_buffer_for_bo(self, bo, buffer_resource, width, height, format);
      if (buffer) {
          buffer->export.resource = buffer_resource;
 -        drm_commit_buffer(self, buffer);
 +        commit_view_buffer(exportable_data, buffer);
      }
-@@ -485,10 +556,18 @@ on_export_buffer_resource(void *data, struct wl_resource *buffer_resource)
+ }
+ 
  static void
  on_export_dmabuf_resource(void *data, struct wpe_view_backend_exportable_fdo_dmabuf_resource *dmabuf_resource)
  {
@@ -1781,15 +1787,17 @@ index c1c91c2..ea81790 100644
 -        drm_commit_buffer(self, buffer);
 +        commit_view_buffer(exportable_data, buffer);
          return;
-@@ -517,6 +596,6 @@ on_export_dmabuf_resource(void *data, struct wpe_view_backend_exportable_fdo_dma
-     buffer = drm_create_buffer_for_bo(self, bo, dmabuf_resource->buffer_resource, dmabuf_resource->width,
+     }
+ 
+@@ -518,14 +597,22 @@ on_export_dmabuf_resource(void *data, struct wpe_view_backend_exportable_fdo_dma
                                        dmabuf_resource->height, dmabuf_resource->format);
      if (buffer) {
          buffer->export.resource = dmabuf_resource->buffer_resource;
 -        drm_commit_buffer(self, buffer);
 +        commit_view_buffer(exportable_data, buffer);
      }
-@@ -525,7 +604,15 @@ on_export_dmabuf_resource(void *data, struct wpe_view_backend_exportable_fdo_dma
+ }
+ 
  static void
  on_export_shm_buffer(void *data, struct wpe_fdo_shm_exported_buffer *exported_buffer)
  {
@@ -1806,22 +1814,24 @@ index c1c91c2..ea81790 100644
  
      struct wl_resource   *exported_resource = wpe_fdo_shm_exported_buffer_get_resource(exported_buffer);
      struct wl_shm_buffer *exported_shm_buffer = wpe_fdo_shm_exported_buffer_get_shm_buffer(exported_buffer);
-@@ -534,6 +621,6 @@ on_export_shm_buffer(void *data, struct wpe_fdo_shm_exported_buffer *exported_bu
-     if (buffer) {
+@@ -535,7 +622,7 @@ on_export_shm_buffer(void *data, struct wpe_fdo_shm_exported_buffer *exported_bu
          drm_copy_shm_buffer_into_bo(exported_shm_buffer, buffer->bo);
  
          buffer->export.shm_buffer = exported_buffer;
 -        drm_commit_buffer(self, buffer);
 +        commit_view_buffer(exportable_data, buffer);
          return;
-@@ -543,6 +630,6 @@ on_export_shm_buffer(void *data, struct wpe_fdo_shm_exported_buffer *exported_bu
-     if (buffer) {
+     }
+ 
+@@ -544,7 +631,7 @@ on_export_shm_buffer(void *data, struct wpe_fdo_shm_exported_buffer *exported_bu
          drm_copy_shm_buffer_into_bo(exported_shm_buffer, buffer->bo);
  
          buffer->export.shm_buffer = exported_buffer;
 -        drm_commit_buffer(self, buffer);
 +        commit_view_buffer(exportable_data, buffer);
      }
+ }
+ 
 @@ -559,19 +646,23 @@ drm_page_flip_handler(int fd, unsigned int frame, unsigned int sec, unsigned int
          struct buffer_object *buffer = self->committed_buffer;
  
@@ -1876,7 +1886,7 @@ index c1c91c2..ea81790 100644
  
  CogDrmRenderer *
 diff --git a/platform/drm/cog-platform-drm.c b/platform/drm/cog-platform-drm.c
-index 75c5126..c856c57 100644
+index 75c5126..320ca3e 100644
 --- a/platform/drm/cog-platform-drm.c
 +++ b/platform/drm/cog-platform-drm.c
 @@ -757,6 +757,19 @@ browser_key_event(uint32_t key, enum libinput_key_state state)
