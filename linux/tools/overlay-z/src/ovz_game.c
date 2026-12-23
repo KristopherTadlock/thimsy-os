@@ -345,7 +345,7 @@ static void* setplane_thread(void* arg) {
                 menu_on = idx;
                 menu_commits++;
                 plane_shown = 1;
-            } else if (errno == EBUSY) {
+            } else if (rc == -EBUSY) {
                 menu_ebusy++;
             } else {
                 menu_errors++;
@@ -369,9 +369,11 @@ static void* setplane_thread(void* arg) {
 
 /* ---- flips ------------------------------------------------------------------------------- */
 
+/* RC is what libdrm (or the hook in its place) returned: 0 or -errno. errno itself is only the
+ * bare driver's: the hook goes on working after a refused call, and refuses some by itself. */
 static int count_error(int rc) {
     if (rc == 0) return 0;
-    if (errno == EBUSY) {
+    if (rc == -EBUSY) {
         ebusy++;
     } else {
         errors++;
@@ -395,7 +397,7 @@ static int flip(game_buf* b) {
     }
     if (!opt.atomic && !convert) {
         rc = drmModePageFlip(K.fd, K.crtc_id, b->fb_id, flags, b);
-        if (rc != 0 && (flags & DRM_MODE_PAGE_FLIP_ASYNC) && errno == EINVAL) {
+        if (rc != 0 && (flags & DRM_MODE_PAGE_FLIP_ASYNC) && rc == -EINVAL) {
             /* no DRM_CAP_ASYNC_PAGE_FLIP: note it and flip with vsync from now on */
             fprintf(stderr, "ovz-game: the driver refuses ASYNC page flips; vsync on from here\n");
             opt.vsync = 1;
@@ -433,7 +435,7 @@ static int flip(game_buf* b) {
         }
         rc = drmModeAtomicCommit(K.fd, req, DRM_MODE_ATOMIC_NONBLOCK | flags, b);
         drmModeAtomicFree(req);
-        if (rc != 0 && !convert && !opt.vsync && errno == EINVAL) {
+        if (rc != 0 && !convert && !opt.vsync && rc == -EINVAL) {
             /* Atomic ASYNC is new (and per driver): note it and flip with vsync from now on. */
             fprintf(stderr, "ovz-game: the driver refuses atomic ASYNC; vsync on from here\n");
             opt.vsync = 1;
@@ -499,7 +501,7 @@ static void menu_solo(double now) {
         menu_pending = -1;
         pthread_mutex_unlock(&menu_lock);
         plane_shown = want;
-    } else if (errno == EBUSY) {
+    } else if (rc == -EBUSY) {
         menu_ebusy++;
     } else {
         menu_errors++;
@@ -514,15 +516,18 @@ static void modeset(game_buf* b) {
         drmModeAtomicReq* req = drmModeAtomicAlloc();
         ovz_plane_state ms;
         menu_state(&ms, -1);
-        if (req && ovz_atomic_plane(req, K.fd, &menu_props, &ms, K.crtc_id) == 0 &&
-            drmModeAtomicCommit(K.fd, req, 0, NULL) == 0) {
+        rc = -EINVAL;
+        if (req && ovz_atomic_plane(req, K.fd, &menu_props, &ms, K.crtc_id) == 0) {
+            rc = drmModeAtomicCommit(K.fd, req, 0, NULL);
+        }
+        if (rc == 0) {
             /* a blocking commit: the plane is off when it returns */
             plane_shown = 0;
             pthread_mutex_lock(&menu_lock);
             menu_on = -1;
             menu_pending = -1;
             pthread_mutex_unlock(&menu_lock);
-        } else if (errno == EBUSY) {
+        } else if (rc == -EBUSY) {
             menu_ebusy++;
         } else {
             menu_errors++;
@@ -543,7 +548,7 @@ static void modeset(game_buf* b) {
         ps.h = ps.src_h = K.mode.vdisplay;
         ps.zpos = -1;
         ps.blend = -1;
-        rc = -1;
+        rc = -EINVAL;
         if (req && ovz_atomic_modeset(req, &K, &K.mode, &blob) == 0 &&
             ovz_atomic_plane(req, K.fd, &primary_props, &ps, K.crtc_id) == 0) {
             rc = drmModeAtomicCommit(K.fd, req, DRM_MODE_ATOMIC_ALLOW_MODESET, NULL);
@@ -556,7 +561,7 @@ static void modeset(game_buf* b) {
     modesets++;
     if (rc != 0) {
         modeset_errors++;
-        fprintf(stderr, "ovz-game: mode set failed: %s\n", strerror(errno));
+        fprintf(stderr, "ovz-game: mode set failed: %s\n", strerror(-rc));
     } else {
         if (opt.gl && shown && shown != b && shown->bo) {
             gbm_surface_release_buffer(E.surf, shown->bo);
@@ -836,7 +841,7 @@ int main(int argc, char** argv) {
     char err[256] = "";
     struct sigaction sa;
     pthread_t menu_thread;
-    int have_thread = 0;
+    int have_thread = 0, rc;
     double last_modeset, freeze_at = -1, last_print;
     game_buf* first;
 
@@ -931,7 +936,8 @@ int main(int argc, char** argv) {
             last_modeset = ovz_now_ms();
             continue;
         }
-        if (flip(b) == 0) {
+        rc = flip(b);
+        if (rc == 0) {
             if (after_freeze_pending) {
                 after_freeze = "accepted";
                 after_freeze_pending = 0;
@@ -939,7 +945,7 @@ int main(int argc, char** argv) {
             wait_idle();
         } else {
             if (after_freeze_pending) {
-                after_freeze = errno == EBUSY ? "EBUSY" : "failed";
+                after_freeze = rc == -EBUSY ? "EBUSY" : "failed";
                 after_freeze_pending = 0;
             }
             if (opt.gl && b->bo) {
