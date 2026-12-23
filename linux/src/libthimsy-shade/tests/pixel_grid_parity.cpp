@@ -963,6 +963,72 @@ TEST(PixelGridParity, SharpGrids) {
     EXPECT_GT(sharp, 0);
 }
 
+// Pictures both copies lock on a grid that isn't theirs, and keep it: 60 frames each (12 different ones,
+// shown in turn), so the "[ reached  ]" lines show that the lock lasts. The labels give the picture's
+// own grid; nothing is expected of the locks until the detector is put right in both copies. What it
+// reached when this was written, and why:
+//  - 4/3 texels per pixel (the PSP's 480x272 across a 640x480 screen, 540 lines on 720) locks 2.0:
+//    the detail alternates between columns enough for pair_coherence, and nothing checks a bilinear 2.0.
+//  - 384 across 720 with a smoothstep ramp locks 336 of 2.1429, the alias of its 1.875.
+//  - 160x144 and 240x160 prescaled twice lock rows of 1.3636 and 1.4211, the aliases of 3.75 and 3.375.
+//  - a menu that is up while a bilinear game locks gives 1.8, the alias of 2.25, which then outlasts it.
+TEST(PixelGridParity, WrongGrids) {
+    struct Case {
+        const char* label;
+        int fw, fh, nw, nh;
+        double vx, vy, vw, vh;
+        uint32_t seed;
+        std::vector<Scale> scales;
+    };
+    const std::vector<Scale> all{Scale::Bilinear, Scale::Nearest, Scale::Sharp, Scale::SharpSmooth, Scale::Prescale};
+    const double pspRows = 272 * 640.0 / 480;
+    const std::vector<Case> cases{
+            {"PSP on 640x480, true grid 480x272 of 1.3333 at 0 and 58.67", 640, 480, 480, 272, 0,
+             (480 - pspRows) / 2, 640, pspRows, 9600, all},
+            {"540 lines on 720, true grid 540x540 of 1.3333 at 0", 720, 720, 540, 540, 0, 0, 720, 720, 9700, all},
+            {"384 across 720, true grid 384x224 of 1.875 and 2.4107 at 0 and 90", 720, 720, 384, 224, 0, 90, 720,
+             540, 9800, {Scale::SharpSmooth}},
+            {"160x144, true grid of 4.5 and 3.75 at 0 and 90", 720, 720, 160, 144, 0, 90, 720, 540, 9820,
+             {Scale::Prescale}},
+            {"240x160, true grid of 3 and 3.375 at 0 and 90", 720, 720, 240, 160, 0, 90, 720, 540, 9840,
+             {Scale::Prescale}},
+    };
+    const int kinds = 12;
+    for (const Case& c : cases) {
+        for (Scale m : c.scales) {
+            std::vector<Frame> shown;
+            for (int i = 0; i < kinds; i++) {
+                shown.push_back(blank(c.fw, c.fh));
+                draw(shown.back(), pixelArt(c.nw, c.nh, c.seed + i), m, c.vx, c.vy, c.vw, c.vh);
+            }
+            Pair pair;
+            int64_t now = 0;
+            runFrames(pair, [&](int i) { return shown[i % kinds]; }, 60, &now,
+                      std::string("wrong grid? ") + name(m) + " " + c.label);
+        }
+    }
+
+    // A full-screen menu, then a 320x240 bilinear game with a small menu over it, then the game alone.
+    const Game g = game(320, 240, Scale::Bilinear);
+    std::vector<Frame> under, alone;
+    for (int i = 0; i < kinds; i++) {
+        under.push_back(g.frame(9870 + i));
+        drawMenu(under.back(), 9890 + i, 200, 300, 240, 96);
+        alone.push_back(g.frame(9920 + i));
+    }
+    Pair pair;
+    int64_t now = 0;
+    const auto menu = [](int i) {
+        Frame f = blank(720, 720);
+        drawMenu(f, 9860 + i, 0, 0, 720, 720);
+        return f;
+    };
+    if (!runFrames(pair, menu, 4, &now, "wrong grid? full-screen menu")) return;
+    if (!runFrames(pair, [&](int i) { return under[i % kinds]; }, 20, &now, "wrong grid? game under a menu")) return;
+    runFrames(pair, [&](int i) { return alone[i % kinds]; }, 60, &now,
+              "wrong grid? game after a menu, true grid 320x240 of 2.25 at 0 and 90");
+}
+
 // A picture doubled with nearest, then bilinear (Android's DoubledThenBilinearLocksTheArtOrTheInternal
 // Grid): the fractions of the coarse stage's phased grids, and the art-grid check.
 TEST(PixelGridParity, DoubledPicturesAndFractions) {
