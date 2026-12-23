@@ -24413,10 +24413,10 @@ index 00000000000..e84498b54b9
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShaderOverride_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShaderOverride_test.cpp
 new file mode 100644
-index 00000000000..777567732d3
+index 00000000000..fbe2d61771b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShaderOverride_test.cpp
-@@ -0,0 +1,310 @@
+@@ -0,0 +1,462 @@
 +// SPDX-License-Identifier: Apache-2.0 OR MIT
 +// Copyright (C) 2026 The Thimsy OS Project
 +//
@@ -24427,6 +24427,7 @@ index 00000000000..777567732d3
 +// deletes it), an id the preset no longer declares, and the one-time migration from
 +// .shader_params. The file is the only place the user's choices live, and it sits in storage
 +// other apps can write, so bad input must mean "no overrides", never a part of them or a crash.
++#include <clocale>
 +#include <cstring>
 +#include <string>
 +#include <vector>
@@ -24726,6 +24727,157 @@ index 00000000000..777567732d3
 +    EXPECT_FLOAT_EQ(m.max, 1e9f);
 +    ASSERT_EQ(parse("A|Name|0|0|100|0.0000001", &m), 1);
 +    EXPECT_FLOAT_EQ(m.step, 0.01f);
++}
++
++// A process whose decimal point is a comma: what is saved must still read back, or every saved value
++// becomes 0 and the override file counts as none.
++TEST(ShaderOverride, ACommaLocaleDoesNotChangeWhatIsSaved) {
++    const std::string text = format(entries());
++    const char* loc = setlocale(LC_NUMERIC, "de_DE.UTF-8");
++    if (loc == nullptr) loc = setlocale(LC_NUMERIC, "fr_FR.UTF-8");
++    if (loc == nullptr) GTEST_SKIP() << "no locale with a decimal comma is installed";
++    char line[64];
++    const int n = gs_param_values_line("CURVATURE", -0.75f, 2, line, sizeof(line));
++    const std::string there = format(entries());
++    std::vector<gs_override_entry> back = entries();
++    back[1].value = back[1].initial;
++    const int applied = applyTo(there, &back);
++    setlocale(LC_NUMERIC, "C");
++    EXPECT_STREQ("CURVATURE=-0.75\n", line);
++    EXPECT_EQ(16, n);
++    EXPECT_EQ(text, there);
++    EXPECT_EQ(1, applied);
++    EXPECT_FLOAT_EQ(2.0f, back[1].value);
++}
++
++// A slider that runs from -0.5 in steps of 0.01 reaches 0 as a hair under it: that is the preset's own
++// 0, not a saved "-0.00".
++TEST(ShaderOverride, AHairUnderZeroIsZero) {
++    char buf[16];
++    EXPECT_EQ(4, gs_format_value(-1.1e-8f, 2, buf, sizeof(buf)));
++    EXPECT_STREQ("0.00", buf);
++    EXPECT_EQ(1, gs_format_value(-0.2f, 0, buf, sizeof(buf)));
++    EXPECT_STREQ("0", buf);
++    EXPECT_EQ(5, gs_format_value(-0.01f, 2, buf, sizeof(buf)));
++    EXPECT_STREQ("-0.01", buf);
++    EXPECT_FALSE(gs_override_differs(-1.1e-8f, 0.0f, 2));
++}
++
++// The decimals a preset's values are shown and saved with: enough for every value its slider reaches,
++// and for the value it starts at, which is written too when another slider moves.
++TEST(ShaderParamMeta, TheDecimalsSayEveryValueOfTheSlider) {
++    const struct {
++        const char* line;
++        int decimals;
++    } rows[] = {
++        {"A|Name|0.5|0|1|0.05", 2},   // as always
++        {"A|Name|1|0|10|1", 0},
++        {"A|Name|1|0|2|0.1", 1},
++        {"A|Name|0|0|1|0.005", 3},
++        {"A|Name|0|0|2|0.25", 2},     // was 1: 0.25 was saved as 0.2
++        {"A|Name|0|0|10|2.5", 1},     // was 0
++        {"A|Name|0|0|1|0.125", 3},
++        {"A|Name|0|0|1|0.0001", 4},   // was 3: a step changed nothing
++        {"A|Name|1.5|0.5|8.5|1", 1},  // the range starts between the steps
++        {"A|Name|0.031|0|0.125|0.01", 3},   // the preset's own value is finer than its step
++        {"A|Name|0|-3.14159265|3.14159265|0.0174532925", 4},   // no short decimal
++        {"A|Name|0|0|0.001|0.00001", 5},
++    };
++    for (const auto& r : rows) {
++        gs_param_meta m;
++        ASSERT_EQ(gs_param_meta_parse(r.line, strlen(r.line), &m), 1) << r.line;
++        EXPECT_EQ(r.decimals, m.decimals) << r.line;
++    }
++    // One step of 0.25, from the slider to the file and back; and the file an older version wrote for
++    // the same step, which goes on being read as the value the picture had.
++    gs_param_meta m;
++    const std::string meta = "A|Name|0|0|2|0.25";
++    ASSERT_EQ(gs_param_meta_parse(meta.data(), meta.size(), &m), 1);
++    std::vector<gs_override_entry> e(1);
++    strcpy(e[0].id, m.id);
++    e[0].initial = m.initial;
++    e[0].value = m.min + m.step;
++    e[0].decimals = m.decimals;
++    const std::string text = format(e);
++    EXPECT_NE(text.find("param A 0.25\n"), std::string::npos) << text;
++    e[0].value = m.initial;
++    EXPECT_EQ(applyTo(text, &e), 1);
++    EXPECT_FLOAT_EQ(e[0].value, 0.25f);
++    const std::string older = "thimsy-overrides 1\npreset " + std::string(kPreset) + "\nparam A 0.2\n";
++    EXPECT_EQ(applyTo(older, &e), 1);
++    EXPECT_FLOAT_EQ(e[0].value, 0.2f);
++    EXPECT_EQ(valuesText(older), "A=0.2\n");
++}
++
++TEST(ShaderParamMeta, AnIdTooLongIsRefusedAndNeverCutToAnother) {
++    const std::string longest(GS_PARAM_ID_MAX - 1, 'A');   // the longest id a row holds
++    const std::string longer = longest + "B";
++    gs_param_meta m;
++    const std::string row = longest + "|Name|0|0|1|0.1", bad = longer + "|Name|0|0|1|0.1", none = "|Name|0|0|1|0.1";
++    ASSERT_EQ(gs_param_meta_parse(row.data(), row.size(), &m), 1);
++    EXPECT_EQ(longest, m.id);
++    EXPECT_EQ(gs_param_meta_parse(bad.data(), bad.size(), &m), 0);
++    EXPECT_EQ(gs_param_meta_parse(none.data(), none.size(), &m), 0);
++    // And in .shader_params: the line is skipped, the next one read.
++    const std::string values = longer + "=5\n=6\n" + longest + "=7\n";
++    char id[GS_PARAM_ID_MAX];
++    float value = 0.0f;
++    size_t pos = 0;
++    ASSERT_EQ(gs_param_values_next(values.data(), values.size(), &pos, id, sizeof(id), &value), 1);
++    EXPECT_EQ(longest, id);
++    EXPECT_FLOAT_EQ(7.0f, value);
++    EXPECT_EQ(gs_param_values_next(values.data(), values.size(), &pos, id, sizeof(id), &value), 0);
++}
++
++TEST(ShaderOverride, ARepeatedIdReadsBackAsItIsWritten) {
++    // A meta with SCANLINE_WEIGHT twice: its saved value goes to both entries, so the next write
++    // keeps it, and the migration counts the one line it stands for.
++    std::vector<gs_override_entry> e = entries();
++    e[1].value = e[1].initial;
++    e.push_back(e[1]);
++    EXPECT_EQ(applyTo(format(entries()), &e), 1);
++    EXPECT_FLOAT_EQ(2.0f, e[1].value);
++    EXPECT_FLOAT_EQ(2.0f, e[3].value);
++    EXPECT_EQ(format(entries()), format(e));
++    const std::string values = "SCANLINE_WEIGHT=2.0\n";
++    EXPECT_EQ(gs_override_migrate(values.data(), values.size(), e.data(), (int)e.size()), 1);
++    EXPECT_EQ(format(entries()), format(e));
++    // An id that cannot be written is not counted as a line either.
++    strcpy(e[0].id, "NOT-AN-ID");
++    const std::string bad = "NOT-AN-ID=0.75\n";
++    EXPECT_EQ(gs_override_migrate(bad.data(), bad.size(), e.data(), (int)e.size()), 0);
++    EXPECT_TRUE(format(e).empty());
++}
++
++// The built-in tables hold what their readers take for granted: a type's rows stand together, the
++// menu's places are all taken once, and a slider's numbers are written exactly at its decimals.
++TEST(ShaderModelTables, TheRowsHoldTogether) {
++    int listed = 0;
++    for (int i = 0; i < GS_TYPE_COUNT; i++) listed += gs_type_rows()[i].menu_index >= 0 ? 1 : 0;
++    EXPECT_EQ(GS_MENU_COUNT, listed);
++    for (int i = 0; i < GS_MENU_COUNT; i++) EXPECT_NE(GS_TYPE_UNKNOWN, gs_menu_type(i)) << i;
++    for (int t = GS_TYPE_CRT_SIMPLE; t < GS_TYPE_UNKNOWN; t++) {
++        const gs_type type = (gs_type)t;
++        EXPECT_EQ(type, gs_type_rows()[t].type);
++        EXPECT_EQ(type, gs_type_parse(gs_type_name(type)));
++        int n = 0;
++        const int first = gs_param_first(type, &n);
++        for (int i = first; i < first + n; i++) EXPECT_EQ(type, gs_param_row_get(i)->type) << i;
++    }
++    for (int i = 0; i < GS_PARAM_COUNT; i++) {
++        const gs_param_row* r = gs_param_row_get(i);
++        SCOPED_TRACE(r->suffix);
++        EXPECT_LE(r->lo, r->min);
++        EXPECT_LE(r->min, r->def);
++        EXPECT_LE(r->def, r->max);
++        EXPECT_LE(r->max, r->hi);
++        const float written[] = {r->min, r->max, r->step, r->def};
++        for (float v : written) {
++            char text[48];
++            gs_format_value(v, r->decimals, text, sizeof(text));
++            EXPECT_EQ(v, strtof(text, nullptr)) << text;
++        }
++    }
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShadercCorpus_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShadercCorpus_test.cpp
 new file mode 100644
@@ -25407,10 +25559,10 @@ index 00000000000..7833eec6de8
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShadercTarget_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShadercTarget_test.cpp
 new file mode 100644
-index 00000000000..ac576bb6b53
+index 00000000000..de5fc0268b2
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShadercTarget_test.cpp
-@@ -0,0 +1,105 @@
+@@ -0,0 +1,106 @@
 +// SPDX-License-Identifier: Apache-2.0 OR MIT
 +// Copyright (C) 2026 The Thimsy OS Project
 +//
@@ -25505,7 +25657,8 @@ index 00000000000..ac576bb6b53
 +    EXPECT_TRUE(gs_shader_target_parse("composition pragma\r\n", 20, &r));
 +    EXPECT_EQ(GS_TARGET_COMPOSITION, r.target);
 +    EXPECT_EQ(GS_ORIGIN_PRAGMA, r.origin);
-+    const char* bad[] = {"", "surface", "surface  default", "Surface default", "surface menu", "surface defaults", "composition\tpreset"};
++    const char* bad[] = {"", "surface", "surface  default", "Surface default", "surface menu", "surface defaults", "composition\tpreset",
++                         "composition default"};
 +    for (const char* b : bad) EXPECT_FALSE(gs_shader_target_parse(b, strlen(b), &r)) << b;
 +}
 +
