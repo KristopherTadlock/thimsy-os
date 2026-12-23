@@ -48,7 +48,7 @@ Nano plays video itself, inside its own GL scene, so there is no player such as 
 | `GlConsumerLinux.cpp` | BufferQueue, GLConsumer and Surface for NanoVideo's external texture: imports a hardware frame, or draws a frame in memory with `YuvCopy` |
 | `YuvCopy.{h,cpp}`, `YuvLayout.{h,cpp}` | The copy path: NV12, P010, I420 and 10-bit I420 drawn by one shader into an RGBA texture that becomes the external texture's image. Host tests: `tests/yuvlayout_test.cpp` |
 | `MediaSink.{h,cpp}` | The windows a codec can render into, and the copy to memory |
-| `MediaMime`, `MediaCsd`, `Ac3Frame` | MIME types and codec names, Android's csd and FFmpeg's extradata, AC-3 frame headers. Host tests: `mediamime_test`, `mediacsd_test`, `ac3frame_test`; `media_test` decodes fixtures through the NDK calls where the host has FFmpeg 7 |
+| `MediaMime`, `MediaCsd`, `Ac3Frame` | MIME types and codec names, Android's csd and FFmpeg's extradata, AC-3 frame headers. Host tests: `mediamime_test`, `mediacsd_test`, `ac3frame_test`; `media_test` decodes fixtures through the NDK calls where the host has FFmpeg 6.1 or later, as GitHub's runner does |
 | `NanoAc3Ffmpeg.cpp` | `NanoAc3` on libavcodec's AC-3 and E-AC-3 decoder |
 
 These files decide and do the hardware part:
@@ -79,7 +79,7 @@ The music, video, IPTV and radio players use the same NDK calls, so they need no
 - **An audio seek lands on the target.** With only audio selected, the samples before the target are dropped after FFmpeg's seek, so the first sample holds it, as on Android. NanoAudio counts its position from the target. A video seek keeps FFmpeg's key frame.
 - **Streams.** IPTV and radio play from NanoHls's custom data source: no size, so the extractor reads it forward only. NanoHls fetches through the Http seam (libcurl on Linux; `nano/NanoMediaFetch.h`).
 
-Host tests: `nano/test/unit/media_apps/media_apps.mk` (`mediafetch_test`, `hlsfetch_test`, and `media_apps_ffmpeg_test` where the host has FFmpeg 7), run by `tests/run.sh` as the `nano-media-apps` suite. `media_apps_ffmpeg_test` also covers the DSi Menu Music's 16-bit WAV (`audio/raw`) and its loop by a seek to 0.
+Host tests: `nano/test/unit/media_apps/media_apps.mk` (`mediafetch_test`, `hlsfetch_test`, and `media_apps_ffmpeg_test` where the host has FFmpeg 6.1 or later), run by `tests/run.sh` as the `nano-media-apps` suite. `media_apps_ffmpeg_test` also covers the DSi Menu Music's 16-bit WAV (`audio/raw`) and its loop by a seek to 0.
 
 ## Not done yet
 

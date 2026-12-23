@@ -53,6 +53,8 @@
 # need its downloads; they copy what they use and never write to it.
 # THIMSY_NEED_VENDOR_MODULES=1 fails the tests that need the vendor's own modules and images under out/
 # (not in git) where they are missing; without it they are skipped, and the last line names the files.
+# THIMSY_NEED_FFMPEG=1 (as on GitHub) fails cxx where the media tests cannot be built (FFmpeg 6.1's
+# development files) or lack an encoder; without it they are left out or skipped.
 # THIMSY_PYTHON picks the interpreter of the nano and linux modes (default python3; "py -3.12" on
 # Windows).
 # AOSP=<tree>, THIMSY_TEST_AOSP=1, AOSP_GIT=<checkout>, THIMSY_REQUIRE_AOSP=1: the AOSP tree some tests read, see below.

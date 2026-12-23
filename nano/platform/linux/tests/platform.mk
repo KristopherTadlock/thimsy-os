@@ -148,6 +148,8 @@ $(foreach t,$(PLAT_TESTS),$(eval $(call PLAT_TEST_RULE,$(t))))
 # (a GTEST_FILTER in the environment, or tests that no longer register themselves).
 check-platform-linux: compat-guard $(PLAT_TEST_BINS)
 	@mkdir -p $(PLAT_O)/log; total=0; failed=0; skipped=0; bad=""; \
+	if [ "$${THIMSY_NEED_FFMPEG:-}" = 1 ]; then for t in $(PLAT_LEFT_OUT); do \
+		echo "$$t: left out, but THIMSY_NEED_FFMPEG=1" >&2; bad="$$bad $$t"; done; fi; \
 	for t in $(PLAT_TESTS); do \
 		echo "== $$t"; \
 		if $(COMPAT_TEST_ENV) $(COMPAT_TEST_RUN) $(PLAT_O)/test/$$t >$(PLAT_O)/log/$$t.log 2>&1; then ok=1; else ok=0; fi; \
