@@ -35,11 +35,14 @@
 //            intercept lease on thimsy-rescue's own tap connection (a callback, the main's input);
 //            setRescueActive: sys.gammaos.nano.rescue_active (the overlay leaves the raise to the
 //            CPU menu) and the stage's `rescue-active` (it holds the overlay's respawn); clearSummon:
-//            qs_summon=0 and, with overlayToo, show_overlay=0, as nano-144's (padd writes both as
-//            keys that stay set, Router.cpp's Summon, and only the overlay's own hide cleared
-//            show_overlay: left at 1 after a menu the overlay never showed, the core read the
-//            next tick as a new summon and Resume reopened the menu); raiseHome: nothing (no
-//            overlay home on Linux).
+//            qs_summon=0 and show_overlay=0 (padd writes both as keys that stay set, Router.cpp's
+//            Summon, and only the overlay's own hide cleared show_overlay: left at 1 after a menu
+//            the overlay never showed, the core read the next tick as a new summon and Resume
+//            reopened the menu). Both whatever overlayToo says: Android leaves show_overlay up
+//            after a Close for the overlay that rises as Nano's home, and Linux's home is a program
+//            of its own, which takes a show_overlay left at 1 for a menu in front of it and draws
+//            nothing until its stale-raise rule clears it (NanoMenu.cpp, about 1.5 s); raiseHome:
+//            nothing (no overlay home on Linux).
 //
 // Everything outside the process is behind Options' functions, so the host tests run the whole
 // core through these classes with a fake stage, session and property store.

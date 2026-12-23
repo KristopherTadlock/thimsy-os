@@ -66,7 +66,7 @@ struct Fakes {
     std::vector<std::string> stage, session, logs;
     std::vector<bool> drops;
     std::function<void(bool)> onDrop;   // what the main's input does with the lease, when a test runs one
-    bool stageUp = true;
+    bool stageUp = true, sessionUp = true;
     int64_t now = 100000;  // the hold key's clock (Options::nowMs)
 
     Options options(const std::string& hbPath) {
@@ -93,7 +93,7 @@ struct Fakes {
         };
         o.sessionRequest = [this](const std::string& v) {
             session.push_back(v);
-            return true;
+            return sessionUp;
         };
         o.dropInput = [this](bool on) {
             drops.push_back(on);
@@ -375,17 +375,19 @@ TEST(RescueActions, TheMenuTakesThePadAndMarksItselfActive) {
     EXPECT_EQ(f.props[kRescueActiveKey], "1");
 }
 
-// padd's summon keys stay set in the store: the menu's close clears them, as nano-144's does.
+// padd's summon keys stay set in the store: the menu's close clears both, also where Android keeps
+// show_overlay for an overlay that is Nano's home (false), which Linux has none of.
 TEST(RescueActions, ClosingClearsTheSummonKeys) {
     Fakes f;
     const Options o = f.options("/nonexistent");
     LinuxActions a(o);
     f.props[kQsSummonKey] = "1";
     f.props[kShowOverlayKey] = "1";
-    a.clearSummon(false);   // over Nano's home the overlay stays up
+    a.clearSummon(false);
     EXPECT_EQ(f.props[kQsSummonKey], "0");
-    EXPECT_EQ(f.props[kShowOverlayKey], "1");
+    EXPECT_EQ(f.props[kShowOverlayKey], "0");
     f.props[kQsSummonKey] = "2";
+    f.props[kShowOverlayKey] = "1";
     a.clearSummon(true);
     EXPECT_EQ(f.props[kQsSummonKey], "0");
     EXPECT_EQ(f.props[kShowOverlayKey], "0");
@@ -554,6 +556,60 @@ TEST(RescueCore, ResumeDoesNotOpenTheMenuAgain) {
     core.tick();
     EXPECT_TRUE(core.shown());
     nshm::unmap(hb);
+}
+
+namespace {
+
+// Close Game, then Right to Yes and A: what closes the game from the menu's first row.
+void closeTheGame(nrc::Core& core) {
+    using android::nanoconfirm::Key;
+    core.key(Key::A);
+    core.key(Key::Right);
+    core.key(Key::A);
+}
+
+}  // namespace
+
+// Close Game ends the game through the stage and leaves nothing up for the home that starts next: a
+// show_overlay left at 1 keeps it from drawing for about a second and a half.
+TEST(RescueCore, CloseGameEndsTheGameAndLeavesNoSummonForTheHome) {
+    CoreRig r;
+    ASSERT_NE(r.hb, nullptr);
+    r.f.props[kForcedKey] = "1";
+    r.core.tick();
+    r.summon();
+    ASSERT_TRUE(r.core.shown());
+    closeTheGame(r.core);
+    EXPECT_FALSE(r.core.shown());
+    EXPECT_FALSE(r.surface.shown);
+    EXPECT_EQ(r.f.stage, (std::vector<std::string>{"rescue-active 1", "pause rescue", "close now",
+                                                   "rescue-active 0"}));
+    EXPECT_TRUE(r.f.session.empty());
+    EXPECT_EQ(r.f.props[kShowOverlayKey], "0");
+    EXPECT_EQ(r.f.props[kQsSummonKey], "0");
+    EXPECT_EQ(r.f.props[kRescueActiveKey], "0");
+}
+
+// The stage does not answer: the session is asked to close the game. When that cannot be asked either,
+// the game still runs, so the menu stays up with every row, not gone over a game left paused.
+TEST(RescueCore, AGameNobodyCouldCloseLeavesTheMenuUp) {
+    CoreRig r;
+    ASSERT_NE(r.hb, nullptr);
+    r.f.props[kForcedKey] = "1";
+    r.core.tick();
+    r.summon();
+    ASSERT_TRUE(r.core.shown());
+    r.f.stageUp = false;
+    r.f.sessionUp = false;
+    closeTheGame(r.core);
+    EXPECT_TRUE(r.core.shown());
+    EXPECT_EQ(r.f.session, (std::vector<std::string>{"quit-game"}));
+    EXPECT_EQ(r.f.props[kRescueActiveKey], "1");
+    // The session is back: the same row closes the game through it.
+    r.f.sessionUp = true;
+    closeTheGame(r.core);
+    EXPECT_FALSE(r.core.shown());
+    EXPECT_EQ(r.f.session, (std::vector<std::string>{"quit-game", "quit-game"}));
 }
 
 // rescue_main's tap is leased only while the menu is up, so its decoder sees nothing between menus.
