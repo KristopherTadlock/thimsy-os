@@ -917,8 +917,8 @@ sector dumps, with and without firmware, at 1, 64 and 96 MiB; info-fat.md
 10), is the contract: `card_image.py`'s tests (`FwpackFixtureTest`) and the
 engine's `fatpack` tests must both reproduce it byte for byte. The installer
 keeps a copy under its engine's test data with the same sha256s, and a test
-on each side checks it; the installer's copy and test are the installer
-lane's, not written yet.
+on each side checks it; the installer's copy and test are on its branch
+`step/linux-cfw`.
 
 Why this place, against the alternatives:
 
