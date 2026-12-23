@@ -17,6 +17,8 @@ typec::View view(bool partner, const char* role, const char* pd, const char* typ
     v.plugged = plugged || partner;
     v.partner = partner;
     v.powerRole = role;
+    // The roles go together until a dock swaps the data role: source and host, sink and device.
+    v.dataRole = v.powerRole == "sink" ? "device" : v.powerRole == "source" ? "host" : "";
     v.pd = pd;
     v.portType = type;
     v.displayPort = dp;
@@ -828,4 +830,17 @@ TEST(Typec, NoticeLastsUntilTheDockChanges) {
         EXPECT_TRUE(typec::noticeHolds(up, gone(), t, out)) << t;
     }
     EXPECT_FALSE(typec::noticeHolds(up, gone(), out + typec::kNoticeGoneMs, out));
+}
+
+TEST(Typec, NothingIsTriedWhileTheDataRoleIsUnknown) {
+    // What powers the Cube may be a dock with a drive on it: a try would cut the drive off.
+    typec::View v = view(true, "sink", "no");
+    v.dataRole = "";
+    typec::Step s = typec::step(v, "", 1000, 0);
+    EXPECT_EQ(s.write, nullptr);
+    EXPECT_EQ(s.state, "");   // nothing decided: the next look asks again
+    v.dataRole = "host";      // it was one
+    EXPECT_EQ(typec::step(v, "", 1500, 0).state, "tried:1500");
+    v.dataRole = "device";    // it was none
+    EXPECT_EQ(typec::step(v, "", 1500, 0).state, "flip:1500");
 }

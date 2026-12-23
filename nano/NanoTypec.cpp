@@ -29,7 +29,9 @@
 // current drops out and comes back, each time a new plug-in.
 //
 // A dock is left alone: what powers the Cube and negotiated, or made the Cube the USB host, has
-// settled the roles its hub and DisplayPort need. Only the port's port_type (and, for the swap below,
+// settled the roles its hub and DisplayPort need. A data role that cannot be read may be a dock's, so
+// nothing is tried until it reads: a try cuts what is on the dock, a drive being written too. Only the
+// port's port_type (and, for the swap below,
 // its power_role) is ever written, never the USB controller's own mode in debugfs: reading or writing
 // that file while the controller is suspended panics the kernel.
 //
@@ -185,7 +187,7 @@ Step step(const View& v, const std::string& state, int64_t nowMs, int64_t unplug
         return s;
     }
     if (v.dpCapable && !v.hold && !v.batteryLow && !v.asleep && v.partner && v.partnerForMs >= kHostWaitMs &&
-        v.powerRole == "sink" && v.pd == "no" && v.portType == "dual") {
+        v.powerRole == "sink" && v.dataRole == "device" && v.pd == "no" && v.portType == "dual") {
         s.state = "flip:" + std::to_string(nowMs);
         s.write = "source";
         s.log = "taking power from a partner that did not negotiate; offering power instead";
