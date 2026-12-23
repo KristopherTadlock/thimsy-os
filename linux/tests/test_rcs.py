@@ -3032,6 +3032,21 @@ class TestSshPasswd(WorldCase):
                 self.assertNotEqual(r.returncode, 0)
                 self.assertEqual(self.stored(), old)
 
+    def test_a_release_image_never_takes_the_published_password(self) -> None:
+        """CU-FIRST-IMAGE-8. No build.props counts as release; a dev image takes it."""
+        self.passwd("--stdin", stdin=b"first\n")
+        old = self.stored()
+        for props in (None, "ro.thimsy.build.type=release\n"):
+            if props:
+                self.w.write("usr/share/thimsy/build.props", props)
+            r = self.passwd("--stdin", stdin=b"thimsy\n", check=False)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn(b"public", r.stderr)
+            self.assertEqual(self.stored(), old)
+        self.w.write("usr/share/thimsy/build.props", "ro.thimsy.build.type=dev\n")
+        self.passwd("--stdin", stdin=b"thimsy\n")
+        self.assertEqual(self.stored(), sha512_crypt("thimsy", "$6$FakeSalt") + "\n")
+
     def test_running_ssh_takes_it_at_once(self) -> None:
         self.w.write("etc/shadow", IMAGE_SHADOW)
         self.w.write("proc/mounts", "/dev/root / erofs ro 0 0\n"
