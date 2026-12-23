@@ -27,6 +27,7 @@
 #include <fcntl.h>
 #include <math.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -710,5 +711,90 @@ TEST_F(MediaTest, UnknownTypesAndNames) {
     EXPECT_NE(AMediaExtractor_setDataSource(ex, "http://example.invalid/stream"), AMEDIA_OK);
     EXPECT_EQ(AMediaExtractor_getTrackCount(ex), 0u);
     EXPECT_EQ(AMediaExtractor_getSampleTime(ex), -1);
+    AMediaExtractor_delete(ex);
+}
+
+namespace {
+
+// A tenth of a second of silence as a WAV file whose header says what it is told to.
+bool writeWav(const std::string& path, uint32_t formatTag, uint32_t rate, uint32_t channels) {
+    std::vector<uint8_t> v;
+    auto text = [&](const char* s) { v.insert(v.end(), s, s + 4); };
+    auto le = [&](uint32_t x, int count) {
+        for (int i = 0; i < count; i++) v.push_back((uint8_t)(x >> (8 * i)));
+    };
+    const uint32_t dataBytes = 4096;
+    text("RIFF");
+    le(36 + dataBytes, 4);
+    text("WAVE");
+    text("fmt ");
+    le(16, 4);
+    le(formatTag, 2);
+    le(channels, 2);
+    le(rate, 4);
+    le(rate * channels * 2, 4);
+    le(channels * 2, 2);
+    le(16, 2);
+    text("data");
+    le(dataBytes, 4);
+    v.resize(v.size() + dataBytes, 0);
+    FILE* f = fopen(path.c_str(), "wb");
+    if (!f) return false;
+    const bool ok = fwrite(v.data(), 1, v.size(), f) == v.size();
+    return fclose(f) == 0 && ok;
+}
+
+size_t trackCount(const std::string& path) {
+    AMediaExtractor* ex = openExtractor(path);
+    if (!ex) return 0;
+    const size_t n = AMediaExtractor_getTrackCount(ex);
+    AMediaExtractor_delete(ex);
+    return n;
+}
+
+}  // namespace
+
+// NanoAudio plays a track with no decoder as plain samples, so audio Nano cannot decode is not
+// listed (Microsoft ADPCM here; DTS and ALAC on the device), and a damaged header is not either.
+TEST_F(MediaTest, AudioThatCannotPlayIsNoTrack) {
+    const std::string path = dir_ / "a.wav";
+    ASSERT_TRUE(writeWav(path, 1, 8000, 1));
+    EXPECT_EQ(trackCount(path), 1u);
+    ASSERT_TRUE(writeWav(path, 2, 8000, 1));
+    EXPECT_EQ(trackCount(path), 0u);
+    ASSERT_TRUE(writeWav(path, 1, 1000000000, 1));
+    EXPECT_EQ(trackCount(path), 0u);
+    ASSERT_TRUE(writeWav(path, 1, 48000, 200));
+    EXPECT_EQ(trackCount(path), 0u);
+}
+
+// Closing a video stops the codec from another thread while the worker still fills the input buffer
+// it took: the buffer's memory lives until the codec is deleted (ASan tells).
+TEST_F(MediaTest, StopLeavesTheInputBuffersMemory) {
+    const std::string path = dir_ / "b.wav";
+    ASSERT_TRUE(writeWav(path, 1, 8000, 1));
+    AMediaExtractor* ex = openExtractor(path);
+    ASSERT_TRUE(ex != nullptr);
+    std::string mime;
+    const int t = findTrack(ex, "audio/", &mime);
+    ASSERT_GE(t, 0);
+    AMediaFormat* f = AMediaExtractor_getTrackFormat(ex, (size_t)t);
+    AMediaCodec* c = AMediaCodec_createDecoderByType(mime.c_str());
+    ASSERT_TRUE(c != nullptr);
+    ASSERT_EQ(AMediaCodec_configure(c, f, nullptr, nullptr, 0), AMEDIA_OK);
+    ASSERT_EQ(AMediaCodec_start(c), AMEDIA_OK);
+    const ssize_t ib = AMediaCodec_dequeueInputBuffer(c, 2000);
+    ASSERT_GE(ib, 0);
+    size_t cap = 0;
+    uint8_t* in = AMediaCodec_getInputBuffer(c, (size_t)ib, &cap);
+    ASSERT_TRUE(in != nullptr);
+    // A range that is not in the buffer is refused, however large the numbers.
+    EXPECT_NE(AMediaCodec_queueInputBuffer(c, (size_t)ib, 0, cap + 1, 0, 0), AMEDIA_OK);
+    EXPECT_NE(AMediaCodec_queueInputBuffer(c, (size_t)ib, 16, (size_t)-8, 0, 0), AMEDIA_OK);
+    EXPECT_EQ(AMediaCodec_stop(c), AMEDIA_OK);
+    memset(in, 1, cap);
+    EXPECT_NE(AMediaCodec_queueInputBuffer(c, (size_t)ib, 0, cap, 0, 0), AMEDIA_OK);   // stopped
+    AMediaCodec_delete(c);
+    AMediaFormat_delete(f);
     AMediaExtractor_delete(ex);
 }

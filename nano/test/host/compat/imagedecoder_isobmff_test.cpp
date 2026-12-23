@@ -542,6 +542,23 @@ TEST(IsobmffHeader, CorruptAndTruncatedFilesAreSafe) {
     }
 }
 
+// One item's properties are listed once: a file that repeats the item to pile them up is refused, as
+// going through them for every reference would take minutes.
+TEST(IsobmffHeader, AnItemsPropertiesDoNotPileUp) {
+    Spec s;
+    s.major = "avif";
+    s.compatible = {"mif1", "avif"};
+    s.props = {ispe(40, 30), av1C()};
+    std::vector<int> many(100, 2);
+    many.insert(many.begin(), 1);
+    s.items = {Item{1, "av01", many, Bytes{0}, false}, Item{1, "av01", many, Bytes{0}, false}};
+    Header h;
+    ASSERT_TRUE(header(build(s), &h) == HeaderResult::Ok);   // 202
+    EXPECT_EQ(h.width, 40);
+    s.items.push_back(s.items[0]);                           // 303
+    EXPECT_FALSE(header(build(s), &h) == HeaderResult::Ok);
+}
+
 TEST(ImageDecoderIsobmff, UnsupportedWithoutTheLibrary) {
     AImageDecoder* dec = nullptr;
     const Bytes avif = avifStill(8, 8, {});

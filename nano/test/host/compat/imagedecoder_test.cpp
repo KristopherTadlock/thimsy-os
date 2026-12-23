@@ -335,8 +335,8 @@ TEST(ImageDecoder, UnsupportedFormatsAndMissingLibraries) {
               isobmff ? ANDROID_IMAGE_DECODER_INVALID_INPUT : ANDROID_IMAGE_DECODER_UNSUPPORTED_FORMAT);
     const auto junk = bytes({1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12});
     EXPECT_EQ(AImageDecoder_createFromBuffer(junk.data(), junk.size(), &dec), ANDROID_IMAGE_DECODER_UNSUPPORTED_FORMAT);
-    const auto bmp = bytes({'B', 'M', 0, 0, 0, 0, 0, 0});
-    EXPECT_EQ(AImageDecoder_createFromBuffer(bmp.data(), bmp.size(), &dec), ANDROID_IMAGE_DECODER_UNSUPPORTED_FORMAT);
+    const auto bmp = bytes({'B', 'M', 0, 0, 0, 0, 0, 0});   // BMP needs no library; this one is cut off
+    EXPECT_EQ(AImageDecoder_createFromBuffer(bmp.data(), bmp.size(), &dec), ANDROID_IMAGE_DECODER_INCOMPLETE);
     // A format whose library this build lacks is unsupported too, and the caller falls back.
     for (Format f : {Format::Png, Format::Jpeg, Format::Gif, Format::Webp}) {
         if (nanocompat::img::libraryAvailable(f)) continue;
@@ -560,5 +560,251 @@ TEST(ImageDecoderWebp, LosslessStill) {
     ASSERT_EQ(AImageDecoder_decodeImage(dec, px, 8, sizeof px), ANDROID_IMAGE_DECODER_SUCCESS);
     EXPECT_EQ(memcmp(px, rgba, 16), 0);
     AImageDecoder_delete(dec);
+}
+#endif
+
+// ---- damaged and prepared files, and BMP ----
+
+namespace {
+
+void appendLe(std::vector<uint8_t>* v, uint32_t x, int count) {
+    for (int i = 0; i < count; i++) v->push_back(uint8_t(x >> (8 * i)));
+}
+
+// A BMP: the file header, a 40-byte picture header, `extra` (masks or a palette), then the pixels.
+std::vector<uint8_t> bmpFile(int w, int h, int bpp, int compression, const std::vector<uint8_t>& extra,
+                             const std::vector<uint8_t>& pixels) {
+    std::vector<uint8_t> v = bytes({'B', 'M'});
+    appendLe(&v, uint32_t(54 + extra.size() + pixels.size()), 4);
+    appendLe(&v, 0, 4);
+    appendLe(&v, uint32_t(54 + extra.size()), 4);
+    appendLe(&v, 40, 4);
+    appendLe(&v, uint32_t(w), 4);
+    appendLe(&v, uint32_t(h), 4);
+    appendLe(&v, 1, 2);
+    appendLe(&v, uint32_t(bpp), 2);
+    appendLe(&v, uint32_t(compression), 4);
+    for (int i = 0; i < 5; i++) appendLe(&v, 0, 4);
+    v.insert(v.end(), extra.begin(), extra.end());
+    v.insert(v.end(), pixels.begin(), pixels.end());
+    return v;
+}
+
+// The picture as straight RGBA, or empty; *rc is the first result that was not success.
+std::vector<uint8_t> decoded(const std::vector<uint8_t>& file, int* rc) {
+    AImageDecoder* dec = nullptr;
+    *rc = AImageDecoder_createFromBuffer(file.data(), file.size(), &dec);
+    if (*rc != ANDROID_IMAGE_DECODER_SUCCESS) return {};
+    AImageDecoder_setUnpremultipliedRequired(dec, true);
+    const AImageDecoderHeaderInfo* info = AImageDecoder_getHeaderInfo(dec);
+    const size_t stride = AImageDecoder_getMinimumStride(dec);
+    std::vector<uint8_t> px(stride * size_t(AImageDecoderHeaderInfo_getHeight(info)));
+    *rc = AImageDecoder_decodeImage(dec, px.data(), stride, px.size());
+    AImageDecoder_delete(dec);
+    return *rc == ANDROID_IMAGE_DECODER_SUCCESS ? px : std::vector<uint8_t>();
+}
+
+// A GIF of w x h with no colours of its own, then `frames` whole frames of the canvas's size whose
+// pixel data is one empty-ended block: enough for the header, not for a decode.
+std::vector<uint8_t> gifOfFrames(int w, int h, int frames) {
+    std::vector<uint8_t> v;
+    append(&v, "GIF89a");
+    appendLe(&v, uint32_t(w), 2);
+    appendLe(&v, uint32_t(h), 2);
+    for (int b : {0, 0, 0}) v.push_back(uint8_t(b));
+    for (int i = 0; i < frames; i++) {
+        v.push_back(0x2C);
+        appendLe(&v, 0, 4);
+        appendLe(&v, uint32_t(w), 2);
+        appendLe(&v, uint32_t(h), 2);
+        for (int b : {0, 2, 1, 0x2C, 0}) v.push_back(uint8_t(b));  // flags, code size, a block, the end
+    }
+    v.push_back(0x3B);
+    return v;
+}
+
+}  // namespace
+
+// Photos on the card may be BMP: Android shows them, so Linux does.
+TEST(ImageDecoderBmp, TwentyFourBitsBothWaysUp) {
+    // 2x2, rows padded to 8 bytes, blue first: the bottom row (blue, white), then the top (red, green).
+    const auto bottomUp = bytes({255, 0, 0, 255, 255, 255, 0, 0, 0, 0, 255, 0, 255, 0, 0, 0});
+    const uint8_t want[16] = {255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255};
+    int rc = 0;
+    std::vector<uint8_t> px = decoded(bmpFile(2, 2, 24, 0, {}, bottomUp), &rc);
+    ASSERT_EQ(rc, ANDROID_IMAGE_DECODER_SUCCESS);
+    ASSERT_EQ(px.size(), sizeof want);
+    EXPECT_EQ(memcmp(px.data(), want, sizeof want), 0);
+    // A negative height: the top row first.
+    const auto topDown = bytes({0, 0, 255, 0, 255, 0, 0, 0, 255, 0, 0, 255, 255, 255, 0, 0});
+    px = decoded(bmpFile(2, -2, 24, 0, {}, topDown), &rc);
+    ASSERT_EQ(rc, ANDROID_IMAGE_DECODER_SUCCESS);
+    ASSERT_EQ(px.size(), sizeof want);
+    EXPECT_EQ(memcmp(px.data(), want, sizeof want), 0);
+}
+
+TEST(ImageDecoderBmp, PaletteMasksAndThirtyTwoBits) {
+    int rc = 0;
+    // 4 bits: colours 0 and 1 are red and blue, the rest black; the pixels are 0, 1 and 3.
+    std::vector<uint8_t> palette = bytes({0, 0, 255, 0, 255, 0, 0, 0});
+    palette.resize(64, 0);
+    std::vector<uint8_t> px = decoded(bmpFile(3, 1, 4, 0, palette, bytes({0x01, 0x30, 0, 0})), &rc);
+    ASSERT_EQ(rc, ANDROID_IMAGE_DECODER_SUCCESS);
+    const uint8_t indexed[12] = {255, 0, 0, 255, 0, 0, 255, 255, 0, 0, 0, 255};
+    ASSERT_EQ(px.size(), sizeof indexed);
+    EXPECT_EQ(memcmp(px.data(), indexed, sizeof indexed), 0);
+    // 16 bits with 5-6-5 masks: red, then green.
+    const auto masks = bytes({0, 0xF8, 0, 0, 0xE0, 0x07, 0, 0, 0x1F, 0, 0, 0});
+    px = decoded(bmpFile(2, 1, 16, 3, masks, bytes({0x00, 0xF8, 0xE0, 0x07})), &rc);
+    ASSERT_EQ(rc, ANDROID_IMAGE_DECODER_SUCCESS);
+    const uint8_t masked[8] = {255, 0, 0, 255, 0, 255, 0, 255};
+    ASSERT_EQ(px.size(), sizeof masked);
+    EXPECT_EQ(memcmp(px.data(), masked, sizeof masked), 0);
+    // 32 bits: the spare byte is 0 in most files, and is not a clear picture.
+    px = decoded(bmpFile(1, 1, 32, 0, {}, bytes({10, 20, 30, 0})), &rc);
+    ASSERT_EQ(rc, ANDROID_IMAGE_DECODER_SUCCESS);
+    ASSERT_EQ(px.size(), size_t(4));
+    EXPECT_EQ(int(px[0]), 30);
+    EXPECT_EQ(int(px[1]), 20);
+    EXPECT_EQ(int(px[2]), 10);
+    EXPECT_EQ(int(px[3]), 255);
+}
+
+TEST(ImageDecoderBmp, DamagedFilesAreRefused) {
+    int rc = 0;
+    // A few bytes that say 2000x2000.
+    decoded(bmpFile(2000, 2000, 24, 0, {}, bytes({1, 2, 3, 4})), &rc);
+    EXPECT_EQ(rc, ANDROID_IMAGE_DECODER_INCOMPLETE);
+    decoded(bmpFile(2, int(0x80000000u), 24, 0, {}, bytes({1, 2, 3, 4})), &rc);
+    EXPECT_EQ(rc, ANDROID_IMAGE_DECODER_INVALID_INPUT);
+    decoded(bmpFile(0, 2, 24, 0, {}, bytes({1, 2, 3, 4})), &rc);
+    EXPECT_EQ(rc, ANDROID_IMAGE_DECODER_INVALID_INPUT);
+    decoded(bmpFile(2, 2, 8, 1, {}, bytes({1, 2, 3, 4})), &rc);   // run lengths
+    EXPECT_EQ(rc, ANDROID_IMAGE_DECODER_UNSUPPORTED_FORMAT);
+    // Every length of a whole file cut short is refused, not read past its end.
+    const std::vector<uint8_t> whole = bmpFile(2, 2, 24, 0, {}, std::vector<uint8_t>(16, 9));
+    for (size_t n = 1; n + 2 < whole.size(); n++) {   // the last row's 2 bytes of padding may be missing
+        decoded(std::vector<uint8_t>(whole.begin(), whole.begin() + long(n)), &rc);
+        EXPECT_NE(rc, ANDROID_IMAGE_DECODER_SUCCESS) << n;
+    }
+}
+
+// A cut GIF counts its whole frames only: a cut second frame makes a still picture, not a broken one.
+TEST(ImageHeader, GifCountsWholeFrames) {
+    Header h;
+    std::vector<uint8_t> v = gifOfFrames(2, 2, 2);
+    ASSERT_TRUE(header(v, &h) == HeaderResult::Ok);
+    EXPECT_TRUE(h.animated);
+    v.pop_back();   // no trailer: both frames are still whole
+    ASSERT_TRUE(header(v, &h) == HeaderResult::Ok);
+    EXPECT_TRUE(h.animated);
+    v.pop_back();   // the second frame has no end
+    ASSERT_TRUE(header(v, &h) == HeaderResult::Ok);
+    EXPECT_FALSE(h.animated);
+}
+
+// giflib unpacks every frame at once, a byte a pixel: 4096x4096 fits three times in the limit.
+TEST(ImageHeader, GifFramesStopAtTheMemoryLimit) {
+    Header h;
+    ASSERT_TRUE(header(gifOfFrames(4096, 4096, 2000), &h) == HeaderResult::Ok);
+    EXPECT_TRUE(h.animated);   // the first frames play
+    ASSERT_TRUE(header(gifOfFrames(8000, 8000, 2000), &h) == HeaderResult::Ok);
+    EXPECT_FALSE(h.animated);  // one frame fits
+}
+
+TEST(ImageDecoderGif, CutFilesKeepTheirWholeFrames) {
+    if (!nanocompat::img::libraryAvailable(Format::Gif)) GTEST_SKIP();
+    const std::vector<uint8_t> whole(kGif2Frames, kGif2Frames + sizeof kGif2Frames);
+    const uint8_t f0[16] = {255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 0, 0, 0, 255};
+    int rc = 0;
+    for (const size_t cut : {size_t(1), size_t(2), size_t(20)}) {   // the trailer; the last frame's end; more
+        SCOPED_TRACE(cut);
+        const std::vector<uint8_t> v(whole.begin(), whole.end() - long(cut));
+        const std::vector<uint8_t> px = decoded(v, &rc);
+        ASSERT_EQ(rc, ANDROID_IMAGE_DECODER_SUCCESS);
+        ASSERT_EQ(px.size(), sizeof f0);
+        EXPECT_EQ(memcmp(px.data(), f0, sizeof f0), 0);
+        AImageDecoder* dec = nullptr;
+        ASSERT_EQ(AImageDecoder_createFromBuffer(v.data(), v.size(), &dec), ANDROID_IMAGE_DECODER_SUCCESS);
+        EXPECT_EQ(AImageDecoder_isAnimated(dec), cut == 1);
+        AImageDecoder_delete(dec);
+    }
+}
+
+// Rows are filtered two at a time: a tall picture shrunk and grown gives the same as each row alone.
+TEST(ImageResample, RowsKeepTheirOrder) {
+    std::vector<uint8_t> src(7 * 4, 255);
+    for (int y = 0; y < 7; y++) src[size_t(y) * 4] = uint8_t(y * 30);
+    std::vector<uint8_t> dst(3 * 4);
+    nanocompat::img::resample(src.data(), 1, 7, 4, dst.data(), 1, 3, 4, false, true);
+    // 7 rows to 3: each is the average of 2 1/3 rows, the first (0 + 30 + 60 / 3) / (7 / 3).
+    EXPECT_NEAR(int(dst[0]), 21, 1);
+    EXPECT_NEAR(int(dst[4]), 90, 1);
+    EXPECT_NEAR(int(dst[8]), 159, 1);
+    std::vector<uint8_t> tall(21 * 4);
+    nanocompat::img::resample(src.data(), 1, 7, 4, tall.data(), 1, 21, 4, false, true);
+    for (int y = 0; y < 7; y++) EXPECT_NEAR(int(tall[size_t(y * 3 + 1) * 4]), y * 30, 1);   // each row's middle
+    for (int y = 1; y < 21; y++) EXPECT_GE(int(tall[size_t(y) * 4]), int(tall[size_t(y - 1) * 4])) << y;
+}
+
+// A pipe may never end, and a file that is no picture is not read whole.
+TEST(ImageDecoder, OnlyPlainFilesThatLookLikePictures) {
+    AImageDecoder* dec = nullptr;
+    int fds[2];
+    ASSERT_EQ(pipe(fds), 0);
+    EXPECT_EQ(AImageDecoder_createFromFd(fds[0], &dec), ANDROID_IMAGE_DECODER_SEEK_ERROR);
+    close(fds[0]);
+    close(fds[1]);
+    compat_test::ScratchDir dir;
+    const std::string path = dir / "movie.png";
+    int fd = open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    ASSERT_GE(fd, 0);
+    ASSERT_EQ(ftruncate(fd, 32 << 20), 0);
+    EXPECT_EQ(AImageDecoder_createFromFd(fd, &dec), ANDROID_IMAGE_DECODER_UNSUPPORTED_FORMAT);
+    EXPECT_LE(lseek(fd, 0, SEEK_CUR), off_t(1 << 20));
+    ASSERT_EQ(lseek(fd, 0, SEEK_SET), 0);
+    ASSERT_EQ(ftruncate(fd, off_t(200) << 20), 0);   // over the largest file read
+    EXPECT_EQ(AImageDecoder_createFromFd(fd, &dec), ANDROID_IMAGE_DECODER_INTERNAL_ERROR);
+    EXPECT_TRUE(dec == nullptr);
+    close(fd);
+}
+
+// A phone's 108 megapixel JPEG opens (it is sampled down as it is read); a PNG of that size does not.
+TEST(ImageDecoder, LargePhotosOpen) {
+    AImageDecoder* dec = nullptr;
+    if (nanocompat::img::libraryAvailable(Format::Jpeg)) {
+        const auto jpeg = jpegHeader(12000, 9000, 0);
+        ASSERT_EQ(AImageDecoder_createFromBuffer(jpeg.data(), jpeg.size(), &dec), ANDROID_IMAGE_DECODER_SUCCESS);
+        EXPECT_EQ(AImageDecoderHeaderInfo_getWidth(AImageDecoder_getHeaderInfo(dec)), 12000);
+        AImageDecoder_delete(dec);
+        const auto huge = jpegHeader(65000, 65000, 0);
+        EXPECT_EQ(AImageDecoder_createFromBuffer(huge.data(), huge.size(), &dec), ANDROID_IMAGE_DECODER_INVALID_INPUT);
+    }
+    if (nanocompat::img::libraryAvailable(Format::Png)) {
+        const auto png = pngHeader(12000, 9000, 2, false);
+        EXPECT_EQ(AImageDecoder_createFromBuffer(png.data(), png.size(), &dec), ANDROID_IMAGE_DECODER_INVALID_INPUT);
+    }
+}
+
+#if __has_include(<jpeglib.h>)
+// A large JPEG is decoded at a half, a quarter or an eighth, and its colours stay in place.
+TEST(ImageDecoderJpeg, SampledDown) {
+    if (!nanocompat::img::libraryAvailable(Format::Jpeg)) GTEST_SKIP();
+    std::vector<uint8_t> jpeg = redBlueJpeg(0);
+    AImageDecoder* dec = nullptr;
+    ASSERT_EQ(AImageDecoder_createFromBuffer(jpeg.data(), jpeg.size(), &dec), ANDROID_IMAGE_DECODER_SUCCESS);
+    ASSERT_EQ(AImageDecoder_setTargetSize(dec, 4, 2), ANDROID_IMAGE_DECODER_SUCCESS);
+    uint8_t px[4 * 2 * 4];
+    ASSERT_EQ(AImageDecoder_decodeImage(dec, px, 16, sizeof px), ANDROID_IMAGE_DECODER_SUCCESS);
+    EXPECT_NEAR(int(px[0]), 255, 8);
+    EXPECT_NEAR(int(px[2]), 0, 8);
+    EXPECT_NEAR(int(px[12]), 0, 8);
+    EXPECT_NEAR(int(px[14]), 255, 8);
+    AImageDecoder_delete(dec);
+    // Cut before the picture data: refused, with nothing left behind (the leak check would tell).
+    jpeg.resize(jpeg.size() / 2);
+    int rc = 0;
+    decoded(jpeg, &rc);
+    EXPECT_NE(rc, ANDROID_IMAGE_DECODER_SUCCESS);
 }
 #endif
