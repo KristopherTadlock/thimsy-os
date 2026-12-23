@@ -104,8 +104,7 @@ std::string internalRawPath(const std::string& path) {
     return path;
 }
 
-void safTree(const std::string& fullRomPath, const std::string& fallbackRomDir,
-             std::string& treeRoot, std::string& encodedFilename) {
+void safTree(const std::string& fullRomPath, std::string& treeRoot, std::string& encodedFilename) {
     std::string filename = fullRomPath;
     { size_t ls = filename.rfind('/');
       if (ls != std::string::npos) filename = filename.substr(ls + 1); }
@@ -126,8 +125,6 @@ void safTree(const std::string& fullRomPath, const std::string& fallbackRomDir,
         work = fullRomPath.substr(strlen(n.volumesRaw)); external = true;
     } else if (startsWith(fullRomPath, n.volumes)) {
         work = fullRomPath.substr(strlen(n.volumes)); external = true;
-    } else if (!fallbackRomDir.empty()) {
-        relDirPath = "ROMs/" + fallbackRomDir; haveDir = true;
     } else {
         size_t ls = fullRomPath.rfind('/');
         relDirPath = (ls != std::string::npos && ls > 0) ? fullRomPath.substr(1, ls - 1) : "";
@@ -163,9 +160,9 @@ void safTree(const std::string& fullRomPath, const std::string& fallbackRomDir,
     treeRoot = urlEncode(volumeId) + "%3A" + relDir;
 }
 
-std::string safContentUri(const std::string& fullRomPath, const std::string& fallbackRomDir) {
+std::string safContentUri(const std::string& fullRomPath) {
     std::string treeRoot, file;
-    safTree(fullRomPath, fallbackRomDir, treeRoot, file);
+    safTree(fullRomPath, treeRoot, file);
     return "content://com.android.externalstorage.documents/tree/" + treeRoot + "/document/" +
            treeRoot + "%2F" + file;
 }

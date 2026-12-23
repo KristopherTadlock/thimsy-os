@@ -49,13 +49,13 @@ std::string fileUri(const std::string& path);
 
 // Storage Access Framework tree root ("primary%3AROMs%2Fnes") and encoded bare file name for a
 // ROM path on internal storage (/data/media/0, /sdcard, /storage/emulated/0) or an external
-// volume (/storage/<UUID>, /mnt/media_rw/<UUID>). For any other prefix the tree is
-// ROMs/<fallbackRomDir> when fallbackRomDir is non-empty, else the path's own leading dirs.
-void safTree(const std::string& fullRomPath, const std::string& fallbackRomDir,
-             std::string& treeRoot, std::string& encodedFilename);
+// volume (/storage/<UUID>, /mnt/media_rw/<UUID>). For any other prefix (a network share) the tree is the
+// path's own leading dirs: no provider has it, so the app says that it cannot open the game, and never
+// opens another file of that name.
+void safTree(const std::string& fullRomPath, std::string& treeRoot, std::string& encodedFilename);
 
 // content://com.android.externalstorage.documents/tree/<root>/document/<root>%2F<file>
-std::string safContentUri(const std::string& fullRomPath, const std::string& fallbackRomDir);
+std::string safContentUri(const std::string& fullRomPath);
 
 // The length of path's storage volume part ("/data/media/0/", "/sdcard/", "/storage/emulated/0/",
 // "/storage/<vol>/", "/mnt/media_rw/<vol>/"), or 0 when it is on none.

@@ -4163,7 +4163,7 @@ void NanoMenu::overlayLaunchGame() {
     if (standalone) {
         pkg = launchPkg;
         nanolaunch::LaunchVars lv;
-        lv.fileUri = nanolaunch::safContentUri(nanolaunch::diskSpelling(gameFile), romDir);
+        lv.fileUri = nanolaunch::safContentUri(nanolaunch::diskSpelling(gameFile));
         lv.filePath = nanolaunch::appVisiblePath(gameFile);
         if (!launchFileIdFor(launchIntent, launchArgs, gameFile, romName, lv.fileContent)) { mReturnPlaceRom.clear(); mReturnPlaceSys.clear(); return; }   // refused (item searchret)
         std::string direct;

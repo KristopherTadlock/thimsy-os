@@ -4444,7 +4444,7 @@ void NanoMenu::launchXmbGame() {
                     extraArgs = mXmbSystems[si].launchArgs;
             }
             nanolaunch::LaunchVars lv;
-            lv.fileUri = nanolaunch::safContentUri(nanolaunch::diskSpelling(gameFile), "");
+            lv.fileUri = nanolaunch::safContentUri(nanolaunch::diskSpelling(gameFile));
             lv.filePath = nanolaunch::appVisiblePath(gameFile);
             if (!launchFileIdFor(re.launchIntent, extraArgs, gameFile, re.displayName, lv.fileContent))
                 return;
@@ -4659,7 +4659,7 @@ void NanoMenu::launchXmbGame() {
         nanolaunch::LaunchVars lv;
         // The folders as the volume spells them (a scan folder may differ in case): the storage
         // provider can refuse a game whose URI spells them otherwise.
-        lv.fileUri = nanolaunch::safContentUri(nanolaunch::diskSpelling(fullRomPath), "");
+        lv.fileUri = nanolaunch::safContentUri(nanolaunch::diskSpelling(fullRomPath));
         lv.filePath = discFile.empty() ? romPath : discFile;
         if (!launchFileIdFor(sys.launchIntent, sys.launchArgs, fullRomPath,
                              gameIdx < (int)sys.displayNames.size() ? sys.displayNames[gameIdx] : filename,

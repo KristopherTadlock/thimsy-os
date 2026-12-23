@@ -333,7 +333,7 @@ TEST(Catalog, Mame4droidSystems) {
                 const std::string dir = "/storage/1234-ABCD/ROMs/" + p.uid;
                 nanolaunch::LaunchVars lv;
                 lv.filePath = "/mnt/media_rw/1234-ABCD/ROMs/" + p.uid + "/" + name;
-                lv.fileUri = nanolaunch::safContentUri(lv.filePath, "");
+                lv.fileUri = nanolaunch::safContentUri(lv.filePath);
                 std::vector<std::string> toks;
                 ASSERT_TRUE(nanolaunch::buildLaunchIntent(am, "", lv, toks));
                 const std::vector<std::string> head = {"-n", "com.seleuco.mame4d2024/com.seleuco.mame4droid.MAME4droid",
