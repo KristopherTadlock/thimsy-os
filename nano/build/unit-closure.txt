@@ -159,5 +159,6 @@ NanoTsRead_test	-	-
 NanoVidContainer_test	-	-
 NanoVideoGuard_test	-	-
 NanoWaveRules_test	-	-
+NanoWizText_test	NanoTextWrap.cpp	-
 NanoWorkerExit_test	-	-
 NanoWriteBufferCap_test	NanoWriteBuffer.cpp	-

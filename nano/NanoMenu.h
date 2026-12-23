@@ -710,7 +710,7 @@ private:
     // A one-line text legend of button hints at (x, y): each part presses its code, in order.
     void  touchHintText(const std::string& text, float x, float y, float scale, std::initializer_list<uint16_t> codes);
     void  brightSliderTouch(const TouchRect& panel, const TouchRect& bar);   // Quick Menu brightness slider modal
-    void  wizTouchList(const TouchRect& area, float left, float width, float top, float pitch, int first, int last, int n);
+    void  wizTouchList(const TouchRect& area, const std::vector<TouchRect>& rows, int first, int n);
     void  wizTouchRow(const TouchRect& r, int idx);   // the XMB network wizard: tap picks and confirms
     // The media players register their controls as touch zones while they draw (touchZonesFrame);
     // only the photo viewer's pinch / pan / follow-the-finger swipe stay in a handler of their own.
@@ -7171,6 +7171,11 @@ private:
     void wizRescan();                     // X: re-scan APs on the scan-list screen
     int  wizNextScreen(int id, int sel);  // forward-nav table (commits the choice)
     void renderNetWizard();
+    // What its three painters show the same (NanoMenuPS3Menu.cpp).
+    void wizChooser(std::string& body, std::string& name, std::vector<std::pair<std::string, std::string>>& opts);
+    std::vector<std::pair<std::string, std::string>> wizPairs();
+    std::string wizFieldValue(bool mask, float fs, float room, float* w);
+    float wizKeyboardTop(TouchRect* button);
     // DSi-theme painter for the WiFi/Bluetooth setup wizard: renderNetWizard() runs the
     // shared state machine then delegates the DRAW to this when mNdsTheme, so the wizard
     // matches the DSi System Menu (scanline field, banner header, glossy list buttons,

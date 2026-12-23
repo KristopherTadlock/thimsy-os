@@ -1392,6 +1392,7 @@
     "nano:NanoMenuUtils.h",
     "nano:NanoMoveApp.h",
     "nano:NanoOrientToken.h",
+    "nano:NanoOskText.h",
     "nano:NanoOtaCheck.h",
     "nano:NanoPadActions.h",
     "nano:NanoPadAxes.h",
@@ -1407,6 +1408,7 @@
     "nano:NanoShadeCompile.h",
     "nano:NanoTextWrap.h",
     "nano:NanoVideo.h",
+    "nano:NanoWizText.h",
     "nano:platform/seams/BtPairing.h",
     "nano:platform/seams/Clock.h",
     "nano:platform/seams/Debug.h",
@@ -2332,6 +2334,11 @@
     "stub:compat/stubs/include/media/NdkMediaDataSource.h",
     "stub:compat/stubs/include/media/NdkMediaExtractor.h",
     "stub:compat/stubs/include/media/NdkMediaFormat.h"
+   ]
+  },
+  "NanoWizText.h": {
+   "includes": [
+    "nano:NanoTextWrap.h"
    ]
   },
   "NanoWriteBuffer.cpp": {
@@ -6925,6 +6932,12 @@
     "nano:NanoWifiResult.h"
    ]
   },
+  "test/unit/NanoWizText_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoWizText.h"
+   ]
+  },
   "test/unit/NanoWorkerExit_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -10909,6 +10922,12 @@
    "needs": {}
   },
   "test/unit/NanoWifiResult_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoWizText_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],
