@@ -1000,9 +1000,10 @@ class HostTests(util.TestCase):
         OutRun's gear on button 3 and its pedals), MAME 2003-Plus's device types, FinalBurn Neo's table per
         device (no .rmp is Classic; sf2, kof98, mk, kinst, outrun, robotron); the label clean-up, the
         extras, and the installed core's size against the table's. And every line of the shipped tables
-        (mods/buttonmap-arcade) is one the reader takes."""
+        (mods/buttonmap-arcade) is one the reader takes, with the fixtures' buttons for the fixtures' games."""
         proc = self.build_and_run_plain("bmaparcade")
         for name in ("ArcadeKey.NormalisesTheZipName", "ArcadeTable.EveryShippedLineIsRead",
+                     "ArcadeTable.ShippedGamesHaveTheFixturesButtons",
                      "ArcadeLookup.HitMissAndHeader",
                      "ArcadeLookup.CloneTakesItsParentsLine", "ArcadeLookup.ParentChainFollowedOneStepOnly",
                      "ArcadeLookup.MalformedLinesAreRefused", "ArcadeLookup.UnsortedTableIsRefused",
@@ -1013,7 +1014,8 @@ class HostTests(util.TestCase):
                      # phases 4 and 5: the class drawings, the header's notes, MAME's own cfg
                      "ArcadeDrawing.EachClassItsPanel", "ArcadeDrawing.HeaderNotes", "MameCfg.Folder",
                      "MameCfg.ParsesTheGamesButtons", "MameCfg.MalformedAndLargeChangeNothing",
-                     "MameCfg.InvertedThroughTheActiveLayout"):
+                     "MameCfg.InvertedThroughTheActiveLayout", "MameCfg.TheButtonAlreadyThereStays",
+                     "MameCfg.EveryAlternativeOfASequence", "MameCfg.CommentsAndASecondPort"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_owned_files(self):

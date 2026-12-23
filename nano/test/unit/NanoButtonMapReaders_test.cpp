@@ -3183,6 +3183,7 @@ TEST(ButtonMapArcade, MameCfgOverTheLayout) {
     EXPECT_EQ("Y", rows(r, pad)["btn-b"]);
     r = mame({{kArcCfg + "/MAME/MAME.opt", on}, {kMameCfgDir + "samsho2.cfg", mameCfg("samsho2", {{1, 3}})}}, "samsho2");
     EXPECT_EQ("B", rows(r, pad)["btn-a"]);   // layout B: joystick button 3 is B
+    EXPECT_EQ("B", rows(r, pad)["btn-c"]);   // which still presses the game's button 3 as well
     // default.cfg when the game has none.
     r = mame({{kMameCfgDir + "default.cfg", mameCfg("default", {{1, 2}, {2, 1}})}}, "sf2");
     EXPECT_EQ("A", rows(r, pad)["btn-1"]);
@@ -3226,6 +3227,7 @@ TEST(ButtonMapArcade, MameDefaultCfgButtonTheGameLacks) {
     r = build(arcadeEnv(t2, {{kMameCfgDir + "default.cfg", mameCfg("default", {{3, 1}, {2, 1}})}}), g1942, pad, cat());
     m = rows(r, pad);
     EXPECT_EQ("B", m["btn-2"]);
+    EXPECT_EQ("B", m["btn-1"]);   // MAME presses both
     ASSERT_FALSE(r.notes.empty());
     EXPECT_EQ("MAME input settings: default.cfg", r.notes[0]);
 }

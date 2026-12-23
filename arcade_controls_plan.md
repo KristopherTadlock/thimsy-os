@@ -383,7 +383,7 @@ New project drawings (CC BY-NC 4.0, generated with `work/controller-art`, follow
 ### 7.5 Remaps shown
 
 - `.rmp` button remaps and device: already read; now they also select the game layout.
-- MAME `cfg/default.cfg`, then `cfg/<set>.cfg` over it (phase 5): each `<port type="P1_BUTTONk"><newseq type="standard">JOYCODE_1_BUTTONj</newseq>` is inverted through the active layout (a sequence without a `JOYCODE_1_BUTTONj`, such as NONE, a key or another pad, leaves the button off the pad). Read capped at 256 KB; a file that is not a MAME cfg changes nothing. Badge note "MAME input settings: sf2.cfg".
+- MAME `cfg/default.cfg`, then `cfg/<set>.cfg` over it (phase 5): each `<port type="P1_BUTTONk"><newseq type="standard">JOYCODE_1_BUTTONj</newseq>` is inverted through the active layout (a sequence without a `JOYCODE_1_BUTTONj`, such as NONE, a key or another pad, leaves the button off the pad; each `OR` alternative counts, and a pad button that then presses two game buttons shows both; XML comments are skipped). Read capped at 256 KB; a file that is not a MAME cfg changes nothing. Badge note "MAME input settings: sf2.cfg".
 - MAME 2003-Plus binary cfg: not read; noted as a limit.
 - Unsaved changes made in RetroArch's menu are invisible (as for every core, `button_map_overlay_plan.md` §3.1 item 8).
 

@@ -1,7 +1,7 @@
 // The button map's arcade tables (NanoButtonMapArcade): the bounded binary search over a sorted
 // table, one "=parent" step, the refusals, and each core's RetroPad -> game button layout. The
-// fixtures (test/fixtures/buttonmap/arcade) are excerpts of the tables tools/arcade-inputs writes
-// (mods/buttonmap-arcade in the build repo), header and layouts unchanged.
+// fixtures (test/fixtures/buttonmap/arcade) are excerpts of older tables of tools/arcade-inputs; the tables
+// the image ships (mods/buttonmap-arcade in the build repo) are read too, and held to the fixtures' buttons.
 
 #include <gtest/gtest.h>
 
@@ -39,6 +39,18 @@ std::string tiny(std::initializer_list<const char*> sets) {
     return t;
 }
 
+// The cores with a table, and the settings that pick a game's layout: device type, MAME's button profiles.
+struct Core {
+    const char* name;
+    std::vector<std::pair<int, bool>> settings;
+};
+const std::vector<Core>& cores() {
+    static const std::vector<Core> all = {{"mamearcade", {{1, true}, {1, false}}},
+                                          {"mame2003_plus", {{1, false}, {257, false}, {513, false}, {769, false}}},
+                                          {"fbneo", {{1, false}, {517, false}, {261, false}}}};
+    return all;
+}
+
 }  // namespace
 
 TEST(ArcadeKey, NormalisesTheZipName) {
@@ -66,16 +78,9 @@ TEST(ArcadeTable, TablesForTheShippedCores) {
 TEST(ArcadeTable, EveryShippedLineIsRead) {
     const std::string thimsy = nanotest::buildRepo("mods/buttonmap-arcade/mame.tsv");
     if (thimsy.empty()) GTEST_SKIP() << "the build repo's mods/buttonmap-arcade is not reachable (THIMSY_DIR)";
-    struct Core {
-        const char* name;
-        std::vector<std::pair<int, bool>> settings;   // device type, MAME's button profiles
-    };
-    const std::vector<Core> cores = {{"mamearcade", {{1, true}, {1, false}}},
-                                     {"mame2003_plus", {{1, false}, {257, false}, {513, false}, {769, false}}},
-                                     {"fbneo", {{1, false}, {517, false}, {261, false}}}};
     // What a layout may name: RetroPad's buttons, "-" or nothing for none.
     const std::set<std::string> pads = {"", "-", "b", "a", "y", "x", "l", "r", "l2", "r2", "l3", "r3"};
-    for (const Core& c : cores) {
+    for (const Core& c : cores()) {
         const std::string file = thimsy + "/mods/buttonmap-arcade/" + tableFor(c.name);
         ArcadeHeader h;
         ASSERT_TRUE(readArcadeHeader(file, &h)) << file;
@@ -109,6 +114,40 @@ TEST(ArcadeTable, EveryShippedLineIsRead) {
             for (const auto& s : c.settings)
                 EXPECT_TRUE(layoutFor(g, h, c.name, s.first, s.second).ok) << file << " " << s.first << ": " << kv.second;
         }
+    }
+}
+
+// The exact buttons the tests below ask of the fixtures are the shipped tables' too, for every game of the
+// fixtures and every setting. Layout names are numbered anew at each refresh, and names are added: neither counts.
+TEST(ArcadeTable, ShippedGamesHaveTheFixturesButtons) {
+    const std::string thimsy = nanotest::buildRepo("mods/buttonmap-arcade/mame.tsv");
+    if (thimsy.empty()) GTEST_SKIP() << "the build repo's mods/buttonmap-arcade is not reachable (THIMSY_DIR)";
+    for (const Core& c : cores()) {
+        const std::string shipped = thimsy + "/mods/buttonmap-arcade/" + tableFor(c.name);
+        int games = 0;
+        std::ifstream in(table(tableFor(c.name)), std::ios::binary);
+        for (std::string line; std::getline(in, line);) {
+            if (line.empty() || line[0] == '#') continue;
+            const std::string set = line.substr(0, line.find('\t'));
+            const std::string where = std::string(c.name) + " " + set;
+            games++;
+            ArcadeHeader wantHeader, h;
+            ArcadeGame want, g;
+            ASSERT_EQ(Lookup::kFound, lookupArcadeGame(table(tableFor(c.name)), set, &want, &wantHeader)) << where;
+            ASSERT_EQ(Lookup::kFound, lookupArcadeGame(shipped, set, &g, &h)) << where;
+            EXPECT_EQ(want.cls, g.cls) << where;
+            EXPECT_EQ(want.ways, g.ways) << where;
+            EXPECT_EQ(want.buttons, g.buttons) << where;
+            EXPECT_EQ(want.buttonsKnown, g.buttonsKnown) << where;
+            for (const auto& s : c.settings) {
+                const ArcadeLayout a = layoutFor(want, wantHeader, c.name, s.first, s.second);
+                const ArcadeLayout b = layoutFor(g, h, c.name, s.first, s.second);
+                EXPECT_TRUE(b.ok) << where << " " << s.first;
+                EXPECT_TRUE(a.button == b.button) << where << " " << s.first;
+                EXPECT_TRUE(a.macro == b.macro) << where << " " << s.first;
+            }
+        }
+        EXPECT_TRUE(games > 0) << c.name;
     }
 }
 
@@ -527,6 +566,16 @@ TEST(ArcadeNames, RetroPadNames) {
     n = names("mame.tsv", "arkanoid", "mamearcade", 1, true);
     EXPECT_EQ("Spinner", n["left"]);
     EXPECT_EQ(0u, n.count("up"));
+    // A trackball and a gun on all four directions.
+    ArcadeLayout plain;
+    plain.ok = true;
+    for (const auto& c : {std::make_pair("trackball", "Trackball"), std::make_pair("lightgun", "Light gun")}) {
+        ArcadeGame aimed;
+        aimed.cls = c.first;
+        n = retroPadNames(aimed, plain);
+        EXPECT_EQ(c.second, n["left"]);
+        EXPECT_EQ(c.second, n["up"]);
+    }
     // FinalBurn Neo: its macros on their pads; MAME 2003-Plus by device type.
     n = names("fbneo.tsv", "sf2", "fbneo", 1, false);
     EXPECT_EQ("3x Punch", n["l2"]);
@@ -556,6 +605,9 @@ TEST(ArcadeLayout, Mame2003PlusDeviceTypes) {
     l = layoutFor(g, h, "mame2003_plus", 257, false);   // Fightstick: HP on R, HK on R2
     EXPECT_EQ(3, l.button["r"]);
     EXPECT_EQ(6, l.button["r2"]);
+    l = layoutFor(g, h, "mame2003_plus", 513, false);   // 8-Button: HP on L, HK on L2
+    EXPECT_EQ(3, l.button["l"]);
+    EXPECT_EQ(6, l.button["l2"]);
     EXPECT_EQ("1", layoutFor(g, h, "mame2003_plus", 12345, false).name);   // unknown: RetroPad
     EXPECT_FALSE(layoutFor(g, h, "mamearcade", 1, true).ok);   // a line without on/off
 }
@@ -622,6 +674,8 @@ TEST(ArcadeDrawing, EachClassItsPanel) {
     }
     t.cls = "buttons";
     t.buttons = 8;
+    EXPECT_EQ("arcade6", drawingFor(t));
+    t.buttons = 5;   // no panel of five: a button 5 would have no place on arcade4
     EXPECT_EQ("arcade6", drawingFor(t));
 }
 
@@ -710,14 +764,48 @@ TEST(MameCfg, ParsesTheGamesButtons) {
                                                "</port>\n");
     ASSERT_TRUE(parseMameCfg(text, "sf2", &b));
     EXPECT_EQ(4u, b.size());
-    EXPECT_EQ(3, b[1]);
-    EXPECT_EQ(5, b[2]);
-    EXPECT_EQ(0, b[3]);   // NONE
-    EXPECT_EQ(0, b[4]);   // player 2's pad: not on this one
+    EXPECT_EQ(std::vector<int>{3}, b[1]);
+    EXPECT_EQ(std::vector<int>{5}, b[2]);
+    EXPECT_TRUE(b[3].empty());   // NONE
+    EXPECT_TRUE(b[4].empty());   // player 2's pad: not on this one
     // Another game's settings, or default.cfg's own system.
     EXPECT_FALSE(parseMameCfg(text, "sf2ua", &b));
     ASSERT_TRUE(parseMameCfg(cfgFor("default", port(1, "JOYCODE_1_BUTTON2")), "default", &b));
-    EXPECT_EQ(2, b[1]);
+    EXPECT_EQ(std::vector<int>{2}, b[1]);
+}
+
+// "OR" gives a button a second pad button; buttons held together are one alternative, by its first.
+TEST(MameCfg, EveryAlternativeOfASequence) {
+    MameCfgButtons b;
+    ASSERT_TRUE(parseMameCfg(cfgFor("sf2", port(1, "JOYCODE_1_BUTTON3 OR KEYCODE_LCONTROL OR JOYCODE_1_BUTTON1") +
+                                               port(2, "JOYCODE_1_BUTTON5 JOYCODE_1_BUTTON6 OR JOYCODE_1_BUTTON5")),
+                             "sf2", &b));
+    EXPECT_EQ((std::vector<int>{3, 1}), b[1]);
+    EXPECT_EQ(std::vector<int>{5}, b[2]);
+    ArcadeLayout l = mameLayout("sf2", false);   // B A Y X L R
+    ASSERT_TRUE(applyMameCfg({{1, {3, 1}}}, &l, 6));
+    EXPECT_EQ(1, l.button["b"]);
+    EXPECT_EQ(1, l.button["y"]);
+    EXPECT_EQ((std::vector<std::pair<std::string, int>>{{"y", 3}}), l.more);
+}
+
+// A setting put in a comment is not MAME's, wherever the comment stands; of two for one button the last counts.
+TEST(MameCfg, CommentsAndASecondPort) {
+    MameCfgButtons b;
+    ASSERT_TRUE(parseMameCfg(cfgFor("sf2", "<!--" + port(1, "JOYCODE_1_BUTTON6") + "-->\n" + port(2, "JOYCODE_1_BUTTON4")),
+                             "sf2", &b));
+    EXPECT_EQ(0u, b.count(1));
+    EXPECT_EQ(std::vector<int>{4}, b[2]);
+    // A whole system in a comment before the real one.
+    std::string text = cfgFor("sf2", port(1, "JOYCODE_1_BUTTON3"));
+    text.insert(text.find("    <system"), "<!-- <system name=\"sf2\"><input></input></system> -->\n");
+    ASSERT_TRUE(parseMameCfg(text, "sf2", &b));
+    EXPECT_EQ(std::vector<int>{3}, b[1]);
+    // A comment that never closes takes the rest of the file with it.
+    EXPECT_FALSE(parseMameCfg(cfgFor("sf2", port(1, "JOYCODE_1_BUTTON3") + "<!--"), "sf2", &b));
+    EXPECT_TRUE(b.empty());
+    ASSERT_TRUE(parseMameCfg(cfgFor("sf2", port(1, "JOYCODE_1_BUTTON3") + port(1, "JOYCODE_1_BUTTON4")), "sf2", &b));
+    EXPECT_EQ(std::vector<int>{4}, b[1]);
 }
 
 TEST(MameCfg, MalformedAndLargeChangeNothing) {
@@ -734,13 +822,13 @@ TEST(MameCfg, MalformedAndLargeChangeNothing) {
     fits.insert(fits.find("<mameconfig"), "<!--" + std::string(kMaxMameCfg - fits.size() - 7, 'x') + "-->");
     ASSERT_EQ(kMaxMameCfg, fits.size());
     EXPECT_TRUE(parseMameCfg(fits, "sf2", &b));
-    EXPECT_EQ(3, b[1]);
+    EXPECT_EQ(std::vector<int>{3}, b[1]);
 }
 
 // The cfg's joystick button j is the RetroPad button the active layout reads for button j: with
 // profiles off button 3 is Y, with Street Fighter's profile on L.
 TEST(MameCfg, InvertedThroughTheActiveLayout) {
-    const MameCfgButtons swap13 = {{1, 3}, {3, 1}};
+    const MameCfgButtons swap13 = {{1, {3}}, {3, {1}}};
     ArcadeLayout off = mameLayout("sf2", false);
     ASSERT_TRUE(applyMameCfg(swap13, &off));
     EXPECT_EQ(1, off.button["y"]);   // Jab moved to joystick button 3 = Y
@@ -751,26 +839,42 @@ TEST(MameCfg, InvertedThroughTheActiveLayout) {
     EXPECT_EQ(3, on.button["y"]);
     // King of Fighters '98, the Neo Geo profile (Y B X A): A on joystick button 2 is B.
     ArcadeLayout neo = mameLayout("kof98", true);
-    ASSERT_TRUE(applyMameCfg({{1, 2}, {2, 1}}, &neo));
+    ASSERT_TRUE(applyMameCfg({{1, {2}}, {2, {1}}}, &neo));
     EXPECT_EQ(1, neo.button["b"]);
     EXPECT_EQ(2, neo.button["y"]);
     // Samurai Shodown II's layout B (Y X B A): button 4 set to NONE has no button; one to 3 is on B.
     ArcadeLayout b = mameLayout("samsho2", true);
-    ASSERT_TRUE(applyMameCfg({{4, 0}, {1, 3}}, &b));
+    ASSERT_TRUE(applyMameCfg({{4, std::vector<int>()}, {1, {3}}}, &b));
     EXPECT_EQ(1, b.button["b"]);
     for (const auto& kv : b.button) EXPECT_NE(4, kv.second) << kv.first;
     // Settings that change nothing say so.
     ArcadeLayout same = mameLayout("sf2", true);
-    EXPECT_FALSE(applyMameCfg({{1, 1}, {2, 2}}, &same));
+    EXPECT_FALSE(applyMameCfg({{1, {1}}, {2, {2}}}, &same));
     EXPECT_EQ(8u, same.joy.size());
     // A button past the game's own (default.cfg is every game's): nothing, with the count given.
     ArcadeLayout two = mameLayout("1942", false);
     const std::map<std::string, int> before = two.button;
-    EXPECT_FALSE(applyMameCfg({{3, 1}}, &two, 2));
+    EXPECT_FALSE(applyMameCfg({{3, {1}}}, &two, 2));
     EXPECT_EQ(before, two.button);
-    EXPECT_TRUE(applyMameCfg({{2, 1}, {3, 2}}, &two, 2));
-    EXPECT_EQ(2, two.button["b"]);
+    EXPECT_TRUE(applyMameCfg({{2, {1}}, {3, {2}}}, &two, 2));
+    EXPECT_EQ((std::vector<std::pair<std::string, int>>{{"b", 2}}), two.more);   // beside button 1
+    EXPECT_EQ(0u, two.button.count("a"));
     for (const auto& kv : two.button) EXPECT_NE(3, kv.second) << kv.first;
+}
+
+// MAME saves only the port the player changed: Street Fighter II's Weak Punch moved to joystick button 3
+// (Y) leaves Strong Punch on Y too, and MAME presses both. The map used to lose Strong Punch.
+TEST(MameCfg, TheButtonAlreadyThereStays) {
+    ArcadeLayout l = mameLayout("sf2", false);
+    ASSERT_TRUE(applyMameCfg({{1, {3}}}, &l, 6));
+    EXPECT_EQ(0u, l.button.count("b"));
+    EXPECT_EQ(1, l.button["y"]);
+    EXPECT_EQ((std::vector<std::pair<std::string, int>>{{"y", 3}}), l.more);
+    // The game's own cfg over default.cfg moves it back: the layout is as it was.
+    const std::map<std::string, int> before = mameLayout("sf2", false).button;
+    ASSERT_TRUE(applyMameCfg({{1, {1}}}, &l, 6));
+    EXPECT_EQ(before, l.button);
+    EXPECT_TRUE(l.more.empty());
 }
 
 // ---- build 44, plan §15.6: names beyond the core's own ----
