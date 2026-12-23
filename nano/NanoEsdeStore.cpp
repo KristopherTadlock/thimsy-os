@@ -41,7 +41,9 @@
 
 #define LOG_TAG "NanoMenu"
 
+#include "NanoAtomicFile.h"
 #include "NanoMenu.h"
+#include "NanoEsdeFiles.h"
 #include "NanoEsdeSystemName.h"
 #include "NanoI18n.h"
 #include "NanoJson.h"
@@ -103,37 +105,17 @@ static bool esdeWriteAtomic(const std::string& path, const std::string& text, co
         for (size_t i = under.size() + 1; i <= parent.size(); i++)
             if (i == parent.size() || parent[i] == '/') ::mkdir(parent.substr(0, i).c_str(), 0775);
     }
-    const std::string tmp = path + ".nanotmp";
-    const int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0664);
-    if (fd < 0) return false;
-    bool ok = write(fd, text.data(), text.size()) == (ssize_t)text.size();
-    ok = fsync(fd) == 0 && ok;
-    ok = close(fd) == 0 && ok;
-    if (!ok || rename(tmp.c_str(), path.c_str()) != 0) {
-        unlink(tmp.c_str());
-        return false;
-    }
-    return true;
+    return atomicfile::writeFile(path, text, 0664);
 }
 
-static bool esdeReadFile(const std::string& path, std::string* out) {
-    const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
-    if (fd < 0) return false;
+static bool esdeReadFile(const std::string& path, std::string* out) { return esdefiles::readFile(path, out); }
+
+// The XML file at path. One that is no regular file or far too large is not read: it says so as a read
+// error, so it is left as it is, never taken for a missing one.
+static tinyxml2::XMLError esdeLoadXml(tinyxml2::XMLDocument* doc, const std::string& path) {
     struct stat st;
-    bool ok = fstat(fd, &st) == 0 && st.st_size < 64 * 1024 * 1024;
-    if (ok) {
-        out->resize(st.st_size);
-        size_t got = 0;
-        while (got < out->size()) {   // FUSE and network-backed storage return short reads
-            const ssize_t n = read(fd, &(*out)[got], out->size() - got);
-            if (n < 0 && errno == EINTR) continue;
-            if (n <= 0) break;
-            got += (size_t)n;
-        }
-        ok = got == out->size();
-    }
-    close(fd);
-    return ok;
+    if (stat(path.c_str(), &st) == 0 && !esdefiles::readable(st)) return tinyxml2::XML_ERROR_FILE_READ_ERROR;
+    return doc->LoadFile(path.c_str());
 }
 
 // ES-DE opens files through /storage; Nano scans some through /mnt/media_rw and /data/media/0.
@@ -264,6 +246,7 @@ std::string NanoMenu::esdeFindGame(const std::string& root, const std::string& r
     const std::string whole = root + "/" + rel;
     const std::string scanned = esdeCanonRom(whole);
     if (!scanned.empty()) return scanned;
+    if (!esdefiles::gameRelOk(rel)) return std::string();   // out of its folder: no game
     if (access(esdeRawPath(whole).c_str(), F_OK) != 0 && access(whole.c_str(), F_OK) != 0) return std::string();
     std::string cur = root;
     for (size_t p = 0; p < rel.size();) {
@@ -401,13 +384,14 @@ using EsdeGlEdits = std::map<std::string, std::map<std::string, std::string>>;  
 // ES-DE folder the edits were made for, which must still be there (a card swapped meanwhile).
 // *stamp: the written file's esdeStamp, taken here, so the render thread need not look at the card.
 static bool esdeGamelistApplyFile(const std::string& esdeDir, const std::string& path, const EsdeGlEdits& edits,
-                                  long long* stamp) {
+                                  long long* stamp, int tries = 3) {
     if (access(esdeDir.c_str(), F_OK) != 0) {
         ALOGW("esde: %s is not there; %s not written", esdeDir.c_str(), path.c_str());
         return false;
     }
+    const long long before = esdeStamp(path);
     tinyxml2::XMLDocument doc;
-    const tinyxml2::XMLError loaded = doc.LoadFile(path.c_str());
+    const tinyxml2::XMLError loaded = esdeLoadXml(&doc, path);
     // tinyxml2 says "not found" for any file it could not open: only a missing one is new.
     struct stat gst;
     bool exists = loaded != tinyxml2::XML_ERROR_FILE_NOT_FOUND || stat(path.c_str(), &gst) == 0 || errno != ENOENT;
@@ -481,6 +465,10 @@ static bool esdeGamelistApplyFile(const std::string& esdeDir, const std::string&
     }
     tinyxml2::XMLPrinter printer;
     doc.Print(&printer);
+    if (tries > 1 && esdeStamp(path) != before) {   // written meanwhile (the other Nano, ES-DE): its changes stay
+        ALOGI("esde: %s changed while it was edited; edited again", path.c_str());
+        return esdeGamelistApplyFile(esdeDir, path, edits, stamp, tries - 1);
+    }
     if (!esdeWriteAtomic(path, std::string(printer.CStr(), printer.CStrSize() > 0 ? printer.CStrSize() - 1 : 0), esdeDir)) {
         ALOGW("esde: writing %s failed", path.c_str());
         return false;
@@ -655,7 +643,11 @@ void NanoMenu::esdeGamelistAdoptWrites() {
             break;
         }
     }
-    if (failed) photoShowBanner(trDyn("Some ES-DE gamelists could not be updated."));
+    if (failed) {
+        photoShowBanner(trDyn("Some ES-DE gamelists could not be updated."));
+        // The lists show what the files hold, not the lost change (a scrape's come every few seconds: not for those).
+        if (!mScrapeRunning) mEsdeRefreshDeferred |= kSwGamelist;
+    }
 }
 
 // Every edit written before going on (the home exiting, a move): handed over even while a computer
@@ -730,7 +722,11 @@ void NanoMenu::esdeStoreLoadFlags(std::vector<std::string>* favs, std::map<std::
             f.mtime = mtime;
             f.size = size;
             tinyxml2::XMLDocument doc;
-            const bool loaded = have && doc.LoadFile(path.c_str()) == tinyxml2::XML_SUCCESS;
+            const bool loaded = have && esdeLoadXml(&doc, path) == tinyxml2::XML_SUCCESS;
+            if (size > 0 && !loaded) {
+                ALOGW("esde: %s cannot be read; its favourites and titles are not shown", path.c_str());
+                f.parsed = false;   // read again at the next look, changed or not
+            }
             if (loaded) {
                 if (tinyxml2::XMLElement* root = doc.FirstChildElement("gameList")) {
                     auto text = [](tinyxml2::XMLElement* g, const char* k) {
@@ -965,7 +961,10 @@ void NanoMenu::esdeStoreLoadCollections() {
                     // is mounted here; the line itself is kept as written (esdeLines).
                     const std::string at = nanoseam::canonicalStorePath(line, storeDir);
                     const size_t sl = at.find_last_of('/');
-                    abs = esdeFindGame(sl == 0 ? std::string() : at.substr(0, sl), at.substr(sl + 1));
+                    // A game the scan has, or a file on user storage (never a system file).
+                    abs = esdeCanonRom(at);
+                    if (abs.empty() && esdefiles::gameRelOk(at) && esdeStoragePath(at.substr(0, sl + 1)))
+                        abs = esdeFindGame(at.substr(0, sl), at.substr(sl + 1));
                 }
                 if (abs.empty()) {
                     cc.c.esdeUnresolved.push_back(line);   // kept as it is (a card that is out)
@@ -1096,9 +1095,8 @@ static size_t esdeSettingLine(const std::string& text, const std::string& key, s
     return start;
 }
 
-std::string NanoMenu::esdeSettingsGetIn(const std::string& file, const std::string& key) {
-    std::string text;
-    if (!esdeReadFile(file, &text)) return std::string();
+// The value of setting `key` in es_settings.xml text, "" when there is none.
+static std::string esdeSettingValue(const std::string& text, const std::string& key) {
     size_t end;
     const size_t start = esdeSettingLine(text, key, &end);
     if (start == std::string::npos) return std::string();
@@ -1107,6 +1105,11 @@ std::string NanoMenu::esdeSettingsGetIn(const std::string& file, const std::stri
     if (v == std::string::npos) return std::string();
     const size_t q = tag.find('"', v + 7);
     return q == std::string::npos ? std::string() : esdeXmlUnescape(tag.substr(v + 7, q - v - 7));
+}
+
+std::string NanoMenu::esdeSettingsGetIn(const std::string& file, const std::string& key) {
+    std::string text;
+    return esdeReadFile(file, &text) ? esdeSettingValue(text, key) : std::string();
 }
 
 bool NanoMenu::esdeSettingsSetIn(const std::string& file, const std::string& key, const std::string& value,
@@ -1263,7 +1266,8 @@ void NanoMenu::esdePlayedAdoptOrphans() {
     }
     for (const auto& o : orphans) {
         // Taken by renaming it too: the other Nano may be looking at the same files.
-        const std::string taken = std::string(kEsdePlayedFile) + "." + std::to_string(getpid()) + "a";
+        const std::string taken =
+            std::string(kEsdePlayedFile) + "." + std::to_string(getpid()) + "a" + std::to_string(++mEsdePlayedClaimN);
         if (rename(o.c_str(), taken.c_str()) != 0) continue;
         std::string t;
         if (!esdeReadFile(taken, &t)) continue;
@@ -1294,9 +1298,12 @@ void NanoMenu::esdeStorePlayedTick() {
         const std::string mine =
             std::string(file) + "." + std::to_string(getpid()) + "." + std::to_string(++mEsdePlayedClaimN);
         if (rename(file, mine.c_str()) != 0) continue;
-        claim.files.push_back(mine);
         std::string t;
-        esdeReadFile(mine, &t);
+        if (!esdeReadFile(mine, &t)) {   // kept: a later look counts it (esdePlayedAdoptOrphans)
+            ALOGW("esde: %s cannot be read; its plays wait", mine.c_str());
+            continue;
+        }
+        claim.files.push_back(mine);
         text += t;
         if (!text.empty() && text.back() != '\n') text += '\n';
     }
@@ -1336,11 +1343,11 @@ void NanoMenu::esdeGamelistRemove(const std::string& rom) {
 
 // ES-DE's rating is 0 to 1; ScreenScraper's is out of 20 ("16/20" or "16").
 std::string NanoMenu::esdeGamelistRating(const std::string& r) {
-    if (r.empty()) return std::string();
+    if (r.empty() || !isdigit((unsigned char)r[0])) return std::string();   // strtod takes "nan" too
     char* end = nullptr;
     double v = strtod(r.c_str(), &end);
-    if (end == r.c_str()) return std::string();
     if (*end == '/') {
+        if (!isdigit((unsigned char)end[1])) return std::string();
         const double of = strtod(end + 1, nullptr);
         if (of <= 0) return std::string();
         v /= of;
@@ -1387,7 +1394,7 @@ void NanoMenu::esdeStoreSaveNames() {
         if (it == mEsdeStoreNames.end() || it->second != kv.second) esdeGamelistSet(kv.first, "name", kv.second);
     }
     for (const auto& kv : mEsdeStoreNames) {
-        if (mRomNameOverride.count(kv.first)) continue;
+        if (romNameOverrideFor(kv.first)) continue;   // under any name of the same storage
         const ScrapeEntry* se = scrapeEntryFor(kv.first);
         esdeGamelistSet(kv.first, "name", se ? se->title : std::string());
     }
@@ -1540,7 +1547,7 @@ void NanoMenu::esdeStoreReload(bool rescan) {
 // The games directly in a system folder (the files with its extensions, and folders), as one number:
 // a save or screenshot written beside the games changes the folder but not this.
 static long long esdeGamesSig(const std::string& root, const std::string& exts) {
-    long long sig = 0;
+    unsigned long long sig = 0;   // wraps
     DIR* d = opendir(esdeRawPath(root).c_str());
     if (!d) return -1;
     const std::string want = "," + esdeLower(exts) + ",";
@@ -1555,10 +1562,10 @@ static long long esdeGamesSig(const std::string& root, const std::string& exts) 
                           || (exts.empty() ? n[0] != '.' && ext.compare(0, 6, ".state") != 0
                                                  && kNotGames.find("," + ext + ",") == std::string::npos
                                            : !ext.empty() && want.find("," + ext + ",") != std::string::npos);
-        if (game) sig += (long long)std::hash<std::string>()(esdeLower(n));
+        if (game) sig += std::hash<std::string>()(esdeLower(n));
     }
     closedir(d);
-    return sig;
+    return (long long)sig;
 }
 
 void NanoMenu::esdeStoreSweepBuild() {
@@ -1937,7 +1944,7 @@ void NanoMenu::esdeStoreReadGameEmus(std::map<std::string, GameEmulator>* out, c
         struct stat st;
         if (stat(path.c_str(), &st) != 0 || st.st_size == 0) continue;   // none: no label there
         tinyxml2::XMLDocument doc;
-        tinyxml2::XMLElement* gl = doc.LoadFile(path.c_str()) == tinyxml2::XML_SUCCESS
+        tinyxml2::XMLElement* gl = esdeLoadXml(&doc, path) == tinyxml2::XML_SUCCESS
                                        ? doc.FirstChildElement("gameList") : nullptr;
         if (!gl) {
             ALOGW("esde: %s cannot be read; its game emulators are taken from the ES-DE folder once it can",
@@ -2069,7 +2076,7 @@ void NanoMenu::esdeStoreWriteCustomSystems() {
     const std::string path = esdeDataDir() + "/custom_systems/es_systems.xml";
     tinyxml2::XMLDocument doc;
     const bool exists = access(path.c_str(), F_OK) == 0;
-    if (exists && doc.LoadFile(path.c_str()) != tinyxml2::XML_SUCCESS) {
+    if (exists && esdeLoadXml(&doc, path) != tinyxml2::XML_SUCCESS) {
         ALOGW("esde: %s cannot be read; left as it is", path.c_str());
         return;
     }
@@ -2161,7 +2168,7 @@ void NanoMenu::esdeStoreApplySettings() {
         for (const auto& p : kEsdeSettingProps) {
             size_t end;
             if (esdeSettingLine(text, p.key, &end) == std::string::npos) continue;
-            const std::string v = esdeSettingsGetIn(file, p.key);
+            const std::string v = esdeSettingValue(text, p.key);
             if (!esdeSettingValueOk(p, v)) continue;
             char cur[PROPERTY_VALUE_MAX] = {};
             property_get(p.prop, cur, p.def);

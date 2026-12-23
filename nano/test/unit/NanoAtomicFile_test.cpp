@@ -31,6 +31,7 @@
 #include "NanoAtomicFile.h"
 #include "nano_test_util.h"
 
+using android::atomicfile::copyFile;
 using android::atomicfile::Sync;
 using android::atomicfile::writeFile;
 
@@ -114,6 +115,44 @@ TEST(AtomicFile, WritesAtTheSameTimeNeverMix) {
     ta.join();
     tb.join();
     EXPECT_EQ(std::vector<std::string>{"a.json"}, names(dir));
+    unlink(file.c_str());
+    rmdir(dir.c_str());
+}
+
+TEST(AtomicFile, CopiesAWholeFileAndRefusesWhatIsNoFile) {
+    const std::string dir = nanotest::makeTempDir("atomicfile");
+    ASSERT_FALSE(dir.empty());
+    const std::string src = dir + "/cover.png", dst = dir + "/kept.png";
+    const std::string bytes(300000, 'p');   // more than one read
+    ASSERT_TRUE(writeFile(src, bytes));
+    ASSERT_TRUE(writeFile(dst, "old"));
+    ASSERT_TRUE(copyFile(src, dst, 0600));
+    EXPECT_EQ(bytes, slurp(dst));
+    EXPECT_EQ(bytes, slurp(src));
+    // Missing, a folder, a FIFO with no writer: refused at once, what was there kept.
+    ASSERT_EQ(0, mkfifo((dir + "/fifo").c_str(), 0600));
+    for (const std::string& bad : {dir + "/missing", dir, dir + "/fifo"}) {
+        errno = 0;
+        EXPECT_FALSE(copyFile(bad, dst)) << bad;
+        EXPECT_NE(0, errno);
+        EXPECT_EQ(bytes, slurp(dst));
+    }
+    EXPECT_EQ(3u, names(dir).size());   // no temporary file left
+    for (const char* n : {"/cover.png", "/kept.png", "/fifo"}) unlink((dir + n).c_str());
+    rmdir(dir.c_str());
+}
+
+// Something else took the temporary name (a link to a file elsewhere): that file is never written.
+TEST(AtomicFile, NeverWritesThroughALink) {
+    const std::string dir = nanotest::makeTempDir("atomicfile");
+    ASSERT_FALSE(dir.empty());
+    const std::string other = dir + "/other", file = dir + "/a.json";
+    ASSERT_TRUE(writeFile(other, "theirs"));
+    ASSERT_EQ(0, symlink(other.c_str(), file.c_str()));
+    ASSERT_TRUE(writeFile(file, "mine"));   // the link is replaced, not followed
+    EXPECT_EQ("theirs", slurp(other));
+    EXPECT_EQ("mine", slurp(file));
+    unlink(other.c_str());
     unlink(file.c_str());
     rmdir(dir.c_str());
 }

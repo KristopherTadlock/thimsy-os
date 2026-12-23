@@ -3486,6 +3486,7 @@ private:
     void   boxartApplyPick(const std::string& srcFile);  // copy the picked image into the cover cache + refresh
     void   resetBoxart(const std::string& romPath);      // remove a game's custom cover from the cache + manifest
     void scraperUnlinkArt(const std::string& path) const;   // deletes a picture of the index, inside the art folders only
+    void scraperUnlinkUnused(std::set<std::string> files) const;   // the same for those no entry names any more
     // Date and Time settings (functional). Date Format / Time Format are nano-
     // local display choices the clock honours; Daylight Saving reflects the real
     // current DST state (tm_isdst, refreshed each frame in drawPs3Clock) and the
@@ -4881,7 +4882,8 @@ private:
     void scraperPollReload();              // per-frame: live-reload index/names on an external token bump
     void loadScrapeIndex(bool again = false);   // again: once more, the other process set it aside
     std::string scrapeIndexText(const std::unordered_map<std::string, ScrapeEntry>& index);
-    void saveScrapeIndex();
+    bool saveScrapeIndex();       // false: not on the disk (or refused)
+    bool saveScrapeIndexSoon();   // the same off the render thread; false = the last one is still being written
     const ScrapeEntry* scrapeEntryFor(const std::string& romPath);
     const ScrapeEntry* scrapeIndexLookup(const std::string& romPath);   // the manifest entry alone (no cart art)
     // PICO-8 carts (*.p8.png) are their own cover: the cartridge image is the artwork. scrapeEntryFor
@@ -5300,6 +5302,7 @@ private:
     double mScrapeBps = 0.0;               // download speed of all worker threads, bytes per second
     bool mScrapeIndexDirty = false;        // results merged since index.json was last written
     int64_t mScrapeIndexSavedMs = 0;       // when it was (uptime)
+    int64_t mScrapeIndexRetryMs = 0;       // a save failed: not before this (uptime)
     std::string mScrapeError;              // terminal message (creds missing / network)
     std::vector<std::pair<std::string, ScrapeEntry>> mScrapePending;  // finished -> merge on drain
     std::string mBgScrapeRun;              // the service run this home follows ("" = none)
@@ -5337,6 +5340,8 @@ private:
     std::string scraperMissingCredsMsg(bool needSsDev, bool needTgdb);
     void scrapeMoveThreadFunc(std::vector<std::pair<std::string, ScrapeEntry>> entries,
                               std::string src, std::string dst);
+    bool scraperAdoptMove(std::vector<std::pair<std::string, ScrapeEntry>>& moved);   // the new folder becomes the folder
+    void scraperMoveStop();                // the menu ends: a folder move stops and is recorded
     void gsOpenClearArtConfirm();          // Game Systems editor: Clear Boxart confirm (theme key 49)
     void gsClearSystemArt(int sysIdx);     // delete the edited system's covers/fanart + manifest entries
     // Boxart icon textures: lazy per-ROM cover GL textures that replace the generic

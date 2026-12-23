@@ -252,8 +252,8 @@ struct Env {
     std::function<bool(const std::string& pkg)> running;
     // The file as it is: false when it is not there (or cannot be read).
     std::function<bool(const std::string& path, bool shared, std::string* out)> read;
-    // The file replaced by `updated` only while it still holds `original`; original "" = made, only while the
-    // file is still not there (Writer::create).
+    // The file replaced by `updated` only while it still holds `original`; original "" = an empty file, or none:
+    // then made, only while it is still not there (Writer::create).
     std::function<bool(const std::string& path, bool shared, const std::string& original,
                        const std::string& updated)>
         write;
