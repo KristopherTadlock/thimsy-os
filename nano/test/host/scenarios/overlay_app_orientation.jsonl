@@ -1,0 +1,34 @@
+# Parity item 20 (docs/linux/design/parity-20-app-orientation.md): the Quick Menu's Display > Screen
+# Orientation over a running program, through the shared rule (NanoOrientToken.h) and
+# GamePause::turnLive. Portrait is kept for the package and sent to the program; Default takes the entry
+# out again and sends Nano's own setting (landscape, unset). The tiles between Power and Display are
+# hidden, so the rows are Close App, Power (where the cursor lands), Notifications, Display.
+{"boot": {"overlay": true, "props": {"persist.gammaos.nano.theme": "xmb", "sys.gammaos.gamepad.fg_pkg": "org.ppsspp.ppsspp", "sys.gammaos.nano.launch_app": "org.ppsspp.ppsspp", "sys.gammaos.nano.app_launched": "1", "persist.gammaos.qs.blacklist": "internet,bt,gammashader"}, "files": {"/data/system/packages.list": "com.retroarch.aarch64 10100 0 /data/user/0/com.retroarch.aarch64 default 3003 0 1 1 @system\norg.ppsspp.ppsspp 10101 0 /data/user/0/org.ppsspp.ppsspp default 3003 0 1 1 @null\n", "/storage/1234-ABCD/ROMs/snes/First Game.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Second Game.sfc": "not a real ROM\n", "/data/system/nano_xmb_recent.list": "#nano-recent v2\n/storage/1234-ABCD/ROMs/snes/First Game.sfc\tsnes9x_libretro_android.so\t\t\tFirst Game\tSNES\tsnes\n/storage/1234-ABCD/ROMs/snes/Second Game.sfc\tsnes9x_libretro_android.so\t\t\tSecond Game\tSNES\tsnes\n"}, "shell": {"unexpected": "allow"}, "emulators": {"cores": ["snes9x_libretro_android.so"], "apps": ["org.ppsspp.ppsspp"]}}}
+{"expect": {"event": {"ev": "overlay", "op": "create", "applied": true}}, "within_ms": 30000, "note": "the layer is made once, at start"}
+{"set_prop": {"sys.gammaos.nano.qs_summon": "1", "sys.gammaos.nano.show_overlay": "1"}, "note": "the function button, as padd writes it"}
+{"expect": {"event": {"ev": "overlay", "op": "show", "applied": true}}, "within_ms": 10000}
+{"expect": {"event": {"ev": "pause", "op": "pause"}}, "within_ms": 5000}
+{"wait_ms": 500}
+{"feed": [{"press": "DPAD_DOWN"}, {"press": "DPAD_DOWN"}], "note": "Power, Notifications, Display"}
+{"wait_ms": 300}
+{"feed": [{"press": "A"}], "note": "Screen Brightness, Screen Orientation"}
+{"wait_ms": 500}
+{"feed": [{"press": "DPAD_DOWN"}], "note": "Screen Orientation"}
+{"wait_ms": 300}
+{"feed": [{"press": "A"}]}
+{"wait_ms": 500}
+{"feed": [{"press": "DPAD_DOWN"}, {"press": "DPAD_DOWN"}, {"press": "DPAD_DOWN"}, {"press": "DPAD_DOWN"}], "note": "Default (chosen), Auto, Landscape, Landscape (reverse), Portrait"}
+{"wait_ms": 300}
+{"feed": [{"press": "A"}]}
+{"expect": {"event": {"ev": "pause", "op": "turn_live", "token": "portrait"}}, "within_ms": 5000}
+{"expect_file": {"path": "/data/system/nano_app_orient.json", "contains": "\"org.ppsspp.ppsspp\": \"portrait\""}, "within_ms": 5000}
+{"wait_ms": 500}
+{"feed": [{"press": "A"}], "note": "Screen Orientation again, on Portrait"}
+{"wait_ms": 500}
+{"feed": [{"press": "DPAD_UP"}, {"press": "DPAD_UP"}, {"press": "DPAD_UP"}, {"press": "DPAD_UP"}], "note": "up to Default"}
+{"wait_ms": 300}
+{"feed": [{"press": "A"}]}
+{"expect": {"event": {"ev": "pause", "op": "turn_live", "token": "landscape"}, "after": {"ev": "pause", "op": "turn_live", "token": "portrait"}}, "within_ms": 5000}
+{"expect_prop": {"key": "sys.gammaos.nano.show_overlay", "equals": "1"}, "note": "the menu stays up"}
+{"expect": {"exited": false}}
+{"quit": true}

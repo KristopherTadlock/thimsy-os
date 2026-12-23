@@ -62,6 +62,57 @@ class CogPatches(unittest.TestCase):
                 self.assertTrue(f.is_file(), f.name)
             self.assertIn("cog_browser_tab_bar_visible", (pathlib.Path(tmp) / "core/cog-browser.h").read_text())
 
+    def test_a_closed_tabs_frames_are_forgotten(self):
+        """Cog's own sources are not here, so the calls around the tested helpers are read from the
+        patch: every view's frames are registered with what forgets them, removed before they are
+        destroyed, and a background tab's frame is completed as well as released."""
+        text = (PATCH_DIR / "0004-tabs.patch").read_text(encoding="utf-8")
+        added = "\n".join(l[1:] for l in text.splitlines() if l.startswith("+"))
+        self.assertIn("(GDestroyNotify) view_frames_destroy, exportable)", added)
+        destroy = added[added.index("view_frames_destroy(struct"):]
+        self.assertLess(destroy.index("cog_browser_frames_remove(exportable);"),
+                        destroy.index("wpe_view_backend_exportable_fdo_destroy(exportable);"))
+        self.assertEqual(added.count("cog_browser_frames_add(data->exportable"), 2)
+        self.assertNotIn("buffer->owner ?:", added)
+        early = re.findall(r"if \(!self \|\| !(?:modeset_)?exportable_is_active\(exportable_data\)\) \{(.*?)return;", added, re.S)
+        self.assertEqual(len(early), 4)
+        for body in early:
+            self.assertRegex(body, r"dispatch_release_\w+\(")
+            self.assertIn("dispatch_frame_complete(exportable_data->exportable)", body)
+
+    def test_the_scroll_position_is_asked_kept_and_restored(self):
+        text = (PATCH_DIR / "0004-tabs.patch").read_text(encoding="utf-8")
+        added = "\n".join(l[1:] for l in text.splitlines() if l.startswith("+"))
+        self.assertIn('"window.scrollY"', added)
+        self.assertIn("tabs_ask_scroll(self, left, FALSE);", added)
+        self.assertEqual(added.count("tab_watch_view(self, "), 2)   # a tab's view and the first one
+        self.assertNotIn("%.1f)", added)   # a number for the page is written the same in every language
+
+    def test_the_cookie_jar_names_its_format(self):
+        start = (ROOT / "linux/gpl/package/thimsy-cog/cog-start").read_text(encoding="utf-8")
+        self.assertIn('--cookie-jar="text:$XDG_DATA_HOME/cog/cookies.txt"', start)
+
+    def test_hunks_count_their_lines(self):
+        # Edited by hand where Cog's sources are the context: git and patch refuse a wrong count.
+        for patch in self.patches():
+            lines = patch.read_text(encoding="utf-8").split("\n")
+            i = 0
+            while i < len(lines):
+                m = re.match(r"@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@", lines[i])
+                i += 1
+                if not m:
+                    continue
+                old, new = int(m[1] or 1), int(m[2] or 1)
+                while old > 0 or new > 0:
+                    c = lines[i][:1]
+                    self.assertIn(c, (" ", "+", "-"), "%s:%d" % (patch.name, i + 1))
+                    old -= c in " -"
+                    new -= c in " +"
+                    i += 1
+                self.assertEqual((old, new), (0, 0), "%s:%d" % (patch.name, i))
+                self.assertFalse(lines[i][:1] in ("+", " ") or (lines[i][:1] == "-" and lines[i] != "-- "),
+                                 "%s:%d" % (patch.name, i + 1))
+
     def test_tabs_host_test(self):
         # The only test of the tab logic: on CI (host-tests.yml installs libglib2.0-dev) a missing
         # compiler or glib fails rather than skips.

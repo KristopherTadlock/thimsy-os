@@ -74,6 +74,8 @@ TEST(BatteryWarner, OnceAtLowOnceAtCriticalRearmedByPowerOrALevelBackUp) {
 TEST(BatteryNotice, ToastJsonAndGeneration) {
     EXPECT_EQ(noticeJson(7, "battery_low", "19", 4000),
               "{\"v\":1,\"gen\":7,\"kind\":\"notice\",\"key\":\"battery_low\",\"arg\":\"19\",\"duration_ms\":4000}");
+    EXPECT_EQ(toastJson(8, "Cursor mode ON", 2000),
+              "{\"v\":1,\"gen\":8,\"kind\":\"toast\",\"text\":\"Cursor mode ON\",\"duration_ms\":2000}");
     EXPECT_NE(noticeJson(1, "k", "", 50000).find("\"duration_ms\":10000}"), std::string::npos);   // Nano's range
     EXPECT_NE(noticeJson(1, "k", "", 1).find("\"duration_ms\":500}"), std::string::npos);
     EXPECT_NE(noticeJson(1, "x\"y", "", 1).find("x\\\"y"), std::string::npos);

@@ -72,7 +72,7 @@ The rules every reader of the shader keys follows are no longer written per prog
 | Toolbox > CRT Shader, Settings tree categories | rows writing the keys | the same rows | 7 |
 | Video player's Global Shaders button | NanoMenuVideo.cpp:4242 | follows the video player (media apps are later, A75) | 7 |
 | Control Centre Shader tile, SystemUI tile, ShaderControl app | dual-screen tile; Android apps | not on Linux (dual-screen and Android apps are out); Nano's rows cover them | 7 |
-| Mirror replay, BFI's black frame, RGB pre-FX sampling, protected content | SurfaceFlinger details | not applicable: no mirroring (D-2), BFI black refresh replaces the shaded copy (parity item 15); no RGB follow (S-30), no protected content on Linux | 14 |
+| Mirror replay, BFI's black frame, RGB pre-FX sampling, protected content | SurfaceFlinger details | mirror replay and protected content: not applicable (no mirroring, D-2; no protected content on Linux). BFI: the plane hook runs the shader once per shown content frame, and a black refresh is a black buffer in the shaded copy's place (Mode layer) or the CRTC's CTM or GAMMA_LUT (ctm, gamma) (parity item 15, PA-241). Pre-FX Sampling: the hook samples the game's frame before the shader, or what is shown (CU-W40-D12b-1, PA-226) | 14 |
 | Nano's menus shaded | composition shades everything, the Quick Menu included | the home is shaded; **the Quick Menu and button map over a game are not** (they sit on their own plane) | 3.5, 15 Q1 |
 
 ## 3. Where the pass runs
@@ -430,10 +430,10 @@ On the ARC-D first, then an H700 device (the RG CubeXX, whose 720x720 panel matc
 | 1 | The Quick Menu and button map over a game are not shaded (Android shades them) | they sit on their own plane (3.5); question Q1 |
 | 2 | Games the hook cannot reach get no shader, though the key still flips | no hook, no pass (`overlay.md` 4.5); listed per game |
 | 3 | Frame counters and LCD's previous frame advance once per game frame, not per composition | Android composes when a layer changes, which for a game alone is the same rate; they differ only while another Android layer animates |
-| 4 | Custom (Vulkan) and Custom (SkSL) run as GLSL ES; history and feedback are real where the SkSL engine fakes them; `.glslp` presets get history, feedback and sRGB, which Android's GL chain lacks | there is no Vulkan on Bifrost and no Skia on Linux. A preset that relies on these features can look correct on Linux and wrong on Android |
+| 4 | Custom (Vulkan) and Custom (SkSL) run as GLSL ES; history and feedback are real where the SkSL engine fakes them; `.glslp` presets get history, feedback and sRGB, which Android's GL chain lacks | Mesa's PanVK refuses Bifrost without an opt-in that only Joey64 on RK3566 sets (CU-GPU-LINUX-4), so the shader engine does not use Vulkan, and there is no Skia on Linux. A preset that relies on these features can look correct on Linux and wrong on Android |
 | 5 | The first frames after a type or preset change may be unshaded, or still show the old shader, while the new chain compiles | compiling never blocks the game (3.1) |
 | 6 | ~~The cropped types' projection on panels other than 720x720, if question Q2 picks the output-relative rule~~ None since nano-144's `gammaCropScale`, which the hook draws on every path (CU-GRID-3); only the fallback bundles keep the old sizes | settled (Q2) |
-| 7 | No mirror replay, BFI interplay, RGB pre-FX sampling or protected-content bypass | the features they serve are not on Linux |
+| 7 | No mirror replay or protected-content bypass | the features they serve are not on Linux (mirroring: D-2) |
 | 8 | The video player's button and the Control Centre tile | the video player is later; the Control Centre is dual-screen only |
 | 9 | The Custom Shader row flags a failed preset for every custom type on Linux, for `custom-gl` only on Android | only Android's GL chain publishes `sys.gammaos.shader.status`; question Q8 |
 | 10 | A custom chain is refused by the device's memory budget, not by Android's GL chain limit of 8 passes | the budget is the real limit on 1 GB devices (10.1) |

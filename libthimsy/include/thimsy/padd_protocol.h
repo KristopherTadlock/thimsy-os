@@ -363,6 +363,9 @@ inline constexpr const char* kSessionRequestKey = "sys.thimsy.session.request";
 
 // The session's request that runs kPadShellKey's command (its PadShell module).
 inline constexpr const char* kPadShellVerb = "pad-shell";
+// The session's banner for Browser Mode's cursor mode, "browser-cursor:on" or ":off" (its Launch module,
+// which knows that a browser is in front).
+inline constexpr const char* kBrowserCursorVerb = "browser-cursor";
 // How long the home Nano still takes a Launch App padd wrote: long enough for a running game to
 // save and close (the stage's ladder) and Nano to come back, short enough that a launch that never
 // came back is not started minutes later by surprise.

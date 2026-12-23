@@ -302,7 +302,7 @@ TEST(PlayerSlots, TheSharedPlayersTable) {
         {"com.retroarch", {16, 0}},            {"org.scummvm.scummvm.debug", {1, 0}},
         {"com.joeysretro.joey64", {4, 4}},     {"org.mupen64plusae.v3.fzurita", {4, 0}},
         {"org.devmiyax.yabasanshioro2", {2, 0}}, {"com.seedlessds.app", {1, 0}},
-        {"emu:joey64-app", {4, 4}},            {"org.ppsspp.ppsspp", {1, 0}},         {"org.scummvm.scummvm", {1, 0}}};
+        {"org.ppsspp.ppsspp", {1, 0}},         {"org.scummvm.scummvm", {1, 0}}};
     for (const auto& w : want) {
         SCOPED_TRACE(w.first);
         b.app(w.first);

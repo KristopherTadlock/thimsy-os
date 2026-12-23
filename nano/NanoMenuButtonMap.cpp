@@ -328,7 +328,8 @@ static bool bmapBuild(NanoBmapUi* ui, const bmap::Context& ctx, const bmap::Devi
     ui->pad = padFor(dev, ui->gp, devTag);
     ui->result = bmap::build(env, ctx, ui->pad, ui->cat);
     if (ctx.kind == bmap::Context::kBrowser) {
-        const bmap::BrowserState bs = bmap::browserState(ui->gp.running, prop("sys.gammaos.bindings.enabled") != "0");
+        const bmap::BrowserState bs = bmap::browserState(ui->gp.running, prop("sys.gammaos.bindings.enabled") != "0",
+                                                          env.paths.browserPadAlways);
         ui->result.browserGreyed = bs != bmap::BrowserState::kActive;
         ui->result.browserHint = bmap::browserHint(bs);
     } else {

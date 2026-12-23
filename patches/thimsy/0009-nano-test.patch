@@ -35371,10 +35371,10 @@ index 00000000000..96b594456fd
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp
 new file mode 100644
-index 00000000000..ce1d4f34186
+index 00000000000..fe68370620c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp
-@@ -0,0 +1,1582 @@
+@@ -0,0 +1,1619 @@
 +// The button map's core (button_map_overlay_plan.md §9.2): the pad model and ABXY Swap (T3), the
 +// context (T4), the trigger rules, the art catalogue and retropad.json, the browser list's drift
 +// guard against gammapad's BrowserMode (T7) and the Button Map Button setting (T8).
@@ -35999,6 +35999,9 @@ index 00000000000..ce1d4f34186
 +    EXPECT_EQ(BrowserState::kNeedsControllerEnable, browserState(false, false));
 +    EXPECT_EQ(BrowserState::kBindingsOff, browserState(true, false));
 +    EXPECT_EQ(BrowserState::kActive, browserState(true, true));
++    // thimsy-padd has no Controller Enable: only Controller Bindings can stop it.
++    EXPECT_EQ(BrowserState::kActive, browserState(false, true, true));
++    EXPECT_EQ(BrowserState::kBindingsOff, browserState(false, false, true));
 +    EXPECT_STREQ("", browserHint(BrowserState::kActive));
 +    EXPECT_NE(std::string::npos, std::string(browserHint(BrowserState::kNeedsControllerEnable)).find("Controller Enable"));
 +}
@@ -36660,6 +36663,40 @@ index 00000000000..ce1d4f34186
 +    bool chord = false;
 +    for (const auto& row : r.rows) chord = chord || row.keys == "Select + L1";
 +    EXPECT_TRUE(chord);
++}
++
++// Linux: thimsy-padd's Browser Mode reads the buttons by position after ABXY Swap, whatever the pad in hand
++// is (Thimsy Gamepad, a pad no spec knows) and with no gammapad running: the rows name the button that does
++// it. X reloads: the left button.
++TEST(ButtonMapBrowser, RowsNameThePositionsPaddReads) {
++    Context ctx;
++    ctx.kind = Context::kBrowser;
++    ctx.browserPkg = "emu:cog";
++    std::map<std::string, std::string> props;
++    ReaderEnv env;
++    env.prop = [&](const std::string& k) { auto it = props.find(k); return it == props.end() ? std::string() : it->second; };
++    env.paths.browserPadAlways = true;
++    DeviceId thimsy, unknown;
++    thimsy.vendor = 0x5448;
++    thimsy.product = 1;
++    unknown.vendor = 0x1234;
++    unknown.product = 0x5678;
++    for (const char* swap : {"0", "1"}) {
++        props["persist.gammaos.gamepad.abxy_swap"] = swap;
++        const bool on = std::string(swap) == "1";
++        const GamepadState gp = gamepadStateFrom(env.prop);
++        ASSERT_EQ(on, gp.swap);
++        for (const DeviceId& d : {thimsy, unknown}) {
++            const PadModel pad = padModelFor(d, {cubeSpec()}, gp);
++            std::map<std::string, std::vector<Phys>> phys;
++            for (const Row& row : build(env, ctx, pad, catalog()).rows) phys[row.consoleName] = row.phys;
++            const auto want = [&](Phys p) { return std::vector<Phys>{on ? swappedPhys(p) : p}; };
++            EXPECT_TRUE(phys["Enter"] == want(Phys::South)) << swap << " " << d.vendor;
++            EXPECT_TRUE(phys["Back"] == want(Phys::East)) << swap << " " << d.vendor;
++            EXPECT_TRUE(phys["Refresh"] == want(Phys::West)) << swap << " " << d.vendor;
++            EXPECT_TRUE(phys["Bookmark this page"] == want(Phys::North)) << swap << " " << d.vendor;
++        }
++    }
 +}
 +
 +// The hotkey combo passes through to the system: its row names the combo chosen, and goes with Off.
@@ -48177,6 +48214,99 @@ index 00000000000..f45c6c86d8c
 +    o.set("b") = Value::makeString("x");
 +    EXPECT_EQ(serialize(o, false), "{\"b\":\"x\",\"a\":2}");
 +}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoKeepRule_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoKeepRule_test.cpp
+new file mode 100644
+index 00000000000..98c791e9d95
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoKeepRule_test.cpp
+@@ -0,0 +1,87 @@
++// NanoKeepRule: Keep Running in Background's package list and what is never kept, read by Nano,
++// thimsy-padd and thimsy-session (CU-GROUP-PARITY-B-1).
++#include <gtest/gtest.h>
++
++#include <map>
++
++#include "NanoKeepRule.h"
++#include "NanoLaunchGuard.h"
++
++using namespace android::keeprule;
++
++namespace {
++
++struct Store {
++    std::map<std::string, std::string> keys;
++    std::string operator()(const std::string& k) const {
++        auto it = keys.find(k);
++        return it == keys.end() ? std::string() : it->second;
++    }
++};
++
++using List = std::vector<std::string>;
++const std::string kBase = kBackgroundPkgsKey;
++
++}  // namespace
++
++TEST(NanoKeepRule, TheListsKeyIsTheOneAppOptionsWrite) {
++    EXPECT_EQ(kBase, "persist.gammaos.nano.background_pkgs");
++}
++
++TEST(NanoKeepRule, AnEmptyStoreIsAnEmptyList) {
++    const Store s;
++    EXPECT_TRUE(listRead(s, kBase).empty());
++    EXPECT_FALSE(listHas(s, kBase, "org.ppsspp.ppsspp"));
++}
++
++TEST(NanoKeepRule, SpacesAndEmptyItemsAreLeftOut) {
++    Store s;
++    s.keys[kBase] = " org.ppsspp.ppsspp ,,\tcom.flycast.emulator\t, ,";
++    EXPECT_EQ(listRead(s, kBase), (List{"org.ppsspp.ppsspp", "com.flycast.emulator"}));
++}
++
++TEST(NanoKeepRule, ContinuationsAreReadUntilAGap) {
++    Store s;
++    s.keys[kBase] = "a.a";
++    s.keys[kBase + "_1"] = "b.b,c.c";
++    s.keys[kBase + "_2"] = "d.d";
++    s.keys[kBase + "_4"] = "after.the.gap";
++    EXPECT_EQ(listRead(s, kBase), (List{"a.a", "b.b", "c.c", "d.d"}));
++    EXPECT_TRUE(listHas(s, kBase, "d.d"));
++    EXPECT_FALSE(listHas(s, kBase, "after.the.gap"));
++}
++
++// An empty base does not end the list: the one answer for Nano's rows, padd's Back hold and the
++// session's park, which had two.
++TEST(NanoKeepRule, AnEmptyBaseStillReadsItsContinuations) {
++    Store s;
++    s.keys[kBase + "_1"] = "org.ppsspp.ppsspp";
++    EXPECT_EQ(listRead(s, kBase), (List{"org.ppsspp.ppsspp"}));
++}
++
++TEST(NanoKeepRule, OnlyAWholeNameIsOnTheList) {
++    Store s;
++    s.keys[kBase] = "org.ppsspp.ppsspp";
++    EXPECT_TRUE(listHas(s, kBase, "org.ppsspp.ppsspp"));
++    EXPECT_FALSE(listHas(s, kBase, "org.ppsspp"));
++    EXPECT_FALSE(listHas(s, kBase, "org.ppsspp.ppsspp2"));
++    EXPECT_FALSE(listHas(s, kBase, ""));
++}
++
++TEST(NanoKeepRule, AStoreThatAnswersEveryKeyEnds) {
++    const auto always = [](const std::string&) { return std::string("x"); };
++    EXPECT_EQ(listRead(always, kBase).size(), static_cast<size_t>(kMaxParts + 1));
++}
++
++TEST(NanoKeepRule, RetroArchAndTheDsPlayerAreNeverKeptInAnyCase) {
++    for (const char* pkg : {"com.retroarch.aarch64", "com.retroarch", "org.RetroArch.dev", "com.dsemu.drastic",
++                            "com.dsemu.DraStic"}) {
++        EXPECT_TRUE(neverKept(pkg)) << pkg;
++        // The launch guard's ESC apps are the same ones: Nano's way home and its launches ask that name.
++        EXPECT_TRUE(nanolaunchguard::isEscApp(pkg)) << pkg;
++    }
++    for (const char* pkg : {"org.ppsspp.ppsspp", "emu:portmaster-gui", "com.flycast.emulator", ""}) {
++        EXPECT_FALSE(neverKept(pkg)) << pkg;
++        EXPECT_FALSE(nanolaunchguard::isEscApp(pkg)) << pkg;
++    }
++}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoLaunchDisk_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLaunchDisk_test.cpp
 new file mode 100644
 index 00000000000..24d1e4060bf
@@ -53314,10 +53444,10 @@ index 00000000000..59568ea147e
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoOrientToken_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoOrientToken_test.cpp
 new file mode 100644
-index 00000000000..3fd9b234a39
+index 00000000000..ccb8d11b3f8
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoOrientToken_test.cpp
-@@ -0,0 +1,160 @@
+@@ -0,0 +1,171 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -53464,6 +53594,17 @@ index 00000000000..3fd9b234a39
 +    // Every other token ignores the sensor.
 +    for (const char* token : {"landscape", "rev_landscape", "portrait", "rev_portrait", "none", "", "x"})
 +        EXPECT_EQ(ot::turnFor(token, 90), ot::turnFor(token)) << token;
++}
++
++TEST(OrientToken, GameTurn) {
++    EXPECT_EQ(ot::gameTurn(0, "landscape", 0), 0);
++    EXPECT_EQ(ot::gameTurn(90, "landscape", 0), 90);
++    EXPECT_EQ(ot::gameTurn(90, "portrait", 90), 0);         // only Auto reads the sensor
++    EXPECT_EQ(ot::gameTurn(270, "rev_landscape", 0), 90);   // past a whole turn
++    EXPECT_EQ(ot::gameTurn(270, "auto", 180), 90);
++    EXPECT_EQ(ot::gameTurn(90, "auto", 45), 90);            // no turn of the four: Landscape
++    EXPECT_EQ(ot::gameTurn(45, "portrait", 0), 270);        // a panel turned by none of the four: unturned
++    EXPECT_EQ(ot::gameTurn(-90, "landscape", 0), 0);
 +}
 +
 +TEST(OrientToken, ParseApps) {

@@ -86,7 +86,7 @@ std::string seedlessDataDir();
 // root and relabels with restorecon). Linux's: SeedlessDS only (the one DS app with a Linux
 // definition), its definition's config.home as seedlessData, its versionCode from
 // /usr/share/seedlessds/prefs-version, the size of the output the game runs on (no Dual Screen),
-// the launcher's running emulators and a plain-file Io (platform/linux/DsLayoutPlaces.cpp). The
+// the launcher's running emulators and the shared file Io (NanoDsLayoutIo.h) (platform/linux/DsLayoutPlaces.cpp). The
 // host's: nothing (no Io).
 void dsLayoutPlaces(const std::string& pkg, android::nanodsl::Places* p);
 

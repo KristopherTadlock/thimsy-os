@@ -6,29 +6,105 @@ Subject: [PATCH] 0004 tabs: tab list, restore, discard, tab bar, multi-view
 
 SPDX-License-Identifier: MIT
 ---
- core/cog-browser.c                      |   8 +
- core/cog-browser.h                      |   1 +
- core/cog-shell.c                        |  11 +
- core/cog-shell.h                        |   3 +
- core/cog-tabs.c                         | 323 ++++++++++++++++++++++
- core/cog-tabs.h                         |  54 ++++
- core/meson.build                        |   2 +
- launcher/cog-launcher.c                 | 352 +++++++++++++++++++++++-
- platform/common/cog-gl-utils.c          | 168 +++++++++++
- platform/common/cog-gl-utils.h          |   8 +
- platform/common/meson.build             |   3 +
- platform/drm/cog-drm-gles-renderer.c    |  83 +++++-
- platform/drm/cog-drm-modeset-renderer.c |  64 ++++-
- platform/drm/cog-platform-drm.c         |  31 ++-
- 14 files changed, 1075 insertions(+), 36 deletions(-)
+ core/cog-browser.c                      |   77 +++++
+ core/cog-browser.h                      |   21 +
+ core/cog-shell.c                        |   11 +
+ core/cog-shell.h                        |    3 
+ core/cog-tabs.c                         |  380 +++++++++++++++++++++++++++
+ core/cog-tabs.h                         |   67 +++++
+ core/meson.build                        |    2 
+ launcher/cog-launcher.c                 |  441 ++++++++++++++++++++++++++++++-
+ platform/common/cog-gl-utils.c          |  168 ++++++++++++
+ platform/common/cog-gl-utils.h          |    8 +
+ platform/common/meson.build             |    3 
+ platform/drm/cog-drm-gles-renderer.c    |  118 ++++++++
+ platform/drm/cog-drm-modeset-renderer.c |  134 ++++++++-
+ platform/drm/cog-platform-drm.c         |   46 ++-
+ 14 files changed, 1434 insertions(+), 45 deletions(-)
  create mode 100644 core/cog-tabs.c
  create mode 100644 core/cog-tabs.h
 
 diff --git a/core/cog-browser.c b/core/cog-browser.c
-index 8f154e6..27945b7 100644
+index 8f154e6..bbed801 100644
 --- a/core/cog-browser.c
 +++ b/core/cog-browser.c
-@@ -146,6 +146,14 @@ cog_browser_tab_bar_text(gboolean *visible)
+@@ -113,6 +113,75 @@ cog_browser_active_backend(void)
+     return s_active_backend;
+ }
+ 
++typedef struct {
++    void *frames;
++    void *backend;
++    CogBrowserFramesGone gone;
++    void *data;
++} FramesEntry;
++
++static GList *s_frames; /* FramesEntry* */
++
++void
++cog_browser_frames_add(void *frames, void *backend, CogBrowserFramesGone gone, void *data)
++{
++    FramesEntry *entry = g_new0(FramesEntry, 1);
++    entry->frames = frames;
++    entry->backend = backend;
++    entry->gone = gone;
++    entry->data = data;
++    s_frames = g_list_prepend(s_frames, entry);
++}
++
++void
++cog_browser_frames_remove(void *frames)
++{
++    for (GList *item = s_frames; item; item = item->next) {
++        FramesEntry *entry = item->data;
++        if (entry->frames != frames)
++            continue;
++        s_frames = g_list_delete_link(s_frames, item);
++        if (s_active_backend == entry->backend)
++            s_active_backend = NULL;
++        if (entry->gone)
++            entry->gone(entry->data);
++        g_free(entry);
++        return;
++    }
++}
++
++void *
++cog_browser_active_frames(void)
++{
++    for (GList *item = s_frames; item && s_active_backend; item = item->next) {
++        FramesEntry *entry = item->data;
++        if (entry->backend == s_active_backend)
++            return entry->data;
++    }
++    return NULL;
++}
++
++void
++cog_browser_flip_start(CogBrowserFlip *flip, void *frames)
++{
++    flip->frames = frames;
++    flip->pending = TRUE;
++}
++
++void *
++cog_browser_flip_done(CogBrowserFlip *flip)
++{
++    flip->pending = FALSE;
++    return g_steal_pointer(&flip->frames);
++}
++
++void
++cog_browser_flip_forget(CogBrowserFlip *flip, void *frames)
++{
++    if (flip->frames == frames)
++        flip->frames = NULL;
++}
++
+ static char *s_tab_bar_text;
+ static gint64 s_tab_bar_until;
+ static gboolean s_tab_bar_peek;
+@@ -146,6 +215,14 @@ cog_browser_tab_bar_text(gboolean *visible)
      return s_tab_bar_text ? s_tab_bar_text : "";
  }
  
@@ -44,10 +120,35 @@ index 8f154e6..27945b7 100644
  cog_browser_tab_bar_version(void)
  {
 diff --git a/core/cog-browser.h b/core/cog-browser.h
-index f165f4c..e45d9ce 100644
+index 22e4e65..637d96d 100644
 --- a/core/cog-browser.h
 +++ b/core/cog-browser.h
-@@ -40,6 +40,7 @@ void *cog_browser_active_backend(void);
+@@ -35,11 +35,32 @@ char *cog_browser_search_url(const char *query, const char *search_template);
+ void cog_browser_set_active_backend(void *backend);
+ void *cog_browser_active_backend(void);
+ 
++/* The views' frames (each view's exportable, opaque here): a renderer adds the
++ * one it makes for a view with what lets it forget it, and the platform removes
++ * it before it is destroyed. Removing calls gone(data) once, and the active
++ * backend is none when it was that view's. */
++typedef void (*CogBrowserFramesGone)(void *data);
++void cog_browser_frames_add(void *frames, void *backend, CogBrowserFramesGone gone, void *data);
++void cog_browser_frames_remove(void *frames);
++/* The data added with the active view's frames; NULL without one. */
++void *cog_browser_active_frames(void);
++
++/* The one page flip a screen takes at a time, and the view whose frame it
++ * shows: that view is told when it is done, unless it went meanwhile. */
++typedef struct {
++    void *frames;
++    gboolean pending;
++} CogBrowserFlip;
++void cog_browser_flip_start(CogBrowserFlip *flip, void *frames);
++void *cog_browser_flip_done(CogBrowserFlip *flip); /* whom to tell, or NULL */
++void cog_browser_flip_forget(CogBrowserFlip *flip, void *frames);
++
+ /* The tab bar the GLES renderer draws: text, shown until a monotonic time
+  * (microseconds) or while peek is held. Version bumps on every change. */
  void cog_browser_tab_bar_show(const char *text, gint64 show_us);
  void cog_browser_tab_bar_peek(gboolean held);
  const char *cog_browser_tab_bar_text(gboolean *visible);
@@ -93,10 +194,10 @@ index f3dd793..447fee3 100644
  gboolean          cog_shell_is_automated(CogShell *shell);
 diff --git a/core/cog-tabs.c b/core/cog-tabs.c
 new file mode 100644
-index 0000000..461f266
+index 0000000..4d0aee4
 --- /dev/null
 +++ b/core/cog-tabs.c
-@@ -0,0 +1,323 @@
+@@ -0,0 +1,380 @@
 +/* SPDX-License-Identifier: MIT
 + * Copyright (c) 2026 Thimsy OS contributors
 + */
@@ -151,10 +252,65 @@ index 0000000..461f266
 +    return tabs->current >= 0 ? cog_tabs_at(tabs, (guint) tabs->current) : NULL;
 +}
 +
++CogTab *
++cog_tabs_by_id(CogTabs *tabs, guint64 id)
++{
++    for (guint i = 0; i < tabs->tabs->len; i++) {
++        CogTab *tab = cog_tabs_at(tabs, i);
++        if (tab->id == id)
++            return tab;
++    }
++    return NULL;
++}
++
++void
++cog_tab_set_uri(CogTab *tab, const char *uri)
++{
++    char *copy = g_strdup(uri);
++    g_free(tab->uri);
++    tab->uri = copy;
++    tab->scroll_y = 0;
++    tab->restoring = 0;
++}
++
++void
++cog_tab_restore(CogTab *tab)
++{
++    tab->restoring = tab->scroll_y > 0 ? 1 : 0;
++}
++
++void
++cog_tab_load_started(CogTab *tab)
++{
++    if (tab->restoring == 1) {
++        tab->restoring = 2; /* the load the restore asked for */
++        return;
++    }
++    tab->restoring = 0;
++    tab->scroll_y = 0;
++}
++
++double
++cog_tab_load_finished(CogTab *tab)
++{
++    if (tab->restoring != 2)
++        return 0;
++    tab->restoring = 0;
++    return tab->scroll_y;
++}
++
++void
++cog_tab_scrolled(CogTab *tab, double y)
++{
++    if (!tab->restoring && y >= 0 && y < 1e9)
++        tab->scroll_y = y;
++}
++
 +static CogTab *
-+tab_new(const char *uri, const char *title, gboolean loaded)
++tab_new(CogTabs *tabs, const char *uri, const char *title, gboolean loaded)
 +{
 +    CogTab *tab = g_new0(CogTab, 1);
++    tab->id = ++tabs->seq;
 +    tab->uri = g_strdup(uri ? uri : "about:blank");
 +    tab->title = g_strdup(title ? title : "");
 +    tab->loaded = loaded;
@@ -167,7 +323,7 @@ index 0000000..461f266
 +    guint limit = tabs->low_memory ? 1 : COG_BROWSER_MAX_TABS;
 +    if (tabs->tabs->len >= limit)
 +        return -1;
-+    g_ptr_array_add(tabs->tabs, tab_new(uri, title, loaded));
++    g_ptr_array_add(tabs->tabs, tab_new(tabs, uri, title, loaded));
 +    if (tabs->current < 0)
 +        tabs->current = 0;
 +    return (int) tabs->tabs->len - 1;
@@ -180,7 +336,7 @@ index 0000000..461f266
 +    if (tabs->tabs->len >= limit)
 +        return -1;
 +    guint at = tabs->current >= 0 ? (guint) tabs->current + 1 : tabs->tabs->len;
-+    g_ptr_array_insert(tabs->tabs, (gint) at, tab_new(uri, title, TRUE));
++    g_ptr_array_insert(tabs->tabs, (gint) at, tab_new(tabs, uri, title, TRUE));
 +    tabs->current = (int) at;
 +    cog_tabs_touch(tabs, at);
 +    return (int) at;
@@ -326,7 +482,9 @@ index 0000000..461f266
 +        append_json_string(out, tab->uri);
 +        g_string_append(out, ",\"title\":");
 +        append_json_string(out, tab->title);
-+        g_string_append_printf(out, ",\"scroll\":%.1f}", tab->scroll_y);
++        char scroll[G_ASCII_DTOSTR_BUF_SIZE]; /* a point in every language */
++        g_ascii_formatd(scroll, sizeof scroll, "%.1f", tab->scroll_y);
++        g_string_append_printf(out, ",\"scroll\":%s}", scroll);
 +    }
 +    g_string_append(out, "]}");
 +    return g_string_free(out, FALSE);
@@ -422,10 +580,10 @@ index 0000000..461f266
 +}
 diff --git a/core/cog-tabs.h b/core/cog-tabs.h
 new file mode 100644
-index 0000000..c57882f
+index 0000000..ad627d7
 --- /dev/null
 +++ b/core/cog-tabs.h
-@@ -0,0 +1,54 @@
+@@ -0,0 +1,67 @@
 +/* SPDX-License-Identifier: MIT
 + * Copyright (c) 2026 Thimsy OS contributors
 + *
@@ -443,8 +601,10 @@ index 0000000..c57882f
 +    char *uri;
 +    char *title;
 +    double scroll_y;
++    int restoring; /* a kept scroll_y the next load puts back (cog_tab_restore) */
 +    gboolean loaded;
 +    guint64 last_shown;
++    guint64 id; /* the same for as long as the tab is open */
 +} CogTab;
 +
 +typedef struct {
@@ -459,6 +619,17 @@ index 0000000..c57882f
 +guint cog_tabs_count(const CogTabs *tabs);
 +CogTab *cog_tabs_at(CogTabs *tabs, guint index);
 +CogTab *cog_tabs_current(CogTabs *tabs);
++CogTab *cog_tabs_by_id(CogTabs *tabs, guint64 id); /* NULL once closed */
++/* Another page for the tab: it starts at its top. */
++void cog_tab_set_uri(CogTab *tab, const char *uri);
++/* The scroll position. A tab loaded again for a kept address: restore before
++ * the load, whose end (load_finished) gives the position to go back to, once; 0
++ * for none. Any other load that starts is another page's, at its top. scrolled
++ * takes what the page answered, but not from one still on its way back. */
++void cog_tab_restore(CogTab *tab);
++void cog_tab_load_started(CogTab *tab);
++double cog_tab_load_finished(CogTab *tab);
++void cog_tab_scrolled(CogTab *tab, double y);
 +/* Open beside the current tab and make it current; -1 at the limit (or
 + * low-memory with a tab already: the caller loads in the current tab). */
 +int cog_tabs_open(CogTabs *tabs, const char *uri, const char *title);
@@ -504,7 +675,7 @@ diff --git a/launcher/cog-launcher.c b/launcher/cog-launcher.c
 index 849f8e9..88834a2 100644
 --- a/launcher/cog-launcher.c
 +++ b/launcher/cog-launcher.c
-@@ -124,10 +124,22 @@ struct _CogLauncher {
+@@ -124,10 +124,24 @@ struct _CogLauncher {
  
      guint sigint_source;
      guint sigterm_source;
@@ -514,6 +685,7 @@ index 849f8e9..88834a2 100644
 +    GPtrArray *tab_views; /* WebKitWebView* or NULL (discarded), owned refs */
 +    char *pending_uri;
 +    guint mem_poll_source;
++    guint quit_source; /* quitting, once the page has said how far it is scrolled */
  };
  
  G_DEFINE_TYPE(CogLauncher, cog_launcher, G_TYPE_APPLICATION)
@@ -523,11 +695,12 @@ index 849f8e9..88834a2 100644
 +static void tabs_close_current(CogLauncher *self);
 +static void tabs_new(CogLauncher *self, const char *uri);
 +static void tabs_save(CogLauncher *self);
++static void tabs_quit(CogLauncher *self);
 +
  static void
  on_action_quit(G_GNUC_UNUSED GAction *action, G_GNUC_UNUSED GVariant *param, CogLauncher *launcher)
  {
-@@ -248,12 +260,13 @@ on_action_browser_back(G_GNUC_UNUSED GAction *action, G_GNUC_UNUSED GVariant *pa
+@@ -248,12 +262,12 @@ on_action_browser_back(G_GNUC_UNUSED GAction *action, G_GNUC_UNUSED GVariant *pa
      if (webkit_web_view_can_go_back(view))
          webkit_web_view_go_back(view);
      else
@@ -538,11 +711,11 @@ index 849f8e9..88834a2 100644
  static gboolean
  on_signal_quit(CogLauncher *launcher)
  {
-+    tabs_save(launcher);
-     g_application_quit(G_APPLICATION(launcher));
+-    g_application_quit(G_APPLICATION(launcher));
++    tabs_quit(launcher);
      return G_SOURCE_CONTINUE;
  }
-@@ -274,6 +287,7 @@ on_notify_web_view(CogShell *shell, GParamSpec *arg G_GNUC_UNUSED, CogLauncher *
+@@ -274,6 +288,7 @@ on_notify_web_view(CogShell *shell, GParamSpec *arg G_GNUC_UNUSED, CogLauncher *
  {
      WebKitWebView *web_view = cog_shell_get_web_view(shell);
  
@@ -550,7 +723,7 @@ index 849f8e9..88834a2 100644
      g_signal_connect(web_view, "permission-request", G_CALLBACK(on_permission_request), launcher);
  }
  
-@@ -301,7 +315,11 @@ cog_launcher_open(GApplication *application, GFile **files, int n_files, const c
+@@ -301,7 +316,11 @@ cog_launcher_open(GApplication *application, GFile **files, int n_files, const c
          g_warning("Requested opening %i files, opening only the first one", n_files);
  
      g_autofree char *uri = g_file_get_uri(files[0]);
@@ -563,7 +736,7 @@ index 849f8e9..88834a2 100644
  }
  
  static CogPlatform *
-@@ -470,17 +488,322 @@ cog_browser_im_context_init(CogBrowserImContext *self)
+@@ -470,17 +489,408 @@ cog_browser_im_context_init(CogBrowserImContext *self)
      (void) self;
  }
  
@@ -626,14 +799,31 @@ index 849f8e9..88834a2 100644
 +    g_array_free(indices, TRUE);
 +}
 +
-+static void
-+on_tab_load_finished(WebKitWebView *view, WebKitLoadEvent event, gpointer data)
++static int
++tab_index_of(CogLauncher *self, WebKitWebView *view)
 +{
++    for (guint i = 0; i < self->tab_views->len; i++)
++        if (g_ptr_array_index(self->tab_views, i) == view)
++            return (int) i;
++    return -1;
++}
++
++static void
++on_tab_load_changed(WebKitWebView *view, WebKitLoadEvent event, CogLauncher *self)
++{
++    int index = tab_index_of(self, view);
++    CogTab *tab = index >= 0 ? cog_tabs_at(self->tabs, (guint) index) : NULL;
++    if (!tab)
++        return;
++    if (event == WEBKIT_LOAD_STARTED)
++        cog_tab_load_started(tab);
 +    if (event != WEBKIT_LOAD_FINISHED)
 +        return;
-+    double scroll = GPOINTER_TO_SIZE(data) / 10.0;
++    double scroll = cog_tab_load_finished(tab);
 +    if (scroll > 0) {
-+        g_autofree char *js = g_strdup_printf("window.scrollTo(0, %.1f)", scroll);
++        char number[G_ASCII_DTOSTR_BUF_SIZE];
++        g_autofree char *js = g_strdup_printf("window.scrollTo(0, %s)",
++                                              g_ascii_formatd(number, sizeof number, "%.1f", scroll));
 +        webkit_web_view_evaluate_javascript(view, js, -1, NULL, NULL, NULL, NULL, NULL);
 +    }
 +}
@@ -641,9 +831,80 @@ index 849f8e9..88834a2 100644
 +static void
 +on_tab_notify(WebKitWebView *view, GParamSpec *pspec G_GNUC_UNUSED, CogLauncher *self)
 +{
-+    for (guint i = 0; i < self->tab_views->len; i++)
-+        if (g_ptr_array_index(self->tab_views, i) == view)
-+            tab_sync(self, i);
++    int index = tab_index_of(self, view);
++    if (index >= 0)
++        tab_sync(self, (guint) index);
++}
++
++/* Every tab's view, the first one too: before its first load. */
++static void
++tab_watch_view(CogLauncher *self, WebKitWebView *view)
++{
++    g_signal_connect(view, "notify::uri", G_CALLBACK(on_tab_notify), self);
++    g_signal_connect(view, "notify::title", G_CALLBACK(on_tab_notify), self);
++    g_signal_connect(view, "load-changed", G_CALLBACK(on_tab_load_changed), self);
++}
++
++/* How far a page is scrolled only the page knows: it is asked as its tab is
++ * left and as the browser quits, and the answer kept by the tab's id, since the
++ * view may be gone by then. */
++typedef struct {
++    CogLauncher *launcher;
++    guint64 tab;
++    gboolean quit;
++} ScrollQuestion;
++
++static gboolean
++tabs_quit_now(gpointer data)
++{
++    CogLauncher *self = data;
++    self->quit_source = 0;
++    tabs_save(self);
++    g_application_quit(G_APPLICATION(self));
++    return G_SOURCE_REMOVE;
++}
++
++static void
++on_scroll_answer(GObject *view, GAsyncResult *result, gpointer data)
++{
++    g_autofree ScrollQuestion *question = data;
++    CogLauncher *self = question->launcher;
++    JSCValue *value = webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(view), result, NULL);
++    CogTab *tab = cog_tabs_by_id(self->tabs, question->tab);
++    if (tab && value && jsc_value_is_number(value))
++        cog_tab_scrolled(tab, jsc_value_to_double(value));
++    g_clear_object(&value);
++    if (question->quit && self->quit_source) {
++        g_source_remove(self->quit_source);
++        tabs_quit_now(self);
++    }
++    g_object_unref(self);
++}
++
++static gboolean
++tabs_ask_scroll(CogLauncher *self, WebKitWebView *view, gboolean quit)
++{
++    int index = view ? tab_index_of(self, view) : -1;
++    if (index < 0)
++        return FALSE;
++    ScrollQuestion *question = g_new0(ScrollQuestion, 1);
++    question->launcher = g_object_ref(self);
++    question->tab = cog_tabs_at(self->tabs, (guint) index)->id;
++    question->quit = quit;
++    webkit_web_view_evaluate_javascript(view, "window.scrollY", -1, NULL, NULL, NULL, on_scroll_answer, question);
++    return TRUE;
++}
++
++/* The end by a signal (Close Game): the page is asked first, and has 300 ms. */
++static void
++tabs_quit(CogLauncher *self)
++{
++    if (self->quit_source)
++        return;
++    if (self->tabs && tabs_ask_scroll(self, cog_shell_get_web_view(self->shell), TRUE))
++        self->quit_source = g_timeout_add(300, tabs_quit_now, self);
++    else
++        tabs_quit_now(self);
 +}
 +
 +static WebKitWebView *
@@ -655,10 +916,8 @@ index 849f8e9..88834a2 100644
 +    CogTab *tab = cog_tabs_at(self->tabs, index);
 +    view = create_web_view(self);
 +    g_ptr_array_index(self->tab_views, index) = view;
-+    g_signal_connect(view, "notify::uri", G_CALLBACK(on_tab_notify), self);
-+    g_signal_connect(view, "notify::title", G_CALLBACK(on_tab_notify), self);
-+    g_signal_connect(view, "load-changed", G_CALLBACK(on_tab_load_finished),
-+                     GSIZE_TO_POINTER((gsize) (tab->scroll_y * 10)));
++    tab_watch_view(self, view);
++    cog_tab_restore(tab);
 +    webkit_web_view_load_uri(view, tab->uri);
 +    return view;
 +}
@@ -669,6 +928,9 @@ index 849f8e9..88834a2 100644
 +    if (!self->tabs || !cog_tabs_set_current(self->tabs, index))
 +        return;
 +    WebKitWebView *view = tab_ensure_view(self, index);
++    WebKitWebView *left = cog_shell_get_web_view(self->shell);
++    if (left != view)
++        tabs_ask_scroll(self, left, FALSE);
 +    for (guint i = 0; i < self->tab_views->len; i++) {
 +        WebKitWebView *other = g_ptr_array_index(self->tab_views, i);
 +        if (!other)
@@ -772,6 +1034,7 @@ index 849f8e9..88834a2 100644
 +    self->tabs = cog_tabs_new(cog_browser_low_memory());
 +    self->tab_views = g_ptr_array_new();
 +    WebKitWebView *first = cog_shell_get_web_view(self->shell);
++    tab_watch_view(self, first);
 +    g_autofree char *path = tabs_file_path();
 +    g_autofree char *json = NULL;
 +    gboolean restored = g_file_get_contents(path, &json, NULL, NULL) && cog_tabs_parse(self->tabs, json);
@@ -786,9 +1049,7 @@ index 849f8e9..88834a2 100644
 +            int index = cog_tabs_open(self->tabs, self->pending_uri, "");
 +            if (index < 0) { /* at the limit: the current tab takes it */
 +                index = self->tabs->current;
-+                CogTab *tab = cog_tabs_at(self->tabs, (guint) index);
-+                g_free(tab->uri);
-+                tab->uri = g_strdup(self->pending_uri);
++                cog_tab_set_uri(cog_tabs_at(self->tabs, (guint) index), self->pending_uri);
 +                g_ptr_array_index(self->tab_views, index) = g_object_ref(first);
 +            } else {
 +                g_ptr_array_insert(self->tab_views, index, g_object_ref(first));
@@ -798,11 +1059,8 @@ index 849f8e9..88834a2 100644
 +        } else {
 +            if (!restored)
 +                cog_tabs_append(self->tabs, self->pending_uri, "", TRUE);
-+            else {
-+                CogTab *tab = cog_tabs_current(self->tabs);
-+                g_free(tab->uri);
-+                tab->uri = g_strdup(self->pending_uri);
-+            }
++            else
++                cog_tab_set_uri(cog_tabs_current(self->tabs), self->pending_uri);
 +            g_ptr_array_add(self->tab_views, g_object_ref(first));
 +            webkit_web_view_load_uri(first, self->pending_uri);
 +            tabs_show(self, (guint) self->tabs->current);
@@ -812,6 +1070,7 @@ index 849f8e9..88834a2 100644
 +            g_ptr_array_add(self->tab_views, NULL);
 +        guint current = (guint) self->tabs->current;
 +        g_ptr_array_index(self->tab_views, current) = g_object_ref(first);
++        cog_tab_restore(cog_tabs_current(self->tabs));
 +        webkit_web_view_load_uri(first, cog_tabs_current(self->tabs)->uri);
 +        tabs_show(self, current);
 +    } else {
@@ -889,7 +1148,7 @@ index 849f8e9..88834a2 100644
  
      WebKitWebContext *web_context = cog_shell_get_web_context(shell);
  
-@@ -577,12 +900,18 @@ cog_launcher_create_view(CogLauncher *self, CogShell *shell)
+@@ -577,12 +987,18 @@ cog_launcher_create_view(CogLauncher *self, CogShell *shell)
      cog_web_view_connect_default_progress_handlers(web_view);
      cog_web_view_connect_default_error_handlers(web_view);
  
@@ -911,7 +1170,7 @@ index 849f8e9..88834a2 100644
  static void
  cog_launcher_startup(GApplication *application)
  {
-@@ -626,6 +955,7 @@ cog_launcher_startup(GApplication *application)
+@@ -626,6 +1042,7 @@ cog_launcher_startup(GApplication *application)
      g_object_set(self->shell, "device-scale-factor", s_options.device_scale_factor, NULL);
  
      cog_shell_startup(self->shell);
@@ -919,7 +1178,7 @@ index 849f8e9..88834a2 100644
  
      if (s_options.handler_map) {
          GHashTableIter i;
-@@ -671,6 +1001,7 @@ cog_launcher_activate(GApplication *application)
+@@ -671,6 +1088,7 @@ cog_launcher_activate(GApplication *application)
  static void
  cog_launcher_shutdown(GApplication *application)
  {
@@ -927,7 +1186,7 @@ index 849f8e9..88834a2 100644
      cog_shell_shutdown(cog_launcher_get_shell(COG_LAUNCHER(application)));
  
      G_APPLICATION_CLASS(cog_launcher_parent_class)->shutdown(application);
-@@ -1489,6 +1820,11 @@ cog_launcher_constructed(GObject *object)
+@@ -1489,6 +1907,11 @@ cog_launcher_constructed(GObject *object)
      cog_launcher_add_action(launcher, "browser-forward", on_action_next, NULL);
      cog_launcher_add_action(launcher, "browser-reload", on_action_reload, NULL);
      cog_launcher_add_action(launcher, "browser-address", on_action_browser_address, NULL);
@@ -1170,22 +1429,23 @@ index 8b86bc3..ef17f1b 100644
  
      struct wpe_view_backend_exportable_fdo *exportable;
 +    GList *exportables; /* ExportableData*, one per tab view */
-+    struct wpe_view_backend_exportable_fdo *flipping;
++    CogBrowserFlip flip;
 +    guint tab_bar_source;
 +    unsigned tab_bar_seen_version;
 +    gboolean tab_bar_seen_visible;
  
      drmEventContext drm_context;
      unsigned        drm_fd_source;
-@@ -65,10 +70,35 @@ typedef struct {
+@@ -65,10 +70,65 @@ typedef struct {
      } connector_props, crtc_props, plane_props;
  } CogDrmGlesRenderer;
  
 +static void cog_drm_gles_renderer_transformed_logical_size(const CogDrmGlesRenderer *,
 +                                                           uint32_t *, uint32_t *);
 +
++/* A view's frames: the view's, not the renderer's, which may go first. */
 +typedef struct {
-+    CogDrmGlesRenderer *renderer;
++    CogDrmGlesRenderer *renderer; /* NULL once it went */
 +    struct wpe_view_backend_exportable_fdo *exportable;
 +} ExportableData;
 +
@@ -1197,6 +1457,32 @@ index 8b86bc3..ef17f1b 100644
 +           wpe_view_backend_exportable_fdo_get_view_backend(data->exportable) == active;
 +}
 +
++/* The view is closed or discarded, its exportable about to be destroyed. */
++static void
++exportable_gone(void *data)
++{
++    ExportableData *gone = data;
++    CogDrmGlesRenderer *self = gone->renderer;
++    if (self) {
++        self->exportables = g_list_remove(self->exportables, gone);
++        cog_browser_flip_forget(&self->flip, gone->exportable);
++        if (self->exportable == gone->exportable)
++            self->exportable = NULL;
++    }
++    g_free(gone);
++}
++
++/* The screen takes one flip at a time (EBUSY): the last tab's, still on its
++ * way, ends before the first frame of the next one is shown. */
++static void
++finish_pending_flip(CogDrmGlesRenderer *self)
++{
++    GPollFD events = {.fd = gbm_device_get_fd(self->gbm_device), .events = G_IO_IN};
++    while (self->flip.pending && g_poll(&events, 1, 100) > 0 && !drmHandleEvent(events.fd, &self->drm_context))
++        continue;
++    self->flip.pending = FALSE;
++}
++
  static void
  cog_drm_gles_renderer_handle_egl_image(void *data, struct wpe_fdo_egl_exported_image *image)
  {
@@ -1204,17 +1490,20 @@ index 8b86bc3..ef17f1b 100644
 +    ExportableData *exportable_data = data;
 +    CogDrmGlesRenderer *self = exportable_data->renderer;
 +
-+    /* Background tabs are hidden; release their frames without painting or
-+     * completing, so WebKit throttles them until they are shown again. */
-+    if (!exportable_is_active(exportable_data)) {
++    /* A background tab's frame is not painted, but it is completed: WebKit draws
++     * no other until it is told so, and an animated page would stand still when
++     * it is shown again. Being hidden is what keeps such a view from drawing. */
++    if (!self || !exportable_is_active(exportable_data)) {
 +        wpe_view_backend_exportable_fdo_egl_dispatch_release_exported_image(exportable_data->exportable, image);
++        wpe_view_backend_exportable_fdo_dispatch_frame_complete(exportable_data->exportable);
 +        return;
 +    }
++    finish_pending_flip(self);
 +    self->exportable = exportable_data->exportable;
  
      if (!eglMakeCurrent(self->egl_display, self->egl_surface, self->egl_surface, self->egl_context)) {
          g_critical("%s: Cannot activate EGL context for rendering (%#04x)", __func__, eglGetError());
-@@ -80,13 +110,20 @@ cog_drm_gles_renderer_handle_egl_image(void *data, struct wpe_fdo_egl_exported_i
+@@ -80,13 +140,20 @@ cog_drm_gles_renderer_handle_egl_image(void *data, struct wpe_fdo_egl_exported_i
      glClear(GL_COLOR_BUFFER_BIT);
  
      cog_gl_renderer_paint(&self->gl_render, wpe_fdo_egl_exported_image_get_egl_image(image), self->rotation);
@@ -1236,25 +1525,27 @@ index 8b86bc3..ef17f1b 100644
  
      int drm_fd = gbm_device_get_fd(self->gbm_device);
  
-@@ -140,6 +177,7 @@ cog_drm_gles_renderer_handle_egl_image(void *data, struct wpe_fdo_egl_exported_i
+@@ -140,6 +207,8 @@ cog_drm_gles_renderer_handle_egl_image(void *data, struct wpe_fdo_egl_exported_i
      }
  
      self->next_bo = bo;
-+    self->flipping = exportable_data->exportable;
++    cog_browser_flip_start(&self->flip, exportable_data->exportable);
  
      if (drmModePageFlip(drm_fd, self->crtc_id, fb_id, DRM_MODE_PAGE_FLIP_EVENT, self)) {
++        self->flip = (CogBrowserFlip){0}; /* no flip, so no event */
          g_warning("%s: Cannot schedule page flip (%s)", __func__, g_strerror(errno));
-@@ -159,7 +197,8 @@ cog_drm_gles_renderer_handle_page_flip(int fd, unsigned frame, unsigned sec, uns
+@@ -159,7 +228,9 @@ cog_drm_gles_renderer_handle_page_flip(int fd, unsigned frame, unsigned sec, uns
      }
      self->current_bo = g_steal_pointer(&self->next_bo);
  
 -    wpe_view_backend_exportable_fdo_dispatch_frame_complete(self->exportable);
-+    if (self->flipping)
-+        wpe_view_backend_exportable_fdo_dispatch_frame_complete(self->flipping);
++    struct wpe_view_backend_exportable_fdo *flipped = cog_browser_flip_done(&self->flip);
++    if (flipped)
++        wpe_view_backend_exportable_fdo_dispatch_frame_complete(flipped);
  }
  
  static gboolean
-@@ -176,6 +215,25 @@ cog_drm_gles_renderer_dispatch_drm_events(int fd, GIOCondition condition, void *
+@@ -176,6 +247,25 @@ cog_drm_gles_renderer_dispatch_drm_events(int fd, GIOCondition condition, void *
      return G_SOURCE_CONTINUE;
  }
  
@@ -1266,13 +1557,13 @@ index 8b86bc3..ef17f1b 100644
 +    CogDrmGlesRenderer *self = data;
 +    gboolean visible = cog_browser_tab_bar_visible();
 +    unsigned version = cog_browser_tab_bar_version();
-+    if ((visible != self->tab_bar_seen_visible || (visible && version != self->tab_bar_seen_version)) &&
-+        self->exportable) {
++    ExportableData *active = cog_browser_active_frames();
++    if ((visible != self->tab_bar_seen_visible || (visible && version != self->tab_bar_seen_version)) && active) {
 +        uint32_t width, height;
 +        cog_drm_gles_renderer_transformed_logical_size(self, &width, &height);
-+        wpe_view_backend_dispatch_set_size(wpe_view_backend_exportable_fdo_get_view_backend(self->exportable),
++        wpe_view_backend_dispatch_set_size(wpe_view_backend_exportable_fdo_get_view_backend(active->exportable),
 +                                           width, height);
-+        wpe_view_backend_exportable_fdo_dispatch_frame_complete(self->exportable);
++        wpe_view_backend_exportable_fdo_dispatch_frame_complete(active->exportable);
 +    }
 +    return G_SOURCE_CONTINUE;
 +}
@@ -1280,7 +1571,7 @@ index 8b86bc3..ef17f1b 100644
  static bool
  cog_drm_gles_renderer_initialize(CogDrmRenderer *renderer, GError **error)
  {
-@@ -307,6 +365,7 @@ cog_drm_gles_renderer_initialize(CogDrmRenderer *renderer, GError **error)
+@@ -307,6 +397,7 @@ cog_drm_gles_renderer_initialize(CogDrmRenderer *renderer, GError **error)
  
      self->drm_fd_source =
          g_unix_fd_add(gbm_device_get_fd(self->gbm_device), G_IO_IN, cog_drm_gles_renderer_dispatch_drm_events, self);
@@ -1288,17 +1579,18 @@ index 8b86bc3..ef17f1b 100644
  
      return ok;
  }
-@@ -317,6 +376,9 @@ cog_drm_gles_renderer_destroy(CogDrmRenderer *renderer)
+@@ -317,6 +408,10 @@ cog_drm_gles_renderer_destroy(CogDrmRenderer *renderer)
      CogDrmGlesRenderer *self = wl_container_of(renderer, self, base);
  
      g_clear_handle_id(&self->drm_fd_source, g_source_remove);
 +    g_clear_handle_id(&self->tab_bar_source, g_source_remove);
-+    g_list_free_full(self->exportables, g_free);
-+    self->exportables = NULL;
++    for (GList *item = self->exportables; item; item = item->next)
++        ((ExportableData *) item->data)->renderer = NULL;
++    g_clear_pointer(&self->exportables, g_list_free);
  
      if (self->egl_surface != EGL_NO_SURFACE) {
          eglDestroySurface(self->egl_display, self->egl_surface);
-@@ -367,11 +429,14 @@ cog_drm_gles_renderer_set_rotation(CogDrmRenderer *renderer, CogGLRendererRotati
+@@ -367,11 +462,14 @@ cog_drm_gles_renderer_set_rotation(CogDrmRenderer *renderer, CogGLRendererRotati
  
      self->rotation = rotation;
  
@@ -1316,7 +1608,7 @@ index 8b86bc3..ef17f1b 100644
      }
      return true;
  }
-@@ -388,7 +453,11 @@ cog_drm_gles_renderer_create_exportable(CogDrmRenderer *renderer, uint32_t width
+@@ -388,7 +486,13 @@ cog_drm_gles_renderer_create_exportable(CogDrmRenderer *renderer, uint32_t width
      static const struct wpe_view_backend_exportable_fdo_egl_client client = {
          .export_fdo_egl_image = cog_drm_gles_renderer_handle_egl_image,
      };
@@ -1325,6 +1617,8 @@ index 8b86bc3..ef17f1b 100644
 +    data->renderer = self;
 +    data->exportable = wpe_view_backend_exportable_fdo_egl_create(&client, data, width, height);
 +    self->exportables = g_list_prepend(self->exportables, data);
++    cog_browser_frames_add(data->exportable, wpe_view_backend_exportable_fdo_get_view_backend(data->exportable),
++                           exportable_gone, data);
 +    return (self->exportable = data->exportable);
  }
  
@@ -1337,39 +1631,44 @@ index c1c91c2..ea81790 100644
          struct wl_resource                 *resource;
          struct wpe_fdo_shm_exported_buffer *shm_buffer;
      } export;
-+    struct wpe_view_backend_exportable_fdo *owner; /* tab view (CU-BROWSER) */
++    struct wpe_view_backend_exportable_fdo *owner; /* the tab view whose frame it holds (CU-BROWSER) */
  };
  
  typedef struct {
-@@ -90,6 +91,7 @@ typedef struct {
+@@ -90,6 +91,8 @@ typedef struct {
      struct wl_list        buffer_list; /* buffer_object::link */
  
      struct wpe_view_backend_exportable_fdo *exportable;
-+    GList *exportables;
++    GList *exportables; /* ModesetExportableData*, one per tab view */
++    CogBrowserFlip flip;
  
      struct gbm_device *gbm_dev;
  
-@@ -120,12 +122,12 @@ destroy_buffer(CogDrmModesetRenderer *renderer, struct buffer_object *buffer)
+@@ -120,12 +123,14 @@ destroy_buffer(CogDrmModesetRenderer *renderer, struct buffer_object *buffer)
      gbm_bo_destroy(buffer->bo);
  
      if (buffer->export.resource) {
 -        wpe_view_backend_exportable_fdo_dispatch_release_buffer(renderer->exportable, buffer->export.resource);
-+        wpe_view_backend_exportable_fdo_dispatch_release_buffer(buffer->owner ?: renderer->exportable, buffer->export.resource);
++        if (buffer->owner)
++            wpe_view_backend_exportable_fdo_dispatch_release_buffer(buffer->owner, buffer->export.resource);
          buffer->export.resource = NULL;
      }
  
      if (buffer->export.shm_buffer) {
 -        wpe_view_backend_exportable_fdo_dispatch_release_shm_exported_buffer(renderer->exportable,
-+        wpe_view_backend_exportable_fdo_dispatch_release_shm_exported_buffer(buffer->owner ?: renderer->exportable,
-                                                                              buffer->export.shm_buffer);
+-                                                                             buffer->export.shm_buffer);
++        if (buffer->owner)
++            wpe_view_backend_exportable_fdo_dispatch_release_shm_exported_buffer(buffer->owner,
++                                                                                 buffer->export.shm_buffer);
          buffer->export.shm_buffer = NULL;
      }
-@@ -453,12 +455,31 @@ drm_commit_buffer(CogDrmModesetRenderer *self, struct buffer_object *buffer)
+@@ -453,12 +458,78 @@ drm_commit_buffer(CogDrmModesetRenderer *self, struct buffer_object *buffer)
          g_warning("failed to schedule a page flip: %s", g_strerror(errno));
  }
  
++/* A view's frames: the view's, not the renderer's, which may go first. */
 +typedef struct {
-+    CogDrmModesetRenderer *renderer;
++    CogDrmModesetRenderer *renderer; /* NULL once it went */
 +    struct wpe_view_backend_exportable_fdo *exportable;
 +} ModesetExportableData;
 +
@@ -1380,124 +1679,179 @@ index c1c91c2..ea81790 100644
 +    return !active || wpe_view_backend_exportable_fdo_get_view_backend(data->exportable) == active;
 +}
 +
++/* The view is closed or discarded, its exportable about to be destroyed: what
++ * the screen still holds of it is given back, and the buffers have no owner. */
++static void
++modeset_exportable_gone(void *data)
++{
++    ModesetExportableData *gone = data;
++    CogDrmModesetRenderer *self = gone->renderer;
++    if (self) {
++        struct buffer_object *buffer;
++        wl_list_for_each(buffer, &self->buffer_list, link) {
++            if (buffer->owner != gone->exportable)
++                continue;
++            if (buffer->export.resource)
++                wpe_view_backend_exportable_fdo_dispatch_release_buffer(gone->exportable, buffer->export.resource);
++            if (buffer->export.shm_buffer)
++                wpe_view_backend_exportable_fdo_dispatch_release_shm_exported_buffer(gone->exportable,
++                                                                                     buffer->export.shm_buffer);
++            buffer->export.resource = NULL;
++            buffer->export.shm_buffer = NULL;
++            buffer->owner = NULL;
++        }
++        self->exportables = g_list_remove(self->exportables, gone);
++        cog_browser_flip_forget(&self->flip, gone->exportable);
++        if (self->exportable == gone->exportable)
++            self->exportable = NULL;
++    }
++    g_free(gone);
++}
++
++static void drm_page_flip_handler(int, unsigned int, unsigned int, unsigned int, void *);
++
++/* Show a view's buffer. The screen takes one flip at a time (EBUSY): the last
++ * tab's, still on its way, ends first. */
++static void
++commit_view_buffer(ModesetExportableData *data, struct buffer_object *buffer)
++{
++    CogDrmModesetRenderer *self = data->renderer;
++    drmEventContext context = {.version = 2, .page_flip_handler = drm_page_flip_handler};
++    GPollFD events = {.fd = gbm_device_get_fd(self->gbm_dev), .events = G_IO_IN};
++    while (self->flip.pending && g_poll(&events, 1, 100) > 0 && !drmHandleEvent(events.fd, &context))
++        continue;
++    buffer->owner = data->exportable;
++    cog_browser_flip_start(&self->flip, data->exportable);
++    drm_commit_buffer(self, buffer);
++}
++
  static void
  on_export_buffer_resource(void *data, struct wl_resource *buffer_resource)
  {
 -    CogDrmModesetRenderer *self = data;
 +    ModesetExportableData *exportable_data = data;
 +    CogDrmModesetRenderer *self = exportable_data->renderer;
-+    if (!modeset_exportable_is_active(exportable_data)) {
++    if (!self || !modeset_exportable_is_active(exportable_data)) {
 +        wpe_view_backend_exportable_fdo_dispatch_release_buffer(exportable_data->exportable, buffer_resource);
++        wpe_view_backend_exportable_fdo_dispatch_frame_complete(exportable_data->exportable);
 +        return;
 +    }
 +    self->exportable = exportable_data->exportable;
      struct buffer_object  *buffer = drm_buffer_for_resource(self, buffer_resource);
      if (buffer) {
-+        buffer->owner = exportable_data->exportable;
          buffer->export.resource = buffer_resource;
-         drm_commit_buffer(self, buffer);
+-        drm_commit_buffer(self, buffer);
++        commit_view_buffer(exportable_data, buffer);
          return;
-@@ -477,6 +498,7 @@ on_export_buffer_resource(void *data, struct wl_resource *buffer_resource)
+@@ -477,6 +548,6 @@ on_export_buffer_resource(void *data, struct wl_resource *buffer_resource)
  
      buffer = drm_create_buffer_for_bo(self, bo, buffer_resource, width, height, format);
      if (buffer) {
-+        buffer->owner = exportable_data->exportable;
          buffer->export.resource = buffer_resource;
-         drm_commit_buffer(self, buffer);
+-        drm_commit_buffer(self, buffer);
++        commit_view_buffer(exportable_data, buffer);
      }
-@@ -485,10 +507,18 @@ on_export_buffer_resource(void *data, struct wl_resource *buffer_resource)
+@@ -485,10 +556,18 @@ on_export_buffer_resource(void *data, struct wl_resource *buffer_resource)
  static void
  on_export_dmabuf_resource(void *data, struct wpe_view_backend_exportable_fdo_dmabuf_resource *dmabuf_resource)
  {
 -    CogDrmModesetRenderer *self = data;
 +    ModesetExportableData *exportable_data = data;
 +    CogDrmModesetRenderer *self = exportable_data->renderer;
-+    if (!modeset_exportable_is_active(exportable_data)) {
++    if (!self || !modeset_exportable_is_active(exportable_data)) {
 +        wpe_view_backend_exportable_fdo_dispatch_release_buffer(exportable_data->exportable,
 +                                                                dmabuf_resource->buffer_resource);
++        wpe_view_backend_exportable_fdo_dispatch_frame_complete(exportable_data->exportable);
 +        return;
 +    }
 +    self->exportable = exportable_data->exportable;
  
      struct buffer_object *buffer = drm_buffer_for_resource(self, dmabuf_resource->buffer_resource);
      if (buffer) {
-+        buffer->owner = exportable_data->exportable;
          buffer->export.resource = dmabuf_resource->buffer_resource;
-         drm_commit_buffer(self, buffer);
+-        drm_commit_buffer(self, buffer);
++        commit_view_buffer(exportable_data, buffer);
          return;
-@@ -517,6 +547,7 @@ on_export_dmabuf_resource(void *data, struct wpe_view_backend_exportable_fdo_dma
+@@ -517,6 +596,6 @@ on_export_dmabuf_resource(void *data, struct wpe_view_backend_exportable_fdo_dma
      buffer = drm_create_buffer_for_bo(self, bo, dmabuf_resource->buffer_resource, dmabuf_resource->width,
                                        dmabuf_resource->height, dmabuf_resource->format);
      if (buffer) {
-+        buffer->owner = exportable_data->exportable;
          buffer->export.resource = dmabuf_resource->buffer_resource;
-         drm_commit_buffer(self, buffer);
+-        drm_commit_buffer(self, buffer);
++        commit_view_buffer(exportable_data, buffer);
      }
-@@ -525,7 +556,14 @@ on_export_dmabuf_resource(void *data, struct wpe_view_backend_exportable_fdo_dma
+@@ -525,7 +604,15 @@ on_export_dmabuf_resource(void *data, struct wpe_view_backend_exportable_fdo_dma
  static void
  on_export_shm_buffer(void *data, struct wpe_fdo_shm_exported_buffer *exported_buffer)
  {
 -    CogDrmModesetRenderer *self = data;
 +    ModesetExportableData *exportable_data = data;
 +    CogDrmModesetRenderer *self = exportable_data->renderer;
-+    if (!modeset_exportable_is_active(exportable_data)) {
++    if (!self || !modeset_exportable_is_active(exportable_data)) {
 +        wpe_view_backend_exportable_fdo_dispatch_release_shm_exported_buffer(exportable_data->exportable,
 +                                                                             exported_buffer);
++        wpe_view_backend_exportable_fdo_dispatch_frame_complete(exportable_data->exportable);
 +        return;
 +    }
 +    self->exportable = exportable_data->exportable;
  
      struct wl_resource   *exported_resource = wpe_fdo_shm_exported_buffer_get_resource(exported_buffer);
      struct wl_shm_buffer *exported_shm_buffer = wpe_fdo_shm_exported_buffer_get_shm_buffer(exported_buffer);
-@@ -534,6 +572,7 @@ on_export_shm_buffer(void *data, struct wpe_fdo_shm_exported_buffer *exported_bu
+@@ -534,6 +621,6 @@ on_export_shm_buffer(void *data, struct wpe_fdo_shm_exported_buffer *exported_bu
      if (buffer) {
          drm_copy_shm_buffer_into_bo(exported_shm_buffer, buffer->bo);
  
-+        buffer->owner = exportable_data->exportable;
          buffer->export.shm_buffer = exported_buffer;
-         drm_commit_buffer(self, buffer);
+-        drm_commit_buffer(self, buffer);
++        commit_view_buffer(exportable_data, buffer);
          return;
-@@ -543,6 +582,7 @@ on_export_shm_buffer(void *data, struct wpe_fdo_shm_exported_buffer *exported_bu
+@@ -543,6 +630,6 @@ on_export_shm_buffer(void *data, struct wpe_fdo_shm_exported_buffer *exported_bu
      if (buffer) {
          drm_copy_shm_buffer_into_bo(exported_shm_buffer, buffer->bo);
  
-+        buffer->owner = exportable_data->exportable;
          buffer->export.shm_buffer = exported_buffer;
-         drm_commit_buffer(self, buffer);
+-        drm_commit_buffer(self, buffer);
++        commit_view_buffer(exportable_data, buffer);
      }
-@@ -559,19 +599,19 @@ drm_page_flip_handler(int fd, unsigned int frame, unsigned int sec, unsigned int
+@@ -559,19 +646,23 @@ drm_page_flip_handler(int fd, unsigned int frame, unsigned int sec, unsigned int
          struct buffer_object *buffer = self->committed_buffer;
  
          if (buffer->export.resource) {
 -            wpe_view_backend_exportable_fdo_dispatch_release_buffer(self->exportable, buffer->export.resource);
-+            wpe_view_backend_exportable_fdo_dispatch_release_buffer(buffer->owner ?: self->exportable, buffer->export.resource);
++            if (buffer->owner)
++                wpe_view_backend_exportable_fdo_dispatch_release_buffer(buffer->owner, buffer->export.resource);
              buffer->export.resource = NULL;
          }
  
          if (buffer->export.shm_buffer) {
 -            wpe_view_backend_exportable_fdo_dispatch_release_shm_exported_buffer(self->exportable,
-+            wpe_view_backend_exportable_fdo_dispatch_release_shm_exported_buffer(buffer->owner ?: self->exportable,
-                                                                                  buffer->export.shm_buffer);
+-                                                                                 buffer->export.shm_buffer);
++            if (buffer->owner)
++                wpe_view_backend_exportable_fdo_dispatch_release_shm_exported_buffer(buffer->owner,
++                                                                                     buffer->export.shm_buffer);
              buffer->export.shm_buffer = NULL;
          }
      }
  
      self->committed_buffer = buffer;
 -    wpe_view_backend_exportable_fdo_dispatch_frame_complete(self->exportable);
-+    wpe_view_backend_exportable_fdo_dispatch_frame_complete(buffer->owner ?: self->exportable);
++    struct wpe_view_backend_exportable_fdo *flipped = cog_browser_flip_done(&self->flip);
++    if (flipped)
++        wpe_view_backend_exportable_fdo_dispatch_frame_complete(flipped);
  }
  
  static bool
-@@ -597,6 +637,8 @@ cog_drm_modeset_renderer_destroy(CogDrmRenderer *renderer)
+@@ -597,6 +688,9 @@ cog_drm_modeset_renderer_destroy(CogDrmRenderer *renderer)
      }
      wl_list_init(&self->buffer_list);
      self->committed_buffer = NULL;
-+    g_list_free_full(self->exportables, g_free);
-+    self->exportables = NULL;
++    for (GList *item = self->exportables; item; item = item->next)
++        ((ModesetExportableData *) item->data)->renderer = NULL;
++    g_clear_pointer(&self->exportables, g_list_free);
  
      if (self->connector_props.props_info) {
          for (uint32_t i = 0; i < self->connector_props.props->count_props; i++)
-@@ -634,7 +676,11 @@ cog_drm_modeset_renderer_create_exportable(CogDrmRenderer *renderer, uint32_t wi
+@@ -634,7 +728,13 @@ cog_drm_modeset_renderer_create_exportable(CogDrmRenderer *renderer, uint32_t wi
      };
  
      CogDrmModesetRenderer *self = wl_container_of(renderer, self, base);
@@ -1506,6 +1860,8 @@ index c1c91c2..ea81790 100644
 +    data->renderer = self;
 +    data->exportable = wpe_view_backend_exportable_fdo_create(&client, data, width, height);
 +    self->exportables = g_list_prepend(self->exportables, data);
++    cog_browser_frames_add(data->exportable, wpe_view_backend_exportable_fdo_get_view_backend(data->exportable),
++                           modeset_exportable_gone, data);
 +    return (self->exportable = data->exportable);
  }
  
@@ -1514,7 +1870,27 @@ diff --git a/platform/drm/cog-platform-drm.c b/platform/drm/cog-platform-drm.c
 index 75c5126..c856c57 100644
 --- a/platform/drm/cog-platform-drm.c
 +++ b/platform/drm/cog-platform-drm.c
-@@ -1571,18 +1571,22 @@ static WebKitWebViewBackend *
+@@ -757,6 +757,19 @@ browser_key_event(uint32_t key, enum libinput_key_state state)
+     return TRUE;
+ }
+ 
++/* A tab's view went (CU-BROWSER): its renderer, and the input that falls back
++ * on the first view, forget its frames before they are destroyed. */
++static void
++view_frames_destroy(struct wpe_view_backend_exportable_fdo *exportable)
++{
++    cog_browser_frames_remove(exportable);
++    if (wpe_host_data.exportable == exportable) {
++        wpe_host_data.exportable = NULL;
++        wpe_view_data.backend = NULL;
++    }
++    wpe_view_backend_exportable_fdo_destroy(exportable);
++}
++
+ static void
+ input_dispatch_key_event (uint32_t time, uint32_t key, enum libinput_key_state state)
+ {
+@@ -1571,18 +1584,22 @@ static WebKitWebViewBackend *
  cog_drm_platform_get_view_backend(CogPlatform *platform, WebKitWebView *related_view, GError **error)
  {
      CogDrmPlatform *self = COG_DRM_PLATFORM(platform);
@@ -1543,20 +1919,22 @@ index 75c5126..c856c57 100644
 -        webkit_web_view_backend_new (wpe_view_data.backend,
 -                                     (GDestroyNotify) wpe_view_backend_exportable_fdo_destroy,
 -                                     wpe_host_data.exportable);
-+        webkit_web_view_backend_new (backend, (GDestroyNotify) wpe_view_backend_exportable_fdo_destroy, exportable);
++        webkit_web_view_backend_new (backend, (GDestroyNotify) view_frames_destroy, exportable);
      g_assert (wk_view_backend);
  
      return wk_view_backend;
-@@ -1592,7 +1596,7 @@ cog_drm_platform_get_view_backend(CogPlatform *platform, WebKitWebView *related_
+@@ -1592,7 +1609,9 @@ cog_drm_platform_get_view_backend(CogPlatform *platform, WebKitWebView *related_
  static gboolean
  set_target_refresh_rate(gpointer user_data)
  {
 -    wpe_view_backend_set_target_refresh_rate(wpe_view_data.backend, drm_data.refresh * 1000);
-+    wpe_view_backend_set_target_refresh_rate(cog_browser_active_backend() ?: wpe_view_data.backend, drm_data.refresh * 1000);
++    struct wpe_view_backend *backend = cog_browser_active_backend() ?: wpe_view_data.backend;
++    if (backend)
++        wpe_view_backend_set_target_refresh_rate(backend, drm_data.refresh * 1000);
      return G_SOURCE_REMOVE;
  }
  #endif /* HAVE_REFRESH_RATE_HANDLING */
-@@ -1600,7 +1604,10 @@ set_target_refresh_rate(gpointer user_data)
+@@ -1600,7 +1619,10 @@ set_target_refresh_rate(gpointer user_data)
  static void
  cog_drm_platform_init_web_view(CogPlatform *platform, WebKitWebView *view)
  {

@@ -261,7 +261,9 @@ constexpr bool kTurnsOnGammapad = false;
 // The browser list is always shown; when gammapad's BrowserMode is not running it is greyed with
 // one line saying what to turn on.
 enum class BrowserState : uint8_t { kActive, kNeedsControllerEnable, kBindingsOff };
-BrowserState browserState(bool gammapadRunning, bool bindingsEnabled);
+// always: the platform's own pad service runs Browser Mode with no Controller Enable to turn on
+// (ReaderPaths::browserPadAlways).
+BrowserState browserState(bool gammapadRunning, bool bindingsEnabled, bool always = false);
 const char* browserHint(BrowserState s);   // "" when active
 
 // ---- the art and data ----
@@ -529,6 +531,10 @@ struct ReaderPaths {
     // app's /data/data/com.joeysretro.joey64/files. Its files carry Android key codes on both builds
     // (the fork's shared core), so readJoey64 is one reader that ignores sdlPads (CU-JOEY64-LINUX-3).
     std::string joey64Files;
+    // ---- the browser ----
+    // Browser Mode is thimsy-padd's: it runs whenever Controller Bindings is on (there is no Controller
+    // Enable), and it reads the buttons by position after ABXY Swap. false: gammapad's.
+    bool browserPadAlways = false;
     // The system whose games are PortMaster ports, each a launch script with its .gptk ("": none).
     std::string portsSystem;
 };
