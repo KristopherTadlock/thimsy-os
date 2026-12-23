@@ -720,7 +720,8 @@ void NanoMenu::photoDrainScanResults() {
     const bool same = mPhotoCfgVersion == kPhotoMetaVersion &&
         std::equal(found.begin(), found.end(), mPhotos.begin(), mPhotos.end(),
                    [](const PhotoItem& a, const PhotoItem& b) {
-                       return a.file == b.file && a.mtime == b.mtime && a.sz == b.sz;
+                       return a.file == b.file && a.mtime == b.mtime && a.sz == b.sz && a.w == b.w &&
+                              a.h == b.h && a.date == b.date;
                    });
     if (same) return;   // nothing new: no save, and the covers stay
     mPhotos.swap(found);
