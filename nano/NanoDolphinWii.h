@@ -69,6 +69,7 @@ inline constexpr const char* kPadToken = "@PAD@";
 inline constexpr const char* kDataDir = "/system/etc/nano_dolphin_wii";
 inline constexpr const char* kSwitchProp = "persist.gammaos.dolphin.wii_layouts";   // "0" off, else on
 inline constexpr const char* kPackage = "org.dolphinemu.dolphinemu";
+inline constexpr const char* kPackageMmjr = "org.dolphinemu.mmjr";   // uses the same dolphin-emu folder
 inline constexpr const char* kDefaultProfile = "Thimsy Nunchuk";
 // The migration id of the Wii Remote 1 fill: this prefix and the Config folder.
 inline constexpr const char* kFillId = "dolphin-wii-default-v1:";

@@ -46,7 +46,9 @@ TESTS = ("TriggerPinsRetroArch.TheOwnersPinsAndStateHotkeys", "TriggerPinsRetroA
          "TriggerPinsRun.OverridesOnACardThatIsOutAreWaitedFor", "TriggerPinsRun.EachDolphinFolderHasItsOwnStep",
          "TriggerPinsRun.DolphinWaitsForThePadsNewName", "TriggerPinsRun.SeedlessKeepsLAndRWhenItsAnalogTriggersAreOff",
          "TriggerPinsRun.NothingMovesWhileThePadHasItsTriggerKeys",
-         "TriggerPinsRun.ThePadIsAnalogOnlyWithoutBothTriggerKeys")
+         "TriggerPinsRun.ThePadIsAnalogOnlyWithoutBothTriggerKeys",
+         "TriggerPinsRun.EveryFileOfEveryEmulatorIsMoved", "TriggerPinsRun.AStepWaitsForEveryPackageOfItsEmulator",
+         "TriggerPinsRun.WhatAnEarlierBuildRecordedIsNotRunAgain")
 HEADERS = ("NanoJson.h", "NanoOwnedFiles.h", "NanoRaConfig.h", "NanoTriggerPins.h", "test/unit/nano_test_fs.h",
            "test/unit/nano_test_util.h")
 HELPERS = ("NanoJson.cpp", "NanoOwnedFiles.cpp", "NanoRaConfig.cpp", "NanoTriggerPins.cpp")
@@ -111,6 +113,19 @@ class NanoStep(util.TestCase):
                      "p.seedlessConfig = \"%s\";" % SEEDLESS_CONFIG,
                      "org.devmiyax.yabasanshioro2/files/yabause/"):
             self.assertIn(want, fn)
+
+    def test_the_files_are_the_ones_the_profiles_write(self):
+        """The settings files the step is given are at the places the hotkey profiles write them (Dolphin's two
+        Config folders, PPSSPP's controls.ini, SeedlessDS's key map): a wrong path is only a file not there yet."""
+        fn = re.search(r"\nvoid triggerPinsLocked\(.*?\n\}\n", shipped("NanoHotkeys.cpp"), re.S).group(0)
+        for name, file, folder, count in (("dolphin", "/GCPadNew.ini", True, 2), ("ppsspp", "/controls.ini", False, 1),
+                                          ("seedlessds", "/keymap.xml", False, 1)):
+            with open(os.path.join(util.MODS, "hotkeys", name + ".json"), encoding="utf-8") as f:
+                rules = json.load(f)["provision"]
+            paths = {r["file"].replace("${sdcard}", "/storage/emulated/0") for r in rules if r["file"].endswith(file)}
+            self.assertEqual(len(paths), count, name)
+            for path in sorted(paths):
+                self.assertIn('"%s"' % (path[:-len(file)] if folder else path), fn)
 
     def test_dolphin_config_is_not_synced_back(self):
         """Dolphin's pad settings (Config/GCPadNew.ini, edited where Move Emulator Files' links point)
