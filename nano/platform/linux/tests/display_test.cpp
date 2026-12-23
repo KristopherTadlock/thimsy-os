@@ -458,7 +458,46 @@ TEST_F(DisplayTest, PanelMainIsNotTheOverlaysToWrite) {
     std::unique_ptr<nanoplat::Display> d = make();
     EXPECT_EQ(d->startScanout(-1, true, nullptr), -1);
     (void)d->reacquire();  // not released: lights nothing, writes nothing
+    publishPanelMainNow();
     EXPECT_EQ(propOr(kPanelMainConnectorKey, ""), "DSI-2");
+}
+
+// --- What Dual Screen's second screen asks (homeScreen, SecondScreenSeam.cpp) ----------------------
+
+TEST_F(DisplayTest, TheHomesScreenAsTheSecondScreenSeesIt) {
+    std::unique_ptr<nanoplat::Display> d = make();
+    EXPECT_FALSE(homeScreen().shown);  // nothing started
+    d->startScanout(-1, false, nullptr);
+    HomeScreen h = homeScreen();
+    EXPECT_TRUE(h.shown);
+    EXPECT_FALSE(h.onOutput);
+    EXPECT_FALSE(h.overlay);
+    EXPECT_EQ(h.splashes, 1u);
+    ASSERT_TRUE(d->releaseForChild());
+    EXPECT_FALSE(homeScreen().shown);  // the child's
+    property_set("sys.thimsy.display.output", "HDMI-A-1");
+    ASSERT_TRUE(d->reacquire());
+    h = homeScreen();
+    EXPECT_TRUE(h.shown);
+    EXPECT_TRUE(h.onOutput);
+    EXPECT_EQ(h.splashes, 2u);  // the take-back turned the second screen off: it is lit again
+    d.reset();
+    EXPECT_FALSE(homeScreen().shown);
+}
+
+// The overlay process says it is one, or the second screen over a game takes the home's path, which
+// wants a home that shows: the Quick Menu's and the Control Center's screen then stays dark.
+TEST_F(DisplayTest, TheOverlayProcessSaysItIsTheOverlay) {
+    std::unique_ptr<nanoplat::Display> d = make();
+    EXPECT_FALSE(homeScreen().overlay);
+    d->startScanout(-1, true, nullptr);
+    const HomeScreen h = homeScreen();
+    EXPECT_TRUE(h.overlay);
+    EXPECT_FALSE(h.shown);  // the game's
+    EXPECT_FALSE(h.onOutput);
+    EXPECT_EQ(h.splashes, 0u);
+    d.reset();
+    EXPECT_FALSE(homeScreen().overlay);
 }
 
 // The dock notice's ask (W37-screen, DISP-OUT): kept, read back, and handed to the session through
@@ -756,6 +795,7 @@ TEST_F(DisplayTest, TheOverlayProcessNeverMoves) {
     d->startScanout(-1, true, nullptr);
     rec.calls.clear();   // the panel flips it read; the move below makes no call
     property_set("sys.thimsy.display.output", "HDMI-A-1");
+    EXPECT_FALSE(routePending());  // no frames kept coming for it
     EXPECT_FALSE(followRoute());
     EXPECT_EQ(rec.joined(), "");
 }

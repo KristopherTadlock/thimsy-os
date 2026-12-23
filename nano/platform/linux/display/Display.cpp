@@ -165,8 +165,9 @@ class LinuxDisplay;
 // The display whose colour the frame hook applies (one per process; the frame hook is a plain
 // function pointer).
 std::atomic<LinuxDisplay*> sColourDisplay{nullptr};
-// The home's display, whose output followRoute moves (one per process: the one that splashed).
-std::atomic<LinuxDisplay*> sHomeDisplay{nullptr};
+// The process's started display (one per process): the home's, which splashed and whose output
+// followRoute moves, or the overlay's, which holds no card and answers homeScreen() alone.
+std::atomic<LinuxDisplay*> sProcessDisplay{nullptr};
 
 class LinuxDisplay : public nanoplat::Display {
  public:
@@ -200,7 +201,7 @@ class LinuxDisplay : public nanoplat::Display {
         LinuxDisplay* self = this;
         if (sColourDisplay.compare_exchange_strong(self, nullptr)) kms_->setFrameHook(nullptr);
         self = this;
-        sHomeDisplay.compare_exchange_strong(self, nullptr);
+        sProcessDisplay.compare_exchange_strong(self, nullptr);
     }
 
     LinuxDisplay(const LinuxDisplay&) = delete;
@@ -226,6 +227,7 @@ class LinuxDisplay : public nanoplat::Display {
             kms_->readPanelFlips(shown.empty() || shown == kPanelOutput);
             ALOGI("startScanout: the overlay process leaves the card to the game");
             overlay_ = true;
+            sProcessDisplay.store(this);  // homeScreen(): the second screen is drawn on the lease
             return -1;
         }
         // No SurfaceFlinger: the home's screen is always Nano's.
@@ -252,7 +254,7 @@ class LinuxDisplay : public nanoplat::Display {
             return -1;
         }
         scannedOut_ = true;
-        sHomeDisplay.store(this);
+        sProcessDisplay.store(this);
         followOutput();
         colourAfterSplash();
         return -1;
@@ -343,7 +345,9 @@ class LinuxDisplay : public nanoplat::Display {
     }
 
     // followRoute (Display.h).
-    bool routePending() const { return routePending_.load() && prop(kPowerStateKey) != "sleeping"; }
+    bool routePending() const {
+        return !overlay_ && routePending_.load() && prop(kPowerStateKey) != "sleeping";
+    }
     bool followRoute() {
         if (!routePending_.load()) return false;
         if (overlay_ || released_ || !kms_->active()) {
@@ -682,7 +686,7 @@ class LinuxDisplay : public nanoplat::Display {
 }  // namespace
 
 void publishPanelMainNow() {
-    LinuxDisplay* d = sHomeDisplay.load();
+    LinuxDisplay* d = sProcessDisplay.load();
     if (d != nullptr) d->publishPanelMainIfHome();
 }
 
@@ -1013,17 +1017,17 @@ std::string colourFileText(const android::nanocolour::Settings& s) {
 }
 
 bool followRoute() {
-    LinuxDisplay* d = sHomeDisplay.load();
+    LinuxDisplay* d = sProcessDisplay.load();
     return d != nullptr && d->followRoute();
 }
 
 bool routePending() {
-    LinuxDisplay* d = sHomeDisplay.load();
+    LinuxDisplay* d = sProcessDisplay.load();
     return d != nullptr && d->routePending();
 }
 
 HomeScreen homeScreen() {
-    LinuxDisplay* d = sHomeDisplay.load();
+    LinuxDisplay* d = sProcessDisplay.load();
     return d != nullptr ? d->homeScreen() : HomeScreen();
 }
 

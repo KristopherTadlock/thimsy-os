@@ -193,7 +193,9 @@ struct HomeScreen {
     bool shown = false;
     bool onOutput = false;
     uint64_t splashes = 0;
-    bool overlay = false;   // this is the overlay process (`nano --overlay`): the game holds the card
+    bool overlay = false;   // this is the overlay process (`nano --overlay`): the game holds the card,
+                            // and the second screen is drawn on the overlay's lease (true from its
+                            // startScanout on)
 };
 HomeScreen homeScreen();
 using thimsy::padd::kPowerStateKey;  // the session's: "sleeping", "awake"
