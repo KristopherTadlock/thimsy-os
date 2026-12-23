@@ -536,8 +536,8 @@ def _check_shader_bundles(bundles: Any, files: Dict[str, str], where: str) -> No
 
 def write_shader_bundles(bundles: List[Dict[str, Any]], layout: JailLayout) -> None:
     """Lays boot.shader_bundles out in the jail's cache, over the presets boot.files wrote: the index
-    by the preset's canonical path in the jail, the manifest's target, the parameter list, and a deps
-    line that proves the preset unchanged. A file written within two seconds of its deps is not
+    by the preset's canonical path in the jail, the manifest's target, the parameter list, the file
+    list, and a deps line that proves the preset unchanged. A file written within two seconds of its deps is not
     proven (FAT's time resolution, 4.9), so the preset is dated a minute back first."""
     def put(path: str, text: str) -> None:
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -552,9 +552,14 @@ def write_shader_bundles(bundles: List[Dict[str, Any]], layout: JailLayout) -> N
         os.utime(preset, (back, back))
         st = os.stat(preset)
         folder = os.path.join(cache, b["key"])
-        put(os.path.join(folder, "manifest"), "thimsy-bundle 2\ntarget %s\ntarget-from %s\n" % (
-            b.get("target", "surface"), b.get("target_from", "default")))
-        put(os.path.join(folder, "param_meta"), "".join(p + "\n" for p in b.get("params", [])))
+        manifest = "thimsy-bundle 2\ntarget %s\ntarget-from %s\n" % (
+            b.get("target", "surface"), b.get("target_from", "default"))
+        meta = "".join(p + "\n" for p in b.get("params", []))
+        put(os.path.join(folder, "manifest"), manifest)
+        put(os.path.join(folder, "param_meta"), meta)
+        # The file list a bundle is reused by (ShadeBundle.h sb_files_ok), the manifest last.
+        put(os.path.join(folder, "files"), "%d param_meta\n%d manifest\n" % (
+            len(meta.encode("utf-8")), len(manifest.encode("utf-8"))))
         put(os.path.join(folder, "deps"), "%d %d %d %s\n" % (st.st_size, st.st_mtime_ns, st.st_ctime_ns, canonical))
         name = hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:32]   # ShadeBundle.h sb_path_name
         put(os.path.join(cache, "index", name), b["key"] + "\n")

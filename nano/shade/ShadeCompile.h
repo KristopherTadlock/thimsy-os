@@ -20,6 +20,9 @@
 //                  compiler made (its manifest's compiler line is not the installed one's,
 //                  ShadeConfig::compiler: a system update changed shaderc, glslang or SPIRV-Cross)
 //                  is compiled again too: the key holds the compiler, so the rerun makes a new one.
+//                  So is a bundle with a file missing or cut short (a card that lost data): its
+//                  file list says what a compile wrote (ShadeBundle.h's sb_files_ok), and without
+//                  this check the runner would refuse the same bundle at every start.
 //   one at a time  a moment while a compile runs is kept, and acted on when it ends; a result for a
 //                  preset that is no longer the one on is not published.
 //   the result     ok: the bundle's key with the effective target; a failure: no bundle. The
@@ -170,7 +173,7 @@ enum class Need { Reuse, Compile, NoPreset };
 
 struct Lookup {
     Need need = Need::NoPreset;
-    std::string key;  // with Reuse
+    std::string key;  // with Reuse; with Compile, the damaged bundle's, else ""
     std::string why;  // with Compile, for the log: "no index", "changed: <path>", ...
 };
 
@@ -232,6 +235,26 @@ inline std::string manifestCompiler(const std::string& manifest) {
     return std::string();
 }
 
+// The first of a bundle's files that is not what its file list says, the list itself when that is
+// missing or cut short, or "" for a whole bundle. One stat a file.
+inline std::string damagedFile(ShadeIo& io, const std::string& dir) {
+    struct Check {
+        ShadeIo* io;
+        const std::string* dir;
+        std::string bad;
+    } check = {&io, &dir, SB_FILES_NAME};
+    std::string text;
+    if (!io.readFile(joinPath_(dir, SB_FILES_NAME), &text)) return check.bad;
+    const sb_file_check has = [](void* ctx, const char* name, long long size) -> int {
+        Check* c = static_cast<Check*>(ctx);
+        FileStat st;
+        if (c->io->statFile(joinPath_(*c->dir, name), &st) && st.size == size) return 1;
+        c->bad = name;
+        return 0;
+    };
+    return sb_files_ok(text.data(), text.size(), has, &check) ? std::string() : check.bad;
+}
+
 // Whether the cached bundle for presetCanonical can be used as it is (4.9). compiler: the installed
 // compiler's line (ShadeConfig::compiler); "" leaves the bundle's own unchecked. The index names the
 // key the compiler that wrote it worked out, and only a rerun works out another, so without this
@@ -263,6 +286,12 @@ inline Lookup lookup(ShadeIo& io, const std::string& cacheDir, const std::string
             l.why = "compiler changed: " + (by.empty() ? std::string("none named") : by);
             return l;
         }
+    }
+    const std::string damaged = damagedFile(io, dir);
+    if (!damaged.empty()) {
+        l.key = key;
+        l.why = "damaged: " + damaged;
+        return l;
     }
     FileStat depsSt;
     std::string deps;
@@ -894,6 +923,12 @@ class ShadeLauncher {
             reuse(l.key, preset);
             return;
         }
+        // A damaged bundle that is on is taken off: the compile publishes the same key, and a
+        // runner that gave up on it looks again only when the value changes.
+        gs_target_choice onTarget;
+        char onKey[SB_KEY_HEX + 1];
+        if (sb_published_parse(io_.getProperty(kBundleKey).c_str(), &onTarget, onKey) && l.key == onKey)
+            io_.setProperty(kBundleKey, "");
         job_ = CompileJob();
         job_.binary = cfg_.binary;
         job_.preset = preset;

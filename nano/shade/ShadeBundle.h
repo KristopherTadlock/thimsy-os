@@ -6,8 +6,8 @@
  * thimsy-shaderc writes for a RetroArch preset. One copy for every reader and the writer (5.5,
  * OA-73): libthimsy-shade (the Linux hook and Nano's home), Android's bundle runner, Nano's info
  * row, and thimsy-shaderc, whose writer is sb_manifest_write below, so writer and parser cannot
- * drift. Also here: the bundle's deps file, the published sys.thimsy.shader.bundle value
- * (<target>:<key>), the cache key's SHA-256 and the 32-digit names the cache index and Nano's
+ * drift. Also here: the bundle's deps file and its file list, the published
+ * sys.thimsy.shader.bundle value (<target>:<key>), the cache key's SHA-256 and the 32-digit names the cache index and Nano's
  * per-preset override files use (4.9, 9.6).
  *
  * C11 that also compiles as C++: header-only, static inline, no heap and no global state, as
@@ -1205,6 +1205,47 @@ static inline int sb_dep_next(const char* text, size_t len, size_t* pos, sb_dep*
         return 1;
     }
     return 0;
+}
+
+/* ---- The file list (4.9) ---------------------------------------------------------------------- */
+
+/* <key>/files: the size of every file a compile put in the bundle, one line each, "<size> <name>".
+ * The manifest is the last line, so a list that was cut short shows. deps and atime are not in it:
+ * they are written again while the bundle is used. Whoever is about to reuse a bundle (the launch
+ * policy, shaderc) checks it with sb_files_ok, so one the card has damaged is compiled again; the
+ * runners do not read it. */
+#define SB_FILES_NAME "files"
+
+/* Whether the bundle's file name has size bytes. */
+typedef int (*sb_file_check)(void* ctx, const char* name, long long size);
+
+static inline int sb_file_format(long long size, const char* name, char* out, size_t out_len) {
+    return snprintf(out, out_len, "%lld %s\n", size, name);
+}
+
+/* 1 when the list is whole and has() holds for each of its lines, in order; else 0. */
+static inline int sb_files_ok(const char* text, size_t len, sb_file_check has, void* ctx) {
+    size_t pos = 0;
+    int whole = 0;
+    if (len == 0 || text[len - 1] != '\n') return 0;
+    while (pos < len) {
+        char buf[SB_FILE_MAX + 32];
+        char tok[32];
+        const char* cur = buf;
+        long long size;
+        size_t e = pos, n;
+        while (text[e] != '\n') e++; /* the last byte is one */
+        n = e - pos;
+        if (n >= sizeof(buf) || memchr(text + pos, '\0', n) != NULL) return 0;
+        memcpy(buf, text + pos, n);
+        buf[n] = '\0';
+        pos = e + 1;
+        if (!sb_tok_(&cur, tok, sizeof(tok)) || !sb_ll_(tok, &size) || *cur != ' ' || !sb_is_bundle_file_(cur + 1, 2) ||
+            !has(ctx, cur + 1, size))
+            return 0;
+        whole = strcmp(cur + 1, "manifest") == 0;
+    }
+    return whole;
 }
 
 /* ---- The published value (4.11) --------------------------------------------------------------- */

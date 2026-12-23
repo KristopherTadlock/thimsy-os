@@ -460,7 +460,7 @@ These limits replace the format-1 limits (32 passes, 128 parameters, 16 LUTs, hi
 
 **Writing.**
 - shaderc writes the bundle into `<cache>/<key>.tmp-<pid>/`, then renames it to `<cache>/<key>/`. The rename makes the bundle appear atomically; a runner never sees a partial bundle.
-- **A concurrent compile of the same preset.** If the rename fails with `EEXIST` or `ENOTEMPTY`, another shaderc has already published the same key, which by construction holds the same bundle. shaderc treats that as success and deletes its temporary directory.
+- **A concurrent compile of the same preset.** If the rename fails with `EEXIST` or `ENOTEMPTY`, another shaderc has already published the same key, which by construction holds the same bundle. shaderc treats that as success and deletes its temporary directory. A bundle there that is not whole (below) is replaced instead.
 - shaderc writes `.shader_param_meta` and `.shader_target` **first**, before compiling anything, as `GS:236` plans for the meta. So the Parameters sub-menu's rows show even while a long compile runs.
 
 **The key.** The cache directory name is the first 32 hex digits (128 bits) of `sha256(shaderc version, bundle format number, flags, the canonical path and contents of every file read)`. 32 digits keep the published property inside Android's 92-byte property value limit (4.11). The key includes paths, because includes, `#reference` and wildcards resolve against them and the bundle's `source` and `deps` lines name them. So **two presets at different paths never share a bundle,** even with identical contents. That costs a little cache space and keeps the key simple.
@@ -470,6 +470,7 @@ These limits replace the format-1 limits (32 passes, 128 parameters, 16 LUTs, hi
 - a bundle carries `deps`, one line per file read: path, size, mtime in nanoseconds, and ctime in nanoseconds;
 - the launcher (4.10) looks up the index, then reuses the bundle when every `deps` line still matches. On any change it reruns shaderc, which hashes the contents.
 - **Coarse timestamps.** FAT keeps mtime to 2 s, so an edit within 2 s of the compile could keep the same size and mtime. As git does for its index, a `deps` line whose mtime is within 2 s of the bundle's own creation time counts as unproven, and the launcher reruns shaderc for it (a rerun whose hash matches only rewrites `deps`). *As written (CU-W40-D6-1): the time compared is the `deps` file's own mtime, which that rerun renews, so the next look reuses the bundle.*
+- **A damaged bundle.** A bundle carries `files`, the size and name of every file the compile wrote (all but `deps` and the use stamp, which are written again), the manifest's line last so that a cut list shows. The launcher and shaderc both check it, one `stat` a file, before they reuse a bundle; one with a file missing or cut short, or with no list, is compiled again and replaced. Without the check a bundle the card had damaged was refused by the runner at every start for as long as its sources stayed the same. The runners do not read the list. It holds sizes, not hashes: bytes that changed inside a file of the same size are not noticed.
 
 **What is not in the key.** Parameter values (they apply live as uniforms), the menu's target override, the panel and the GPU (the bundle carries every variant). shaderc never reads Nano's per-preset override file (9.6), so nothing the Parameters sub-menu saves can change a key or start a compile. Nothing shaderc emits depends on the target either: the target only changes what the runner binds to `Original` and the viewport, and how big the output is (3.4), all at run time. So one bundle serves both targets.
 
@@ -527,6 +528,7 @@ The runners keep publishing their own result (`ok`, `passes:<n>[/<max>]`, `compi
   pass0.vert.spv, pass0.frag.spv   only with --spirv (4.8)
   lut-<name>.rgba       raw RGBA8, top row first
   param_meta            a copy of the .shader_param_meta written for this preset
+  files                 size name, one line per file above but deps, the manifest last (4.9)
 ```
 
 ### 5.2 Manifest items

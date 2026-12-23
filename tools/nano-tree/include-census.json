@@ -7271,6 +7271,12 @@
     "nano:shade/ShadeBundle.h"
    ]
   },
+  "test/unit/shaderc/ShaderCache_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:shaderc/Cache.h"
+   ]
+  },
   "test/unit/shaderc/ShaderOverride_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",

@@ -126,6 +126,15 @@ std::string manifest(const char* target = "surface", const char* from = "default
            "\nneeds es300\ngeometry quad01\npreamble bare\n";
 }
 
+// The bundle's file list (ShadeBundle.h) for the files it holds now, as a compile leaves it.
+void listFiles(FakeIo& io, const std::string& key) {
+    const std::string dir = std::string(kCache) + "/" + key;
+    std::string list;
+    for (const char* n : {"param_meta", "pass0.es300.glsl", "manifest"})
+        if (io.has(dir + "/" + n)) list += std::to_string(io.text(dir + "/" + n).size()) + " " + n + "\n";
+    io.put(dir + "/files", list, 110 * kSec);
+}
+
 // A preset and its include, compiled into key at 100 s, the deps proven at 110 s.
 void cached(FakeIo& io, const std::string& key, const std::string& man = manifest()) {
     io.put(kPreset, "shaders = 1\n", 100 * kSec);
@@ -140,6 +149,8 @@ void cached(FakeIo& io, const std::string& key, const std::string& man = manifes
     }
     io.put(dir + "/deps", deps, 110 * kSec);
     io.put(dir + "/param_meta", "CURV|Curvature|0.5|0|1|0.05\n", 110 * kSec);
+    io.put(dir + "/pass0.es300.glsl", "void main() {}\n", 110 * kSec);
+    listFiles(io, key);
     io.put(indexPath(kPreset), key + std::string("\n"), 110 * kSec);
 }
 
@@ -257,6 +268,52 @@ TEST(ShadeCompile, CompilesWhenAnythingCannotBeProven) {
         io.put(std::string(kCache) + "/" + kKeyA + "/deps", "", 110 * kSec);
         EXPECT_EQ(lookup(io, kCache, kPreset).why, "bad deps");
     }
+}
+
+TEST(ShadeCompile, ABundleTheCardDamagedIsCompiledAgain) {
+    const std::string dir = std::string(kCache) + "/" + kKeyA;
+    const auto why = [&](void (*damage)(FakeIo&, const std::string&)) {
+        FakeIo io;
+        cached(io, kKeyA);
+        damage(io, dir);
+        const Lookup l = lookup(io, kCache, kPreset);
+        EXPECT_EQ(l.need, Need::Compile);
+        EXPECT_EQ(l.key, kKeyA);  // the damaged one's
+        return l.why;
+    };
+    // A shader cut short, and one that is gone.
+    EXPECT_EQ(why([](FakeIo& io, const std::string& d) { io.put(d + "/pass0.es300.glsl", "void", 110 * kSec); }),
+              "damaged: pass0.es300.glsl");
+    EXPECT_EQ(why([](FakeIo& io, const std::string& d) { io.removeFile(d + "/pass0.es300.glsl"); }),
+              "damaged: pass0.es300.glsl");
+    // A manifest cut at a line's end reads well, but not to its size.
+    EXPECT_EQ(why([](FakeIo& io, const std::string& d) { io.put(d + "/manifest", "thimsy-bundle 2\n", 110 * kSec); }),
+              "damaged: manifest");
+    // The list itself: none (a bundle from before it was written), empty, and cut short.
+    EXPECT_EQ(why([](FakeIo& io, const std::string& d) { io.removeFile(d + "/files"); }), "damaged: files");
+    EXPECT_EQ(why([](FakeIo& io, const std::string& d) { io.put(d + "/files", "", 110 * kSec); }), "damaged: files");
+    EXPECT_EQ(why([](FakeIo& io, const std::string& d) { io.put(d + "/files", "28 param_meta\n", 110 * kSec); }),
+              "damaged: files");
+}
+
+TEST(ShadeCompile, ADamagedBundleThatIsOnIsTakenOffUntilItIsWholeAgain) {
+    // The compile publishes the same key; a runner that gave up on the bundle looks again only
+    // when the published value changes.
+    FakeIo io;
+    customOn(io);
+    cached(io, kKeyA);
+    ShadeLauncher l(io, config());
+    l.moment(Moment::Boot, true);
+    ASSERT_EQ(io.props[kBundleKey], std::string("surface:") + kKeyA);
+    io.removeFile(std::string(kCache) + "/" + kKeyA + "/pass0.es300.glsl");
+    l.moment(Moment::PresetPicked, true);  // the user picks it again
+    ASSERT_EQ(io.spawned.size(), 1u);
+    EXPECT_EQ(l.lastWhy(), "damaged: pass0.es300.glsl");
+    EXPECT_EQ(io.props[kBundleKey], "");
+    cached(io, kKeyA);
+    io.put(kStatus, "ok\n");
+    l.ended(exited(0));
+    EXPECT_EQ(io.props[kBundleKey], std::string("surface:") + kKeyA);
 }
 
 TEST(ShadeCompile, AFileWrittenWithinTwoSecondsOfTheDepsIsUnproven) {
@@ -884,6 +941,7 @@ TEST(ShadeCompile, AReuseWithNoParameterListLeavesNoOtherPresetsList) {
     customOn(io);
     cached(io, kKeyA);
     io.removeFile(std::string(kCache) + "/" + kKeyA + "/param_meta");
+    listFiles(io, kKeyA);
     io.put(std::string(kUser) + "/" + GS_PARAM_META_FILE, "OLD|Old|1|0|2|1\n");
     io.put(std::string(kUser) + "/" + GS_TARGET_FILE, "composition preset\n");
     ShadeLauncher l(io, config());
@@ -894,6 +952,7 @@ TEST(ShadeCompile, AReuseWithNoParameterListLeavesNoOtherPresetsList) {
     EXPECT_EQ(io.text(std::string(kUser) + "/" + GS_TARGET_FILE), "surface default\n");
     // A manifest with no target: no bundle, and no other preset's target file either.
     io.put(std::string(kCache) + "/" + kKeyA + "/manifest", "thimsy-bundle 2\n", 110 * kSec);
+    listFiles(io, kKeyA);
     io.put(std::string(kUser) + "/" + GS_TARGET_FILE, "composition preset\n");
     l.moment(Moment::PresetPicked, true);
     EXPECT_EQ(io.props[kCompileKey], "compile_fail");

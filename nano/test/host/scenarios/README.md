@@ -111,8 +111,9 @@ Nano process whose fields equal the given ones, e.g. `{"ev": "grab", "on": true}
   "composition", "target_from": "default"|"pragma"|"preset", "params": ["id|description|initial|min|
   max|step"]}]`: compiled bundles put in the shader cache (`/storage/.cache/thimsy/shaders`) as
   `thimsy-shaderc` leaves them, so a custom preset is reused at once; the host has no compiler, and a
-  preset without one ends `compile_fail`. Manifest (its target alone), parameter list, deps and index:
-  what Nano reads, with no passes to draw. Goes with `"caps": {"CustomShaders": true, ...}`.
+  preset without one ends `compile_fail`. Manifest (its target alone), parameter list, file list,
+  deps and index: what Nano reads, with no passes to draw. Goes with
+  `"caps": {"CustomShaders": true, ...}`.
 - `http`: `{"files": {"<host>/<path>": text}, "zips": {"<host>/<path>": {entry path: text}}}`, what
   the local HTTP fixture (`nano/test/host/fixtures/http/http_fixture.py`) serves. The host's fake
   Http (`nano/platform/host/Http.cpp`) sends every URL whose host is not a loopback address there,

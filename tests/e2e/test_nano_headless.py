@@ -328,6 +328,7 @@ class ScenarioFormat(util.TestCase):
         self.assertEqual(text("index/" + hashlib.sha256(canonical.encode()).hexdigest()[:32]), key + "\n")
         self.assertEqual(text(key + "/manifest"), "thimsy-bundle 2\ntarget composition\ntarget-from pragma\n")
         self.assertEqual(text(key + "/param_meta"), "CURV|Curvature|0.5|0|1|0.05\n")
+        self.assertEqual(text(key + "/files"), "28 param_meta\n54 manifest\n")
         st = os.stat(p)
         self.assertEqual(text(key + "/deps"),
                          "%d %d %d %s\n" % (st.st_size, st.st_mtime_ns, st.st_ctime_ns, canonical))
