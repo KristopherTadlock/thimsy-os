@@ -27,7 +27,8 @@
  *   bios/               a BIOS file the settings name, else built-in
  *   memory.ram          backup RAM (memory_filebios.ram with a file BIOS)
  *   dram32.ram          the 32 Mbit DRAM cartridge
- *   states/<code>/      save states, <code>_<time>.yss as the app names
+ *   states/<code>/      save states, <code>_<time>.yss as the app names,
+ *                       the 10 newest kept, as the app keeps
  *   keymap_v2.json      the pad map in SDL game-controller names, written
  *                       once with the defaults and read at every start, so
  *                       an edit takes effect and Nano's Button Map (which
@@ -308,6 +309,25 @@ void setupPads(int players) {
   }
 }
 
+/* The oldest states past the app's limit go, after `saved` was written. */
+void dropOldStates(const std::string& saved) {
+  DIR* d = opendir(g_states.c_str());
+  if (!d) return;
+  std::vector<YabaStateFile> files;
+  while (dirent* e = readdir(d)) {
+    struct stat st;
+    if (lstat(joinPath(g_states, e->d_name).c_str(), &st) != 0 || !S_ISREG(st.st_mode)) continue;
+    YabaStateFile f;
+    f.name = e->d_name;
+    f.mtime = (long long)st.st_mtime;
+    files.push_back(f);
+  }
+  closedir(d);
+  for (const std::string& name : yabaStatesToDrop(files, saved))
+    if (remove(joinPath(g_states, name).c_str()) != 0)
+      fprintf(stderr, "yabasanshiro2: old save state %s not removed\n", name.c_str());
+}
+
 void saveState() {
   if (g_states.empty()) return;
   makeDirs(g_states);
@@ -316,6 +336,7 @@ void saveState() {
            (long)time(nullptr));
   int r = YabSaveState(name);
   fprintf(stderr, "yabasanshiro2: save state %s: %s\n", name, r == 0 ? "ok" : "failed");
+  if (r == 0) dropOldStates(std::string(name).substr(g_states.size() + 1));
 }
 
 void loadNewestState();

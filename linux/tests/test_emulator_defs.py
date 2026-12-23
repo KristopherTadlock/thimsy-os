@@ -287,7 +287,7 @@ def core_hidden(defs, core, family, ram):
 
 # Cores no tier ships (parity-03): their retroarch.json defaults are skipped as not
 # installed, and the standalone default (flycast) is the effective one.
-# yabasanshiro likewise: Saturn on the weak families waits for #119's standalone.
+# yabasanshiro likewise: Saturn's default is the YabaSanshiro 2 standalone (yabasanshiro2.json).
 NOT_SHIPPED_CORES = {"mupen64plus_next", "flycast", "yabasanshiro"}
 
 

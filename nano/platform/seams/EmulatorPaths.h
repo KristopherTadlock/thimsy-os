@@ -116,23 +116,24 @@ std::string biosManifestDir();
 bool romSeedInstalled(const std::string& package);
 // Whether this platform has a seeding writer for `package` at all. False is cleanly
 // inert (the seeding neither waits for nor retries its settings file); true with no
-// settings file yet is waited for. Linux: RetroArch, Flycast, PPSSPP and Joey64 only --
-// YabaSanshiro 2's Linux frontend has no game-folder list to seed (Nano is the
-// library; CU-YABA2-LINUX-1), and the other Android writers have no Linux build.
-// The firmware and the host: true (their writers are the Android ones).
+// settings file yet is waited for. Linux: RetroArch, and every package
+// romSeedSettingsFile names a file for (Flycast, PPSSPP, Joey64). YabaSanshiro 2's
+// Linux frontend and SeedlessDS's have no game-folder list (Nano is the library;
+// CU-YABA2-LINUX-1, CU-SEEDLESS-LINUX), and the other Android writers have no Linux
+// build. The firmware and the host: true (their writers are the Android ones).
 bool romSeedWriterOnPlatform(const std::string& package);
 // The settings file of `package` that romseed edits (NanoRomSeed.h's writers, as Env::fileOf
-// gives it); "" when this platform names none. The firmware's: the Android files the writer table
-// named before the seam (ARMSX2's, Dolphin's, Azahar's, WatermelonDS's, SeedlessDS's, Joey64's,
-// M64Plus FZ's library and YabaSanshiro 2's), "" for RetroArch, Flycast and PPSSPP (the menu
-// finds those through Launcher::retroarchFiles and the apps' own home/memstick settings).
+// gives it); "" when this platform names none, or it is not there to edit. The firmware's: the
+// Android files the writer table named before the seam (ARMSX2's, Dolphin's, Azahar's,
+// WatermelonDS's, SeedlessDS's, Joey64's, M64Plus FZ's library and YabaSanshiro 2's), and
+// Flycast's and PPSSPP's in the home and memory stick their own settings name.
 // Linux (SYNC54 slice 2): the definition's config.main for the writers whose file format the
 // Linux build shares -- Flycast's emu.cfg (Dreamcast.ContentPath) and PPSSPP's ppsspp.ini
-// (PinnedPaths/CurrentDirectory) -- Joey64's DataStore under its definition's home
-// (CU-JOEY64-LINUX-5), and "" for every other writer, so the Android-only
-// writers (M64Plus FZ's library, SeedlessDS, YabaSanshiro 2, ARMSX2, Dolphin,
-// Azahar, WatermelonDS) are inert on Linux until a package and a writer for it exist.
-// RetroArch stays "" (the menu's Launcher seam). The host: "".
+// (PinnedPaths/CurrentDirectory) -- and Joey64's launcher DataStore under its config.home
+// (CU-JOEY64-LINUX-5); "" for every other writer, so those are inert on
+// Linux: ARMSX2, Dolphin, Azahar and WatermelonDS have no Linux build, Mupen64Plus has no
+// library file like M64Plus FZ's, and the Linux SeedlessDS and YabaSanshiro 2 have no library.
+// RetroArch stays "" everywhere (the menu's, through Launcher::retroarchFiles). The host: "".
 std::string romSeedSettingsFile(const std::string& package);
 // CU-JOEY64-LINUX-5: whether this platform gives `package` plain folders (absolute paths, no grant), so
 // the writer's plain form edits the file (NanoRomSeed.h Writer::mergePlain: Joey64's rom_folders as paths).
@@ -142,7 +143,8 @@ bool romSeedPlainFolders(const std::string& package);
 // A writer's version note (NanoRomSeed.h Writer::versionNote: YabaSanshiro 2's
 // app_metadata.xml, set before its settings so its first start does not reset them);
 // "" when this platform has none. The firmware's: that Android file. Linux and the host:
-// "" (no YabaSanshiro 2 package; SYNC54 slice 2 moved the literal out of shared code).
+// "" (YabaSanshiro 2's Linux frontend keeps no app_metadata.xml: its settings are
+// yabasanshiro2.ini).
 std::string romSeedVersionNoteFile(const std::string& package);
 // What the seeding waits for after a cold boot, where the home starts before storage is up: true
 // once the folders it reads and the settings files it writes can be trusted. One look, no wait: the
@@ -154,6 +156,13 @@ std::string romSeedVersionNoteFile(const std::string& package);
 // its way (none being checked, none listed mounted before its mount shows); Linux has no storage
 // service or bridge to wait for. The host's: false, as the firmware's test always was there.
 bool romSeedReady();
+// The folders games are in can be trusted now: the drives this boot will have are mounted, so an
+// empty look means there are no games there, not that the storage is still coming. The split-off
+// folders heal (NanoMenuXmb.cpp splitFoldersHealTick), which runs once per config, waits for it.
+// The firmware's: its test before the seam (primary storage is served to apps and every drive under
+// /mnt/media_rw is served under /storage). Linux: romSeedReady's. The host: false. One look, no
+// wait; the render thread asks, at most every two seconds and only until the heal is done.
+bool romFoldersReady();
 
 // ---- RetroArch's default folders (C-7d/m3u: the disc index file and the auto save state) ----
 // The folder RetroArch uses when retroarch.cfg's savefile_directory, or savestate_directory, is

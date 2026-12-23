@@ -1142,6 +1142,8 @@ Cancelling at any point leaves a card with no partition table, never a half-boot
 
 ### 8.6 Flows and other changes
 
+As built, the names differ: `sdcard-write --drive PATH --confirm-size BYTES` with the stages `check_image`, `write_card` and `verify_card`, and no `drives` yet. `installer/docs/engine-protocol.md` is the protocol as it is; `docs/linux/DECISIONS.md` (CU-INST-LINUX-1, batch review) says what is still owed.
+
 - **Wizard:** for `method: sdcard` the steps "unlock" and "connect" are replaced by "choose card" (`home_shell.dart`'s step list). New `drive_screen.dart` with a live list (`drives --json --watch`).
 - **Protocol:** `drives`, `write --drive PATH --fingerprint FP`; stages `check`, `unmount`, `elevate`, `probe`, `write`, `verify`, `customize`, `eject`; errors `drive_changed`, `drive_protected`, `drive_too_small`, `drive_busy`, `drive_fake_capacity`, `elevation_declined`, `write_failed`, `verify_failed`.
 - **Qualcomm devices (wave 3, deferred: later, needs bootloader writing):** OpenABL is flashed from Android first, through the same `adb` and fastboot work, with Android kept on all of them (about 32 to 35 products, depending on how variants are counted); the step is done by hand once on each hardware-in-the-loop unit, which boots from SD after that. It writes a bootloader to internal storage, so it waits until that is allowed with a verified backup (section 1).

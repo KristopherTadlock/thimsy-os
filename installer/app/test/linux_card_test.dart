@@ -276,7 +276,7 @@ void main() {
     // Replacing is not offered before a refusal.
     expect(key('preseed-force'), findsNothing);
     engine.preseedFailure = const ErrorEvent(
-      code: 'bad_input',
+      code: 'preseed_exists',
       message: 'an existing different install.json is kept',
     );
     await tap(tester, key('run-preseed'));
@@ -285,6 +285,63 @@ void main() {
     await tap(tester, key('run-preseed'));
     expect(key('preseed-done'), findsOneWidget);
     expect(engine.calls.last, contains('force'));
+  });
+
+  testWidgets('replacing is offered for an existing choice only, and one '
+      'tick covers one run', (tester) async {
+    final engine = FakeEngine(step: Duration.zero);
+    final state = await toLinuxCard(tester, engine);
+    await tester.enterText(key('preseed-root'), '/media/data');
+    await tester.pumpAndSettle();
+    const wrongCard = ErrorEvent(
+      code: 'bad_input',
+      message: 'that card is for another device',
+    );
+    // The wrong card: replacing would not help, so it is not offered.
+    engine.preseedFailure = wrongCard;
+    await tap(tester, key('run-preseed'));
+    expect(key('preseed-error'), findsOneWidget);
+    expect(key('preseed-force'), findsNothing);
+    // Replace ticked, then another card is there: the tick is spent.
+    engine.preseedFailure = const ErrorEvent(
+      code: 'preseed_exists',
+      message: 'an existing different install.json is kept',
+    );
+    await tap(tester, key('run-preseed'));
+    await tap(tester, key('preseed-force'));
+    engine.preseedFailure = wrongCard;
+    await tap(tester, key('run-preseed'));
+    expect(engine.calls.last, contains('force'));
+    expect(key('preseed-force'), findsNothing);
+    expect(state.preseedForce, isFalse);
+    await tap(tester, key('run-preseed'));
+    expect(engine.calls.last, isNot(contains('force')));
+  });
+
+  testWidgets('files that were not copied: a warning, not the green notice',
+      (tester) async {
+    final engine = FakeEngine(step: Duration.zero)
+      ..storageFailed = [for (var i = 0; i < 52; i++) 'ROMs/gb/lost$i.gb'];
+    final state = await toLinuxCard(tester, engine);
+    // Tall enough for the whole report: the page builds what it shows.
+    tester.view.physicalSize = const Size(1600, 6000);
+    await tester.enterText(key('storage-root'), '/media/card');
+    await tester.pumpAndSettle();
+    await tap(tester, key('preview-storage'));
+    await tap(tester, key('prepare-storage'));
+    expect(key('storage-done'), findsNothing);
+    expect(find.text('Storage prepared'), findsNothing);
+    expect(key('storage-incomplete'), findsOneWidget);
+    expect(find.textContaining('missing: 52'), findsOneWidget);
+    // Under their own heading, cut at 50 with the rest counted; the
+    // user's kept file is still the only one "kept as yours".
+    expect(find.textContaining('may be full or faulty'), findsOneWidget);
+    expect(find.text('ROMs/gb/lost0.gb'), findsOneWidget);
+    expect(find.text('ROMs/gb/lost50.gb'), findsNothing);
+    expect(find.text('…and 2 more'), findsOneWidget);
+    expect(find.text('ROMs/gb/notes.txt'), findsOneWidget);
+    // The rest did land, so the job may still be finished.
+    expect(state.linuxJobDone, isTrue);
   });
 
   testWidgets('ARC-S offers only the small profile', (tester) async {

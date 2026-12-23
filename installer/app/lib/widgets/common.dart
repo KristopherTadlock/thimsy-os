@@ -514,6 +514,7 @@ String? errorTitleFor(AppLocalizations l, String code) => switch (code) {
   'drive_changed' => l.errTitleDriveChanged,
   'write_failed' => l.errTitleWriteFailed,
   'verify_failed' => l.errTitleVerifyFailed,
+  'preseed_exists' => l.errTitlePreseedExists,
   _ => null,
 };
 

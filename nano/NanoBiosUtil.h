@@ -112,6 +112,12 @@ int prefsGetBool(const std::string& prefs, const std::string& name);       // 1 
 void prefsRemoveBool(std::string* prefs, const std::string& name);
 std::string iniMainGet(const std::string& ini, const char* key);           // key in [scummvm] ("" = not set)
 std::string iniMainSet(const std::string& ini, const char* key, const std::string& value);
+// The same for a settings text with no sections (YabaSanshiro 2's yabasanshiro2.ini on Linux), as its
+// program reads it: exact key, spaces around the key and value dropped, a [header] or # line passed
+// over, the last line of a key the one that counts. Set rewrites that line, or adds one at the end;
+// every other byte is kept.
+std::string iniPlainGet(const std::string& ini, const char* key);          // "" = not set
+std::string iniPlainSet(const std::string& ini, const char* key, const std::string& value);
 
 // ---- an app's settings files, as root ----
 // The owner of the app folder (/data/data/<pkg> or Android/data/<pkg>) a path is in: -1 when it is in

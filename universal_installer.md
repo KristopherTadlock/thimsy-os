@@ -848,6 +848,16 @@ sha256. Writes go to a temporary name, `fsync`, rename, `fsync` the directory
 
 The game card step in `linux_handheld_plan.md` §8.4 is this job.
 
+**As built (2026-12-21).** The engine's `storage --root DIR` does parts 2 to 4
+on a card that is already formatted and mounted: the layout, the pack-ins from
+a folder, and the user's ROMs and BIOS. `installer/docs/engine-protocol.md` is
+the protocol as it is; the `--drive`/`--fingerprint`/`--mode` form, the
+`sdcard:` pieces and the profile's `pack_ins:` above stay proposed. Not there
+yet (`TODO.md`, D9b): part 1 (format, capacity probe, eject), BIOS files
+recognised by hash, a gamelist merge, and the dirty-volume check. The choices
+made on the way are marked in section 15 and written up in
+`docs/linux/DECISIONS.md` (CU-INST-LINUX-1 to -5, CU-GROUP-SYNC54-INSTALLER).
+
 ---
 
 ## 8. Flash backends: one app, start to finish
@@ -1365,37 +1375,48 @@ firmware's vendor is compatible with Thimsy's system.
     `diskutil`, UDisks2 or `mkfs.exfat`), or the engine writing GPT and exFAT itself through the
     image writer's exclusive handle. Recommended *(guess)*: the engine, so the
     partition type, serial and layout are the same on every host and can be
-    verified.
+    verified. **Still open.** Until it is taken the engine formats nothing:
+    the OS does, or a Thimsy Linux card's own first boot (CU-INST-LINUX-2).
 12. **Prepare storage: which system folders.** Every system in the systems
     list, or only those the chosen device and profile can run. A card moves
     between devices (§7.9 of `linux_handheld_plan.md`), which argues for all.
+    **Built as all systems** (CU-INST-LINUX-2).
 13. **Prepare storage: where pack-ins come from.** A separate storage content
     package (section 10.1, proposed) or members of the firmware package. And
     on Android devices, which already seed the pack-ins on internal storage at
     first boot: are they also put on the card, and does Nano then show them
-    twice?
+    twice? **Still open.** Today the user names a pack-in folder
+    (`--packins`), and the app offers the job for Linux devices only.
 14. **Prepare storage: telling the installer's files from the user's.** An
     update must refresh pack-ins without touching the user's files. Options: a
     record of what was written, with hashes, on the card (a new file, which
     extends the card contract, so `linux_handheld_plan.md` §7 must agree), or
     matching against the pack-in list's hashes only. Also how pack-in entries
-    are merged into a gamelist the user or a scraper has changed.
+    are merged into a gamelist the user or a scraper has changed. **Built as
+    the record** (`.thimsy-installer.json`, `LIBRARY-FORMAT.md` 4.28;
+    CU-INST-LINUX-2). The gamelist merge is still open: a changed gamelist is
+    kept whole.
 15. **Prepare storage: ROM sorting.** Extensions shared by several systems
     (`.zip`, `.bin`, `.iso`, `.chd`, `.cue`): ask, use the source folder's
     name, or leave out and report. And whether files it can't place are left
-    out or copied to an unsorted folder.
+    out or copied to an unsorted folder. **Built as: the source folder's name
+    first, then an extension only one system uses, else left out and
+    reported** (CU-INST-LINUX-2).
 16. **Prepare storage: where BIOS files go.** The `bios/` drop folder, which
     the handheld's BIOS installer offers first and installs from, or straight
     into each emulator's folder under `emulator_config/`, as the card contract
     allows. Also whether the BIOS hash table moves from Nano's source into a
-    `mods/` list both read.
+    `mods/` list both read. **Built as the `bios/` drop folder**
+    (CU-INST-LINUX-2). The hash table is still open, so files are copied
+    unrecognised.
 17. **Prepare storage on an Android host.** v1's Android app builds and
     exports only. Formatting needs raw access to a USB reader over OTG (as
     EtchDroid does); an update could copy through SAF. Desktop first, Android
     later *(guess)*.
 18. **Prepare storage: which phase.** It needs the image writer's drive rules,
     elevation and capacity probe (`sdcard/`, section 5.1). Whether it ships
-    with that writer or before it (format and copy only).
+    with that writer or before it (format and copy only). **Built with the
+    writer, copy only** (CU-INST-LINUX-1 and -2); formatting comes later.
 19. **Prepare storage and `emulator_config/card.json`.** §7.7 of
     `linux_handheld_plan.md` lists only handhelds as writers. Does a card the
     installer prepared get an entry (and with which `device` and `platform`),
@@ -1474,6 +1495,10 @@ Code lives in `installer/` (see `installer/README.md`).
   - **Flashing:** USB detection, `spd_dump` runner with NV backup and
     protected-partition checks, Windows WinUSB install via `wdi-simple`.
   - **Translations:** 22 languages.
+  - **Linux card jobs (2026-12-21, candidates: files and tests only, no real
+    card yet):** the boot-card writer, Prepare storage on a mounted card
+    (section 7.3, "As built"), the first-start profile (`preseed`) and the
+    BL31 swap, with their app screen for Linux devices.
 - **RG Cube:** the device pack (2.2 GB shared system image + 4 deltas, about
   400 KB) rebuilds the Thimsy 1.0a test 21 PAC from the official GammaOS 1.2
   download **byte for byte** in about 1.5 minutes.
