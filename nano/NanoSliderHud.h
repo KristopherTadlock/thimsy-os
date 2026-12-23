@@ -3,7 +3,7 @@
  *
  * NanoSliderHud: the single source of truth for the in-app volume /
  * brightness slider HUD, so gammaos-nano (the PS3 XMB home) and
- * drastic-nano (the in-game overlay) render the exact same thing.
+ * the in-game overlay renders the exact same thing.
  *
  * The spec is the GammaOS "normal apps" slider that PhoneWindowManager
  * shows in nano mode (showNanoVolumeIndicator / showNanoBrightnessIndicator):

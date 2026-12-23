@@ -147,7 +147,6 @@ public:
     android::base::CachedProperty mTouchOnlyProp{"sys.gammaos.nano.touch_only"};
     android::base::CachedProperty mDropInputProp{"sys.gammaos.nano.drop_input"};
     android::base::CachedProperty mRescueProp{"sys.gammaos.nano.rescue_active"};
-    android::base::CachedProperty mDrasticSessionProp{"sys.gammaos.drastic_nano.session"};
 
     explicit GamepadManager(bool merge = true) : mPlan(merge) {
         for (auto& p : mPads) p = std::make_unique<VirtualGamepad>();

@@ -131,10 +131,10 @@ std::string portDef() {
     "close": {"step": "key", "key": "KEY_ESC", "grace_ms": 5000}}]}})";
 }
 
-std::string drasticDef() {
-    return R"({"schema": 1, "id": "drastic", "name": "DraStic", "kind": "standalone",
-  "packages": ["com.dsemu.drastic"], "systems": ["nds"], "extensions": [".nds", ".zip"],
-  "launch": {"linux": [{"id": "drastic", "argv": ["/usr/share/drastic/drastic-run", "{file.path}"], "sdl": true}]}})";
+std::string wrappedDef() {
+    return R"({"schema": 1, "id": "exampleds", "name": "Example DS", "kind": "standalone",
+  "packages": ["com.example.exampleds"], "systems": ["nds"], "extensions": [".nds", ".zip"],
+  "launch": {"linux": [{"id": "exampleds", "argv": ["/usr/share/exampleds/exampleds-run", "{file.path}"], "sdl": true}]}})";
 }
 
 std::vector<std::string> split(const std::string& text, char sep) {
@@ -1513,10 +1513,10 @@ TEST_F(LauncherTest, TheFactsFromTheStore) {
     property_set("ro.thimsy.device.panel.rotation", "270");
     property_set("sys.thimsy.padd.player.2", "/dev/input/event9 045e:028e Xbox 360 Controller");
     EXPECT_TRUE(f.dualStack.empty());
-    property_set("persist.gammaos.dualstack.pkgs", "com.dsemu.drastic,emu:melonds");
+    property_set("persist.gammaos.dualstack.pkgs", "com.example.exampleds,emu:melonds");
     property_set("persist.gammaos.dualstack.pkgs_1", "org.ppsspp.ppsspp");
     f = nanolinux::launcher::gameFactsNow();
-    EXPECT_EQ(f.dualStack, (std::vector<std::string>{"com.dsemu.drastic", "emu:melonds", "org.ppsspp.ppsspp"}));
+    EXPECT_EQ(f.dualStack, (std::vector<std::string>{"com.example.exampleds", "emu:melonds", "org.ppsspp.ppsspp"}));
     EXPECT_EQ(f.locale, "fr-FR");
     EXPECT_TRUE(f.docked);
     EXPECT_EQ(f.output, "HDMI-A-1");
@@ -1972,7 +1972,7 @@ TEST(LauncherHandOff, LaunchJsonFields) {
     EXPECT_EQ(v.find("sdl"), nullptr);   // the session's default, system: the definition's sdl is no preload
     EXPECT_EQ(v.find("dual_stack"), nullptr);   // not on Dual-Stack Display's list
     // On the list (CU-DUAL-PANEL-8): the session leases it both panels.
-    facts.dualStack = {"com.dsemu.drastic", "org.ppsspp.ppsspp"};
+    facts.dualStack = {"com.example.exampleds", "org.ppsspp.ppsspp"};
     ASSERT_TRUE(android::njson::parse(nanolinux::launcher::launchJson(plan, facts, vars), &v));
     EXPECT_EQ(v.getString("dual_stack"), "1");
     // Docked (D-2c): the connector, rotation 0, THIMSY_OUTPUT.
@@ -2451,19 +2451,19 @@ TEST_F(LauncherTest, TheTestSwitch) {
     unsetenv(nanolinux::launcher::kForkSwitchEnv);
 }
 
-// The emulator that runs: the session's definition key first (a wrapper such as drastic-run is not
+// The emulator that runs: the session's definition key first (a wrapper such as exampleds-run is not
 // its own executable), else the executable through the definitions.
 TEST(LauncherEmulators, RunningByTheSessionsDefinition) {
     compat_test::ScratchDir proc;
     ASSERT_FALSE(proc.path().empty());
     const std::vector<emudefs::Definition> defs = {parseDef(retroarchDef("")), parseDef(ppssppDef()),
-                                                   parseDef(drasticDef()), parseDef(portDef())};
+                                                   parseDef(wrappedDef()), parseDef(portDef())};
     Options o;
     o.definitions = &defs;
     ASSERT_EQ(mkdir((proc / "200").c_str(), 0755), 0);
-    ASSERT_EQ(symlink("/storage/.config/drastic/drastic", (proc / "200/exe").c_str()), 0);
-    EXPECT_EQ(nanolinux::launcher::runningEmulatorsAt(proc.path(), "200", o, "drastic"),
-              (std::set<std::string>{"com.dsemu.drastic"}));
+    ASSERT_EQ(symlink("/storage/.config/exampleds/exampleds", (proc / "200/exe").c_str()), 0);
+    EXPECT_EQ(nanolinux::launcher::runningEmulatorsAt(proc.path(), "200", o, "exampleds"),
+              (std::set<std::string>{"com.example.exampleds"}));
     EXPECT_TRUE(nanolinux::launcher::runningEmulatorsAt(proc.path(), "200", o).empty());   // its copy: unknown
     ASSERT_EQ(mkdir((proc / "201").c_str(), 0755), 0);
     ASSERT_EQ(symlink("/usr/bin/ppsspp", (proc / "201/exe").c_str()), 0);
@@ -2471,7 +2471,7 @@ TEST(LauncherEmulators, RunningByTheSessionsDefinition) {
               (std::set<std::string>{"org.ppsspp.ppsspp"}));
     EXPECT_EQ(nanolinux::launcher::runningEmulatorsAt(proc.path(), "201", o, "portmaster"),
               (std::set<std::string>{"emu:portmaster"}));
-    EXPECT_TRUE(nanolinux::launcher::runningEmulatorsAt(proc.path(), "202", o, "drastic").empty());   // gone
+    EXPECT_TRUE(nanolinux::launcher::runningEmulatorsAt(proc.path(), "202", o, "exampleds").empty());   // gone
     EXPECT_EQ(nanolinux::launcher::definitionId(nullptr), "");
 }
 

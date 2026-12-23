@@ -93,7 +93,7 @@ bool forgetFile(const std::string& sidecar, const std::string& file);
 // of an owned file passes first (the arcade remaps add a test by meaning, nanoarcade::ownsRemap).
 bool ownsText(const std::string& sidecar, const std::string& file, const std::string& text);
 
-// SHA-256 of data, lower-case hex (FIPS 180-4; self-contained, so drastic-nano and the Linux build
+// SHA-256 of data, lower-case hex (FIPS 180-4; self-contained, so the Linux build
 // need no crypto library).
 std::string sha256Hex(const std::string& data);
 

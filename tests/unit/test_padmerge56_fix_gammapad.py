@@ -375,7 +375,7 @@ class Wiring(dual.Sections):
         """jsonmini::parse had try/catch around std::stod: every AOSP module is built with -fno-exceptions
         (build/soong/cc/config/global.go), so every translation unit that included PadSlots.h failed to
         compile, and the host checks (exceptions on) did not notice. Every C++ file of the branch under
-        gammapad, Nano, drastic-nano and inputflinger is scanned, comments and strings left out; the
+        gammapad, Nano and inputflinger is scanned, comments and strings left out; the
         std::sto* family (which aborts under -fno-exceptions when it fails) is also banned in gammapad and
         the shared Nano headers. Nano's folder also holds what Soong never compiles (compat/, the Linux and host
         builds' stand-ins for Android's libraries, and shaderc/, a program of its own with its tests): those
@@ -388,7 +388,7 @@ class Wiring(dual.Sections):
         bp = (ROOT / "nano/Android.bp").read_text(encoding="utf-8")
         for d in outside:   # and Soong still compiles none of it
             self.assertNotRegex(bp, r'"%s/[^"]*\.(c|cpp|cc)"' % re.escape(d[len(NANO) + 1:-1]))
-        roots = (f"{GP}/", f"{NANO}/", "frameworks/base/cmds/drastic-nano/",
+        roots = (f"{GP}/", f"{NANO}/",
                  "frameworks/native/services/inputflinger/")
         scanned = []
         for rel in sorted(self.sections):

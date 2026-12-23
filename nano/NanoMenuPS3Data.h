@@ -28,7 +28,6 @@
 #define GAMMAOS_NANO_PS3_DATA_H
 
 #include "NanoMenu.h"
-#include "platform/seams/EmulatorPaths.h"   // the DraStic rows' descriptions (CU-EMU-DEFS, S-1/drastic)
 
 namespace android {
 
@@ -89,10 +88,6 @@ static const Ps3DataItem kGameSettingsCh[] = {
   {"Quick Resume",22,"Boots straight back into the game you were playing, restored from its save state, instead of the home. Off: every boot starts at the home. Applies from the next game launch.","Off",1,nullptr,0},
   {"Rescan Games",8,"Searches your ROM folders again and rebuilds the game list. Games you have deleted are removed, including from Recently Played.",nullptr,1,nullptr,0},
   {"Hidden Games",5,"Games you have hidden with Hide Game in a game's options. They are not deleted. Select a game to show it in its game list again.",nullptr,1,nullptr,0},
-  // The two DraStic rows: each platform's text (the EmulatorPaths seam; the firmware's is the text these
-  // rows had, which its translations key on; Linux's names DraStic's own folder).
-  {"DraStic Data Folder",62,nanoseam::kDrasticDataFolderDesc,"Default",1,nullptr,0},
-  {"DraStic Cheats Folder",62,nanoseam::kDrasticCheatsFolderDesc,"Default",1,nullptr,0},
   {"Move ES-DE to microSD",62,"Moves your ES-DE folder and everything Nano keeps about your games (gamelists, collections, favourites, hidden games, titles, box art and other media) to the ES-DE folder on the microSD card, which then holds the only copy. A device running ES-DE can use the card as it is. Files already on the card are kept.",nullptr,1,nullptr,0},
   {"Move Emulator Files to microSD",62,"Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.",nullptr,1,nullptr,0},
   {"Keep Emulator Files on microSD",22,"Keeps your emulators' settings, button maps, saves and save states on the microSD card and in step with it: what you change on the card reaches the emulators, and a reinstalled Thimsy or a new card gets them without asking. Turning it on moves the emulator files the card has no copy of.","Off",0,nullptr,0},
@@ -254,9 +249,8 @@ static const Ps3DataItem kLiveDisplayCh[] = {
   {"Reading Mode",16,"Drains the colour out of the screen for comfortable reading.","Off",0,nullptr,0},
 };
 // Screen Calibration (RG DS and RG DS Plus only, see themeSettingRowVisible and NanoScreenCal):
-// the display controller corrects each panel after composition, so unlike LiveDisplay it also
-// reaches DS games in drastic-nano. The rows of the two screens share their display labels and
-// are told apart by their path-scoped bindings ("Top Screen/Brightness", ...).
+// the display controller corrects each panel after composition. The rows of the two screens share
+// their display labels and are told apart by their path-scoped bindings ("Top Screen/Brightness", ...).
 #define NANO_SCREENCAL_ROWS(WHICH) \
   {"Brightness",16,"Brightness of the " WHICH " screen's picture. 50 leaves it unchanged. The backlight is set separately.","50",0,nullptr,0}, \
   {"Contrast",16,"Contrast of the " WHICH " screen. 50 leaves it unchanged.","50",0,nullptr,0}, \

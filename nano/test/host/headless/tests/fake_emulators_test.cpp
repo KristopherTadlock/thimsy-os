@@ -74,7 +74,7 @@ TEST(FakeEmulators, AnswersFromTheLists) {
     EXPECT_FALSE(e->coreInstalled("mednafen_psx_hw_libretro_android.so"));
     EXPECT_TRUE(e->coreInstalled(""));
     EXPECT_TRUE(e->appInstalled("org.ppsspp.ppsspp"));
-    EXPECT_FALSE(e->appInstalled("com.dsemu.drastic"));
+    EXPECT_FALSE(e->appInstalled("org.example.absent"));
     EXPECT_TRUE(e->appInstalled(""));
     // Unscripted, the catalog's answer is the firmware's: the package list alone.
     EXPECT_FALSE(e->catalogAppReady("org.ppsspp.ppsspp", false));
@@ -102,7 +102,7 @@ TEST(FakeEmulators, CatalogAnswersScriptedAsLinux) {
     cfg.choicesReady = true;
     std::unique_ptr<nanoplat::Emulators> e = makeFakeEmulators(cfg);
     EXPECT_TRUE(e->catalogAppReady("org.ppsspp.ppsspp", false));
-    EXPECT_FALSE(e->catalogAppReady("com.dsemu.drastic", false));
+    EXPECT_FALSE(e->catalogAppReady("org.example.absent", false));
     EXPECT_TRUE(e->choicesReady());
     // And the host config scripts them.
     HostConfig c;

@@ -1,5 +1,7 @@
 # Linux build: implementation design
 
+**Since 2026-12-22 Nano has no DS player of its own and no handling of DraStic (DECISIONS.md, CU-DRASTIC-REMOVE).** What this document says of drastic-nano, DrasticRunner and DraStic is history.
+
 Date: 2026-11-25. Status: design only; nothing in it has been built or run, except the patch regeneration check in section A.3, run once on the fetched tree. Written autonomously while the owner was away; every choice is logged in section I and in `docs/linux/DECISIONS.md` ("Implementation design"). A three-lens design review (architecture, testing, risk) was applied the same day; section K lists each finding and what was done, and the sections below already carry the changes.
 
 This is the design the next phases follow: the refactor of Nano for portability (plan Phase 1), the tests, the Android build chain's changes, and the Linux build (plan Phase 2), up to the point where a build would run. It follows `linux_handheld_plan.md` (the plan) and `docs/linux/DECISIONS.md`. Where it refines a decision there, it says so. Claims not checked against code or a source are marked *(guess)*.

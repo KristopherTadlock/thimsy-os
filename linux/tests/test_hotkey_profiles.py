@@ -320,7 +320,7 @@ class ShippedProfiles(unittest.TestCase):
     def test_the_other_emulators_have_no_player_rules(self):
         """PPSSPP, ScummVM and SeedlessDS play with player 1 alone (thimsy-padd's limits), and YabaSanshiro 2's
         frontend reads each player's number from the device."""
-        for name in ("ppsspp.json", "scummvm.json", "seedlessds.json", "yabasanshiro2.json", "drastic.json",
+        for name in ("ppsspp.json", "scummvm.json", "seedlessds.json", "yabasanshiro2.json",
                      "fallback.json"):
             self.assertEqual(self._player_rules(name), [], name)
 

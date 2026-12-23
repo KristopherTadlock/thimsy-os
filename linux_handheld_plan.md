@@ -682,7 +682,7 @@ Checked 2026-11-24 against each project's release assets.
 | PPSSPP | `org.ppsspp.ppsspp` 1.20.4 | official aarch64 AppImage; our recipe (ROCKNIX and Batocera build it) | memstick directory; `PSP/SYSTEM/ppsspp.ini` (graphics backend, resolution) seeded per device; ROCKNIX's `start_ppsspp.sh` rewrote it on every launch | yes / light games |
 | Flycast | `com.flycast.emulator` 2.7 | **no official aarch64 binary**; our recipe (ROCKNIX builds it); or the core | `emu.cfg`, data dir (XDG) | yes / marginal |
 | N64 | Joey64 (the default since joey64def-1), M64Plus FZ (Android only; a pick) | Joey64's Linux build (the default, CU-JOEY64-LINUX-2), mupen64plus standalone, or the `mupen64plus_next` core | `--set Core[SaveSRAMPath]=...`; there is no save-directory flag | yes / some |
-| Nintendo DS | WatermelonDS, SeedlessDS, built-in DraStic player (Android only) | SeedlessDS (its Linux frontend, the default), melonDS DS core, melonDS 1.1 (aarch64 AppImage), DraStic's Linux build (closed) | `melonDS.toml` | core: yes |
+| Nintendo DS | WatermelonDS, SeedlessDS | SeedlessDS (its Linux frontend, the default), melonDS DS core, melonDS 1.1 (aarch64 AppImage), DraStic's Linux build (closed) | `melonDS.toml` | core: yes |
 | Dolphin | `org.dolphinemu.dolphinemu` | no official aarch64 binary; ROCKNIX builds it | `-u`, `DOLPHIN_EMU_USERPATH` | no *(guess)* |
 | Azahar (3DS) | `org.azahar_emu.azahar` | no official aarch64 Linux build | XDG dirs | no |
 | PS2 | ARMSX2 | ARMSX2 2.9.6 Linux arm64 AppImage | PCSX2-style `inis/` *(guess)* | no |

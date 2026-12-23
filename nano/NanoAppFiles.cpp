@@ -172,7 +172,6 @@ std::vector<std::string> sdGameExts(const std::string& emulator) {
     if (emulator == "azahar") return {"3ds", "cci", "cia", "cxi", "zcci", "zcia", "zcxi", "bcci", "bcxi", "bcia"};
     if (emulator == "ppsspp") return {"iso", "cso", "chd", "zso"};
     if (emulator == "armsx2") return {"iso", "chd", "cso", "zso"};
-    if (emulator == "drastic") return {"nds", "dsi", "srl", "zip", "7z", "rar"};
     return {};
 }
 
@@ -303,29 +302,6 @@ std::string flycastHomeFrom(const std::string& prefs) {
     std::string v = prefs.substr(a + key.size(), b == std::string::npos ? std::string::npos : b - a - key.size());
     while (v.size() > 1 && v.back() == '/') v.pop_back();
     return v.empty() || v[0] != '/' ? std::string() : v;
-}
-
-// "/fp<length of the parent><parent>/<name>" for a folder ("/ss..." is one picked through Android,
-// a content:// address: "" then).
-std::string drasticSystemDirFrom(const std::string& prefs) {
-    const std::string v = sdPrefsGet(prefs, "_SystemPath");
-    if (v.empty()) return appdef::kDrasticDefDir;
-    if (v.compare(0, 3, "/fp") != 0) return std::string();
-    size_t i = 3, n = 0;
-    while (i < v.size() && isdigit((unsigned char)v[i])) {
-        n = n * 10 + (size_t)(v[i++] - '0');
-        if (n > v.size()) return std::string();   // longer than the value itself (and never wraps)
-    }
-    if (i == 3 || n > v.size() - i) return std::string();
-    std::string dir = v.substr(i, n) + v.substr(i + n);
-    while (dir.size() > 1 && dir.back() == '/') dir.pop_back();
-    return !dir.empty() && dir[0] == '/' ? dir : std::string();
-}
-
-std::string drasticSystemPathValue(const std::string& dir) {
-    const size_t sl = dir.find_last_of('/');
-    const std::string parent = dir.substr(0, sl);
-    return "/fp" + std::to_string(parent.size()) + parent + dir.substr(sl);
 }
 
 // M64Plus FZ keeps game data in its app folder and, set to external storage, copies each game's
@@ -683,12 +659,6 @@ std::string ppssppMemstickAt(const std::string& root) {
 std::string flycastHomeAt(const std::string& root, std::string* prefs) {
     if (!nanobios::appPrefsRead(root + appdef::kFlycastPrefs, prefs, root)) return appdef::kFlycastDefHome;
     return flycastHomeFrom(*prefs);
-}
-
-std::string drasticSystemDirAt(const std::string& root) {
-    std::string prefs;
-    if (!nanobios::appPrefsRead(root + appdef::kDrasticFsPrefs, &prefs, root)) return appdef::kDrasticDefDir;
-    return drasticSystemDirFrom(prefs);
 }
 
 }  // namespace android

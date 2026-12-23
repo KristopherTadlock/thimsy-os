@@ -79,8 +79,7 @@ for _pkg, _lim in [
         ("com.seedlessds.app", 1), ("org.scummvm.scummvm", 1),
         ("org.vita3k.emulator", 1),
         ("com.shatteredpixel.shatteredpixeldungeon", 1),
-        ("com.dsemu.drastic", 1), ("runner:libretro", 8),
-        ("runner:drastic", 1)]:
+        ("runner:libretro", 8)]:
     EXPECTED_PLAYERS[_pkg] = (_lim, 0, False)
 EXPECTED_PLAYERS["com.joeysretro.joey64"] = (4, 4, False)
 for _pkg in ["org.es_de.frontend", "org.es_de.frontend.galaxy",

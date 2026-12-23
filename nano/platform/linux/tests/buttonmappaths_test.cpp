@@ -78,7 +78,6 @@ TEST(ButtonMapPaths, PlacesBesideTheLaunchConfig) {
     EXPECT_TRUE(p.sdlPads);
     EXPECT_EQ("/storage/.config/ppsspp", p.ppssppMemstick);
     EXPECT_EQ("/storage/.config/scummvm/scummvm.ini", p.scummvmIni);
-    EXPECT_EQ("/storage/.config/drastic/config/drastic.cfg", p.drasticCfg);
     EXPECT_EQ("/storage/.config/yabasanshiro2/keymap_v2.json", p.yabasanshiro2Keymap);
     EXPECT_EQ("/storage/.config/seedlessds", p.seedlessData);   // parity-17: SeedlessDS's definition's config.home
     EXPECT_TRUE(p.seedlessBoundTriggerIsNoShoulder);            // CU-SEEDLESS-LINUX-4
@@ -147,7 +146,6 @@ TEST(ButtonMapPaths, StandalonePlacesFromTheDefinitions) {
     defs.back().launch[0].argv = {"mupen64plus", "--datadir", "/opt/m64/data"};
     def("ppsspp")->configHome = "/home/games/ppsspp";
     def("scummvm")->configMain = "/home/games/scummvm.ini";
-    def("drastic")->configMain = "/home/games/drastic.cfg";
     def("yabasanshiro2")->configHome = "/home/games/yaba";
     def("seedlessds")->configHome = "/home/games/seedless/";   // a slash at its end is not doubled
     def("joey64")->configHome = "/home/games/joey64/";
@@ -158,7 +156,6 @@ TEST(ButtonMapPaths, StandalonePlacesFromTheDefinitions) {
     EXPECT_EQ("/opt/m64/data", p.m64DataDir);
     EXPECT_EQ("/home/games/ppsspp", p.ppssppMemstick);
     EXPECT_EQ("/home/games/scummvm.ini", p.scummvmIni);
-    EXPECT_EQ("/home/games/drastic.cfg", p.drasticCfg);
     EXPECT_EQ("/home/games/yaba/keymap_v2.json", p.yabasanshiro2Keymap);
     EXPECT_EQ("/home/games/seedless", p.seedlessData);
     EXPECT_EQ("/home/games/joey64/files", p.joey64Files);

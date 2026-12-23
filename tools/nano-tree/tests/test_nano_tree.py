@@ -30,7 +30,7 @@ from nanotree.series import (MAX_PART, manifest_sha, parse_manifest,  # noqa: E4
                              write_series_dir)
 
 NANO = "frameworks/base/cmds/gammaos-nano"
-SIB = "frameworks/base/cmds/drastic-nano/DsScreenLayout.h"
+SIB = "frameworks/base/cmds/other-player/SiblingLayout.h"
 TOOL = os.path.join(TOOL_DIR, "nano_tree.py")
 ANDROID_BP = """// Test module set.
 package { default_applicable_licenses: ["x"] }
@@ -416,7 +416,7 @@ class Unit(unittest.TestCase):
         self.assertTrue(glob_regex("ps3xmb/**").match("ps3xmb/a/b.png"))
         self.assertFalse(glob_regex("ps3xmb/**").match("ps3xmbx/a"))
         self.assertTrue(glob_regex("CMakeLists.txt").match("CMakeLists.txt"))
-        self.assertFalse(glob_regex("CMakeLists.txt").match("rcheevos/CMakeLists.txt"))
+        self.assertFalse(glob_regex("CMakeLists.txt").match("sub/CMakeLists.txt"))
         self.assertTrue(glob_regex("**/x.h").match("x.h"))
         self.assertTrue(glob_regex("**/x.h").match("a/b/x.h"))
         self.assertTrue(glob_regex("a/*.c").match("a/b.c"))

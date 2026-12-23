@@ -279,11 +279,10 @@ class LinuxDisplay : public nanoplat::Display {
         }
         kms_->finishGpu();  // before drmStop frees the ring the GPU may still be drawing into
         kms_->waitForFlips();
-        const int planes = kms_->disableOverlayPlanes();
         kms_->rememberInstallMatrix();
         kms_->stop();
         released_ = true;
-        ALOGI("released the panel for a child (%d overlay plane(s) off)", planes);
+        ALOGI("released the panel for a child");
         return true;
     }
 

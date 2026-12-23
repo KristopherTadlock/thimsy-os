@@ -2032,7 +2032,7 @@ void LaunchModule::decideKeep(Context& ctx) {
     std::string meminfo;
     readFile(ctx.path(kMeminfo), &meminfo);
     if (keeprule::neverKept(pkg)) {
-        a_.keepWhy = "RetroArch and the DS player are never kept";
+        a_.keepWhy = "RetroArch is never kept";
     } else if (!keepRunningHere(ctx.sysfs().exists(kKeepRunningMarker), meminfo)) {
         a_.keepWhy = "Keep Running is not in this image or this is a low-memory device";
     } else if (!a_.withStage || a_.spec.display != "kms" || a_.spec.hook == "none") {

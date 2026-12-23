@@ -146,7 +146,6 @@ struct GateInputs {
     std::string session;      // Nano's session package/runner ("" = none)
     bool appFocus = false;    // an app/game has the pad (appHasFocus, TriggerGate.h)
     bool overlayTakesPad = false;  // show_overlay (not touch-only) / drop_input / rescue
-    bool drasticSession = false;   // sys.gammaos.drastic_nano.session == 1
 };
 
 struct GateDecision {
@@ -161,9 +160,7 @@ struct GateDecision {
 // context; otherwise an app in front applies its limit and no app is menu.
 inline GateDecision decideGate(const PlayersTable& table, const GateInputs& in) {
     GateDecision d;
-    const std::string runnerPkg = in.session.rfind("runner:", 0) == 0 ? in.session
-            : in.drasticSession ? "runner:drastic" : "";
-    d.runner = !runnerPkg.empty();
+    d.runner = in.session.rfind("runner:", 0) == 0;
     const PlayerLimit sessionRow = limitFor(table, in.session);
     const PlayerLimit fgRow = limitFor(table, in.fgPkg);
     d.standby = !in.session.empty() ? sessionRow.standby : fgRow.standby;
@@ -174,7 +171,7 @@ inline GateDecision decideGate(const PlayersTable& table, const GateInputs& in) 
     }
     if (d.runner) {
         d.menuContext = false;
-        d.appLimit = limitFor(table, runnerPkg).limit;
+        d.appLimit = sessionRow.limit;
         return d;
     }
     if (fgRow.menu) {

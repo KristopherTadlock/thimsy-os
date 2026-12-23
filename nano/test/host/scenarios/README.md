@@ -180,6 +180,7 @@ The runner talks to `nano-headless` through `/run/thimsy/headless/` (`nano/platf
 | `quick_resume_linux.jsonl` | parity-07: armed with the session's record of a saved close, Linux's answers: no preview, the launch of the primed ROM and core with the one-shot `sys.thimsy.launch.resume`; the home after the game does not resume again |
 | `quick_resume_stale.jsonl` | parity-07: armed with no record (a normal exit on an older image, a forced power-off): the prime is cleared, no launch, no one-shot flag |
 | `quick_resume_cap_off.jsonl` | parity-07: no `Cap::QuickResume` (no RetroArch marker): armed with a record, no resume at boot; a game launched from the XMB primes nothing |
+| `older_image_state.jsonl` | what only an older image leaves, cleared once at the home's start with Quick Resume off: a prime whose core is no libretro core's file (no launch), and the performance mode a DS game's own setting had parked, applied again through the PerfMode seam (a `sys` event `perf powersave`, no setclock script) |
 | `launch_recent_fallback.jsonl` | OA-38: a Recently Played game whose core cannot run here starts with the image's default, and Recently Played still names its own core afterwards |
 | `setting_persisted.jsonl` | Font Size changed: a `setting` event for system `font_scale` from the fake settings dispatcher, `persist.gammaos.nano.fontscale` in `persist.props` (where Linux keeps it), still there after exit, and no `settings` command |
 | `global_shaders.jsonl` | Quick Menu > Global Shaders: CRT picked, Scanline Size stepped twice, Reset to Defaults; each time `persist.props` holds Nano's text and the shader runner reads the same type and value (`expect_shader`) |
@@ -207,7 +208,7 @@ The runner talks to `nano-headless` through `/run/thimsy/headless/` (`nano/platf
 | `overlay_keep_running_retroarch.jsonl` | parity item 19: RetroArch in the list is never parked; it is let through to its stop |
 | `overlay_app_orientation.jsonl` | parity item 20: Display > Screen Orientation over a program: Portrait is stored for its package and sent (`turn_live`); Default takes it out and sends Nano's own setting |
 | `overlay_emu_menu.jsonl` | parity item 21 (CU-SEEDLESS-SCREENS-2): over a SeedlessDS game whose host profile says `menu_row`, the Quick Menu's SeedlessDS Menu row closes the Quick Menu (a hide, the game resumed) and then asks for the game's menu action once (a `sys` event `game-menu menu`, the host's GameMenu seam) |
-| `menu_a_seams.jsonl` | CU-MENU-A: at start the performance mode a per-game override parked comes back through the PerfMode seam (a `sys` event `perf max`, `persist.gammaos.performance_mode` in `persist.props`, no setclock script), and a calibrating key left at 1 is cleared; no key presses |
+| `menu_a_seams.jsonl` | CU-MENU-A: at start a calibrating key left at 1 is cleared and no setclock script runs; no key presses |
 
 ### Android command strings (to rewrite in OA-4 migration steps 3 and 6)
 

@@ -265,7 +265,7 @@ int main(int, char** argv) {
         ran = subprocess.run([str(exe), str(ROOT / "mods/gammapad/players.txt")],
                              capture_output=True, text=True)
         self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
-        self.assertIn("ROWS 59 BAD 0", ran.stdout)   # 37 + the 17 non-game apps (review 3, X6) + 5 home apps
+        self.assertIn("ROWS 57 BAD 0", ran.stdout)   # 35 + the 17 non-game apps (review 3, X6) + 5 home apps
         self.assertIn("ROW com.joeysretro.joey64 4 4 0", ran.stdout)
         self.assertIn("ROW runner:libretro 8 0 0", ran.stdout)
 

@@ -171,14 +171,6 @@ bool romSeedWriterOnPlatformFor(const std::vector<android::nanoemudefs::Definiti
 // no config home: beside the content, RetroArch's rule without a frontend default.
 std::string retroarchDefaultDirFor(const std::vector<android::nanoemudefs::Definition>& defs,
                                    bool state);
-// The DraStic Data and Cheats Folder rows show (the EmulatorPaths seam's drasticFolderRows): an image
-// definition of DraStic's package can run here. A user-supplied DraStic (mods/emulators/README.md,
-// parity-03) does not show them: only the image's launcher linked DraStic's folders to the rows'
-// choices, and the image ships none since parity-03 (CU-PARITY03-3), so a pick there would change
-// nothing.
-bool drasticFolderRowsFor(const std::vector<android::nanoemudefs::Definition>& defs,
-                          const android::nanoemudefs::DeviceFacts& facts, const std::string& root = std::string());
-
 // SeedlessDS on Linux (parity-17, DECISIONS.md CU-SEEDLESS-LINUX). Its Android package, which its
 // definition (mods/emulators/seedlessds.json) stands for.
 inline constexpr const char* kSeedlessPackage = "com.seedlessds.app";

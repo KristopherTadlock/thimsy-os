@@ -939,10 +939,6 @@ bool NanoMenu::themeSettingRowVisible(const char* name) const {
     if (is("Slide Behaviour"))
         return menurows::slideBehaviourShown(property_get_bool("ro.gammaos.nano.no_slide", false),
                                              mRowCaps);
-    // drastic-nano's own folders, for a device that has it, and DraStic's where the platform runs it
-    // (the EmulatorPaths seam: Linux's DraStic definition; never on the firmware).
-    if (is("DraStic Data Folder") || is("DraStic Cheats Folder"))
-        return drasticNanoAvailable() || nanoseam::drasticFolderRows();
     // The global shader switch, where the global shaders run (W26-shaders; hidden, not store-only).
     if (is("CRT Shader")) return nanoplat::get().has(nanoplat::Cap::GlobalShaders);
     return true;
@@ -3187,7 +3183,7 @@ static bool dsLayoutConsole(const std::string& launchPkg, const std::string& rom
     bool known = false;
     *out = nanodsl::consoleOf(launchPkg, &known);
     if (known) return true;
-    if (!launchPkg.empty()) return false;   // another standalone emulator (DraStic ...)
+    if (!launchPkg.empty()) return false;   // another standalone emulator
     if (romDir == "nds") { *out = nanodsl::Console::kDs; return true; }
     if (romDir == "3ds") { *out = nanodsl::Console::k3ds; return true; }
     return false;
@@ -6434,7 +6430,7 @@ void NanoMenu::gsEditField(int field) {
         case GSF_NAME:    cur = sys.name;         prompt = "Display Name"; break;
         case GSF_SHORT:   cur = sys.shortname;    prompt = "Short Name"; break;
         case GSF_CORE:    cur = sys.coreSo;       prompt = "Core .so filename"; break;
-        case GSF_PACKAGE: cur = sys.packageName;  prompt = "Target package (e.g. com.dsemu.drastic)"; break;
+        case GSF_PACKAGE: cur = sys.packageName;  prompt = "Target package (e.g. org.ppsspp.ppsspp)"; break;
         case GSF_ARGS:    cur = sys.launchArgs;   prompt = "Launch args (am tokens)"; break;
         case GSF_INTENT:  cur = sys.launchIntent; prompt = "Intent template ({file.uri})"; break;
         case GSF_EXTS:    cur = sys.acceptExts;   prompt = "Extensions (comma-separated)"; break;
@@ -7312,9 +7308,7 @@ void NanoMenu::ps3XmbSelect() {
             else if (mFolderPickTarget == 2) photoFolderSelect(it.payloadStr);
             else if (mFolderPickTarget == 3) videoFolderSelect(it.payloadStr);
             else if (mFolderPickTarget == 4) { mFolderPickTarget = 0; gsAutoAddFromRoot(it.payloadStr); }
-            else if (mFolderPickTarget == 5) { mFolderPickTarget = 0; drasticDataFolderSelect(it.payloadStr); }
             else if (mFolderPickTarget == 7) { mFolderPickTarget = 0; boxartFolderSelect(it.payloadStr); }
-            else if (mFolderPickTarget == 8) { mFolderPickTarget = 0; drasticCheatsFolderSelect(it.payloadStr); }
             else if (mFolderPickTarget == 10) { mFolderPickTarget = 0; esdeMediaFolderSelect(it.payloadStr); }
             else if (mFolderPickTarget == 6) { stFolderPathSelect(it.payloadStr); }   // Syncthing: new folder path
             else if (mFolderPickTarget == 13) { mFolderPickTarget = 0; feExtractToSelect(it.payloadStr); }   // File Explorer: Extract To...
@@ -7511,20 +7505,12 @@ void NanoMenu::ps3XmbSelect() {
                 mDisplayDirty = true;
                 return;
             }
-            // Game Settings: pick the folder drastic-nano reads DraStic's data/saves/BIOS from
-            // (persist.gammaos.drastic.data_dir). Needed when the user moved DraStic to scoped/SD
-            // storage: the native DS core then follows the moved folder instead of failing to find
-            // BIOS and falling back to the scoped-broken standalone launch (#90). Opens the folder
-            // browser (target 5); "Use Default Folder" at the roots clears it back to the app default.
             // Boxart Scraper: pick the folder scraped covers/fanart live in (persist.gammaos.scraper.dir),
             // moving the existing art there. Folder browser target 7; "Use Default Folder" moves it back.
-            // DraStic Cheats Folder: the user's cheat databases (persist.gammaos.drastic.cheats_dir),
-            // folder browser target 8. ES-DE Media Folder: the ES-DE theme's downloaded_media
+            // ES-DE Media Folder: the ES-DE theme's downloaded_media
             // (persist.gammaos.nano.esde.mediadir), folder browser target 10.
-            if (it.label == "Boxart Folder" || it.label == "DraStic Data Folder" || it.label == "DraStic Cheats Folder"
-                || it.label == "ES-DE Media Folder") {
-                mFolderPickTarget = (it.label == "Boxart Folder") ? 7 : (it.label == "DraStic Cheats Folder") ? 8
-                                  : (it.label == "ES-DE Media Folder") ? 10 : 5;
+            if (it.label == "Boxart Folder" || it.label == "ES-DE Media Folder") {
+                mFolderPickTarget = (it.label == "Boxart Folder") ? 7 : 10;
                 std::vector<Ps3Item> ps = ps3CurItems(); int pSel = ps3CurSel();
                 Ps3Level lvl; buildFolderBrowser("", lvl); mPs3Stack.push_back(lvl);
                 mPs3SubParentItems = ps; mPs3SubParentIdx = pSel; mPs3SubChildItems = mPs3Stack.back().items;
@@ -10667,15 +10653,10 @@ void NanoMenu::drawPspClockThemeBackdrop() {
 // options uses the parseListOptions "value:Label,..." format; a toggle is just a
 // two-entry list. Keys/defaults mirror the legacy data-driven tree so both
 // front-ends drive the same settings.
-// The D-pad reaches Android as a hat axis, which the system's hotkey check never sees, so a
-// D-pad hotkey works only in Nano's DS player. Start and Select are not offered: Anbernic + Start
-// opens Applications and Anbernic + Select turns the display shader on or off.
+// The D-pad reaches Android as a hat axis, which the system's hotkey check never sees, so no
+// D-pad hotkey is offered. Start and Select are not offered either: Anbernic + Start opens
+// Applications and Anbernic + Select turns the display shader on or off.
 static const char* const kHotkeyButtons =
-    "BUTTON_A:A,BUTTON_B:B,BUTTON_X:X,BUTTON_Y:Y,BUTTON_L1:L1,BUTTON_R1:R1,BUTTON_L2:L2,BUTTON_R2:R2,"
-    "BUTTON_THUMBL:L3,BUTTON_THUMBR:R3,"
-    "DPAD_UP:D-Pad Up (DS only),DPAD_DOWN:D-Pad Down (DS only),DPAD_LEFT:D-Pad Left (DS only),"
-    "DPAD_RIGHT:D-Pad Right (DS only),NONE:Off";
-static const char* const kHotkeyButtonsNoDpad =
     "BUTTON_A:A,BUTTON_B:B,BUTTON_X:X,BUTTON_Y:Y,BUTTON_L1:L1,BUTTON_R1:R1,BUTTON_L2:L2,BUTTON_R2:R2,"
     "BUTTON_THUMBL:L3,BUTTON_THUMBR:R3,NONE:Off";
 // The button map's chord button, by position (labelled with the RG Cube's print); Start and Select are
@@ -10814,7 +10795,7 @@ static const Ps3SettingBinding kPs3Bindings[] = {
     // DSi looping menu ambiance (menu_ambiance.wav) - gated live in the ndsAmbianceTick call (DSi only).
     {"Menu Music", SettingSource::kProp, "persist.gammaos.nano.nds.ambiance", "1", "0:Off,1:On"},
     // Game Settings: Quick Resume (persist.gammaos.nano.quick_resume, on by default; the home
-    // and drastic-nano read it at every launch and boot). The row applies live via the hook in
+    // reads it at every launch and boot). The row applies live via the hook in
     // closePs3Dialog (mQuickResumeEnabled), the Quick Menu X shortcut flips the same flag.
     {"Quick Resume", SettingSource::kProp, "persist.gammaos.nano.quick_resume", "1", "0:Off,1:On"},
     {"Keep Emulator Files on microSD", SettingSource::kProp, "persist.gammaos.nano.emu_sd", "0", "0:Off,1:On"},
@@ -10899,7 +10880,7 @@ static const Ps3SettingBinding kPs3Bindings[] = {
     // props to the same value. The mirror write to dpad_to_analog is in closePs3Dialog
     // (keyed on this label so the standalone rows above stay independent).
     {"DPAD/Analog Swap", SettingSource::kProp, "persist.gammaos.gamepad.analog_to_dpad", "0", "0:Off,1:On"},
-    // Universal hotkeys, read by PhoneWindowManager and drastic-nano. A button is an Android keycode name.
+    // Universal hotkeys, read by PhoneWindowManager. A button is an Android keycode name.
     {"Universal Hotkeys", SettingSource::kProp, "persist.gammaos.hotkeys.enable", "1", "0:Off,1:On"},
     {"Save State Button", SettingSource::kProp, "persist.gammaos.hotkeys.save", "BUTTON_R1", kHotkeyButtons},
     {"Load State Button", SettingSource::kProp, "persist.gammaos.hotkeys.load", "BUTTON_L1", kHotkeyButtons},
@@ -10946,7 +10927,7 @@ static const Ps3SettingBinding kPs3Bindings[] = {
     {"Startup Sound", SettingSource::kProp, "persist.gammaos.nano.boot_sound", "1", "0:Off,1:On"},
     {"Kiosk Mode", SettingSource::kProp, "persist.gammaos.nano.kiosk", "0", "0:Off,1:On"},
     // Off until the next boot (a sys. prop): read by gammapad (the browser controls, the mouse mode
-    // combo) and PhoneWindowManager and drastic-nano (the hotkey combo).
+    // combo) and PhoneWindowManager (the hotkey combo).
     {"Controller Bindings", SettingSource::kProp, "sys.gammaos.bindings.enabled", "1", "1:On,0:Off"},
     // Startup target: what the home opens on a fresh boot/restart. The value is dynamic (a category
     // id or a game-system id), so this uses the @bootto pushed picker rather than a static list; the
@@ -11128,9 +11109,9 @@ static const Ps3SettingBinding kPs3Bindings[] = {
     {"Videos", SettingSource::kProp, "persist.gammaos.scraper.media.video", "false", "false:Off,true:On"},
 };
 
-// The choices a row's dialog offers: the D-pad hotkeys only where the DS player is in the image, the
-// L3 + R3 combo only where the built-in controller has stick clicks, and Screen Orientation's Auto
-// only with an accelerometer (settingrows::listOptionsShown, as the Settings tree's; W40-D4b).
+// The choices a row's dialog offers: the L3 + R3 combo only where the built-in controller has
+// stick clicks, and Screen Orientation's Auto only with an accelerometer
+// (settingrows::listOptionsShown, as the Settings tree's; W40-D4b).
 static std::string ps3BindingOptions(const Ps3SettingBinding* b) {
     if (b->options == kHotkeyCombos && !devkeys::current().stickClicks) return kHotkeyCombosNoSticks;
     if (b->key != nullptr && strcmp(b->key, settingrows::kScreenOrientationKey) == 0) {
@@ -11138,7 +11119,7 @@ static std::string ps3BindingOptions(const Ps3SettingBinding* b) {
         caps.accelerometer = nanoplat::get().has(nanoplat::Cap::Accelerometer);
         return settingrows::listOptionsShown(b->key, b->options, caps);
     }
-    return b->options == kHotkeyButtons && !drasticNanoAvailable() ? kHotkeyButtonsNoDpad : b->options;
+    return b->options;
 }
 
 const Ps3SettingBinding* ps3BindingFor(const std::string& label) {
@@ -11648,14 +11629,12 @@ std::string NanoMenu::resolvePs3ItemValue(const Ps3Item& it) {
     // name never matches a row below by chance.
     if (it.kind == PS3_QUICK && (it.a == QA_EXT_PAD || it.a == QA_EXT_PAD_SET)) return it.value;
     const std::string& n = it.label;
-    // #90 DraStic data-folder row: show the current override (its folder name) or "Default" when
-    // unset. Read live (no binding/cache) so it reflects a just-picked folder immediately.
-    if (n == "DraStic Data Folder" || n == "Boxart Folder" || n == "DraStic Cheats Folder" || n == "ES-DE Media Folder") {
+    // Folder rows: show the current override (its folder name) or "Default" when unset. Read live
+    // (no binding/cache) so it reflects a just-picked folder immediately.
+    if (n == "Boxart Folder" || n == "ES-DE Media Folder") {
         char dd[PROPERTY_VALUE_MAX] = {};
         property_get(n == "Boxart Folder" ? "persist.gammaos.scraper.dir"
-                     : n == "DraStic Cheats Folder" ? "persist.gammaos.drastic.cheats_dir"
-                     : n == "ES-DE Media Folder" ? "persist.gammaos.nano.esde.mediadir"
-                                                     : "persist.gammaos.drastic.data_dir", dd, "");
+                                          : "persist.gammaos.nano.esde.mediadir", dd, "");
         if (dd[0] != '/') return std::string(trDyn("Default"));
         std::string p = dd; size_t sl = p.rfind('/');
         return (sl == std::string::npos || sl + 1 >= p.size()) ? p : p.substr(sl + 1);
@@ -14519,13 +14498,10 @@ void NanoMenu::openXmbOpt() {
     // and re-launching resumes warm. Disabled removes it (default: exit closes the app as before).
     auto addKeepAlive = [&](const std::string& pkg) {
         if (!menurows::keepRunningOffered(mRowCaps)) return;   // no backend in this image
-        // Not offered for RetroArch/DraStic: they already preserve state via Quick Resume, keeping an
-        // emulator rendering behind the overlay wastes GPU, and it would skip their save-state ESC on
-        // exit (overlayQuitToHome checks keep-alive before the game ESC branch). DraStic has Quick
-        // Resume only through the DS player.
-        if (pkg.empty()
-            || pkg.find("retroarch") != std::string::npos
-            || (pkg.find("drastic") != std::string::npos && drasticNanoAvailable())) return;
+        // Not offered for RetroArch: it already preserves state via Quick Resume, keeping an
+        // emulator rendering behind the overlay wastes GPU, and it would skip its save-state ESC on
+        // exit (overlayQuitToHome checks keep-alive before the game ESC branch).
+        if (pkg.empty() || pkg.find("retroarch") != std::string::npos) return;
         std::vector<Ps3OptSub> bsub;
         auto B = [](const char* l, bool en) { Ps3OptSub s; s.label = l; s.kind = 6; s.bgEnable = en; return s; };
         bsub.push_back(B("Off", false));

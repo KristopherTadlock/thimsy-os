@@ -413,7 +413,7 @@ class TriggerWiring(dual.Sections):
     def test_the_chord_is_allowed_where_phone_window_manager_chords(self):
         header = self.left(f"{GP}/GamepadManager.h")
         for prop in ("sys.gammaos.minimal_boot", "persist.gammaos.nano.overlay", "sys.gammaos.nano.app_launched",
-                     "sys.gammaos.nano.show_overlay", "sys.gammaos.drastic_nano.session",
+                     "sys.gammaos.nano.show_overlay",
                      "sys.gammaos.nano.rescue_active", "sys.gammaos.nano.killing", "sys.gammaos.nano.drop_input",
                      "sys.gammaos.nano.touch_only", "persist.gammaos.hotkeys.enable",
                      "persist.gammaos.nano.mode_quick_settings", "persist.gammaos.hotkeys.combo",
@@ -421,7 +421,7 @@ class TriggerWiring(dual.Sections):
                      "init.svc.gammaos-nano-overlay", "init.svc.gammaos-nano", "sys.gammaos.hotkeys.stick_clicks"):
             self.assertRegex(header, r'android::base::CachedProperty m\w+\{"%s"\};' % re.escape(prop), prop)
         allowed = dual.function(self.added(self.MANAGER) + "\n}\n", "void GamepadManager::triggerChordAllowed(")
-        self.assertIn("&& !is1(mShowOverlayProp) && !is1(mDrasticSessionProp)", allowed)
+        self.assertIn("&& !is1(mShowOverlayProp)", allowed)
         self.assertIn("!is1(mRescueProp) && !is1(mKillingProp) && !is1(mDropInputProp) && !is1(mTouchOnlyProp)",
                       allowed)
         # nanoAppHasFocus: an app Nano launched, or one in front while the overlay runs hidden

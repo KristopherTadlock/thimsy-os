@@ -1637,8 +1637,8 @@ std::set<std::string> runningEmulatorsAt(const std::string& procRoot, const std:
         if (!readHead(dir + "/cmdline", &cmd) || cmd.empty()) return out;
         exe = cmd.c_str();
     }
-    // The session names the definition it started (a program run through a wrapper, such as
-    // drastic-run, is not its own executable).
+    // The session names the definition it started (a program run through a wrapper script is
+    // not its own executable).
     if (!definition.empty()) {
         const emudefs::Definition* def = emudefs::byId(definitionsOf(options), definition);
         if (def) {

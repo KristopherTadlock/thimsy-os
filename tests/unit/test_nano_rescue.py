@@ -53,7 +53,7 @@ NEW_STRINGS = (
     "Close Game", "Close App", "Close Game?", "Close App?",
     "%s will be closed. Anything you haven't saved will be lost.", "CPU Quick Menu",
     "Opens the simple Quick Menu, drawn without the graphics chip, every time. For testing the menu used when a "
-    "game locks up the graphics.", "DS game", "Quick Menu", "Resume", "Restart", "Power Off", "No", "Yes")
+    "game locks up the graphics.", "Game", "Quick Menu", "Resume", "Restart", "Power Off", "No", "Yes")
 LANGUAGES = ("ar", "da", "de", "el", "es", "fi", "fr", "he", "it", "ja", "ko", "nb", "nl", "pl", "pt", "ru", "sv",
              "th", "tr", "zh-cn", "zh-tw")
 
@@ -71,7 +71,7 @@ class Programs(util.TestCase):
         """Who has focus (section 2.0, D13): an app opened outside Nano too, never Nano's own menus."""
         self.expect_passed(self.run_program("focus"), "Focus.AnAppStartedOutsideNanosLauncherHasFocus",
                            "Focus.NanosMenusHaveFocusAtTheHomeEvenWithAStaleForegroundPackage",
-                           "Focus.ADrasticNanoSessionIsTheNativeGame", "Focus.SystemPackagesNeverHaveFocus")
+                           "Focus.ANativeSessionIsTheNativeGame", "Focus.SystemPackagesNeverHaveFocus")
 
     def test_no_app_left_is_no_app_in_front(self):
         """Test 47: after the last app exits nothing treats it as the app in front, and the overlay is
@@ -79,13 +79,13 @@ class Programs(util.TestCase):
         self.expect_passed(self.run_program("focus"), "Focus.FrontPkgFallsBackToTheLaunchOnlyBeforeFgPkgIsPublished",
                            "Focus.TheHomeIsNeverLoweredOntoNothing", "Focus.NoTaskLeftMeansNothingToReturnTo",
                            "Focus.AnAppThatLeftWhileTheMenuWasUpIsNotReturnedTo",
-                           "Focus.DrasticNanoAndThePspClockKeepTheirOwnLowering")
+                           "Focus.NativeSessionAndThePspClockKeepTheirOwnLowering")
         self.expect_passed(self.run_program("rescue_e2e"), "RescueE2E.AnAppThatIsNotRunningIsNotTheFocus",
                            "RescueE2E.TheOverlayUpAsTheHomeMeansNanosMenusHaveFocus",
                            "RescueE2E.OverAnAppResumeLowersTheSummonAndGivesThePadBack",
                            "RescueE2E.AHomeLeftInTheHeartbeatByAnOverlayThatEndedIsNotTheHome",
                            "RescueE2E.AnOverlayStoppedAsTheHomeLeavesTheAppInFrontItsFocus",
-                           "RescueE2E.ALiveDsSessionIsInFrontOfTheHomeTheHeartbeatShows",
+                           "RescueE2E.ALiveNativeSessionIsInFrontOfTheHomeTheHeartbeatShows",
                            "RescueE2E.AnAppThatDiesUnderTheMenuLeavesNanosHomeUp",
                            "RescueE2E.AStaleFgPkgForAnAppThatIsGoneStillRaisesTheHome",
                            "RescueE2E.WithTheOverlayAsTheHomeResumeOverALiveAppStillLowers")
@@ -297,16 +297,16 @@ class NoAppLeft(dual.Sections):
         tick = overlay[overlay.index("void NanoMenu::overlayFocusTick() {"):]
         tick = tick[:tick.index("\n}\n")]
         # A removed task (exit, force-stop) leaves fg_pkg published and empty: the focus ends too.
-        self.assertIn("} else if (fg.empty()) {\n            gone = overlayFgPublished();", tick)
+        self.assertIn("} else if (fg.empty()) {\n        gone = overlayFgPublished();", tick)
         # While fg_pkg names the app, fg_live decides and its pid is noted; once another package is in
         # front (an app kept behind whose task is the top one now), the noted process decides.
         # The pid is taken only when two reads in a row give it (fg_live and fg_pkg are two writes: one read
         # can pair this app with the next app's pid); the raise's own read is only the first of the two.
         self.assertIn("const int pid = overlayFgLivePid();\n"
-                      "            if (pid != 0 && pid == mRaiseFocusPidSeen) mRaiseFocusPid = pid;\n"
-                      "            mRaiseFocusPidSeen = pid;\n"
-                      "            gone = overlayFgGone();", tick)
-        show_read = overlay[overlay.index("mRaiseFocus = overlayResolveFocus(launcherRaise, &mRaiseNativePid);"):]
+                      "        if (pid != 0 && pid == mRaiseFocusPidSeen) mRaiseFocusPid = pid;\n"
+                      "        mRaiseFocusPidSeen = pid;\n"
+                      "        gone = overlayFgGone();", tick)
+        show_read = overlay[overlay.index("mRaiseFocus = overlayResolveFocus(launcherRaise);"):]
         show_read = show_read[:show_read.index("mRaiseSuspended = false;")]
         self.assertIn("mRaiseFocusPid = 0;", show_read)
         self.assertIn("mRaiseFocusPidSeen = (!mRaiseFocus.pkg.empty() &&", show_read)
@@ -314,7 +314,7 @@ class NoAppLeft(dual.Sections):
         # An app that finished (its process may stay cached) while an app kept behind it is in front:
         # system_server names it in fg_prev_gone once it has no task left; else its noted process decides.
         self.assertIn('gone = android::base::GetProperty("sys.gammaos.gamepad.fg_prev_gone", "") == mRaiseFocus.pkg ||\n'
-                      "                   (mRaiseFocusPid > 1 && kill(mRaiseFocusPid, 0) != 0);", tick)
+                      "               (mRaiseFocusPid > 1 && kill(mRaiseFocusPid, 0) != 0);", tick)
         self.assertIn('SystemProperties.set("sys.gammaos.gamepad.fg_prev_gone", gone);', bridge)
         publish = bridge[bridge.index("private void publishForegroundPackage(String pkg, ActivityManager.RunningTaskInfo top) {"):]
         # Written before fg_pkg, so a reader of fg_pkg then fg_prev_gone sees the value for the change it read.
@@ -349,10 +349,9 @@ class NoAppLeft(dual.Sections):
 
     def test_an_overlay_that_ends_leaves_no_home_behind(self):
         overlay = self.left(OVERLAY)
-        # The SIGTERM handler and the DRM hand-off to drastic-nano clear the heartbeat before _exit.
+        # The SIGTERM handler clears the heartbeat before _exit.
         self.assertIn("if (nanorescue::OverlayHeartbeat* hb = sOverlayHb.load(std::memory_order_relaxed)) "
                       "nanorescue::writerGone(hb);", overlay)
-        self.assertIn("                if (mHb) nanorescue::writerGone(mHb);\n                _exit(0);", overlay)
         rescue = arrangement.new_file(util.thimsy_patch(text=True), RESCUE)
         # A dead overlay's heartbeat is not the home: the pid and init's service are checked.
         self.assertIn("bool overlayRunning(const nanorescue::Snapshot& hb) override {", rescue)
@@ -465,7 +464,7 @@ class Wiring(util.TestCase):
         self.assertIn("nanoappctl::closeFallbackAllowed(status)", src)
         thaw = src[src.index("void thawDirect("):]
         thaw = thaw[:thaw.index("\n    }\n")]
-        self.assertLess(thaw.index("unfreezeBinder(pid)"), thaw.index("freezeNative(pid, false)"))
+        self.assertLess(thaw.index("unfreezeBinder(pid)"), thaw.index("thawProcess(pid)"))
         self.assertIn("resumeWhenAnswering(f.pkg, at)", thaw)
         # The overlay's Close goes through the firmware GamePause since W34-1 (its appctl driver).
         pause = self.shipped(NANO + "/platform/firmware/GamePause.cpp")

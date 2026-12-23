@@ -523,7 +523,6 @@ void NanoMenu::bmapOpenOverApp(const bmap::DeviceId* rowDev) {
     in.browserPkgs = prop("persist.gammaos.gamepad.browser_pkgs");
     browserInputs(&in);
     in.profiles = profileRefs(profiles);
-    in.drasticNano = drasticNanoAvailable() && android::base::GetBoolProperty("persist.gammaos.nano.drastic_nano", false);
     const bmap::Context ctx = bmap::resolveContext(in, ui->cat);
     bmap::DeviceId dev;
     if (rowDev) dev = *rowDev;
@@ -704,7 +703,6 @@ bool NanoMenu::bmapOpenHere(int fd, const bmap::DeviceId& dev, bool notAnbernic,
     in.browserPkgs = prop("persist.gammaos.gamepad.browser_pkgs");
     browserInputs(&in);
     in.profiles = profileRefs(profiles);
-    in.drasticNano = drasticNanoAvailable() && android::base::GetBoolProperty("persist.gammaos.nano.drastic_nano", false);
     const bmap::Context ctx = bmap::resolveContext(in, ui->cat);
     ui->editing = false;
     ui->editClosesMap = false;
@@ -800,7 +798,6 @@ void NanoMenu::bmapOpenGameLabels(int sysIdx, const std::string& romPath) {
     bmap::ContextInputs in = bmap::menuContextInputs(f, bmap::Trigger::kFunctionSouth);
     in.browserPkgs = prop("persist.gammaos.gamepad.browser_pkgs");
     in.profiles = profileRefs(profiles);
-    in.drasticNano = drasticNanoAvailable() && android::base::GetBoolProperty("persist.gammaos.nano.drastic_nano", false);
     const bmap::Context ctx = bmap::resolveContext(in, ui->cat);
     const bmap::DeviceId dev = bmapRowDevice(mLastKeyDownFd);   // the pad that pressed Game Options' row
     ui->editing = false;

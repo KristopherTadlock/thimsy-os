@@ -55,12 +55,12 @@ bool listHas(const Get& get, const std::string& base, const std::string& pkg) {
     return false;
 }
 
-// RetroArch and the DS player (DraStic) are never kept running behind the home: they quit and save on
-// ESC. Their package names contain "retroarch" or "drastic", in any case.
+// RetroArch is never kept running behind the home: it quits and saves on ESC. Its package names contain
+// "retroarch", in any case.
 inline bool neverKept(const std::string& pkg) {
     std::string low;
     for (char c : pkg) low += (c >= 'A' && c <= 'Z') ? static_cast<char>(c + 32) : c;
-    return low.find("retroarch") != std::string::npos || low.find("drastic") != std::string::npos;
+    return low.find("retroarch") != std::string::npos;
 }
 
 // What a launch means for the parked apps, ENTRIES being all of them, oldest first (the newest match

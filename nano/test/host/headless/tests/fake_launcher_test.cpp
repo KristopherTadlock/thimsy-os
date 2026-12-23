@@ -131,12 +131,12 @@ TEST_F(FakeLauncherTest, AStandaloneIsAPackageLaunch) {
 
 TEST_F(FakeLauncherTest, TheTriggerReadsTheStoreAtItsWrite) {
     std::unique_ptr<nanoplat::Launcher> l = createFakeLauncher();
-    // The drastic SF hand-off writes drop_input after the trigger; an app written after it in the
+    // A hand-off that writes drop_input after the trigger; an app written after it in the
     // same tuple is not part of the launch, as on Linux, where the control keys fire at the write.
-    l->commit(LaunchTuple().app("com.gammaos.drasticsf").core("").retroarch("1").app("later").dropInput("1"));
+    l->commit(LaunchTuple().app("com.example.gamehost").core("").retroarch("1").app("later").dropInput("1"));
     ASSERT_EQ(launchRecord().requests.size(), 1u);
-    EXPECT_EQ(launchRecord().requests[0].package, "com.gammaos.drasticsf");
-    EXPECT_EQ(apps, (std::vector<std::string>{"com.gammaos.drasticsf", "later"}));
+    EXPECT_EQ(launchRecord().requests[0].package, "com.example.gamehost");
+    EXPECT_EQ(apps, (std::vector<std::string>{"com.example.gamehost", "later"}));
     // A trigger set to anything but 1 launches nothing.
     l->commit(LaunchTuple().doLaunch("0").retroarch("0"));
     EXPECT_EQ(launchRecord().requests.size(), 1u);

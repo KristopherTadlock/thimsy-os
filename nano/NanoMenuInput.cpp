@@ -507,7 +507,7 @@ void NanoMenu::handleSelect() {
                 .romPath("")
                 .core(""));
         // Clear any stale Quick Resume priming: the user is launching a
-        // non-drastic/non-retroarch app, so a leftover qr_prepared=1 from an
+        // non-RetroArch app, so a leftover qr_prepared=1 from an
         // earlier game would otherwise auto-resume that game on the next
         // nano start instead of returning the user to Applications.
         property_set("persist.gammaos.nano.qr_prepared", "0");
@@ -1079,7 +1079,6 @@ void NanoMenu::idleSleepTick() {
     st.launchInFlight = mLaunchFadeStart != 0 || mOverlayLaunchPending || mShowLaunchBusy || mWaitForRelease;
     st.powerPress = mPowerPressTime != 0;
     st.setupWizard = mSetupWizardActive;
-    st.drasticParked = mDrasticParked.load(std::memory_order_relaxed);
     // Stay Awake While Charging (parity-13): outside power at most once a second (a sysfs read).
     if (mStayAwakeSetting.load() && nowMs - mExternalPowerReadMs >= 1000) {
         mExternalPowerReadMs = nowMs;
@@ -3053,7 +3052,7 @@ void NanoMenu::armAppLaunchTrigger(const std::string& syncPkg) {
 
 // The session for an app Nano launches (review X1, sections 7.8, 7.9): "<seq>;<package>" to gammapad, once,
 // before the start. Not for what gammapad never starts one for or gates elsewhere (launchSessionTarget:
-// a menu app, drastic-nano's host), nor while a runner holds the property (its end writes the hand-off
+// a menu app), nor while a runner holds the property (its end writes the hand-off
 // app's). A property write: no wait here. Returns the seq written, 0 when none.
 int NanoMenu::appSessionWrite(const std::string& pkg) {
     if (mRunnerSessionActive) return 0;

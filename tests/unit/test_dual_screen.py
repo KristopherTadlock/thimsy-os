@@ -396,8 +396,7 @@ class MainScreen(Sections):
         self.assertIn("if (!mainScreenCall(MSC_TRY, nanoscreen::mainTryArgs(panel, game))) swapRefused();", mon)
         # The game named: an emulator's, or an Android game (an app Android Games lists); a game
         # Nano can't name is refused in Nano, never sent unnamed.
-        self.assertIn('if (property_get_bool("sys.gammaos.drastic_nano.session", false) || (romGame && !named)) {',
-                      mon)
+        self.assertIn('if (romGame && !named) {', mon)
         self.assertIn("!androidGameFile(mOverlayPausedPkg, nullptr).empty();", mon)
         self.assertIn("const std::string game = romGame || appGame ? mOverlayPausedPkg : std::string();", mon)
         self.assertIn('mainScreenCall(MSC_KEEP, "keep")', mon)

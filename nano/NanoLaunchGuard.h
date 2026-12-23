@@ -10,7 +10,7 @@
 #include <cstdint>
 #include <string>
 
-#include "NanoKeepRule.h"   // RetroArch and the DS player, by package name
+#include "NanoKeepRule.h"   // RetroArch, by package name
 
 namespace nanolaunchguard {
 
@@ -27,7 +27,7 @@ constexpr int64_t kNeverDrewMs = 20000;
 // start (1 GB device, cold ART, a big disc) must not be stopped by mistake. A GUESS: measure the
 // heaviest content on the Cube (the "launch dismiss" log line has the time) and set it from that.
 constexpr int64_t kStartWatchMs = 30000;
-// How long a running RetroArch or DraStic gets to save and quit after the ESC, before it is stopped.
+// How long a running RetroArch gets to save and quit after the ESC, before it is stopped.
 // Unchanged from before: a slow save (a big state, a slow card) must not be cut.
 constexpr int kEscWaitMs = 10000;
 
@@ -46,7 +46,7 @@ enum class Step {
 struct OldApp {
     std::string pkg;          // the running app, "" for none
     bool running = true;      // a process of it exists (false: a stale record, nothing to close)
-    bool escApp = false;      // RetroArch or DraStic: quits and saves on ESC
+    bool escApp = false;      // RetroArch: quits and saves on ESC
     bool keepAlive = false;   // Keep Running in Background, or a foreground service
     Drew drew = Drew::Unknown;
     bool onPanel = false;     // Dual Screen: the second screen's app (never ESC-closed)
@@ -98,7 +98,7 @@ inline Decision decide(const Input& in) {
         d.step = (o.keepAlive && !same) ? Step::LeaveRunning : Step::ForceStopNow;
         return d;
     }
-    // A game that responds is asked to save first (also when it is kept: RetroArch and DraStic never are,
+    // A game that responds is asked to save first (also when it is kept: RetroArch never is,
     // but the same package is relaunched anyway and cannot share one instance).
     if (o.escApp && !o.onPanel && (same || !o.keepAlive)) {
         d.step = Step::EscThenForceStop;

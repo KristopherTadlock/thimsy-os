@@ -116,7 +116,7 @@ TEST(NanoSlots, SessionValues) {
     EXPECT_EQ(sessionSeqOf(""), 0);
     EXPECT_EQ(sessionSeqOf("garbage"), 0);
     EXPECT_EQ(nextSessionValue("41;runner:libretro", ""), "42;");
-    EXPECT_EQ(nextSessionValue("", "runner:drastic"), "1;runner:drastic");
+    EXPECT_EQ(nextSessionValue("", "runner:libretro"), "1;runner:libretro");
 }
 
 TEST(NanoSlots, DeviceTypesFromChain) {
@@ -368,7 +368,7 @@ const char* kPlayersText =
         "org.es_de.frontend                           1      menu\n";
 }  // namespace
 
-TEST(NanoSlots, ALaunchWritesTheSessionOfAPlainAppNotOfAMenuAppOrDrasticsHost) {
+TEST(NanoSlots, ALaunchWritesTheSessionOfAPlainAppNotOfAMenuApp) {
     EXPECT_EQ(launchSessionTarget("com.joeysretro.joey64", kPlayersText), "com.joeysretro.joey64");
     EXPECT_EQ(launchSessionTarget("com.retroarch.aarch64", kPlayersText), "com.retroarch.aarch64");
     EXPECT_EQ(launchSessionTarget("com.unlisted.app", kPlayersText), "com.unlisted.app");   // unknown: 16 players
@@ -376,8 +376,7 @@ TEST(NanoSlots, ALaunchWritesTheSessionOfAPlainAppNotOfAMenuAppOrDrasticsHost) {
     // Settings opened over a suspended game must not end that game's session.
     EXPECT_EQ(launchSessionTarget("com.android.tv.settings", kPlayersText), "");
     EXPECT_EQ(launchSessionTarget("org.es_de.frontend", kPlayersText), "");
-    // drastic-nano's own session property gates its host; nothing a property value cannot hold.
-    EXPECT_EQ(launchSessionTarget("com.gammaos.drasticsf", kPlayersText), "");
+    // Nothing a property value cannot hold.
     EXPECT_EQ(launchSessionTarget("", kPlayersText), "");
     EXPECT_EQ(launchSessionTarget("runner:libretro", kPlayersText), "");
     EXPECT_EQ(launchSessionTarget("a;b", kPlayersText), "");
@@ -424,7 +423,7 @@ TEST(NanoSlots, TheHomeEndsAnAppSessionOnlyWhenNoAppIsLeft) {
     EXPECT_FALSE(appSessionEndWanted("", false, ""));
     EXPECT_FALSE(appSessionEndWanted("44;runner:libretro", false, ""));
     EXPECT_EQ(sessionTarget("44;runner:libretro"), "runner:libretro");
-    EXPECT_TRUE(isRunnerTarget("runner:drastic"));
+    EXPECT_TRUE(isRunnerTarget("runner:libretro"));
     EXPECT_FALSE(isRunnerTarget("com.retroarch.aarch64"));
     EXPECT_EQ(nextSessionValue("42;com.joeysretro.joey64", ""), "43;");
 }

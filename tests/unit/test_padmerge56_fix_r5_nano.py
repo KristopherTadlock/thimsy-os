@@ -7,8 +7,8 @@ built-in pad's codes) with that model, opened the map from the wrong button of e
 nano-2: nothing said which member pressed, so the map was always the external pad's.
 
 What runs here is the shipped code: NanoButtonMap.cpp and NanoAbxy.h whole, gammapad's own swap rule
-(PadSlots.h), and the functions of NanoMenuButtonMap.cpp, NanoMenuOverlay.cpp and drastic-nano's InputMap.cpp
-that join them, sliced out of the patch, against a stand-in for the evdev node of slot 1. Every face button of
+(PadSlots.h), and the functions of NanoMenuButtonMap.cpp and NanoMenuOverlay.cpp that
+join them, sliced out of the patch, against a stand-in for the evdev node of slot 1. Every face button of
 both pads goes the whole way, raw code -> gammapad -> Nano, with ABXY Swap off and on, and with remap_btn.
 (The models alone: ButtonMapPad.SlotModelsByMember in NanoButtonMap_test.cpp, run by test_nano_units.)
 """
@@ -25,7 +25,6 @@ from tests.unit.test_padmerge56 import live_patch
 from tests.unit.test_padmerge56_fix_nanomenus import function_text, section
 
 NANO = "frameworks/base/cmds/gammaos-nano"
-DRASTIC = "frameworks/base/cmds/drastic-nano"
 LOG_STUBS = pathlib.Path(util.TESTS) / "fixtures" / "nano_filejob" / "stubs"
 # NanoButtonMap.cpp and what it includes; the readers it can call are never reached (dropped at link).
 SHIPPED = [f"{NANO}/{n}" for n in (
@@ -104,13 +103,6 @@ static std::vector<android::bmap::PadSpec> gSpecs;
 
 #define ALOGI(...) do {} while (0)
 
-// ---- drastic-nano: the pad on an fd and its chord ----
-namespace drastic {
-std::string propOf(const std::string& k) { return propValue(k); }
-const std::vector<android::bmap::PadSpec>& padSpecs() { return gSpecs; }
-@DRASTIC@
-}  // namespace drastic
-
 // ---- Nano: the pad, the chords and the two ways the map opens ----
 namespace android {
 namespace base {
@@ -180,7 +172,6 @@ struct NanoMenu {
     static std::string rawStoragePath(const std::string& s) { return s; }
     static std::string retroarchConfigFile() { return ""; }
     std::string esdeDataDir() { return ""; }
-    bool drasticNanoAvailable() { return false; }
     bool esdeStoreMode() { return false; }
     bool esdeStoreReady() { return false; }
     bool anbernicPhysicallyDown() { return true; }
@@ -281,8 +272,6 @@ static void chords(bool swap, const Pad& p, int i) {
         NanoMenu menu;
         check(menu.screenChordKey(kFd, code) == (i == want), "the Switch Screen Button is by position");
         check(menu.bmapChordKey(kFd, code, 1) == (i == want), "the Button Map Button is by position");
-        check(drastic::isButtonMapCode(kFd, nanoabxy::modelCode(kFd, code)) == (i == want),
-              "drastic-nano's Button Map Button is by position");
         if (i == want && menu.mBmap) {
             check(menu.mBmap->pad.labelOf(kPhys[i]) == p.label[i], "the map is the pad's that pressed the chord");
             check(menu.bmapChordKey(kFd, code, 1) && !menu.bmapActive(), "the chord again closes it");
@@ -404,7 +393,6 @@ class SlotOneWithTwoPads(unittest.TestCase):
             self.skipTest("not in the patch or the AOSP tree: " + ", ".join(missing))
         menu = live_patch(section(patch, f"{NANO}/NanoMenuButtonMap.cpp"))
         overlay = live_patch(section(patch, f"{NANO}/NanoMenuOverlay.cpp"))
-        drastic = live_patch(section(patch, f"{DRASTIC}/InputMap.cpp"))
         # The two raises' loops that drop what queued on the input fds (overlayShow, then a summon on the
         # raised layer): the ones that read an event and forget the fd's held buttons.
         drains = [m.group(0) for m in re.finditer(
@@ -413,8 +401,6 @@ class SlotOneWithTwoPads(unittest.TestCase):
         self.assertEqual(2, len(drains), "the overlay's drains of the input fds")
         src = HARNESS
         for mark, text in {
-            "@DRASTIC@": "\n".join(function_text(drastic, s) for s in (
-                "android::bmap::PadModel padOf(int fd) {", "bool isButtonMapCode(int fd, int code) {")),
             "@PADFOR@": "\n".join(function_text(menu, s) for s in (
                 "bmap::DeviceId deviceOfFd(int fd) {",
                 "bmap::PadModel padFor(const bmap::DeviceId& dev, const bmap::GamepadState& gp, int tag = 0) {",

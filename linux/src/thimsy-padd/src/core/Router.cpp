@@ -1003,7 +1003,7 @@ void Router::tick(int64_t nowNs) {
 
 // Android's NanoTwoFingerTap posts nanoSummonQuickMenu (qs_summon and show_overlay) when nanoOverApp()
 // holds; here the summon goes the function button's way, so the leases, the tap's record and the
-// keys are the same. nanoOverApp's other tests (the screen awake, the boot over, no drastic-nano
+// keys are the same. nanoOverApp's other tests (the screen awake, the boot over, no native
 // session, no rescue) have no Linux counterpart: a game in front is the stage's or the session's pid.
 bool Router::twoFingerTap(int64_t nowNs) {
     now_ = nowNs;
@@ -1045,7 +1045,7 @@ void Router::goHome(bool quitSent) {
     // Keep Running in Background (parity item 19): a kept package goes home without its quit, as
     // Android's nanoBackHoldKeeps, and the overlay parks it (overlayGoHomeStep). Only where the image
     // keeps apps (the session's kKeepRunningKey), for a package on the list (its continuations too)
-    // that is not RetroArch or the DS player, and with a Nano menu to park it: without the overlay
+    // that is not RetroArch, and with a Nano menu to park it: without the overlay
     // nothing could, so the quit is what brings Nano back.
     if (s.overlay) {
         const std::string pkg = host_->get(pp::kGamePackageKey);
@@ -1368,7 +1368,7 @@ void Router::runActions() {
                     break;
                 case ChordAction::Kind::Menu:
                     // No Nano menu over this game: the profile's own "menu" action (RetroArch's
-                    // MENU_TOGGLE, DraStic's menu key; overlay.md 4.5), run here, not left as a request.
+                    // MENU_TOGGLE, a standalone's menu key; overlay.md 4.5), run here, not left as a request.
                     hot_.run("menu", now_, &hotOut_);
                     break;
                 case ChordAction::Kind::GoHome:

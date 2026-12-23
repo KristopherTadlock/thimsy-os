@@ -223,8 +223,7 @@ controller that already reports by position, such as an Xbox controller,
 passes through as it is, so every controller gives games the same layout.
 **ABXY Swap** (off by default) then swaps A with B and X with Y on player 1
 only (below). Nano swaps the buttons back as it reads them, so player 1's
-printed A confirms in its menus (as in the DS player for DraStic, if DraStic
-is installed). gammapad tells Nano which layout each face button came from
+printed A confirms in its menus. gammapad tells Nano which layout each face button came from
 with an `EV_MSC`/`MSC_SERIAL` event before it.
 
 In short: with ABXY Swap off, every controller reaches apps and emulators by
@@ -571,9 +570,18 @@ DraStic r2.6.0.4a; its author allows its free distribution. Choose it for
 Nintendo DS or DSi in Nano's Game Systems editor. Nano starts each game in it
 by its file path, the universal hotkeys bind its quick save, quick load and
 fast forward, and Install Your Own BIOS Files gives it the DS BIOS and a
-256 KB firmware from your own dumps. GammaOS's DraStic, a closed app, and
-drastic-nano, its built-in DS player that runs DraStic's library, are not
-included.
+256 KB firmware from your own dumps.
+
+DraStic, the closed app GammaOS ships, is not included, and neither is the
+DS player GammaOS built on its library. A DraStic you install yourself is an
+app like any other: it starts from Applications, or as the Nintendo DS
+emulator of Nano's Game Systems editor, and Nano gives it no hotkeys, button
+map, BIOS files, settings sync or storage access of its own. What the old
+player left on a device is not touched: its saves, states and cheats stay in
+`drastic-nano` on internal storage (or in the folder you had picked), and a
+card keeps `emulator_config/drastic` and `emulator_config/drastic-nano`. If
+Move Emulator Files had moved DraStic's folder to the card, DraStic still
+points there; after a change of card, pick the folder again in DraStic.
 
 #### DS and 3DS screen layouts
 
@@ -1233,7 +1241,7 @@ It also changes Nano:
 - **Back held 3 s always returns to Nano's menu:** from any state: over a game
   or app, with a dialog or keyboard open, in Dual Screen, with Nano's own pop-up,
   keyboard or Quick Menu up. Nano comes to the front and what was over it closes.
-  The game or app is stopped (RetroArch and DraStic save first) unless Keep
+  The game or app is stopped (RetroArch saves first) unless Keep
   Running in Background or a running service keeps it, and then it stays running
   behind Nano. If Nano does not come up, the request is repeated and the screens
   recovered. See HOTKEYS.md.
@@ -1340,8 +1348,8 @@ It also changes Nano:
   the card as below):
   RetroArch (its `RetroArch` folder, apart from the box-art thumbnails, which
   stay on internal storage; the shaders, overlays, filters and controller
-  profiles it keeps in its app folder stay there), PPSSPP, Flycast, DraStic
-  if you install it (its whole system folder), M64Plus FZ (its game data,
+  profiles it keeps in its app folder stay there), PPSSPP, Flycast,
+  M64Plus FZ (its game data,
   which it copies in and out around each game), ARMSX2 (its data folder,
   without the BIOS, caches, resources and logs; one on the card in its own
   app folder is merged in, see below) and ScummVM (its saves).
@@ -1858,8 +1866,8 @@ then the hotkeys (the universal chords and the emulator's own).
   RG Cube A right, B bottom, X top, Y left), whatever **ABXY Swap** says.
   The map reads each emulator's own binding files
   (RetroArch's binds, autoconfig and remaps; PPSSPP, Dolphin, Azahar, Flycast,
-  ARMSX2, Vita3K, WatermelonDS, M64Plus FZ, Joey64, ScummVM, SeedlessDS, hakuX, and
-  DraStic if you install it), and says when it shows the emulator's defaults or when the
+  ARMSX2, Vita3K, WatermelonDS, M64Plus FZ, Joey64, ScummVM, SeedlessDS and
+  hakuX), and says when it shows the emulator's defaults or when the
   emulator has nothing mapped yet (Dolphin and Azahar out of the box). Not
   mapped still shows the controller's buttons, dimmed with "—", and where to
   map them ("Map it in Dolphin > Settings > Wii Input").
@@ -1892,8 +1900,7 @@ then the hotkeys (the universal chords and the emulator's own).
   every region of a Wii or GameCube game, and every arcade core share them;
   renaming a ROM file starts it afresh) in `/data/system/nano_button_labels.json`,
   or with the library moved to the card in its `ES-DE/nano/button_labels.json`
-  (while the card is out they can't be changed). drastic-nano shows them; they
-  are set from Nano.
+  (while the card is out they can't be changed).
 - **Layout:** a centred panel on 16:9 and wider screens (an HDMI TV), the full
   width on the others (the 1:1 panel, 4:3).
 - **Setting:** **Button Map Button** (Gamepad Settings → Hotkeys) picks the
@@ -3372,8 +3379,7 @@ is back.
     pointer for apps on the monitor is not proven.
   - A swap is refused while a game Nano started would restart on the new
     screen (an app in Android Games whose manifest doesn't say it is a
-    game), while the DS player runs, while an emulator shows its second
-    screen (Azahar, WatermelonDS), during Keep This Resolution?, and for 3 s
+    game), while an emulator shows its second screen (Azahar, WatermelonDS), during Keep This Resolution?, and for 3 s
     after a swap, a plug-in or a switch to Dual Screen.
     Output Resolution is refused until the monitor is main again.
   - The choice is kept across reboots and plug-ins: with Built-in Screen

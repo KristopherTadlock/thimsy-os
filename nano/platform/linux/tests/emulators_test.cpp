@@ -83,12 +83,11 @@ const char kScummvmDef[] = R"({"schema": 1, "id": "scummvm", "name": "ScummVM", 
   "config": {"home": "/storage/.config/scummvm", "main": "/storage/.config/scummvm/scummvm.ini"},
   "bios": [{"slot": "scummvm", "dir": "/storage/.local/share/scummvm/extra"}],
   "launch": {"linux": [{"id": "scummvm", "argv": ["/usr/bin/scummvm", "--config={config}", "{file.content}"]}]}})";
-const char kDrasticDef[] = R"({"schema": 1, "id": "drastic", "name": "DraStic", "kind": "standalone",
-  "packages": ["com.dsemu.drastic"], "systems": ["nds"], "extensions": [".nds", ".zip"],
-  "config": {"home": "/storage/.config/drastic", "main": "/storage/.config/drastic/config/drastic.cfg"},
-  "folders": {"data": "/storage/.config/drastic", "cheats": "/storage/.config/drastic/cheats"},
-  "bios": [{"slot": "drastic", "dir": "{home}/system"}],
-  "launch": {"linux": [{"id": "drastic", "argv": ["/usr/share/drastic/drastic-run", "{file.path}"], "sdl": true}]}})";
+// A program started through a wrapper script of its own folder.
+const char kWrappedDef[] = R"({"schema": 1, "id": "exampleds", "name": "Example DS", "kind": "standalone",
+  "packages": ["com.example.exampleds"], "systems": ["nds"], "extensions": [".nds", ".zip"],
+  "config": {"home": "/storage/.config/exampleds", "main": "/storage/.config/exampleds/config/exampleds.cfg"},
+  "launch": {"linux": [{"id": "exampleds", "argv": ["/usr/share/exampleds/exampleds-run", "{file.path}"], "sdl": true}]}})";
 
 // SeedlessDS's (mods/emulators/seedlessds.json, parity-17).
 const char kSeedlessDef[] = R"({"schema": 1, "id": "seedlessds", "name": "SeedlessDS", "kind": "standalone",
@@ -155,7 +154,7 @@ TEST_F(EmulatorsTest, FailsClosed) {
 TEST_F(EmulatorsTest, NoDefinitionNoApp) {
     EXPECT_FALSE(emus->appInstalled("org.ppsspp.ppsspp"));
     EXPECT_FALSE(emus->appInstalled("com.retroarch.aarch64"));
-    EXPECT_FALSE(emus->appInstalled("com.dsemu.drastic"));
+    EXPECT_FALSE(emus->appInstalled("com.example.exampleds"));
     EXPECT_TRUE(emus->appInstalled(""));
 }
 
@@ -168,7 +167,7 @@ class DefinitionsTest : public ::testing::Test {
         mkdirs(root + emudefs::kImageDir);
         mkdirs(root + nanolinux::kUserDefinitionsDir);
         mkdirs(root + "/usr/bin");
-        mkdirs(root + "/usr/share/drastic");
+        mkdirs(root + "/usr/share/exampleds");
         mkdirs(root + "/usr/share/thimsy/portmaster");   // W40-D10's start and run-port
     }
     void define(const std::string& folder, const std::string& name, const char* text) {
@@ -215,22 +214,22 @@ TEST_F(DefinitionsTest, AStandaloneRunsWhenItsProgramIsInstalled) {
 // matches sys.thimsy.game.definition against), sorted by name.
 TEST_F(DefinitionsTest, PerAppActionsOffersTheDefinitionsThatRunHere) {
     for (const auto& d : {std::make_pair("retroarch", kRetroarchDef), std::make_pair("ppsspp", kPpssppDef),
-                          std::make_pair("scummvm", kScummvmDef), std::make_pair("drastic", kDrasticDef)})
+                          std::make_pair("scummvm", kScummvmDef), std::make_pair("exampleds", kWrappedDef)})
         define(emudefs::kImageDir, d.first, d.second);
     install("/usr/bin/retroarch");
     install("/usr/bin/ppsspp");
-    install("/usr/share/drastic/drastic-run");   // ScummVM is defined, not installed
+    install("/usr/share/exampleds/exampleds-run");   // ScummVM is defined, not installed
     std::optional<std::vector<nanoplat::PadActionApp>> apps = make({"rk3566", 1024})->padActionApps();
     ASSERT_TRUE(apps.has_value());
     std::vector<std::string> got;
     for (const nanoplat::PadActionApp& a : *apps) got.push_back(a.id + "=" + a.label);
-    EXPECT_EQ(got, (std::vector<std::string>{"drastic=DraStic", "ppsspp=PPSSPP", "retroarch=RetroArch"}));
+    EXPECT_EQ(got, (std::vector<std::string>{"exampleds=Example DS", "ppsspp=PPSSPP", "retroarch=RetroArch"}));
     // OA-22: PPSSPP's devices block leaves rk3326 out.
     got.clear();
     apps = make({"rk3326", 1024})->padActionApps();
     ASSERT_TRUE(apps.has_value());
     for (const nanoplat::PadActionApp& a : *apps) got.push_back(a.id);
-    EXPECT_EQ(got, (std::vector<std::string>{"drastic", "retroarch"}));
+    EXPECT_EQ(got, (std::vector<std::string>{"exampleds", "retroarch"}));
 }
 
 TEST_F(EmulatorsTest, PerAppActionsWithNoDefinitionsIsAnEmptyList) {
@@ -370,7 +369,7 @@ TEST_F(DefinitionsTest, SafeModeSetsTheUsersDefinitionsAside) {
 
 TEST_F(DefinitionsTest, BiosLayoutWithACardInUse) {
     for (const auto& d : {std::make_pair("retroarch", kRetroarchDef), std::make_pair("ppsspp", kPpssppDef),
-                          std::make_pair("scummvm", kScummvmDef), std::make_pair("drastic", kDrasticDef)})
+                          std::make_pair("scummvm", kScummvmDef), std::make_pair("exampleds", kWrappedDef)})
         define(emudefs::kImageDir, d.first, d.second);
     install("/usr/bin/retroarch");
     install("/usr/bin/ppsspp");
@@ -386,7 +385,6 @@ TEST_F(DefinitionsTest, BiosLayoutWithACardInUse) {
     EXPECT_EQ(l.packagesList, "");
     EXPECT_EQ(l.slotDirs["retroarch"], "/storage/1234-ABCD/emulator_config/retroarch/system");
     EXPECT_EQ(l.slotDirs["ppsspp_font"], "/storage/1234-ABCD/emulator_config/ppsspp/PSP/flash0/font");
-    EXPECT_EQ(l.slotDirs["drastic"], "/storage/.config/drastic/system");
     EXPECT_EQ(l.slotDirs.count("scummvm"), 0u);   // ScummVM's goes through its settings' extrapath
     EXPECT_EQ(l.scummvmIni, "/storage/.config/scummvm/scummvm.ini");
     EXPECT_EQ(l.scummvmExtraDefault, "/storage/.local/share/scummvm/extra");
@@ -397,7 +395,7 @@ TEST_F(DefinitionsTest, BiosLayoutWithACardInUse) {
     EXPECT_TRUE(l.installed("com.retroarch.aarch64"));
     EXPECT_TRUE(l.installed("org.ppsspp.ppsspp"));
     EXPECT_FALSE(l.installed("org.scummvm.scummvm"));   // defined, not installed here
-    EXPECT_FALSE(l.installed("com.dsemu.drastic"));
+    EXPECT_FALSE(l.installed("com.example.exampleds"));
     EXPECT_FALSE(l.installed("org.dolphinemu.dolphinemu"));
 }
 
@@ -417,37 +415,6 @@ TEST_F(DefinitionsTest, RomSeedInstalledIsARunnableDefinition) {
     for (const char* pkg : {"org.dolphinemu.dolphinemu", "com.armsx2", "org.azahar_emu.azahar",
                             "me.magnum.melondualds", "com.seedlessds.app"})
         EXPECT_FALSE(nanolinux::romSeedInstalledFor(defs.defs, {"rk3566", 1024}, root, pkg)) << pkg;
-}
-
-// parity-03 (CU-PARITY03-3): the DraStic Data and Cheats Folder rows show only for an image DraStic.
-// A user-supplied DraStic (mods/emulators/README.md) has nothing that links DraStic's folders to the
-// rows' choices, so the rows stay hidden for it.
-TEST_F(DefinitionsTest, DrasticFolderRowsOnlyForTheImagesDrastic) {
-    emudefs::LoadOptions lo;
-    lo.root = root;
-    lo.userDirs = {nanolinux::kUserDefinitionsDir};
-    EXPECT_FALSE(nanolinux::drasticFolderRowsFor(emudefs::load(lo).defs, {"rk3566", 1024}, root));   // none
-
-    const std::string userProgram = std::string(nanolinux::kUserDefinitionsDir) + "/drastic/drastic";
-    const std::string userDef = std::string(R"({"schema": 1, "id": "drastic", "name": "DraStic", "kind": "standalone",
-  "packages": ["com.dsemu.drastic"], "systems": ["nds"], "extensions": [".nds", ".zip"],
-  "config": {"home": "/storage/.config/drastic", "main": "/storage/.config/drastic/config/drastic.cfg"},
-  "folders": {"data": "/storage/.config/drastic", "cheats": "/storage/.config/drastic/cheats"},
-  "launch": {"linux": [{"id": "drastic", "argv": [")") + userProgram + R"(", "{file.path}"],
-                        "cwd": "/storage/.config/drastic", "sdl": true}]}})";
-    define(nanolinux::kUserDefinitionsDir, "drastic", userDef.c_str());
-    install(userProgram);
-    emudefs::LoadResult defs = emudefs::load(lo);
-    ASSERT_NE(nanolinux::runnableDefinition(defs.defs, "com.dsemu.drastic", {"rk3566", 1024}, root), nullptr)
-        << "the user's DraStic runs";
-    EXPECT_FALSE(nanolinux::drasticFolderRowsFor(defs.defs, {"rk3566", 1024}, root));
-
-    // An image definition (none ships since parity-03; a later image's) shows them once installed.
-    ASSERT_EQ(remove((root + nanolinux::kUserDefinitionsDir + "/drastic.json").c_str()), 0);
-    define(emudefs::kImageDir, "drastic", kDrasticDef);
-    EXPECT_FALSE(nanolinux::drasticFolderRowsFor(emudefs::load(lo).defs, {"rk3566", 1024}, root));   // not installed
-    install("/usr/share/drastic/drastic-run");
-    EXPECT_TRUE(nanolinux::drasticFolderRowsFor(emudefs::load(lo).defs, {"rk3566", 1024}, root));
 }
 
 // parity-17 (CU-SEEDLESS-LINUX-6): with its definition and program, SeedlessDS is installed for
@@ -562,7 +529,7 @@ TEST(RomSeedSettingsFile, FlycastAndPpssppFromTheirDefinitionsTheRestInert) {
                             "com.seedlessds.app", "org.devmiyax.yabasanshioro2",
                             "com.armsx2", "org.dolphinemu.dolphinemu", "org.azahar_emu.azahar",
                             "me.magnum.melondualds", "com.retroarch.aarch64", "org.scummvm.scummvm",
-                            "com.dsemu.drastic", ""})
+                            "com.example.exampleds", ""})
         EXPECT_EQ(nanolinux::romSeedSettingsFileFor(defs, pkg), "") << pkg;
     // No definition, no file; and a definition cannot point the seeding elsewhere: outside
     // /storage, outside its config home, another file's name, or through "..".
@@ -633,7 +600,7 @@ TEST(RomSeedWriterOnPlatform, EveryWriterWithASettingsFileAndRetroArch) {
     for (const char* pkg : {"com.retroarch.aarch64", "com.flycast.emulator", "org.ppsspp.ppsspp",
                             "org.ppsspp.ppssppgold", "com.joeysretro.joey64"})
         EXPECT_TRUE(nanolinux::romSeedWriterOnPlatformFor(defs, pkg)) << pkg;
-    for (const char* pkg : {"org.devmiyax.yabasanshioro2", "com.seedlessds.app", "com.dsemu.drastic",
+    for (const char* pkg : {"org.devmiyax.yabasanshioro2", "com.seedlessds.app", "com.example.exampleds",
                             "org.dolphinemu.dolphinemu", "io.github.lime3ds.android",
                             "org.mupen64plusae.v3.fzurita", ""})
         EXPECT_FALSE(nanolinux::romSeedWriterOnPlatformFor(defs, pkg)) << pkg;
@@ -649,7 +616,7 @@ TEST(RomSeedWriterOnPlatform, EveryWriterWithASettingsFileAndRetroArch) {
 // is the Launcher seam's.
 TEST(RomSeedWriterOnPlatform, EveryPackageWithASettingsFileHasAWriterAndTheOtherWayRound) {
     for (const char* pkg : {"com.retroarch.aarch64", "com.flycast.emulator", "org.ppsspp.ppsspp", "org.ppsspp.ppssppgold",
-                            "com.joeysretro.joey64", "org.devmiyax.yabasanshioro2", "com.dsemu.drastic", "com.seedlessds.app",
+                            "com.joeysretro.joey64", "org.devmiyax.yabasanshioro2", "com.seedlessds.app",
                             "me.magnum.melondualds", "com.armsx2", "org.dolphinemu.dolphinemu", "org.azahar_emu.azahar",
                             "org.mupen64plusae.v3.fzurita"}) {
         emudefs::Definition d;
@@ -1173,6 +1140,37 @@ TEST(RomSeedReady, LinuxWaitsForTheFirstFrameAndTheDriveList) {
 }
 
 // ---- SeedlessDS (parity-17, DECISIONS.md CU-SEEDLESS-LINUX) ----
+
+// A definition the user made for an older image: a BIOS slot the installer no longer knows and the old
+// "folders" key are left out, and the emulator still starts. The image's own must name known slots.
+TEST_F(DefinitionsTest, AUserDefinitionWithARetiredBiosSlotStillStarts) {
+    const char kOld[] = R"({"schema": 1, "id": "myds", "name": "My DS", "kind": "standalone",
+      "packages": ["com.example.myds"], "systems": ["nds"], "extensions": [".nds"],
+      "config": {"home": "/storage/.config/myds"}, "folders": {"saves": "{home}/backup"},
+      "bios": [{"slot": "retired_slot", "dir": "{home}/system"}, {"slot": "retroarch", "dir": "{home}/ra"}],
+      "launch": {"linux": [{"id": "myds", "argv": ["/usr/bin/myds", "{file.path}"], "sdl": true}]}})";
+    install("/usr/bin/myds");
+    emudefs::LoadOptions lo;
+    lo.root = root;
+    lo.userDirs = {nanolinux::kUserDefinitionsDir};
+
+    define(nanolinux::kUserDefinitionsDir, "myds", kOld);
+    emudefs::LoadResult r = emudefs::load(lo);
+    ASSERT_EQ(r.defs.size(), 1u);
+    EXPECT_TRUE(r.errors.empty());
+    ASSERT_EQ(r.notes.size(), 1u);
+    EXPECT_NE(r.notes[0].find("retired_slot"), std::string::npos);
+    ASSERT_EQ(r.defs[0].bios.size(), 1u);   // the slot it does know is kept
+    EXPECT_EQ(r.defs[0].bios[0].slot, "retroarch");
+    EXPECT_TRUE(make({"rk3566", 1024})->appInstalled("com.example.myds"));
+
+    ASSERT_EQ(unlink((root + nanolinux::kUserDefinitionsDir + "/myds.json").c_str()), 0);
+    define(emudefs::kImageDir, "myds", kOld);
+    r = emudefs::load(lo);
+    EXPECT_TRUE(r.defs.empty());
+    ASSERT_EQ(r.errors.size(), 1u);
+    EXPECT_NE(r.errors[0].find("retired_slot"), std::string::npos);
+}
 
 // The BIOS slot the schema and NanoEmuDefs accept, and its folder: the definition's system folder.
 TEST_F(DefinitionsTest, SeedlessDsBiosSlotIsItsSystemFolder) {

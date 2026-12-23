@@ -23,9 +23,7 @@ com.seedlessds.app                           1
 org.scummvm.scummvm                          1
 org.vita3k.emulator                          1                 # 1 player; PSTV multiplayer given up (Q17)
 com.shatteredpixel.shatteredpixeldungeon     1
-com.dsemu.drastic                            1                 # not shipped; for a user's own install
 runner:libretro                              8                 # Nano's LibretroRunner
-runner:drastic                               1                 # DrasticRunner, drastic-nano
 org.es_de.frontend                           1      menu
 org.es_de.frontend.galaxy                    1      menu       # mods/37-esde.sh:47 accepts it
 com.android.launcher3                        1      menu

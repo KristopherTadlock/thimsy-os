@@ -1,7 +1,7 @@
 // gammapad gives apps the face buttons by position, as on an Xbox pad: a Nintendo-layout pad's (the
 // built-in pad, which reports them by print) are swapped, and ABXY Swap
 // (persist.gammaos.gamepad.abxy_swap) then swaps player 1's (padmerge56: players 2..16 always get
-// their buttons by position). Nano's menus and drastic-nano's overlay read
+// their buttons by position). Nano's menus read
 // each pad's by its print (A confirms), so they undo that on gammapad's virtual pad (unswap); their game
 // players take what apps get, by position (gameCode). gammapad says which
 // layout each face button comes from with an EV_MSC MSC_SERIAL event before it

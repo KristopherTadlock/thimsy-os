@@ -390,7 +390,7 @@ PadModel padModel(const PadSpec& src, const GamepadState& gp, bool builtIn) {
         }
         int c = b.gammapadLinux >= 0 ? b.gammapadLinux : b.evdev;
         if (c < 0) continue;
-        // Nano and drastic-nano undo the swap as they read them (NanoAbxy.h), and read the top and left
+        // Nano undoes the swap as it reads them (NanoAbxy.h), and reads the top and left
         // buttons at their gamepad.rst codes on every pad: the built-in pad's own codes are those already,
         // an Xbox-layout pad's are the virtual pad's (XInput: 308 the top, 307 the left).
         if (swapFace) c = swapAbxy(c);
@@ -419,8 +419,8 @@ PadModel padModel(const PadSpec& src, const GamepadState& gp, bool builtIn) {
             if (evdev >= 0) addSend(&m, Input::evAbs(evdev, dir), p);
         }
     }
-    // A trigger with an axis and no key: Nano and drastic-nano press BTN_TL2 / BTN_TR2 from the axis
-    // (NanoTriggerKeys.h), so in their space the trigger still sends the key.
+    // A trigger with an axis and no key: Nano presses BTN_TL2 / BTN_TR2 from the axis
+    // (NanoTriggerKeys.h), so in its space the trigger still sends the key.
     for (const auto& t : {std::make_pair(Phys::L2, (int)BTN_TL2), std::make_pair(Phys::R2, (int)BTN_TR2)}) {
         if (m.input(t.first, Input::kEvKey).kind == Input::kEvKey) continue;
         if (m.input(t.first, Input::kEvAbs).kind == Input::kEvAbs) addSend(&m, Input::evKey(t.second), t.first);
@@ -743,8 +743,8 @@ bool isBrowserPackage(const std::string& list, const std::string& pkg, const std
 std::string defaultSystemFor(const std::string& emulator) {
     static const std::pair<const char*, const char*> kFirst[] = {
         {"ppsspp", "psp"}, {"dolphin", "gc"}, {"azahar", "n3ds"}, {"flycast", "dreamcast"}, {"armsx2", "ps2"},
-        {"vita3k", "vita"}, {"watermelonds", "nds"}, {"seedlessds", "nds"}, {"drastic", "nds"},
-        {"drastic-nano", "nds"}, {"mupen64plus-fz", "n64"}, {"joey64", "n64"}, {"scummvm", "scummvm"}, {"hakux", "xbox"},
+        {"vita3k", "vita"}, {"watermelonds", "nds"}, {"seedlessds", "nds"},
+        {"mupen64plus-fz", "n64"}, {"joey64", "n64"}, {"scummvm", "scummvm"}, {"hakux", "xbox"},
         {"portmaster", "ports"},
         {"yabasanshiro2", "saturn"},
     };
@@ -756,7 +756,6 @@ namespace {
 
 std::string emulatorForPackage(const std::vector<ProfileRef>& profiles, const std::string& pkg) {
     if (pkg.empty()) return std::string();
-    if (pkg == "com.gammaos.drasticsf") return "drastic-nano";   // drastic-nano's host activity
     for (const auto& p : profiles) {
         if (p.id == "fallback") continue;
         for (const auto& e : p.packages)
@@ -818,7 +817,6 @@ Context resolveContext(const ContextInputs& in, const Catalog& cat) {
         } else {
             c.emulator = emulatorForPackage(in.profiles, in.launchPkg);
             c.package = in.launchPkg;
-            if (in.drasticNano && (c.emulator == "drastic" || in.launchPkg == "com.dsemu.drastic")) c.emulator = "drastic-nano";
         }
         // An app with no profile (an emulator catalogue player Thimsy doesn't ship) still plays a
         // console the catalogue draws.
@@ -886,11 +884,10 @@ Context resolveContext(const ContextInputs& in, const Catalog& cat) {
         return c;
     }
     // Nano's launch record is this app's only when Nano launched it (or another package of the same
-    // emulator: DraStic's host); an app started outside Nano after a Nano launch of another game
-    // would get that game's console and ROM.
-    std::string launched = emulatorForPackage(in.profiles, in.launchApp);
-    if (launched == "drastic-nano") launched = "drastic";
-    if (in.fgPkg != in.launchApp && launched != (c.emulator == "drastic-nano" ? "drastic" : c.emulator)) {
+    // emulator); an app started outside Nano after a Nano launch of another game would get that
+    // game's console and ROM.
+    const std::string launched = emulatorForPackage(in.profiles, in.launchApp);
+    if (in.fgPkg != in.launchApp && launched != c.emulator) {
         c.systemId = defaultSystemFor(c.emulator);
         c.gameUnknown = true;
         return c;
@@ -1440,7 +1437,7 @@ std::vector<HotkeyRow> chordRows(const std::map<std::string, std::string>& actio
     return rows;
 }
 
-// ---- what Nano, PhoneWindowManager and drastic-nano feed in ----
+// ---- what Nano and PhoneWindowManager feed in ----
 
 std::vector<PadSpec> padSpecsFromJson(const std::string& json) {
     std::vector<PadSpec> out;
@@ -1879,10 +1876,10 @@ const std::vector<const char*>& uiStrings() {
         "Bound to %s", "Classic Controller binds not shown", "Core override: %s", "Folder override: %s",
         "Game override: %s", "Game profile: %s", "Game settings: %s", "Key map profile %s", "Macros not shown",
         "Joey64's controls file could not be read", "%s's settings file could not be read",
-        "Mapping read from DraStic profile 1 (assumed)", "Mapping: %s", "No reader for %s",
+        "Mapping: %s", "No reader for %s",
         "Older mapping file (%s), defaults shown", "Pad profile: %s", "Profile: %s",
         "Profile %s not known, default profile shown", "Profile for this controller", "Profile for this model",
-        "Portrait controls turn the D-pad and buttons with the screen", "RetroPad layout (core not in the table)",
+        "RetroPad layout (core not in the table)",
         "Settings file not readable by WatermelonDS, defaults shown",
         "Settings file not readable by YabaSanshiro 2, defaults shown", "3D pad mode not shown", "Left stick: %s mode",
         "Flycast's defaults for this pad", "This game may use its own mapping",
@@ -1892,9 +1889,9 @@ const std::vector<const char*>& uiStrings() {
         "Start", "Select", "Volume", "Hinge", "Another controller", "Move the pointer", "Left click", "Skip line",
         "Skip", "Game menu", "Pause", "Virtual keyboard", "Slow mouse", "Fast forward (hold)", "Pause menu",
         "Next state slot", "Previous state slot", "Reset", "Quit RetroArch", "Quit PPSSPP", "Quit Flycast",
-        "RetroArch menu", "Flycast menu", "DraStic menu", "M64Plus menu", "hakuX menu", "ScummVM menu",
+        "RetroArch menu", "Flycast menu", "M64Plus menu", "hakuX menu", "ScummVM menu",
         "YabaSanshiro 2 menu", "Screenshot",
-        "Close game", "Close lid", "Swap screens", "Next screen layout", "Touch cursor",
+        "Close game", "Swap screens", "Next screen layout",
         // retropad.json's console controls and notes (printed letters and symbols stay as they are)
         "Previous audio mode", "Next audio mode", "(FDS) Next disk", "(FDS) Switch side", "(FDS) Disk side",
         "(FDS) Insert/eject", "(VS) Coin", "(VS) Coin 1", "(VS) Coin 2", "(Famicom) Microphone",

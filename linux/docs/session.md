@@ -108,7 +108,7 @@ store's limit of 91 bytes.
 | `browser-cursor:<on\|off>` | Shows Nano's banner "Cursor mode on" or "Cursor mode off" over the browser, as gammapad does on Android; thimsy-padd asks for it, unnumbered, when Select + A changes the mode (CU-GROUP-PARITY-B-5). Nothing is done to the launch. | `ok`; `error:no browser runs` when the running launch is not a browser; `error:browser-cursor takes on or off` |
 | `eject:<id>` | Unmounts a mounted drive fully (`umount`, never a remount: plan 7.3); `state` becomes `ejected`. | `error:...` when there is no such mounted drive or it is busy |
 | `scrape` | Starts `thimsy-nano-scrape` unless it runs (as `sys.gammaos.nano.scrape_run` does). | `ok` |
-| `restart-nano` | Stops Nano and starts it again at once (the Android `park_restart` trigger's job; also Nano's own ask when Display > Screen Orientation changes the home's turn on the panel, ORIENT CU-W40-D4-2). | `ok` |
+| `restart-nano` | Stops Nano and starts it again at once (Nano's ask when Display > Screen Orientation changes the home's turn on the panel, ORIENT CU-W40-D4-2). | `ok` |
 | `brightness:<0-100>` | Sets every backlight (a two-panel device has two) to that share of its own `max_brightness` (0 is off; anything above 0 is at least 1), as nano-144's `NanoBacklight.h` drives every node. | `ok`, or `error:...` without a backlight, or the first one that could not be set |
 | `volume:<0-100>` | Sets the volume of the output that plays now to that level, as the volume keys step it (amixer on the output's mixer), without Nano's volume bar (DUAL-PANEL-b2, CU-DUAL-PANEL-6: the Control Center's slider). The level is persisted, and Nano's mirror (`persist.gammaos.nano.volume` out of `volmax`) written, 1 s after the last request, as the keys' are. | `ok` |
 | `take-ownership:<id>` | For a mounted drive whose `ownership` is `needs_decision` or `declined`, once the user agreed (OA-29): chowns the drive's top folder (only that folder) to `nano` and mounts the drive again writable; `ownership` becomes `nano`, and a kept `keep-read-only` for the drive is dropped. | `error:...` when there is no such mounted drive, it has no decision pending, its filesystem is read-only after an error (`fs_error`), or the change failed (the drive then stays read-only, shows `fs_error` if its filesystem turned out read-only, or shows `mount_failed` if it lost its mount) |
@@ -193,8 +193,8 @@ listed under System modules.
 | `ro.thimsy.audio.volume_control` | `device.json` props | The ALSA control the volume keys set (default `Master`). |
 
 The control table of Nano's Linux platform (G9's `ControlKeys.cpp`) turns Android's own triggers into
-requests: `sys.gammaos.nano.dosleep=1` into `sleep`, `sys.gammaos.nano.park_restart=1` into
-`restart-nano`, and `service.bootanim.nano_action=reboot` or `=shutdown` into `reboot` or `poweroff`.
+requests: `sys.gammaos.nano.dosleep=1` into `sleep`, and `service.bootanim.nano_action=reboot`
+or `=shutdown` into `reboot` or `poweroff`.
 Nano's own Reboot and Power Off (the last step of its shutdown, `Power::powerAction`) write the
 `reboot` or `poweroff` request directly; the `nano_action` rows are for a write from elsewhere.
 
@@ -787,7 +787,7 @@ Design: `docs/linux/design/parity-19-keep-running.md`; DECISIONS KEEPRUN-1 to -8
 (CI compiles); the marker ships off until device checks 1 and 2 pass.
 
 - **Who is kept.** A launch whose launch.json `package` is on `persist.gammaos.nano.background_pkgs`
-  (base and `_1`, `_2`, ...; `nano/NanoKeepRule.h`), not RetroArch or the DS player, on an image with
+  (base and `_1`, `_2`, ...; `nano/NanoKeepRule.h`), not RetroArch, on an image with
   `/usr/share/thimsy/features/keep-running` and MemTotal above 1300000 kB (`nano/NanoLowMem.h`; an
   unreadable MemTotal counts as low), run by the stage on KMS with the plane hook, with no Dual
   Screen lease and `sys.thimsy.display.leases` = 1. The session writes `sys.thimsy.keep_running`

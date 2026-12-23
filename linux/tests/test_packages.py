@@ -371,7 +371,7 @@ class CommittedRecipes(unittest.TestCase):
             self.assertTrue((REPO / "nano" / f).is_file(), f)
         self.assertIn("Apache License", (REPO / "nano/LICENSE").read_text(encoding="utf-8")[:200])
         notice = (REPO / "nano/NOTICE").read_text(encoding="utf-8")
-        for part in ("NanoOskKanji.h", "liba52/", "NanoAc3", "nanosvg/", "rcheevos/"):
+        for part in ("NanoOskKanji.h", "liba52/", "NanoAc3", "nanosvg/"):
             self.assertIn(part, notice)
         upstream = json.loads((REPO / "tools/nano-tree/upstream.json").read_text(encoding="utf-8"))
         self.assertIn("LICENSE", upstream["fork_only"])

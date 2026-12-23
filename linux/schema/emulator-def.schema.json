@@ -38,12 +38,6 @@
       }
     },
     "game_list": {"const": "scummvm_ini", "description": "Its games are the list in its settings file (config.main), not a folder scan: ScummVM's (NanoScummvmList.h, E-24)."},
-    "folders": {
-      "type": "object",
-      "propertyNames": {"$ref": "#/definitions/id"},
-      "additionalProperties": {"$ref": "#/definitions/template_path"},
-      "description": "Named folders and their defaults: DraStic's data and cheats (the DraStic Data Folder and DraStic Cheats Folder rows, S-1/drastic)."
-    },
     "bios": {
       "type": "array",
       "maxItems": 16,
@@ -52,7 +46,7 @@
         "required": ["slot", "dir"],
         "additionalProperties": false,
         "properties": {
-          "slot": {"enum": ["retroarch", "ppsspp_font", "drastic", "scummvm", "flycast", "yabasanshiro2", "seedlessds", "joey64"], "description": "The BIOS installer's slot (NanoBiosCatalog.h) this folder replaces on Linux; scummvm is the extrapath used while ScummVM's settings set none."},
+          "slot": {"enum": ["retroarch", "ppsspp_font", "scummvm", "flycast", "yabasanshiro2", "seedlessds", "joey64"], "description": "The BIOS installer's slot (NanoBiosCatalog.h) this folder replaces on Linux; scummvm is the extrapath used while ScummVM's settings set none."},
           "dir": {"$ref": "#/definitions/template_path", "description": "Where its files go; {card} is the card in use."},
           "no_card_dir": {"$ref": "#/definitions/template_path", "description": "Where they go with no card in use (dir when absent; a dir with {card} then has no folder)."}
         }

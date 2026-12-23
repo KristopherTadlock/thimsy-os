@@ -15,7 +15,7 @@
  */
 
 // Bidirectional text for display. Self-contained (no NanoMenu dependency) so
-// drastic-nano's overlay renderer can share it with gammaos-nano's glyph
+// the overlay renderer shares it with gammaos-nano's glyph
 // renderer (NanoMenuRender.cpp), which runs it on every drawn string.
 
 #ifndef GAMMAOS_NANO_BIDI_H

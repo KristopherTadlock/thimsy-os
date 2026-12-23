@@ -43,7 +43,6 @@ namespace buttonmap {
 
 const char kPpssppMemstick[] = "/storage/.config/ppsspp";
 const char kScummvmIni[] = "/storage/.config/scummvm/scummvm.ini";
-const char kDrasticCfg[] = "/storage/.config/drastic/config/drastic.cfg";
 const char kYabasanshiro2Home[] = "/storage/.config/yabasanshiro2";
 const char kFlycastHome[] = "/storage/.config/flycast";
 const char kFlycastSystemMappings[] = "/etc/flycast/mappings";
@@ -208,7 +207,6 @@ android::bmap::ReaderPaths pathsFor(const nanoplat::RetroArchFiles& ra, const Pa
     };
     p.ppssppMemstick = configHome("ppsspp", kPpssppMemstick);
     p.scummvmIni = configMain("scummvm", kScummvmIni);
-    p.drasticCfg = configMain("drastic", kDrasticCfg);
     p.yabasanshiro2Keymap = under(configHome("yabasanshiro2", kYabasanshiro2Home), "/keymap_v2.json");
     p.flycastHome = configHome("flycast", kFlycastHome);
     p.flycastSystemMappings = kFlycastSystemMappings;

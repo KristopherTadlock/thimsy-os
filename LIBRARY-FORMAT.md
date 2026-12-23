@@ -351,7 +351,7 @@ Every file an emulator keeps is one of the kinds below, and the emulator's defin
 - There is no `<emu>/linux/` folder: the per-platform folders are withdrawn (OA-53), and no card has one. Linux's saves and states go where Android's do: RetroArch's beside the ROM (4.17), the standalone emulators' in their shared folders.
 - Linux points its emulators at shared storage with keys, the append config or links on `/storage` (ext4), never with a link on the card (1.1).
 - Linux never reads or edits `<emu>/app/`, Android's live settings files, `Android/`, or another device's set, except through Copy emulator settings from another device (4.24).
-- An emulator folder that exists only for Android (Dolphin, Azahar, ARMSX2, hakuX, Vita3K, DraStic, drastic-nano, M64Plus FZ, SeedlessDS, Flycast's `emu.cfg`) is left untouched by Linux (OA-22). When Linux gets one of these emulators, its definition gains Linux entries and Linux shares the same storage, except what stays on the device on both builds (Azahar's and Vita3K's whole folders, hakuX's hard disk: internalonly-6, hakuxhdd-7). Open: the definition schema (`files.shared` and the rest) has no "internal only" notion yet; add one before any of these three gets a Linux definition, so OA-54 can express it.
+- An emulator folder that exists only for Android (Dolphin, Azahar, ARMSX2, hakuX, Vita3K, M64Plus FZ, SeedlessDS, Flycast's `emu.cfg`) is left untouched by Linux (OA-22). When Linux gets one of these emulators, its definition gains Linux entries and Linux shares the same storage, except what stays on the device on both builds (Azahar's and Vita3K's whole folders, hakuX's hard disk: internalonly-6, hakuxhdd-7). Open: the definition schema (`files.shared` and the rest) has no "internal only" notion yet; add one before any of these three gets a Linux definition, so OA-54 can express it.
 
 ### 4.16 `emulator_config/card.json` (new)
 
@@ -371,7 +371,7 @@ Every file an emulator keeps is one of the kinds below, and the emulator's defin
 - **`aliases`:** every id the card has been seen under, one entry per id. Each platform adds the id it sees now (`source: self`); Linux also adds the Cube prefixes it finds in the card's files (`source: found`). Entries are objects, not bare strings, so a reader knows each id's kind (***proposed***, W7-INTEROP-6).
 - **`writers`:** one entry per device model and platform, for "last used in" wording. `device` is multi_device_plan.md's descriptor id, the same on both builds. `contract` is the major of this document the writer implements; it is how a reader learns the floor has written the card. Which units have sets is told by `devices/` (4.24), not here.
 - **`emulators`:** the version of each emulator that last wrote its shared storage, per platform, for a warning when the other side's was newer (the same PPSSPP on both platforms shares one `SAVEDATA` and one `PPSSPP_STATE`, 4.18).
-- **`copies`:** files one platform copied into another emulator's folder for its own use (Flycast BIOS into `retroarch/system/dc/`, DraStic BIOS under the melonDS DS names). Paths are relative to `emulator_config/`.
+- **`copies`:** files one platform copied into another emulator's folder for its own use (Flycast BIOS into `retroarch/system/dc/`). Paths are relative to `emulator_config/`.
 - **It is a hint, never a safety gate** (`linux_handheld_plan.md` §7.7): any build without this contract leaves it stale.
 - **Safe for shipped builds:** they ignore it, and `repoint` rewrites an id only when `/emulator_config` follows it, so bare ids are never edited.
 - **Where:** `emulator_config/card.json` (OA-19). Linux writes it only where `emulator_config/` already exists or Linux is creating it for its own data, so a card that holds only `ES-DE/` does not gain an `emulator_config/` folder that Android's foreign-card check might react to. On such a card the aliases come from the prefix scan alone (***proposed***, W7-INTEROP-8).
@@ -468,7 +468,7 @@ User emulator definitions to import (`user_emulators_plan.md` §1 and §1a: `sch
 
   `model` is multi_device_plan.md's descriptor id and `name` its display name; menus show both the model name and the id. The user's own device name is never written. `fp` is a hash of a second hardware value, used only to catch two units with one serial (plan §1). The id must equal the folder's name. The device's local copy also has `live` (which set the live files hold now) and `migration`, which never go to the card. OA-55 Q6's `changed` is dropped (OA-56).
 - **`picks.json`:** this device's system and game picks (4.25).
-- **Settings files:** `<emu>/<rel>`, each at the path it has in the emulator's folder, and `<emu>/app/<rel>` for Android app-private settings. Which files they are comes from the emulator's definition (`files.settings`, 4.27); Nano holds no list of its own. A first cut the shipped definitions carry (plan §2.7, ***proposed***; that table also covers Vita3K, Eden, Dolphin, Azahar, ARMSX2, DraStic and hakuX):
+- **Settings files:** `<emu>/<rel>`, each at the path it has in the emulator's folder, and `<emu>/app/<rel>` for Android app-private settings. Which files they are comes from the emulator's definition (`files.settings`, 4.27); Nano holds no list of its own. A first cut the shipped definitions carry (plan §2.7, ***proposed***; that table also covers Vita3K, Eden, Dolphin, Azahar, ARMSX2 and hakuX):
 
   | Emulator | In the set | Shared storage (4.15) or left out, never in the set |
   |---|---|---|
@@ -563,7 +563,7 @@ User emulator definitions to import (`user_emulators_plan.md` §1 and §1a: `sch
 **Portable keys** (the schemas' `emu_key`):
 
 - `core:<libretro name without suffix>`, normalised through an alias map (`mupen64plus_next_gles3` is `mupen64plus_next`).
-- `emu:<id>` for a standalone emulator, a platform-neutral id: `emu:ppsspp`, `emu:scummvm`, `emu:flycast`, `emu:dolphin`, `emu:azahar`, `emu:melonds`, `emu:drastic`, `emu:m64plus-fz`, `emu:armsx2`, `emu:hakux`, `emu:vita3k`, `emu:seedlessds`.
+- `emu:<id>` for a standalone emulator, a platform-neutral id: `emu:ppsspp`, `emu:scummvm`, `emu:flycast`, `emu:dolphin`, `emu:azahar`, `emu:melonds`, `emu:m64plus-fz`, `emu:armsx2`, `emu:hakux`, `emu:vita3k`, `emu:seedlessds`.
 - `family:<name>` for one engine under several names (`family:melonds`: WatermelonDS and the melonDS DS core).
 
 **The family table** is shared data: generated from ES-DE's `android` and `linuxarm` tables at one pinned ES-DE commit, plus a hand-kept alias list. It maps labels, `coreSo` names and Android packages to keys, and fills the informative `key` fields. It no longer decides saves: the save beside the ROM is every core's (OA-55, 4.17), so there is no `saveCompatible` column and no `save_family` in the definitions.
@@ -675,7 +675,7 @@ From INTEROP-AUDIT.md and its reports, and from `per_device_config_plan.md` §8.
 | OA-55 Q15: systems with no emulator on this device are shown | MED | shared, Android-surface | `NanoMenuXmb.cpp` `loadSystemsConfig` disables them on this device; `NanoMenuPS3EmuCatalog.cpp`: choosing a system's emulator enables it (4.20) |
 | OA-55 Q22: PortMaster has no home on Linux | MED | Linux | `linux/src/thimsy-session` loop-mounts `Thimsy/PortMaster.img` from the chosen card at `/storage/ports`, makes and grows it, and unmounts it before the card goes; Linux's Ports system lists its scripts (4.20, plan §8.3) |
 | OA-54: per-emulator tables in code | MED | shared, Android-surface | `nano/NanoEmuDefs.cpp` (new, `user_emulators_plan.md` phase 1) loads the definitions; `NanoEmuSync`'s `items()`, `raDirKeys` and the Dolphin and hakuX link lists become the shipped definitions' data, with no change of behaviour (plan §2.8) |
-| G7: BIOS on the card unusable on Linux | HIGH | Linux, via OA-4 | `NanoBiosWorker.cpp` slot-base check (557-575) and `NanoBiosUtil.cpp` `canonical` behind the platform; `NanoRaConfig.cpp` `retroarchConfigFile` gains Linux's system folder; copy rules for Flycast and DraStic BIOS (4.16 `copies`) |
+| G7: BIOS on the card unusable on Linux | HIGH | Linux, via OA-4 | `NanoBiosWorker.cpp` slot-base check (557-575) and `NanoBiosUtil.cpp` `canonical` behind the platform; `NanoRaConfig.cpp` `retroarchConfigFile` gains Linux's system folder; copy rules for Flycast BIOS (4.16 `copies`) |
 | G6, N5: `packageInstalled` fails open | HIGH | Linux, via OA-4 | `NanoMenuXmb.cpp` `NanoMenu::packageInstalled` (3357) to `Emulators::installed`, failing closed on Linux; emulator_config move and app-mirror sync report unsupported on Linux |
 | G8, G9: paths Linux writes do not resolve on the Cube; the Cube id moves | HIGH | Android | Android reads `card.json` aliases (A4, A5); vold names volumes by serial (D20(c), OA-19) |
 | G12: foreign-id writes land on ext4 | MED | shared and Linux | shared `makeDirs`/`sdMkdirs` refuse a foreign id (`Volumes::isForeignId`); thimsy-session keeps `/storage` from gaining unknown names |

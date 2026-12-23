@@ -3636,6 +3636,50 @@ By Claude (autonomous; for owner audit). A review of the W40 pull requests as on
 - **CU-GROUP-W40-9, tests that never ran, run.** `NanoEsdeSystemName_test` needed libziparchive for two of its cases and was skipped whole in CI; those two are `NanoEsdeSystemArt_test` now, and `include_census.py` also reads the test helpers (`nano_test_*.h`) a test includes when it works out what it needs. The scenario of slang design test 12.8 is written, with `boot.shader_bundles` in the runner because the host has no shader compiler.
 - android-surface: `NanoMenuPS3Menu.cpp`, `NanoMenu.h`, `NanoMenu.cpp` and `shade/` (review: the same files, contents and order as before; new on Android are the preset watch, one property read each half second, and the load it does when the preset changed elsewhere), `NanoCanvasTurn.h`, `NanoMenuDrm`, `NanoMenuEffects.cpp`, `NanoMenuShaders.cpp`, `NanoMenuInput.cpp`, `NanoTouchMount.h` (review: no home turn on the firmware, where every matrix, touch and effect result is unchanged), `NanoLocaleCode.h`, `NanoMenuStrings.cpp`, `NanoRescueText` (review: the same language for every tag, but Traditional Chinese for `zh-MO` and `zh-Hant`), `NanoMenuOverlay.cpp`, `NanoMenuPS3EmuCatalog.cpp`, `NanoMenuXmb.cpp`, `NanoRomSeed.cpp`, `NanoM64Library.cpp`, the `StorageNames` seam (review: the same three names of internal storage), `platform/seams/OverlayLayer.h` (review: a new field, 0 on the firmware). Flagged for cherry-pick to nano-144 after the AOSP job.
 
+## CU-DRASTIC-REMOVE (2026-12-22): nothing in the product handles DraStic
+
+- **Owner decision:** "There is a lot of code wrapping around a drastic core that doesn't apply because
+  we won't ship drastic. WE can clean up the code a lot by removing the special handling." Asked whether
+  that includes the support for a copy the user installs, the owner said to start.
+- **What goes, on both builds:** the in-process player (runner, GPU, settings, JNI shim, its vendored
+  rcheevos), its session in the display, the overlay, the pause, the rescue, the launch guard and the
+  player slots, the Quick Resume DS preview, the folder rows, and for the app: the hotkey profile, the
+  Button Map readers, the BIOS slot, the settings sync, the Move Emulator Files part, the player limit,
+  the storage grant with its MediaProvider exemption, and the ESC save before a close or a shutdown. In
+  the framework patches the checks on its session go, `nano_cache.sh`, init.rc and the policy lose their
+  parts for it, and the build files of `cmds/drastic-nano` and `packages/apps/DrasticSf` are deleted, so
+  neither is built (their other upstream sources stay in the base tree, unbuilt).
+- **A DraStic the user installs is an ordinary app.** It starts from Applications or as a system's
+  emulator, Back held stops it as any app, and it saves by its own means. A saved system that names
+  `com.dsemu.drastic` keeps it; where it is not installed, the launch does what it does for any missing
+  emulator (OA-38's default where it applies, else "emulator not installed"). DS games run in
+  WatermelonDS by default on Android and SeedlessDS on Linux.
+- **What stays:** `mods/15-update-apps.sh` takes it out of the base image. One start of the home clears an
+  older image's state: a Quick Resume primed for that player, and the performance mode a DS game had
+  parked. DraStic's rows in Daijishou's and ES-DE's own lists stay, as in the published files, so a user
+  who installs it can pick it *(an owner question: keep or drop the rows)*. The generic parts with a real
+  user stay under generic names: a native game's focus, pause and rescue (Linux), `NanoDsLayout`
+  (WatermelonDS, SeedlessDS), and `GammaEqDsp.h`, whose only user is now Linux's thimsy-eq (the gate, gain
+  and reload helpers only the player called are gone from it).
+  `tests/unit/test_no_drastic.py` keeps the rest out.
+- **User data is not touched.** It stays where it was: on Android `drastic-nano` on internal storage, or
+  the folder in `persist.gammaos.drastic.data_dir` (saves, states, cheats), the app's own data, the card's
+  `emulator_config/drastic` and `emulator_config/drastic-nano`, `/data/system/drastic-nano`, and the old
+  caches `/data/system/nano_cache/drastic` and `/data/system/nano_drastic_*.txt` *(an owner question: may
+  the caches be deleted once)*; on Linux `/storage/.config/drastic`, which the first boot no longer makes
+  or gives to nano.
+- **What a user of DraStic loses:** Nano no longer syncs its settings to the card or points it at the
+  folder again when the card gets a new id: where Move Emulator Files had moved the folder, the user picks
+  it again in DraStic. The 128 KB and 512 KB DS firmware files left the BIOS list with it. A BIOS
+  reinstall takes the catalogue row of the file's own size, so a file of a size that left the list stays
+  where it is and an Xbox BIOS of either size (a row each) is put back.
+- **The player's texts** leave all 21 translation files: the 315 that its menus, messages, cheats and
+  achievements used (read from its own sources) and nothing else does. Other texts without a user, older
+  than this, are not touched. `test_no_drastic.py` checks that none of the player's comes back.
+- **Proof:** the host tests and scenarios. The changed framework sections were checked against the pinned
+  base files with `git apply --check`. No AOSP build and no device run: the Soong graph without the two
+  modules and the policy without their labels are proven by the next AOSP build.
+
 ## Group review: SYNC54 stack and installer slices (#110-#120) (2026-12-21)
 
 By Claude (autonomous; for owner audit), from the review of the merged group: the SYNC54 merge and its slices (#110 to #113), YabaSanshiro 2 on Linux (#119) and the installer's Linux slices (#115 to #118, #120). The findings about YabaSanshiro 2's second GL context and a pad connected during a game (correctness-5, parity-3) are #155's, which fixes both, and are not fixed twice here. Written and host-tested in CI; no device has run any of it.
@@ -3646,7 +3690,7 @@ By Claude (autonomous; for owner audit), from the review of the merged group: th
 - **CU-GROUP-SYNC54-INSTALLER-4, the split-off folders heal runs on Linux.** Its two waits were Android paths in shared code, so on Linux it never ran, although #119 had changed it for Linux. They are the seams `Emulators::choicesReady()` (the emulator list has been read) and `romFoldersReady()` (the boot's drives are settled). A system it adds that no emulator here runs is marked off where the image names defaults, as the first start does (OA-55 Q15); Android names none, so nothing is marked off there. `systemsHealTick` stays Android's on purpose: it repairs what old Android builds saved, and no Linux build ever did. Cost: one look each two seconds until it has run once. *Tests:* `NanoSystemsHeal_test`, `emulators_test`.
 - **CU-GROUP-SYNC54-INSTALLER-5, one lookup of a system's image default.** `emuAutoAddPick` had its own beside `nanosys::findImageDefault`, and only its own knew the catalog's names (`ws` for `wonderswan`). `findImageDefault` takes the aliases (exact folder, exact id, alias folder, alias id, in that order), `nanosys::imageDefaultPlayer` finds the default among a system's players, and `emuAutoAddPick` calls the two. *New on Android:* a system saved under a catalog name takes its image default at the launch fallback too. Which emulator Android gives a system it adds itself is unchanged and a question for the owner (PARITY PA-313). *Tests:* `FindImageDefault.AnEmulatorCatalogsNameForTheSystem`, `ImageDefaultPlayer.ThePlatformsDefaultAmongItsPlayers`.
 - **CU-GROUP-SYNC54-INSTALLER-6, the BIOS worker is told YabaSanshiro 2's settings file.** `Layout::yaba2Ini` is the definition's `config.main` on Linux and empty on Android; the worker no longer asks whether a folder is set to know which build it is, and reads and writes the plain ini through one pair, `iniPlainGet` and `iniPlainSet`, which agree on a repeated key (the last counts, as for the frontend). *Tests:* `IniPlain`, `BiosLayout.Yaba2sSettingsFileIsItsOwnDefinitions`, `SaturnLinuxE2e`.
-- **CU-GROUP-SYNC54-INSTALLER-7, the Button Map on Linux says when it could not read a file.** YabaSanshiro 2's keymap, DraStic's and Mupen64Plus' settings are read to 16 MB as the other readers' are since bmapsize56, and a file that is there but was not read is "settings file could not be read", never the default map. The keymap reader takes the names the frontend takes and no others, so the map shown is the map in use. *Tests:* `ButtonMapLinux.YabaSanshiro2KeymapValues`, `SettingsFilesPastOneMegabyteAndUnread`.
+- **CU-GROUP-SYNC54-INSTALLER-7, the Button Map on Linux says when it could not read a file.** YabaSanshiro 2's keymap and Mupen64Plus' settings are read to 16 MB as the other readers' are since bmapsize56, and a file that is there but was not read is "settings file could not be read", never the default map. The keymap reader takes the names the frontend takes and no others, so the map shown is the map in use. *Tests:* `ButtonMapLinux.YabaSanshiro2KeymapValues`, `SettingsFilesPastOneMegabyteAndUnread`.
 - **CU-GROUP-SYNC54-INSTALLER-8, the Linux YabaSanshiro 2 keeps a game's 10 newest states.** The app's limit. Every F2 added a file and nothing removed one. The oldest go after a new one is written, and only files with the frontend's own state names in that game's folder. A keymap file that does not parse gives the default map. *Tests:* `test_yabasanshiro2_linux.py`.
 - **CU-GROUP-SYNC54-INSTALLER-9, the two BL31 tools have one rule for a default configuration that names no BL31.** `linux/tools/bl31_fit.py` follows the engine's, and `gen_golden.py`'s files are rebuilt and compared in the Python suite, so neither side can drift alone. *Tests:* `linux/tests/test_bl31_fit.py`, `bl31.rs`' golden test.
 - android-surface: the shared Nano files and seams of commit 63bd0a67, listed with their review in its message (new on Android: the image default of a catalog-named system at the launch fallback; everything else gives the results it gave). Flagged for cherry-pick to nano-144 after the AOSP job.
@@ -3670,7 +3714,7 @@ By Claude (autonomous; for owner audit), from the review of the merged group: th
 
 By Claude (autonomous; for owner audit), from the review of the merged group: Charging Sounds, Developer Options, debugging over SSH, BFI, sharp bilinear, SeedlessDS and its menu row, the web browser, Keep Running, per-app Screen Orientation and Joey64. Host tests cover it in CI, except the Cog patches (their logic in `tabs_test`, their line counts in `test_cog_patches.py`); no device has run any of it.
 
-- **CU-GROUP-PARITY-B-1, one rule for what may be kept.** `nano/NanoKeepRule.h` (Apache-2.0 OR MIT, so padd and the session may compile it, I5) reads Keep Running's list and says which packages are never kept (RetroArch, the DS player). Nano, thimsy-padd and thimsy-session each had their own copy, and they did not agree on an empty first property or on the letter case of RetroArch's and the DS player's names. libthimsy's copy is gone. *Tests:* `NanoKeepRule_test.cpp`, padd's and the session's own.
+- **CU-GROUP-PARITY-B-1, one rule for what may be kept.** `nano/NanoKeepRule.h` (Apache-2.0 OR MIT, so padd and the session may compile it, I5) reads Keep Running's list and says which packages are never kept (RetroArch; the DS player too until CU-DRASTIC-REMOVE). Nano, thimsy-padd and thimsy-session each had their own copy, and they did not agree on an empty first property or on the letter case of RetroArch's and the DS player's names. libthimsy's copy is gone. *Tests:* `NanoKeepRule_test.cpp`, padd's and the session's own.
 - **CU-GROUP-PARITY-B-2, the session decides what a launch means for a parked one.** Nano asked `resume` or `replace` from the list it had read earlier, so an app that ended in between was asked back and nothing started. Nano now asks plain `launch`, and the session, which owns the parked launches, resumes the same package and content, or closes the parked one and starts new (`parkedChoice`, in `nano/NanoKeepRule.h` since CU-BATCH-NEXT1-1). A page for a browser that is parked (Go to URL, Internet Search) replaces it, since the page cannot be handed to a running Cog. *Rejected:* a control socket in Cog for the page alone.
 - **CU-GROUP-PARITY-B-3, Joey64's library is an entry of Joey64's definition.** `joey64-app.json` gave the library a package of its own, so Keep Running and Screen Orientation set for Joey64 did not reach it, and a game and the library could run side by side on the same files. It is the `app` entry of `joey64.json`, as PPSSPP's and Flycast's (KEEPRUN-6), and closes as a game does.
 - **CU-GROUP-PARITY-B-4, the DS layout step: one file code, and the turn of this launch.** `NanoDsLayoutIo.h` holds the step's reading and writing for the firmware and Linux, which had two. On Linux the layout is worked out for the window the launch gets, its Screen Orientation included; it took the panel's own shape. A live turn over a DS game keeps the layout until the next start (PARITY PA-246): the program reads its layout when it starts.

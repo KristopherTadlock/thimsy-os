@@ -119,13 +119,13 @@ Device checks:
 - [ ] 3. The same from the Quick Menu (its new Button Map row, after Power; the cursor still lands on Kiosk Mode or Power; the row is not there over YouTube or a file manager; one overlay at a time: the row closes the Quick Menu and the map shows over the game alone, and closing the map returns to the game, not to the Quick Menu), over the game alone (the chord), and from Game Options > Button Labels (B goes back to Game Options). The game keeps running under it all, and Back held 3 s closes the keyboard, the editor and the map and brings Nano to the front. With the keyboard up: the function button does nothing (no Quick Menu under it), Anbernic + Start / Select do nothing, Anbernic + the Button Map Button closes the keyboard and the map; with the accent popup open, hiding the overlay then raising it again shows no keyboard. With an external pad: the row pressed with it shows that pad's button names in the footer and the "Your controller" column.
 - [ ] 4. Dual Screen: the touch-only Quick Menu's Button Map row closes the Quick Menu and hands the pad to the map on the main screen (the game is not paused; closing the map gives the game the pad back); the keyboard opens there too, never on the second screen; tapping a row selects it, tapping it again edits it.
 - [ ] 5. An arcade game (Street Fighter II under FinalBurn Neo): the console column reads 1..6 and the names ("Weak Punch") are in "In game"; a label set on game button 2 stays on it after switching Arcade Layout (the device type).
-- [ ] 6. A PSP game, a SNES game and a DS game (drastic-nano: its map shows the labels set from Nano's Game Options, and has no edit key).
+- [ ] 6. A PSP game, a SNES game and a DS game.
 - [ ] 7. Move ES-DE to microSD with labels set: they are in `<card>/ES-DE/nano/button_labels.json` and gone from `/data/system`; with the card out the map shows them as none, its header says "Put in the microSD card with your games to change labels", and North says it too.
 - [ ] 8. No added cost: `logcat | grep "buttonmap: ready in"` on SMG, sf2 and a SNES game, before (build 53) and after; the game's frame rate under the open map unchanged.
 - [ ] 9. The 21 Wii actions marked "estimate" in games.json (owner question wiibmap53-7): check each on the Cube; a right one becomes "known" (then `wii_layouts.py --write`), a wrong one is corrected.
 - [ ] 10. Golden frames: no existing scene changed; scenes with labels (the 3-column table, edit mode, the box, chips with labels) are checked by the layout test only (`gammaos_nano_buttonmap_tests`, NanoButtonMapLayout_test.cpp: no script under `tests/` runs it, only Soong/`atest --host`; review54 built it by hand against AOSP's FreeType and googletest: every new test passes, and only the older `ButtonMapNavInput.ButtonsByPositionThroughThePadModel` fails, below under the arcade phase 1 build item). Add golden scenes for them and bless with `buttonmap_golden_test.sh --bless` after a build (it needs the Soong-built `nano-buttonmap`).
 - [ ] 12. External monitor (Cube with a monitor, not Dual Screen mode) and any bottom-panel layout: the label keyboard opens on the same screen as the map, never on the other screen (Nano's keyboards follow oskOnSecondary; if it lands on the other screen, force it to the main panel while bmapEditKeyboardOpen()).
-- [ ] 13. drastic-nano reading the labels file: set a label for a DS game in Nano (internal storage, then with the library on the card), open drastic-nano's map, and look for `avc: denied` in logcat. If its SELinux domain can't read /data/system or /mnt/media_rw, add the sepolicy rule (or have Nano copy the DS game's labels where drastic-nano reads).
+- [x] ~~13. drastic-nano reading the labels file: set a label for a DS game in Nano (internal storage, then with the library on the card), open drastic-nano's map, and look for `avc: denied` in logcat. If its SELinux domain can't read /data/system or /mnt/media_rw, add the sepolicy rule (or have Nano copy the DS game's labels where drastic-nano reads).~~ *Dropped 2026-12-22: Nano has no DS player of its own any more (CU-DRASTIC-REMOVE).*
 - [ ] 14. A Game Gear game on Genesis Plus GX and a Game Boy Color game on mGBA: a label set in Game Options > Button Labels shows over the running game, and one set over the game shows in Game Options.
 - [ ] 15. Unit test to write (test-later note, owner rule): an arcade macro or extra whose name equals a game button's name keeps the row's id on the game button (arcadeLayer now keeps the first entry; no fixture game has such a name yet).
 - [ ] 16. Readable drawings (owner 2026-12-16, "the 3ds button map is unreadable"): the Button Map over a 3DS game (Azahar), a DS game, a Wii game and a GameCube game (Dolphin), on the Cube and on a monitor. No two lines cross; each line ends at its own button and does not run across another; the chip text is as big as the rest of the panel (24 px on the Cube even when the hotkeys shrink it), and not mapped reads "ZL: —", not a dash alone. On the 3DS: the shoulders, the C-Stick, X and Y above the drawing, the Touch screen and Home on the left, A, B, Start and Select on the right, nothing under it; not mapped on the Cube, L is in the row under the drawing ("L —"). Also time opening the map with per-game labels on the Cube (host worst 26 ms for the Jaguar, at layout only). With per-game labels ("B · Jump"), a long label ends in "…" and the table (Y) has it whole. Host renders of each drawing before and after are in the review notes (bmapart).
@@ -185,7 +185,7 @@ Cause (all.log 08:39:18 and 08:39:20): `Thimsy: <pid> org.dolphinemu.dolphinemu 
 - [ ] 2. Idle: `adb shell getevent -l /dev/input/eventN` on "Xbox Wireless Controller" (`getevent -lp` names N) shows no events for 10 s with nobody touching the Cube (before: ABS_Y and ABS_RZ about 450 a second).
 - [ ] 3. `adb shell getevent -lp` of that device lists ABS_X, ABS_Y, ABS_Z, ABS_RZ (flat 4095), ABS_GAS, ABS_BRAKE, ABS_HAT0X/Y, and no ABS_RX/ABS_RY; `adb shell dumpsys input` shows motion ranges X, Y, Z, RZ, HAT_X, HAT_Y, LTRIGGER, BRAKE, RTRIGGER, GAS (no RX, RY), the sticks' flat 0.125.
 - [ ] 4. No change elsewhere: sticks and triggers in Dolphin (GameCube and a Wii game with the Nunchuk), Azahar (Circle Pad, C-Stick, ZL/ZR), RetroArch (a PS1 game with analog sticks, L2/R2) and PPSSPP (analog stick, a game using L2/R2 if mapped); small stick moves still register (the 5% dead zone: say if it feels too big or too small).
-- [ ] 5. DS games in drastic-nano with a layout that uses the right stick (portrait D-pad): it works now (before it read the dead RX/RY).
+- [x] ~~5. DS games in drastic-nano with a layout that uses the right stick (portrait D-pad): it works now (before it read the dead RX/RY).~~ *Dropped 2026-12-22: Nano has no DS player of its own any more (CU-DRASTIC-REMOVE).*
 - [ ] 6. Let go after a push: push each stick to every edge in turn and let go; within about 2 s `getevent -l` on the pad shows nothing more for 10 s. Then hold a stick while the Cube boots (gammapad opens the pad then) and let go: the same. `adb logcat -d -s gammapad | grep -i "Built-in stick\|settled off"` shows the centres at start and any move of the centre (a few at most; many would mean a thumb's hold is taken for the centre).
 - [ ] 7. hakuX and Vita3K (SDL apps): right stick and triggers behave (both had the same wrong SDL mapping; their saved per-controller SDL mappings reset once because the pad's SDL GUID changes).
 - [ ] 8. Calibrate in Gamepad Settings (Nano's wizard): `adb shell getprop | grep cal_axis` shows cal_axis2 and cal_axis5 for the right stick (not 3 and 4), and the right stick follows the calibration. A stick calibration saved before build 54 is moved once at the first start (logcat "moved onto the centred stick"; `getprop persist.gammaos.gamepad.cal_rest` is 1); the stick still rests at 0 with it.
@@ -518,14 +518,14 @@ Every session: unplug the dock at the monitor end, never at the Cube; no "stop; 
 - **Test 37 (user's rule, 2026-11-21):** gammapad always gives the built-in (Nintendo-layout) pad by position, so the Cube's B is Xbox A in games; ABXY Swap (off by default again) swaps every controller. gammapad tags each face button's source layout (`EV_MSC`/`MSC_SERIAL`); Nano's menus read every pad by print; the DS player and Nano's Quick Resume players play by position, through the swap. Settles §16's question: ABXY Swap stays gammapad's input swap, for all pads.
 - Only 484b:1101 counts as Nintendo layout; other handhelds' pads and a Switch Pro controller would need adding (Phase 1).
 - A tester who saved ABXY Swap on in test 36 or earlier gets the swapped layout now (the saved value's meaning flipped).
-- **(decide)** SeedlessDS's default map has DS A on BUTTON_A (the bottom button), WatermelonDS and drastic-nano on the right button (controller_layout_plan.md §1.7).
+- **(decide)** SeedlessDS's default map has DS A on BUTTON_A (the bottom button), WatermelonDS on the right button (controller_layout_plan.md §1.7).
 - A pad read directly (Controller Enable off, or a pad gammapad doesn't merge) keeps its print in the DS player and Nano's Quick Resume players.
 - Phase 1: layout table (`families.json`, `face_layout`), per-device normalisers, the Xbox North/West and Switch Pro model fixes (the Xbox North/West fix: OA-76 Q10's code families below).
 - Phase 2:
   - prompts follow the primary pad's printed labels;
   - a "Menus & Players" section: Merge Controllers, Primary Controller, Button Prompts.
 - §11: migrate `abxy_swap`, `face_swap`, `face_glyphs` and the hotkeys.
-- Phase 3: drastic-nano and the in-process runners use position-based roles.
+- Phase 3: the in-process runner uses position-based roles.
 - Phase 4: PhoneWindowManager tracks the primary controller; hotkeys by `FACE_*`.
 - Phase 5: Merge Controllers actually merges (now OA-76 Q1 and OA-77: see Merge Controllers below; `persist.gammaos.gamepad.merge` is retired), and per-emulator positional provisioning.
 - Phase 6: gammapad reads `_Version_` and `/product` keylayouts (a DS4 is scrambled today); per-source swap (done for the built-in pad in test 37).
@@ -588,11 +588,9 @@ The owner: "10 yes fix it": the X/Y cross of Xbox pads fixed in the shared butto
 - Phase 6:
   - pad drawings (`rg_cube`, `xbox`, `playstation`, `switch_pro`, `generic`);
   - an optional mouse-mode list;
-  - a Table view in drastic-nano's panel.
 - gammapad publishes the source pad's bottom button (`sys.gammaos.gamepad.south`).
 - §10 side fixes:
   - README: the browser controls need Controller Enable;
-  - stale HOTKEYS wording for drastic-nano;
   - default Dolphin (`GCPadNew.ini`) and Azahar pad binds;
   - hotkey rows labelled with Android keycodes.
 
@@ -2635,7 +2633,7 @@ Test 48: a computer's copy of GBs to the nearly full SD card filled Android's wr
 Holding Back for 3 s must always end with Nano in front and nothing open on it (HOTKEYS.md, OWNER_DECISIONS_45.md backhold-1..7). Device checks, each: hold Back 3 s, and Nano's menu must be in front with no dialog, keyboard or Quick Menu, the Nano log must show "go home" and `home_ack` set, and the release must not go Back anywhere.
 - [ ] 1. RetroArch game, overlay hidden: saves and exits, Nano's launcher up.
 - [ ] 2. RetroArch game with the Quick Menu open (game frozen): Nano closes the Quick Menu, thaws the game, the game saves and quits (the ESC used to be dropped here).
-- [ ] 3. DraStic (Android app), and a drastic-nano session: both save and return.
+- [ ] 3. WatermelonDS and SeedlessDS: the game closes and Nano returns.
 - [ ] 4. A standalone emulator (PPSSPP): stopped, Nano up. With Keep Running in Background: still running (`dumpsys activity`), Nano in front, no input reaches it, not frozen.
 - [ ] 5. An app with a foreground service (MiXplorer FTP): kept by the 3 s hold, the PC still connects after it; the 0.5 s long press stops it unless it is in Keep Running in Background (review49-3).
 - [ ] 6. Android Settings, docked (the blank Settings of settings_blank.log) and a browser: stopped, Nano up on the monitor and the panel as before.

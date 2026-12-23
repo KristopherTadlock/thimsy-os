@@ -217,12 +217,6 @@ bool drmAllocAhbTarget(EGLDisplay eglDpy, uint32_t w, uint32_t h, AhbRenderTarge
 
 bool drmAllocAhbTargetOn(int drmFd, EGLDisplay eglDpy, uint32_t w, uint32_t h, AhbRenderTarget* target,
                          const char* label, bool dropHandle) {
-    if (sDrmAfbcMode) {
-        // B.8: a back end that can't allocate AFBC fails in AFBC mode. (rk356x's Low Latency
-        // dual-display mode, drastic-nano only: not on Linux.)
-        ALOGW("DRM zero-copy (%s): AFBC mode is not supported by the GBM back end", label);
-        return false;
-    }
     if (drmFd < 0 || w == 0 || h == 0 || !sEglCreateImageKHR || !sEglDestroyImageKHR ||
         !sGlEGLImageTargetTexture2DOES) {
         ALOGW("DRM zero-copy (%s): no DRM fd or no EGL image functions", label);

@@ -169,7 +169,7 @@ void Core::open(Verdict why, const Inputs& in) {
     mGone = nanofocus::Focus();
     // An app that is not running is not the app in front: nothing to suspend, nothing to close.
     if (c.focus.any() && !mEnv.targetAlive(c.focus, in.nativePid)) {
-        mActions.log("nano-rescue: " + (c.focus.pkg.empty() ? std::string("drastic-nano") : c.focus.pkg) +
+        mActions.log("nano-rescue: " + (c.focus.pkg.empty() ? std::string("native game") : c.focus.pkg) +
                      " is not running: no app has focus");
         mGone = c.focus;
         c.focus = nanofocus::Focus();
@@ -181,7 +181,7 @@ void Core::open(Verdict why, const Inputs& in) {
     mNativePid = c.focus.kind == nanofocus::FocusKind::NativeGame ? in.nativePid : 0;
     mMenu.open(c);
     mActions.log(std::string("nano-rescue: opening the CPU Quick Menu (") + verdictName(why) + ")" +
-                 (c.focus.any() ? ", focus " + (c.focus.pkg.empty() ? std::string("drastic-nano") : c.focus.pkg) : ""));
+                 (c.focus.any() ? ", focus " + (c.focus.pkg.empty() ? std::string("native game") : c.focus.pkg) : ""));
     mActions.setRescueActive(true);
     mActions.setDropInput(true);
     mSuspended = false;
@@ -374,11 +374,11 @@ void Core::close(bool resumeApp) {
 }
 
 // The overlay up as Nano's home (NanoRescueShm.h shownAsHome) and still running: one that ended
-// without a hide (the DRM hand-off to drastic-nano, a stop) left that state in the heartbeat. A live
-// drastic-nano session is in front of the home, whatever the heartbeat says.
+// without a hide (a hand-off, a stop) left that state in the heartbeat. A live native session is
+// in front of the home, whatever the heartbeat says.
 bool Core::upAsHome(const Inputs& in, const nanorescue::Snapshot& hb) {
     if (!nanorescue::shownAsHome(hb) || !mEnv.overlayRunning(hb)) return false;
-    return !(in.focus.drasticSession && in.nativePid > 0);
+    return !(in.focus.nativeSession && in.nativePid > 0);
 }
 
 // Whether hiding the menu shows an app or game that is still there (nanofocus::appToReturnTo, the
@@ -387,7 +387,7 @@ bool Core::upAsHome(const Inputs& in, const nanorescue::Snapshot& hb) {
 bool Core::appToReturnTo(const Inputs& in) const {
     nanofocus::ReturnInputs r;
     r.appLaunched = in.appLaunched;
-    r.drasticSession = in.focus.drasticSession && mGone.kind != nanofocus::FocusKind::NativeGame;
+    r.nativeSession = in.focus.nativeSession && mGone.kind != nanofocus::FocusKind::NativeGame;
     // Nano's pause activity is in front only with a game under it (the PSP clock).
     r.pspClockStandalone = in.focus.fgPkg == nanofocus::kNanoPausePkg;
     r.raisePkg = mMenu.context().focus.pkg;

@@ -134,8 +134,8 @@ void nanoBtLpmSuspendGate(bool screenOff, bool& disabled);
 
 // Adapter that lets the shared NanoSliderHud spec draw through NanoMenu's
 // private GL primitives (drawQuad/drawText/measureText). Defined in
-// NanoMenuSystem.cpp; friended so the volume/brightness HUD matches the
-// drastic-nano overlay 1:1.
+// NanoMenuSystem.cpp; friended so the volume/brightness HUD looks
+// the same in every theme.
 struct NanoMenuSliderBackend;
 
 static const int MAX_PARTICLES = 150;
@@ -441,17 +441,11 @@ private:
     // and the lid-close handlers. Returns false if the legacy
     // pre-boot_completed timeout initiated a shutdown (caller returns).
     bool enterDrmSleep();
-    // In-process park across a drastic-nano DRM session (NanoMenuDrasticPark.cpp):
-    // frees the panel/ring/memory for the game, blocks until session_done, then
-    // takes the panel back on the same EGL context and resumes this menu state.
-    bool drasticParkEnabled() const;
-    bool drasticParkSession();
-    void drasticParkPageOutAll();   // park: every mapping to zram, file-backed included
-    std::atomic<bool> mDrasticParked{false};
     // CPU clock/governor while the screen is off: drop to powersave on screen-off and
     // re-apply the user's persisted performance mode on wake (NanoMenu.cpp).
     void nanoApplyPerfClock(const char* mode);   // apply a performance profile through platform/seams/PerfMode.h (firmware: setclock_<mode>.sh; Linux: perf:<mode>), CU-MENU-A-1
     void nanoRestorePerfClock();                 // re-apply persist.gammaos.performance_mode
+    void olderImageStateClear();                 // one-time clearing of what only an older image leaves
     void nanoScreenOffClock();                   // screen off: powersave, the user's mode while MTP is in use
     void handleUp();
     void handleDown();
@@ -954,7 +948,7 @@ private:
     void syncBrightnessToAndroid();
     int readAndroidBrightness();
     void renderBrightnessBar();
-    // DSi / Minima themed volume+brightness HUD (the XMB / in-app / drastic path keeps the shared
+    // DSi / Minima themed volume+brightness HUD (the XMB / in-app path keeps the shared
     // flat system slider from NanoSliderHud.h). isVolume picks the icon; slot stacks the panels.
     void renderThemedSliderHud(bool isVolume, int pct, int slot);
 
@@ -1356,8 +1350,8 @@ private:
     // Android the firmware's `appctl` driver is nano-144's freeze through thimsy_app_control). Render
     // thread. overlayGameHold adds (on) or removes the reasons (overlaypause::kReason*, a mask) and
     // tells the platform (nanoplat::GamePause) the set when the first arrives or it changes, and to
-    // resume when the last leaves. The menu's reason pauses this raise's focus (its package, or the
-    // drastic-nano session by pid); the clock's pauses mOverlayPausedPkg. overlayGameRelease: the game
+    // resume when the last leaves. The menu's reason pauses this raise's focus; the clock's
+    // pauses mOverlayPausedPkg. overlayGameRelease: the game
     // is leaving the overlay (quit, kill, a launch over it, a power-off); every reason is dropped
     // without a resume, and it returns true when Nano held the game, so the caller then asks the
     // platform to abandon the pause (Close Game: not resumed first) or, for an app kept running, to
@@ -1386,17 +1380,14 @@ private:
     // After overlayLetGameRun, for an action that did not happen (a refused move): the menu's hold
     // is taken again, so the game is paused again while the menu stays (nano-144's re-freeze).
     void overlayGameHoldAgain();
-    // The native session's pid in nano-rescue's heartbeat while the menu holds it (0: none).
-    void overlayNativeHeld(int pid);
     overlaypause::Hold mGameHold;     // render thread
     std::string mGameHoldPkg;         // render thread: who the hold pauses (set when it starts)
-    int mGameHoldPid = 0;
     bool mGameLetRun = false;         // render thread: letRun was asked during this hold
     // Whether the game Nano holds is RetroArch: written by the render thread with mGameHold, read by
     // the microSD move's worker when it stops RetroArch, so it sees a hold that began after the job.
     std::atomic<bool> mGameHeldRetroArch{false};
     // Who has focus for this raise (NanoFocus.h); launcherRaise: the overlay rises as the home.
-    nanofocus::Focus overlayResolveFocus(bool launcherRaise, int* nativePid);
+    nanofocus::Focus overlayResolveFocus(bool launcherRaise);
     bool romLaunchActive() const;
     bool overlayAppToReturnTo() const;
     // Ends this raise's focus when its app is no longer there (NanoFocus.h fgGone), twice a second.
@@ -1439,7 +1430,6 @@ private:
     void overlayGoToLauncher();       // every pop-up, keyboard, dialog and menu closed, the app thawed
     void overlayCancelAppOsk();       // answers an app's keyboard request with a cancel
     nanofocus::Focus mRaiseFocus;     // this raise's focus (the Close row, the pause, Close)
-    int mRaiseNativePid = 0;          // the drastic-nano pid while it has focus
     int mRaiseFocusPid = 0;           // the focused app's process, from fg_live while fg_pkg names it (0: not known)
     // The last pid fg_live gave while fg_pkg named the focused app: mRaiseFocusPid takes a pid only when two
     // reads in a row give it, as fg_live and fg_pkg are two properties (between their writes a reader can
@@ -1489,7 +1479,7 @@ private:
     bool overlayLaunchUrl(const std::string& pkg, const std::string& comp,
                           const std::string& url);
     // Shared overlay launch primitive: cleanly exit whatever is running (ESC +
-    // save-state wait for RetroArch/DraStic, force-stop for other apps), then run
+    // save-state wait for RetroArch, force-stop for other apps), then run
     // the prebuilt `am start ...` command for the new target. Tracks launch_app +
     // app_launched=1 so the framework (RootWindowContainer / PhoneWindowManager)
     // detects the new app's exit and raises the overlay launcher again. Runs the
@@ -1683,7 +1673,7 @@ private:
     bool fdMenuAllowed(int fd);    // nanoabxy::menuEventAllowed(fdPlayer(fd), anySlotFd())
     // padmerge56 phase 6 (sections 7.8, 15.2): the runner session property
     // and the Quick Resume rescan. runnerSessionStart writes
-    // "<seq>;runner:libretro" / "runner:drastic" once; runnerSessionEnd
+    // "<seq>;runner:libretro" once; runnerSessionEnd
     // writes "<seq>;" when the runner is done (the main loop's first pass).
     bool mRunnerSessionActive = false;
     PropEdge mSlotsGenEdge{nanoslots::names().slotsGen};   // the QR loop's rescan trigger
@@ -1693,7 +1683,7 @@ private:
     // run's) is written again, with the next seq, once its answer window is over and the slots file
     // shows gammapad running behind it; at most 3 times.
     nanoslots::SessionRetry mRunnerRetry;
-    std::string mRunnerTarget;                  // "runner:libretro" / "runner:drastic": what a rewrite names
+    std::string mRunnerTarget;                  // "runner:libretro": what a rewrite names
     void runnerSessionStart(const char* runner);
     void runnerSessionWrite();                  // the write itself (start and rewrite)
     void runnerSessionCheck(bool slotsMoved);   // the rewrite decision (qrSlotsRescan)
@@ -1734,7 +1724,6 @@ private:
     // kLaunchFadeMs and the exit (hand-off to the app) is held until the fade
     // completes, so launching a game/app fades out instead of hard-cutting. 0 = idle.
     int64_t mLaunchFadeStart = 0;
-    bool mDrasticNanoPending; // drastic nano: waiting for cache, then restart
     bool mDrmBootPath; // headless EGL + DRM direct (SF deferred until app launch)
 
     // Submenu state
@@ -3088,7 +3077,7 @@ private:
     int     mBootScreenStatusRect[4] = {0, 0, 0, 0};
     std::string mBootScreenStatus;
     bool    mBootScreenHolding = false;   // this frame it only waits for the startup sound: no home under it
-    void bootScreenArm(bool quickResume);
+    void bootScreenArm();
     void bootScreenFrameStart();
     bool bootScreenDefersHome() const;
     std::string bootScreenStatus() const;
@@ -4086,7 +4075,7 @@ private:
     bool     mTouchVizScanLogged = false;
     bool     mTouchVizLayerShown = false;    // touchVizParkedTick shows the parked layer
     bool     mTouchVizPending = false;       // a parked change not drawn yet (the 30/s cap)
-    bool     mTouchVizBlocked = false;       // the parked layer can't be drawn now (the ring, a drastic session)
+    bool     mTouchVizBlocked = false;       // the parked layer can't be drawn now (the ring, no display)
     int64_t  mTouchVizBannerGen = 0;         // the banner in the last parked frame (0: none)
     int64_t  mTouchVizDrawMs = 0;            // parked draws capped at 30/s
     int64_t  mTouchVizSettingsMs = 0;        // the last read of the two settings
@@ -4571,7 +4560,6 @@ private:
     // enumerated a second time and shown as memory cards.
     std::vector<std::string> mountedShareNames() const;
     void gsFolderSelect(const std::string& path); // add a folder as a rawpath scan source
-    void drasticDataFolderSelect(const std::string& path); // #90: set persist.gammaos.drastic.data_dir (folder-picker target 5)
     void esdeMediaFolderSelect(const std::string& path);   // persist.gammaos.nano.esde.mediadir (folder-picker target 10)
     void esdeMediaFolderApply(const std::string& p);       // switch the media folder now
     std::string mPendingEsdeMediaDir;                      // picked folder awaiting the copy question ("@default" = default)
@@ -4659,11 +4647,8 @@ private:
     // No `this`: raConfig is retroarchConfigFile() when the run was asked for.
     static void biosWorker(std::shared_ptr<BiosShared> sh, std::string folder, bool fromManifest, std::string raConfig);
     void biosStartupTick();                                               // render thread: a reinstall left pending by an exit
-    void drasticCheatsFolderSelect(const std::string& path); // persist.gammaos.drastic.cheats_dir (folder-picker target 8)
-    void drasticPerfRestoreCheck();            // put back the global performance mode a per-game one parked
     void mouseModeHomeGuard();                 // gammapad mouse mode off whenever the home is the foreground
     int64_t mMouseGuardMs = 0;                 // its once-a-second throttle (uptime)
-    void drasticFolderSelect(const char* prop, const char* what, const std::string& path);
     void gsRemoveScanSource(int srcIdx);       // drop a scan source from the edited system
     void gsDisableDefaultFolder(const std::string& alias);  // remove a default scan folder (alias) from the edited system
     void gsEnableDefaultFolder(const std::string& alias);   // restore a previously-removed default scan folder
@@ -4870,7 +4855,7 @@ private:
         std::string m3uPath;              // non-empty: derived from this .m3u (regenerated on scan);
                                           // empty: user-created (preserved across scans)
     };
-    int mFolderPickTarget = 0;             // 0 = Game Systems scan source, 1 = Music library, 2 = Photo library, 3 = Video library, 4 = ES-DE bulk auto-add root, 5 = DraStic data folder, 6 = Syncthing folder path, 7 = boxart folder, 8 = DraStic cheats folder, 9 = system icon file (lists images), 10 = ES-DE media folder, 11 = RetroArch folder, 13 = File Explorer Extract To...
+    int mFolderPickTarget = 0;             // 0 = Game Systems scan source, 1 = Music library, 2 = Photo library, 3 = Video library, 4 = ES-DE bulk auto-add root, 6 = Syncthing folder path, 7 = boxart folder, 9 = system icon file (lists images), 10 = ES-DE media folder, 11 = RetroArch folder, 13 = File Explorer Extract To...
     std::vector<std::string> mMusicFolders;
     std::vector<MusicTrack>  mMusicTracks;
     std::vector<MusicPlaylist> mMusicPlaylists;
@@ -5521,7 +5506,6 @@ private:
     // PS3 XMB cursor/enter sound (SE02_Cursor.wav): a dedicated low-latency SFX player, decoded once
     // and retriggered by a non-blocking atomic on each D-pad/touch move and on item enter. The audio
     // is mixed on the AAudio callback thread so it never touches nano's render performance.
-    NanoSfxPlayer mNavSfx;
     std::atomic<bool> mNavSfxLoaded{false};
     std::atomic<bool> mNavSfxOpening{false};
     void ps3NavSound();                      // cursor move (SE02_Cursor); thin wrapper over ps3Sfx
