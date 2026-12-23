@@ -3708,6 +3708,7 @@
   },
   "platform/linux/Launcher.cpp": {
    "includes": [
+    "libthimsy:thimsy/pkg_list.h",
     "nano:NanoJson.h",
     "nano:NanoLaunch.h",
     "nano:NanoLaunchCommit.h",

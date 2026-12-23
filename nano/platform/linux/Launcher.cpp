@@ -56,13 +56,14 @@
 #include "NanoMenuRowRules.h"  // quickResumeOn, the rule NanoMenu reads too
 #include "NanoMenuUtils.h"    // setLaunchRomPath, setLaunchGame
 #include "NanoOrientToken.h"  // orienttoken::resolve (parity item 20)
-#include "NanoPkgList.h"      // Dual-Stack Display's packages (CU-DUAL-PANEL-8), Keep Running's
+#include "NanoPkgList.h"      // Dual-Stack Display's packages (CU-DUAL-PANEL-8)
 #include "NanoProvisionFile.h"  // a config rotation's settings (W40-D2e)
 #include "NanoRaConfig.h"     // kRaConfigLock, the provisioning runs' lock
 #include "NanoSearchEngines.h"  // nanosearch: the browser's search engine (CU-BROWSER)
 #include "ShellGate.h"        // platformExecve
 #include "SysSeams.h"         // requestAndWait: the switch's "next"
 #include "display/Display.h"  // the docked keys (DISP-OUT)
+#include "thimsy/pkg_list.h"  // Keep Running's list
 
 extern char** environ;
 
@@ -800,6 +801,12 @@ class LinuxLauncherImpl : public LinuxLauncher {
         return user;
     }
 
+    // Keep Running in Background's list as the session and padd read it (thimsy/pkg_list.h).
+    static bool onKeepRunningList(const std::string& package) {
+        return thimsy::pkgListHas([](const std::string& key) { return getProp(key.c_str()); },
+                                  thimsy::padd::kKeepRunningPkgsKey, package);
+    }
+
     void sendRequest(const std::string& verb) {
         if (options_.sessionRequest) {
             options_.sessionRequest(verb);
@@ -850,7 +857,7 @@ class LinuxLauncherImpl : public LinuxLauncher {
         }
         // With nothing to wait for, the menu's own run wrote them, unless a parked copy was there then and
         // has ended since (memory pressure): only a package on the Keep Running list can have had one.
-        if (waitedMs == 0 && !nanoPkgListHas(thimsy::padd::kKeepRunningPkgsKey, plan.package)) return;
+        if (waitedMs == 0 && !onKeepRunningList(plan.package)) return;
         if (waitedMs > 0) ALOGI("launch of %s: its parked launch ended after %d ms", plan.package.c_str(), waitedMs);
         if (gParkedProvision) gParkedProvision(plan.package);
     }
