@@ -306,8 +306,12 @@ const char TEXT_VERTEX_SHADER[] = R"(
         vColor = aColor;
     }
 )";
+// NO_DERIVATIVES (initShaders defines it when the program does not build as it is): plain bilinear,
+// for a GPU without GL_OES_standard_derivatives.
 const char TEXT_FRAGMENT_SHADER[] = R"(
+#ifndef NO_DERIVATIVES
     #extension GL_OES_standard_derivatives : enable
+#endif
     // highp where the GPU has it: the glyph atlas is 2048 texels tall on every device (and as
     // wide on those with the memory for it), and mediump (fp16 on Mali) can't hold a texel
     // centre past texel 1024, so a glyph packed there was sampled on a texel edge and
@@ -324,6 +328,7 @@ const char TEXT_FRAGMENT_SHADER[] = R"(
     uniform vec2  uSharpUp;  // >0: sharp-bilinear upscale; xy = source size in TEXELS
     void main() {
         vec2 uv = vTexCoord;
+#ifndef NO_DERIVATIVES
         if (uSharpUp.x > 0.0) {
             // Sharp-bilinear: keep GL_LINEAR (no aliasing) but pre-warp UV toward
             // texel centres by the on-screen magnification, so a half-res icon
@@ -335,8 +340,10 @@ const char TEXT_FRAGMENT_SHADER[] = R"(
             vec2 f  = clamp((tf - 0.5) / max(w, vec2(1e-4)) + 0.5, 0.0, 1.0);
             uv = (floor(tc) + f) * ts;         // keep the whole texel, sharpen the fraction
         }
+#endif
         vec4 texel = texture2D(uTexture, uv);
         float a = texel.a;
+#ifndef NO_DERIVATIVES
         if (uSharp > 0.001) {
             // The atlas stores antialiased coverage in alpha; trilinear sampling
             // keeps it clean but soft. Re-sharpen the 0.5 coverage contour to a
@@ -346,6 +353,7 @@ const char TEXT_FRAGMENT_SHADER[] = R"(
             float sw = max(fwidth(a) * uSharp, 1.0 / 256.0);
             a = smoothstep(0.5 - sw, 0.5 + sw, a);
         }
+#endif
         gl_FragColor = vec4(texel.rgb, a) * vColor;
     }
 )";
@@ -404,32 +412,42 @@ const char ESDE_IMAGE_FRAGMENT_SHADER[] = R"(
 // Shader compile + link helpers
 // ---------------------------------------------------------------------------
 
-GLuint compileShader(GLenum type, const char* source) {
-    GLuint shader = glCreateShader(type);
+static GLuint compileShader(const char* name, GLenum type, const char* source) {
+    const GLuint shader = glCreateShader(type);
+    if (shader == 0) return 0;
     glShaderSource(shader, 1, &source, nullptr);
     glCompileShader(shader);
     GLint ok = 0;
     glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
-    if (!ok) {
-        char buf[512];
-        glGetShaderInfoLog(shader, sizeof(buf), nullptr, buf);
-        ALOGE("Shader compile error: %s", buf);
-    }
-    return shader;
+    if (ok) return shader;
+    char buf[512] = "";
+    glGetShaderInfoLog(shader, sizeof(buf), nullptr, buf);
+    ALOGE("NanoMenu: the %s %s shader does not compile: %s", name,
+          type == GL_VERTEX_SHADER ? "vertex" : "fragment", buf);
+    glDeleteShader(shader);
+    return 0;
 }
 
-GLuint linkProgram(GLuint vs, GLuint fs) {
-    GLuint prog = glCreateProgram();
-    glAttachShader(prog, vs);
-    glAttachShader(prog, fs);
-    glLinkProgram(prog);
-    GLint ok = 0;
-    glGetProgramiv(prog, GL_LINK_STATUS, &ok);
-    if (!ok) {
-        char buf[512];
-        glGetProgramInfoLog(prog, sizeof(buf), nullptr, buf);
-        ALOGE("Program link error: %s", buf);
+GLuint buildProgram(const char* name, const char* vertexSource, const char* fragmentSource) {
+    const GLuint vs = compileShader(name, GL_VERTEX_SHADER, vertexSource);
+    const GLuint fs = compileShader(name, GL_FRAGMENT_SHADER, fragmentSource);
+    GLuint prog = (vs != 0 && fs != 0) ? glCreateProgram() : 0;
+    if (prog != 0) {
+        glAttachShader(prog, vs);
+        glAttachShader(prog, fs);
+        glLinkProgram(prog);
+        GLint ok = 0;
+        glGetProgramiv(prog, GL_LINK_STATUS, &ok);
+        if (!ok) {
+            char buf[512] = "";
+            glGetProgramInfoLog(prog, sizeof(buf), nullptr, buf);
+            ALOGE("NanoMenu: the %s program does not link: %s", name, buf);
+            glDeleteProgram(prog);
+            prog = 0;
+        }
     }
+    glDeleteShader(vs);   // 0 is ignored
+    glDeleteShader(fs);
     return prog;
 }
 
@@ -639,17 +657,16 @@ const char GAUSS_FRAGMENT_SHADER[] = R"(
 // ---------------------------------------------------------------------------
 
 void NanoMenu::initShaders() {
-    {   GLuint vs = compileShader(GL_VERTEX_SHADER, VERTEX_SHADER);
-        GLuint fs = compileShader(GL_FRAGMENT_SHADER, FRAGMENT_SHADER);
-        mShaderProgram = linkProgram(vs, fs);
+    {   mShaderProgram = buildProgram("solid", VERTEX_SHADER, FRAGMENT_SHADER);
         mLocPosition = glGetAttribLocation(mShaderProgram, "aPosition");
         mLocColor = glGetUniformLocation(mShaderProgram, "uColor");
         mLocRotation = glGetUniformLocation(mShaderProgram, "uRotation");
-        glDeleteShader(vs); glDeleteShader(fs);
     }
-    {   GLuint vs = compileShader(GL_VERTEX_SHADER, TEXT_VERTEX_SHADER);
-        GLuint fs = compileShader(GL_FRAGMENT_SHADER, TEXT_FRAGMENT_SHADER);
-        mTextProgram = linkProgram(vs, fs);
+    {   mTextProgram = buildProgram("text", TEXT_VERTEX_SHADER, TEXT_FRAGMENT_SHADER);
+        if (mTextProgram == 0) {   // it draws every glyph and icon: softer edges, not a menu without text
+            const std::string plain = std::string("#define NO_DERIVATIVES\n") + TEXT_FRAGMENT_SHADER;
+            mTextProgram = buildProgram("plain text", TEXT_VERTEX_SHADER, plain.c_str());
+        }
         mTextLocPosition = glGetAttribLocation(mTextProgram, "aPosition");
         mTextLocTexCoord = glGetAttribLocation(mTextProgram, "aTexCoord");
         mTextLocColor    = glGetAttribLocation(mTextProgram, "aColor");
@@ -657,21 +674,12 @@ void NanoMenu::initShaders() {
         mTextLocRotation = glGetUniformLocation(mTextProgram, "uRotation");
         mTextLocSharp    = glGetUniformLocation(mTextProgram, "uSharp");
         mTextLocSharpUp  = glGetUniformLocation(mTextProgram, "uSharpUp");
-        glDeleteShader(vs); glDeleteShader(fs);
     }
     // ES-DE cover FX program: the text vertex shader + the brightness/saturation fragment shader.
     // Kept separate so the shared text/icon path is untouched (no per-fragment cost on the XMB /
     // DSi / Minima homes). If it fails to link mEsdeFxProgram stays 0 and drawIconTexFx degrades
     // to a plain drawIconTex (full brightness/saturation, i.e. the pre-existing behaviour).
-    {   GLuint vs = compileShader(GL_VERTEX_SHADER, ESDE_IMAGE_VERTEX_SHADER);
-        GLuint fs = compileShader(GL_FRAGMENT_SHADER, ESDE_IMAGE_FRAGMENT_SHADER);
-        mEsdeFxProgram = linkProgram(vs, fs);
-        // linkProgram returns the (possibly failed) program object and only logs on error, so
-        // verify the link explicitly - a broken FX program must become 0 so drawIconTexFx falls
-        // back to the plain drawIconTex path instead of drawing garbage/black covers.
-        GLint linked = 0;
-        glGetProgramiv(mEsdeFxProgram, GL_LINK_STATUS, &linked);
-        if (!linked) { glDeleteProgram(mEsdeFxProgram); mEsdeFxProgram = 0; }
+    {   mEsdeFxProgram = buildProgram("ES-DE image", ESDE_IMAGE_VERTEX_SHADER, ESDE_IMAGE_FRAGMENT_SHADER);
         if (mEsdeFxProgram) {
             mEsdeFxLocPosition = glGetAttribLocation(mEsdeFxProgram, "aPosition");
             mEsdeFxLocTexCoord = glGetAttribLocation(mEsdeFxProgram, "aTexCoord");
@@ -684,12 +692,9 @@ void NanoMenu::initShaders() {
             mEsdeFxLocHalf     = glGetUniformLocation(mEsdeFxProgram, "uHalf");
             mEsdeFxLocRadius   = glGetUniformLocation(mEsdeFxProgram, "uRadius");
         }
-        glDeleteShader(vs); glDeleteShader(fs);
     }
     // Rounded-rect shader (OSK keys).
-    {   GLuint vs = compileShader(GL_VERTEX_SHADER, ROUND_VERTEX_SHADER);
-        GLuint fs = compileShader(GL_FRAGMENT_SHADER, ROUND_FRAGMENT_SHADER);
-        mRoundProgram = linkProgram(vs, fs);
+    {   mRoundProgram = buildProgram("rounded rect", ROUND_VERTEX_SHADER, ROUND_FRAGMENT_SHADER);
         mRoundLocPosition = glGetAttribLocation(mRoundProgram, "aPosition");
         mRoundLocLocal    = glGetAttribLocation(mRoundProgram, "aLocal");
         mRoundLocRotation = glGetUniformLocation(mRoundProgram, "uRotation");
@@ -697,12 +702,9 @@ void NanoMenu::initShaders() {
         mRoundLocRadius   = glGetUniformLocation(mRoundProgram, "uRadius");
         mRoundLocInset    = glGetUniformLocation(mRoundProgram, "uInset");
         mRoundLocColor    = glGetUniformLocation(mRoundProgram, "uColor");
-        glDeleteShader(vs); glDeleteShader(fs);
     }
     // Frosted-glass shader (OSK panel) + its framebuffer-snapshot texture.
-    {   GLuint vs = compileShader(GL_VERTEX_SHADER, GLASS_VERTEX_SHADER);
-        GLuint fs = compileShader(GL_FRAGMENT_SHADER, GLASS_FRAGMENT_SHADER);
-        mGlassProgram = linkProgram(vs, fs);
+    {   mGlassProgram = buildProgram("glass", GLASS_VERTEX_SHADER, GLASS_FRAGMENT_SHADER);
         mGlassLocPosition   = glGetAttribLocation(mGlassProgram, "aPosition");
         mGlassLocLocal      = glGetAttribLocation(mGlassProgram, "aLocal");
         mGlassLocTexCoord   = glGetAttribLocation(mGlassProgram, "aTexCoord");
@@ -714,7 +716,6 @@ void NanoMenu::initShaders() {
         mGlassLocTint       = glGetUniformLocation(mGlassProgram, "uTint");
         mGlassLocAlpha      = glGetUniformLocation(mGlassProgram, "uAlpha");
         mGlassLocTonemap    = glGetUniformLocation(mGlassProgram, "uTonemap");
-        glDeleteShader(vs); glDeleteShader(fs);
         glGenTextures(1, &mGlassTex);
         glBindTexture(GL_TEXTURE_2D, mGlassTex);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
@@ -726,39 +727,28 @@ void NanoMenu::initShaders() {
     // Dual-Kawase downsample program (feeds the frosted-glass panel pass). The
     // FBO textures themselves are allocated lazily in blurGlassChain() once the
     // capture size is known.
-    {   GLuint vs = compileShader(GL_VERTEX_SHADER, DOWNSAMPLE_VERTEX_SHADER);
-        GLuint fs = compileShader(GL_FRAGMENT_SHADER, DOWNSAMPLE_FRAGMENT_SHADER);
-        mGlassDownProgram = linkProgram(vs, fs);
+    {   mGlassDownProgram = buildProgram("downsample", DOWNSAMPLE_VERTEX_SHADER, DOWNSAMPLE_FRAGMENT_SHADER);
         mGlassDownLocPosition  = glGetAttribLocation(mGlassDownProgram, "aPosition");
         mGlassDownLocTexCoord  = glGetAttribLocation(mGlassDownProgram, "aTexCoord");
         mGlassDownLocTexture   = glGetUniformLocation(mGlassDownProgram, "uTex");
         mGlassDownLocHalfpixel = glGetUniformLocation(mGlassDownProgram, "uHalfpixel");
         mGlassDownLocOffset    = glGetUniformLocation(mGlassDownProgram, "uOffset");
-        glDeleteShader(vs); glDeleteShader(fs);
     }
     // Separable Gaussian program (H + V passes on the 1/8 downsample). If this
     // ever fails to compile (program == 0), blurGlassChain falls back to the box pyramid.
-    {   GLuint vs = compileShader(GL_VERTEX_SHADER, GAUSS_VERTEX_SHADER);
-        GLuint fs = compileShader(GL_FRAGMENT_SHADER, GAUSS_FRAGMENT_SHADER);
-        mGlassGaussProgram = linkProgram(vs, fs);
+    {   mGlassGaussProgram = buildProgram("Gaussian", GAUSS_VERTEX_SHADER, GAUSS_FRAGMENT_SHADER);
         mGlassGaussLocPosition = glGetAttribLocation(mGlassGaussProgram, "aPosition");
         mGlassGaussLocTexCoord = glGetAttribLocation(mGlassGaussProgram, "aTexCoord");
         mGlassGaussLocTexture  = glGetUniformLocation(mGlassGaussProgram, "uTex");
         mGlassGaussLocDir      = glGetUniformLocation(mGlassGaussProgram, "uDir");
-        glDeleteShader(vs); glDeleteShader(fs);
     }
     // Particle/fx/XMB shaders for NanoMenu's render() path.
-    {   GLuint vs = compileShader(GL_VERTEX_SHADER, PARTICLE_VERTEX_SHADER);
-        GLuint fs = compileShader(GL_FRAGMENT_SHADER, PARTICLE_FRAGMENT_SHADER);
-        mParticleProgram = linkProgram(vs, fs);
+    {   mParticleProgram = buildProgram("particle", PARTICLE_VERTEX_SHADER, PARTICLE_FRAGMENT_SHADER);
         mParticleLocPosition = glGetAttribLocation(mParticleProgram, "aPosition");
         mParticleLocColor    = glGetAttribLocation(mParticleProgram, "aColor");
         mParticleLocRotation = glGetUniformLocation(mParticleProgram, "uRotation");
-        glDeleteShader(vs); glDeleteShader(fs);
     }
-    {   GLuint vs = compileShader(GL_VERTEX_SHADER, FX_VERTEX_SHADER);
-        GLuint fs = compileShader(GL_FRAGMENT_SHADER, FX_FRAGMENT_SHADER);
-        mFxProgram = linkProgram(vs, fs);
+    {   mFxProgram = buildProgram("effects", FX_VERTEX_SHADER, FX_FRAGMENT_SHADER);
         mFxLocPosition   = glGetAttribLocation(mFxProgram, "aPosition");
         mFxLocTime       = glGetUniformLocation(mFxProgram, "uTime");
         mFxLocResolution = glGetUniformLocation(mFxProgram, "uResolution");
@@ -767,11 +757,8 @@ void NanoMenu::initShaders() {
         mFxLocCoordSwap  = glGetUniformLocation(mFxProgram, "uCoordSwap");
         mFxLocYFlip      = glGetUniformLocation(mFxProgram, "uYFlip");
         mFxLocXFlip      = glGetUniformLocation(mFxProgram, "uXFlip");
-        glDeleteShader(vs); glDeleteShader(fs);
     }
-    {   GLuint vs = compileShader(GL_VERTEX_SHADER, FX_VERTEX_SHADER);
-        GLuint fs = compileShader(GL_FRAGMENT_SHADER, XMB_FRAGMENT_SHADER);
-        mXmbProgram = linkProgram(vs, fs);
+    {   mXmbProgram = buildProgram("XMB", FX_VERTEX_SHADER, XMB_FRAGMENT_SHADER);
         mXmbLocPosition   = glGetAttribLocation(mXmbProgram, "aPosition");
         mXmbLocTime       = glGetUniformLocation(mXmbProgram, "uTime");
         mXmbLocResolution = glGetUniformLocation(mXmbProgram, "uResolution");
@@ -779,7 +766,6 @@ void NanoMenu::initShaders() {
         mXmbLocCoordSwap  = glGetUniformLocation(mXmbProgram, "uCoordSwap");
         mXmbLocYFlip      = glGetUniformLocation(mXmbProgram, "uYFlip");
         mXmbLocXFlip      = glGetUniformLocation(mXmbProgram, "uXFlip");
-        glDeleteShader(vs); glDeleteShader(fs);
     }
 
     // GammaOS: Compute the GL rotation matrix for DRM direct rendering.
