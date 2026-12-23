@@ -273,3 +273,75 @@ Static review plus host probes of `scanFile` only (small-zip `N`,
 corrupt-entry acceptance); no device run, no M64Plus FZ run, app
 behaviour taken from the header's source notes. Dedupe by prior
 report text.
+
+## Addendum (second review slice, same base)
+
+15. **Removal resurrection beyond the batch heuristic** (extends
+    finding 7; `:964-991,1000-1019`). An app-owned section (same MD5
+    or same file via `appFiles`) is skipped with no tombstone, so
+    removing it in the app makes Nano add its own section next sync.
+    Same for a Nano section the user customized: fingerprint
+    mismatch transfers ownership and erases the record, so later
+    removal re-adds a default section, losing the customization.
+    And finding 1's failed-write path: pending sections absent from
+    an app-saved cfg are "forgotten" and re-added, undoing a removal
+    the app just made. "Never adds back a section the app removed"
+    holds only for an uncustomized Nano section removed singly.
+
+16. **Duplicate-MD5 want construction picks the wrong
+    representative** (`:1256-1286,996-997`). Wants dedupe by first
+    MD5 in walk order but `art[md5]` is overwritten by later
+    duplicates. Same game as plain ROM and zip: if the zip wins,
+    the section gets zip URI and header country instead of
+    plain-file `countryCode=0`, splitting list-start vs
+    direct-start save folders — the exact split
+    `listCountry`/`launchHeaderName` exist to prevent. A multi-ROM
+    zip with a scraped title gives every entry the same
+    `goodName`/`baseName`/cover. Duplicate copies with different
+    art copy the last duplicate's bytes under the first want's
+    `artName`, possibly the wrong extension.
+
+17. **`appFiles` identity is exact URI text** (`:919-921,992-994,
+    1019`). Same file under a different tree grant (parent-folder
+    grant vs subfolder grant, same document id) doesn't match, so
+    with a differing MD5 — the zipped/byte-swapped case `appFiles`
+    exists for — Nano adds a duplicate section for the same file.
+    `urlDecode` turning `+` into space can also mismatch a literal
+    `+`. Normalize to volume:rel for identity; keep raw entry-name
+    comparison for zip entries.
+
+18. **Cover/record failures settle as success** (extends finding
+    14; `:1318-1352`). First-pass `readAll` failure isn't retried,
+    retry failures are ignored, `removeArt`/`writeRecord` failures
+    are discarded, and the caller treats non-`kLater` as settled
+    (`sDoneKey`), so transient cover failure or an app overwrite
+    may not retry until reboot or an unrelated key change. A failed
+    `artGone` deletion is never retried: the record is already
+    erased. The unchanged-cfg path also copies/deletes covers and
+    writes the record with no running recheck at all (extends
+    finding 1).
+
+19. **Interior CR: sync skips forever, direct-launch name
+    diverges** (`:663-675,715-724,1249`). `parseCfg` rejects any
+    interior `\r`, so a CR-only/embedded-CR cfg the app reads fine
+    is always `kSkipped`. `launchHeaderName` ignores the failure
+    and uses partial sections, so a section after a lone CR is
+    visible to the app list but not to Nano's direct start —
+    split save folders.
+
+20. **Duplicate MD5 sections: cleanup reads the first, app reads
+    the last** (`:937-941,960-969`). Ownership/art cleanup checks
+    `artPath` on the first duplicate; if the effective (last)
+    duplicate still names Nano's cover, merge deletes a
+    still-referenced cover and erases the record so it is never
+    repaired. Reverse ordering leaks the orphan.
+
+21. **Art signature can silently drop the ownership record**
+    (`:876-883,1270-1284`; extends finding 12). `artSig` embeds the
+    raw source path; a tab/newline in it makes `recordText` drop
+    the game's whole record line. The cfg section is written but
+    next run is no longer Nano-owned: never updated/removed, cover
+    orphaned, removal resurrects it. Walk rejects tab/newline ROM
+    paths; art candidate paths are unchecked and unencoded. Also
+    `gone()` treats only `ENOENT` as gone — `ENOTDIR` (parent
+    replaced by a file) keeps a stale section forever.
