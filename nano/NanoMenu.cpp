@@ -302,6 +302,8 @@ NanoMenu::~NanoMenu() {
     pvStopDecodeWorker();
     // A boxart folder move stops at the file it is on; its thread uses this menu.
     scraperMoveStop();
+    // The theme downloader's worker, a joinable member as those below.
+    esdeDlStop();
     // Stop the scraper-art async decode worker (join the thread; no GL in dtor).
     saStopArtWorker();
     // Tear down the auto-thumbnail machine (joins its headless open worker; a joinable std::thread member

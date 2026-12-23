@@ -23,6 +23,7 @@
 
 #include "NanoBiosWorker.h"
 #include "NanoAppFiles.h"
+#include "NanoAtomicFile.h"
 #include "NanoI18n.h"
 #include "NanoJson.h"
 
@@ -239,6 +240,20 @@ struct BiosOp {
     ZipEntry ze{};
     int state = 0;           // 0 to copy, 1 copied, 2 already there, 3 conflict, 4 no room, 5 failed, 6 kept (set)
 };
+
+// An app's settings, read to be edited (prefs: SharedPreferences, whose backup comes first). False when
+// they are there but cannot be read (a read error, a file too large): writing then would leave the app
+// with only the setting set here. Not there at all: "" and true.
+bool settingsForEdit(const std::string& path, bool prefs, std::string* out, const std::string& root) {
+    out->clear();
+    if (prefs ? appPrefsRead(path, out, root) : appFileRead(path, out, root)) return true;
+    out->clear();
+    struct stat st;
+    const bool there = lstat(path.c_str(), &st) == 0 || errno != ENOENT
+                       || (prefs && (lstat((path + ".bak").c_str(), &st) == 0 || errno != ENOENT));
+    if (there) ALOGW("bios: %s cannot be read; left as it is", path.c_str());
+    return !there;
+}
 
 // One dashboard goes to C: (the first found).
 bool dashTaken(const std::vector<BiosMatch>& matches, int dashIdx) {
@@ -758,7 +773,7 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
             }
             case SLOT_SCUMMVM: {
                 std::string ini;
-                appFileRead(R + L.scummvmIni, &ini, R);
+                if (!settingsForEdit(R + L.scummvmIni, false, &ini, R)) break;   // unknown where it looks: no folder
                 const std::string x = iniMainGet(ini, "extrapath");
                 if (x.empty()) { b = R + L.scummvmExtraDefault; scummSetPath = true; }   // unset: its app folder, set as it
                 else if (x[0] == '/' && x.compare(0, 5, "/saf/") != 0 && isDir(at(x))) b = at(x);
@@ -841,6 +856,9 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
             // 64DD IPL itself, so a manifest install there neither names it nor keeps its reinstall marker.
             if ((s.flags & SLOTF_LAYOUT_ONLY) && fixedDir(slotLayoutName(s.kind)).empty()) continue;
             if (!isInstalled(slotPackage(s.kind))) { notInstalled.insert(slotAppName(s.kind)); continue; }
+            // On a platform layout every folder is the layout's (ScummVM's has its own field): an emulator
+            // it names no BIOS folder for is skipped too, never given Android's folder.
+            if (L.packagesList.empty() && s.kind != SLOT_SCUMMVM && fixedDir(slotLayoutName(s.kind)).empty()) continue;
             const std::string b = base(s.kind);
             if (b.empty()) { noFolder.insert(slotAppName(s.kind)); continue; }
             if (s.flags & SLOTF_SATURN_SEL) {   // The spare saturn_bios.bin: Japan, or no other Saturn BIOS there
@@ -882,10 +900,11 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
                     m.already++;
                     continue;
                 }
+                bool dropped = false;   // a file of it that cannot be taken: then no xboxdash.xbe either
                 auto addOp = [&](const std::string& rel, uint64_t size, const std::string& src, const ZipEntry* ze) {
                     const std::string have = caseResolved(b, rel);
                     const std::string dst = b + "/" + have;
-                    if (have.empty() || !safePath(dst) || size > kMaxFile) return;
+                    if (have.empty() || !safePath(dst) || size > kMaxFile) { dropped = true; return; }
                     BiosOp op{mi, s.kind, s.flags, src, dst};
                     op.rel = have;
                     op.size = size;
@@ -913,9 +932,8 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
                 } else {   // a folder: only the dashboard's own parts (dashPart)
                     std::function<void(const std::string&, const std::string&, int)> add =
                         [&](const std::string& from, const std::string& rel, int depth) {
-                        if (depth > 8) return;
-                        DIR* d = opendir(from.c_str());
-                        if (!d) return;
+                        DIR* d = depth > 8 ? nullptr : opendir(from.c_str());
+                        if (!d) { dropped = true; return; }
                         std::vector<std::string> names;
                         while (dirent* e = readdir(d)) if (strcmp(e->d_name, ".") && strcmp(e->d_name, "..")) names.push_back(e->d_name);
                         closedir(d);
@@ -934,10 +952,15 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
                 // Its xboxdash.xbe last: written only once all its other files are (step 4), so C: never
                 // holds an xboxdash.xbe without its data, which hakuX and the next install take as a
                 // dashboard there.
+                if (dropped) {
+                    ALOGW("bios: a part of the dashboard %s cannot be taken: its xboxdash.xbe is not written", m.src.c_str());
+                    m.failed++;
+                }
                 for (size_t k = first; k < ops.size(); k++) {
                     if (strcasecmp(ops[k].rel.c_str(), "xboxdash.xbe") != 0) continue;
                     BiosOp x = ops[k];
                     x.dashXbe = true;
+                    if (dropped) x.state = 5;
                     ops.erase(ops.begin() + (long)k);
                     ops.push_back(x);
                     break;
@@ -959,10 +982,10 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
     // What is there already: the same file; another version of it where versions share one place
     // (GameCube's IPL.bin); or something else, kept.
     auto existing = [&](BiosOp& op) {
+        if (op.inSet) { op.state = 6; return; }   // a set goes around what is there
         const BiosMatch& m = matches[op.match];
         std::string have;
         if (hashFile(op.dst, &have, nullptr, true) && !m.sha1.empty() && have == m.sha1) { op.state = 2; return; }
-        if (op.inSet) { op.state = 6; return; }   // a set goes around what is there
         bool alternate = false;
         for (size_t i = 0; i < cat.size() && !alternate && !have.empty(); i++) {
             if ((int)i == m.file || have != cat[i].sha1) continue;
@@ -1077,10 +1100,13 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
     // ---- 5. settings, only for emulators that got a new file ----
     if (newPerKind[SLOT_ARMSX2] > 0) {   // ARMSX2's one BIOS: kept unless unset or gone; recommended region first
         std::string prefs;
-        appPrefsRead(P(appdef::kArmsx2Prefs), &prefs, R);
-        const std::string cur = sdPrefsGet(prefs, "bios");
         // Kept when set: to a file that is there, or to anything not a plain path (content://, say).
-        if (cur.empty() || (cur[0] == '/' && !pathExists(at(cur)))) {
+        auto unset = [&]() {
+            if (!settingsForEdit(P(appdef::kArmsx2Prefs), true, &prefs, R)) return false;
+            const std::string cur = sdPrefsGet(prefs, "bios");
+            return cur.empty() || (cur[0] == '/' && !pathExists(at(cur)));
+        };
+        if (unset()) {
             int best = -1, bestScore = -1;
             for (size_t i = 0; i < ops.size(); i++) {
                 const BiosOp& op = ops[i];
@@ -1096,8 +1122,9 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
             if (best >= 0) {
                 const std::string app = shown(ops[best].dst);
                 forceStop("com.armsx2");
-                appPrefsRead(P(appdef::kArmsx2Prefs), &prefs, R);
-                if (sdPrefsSet(&prefs, "bios", app) && appFileWrite(P(appdef::kArmsx2Prefs), prefs, env.run, R)) {
+                if (!unset()) {   // read again: it may have saved a choice as it stopped
+                    ALOGI("bios: ARMSX2's BIOS setting is left as it is");
+                } else if (sdPrefsSet(&prefs, "bios", app) && appFileWrite(P(appdef::kArmsx2Prefs), prefs, env.run, R)) {
                     lines.push_back(tfmt("ARMSX2 uses %s", baseName(app).c_str()));
                 } else {
                     ALOGW("bios: ARMSX2's BIOS setting could not be written");
@@ -1105,7 +1132,8 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
             }
         }
     }
-    {   // YabaSanshiro 2's one BIOS: kept when set to a file that is there; unset (the app was never told), or gone,
+    if (!cancelled()) {   // (the next install does it: the files there then count as well)
+        // YabaSanshiro 2's one BIOS: kept when set to a file that is there; unset (the app was never told), or gone,
         // it takes the recommended region's file. Its type "builtin" chosen in the app stays as chosen.
         int best = -1, bestScore = -1;
         for (size_t i = 0; i < ops.size(); i++) {
@@ -1123,11 +1151,11 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
             // Linux (CU-YABA2-LINUX-1): the settings file names the BIOS; bios=builtin chosen stays, as
             // the app's type does. No prefs and no version note.
             std::string text;
-            appFileRead(R + L.yaba2Ini, &text, R);
+            const bool readable = settingsForEdit(R + L.yaba2Ini, false, &text, R);
             const std::string cur = iniPlainGet(text, "bios"), name = baseName(ops[best].dst);
             const bool gone = !cur.empty() && cur != "builtin"
                 && (cur.find('/') != std::string::npos || !pathExists(dirName(ops[best].dst) + "/" + cur));
-            if (cur.empty() || gone) {
+            if (readable && (cur.empty() || gone)) {
                 if (appFileWrite(R + L.yaba2Ini, iniPlainSet(text, "bios", name), env.run, R))
                     ALOGI("bios: YabaSanshiro 2 uses %s", name.c_str());
                 else
@@ -1135,22 +1163,24 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
             }
         } else if (best >= 0 && fixedDir("yabasanshiro2").empty()) {
             std::string prefs;
-            appPrefsRead(P(appdef::kYaba2Prefs), &prefs, R);
-            const std::string type = sdPrefsGet(prefs, "pref_bios_type"), cur = sdPrefsGet(prefs, "pref_bios_selected");
             const std::string name = baseName(ops[best].dst);
-            const bool gone = type == "file"
-                && (cur.empty() || cur.find('/') != std::string::npos || !pathExists(dirName(ops[best].dst) + "/" + cur));
-            if (type.empty() || gone) {
+            auto unset = [&]() {   // its type never chosen, or the file it names gone
+                if (!settingsForEdit(P(appdef::kYaba2Prefs), true, &prefs, R)) return false;
+                const std::string type = sdPrefsGet(prefs, "pref_bios_type"), cur = sdPrefsGet(prefs, "pref_bios_selected");
+                return type.empty() || (type == "file"
+                    && (cur.empty() || cur.find('/') != std::string::npos || !pathExists(dirName(ops[best].dst) + "/" + cur)));
+            };
+            if (unset()) {
                 forceStop("org.devmiyax.yabasanshioro2");
-                appPrefsRead(P(appdef::kYaba2Prefs), &prefs, R);
-                if (sdPrefsSet(&prefs, "pref_bios_type", "file") && sdPrefsSet(&prefs, "pref_bios_selected", name)
+                if (!unset()) {   // read again: it may have saved a choice as it stopped
+                    ALOGI("bios: YabaSanshiro 2's BIOS setting is left as it is");
+                } else if (sdPrefsSet(&prefs, "pref_bios_type", "file") && sdPrefsSet(&prefs, "pref_bios_selected", name)
                     && sdPrefsSet(&prefs, "pref_bios_filename", name)
                     && appFileWrite(P(appdef::kYaba2Prefs), prefs, env.run, R)) {
                     // An app never started has no version note, and with settings present its first start would
                     // reset them all as an upgrade from its old release. A note at the shipped version stops that.
                     std::string meta;
-                    appPrefsRead(P(appdef::kYaba2Meta), &meta, R);
-                    if (sdPrefsGetInt(meta, "last_version_code", 0) == 0
+                    if (settingsForEdit(P(appdef::kYaba2Meta), true, &meta, R) && sdPrefsGetInt(meta, "last_version_code", 0) == 0
                         && !(sdPrefsSetInt(&meta, "last_version_code", 372) && appFileWrite(P(appdef::kYaba2Meta), meta, env.run, R)))
                         ALOGW("bios: YabaSanshiro 2's version note could not be written");
                     ALOGI("bios: YabaSanshiro 2 uses %s", name.c_str());
@@ -1162,12 +1192,14 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
     }
     if (newPerKind[SLOT_MUPEN] > 0) {   // M64Plus FZ's 64DD IPL setting, when unset
         std::string prefs;
-        appPrefsRead(P(appdef::kMupenPrefs), &prefs, R);
-        if (sdPrefsGet(prefs, "japanIdlPath64dd").empty()) {
+        auto unset = [&]() {
+            return settingsForEdit(P(appdef::kMupenPrefs), true, &prefs, R) && sdPrefsGet(prefs, "japanIdlPath64dd").empty();
+        };
+        if (unset()) {
             for (const auto& op : ops) {
                 if (op.kind != SLOT_MUPEN || !(op.flags & SLOTF_PREF_64DD) || op.state != 1) continue;
                 forceStop("org.mupen64plusae.v3.fzurita");
-                appPrefsRead(P(appdef::kMupenPrefs), &prefs, R);
+                if (!unset()) break;   // read again: it may have saved one as it stopped
                 if (!sdPrefsSet(&prefs, "japanIdlPath64dd", sdFileUri(shown(op.dst))) || !appFileWrite(P(appdef::kMupenPrefs), prefs, env.run, R))
                     ALOGW("bios: M64Plus FZ's 64DD setting could not be written");
                 break;
@@ -1177,8 +1209,7 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
     if (newPerKind[SLOT_SCUMMVM] > 0 && scummSetPath) {   // ScummVM's extra path, when unset
         forceStop("org.scummvm.scummvm");
         std::string ini;
-        appFileRead(R + L.scummvmIni, &ini, R);
-        if (iniMainGet(ini, "extrapath").empty()
+        if (settingsForEdit(R + L.scummvmIni, false, &ini, R) && iniMainGet(ini, "extrapath").empty()
             && !appFileWrite(R + L.scummvmIni, iniMainSet(ini, "extrapath", shown(scummExtra)), env.run, R))
             ALOGW("bios: ScummVM's extra path could not be written");
     }
@@ -1230,9 +1261,9 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
             progress([&](InstallProgress& p) { p.current = "Vita3K"; });
             forceStop(kVita3kPkg);
             std::string prefs;
-            appPrefsRead(P(kVita3kAppPrefs), &prefs, R);
+            const bool prefsRead = settingsForEdit(P(kVita3kAppPrefs), true, &prefs, R);
             const int oldFlag = prefsGetBool(prefs, "initial_setup_completed");   // put back if nothing installs
-            if (!prefsSetBool(&prefs, "initial_setup_completed", true) || !appFileWrite(P(kVita3kAppPrefs), prefs, env.run, R))
+            if (!prefsRead || !prefsSetBool(&prefs, "initial_setup_completed", true) || !appFileWrite(P(kVita3kAppPrefs), prefs, env.run, R))
                 ALOGW("bios: Vita3K's setup flag could not be written");
             bool vitaInstalled = false;
             std::vector<std::pair<size_t, std::string>> staged;
@@ -1340,10 +1371,10 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
             for (size_t k = tried; k < staged.size(); k++) matches[staged[k].first].failed++;
             if (!vitaInstalled) {   // Vita3K's own setup again, as before
                 std::string p2;
-                appPrefsRead(P(kVita3kAppPrefs), &p2, R);
+                const bool p2Read = prefsRead && settingsForEdit(P(kVita3kAppPrefs), true, &p2, R);
                 if (oldFlag < 0) prefsRemoveBool(&p2, "initial_setup_completed");
                 else prefsSetBool(&p2, "initial_setup_completed", oldFlag == 1);
-                if (!appFileWrite(P(kVita3kAppPrefs), p2, env.run, R)) ALOGW("bios: Vita3K's setup flag could not be put back");
+                if (!p2Read || !appFileWrite(P(kVita3kAppPrefs), p2, env.run, R)) ALOGW("bios: Vita3K's setup flag could not be put back");
             }
         }
     }
@@ -1445,18 +1476,16 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
         const std::string text = njson::serialize(root, true);
         if (!list.arr.empty() && text != njson::serialize(manifest, true)) {
             mkdir((R + L.manifestDir).c_str(), 0770);
-            const std::string tmp = manifestPath + ".tmp";
-            const int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0660);
-            bool ok = fd >= 0 && write(fd, text.data(), text.size()) == (ssize_t)text.size() && fsync(fd) == 0;
-            if (fd >= 0) ok = close(fd) == 0 && ok;
-            if (!ok || rename(tmp.c_str(), manifestPath.c_str()) != 0) { unlink(tmp.c_str()); ALOGW("bios: the manifest could not be written"); }
+            if (!atomicfile::writeFile(manifestPath, text, 0660, atomicfile::Sync::Folder))
+                ALOGW("bios: the manifest could not be written");
         }
     }
 
     for (const auto& l : report) ALOGI("bios: %s", l.c_str());
-    // A reinstall that found every emulator's folder is done; one that did not (a card not in yet)
-    // stays pending for the next start.
-    if (fromManifest && noFolder.empty() && !cancelled()) unlink((R + L.manifestDir + "/" + kReinstallMarkerName).c_str());
+    // A reinstall that found every emulator's folder is done; one that did not (a card not in yet), or
+    // whose copy failed (a card pulled out), stays pending for the next start.
+    const bool copyFailed = std::any_of(ops.begin(), ops.end(), [](const BiosOp& op) { return op.state == 5 && !op.dashXbe; });
+    if (fromManifest && noFolder.empty() && !copyFailed && !cancelled()) unlink((R + L.manifestDir + "/" + kReinstallMarkerName).c_str());
     bool again = false;
     {
         std::lock_guard<std::mutex> lk(sh->mu);

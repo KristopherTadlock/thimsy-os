@@ -704,6 +704,8 @@ TEST(BiosCatalog, LayoutNamesAreTheDefinitionsSlots) {
   EXPECT_STREQ(slotLayoutName(SLOT_DRASTIC), "drastic");
   EXPECT_STREQ(slotLayoutName(SLOT_SCUMMVM), "scummvm");
   EXPECT_STREQ(slotLayoutName(SLOT_FLYCAST), "flycast");
+  EXPECT_STREQ(slotLayoutName(SLOT_SEEDLESSDS), "seedlessds");
+  EXPECT_STREQ(slotLayoutName(SLOT_YABA2), "yabasanshiro2");
   EXPECT_STREQ(slotLayoutName(SLOT_DOLPHIN_GC), "");
   // Only a slot a layout can name may be layout-only.
   for (const auto& f : files())

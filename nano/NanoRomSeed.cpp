@@ -63,10 +63,27 @@ bool grantVolume(const std::string& v) {
 
 bool startsWith(const std::string& s, const std::string& p) { return s.compare(0, p.size(), p) == 0; }
 
+// Whether s is text the emulators' settings can hold (UTF-8, as Java and protobuf check it). A card can hold
+// a folder whose name is not; written into a settings file it can make the app drop the whole file.
+bool isUtf8(const std::string& s) {
+    for (size_t i = 0; i < s.size();) {
+        const unsigned char c = (unsigned char)s[i];
+        const size_t n = c < 0x80 ? 1 : c >= 0xC2 && c <= 0xDF ? 2 : c >= 0xE0 && c <= 0xEF ? 3 : c >= 0xF0 && c <= 0xF4 ? 4 : 0;
+        if (n == 0 || i + n > s.size()) return false;
+        for (size_t k = 1; k < n; k++)
+            if (((unsigned char)s[i + k] & 0xC0) != 0x80) return false;
+        const unsigned char d = n > 2 ? (unsigned char)s[i + 1] : 0;
+        // Longer than needed, half a surrogate pair, or above the last code point.
+        if ((c == 0xE0 && d < 0xA0) || (c == 0xED && d > 0x9F) || (c == 0xF0 && d < 0x90) || (c == 0xF4 && d > 0x8F)) return false;
+        i += n;
+    }
+    return true;
+}
+
 // A folder below a volume's root by plain folder names, not in a folder system_server never gives
 // (the same rules as NanoUriGrant.allowedFolder, stricter on Android).
 bool allowedRel(const std::string& rel) {
-    if (rel.empty()) return false;
+    if (rel.empty() || !isUtf8(rel)) return false;
     size_t a = 0;
     bool first = true;
     while (a <= rel.size()) {
@@ -116,8 +133,10 @@ std::string pctDecode(const std::string& s) {
 std::string xmlDecode(const std::string& v) {
     std::string out;
     for (size_t i = 0; i < v.size(); i++) {
-        const size_t semi = v[i] == '&' ? v.find(';', i) : std::string::npos;
-        if (semi == std::string::npos || semi - i > 10) {
+        size_t semi = std::string::npos;   // a reference is short: no look further than that
+        for (size_t j = i + 1; v[i] == '&' && semi == std::string::npos && j < v.size() && j <= i + 10; j++)
+            if (v[j] == ';') semi = j;
+        if (semi == std::string::npos) {
             out += v[i];
             continue;
         }
@@ -160,6 +179,11 @@ std::string xmlEscape(const std::string& v) {
 bool prefsReady(std::string* text, std::string* why) {
     if (text->find("<map") == std::string::npos) {
         *why = "not a settings file";
+        return false;
+    }
+    // Android writes none; an element inside one would be taken for a setting.
+    if (text->find("<!--") != std::string::npos) {
+        *why = "holds a comment";
         return false;
     }
     const size_t empty = text->find("<map />");
@@ -349,6 +373,13 @@ std::string noCr(std::string s) {
 
 std::string withEol(const Lines& l, const std::string& line) { return l.crlf ? line + "\r" : line; }
 
+// A line's text for section and key matching: no CR, no byte order mark (PPSSPP writes one before [General]).
+std::string iniText(const Lines& l, size_t i) {
+    std::string t = noCr(l.v[i]);
+    if (i == 0 && t.compare(0, 3, "\xEF\xBB\xBF") == 0) t.erase(0, 3);
+    return trim(t);
+}
+
 // "key = value" (any spaces): the value, trimmed. False when the line is not that key.
 bool keyValue(const std::string& line, const char* key, std::string* value) {
     const size_t eq = line.find('=');
@@ -400,10 +431,10 @@ std::string folderUri(const Folder& f) { return std::string(kTree) + pctEncode(f
 
 std::string sameFolderKey(const std::string& value) {
     const std::string v = trim(value);
-    auto key = [](const std::string& volume, std::string rel) {
-        while (!rel.empty() && rel.front() == '/') rel.erase(0, 1);
-        while (!rel.empty() && rel.back() == '/') rel.pop_back();
-        return lower(volume) + ":" + lower(rel);
+    auto key = [](const std::string& volume, const std::string& rel) {
+        const size_t a = rel.find_first_not_of('/');
+        if (a == std::string::npos) return lower(volume) + ":";
+        return lower(volume) + ":" + lower(rel.substr(a, rel.find_last_not_of('/') - a + 1));
     };
     if (startsWith(v, kTree)) {
         const std::string id = pctDecode(v.substr(strlen(kTree)));
@@ -463,7 +494,7 @@ Result mergeDolphin(std::string* text, const std::vector<std::string>& values, s
     Lines l = splitLines(*text);
     int general = -1, generals = 0;
     for (size_t i = 0; i < l.v.size(); i++) {
-        const std::string t = trim(noCr(l.v[i]));
+        const std::string t = iniText(l, i);
         if (!t.empty() && t[0] == '[') {
             if (strcasecmp(t.c_str(), "[General]") == 0) {
                 generals++;
@@ -480,7 +511,7 @@ Result mergeDolphin(std::string* text, const std::vector<std::string>& values, s
     std::set<std::string> keys;
     if (general >= 0) {
         for (size_t i = (size_t)general + 1; i < l.v.size(); i++) {
-            const std::string t = trim(noCr(l.v[i]));
+            const std::string t = iniText(l, i);
             if (!t.empty() && t[0] == '[') { end = i; break; }
             if (!t.empty() && t[0] != '#' && t[0] != ';') lastBody = i;
             std::string v;
@@ -572,7 +603,7 @@ Result mergeFlycast(std::string* text, const std::vector<std::string>& values, s
     Lines l = splitLines(*text);
     int config = -1, configs = 0;
     for (size_t i = 0; i < l.v.size(); i++) {
-        const std::string t = trim(noCr(l.v[i]));
+        const std::string t = iniText(l, i);
         if (!t.empty() && t[0] == '[' && strcasecmp(t.c_str(), "[config]") == 0) {
             configs++;
             config = (int)i;
@@ -593,7 +624,7 @@ Result mergeFlycast(std::string* text, const std::vector<std::string>& values, s
     size_t end = l.v.size(), at = (size_t)-1, lastBody = (size_t)-1;
     std::string current;
     for (size_t i = (size_t)config + 1; i < l.v.size(); i++) {
-        const std::string t = trim(noCr(l.v[i]));
+        const std::string t = iniText(l, i);
         if (!t.empty() && t[0] == '[') { end = i; break; }
         if (!t.empty() && t[0] != '#' && t[0] != ';') lastBody = i;
         std::string v;
@@ -616,13 +647,6 @@ Result mergeFlycast(std::string* text, const std::vector<std::string>& values, s
 }
 
 namespace {
-
-// A line's text for section and key matching: no CR, no byte order mark (PPSSPP writes one before [General]).
-std::string iniText(const Lines& l, size_t i) {
-    std::string t = noCr(l.v[i]);
-    if (i == 0 && t.compare(0, 3, "\xEF\xBB\xBF") == 0) t.erase(0, 3);
-    return trim(t);
-}
 
 // One of the seam's folder names (StorageNames.h), without its trailing '/'.
 std::string withoutSlash(const char* name) { return std::string(name, strlen(name) - 1); }
@@ -1076,7 +1100,7 @@ std::vector<std::string> seedersFor(const std::vector<std::string>& names, const
     // The systems each standalone emulator with a writer was made for (ES-DE's names and Nano's folder names).
     static const struct { const char* pkg; std::vector<const char*> systems; } kCanPlay[] = {
         {"com.armsx2", {"ps2"}},
-        {"org.dolphinemu.dolphinemu", {"gc", "gamecube", "ngc", "wii"}},
+        {"org.dolphinemu.dolphinemu", {"gc", "gamecube", "ngc", "wii", "triforce"}},
         {"org.azahar_emu.azahar", {"n3ds", "3ds"}},
         {"me.magnum.melondualds", {"nds"}},
         {"com.seedlessds.app", {"nds"}},
@@ -1084,7 +1108,7 @@ std::vector<std::string> seedersFor(const std::vector<std::string>& names, const
         {kFlycastPkg, {"dreamcast", "dc", "naomi", "naomi2", "naomigd", "atomiswave"}},
         {kPpssppPkg, {"psp", "pspminis"}},
         {kM64Pkg, {"n64"}},   // romseed53-3: its library, not a folder setting
-        {kYaba2Pkg, {"saturn"}},   // romseed53-7
+        {kYaba2Pkg, {"saturn", "saturnjp"}},   // romseed53-7
     };
     std::vector<std::string> out;
     auto addOnce = [&](const std::string& p) {
@@ -1179,7 +1203,8 @@ std::vector<Seed> plan(const std::string& romsRoot, const std::vector<SystemFold
             std::vector<Folder> one;
             if (!romsRoot.empty() && folderOf(romsRoot, &root) && mounted(root.volume) && exists(romsRoot)) {
                 for (const auto& f : seed.folders)
-                    if (f.volume == root.volume && startsWith(lower(f.rel), lower(root.rel) + "/")) {
+                    // (a system whose folder is the ROMs folder itself counts: never the folder above it)
+                    if (f.volume == root.volume && startsWith(lower(f.rel) + "/", lower(root.rel) + "/")) {
                         one.push_back(root);
                         break;
                     }
@@ -1272,6 +1297,28 @@ bool noteVersion(const Env& env, const Writer& w) {
     return env.write(path, false, made ? std::string() : text, out);
 }
 
+// Whether an app's settings hold no folder setting at all: the app is new (installed again, its data cleared),
+// for one whose list was emptied keeps the setting, empty. Only the apps known to keep it so.
+bool folderNeverSet(const std::string& pkg, const std::string& text) {
+    static const struct { const char* pkg; const char* tag; const char* name; } kSettings[] = {
+        {"com.armsx2", "string", "romsDirs"},
+        {"com.armsx2", "string", "roms"},   // its older single folder
+        {"org.azahar_emu.azahar", "string", "game_path"},
+        {"me.magnum.melondualds", "set", "rom_search_dirs"},
+        {"com.seedlessds.app", "set", "folders"},
+        {kYaba2Pkg, "string", "pref_game_directory"},
+    };
+    if (pkg == "com.joeysretro.joey64") return text.find("rom_folders") == std::string::npos;
+    if (pkg == "org.dolphinemu.dolphinemu") return lower(text).find("isopath") == std::string::npos;
+    bool known = false;
+    for (const auto& s : kSettings) {
+        if (pkg != s.pkg) continue;
+        known = true;
+        if (findElement(text, s.tag, s.name).kind != Spot::kAbsent) return false;
+    }
+    return known;
+}
+
 // One settings file of an emulator seeded; rec names its record (the package, or "<pkg>@<file>").
 Report seedFile(const Env& env, const Writer& w, const Seed& seed, const std::string& file, const std::string& rec) {
     Report r;
@@ -1332,9 +1379,14 @@ Report seedFile(const Env& env, const Writer& w, const Seed& seed, const std::st
     // Folders Nano offered this emulator before are not offered again: one the user took out of the
     // emulator's list stays out. A file Nano makes is the app's first: its data was cleared (or it was reinstalled)
     // since any earlier offer, which went with it, so every folder is offered again (romseed53-7).
-    const std::set<std::string> before = made || !env.offered ? std::set<std::string>() : env.offered(rec);
+    std::set<std::string> before = made || !env.offered ? std::set<std::string>() : env.offered(rec);
     // What the emulator holds a grant for now (rec may be "<pkg>@<file>": the grant is the package's).
     const std::set<std::string> given = env.grantedOf ? env.grantedOf(seed.pkg) : before;
+    // The same when the app (its first start, a first-run hook) made the file: no folder setting in it, and none of
+    // the folders offered is still granted, where a grant is needed.
+    if (folderNeverSet(seed.pkg, text) &&
+        !(w.needsGrant && std::any_of(before.begin(), before.end(), [&](const std::string& k) { return given.count(k) > 0; })))
+        before.clear();
     std::vector<std::string> values, keys;
     std::vector<Folder> fresh;
     std::vector<Folder> regrant;

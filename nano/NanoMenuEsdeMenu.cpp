@@ -42,6 +42,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cerrno>
@@ -219,7 +220,9 @@ void NanoMenu::esdeMenuEnumerateInstalled() {
         for (dirent* e = readdir(d); e; e = readdir(d)) {
             if (e->d_name[0] == '.') continue;
             std::string dir = std::string(root) + "/" + e->d_name;
-            if (access((dir + "/capabilities.xml").c_str(), F_OK) != 0) continue;
+            // Read here, on the menu's thread: a plain file of a sane size only (the sets' own are a few KB).
+            struct stat st;
+            if (stat((dir + "/capabilities.xml").c_str(), &st) != 0 || !S_ISREG(st.st_mode) || st.st_size > (1 << 20)) continue;
             bool dup = false;
             for (auto& s : mEsdeInstalled) if (s.name == e->d_name) { dup = true; break; }
             if (dup) continue;                        // data root already provided this name
@@ -296,6 +299,7 @@ void NanoMenu::esdeMenuMove(int dir) {
 // Left/Right on the root page cycle the focused option's value in place and apply immediately
 // (ES-DE OptionListComponent inline < > behavior). The downloader row (0) is not cyclable.
 void NanoMenu::esdeMenuCycle(int dir) {
+    if (!mEsdeMenuActive) return;                           // fading out: nothing is chosen any more
     if (mEsdeMenuPage != ESDE_PG_ROOT) { esdeMenuMove(dir); return; }
     if (mEsdeMenuSel == 0) return;                          // THEME DOWNLOADER row
     if (mEsdeMenuSel >= kEsdeRowPlatform) return;           // the action rows (A-only)
@@ -357,14 +361,16 @@ void NanoMenu::esdeMenuSelect() {
         }
     } else if (mEsdeMenuPage == ESDE_PG_DOWNLOADER) {
         if (mEsdeDlInstalling.load() || mEsdeDlFetching.load()) { mDisplayDirty = true; return; }
-        EsdeDlEntry e; bool ok = false;
+        EsdeDlEntry e; bool ok = false, empty;
         {
             std::lock_guard<std::mutex> lk(mEsdeDlMutex);
+            empty = mEsdeDlList.empty();
             if (mEsdeMenuSel >= 0 && mEsdeMenuSel < (int)mEsdeDlList.size()) {
                 e = mEsdeDlList[mEsdeMenuSel]; ok = true;
             }
         }
-        if (ok && !e.installed) esdeDlStartInstall(e);
+        if (empty) esdeDlStartFetch();               // no list (yet, or the last fetch failed): fetch it
+        else if (ok && !e.installed) esdeDlStartInstall(e);
     } else if (mEsdeMenuPage == ESDE_PG_APPS) {      // app launcher: start the selected app
         if (mEsdeMenuSel >= 0 && mEsdeMenuSel < (int)mAppEntries.size()) {
             std::string pkg = mAppEntries[mEsdeMenuSel].packageName;
@@ -408,8 +414,9 @@ void NanoMenu::esdeMenuBack() {
 }
 
 // Y in Applications: the XMB's Add to / Remove from Android Games option, which ES-DE's menu has no
-// option menu to hold.
+// option menu to hold. Only where the XMB has it (Android's apps).
 void NanoMenu::esdeMenuToggleAndroidGame() {
+    if (!nanoplat::get().has(nanoplat::Cap::SystemSettingsApp)) return;
     if (mEsdeMenuPage != ESDE_PG_APPS || mEsdeMenuSel < 0 || mEsdeMenuSel >= (int)mAppEntries.size())
         return;
     const AppEntry& app = mAppEntries[mEsdeMenuSel];
@@ -923,7 +930,7 @@ void NanoMenu::esdeMenuBuildHelpPrompts(std::vector<std::pair<std::string, std::
         out.push_back({"b", "back"});
     } else if (mEsdeMenuPage == ESDE_PG_APPS) {
         out.push_back({"a", "launch"});
-        if (mEsdeMenuSel >= 0 && mEsdeMenuSel < (int)mAppEntries.size()
+        if (nanoplat::get().has(nanoplat::Cap::SystemSettingsApp) && mEsdeMenuSel >= 0 && mEsdeMenuSel < (int)mAppEntries.size()
             && mAppEntries[mEsdeMenuSel].packageName != "org.thimsy.androidgames")
             out.push_back({"y", "android games"});   // adds or removes; the message says which
         out.push_back({"up/down", "choose"});
@@ -953,6 +960,11 @@ static void esdeDlDiag(const char* what, const std::string& path, const char* de
     fclose(f);
 }
 
+// The worker's stop (esdeDlStop: Nano ends), seen by the download and the unpacking.
+static nanoarc::Progress sEsdeDlRun;
+// A transfer that gets nothing new for this long is given up: the downloader works again without a restart.
+static constexpr std::chrono::seconds kEsdeDlStall{120};
+
 // The seams behind the steps. progress may be null (the list).
 static nanoesdedl::Ops esdeDlOps(std::atomic<int>* progress) {
     nanoseam::fileops::Options fo;
@@ -964,10 +976,20 @@ static nanoesdedl::Ops esdeDlOps(std::atomic<int>* progress) {
         // Android: the framework helper (an app_process with a validated network and the Wi-Fi
         // proxy); Nano itself has no default network. Linux: libcurl with the image's CA bundle.
         req.systemNetwork = true;
-        // No limit, as the helper had none: a theme zip can be hundreds of MB on a slow link.
+        // No limit, as the helper had none: a theme zip can be hundreds of MB on a slow link. Only a
+        // transfer that stands still ends (kEsdeDlStall).
         req.timeoutSec = 0;
         req.diagLog = nanoesdedl::kDiagLog;
-        const nanoseam::http::Response r = nanoseam::http::download(req, path);
+        int64_t bytes = -1;   // both callbacks run on this thread
+        auto moved = std::chrono::steady_clock::now();
+        const nanoseam::http::Response r = nanoseam::http::download(
+            req, path,
+            [&](int64_t done, int64_t) {
+                if (done == bytes) return;
+                bytes = done;
+                moved = std::chrono::steady_clock::now();
+            },
+            [&] { return sEsdeDlRun.cancel.load() || std::chrono::steady_clock::now() - moved > kEsdeDlStall; });
         if (!r.ok())
             ALOGW("esde-dl: download %s (rc %d, http %d)", nanoseam::http::statusName(r.status),
                   r.transportCode, r.httpCode);
@@ -980,8 +1002,7 @@ static nanoesdedl::Ops esdeDlOps(std::atomic<int>* progress) {
             esdeDlDiag("extract", zip, "this build has no zip support (NANO_WITH_ARCHIVE off)");
             return false;
         }
-        nanoarc::Progress prog;
-        const nanoarc::ExtractResult res = nanoarc::extract(zip, std::string(), dir, false, prog);
+        const nanoarc::ExtractResult res = nanoarc::extract(zip, std::string(), dir, false, sEsdeDlRun);
         if (res.err != nanoarc::Err::None) {
             char detail[160];
             snprintf(detail, sizeof(detail), "archive error %d%s%s", static_cast<int>(res.err),
@@ -1013,10 +1034,18 @@ static bool esdeDlInstalled(const std::string& reponame, const std::string& user
     return nanoesdedl::installedIn(reponame, {nanoesdedl::kThemeRoot, nanoesdedl::kSystemThemeRoot, userThemes});
 }
 
+// The menu ends: the worker uses it, so it is stopped (a download within a second) and joined.
+void NanoMenu::esdeDlStop() {
+    sEsdeDlRun.cancel = true;
+    if (mEsdeDlThread.joinable()) mEsdeDlThread.join();
+}
+
 void NanoMenu::esdeDlStartFetch() {
     if (mEsdeDlFetching.exchange(true)) return;
     { std::lock_guard<std::mutex> lk(mEsdeDlMutex); mEsdeDlError.clear(); }
     if (mEsdeDlThread.joinable()) mEsdeDlThread.join();
+    mEsdeDlDone.store(false);   // the last worker's: esdeDlTick would join this one, and wait for it
+    sEsdeDlRun.cancel = false;
     mEsdeDlThread = std::thread([this] {
         char urlbuf[PROPERTY_VALUE_MAX] = {0};
         property_get(nanoesdedl::kListUrlProp, urlbuf, nanoesdedl::kDefaultListUrl);
@@ -1068,6 +1097,8 @@ void NanoMenu::esdeDlStartInstall(const EsdeDlEntry& e) {
     mEsdeDlInstalledName = e.name;
     mEsdeDlProgress.store(0);
     if (mEsdeDlThread.joinable()) mEsdeDlThread.join();
+    mEsdeDlDone.store(false);   // as esdeDlStartFetch
+    sEsdeDlRun.cancel = false;
     EsdeDlEntry ec = e;
     mEsdeDlThread = std::thread([this, ec] {
         std::string err = esdeDlDoInstall(ec);

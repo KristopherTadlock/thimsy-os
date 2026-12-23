@@ -1209,3 +1209,143 @@ TEST_F(BiosE2e, Joey64sSlotUsesTheLayoutsFolder) {
   EXPECT_FALSE(hasLine(p, "Joey64 has no folder")) << report;
   EXPECT_FALSE(hasLine(p, "Joey64 not installed")) << report;
 }
+
+// ---- PR 160 round six: settings that cannot be read, a layout's folders, a dashboard cut short ----
+
+namespace {
+
+// A settings file that is there but is never read (appFileRead takes less than 64 MiB): a sparse one.
+void unreadable(const std::string& p) {
+  put(p, "the user's settings");
+  ASSERT_EQ(0, truncate(p.c_str(), 64ll << 20)) << p;
+}
+
+// Still the file unreadable() made: its size and its first bytes.
+bool untouched(const std::string& p) {
+  struct stat st;
+  if (lstat(p.c_str(), &st) != 0 || st.st_size != (off_t)(64ll << 20)) return false;
+  char head[19] = {};
+  const int fd = open(p.c_str(), O_RDONLY);
+  const bool ok = fd >= 0 && read(fd, head, sizeof(head)) == (ssize_t)sizeof(head);
+  if (fd >= 0) close(fd);
+  return ok && !memcmp(head, "the user's settings", sizeof(head));
+}
+
+}  // namespace
+
+// A settings file that is there but cannot be read is never replaced by one holding a single setting.
+TEST_F(BiosE2e, ASettingsFileThatCannotBeReadIsLeftAsItIs) {
+  const std::string armsx2 = root + "/data/data/com.armsx2/shared_prefs/ARMSX2.xml";
+  const std::string scummvm = root + "/data/data/org.scummvm.scummvm/files/scummvm.ini";
+  unreadable(armsx2);
+  unreadable(scummvm);
+  const InstallProgress p = install();
+  EXPECT_EQ(ps2, get(armsx2Bios + "/my-ps2.bin")) << allLines(p);   // the BIOS itself goes in
+  EXPECT_TRUE(untouched(armsx2)) << allLines(p);
+  EXPECT_TRUE(untouched(scummvm)) << allLines(p);
+  EXPECT_FALSE(hasLine(p, "ARMSX2 uses")) << allLines(p);
+}
+
+// SharedPreferences' backup stands for the file: one that cannot be read keeps both.
+TEST_F(BiosE2e, ABackupThatCannotBeReadKeepsTheSettings) {
+  const std::string armsx2 = root + "/data/data/com.armsx2/shared_prefs/ARMSX2.xml";
+  const std::string was = get(armsx2);
+  unreadable(armsx2 + ".bak");
+  const InstallProgress p = install();
+  EXPECT_EQ(was, get(armsx2)) << allLines(p);
+  EXPECT_TRUE(untouched(armsx2 + ".bak")) << allLines(p);
+}
+
+// ARMSX2 saves the user's choice as it is stopped: read again after the stop, and kept.
+TEST_F(BiosE2e, AChoiceSavedAsTheAppStopsIsKept) {
+  const std::string armsx2 = root + "/data/data/com.armsx2/shared_prefs/ARMSX2.xml";
+  put(armsx2Bios + "/mine.bin", "mine");
+  const std::string chosen = "<map>\n    <string name=\"bios\">/storage/emulated/0/Android/data/com.armsx2/files/bios/mine.bin</string>\n</map>\n";
+  env.run = [&](const std::vector<std::string>& args, std::string*, int) {
+    if (args.size() == 3 && args[1] == "force-stop" && args[2] == "com.armsx2") put(armsx2, chosen);
+    return 0;
+  };
+  const InstallProgress p = install();
+  EXPECT_EQ(chosen, get(armsx2)) << allLines(p);
+}
+
+TEST_F(SaturnE2e, SettingsThatCannotBeReadAreLeftAsTheyAre) {
+  fake("mpr-17933.bin", 61);
+  unreadable(prefsPath);
+  const InstallProgress p = install();
+  EXPECT_TRUE(exists(bios + "/mpr-17933.bin")) << allLines(p);
+  EXPECT_TRUE(untouched(prefsPath)) << allLines(p);
+}
+
+TEST_F(SaturnLinuxE2e, SettingsThatCannotBeReadAreLeftAsTheyAre) {
+  fake("mpr-17933.bin", 62);
+  mkdirs(bios);
+  unreadable(ini);
+  const InstallProgress p = install();
+  EXPECT_TRUE(exists(bios + "/mpr-17933.bin")) << allLines(p);
+  EXPECT_TRUE(untouched(ini)) << allLines(p);
+}
+
+// After a cancel no setting is written; the next install, which finds the file there, writes it.
+TEST_F(SaturnE2e, ACancelWritesNoSettingAndTheNextInstallDoes) {
+  fake("mpr-17933.bin", 63);
+  mkdirs(bios);
+  put(bios + "/mpr-17933.bin", get(folder + "/mpr-17933.bin"));
+  env.wakeThrottled = [&]() {
+    std::lock_guard<std::mutex> lk(shared.mu);
+    if (shared.progress.scanned == shared.progress.total) shared.cancel = true;   // every file recognised
+  };
+  install();
+  EXPECT_FALSE(exists(prefsPath));
+  env.wakeThrottled = nullptr;
+  install();
+  EXPECT_NE(std::string::npos, prefs().find("<string name=\"pref_bios_selected\">mpr-17933.bin</string>")) << prefs();
+}
+
+// Linux: the N64 emulator's definition answers to M64Plus FZ's name and names no BIOS folder. Its slot is
+// skipped; the 64DD IPL never goes to Android's folder, which no program there reads.
+TEST_F(BiosE2e, ALayoutThatFixesNoFolderGetsNothingInAndroidsPlaces) {
+  mkdirs(root + "/storage/.config/thimsy");
+  env.layout.packagesList = "";
+  env.layout.installed = [](const std::string& pkg) { return pkg == "org.mupen64plusae.v3.fzurita"; };
+  env.layout.slotDirs.clear();
+  env.layout.allowedRoots = {"/storage"};
+  env.layout.manifestDir = "/storage/.config/thimsy/nano_bios";
+  mkdirs(media + "/Android/data/org.mupen64plusae.v3.fzurita/files");
+  fake64dd(&catalog, &sha, folder);
+  const InstallProgress p = install();
+  std::vector<std::string> made;
+  findNamed(media + "/Android/data/org.mupen64plusae.v3.fzurita/files", "", &made);   // any name
+  EXPECT_TRUE(made.empty()) << allLines(p);
+  EXPECT_FALSE(hasLine(p, "has no folder set up yet")) << allLines(p);
+  EXPECT_EQ("<map />\n", get(root + "/data/data/org.mupen64plusae.v3.fzurita/shared_prefs/org.mupen64plusae.v3.fzurita_preferences.xml"));
+}
+
+// A dashboard with a file that cannot be taken (its folders deeper than eight) is not complete: its other
+// files go in, its xboxdash.xbe does not, and the report says it could not be installed.
+TEST_F(GcXboxE2e, ADashboardWithAPartThatCannotBeTakenHasNoXbe) {
+  put(folder + "/C/xboxdash.xbe", "xbe");
+  put(folder + "/C/xboxdashdata.185ead00/default.xip", "xip");
+  put(folder + "/C/xboxdashdata.185ead00/a/b/c/d/e/f/g/h/deep.xip", "deep");
+  const InstallProgress p = install();
+  const std::string report = allLines(p);
+  EXPECT_EQ("xip", get(cdrive + "/xboxdashdata.185ead00/default.xip")) << report;
+  EXPECT_FALSE(exists(cdrive + "/xboxdash.xbe")) << report;
+  EXPECT_TRUE(hasLine(p, "Xbox: C (xboxdash.xbe) could not be installed")) << report;
+}
+
+// A reinstall whose copy fails (a card pulled out; here a file in the folder's place) stays pending for the
+// next start, which finishes it.
+TEST_F(GcXboxE2e, AReinstallWhoseCopyFailsStaysPending) {
+  install();
+  ASSERT_EQ(lynx, get(raSystem + "/lynxboot.img"));
+  removeTree(raSystem);
+  put(raSystem, "in the way");
+  put(root + kReinstallMarker, "");
+  install(true);
+  EXPECT_TRUE(exists(root + kReinstallMarker));
+  unlink(raSystem.c_str());
+  install(true);
+  EXPECT_EQ(lynx, get(raSystem + "/lynxboot.img"));
+  EXPECT_FALSE(exists(root + kReinstallMarker));
+}

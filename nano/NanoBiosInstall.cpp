@@ -203,8 +203,9 @@ bool NanoMenu::biosInstallStart(const std::string& folder) {
 void NanoMenu::biosInstallCancel() { mBios->cancel = true; }
 
 void NanoMenu::biosReinstallFromManifest() {
+    if (access(manifestFile().c_str(), F_OK) != 0) return;   // none was ever installed
     // Remembered until it has run, so one an exit cuts short runs at the next start.
-    if (access(manifestFile().c_str(), F_OK) == 0 && access(reinstallMarker().c_str(), F_OK) != 0) {
+    if (access(reinstallMarker().c_str(), F_OK) != 0) {
         const int fd = open(reinstallMarker().c_str(), O_WRONLY | O_CREAT | O_CLOEXEC, 0660);
         if (fd >= 0) close(fd);
     }
