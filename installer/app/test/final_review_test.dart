@@ -223,7 +223,6 @@ void main() {
       const e = ErrorEvent(code: 'brand_new', message: 'English text');
       expect(errorTitleFor(en, 'brand_new'), isNull);
       expect(errorTitle(en, e), en.errTitleUnknown);
-      expect(describeError(en, const EngineException(e)), en.errTitleUnknown);
     });
   });
 

@@ -270,6 +270,22 @@ void main() {
     expect(key('finish-on-windows'), findsOneWidget);
   });
 
+  testWidgets('the refusal stays on the page once its dialog is closed', (
+    tester,
+  ) async {
+    await start(tester, _HostRefusingEngine());
+    await pickAndBuild(tester, 'anbernic-rg-cube', journey: 'returning');
+    await tap(tester, key('backed-up'));
+    await next(tester);
+    await next(tester);
+    await tap(tester, key('install-button'));
+    await tap(tester, key('confirm-install-yes'));
+    await tap(tester, key('needs-windows-ok'));
+    expect(key('needs-windows-dialog'), findsNothing);
+    expect(key('run-error'), findsOneWidget);
+    expect(find.text('Use a Windows PC'), findsOneWidget);
+  });
+
   testWidgets('returning journey skips unlock and installs full by default', (
     tester,
   ) async {
@@ -563,11 +579,20 @@ void main() {
       expect(key('space-dialog'), findsOneWidget);
       // The engine's (translated) hint; its English message under Details.
       expect(
-        find.textContaining('Free up space on the workspace drive'),
+        find.descendant(
+          of: key('space-dialog'),
+          matching: find.textContaining('Free up space on the workspace drive'),
+        ),
         findsOneWidget,
       );
       expect(find.textContaining('prepare the partitions'), findsNothing);
-      await tap(tester, key('error-details'));
+      await tap(
+        tester,
+        find.descendant(
+          of: key('space-dialog'),
+          matching: key('error-details'),
+        ),
+      );
       expect(find.textContaining('prepare the partitions'), findsOneWidget);
       expect(key('space-choose-folder'), findsNothing);
       await tap(tester, key('space-check-again'));

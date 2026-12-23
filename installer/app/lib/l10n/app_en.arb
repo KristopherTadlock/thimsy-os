@@ -353,6 +353,16 @@
     }
   },
   "openLogFolder": "Open log folder",
+  "openFailed": "Couldn't open {what}",
+  "@openFailed": {
+    "placeholders": {
+      "what": {
+        "type": "String"
+      }
+    }
+  },
+  "copyFailed": "Couldn't copy. Try again.",
+  "pickerFailed": "The window for choosing files and folders couldn't be opened. Restart the installer and try again.",
   "fullInstallNeededBody": "Nothing was written. A full install works whatever the device runs now, but erases everything on it. Switching takes you back to Review to confirm.",
   "switchToFull": "Switch to full install",
   "updateCheckBody": "Before writing, the installer checks that the device runs matching firmware. If it doesn't, nothing is written and you can switch to a full install.",

@@ -43,7 +43,11 @@ class _BuildScreenState extends State<BuildScreen> {
   }
 
   Future<void> _changeFolder(AppState s) async {
-    final dir = await pickDirectory();
+    final dir = await tryOrSay(
+      context,
+      AppLocalizations.of(context).pickerFailed,
+      pickDirectory,
+    );
     if (dir != null) {
       _workspace.text = dir;
       s.setWorkspace(dir);
@@ -58,8 +62,13 @@ class _BuildScreenState extends State<BuildScreen> {
 
   /// Opens the file picker; nothing chosen keeps the current source.
   Future<void> _chooseFiles(AppState s) async {
-    final files = await pickPackFiles(AppLocalizations.of(context));
-    s.setImportFiles(files);
+    final l = AppLocalizations.of(context);
+    final files = await tryOrSay(
+      context,
+      l.pickerFailed,
+      () => pickPackFiles(l),
+    );
+    if (files != null) s.setImportFiles(files);
   }
 
   /// The server has a newer package than the one downloaded earlier: which

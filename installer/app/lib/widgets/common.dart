@@ -15,7 +15,8 @@ String formatBytes(int bytes) {
   const units = ['B', 'KB', 'MB', 'GB', 'TB'];
   var v = bytes.toDouble();
   var u = 0;
-  while (v >= 1000 && u < units.length - 1) {
+  // From 999.5 on it would be shown as 1000 of this unit.
+  while (v >= 999.5 && u < units.length - 1) {
     v /= 1000;
     u++;
   }
@@ -137,32 +138,42 @@ class GuideList extends StatelessWidget {
   const GuideList(this.steps, {super.key});
 
   @override
-  Widget build(BuildContext context) {
-    final l = AppLocalizations.of(context);
-    return Column(
-      children: [
-        for (var i = 0; i < steps.length; i++)
-          Card(
-            child: ListTile(
-              leading: CircleAvatar(child: Text('${i + 1}')),
-              title: Text(steps[i].title),
-              subtitle: Text(steps[i].body),
-              trailing: steps[i].link == null
-                  ? null
-                  : IconButton(
-                      tooltip: l.open,
-                      icon: const Icon(Icons.open_in_new),
-                      onPressed: () => launchUrl(Uri.parse(steps[i].link!)),
-                    ),
-            ),
+  Widget build(BuildContext context) => Column(
+    children: [
+      for (final (i, step) in steps.indexed)
+        Card(
+          child: ListTile(
+            leading: CircleAvatar(child: Text('${i + 1}')),
+            title: Text(step.title),
+            subtitle: Text(step.body),
+            trailing: _openButton(context, webLink(step.link)),
           ),
-      ],
+        ),
+    ],
+  );
+
+  Widget? _openButton(BuildContext context, Uri? link) {
+    if (link == null) return null;
+    final l = AppLocalizations.of(context);
+    return IconButton(
+      tooltip: l.open,
+      icon: const Icon(Icons.open_in_new),
+      onPressed: () =>
+          tryOrSay(context, l.openFailed('$link'), () => openLink(link)),
     );
   }
 }
 
+/// [link] as the address of a web page; null when it isn't one.
+Uri? webLink(String? link) {
+  final uri = Uri.tryParse(link ?? '');
+  if (uri == null || uri.host.isEmpty) return null;
+  return uri.isScheme('https') || uri.isScheme('http') ? uri : null;
+}
+
 /// Live view of a streaming engine command: stage, progress, prompts,
-/// errors and the log.
+/// errors and the log. The error a run ended with is always shown here,
+/// also when the shell shows a dialog about it: the dialog gets closed.
 class RunView extends StatelessWidget {
   final RunState run;
   final String idleText;
@@ -173,12 +184,6 @@ class RunView extends StatelessWidget {
   /// Added to the error notice's text, for the error the run ended with.
   final String? Function(ErrorEvent e)? errorExtra;
 
-  /// Show an `unsupported_host` error here instead of leaving it to the
-  /// needs-Windows dialog, and a `not_enough_space` error instead of leaving
-  /// it to the workspace's dialog (the Linux card job, where those dialogs
-  /// would name the wrong computer and the wrong drive).
-  final bool showUnsupportedHost;
-
   /// How many log lines are shown, the last ones: they are laid out again
   /// with every event. "Copy details" and the log file have them all.
   static const shownLogLines = 500;
@@ -188,7 +193,6 @@ class RunView extends StatelessWidget {
     this.idleText = '',
     this.errorAction,
     this.errorExtra,
-    this.showUnsupportedHost = false,
   });
 
   @override
@@ -224,27 +228,34 @@ class RunView extends StatelessWidget {
     if (run.prompt != null) {
       children.add(const SizedBox(height: 12));
       children.add(
-        Notice(
-          key: const ValueKey('prompt'),
-          icon: Icons.back_hand,
-          title: run.prompt!.title,
-          body: run.prompt!.body,
-          color: scheme.tertiary,
+        // Read out by a screen reader when it appears, as is the error.
+        Semantics(
+          container: true,
+          liveRegion: true,
+          child: Notice(
+            key: const ValueKey('prompt'),
+            icon: Icons.back_hand,
+            title: run.prompt!.title,
+            body: run.prompt!.body,
+            color: scheme.tertiary,
+          ),
         ),
       );
     }
     final e = run.error;
-    if (e != null &&
-        (showUnsupportedHost ||
-            (e.code != 'unsupported_host' && e.code != 'not_enough_space'))) {
+    if (e != null) {
       children.add(const SizedBox(height: 12));
       children.add(
-        ErrorNotice(
-          key: const ValueKey('run-error'),
-          error: e,
-          run: run,
-          extra: errorExtra?.call(e),
-          action: errorAction?.call(e),
+        Semantics(
+          container: true,
+          liveRegion: true,
+          child: ErrorNotice(
+            key: const ValueKey('run-error'),
+            error: e,
+            run: run,
+            extra: errorExtra?.call(e),
+            action: errorAction?.call(e),
+          ),
         ),
       );
     }
@@ -469,17 +480,27 @@ Future<bool> confirmStopCard(BuildContext context) async {
   return stop ?? false;
 }
 
-/// Opens the native folder picker. Replaceable in tests.
-Future<String?> Function() pickDirectory = _pickWithFileSelector;
-
-Future<String?> _pickWithFileSelector() async {
+/// Runs [action], something the computer may refuse (its file chooser, its
+/// browser). When it fails, says [failed] at the bottom of the window and
+/// returns null.
+Future<T?> tryOrSay<T>(
+  BuildContext context,
+  String failed,
+  Future<T> Function() action,
+) async {
+  final messenger = ScaffoldMessenger.maybeOf(context);
   try {
-    return await getDirectoryPath();
+    return await action();
   } catch (_) {
-    // No native picker on this platform: the text field still works.
+    messenger?.showSnackBar(SnackBar(content: Text(failed)));
     return null;
   }
 }
+
+/// Opens the native folder picker. Returns null when cancelled, and throws
+/// when there is no picker to open, as the two below do: call them through
+/// [tryOrSay]. Replaceable in tests.
+Future<String?> Function() pickDirectory = getDirectoryPath;
 
 /// Opens the native picker for the Thimsy package: one `.tar` file or
 /// several of its numbered parts (`.tar.001`, `.tar.002`, …). Returns the
@@ -488,23 +509,19 @@ Future<List<String>> Function(AppLocalizations l) pickPackFiles =
     _pickPackWithFileSelector;
 
 Future<List<String>> _pickPackWithFileSelector(AppLocalizations l) async {
-  try {
-    final files = await openFiles(
-      acceptedTypeGroups: [
-        XTypeGroup(
-          label: l.packFileType,
-          extensions: [
-            'tar',
-            for (var i = 1; i < 100; i++) i.toString().padLeft(3, '0'),
-          ],
-        ),
-        XTypeGroup(label: l.allFiles),
-      ],
-    );
-    return [for (final f in files) f.path];
-  } catch (_) {
-    return const [];
-  }
+  final files = await openFiles(
+    acceptedTypeGroups: [
+      XTypeGroup(
+        label: l.packFileType,
+        extensions: [
+          'tar',
+          for (var i = 1; i < 100; i++) i.toString().padLeft(3, '0'),
+        ],
+      ),
+      XTypeGroup(label: l.allFiles),
+    ],
+  );
+  return [for (final f in files) f.path];
 }
 
 /// Opens the native picker for a Thimsy Linux card image file. Returns
@@ -513,17 +530,13 @@ Future<String?> Function(AppLocalizations l) pickImageFile =
     _pickImageWithFileSelector;
 
 Future<String?> _pickImageWithFileSelector(AppLocalizations l) async {
-  try {
-    final file = await openFile(
-      acceptedTypeGroups: [
-        XTypeGroup(label: l.linuxImageFileType, extensions: ['img']),
-        XTypeGroup(label: l.allFiles),
-      ],
-    );
-    return file?.path;
-  } catch (_) {
-    return null;
-  }
+  final file = await openFile(
+    acceptedTypeGroups: [
+      XTypeGroup(label: l.linuxImageFileType, extensions: ['img']),
+      XTypeGroup(label: l.allFiles),
+    ],
+  );
+  return file?.path;
 }
 
 /// The translated title of every error code the engine sends (see
@@ -604,15 +617,6 @@ ErrorEvent errorEventOf(Object error) => error is EngineException
     ? error.event
     : ErrorEvent(code: 'internal', message: '$error');
 
-/// Text for an error caught from a one-shot engine call: its title and
-/// hint (the English message is left to "Details").
-String describeError(AppLocalizations l, Object error) {
-  final e = errorEventOf(error);
-  final hint = errorHint(l, e);
-  final title = errorTitle(l, e);
-  return hint == null || hint.isEmpty ? title : '$title\n$hint';
-}
-
 /// An expandable "Details" holding the engine's English message.
 class ErrorDetails extends StatelessWidget {
   final String text;
@@ -648,15 +652,17 @@ String logFolderOf(String path) {
   return path.substring(0, root ? i + 1 : i);
 }
 
-/// Opens [dir] in the computer's file browser. Replaceable in tests.
+/// Opens [dir] in the computer's file browser. Throws when that fails: call
+/// it through [tryOrSay]. Replaceable in tests.
 Future<void> Function(String dir) openFolder = _openFolderWithLauncher;
 
-Future<void> _openFolderWithLauncher(String dir) async {
-  try {
-    await launchUrl(Uri.directory(dir));
-  } catch (_) {
-    // Nothing to open it with: the path is still shown to copy.
-  }
+Future<void> _openFolderWithLauncher(String dir) => _launch(Uri.directory(dir));
+
+/// Opens a web page in the browser, otherwise like [openFolder].
+Future<void> Function(Uri link) openLink = _launch;
+
+Future<void> _launch(Uri uri) async {
+  if (!await launchUrl(uri)) throw StateError('nothing opens $uri');
 }
 
 /// "Log: `path`", for the log file the engine wrote for a run. The path is
@@ -706,11 +712,13 @@ class OpenLogFolderButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
+    final dir = logFolderOf(path);
     return TextButton.icon(
       key: const ValueKey('open-log-folder'),
       icon: const Icon(Icons.folder_open, size: 18),
       label: Text(l.openLogFolder),
-      onPressed: () => openFolder(logFolderOf(path)),
+      onPressed: () =>
+          tryOrSay(context, l.openFailed(dir), () => openFolder(dir)),
     );
   }
 }
@@ -748,7 +756,7 @@ class ErrorNotice extends StatelessWidget {
     final heading = title ?? own;
     final hint = errorHint(l, error);
     final details = errorDetails(error);
-    final shown = details == own || error.local ? null : details;
+    final shown = details == own ? null : details;
     final logPath = run?.logPath;
     return Notice(
       icon: icon,
@@ -775,7 +783,8 @@ class ErrorNotice extends StatelessWidget {
         children: [
           ?action,
           if (logPath != null) OpenLogFolderButton(logPath),
-          CopyDetailsButton(run: run),
+          // A one-shot call has no run: the error itself is copied.
+          CopyDetailsButton(run: run ?? (RunState()..apply(error))),
         ],
       ),
     );
@@ -797,8 +806,14 @@ class CopyDetailsButton extends StatelessWidget {
       onPressed: () async {
         final text = context.read<AppState>().diagnostics(run);
         final messenger = ScaffoldMessenger.maybeOf(context);
-        await Clipboard.setData(ClipboardData(text: text));
-        messenger?.showSnackBar(SnackBar(content: Text(l.detailsCopied)));
+        var said = l.detailsCopied;
+        try {
+          await Clipboard.setData(ClipboardData(text: text));
+        } catch (_) {
+          // On Windows another program can hold the clipboard.
+          said = l.copyFailed;
+        }
+        messenger?.showSnackBar(SnackBar(content: Text(said)));
       },
     );
   }
@@ -891,7 +906,12 @@ String spaceProblemText(
 }) => switch (reason) {
   'fat32' => l.spaceFat32,
   'probe_failed' => l.spaceProbeFailed,
-  _ => l.spaceBody(formatBytes(need), formatBytes(free), drive),
+  // A full drive has 0 bytes free, which is not "unknown".
+  _ => l.spaceBody(
+    formatBytes(need),
+    free > 0 ? formatBytes(free) : '0 B',
+    drive,
+  ),
 };
 
 /// macOS on Apple silicon asks before a new USB accessory may connect, and

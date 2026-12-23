@@ -305,6 +305,24 @@ void main() {
       expect(find.text('rg-cube.tar'), findsOneWidget);
     });
 
+    testWidgets('a picker that cannot be opened says so', (tester) async {
+      pickPackFiles = (_) async => throw StateError('no picker');
+      pickDirectory = () async => throw StateError('no picker');
+      final (state, _) = await toBuildStep(tester, workspace: '/ws');
+      final en = lookupAppLocalizations(const Locale('en'));
+      await tap(tester, key('source-files'));
+      expect(find.text(en.pickerFailed), findsOneWidget);
+      expect(state.imageSource, ImageSource.download);
+      ScaffoldMessenger.of(
+        tester.element(key('change-folder')),
+      ).removeCurrentSnackBar();
+      await tester.pumpAndSettle();
+      expect(find.text(en.pickerFailed), findsNothing);
+      await tap(tester, key('change-folder'));
+      expect(find.text(en.pickerFailed), findsOneWidget);
+      expect(state.workspace, '/ws');
+    });
+
     testWidgets('cancelling the file picker keeps downloading', (tester) async {
       pickPackFiles = (_) async => const [];
       final (state, _) = await toBuildStep(tester, workspace: '/ws');

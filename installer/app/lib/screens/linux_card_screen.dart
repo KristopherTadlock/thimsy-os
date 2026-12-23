@@ -60,7 +60,11 @@ class _LinuxCardScreenState extends State<LinuxCardScreen> {
   }
 
   Future<void> _pickFolder(void Function(String) set) async {
-    final dir = await pickDirectory();
+    final dir = await tryOrSay(
+      context,
+      AppLocalizations.of(context).pickerFailed,
+      pickDirectory,
+    );
     if (dir != null) set(dir);
   }
 
@@ -228,7 +232,11 @@ class _LinuxCardScreenState extends State<LinuxCardScreen> {
               onPressed: busy
                   ? null
                   : () async {
-                      final path = await pickImageFile(l);
+                      final path = await tryOrSay(
+                        context,
+                        l.pickerFailed,
+                        () => pickImageFile(l),
+                      );
                       if (path != null) s.setCardImage(path);
                     },
               child: Text(l.linuxChooseImage),
@@ -342,7 +350,7 @@ class _LinuxCardScreenState extends State<LinuxCardScreen> {
           label: Text(l.linuxWriteCard),
         ),
         const SizedBox(height: 12),
-        RunView(card, showUnsupportedHost: true),
+        RunView(card),
         if (card.ok && !s.cardRunDry) ...[
           const SizedBox(height: 12),
           Notice(
@@ -451,7 +459,6 @@ class _LinuxCardScreenState extends State<LinuxCardScreen> {
         const SizedBox(height: 12),
         RunView(
           storage,
-          showUnsupportedHost: true,
           errorExtra: (e) =>
               e.code == 'cancelled' ? l.linuxStorageCancelled : null,
         ),
