@@ -645,6 +645,15 @@ TEST_F(FileJob, BackupToAnotherDriveIsFlushedBeforeTheOriginalGoes) {
   EXPECT_EQ("AAAA", get(src + "/a.sav"));   // the backup failed: nothing deleted
   EXPECT_EQ(3, countFiles(src));
   EXPECT_FALSE(exists(bak + "/emu/a.sav"));
+  // The same move with a drive that flushes: the original is in the backup, whole, and gone from its folder.
+  const Result ok = run({p}, testHooks());
+  EXPECT_TRUE(ok.committed);
+  EXPECT_FALSE(ok.incomplete);
+  EXPECT_EQ(1u, ok.conflicts.size());
+  EXPECT_EQ("AAAA", get(bak + "/emu/a.sav"));
+  EXPECT_EQ("card's", get(card + "/a.sav"));
+  EXPECT_FALSE(exists(src));
+  unlink((bak + "/emu/a.sav").c_str());
   rmdir((bak + "/emu").c_str());
   rmdir(bak.c_str());
 }
@@ -1539,4 +1548,168 @@ TEST_F(EmuMove, AnEmulatorLeftOutMakesNoFoldersOnTheCard) {
   EXPECT_TRUE(r.committed);
   EXPECT_FALSE(exists(root + "/card/emulator_config/big"));
   EXPECT_TRUE(isDir(big + "/empty"));
+}
+
+// ---- what the menus' own jobs add: a merge that fails, an overwrite, links, merged files, room kept ----
+
+// A merge of the newest files that ends badly after it replaced a file: what it added to the card goes,
+// the newer file does not (the card would be left with neither), and the one it replaced is in the backup.
+TEST_F(FileJob, AFailedMergeNeverTakesAwayAFileItReplaced) {
+  for (const bool pointing : {true, false}) {   // the program is not pointed at it; a later file does not copy
+    put(card + "/a.sav", "old");
+    struct timespec ts[2] = {{1000, 0}, {1000, 0}};
+    utimensat(AT_FDCWD, (card + "/a.sav").c_str(), ts, 0);
+    Pair p{src, card};
+    p.replaceOlder = true;
+    p.saveReplaced = true;
+    p.relocate = true;
+    p.backup = backup + (pointing ? "1" : "2");
+    p.group = 7;
+    Hooks h = testHooks();
+    h.relocate = [&](int) { return !pointing; };
+    if (!pointing)
+      h.io.write = [](int fd, const void* b, size_t n) -> ssize_t {
+        if (endsWith(fdPath(fd), "/c.cfg.nanocopy")) { errno = EIO; return -1; }
+        return write(fd, b, n);
+      };
+    const Result r = run({p}, h);
+    EXPECT_EQ(pointing, r.committed);
+    EXPECT_EQ(pointing ? 1u : 0u, r.failedGroups.size());
+    EXPECT_EQ(1, r.counters.fail) << pointing;
+    EXPECT_EQ("AAAA", get(card + "/a.sav")) << pointing;
+    EXPECT_EQ("old", get(p.backup + "/a.sav")) << pointing;
+    EXPECT_EQ(1, countFiles(card)) << pointing;   // the ones it added are gone
+    EXPECT_EQ("AAAA", get(src + "/a.sav")) << pointing;
+    EXPECT_EQ(3, countFiles(src)) << pointing;
+  }
+}
+
+// The clash prompt's Overwrite: one file over the card's, its source gone only once the card has it.
+TEST_F(FileJob, AnOverwriteThatFailsKeepsBothFiles) {
+  put(card + "/a.sav", "card's");
+  Pair p{src + "/a.sav", card + "/a.sav"};
+  p.move = true;
+  p.overwrite = true;
+  Hooks h = testHooks();
+  h.io.write = [](int, const void*, size_t) -> ssize_t { errno = EIO; return -1; };
+  const Result bad = run({p}, h);
+  EXPECT_FALSE(bad.committed);
+  EXPECT_EQ(1, bad.counters.fail);
+  EXPECT_EQ("card's", get(card + "/a.sav"));
+  EXPECT_EQ("AAAA", get(src + "/a.sav"));
+  const Result ok = run({p}, testHooks());
+  EXPECT_TRUE(ok.committed);
+  EXPECT_EQ(0, ok.counters.fail);
+  EXPECT_EQ("AAAA", get(card + "/a.sav"));
+  EXPECT_FALSE(exists(src + "/a.sav"));
+  EXPECT_EQ(std::string(10000, 'b'), get(src + "/sub/b.sav"));   // the rest of its folder stays
+}
+
+// A link of the same size in the copy's place holds nothing of the file.
+TEST_F(FileJob, ACopySwappedForALinkAtDeleteKeepsTheSource) {
+  const std::string target = outside + "/b.sav", text(target.size(), 'q');
+  put(src + "/q.sav", text);
+  Hooks h = testHooks();
+  h.relocate = [&](int) {
+    return unlink((card + "/q.sav").c_str()) == 0 && symlink(target.c_str(), (card + "/q.sav").c_str()) == 0;
+  };
+  const Result r = run({movePair()}, h);
+  EXPECT_TRUE(r.committed);
+  EXPECT_TRUE(r.incomplete);
+  EXPECT_EQ(text, get(src + "/q.sav"));
+  EXPECT_FALSE(exists(src + "/a.sav"));   // the rest went as it should
+}
+
+// ES-DE's lists: merged's data waits in another folder of the job (mergedInto). While it still does, the
+// original is the only file in its place and stays.
+TEST_F(FileJob, AMergedOriginalStaysWhileItsDataWaits) {
+  const std::string stage = root + "/internal/stage";
+  put(stage + "/sub/deeper/c.cfg", "c=1\nd=2\n");
+  Pair p = movePair();
+  p.merged = {"sub/deeper/c.cfg"};
+  p.mergedInto = {root + "/internal/none", stage};
+  const Result waits = run({p}, testHooks());
+  EXPECT_TRUE(waits.committed);
+  EXPECT_TRUE(waits.incomplete);
+  EXPECT_EQ("c=1\n", get(src + "/sub/deeper/c.cfg"));
+  EXPECT_FALSE(exists(src + "/a.sav"));
+  ASSERT_EQ(0, unlink((stage + "/sub/deeper/c.cfg").c_str()));   // it has gone to the card
+  const Result r = run({p}, testHooks());
+  EXPECT_TRUE(r.committed);
+  EXPECT_FALSE(r.incomplete);
+  EXPECT_FALSE(exists(src));
+}
+
+// A folder its program has no setting for (linkTo): a link to the card takes its place, and its files are
+// on the card or in the backup.
+TEST_F(FileJob, ALinkToTheCardTakesTheFoldersPlace) {
+  put(card + "/a.sav", "card's");
+  Pair p = movePair();
+  p.linkTo = card;
+  std::vector<std::string> labelled;
+  Hooks h = testHooks();
+  h.restorecon = [&](const std::string& path) { labelled.push_back(path); };
+  const Result r = run({p}, h);
+  EXPECT_TRUE(r.committed);
+  EXPECT_FALSE(r.incomplete);
+  EXPECT_EQ(0, r.counters.fail);
+  char buf[PATH_MAX] = {};
+  ASSERT_GT(readlink(src.c_str(), buf, sizeof(buf) - 1), 0);
+  EXPECT_EQ(card, std::string(buf));
+  EXPECT_EQ(std::vector<std::string>{src}, labelled);
+  EXPECT_EQ("card's", get(src + "/a.sav"));   // through the link
+  EXPECT_EQ(std::string(10000, 'b'), get(src + "/sub/b.sav"));
+  EXPECT_EQ("AAAA", get(backup + "/a.sav"));
+  EXPECT_FALSE(exists(src + ".nanomove"));
+}
+
+TEST_F(FileJob, OneLinkThatFailsPutsTheGroupsFoldersBack) {
+  const std::string two = root + "/internal/two";
+  put(two + "/t.sav", "TT");
+  put(root + "/card/not-a-folder", "x");
+  Pair p = movePair(), q{two, root + "/card/emulator_config/two"};
+  p.linkTo = card;
+  q.move = true;
+  q.group = p.group;
+  q.linkTo = root + "/card/not-a-folder";
+  const Result r = run({p, q}, testHooks());
+  EXPECT_EQ(std::vector<int>{7}, r.failedGroups);
+  EXPECT_TRUE(isDir(src));   // the folder itself, not the link that had taken its place
+  EXPECT_EQ(3, countFiles(src));
+  EXPECT_EQ("TT", get(two + "/t.sav"));
+  EXPECT_FALSE(exists(src + ".nanomove"));
+  EXPECT_EQ(1, countFiles(root + "/card"));   // only the file that was there
+}
+
+// Internal storage keeps the room the system needs (Pair::spare), more than the usual 8 MB.
+TEST_F(FileJob, TheRoomTheSystemNeedsIsKept) {
+  Hooks h = testHooks();
+  h.statvfs = freeSpace(100ull << 20);
+  Pair p = movePair();
+  p.spare = 200ull << 20;
+  const Result none = run({p}, h);
+  EXPECT_FALSE(none.committed);
+  EXPECT_NE(std::string::npos, none.counters.error.find("Not enough space")) << none.counters.error;
+  EXPECT_EQ(3, countFiles(src));
+  p.spare = 50ull << 20;
+  EXPECT_TRUE(run({p}, h).committed);
+}
+
+// The File Explorer's Copy: everything as it was, the source untouched; onto a folder that has the
+// files, a copy or a move replaces none and takes nothing away.
+TEST_F(FileJob, ExplorerCopyAndMoveNeverReplaceAFile) {
+  ASSERT_EQ(0, chmod((src + "/a.sav").c_str(), 0750));
+  ASSERT_EQ(0, symlink((outside + "/secret.conf").c_str(), (src + "/link").c_str()));
+  const auto before = listFiles(src);
+  ASSERT_TRUE(treeCopy(src, root + "/copied"));
+  EXPECT_TRUE(listFiles(src) == before);
+  EXPECT_TRUE(listFiles(root + "/copied") == before);
+  struct stat st;
+  ASSERT_EQ(0, lstat((root + "/copied/a.sav").c_str(), &st));
+  EXPECT_EQ(0750, (int)(st.st_mode & 07777));
+  put(root + "/copied/a.sav", "mine");
+  EXPECT_FALSE(treeCopy(src, root + "/copied"));
+  EXPECT_FALSE(treeMove(src, root + "/copied"));
+  EXPECT_EQ("mine", get(root + "/copied/a.sav"));
+  EXPECT_TRUE(listFiles(src) == before);
 }
