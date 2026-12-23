@@ -1068,7 +1068,7 @@ bool Session::saveKeptReadOnly() {
 }
 
 void Session::coldplug() {
-    for (const std::string& name : sysfs_.blockNames()) handleBlock(name, nullptr);
+    for (const std::string& name : vols_.coldplugOrder(sysfs_.blockNames())) handleBlock(name, nullptr);
 }
 
 bool Session::init() {
@@ -2178,8 +2178,10 @@ void Session::handleRequest(const Request& req, bool wantsAnswer) {
                 result = "error:" + err;
             } else {
                 runVol(acts);
-                const Volume* v = vols_.byId(r.arg);
-                if (v && v->state != VolState::Ejected) result = "error:" + v->error;
+                const auto v = vols_.volumes().find(acts.front().dev);   // the drive itself, not a clone of it
+                if (v != vols_.volumes().end() && v->second.state != VolState::Ejected) {
+                    result = "error:" + v->second.error;
+                }
             }
             break;
         }
@@ -2195,9 +2197,11 @@ void Session::handleRequest(const Request& req, bool wantsAnswer) {
                 result = "error:" + err;
             } else {
                 runVol(acts);
-                const Volume* v = vols_.byId(r.arg);
-                if (!v || v->ownership != Ownership::Nano) {
-                    result = "error:" + (v ? v->error : std::string("the drive went away"));
+                const auto v = vols_.volumes().find(acts.front().dev);   // the drive itself, not a clone of it
+                if (v == vols_.volumes().end()) {
+                    result = "error:the drive went away";
+                } else if (v->second.ownership != Ownership::Nano) {
+                    result = "error:" + v->second.error;
                 } else if (wasKept) {
                     saveKeptReadOnly();  // the earlier "keep read-only" is over
                 }

@@ -76,13 +76,14 @@ def gpt_image(entries) -> bytes:
     return bytes(img)
 
 
-def exfat_image(serial: int, label: str) -> bytes:
+def exfat_image(serial: int, label: str, dirty: bool = False) -> bytes:
     img = bytearray(64 * 512 + 8 * 4096)
     img[0] = 0xEB
     img[3:11] = b"EXFAT   "
     struct.pack_into("<I", img, 88, 64)
     struct.pack_into("<I", img, 96, 4)
     struct.pack_into("<I", img, 100, serial)
+    struct.pack_into("<H", img, 106, 0x0002 if dirty else 0)   # VolumeFlags: VolumeDirty
     img[108] = 9
     img[109] = 3
     img[510:512] = b"\x55\xaa"
@@ -661,7 +662,9 @@ class BootDrivesKeysAndRequests(SessionCase):
         self.assertNotIn("checking mmcblk1p5", self.log())
         self.assertEqual(self.ran("fsck.exfat"), [])
         self.assertIsNone(self.volume("9602-C755"))
-        # Formatted and retyped basic data; D60firstboot writes "change".
+        # Formatted and retyped basic data; D60firstboot writes "change". Marked as not cleanly
+        # unmounted here, so it is checked first (OA-13).
+        r.write("/dev/mmcblk1p5", exfat_image(0x9602C755, "THIMSY", dirty=True))
         r.write("/dev/mmcblk1", gpt_image(CARD1_TABLE + [(5, BASIC_DATA, "games")]))
         self.uevent("change", "mmcblk1p5", "partition", "PARTN=5\nPARTNAME=games\n")
         wait_for(lambda: (self.volume("9602-C755") or {}).get("state") == "mounted", what="games mounted")
@@ -798,6 +801,35 @@ class BootDrivesKeysAndRequests(SessionCase):
         self.set_prop("sys.powerctl", "shutdown,userrequested")
         wait_for(lambda: self.ran("poweroff"), what="poweroff")
         self.assertIn("thimsy-session: poweroff requested", self.r.read("/dev/kmsg"))
+
+
+class TwoClones(SessionCase):
+    """A card and a copy of it, both in: the one attached first is used (OA-64 A54). Its name sorts
+    after its copy's here, and an eject by the id they share still acts on the one in use and
+    answers for it."""
+
+    SLOT3 = "platform/fe000000.mmc/mmc_host/mmc3/mmc3:cccc"
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.disk(cls.SLOT3, "mmcblk3", "SD", [(1, "")])
+        r.write("/dev/mmcblk3", gpt_image([(1, BASIC_DATA, "")]))
+        r.write("/dev/mmcblk3p1", fat32_image(0x1234ABCD, "CARD2"))
+
+    def states(self) -> dict:
+        return {v["dev"]: v["state"] for v in (self.volumes() or {}).get("volumes", [])}
+
+    def test_an_eject_answers_for_the_one_in_use(self):
+        self.uevent("add", "mmcblk3p1", "partition")
+        wait_for(lambda: self.states() == {"/dev/mmcblk3p1": "mounted"}, what="the first card mounted")
+        self.uevent("add", "mmcblk2p1", "partition")
+        wait_for(lambda: self.states() == {"/dev/mmcblk2p1": "duplicate", "/dev/mmcblk3p1": "mounted"},
+                 what="its copy left waiting")
+        self.set_prop("sys.thimsy.session.request", "1:eject:1234-ABCD")
+        wait_for(lambda: self.prop("sys.thimsy.session.done").startswith("1:"), what="the eject answered")
+        self.assertEqual(self.prop("sys.thimsy.session.done"), "1:ok")
+        self.assertEqual(self.states(), {"/dev/mmcblk2p1": "duplicate", "/dev/mmcblk3p1": "ejected"})
+        self.assertEqual(len(self.ran("mount ")), 1)
 
 
 class LateEmmc(SessionCase):
