@@ -198,6 +198,50 @@ class CommittedRecipes(unittest.TestCase):
         self.assertIn("ui-console/LICENSES", m["MUPEN64PLUS_LICENSE_FILES"].split())
         self.assertIn("ui-console/LICENSES", h)
 
+    def test_every_pinned_core_has_its_build_files_recorded(self):
+        # lint_packages.py holds each recipe to package/libretro/build-files.tsv; this keeps the file
+        # itself whole: one line per pinned core, at the recipe's commit.
+        known = lp.read_build_files(LINUX / lp.CORE_BUILD_FILES)
+        pinned = {}
+        for d in lp.package_dirs(LINUX):
+            if d.name.startswith("libretro-"):
+                r = lp.Recipe(d / (d.name + ".mk"))
+                v = r.vars[lp.prefix_of(d.name) + "_VERSION"]
+                if v != "TODO":
+                    pinned[lp.core_name(d.name, r)] = v
+        self.assertEqual({c: k[0] for c, k in known.items()}, pinned)
+
+    def test_mgba_and_bsnes_build_as_libretro_builds_them(self):
+        m = lp.Recipe(LINUX / "package/libretro-mgba/libretro-mgba.mk")
+        self.assertEqual(m.evals, ["libretro-cmake-core-package"])
+        self.assertEqual(m.vars["LIBRETRO_MGBA_CONF_OPTS"], "-DLIBMGBA_ONLY=ON -DBUILD_LIBRETRO=ON")
+        b = lp.Recipe(LINUX / "package/libretro-bsnes/libretro-bsnes.mk").vars
+        self.assertEqual(b["LIBRETRO_BSNES_MAKEFILE"], "GNUmakefile")
+        # nall's compiler is the build machine's g++ unless its own variable names another.
+        self.assertIn('compiler="$(TARGET_CXX)"', b["LIBRETRO_BSNES_MAKE_OPTS"])
+        # No OpenMP in Buildroot's toolchain (nor in Android's core): off, and off the link line.
+        self.assertIn("openmp=false", b["LIBRETRO_BSNES_MAKE_OPTS"])
+        patch, = (LINUX / "gpl/patches/libretro-bsnes").glob("*.patch")
+        text = patch.read_text(encoding="utf-8")
+        self.assertEqual([("-lgomp" in line) for line in re.findall(r"(?m)^[-+]\t.*", text)], [True, False])
+
+    def test_sameboy_gets_its_prebuilt_boot_roms(self):
+        """CU-FIRST-IMAGE-9: with BOOTROMS_DIR unset its Makefile looks for /agb_boot.bin and stops."""
+        s = lp.Recipe(LINUX / "package/libretro-sameboy/libretro-sameboy.mk").vars
+        self.assertIn('BOOTROMS_DIR="$(@D)/BootROMs/prebuilt"', s["LIBRETRO_SAMEBOY_MAKE_OPTS"])
+        # The core is linked beside libretro/, not in it.
+        self.assertEqual((s["LIBRETRO_SAMEBOY_SUBDIR"], s["LIBRETRO_SAMEBOY_SO"]),
+                         ("libretro", "../sameboy_libretro.so"))
+        # hexdump, which makes C of them, is in the build container.
+        build = (LINUX / "build.sh").read_text(encoding="utf-8")
+        self.assertRegex(build, r"apt-get -qq install -y[^>]*\bbsdextrautils\b")
+
+    def test_picodrive_opens_mp3_through_the_vfs(self):
+        """CU-FIRST-IMAGE-9: Buildroot's large-file flags made dr_mp3 put a FILE in an RFILE."""
+        patch, = (LINUX / "gpl/patches/libretro-picodrive").glob("*.patch")
+        text = patch.read_text(encoding="utf-8")
+        self.assertIn("\n+#if defined(WEBOS) || defined(USE_LIBRETRO_VFS)\n #define fopen64 fopen\n", text)
+
     def test_bsnes_and_sameboy_come_from_androids_sources(self):
         # BUILD-3: libretro-super's Android recipe builds bsnes from libretro/bsnes-libretro, and
         # the buildbot's SameBoy names a commit of LIJI32/SameBoy's libretro branch.
@@ -505,7 +549,12 @@ class CommittedRecipes(unittest.TestCase):
             self.assertNotIn(",", recipe.vars["THIMSY_FFMPEG_" + name], name)
         for dep in ("libdrm", "libudev"):
             self.assertIn(dep, recipe.vars["THIMSY_FFMPEG_DEPENDENCIES"].split())
-        patch = recipe.vars["THIMSY_FFMPEG_PATCH"]
+        # CU-FIRST-IMAGE-9: not _PATCH, which takes no fuzz; the hook applies it.
+        self.assertNotIn("THIMSY_FFMPEG_PATCH", recipe.vars)
+        self.assertEqual(recipe.vars["THIMSY_FFMPEG_EXTRA_DOWNLOADS"], "$(THIMSY_FFMPEG_REQUEST_PATCH)")
+        self.assertIn("THIMSY_FFMPEG_POST_PATCH_HOOKS += THIMSY_FFMPEG_APPLY_REQUEST_PATCH", text)
+        self.assertRegex(text, r"\tpatch -d \$\(@D\) -p1 -F2 ")
+        patch = recipe.vars["THIMSY_FFMPEG_REQUEST_PATCH"]
         # The exact recorded commit, not any 40 hex digits: a patch from
         # another ROCKNIX commit is a different patch.
         self.assertEqual(patch, "https://raw.githubusercontent.com/ROCKNIX/distribution/"
@@ -515,11 +564,149 @@ class CommittedRecipes(unittest.TestCase):
         self.assertIn("depends on !BR2_PACKAGE_FFMPEG", cfg)
         self.assertIn("depends on BR2_PACKAGE_HAS_LIBUDEV", cfg)
         self.assertIn("config BR2_PACKAGE_THIMSY_FFMPEG_TOOLS", cfg)
-        # Pending until the first download names the tarball and the patch.
-        self.assertTrue([w for w in self.report.pending if w.startswith("thimsy-ffmpeg:")])
+        self.assertFalse([w for w in self.report.pending if w.startswith("thimsy-ffmpeg:")])
         hashes = (d / "thimsy-ffmpeg.hash").read_text(encoding="utf-8")
         for f in ("ffmpeg-9.0.tar.xz", "0001-v4l2-request.patch", "LICENSE.md", "COPYING.LGPLv2.1"):
             self.assertIn(f, hashes)
+
+    def test_the_first_builds_faults_stay_fixed(self):
+        """CU-FIRST-IMAGE-9: each of these stopped the package's first build."""
+        def var(pkg, name):
+            return lp.Recipe(LINUX / "package" / pkg / (pkg + ".mk")).vars[lp.prefix_of(pkg) + "_" + name].split()
+        # ScummVM's configure stops at an option it does not know; there is no --enable-opengl.
+        self.assertNotIn("--enable-opengl", var("scummvm", "CONF_OPTS"))
+        self.assertIn("--opengl-mode=gles2", var("scummvm", "CONF_OPTS"))
+        # "install -s" is the build machine's strip.
+        self.assertIn("INSTALL_STRIP_FLAG=", var("mupen64plus", "MAKE_OPTS"))
+        # The toolchain file hides the source's own CMake modules.
+        for pkg in ("thimsy-gptokeyb", "thimsy-gptokeyb2"):
+            self.assertIn("-DLIBEVDEV_DIR=$(@D)/cmake/modules", var(pkg, "CONF_OPTS"))
+        # RetroArch's configure takes --enable-glslang as the system's glslang and stops without it.
+        ra = (LINUX / "package/retroarch/retroarch.mk").read_text(encoding="utf-8")
+        self.assertNotRegex(ra, r"(?m)^\s*--enable-glslang\b")
+        self.assertRegex(ra, r"(?m)^\s*--enable-builtinglslang\b")
+        # Beetle PSX's unix platform links desktop GL, which the image does not have.
+        self.assertIn("GL_LIB=-lGLESv2", var("libretro-mednafen-psx-hw", "MAKE_OPTS"))
+        # SwanStation writes its library at the top of the build: the default name, no folder.
+        self.assertNotIn("LIBRETRO_SWANSTATION_SO",
+                         lp.Recipe(LINUX / "package/libretro-swanstation/libretro-swanstation.mk").vars)
+        # Both stop configuring without these.
+        self.assertIn("libcurl", var("flycast", "DEPENDENCIES"))
+        self.assertEqual(var("flycast", "SUPPORTS_IN_SOURCE_BUILD"), ["NO"])
+        # libinterpose defines open and open64, one name under _FILE_OFFSET_BITS=64.
+        self.assertIn("-U_FILE_OFFSET_BITS", " ".join(var("thimsy-gptokeyb2", "CONF_OPTS")))
+        # gptokeyb2 needs libinterpose.so: its run path is where both are installed, not the build folder.
+        self.assertIn("-DCMAKE_BUILD_WITH_INSTALL_RPATH=ON", var("thimsy-gptokeyb2", "CONF_OPTS"))
+        self.assertIn("-DCMAKE_INSTALL_RPATH=/usr/lib/thimsy/portmaster", var("thimsy-gptokeyb2", "CONF_OPTS"))
+        self.assertLessEqual({"thimsy-sdl3", "thimsy-sdl3-ttf"}, set(var("ppsspp", "DEPENDENCIES")))
+        self.assertNotIn("thimsy-sdl2", var("ppsspp", "DEPENDENCIES"))
+
+    def test_no_patch_is_applied_twice(self):
+        """CU-FIRST-IMAGE-9: Buildroot applies BR2_GLOBAL_PATCH_DIR's <package>/ and <package>/<version>/
+        itself, and apply-patches.sh stops at a patch it has applied: a recipe with a hook for the same
+        folder never gets past its patch step (thimsy-cog's first build)."""
+        patches = LINUX / "gpl" / "patches"
+        for mk in sorted(LINUX.glob("*/package/*/*.mk")) + sorted(LINUX.glob("package/*/*.mk")):
+            if "$(APPLY_PATCHES)" in mk.read_text(encoding="utf-8"):
+                self.assertFalse((patches / mk.parent.name).is_dir(), mk.parent.name)
+
+    def test_gnu_patch_takes_every_hunk(self):
+        """CU-FIRST-IMAGE-9: Buildroot applies patches with GNU patch and no fuzz. That reads a hunk with
+        fewer lines of context after its change than before as one at the end of the file, where git does
+        not mind; nine hunks of Cog's tabs patch, edited by hand, were refused. Only a file's last hunk
+        can be there, and only one that starts at line 1 can have less context before."""
+        seen = 0
+        for patch in sorted(LINUX.glob("gpl/patches/**/*.patch")) + sorted(LINUX.glob("package/**/*.patch")):
+            lines = patch.read_text(encoding="utf-8", errors="replace").split("\n")
+            hunks, i = [], 0        # (line, file's number, old start, context before, context after)
+            files = 0
+            while i < len(lines):
+                files += lines[i].startswith("--- ") and lines[i + 1].startswith("+++ ")
+                m = re.match(r"@@ -(\d+)(?:,(\d+))? \+\d+(?:,(\d+))? @@", lines[i])
+                i += 1
+                if not m:
+                    continue
+                at, body = i, []
+                old, new = int(m[2] or 1), int(m[3] or 1)
+                while old > 0 or new > 0:
+                    c = lines[i][:1] or " "
+                    old -= c in " -"
+                    new -= c in " +"
+                    body += [c] if c != "\\" else []
+                    i += 1
+                text = "".join(body)
+                hunks.append((at, files, int(m[1]), len(text) - len(text.lstrip(" ")), len(text) - len(text.rstrip(" "))))
+            for n, (at, f, start, before, after) in enumerate(hunks):
+                seen += 1
+                where = "%s:%d" % (patch.relative_to(LINUX), at)
+                if after < before:
+                    self.assertTrue(n + 1 == len(hunks) or hunks[n + 1][1] != f, where)
+                if before < after:
+                    self.assertLessEqual(start, 1, where)
+        self.assertGreater(seen, 50)
+
+    def test_the_browsers_gstreamer_has_libavfilter(self):
+        # gst-libav 1.24's meson.build requires it, and thimsy-ffmpeg leaves it out otherwise.
+        mk = (LINUX / "gpl/package/thimsy-ffmpeg/thimsy-ffmpeg.mk").read_text(encoding="utf-8")
+        branch = mk.split("else ifeq ($(BR2_PACKAGE_THIMSY_GST1_LIBAV),y)", 1)[1].split("\nelse", 1)[0]
+        self.assertIn("--enable-avfilter", branch)
+        # FFmpeg 9.0 (libavcodec 63) has no V308, V408 or V410.
+        self.assertIn("THIMSY_FFMPEG_VERSION = 9.0\n", mk)
+        patch, = (LINUX / "gpl/patches/thimsy-gst1-libav").glob("*.patch")
+        self.assertIn("+#if LIBAVCODEC_VERSION_MAJOR < 63\n", patch.read_text(encoding="utf-8"))
+
+    def test_the_browser_selects_what_its_options_need(self):
+        # CU-FIRST-IMAGE-9: USE_GSTREAMER_GL stops configure without GStreamer's GL library, and libsoup
+        # without its TLS module builds a browser that loads no https page.
+        pkg = LINUX / "gpl/package/thimsy-wpewebkit"
+        self.assertIn("-DUSE_GSTREAMER_GL=ON", (pkg / "thimsy-wpewebkit.mk").read_text(encoding="utf-8"))
+        cfg = (pkg / "Config.in").read_text(encoding="utf-8")
+        for sym in ("GST1_PLUGINS_BASE_LIB_OPENGL", "LIBSOUP3_SSL"):
+            self.assertRegex(cfg, r"(?m)^\tselect BR2_PACKAGE_" + sym + r"\b")
+
+    def test_no_core_or_emulator_needs_its_own_parts_as_libraries(self):
+        """CU-FIRST-IMAGE-9: Buildroot's cmake-package builds shared libraries. SwanStation's first
+        build needed libcore.so and five more that nothing installs, so it could never load."""
+        macro = (LINUX / "package/libretro/libretro.mk").read_text(encoding="utf-8")
+        body = macro.split("define inner-libretro-cmake-core-package", 1)[1].split("\nendef\n\n", 1)[0]
+        self.assertIn("$(2)_CONF_OPTS += -DBUILD_SHARED_LIBS=OFF", body)
+        install = macro.split("define libretro-install-core", 1)[1].split("endef", 1)[0]
+        self.assertIn("(NEEDED)", install)
+        self.assertIn("exit 1", install)
+        for pkg in ("ppsspp", "flycast"):
+            opts = lp.Recipe(LINUX / "package" / pkg / (pkg + ".mk")).vars[pkg.upper() + "_CONF_OPTS"].split()
+            self.assertIn("-DBUILD_SHARED_LIBS=OFF", opts, pkg)
+
+    def test_ppsspp_leaves_the_context_and_the_swap_to_sdl(self):
+        # Its own EGL code takes X11 or Wayland windows only, and Thimsy's SDL turns and hooks the
+        # picture in SDL's swap (CU-FIRST-IMAGE-10).
+        opts = lp.Recipe(LINUX / "package/ppsspp/ppsspp.mk").vars["PPSSPP_CONF_OPTS"].split()
+        self.assertIn("-DUSING_EGL=OFF", opts)
+        self.assertIn("-DUSING_FBDEV=ON", opts)
+        self.assertIn("-DUSING_GLES2=ON", opts)
+
+    def test_melondsds_fetches_nothing_while_it_configures(self):
+        """CU-FIRST-IMAGE-9: every source its CMake would clone is a hashed download at a full commit."""
+        r = lp.Recipe(LINUX / "package/libretro-melondsds/libretro-melondsds.mk").vars
+        deps = [d.split("=") for d in r["LIBRETRO_MELONDSDS_DEPS"].split()]
+        # cmake/FetchDependencies.cmake's fetch_dependency lines at the pin, in FetchContent's lower case.
+        self.assertEqual({d[0] for d in deps},
+                         {"melonds", "libretro-common", "embed-binaries", "glm", "libslirp", "pntr", "fmt",
+                          "yamc", "span-lite", "date", "zlib"})
+        hashes = (LINUX / "package/libretro-melondsds/libretro-melondsds.hash").read_text(encoding="utf-8")
+        for name, repo, commit in deps:
+            self.assertRegex(commit, r"\A[0-9a-f]{40}\Z", name)
+            self.assertRegex(repo, r"\A[^/]+/[^/]+\Z", name)
+            self.assertIn("  %s-%s.tar.gz\n" % (name, commit), hashes)
+        opts = r["LIBRETRO_MELONDSDS_CONF_OPTS"].split()
+        for opt in ("-DFETCHCONTENT_BASE_DIR=$(@D)/thimsy-deps", "-DFETCHCONTENT_FULLY_DISCONNECTED=ON"):
+            self.assertIn(opt, opts)
+        self.assertEqual(r["LIBRETRO_MELONDSDS_SUPPORTS_IN_SOURCE_BUILD"], "NO")
+
+    def test_spirv_cross_builds_outside_its_source_folder(self):
+        """CU-FIRST-IMAGE-9: its CMakeLists.txt stops an in-source build, Buildroot's default."""
+        v = lp.Recipe(LINUX / "package/spirv-cross/spirv-cross.mk").vars
+        self.assertEqual(v["SPIRV_CROSS_SUPPORTS_IN_SOURCE_BUILD"], "NO")
 
     def test_a_package_that_selects_bash_selects_its_visibility_symbol(self):
         # Buildroot's bash depends on BR2_PACKAGE_BUSYBOX_SHOW_OTHERS (package/bash/Config.in), which
@@ -625,7 +812,7 @@ class CommittedRecipes(unittest.TestCase):
         self.assertRegex((LINUX / "configs/fragments/userland.fragment").read_text(encoding="utf-8"),
                          r"(?m)^BR2_PACKAGE_LIBCURL_OPENSSL=y$")
         fonts = (LINUX / "package/thimsy-fonts/thimsy-fonts.mk").read_text(encoding="utf-8")
-        folder = re.search(r"(?m)^THIMSY_FONTS_DIR = (\S+)$", fonts).group(1)
+        folder = re.search(r"(?m)^THIMSY_FONTS_INSTALL_DIR = (\S+)$", fonts).group(1)
         self.assertIn(",NotoSansCJK-Regular.ttc)", fonts)
         self.assertIn("-DSEEDLESS_CJK_FONT=%s/NotoSansCJK-Regular.ttc" % folder, r["SEEDLESSDS_CONF_OPTS"].split())
         frag = (LINUX / "configs/fragments/features/seedlessds.fragment").read_text(encoding="utf-8")
@@ -812,6 +999,15 @@ class ScratchLint(unittest.TestCase):
         self.assertIn("THIMSY_BAR_SITE is not set", errors)
         self.assertIn("THIMSY_BAR_LICENSE_FILES is not set", errors)
         self.assertIn("FOO_SITE is not THIMSY_BAR_...", errors)
+
+    def test_a_name_buildroot_sets_itself_is_an_error(self):
+        # thimsy-fonts and retroarch-joypad-autoconfig kept their install folder in <PKG>_DIR, which
+        # Buildroot sets to the build folder: both installed under it and the first build stopped.
+        self.add("thimsy-bar", mk=self.MK.format(name="thimsy-bar", P="THIMSY_BAR").replace(
+            "$(eval", "THIMSY_BAR_DIR = /usr/share/bar\nTHIMSY_BAR_INSTALL_DIR = /usr/share/bar\n\n$(eval"))
+        errors = self.lint().errors
+        self.assertEqual(len([e for e in errors if "is Buildroot's own" in e]), 1, errors)
+        self.assertIn("THIMSY_BAR_DIR is Buildroot's own", "\n".join(errors))
 
     def test_an_included_makefile_is_an_error(self):
         # BUILD-14 review: generic-package takes the package's name and folder from the last
@@ -1024,6 +1220,53 @@ class ScratchLint(unittest.TestCase):
         self.add("libretro-snes9x", mk=git_mk,
                  hash_text="sha256  %s  libretro-snes9x-%s-git4.tar.gz\n" % ("2" * 64, full))
         self.assertEqual(self.lint().errors, [])
+
+    def with_build_files(self, line, mk):
+        """The errors of a snes9x recipe MK beside a build-files.tsv holding LINE."""
+        full = "c" * 40
+        self.write("mods/retroarch-cores.src.lock",
+                   "snes9x  https://github.com/libretro/snes9x  %s  s@0\n" % full)
+        self.write("linux/package/libretro/build-files.tsv", "# x\n" + line.replace("COMMIT", full))
+        self.add("libretro-snes9x", mk=mk,
+                 hash_text="# sha256  <hash>  libretro-snes9x-%s.tar.gz\n" % full)
+        return self.lint().errors
+
+    def test_a_makefile_the_pinned_commit_lacks(self):
+        # bsnes: the recipe ran Makefile where the source has only GNUmakefile.
+        mk = self.core_mk("c" * 40).replace("_LICENSE =", "_SUBDIR = bsnes\nLIBRETRO_SNES9X_LICENSE =", 1)
+        line = "snes9x\tCOMMIT\tbsnes\tGNUmakefile\tLICENSE\n"
+        self.assertEqual(self.with_build_files(line, mk), [
+            "package/libretro-snes9x/libretro-snes9x.mk: bsnes has no Makefile at %s (it has: GNUmakefile)" % ("c" * 40)])
+        named = mk.replace("_LICENSE =", "_MAKEFILE = GNUmakefile\nLIBRETRO_SNES9X_LICENSE =", 1)
+        self.assertEqual(self.with_build_files(line, named), [])
+
+    def test_a_core_that_moved_to_cmake(self):
+        # mGBA: Makefile.libretro is gone from the pinned commit, CMakeLists.txt is there.
+        mk = self.core_mk("c" * 40).replace("_LICENSE =", "_MAKEFILE = Makefile.libretro\nLIBRETRO_SNES9X_LICENSE =", 1)
+        line = "snes9x\tCOMMIT\t.\tCMakeLists.txt\tLICENSE\n"
+        self.assertIn(". has no Makefile.libretro at", "\n".join(self.with_build_files(line, mk)))
+        cmake = self.core_mk("c" * 40).replace("$(libretro-core-package)", "$(libretro-cmake-core-package)")
+        self.assertEqual(self.with_build_files(line, cmake), [])
+        # And the other way round: a CMake recipe of a source with a makefile only.
+        self.assertIn(". has no CMakeLists.txt at",
+                      "\n".join(self.with_build_files(line.replace("CMakeLists.txt", "Makefile"), cmake)))
+
+    def test_a_folder_the_pinned_commit_lacks(self):
+        # FBNeo: the pin was a commit of upstream's, which has no libretro folder.
+        mk = self.core_mk("c" * 40).replace("_LICENSE =", "_SUBDIR = src/burner/libretro\nLIBRETRO_SNES9X_LICENSE =", 1)
+        self.assertIn("src/burner/libretro has no Makefile at %s (it has: no build file)" % ("c" * 40), "\n".join(
+            self.with_build_files("snes9x\tCOMMIT\tsrc/burner/libretro\t-\tLICENSE\n", mk)))
+
+    def test_a_moved_pin_needs_its_build_files_read_again(self):
+        mk = self.core_mk("c" * 40)
+        self.assertIn("run tools/core_build_files.py", "\n".join(
+            self.with_build_files("snes9x\t%s\t.\tMakefile\tLICENSE\n" % ("d" * 40), mk)))
+        self.assertIn("core snes9x has no line in package/libretro/build-files.tsv", "\n".join(
+            self.with_build_files("mgba\tCOMMIT\t.\tMakefile\tLICENSE\n", mk)))
+
+    def test_a_licence_file_the_pinned_commit_lacks(self):
+        self.assertEqual(self.with_build_files("snes9x\tCOMMIT\t.\tMakefile\t-\n", self.core_mk("c" * 40)), [
+            "package/libretro-snes9x/libretro-snes9x.mk: licence file LICENSE is not in the source at %s" % ("c" * 40)])
 
     def melondsds_mk(self, version):
         return textwrap.dedent("""\

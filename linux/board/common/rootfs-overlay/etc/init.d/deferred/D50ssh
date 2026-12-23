@@ -8,7 +8,12 @@
 # (ro.thimsy.build.type=dev), off in release images until the user turns it
 # on (decision OA-3). Root logs in with a password or with a key in
 # /root/.ssh/authorized_keys (S00base binds root's home from the data
-# partition). The password is "thimsy" until the user sets another:
+# partition). In dev images the password is "thimsy" until the user sets
+# another; release images have no default password: with only a key set the
+# password is locked, and with neither a password nor a key of the user's own
+# SSH does not start (CU-PARITY-14-1, CU-FIRST-IMAGE-8). Taken away while SSH
+# runs, the password is locked and the listener stays, so that the next one set
+# works at once: nobody can log in until then.
 # thimsy-ssh-passwd (and later Nano) writes its crypt(3) hash, never the
 # text, to /storage/.config/thimsy/ssh/root.hash (0600). While SSH runs,
 # /etc/shadow is a copy of the root's with that hash for root, bound over
@@ -45,12 +50,14 @@ KEY=$SSH_DIR/dropbear_ed25519_host_key
 HASH_FILE=$SSH_DIR/root.hash
 RUN_DIR=$R/run/thimsy/ssh
 SHADOW=$RUN_DIR/shadow
+KEYS_HOME=$THIMSY_CONFIG/home
 PIDFILE=$RUN_DIR/tcpsvd.pid
 LOCK=$R/run/thimsy/ssh.lock
 GATE=$R/usr/libexec/thimsy/ssh-gate
 TCPSVD_NAME=${TCPSVD##*/}
 # crypt(3) SHA-512 of "thimsy" (salt "ThimsyDefault"; linux/tests/test_rcs.py
-# checks it). The password is public; the hash keeps the text off the disk.
+# checks it), for dev images only. The password is public; the hash keeps the
+# text off the disk.
 DEFAULT_HASH='$6$ThimsyDefault$HvvFMeHJl6X.ngQJ2.fYnAJiy/MIecv8PGnn/4p.5aAHxhy.QBMOSlNQaDhaRzchIaXO1YtP4D5fKhrMHDNcN.'
 
 # pid_is PID NAME: true when PID runs and is NAME (its /proc/PID/comm).
@@ -138,10 +145,18 @@ valid_hash() {
 	return 0
 }
 
-# root_hash: HASH_OUT is root's hash: the user's, else the default. A hash
-# file that is a link or is not a hash locks the password (keys still work).
+# is_dev: true in a dev image (no build.props: release).
+is_dev() {
+	thimsy_build_prop ro.thimsy.build.type release
+	[ "$BUILD_PROP_OUT" = dev ]
+}
+
+# root_hash: HASH_OUT is root's hash: the user's, else the default in dev
+# images and a locked password in release images. A hash file that is a link
+# or is not a hash locks the password (keys still work).
 root_hash() {
-	HASH_OUT=$DEFAULT_HASH
+	HASH_OUT='*'
+	is_dev && HASH_OUT=$DEFAULT_HASH
 	if [ -L "$HASH_FILE" ]; then
 		thimsy_warn $TAG "ssh/root.hash is a link: password logins are off"
 		HASH_OUT='*'
@@ -151,6 +166,9 @@ root_hash() {
 	chmod 0600 "$HASH_FILE" 2>/dev/null || :
 	h=
 	IFS= read -r h < "$HASH_FILE" || :
+	if [ "$h" = "$DEFAULT_HASH" ]; then
+		return 0 # the published one: as no file
+	fi
 	if valid_hash "$h"; then
 		HASH_OUT=$h
 		return 0
@@ -159,11 +177,40 @@ root_hash() {
 	HASH_OUT='*'
 }
 
-# write_shadow: $SHADOW is /etc/shadow with root's hash replaced (a root
+# has_key: true when root's authorized_keys on the data partition (bound at
+# /root by S00base) has a key line. The session's Debug module reads it by the
+# same rules (credentialSet).
+has_key() {
+	for _p in "$KEYS_HOME" "$KEYS_HOME/root" "$KEYS_HOME/root/.ssh"; do
+		[ -L "$_p" ] && return 1
+	done
+	_text=$("$READFILE" --max 1048576 "$KEYS_HOME/root/.ssh/authorized_keys" 2>/dev/null) || return 1
+	while read -r _line; do
+		case $_line in
+		'' | '#'*) ;;
+		*) return 0 ;;
+		esac
+	done <<EOF
+$_text
+EOF
+	return 1
+}
+
+# may_run: after root_hash, true when somebody of the user's own can log in:
+# always in dev images, else with a password or a key the user set. The
+# session refuses the switches by the same rule, but it is not the only way
+# here: the boot starts this script by itself.
+may_run() {
+	is_dev && return 0
+	[ "$HASH_OUT" != '*' ] && return 0
+	has_key
+}
+
+# write_shadow: after root_hash, $SHADOW is /etc/shadow with root's hash
+# replaced by HASH_OUT (a root
 # line is added if there is none). Written in place: it may be the file bound
 # over /etc/shadow, which is also what is read here.
 write_shadow() {
-	root_hash
 	out=
 	found=0
 	if [ -r "$R/etc/shadow" ]; then
@@ -263,9 +310,15 @@ start)
 			exit 1
 		}
 	fi
-	apply_shadow || :
 	# Root's home (and its authorized_keys), when SSH was off at boot.
 	"$R/etc/init.d/S00base" home 9>&- || thimsy_warn $TAG "root's home is not bound"
+	root_hash
+	if ! may_run; then
+		thimsy_warn $TAG "no SSH password and no key of the user's own: SSH is off"
+		unbind_shadow || :
+		exit 1
+	fi
+	apply_shadow || :
 	thimsy_persist persist.thimsy.ssh.any_network 0
 	reach=lan
 	[ "$PERSIST_OUT" = 1 ] && reach=any
@@ -300,11 +353,17 @@ stop)
 password)
 	take_lock
 	is_mounted /etc/shadow || exit 0
+	root_hash
 	write_shadow || {
 		thimsy_warn $TAG "could not write $SHADOW"
 		exit 1
 	}
-	thimsy_log $TAG "root's SSH password changed"
+	if may_run; then
+		thimsy_log $TAG "root's SSH password changed"
+	else
+		# thimsy-ssh-passwd --default in a release image with no key.
+		thimsy_warn $TAG "no SSH password and no key of the user's own: nobody can log in until one is set"
+	fi
 	;;
 *)
 	echo "usage: $0 start|stop|password" >&2

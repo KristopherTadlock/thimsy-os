@@ -1185,7 +1185,9 @@ card's `thimsy/` folder (`install.json`) and `lost+found`: `/storage/.config` (s
 pairings, SSH, Nano's state, the swap file, RetroArch's configuration) and `/storage/emulated/0`.
 The games drive is kept, as Android keeps the microSD card (owner question OQ-RESET, answered with
 its recommendation by OA-83). The first-boot tree and the default settings are made again; the flag
-goes last, so a power cut erases again. Nothing is erased while a drive is mounted under `/storage`.
+goes last, so a power cut erases again, and after one full pass even when a name stayed (logged). The
+flag's text is the order's version (`erase-2`); S00base drops another version's, and any order while a
+drive is mounted under `/storage`, and erases nothing then (CU-FIRST-IMAGE-4).
 The row shows with the marker `/usr/share/thimsy/features/factory-reset` (`Cap::FactoryReset`).
 
 ### Shader preload (`ShaderPreload`, SHADER-PKG)
@@ -1615,6 +1617,8 @@ PA-255). Nano's rows keep Android's global `adb_enabled` and `adb_wifi_enabled` 
   read without following a link; `0` otherwise. It is published at the start, after each
   password, and at each look. Nano reads it without waiting and asks for a password first. A
   switch turned on any other way without a credential is turned off again, and SSH is not started.
+  D50ssh holds the same rule itself, since the boot starts it before the session looks, and with
+  only a key it locks the password (init.md, SSH; CU-FIRST-IMAGE-8).
   Dev images keep D50ssh's default: an unset `persist.thimsy.ssh.enabled` is on there, trusted on
   any network, asks nothing, and the credential rule is not enforced.
 - **Wireless Debugging's per-network question.** While Wireless Debugging is on, the module reads

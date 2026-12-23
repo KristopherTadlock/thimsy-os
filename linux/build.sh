@@ -579,6 +579,8 @@ docker run --rm --platform "$PLATFORM" \
     rsync bc git ca-certificates python3 perl patch xz-utils bzip2 gzip libncurses-dev \
     cmake bison flex >/dev/null
   B="/build/buildroot-$BR_VERSION"
+  # hexdump, which makes C of the prebuilt boot ROMs (libretro-sameboy.mk).
+  apt-get -qq install -y --no-install-recommends bsdextrautils >/dev/null
   [ -d "$B" ] || tar -xJf "/dl/buildroot-$BR_VERSION.tar.xz" -C /build
   O="/build/$OUT_NAME"
   [ "$CLEAN" = 0 ] || rm -rf "$O"

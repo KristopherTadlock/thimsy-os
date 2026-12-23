@@ -35,7 +35,6 @@ namespace nanohost {
 namespace {
 
 std::mutex gMu;
-bool gAvailable = true;                  // guarded by gMu
 nanoseam::overlaylayer::Book gBook;      // guarded by gMu
 
 const char* boolText(bool b) { return b ? "true" : "false"; }
@@ -57,11 +56,6 @@ void hideLocked() { overlayEvent("hide", gBook.hide()); }
 
 }  // namespace
 
-void setOverlayLayerAvailable(bool available) {
-    std::lock_guard<std::mutex> lock(gMu);
-    gAvailable = available;
-}
-
 nanoseam::overlaylayer::Book overlayLayerBook() {
     std::lock_guard<std::mutex> lock(gMu);
     return gBook;
@@ -69,7 +63,7 @@ nanoseam::overlaylayer::Book overlayLayerBook() {
 
 void resetOverlayLayerForTest() {
     std::lock_guard<std::mutex> lock(gMu);
-    gAvailable = true;
+    gOverlayLayerAvailable = true;
     gBook = nanoseam::overlaylayer::Book();
 }
 
@@ -78,20 +72,18 @@ void resetOverlayLayerForTest() {
 namespace nanoseam {
 namespace overlaylayer {
 
-using nanohost::gAvailable;
 using nanohost::gBook;
 using nanohost::gMu;
 
-bool available() {
-    std::lock_guard<std::mutex> lock(gMu);
-    return gAvailable;
-}
+bool available() { return nanohost::gOverlayLayerAvailable; }
+
+bool needsComposer() { return false; }   // as Linux
 
 bool create(const Spec& spec, Created* out) {
     if (out == nullptr) return false;
     *out = Created();
     std::lock_guard<std::mutex> lock(gMu);
-    const bool made = gAvailable && gBook.create();
+    const bool made = nanohost::gOverlayLayerAvailable && gBook.create();
     nanohost::overlayEvent("create", made, "\"width\":" + std::to_string(spec.width) +
                                                ",\"height\":" + std::to_string(spec.height));
     if (!made) return false;

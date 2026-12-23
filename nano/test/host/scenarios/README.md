@@ -102,6 +102,8 @@ Nano process whose fields equal the given ones, e.g. `{"ev": "grab", "on": true}
   Linux's (no preview, allowed only while `persist.thimsy.qr.closed` is `graceful`, ready at once).
 - `settings`: `{"values": {"<global|secure|system>:<key>": text}, "unsupported": ["<store>" or
   "<store>:<key>"]}`, the host's settings tables (`FakeSettings.h`), e.g. `"system:show_touches": "1"`.
+- `exit_status`: the status nano-headless must end with, 0 unless the scenario is a start that fails.
+- `overlay_layer`: false makes the fake overlay layer (`FakeOverlayLayer.h`) fail to be made.
 - `touch_viz_nano_draws`: false gives the firmware's answer to `platform/seams/TouchViz.h` (Android's
   framework draws Show Touches and Pointer Location, so Nano does not); true, Linux's, by default.
 - A device's `props`: its `INPUT_PROP_*` numbers (1 is `INPUT_PROP_DIRECT`, a touchscreen).
@@ -202,6 +204,7 @@ The runner talks to `nano-headless` through `/run/thimsy/headless/` (`nano/platf
 | `hud_over_game.jsonl` | parity-08: the `--overlay` instance parked behind a game; a volume step as the session writes it draws a frame on the layer and shows it (not stale), the layer hides about 1.5 s after the last step, a brightness step the same, the game is neither paused nor silenced (`expect_no_event`), and the instance stays parked. The parked bar's frame count, the 30/s cap, banners and the wait are `test/unit/NanoHudPark_test.cpp`'s |
 | `overlay_show_touches.jsonl` | parity-13: Show Touches on before the `--overlay` instance starts, parked from the start: the parked loop reads the setting itself; a finger on the touchscreen (read without a grab) gives a parked frame and the whole layer shown, the lift a hide after the fade; a toast with Show Touches on shares that frame (uncropped), and so does the volume bar |
 | `overlay_pointer_location.jsonl` | parity-13: Pointer Location's bar shows the parked layer with no touch; the Quick Menu raised and closed over it, the next parked pass shows the layer again |
+| `overlay_no_layer.jsonl` | CU-FIRST-IMAGE-6: the `--overlay` instance's layer cannot be made: the process ends (thimsy-stage then starts it again or gives up), it does not wait for SurfaceFlinger |
 | `overlay_touch_viz_firmware.jsonl` | parity-13: with the firmware's TouchViz answer (`touch_viz_nano_draws` false) a finger gives no parked frame and no layer |
 | `overlay_keep_running.jsonl` | parity item 19 (KEEPRUN-2, KEEPRUN-8): over a kept app, where the platform parks (`sys.thimsy.host.game_pause_park` `ok`): Back held 3 s parks it and the menu goes, nothing stopped; a game launched over it is started with the old app parked (`overlayLaunch parkOld`), never closed |
 | `overlay_keep_running_failed.jsonl` | parity item 19: a refused launch over a kept app leaves it held and still the app that runs; one the stage cannot freeze (`game_pause_park` `fail`) is closed at Back held |

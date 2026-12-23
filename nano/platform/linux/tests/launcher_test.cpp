@@ -190,6 +190,7 @@ class ForwardingLauncher : public LinuxLauncher {
     bool inCommit() const override { return to->inCommit(); }
     bool queued() const override { return to->queued(); }
     bool startQueued(std::string* error) override { return to->startQueued(error); }
+    void settleParked() override { to->settleParked(); }
     Leave startAndLeave(int* pid, std::string* error) override { return to->startAndLeave(pid, error); }
     nanolinux::launcher::Start start() const override { return to->start(); }
     bool switchFromHandshake(std::string* error, bool parkOld) override { return to->switchFromHandshake(error, parkOld); }
@@ -2128,6 +2129,7 @@ class LauncherParkedTest : public LauncherTest {
     std::vector<std::string> provisioned;
     std::thread ending;
     std::function<void()> listed;   // run once parked.json is written, before the hand-off
+    std::function<void()> settled;  // set: settleParked() goes first, as main_linux.cpp has it, then this
 
     // RetroArch's launch of rom handed off with parked.json holding PARKED.
     void handOff(const std::string& parked) {
@@ -2149,6 +2151,10 @@ class LauncherParkedTest : public LauncherTest {
                                       .app("com.retroarch.aarch64")
                                       .doLaunch("1"));
         ASSERT_TRUE(launcher->queued());
+        if (settled) {
+            nanolinux::launcher::settleParked();
+            settled();
+        }
         int pid = 0;
         ASSERT_EQ(nanolinux::launcher::leaveQueued(&pid), Leave::HandedOff);
         android::njson::Value v;   // written first, always, with what the session compares
@@ -2192,6 +2198,48 @@ TEST_F(LauncherParkedTest, TheSamePackageWithAnotherGameIsClosedThenProvisionedT
     handOff(other(5, false));
     EXPECT_EQ(requests, (std::vector<std::string>{"launch:close:5", "provision", "launch"}));
     EXPECT_EQ(provisioned, (std::vector<std::string>{"com.retroarch.aarch64"}));   // and it ran no more
+}
+
+// main_linux.cpp's way: all of the wait comes before the menu is freed (the threads it leaves behind read
+// it), and the hand-off after it neither waits nor closes nor writes the settings again.
+TEST_F(LauncherParkedTest, TheWaitIsOverBeforeTheMenuGoes) {
+    sessionCloses(5);
+    settled = [this] {
+        EXPECT_EQ(requests, (std::vector<std::string>{"launch:close:5", "provision"}));
+        EXPECT_NE(access((options.runDir + "/launch.json").c_str(), F_OK), 0);   // nothing is handed over yet
+        if (ending.joinable()) ending.join();
+        putFile(list(), other(7, false));   // were it looked at again, this one would be closed
+    };
+    handOff(other(5, false));
+    EXPECT_EQ(requests, (std::vector<std::string>{"launch:close:5", "provision", "launch"}));
+    EXPECT_EQ(provisioned, (std::vector<std::string>{"com.retroarch.aarch64"}));
+}
+
+// "Its files are not free" is kept too: the launch goes on, and nothing is written.
+TEST_F(LauncherParkedTest, AWaitThatRanOutIsNotRepeated) {
+    options.parkedCloseWaitMs = 100;
+    settled = [this] {
+        EXPECT_TRUE(requests.empty());
+        putFile(list(), "[]");   // it ends just after: not looked at again
+    };
+    property_set("persist.gammaos.nano.background_pkgs", "com.retroarch.aarch64");
+    handOff(other(5, true));
+    property_set("persist.gammaos.nano.background_pkgs", "");
+    EXPECT_EQ(requests, (std::vector<std::string>{"launch"}));
+    EXPECT_TRUE(provisioned.empty());
+}
+
+// No launch was asked for: nothing is waited for, whatever is parked.
+TEST_F(LauncherParkedTest, WithNoLaunchQueuedNothingIsSettled) {
+    options.start = nanolinux::launcher::Start::HandOff;
+    LinuxLauncher* launcher = installPlatform();
+    ASSERT_TRUE(launcher != nullptr);
+    ASSERT_TRUE(mkdir(options.runDir.c_str(), 0755) == 0 || errno == EEXIST);
+    putFile(list(), other(5, false));
+    nanolinux::launcher::settleParked();
+    EXPECT_TRUE(requests.empty());
+    int pid = 0;
+    EXPECT_EQ(nanolinux::launcher::leaveQueued(&pid), LinuxLauncher::Leave::NoLaunch);
 }
 
 // One the session closes already (or ends for its memory) is waited for, not asked again.

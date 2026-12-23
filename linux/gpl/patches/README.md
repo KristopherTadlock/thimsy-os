@@ -8,7 +8,10 @@ own patches. A `<pkg>.hash` file here is read like the one beside the recipe.
 Each patch carries the licence of the package it patches (decision I9), stated
 on an `SPDX-License-Identifier:` line at its top, and says where it came from
 when it was not written for Thimsy. RetroArch's are in `retroarch/` (GPL-3.0, its README lists them; DECISIONS.md
-CU-RA-PATCH). Planned: DRM fixes for PPSSPP.
+CU-RA-PATCH). The bsnes core's (GPL-3.0) is in `libretro-bsnes/`: its link line
+without OpenMP's library (CU-FIRST-IMAGE-2). The PicoDrive core's (its own MAME-style licence) is in
+`libretro-picodrive/`: its MP3 decoder's file type (CU-FIRST-IMAGE-9). gst-libav's
+(LGPL-2.0-or-later) is in `thimsy-gst1-libav/`: FFmpeg 9.0's codec names. Planned: DRM fixes for PPSSPP.
 
 Thimsy's SDL series (zlib, SDL-PATCH: docs/linux/DECISIONS.md CU-SDL-PATCH) are
 in `sdl2/<version>/` and `sdl3/<version>/`. Thimsy's own recipes
