@@ -303,9 +303,11 @@ Recorder gRecorder;
 Routes gRoutes;
 std::map<FILE*, int> gSynthetic;              // popen() streams the gate made: their wait status
 
-void noteRefused(const std::string& shape, const std::string& what) {
+// The shape only, never the command: its other words may be a password, a key or an address with one
+// in it (a button's command is the player's own text).
+void noteRefused(const std::string& shape) {
     if (countRefusal(shape.c_str(), isOwner(registry())))
-        ALOGW("refused (OA-4: not on the allow-list; logged once per shape): %s: %s", shape.c_str(), what.c_str());
+        ALOGW("refused (OA-4: not on the allow-list; logged once per shape): %s", shape.c_str());
 }
 
 void noteRouted(const std::string& shape) {
@@ -910,7 +912,7 @@ extern "C" int __wrap_system(const char* command) {
         }
         case Verdict::Refuse:
         default:
-            noteRefused(d.shape, command);
+            noteRefused(d.shape);
             return waitStatusFor(127);
     }
 }
@@ -936,7 +938,7 @@ extern "C" FILE* __wrap_popen(const char* command, const char* mode) {
         }
         case Verdict::Refuse:
         default:
-            noteRefused(d.shape, command);
+            noteRefused(d.shape);
             return syntheticStream(mode, "", waitStatusFor(127));
     }
 }

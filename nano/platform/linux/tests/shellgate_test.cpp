@@ -642,12 +642,12 @@ TEST_F(ShellGateTest, ExecRefusalsInChildrenAreLoggedByTheParentOncePerShape) {
                   _exit(WEXITSTATUS(system("logcat -d 2>/dev/null")));
               }),
               127);
-    // The parent's next gate call logs them; its own refusal logs with the command.
+    // The parent's next gate call logs them; its own refusal is logged at once.
     EXPECT_EQ(WEXITSTATUS(system("sync")), 127);
     EXPECT_EQ(log.count("/system/bin/am force-stop (an exec"), 1u);
     EXPECT_EQ(log.count("/system/bin/pidof (an exec"), 1u);
     EXPECT_EQ(log.count("logcat (an exec"), 1u);
-    EXPECT_EQ(log.count("sync: sync"), 1u);
+    EXPECT_EQ(log.count("): sync"), 1u);
     // Again: counted, not logged again.
     EXPECT_EQ(refuseExecQuietly(forceStop), 42);
     EXPECT_EQ(WEXITSTATUS(system("sync")), 127);
@@ -657,6 +657,18 @@ TEST_F(ShellGateTest, ExecRefusalsInChildrenAreLoggedByTheParentOncePerShape) {
     EXPECT_EQ(log.lines.size(), 4u);
 }
 
+// A command may hold a password.
+TEST_F(ShellGateTest, TheLogHasTheShapeOnly) {
+    LogCapture log;
+    system("curl -s -H 'Authorization: Bearer s3cret' 'https://user:s3cret@h/x'");
+    pclose(popen("gammaos-net wifi configure Home wpa2 s3cret", "r"));
+    system("setprop sys.a s3cret");
+    EXPECT_EQ(log.count("): curl"), 1u);
+    EXPECT_EQ(log.count("): gammaos-net wifi"), 1u);
+    EXPECT_EQ(log.count("): setprop sys.a"), 1u);
+    EXPECT_EQ(log.count("s3cret"), 0u);
+}
+
 TEST_F(ShellGateTest, AFullShapeTableIsLoggedOnceNotOnEveryRefusal) {
     LogCapture log;
     for (int round = 0; round < 2; round++)
@@ -664,8 +676,8 @@ TEST_F(ShellGateTest, AFullShapeTableIsLoggedOnceNotOnEveryRefusal) {
     EXPECT_EQ(refusedShapes().size(), 128u);
     EXPECT_EQ(refusalCount(), 280u);
     EXPECT_EQ(log.count("table is full"), 1u);
-    EXPECT_EQ(log.count("tool0: tool0"), 1u);
-    EXPECT_EQ(log.count("tool127: tool127"), 1u);
+    EXPECT_EQ(log.count("): tool0"), 1u);
+    EXPECT_EQ(log.count("): tool127"), 1u);
     EXPECT_EQ(log.count("tool128"), 0u);
     EXPECT_EQ(log.lines.size(), 129u);
 }
@@ -682,7 +694,7 @@ TEST_F(ShellGateTest, ALockLeftByADeadProcessIsBroken) {
     EXPECT_EQ(WEXITSTATUS(system("am start x")), 127);
     std::vector<std::string> want = {"am start"};
     EXPECT_EQ(refusedShapes(), want);
-    EXPECT_EQ(log.count("am start: am start x"), 1u);
+    EXPECT_EQ(log.count("): am start"), 1u);
 }
 
 TEST_F(ShellGateTest, ThePlatformsOwnExecRuns) {

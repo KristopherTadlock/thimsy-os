@@ -39,7 +39,8 @@
 // sees what a missing program gives: exit status 127 from system() and pclose(), no output from popen(),
 // and exec*() failing with ENOENT (each of Nano's fork-and-exec sites then calls _exit(127) itself).
 // Every refusal is counted (refusalCount(), also from forked children: the counter lives in a shared
-// mapping) and logged once per distinct command shape (refusedShapes()). Only Nano's own process logs:
+// mapping) and logged once per distinct command shape (refusedShapes()): the shape only, since the
+// rest of a command may hold a password. Only Nano's own process logs:
 // a forked child (whose stderr may be /dev/null) records its refused shape, and Nano logs it through
 // ALOG on its next system(), popen(), pclose(), refusalCount() or refusedShapes() call.
 //
