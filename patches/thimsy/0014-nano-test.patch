@@ -13108,10 +13108,10 @@ index 00000000000..b26db023107
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoSetupRules_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSetupRules_test.cpp
 new file mode 100644
-index 00000000000..45af0066071
+index 00000000000..3befad8d399
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSetupRules_test.cpp
-@@ -0,0 +1,155 @@
+@@ -0,0 +1,170 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -13266,6 +13266,21 @@ index 00000000000..45af0066071
 +TEST(NanoSetupRules, APageThatHasNotStartedOrIsDoneHasNothingToCancel) {
 +    EXPECT_FALSE(setuprules::mayCancelMove(setuprules::kMoveStart, false, false));
 +    EXPECT_FALSE(setuprules::mayCancelMove(setuprules::kMoveDone, false, false));
++}
++
++// The setup's pages as NanoMenu::SetupWizardStep orders them: language, Wi-Fi, date and time, zone.
++TEST(NanoSetupRules, WithoutWifiGoingOnSkipsItsPageToTheZone) {
++    constexpr int kLanguage = 1, kWifi = 2, kDateTime = 3, kZone = 4;
++    EXPECT_EQ(setuprules::skipWifiPage(kWifi, false, kWifi, kZone), kZone);
++    EXPECT_EQ(setuprules::skipWifiPage(kWifi, true, kWifi, kZone), kWifi);
++    for (int page : {kLanguage, kDateTime, kZone})   // every other page stays
++        EXPECT_EQ(setuprules::skipWifiPage(page, false, kWifi, kZone), page);
++}
++
++TEST(NanoSetupRules, WithoutWifiGoingBackSkipsItsPageToTheLanguage) {
++    constexpr int kLanguage = 1, kWifi = 2;
++    EXPECT_EQ(setuprules::skipWifiPage(kWifi, false, kWifi, kLanguage), kLanguage);
++    EXPECT_EQ(setuprules::skipWifiPage(kWifi, true, kWifi, kLanguage), kWifi);
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoSetupTzLookup_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSetupTzLookup_test.cpp
 new file mode 100644
@@ -28389,12 +28404,12 @@ index 00000000000..a9bd8ea33f6
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/menu_rows_caps_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/menu_rows_caps_test.cpp
 new file mode 100644
-index 00000000000..8406d06540d
+index 00000000000..1c284b99b7b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/menu_rows_caps_test.cpp
-@@ -0,0 +1,180 @@
+@@ -0,0 +1,193 @@
 +// Rows show only where their backend is in the image (Linux parity plan item 6; NanoMenuRowRules.h;
-+// docs/linux/DECISIONS.md CU-ROWS-1 to 3): the five row gates with each capability false and with
++// docs/linux/DECISIONS.md CU-ROWS-1 to 3): the row gates with each capability false and with
 +// all true (the firmware's answers: Android unchanged), Quick Resume's stored switch, and the Home
 +// Categories rules for a category the platform leaves no row. Plain C++: also built and run on the host.
 +
@@ -28418,10 +28433,11 @@ index 00000000000..8406d06540d
 +    if (off == "WebBrowser") c.webBrowser = false;
 +    if (off == "AppOrientation") c.appOrientation = false;
 +    if (off == "SlideSwitch") c.slideSwitch = false;
++    if (off == "Wifi") c.wifi = false;
 +    return c;
 +}
 +
-+const char* const kCaps[] = {"QuickResume", "KeepRunning", "WebBrowser", "AppOrientation", "SlideSwitch"};
++const char* const kCaps[] = {"QuickResume", "KeepRunning", "WebBrowser", "AppOrientation", "SlideSwitch", "Wifi"};
 +
 +// The Home Categories order as mCatOrder holds it: id, Shown.
 +using Order = std::vector<std::pair<std::string, bool>>;
@@ -28444,7 +28460,8 @@ index 00000000000..8406d06540d
 +// The firmware answers true for every capability: every gated row shows, as before.
 +TEST(MenuRowsCaps, AllCapsShowEveryRow) {
 +    const RowCaps all;
-+    for (const char* row : {"Quick Resume", "Internet Browser", "Internet Search", "Default Browser"})
++    for (const char* row : {"Quick Resume", "Internet Browser", "Internet Search", "Default Browser",
++                            "Internet Connection", "Internet Connection Settings"})
 +        EXPECT_TRUE(featureRowShown(row, all)) << row;
 +    EXPECT_TRUE(quickResumeSwitchShown(all));
 +    EXPECT_TRUE(keepRunningOffered(all));
@@ -28490,6 +28507,16 @@ index 00000000000..8406d06540d
 +    EXPECT_TRUE(featureRowShown("Quick Resume", c));
 +}
 +
++// Without Cap::Wifi: the Wi-Fi switch and its networks go; what a wired network needs too stays.
++TEST(MenuRowsCaps, WifiRowsNeedTheCap) {
++    const RowCaps c = capsWithout("Wifi");
++    for (const char* row : {"Internet Connection", "Internet Connection Settings"})
++        EXPECT_FALSE(featureRowShown(row, c)) << row;
++    for (const char* row : {"Internet Connection Test", "Settings and Connection Status List",
++                            "Network Settings", "Network Shares", "System Update", "Internet Browser"})
++        EXPECT_TRUE(featureRowShown(row, c)) << row;
++}
++
 +// Without Cap::AppOrientation: neither Screen Orientation row; with it, only over an app.
 +TEST(MenuRowsCaps, AppOrientationNeedsTheCapAndAnApp) {
 +    EXPECT_FALSE(appOrientationRowShown(true, capsWithout("AppOrientation")));
@@ -28514,6 +28541,7 @@ index 00000000000..8406d06540d
 +        EXPECT_EQ(keepRunningOffered(c), o != "KeepRunning") << off;
 +        EXPECT_EQ(appOrientationRowShown(true, c), o != "AppOrientation") << off;
 +        EXPECT_EQ(slideBehaviourShown(false, c), o != "SlideSwitch") << off;
++        EXPECT_EQ(featureRowShown("Internet Connection", c), o != "Wifi") << off;
 +        // A row no capability gates always shows.
 +        EXPECT_TRUE(featureRowShown("System Information", c)) << off;
 +    }

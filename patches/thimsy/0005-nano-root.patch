@@ -2874,10 +2874,10 @@ index 00000000000..1dca69e253c
 +}  // namespace nanoplat
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPlatform.h b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
 new file mode 100644
-index 00000000000..f6e94d086d4
+index 00000000000..9e6ba6135bc
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
-@@ -0,0 +1,1170 @@
+@@ -0,0 +1,1175 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -3689,6 +3689,11 @@ index 00000000000..f6e94d086d4
 +    // Launcher and overlay turn the output); without it the rows hide, since nothing would apply it.
 +    AppOrientation,
 +    WirelessDebugging,   // Wireless Debugging (Android: adb over Wi-Fi; Linux: SSH, parity-14)
++    // The device has Wi-Fi: the Wi-Fi switch, screen and tile, the Internet Connection settings and the
++    // setup's Wi-Fi page. A radio that is off still counts. The firmware: every device has it. Linux:
++    // sys.thimsy.net.wifi, unset until the session knows (shown); it changes while Nano runs, as a USB
++    // Wi-Fi stick comes and goes, so ask when a menu is built and never keep the answer.
++    Wifi,
 +    Count                // not a capability: how many there are
 +};
 +
@@ -22589,10 +22594,10 @@ index 00000000000..6d29fb2ebd1
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSetupRules.h b/frameworks/base/cmds/gammaos-nano/NanoSetupRules.h
 new file mode 100644
-index 00000000000..ff4c5056604
+index 00000000000..62f0a245b0c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSetupRules.h
-@@ -0,0 +1,108 @@
+@@ -0,0 +1,115 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -22655,6 +22660,13 @@ index 00000000000..ff4c5056604
 +// The step that went on without an end may still be writing the emulators' files: the microSD step,
 +// which moves them, is left out then (the settings have the same moves).
 +inline bool mayMoveFiles(Result r) { return r != Result::Running; }
++
++// The page after `next` was chosen (going on) or `prev` (going back), on a device with or without
++// Wi-Fi: without it the Wi-Fi page is left out. Going on lands on the globe (the date and time page
++// asks the internet for the zone), going back on the page before Wi-Fi.
++inline int skipWifiPage(int page, bool hasWifi, int wifiPage, int instead) {
++    return page == wifiPage && !hasWifi ? instead : page;
++}
 +
 +// The steps of the microSD moves' page (NanoMenu::mSetupMovePhase), in this order: ES-DE's move, the
 +// emulators' settings brought in step with the card, the emulator files' move.
