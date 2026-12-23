@@ -30,13 +30,14 @@ jobs:
           sed -i '/PANFROST/d' /build/d; printf '%s\n' BR2_PACKAGE_MESA3D_GALLIUM_DRIVER_SOFTPIPE=y BR2_PACKAGE_THIMSY_GPU_PACK=y BR2_PACKAGE_THIMSY_GPU_PACK_SWRAST=y >> /build/d
           sed -i 's#^\(BR2_GLOBAL_PATCH_DIR=".*\)"$#\1 /dl/thimsy-src/hash"#' /build/d
           sed -i '/FORCE_CHECK_HASHES/d' /build/d; rm $L/package/retroarch/retroarch.hash # its hashes wait for the first download
+          sed -i '/--enable-glslang/d' $L/package/retroarch/retroarch.mk # branch linux-first-image-fixes: it asks for the system's glslang
           make -C $B O=$O BR2_EXTERNAL=$L BR2_DEFCONFIG=/build/d defconfig | tail -3; grep 'PLANE\|RETROARCH=\|THIMSY_SDL\|SESSION' $O/.config
           make -C $O retroarch-source libthimsy-source > /build/log 2>&1 || { tail -40 /build/log; exit 1; }
           ( while sleep 300; do date; grep -h '>>>' /build/log | tail -1; done ) & W=$!
           rc=0; make -k -C $O libthimsy-plane thimsy-sdl2 thimsy-sdl3 retroarch-build thimsy-session > /build/log 2>&1 || rc=$?; kill $W || true
           grep '>>> .*\(plane\|sdl\|retroarch\|session\)' /build/log || true
           grep -A4 'warning:' /build/log | grep -A4 'thimsy-plane\|turn_kms\|kmsdrm\|drm_ctx\|drm_common' | head -60 || true
-          [ $rc = 0 ] || { grep -n 'error' /build/log | head -20; tail -100 /build/log; exit $rc; }
+          [ $rc = 0 ] || { grep -n -B25 '^make.*Error' /build/log | cut -c1-300 | head -150; tail -100 /build/log; exit $rc; }
           RE=$(ls $O/per-package/thimsy-sdl2/host/bin/aarch64-*-readelf | head -1)
           file $O/per-package/libthimsy-plane/target/usr/lib/thimsy/libthimsy-plane.so $O/build/retroarch-*/retroarch
           $RE -Ws --dyn-syms $O/per-package/libthimsy-plane/target/usr/lib/thimsy/libthimsy-plane.so | grep thimsy_plane_
