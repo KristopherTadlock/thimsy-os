@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import contextlib
+import copy
 import io
 import json
 import os
@@ -655,6 +656,30 @@ class CheckRulesTest(unittest.TestCase):
         p = self.check_with(fw, card={"layout": None, "min_bytes": 1, "recommended_bytes": 1})
         self.assertIn("anbernic-rg-arc-d: installable with no card layout", p)
 
+    def test_check_refuses_an_installable_device_without_its_boot_facts(self):
+        """DEVICE-CATALOG.md 4.5: export would refuse it, but only after the whole lock."""
+        doc = json.loads((LINUX / "catalog" / "catalog.json").read_text(encoding="utf-8"))
+        boot = next(x for x in doc["devices"] if x["id"] == "anbernic-rg-arc-d")["boot"]
+        p = self.check_with([self.entry("a.bin", bytes=1)], boot=dict(boot, slots=None))
+        self.assertEqual(p, ["anbernic-rg-arc-d: installable without all of its boot facts"])
+        self.assertIn("anbernic-rg-arc-d: installable with no firmware list", self.check_with(None))
+
+    def test_check_holds_the_devices_to_the_index_and_to_their_own_state(self):
+        doc = json.loads((LINUX / "catalog" / "catalog.json").read_text(encoding="utf-8"))
+        by = {d["id"]: d for d in doc["devices"]}
+        by["anbernic-rg-arc-d"]["installable"] = True           # its blockers say otherwise
+        by["ayn-odin2"]["reason"] = None
+        by["ayn-odin3"]["status"] = "imported"                  # it has no descriptor
+        by["anbernic-rg35xx-plus-ddr4"]["variant"] = dict(by["anbernic-rg35xx-plus-ddr3"]["variant"])
+        doc["devices"].remove(by["anbernic-rg-arc-s"])
+        problems = catalog.check(LINUX, doc=doc)[0]
+        for want in ("the devices are not exactly the index's entries",
+                     "anbernic-rg-arc-d: installable does not match its blockers",
+                     "ayn-odin2: deferred needs a reason",
+                     "ayn-odin3: imported, but board/sm8750/devices/ayn-odin3.json does not exist",
+                     "h700/anbernic-rg35xx-plus: two variants with the same answers"):
+            self.assertIn(want, problems)
+
     def test_check_refuses_a_schema_breach(self):
         doc = json.loads((LINUX / "catalog" / "catalog.json").read_text(encoding="utf-8"))
         doc["devices"][0]["status"] = "maybe"
@@ -875,8 +900,9 @@ class SyntheticTest(unittest.TestCase):
 
     def test_unknown_override_key_stops(self):
         write_json(self.s.linux / "catalog" / "devices" / "tst-two.json", {"id": "tst-two", "colour": "red"})
-        with self.assertRaises(catalog.CatalogError):
+        with self.assertRaises(catalog.CatalogError) as cm:
             catalog.build(self.s.linux)
+        self.assertIn("unknown keys colour", str(cm.exception))
 
     def test_lock_with_fake_fetcher(self):
         f = self.s.fetcher(**{lf_url("rtw88/rtw8821c_fw.bin")[1]: None})
@@ -971,7 +997,48 @@ class SyntheticTest(unittest.TestCase):
                  if catalog.PART_OF_IMAGE.get(p["image"])}
         self.assertEqual(catalog.parity(img, lay, parts, cards / "info.vfat", RELEASE, "tst-one"), [])
         probs = catalog.parity(img, lay, parts, cards / "info.vfat", "9.9.9", "tst-one")
-        self.assertTrue(any("not the pinned" in p for p in probs), probs)
+        names = [p["name"] for p in lay["partitions"] if p["in_table"]]
+        self.assertEqual([p.split(" GUID ")[0] for p in probs if "not the pinned" in p],
+                         ["disk"] + [n + ":" for n in names])
+
+    def test_parity_names_every_difference(self):
+        """Each way genimage's image can differ from the parts and the layout, alone."""
+        img = self.s.images / "thimsy-tst-one.img"
+        lay = catalog.layout_info(self.s.linux, "board/tst/genimage.cfg")
+        cards = self.s.images / "cards" / "tst-one"
+        files = {p["name"]: cards / p["image"] for p in lay["partitions"]
+                 if catalog.PART_OF_IMAGE.get(p["image"])}
+
+        def probs(layout=lay, **parts):
+            return catalog.parity(img, layout, dict(files, **parts), cards / "info.vfat", RELEASE, "tst-one")
+
+        def part_changed(which, **changes):
+            c = copy.deepcopy(lay)
+            next(p for p in c["partitions"] if p["name"] == which).update(changes)
+            return c
+        self.assertEqual(probs(), [])
+        for at, want in ((32 * 1024 + 100, "idbloader: the image's bytes differ from the part"),
+                         (15 * MIB + 3, "info: the image's bytes differ from the part"),
+                         (12 * MIB + 500000, "root: the image has bytes after the part in its region"),
+                         (512, "no primary GPT"),
+                         (512 + 16, "gpt: ")):                       # the header's checksum
+            with self.subTest(at=at):
+                with open(str(img), "rb") as f:
+                    f.seek(at)
+                    was = f.read(1)
+                tg.patch(str(img), at, bytes([was[0] ^ 0xFF]))
+                got = probs()
+                tg.patch(str(img), at, was)
+                self.assertTrue(len(got) == 1 and got[0].startswith(want), got)
+        big = self.s.tmp / "big"
+        big.write_bytes(b"x" * (MIB + 1))
+        self.assertEqual(probs(root=big), ["root: part is 1048577 bytes, its region 1048576"])
+        self.assertEqual(probs(dict(lay, size=lay["size"] + 512)), ["image is 50331648 bytes, the layout 50332160"])
+        self.assertEqual(probs(part_changed("root", type=tg.HOME)),
+                         ["root: type %s, the layout %s" % (tg.ROOT, tg.HOME)])
+        self.assertEqual(probs(part_changed("uboot", size=2 * MIB)),
+                         ["uboot: at 8388608, 1048576 bytes; the layout 8388608, 2097152"])
+        self.assertTrue(probs(part_changed("info", name="notes"))[0].startswith("GPT names "))
 
     def test_declared_by_from_modinfo(self):
         mi = self.s.tmp / "modinfo.txt"
@@ -1147,6 +1214,47 @@ class SyntheticTest(unittest.TestCase):
             p.write_bytes(was)
         catalog.export(self.s.linux, lp, "https://example.invalid/x/", self.s.out)
 
+    def test_export_refuses_what_an_installer_could_not_use(self):
+        lp, _ = self.s.lock()
+        cat, lk = self.cat(), json.loads(lp.read_text(encoding="utf-8"))
+        h700 = json.loads((LINUX / "catalog" / "catalog.json").read_text(encoding="utf-8"))["families"]
+        questions = next(f for f in h700 if f["family"] == "h700")["questions"]
+
+        def export(url="https://example.invalid/x/", change=lambda c, k: None, **kw):
+            c, k = copy.deepcopy(cat), copy.deepcopy(lk)
+            change(c, k)
+            p = self.s.linux / "catalog" / "catalog.json"
+            write_json(p, c)
+            k["catalog_sha256"] = hashlib.sha256(p.read_bytes()).hexdigest()
+            write_json(lp, k)
+            return catalog.export(self.s.linux, lp, url, self.s.out, **kw)
+
+        def picture(c, k):
+            c["families"][0]["questions"] = copy.deepcopy(questions)
+            c["families"][0]["questions"][0]["answers"][0]["picture"] = "ddr.png"
+        for want, kw in (
+                ("must be an https://", {"url": "http://example.invalid/x/"}),
+                ("must be an https://", {"url": "https://example.invalid/x"}),
+                ("must be an https://", {"url": ""}),
+                ("fails its schema", {"min_installer": "0.2"}),
+                ("is not a format 1 lock", {"change": lambda c, k: k.update(kind="thimsy-linux-cards")}),
+                ("is not a format 1 lock", {"change": lambda c, k: k.update(format=2)}),
+                ("leaves no room for games", {"change": lambda c, k: c["devices"][0]["card"].update(min_bytes=49 * MIB)}),
+                ("without all of its boot facts", {"change": lambda c, k: c["devices"][0]["boot"].update(slots=None)}),
+                ("is not in the fixes tar", {"change": lambda c, k: k["fixes_tar"].update(members={})}),
+                ("pictures are not in the cards file yet", {"change": picture})):
+            with self.subTest(want, **kw), self.assertRaises(catalog.CatalogError) as cm:
+                export(**kw)
+            self.assertIn(want, str(cm.exception))
+        self.assertFalse(list(self.s.out.glob("*cards.json")))
+
+        # the H700's own questions, the only ones there are, go through
+        paths = export(change=lambda c, k: c["families"][0].update(questions=questions), min_installer="0.2.0")
+        doc = json.loads(paths[0].read_text(encoding="utf-8"))
+        self.assertEqual(doc["min_installer"], "0.2.0")
+        self.assertEqual([(q["id"], [a["value"] for a in q["answers"]]) for q in doc["questions"]["tst"]],
+                         [("ddr", ["ddr4", "ddr3"]), ("panel", ["original", "rev6", "v2"])])
+
     def test_a_partition_with_no_part_stops_the_lock(self):
         """Left out, the installer would write a card with an empty partition."""
         p = self.s.linux / "board" / "tst" / "genimage.cfg"
@@ -1195,6 +1303,8 @@ class SyntheticTest(unittest.TestCase):
         self.assertIn("> 1-2 </Range>", text)
         self.assertIn("> 4 </Range>", text)               # the last, short block
         self.assertIn("<BlocksCount> 5 </BlocksCount>", text)
+        for chunk, blocks in ((data[4096:12288], "1-2"), (data[16384:], "4")):
+            self.assertIn('<Range chksum="%s"> %s </Range>' % (hashlib.sha256(chunk).hexdigest(), blocks), text)
         field = text.split("<BmapFileChecksum> ")[1].split(" ")[0]
         self.assertEqual(hashlib.sha256(text.replace(field, "0" * 64).encode()).hexdigest(), field)
 
@@ -1656,6 +1766,22 @@ class OA62BuildTest(unittest.TestCase):
             catalog.build(self.s.linux)
         self.assertIn("pack usb-adapters names the unknown component nope", str(cm.exception))
 
+    def test_an_override_replaces_and_adds_files(self):
+        p = self.s.linux / "catalog" / "devices" / "tst-two.json"
+        o = json.loads(p.read_text(encoding="utf-8"))
+        o["firmware"] = {"replace": [fw_entry("aw88166_acf.bin", {"kind": "rocknix", "path": "fix/aw.bin"},
+                                              purpose="audio", declared_by=[])],
+                         "add": [fw_entry("extra.bin", {"kind": "rocknix", "path": "fix/extra.bin"}, declared_by=[])]}
+        write_json(p, o)
+        self.s.build()
+        self.assertEqual(catalog.check(self.s.linux)[0], [])
+        doc = json.loads((self.s.linux / "catalog" / "catalog.json").read_text(encoding="utf-8"))
+        got = {d["id"]: {e["path"]: e["source"]["path"] for e in d["firmware"]} for d in doc["devices"]}
+        self.assertEqual(got["tst-two"]["aw88166_acf.bin"], "fix/aw.bin")
+        self.assertEqual(got["tst-two"]["extra.bin"], "fix/extra.bin")
+        self.assertEqual(got["tst-one"]["aw88166_acf.bin"], "RK3566/aw88166_acf.bin")
+        self.assertNotIn("extra.bin", got["tst-one"])
+
     def set_additions(self, additions) -> None:
         p = self.s.linux / "catalog" / "families.json"
         fams = json.loads(p.read_text(encoding="utf-8"), object_pairs_hook=OrderedDict)
@@ -1801,6 +1927,28 @@ class UrlsTest(unittest.TestCase):
             catalog.urls_for({"kind": "upstream", "package": "p", "repo": None, "commit": None, "path": "f"}, COMMIT)
         with self.assertRaises(catalog.CatalogError):
             catalog.urls_for({"kind": "linux-firmware", "tag": None, "path": "f"}, COMMIT)
+        self.assertEqual(catalog.urls_for({"kind": "thimsy-release", "path": "f"}, COMMIT), [])
+        with self.assertRaises(catalog.CatalogError) as cm:
+            catalog.urls_for({"kind": "git", "path": "f"}, COMMIT)
+        self.assertIn("source kind git not known", str(cm.exception))
+
+    def test_a_file_comes_from_the_urls_that_work(self):
+        data, urls, notes = catalog.fetch_one(["u1", "u2", "u3"], FakeFetcher({"u2": b"x", "u3": b"x"}), "f")
+        self.assertEqual((data, urls, notes), (b"x", ["u2", "u3"], ["dropped u1: 404"]))
+
+
+class LockInputTest(unittest.TestCase):
+    def test_lock_refuses_a_release_that_cannot_name_its_files(self):
+        for bad in ("", "../1.0", "1.0/2", "1.0 test", "-1.0", 'v"1'):
+            with self.subTest(release=bad), self.assertRaises(catalog.CatalogError) as cm:
+                catalog.lock(LINUX, bad, LINUX, LINUX, None, compress=None)
+            self.assertIn("is not a plain version", str(cm.exception))
+
+    def test_a_failing_zstd_stops_the_lock(self):
+        """Python stands in for zstd: it refuses zstd's options."""
+        with self.assertRaises(catalog.CatalogError) as cm:
+            catalog.zstd_cli(sys.executable)(b"x")
+        self.assertIn("zstd failed", str(cm.exception))
 
 
 if __name__ == "__main__":

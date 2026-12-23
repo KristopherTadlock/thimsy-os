@@ -1086,6 +1086,8 @@ def check(linux: Path, *, release: bool = False, sizes: Optional[Dict[str, Dict[
                             % (did, d["status"], d["level"]))
         if d["installable"] and d["card"]["layout"] is None:
             problems.append("%s: installable with no card layout" % did)
+        if d["installable"] and boot_doc(d["boot"]) is None:
+            problems.append("%s: installable without all of its boot facts" % did)
         if d["variant_of"]:
             variants.setdefault((d["family"], d["variant_of"]), []).append(json.dumps(d["variant"], sort_keys=True))
         fw = d["firmware"]
