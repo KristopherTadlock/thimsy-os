@@ -1209,6 +1209,41 @@ class RunnerChecks(util.TestCase):
         run.do({"_kind": "expect_no_event", "_where": "t:3",
                 "expect_no_event": {"ev": "pause", "op": "pause"}})
 
+    def test_each_negative_check_fails_on_what_it_forbids(self):
+        """A check that something did not happen passes when it is broken: every scenario would stay green."""
+        def fails(events, step, value):
+            run = self.run_over([{"ev": "start"}] + events)
+            run.proc = _Proc(None)
+            step = {"_kind": step, "_where": "t:2", step: value, "within_ms": 1}
+            try:
+                run.do(step)
+            except nano_scenario.ScenarioFailure:
+                return True
+            return False
+        shown = {"ev": "overlay", "op": "show"}
+        command = {"ev": "shell", "cmd": "am start -n a/.B", "rule": 0}
+        for events, step, value in (
+                ([dict(self.LAUNCH_EVENT)], "expect_no_launch", True),
+                ([command], "expect_no_shell", ["pm ", "am start"]),
+                ([shown], "expect", {"none": shown}),
+                ([shown], "expect_no_event", shown)):
+            self.assertTrue(fails(events, step, value), step)
+            self.assertFalse(fails([{"ev": "present", "n": 1}], step, value), step)
+        self.assertTrue(fails([], "expect", {"exited": True}))
+        self.assertFalse(fails([], "expect", {"exited": False}))
+
+    def test_an_event_read_in_two_halves_is_one(self):
+        """The log is read while Nano writes it, so a read can end inside a line."""
+        line = b'{"ev": "shell", "cmd": "caf\xc3\xa9"}\n'
+        log = self.write("events.jsonl", b'{"ev": "start"}\n' + line[:28])
+        events = nano_scenario.Events(log)
+        self.assertEqual(events.poll(), [{"ev": "start"}])
+        with open(log, "ab") as f:
+            f.write(line[28:])
+        self.assertEqual(events.poll(), [{"ev": "shell", "cmd": "caf\u00e9"}])
+        self.assertEqual(events.poll(), [])
+        self.assertEqual(len(events.all), 2)
+
     def test_events_in_order(self):
         """Parity item 4: expect_order finds its events in that order in the current process, each
         after the one before, and the next expect_order looks only past the last one it matched."""
