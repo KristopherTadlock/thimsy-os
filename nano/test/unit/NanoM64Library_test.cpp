@@ -1082,3 +1082,75 @@ TEST(M64Run, CoversTheAppDownloadedAreKept) {
     struct stat st;
     EXPECT_NE(0, stat(cdest.c_str(), &st));
 }
+
+// ---- the review of PR 160 (2026-12-23) ----
+
+TEST(M64Scan, ADamagedRomInAZipIsLeftToTheApp) {
+    nanotest::TempDir t("m64crc");
+    const std::string one = z64Rom("ONE", 0x45, 0x3000), two = z64Rom("TWO", 0x45, 0x3000, 1, 2);
+    nanotest::ZipMember bad = member("Two.z64", two, 8);
+    bad.fakeCrc = true;
+    bad.crc = 0x12345678;
+    ASSERT_TRUE(put(t / "bad.zip", zipOf({bad})));
+    EXPECT_EQ('U', scanOf(t / "bad.zip").kind);
+    // The good one before it is listed.
+    ASSERT_TRUE(put(t / "half.zip", zipOf({member("One.z64", one, 8), bad})));
+    const Scan half = scanOf(t / "half.zip");
+    EXPECT_EQ('Z', half.kind);
+    ASSERT_EQ(1u, half.items.size());
+    EXPECT_EQ(md5Of(one), half.items[0].md5);
+    // Another size than the zip's directory gives.
+    std::string size = zipOf({member("One.z64", one, 0)});
+    const size_t eocd = size.size() - 22;
+    const uint32_t cdOff = (uint8_t)size[eocd + 16] | (uint8_t)size[eocd + 17] << 8 | (uint8_t)size[eocd + 18] << 16 |
+                           (uint32_t)(uint8_t)size[eocd + 19] << 24;
+    size[cdOff + 24] ^= 1;
+    ASSERT_TRUE(put(t / "size.zip", size));
+    EXPECT_EQ('U', scanOf(t / "size.zip").kind);
+}
+
+TEST(M64Scan, AFileTooBigForAGameIsNotReadToItsEnd) {
+    nanotest::TempDir t("m64big");
+    ASSERT_TRUE(put(t / "huge.z64", z64Rom("HUGE", 0x45, 0x2000)));
+    ASSERT_EQ(0, truncate((t / "huge.z64").c_str(), (128 << 20) + 1));   // a sparse file
+    int calls = 0;   // asked before each read of a ROM
+    Scan s;
+    EXPECT_TRUE(scanFile(t / "huge.z64", [&] { calls++; return false; }, &s));
+    EXPECT_EQ('U', s.kind);
+    EXPECT_TRUE(s.items.empty());
+    EXPECT_EQ(0, calls);
+}
+
+TEST(M64Scan, ZippedNamesTheAppWouldReadAsAnotherAreLeftToIt) {
+    nanotest::TempDir t("m64names");
+    const std::string one = z64Rom("ONE", 0x45, 0x3000);
+    const nanotest::ZipMember space = member(" One.z64", one, 0), old = member("Pok\x82mon.z64", one, 0);
+    ASSERT_TRUE(put(t / "names.zip", zipOf({space, old})));
+    EXPECT_EQ('U', scanOf(t / "names.zip").kind);
+    ASSERT_TRUE(put(t / "one.zip", zipOf({space, old, member("Pok\xC3\xA9mon.z64", one, 0)})));
+    const Scan s = scanOf(t / "one.zip");
+    EXPECT_EQ('Z', s.kind);
+    ASSERT_EQ(1u, s.items.size());
+    EXPECT_EQ("Pok\xC3\xA9mon.z64", s.items[0].entry);
+}
+
+TEST(M64Cache, AnEntryNameWithALineBreakIsReadAgain) {
+    // Written by a build before review54: the name would add lines to romInfoCache.cfg.
+    CacheEntry zip;
+    zip.size = 100;
+    zip.mtime = 5;
+    zip.scan.kind = 'Z';
+    Item it;
+    it.entry = "Game.z64";
+    it.md5 = "03AF8F67EE32C964EEEAFE75647A85D2";
+    it.header.crc = "E4928616 B520CB65";
+    it.header.valid = true;
+    zip.scan.items.push_back(it);
+    Cache c;
+    c["/a/good.zip"] = zip;
+    zip.scan.items[0].entry = "Game\n[X].z64";
+    c["/a/old.zip"] = zip;
+    const Cache back = parseCache(cacheText(c));
+    EXPECT_EQ(1u, back.size());
+    EXPECT_EQ(1u, back.count("/a/good.zip"));
+}

@@ -181,6 +181,11 @@ std::string baseName(const std::string& p) {
     return sl == std::string::npos ? p : p.substr(sl + 1);
 }
 
+// A control character (a line break above all) would break the one line a value has in romInfoCache.cfg.
+bool hasControl(const std::string& s) {
+    return std::any_of(s.begin(), s.end(), [](char c) { return (unsigned char)c < 0x20 || c == 0x7f; });
+}
+
 }  // namespace
 
 // ---- header ----
@@ -366,51 +371,57 @@ namespace {
 struct ZipEntry {
     std::string name;
     uint16_t flags = 0, method = 0;
-    uint32_t csize = 0, usize = 0, local = 0;
+    uint32_t crc = 0, csize = 0, usize = 0, local = 0;
 };
 
-bool zipDirectory(int fd, off_t size, std::vector<ZipEntry>* out) {
+// kBad: the zip is damaged or of a kind not read here (the same next time). kUnread: the drive did not answer
+// (nothing is known about the file: read again next time).
+enum class Feed { kDone, kStopped, kBad, kUnread };
+
+Feed zipDirectory(int fd, off_t size, std::vector<ZipEntry>* out) {
     const size_t tail = (size_t)std::min<off_t>(size, 65535 + 22);
     std::vector<uint8_t> t(tail);
     size_t got = 0;
-    if (!readFull(fd, t.data(), tail, size - (off_t)tail, &got) || got != tail || tail < 22) return false;
+    if (!readFull(fd, t.data(), tail, size - (off_t)tail, &got)) return Feed::kUnread;
+    if (got != tail || tail < 22) return Feed::kBad;
     size_t eocd = std::string::npos;
     for (size_t i = tail - 22 + 1; i-- > 0;)
         if (le32(&t[i]) == 0x06054b50) { eocd = i; break; }
-    if (eocd == std::string::npos) return false;
+    if (eocd == std::string::npos) return Feed::kBad;
     const uint16_t count = le16(&t[eocd + 10]);
     const uint32_t cdSize = le32(&t[eocd + 12]), cdOff = le32(&t[eocd + 16]);
-    if (count == 0xFFFF || cdSize == 0xFFFFFFFFu || cdOff == 0xFFFFFFFFu) return false;   // zip64
-    if ((off_t)cdOff + (off_t)cdSize > size || cdSize > (64u << 20)) return false;
+    if (count == 0xFFFF || cdSize == 0xFFFFFFFFu || cdOff == 0xFFFFFFFFu) return Feed::kBad;   // zip64
+    if ((off_t)cdOff + (off_t)cdSize > size || cdSize > (64u << 20)) return Feed::kBad;
     std::vector<uint8_t> cd(cdSize);
-    if (!readFull(fd, cd.data(), cdSize, cdOff, &got) || got != cdSize) return false;
+    if (!readFull(fd, cd.data(), cdSize, cdOff, &got)) return Feed::kUnread;
+    if (got != cdSize) return Feed::kBad;
     size_t p = 0;
     for (uint16_t i = 0; i < count; i++) {
-        if (p + 46 > cd.size() || le32(&cd[p]) != 0x02014b50) return false;
+        if (p + 46 > cd.size() || le32(&cd[p]) != 0x02014b50) return Feed::kBad;
         ZipEntry e;
         e.flags = le16(&cd[p + 8]);
         e.method = le16(&cd[p + 10]);
+        e.crc = le32(&cd[p + 16]);
         e.csize = le32(&cd[p + 20]);
         e.usize = le32(&cd[p + 24]);
         const uint16_t nl = le16(&cd[p + 28]), xl = le16(&cd[p + 30]), cl = le16(&cd[p + 32]);
         e.local = le32(&cd[p + 42]);
-        if (p + 46 + nl > cd.size()) return false;
+        if (p + 46 + nl > cd.size()) return Feed::kBad;
         e.name.assign((const char*)&cd[p + 46], nl);
-        if (e.csize == 0xFFFFFFFFu || e.usize == 0xFFFFFFFFu || e.local == 0xFFFFFFFFu) return false;
+        if (e.csize == 0xFFFFFFFFu || e.usize == 0xFFFFFFFFu || e.local == 0xFFFFFFFFu) return Feed::kBad;
         out->push_back(e);
         p += 46 + (size_t)nl + xl + cl;
     }
-    return true;
+    return Feed::kDone;
 }
-
-enum class Feed { kDone, kStopped, kBad };
 
 // The entry's bytes to sink, until sink says enough (false).
 Feed zipRead(int fd, off_t size, const ZipEntry& e, const std::function<bool()>& stop,
              const std::function<bool(const uint8_t*, size_t)>& sink) {
     uint8_t lh[30];
     size_t got = 0;
-    if (!readFull(fd, lh, 30, e.local, &got) || got != 30 || le32(lh) != 0x04034b50) return Feed::kBad;
+    if (!readFull(fd, lh, 30, e.local, &got)) return Feed::kUnread;
+    if (got != 30 || le32(lh) != 0x04034b50) return Feed::kBad;
     const off_t data = (off_t)e.local + 30 + le16(lh + 26) + le16(lh + 28);
     if (data + (off_t)e.csize > size) return Feed::kBad;
     std::vector<uint8_t> in(256u << 10), outb(256u << 10);
@@ -420,7 +431,8 @@ Feed zipRead(int fd, off_t size, const ZipEntry& e, const std::function<bool()>&
         while (left > 0) {
             if (stop && stop()) return Feed::kStopped;
             const size_t n = (size_t)std::min<uint64_t>(left, in.size());
-            if (!readFull(fd, in.data(), n, at, &got) || got != n) return Feed::kBad;
+            if (!readFull(fd, in.data(), n, at, &got)) return Feed::kUnread;
+            if (got != n) return Feed::kBad;
             at += (off_t)n;
             left -= n;
             if (!sink(in.data(), n)) return Feed::kDone;
@@ -436,7 +448,8 @@ Feed zipRead(int fd, off_t size, const ZipEntry& e, const std::function<bool()>&
         if (zs.avail_in == 0) {
             if (left == 0) { res = Feed::kBad; break; }   // the data ended before the stream did
             const size_t n = (size_t)std::min<uint64_t>(left, in.size());
-            if (!readFull(fd, in.data(), n, at, &got) || got != n) { res = Feed::kBad; break; }
+            if (!readFull(fd, in.data(), n, at, &got)) { res = Feed::kUnread; break; }
+            if (got != n) { res = Feed::kBad; break; }
             at += (off_t)n;
             left -= n;
             zs.next_in = in.data();
@@ -455,6 +468,10 @@ Feed zipRead(int fd, off_t size, const ZipEntry& e, const std::function<bool()>&
     return res;
 }
 
+// The largest N64 cartridge is 64 MB (a 64DD disk is about as big): twice that is no game, whatever its first
+// bytes say, and Nano's own start refuses it too (mupenRomMeta).
+constexpr uint64_t kMaxRomBytes = 128ull << 20;
+
 }  // namespace
 
 bool scanFile(const std::string& path, const std::function<bool()>& stop, Scan* out) {
@@ -469,7 +486,9 @@ bool scanFile(const std::string& path, const std::function<bool()>& stop, Scan* 
     bool ok = true;
     if (got == kHeaderSize) {
         const Header h = parseHeader(head, got);
-        if (h.valid || h.ndd) {
+        if ((h.valid || h.ndd) && (uint64_t)st.st_size > kMaxRomBytes) {
+            out->kind = 'U';   // not read to its end: a stop would start it again from the first byte at every run
+        } else if (h.valid || h.ndd) {
             RomMd5 md5;
             std::vector<uint8_t> buf(kMd5Chunk);
             off_t at = 0;
@@ -487,17 +506,21 @@ bool scanFile(const std::string& path, const std::function<bool()>& stop, Scan* 
             }
         } else if (head[0] == 0x50 && head[1] == 0x4b && head[2] == 0x03 && head[3] == 0x04) {
             std::vector<ZipEntry> entries;
-            if (!zipDirectory(fd, st.st_size, &entries)) {
+            const Feed listed = zipDirectory(fd, st.st_size, &entries);
+            if (listed == Feed::kUnread) {
+                ok = false;
+            } else if (listed != Feed::kDone) {
                 out->kind = 'U';
             } else {
                 out->kind = 'Z';
                 int misses = 0;
-                // Bounds (review54): the largest N64 cartridge is 64 MB, so an entry inflating past 128 MB,
-                // or a zip past 1 GB in all, is not a ROM collection (entries can share one deflate bomb):
-                // listed by the app's own scan only, and cached, so it is not read again at every run.
-                constexpr uint64_t kMaxEntryBytes = 128ull << 20, kMaxZipBytes = 1ull << 30;
+                // Bounds (review54): an entry inflating past kMaxRomBytes, or a zip past 1 GB in all, is not a
+                // ROM collection (entries can share one deflate bomb): listed by the app's own scan only, and
+                // cached, so it is not read again at every run.
+                constexpr uint64_t kMaxZipBytes = 1ull << 30;
                 uint64_t zipBytes = 0;
                 bool tooBig = false;
+                bool unnamed = false;   // a ROM left out for its name
                 for (const auto& e : entries) {
                     if (misses >= 10) break;   // cacheZipFast's maxChances
                     if ((e.flags & 1) || (e.method != 0 && e.method != 8)) {
@@ -510,10 +533,12 @@ bool scanFile(const std::string& path, const std::function<bool()>& stop, Scan* 
                     RomMd5 md5;
                     bool rom = false, decided = false;
                     uint64_t entryBytes = 0;
+                    uLong crc = crc32(0, nullptr, 0);
                     const Feed f = zipRead(fd, st.st_size, e, stop, [&](const uint8_t* d, size_t n) {
                         entryBytes += n;
                         zipBytes += n;
-                        if (entryBytes > kMaxEntryBytes || zipBytes > kMaxZipBytes) {
+                        crc = crc32(crc, d, (uInt)n);
+                        if (entryBytes > kMaxRomBytes || zipBytes > kMaxZipBytes) {
                             tooBig = true;
                             return false;
                         }
@@ -532,7 +557,7 @@ bool scanFile(const std::string& path, const std::function<bool()>& stop, Scan* 
                         md5.update(d, n);
                         return true;
                     });
-                    if (f == Feed::kStopped) { ok = false; break; }
+                    if (f == Feed::kStopped || f == Feed::kUnread) { ok = false; break; }
                     if (tooBig) {
                         out->items.clear();
                         out->kind = 'U';
@@ -552,20 +577,29 @@ bool scanFile(const std::string& path, const std::function<bool()>& stop, Scan* 
                         if (rom) md5.update((const uint8_t*)first.data(), first.size());
                     }
                     if (!rom) { misses++; continue; }
+                    // Read whole, but not what was packed: a damaged ROM, listed under an MD5 no game has.
+                    if (entryBytes != e.usize || (uint32_t)crc != e.crc) {
+                        if (out->items.empty()) out->kind = 'U';
+                        break;
+                    }
                     // The entry's name goes into romInfoCache.cfg as a value on one line: a name with a
-                    // line break or another control character would break the file (review54).
-                    if (std::any_of(e.name.begin(), e.name.end(),
-                                    [](char c) { return (unsigned char)c < 0x20 || c == 0x7f; })) {
+                    // line break or another control character would break the file (review54). An empty name,
+                    // one with spaces at its ends, or one that is not UTF-8 is read back as another name, and
+                    // the app would look for that one in the zip.
+                    Item it;
+                    it.entry = baseName(e.name);
+                    if (it.entry.empty() || hasControl(e.name) ||
+                        javaString((const uint8_t*)it.entry.data(), it.entry.size()) != it.entry) {
+                        unnamed = true;
                         misses++;
                         continue;
                     }
                     misses = 0;
-                    Item it;
-                    it.entry = baseName(e.name);
                     it.header = hdr;
                     it.md5 = md5.finish();
                     out->items.push_back(it);
                 }
+                if (unnamed && out->items.empty()) out->kind = 'U';   // it holds a ROM: left to the app
             }
         } else if (head[0] == 0x7a && head[1] == 0x37 && head[2] == 0xaf && head[3] == 0xbc) {
             out->kind = 'U';   // a 7z: listed by the app's own scan only
@@ -593,6 +627,8 @@ Cache parseCache(const std::string& text) {
             std::string name;
             good = fromHex(f[i], &it.entry) && f[i + 1].size() == 32 && fromHex(f[i + 5], &name) &&
                    (f[i + 4] == "V" || f[i + 4] == "D");
+            // A cache from before review54 can hold an entry with a line break in its name: read again.
+            good = good && !hasControl(it.entry);
             if (!good) break;
             it.md5 = f[i + 1];
             it.header.crc = f[i + 2];

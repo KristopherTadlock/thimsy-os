@@ -811,7 +811,11 @@ class HostTests(util.TestCase):
                      "M64Merge.APendingRecordAfterAWriteThatDidOrDidNotHappen",
                      "M64Run.ALibraryThatIsThereButCannotBeReadIsNeverWrittenOver",
                      "M64Run.StillAsReadTellsAbsentFromUnreadable", "M64Run.AFileThatCannotBeReadNowKeepsItsGame",
-                     "M64Run.NanoStoppedBetweenTheLibraryAndItsRecordLosesNothing"):
+                     "M64Run.NanoStoppedBetweenTheLibraryAndItsRecordLosesNothing",
+                     # The review of PR 160.
+                     "M64Scan.ADamagedRomInAZipIsLeftToTheApp", "M64Scan.AFileTooBigForAGameIsNotReadToItsEnd",
+                     "M64Scan.ZippedNamesTheAppWouldReadAsAnotherAreLeftToIt",
+                     "M64Cache.AnEntryNameWithALineBreakIsReadAgain"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
         self.assertNotIn("[  FAILED  ]", proc.stdout)
 

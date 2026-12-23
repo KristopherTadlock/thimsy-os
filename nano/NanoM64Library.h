@@ -120,7 +120,8 @@ struct Scan {
 };
 // Reads path (not through a link): false when stopped (stop() said so) or the file cannot be read.
 // A zip: its entries in its directory's order, ten in a row that are no ROM end the look (as the app's
-// cacheZipFast); stored and deflated entries (a 7z, a zip64, other methods or encryption: 'U').
+// cacheZipFast); stored and deflated entries (a 7z, a zip64, other methods or encryption: 'U'; so are a zip
+// whose first ROM is damaged and a file past 128 MB, which is no game). A read the drive does not answer: false.
 bool scanFile(const std::string& path, const std::function<bool()>& stop, Scan* out);
 
 // Nano's cache of scanFile results, keyed by path, size and modification time (ns).
