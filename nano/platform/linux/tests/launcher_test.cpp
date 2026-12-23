@@ -110,11 +110,6 @@ std::string ppssppDef(const std::string& bin = "/usr/bin/ppsspp") {
     "first_frame_timeout_s": 30, "close": {"step": "sigterm", "grace_ms": 4000}, "exit_key": "hotkey+start"}]}})";
 }
 
-// Two parked launches of one package (a.b), the newer last, as the session lists them.
-std::string parkedJsonOfTwo() {
-    return R"([{"n": 7, "package": "a.b", "rom": "/old"}, {"n": 9, "package": "a.b", "rom": "/x"}])";
-}
-
 std::string scummvmDef() {
     return R"({"schema": 1, "id": "scummvm", "name": "ScummVM", "kind": "standalone",
   "packages": ["org.scummvm.scummvm"], "systems": ["scummvm"], "extensions": [".scummvm", ".svm"],
@@ -1311,7 +1306,7 @@ TEST(LauncherPlan, PortMasterOpensAsAnApp) {
     EXPECT_EQ(plan.env, (std::vector<EnvVar>{{"HOME", "/storage"}}));
 }
 
-// Joey64 (CU-JOEY64-LINUX-2): mods/emulators/joey64.json's and joey64-app.json's shapes. A game from Nano and
+// Joey64 (CU-JOEY64-LINUX-2, CU-GROUP-PARITY-B-3): mods/emulators/joey64.json's shape. A game from Nano and
 // Joey64's own library both start joey64-run (its first-run answers, then /usr/bin/joey64) with Joey64's root,
 // the linked hook, a JVM's 60 s first frame and a 15 s SIGTERM grace for its recovery-state write.
 TEST(LauncherPlan, Joey64GameAndLibrary) {
@@ -1323,10 +1318,7 @@ TEST(LauncherPlan, Joey64GameAndLibrary) {
   "packages": ["com.joeysretro.joey64"], "systems": ["n64", "n64dd"], "extensions": [".z64", ".ndd"],
   "config": {"home": "/storage/.local/share/joey64"},
   "launch": {"linux": [{"id": "joey64", "argv": ["/usr/share/thimsy/joey64/joey64-run", "{file.path}"], )") +
-                 entry + "}]}}"),
-        parseDef(std::string(R"({"schema": 1, "id": "joey64-app", "name": "Joey64", "kind": "app",
-  "launch": {"linux": [{"id": "joey64-app", "argv": ["/usr/share/thimsy/joey64/joey64-run"], )") +
-                 entry + "}]}}")};
+                 entry + R"(}, {"id": "app", "argv": ["/usr/share/thimsy/joey64/joey64-run"], )" + entry + "}]}}")};
     LaunchPlan plan;
     std::string err;
     const std::string rom = "/storage/9602-C755/ROMs/n64dd/F-Zero X Expansion Kit (Japan).ndd";
@@ -1348,10 +1340,15 @@ TEST(LauncherPlan, Joey64GameAndLibrary) {
         EXPECT_TRUE(plan.sdl);
         EXPECT_EQ(plan.package, "com.joeysretro.joey64");
     }
-    // Its library from Applications: the app definition, no game.
-    ASSERT_TRUE(nanolinux::launcher::planFor(packageRequest("emu:joey64-app", ""), defs, context(), &plan, &err)) << err;
-    EXPECT_EQ(plan.definition, "joey64-app");
-    EXPECT_EQ(plan.kind, "app");
+    // Its library from Applications: the same app by its package, with no game, as on Android, so Keep
+    // Running and Screen Orientation know it by the one name.
+    ASSERT_TRUE(nanolinux::launcher::planFor(packageRequest("com.joeysretro.joey64", ""), defs, context(), &plan, &err))
+            << err;
+    EXPECT_EQ(plan.definition, "joey64");
+    EXPECT_EQ(plan.entry, "app");
+    EXPECT_EQ(plan.package, "com.joeysretro.joey64");
+    EXPECT_TRUE(plan.rom.empty());
+    EXPECT_EQ(plan.hook, "linked");
     EXPECT_EQ(plan.argv, (std::vector<std::string>{"/usr/share/thimsy/joey64/joey64-run"}));
     EXPECT_EQ(plan.closeGraceMs, 15000);
     EXPECT_EQ(plan.firstFrameTimeoutS, 60);
@@ -2131,91 +2128,35 @@ TEST_F(LauncherTest, TheLaunchIsHandedToTheSession) {
     EXPECT_EQ(requests.size(), 1u);
 }
 
-// KEEPRUN (parity item 19): the hand-off with a launch of the same package parked behind the home.
-// launch.json is written whatever the choice (a replace starts it once the parked one has closed),
-// and the request names the parked launch for the Launch module ("launch" prefix, then its argument).
-// One hand-off per test: Nano exits after it, so the launcher takes no second one.
-class LauncherParkedTest : public LauncherTest {
- protected:
+// KEEPRUN (parity item 19): with a launch of the same package parked behind the home, the same request.
+// Whether it comes back or makes way is the session's to say (its launch_test.cpp), never Nano's on a copy
+// of the list: an app evicted meanwhile would be asked for by a number that is gone.
+TEST_F(LauncherTest, AParkedAppIsAskedForAsAnyOther) {
+    using Leave = LinuxLauncher::Leave;
     const std::string rom = "/storage/1234-ABCD/ROMs/snes/a.sfc";
-
-    // RetroArch's launch of rom handed off with parked.json holding PARKED.
-    void handOff(const std::string& parked) {
-        using Leave = LinuxLauncher::Leave;
-        script("exit 0\n");
-        options.start = nanolinux::launcher::Start::HandOff;
-        LinuxLauncher* launcher = installPlatform();
-        ASSERT_TRUE(launcher != nullptr);
-        ASSERT_TRUE(mkdir(options.runDir.c_str(), 0755) == 0 || errno == EEXIST);
-        FILE* f = fopen((options.runDir + "/parked.json").c_str(), "w");
-        ASSERT_TRUE(f != nullptr);
-        fputs(parked.c_str(), f);
-        fclose(f);
-        android::commitLaunch(LaunchTuple()
-                                      .romPath(rom)
-                                      .game("snes", rom, "/c/snes9x_libretro_android.so")
-                                      .core("/c/snes9x_libretro_android.so")
-                                      .app("com.retroarch.aarch64")
-                                      .doLaunch("1"));
-        ASSERT_TRUE(launcher->queued());
-        int pid = 0;
-        ASSERT_EQ(nanolinux::launcher::leaveQueued(&pid), Leave::HandedOff);
-        EXPECT_EQ(access((options.runDir + "/launch.json").c_str(), F_OK), 0);   // written first, always
-    }
-};
-
-// The same package and content: resumed.
-TEST_F(LauncherParkedTest, TheSamePackageAndContentIsResumed) {
-    handOff(R"([{"n": 4, "definition": "retroarch", "package": "com.retroarch.aarch64", "rom": ")" + rom +
-            R"(", "parked_at": 1}])");
-    EXPECT_EQ(requests, (std::vector<std::string>{"launch:resume:4"}));
-}
-
-// The same package with another game: replaced (closed by its ladder, then this launch).
-TEST_F(LauncherParkedTest, TheSamePackageWithAnotherGameIsReplaced) {
-    handOff(R"([{"n": 5, "definition": "retroarch", "package": "com.retroarch.aarch64", "rom": "/other.sfc"}])");
-    EXPECT_EQ(requests, (std::vector<std::string>{"launch:replace:5"}));
-}
-
-// Another package's parked launch stays parked: a plain launch.
-TEST_F(LauncherParkedTest, AnotherPackagesParkedLaunchIsLeftAlone) {
-    handOff(R"([{"n": 6, "definition": "ppsspp", "package": "org.ppsspp.ppsspp", "rom": ""}])");
+    script("exit 0\n");
+    options.start = nanolinux::launcher::Start::HandOff;
+    LinuxLauncher* launcher = installPlatform();
+    ASSERT_TRUE(launcher != nullptr);
+    ASSERT_TRUE(mkdir(options.runDir.c_str(), 0755) == 0 || errno == EEXIST);
+    FILE* f = fopen((options.runDir + "/" + nanolinux::launcher::kParkedJsonFile).c_str(), "w");
+    ASSERT_TRUE(f != nullptr);
+    fputs((R"([{"n": 4, "definition": "retroarch", "package": "com.retroarch.aarch64", "rom": ")" + rom + R"("}])").c_str(), f);
+    fclose(f);
+    android::commitLaunch(LaunchTuple()
+                                  .romPath(rom)
+                                  .game("snes", rom, "/c/snes9x_libretro_android.so")
+                                  .core("/c/snes9x_libretro_android.so")
+                                  .app("com.retroarch.aarch64")
+                                  .doLaunch("1"));
+    ASSERT_TRUE(launcher->queued());
+    int pid = 0;
+    ASSERT_EQ(nanolinux::launcher::leaveQueued(&pid), Leave::HandedOff);
     EXPECT_EQ(requests, (std::vector<std::string>{"launch"}));
-}
-
-TEST(LauncherParked, TheChoiceFromParkedJson) {
-    using nanolinux::launcher::ParkedChoice;
-    using nanolinux::launcher::parkedChoice;
-    using nanolinux::launcher::parkedVerb;
-    const std::string list = R"([
-      {"n": 2, "definition": "ppsspp", "package": "org.ppsspp.ppsspp", "rom": "/r/a.iso", "parked_at": 10},
-      {"n": 3, "definition": "portmaster-gui", "package": "emu:portmaster-gui", "rom": "", "parked_at": 20}])";
-    // The same package and content, or a start with no content: Android's warm start.
-    ParkedChoice c = parkedChoice(list, "org.ppsspp.ppsspp", "/r/a.iso");
-    EXPECT_EQ(c.kind, ParkedChoice::Kind::Resume);
-    EXPECT_EQ(c.n, 2);
-    EXPECT_EQ(parkedVerb(c), "launch:resume:2");
-    EXPECT_EQ(parkedChoice(list, "org.ppsspp.ppsspp", "").kind, ParkedChoice::Kind::Resume);   // Applications
-    EXPECT_EQ(parkedChoice(list, "emu:portmaster-gui", "").kind, ParkedChoice::Kind::Resume);
-    // The same package, another game: the parked one closes by its ladder first (Q4).
-    c = parkedChoice(list, "org.ppsspp.ppsspp", "/r/b.iso");
-    EXPECT_EQ(c.kind, ParkedChoice::Kind::Replace);
-    EXPECT_EQ(parkedVerb(c), "launch:replace:2");
-    EXPECT_EQ(parkedChoice(list, "emu:portmaster-gui", "/x.sh").kind, ParkedChoice::Kind::Replace);
-    // Another package, nothing parked, a list that does not parse, entries without a number.
-    for (const std::string& l : {list, std::string(), std::string("["), std::string("{}"),
-                                 std::string(R"([{"package": "org.ppsspp.ppsspp"}])"),
-                                 std::string(R"([{"n": "2", "package": "org.ppsspp.ppsspp"}])")}) {
-        c = parkedChoice(l, l == list ? "com.flycast.emulator" : "org.ppsspp.ppsspp", "/r/a.iso");
-        EXPECT_EQ(c.kind, ParkedChoice::Kind::Launch) << l;
-        EXPECT_EQ(parkedVerb(c), "launch") << l;
-    }
-    // Each entry is read as a whole: a package from one and a ROM from the next are never paired.
-    const std::string two = R"([{"n": 7, "package": "a.b", "rom": "/x"}, {"n": 8, "package": "c.d", "rom": "/y"}])";
-    c = parkedChoice(two, "a.b", "/y");
-    EXPECT_EQ(c.kind, ParkedChoice::Kind::Replace);
-    EXPECT_EQ(c.n, 7);
-    EXPECT_EQ(parkedChoice(parkedJsonOfTwo(), "a.b", "/x").n, 9);   // the newest of one package wins
+    android::njson::Value v;
+    ASSERT_TRUE(android::njson::parse(compat_test::readFile(options.runDir + "/launch.json"), &v));
+    EXPECT_EQ(v.getString("package"), "com.retroarch.aarch64");   // what the session looks for
+    EXPECT_EQ(v.getString("rom"), rom);
 }
 
 // A refused launch is not handed over: no launch.json, no request.
@@ -2290,34 +2231,22 @@ TEST(LauncherEmulators, RunningByTheSessionsDefinition) {
     EXPECT_EQ(nanolinux::launcher::definitionId(nullptr), "");
 }
 
-// Joey64's own library (joey64-app) names no package, but it is Joey64 that runs: its settings must
-// not be written under it (NanoMenuRomSeed.cpp's emulatorRunning asks for the package).
-TEST(RunningEmulators, AProgramsOwnLibraryIsTheEmulatorRunning) {
+// Joey64 runs through a Java runtime: its definition says what it is, a game or its own library, so its
+// settings are not written under it (NanoMenuRomSeed.cpp's emulatorRunning asks for the package).
+TEST(LauncherEmulators, AWrappedEmulatorIsRunningByItsPackage) {
     compat_test::ScratchDir proc;
     ASSERT_EQ(mkdir((proc / "300").c_str(), 0755), 0);
     ASSERT_EQ(symlink("/usr/lib/jvm/bin/java", (proc / "300/exe").c_str()), 0);
-    auto def = [](const char* id, std::vector<std::string> packages, const char* program) {
-        emudefs::Definition d;
-        d.id = id;
-        d.packages = std::move(packages);
-        d.launch.push_back(emudefs::LinuxLaunch());
-        d.launch[0].argv = {program};
-        return d;
-    };
-    const std::vector<emudefs::Definition> defs = {
-        def("joey64-app", {}, "/usr/share/thimsy/joey64/joey64-run"),
-        def("joey64", {"com.joeysretro.joey64"}, "/usr/share/thimsy/joey64/joey64-run"),
-        def("portmaster", {}, "/usr/bin/portmaster-run"),
-        def("ppsspp", {"org.ppsspp.ppsspp"}, "/usr/bin/ppsspp"),
-    };
+    emudefs::Definition d;
+    d.id = "joey64";
+    d.packages = {"com.joeysretro.joey64"};
+    d.launch.push_back(emudefs::LinuxLaunch());
+    d.launch[0].argv = {"/usr/share/thimsy/joey64/joey64-run"};
+    const std::vector<emudefs::Definition> defs = {d};
     Options o;
     o.definitions = &defs;
-    EXPECT_EQ(nanolinux::launcher::runningEmulatorsAt(proc.path(), "300", o, "joey64-app"),
-              (std::set<std::string>{"com.joeysretro.joey64", "emu:joey64-app"}));
     EXPECT_EQ(nanolinux::launcher::runningEmulatorsAt(proc.path(), "300", o, "joey64"),
               (std::set<std::string>{"com.joeysretro.joey64"}));
-    EXPECT_EQ(nanolinux::launcher::runningEmulatorsAt(proc.path(), "300", o, "portmaster"),
-              (std::set<std::string>{"emu:portmaster"}));
 }
 
 
@@ -2356,6 +2285,12 @@ TEST(LauncherPlan, UrlLaunchFillsTheUrlArgument) {
     EXPECT_EQ(plan.env, (std::vector<EnvVar>{{"HOME", "/storage"},
                                              {"THIMSY_SEARCH_URL", "https://duckduckgo.com/?q=%s"},
                                              {"THIMSY_HOME_URL", "https://duckduckgo.com"}}));
+    // The setting never touched: Google, as Nano's row shows it.
+    c.searchEngine.clear();
+    ASSERT_TRUE(nanolinux::launcher::planFor(r, defs, c, &plan, &err)) << err;
+    EXPECT_EQ(plan.env, (std::vector<EnvVar>{{"HOME", "/storage"},
+                                             {"THIMSY_SEARCH_URL", "https://www.google.com/search?q=%s"},
+                                             {"THIMSY_HOME_URL", "https://www.google.com"}}));
 }
 
 TEST(LauncherPlan, ThePageOpenedOverAGameReachesTheBrowser) {
@@ -2423,8 +2358,23 @@ TEST(LauncherPlan, UrlLaunchWritesBrowserIntoLaunchJson) {
     LaunchPlan plan;
     std::string err;
     ASSERT_TRUE(nanolinux::launcher::planFor(packageRequest("emu:cog", ""), defs, context(), &plan, &err)) << err;
-    EXPECT_NE(nanolinux::launcher::launchJson(plan, GameFacts{}, {}).find("\"browser\": \"1\""),
-              std::string::npos);
+    std::string text = nanolinux::launcher::launchJson(plan, GameFacts{}, {});
+    EXPECT_NE(text.find("\"browser\": \"1\""), std::string::npos);
+    EXPECT_EQ(text.find("\"url\""), std::string::npos);   // its own start: a parked browser comes back
+    // A page: named, so the session closes a parked browser for it rather than bring it back elsewhere.
+    compat_test::ScratchDir dir;
+    PlanContext c = context();
+    c.intentFile = dir / "intent.txt";
+    ASSERT_TRUE(writeIntent(c.intentFile, "https://example.com/"));
+    LaunchRequest r = packageRequest("emu:cog", "");
+    r.intent = "file";
+    ASSERT_TRUE(nanolinux::launcher::planFor(r, defs, c, &plan, &err)) << err;
+    android::njson::Value v;
+    ASSERT_TRUE(android::njson::parse(nanolinux::launcher::launchJson(plan, GameFacts{}, {}), &v));
+    EXPECT_EQ(v.getString("url"), "https://example.com/");
+    // The next plan of the same object is a plain start again.
+    ASSERT_TRUE(nanolinux::launcher::planFor(packageRequest("emu:cog", ""), defs, c, &plan, &err)) << err;
+    EXPECT_EQ(plan.url, "");
 }
 
 }  // namespace

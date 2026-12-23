@@ -258,11 +258,15 @@ class FakeServices : public Services {
         qrPreparedAtEnd = store_->get("persist.gammaos.nano.qr_prepared");
         qrClosedAtEnd = store_->get("persist.thimsy.qr.closed");
     }
-    bool watchFd(int fd) override {
+    bool watchFd(int fd, bool priorityOnly) override {
         watched.insert(fd);
+        if (priorityOnly) priorityFds.insert(fd);
         return true;
     }
-    void unwatchFd(int fd) override { watched.erase(fd); }
+    void unwatchFd(int fd) override {
+        watched.erase(fd);
+        priorityFds.erase(fd);
+    }
     // The session's jail for a launch's children (NanoJail.h); recorded, never applied (the fake
     // spawn does not run preExec).
     void launchJail(std::vector<std::string>* mask, std::vector<std::string>* dirs) override {
@@ -322,6 +326,7 @@ class FakeServices : public Services {
     std::vector<std::string> givenLogs;
     std::map<pid_t, ExitFn> exits;
     std::set<int> watched;
+    std::set<int> priorityFds;   // of those, the ones asked for priority events alone
     std::vector<std::string> logs, requests, answers;
     std::string qrPreparedAtEnd = "<none>", qrClosedAtEnd = "<none>";
 
@@ -1725,17 +1730,58 @@ TEST(KeepRunning, TheImagesRuleAndTheParkedList) {
     EXPECT_EQ(v[1]["rom"].asString(), "");
     ASSERT_TRUE(json::parse(launch::parkedJson({}), &v));
     EXPECT_EQ(v.size(), 0u);
-    EXPECT_EQ(launch::parkedArg("resume:12", "resume"), 12);
-    EXPECT_EQ(launch::parkedArg("replace:3", "replace"), 3);
-    EXPECT_EQ(launch::parkedArg("replace:3", "resume"), 0);
-    EXPECT_EQ(launch::parkedArg("resume:", "resume"), 0);
-    EXPECT_EQ(launch::parkedArg("resume:-1", "resume"), 0);
-    EXPECT_EQ(launch::parkedArg("resume:1x", "resume"), 0);
-    EXPECT_EQ(launch::parkedArg("resume:9999999999", "resume"), 0);
+}
+
+// A launch and the parked ones: the same package with the same content, or none asked, comes back; other
+// content, or any page for a browser, closes the parked one first; another package's stays parked.
+TEST(KeepRunning, WhatALaunchMeansForTheParkedOnes) {
+    using launch::ParkedUse;
+    std::vector<launch::ParkedEntry> e(3);
+    e[0].n = 3;
+    e[0].package = "org.ppsspp.ppsspp";
+    e[0].rom = "/r/a.iso";
+    e[1].n = 5;
+    e[1].package = "emu:cog";
+    e[2].n = 6;
+    e[2].package = "org.ppsspp.ppsspp";
+    e[2].rom = "/r/b.iso";
+    const auto choice = [&](const char* pkg, const char* rom, const char* url = "") {
+        const launch::ParkedChoice c = launch::parkedChoice(e, pkg, rom, url);
+        return std::string(c.use == ParkedUse::Launch ? "launch" : c.use == ParkedUse::Resume ? "resume " : "replace ") +
+               (c.n > 0 ? std::to_string(c.n) : "");
+    };
+    EXPECT_EQ(choice("com.flycast.emulator", "/r/a.iso"), "launch");
+    EXPECT_EQ(choice("", ""), "launch");
+    EXPECT_EQ(choice("org.ppsspp.ppsspp", "/r/b.iso"), "resume 6");
+    EXPECT_EQ(choice("org.ppsspp.ppsspp", ""), "resume 6");
+    EXPECT_EQ(choice("org.ppsspp.ppsspp", "/r/c.iso"), "replace 6");
+    EXPECT_EQ(choice("org.ppsspp.ppsspp", "/r/a.iso"), "replace 6");   // the newest counts
+    EXPECT_EQ(choice("emu:cog", ""), "resume 5");
+    EXPECT_EQ(choice("emu:cog", "", "https://example.org/"), "replace 5");
+    e.clear();
+    EXPECT_EQ(choice("org.ppsspp.ppsspp", ""), "launch");
+}
+
+// The page counts only for a browser, and it is not in the game's info (its environment and logs).
+TEST(KeepRunning, OnlyABrowsersLaunchHasAPage) {
+    const std::string text = R"({"version": 1, "definition": "cog", "kind": "app", "argv": ["/c", "https://example.org/"],
+        "browser": "1", "url": "https://example.org/"})";
+    launch::Spec s;
+    std::string err;
+    ASSERT_TRUE(launch::parseSpec(text, &s, &err)) << err;
+    ASSERT_TRUE(launch::checkAgainstDefinition(&s, "app", true, false, &err)) << err;
+    EXPECT_EQ(s.url, "https://example.org/");
+    EXPECT_EQ(launch::gameInfoOf(s).extra.count("url"), 0u);
+    ASSERT_TRUE(launch::parseSpec(text, &s, &err)) << err;
+    ASSERT_TRUE(launch::checkAgainstDefinition(&s, "app", false, false, &err)) << err;   // not a browser's definition
+    EXPECT_EQ(s.url, "");
 }
 
 namespace {
 
+// The same app with another game.
+const char kOtherGame[] = R"({"version": 1, "definition": "ppsspp", "kind": "standalone",
+  "argv": ["/usr/bin/ppsspp", "/r/b.iso"], "package": "org.ppsspp.ppsspp", "rom": "/r/b.iso"})";
 const char kPpssppLaunch[] = R"({"version": 1, "definition": "ppsspp", "kind": "standalone",
   "argv": ["/usr/bin/ppsspp", "--fullscreen", "/r/a.iso"], "package": "org.ppsspp.ppsspp", "rom": "/r/a.iso"})";
 
@@ -1922,17 +1968,30 @@ TEST_F(KeepRunningTest, AKeptLaunchParksBehindTheHomeAndResumes) {
     EXPECT_EQ(v[0]["definition"].asString(), "ppsspp");
     EXPECT_EQ(v[0]["rom"].asString(), "/r/a.iso");
 
-    EXPECT_EQ(send("2:launch:resume:7"), "error:no parked launch 7");
+    EXPECT_EQ(send("2:launch:resume:1"), "error:launch takes no argument");   // the choice is the session's
     // Nano writes launch.json before each request; after the resume it says how the app was started again
-    // (the live turn reads its rotation there, parity item 20).
-    writeAt(services.root() + "/run/thimsy/launch.json", "{\"rotation\": 90}");
-    EXPECT_EQ(send("2:launch:resume:1"), "");
+    // (the live turn reads its rotation there, parity item 20), and it is still its writer's file: one the
+    // session (root) owned could not be replaced by nano in the sticky /run/thimsy.
+    const std::string launchJson = services.root() + "/run/thimsy/launch.json";
+    writeAt(launchJson, R"({"version": 1, "definition": "ppsspp", "kind": "standalone", "argv": ["/usr/bin/ppsspp"],
+                            "package": "org.ppsspp.ppsspp", "rotation": 90})");
+    const bool root = geteuid() == 0;
+    if (root) {
+        ASSERT_EQ(chown(launchJson.c_str(), 1000, 1000), 0);
+    }
+    EXPECT_EQ(send("2:launch"), "");
     host->launchReady();
     bool gotFd = false;
     EXPECT_EQ(stageRecvOn(a.end, &gotFd), "unpark");
     EXPECT_TRUE(gotFd);   // the new lease, for the game's plane hook
     EXPECT_EQ(services.answers.back(), "2:ok");
-    EXPECT_EQ(readAt(services.root() + "/run/thimsy/launch.json"), kPpssppLaunch);
+    EXPECT_EQ(readAt(launchJson), kPpssppLaunch);
+    if (root) {
+        struct stat st;
+        ASSERT_EQ(stat(launchJson.c_str(), &st), 0);
+        EXPECT_EQ(st.st_uid, 1000u);
+        EXPECT_EQ(st.st_gid, 1000u);
+    }
     EXPECT_TRUE(kms.master);
     EXPECT_EQ(kms.leases.size(), 1u);
     EXPECT_EQ(key("sys.thimsy.game.pid"), std::to_string(a.game));
@@ -2081,7 +2140,163 @@ TEST_F(KeepRunningTest, AParkedLaunchWhoseStageEndsIsReaped) {
     EXPECT_FALSE(isDir(cg("/launch-1")));
     EXPECT_EQ(key("sys.thimsy.launch.parked"), "");
     EXPECT_EQ(services.ended, 1);   // only the park's own return of Nano
-    EXPECT_EQ(send("3:launch:resume:1"), "error:no parked launch 1");
+    // Its app starts again from the beginning: launch.json, whatever Nano last read of the parked list.
+    const Run b = run("3");
+    ASSERT_GT(b.game, 0);
+    EXPECT_NE(b.stage, a.stage);
+    EXPECT_TRUE(isDir(cg("/launch-2/game")));
+    services.endChild(b.game, SIGTERM);
+    stageRecvOn(b.end);
+    services.endChild(b.stage, SIGTERM);
+}
+
+// The stage's `parked` can be read only as its exit is handled (both come from one epoll_wait in no set
+// order): nothing is left to thaw the game, so the launch ends and is not listed as parked.
+TEST_F(KeepRunningTest, AStageThatDiesAsItParksEndsTheLaunch) {
+    startKeep();
+    const Run a = run("1");
+    ASSERT_TRUE(stageSendOn(a.end, "parked"));   // sent, not read yet
+    services.endChild(a.stage, SIGKILL);
+    EXPECT_TRUE(services.logged("launch 1 cannot stay behind the home: its stage has ended"));
+    EXPECT_FALSE(services.logged("parked behind the home"));
+    EXPECT_TRUE(services.logged("the stage ended"));
+    EXPECT_EQ(key("sys.thimsy.launch.parked"), "");
+    services.reportKilled(a.game);
+    EXPECT_FALSE(isDir(cg("/launch-1")));
+    EXPECT_FALSE(kms.master);
+    EXPECT_TRUE(kms.leases.empty());
+    EXPECT_EQ(services.ended, 1);   // Nano comes back, once
+    // Nothing of it is in the next launch's way.
+    const Run b = run("2");
+    ASSERT_GT(b.game, 0);
+    services.endChild(b.game, SIGTERM);
+    stageRecvOn(b.end);
+    services.endChild(b.stage, SIGTERM);
+    EXPECT_EQ(services.ended, 2);
+}
+
+// The same during a switch: the launch that waited for the park starts at the end, and stays.
+TEST_F(KeepRunningTest, AStageThatDiesAsItParksForASwitchStartsTheNextLaunch) {
+    startKeep();
+    const Run a = run("1");
+    writeAt(services.root() + "/run/thimsy/launch.json", kRetroarchLaunch);
+    EXPECT_EQ(send("2:next:park"), "ok");
+    const size_t spawned = services.spawnedPids.size();
+    ASSERT_TRUE(stageSendOn(a.end, "parked"));
+    services.endChild(a.stage, SIGKILL);
+    services.reportKilled(a.game);
+    EXPECT_FALSE(isDir(cg("/launch-1")));
+    EXPECT_EQ(key("sys.thimsy.launch.parked"), "");
+    EXPECT_EQ(services.ended, 0);   // Nano stays down
+    ASSERT_EQ(services.spawnedPids.size(), spawned + 1);
+    EXPECT_EQ(kill(services.spawnedPids[spawned], 0), 0);
+    EXPECT_TRUE(isDir(cg("/launch-2")));
+    EXPECT_EQ(key("sys.thimsy.stage.pid"), std::to_string(services.spawnedPids[spawned]));
+}
+
+// An app evicted since Nano last read the parked list starts from the beginning: the choice is made on
+// the list as it is at the request.
+TEST_F(KeepRunningTest, AnAppEvictedBeforeItsLaunchStartsAgain) {
+    writeAt(services.root() + "/proc/pressure/memory", "");
+    startKeep();
+    const Run a = run("1");
+    parkIt(a);
+    ASSERT_EQ(services.priorityFds.size(), 1u);
+    host->fdReady(*services.priorityFds.begin());
+    EXPECT_EQ(key("sys.thimsy.launch.parked"), "");
+    services.reportKilled(a.game);
+    services.reportKilled(a.stage);
+    const Run b = run("2");   // a new stage and game
+    EXPECT_GT(b.game, 0);
+    EXPECT_EQ(services.answers.back(), "2:ok");
+}
+
+// A parked browser: a page (Internet Search, Default Browser) closes it by its ladder, which keeps its
+// tabs, and the new launch opens the page; its own start from Applications brings it back.
+TEST_F(KeepRunningTest, APageReplacesAParkedBrowserAndItsPlainStartBringsItBack) {
+    const std::string plain = R"({"version": 1, "definition": "cog", "kind": "app", "argv": ["/usr/libexec/thimsy/cog-start"],
+        "package": "emu:cog", "browser": "1"})";
+    const std::string page = R"({"version": 1, "definition": "cog", "kind": "app",
+        "argv": ["/usr/libexec/thimsy/cog-start", "https://example.org/"], "package": "emu:cog", "browser": "1",
+        "url": "https://example.org/"})";
+    const std::string launchJson = services.root() + "/run/thimsy/launch.json";
+    writeAt(services.root() + "/usr/share/thimsy/emulators/cog.json", R"({"id": "cog", "kind": "app", "browser": true})");
+    services.store().set("persist.gammaos.nano.background_pkgs", "emu:cog");
+    writeAt(launchJson, page);
+    startKeep();
+    const Run a = run("1");
+    parkIt(a);
+    ASSERT_EQ(key("sys.thimsy.launch.parked"), "1:emu:cog");
+    writeAt(launchJson, plain);
+    EXPECT_EQ(send("2:launch"), "");
+    host->launchReady();
+    EXPECT_EQ(stageRecvOn(a.end), "unpark");
+    ASSERT_TRUE(stageSendOn(a.end, "unparked"));
+    host->fdReady(a.chan);
+    parkIt(a);
+    ASSERT_EQ(key("sys.thimsy.launch.parked"), "1:emu:cog");
+    // The page it was started on: the user may be on another by now, so it is opened.
+    writeAt(launchJson, page);
+    const size_t spawned = services.spawnedPids.size();
+    EXPECT_EQ(send("3:launch"), "");
+    EXPECT_EQ(stageRecvOn(a.end), "close");
+    host->launchReady();
+    services.endChild(a.game, SIGTERM);
+    stageRecvOn(a.end);
+    services.endChild(a.stage, SIGTERM);
+    ASSERT_EQ(services.spawnedPids.size(), spawned + 1);
+    EXPECT_EQ(services.answers.back(), "3:ok");
+}
+
+// padd's Browser Mode turned its cursor on or off: gammapad's toast, as Nano's banner, while the browser is
+// in front and at no other time.
+TEST_F(KeepRunningTest, TheBrowsersCursorModeIsSaidInABanner) {
+    writeAt(services.root() + "/usr/share/thimsy/emulators/cog.json", R"({"id": "cog", "kind": "app", "browser": true})");
+    writeAt(services.root() + "/run/thimsy/launch.json", R"({"version": 1, "definition": "cog", "kind": "app",
+        "argv": ["/c"], "package": "emu:cog", "browser": "1"})");
+    startKeep();
+    EXPECT_EQ(send("browser-cursor:on"), "error:no browser runs");
+    const Run a = run("1");
+    EXPECT_EQ(send("browser-cursor:on"), "ok");
+    const std::string toast = services.root() + "/storage/.config/thimsy/data/system/nano_prompt/toast.json";
+    json::Value v;
+    ASSERT_TRUE(json::parse(readAt(toast), &v));
+    EXPECT_EQ(v["kind"].asString(), "toast");
+    EXPECT_EQ(v["text"].asString(), "Cursor mode ON");
+    EXPECT_EQ(key("sys.gammaos.prompt.toast"), "1");
+    EXPECT_EQ(send("browser-cursor:off"), "ok");
+    ASSERT_TRUE(json::parse(readAt(toast), &v));
+    EXPECT_EQ(v["text"].asString(), "Cursor mode OFF");
+    EXPECT_EQ(key("sys.gammaos.prompt.toast"), "2");
+    EXPECT_EQ(send("browser-cursor"), "error:browser-cursor takes on or off");
+    services.endChild(a.game, SIGTERM);
+    stageRecvOn(a.end);
+    services.endChild(a.stage, SIGTERM);
+}
+
+// A page that follows a kept game (next:park), with the browser parked: the same rule.
+TEST_F(KeepRunningTest, APageThatFollowsAGameReplacesTheParkedBrowserToo) {
+    const std::string launchJson = services.root() + "/run/thimsy/launch.json";
+    writeAt(services.root() + "/usr/share/thimsy/emulators/cog.json", R"({"id": "cog", "kind": "app", "browser": true})");
+    services.store().set("persist.gammaos.nano.background_pkgs", "emu:cog,org.ppsspp.ppsspp");
+    writeAt(launchJson, R"({"version": 1, "definition": "cog", "kind": "app", "argv": ["/c"], "package": "emu:cog",
+                            "browser": "1"})");
+    startKeep();
+    const Run a = run("1");
+    parkIt(a);
+    writeAt(launchJson, kPpssppLaunch);
+    const Run b = run("2");
+    writeAt(launchJson, R"({"version": 1, "definition": "cog", "kind": "app", "argv": ["/c", "https://example.org/"],
+                            "package": "emu:cog", "browser": "1", "url": "https://example.org/"})");
+    EXPECT_EQ(send("3:next:park"), "ok");
+    const size_t spawned = services.spawnedPids.size();
+    parkIt(b);
+    EXPECT_EQ(key("sys.thimsy.launch.parked"), "2:org.ppsspp.ppsspp");   // the browser is closing
+    EXPECT_EQ(stageRecvOn(a.end), "close");
+    services.endChild(a.game, SIGTERM);
+    stageRecvOn(a.end);
+    services.endChild(a.stage, SIGTERM);
+    EXPECT_EQ(services.spawnedPids.size(), spawned + 1);
 }
 
 // Section 6: memory pressure ends the oldest parked launch, one a second at most.
@@ -2096,26 +2311,34 @@ TEST_F(KeepRunningTest, MemoryPressureEvictsTheOldestFirst) {
         if (!beforePark.count(fd)) psi = fd;
     }
     ASSERT_GE(psi, 0);   // the PSI trigger, registered while a launch is parked
+    // Its events alone: the kernel's poll of a trigger always says readable, which would end each app as
+    // soon as it is parked. The stage's channel is watched for what it sends.
+    EXPECT_EQ(services.priorityFds.size(), 1u);
+    EXPECT_EQ(services.priorityFds.count(psi), 1u);
+    EXPECT_EQ(services.priorityFds.count(a.chan), 0u);
+    host->tick();
+    EXPECT_FALSE(services.logged("is evicted"));   // parked, with no pressure event: it stays
     EXPECT_EQ(readAt(services.root() + "/proc/pressure/memory"), std::string(launch::kPsiTrigger) + '\0');
+    writeAt(services.root() + "/usr/share/thimsy/emulators/flycast.json", R"({"id": "flycast", "kind": "standalone"})");
     writeAt(services.root() + "/run/thimsy/launch.json",
-            R"({"version": 1, "definition": "ppsspp", "kind": "standalone", "argv": ["/usr/bin/ppsspp", "/r/b.iso"],
-                "package": "org.ppsspp.ppsspp", "rom": "/r/b.iso"})");
+            R"({"version": 1, "definition": "flycast", "kind": "standalone", "argv": ["/usr/bin/flycast", "/r/c.chd"],
+                "package": "com.flycast.emulator", "rom": "/r/c.chd"})");
     const Run b = run("2");
     parkIt(b);
-    EXPECT_EQ(key("sys.thimsy.launch.parked"), "1:org.ppsspp.ppsspp,2:org.ppsspp.ppsspp");
+    EXPECT_EQ(key("sys.thimsy.launch.parked"), "1:org.ppsspp.ppsspp,2:com.flycast.emulator");
     const int ended = services.ended;
     host->fdReady(psi);
     EXPECT_TRUE(services.logged("parked launch 1 (ppsspp) is ended: memory pressure (PSI): the oldest parked launch is evicted"));
-    EXPECT_EQ(key("sys.thimsy.launch.parked"), "2:org.ppsspp.ppsspp");
+    EXPECT_EQ(key("sys.thimsy.launch.parked"), "2:com.flycast.emulator");
     host->fdReady(psi);   // within a second: nothing more
-    EXPECT_FALSE(services.logged("parked launch 2 (ppsspp) is ended"));
+    EXPECT_FALSE(services.logged("parked launch 2 (flycast) is ended"));
     services.reportKilled(a.game);
     services.reportKilled(a.stage);
     EXPECT_FALSE(isDir(cg("/launch-1")));
     EXPECT_EQ(services.ended, ended);   // Nano runs: not started again
     services.clock += launch::kEvictGapMs;
     host->fdReady(psi);
-    EXPECT_TRUE(services.logged("parked launch 2 (ppsspp) is ended"));
+    EXPECT_TRUE(services.logged("parked launch 2 (flycast) is ended"));
     services.reportKilled(b.game);
     services.reportKilled(b.stage);
     EXPECT_EQ(parkedJson().size(), 0u);
@@ -2145,12 +2368,12 @@ TEST_F(KeepRunningTest, AReplaceRunsTheLadderToItsEndThenLaunches) {
     startKeep();
     const Run a = run("1");
     parkIt(a);
-    writeAt(services.root() + "/run/thimsy/launch.json",
-            R"({"version": 1, "definition": "ppsspp", "kind": "standalone", "argv": ["/usr/bin/ppsspp", "/r/b.iso"],
-                "package": "org.ppsspp.ppsspp", "rom": "/r/b.iso"})");
-    EXPECT_EQ(send("5:launch:replace:9"), "error:no parked launch 9");
+    writeAt(services.root() + "/run/thimsy/launch.json", "{");   // a bad one leaves the parked app alone
+    EXPECT_EQ(send("4:launch").compare(0, 6, "error:"), 0);
+    EXPECT_EQ(key("sys.thimsy.launch.parked"), "1:org.ppsspp.ppsspp");
+    writeAt(services.root() + "/run/thimsy/launch.json", kOtherGame);
     const size_t spawned = services.spawnedPids.size();
-    EXPECT_EQ(send("5:launch:replace:1"), "");
+    EXPECT_EQ(send("5:launch"), "");
     EXPECT_EQ(stageRecvOn(a.end), "close");   // its ladder thaws it and lets it save
     EXPECT_EQ(key("sys.thimsy.launch.parked"), "");
     host->launchReady();
@@ -2293,8 +2516,8 @@ TEST_F(KeepRunningTest, AReplaceOfASlowCloserIsNotCutAtTheDefaultsWait) {
     parkIt(a);
     const size_t spawned = services.spawnedPids.size();
     // The new launch's own grace is the default: the wait is the closing one's.
-    writeAt(services.root() + "/run/thimsy/launch.json", kPpssppLaunch);
-    EXPECT_EQ(send("6:launch:replace:1"), "");
+    writeAt(services.root() + "/run/thimsy/launch.json", kOtherGame);
+    EXPECT_EQ(send("6:launch"), "");
     host->launchReady();
     services.clock += launch::kReplaceWaitMs;
     host->tick();
@@ -2313,7 +2536,8 @@ TEST_F(KeepRunningTest, AReplaceWhoseLadderHangsIsKilledAfterItsWait) {
     const Run a = run("1");
     parkIt(a);
     const size_t spawned = services.spawnedPids.size();
-    EXPECT_EQ(send("6:launch:replace:1"), "");
+    writeAt(services.root() + "/run/thimsy/launch.json", kOtherGame);
+    EXPECT_EQ(send("6:launch"), "");
     host->launchReady();
     EXPECT_EQ(services.spawnedPids.size(), spawned);
     services.clock += launch::kReplaceWaitMs;

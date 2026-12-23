@@ -205,9 +205,10 @@ class Services {
     virtual void cancelLaunch() {}
     // The launch launchReady started has ended (its cgroup is empty): Nano is started again.
     virtual void launchEnded() {}
-    // Adds fd to the session's epoll loop (readable, priority data such as a PSI trigger's event,
-    // hang-up, error); ModuleHost::fdReady follows.
-    virtual bool watchFd(int /*fd*/) { return false; }
+    // Adds fd to the session's epoll loop (readable, hang-up, error); ModuleHost::fdReady follows.
+    // priorityOnly: priority data instead of readable. A PSI trigger's descriptor always polls
+    // readable, and only priority data says that it fired.
+    virtual bool watchFd(int /*fd*/, bool /*priorityOnly*/ = false) { return false; }
     virtual void unwatchFd(int /*fd*/) {}
     // The eMMC jail (core/NanoJail.h, decision I40) for a launch's stage and game, as Nano gets it:
     // the nodes to mask and the directories to hide. Both empty for no jail (fake hardware, or no
@@ -278,8 +279,9 @@ class Context {
     void dozeReasonChanged();
 
     // A file descriptor of the module's, watched by the session's loop: onFdReady(fd, id) while it
-    // is readable or hung up (level-triggered: read it, or unwatch it). Unwatch before closing it.
-    bool watchFd(int fd, int id);
+    // is readable or hung up (level-triggered: read it, or unwatch it), or with priorityOnly while it
+    // has priority data or is hung up (a PSI trigger). Unwatch before closing it.
+    bool watchFd(int fd, int id, bool priorityOnly = false);
     void unwatchFd(int fd);
 
     // Launches (Services::holdNanoForLaunch): this module holds Nano; onLaunchReady once Nano has

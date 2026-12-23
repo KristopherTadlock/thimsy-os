@@ -247,7 +247,7 @@ class Session : public Services {
     std::string holdNanoForLaunch() override;
     void cancelLaunch() override;
     void launchEnded() override;
-    bool watchFd(int fd) override;
+    bool watchFd(int fd, bool priorityOnly = false) override;
     void unwatchFd(int fd) override;
     void launchJail(std::vector<std::string>* mask, std::vector<std::string>* dirs) override;
     bool giveNanoLog(const std::string& name) override;
@@ -593,11 +593,11 @@ void Session::launchEnded() {
     runSup(sup_.launchEnded(monoNow()));
 }
 
-bool Session::watchFd(int fd) {
+bool Session::watchFd(int fd, bool priorityOnly) {
     if (epfd_ < 0 || fd < 0) return false;
     struct epoll_event e;
     memset(&e, 0, sizeof e);
-    e.events = EPOLLIN | EPOLLPRI;   // EPOLLPRI: a PSI trigger's event (the Launch module's)
+    e.events = priorityOnly ? EPOLLPRI : EPOLLIN;   // hang-up and error are always told
     e.data.u64 = tag(kTagModuleFd, fd);
     if (epoll_ctl(epfd_, EPOLL_CTL_ADD, fd, &e) == 0) return true;
     log("cannot watch a module's descriptor " + std::to_string(fd) + ": " + strerror(errno));

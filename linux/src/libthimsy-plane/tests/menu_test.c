@@ -796,6 +796,46 @@ static void test_modeset(void) {
     CHECK(p.touch && p.idx == 0 && p.test_first, "up again after it, tested again");
 }
 
+/* Black Frame Insertion goes on under what does not pause the game and has a plane of its own. */
+static void test_what_stops_bfi(void) {
+    tp_menu m;
+    tp_menu_plan p;
+    tp_menu_facts f = facts_plane();
+    start(&m, &f, 0);
+    CHECK(!tp_menu_stops_bfi(&m), "nothing up");
+    tp_menu_frame(&m, 0, 0);
+    tp_menu_show(&m, 0);
+    CHECK(tp_menu_busy(&m) && !tp_menu_stops_bfi(&m), "a banner on its way, on its own plane");
+    game_commit(&m, 16 * MS, &p);
+    CHECK(m.plane == 0 && !tp_menu_stops_bfi(&m), "the banner on screen");
+    tp_menu_pause(&m, 1, 20 * MS);
+    CHECK(tp_menu_stops_bfi(&m), "the Quick Menu pauses the game");
+    tp_menu_pause(&m, 0, 30 * MS);
+    CHECK(!tp_menu_stops_bfi(&m), "the game goes on, whatever is left on the plane");
+    tp_menu_hide(&m, 31 * MS);
+    CHECK(tp_menu_busy(&m) && !tp_menu_stops_bfi(&m), "the banner going");
+    tp_menu_rescue_connected(&m);
+    CHECK(!tp_menu_stops_bfi(&m), "a rescue link alone");
+    tp_menu_rescue_show(&m, 40 * MS);
+    CHECK(tp_menu_stops_bfi(&m), "the CPU Quick Menu");
+
+    f.menu_plane = 0; /* path (c): the banner is drawn into the game's own frame */
+    start(&m, &f, 0);
+    tp_menu_frame(&m, 0, 0);
+    tp_menu_show(&m, 0);
+    CHECK(m.path == TP_MP_C && tp_menu_stops_bfi(&m), "no plane of its own");
+
+    f = facts_plane(); /* the plane refused with the banner on it: path (c), its plane still to come down */
+    start(&m, &f, 0);
+    tp_menu_frame(&m, 0, 0);
+    tp_menu_show(&m, 0);
+    game_commit(&m, 16 * MS, &p);
+    tp_menu_refused(&m);
+    tp_menu_refused(&m);
+    tp_menu_refused(&m);
+    CHECK(m.path == TP_MP_C && tp_menu_stops_bfi(&m), "demoted");
+}
+
 static void test_path_c(void) {
     tp_menu m;
     tp_menu_facts f = facts_plane();
@@ -1073,6 +1113,7 @@ int main(void) {
     test_path_d_put_back_refused();
     test_watchdog_and_loss();
     test_modeset();
+    test_what_stops_bfi();
     test_path_c();
     test_linear_set_and_stale();
     test_gate_needs_a_path();

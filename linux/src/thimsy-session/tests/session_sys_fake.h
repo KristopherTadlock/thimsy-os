@@ -97,7 +97,7 @@ class FakeServices : public Services {
     bool nanoRunning() const override { return true; }
     void dozeReasonsChanged() override {}
     Env gameEnvironment(const GameInfo&) override { return Env(); }
-    bool watchFd(int fd) override {
+    bool watchFd(int fd, bool /*priorityOnly*/) override {
         watched.insert(fd);
         return true;
     }

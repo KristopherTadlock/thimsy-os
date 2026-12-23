@@ -91,9 +91,10 @@ static void wake_thread(void) {
     }
 }
 
-/* The menu is up, or on its way: the Quick Menu, the button map, the pause gate, or the CPU Quick
- * Menu between its show and hide. A connected rescue link alone is not a menu. */
-static int menu_up_locked(void) { return tp_menu_busy(&tp_g.menu) || tp_g.menu.rescue; }
+/* A menu BFI stops for is up, or on its way: the Quick Menu, the button map, the pause gate, or the
+ * CPU Quick Menu between its show and hide. A connected rescue link alone is not a menu, nor is a
+ * banner or the volume bar on its own plane over the running game (tp_menu_stops_bfi). */
+static int menu_up_locked(void) { return tp_menu_stops_bfi(&tp_g.menu); }
 
 static int64_t mode_period_ns(const drmModeModeInfo* m) {
     if (m->clock != 0 && m->htotal != 0 && m->vtotal != 0)
@@ -179,6 +180,8 @@ static int refresh_locked(void) {
 static int stopping_locked(void) { return s_ticking && !s_released; }
 
 int tp_bfi_active_locked(void) { return tp_g.bfi_active; }
+
+int tp_bfi_carries_menu_locked(void) { return tp_g.bfi_active && tp_g.bfi_started && tp_g.bfi.shown_id != 0; }
 
 /* Keep Running (parity item 19): a kept game's lease is revoked while it is parked, and only a call of
  * the game's own that fails has it moved onto the new one (retarget.c). A held flip always answers 0, and
@@ -728,13 +731,16 @@ static void repeat_locked(uint64_t frame, int64_t at) {
     const int took = take_real_event_locked(tp_g.drm_fd, &owed);
     const uint32_t ev = took ? DRM_MODE_PAGE_FLIP_EVENT : 0;
     void* ud = took ? owed.user_data : NULL;
+    const int colour = tp_g.bfi_black_on && tp_g.bfi_black_mode != TP_BFI_MODE_LAYER;
+    const uint32_t fb = tp_g.last_shown_fb ? tp_g.last_shown_fb : tp_g.last_game_fb;
     int r;
-    if (tp_g.bfi_black_on && tp_g.bfi_black_mode != TP_BFI_MODE_LAYER) {
+    /* No flip of the game's is coming to carry a change of the menu's plane, so this commit does. */
+    if ((colour || fb != 0) && tp_menu_live() && tp_menu_bfi_repeat_locked(tp_g.bfi_crtc, colour ? 0 : fb, ev, ud))
+        r = 0;
+    else if (colour)
         r = colour_back_locked(DRM_MODE_ATOMIC_NONBLOCK | ev, ud);
-    } else {
-        const uint32_t fb = tp_g.last_shown_fb ? tp_g.last_shown_fb : tp_g.last_game_fb;
+    else
         r = fb != 0 ? show_fb_locked(fb, ev, ud) : -ENOENT;
-    }
     if (r == 0) {
         tp_g.bfi_black_on = 0;
         tp_bfi_shown(&tp_g.bfi, frame, at);

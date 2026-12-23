@@ -10,6 +10,8 @@
 #include <cstdint>
 #include <string>
 
+#include "NanoKeepRule.h"   // RetroArch and the DS player, by package name
+
 namespace nanolaunchguard {
 
 // An app Nano launched that has shown no window after this long is treated as stuck by the two rules
@@ -61,11 +63,8 @@ struct Decision {
     int escWaitMs = 0;        // for EscThenForceStop
 };
 
-inline bool isEscApp(const std::string& pkg) {
-    std::string p;
-    for (char c : pkg) p += (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c;
-    return p.find("retroarch") != std::string::npos || p.find("drastic") != std::string::npos;
-}
+// The apps that quit and save on ESC, which is why Keep Running never keeps them: one list.
+inline bool isEscApp(const std::string& pkg) { return android::keeprule::neverKept(pkg); }
 
 // Whether a launch is a game's or an app's, for what a failed one is called ("The game did not start"
 // or "The app did not start"): LAUNCH_GAME is sys.gammaos.nano.launch_game.

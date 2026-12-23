@@ -126,6 +126,12 @@ std::string noticeJson(long long gen, const std::string& key, const std::string&
            ",\"arg\":" + jsonString(arg) + ",\"duration_ms\":" + std::to_string(durationMs) + "}";
 }
 
+std::string toastJson(long long gen, const std::string& text, Ms durationMs) {
+    durationMs = std::max<Ms>(500, std::min<Ms>(10000, durationMs));
+    return "{\"v\":1,\"gen\":" + std::to_string(gen) + ",\"kind\":\"toast\",\"text\":" + jsonString(text) +
+           ",\"duration_ms\":" + std::to_string(durationMs) + "}";
+}
+
 long long nextToastGen(const std::string& current) {
     long long gen = 0;
     size_t i = 0;
@@ -136,21 +142,37 @@ long long nextToastGen(const std::string& current) {
     return gen + 1;
 }
 
-bool writeNanoNotice(Context& ctx, const std::string& key, const std::string& arg, Ms durationMs) {
+namespace {
+
+// toast.json holding what JSON makes of the next generation, then its number in the key. WHAT names it in
+// the log.
+template <typename Json>
+bool writeBanner(Context& ctx, const std::string& what, const Json& json) {
     const long long gen = nextToastGen(ctx.store().get(kToastKey));
     const std::string dir = ctx.path(kPromptDir);
     std::string err;
     // Nano reads it (as root today, as nano once OA-27 lands): readable by everyone, on the data
     // partition, not fsynced (a notice lost in a power cut is nothing to keep).
     if (!makeDirs(dir, 0755) ||
-        !writeFileAtomic(dir + "/toast.json", noticeJson(gen, key, arg, durationMs), AtomicWriteOptions{0644, false},
-                         &err)) {
-        ctx.log("cannot write the notice " + key + ": " + (err.empty() ? "cannot make " + dir : err));
+        !writeFileAtomic(dir + "/toast.json", json(gen), AtomicWriteOptions{0644, false}, &err)) {
+        ctx.log("cannot write the " + what + ": " + (err.empty() ? "cannot make " + dir : err));
         return false;
     }
     ctx.store().set(kToastKey, std::to_string(gen));
-    ctx.log("notice " + key + (arg.empty() ? "" : " " + arg) + " (banner " + std::to_string(gen) + ")");
+    ctx.log(what + " (banner " + std::to_string(gen) + ")");
     return true;
+}
+
+}  // namespace
+
+bool writeNanoNotice(Context& ctx, const std::string& key, const std::string& arg, Ms durationMs) {
+    return writeBanner(ctx, "notice " + key + (arg.empty() ? "" : " " + arg),
+                       [&](long long gen) { return noticeJson(gen, key, arg, durationMs); });
+}
+
+bool writeNanoToast(Context& ctx, const std::string& text, Ms durationMs) {
+    return writeBanner(ctx, "toast \"" + text + "\"",
+                       [&](long long gen) { return toastJson(gen, text, durationMs); });
 }
 
 namespace {
