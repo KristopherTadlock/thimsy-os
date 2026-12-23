@@ -399,15 +399,17 @@ TEST(RaConfig, LaunchConfigNowLooksForTheFile) {
 
 namespace {
 
-// Thimsy's RetroArch hotkey profile's rule (mods/hotkeys/retroarch.json in the build repo).
+const char* const kRaProfile = "mods/hotkeys/retroarch.json";
+
+// The rule of Thimsy's RetroArch hotkey profile, in the build repo, that binds the keys.
 android::njson::Value raHotkeyRule() {
-  android::njson::Value rule;
-  EXPECT_TRUE(android::njson::parse(
-      "{\"file\": \"${sdcard}/Android/data/com.retroarch.aarch64/files/retroarch.cfg\","
-      " \"format\": \"retroarch_cfg\", \"mode\": \"add\", \"values\": {\"input_save_state\": \"f2\","
-      " \"input_load_state\": \"f4\", \"input_toggle_fast_forward\": \"space\", \"input_rewind\": \"r\"}}",
-      &rule));
-  return rule;
+  android::njson::Value profile;
+  EXPECT_TRUE(android::njson::parse(readFile(nanotest::buildRepo(kRaProfile) + "/" + kRaProfile), &profile));
+  if (const android::njson::Value* rules = profile.find("provision"))
+    for (const auto& rule : rules->arr)
+      if (rule.getString("format") == "retroarch_cfg" && rule.getString("mode") == "add") return rule;
+  ADD_FAILURE() << kRaProfile << " binds no keys";
+  return android::njson::Value();
 }
 
 }  // namespace
@@ -425,6 +427,10 @@ TEST(RaConfig, HotkeysCoverTheConfigLaunchesUse) {
 }
 
 TEST(RaConfig, HotkeysBindKeysInTheCardConfig) {
+  if (nanotest::buildRepo(kRaProfile).empty()) GTEST_SKIP() << "the build repo's mods/hotkeys is not reachable (THIMSY_DIR)";
+  const android::njson::Value rule = raHotkeyRule();
+  const android::njson::Value* binds = rule.find("values");
+  ASSERT_TRUE(binds != nullptr);
   TempDir t("racfg");
   const std::string dir = t / "retroarch";
   ASSERT_EQ(0, mkdir(dir.c_str(), 0775));
@@ -435,15 +441,14 @@ TEST(RaConfig, HotkeysBindKeysInTheCardConfig) {
   ASSERT_EQ(0, stat(cfg.c_str(), &before));
   {
     Umask u(077);
-    android::nanohotkeys::provisionFile(cfg, raHotkeyRule());
+    android::nanohotkeys::provisionFile(cfg, rule);
   }
   std::map<std::string, int> count;
   auto kv = parse(readFile(cfg), &count);
   EXPECT_EQ("f1", kv["input_menu_toggle"]);
   EXPECT_EQ("f2", kv["input_save_state"]);
-  EXPECT_EQ("f4", kv["input_load_state"]);
-  EXPECT_EQ("space", kv["input_toggle_fast_forward"]);
-  EXPECT_EQ("backspace", kv["input_rewind"]);   // the user's own key stays
+  for (const auto& b : binds->obj)   // the user's own key stays
+    EXPECT_EQ(b.first == "input_rewind" ? std::string("backspace") : b.second.str, kv[b.first]) << b.first;
   for (const auto& c : count) EXPECT_EQ(1, c.second) << c.first;
   ASSERT_EQ(0, stat(cfg.c_str(), &after));
   EXPECT_EQ(0664u, after.st_mode & 0777);
@@ -452,13 +457,14 @@ TEST(RaConfig, HotkeysBindKeysInTheCardConfig) {
   EXPECT_NE(0, access((cfg + ".nanohotkeys").c_str(), F_OK));
   EXPECT_NE(0, access((cfg + ".nanotmp").c_str(), F_OK));
 
-  android::nanohotkeys::provisionFile(cfg, raHotkeyRule());   // nothing left to bind
+  android::nanohotkeys::provisionFile(cfg, rule);   // nothing left to bind
   struct stat again;
   ASSERT_EQ(0, stat(cfg.c_str(), &again));
   EXPECT_EQ(after.st_ino, again.st_ino);
 }
 
 TEST(RaConfig, HotkeysNeverWriteThroughALink) {
+  if (nanotest::buildRepo(kRaProfile).empty()) GTEST_SKIP() << "the build repo's mods/hotkeys is not reachable (THIMSY_DIR)";
   TempDir t("racfg");
   const std::string outside = t / "secret.cfg";
   const std::string body = "input_menu_toggle = \"f1\"\n";
@@ -584,9 +590,36 @@ TEST(RaConfig, MissingConfigIsReportedOrMade) {
   EXPECT_EQ(ENOENT, raRewriteFileEx(t / "retroarch.cfg", raPrefixMap("", kCard), &keys));
   EXPECT_NE(0, access((t / "retroarch.cfg").c_str(), F_OK));
   EXPECT_EQ(0, raRewriteFileEx(t / "retroarch.cfg", raPrefixMap("", kCard), &keys, true));
-  const auto kv = parse(slurp(t / "retroarch.cfg"));
-  EXPECT_EQ(kCard + "/saves", kv.at("savefile_directory"));
-  EXPECT_EQ(kRaDefThumbs, kv.at("thumbnails_directory"));
+  // Every folder setting, by name: one left out here would keep RetroArch's internal folder unseen.
+  const std::string app = "/data/user/0/com.retroarch.aarch64";
+  const std::map<std::string, std::string> want = {
+      {"system_directory", kCard + "/system"},
+      {"savefile_directory", kCard + "/saves"},
+      {"savestate_directory", kCard + "/states"},
+      {"screenshot_directory", kCard + "/screenshots"},
+      {"recording_output_directory", kCard + "/recordings"},
+      {"recording_config_directory", kCard + "/records_config"},
+      {"rgui_config_directory", kCard + "/config"},
+      {"input_remapping_directory", kCard + "/config/remaps"},
+      {"cheat_database_path", kCard + "/cheats"},
+      {"playlist_directory", kCard + "/playlists"},
+      {"thumbnails_directory", kRaDefThumbs},
+      {"core_assets_directory", kCard + "/downloads"},
+      {"log_dir", kCard + "/logs"},
+      {"cache_directory", kCard + "/temp"},
+      {"content_favorites_path", kCard + "/playlists/builtin/content_favorites.lpl"},
+      {"content_history_path", kCard + "/playlists/builtin/content_history.lpl"},
+      {"content_image_history_path", kCard + "/playlists/builtin/content_image_history.lpl"},
+      {"content_music_history_path", kCard + "/playlists/builtin/content_music_history.lpl"},
+      {"content_video_history_path", kCard + "/playlists/builtin/content_video_history.lpl"},
+      {"video_shader_dir", app + "/shaders"},
+      {"overlay_directory", app + "/overlays"},
+      {"osk_overlay_directory", app + "/overlays/keyboards"},
+      {"audio_filter_dir", app + "/filters/audio"},
+      {"video_filter_dir", app + "/filters/video"},
+      {"joypad_autoconfig_dir", app + "/autoconfig"},
+  };
+  EXPECT_TRUE(want == parse(slurp(t / "retroarch.cfg"))) << slurp(t / "retroarch.cfg");
   struct stat st;
   ASSERT_EQ(0, stat((t / "retroarch.cfg").c_str(), &st));
   EXPECT_EQ(0660u, st.st_mode & 0777);
@@ -881,4 +914,20 @@ TEST(RaConfig, PresetReferenceMovesAndCommentsStay) {
 TEST(RaConfig, ReadsTheFirstLineOfAKeyQuotedOrNot) {
   EXPECT_EQ("/first", raConfigDirFor("# rgui_config_directory = \"/comment\"\n rgui_config_directory = /first\r\n"
                                      "rgui_config_directory = \"/second\"\n", "/default", nullptr));
+}
+
+// The arcade remap and the Wii profiles take their own files away again with it.
+TEST(RaConfig, RemoveFileIfAsksFirstAndFollowsNoLink) {
+  TempDir t("racfg");
+  const std::string f = t / "game.rmp";
+  writeFile(f, "nano's\n");
+  const auto yes = [](const std::string&) { return true; };
+  EXPECT_EQ(ECANCELED, raRemoveFileIf(f, [](const std::string& now) { return now != "nano's\n"; }));
+  EXPECT_EQ("nano's\n", slurp(f));
+  ASSERT_EQ(0, symlink(f.c_str(), (t / "link.rmp").c_str()));
+  EXPECT_EQ(ELOOP, raRemoveFileIf(t / "link.rmp", yes));
+  EXPECT_EQ("nano's\n", slurp(f));
+  EXPECT_EQ(0, raRemoveFileIf(f, yes));
+  EXPECT_NE(0, access(f.c_str(), F_OK));
+  EXPECT_EQ(ENOENT, raRemoveFileIf(f, yes));
 }
