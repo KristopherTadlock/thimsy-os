@@ -68,6 +68,18 @@ chown() {
     case "$*" in *shared_prefs*) [ ! -e @ROOT@/state/chown_fails ] ;; esac
 }
 restorecon() { echo "restorecon $*" >>@ROOT@/calls.log; }
+sync() { echo sync >>@ROOT@/calls.log; [ ! -e @ROOT@/state/sync_fails ]; }
+# Power lost while a copy is deleted: the part of it state/cut_in_delete names is gone, the rest stays.
+rm() {
+    local d part
+    part=$(cat @ROOT@/state/cut_in_delete 2>/dev/null)
+    for d in "$@"; do
+        case "$d" in
+        @ROOT@/data/thimsy_replace/*) [ -z "$part" ] || [ ! -e "$d/$part" ] || { command rm -rf "$d/$part"; exit 0; } ;;
+        esac
+    done
+    command rm "$@"
+}
 step() { echo "step $*" >>@ROOT@/calls.log; }
 df() { printf 'Filesystem 1K-blocks Used Available Use%% Mounted on\n/dev/block/dm-5 100000000 1000 %s 1%% /data\n' \
     "$(cat @ROOT@/state/free 2>/dev/null || echo 50000000)"; }
@@ -309,6 +321,57 @@ class DolphinReplace(util.TestCase):
             f.write("<map>fresh</map>")
         box.run()
         self.assertReplaced(box)
+
+    def test_cut_off_while_the_copy_is_deleted(self):
+        """Everything is back and the copy is being deleted when power goes: what is left of the copy is never
+        put back over the whole data. The next run deletes the rest."""
+        for part in ("data/files", "ext/files"):
+            with self.subTest(part):
+                box = Box(self, part.replace("/", "-")).old_dolphin()
+                box.flag("cut_in_delete", part)
+                box.run()
+                self.assertEqual(box.installed(), "thimsy-apk")
+                self.assertEqual(len(os.listdir(f"{box.root}/data/thimsy_replace")), 1)   # cut short
+                box.unflag("cut_in_delete")
+                data, ext = tree(box.data), tree(box.ext)
+                self.assertEqual(data["files/Sys/GC/font_western.bin"], "font")
+                self.assertEqual(ext["files/StateSaves/GALE01.s01"], "state")
+                box.run()
+                self.assertEqual((tree(box.data), tree(box.ext)), (data, ext))
+                self.assertEqual(os.listdir(f"{box.root}/data/thimsy_replace"), [])
+
+    def test_cut_off_while_a_refused_uninstalls_copy_is_deleted(self):
+        """Android refuses the uninstall, the copy goes, and power is lost meanwhile: the next run copies the
+        whole data again, and does not take the rest of the old copy for the only one."""
+        box = Box(self).old_dolphin()
+        box.flag("uninstall_fails")
+        box.flag("cut_in_delete", "data/files")
+        box.run()
+        self.assertEqual(tree(box.data), OLD_DATA)
+        box.unflag("cut_in_delete")
+        box.unflag("uninstall_fails")
+        box.run()
+        self.assertReplaced(box)
+
+    def test_a_copy_that_cannot_be_flushed_uninstalls_nothing(self):
+        """Dolphin stays, and is played: the next run copies its data anew instead of putting the old copy back."""
+        box = Box(self).old_dolphin()
+        box.flag("sync_fails")
+        box.run()
+        self.assertNotIn(f"pm uninstall {PKG}", box.calls())
+        self.assertEqual(tree(box.data), OLD_DATA)
+        self.assertFalse(os.path.exists(f"{box.root}/data/thimsy_replace/{PKG}"))
+
+    def test_flushed_before_the_uninstall_and_before_the_copy_goes(self):
+        """Android writes the uninstall to storage at once; the copy made just before it may still be in memory
+        only. So the copy and its marker are flushed first, and what was put back before the copy is deleted."""
+        box = Box(self).old_dolphin()
+        box.run()
+        calls = [c.replace(box.root, "") for c in box.calls()]
+        self.assertEqual(calls[calls.index(f"pm uninstall {PKG}") - 1], "sync")
+        self.assertEqual(calls.count("sync"), 2)
+        self.assertGreater(len(calls) - calls[::-1].index("sync"),
+                           calls.index(f"restorecon -R /data/media/0/Android/data/{PKG}"))
 
     def test_cut_off_before_the_uninstall(self):
         """A copy left by a run cut off before the uninstall is older than Dolphin's data if Dolphin was used

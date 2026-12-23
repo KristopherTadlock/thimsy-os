@@ -1,18 +1,22 @@
-"""Runs GammaOS's first-boot setup.sh in a sandbox: a chroot in a user namespace, with fake
+"""Runs the first-boot setup.sh in a sandbox: a chroot in a user namespace, with fake
 Android commands that record what setup asked of them.
 
-    box = Sandbox(tmpdir)                 # copies AOSP's gammaos/setup.sh
+    box = Sandbox(tmpdir)                 # first_boot_script(): GammaOS's setup.sh, or its stand-in
     box.apps(["Brave|com.brave.browser|/system/etc/Brave.apk|minmem:1300000|"])
     box.meminfo(1000000)                  # or None: no /proc/meminfo
     result = box.run()                    # result.log, result.calls, result.returncode
 
 The fake pm records installs in /state/installed and makes /data/data/<package>; a package listed
 by fail_install() never installs. sleep only logs, so retry backoffs take no time.
+
+GammaOS's setup.sh is not in this repository. Where an AOSP tree is (util.AOSP), its patched script runs;
+elsewhere, as on GitHub, tests/fixtures/setup_nano.sh stands in for it, so the mods' hooks run everywhere.
 """
 import os
 import subprocess
 
 from tests import util
+from tests.fixtures import systree
 
 SETUP_SOURCE = os.path.join(util.AOSP, "gammaos", "setup.sh")
 LOG = "data/data/org.lineageos.setupwizard/files/gammaos_setup.log"
@@ -20,11 +24,17 @@ LOG = "data/data/org.lineageos.setupwizard/files/gammaos_setup.log"
 LOGGER = '#!/bin/bash\necho "%s $*" >> /state/calls\n'
 FAKES = {
     name: LOGGER % name
-    for name in ("am", "appops", "chown", "cmd", "dmesg", "dumpsys", "mkswap", "nsenter",
-                 "restorecon", "settings", "swapoff", "swapon", "sleep", "svc")
+    for name in ("am", "appops", "chown", "cmd", "dmesg", "dumpsys", "mkswap",
+                 "restorecon", "swapoff", "swapon", "sleep", "svc")
 }
 FAKES.update({
     "fallocate": "#!/bin/bash\nexit 1\n",
+    # nsenter -t 1 -m -- COMMAND: runs COMMAND, itself a fake.
+    "nsenter": '#!/bin/bash\necho "nsenter $*" >> /state/calls\n'
+               'while [ $# -gt 1 ] && [ "$1" != -- ]; do shift; done\nshift\nexec "$@"\n',
+    # settings get NAMESPACE KEY answers with /state/setting_KEY.
+    "settings": '#!/bin/bash\necho "settings $*" >> /state/calls\n'
+                '[ "$1" = get ] && cat "/state/setting_$3" 2>/dev/null\nexit 0\n',
     "getprop": '#!/bin/bash\nf=/state/prop_$(echo "$1" | tr . _); [ -f "$f" ] && cat "$f"; exit 0\n',
     "setprop": '#!/bin/bash\necho "setprop $*" >> /state/calls; echo "$2" > /state/prop_$(echo "$1" | tr . _)\n',
     "pm": r'''#!/bin/bash
@@ -48,8 +58,9 @@ exit 0
 })
 
 
-def available():
-    return os.path.isfile(SETUP_SOURCE) and util.have_userns()
+def first_boot_script():
+    """GammaOS's setup.sh from the AOSP tree, or its stand-in where there is none."""
+    return util.slurp(SETUP_SOURCE, text=True) if os.path.isfile(SETUP_SOURCE) else systree.SETUP_NANO
 
 
 class Result:
@@ -78,7 +89,7 @@ class Sandbox:
                 self.binds.append(host)
         os.symlink("/usr/bin/bash", os.path.join(r, "system/bin/sh"))
         if setup_text is None:
-            setup_text = util.slurp(SETUP_SOURCE, text=True)
+            setup_text = first_boot_script()
         self.set_setup(setup_text)
         for name, text in FAKES.items():
             self._write("fake/" + name, text, 0o755)
@@ -93,6 +104,18 @@ class Sandbox:
             f.write(text)
         os.chmod(p, mode)
         return p
+
+    def etc(self, name, data):
+        """Puts DATA (bytes) in /system/etc/NAME."""
+        with open(os.path.join(self.root, "system/etc", name), "wb") as f:
+            f.write(data)
+
+    def bridge(self, answer="ok"):
+        """NanoNetBridge up, answering every uri_grant command with ANSWER ("ok" or "fail")."""
+        self._write("state/prop_sys_gammaos_nano_net_generation", "3\n")
+        self._write("fake/setprop", FAKES["setprop"] + 'command=${2#*|uri_grant|}\n'
+                    'if [ "$1" = sys.gammaos.nano.net_cmd ] && [ "$command" != "$2" ]; then\n'
+                    f'  echo "{answer}|${{command%%|*}}" > /state/prop_sys_gammaos_nano_uri_grant\nfi\n', 0o755)
 
     def set_setup(self, text):
         self._write("system/bin/setup.sh", text, 0o755)
@@ -142,10 +165,9 @@ class Sandbox:
         return Result(proc.returncode, log, lines("state/calls"), proc.stdout + proc.stderr)
 
 
-def add_setup_steps(parent, setup_text, steps_text, nano=True, function="add_setup_steps"):
+def add_setup_steps(parent, setup_text, steps_text, nano=True):
     """setup.sh text after the build's add_setup_steps (scripts/modlib.sh) inserted STEPS_TEXT,
-    run with sudo shimmed, on a system folder in PARENT. Returns (new text, CompletedProcess).
-    function="add_setup_functions" inserts post-install hook functions instead."""
+    run with sudo shimmed, on a system folder in PARENT. Returns (new text, CompletedProcess)."""
     system = os.path.join(parent, "system")
     os.makedirs(os.path.join(system, "bin"), exist_ok=True)
     os.makedirs(os.path.join(system, "etc/gammaos"), exist_ok=True)
@@ -161,8 +183,8 @@ def add_setup_steps(parent, setup_text, steps_text, nano=True, function="add_set
     shims = os.path.join(parent, "shims")
     if not os.path.isdir(shims):
         util.shim_dir(parent, "sudo")
-    proc = util.run(["bash", "-c", 'set -euo pipefail; source "$1"; "$4" "$2" "$3"', "bash",
-                     os.path.join(util.SCRIPTS, "modlib.sh"), system, steps, function], path_prepend=[shims])
+    proc = util.run(["bash", "-c", 'set -euo pipefail; source "$1"; add_setup_steps "$2" "$3"', "bash",
+                     os.path.join(util.SCRIPTS, "modlib.sh"), system, steps], path_prepend=[shims])
     return util.slurp(setup, text=True), proc
 
 
