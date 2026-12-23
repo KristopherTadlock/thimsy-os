@@ -29,8 +29,6 @@
 #include <string>
 #include <vector>
 
-#include <cutils/properties.h>
-
 #include "NanoPlatform.h"
 #include "platform/linux/StorePathsCard.h"
 
@@ -43,14 +41,6 @@ nanolinux::storecard::AliasCache& aliasCache() {
     return cache;
 }
 
-std::string storeDir() {
-    char d[PROPERTY_VALUE_MAX] = {};
-    property_get("persist.gammaos.nano.esde.dir", d, "");
-    std::string dir = d;
-    while (dir.size() > 1 && dir.back() == '/') dir.pop_back();
-    return dir;
-}
-
 }  // namespace
 
 bool hasDefaultStore() { return false; }
@@ -60,7 +50,8 @@ std::string defaultStoreDir() { return std::string(); }
 std::vector<std::string> cardAliases(const std::string& cardRoot) {
     nanoplat::Volumes* volumes = nanoplat::get().volumes.get();
     if (!volumes) return {};
-    return nanolinux::storecard::cardAliasesOn(*volumes, aliasCache(), "/storage", storeDir(), cardRoot);
+    return nanolinux::storecard::cardAliasesOn(*volumes, aliasCache(), "/storage",
+                                                nanolinux::storecard::storeFolder(), cardRoot);
 }
 
 std::string canonicalStorePath(const std::string& path, const std::string& foundIn) {
@@ -70,7 +61,8 @@ std::string canonicalStorePath(const std::string& path, const std::string& found
     if (cardId.empty() || storepaths::sameVolumeId(id, cardId)) return path;
     nanoplat::Volumes* volumes = nanoplat::get().volumes.get();
     if (!volumes) return path;
-    return nanolinux::storecard::canonicalOn(*volumes, aliasCache(), "/storage", storeDir(), path, foundIn);
+    return nanolinux::storecard::canonicalOn(*volumes, aliasCache(), "/storage", nanolinux::storecard::storeFolder(),
+                                             path, foundIn);
 }
 
 }  // namespace nanoseam

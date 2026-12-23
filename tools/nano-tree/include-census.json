@@ -3497,8 +3497,7 @@
    "includes": [
     "nano:NanoPlatform.h",
     "nano:platform/linux/StorePathsCard.h",
-    "nano:platform/seams/StorePaths.h",
-    "shim:compat/include/cutils/properties.h"
+    "nano:platform/seams/StorePaths.h"
    ]
   },
   "platform/host/SyncthingPaths.cpp": {
@@ -4167,15 +4166,15 @@
     "nano:NanoPlatform.h",
     "nano:platform/linux/StorePathsCard.h",
     "nano:platform/linux/Volumes.h",
-    "nano:platform/seams/StorePaths.h",
-    "shim:compat/include/cutils/properties.h"
+    "nano:platform/seams/StorePaths.h"
    ]
   },
   "platform/linux/StorePathsCard.h": {
    "includes": [
     "libthimsy:thimsy/json.h",
     "nano:NanoPlatform.h",
-    "nano:platform/seams/StorePaths.h"
+    "nano:platform/seams/StorePaths.h",
+    "shim:compat/include/cutils/properties.h"
    ]
   },
   "platform/linux/SyncthingPaths.cpp": {

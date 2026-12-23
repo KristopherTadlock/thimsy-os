@@ -28,10 +28,11 @@
 //     the card the file holding it is on. A mounted id means itself; an unknown one is a missing
 //     volume (2.3), so nothing is made under it.
 //   - The aliases are read once per card and kept. Each lookup stats the card's root, card.json and
-//     es_settings.xml. The whole card is read again only when its mount or card.json changed. When
-//     only es_settings.xml changed (Nano itself rewrites it: a collection saved, a scraper key, the
-//     ROMDirectory), only that file is scanned and its new ids are added; the ids kept stay, as the
-//     files they came from are still on the card. Nothing here runs per frame.
+//     es_settings.xml. The whole card is read again only when its mount or card.json changed (a card
+//     put back in is another mount: it may have been in a Cube meanwhile). When only es_settings.xml
+//     changed (Nano itself rewrites it: a collection saved, a scraper key, the ROMDirectory), only
+//     that file is scanned and its new ids are added; the ids kept stay, as the files they came from
+//     are still on the card. Nothing here runs per frame.
 #pragma once
 
 #include <ctype.h>
@@ -47,6 +48,7 @@
 #include <string>
 #include <vector>
 
+#include <cutils/properties.h>
 #include <thimsy/json.h>
 
 #include "NanoPlatform.h"
@@ -209,12 +211,15 @@ inline unsigned long long fileStamp(const std::string& path) {
            + (unsigned long long)st.st_size + 1ULL;
 }
 
-// The aliases of each card asked about. The card is read again when its mount or card.json changed;
-// when only es_settings.xml changed, that file alone is scanned and its new ids added (nothing when
+// The aliases of each card asked about. The card is read again when its mount or card.json changed.
+// Its mount is its device number and `mounts`, how often the card has come in (Linux's timesMounted):
+// a card put back mostly gets the same number, and one pulled while it was read left a part of its ids.
+// When only es_settings.xml changed, that file alone is scanned and its new ids added (nothing when
 // the aliases came from card.json, which wins over the scan). Any thread.
 class AliasCache {
  public:
-    std::vector<std::string> get(const std::string& cardRoot, const std::string& cardId, const std::string& esdeDir) {
+    std::vector<std::string> get(const std::string& cardRoot, const std::string& cardId, const std::string& esdeDir,
+                                 unsigned mounts = 0) {
         struct stat st;
         const long long dev = stat(cardRoot.c_str(), &st) == 0 ? (long long)st.st_dev : -1;
         const unsigned long long cardStamp = fileStamp(cardRoot + cardJsonRel());
@@ -224,7 +229,7 @@ class AliasCache {
         {
             std::lock_guard<std::mutex> lock(mu_);
             auto it = byCard_.find(key);
-            if (it != byCard_.end() && it->second.dev == dev && it->second.cardStamp == cardStamp) {
+            if (it != byCard_.end() && it->second.isOf(dev, mounts, cardStamp)) {
                 Entry& e = it->second;
                 if (e.settingsStamp == settingsStamp) return e.ids;
                 if (e.fromCardJson) {   // the scan is not used: nothing to read
@@ -238,7 +243,7 @@ class AliasCache {
             const std::vector<std::string> more = scanSettingsFile(esdeDir, cardId);   // outside the lock
             std::lock_guard<std::mutex> lock(mu_);
             auto it = byCard_.find(key);
-            if (it != byCard_.end() && it->second.dev == dev && it->second.cardStamp == cardStamp) {
+            if (it != byCard_.end() && it->second.isOf(dev, mounts, cardStamp)) {
                 mergeIds(&it->second.ids, more);
                 it->second.settingsStamp = settingsStamp;
                 return it->second.ids;
@@ -247,6 +252,7 @@ class AliasCache {
         }
         Entry e;
         e.dev = dev;
+        e.mounts = mounts;
         e.cardStamp = cardStamp;
         e.settingsStamp = settingsStamp;
         e.ids = readCardAliases(cardRoot, cardId, esdeDir, &e.fromCardJson);   // outside the lock: it reads files
@@ -255,22 +261,30 @@ class AliasCache {
         return e.ids;
     }
 
-    void clear() {
-        std::lock_guard<std::mutex> lock(mu_);
-        byCard_.clear();
-    }
-
  private:
     struct Entry {
         long long dev = -1;
+        unsigned mounts = 0;
         unsigned long long cardStamp = 0;       // card.json's (0: not there)
         unsigned long long settingsStamp = 0;   // es_settings.xml's
         bool fromCardJson = false;
         std::vector<std::string> ids;
+        bool isOf(long long d, unsigned m, unsigned long long stamp) const {
+            return dev == d && mounts == m && cardStamp == stamp;
+        }
     };
     std::mutex mu_;
     std::map<std::string, Entry> byCard_;
 };
+
+// The store's folder as it is set, without a '/' at its end; "" when none is.
+inline std::string storeFolder() {
+    char d[PROPERTY_VALUE_MAX] = {};
+    property_get("persist.gammaos.nano.esde.dir", d, "");
+    std::string dir = d;
+    while (dir.size() > 1 && dir.back() == '/') dir.pop_back();
+    return dir;
+}
 
 // The ES-DE folder whose files tell a card's aliases: the store when it is on that card, else
 // <cardRoot>/ES-DE (where Move ES-DE to microSD and G1 put it).
@@ -283,9 +297,10 @@ inline std::string esdeDirFor(const std::string& cardRoot, const std::string& st
 
 // canonicalStorePath (StorePaths.h) over `volumes`, with the drives under `storageRoot` ("/storage"
 // on a device; a scratch folder in the tests) and `storeDir` the store's folder
-// (persist.gammaos.nano.esde.dir, "" when unset).
+// (persist.gammaos.nano.esde.dir, "" when unset); `mounts` as AliasCache's, for the card `foundIn` is on.
 inline std::string canonicalOn(nanoplat::Volumes& volumes, AliasCache& cache, const std::string& storageRoot,
-                               const std::string& storeDir, const std::string& path, const std::string& foundIn) {
+                               const std::string& storeDir, const std::string& path, const std::string& foundIn,
+                               unsigned mounts = 0) {
     std::string rest;
     const std::string id = nanoseam::storepaths::volumeIdOf(path, storageRoot, &rest);
     if (id.empty()) return path;
@@ -293,7 +308,7 @@ inline std::string canonicalOn(nanoplat::Volumes& volumes, AliasCache& cache, co
     if (cardId.empty() || nanoseam::storepaths::sameVolumeId(id, cardId)) return path;   // the usual case: no lookup
     if (volumes.present(id) || !volumes.present(cardId)) return path;
     const std::string cardRoot = storageRoot + "/" + cardId;
-    const std::vector<std::string> aliases = cache.get(cardRoot, cardId, esdeDirFor(cardRoot, storeDir));
+    const std::vector<std::string> aliases = cache.get(cardRoot, cardId, esdeDirFor(cardRoot, storeDir), mounts);
     return nanoseam::storepaths::ontoCard(path, storageRoot, cardRoot, aliases);
 }
 
@@ -301,12 +316,12 @@ inline std::string canonicalOn(nanoplat::Volumes& volumes, AliasCache& cache, co
 // /mnt/media_rw/<id>) of a mounted drive.
 inline std::vector<std::string> cardAliasesOn(nanoplat::Volumes& volumes, AliasCache& cache,
                                               const std::string& storageRoot, const std::string& storeDir,
-                                              const std::string& cardRoot) {
+                                              const std::string& cardRoot, unsigned mounts = 0) {
     std::string rest;
     const std::string cardId = nanoseam::storepaths::volumeIdOf(cardRoot, storageRoot, &rest);
     if (cardId.empty() || (!rest.empty() && rest != "/") || !volumes.present(cardId)) return {};
     const std::string root = storageRoot + "/" + cardId;
-    return cache.get(root, cardId, esdeDirFor(root, storeDir));
+    return cache.get(root, cardId, esdeDirFor(root, storeDir), mounts);
 }
 
 }  // namespace storecard

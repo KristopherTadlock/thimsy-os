@@ -114,6 +114,14 @@ class VolumesTest : public ::testing::Test {
         property_set("sys.thimsy.volumes.serial", std::to_string(++serial).c_str());
     }
 
+    // One of data/'s files, as the session wrote it.
+    void load(const char* name) {
+        const std::string text = compat_test::readFile(std::string(PLAT_TEST_DATA_DIR) + "/" + name);
+        ASSERT_FALSE(text.empty()) << name;   // else "nothing is in" would pass
+        writeText(file, text);
+        property_set("sys.thimsy.volumes.serial", std::to_string(++serial).c_str());
+    }
+
     compat_test::ScratchDir dir;
     std::string storage, file, marks;
     std::set<std::string> mounts;
@@ -226,10 +234,6 @@ TEST(VolumesJson, TheSessionsOwnFiles) {
 TEST_F(VolumesTest, TheSessionsOwnFilesAnswered) {
     mounts = {"/storage/9602-C755", "/storage/1234-ABCD"};
     auto v = make();
-    auto load = [&](const char* name) {
-        writeText(file, compat_test::readFile(std::string(PLAT_TEST_DATA_DIR) + "/" + name));
-        property_set("sys.thimsy.volumes.serial", std::to_string(++serial).c_str());
-    };
     load("volumes-e2e-00-boot.json");
     EXPECT_TRUE(v->absent("1234-ABCD"));
     EXPECT_FALSE(v->present("1234-ABCD"));
@@ -289,6 +293,31 @@ TEST_F(VolumesTest, CardRootPrefersTheSlotThenTheBootCard) {
     EXPECT_FALSE(v->isSlot(usb));
 }
 
+// The slot's card is the card even when the system runs from a USB drive; of two cards in slots the
+// first by path, however they are listed; and one Nano may not write to is passed over.
+TEST_F(VolumesTest, CardRootAmongTheOthers) {
+    const std::string usb = drive("0000-0001"), a = drive("AAAA-0002"), b = drive("BBBB-0003");
+    auto v = make();
+    publish({entry("0000-0001", "mounted", usb, "usb", true), entry("BBBB-0003", "mounted", b, "sd"),
+             entry("AAAA-0002", "mounted", a, "sd")});
+    EXPECT_EQ(v->cardRoot(), a);
+    ASSERT_EQ(chmod(a.c_str(), 0555), 0);
+    if (access(a.c_str(), W_OK) != 0) {   // root may write anyway
+        EXPECT_EQ(v->cardRoot(), b);
+    }
+}
+
+// What Nano reads by default is what thimsy-session writes: the names are written out in both programs.
+TEST(VolumesJson, TheDefaultsAreTheSessions) {
+    const std::string src = std::string(PLAT_TEST_DATA_DIR) + "/../../../../../linux/src/thimsy-session/src";
+    const std::string session = compat_test::readFile(src + "/Session.cpp");
+    const std::string policy = compat_test::readFile(src + "/core/VolumePolicy.h");
+    nanolinux::VolumesOptions o;
+    EXPECT_NE(session.find("kVolumesJson = \"" + o.file + "\";"), std::string::npos) << o.file;
+    EXPECT_NE(session.find("kKeyVolumesSerial = \"" + o.serialKey + "\";"), std::string::npos) << o.serialKey;
+    EXPECT_NE(policy.find("storageDir = \"" + o.storageDir + "\";"), std::string::npos) << o.storageDir;
+}
+
 TEST_F(VolumesTest, OnlyMountedWritableDrivesCount) {
     const std::string a = drive("AAAA-0001"), b = drive("BBBB-0002"), c = drive("CCCC-0003"), d = drive("DDDD-0004");
     mounts.erase(d);   // listed as mounted, but its folder is the data partition's (pulled, not yet rewritten)
@@ -307,6 +336,32 @@ TEST_F(VolumesTest, OnlyMountedWritableDrivesCount) {
     EXPECT_TRUE(v->absent("EEEE-0005"));    // never listed
     EXPECT_TRUE(v->isSlot(b));
     EXPECT_FALSE(v->isSlot(a));
+}
+
+// Two clones attached at once share an id, and with it a folder: the session mounts one and lists
+// the other as "duplicate", in the order of their device names. Whichever comes first, the answers
+// are the mounted one's (a card's emulator folder and ROM seeding were passed over when it was second).
+TEST_F(VolumesTest, OfTwoClonesTheMountedOneAnswers) {
+    const std::string card = drive("AAAA-0001");
+    ASSERT_EQ(mkdir((card + "/ES-DE").c_str(), 0755), 0);
+    const std::string used = entry("AAAA-0001", "mounted", card, "sd");
+    const std::string waits = entry("AAAA-0001", "duplicate", card, "usb");
+    const std::vector<std::string> folders = {card + "/ES-DE"};
+    auto v = make();
+    for (const bool usedFirst : {true, false}) {
+        if (usedFirst) publish({used, waits});
+        else publish({waits, used});
+        EXPECT_TRUE(v->present("AAAA-0001")) << usedFirst;
+        EXPECT_FALSE(v->absent("AAAA-0001")) << usedFirst;
+        EXPECT_TRUE(v->rawMounted("AAAA-0001")) << usedFirst;
+        EXPECT_TRUE(v->isSlot(card)) << usedFirst;
+        EXPECT_EQ(v->cardRoot(), card) << usedFirst;
+        EXPECT_EQ(v->writableFolders("", "/ES-DE"), folders) << usedFirst;
+    }
+    // The slot's card waits while its clone on USB is used: what is mounted there is not the slot's.
+    publish({entry("AAAA-0001", "duplicate", card, "sd"), entry("AAAA-0001", "mounted", card, "usb")});
+    EXPECT_TRUE(v->rawMounted("AAAA-0001"));
+    EXPECT_FALSE(v->isSlot(card));
 }
 
 TEST_F(VolumesTest, ReadsAgainOnlyWhenTheKeyChanges) {
@@ -542,10 +597,6 @@ TEST_F(VolumesTest, NoDirectMount) {
 TEST_F(VolumesTest, TheSessionsOwnFilesForTheCardWait) {
     mounts = {"/storage/9602-C755", "/storage/1234-ABCD"};
     auto v = make();
-    auto load = [&](const char* name) {
-        writeText(file, compat_test::readFile(std::string(PLAT_TEST_DATA_DIR) + "/" + name));
-        property_set("sys.thimsy.volumes.serial", std::to_string(++serial).c_str());
-    };
     load("volumes-e2e-02-games-checking.json");
     EXPECT_FALSE(v->rawMounted("9602-C755"));
     EXPECT_TRUE(v->slotVolumePresent());
@@ -680,17 +731,19 @@ TEST_F(VolumesTest, DrivesSettledWaitsForTheBootsFirstScan) {
     EXPECT_FALSE(nanolinux::drivesSettled(*v));   // rcD done, but the session has not read its events yet
     property_set("sys.thimsy.boot.deferred_done", "1");
     EXPECT_TRUE(nanolinux::drivesSettled(*v));
-    // Once scanned, scanned: the list alone decides from then on.
+    // Once scanned, scanned: the list alone decides from then on, whatever becomes of the signals.
     unlink((marks + "/deferred-done").c_str());
+    property_set("sys.thimsy.boot.deferred_done", "0");
     publish({entry("AAAA-0001", "checking", card, "sd", true)});
     EXPECT_FALSE(nanolinux::drivesSettled(*v));
     publish({entry("AAAA-0001", "mounted", card, "sd", true)});
     EXPECT_TRUE(nanolinux::drivesSettled(*v));
 
     // A device with no drive at all: ready when rcD has finished, with the list still empty.
+    property_set("sys.thimsy.boot.deferred_done", "1");
     auto none = make();
     publish({});
-    EXPECT_TRUE(nanolinux::drivesSettled(*none));   // the session's key is still "1": scanned
+    EXPECT_TRUE(nanolinux::drivesSettled(*none));
     property_set("sys.thimsy.boot.deferred_done", "0");
     auto unscanned = make();
     EXPECT_FALSE(nanolinux::drivesSettled(*unscanned));
@@ -905,6 +958,11 @@ TEST(CardAliases, WhatTheScanReads) {
     put("emulator_config/flycast/app/emu.cfg", "000000000018");   // Android's mirror: not read
     put("emulator_config/a/core.bin", "000000000019");            // not a text config
     put("emulator_config/retroarch/retroarch.CFG", "00000000001a");
+    // Links are not followed: they may leave the card.
+    makePath(dir / "away/x");
+    writeText(dir / "away/linked.json", "/storage/00000000-0000-0000-0000-00000000001b/x\n");
+    ASSERT_EQ(symlink((dir / "away/linked.json").c_str(), (esde + "/nano/linked.json").c_str()), 0);
+    ASSERT_EQ(symlink((dir / "away").c_str(), (card + "/emulator_config/away").c_str()), 0);
     std::vector<std::string> got = nanolinux::storecard::scanCardPrefixes(card, esde);
     std::sort(got.begin(), got.end());
     const std::vector<std::string> want = {"00000000-0000-0000-0000-000000000011", "00000000-0000-0000-0000-000000000012",
@@ -1010,6 +1068,68 @@ TEST(CardAliases, ASettingsChangeScansOnlyThatFile) {
     writeText(esde + "/settings/es_settings.xml",
               "<string name=\"ROMDirectory\" value=\"/storage/" + kCube + "/ROMs\" />\n");
     EXPECT_EQ(cache.get(card, "9602-C755", esde), want);
+}
+
+// A card taken out, used in a Cube and put back: its folder and device number are the old ones, and
+// neither card.json nor es_settings.xml need have changed. It is read again all the same, so the names
+// and art the Cube wrote are found. Another drive coming or going reads nothing.
+TEST_F(VolumesTest, ACardPutBackIsReadAgain) {
+    const std::string card = drive("9602-C755"), usb = drive("0000-0001");
+    const std::string names = card + "/ES-DE/nano/names.json", two = "00000000-0000-0000-0000-000000000002";
+    makePath(names);
+    auto v = make();
+    const std::string in = entry("9602-C755", "mounted", card, "sd");
+    nanolinux::storecard::AliasCache cache;
+    auto canon = [&](const std::string& p) {
+        return nanolinux::storecard::canonicalOn(*v, cache, storage, card + "/ES-DE", p, card + "/ES-DE/nano",
+                                                 nanolinux::timesMounted(*v, "9602-C755"));
+    };
+    const std::string cubes = storage + "/" + kCube + "/ROMs/x.nes", twos = storage + "/" + two + "/ROMs/x.nes";
+    publish({in});
+    EXPECT_EQ(canon(cubes), cubes);   // never in a Cube so far
+    EXPECT_EQ(nanolinux::timesMounted(*v, "9602-C755"), 1u);
+
+    publish({});
+    EXPECT_FALSE(v->present("9602-C755"));   // Nano looks about once a second while the store is away
+    writeText(names, "{\"items\": [{\"rom\": \"/storage/" + kCube + "/ROMs/x.nes\", \"name\": \"X\"}]}\n");
+    publish({in});
+    EXPECT_EQ(canon(cubes), card + "/ROMs/x.nes");
+    EXPECT_EQ(nanolinux::timesMounted(*v, "9602-C755"), 2u);
+
+    writeText(names, "{\"items\": [{\"rom\": \"/storage/" + two + "/ROMs/x.nes\", \"name\": \"X\"}]}\n");
+    publish({in, entry("0000-0001", "mounted", usb, "usb")});
+    EXPECT_EQ(canon(twos), twos);
+    publish({in});
+    EXPECT_EQ(canon(twos), twos);
+    EXPECT_EQ(canon(cubes), card + "/ROMs/x.nes");
+
+    EXPECT_EQ(nanolinux::timesMounted(*v, "BBBB-0003"), 0u);
+    OtherVolumes other;
+    EXPECT_EQ(nanolinux::timesMounted(other, "9602-C755"), 0u);
+}
+
+// The store's folder is what persist.gammaos.nano.esde.dir names, whatever it is called: a card's old
+// names come from the files there, not from an ES-DE folder at the card's top. With the store elsewhere
+// (a folder whose name only begins like the card's is elsewhere too) they come from the latter.
+TEST_F(VolumesTest, TheStoreFolderAsSetTellsTheCardsNames) {
+    using namespace nanolinux::storecard;
+    EXPECT_EQ(storeFolder(), "");
+    const std::string card = drive("9602-C755"), two = "00000000-0000-0000-0000-000000000002";
+    for (const char* rel : {"/F/ES-DE", "/ES-DE"}) {
+        makePath(card + rel + "/nano/names.json");
+        writeText(card + rel + "/nano/names.json",
+                  "{\"rom\": \"/storage/" + (rel[1] == 'F' ? kCube : two) + "/ROMs/x.nes\"}\n");
+    }
+    property_set("persist.gammaos.nano.esde.dir", (card + "/F/ES-DE/").c_str());
+    ASSERT_EQ(storeFolder(), card + "/F/ES-DE");
+    auto v = make();
+    publish({entry("9602-C755", "mounted", card, "sd")});
+    AliasCache cache;
+    std::vector<std::string> want = {kCube};
+    EXPECT_EQ(cardAliasesOn(*v, cache, storage, storeFolder(), card), want);
+    want = {two};
+    for (const std::string& elsewhere : {std::string(), std::string("/data/ES-DE"), card + "0/ES-DE"})
+        EXPECT_EQ(cardAliasesOn(*v, cache, storage, elsewhere, card), want) << elsewhere;
 }
 
 namespace {
