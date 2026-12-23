@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# The two fonts the button map's layout test needs (nano/CMakeLists.txt, NANO_TEST_FONTS), put in the
-# folder given: the files the Linux image installs, from the archives and hashes of
-# linux/package/thimsy-fonts. A version changed there and not here stops on the hash.
+# The two fonts that the button map's layout test (nano/CMakeLists.txt, NANO_TEST_FONTS) and the text width
+# tests (tests/unit/test_text_fit.py) need, put in the folder given: the files the Linux image installs, from
+# the archives and hashes of linux/package/thimsy-fonts. A version changed there and not here stops on the hash.
 #   scripts/ci_fonts.sh work/test-fonts
 # Needs curl, unzip and sha256sum.
 set -euo pipefail

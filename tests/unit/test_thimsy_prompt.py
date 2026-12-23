@@ -196,14 +196,12 @@ class Fit(util.TestCase):
             self.skipTest("the device fonts aren't in the AOSP tree ($AOSP)")
 
     def texts(self, key):
-        found = textfit.translations(self.sections, key)
+        found = textfit.translations(key)
         return [("en", key)] + sorted((lang, text) for lang, text in found.items() if text)
 
     def test_every_language_translates_them(self):
-        langs = [p for p in self.sections if p.startswith(textfit.REL_I18N) and p.endswith(".json")]
-        self.assertEqual(len(langs), 21)
         for key in WIFI + USBT + COMMON + tuple(k for k in NEW_KEYS if k not in OLD_KEYS):
-            found = textfit.translations(self.sections, key)
+            found = textfit.translations(key)
             self.assertEqual(len(found), 21, key)
             for lang, text in found.items():
                 self.assertTrue(text and text.strip(), f"{lang}: {key!r}")
