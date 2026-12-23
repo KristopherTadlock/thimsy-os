@@ -975,7 +975,8 @@ class HostTests(util.TestCase):
                      "Discs.SwapStateTrustsWhatTheStateHolds", "Discs.SwapStateDoesNotRestoreAStashHoldingAnotherDisc", "Discs.SwapStateNeverOverwritesARelabelledOrAPutAsideState",
                      "Discs.SwapStateMovesAStateOfAnotherDiscOutOfThePlaceItTakes",
                      "Discs.RecordKeepsTheStateDiscAcrossDiscWrites", "Discs.PickerRowsAreAFingertipTall",
-                     "Discs.PickerWindowFollowsTheSelection", "Discs.AMovedGamesDiscIndexFileNamesItsNewPlace"):
+                     "Discs.PickerWindowFollowsTheSelection", "Discs.AMovedGamesDiscIndexFileNamesItsNewPlace",
+                     "Discs.AReplacedStatesThumbnailGoesWithIt"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_app_settings_files_have_one_limit(self):

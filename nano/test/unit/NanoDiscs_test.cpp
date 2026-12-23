@@ -788,3 +788,23 @@ TEST(Discs, AMovedGamesDiscIndexFileNamesItsNewPlace) {
     EXPECT_EQ(nanodiscs::ldciImagePath(nanodiscs::ldciText(0, "/mnt/media_rw/1234-ABCD/ROMs/psx/G (Disc 1).chd"), card, 1),
               "/mnt/media_rw/1234-ABCD/ROMs/psx/G (Disc 2).chd");
 }
+
+// RetroArch saves a state with no thumbnail once Savestate Thumbnails is off: the thumbnail of the older state
+// it replaces, or of one that is gone, must not be shown for it.
+TEST(Discs, AReplacedStatesThumbnailGoesWithIt) {
+    nanotest::TempDir dir("discs");
+    ASSERT_FALSE(dir.path().empty());
+    const std::string a = dir / "G.state.auto", stash = dir / "G.nano-disc1.state.auto";
+    const auto exists = [](const std::string& p) { struct stat st; return stat(p.c_str(), &st) == 0; };
+    ASSERT_TRUE(writeFile(stash, "old state"));
+    ASSERT_TRUE(writeFile(stash + ".png", "old picture"));
+    ASSERT_TRUE(writeFile(a, "new state"));
+    EXPECT_TRUE(nanodiscs::swapState(a, 0, 1).ok);   // on disc 1, disc 2 picked
+    EXPECT_EQ(readFile(stash), "new state");
+    EXPECT_FALSE(exists(stash + ".png"));
+    // Put back beside a thumbnail left without its state.
+    ASSERT_TRUE(writeFile(a + ".png", "left over"));
+    EXPECT_TRUE(nanodiscs::swapState(a, -1, 0).restored);
+    EXPECT_EQ(readFile(a), "new state");
+    EXPECT_FALSE(exists(a + ".png"));
+}

@@ -383,10 +383,12 @@ static bool fileExists(const std::string& p) {
 }
 
 // Renames from -> to, and the thumbnail beside it when there is one. The state first: a failure
-// leaves the thumbnail alone.
+// leaves the thumbnail alone. With none to move, a thumbnail left at the new place goes: it showed the
+// state that was replaced there.
 static bool moveState(const std::string& from, const std::string& to) {
     if (rename(from.c_str(), to.c_str()) != 0) return false;
-    if (fileExists(from + ".png")) rename((from + ".png").c_str(), (to + ".png").c_str());
+    const std::string png = from + ".png", toPng = to + ".png";
+    if (!fileExists(png) || rename(png.c_str(), toPng.c_str()) != 0) unlink(toPng.c_str());
     return true;
 }
 
