@@ -1056,19 +1056,16 @@ index 00000000000..e2f7cc5e00d
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoQuickEmuMenu_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoQuickEmuMenu_test.cpp
 new file mode 100644
-index 00000000000..66d02205311
+index 00000000000..91855087266
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoQuickEmuMenu_test.cpp
-@@ -0,0 +1,166 @@
+@@ -0,0 +1,157 @@
 +// The Quick Menu's "<Emulator> Menu" row (NanoQuickEmuMenu.h; parity item 21,
 +// docs/linux/design/parity-21-seedlessds-screens.md section 4; DECISIONS.md CU-SEEDLESS-SCREENS-2):
 +// it shows over a game whose profile says "menu_row": true and has a menu action, nowhere else, and
 +// Android's shipped profiles never show it.
 +
 +#include <gtest/gtest.h>
-+
-+#include <stdlib.h>
-+#include <unistd.h>
 +
 +#include <string>
 +#include <vector>
@@ -1077,6 +1074,7 @@ index 00000000000..66d02205311
 +#include "NanoHotkeys.h"
 +#include "NanoJson.h"
 +#include "NanoQuickEmuMenu.h"
++#include "nano_test_util.h"
 +
 +using android::nanohotkeys::Profile;
 +namespace nanoquick = android::nanoquick;
@@ -1207,14 +1205,7 @@ index 00000000000..66d02205311
 +// Android's profiles (mods/hotkeys/*.json, installed as they are by mods/55-hotkeys.sh) never show the
 +// row: none says menu_row, so Android's Quick Menu is unchanged.
 +TEST(QuickEmuMenu, AndroidsShippedProfilesNeverShowIt) {
-+    std::string thimsy;
-+    for (const std::string& d : {std::string(getenv("THIMSY_DIR") ? getenv("THIMSY_DIR") : ""),
-+                                 std::string(getenv("HOME") ? getenv("HOME") : "") + "/thimsy"}) {
-+        if (!d.empty() && access((d + "/mods/hotkeys/seedlessds.json").c_str(), R_OK) == 0) {
-+            thimsy = d;
-+            break;
-+        }
-+    }
++    const std::string thimsy = nanotest::buildRepo("mods/hotkeys/seedlessds.json");
 +    if (thimsy.empty()) GTEST_SKIP() << "the build repo's mods/hotkeys is not reachable (THIMSY_DIR)";
 +    const std::vector<Profile> shipped = android::nanohotkeys::loadProfilesFrom({thimsy + "/mods/hotkeys"});
 +    ASSERT_FALSE(shipped.empty());
@@ -18776,10 +18767,10 @@ index 00000000000..c6e72da3d63
 +#include "nanosvg/nanosvgrast.h"
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/nano_test_util.h b/frameworks/base/cmds/gammaos-nano/test/unit/nano_test_util.h
 new file mode 100644
-index 00000000000..2e3f9587970
+index 00000000000..c70067b7569
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/nano_test_util.h
-@@ -0,0 +1,41 @@
+@@ -0,0 +1,51 @@
 +// Shared helpers for the Nano host tests.
 +#pragma once
 +
@@ -18807,6 +18798,16 @@ index 00000000000..2e3f9587970
 +}
 +
 +inline std::string fixture(const std::string& rel) { return fixtureDir() + "/" + rel; }
++
++// The build repo, whose mods/ some tests hold Nano's catalogues to. THIMSY_DIR names it (every host runner
++// sets it) and is taken as it is: a file missing from it then fails the test, not skips it. Without it,
++// ~/thimsy when that has FILE; else "".
++inline std::string buildRepo(const std::string& file) {
++    if (const char* env = getenv("THIMSY_DIR"); env && *env) return env;
++    const char* home = getenv("HOME");
++    const std::string repo = std::string(home ? home : "") + "/thimsy";
++    return access((repo + "/" + file).c_str(), R_OK) == 0 ? repo : std::string();
++}
 +
 +// A fresh, empty directory under $TMPDIR (or /tmp), removed by the caller if it cares. Without one the
 +// program ends: an empty path would put the test's files at the root of the host.
