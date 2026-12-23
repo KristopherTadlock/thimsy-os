@@ -20,6 +20,7 @@ import tempfile
 import unittest
 
 from tests import util
+from tests.unit import test_nano_units as units
 from tests.unit import test_screen_arrangement as arrangement
 from tests.unit.test_padmerge56 import live_patch
 from tests.unit.test_padmerge56_fix_nanomenus import function_text, section
@@ -423,6 +424,7 @@ class SlotOneWithTwoPads(unittest.TestCase):
         try:
             for rel, text in texts.items():
                 (work / pathlib.Path(rel).name).write_text(text)
+            units.add_folders(work)
             (work / "cutils").mkdir()
             (work / "cutils" / "properties.h").write_text(PROPERTIES)
             (work / "t.cpp").write_text(src)

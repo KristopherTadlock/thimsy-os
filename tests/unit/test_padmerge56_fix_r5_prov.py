@@ -64,6 +64,7 @@ class Provisioning(util.TestCase):
             for rel, text in zip(rels, texts):
                 with open(os.path.join(work, rel), "w", encoding="utf-8") as f:
                     f.write(text)
+            units.add_folders(work)
             exe = self.build(work, "r5prov", [os.path.join(FIXTURE, "r5_provision_test.cpp")]
                              + [os.path.join(work, r) for r in rels if r.endswith(".cpp")],
                              [os.path.join(FIXTURE, "stubs"), units.GTEST, work])
@@ -95,10 +96,11 @@ class Provisioning(util.TestCase):
             lock = os.path.join(work, "lock")
             for rel, text in zip(rels, texts):
                 if rel == "NanoRaConfig.h":
-                    self.assertEqual(text.count('"/data/system/gammaos-hotkeys.lock"'), 1)
-                    text = text.replace('"/data/system/gammaos-hotkeys.lock"', json.dumps(lock))
+                    self.assertEqual(text.count('NANO_STATE("gammaos-hotkeys.lock")'), 1)
+                    text = text.replace('NANO_STATE("gammaos-hotkeys.lock")', json.dumps(lock))
                 with open(os.path.join(work, rel), "w", encoding="utf-8") as f:
                     f.write(text)
+            units.add_folders(work, patch)
             with open(os.path.join(work, "disc.cpp"), "w", encoding="utf-8") as f:
                 f.write(DISC % {"waits": waits, "decl": decl, "body": body})
             exe = self.build(work, "disc", [os.path.join(work, "disc.cpp")]

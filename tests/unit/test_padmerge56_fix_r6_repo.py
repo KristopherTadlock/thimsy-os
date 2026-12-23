@@ -44,6 +44,7 @@ class Provisioning(util.TestCase):
             for rel, text in list(zip(rels, texts)) + [("r6_to_app.inc", step)]:
                 with open(os.path.join(work, rel), "w", encoding="utf-8") as f:
                     f.write(text)
+            units.add_folders(work, patch)
             exe = os.path.join(work, "r6prov")
             self.assertOk(util.run(["g++"] + FLAGS + ["-pthread", "-I", os.path.join(FIXTURE, "stubs"), "-I",
                                                       units.GTEST, "-I", work,

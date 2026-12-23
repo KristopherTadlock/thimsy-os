@@ -389,6 +389,7 @@ class ScreenProfiles(util.TestCase):
         for rel, text in zip(rels, texts):
             with open(os.path.join(work, rel), "w", encoding="utf-8") as f:
                 f.write(text)
+        units.add_folders(work)
         exe = os.path.join(work, "dsapply")
         apply = os.path.join(util.TESTS, "fixtures", "nano_ds_apply")
         self.assertOk(util.run(["g++", "-std=c++17", "-fno-exceptions", "-fno-rtti", "-Wall", "-Wextra", "-Werror",

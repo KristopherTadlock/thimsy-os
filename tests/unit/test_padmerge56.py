@@ -17,6 +17,7 @@ import tempfile
 import unittest
 
 from tests import util
+from tests.unit import test_nano_units as units
 from tests.unit.padmerge56_tier import slow_tier
 from tests.unit.test_screen_arrangement import new_file, shipped_text
 
@@ -426,6 +427,7 @@ int main(int, char** argv) {
                  "NanoProvisionFile.h", "NanoProvisionFile.cpp", "NanoHotkeysRun.cpp")
         for name in names:
             (prov / name).write_text(shipped_text(type(self).patch, f"{NANO}/{name}"), encoding="utf-8")
+        units.add_folders(prov, type(self).patch)
         out = self.compile_run(
             "player_provision_test",
             [ROOT / "tests/fixtures/nano_hotkeys/player_provision_test.cpp"]
