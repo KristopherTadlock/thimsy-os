@@ -827,7 +827,8 @@ class HostTests(util.TestCase):
                      "M64Run.AGameLostToTheAppStartingDuringTheWriteIsAddedAgain",
                      "M64Run.AGameRemovedAfterAnUpdateThatFailedStaysRemoved",
                      "M64Run.ACardThatShowsNothingForAMomentKeepsItsGames",
-                     "M64Run.AZipThatCannotBeReadAnyMoreKeepsItsGame", "M64Run.ACoverPutOverNanosCopyIsKept",
+                     "M64Run.AZipThatCannotBeReadAnyMoreKeepsItsGame",
+                     "M64Run.AZipWithADamagedRomKeepsTheGamesListedFromIt", "M64Run.ACoverPutOverNanosCopyIsKept",
                      "M64Run.ACopyOfAGameDoesNotMoveItsSaveFolder",
                      "M64Run.TheRomsOfOneZipAreNamedEachByItsOwnName"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)

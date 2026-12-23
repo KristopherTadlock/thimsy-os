@@ -521,11 +521,13 @@ bool scanFile(const std::string& path, const std::function<bool()>& stop, Scan* 
                 uint64_t zipBytes = 0;
                 bool tooBig = false;
                 bool unnamed = false;   // a ROM left out for its name
+                // The look ends early: the ROMs before stand, what the rest holds is not known.
+                auto cutShort = [out] { out->kind = out->items.empty() ? 'U' : 'z'; };
                 for (const auto& e : entries) {
                     if (misses >= 10) break;   // cacheZipFast's maxChances
                     if ((e.flags & 1) || (e.method != 0 && e.method != 8)) {
                         // The app's reader throws on it and gives up on the rest of the zip.
-                        if (out->items.empty()) out->kind = 'U';
+                        cutShort();
                         break;
                     }
                     std::string first;   // the entry's first bytes, up to a header's worth
@@ -564,7 +566,7 @@ bool scanFile(const std::string& path, const std::function<bool()>& stop, Scan* 
                         break;
                     }
                     if (f == Feed::kBad) {
-                        if (out->items.empty()) out->kind = 'U';
+                        cutShort();
                         break;
                     }
                     if (!decided && first.size() >= 4) {
@@ -579,7 +581,7 @@ bool scanFile(const std::string& path, const std::function<bool()>& stop, Scan* 
                     if (!rom) { misses++; continue; }
                     // Read whole, but not what was packed: a damaged ROM, listed under an MD5 no game has.
                     if (entryBytes != e.usize || (uint32_t)crc != e.crc) {
-                        if (out->items.empty()) out->kind = 'U';
+                        cutShort();
                         break;
                     }
                     // The entry's name goes into romInfoCache.cfg as a value on one line: a name with a
@@ -621,7 +623,7 @@ Cache parseCache(const std::string& text) {
         e.mtime = strtoll(f[2].c_str(), &end, 10);
         if (!end || *end) continue;
         e.scan.kind = f[3][0];
-        bool good = std::string("RZNU").find(e.scan.kind) != std::string::npos;
+        bool good = std::string("RZzNU").find(e.scan.kind) != std::string::npos;
         for (size_t i = 4; good && i < f.size(); i += 6) {
             Item it;
             std::string name;
@@ -1225,8 +1227,9 @@ struct Walk {
                 ce.scan = s;
             }
             next[p] = ce;
-            if (ce.scan.kind != 'U') keys.insert(key);   // looked at: what it holds is known
-            if (ce.scan.kind == 'R' || ce.scan.kind == 'Z') found.push_back(Found{tree, r, p, key, ce.scan});
+            const char kind = ce.scan.kind;
+            if (kind != 'U' && kind != 'z') keys.insert(key);   // looked at: all it holds is known
+            if (kind == 'R' || kind == 'Z' || kind == 'z') found.push_back(Found{tree, r, p, key, ce.scan});
         }
     }
 };

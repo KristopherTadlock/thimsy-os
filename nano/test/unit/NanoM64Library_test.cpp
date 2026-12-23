@@ -1114,7 +1114,7 @@ TEST(M64Scan, ADamagedRomInAZipIsLeftToTheApp) {
     // The good one before it is listed.
     ASSERT_TRUE(put(t / "half.zip", zipOf({member("One.z64", one, 8), bad})));
     const Scan half = scanOf(t / "half.zip");
-    EXPECT_EQ('Z', half.kind);
+    EXPECT_EQ('z', half.kind);   // what the rest holds is not known
     ASSERT_EQ(1u, half.items.size());
     EXPECT_EQ(md5Of(one), half.items[0].md5);
     // Another size than the zip's directory gives.
@@ -1329,6 +1329,32 @@ TEST(M64Run, AZipThatCannotBeReadAnyMoreKeepsItsGame) {
     ASSERT_TRUE(put(b.n64() + "/A.zip", zip.substr(0, zip.size() - 30)));   // cut short: still being copied
     EXPECT_EQ((int)Outcome::kUnchanged, (int)syncLibrary(b.env(), b.folders(), {}).outcome);
     EXPECT_EQ(cfg, get(b.cfgPath()));
+}
+
+TEST(M64Run, AZipWithADamagedRomKeepsTheGamesListedFromIt) {
+    Box b;
+    const std::string one = z64Rom("ONE", 0x45, 0x10000), two = z64Rom("TWO", 0x45, 0x10000, 1, 2);
+    const std::string path = b.n64() + "/Set.zip";
+    ASSERT_TRUE(put(path, zipOf({member("One (USA).z64", one, 0), member("Two (USA).z64", two, 0)})));
+    ASSERT_EQ("2 added, 0 updated, 0 removed", syncLibrary(b.env(), b.folders(), {}).note);
+    ASSERT_TRUE(put(b.cfgPath(), get(b.cfgPath()) + "lastPlayed=1765900000\n"));   // the last section's
+    ASSERT_EQ("1765900000", cfgValue(section(get(b.cfgPath()), md5Of(two)), "lastPlayed"));
+    // Copied again, and its second ROM came out damaged: the game stays in the list with what the app added.
+    nanotest::ZipMember bad = member("Two (USA).z64", two, 0);
+    bad.fakeCrc = true;
+    bad.crc = 0x12345678;
+    ASSERT_TRUE(put(path, zipOf({member("One (USA).z64", one, 0), bad})));
+    touchLater(path);
+    for (int run = 0; run < 2; run++) {   // read, then from Nano's cache
+        syncLibrary(b.env(), b.folders(), {});
+        const std::string cfg = get(b.cfgPath());
+        EXPECT_EQ("1765900000", cfgValue(section(cfg, md5Of(two)), "lastPlayed")) << run;
+        EXPECT_EQ(md5Of(one), section(cfg, md5Of(one)).name) << run;
+    }
+    // A whole zip without it: its game goes.
+    ASSERT_TRUE(put(path, zipOf({member("One (USA).z64", one, 0)})));
+    syncLibrary(b.env(), b.folders(), {});
+    EXPECT_EQ("", section(get(b.cfgPath()), md5Of(two)).name);
 }
 
 TEST(M64Run, ACoverPutOverNanosCopyIsKept) {
