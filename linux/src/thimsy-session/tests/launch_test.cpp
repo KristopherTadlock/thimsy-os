@@ -1925,6 +1925,75 @@ TEST_F(KeepRunningTest, AKeptLaunchParksBehindTheHomeAndResumes) {
     EXPECT_FALSE(isDir(cg("/launch-1")));
 }
 
+// CU-TURN-11: a plane that turned the game's picture keeps its rotation in the kernel when the game loses
+// its lease, and Nano's plain mode set would be shown with it. The session puts the plane upright first.
+TEST_F(KeepRunningTest, APlaneAParkedGameLeftTurnedIsUprightBeforeNano) {
+    kms.rotation = {{50, DRM_MODE_ROTATE_0}, {57, DRM_MODE_ROTATE_90}};
+    kms.planeCrtc = {{57, 85}};
+    startKeep();
+    const Run a = run("1");
+    ASSERT_GT(a.game, 0);
+    EXPECT_TRUE(kms.kmsCalls.empty());   // a running game's planes are its own
+    parkIt(a);
+    EXPECT_EQ(services.ended, 1);   // Nano comes back
+    EXPECT_EQ(kms.kmsCalls, std::vector<std::string>({"atomic 57 fb 0 crtc 0 rotation 1"}));
+    ASSERT_GE(kms.calls.size(), 2u);
+    EXPECT_EQ(kms.calls[kms.calls.size() - 2], "revoke 1");
+    EXPECT_EQ(kms.calls.back(), "drop_master");
+    EXPECT_EQ(kms.rotation[57], static_cast<uint64_t>(DRM_MODE_ROTATE_0));
+    EXPECT_FALSE(kms.master);
+    EXPECT_TRUE(services.logged("plane 57 was left turned"));
+}
+
+// The same for a game that has no lease and was killed: before its stage hears of the exit, so what the
+// stage shows between two games is upright too. While another process of the game's lives, not yet.
+TEST_F(KeepRunningTest, APlaneAKilledGameLeftTurnedIsUprightBeforeTheNextPicture) {
+    writeAt(services.root() + "/run/thimsy/launch.json", kRetroarchLaunch);
+    kms.rotation = {{57, DRM_MODE_ROTATE_270}};
+    kms.planeCrtc = {{57, 85}};
+    startKeep();
+    Run a = run("1");
+    ASSERT_GT(a.game, 0);
+    EXPECT_FALSE(kms.master);
+    services.endChild(a.game, SIGKILL);
+    EXPECT_EQ(kms.kmsCalls, std::vector<std::string>({"atomic 57 fb 0 crtc 0 rotation 1"}));
+    EXPECT_FALSE(kms.master);   // the stage's own programs, and Nano, take it next
+    EXPECT_EQ(stageRecvOn(a.end), "exited " + std::to_string(a.game) + " signal 9");
+    services.endChild(a.stage, SIGTERM);
+    EXPECT_EQ(services.ended, 1);
+    EXPECT_EQ(kms.kmsCalls.size(), 1u);   // nothing left to put right
+
+    kms.kmsCalls.clear();
+    kms.rotation = {{57, DRM_MODE_ROTATE_270}};
+    kms.planeCrtc = {{57, 85}};
+    a = run("2");
+    ASSERT_GT(a.game, 0);
+    writeAt(cg("/launch-2/game/cgroup.events"), "populated 1\nfrozen 0\n");
+    services.endChild(a.game, SIGTERM);   // the port's script ended, its program goes on
+    EXPECT_TRUE(kms.kmsCalls.empty());
+    stageRecvOn(a.end);
+    writeAt(cg("/launch-2/game/cgroup.events"), "populated 0\nfrozen 0\n");
+    services.endChild(a.stage, SIGTERM);
+    EXPECT_EQ(services.ended, 2);
+    EXPECT_EQ(kms.kmsCalls, std::vector<std::string>({"atomic 57 fb 0 crtc 0 rotation 1"}));
+}
+
+// Another program that still holds the card is never in the way: the launch ends as it did.
+TEST_F(KeepRunningTest, ACardAnotherHoldsIsLeftAlone) {
+    writeAt(services.root() + "/run/thimsy/launch.json", kRetroarchLaunch);
+    kms.rotation = {{57, DRM_MODE_ROTATE_270}};
+    startKeep();
+    const Run a = run("1");
+    ASSERT_GT(a.game, 0);
+    kms.masterHeldElsewhere = true;
+    services.endChild(a.game, SIGTERM);
+    EXPECT_EQ(stageRecvOn(a.end), "exited " + std::to_string(a.game) + " signal 15");
+    services.endChild(a.stage, SIGTERM);
+    EXPECT_EQ(services.ended, 1);
+    EXPECT_TRUE(kms.kmsCalls.empty());
+    EXPECT_TRUE(services.logged("planes are not looked at"));
+}
+
 // Section 1: not kept at or below the cutoff, without the marker, or off the list: no lease, and a
 // park from the stage is answered with its ladder's close.
 TEST_F(KeepRunningTest, NotKeptOnALowMemoryDeviceAndItsParkIsAClose) {

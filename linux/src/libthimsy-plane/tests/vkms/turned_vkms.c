@@ -74,9 +74,20 @@ static int raw(unsigned long req, void* arg) {
     return r == -1 ? -errno : r;
 }
 
+/* The property's id, and its value where asked. An id alone is asked of the kernel once, as a driver does: a
+ * lease that was revoked no longer answers. */
 static uint32_t prop(uint32_t obj, uint32_t type, const char* name, uint64_t* value) {
-    drmModeObjectPropertiesPtr o = drmModeObjectGetProperties(g_fd, obj, type);
+    static struct {
+        uint32_t obj, id;
+        const char* name;
+    } known[64];
+    static int count;
+    drmModeObjectPropertiesPtr o;
     uint32_t i, id = 0;
+    int k;
+    for (k = 0; k < count && value == NULL; k++)
+        if (known[k].obj == obj && strcmp(known[k].name, name) == 0) return known[k].id;
+    o = drmModeObjectGetProperties(g_fd, obj, type);
     for (i = 0; o != NULL && i < o->count_props; i++) {
         drmModePropertyPtr p = drmModeGetProperty(g_fd, o->props[i]);
         if (p != NULL && strcmp(p->name, name) == 0) {
@@ -86,6 +97,7 @@ static uint32_t prop(uint32_t obj, uint32_t type, const char* name, uint64_t* va
         if (p != NULL) drmModeFreeProperty(p);
     }
     if (o != NULL) drmModeFreeObjectProperties(o);
+    if (id != 0 && value == NULL && count < 64) known[count].obj = obj, known[count].id = id, known[count++].name = name;
     return id;
 }
 

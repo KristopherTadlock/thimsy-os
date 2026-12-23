@@ -25,6 +25,10 @@ video_rotation is not 0, so the user's own settings for them stand.
 THIMSY_ROTATION goes to the hook while the hook has the turn. An output
 that is not turned (video_rotation 0) takes upstream's path unchanged.
 
+An override saved from the menu keeps the user's own video_rotation: the 0
+in memory, and a turn while playing, would otherwise be written and leave
+every later launch of that core or game on its side.
+
 Also: a front buffer or framebuffer that could not be made fails the mode
 set instead of being used.
 
@@ -32,13 +36,14 @@ Upstream: not sent (Thimsy-specific)
 Signed-off-by: Thimsy <thimsy@users.noreply.github.com>
 ---
  command.c                     |   6 ++
- gfx/common/drm_common.c       | 137 +++++++++++++++++++++++++++++++++++++++---
- gfx/common/drm_common.h       |  14 +++++
- gfx/drivers_context/drm_ctx.c | 113 ++++++++++++++++++++++++++++++----
+ configuration.c               |  13 ++++
+ gfx/common/drm_common.c       | 159 +++++++++++++++++++++++++++++++++++++++++++---
+ gfx/common/drm_common.h       |  17 +++++
+ gfx/drivers_context/drm_ctx.c | 113 +++++++++++++++++++++++++++++---
  gfx/video_driver.c            |   4 +-
  input/input_driver.c          |   4 +-
  retroarch.c                   |   3 +
- 7 files changed, 257 insertions(+), 24 deletions(-)
+ 8 files changed, 295 insertions(+), 24 deletions(-)
 
 diff --git a/command.c b/command.c
 --- a/command.c
@@ -56,6 +61,29 @@ diff --git a/command.c b/command.c
           settings->uints.video_rotation = (unsigned)rotation;
           video_driver_set_rotation(retroarch_get_rotation());
        }
+diff --git a/configuration.c b/configuration.c
+--- a/configuration.c
++++ b/configuration.c
+@@ -5833,6 +5833,19 @@ int8_t config_save_overrides(enum override_type type,
+          if (string_starts_with(uint_settings[i].ident, "input_turbo"))
+             continue;
+ 
++#ifdef HAVE_KMS
++         /* While the plane hook turns the picture, video_rotation is 0 in
++          * memory only, and a turn while playing is not the user's setting:
++          * neither goes into an override. */
++         if (uint_overrides[i].ptr == &overrides->uints.video_rotation)
++         {
++            extern unsigned drm_thimsy_rotation_saved(unsigned rotation);
++            unsigned rotation = drm_thimsy_rotation_saved(*uint_overrides[i].ptr);
++            if (rotation != *uint_settings[i].ptr)
++               config_set_int(conf, uint_overrides[i].ident, rotation);
++            continue;
++         }
++#endif
+          if ((*uint_settings[i].ptr) != (*uint_overrides[i].ptr))
+          {
+             config_set_int(conf, uint_overrides[i].ident,
 diff --git a/gfx/common/drm_common.c b/gfx/common/drm_common.c
 --- a/gfx/common/drm_common.c
 +++ b/gfx/common/drm_common.c
@@ -103,7 +131,7 @@ diff --git a/gfx/common/drm_common.c b/gfx/common/drm_common.c
        looked = true;
     }
     if (open_card)
-@@ -62,6 +71,114 @@ int drm_thimsy_open_card(const char *path, int flags)
+@@ -62,6 +71,136 @@ int drm_thimsy_open_card(const char *path, int flags)
     return open(path, flags);
  }
  
@@ -119,6 +147,8 @@ diff --git a/gfx/common/drm_common.c b/gfx/common/drm_common.c
 +static bool thimsy_turned       = false;
 +static bool thimsy_turn_failed  = false;
 +static unsigned thimsy_rotation = 0; /* video_rotation's own value meanwhile */
++static int thimsy_base          = -1; /* what the user's settings say, where a
++                                       * turn while playing is another; or -1 */
 +
 +static int drm_thimsy_turn_fd(int fd, int how)
 +{
@@ -170,6 +200,9 @@ diff --git a/gfx/common/drm_common.c b/gfx/common/drm_common.c
 +      drm_thimsy_turn_fd(fd, THIMSY_TURN_OFF);
 +      return false;
 +   }
++   /* A video driver started again after a live turn: the user's stays. */
++   if (thimsy_base < 0 || rotation != thimsy_rotation)
++      thimsy_base                 = (int)rotation;
 +   thimsy_turned                  = true;
 +   thimsy_rotation                = rotation;
 +   settings->uints.video_rotation = 0;
@@ -209,10 +242,27 @@ diff --git a/gfx/common/drm_common.c b/gfx/common/drm_common.c
 +
 +bool drm_thimsy_turn_live(unsigned rotation)
 +{
-+   if (!thimsy_turned || !drm_thimsy_set_rotation(rotation))
++   if (!thimsy_turned)
++   {
++      unsigned now = config_get_ptr()->uints.video_rotation;
++      if (thimsy_base < 0 || now != thimsy_rotation)
++         thimsy_base  = (int)now;
++      thimsy_rotation = rotation;
++      return false;
++   }
++   if (!drm_thimsy_set_rotation(rotation))
 +      return false;
 +   thimsy_rotation = rotation;
 +   return true;
++}
++
++unsigned drm_thimsy_rotation_saved(unsigned rotation)
++{
++   if (thimsy_base < 0)
++      return rotation;
++   if (thimsy_turned) /* what the menu's own setting adds to the turn */
++      return ((unsigned)thimsy_base + rotation) % 4;
++   return rotation == thimsy_rotation ? (unsigned)thimsy_base : rotation;
 +}
 +
  /* Thimsy: THIMSY_OUTPUT names the connector a game draws on ("HDMI-A-1" while
@@ -221,7 +271,7 @@ diff --git a/gfx/common/drm_common.c b/gfx/common/drm_common.c
 diff --git a/gfx/common/drm_common.h b/gfx/common/drm_common.h
 --- a/gfx/common/drm_common.h
 +++ b/gfx/common/drm_common.h
-@@ -35,6 +35,20 @@ RETRO_BEGIN_DECLS
+@@ -35,6 +35,23 @@ RETRO_BEGIN_DECLS
   * for this path (drm_common.c). */
  int drm_thimsy_open_card(const char *path, int flags);
  
@@ -238,6 +288,9 @@ diff --git a/gfx/common/drm_common.h b/gfx/common/drm_common.h
 +int drm_thimsy_turn_modifiers(int fd, uint32_t format, uint64_t *mods, int max);
 +/* THIMSY_ROTATION's value (0-3): true when the hook turns the picture so. */
 +bool drm_thimsy_turn_live(unsigned rotation);
++/* What an override saved now says for video_rotation, which has this value in
++ * memory: the user's own, not the hook's 0 nor a turn while playing. */
++unsigned drm_thimsy_rotation_saved(unsigned rotation);
 +
  extern uint32_t g_connector_id;
  extern int g_drm_fd;

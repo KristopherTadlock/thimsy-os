@@ -143,6 +143,16 @@ bool removeFb(int fd, const IoctlFn& io, uint32_t fbId, std::string* err);
 bool setMaster(int fd, const IoctlFn& io, std::string* err);
 bool dropMaster(int fd, const IoctlFn& io, std::string* err);
 
+// Every plane whose `rotation` a program left at anything but upright is taken off its CRTC and put
+// upright, one commit each. The kernel keeps a plane's rotation when its program closes the card, is
+// killed or loses its lease, and a plain mode set by whoever comes next (Nano, another game) names no
+// rotation: its picture would be shown turned, or refused where the turned size does not fit
+// (docs/linux/DECISIONS.md CU-TURN-11). Where the driver keeps a lit CRTC's primary plane, that CRTC is
+// turned off first; the next program's mode set lights it. The caller is the card's master and nothing of
+// the program's draws any more. *planes: the ids put right. A card whose driver has no atomic calls has
+// no rotation to set: true with none. False with *err when a plane stays turned.
+bool uprightPlanes(int fd, const IoctlFn& io, std::vector<uint32_t>* planes, std::string* err);
+
 // DRM_IOCTL_MODE_CREATE_LEASE: a new descriptor (close-on-exec, read-write) holding objects, and the
 // lessee's id in *lessee. -1 with *err when refused (not master, an object already leased, a set
 // the kernel will not take).

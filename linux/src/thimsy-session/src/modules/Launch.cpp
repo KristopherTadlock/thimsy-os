@@ -767,6 +767,9 @@ class LaunchModule : public Module {
     bool takeLease(Context& ctx, Active* a, std::string* err);
     void releaseLease(Context& ctx, Active* a);
     void dropCard(Context& ctx);
+    // The planes a program left turned put upright, for whoever draws next (kms.h). With the card this
+    // module holds, else one opened for it.
+    void uprightPlanes(Context& ctx);
     // The active launch's stage froze it for the home.
     void park(Context& ctx);
     void saveOom(Context& ctx, Active* a);
@@ -911,6 +914,7 @@ void LaunchModule::stop(Context& ctx) {
         std::string err;
         if (!tree_.removeLaunch(a_.n, &err)) ctx.log("launch-" + std::to_string(a_.n) + " stays: " + err);
     }
+    if (a_.lessee == 0) uprightPlanes(ctx);
     releaseLease(ctx, &a_);
     clearKeys(ctx);
     phase_ = Phase::Idle;
@@ -1708,6 +1712,10 @@ void LaunchModule::gameExited(Context& ctx, pid_t pid, int st) {
     a_.gamePid = 0;
     if (ctx.store().get(kKeyGamePid) == std::to_string(pid)) ctx.store().set(kKeyGamePid, "");
     ctx.log("the game " + std::to_string(pid) + " ended (" + howEnded(st) + ")");
+    // Before the stage knows: what it shows between two games, and the next game, light the panel by a
+    // plain mode set. Not while another process of the game's may still draw.
+    CgroupEvents ev;
+    if (!(a_.hasCgroup && tree_.events(tree_.gameDir(a_.n), &ev) && ev.populated)) uprightPlanes(ctx);
     if (a_.channel >= 0) sendPacket(a_.channel, exitedMessage(pid, st));
     if (phase_ == Phase::Ending) {
         checkEnded(ctx);
@@ -1829,6 +1837,7 @@ void LaunchModule::checkEnded(Context& ctx) {
 
 void LaunchModule::finishLaunch(Context& ctx) {
     closeChannel(ctx);
+    if (a_.lessee == 0) uprightPlanes(ctx);   // every process is gone now; with a lease, releaseLease does it
     releaseLease(ctx, &a_);
     if (a_.hasCgroup) {
         std::string err;
@@ -1967,15 +1976,40 @@ bool LaunchModule::takeLease(Context& ctx, Active* a, std::string* err) {
     return true;
 }
 
-// Revokes the launch's lease, drops master and closes the card, so Nano can take it.
+// Revokes the launch's lease, puts upright what its program left turned (a parked one still has its
+// picture on the plane), drops master and closes the card, so Nano can take it.
 void LaunchModule::releaseLease(Context& ctx, Active* a) {
     std::string err;
-    if (a->lessee != 0 && card_ >= 0 && !kms::revokeLease(card_, io_.ioctl, a->lessee, &err)) ctx.log(err);
+    if (a->lessee != 0 && card_ >= 0) {
+        if (!kms::revokeLease(card_, io_.ioctl, a->lessee, &err)) ctx.log(err);
+        uprightPlanes(ctx);
+    }
     if (a->gameFd == a->leaseFd) a->gameFd = -1;
     if (a->leaseFd >= 0) close(a->leaseFd);
     a->leaseFd = -1;
     a->lessee = 0;
     dropCard(ctx);
+}
+
+void LaunchModule::uprightPlanes(Context& ctx) {
+    // Dual Screen's leases: its module holds the card, and does this as it gives them back.
+    if (!io_.open || !io_.ioctl || a_.spec.display != "kms" || (a_.gameFd >= 0 && a_.gameFd != a_.leaseFd)) return;
+    std::string err;
+    const bool mine = card_ < 0;
+    if (mine) {
+        card_ = io_.open(ctx.path(kms::kLeaseCardPath));
+        if (card_ < 0) return;   // no card here
+        if (!kms::setMaster(card_, io_.ioctl, &err)) {
+            ctx.log("the display's planes are not looked at: " + err);
+            close(card_);
+            card_ = -1;
+            return;
+        }
+    }
+    std::vector<uint32_t> planes;
+    if (!kms::uprightPlanes(card_, io_.ioctl, &planes, &err)) ctx.log(err);
+    for (uint32_t id : planes) ctx.log("plane " + std::to_string(id) + " was left turned: off and upright again");
+    if (mine) dropCard(ctx);
 }
 
 void LaunchModule::dropCard(Context& ctx) {

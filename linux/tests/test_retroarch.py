@@ -10,7 +10,8 @@ connector names patch 0003 knows are the kernel's and cover every output device.
 presets the recipe installs exist and name shader files that exist; the GLSL ports sample the same
 texels as the slang presets they port, for frames inside larger textures.
 
-Standard library only. Nothing here builds or runs a program.
+Standard library only. One test compiles a few of patch 0007's own lines with stand-ins, where there is a
+compiler; nothing else here builds or runs a program.
 
     py -3.12 -B -I -m unittest discover -s tests -t . -p test_retroarch.py   (from linux/)
 """
@@ -20,6 +21,9 @@ import glob
 import json
 import math
 import re
+import shutil
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -52,8 +56,8 @@ EXPECTED_PATCHES = {
          "gfx/drivers_context/drm_ctx.c"), "CU-DUAL-8"),
     "0006-command-THIMSY_ROTATION.patch": ("command.c", "ORIENT-APP-3"),
     "0007-drm-the-hook-turns-the-picture.patch": (
-        ("command.c", "gfx/common/drm_common.c", "gfx/common/drm_common.h", "gfx/drivers_context/drm_ctx.c",
-         "gfx/video_driver.c", "input/input_driver.c", "retroarch.c"), "CU-TURN-5"),
+        ("command.c", "configuration.c", "gfx/common/drm_common.c", "gfx/common/drm_common.h",
+         "gfx/drivers_context/drm_ctx.c", "gfx/video_driver.c", "input/input_driver.c", "retroarch.c"), "CU-TURN-5"),
 }
 
 HUNK = re.compile(r"^@@ -(\d+),(\d+) \+(\d+),(\d+) @@")
@@ -97,6 +101,102 @@ def parse_patch(text: str):
             continue
         i += 1
     return files
+
+
+OVERRIDE_PROGRAM = r"""
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#define RARCH_LOG(...) ((void)0)
+typedef struct { struct { unsigned other, video_rotation; } uints; } settings_t;
+static settings_t live, file;
+static settings_t *config_get_ptr(void) { return &live; }
+static int plane_turns = 1, written, hook_degrees;
+static int turn_fd_(int fd, int how) { return how ? plane_turns : 0; }
+static void set_rotation_(int degrees) { hook_degrees = degrees; }
+static bool drm_thimsy_hook(const char *name, void *fn)
+{
+   int (*t)(int, int) = turn_fd_;
+   void (*s)(int) = set_rotation_;
+   if (!strcmp(name, "thimsy_plane_turn_fd")) memcpy(fn, &t, sizeof(t));
+   else if (!strcmp(name, "thimsy_plane_set_rotation")) memcpy(fn, &s, sizeof(s));
+   else return false;
+   return true;
+}
+@TURN@
+struct config_uint_setting { const char *ident; unsigned *ptr; };
+static void config_set_int(void *conf, const char *key, int v) { if (!strcmp(key, "video_rotation")) written = v; }
+static int saved(void)
+{
+   settings_t *settings = &file, *overrides = &live;
+   struct config_uint_setting uint_settings[2] = {{"other", &settings->uints.other},
+      {"video_rotation", &settings->uints.video_rotation}};
+   struct config_uint_setting uint_overrides[2] = {{"other", &overrides->uints.other},
+      {"video_rotation", &overrides->uints.video_rotation}};
+   void *conf = NULL;
+   int i;
+   written = -1;
+   for (i = 0; i < 2; i++)
+   {
+@LOOP@
+      if (*uint_settings[i].ptr != *uint_overrides[i].ptr)
+         config_set_int(conf, uint_overrides[i].ident, *uint_overrides[i].ptr);
+   }
+   return written;
+}
+static void turn_live(unsigned r) { if (!drm_thimsy_turn_live(r)) live.uints.video_rotation = r; }
+#define WANT(x, v) do { int got = (x); if (got != (v)) { printf("line %d: %s is %d, not %d\n", __LINE__, #x, got, v); bad = 1; } } while (0)
+static void fresh(unsigned rotation)
+{
+   thimsy_turned = thimsy_turn_failed = false;
+   thimsy_rotation = 0;
+   thimsy_base = -1;
+   file.uints.video_rotation = live.uints.video_rotation = rotation;
+}
+int main(void)
+{
+   int bad = 0;
+   fresh(1); /* before any turn, and where nothing turns it: the user's change is written */
+   WANT(saved(), -1);
+   live.uints.video_rotation = 2;
+   WANT(saved(), 2);
+   fresh(1); /* a plane turns the picture */
+   WANT(drm_thimsy_turn_begin(3), 1);
+   WANT(live.uints.video_rotation, 0);
+   WANT(saved(), -1);
+   live.uints.video_rotation = 1; /* the menu's own Video Rotation, on top */
+   WANT(saved(), 2);
+   live.uints.video_rotation = 0;
+   turn_live(2); /* the Quick Menu's, while playing */
+   WANT(hook_degrees, 180);
+   WANT(live.uints.video_rotation, 0);
+   WANT(saved(), -1);
+   drm_thimsy_turn_end(3, false); /* the video driver starts again */
+   WANT(live.uints.video_rotation, 2);
+   WANT(saved(), -1);
+   WANT(drm_thimsy_turn_begin(3), 1);
+   WANT(saved(), -1);
+   drm_thimsy_turn_end(3, false);
+   fresh(3); /* the first mode set was refused: RetroArch turns it itself */
+   drm_thimsy_turn_begin(3);
+   drm_thimsy_turn_end(3, true);
+   WANT(live.uints.video_rotation, 3);
+   WANT(saved(), -1);
+   fresh(1); /* no plane turns: a turn while playing is still not the user's setting */
+   plane_turns = 0;
+   WANT(drm_thimsy_turn_begin(3), 0);
+   turn_live(2);
+   WANT(live.uints.video_rotation, 2);
+   WANT(saved(), -1);
+   turn_live(3);
+   WANT(saved(), -1);
+   live.uints.video_rotation = 0; /* and then the menu's own setting */
+   WANT(saved(), 0);
+   return bad;
+}
+"""
 
 
 class Patches(unittest.TestCase):
@@ -185,6 +285,23 @@ class Patches(unittest.TestCase):
                            ("gfx/video_driver.c", "+         && settings->uints.video_rotation == 0;"),
                            ("input/input_driver.c", "+         || settings->uints.video_rotation != 0")):
             self.assertIn(want, [ln for *_, body in files[path] for ln in body], path)
+
+    @unittest.skipUnless(shutil.which("cc"), "no C compiler here")
+    def test_an_override_keeps_the_users_rotation(self):
+        # The patch's own lines, compiled with stand-ins for RetroArch and the hook: what a "save override" in the
+        # menu writes for video_rotation while a plane turns the picture, after a turn while playing, and after a
+        # video driver restart. -1: nothing written, as the config file's own value holds.
+        files = dict(parse_patch(read(PATCHES / "0007-drm-the-hook-turns-the-picture.patch")))
+        plus = lambda path: ["\n".join(ln[1:] for ln in body if ln[0] == "+") for *_, body in files[path]]
+        (turn,) = [h for h in plus("gfx/common/drm_common.c") if "bool drm_thimsy_turn_begin(int fd)" in h]
+        (loop,) = plus("configuration.c")
+        program = OVERRIDE_PROGRAM.replace("@TURN@", turn).replace("@LOOP@", loop)
+        with tempfile.TemporaryDirectory() as tmp:
+            src, exe = Path(tmp) / "t.c", Path(tmp) / "t"
+            src.write_text(program, encoding="utf-8")
+            subprocess.run(["cc", "-std=gnu99", "-Wall", "-Werror", "-DHAVE_KMS", "-o", str(exe), str(src)], check=True)
+            done = subprocess.run([str(exe)], capture_output=True, text=True, env={"THIMSY_PANEL_ROTATION": "90"})
+        self.assertEqual((0, ""), (done.returncode, done.stdout))
 
     def test_link_line_puts_the_hook_first(self):
         added = self.added("0001-Makefile-link-the-plane-hook-first.patch")
