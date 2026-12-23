@@ -81,8 +81,10 @@ unit and never redistributed; rkbin's BL31 is the fallback. The path:
    `firmware`/`loadables` follow, hashes are recomputed, U-Boot and its DTB
    (and any OP-TEE) are kept byte for byte, and the result is read back and
    must fit the 8 MiB partition. A FIT read as the source must vouch for its
-   BL31: each BL31 image carries a hash node and every hash verifies, or it is
-   refused. `bl31_fit.py extract` checks the same, then writes the segments to
+   BL31: each BL31 image carries a hash node, every hash verifies and the
+   default configuration loads it, or it is refused. So is a BL31 whose
+   addresses cannot be right: segments over each other or over U-Boot, or an
+   entry point outside them. `bl31_fit.py extract` checks the same, then writes the segments to
    a directory (`bl31.json` plus `atf-N.bin`, recording `source_kind` and
    `source_hashes_verified`; `swap` refuses an extract directory without that
    record) for a developer making a card by hand; that directory is the user's own firmware and is never committed or

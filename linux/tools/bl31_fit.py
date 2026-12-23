@@ -28,11 +28,12 @@ holds BL31 images (a `uboot` partition read from a unit, or a u-boot.itb);
 or a directory written by `extract`. A FIT source's BL31 images must each
 carry a hash node and every hash must verify, so a truncated or misread
 unit FIT is refused instead of being laundered into fresh hashes by
-`extract` or `swap`; `extract` records in bl31.json what its source was
-(`source_kind`) and whether those hashes were verified
-(`source_hashes_verified`), and an extract directory that does not record
-that (written by an older tool) is refused -- re-extract it. An ELF has no
-hashes to verify, and its extract records that honestly. A Rockchip trust
+`extract` or `swap`, and its default configuration must load each of them
+(a spare, or another board's, is not what the unit runs); `extract` records
+in bl31.json what its source was (`source_kind`) and whether those hashes
+were verified (`source_hashes_verified`), and an extract directory that does
+not record that (written by an older tool) is refused -- re-extract it. An
+ELF has no hashes to verify, and its extract records that honestly. A Rockchip trust
 image ("BL3X", the legacy miniloader's trust.img) is refused with a
 message: whether a unit keeps its BL31 that way is a Phase 0 check
 (TODO.md, DEEPSLEEP).
@@ -45,10 +46,13 @@ in its loadables where the old ones were (the default configuration gets
 them at the end of its loadables when it named no BL31 at all, or nothing
 would load the new BL31; another configuration that names none is left
 alone), and recomputes the new images'
-hash nodes (crc32, md5, sha1, sha256). A FIT with signature nodes is
-refused (it cannot be re-signed here). External data keeps its kind
-(data-offset or data-position), each image 512-byte aligned; embedded data
-stays embedded. The result is read back and every hash checked.
+hash nodes (crc32, md5, sha1, sha256, sha384, sha512). A FIT with signature
+nodes is refused (it cannot be re-signed here), and so is a BL31 that could
+not start where it would be loaded: an empty segment, segments that overlap
+each other or an image the default configuration loads, an entry point
+outside them (a FIT's hashes do not cover its addresses). External data
+keeps its kind (data-offset or data-position), each image 512-byte aligned;
+embedded data stays embedded. The result is read back and every hash checked.
 
 Exit codes: 0 ok; 1 a check failed (bad hash, too large); 2 usage or input
 error.
@@ -314,6 +318,13 @@ def is_bl31(node: Node) -> bool:
     return node.str("os") == ATF_OS
 
 
+def loaded_images(cfg: Optional[Node]) -> List[str]:
+    """The names of the images a configuration has the loader load."""
+    if cfg is None:
+        return []
+    return (cfg.strlist("firmware") or []) + (cfg.strlist("loadables") or [])
+
+
 def has_signature(node: Node) -> bool:
     """By U-Boot's own rule: any name that starts so (signature, signature-1, signature@1)."""
     return any(c.name.startswith("signature") or has_signature(c) for c in node.children)
@@ -383,7 +394,9 @@ def fit_segments(blob: bytes) -> List[Segment]:
     verify: this is how a unit's BL31 is read back, and a bad read (wrong
     offset, truncated pull, failing eMMC) must not be laundered into a
     card or an extract directory whose fresh hashes bless corrupt
-    secure-world firmware. (The installer's Rust port checks the same.)"""
+    secure-world firmware. The default configuration must load each of
+    them: a spare, or another board's, is not what the unit runs. (The
+    installer's Rust port checks the same.)"""
     return _bl31_segments(blob, True)
 
 
@@ -404,6 +417,10 @@ def _bl31_segments(blob: bytes, verify: bool) -> List[Segment]:
     cfg = default_config(configs)
     first = cfg.str("firmware") if cfg is not None else None
     nodes.sort(key=lambda n: 0 if n.name == first else 1)
+    spare = [n.name for n in nodes if n.name not in loaded_images(cfg)]
+    if verify and spare:
+        raise InputError("the default configuration does not load BL31 image %s; which images "
+                         "are this unit's BL31 is not certain" % ", ".join(spare))
     out = []
     for n in nodes:
         if verify:
@@ -597,6 +614,23 @@ def _fix_config(cfg: Node, old: Sequence[str], new: Sequence[str], is_default: b
     cfg.set("loadables", enc_strlist(kept_before + rest + kept_after))
 
 
+def _check_placement(segs: Sequence[Segment], loaded: Sequence[Tuple[str, int, int]]) -> None:
+    """Refuses a BL31 that could not start where it would be loaded. LOADED is
+    (name, load address, size) of the other images the default configuration loads."""
+    for s in segs:
+        if not s.data:
+            raise InputError("the BL31 segment at 0x%x is empty" % s.load)
+    entry = segs[0].entry
+    if not any(s.load <= entry < s.load + len(s.data) for s in segs):
+        raise InputError("the BL31 entry point 0x%x is not in any segment" % entry)
+    spans = sorted((s.load, s.load + len(s.data)) for s in segs)
+    if any(b[0] < a[1] for a, b in zip(spans, spans[1:])):
+        raise InputError("the BL31 segments overlap in memory")
+    for name, load, size in loaded:
+        if any(start < load + size and load < end for start, end in spans):
+            raise InputError("the new BL31 would be loaded over the image %r" % name)
+
+
 def swap(blob: bytes, segs: Sequence[Segment], max_size: Optional[int] = UBOOT_PARTITION_BYTES) -> bytes:
     """BLOB (a FIT) with its BL31 images replaced by SEGS."""
     if not segs:
@@ -628,6 +662,9 @@ def swap(blob: bytes, segs: Sequence[Segment], max_size: Optional[int] = UBOOT_P
     default = default_config(configs)
     for cfg in configs.children:
         _fix_config(cfg, old_names, new_names, cfg is default)
+    others = [(n.name, n.num("load"), len(data[id(n)])) for n in images.children
+              if not is_bl31(n) and n.name in loaded_images(default)]
+    _check_placement(segs, [(name, load, size) for name, load, size in others if load is not None])
 
     external = [n for n in images.children if not n.has("data")]
     for n in external:  # placeholders of the final width, so the FDT's size is known

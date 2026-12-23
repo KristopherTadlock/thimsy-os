@@ -417,6 +417,31 @@ class SwapTest(unittest.TestCase):
             self.assertEqual(elf_meta2["source_kind"], "elf")
             self.assertIs(elf_meta2["source_hashes_verified"], False)
 
+    def test_a_source_with_a_spare_bl31_is_refused(self):
+        # Two boards' BL31 in one FIT: only the default configuration's is this unit's.
+        fit = make_fit("position", loadables=["uboot", "atf-2"])  # atf-3 is there, not loaded
+        with self.assertRaises(bl31_fit.InputError) as cm:
+            bl31_fit.fit_segments(fit)
+        self.assertIn("does not load BL31 image atf-3", str(cm.exception))
+
+    def test_a_bl31_that_could_not_start_is_refused(self):
+        # A FIT's hashes do not cover load and entry, so a bad read can change them unseen.
+        seg = bl31_fit.Segment
+        end = 0x00A00000 + len(UBOOT)
+        for want, segs in (
+                ("empty", [seg(0x40000, 0x40000, b"a" * 16), seg(0x50000, 0x40000, b"")]),
+                ("entry point", [seg(0x40000, 0x40010, b"a" * 16)]),  # one past the last byte
+                ("overlap", [seg(0x40000, 0x40000, b"a" * 17), seg(0x40010, 0x40000, b"b")]),
+                ("over the image 'uboot'", [seg(0x00A00000 - 15, 0x00A00000 - 15, b"a" * 16)]),
+                ("over the image 'uboot'", [seg(end - 1, end - 1, b"a")])):
+            with self.assertRaises(bl31_fit.InputError) as cm:
+                bl31_fit.swap(make_fit("position"), segs)
+            self.assertIn(want, str(cm.exception))
+        # Side by side is fine, with each other and with U-Boot.
+        bl31_fit.swap(make_fit("position"), [
+            seg(0x00A00000 - 16, 0x00A00000 - 1, b"a" * 16), seg(end, end, b"b" * 16),
+            seg(end + 16, end, b"c")])
+
     def test_signed_fit_refused(self):
         for name in ("signature", "signature-1", "signature@1"):
             with self.assertRaises(bl31_fit.InputError):
