@@ -14,9 +14,9 @@
 
 # Nano for Linux, the host and (later) the app (docs/linux/IMPLEMENTATION.md C.2). Android.bp stays
 # the only build of the Android firmware (decision I4): there is no nano_platform_firmware here.
-# Fork-only (tools/nano-tree/upstream.json): never in the patch. Written, not configured: the
-# machine it was written on has no CMake (nano/test/host/Makefile is the host build that runs today);
-# tools/nano-tree/tests/test_nano_cmake.py checks it statically.
+# Fork-only (tools/nano-tree/upstream.json): never in the patch. The image's build runs it, and
+# GitHub's host-tests.yml, which builds the Linux program and configures the image's options; the host
+# build is nano/test/host/Makefile. tools/nano-tree/tests/test_nano_cmake.py checks it without CMake.
 #
 # The lists come from nano/build/sources.txt (cmake/sources.cmake reads it with file(STRINGS)) and
 # nano/build/unit-closure.txt; the flags from nano/Android.bp (cmake/androidbp_flags.cmake). No file
@@ -322,7 +322,7 @@ check_include_files("webp/demux.h" NANO_HAVE_HEADER_webp_demux_h LANGUAGE CXX)
 if(NANO_HAVE_HEADER_webp_demux_h)
     nano_image_format(WEBP webp/decode.h "webp;webpdemux")
 elseif(NANO_REQUIRE_IMAGE_LIBS)
-    # The image's build (thimsy-nano selects BR2_PACKAGE_LIBWEBP_DEMUX): without the demuxer an
+    # The image's build (thimsy-nano selects BR2_PACKAGE_WEBP_DEMUX): without the demuxer an
     # animated WebP would quietly show its first frame only.
     message(FATAL_ERROR "nano: NANO_REQUIRE_IMAGE_LIBS: <webp/demux.h> not found (animated WEBP)")
 else()

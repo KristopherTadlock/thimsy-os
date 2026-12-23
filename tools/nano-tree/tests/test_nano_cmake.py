@@ -1,7 +1,8 @@
-"""Nano's CMake build, checked without CMake (docs/linux/IMPLEMENTATION.md C.2, step G6): the
-machine has no CMake, so nano/CMakeLists.txt, nano/cmake/*.cmake, libthimsy/CMakeLists.txt and the
-CMakeLists.txt of linux/src/thimsy-session and thimsy-padd are written, not configured. This test
-reads them with a small CMake lexer and checks:
+"""Nano's CMake build and the image's CMake recipes, checked without CMake
+(docs/linux/IMPLEMENTATION.md C.2, step G6), which the machines Nano is written on need not have.
+GitHub's host-tests.yml runs the real CMake: it builds Nano's Linux program and configures every
+project here as the image does, so what only CMake can say (conditions, a target defined twice, a
+missing file) is left to it. This test reads the files with a small CMake lexer and checks:
 
   - nano/cmake/sources.cmake's section logic, re-implemented here with the regular expressions read
     from that file, gives what tools/nano-tree/nanotree/sources.py gives on nano/build/sources.txt,
@@ -14,9 +15,14 @@ reads them with a small CMake lexer and checks:
     suppressions match the Makefile's, the compat and stub source globs match compat.mk and
     stubs.mk, the include order matches the include census, and every [core] file reaching a
     library the build has no package for is left out by a feature switch;
-  - every -D option the Buildroot recipes pass (thimsy-nano, libthimsy, thimsy-session,
-    thimsy-padd) is declared by that project's CMakeLists.txt; the local-site packages have
-    their LICENSE file; libthimsy exports the package find_package(thimsy) needs.
+  - the recipes of every program built from this repository with CMake, read as make reads them for
+    each target's own configuration (thimsy-nano's deps.d included): the options Nano gets in the
+    image, value by value; that each option is declared; that every library a CMakeLists.txt
+    requires is a dependency of the recipe, and every dependency a selected package; that the Nano
+    headers a program includes are the ones its recipe unpacks; that no source file is left out of
+    a CMakeLists.txt; and that GitHub configures Nano with the image's options;
+  - the local-site packages have their LICENSE file; libthimsy exports the package
+    find_package(thimsy) needs.
 
 Fork-only, standard library only, Python 3.8 or later; run with
 
@@ -24,17 +30,20 @@ Fork-only, standard library only, Python 3.8 or later; run with
 """
 from __future__ import annotations
 
+import glob
 import json
 import os
 import re
 import sys
 import unittest
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 TOOL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ROOT = os.path.dirname(os.path.dirname(TOOL_DIR))
 sys.path.insert(0, TOOL_DIR)
+sys.path.insert(1, os.path.join(ROOT, "linux", "tools"))
 
+import defconfig  # noqa: E402  (linux/tools)
 from nanotree.androidbp import Blueprint  # noqa: E402
 from nanotree.config import NanoTreeError  # noqa: E402
 from nanotree.sources import SourceList  # noqa: E402
@@ -53,21 +62,28 @@ DESIGN = os.path.join(ROOT, "docs", "linux", "IMPLEMENTATION.md")
 LINUX_WRAPS = os.path.join(NANO, "platform", "linux", "linker-wraps.txt")
 LIBTHIMSY = os.path.join(ROOT, "libthimsy")
 PACKAGES = os.path.join(ROOT, "linux", "package")
-HAVE = os.path.isfile(CMAKELISTS) and os.path.isfile(SOURCES) and os.path.isfile(ANDROID_BP)
-
-# Each Buildroot recipe built from this repository with CMake, and the CMakeLists.txt it configures.
-CMAKE_PACKAGES = {
-    "thimsy-nano": os.path.join(NANO, "CMakeLists.txt"),
-    "libthimsy": os.path.join(LIBTHIMSY, "CMakeLists.txt"),
-    "thimsy-session": os.path.join(ROOT, "linux", "src", "thimsy-session", "CMakeLists.txt"),
-    "thimsy-padd": os.path.join(ROOT, "linux", "src", "thimsy-padd", "CMakeLists.txt"),
-    "thimsy-stage": os.path.join(ROOT, "linux", "src", "thimsy-stage", "CMakeLists.txt"),
-}
+HOST_TESTS_YML = os.path.join(ROOT, ".github", "workflows", "host-tests.yml")
 
 
 def _read(path: str) -> str:
     with open(path, "r", encoding="utf-8") as f:
         return f.read()
+
+
+def _cmake_packages() -> Dict[str, str]:
+    """Each Buildroot recipe built from this repository with CMake, and the CMakeLists.txt it
+    configures: Nano, libthimsy, and every cmake-package whose site is a folder of linux/src."""
+    out = {"thimsy-nano": CMAKELISTS, "libthimsy": os.path.join(LIBTHIMSY, "CMakeLists.txt")}
+    for pkg in sorted(os.listdir(PACKAGES)):
+        mk = os.path.join(PACKAGES, pkg, pkg + ".mk")
+        text = _read(mk) if os.path.isfile(mk) else ""
+        site = re.search(r"^\w+_SITE = \$\(BR2_EXTERNAL_THIMSY_PATH\)/src/(\S+)$", text, re.M)
+        if site and "$(eval $(cmake-package))" in text:
+            out[pkg] = os.path.join(ROOT, "linux", "src", site.group(1), "CMakeLists.txt")
+    return out
+
+
+CMAKE_PACKAGES = _cmake_packages()
 
 
 FEATURES_D = os.path.join(CMAKE_DIR, "features.d")
@@ -192,22 +208,26 @@ def _cmake_args(text: str, i: int) -> Tuple[List[str], int]:
 
 
 def cmake_set(cmds: Sequence[Command], var: str) -> List[str]:
-    """The values of the first set(<var> ...), without CACHE/PARENT_SCOPE trailers."""
-    for c in cmds:
-        if c.name == "set" and c.args and c.args[0] == var:
-            vals = c.args[1:]
-            for stop in ("CACHE", "PARENT_SCOPE"):
-                if stop in vals:
-                    vals = vals[:vals.index(stop)]
-            return vals
-    raise AssertionError("no set(%s ...)" % var)
+    """The values of the one set(<var> ...), without CACHE/PARENT_SCOPE trailers. Two are an error:
+    which of them counts is CMake's to say, and this reader would guess."""
+    found = [c for c in cmds if c.name == "set" and c.args and c.args[0] == var]
+    if len(found) != 1:
+        raise AssertionError("%d set(%s ...), not one: %r" % (len(found), var, found))
+    vals = found[0].args[1:]
+    for stop in ("CACHE", "PARENT_SCOPE"):
+        if stop in vals:
+            vals = vals[:vals.index(stop)]
+    return vals
 
 
 def cmake_options(cmds: Sequence[Command]) -> Dict[str, str]:
-    """The project's options and cache variables: name -> default."""
+    """The project's options and cache variables: name -> default. An option() declared twice is an
+    error (CMake keeps the first)."""
     out: Dict[str, str] = {}
     for c in cmds:
         if c.name == "option" and c.args:
+            if c.args[0] in out:
+                raise AssertionError("%r: declared a second time" % c)
             out[c.args[0]] = c.args[2] if len(c.args) > 2 else "OFF"
         elif c.name == "set" and "CACHE" in c.args:
             out[c.args[0]] = c.args[1] if c.args.index("CACHE") > 1 else ""
@@ -408,25 +428,82 @@ def bp_value(bp: Blueprint, module: str, path: str) -> List[str]:
 # --- make and recipe readers -----------------------------------------------------------------------
 
 def make_var(path: str, var: str) -> List[str]:
-    """A make variable's words (`:=`/`=`/`?=`, continuation lines joined; first assignment)."""
+    """A make variable's words (`:=`/`=`/`?=`, continuation lines joined). One set again or added to
+    is an error: this reads one assignment only."""
     text = _read(path).replace("\\\n", " ")
-    m = re.search(r"^%s\s*[:?]?=(.*)$" % re.escape(var), text, re.M)
-    assert m, "%s sets no %s" % (path, var)
-    return m.group(1).split()
+    found = re.findall(r"^%s\s*[:?+]?=(.*)$" % re.escape(var), text, re.M)
+    assert len(found) == 1, "%s sets %s %d times, not once" % (path, var, len(found))
+    return found[0].split()
 
 
-def recipe_conf_opts(pkg: str) -> Dict[str, str]:
-    """-DNAME=VALUE of every <PKG>_CONF_OPTS assignment in the recipe (both arms of an ifeq)."""
-    mk = os.path.join(PACKAGES, pkg, pkg + ".mk")
-    text = _read(mk).replace("\\\n", " ")
-    prefix = pkg.upper().replace("-", "_")
-    out: Dict[str, str] = {}
-    for m in re.finditer(r"^%s_CONF_OPTS\s*\+?=(.*)$" % prefix, text, re.M):
-        for w in m.group(1).split():
-            d = re.match(r"^-D([A-Za-z_][A-Za-z0-9_]*)(?::[A-Z]+)?=(.*)$", w)
-            assert d, "%s: %r is not a -D option" % (mk, w)
-            out.setdefault(d.group(1), d.group(2))
+def make_vars(text: str, selected: Callable[[str], bool]) -> Dict[str, List[str]]:
+    """Every variable a recipe's text leaves, as make leaves it: `=` replaces what was there, `+=`
+    adds, and an ifeq takes the branch of the configuration (SELECTED says whether a BR2_ symbol is
+    y). A condition on anything else is an error, not a guess."""
+    out: Dict[str, List[str]] = {}
+    live: List[bool] = []
+    in_define = False
+    for raw in text.replace("\\\n", " ").split("\n"):
+        line = re.sub(r"(^|\s)#.*", "", raw).strip()
+        if in_define:
+            in_define = line != "endef"
+        elif line.startswith("define "):
+            in_define = True
+        elif re.match(r"(ifn?eq|ifn?def|else|endif)\b", line):
+            cond = re.match(r"(ifn?eq) \(((?:\$\(BR2_\w+\))+),(y*)\)$", line)
+            if cond:
+                value = "".join("y" if selected(s) else "" for s in re.findall(r"BR2_\w+", cond.group(2)))
+                live.append((value == cond.group(3)) == (cond.group(1) == "ifeq"))
+            elif line == "else":
+                live[-1] = not live[-1]
+            elif line == "endif":
+                live.pop()
+            else:
+                raise AssertionError("a condition this reader does not know: %s" % line)
+        elif all(live):
+            m = re.match(r"([A-Za-z0-9_]+)\s*([:+?]?=)(.*)$", line)
+            if m and not (m.group(2) == "?=" and m.group(1) in out):
+                out[m.group(1)] = (out.get(m.group(1), []) if m.group(2) == "+=" else []) + m.group(3).split()
+    assert not live and not in_define, "an ifeq or define without its end"
     return out
+
+
+def recipe_text(pkg: str) -> str:
+    """The recipe; thimsy-nano's with its deps.d fragments where it reads them, in name order."""
+    text = _read(os.path.join(PACKAGES, pkg, pkg + ".mk"))
+    if pkg == "thimsy-nano":
+        d = os.path.join(PACKAGES, pkg, "deps.d")
+        parts = [_read(os.path.join(d, f)) for f in sorted(os.listdir(d)) if f.endswith(".mk")]
+        lines = text.split("\n")
+        at = [i for i, ln in enumerate(lines) if ln.startswith("$(foreach ") and "/deps.d/*.mk" in ln]
+        assert len(at) == 1 and parts, "thimsy-nano.mk reads deps.d/*.mk %d times" % len(at)
+        lines[at[0]] = "\n".join(parts)
+        text = "\n".join(lines)
+    return text
+
+
+def recipe_vars(pkg: str, selected: Callable[[str], bool]) -> Dict[str, List[str]]:
+    """The recipe's variables without their package prefix: CONF_OPTS, DEPENDENCIES and the rest."""
+    prefix = pkg.upper().replace("-", "_") + "_"
+    return {k[len(prefix):]: v for k, v in make_vars(recipe_text(pkg), selected).items() if k.startswith(prefix)}
+
+
+def dash_d(words: Sequence[str]) -> Dict[str, str]:
+    """-DNAME=VALUE words as CMake takes them: the last of a name wins."""
+    out: Dict[str, str] = {}
+    for w in words:
+        d = re.match(r"^-D([A-Za-z_][A-Za-z0-9_]*)(?::[A-Z]+)?=(.*)$", w)
+        assert d, "%r is not a -D option" % w
+        out[d.group(1)] = d.group(2)
+    return out
+
+
+def image_configurations() -> Dict[str, Callable[[str], bool]]:
+    """Target name -> whether a BR2_ symbol is y in what linux/build.sh gives Buildroot for it (the
+    fragments and the features fragments), for the targets that have Nano."""
+    tree = defconfig.Tree()
+    merges = {name: tree.build_merge(name) for name in tree.targets}
+    return {name: m.is_y for name, m in merges.items() if m.is_y("BR2_PACKAGE_THIMSY_NANO")}
 
 
 def design_c2() -> str:
@@ -437,7 +514,7 @@ def design_c2() -> str:
 
 # --- the tests -------------------------------------------------------------------------------------
 
-@unittest.skipUnless(HAVE, "nano/CMakeLists.txt, sources.txt or Android.bp missing")
+# No skip where a file is missing: a renamed nano/CMakeLists.txt would turn these tests off unseen.
 class Base(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -627,8 +704,9 @@ class Targets(Base):
         self.assertEqual(self.targets["nano_unit_tests"].name, "add_custom_target")
 
     def test_installs(self):
-        installed = [c.args[1] for c in self.cmds if c.name == "install" and c.args[:1] == ["TARGETS"]]
-        self.assertEqual(sorted(installed), ["thimsy-nano", "thimsy-nano-scrape", "thimsy-pad-shell", "thimsy-rescue"])
+        installed = sorted(c.args for c in self.cmds if c.name == "install")
+        self.assertEqual(installed, [["TARGETS", t, "RUNTIME", "DESTINATION", "${CMAKE_INSTALL_BINDIR}"] for t in
+                                     ("thimsy-nano", "thimsy-nano-scrape", "thimsy-pad-shell", "thimsy-rescue")])
         # thimsy-session starts the first two from /usr/bin (Session.h) and thimsy-pad-shell from its
         # PadShell module (W40-D5c); the stage starts thimsy-rescue.
         session_h = _read(os.path.join(ROOT, "linux", "src", "thimsy-session", "src", "Session.h"))
@@ -636,9 +714,6 @@ class Targets(Base):
         self.assertIn('"/usr/bin/thimsy-nano-scrape"', session_h)
         pad_shell_h = _read(os.path.join(ROOT, "linux", "src", "thimsy-session", "src", "modules", "PadShell.h"))
         self.assertIn('"/usr/bin/thimsy-pad-shell"', pad_shell_h)
-        for c in self.cmds:
-            if c.name == "install":
-                self.assertIn("${CMAKE_INSTALL_BINDIR}", c.args)
 
     def test_guarded_targets_check_their_entry_points(self):
         # Targets whose sources other steps write fail at configure with a message, not at link.
@@ -806,8 +881,6 @@ class Flags(Base):
         self.assertIn('"LINKER:--wrap=${_s}"', self.text)
 
     def test_linker_wraps_file_holds_the_shell_list(self):
-        if not os.path.isfile(LINUX_WRAPS):
-            self.skipTest("platform/linux/linker-wraps.txt is G9's, not in this tree yet")
         names = [ln.split("#")[0].strip() for ln in _read(LINUX_WRAPS).split("\n")]
         names = [n for n in names if n]
         rx = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*[ \t]*$")      # the REGEX nano/CMakeLists.txt reads it with
@@ -930,7 +1003,7 @@ class Features(Base):
             self.assertIn("nano::" + dep, core_links, lib)
         for sec in ("core", "drm"):
             for p in self.src[sec]:
-                for key in census["sources"].get(p, {}).get("needs", {}):
+                for key in census["sources"][p].get("needs", {}):
                     if key in ("stub",):
                         continue
                     self.assertTrue(key.startswith("lib:"), "%s reaches %s" % (p, key))
@@ -965,23 +1038,6 @@ class Options(Base):
         self.assertEqual(cmake_set(self.cmds, "NANO_PLATFORMS"), ["linux", "host", "all", "none"])
         self.assertEqual(self.options["NANO_PLATFORM"], "linux")
 
-    def test_recipe_options_exist(self):
-        for pkg, cmakelists in CMAKE_PACKAGES.items():
-            opts = cmake_options(cmake_commands(_read(cmakelists)))
-            passed = recipe_conf_opts(pkg)
-            self.assertTrue(passed, pkg)
-            for name, value in passed.items():
-                self.assertIn(name, opts, "%s's recipe passes -D%s, which %s does not declare"
-                              % (pkg, name, os.path.relpath(cmakelists, ROOT)))
-                if opts[name] in ("ON", "OFF"):
-                    self.assertIn(value, ("ON", "OFF"), "%s -D%s" % (pkg, name))
-        nano = recipe_conf_opts("thimsy-nano")
-        self.assertEqual(nano["NANO_PLATFORM"], "linux")
-        self.assertEqual(nano["NANO_WITH_AC3"], "OFF")          # no GPL liba52 in the image
-        self.assertEqual(nano["NANO_BUILD_TESTS"], "OFF")
-        self.assertIn("NANO_BUILD_SCRAPE", nano)
-        self.assertIn(nano["NANO_PLATFORM"], cmake_set(self.cmds, "NANO_PLATFORMS"))
-
     def test_local_site_packages_have_their_licence(self):
         for pkg in ("thimsy-session", "thimsy-padd", "thimsy-stage"):
             d = os.path.dirname(CMAKE_PACKAGES[pkg])
@@ -1014,6 +1070,198 @@ class Options(Base):
                        "RENAME", "session"], inst)
         inittab = _read(os.path.join(ROOT, "linux", "board", "common", "rootfs-overlay", "etc", "inittab"))
         self.assertIn("/usr/libexec/thimsy/session", inittab)
+
+
+class Recipes(Base):
+    """What the image's build passes to CMake and gives it to find. Buildroot is not run on GitHub, so a
+    mistake here would show hours into an image build, or in the image."""
+
+    # Nano's options in every image. A feature switched on or off, or a new one, changes this table in the
+    # same commit. NANO_WITH_AC3 stays OFF: liba52 is GPL-2.0 (thimsy-nano.mk's licence lines), and
+    # Linux decodes AC-3 with FFmpeg.
+    IMAGE = {"NANO_PLATFORM": "linux", "NANO_WITH_AC3": "OFF", "NANO_WITH_PDF": "ON", "NANO_WITH_ARCHIVE": "ON",
+             "NANO_WITH_MEDIA": "ON", "NANO_WITH_AIRPLANE": "ON", "NANO_WITH_RESET_RADIOS": "ON",
+             "NANO_REQUIRE_IMAGE_LIBS": "ON", "NANO_BUILD_TESTS": "OFF", "NANO_BUILD_SCRAPE": "ON"}
+
+    # The Buildroot package of each library: nano/cmake/deps.cmake's names, and the pkg-config modules
+    # the other programs ask for. None: the toolchain's.
+    PACKAGE = {"threads": None, "zlib": "zlib", "crypto": "openssl", "ssl": "openssl", "tinyxml2": "tinyxml2",
+               "freetype": "freetype", "png": "libpng", "curl": "libcurl", "jpeg": "jpeg", "gif": "giflib",
+               "webp": "webp", "webpdemux": "webp", "avif": "libavif", "egl_headers": "libegl",
+               "gles_headers": "libgles", "drm_headers": "libdrm", "egl": "libegl", "glesv2": "libgles",
+               "gbm": "libgbm", "drm": "libdrm", "alsa": "alsa-lib", "avformat": "thimsy-ffmpeg",
+               "avcodec": "thimsy-ffmpeg", "avutil": "thimsy-ffmpeg", "swresample": "thimsy-ffmpeg",
+               "swscale": "thimsy-ffmpeg", "libarchive": "libarchive", "ziparchive": "thimsy-ziparchive",
+               "lzma_sdk": "lzma-sdk", "dbus-1": "dbus", "libdrm": "libdrm", "libcurl": "libcurl",
+               "fuse3": "libfuse3", "poppler-cpp": "poppler"}
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.targets_y = image_configurations()
+        assert cls.targets_y, "no target has thimsy-nano"
+        # Each project's commands but its tests', which the image leaves out.
+        cls.projects = {}
+        for pkg, path in CMAKE_PACKAGES.items():
+            cmds = cmake_commands(_read(path))
+            option = "NANO_BUILD_TESTS" if pkg == "thimsy-nano" else "THIMSY_BUILD_TESTS"
+            at = [i for i, c in enumerate(cmds) if c.name == "if" and c.args == [option]]
+            assert len(at) == 1, "%s: %d if(%s)" % (path, len(at), option)
+            cls.projects[pkg] = cmds[:at[0]]
+
+    def test_the_make_reader_reads_as_make_does(self):
+        text = ("A = 1 \\\n\t2 # c\nA += 3\nB = x\nB =\nC := 4\nC ?= 5\n# A = 9\ndefine D\nA = 8\nendef\n"
+                "ifeq ($(BR2_X)$(BR2_Y),yy)\nA += xy\nelse\nA += no\nendif\nifneq ($(BR2_X),y)\nB += nox\nendif\n")
+        self.assertEqual(make_vars(text, lambda s: True), {"A": ["1", "2", "3", "xy"], "B": [], "C": ["4"]})
+        self.assertEqual(make_vars(text, lambda s: s == "BR2_Y"),
+                         {"A": ["1", "2", "3", "no"], "B": ["nox"], "C": ["4"]})
+        for bad in ("ifeq ($(shell x),y)\nendif\n", "ifdef X\nendif\n", "ifeq ($(BR2_X),y)\n"):
+            with self.assertRaises(AssertionError):
+                make_vars(bad, lambda s: True)
+        self.assertEqual(dash_d(["-DA=ON", "-DB:PATH=/x", "-DA=OFF"]), {"A": "OFF", "B": "/x"})
+
+    def test_nano_gets_these_options_in_every_image(self):
+        for target, is_y in self.targets_y.items():
+            self.assertEqual(dash_d(recipe_vars("thimsy-nano", is_y)["CONF_OPTS"]), self.IMAGE, target)
+        scrape = "BR2_PACKAGE_THIMSY_NANO_SCRAPE"
+        without = dash_d(recipe_vars("thimsy-nano", lambda s: s != scrape)["CONF_OPTS"])
+        self.assertEqual(without["NANO_BUILD_SCRAPE"], "OFF")
+
+    def test_every_option_passed_is_declared(self):
+        for pkg, path in CMAKE_PACKAGES.items():
+            opts = cmake_options(cmake_commands(_read(path)))
+            if pkg == "thimsy-nano":
+                for cmds in self.fragment_cmds.values():
+                    opts.update(cmake_options(cmds))
+            passed = dash_d(recipe_vars(pkg, lambda s: True)["CONF_OPTS"])
+            self.assertTrue(passed, pkg)
+            for name, value in passed.items():
+                self.assertIn(name, opts, "%s's recipe passes -D%s, which %s does not declare"
+                              % (pkg, name, os.path.relpath(path, ROOT)))
+                if opts[name] in ("ON", "OFF"):
+                    self.assertIn(value, ("ON", "OFF"), "%s -D%s" % (pkg, name))
+            if pkg != "thimsy-nano":
+                self.assertEqual(passed["THIMSY_BUILD_TESTS"], "OFF", pkg)
+
+    def test_github_configures_nano_as_the_image_does(self):
+        yml = _read(HOST_TESTS_YML).replace("\\\n", " ")
+        runs = {}
+        for args in re.findall(r"^ *cmake -S nano (.*)$", yml, re.M):
+            words = args.split()
+            opts = dash_d([w for w in words if w.startswith("-DNANO_")])
+            runs[words[words.index("-B") + 1]] = opts
+        self.assertEqual(runs["build/image/nano"], self.IMAGE)
+        # The program GitHub builds: Ubuntu has no libziparchive, and the unit tests come with it.
+        built = {k: v for k, v in runs["build/nano"].items() if v in ("ON", "OFF", "linux")}
+        defaults = dict(self.options)
+        for cmds in self.fragment_cmds.values():
+            defaults.update(cmake_options(cmds))
+        self.assertEqual({k for k, v in self.IMAGE.items() if built.get(k, defaults[k]) != v},
+                         {"NANO_WITH_ARCHIVE", "NANO_BUILD_TESTS"})
+
+    def needs(self, pkg: str) -> Set[str]:
+        """The names of PACKAGE a project's CMake files look for in the image's build."""
+        out: Set[str] = set()
+        cmds = list(self.projects[pkg])
+        if pkg == "thimsy-nano":
+            for name, fragment in self.fragment_cmds.items():
+                if self.IMAGE.get("NANO_WITH_" + name[:-len(".cmake")].upper()) == "ON":
+                    cmds += fragment
+        for c in cmds:
+            if c.name in ("nano_dep", "nano_dep_standard") and "$" not in c.args[0]:
+                out.add(c.args[0])
+            elif c.name == "nano_image_format":
+                out.update(c.args[2].split(";"))
+            elif c.name == "pkg_check_modules":
+                out.update(a for a in c.args[1:] if a not in ("REQUIRED", "QUIET", "IMPORTED_TARGET", "GLOBAL"))
+        return out
+
+    def test_every_library_is_a_dependency_and_every_dependency_is_selected(self):
+        # Each package builds in a folder of its own (BR2_PER_PACKAGE_DIRECTORIES) that holds its
+        # dependencies only: a library the recipe does not name is not found, whatever the image
+        # has. Buildroot refuses a dependency no configuration selects.
+        for pkg in CMAKE_PACKAGES:
+            config_in = _read(os.path.join(PACKAGES, pkg, "Config.in"))
+            symbol = "BR2_PACKAGE_" + pkg.upper().replace("-", "_")
+            names = self.needs(pkg)
+            self.assertLessEqual(names, set(self.PACKAGE), "%s: name the Buildroot package here" % pkg)
+            needed = {self.PACKAGE[n] for n in names} - {None}
+            if any(c.name == "find_package" and c.args[0] == "thimsy" for c in self.projects[pkg]):
+                needed.add("libthimsy")       # its fallback, the repository's folder, is not there either
+            if any(c.name == "pkg_check_modules" for c in self.projects[pkg]):
+                needed.add("host-pkgconf")
+            shipped = {target: is_y for target, is_y in self.targets_y.items() if is_y(symbol)}
+            self.assertTrue(shipped, "no target has %s" % pkg)
+            for target, is_y in shipped.items():
+                deps = recipe_vars(pkg, is_y).get("DEPENDENCIES", [])
+                self.assertEqual(sorted(needed - set(deps)), [], "%s's CMakeLists.txt needs these; its recipe has no "
+                                                                 "such dependency (%s)" % (pkg, target))
+                for d in deps:
+                    if d.startswith("host-"):
+                        continue
+                    s = d.upper().replace("-", "_")
+                    self.assertTrue(re.search(r"^\s*select BR2_PACKAGE_%s\b" % s, config_in, re.M)
+                                    or re.search(r"^\s*depends on BR2_PACKAGE_HAS_%s\b" % s, config_in, re.M)
+                                    or is_y("BR2_PACKAGE_" + s),
+                                    "%s depends on %s, which nothing selects (%s)" % (pkg, d, target))
+
+    def test_recipes_unpack_the_nano_headers_their_sources_include(self):
+        # A checkout has all of nano/; the image's build has what the recipe takes from the tarball.
+        seen = set()
+        for pkg, path in CMAKE_PACKAGES.items():
+            v = recipe_vars(pkg, lambda s: True)
+            opts = dash_d(v["CONF_OPTS"])
+            if "NANO_HEADERS" not in v:
+                self.assertNotIn("THIMSY_NANO_DIR", opts, pkg)
+                continue
+            seen.add(pkg)
+            self.assertEqual(opts["THIMSY_NANO_DIR"], "$(@D)/nano-shared", pkg)
+            self.assertIn("-C $(@D)/nano-shared --strip-components=1", recipe_text(pkg), pkg)
+            # What the CMakeLists.txt refuses to configure without, and what the sources include.
+            args = [re.sub(r"^\$\{\w+\}/", "", a) for c in self.projects[pkg] for a in c.args]
+            want = {a for a in args if a.endswith((".h", ".inc")) and os.path.isfile(os.path.join(NANO, a))}
+            self.assertTrue(want, pkg)
+            todo = [(os.path.dirname(h), os.path.basename(h)) for h in want]
+            for folder, _dirs, files in os.walk(os.path.join(os.path.dirname(path), "src")):
+                for f in files:
+                    if f.endswith((".cpp", ".h")):
+                        todo += [("", i) for i in re.findall(r'^\s*#\s*include "([^"]+)"',
+                                                             _read(os.path.join(folder, f)), re.M)
+                                 if not os.path.isfile(os.path.join(folder, i))
+                                 and not os.path.isfile(os.path.join(os.path.dirname(path), "src", i))]
+            read: Set[str] = set()
+            while todo:
+                base, inc = todo.pop()
+                h = next((c for c in (os.path.normpath(os.path.join(base, inc)).replace("\\", "/"), inc)
+                          if os.path.isfile(os.path.join(NANO, c))), None)
+                if h and h not in read:
+                    read.add(h)
+                    todo += [(os.path.dirname(h), i) for i in
+                             re.findall(r'^\s*#\s*include "([^"]+)"', _read(os.path.join(NANO, h)), re.M)]
+            self.assertEqual(sorted((want | read) - set(v["NANO_HEADERS"])), [], "%s.mk does not unpack these" % pkg)
+            for h in v["NANO_HEADERS"]:
+                self.assertTrue(os.path.isfile(os.path.join(NANO, h)), "%s.mk unpacks nano/%s" % (pkg, h))
+        self.assertEqual(seen, {"thimsy-session", "thimsy-padd", "thimsy-stage", "thimsy-eq"})
+
+    def test_no_source_file_is_left_out_of_a_program(self):
+        # GitHub builds these programs with their Makefiles; a file added there alone would fail the
+        # image's link.
+        for pkg, path in CMAKE_PACKAGES.items():
+            if pkg == "thimsy-nano":
+                continue
+            top = os.path.dirname(path)
+            named: Set[str] = set()
+            for c in self.projects[pkg]:
+                for a in c.args:
+                    a = a.replace("${CMAKE_CURRENT_SOURCE_DIR}/", "")
+                    if re.match(r"src/[\w/*]+\.(cpp|c)$", a):
+                        named.update(os.path.relpath(p, top).replace("\\", "/")
+                                     for p in glob.glob(os.path.join(top, a)))
+            there = {os.path.relpath(os.path.join(folder, f), top).replace("\\", "/")
+                     for folder, _dirs, files in os.walk(os.path.join(top, "src")) for f in files
+                     if f.endswith((".cpp", ".c"))}
+            self.assertTrue(there, pkg)
+            self.assertEqual(sorted(there - named), [], "%s's CMakeLists.txt does not name these" % pkg)
 
 
 class CMakeVersions(Base):
@@ -1119,7 +1367,6 @@ class Libthimsy(unittest.TestCase):
         self.assertEqual(srcs, sorted(make_var(os.path.join(LIBTHIMSY, "Makefile"), "LIB_NAMES")))
 
 
-@unittest.skipUnless(HAVE, "nano/CMakeLists.txt missing")
 class UnitTests(Base):
     def test_every_closure_header_has_a_rule(self):
         body = self.text[self.text.index("function(nano_unit_header_dep"):]

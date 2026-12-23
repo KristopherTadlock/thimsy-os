@@ -121,6 +121,37 @@ jobs:
           cmake --build build/nano -j"$(nproc)" -- -k
           ctest --test-dir build/nano --output-on-failure -j"$(nproc)"
 
+      # Buildroot builds the image's own programs with CMake; the suites above use their Makefiles.
+      # Here CMake only configures them (libthimsy apart, a few files), as Buildroot does: against an
+      # installed libthimsy, never the repository's folder, and Nano with exactly the image's options
+      # (tools/nano-tree/tests/test_nano_cmake.py holds the two lists together). libziparchive and the
+      # LZMA SDK are not in Ubuntu: a pkg-config file with their name stands in, which is enough to
+      # configure. Last, nano-headless and liba52, which the image never builds.
+      - name: The image's CMake projects, configured as Buildroot does
+        if: ${{ !cancelled() && steps.base.outcome == 'success' }}
+        run: |
+          stage="$PWD/build/stage"
+          cmake -S libthimsy -B build/image/libthimsy -DCMAKE_INSTALL_PREFIX="$stage" -DTHIMSY_BUILD_TESTS=OFF
+          cmake --build build/image/libthimsy -j"$(nproc)"
+          cmake --install build/image/libthimsy
+          mkdir -p "$stage/pkgconfig"
+          for lib in ziparchive lzma-sdk; do
+            printf 'Name: %s\nDescription: stand-in\nVersion: 0\nCflags: -I%s/include\n' "$lib" "$stage" \
+              > "$stage/pkgconfig/$lib.pc"
+          done
+          export CMAKE_PREFIX_PATH="$stage" PKG_CONFIG_PATH="$stage/pkgconfig"
+          installed() { grep -F "thimsy_DIR:PATH=$stage/" "$1/CMakeCache.txt"; }
+          for f in linux/src/*/CMakeLists.txt; do
+            d=$(dirname "$f"); b="build/image/$(basename "$d")"
+            cmake -S "$d" -B "$b" -DTHIMSY_BUILD_TESTS=OFF -DTHIMSY_NANO_DIR="$PWD/nano"
+            if grep -q 'find_package(thimsy ' "$f"; then installed "$b"; fi
+          done
+          cmake -S nano -B build/image/nano -DNANO_PLATFORM=linux -DNANO_WITH_AC3=OFF -DNANO_WITH_PDF=ON \
+            -DNANO_WITH_ARCHIVE=ON -DNANO_WITH_MEDIA=ON -DNANO_WITH_AIRPLANE=ON -DNANO_WITH_RESET_RADIOS=ON \
+            -DNANO_REQUIRE_IMAGE_LIBS=ON -DNANO_BUILD_TESTS=OFF -DNANO_BUILD_SCRAPE=ON
+          installed build/image/nano
+          cmake -S nano -B build/image/nano-host -DNANO_PLATFORM=host -DNANO_WITH_AC3=ON
+
   # Nano's real code booted in a jail and driven by key presses: tests/run.sh scenarios, which fails
   # rather than skips where nano-headless or the jail is missing. Its own job: it runs beside the other
   # suites and says by itself which of the two failed.
