@@ -1390,6 +1390,17 @@ TEST_F(BiosE2e, AnOpenScummVmOrM64PlusFzIsLeftAlone) {
   EXPECT_NE(std::string::npos, get(mupen).find("japanIdlPath64dd")) << allLines(p);
 }
 
+// Once its setting is made, an emulator is not stopped again by another install, and one that is open is not
+// said to be not set up.
+TEST_F(BiosE2e, AnEmulatorThatIsSetUpIsNotStoppedAgain) {
+  install();
+  rec.calls.clear();
+  env.keptOpen = [](const std::string&) { return true; };
+  const InstallProgress p = install();
+  EXPECT_EQ(std::set<std::string>(), rec.forceStopped()) << allLines(p);
+  EXPECT_FALSE(hasLine(p, "still open")) << allLines(p);
+}
+
 TEST_F(SaturnE2e, AnOpenYabaSanshiro2IsLeftAlone) {
   const std::string eur = fake("mpr-17933.bin", 64);
   env.keptOpen = [](const std::string& pkg) { return pkg == "org.devmiyax.yabasanshioro2"; };
