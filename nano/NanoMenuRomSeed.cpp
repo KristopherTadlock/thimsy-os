@@ -376,6 +376,15 @@ nanoromseed::Report m64Library(const nanoromseed::Seed& seed, const std::map<std
         r.note = nanom64::kStopped;
         return r;
     }
+    // Which games are Nano's and which the user removed: there but unreadable now is not "none".
+    std::string record;
+    if (!readRecord(kM64RecordFile, &record)) {
+        nanoromseed::Report r;
+        r.pkg = seed.pkg;
+        r.outcome = nanoromseed::Outcome::kLater;
+        r.note = "Nano's record cannot be read";
+        return r;
+    }
     nanom64::LibEnv le;
     le.pathOf = [](const nanoromseed::Folder& f) { return nanoromseed::folderPath(f); };
     le.mounted = mounted;
@@ -392,7 +401,7 @@ nanoromseed::Report m64Library(const nanoromseed::Seed& seed, const std::map<std
     le.backup = keepBackup;
     le.readCache = [] { return readNanoFile(kM64CacheFile); };
     le.writeCache = [](const std::string& s) { writePathFile(kM64CacheFile, s); };
-    le.readRecord = [] { return readNanoFile(kM64RecordFile); };
+    le.readRecord = [&record] { return record; };
     le.writeRecord = [](const std::string& s) { writePathFile(kM64RecordFile, s); };
     // Below the home's own threads while it reads the games (a first run reads every ROM once): lower CPU
     // priority, and the idle I/O class so the home's own cover loading from the same card goes first.
