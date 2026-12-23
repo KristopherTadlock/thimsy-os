@@ -28,9 +28,16 @@ The same scenarios run before and after each G7 step (the platform interfaces), 
 3. It starts `nano-headless` in the jail (user, mount and pid namespaces, chroot; ASan with
    address-space randomisation off), and plays the steps.
 4. At the end it sends `quit`, waits for Nano to exit, and fails the scenario if Nano ran a shell
-   command no rule answers (the host's shell gate never executes anything: it records the command
-   and answers from the rules). If Nano does not exit, the runner lists its threads and aborts it, so
+   command no rule answers, on its way out included (the host's shell gate never executes anything:
+   it records the command and answers from the rules), or if a `capture` was not written. If Nano does
+   not exit, the runner lists its threads and aborts it, so
    the failure shows where the main thread waits.
+
+Nano may end only where the scenario has it end: at a `quit`, before an `expect` with `"exited": true`,
+or after a launch (not with `overlay`, whose Nano stays). Before every step and at the end the runner
+fails a scenario whose Nano has ended anywhere else, with status 0 too: what it did before would go on
+meeting the steps that follow. After such an end only checks can follow, no step Nano must take
+(`press`, `events`, `feed`, `frames`, `barrier`, `capture`).
 
 `sys.boot_completed` is 0 at the start and the host sets it at Nano's first frame, as Linux does; the
 ROM scan starts after it, so a scenario waits a second or two before it opens a system.
@@ -43,8 +50,20 @@ A scenario that needs exact frames turns the frame barrier on and releases frame
 
 JSON lines, one step per line. Blank lines and lines starting with `#` or `//` are comments. Each
 step is an object with exactly one step key, plus optional modifiers: `within_ms` (the step's
-deadline), `hold_ms` (`press`), `device` (`press`: the node, default the first device) and `note`
-(ignored; says why). The first step is `boot`, and only the first.
+deadline, on the steps that wait), `hold_ms` (`press`), `device` (`press` and `events`: the node, one of
+`boot`'s, default the first) and `note` (ignored; says why). The first step is `boot`, and only the
+first.
+
+A typing mistake is refused when the file is read, since it could make a check pass: a member that a
+step or one of `boot`'s objects does not have, one of the wrong type (`"false"` for `false`), one named
+twice in an object, or an empty text to look for. A path is an absolute path in the jail without `..`;
+the event log's and the property store's files are the runner's own (`props`, `set_prop`). The names in
+an event condition are held to the host's sources by `test_nano_headless.py`.
+
+A step that waits holds at once when the thing has already happened in this Nano process, so one that
+means "again" or "afterwards" says after what (`after`, `expect_order`). A check that something did
+not happen (`none`, `expect_no_event`, `expect_no_launch`, `expect_no_shell`) also holds at once: wait
+before it.
 
 | Step | Value | Does |
 |---|---|---|
@@ -52,7 +71,7 @@ deadline), `hold_ms` (`press`), `device` (`press`: the node, default the first d
 | `expect` | object: `present_count_at_least` N, `prop` {cond}, `event` {fields}, `after` {fields}, `none` {fields}, `exited` bool | waits until all of them hold; `after` (with `event`): the event comes later than the last event matching it, e.g. a show after a hide; `none`: no event of the current process matches it (holds at once: wait first) |
 | `expect_prop` | {cond} | waits until the property's value (as the store keeps it) matches |
 | `expect_persist` | {cond} on a `persist.*` key | waits until `persist.props` on disk holds it |
-| `expect_file` | `{"path": "/data/...", "contains"\|"equals": text}` or `"exists": bool` | waits for a file in the jail (links followed as Nano sees them) |
+| `expect_file` | `{"path": "/data/..."}` with one of `"contains": text`, `"equals": text` and `"exists": bool` (false: nothing of that name, a folder neither) | waits for a file in the jail (links followed as Nano sees them) |
 | `expect_launch` | `{"kind": "Core"\|"Package", "core", "rom_endswith", "package"}` | waits until the fake launcher records a launch with those values (below) |
 | `expect_no_shell` | list of command prefixes | fails if any shell command so far starts with one |
 | `expect_order` | list of two or more event conditions (`{fields}`, each with `ev`) | waits until events of the current Nano process match them in that order, each after the one before; the next `expect_order` looks only past the last event this one matched |
@@ -64,11 +83,11 @@ deadline), `hold_ms` (`press`), `device` (`press`: the node, default the first d
 | `feed` | list of `{"summon": 1\|2\|3}`, `{"press": key, "hold_ms": N}`, `{"event": [type, code, value]}` | writes the events into the menu feed (`nano/platform/host/FakeMenuFeed.h`), padd's tap on Linux: a summon record (type 0xF5, code the summon: 1 Quick Menu, 2 Applications, 3 button map), a key down and up each followed by `SYN_REPORT`, or any event. Nano reads them only while it holds the game's input (`drop_input`); before that they are dropped, as Linux's standby read drops them |
 | `barrier` | bool | turns the frame barrier on (each present then waits for a grant) or off |
 | `frames` | N | grants N presents and waits until they happened (barrier on) |
-| `capture` | file name | the next present is written to `<jail>/run/thimsy/headless/<name>` (binary PPM, top row first) |
+| `capture` | file name, `.ppm` | the next present is written to `<jail>/run/thimsy/headless/<name>` (binary PPM, top row first) |
 | `wait_ms` | N | sleeps |
 | `set_prop` | {key: value} | writes properties as another process would (the store watches) |
-| `write_file` | `{"path": "/storage/...", "text": text}` | writes a file while Nano runs, as a computer copying a game does; not among the image's folders |
-| `child_exit` | `{"status": 0, "after_ms": 500}` | the launched game ends: waits for Nano to exit, then starts it again in the same jail, as the session would |
+| `write_file` | `{"path": "/storage/...", "text": text}` | writes a file while Nano runs, as a computer copying a game does; not among the image's folders or the runner's files |
+| `child_exit` | `{"status": 0, "after_ms": 500}` | the launched game ends (`status` can only be 0: Nano is not told it): waits for Nano to exit after a launch, then starts it again in the same jail, as the session would |
 | `quit` | `true` | asks Nano to exit and waits for it |
 
 A condition `{cond}` is `{"key": K}` with exactly one of `"equals": text`, `"contains": text`,

@@ -1,7 +1,8 @@
 # Change a setting and see it persisted: Font Size writes the platform's system font_scale through
 # the settings dispatcher (nanoplat::Settings, W6-caps). The host's fake settings emit it as a
 # "setting" event and, as Linux does, keep it as persist.gammaos.nano.fontscale, which the store
-# writes to persist.props. No settings command runs.
+# writes to persist.props. No settings command runs. Nano itself writes 1.0 there at its first frame
+# (the text size in force), so the value is checked: one down from Default is Large, 1.15.
 # The path is the home (the Game column) to Settings > Display Settings > Font Size.
 {"boot": {"props": {"persist.gammaos.nano.theme": "xmb", "persist.gammaos.nano.grab_input": "1"}}}
 {"expect": {"present_count_at_least": 5}, "within_ms": 30000}
@@ -33,7 +34,7 @@
 {"wait_ms": 300}
 {"press": "A"}
 {"expect": {"event": {"ev": "setting", "op": "put", "source": "system", "key": "font_scale"}}, "note": "the font scale went to the platform's settings"}
-{"expect_persist": {"key": "persist.gammaos.nano.fontscale", "nonempty": true}, "within_ms": 5000}
+{"expect_persist": {"key": "persist.gammaos.nano.fontscale", "equals": "1.15"}, "within_ms": 5000}
 {"expect_no_shell": ["settings put system font_scale", "settings put secure", "settings put global"], "note": "no settings command; the dispatcher is the platform's"}
 {"quit": true, "within_ms": 10000}
-{"expect_persist": {"key": "persist.gammaos.nano.fontscale", "nonempty": true}, "note": "still there after exit"}
+{"expect_persist": {"key": "persist.gammaos.nano.fontscale", "equals": "1.15"}, "note": "still there after exit"}
