@@ -3,8 +3,8 @@
 Small programs for the device checks of `docs/linux/overlay.md` section 12 (Z0 to Z12, S2, S5 to
 S8), which section 12.1 lists check by check with each invocation. They run on dev images only:
 `linux/package/thimsy-devtools` builds them, and only `configs/fragments/features/devtools.fragment`
-(`# tiers: dev`) selects it. MIT, C11, no Nano code. *Written, uncompiled (TOOLS-OVZ, 2026-12-08,
-OA-36).*
+(`# tiers: dev`) selects it. MIT, C11, no Nano code. *`tests/run.sh cxx` compiles them
+where their libraries' development files are, as on GitHub; not yet run on a device.*
 
 | Program | What |
 |---|---|
@@ -32,8 +32,6 @@ Every program prints the check it serves and its pass rule first.
 nice -n 19 make -C linux/tools/overlay-z -j1 check   # the core's tests (no libdrm, GL or SDL)
 make -C linux/tools/overlay-z                         # the programs (libdrm, gbm, EGL, GLES 2, SDL2)
 ```
-
-Builds are paused (OA-36): nothing here has been compiled yet.
 
 ## Running a check
 

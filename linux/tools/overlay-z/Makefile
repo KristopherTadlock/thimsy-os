@@ -9,7 +9,8 @@
 #   make clean
 #
 # Buildroot builds it through package/thimsy-devtools (dev images only), with MEM_FLOOR_KB=0.
-# tests/run.sh cxx runs check (CU-TOOLS-OVZ-8); the programs wait for a dev image. By hand:
+# tests/run.sh cxx runs check (CU-TOOLS-OVZ-8), and compiles the programs where the development files
+# above are (as on GitHub); running them needs a dev image. By hand:
 #   nice -n 19 make -C linux/tools/overlay-z -j1 check
 
 O ?= $(HOME)/.cache/thimsy/overlay-z
