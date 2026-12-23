@@ -657,10 +657,13 @@ bool Planner::nameTaken(int n) const {
     return taken;
 }
 
-bool Planner::remountNeeded(const Config& mounted, const std::string& mountedAt, const Config& now) {
-    if (mountPoint(now.name) != mountedAt || now.readOnly != mounted.readOnly) return true;
-    // Read by thimsy-sharefs when it starts; the kernel's clients take neither.
-    return usesFuseClient(now.kind) && (now.useTls != mounted.useTls || now.allowSelfSigned != mounted.allowSelfSigned);
+bool Planner::remountNeeded(const Config& mounted, const Config& now) {
+    Config was = mounted;
+    if (!usesFuseClient(now.kind)) {   // the kernel's clients take neither
+        was.useTls = now.useTls;
+        was.allowSelfSigned = now.allowSelfSigned;
+    }
+    return was.signature() != now.signature();
 }
 
 void Planner::update(const Config& c, Ms now) {
@@ -682,12 +685,10 @@ void Planner::update(const Config& c, Ms now) {
     if (!wasOn || changed) s.losses = 0;
     s.problem = !configProblem(c, fuseClient_).empty();
     if (s.mounted) {
-        // An edit of a share that is up waits for its next mount, as Android's daemon reads the
-        // keys when it starts. A new name is a new folder; Read Only is a flag of the mount itself,
-        // and HTTPS, FTPS and Allow Self-Signed are how its client connects: down, and up again after
-        // the keys settle. Nano restarts a mounted share for these switches by writing enabled 0 then
-        // 1, which the session can read as one unchanged value (CU-SHARES-7).
-        if (!remountNeeded(s.mountedConfig, s.mountedAt, c)) return;
+        // An edit of a share that is up is used at once: down, and up again after the keys settle.
+        // Nano writes the new keys between enabled 0 and 1, which the session can read as one
+        // unchanged value, so what the mount was made with decides (CU-SHARES-7).
+        if (!remountNeeded(s.mountedConfig, c)) return;
         unmountSlot(s);
     }
     if (s.problem) {
@@ -782,6 +783,15 @@ void Planner::mountDone(int n, bool ok, Error error, Ms now) {
     s.failures++;
     s.error = error == Error::None ? Error::Failed : error;
     s.nextTry = now + retryDelay(s.failures);
+}
+
+bool Planner::takeOutdatedAttempt(int n) {
+    if (n < 1 || n > kMaxShares) return false;
+    Slot& s = slot(n);
+    if (!s.busy || !s.config.enabled || !s.config.present()) return false;
+    if (s.attemptSig.empty() || s.attemptSig == s.config.signature()) return false;
+    s.attemptSig.clear();   // no config's signature: mountDone starts over, also when the keys change back
+    return true;
 }
 
 std::vector<ShareStep> Planner::due(Ms now) {

@@ -2651,6 +2651,27 @@ class NetworkShares(SessionCase):
         self.assertIsNone(self.proc.poll())
 
 
+class NetworkShareEdited(SessionCase):
+    """The server of a connected share is edited in Nano, which writes the new keys between enabled 0
+    and 1: read here as one change, with the share on before and after. The old server's mount goes and
+    the new one's comes at once (CU-SHARES-7)."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.write("/storage/.config/thimsy/persist.props", share_persist("1"), 0o600)
+
+    def test_the_new_server_is_mounted(self):
+        target = self.r.p("/mnt/shares/NAS")
+        self.logs("share 1 mounted")
+        self.r.persist_replace(share_persist("1").replace("192.168.1.10", "192.168.1.11"))
+        new = "mount -t cifs -o %s //192.168.1.11/media %s" % (SMB_OPTS.replace("192.168.1.10", "192.168.1.11"), target)
+        wait_for(lambda: new in self.commands(), what="the new server's mount")
+        ours = [c for c in self.commands() if c.startswith(("umount -l " + target, "mount -t cifs"))]
+        self.assertEqual(ours, ["mount -t cifs -o %s //192.168.1.10/media %s" % (SMB_OPTS, target),
+                                "umount -l " + target, new])
+        self.assertEqual(self.prop("sys.gammaos.share.1.error"), "")
+
+
 class NetworkShareOverAnOldMount(SessionCase):
     """Something is mounted at the share's folder already, here another server's (the table stays as it
     is, so the mount cannot be taken down for good): the session takes it down at its start, and the

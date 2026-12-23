@@ -10,7 +10,10 @@
 // and players then reach it as a folder.
 //
 //   - Watches persist.gammaos.share.* (a value change). A slot's keys rest kSettleMs before a mount
-//     is tried, since Nano writes them one after another.
+//     is tried, since Nano writes them one after another. An edit of a switched-on share is used at
+//     once: a mount made with the old keys is taken down (lazily: open files stay on the old server
+//     until they are closed), an attempt that still connects with them is ended, and the share is
+//     mounted with the new ones.
 //   - Each attempt runs in a child (io/ShareIo.h); one that is still running after kAttemptTimeoutMs
 //     is killed and counts as unreachable. A failure is retried after core/ShareMounts.h's
 //     retryDelay (5 s up to 2 minutes).
