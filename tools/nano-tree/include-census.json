@@ -2593,6 +2593,7 @@
    "includes": [
     "lib:gles:GLES2/gl2.h",
     "nano:NanoAbxy.h",
+    "nano:NanoI18n.h",
     "nano:NanoLaunchCommit.h",
     "nano:NanoMenu.h",
     "nano:NanoMenuStrings.h",

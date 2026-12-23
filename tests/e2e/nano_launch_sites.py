@@ -64,16 +64,20 @@ KEYS = ("sys.gammaos.nano.launch", "sys.gammaos.nano.do_launch", "sys.gammaos.na
         "sys.gammaos.nano.menu_active", "sys.gammaos.nano.app_launched", "sys.gammaos.nano.cache_",
         "sys.gammaos.nano.drm_active", "persist.gammaos.nano.qr_", "service.bootanim.", "sys.gammaos.drastic_nano.",
         "sys.thimsy.launch.")
-TIMES = ("sys.gammaos.nano.drop_fence_ns",)
+TIMES = ("sys.gammaos.nano.drop_fence_ns", "sys.gammaos.nano.launch_time")
 
 
 def told(run, since):
-    """What Nano did from the event `since` on, a line each."""
-    out = []
+    """What Nano did from the event `since` on, a line each. The host reports a write once or twice (as it is
+    made, and as it is seen in the store), so only a write that changes a key's value has a line."""
+    out, now = [], {}
     for e in run.events.all[since:]:
         kind = e.get("ev")
         if kind == "prop" and str(e.get("key", "")).startswith(KEYS):
-            out.append("%s=%s" % (e["key"], "<time>" if e["key"] in TIMES else e.get("value", "")))
+            key, value = e["key"], "<time>" if e["key"] in TIMES else e.get("value", "")
+            if now.get(key) != value:
+                out.append("%s=%s" % (key, value))
+            now[key] = value
         elif kind in ("launch", "drm_stop", "exit"):
             out.append(kind + " " + json.dumps({k: v for k, v in sorted(e.items()) if k not in ("ev", "t_ms", "presents")}))
     return out
@@ -82,7 +86,8 @@ def told(run, since):
 def play(binary, more, keys, work):
     boot = {"boot": dict(more, shell={"unexpected": "allow"}, emulators={
         "cores": ["snes9x_libretro_android.so"], "apps": ["org.ppsspp.ppsspp"],
-        "defaults": [{"system": "psp", "core": "", "package": "org.ppsspp.ppsspp", "intent": ""}]},
+        "defaults": [{"system": "snes", "core": "snes9x_libretro_android.so", "package": "", "intent": ""},
+                     {"system": "psp", "core": "", "package": "org.ppsspp.ppsspp", "intent": ""}]},
         props=dict({"persist.gammaos.nano.theme": "xmb", "persist.gammaos.nano.grab_input": "1",
                     "sys.boot_completed": "1"}, **more.get("props", {})))}
     run = nano_scenario.HeadlessRun(binary, nano_scenario.parse(json.dumps(boot), "site"), work,

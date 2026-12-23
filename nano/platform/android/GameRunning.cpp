@@ -32,6 +32,7 @@
 #include <string>
 
 #include "NanoAbxy.h"
+#include "NanoI18n.h"
 #include "NanoLaunchCommit.h"
 #include "NanoMenu.h"
 #include "NanoMenuStrings.h"
