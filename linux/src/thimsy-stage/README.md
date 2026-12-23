@@ -136,7 +136,7 @@ its pidfd and cgroup.
 
 `/run/thimsy/launch.json` (`--launch`), which Nano's launcher writes (LAUNCH-NANO): the stage reads
 `definition`, `kind`, `argv`, `rom`, `display`, `close` (`retroarch` or `sigterm`),
-`close_grace_ms` (0 to 60000, default 3000), `output` and `first_frame_timeout_s`; other fields are ignored. Without it the launch is `--def` alone.
+`close_grace_ms` (0 to 60000, default 3000) and `output`; other fields are ignored. Without it the launch is `--def` alone.
 RetroArch (QUIT and the pause commands on stdin) is `close: retroarch`, else kind `retroarch`, else
 an `argv[0]` named `retroarch`.
 

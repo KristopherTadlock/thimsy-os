@@ -496,6 +496,7 @@ TEST(OverlayPlaneProto, TheMirrors) {
     // A store value is one line of at most 91 bytes.
     EXPECT_EQ(keyValue(std::string(200, 'r')).size(), kKeyValueMax);
     EXPECT_EQ(keyValue("a\nb"), "a b");
+    EXPECT_EQ(keyValue("1:2:\tno\x1b"), "1:2: no ");   // a GL driver's log
 }
 
 // ---- Nano's side of the buffers --------------------------------------------------------------------
@@ -574,6 +575,11 @@ TEST(OverlayPlaneSize, ThePanelOrTheDockedOutput) {
     // A named output that is gone: the panel.
     s = predictSize(d.path(), "DP-1");
     EXPECT_EQ(s.w, 480);
+    // Just unplugged: its connector stays, without modes. The panel, as the home does.
+    connector(d, "card0-DP-2", "disconnected", "");
+    s = predictSize(d.path(), "DP-2");
+    EXPECT_EQ(s.w, 480);
+    EXPECT_EQ(s.h, 640);
     // Nothing at all.
     compat_test::ScratchDir empty;
     s = predictSize(empty.path(), "");
@@ -595,15 +601,16 @@ TEST(OverlayPlaneSize, TheCarriedSizesText) {
 
 TEST(OverlayPlaneSize, TheFirstFrameTimeout) {
     compat_test::ScratchDir d;
-    EXPECT_EQ(firstFrameTimeoutMs(d / "missing.json"), kDefaultFirstFrameTimeoutS * 1000);
+    // The definitions' rule (emulator-def.schema.json): 1 to 300 s, 20 when not given.
+    EXPECT_EQ(firstFrameTimeoutMs(d / "missing.json"), 20000);
     writeFile(d / "a.json", "{\"definition\": \"ppsspp\", \"first_frame_timeout_s\" : 4, \"argv\": []}");
     EXPECT_EQ(firstFrameTimeoutMs(d / "a.json"), 4000);
-    writeFile(d / "b.json", "{\"first_frame_timeout_s\": 0.25}");
-    EXPECT_EQ(firstFrameTimeoutMs(d / "b.json"), 1000);
+    writeFile(d / "b.json", "{\"first_frame_timeout_s\": 300}");
+    EXPECT_EQ(firstFrameTimeoutMs(d / "b.json"), 300000);
     writeFile(d / "c.json", "{\"first_frame_timeout_s\": 900}");
-    EXPECT_EQ(firstFrameTimeoutMs(d / "c.json"), 120000);
+    EXPECT_EQ(firstFrameTimeoutMs(d / "c.json"), 300000);
     writeFile(d / "d.json", "{\"definition\": \"x\"}");
-    EXPECT_EQ(firstFrameTimeoutMs(d / "d.json"), kDefaultFirstFrameTimeoutS * 1000);
+    EXPECT_EQ(firstFrameTimeoutMs(d / "d.json"), 20000);
 }
 
 // ---- The plane against a fake hook -----------------------------------------------------------------

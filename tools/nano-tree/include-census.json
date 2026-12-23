@@ -4312,6 +4312,9 @@
   },
   "platform/linux/display/DisplayOverlayPlane.cpp": {
    "includes": [
+    "nano:NanoDockState.h",
+    "nano:NanoEmuDefs.h",
+    "nano:NanoJson.h",
     "nano:platform/linux/GamePause.h",
     "nano:platform/linux/Screenshot.h",
     "nano:platform/linux/display/Display.h",

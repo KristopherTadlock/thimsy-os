@@ -172,7 +172,7 @@
           },
           "description": "How a portrait panel is turned for this game: none (Thimsy turns nothing; also every retroarch-kind definition, because RetroArch turns its own picture by the video_rotation Nano writes at each launch, and the Linux launcher reads any other mode there as none), sdl (Thimsy's SDL turns the window), hook (the plane hook turns each frame with one copy: a port whose own SDL cannot be replaced; launch.json's rotation_mode hook makes the session set THIMSY_TURN_COPY=1), or config (the emulator's own rotation setting; Thimsy's SDL is then told not to turn it)."
         },
-        "first_frame_timeout_s": {"type": "integer", "minimum": 1, "maximum": 300, "description": "The stage's wait for the game's first frame (default 20)."},
+        "first_frame_timeout_s": {"type": "integer", "minimum": 1, "maximum": 300, "description": "How long the overlay waits for the plane hook, which connects at the game's first frame, before it reports that this game has no Quick Menu (default 20)."},
         "close": {
           "type": "object",
           "additionalProperties": false,

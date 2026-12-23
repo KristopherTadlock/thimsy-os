@@ -13,10 +13,10 @@
 //   "close"                 the graceful step: "retroarch" (QUIT on stdin) or "sigterm"; by
 //                           default "retroarch" for kind retroarch or an argv[0] named retroarch
 //   "close_grace_ms"        the graceful step's wait (the definition's close.grace_ms; default 3000)
-//   "first_frame_timeout_s" how long the hook has to reach the game (4.5; default 10)
 //   "output"                the connector the game runs on (also the stage's --output)
 //   "rotation"              0, 90, 180 or 270 (the panel turn; a switch takes the new one)
-// Unknown fields are ignored, so the launcher may add more.
+// Unknown fields are ignored, so the launcher may add more ("first_frame_timeout_s" is the overlay's:
+// nano's DisplayOverlayPlane.cpp waits for the hook, 4.5).
 #pragma once
 
 #include <string>
@@ -33,7 +33,6 @@ struct LaunchInfo {
     std::string display = "kms";
     std::string close;
     int closeGraceMs = 3000;   // LadderConfig::graceMs of this launch
-    int firstFrameTimeoutS = 10;
     std::string output;
     int rotation = 0;
 

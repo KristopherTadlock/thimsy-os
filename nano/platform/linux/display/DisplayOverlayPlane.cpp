@@ -45,6 +45,10 @@
 #include <cutils/properties.h>
 #include <log/log.h>
 
+#include "NanoDockState.h"  // the ghost rule: a named monitor that is not connected
+#include "NanoEmuDefs.h"    // first_frame_timeout_s: its default and its limit
+#include "NanoJson.h"
+
 #include "../GamePause.h"
 #include "../Screenshot.h"
 #include "Display.h"
@@ -275,8 +279,8 @@ Alpha renderForm(Path path, Alpha buffersForm, bool opaqueLayer) {
 
 std::string keyValue(const std::string& text) {
     std::string v = text.substr(0, kKeyValueMax);
-    for (char& c : v)
-        if (c == '\n' || c == '\r') c = ' ';
+    for (char& c : v)   // a driver's log has tabs, and the stage refuses a line with one
+        if (static_cast<unsigned char>(c) < 0x20 || c == 0x7f) c = ' ';
     // Never end inside a UTF-8 sequence (the reasons are ASCII, but a driver's log may not be).
     if (text.size() > kKeyValueMax && !v.empty()) {
         size_t i = v.size() - 1;
@@ -467,14 +471,25 @@ Size predictSize(const std::string& drmSysfs, const std::string& output) {
         closedir(d);
     }
     std::sort(entries.begin(), entries.end());
-    auto connected = [&](const std::string& entry) {
+    auto statusOf = [&](const std::string& entry) {
         std::string status;
-        return readSmallFile(drmSysfs + "/" + entry + "/status", &status) && trimmed(status) == "connected";
+        return readSmallFile(drmSysfs + "/" + entry + "/status", &status) ? trimmed(status) : std::string();
     };
+    auto connected = [&](const std::string& entry) { return statusOf(entry) == "connected"; };
     std::string pick;
     if (!want.empty()) {
-        for (const std::string& e : entries)
-            if (connectorOfEntry(e) == want) pick = e;
+        // A monitor just unplugged is still named, and its connector still there, with no modes: the
+        // panel then, by the rule the home follows (Display.cpp namedOutput()).
+        for (const std::string& e : entries) {
+            if (connectorOfEntry(e) != want) continue;
+            const std::string status = statusOf(e);
+            android::nanodock::WakeFacts f;
+            f.known = status == "connected" || status == "disconnected";
+            f.monitorNamed = true;
+            f.monitorConnected = status == "connected";
+            if (!android::nanodock::ghostMonitor(f)) pick = e;
+            break;
+        }
     }
     if (pick.empty()) {
         for (const std::string& e : entries)
@@ -499,21 +514,13 @@ Size predictSize(const std::string& drmSysfs, const std::string& output) {
 }
 
 int firstFrameTimeoutMs(const std::string& launchJsonPath) {
-    const int def = kDefaultFirstFrameTimeoutS * 1000;
+    int s = 0;
     std::string text;
-    if (!readSmallFile(launchJsonPath, &text)) return def;
-    const std::string field = "\"first_frame_timeout_s\"";
-    size_t p = text.find(field);
-    if (p == std::string::npos) return def;
-    p += field.size();
-    while (p < text.size() && (text[p] == ' ' || text[p] == '\t' || text[p] == '\n' || text[p] == '\r')) p++;
-    if (p >= text.size() || text[p] != ':') return def;
-    p++;
-    char* end = nullptr;
-    const double s = strtod(text.c_str() + p, &end);
-    if (end == text.c_str() + p || !(s > 0)) return def;
-    const double clamped = std::min(120.0, std::max(1.0, s));
-    return static_cast<int>(clamped * 1000.0);
+    android::njson::Value root;
+    if (readSmallFile(launchJsonPath, &text, 1024 * 1024) && android::njson::parse(text, &root))
+        s = root.getInt("first_frame_timeout_s");
+    if (s < 1) s = android::nanoemudefs::LinuxLaunch().firstFrameTimeoutS;   // not given
+    return std::min(s, android::nanoemudefs::kMaxFirstFrameS) * 1000;
 }
 
 // ---- The plane layer -----------------------------------------------------------------------------
