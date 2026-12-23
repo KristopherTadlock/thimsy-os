@@ -21,12 +21,14 @@
 // (the EXACT sampleHeight + valley formula) and uploaded as an aHeight attribute
 // each frame. Everything else (camera, the 57-preset cross-fade cycle, the 3-pass
 // terrain -> feedback motion-blur -> Reinhard tonemap pipeline, the audio
-// reactivity) is the web logic unchanged. The tonemap pass composites to the panel
+// reactivity) is the web logic unchanged, but for how the ground moves while landscapes fade
+// (NanoCanyonGround.h). The tonemap pass composites to the panel
 // with the DRM rotation + a cross-fade alpha (the SQUARE Waves<->Canyon toggle).
 
 #define LOG_TAG "GammaOSNano"
 
 #include "NanoMenuMusicCanyon.h"
+#include "NanoCanyonGround.h"
 #include "NanoMenuPS3.h"
 
 #include <math.h>
@@ -138,10 +140,9 @@ static const char* TERRAIN_VS =
     "attribute vec2 aGrid;\n"
     "attribute float aHeight;\n"          // CPU-precomputed world Y (sampleHeight*THeight - valley)
     "uniform mat4 uMVP;\n"
-    "uniform vec3 uCamPos;\n"
-    "uniform float uScroll;\n"
+    "uniform float uTravel;\n"            // tiles the ground has moved under the camera (NanoCanyonGround.h)
     "uniform float uHalfW, uDepth;\n"
-    "uniform float uTWidth, uTScaleX, uTexScale, uTSlide;\n"
+    "uniform float uTWidth, uTScaleX, uTexScale;\n"
     "uniform float uTHeight;\n"            // for the ridge highlight normalisation only
     "uniform float uFogMin, uFogRange;\n"
     "varying vec2 vUV;\n"
@@ -150,15 +151,14 @@ static const char* TERRAIN_VS =
     "varying float vWorldY;\n"
     "void main(){\n"
     "  float wx = (aGrid.x - 0.5) * 2.0 * uHalfW * uTWidth;\n"
-    "  float wz = uCamPos.z + aGrid.y * uDepth;\n"
+    "  float wz = aGrid.y * uDepth;\n"    // from the camera, which stays at 0
     "  vec2 uv = vec2(wx / (uTexScale * uTScaleX * 8.0),\n"
-    "                 (wz + uScroll * uTSlide) / (uTexScale * 8.0));\n"
+    "                 uTravel + wz / (uTexScale * 8.0));\n"
     "  float wy = aHeight;\n"
     "  vUV = uv;\n"
     "  vWorldY = wy;\n"
     "  vRidge = clamp(wy / max(uTHeight*6.0, 0.5), 0.0, 1.0);\n"
-    "  float dist = wz - uCamPos.z;\n"
-    "  vFog = clamp((dist - uFogMin) / max(uFogRange, 0.001), 0.0, 1.0);\n"
+    "  vFog = clamp((wz - uFogMin) / max(uFogRange, 0.001), 0.0, 1.0);\n"
     "  gl_Position = uMVP * vec4(wx, wy, wz, 1.0);\n"
     "}\n";
 
@@ -250,8 +250,8 @@ static const char* COMP_FS =
 static bool sReady = false, sTriedInit = false;
 static GLuint sTerrProg = 0, sBlurProg = 0, sCompProg = 0;
 // terrain locations
-static GLint tAGrid, tAHeight, tMVP, tCamPos, tScroll, tHalfW, tDepth,
-             tTWidth, tTScaleX, tTexScale, tTSlide, tTHeight, tFogMin, tFogRange,
+static GLint tAGrid, tAHeight, tMVP, tTravel, tHalfW, tDepth,
+             tTWidth, tTScaleX, tTexScale, tTHeight, tFogMin, tFogRange,
              tNormal, tColour, tColScale, tColBias, tLineColour, tFogColour, tBump;
 // blur locations
 static GLint bAPos, bCurrent, bPrev, bFeedback, bFeedScale, bFeedRot;
@@ -280,7 +280,7 @@ static GLuint sQuadVBO = 0;
 // preset clock
 static int sPresetIdx = 0;
 static float sPresetT = 0.0f;
-static double sCamZ = 0.0;
+static canyonground::Travel sTravel;
 
 // ---------------------------------------------------------------------------
 // helpers
@@ -392,7 +392,7 @@ static inline void sampleNormal(float u, float v, float* out) {
 static inline float sampleHeight(float u, float v) {
     float n0[3], n1[3];
     sampleNormal(u, v, n0);
-    sampleNormal(u * 0.37f + 0.21f, v * 0.37f + 0.21f, n1);
+    sampleNormal(u * canyonground::kOctave + 0.21f, v * canyonground::kOctave + 0.21f, n1);
     float h = (n0[0] - 0.5f) + (n0[1] - 0.5f) + (1.0f - n0[2]) * 4.0f;
     h += ((n1[0] - 0.5f) + (n1[1] - 0.5f) + (1.0f - n1[2]) * 4.0f) * 0.5f;
     return h;
@@ -508,14 +508,12 @@ bool init() {
     tAGrid     = glGetAttribLocation(sTerrProg, "aGrid");
     tAHeight   = glGetAttribLocation(sTerrProg, "aHeight");
     tMVP       = glGetUniformLocation(sTerrProg, "uMVP");
-    tCamPos    = glGetUniformLocation(sTerrProg, "uCamPos");
-    tScroll    = glGetUniformLocation(sTerrProg, "uScroll");
+    tTravel    = glGetUniformLocation(sTerrProg, "uTravel");
     tHalfW     = glGetUniformLocation(sTerrProg, "uHalfW");
     tDepth     = glGetUniformLocation(sTerrProg, "uDepth");
     tTWidth    = glGetUniformLocation(sTerrProg, "uTWidth");
     tTScaleX   = glGetUniformLocation(sTerrProg, "uTScaleX");
     tTexScale  = glGetUniformLocation(sTerrProg, "uTexScale");
-    tTSlide    = glGetUniformLocation(sTerrProg, "uTSlide");
     tTHeight   = glGetUniformLocation(sTerrProg, "uTHeight");
     tFogMin    = glGetUniformLocation(sTerrProg, "uFogMin");
     tFogRange  = glGetUniformLocation(sTerrProg, "uFogRange");
@@ -570,12 +568,12 @@ void shutdown() {
     sGridVBO = sHeightVBO = sQuadVBO = 0;
     sNormalPix.clear(); sStripIdx.clear(); sHeightGrid.clear(); sHeightStrip.clear();
     sReady = false; sTriedInit = false;
-    sPresetIdx = 0; sPresetT = 0.0f; sCamZ = 0.0;
+    sPresetIdx = 0; sPresetT = 0.0f; sTravel = {};
 }
 
 bool ready() { return sReady; }
 
-void reset() { sPresetIdx = 0; sPresetT = 0.0f; sCamZ = 0.0; }
+void reset() { sPresetIdx = 0; sPresetT = 0.0f; sTravel = {}; }
 
 static void drawQuad(GLint posLoc) {
     glBindBuffer(GL_ARRAY_BUFFER, sQuadVBO);
@@ -607,12 +605,14 @@ void render(int panelW, int panelH, const float rotMat2[4], float alpha,
     float P[kCanyonNumCols];
     for (int i = 0; i < kCanyonNumCols; i++) P[i] = A[i] + (B[i] - A[i]) * tt;
 
-    // ---- camera (flies forward at speed + bass surge) ----
+    // ---- camera (flies forward at speed + bass surge): it stays at 0 and the ground moves ----
     float bass = bands.bass, mid = bands.mid;
-    sCamZ += (double)dt * (double)P[C_speed] * (1.0 + (double)bass * 0.5);
-    float camZ = (float)sCamZ;
-    float eye[3] = { P[C_posX], P[C_posY], camZ };
-    float tar[3] = { P[C_tarX], P[C_tarY], camZ + (P[C_tarZ] - P[C_posZ]) };
+    float tScaleX = canyonground::scale(P[C_tScaleX]);
+    float texScale = canyonground::scale(P[C_tTexScale]);
+    sTravel.fly((double)dt * (double)P[C_speed] * (1.0 + (double)bass * 0.5), P[C_tSlide], texScale);
+    float travel = (float)sTravel.tiles;
+    float eye[3] = { P[C_posX], P[C_posY], 0.0f };
+    float tar[3] = { P[C_tarX], P[C_tarY], P[C_tarZ] - P[C_posZ] };
     float up[3] = { 0, 1, 0 };
     float fov = P[C_zoom] * (float)M_PI / 180.0f;
     float aspect = (float)fw / (float)fh;
@@ -622,15 +622,12 @@ void render(int panelW, int panelH, const float rotMat2[4], float alpha,
     mMul(mvp, proj, view);
 
     // ---- CPU heightfield (replaces the web's vertex texture fetch) ----
-    float tWidth = P[C_tWidth] > 0.1f ? P[C_tWidth] : 0.1f;
-    float tScaleX = P[C_tScaleX] > 0.1f ? P[C_tScaleX] : 0.1f;
-    float texScale = P[C_tTexScale] > 0.1f ? P[C_tTexScale] : 0.1f;
-    float tHeight = P[C_tHeight], tSlide = P[C_tSlide];
+    float tWidth = canyonground::width(A[C_tWidth], B[C_tWidth], tt);
+    float tHeight = P[C_tHeight];
     float vHeight = P[C_vHeight], vCentre = P[C_vCentre];
     float vWidth = P[C_vWidth] > 0.0001f ? P[C_vWidth] : 0.0001f, vSharp = P[C_vSharp];
     float invUvx = 1.0f / (texScale * tScaleX * 8.0f);
-    float invUvy = 1.0f / (texScale * 8.0f);
-    float scrollY = camZ * tSlide;
+    float invUvy = canyonground::tilesPerUnit(texScale);
     float vExp = 1.0f + vSharp * 3.0f;
     // valley + wx are per-column (depend on wx only); hoist them out of the z loop.
     static std::vector<float> valleyCol, wxCol;
@@ -643,8 +640,7 @@ void render(int panelW, int panelH, const float rotMat2[4], float alpha,
     }
     for (int z = 0; z < GRID_D; z++) {
         float zn = (float)z / (float)(GRID_D - 1);
-        float wz = camZ + zn * DEPTH;
-        float uvy = (wz + scrollY) * invUvy;
+        float uvy = travel + zn * DEPTH * invUvy;
         float* row = &sHeightGrid[(size_t)z * GRID_W];
         for (int x = 0; x < GRID_W; x++) {
             float uvx = wxCol[x] * invUvx;
@@ -674,11 +670,10 @@ void render(int panelW, int panelH, const float rotMat2[4], float alpha,
     glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, sNormalTex);
     glUniform1i(tNormal, 0);
     glUniformMatrix4fv(tMVP, 1, GL_FALSE, mvp);
-    glUniform3f(tCamPos, eye[0], eye[1], eye[2]);
-    glUniform1f(tScroll, camZ);
+    glUniform1f(tTravel, travel);
     glUniform1f(tHalfW, HALF_W); glUniform1f(tDepth, DEPTH);
     glUniform1f(tTWidth, tWidth); glUniform1f(tTScaleX, tScaleX);
-    glUniform1f(tTexScale, texScale); glUniform1f(tTSlide, tSlide);
+    glUniform1f(tTexScale, texScale);
     glUniform1f(tTHeight, tHeight);
     glUniform1f(tFogMin, P[C_fogMin]);
     glUniform1f(tFogRange, (P[C_fogMax] - P[C_fogMin]) > 0.001f ? (P[C_fogMax] - P[C_fogMin]) : 0.001f);

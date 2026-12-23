@@ -56,6 +56,7 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
 - `NanoMenuMusic.cpp`, `NanoMenuMedia.cpp` — music library + generic async media scanner.
 - `NanoMenuMusicCanyon.cpp` / `.h`, `NanoMenuMusicGlobe.cpp` / `.h`,
   `NanoMenuMusicGlobeScenes.h` — music visualizers.
+- `NanoCanyonGround.h` — how wide Canyon's ground is and how it moves while landscapes fade.
 - `NanoMenuAudioBands.cpp` / `.h` — FFT band tap for visualizers.
 - `NanoMenuPhotos.cpp` — photo library + full-screen viewer.
 - `NanoMenuVideo.cpp` — video library UI + playback screen.

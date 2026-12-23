@@ -42,6 +42,9 @@ device tests we need and we can do them later"). New ones are added here as the 
 - [ ] **Long menu descriptions (R-124)** scroll by without covering anything.
 - [ ] **Canyon and Globe in the music player, and the time zone globe, over a running game (R-139).** The game does not shine
   through the menu's texts and panels.
+- [ ] **Canyon's landscapes (R-152).** From about 4:47 the ground reaches from side to side, and it always moves forward, also
+  while landscapes fade. Compare with the last build, for looks and smoothness. Steps: TEST-PLAN.md, "The Canyon music
+  visualizer".
 - [ ] **Waves over a game, then closed; the DSi theme with the XMB Wave background on two screens (R-33).** Smooth, no
   flicker.
 - [ ] **Button Map (R-27, R-49).** With two pads, one unplugged while open; the Classic Controller's map with labels.
@@ -106,4 +109,4 @@ device tests we need and we can do them later"). New ones are added here as the 
 
 ## To be added when the work is merged
 
-Canyon's wide and smooth landscapes, links on FTP shares.
+Links on FTP shares.
