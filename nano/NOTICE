@@ -22,6 +22,11 @@ This directory also holds parts under other licenses:
   it. Android's build always has them; Linux's only when AC-3 decoding is
   enabled (NANO_WITH_AC3=ON, which the Thimsy Base leaves off).
 
+- NanoDvbSub.cpp and NanoDvbSub.h: the DVB subtitle decoder, translated in
+  part from modules/codec/dvbsub.c of VLC (Copyright (C) 2003 ANEVIA,
+  2003-2009 VLC authors and VideoLAN), under the GNU Lesser General Public
+  License, version 2.1 or later.
+
 - nanosvg/: NanoSVG by Mikko Mononen, under the zlib license (the notice at
   the top of nanosvg/nanosvg.h and nanosvg/nanosvgrast.h). Both files are
   altered; nanosvg/README.md lists the changes.

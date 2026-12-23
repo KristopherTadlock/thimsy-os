@@ -2,6 +2,13 @@
 //
 // Faithful translation of VLC's modules/codec/dvbsub.c (ETSI EN 300 743) plus a
 // minimal MPEG-TS demuxer good enough to find and reassemble the subtitle PES.
+//
+// Translated in part from VLC's modules/codec/dvbsub.c:
+//   Copyright (C) 2003 ANEVIA
+//   Copyright (C) 2003-2009 VLC authors and VideoLAN
+//   Authors: Gildas Bazin, Damien Lucas, Laurent Aimar, Jean-Paul Saman, Derk-Jan Hartman, Simon Hailes
+// That file, and so this one, is under the GNU Lesser General Public License, version 2.1 or (at your
+// option) any later version. It comes without any warranty; see the license for details.
 
 #include "NanoDvbSub.h"
 

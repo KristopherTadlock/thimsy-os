@@ -16,6 +16,13 @@
 // modules/codec/dvbsub.c. The default CLUTs, the page's time-out and the canvas
 // that holds between sets follow the standard instead; the CLUT YCbCr->RGB
 // conversion uses BT.601 video levels.
+//
+// Translated in part from VLC's modules/codec/dvbsub.c:
+//   Copyright (C) 2003 ANEVIA
+//   Copyright (C) 2003-2009 VLC authors and VideoLAN
+//   Authors: Gildas Bazin, Damien Lucas, Laurent Aimar, Jean-Paul Saman, Derk-Jan Hartman, Simon Hailes
+// That file, and so this one, is under the GNU Lesser General Public License, version 2.1 or (at your
+// option) any later version. It comes without any warranty; see the license for details.
 
 #include <array>
 #include <atomic>
