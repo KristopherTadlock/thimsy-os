@@ -40,8 +40,18 @@ PLACEHOLDERS = {"file.path", "file.dir", "file.name", "file.stem", "file.content
 PLACEHOLDER = re.compile(r"\{([^{}]*)\}")
 
 
+def no_repeats(pairs):
+    """A JSON object, refused when a name is there twice, as a merge of two branches can leave it. Python takes
+    the last one, Nano the first, and thimsy-session refuses the file: each launch of that emulator would fail."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        names = [k for k, _ in pairs]
+        raise ValueError("there twice: %s" % sorted({k for k in names if names.count(k) > 1}))
+    return out
+
+
 def load(path: Path):
-    return json.loads(path.read_text(encoding="utf-8"))
+    return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=no_repeats)
 
 
 def definitions():
@@ -218,7 +228,7 @@ class RulesTest(unittest.TestCase):
         readme = (DEFS / "README.md").read_text(encoding="utf-8")
         start = readme.index('\n    {\n      "schema": 1,\n      "id": "exampleds"')
         end = readme.index("\n    }\n", start) + len("\n    }\n")
-        sample = json.loads(readme[start:end])
+        sample = json.loads(readme[start:end], object_pairs_hook=no_repeats)
         self.assertEqual(devicejson.validate(sample, load(SCHEMA)), [])
         self.assertNotIn(sample["id"], self.defs)
         entry = sample["launch"]["linux"][0]

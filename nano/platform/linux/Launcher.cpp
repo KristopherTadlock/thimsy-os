@@ -773,6 +773,13 @@ class LinuxLauncherImpl : public LinuxLauncher {
                 ALOGW("rotation settings for %s: %s; the picture may be turned wrong", q.plan.definition.c_str(),
                       why.c_str());
         }
+        // An emulator that starts in its own settings folder (the sample a user copies from
+        // mods/emulators/README.md): before its first game there is none, and the session could not enter it.
+        if (q.plan.cwdIsHome) {
+            std::string why;
+            if (!makeDirs(q.plan.cwd, &why))
+                ALOGW("%s's settings folder, which it starts in: %s", q.plan.definition.c_str(), why.c_str());
+        }
         if (!q.plan.retroarch) return true;
         facts->userAutoState = keepUserAutoState(q.plan);
         const std::string autoconfig = options_.runDir + "/" + kAutoconfigDir;
@@ -1324,6 +1331,7 @@ bool planFor(const nanoplat::LaunchRequest& request, const std::vector<emudefs::
                 return fail(error, def->id + ": cwd: " + why);
             plan->cwd.clear();   // no game: the folder it would name is not there
         }
+        plan->cwdIsHome = !plan->cwd.empty() && plan->cwd == def->configHome;
     }
 
     plan->definition = def->id;

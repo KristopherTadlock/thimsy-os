@@ -1673,4 +1673,26 @@ TEST_F(ShippedDefinitions, BiosFoldersAndSettingsFilesAreTheEmulatorsOwn) {
     EXPECT_EQ(nanolinux::retroarchDefaultDirFor(loaded.defs, false), "/storage/.config/retroarch/saves");
 }
 
+// The sample a user copies from mods/emulators/README.md is taken as it stands, beside the shipped ones.
+TEST_F(ShippedDefinitions, TheReadmesSampleIsAUsersEmulator) {
+    const std::string readme =
+        compat_test::readFile(std::string(PLAT_TEST_DATA_DIR) + "/../../../../../mods/emulators/README.md");
+    const size_t start = readme.find("    {\n      \"schema\": 1,\n");
+    ASSERT_NE(start, std::string::npos);
+    const size_t end = readme.find("\n    }\n", start);
+    ASSERT_NE(end, std::string::npos);
+    writeText(root + nanolinux::kUserDefinitionsDir + "/exampleds.json", readme.substr(start, end + 7 - start));
+    install(std::string(nanolinux::kUserDefinitionsDir) + "/exampleds/exampleds");
+    emudefs::LoadOptions lo;
+    lo.root = root;
+    lo.userDirs = {nanolinux::kUserDefinitionsDir};
+    const emudefs::LoadResult r = emudefs::load(lo);
+    EXPECT_EQ(r.errors, std::vector<std::string>());
+    EXPECT_EQ(r.notes, std::vector<std::string>());
+    const emudefs::Definition* def = emudefs::byId(r.defs, "exampleds");
+    ASSERT_TRUE(def != nullptr);
+    EXPECT_TRUE(emudefs::installed(*def, root));
+    EXPECT_EQ(def->launch[0].cwd, def->configHome);   // which Nano makes for the first game
+}
+
 }  // namespace

@@ -9,7 +9,8 @@
 # for libthimsy and Nano (IMPLEMENTATION.md E.1). Every definition is
 # installed, whatever the image's emulators: Nano counts an emulator as there
 # only when its program is (NanoEmuDefs installed()), so a definition whose
-# emulator a tier leaves out shows nothing.
+# emulator is missing shows nothing. No card is made then: post-image.d/
+# 10-erofs.sh checks each root (lib/emulators_check.py).
 THIMSY_EMULATORS_VERSION = $(THIMSY_GIT_SHA)
 THIMSY_EMULATORS_SITE = $(or $(THIMSY_SRC_DIR),$(DL_DIR)/thimsy-src)
 THIMSY_EMULATORS_SITE_METHOD = file

@@ -2355,6 +2355,25 @@ TEST_F(LauncherParkedTest, AConfigRotationIsNotWrittenUnderAParkedCopy) {
     EXPECT_NE(rotationAfter("[]"), mine);
 }
 
+// A user's emulator that starts in its own settings folder, as mods/emulators/README.md's sample does: the
+// folder is made for its first game. Any other folder a definition names is left to whoever has it.
+TEST_F(LauncherParkedTest, AnEmulatorsOwnFolderIsThereForItsFirstGame) {
+    const auto def = [this](const std::string& cwd) {
+        return R"({"schema": 1, "id": "exampleds", "name": "Example DS", "kind": "standalone", "systems": ["nds"],
+  "config": {"home": ")" + (dir_ / "config/exampleds") + R"("},
+  "launch": {"linux": [{"id": "exampleds", "argv": ["/usr/bin/exampleds", "{file.path}"], "cwd": ")" + cwd +
+               R"("}]}})";
+    };
+    const LaunchRequest game = packageRequest("emu:exampleds", rom, "nds");
+    handOffFrom(def(dir_ / "elsewhere"), "/usr/bin/exampleds", game, "[]");
+    EXPECT_NE(access((dir_ / "elsewhere").c_str(), F_OK), 0);
+    EXPECT_NE(access((dir_ / "config/exampleds").c_str(), F_OK), 0);
+    handOffFrom(def("{home}"), "/usr/bin/exampleds", game, "[]");
+    struct stat st;
+    ASSERT_EQ(stat((dir_ / "config/exampleds").c_str(), &st), 0);
+    EXPECT_TRUE(S_ISDIR(st.st_mode));
+}
+
 // The overlay's switch takes the same way, between two games and over a kept app.
 TEST_F(LauncherParkedTest, ASwitchClosesTheParkedCopyFirstToo) {
     script("exit 0\n");

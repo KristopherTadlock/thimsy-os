@@ -581,6 +581,18 @@ class Rk3566OtherRunsTest(unittest.TestCase):
         fake_erofs(self.rig.tier / "images" / "rootfs.erofs", dict(PANFROST_PACK, **{VULKAN_LOADER: "loader\n"}))
         self.assertIn("the panfrost driver set is complete", self.run_ok("hw", "--family=rk3566"))
 
+    def test_an_emulator_that_is_not_there_stops_before_any_root(self) -> None:
+        # Nano would show no PSP emulator and say nothing.
+        ppsspp = json.dumps({"id": "ppsspp", "launch": {"linux": [{"id": "ppsspp", "argv": ["/usr/bin/ppsspp"]}]}})
+        fake_erofs(self.rig.tier / "images" / "rootfs.erofs", {
+            VULKAN_LOADER: "loader\n", "usr/share/thimsy/emulators/ppsspp.json": ppsspp,
+            "usr/bin/PPSSPPSDL": "program\n"})
+        r = self.run1("hw", "--family=rk3566")
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertIn("emulators_check: missing: /usr/bin/ppsspp (ppsspp.json's program)", r.stdout)
+        self.assertIn("the root lacks emulators its definitions start", r.stdout)
+        self.assertNotIn("mkfs.erofs", [c["tool"] for c in self.rig.calls()])
+
     def test_syncthing_pack_on_the_data_partition(self) -> None:
         # OQ-SYNCTHING (OA-83, CU-SYNCTHING): a tier that built the Syncthing pack puts it on each
         # card's data partition, beside device.json; the root does not carry it.
