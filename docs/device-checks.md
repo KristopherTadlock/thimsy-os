@@ -1,0 +1,102 @@
+# Device checks for the PR 160 work (branch `refactoring`)
+
+What this branch changed and no computer can check, gathered on 2026-12-23 for the owner ("make a note of any
+device tests we need and we can do them later"). New ones are added here as the work goes on.
+
+- **Nothing here is in an image yet.** Test 58 comes from `nano-144`, without this branch. Only section 1 can be
+  done before a build of this branch exists.
+- R-n is the decision REFACTORING-n in [DECISIONS.md](linux/DECISIONS.md). The checks owed by the whole Linux port are
+  in [TEST-PLAN.md](linux/TEST-PLAN.md).
+- Each line says what to do, then what should happen. Tick it, or write what happened instead.
+
+## 1. Before a build of this branch (the Cube)
+
+- [ ] **GPU Lock Test (R-137).** The owner says when. Needs the test app built, after test 58 is done, and nothing
+  unsaved: it may freeze the graphics. `probe` first, then `hang`. The result says whether a hung game can be got rid
+  of without a restart. Test 47's result does not count: its shader's loop could end by itself.
+- [ ] **A playlist with Windows paths.** Open an `.m3u` with `\` in its paths in RetroArch. If the discs do not load, the
+  menu gets a message for such playlists.
+
+## 2. First, once there is a build: player's files, and anything that can leave the device stuck
+
+- [ ] **First setup, whole (R-20).** Also cancel the move to the card halfway. Setup ends, or says why it did not.
+- [ ] **Move Emulator Files (R-59).** One emulator too big for the card; the card pulled near the end; Vita3K or Azahar
+  moved back to internal storage twice. No file is lost, and an original goes only when its copy is whole.
+- [ ] **File Explorer (R-59, R-81, R-117).** A big copy to the card; zip and 7z extracted to and compressed on it; delete
+  a file with a very long name: its whole question fits on the screen.
+- [ ] **A card pulled while in use, then put back (R-123).** It comes back. Linux: also with a cloned card beside it.
+- [ ] **Quick Resume (R-131).** With a state, with a battery save only, and with SaveRAM Compression on. The save is as it was.
+- [ ] **System Update from the card (R-125, Android).** It installs; a damaged package is refused before Install.
+- [ ] **BIOS install (R-57).** Linux: MT32_CONTROL.ROM twice, and an install with a full card. A clear message, and no
+  half file.
+- [ ] **The CPU Quick Menu over a hung game (R-51, R-82).** Close the game with it. The menu does not open again by itself.
+  Also with the screen off.
+- [ ] **Back held 3 s (R-53).** From an app Nano did not start, right after the overlay was killed: Nano comes to the front.
+- [ ] **A resolution or main-screen trial (R-56, R-120).** Let one run out, and keep one. Run out, the old setting is back.
+- [ ] **Settings sync (R-8).** The first sync after the update may copy files passed over until now; the card's copy wins
+  unless Keep This Device's is on.
+
+## 3. The Cube (Android)
+
+- [ ] **Bluetooth and Wi-Fi setup** in all three looks, at normal and largest Font Size: no texts overlap.
+- [ ] **Long menu descriptions (R-124)** scroll by without covering anything.
+- [ ] **Canyon and Globe in the music player, and the time zone globe, over a running game (R-139).** The game does not shine
+  through the menu's texts and panels.
+- [ ] **Waves over a game, then closed; the DSi theme with the XMB Wave background on two screens (R-33).** Smooth, no
+  flicker.
+- [ ] **Button Map (R-27, R-49).** With two pads, one unplugged while open; the Classic Controller's map with labels.
+- [ ] **Dual Screen (R-56).** Change the main screen under PPSSPP or Dolphin.
+- [ ] **Dolphin (R-94, R-116).** The changed Wii layouts, Metroid Prime 3 and Super Paper Mario included; a rumble setting
+  you made yourself in Wii Remote 1 is kept.
+- [ ] **A new system folder copied over USB with the home open (R-128).** Wait a minute, open its emulator: the games are there.
+- [ ] **An emulator whose data was cleared (R-23).** ARMSX2, Dolphin and Azahar are offered their ROM folders again.
+- [ ] **Move a multi-disc game with its `.ldci` to the card and pick disc 2 (R-132).** Disc 2 starts.
+- [ ] **Search (R-58).** Start a result during "Booting up", in every look and in the overlay; the first search with IPTV and
+  radio on; long names at Font Size 1.3. The game shown is the game started.
+- [ ] **Scraping (R-64).** Each service, with cover, manual and video; an Android game by name.
+- [ ] **Global shaders (R-52, R-61).** A bloom and an afterglow preset over a moving game, one with very large textures. A
+  preset the GPU refuses says so.
+- [ ] **Music (R-55).** Plug headphones and a monitor in while playing and while paused; skip and scrub fast; HE-AAC, AC-3,
+  radio.
+- [ ] **Recordings and live channels (R-62, R-96).** Subtitles in time and place, also after a seek and a track switch.
+- [ ] **HEIC photos and an imported JPEG system icon (R-31).** Both are shown the right way up.
+- [ ] **File Transfer after a replug and after a game (R-21).**
+
+## 4. Linux, RG ARC-D and RG ARC-S
+
+- [ ] **RG ARC-S: no Wi-Fi and no Bluetooth rows (R-140, R-145).** TEST-PLAN.md, "A device without Wi-Fi", has the steps.
+  With a USB Wi-Fi stick the Wi-Fi rows come back.
+- [ ] **WebDAV and FTP shares (R-143).** A folder with over 10,000 files opens; a memory card file written to the share by a
+  game is whole; delete a game while it runs: the share stays.
+- [ ] **Power off and reboot with a game running (R-12).** The game saves, and it takes a few seconds at most.
+- [ ] **Quick Menu, quickly (R-10, R-29).** Open, close and open it again over a game; hide it while the game changes its
+  resolution.
+- [ ] **Black Frame Insertion (R-60).** Reinitialise video, close the game, sleep and wake: the picture stays bright, and
+  RetroArch runs at full speed after the Quick Menu.
+- [ ] **A large shader preset chosen over a paused game (R-133).** Shown when it is compiled. Write down how long that takes,
+  on an H700 device too: it decides whether compiling moves to its own thread.
+- [ ] **A TV plugged in during a game, in Dual Screen (R-26, R-95, R-134).** TEST-PLAN.md has the steps. Also unplugged and
+  plugged again with a game kept running.
+- [ ] **A monitor that is slow or refuses its first mode (R-25, R-77).** The home comes up by itself.
+- [ ] **Bluetooth (R-54, R-63).** Pair with and without a USB Bluetooth stick; headphones and a pad connected over a sleep.
+- [ ] **A real unit's boot firmware (R-22, R-135).** The installer and the Python tool accept its BL31.
+- [ ] **A card put into a USB reader that is already plugged in.** If it is not noticed, USB readers get looked at every 2 s.
+
+## 5. Other devices
+
+- [ ] **RG DS:** Control Center, Dual Screen, and the overlay on the second screen (R-26).
+- [ ] **A 640x480 device:** long descriptions (R-124) and PSP games with the pixel grid.
+- [ ] **A Qualcomm handheld:** a cold boot (R-53).
+
+- [ ] **A device with a slide switch (R-10):** the PSP slide clock over an app, then closed in every way (switch, Back held
+  3 s, Quick Menu). No old picture of the app stays.
+
+## 6. The installer
+
+- [ ] Choose a language, then System default: everything goes back to the computer's language at once (R-146).
+- [ ] macOS: the card gets the right identifier (R-22).
+
+## To be added when the work is merged
+
+Network shares that reconnect after an edit, Canyon's wide and smooth landscapes, USB Wi-Fi sticks on RK3566, links on FTP
+shares.

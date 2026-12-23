@@ -4,6 +4,8 @@ The device checks, build checks and Android build-window checks for the Linux br
 
 Terms: **Phase 0** is the first hands-on look at a unit (the ARC-D first); a **build check** waits for the first build of the image or the host programs (OA-36, G10); an **Android build window** or **Cube check** waits for the AOSP job or a Cube. `[x]` marks a check already done.
 
+The checks owed by the PR 160 work, on Android and Linux, are in [device-checks.md](../device-checks.md).
+
 ## Controllers
 
 ### Button map overlay (button_map_overlay_plan.md): phases 1-5 done
