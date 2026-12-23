@@ -53684,10 +53684,10 @@ index 00000000000..5c205a67a92
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoDolphinWii.cpp b/frameworks/base/cmds/gammaos-nano/NanoDolphinWii.cpp
 new file mode 100644
-index 00000000000..ac53b085970
+index 00000000000..b77ccc4d72c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoDolphinWii.cpp
-@@ -0,0 +1,1104 @@
+@@ -0,0 +1,1124 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -54721,6 +54721,25 @@ index 00000000000..ac53b085970
 +        const std::string next = launchProfile();
 +        if (t != text || next != watched) remember(key, sectionLines(t, "Wiimote1"), "written", next);
 +    }
++
++    // A launch while Dolphin still has a process (cached after the last game): WiimoteNew.ini waits, but
++    // the watch is Thimsy's own record and moves to this game, or a leak during it would read as the
++    // user's choice for good. Not while Wii Remote 1 holds anything but Thimsy's layout: that may be the
++    // earlier game's leak, still to be put back.
++    void watchLaunch(const std::string& config) {
++        const std::string next = launchProfile();
++        const Profile* nunchuk = p.data.profile(kDefaultProfile);
++        if (next.empty() || !nunchuk) return;
++        const std::string path = config + "/WiimoteNew.ini";
++        const std::string key = path + "#Wiimote1";
++        nanoowned::FileRecord rec;
++        std::string text;
++        if (!own(key, &rec) || stateOf(rec) != "written" || kindOf(path) != 1 || !readText(path, &text)) return;
++        const Lines now = sectionLines(text, "Wiimote1");
++        auto lw = rec.values.find("launch");
++        if (sameBinds(now, profileLines(*nunchuk, pad)) && (lw == rec.values.end() || lw->second != next))
++            remember(key, now, "written", next);
++    }
 +};
 +
 +}  // namespace
@@ -54785,7 +54804,8 @@ index 00000000000..ac53b085970
 +            }
 +        }
 +        if (!running) run.slots56(root);
-+        if (!running) run.wiimote1(root.config, fresh);
++        if (running) run.watchLaunch(root.config);
++        else run.wiimote1(root.config, fresh);
 +    }
 +    return r;
 +}
@@ -54794,10 +54814,10 @@ index 00000000000..ac53b085970
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoDolphinWii.h b/frameworks/base/cmds/gammaos-nano/NanoDolphinWii.h
 new file mode 100644
-index 00000000000..9b688938dc8
+index 00000000000..9fcf1311542
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoDolphinWii.h
-@@ -0,0 +1,195 @@
+@@ -0,0 +1,196 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -54844,7 +54864,8 @@ index 00000000000..9b688938dc8
 +// A profile that cannot be written now (a card error) never costs its games their files. While
 +// Dolphin has a process only the profiles and the 3-letter files are done (Dolphin reads them when a
 +// game starts and never writes them); WiimoteNew.ini and the <ID6>.ini files, which Dolphin writes,
-+// wait for the next run. The sidecar is read once a run (not once a file). Both Config
++// wait for the next run (the leak repair's record of the launched game does not: it is Nano's own
++// file). The sidecar is read once a run (not once a file). Both Config
 +// folders, through Move Emulator Files' links to the card (owner decision wiictl53-card: unlike
 +// gpudef-dolphin-3, Thimsy adds its own files there too). No Android dependency: host-tested.
 +#pragma once
