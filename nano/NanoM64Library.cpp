@@ -1381,15 +1381,18 @@ nanoromseed::Report syncLibrary(const LibEnv& env, const std::vector<nanoromseed
         covers[name] = size;
         return size;
     };
+    // The game's section as the app reads it (of two, the last); null when it is not listed.
+    auto listed = [&](const std::string& md5) -> const Section* {
+        for (size_t i = secs.size(); i-- > 1;)
+            if (secs[i].name == md5) return &secs[i];
+        return nullptr;
+    };
     // The same game in two files (a copy, a ROM and its zip): the one its section names already, so a copy added
     // later moves nothing (a zip's section has another region than a ROM file's, and so another save folder);
     // else a ROM file, which Nano starts directly, before a zip; else the first.
     auto rank = [&](const Want& w) {
-        for (size_t i = secs.size(); i-- > 1;) {
-            if (secs[i].name != w.md5) continue;
-            if (fileOf(secs[i]) == fileOf(w.zipPathUri, w.romPathUri)) return 2;
-            break;
-        }
+        const Section* s = listed(w.md5);
+        if (s && fileOf(*s) == fileOf(w.zipPathUri, w.romPathUri)) return 2;
         return w.zipPathUri.empty() ? 1 : 0;
     };
     for (const auto& f : walk.found) {
@@ -1408,6 +1411,16 @@ nanoromseed::Report syncLibrary(const LibEnv& env, const std::vector<nanoromseed
             namesFor(one ? title : std::string(), one ? baseName(f.rel) : it.entry, &w.goodName, &w.baseName);
             w.crc = it.header.crc;
             w.headerName = oneLine(it.header.name) == it.header.name ? it.header.name : std::string();
+            if (w.headerName.empty()) {
+                // No name in the ROM (homebrew, a 64DD disk): the app names the save folder by the section's goodName
+                // then, so a title scraped or changed later would leave the saves behind. The name the folder has now
+                // is written as the header's, and stays.
+                if (const Section* s = listed(w.md5)) {
+                    w.headerName = cfgValue(*s, "headerName");
+                    if (w.headerName.empty()) w.headerName = cfgValue(*s, "goodName");
+                }
+                if (w.headerName.empty()) w.headerName = w.goodName;
+            }
             w.countryCode = listCountry(it);
             Art a;
             std::string ext;

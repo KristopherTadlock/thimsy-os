@@ -158,7 +158,8 @@ std::string cfgText(const std::vector<Section>& sections);
 // The owner's saves from Nano's starts are in "(Demo)" folders already. The app's list starts a game with
 // its section's countryCode and headerName (or goodName when there is none). So, for the same folder both
 // ways: Nano's sections give countryCode 0 to the files Nano starts directly, and Nano's direct start
-// takes the header name the list would. Zips and 64DD disks start through the app's list (stock intent):
+// takes the header name the list would. A ROM with no name in its header gets the goodName it was first listed
+// under as its section's headerName, so that a new title does not move the folder. Zips and 64DD disks start through the app's list (stock intent):
 // they keep the header's region.
 //
 // The countryCode Nano writes for it: "0" for a ROM file Nano starts directly, else the header's.

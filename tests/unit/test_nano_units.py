@@ -830,6 +830,7 @@ class HostTests(util.TestCase):
                      "M64Run.AZipThatCannotBeReadAnyMoreKeepsItsGame",
                      "M64Run.AZipWithADamagedRomKeepsTheGamesListedFromIt", "M64Run.ACoverPutOverNanosCopyIsKept",
                      "M64Run.ACopyOfAGameDoesNotMoveItsSaveFolder",
+                     "M64Run.AGameWithNoHeaderNameKeepsItsSaveFolderWhenItsTitleChanges",
                      "M64Run.TheRomsOfOneZipAreNamedEachByItsOwnName"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
         self.assertNotIn("[  FAILED  ]", proc.stdout)

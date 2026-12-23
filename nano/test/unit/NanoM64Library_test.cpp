@@ -1408,6 +1408,36 @@ TEST(M64Run, ACopyOfAGameDoesNotMoveItsSaveFolder) {
     EXPECT_EQ("69", cfgValue(s, "countryCode"));
 }
 
+TEST(M64Run, AGameWithNoHeaderNameKeepsItsSaveFolderWhenItsTitleChanges) {
+    // The app names the folder by the section's headerName, or by its goodName when there is none.
+    Box b;
+    const std::string rom = z64Rom("", 0x45, 0x10000), md5 = md5Of(rom);
+    auto folder = [&] { return gameDataName(launchHeaderName(get(b.cfgPath()), md5, ""), 0, md5); };
+    ASSERT_TRUE(put(b.n64() + "/Homebrew (World).z64", rom));
+    ASSERT_EQ("1 added, 0 updated, 0 removed", syncLibrary(b.env(), b.folders(), {}).note);
+    EXPECT_EQ("Homebrew (World) (Demo) " + md5, folder());
+    std::map<std::string, Game> games;
+    Game& game = games[gameKey("/storage/emulated/0/ROMs/n64/Homebrew (World).z64")];
+    game.title = "My Homebrew";   // scraped later
+    ASSERT_EQ("0 added, 1 updated, 0 removed", syncLibrary(b.env(), b.folders(), games).note);
+    EXPECT_EQ("My Homebrew", cfgValue(section(get(b.cfgPath()), md5), "goodName"));
+    EXPECT_EQ("Homebrew (World) (Demo) " + md5, folder());
+    // Listed by a build that wrote no headerName for it: the folder in use is the goodName's.
+    std::string old = get(b.cfgPath());
+    const std::string line = "headerName=Homebrew (World)\n";
+    ASSERT_NE(std::string::npos, old.find(line));
+    old.erase(old.find(line), line.size());
+    ASSERT_TRUE(put(b.cfgPath(), old));
+    Record rec = parseRecord(b.record);
+    rec[md5].fp = fingerprint(section(old, md5));
+    b.record = recordText(rec);
+    EXPECT_EQ("My Homebrew (Demo) " + md5, folder());
+    game.title = "Another Title";
+    ASSERT_EQ("0 added, 1 updated, 0 removed", syncLibrary(b.env(), b.folders(), games).note);
+    EXPECT_EQ("Another Title", cfgValue(section(get(b.cfgPath()), md5), "goodName"));
+    EXPECT_EQ("My Homebrew (Demo) " + md5, folder());
+}
+
 TEST(M64Run, TheRomsOfOneZipAreNamedEachByItsOwnName) {
     Box b;
     const std::string one = z64Rom("ONE", 0x45, 0x10000), two = z64Rom("TWO", 0x45, 0x10000, 1, 2);
