@@ -15,10 +15,12 @@
  */
 
 // thimsy-rescue's Linux side (RESCUE, W40-D13a): launch.json and the property readers, LinuxEnv and
-// LinuxActions with fakes, the shared Core run over them with a real heartbeat file, and SockBackend
-// against a fake hook on a real rescue.sock with memfd buffers.
+// LinuxActions with fakes, the shared Core run over them with a real heartbeat file, its keys read
+// through the real input policy from a stand-in for padd's tap, and SockBackend against a fake hook on
+// a real rescue.sock with memfd buffers.
 
 #include <fcntl.h>
+#include <linux/input.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -27,6 +29,7 @@
 #include <sys/un.h>
 #include <unistd.h>
 
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -35,6 +38,7 @@
 
 #include <gtest/gtest.h>
 
+#include "InputPolicy.h"
 #include "NanoCpuRaster.h"
 #include "NanoRescueCore.h"
 #include "NanoRescueInput.h"
@@ -61,6 +65,7 @@ struct Fakes {
     std::vector<int> alivePids;
     std::vector<std::string> stage, session, logs;
     std::vector<bool> drops;
+    std::function<void(bool)> onDrop;   // what the main's input does with the lease, when a test runs one
     bool stageUp = true;
     int64_t now = 100000;  // the hold key's clock (Options::nowMs)
 
@@ -90,7 +95,10 @@ struct Fakes {
             session.push_back(v);
             return true;
         };
-        o.dropInput = [this](bool on) { drops.push_back(on); };
+        o.dropInput = [this](bool on) {
+            drops.push_back(on);
+            if (onDrop) onDrop(on);
+        };
         o.nowMs = [this] { return now; };
         o.heartbeatPath = hbPath;
         o.log = [this](const std::string& l) { logs.push_back(l); };
@@ -650,6 +658,105 @@ TEST(RescueCore, ATapOfTheFunctionButtonClosesTheMenu) {
         EXPECT_FALSE(r.core.shown()) << "tick " << i;
     }
     EXPECT_FALSE(tap.key(kTapSummonRecord, 1, 5, now, now, r.core.shown(), opened).has_value());
+}
+
+namespace {
+
+// padd's side of its tap: one client at a time, packets of its 8-byte records.
+struct FakePadd {
+    struct Record {
+        uint16_t type, code;
+        int32_t value;
+    };
+    static_assert(sizeof(Record) == 8, "padd's TapRecord is 8 bytes");
+    int listener = -1, client = -1;
+
+    explicit FakePadd(const std::string& path) {
+        struct sockaddr_un a;
+        memset(&a, 0, sizeof a);
+        a.sun_family = AF_UNIX;
+        strncpy(a.sun_path, path.c_str(), sizeof a.sun_path - 1);
+        listener = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+        if (bind(listener, (struct sockaddr*)&a, sizeof a) != 0 || listen(listener, 4) != 0) {
+            close(listener);
+            listener = -1;
+        }
+    }
+    ~FakePadd() {
+        if (client >= 0) close(client);
+        if (listener >= 0) close(listener);
+    }
+    FakePadd(const FakePadd&) = delete;
+    FakePadd& operator=(const FakePadd&) = delete;
+    // The connection made since the last one; false: none was.
+    bool accept() {
+        if (client >= 0) close(client);
+        client = accept4(listener, nullptr, nullptr, SOCK_CLOEXEC);
+        return client >= 0;
+    }
+    // The next request, "" when none waits.
+    std::string asked() {
+        char t[64];
+        const ssize_t n = recv(client, t, sizeof t, MSG_DONTWAIT);
+        return n > 0 ? std::string(t, (size_t)n) : std::string();
+    }
+    bool send(const std::vector<Record>& batch) {
+        const size_t size = batch.size() * sizeof(Record);
+        return ::send(client, batch.data(), size, MSG_NOSIGNAL) == (ssize_t)size;
+    }
+};
+
+}  // namespace
+
+// The menu opens while padd restarts: the pad stays with the game at that moment, and the loop's next
+// pass with padd back takes it, so the menu is never up without its controls. The keys then come
+// through the policy, a keyboard's Escape and the function button's summon record alike.
+TEST(RescueCore, AMenuOpenedWhilePaddWasAwayTakesThePadOnceItIsBack) {
+    using thimsy::padd::kTapPadRecord;
+    using thimsy::padd::kTapSummonRecord;
+    CoreRig r;
+    ASSERT_NE(r.hb, nullptr);
+    const std::string path = r.dir + "/padd-tap.sock";
+    nanolinux::input::Options tap;
+    tap.tapPath = path;
+    nanolinux::input::LinuxInputPolicy input(tap);
+    r.f.onDrop = [&input](bool on) { input.silenceGamePad(on); };
+    r.f.props[kForcedKey] = "1";
+    TapKeys keys([](int) { return false; }, [](int) { return false; });
+    std::vector<struct input_event> events;
+    MonoClock mono;   // the policy stamps events with the real clock, so the menu opens by it
+    auto pass = [&] { readMenuKeys(input, keys, r.core, mono.nowMs(), &events); };
+
+    r.clock.now = mono.nowMs();
+    r.core.tick();
+    r.summon();
+    ASSERT_TRUE(r.core.shown());
+    pass();
+    EXPECT_FALSE(input.silenced());   // no padd yet
+    FakePadd padd(path);
+    ASSERT_GE(padd.listener, 0);
+    pass();
+    EXPECT_TRUE(input.silenced());
+    ASSERT_TRUE(padd.accept());
+    EXPECT_EQ(padd.asked(), thimsy::padd::kTapLeaseOn);
+    ASSERT_TRUE(padd.send({{kTapPadRecord, 0, 0}, {EV_KEY, KEY_ESC, 1}, {EV_SYN, SYN_REPORT, 0}}));
+    pass();
+    EXPECT_FALSE(r.core.shown());   // Escape is Resume, and the pad goes back
+    EXPECT_EQ(padd.asked(), thimsy::padd::kTapLeaseOff);
+    EXPECT_FALSE(input.silenced());
+
+    // With padd there the next menu has the pad from its open.
+    r.clock.now = mono.nowMs();
+    r.core.tick();
+    r.summon();
+    ASSERT_TRUE(r.core.shown());
+    EXPECT_TRUE(input.silenced());
+    ASSERT_TRUE(padd.accept());
+    EXPECT_EQ(padd.asked(), thimsy::padd::kTapLeaseOn);
+    ASSERT_TRUE(padd.send({{kTapPadRecord, 1, 0}, {kTapSummonRecord, 1, 1}, {EV_SYN, SYN_REPORT, 0}}));
+    pass();
+    EXPECT_FALSE(r.core.shown());
+    EXPECT_FALSE(input.silenced());
 }
 
 // PLAN D5 on Linux (CU-W40-D13-4): the function button held 2 s with no summon opens the CPU menu

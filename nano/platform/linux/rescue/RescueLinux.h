@@ -45,6 +45,7 @@
 // core through these classes with a fake stage, session and property store.
 #pragma once
 
+#include <linux/input.h>
 #include <stdint.h>
 
 #include <functional>
@@ -52,6 +53,7 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "NanoGpuStall.h"
 #include "NanoRescueCore.h"
@@ -211,6 +213,27 @@ private:
     android::nanorescueinput::Decoder mDecoder;
     bool mLeased = false;
 };
+
+// One pass of the loop over padd's tap, read at nowMs: the waiting events to the menu. Tap is
+// LinuxInputPolicy (InputPolicy.h), a template so that this header needs none of it; events is the
+// loop's own buffer. The menu asks for the pad once, as it opens. When padd was away at that moment
+// (the session restarts one that died) the lease was not taken, and readStandby asks again while the
+// menu wants it: without that the menu stayed up with no controls while the game kept the pad. With
+// no menu up readStandby does nothing here, since this program keeps no standby connection.
+template <class Tap>
+void readMenuKeys(Tap& input, TapKeys& keys, nrc::Core& core, int64_t nowMs, std::vector<struct input_event>* events) {
+    events->clear();
+    const bool leased = input.silenced();
+    keys.leased(leased);   // a new lease starts from a forgotten tap (TapKeys)
+    if (leased) input.readTap(events);
+    else input.readStandby();
+    for (const struct input_event& e : *events) {
+        // Not an event from before the menu opened, nor the release of the press that opened it.
+        const int64_t evMs = (int64_t)e.input_event_sec * 1000 + e.input_event_usec / 1000;
+        const auto key = keys.key(e.type, e.code, e.value, nowMs, evMs, core.shown(), core.openedAtMs());
+        if (key) core.key(*key);
+    }
+}
 
 }  // namespace rescue
 }  // namespace nanolinux
