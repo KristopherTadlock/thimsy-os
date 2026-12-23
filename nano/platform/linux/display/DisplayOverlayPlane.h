@@ -42,8 +42,9 @@
 //     maps them (`samples` + a memfd) and turns them into the LEDs' colour (OverlayRgbFollow.h).
 //
 // The protocol is reimplemented here from overlay.md 2A.3 and the hook's documented lines (I5: Nano's
-// Apache code and the MIT hook share no source); overlay_plane_test checks it against the lines the
-// hook writes. Unknown verbs are ignored, as on the hook's side.
+// Apache code and the MIT hook share no source); overlay_plane_test checks it against copies of the
+// lines the hook writes, so a change of menu_proto.c's lines changes them there too. Unknown verbs are
+// ignored, as on the hook's side.
 //
 // Threads. The render thread (Nano's, the one that calls the seam) owns every GL object: it imports,
 // allocates and drops buffers in pump(), which each seam call runs first, and draws in present(). The
@@ -328,7 +329,8 @@ class PlaneLayer {
     // ---- Render thread ----
     // The layer is made: the Gpu and the layout size (the canvas). false when the canvas cannot be made.
     bool attach(std::unique_ptr<Gpu> gpu, int w, int h);
-    // The layer goes: `pause off` when the gate holds, every GL object dropped.
+    // The layer goes: `pause off` when the gate holds, every GL object dropped, the hook hung up on (it
+    // connects again and sends its buffers to the next layer).
     void detach();
     // The link's work that needs the GL context: imports, allocations, drops, the frozen frame.
     void pump();
@@ -371,6 +373,8 @@ class PlaneLayer {
     void onMessageLocked(const Msg& m, std::vector<int>& fds, int64_t now, std::vector<KeyWrite>* writes,
                          std::vector<std::string>* stage);
     void loseLocked(const char* why);
+    void queueJobLocked(std::unique_ptr<Job> j);
+    void activityLocked(bool shown, bool gated);
     bool sendLocked(const std::string& line, const std::vector<int>& fds);
     void wake();
     int64_t now() const;
@@ -393,6 +397,7 @@ class PlaneLayer {
     bool missReported_ = false;
     int64_t startedMs_ = 0;
     uint64_t gen_ = 0;            // moves on at each hide and loss: older frames are not sent
+    uint64_t link_ = 0;           // moves on at each loss: a lost hook's jobs are not done
     Buffers bufs_;
     Alpha bufAlpha_ = Alpha::Premult;
     Size bufSize_;
@@ -404,7 +409,6 @@ class PlaneLayer {
     int64_t showSentMs_ = 0, hideSentMs_ = 0;
     std::deque<std::unique_ptr<Job>> jobs_;   // for pump()
     std::deque<std::unique_ptr<Out>> outbox_; // for the link thread, in order
-    bool hasFrozen_ = false;      // render thread's copy is in gpu_; this one is for the form
     bool relayout_ = false;       // the link thread restarts the overlay once neither shown nor gated
     Size carried_;                // carriedSize()
     bool stageFailLogged_ = false;
