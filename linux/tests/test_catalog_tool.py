@@ -22,6 +22,7 @@ import unittest
 from collections import OrderedDict
 from pathlib import Path
 from typing import Dict, List
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 LINUX = HERE.parent
@@ -552,12 +553,16 @@ class CommittedCatalogTest(unittest.TestCase):
 # --- check rules --------------------------------------------------------------------------
 
 class CheckRulesTest(unittest.TestCase):
-    def check_with(self, firmware, info_mib=32, board=True, enforced=True) -> List[str]:
+    def check_with(self, firmware, info_mib=32, board=True, enforced=True, packs=(), **changes) -> List[str]:
         doc = json.loads((LINUX / "catalog" / "catalog.json").read_text(encoding="utf-8"))
         d = next(x for x in doc["devices"] if x["id"] == "anbernic-rg-arc-d")
         d["firmware"] = firmware
+        d["packs"] = [OrderedDict([("id", pid), ("name", pid), ("default", False), ("firmware", files)])
+                      for pid, files in packs]
+        d["level"] = "built"
         d["blockers"] = []
         d["installable"] = True
+        d.update(changes)
         if not board:
             d["boot"]["board_id"] = None
         fam = next(f for f in doc["families"] if f["family"] == "rk3566")
@@ -612,6 +617,43 @@ class CheckRulesTest(unittest.TestCase):
         self.assertIn("anbernic-rg-arc-d: rtl_bt/a.bin links to rtl_bt/b.bin, which is not on the card", p)
         self.assertEqual(self.check_with([self.entry("rtl_bt/a.bin", bytes=1, link_to="rtl_bt/b.bin"),
                                           self.entry("rtl_bt/b.bin", bytes=1)]), [])
+
+    def test_check_holds_a_packs_files_to_the_same_rules(self):
+        dev = [self.entry("brcm/a.bin", bytes=1)]
+
+        def pack(*files):
+            return self.check_with(dev, packs=[("usb-adapters", list(files))])
+        self.assertEqual(pack(self.entry("mt7601u.bin", bytes=1)), [])
+        for bad, want in ((self.entry("mt/a?.bin", bytes=1), "firmware path"),
+                          (self.entry("brcm/A.bin", bytes=1), "differ only by case"),
+                          (self.entry("brcm/a.bin", bytes=1), "is there twice"),
+                          (self.entry("rt*/*", unexpanded=True), "unexpanded pattern rt*/*"),
+                          (self.entry("brcm", bytes=1), "is a file and also the folder of brcm/a.bin")):
+            with self.subTest(path=bad["path"]):
+                p = pack(bad)
+                self.assertEqual(len(p), 1, p)
+                self.assertIn(want, p[0])
+
+    def test_check_refuses_a_path_given_twice(self):
+        p = self.check_with([self.entry("a.bin", bytes=1), self.entry("a.bin", bytes=1)])
+        self.assertEqual(p, ["anbernic-rg-arc-d: a.bin is there twice"])
+
+    def test_check_refuses_a_link_to_a_file_only_a_pack_has(self):
+        """The pack may be off: the link's target is then not on the card."""
+        link = self.entry("a.bin", bytes=1, link_to="b.bin")
+        p = self.check_with([link], packs=[("usb-adapters", [self.entry("b.bin", bytes=1)])])
+        self.assertEqual(p, ["anbernic-rg-arc-d: a.bin links to b.bin, which is not on the card"])
+        # the other way round is fine: the device's own files are always there
+        self.assertEqual(self.check_with([self.entry("b.bin", bytes=1)], packs=[("usb-adapters", [link])]), [])
+
+    def test_check_refuses_an_installable_device_no_build_was_reported_for(self):
+        fw = [self.entry("a.bin", bytes=1)]
+        for changes in ({"level": "none"}, {"level": "imported"}, {"status": "catalogued", "reason": "x"}):
+            with self.subTest(**changes):
+                p = self.check_with(fw, **changes)
+                self.assertTrue(any("no build of it was reported" in x for x in p), p)
+        p = self.check_with(fw, card={"layout": None, "min_bytes": 1, "recommended_bytes": 1})
+        self.assertIn("anbernic-rg-arc-d: installable with no card layout", p)
 
     def test_check_refuses_a_schema_breach(self):
         doc = json.loads((LINUX / "catalog" / "catalog.json").read_text(encoding="utf-8"))
@@ -755,6 +797,25 @@ class SyntheticTest(unittest.TestCase):
         with self.assertRaises(catalog.CatalogError) as cm:
             catalog.build(self.s.linux)
         self.assertIn("which catalog/components.json does not name", str(cm.exception))
+
+    def test_an_override_that_names_no_file_stops(self):
+        p = self.s.linux / "catalog" / "devices" / "tst-two.json"
+        o = json.loads(p.read_text(encoding="utf-8"))
+        for ch in ({"remove": ["aw88166_acf.bim"]}, {"scope": {"rtw89/*": "usb-adapters"}},
+                   {"replace": [fw_entry("gone.bin", {"kind": "rocknix", "path": "gone.bin"})]}):
+            with self.subTest(**ch):
+                o["firmware"] = ch
+                write_json(p, o)
+                with self.assertRaises(catalog.CatalogError) as cm:
+                    catalog.build(self.s.linux)
+                self.assertIn("which is not in the device's list", str(cm.exception))
+
+    def test_a_key_written_twice_stops(self):
+        p = self.s.linux / "catalog" / "devices" / "tst-two.json"
+        p.write_text('{"id": "tst-two", "wave": 1, "wave": 2}', encoding="utf-8")
+        with self.assertRaises(catalog.CatalogError) as cm:
+            catalog.build(self.s.linux)
+        self.assertIn("'wave' is there twice", str(cm.exception))
 
     def test_no_device_installable_until_its_family_enforces_the_board_check(self):
         fp = self.s.linux / "catalog" / "families.json"
@@ -1073,6 +1134,48 @@ class SyntheticTest(unittest.TestCase):
         with self.assertRaises(catalog.CatalogError) as cm:
             catalog.export(self.s.linux, lp, "https://example.invalid/x/", self.s.out)
         self.assertIn("lock again", str(cm.exception))
+
+    def test_export_refuses_a_layout_or_readme_changed_since_the_lock(self):
+        lp, _ = self.s.lock()
+        for rel in ("board/tst/genimage.cfg", catalog.README_TEMPLATE):
+            p = self.s.linux / rel
+            was = p.read_bytes()
+            p.write_bytes(was + b"\n")
+            with self.subTest(file=rel), self.assertRaises(catalog.CatalogError) as cm:
+                catalog.export(self.s.linux, lp, "https://example.invalid/x/", self.s.out)
+            self.assertIn("%s changed since the lock" % rel, str(cm.exception))
+            p.write_bytes(was)
+        catalog.export(self.s.linux, lp, "https://example.invalid/x/", self.s.out)
+
+    def test_a_partition_with_no_part_stops_the_lock(self):
+        """Left out, the installer would write a card with an empty partition."""
+        p = self.s.linux / "board" / "tst" / "genimage.cfg"
+        p.write_text(TST_CFG.replace('"data.ext4"', '"other.ext4"'), encoding="utf-8")
+        with self.assertRaises(catalog.CatalogError) as cm:
+            self.s.lock()
+        self.assertIn("the partition data holds other.ext4", str(cm.exception))
+        with self.assertRaises(catalog.CatalogError) as cm:
+            catalog.layout_doc(catalog.layout_info(self.s.linux, "board/tst/genimage.cfg"), "")
+        self.assertIn("the entry data has no part", str(cm.exception))
+
+    def test_games_start_after_the_last_region_whatever_the_order(self):
+        lay = catalog.layout_info(self.s.linux, "board/tst/genimage.cfg")
+        want = catalog.layout_doc(lay, "")["games_start"]
+        lay["partitions"].reverse()
+        self.assertEqual(catalog.layout_doc(lay, "")["games_start"], want)
+        next(p for p in lay["partitions"] if p["name"] == "root")["size"] = 3 * MIB
+        with self.assertRaises(catalog.CatalogError) as cm:
+            catalog.layout_doc(lay, "")
+        self.assertIn("root overlaps data", str(cm.exception))
+
+    def test_a_write_that_is_cut_short_leaves_the_old_file(self):
+        p = self.s.tmp / "old.json"
+        p.write_bytes(b"old")
+        with mock.patch.object(catalog.os, "replace", side_effect=OSError("cut")), self.assertRaises(OSError):
+            catalog.put_file(p, b"new")
+        self.assertEqual(p.read_bytes(), b"old")
+        catalog.put_file(p, b"new")
+        self.assertEqual(p.read_bytes(), b"new")
 
     def test_lock_refuses_a_catalog_with_no_installable_device(self):
         p = self.s.linux / "catalog" / "devices"
@@ -1497,7 +1600,7 @@ class OA62CatalogTest(unittest.TestCase):
                      declared_by=[], bytes=1000)
         big = fw_entry("big.bin", {"kind": "linux-firmware", "tag": LF, "path": "big.bin"}, declared_by=[],
                        bytes=40 * MIB, scope="pack")
-        d.update(firmware=[e], blockers=[], installable=True,
+        d.update(firmware=[e], blockers=[], installable=True, level="built",
                  packs=[{"id": "usb-adapters", "name": "x", "default": False, "firmware": [big]}])
         fam = next(f for f in doc["families"] if f["family"] == "rk3566")
         fam.update(info_mib=32, board_check_enforced=True)
@@ -1678,12 +1781,17 @@ class CardsSchemaTest(unittest.TestCase):
         bad = json.loads(json.dumps(doc))
         del bad["source_date_epoch"]
         self.assertTrue(catalog.devicejson.validate(bad, schema))
+        bad = json.loads(json.dumps(doc))
+        bad["min_installer"] = "0.1.0 or later"                   # a plain version only
+        self.assertTrue(catalog.devicejson.validate(bad, schema))
 
 
 class UrlsTest(unittest.TestCase):
     def test_urls_by_source(self):
         self.assertEqual(catalog.urls_for({"kind": "linux-firmware", "tag": LF, "path": "a/b.bin"}, COMMIT),
                          lf_url("a/b.bin"))
+        self.assertEqual(catalog.urls_for({"kind": "linux-firmware", "tag": LF, "path": "a/b #1,x.bin"}, COMMIT),
+                         lf_url("a/b%20%231,x.bin"))
         self.assertEqual(catalog.urls_for({"kind": "rocknix", "path": "projects/x"}, COMMIT),
                          ["https://raw.githubusercontent.com/ROCKNIX/distribution/%s/projects/x" % COMMIT])
         self.assertEqual(catalog.urls_for({"kind": "upstream", "package": "p", "repo": "https://github.com/o/r.git",
