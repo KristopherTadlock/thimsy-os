@@ -15672,21 +15672,22 @@ index 00000000000..043c4391e43
 +    return 0;
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoScraper.cpp b/frameworks/base/cmds/gammaos-nano/NanoScraper.cpp
-index f80b74c26f9..54e76bcc77e 100644
+index f80b74c26f9..08cd9758627 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoScraper.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoScraper.cpp
-@@ -13,8 +13,10 @@
+@@ -13,8 +13,11 @@
   */
  
  #include "NanoScraper.h"
 +#include "NanoScrapeQueue.h"   // isAndroidGamesIcon
++#include "NanoSharedFiles.h"
  #include "NanoJson.h"
  #include "NanoI18n.h"    // trDyn() runtime translation of hardcoded UI strings
 +#include "NanoScummvmList.h"
  
  #include <cctype>
  #include <cstdint>
-@@ -25,10 +27,16 @@
+@@ -25,10 +28,16 @@
  #include <vector>
  
  #include <fcntl.h>
@@ -15703,7 +15704,7 @@ index f80b74c26f9..54e76bcc77e 100644
  
  #include <log/log.h>
  
-@@ -39,6 +47,14 @@
+@@ -39,6 +48,14 @@
  namespace android {
  namespace nanoscraper {
  
@@ -15718,7 +15719,7 @@ index f80b74c26f9..54e76bcc77e 100644
  // ---------------------------------------------------------------------------
  // Small utilities
  // ---------------------------------------------------------------------------
-@@ -52,17 +68,6 @@ std::string cacheKey(const std::string& romPath) {
+@@ -52,17 +69,6 @@ std::string cacheKey(const std::string& romPath) {
      return std::string(buf);
  }
  
@@ -15736,7 +15737,7 @@ index f80b74c26f9..54e76bcc77e 100644
  
  static bool fileExistsNonEmpty(const std::string& path, off_t* sizeOut = nullptr) {
      struct stat st;
-@@ -105,28 +110,172 @@ static bool looksLikeImage(const std::string& path) {
+@@ -105,28 +111,172 @@ static bool looksLikeImage(const std::string& path) {
      return false;
  }
  
@@ -15897,7 +15898,7 @@ index f80b74c26f9..54e76bcc77e 100644
 +        if (k && v) full += std::string(i == 0 ? "?" : "&") + k + "=" + v;
 +        curl_free(k); curl_free(v);
 +    }
-+    const int fd = open(outPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666);
++    const int fd = nanoshared::createNew(outPath, 0666);
 +    if (fd < 0) return false;
 +    Transfer t{fd, &cancelled, tReporter && !tDownloading.empty(), uptimeMillis(), 0, maxBytes, 0};
 +    curl_easy_reset(h);   // options only: the open connections stay
@@ -15929,7 +15930,7 @@ index f80b74c26f9..54e76bcc77e 100644
      return fileExistsNonEmpty(outPath);
  }
  
-@@ -282,9 +431,17 @@ static const PlatRow kPlatforms[] = {
+@@ -282,9 +432,17 @@ static const PlatRow kPlatforms[] = {
      {"odyssey2",104,4927}, {"o2em",104,4927},
      {"channelf",80,-1},   // es-de has no TheGamesDB platform id for Channel F
      {"pico8",234,-1}, {"openbor",214,-1},   // game engines: ScreenScraper only
@@ -15948,7 +15949,7 @@ index f80b74c26f9..54e76bcc77e 100644
  };
  
  PlatformIds platformForSystem(const std::string& romDir,
-@@ -315,6 +472,61 @@ PlatformIds platformForSystem(const std::string& romDir,
+@@ -315,6 +473,61 @@ PlatformIds platformForSystem(const std::string& romDir,
      return out;
  }
  
@@ -16010,7 +16011,7 @@ index f80b74c26f9..54e76bcc77e 100644
  // ---------------------------------------------------------------------------
  // Region preference + media selection
  // ---------------------------------------------------------------------------
-@@ -338,6 +550,33 @@ static const off_t kHashMaxBytes = 128LL * 1024 * 1024;
+@@ -338,6 +551,33 @@ static const off_t kHashMaxBytes = 128LL * 1024 * 1024;
  // ---------------------------------------------------------------------------
  // ScreenScraper.fr
  // ---------------------------------------------------------------------------
@@ -16044,7 +16045,7 @@ index f80b74c26f9..54e76bcc77e 100644
  static ScrapeOutcome scrapeScreenScraper(const Credentials& cred,
                                           const std::string& romPath,
                                           const std::string& displayName,
-@@ -346,7 +585,9 @@ static ScrapeOutcome scrapeScreenScraper(const Credentials& cred,
+@@ -346,7 +586,9 @@ static ScrapeOutcome scrapeScreenScraper(const Credentials& cred,
                                           const std::string& cacheDir,
                                           const std::string& tmpTag,
                                           const std::string& queryName,
@@ -16055,7 +16056,7 @@ index f80b74c26f9..54e76bcc77e 100644
      ScrapeOutcome r;
      if (cred.ssDevId.empty() || cred.ssDevPw.empty()) {
          r.credMissing = true;
-@@ -354,44 +595,96 @@ static ScrapeOutcome scrapeScreenScraper(const Credentials& cred,
+@@ -354,44 +596,96 @@ static ScrapeOutcome scrapeScreenScraper(const Credentials& cred,
          return r;
      }
      const std::string key   = cacheKey(romPath);
@@ -16169,7 +16170,7 @@ index f80b74c26f9..54e76bcc77e 100644
  
      std::vector<std::string> regs = regionOrder(cred.region);
  
-@@ -477,35 +770,39 @@ static ScrapeOutcome scrapeScreenScraper(const Credentials& cred,
+@@ -477,35 +771,39 @@ static ScrapeOutcome scrapeScreenScraper(const Credentials& cred,
      htmlUnescape(r.synopsis); htmlUnescape(r.genre); htmlUnescape(r.players);
      htmlUnescape(r.developer); htmlUnescape(r.publisher); htmlUnescape(r.releaseDate);
  
@@ -16218,7 +16219,7 @@ index f80b74c26f9..54e76bcc77e 100644
          if (!looksLikeImage(tmp)) { unlink(tmp.c_str()); return false; }
          if (rename(tmp.c_str(), destFinal.c_str()) != 0) { unlink(tmp.c_str()); return false; }
          return true;
-@@ -514,16 +811,40 @@ static ScrapeOutcome scrapeScreenScraper(const Credentials& cred,
+@@ -514,16 +812,40 @@ static ScrapeOutcome scrapeScreenScraper(const Credentials& cred,
      if (wantBox) {
          // Cover = box-2D (es-de media_cover); 3D box is the fallback.
          std::string u = pick({"box-2D", "box-3D"});
@@ -16262,7 +16263,7 @@ index f80b74c26f9..54e76bcc77e 100644
      return r;
  }
  
-@@ -532,7 +853,7 @@ static ScrapeOutcome scrapeScreenScraper(const Credentials& cred,
+@@ -532,7 +854,7 @@ static ScrapeOutcome scrapeScreenScraper(const Credentials& cred,
  // records reference these by numeric id; the names live in three separate static
  // lists. We fetch them ONCE per scrape (the first TheGamesDB game), cache them in
  // a file-static, and free them when the worker finishes (freeTgdbResources, called
@@ -16271,7 +16272,7 @@ index f80b74c26f9..54e76bcc77e 100644
  // runs at a time, so no locking is needed. Nothing is held at idle.
  // ---------------------------------------------------------------------------
  namespace {
-@@ -544,12 +865,12 @@ TgdbResMaps gTgdbRes;
+@@ -544,12 +866,12 @@ TgdbResMaps gTgdbRes;
  
  // Fetch one resource endpoint (Genres/Developers/Publishers) and fold its
  // {idstr:{id,name}} object into id->name.
@@ -16287,7 +16288,7 @@ index f80b74c26f9..54e76bcc77e 100644
      std::string body = readFile(resp, 4 * 1024 * 1024);
      unlink(resp.c_str());
      njson::Value root;
-@@ -564,12 +885,12 @@ void loadTgdbResMap(const char* curl, const std::string& key, const char* endpoi
+@@ -564,12 +886,12 @@ void loadTgdbResMap(const char* curl, const std::string& key, const char* endpoi
      }
  }
  
@@ -16304,7 +16305,7 @@ index f80b74c26f9..54e76bcc77e 100644
  }
  
  // Map the first known id in a game's int-array field to its resource name.
-@@ -606,7 +927,9 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
+@@ -606,7 +928,9 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
                                        const std::string& cacheDir,
                                        const std::string& tmpTag,
                                        const std::string& queryName,
@@ -16315,7 +16316,7 @@ index f80b74c26f9..54e76bcc77e 100644
      ScrapeOutcome r;
      if (cred.tgdbKey.empty()) {
          r.credMissing = true;
-@@ -614,7 +937,7 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
+@@ -614,7 +938,7 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
          return r;
      }
      const std::string key   = cacheKey(romPath);
@@ -16324,7 +16325,7 @@ index f80b74c26f9..54e76bcc77e 100644
      // A user title override drives the name query (still cleaned of region/version
      // tags); otherwise the filename stem as before.
      const std::string qname = queryName.empty()
-@@ -629,7 +952,7 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
+@@ -629,7 +953,7 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
          {"name", qname},
      };
      if (plat.tgdb > 0) q.push_back({"filter[platform]", std::to_string(plat.tgdb)});
@@ -16333,7 +16334,7 @@ index f80b74c26f9..54e76bcc77e 100644
          r.networkFail = true; r.error = trDyn("TheGamesDB request failed"); return r;
      }
      std::string body = readFile(resp, 2 * 1024 * 1024);
-@@ -641,7 +964,12 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
+@@ -641,7 +965,12 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
  
      const njson::Value* data = root.find("data");
      const njson::Value* games = data ? data->find("games") : nullptr;
@@ -16347,7 +16348,7 @@ index f80b74c26f9..54e76bcc77e 100644
  
      int gameId = -1;
      // Prefer a game on the requested platform; otherwise the first result.
-@@ -662,12 +990,14 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
+@@ -662,12 +991,14 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
      r.rating = gsel->getString("rating");
      r.releaseDate = gsel->getString("release_date");
      if (r.releaseDate.size() > 10) r.releaseDate = r.releaseDate.substr(0, 10);
@@ -16363,7 +16364,7 @@ index f80b74c26f9..54e76bcc77e 100644
  
      // 2) Images -> boxart + fanart filenames. es-de fetches all image types and
      // filters client-side (no filter[type]) so screenshot/titlescreen remain as
-@@ -675,7 +1005,7 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
+@@ -675,7 +1006,7 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
      std::vector<std::pair<std::string, std::string>> q2 = {
          {"apikey", cred.tgdbKey}, {"games_id", std::to_string(gameId)},
      };
@@ -16372,7 +16373,7 @@ index f80b74c26f9..54e76bcc77e 100644
          r.networkFail = true; r.error = trDyn("TheGamesDB images request failed"); return r;
      }
      std::string body2 = readFile(resp, 2 * 1024 * 1024);
-@@ -698,6 +1028,7 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
+@@ -698,6 +1029,7 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
          if (byId && byId->isArray()) arr = byId;
          else if (!images->obj.empty() && images->obj[0].second.isArray()) arr = &images->obj[0].second;
      }
@@ -16380,7 +16381,7 @@ index f80b74c26f9..54e76bcc77e 100644
      if (base.empty() || !arr) { r.error = "No media"; return r; }
  
      auto findImg = [&](const char* type, const char* sidePref) -> std::string {
-@@ -712,11 +1043,12 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
+@@ -712,11 +1044,12 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
          return anyType;
      };
  
@@ -16395,7 +16396,7 @@ index f80b74c26f9..54e76bcc77e 100644
          if (!looksLikeImage(tmp)) { unlink(tmp.c_str()); return false; }
          if (rename(tmp.c_str(), destFinal.c_str()) != 0) { unlink(tmp.c_str()); return false; }
          return true;
-@@ -724,30 +1056,91 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
+@@ -724,30 +1057,91 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
  
      if (wantBox) {
          std::string u = findImg("boxart", "front");
@@ -17747,10 +17748,10 @@ index 00000000000..a57e0a10a3d
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp b/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp
 new file mode 100644
-index 00000000000..b53c8b1e73e
+index 00000000000..e8385391c53
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp
-@@ -0,0 +1,4404 @@
+@@ -0,0 +1,4393 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -17800,6 +17801,7 @@ index 00000000000..b53c8b1e73e
 +#include "NanoScrapeQueue.h"
 +#include "NanoSdAdopt.h"
 +#include "NanoSdMove.h"
++#include "NanoSharedFiles.h"
 +#include "NanoMenuUtils.h"
 +#include "NanoRaConfig.h"
 +#include "platform/seams/Apps.h"
@@ -18013,13 +18015,7 @@ index 00000000000..b53c8b1e73e
 +
 +static bool sdWriteFile(const std::string& path, const std::string& text) {
 +    sdMkdirs(path.substr(0, path.find_last_of('/')));
-+    const std::string tmp = path + ".nanotmp";
-+    const int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0664);
-+    if (fd < 0) return false;
-+    bool ok = write(fd, text.data(), text.size()) == (ssize_t)text.size();
-+    ok = close(fd) == 0 && ok;
-+    if (!ok || rename(tmp.c_str(), path.c_str()) != 0) { unlink(tmp.c_str()); return false; }
-+    return true;
++    return nanoshared::replaceFile(path, text, 0664, false, ".nanotmp");
 +}
 +
 +// An app has a process (its package name, or a :name process of it).
@@ -20414,13 +20410,7 @@ index 00000000000..b53c8b1e73e
 +// the old file or the new one, never part of it).
 +static bool sdWriteFileSync(const std::string& path, const std::string& text) {
 +    sdMkdirs(path.substr(0, path.find_last_of('/')));
-+    const std::string tmp = path + ".nanotmp";
-+    const int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0664);
-+    if (fd < 0) return false;
-+    bool ok = write(fd, text.data(), text.size()) == (ssize_t)text.size();
-+    ok = fsync(fd) == 0 && ok;
-+    ok = close(fd) == 0 && ok;
-+    if (!ok || rename(tmp.c_str(), path.c_str()) != 0) { unlink(tmp.c_str()); return false; }
++    if (!nanoshared::replaceFile(path, text, 0664, true, ".nanotmp")) return false;
 +    const int dfd = open(path.substr(0, path.find_last_of('/')).c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
 +    if (dfd >= 0) { fsync(dfd); close(dfd); }
 +    return true;
@@ -23321,6 +23311,250 @@ index 00000000000..aacd1e4b4b7
 +}  // namespace nanoshare
 +
 +#endif  // NANO_SHARE_CONFIG_H
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoSharedFiles.h b/frameworks/base/cmds/gammaos-nano/NanoSharedFiles.h
+new file mode 100644
+index 00000000000..8a6d5669dc2
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoSharedFiles.h
+@@ -0,0 +1,238 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// Files Nano writes, reads and moves in folders that other programs may write too: the games folder,
++// a chosen Boxart Folder, an ES-DE folder. Whoever can write there can leave a link under the name
++// Nano is about to use, or in a folder's place, so that Nano's own rights carry the write somewhere
++// else (ROOT-ORDERS-8). So here:
++//   - a new file is made under a temporary name that is removed first and never opened if it is there
++//     (O_EXCL), and takes the real name by a rename, which replaces a link and does not follow it;
++//   - a folder reached through a link is used, as Move to SD card leaves links on purpose, unless the
++//     link leads into Nano's and the system's own places (privateRoots) and the path did not say so.
++//     The folder is held open, so what was checked is what is written;
++//   - only a regular file is read, and none of Nano's own through somebody's link.
++// The private places are Linux's; on Android no path is under them and only the first rule acts.
++#pragma once
++
++#include <errno.h>
++#include <fcntl.h>
++#include <limits.h>
++#include <stddef.h>
++#include <stdio.h>
++#include <string.h>
++#include <sys/stat.h>
++#include <unistd.h>
++
++#include <string>
++#include <vector>
++
++namespace nanoshared {
++
++// The settings store, the run folder with root's orders, and every service's socket.
++inline std::vector<std::string>& privateRoots() {   // tests add their own
++    static std::vector<std::string> roots = {"/run", "/storage/.config/thimsy"};
++    return roots;
++}
++
++inline bool isUnder(const std::string& path, const std::string& root) {
++    return path.compare(0, root.size(), root) == 0 && (path.size() == root.size() || path[root.size()] == '/');
++}
++
++inline bool isPrivate(const std::string& path) {
++    for (const std::string& r : privateRoots()) {
++        if (isUnder(path, r)) return true;
++    }
++    return false;
++}
++
++// Whether a path that was asked for may lead to `real`. /data is Nano's own tree (a link into the
++// settings folder on Linux), but for internal storage's place in it.
++inline bool mayLeadTo(const std::string& asked, const std::string& real) {
++    if (!isPrivate(real)) return true;
++    if (asked.find("/../") != std::string::npos) return false;
++    return isPrivate(asked) || (isUnder(asked, "/data") && !isUnder(asked, "/data/media"));
++}
++
++// Where an open descriptor really is; "" when the kernel does not say.
++inline std::string realPathOf(int fd) {
++    char name[32], buf[PATH_MAX];
++    snprintf(name, sizeof name, "/proc/self/fd/%d", fd);
++    const ssize_t n = readlink(name, buf, sizeof buf);
++    return n <= 0 || static_cast<size_t>(n) >= sizeof buf ? std::string() : std::string(buf, static_cast<size_t>(n));
++}
++
++inline bool checkOpened(const std::string& asked, int* fd) {
++    const std::string real = realPathOf(*fd);
++    if (!real.empty() && mayLeadTo(asked, real)) return true;
++    close(*fd);
++    *fd = -1;
++    errno = ELOOP;
++    return false;
++}
++
++// The folder, to use its names through (O_PATH). -1 with errno; ELOOP: a link leads out of bounds.
++inline int openFolder(const std::string& dir) {
++    int fd = open(dir.c_str(), O_PATH | O_DIRECTORY | O_CLOEXEC);
++    if (fd >= 0) checkOpened(dir, &fd);
++    return fd;
++}
++
++// A regular file to read. -1 with errno; ELOOP as above, EINVAL: something else (a FIFO, a folder).
++inline int openRead(const std::string& path) {
++    int fd = open(path.c_str(), O_RDONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
++    if (fd < 0) return -1;
++    struct stat st;
++    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
++        close(fd);
++        errno = EINVAL;
++        return -1;
++    }
++    checkOpened(path, &fd);
++    return fd;
++}
++
++inline std::string folderOf(const std::string& path) {
++    const size_t slash = path.find_last_of('/');
++    return slash == std::string::npos ? "." : slash == 0 ? "/" : path.substr(0, slash);
++}
++inline std::string nameOf(const std::string& path) { return path.substr(path.find_last_of('/') + 1); }
++
++// A new file under the name itself; what has the name now is removed first. -1 with errno.
++inline int createNew(const std::string& path, mode_t mode) {
++    const int dir = openFolder(folderOf(path));
++    if (dir < 0) return -1;
++    unlinkat(dir, nameOf(path).c_str(), 0);
++    const int fd = openat(dir, nameOf(path).c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode);
++    const int err = errno;
++    close(dir);
++    errno = err;
++    return fd;
++}
++
++// Whether what is written in this folder stays out of Nano's own places; false with errno.
++inline bool mayWriteIn(const std::string& dir) {
++    const int fd = openFolder(dir);
++    if (fd < 0) return false;
++    close(fd);
++    return true;
++}
++
++// A file that takes the place of `path` once it is whole. Until commit() the old one stays; without
++// it nothing is left behind.
++class NewFile {
++ public:
++    explicit NewFile(const std::string& path, mode_t mode = 0600, const std::string& suffix = ".tmp")
++        : name_(nameOf(path)), tmp_(name_ + suffix) {
++        if (name_.empty()) {
++            errno = EISDIR;
++            return;
++        }
++        dir_ = openFolder(folderOf(path));
++        if (dir_ < 0) return;
++        unlinkat(dir_, tmp_.c_str(), 0);   // an earlier try's, or whatever somebody left there
++        fd_ = openat(dir_, tmp_.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode);
++        made_ = fd_ >= 0;
++    }
++    ~NewFile() {
++        const int err = errno;
++        if (fd_ >= 0) close(fd_);
++        if (made_) unlinkat(dir_, tmp_.c_str(), 0);
++        if (dir_ >= 0) close(dir_);
++        errno = err;
++    }
++    NewFile(const NewFile&) = delete;
++    NewFile& operator=(const NewFile&) = delete;
++
++    bool ok() const { return fd_ >= 0; }
++    int fd() const { return fd_; }
++
++    bool write(const void* data, size_t size) {
++        const char* p = static_cast<const char*>(data);
++        while (size > 0) {
++            const ssize_t n = ::write(fd_, p, size);
++            if (n < 0 && errno == EINTR) continue;
++            if (n <= 0) return false;
++            p += n;
++            size -= static_cast<size_t>(n);
++        }
++        return true;
++    }
++    bool write(const std::string& text) { return write(text.data(), text.size()); }
++
++    // sync: on the disk before it takes the name.
++    bool commit(bool sync) {
++        if (fd_ < 0) return false;
++        bool good = !sync || fsync(fd_) == 0;
++        good = close(fd_) == 0 && good;
++        fd_ = -1;
++        if (!good || renameat(dir_, tmp_.c_str(), dir_, name_.c_str()) != 0) return false;
++        made_ = false;
++        return true;
++    }
++
++ private:
++    std::string name_, tmp_;
++    int dir_ = -1;
++    int fd_ = -1;
++    bool made_ = false;
++};
++
++// The whole text as `path`. The folder must be there.
++inline bool replaceFile(const std::string& path, const std::string& text, mode_t mode, bool sync,
++                        const std::string& suffix = ".tmp") {
++    NewFile f(path, mode, suffix);
++    return f.ok() && f.write(text) && f.commit(sync);
++}
++
++inline bool copyFile(const std::string& src, const std::string& dst, mode_t mode = 0600) {
++    const int in = openRead(src);
++    if (in < 0) return false;
++    NewFile out(dst, mode);
++    bool good = out.ok();
++    std::vector<char> buf(128 * 1024);
++    while (good) {
++        const ssize_t n = read(in, buf.data(), buf.size());
++        if (n < 0 && errno == EINTR) continue;
++        if (n < 0) good = false;
++        if (n <= 0) break;
++        good = out.write(buf.data(), static_cast<size_t>(n));
++    }
++    close(in);
++    return good && out.commit(true);
++}
++
++// A rename on one file system, else a copy; the source stays whole on any failure.
++inline bool moveFile(const std::string& src, const std::string& dst) {
++    const int from = openFolder(folderOf(src));
++    if (from < 0) return false;
++    const int to = openFolder(folderOf(dst));
++    if (to < 0) {
++        close(from);
++        return false;
++    }
++    bool good = renameat(from, nameOf(src).c_str(), to, nameOf(dst).c_str()) == 0;
++    if (!good && errno == EXDEV) {
++        good = copyFile(src, dst);
++        if (good) unlinkat(from, nameOf(src).c_str(), 0);
++    }
++    const int err = errno;
++    close(from);
++    close(to);
++    errno = err;
++    return good;
++}
++
++}  // namespace nanoshared
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSliderHud.h b/frameworks/base/cmds/gammaos-nano/NanoSliderHud.h
 index f5ca32a9296..29b530b38ed 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoSliderHud.h

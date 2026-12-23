@@ -58,6 +58,13 @@ class TestUsersTable(unittest.TestCase):
             for never in ("nano", "root", "uinput", "disk", "shadow"):
                 self.assertNotIn(never, groups)
 
+    def test_syncthing_is_neither_nano_nor_a_launch(self) -> None:
+        # ROOT-ORDERS-9: any program on the device can steer the daemon through its page.
+        f = [r for r in rows() if r[0] == "syncthing"]
+        self.assertEqual(len(f), 1)
+        self.assertEqual(f[0][1:8], ["1004", "syncthing", "1004", "*", "-", "/bin/false", "-"])
+        self.assertEqual((ids()["UID_SYNCTHING"], ids()["GID_SYNCTHING"]), (1004, 1004))
+
     def test_library_is_a_group_without_members(self) -> None:
         g = [f for f in rows() if f[0] == "-" and f[2] == "library"]
         self.assertEqual([(f[1], f[3]) for f in g], [("-1", "1003")])

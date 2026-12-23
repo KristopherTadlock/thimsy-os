@@ -31,6 +31,7 @@ constexpr const char* kStorageDir = "/storage";
 // Nano's config folder (S00base's THIMSY_CONFIG), covered in every launch.
 constexpr const char* kConfigFolder = "/storage/.config/thimsy";
 constexpr const char* kUserEmulatorFolder = "/storage/.config/thimsy/emulators";
+constexpr const char* kSyncthingHome = "/storage/.config/thimsy/syncthing";
 constexpr const char* kInternalStorage = "/storage/emulated/0";
 // The launch users' own /tmp folders: <kLaunchTmpRoot>/<uid>, bound over /tmp. One for each user, not
 // for each launch: a kept game and a switch go on sharing it.
@@ -58,6 +59,8 @@ struct LaunchViewPlan {
     gid_t gid = 0;
     std::vector<LaunchView> views;   // in the order they are mounted: a parent before its children
     std::string emulatorId;          // the launch's own user definition, whose folder it may use; "" for none
+    std::string home;                // a folder directly in kConfigFolder that the cover shows; "" for none
+    bool noexec = false;             // no program runs from any view
 };
 
 // The standalone emulators' and RetroArch's config folders (S00base's first_boot_tree makes the same
@@ -68,6 +71,10 @@ const std::vector<std::string>& emulatorConfigFolders();
 // kUserEmulatorFolder), so its program folder there is opened to it. False for an unknown kind.
 bool planLaunchViews(const std::string& kind, const std::string& definition, bool userDefinition,
                      LaunchViewPlan* plan);
+
+// The Syncthing daemon's (ROOT-ORDERS-9): what it syncs (internal storage, the ports, the emulators'
+// saves in .local, the drives) and its own home, as its own user. No program runs from any of it.
+LaunchViewPlan planSyncthingViews();
 
 // One line of an id map: the id on the disk, and the id the launch sees it as.
 struct IdLine {

@@ -683,9 +683,10 @@ So nothing Nano launches is in it, nor runs as `nano`:
 
 | Runs as | What | Groups |
 |---|---|---|
-| `nano` (1000) | Nano, its overlay, the rescue screen, the stage, the scraper, the shader compiler, Syncthing, File Transfer, the share helpers | `video`, `render`, `input`, `audio`, `library` |
+| `nano` (1000) | Nano, its overlay, the rescue screen, the stage, the scraper, the shader compiler, File Transfer, the share helpers | `video`, `render`, `input`, `audio`, `library` |
 | `game` (1001) | RetroArch, the standalone emulators, the ports (`kind` `retroarch`, `standalone`, `port`) | the same, and `uinput` for a port (OA-45) |
 | `app` (1002) | Nano's Apps (`kind` `app`) | the same as an emulator's |
+| `syncthing` (1004) | the Syncthing daemon, which any program can steer through its page (ROOT-ORDERS-9) | `library` |
 
 The kind is the definition's, never the file's alone (step 1). All have `no_new_privs` and no
 capability. A launch whose user cannot be taken, or whose views (below) cannot be made, is refused:
@@ -1413,7 +1414,7 @@ the documented paths and keys and shares no code with Nano (I5).
   and the module starts it again after 1 s, as init does on Android), nice
   10, best-effort I/O at the lowest level, `oom_score_adj` 300. Output to
   `/run/thimsy/log/syncthing.log`, cut back to nothing when it passes 1 MiB (looked at every 10
-  minutes while it runs). The home is made mode 0700 and the daemon's user's before each start, on the
+  minutes while it runs). The home is made mode 0700 and nano's before each start, on the
   folder's own descriptor: `/storage/.config/thimsy` lets nano replace a name it owns, so a link
   where the home was is refused and the daemon is not started (the problem is published). Nothing
   below the home is changed by the session; a home that root's daemon of an earlier image filled is
@@ -1423,16 +1424,22 @@ the documented paths and keys and shares no code with Nano (I5).
   read-only at `/run/thimsy/syncthing/pack` (autoclear: the loop device goes with the namespace),
   covers `/storage/.config` with an empty read-only tmpfs that shows only the home and the time zone
   file, covers `/run/thimsy` the same way showing only the pack (and `resolv.conf` if it lived
-  there), and makes `/storage/thimsy` read-only. Uid 0 without capabilities still owns root's
-  files, so it also covers `/dev` with an empty read-only tmpfs that shows only `null`, `zero`,
-  `full`, `random` and `urandom` (no disks, no loop control), binds `/sys` over itself read-only and
-  not recursively (configfs, the cgroup tree and debugfs below it are hidden), and makes
-  `/proc/sys`, `/proc/sysrq-trigger`, `/proc/irq` and `/proc/bus` read-only, as a container runtime
-  does. Then it becomes nano (1000:1000; `kRunAsNano`, on since OA-27's switch, W40-D14c; the home
-  is nano's already). With `kRunAsNano` off it would drop every capability (bounding set
-  too), lock `SECBIT_NOROOT` and set `no_new_privs`, still able to signal root's processes and talk
-  as root to services that trust uid 0; running as nano removes that. A failure
-  there exits 126 before the program runs; the reason is in the log.
+  there), and makes `/storage/thimsy` read-only. It also covers `/dev` with an empty read-only tmpfs
+  that shows only `null`, `zero`, `full`, `random` and `urandom` (no disks, no loop control), binds
+  `/sys` over itself read-only and not recursively (configfs, the cgroup tree and debugfs below it are
+  hidden), and makes `/proc/sys`, `/proc/sysrq-trigger`, `/proc/irq` and `/proc/bus` read-only, as a
+  container runtime does. A failure there exits 126 before the program runs; the reason is in the log.
+- **Its user and its files** (ROOT-ORDERS-9): `syncthing` (1004:1004), with group `library`,
+  `no_new_privs` and no capability. The daemon's page has no password on the device, so it may do no
+  more than a game may. It gets views as a launch does (`core/LaunchViews.h` `planSyncthingViews`),
+  in which `nano`'s files are its own: `/storage/emulated/0`, `/storage/ports`, `/storage/.local`
+  without the browser's folder, each drive, and its home; `/storage/.cache` is hidden and `/tmp` is its
+  own. On the disk everything stays `nano`'s, which is how Nano reads `config.xml`. All of it is
+  `noexec`, and `/bin`, `/sbin`, `/usr/bin`, `/usr/sbin` and `/usr/libexec` are empty in its namespace,
+  so a Syncthing setting that names a command (an external versioner) runs nothing.
+- **A drive put in while it runs** appears in its namespace by itself, but with the plain mount. When
+  `sys.thimsy.volumes.serial` moves and a drive is there that the daemon has no view of, the module
+  restarts it 3 s after the last change.
 - **Supervision:** a daemon that ends while switched on is started again after 2 s, 5 s, 10 s, 30 s,
   then every 60 s (back to 2 s after a run of a minute or more); after 1 s when it ended with 0 or 3
   (its own shutdown or restart). Switching off or a restart sends SIGTERM to its group, and SIGKILL
@@ -1440,7 +1447,7 @@ the documented paths and keys and shares no code with Nano (I5).
   daemon an earlier one left (SIGTERM, SIGKILL after 10 s) before it starts its own. When the session
   stops, the daemon is sent SIGTERM and its pid file kept.
 - **Timers:** none while it is off; while it runs, the log check every 10 minutes; while stopping, the
-  SIGKILL deadline; while waiting to start again, the back-off.
+  SIGKILL deadline; after a new drive, the restart's 3 s; while waiting to start again, the back-off.
 - **Fake hardware:** the tool directory's `syncthing` with the same arguments, under the root
   (`--home=<root>/storage/.config/thimsy/syncthing`), with no namespace and no change of user; the
   pack file under the root still decides whether it starts. The E2E's `Syncthing`,
@@ -1503,7 +1510,7 @@ time; this covers a Nano restarted mid-compile.
 - Killed after 60 s (`cgroup.kill`, its processes and its process group).
 - nice 10, idle I/O, `oom_score_adj` 500, and `SCHED_IDLE` whenever a game runs (at the start, then
   every second, every thread).
-- As Nano's user, as Syncthing (`io/Privileges.h`, shared by both): uid 0 with every capability
+- As Nano's user (`io/Privileges.h`): uid 0 with every capability
   dropped, `SECBIT_NOROOT` and `no_new_privs` until OA-27's switch, then nano (1000:1000), with
   `/run/thimsy/shaderc` given to nano. The child joins the cgroup as root, then drops, then opens the
   stderr file (with `O_NOFOLLOW`, as Nano's user), so a link left in the folder gains nothing.

@@ -23,8 +23,12 @@
 # view of /storage and of the drives in which nano's files are the launch's
 # own (core/LaunchViews.h).
 #
+# syncthing (1004): the Syncthing daemon (ROOT-ORDERS-9). Its settings page
+# answers every program on the device, so what it can be made to do must stop
+# short of the config store: no device group, and never group nano.
+#
 # library (gid 1003) has no member in this table: thimsy-session gives it to
-# Nano, to the games and to the apps, for what they share and no view can map
+# Nano, to the games, the apps and Syncthing, for what they share and no view can map
 # (network shares, a FAT card put in during a game).
 #
 # The ids are fixed and also in libthimsy's thimsy/users.h
@@ -55,3 +59,4 @@ nano 1000 nano 1000 * - /bin/false video,render,input,audio Thimsy menu (Nano)
 game 1001 game 1001 * - /bin/false video,render,input,audio Games (ROOT-ORDERS-1)
 app 1002 app 1002 * - /bin/false video,render,input,audio Apps (ROOT-ORDERS-1)
 - -1 library 1003 * - - - games library shared by nano, game and app
+syncthing 1004 syncthing 1004 * - /bin/false - Syncthing daemon (ROOT-ORDERS-9)

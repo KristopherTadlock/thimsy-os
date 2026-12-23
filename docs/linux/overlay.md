@@ -37,7 +37,7 @@ What stays from the Stage design: the session's launch path and per-launch cgrou
               │       ├── child: nano --overlay (parked): EGL on the render node; no KMS, no Wayland
               │       │          serves /run/thimsy/overlay.sock: menu buffers as dmabufs; show, hide, frame, release, pause, heartbeat
               │       └── /run/thimsy/stage.sock  (close, pause, resume, RetroArch commands, heartbeat, status)
-              └──> the game  (user nano; DRM master as in D4; + uinput for ports only, OA-45), forked at the stage's request
+              └──> the game  (user game, or app for Nano's Apps: ROOT-ORDERS-1; DRM master as in D4; + uinput for ports only, OA-45), forked at the stage's request
                       renders already rotated to the panel, in its own final pass; flips its own frames
                       libthimsy-plane inside it (linked into Thimsy's SDL2, SDL3 and RetroArch; LD_PRELOAD for others):
                         menu hidden: every flip passes through untouched

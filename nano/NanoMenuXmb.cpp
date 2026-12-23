@@ -58,6 +58,7 @@
 #include "NanoSystemsHeal.h"
 #include "NanoBiosUtil.h"
 #include "NanoScummvmList.h"
+#include "NanoSharedFiles.h"
 #include "platform/seams/Apps.h"            // plainAppIntentFile (SYNC54 slice 2)
 #include "platform/seams/EmulatorPaths.h"   // ScummVM's list, content extensions (CU-EMU-DEFS)
 #include "NanoDigest.h"   // MD5 on EVP (OpenSSL 3 deprecates MD5_*)
@@ -1351,12 +1352,8 @@ void NanoMenu::esdeStoreSaveSystems() {
         mine = esdeSystemsJson(std::string());
     }
     if (push && card != mine) {
-        const std::string tmp = path + ".nanotmp";
         mkdir((esdeDataDir() + "/nano").c_str(), 0775);
-        FILE* f = fopen(tmp.c_str(), "we");
-        const bool ok = f && fwrite(mine.data(), 1, mine.size(), f) == mine.size() && fflush(f) == 0 && fsync(fileno(f)) == 0;
-        if (f) fclose(f);
-        if (!ok || rename(tmp.c_str(), path.c_str()) != 0) { unlink(tmp.c_str()); ALOGW("esde: writing %s failed", path.c_str()); push = false; }
+        if (!nanoshared::replaceFile(path, mine, 0666, true, ".nanotmp")) { ALOGW("esde: writing %s failed", path.c_str()); push = false; }
         else esdeNoteWrite(path);
     }
     if (push) esdeSetSyncedHash(esdeTextHash(mine));

@@ -107,6 +107,8 @@ class PreparedViews {
     std::vector<Tree> views;        // in order
     int emulatorFd = -1;            // the user definition's own folder; -1 for none
     std::string emulatorId;
+    int homeFd = -1;                // the plan's home; -1 for none
+    std::string home;
     std::string zone;               // the time zone link's target
     int tmpFd = -1;                 // the user's /tmp
     int busIdFd = -1;               // /tmp/dbus; -1 when the image runs no bus

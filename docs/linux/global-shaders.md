@@ -28,7 +28,7 @@ The rules every reader of the shader keys follows are no longer written per prog
 ## 1. The design in one page
 
 ```
- the game (user nano, DRM master, D4)         renders its frame, already rotated to the panel, into its own buffer
+ the game (user game or app, ROOT-ORDERS-1; DRM master, D4)         renders its frame, already rotated to the panel, into its own buffer
    │ eglSwapBuffers, then drmModePageFlip(fb_game)
    ▼
  libthimsy-plane (inside the game)

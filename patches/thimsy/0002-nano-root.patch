@@ -3811,13 +3811,14 @@ index 00000000000..4e733e92e77
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoArchive.cpp b/frameworks/base/cmds/gammaos-nano/NanoArchive.cpp
 new file mode 100644
-index 00000000000..04cb79644d7
+index 00000000000..bfe202b85c2
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoArchive.cpp
-@@ -0,0 +1,1000 @@
+@@ -0,0 +1,1006 @@
 +#define LOG_TAG "NanoArchive"
 +
 +#include "NanoArchive.h"
++#include "NanoSharedFiles.h"
 +
 +#include <dirent.h>
 +#include <errno.h>
@@ -4594,6 +4595,11 @@ index 00000000000..04cb79644d7
 +    if (res.needBytes > k7zBlockCap) { res.err = Err::BlockTooBig; return res; }
 +    res.needBytes = 0;
 +
++    if (!nanoshared::mayWriteIn(newFolder ? parentOf(dest) : dest)) {   // a link into Nano's own places
++        res.err = Err::Write;
++        res.detail = dest + ": " + strerror(errno);
++        return res;
++    }
 +    unique_fd root;
 +    if (!newFolder) {
 +        root.reset(open(dest.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
@@ -9769,10 +9775,10 @@ index 00000000000..222dc5c1d6a
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.cpp b/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.cpp
 new file mode 100644
-index 00000000000..80e4d7e8639
+index 00000000000..4a374b84332
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.cpp
-@@ -0,0 +1,1492 @@
+@@ -0,0 +1,1489 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -9800,6 +9806,7 @@ index 00000000000..80e4d7e8639
 +#include "NanoAppFiles.h"
 +#include "NanoI18n.h"
 +#include "NanoJson.h"
++#include "NanoSharedFiles.h"
 +
 +#include <dirent.h>
 +#include <errno.h>
@@ -11220,11 +11227,7 @@ index 00000000000..80e4d7e8639
 +        const std::string text = njson::serialize(root, true);
 +        if (!list.arr.empty() && text != njson::serialize(manifest, true)) {
 +            mkdir((R + L.manifestDir).c_str(), 0770);
-+            const std::string tmp = manifestPath + ".tmp";
-+            const int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0660);
-+            bool ok = fd >= 0 && write(fd, text.data(), text.size()) == (ssize_t)text.size() && fsync(fd) == 0;
-+            if (fd >= 0) ok = close(fd) == 0 && ok;
-+            if (!ok || rename(tmp.c_str(), manifestPath.c_str()) != 0) { unlink(tmp.c_str()); ALOGW("bios: the manifest could not be written"); }
++            if (!nanoshared::replaceFile(manifestPath, text, 0660, true)) ALOGW("bios: the manifest could not be written");
 +        }
 +    }
 +
@@ -38369,10 +38372,10 @@ index 00000000000..1039fcc3b63
 +    "%EMULATOR_RETROARCH% %EXTRA_CONFIGFILE%=%EXTERNALDATA%/Android/data/%ANDROIDPACKAGE%/files/retroarch.cfg %EXTRA_LIBRETRO%=%INTERNALDATA%/%ANDROIDPACKAGE%/cores/{core}_libretro_android.so %EXTRA_ROM%=%ROM%";
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEsdeStore.cpp b/frameworks/base/cmds/gammaos-nano/NanoEsdeStore.cpp
 new file mode 100644
-index 00000000000..03471139d9e
+index 00000000000..378b258a387
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEsdeStore.cpp
-@@ -0,0 +1,2206 @@
+@@ -0,0 +1,2197 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -38421,6 +38424,7 @@ index 00000000000..03471139d9e
 +#include "NanoI18n.h"
 +#include "NanoJson.h"
 +#include "NanoPlatform.h"
++#include "NanoSharedFiles.h"
 +#include "NanoSystemsHeal.h"
 +#include "platform/seams/StorePaths.h"
 +#include "NanoLaunch.h"
@@ -38478,17 +38482,7 @@ index 00000000000..03471139d9e
 +        for (size_t i = under.size() + 1; i <= parent.size(); i++)
 +            if (i == parent.size() || parent[i] == '/') ::mkdir(parent.substr(0, i).c_str(), 0775);
 +    }
-+    const std::string tmp = path + ".nanotmp";
-+    const int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0664);
-+    if (fd < 0) return false;
-+    bool ok = write(fd, text.data(), text.size()) == (ssize_t)text.size();
-+    ok = fsync(fd) == 0 && ok;
-+    ok = close(fd) == 0 && ok;
-+    if (!ok || rename(tmp.c_str(), path.c_str()) != 0) {
-+        unlink(tmp.c_str());
-+        return false;
-+    }
-+    return true;
++    return nanoshared::replaceFile(path, text, 0664, true, ".nanotmp");
 +}
 +
 +static bool esdeReadFile(const std::string& path, std::string* out) {
@@ -41639,10 +41633,10 @@ index 00000000000..7725be825a6
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoFileJob.cpp b/frameworks/base/cmds/gammaos-nano/NanoFileJob.cpp
 new file mode 100644
-index 00000000000..27e679ef786
+index 00000000000..096dee11cd2
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoFileJob.cpp
-@@ -0,0 +1,1169 @@
+@@ -0,0 +1,1171 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -41664,6 +41658,7 @@ index 00000000000..27e679ef786
 +#include "NanoFileJob.h"
 +#include "NanoAppFiles.h"
 +#include "NanoI18n.h"
++#include "NanoSharedFiles.h"
 +
 +#include <dirent.h>
 +#include <errno.h>
@@ -41954,6 +41949,7 @@ index 00000000000..27e679ef786
 +    if (fstat(in, &sst) != 0) return false;
 +    const std::string target = mode == COPY_EXCL_DIRECT ? dst : dst + ".nanocopy";
 +    const int oflags = O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, perm = mode == COPY_EXCL_DIRECT ? 0644 : 0664;
++    if (!nanoshared::mayWriteIn(nanoshared::folderOf(target))) return false;   // a link into Nano's own places
 +    int out = open(target.c_str(), oflags, perm);
 +    if (out < 0 && errno == EEXIST && mode != COPY_EXCL_DIRECT) {   // an earlier copy's, cut short
 +        unlink(target.c_str());

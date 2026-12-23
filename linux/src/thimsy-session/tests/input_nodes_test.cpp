@@ -83,15 +83,20 @@ TEST(InputNodes, APortsDeviceIsThePortsAlone) {
     InputNodes n;
     n.setPortRuns(true);
     n.update({virt("event8", "input8")}, kNow, false);
-    // Not open to anybody while padd's list may still name it.
-    EXPECT_EQ(n.use("event8"), NodeUse::Later);
+    // While padd's list may still name it: the port reads it at once (a game that looks for keyboards
+    // once, as it starts, must find gptokeyb's), and nobody writes it.
+    EXPECT_EQ(n.use("event8"), NodeUse::Unsure);
+    NodeAction early = acted(NodeUse::Unsure);
+    EXPECT_EQ(early.gid, 106u);
+    EXPECT_EQ(early.mode, 0640u);
+    early = acted(NodeUse::Unsure, 0);
+    EXPECT_EQ(early.gid, 0u);
+    EXPECT_EQ(early.mode, 0600u);
     EXPECT_EQ(n.nextDeadline(), kNow + InputNodes::kListWaitMs);
-    NodeAction a{"input/event8", 0, 104, 0640};
-    EXPECT_FALSE(InputNodes::actionFor(NodeUse::Later, 106, &a));
     n.update({virt("event8", "input8")}, kNow + InputNodes::kListWaitMs, false);
     EXPECT_EQ(n.use("event8"), NodeUse::Foreign);
     EXPECT_EQ(n.nextDeadline(), kNever);
-    a = acted(NodeUse::Foreign);
+    NodeAction a = acted(NodeUse::Foreign);
     EXPECT_EQ(a.gid, 106u);   // group uinput, which Nano is not in
     EXPECT_EQ(a.mode, 0660u);
     // An image with no such group: root's own.
@@ -104,7 +109,7 @@ TEST(InputNodes, APadConnectedDuringAPortIsPaddsOnceListed) {
     InputNodes n;
     n.setPortRuns(true);
     n.update({virt("event8", "input8")}, kNow, false);
-    EXPECT_EQ(n.use("event8"), NodeUse::Later);
+    EXPECT_EQ(n.use("event8"), NodeUse::Unsure);
     n.setListed({{"input8", DeviceKind::Pad}});
     n.update({virt("event8", "input8")}, kNow + 3, false);
     EXPECT_EQ(n.use("event8"), NodeUse::Pad);
@@ -123,6 +128,9 @@ TEST(InputNodes, AHeadsetsButtonsAreReadUnlessAPortRuns) {
     // BlueZ makes the remote-control device through uinput as well.
     InputNodes n;
     n.update({virt("event9", "input9")}, kNow, false);
+    EXPECT_EQ(n.use("event9"), NodeUse::Later);   // no port: nobody's while padd may list it
+    NodeAction a{"input/event9", 0, 104, 0640};
+    EXPECT_FALSE(InputNodes::actionFor(NodeUse::Later, 106, &a));
     n.update({virt("event9", "input9")}, kNow + InputNodes::kListWaitMs, false);
     EXPECT_EQ(n.use("event9"), NodeUse::Read);
     // A port that starts later does not take it.

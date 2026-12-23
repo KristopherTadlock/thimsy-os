@@ -326,6 +326,11 @@ struct ParkedEntry {
 // sys.thimsy.launch.parked's value and parked.json's text (a JSON array, oldest first).
 std::string parkedKey(const std::vector<ParkedEntry>& entries);
 std::string parkedJson(const std::vector<ParkedEntry>& entries);
+// Whether the devices programs make are kept from Nano and the session: while a port lives, and from
+// then on for as long as any launched program does (a kept app, one that did not end). A port can hand
+// its open /dev/uinput to a program that runs beside it, so the port's end alone does not end it; once
+// no launched program is left, nobody holds one.
+bool guardsPortDevices(bool guarded, bool portLives, bool anyLives);
 // "resume:<n>" or "replace:<n>": the parked launch's number; 0 for anything else.
 int parkedArg(const std::string& arg, const char* verb);
 // "exited <pid> code <n>" or "exited <pid> signal <n>" from a waitpid status.

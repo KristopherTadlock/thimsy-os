@@ -67,6 +67,22 @@ bool planLaunchViews(const std::string& kind, const std::string& definition, boo
     return true;
 }
 
+LaunchViewPlan planSyncthingViews() {
+    LaunchViewPlan p;
+    p.uid = kSyncthingUid;
+    p.gid = kSyncthingGid;
+    p.home = kSyncthingHome;
+    p.noexec = true;
+    // As a game has them: the browser's sign-ins and every cache out of sight.
+    p.views = {{"/storage/.local", ViewAccess::ReadWrite, 0755},
+               {"/storage/.local/share", ViewAccess::ReadWrite, 0755},
+               {"/storage/.local/share/cog", ViewAccess::Hidden, 0700},
+               {"/storage/.cache", ViewAccess::Hidden, 0755},
+               {"/storage/ports", ViewAccess::ReadWrite, 0755},
+               {kInternalStorage, ViewAccess::ReadWrite, 0755}};
+    return p;
+}
+
 std::vector<IdLine> viewUidMap(const LaunchViewPlan& plan, unsigned ownerUid) {
     return {IdLine{ownerUid, static_cast<unsigned>(plan.uid)}};
 }

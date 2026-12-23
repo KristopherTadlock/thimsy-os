@@ -1238,6 +1238,13 @@ TEST_F(LaunchTest, TheSessionKnowsWhileAPortMayRun) {
     EXPECT_EQ(services.ports, (Told{{true, 1}, {false, 2}}));
 }
 
+TEST(LaunchPortDevices, GuardedUntilNoLaunchedProgramIsLeft) {
+    EXPECT_FALSE(launch::guardsPortDevices(false, false, true));   // no port has run: a game is no reason
+    EXPECT_TRUE(launch::guardsPortDevices(false, true, true));
+    EXPECT_TRUE(launch::guardsPortDevices(true, false, true));     // the port ended, a kept app lives
+    EXPECT_FALSE(launch::guardsPortDevices(true, false, false));
+}
+
 TEST_F(LaunchTest, NanoThatDoesNotExitDropsTheLaunch) {
     startHost();
     EXPECT_EQ(send("1:launch"), "");
@@ -2036,6 +2043,32 @@ TEST_F(KeepRunningTest, ASecondLaunchBesideAParkedOneAndThePowerOff) {
     stageRecvOn(b.end);
     services.endChild(b.stage, SIGTERM);
     EXPECT_EQ(services.ended, endedBefore + 1);
+}
+
+// A port can hand its open /dev/uinput to an app kept behind the home, whose device would then be
+// taken for the system's own the moment the port ended.
+TEST_F(KeepRunningTest, APortsDevicesStayGuardedWhileAKeptAppLives) {
+    startKeep();
+    const Run kept = run("1");
+    parkIt(kept);
+    ASSERT_EQ(key("sys.thimsy.launch.parked"), "1:org.ppsspp.ppsspp");
+    services.ports.clear();
+    writeAt(services.root() + "/run/thimsy/launch.json",
+            R"({"definition": "portmaster", "argv": ["/storage/roms/ports/Game.sh"], "cwd": "/storage/roms/ports"})");
+    const Run port = run("2");
+    ASSERT_GT(port.game, 0);
+    ASSERT_EQ(services.ports.size(), 1u);
+    EXPECT_TRUE(services.ports[0].first);
+    services.endChild(port.game, SIGTERM);
+    stageRecvOn(port.end);
+    services.endChild(port.stage, SIGTERM);
+    EXPECT_FALSE(isDir(cg("/launch-2")));
+    EXPECT_EQ(services.ports.size(), 1u);   // still guarded
+    services.endChild(kept.stage, SIGTERM);
+    services.reportKilled(kept.game);
+    EXPECT_FALSE(isDir(cg("/launch-1")));
+    ASSERT_EQ(services.ports.size(), 2u);
+    EXPECT_FALSE(services.ports[1].first);
 }
 
 TEST_F(KeepRunningTest, AParkedLaunchWhoseStageEndsIsReaped) {

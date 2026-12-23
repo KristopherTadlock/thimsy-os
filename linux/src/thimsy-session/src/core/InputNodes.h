@@ -18,7 +18,9 @@
 // A virtual device is padd's when padd's list says so (thimsy/input_devices.h). Any other one that
 // appears while a port's launch lives is taken for the port's: nothing tells a headset's remote
 // control buttons, which BlueZ makes the same way, from them, so those wait until the port has ended.
-// Outside a port's launch only root can make one, and it is read as any other device.
+// A port can hand its open /dev/uinput to a program that runs beside it, so "a port runs" lasts until
+// no launched program is left (modules/Launch.h guardsPortDevices). After that only root can make
+// one, and it is read as any other device.
 #pragma once
 
 #include <map>
@@ -39,6 +41,8 @@ enum class NodeUse {
     Pad,       // group input reads and writes
     Foreign,   // a port's: group uinput only, and not read by the session
     Later,     // a virtual device padd may be about to list: left root's own until then
+    Unsure,    // the same while a port runs: the port may read it at once, and nobody write it. A
+               // program that looks for keyboards once, as it starts, finds the port's
 };
 const char* toString(NodeUse u);
 

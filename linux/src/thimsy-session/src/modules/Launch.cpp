@@ -408,6 +408,8 @@ std::string parkedJson(const std::vector<ParkedEntry>& entries) {
     return json::write(list, opts) + "\n";
 }
 
+bool guardsPortDevices(bool guarded, bool portLives, bool anyLives) { return portLives || (guarded && anyLives); }
+
 int parkedArg(const std::string& arg, const char* verb) {
     const std::string prefix = std::string(verb) + ":";
     if (arg.compare(0, prefix.size(), prefix) != 0) return 0;
@@ -787,7 +789,7 @@ class LaunchModule : public Module {
     Then then_;
     std::vector<Active> parked_;   // oldest first
     bool portRuns_ = false;    // what updatePorts last told the session
-    std::vector<int> portStuck_;   // launches of a port that ended with a process still in the cgroup
+    std::vector<int> stuck_;   // launches that ended with a process still in the cgroup
     int card_ = -1;                // the card while this module is its master (a kept launch's lease is out)
     int psiFd_ = -1;               // the PSI trigger on /proc/pressure/memory; -1 without one
     Ms lastEvict_ = -kEvictGapMs;
@@ -805,7 +807,7 @@ bool LaunchModule::start(Context& ctx) {
     }
     cleanLeftovers(ctx);
     // Told even when nothing is left: the session took a launch it found at its start for a port's.
-    portRuns_ = !portStuck_.empty();
+    portRuns_ = !stuck_.empty();
     ctx.portRuns(portRuns_);
     // Keep Running (parity item 19): whether this image keeps apps behind the home, for padd's Back
     // hold, which must agree with the Quick Menu's Cap::KeepRunning (the same marker and cutoff).
@@ -840,7 +842,7 @@ void LaunchModule::cleanLeftovers(Context& ctx) {
             } else {
                 ctx.kmsg("launch-" + std::to_string(n) + " left by an earlier session could not be removed: " + err);
                 nextN_ = std::max(nextN_, n + 1);
-                portStuck_.push_back(n);   // what it ran is not known: as if a port did
+                stuck_.push_back(n);   // what it ran is not known: as if a port did
             }
         }
     }
@@ -921,20 +923,22 @@ void LaunchModule::dropCgroup(Context& ctx, const Active& a) {
     std::string err;
     if (tree_.removeLaunch(a.n, &err)) return;
     ctx.log("launch-" + std::to_string(a.n) + " stays: " + err);
-    if (a.ranPort) portStuck_.push_back(a.n);
+    stuck_.push_back(a.n);
 }
 
-// Whether a port's processes may live: the session then keeps devices they make from Nano and from
-// itself (core/InputNodes.h). Told before a port's first process and after its launch has gone.
+// Whether a port's processes may live, or a program it may have handed its /dev/uinput to: the
+// session then keeps devices they make from Nano and from itself (core/InputNodes.h). Told before a
+// port's first process and after the last program that ran beside it has gone.
 void LaunchModule::updatePorts(Context& ctx) {
-    portStuck_.erase(std::remove_if(portStuck_.begin(), portStuck_.end(),
+    stuck_.erase(std::remove_if(stuck_.begin(), stuck_.end(),
                                     [this](int n) {
                                         CgroupEvents ev;
                                         return !tree_.events(tree_.launchDir(n), &ev) || !ev.populated;
                                     }),
-                     portStuck_.end());
-    bool on = a_.ranPort || !portStuck_.empty();
-    for (const Active& p : parked_) on = on || p.ranPort;
+                     stuck_.end());
+    bool port = a_.ranPort;
+    for (const Active& p : parked_) port = port || p.ranPort;
+    const bool on = launch::guardsPortDevices(portRuns_, port, a_.n != 0 || !parked_.empty() || !stuck_.empty());
     if (on == portRuns_) return;
     portRuns_ = on;
     ctx.portRuns(on);

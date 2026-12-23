@@ -27,6 +27,9 @@ constexpr uid_t kGameUid = THIMSY_UID_GAME;
 constexpr gid_t kGameGid = THIMSY_GID_GAME;
 constexpr uid_t kAppUid = THIMSY_UID_APP;
 constexpr gid_t kAppGid = THIMSY_GID_APP;
+// The Syncthing daemon's (ROOT-ORDERS-9): neither Nano's nor a launch's.
+constexpr uid_t kSyncthingUid = THIMSY_UID_SYNCTHING;
+constexpr gid_t kSyncthingGid = THIMSY_GID_SYNCTHING;
 // The group Nano, the games and the apps share.
 constexpr gid_t kLibraryGid = THIMSY_GID_LIBRARY;
 constexpr const char* kLibraryName = "library";

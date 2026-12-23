@@ -50,7 +50,7 @@ def users() -> dict:
 class Orders(unittest.TestCase):
     def test_no_launched_user_is_in_the_stores_group(self):
         u = users()
-        for name in ("game", "app"):
+        for name in ("game", "app", "syncthing"):
             uid, gid, groups = u[name]
             self.assertNotIn(uid, (0, u["nano"][0]), name)
             self.assertNotIn(gid, (0, u["nano"][1]), name)
@@ -96,6 +96,14 @@ class Orders(unittest.TestCase):
         self.assertIn("chmod(path.c_str(), 0660);", text)
         self.assertIn('getgrnam("nano")', (LINUX / "src/thimsy-padd/src/main.cpp").read_text(encoding="utf-8"))
 
+    def test_the_syncthing_daemon_is_not_nano(self):
+        """Its page has no password, so whatever it may do a game may have it do (ROOT-ORDERS-9)."""
+        text = (SESSION / "modules/Syncthing.cpp").read_text(encoding="utf-8")
+        self.assertIn("dropToUser(daemonCreds(), &why)", text)
+        self.assertIn("c.uid = kSyncthingUid;", text)
+        self.assertIn("applyLaunchViews(views,", text)
+        self.assertNotIn("dropPrivileges(", text)
+
     def test_an_event_node_is_only_read(self):
         """The image's rule: group input reads. padd's pads are the session's exception."""
         conf = (OVERLAY / "etc/mdev.d/nano.conf").read_text(encoding="utf-8")
@@ -109,7 +117,7 @@ class GameSettings(unittest.TestCase):
     """The keys the programs inside a game read are the ones the GameStore module shows them
     (ROOT-ORDERS-3): a new key of theirs that it does not copy would read as unset in every game."""
 
-    READERS = ("libthimsy-plane/src", "libthimsy-audioroute/src", "thimsy-eq/src")
+    READERS = ("libthimsy-plane/src", "libthimsy-shade/src", "libthimsy-audioroute/src", "thimsy-eq/src")
     # The keyboard bridge's keys, which are files of its own folder (ROOT-ORDERS-4).
     ELSEWHERE = re.compile(r"sys\.gammaos\.nano\.osk_")
 

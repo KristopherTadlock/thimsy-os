@@ -25,6 +25,7 @@
 #include "NanoAppFiles.h"
 #include "NanoI18n.h"
 #include "NanoJson.h"
+#include "NanoSharedFiles.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -1445,11 +1446,7 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
         const std::string text = njson::serialize(root, true);
         if (!list.arr.empty() && text != njson::serialize(manifest, true)) {
             mkdir((R + L.manifestDir).c_str(), 0770);
-            const std::string tmp = manifestPath + ".tmp";
-            const int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0660);
-            bool ok = fd >= 0 && write(fd, text.data(), text.size()) == (ssize_t)text.size() && fsync(fd) == 0;
-            if (fd >= 0) ok = close(fd) == 0 && ok;
-            if (!ok || rename(tmp.c_str(), manifestPath.c_str()) != 0) { unlink(tmp.c_str()); ALOGW("bios: the manifest could not be written"); }
+            if (!nanoshared::replaceFile(manifestPath, text, 0660, true)) ALOGW("bios: the manifest could not be written");
         }
     }
 

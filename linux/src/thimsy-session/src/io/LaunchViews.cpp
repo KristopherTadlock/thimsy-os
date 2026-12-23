@@ -308,7 +308,7 @@ PreparedViews::~PreparedViews() {
     for (const Tree& t : drives) {
         if (t.fd >= 0) sys.closeFd(t.fd);
     }
-    for (int fd : {emulatorFd, tmpFd, busIdFd}) {
+    for (int fd : {emulatorFd, homeFd, tmpFd, busIdFd}) {
         if (fd >= 0) sys.closeFd(fd);
     }
 }
@@ -316,13 +316,14 @@ PreparedViews::~PreparedViews() {
 std::shared_ptr<PreparedViews> prepareLaunchViews(const ViewContext& ctx, const LaunchViewPlan& plan,
                                                   std::string* err) {
     auto refuse = [err](const std::string& why) {
-        fail(err, "the game's folders could not be prepared: " + why);
+        fail(err, "the folders could not be prepared: " + why);
         return std::shared_ptr<PreparedViews>();
     };
     auto out = std::make_shared<PreparedViews>(ctx.sys);
     int ns = -1;
     std::string why;
     if (!ctx.namespaces.forNano(plan, &ns, &why)) return refuse(why);
+    const unsigned long viewFlags = kViewFlags | (plan.noexec ? static_cast<unsigned long>(MS_NOEXEC) : 0ul);
 
     for (const LaunchView& v : plan.views) {
         int e = ctx.sys.makeFolder(v.path, kNanoUid, kNanoGid, v.makeMode);
@@ -331,7 +332,7 @@ std::shared_ptr<PreparedViews> prepareLaunchViews(const ViewContext& ctx, const 
         t.path = v.path;
         if (v.access != ViewAccess::Hidden) {
             const unsigned long ro = v.access == ViewAccess::ReadOnly ? static_cast<unsigned long>(MS_RDONLY) : 0ul;
-            const unsigned long flags = kViewFlags | ro;
+            const unsigned long flags = viewFlags | ro;
             e = viewOf(ctx.sys, v.path, ns, flags, &t.fd);
             if (e != 0) return refuse(v.path + ": " + strerror(e));
         }
@@ -357,11 +358,17 @@ std::shared_ptr<PreparedViews> prepareLaunchViews(const ViewContext& ctx, const 
         }
     }
 
+    if (!plan.home.empty()) {
+        e = viewOf(ctx.sys, plan.home, ns, viewFlags, &out->homeFd);
+        if (e != 0) return refuse(plan.home + ": " + strerror(e));
+        out->home = plan.home;
+    }
+
     // /tmp: the user's own, never anybody else's.
     const std::string tmp = std::string(kLaunchTmpRoot) + "/" + std::to_string(plan.uid);
     e = ctx.sys.makeFolder(kLaunchTmpRoot, 0, 0, 0711);
     if (e == 0) e = ctx.sys.makeFolder(tmp, plan.uid, plan.gid, 0700);
-    if (e == 0) e = viewOf(ctx.sys, tmp, -1, kViewFlags, &out->tmpFd);
+    if (e == 0) e = viewOf(ctx.sys, tmp, -1, viewFlags, &out->tmpFd);
     if (e != 0) return refuse(tmp + ": " + strerror(e));
     e = viewOf(ctx.sys, kBusIdFolder, -1, kEmptyFlags, &out->busIdFd);
     if (e == 0) e = ctx.sys.makeFolder(tmp + "/dbus", 0, 0, 0755);
@@ -421,6 +428,9 @@ bool applyLaunchViews(const PreparedViews& v, bool inNamespace, std::string* err
             !step(sys.attach(v.emulatorFd, dir), dir)) {
             return false;
         }
+    }
+    if (v.homeFd >= 0 && (!step(sys.makeDir(v.home), v.home) || !step(sys.attach(v.homeFd, v.home), v.home))) {
+        return false;
     }
     if (!step(sys.makeReadOnly(config), config + " read-only")) return false;
 

@@ -12,6 +12,8 @@
  *   library     gid 1003, a group without members of its own: nano, game and app all have it, for
  *               what they share and no mount can map (network shares, a card put in during a game,
  *               the keyboard bridge).
+ *   syncthing 1004  the Syncthing daemon, whose page answers every program on the device. Never in
+ *               group nano, and not one of the launched users either.
  *
  * C as well as C++, macros and one inline function only.
  */
@@ -27,6 +29,8 @@
 #define THIMSY_UID_APP 1002
 #define THIMSY_GID_APP 1002
 #define THIMSY_GID_LIBRARY 1003
+#define THIMSY_UID_SYNCTHING 1004
+#define THIMSY_GID_SYNCTHING 1004
 
 /* A user that launched programs run as: a game or an app, never Nano or root. */
 static inline int thimsy_is_launch_uid(uid_t uid) { return uid == THIMSY_UID_GAME || uid == THIMSY_UID_APP; }

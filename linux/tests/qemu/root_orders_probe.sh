@@ -62,6 +62,19 @@ pad_opens_read() {
 	done
 	return 1
 }
+# nano_pid: a program that runs as nano beside the launch (its stage). Nano itself
+# has gone by now, and its pid file with it.
+proc=${PROBE_PROC:-/proc}
+nano_pid() {
+	for _p in "$proc"/[0-9]*; do
+		_u=
+		while read -r _k _v _rest; do
+			[ "$_k" = Uid: ] && _u=$_v && break
+		done 2>/dev/null <"$_p/status"
+		[ "$_u" = 1000 ] && echo "${_p##*/}" && return 0
+	done
+	return 1
+}
 in_group_nano() {
 	case " $(id -G) " in *" 1000 "*) return 0 ;; esac
 	return 1
@@ -85,7 +98,8 @@ link_to_settings() {
 
 # What the checks below stand on: without these a refusal would prove nothing.
 must session-seen pidof thimsy-session
-must nano-seen test -r /run/thimsy/nano.pid
+nano=$(nano_pid)
+must nano-seen test -n "$nano"
 must nc-there command -v nc
 must own-address-known test -n "$(own_address)"
 
@@ -105,7 +119,9 @@ must_not settings-folder makes_file /storage/.config/thimsy
 must_not reset-flag makes_file /storage
 must_not launch-file makes_file /run/thimsy
 must_not link-to-settings link_to_settings
-must_not nano-root ls "/proc/$(cat /run/thimsy/nano.pid 2>/dev/null)/root/run/thimsy/props"
+must_not nano-root ls "/proc/$nano/root/run/thimsy/props"
+must_not nano-files ls "/proc/$nano/fd"
+must_not signal-nano kill -0 "$nano"
 must_not signal-session kill -0 "$(pidof thimsy-session)"
 must_not signal-init kill -0 1
 

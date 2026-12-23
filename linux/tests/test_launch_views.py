@@ -63,11 +63,24 @@ class TestLaunchViews(unittest.TestCase):
             self.assertFalse(path.startswith("/storage/.config/thimsy"), path)
             self.assertNotIn(path, ("/storage", "/storage/.config", "/storage/thimsy", "/storage/emulated"))
 
+    def test_syncthing_sees_neither_the_settings_nor_the_browser(self) -> None:
+        plan = re.search(r"planSyncthingViews\(\) \{(.*?)^\}", PLAN, re.S | re.M)
+        assert plan
+        views = dict(re.findall(r'\{(?:"([^"]+)"|kInternalStorage), ViewAccess::(\w+)', plan.group(1)))
+        self.assertEqual(views["/storage/.local/share/cog"], "Hidden")
+        self.assertEqual(views["/storage/.cache"], "Hidden")
+        self.assertFalse([p for p in views if p.startswith("/storage/.config")])
+        self.assertIn("p.noexec = true;", plan.group(1))
+
     def test_the_browsers_folders_are_the_hidden_ones(self) -> None:
         # cog-start's own folders: if they move, a game must not see the new ones either.
-        for f in LINUX.rglob("cog-start*"):
-            for path in re.findall(r"/storage/\.(?:local/share|cache)/[a-z0-9-]+", f.read_text(encoding="utf-8")):
-                self.assertIn(path, planned(), "%s names %s" % (f.name, path))
+        text = (LINUX / "gpl/package/thimsy-cog/cog-start").read_text(encoding="utf-8")
+        homes = dict(re.findall(r"(XDG_\w+_HOME)=\"\$\{\1:-([^}]+)\}\"", text))
+        made = re.search(r"^mkdir -p (.*)$", text, re.M)
+        assert made
+        folders = {re.sub(r"\$(\w+)", lambda m: homes[m.group(1)], p) for p in re.findall(r'"([^"]+)"', made.group(1))}
+        self.assertEqual(folders, {p for p, (access, games) in planned().items() if access == "Hidden" and games})
+        self.assertEqual(len(folders), 2)
 
 
 if __name__ == "__main__":

@@ -17,6 +17,7 @@ const char* toString(NodeUse u) {
         case NodeUse::Pad: return "pad";
         case NodeUse::Foreign: return "a port's";
         case NodeUse::Later: return "later";
+        case NodeUse::Unsure: return "a port's or padd's";
     }
     return "?";
 }
@@ -66,12 +67,12 @@ NodeUse InputNodes::decide(const InputNode& n, Ms now, bool settle) {
     if (known_.count(n.input)) return NodeUse::Read;
     if (foreign_.count(n.input)) {
         if (portRuns_) return NodeUse::Foreign;
-        foreign_.erase(n.input);   // it outlived the port: it was never the port's
+        foreign_.erase(n.input);   // it outlived every launched program: none of them made it
         known_.insert(n.input);
         return NodeUse::Read;
     }
     const auto since = waiting_.emplace(n.input, now).first;
-    if (!settle && now - since->second < kListWaitMs) return NodeUse::Later;
+    if (!settle && now - since->second < kListWaitMs) return portRuns_ ? NodeUse::Unsure : NodeUse::Later;
     waiting_.erase(since);
     if (portRuns_) {
         foreign_.insert(n.input);
@@ -99,6 +100,10 @@ bool InputNodes::actionFor(NodeUse use, gid_t uinputGid, NodeAction* action) {
         case NodeUse::Foreign:
             action->gid = uinputGid;
             action->mode = uinputGid == 0 ? 0600 : 0660;
+            return true;
+        case NodeUse::Unsure:   // one of padd's reaches the session's keys: read, as those may be
+            action->gid = uinputGid;
+            action->mode = uinputGid == 0 ? 0600 : 0640;
             return true;
         case NodeUse::Later: return false;
     }

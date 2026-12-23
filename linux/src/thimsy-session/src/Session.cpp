@@ -1131,7 +1131,7 @@ bool Session::init() {
     }
     evdev_.setReadable([this](const std::string& node) {
         const NodeUse use = inputNodes_.use(node);
-        return use != NodeUse::Foreign && use != NodeUse::Later;
+        return use == NodeUse::Read || use == NodeUse::Pad;
     });
 
     // Nano first: everything else can wait for it. Its nodes' groups before it opens them.

@@ -261,6 +261,20 @@ TEST(LaunchViewPlan, OnlyTheUsersOwnDefinitionOpensItsFolder) {
     EXPECT_EQ(Bench::plan("standalone", "mine", false).emulatorId, "");
 }
 
+TEST(LaunchViewPlan, SyncthingHasItsHomeAndRunsNothing) {
+    const LaunchViewPlan p = planSyncthingViews();
+    EXPECT_EQ(p.uid, 1004u);
+    EXPECT_EQ(p.gid, 1004u);
+    EXPECT_TRUE(p.noexec);
+    EXPECT_EQ(p.home, "/storage/.config/thimsy/syncthing");
+    EXPECT_EQ(viewAt(p, "/storage/emulated/0")->access, ViewAccess::ReadWrite);
+    EXPECT_EQ(viewAt(p, "/storage/ports")->access, ViewAccess::ReadWrite);
+    EXPECT_EQ(viewAt(p, "/storage/.local/share/cog")->access, ViewAccess::Hidden);
+    EXPECT_EQ(viewAt(p, "/storage/.cache")->access, ViewAccess::Hidden);
+    EXPECT_EQ(idMapText(viewUidMap(p, 1000)), "1000 1004 1\n");
+    EXPECT_EQ(idMapText(viewGidMap(p, 1000)), "1000 1004 1\n1003 1003 1\n");
+}
+
 TEST(LaunchViewMaps, NanosFilesAreTheLaunchsAndRootsAreNobodys) {
     EXPECT_EQ(idMapText(viewUidMap(Bench::plan("port"), 1000)), "1000 1001 1\n");
     EXPECT_EQ(idMapText(viewGidMap(Bench::plan("port"), 1000)), "1000 1001 1\n1003 1003 1\n");
@@ -494,6 +508,22 @@ TEST(LaunchViewDrive, WithoutThePrivateStagingPointNoSecondMountIsMade) {
     EXPECT_EQ(b.t.count("mount "), 0);
 }
 
+TEST(LaunchViewPrepare, SyncthingsFoldersAreNoexecAndItsHomeMustOpen) {
+    Bench b;
+    auto v = b.prepare(planSyncthingViews());
+    ASSERT_NE(v, nullptr) << b.err;
+    for (const char* dir : {"/storage/ports", "/storage/emulated/0", "/storage/.config/thimsy/syncthing",
+                            "/run/thimsy-tmp/1004"}) {
+        const int at = b.t.at(std::string("set ") + dir);
+        ASSERT_GE(at, 0) << dir;
+        const std::string call = b.t.calls[static_cast<size_t>(at)];
+        EXPECT_NE(call.find("noexec"), std::string::npos) << call;
+    }
+    Bench link;
+    link.t.failures = {{"open /storage/.config/thimsy/syncthing", ENOTDIR}};
+    EXPECT_EQ(link.prepare(planSyncthingViews()), nullptr);
+}
+
 // ---- In the child ------------------------------------------------------------------------------
 
 TEST(LaunchViewApply, TheOrder) {
@@ -528,6 +558,20 @@ TEST(LaunchViewApply, TheOrder) {
         EXPECT_GT(at, last) << call;
         last = at;
     }
+}
+
+TEST(LaunchViewApply, SyncthingsHomeIsShownThroughTheCover) {
+    Bench b;
+    auto v = b.prepare(planSyncthingViews());
+    ASSERT_NE(v, nullptr) << b.err;
+    ASSERT_TRUE(b.apply(*v, true)) << b.err;
+    const int cover = b.t.at("tmpfs /storage/.config/thimsy nosuid nodev noexec");
+    const int home = b.t.at("attach /storage/.config/thimsy/syncthing /storage/.config/thimsy/syncthing");
+    const int closed = b.t.at("read-only /storage/.config/thimsy");
+    EXPECT_GE(cover, 0);
+    EXPECT_GT(home, cover);
+    EXPECT_GT(closed, home);
+    EXPECT_GE(b.t.at("attach /run/thimsy-tmp/1004 /tmp"), 0);
 }
 
 TEST(LaunchViewApply, TheJailsNamespaceIsUsedWhenThereIsOne) {
