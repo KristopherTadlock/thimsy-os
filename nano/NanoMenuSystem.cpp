@@ -514,29 +514,40 @@ void NanoMenu::renderLaunchBusyToast() {
     float sf = fminf((float)mWidth / 1080.0f, (float)mHeight / 720.0f);
     if (sf < 0.5f) sf = 0.5f;
 
-    const char* line1 = mBusyLine1.empty() ? trDyn("Booting up...") : mBusyLine1.c_str();
-    const char* line2 = mBusyLine1.empty() ? trDyn("Your game will launch shortly")
-                                           : mBusyLine2.c_str();
+    const std::string line1 = mBusyLine1.empty() ? trDyn("Booting up...") : mBusyLine1;
+    const std::string line2 = mBusyLine1.empty() ? trDyn("Your game will launch shortly") : mBusyLine2;
     float scale1 = 2.5f * sf;
     float scale2 = 1.5f * sf;
 
-    float w1 = measureText(line1, scale1);
-    float w2 = measureText(line2, scale2);
-    float wMax = fmaxf(w1, w2);
-
     float pad = 24.0f * sf;
     float gap = 16.0f * sf;
+    // A long message goes on over more rows; the panel never runs off the screen's sides.
+    const float room = mWidth - pad * 2;
+    const std::vector<std::string> rows1 = wrapTextToWidth(line1, scale1, room);
+    const std::vector<std::string> rows2 = line2.empty() ? std::vector<std::string>()
+                                                         : wrapTextToWidth(line2, scale2, room);
+    float wMax = 0.0f;
+    for (const std::string& r : rows1) wMax = fmaxf(wMax, measureText(r.c_str(), scale1));
+    for (const std::string& r : rows2) wMax = fmaxf(wMax, measureText(r.c_str(), scale2));
+
     float bgW = wMax + pad * 2;
-    float bgH = FONT_CHAR_H * scale1 + gap + FONT_CHAR_H * scale2 + pad * 2;
+    float bgH = FONT_CHAR_H * scale1 * rows1.size() + pad * 2;
+    if (!rows2.empty()) bgH += gap + FONT_CHAR_H * scale2 * rows2.size();
     float bgX = (mWidth - bgW) / 2.0f;
     float bgY = (mHeight - bgH) / 2.0f;
 
     drawQuad(bgX, bgY, bgW, bgH, 0.0f, 0.0f, 0.0f, 0.85f);
 
     float y = bgY + pad;
-    drawText(line1, (mWidth - w1) / 2.0f, y, scale1, 1.0f, 0.85f, 0.3f, 1.0f);
-    y += FONT_CHAR_H * scale1 + gap;
-    drawText(line2, (mWidth - w2) / 2.0f, y, scale2, 0.9f, 0.9f, 0.9f, 1.0f);
+    for (const std::string& r : rows1) {
+        drawText(r.c_str(), (mWidth - measureText(r.c_str(), scale1)) / 2.0f, y, scale1, 1.0f, 0.85f, 0.3f, 1.0f);
+        y += FONT_CHAR_H * scale1;
+    }
+    y += gap;
+    for (const std::string& r : rows2) {
+        drawText(r.c_str(), (mWidth - measureText(r.c_str(), scale2)) / 2.0f, y, scale2, 0.9f, 0.9f, 0.9f, 1.0f);
+        y += FONT_CHAR_H * scale2;
+    }
 }
 
 // ---------------------------------------------------------------------------
