@@ -18,10 +18,6 @@
 #include "core/text.h"
 #include "io/bundle_internal.h"
 
-/* Files a bundle may hold: a source is at most 1 MiB, a LUT at most 64 MiB. */
-#define SOURCE_MAX (1L << 20)
-#define LUT_MAX (64L << 20)
-
 char* ts_read_file(const char* path, long max_bytes, size_t* len_out) {
     int fd = open(path, O_RDONLY | O_CLOEXEC);
     struct stat st;
@@ -66,7 +62,7 @@ static int join_path(char* out, size_t cap, const char* dir, const char* name) {
 static int load_source(ts_bundle* b, const char* dir, int pass, int slot, const char* file) {
     char path[1024];
     if (!join_path(path, sizeof(path), dir, file)) return 0;
-    b->sources[pass * TS_SOURCE_SLOTS + slot] = ts_read_file(path, SOURCE_MAX, NULL);
+    b->sources[pass * TS_SOURCE_SLOTS + slot] = ts_read_file(path, SB_MAX_SOURCE_BYTES, NULL);
     return b->sources[pass * TS_SOURCE_SLOTS + slot] != NULL;
 }
 
@@ -74,7 +70,7 @@ ts_bundle* ts_bundle_load_ex(const char* dir, gs_status* status, char* err, size
     ts_bundle* b;
     char path[1024];
     char* text;
-    size_t len = 0;
+    size_t len = 0, lut_bytes = 0;
     int i;
     gs_status local;
     const sb_manifest* m;
@@ -91,7 +87,7 @@ ts_bundle* ts_bundle_load_ex(const char* dir, gs_status* status, char* err, size
         free(b);
         return NULL;
     }
-    text = ts_read_file(path, SOURCE_MAX, &len);
+    text = ts_read_file(path, SB_MAX_SOURCE_BYTES, &len);
     if (text == NULL) {
         if (err) snprintf(err, err_len, "cannot read %s", path);
         free(b);
@@ -136,8 +132,15 @@ ts_bundle* ts_bundle_load_ex(const char* dir, gs_status* status, char* err, size
         const sb_lut* l = &m->luts[i];
         size_t want = (size_t)l->width * (size_t)l->height * 4;
         size_t got = 0;
+        lut_bytes += want;
+        if (lut_bytes > SB_MAX_BUNDLE_BYTES) { /* refused before it is read into the game's memory */
+            if (err) snprintf(err, err_len, "the textures are over %u MB", SB_MAX_BUNDLE_BYTES >> 20);
+            ts_bundle_free(b);
+            *status = GS_STATUS_PARSE_FAIL;
+            return NULL;
+        }
         if (!join_path(path, sizeof(path), dir, l->file) ||
-            (b->luts[i] = (unsigned char*)ts_read_file(path, LUT_MAX, &got)) == NULL || got != want) {
+            (b->luts[i] = (unsigned char*)ts_read_file(path, (long)want, &got)) == NULL || got != want) {
             if (err) snprintf(err, err_len, "lut %s: %s is not %dx%d RGBA8", l->name, l->file, l->width, l->height);
             ts_bundle_free(b);
             *status = GS_STATUS_PARSE_FAIL;

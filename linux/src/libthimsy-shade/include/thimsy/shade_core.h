@@ -263,8 +263,8 @@ int ts_crop_uniforms_make(ts_crop crop, ts_crop_size size, float picture_w, floa
 #define TS_MAX_PARAMS SB_MAX_PARAMS
 #define TS_MAX_LUTS SB_MAX_LUTS
 #define TS_MAX_HISTORY SB_MAX_HISTORY
-/* Bind lines a format-2 bundle may carry: about 30 per pass for a long preset; more is parse_fail. */
-#define TS_MAX_BINDS 2048
+/* Bind lines a format-2 bundle may carry; thimsy-shaderc refuses a preset that needs more. */
+#define TS_MAX_BINDS SB_MAX_BINDS
 #define TS_NAME_MAX SB_NAME_MAX
 #define TS_FILE_MAX SB_FILE_MAX
 

@@ -30,7 +30,7 @@ struct CompileOptions {
     bool sksl = false;                 // 4.8: not built until a device needs it (SA2)
     bool spirv = false;
     bool dryRun = false;               // compile everything, write nothing (the corpus test, 12.2)
-    size_t maxBundleBytes = 64u << 20; // 4.10's output limit
+    size_t maxBundleBytes = SB_MAX_BUNDLE_BYTES;  // 4.10's output limit
 };
 
 struct CompileOutcome {

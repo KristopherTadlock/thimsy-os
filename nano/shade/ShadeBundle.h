@@ -7,16 +7,16 @@
  * OA-73): libthimsy-shade (the Linux hook and Nano's home), Android's bundle runner, Nano's info
  * row, and thimsy-shaderc, whose writer is sb_manifest_write below, so writer and parser cannot
  * drift. Also here: the bundle's deps file and its file list, the published
- * sys.thimsy.shader.bundle value (<target>:<key>), the cache key's SHA-256 and the 32-digit names the cache index and Nano's
- * per-preset override files use (4.9, 9.6).
+ * sys.thimsy.shader.bundle value (<target>:<key>), the cache key's SHA-256 and the 32-digit names
+ * the cache index and Nano's per-preset override files use (4.9, 9.6).
  *
  * C11 that also compiles as C++: header-only, static inline, no heap and no global state, as
  * GlobalShaderModel.h is. Licensed Apache-2.0 OR MIT, so the MIT programs may include it (I5).
  *
  * sb_manifest is large (about 64 KB, the format-2 limits); allocate it, do not put it on a small
  * stack. Its parameter and bind tables are arrays the caller owns (sb_manifest_init), sized for
- * what the caller accepts: a format-1 reader may give 128 and 0, a format-2 reader 1024 and as many
- * binds as it wants to allow.
+ * what the caller accepts: a format-1 reader may give 128 and 0, a format-2 reader SB_MAX_PARAMS and
+ * SB_MAX_BINDS.
  *
  * The parser is strict within a format (5.2): an unknown item, a missing required item or a value
  * outside its set refuses the whole manifest, so a mistake in shaderc shows at once. A first line
@@ -51,6 +51,12 @@ extern "C" {
 #define SB_MAX_LUTS 64
 #define SB_MAX_PARAMS 1024
 #define SB_MAX_HISTORY 32
+/* What a runner reads of one bundle: its bind lines, the bytes of its manifest and of each shader
+ * file, and the bytes of the whole bundle. shaderc refuses a preset that needs more, so it never
+ * publishes a bundle the runner then refuses. Raise one here and both sides follow. */
+#define SB_MAX_BINDS 2048
+#define SB_MAX_SOURCE_BYTES (1u << 20)
+#define SB_MAX_BUNDLE_BYTES (64u << 20)
 /* Format 1's (shade_core.h's TS_MAX_*), kept for the built-in bundles. */
 #define SB_F1_MAX_PASSES 32
 #define SB_F1_MAX_PARAMS 128
