@@ -199,6 +199,18 @@ class Patch:
         i, j = self.block_range(prefix)
         return self.sections[i:j]
 
+    def in_path_order(self) -> "Patch":
+        """The same sections in git's path order. A patch changed by hand on nano-144's side
+        (padmerge56 appended its new files' sections at the end) is not in it, and then the Nano
+        block is not contiguous; every section is one file's whole change, so their order does not
+        change what the patch does. Two sections for one path are refused: their order would."""
+        paths = [s.path for s in self.sections]
+        twice = sorted({p for p in paths if paths.count(p) > 1}) if len(set(paths)) != len(paths) else []
+        if twice:
+            raise NanoTreeError("the patch has two sections for %s" % ", ".join(twice[:5]))
+        return Patch(self.preamble,
+                     sorted(self.sections, key=lambda s: s.path.encode("utf-8", "surrogateescape")))
+
     def unsorted(self) -> List[Tuple[str, str]]:
         """Neighbouring section pairs out of git's path order (git sorts by path bytes)."""
         bad = []

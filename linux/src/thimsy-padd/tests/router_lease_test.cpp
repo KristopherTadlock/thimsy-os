@@ -44,7 +44,7 @@ class LeaseHost : public RouterHost {
         padBatches.push_back(evs);
         for (const OutEvent& e : evs) calls.push_back(padd_test::fmt(e));
     }
-    void mirrorEvents(int, const std::vector<OutEvent>&) override {}
+    void playerEvents(int, const std::vector<OutEvent>&) override {}
     std::string get(const std::string& key) override {
         auto it = store.find(key);
         return it == store.end() ? std::string() : it->second;
@@ -56,8 +56,8 @@ class LeaseHost : public RouterHost {
     void summonTap(int player, int which, int32_t) override {
         calls.push_back("summon " + std::to_string(which) + " player " + std::to_string(player));
     }
-    bool createMirror(int, int, std::string*) override { return false; }
-    void destroyMirror(int, int) override {}
+    bool createPlayer(int, const Layout&, std::string*) override { return false; }
+    void destroyPlayer(int) override {}
     void interceptChanged(bool on) override { calls.push_back(on ? "intercept on" : "intercept off"); }
     bool stage(const std::string& verb) override {
         calls.push_back("stage " + verb);

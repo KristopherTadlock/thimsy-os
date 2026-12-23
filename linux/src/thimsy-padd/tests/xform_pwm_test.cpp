@@ -63,7 +63,7 @@ TEST(XformPwm, OnlyTheMotorsPath) {
     EXPECT_TRUE(t.motor());  // the built-in motor
     t.kind = Router::RumbleTarget::Kind::Direct;
     EXPECT_TRUE(t.motor());  // the Vibration Device, gammapad's direct path
-    t.kind = Router::RumbleTarget::Kind::Merged;
+    t.kind = Router::RumbleTarget::Kind::Pad;
     EXPECT_FALSE(t.motor());
     t.kind = Router::RumbleTarget::Kind::None;
     EXPECT_FALSE(t.motor());

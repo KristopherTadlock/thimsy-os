@@ -67,6 +67,8 @@ inline constexpr const char* kPackage = "org.dolphinemu.dolphinemu";
 inline constexpr const char* kDefaultProfile = "Thimsy Nunchuk";
 // The migration id of the Wii Remote 1 fill: this prefix and the Config folder.
 inline constexpr const char* kFillId = "dolphin-wii-default-v1:";
+// The slots56 Device-line migration id: this prefix and the Config folder.
+inline constexpr const char* kSlots56Id = "slots56-dolphin:";
 
 struct Profile {
     std::string name;   // "Thimsy Nunchuk" (the file is <name>.ini)
@@ -97,6 +99,11 @@ bool parseGames(const std::string& json, Data* out);
 
 // What a profile file holds for the pad.
 std::string profileText(const Profile& p, const std::string& padName);
+// Player N's copy of a profile (padmerge56 section 15.3): "Thimsy <name> P<N>" for N > 1, bound to
+// Android/<N>/Thimsy Player <N>, its rumble the slot's own unqualified `Motor 0` (no Device Sensors
+// IMU lines: players 2-4 have no motion). Player 1 is profileText with padName.
+std::string profileNameFor(const Profile& p, int player);
+std::string profileTextFor(const Profile& p, int player, const std::string& padName);
 // A game's 3-letter file.
 std::string gameText(const Game& g);
 // The text a hash is taken over: LF line ends, a last line end, and the name in a Device line
@@ -132,10 +139,27 @@ bool fillWiimote1(std::string* text, const Profile& nunchuk, const std::string& 
                   std::vector<std::pair<std::string, std::string>>* written);
 // [Wiimote1]'s binds replaced by the Nunchuk body (Device, Source and the motion-sensor lines kept).
 void restoreWiimote1(std::string* text, const Profile& nunchuk, const std::string& padName);
-// A copy Dolphin made of a game's 3-letter lines in its <ID6>.ini: [Controls] WiimoteProfile1 =
-// profile taken out, and when sidevice0 >= 0 (a Classic game) [Controls] PadType0 and [Core]
-// SIDevice0 of that value with it. False (text unchanged) when the file does not name profile.
+// A copy Dolphin made of a game's 3-letter lines in its <ID6>.ini: [Controls] WiimoteProfile1..4
+// (profile and its P2-P4 copies) taken out, and when sidevice0 >= 0 (a Classic game) [Controls]
+// PadType0..3 and [Core] SIDevice0..3 of that value with them. False (text unchanged) when the
+// file does not name profile.
+// The invariant behind it (section 15.3): a GameSettings file naming WiimoteProfile1 must name
+// WiimoteProfile2..4 too, or Dolphin's IniFile::Load leaves remotes 2-4 empty. completeProfiles
+// adds the missing lines to a user's file (profile P2..P4, copies the run makes first); it never
+// changes a line that is there. False when nothing was missing.
 bool dropCopiedLines(std::string* text, const std::string& profile, int sidevice0);
+bool completeProfiles(std::string* text, const std::string& profile);
+// The profile a game file names for Wii Remote 1 ([Controls] WiimoteProfile1), "" for none.
+std::string gameProfile1(const std::string& text);
+// A user's own Wii Remote profile as player N's copy (slots56, section 15.3: "a user profile -> a PN
+// copy of it with the Device changed"): its Device line is Android/N/Thimsy Player N (added under
+// [Profile] when it has none), every other line as it is. A text with no [Profile] is returned as it is.
+std::string userProfileCopy(const std::string& text, int player);
+// slots56 Device-line migration (section 18): Android/1/<oldName> becomes
+// Android/1/Thimsy Player 1, qualified tokens (`Android/1/<oldName>:...`) included. Only controller
+// number 1: Android/2/<oldName> and up is a real pad of that name bound to another port, and stays. Hotkeys.ini
+// is never passed here (req 10). False when nothing named the old pad.
+bool migrateDeviceLines(std::string* text, const std::string& oldName);
 
 // ---- the run; the caller holds nanora::kRaConfigLock ----
 
@@ -146,7 +170,12 @@ struct Root {
 struct Places {
     std::vector<Root> roots;
     Data data;
-    std::string padName = "Xbox Wireless Controller";   // persist.gammaos.gamepad.device_name
+    std::string padName = "Thimsy Player 1";             // player 1's slot device
+    std::string oldPadName;                              // persist.gammaos.gamepad.device_name (slots56)
+    // Controller Enable. Off: there is no slot device, and Android/1/<oldPadName> is a real pad of that
+    // name. A Config folder slots56 has not done yet then keeps oldPadName everywhere (Thimsy's profiles
+    // and Wii Remote 1 too) and slots56 neither writes nor records, so it runs once the setting is on.
+    bool controllerEnable = true;
     std::string sidecar;                                 // nanoowned::kOwnedFile
     std::set<std::string> running;                       // packages with a process
     bool gameLayouts = true;                             // kSwitchProp

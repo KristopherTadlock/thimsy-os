@@ -8,8 +8,7 @@ config BR2_PACKAGE_THIMSY_EQ
 	help
 	  GammaEQ, the speaker EQ (Settings > EQ): alsa-lib's
 	  "type thimsyeq" plugin, built from Nano's GammaEqDsp.h,
-	  the same stages Android's AudioFlinger and DrasticRunner's
-	  AAudio sink run. /etc/alsa/conf.d/30-eq.conf puts it in
+	  the same stages Android's AudioFlinger runs. /etc/alsa/conf.d/30-eq.conf puts it in
 	  "default" for programs thimsy-session starts. Off until
 	  Enable EQ is turned on; then it follows the menu's keys
 	  in the config store (docs/linux/DECISIONS.md CU-EQ).

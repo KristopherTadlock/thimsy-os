@@ -28,15 +28,22 @@ from tests.unit import test_screen_arrangement as arrangement
 GP = "frameworks/native/services/gammapad"
 GTEST = os.path.join(util.TESTS, "fixtures", "nano_gtest")
 STUBS = os.path.join(util.TESTS, "fixtures", "gammapad")
+# What AOSP compiles every module with (BASE build/soong/cc/config/global.go): no exceptions (a try/catch does not
+# compile, std::sto* aborts), gnu++20. The host checks use them too, so a mistake that only the AOSP flags catch
+# fails here as it fails in the tree (padmerge56 GP-1: jsonmini's try/catch compiled on the host).
+AOSP_CXX = ["-std=gnu++20", "-fno-exceptions"]
 # Each program: the sources it needs (headers and helpers) and its test.
 PROGRAMS = {
     "rumble": (("RumbleRoute.h",), "test/RumbleRoute_test.cpp"),
     "instance": (("InstanceLock.h",), "test/InstanceLock_test.cpp"),
     "dockwake": (("DockWake.h",), "test/DockWake_test.cpp"),
-    "transformer": (("KeyLayoutParser.h", "PadAxes.h", "AnalogTriggers.h", "InputTransformer.h", "InputTransformer.cpp"),
-                    "test/InputTransformer_test.cpp"),
-    "padaxes": (("KeyLayoutParser.h", "KeyLayoutParser.cpp", "PadAxes.h", "AnalogTriggers.h", "InputTransformer.h",
-                 "InputTransformer.cpp"), "test/PadAxes_test.cpp"),
+    "transformer": (("KeyLayoutParser.h", "PadAxes.h", "AnalogTriggers.h", "PadSlots.h", "InputTransformer.h",
+                     "InputTransformer.cpp"), "test/InputTransformer_test.cpp"),
+    "padaxes": (("KeyLayoutParser.h", "KeyLayoutParser.cpp", "PadAxes.h", "AnalogTriggers.h", "PadSlots.h",
+                 "InputTransformer.h", "InputTransformer.cpp"), "test/PadAxes_test.cpp"),
+    # padmerge56: one source stage per member (the slot's rules through the real transformer).
+    "slottransformer": (("KeyLayoutParser.h", "KeyLayoutParser.cpp", "PadAxes.h", "AnalogTriggers.h", "PadSlots.h",
+                         "InputTransformer.h", "InputTransformer.cpp"), "test/SlotTransformer_test.cpp"),
     "triggergate": (("TriggerThreshold.h", "TriggerGate.h"), "test/TriggerGate_test.cpp"),
     "analogtriggers": (("AnalogTriggers.h",), "test/AnalogTriggers_test.cpp"),
 }
@@ -45,9 +52,11 @@ PROGRAMS = {
 DAEMON = ("main.cpp", "ForceFeedback.cpp", "GamepadManager.cpp", "InputTransformer.cpp", "BrowserMode.cpp",
           "ScreenMapMode.cpp", "VirtualKeyboard.cpp", "KeyLayoutParser.cpp", "VirtualGamepad.cpp")
 HEADERS = ("AnalogTriggers.h", "BrowserMode.h", "DockWake.h", "ForceFeedback.h", "GamepadManager.h",
-           "InputTransformer.h", "InstanceLock.h", "KeyLayoutParser.h", "MouseMode.h", "PadAxes.h", "RumbleRoute.h",
-           "ScreenMapMode.h", "TriggerGate.h", "TriggerThreshold.h", "VirtualGamepad.h", "VirtualKeyboard.h",
-           "VirtualMouse.h", "VirtualTouchscreen.h")
+           "InputTransformer.h", "InstanceLock.h", "KeyLayoutParser.h", "MouseMode.h", "PadAxes.h", "PadSlots.h",
+           "RumbleRoute.h", "ScreenMapMode.h", "TriggerGate.h", "TriggerThreshold.h", "VirtualGamepad.h",
+           "VirtualKeyboard.h", "VirtualMouse.h", "VirtualTouchscreen.h")
+# GamepadManager.h includes the planner from Nano's directory (Android.bp include_dirs).
+PLANNER = "frameworks/base/cmds/gammaos-nano/NanoPadMerge.h"
 
 
 def texts_or_skip(case, rels):
@@ -85,7 +94,7 @@ class HostTests(util.TestCase):
             exe = os.path.join(work, name)
             srcs = [os.path.join(work, r) for r in rels if r.endswith(".cpp")]
             # As gammapad's Android.bp builds it (-Wall -Werror -Wno-unused-parameter).
-            self.assertOk(util.run([gxx, "-std=c++17", "-Wall", "-Werror", "-Wno-unused-parameter", "-I", GTEST,
+            self.assertOk(util.run([gxx] + AOSP_CXX + ["-Wall", "-Werror", "-Wno-unused-parameter", "-I", GTEST,
                                     "-I", STUBS, "-I", work] + srcs + ["-o", exe], timeout=300))
             proc = self.assertOk(util.run([exe]))
             self.assertRegex(proc.stdout, r"\n\d+ tests, 0 failed\n$")
@@ -121,6 +130,18 @@ class HostTests(util.TestCase):
                      "APadWithDigitalTriggersOnlyPullsTheAxisFully", "RemapsAroundL2KeepWorking",
                      "CombosWithL2", "AnAxisBtnRuleMakingL2IsIgnored", "TheSwitchOnBringsTheOldBehaviourBack"):
             self.assertIn(f"[       OK ] InputTransformerTriggers.{name}", out)
+
+    def test_slot_rules_through_the_real_transformer(self):
+        """padmerge56 §7.3, §7.6: each member has its own transformer; ABXY Swap, View-as-KEY_BACK, combos and
+        press actions are slot 1's; calibration is the built-in source's; two members never share a held
+        button, a chord or a hat; adopting the manager's config keeps the held state when nothing changed."""
+        out = self.build_and_run("slottransformer").stdout
+        for name in ("AbxySwapIsPlayerOnesOnly", "AViewSentAsKeyBackIsSelectOutsideSlotOne",
+                     "CombosFireFromSlotOneOnly", "PressActionsFireFromSlotOneOnly", "TwoMembersNeverShareAChord",
+                     "HatsDoNotMix", "CalibrationIsTheBuiltInSourcesOnly",
+                     "AdoptingTheConfigCopiesItAndKeepsTheHeldStateWhenNothingChanged",
+                     "AMoveToAnotherSlotStartsClean"):
+            self.assertIn(f"[       OK ] SlotTransformer.{name}", out)
 
     def test_trigger_gate(self):
         """The shared threshold; one policy key press and release per pull; the chord block for the
@@ -190,12 +211,62 @@ class HostTests(util.TestCase):
         work = tempfile.mkdtemp(prefix="thimsy-gammapad-")
         try:
             write_all(work, rels, texts)
+            planner = arrangement.new_file(util.thimsy_patch(text=True), PLANNER)
+            self.assertIsNotNone(planner, "the patch creates the planner header")
+            write_all(work, ["NanoPadMerge.h"], [planner])
             for rel in DAEMON:
-                self.assertOk(util.run([gxx, "-std=c++17", "-Wall", "-Werror", "-Wno-unused-parameter",
+                self.assertOk(util.run([gxx] + AOSP_CXX + ["-Wall", "-Werror", "-Wno-unused-parameter",
                                         "-fsyntax-only", "-I", STUBS, "-I", work, os.path.join(work, rel)],
                                        timeout=300))
         finally:
             util.rmtree(work)
+
+
+class BionicPropertyHeaders(util.TestCase):
+    """The property-wait thread's two serial functions: the stand-in headers split like bionic's (the public
+    header declares only __system_property_find and __system_property_wait; the serial functions are in the
+    internal <sys/_system_properties.h>, an #error unless _REALLY_INCLUDE_SYS__SYSTEM_PROPERTIES_H_ is
+    defined), so a call without a declaration of its own fails on the host as it does in the AOSP tree
+    (GP-2: GamepadManager.cpp called them with only the public header and could not compile)."""
+
+    def compile(self, source):
+        gxx = shutil.which("g++")
+        if not gxx:
+            self.skipTest("g++ isn't on PATH")
+        work = tempfile.mkdtemp(prefix="thimsy-bionic-")
+        try:
+            path = os.path.join(work, "t.cpp")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(source)
+            return util.run([gxx] + AOSP_CXX + ["-fsyntax-only", "-I", STUBS, path], timeout=120)
+        finally:
+            util.rmtree(work)
+
+    CALLS = "uint32_t f(const prop_info* pi) { return __system_property_serial(pi) + __system_property_area_serial(); }\n"
+
+    def test_the_public_header_does_not_declare_the_serial_functions(self):
+        proc = self.compile("#include <sys/system_properties.h>\n" + self.CALLS)
+        self.assertNotEqual(0, proc.returncode)
+        self.assertRegex(proc.stderr, r"__system_property_(area_)?serial")
+
+    def test_the_internal_header_is_an_error_without_the_define(self):
+        proc = self.compile("#include <sys/system_properties.h>\n#include <sys/_system_properties.h>\n" + self.CALLS)
+        self.assertNotEqual(0, proc.returncode)
+        self.assertIn("you should #include <sys/system_properties.h> instead", proc.stderr)
+
+    def test_a_forward_declaration_or_the_define_makes_it_compile(self):
+        declared = ('#include <sys/system_properties.h>\nextern "C" uint32_t __system_property_serial(const prop_info* pi);\n'
+                    'extern "C" uint32_t __system_property_area_serial(void);\n' + self.CALLS)
+        self.assertOk(self.compile(declared))
+        defined = ("#include <sys/system_properties.h>\n#define _REALLY_INCLUDE_SYS__SYSTEM_PROPERTIES_H_\n"
+                   "#include <sys/_system_properties.h>\n" + self.CALLS)
+        self.assertOk(self.compile(defined))
+
+    def test_a_try_catch_does_not_compile_under_the_aosp_flags(self):
+        """The host flags have -fno-exceptions like AOSP's: the mistake of GP-1 fails here."""
+        proc = self.compile("int f(int x) { try { return x; } catch (...) { return 0; } }\n")
+        self.assertNotEqual(0, proc.returncode)
+        self.assertIn("exceptions", proc.stderr)
 
 
 class Sections(dual.Sections):
@@ -212,8 +283,8 @@ class Sections(dual.Sections):
 
     def test_auto_follows_the_pad_pressed_last(self):
         manager = self.added(f"{GP}/GamepadManager.cpp")
-        self.assertIn("if (devIt->second.pad && isPadPress(ev)) mForceFeedback->setLastPad(fd, devIt->second);",
-                      manager)
+        # padmerge56: Auto follows slot 1's members only.
+        self.assertIn("if (slot == 1 && dev.pad && isPadPress(ev)) mForceFeedback->setLastPad(fd, dev);", manager)
         self.assertIn("mForceFeedback->cancelDevice(fd, it->second);", manager)
         self.assertIn("dev.motor = isVibratorMotor(nameStr);", manager)
         ff = self.left(f"{GP}/ForceFeedback.cpp")
@@ -226,7 +297,7 @@ class Sections(dual.Sections):
         """Review round 3: Android does not wake on a gamepad button, so gammapad asks Nano's wake on a
         press while Nano's flag says docked and asleep outside its own sleep loop."""
         manager = self.added(f"{GP}/GamepadManager.cpp")
-        self.assertIn("if (devIt->second.pad && isPadPress(ev)) dockWakeOnPress();", manager)
+        self.assertIn("if (dev.pad && isPadPress(ev)) dockWakeOnPress();", manager)
         wake = dual.function(self.left(f"{GP}/GamepadManager.cpp"), "void GamepadManager::dockWakeOnPress(")
         self.assertIn('strcmp(mDockWakeProp.Get(), "1") == 0', wake)
         self.assertIn("if (!mDockWake.press(armed, nowMs)) return;", wake)
@@ -266,14 +337,18 @@ class TriggerWiring(dual.Sections):
 
     MANAGER = f"{GP}/GamepadManager.cpp"
 
-    def test_the_keys_are_stripped_last_in_both_builders(self):
+    def test_the_keys_are_stripped_in_the_one_capability_function(self):
+        """One function makes every slot's button set, player 1's included (GP-3): the trigger mode's strip is
+        its last step, and both builders of slot 1's device (init through computeRequiredCodes, and the
+        discovery) take it from there."""
         left = self.left(self.MANAGER)
-        # createVirtualGamepadFromDiscovery: right after the blacklist, the last change to the set.
-        self.assertRegex(left, r"buttons\.erase\(code\);\n    \}\n\n    // Last, after every source of key codes[^\n]*\n"
-                               r"    stripDigitalTriggers\(buttons, mTriggerAxesOnly\);\n")
-        # computeRequiredCodes: after every other source, right before it returns.
-        self.assertRegex(left, r"stripDigitalTriggers\(buttons, mTriggerAxesOnly\);\n\n    return \{buttons, axes\};")
-        self.assertEqual(2, self.added(self.MANAGER).count("stripDigitalTriggers(buttons, mTriggerAxesOnly);"))
+        self.assertRegex(left, r"for \(int code : mBlacklistVpad\) buttons\.erase\(code\);\n"
+                               r"    stripDigitalTriggers\(buttons, mTriggerAxesOnly\);\n    return buttons;")
+        self.assertIn("return {slot1ButtonSet(), identityAxes(kIdentityPid)};", left)
+        create = dual.function(left, "void GamepadManager::createVirtualGamepadFromDiscovery() {")
+        self.assertIn("const std::set<int> buttons = slot1ButtonSet();", create)
+        self.assertNotIn("stripDigitalTriggers", create)
+        self.assertEqual(1, self.added(self.MANAGER).count("stripDigitalTriggers(buttons, mTriggerAxesOnly);"))
 
     def test_the_switch_and_the_identity_are_read_when_the_pad_is_made(self):
         added = self.added(self.MANAGER)
@@ -284,9 +359,12 @@ class TriggerWiring(dual.Sections):
         self.assertLess(read.index("if (!mDigitalTriggers) {"), read.index("KeyLayoutParser::parse("))
         left = self.left(self.MANAGER)
         # createVirtualGamepadFromDiscovery reads them first.
-        self.assertRegex(left, r"using android::base::GetIntProperty;\n\n    // digital_triggers and the identity, "
-                               r"read at every virtual pad create\.\n    readTriggerMode\(\);\n\n    // Read custom device identity")
-        # Every create path configures the gate and the Trigger Keys device afterwards.
+        self.assertRegex(left, r"void GamepadManager::createVirtualGamepadFromDiscovery\(\) \{\n    // digital_triggers and the "
+                               r"identity, read at every virtual pad create\.\n    readTriggerMode\(\);\n\n    // ")
+        # Every create path configures the gate and the Trigger Keys device afterwards:
+        # init, createVirtualGamepadFromDiscovery, recreateVirtualGamepad. (A fourth
+        # call once sat in the slot-methods hunk, anchored past the end of the BASE
+        # file; review thread 13. The slot methods append at the file end instead.)
         self.assertEqual(3, added.count("    applyTriggerMode();"))
         # padaxes53: the one-time move of old stick calibrations sits between, also before loadConfig.
         self.assertRegex(left, r"readTriggerMode\(\);\n\s*migrateUserTriggerRules\(\);\n\s*//[^\n]*\n"
@@ -310,28 +388,32 @@ class TriggerWiring(dual.Sections):
 
     def test_the_gate_runs_on_every_path_before_routing(self):
         left = self.left(self.MANAGER)
-        self.assertIn("if (mTransformer->transform(ev, deviceAbsInfo) && gateEvent(ev)) {", left)
-        self.assertIn("if (!mTransformer->triggerKeyToAxis(out) || !gateEvent(out)) continue;\n"
+        # padmerge56: each member has its own source stage; the gate is slot 1's (its chords, §7.6).
+        self.assertIn("if (source.transform(ev, deviceAbsInfo) && (slot != 1 || gateEvent(ev))) {", left)
+        self.assertIn("if (!source.triggerKeyToAxis(out) || (slot == 1 && !gateEvent(out))) continue;\n"
                       "            routeExtra(out);\n            routeGateSynth();", left)
-        self.assertIn("mTransformer->setSourceTriggers(devIt->second.triggerL, devIt->second.triggerR);", left)
+        self.assertIn("source.setSourceTriggers(dev.triggerL, dev.triggerR);", left)
         # The policy keys go out right after the frame's SYN on the pad, and once more at the end.
-        self.assertRegex(left, r"drainMouseFlushEvents\(\);\n(\s*//.*\n)*\s*flushTriggerKeys\(\);\n\s*continue;")
-        self.assertRegex(left, r"mTransformer->clearExtraEvents\(\);\n    \}\n    flushTriggerKeys\(\);\n\}")
+        self.assertRegex(left, r"drainMouseFlushEvents\(\);\n(\s*//.*\n)*\s*if \(slot == 1\) flushTriggerKeys\(\);\n\s*continue;")
+        self.assertRegex(left, r"source\.clearExtraEvents\(\);\n    \}\n    if \(slot == 1\) flushTriggerKeys\(\);\n\}")
         gate = dual.function(self.added(self.MANAGER) + "\n}\n", "bool GamepadManager::gateEvent(")
         # The chord's gates are read only at a chord key's press.
         self.assertIn("if (ev.value == 1 && mTriggerGate.isChordKey(ev.code)) triggerChordAllowed(", gate)
         # ACT_KEY L2/R2 become a pull too; input lost and reloads reset the gate.
         self.assertIn("if (!mTransformer->triggerKeyToAxis(e)) continue;", left)
-        # releaseDevice ends with it, next to BrowserMode's inputLost.
+        # playerOneInputLost ends with it, after the modes' inputLost.
         self.assertRegex(left, r"mBrowserMode->inputLost\(\);\n\s*drainBrowserPadEvents\(\);\n    \}\n(\s*//.*\n)*"
+                               r"\s*if \(mMouseMode\) mMouseMode->inputLost\(\);\n"
+                               r"\s*if \(mScreenMapMode\) mScreenMapMode->inputLost\(\);\n(\s*//.*\n)*"
                                r"\s*if \(droveTrigger\) mTriggerGate\.releasePolicyKeys\(&mPendingTriggerKeys\);\n"
                                r"\s*resetTriggerGate\(\);\n\}")
-        self.assertRegex(left, r"mTransformer->loadConfig\(\);\n\s*resetTriggerGate\(\);")
+        self.assertRegex(left, r"mTransformer->loadConfig\(\);\n\s*captureGlobalRemaps\(\);\n\s*syncSources\(\);\n"
+                               r"\s*resetTriggerGate\(\);")
 
     def test_the_chord_is_allowed_where_phone_window_manager_chords(self):
         header = self.left(f"{GP}/GamepadManager.h")
         for prop in ("sys.gammaos.minimal_boot", "persist.gammaos.nano.overlay", "sys.gammaos.nano.app_launched",
-                     "sys.gammaos.nano.show_overlay", "sys.gammaos.drastic_nano.session",
+                     "sys.gammaos.nano.show_overlay",
                      "sys.gammaos.nano.rescue_active", "sys.gammaos.nano.killing", "sys.gammaos.nano.drop_input",
                      "sys.gammaos.nano.touch_only", "persist.gammaos.hotkeys.enable",
                      "persist.gammaos.nano.mode_quick_settings", "persist.gammaos.hotkeys.combo",
@@ -339,7 +421,7 @@ class TriggerWiring(dual.Sections):
                      "init.svc.gammaos-nano-overlay", "init.svc.gammaos-nano", "sys.gammaos.hotkeys.stick_clicks"):
             self.assertRegex(header, r'android::base::CachedProperty m\w+\{"%s"\};' % re.escape(prop), prop)
         allowed = dual.function(self.added(self.MANAGER) + "\n}\n", "void GamepadManager::triggerChordAllowed(")
-        self.assertIn("&& !is1(mShowOverlayProp) && !is1(mDrasticSessionProp)", allowed)
+        self.assertIn("&& !is1(mShowOverlayProp)", allowed)
         self.assertIn("!is1(mRescueProp) && !is1(mKillingProp) && !is1(mDropInputProp) && !is1(mTouchOnlyProp)",
                       allowed)
         # nanoAppHasFocus: an app Nano launched, or one in front while the overlay runs hidden
@@ -444,16 +526,16 @@ class PadAxesWiring(util.TestCase):
         left = self.left(self.MANAGER)
         self.assertNotIn("kDefaultAxes", left)
         create = dual.function(left, "void GamepadManager::createVirtualGamepadFromDiscovery() {")
-        self.assertIn("const std::set<int> identity = identityAxes(pid);", create)
-        self.assertIn("if (!identity.count(finalCode)) continue;", create)
-        self.assertIn("for (int code : identity) {", create)
-        self.assertIn("setup.fuzz = stick.fuzz; setup.flat = stick.flat;", create)
-        self.assertNotIn("setup.flat = 128", create)
+        # Slot 1's device is the fixed set, like every slot's: the identity's axes at their default ranges, not
+        # what the plugged-in pads report (GP-3), so no axis loop over the discovered maps is left.
+        self.assertIn("const std::set<int> axes = identityAxes(kIdentityPid);", create)
+        self.assertIn("mVirtualGamepad->create(buttons, axes)", create)
+        for gone in ("mAbsMap) {\n        if (finalCode", "axisSetups", "finalAxes", "setup.fuzz = stick.fuzz"):
+            self.assertNotIn(gone, create)
         # An axis_remap target outside the identity (RX/RY from the axis remap screen) is never declared.
-        self.assertIn("if (!identity.count(to)) {", create)
         self.assertNotIn("setup.code = to;", create)
         required = dual.function(left, "std::pair<std::set<int>, std::set<int>> GamepadManager::computeRequiredCodes()")
-        self.assertIn("std::set<int> axes = identityAxes(", required)
+        self.assertIn("identityAxes(kIdentityPid)", required)
         self.assertNotIn("mAbsMap", required)
         self.assertNotIn("axes.insert(to)", required)
         vg = self.left(f"{GP}/VirtualGamepad.cpp")
@@ -521,7 +603,7 @@ class Docs(util.TestCase):
         for text in (readme, hotkeys):
             self.assertIn("ABXY Swap", text)
             self.assertIn("by position", text)
-        self.assertRegex(readme, r"on every controller, in every app and\s+emulator")
+        self.assertRegex(readme, r"on player 1, in every app and\s+emulator")
         self.assertIn("Vibration Device", readme)
 
     def test_the_virtual_pad_is_an_xbox_wireless_controller(self):
@@ -530,6 +612,19 @@ class Docs(util.TestCase):
         self.assertIn("Xbox Wireless Controller", readme)
         self.assertIn("045e:0b13", readme)
         (manager,) = texts_or_skip(self, ("GamepadManager.cpp",))
-        self.assertRegex(manager, r'"persist\.gammaos\.gamepad\.device_name",\s*"Xbox Wireless Controller"')
-        self.assertIn('GetIntProperty("persist.gammaos.gamepad.device_vid", 0x045e)', manager)
-        self.assertIn('GetIntProperty("persist.gammaos.gamepad.device_pid", 0x0b13)', manager)
+        # padmerge56: the identity is fixed (Thimsy Player 1, 045e:0b13), and nothing reads the old settings.
+        # Player 1's device is created with that identity: its name from the slot, 045e:0b13 from the constants
+        # (VirtualGamepad::createDevice's set overload), the same call every slot makes.
+        self.assertIn("const int vid = kIdentityVid;\n    const int pid = kIdentityPid;", manager)
+        self.assertIn("android::padslots::slotName(1)", manager)
+        (vg,) = texts_or_skip(self, ("VirtualGamepad.cpp",))
+        self.assertIn("setup.id.vendor = 0x045e;", vg)
+        self.assertIn("setup.id.product = 0x0b13;", vg)
+        (header,) = texts_or_skip(self, ("GamepadManager.h",))
+        self.assertIn("static constexpr int kIdentityVid = 0x045e;", header)
+        self.assertIn("static constexpr int kIdentityPid = 0x0b13;", header)
+        for name in ("device_pid", "device_vid", "device_name"):
+            for line in manager.splitlines():
+                if f"persist.gammaos.gamepad.{name}" in line:
+                    # only the one-time migration reads the retired pid (to move a 02fd user's calibration)
+                    self.assertIn("device_pid", line, line)

@@ -65,6 +65,8 @@ sp<Surface>& gWindow = *new sp<Surface>();
 
 bool available() { return true; }
 
+bool needsComposer() { return true; }
+
 bool create(const Spec& spec, Created* out) {
     if (out == nullptr) return false;
     *out = Created();

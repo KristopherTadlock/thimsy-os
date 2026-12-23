@@ -556,7 +556,7 @@ Totals:
 ## 9. Questions for the owner
 
 1. **Linux user:** `nano` with uid and gid 1000, groups `video render input audio`? Is any other name or number preferred (ArkOS uses 1000 for `ark`)?
-2. **Games on Linux:** run them as `nano` (simplest), or as a separate `game` uid that cannot write Nano's state or session requests?
+2. **Games on Linux:** run them as `nano` (simplest), or as a separate `game` uid that cannot write Nano's state or session requests? *Answered first by OA-28 (as `nano`), then by the owner on 2026-12-22: as `game`, and apps as `app` (`docs/linux/DECISIONS.md` ROOT-ORDERS-1 to -10). Section 4's lines that put a game in group `nano`, or let group `input` write to event nodes, are out of date by it.*
 3. **ext4 drives formatted on a PC:** idmapped mount (if the kernel allows), read-only for Nano, or chown the drive's top folder on first use?
 4. **Linux timing:** do L1 to L3 before the alpha, as recommended, or after v1?
 5. **OA-5:** may `D30net` and `D35bluetooth` move from "started by `platform/linux`" to "requested by `platform/linux` and run by `thimsy-session`"? That is the platform layer still, but in the session process.

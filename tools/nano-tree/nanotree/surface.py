@@ -10,10 +10,10 @@ image unreviewed, while a file wrongly included only asks for a line in a commit
 - nano/Android.bp itself;
 - every file reached by #include from those, quoted or angle, resolved against the including
   file's folder, nano/ itself and every include folder a module of nano/Android.bp names;
-- every header under a library module's export_include_dirs (drastic-nano's unmodified base files
-  are not readable here, and they may include one);
-- every nano/ file that the patch's other sections (drastic-nano, the framework, the device
-  makefiles) #include or name by its path under the Nano folder.
+- every header under a library module's export_include_dirs (another module's unmodified base
+  files are not readable here, and they may include one);
+- every nano/ file that the patch's other sections (the framework, the device makefiles)
+  #include or name by its path under the Nano folder.
 """
 from __future__ import annotations
 
@@ -94,7 +94,7 @@ def blueprint_surface(bp: Blueprint, files: Sequence[str], prefix: str) -> Tuple
                     inc.append(d)
                 if key == "export_include_dirs" and d:
                     # A library's exported headers are API for modules this file can't see
-                    # (drastic-nano's own sources, read only as far as the patch shows them).
+                    # (another module's own sources, read only as far as the patch shows them).
                     named.update(f for f in ordered if f.startswith(d + "/") and f.endswith(C_FAMILY))
                 continue
             if s.startswith(":") or not s:

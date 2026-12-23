@@ -225,3 +225,49 @@ TEST(Kms, LightsFlipsAndTurnsOff) {
                                                     "flip 85 fb 7", "off 85", "rmfb 7"}));
     EXPECT_FALSE(thimsy::kms::crtcLit(3, k.fn(), 99, &lit, &err));
 }
+
+// What a program that had a plane turn its picture leaves behind (CU-TURN-11): the planes go off and
+// upright, the others are not touched, and a second look finds nothing.
+TEST(Kms, PutsPlanesUpright) {
+    FakeKms k = FakeKms::handheld();
+    k.rotation = {{50, DRM_MODE_ROTATE_0}, {57, DRM_MODE_ROTATE_90}, {64, DRM_MODE_ROTATE_0 | DRM_MODE_REFLECT_X}};
+    k.planeCrtc = {{50, 68}, {57, 85}};
+    std::string err;
+    std::vector<uint32_t> planes;
+    EXPECT_FALSE(thimsy::kms::uprightPlanes(3, k.fn(), &planes, &err));   // not the card's master
+    EXPECT_NE(err.find("plane"), std::string::npos) << err;
+    EXPECT_TRUE(planes.empty());
+    ASSERT_TRUE(thimsy::kms::setMaster(3, k.fn(), &err)) << err;
+    ASSERT_TRUE(thimsy::kms::uprightPlanes(3, k.fn(), &planes, &err)) << err;
+    EXPECT_EQ(planes, std::vector<uint32_t>({57, 64}));
+    EXPECT_EQ(k.kmsCalls, std::vector<std::string>({"atomic 57 fb 0 crtc 0 rotation 1", "atomic 64 fb 0 crtc 0 rotation 1"}));
+    EXPECT_EQ(k.planeCrtc, (std::map<uint32_t, uint32_t>{{50, 68}}));
+    k.kmsCalls.clear();
+    ASSERT_TRUE(thimsy::kms::uprightPlanes(3, k.fn(), &planes, &err)) << err;
+    EXPECT_TRUE(planes.empty());
+    EXPECT_TRUE(k.kmsCalls.empty());
+}
+
+TEST(Kms, TurnsTheCrtcOffWhereTheDriverKeepsItsPrimary) {
+    FakeKms k = FakeKms::handheld();
+    k.keepsPrimary = true;
+    k.rotation = {{57, DRM_MODE_ROTATE_270}};
+    k.planeCrtc = {{57, 85}};
+    std::string err;
+    std::vector<uint32_t> planes;
+    ASSERT_TRUE(thimsy::kms::setMaster(3, k.fn(), &err)) << err;
+    ASSERT_TRUE(thimsy::kms::uprightPlanes(3, k.fn(), &planes, &err)) << err;
+    EXPECT_EQ(planes, std::vector<uint32_t>({57}));
+    EXPECT_EQ(k.kmsCalls, std::vector<std::string>({"refused atomic 57 fb 0 crtc 0 rotation 1", "off 85",
+                                                    "atomic 57 fb 0 crtc 0 rotation 1"}));
+}
+
+TEST(Kms, ACardWithoutAtomicCallsHasNothingTurned) {
+    FakeKms k = FakeKms::handheld();
+    k.refuseAtomic = true;
+    std::string err;
+    std::vector<uint32_t> planes = {1};
+    EXPECT_TRUE(thimsy::kms::uprightPlanes(3, k.fn(), &planes, &err)) << err;
+    EXPECT_TRUE(planes.empty());
+    EXPECT_TRUE(k.kmsCalls.empty());
+}

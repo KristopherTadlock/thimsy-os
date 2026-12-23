@@ -396,6 +396,8 @@ static void drop_black_fb_locked(void) {
         else if (tp_real.drmModeRmFB != NULL)
             tp_real.drmModeRmFB(tp_g.drm_fd, tp_g.bfi_black_fb);
     }
+    if (tp_g.bfi_black_bo != NULL) gbm_bo_destroy(tp_g.bfi_black_bo); /* before its device (teardown's order) */
+    tp_g.bfi_black_bo = NULL;
     if (tp_g.bfi_black_handle != 0 && tp_g.drm_fd >= 0) {
         struct drm_mode_destroy_dumb dd;
         memset(&dd, 0, sizeof(dd));
@@ -466,6 +468,23 @@ static int ensure_black_fb_locked(void) {
         if (tp_g.bfi_black_h > h) h = tp_g.bfi_black_h;
     }
     drop_black_fb_locked();
+    {
+        /* The plane shows tiled buffers (Cluster0 takes nothing else): the black is one of the same kind. */
+        const uint32_t like = tp_g.last_shown_fb ? tp_g.last_shown_fb : tp_g.last_game_fb;
+        if (tp_g.bfi_kind == 2 && tp_shade_fb_tiled_locked(tp_g.drm_fd, like)) {
+            if (!tp_shade_solid_locked(tp_g.drm_fd, like, w, h, (float)tp_g.bfi_settings.black_floor, &tp_g.bfi_black_fb,
+                                       &tp_g.bfi_black_bo)) {
+                tp_log("bfi: no %ux%u black buffer of the game's kind", (unsigned)w, (unsigned)h);
+                tp_g.bfi_black_fb = 0;
+                return 0;
+            }
+            tp_g.bfi_black_w = w;
+            tp_g.bfi_black_h = h;
+            tp_g.bfi_black_format = format;
+            tp_g.bfi_black_floor_made = tp_g.bfi_settings.black_floor;
+            return 1;
+        }
+    }
     memset(&cd, 0, sizeof(cd));
     cd.width = w;
     cd.height = h;

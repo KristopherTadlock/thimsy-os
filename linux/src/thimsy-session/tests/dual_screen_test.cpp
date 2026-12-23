@@ -425,6 +425,22 @@ TEST_F(DualModuleTest, ALaunchLeasesBothScreensAndTheEndTakesThemBack) {
     EXPECT_TRUE(after.entries().empty());
 }
 
+// CU-TURN-11: the panel's plane that turned the game's picture is upright before Nano lights the panel.
+TEST_F(DualModuleTest, APlaneLeftTurnedIsUprightWhenTheLeasesEnd) {
+    kms.rotation = {{50, DRM_MODE_ROTATE_0}, {57, DRM_MODE_ROTATE_90}};
+    kms.planeCrtc = {{50, 68}, {57, 85}};
+    start();
+    EXPECT_TRUE(kms.kmsCalls.empty());   // the probe looks at no plane's rotation
+    set(kKeyDisplayMode, "dual");
+    launch();
+    ASSERT_EQ(holder->fds.size(), 2u);
+    holder->end(*holder->ctx_);
+    EXPECT_EQ(svc.ended, 1);
+    EXPECT_EQ(kms.kmsCalls, std::vector<std::string>({"atomic 57 fb 0 crtc 0 rotation 1"}));
+    EXPECT_FALSE(svc.masterAtEnd);
+    EXPECT_TRUE(kms.leases.empty());
+}
+
 TEST_F(DualModuleTest, ThePanelAsTheMainScreenGoesToTheGame) {
     start();
     set(kKeyDisplayMode, "dual");

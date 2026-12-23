@@ -14,26 +14,40 @@
  * limitations under the License.
  */
 
-// The Linux nanoplat::ExternalPads (W31-external-controllers; OA-77 F1; docs/linux/controls.md 4.11).
-// thimsy-padd owns the external pads and their numbers (nano/NanoPadMerge.h's PlayerPlan in its
-// Router) and says them in the store, under thimsy/padd_protocol.h's names:
-//   - list: sys.thimsy.padd.pads ("<id>:<player>" pairs, lowest player first), each pad's name from
-//     sys.thimsy.padd.player.<N>, or sys.thimsy.padd.merged for player 1 (no name past the players
-//     padd publishes, kMaxPublishedPlayers);
-//   - assign: a request "<seq> <id> <player>" in sys.thimsy.padd.assign, the seq one past the one
-//     there, which padd's loop hears and acts on once (a number another pad holds is swapped; a
-//     request the rule refuses changes nothing).
-// The list is what padd last published; a request shows in it once padd has acted, a moment later.
+// The Linux nanoplat::ExternalPads (docs/linux/controls.md 4.11; player_slots_plan.md sections 10 and 19).
+// thimsy-padd owns the controllers and their player numbers (its core/PadSlots.h, the rule gammapad's
+// slots follow too) and says them in its slots file, in gammapad's own format, so NanoExtPads.h's one
+// parser reads both. Under thimsy/padd_protocol.h's names:
+//   - list: kSlotsFile, a whole new file each time and a new kSlotsGenKey after it; the built-in controls'
+//     line, every external controller's name, player (0: waiting), whether it was set by hand, whether it
+//     has a motor;
+//   - assign, vibrate and identify: "<seq> ..." commands in kAssignKey, kVibrateKey and kIdentifyKey, each
+//     seq one past the one there, which padd acts on once; its answers in kPressedKey and kVibratedKey.
+// available() is false until padd has written the file of this boot. The list is what padd last wrote: a
+// request shows in it once padd has acted, a moment later.
 #pragma once
 
 #include <memory>
+#include <string>
 
 #include "NanoPlatform.h"
+#include "thimsy/padd_protocol.h"
 
 namespace nanolinux {
 namespace externalpads {
 
-std::unique_ptr<nanoplat::ExternalPads> create();
+struct Options {
+    std::string slotsFile = thimsy::padd::kSlotsFile;
+    // This boot's id; "" reads the kernel's (a test's scratch file names its own).
+    std::string bootId;
+};
+
+std::unique_ptr<nanoplat::ExternalPads> create(Options options = Options());
+
+// Tells the shared player-slot readers (nano/NanoSlots.h's names()) that this platform's service is
+// thimsy-padd: its slots file, generation key and players table, with no Controller Enable to look at
+// (padd always runs). createPlatform() calls it, before anything of Nano reads them.
+void useSlotNames();
 
 }  // namespace externalpads
 }  // namespace nanolinux

@@ -85,7 +85,7 @@ struct Inputs {
     bool showOverlay = false;   // sys.gammaos.nano.show_overlay
     int qsSummon = 0;           // sys.gammaos.nano.qs_summon
     nanofocus::FocusInputs focus;
-    int nativePid = 0;          // the drastic-nano process (with focus.drasticSession)
+    int nativePid = 0;          // the native game process (with focus.nativeSession)
     bool screenOn = true;
     bool setupActive = false;
     bool forced = false;        // persist.gammaos.nano.rescue.always
@@ -109,7 +109,7 @@ public:
     // Whether the app the Close dialog is for still runs.
     virtual bool targetAlive(const nanofocus::Focus& f, int nativePid) = 0;
     // Whether the overlay that wrote the heartbeat (its pid) still runs. The heartbeat outlives it: an
-    // overlay that ends without a hide (the DRM hand-off to drastic-nano, a stop, a crash) leaves its
+    // overlay that ends without a hide (a hand-off, a stop, a crash) leaves its
     // last state there.
     virtual bool overlayRunning(const nanorescue::Snapshot& hb) = 0;
 };

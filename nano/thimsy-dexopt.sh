@@ -10,7 +10,7 @@ sleep 60
 
 SPEED="com.retroarch.aarch64 org.ppsspp.ppsspp com.flycast.emulator org.dolphinemu.dolphinemu
 com.armsx2 org.azahar_emu.azahar org.vita3k.emulator org.mupen64plusae.v3.fzurita
-org.scummvm.scummvm com.dsemu.drastic me.magnum.melondualds com.seedlessds.app com.rfandango.haku_x
+org.scummvm.scummvm me.magnum.melondualds com.seedlessds.app com.rfandango.haku_x
 com.shatteredpixel.shatteredpixeldungeon"
 
 installed=$(pm list packages -3 2>/dev/null | sed 's/^package://')

@@ -21,7 +21,7 @@ Every claim about PortMaster, ROCKNIX or ES-DE cites a source from the list at t
 - **What blocks Thimsy today.** Five gaps:
   - Space: OA-50 put PortMaster on the system card's 256 MiB data partition (`linux/board/rk3566/genimage.cfg`, entry 4), too small for most runtimes. OA-55 Q22 moves it to the card, in an ext4 image file on the ROMs' partition (section 5), so its space is the card's, and ports inside the image keep their symlinks and exec bits although the partition is exFAT and mounted `noexec`.
   - The image has no bash and no Python (`linux/configs/fragments/`).
-  - Nano and games will run as `nano` with `NO_NEW_PRIVS`, and `/dev/uinput` stays root-only (OA-27, OA-28, `nonroot_nano_plan.md` 4.2). Ports, though, call `$ESUDO mount` [S10] and gptokeyb needs uinput [S5]. OA-45 settles uinput (section 3.4).
+  - Nano runs as `nano` and ports as `game`, both with `NO_NEW_PRIVS`, and `/dev/uinput` stays root-only (OA-27; ROOT-ORDERS-1, which replaced OA-28 on 2026-12-22; `nonroot_nano_plan.md` 4.2). Ports, though, call `$ESUDO mount` [S10] and gptokeyb needs uinput [S5]. OA-45 settles uinput (section 3.4).
   - The ARC-D's panel is portrait, 480x640, rotated 90 degrees (`linux/board/rk3566/devices/anbernic-rg-arc-d.json`), and Thimsy has no compositor.
   - Nothing in Nano knows a Linux `ports` system yet.
 - **Recommended shape.** Proposals, except where OA-45 and OA-55 decided (section 9):
@@ -193,6 +193,8 @@ None of this may enter `kernel-critical.conf` or a fragment until the owner agre
   - Not chosen: `nano` itself in a `uinput` group (any `nano` process could make a virtual keyboard), and a padd keyboard mode that reads `.gptk` files (large, and larger for gptokeyb2's state configs [S13]).
 
 ### 3.5 Root actions without root (OA-27, OA-28)
+
+*Since 2026-12-22 a port runs as `game` and PortMaster's screen as `app` (ROOT-ORDERS-1); read `nano` below as those. Two things of this proposal change with it. The helper cannot send the session a verb: verbs travel in the store, which no launch can write, so it needs a socket of its own that takes these two requests only and is added to `test_root_orders`' list. And the session has to mount inside the launch's mount namespace: `/storage/ports` is a view of the launch's own there (ROOT-ORDERS-2), so a mount made outside does not appear in it.*
 
 - **What fails as `nano`.** Ports run `$ESUDO mount` and `$ESUDO umount` of a squashfs [S10]. Upstream glue also runs `$ESUDO chmod 666 /dev/tty*` and `/dev/uinput`, and `$ESUDO systemctl` [S5]. As `nano`, with `PR_SET_NO_NEW_PRIVS`, sudo cannot work, and a FUSE squashfs mount through a setuid `fusermount` cannot either. squashfs cannot be mounted inside a user namespace *(guess: it is not marked userns-mountable)*.
 - **Proposal: `ESUDO` names a Thimsy client, `/usr/libexec/thimsy/pm-esudo`.**

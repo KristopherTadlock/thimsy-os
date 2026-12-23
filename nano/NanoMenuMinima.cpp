@@ -276,11 +276,19 @@ void NanoMenu::renderMinimaList(float rx, float ry, float rw, float rh) {
     // builders: Slide Up/Down actions, Devices to Capture, Passthrough Blacklist) has to be carried
     // alongside or the Minima list loses it. The XMB theme draws these boxes; this keeps parity.
     std::vector<int> checks;
+    // External Controllers row lights are read from the item a row was made from, when the row is
+    // drawn (extPadLightAlpha is 0 at once for any row that is not a controller row): no per-row,
+    // per-frame vectors for the lists that have none (NM-7).
+    const std::vector<Ps3Item>* padSrc = nullptr;   // the items rows[] came from (null at the root)
+    auto padLightOf = [&](int i) -> float {
+        return padSrc && i >= 0 && i < (int)padSrc->size() ? extPadLightAlpha((*padSrc)[i]) : 0.0f;
+    };
     auto pushItem = [&](const Ps3Item& it) {
         rows.push_back(trDyn(it.label.c_str()));
         checks.push_back(it.checkState);
         if (it.kind == PS3_GS_SYSTEM_ROW || it.kind == PS3_GS_FIELD || it.kind == PS3_CATORDER_ROW
-            || it.kind == PS3_ITEMHIDE_ROW || it.kind == PS3_ST_ROW || ps3FolderRowKind(it.kind))
+            || it.kind == PS3_ITEMHIDE_ROW || it.kind == PS3_ST_ROW || ps3FolderRowKind(it.kind)
+            || it.padValue)
             vals.push_back(trDyn(it.value.c_str()));
         else vals.push_back(std::string());
     };
@@ -290,9 +298,11 @@ void NanoMenu::renderMinimaList(float rx, float ry, float rw, float rh) {
         sel = mPs3CatIdx;
     } else if (!mPs3Stack.empty()) {
         for (auto& it : mPs3Stack.back().items) pushItem(it);
+        padSrc = &mPs3Stack.back().items;
         sel = mPs3Stack.back().sel;
     } else if (mPs3CatIdx >= 0 && mPs3CatIdx < (int)mPs3Cats.size()) {
         for (auto& it : mPs3Cats[mPs3CatIdx].items) pushItem(it);
+        padSrc = &mPs3Cats[mPs3CatIdx].items;
         sel = mPs3ItemIdx;
     }
     const int n = (int)rows.size();
@@ -424,6 +434,16 @@ void NanoMenu::renderMinimaList(float rx, float ry, float rw, float rh) {
                 mDisplayDirty = true;
                 ndsNavSelect(true);
             });
+        // External Controllers row light (req 12): half the focus pill's strength
+        // as an accent tint, plus the accent dot in its reserved column.
+        const float padLit = padLightOf(i);
+        if (padLit > 0.0f && i != sel) {
+            drawRoundedRect(lx, rowY + listRowH * 0.07f, rx + rw - pad - lx,
+                            listRowH * 0.86f, listRowH * 0.43f, ar, ag, ab,
+                            0.25f * padLit);
+            ps3FillCircle(lx + btnPad * 0.7f, rowY + listRowH * 0.5f, 6.0f * sc,
+                          ar, ag, ab, padLit);
+        }
         if (i == sel) continue;                                                    // selected drawn on the pill below
         float ty = rowY + (listRowH - MIN_FONT * sc * lfg) * 0.5f;
         // Multi-select rows draw a white checkbox in the left gutter; the label shifts right by
@@ -549,6 +569,12 @@ void NanoMenu::renderMinimaList(float rx, float ry, float rw, float rh) {
     }
 
     // ---- status pill (top-right): real Wi-Fi / Bluetooth / battery icons + clock, in the accent pill ----
+    // The selected row's light dot, over its pill (the tint is under it).
+    const float selLit = n > 0 ? padLightOf(sel) : 0.0f;
+    if (selLit > 0.0f)
+        ps3FillCircle(lx + btnPad * 0.7f,
+                      listTop + (mMinimaSelAnim - mMinimaScroll) * listRowH + listRowH * 0.5f,
+                      6.0f * sc, ar, ag, ab, selLit);
     minimaStatusPill(rx, ry, rw, rh, true);
 
     // ---- focused game boxart, bottom-right, above the A Open pill ----

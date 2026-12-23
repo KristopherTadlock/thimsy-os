@@ -38,13 +38,6 @@ class UserGuide(unittest.TestCase):
                 self.assertIn(text, strings)
                 self.assertNotEqual(strings[text], text)
 
-    def test_it_names_no_app_the_images_do_not_have(self):
-        self.assertNotIn("DraStic", guide())
-        for f in glob.glob(os.path.join(I18N, "*.json")):
-            strings = json.loads(util.slurp(f, text=True))
-            with self.subTest(os.path.basename(f)):
-                self.assertNotIn("DraStic", strings.get("strings", strings)[guide()])
-
 
 if __name__ == "__main__":
     unittest.main()

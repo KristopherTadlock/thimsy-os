@@ -93,9 +93,26 @@ bmap::DeviceId deviceOfFd(int fd) {
 }
 
 
-// The pads connected now (evdev devices with gamepad buttons, not touch panels), for the arcade
-// panel's players' note.
+// The slots file as gammapad (Linux: thimsy-padd) last published it; ok=false when unreadable.
+nanoslots::Slots readSlots() {
+    return nanoslots::parseSlots(nanoslots::readTextFile(nanoslots::names().slotsFile));
+}
+
+// The pads connected now, for the arcade panel's players' note. While
+// gammapad runs they are the slots with a member (section 12: a standby or
+// idle slot is not a player); otherwise the evdev scan as before.
 std::vector<bmap::DeviceId> connectedGamepads() {
+    const char* service = nanoslots::names().serviceKey;
+    if (!service || prop(service) == "running") {
+        const nanoslots::Slots slots = readSlots();
+        if (slots.ok) {
+            std::vector<bmap::DeviceId> out;
+            for (int player : nanoslots::playersWithMember(slots))
+                out.push_back(bmap::DeviceId{0x045e, 0x0b13,
+                                             "Thimsy Player " + std::to_string(player), ""});
+            if (!out.empty()) return out;
+        }
+    }
     std::vector<bmap::DeviceId> out;
     for (int i = 0; i < 64; i++) {
         const std::string path = "/dev/input/event" + std::to_string(i);
@@ -119,6 +136,7 @@ void probeVirtualTriggerKeys(bmap::GamepadState* gp) {
         const std::string path = "/dev/input/event" + std::to_string(i);
         const int fd = open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
         if (fd < 0) continue;
+        if (nanoabxy::slotOf(fd) > 1) { close(fd); continue; }   // slot 1 stands for the virtual pad: the slots 2..16 are not it
         if (!nanoabxy::isGammapadPad(fd)) { close(fd); continue; }
         constexpr size_t kBits = 8 * sizeof(unsigned long);
         unsigned long keys[(KEY_MAX + kBits) / kBits] = {};
@@ -138,13 +156,33 @@ const std::vector<bmap::PadSpec>& padSpecs() {
     return specs;
 }
 
-bmap::PadModel padFor(const bmap::DeviceId& dev, const bmap::GamepadState& gp) {
-    bmap::PadModel m = bmap::padModelFor(dev, padSpecs(), gp);
+// The pad on dev, its labels and codes. tag: which of a slot's members sent the event
+// (nanoabxy::sourceTag), so slot 1's map is the built-in controls' or the external pad's by which was used.
+bmap::PadModel padFor(const bmap::DeviceId& dev, const bmap::GamepadState& gp, int tag = 0) {
+    bmap::PadModel m;
+    if (bmap::isSlotDevice(dev)) {
+        // A slot device's model is its members' (section 12), not always the
+        // built-in controls'.
+        const int player = bmap::slotFromDeviceName(dev.name);
+        const nanoslots::Slots slots = readSlots();
+        m = bmap::padModelForSlot(player, slots, padSpecs(), gp, bmap::slotMemberByTag(slots, player, tag));
+    } else if (const int player = bmap::paddPlayerOf(dev)) {
+        const nanoslots::Slots slots = readSlots();
+        m = bmap::padModelForPadd(dev, slots, padSpecs(), gp, bmap::slotMemberByTag(slots, player, tag));
+    } else {
+        m = bmap::padModelFor(dev, padSpecs(), gp);
+    }
     // The function button is labelled as the device table names it.
     const auto& f = devkeys::current().function;
     if (m.has(bmap::Phys::Home) && !padSpecs().empty() && m.id == padSpecs().front().id && !f.empty() && !f[0].label.empty())
         m.label[(int)bmap::Phys::Home] = f[0].label;
     return m;
+}
+
+// The code a chord's setting (FACE_SOUTH ...) has on dev, to compare with padModelCode: by the built-in pad's
+// model for a slot device, whichever member pressed, because that is how modelCode names the buttons.
+int chordCode(const std::string& setting, const bmap::DeviceId& dev, const bmap::GamepadState& gp) {
+    return bmap::buttonMapEvdev(setting, bmap::padModelFor(dev, padSpecs(), gp));
 }
 
 const char* trUi(const char* s) { return trDyn(s); }
@@ -175,15 +213,17 @@ struct NanoBmapUi {
     float drawnScroll = -1.0f;
     bool drawnMoving = false;
     std::vector<uint8_t> rgba;
-    // The pads Nano reads, per fd (labels and codes through gammapad as it runs now).
+    // The pads Nano reads, per fd and source tag: slot 1's two members have codes of their own (labels and
+    // codes through gammapad as it runs now).
     bmap::GamepadState gp;
-    std::map<int, bmap::PadModel> fdPads;
+    std::map<std::pair<int, int>, bmap::PadModel> fdPads;
     std::map<std::pair<int, int>, std::pair<int, int>> absRange;
     float stickX = 0, stickY = 0;
     std::set<int> swallowUp;         // keys whose release must not reach the menu after the map closed
     // What the map was built for, to build it again after a label changes (wiibmap53).
     bmap::Context ctx;
     bmap::DeviceId dev;
+    int devTag = 0;                  // which of a slot's members opened it (padFor)
     std::string raCfg;
     std::string labelsPath;          // the labels file (NanoButtonLabels.h), "" when it can't be read now
     // Edit mode (wiibmap53): the view being edited (the table of it), the view and table to go back to,
@@ -251,13 +291,14 @@ static BmapLabelStore bmapLabelStore(bool storeMode, bool cardIn, const std::str
     return st;
 }
 
-static bool bmapBuild(NanoBmapUi* ui, const bmap::Context& ctx, const bmap::DeviceId& dev,
+static bool bmapBuild(NanoBmapUi* ui, const bmap::Context& ctx, const bmap::DeviceId& dev, int devTag,
                       const std::vector<nanohotkeys::Profile>& profiles, const BmapPlaces& places, int w, int h,
                       const bmart::Palette& pal, const BmapLabelStore& store) {
     if (ctx.kind == bmap::Context::kNone) return false;
     const int64_t t0 = android::uptimeMillis();
     ui->ctx = ctx;
     ui->dev = dev;
+    ui->devTag = devTag;
     ui->raCfg = places.raCfg;
     ui->labelsPath = store.path;
     bmap::ReaderEnv env;
@@ -284,7 +325,7 @@ static bool bmapBuild(NanoBmapUi* ui, const bmap::Context& ctx, const bmap::Devi
     ui->gp = gamepadState();
     probeVirtualTriggerKeys(&ui->gp);   // the map only: the key paths need no key bits (buttonMapEvdev)
     env.players = bmap::playersFrom(connectedGamepads(), ui->gp);
-    ui->pad = padFor(dev, ui->gp);
+    ui->pad = padFor(dev, ui->gp, devTag);
     ui->result = bmap::build(env, ctx, ui->pad, ui->cat);
     if (ctx.kind == bmap::Context::kBrowser) {
         const bmap::BrowserState bs = bmap::browserState(ui->gp.running, prop("sys.gammaos.bindings.enabled") != "0",
@@ -482,13 +523,22 @@ void NanoMenu::bmapOpenOverApp(const bmap::DeviceId* rowDev) {
     in.browserPkgs = prop("persist.gammaos.gamepad.browser_pkgs");
     browserInputs(&in);
     in.profiles = profileRefs(profiles);
-    in.drasticNano = drasticNanoAvailable() && android::base::GetBoolProperty("persist.gammaos.nano.drastic_nano", false);
     const bmap::Context ctx = bmap::resolveContext(in, ui->cat);
     bmap::DeviceId dev;
     if (rowDev) dev = *rowDev;
     else if (!bmap::parseDeviceId(prop("sys.gammaos.nano.bmap_dev"), &dev)) dev = bmap::DeviceId();
+    // Which of the slot's members pressed: the tag last seen on its device (for the chord over the game the
+    // raise read it off the queued events it dropped).
+    int tag = 0;
+    if (const int player = bmap::isSlotDevice(dev) ? bmap::slotFromDeviceName(dev.name) : bmap::paddPlayerOf(dev)) {
+        for (int fd : mInputFds) {
+            if (fdPlayer(fd) != player) continue;
+            tag = nanoabxy::sourceTag(fd);
+            break;
+        }
+    }
     ui->editing = false;
-    if (!bmapBuild(ui, ctx, dev, profiles, places, mWidth, mHeight, themePalette(mNdsTheme, mMinimaTheme),
+    if (!bmapBuild(ui, ctx, dev, tag, profiles, places, mWidth, mHeight, themePalette(mNdsTheme, mMinimaTheme),
                    bmapLabelStore(esdeStoreMode(), esdeStoreMode() && esdeStoreReady(), esdeDataDir()))
         || !bmapLayout(ui, mWidth, mHeight)) {
         ALOGI("buttonmap: nothing to map over %s", mOverlayPausedPkg.c_str());
@@ -595,7 +645,7 @@ bool NanoMenu::screenChordKey(int fd, int code) {
     if (!mDualPanel) return false;
     const std::string setting = android::base::GetProperty("persist.gammaos.hotkeys.screen", "FACE_NORTH");
     if (setting == "NONE") return false;
-    const int want = bmap::buttonMapEvdev(setting, padFor(deviceOfFd(fd), gamepadState()));
+    const int want = chordCode(setting, deviceOfFd(fd), gamepadState());
     return want > 0 && padModelCode(fd, code) == want;
 }
 
@@ -603,10 +653,8 @@ bool NanoMenu::bmapChordKey(int fd, int code, int value) {
     if (value != 1) return false;
     const std::string setting = android::base::GetProperty(kButtonMapProp, "FACE_SOUTH");
     if (setting == "NONE") return false;
-    const bmap::GamepadState gp = gamepadState();
     const bmap::DeviceId dev = deviceOfFd(fd);
-    const bmap::PadModel pad = padFor(dev, gp);
-    const int want = bmap::buttonMapEvdev(setting, pad);
+    const int want = chordCode(setting, dev, gamepadState());
     if (want <= 0 || padModelCode(fd, code) != want) return false;
     if (bmapActive()) {
         bmapClose(true, "the chord again");
@@ -616,23 +664,23 @@ bool NanoMenu::bmapChordKey(int fd, int code, int value) {
     const bool overGame = mOverlayMode && mOverlayShown && !mOverlayWallpaper;
     const bool notAnbernic = !(mAnbernicHeld && anbernicPhysicallyDown());   // a pair's chord, not Anbernic's
     if (notAnbernic && overGame) return false;   // the hotkey combo + bottom is the game's over a game
-    bmapOpenForChord(code, dev, notAnbernic);
+    bmapOpenForChord(fd, code, dev, notAnbernic);
     return true;
 }
 
-void NanoMenu::bmapOpenForChord(int code, const bmap::DeviceId& dev, bool notAnbernic) {
+void NanoMenu::bmapOpenForChord(int fd, int code, const bmap::DeviceId& dev, bool notAnbernic) {
     const bool overGame = mOverlayMode && mOverlayShown && !mOverlayWallpaper;
     if (!mBmap) mBmap = std::make_shared<NanoBmapUi>();
     // The chord is taken whether or not there is a map: the button never also goes back or confirms.
     mBmap->swallowUp.insert(code);
-    bmapOpenHere(-1, dev, notAnbernic, overGame);
+    bmapOpenHere(fd, dev, notAnbernic, overGame);
 }
 
 // The map for what is in front: the game under the layer (overGame), else what has focus in the menus.
-// fd: the pad that asked (-1: a menu row). The chord's body (wiibmap53), and the Quick Menu's Button Map
-// row where no game is behind it. false: nothing to map here.
+// fd: the device of the pad that asked, for which of its slot's members did (dev is its id). The chord's
+// body (wiibmap53), and the Quick Menu's Button Map row where no game is behind it. false: nothing to map
+// here.
 bool NanoMenu::bmapOpenHere(int fd, const bmap::DeviceId& dev, bool notAnbernic, bool overGame) {
-    (void)fd;
     if (!mBmap) mBmap = std::make_shared<NanoBmapUi>();
     NanoBmapUi* ui = mBmap.get();
     // One overlay at a time over a game (single53, owner decision 2026-12-16): with the Quick Menu,
@@ -655,11 +703,10 @@ bool NanoMenu::bmapOpenHere(int fd, const bmap::DeviceId& dev, bool notAnbernic,
     in.browserPkgs = prop("persist.gammaos.gamepad.browser_pkgs");
     browserInputs(&in);
     in.profiles = profileRefs(profiles);
-    in.drasticNano = drasticNanoAvailable() && android::base::GetBoolProperty("persist.gammaos.nano.drastic_nano", false);
     const bmap::Context ctx = bmap::resolveContext(in, ui->cat);
     ui->editing = false;
     ui->editClosesMap = false;
-    if (!bmapBuild(ui, ctx, dev, profiles, places, mWidth, mHeight, themePalette(mNdsTheme, mMinimaTheme),
+    if (!bmapBuild(ui, ctx, dev, nanoabxy::sourceTag(fd), profiles, places, mWidth, mHeight, themePalette(mNdsTheme, mMinimaTheme),
                    bmapLabelStore(esdeStoreMode(), esdeStoreMode() && esdeStoreReady(), esdeDataDir()))
         || !bmapLayout(ui, mWidth, mHeight)) {
         ALOGI("buttonmap: nothing to map here");
@@ -704,7 +751,7 @@ void NanoMenu::bmapOpenFromQuickMenu() {
     const bmap::DeviceId dev = bmapRowDevice(mLastKeyDownFd);
     const bool overGame = mOverlayMode && mOverlayShown && !mOverlayWallpaper;
     if (!overGame) {   // no game behind the layer (the row shows only over one): the map in place
-        if (!bmapOpenHere(-1, dev, false, false)) showXmbMessage(trDyn("Button Map"), trDyn("Nothing to map here"), 200);
+        if (!bmapOpenHere(mLastKeyDownFd, dev, false, false)) showXmbMessage(trDyn("Button Map"), trDyn("Nothing to map here"), 200);
         return;
     }
     if (bmapActive()) return;
@@ -751,11 +798,10 @@ void NanoMenu::bmapOpenGameLabels(int sysIdx, const std::string& romPath) {
     bmap::ContextInputs in = bmap::menuContextInputs(f, bmap::Trigger::kFunctionSouth);
     in.browserPkgs = prop("persist.gammaos.gamepad.browser_pkgs");
     in.profiles = profileRefs(profiles);
-    in.drasticNano = drasticNanoAvailable() && android::base::GetBoolProperty("persist.gammaos.nano.drastic_nano", false);
     const bmap::Context ctx = bmap::resolveContext(in, ui->cat);
     const bmap::DeviceId dev = bmapRowDevice(mLastKeyDownFd);   // the pad that pressed Game Options' row
     ui->editing = false;
-    if (!bmapBuild(ui, ctx, dev, profiles, places, mWidth, mHeight, themePalette(mNdsTheme, mMinimaTheme),
+    if (!bmapBuild(ui, ctx, dev, nanoabxy::sourceTag(mLastKeyDownFd), profiles, places, mWidth, mHeight, themePalette(mNdsTheme, mMinimaTheme),
                    bmapLabelStore(esdeStoreMode(), esdeStoreMode() && esdeStoreReady(), esdeDataDir()))
         || !bmapLayout(ui, mWidth, mHeight)) {
         showXmbMessage(trDyn("Button Labels"), trDyn("Nothing to map here"), 200);
@@ -972,7 +1018,7 @@ void NanoMenu::bmapEditRebuild() {
     const bool overApp = ui->overApp;
     const float scroll = ui->nav.scroll();
     const auto profiles = nanohotkeys::loadProfiles();
-    if (!bmapBuild(ui, ui->ctx, ui->dev, profiles, bmapPlaces(&NanoMenu::retroarchConfigFile), mWidth, mHeight, ui->pal,
+    if (!bmapBuild(ui, ui->ctx, ui->dev, ui->devTag, profiles, bmapPlaces(&NanoMenu::retroarchConfigFile), mWidth, mHeight, ui->pal,
                    bmapLabelStore(esdeStoreMode(), esdeStoreMode() && esdeStoreReady(), esdeDataDir())))
         return;
     ui->overApp = overApp;
@@ -1178,10 +1224,8 @@ bool NanoMenu::bmapKey(int fd, int type, int code, int value) {
         if (type == EV_KEY && value != 0 && mAnbernicHeld && anbernicPhysicallyDown()) {
             if (value != 1) return true;
             ui->swallowUp.insert(code);
-            auto it = ui->fdPads.find(fd);
-            const bmap::PadModel pad = it != ui->fdPads.end() ? it->second : padFor(deviceOfFd(fd), ui->gp);
             const std::string setting = android::base::GetProperty(kButtonMapProp, "FACE_SOUTH");
-            if (setting != "NONE" && padModelCode(fd, code) == bmap::buttonMapEvdev(setting, pad))
+            if (setting != "NONE" && padModelCode(fd, code) == chordCode(setting, deviceOfFd(fd), ui->gp))
                 bmapClose(true, "the chord again");
             return true;
         }
@@ -1225,8 +1269,9 @@ bool NanoMenu::bmapKey(int fd, int type, int code, int value) {
         }
         if (ui->nav.apply(a)) ui->dirty = true;
     };
-    auto it = ui->fdPads.find(fd);
-    if (it == ui->fdPads.end()) it = ui->fdPads.emplace(fd, padFor(deviceOfFd(fd), ui->gp)).first;
+    const std::pair<int, int> from(fd, nanoabxy::sourceTag(fd, type == EV_KEY ? code : 0));
+    auto it = ui->fdPads.find(from);
+    if (it == ui->fdPads.end()) it = ui->fdPads.emplace(from, padFor(deviceOfFd(fd), ui->gp, from.second)).first;
     const bmap::PadModel& pad = it->second;
     mDisplayDirty = true;
     mLastInputMs = now;
@@ -1262,7 +1307,7 @@ bool NanoMenu::bmapKey(int fd, int type, int code, int value) {
         // The chord again closes, as B and Start do.
         if (down && mAnbernicHeld && anbernicPhysicallyDown()) {
             const std::string setting = android::base::GetProperty(kButtonMapProp, "FACE_SOUTH");
-            if (padModelCode(fd, code) == bmap::buttonMapEvdev(setting, pad)) {
+            if (padModelCode(fd, code) == chordCode(setting, deviceOfFd(fd), ui->gp)) {
                 bmapClose(true, "the chord again");
                 ui->swallowUp.insert(code);
                 return true;

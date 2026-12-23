@@ -110,7 +110,7 @@ bytes. The manifest's lines:
 | `device`, `family` | the device id and family it installs on |
 | `version` | the version it installs (`card_release`, as the GPT GUIDs' release) |
 | `release`, `commit` | optional: `THIMSY_RELEASE` ("test 49") and the commit's 7 digits |
-| `signature` | `none`. The slot the security audit fills (TODO.md, "signed updates"); any other value is refused until `thimsy-update` knows that scheme. |
+| `signature` | `none`. The slot the security audit fills (TODO.md, "signed updates"); any other value is refused until `thimsy-update` knows that scheme. Until then the hashes prove that the file is whole, not who made it: only the user can start an update (ROOT-ORDERS-1), but a game may have changed the file on the games drive before the user picks it. |
 | `image.<name>.file`, `.size`, `.sha256` | for `uboot` (optional), `boot` and `root` |
 
 Unknown keys are ignored, so a later format can add some. `50-update-file.sh` checks each image

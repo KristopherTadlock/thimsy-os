@@ -53,20 +53,12 @@ class FirmwareDisplay : public nanoplat::Display {
         {
             char bootDone[PROPERTY_VALUE_MAX] = {};
             property_get("sys.boot_completed", bootDone, "0");
-            // force_drm=1 re-grabs DRM master post-boot for drastic nano
-            // mode (XMB -> drastic nano restart path).
-            char forceDrm[PROPERTY_VALUE_MAX] = {};
-            property_get("sys.gammaos.nano.force_drm", forceDrm, "0");
             // Overlay mode never grabs DRM master: it coexists with SurfaceFlinger
             // and the running app as a translucent layer. Force the SF path.
             if (mOverlayMode || nanoForceSfPath()) {
                 ALOGI("NanoMenu: %s, skipping DRM splash (SF path)",
                       mOverlayMode ? "overlay mode" : "force-SF home");
-            } else if (strcmp(bootDone, "1") != 0 || strcmp(forceDrm, "1") == 0) {
-                if (strcmp(forceDrm, "1") == 0) {
-                    ALOGW("NanoMenu: force_drm=1, grabbing DRM master "
-                          "post-boot for drastic nano");
-                }
+            } else if (strcmp(bootDone, "1") != 0) {
                 drmEarlySplash(earlyDrmFd);
                 earlyDrmFd = -1;
             } else {
@@ -82,8 +74,8 @@ class FirmwareDisplay : public nanoplat::Display {
         return earlyDrmFd;
     }
 
-    // The firmware's home exits on every launch (init or the overlay brings it back), and the parked
-    // home (NanoMenuDrasticPark.cpp) calls NanoMenuDrm.h itself, so nothing hands the panel over here.
+    // The firmware's home exits on every launch (init or the overlay brings it back), so nothing
+    // hands the panel over here.
     bool releaseForChild() override { return false; }
     bool reacquire() override { return false; }
 

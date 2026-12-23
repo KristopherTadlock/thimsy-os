@@ -77,23 +77,15 @@ bool sDrmYFlipForPrime = false;
 bool sDrmFlipH = false;
 bool sDrmFlipV = false;
 bool sDrmVblankBroken = false;
-bool sDrmFrameSync = true;
-bool sDrmLowLatency = false;
-bool sDrmAfbcMode = false;
-bool sDrmAfbcClient = false;
-int64_t sDrmLastVblankUs = 0;
-uint32_t sDrmSeamRotCrtc = 0;
 int sDrmSecondaryRotDeg = 0;
 int sDrmVp1DisplayIdx = -1;
 bool sDrmPrimaryTurned = false;
 bool sDrmSecondaryTurned = false;
-uint32_t sDrmAfbcHalfH = 0;
 int sPendingFlipEvents = 0;
 uint32_t sCrtcIds[kMaxCrtcTrack] = {0};
 int sCrtcPending[kMaxCrtcTrack] = {0};
 int sCrtcTrackCount = 0;
 int sVsyncEnabled = -1;
-bool sDrasticQrFastPath = false;
 float sDrmRotMat[4] = {1.0f, 0.0f, 0.0f, 1.0f};
 
 PFNEGLCREATEIMAGEKHRPROC sEglCreateImageKHR = nullptr;
@@ -194,7 +186,6 @@ void presentTarget(int slot, GLuint fbo, uint32_t w, uint32_t h) {
     // With the GL stub there are no pixels to compare; its draw count shows frames were drawn into.
     info.draws = glstub_draw_count ? (int64_t)glstub_draw_count() : -1;
     nanohost::present(info, [fbo, w, h](const std::string& path) { return captureFramebuffer(fbo, w, h, path); });
-    sDrmLastVblankUs = nanohost::monotonicMs() * 1000;
 }
 
 }  // namespace
@@ -305,14 +296,6 @@ void drmReleaseEarly() {
 
 // The host's one display is the panel (no named output, as on the firmware).
 bool drmOnPlatformOutput() { return false; }
-
-double drmProbePrimaryRefreshHz() { return (double)nanohost::displayConfig().refreshHz; }
-
-int64_t drmLastGpuDoneUs() { return 0; }
-
-bool drmDeferDrainActive() { return false; }
-
-void drmSetPacerLocked(bool) {}
 
 // ---------------------------------------------------------------------------
 // Render targets
@@ -426,8 +409,6 @@ void blitAhbToDrmBuffer(const void* ahbPtr, uint32_t ahbStride, uint32_t srcW, u
 // ---------------------------------------------------------------------------
 // Presents
 // ---------------------------------------------------------------------------
-
-bool drmSlotFenceReady(int) { return true; }
 
 void drmFlipRingSlot(int idx, bool) {
     if (!sDrmActive || idx < 0 || idx >= AHB_RING_DEPTH) return;

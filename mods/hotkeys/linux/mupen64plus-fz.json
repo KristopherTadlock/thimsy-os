@@ -18,5 +18,61 @@
       "driver": "key_hold",
       "key": "F"
     }
-  }
+  },
+  "provision": [
+    {
+      "file": "/storage/.config/mupen64plus/mupen64plus.cfg",
+      "format": "ini",
+      "section": "Input-SDL-Control1",
+      "mode": "onceIfDefault",
+      "always": true,
+      "mkdir": true,
+      "template": "# Mupen64Plus: players 1 to 4 on Thimsy's players 1 to 4 (OA-86)\n",
+      "defaults": {
+        "version": [],
+        "mode": ["2"],
+        "name": ["\"\"", "\"Thimsy Gamepad\"", "\"Thimsy Player 2\"", "\"Thimsy Player 3\"", "\"Thimsy Player 4\""]
+      },
+      "values": {"version": "2.000000", "mode": "1", "name": "\"Thimsy Gamepad\""}
+    },
+    {
+      "file": "/storage/.config/mupen64plus/mupen64plus.cfg",
+      "format": "ini",
+      "section": "Input-SDL-Control2",
+      "mode": "onceIfDefault",
+      "always": true,
+      "defaults": {
+        "version": [],
+        "mode": ["2"],
+        "name": ["\"\"", "\"Thimsy Gamepad\"", "\"Thimsy Player 2\"", "\"Thimsy Player 3\"", "\"Thimsy Player 4\""]
+      },
+      "values": {"version": "2.000000", "mode": "1", "name": "\"Thimsy Player 2\""}
+    },
+    {
+      "file": "/storage/.config/mupen64plus/mupen64plus.cfg",
+      "format": "ini",
+      "section": "Input-SDL-Control3",
+      "mode": "onceIfDefault",
+      "always": true,
+      "defaults": {
+        "version": [],
+        "mode": ["2"],
+        "name": ["\"\"", "\"Thimsy Gamepad\"", "\"Thimsy Player 2\"", "\"Thimsy Player 3\"", "\"Thimsy Player 4\""]
+      },
+      "values": {"version": "2.000000", "mode": "1", "name": "\"Thimsy Player 3\""}
+    },
+    {
+      "file": "/storage/.config/mupen64plus/mupen64plus.cfg",
+      "format": "ini",
+      "section": "Input-SDL-Control4",
+      "mode": "onceIfDefault",
+      "always": true,
+      "defaults": {
+        "version": [],
+        "mode": ["2"],
+        "name": ["\"\"", "\"Thimsy Gamepad\"", "\"Thimsy Player 2\"", "\"Thimsy Player 3\"", "\"Thimsy Player 4\""]
+      },
+      "values": {"version": "2.000000", "mode": "1", "name": "\"Thimsy Player 4\""}
+    }
+  ]
 }

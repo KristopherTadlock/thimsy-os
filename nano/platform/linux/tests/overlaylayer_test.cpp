@@ -47,6 +47,11 @@ TEST(LinuxOverlayLayer, NotAvailableUntilOverlayNano) {
     EXPECT_FALSE(ol::available());
 }
 
+// NanoMenu's readyToRun then ends the overlay instance instead of waiting for SurfaceFlinger (CU-FIRST-IMAGE-6).
+TEST(LinuxOverlayLayer, NeedsNoComposer) {
+    EXPECT_FALSE(ol::needsComposer());
+}
+
 TEST(LinuxOverlayLayer, CreateRefusesAndClearsItsAnswer) {
     ol::Spec spec;
     spec.width = 1280;

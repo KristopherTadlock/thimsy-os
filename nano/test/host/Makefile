@@ -368,6 +368,8 @@ HL_TESTS += fake_settings_test
 HL_PLATFORM_SRCS += platform/host/FakeCapabilities.cpp platform/host/FakeSettings.cpp
 # The fake emulators (W8-EMU).
 HL_TESTS += fake_emulators_test
+HL_TESTS += firmware_emulators_test   # the firmware's, which has no table of defaults (PA-313)
+hl_extra_firmware_emulators_test := $(HL_O)/obj/platform/firmware/Emulators.o
 HL_PLATFORM_SRCS += platform/host/FakeEmulators.cpp
 # The fake game pause (W28-android-pause).
 HL_PLATFORM_SRCS += platform/host/FakeGamePause.cpp
@@ -414,6 +416,10 @@ hl_extra_firmware_wificonfig_test := $(HL_O)/obj/platform/firmware/WifiConfig.o 
 HL_TESTS += fake_padopen_test firmware_padopen_test
 hl_extra_fake_padopen_test := $(HL_O)/obj/platform/host/PadOpen.o
 hl_extra_firmware_padopen_test := $(HL_O)/obj/platform/firmware/PadOpen.o
+# ExternalPads (player_slots_plan.md 7.8, 10.1): the firmware's, gammapad's file and properties. The host's fake
+# has another name (HL_PLATFORM_SRCS), so the test links both.
+HL_TESTS += firmware_externalpads_test
+hl_extra_firmware_externalpads_test := $(HL_O)/obj/platform/firmware/ExternalPads.o
 # The fake overlay layer (CU-OVERLAY-SEAM), linked into its own test only: it calls eglSwapBuffers,
 # which the test defines (by its ABI, no EGL header).
 HL_TESTS += fake_overlaylayer_test

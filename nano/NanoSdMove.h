@@ -31,7 +31,6 @@ bool sdWriteAppFile(const std::string& path, const std::string& text);  // owned
 bool sdCreateAppFile(const std::string& path, const std::string& text);  // the same, only where no file is (nanobios::appFileCreate)
 std::string ppssppMemstick();                                           // "" = a folder picked through Android
 std::string flycastHome(std::string* prefs);                            // "" = not a plain folder
-std::string drasticSystemDir();                                         // "" = not a plain folder
 // Gives pkg the folder rel on a volume ("primary", or a card's uuid) as if it had been picked through
 // Android (NanoNetBridge uri_grant), waiting up to 10 s for the answer: true when granted.
 bool sdUriGrant(const char* pkg, const std::string& volume, const std::string& rel);

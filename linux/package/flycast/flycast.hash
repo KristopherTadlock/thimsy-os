@@ -1,6 +1,3 @@
-# TODO(G10): the hashes are filled in at the first download, which is not
-# allowed now. With BR2_DOWNLOAD_FORCE_CHECK_HASHES the build refuses these
-# files until then, and linux/tools/lint_packages.py reports the package as
-# pending. One line per file:
-# sha256  <hash>  flycast-5aa091fde632fb332c8d8c34e280d62dc951954c-git4.tar.gz
-# sha256  <hash>  LICENSE
+# Hashed from the downloads on 2026-12-22 (linux/tools/pin_hashes.py).
+sha256  29a482f1f85de6efd2b6b57ab382ce30aab2a03b3cca6d65bea184e925c8d2e8  flycast-5aa091fde632fb332c8d8c34e280d62dc951954c-git4.tar.gz
+sha256  8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643  LICENSE

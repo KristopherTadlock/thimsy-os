@@ -22,14 +22,18 @@
 
 #include <fcntl.h>
 #include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
 
+#include <filesystem>
 #include <memory>
 #include <string>
+#include <system_error>
 #include <vector>
 
 #include <cutils/properties.h>
@@ -142,6 +146,41 @@ TEST_F(InputPolicyTest, DevicesAreLeftAlone) {
     EXPECT_FALSE(p->silenced());
     close(fds[0]);
     close(fds[1]);
+}
+
+// The overlay runs beside a game, which may write to padd's pads (their force feedback): it reads
+// them from the tap alone. The home reads every device.
+TEST_F(InputPolicyTest, TheOverlayLeavesPaddsPadsAlone) {
+    auto device = [this](const char* event, const char* phys) {
+        const std::string d = dir_ / (std::string("sys/class/input/") + event + "/device");
+        std::error_code ec;
+        std::filesystem::create_directories(d, ec);
+        ASSERT_FALSE(ec) << ec.message();
+        FILE* f = fopen((d + "/phys").c_str(), "w");
+        ASSERT_NE(f, nullptr);
+        fprintf(f, "%s\n", phys);
+        fclose(f);
+    };
+    device("event5", "thimsy-padd/p1");                       // Thimsy Gamepad
+    device("event6", "thimsy-padd/p2");                       // Thimsy Player 2
+    device("event7", "thimsy-padd/keys");
+    device("event8", "thimsy-padd/mouse");
+    device("event1", "gpio-keys/input0");
+    Options o;
+    o.tapPath = tapPath;
+    o.sysDir = dir_ / "sys";
+    o.overlay = true;
+    std::unique_ptr<LinuxInputPolicy> overlay = create(o);
+    EXPECT_FALSE(overlay->wantsDevice("/dev/input/event5"));
+    EXPECT_FALSE(overlay->wantsDevice("/dev/input/event6"));
+    EXPECT_TRUE(overlay->wantsDevice("/dev/input/event7"));
+    EXPECT_TRUE(overlay->wantsDevice("/dev/input/event8"));
+    EXPECT_TRUE(overlay->wantsDevice("/dev/input/event1"));
+    EXPECT_TRUE(overlay->wantsDevice("/dev/input/event99"));   // no phys: a touchscreen, say
+    o.overlay = false;
+    std::unique_ptr<LinuxInputPolicy> home = create(o);
+    EXPECT_TRUE(home->wantsDevice("/dev/input/event5"));
+    EXPECT_TRUE(home->wantsDevice("/dev/input/event6"));
 }
 
 // The touchscreen's mounting for the DRM-direct home (W40-C10) comes from thimsy-prop's device keys
@@ -426,6 +465,28 @@ TEST_F(InputPolicyTest, PadRecordsNameThePlayerAndReadItsPrint) {
     ASSERT_EQ(p->readTap(&evs), 3u);
     EXPECT_EQ(evs[1].code, BTN_A);
     EXPECT_EQ(evs[1].value, 0);
+}
+
+// ABXY Swap is player 1's alone (owner56-1; OA-86): padd swaps only Thimsy Gamepad, so its swap is undone
+// for player 1's records and no other's. An Xbox print (tag 2) for both: the swapped bottom button (A)
+// comes as BTN_EAST from player 1; from another player BTN_EAST is the right button (B).
+TEST_F(InputPolicyTest, TheSwapIsUndoneForPlayerOneOnly) {
+    property_set("persist.gammaos.gamepad.abxy_swap", "1");
+    nanoabxy::forget(nanoabxy::tapKey(1));
+    nanoabxy::forget(nanoabxy::tapKey(2));
+    Tap tap(tapPath);
+    ASSERT_TRUE(tap.ok());
+    std::unique_ptr<LinuxInputPolicy> p = make();
+    p->silenceGamePad(true);
+    ASSERT_TRUE(tap.accept());
+    for (int player : {1, 2})
+        ASSERT_TRUE(tap.send({{kTapPadRecord, (uint16_t)player, 0}, {EV_MSC, MSC_SERIAL, 2}, {EV_KEY, BTN_EAST, 1},
+                              {EV_SYN, SYN_REPORT, 0}}));
+    std::vector<struct input_event> evs;
+    ASSERT_EQ(p->readTap(&evs), 6u);
+    EXPECT_EQ(evs[1].code, BTN_SOUTH);
+    EXPECT_EQ(evs[4].code, BTN_EAST);
+    property_set("persist.gammaos.gamepad.abxy_swap", "0");
 }
 
 TEST_F(InputPolicyTest, PadRecordsCarryEachPadsCodeFamily) {

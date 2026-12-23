@@ -16,8 +16,8 @@
 
 // The buffer back end of NanoMenuDrm.cpp's render targets (docs/linux/IMPLEMENTATION.md B.8):
 // drmAllocAhbTarget allocates an AHardwareBuffer, imports it as an EGL image bound to a
-// texture and an FBO, and best-effort as a DRM framebuffer (PRIME, with the gralloc AFBC
-// modifier in AFBC mode). Moved here verbatim from NanoMenuDrm.cpp, so that NanoMenuDrm.cpp's
+// texture and an FBO, and best-effort as a DRM framebuffer (PRIME). Moved here from
+// NanoMenuDrm.cpp, so that NanoMenuDrm.cpp's
 // KMS and flip logic no longer calls gralloc or the vendor AHardwareBuffer API, and another
 // platform can link its own back end against NanoMenuDrmBuffers.h instead of this file.
 // Includes: NanoMenuDrm.cpp's own list, so the moved code sees the same declarations, plus
@@ -56,8 +56,6 @@
 #include <android/hardware_buffer.h>
 #include <vndk/hardware_buffer.h>  // AHardwareBuffer_getNativeHandle
 #include <cutils/native_handle.h>  // native_handle_t layout
-#include <ui/GraphicBufferMapper.h>  // gralloc metadata (AFBC modifier/layout)
-#include <ui/GraphicTypes.h>         // ui::PlaneLayout
 #include <sys/ioctl.h>
 
 #include "NanoMenuDrmBuffers.h"
@@ -86,17 +84,6 @@ bool drmAllocAhbTarget(EGLDisplay eglDpy, uint32_t w, uint32_t h,
                  AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE |
                  AHARDWAREBUFFER_USAGE_COMPOSER_OVERLAY |
                  AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN;
-    // AFBC mode (rk356x + Low Latency): drop CPU_READ_OFTEN so Mali gralloc
-    // allocates an AFBC-compressed buffer. On RK3568 the Cluster planes (which,
-    // unlike the Smart planes, do NOT carry the per-VP output-pipeline offset
-    // that desyncs the two DSI panels) can ONLY scan AFBC. The DRM import below
-    // tags the fb with the matching AFBC modifier and the flip drives Cluster.
-    // If any of that fails we fall back to linear+Smart (drmFbId stays 0).
-    if (sDrmAfbcMode) {
-        desc.usage = AHARDWAREBUFFER_USAGE_GPU_FRAMEBUFFER |
-                     AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE |
-                     AHARDWAREBUFFER_USAGE_COMPOSER_OVERLAY;
-    }
     if (AHardwareBuffer_allocate(&desc, &target->ahb) != 0 || !target->ahb) {
         ALOGW("NanoMenu DRM zero-copy: AHardwareBuffer_allocate(%s) failed", label);
         return false;
@@ -175,35 +162,6 @@ bool drmAllocAhbTarget(EGLDisplay eglDpy, uint32_t w, uint32_t h,
             AHardwareBuffer_describe(target->ahb, &d);
             uint32_t pitch = d.stride * 4;  // R8G8B8A8 = 4 bytes/px
 
-            // AFBC mode: the linear pitch/offset/modifier are all wrong for a
-            // compressed buffer -- the kernel's fb size checks then reject
-            // ADDFB2 (EINVAL). Query gralloc for the REAL modifier and plane
-            // layout (byte stride + offset) so the import matches Mali's exact
-            // AFBC allocation. This is what drm_hwcomposer does for SF.
-            unsigned long long afbcMod = 0;
-            if (sDrmAfbcMode) {
-                using android::GraphicBufferMapper;
-                using android::ui::PlaneLayout;
-                auto& gm = GraphicBufferMapper::get();
-                uint64_t realMod = 0;
-                if (gm.getPixelFormatModifier(nh, &realMod) == android::OK &&
-                    realMod != 0) {
-                    afbcMod = (unsigned long long)realMod;
-                }
-                std::vector<PlaneLayout> layouts;
-                if (gm.getPlaneLayouts(nh, &layouts) == android::OK &&
-                    !layouts.empty()) {
-                    if (layouts[0].strideInBytes > 0)
-                        pitch = (uint32_t)layouts[0].strideInBytes;
-                }
-                // A prop override still wins, for A/B tuning if gralloc lies.
-                unsigned long long ov = (unsigned long long)property_get_int64(
-                        "sys.gammaos.drastic_nano.afbc_mod", 0);
-                if (ov) afbcMod = ov;
-                ALOGW("NanoMenu DRM AFBC: gralloc modifier=0x%llx pitch=%u (%s)",
-                      afbcMod, pitch, label);
-            }
-
             struct drm_prime_handle ph = {};
             ph.fd = dmabufFd;
             ph.flags = 0;
@@ -218,20 +176,14 @@ bool drmAllocAhbTarget(EGLDisplay eglDpy, uint32_t w, uint32_t h,
                 cmd.handles[0] = ph.handle;
                 cmd.pitches[0] = pitch;
                 cmd.offsets[0] = 0;
-                // AFBC mode: tag the fb with the real gralloc AFBC modifier so
-                // the Cluster planes accept it and decode the exact layout.
-                if (sDrmAfbcMode && afbcMod) {
-                    cmd.flags = DRM_MODE_FB_MODIFIERS;
-                    cmd.modifier[0] = afbcMod;
-                }
                 if (ioctl(sDrmFd, DRM_IOCTL_MODE_ADDFB2, &cmd) == 0
                     && cmd.fb_id != 0) {
                     target->drmFbId = cmd.fb_id;
                     target->drmGemHandle = ph.handle;
                     ALOGW("NanoMenu DRM PRIME: AHB(%s) imported as fb_id=%u "
-                          "(gem=%u dmabuf_fd=%d pitch=%u mod=0x%llx)",
+                          "(gem=%u dmabuf_fd=%d pitch=%u)",
                           label, target->drmFbId, target->drmGemHandle,
-                          dmabufFd, pitch, afbcMod);
+                          dmabufFd, pitch);
                 } else {
                     ALOGW("NanoMenu DRM PRIME: ADDFB2 failed for AHB(%s) "
                           "(errno=%d) -- will fall back to blit path",

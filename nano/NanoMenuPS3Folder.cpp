@@ -42,7 +42,7 @@
 #include <set>
 #include <thread>
 #include <utils/Log.h>
-#include <cutils/properties.h>   // property_set for the DraStic data-folder override (#90)
+#include <cutils/properties.h>   // property_get / property_set
 
 namespace android {
 
@@ -255,12 +255,29 @@ const char* NanoMenu::menuYAction() const {
         case MUSIC_FOLDER: return it.kind == PS3_MUSIC_FOLDER_ROW ? "Remove" : nullptr;
         case PHOTO_FOLDER: return it.kind == PS3_PHOTO_FOLDER_ROW ? "Remove" : nullptr;
         case VIDEO_FOLDER: return it.kind == PS3_VIDEO_FOLDER_ROW ? "Remove" : nullptr;
+        case EXT_PADS: {  // Vibrate, only on a controller row with a motor (10.4)
+            if (it.padId < 0) return nullptr;   // Merge Controllers and the note rows are no controller's
+            for (const extpads::Pad& p : mExtPads)
+                if (p.id == it.padId && !p.builtIn)
+                    return extpads::yActionLabel(EXT_PADS, extpads::RowKind::Controller,
+                                                 p.canVibrate, false);
+            return nullptr;  // Merge, built-in and note rows
+        }
+        case EXT_PAD_PICK: {
+            for (const extpads::Pad& p : mExtPads)
+                if (p.id == mExtPadId && !p.builtIn)
+                    return extpads::yActionLabel(EXT_PAD_PICK, extpads::RowKind::Note,
+                                                 false, p.canVibrate);
+            return nullptr;
+        }
         default: return nullptr;
     }
 }
 
 // The XMB theme's prompt for menuYAction: the Y glyph and its label on a dark pill, centred at the
-// foot of the visible frame, over the list rows there. Not a touch target: rows under it keep their
+// foot of the visible frame, over the list rows there. Not a touch target, except on External
+// Controllers and its picker, where a tap on the pill is Y (Vibrate) so touch alone can reach
+// it in Dual Screen (player_slots_plan.md 10.2/10.6): rows under it keep their
 // taps.
 void NanoMenu::drawXmbYPrompt() {
     const char* label = xmbHomeTouch() ? menuYAction() : nullptr;
@@ -282,6 +299,8 @@ void NanoMenu::drawXmbYPrompt() {
     refreshFaceButtonPrefs();
     drawFaceGlyph(2, left + glyphR, y, glyphR, lw, ap);
     drawText(label, left + glyphR * 2.0f + gap, y - 0.45f * textH, fs, 1.0f, 1.0f, 1.0f, 0.95f * ap);
+    if (extPadsScreenOpen())
+        touchButtonZone(BTN_WEST, {left - pad, y - h * 0.5f, groupW + pad * 2.0f, h});
 }
 
 // ---- Native folder picker ----
@@ -549,10 +568,10 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
     if (path.empty()) {
         // Storage roots.
         out.title = "Storage";
-        // #90 DraStic data-folder picker (target 5): offer a reset-to-default at the top of the roots,
-        // since the roots pseudo-folder has no "Select This Folder". Selecting it clears the override.
-        // Same for the Boxart Folder picker (target 7): "Use Default Folder" moves the art back to internal.
-        if (mFolderPickTarget == 5 || mFolderPickTarget == 7 || mFolderPickTarget == 8 || mFolderPickTarget == 10) {
+        // The Boxart Folder picker (target 7) and the ES-DE Media Folder picker (target 10): offer a
+        // reset-to-default at the top of the roots, since the roots pseudo-folder has no "Select This
+        // Folder". Selecting it clears the override (boxart moves the art back to internal).
+        if (mFolderPickTarget == 7 || mFolderPickTarget == 10) {
             Ps3Item it; it.label = "Use Default Folder"; it.kind = PS3_GS_SELFOLDER; it.payloadStr = "@default";
             it.iconTex = iconTexForIcon(22); it.nmapTex = nmapForIcon(22); it.iconR = it.iconG = it.iconB = 1.0f;
             out.items.push_back(it);
@@ -776,23 +795,6 @@ void NanoMenu::gsFolderAdd(const std::string& path, bool subfolders) {
         buildScanFoldersScreen(mPs3Stack.back());
     gsRefreshStackLevels();
     buildPs3Cats();
-}
-
-// The DraStic USER data folder (saves, save states, shader overrides). Writes
-// persist.gammaos.drastic.data_dir, which drastic-nano reads at each DS launch: its private root
-// (BIOS, config, cheats) never moves and is always seeded, but its backup/ and savestates/ links and
-// its shader merge point into this folder (drastic_assets::userDir). Any browsable folder is allowed
-// (internal storage, SD card, removable media, a network share); the folder is created if missing
-// and must be writable. Empty / "@default" (the "Use Default Folder" row) resets to
-// /sdcard/drastic-nano. Existing files are not moved. Pops the browser back to Game Settings.
-void NanoMenu::drasticDataFolderSelect(const std::string& path) {
-    drasticFolderSelect("persist.gammaos.drastic.data_dir", "DraStic data folder", path);
-}
-
-// The DraStic cheats folder (the user's usrcheat.dat files), persist.gammaos.drastic.cheats_dir.
-// Default is <data folder>/cheats. Same rules as the data folder; folder-picker target 8.
-void NanoMenu::drasticCheatsFolderSelect(const std::string& path) {
-    drasticFolderSelect("persist.gammaos.drastic.cheats_dir", "DraStic cheats folder", path);
 }
 
 static void nanoMkdirs(const std::string& dir) {
@@ -1291,29 +1293,6 @@ void NanoMenu::retroarchFolderFinish() {
     loadRecentPlaylist();
     photoShowBanner(to.empty() ? trDyn("RetroArch folder: Default") : trDyn("RetroArch folder set"));
     ALOGI("ps3menu: RetroArch folder %s -> %s", from.empty() ? "default" : from.c_str(), to.empty() ? "default" : to.c_str());
-    mDisplayDirty = true;
-}
-
-void NanoMenu::drasticFolderSelect(const char* prop, const char* what, const std::string& path) {
-    if (path.empty() || path == "@default") {
-        property_set(prop, "");
-        photoShowBanner(folderFmt(trDyn("%s: Default"), trDyn(what)));
-        ALOGI("ps3menu: %s reset to default", what);
-    } else {
-        std::string p = path;
-        while (p.size() > 1 && p.back() == '/') p.pop_back();
-        struct stat st = {};
-        if (stat(p.c_str(), &st) != 0) ::mkdir(p.c_str(), 0775);
-        if (stat(p.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) || access(p.c_str(), W_OK) != 0) {
-            photoShowBanner(folderFmt(trDyn("%s: not writable"), trDyn(what)));
-            ALOGW("ps3menu: %s %s rejected: %s", what, p.c_str(), strerror(errno));
-        } else {
-            property_set(prop, p.c_str());
-            photoShowBanner(folderFmt(trDyn("%s set (next game launch)"), trDyn(what)));
-            ALOGI("ps3menu: %s -> %s", what, p.c_str());
-        }
-    }
-    if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == GS_FOLDERBROWSE) mPs3Stack.pop_back();
     mDisplayDirty = true;
 }
 

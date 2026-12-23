@@ -28,7 +28,7 @@
 // GammaEqDsp.h as Android compiles it: its property calls are compat/cutils/properties.h's (they read
 // the PropScope's snapshot), its std::atomic and std::min come from the headers above (bionic's
 // headers bring them in on Android). Warnings the header was never built against are not ours to
-// fix here: the header is shared with Android and stays identical (its own rule: "keep the two
+// fix here: the stages stay as AudioFlinger's copy has them (the header's own rule: "keep the two
 // copies identical").
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-function"
@@ -59,7 +59,7 @@ void EqChain::load(const Snapshot& snap, unsigned rate) {
     gammaeq::crystLoad(s_->cryst);
     gammaeq::lbpLoad(s_->lbp);
     gammaeq::mpLoad(s_->mp);
-    // getGlobalPreampLin and getGlobalPostampLin's reads, without their once-a-second clock.
+    // AudioFlinger's global gains before and after the chain.
     preamp_ = gammaeq::db2lin(gammaeq::propFloat("persist.sys.gammaeq.preamp_db", 0.0f));
     postamp_ = gammaeq::db2lin(gammaeq::propFloat("persist.sys.gammaeq.postgain_db", 0.0f));
     const uint32_t sr = rate;

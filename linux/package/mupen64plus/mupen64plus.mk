@@ -62,6 +62,8 @@ MUPEN64PLUS_POST_EXTRACT_HOOKS += MUPEN64PLUS_EXTRACT_PARTS
 # the OSD off (it needs desktop GL and GLU); VULKAN=0 drops the video
 # extension's Vulkan surface; no netplay. The SDL found is thimsy-sdl2's
 # sdl2-config (SDL-PATCH; wave 3 merge). The plugins take the core's API headers (APIDIR).
+# INSTALL_STRIP_FLAG empty: "install -s" runs the build machine's strip, which
+# cannot read an aarch64 file; Buildroot strips the target itself.
 MUPEN64PLUS_MAKE_OPTS = \
 	CROSS_COMPILE="$(TARGET_CROSS)" \
 	CC="$(TARGET_CC)" \
@@ -74,6 +76,7 @@ MUPEN64PLUS_MAKE_OPTS = \
 	SHAREDIR=/usr/share/mupen64plus \
 	COREDIR=/usr/lib/ \
 	APIDIR=$(@D)/src/api \
+	INSTALL_STRIP_FLAG= \
 	OPTFLAGS="$(TARGET_CFLAGS)" \
 	SDL_CONFIG="$(STAGING_DIR)/usr/bin/sdl2-config" \
 	PKG_CONFIG="$(PKG_CONFIG_HOST_BINARY)" \
@@ -118,9 +121,9 @@ define MUPEN64PLUS_INSTALL_TARGET_CMDS
 	$(foreach p,$(MUPEN64PLUS_PARTS),
 		$(TARGET_MAKE_ENV) $(MAKE) -C $(@D)/$(p)/projects/unix install \
 			$(MUPEN64PLUS_MAKE_OPTS) $(MUPEN64PLUS_OPTS_$(p)) DESTDIR=$(TARGET_DIR)$(sep))
-	# Thimsy Gamepad's section ahead of upstream's InputAutoCfg.ini (installed
-	# by input-sdl above), so fully automatic mode finds the built-in controls
-	# (CU-PARITY-11). A missing upstream file stops the build here.
+	# padd's players' section ahead of upstream's InputAutoCfg.ini (installed
+	# by input-sdl above), so each named controller finds its buttons
+	# (CU-PARITY-11, CU-PLAYERS57-6). A missing upstream file stops the build here.
 	test -f $(TARGET_DIR)/usr/share/mupen64plus/InputAutoCfg.ini || \
 		{ echo "mupen64plus: input-sdl installed no InputAutoCfg.ini"; exit 1; }
 	cat $(MUPEN64PLUS_PKGDIR)/InputAutoCfg-thimsy.ini \

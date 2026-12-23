@@ -1,0 +1,8 @@
+# CU-FIRST-IMAGE-6: the overlay instance whose layer cannot be made (on Linux: a GL program or a
+# framebuffer that fails, NanoMenu.cpp readyToRunSetup). Before, it went on to wait for SurfaceFlinger,
+# which Linux has not, for ever, and the game had no Quick Menu until it was closed. Now the start fails,
+# readyToRun ends the process with status 1, and thimsy-stage's overlayExited starts it again or gives up
+# after five (linux/src/thimsy-stage).
+{"boot": {"overlay": true, "overlay_layer": false, "exit_status": 1, "props": {"persist.gammaos.nano.theme": "xmb"}}}
+{"expect": {"event": {"ev": "overlay", "op": "create", "applied": false}}, "within_ms": 30000}
+{"expect": {"exited": true}, "within_ms": 15000, "note": "the instance ends by itself"}

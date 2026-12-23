@@ -58,6 +58,7 @@
 #include "NanoSystemsHeal.h"
 #include "NanoBiosUtil.h"
 #include "NanoScummvmList.h"
+#include "NanoSharedFiles.h"
 #include "platform/seams/Apps.h"            // plainAppIntentFile (SYNC54 slice 2)
 #include "platform/seams/EmulatorPaths.h"   // ScummVM's list, content extensions (CU-EMU-DEFS)
 #include "NanoDigest.h"   // MD5 on EVP (OpenSSL 3 deprecates MD5_*)
@@ -270,8 +271,8 @@ static const SystemDef kXmbSystemDefs[] = {
      "-n com.joeysretro.joey64/com.joeysretro.joey64.MainActivity -a android.intent.action.VIEW -d {file.uri}",
      0.00f, 0.60f, 0.00f, ".n64,.v64,.z64,.ndd,.d64,.zip,.7z"},
     {"Nintendo DS",     "NDS",  "nds",          "",
-     "com.dsemu.drastic",
-     "-n com.dsemu.drastic/.DraSticActivity -a android.intent.action.VIEW -d {file.uri} --activity-clear-task --activity-clear-top",
+     "me.magnum.melondualds",
+     "-a me.magnum.melonds.dev.LAUNCH_ROM -n me.magnum.melondualds/me.magnum.melonds.ui.emulator.EmulatorActivity -e uri {file.uri}",
      0.63f, 0.63f, 0.63f, ".nds"},
     {"Genesis",         "GEN",  "genesis",      "genesis_plus_gx_libretro_android.so",       "", "",
      0.00f, 0.38f, 0.66f, ".md,.gen,.smd,.bin"},
@@ -989,37 +990,48 @@ void NanoMenu::seedSystemsConfig() {
     saveSystemsConfig();
 }
 
-// OA-38: the image's default emulator for each system, written into the device's store
-// (nano_emu_defaults.json, which emuApplyDefault reads) the first time Nano runs, as OA-35 stores the
-// theme's defaults: a later release that changes a default reaches new installs only. They are the
-// platform's own table when it has one (Linux's), else the build's systems, else Nano's built-in table.
-void NanoMenu::seedEmuDefaults() {
-    if (emuDefaultsStored()) return;
+std::map<std::string, NanoMenu::EmuDefault> NanoMenu::imageEmuDefaults(const char** from) {
     std::map<std::string, EmuDefault> defaults;
     for (const auto& e : nanoplat::get().emulators->imageDefaults())
         if (!e.system.empty() && e.coreSo.empty() != e.package.empty())
             defaults.emplace(e.system, EmuDefault{e.coreSo, e.package, e.intent});
-    const char* from = "the platform's table";
-    if (defaults.empty()) {
-        std::vector<XmbSystem> image;
-        if (loadBundledSystems(&image)) {
-            from = nanosys::kBundledSystems;
-            for (const auto& s : image) {
-                const std::string key = s.romDir.empty() ? s.id : s.romDir;
-                if (key.empty()) continue;
-                if (s.isStandalone()) defaults.emplace(key, EmuDefault{std::string(), s.launchPkg, s.launchIntent});
-                else if (s.launchType == XLT_LIBRETRO_CORE && !s.coreSo.empty())
-                    defaults.emplace(key, EmuDefault{s.coreSo, std::string(), std::string()});
-            }
-        } else {
-            from = "the built-in systems";
-            for (int i = 0; i < kNumXmbSystemDefs; i++) {
-                const SystemDef& d = kXmbSystemDefs[i];
-                if (d.launchPkg[0]) defaults.emplace(d.romDir, EmuDefault{std::string(), d.launchPkg, d.launchIntent});
-                else if (d.coreSo[0]) defaults.emplace(d.romDir, EmuDefault{d.coreSo, std::string(), std::string()});
-            }
+    *from = "the platform's table";
+    if (!defaults.empty()) return defaults;
+    std::vector<nanosys::SeededLaunch> systems;
+    std::vector<XmbSystem> image;
+    if (loadBundledSystems(&image)) {
+        *from = nanosys::kBundledSystems;
+        for (const auto& s : image)
+            systems.push_back({s.id, s.romDir, s.launchType == XLT_LIBRETRO_CORE, s.coreSo, s.packageName,
+                               s.launchPkg, s.launchIntent, s.launchArgs});
+    } else {   // the image has none, or it cannot be read
+        *from = "the built-in systems";
+        for (int i = 0; i < kNumXmbSystemDefs; i++) {
+            const SystemDef& d = kXmbSystemDefs[i];
+            systems.push_back({d.romDir, d.romDir, !d.launchPkg[0], d.coreSo, d.launchPkg, d.launchPkg,
+                               d.launchIntent, std::string()});
         }
     }
+    return nanosys::imageDefaultsOf(systems);
+}
+
+const std::map<std::string, NanoMenu::EmuDefault>& NanoMenu::autoAddDefaults() {
+    if (!mAutoAddDefaultsRead) {
+        const char* from = "";
+        mAutoAddDefaults = imageEmuDefaults(&from);
+        mAutoAddDefaultsRead = true;
+        ALOGI("NanoMenu: the default emulators of added systems: %zu, from %s", mAutoAddDefaults.size(), from);
+    }
+    return mAutoAddDefaults;
+}
+
+// OA-38: the image's default emulator for each system, written into the device's store
+// (nano_emu_defaults.json, which emuApplyDefault reads) the first time Nano runs, as OA-35 stores the
+// theme's defaults: a later release that changes a default reaches new installs only.
+void NanoMenu::seedEmuDefaults() {
+    if (emuDefaultsStored()) return;
+    const char* from = "";
+    const std::map<std::string, EmuDefault> defaults = imageEmuDefaults(&from);
     if (emuDefaultsSave(defaults))
         ALOGI("NanoMenu: the image's default emulators stored (%zu systems, from %s)", defaults.size(), from);
 }
@@ -1071,7 +1083,7 @@ void NanoMenu::seededSystemsTakeImageDefaults() {
 }
 
 // On a first run, a system the image seeds that has no image default on this platform has no emulator
-// here (OA-55 Q15): Linux's built-in PSP, whose PPSSPP is an Android app. Only for a platform with a
+// here (OA-55 Q15): one whose only emulator the device's definitions hide (OA-22). Only for a platform with a
 // table of its own: the firmware's defaults are these systems, so none lacks one.
 void NanoMenu::systemsWithoutEmuOff() {
     if (nanoplat::get().emulators->imageDefaults().empty()) return;
@@ -1351,12 +1363,8 @@ void NanoMenu::esdeStoreSaveSystems() {
         mine = esdeSystemsJson(std::string());
     }
     if (push && card != mine) {
-        const std::string tmp = path + ".nanotmp";
         mkdir((esdeDataDir() + "/nano").c_str(), 0775);
-        FILE* f = fopen(tmp.c_str(), "we");
-        const bool ok = f && fwrite(mine.data(), 1, mine.size(), f) == mine.size() && fflush(f) == 0 && fsync(fileno(f)) == 0;
-        if (f) fclose(f);
-        if (!ok || rename(tmp.c_str(), path.c_str()) != 0) { unlink(tmp.c_str()); ALOGW("esde: writing %s failed", path.c_str()); push = false; }
+        if (!nanoshared::replaceFile(path, mine, 0666, true, ".nanotmp")) { ALOGW("esde: writing %s failed", path.c_str()); push = false; }
         else esdeNoteWrite(path);
     }
     if (push) esdeSetSyncedHash(esdeTextHash(mine));
@@ -2177,7 +2185,7 @@ void NanoMenu::gsAutoAddTick() {
             if (needsEmu(s)) needEmu++;
         } else {
             // The platform's first player may be one this device can't run (WonderSwan's is the
-            // SwanEmu app): the first that can, when there is one.
+            // SwanEmu app): of those that can, the image's default, else the first (emuAutoAddPick).
             bool noneReady = true;
             const std::vector<int> ready = emuPlatformChoices(platformId, noneReady);
             const int ci = !noneReady ? emuAutoAddPick(platformId, ready, c.catIdx) : c.catIdx;
@@ -3925,6 +3933,7 @@ NanoMenu::XmbRecentEntry NanoMenu::recentEntryFor(int sysIdx, int gameIdx) {
 // ---------------------------------------------------------------------------
 
 void NanoMenu::handleLeft() {
+    if (extPadStepNav(-1)) return;  // External Controllers Left/Right settle (10.5)
     if (biosDlgShown()) { if (!mSetupTransitioning || !mBiosDlgSetup) biosDlgHoriz(-1); return; }   // BIOS dialog: its buttons
     if (esdeOverlayNav(NavDir::Left)) return;   // ES-DE media viewer / game information
     if (mScrapeProgActive) return;   // modal swallows navigation
@@ -3974,6 +3983,7 @@ void NanoMenu::handleLeft() {
 }
 
 void NanoMenu::handleRight() {
+    if (extPadStepNav(1)) return;  // External Controllers Left/Right settle (10.5)
     if (biosDlgShown()) { if (!mSetupTransitioning || !mBiosDlgSetup) biosDlgHoriz(1); return; }   // BIOS dialog: its buttons
     if (esdeOverlayNav(NavDir::Right)) return;   // ES-DE media viewer / game information
     if (mScrapeProgActive) return;   // modal swallows navigation
@@ -4407,10 +4417,13 @@ void NanoMenu::discChosen(int sel) {
 }
 
 // Writes RetroArch's disc index file for w.disc (in the spelling RetroArch's own file from an earlier
-// game uses), under the RetroArch config lock. 0, or the errno.
-int NanoMenu::discWriteIndex(const DiscIndexWrite& w) {
+// game uses), under the RetroArch config lock. 0, or the errno: EWOULDBLOCK when the lock stayed busy for
+// lockWaitMs (a launch from the home runs here on the render thread, which must not hang on a
+// provisioning run; discLaunchFile then starts the disc on its own).
+int NanoMenu::discWriteIndex(const DiscIndexWrite& w, int lockWaitMs) {
     if (w.path.empty() || w.disc < 0 || w.disc >= (int)w.discs.size()) return EINVAL;
-    nanora::RaConfigLock lock;
+    nanora::RaConfigLock lock(lockWaitMs);
+    if (lock.busy()) return EWOULDBLOCK;
     const std::string image = nanodiscs::ldciImagePath(discReadText(w.path, 1u << 20), w.discs, w.disc);
     return nanora::raReplaceFile(w.path, nanodiscs::ldciText(w.disc, image),
                                  [](bool, const std::string&) { return true; });
@@ -4442,7 +4455,7 @@ int NanoMenu::discSettle(const DiscIndexWrite& w, bool afterClose) {
                                                : w.writtenTime > 0 && t > w.writtenTime;
         if (idx >= 0 && (idx != w.disc || rewritten)) stateDisc = idx;
     }
-    const int err = discWriteIndex(w);
+    const int err = discWriteIndex(w, afterClose ? kDiscLockWaitWorkerMs : kDiscLockWaitMs);
     if (err) return err;   // the disc is launched on its own: the playlist's state is not involved
     int after = stateDisc, result = 0;
     if (!w.statePath.empty()) {
@@ -4647,9 +4660,6 @@ void NanoMenu::launchXmbGame() {
 
         // The intent is built before anything is recorded, so a launch refused for its file name
         // leaves the play count and the Recently Played order alone.
-        std::string filename = re.romPath;
-        { size_t lastSlash = filename.rfind('/');
-          if (lastSlash != std::string::npos) filename = filename.substr(lastSlash + 1); }
         std::string tabIntent;
         if (re.standalone) {
             // The system's extra launch args apply while the entry still uses that system's
@@ -4705,56 +4715,11 @@ void NanoMenu::launchXmbGame() {
                     .game(recentSystemIndex(re) >= 0 ? mXmbSystems[recentSystemIndex(re)].romDir : re.romDir, gameFile)
                     .core(""));
 
-            // GammaOS: Drastic quick-resume prime (recent-played path).
-            if (re.launchPkg == "com.dsemu.drastic" && drasticNanoAvailable()) {
-                if (mQuickResumeEnabled) {
-                    setQrRomPath(re.romPath);
-                    android::base::SetProperty(
-                            "persist.gammaos.nano.qr_core", "drastic");
-                    property_set("persist.gammaos.nano.qr_prepared", "1");
-                    std::string gameName = filename;
-                    size_t dotPos = gameName.rfind('.');
-                    if (dotPos != std::string::npos) gameName.erase(dotPos);
-                    android::base::SetProperty(
-                            "persist.gammaos.nano.qr_game_name", gameName);
-                    { const char* qf = "/data/system/nano_drastic_qr_intent.txt";
-                      int qfd = open(qf, O_WRONLY|O_CREAT|O_TRUNC, 0666);
-                      if (qfd >= 0) {
-                          write(qfd, tabIntent.c_str(), tabIntent.size());
-                          close(qfd);
-                          chmod(qf, 0644);
-                      } }
-                    property_set("sys.gammaos.nano.cache_ready", "0");
-                    property_set("sys.gammaos.nano.cache_op", "populate_drastic");
-                } else {
-                    // QR disabled: clear any stale prime so we don't
-                    // auto-resume a previous game after drastic exits.
-                    property_set("persist.gammaos.nano.qr_prepared", "0");
-                    android::base::SetProperty("persist.gammaos.nano.qr_core", "");
-                }
-
-                // GammaOS: Drastic Nano intercept. Fires regardless of
-                // QR state -- drastic-nano reads the ROM path from
-                // nano_drastic_nano_rom.txt, not from the QR intent.
-                char dn[PROPERTY_VALUE_MAX] = {};
-                property_get("persist.gammaos.nano.drastic_nano",
-                             dn, "0");
-                if (dn[0] == '1') {
-                    setDrasticNanoRomPath(re.romPath);
-                    ALOGW("drastic nano: XMB recent-played launch, "
-                          "qr=%d", mQuickResumeEnabled ? 1 : 0);
-                    mDrasticNanoPending = true;
-                    mSearchActive = false;
-                    mOskActive = false;
-                    return;
-                }
-            } else {
-                // Non-drastic standalone (PPSSPP, etc.): clear any stale
-                // QR prime so the next nano start does not auto-resume an
-                // unrelated drastic/retroarch game.
-                property_set("persist.gammaos.nano.qr_prepared", "0");
-                android::base::SetProperty("persist.gammaos.nano.qr_core", "");
-            }
+            // A standalone app (PPSSPP, WatermelonDS, etc.) has no Quick Resume:
+            // clear any stale prime so the next nano start does not auto-resume an
+            // unrelated game.
+            property_set("persist.gammaos.nano.qr_prepared", "0");
+            android::base::SetProperty("persist.gammaos.nano.qr_core", "");
         } else {
             std::string corePath = "/data/data/com.retroarch.aarch64/cores/" + re.coreSo;
             commitLaunch(LaunchTuple()
@@ -4782,9 +4747,8 @@ void NanoMenu::launchXmbGame() {
                 android::base::SetProperty(
                         "persist.gammaos.nano.qr_game_name", gameName);
             } else {
-                // QR disabled: clear any stale prime (e.g. a previously-launched
-                // drastic game) so the next boot does not auto-resume an unrelated
-                // game.
+                // QR disabled: clear any stale prime so the next boot does not
+                // auto-resume an unrelated game.
                 property_set("persist.gammaos.nano.qr_prepared", "0");
                 android::base::SetProperty("persist.gammaos.nano.qr_core", "");
             }
@@ -4919,61 +4883,11 @@ void NanoMenu::launchXmbGame() {
                 .game(sys.romDir, fullRomPath)
                 .core(""));
 
-        if (sys.launchPkg == "com.dsemu.drastic" && drasticNanoAvailable()) {
-            if (mQuickResumeEnabled) {
-                setQrRomPath(romPath);
-                android::base::SetProperty(
-                        "persist.gammaos.nano.qr_core", "drastic");
-                property_set("persist.gammaos.nano.qr_prepared", "1");
-                std::string gameName = filename;
-                size_t dotPos = gameName.rfind('.');
-                if (dotPos != std::string::npos) gameName.erase(dotPos);
-                android::base::SetProperty(
-                        "persist.gammaos.nano.qr_game_name", gameName);
-                { const char* qf = "/data/system/nano_drastic_qr_intent.txt";
-                  int qfd = open(qf, O_WRONLY|O_CREAT|O_TRUNC, 0666);
-                  if (qfd >= 0) {
-                      write(qfd, tabIntent.c_str(), tabIntent.size());
-                      close(qfd);
-                      chmod(qf, 0644);
-                  } }
-                property_set("sys.gammaos.nano.cache_ready", "0");
-                property_set("sys.gammaos.nano.cache_op", "populate_drastic");
-            } else {
-                // QR disabled: clear any stale prime so we don't
-                // auto-resume a previous game after drastic exits.
-                property_set("persist.gammaos.nano.qr_prepared", "0");
-                android::base::SetProperty("persist.gammaos.nano.qr_core", "");
-            }
-
-            // GammaOS: Drastic Nano intercept (system browse path).
-            // Fires regardless of QR state -- drastic-nano reads the
-            // ROM path from nano_drastic_nano_rom.txt, not from the
-            // QR intent file.
-            char dn[PROPERTY_VALUE_MAX] = {};
-            property_get("persist.gammaos.nano.drastic_nano",
-                         dn, "0");
-            if (dn[0] == '1') {
-                setDrasticNanoRomPath(romPath);
-                ALOGW("drastic nano: XMB system launch, "
-                      "qr=%d", mQuickResumeEnabled ? 1 : 0);
-                // Record in Recently Played, same as the normal launch tail (this
-                // intercept returns before that call), so drastic-nano games show
-                // up in the Recently Played row.
-                noteLaunchPlace(sysIdx, mXmbSystems[sysIdx].roms[gameIdx]);
-                addXmbRecent(sysIdx, gameIdx);
-                mDrasticNanoPending = true;
-                mSearchActive = false;
-                mOskActive = false;
-                return;
-            }
-        } else {
-            // Non-drastic standalone (PPSSPP, etc.): clear any stale QR
-            // prime so the next nano start does not auto-resume an
-            // unrelated drastic/retroarch game.
-            property_set("persist.gammaos.nano.qr_prepared", "0");
-            android::base::SetProperty("persist.gammaos.nano.qr_core", "");
-        }
+        // A standalone app (PPSSPP, WatermelonDS, etc.) has no Quick Resume:
+        // clear any stale prime so the next nano start does not auto-resume an
+        // unrelated game.
+        property_set("persist.gammaos.nano.qr_prepared", "0");
+        android::base::SetProperty("persist.gammaos.nano.qr_core", "");
     } else {
         // RetroArch core
         std::string corePath = "/data/data/com.retroarch.aarch64/cores/" + sys.coreSo;
@@ -5004,8 +4918,8 @@ void NanoMenu::launchXmbGame() {
             android::base::SetProperty(
                     "persist.gammaos.nano.qr_game_name", gameName);
         } else {
-            // QR disabled: clear any stale prime (e.g. a previously-launched drastic
-            // game) so the next boot does not auto-resume an unrelated game.
+            // QR disabled: clear any stale prime so the next boot does not
+            // auto-resume an unrelated game.
             property_set("persist.gammaos.nano.qr_prepared", "0");
             android::base::SetProperty("persist.gammaos.nano.qr_core", "");
         }

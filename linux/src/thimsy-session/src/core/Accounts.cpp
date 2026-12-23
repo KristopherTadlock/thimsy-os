@@ -85,17 +85,21 @@ Accounts readAccounts(const std::string& root) {
     return a;
 }
 
-std::vector<std::string> nanoGroupNames(bool withUinput) {
-    std::vector<std::string> g = {"video", "render", "input", "audio"};
-    if (withUinput) g.push_back("uinput");
+std::vector<std::string> nanoGroupNames() { return {"video", "render", "input", "audio", kLibraryName}; }
+
+std::vector<std::string> launchGroupNames(const std::string& kind) {
+    std::vector<std::string> g = nanoGroupNames();
+    if (kind == "port") g.push_back("uinput");
     return g;
 }
 
-UserCreds nanoCreds(const Accounts& a, const std::vector<std::string>& groupNames, const UserLimits& limits,
-                    std::vector<std::string>* missing) {
+namespace {
+
+UserCreds credsOf(const Accounts& a, uid_t uid, gid_t gid, const std::vector<std::string>& groupNames,
+                  const UserLimits& limits, std::vector<std::string>* missing) {
     UserCreds c;
-    c.uid = kNanoUid;
-    c.gid = kNanoGid;
+    c.uid = uid;
+    c.gid = gid;
     c.limits = limits;
     for (const std::string& name : groupNames) {
         auto it = a.groups.find(name);
@@ -109,6 +113,41 @@ UserCreds nanoCreds(const Accounts& a, const std::vector<std::string>& groupName
     }
     c.groups.push_back(c.gid);   // its own group too, as login(1) would give it
     return c;
+}
+
+}  // namespace
+
+UserCreds nanoCreds(const Accounts& a, const std::vector<std::string>& groupNames, const UserLimits& limits,
+                    std::vector<std::string>* missing) {
+    return credsOf(a, kNanoUid, kNanoGid, groupNames, limits, missing);
+}
+
+bool launchIdentity(const std::string& kind, uid_t* uid, gid_t* gid) {
+    if (kind == "retroarch" || kind == "standalone" || kind == "port") {
+        *uid = kGameUid;
+        *gid = kGameGid;
+        return true;
+    }
+    if (kind == "app") {
+        *uid = kAppUid;
+        *gid = kAppGid;
+        return true;
+    }
+    return false;
+}
+
+bool launchCreds(const Accounts& a, const std::string& kind, UserCreds* out, std::vector<std::string>* missing) {
+    uid_t uid = 0;
+    gid_t gid = 0;
+    if (!launchIdentity(kind, &uid, &gid)) return false;
+    *out = credsOf(a, uid, gid, launchGroupNames(kind), UserLimits{}, missing);
+    // Never the group that may write the store, or root's, whatever /etc/group says a name is.
+    std::vector<gid_t> safe;
+    for (gid_t g : out->groups) {
+        if (g != kNanoGid && g != 0) safe.push_back(g);
+    }
+    out->groups = safe;
+    return true;
 }
 
 }  // namespace session

@@ -64,19 +64,17 @@ class HoldTheGame(dual.Sections):
         self.assertNotIn("if (!game.empty()) swapFreezeGame();", chosen)
         self.assertLess(chosen.index("swapFreezeGame();"), chosen.index("mainScreenCall(MSC_TRY"))
         self.assertIn("if (!mainScreenCall(MSC_TRY, nanoscreen::mainTryArgs(panel, game))) swapRefused();", chosen)
-        # A refused DS player and an unnamed ROM game never reach it.
+        # An unnamed ROM game never reaches it.
         self.assertLess(chosen.index("Close the game to change the main screen"), chosen.index("swapFreezeGame();"))
         freeze = dual.function(self.left(OVERLAY), "void NanoMenu::swapFreezeGame() {")
         self.assertIn("if (!mOverlayMode || mOverlayWallpaper || !mRaiseFocus.any()) return;", freeze)
 
     def test_the_resume_waits_for_the_screens_to_settle(self):
         pause = dual.function(self.left(OVERLAY), "void NanoMenu::overlayPauseApp(bool pause) {")
-        self.assertIn("nanoscreen::swapHeld(mSwapFroze, (long)uptimeMillis(),", pause)
+        self.assertIn("later = nanoscreen::swapHeld(mSwapFroze, (long)uptimeMillis(),", pause)
         # As swapResumeLater: armed under the mutex, its worker started after it (review52b round 2).
         self.assertIn("gen = swapResumeArmLocked(t);", pause)
         self.assertIn("if (later) swapResumeWait(t, gen);", pause)
-        # Not a drastic-nano session (its crash marker goes with the suspend; the DS player is refused a swap).
-        self.assertIn("!t.native() && nanoscreen::swapHeld(", pause)
         # A new suspend cancels a resume that is waiting.
         self.assertLess(pause.index("swapResumeCancelLocked(&t)"), pause.index("overlayGameHold(overlaypause::kReasonMenu, true);"))
         # The same game suspended again (a pausing Quick Menu raised over it): the hold is that suspend's
@@ -89,13 +87,13 @@ class HoldTheGame(dual.Sections):
         # The hold decided, the flag cleared and the resume queued under the mutex swapRefreeze decides under
         # (review52b round 2: a refreeze between the look and the resume left the game running).
         locked = resume[resume.index("std::lock_guard<std::mutex> lk(mSwapResumeMutex);"):]
-        self.assertLess(locked.index("later = !t.native() && nanoscreen::swapHeld("), locked.index("mSwapFroze = false;"))
+        self.assertLess(locked.index("later = nanoscreen::swapHeld("), locked.index("mSwapFroze = false;"))
         self.assertLess(locked.index("mSwapFroze = false;"), locked.index("else swapResumeCancelLocked(&t);"))
         self.assertLess(locked.index("else swapResumeCancelLocked(&t);"), locked.index("overlayForgetSuspend();"))
         later = dual.function(self.left(OVERLAY), "void NanoMenu::swapResumeWait(const overlaypause::Target& t, uint32_t gen) {")
         self.assertIn("if (mSwapResumeGen.load() != gen) return;", later)
         # Resumes name their game (CU-SYNC54-11, GamePause::resumeTarget): a resume lets only that game go.
-        self.assertIn("nanoplat::get().pause->resumeTarget(t.pkg, t.pid);", later)
+        self.assertIn("nanoplat::get().pause->resumeTarget(t.pkg);", later)
         # The hold is read again under the mutex the refreeze moves it under, and the resume is queued in the
         # same critical section as the pending flag goes (round 1): a refreeze lands before (the wait goes
         # on) or after (it sees the game running and suspends it again), never between.
@@ -103,8 +101,8 @@ class HoldTheGame(dual.Sections):
         self.assertLess(worker.index("if (mSwapHoldUntilMs.load() > (int64_t)uptimeMillis()) continue;"),
                         worker.index("mSwapResumePending = false;"))
         self.assertLess(worker.index("mSwapResumePending = false;"),
-                        worker.index("nanoplat::get().pause->resumeTarget(t.pkg, t.pid);"))
-        self.assertLess(worker.index("nanoplat::get().pause->resumeTarget(t.pkg, t.pid);"), worker.index("break;"))
+                        worker.index("nanoplat::get().pause->resumeTarget(t.pkg);"))
+        self.assertLess(worker.index("nanoplat::get().pause->resumeTarget(t.pkg);"), worker.index("break;"))
 
     def test_the_hold_follows_the_answers(self):
         mm = self.left(MONITOR_MODE)
@@ -153,7 +151,7 @@ class HoldTheGame(dual.Sections):
                       dual.function(ov, "bool NanoMenu::swapResumeCancel(const overlaypause::Target* keep) {"))
         # Another game suspended meanwhile: the waiting game runs again at once, it is not left frozen.
         self.assertIn("if (keep && !(*keep == mSwapResumeTarget))", cancel)
-        self.assertIn("nanoplat::get().pause->resumeTarget(mSwapResumeTarget.pkg, mSwapResumeTarget.pid);", cancel)
+        self.assertIn("nanoplat::get().pause->resumeTarget(mSwapResumeTarget.pkg);", cancel)
         # The same game: reported, so the caller takes the hold back.
         self.assertIn("same = true;", cancel)
         self.assertIn("return same;", cancel)
@@ -248,7 +246,7 @@ class HoldOnlyWhileTheSwapSettles(dual.Sections):
         # The look, the mark and the suspend are made under one lock (review52b round 2): the overlay's resume
         # and the waiting resume decide under the same mutex.
         locked = fn[fn.index("const bool suspendedNow"):fn.index("if (held) {")]
-        for text in ("mSwapFroze = true;", "nanoplat::get().pause->pause(t.pkg, t.pid, overlaypause::kReasonMenu);", "gen = swapResumeArmLocked(t);",
+        for text in ("mSwapFroze = true;", "nanoplat::get().pause->pause(t.pkg, overlaypause::kReasonMenu);", "gen = swapResumeArmLocked(t);",
                      "nanoscreen::swapSuspendWanted("):
             self.assertIn(text, locked)
         # A running game is frozen again only while a swap back may still come: a late call (a revert, or a
@@ -258,14 +256,14 @@ class HoldOnlyWhileTheSwapSettles(dual.Sections):
         guard = fn.index("swapSuspendWanted(")
         self.assertLess(fn.index("} else if (!held) {"), guard)
         self.assertLess(guard, fn.index("forget = true;"))
-        self.assertLess(fn.index("forget = true;"), fn.index("nanoplat::get().pause->pause(t.pkg, t.pid, overlaypause::kReasonMenu);"))
+        self.assertLess(fn.index("forget = true;"), fn.index("nanoplat::get().pause->pause(t.pkg, overlaypause::kReasonMenu);"))
         self.assertLess(fn.index("if (forget) {"), fn.index("swapForgetTarget();", fn.index("if (forget) {")))
         # A menu that pauses the game has it suspended: not a second time, only marked held.
         self.assertIn("if (!held && suspendedNow) {", fn)
-        self.assertLess(fn.index("if (!held && suspendedNow) {"), fn.index("nanoplat::get().pause->pause(t.pkg, t.pid, overlaypause::kReasonMenu);"))
-        self.assertEqual(fn.count("nanoplat::get().pause->pause(t.pkg, t.pid, overlaypause::kReasonMenu);"), 1)
+        self.assertLess(fn.index("if (!held && suspendedNow) {"), fn.index("nanoplat::get().pause->pause(t.pkg, overlaypause::kReasonMenu);"))
+        self.assertEqual(fn.count("nanoplat::get().pause->pause(t.pkg, overlaypause::kReasonMenu);"), 1)
         # A running game: suspended, and a resume waits out the hold (never frozen with none scheduled).
-        self.assertLess(fn.index("nanoplat::get().pause->pause(t.pkg, t.pid, overlaypause::kReasonMenu);"), fn.index("gen = swapResumeArmLocked(t);"))
+        self.assertLess(fn.index("nanoplat::get().pause->pause(t.pkg, overlaypause::kReasonMenu);"), fn.index("gen = swapResumeArmLocked(t);"))
         self.assertIn("if (armed) swapResumeWait(t, gen);", fn)
         self.assertIn("before the screens change back", fn)
         # The game is the one held for this swap, set when it was suspended and dropped when refused.
@@ -514,7 +512,7 @@ class Review52b(dual.Sections):
         # starts waiting (one slot): never cancelled with nothing left to wake it.
         arm = dual.function(ov, "uint32_t NanoMenu::swapResumeArmLocked(const overlaypause::Target& t) {")
         self.assertIn("if (mSwapResumePending && !(mSwapResumeTarget == t)) {", arm)
-        self.assertLess(arm.index("nanoplat::get().pause->resumeTarget(mSwapResumeTarget.pkg, mSwapResumeTarget.pid);"), arm.index("mSwapResumeTarget = t;"))
+        self.assertLess(arm.index("nanoplat::get().pause->resumeTarget(mSwapResumeTarget.pkg);"), arm.index("mSwapResumeTarget = t;"))
         later = dual.function(ov, "void NanoMenu::swapResumeLater(const overlaypause::Target& t) {")
         self.assertLess(later.index("gen = swapResumeArmLocked(t);"), later.index("swapResumeWait(t, gen);"))
         pause = dual.function(ov, "void NanoMenu::overlayPauseApp(bool pause) {")

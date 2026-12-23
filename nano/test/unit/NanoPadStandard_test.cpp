@@ -148,6 +148,9 @@ TEST(PadStandard, FamiliesByNumberTokenAndPhys) {
     PadCodes c = PadCodes::Standard;
     EXPECT_TRUE(padCodesFromPhys("gammapad-virtual", &c));
     EXPECT_EQ(c, PadCodes::XInput);
+    c = PadCodes::Standard;
+    EXPECT_TRUE(padCodesFromPhys("gammapad-virtual:p2", &c));  // a player's device (padmerge56)
+    EXPECT_EQ(c, PadCodes::XInput);
     EXPECT_TRUE(padCodesFromPhys("thimsy-padd/p1", &c));
     EXPECT_EQ(c, PadCodes::Standard);
     EXPECT_TRUE(padCodesFromPhys("thimsy-padd/p12/x/usb-1/input0", &c));

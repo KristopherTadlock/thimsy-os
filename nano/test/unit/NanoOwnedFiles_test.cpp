@@ -10,6 +10,7 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <vector>
 
 #include "NanoOwnedFiles.h"
 #include "nano_test_fs.h"
@@ -153,4 +154,76 @@ TEST(OwnedFiles, BadOrFullSidecarIsNeverReplaced) {
     mkdir(dir.c_str(), 0755);
     EXPECT_FALSE(nanoowned::recordFile(dir, rec("/x.rmp", "x")));
     EXPECT_TRUE(nanoowned::migrationDone(dir, "m1"));
+}
+
+// prov2: migrationFiles fails closed. An empty list used to be the answer for a sidecar that cannot be
+// read, which a caller (the multitap writer) takes as "nothing was written before".
+TEST(OwnedFiles, MigrationFilesReadsTheRecordedListsByPrefix) {
+    nanotest::TempDir t("owned");
+    const std::string side = t / "owned.json";
+    std::vector<std::string> out = {"stale"};
+    EXPECT_TRUE(nanoowned::migrationFiles(side, "ra-multitap-", &out));   // no sidecar yet: nothing, not an error
+    EXPECT_TRUE(out.empty());
+    ASSERT_TRUE(nanoowned::recordMigration(side, "ra-multitap-a", {"remap/C/A.rmp", "cfg/C/A.opt"}));
+    ASSERT_TRUE(nanoowned::recordMigration(side, "ra-multitap-b", {"remap/C/B.rmp"}));
+    ASSERT_TRUE(nanoowned::recordMigration(side, nanoowned::kMameProfilesD1, {"/other"}));
+    ASSERT_TRUE(nanoowned::migrationFiles(side, "ra-multitap-", &out));
+    EXPECT_EQ(3u, out.size());
+    ASSERT_TRUE(nanoowned::migrationFiles(side, "nothing-", &out));
+    EXPECT_TRUE(out.empty());
+    // Only the prefix's records matter: a damaged record of another id does not make this one fail.
+    std::ofstream(side, std::ios::binary | std::ios::trunc)
+        << "{\"migrations\": {\"ra-multitap-a\": {\"files\": [\"x\"]}, \"other\": 5}}";
+    ASSERT_TRUE(nanoowned::migrationFiles(side, "ra-multitap-", &out));
+    EXPECT_EQ(1u, out.size());
+}
+
+TEST(OwnedFiles, MigrationFilesFailsClosedOnASidecarItCannotRead) {
+    nanotest::TempDir t("owned");
+    const std::string side = t / "owned.json";
+    const char* bad[] = {
+        "{\"migrations\": {\"ra-multitap-a\": {\"files\": [\"x\"]}}, ",                  // cut off
+        "[]",                                                                          // not an object
+        "{\"migrations\": 7}",                                                         // wrong type
+        "{\"migrations\": {\"ra-multitap-a\": {}}}",                                   // no list
+        "{\"migrations\": {\"ra-multitap-a\": {\"files\": \"x\"}}}",                   // not an array
+        "{\"migrations\": {\"ra-multitap-a\": {\"files\": [\"x\", 2]}}}",              // a non-string
+    };
+    for (const char* text : bad) {
+        std::ofstream(side, std::ios::binary | std::ios::trunc) << text;
+        std::vector<std::string> out = {"stale"};
+        EXPECT_FALSE(nanoowned::migrationFiles(side, "ra-multitap-", &out)) << text;
+        EXPECT_TRUE(out.empty()) << text;   // nothing half-read is left in it
+        EXPECT_EQ(std::string(text), slurp(side)) << text;
+    }
+    // A folder or a link where the sidecar should be.
+    const std::string dir = t / "dir.json";
+    mkdir(dir.c_str(), 0755);
+    std::vector<std::string> out;
+    EXPECT_FALSE(nanoowned::migrationFiles(dir, "ra-multitap-", &out));
+    ASSERT_TRUE(nanoowned::recordMigration(side + ".real", "ra-multitap-a", {"x"}));
+    ASSERT_EQ(0, symlink((side + ".real").c_str(), (t / "link.json").c_str()));
+    EXPECT_FALSE(nanoowned::migrationFiles(t / "link.json", "ra-multitap-", &out));
+}
+
+TEST(OwnedFiles, MigrationDoneSaysWhetherItCouldRead) {
+    nanotest::TempDir t("owned");
+    const std::string side = t / "owned.json";
+    bool usable = false;
+    EXPECT_FALSE(nanoowned::migrationDone(side, "m1", &usable));   // no sidecar: not done, readable
+    EXPECT_TRUE(usable);
+    ASSERT_TRUE(nanoowned::recordMigration(side, "m1", {}));
+    EXPECT_TRUE(nanoowned::migrationDone(side, "m1", &usable));
+    EXPECT_TRUE(usable);
+    EXPECT_FALSE(nanoowned::migrationDone(side, "m2", &usable));
+    EXPECT_TRUE(usable);
+    for (const char* text : {"garbage", "{\"migrations\": 7}", "{\"migrations\": [\"m1\"]}"}) {
+        std::ofstream(side, std::ios::binary | std::ios::trunc) << text;
+        usable = true;
+        EXPECT_TRUE(nanoowned::migrationDone(side, "m1", &usable)) << text;   // on a guess: done
+        EXPECT_FALSE(usable) << text;
+        EXPECT_TRUE(nanoowned::migrationDone(side, "m1")) << text;
+        EXPECT_FALSE(nanoowned::recordMigration(side, "m2", {"a"})) << text;
+        EXPECT_EQ(std::string(text), slurp(side)) << text;
+    }
 }

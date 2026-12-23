@@ -41,7 +41,9 @@ TEST(LaunchGuard, ADifferentGameOfTheRunningEmulatorSavesFirst) {
     EXPECT_EQ(d.escWaitMs, kEscWaitMs);
     // Another emulator replaces it: it saves too.
     EXPECT_EQ(decide(make(kPpsspp, kRa, Drew::Yes)).step, Step::EscThenForceStop);
-    EXPECT_EQ(decide(make(kRa, "com.dsemu.drastic", Drew::Unknown)).step, Step::EscThenForceStop);
+    // Any other app has no ESC save to wait for, a DS player the user installed included.
+    EXPECT_FALSE(isEscApp("org.example.ds"));
+    EXPECT_EQ(decide(make(kRa, "org.example.ds", Drew::Unknown)).step, Step::ForceStopNow);
 }
 
 TEST(LaunchGuard, AnInstanceThatNeverDrewAWindowIsStoppedAtOnce) {

@@ -15,10 +15,14 @@ THIMSY_GPTOKEYB_SITE = https://github.com/PortsMaster/gptokeyb.git
 THIMSY_GPTOKEYB_SITE_METHOD = git
 THIMSY_GPTOKEYB_LICENSE = GPL-2.0
 THIMSY_GPTOKEYB_LICENSE_FILES = LICENSE.md
-THIMSY_GPTOKEYB_DEPENDENCIES = thimsy-sdl2 libevdev
+THIMSY_GPTOKEYB_DEPENDENCIES = host-pkgconf thimsy-sdl2 libevdev
 # X11 output off (the CMakeLists.txt's ENABLE_X11, off by default): Thimsy has
 # no X server.
-THIMSY_GPTOKEYB_CONF_OPTS = -DCMAKE_BUILD_TYPE=Release -DENABLE_X11=OFF
+# Its own LIBEVDEVConfig.cmake is named outright: the CMakeLists.txt adds the
+# folder to CMAKE_PREFIX_PATH, which Buildroot's toolchain file looks up under
+# the staging folder only.
+THIMSY_GPTOKEYB_CONF_OPTS = -DCMAKE_BUILD_TYPE=Release -DENABLE_X11=OFF \
+	-DLIBEVDEV_DIR=$(@D)/cmake/modules
 
 # Built out of the source folder, as the native build that checked this commit
 # was (cmake -B): Buildroot's cmake-package builds in $(@D) itself unless told

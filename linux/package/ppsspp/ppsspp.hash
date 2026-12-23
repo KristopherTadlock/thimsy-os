@@ -1,6 +1,3 @@
-# TODO(G10): the hashes are filled in at the first download, which is not
-# allowed now. With BR2_DOWNLOAD_FORCE_CHECK_HASHES the build refuses these
-# files until then, and linux/tools/lint_packages.py reports the package as
-# pending. One line per file:
-# sha256  <hash>  ppsspp-30ac244e064748164c2ea4a135a597761aa1ab63-git4.tar.gz
-# sha256  <hash>  LICENSE.TXT
+# Hashed from the downloads on 2026-12-22 (linux/tools/pin_hashes.py).
+sha256  3af52eae0482b6557ab798d9881667d2ef973c5ff97419d65a59fd60c576d284  ppsspp-30ac244e064748164c2ea4a135a597761aa1ab63-git4.tar.gz
+sha256  ff265754cbb2e0d3b674f90a79ef5bbaa1f7f1075aec9f5e241524520e5049fa  LICENSE.TXT

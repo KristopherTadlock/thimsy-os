@@ -1,0 +1,165 @@
+# SPDX-License-Identifier: MIT
+"""What carries an order to root, and who may write it (ROOT-ORDERS; linux/docs/session.md, "Users").
+
+Root's programs take orders from the config store alone: a request, a power action, a switch they
+watch. The store's two folders let in group nano, which no game and no app is in. These tests hold
+that to the sources: the folders' modes, the users' groups, and that no root program has got a
+second door (a watched folder, a socket, a FIFO) that is not listed here with who may use it.
+"""
+from __future__ import annotations
+
+import re
+import unittest
+import xml.etree.ElementTree as ET
+from collections import Counter
+from pathlib import Path
+
+LINUX = Path(__file__).resolve().parents[1]
+REPO = LINUX.parent
+OVERLAY = LINUX / "board/common/rootfs-overlay"
+S00BASE = (OVERLAY / "etc/init.d/S00base").read_text(encoding="utf-8")
+SESSION = LINUX / "src/thimsy-session/src"
+
+# The programs that run as root and stay so. (thimsy-stage, thimsy-sharefs and thimsy-shaders run as nano.)
+ROOT_PROGRAMS = ("thimsy-session", "thimsy-padd", "thimsy-update", "thimsy-charge", "thimsy-btagent")
+
+# Every place one of them listens or watches, and why no game or app gets an order in there.
+DOORS = {
+    ("thimsy-session/src/Session.cpp", "inotify_add_watch"): (
+        3, "the store's folder (root:nano 2770), the config folder (root:nano 1770) and padd's own "
+           "folder, whose list only names devices (root's, 0755)"),
+    ("thimsy-session/src/io/Netlink.cpp", "bind"): (1, "the kernel's uevents"),
+    ("thimsy-session/src/io/Netlink.cpp", "mkfifo"): (1, "fake hardware only"),
+    ("thimsy-session/src/modules/Debug.cpp", "bind"): (1, "answers of wpa_supplicant, connected to it alone"),
+    ("thimsy-padd/src/io/Control.cpp", "bind"): (1, "the tap, root:nano 0660"),
+    ("thimsy-padd/src/io/Control.cpp", "listen"): (1, "the tap, root:nano 0660"),
+    ("thimsy-padd/src/io/EvdevSource.cpp", "inotify_add_watch"): (1, "/dev/input, which only root makes nodes in"),
+    ("thimsy-charge/src/io/Uevents.cpp", "bind"): (1, "the kernel's uevents"),
+}
+
+
+def users() -> dict:
+    """{user: (uid, gid, supplementary groups)} from users.table."""
+    out = {}
+    for line in (LINUX / "board/common/users.table").read_text(encoding="utf-8").splitlines():
+        f = line.split()
+        if len(f) > 7 and not line.startswith("#") and f[0] != "-":
+            out[f[0]] = (int(f[1]), int(f[3]), set(f[7].split(",")))
+    return out
+
+
+class Orders(unittest.TestCase):
+    def test_no_launched_user_is_in_the_stores_group(self):
+        u = users()
+        for name in ("game", "app", "syncthing"):
+            uid, gid, groups = u[name]
+            self.assertNotIn(uid, (0, u["nano"][0]), name)
+            self.assertNotIn(gid, (0, u["nano"][1]), name)
+            self.assertFalse(groups & {"root", "nano", "uinput", "disk", "wheel", "shadow", "adm"}, name)
+
+    def test_the_stores_folders_let_nobody_else_in(self):
+        # The last digit is what a game or an app gets.
+        self.assertRegex(S00BASE, r'"\$CHOWN" "0:\$NANO_ID" "\$R/run/thimsy" "\$R/run/thimsy/props"')
+        self.assertIn('chmod 2770 "$R/run/thimsy/props"', S00BASE)
+        modes = re.findall(r'chmod (\d+) "\$THIMSY_CONFIG"', S00BASE)
+        self.assertTrue(modes)
+        for mode in modes:
+            self.assertEqual(mode[-1], "0", "the config folder at %s" % mode)
+
+    def test_a_request_comes_from_the_store(self):
+        """Every verb and watched key is the store's: the one parser of requests reads a key, and
+        a module is handed a request by nothing else."""
+        text = (SESSION / "Session.cpp").read_text(encoding="utf-8")
+        self.assertIn('kKeyRequest = "sys.thimsy.session.request"', text)
+        callers = [p.relative_to(SESSION).as_posix() for p in sorted(SESSION.rglob("*.cpp"))
+                   if re.search(r"(?<!bool )\bparseRequest\(", p.read_text(encoding="utf-8"))]
+        # Session.cpp: the key, and what the session asks of itself (its power key).
+        self.assertEqual([c for c in callers if c != "core/Requests.cpp"], ["Session.cpp"])
+
+    def test_no_other_door(self):
+        found = Counter()
+        for program in ROOT_PROGRAMS:
+            for p in sorted((LINUX / "src" / program / "src").rglob("*")):
+                if p.suffix not in (".cpp", ".h", ".c", ".inc"):
+                    continue
+                for line in p.read_text(encoding="utf-8").splitlines():
+                    code = line.split("//")[0]
+                    for call in re.findall(r"(?<![\w>.])(inotify_add_watch|bind|listen|mkfifo|mkfifoat)\(", code):
+                        if re.search(r"virtual|override", code):
+                            continue
+                        found[(p.relative_to(LINUX / "src").as_posix(), call)] += 1
+        self.assertEqual(dict(found), {k: v[0] for k, v in DOORS.items()},
+                         "a root program listens or watches somewhere new (or no more): make sure users 1001 "
+                         "(game) and 1002 (app) cannot write there, then say so in DOORS")
+
+    def test_padds_tap_is_nanos(self):
+        text = (LINUX / "src/thimsy-padd/src/io/Control.cpp").read_text(encoding="utf-8")
+        self.assertIn("chmod(path.c_str(), 0660);", text)
+        self.assertIn('getgrnam("nano")', (LINUX / "src/thimsy-padd/src/main.cpp").read_text(encoding="utf-8"))
+
+    def test_the_syncthing_daemon_is_not_nano(self):
+        """Its page has no password, so whatever it may do a game may have it do (ROOT-ORDERS-9)."""
+        text = (SESSION / "modules/Syncthing.cpp").read_text(encoding="utf-8")
+        self.assertIn("dropToUser(daemonCreds(), &why)", text)
+        self.assertIn("c.uid = kSyncthingUid;", text)
+        self.assertIn("applyLaunchViews(views,", text)
+        self.assertNotIn("dropPrivileges(", text)
+
+    def test_only_nano_and_root_pair_a_keyboard(self):
+        """BlueZ lets every user call it; a keyboard a game let in would press Nano's buttons."""
+        conf = ET.parse(OVERLAY / "etc/dbus-1/system.d/thimsy-nano.conf").getroot()
+        rules = {(k, v): [(r.tag, r.attrib) for r in p] for p in conf for k, v in p.attrib.items()}
+        bluez = {"send_destination": "org.bluez"}
+        self.assertEqual(rules.pop(("group", "nano")), [("allow", bluez)])
+        # By user, which dbus-daemon applies after every file's default and group rules.
+        others = sorted(name for name in users() if name != "nano")
+        self.assertEqual(rules, {("user", name): [("deny", bluez)] for name in others})
+
+    def test_an_event_node_is_only_read(self):
+        """The image's rule: group input reads. padd's pads are the session's exception."""
+        conf = (OVERLAY / "etc/mdev.d/nano.conf").read_text(encoding="utf-8")
+        rules = [ln.split() for ln in conf.splitlines() if ln.strip() and not ln.startswith("#")]
+        first = next(r for r in rules if re.fullmatch(r[0], "input/event3"))
+        self.assertEqual(first[1:], ["root:input", "0640"])
+        self.assertEqual(next(r for r in rules if re.fullmatch(r[0], "uinput"))[1:], ["root:uinput", "0660"])
+
+
+class GameSettings(unittest.TestCase):
+    """The keys the programs inside a game read are the ones the GameStore module shows them
+    (ROOT-ORDERS-3): a new key of theirs that it does not copy would read as unset in every game."""
+
+    READERS = ("libthimsy-plane/src", "libthimsy-shade/src", "libthimsy-audioroute/src", "thimsy-eq/src")
+    # The keyboard bridge's keys, which are files of its own folder (ROOT-ORDERS-4).
+    ELSEWHERE = re.compile(r"sys\.gammaos\.nano\.osk_")
+
+    def shown(self):
+        text = (SESSION / "modules/GameStore.cpp").read_text(encoding="utf-8")
+        whole = re.search(r"kShown\[\] = \{(.*?)\};", text, re.S)
+        families = re.search(r"kShownFamilies\[\] = \{(.*?)\};", text, re.S)
+        assert whole and families
+        keys = re.findall(r'"([^"]+)"', whole.group(1))
+        return keys, [f + "." for f in re.findall(r'"([^"]+)"', families.group(1))]
+
+    def test_every_key_they_read(self):
+        keys, families = self.shown()
+        seen = set()
+        for reader in self.READERS:
+            for p in sorted((LINUX / "src" / reader).rglob("*")):
+                if p.suffix not in (".c", ".cpp", ".h", ".inc"):
+                    continue
+                for line in p.read_text(encoding="utf-8").splitlines():
+                    if line.lstrip().startswith(("//", "*", "/*")):
+                        continue
+                    seen.update(re.findall(r'"((?:persist|sys|ro)\.[A-Za-z0-9_.]+)"', line))
+        self.assertGreater(len(seen), 40)
+        for key in sorted(seen):
+            if self.ELSEWHERE.match(key):
+                continue
+            with self.subTest(key=key):
+                self.assertTrue(key in keys or any(k.endswith(".") and key.startswith(k) for k in keys) or
+                                any(key.startswith(f) for f in families),
+                                "%s: add it to GameStore.cpp's lists, or say where it is read from" % key)
+
+
+if __name__ == "__main__":
+    unittest.main()

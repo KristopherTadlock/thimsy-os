@@ -59,7 +59,7 @@ up EGL/DRM; `threadLoop()` is the application.
    secondary panel dimensions around each theme helper (those helpers project via
    `mWidth`/`mHeight`); the save/restore must be exact or text mis-projects on rotated
    single-display devices.
-3. **Primary pass** — the main menu panel: drastic quick-resume split, setup wizard,
+3. **Primary pass** — the main menu panel: setup wizard,
    OSK-over-app, then the theme dispatch (XMB / DSi / Minima / ES-DE), then the shared
    overlays (color picker, gamepad test, scrape progress, OSK, launch fades).
 
@@ -90,13 +90,12 @@ decisions in `services/.../display/GammaosScreenArrangement.java`); unplugged, t
 display 0 again. Apps, IME, dialogs and games follow display 0 by themselves.
 
 Nano draws on the display showing layer stack 0 (`NanoDisplayTarget.h`; `NanoDisplayTargetSf.h`
-reads SurfaceFlinger's displays, shared with drastic-nano). `followDisplay0()` runs every 500 ms
+reads SurfaceFlinger's displays). `followDisplay0()` runs every 500 ms
 from the frame loop: it moves Nano's layer and token to that display, and the home re-creates its
 surface at the display's mode (`resizeFlingerSurface`, shared with the overlay's rotation resize).
 A monitor's projection belongs to WindowManager, so Nano sets the projection only on a panel.
 While a monitor is the screen (`mTargetMonitor`) the touchscreen is ignored, no second-panel
-surfaces are made, and drastic-nano launches through SurfaceFlinger (the DRM backend can only
-drive the panel). There is no mirror of Nano's layer. Nano assumes no resolution: everything
+surfaces are made. There is no mirror of Nano's layer. Nano assumes no resolution: everything
 sizes from the active mode.
 
 system_server holds each monitor at one of its modes, so frame rate votes and apps can't move it
@@ -205,8 +204,8 @@ file-by-file index and per-subsystem docs.
   (SurfaceFlinger/fbdev capture is black on the DRM-direct path).
 
 `Android.bp` defines the `gammaos-nano` binary (ThinLTO, Cortex-A55 tuning, `-O3`
-`-ffast-math` for the render hot path), the vendored static libs (`liba52_nano`,
-`librcheevos_nano`), and the prebuilt asset packages.
+`-ffast-math` for the render hot path), the vendored static lib
+(`liba52_nano`), and the prebuilt asset packages.
 
 ## Performance invariants (non-negotiable on low-end SoCs)
 

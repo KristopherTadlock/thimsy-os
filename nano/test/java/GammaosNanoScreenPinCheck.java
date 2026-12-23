@@ -21,7 +21,7 @@ import java.util.Map;
 
 /**
  * Nano mode's screen pin (GammaosNanoScreenPin.java): Nano's menus follow the screen timeout (the
- * Cube's props of test 43 no longer pin it), while a game, a DS game, a video, the setup wizard,
+ * Cube's props of test 43 no longer pin it), while a game, a video, the setup wizard,
  * Nano busy and a home that runs its own timer still keep the panel lit (test/README.md has the
  * command). Exits 1 on a failure.
  */
@@ -79,7 +79,6 @@ public final class GammaosNanoScreenPinCheck {
             {"sys.gammaos.nano.drm_active", "1"},
             {"sys.gammaos.nano.app_launched", "1"},
             {"sys.gammaos.nano.media_playing", "1"},
-            {"sys.gammaos.drastic_nano.session", "1"},
             {"sys.gammaos.nano.setup_active", "1"},
             {"sys.gammaos.nano.screen_hold", "1"},
             {"sys.gammaos.nano.overlay.screen_hold", "1"},

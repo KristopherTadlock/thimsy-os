@@ -74,13 +74,11 @@ TEST(FakeEmulators, AnswersFromTheLists) {
     EXPECT_FALSE(e->coreInstalled("mednafen_psx_hw_libretro_android.so"));
     EXPECT_TRUE(e->coreInstalled(""));
     EXPECT_TRUE(e->appInstalled("org.ppsspp.ppsspp"));
-    EXPECT_FALSE(e->appInstalled("com.dsemu.drastic"));
+    EXPECT_FALSE(e->appInstalled("org.example.absent"));
     EXPECT_TRUE(e->appInstalled(""));
-    // Unscripted, the catalog answers are the firmware's: the package list
-    // alone, and no image-default auto-add pick (Android unchanged).
+    // Unscripted, the catalog's answer is the firmware's: the package list alone.
     EXPECT_FALSE(e->catalogAppReady("org.ppsspp.ppsspp", false));
     EXPECT_TRUE(e->catalogAppReady("org.ppsspp.ppsspp", true));
-    EXPECT_FALSE(e->autoAddTakesImageDefault());
     EXPECT_FALSE(e->choicesReady());
     ASSERT_EQ(e->imageDefaults().size(), 1u);
     EXPECT_EQ(e->imageDefaults()[0].system, "snes");
@@ -101,22 +99,19 @@ TEST(FakeEmulators, CatalogAnswersScriptedAsLinux) {
     FakeEmulatorsConfig cfg;
     cfg.apps = {"org.ppsspp.ppsspp"};
     cfg.catalogAppReadyBeyondList = true;
-    cfg.autoAddImageDefault = true;
     cfg.choicesReady = true;
     std::unique_ptr<nanoplat::Emulators> e = makeFakeEmulators(cfg);
     EXPECT_TRUE(e->catalogAppReady("org.ppsspp.ppsspp", false));
-    EXPECT_FALSE(e->catalogAppReady("com.dsemu.drastic", false));
-    EXPECT_TRUE(e->autoAddTakesImageDefault());
+    EXPECT_FALSE(e->catalogAppReady("org.example.absent", false));
     EXPECT_TRUE(e->choicesReady());
     // And the host config scripts them.
     HostConfig c;
     std::string err;
     ASSERT_TRUE(parseHostConfig(
-            R"({"emulators": {"catalog_app_ready": true, "auto_add_image_default": true, "choices_ready": true}})",
+            R"({"emulators": {"catalog_app_ready": true, "choices_ready": true}})",
             &c, &err))
         << err;
     EXPECT_TRUE(c.emulators.catalogAppReadyBeyondList);
-    EXPECT_TRUE(c.emulators.autoAddImageDefault);
     EXPECT_TRUE(c.emulators.choicesReady);
     EXPECT_FALSE(parseHostConfig(R"({"emulators": {"catalog_app_ready": "yes"}})", &c, &err));
 }

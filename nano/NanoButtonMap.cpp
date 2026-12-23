@@ -16,6 +16,8 @@
 
 #include "NanoButtonMap.h"
 
+#include <linux/input-event-codes.h>
+
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -58,14 +60,8 @@ const char* const kPhysGeneric[kPhysCount] = {
     "Right stick Up", "Right stick Down", "Right stick Left", "Right stick Right",
 };
 
-// Linux codes (linux/input-event-codes.h), kept here so the host build needs no kernel headers.
-enum : int {
-    BTN_A = 304, BTN_B = 305, BTN_C = 306, BTN_X = 307, BTN_Y = 308, BTN_Z = 309, BTN_TL = 310, BTN_TR = 311,
-    BTN_TL2 = 312, BTN_TR2 = 313, BTN_SELECT = 314, BTN_START = 315, BTN_MODE = 316, BTN_THUMBL = 317,
-    BTN_THUMBR = 318, BTN_DPAD_UP = 544, BTN_DPAD_DOWN = 545, BTN_DPAD_LEFT = 546, BTN_DPAD_RIGHT = 547,
-    ABS_X = 0, ABS_Y = 1, ABS_Z = 2, ABS_RX = 3, ABS_RY = 4, ABS_RZ = 5, ABS_GAS = 9, ABS_BRAKE = 10,
-    ABS_HAT0X = 16, ABS_HAT0Y = 17,
-};
+// Linux codes: the kernel's own macros. NanoButtonMap.h includes NanoSlots.h, which includes
+// <linux/input.h>, so constants of the same names here would not compile.
 
 // frameworks/base/data/keyboards/Generic.kl: what Android makes of the gammapad virtual device's codes.
 int genericKl(int evdev) {
@@ -280,6 +276,10 @@ PadSpec standardPadSpec(const DeviceId& dev) {
         PadSpec::Button b;
         b.phys = sb.phys; b.evdev = sb.evdev; b.android = sb.keycode;
         b.label = sb.key ? labelOf(sb.phys) : (sb.phys == Phys::L2 ? l2 : r2);
+        // gammapad reads the pad through Android's layouts, which say BUTTON_Y for the top button: it
+        // sends BTN_Y for it, and BTN_X for the left one.
+        if (sb.phys == Phys::North) b.gammapadLinux = BTN_Y;
+        if (sb.phys == Phys::West) b.gammapadLinux = BTN_X;
         s.buttons.push_back(b);
     }
     auto axis = [&](Phys neg, Phys pos, int evdev, int android, const std::string& posLabel = std::string()) {
@@ -366,15 +366,18 @@ std::string PadModel::labelOf(Phys p) const {
     return kPhysGeneric[(int)p];
 }
 
-PadModel padModel(const PadSpec& src, const GamepadState& gp) {
+PadModel padModel(const PadSpec& src, const GamepadState& gp, bool builtIn) {
     PadModel m;
+    // Whether gammapad swaps this pad's face buttons (PadSlots.h abxySwapped): the built-in (Nintendo-layout)
+    // pad's to give them by position, any pad's for ABXY Swap, so with both they stay as they are.
+    const bool swapFace = gp.running && builtIn != gp.swap;
     m.id = src.id;
     m.name = src.name;
     m.drawing = src.drawing;
     m.motionSensor = src.motionSensor;
     m.viaGammapad = gp.running;
     m.axisHotkeys = gp.axisHotkeys;
-    m.swapped = gp.running && !gp.swap;
+    m.swapped = swapFace;
     for (const auto& b : src.buttons) {
         const int i = (int)b.phys;
         if (i >= kPhysCount) continue;
@@ -387,11 +390,13 @@ PadModel padModel(const PadSpec& src, const GamepadState& gp) {
         }
         int c = b.gammapadLinux >= 0 ? b.gammapadLinux : b.evdev;
         if (c < 0) continue;
-        // gammapad gives the built-in (Nintendo-layout) pad's face buttons by position, and ABXY Swap
-        // swaps them back; Nano and drastic-nano undo both as they read them (NanoAbxy.h).
-        if (!gp.swap) c = swapAbxy(c);
+        // Nano undoes the swap as it reads them (NanoAbxy.h), and reads the top and left
+        // buttons at their gamepad.rst codes on every pad: the built-in pad's own codes are those already,
+        // an Xbox-layout pad's are the virtual pad's (XInput: 308 the top, 307 the left).
+        if (swapFace) c = swapAbxy(c);
         c = remapCode(gp.remap, c);
-        addSend(&m, Input::evKey(gp.swap ? c : swapAbxy(c)), b.phys);
+        const int ev = swapFace ? swapAbxy(c) : c;
+        addSend(&m, Input::evKey(builtIn ? ev : toStandard(PadCodes::XInput, ev)), b.phys);
         // The virtual device has no trigger keys unless digital_triggers is on: the code is never
         // sent to apps (Nano makes it from the axis, below).
         if ((c == BTN_TL2 && !gp.l2Key) || (c == BTN_TR2 && !gp.r2Key)) continue;
@@ -414,8 +419,8 @@ PadModel padModel(const PadSpec& src, const GamepadState& gp) {
             if (evdev >= 0) addSend(&m, Input::evAbs(evdev, dir), p);
         }
     }
-    // A trigger with an axis and no key: Nano and drastic-nano press BTN_TL2 / BTN_TR2 from the axis
-    // (NanoTriggerKeys.h), so in their space the trigger still sends the key.
+    // A trigger with an axis and no key: Nano presses BTN_TL2 / BTN_TR2 from the axis
+    // (NanoTriggerKeys.h), so in its space the trigger still sends the key.
     for (const auto& t : {std::make_pair(Phys::L2, (int)BTN_TL2), std::make_pair(Phys::R2, (int)BTN_TR2)}) {
         if (m.input(t.first, Input::kEvKey).kind == Input::kEvKey) continue;
         if (m.input(t.first, Input::kEvAbs).kind == Input::kEvAbs) addSend(&m, Input::evKey(t.second), t.first);
@@ -738,8 +743,8 @@ bool isBrowserPackage(const std::string& list, const std::string& pkg, const std
 std::string defaultSystemFor(const std::string& emulator) {
     static const std::pair<const char*, const char*> kFirst[] = {
         {"ppsspp", "psp"}, {"dolphin", "gc"}, {"azahar", "n3ds"}, {"flycast", "dreamcast"}, {"armsx2", "ps2"},
-        {"vita3k", "vita"}, {"watermelonds", "nds"}, {"seedlessds", "nds"}, {"drastic", "nds"},
-        {"drastic-nano", "nds"}, {"mupen64plus-fz", "n64"}, {"joey64", "n64"}, {"scummvm", "scummvm"}, {"hakux", "xbox"},
+        {"vita3k", "vita"}, {"watermelonds", "nds"}, {"seedlessds", "nds"},
+        {"mupen64plus-fz", "n64"}, {"joey64", "n64"}, {"scummvm", "scummvm"}, {"hakux", "xbox"},
         {"portmaster", "ports"},
         {"yabasanshiro2", "saturn"},
     };
@@ -751,7 +756,6 @@ namespace {
 
 std::string emulatorForPackage(const std::vector<ProfileRef>& profiles, const std::string& pkg) {
     if (pkg.empty()) return std::string();
-    if (pkg == "com.gammaos.drasticsf") return "drastic-nano";   // drastic-nano's host activity
     for (const auto& p : profiles) {
         if (p.id == "fallback") continue;
         for (const auto& e : p.packages)
@@ -813,7 +817,6 @@ Context resolveContext(const ContextInputs& in, const Catalog& cat) {
         } else {
             c.emulator = emulatorForPackage(in.profiles, in.launchPkg);
             c.package = in.launchPkg;
-            if (in.drasticNano && (c.emulator == "drastic" || in.launchPkg == "com.dsemu.drastic")) c.emulator = "drastic-nano";
         }
         // An app with no profile (an emulator catalogue player Thimsy doesn't ship) still plays a
         // console the catalogue draws.
@@ -881,11 +884,10 @@ Context resolveContext(const ContextInputs& in, const Catalog& cat) {
         return c;
     }
     // Nano's launch record is this app's only when Nano launched it (or another package of the same
-    // emulator: DraStic's host); an app started outside Nano after a Nano launch of another game
-    // would get that game's console and ROM.
-    std::string launched = emulatorForPackage(in.profiles, in.launchApp);
-    if (launched == "drastic-nano") launched = "drastic";
-    if (in.fgPkg != in.launchApp && launched != (c.emulator == "drastic-nano" ? "drastic" : c.emulator)) {
+    // emulator); an app started outside Nano after a Nano launch of another game would get that
+    // game's console and ROM.
+    const std::string launched = emulatorForPackage(in.profiles, in.launchApp);
+    if (in.fgPkg != in.launchApp && launched != c.emulator) {
         c.systemId = defaultSystemFor(c.emulator);
         c.gameUnknown = true;
         return c;
@@ -1435,7 +1437,7 @@ std::vector<HotkeyRow> chordRows(const std::map<std::string, std::string>& actio
     return rows;
 }
 
-// ---- what Nano, PhoneWindowManager and drastic-nano feed in ----
+// ---- what Nano and PhoneWindowManager feed in ----
 
 std::vector<PadSpec> padSpecsFromJson(const std::string& json) {
     std::vector<PadSpec> out;
@@ -1456,6 +1458,23 @@ std::vector<PadSpec> loadPadSpecsFrom(const std::string& dataDir) {
     return padSpecsFromJson(json);
 }
 
+int slotFromDeviceName(const std::string& name) {
+    const std::string prefix = "Thimsy Player ";
+    if (name.compare(0, prefix.size(), prefix) != 0) return 0;
+    const std::string rest = name.substr(prefix.size());
+    if (rest.empty() || rest.size() > 2 || (rest.size() == 2 && rest[0] == '0')) return 0;
+    int n = 0;
+    for (char c : rest) {
+        if (c < '0' || c > '9') return 0;
+        n = n * 10 + (c - '0');
+    }
+    return n >= 1 && n <= 16 ? n : 0;
+}
+
+bool isSlotDevice(const DeviceId& dev) {
+    return dev.vendor == 0x045e && dev.product == 0x0b13 && slotFromDeviceName(dev.name) != 0;
+}
+
 bool virtualPadTriggerKeys(const std::string& digitalTriggers, int vid, int pid) {
     // GetIntProperty(..., 0) != 0: a whole number in base 10, 16 (0x) or 8, else 0; "true" is 0, "2" is 1.
     bool digital = false;
@@ -1468,10 +1487,11 @@ bool virtualPadTriggerKeys(const std::string& digitalTriggers, int vid, int pid)
     // GamepadManager::readTriggerMode leaves the keys off only where Android's layout for the identity
     // takes the pad's trigger axes as its triggers (identityTriggersAreAxes). Nano cannot read the
     // device's key layouts, so, like Settings' GamepadTriggerTargets.padTriggerKeys, only the default
-    // Xbox Wireless Controller (045e:0b13, Generic.kl) counts as axes only. A custom identity with no
-    // layout of its own is axes only in gammapad too; there the Button Map is right through the node's
-    // key bits (NanoMenuButtonMap probeVirtualTriggerKeys), the other callers only through the
-    // settingButton fallback, which gives the same answer.
+    // Xbox Wireless Controller (045e:0b13, Generic.kl) counts as axes only. That is the only identity
+    // there is now (padmerge56 Q3: gammapad no longer reads device_vid / device_pid), so for a slot
+    // the answer is digital_triggers alone; the identity arguments keep the rule whole for any other
+    // caller (the Button Map is right through the node's key bits, NanoMenuButtonMap
+    // probeVirtualTriggerKeys, the other callers through the settingButton fallback).
     return digital || vid != 0x045e || pid != 0x0b13;
 }
 
@@ -1488,12 +1508,8 @@ GamepadState gamepadStateFrom(const std::function<std::string(const std::string&
     const std::string swap = prop("persist.gammaos.gamepad.abxy_swap");
     g.swap = swap == "1" || swap == "true" || swap == "y" || swap == "yes" || swap == "on";
     g.remap = prop("persist.gammaos.gamepad.remap_btn");
-    g.vid = num("persist.gammaos.gamepad.device_vid", 0x045e);
-    g.pid = num("persist.gammaos.gamepad.device_pid", 0x0b13);
-    const std::string n = prop("persist.gammaos.gamepad.device_name");
-    if (!n.empty()) g.name = n;
-    // Merge Controllers is the External Controllers sub-section's one key now (OA-77 F3); the older
-    // persist.gammaos.gamepad.merge stays retired.
+    // Fixed slot identity (padmerge56 Q3); vid/pid/name keep their defaults.
+    // Merge Controllers: the External Controllers sub-section's key, the older one until it is stored.
     g.merge = padmerge::mergeOn(prop);
     g.hideSource = num("persist.gammaos.gamepad.hide_source", 1) != 0;
     g.l2Key = g.r2Key = virtualPadTriggerKeys(prop("persist.gammaos.gamepad.digital_triggers"), g.vid, g.pid);
@@ -1504,7 +1520,12 @@ PadModel padModelFor(const DeviceId& dev, const std::vector<PadSpec>& specs, con
     GamepadState off = gp;
     off.running = false;
     const bool known = dev.vendor || dev.product;
-    if (known && gp.running && dev.vendor == gp.vid && dev.product == gp.pid && !specs.empty())
+    // A slot device (or, for a caller with no name, the fixed identity while
+    // gammapad runs): the built-in controls' model until padModelForSlot
+    // resolves the slot's members. A raw pad that happens to share the
+    // identity (an Xbox pad, named as itself) is its own model.
+    if (known && gp.running && dev.vendor == gp.vid && dev.product == gp.pid && !specs.empty() &&
+        (isSlotDevice(dev) || dev.name.empty()))
         return padModel(specs[0], gp);
     if (known) {
         for (const auto& s : specs)
@@ -1516,6 +1537,68 @@ PadModel padModelFor(const DeviceId& dev, const std::vector<PadSpec>& specs, con
     if (specs.empty()) return padModel(standardPadSpec(dev), off);
     return padModel(specs[0], gp);
 }
+
+PadModel padModelForSlot(int player, const nanoslots::Slots& slots,
+                         const std::vector<PadSpec>& specs, const GamepadState& gp,
+                         int lastMemberId) {
+    const std::vector<nanoslots::Member> members = nanoslots::membersOf(slots, player);
+    if (members.empty() || specs.empty())
+        return padModelFor(DeviceId{gp.vid, gp.pid, "Thimsy Player " + std::to_string(player), ""},
+                           specs, gp);
+    const nanoslots::Member* pick = nullptr;
+    for (const auto& m : members)
+        if (m.id == lastMemberId) pick = &m;
+    if (!pick)
+        for (const auto& m : members)
+            if (!m.builtin) { pick = &m; break; }
+    if (!pick) pick = &members.front();
+    GamepadState state = gp;
+    if (player >= 2) state.swap = false;   // ABXY Swap is player 1's only
+    if (pick->builtin) return padModel(specs[0], state);
+    for (const auto& s : specs)
+        if (s.vendor == pick->vid && s.product == pick->pid) return padModel(s, state, false);
+    DeviceId dev{pick->vid, pick->pid, pick->name, ""};
+    PadSpec spec = standardPadSpec(dev);
+    if (!pick->name.empty()) spec.name = pick->name;
+    return padModel(spec, state, false);
+}
+
+int paddPlayerOf(const DeviceId& dev) {
+    if (dev.vendor != 0x5448 || dev.product != 0x0001) return 0;
+    return dev.name == "Thimsy Gamepad" ? 1 : slotFromDeviceName(dev.name);
+}
+
+PadModel padModelForPadd(const DeviceId& dev, const nanoslots::Slots& slots,
+                         const std::vector<PadSpec>& specs, const GamepadState& gp,
+                         int lastMemberId) {
+    PadModel m = padModelFor(dev, specs, gp);
+    const std::vector<nanoslots::Member> members = nanoslots::membersOf(slots, paddPlayerOf(dev));
+    const nanoslots::Member* pick = nullptr;
+    for (const auto& it : members)
+        if (it.id == lastMemberId) pick = &it;
+    if (!pick)
+        for (const auto& it : members)
+            if (!it.builtin) { pick = &it; break; }
+    if (!pick || pick->builtin) return m;
+    const PadModel own = padModelFor(DeviceId{pick->vid, pick->pid, pick->name, ""}, specs, gp);
+    m.id = own.id;
+    m.name = own.name;
+    m.drawing = own.drawing;
+    for (int i = 0; i < kPhysCount; i++)
+        if (!own.label[i].empty()) m.label[i] = own.label[i];
+    return m;
+}
+
+int slotMemberByTag(const nanoslots::Slots& slots, int player, int tag) {
+    for (const auto& m : nanoslots::membersOf(slots, player))
+        if (m.builtin == (tag != 2)) return m.id;
+    return -1;
+}
+
+int playersFromSlots(const nanoslots::Slots& slots) {
+    return (int)nanoslots::playersWithMember(slots).size();
+}
+
 
 int buttonMapKeycode(const std::string& setting, const PadModel& m) {
     if (setting.rfind("FACE_", 0) != 0) return setting == "NONE" ? 0 : keycodeFromName(setting);
@@ -1656,6 +1739,16 @@ ContextInputs overAppContextInputs(const OverAppState& s) {
 
 int playersFrom(const std::vector<DeviceId>& gamepads, const GamepadState& gp) {
     if (gamepads.empty()) return 0;
+    // Slot devices present: the players are the distinct slots (section
+    // 12); a standby/idle slot has no device here and does not count.
+    int slots = 0;
+    bool seen[17] = {};
+    for (const auto& d : gamepads)
+        if (isSlotDevice(d)) {
+            const int n = slotFromDeviceName(d.name);
+            if (!seen[n]) { seen[n] = true; slots++; }
+        }
+    if (slots > 0) return slots;
     if (gp.running && gp.merge) return 1;
     int n = 0;
     for (const auto& d : gamepads)
@@ -1783,10 +1876,10 @@ const std::vector<const char*>& uiStrings() {
         "Bound to %s", "Classic Controller binds not shown", "Core override: %s", "Folder override: %s",
         "Game override: %s", "Game profile: %s", "Game settings: %s", "Key map profile %s", "Macros not shown",
         "Joey64's controls file could not be read", "%s's settings file could not be read",
-        "Mapping read from DraStic profile 1 (assumed)", "Mapping: %s", "No reader for %s",
+        "Mapping: %s", "No reader for %s",
         "Older mapping file (%s), defaults shown", "Pad profile: %s", "Profile: %s",
         "Profile %s not known, default profile shown", "Profile for this controller", "Profile for this model",
-        "Portrait controls turn the D-pad and buttons with the screen", "RetroPad layout (core not in the table)",
+        "RetroPad layout (core not in the table)",
         "Settings file not readable by WatermelonDS, defaults shown",
         "Settings file not readable by YabaSanshiro 2, defaults shown", "3D pad mode not shown", "Left stick: %s mode",
         "Flycast's defaults for this pad", "This game may use its own mapping",
@@ -1796,9 +1889,9 @@ const std::vector<const char*>& uiStrings() {
         "Start", "Select", "Volume", "Hinge", "Another controller", "Move the pointer", "Left click", "Skip line",
         "Skip", "Game menu", "Pause", "Virtual keyboard", "Slow mouse", "Fast forward (hold)", "Pause menu",
         "Next state slot", "Previous state slot", "Reset", "Quit RetroArch", "Quit PPSSPP", "Quit Flycast",
-        "RetroArch menu", "Flycast menu", "DraStic menu", "M64Plus menu", "hakuX menu", "ScummVM menu",
+        "RetroArch menu", "Flycast menu", "M64Plus menu", "hakuX menu", "ScummVM menu",
         "YabaSanshiro 2 menu", "Screenshot",
-        "Close game", "Close lid", "Swap screens", "Next screen layout", "Touch cursor",
+        "Close game", "Swap screens", "Next screen layout",
         // retropad.json's console controls and notes (printed letters and symbols stay as they are)
         "Previous audio mode", "Next audio mode", "(FDS) Next disk", "(FDS) Switch side", "(FDS) Disk side",
         "(FDS) Insert/eject", "(VS) Coin", "(VS) Coin 1", "(VS) Coin 2", "(Famicom) Microphone",
