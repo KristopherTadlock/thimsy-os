@@ -785,15 +785,10 @@ class FirmwareNetwork : public nanoplat::Network {
         // BluetoothManager has no public "is this one connected right now"
         // query for classic HID/A2DP profiles.
         //
-        // Detect radio state so the toggle row reflects reality. When BT is
+        // Detect radio state so the toggle row reflects reality (not from
+        // bluetooth_on, which can be stale: pollState). When BT is
         // off we still want the list to render with just the toggle row.
-        std::string btState = runCmd("settings get global bluetooth_on");
-        bool btOn = false;
-        for (char c : btState) {
-            if (c == '1') { btOn = true; break; }
-            if (c == '0') { btOn = false; break; }
-            if (c != ' ' && c != '\n' && c != '\r') break;
-        }
+        const bool btOn = btRadioOn();
         std::string bondText = btOn ? runCmd("gammaos-net bt list-bonded", 12)
                                     : std::string();
         auto devs = parseBondedDevices(bondText);
