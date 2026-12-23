@@ -592,6 +592,7 @@ class Sections(Base):
                    "platform/linux/padshell/pad_shell_main.cpp",
                    "platform/linux/display/DrmBuffersGbm.cpp", "platform/linux/display/EglWraps.cpp",
                    "platform/android/WindowMenu.cpp", "platform/android/WindowSurface.cpp",   # the host with the app's features
+                   "platform/android/AppState.cpp", "platform/android/GameRunning.cpp",       # as these
                    "test/host/headless/main_headless.cpp", "test/host/glstub/glue.c"}
         args = " ".join(a for c in self.cmds for a in c.args)      # code only, comments left out
         named = set(re.findall(r"[\w/]+\.(?:cpp|c)\b", args))

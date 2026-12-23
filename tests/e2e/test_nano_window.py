@@ -130,9 +130,9 @@ class Pictures(util.TestCase):
             difference((8, 8, b""), (16, 8, b""))
 
 
-@util.slow
-@unittest.skipUnless(POSIX and BINARY, "THIMSY_NANO_WINDOW_HEADLESS names no nano-headless")
-class NanoWindow(util.TestCase):
+class NanoRuns(util.TestCase):
+    """What the tests of a running Nano share (test_nano_stays.py's too)."""
+
     def setUp(self):
         super().setUp()
         self.assertTrue(os.path.isfile(BINARY), BINARY)
@@ -146,9 +146,10 @@ class NanoWindow(util.TestCase):
         differ, self.differ = self.differ, []
         self.assertEqual(differ, [])
 
-    def begin(self, name, props, size=FIRST, env=None):
-        boot = {"boot": {"props": props, "files": FILES,
-                         "display": {"width": size[0], "height": size[1], "refresh_hz": 60}}}
+    def begin(self, name, props, size=FIRST, env=None, files=None, extra=None):
+        """`files` and `extra`: more files, and more of the boot step."""
+        boot = {"boot": dict({"props": props, "files": dict(FILES, **(files or {})),
+                              "display": {"width": size[0], "height": size[1], "refresh_hz": 60}}, **(extra or {}))}
         gl = {"EGL_PLATFORM": "surfaceless", "LIBGL_ALWAYS_SOFTWARE": "1",
               "MESA_SHADER_CACHE_DISABLE": "true"} if REAL_GL else {}
         env = dict(env or {}, **gl)
@@ -249,8 +250,10 @@ class NanoWindow(util.TestCase):
         finally:
             run.stop()
 
-    # -- the tests
 
+@util.slow
+@unittest.skipUnless(POSIX and BINARY, "THIMSY_NANO_WINDOW_HEADLESS names no nano-headless")
+class NanoWindow(NanoRuns):
     def test_the_first_window(self):
         """Nano starts on the window it was given, says the boot is over at its first frame, and ends well."""
         run = self.begin("start", XMB)

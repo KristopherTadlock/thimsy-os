@@ -289,7 +289,8 @@ HEADLESS_LEFT_OUT := $(shell sed -n 's/^ *set.NANO_FEATURE_FILES_[A-Z0-9_]* *\([
 # NanoMenu's own way to a window, which the host shares with the platform whose features it has: the
 # firmware's SurfaceFlinger code (against stand-ins), and the app's.
 HEADLESS_WINDOW_firmware := $(filter platform/firmware/Sf%.cpp,$(SRC_firmware))
-HEADLESS_WINDOW_android := platform/android/WindowMenu.cpp platform/android/WindowSurface.cpp
+HEADLESS_WINDOW_android := platform/android/WindowMenu.cpp platform/android/WindowSurface.cpp \
+	platform/android/AppState.cpp platform/android/GameRunning.cpp
 # The app has no display of its own to scan out to, so neither has the host with its features.
 HEADLESS_NO_SCANOUT_android := platform/host/DrmHost.cpp platform/host/FakeDisplay.cpp platform/host/FakeDisplayDrm.cpp
 HEADLESS_SRCS := $(filter-out $(HEADLESS_LEFT_OUT) $(HEADLESS_OFF),$(SRC_core)) \
@@ -454,6 +455,8 @@ hl_extra_fake_overlaylayer_test := $(HL_O)/obj/platform/host/FakeOverlayLayer.o
 # The app's window between the system's thread and Nano's (AL-05): platform/android/WindowGate.h alone. Not a
 # unit test, as the firmware's build has those and not platform/android.
 HL_TESTS += window_gate_test
+# What the system says about the app (AL-06): platform/android/AppGate.h alone, likewise.
+HL_TESTS += app_gate_test
 # DrmHost.cpp itself with the fake display's binding to it (FakeDisplayDrm.cpp): the panel's flip
 # keys and the canvas matrix (PR #93). NanoMenuDrm.h needs the EGL, GLES and libdrm headers, so
 # drm_host_test is built only where they are; every GL and EGL call is the GL stub's.

@@ -158,7 +158,7 @@ The runner talks to `nano-headless` through `/run/thimsy/headless/` (`nano/platf
   `capture` (n, path, ok, w, h), `prop` (key, value: every property write Nano makes), `shell`
   (fn, cmd, rule, status), `grab` (path, on), `drm_stop`, `drm_release`, `pong`, `quit_requested`,
   `control_error`, `exit` (code), `display` (op, ...: the fake display), `launch` (kind, package,
-  core, rom, system, intent, trigger: the fake launcher), `launch_quit`, `setting` (op `put` or
+  core, rom, system, intent, trigger: the fake launcher), `launch_quit`, `launch_resume`, `setting` (op `put` or
   `refused`, source, key, value: the fake settings dispatcher, `nano/platform/host/FakeSettings.h`),
   `http` (fn, url, to, status, code, bytes: `nano/platform/host/Http.cpp`), `fileops` (fn, path, ok,
   ...: `nano/platform/host/FileOps.cpp`), `overlay` (op `create`, `frame`, `show`, `hide`, `opaque`,
@@ -168,8 +168,9 @@ The runner talks to `nano-headless` through `/run/thimsy/headless/` (`nano/platf
   ...: the app's window, `nano/platform/host/Window.cpp`).
 - `ctl`, a FIFO: `barrier on|off`, `grant N`, `capture PATH`, `ping [TOKEN]`, `quit`, `feed TYPE
   CODE VALUE` (decimal or 0x hex: one event into the menu feed, `FakeMenuFeed.h`). With the Android app's
-  features also `window lost`, `window back W H` (with the window there: another size), `window count` and
-  `context lost`; `tests/e2e/test_nano_window.py` sends them, with the frame barrier off.
+  features also `window lost`, `window back W H` (with the window there: another size), `window count`,
+  `context lost`, `app away`, `app front` and `app low_memory`; `tests/e2e/test_nano_window.py` and
+  `test_nano_stays.py` send them, with the frame barrier off.
 
 ## Scenarios here
 
