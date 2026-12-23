@@ -516,6 +516,8 @@
   "NanoEsdeStore.cpp": {
    "includes": [
     "lib:tinyxml2:tinyxml2.h",
+    "nano:NanoAtomicFile.h",
+    "nano:NanoEsdeFiles.h",
     "nano:NanoEsdeSystemName.h",
     "nano:NanoI18n.h",
     "nano:NanoJson.h",
@@ -6454,6 +6456,14 @@
     "nano:NanoEmuSync.h"
    ]
   },
+  "test/unit/NanoEsdeFiles_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoAtomicFile.h",
+    "nano:NanoEsdeFiles.h",
+    "nano:test/unit/nano_test_util.h"
+   ]
+  },
   "test/unit/NanoEsdeSystemArt_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -10601,6 +10611,12 @@
    "needs": {}
   },
   "test/unit/NanoEmuSync_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoEsdeFiles_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],

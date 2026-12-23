@@ -92,7 +92,7 @@ Schemas of Thimsy's new files (`card.json`, a set's `device.json`, `picks.json`,
 
 ### 1.2 Writes
 
-- **Every structured file** (XML, JSON, INI, playlists) and every file a set sync writes is written to a temporary name in the same folder, `fsync`ed, renamed over the old file, and then the folder is `fsync`ed (`linux_handheld_plan.md` §7.8). The temporary names in use are `<name>.nanotmp`, `<name>.tmp` and `<name>.tmp.<pid>`.
+- **Every structured file** (XML, JSON, INI, playlists) and every file a set sync writes is written to a temporary name in the same folder, `fsync`ed, renamed over the old file, and then the folder is `fsync`ed (`linux_handheld_plan.md` §7.8). The temporary names in use are `.<name>.<pid>-<n>.tmp`, `<name>.nanotmp`, `<name>.tmp` and `<name>.tmp.<pid>`.
 - **Readers ignore temporary files.** A reader may remove a stale one only after the final file has parsed (`portable_settings_plan.md` §4.5).
 - **An unreadable file is never overwritten.** A writer that cannot parse the current file leaves it as it is and logs why. Nano's writers already do this for gamelists, `emulators.json`, `names.json`, `index.json` and the music library; `picks.json` and `theme.json` follow the same rule (plan §5.3).
 - **One device at a time.** Nothing writes the card from two devices at once. Unclean removal is the failure the format is designed for.
