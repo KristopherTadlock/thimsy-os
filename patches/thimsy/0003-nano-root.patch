@@ -24226,7 +24226,7 @@ index dcd7bbaf475..b315ed9717d 100644
 +
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenu.h b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
-index 88e7cae6699..19f3e096bbe 100644
+index 88e7cae6699..55eec0f418c 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 @@ -20,12 +20,14 @@
@@ -24724,7 +24724,7 @@ index 88e7cae6699..19f3e096bbe 100644
 +    // A one-line text legend of button hints at (x, y): each part presses its code, in order.
 +    void  touchHintText(const std::string& text, float x, float y, float scale, std::initializer_list<uint16_t> codes);
 +    void  brightSliderTouch(const TouchRect& panel, const TouchRect& bar);   // Quick Menu brightness slider modal
-+    void  wizTouchList(const TouchRect& area, float left, float width, float top, float pitch, int first, int last, int n);
++    void  wizTouchList(const TouchRect& area, const std::vector<TouchRect>& rows, int first, int n);
 +    void  wizTouchRow(const TouchRect& r, int idx);   // the XMB network wizard: tap picks and confirms
 +    // The media players register their controls as touch zones while they draw (touchZonesFrame);
 +    // only the photo viewer's pinch / pan / follow-the-finger swipe stay in a handler of their own.
@@ -28834,7 +28834,19 @@ index 88e7cae6699..19f3e096bbe 100644
      void wizBack();                       // O / Back
      void wizNav(int dir, bool horizontal);// Up/Down/Left/Right
      void wizOpenTextField(int field);     // open the OSK for a value field
-@@ -5053,19 +7178,16 @@ private:
+@@ -5046,6 +7171,11 @@ private:
+     void wizRescan();                     // X: re-scan APs on the scan-list screen
+     int  wizNextScreen(int id, int sel);  // forward-nav table (commits the choice)
+     void renderNetWizard();
++    // What its three painters show the same (NanoMenuPS3Menu.cpp).
++    void wizChooser(std::string& body, std::string& name, std::vector<std::pair<std::string, std::string>>& opts);
++    std::vector<std::pair<std::string, std::string>> wizPairs();
++    std::string wizFieldValue(bool mask, float fs, float room, float* w);
++    float wizKeyboardTop(TouchRect* button);
+     // DSi-theme painter for the WiFi/Bluetooth setup wizard: renderNetWizard() runs the
+     // shared state machine then delegates the DRAW to this when mNdsTheme, so the wizard
+     // matches the DSi System Menu (scanline field, banner header, glossy list buttons,
+@@ -5053,19 +7183,16 @@ private:
      void renderNdsNetWizardBody(float rx, float ry, float rw, float rh);
      void ndsWizTouch();                   // DSi wizard bottom-panel touch: tap rows / Yes-No / Back-OK-Search bar
      void renderMinimaNetWizardBody(float rx, float ry, float rw, float rh);   // Minima-styled Wi-Fi/BT wizard
@@ -28858,7 +28870,7 @@ index 88e7cae6699..19f3e096bbe 100644
      std::string mBtStatusMsg;
  
      // Accessory Settings Bluetooth wizard (PS3 UI). Reuses the net-wizard
-@@ -5085,7 +7207,13 @@ private:
+@@ -5085,7 +7212,13 @@ private:
      int  mBtWizInVariant = -1;                // inbound pairing variant (0 = classic PIN)
      std::string mBtWizInPasskey;              // inbound passkey to display for confirmation
      std::atomic<bool> mBtWizRadioOn{true};    // cached real radio state (dumpsys enabled:)
@@ -28873,7 +28885,7 @@ index 88e7cae6699..19f3e096bbe 100644
      float mBtWizManageRefreshT = -999.0f;     // last live-refresh time while sitting on Manage
      void btWizToggleRadioAsync(bool on);      // enable/disable the radio + settle + refresh
  
-@@ -5106,7 +7234,7 @@ private:
+@@ -5106,7 +7239,7 @@ private:
      // with the raw string and the overlay closes. Reusing mOskActive so the
      // existing render path still handles dismissal + keyboard grid.
      bool mOskPasswordMode;
@@ -28882,7 +28894,7 @@ index 88e7cae6699..19f3e096bbe 100644
      std::string mOskPasswordPrompt;
      std::function<void(const std::string&)> mOskPasswordCallback;
      // Numeric field auto-formatting: 0 = free text, 1 = date (YYYY/MM/DD),
-@@ -5121,9 +7249,17 @@ private:
+@@ -5121,9 +7254,17 @@ private:
      int mSettingsTreeSelected;
      int mSettingsTreeScrollTop;
      int mSettingsEditNodeIdx;
@@ -28901,7 +28913,7 @@ index 88e7cae6699..19f3e096bbe 100644
  
      // Icon rendering
      void initIconTextures();
-@@ -5144,7 +7280,7 @@ private:
+@@ -5144,7 +7285,7 @@ private:
                         float saturation, float brightness, float cornerRadius = 0.0f,
                         const float* gradEnd = nullptr, bool gradHoriz = true,
                         bool flipH = false, bool flipV = false);
@@ -28910,7 +28922,7 @@ index 88e7cae6699..19f3e096bbe 100644
  
      // On-screen keyboard. mOskActive + mOskQuery are the keep-stable members
      // external code reads/writes directly; all new runtime state is in mOsk.
-@@ -5168,6 +7304,7 @@ private:
+@@ -5168,6 +7309,7 @@ private:
      int   mTouchMinX = 0, mTouchMaxX = 0;   // digitizer X range (max<=min = unread)
      int   mTouchMinY = 0, mTouchMaxY = 0;   // digitizer Y range
      int   mTouchRawX = -1, mTouchRawY = -1; // last raw ABS_MT position (slot 0)
@@ -28918,7 +28930,7 @@ index 88e7cae6699..19f3e096bbe 100644
      bool  mTouchDown = false, mTouchWasDown = false;
      // Mouse/keyboard support for the nano UI. The cursor is accumulated from EV_REL in
      // logical-pixel space and drawn on top each frame; a left click is routed through the
-@@ -5176,35 +7313,93 @@ private:
+@@ -5176,35 +7318,93 @@ private:
      bool    mCursorVisible = false;             // shown while recently moved/clicked
      int64_t mLastPointerMs = 0;                 // last pointer activity (auto-hide timer)
      bool    mTouchFromPointer = false;          // current touch frame is a mouse click, not a finger
@@ -29028,7 +29040,7 @@ index 88e7cae6699..19f3e096bbe 100644
      std::vector<SearchResult> mSearchResults;
      int mSearchSelectedIndex;
      bool mSearchActive;        // Search results being displayed
-@@ -5229,7 +7424,11 @@ private:
+@@ -5229,7 +7429,11 @@ private:
      // font off EROFS every frame (a sustained decompress storm -> kernel OOM).
      // render() clears this at the top of each frame.
      bool mGlyphAtlasReset = false;
@@ -29040,7 +29052,7 @@ index 88e7cae6699..19f3e096bbe 100644
      // Currently-set atlas MIN_FILTER (texture-object state). setGlyphAtlasAA()
      // flips this to GL_LINEAR_MIPMAP_NEAREST only around the home-XMB menu
      // content and back to GL_LINEAR everywhere else, skipping redundant GL sets.
-@@ -5239,7 +7438,9 @@ private:
+@@ -5239,7 +7443,9 @@ private:
      std::unordered_map<uint64_t, GlyphInfo> mGlyphCache;
      // Scale-independent text widths keyed by string (see measureText). Never
      // invalidated: the font size is fixed at init and glyphs only get added.
@@ -29051,7 +29063,7 @@ index 88e7cae6699..19f3e096bbe 100644
      // Logical UTF-8 -> visual (Arabic-shaped / bidi-reordered) strings for
      // textForDisplay. Only strings whose bytes can carry RTL or zero-width
      // codepoints land here. Cleared wholesale past a size backstop because
-@@ -5252,7 +7453,7 @@ private:
+@@ -5252,7 +7458,7 @@ private:
      GLint  mTextLocTexCoord;
      GLint  mTextLocColor;
      GLint  mTextLocTexture;
@@ -29060,7 +29072,7 @@ index 88e7cae6699..19f3e096bbe 100644
      GLint  mTextLocSharp = -1;   // uSharp uniform: crisp analytic edge AA amount
      GLint  mTextLocSharpUp = -1;   // uSharpUp: sharp-bilinear upscale source size (texels), 0=off
      // ES-DE cover FX program (brightness/saturation); 0 if it failed to link (drawIconTexFx then
-@@ -5273,29 +7474,29 @@ private:
+@@ -5273,29 +7479,29 @@ private:
      float  mTextSharp = 0.0f;    // current uSharp value (set by setGlyphAtlasAA), uploaded by drawText
  
      // Rounded-rect shader (OSK keys)
@@ -29111,7 +29123,7 @@ index 88e7cae6699..19f3e096bbe 100644
      // Dual-Kawase downsample blur for the frosted panel: render the full-res
      // capture down through box-filter passes into progressively smaller FBO
      // textures, then upsample with a tent filter in the panel pass. Every source
-@@ -5400,22 +7601,53 @@ private:
+@@ -5400,22 +7606,53 @@ private:
                                    // globe on black until ready so the one-time texture
                                    // load spike isn't charged against the 360ms fade
      int mTzSelOnOpen = 0;         // mTzSelected when the globe opened (restore on cancel)
@@ -29169,7 +29181,7 @@ index 88e7cae6699..19f3e096bbe 100644
      // Defer startSetupScript() until the enter-transition into the installing step
      // has fully faded in AND a short grace period has passed, so setup.sh's CPU
      // spike does not stutter the animation or its final presented frame.
-@@ -5424,7 +7656,170 @@ private:
+@@ -5424,7 +7661,170 @@ private:
      int64_t mSetupScriptDoneMs = 0;    // when setup.sh finished (uptime ms); the installing step auto-advances 10 s later
      std::thread mSetupLogThread;
      std::mutex mSetupLogMutex;
