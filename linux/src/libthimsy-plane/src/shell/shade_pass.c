@@ -1565,8 +1565,12 @@ static int sample_target_wh(int w, int h) {
     glBindFramebuffer(GL_FRAMEBUFFER, s_sample_fbo);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, s_sample_tex, 0);
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+        int i;
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         sample_free_locked(1);
+        /* The refusal's own error (no memory, say) would fail the shader's next frame. */
+        for (i = 0; i < 16 && glGetError() != GL_NO_ERROR; i++) {
+        }
         return 0;
     }
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
