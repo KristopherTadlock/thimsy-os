@@ -61,12 +61,15 @@ flag, pinned so the build is reproducible, not tested on the device.
 source PDO may be any the patch can make. Every jeita table in the entry must keep the charger
 manager's rules (jeita_problem()), and the DCP, UNKNOWN and CDP ones must all be stock or all be
 thermal2; it prints each table's bands, which variant is the approved one, whether the power-role
-swap is on, and whether IMAGE is the approved image. With VENDOR_BOOT, and fdtoverlay on PATH, it
+swap is on, and whether IMAGE is the approved image. No reference in __fixups__ or __local_fixups__ may
+write over what it read (check_references()), and none of the port's nodes may be switched off. It
+looks at the device's entry only, and in it at what the patch edits: for an image that is not one this
+script knows by its sha256 it says so. With VENDOR_BOOT, and fdtoverlay on PATH, it
 also applies the entry to the base device tree in vendor_boot, as the bootloader does, and
 checks the result has every edit at the nodes the plan names: the USB3 glue's extcon is
 <pmic_typec pmic_typec> (the base DT's phandle), the jeita tables are the entry's, and every other
-phandle the entry's __fixups__ name still resolves to its own label's node. Without fdtoverlay it
-says so and skips that part.
+phandle the entry's __fixups__ name still resolves to its own label's node, and that no other fragment
+switched one of those nodes off. Without VENDOR_BOOT or fdtoverlay it says so and skips that part.
 
 `tested` fails unless every device has an approved image, so build.sh can refuse DOCK_FIX=1 before
 its long steps; `tested --pr-swap` also fails unless every device has a pinned prswap_sha256.
@@ -95,6 +98,9 @@ FDT_BEGIN_NODE, FDT_END_NODE, FDT_PROP, FDT_NOP, FDT_END = 1, 2, 3, 4, 9
 # tested_jeita: the JEITA variant `patch --tested` applies to it, None for stock tables;
 # prswap_sha256: what `patch --tested --pr-swap` must give (the approved image plus PR_SWAP), empty
 # when none is pinned.
+# Only these fields are per device. Everything else here is the RG Cube's: the connector's values
+# (connector_edits()), the labels, the jeita tables and full rates, the PDO limits and dock fix A. A
+# second device needs its own of each, not only a row here.
 Device = collections.namedtuple("Device", "name dtbo_idx board_id partition partition_size tested_sha256 "
                                 "tested_jeita prswap_sha256", defaults=(None, ""))
 DEVICES = {
@@ -165,6 +171,9 @@ EXTCON_FROM, EXTCON_TO = "extcon_gpio", "pmic_typec"
 # power_role write with "can't power role swap" and does nothing, and a dock's own PR_Swap is
 # accepted but the PMIC's half of the swap never runs (dongle_power_in.md, section 4).
 PR_SWAP = "use-pdhub-c2c"
+# Numbers and text, never phandles: what a reference to one of these (or to a jeita table) would write
+# there is a wrong value (check_references()).
+PLAIN_PROPS = ("data-role", "power-role", "sink-pdos", "source-pdos", "status")
 FORBIDDEN = ["sprd,support-fchg", "sprd,support-pd-pps", "sprd,support-sfcp"]
 MAX_SINK_MV = 5000
 # MAX_SOURCE_MA: the AW32257 OTG boost's rated output (1 A at 5.05 V).
@@ -592,7 +601,7 @@ def local_phandle(root, symbol):
     path = symbols.prop(symbol) if symbols else None
     node = root.find(path.rstrip(b"\0").decode()) if path else None
     value = node.prop("phandle") if node else None
-    if value is None or len(value) != 4:
+    if value is None or len(value) != 4 or value in (cells(0), cells(0xFFFFFFFF)):   # neither is a phandle
         sys.exit("dtbo: no node with a phandle for %s" % symbol)
     return value
 
@@ -793,6 +802,44 @@ def repeated_name(root):
     return None
 
 
+def enabled(node):
+    """Whether the kernel uses NODE, by its status."""
+    return node.prop("status") in (None, b"okay\0", b"ok\0")
+
+
+def check_references(root):
+    """Exits when applying the overlay ROOT would write over a value check_entry() reads: the loader
+    writes a phandle at every __fixups__ reference, and adds to every cell __local_fixups__ names."""
+    vbus_paths = ["/%s/__overlay__" % overlay_of(root, label)[0].name for label in (PD_TARGET, "usb", "usb3")]
+    labels = {}
+    for label, _, _ in root.child("__fixups__").props:
+        for ref in fixup_refs(root, label):
+            path, _, rest = ref.partition(":")
+            name = rest.partition(":")[0]
+            if name in PLAIN_PROPS or name.endswith(JEITA_SUFFIX) or (name == "vbus-supply" and path in vbus_paths):
+                sys.exit("dtbo entry: __fixups__/%s writes a phandle over %s %s" % (label, path, name))
+            if labels.setdefault(ref, label) != label:
+                sys.exit("dtbo entry: %s is in __fixups__ %s and %s" % (ref, labels[ref], label))
+    for path, node in root.child("__local_fixups__").walk():
+        for name, _, _ in node.props:
+            if name in PLAIN_PROPS or name.endswith(JEITA_SUFFIX):
+                sys.exit("dtbo entry: __local_fixups__ changes %s %s" % (path, name))
+
+
+def check_port_nodes(root):
+    """Exits when the overlay ROOT switches off a node of the USB-C port, or has more on the Type-C
+    controller than the patch puts there (the stock entry has no fragment for it)."""
+    overlays = {label: overlay_of(root, label)[1] for label in [PD_TARGET] + C2C_TARGETS}
+    nodes = [("%s overlay" % label, node) for label, node in overlays.items()]
+    for what, node in nodes + [("USB-C connector", connector_of(overlays[PD_TARGET]))]:
+        if not enabled(node):
+            sys.exit("dtbo entry: the %s's status is %s" % (what, show(node.prop("status"))))
+    typec = overlays["pmic_typec"]
+    more = [p[0] for p in typec.props if p[0] != C2C] + [c.name for c in typec.children]
+    if more:
+        sys.exit("dtbo entry: the pmic_typec overlay has %s, which the patch does not put there" % ", ".join(more))
+
+
 def pdo_limits(pdo):
     """(maximum voltage in mV, maximum current in mA or None) of a USB PD power data object."""
     kind = pdo >> 30
@@ -817,6 +864,8 @@ def check_entry(blob, allow_over_rating=False):
     left = patch_overlay(fdt.root, source_ma_of(fdt.root))
     if left:
         sys.exit("dtbo entry: not patched (%s %s)" % left[0][:2])
+    check_references(fdt.root)
+    check_port_nodes(fdt.root)
     check_jeita(fdt.root)
     pr_swap_of(fdt.root)
     max_source_ma = OVER_RATING_MAX_MA if allow_over_rating else MAX_SOURCE_MA
@@ -860,14 +909,14 @@ def vendor_boot_dtb(image):
         sys.exit("vendor_boot: header version %d" % version)
     off = -(-header_size // page) * page + -(-ramdisk_size // page) * page
     dtb = image[off:off + dtb_size]
-    if dtb[:4] == struct.pack(">I", FDT_MAGIC):
-        return dtb
-    _, entries = parse_table(dtb, "vendor_boot dtb")
-    if len(entries) != 1:
-        sys.exit("vendor_boot: %d device trees" % len(entries))
-    # The RG Cube's entry size is 16 bytes short of its FDT, which ends where the dtb section does:
-    # the FDT header's size is the one to take.
-    off = entries[0][1]
+    off = 0
+    if dtb[:4] != struct.pack(">I", FDT_MAGIC):
+        _, entries = parse_table(dtb, "vendor_boot dtb")
+        if len(entries) != 1:
+            sys.exit("vendor_boot: %d device trees" % len(entries))
+        off = entries[0][1]
+    # The RG Cube's entry size is 16 bytes short of its FDT, which ends where the dtb section does, and a
+    # bare FDT may have padding after it: the FDT header's size is the one to take.
     if dtb[off:off + 4] != struct.pack(">I", FDT_MAGIC):
         sys.exit("vendor_boot: the dtb entry is not an FDT")
     size, = struct.unpack_from(">I", dtb, off + 4)
@@ -877,13 +926,13 @@ def vendor_boot_dtb(image):
 
 
 def live_path(base, overlay, path):
-    """The path in the merged tree of the overlay node at PATH ("/fragment@N/__overlay__/...")."""
+    """The path in the merged tree of the overlay node at PATH ("/fragment@N/__overlay__/..."). As in
+    libfdt, a fragment's target comes before its target-path."""
     parts = path.strip("/").split("/")
     frag = overlay.child(parts[0])
     rest = "/".join(parts[2:])
-    target = frag.prop("target-path")
-    if target is not None:
-        top = target.rstrip(b"\0").decode()
+    if frag.prop("target") is None and frag.prop("target-path") is not None:
+        top = frag.prop("target-path").rstrip(b"\0").decode()
     else:
         labels = [label for label, _, _ in overlay.child("__fixups__").props
                   if "/%s" % frag.name in fixup_targets(overlay, label)]
@@ -904,7 +953,6 @@ def merge_check(blob, vendor_boot):
         base_blob = vendor_boot_dtb(f.read())
     base = parse_fdt(base_blob, "base DT")
     overlay = parse_fdt(blob, "dtbo entry")
-    expected = expected_edits(overlay.root)
     with tempfile.TemporaryDirectory() as tmp:
         paths = [os.path.join(tmp, n) for n in ("base.dtb", "overlay.dtb", "merged.dtb")]
         for p, data in zip(paths, (base_blob, blob)):
@@ -915,30 +963,47 @@ def merge_check(blob, vendor_boot):
             sys.exit("merge check: fdtoverlay failed: %s" % proc.stderr.strip())
         with open(paths[2], "rb") as f:
             merged = parse_fdt(f.read(), "merged DT").root
-    vbus_path = overlay.root.child("__symbols__").prop(VBUS_SYMBOL).rstrip(b"\0").decode()
-    for path, name, new in expected:
+    check_merged(base.root, overlay.root, merged)
+    return True
+
+
+def check_merged(base, overlay, merged):
+    """Exits unless MERGED, the overlay tree OVERLAY applied to the tree BASE, has every edit at its node,
+    with that node and those above it in use, a dual-role connector, and every phandle reference at its own
+    label's node."""
+    vbus_path = overlay.child("__symbols__").prop(VBUS_SYMBOL).rstrip(b"\0").decode()
+    for path, name, new in expected_edits(overlay):
         if not path.startswith("/fragment"):
             continue   # __fixups__ and __local_fixups__ are not in the merged tree
-        where = live_path(base.root, overlay.root, path)
+        where = live_path(base, overlay, path)
         node = merged.find(where)
         if name == "vbus-supply":
-            supply = merged.find(live_path(base.root, overlay.root, vbus_path))
+            supply = merged.find(live_path(base, overlay, vbus_path))
             new = supply.prop("phandle") if supply else None
         if name == "extcon":
-            typec = label_phandle(base.root, merged, EXTCON_TO)
+            typec = label_phandle(base, merged, EXTCON_TO)
             new = typec + typec
         if node is None or new is None or node.prop(name) != new:
             sys.exit("merge check: %s %s is %s" % (where, name, show(node.prop(name) if node else None)))
+        parts = where.strip("/").split("/")
+        for depth in range(1, len(parts) + 1):
+            at = "/" + "/".join(parts[:depth])
+            if not enabled(merged.find(at)):
+                sys.exit("merge check: %s is switched off (status %s)" % (at, show(merged.find(at).prop("status"))))
         print("merge check: %s %s = %s" % (where, name, show(new) if new else "(true)"))
+    pd_frag, pd = overlay_of(overlay, PD_TARGET)
+    where = live_path(base, overlay, "/%s/__overlay__/%s" % (pd_frag.name, connector_of(pd).name))
+    if merged.find(where).prop("power-role") != b"dual\0":
+        sys.exit("merge check: %s power-role is %s" % (where, show(merged.find(where).prop("power-role"))))
     # Nothing else rewired: every __fixups__ reference resolves to its own label's node.
     count = 0
-    for label, _, _ in overlay.root.child("__fixups__").props:
-        phandle = label_phandle(base.root, merged, label)
-        for ref in fixup_refs(overlay.root, label):
+    for label, _, _ in overlay.child("__fixups__").props:
+        phandle = label_phandle(base, merged, label)
+        for ref in fixup_refs(overlay, label):
             path, name, off = ref.rsplit(":", 2)
             if name == "target":
                 continue   # a fragment's target is not in the merged tree
-            where = live_path(base.root, overlay.root, path)
+            where = live_path(base, overlay, path)
             node = merged.find(where)
             value = node.prop(name) if node else None
             if value is None or value[int(off):int(off) + 4] != phandle:
@@ -946,7 +1011,6 @@ def merge_check(blob, vendor_boot):
                          % (where, name, show(value), off, label, show(phandle)))
             count += 1
     print("merge check: %d phandle references resolve to their labels' nodes" % count)
-    return True
 
 
 def label_phandle(base, merged, label):
@@ -1039,7 +1103,11 @@ def cmd_patch(src, dst, tested, source_ma=None, allow_over_rating=False, jeita=N
     old = entry_blob(raw, entries, device.dtbo_idx)
     if made is not None:
         # An image this patch made: its offer stays (a different one is the stock image's patch).
-        own_ma = source_ma_of(parse_fdt(old, "dtbo entry").root)
+        root = parse_fdt(old, "dtbo entry").root
+        if check_jeita(root) not in (None, "stock"):
+            sys.exit("dtbo: %s (%s) has %s tables; PATCHED_INPUTS takes images with the stock ones only"
+                     % (src, made, check_jeita(root)))
+        own_ma = source_ma_of(root)
         if source_ma not in (None, own_ma):
             sys.exit("dtbo: %s is %s, which offers %d mA; for --source-ma %d patch the stock image"
                      % (src, made, own_ma, source_ma))
@@ -1110,12 +1178,21 @@ def cmd_check(image, vendor_boot=None, allow_over_rating=False):
         print(line)
     print("%s: power-role swap %s" % (image, "on (%s on the PD controller; never run on a Cube)" % PR_SWAP
                                       if pr_swap_of(fdt.root) else "off"))
-    if sha256(raw) == device.tested_sha256:
+    sha = sha256(raw)
+    if sha == device.tested_sha256:
         print("%s: the image approved for the %s (sha256 %s)" % (image, device.name, device.tested_sha256))
-    if sha256(raw) == device.prswap_sha256:
+    if sha == device.prswap_sha256:
         print("%s: the power-role swap image pinned for the %s (sha256 %s)" % (image, device.name,
                                                                              device.prswap_sha256))
-    if vendor_boot and not merge_check(blob, vendor_boot):
+    if sha in PATCHED_INPUTS:
+        print("%s: %s" % (image, PATCHED_INPUTS[sha][1]))
+    if sha not in (device.tested_sha256, device.prswap_sha256) and sha not in PATCHED_INPUTS:
+        print("%s: not an image this script knows: entry %d's other properties and the %d other entries were not "
+              "checked" % (image, idx, len(entries) - 1))
+    if not vendor_boot:
+        print("merge check skipped: no VENDOR_BOOT given; what the entry's other fragments do to these nodes was "
+              "not checked")
+    elif not merge_check(blob, vendor_boot):
         print("merge check skipped: no fdtoverlay on PATH")
 
 

@@ -136,6 +136,13 @@ def vbus_ref(t):
     return refs(t, "usb3")[0].replace(":target:0", "/__overlay__:extcon:0")
 
 
+def at(t, path):
+    """The node at PATH in fixture tree T (normed), to change in place."""
+    for part in path.strip("/").split("/"):
+        t = [k for k in t[2] if k[0] == part][0]
+    return t
+
+
 def fix_a(t):
     """Fixture tree T with dock fix A: usb3's VBUS extcon reference moved from __fixups__/extcon_gpio
     to the end of __fixups__/pmic_typec."""
@@ -552,6 +559,98 @@ class Check(util.TestCase):
                 pd.check_entry(fx.fdt(t))
             self.assertIn(message, str(e.exception))
 
+    def refused(self, t, message):
+        with self.assertRaises(SystemExit) as e:
+            pd.check_entry(fx.fdt(t))
+        self.assertIn(message, str(e.exception))
+
+    def test_references_over_checked_values(self):
+        """A reference that would make the loader write over a value the check read is refused: the values as
+        stored are right, what the kernel gets is not."""
+        connector = "/fragment@5/__overlay__/connector"
+        for path, name in ((connector, "sink-pdos"), (connector, "source-pdos"), (connector, "data-role"),
+                           (connector, "power-role"), ("/fragment@5/__overlay__", "status"),
+                           ("/fragment@5/__overlay__", "vbus-supply"), ("/fragment@2/__overlay__", "vbus-supply"),
+                           ("/fragment@3/__overlay__", "vbus-supply"), (BATTERY, "dcp-jeita-temp-table")):
+            t = patched()
+            fixups(t).append(("evil", fx.strs("%s:%s:0" % (path, name))))
+            self.refused(t, "__fixups__/evil writes a phandle over %s %s" % (path, name))
+        # The loader adds the base tree's highest phandle to a cell named in __local_fixups__.
+        for name in ("sink-pdos", "source-pdos"):
+            t = patched()
+            at(t, "__local_fixups__/fragment@5/__overlay__")[2].append(("connector", [(name, fx.u32(0))], []))
+            self.refused(t, "__local_fixups__ changes /fragment@5/__overlay__/connector " + name)
+        t = patched()
+        at(t, "__local_fixups__")[2].append(("fragment", [], [("__overlay__", [], [
+            ("battery", [("dcp-jeita-temp-table", fx.u32(8))], [])])]))
+        self.refused(t, "__local_fixups__ changes %s dcp-jeita-temp-table" % BATTERY)
+        # The last label wins: the PD controller's edits would go to another node.
+        t = patched()
+        fixups(t).append(("evil", fx.strs("/fragment@5:target:0")))
+        self.refused(t, "/fragment@5:target:0 is in __fixups__ pmic_pd and evil")
+        # Another node's supply may come from the base tree.
+        t = patched()
+        at(t, "fragment@4/__overlay__")[1].append(("vbus-supply", fx.u32(fx.MISSING)))
+        fixups(t).append(("ldo", fx.strs("/fragment@4/__overlay__:vbus-supply:0")))
+        pd.check_entry(fx.fdt(t))
+
+    def test_port_switched_off(self):
+        for path, what in (("/fragment@5/__overlay__", "pmic_pd overlay"), ("/fragment@2/__overlay__", "usb overlay"),
+                           ("/fragment@3/__overlay__", "usb3 overlay"),
+                           ("/fragment@7/__overlay__", "pmic_typec overlay"),
+                           ("/fragment@5/__overlay__/connector", "USB-C connector")):
+            t = patched()
+            props = at(t, path)[1]
+            props[:] = [p for p in props if p[0] != "status"] + [("status", fx.strs("disabled"))]
+            self.refused(t, 'the %s\'s status is "disabled"' % what)
+            props[-1] = ("status", fx.strs("ok"))
+            if what != "pmic_typec overlay":
+                pd.check_entry(fx.fdt(t))
+
+    def test_typec_overlay_is_the_patchs(self):
+        """The Type-C controller's fragment is the patch's own: anything else in it is not from the patch."""
+        t = patched()
+        at(t, "/fragment@7/__overlay__")[1].append(("extcon-x", fx.u32(1)))
+        at(t, "/fragment@7/__overlay__")[2].append(("child", [], []))
+        self.refused(t, "the pmic_typec overlay has extcon-x, child, which the patch does not put there")
+
+    def test_supply_with_no_phandle(self):
+        """0 and 0xffffffff are not phandles, even when every vbus-supply agrees with them."""
+        for bad in (0, fx.MISSING):
+            t = patched()
+            for path, name in (("/fragment@1/__overlay__/charger@6a/otg-vbus", "phandle"),
+                               ("/fragment@2/__overlay__", "vbus-supply"), ("/fragment@3/__overlay__", "vbus-supply"),
+                               ("/fragment@5/__overlay__", "vbus-supply")):
+                props = at(t, path)[1]
+                props[:] = [(n, fx.u32(bad) if n == name else v) for n, v in props]
+            self.refused(t, "no node with a phandle for vddvbus")
+
+    def test_says_what_it_did_not_check(self):
+        """Of an image it does not know by its sha256, only the one entry's edits were checked, and without
+        vendor_boot not what other fragments do; a known image is known whole."""
+        image = self.write("dtbo.img", fx.cube_dtbo(fx.fdt(patched())))
+        base = self.write("vendor_boot.img", fx.vendor_boot(fx.base_dt()))
+        sha = hashlib.sha256(util.slurp(image)).hexdigest()
+        unknown = ("not an image this script knows: entry 2's other properties and the 2 other entries were not "
+                   "checked\n")
+        unmerged = "merge check skipped: no VENDOR_BOOT given"
+
+        def check(*args, inputs=None, **change):
+            out = io.StringIO()
+            devices = {k: d._replace(**change) for k, d in pd.DEVICES.items()}
+            with mock.patch.object(pd, "DEVICES", devices), mock.patch.object(pd, "PATCHED_INPUTS", inputs or {}), \
+                    mock.patch.object(pd, "merge_check", return_value=True), contextlib.redirect_stdout(out):
+                pd.cmd_check(image, *args)
+            return out.getvalue()
+
+        out = check()
+        self.assertIn(unknown, out)
+        self.assertIn(unmerged, out)
+        self.assertNotIn(unmerged, check(base))
+        for kw in (dict(tested_sha256=sha), dict(prswap_sha256=sha), dict(inputs={sha: ("", "test 42 DK1")})):
+            self.assertNotIn("not an image this script knows", check(**kw), kw)
+        self.assertIn("%s: test 42 DK1\n" % image, check(inputs={sha: ("", "test 42 DK1")}))
+
     def test_table_size(self):
         """The dt_table's total size may be a little short, as the RG Cube's; not past the entries' end, and
         not so short that it leaves out a whole one."""
@@ -647,6 +746,32 @@ class Check(util.TestCase):
         fails(t, "/soc/aon/usb@a00000 extcon is <0x00000011 0x00000022>, cell at byte 0 is not extcon_gpio's "
                  "phandle <0x00000007>")
 
+        def other(target, props, kids=()):
+            """The patched overlay with one more fragment, of TARGET, after the others."""
+            t = patched()
+            t[2].insert([k[0] for k in t[2]].index("__symbols__"), (
+                "fragment@9", [("target-path", fx.strs(target))], [("__overlay__", props, list(kids))]))
+            return t
+
+        # A later fragment that switches the PD controller off, or what it hangs on; one that takes the
+        # connector's second role.
+        controller, off = "/soc/aon/spi@400000/pmic@0/pd@e00", [("status", fx.strs("disabled"))]
+        fails(other(controller, off), '%s is switched off (status "disabled")' % controller)
+        fails(other("/soc/aon/spi@400000", off), '/soc/aon/spi@400000 is switched off (status "disabled")')
+        fails(other(controller, [], [("connector", [("power-role", fx.strs("source"))], [])]),
+              '%s/connector power-role is "source"' % controller)
+        # Switching off another node is that fragment's business.
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertTrue(pd.merge_check(fx.fdt(other("/soc/ion", off)), base))
+
+    def test_target_comes_before_target_path(self):
+        """A fragment with both goes where its target says, as libfdt has it; the merge check looks there."""
+        t = patched()
+        at(t, "fragment@5")[1].append(("target-path", fx.strs("/soc/ion")))
+        self.assertEqual(pd.live_path(parsed(fx.base_dt()), parsed(fx.fdt(t)), "/fragment@5/__overlay__/connector"),
+                         "/soc/aon/spi@400000/pmic@0/pd@e00/connector")
+        self.assertEqual(pd.live_path(parsed(fx.base_dt()), parsed(fx.fdt(t)), BATTERY), "/battery")
+
     def test_what_the_merge_check_looks_for(self):
         """Every edit but the jeita tables, by its place and name: one left out would not be looked for."""
         root = pd.parse_fdt(fx.fdt(patched()), "t").root
@@ -662,6 +787,18 @@ class Check(util.TestCase):
         image = self.write("dtbo.img", fx.cube_dtbo(fx.fdt(patched())))
         proc = self.assertOk(util.run_script("patch_dtbo", "check", image, base, env={"PATH": "/nonexistent"}))
         self.assertIn("merge check skipped: no fdtoverlay on PATH", proc.stdout)
+
+    def test_vendor_boot_with_a_bare_fdt(self):
+        """The dtb section may be the FDT itself, with padding after it: the FDT's own size is taken."""
+        dtb = fx.base_dt()
+        table = 32 + 32   # what fx.vendor_boot() puts before the FDT
+        image = bytearray(fx.vendor_boot(dtb))
+        start = image.index(dtb)
+        self.assertEqual(start % 4096, table)
+        for pad in (0, 512):
+            bare = image[:start - table] + dtb + bytes(pad)
+            struct.pack_into("<I", bare, 2100, len(dtb) + pad)
+            self.assertEqual(pd.vendor_boot_dtb(bytes(bare)), dtb, pad)
 
     def test_vendor_boot_dtb_errors(self):
         good = fx.vendor_boot(fx.base_dt())
@@ -1476,6 +1613,22 @@ class Patch(util.TestCase):
         with self.assertRaises(SystemExit) as e:
             run(self.path("approved.img"), self.path("x.img"))
         self.assertIn("is not a dtbo this patch knows", str(e.exception))
+
+    def test_patched_input_has_the_stock_tables(self):
+        """A PATCHED_INPUTS image with thermal2 tables is refused, listed by mistake: patched without --jeita
+        it would keep them."""
+        stock_sha = hashlib.sha256(util.slurp(self.src)).hexdigest()
+        self.patch(jeita="thermal2")
+        made = self.path("made.img")
+        os.replace(self.dst, made)
+        device = pd.Device("RG Cube", 2, 0x2100, "dtbo", PARTITION, "", "thermal2")
+        inputs = {hashlib.sha256(util.slurp(made)).hexdigest(): (stock_sha, "a listed image")}
+        with mock.patch.dict(os.environ, self.env), mock.patch.object(pd, "DEVICES", {stock_sha: device}), \
+                mock.patch.object(pd, "PATCHED_INPUTS", inputs), self.assertRaises(SystemExit) as e:
+            pd.cmd_patch(made, self.dst, False)
+        self.assertIn("(a listed image) has thermal2 tables; PATCHED_INPUTS takes images with the stock ones only",
+                      str(e.exception))
+        self.assertFalse(os.path.exists(self.dst))
 
     def test_already_patched_input(self):
         """An image the patch already made is not a known input unless PATCHED_INPUTS lists it."""
