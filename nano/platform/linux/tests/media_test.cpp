@@ -794,6 +794,31 @@ TEST_F(MediaTest, AudioThatCannotPlayIsNoTrack) {
     EXPECT_EQ(trackCount(path), 0u);
 }
 
+// A half-copied file: one without its index is refused, and one cut in the middle of a frame plays up
+// to the cut and ends. An empty one is refused.
+TEST_F(MediaTest, CutOffFilesEndOrAreRefused) {
+    const auto cut = [](const std::string& path, double part) {
+        struct stat st;
+        return stat(path.c_str(), &st) == 0 && truncate(path.c_str(), (off_t)((double)st.st_size * part)) == 0;
+    };
+    const std::string song = dir_ / "song.mp3";
+    if (!writeTone(song, {"libmp3lame"}, 44100, 2)) GTEST_SKIP();
+    ASSERT_TRUE(cut(song, 0.5));
+    std::string mime;
+    const Decoded d = decodeAudio(song, &mime);
+    EXPECT_EQ(mime, "audio/mpeg");
+    EXPECT_TRUE(d.eos);
+    EXPECT_GT(d.samples, 44100 * 3 / 10);
+    EXPECT_LT(d.samples, 44100 * 7 / 10);
+    ASSERT_TRUE(cut(song, 0));
+    EXPECT_TRUE(openExtractor(song) == nullptr);
+    // MP4 keeps its index at the end of the file.
+    const std::string clip = dir_ / "cut.mp4";
+    if (!writeVideo(clip, 50)) GTEST_SKIP();
+    ASSERT_TRUE(cut(clip, 0.3));
+    EXPECT_TRUE(openExtractor(clip) == nullptr);
+}
+
 // Closing a video stops the codec from another thread while the worker still fills the input buffer
 // it took: the buffer's memory lives until the codec is deleted (ASan tells).
 TEST_F(MediaTest, StopLeavesTheInputBuffersMemory) {

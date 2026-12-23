@@ -51,6 +51,7 @@ extern "C" {
 #include <libavutil/channel_layout.h>
 #include <libavutil/dict.h>
 #include <libavutil/frame.h>
+#include <libavutil/opt.h>
 #include <libavutil/samplefmt.h>
 }
 
@@ -233,6 +234,7 @@ bool writeVideo(const std::string& path, int frames) {
         enc->framerate = AVRational{25, 1};
         enc->gop_size = 5;
         enc->max_b_frames = 0;
+        av_opt_set(enc->priv_data, "x264-params", "scenecut=0", 0);   // key frames at every fifth only
         if (oc->oformat->flags & AVFMT_GLOBALHEADER) enc->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
         ok = avcodec_open2(enc, codec, nullptr) >= 0 && avcodec_parameters_from_context(st->codecpar, enc) >= 0;
     }
@@ -566,6 +568,11 @@ TEST_F(MediaAppsTest, VideoSeekKeepsTheKeyFrame) {
     ASSERT_EQ(AMediaExtractor_seekTo(ex, 1100000, kPreviousSync), AMEDIA_OK);
     // The key frame at 1.0 s, not the picture at 1.08.
     EXPECT_NEAR((double)AMediaExtractor_getSampleTime(ex), 1e6, 1000);
+    // The nearest key frame, as NanoVideo resumes a video and seeks in it: before the target or after.
+    ASSERT_EQ(AMediaExtractor_seekTo(ex, 1060000, AMEDIAEXTRACTOR_SEEK_CLOSEST_SYNC), AMEDIA_OK);
+    EXPECT_NEAR((double)AMediaExtractor_getSampleTime(ex), 1e6, 1000);
+    ASSERT_EQ(AMediaExtractor_seekTo(ex, 1140000, AMEDIAEXTRACTOR_SEEK_CLOSEST_SYNC), AMEDIA_OK);
+    EXPECT_NEAR((double)AMediaExtractor_getSampleTime(ex), 1.2e6, 1000);
     AMediaExtractor_delete(ex);
 }
 
