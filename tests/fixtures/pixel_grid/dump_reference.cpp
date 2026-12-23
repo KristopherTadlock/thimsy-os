@@ -1,5 +1,6 @@
 // Dumps test frames and ThimsyPixelGrid's C++ reference for Passes A, B and C into the current
-// folder, for verify_sksl.py (tests/unit/test_thimsy_pixel_grid.py). pixel_grid_body.cpp is
+// folder, for verify_sksl.py (tests/unit/test_thimsy_pixel_grid.py) and Linux's grid_gl_test.c
+// (linux/src/libthimsy-shade/tests; its kCases names these cases). pixel_grid_body.cpp is
 // ThimsyPixelGrid_test.cpp with its tests turned into unused functions: only its generator is used.
 #include "pixel_grid_body.cpp"
 #include <fstream>
@@ -123,7 +124,17 @@ void dumpCase(const std::string& dir, Scale m, int nw, int nh, double crop43) {
        << p.reconY.hi << "]"
        << ",\"tables\":" << (tables ? "true" : "false") << ",\"tapCount\":[" << countX << ","
        << countY << "]"
-       << ",\"reconW\":" << p.reconX.size << ",\"reconH\":" << p.reconY.size << "}\n";
+       << ",\"reconW\":" << p.reconX.size << ",\"reconH\":" << p.reconY.size << ",\"dst\":["
+       << p.dst.left << "," << p.dst.top << "," << p.dst.right << "," << p.dst.bottom << "]";
+    // The locks the plan was made on: locked, type, s, origin, n, ramp, smooth.
+    auto lock = [&](const char* key, const AxisLock& l) {
+        js << ",\"" << key << "\":[" << l.locked << "," << static_cast<int>(l.grid.type) << ","
+           << l.grid.s << "," << l.grid.origin << "," << l.grid.n << "," << l.grid.ramp << ","
+           << l.grid.smooth << "]";
+    };
+    lock("lockX", t.horizontal());
+    lock("lockY", t.vertical());
+    js << "}\n";
 }
 TEST(Dump, Cases) {
     std::system("mkdir -p case_bilinear case_nearest case_fine case_mixed case_vonly");
