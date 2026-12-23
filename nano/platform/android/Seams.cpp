@@ -40,7 +40,6 @@
 #include "platform/seams/OverlayLayer.h"
 #include "platform/seams/PadOpen.h"
 #include "platform/seams/Panels.h"
-#include "platform/seams/Pdf.h"
 #include "platform/seams/PerfMode.h"
 #include "platform/seams/Radios.h"
 #include "platform/seams/SecondScreen.h"
@@ -215,14 +214,6 @@ std::optional<std::string> take() { return std::nullopt; }
 namespace panels {
 int builtIn() { return -1; }
 }  // namespace panels
-
-PdfDoc* pdfDocOpen(const std::string&, int* pageCount, PdfErr* err) {
-    if (pageCount) *pageCount = 0;
-    if (err) *err = PdfErr::Unsupported;
-    return nullptr;
-}
-bool pdfDocRender(PdfDoc*, int, int, int, int, int*, int*, std::vector<uint8_t>*) { return false; }
-void pdfDocClose(PdfDoc*) {}
 
 namespace perf {
 void applyMode(Mode) {}

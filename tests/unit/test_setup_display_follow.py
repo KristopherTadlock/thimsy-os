@@ -35,6 +35,6 @@ class SetupDisplayFollow(util.TestCase):
         # What the tick is: the seam's renderTick, then the home's size from the lit output.
         body = menu[menu.index("void NanoMenu::monitorOutputTick() {"):]
         body = body[:body.index("\n}\n")]
-        self.assertIn("if (!nanoseam::monitormodes::renderTick()) return;", body)
+        self.assertIn("again = nanoseam::monitormodes::renderTick();\n    if (!again) return;", body)
         # Android is unchanged: its renderTick does nothing.
         self.assertRegex(firmware, r"bool renderTick\(\) \{\s*return false;\s*\}")

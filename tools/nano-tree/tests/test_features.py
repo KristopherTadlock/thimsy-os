@@ -110,7 +110,7 @@ class Table(unittest.TestCase):
         text = _read("platform", "android", "Seams.cpp")
         for fid, seams in (("syncthing", ["SyncthingPaths"]), ("led-follow", ["RgbFollow"]),
                            ("touch-viz", ["TouchViz"]), ("external-display", ["MonitorModes", "Dock"]),
-                           ("factory-reset", ["FactoryReset"]), ("debugging", ["Debug"]),
+                           ("factory-reset", ["FactoryReset"]), ("manuals", ["Pdf"]), ("debugging", ["Debug"]),
                            ("global-shaders", ["ShaderCompile"]), ("usb-transfer", ["UsbTransfer", "WriteBuffer"])):
             self.assertFalse(tool.is_on(self.by_id[fid], "android"), fid)
             for s in seams:

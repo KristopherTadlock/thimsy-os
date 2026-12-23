@@ -1709,7 +1709,8 @@ class UsbDockWiring(util.TestCase):
         self.assertIn("    if (backgroundFirst(cap, was))\n"
                       "        return writeSmall(kDirtyBackgroundBytes, background) && writeSmall(kDirtyBytes, limit);\n"
                       "    return writeSmall(kDirtyBytes, limit) && writeSmall(kDirtyBackgroundBytes, background);\n", fw)
-        self.assertIn("bool wbufSetCap(int64_t cap, int64_t was) { return nanoseam::writebuffer::setCap(cap, was); }", mtp)
+        self.assertIn("bool wbufSetCap(int64_t cap, int64_t was) {\n"
+                      "    if constexpr (feature::kUsbTransfer) return nanoseam::writebuffer::setCap(cap, was);\n", mtp)
         self.assertIn("        mTypecLockFd = fd;   // held until the process exits\n        writeBufferStart();", mtp)
         loop = SdAdoptWiring.body(mtp, "void NanoMenu::writeBufferLoop() {")
         self.assertIn('pthread_setname_np(pthread_self(), "nano-wbuf");', loop)
@@ -2410,8 +2411,8 @@ class GamelistWriterWiring(util.TestCase):
     def test_a_restarted_nano_takes_mtp_over_before_its_startup_reads(self):
         patch = util.thimsy_patch(text=True)
         menu = section_new_side(patch, f"{NANO}/NanoMenu.cpp")
-        early = menu.index("    if (!sDrasticQrFastPath) typecStart();\n")
-        self.assertLess(menu.index("        sDrasticQrFastPath = drasticNanoAvailable()"), early)
+        early = menu.index("    if (!drasticQrFastPath()) typecStart();\n")
+        self.assertLess(menu.index("            sDrasticQrFastPath = drasticNanoAvailable()"), early)
         self.assertLess(early, menu.index("    startupPreloadStart();\n"))
         self.assertLess(early, menu.index("        initXmbSystems();\n"))
         self.assertIn("        typecStart();    // a monitor that offered power", menu)   # the render loop's call stays
