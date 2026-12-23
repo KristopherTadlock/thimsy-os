@@ -1101,7 +1101,11 @@ void Router::checkGoHome() {
     if (goHomeCheckAt_ < 0 || now_ < goHomeCheckAt_) return;
     goHomeCheckAt_ = -1;
     if (backhold::nanoUp(goHomeSeq_, host_->get(pp::kHomeAckKey))) return;
-    switch (backhold::fallbackFor(++goHomeFails_)) {
+    // The game has ended meanwhile (its quit took a while): Nano's home comes back by itself and no
+    // overlay is left to answer. Asked again, the home would take show_overlay for a menu over it and
+    // draw nothing until it drops the key.
+    const bool ended = !chords_.gameRunning();
+    switch (ended ? backhold::Fallback::Recover : backhold::fallbackFor(++goHomeFails_)) {
         case backhold::Fallback::None: break;
         case backhold::Fallback::Reassert:
             host_->route("go-home: no answer from Nano's overlay, asking again");
@@ -1359,8 +1363,12 @@ void Router::runActions() {
                 case ChordAction::Kind::Emergency:
                     // The 10 s hold: every lease dropped, so the pad goes back to the game whatever the
                     // menu does, and the stage resets the overlay as its watchdog would (overlay.md 5.3).
+                    // The summon goes too, before the reset: the keys stay set, and the overlay started
+                    // again would raise the menu on them at once and take the pad and the game back.
                     leases_.clear();
                     setIntercept(false);
+                    host_->set(pp::kSummonKey, "0");
+                    host_->set(pp::kShowOverlayKey, "0");
                     if (!host_->get(pp::kStagePidKey).empty() && !host_->stage("overlay-reset")) {
                         host_->route("overlay-reset: the stage did not answer");
                     }
