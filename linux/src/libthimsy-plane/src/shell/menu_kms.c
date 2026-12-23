@@ -410,13 +410,29 @@ static void read_driver(void) {
     drmFreeVersion(v);
 }
 
+/* The CRTC the menu is on, or will be. */
+static uint32_t menu_crtc(void) { return MK->crtc ? MK->crtc : tp_g.crtc_id; }
+
+/* The game went on to another CRTC and the menu's is dark. While both are lit (a game on two screens)
+ * the menu stays where it is, whichever the game named last. */
+static int crtc_moved(void) {
+    drmModeCrtcPtr c;
+    int lit;
+    if (MK->crtc == 0 || tp_g.crtc_id == 0 || MK->crtc == tp_g.crtc_id || !fd_ok()) return 0;
+    c = tp_real_get_crtc(tp_g.drm_fd, MK->crtc);
+    if (c == NULL) return 1;
+    lit = c->mode_valid;
+    drmModeFreeCrtc(c);
+    return !lit;
+}
+
 /* The CRTC's mode size; 1 when it changed. */
 static int read_mode(void) {
     uint32_t w = 0, h = 0;
     drmModeCrtcPtr c;
     int changed;
-    if (!fd_ok() || tp_g.crtc_id == 0) return 0;
-    c = tp_real_get_crtc(tp_g.drm_fd, tp_g.crtc_id);
+    if (!fd_ok() || menu_crtc() == 0) return 0;
+    c = tp_real_get_crtc(tp_g.drm_fd, menu_crtc());
     if (c != NULL) {
         if (c->mode_valid) {
             w = c->mode.hdisplay;
@@ -574,7 +590,7 @@ static int read_planes(probed_plane* out, int max) {
     {
         int j;
         for (j = 0; j < n; j++)
-            out[j].info.game_uses = tp_g.crtc_id != 0 && out[j].info.crtc_id == tp_g.crtc_id && out[j].info.fb_id != 0 &&
+            out[j].info.game_uses = menu_crtc() != 0 && out[j].info.crtc_id == menu_crtc() && out[j].info.fb_id != 0 &&
                                     !is_ours(out[j].info.fb_id);
     }
     return n;
@@ -602,6 +618,7 @@ static void keep_pick(const probed_plane* pl, int n, const tp_plane_pick* k) {
     MK->primary_ok = MK->primary ? pl[k->primary].info.xrgb_linear : 0;
     MK->game_plane = k->game >= 0 && k->game < n ? pl[k->game].info.id : 0;
     MK->game_zpos_prop = MK->game_plane ? pl[k->game].props.zpos : 0;
+    MK->game_zpos = MK->game_plane ? pl[k->game].info.zpos_value : 0;
     MK->afbc_count = 0;
     if (MK->menu_plane && pl[k->menu].info.afbc_count > 0) {
         MK->afbc_count = pl[k->menu].info.afbc_count;
@@ -616,18 +633,20 @@ static void pre_probe(void) {
     tp_plane_pick k;
     int n, i;
     read_driver();
+    if (crtc_moved()) MK->crtc = 0;
     n = read_planes(pl, PROBE_MAX);
+    MK->crtc = menu_crtc();
     read_mode();
-    MK->crtc_index = crtc_index_of(tp_g.crtc_id);
+    MK->crtc_index = crtc_index_of(MK->crtc);
     for (i = 0; i < n; i++) info[i] = pl[i].info;
-    tp_plane_pick_menu(info, n, MK->crtc_index, tp_g.crtc_id, MK->driver, &k);
+    tp_plane_pick_menu(info, n, MK->crtc_index, MK->crtc, MK->driver, &k);
     if (k.kind == TP_PICK_NONE && k.primary < 0 && MK->crtc_index >= 0) {
         /* A legacy game: only overlay planes are listed. The first that takes ARGB8888 linearly,
          * else one that takes only AFBC (VOP2's Cluster0). */
         int lin = -1, afbc = -1;
         for (i = 0; i < n; i++) {
             if (!(info[i].possible_crtcs & (1u << MK->crtc_index)) || info[i].game_uses ||
-                tp_plane_busy_elsewhere(&info[i], tp_g.crtc_id))
+                tp_plane_busy_elsewhere(&info[i], MK->crtc))
                 continue;
             if (info[i].argb_linear && lin < 0) lin = i;
             if (!info[i].argb_linear && info[i].argb_afbc && afbc < 0) afbc = i;
@@ -689,10 +708,12 @@ static void probe(void) {
     if (MK->game_atomic) MK->caps_atomic = MK->caps_universal = 1;
     if (MK->caps_universal < 0)
         MK->caps_universal = tp_real_set_client_cap(tp_g.drm_fd, DRM_CLIENT_CAP_UNIVERSAL_PLANES, 1) == 0;
+    if (crtc_moved()) MK->crtc = 0;
     n = read_planes(pl, PROBE_MAX);
-    MK->crtc_index = crtc_index_of(tp_g.crtc_id);
+    MK->crtc = menu_crtc();
+    MK->crtc_index = crtc_index_of(MK->crtc);
     for (i = 0; i < n; i++) info[i] = pl[i].info;
-    tp_plane_pick_menu(info, n, MK->crtc_index, tp_g.crtc_id, MK->driver, &k);
+    tp_plane_pick_menu(info, n, MK->crtc_index, MK->crtc, MK->driver, &k);
     /* Path (b) never sets the atomic cap; everything else wants it (a, and d's solo commits). A
      * process whose name starts with X is refused it by the kernel: it is not asked for. */
     if (k.kind != TP_PICK_CURSOR && MK->caps_atomic < 0 && !MK->x_name) {
@@ -700,11 +721,11 @@ static void probe(void) {
         if (MK->caps_atomic == 1) {
             n = read_planes(pl, PROBE_MAX);
             for (i = 0; i < n; i++) info[i] = pl[i].info;
-            tp_plane_pick_menu(info, n, MK->crtc_index, tp_g.crtc_id, MK->driver, &k);
+            tp_plane_pick_menu(info, n, MK->crtc_index, MK->crtc, MK->driver, &k);
         }
     }
     keep_pick(pl, n, &k);
-    MK->probed = 1;
+    MK->probed = n > 0 && MK->crtc_index >= 0; /* a read that failed is made again at the next summon */
     read_mode();
     tp_log("menu plane: %s", k.reason);
     /* Set 0 must suit the plane picked: Nano's AFBC for an AFBC-only plane, else the hook's linear
@@ -730,7 +751,7 @@ static void summon_prepare(void) {
     if (tp_g.shade.last_flip_ns > M->last_game_ns) M->last_game_ns = tp_g.shade.last_flip_ns;
     if (!MK->set0_sent) MK->sets_retry_ns = 0; /* needed now: tp_menu_thread_locked, next */
     if (!M->want_shown && !M->pause_on && M->plane < 0) {
-        if (!MK->probed) probe();
+        if (!MK->probed || crtc_moved()) probe();
         if (set0_outgrown()) {
             /* The game changed its mode while the menu was hidden: new buffers at the new size. */
             drop_set(TP_MENU_LINEAR_SET);
@@ -784,6 +805,9 @@ static int add_plane(drmModeAtomicReqPtr req, int idx) {
         pp = MK->on_plane ? &MK->on_props : &MK->menu_props;
         r |= need(req, plane, pp->fb_id, 0);
         r |= need(req, plane, pp->crtc_id, 0);
+        /* The game's plane back where the game had it: another plane of its own may lie between. */
+        if (MK->pick.set_game_zpos && MK->game_zpos != MK->pick.game_zpos)
+            r |= opt(req, MK->game_plane, MK->game_zpos_prop, MK->game_zpos);
         return r;
     }
     b = &MK->bufs[idx];
@@ -791,7 +815,7 @@ static int add_plane(drmModeAtomicReqPtr req, int idx) {
     pp = &MK->menu_props;
     if (b->fb_id == 0) return -1;
     r |= need(req, plane, pp->fb_id, b->fb_id);
-    r |= need(req, plane, pp->crtc_id, tp_g.crtc_id);
+    r |= need(req, plane, pp->crtc_id, menu_crtc());
     r |= need(req, plane, pp->src_x, 0);
     r |= need(req, plane, pp->src_y, 0);
     r |= need(req, plane, pp->src_w, (uint64_t)b->w << 16);
@@ -849,7 +873,10 @@ static int primary_commit(const tp_menu_plan* p) {
         fb = MK->bufs[p->idx].fb_opaque;
     } else {
         fb = put_back_fb();
-        if (fb == 0) return 1; /* nothing of the game's to put back: the game's next flip shows one */
+        if (fb == 0) { /* nothing of the game's to put back: the game's next frame comes with a mode set */
+            MK->primary_rect_saved = 0;
+            return 1;
+        }
     }
     if (atomic_ready() && MK->primary) {
         drmModeAtomicReqPtr req = drmModeAtomicAlloc();
@@ -857,7 +884,7 @@ static int primary_commit(const tp_menu_plan* p) {
         if (req == NULL) return 0;
         if (p->idx >= 0 && !MK->primary_rect_saved) save_primary_rect();
         bad |= need(req, MK->primary, pp->fb_id, fb);
-        bad |= need(req, MK->primary, pp->crtc_id, tp_g.crtc_id);
+        bad |= need(req, MK->primary, pp->crtc_id, menu_crtc());
         if (p->idx >= 0) {
             const tp_menu_buf* b = &MK->bufs[p->idx];
             bad |= need(req, MK->primary, pp->src_x, 0);
@@ -889,6 +916,7 @@ static int primary_commit(const tp_menu_plan* p) {
     if (tp_g.have_setcrtc && tp_real.drmModeSetCrtc) {
         r = tp_real.drmModeSetCrtc(tp_g.drm_fd, tp_g.crtc_id, fb, 0, 0, tp_g.setcrtc_conn, tp_g.setcrtc_conn_count,
                                    &tp_g.setcrtc_mode);
+        if (r == 0 && p->idx < 0) MK->primary_rect_saved = 0; /* a mode set places the frame itself */
         return r == 0;
     }
     return 0;
@@ -923,7 +951,7 @@ static int cursor_commit(const tp_menu_plan* p) {
     if (p->idx >= 0) {
         const tp_menu_buf* b = &MK->bufs[p->idx];
         if (b->fb_id == 0 || MK->menu_plane == 0) return 0;
-        r = drmModeSetPlane(tp_g.drm_fd, MK->menu_plane, tp_g.crtc_id, b->fb_id, 0, 0, 0, MK->mode_w, MK->mode_h, 0, 0,
+        r = drmModeSetPlane(tp_g.drm_fd, MK->menu_plane, menu_crtc(), b->fb_id, 0, 0, 0, MK->mode_w, MK->mode_h, 0, 0,
                             b->w << 16, b->h << 16);
         if (r == 0) note_on_plane(p->idx);
         count_refusal(r, p->idx, 0); /* (b) has no TEST_ONLY: the set-plane itself is the test */
@@ -1320,7 +1348,7 @@ int tp_menu_page_flip_locked(int fd, uint32_t crtc_id, uint32_t fb_id, uint32_t 
     drmModeAtomicReqPtr req;
     int ok, r;
     *handled = 0;
-    if (fd != tp_g.drm_fd || crtc_id != tp_g.crtc_id || !atomic_ready() || MK->primary == 0) return 0;
+    if (fd != tp_g.drm_fd || crtc_id != menu_crtc() || !atomic_ready() || MK->primary == 0) return 0;
     if (flags & ~(uint32_t)(DRM_MODE_PAGE_FLIP_EVENT | DRM_MODE_PAGE_FLIP_ASYNC)) return 0; /* a target flip: as is */
     tp_menu_plan_game(M, &p);
     if (!p.touch) return 0;
@@ -1386,7 +1414,7 @@ int tp_menu_bfi_repeat_locked(uint32_t crtc_id, uint32_t fb, uint32_t ev, void* 
     tp_menu_plan p;
     drmModeAtomicReqPtr req;
     int ok, r;
-    if (crtc_id != tp_g.crtc_id || !atomic_ready() || MK->primary == 0) return 0;
+    if (crtc_id != menu_crtc() || !atomic_ready() || MK->primary == 0) return 0;
     tp_menu_plan_game(M, &p);
     if (!p.touch) return 0;
     req = drmModeAtomicAlloc();
@@ -1413,6 +1441,12 @@ int tp_menu_bfi_repeat_locked(uint32_t crtc_id, uint32_t fb, uint32_t ev, void* 
 uint32_t tp_menu_flip_flags(uint32_t flags) {
     if (M->plane >= 0 && M->plane_mech != TP_MECH_QUAD) return flags & ~(uint32_t)DRM_MODE_PAGE_FLIP_ASYNC;
     return flags;
+}
+
+int tp_menu_on_crtc_locked(uint32_t crtc_id) { return crtc_id == menu_crtc(); }
+
+int tp_menu_in_request_locked(const tp_atomic_scan* sc) {
+    return sc->menu_crtc || sc->plane == 0 || MK->primary == 0 || sc->plane == MK->primary;
 }
 
 void tp_menu_game_commit_locked(int ok) {
@@ -1451,6 +1485,10 @@ void tp_menu_mode_changed_locked(void) {
 
 void tp_menu_after_modeset_locked(void) {
     if (!fd_ok()) return;
+    if (crtc_moved()) {
+        probe();
+        set_facts();
+    }
     if (set0_outgrown()) {
         drop_set(TP_MENU_LINEAR_SET);
         drop_set(0);
@@ -1513,6 +1551,7 @@ void tp_menu_teardown_locked(const char* why) {
     MK->sets_retry_ns = MK->nano_wait_ns = 0;
     MK->vblank_pending = MK->refusal_due = 0;
     MK->mode_w = MK->mode_h = 0;
+    MK->crtc = 0;
     MK->crtc_index = -1;
     MK->driver[0] = '\0';
     memset(&MK->pick, 0, sizeof(MK->pick));

@@ -22,6 +22,9 @@
  *                   its frame
  *   down_refused    the menu's plane will not go off: its buffers are removed, `hidden` is answered, and
  *                   the overlay gets new ones
+ *   two_screens, two_screens_atomic
+ *                   a game that flips on a second CRTC too: the menu stays on its own, in none of the
+ *                   other's commits
  *   modeset_vblank  a mode set while path (b) waits for its vblank: the plane is down before it, and the
  *                   menu comes back after it
  *   flood           an overlay that never stops sending: the menu comes up all the same
@@ -812,6 +815,56 @@ static void scenario_down_refused(void) {
     no_violations();
 }
 
+/* Two lit CRTCs, each with its primary, and one overlay plane that either can have. */
+static void dev_two_screens(void) {
+    fk_plane p;
+    fk_reset("rockchip");
+    fk_add_crtc(CRTC, 640, 480, 60);
+    fk_add_crtc(VP1, 640, 480, 60);
+    p = plane(30, 1, 1, 1);
+    p.zpos = 1;
+    p.zpos_max = 3;
+    p.crtc_id = CRTC;
+    fk_add_plane(&p);
+    p = plane(41, 1, 1, 1);
+    p.possible_crtcs = 2u;
+    p.zpos = 1;
+    p.zpos_max = 3;
+    fk_add_plane(&p);
+    p = plane(31, 0, 1, 1);
+    p.possible_crtcs = 3u;
+    p.zpos = 1;
+    p.zpos_max = 3;
+    p.zpos_value = 1;
+    p.alpha = 1;
+    fk_add_plane(&p);
+}
+
+static void scenario_two_screens(void) {
+    overlay o;
+    game g;
+    drmModeModeInfo mode;
+    uint32_t conn = 71;
+    int i;
+    dev_two_screens();
+    CHECK(connect_game(&o, &g, 640, 480) && ov_expect(&o, "path a", 1000), "connected");
+    memset(&mode, 0, sizeof(mode));
+    mode.hdisplay = 640;
+    mode.vdisplay = 480;
+    mode.vrefresh = 60;
+    CHECK(drmModeSetCrtc(g.fd, VP1, g.fbs[1], 0, 0, &conn, 1, &mode) == 0, "the second screen is lit");
+    ov_send(&o, "frame 0");
+    ov_send(&o, "show");
+    for (i = 0; i < 12; i++) {
+        CHECK(drmModePageFlip(g.fd, VP1, g.fbs[1], EVENT, UD) == 0, "a flip on the second screen");
+        CHECK(drmModePageFlip(g.fd, CRTC, g.fbs[0], EVENT, UD) == 0, "and one on the first");
+        sleep_ms(8);
+    }
+    CHECK(ov_expect(&o, "shown", 1000) && covers(31, 640, 480), "the menu is on the first screen:\n%s", fk_log());
+    CHECK(fk_plane_fb(30) == g.fbs[0] && fk_plane_fb(41) == g.fbs[1], "each screen shows its own frame");
+    no_violations();
+}
+
 static void scenario_modeset_vblank(void) {
     overlay o;
     game g;
@@ -1004,6 +1057,10 @@ static void scenario_afbc(void) {
     CHECK(atomic >= 0 && strstr(fk_log_line(atomic), "41.zpos=0") && strstr(fk_log_line(atomic), "51.pixel blend mode=1"),
           "on Cluster0 above Esmart0, premultiplied: '%s'", atomic >= 0 ? fk_log_line(atomic) : fk_log());
     CHECK(covers(51, 640, 480), "over the whole panel:\n%s", fk_log());
+    ov_send(&o, "hide");
+    CHECK(ov_expect(&o, "hidden", 1000), "hidden");
+    CHECK(fk_plane_fb(51) == 0 && fk_plane_prop(41, "zpos") == 1, "the game's plane is back at its own zpos (%llu)",
+          (unsigned long long)fk_plane_prop(41, "zpos"));
     no_violations();
 }
 
@@ -1489,6 +1546,33 @@ static int connect_atomic(overlay* o, game* g, uint32_t w, uint32_t h) {
     atomic_game_start(g, w, h);
     atomic_flip(g, 1, NULL);
     return ov_accept(o, 3000) && ov_expect(o, "hello 1 ", 1000);
+}
+
+static void scenario_two_screens_atomic(void) {
+    overlay o;
+    game g;
+    int i;
+    dev_two_screens();
+    CHECK(connect_atomic(&o, &g, 640, 480) && ov_expect(&o, "path a", 1000), "connected");
+    ov_send(&o, "frame 0");
+    ov_send(&o, "show");
+    for (i = 0; i < 24; i++) {
+        drmModeAtomicReqPtr req = drmModeAtomicAlloc();
+        if (i == 6 || i == 12 || i == 18) { /* a new frame just before the other screen's commit */
+            ov_send(&o, i == 12 ? "frame 0" : "frame 1");
+            sleep_ms(5);
+        }
+        drmModeAtomicAddProperty(req, 41, PROP_FB_ID, g.fbs[1]);
+        drmModeAtomicAddProperty(req, 41, PROP_CRTC_ID, VP1);
+        CHECK(drmModeAtomicCommit(g.fd, req, EVENT | DRM_MODE_ATOMIC_NONBLOCK, UD) == 0, "the second screen's commit");
+        drmModeAtomicFree(req);
+        atomic_flip(&g, 0, NULL);
+        sleep_ms(8);
+    }
+    CHECK(ov_expect(&o, "shown", 1000) && covers(31, 640, 480), "the menu is on the first screen:\n%s", fk_log());
+    CHECK(log_find("atomic", 0, "41.FB_ID=", "31.FB_ID=") < 0, "and in none of the second one's commits:\n%s", fk_log());
+    CHECK(log_find("atomic", 0, "30.FB_ID=", "31.FB_ID=") >= 0, "but in the first one's");
+    no_violations();
 }
 
 static void scenario_primary_refused(void) {
@@ -4253,7 +4337,8 @@ static const scenario kScenarios[] = {
     {"afbc_refused", scenario_afbc_refused},   {"afbc_silent", scenario_afbc_silent},
     {"rescue_no_memory", scenario_rescue_no_memory}, {"demotion_b", scenario_demotion_b},
     {"down_refused", scenario_down_refused},   {"primary_refused", scenario_primary_refused},
-    {"game_refused", scenario_game_refused},
+    {"game_refused", scenario_game_refused},   {"two_screens", scenario_two_screens},
+    {"two_screens_atomic", scenario_two_screens_atomic},
     {"modeset_vblank", scenario_modeset_vblank}, {"flood", scenario_flood},
     {"plane_rect", scenario_plane_rect}, {"no_float", scenario_no_float},
     {"output_filter", scenario_output_filter}, {"output_gone", scenario_output_gone},

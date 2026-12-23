@@ -162,12 +162,15 @@ typedef struct {
     int caps_universal;
     int game_atomic;       /* the game's own atomic commits succeed: the cap is its own */
     char driver[32];
+    uint32_t crtc;         /* the CRTC the planes below are of, and the menu is on; 0 not read yet. A
+                            * game may flip on a second one too: tp_g.crtc_id is the last it named */
     int crtc_index;
     uint32_t mode_w, mode_h;
     tp_plane_pick pick;
     uint32_t menu_plane, primary, game_plane; /* object ids; 0 for none */
     tp_plane_props menu_props, primary_props;
     uint32_t game_zpos_prop;
+    uint64_t game_zpos;    /* the game plane's zpos as the probe found it */
     int primary_ok;        /* the primary takes a linear XRGB8888 frame (path d) */
     uint64_t afbc_mods[TP_PLANE_MODS]; /* the menu plane's AFBC modifiers, for `alloc` */
     int afbc_count;
@@ -206,8 +209,9 @@ typedef struct {
 
 /* What the atomic interposer read from a game's request (interpose.c): the primary plane's FB_ID
  * (plane 0 when the request sets none), the game's MODE_ID, the primary plane's rectangle the
- * request sets itself (bit i of req_rect: property i of plane_rect), and whether it sets a fence
- * (IN_FENCE_FD or OUT_FENCE_PTR: a commit that must go when the game makes it, never held). */
+ * request sets itself (bit i of req_rect: property i of plane_rect), whether it sets a fence
+ * (IN_FENCE_FD or OUT_FENCE_PTR: a commit that must go when the game makes it, never held), and
+ * whether it puts a frame on the game's plane of the menu's own CRTC. */
 typedef struct {
     uint32_t plane, fb_prop, game_fb;
     uint32_t mode_crtc, mode_prop;
@@ -215,6 +219,7 @@ typedef struct {
     uint32_t req_rect_plane;
     unsigned req_rect;
     int fence;
+    int menu_crtc;
 } tp_atomic_scan;
 
 /* A game flip Black Frame Insertion holds for its next content refresh (bfi_kms.c). */
@@ -664,6 +669,10 @@ int tp_menu_atomic_locked(int fd, drmModeAtomicReqPtr req, uint32_t flags, void*
 int tp_menu_bfi_repeat_locked(uint32_t crtc_id, uint32_t fb, uint32_t ev, void* user_data);
 uint32_t tp_menu_flip_flags(uint32_t flags); /* DRM_MODE_PAGE_FLIP_ASYNC dropped while the menu is up */
 void tp_menu_game_commit_locked(int ok);
+/* 1 when the menu is on this CRTC, or this atomic request is not known to be for another one alone. A
+ * game's commit for another screen neither carries the menu nor says anything about its buffers. */
+int tp_menu_on_crtc_locked(uint32_t crtc_id);
+int tp_menu_in_request_locked(const tp_atomic_scan* sc);
 void tp_menu_before_modeset_locked(void);
 void tp_menu_after_modeset_locked(void);
 /* The game set a new mode (set-CRTC, or a new MODE_ID), the menu up or not: rescue.sock, if
