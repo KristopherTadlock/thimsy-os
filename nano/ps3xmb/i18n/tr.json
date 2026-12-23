@@ -3535,6 +3535,8 @@
  "Adjust settings for connection to the Internet.": "İnternet bağlantısı ayarlarını yapın.",
  "Cannot launch this game": "Bu oyun başlatılamıyor",
  "Its file name contains a tab or line break. Rename the file and try again.": "Dosya adında sekme veya satır sonu var. Dosyayı yeniden adlandırıp tekrar deneyin.",
+ "This emulator cannot open a file or folder with an apostrophe (') in its name. Rename it and try again.": "Bu emülatör, adında kesme işareti (') olan bir dosyayı veya klasörü açamaz. Yeniden adlandırıp tekrar deneyin.",
+ "The launch arguments of its system are not valid. Check Launch Args and Intent Template in Game Systems.": "Sistemin başlatma parametreleri geçerli değil. Oyun Sistemleri içinde Başlatma Parametreleri ve Niyet Şablonu ayarlarını kontrol edin.",
  "Copying the update package...  %d%%": "Güncelleme paketi kopyalanıyor...  %d%%",
  "Not enough space to verify the update: %s needed, %s free.": "Güncellemeyi doğrulamak için yeterli alan yok: %s gerekli, %s boş.",
  "PS Vita font package installed in Vita3K": "PS Vita yazı tipi paketi Vita3K'ya yüklendi",

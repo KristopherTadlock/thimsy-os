@@ -3537,6 +3537,8 @@
  "Adjust settings for connection to the Internet.": "Juster indstillingerne for internetforbindelsen.",
  "Cannot launch this game": "Spillet kan ikke startes",
  "Its file name contains a tab or line break. Rename the file and try again.": "Filnavnet indeholder et tabulatortegn eller linjeskift. Omdøb filen, og prøv igen.",
+ "This emulator cannot open a file or folder with an apostrophe (') in its name. Rename it and try again.": "Denne emulator kan ikke åbne en fil eller mappe med en apostrof (') i navnet. Omdøb den, og prøv igen.",
+ "The launch arguments of its system are not valid. Check Launch Args and Intent Template in Game Systems.": "Startargumenterne for spillets system er ikke gyldige. Tjek Startargumenter og Intent-skabelon under Spilsystemer.",
  "Copying the update package...  %d%%": "Kopierer opdateringspakken...  %d%%",
  "Not enough space to verify the update: %s needed, %s free.": "Ikke nok plads til at kontrollere opdateringen: %s kræves, %s ledigt.",
  "PS Vita font package installed in Vita3K": "PS Vita-skrifttypepakke installeret i Vita3K",

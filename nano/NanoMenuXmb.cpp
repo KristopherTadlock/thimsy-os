@@ -3564,11 +3564,24 @@ void NanoMenu::recentRemoveAt(int idx) {
 
 // Tell the user why nothing launched. Kept in one place so every launch path says the same thing.
 // A tab or line break in a file name cannot be carried in the launch intent file, which
-// separates its tokens with tabs.
-void NanoMenu::showUnlaunchableNameMsg(const std::string& displayName) {
-    ALOGW("NanoMenu: refusing to launch, file name has a tab or line break (%s)", displayName.c_str());
-    showXmbMessage(trDyn("Cannot launch this game"),
-                   trDyn("Its file name contains a tab or line break. Rename the file and try again."), 260);
+// separates its tokens with tabs; an apostrophe not in MAME4droid's argument string, which knows no
+// escape for it; and Launch Args or an Intent Template typed in Game Systems can be malformed.
+void NanoMenu::showUnlaunchableMsg(const std::string& displayName, nanolaunch::LaunchRefusal why) {
+    ALOGW("NanoMenu: refusing to launch, no intent can be made (%s, reason %d)", displayName.c_str(), (int)why);
+    std::string text;
+    switch (why) {
+        case nanolaunch::LaunchRefusal::Quote:
+            text = trDyn("This emulator cannot open a file or folder with an apostrophe (') in its name. Rename it and try again.");
+            break;
+        case nanolaunch::LaunchRefusal::Template:
+            text = trDyn("The launch arguments of its system are not valid. Check Launch Args and Intent Template in Game Systems.");
+            break;
+        case nanolaunch::LaunchRefusal::None:
+        case nanolaunch::LaunchRefusal::Name:
+            text = trDyn("Its file name contains a tab or line break. Rename the file and try again.");
+            break;
+    }
+    showXmbMessage(trDyn("Cannot launch this game"), text, 260);
 }
 
 bool NanoMenu::launchFileIdFor(const std::string& tmpl, const std::string& args,
@@ -4479,14 +4492,15 @@ void NanoMenu::launchXmbGame() {
                     extraArgs = mXmbSystems[si].launchArgs;
             }
             nanolaunch::LaunchVars lv;
-            lv.fileUri = nanolaunch::safContentUri(nanolaunch::diskSpelling(gameFile), "");
+            lv.fileUri = nanolaunch::safContentUri(nanolaunch::diskSpelling(gameFile));
             lv.filePath = nanolaunch::appVisiblePath(gameFile);
             if (!launchFileIdFor(re.launchIntent, extraArgs, gameFile, re.displayName, lv.fileContent))
                 return;
             if (!mupenDirectIntent(re.launchPkg, gameFile, lv.fileUri, true, tabIntent)) {
                 std::vector<std::string> toks;
-                if (!nanolaunch::buildLaunchIntent(re.launchIntent, extraArgs, lv, toks)) {
-                    showUnlaunchableNameMsg(re.displayName);
+                nanolaunch::LaunchRefusal why = nanolaunch::LaunchRefusal::None;
+                if (!nanolaunch::buildLaunchIntent(re.launchIntent, extraArgs, lv, toks, &why)) {
+                    showUnlaunchableMsg(re.displayName, why);
                     return;
                 }
                 tabIntent = nanolaunch::joinTabbed(toks);
@@ -4694,7 +4708,7 @@ void NanoMenu::launchXmbGame() {
         nanolaunch::LaunchVars lv;
         // The folders as the volume spells them (a scan folder may differ in case): the storage
         // provider can refuse a game whose URI spells them otherwise.
-        lv.fileUri = nanolaunch::safContentUri(nanolaunch::diskSpelling(fullRomPath), "");
+        lv.fileUri = nanolaunch::safContentUri(nanolaunch::diskSpelling(fullRomPath));
         lv.filePath = discFile.empty() ? romPath : discFile;
         if (!launchFileIdFor(sys.launchIntent, sys.launchArgs, fullRomPath,
                              gameIdx < (int)sys.displayNames.size() ? sys.displayNames[gameIdx] : filename,
@@ -4704,9 +4718,9 @@ void NanoMenu::launchXmbGame() {
         std::string tabIntent;
         if (!mupenDirectIntent(sys.launchPkg, fullRomPath, contentUri, true, tabIntent)) {
             std::vector<std::string> toks;
-            if (!nanolaunch::buildLaunchIntent(sys.launchIntent, sys.launchArgs, lv, toks)) {
-                showUnlaunchableNameMsg(gameIdx < (int)sys.displayNames.size()
-                                            ? sys.displayNames[gameIdx] : filename);
+            nanolaunch::LaunchRefusal why = nanolaunch::LaunchRefusal::None;
+            if (!nanolaunch::buildLaunchIntent(sys.launchIntent, sys.launchArgs, lv, toks, &why)) {
+                showUnlaunchableMsg(gameIdx < (int)sys.displayNames.size() ? sys.displayNames[gameIdx] : filename, why);
                 return;
             }
             tabIntent = nanolaunch::joinTabbed(toks);

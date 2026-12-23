@@ -3537,6 +3537,8 @@
  "Adjust settings for connection to the Internet.": "Προσαρμόστε τις ρυθμίσεις για τη σύνδεση στο Internet.",
  "Cannot launch this game": "Δεν είναι δυνατή η εκκίνηση αυτού του παιχνιδιού",
  "Its file name contains a tab or line break. Rename the file and try again.": "Το όνομα του αρχείου περιέχει στηλοθέτη ή αλλαγή γραμμής. Μετονομάστε το αρχείο και δοκιμάστε ξανά.",
+ "This emulator cannot open a file or folder with an apostrophe (') in its name. Rename it and try again.": "Αυτός ο εξομοιωτής δεν μπορεί να ανοίξει αρχείο ή φάκελο με απόστροφο (') στο όνομα. Μετονομάστε το και δοκιμάστε ξανά.",
+ "The launch arguments of its system are not valid. Check Launch Args and Intent Template in Game Systems.": "Τα ορίσματα εκκίνησης του συστήματος δεν είναι έγκυρα. Ελέγξτε τα Ορίσματα εκκίνησης και το Πρότυπο intent στα Συστήματα παιχνιδιών.",
  "Copying the update package...  %d%%": "Αντιγραφή πακέτου ενημέρωσης...  %d%%",
  "Not enough space to verify the update: %s needed, %s free.": "Δεν υπάρχει αρκετός χώρος για τον έλεγχο της ενημέρωσης: απαιτούνται %s, ελεύθερα %s.",
  "PS Vita font package installed in Vita3K": "Το πακέτο γραμματοσειρών PS Vita εγκαταστάθηκε στο Vita3K",
