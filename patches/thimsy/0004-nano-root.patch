@@ -45802,6 +45802,63 @@ index f5ca32a9296..29b530b38ed 100644
  
      // Label, vertically centred.
      const float textX = barX + barW + barGap;
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoSoc.h b/frameworks/base/cmds/gammaos-nano/NanoSoc.h
+new file mode 100644
+index 00000000000..6d985a4c6cd
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoSoc.h
+@@ -0,0 +1,51 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// Which chip maker's display rules hold here, from Android's ro.board.platform and ro.hardware (init has
++// both before it starts a service, long before the saved settings load). One place for the names, as
++// main.cpp (the early DRM master), NanoMenu.cpp (the home through SurfaceFlinger) and NanoVideo.cpp (the
++// decoder's output path) must agree. On Linux both properties are empty, so every answer is no.
++
++#pragma once
++
++#include <string.h>
++
++#include <initializer_list>
++
++namespace android {
++namespace nanosoc {
++
++// Unisoc (Spreadtrum): its HWComposer never asks for DRM master, so Nano must not take it, and its video
++// buffers cannot be shown as external textures.
++inline bool isUnisoc(const char* platform) {
++    for (const char* name : {"ums", "sc98", "sc99", "sharkl"})
++        if (strstr(platform, name) != nullptr) return true;
++    return false;
++}
++
++// Qualcomm: taking DRM master before Nano knows it owns the screen upsets the backlight. The platform is
++// a code name that is new with each chip, so the hardware name decides (Qualcomm's boot loaders pass
++// "qcom" for all of them); the known code names stay for a device whose maker changed that.
++inline bool isQualcomm(const char* platform, const char* hardware) {
++    if (strcmp(hardware, "qcom") == 0) return true;
++    if (strncmp(platform, "sm", 2) == 0) return true;
++    for (const char* name : {"bengal", "msm", "sdm", "lahaina", "taro", "kalama", "kona", "parrot"})
++        if (strstr(platform, name) != nullptr) return true;
++    return false;
++}
++
++}  // namespace nanosoc
++}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoStorageUse.h b/frameworks/base/cmds/gammaos-nano/NanoStorageUse.h
 new file mode 100644
 index 00000000000..3f3ed3325a9
@@ -55920,14 +55977,15 @@ index 00000000000..70e885160cb
 +
 +}  // namespace vidbox
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoVideo.cpp b/frameworks/base/cmds/gammaos-nano/NanoVideo.cpp
-index 9fb770e4fa5..8f8d5f2d370 100644
+index 9fb770e4fa5..eb754fe80a9 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoVideo.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoVideo.cpp
-@@ -1,9 +1,12 @@
+@@ -1,9 +1,13 @@
  #include "NanoVideo.h"
  #include "NanoTsDescramble.h"  // shared MPEG-TS descramble data source
  #include "NanoHls.h"           // in-process HTTP/HLS fetcher (IPTV streaming)
 +#include "NanoLogUrl.h"        // a stream in the log without its login
++#include "NanoSoc.h"           // isUnisoc: the decoder output path
 +#include "NanoVideoGuard.h"    // how often to rebuild, when a decoder stalls, what a plane holds
  
  #include <GLES2/gl2ext.h>      // GL_TEXTURE_EXTERNAL_OES
@@ -55936,6 +55994,16 @@ index 9fb770e4fa5..8f8d5f2d370 100644
  #include <time.h>
  #include <unistd.h>
  #include <chrono>
+@@ -55,8 +59,7 @@ static bool nanoVideoUseYuvPath() {
+     }
+     char platform[PROPERTY_VALUE_MAX] = {};
+     property_get("ro.board.platform", platform, "");
+-    cached = (strstr(platform, "ums") || strstr(platform, "sc98") ||
+-              strstr(platform, "sc99") || strstr(platform, "sharkl")) ? 1 : 0;
++    cached = android::nanosoc::isUnisoc(platform) ? 1 : 0;
+     return cached == 1;
+ }
+ 
 @@ -112,6 +115,7 @@ bool NanoVideo::probe(const std::string& path, Meta& out) {
              if (AMediaFormat_getInt64(f, AMEDIAFORMAT_KEY_DURATION, &durUs) && durUs / 1e6 > out.durationSec)
                  out.durationSec = durUs / 1e6;
