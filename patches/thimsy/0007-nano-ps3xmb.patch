@@ -1,5 +1,5 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
-index 727476b8ab2..b02610f5231 100644
+index 727476b8ab2..7a80ce739db 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 @@ -1,4 +1,8 @@
@@ -182,14 +182,27 @@ index 727476b8ab2..b02610f5231 100644
   "First parametric EQ b0 coefficient.": "1 番目のパラメトリック EQ の b0 係数。",
   "First parametric EQ b1 coefficient.": "1 番目のパラメトリック EQ の b1 係数。",
   "First parametric EQ b2 coefficient.": "1 番目のパラメトリック EQ の b2 係数。",
-@@ -620,7 +642,6 @@
+@@ -620,10 +642,9 @@
   "Frameskip": "フレームスキップ",
   "Full": "フル",
   "GAME MASTERED": "マスター達成",
 - "GAMMAOS IS PROVIDED \"AS IS\", WITHOUT WARRANTY OR SUPPORT OF ANY KIND. THE DEVELOPERS ASSUME NO LIABILITY FOR HARDWARE DAMAGE, INOPERABLE DEVICES OR DATA LOSS DURING INSTALLATION OR USE. BY USING THIS SOFTWARE, YOU ACCEPT THESE RISKS.": "GAMMAOS は、いかなる保証やサポートもなく「現状のまま」提供されます。開発者は、インストールまたは使用中のハードウェアの損傷、デバイスの動作不能、データの損失について一切の責任を負いません。本ソフトウェアを使用することにより、これらのリスクを承諾したものとみなされます。",
   "GBA Cart": "GBAカートリッジ",
   "GBA Cart: put the .gba file, named like the game, in": "GBAカートリッジ：ゲームと同じ名前の .gba ファイルを次の場所に置いてください",
-  "GMT+00:00 Casablanca": "GMT+00:00 カサブランカ",
+- "GMT+00:00 Casablanca": "GMT+00:00 カサブランカ",
++ "GMT+01:00 Casablanca": "GMT+01:00 カサブランカ",
+  "GMT+00:00 Dublin": "GMT+00:00 ダブリン",
+  "GMT+00:00 Lisbon": "GMT+00:00 リスボン",
+  "GMT+00:00 London": "GMT+00:00 ロンドン",
+@@ -675,7 +696,7 @@
+  "GMT-05:00 Lima": "GMT-05:00 リマ",
+  "GMT-06:00 Central Time (US & Canada)": "GMT-06:00 中部時間(米国・カナダ)",
+  "GMT-06:00 Mexico City": "GMT-06:00 メキシコシティ",
+- "GMT-07:00 Chihuahua": "GMT-07:00 チワワ",
++ "GMT-06:00 Chihuahua": "GMT-06:00 チワワ",
+  "GMT-07:00 Mountain Time (US & Canada)": "GMT-07:00 山岳部時間(米国・カナダ)",
+  "GMT-08:00 Pacific Time (US & Canada)": "GMT-08:00 太平洋時間(米国・カナダ)",
+  "GMT-08:00 Tijuana": "GMT-08:00 ティフアナ",
 @@ -694,9 +715,28 @@
   "Gamepad Settings": "ゲームパッド設定",
   "Gamma": "ガンマ",
@@ -383,7 +396,7 @@ index 727476b8ab2..b02610f5231 100644
   "Cleaning": "クリーンアップ中",
   "Completion": "完了率",
   "Compression": "圧縮",
-@@ -1897,5 +1945,2200 @@
+@@ -1897,5 +1945,2204 @@
   "save states": "ステート",
   "file": "ファイル",
   "files": "ファイル",
@@ -673,6 +686,10 @@ index 727476b8ab2..b02610f5231 100644
 + "Colour space": "色空間",
 + "Confetti": "紙吹雪",
 + "Configuration Complete": "設定が完了しました",
++ "Configuration Incomplete": "設定が完了していません",
++ "Something went wrong, so some games or apps may be missing.": "問題が発生したため、一部のゲームやアプリがない可能性があります。",
++ "This is taking longer than expected. You can keep waiting, or continue.": "予想より時間がかかっています。このまま待つか、続けることができます。",
++ "Try Again": "再試行",
 + "Configure the swivel/slide sensor: the input device and button to watch, and the slide down/up actions (rotate, sleep, wake, launch, or the PSP clock).": "スイベル/スライドセンサーを設定します: 監視する入力デバイスとボタン、スライドを下げたとき/上げたときの動作 (回転、スリープ、復帰、起動、PSP クロック)。",
 + "Configuring Thimsy...": "Thimsy を設定しています...",
 + "Confirm this pass key matches the device:  %s": "このパスキーがデバイスと一致することを確認してください:  %s",
@@ -2586,7 +2603,7 @@ index 727476b8ab2..b02610f5231 100644
 + "%s Menu": "%sメニュー"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
-index 88e9a1716f1..89b512763f1 100644
+index 88e9a1716f1..424c903acc5 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 @@ -1,4 +1,8 @@
@@ -2769,14 +2786,27 @@ index 88e9a1716f1..89b512763f1 100644
   "First parametric EQ b0 coefficient.": "첫 번째 파라메트릭 EQ b0 계수입니다.",
   "First parametric EQ b1 coefficient.": "첫 번째 파라메트릭 EQ b1 계수입니다.",
   "First parametric EQ b2 coefficient.": "첫 번째 파라메트릭 EQ b2 계수입니다.",
-@@ -620,7 +642,6 @@
+@@ -620,10 +642,9 @@
   "Frameskip": "프레임 스킵",
   "Full": "전체",
   "GAME MASTERED": "게임 마스터 달성",
 - "GAMMAOS IS PROVIDED \"AS IS\", WITHOUT WARRANTY OR SUPPORT OF ANY KIND. THE DEVELOPERS ASSUME NO LIABILITY FOR HARDWARE DAMAGE, INOPERABLE DEVICES OR DATA LOSS DURING INSTALLATION OR USE. BY USING THIS SOFTWARE, YOU ACCEPT THESE RISKS.": "GAMMAOS는 어떠한 보증이나 지원도 없이 \"있는 그대로\" 제공됩니다. 개발자는 설치 또는 사용 중 발생하는 하드웨어 손상, 기기 작동 불능 또는 데이터 손실에 대해 어떠한 책임도 지지 않습니다. 본 소프트웨어를 사용함으로써 이러한 위험을 수락하는 것으로 간주됩니다.",
   "GBA Cart": "GBA 카트리지",
   "GBA Cart: put the .gba file, named like the game, in": "GBA 카트리지: 게임과 같은 이름의 .gba 파일을 다음 위치에 넣으세요",
-  "GMT+00:00 Casablanca": "GMT+00:00 Casablanca",
+- "GMT+00:00 Casablanca": "GMT+00:00 Casablanca",
++ "GMT+01:00 Casablanca": "GMT+01:00 Casablanca",
+  "GMT+00:00 Dublin": "GMT+00:00 Dublin",
+  "GMT+00:00 Lisbon": "GMT+00:00 Lisbon",
+  "GMT+00:00 London": "GMT+00:00 London",
+@@ -675,7 +696,7 @@
+  "GMT-05:00 Lima": "GMT-05:00 Lima",
+  "GMT-06:00 Central Time (US & Canada)": "GMT-06:00 Central Time (US & Canada)",
+  "GMT-06:00 Mexico City": "GMT-06:00 Mexico City",
+- "GMT-07:00 Chihuahua": "GMT-07:00 Chihuahua",
++ "GMT-06:00 Chihuahua": "GMT-06:00 Chihuahua",
+  "GMT-07:00 Mountain Time (US & Canada)": "GMT-07:00 Mountain Time (US & Canada)",
+  "GMT-08:00 Pacific Time (US & Canada)": "GMT-08:00 Pacific Time (US & Canada)",
+  "GMT-08:00 Tijuana": "GMT-08:00 Tijuana",
 @@ -694,9 +715,28 @@
   "Gamepad Settings": "게임패드 설정",
   "Gamma": "감마",
@@ -2970,7 +3000,7 @@ index 88e9a1716f1..89b512763f1 100644
   "Cleaning": "정리 중",
   "Completion": "완료율",
   "Compression": "압축",
-@@ -1897,5 +1945,2200 @@
+@@ -1897,5 +1945,2204 @@
   "save states": "상태 저장",
   "file": "파일",
   "files": "파일",
@@ -3260,6 +3290,10 @@ index 88e9a1716f1..89b512763f1 100644
 + "Colour space": "색 공간",
 + "Confetti": "색종이",
 + "Configuration Complete": "구성 완료",
++ "Configuration Incomplete": "구성이 완료되지 않음",
++ "Something went wrong, so some games or apps may be missing.": "문제가 발생하여 일부 게임이나 앱이 없을 수 있습니다.",
++ "This is taking longer than expected. You can keep waiting, or continue.": "예상보다 오래 걸리고 있습니다. 계속 기다리거나 진행할 수 있습니다.",
++ "Try Again": "다시 시도",
 + "Configure the swivel/slide sensor: the input device and button to watch, and the slide down/up actions (rotate, sleep, wake, launch, or the PSP clock).": "스위블/슬라이드 센서를 설정합니다: 감시할 입력 장치와 버튼, 슬라이드를 내릴 때/올릴 때의 동작 (회전, 슬립, 깨우기, 실행, PSP 클럭).",
 + "Configuring Thimsy...": "Thimsy 구성 중...",
 + "Confirm this pass key matches the device:  %s": "이 패스키가 기기와 일치하는지 확인하세요:  %s",
@@ -5174,10 +5208,10 @@ index 88e9a1716f1..89b512763f1 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
 new file mode 100644
-index 00000000000..f7cf0c3aa48
+index 00000000000..5e3957d05eb
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
-@@ -0,0 +1,4144 @@
+@@ -0,0 +1,4148 @@
 +{
 + "Flycast's defaults for this pad": "Flycasts standard for denne kontrolleren",
 + "This game may use its own mapping": "Dette spillet kan bruke sitt eget oppsett",
@@ -5770,6 +5804,10 @@ index 00000000000..f7cf0c3aa48
 + "Concurrent scans (0 = automatic)": "Samtidige skanninger (0 = automatisk)",
 + "Confetti": "Konfetti",
 + "Configuration Complete": "Konfigurering fullført",
++ "Configuration Incomplete": "Konfigureringen er ikke fullført",
++ "Something went wrong, so some games or apps may be missing.": "Noe gikk galt, så noen spill eller apper kan mangle.",
++ "This is taking longer than expected. You can keep waiting, or continue.": "Dette tar lengre tid enn ventet. Du kan vente eller fortsette.",
++ "Try Again": "Prøv igjen",
 + "Configure the swivel/slide sensor: the input device and button to watch, and the slide down/up actions (rotate, sleep, wake, launch, or the PSP clock).": "Konfigurer dreie-/skyvesensoren: inndataenheten og knappen som overvåkes, og handlingene for skyv ned/opp (roter, hvilemodus, våkn opp, start eller PSP-klokken).",
 + "Configuring Thimsy...": "Konfigurerer Thimsy ...",
 + "Confirm": "Bekreft",
@@ -8096,7 +8134,7 @@ index 00000000000..f7cf0c3aa48
 + "Full": "Full",
 + "Full Rescan Interval": "Intervall for full ny skanning",
 + "GBA Cart: put the .gba file, named like the game, in": "GBA-kassett: legg .gba-filen, med samme navn som spillet, i",
-+ "GMT+00:00 Casablanca": "GMT+00:00 Casablanca",
++ "GMT+01:00 Casablanca": "GMT+01:00 Casablanca",
 + "GMT+00:00 Dublin": "GMT+00:00 Dublin",
 + "GMT+00:00 Lisbon": "GMT+00:00 Lisboa",
 + "GMT+00:00 London": "GMT+00:00 London",
@@ -8148,7 +8186,7 @@ index 00000000000..f7cf0c3aa48
 + "GMT-05:00 Lima": "GMT-05:00 Lima",
 + "GMT-06:00 Central Time (US & Canada)": "GMT-06:00 Sentraltid (USA og Canada)",
 + "GMT-06:00 Mexico City": "GMT-06:00 Mexico City",
-+ "GMT-07:00 Chihuahua": "GMT-07:00 Chihuahua",
++ "GMT-06:00 Chihuahua": "GMT-06:00 Chihuahua",
 + "GMT-07:00 Mountain Time (US & Canada)": "GMT-07:00 Fjelltid (USA og Canada)",
 + "GMT-08:00 Pacific Time (US & Canada)": "GMT-08:00 Stillehavstid (USA og Canada)",
 + "GMT-08:00 Tijuana": "GMT-08:00 Tijuana",
@@ -9323,7 +9361,7 @@ index 00000000000..f7cf0c3aa48
 + "%s Menu": "%s-meny"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
-index 4b29a41811b..b6e83ac6dbc 100644
+index 4b29a41811b..35c98b8ee60 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 @@ -1,4 +1,8 @@
@@ -9506,14 +9544,27 @@ index 4b29a41811b..b6e83ac6dbc 100644
   "First parametric EQ b0 coefficient.": "b0-coëfficiënt van de eerste parametrische EQ.",
   "First parametric EQ b1 coefficient.": "b1-coëfficiënt van de eerste parametrische EQ.",
   "First parametric EQ b2 coefficient.": "b2-coëfficiënt van de eerste parametrische EQ.",
-@@ -620,7 +642,6 @@
+@@ -620,10 +642,9 @@
   "Frameskip": "Frameskip",
   "Full": "Volledig",
   "GAME MASTERED": "SPEL VOLLEDIG VOLTOOID",
 - "GAMMAOS IS PROVIDED \"AS IS\", WITHOUT WARRANTY OR SUPPORT OF ANY KIND. THE DEVELOPERS ASSUME NO LIABILITY FOR HARDWARE DAMAGE, INOPERABLE DEVICES OR DATA LOSS DURING INSTALLATION OR USE. BY USING THIS SOFTWARE, YOU ACCEPT THESE RISKS.": "GAMMAOS WORDT GELEVERD \"IN DE HUIDIGE STAAT\", ZONDER ENIGE GARANTIE OF ONDERSTEUNING. DE ONTWIKKELAARS AANVAARDEN GEEN AANSPRAKELIJKHEID VOOR HARDWARESCHADE, ONBRUIKBARE APPARATEN OF GEGEVENSVERLIES TIJDENS INSTALLATIE OF GEBRUIK. DOOR DEZE SOFTWARE TE GEBRUIKEN, AANVAARDT U DEZE RISICO'S.",
   "GBA Cart": "GBA-cartridge",
   "GBA Cart: put the .gba file, named like the game, in": "GBA-cartridge: zet het .gba-bestand, met dezelfde naam als de game, in",
-  "GMT+00:00 Casablanca": "GMT+00:00 Casablanca",
+- "GMT+00:00 Casablanca": "GMT+00:00 Casablanca",
++ "GMT+01:00 Casablanca": "GMT+01:00 Casablanca",
+  "GMT+00:00 Dublin": "GMT+00:00 Dublin",
+  "GMT+00:00 Lisbon": "GMT+00:00 Lissabon",
+  "GMT+00:00 London": "GMT+00:00 Londen",
+@@ -675,7 +696,7 @@
+  "GMT-05:00 Lima": "GMT-05:00 Lima",
+  "GMT-06:00 Central Time (US & Canada)": "GMT-06:00 Centrale tijd (VS & Canada)",
+  "GMT-06:00 Mexico City": "GMT-06:00 Mexico-Stad",
+- "GMT-07:00 Chihuahua": "GMT-07:00 Chihuahua",
++ "GMT-06:00 Chihuahua": "GMT-06:00 Chihuahua",
+  "GMT-07:00 Mountain Time (US & Canada)": "GMT-07:00 Mountain-tijd (VS & Canada)",
+  "GMT-08:00 Pacific Time (US & Canada)": "GMT-08:00 Pacifische tijd (VS & Canada)",
+  "GMT-08:00 Tijuana": "GMT-08:00 Tijuana",
 @@ -694,9 +715,28 @@
   "Gamepad Settings": "Gamepad-instellingen",
   "Gamma": "Gamma",
@@ -9707,7 +9758,7 @@ index 4b29a41811b..b6e83ac6dbc 100644
   "Cleaning": "Opruimen",
   "Completion": "Voortgang",
   "Compression": "Compressie",
-@@ -1897,5 +1945,2200 @@
+@@ -1897,5 +1945,2204 @@
   "save states": "savestates",
   "file": "bestand",
   "files": "bestanden",
@@ -9997,6 +10048,10 @@ index 4b29a41811b..b6e83ac6dbc 100644
 + "Colour space": "Kleurruimte",
 + "Confetti": "Confetti",
 + "Configuration Complete": "Configuratie voltooid",
++ "Configuration Incomplete": "Configuratie onvolledig",
++ "Something went wrong, so some games or apps may be missing.": "Er is iets misgegaan, dus sommige games of apps ontbreken mogelijk.",
++ "This is taking longer than expected. You can keep waiting, or continue.": "Dit duurt langer dan verwacht. Je kunt blijven wachten of doorgaan.",
++ "Try Again": "Opnieuw",
 + "Configure the swivel/slide sensor: the input device and button to watch, and the slide down/up actions (rotate, sleep, wake, launch, or the PSP clock).": "Stel de draai-/schuifsensor in: het invoerapparaat en de knop die wordt gevolgd, en de acties voor omlaag/omhoog schuiven (roteren, slaapstand, ontwaken, starten of de PSP-klok).",
 + "Configuring Thimsy...": "Thimsy configureren...",
 + "Confirm this pass key matches the device:  %s": "Bevestig dat deze toegangscode overeenkomt met het apparaat:  %s",
@@ -11910,7 +11965,7 @@ index 4b29a41811b..b6e83ac6dbc 100644
 + "%s Menu": "%s-menu"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
-index 15afaff1086..81595dcebd3 100644
+index 15afaff1086..3ba3e46a6c3 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 @@ -1,4 +1,8 @@
@@ -12093,14 +12148,27 @@ index 15afaff1086..81595dcebd3 100644
   "First parametric EQ b0 coefficient.": "Współczynnik b0 pierwszego korektora parametrycznego.",
   "First parametric EQ b1 coefficient.": "Współczynnik b1 pierwszego korektora parametrycznego.",
   "First parametric EQ b2 coefficient.": "Współczynnik b2 pierwszego korektora parametrycznego.",
-@@ -620,7 +642,6 @@
+@@ -620,10 +642,9 @@
   "Frameskip": "Pomijanie klatek",
   "Full": "Pełna",
   "GAME MASTERED": "GRA OPANOWANA",
 - "GAMMAOS IS PROVIDED \"AS IS\", WITHOUT WARRANTY OR SUPPORT OF ANY KIND. THE DEVELOPERS ASSUME NO LIABILITY FOR HARDWARE DAMAGE, INOPERABLE DEVICES OR DATA LOSS DURING INSTALLATION OR USE. BY USING THIS SOFTWARE, YOU ACCEPT THESE RISKS.": "GAMMAOS JEST DOSTARCZANY \"W TAKIM STANIE, W JAKIM JEST\", BEZ JAKIEJKOLWIEK GWARANCJI ANI WSPARCIA. DEWELOPERZY NIE PONOSZĄ ODPOWIEDZIALNOŚCI ZA USZKODZENIA SPRZĘTU, NIESPRAWNE URZĄDZENIA LUB UTRATĘ DANYCH PODCZAS INSTALACJI LUB UŻYTKOWANIA. KORZYSTAJĄC Z TEGO OPROGRAMOWANIA, AKCEPTUJESZ TO RYZYKO.",
   "GBA Cart": "Kartridż GBA",
   "GBA Cart: put the .gba file, named like the game, in": "Kartridż GBA: umieść plik .gba o nazwie gry w",
-  "GMT+00:00 Casablanca": "GMT+00:00 Casablanca",
+- "GMT+00:00 Casablanca": "GMT+00:00 Casablanca",
++ "GMT+01:00 Casablanca": "GMT+01:00 Casablanca",
+  "GMT+00:00 Dublin": "GMT+00:00 Dublin",
+  "GMT+00:00 Lisbon": "GMT+00:00 Lizbona",
+  "GMT+00:00 London": "GMT+00:00 Londyn",
+@@ -675,7 +696,7 @@
+  "GMT-05:00 Lima": "GMT-05:00 Lima",
+  "GMT-06:00 Central Time (US & Canada)": "GMT-06:00 Czas Centralny (USA i Kanada)",
+  "GMT-06:00 Mexico City": "GMT-06:00 Miasto Meksyk",
+- "GMT-07:00 Chihuahua": "GMT-07:00 Chihuahua",
++ "GMT-06:00 Chihuahua": "GMT-06:00 Chihuahua",
+  "GMT-07:00 Mountain Time (US & Canada)": "GMT-07:00 Czas Gorski (USA i Kanada)",
+  "GMT-08:00 Pacific Time (US & Canada)": "GMT-08:00 Czas Pacyficzny (USA i Kanada)",
+  "GMT-08:00 Tijuana": "GMT-08:00 Tijuana",
 @@ -694,9 +715,28 @@
   "Gamepad Settings": "Ustawienia pada",
   "Gamma": "Gamma",
@@ -12298,7 +12366,7 @@ index 15afaff1086..81595dcebd3 100644
   "Cleaning": "Czyszczenie",
   "Completion": "Postęp",
   "Compression": "Kompresja",
-@@ -1897,5 +1945,2200 @@
+@@ -1897,5 +1945,2204 @@
   "save states": "stanów gry",
   "file": "plik",
   "files": "plików",
@@ -12588,6 +12656,10 @@ index 15afaff1086..81595dcebd3 100644
 + "Colour space": "Przestrzeń barw",
 + "Confetti": "Konfetti",
 + "Configuration Complete": "Konfiguracja zakończona",
++ "Configuration Incomplete": "Konfiguracja nieukończona",
++ "Something went wrong, so some games or apps may be missing.": "Coś poszło nie tak, więc może brakować niektórych gier lub aplikacji.",
++ "This is taking longer than expected. You can keep waiting, or continue.": "Trwa to dłużej niż oczekiwano. Możesz czekać dalej lub kontynuować.",
++ "Try Again": "Spróbuj ponownie",
 + "Configure the swivel/slide sensor: the input device and button to watch, and the slide down/up actions (rotate, sleep, wake, launch, or the PSP clock).": "Konfiguruje czujnik obrotu/przesuwu: urządzenie wejściowe i przycisk do obserwowania oraz czynności przy przesunięciu w dół/w górę (obrót, uśpienie, wybudzenie, uruchomienie lub zegar PSP).",
 + "Configuring Thimsy...": "Konfigurowanie Thimsy...",
 + "Confirm this pass key matches the device:  %s": "Potwierdź, że klucz dostępu zgadza się z urządzeniem:  %s",
@@ -14501,7 +14573,7 @@ index 15afaff1086..81595dcebd3 100644
 + "%s Menu": "Menu %s"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
-index 319c4a507b1..c362fbe56f4 100644
+index 319c4a507b1..66e1073d510 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 @@ -1,4 +1,8 @@
@@ -14684,14 +14756,27 @@ index 319c4a507b1..c362fbe56f4 100644
   "First parametric EQ b0 coefficient.": "Coeficiente b0 do primeiro EQ paramétrico.",
   "First parametric EQ b1 coefficient.": "Coeficiente b1 do primeiro EQ paramétrico.",
   "First parametric EQ b2 coefficient.": "Coeficiente b2 do primeiro EQ paramétrico.",
-@@ -620,7 +642,6 @@
+@@ -620,10 +642,9 @@
   "Frameskip": "Pular Quadros",
   "Full": "Completa",
   "GAME MASTERED": "JOGO MASTERIZADO",
 - "GAMMAOS IS PROVIDED \"AS IS\", WITHOUT WARRANTY OR SUPPORT OF ANY KIND. THE DEVELOPERS ASSUME NO LIABILITY FOR HARDWARE DAMAGE, INOPERABLE DEVICES OR DATA LOSS DURING INSTALLATION OR USE. BY USING THIS SOFTWARE, YOU ACCEPT THESE RISKS.": "O GAMMAOS É FORNECIDO \"TAL COMO ESTÁ\", SEM GARANTIA OU SUPORTE DE QUALQUER TIPO. OS DESENVOLVEDORES NÃO ASSUMEM QUALQUER RESPONSABILIDADE POR DANOS DE HARDWARE, DISPOSITIVOS INUTILIZÁVEIS OU PERDA DE DADOS DURANTE A INSTALAÇÃO OU UTILIZAÇÃO. AO UTILIZAR ESTE SOFTWARE, ACEITA ESTES RISCOS.",
   "GBA Cart": "Cartucho GBA",
   "GBA Cart: put the .gba file, named like the game, in": "Cartucho GBA: coloque o arquivo .gba, com o mesmo nome do jogo, em",
-  "GMT+00:00 Casablanca": "GMT+00:00 Casablanca",
+- "GMT+00:00 Casablanca": "GMT+00:00 Casablanca",
++ "GMT+01:00 Casablanca": "GMT+01:00 Casablanca",
+  "GMT+00:00 Dublin": "GMT+00:00 Dublin",
+  "GMT+00:00 Lisbon": "GMT+00:00 Lisboa",
+  "GMT+00:00 London": "GMT+00:00 Londres",
+@@ -675,7 +696,7 @@
+  "GMT-05:00 Lima": "GMT-05:00 Lima",
+  "GMT-06:00 Central Time (US & Canada)": "GMT-06:00 Horário Central (EUA e Canadá)",
+  "GMT-06:00 Mexico City": "GMT-06:00 Cidade do México",
+- "GMT-07:00 Chihuahua": "GMT-07:00 Chihuahua",
++ "GMT-06:00 Chihuahua": "GMT-06:00 Chihuahua",
+  "GMT-07:00 Mountain Time (US & Canada)": "GMT-07:00 Horário da Montanha (EUA e Canadá)",
+  "GMT-08:00 Pacific Time (US & Canada)": "GMT-08:00 Horário do Pacífico (EUA e Canadá)",
+  "GMT-08:00 Tijuana": "GMT-08:00 Tijuana",
 @@ -694,9 +715,28 @@
   "Gamepad Settings": "Configurações de Controle",
   "Gamma": "Gama",
@@ -14885,7 +14970,7 @@ index 319c4a507b1..c362fbe56f4 100644
   "Cleaning": "A limpar",
   "Completion": "Progresso",
   "Compression": "Compressão",
-@@ -1897,5 +1945,2200 @@
+@@ -1897,5 +1945,2204 @@
   "save states": "estados",
   "file": "arquivo",
   "files": "arquivos",
@@ -15175,6 +15260,10 @@ index 319c4a507b1..c362fbe56f4 100644
 + "Colour space": "Espaço de cor",
 + "Confetti": "Confete",
 + "Configuration Complete": "Configuração concluída",
++ "Configuration Incomplete": "Configuração incompleta",
++ "Something went wrong, so some games or apps may be missing.": "Algo deu errado, então alguns jogos ou apps podem estar faltando.",
++ "This is taking longer than expected. You can keep waiting, or continue.": "Isto está demorando mais que o esperado. Você pode esperar ou continuar.",
++ "Try Again": "Tentar novamente",
 + "Configure the swivel/slide sensor: the input device and button to watch, and the slide down/up actions (rotate, sleep, wake, launch, or the PSP clock).": "Configure o sensor giratório/deslizante: o dispositivo de entrada e o botão a monitorar, e as ações de deslizar para baixo/cima (girar, suspender, ativar, iniciar ou o clock do PSP).",
 + "Configuring Thimsy...": "Configurando o Thimsy...",
 + "Confirm this pass key matches the device:  %s": "Confirme se esta chave de acesso corresponde ao dispositivo:  %s",
@@ -17088,7 +17177,7 @@ index 319c4a507b1..c362fbe56f4 100644
 + "%s Menu": "Menu do %s"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
-index 82805fed7da..ce08332a564 100644
+index 82805fed7da..ff5c15d747b 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 @@ -1,4 +1,8 @@
@@ -17271,14 +17360,27 @@ index 82805fed7da..ce08332a564 100644
   "First parametric EQ b0 coefficient.": "Коэффициент b0 первого параметрического EQ.",
   "First parametric EQ b1 coefficient.": "Коэффициент b1 первого параметрического EQ.",
   "First parametric EQ b2 coefficient.": "Коэффициент b2 первого параметрического EQ.",
-@@ -620,7 +642,6 @@
+@@ -620,10 +642,9 @@
   "Frameskip": "Пропуск кадров",
   "Full": "Полное",
   "GAME MASTERED": "ИГРА ОСВОЕНА",
 - "GAMMAOS IS PROVIDED \"AS IS\", WITHOUT WARRANTY OR SUPPORT OF ANY KIND. THE DEVELOPERS ASSUME NO LIABILITY FOR HARDWARE DAMAGE, INOPERABLE DEVICES OR DATA LOSS DURING INSTALLATION OR USE. BY USING THIS SOFTWARE, YOU ACCEPT THESE RISKS.": "GAMMAOS ПРЕДОСТАВЛЯЕТСЯ «КАК ЕСТЬ», БЕЗ КАКИХ-ЛИБО ГАРАНТИЙ ИЛИ ПОДДЕРЖКИ. РАЗРАБОТЧИКИ НЕ НЕСУТ ОТВЕТСТВЕННОСТИ ЗА ПОВРЕЖДЕНИЕ ОБОРУДОВАНИЯ, ВЫХОД УСТРОЙСТВ ИЗ СТРОЯ ИЛИ ПОТЕРЮ ДАННЫХ ВО ВРЕМЯ УСТАНОВКИ ИЛИ ИСПОЛЬЗОВАНИЯ. ИСПОЛЬЗУЯ ЭТО ПРОГРАММНОЕ ОБЕСПЕЧЕНИЕ, ВЫ ПРИНИМАЕТЕ ЭТИ РИСКИ.",
   "GBA Cart": "Картридж GBA",
   "GBA Cart: put the .gba file, named like the game, in": "Картридж GBA: положите файл .gba с именем игры в",
-  "GMT+00:00 Casablanca": "GMT+00:00 Касабланка",
+- "GMT+00:00 Casablanca": "GMT+00:00 Касабланка",
++ "GMT+01:00 Casablanca": "GMT+01:00 Касабланка",
+  "GMT+00:00 Dublin": "GMT+00:00 Дублин",
+  "GMT+00:00 Lisbon": "GMT+00:00 Лиссабон",
+  "GMT+00:00 London": "GMT+00:00 Лондон",
+@@ -675,7 +696,7 @@
+  "GMT-05:00 Lima": "GMT-05:00 Лима",
+  "GMT-06:00 Central Time (US & Canada)": "GMT-06:00 Центральное время (США и Канада)",
+  "GMT-06:00 Mexico City": "GMT-06:00 Мехико",
+- "GMT-07:00 Chihuahua": "GMT-07:00 Чиуауа",
++ "GMT-06:00 Chihuahua": "GMT-06:00 Чиуауа",
+  "GMT-07:00 Mountain Time (US & Canada)": "GMT-07:00 Горное время (США и Канада)",
+  "GMT-08:00 Pacific Time (US & Canada)": "GMT-08:00 Тихоокеанское время (США и Канада)",
+  "GMT-08:00 Tijuana": "GMT-08:00 Тихуана",
 @@ -694,9 +715,28 @@
   "Gamepad Settings": "Параметры геймпада",
   "Gamma": "Гамма",
@@ -17472,7 +17574,7 @@ index 82805fed7da..ce08332a564 100644
   "Cleaning": "Очистка",
   "Completion": "Готовность",
   "Compression": "Сжатие",
-@@ -1897,5 +1945,2200 @@
+@@ -1897,5 +1945,2204 @@
   "save states": "состояний",
   "file": "файл",
   "files": "файлов",
@@ -17762,6 +17864,10 @@ index 82805fed7da..ce08332a564 100644
 + "Colour space": "Цветовое пространство",
 + "Confetti": "Конфетти",
 + "Configuration Complete": "Настройка завершена",
++ "Configuration Incomplete": "Настройка не завершена",
++ "Something went wrong, so some games or apps may be missing.": "Произошла ошибка, поэтому некоторых игр или приложений может не быть.",
++ "This is taking longer than expected. You can keep waiting, or continue.": "Это занимает больше времени, чем ожидалось. Можно подождать или продолжить.",
++ "Try Again": "Повторить",
 + "Configure the swivel/slide sensor: the input device and button to watch, and the slide down/up actions (rotate, sleep, wake, launch, or the PSP clock).": "Настройка датчика поворота/сдвига: устройство ввода и кнопка для отслеживания, а также действия при сдвиге вниз/вверх (поворот, сон, пробуждение, запуск или часы PSP).",
 + "Configuring Thimsy...": "Настройка Thimsy...",
 + "Confirm this pass key matches the device:  %s": "Убедитесь, что ключ доступа совпадает с ключом на устройстве:  %s",
@@ -19676,10 +19782,10 @@ index 82805fed7da..ce08332a564 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
 new file mode 100644
-index 00000000000..decca960df1
+index 00000000000..bc42a139be0
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
-@@ -0,0 +1,4144 @@
+@@ -0,0 +1,4148 @@
 +{
 + "Flycast's defaults for this pad": "Flycasts standardval för den här handkontrollen",
 + "This game may use its own mapping": "Spelet kan använda en egen mappning",
@@ -20272,6 +20378,10 @@ index 00000000000..decca960df1
 + "Concurrent scans (0 = automatic)": "Samtidiga sökningar (0 = automatiskt)",
 + "Confetti": "Konfetti",
 + "Configuration Complete": "Konfigurationen är klar",
++ "Configuration Incomplete": "Konfigurationen är inte klar",
++ "Something went wrong, so some games or apps may be missing.": "Något gick fel, så vissa spel eller appar kan saknas.",
++ "This is taking longer than expected. You can keep waiting, or continue.": "Det här tar längre tid än väntat. Du kan vänta eller fortsätta.",
++ "Try Again": "Försök igen",
 + "Configure the swivel/slide sensor: the input device and button to watch, and the slide down/up actions (rotate, sleep, wake, launch, or the PSP clock).": "Konfigurera vrid-/skjutsensorn: inmatningsenheten och knappen som ska bevakas samt åtgärder vid skjutning ned/upp (rotera, vila, väck, starta eller PSP-klockan).",
 + "Configuring Thimsy...": "Konfigurerar Thimsy...",
 + "Confirm": "Bekräfta",
@@ -22598,7 +22708,7 @@ index 00000000000..decca960df1
 + "Full": "Full",
 + "Full Rescan Interval": "Intervall för full ny sökning",
 + "GBA Cart: put the .gba file, named like the game, in": "GBA-kassett: lägg .gba-filen, med samma namn som spelet, i",
-+ "GMT+00:00 Casablanca": "GMT+00:00 Casablanca",
++ "GMT+01:00 Casablanca": "GMT+01:00 Casablanca",
 + "GMT+00:00 Dublin": "GMT+00:00 Dublin",
 + "GMT+00:00 Lisbon": "GMT+00:00 Lissabon",
 + "GMT+00:00 London": "GMT+00:00 London",
@@ -22650,7 +22760,7 @@ index 00000000000..decca960df1
 + "GMT-05:00 Lima": "GMT-05:00 Lima",
 + "GMT-06:00 Central Time (US & Canada)": "GMT-06:00 Central tid (USA och Kanada)",
 + "GMT-06:00 Mexico City": "GMT-06:00 Mexico City",
-+ "GMT-07:00 Chihuahua": "GMT-07:00 Chihuahua",
++ "GMT-06:00 Chihuahua": "GMT-06:00 Chihuahua",
 + "GMT-07:00 Mountain Time (US & Canada)": "GMT-07:00 Bergstid (USA och Kanada)",
 + "GMT-08:00 Pacific Time (US & Canada)": "GMT-08:00 Stillahavstid (USA och Kanada)",
 + "GMT-08:00 Tijuana": "GMT-08:00 Tijuana",
@@ -23826,10 +23936,10 @@ index 00000000000..decca960df1
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
 new file mode 100644
-index 00000000000..6561e24d526
+index 00000000000..156ce45c7dd
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
-@@ -0,0 +1,4144 @@
+@@ -0,0 +1,4148 @@
 +{
 + "Flycast's defaults for this pad": "ค่าเริ่มต้นของ Flycast สำหรับคอนโทรลเลอร์นี้",
 + "This game may use its own mapping": "เกมนี้อาจใช้การจับคู่ปุ่มของตัวเอง",
@@ -24422,6 +24532,10 @@ index 00000000000..6561e24d526
 + "Concurrent scans (0 = automatic)": "สแกนพร้อมกัน (0 = อัตโนมัติ)",
 + "Confetti": "กระดาษสี",
 + "Configuration Complete": "การกำหนดค่าเสร็จสมบูรณ์",
++ "Configuration Incomplete": "การกำหนดค่าไม่เสร็จสมบูรณ์",
++ "Something went wrong, so some games or apps may be missing.": "เกิดข้อผิดพลาด เกมหรือแอปบางรายการอาจหายไป",
++ "This is taking longer than expected. You can keep waiting, or continue.": "ใช้เวลานานกว่าที่คาดไว้ คุณรอต่อหรือดำเนินการต่อได้",
++ "Try Again": "ลองอีกครั้ง",
 + "Configure the swivel/slide sensor: the input device and button to watch, and the slide down/up actions (rotate, sleep, wake, launch, or the PSP clock).": "กำหนดค่าเซนเซอร์หมุน/เลื่อน: อุปกรณ์อินพุตและปุ่มที่จะเฝ้าดู และการกระทำเมื่อเลื่อนลง/ขึ้น (หมุน สลีป ปลุก เปิดเกม หรือนาฬิกา PSP)",
 + "Configuring Thimsy...": "กำลังกำหนดค่า Thimsy...",
 + "Confirm": "ยืนยัน",
@@ -26748,7 +26862,7 @@ index 00000000000..6561e24d526
 + "Full": "เต็ม",
 + "Full Rescan Interval": "ช่วงเวลาสแกนใหม่แบบเต็ม",
 + "GBA Cart: put the .gba file, named like the game, in": "ตลับ GBA: วางไฟล์ .gba ที่ตั้งชื่อเหมือนเกมไว้ใน",
-+ "GMT+00:00 Casablanca": "GMT+00:00 คาซาบลังกา",
++ "GMT+01:00 Casablanca": "GMT+01:00 คาซาบลังกา",
 + "GMT+00:00 Dublin": "GMT+00:00 ดับลิน",
 + "GMT+00:00 Lisbon": "GMT+00:00 ลิสบอน",
 + "GMT+00:00 London": "GMT+00:00 ลอนดอน",
@@ -26800,7 +26914,7 @@ index 00000000000..6561e24d526
 + "GMT-05:00 Lima": "GMT-05:00 ลิมา",
 + "GMT-06:00 Central Time (US & Canada)": "GMT-06:00 เวลากลาง (สหรัฐฯ และแคนาดา)",
 + "GMT-06:00 Mexico City": "GMT-06:00 เม็กซิโกซิตี",
-+ "GMT-07:00 Chihuahua": "GMT-07:00 ชีวาวา",
++ "GMT-06:00 Chihuahua": "GMT-06:00 ชีวาวา",
 + "GMT-07:00 Mountain Time (US & Canada)": "GMT-07:00 เวลาภูเขา (สหรัฐฯ และแคนาดา)",
 + "GMT-08:00 Pacific Time (US & Canada)": "GMT-08:00 เวลาแปซิฟิก (สหรัฐฯ และแคนาดา)",
 + "GMT-08:00 Tijuana": "GMT-08:00 ทิฮัวนา",
@@ -27975,7 +28089,7 @@ index 00000000000..6561e24d526
 + "%s Menu": "เมนู %s"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
-index 858e735ad3e..3c4323ad3d0 100644
+index 858e735ad3e..9295745e8d3 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 @@ -1,4 +1,8 @@
@@ -28158,14 +28272,27 @@ index 858e735ad3e..3c4323ad3d0 100644
   "First parametric EQ b0 coefficient.": "İlk parametrik EQ b0 katsayısı.",
   "First parametric EQ b1 coefficient.": "İlk parametrik EQ b1 katsayısı.",
   "First parametric EQ b2 coefficient.": "İlk parametrik EQ b2 katsayısı.",
-@@ -620,7 +642,6 @@
+@@ -620,10 +642,9 @@
   "Frameskip": "Kare Atlama",
   "Full": "Tam",
   "GAME MASTERED": "OYUNDA USTALAŞILDI",
 - "GAMMAOS IS PROVIDED \"AS IS\", WITHOUT WARRANTY OR SUPPORT OF ANY KIND. THE DEVELOPERS ASSUME NO LIABILITY FOR HARDWARE DAMAGE, INOPERABLE DEVICES OR DATA LOSS DURING INSTALLATION OR USE. BY USING THIS SOFTWARE, YOU ACCEPT THESE RISKS.": "GAMMAOS, HERHANGİ BİR GARANTİ VEYA DESTEK OLMAKSIZIN \"OLDUĞU GİBİ\" SUNULUR. GELİŞTİRİCİLER, KURULUM VEYA KULLANIM SIRASINDA OLUŞABİLECEK DONANIM HASARI, CİHAZIN KULLANILAMAZ HALE GELMESİ VEYA VERİ KAYBINDAN SORUMLU DEĞİLDİR. BU YAZILIMI KULLANARAK BU RİSKLERİ KABUL ETMİŞ OLURSUNUZ.",
   "GBA Cart": "GBA kartuşu",
   "GBA Cart: put the .gba file, named like the game, in": "GBA kartuşu: oyunla aynı adı taşıyan .gba dosyasını şuraya koyun:",
-  "GMT+00:00 Casablanca": "GMT+00:00 Casablanca",
+- "GMT+00:00 Casablanca": "GMT+00:00 Casablanca",
++ "GMT+01:00 Casablanca": "GMT+01:00 Casablanca",
+  "GMT+00:00 Dublin": "GMT+00:00 Dublin",
+  "GMT+00:00 Lisbon": "GMT+00:00 Lizbon",
+  "GMT+00:00 London": "GMT+00:00 Londra",
+@@ -675,7 +696,7 @@
+  "GMT-05:00 Lima": "GMT-05:00 Lima",
+  "GMT-06:00 Central Time (US & Canada)": "GMT-06:00 Merkez Saati (ABD ve Kanada)",
+  "GMT-06:00 Mexico City": "GMT-06:00 Meksiko Şehri",
+- "GMT-07:00 Chihuahua": "GMT-07:00 Chihuahua",
++ "GMT-06:00 Chihuahua": "GMT-06:00 Chihuahua",
+  "GMT-07:00 Mountain Time (US & Canada)": "GMT-07:00 Dağ Saati (ABD ve Kanada)",
+  "GMT-08:00 Pacific Time (US & Canada)": "GMT-08:00 Pasifik Saati (ABD ve Kanada)",
+  "GMT-08:00 Tijuana": "GMT-08:00 Tijuana",
 @@ -694,9 +715,28 @@
   "Gamepad Settings": "Kumanda Ayarları",
   "Gamma": "Gama",
@@ -28359,7 +28486,7 @@ index 858e735ad3e..3c4323ad3d0 100644
   "Cleaning": "Temizleniyor",
   "Completion": "Tamamlanma",
   "Compression": "Sıkıştırma",
-@@ -1897,5 +1945,2200 @@
+@@ -1897,5 +1945,2204 @@
   "save states": "durum kaydı",
   "file": "dosya",
   "files": "dosya",
@@ -28649,6 +28776,10 @@ index 858e735ad3e..3c4323ad3d0 100644
 + "Colour space": "Renk uzayı",
 + "Confetti": "Konfeti",
 + "Configuration Complete": "Yapılandırma Tamamlandı",
++ "Configuration Incomplete": "Yapılandırma Tamamlanmadı",
++ "Something went wrong, so some games or apps may be missing.": "Bir sorun oluştu, bu yüzden bazı oyunlar veya uygulamalar eksik olabilir.",
++ "This is taking longer than expected. You can keep waiting, or continue.": "Bu, beklenenden uzun sürüyor. Bekleyebilir veya devam edebilirsiniz.",
++ "Try Again": "Tekrar Dene",
 + "Configure the swivel/slide sensor: the input device and button to watch, and the slide down/up actions (rotate, sleep, wake, launch, or the PSP clock).": "Döner/kayar sensörü yapılandırın: izlenecek giriş aygıtı ve düğme ile aşağı/yukarı kaydırma işlemleri (döndür, uyku, uyandır, başlat veya PSP saati).",
 + "Configuring Thimsy...": "Thimsy yapılandırılıyor...",
 + "Confirm this pass key matches the device:  %s": "Geçiş anahtarının cihazdakiyle eşleştiğini onaylayın:  %s",
@@ -30562,7 +30693,7 @@ index 858e735ad3e..3c4323ad3d0 100644
 + "%s Menu": "%s Menüsü"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
-index cfdda019e0b..c5bc01cbc78 100644
+index cfdda019e0b..67314bff372 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 @@ -1,4 +1,8 @@
@@ -30746,14 +30877,27 @@ index cfdda019e0b..c5bc01cbc78 100644
   "First parametric EQ b0 coefficient.": "第一个参数EQ的b0系数。",
   "First parametric EQ b1 coefficient.": "第一个参数EQ的b1系数。",
   "First parametric EQ b2 coefficient.": "第一个参数EQ的b2系数。",
-@@ -625,7 +647,6 @@
+@@ -625,10 +647,9 @@
   "Frameskip": "跳帧",
   "Full": "完整",
   "GAME MASTERED": "游戏已精通",
 - "GAMMAOS IS PROVIDED \"AS IS\", WITHOUT WARRANTY OR SUPPORT OF ANY KIND. THE DEVELOPERS ASSUME NO LIABILITY FOR HARDWARE DAMAGE, INOPERABLE DEVICES OR DATA LOSS DURING INSTALLATION OR USE. BY USING THIS SOFTWARE, YOU ACCEPT THESE RISKS.": "GAMMAOS 按“原样”提供，不提供任何形式的保证或支持。对于安装或使用过程中造成的硬件损坏、设备无法使用或数据丢失，开发者概不负责。使用本软件即表示您接受这些风险。",
   "GBA Cart": "GBA 卡带",
   "GBA Cart: put the .gba file, named like the game, in": "GBA 卡带：请将与游戏同名的 .gba 文件放到",
-  "GMT+00:00 Casablanca": "GMT+00:00 卡萨布兰卡",
+- "GMT+00:00 Casablanca": "GMT+00:00 卡萨布兰卡",
++ "GMT+01:00 Casablanca": "GMT+01:00 卡萨布兰卡",
+  "GMT+00:00 Dublin": "GMT+00:00 都柏林",
+  "GMT+00:00 Lisbon": "GMT+00:00 里斯本",
+  "GMT+00:00 London": "GMT+00:00 伦敦",
+@@ -680,7 +701,7 @@
+  "GMT-05:00 Lima": "GMT-05:00 利马",
+  "GMT-06:00 Central Time (US & Canada)": "GMT-06:00 中部时间(美国和加拿大)",
+  "GMT-06:00 Mexico City": "GMT-06:00 墨西哥城",
+- "GMT-07:00 Chihuahua": "GMT-07:00 奇瓦瓦",
++ "GMT-06:00 Chihuahua": "GMT-06:00 奇瓦瓦",
+  "GMT-07:00 Mountain Time (US & Canada)": "GMT-07:00 山地时间(美国和加拿大)",
+  "GMT-08:00 Pacific Time (US & Canada)": "GMT-08:00 太平洋时间(美国和加拿大)",
+  "GMT-08:00 Tijuana": "GMT-08:00 蒂华纳",
 @@ -699,9 +720,28 @@
   "Gamepad Settings": "游戏手柄设置",
   "Gamma": "Gamma",
@@ -30947,7 +31091,7 @@ index cfdda019e0b..c5bc01cbc78 100644
   "Cleaning": "清理中",
   "Completion": "完成度",
   "Compression": "压缩",
-@@ -1913,5 +1961,2184 @@
+@@ -1913,5 +1961,2188 @@
   "save states": "个即时存档",
   "file": "个文件",
   "files": "个文件",
@@ -31236,6 +31380,10 @@ index cfdda019e0b..c5bc01cbc78 100644
 + "Colour space": "色彩空间",
 + "Confetti": "彩纸",
 + "Configuration Complete": "配置完成",
++ "Configuration Incomplete": "配置未完成",
++ "Something went wrong, so some games or apps may be missing.": "出现问题，可能缺少部分游戏或应用。",
++ "This is taking longer than expected. You can keep waiting, or continue.": "所需时间比预期长。您可以继续等待，也可以继续下一步。",
++ "Try Again": "重试",
 + "Configure the swivel/slide sensor: the input device and button to watch, and the slide down/up actions (rotate, sleep, wake, launch, or the PSP clock).": "配置旋转/滑动传感器：要监测的输入设备和按键，以及向下/向上滑动时的动作(旋转、睡眠、唤醒、启动或PSP时钟)。",
 + "Configuring Thimsy...": "正在配置Thimsy...",
 + "Confirm this pass key matches the device:  %s": "确认此通行密钥与设备上的一致：  %s",
@@ -33134,7 +33282,7 @@ index cfdda019e0b..c5bc01cbc78 100644
 + "%s Menu": "%s 菜单"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
-index dfca5685285..cb9447f8188 100644
+index dfca5685285..d954c004c05 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 @@ -1,4 +1,8 @@
@@ -33318,14 +33466,27 @@ index dfca5685285..cb9447f8188 100644
   "First parametric EQ b0 coefficient.": "第一個參數式 EQ 的 b0 係數。",
   "First parametric EQ b1 coefficient.": "第一個參數式 EQ 的 b1 係數。",
   "First parametric EQ b2 coefficient.": "第一個參數式 EQ 的 b2 係數。",
-@@ -625,7 +647,6 @@
+@@ -625,10 +647,9 @@
   "Frameskip": "幀跳過",
   "Full": "完整",
   "GAME MASTERED": "遊戲精通",
 - "GAMMAOS IS PROVIDED \"AS IS\", WITHOUT WARRANTY OR SUPPORT OF ANY KIND. THE DEVELOPERS ASSUME NO LIABILITY FOR HARDWARE DAMAGE, INOPERABLE DEVICES OR DATA LOSS DURING INSTALLATION OR USE. BY USING THIS SOFTWARE, YOU ACCEPT THESE RISKS.": "GAMMAOS 依「原樣」提供，不提供任何形式的保固或支援。對於安裝或使用過程中造成的硬體損壞、裝置無法使用或資料遺失，開發者概不負責。使用本軟體即表示您接受這些風險。",
   "GBA Cart": "GBA 卡匣",
   "GBA Cart: put the .gba file, named like the game, in": "GBA 卡匣：請將與遊戲同名的 .gba 檔案放到",
-  "GMT+00:00 Casablanca": "GMT+00:00 卡薩布蘭卡",
+- "GMT+00:00 Casablanca": "GMT+00:00 卡薩布蘭卡",
++ "GMT+01:00 Casablanca": "GMT+01:00 卡薩布蘭卡",
+  "GMT+00:00 Dublin": "GMT+00:00 都柏林",
+  "GMT+00:00 Lisbon": "GMT+00:00 里斯本",
+  "GMT+00:00 London": "GMT+00:00 倫敦",
+@@ -680,7 +701,7 @@
+  "GMT-05:00 Lima": "GMT-05:00 利馬",
+  "GMT-06:00 Central Time (US & Canada)": "GMT-06:00 中部時間（美國和加拿大）",
+  "GMT-06:00 Mexico City": "GMT-06:00 墨西哥城",
+- "GMT-07:00 Chihuahua": "GMT-07:00 奇瓦瓦",
++ "GMT-06:00 Chihuahua": "GMT-06:00 奇瓦瓦",
+  "GMT-07:00 Mountain Time (US & Canada)": "GMT-07:00 山地時間（美國和加拿大）",
+  "GMT-08:00 Pacific Time (US & Canada)": "GMT-08:00 太平洋時間（美國和加拿大）",
+  "GMT-08:00 Tijuana": "GMT-08:00 蒂華納",
 @@ -699,9 +720,28 @@
   "Gamepad Settings": "遊戲控制器設定",
   "Gamma": "Gamma",
@@ -33519,7 +33680,7 @@ index dfca5685285..cb9447f8188 100644
   "Cleaning": "清理中",
   "Completion": "完成度",
   "Compression": "壓縮",
-@@ -1913,5 +1961,2184 @@
+@@ -1913,5 +1961,2188 @@
   "save states": "個即時存檔",
   "file": "個檔案",
   "files": "個檔案",
@@ -33808,6 +33969,10 @@ index dfca5685285..cb9447f8188 100644
 + "Colour space": "色彩空間",
 + "Confetti": "彩紙",
 + "Configuration Complete": "設定完成",
++ "Configuration Incomplete": "設定未完成",
++ "Something went wrong, so some games or apps may be missing.": "發生問題，可能缺少部分遊戲或應用程式。",
++ "This is taking longer than expected. You can keep waiting, or continue.": "所需時間比預期長。您可以繼續等待，也可以繼續下一步。",
++ "Try Again": "重試",
 + "Configure the swivel/slide sensor: the input device and button to watch, and the slide down/up actions (rotate, sleep, wake, launch, or the PSP clock).": "設定旋轉／滑動感應器：要監看的輸入裝置和按鍵，以及向下／向上滑動時的動作（旋轉、睡眠、喚醒、啟動或 PSP 時鐘）。",
 + "Configuring Thimsy...": "正在設定 Thimsy...",
 + "Confirm this pass key matches the device:  %s": "確認此通行碼與裝置上的相符：  %s",
