@@ -173,20 +173,61 @@ class Shipped(util.TestCase):
 
     def test_choice_from_the_environment(self):
         """Only "1" switches on; empty or unset leaves REFRESH and EDID1440 at their defaults; neither
-        does anything without all_modes. Each choice has its own pin."""
+        does anything without all_modes. Each choice has its own pin. Anything but 0 or 1 stops: taken for
+        off, it would give another pinned module."""
         pins = {(True, False, True): sprd_drm.RELEASE_SHA256[True], (True, False, False): sprd_drm.TABLE1440_SHA256,
                 (True, True, True): sprd_drm.REFRESH_SHA256, (True, True, False): sprd_drm.REFRESH_TABLE1440_SHA256,
                 (False, False, False): sprd_drm.RELEASE_SHA256[False]}
         self.assertEqual(len(set(pins.values())), 5)
-        for all_modes in (None, "", "0", "1", "true"):
-            for refresh in (None, "", "0", "1", "true"):
-                for edid in (None, "", "0", "1", "true"):
+        for name in ("THIMSY_DP_ALL_MODES", "THIMSY_DP_REFRESH", "THIMSY_DP_EDID1440"):
+            for value in ("true", "yes", " 1", "2"):
+                with mock.patch.dict(os.environ, {name: value}), self.assertRaises(SystemExit) as e:
+                    sprd_drm.release_choice()
+                self.assertIn(name + " must be 0 or 1", str(e.exception.code))
+        for all_modes in (None, "", "0", "1"):
+            for refresh in (None, "", "0", "1"):
+                for edid in (None, "", "0", "1"):
                     env = {"THIMSY_DP_ALL_MODES": all_modes, "THIMSY_DP_REFRESH": refresh, "THIMSY_DP_EDID1440": edid}
                     with mock.patch.dict(os.environ, {k: v for k, v in env.items() if v is not None}):
                         got = sprd_drm.release_choice()
                     want = (all_modes == "1", all_modes == "1" and refresh == "1",
                             all_modes == "1" and edid in (None, "", "1"))
                     self.assertEqual(got, want + (pins[want],), env)
+
+    def test_without_fix_f(self):
+        """The way back to the modules of builds up to 42 (README, TODO.md): IRQ_LOCK and DP_GONE off, with
+        EDID_1440=0. Any part of it left out stops where build.sh asks for the pin, before its long steps,
+        and says what is missing."""
+        with mock.patch.object(sprd_drm, "IRQ_LOCK", False):
+            for all_modes in (True, False):
+                with self.assertRaises(SystemExit) as e:
+                    sprd_drm.release_choice(all_modes, edid1440=False)
+                self.assertIn("DP_GONE = False", str(e.exception.code))
+            with mock.patch.object(sprd_drm, "DP_GONE", False):
+                for switches in ({}, {"edid1440": False, "refresh": True}):
+                    with self.assertRaises(SystemExit) as e:
+                        sprd_drm.release_choice(True, **switches)
+                    self.assertIn("EDID_1440=0", str(e.exception.code))
+                self.assertEqual(sprd_drm.release_choice(True, edid1440=False)[3], sprd_drm.RELEASE_NOLOCK_SHA256[True])
+                self.assertEqual(sprd_drm.release_choice(False)[3], sprd_drm.RELEASE_NOLOCK_SHA256[False])
+
+    def test_docs(self):
+        """The device checks and the build's texts name the modules a build writes now, not those before the
+        last fix: a tester compares the sha256 of the module on the Cube with them."""
+        def text(name):
+            return util.slurp(os.path.join(util.ROOT, name), text=True)
+        release, table = sprd_drm.RELEASE_SHA256[True], sprd_drm.TABLE1440_SHA256
+        self.assertIn("sprd-drm.ko'` gives `%s`" % release, text("TODO.md"))
+        plan = text("refresh_matching_plan.md")
+        self.assertIn("must have sha256 `%s`" % sprd_drm.REFRESH_SHA256, plan)
+        self.assertIn("with `EDID_1440=0` too, `%s`" % sprd_drm.REFRESH_TABLE1440_SHA256, plan)
+        for name, pins in (("README.md", (release, table, sprd_drm.RELEASE_SHA256[False])), ("TODO.md", (table,)),
+                           ("display_modes_plan.md", (release, table, sprd_drm.REFRESH_SHA256)),
+                           ("refresh_matching_plan.md", (release, table))):
+            for pin in pins:
+                self.assertIn("`%s..." % pin[:8], text(name), name)
+        for pin in (release, table, sprd_drm.RELEASE_SHA256[False]):
+            self.assertIn(pin[:8] + "...", sprd_drm.__doc__)
 
     def test_unplug_from_lock_to_report(self):
         """pd_event off as a whole, in both modules: the threaded handler's mutex, then IEN, then

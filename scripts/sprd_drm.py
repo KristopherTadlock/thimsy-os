@@ -150,16 +150,19 @@ with WIDE and WIDE_MP):
 The module is in vendor_dlkm (loaded at boot) and in vendor_boot (recovery).
 all_modes defaults to THIMSY_DP_ALL_MODES=1 in the environment; recovery's copy
 never gets it (patch_vendor_boot.py). With all_modes the defaults (WIDE, WIDE_MP,
-UHD, Y420 and IRQ_MASK on, Y420_GUARDED off) without fix F give test 42's
-MOD-Y1-E (sha256 6eefac58...): 3840x2160 at 30 Hz (UHD) and at 60 Hz as YCbCr
-4:2:0 (Y420) when the monitor lists them, with fix E. Fix F (IRQ_LOCK, on) adds
-the unplug lock to every variant (47ad1bd2... with all_modes and EDID1440 off,
-TABLE1440_SHA256; RELEASE_SHA256[False] ffa6102f... without all_modes; neither
-has run on a Cube yet). Every other variant takes explicit arguments.
-EDID1440 (on in the build 44 test; THIMSY_DP_EDID1440=0, build.sh EDID_1440=0,
-turns it off) keeps the EDID's own 2560x1440 instead of the table's
-(RELEASE_SHA256[True] a26a8f82...; off, TABLE1440_SHA256 47ad1bd2..., build
-43's). It has not run on a Cube.
+UHD, Y420 and IRQ_MASK on, Y420_GUARDED off) without fixes F and G and EDID1440
+give test 42's MOD-Y1-E (sha256 6eefac58...): 3840x2160 at 30 Hz (UHD) and at 60
+Hz as YCbCr 4:2:0 (Y420) when the monitor lists them, with fix E. Fixes F
+(IRQ_LOCK) and G (DP_GONE) are on in every variant: RELEASE_SHA256[True]
+3576c5d6... with all_modes, RELEASE_SHA256[False] 2af6bc5d... without. Neither
+has run on a Cube yet. To build MOD-Y1-E and its plain module again
+(RELEASE_NOLOCK_SHA256) set IRQ_LOCK and DP_GONE to False, with EDID_1440=0:
+patch_release has no pin for one of them off alone, and stops. Every other
+variant takes explicit arguments.
+EDID1440 (on since the build 44 test; THIMSY_DP_EDID1440=0, build.sh
+EDID_1440=0, turns it off) keeps the EDID's own 2560x1440 instead of the
+table's; off, the module is TABLE1440_SHA256's (2afb8274..., build 43's timing).
+It has not run on a Cube.
 REFRESH (off by default; THIMSY_DP_REFRESH=1, build.sh REFRESH_MODES=1) adds CEA
 1080p50 and 1080p100 for a monitor whose EDID lists them: a test module
 (REFRESH_SHA256) that has not run on a Cube (refresh_matching_plan.md phase 2).
@@ -171,21 +174,17 @@ import sys
 
 MODULE_SHA256 = "4d60c3c021bdd779cd55502b73fbe849eb2e773f7b9671dbd843444d8ce5f932"
 # The modules the release build may write (patch_release), by all_modes. True: test 42's
-# MOD-Y1-E with fix F (build 43, the dock-pull panic) and EDID1440 (build 44 test: the EDID's own
-# 2560x1440), vendor_dlkm's with SYSTEM_IMG. False: the plain module (HPD, the IRQ guard, fix E and
-# fix F), recovery's (vendor_boot) and vendor_dlkm's without SYSTEM_IMG. Neither has run on a Cube
-# yet: fix F changes 15 words of each, EDID1440 64 more words of the first.
-# The first's pin changed on 2026-12-08 (was 807b35cb...): EDID1440's mark moved from type bit 0 to
-# bit 5, because the core pruned every mode with bit 0 (see EDID1440 below). REFRESH_SHA256 too.
-# Since build 53 every release module has fix G too (DP_GONE: an unplug while DisplayPort is off
-# is reported, and its audio refuses while the controller holds no clock); the pins before it are
-# in PREGONE below. Neither has run on a Cube yet.
+# MOD-Y1-E with fix F (build 43, the dock-pull panic), EDID1440 (build 44 test: the EDID's own
+# 2560x1440) and fix G (build 53, DP_GONE: an unplug while DisplayPort is off is reported, and its
+# audio refuses while the controller holds no clock), vendor_dlkm's with SYSTEM_IMG. False: the
+# plain module (HPD, the IRQ guard, fixes E, F and G), recovery's (vendor_boot) and vendor_dlkm's
+# without SYSTEM_IMG. Neither has run on a Cube yet. The pins before fix G are PREGONE_SHA256's.
 RELEASE_SHA256 = {
     True: "3576c5d6eea305e3b19a5c4796f26c1bc6125da31577e287789b8260172c47a7",
     False: "2af6bc5da7209810b99ee259d29ddb399753626eca88eefb2deea2e405ad9a49",
 }
-# The release's all_modes module with EDID1440 off (build.sh EDID_1440=0): build 43's module, the
-# table's 2560x1440 at 59.93 Hz (MOD-Y1-E with fix F). Without all_modes EDID1440 changes nothing.
+# The release's all_modes module with EDID1440 off (build.sh EDID_1440=0): build 43's module with
+# fix G, the table's 2560x1440 at 59.93 Hz. Without all_modes EDID1440 changes nothing.
 TABLE1440_SHA256 = "2afb8274f0f1ccb240104ab18255dd7c6f2365630a4df6c9da0e42d47f3bf3c1"
 # The same without fix F (IRQ_LOCK = False) and fix G, the pins up to build 42. True: test 42's MOD-Y1-E, the
 # module on the RG Cube in test 42 (out/dp-evidence/test42/irqfix/NOTES.md). False: the plain module
@@ -196,9 +195,8 @@ RELEASE_NOLOCK_SHA256 = {
     False: "c7e8c8295939b6a91904239186778af2e5ed266d385807bb1be1d9c633162ea2",
 }
 # The test module build.sh REFRESH_MODES=1 writes instead of the release's: the release's with
-# REFRESH (1080p50 and 1080p100, refresh_matching_plan.md phase 2), fix F and EDID1440 included
-# (f9a237f2, REFRESH_TABLE1440_SHA256, with EDID_1440=0; 8d85f3fc without fix F either). It has not
-# run on a Cube.
+# REFRESH (1080p50 and 1080p100, refresh_matching_plan.md phase 2), fixes F and G and EDID1440
+# included (REFRESH_TABLE1440_SHA256 with EDID_1440=0). It has not run on a Cube.
 REFRESH_SHA256 = "67073ef74666420921e9bb7c965e31a75f36515e2740b98ba1d7aef50945b590"
 REFRESH_TABLE1440_SHA256 = "90b5f036526f521039d83cbb8bb573aaae5a622c01ec81bacef3fe6f3d990048"
 # The same four without fix G (DP_GONE = False): build 44 to 52's pins, in the order above
@@ -542,8 +540,9 @@ IRQ_MASK_PATCHES = [
 # bl's are harmless. The caves are the rest of dptx_global_intr_dis (0x328d4-0x328f3) and of
 # dptx_soft_reset_all (0x32a10-0x32a23), dead like their heads: no relocation, alternative or
 # branch lands there. Every variant, recovery too, like fixes B and E. IRQ_LOCK = False gives the
-# modules before it (MOD-Y1-E with all_modes); patch_release then pins RELEASE_NOLOCK_SHA256.
-IRQ_LOCK = True   # fix F; False gives the modules of test 42 and builds up to 42 (MOD-Y1-E)
+# modules before it (MOD-Y1-E with all_modes); patch_release then pins RELEASE_NOLOCK_SHA256, whose
+# modules have no fix G and no EDID1440 either: set DP_GONE to False too and build with EDID_1440=0.
+IRQ_LOCK = True   # fix F; False (with DP_GONE False) gives the modules of builds up to 42 (MOD-Y1-E)
 IRQ_LOCK_PATCHES = [
     # pd_event off: the vendor's flag clear moves to the cave, which then lets the mutex go.
     (0x8adc, [0x392ee69f], [0x1400a7cd]),                   # b    0x32a10
@@ -604,7 +603,7 @@ IRQ_LOCK_WORDS = [
 # A glb->disable that starts between the check and the register access is not covered (the
 # codec ops take no DisplayPort lock); G1 closes the case the evidence showed. Caves:
 # dpu_init.1724 0x24b2c-0x24b6c and 0x24b7c-0x24b90. Every variant, recovery too, as B, E and F.
-DP_GONE = True   # fix G; False gives the modules before build 53
+DP_GONE = True   # fix G; False gives the modules before build 53 (patch_module; patch_release only with IRQ_LOCK False too)
 DP_GONE_UNPLUG = [
     (0x24ae0, [0xaa1f03e9, 0x5100050a, 0x8b0b018d, 0x1280000e, 0xaa0b03ef, 0xf9400270, 0x2a090111,
                0x7102023f, 0x91141210, 0xb9000209, 0x540006c2, 0xd350fdf0, 0xb50006d0, 0xf9400270,
@@ -1336,7 +1335,8 @@ REFRESH_WORDS = [
 # all (Dell logs, 2026-12-08; the host model had no such check). USERDEF is inside TYPE_ALL and is
 # a bit the final type 0x60 already has, so the mark needs no clearing. Caveat: a mode inferred
 # from the EDID's range descriptor (dp_dock_findings.md M-03) can carry USERDEF too; such a
-# 2560x1440 at 297 MHz or less and 59 to 61 Hz that is not in the table would also pass the mark.
+# 2560x1440 at 297 MHz or less that is not in the table would also pass the mark, at any refresh
+# rate (EDID1440_MARK checks the bit, the size and the clock, not the rate or the flags).
 # That is tolerable: it is a 2560x1440 the Cube may drive, and the pick marks only the first mode
 # it finds. A field the core does not check (private_flags) would be cleaner, but its struct
 # offset is not verified, so USERDEF it is. Not run on a device yet.
@@ -1502,11 +1502,20 @@ def patches(all_modes, wide=None, wide_mp=None, uhd=None, y420=None, y420_guard=
     return out
 
 
+def env_switch(name, default):
+    """The switch NAME of the environment: 1 or 0, DEFAULT when unset or empty. Anything else stops:
+    every variant has a pin, so "true" taken for off would ship the wrong one without a word."""
+    value = os.environ.get(name, "")
+    if value not in ("", "0", "1"):
+        sys.exit("%s must be 0 or 1, not %r" % (name, value))
+    return default if value == "" else value == "1"
+
+
 def patch_module(ko, all_modes=None, wide=None, wide_mp=None, uhd=None, y420=None,
                  y420_guard=None, irq_mask=None, refresh=None, irq_lock=None, edid1440=None,
                  dp_gone=None):
     if all_modes is None:
-        all_modes = os.environ.get("THIMSY_DP_ALL_MODES") == "1"
+        all_modes = env_switch("THIMSY_DP_ALL_MODES", False)
     if hashlib.sha256(ko).hexdigest() != MODULE_SHA256:
         sys.exit("sprd-drm.ko is not the 1.2 module this patch is for")
     ko = bytearray(ko)
@@ -1522,20 +1531,22 @@ def patch_module(ko, all_modes=None, wide=None, wide_mp=None, uhd=None, y420=Non
 
 def release_choice(all_modes=None, refresh=None, edid1440=None):
     """What patch_release builds: (all_modes, refresh, edid1440, the sha256 the result must have),
-    each None taken from the environment as patch_release says. build.sh prints the pin from it."""
+    each None taken from the environment as patch_release says. build.sh prints the pin from it,
+    before its long steps, so what has no pin without fix F stops there."""
     if all_modes is None:
-        all_modes = os.environ.get("THIMSY_DP_ALL_MODES") == "1"
+        all_modes = env_switch("THIMSY_DP_ALL_MODES", False)
     if refresh is None:
-        env = os.environ.get("THIMSY_DP_REFRESH", "")
-        refresh = REFRESH if env == "" else env == "1"
+        refresh = env_switch("THIMSY_DP_REFRESH", REFRESH)
     if edid1440 is None:
-        env = os.environ.get("THIMSY_DP_EDID1440", "")
-        edid1440 = EDID1440 if env == "" else env == "1"
+        edid1440 = env_switch("THIMSY_DP_EDID1440", EDID1440)
     all_modes = bool(all_modes)
     refresh = bool(refresh and all_modes)
     edid1440 = bool(edid1440 and all_modes)
-    # Every pin has fix G (DP_GONE); without it (or with fix G and IRQ_LOCK off) nothing matches and
-    # patch_release stops: PREGONE_SHA256 holds the pins before it, for the record and the tests.
+    if not IRQ_LOCK and (DP_GONE or refresh or edid1440):
+        sys.exit("sprd_drm.py: with IRQ_LOCK = False only the modules without fix G, the EDID's 2560x1440 and"
+                 " REFRESH are pinned: set DP_GONE = False too, and build with EDID_1440=0 and without REFRESH_MODES=1")
+    # Every pin with fix F has fix G (DP_GONE); with only fix G off nothing matches and patch_release
+    # stops: PREGONE_SHA256 holds the pins before it, for the record and the tests.
     pins = RELEASE_SHA256 if IRQ_LOCK else RELEASE_NOLOCK_SHA256
     if refresh:
         want = REFRESH_SHA256 if edid1440 else REFRESH_TABLE1440_SHA256
@@ -1557,7 +1568,7 @@ def patch_release(ko, all_modes=None, refresh=None, edid1440=None):
     nothing. edid1440 (when None: THIMSY_DP_EDID1440, 1 or 0 from build.sh EDID_1440, else
     EDID1440) picks the EDID's 2560x1440 with all_modes; off, the result must be TABLE1440_SHA256's
     module (REFRESH_TABLE1440_SHA256's with refresh; with IRQ_LOCK off, RELEASE_NOLOCK_SHA256's,
-    and EDID1440 with IRQ_LOCK off has no pin and stops)."""
+    and EDID1440 or fix G with IRQ_LOCK off has no pin and stops)."""
     all_modes, refresh, edid1440, want = release_choice(all_modes, refresh, edid1440)
     out = patch_module(ko, all_modes, refresh=refresh, edid1440=edid1440)
     if hashlib.sha256(out).hexdigest() != want:
