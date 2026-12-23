@@ -490,7 +490,7 @@ The single `InputTransformer` becomes one per member:
 ### 7.4 Slot stage (the merger)
 
 - **Buttons:** the output is the OR of the members' held sets, so releasing A on one member never releases an A held on another. Today's shared `mPhysicalHeld`/`mVirtualHeld` loses it (`InputTransformer.h:274-277`). A write happens only when the OR changes.
-- **Axes:** last mover wins, as today.
+- **Axes:** last mover wins, as today, with one rule more *(2026-12-23; both builds, `axisWins` in PadSlots.h)*: an axis has moved once it is more than 1/16 of its travel from where it last counted, and a member off its rest goes before one at rest. Real sticks rest a little off 0 and tremble, so without it a controller lying on the table took the stick from the one being played. When a member lets go or leaves, the axis goes to another that still holds it, else to centre.
 - **Source tag:** MSC_SERIAL for the member that sent the event (`VirtualGamepad.cpp:166-177`), so Nano's per-fd `nanoabxy` keeps working per slot.
 - **Shared players (overlap)** use exactly this path: two pads on player 3 merge as the built-in and merged pads merge on player 1.
 

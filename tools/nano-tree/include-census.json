@@ -5638,6 +5638,16 @@
     "nano:test/host/headless/tests/headless_test_util.h"
    ]
   },
+  "test/host/headless/tests/firmware_externalpads_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoSlots.h",
+    "nano:platform/firmware/ExternalPads.h",
+    "nano:test/host/headless/tests/headless_test_util.h",
+    "shim:compat/include/cutils/properties.h",
+    "shim:compat/include/nanocompat/nanocompat.h"
+   ]
+  },
   "test/host/headless/tests/firmware_menufeed_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",

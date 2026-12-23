@@ -241,11 +241,21 @@ class ShippedProfiles(unittest.TestCase):
         for n in range(1, 17):
             want["input_player%d_reserved_device" % n] = self.padd_name(n)
             want["input_player%d_device_reservation_type" % n] = "1"   # preferred, as on Android
-            if n > 1:
-                want["input_player%d_analog_dpad_mode" % n] = "1"
+            want["input_player%d_analog_dpad_mode" % n] = "1"   # the left stick is the d-pad; player 1's too, below
         self.assertEqual(rule["values"], want)
+        # What counts as nobody's choice: RetroArch's own defaults (configuration.c; 8 users in a retroarch.cfg
+        # RetroArch saved), and any "vid:pid name" reservation, which the launcher wrote at every start before
+        # the players had devices of their own. Left there, a port waits for a pad that no game sees.
+        header = (REPO / "nano/NanoProvisionFile.h").read_text(encoding="utf-8")
+        ids = re.search(r'kPadIdsDefault = "([^"]+)"', header).group(1)
         for k, d in rule["defaults"].items():
-            self.assertEqual(d, [""] if k.endswith("reserved_device") else [] if k == "input_max_users" else ["0"], k)
+            self.assertEqual(d, ["", ids] if k.endswith("reserved_device") else
+                             ["8"] if k == "input_max_users" else ["0"], k)
+        # Android's image ships player 1's in its retroarch.cfg (its Button Map fixture), so its rule has no line
+        # for it; the Linux package ships none.
+        shipped = REPO / ("nano/test/fixtures/buttonmap/retroarch/shipped/data/media/0/Android/data/"
+                          "com.retroarch.aarch64/files/retroarch.cfg")
+        self.assertIn('input_player1_analog_dpad_mode = "1"', shipped.read_text(encoding="utf-8"))
         self.assertFalse([k for k in rule["values"] if "joypad_index" in k])   # RetroArch's own, per run
         # Android's rule on the same keys: the same values but player 1's name and the 8 ports.
         android, = [r for r in json.loads((BASE / "retroarch.json").read_text(encoding="utf-8"))["provision"]

@@ -586,8 +586,9 @@ int main(int, char** argv) {
     def test_external_controllers_host_tests(self):
         # Phase 5 (player_slots_plan.md section 10): the shared screen rule
         # and its gtest file as the patch ships them. Android's ExternalPads is
-        # behind the platform seam here (platform/firmware/ExternalPads.cpp):
-        # the cxx suites compile it with the platform's own headers.
+        # behind the platform seam here (platform/firmware/ExternalPads.cpp),
+        # compiled and run by nano/test/host's check-headless-0
+        # (firmware_externalpads_test), with -Wall -Wextra -Werror.
         ext = self.work / "extpads"
         for name in ("NanoSlots.h", "NanoExtPads.h"):
             self.assertIsNotNone(self.files[f"{NANO}/{name}"], name)

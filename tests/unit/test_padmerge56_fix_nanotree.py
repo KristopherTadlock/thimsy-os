@@ -115,20 +115,15 @@ struct SettingNode {
 @ADDED_FIELDS@
 };
 
-// readSettingValue, kProp branch: the shipped Merge block, then the plain property read.
-std::string readSettingValue(SettingSource src, const std::string& key, const std::string& def) {
-    if (key.empty()) return def;
-    if (src != SettingSource::kProp) return def;
-    {
-@MERGE_BLOCK@
+// The platform's settings, as far as readSettingValue reaches them: the property store, only for kProp.
+struct FakeSettings {
+    std::string read(SettingSource src, const std::string& key, const std::string& def) const {
+        if (src != SettingSource::kProp || key.empty()) return def;
         char buf[PROPERTY_VALUE_MAX] = {};
         property_get(key.c_str(), buf, def.c_str());
         return buf;
     }
-}
-
-static const char* const kSettingsExtPadsId = "gp_ext_pads";
-
+};
 struct FakeSvc {
     std::vector<extpads::Pad> pads;
     bool avail = true;
@@ -136,11 +131,24 @@ struct FakeSvc {
     std::vector<int> vibrates;
     bool vibrateOk = true;
     int seq = 0;
+    static bool needsControllerEnable() { return true; }
     bool read(std::vector<extpads::Pad>* out) const { *out = pads; return avail; }
     bool assign(int id, int player) { assigns.push_back({id, player}); return true; }
     bool vibrate(int id) { if (!vibrateOk) return false; vibrates.push_back(id); ++seq; return true; }
     int lastVibrateSeq() const { return seq; }
 };
+static FakeSvc gSvc;   // the one service; setup() starts a new one
+
+namespace nanoplat {
+struct FakePlatform { FakeSettings* settings; FakeSvc* pads; };
+inline FakePlatform get() { static FakeSettings settings; return {&settings, &gSvc}; }
+}  // namespace nanoplat
+inline SettingSource platformSource(SettingSource src) { return src; }
+
+// readSettingValue as shipped.
+@READ_SETTING@
+
+static const char* const kSettingsExtPadsId = "gp_ext_pads";
 
 class NanoMenu {
 public:
@@ -162,7 +170,7 @@ public:
     int refreshes = 0;
     std::string banner;
     // the screens' shared state
-    FakeSvc mExtPadsSvc;
+    static FakeSvc& mExtPadsSvc;
     std::vector<extpads::Pad> mExtPads;
     bool mExtPadsAvailable = false;
     int64_t mExtPadsReadMs = 0;
@@ -213,6 +221,8 @@ public:
     float extPadLightAlphaFor(int padId, int b) const;
 };
 
+FakeSvc& NanoMenu::mExtPadsSvc = gSvc;
+
 // ---- the shipped functions, verbatim ------------------------------------------------------------
 @FUNCS@
 
@@ -244,6 +254,7 @@ static extpads::Pad P(int id, const char* name, int player, bool builtIn, bool m
 // Gamepad (0) > External Controllers (1) > Merge Controllers (2); Hide Source (3) beside it.
 static void setup(NanoMenu& m, const std::vector<extpads::Pad>& pads) {
     m = NanoMenu();
+    gSvc = FakeSvc();
     gProps.clear();
     gNow = 1000;
     m.mExtPadsSvc.pads = pads;
@@ -663,9 +674,9 @@ class SettingsTreeExtPads(unittest.TestCase):
         enum = between(self.header, "    kExtPad,", "kExtPadSet,", True)
         enum = enum[:enum.index("kExtPadSet,") + len("kExtPadSet,")]
         fields = between(self.header, "    bool ownValue = false;", "int lightId = -1;")
-        merge = between(self.tree, "        if (key == padmerge::kMergeKey) {", "\n        }\n")
+        read = function_text(self.tree, "std::string readSettingValue(SettingSource src, const std::string& key,\n")
         text = HARNESS.replace("@ADDED_ENUM@", enum).replace("@ADDED_FIELDS@", fields)
-        text = text.replace("@MERGE_BLOCK@", merge).replace("@FUNCS@", "\n".join(funcs))
+        text = text.replace("@READ_SETTING@", read).replace("@FUNCS@", "\n".join(funcs))
         return text
 
     def test_sliced_pieces_are_the_shipped_ones(self):

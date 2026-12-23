@@ -1931,10 +1931,10 @@ index 00000000000..2670f2bf43f
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoProvisionFile_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoProvisionFile_test.cpp
 new file mode 100644
-index 00000000000..a8a22edbe4e
+index 00000000000..d834e9afb5d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoProvisionFile_test.cpp
-@@ -0,0 +1,469 @@
+@@ -0,0 +1,490 @@
 +// NanoProvisionFile: an emulator's settings file written by a provision rule (the hotkey profiles'
 +// rules, NanoHotkeys.cpp; Linux's per-launch rotation settings, W40-D2e): the ini format, the set
 +// rule with its starting file, the lock every provisioning run takes, and what is left alone; the
@@ -2302,6 +2302,27 @@ index 00000000000..a8a22edbe4e
 +    spit(cfg, "b = \"5\"\n");   // the user's own default later on stays
 +    EXPECT_TRUE(prov::provisionFile(cfg, r, withSidecar(sc)));
 +    EXPECT_EQ("b = \"5\"\n", slurp(cfg));
++}
++
++// RetroArch ports an older Linux launcher reserved for one physical pad ("vid:pid name") go to the player's
++// device; a name the user wrote, and one that only looks like ids, stay; without the token so does the pad.
++TEST(ProvisionFilePlayers, APadByItsIdsIsAnOldDefault) {
++    nanotest::TempDir dir("provision");
++    const std::string sc = dir / "owned.json", cfg = dir / "retroarch.cfg";
++    const std::string old =
++        "a = \"045e:028e Microsoft X-Box 360 pad\"\nb = \"2DC8:6006 8BitDo\"\nc = \"My pad\"\n"
++        "d = \"045e:028e\"\ne = \"045g:028e Pad\"\nf = \"045e:028e Pad\"\n";
++    spit(cfg, old);
++    const njson::Value r = rule(R"({"format": "retroarch_cfg", "mode": "onceIfDefault",
++        "defaults": {"a": ["", "<vid:pid name>"], "b": ["<vid:pid name>"], "c": ["<vid:pid name>"], "d": ["<vid:pid name>"],
++                     "e": ["<vid:pid name>"], "f": [""]},
++        "values": {"a": "Thimsy Gamepad", "b": "Thimsy Player 2", "c": "x", "d": "x", "e": "x", "f": "x"}})");
++    EXPECT_TRUE(prov::provisionFile(cfg, r, withSidecar(sc)));
++    EXPECT_EQ("a = \"Thimsy Gamepad\"\nb = \"Thimsy Player 2\"\nc = \"My pad\"\n"
++              "d = \"045e:028e\"\ne = \"045g:028e Pad\"\nf = \"045e:028e Pad\"\n", slurp(cfg));
++    spit(cfg, old);   // recorded: one chosen in RetroArch's own menu later stays
++    EXPECT_TRUE(prov::provisionFile(cfg, r, withSidecar(sc)));
++    EXPECT_EQ(old, slurp(cfg));
 +}
 +
 +// A whole ini section: made with its file, not over a section the user bound, and each section on its own.

@@ -9,6 +9,7 @@ names the finding and fails when the old shape comes back. They read function bo
 These are WIRING tests only: they prove a statement is there, and in what order, never that it is reachable or
 that a lock is held (player_slots_plan.md section 20 says so); the behaviour lives in the two host programs above.
 """
+import pathlib
 import re
 
 from tests import util
@@ -19,6 +20,7 @@ from tests.unit.padmerge56_tier import slow_tier
 GP = "frameworks/native/services/gammapad"
 MANAGER = f"{GP}/GamepadManager.cpp"
 NANO = "frameworks/base/cmds/gammaos-nano"
+ROOT = pathlib.Path(__file__).resolve().parents[2]
 
 
 def code_only(text):
@@ -259,10 +261,15 @@ class Wiring(dual.Sections):
         release = self.body(self.manager(), "void GamepadManager::releaseMemberSlot(int slot, int memberId) {")
         self.assertIn("mAxisOwners[slot].release(memberId)", release)
         self.assertIn("ev.type = EV_ABS;", release)
-        self.assertIn("ev.value = 0;", release)
+        self.assertIn("ev.value = mAxisOwners[slot].shown(axis);", release)   # 0, or another member's
         self.assertIn("mForceFeedback->clearDeviceEffects(fd, dit->second, /*keepVibrate=*/true);", release)
         write = self.body(self.manager(), "bool GamepadManager::slotWrite(int slot, int memberId,")
-        self.assertIn("mAxisOwners[slot].moved(ev.code, memberId);", write)
+        self.assertIn("if (!mAxisOwners[slot].moved(ev.code, memberId, ev.value)) return false;", write)
+        self.assertIn("axis.value = mAxisOwners[slot].shown(ev.code);", write)
+        # What is written past the members (a mode's flush, the trigger gate) is nobody's until it moves again.
+        self.assertIn("mAxisOwners[1].forget(ev.code);",
+                      self.body(self.manager(), "void GamepadManager::writeSlot1Direct("))
+        self.assertIn("if (synth.type == EV_ABS) mAxisOwners[1].forget(synth.code);", self.manager())
 
     def test_nm2_the_event_path_reads_no_property_and_allocates_nothing(self):
         """Nm2: slotWrite read ro.gammaos.device for every key edge and SlotOutput::onKey allocated a set node
@@ -370,16 +377,22 @@ class Wiring(dual.Sections):
         compile, and the host checks (exceptions on) did not notice. Every C++ file of the branch under
         gammapad, Nano and inputflinger is scanned, comments and strings left out; the
         std::sto* family (which aborts under -fno-exceptions when it fails) is also banned in gammapad and
-        the shared Nano headers."""
+        the shared Nano headers. Nano's folder also holds what Soong never compiles (compat/, the Linux and host
+        builds' stand-ins for Android's libraries, and shaderc/, a program of its own with its tests): those
+        build with exceptions and are left out."""
         machinery = re.compile(r"\b(try|catch|throw|dynamic_cast|typeid)\b")
         sto = re.compile(r"\bstd::(stoi|stol|stoll|stoul|stoull|stof|stod|stold)\b")
         shared = {"NanoSlots.h", "NanoPadMerge.h", "NanoExtPads.h", "NanoAbxy.h", "NanoPadAxes.h",
-                  "NanoExternalPads.h", "NanoExternalPads.cpp"}
+                  "ExternalPads.h", "ExternalPads.cpp"}   # platform/firmware's
+        outside = tuple(f"{NANO}/{d}/" for d in ("compat", "shaderc", "test/unit/shaderc"))
+        bp = (ROOT / "nano/Android.bp").read_text(encoding="utf-8")
+        for d in outside:   # and Soong still compiles none of it
+            self.assertNotRegex(bp, r'"%s/[^"]*\.(c|cpp|cc)"' % re.escape(d[len(NANO) + 1:-1]))
         roots = (f"{GP}/", f"{NANO}/",
                  "frameworks/native/services/inputflinger/")
         scanned = []
         for rel in sorted(self.sections):
-            if not rel.endswith((".h", ".cpp")) or not rel.startswith(roots):
+            if not rel.endswith((".h", ".cpp")) or not rel.startswith(roots) or rel.startswith(outside):
                 continue
             scanned.append(rel)
             code = code_only(self.added(rel))
@@ -388,7 +401,8 @@ class Wiring(dual.Sections):
             if "/test/" not in rel and (rel.startswith(f"{GP}/") or rel.rsplit("/", 1)[-1] in shared):
                 found = sto.search(code)
                 self.assertIsNone(found, f"{rel}: {found and found.group(0)} (use strtol/strtod)")
-        for rel in (f"{GP}/PadSlots.h", MANAGER, f"{NANO}/NanoSlots.h", f"{NANO}/NanoPadMerge.h"):
+        for rel in (f"{GP}/PadSlots.h", MANAGER, f"{NANO}/NanoSlots.h", f"{NANO}/NanoPadMerge.h",
+                    f"{NANO}/platform/firmware/ExternalPads.cpp"):
             self.assertIn(rel, scanned)
         # And the scan itself catches what it is for.
         self.assertIsNotNone(machinery.search(code_only("try { x(); } catch (...) {}")))

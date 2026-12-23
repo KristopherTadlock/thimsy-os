@@ -62,6 +62,11 @@ jobs:
       - name: Quick tests
         run: tests/run.sh quick
 
+      # The player slots' heavy tests (gammapad's and Nano's code cut from the patch and built with g++, the
+      # framework's Java with javac), which quick skips and nothing else runs.
+      - name: Player slot tests (slow tier)
+        run: tests/run.sh slow -k padmerge56
+
       - name: Nano tree tests
         run: tests/run.sh nano
 

@@ -241,10 +241,12 @@ class Phase4(util.TestCase):
     def test_nanoabxy_host(self):
         if not shutil.which("g++"):
             self.skipTest("g++ isn't on PATH")
-        abxy = new_file(self.patch, f"{NANO}/NanoAbxy.h")
-        self.assertIsNotNone(abxy)
         work = pathlib.Path(tempfile.mkdtemp(prefix="pad56-p4-"))
-        (work / "NanoAbxy.h").write_text(abxy)
+        # NanoAbxy.h with the shared headers it reads the pads' code families from.
+        for name in ("NanoAbxy.h", "NanoPadStandard.h", "NanoButtonMap.h", "NanoSlots.h"):
+            header = new_file(self.patch, f"{NANO}/{name}")
+            self.assertIsNotNone(header, name)
+            (work / name).write_text(header, encoding="utf-8")
         stub = work / "cutils"
         stub.mkdir()
         (stub / "properties.h").write_text(
@@ -295,8 +297,9 @@ class Phase4(util.TestCase):
         self.assertIn("std::map<int, int> mFdPlayer;", patch)
         self.assertIn("if (menuFd < 0) menuFd = fdMenuAllowed(fd) ? 1 : 0;", patch)   # once per fd and pass (NM-6)
         self.assertIn("nanoabxy::menuEventAllowed(fdPlayer(fd), anySlot)", patch)
-        # ABXY Swap player 1 only (T-N22).
-        self.assertIn("gameSwap = swapOn() && (slot == 0 || slot == 1);", patch)
+        # ABXY Swap player 1 only (T-N22): the swap question of the one unswap every platform shares.
+        self.assertIn("unswapWith(fd, ev, isGammapadPad, [fd] { return swapOn() && slotOf(fd) <= 1; }, codesOf);",
+                      patch)
         # PhoneWindowManager: chord gate, held helpers, pad device by name, fallback (T-P1..T-P6).
         self.assertIn("final boolean nanoPlayerOne = nanoPlayerOneKey(event);", patch)
         self.assertIn("final boolean nanoChordKey = ThimsyDeviceKeys.chordKeyCounts(", patch)

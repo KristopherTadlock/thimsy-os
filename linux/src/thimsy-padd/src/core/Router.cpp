@@ -275,10 +275,7 @@ void Router::padArrived(int id, const NodeInfo& info, const SourceCaps& caps, in
     pads_.emplace(id, std::move(rec));
     if (settling_) return;
     if (planned) {
-        // Another node of a controller that has its player.
-        const MemberRec& m = members_.at(pads_.at(id).member);
-        reconcile();
-        if (m.lit > 0) host_->lights(id, m.lit);
+        reconcile();  // another node of a controller that has its player
     } else {
         planPending();
     }
@@ -435,6 +432,7 @@ void Router::detachPad(int id, PadRec& p) {
             chords_.keysGone(Chords::kBuiltIn, gone);
             buttons_.keysGone(Chords::kBuiltIn, gone);
             startSelect_.keysGone(Chords::kBuiltIn, gone);
+            mouse_.keysGone(gone);
             if (!out.empty()) emitPad(out);
         } else {
             Merger& core = *players_[p.player].core;
@@ -516,10 +514,14 @@ void Router::reconcile() {
         if (!plan_.membersOf(n).empty()) lifecycle_.join(n);
         else if (lifecycle_.life(n) == ps::SlotLife::Live) lifecycle_.part(n, 0);
     }
+    std::set<int> stand;  // the players whose device is there
+    for (int n = 2; n <= kMaxPlayers; ++n) {
+        if (life(n) != ps::SlotLife::Gone) stand.insert(n);
+    }
     // Then the devices that are missing, in player order after Thimsy Gamepad, and the pads join.
     if (padReady_) {
         for (int n = 2; n <= kMaxPlayers; ++n) {
-            if (lifecycle_.exists(n) && !players_[n].core) makePlayer(n);
+            if (stand.count(n) && !players_[n].core) makePlayer(n);
         }
     }
     updateGate();
@@ -529,7 +531,7 @@ void Router::reconcile() {
     }
     // And last the devices nobody needs any more.
     for (int n = 2; n <= kMaxPlayers; ++n) {
-        if (lifecycle_.exists(n)) continue;
+        if (stand.count(n)) continue;
         PlayerRec& r = players_[n];
         r.failed = false;
         if (!r.core) continue;
@@ -543,11 +545,17 @@ void Router::reconcile() {
 }
 
 void Router::showPlayers() {
-    for (auto& [handle, m] : members_) {
+    for (const auto& [handle, m] : members_) {
         const int player = plan_.playerOf(handle);
-        if (handle == kBuiltInMember || player <= 0 || player == m.lit) continue;
-        m.lit = player;
-        for (int id : m.nodes) host_->lights(id, player);
+        if (handle == kBuiltInMember || player <= 0) continue;
+        // Node by node: one that joins a controller with its number (its cable, or its new node as it
+        // re-enumerates) shows whatever the kernel's driver lit it with.
+        for (int id : m.nodes) {
+            int& lit = pads_.at(id).lit;
+            if (lit == player) continue;
+            lit = player;
+            host_->lights(id, player);
+        }
     }
 }
 
@@ -572,11 +580,27 @@ void Router::updateGate() {
 // ---- the session ----
 
 std::string Router::frontPackage() {
-    // The session writes both before the stage starts, so an app's standby devices are there before it looks.
+    // The session writes the package before the stage starts, so an app's standby devices are there before
+    // it looks.
     std::string pkg = host_->get(pp::kGamePackageKey);
-    if (pkg.empty()) pkg = host_->get(pp::kGameDefinitionKey);
-    if (pkg.empty() && !hot_.launch().empty()) pkg = "launch";  // one neither key names (a game with no definition)
-    return pkg;
+    if (!pkg.empty()) return pkg;
+    // A launch with no package goes by its definition's id, but only once a pid says it runs. The session
+    // writes one key at a time (the definition, then the package, then the pids) and clears the pids first
+    // (Launch.cpp's setGameKeys and clearKeys): before the pid the package may still come, and with the pids
+    // gone since followGame read them the package has just been taken away. Neither is another app.
+    if (hot_.launch().empty()) return "";
+    if (host_->get(pp::kStagePidKey).empty() && host_->get(pp::kGamePidKey).empty()) return "";
+    pkg = host_->get(pp::kGameDefinitionKey);
+    return pkg.empty() ? "launch" : pkg;  // one neither key names (a game with no definition)
+}
+
+ps::SlotLife Router::life(int player) const {
+    const ps::SlotLife own = lifecycle_.life(player);
+    if (own != ps::SlotLife::Gone) return own;
+    for (const auto& k : kept_) {
+        if (k.second.life.exists(player)) return ps::SlotLife::Idle;
+    }
+    return ps::SlotLife::Gone;
 }
 
 bool Router::parked(const std::string& pkg) {
@@ -595,10 +619,18 @@ bool Router::parked(const std::string& pkg) {
 void Router::followSession() {
     const std::string pkg = frontPackage();
     const std::string& session = lifecycle_.session();
-    if (!pkg.empty() && !browserInFront_ && !ps::limitFor(table_, pkg).menu) {
+    const bool app = !pkg.empty() && !browserInFront_ && !ps::limitFor(table_, pkg).menu;
+    // Only an app that comes to the front starts its session (gammapad's slotTick): one still there when Nano
+    // announces the next does not take it back.
+    const bool came = app && pkg != frontApp_;
+    frontApp_ = app ? pkg : "";
+    followKept(pkg);
+    if (app) {
         sessionEndAt_ = -1;
-        // A runner of Nano's own is never replaced here (gammapad's slotTick).
-        if (pkg != session && session.compare(0, 7, "runner:") != 0) startSession(pkg, /*fromLaunch=*/true);
+        // A runner of Nano's own is never replaced here.
+        if (pkg != session && session.compare(0, 7, "runner:") != 0 && (came || session.empty())) {
+            startSession(pkg, /*fromLaunch=*/true);
+        }
         return;
     }
     if (session.empty() || !sessionFromLaunch_ || parked(session)) sessionEndAt_ = -1;
@@ -607,10 +639,38 @@ void Router::followSession() {
 
 void Router::startSession(const std::string& pkg, bool fromLaunch) {
     if (pkg == lifecycle_.session()) return;
+    // An app that is parked, or still in front while Nano announces the next, has its players' devices open:
+    // they stay for it, whatever is played meanwhile.
+    const std::string was = lifecycle_.session();
+    if (!was.empty() && (was == frontPackage() || parked(was))) kept_[was].life = lifecycle_;
+    const auto back = kept_.find(pkg);
+    if (back != kept_.end()) {
+        lifecycle_ = back->second.life;
+        kept_.erase(back);
+    }
     sessionFromLaunch_ = fromLaunch;
     sessionEndAt_ = -1;
     lifecycle_.startSession(pkg, ps::limitFor(table_, pkg).standby);
     reconcile();
+}
+
+void Router::followKept(const std::string& front) {
+    bool gone = false;
+    for (auto k = kept_.begin(); k != kept_.end();) {
+        Kept& s = k->second;
+        const bool stays = k->first == front || parked(k->first);
+        if (stays) s.endAt = -1;
+        else if (s.endAt < 0) s.endAt = now_ + kSessionEndNs;
+        // With another app in front it was closed. With none it may be on its way back: the session takes it
+        // off the parked list before it writes its keys.
+        if (stays || (front.empty() && now_ < s.endAt)) {
+            ++k;
+            continue;
+        }
+        k = kept_.erase(k);
+        gone = true;
+    }
+    if (gone) reconcile();
 }
 
 void Router::endSession() {
@@ -764,7 +824,7 @@ void Router::publishSlots() {
     f.sessionSeq = sessionSeq_;
     f.merge = plan_.merge();
     for (int n = 1; n <= kMaxPlayers; ++n) {
-        if (lifecycle_.exists(n)) f.slots[n] = lifecycle_.life(n);
+        if (life(n) != ps::SlotLife::Gone) f.slots[n] = life(n);
     }
     for (const auto& [handle, m] : members_) {
         ps::SlotPadLine line;
@@ -931,6 +991,11 @@ void Router::tick(int64_t nowNs) {
     }
     checkGoHome();
     if (sessionEndAt_ >= 0 && now_ >= sessionEndAt_) endSession();
+    for (const auto& k : kept_) {
+        if (k.second.endAt < 0 || now_ < k.second.endAt) continue;
+        followKept(frontPackage());
+        break;
+    }
     chords_.tick(nowNs, &actions_);
     hot_.tick(nowNs, &hotOut_);
     runActions();
@@ -962,6 +1027,9 @@ int64_t Router::nextDeadlineNs() const {
     }
     for (const PadTap& t : padTaps_) {
         if (next < 0 || t.upAt < next) next = t.upAt;
+    }
+    for (const auto& k : kept_) {
+        if (k.second.endAt >= 0 && (next < 0 || k.second.endAt < next)) next = k.second.endAt;
     }
     return next;
 }
