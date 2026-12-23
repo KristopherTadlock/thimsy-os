@@ -132,6 +132,8 @@ if(THIMSY_SHADERC_BUILD_TESTS)
     target_compile_options(shade_bundle_c11 PRIVATE -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes)
     shaderc_test(shade_bundle_tests
         SOURCES "${SHADERC_TEST_DIR}/ShadeBundle_test.cpp" "${SHADERC_TEST_DIR}/ShaderOverride_test.cpp"
+                "${SHADERC_TEST_DIR}/ShaderCache_test.cpp" Cache.cpp
+                "${SHADERC_TEST_DIR}/shade_bundle_fuzzer.cpp"
         LIBS shade_bundle_c11)
     shaderc_test(shaderc_front_tests
         SOURCES "${SHADERC_TEST_DIR}/ShadercPragma_test.cpp" "${SHADERC_TEST_DIR}/ShadercTarget_test.cpp"

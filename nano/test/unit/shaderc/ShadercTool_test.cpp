@@ -274,6 +274,26 @@ TEST_F(ShadercTool, FailuresNameTheUsersFiles) {
     EXPECT_FALSE(exists(mCache + "/index"));
 }
 
+TEST_F(ShadercTool, APresetTheRunnerWouldRefuseIsRefusedHere) {
+    // One input more than a bundle's bind lines may name, across two legacy passes: the uniforms
+    // RetroArch does not know are bound too, as unset.
+    const auto pass = [](int count) {
+        std::string s = "#version 110\n";
+        for (int i = 0; i < count; i++) s += "uniform float Foo" + std::to_string(i) + ";\n";
+        return s + "void main() {}\n";
+    };
+    put("big.glslp", "shaders = 2\nshader0 = a.glsl\nshader1 = b.glsl\n");
+    put("a.glsl", pass(SB_MAX_BINDS / 2));
+    put("b.glsl", pass(SB_MAX_BINDS / 2));
+    CompileOutcome out = compile("big.glslp");
+    EXPECT_EQ(GS_STATUS_OK, out.status) << statusFileText(out);
+    put("b.glsl", pass(SB_MAX_BINDS / 2 + 1));
+    out = compile("big.glslp");
+    EXPECT_EQ(GS_STATUS_COMPILE_FAIL, out.status);
+    ASSERT_FALSE(out.messages.empty());
+    EXPECT_EQ("the preset is too big: its passes use 2049 shader inputs, at most 2048 can be set", out.messages[0]);
+}
+
 TEST_F(ShadercTool, LegacyGlslPreset) {
     put("l.glslp", "shaders = 1\nshader0 = l.glsl\n");
     put("l.glsl",

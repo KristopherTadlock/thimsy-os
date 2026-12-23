@@ -4,15 +4,18 @@
 # busybox-static: the init and card scripts' tests run under its sh, the devices' shell, when it is
 # there (linux/tools/check_rcs.py), and under dash otherwise. glslang-tools: the converted custom
 # shaders of YabaSanshiro 2 are compiled (tests/unit/test_yabasanshiro2.py). device-tree-compiler:
-# fdtoverlay, for the merge check of the RG Cube's board overlay (tests/unit/test_dtbo.py).
+# fdtoverlay, for the merge check of the RG Cube's board overlay (tests/unit/test_dtbo.py). locales,
+# for German: the shader bundles' numbers keep their '.' where the decimal point is a comma
+# (nano/test/unit/shaderc/ShadeBundle_test.cpp, linux/src/libthimsy-shade/tests/core_test.c).
 set -euo pipefail
 
 sudo apt-get update -q
 sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
-  build-essential cmake pkg-config python3 util-linux busybox-static glslang-tools device-tree-compiler \
+  build-essential cmake pkg-config python3 util-linux busybox-static glslang-tools device-tree-compiler locales \
   libssl-dev zlib1g-dev libpng-dev libfreetype-dev \
   libcurl4-openssl-dev libegl-dev libgles-dev libdrm-dev libgbm-dev \
   libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libswresample-dev \
   libarchive-dev libasound2-dev libfuse3-dev libpoppler-cpp-dev libgtest-dev \
   libtinyxml2-dev libjpeg-turbo8-dev libwebp-dev libgif-dev libavif-dev libdbus-1-dev \
   libglib2.0-dev
+sudo locale-gen de_DE.UTF-8

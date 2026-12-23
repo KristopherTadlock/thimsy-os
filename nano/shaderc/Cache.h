@@ -28,12 +28,14 @@ std::string cacheKey(const std::deque<ReadFile>& files, const std::string& flags
 // The deps file's text: one sb_dep line per file read (ShadeBundle.h).
 std::string depsText(const std::deque<ReadFile>& files);
 
-// Whether <cache>/<key>/manifest exists.
+// Whether <cache>/<key> is a whole bundle: every file its file list names is there with its size
+// (ShadeBundle.h's sb_files_ok). False for one the card has damaged.
 bool cacheHas(const std::string& cacheDir, const std::string& key);
 
-// Writes the bundle into <cache>/<key>.tmp-<pid>/ and renames it to <cache>/<key>/. When the rename
-// finds the key already published (another shaderc, the same bytes by construction), the temporary
-// folder is removed and that counts as success. Throws compile_fail on an I/O error.
+// Writes the bundle and its file list into <cache>/<key>.tmp-<pid>/ and renames that to
+// <cache>/<key>/. When the rename finds the key already published (another shaderc, the same bytes by
+// construction), the temporary folder is removed and that counts as success; a damaged bundle there
+// is replaced. Throws compile_fail on an I/O error.
 void cachePublish(const std::string& cacheDir, const std::string& key,
                   const std::vector<std::pair<std::string, std::string>>& files);
 

@@ -27,12 +27,7 @@ namespace {
 
 std::string errnoText(const std::string& what) { return "cache: " + what + ": " + strerror(errno); }
 
-bool isKeyName(const std::string& s) {
-    if (s.size() != SB_KEY_HEX) return false;
-    for (char c : s)
-        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
-    return true;
-}
+bool isKeyName(const std::string& s) { return sb_is_key_(s.data(), s.size()) != 0; }
 
 void writeAll(int fd, const std::string& data, const std::string& path) {
     size_t off = 0;
@@ -113,6 +108,26 @@ std::string readSmall(const std::string& path) {
     return out;
 }
 
+// The bundle's file list (ShadeBundle.h): every file but those written again later, the manifest
+// last.
+std::string filesText(const std::vector<std::pair<std::string, std::string>>& files) {
+    std::string out, manifest;
+    for (const auto& f : files) {
+        if (f.first == "deps" || f.first == "atime") continue;
+        char line[SB_FILE_MAX + 32];
+        sb_file_format(static_cast<long long>(f.second.size()), f.first.c_str(), line, sizeof(line));
+        (f.first == "manifest" ? manifest : out) += line;
+    }
+    return out + manifest;
+}
+
+// sb_file_check over a folder on the disk; ctx is its path.
+int fileHasSize(void* ctx, const char* name, long long size) {
+    struct stat st;
+    return stat((*static_cast<const std::string*>(ctx) + "/" + name).c_str(), &st) == 0 && S_ISREG(st.st_mode) &&
+           static_cast<long long>(st.st_size) == size;
+}
+
 }  // namespace
 
 std::string cacheKey(const std::deque<ReadFile>& files, const std::string& flags) {
@@ -178,8 +193,15 @@ void writeFileAtomic(const std::string& path, const std::string& data) {
 }
 
 bool cacheHas(const std::string& cacheDir, const std::string& key) {
-    struct stat st;
-    return stat((cacheDir + "/" + key + "/manifest").c_str(), &st) == 0 && S_ISREG(st.st_mode);
+    std::string dir = cacheDir + "/" + key;
+    FILE* f = fopen((dir + "/" SB_FILES_NAME).c_str(), "re");
+    if (f == nullptr) return false;
+    std::string text;
+    char buf[1024];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof(buf), f)) > 0) text.append(buf, n);
+    fclose(f);
+    return sb_files_ok(text.data(), text.size(), fileHasSize, &dir) != 0;
 }
 
 void cachePublish(const std::string& cacheDir, const std::string& key,
@@ -190,18 +212,26 @@ void cachePublish(const std::string& cacheDir, const std::string& key,
     if (mkdir(tmp.c_str(), 0755) != 0) compileFail(errnoText(tmp));
     try {
         for (const auto& f : files) writeNew(tmp + "/" + f.first, f.second);
+        writeNew(tmp + "/" SB_FILES_NAME, filesText(files));
         syncDir(tmp);
     } catch (...) {
         removeTree(tmp);
         throw;
     }
     const std::string dst = cacheDir + "/" + key;
-    if (rename(tmp.c_str(), dst.c_str()) != 0) {
-        const int e = errno;
-        removeTree(tmp);
+    int failed = rename(tmp.c_str(), dst.c_str()) == 0 ? 0 : errno;
+    if (failed == EEXIST || failed == ENOTEMPTY) {
         // Another shaderc published the same key first: the same bundle, by construction (4.9).
-        if (e == EEXIST || e == ENOTEMPTY) return;
-        errno = e;
+        if (cacheHas(cacheDir, key)) {
+            removeTree(tmp);
+            return;
+        }
+        removeTree(dst);  // a damaged one, which this compile was run to replace
+        failed = rename(tmp.c_str(), dst.c_str()) == 0 ? 0 : errno;
+    }
+    if (failed != 0) {
+        removeTree(tmp);
+        errno = failed;
         compileFail(errnoText(dst));
     }
     syncDir(cacheDir);

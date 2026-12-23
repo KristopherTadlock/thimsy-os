@@ -6,17 +6,17 @@
  * thimsy-shaderc writes for a RetroArch preset. One copy for every reader and the writer (5.5,
  * OA-73): libthimsy-shade (the Linux hook and Nano's home), Android's bundle runner, Nano's info
  * row, and thimsy-shaderc, whose writer is sb_manifest_write below, so writer and parser cannot
- * drift. Also here: the bundle's deps file, the published sys.thimsy.shader.bundle value
- * (<target>:<key>), the cache key's SHA-256 and the 32-digit names the cache index and Nano's
- * per-preset override files use (4.9, 9.6).
+ * drift. Also here: the bundle's deps file and its file list, the published
+ * sys.thimsy.shader.bundle value (<target>:<key>), the cache key's SHA-256 and the 32-digit names
+ * the cache index and Nano's per-preset override files use (4.9, 9.6).
  *
  * C11 that also compiles as C++: header-only, static inline, no heap and no global state, as
  * GlobalShaderModel.h is. Licensed Apache-2.0 OR MIT, so the MIT programs may include it (I5).
  *
  * sb_manifest is large (about 64 KB, the format-2 limits); allocate it, do not put it on a small
  * stack. Its parameter and bind tables are arrays the caller owns (sb_manifest_init), sized for
- * what the caller accepts: a format-1 reader may give 128 and 0, a format-2 reader 1024 and as many
- * binds as it wants to allow.
+ * what the caller accepts: a format-1 reader may give 128 and 0, a format-2 reader SB_MAX_PARAMS and
+ * SB_MAX_BINDS.
  *
  * The parser is strict within a format (5.2): an unknown item, a missing required item or a value
  * outside its set refuses the whole manifest, so a mistake in shaderc shows at once. A first line
@@ -51,6 +51,12 @@ extern "C" {
 #define SB_MAX_LUTS 64
 #define SB_MAX_PARAMS 1024
 #define SB_MAX_HISTORY 32
+/* What a runner reads of one bundle: its bind lines, the bytes of its manifest and of each shader
+ * file, and the bytes of the whole bundle. shaderc refuses a preset that needs more, so it never
+ * publishes a bundle the runner then refuses. Raise one here and both sides follow. */
+#define SB_MAX_BINDS 2048
+#define SB_MAX_SOURCE_BYTES (1u << 20)
+#define SB_MAX_BUNDLE_BYTES (64u << 20)
 /* Format 1's (shade_core.h's TS_MAX_*), kept for the built-in bundles. */
 #define SB_F1_MAX_PASSES 32
 #define SB_F1_MAX_PARAMS 128
@@ -387,6 +393,13 @@ static inline int sb_tok_(const char** cur, char* out, size_t cap) {
     return 1;
 }
 
+/* Whether nothing but spaces and tabs is left; *cur then shows what is. (sb_tok_ says 0 for a token
+ * too long for its buffer as well.) */
+static inline int sb_end_(const char** cur) {
+    while (**cur == ' ' || **cur == '\t') (*cur)++;
+    return **cur == '\0';
+}
+
 /* The rest of the line after leading spaces, into out. 0 when empty or too long. */
 static inline int sb_rest_(const char* cur, char* out, size_t cap) {
     size_t n;
@@ -602,7 +615,7 @@ static inline int sb_parse_pass_(const char* rest, sb_manifest* m, char* err, si
     const char* cur = rest;
     long index;
     sb_pass* p;
-    int have[7] = {0, 0, 0, 0, 0, 0, 0}; /* scale filter wrap mipmap format variants alias/mod (format 2 duplicates) */
+    int have[8] = {0, 0, 0, 0, 0, 0, 0, 0}; /* scale filter wrap mipmap format variants alias mod (format 2 duplicates) */
     if (!sb_tok_(&cur, tok, sizeof(tok)) || !sb_int_(tok, 0, sb_max_passes(m->format) - 1, &index))
         return sb_fail_(err, err_len, line, "pass needs an index within the format's limit", tok);
     if (index != m->pass_count) return sb_fail_(err, err_len, line, "passes must be numbered in order from 0", tok);
@@ -686,8 +699,8 @@ static inline int sb_parse_pass_(const char* rest, sb_manifest* m, char* err, si
             memcpy(p->alias, v, strlen(v) + 1);
         } else if (!strcmp(tok, "mod")) {
             long mod;
+            slot = 7;
             if (!sb_int_(v, 0, 1L << 30, &mod)) return sb_fail_(err, err_len, line, "bad mod", v);
-            if (m->format >= 2 && p->frame_count_mod) return sb_fail_(err, err_len, line, "option given twice", tok);
             p->frame_count_mod = (int)mod;
         } else {
             return sb_fail_(err, err_len, line, "unknown pass option", tok);
@@ -731,7 +744,7 @@ static inline int sb_parse_param_(const char* rest, sb_manifest* m, char* err, s
     p->step = vals[3];
     if (p->min > p->max || p->def < p->min || p->def > p->max || p->step < 0.0f)
         return sb_fail_(err, err_len, line, "param range is inconsistent", p->uniform);
-    if (sb_tok_(&cur, tok, sizeof(tok))) return sb_fail_(err, err_len, line, "trailing text", tok);
+    if (!sb_end_(&cur)) return sb_fail_(err, err_len, line, "trailing text", cur);
     m->param_count++;
     return 1;
 }
@@ -761,7 +774,7 @@ static inline int sb_parse_lut_(const char* rest, sb_manifest* m, char* err, siz
     if (!sb_tok_(&cur, tok, sizeof(tok)) || !sb_parse_wrap_(tok, &l->wrap) || !sb_tok_(&cur, tok, sizeof(tok)) ||
         !sb_parse_flag_(tok, &l->mipmap))
         return sb_fail_(err, err_len, line, "lut needs filter wrap mipmap", l->name);
-    if (sb_tok_(&cur, tok, sizeof(tok))) return sb_fail_(err, err_len, line, "trailing text", tok);
+    if (!sb_end_(&cur)) return sb_fail_(err, err_len, line, "trailing text", cur);
     m->lut_count++;
     return 1;
 }
@@ -807,7 +820,7 @@ static inline int sb_parse_bind_(const char* rest, sb_manifest* m, char* err, si
     if (sb_tok_(&cur, tok, sizeof(tok))) {
         if (strcmp(tok, "vec2") != 0) return sb_fail_(err, err_len, line, "trailing text", tok);
         b->vec2 = 1;
-        if (sb_tok_(&cur, tok, sizeof(tok))) return sb_fail_(err, err_len, line, "trailing text", tok);
+        if (!sb_end_(&cur)) return sb_fail_(err, err_len, line, "trailing text", cur);
     }
     m->bind_count++;
     return 1;
@@ -929,7 +942,7 @@ static inline int sb_manifest_parse(const char* text, size_t len, sb_manifest* m
         if (line == 1 && !strcmp(word, "thimsy-bundle")) {
             char v[32];
             long f;
-            if (!sb_tok_(&cur, v, sizeof(v)) || !sb_int_(v, 0, 1000000, &f) || sb_tok_(&cur, word, sizeof(word)))
+            if (!sb_tok_(&cur, v, sizeof(v)) || !sb_int_(v, 0, 1000000, &f) || !sb_end_(&cur))
                 return sb_fail_(err, err_len, line, "thimsy-bundle needs a format number", NULL);
             if (f != 2) {
                 if (err && err_len) snprintf(err, err_len, "bundle format %ld", f);
@@ -947,7 +960,7 @@ static inline int sb_manifest_parse(const char* text, size_t len, sb_manifest* m
             else if (!strcmp(v, "es300")) m->needs = SB_NEEDS_ES300;
             else if (!strcmp(v, "es310")) m->needs = SB_NEEDS_ES310;
             else return sb_fail_(err, err_len, line, "unknown GLSL level", v);
-            if (sb_tok_(&cur, v, sizeof(v))) return sb_fail_(err, err_len, line, "trailing text", v);
+            if (!sb_end_(&cur)) return sb_fail_(err, err_len, line, "trailing text", cur);
             seen.needs = 1;
         } else if (!strcmp(word, "pass")) {
             if (!sb_parse_pass_(cur, m, err, err_len, line)) return SB_PARSE_FAIL;
@@ -961,7 +974,7 @@ static inline int sb_manifest_parse(const char* text, size_t len, sb_manifest* m
             t = gs_type_parse(name);
             if (t == GS_TYPE_UNKNOWN || gs_type_is_custom(t) || strcmp(gs_type_name(t), name) != 0)
                 return sb_fail_(err, err_len, line, "builtin names a built-in type by its name", name);
-            if (sb_tok_(&cur, name, sizeof(name))) return sb_fail_(err, err_len, line, "trailing text", name);
+            if (!sb_end_(&cur)) return sb_fail_(err, err_len, line, "trailing text", cur);
             m->builtin = t;
             seen.builtin = 1;
         } else if (!strcmp(word, "lut")) {
@@ -972,6 +985,7 @@ static inline int sb_manifest_parse(const char* text, size_t len, sb_manifest* m
             if (seen.history && m->format >= 2) return sb_fail_(err, err_len, line, "history listed twice", NULL);
             if (!sb_tok_(&cur, v, sizeof(v)) || !sb_int_(v, 0, sb_max_history(m->format), &d))
                 return sb_fail_(err, err_len, line, "history depth is beyond the format's limit", NULL);
+            if (!sb_end_(&cur)) return sb_fail_(err, err_len, line, "trailing text", cur);
             m->history = (int)d;
             seen.history = 1;
         } else if (!strcmp(word, "feedback")) {
@@ -979,10 +993,12 @@ static inline int sb_manifest_parse(const char* text, size_t len, sb_manifest* m
             long p;
             if (!sb_tok_(&cur, v, sizeof(v)) || !sb_int_(v, 0, sb_max_passes(m->format) - 1, &p))
                 return sb_fail_(err, err_len, line, "feedback needs a pass index", NULL);
+            if (!sb_end_(&cur)) return sb_fail_(err, err_len, line, "trailing text", cur);
             if (m->feedback[p] && m->format >= 2) return sb_fail_(err, err_len, line, "feedback listed twice", v);
             m->feedback[p] = 1;
         } else if (!strcmp(word, "fragcoord-last")) {
             if (seen.fragcoord && m->format >= 2) return sb_fail_(err, err_len, line, "fragcoord-last listed twice", NULL);
+            if (!sb_end_(&cur)) return sb_fail_(err, err_len, line, "trailing text", cur);
             m->fragcoord_last = 1;
             seen.fragcoord = 1;
         } else if (m->format >= 2 && !strcmp(word, "target")) {
@@ -990,7 +1006,7 @@ static inline int sb_manifest_parse(const char* text, size_t len, sb_manifest* m
             if (seen.target) return sb_fail_(err, err_len, line, "target listed twice", NULL);
             if (!sb_tok_(&cur, v, sizeof(v)) || !gs_target_parse_strict(v, strlen(v), &m->target))
                 return sb_fail_(err, err_len, line, "target is surface or composition", NULL);
-            if (sb_tok_(&cur, v, sizeof(v))) return sb_fail_(err, err_len, line, "trailing text", v);
+            if (!sb_end_(&cur)) return sb_fail_(err, err_len, line, "trailing text", cur);
             seen.target = 1;
         } else if (m->format >= 2 && !strcmp(word, "target-from")) {
             char v[32];
@@ -998,19 +1014,19 @@ static inline int sb_manifest_parse(const char* text, size_t len, sb_manifest* m
             if (!sb_tok_(&cur, v, sizeof(v)) || !gs_target_origin_parse(v, strlen(v), &m->target_from) ||
                 m->target_from == GS_ORIGIN_MENU)
                 return sb_fail_(err, err_len, line, "target-from is preset, pragma or default", NULL);
-            if (sb_tok_(&cur, v, sizeof(v))) return sb_fail_(err, err_len, line, "trailing text", v);
+            if (!sb_end_(&cur)) return sb_fail_(err, err_len, line, "trailing text", cur);
             seen.target_from = 1;
         } else if (m->format >= 2 && !strcmp(word, "geometry")) {
             char v[32];
             if (seen.geometry) return sb_fail_(err, err_len, line, "geometry listed twice", NULL);
-            if (!sb_tok_(&cur, v, sizeof(v)) || strcmp(v, "quad01") != 0 || sb_tok_(&cur, v, sizeof(v)))
+            if (!sb_tok_(&cur, v, sizeof(v)) || strcmp(v, "quad01") != 0 || !sb_end_(&cur))
                 return sb_fail_(err, err_len, line, "geometry is quad01", NULL);
             m->geometry_quad01 = 1;
             seen.geometry = 1;
         } else if (m->format >= 2 && !strcmp(word, "preamble")) {
             char v[32];
             if (seen.preamble) return sb_fail_(err, err_len, line, "preamble listed twice", NULL);
-            if (!sb_tok_(&cur, v, sizeof(v)) || strcmp(v, "bare") != 0 || sb_tok_(&cur, v, sizeof(v)))
+            if (!sb_tok_(&cur, v, sizeof(v)) || strcmp(v, "bare") != 0 || !sb_end_(&cur))
                 return sb_fail_(err, err_len, line, "preamble is bare", NULL);
             m->preamble_bare = 1;
             seen.preamble = 1;
@@ -1054,13 +1070,21 @@ static inline void sb_put_(sb_out_* o, const char* fmt, ...) {
 }
 
 /* A float as the shortest text strtof reads back to the same value: %.9g is always exact for a
- * float; shorter forms are tried first so the manifest stays readable. */
+ * float; shorter forms are tried first so the manifest stays readable. printf and strtof both follow
+ * the process's locale, so the decimal point it wrote becomes '.' at the end (sb_float_ reads it). */
 static inline void sb_float_text(float v, char* out, size_t cap) {
+    const struct lconv* lc = localeconv();
+    const char* dp = lc != NULL && lc->decimal_point != NULL ? lc->decimal_point : ".";
+    char* at;
     int prec;
+    if (cap == 0) return;
     for (prec = 6; prec <= 9; prec++) {
         snprintf(out, cap, "%.*g", prec, (double)v);
-        if (strtof(out, NULL) == v) return;
+        if (strtof(out, NULL) == v) break;
     }
+    if (dp[0] == '\0' || strcmp(dp, ".") == 0 || (at = strstr(out, dp)) == NULL) return;
+    *at = '.';
+    memmove(at + 1, at + strlen(dp), strlen(at + strlen(dp)) + 1);
 }
 
 static inline void sb_put_axis_(sb_out_* o, const sb_scale_axis* a) {
@@ -1205,6 +1229,47 @@ static inline int sb_dep_next(const char* text, size_t len, size_t* pos, sb_dep*
         return 1;
     }
     return 0;
+}
+
+/* ---- The file list (4.9) ---------------------------------------------------------------------- */
+
+/* <key>/files: the size of every file a compile put in the bundle, one line each, "<size> <name>".
+ * The manifest is the last line, so a list that was cut short shows. deps and atime are not in it:
+ * they are written again while the bundle is used. Whoever is about to reuse a bundle (the launch
+ * policy, shaderc) checks it with sb_files_ok, so one the card has damaged is compiled again; the
+ * runners do not read it. */
+#define SB_FILES_NAME "files"
+
+/* Whether the bundle's file name has size bytes. */
+typedef int (*sb_file_check)(void* ctx, const char* name, long long size);
+
+static inline int sb_file_format(long long size, const char* name, char* out, size_t out_len) {
+    return snprintf(out, out_len, "%lld %s\n", size, name);
+}
+
+/* 1 when the list is whole and has() holds for each of its lines, in order; else 0. */
+static inline int sb_files_ok(const char* text, size_t len, sb_file_check has, void* ctx) {
+    size_t pos = 0;
+    int whole = 0;
+    if (len == 0 || text[len - 1] != '\n') return 0;
+    while (pos < len) {
+        char buf[SB_FILE_MAX + 32];
+        char tok[32];
+        const char* cur = buf;
+        long long size;
+        size_t e = pos, n;
+        while (text[e] != '\n') e++; /* the last byte is one */
+        n = e - pos;
+        if (n >= sizeof(buf) || memchr(text + pos, '\0', n) != NULL) return 0;
+        memcpy(buf, text + pos, n);
+        buf[n] = '\0';
+        pos = e + 1;
+        if (!sb_tok_(&cur, tok, sizeof(tok)) || !sb_ll_(tok, &size) || *cur != ' ' || !sb_is_bundle_file_(cur + 1, 2) ||
+            !has(ctx, cur + 1, size))
+            return 0;
+        whole = strcmp(cur + 1, "manifest") == 0;
+    }
+    return whole;
 }
 
 /* ---- The published value (4.11) --------------------------------------------------------------- */
