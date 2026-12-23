@@ -1041,6 +1041,16 @@ static const char kF2Broken[] = F2_VERTEX "void main() { FragColor = NoSuchThing
 static const char kF2Unlinked[] = F2_VERTEX "in vec4 vMissing;\nvoid main() { FragColor = vMissing; }\n#endif\n";
 /* The pixel's own position in the target being drawn. */
 static const char kF2FragCoord[] = F2_VERTEX "void main() { FragColor = vec4(gl_FragCoord.xy / 255.0, 0.0, 1.0); }\n#endif\n";
+/* The sizes a pass is told and the ones it has: SourceSize, OriginalSize, Original's texture, OutputSize,
+ * then (from column 4) Original itself. */
+static const char kF2Original[] = F2_VERTEX
+    "uniform vec4 SourceSize, OriginalSize, OutputSize;\n"
+    "uniform highp sampler2D Original;\n"
+    "void main() {\n"
+    "    int i = int(gl_FragCoord.x);\n"
+    "    vec2 v = i == 0 ? SourceSize.xy : i == 1 ? OriginalSize.xy : i == 2 ? vec2(textureSize(Original, 0)) : OutputSize.xy;\n"
+    "    FragColor = i < 4 ? vec4(v / 255.0, 0.0, 1.0) : vec4(texture(Original, vTex).rgb, 1.0);\n"
+    "}\n#endif\n";
 /* Original and the two before it, a colour each. */
 static const char kF2History2[] = F2_VERTEX
     "uniform sampler2D Original, OriginalHistory1, OriginalHistory2;\n"
@@ -2244,6 +2254,88 @@ static void test_f2_frame_shapes(const ts_gl_caps* caps) {
     if (c) ts_chain_destroy(c);
 }
 
+/* Resolution Scale and Scanline Density on the whole screen: Original's texture and the size the passes
+ * are told, on an upright panel and on one turned by 90. A pass scaled by its source keeps the whole
+ * picture's size, as on Android. */
+static void test_f2_original_sizes(const ts_gl_caps* caps) {
+    static const char kItems[] =
+        "source %s\npass 0 p0 scale=source:1,source:1 filter=nearest wrap=edge mipmap=0 format=rgba8 variants=es300\n"
+        "pass 1 p1 scale=viewport:1,viewport:1 filter=nearest wrap=edge mipmap=0 format=rgba8 variants=es300\n"
+        "bind 0 MVP mvp\nbind 0 SourceSize source-size\nbind 0 OriginalSize original-size\n"
+        "bind 0 OutputSize output-size\nbind 0 Original original\nbind 1 MVP mvp\nbind 1 Source source\n";
+    static const struct {
+        int low_res, rotation;
+        const char *res, *density;
+        int told_w, told_h, tex_w, tex_h;
+    } kRows[] = {{1, 0, NULL, NULL, 128, 96, 128, 96}, /* Just Games */
+                 {1, 0, "", "", 85, 64, 128, 96},      /* Auto: the game's frame itself, no copy */
+                 {1, 0, "", "off", 64, 48, 128, 96},
+                 {1, 0, "1/2", "", 85, 64, 64, 48},
+                 {1, 0, "1/2", "off", 64, 48, 64, 48},
+                 {1, 0, "full", "off", 128, 96, 128, 96},
+                 {0, 0, "", "", 128, 96, 128, 96},
+                 {0, 0, "1/2", "", 64, 48, 64, 48},
+                 {1, 90, NULL, NULL, 128, 96, 128, 96},
+                 {1, 90, "", "", 85, 64, 64, 48}, /* the copy a turned panel needs, smaller */
+                 {0, 90, "", "", 128, 96, 128, 96}};
+    static unsigned char pixels[128 * 96 * 4];
+    const char* text[2] = {kF2Original, kF2Copy};
+    size_t i;
+    int k;
+    /* Rows (columns on the turned panel) black and white by turns: half the size is an even grey. */
+    for (i = 0; i < sizeof(kRows) / sizeof(kRows[0]); i++) {
+        const int turned = kRows[i].rotation == 90, w = turned ? 96 : 128, h = turned ? 128 : 96;
+        char items[1024], err[512] = "";
+        gs_status st = GS_STATUS_OK;
+        ts_bundle* b;
+        ts_chain* c;
+        fbo_target t;
+        ts_frame f;
+        GLuint src;
+        int objects, x;
+        for (k = 0; k < w * h; k++) {
+            const int row = turned ? k % w : k / w;
+            memset(pixels + 4 * k, (row & 1) ? 255 : 0, 3);
+            pixels[4 * k + 3] = 255;
+        }
+        snprintf(items, sizeof(items), kItems, kRows[i].low_res ? "/g/CRT/a.slangp" : "/g/sharp.slangp");
+        b = f2_bundle(items, text, 2);
+        c = f2_chain(b, caps, &st, err, sizeof(err));
+        CHECK(c != NULL, "row %d: %s", (int)i, err);
+        ts_bundle_free(b);
+        if (c == NULL) continue;
+        src = texture_rgba(w, h, pixels);
+        CHECK(fbo_make(&t, w, h), "a %dx%d target", w, h);
+        f = frame_for(src, w, h, kRows[i].rotation, t.fbo, NULL);
+        f.res_scale = kRows[i].res;
+        f.scanline_density = kRows[i].density;
+        objects = live_objects();
+        CHECK(ts_chain_run(c, &f) == TS_RUN_OK, "row %d runs", (int)i);
+        /* Pass 0's target, and the copy where one is made: a texture and a framebuffer each. */
+        k = live_objects() - objects;
+        CHECK(k == (turned || kRows[i].tex_w != 128 ? 4 : 2), "row %d made %d objects", (int)i, k);
+        for (x = 0; x < 5; x++) {
+            const int want[4][2] = {{kRows[i].told_w, kRows[i].told_h},
+                                    {kRows[i].told_w, kRows[i].told_h},
+                                    {kRows[i].tex_w, kRows[i].tex_h},
+                                    {128, 96}};
+            unsigned char p[4];
+            /* The picture's column x in its first row: a panel turned by 90 has it in its last column. */
+            fbo_pixel(&t, turned ? w - 1 : x, turned ? x : 0, p);
+            if (x < 4)
+                CHECK(p[0] == want[x][0] && p[1] == want[x][1], "row %d, size %d: %dx%d, not %dx%d", (int)i, x, p[0], p[1],
+                      want[x][0], want[x][1]);
+            else if (kRows[i].tex_w == 64)
+                CHECK(p[0] >= 126 && p[0] <= 129, "row %d: a copy half the size averages two rows (%d)", (int)i, p[0]);
+            else
+                CHECK(p[0] == (turned ? 255 : 0), "row %d: the picture's own first row (%d)", (int)i, p[0]);
+        }
+        fbo_free(&t);
+        glDeleteTextures(1, &src);
+        ts_chain_destroy(c);
+    }
+}
+
 /* What this context must offer: Mesa's llvmpipe has all of it, and a test that did without would pass on
  * the fallbacks alone. */
 static void test_caps(const ts_gl_caps* caps) {
@@ -2310,6 +2402,7 @@ int main(void) {
     RUN(test_f2_state);
     RUN(test_f2_caps);
     RUN(test_f2_frame_shapes);
+    RUN(test_f2_original_sizes);
     RUN(test_f2_folder);
     eglMakeCurrent(s_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
     eglDestroyContext(s_dpy, s_ctx);

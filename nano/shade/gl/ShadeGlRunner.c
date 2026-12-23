@@ -784,7 +784,8 @@ static const GLfloat kQuadTex[8] = {0, 0, 1, 0, 0, 1, 1, 1};
 
 typedef struct {
     int lw, lh;               /* the logical viewport (output) */
-    int ow, oh;               /* the logical Original */
+    int ow, oh;               /* the logical Original: the whole picture */
+    scp_original original;    /* the size its texture has, and the one the passes are told */
     GLuint original_tex;      /* the picture itself, or its logical copy (or the canvas) */
     int original_is_game;     /* original_tex is the caller's texture: no mipmaps made on it */
     scp_affine original_xform; /* Original's logical pixels to original_tex's coordinates */
@@ -811,8 +812,8 @@ static GLuint sgr_input_tex_(sgr_chain* c, const sgr_run_* r, int p, sgr_in_ in,
             }
         case IN_ORIGINAL:
         original:
-            *w = r->ow;
-            *h = r->oh;
+            *w = r->original.told.w;
+            *h = r->original.told.h;
             if (!r->original_is_game) *mips = &c->original.mips[0];
             return r->original_tex;
         case IN_PASS_OUTPUT: {
@@ -842,6 +843,10 @@ static GLuint sgr_input_tex_(sgr_chain* c, const sgr_run_* r, int p, sgr_in_ in,
             if (slot < 0) goto original;
             *w = c->history[slot].w;
             *h = c->history[slot].h;
+            if (r->original.told.h != r->original.picture.h) { /* Scanline Density, for these too */
+                *w = r->original.told.w;
+                *h = r->original.told.h;
+            }
             *mips = &c->history[slot].mips[0];
             return c->history[slot].tex[0];
         }
@@ -1011,14 +1016,14 @@ static void sgr_draw_f1_(sgr_chain* c, const sgr_run_* r, const sgr_frame* f, in
             }
             case U_OUTPUT_SIZE: sgr_set_size_(s, r->sizes[p].w, r->sizes[p].h); break;
             case U_SOURCE_SIZE:
-                if (p == 0) sgr_set_size_(s, r->ow, r->oh);
+                if (p == 0) sgr_set_size_(s, r->original.told.w, r->original.told.h);
                 else sgr_set_size_(s, r->sizes[p - 1].w, r->sizes[p - 1].h);
                 break;
-            case U_ORIGINAL_SIZE: sgr_set_size_(s, r->ow, r->oh); break;
+            case U_ORIGINAL_SIZE: sgr_set_size_(s, r->original.told.w, r->original.told.h); break;
             case U_FINAL_VIEWPORT_SIZE: sgr_set_size_(s, r->lw, r->lh); break;
             case U_PASS_OUTPUT_SIZE:
             case U_PASS_FEEDBACK_SIZE: sgr_set_size_(s, r->sizes[s->index].w, r->sizes[s->index].h); break;
-            case U_HISTORY_SIZE: sgr_set_size_(s, r->ow, r->oh); break;
+            case U_HISTORY_SIZE: sgr_set_size_(s, r->original.told.w, r->original.told.h); break;
             case U_LUT_SIZE: sgr_set_size_(s, c->m->luts[s->index].width, c->m->luts[s->index].height); break;
             case U_FRAME_COUNT: sgr_set_scalar_(s, (double)scp_pass_frame_count(pass, f->frame_count)); break;
             case U_FRAME_DIRECTION: sgr_set_scalar_(s, 1.0); break;
@@ -1072,9 +1077,9 @@ static void sgr_draw_f2_(sgr_chain* c, const sgr_run_* r, const sgr_frame* f, in
             case SB_BIND_ORIGINAL_FPS: sgr_set_scalar_(s, (double)c->timing.fps); break;
             case SB_BIND_FRAME_TIME_DELTA: sgr_set_scalar_(s, (double)c->timing.delta_us); break;
             case SB_BIND_SUBFRAMES: sgr_set_scalar_(s, 1.0); break;
-            case SB_BIND_ORIGINAL_SIZE: sgr_set_size_(s, r->ow, r->oh); break;
+            case SB_BIND_ORIGINAL_SIZE: sgr_set_size_(s, r->original.told.w, r->original.told.h); break;
             case SB_BIND_SOURCE_SIZE:
-                if (p == 0) sgr_set_size_(s, r->ow, r->oh);
+                if (p == 0) sgr_set_size_(s, r->original.told.w, r->original.told.h);
                 else sgr_set_size_(s, r->sizes[p - 1].w, r->sizes[p - 1].h);
                 break;
             case SB_BIND_HISTORY_SIZE:
@@ -1144,7 +1149,7 @@ sgr_run_result sgr_chain_run(sgr_chain* c, const sgr_frame* f) {
     const sb_manifest* m = c->m;
     const int last = m->pass_count - 1;
     const int f2 = m->format >= 2;
-    int direct_final, needs_copy, i;
+    int direct_final, needs_copy, scaled, i;
     memset(&r, 0, sizeof(r));
     r.lw = f->viewport_w;
     r.lh = f->viewport_h;
@@ -1153,6 +1158,12 @@ sgr_run_result sgr_chain_run(sgr_chain* c, const sgr_frame* f) {
     if (r.lw <= 0 || r.lh <= 0 || r.ow <= 0 || r.oh <= 0 || f->target_w <= 0 || f->target_h <= 0) return SGR_RUN_GL_ERROR;
     if (f->advance && f->present_ns > 0) scp_timing_present(&c->timing, f->present_ns);
     needs_copy = f->place || (c->needs_logical_original && (!f->original_direct || m->history > 0));
+    r.original.picture.w = r.original.told.w = r.ow;
+    r.original.picture.h = r.original.told.h = r.oh;
+    if (f->res_scale != NULL && c->needs_logical_original && !f->test_overlay)
+        r.original = scp_original_plan(f->res_scale, f->scanline_density, f->low_res, r.original.picture, r.lh, needs_copy);
+    scaled = r.original.picture.w != r.ow || r.original.picture.h != r.oh;
+    if (scaled) needs_copy = 1;
     if (!f->test_overlay) {
         scp_size original, viewport;
         original.w = r.ow;
@@ -1160,7 +1171,7 @@ sgr_run_result sgr_chain_run(sgr_chain* c, const sgr_frame* f) {
         viewport.w = r.lw;
         viewport.h = r.lh;
         scp_pass_sizes(m, original, viewport, f->param_values, c->caps.max_texture_size, r.sizes);
-        c->last_bytes = scp_chain_bytes(m, &c->load, r.sizes, original, c->feedback_read, needs_copy);
+        c->last_bytes = scp_chain_bytes(m, &c->load, r.sizes, r.original.picture, c->feedback_read, needs_copy);
         if (f->budget_bytes > 0 && c->last_bytes > f->budget_bytes) return SGR_RUN_BUDGET;
     }
 
@@ -1181,23 +1192,26 @@ sgr_run_result sgr_chain_run(sgr_chain* c, const sgr_frame* f) {
     r.original_is_game = 1;
     r.original_xform = f->original_from_logical;
     if (needs_copy) {
-        const scp_affine to_logical = scp_affine_identity(); /* the copy's pixels are logical pixels */
-        if (!sgr_target_make_(c, &c->original, r.ow, r.oh, 0, SB_FMT_RGBA8, -1)) return SGR_RUN_GL_ERROR;
+        /* The copy's pixels are logical pixels, unless Resolution Scale makes it smaller. */
+        const int cw = r.original.picture.w, ch = r.original.picture.h;
+        const float kx = (float)cw / (float)r.ow, ky = (float)ch / (float)r.oh;
+        const scp_affine to_logical = scaled ? scp_affine_scale(1.0f / kx, 1.0f / ky) : scp_affine_identity();
+        if (!sgr_target_make_(c, &c->original, cw, ch, 0, SB_FMT_RGBA8, -1)) return SGR_RUN_GL_ERROR;
         if (f->place) {
-            const int x0 = (int)(f->canvas_dst[0] + 0.5f), y0 = (int)(f->canvas_dst[1] + 0.5f);
-            const int x1 = (int)(f->canvas_dst[2] + 0.5f), y1 = (int)(f->canvas_dst[3] + 0.5f);
+            const int x0 = (int)(f->canvas_dst[0] * kx + 0.5f), y0 = (int)(f->canvas_dst[1] * ky + 0.5f);
+            const int x1 = (int)(f->canvas_dst[2] * kx + 0.5f), y1 = (int)(f->canvas_dst[3] * ky + 0.5f);
             glBindFramebuffer(GL_FRAMEBUFFER, c->original.fbo[0]);
-            glViewport(0, 0, r.ow, r.oh);
+            glViewport(0, 0, cw, ch);
             glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
             glClear(GL_COLOR_BUFFER_BIT);
             if (x1 > x0 && y1 > y0) {
                 glEnable(GL_SCISSOR_TEST);
                 glScissor(x0, y0, x1 - x0, y1 - y0);
-                sgr_copy_(c, f->source_tex, f->original_from_logical, c->original.fbo[0], r.ow, r.oh, to_logical, 1, 1.0f);
+                sgr_copy_(c, f->source_tex, f->original_from_logical, c->original.fbo[0], cw, ch, to_logical, 1, 1.0f);
                 glDisable(GL_SCISSOR_TEST);
             }
         } else {
-            sgr_copy_(c, f->source_tex, f->original_from_logical, c->original.fbo[0], r.ow, r.oh, to_logical, 0, 1.0f);
+            sgr_copy_(c, f->source_tex, f->original_from_logical, c->original.fbo[0], cw, ch, to_logical, scaled, 1.0f);
         }
         c->original.mips[0] = 0;
         r.original_tex = c->original.tex[0];
@@ -1215,9 +1229,10 @@ sgr_run_result sgr_chain_run(sgr_chain* c, const sgr_frame* f) {
     if (m->history > 0 && f->advance && !f->test_overlay) {
         const int slot = scp_history_next(&c->hist);
         if (slot >= 0) {
-            if (!sgr_target_make_(c, &c->history[slot], r.ow, r.oh, 0, SB_FMT_RGBA8, -1)) return SGR_RUN_GL_ERROR;
-            sgr_copy_(c, r.original_tex, scp_affine_scale(1.0f / (float)r.ow, 1.0f / (float)r.oh), c->history[slot].fbo[0],
-                      r.ow, r.oh, scp_affine_identity(), 0, 1.0f);
+            const int hw = r.original.picture.w, hh = r.original.picture.h;
+            if (!sgr_target_make_(c, &c->history[slot], hw, hh, 0, SB_FMT_RGBA8, -1)) return SGR_RUN_GL_ERROR;
+            sgr_copy_(c, r.original_tex, scp_affine_scale(1.0f / (float)hw, 1.0f / (float)hh), c->history[slot].fbo[0],
+                      hw, hh, scp_affine_identity(), 0, 1.0f);
             c->history[slot].mips[0] = 0;
             scp_history_push(&c->hist, slot);
         }
