@@ -7,6 +7,8 @@
 # fdtoverlay, for the merge check of the RG Cube's board overlay (tests/unit/test_dtbo.py). locales,
 # for German: the shader bundles' numbers keep their '.' where the decimal point is a comma
 # (nano/test/unit/shaderc/ShadeBundle_test.cpp, linux/src/libthimsy-shade/tests/core_test.c).
+# libegl-mesa0, libgl1-mesa-dri: Mesa's software driver, on which the global shaders' GL tests draw
+# (linux/src/libthimsy-shade's check-gl).
 # zstd, unzip, xz-utils: the mods read and write the image's payloads with them (tests/e2e/modrun.py).
 set -euo pipefail
 
@@ -15,7 +17,7 @@ sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommend
   build-essential cmake pkg-config python3 util-linux busybox-static glslang-tools device-tree-compiler locales \
   zstd unzip xz-utils \
   libssl-dev zlib1g-dev libpng-dev libfreetype-dev \
-  libcurl4-openssl-dev libegl-dev libgles-dev libdrm-dev libgbm-dev \
+  libcurl4-openssl-dev libegl-dev libgles-dev libegl-mesa0 libgl1-mesa-dri libdrm-dev libgbm-dev \
   libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libswresample-dev \
   libarchive-dev libasound2-dev libfuse3-dev libpoppler-cpp-dev libgtest-dev \
   libtinyxml2-dev libjpeg-turbo8-dev libwebp-dev libgif-dev libavif-dev libdbus-1-dev \

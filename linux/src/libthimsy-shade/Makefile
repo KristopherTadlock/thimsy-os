@@ -38,7 +38,8 @@
 #
 # Same rules as thimsy-padd/Makefile: out of tree (O, default ~/.cache/thimsy/libthimsy-shade), a
 # MemAvailable floor, compilers at nice 19 under a 3 GiB address space limit, tests under a timeout.
-# GitHub runs check with every pull request (tests/run.sh cxx); the rest is by hand. Run it as
+# GitHub runs check (tests/run.sh cxx) and check-gl (a step of host-tests.yml) with every pull request;
+# the rest is by hand. Run it as
 #   nice -n 19 make -C linux/src/libthimsy-shade -j1 check
 
 O ?= $(HOME)/.cache/thimsy/libthimsy-shade

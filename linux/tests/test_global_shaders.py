@@ -17,8 +17,8 @@ C is compiled (OA-36), each on numbers that do not come from the code under test
   the runner's portable names so one file is GLSL ES 1.00 and 3.00, keeps ES 1.00's loop rules, uses
   no word either version reserves, and declares only uniforms the runner sets. When a GLSL validator
   is installed (glslangValidator on PATH), each pass is also compiled as ES 1.00 and 3.00; none is on
-  the Windows host, so that test skips, and runner_test.c (make check-gl) compiles every bundle on
-  llvmpipe once builds resume.
+  the Windows host, so that test skips, and runner_test.c (make check-gl, which GitHub runs)
+  compiles every bundle on llvmpipe.
 - Wiring: the hook's exported interposers, its dlsym table and its Makefiles agree.
 
     py -3.12 -B -I -m unittest discover -s linux/tests -t linux -p test_global_shaders.py

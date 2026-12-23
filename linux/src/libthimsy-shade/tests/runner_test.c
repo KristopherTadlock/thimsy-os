@@ -47,7 +47,7 @@
  *   a bundle for a newer GLES, an unknown bundle format, a GL error; and format 2 read from a folder.
  * - Every test must check something, leave no GL error and delete every GL object (run_test).
  *
- * Written, not yet compiled (OA-36). Run it as
+ * GitHub runs it with every pull request into linux-next (host-tests.yml). By hand:
  *   nice -n 19 make -C linux/src/libthimsy-shade -j1 check-gl
  */
 #define _POSIX_C_SOURCE 200809L
