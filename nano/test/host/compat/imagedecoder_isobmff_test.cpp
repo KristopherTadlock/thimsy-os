@@ -14,8 +14,8 @@
  * limitations under the License.
  */
 
-// HEIF and AVIF in android/imagedecoder.h (CU-IMG). Always: the meta box reader (size, format,
-// clean aperture, irot and imir, alpha, image sequences, refusals, corrupt and truncated files)
+// HEIF and AVIF in android/imagedecoder.h (CU-IMG). Always: the meta box reader (size, format, a
+// phone's photo, clean aperture, irot and imir, alpha, image sequences, refusals, corrupt and truncated files)
 // and the orientation table. When this build has libavif: AVIF decoding, with fixtures made by the
 // same libavif's AV1 encoder (skipped when it has none). When it decodes HEIF through FFmpeg
 // (compat.mk's NANOCOMPAT_WITH_HEIF_FFMPEG): HEIF decoding, single items and grids, with tiles made
@@ -33,6 +33,7 @@
 #include <string.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <initializer_list>
 #include <string>
 #include <vector>
@@ -144,9 +145,28 @@ struct Spec {
     std::vector<Ref> refs;
     bool withMeta = true;
     Bytes afterMeta;  // top-level boxes between meta and mdat (a moov)
+    // What real writers do beside the shortest form of each box:
+    bool wide = false;           // the versions with 32-bit ids and 15-bit property indexes
+    bool essential = false;      // every property marked essential
+    std::vector<uint32_t> idat;  // the ids of the items whose data is in the meta box (a phone's grid)
 };
 
+// An id or a count: 32 bits in the later versions of the boxes.
+void putId(Bytes* b, uint32_t id, bool wide) {
+    if (wide) {
+        put32(b, id);
+    } else {
+        put16(b, id);
+    }
+}
+
+bool inIdat(const Spec& s, const Item& it) {
+    return std::find(s.idat.begin(), s.idat.end(), it.id) != s.idat.end();
+}
+
 Bytes metaBox(const Spec& s, uint32_t dataStart) {
+    const bool wide = s.wide;
+    const uint8_t v1 = wide ? 1 : 0;
     Bytes hdlr;
     put32(&hdlr, 0);
     putTag(&hdlr, "pict");
@@ -155,59 +175,75 @@ Bytes metaBox(const Spec& s, uint32_t dataStart) {
     Bytes m = fullBox("hdlr", 0, 0, hdlr);
     if (s.withPrimary) {
         Bytes pitm;
-        put16(&pitm, s.primary);
-        putBytes(&m, fullBox("pitm", 0, 0, pitm));
+        putId(&pitm, s.primary, wide);
+        putBytes(&m, fullBox("pitm", v1, 0, pitm));
     }
     Bytes iinf;
-    put16(&iinf, uint32_t(s.items.size()));
+    putId(&iinf, uint32_t(s.items.size()), wide);
     for (const Item& it : s.items) {
         Bytes infe;
-        put16(&infe, it.id);
+        putId(&infe, it.id, wide);
         put16(&infe, 0);
         putTag(&infe, it.type);
         put8(&infe, 0);
-        putBytes(&iinf, fullBox("infe", 2, it.hidden ? 1 : 0, infe));
+        putBytes(&iinf, fullBox("infe", wide ? 3 : 2, it.hidden ? 1 : 0, infe));
     }
-    putBytes(&m, fullBox("iinf", 0, 0, iinf));
+    putBytes(&m, fullBox("iinf", v1, 0, iinf));
     if (!s.refs.empty()) {
         Bytes iref;
         for (const Ref& r : s.refs) {
             Bytes one;
-            put16(&one, r.from);
+            putId(&one, r.from, wide);
             put16(&one, uint32_t(r.to.size()));
-            for (uint32_t t : r.to) put16(&one, t);
+            for (uint32_t t : r.to) putId(&one, t, wide);
             putBytes(&iref, box(r.type, one));
         }
-        putBytes(&m, fullBox("iref", 0, 0, iref));
+        putBytes(&m, fullBox("iref", v1, 0, iref));
     }
     Bytes ipco;
     for (const Bytes& p : s.props) putBytes(&ipco, p);
     Bytes ipma;
     put32(&ipma, uint32_t(s.items.size()));
     for (const Item& it : s.items) {
-        put16(&ipma, it.id);
+        putId(&ipma, it.id, wide);
         put8(&ipma, uint32_t(it.props.size()));
-        for (int index : it.props) put8(&ipma, uint32_t(index));
+        for (int index : it.props) {
+            if (wide) {
+                put16(&ipma, uint32_t(index) | (s.essential ? 0x8000u : 0u));
+            } else {
+                put8(&ipma, uint32_t(index) | (s.essential ? 0x80u : 0u));
+            }
+        }
     }
     putBytes(&m, box("iprp", [&] {
                      Bytes p = box("ipco", ipco);
-                     putBytes(&p, fullBox("ipma", 0, 0, ipma));
+                     putBytes(&p, fullBox("ipma", v1, wide ? 1 : 0, ipma));
                      return p;
                  }()));
-    Bytes iloc;
+    // Version 0 knows data in the file only; 1 adds a construction method (1: in the idat box), and 2
+    // has 32-bit ids.
+    const uint8_t ilocVersion = wide ? 2 : s.idat.empty() ? 0 : 1;
+    Bytes iloc, idat;
     put8(&iloc, 0x44);  // offset_size 4, length_size 4
-    put8(&iloc, 0x00);  // base_offset_size 0
-    put16(&iloc, uint32_t(s.items.size()));
+    put8(&iloc, 0x00);  // base_offset_size 0, index_size 0
+    putId(&iloc, uint32_t(s.items.size()), wide);
     uint32_t offset = dataStart;
     for (const Item& it : s.items) {
-        put16(&iloc, it.id);
-        put16(&iloc, 0);  // data_reference_index
-        put16(&iloc, 1);  // extent_count
-        put32(&iloc, offset);
+        const bool here = inIdat(s, it);
+        putId(&iloc, it.id, wide);
+        if (ilocVersion > 0) put16(&iloc, here ? 1 : 0);  // construction_method
+        put16(&iloc, 0);                                  // data_reference_index
+        put16(&iloc, 1);                                  // extent_count
+        put32(&iloc, here ? uint32_t(idat.size()) : offset);
         put32(&iloc, uint32_t(it.data.size()));
-        offset += uint32_t(it.data.size());
+        if (here) {
+            putBytes(&idat, it.data);
+        } else {
+            offset += uint32_t(it.data.size());
+        }
     }
-    putBytes(&m, fullBox("iloc", 0, 0, iloc));
+    if (!idat.empty()) putBytes(&m, box("idat", idat));
+    putBytes(&m, fullBox("iloc", ilocVersion, 0, iloc));
     return fullBox("meta", 0, 0, m);
 }
 
@@ -218,7 +254,9 @@ Bytes build(const Spec& s) {
     for (const char* c : s.compatible) putTag(&ftyp, c);
     Bytes out = box("ftyp", ftyp);
     Bytes mdat;
-    for (const Item& it : s.items) putBytes(&mdat, it.data);
+    for (const Item& it : s.items) {
+        if (!inIdat(s, it)) putBytes(&mdat, it.data);
+    }
     if (s.withMeta) {
         const size_t metaSize = metaBox(s, 0).size();
         const uint32_t dataStart = uint32_t(out.size() + metaSize + s.afterMeta.size() + 8);
@@ -229,10 +267,11 @@ Bytes build(const Spec& s) {
     return out;
 }
 
-// A moov with one track whose tkhd (version 0) says w x h.
-Bytes moov(uint32_t w, uint32_t h) {
+// A moov with one track whose tkhd says w x h (version 1 has 64-bit times and duration).
+Bytes moov(uint32_t w, uint32_t h, uint8_t version = 0) {
     Bytes tkhd;
-    for (int i = 0; i < 5; i++) put32(&tkhd, i == 2 ? 1 : 0);  // times, track 1, reserved, duration
+    const int track = version == 1 ? 4 : 2, words = version == 1 ? 8 : 5;
+    for (int i = 0; i < words; i++) put32(&tkhd, i == track ? 1 : 0);  // times, track 1, reserved, duration
     for (int i = 0; i < 2; i++) put32(&tkhd, 0);              // reserved
     put16(&tkhd, 0);                                         // layer
     put16(&tkhd, 0);                                         // alternate group
@@ -241,7 +280,7 @@ Bytes moov(uint32_t w, uint32_t h) {
     for (uint32_t v : {0x10000u, 0u, 0u, 0u, 0x10000u, 0u, 0u, 0u, 0x40000000u}) put32(&tkhd, v);
     put32(&tkhd, w << 16);
     put32(&tkhd, h << 16);
-    return box("moov", box("trak", fullBox("tkhd", 0, 3, tkhd)));
+    return box("moov", box("trak", fullBox("tkhd", version, 3, tkhd)));
 }
 
 // An AVIF still: one av01 item with the given extra properties after its ispe and av1C.
@@ -257,6 +296,33 @@ Bytes avifStill(uint32_t w, uint32_t h, const std::vector<Bytes>& extra) {
     }
     s.items = {it};
     return build(s);
+}
+
+// A portrait 12 megapixel photo laid out as an iPhone's: 48 tiles, their grid (its description in the
+// meta box) turned by irot, a thumbnail, the HDR gain map as an auxiliary picture and the Exif data.
+Spec phonePhoto(bool wide) {
+    const uint32_t first = wide ? 0x10001 : 1;  // the ids start past 16 bits
+    const uint32_t grid = first + 48;
+    Spec s;
+    s.compatible = {"mif1", "MiHE", "MiPr", "miaf", "MiHB", "heic"};
+    s.wide = wide;
+    s.essential = true;
+    s.primary = grid;
+    s.idat = {grid};
+    s.props = {box("hvcC", Bytes(23, 0)), ispe(512, 512), ispe(4032, 3024), irot(3), ispe(320, 240), ispe(2016, 1512),
+               auxC("urn:com:apple:photo:2020:aux:hdrgainmap")};
+    Ref tiles{"dimg", grid, {}};
+    for (uint32_t i = 0; i < 48; i++) {
+        s.items.push_back(Item{first + i, "hvc1", {1, 2}, Bytes{0}, true});
+        tiles.to.push_back(first + i);
+    }
+    // 6 rows of 8 tiles, 4032 x 3024.
+    s.items.push_back(Item{grid, "grid", {3, 4}, Bytes{0, 0, 5, 7, 0x0F, 0xC0, 0x0B, 0xD0}, false});
+    s.items.push_back(Item{grid + 1, "hvc1", {1, 5, 4}, Bytes{0}, true});
+    s.items.push_back(Item{grid + 2, "hvc1", {1, 6, 4, 7}, Bytes{0}, true});
+    s.items.push_back(Item{grid + 3, "Exif", {}, Bytes{0, 0, 0, 0}, true});
+    s.refs = {tiles, Ref{"thmb", grid + 1, {grid}}, Ref{"auxl", grid + 2, {grid}}, Ref{"cdsc", grid + 3, {grid}}};
+    return s;
 }
 
 HeaderResult header(const Bytes& b, Header* h) { return nanocompat::img::readHeader(b.data(), b.size(), h); }
@@ -350,6 +416,39 @@ TEST(IsobmffHeader, HeicStillAndGrid) {
     for (size_t i = 1; i < g.items.size(); i++) g.items[i].type = "av01";
     ASSERT_TRUE(header(build(g), &gh) == HeaderResult::Ok);
     EXPECT_TRUE(gh.format == Format::Avif);
+
+    // And so is an overlay of them.
+    g.items[0].type = "iovl";
+    gh = Header();
+    ASSERT_TRUE(header(build(g), &gh) == HeaderResult::Ok);
+    EXPECT_TRUE(gh.format == Format::Avif);
+}
+
+TEST(IsobmffHeader, APhonesPhoto) {
+    for (bool wide : {false, true}) {
+        SCOPED_TRACE(wide ? "32-bit ids" : "16-bit ids");
+        const Bytes f = build(phonePhoto(wide));
+        Header h;
+        ASSERT_TRUE(header(f, &h) == HeaderResult::Ok);
+        EXPECT_TRUE(h.format == Format::Heif);
+        EXPECT_EQ(h.storedWidth, 4032);
+        EXPECT_EQ(h.storedHeight, 3024);
+        EXPECT_EQ(h.orientation, 6);
+        EXPECT_EQ(h.width, 3024);
+        EXPECT_EQ(h.height, 4032);
+        EXPECT_EQ(h.cropWidth, 0);
+        EXPECT_FALSE(h.hasAlpha);
+        EXPECT_FALSE(h.animated);
+        // Damaged anywhere, it is read or refused, never read past its end (the sanitizers watch).
+        for (size_t i = 0; i < f.size(); i++) {
+            Bytes g = f;
+            g[i] ^= 0xFF;
+            if (header(g, &h) == HeaderResult::Ok) {
+                EXPECT_GT(h.width, 0);
+                EXPECT_GT(h.height, 0);
+            }
+        }
+    }
 }
 
 TEST(IsobmffHeader, OrientationTable) {
@@ -499,6 +598,12 @@ TEST(IsobmffHeader, AvifSequences) {
     EXPECT_TRUE(h.animated);
     EXPECT_EQ(h.width, 32);
     EXPECT_EQ(h.height, 24);
+    // The same from a writer of 64-bit times.
+    s.afterMeta = moov(32, 24, 1);
+    h = Header();
+    ASSERT_TRUE(header(build(s), &h) == HeaderResult::Ok);
+    EXPECT_EQ(h.width, 32);
+    EXPECT_EQ(h.height, 24);
     // An AVIF with no track is still; a HEIF image sequence with no still image is unsupported
     // (its frames would need the track; DECISIONS.md CU-IMG).
     EXPECT_TRUE(header(avifStill(8, 8, {}), &h) == HeaderResult::Ok);
@@ -576,10 +681,27 @@ TEST(IsobmffHeader, CorruptAndTruncatedFilesAreSafe) {
             }
         }
     }
-    for (size_t n = 1; n < f.size(); n++) {
+    // Cut anywhere before the end of the meta box there is no header yet; from there on it is whole.
+    auto boxSize = [&f](size_t at) {
+        return (size_t(f[at]) << 24) | (size_t(f[at + 1]) << 16) | (size_t(f[at + 2]) << 8) | f[at + 3];
+    };
+    const size_t metaAt = boxSize(0), metaEnd = metaAt + boxSize(metaAt);
+    ASSERT_LT(metaEnd, f.size());
+    for (size_t n = 12; n < f.size(); n++) {
+        SCOPED_TRACE("the first " + std::to_string(n) + " bytes");
         Header h;
         const HeaderResult r = nanocompat::img::readHeader(f.data(), n, &h);
-        EXPECT_TRUE(r != HeaderResult::Unsupported || n < 12);
+        if (n == metaAt) {
+            EXPECT_TRUE(r == HeaderResult::Invalid);  // whole boxes, and no picture among them
+        } else if (n < metaEnd) {
+            EXPECT_TRUE(r == HeaderResult::Incomplete);
+        } else {
+            ASSERT_TRUE(r == HeaderResult::Ok);
+            // 20 x 10 of it, turned.
+            EXPECT_EQ(h.width, 10);
+            EXPECT_EQ(h.height, 20);
+            EXPECT_TRUE(h.hasAlpha);
+        }
     }
 }
 
@@ -854,6 +976,34 @@ TEST(AvifDecode, TruncatedIsNotASuccess) {
         AImageDecoder_delete(dec);
     }
 }
+
+// A damaged header over a real picture: what it says of size, aperture and turn no longer fits what the
+// decoder gives. Decoded or refused, nothing is read or written outside the pictures (the sanitizers watch).
+TEST(AvifDecode, DamagedHeadersAreSafe) {
+    if (!nanocompat::img::libraryAvailable(Format::Avif)) GTEST_SKIP();
+    const Bytes f = encodeAvif({halves(32, 16, kRed, kBlue, 255, 128)}, 32, 16, true, 1);
+    if (f.empty()) GTEST_SKIP();
+    const size_t boxes = std::string(f.begin(), f.end()).find("mdat");
+    ASSERT_NE(boxes, std::string::npos);
+    int decoded = 0;
+    for (size_t i = 0; i < boxes; i++) {
+        for (uint8_t x : {uint8_t(0xFF), uint8_t(0x01)}) {
+            Bytes g = f;
+            g[i] ^= x;
+            AImageDecoder* dec = nullptr;
+            if (AImageDecoder_createFromBuffer(g.data(), g.size(), &dec) != ANDROID_IMAGE_DECODER_SUCCESS) continue;
+            const AImageDecoderHeaderInfo* info = AImageDecoder_getHeaderInfo(dec);
+            const int64_t pixels = int64_t(AImageDecoderHeaderInfo_getWidth(info)) *
+                                   int64_t(AImageDecoderHeaderInfo_getHeight(info));
+            std::vector<uint8_t> px;
+            int w = 0, h = 0;
+            // A size of many megabytes would only take time.
+            if (pixels <= 65536 && decodeAll(dec, &px, &w, &h) == ANDROID_IMAGE_DECODER_SUCCESS) decoded++;
+            AImageDecoder_delete(dec);
+        }
+    }
+    EXPECT_GT(decoded, 0);  // some bytes say nothing about the picture
+}
 #endif  // TEST_HAVE_AVIF_API
 
 #if defined(TEST_HAVE_HEVC_API)
@@ -1002,9 +1152,12 @@ Bytes heicSingle(const Hevc& hevc, const std::vector<Bytes>& extra) {
     return build(s);
 }
 
-// A HEIC 2 x 2 grid of 64 x 64 tiles (red, green / blue, white) cut to 120 x 100.
-Bytes heicGrid(const Hevc tiles[4], const std::vector<Bytes>& extra) {
+// A HEIC 2 x 2 grid of 64 x 64 tiles (red, green / blue, white) cut to 120 x 100. likeAPhone:
+// the grid's description is in the meta box, and the properties are marked essential.
+Bytes heicGrid(const Hevc tiles[4], const std::vector<Bytes>& extra, bool likeAPhone) {
     Spec s;
+    s.essential = likeAPhone;
+    if (likeAPhone) s.idat = {1};
     s.props = {ispe(120, 100), ispe(64, 64)};
     Item grid{1, "grid", {1}, Bytes{0, 0, 1, 1, 0, 120, 0, 100}, false};
     for (const Bytes& p : extra) {
@@ -1071,7 +1224,7 @@ TEST(HeifDecode, GridStitchedAndCut) {
     for (int i = 0; i < 4; i++) {
         if (!encodeHevc(64, 64, colours[i].y, colours[i].cb, colours[i].cr, &tiles[i])) GTEST_SKIP();
     }
-    const Bytes f = heicGrid(tiles, {});
+    const Bytes f = heicGrid(tiles, {}, false);
     AImageDecoder* dec = nullptr;
     ASSERT_EQ(AImageDecoder_createFromBuffer(f.data(), f.size(), &dec), ANDROID_IMAGE_DECODER_SUCCESS);
     std::vector<uint8_t> px;
@@ -1091,9 +1244,9 @@ TEST(HeifDecode, GridStitchedAndCut) {
     EXPECT_TRUE(near(px, w, 26, 21, kWhite, kFlat)) << pixelText(px, w, 26, 21);
     AImageDecoder_delete(dec);
 
-    // The same grid turned a quarter anti-clockwise: 100 x 120, the top-right tile (green) now at
-    // the top left.
-    const Bytes turned = heicGrid(tiles, {irot(1)});
+    // The same grid, written as a phone does and turned a quarter anti-clockwise: 100 x 120, the
+    // top-right tile (green) now at the top left.
+    const Bytes turned = heicGrid(tiles, {irot(1)}, true);
     ASSERT_EQ(AImageDecoder_createFromBuffer(turned.data(), turned.size(), &dec), ANDROID_IMAGE_DECODER_SUCCESS);
     ASSERT_EQ(decodeAll(dec, &px, &w, &h), ANDROID_IMAGE_DECODER_SUCCESS);
     EXPECT_EQ(w, 100);
