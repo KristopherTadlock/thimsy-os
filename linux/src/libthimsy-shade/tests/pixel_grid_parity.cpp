@@ -16,8 +16,11 @@
 // Two copies that agree may both be wrong. Android's own tests of the reference
 // (ThimsyPixelGrid_test.cpp) run on GitHub in tests/unit/test_thimsy_pixel_grid.py; where a case here
 // pushes the same frames as one of them, what that test expects is expected of the port too
-// (expectGrid), so a change made to both copies cannot leave both without a lock here unseen. Every
-// other case prints what it reached ("[ reached  ]").
+// (expectGrid), so a change made to both copies cannot leave both without a lock here unseen. The
+// other cases whose locks are the picture's own grid are held to that grid and to the frame they
+// locked on when this was written (expectPicture). A case that reaches no lock, or a wrong one, says
+// so in a comment and only prints what it reached ("[ reached  ]", as every case does): a wrong
+// result is not an expectation.
 //
 // The Makefile (make check) extracts ThimsyPixelGrid.h, ThimsyPixelGrid.cpp and
 // ThimsyPixelGrid_test.cpp from the Thimsy patch series (patches/thimsy/series), turns the Android
@@ -423,7 +426,7 @@ struct Pair {
     }
 };
 
-// The port's lock is on the grid Android's own test of the same frames expects.
+// The port's lock is on this grid.
 void expectGrid(const pg_axis_lock& l, int n, double s, double origin, const std::string& where,
                 double originTolerance = 0.05) {
     EXPECT_TRUE(l.locked && l.grid.n == n && std::abs(l.grid.s - s) <= 1e-3 &&
@@ -440,6 +443,16 @@ void expectLockedBy(const Pair& p, int frame) {
 // Both of the port's locks are nw x nh pixels.
 bool locksAre(const Pair& p, int nw, int nh) {
     return p.c->x.lock.locked && p.c->x.lock.grid.n == nw && p.c->y.lock.locked && p.c->y.lock.grid.n == nh;
+}
+
+// Both of the port's locks are on the grid of a picture of nw x nh pixels drawn at vx, vy, vw x vh, and
+// were made by frame `by`.
+void expectPicture(const Pair& p, int nw, int nh, double vx, double vy, double vw, double vh, int by,
+                   double originTolerance = 0.05) {
+    if (p.diverged) return;
+    expectLockedBy(p, by);
+    expectGrid(p.c->x.lock, nw, vw / nw, vx, p.last + " x", originTolerance);
+    expectGrid(p.c->y.lock, nh, vh / nh, vy, p.last + " y", originTolerance);
 }
 
 // Pushes `count` frames of a game, each `repeat` times (30 and 20 fps games), from `seed`.
@@ -462,12 +475,31 @@ TEST(PixelGridParity, EveryScaleAndMethod) {
     };
     const Size2 sizes[] = {{320, 240}, {256, 224}, {320, 224}, {384, 224}, {160, 144},
                             {240, 160}, {90, 68},   {450, 338}, {640, 480}, {512, 448}};
-    for (Scale m : {Scale::Bilinear, Scale::Nearest, Scale::Sharp, Scale::SharpSmooth, Scale::Prescale}) {
-        for (const Size2& n : sizes) {
+    // The frame both axes were locked on the picture's grid by, size by size. kRows: only the rows
+    // lock. kOpen: 90x68 prescaled locks neither axis, and three cases lock a wrong grid (WrongGrids).
+    const int kRows = -1, kOpen = 0;
+    struct Method {
+        Scale scale;
+        int by[10];
+    };
+    const Method methods[] = {
+            {Scale::Bilinear, {2, 2, 2, 2, 2, 2, kRows, 2, 2, 3}},
+            {Scale::Nearest, {2, 2, 2, 2, 2, 2, 2, 2, 2, 2}},
+            {Scale::Sharp, {2, 2, 2, 5, 2, 2, 2, kRows, 3, 3}},
+            {Scale::SharpSmooth, {2, 2, 2, kOpen, 2, 2, 2, 3, 2, 3}},
+            {Scale::Prescale, {3, 3, 3, 3, kOpen, kOpen, kOpen, 3, 2, 2}},
+    };
+    for (const Method& method : methods) {
+        const Scale m = method.scale;
+        for (int k = 0; k < 10; k++) {
+            const Size2& n = sizes[k];
+            const int by = method.by[k];
             Pair pair;
             int64_t now = 0;
             const std::string label = std::string(name(m)) + " " + std::to_string(n.w) + "x" + std::to_string(n.h);
-            run(pair, game(n.w, n.h, m), 100 + n.w, 6, 1, &now, label);
+            if (!run(pair, game(n.w, n.h, m), 100 + n.w, 6, 1, &now, label)) continue;
+            if (by > 0) expectPicture(pair, n.w, n.h, 0, 90, 720, 540, by);
+            if (by == kRows) expectGrid(pair.c->y.lock, n.h, 540.0 / n.h, 90.0, label + " y");
         }
     }
 }
@@ -479,15 +511,20 @@ TEST(PixelGridParity, ContentKinds) {
         Pair a;
         int64_t now = 0;
         run(a, g, 300, 5, 1, &now, "text");
+        expectPicture(a, 320, 240, 0, 90, 720, 540, 2);
         g.art = gradientArt;
         Pair b;
         now = 0;
         run(b, g, 400, 5, 1, &now, "gradient");
+        expectPicture(b, 320, 240, 0, 90, 720, 540, 2);
         Game blocky = game(320, 240, m);
         blocky.block = 2;
         Pair c;
         now = 0;
         run(c, blocky, 500, 5, 1, &now, "blocky");
+        // Blocks of 2x2 pixels look like a picture of 160x120 (as in Android's
+        // BlockyFramesReportTheirApparentGrid); bilinear ones reach no lock.
+        if (m == Scale::Nearest) expectPicture(c, 160, 120, 0, 90, 720, 540, 2);
     }
 }
 
@@ -496,23 +533,31 @@ TEST(PixelGridParity, RepeatedFrames) {
         Pair pair;
         int64_t now = 0;
         run(pair, game(256, 224, Scale::Bilinear), 600, 6, repeat, &now, "repeat " + std::to_string(repeat));
+        expectPicture(pair, 256, 224, 0, 90, 720, 540, 2);
     }
     // A static screen: one frame shown many times.
     Pair still;
     int64_t now = 0;
     run(still, game(320, 240, Scale::Nearest), 650, 1, 8, &now, "still");
+    expectPicture(still, 320, 240, 0, 90, 720, 540, 2);
 }
 
 TEST(PixelGridParity, PicturesThatMoveOrChange) {
     Pair pair;
     int64_t now = 0;
     run(pair, game(320, 240, Scale::Bilinear), 700, 5, 1, &now, "4:3");
+    expectPicture(pair, 320, 240, 0, 90, 720, 540, 2);
     run(pair, game(320, 240, Scale::Bilinear, 640, 480), 720, 5, 1, &now, "shrunk");
+    expectPicture(pair, 320, 240, 40, 120, 640, 480, 2);
     run(pair, game(256, 224, Scale::Bilinear, 640, 560), 740, 5, 1, &now, "new spacing");
+    expectPicture(pair, 256, 224, 40, 80, 640, 560, 2, 0.1);
     run(pair, game(640, 480, Scale::Bilinear), 760, 5, 1, &now, "high resolution");
+    expectPicture(pair, 640, 480, 0, 90, 720, 540, 2);
     run(pair, game(320, 240, Scale::Nearest), 780, 5, 1, &now, "back to nearest");
+    expectPicture(pair, 320, 240, 0, 90, 720, 540, 2);
     pair.reset();
     run(pair, game(320, 240, Scale::Sharp), 800, 4, 1, &now, "after reset");
+    expectPicture(pair, 320, 240, 0, 90, 720, 540, 2);
 }
 
 TEST(PixelGridParity, NoGrid) {
@@ -548,6 +593,8 @@ TEST(PixelGridParity, NoGrid) {
     }
     now += kFrameNs;
     pair.push(blank(720, 720), now, "empty");
+    // The rows end on 299 of 1.8, not 240 of 2.25: WrongGrids has the case at length.
+    if (!pair.diverged) expectGrid(pair.c->x.lock, 320, 2.25, 0.0, "empty x");
     // Noise and a full-screen menu from the first frame (PhotosAndNoiseNeverLock, FullScreenMenuDoesNotLock).
     for (bool menu : {false, true}) {
         Pair fresh;
@@ -575,6 +622,7 @@ TEST(PixelGridParity, ColouredBarsAndSoftRows) {
         now += kFrameNs;
         if (!pair.push(f, now, "coloured bars " + std::to_string(i))) break;
     }
+    expectPicture(pair, 256, 224, 40, 90, 640, 540, 2, 0.1);
     Pair soft;
     now = 0;
     const Game sonic = game(320, 224, Scale::Sharp);
@@ -582,6 +630,7 @@ TEST(PixelGridParity, ColouredBarsAndSoftRows) {
         now += kFrameNs;
         if (!soft.push(blurRows(sonic.frame(1100 + i), 0.04), now, "soft rows " + std::to_string(i))) break;
     }
+    expectPicture(soft, 320, 224, 0, 90, 720, 540, 3);
     Pair softer;
     now = 0;
     const Game bil = game(256, 224, Scale::Bilinear);
@@ -589,6 +638,7 @@ TEST(PixelGridParity, ColouredBarsAndSoftRows) {
         now += kFrameNs;
         if (!softer.push(blurColumns(bil.frame(1200 + i), 0.08), now, "soft columns " + std::to_string(i))) break;
     }
+    expectPicture(softer, 256, 224, 0, 90, 720, 540, 2);
 }
 
 // (Expected as in Android's BobNeverLocksVertically and BobOnATurnedBufferWatchesTexelX.)
@@ -616,6 +666,7 @@ TEST(PixelGridParity, BobAndTurnedBuffers) {
         EXPECT_FALSE(pair.c->y.lock.bob) << "at the hold's end";
     now = until;
     run(pair, progressive, 2200, 4, 1, &now, "after the hold");
+    expectPicture(pair, 320, 240, 0, 90, 720, 540, 24);
 
     Pair turned;
     turned.turned(true);
@@ -630,6 +681,7 @@ TEST(PixelGridParity, BobAndTurnedBuffers) {
             << "after 16 turned fields";
     turned.turned(false);
     run(turned, progressive, 2400, 4, 1, &now, "turned back");
+    expectPicture(turned, 320, 240, 0, 90, 720, 540, 18);
 }
 
 // --- Grids under 1.5 texels per pixel (nano-144 3ba12d96) ----------------------------------------
@@ -652,7 +704,11 @@ TEST(PixelGridParity, FineGrids) {
                 now += kFrameNs;
                 if (!pair.push(f, now, label + " frame " + std::to_string(i))) break;
             }
-            if (pair.diverged || n.h == 224) continue;  // (512x224 isn't among Android's cases)
+            if (n.h == 224) {  // (512x224 isn't among Android's cases)
+                expectPicture(pair, 512, 224, 0, 90, 720, 540, m == Scale::Bilinear ? 3 : 2);
+                continue;
+            }
+            if (pair.diverged) continue;
             // Android's FineGridsLock.
             expectLockedBy(pair, 3);
             expectGrid(pair.firstX, n.w, 720.0 / n.w, 0.0, label + " x");
@@ -710,6 +766,7 @@ TEST(PixelGridParity, SmoothContentAndFineHolds) {
         if (!hold.push(f, now, "fine change " + std::to_string(i))) return;
     }
     EXPECT_TRUE(hold.c->x.lock.locked && hold.c->x.lock.grid.n == 640) << describe(hold.c->x.lock);
+    expectPicture(hold, 640, 448, 0, 90, 720, 540, 3);
     // A coarse game with the lines only when asked: it stops asking once locked (RawLinesOnlyWhenWanted).
     Pair coarse;
     coarse.onlyAsked = true;
@@ -718,6 +775,7 @@ TEST(PixelGridParity, SmoothContentAndFineHolds) {
     if (!run(coarse, g, 7000, 6, 1, &now, "coarse asked")) return;
     EXPECT_TRUE(coarse.c->x.lock.locked && coarse.c->y.lock.locked) << "coarse asked";
     run(coarse, g, 7006, 6, 1, &now, "coarse asked, locked");
+    expectPicture(coarse, 320, 224, 0, 90, 720, 540, 2);
 }
 
 // Pass A's readback is RGBA halves, which each copy unpacks itself: the only way profiles reach either
@@ -731,6 +789,7 @@ TEST(PixelGridParity, ReadBackThroughHalves) {
         if (!run(pair, game(320, 224, m), 8320, 3, 1, &now, label)) continue;
         // Android's LocksThroughHalfPrecisionProfiles.
         EXPECT_TRUE(pair.c->x.lock.locked) << label;
+        expectPicture(pair, 320, 224, 0, 90, 720, 540, 2);
     }
     // A fine grid, whose raw lines come through the halves too, and only when asked for.
     Pair fine;
@@ -738,6 +797,7 @@ TEST(PixelGridParity, ReadBackThroughHalves) {
     fine.onlyAsked = true;
     int64_t now = 0;
     run(fine, game(512, 448, Scale::Bilinear), 7200, 8, 1, &now, "halves, fine");
+    expectPicture(fine, 512, 448, 0, 90, 720, 540, 3);
 }
 
 // Every kind of half, infinite, not a number and negative ones too, in every place of a small readback
@@ -853,6 +913,8 @@ TEST(PixelGridParity, LongAxes) {
             now += kFrameNs;
             if (!pair.push(f, now, label + " frame " + std::to_string(i))) break;
         }
+        // The two at 4/3 lock 2 instead: WrongGrids.
+        if (c.nw == 1024) expectPicture(pair, c.nw, c.nh, 0, 0, c.fw, 64, 2);
     }
 }
 
@@ -901,6 +963,72 @@ TEST(PixelGridParity, SharpGrids) {
     EXPECT_GT(sharp, 0);
 }
 
+// Pictures both copies lock on a grid that isn't theirs, and keep it: 60 frames each (12 different ones,
+// shown in turn), so the "[ reached  ]" lines show that the lock lasts. The labels give the picture's
+// own grid; nothing is expected of the locks until the detector is put right in both copies. What it
+// reached when this was written, and why:
+//  - 4/3 texels per pixel (the PSP's 480x272 across a 640x480 screen, 540 lines on 720) locks 2.0:
+//    the detail alternates between columns enough for pair_coherence, and nothing checks a bilinear 2.0.
+//  - 384 across 720 with a smoothstep ramp locks 336 of 2.1429, the alias of its 1.875.
+//  - 160x144 and 240x160 prescaled twice lock rows of 1.3636 and 1.4211, the aliases of 3.75 and 3.375.
+//  - a menu that is up while a bilinear game locks gives 1.8, the alias of 2.25, which then outlasts it.
+TEST(PixelGridParity, WrongGrids) {
+    struct Case {
+        const char* label;
+        int fw, fh, nw, nh;
+        double vx, vy, vw, vh;
+        uint32_t seed;
+        std::vector<Scale> scales;
+    };
+    const std::vector<Scale> all{Scale::Bilinear, Scale::Nearest, Scale::Sharp, Scale::SharpSmooth, Scale::Prescale};
+    const double pspRows = 272 * 640.0 / 480;
+    const std::vector<Case> cases{
+            {"PSP on 640x480, true grid 480x272 of 1.3333 at 0 and 58.67", 640, 480, 480, 272, 0,
+             (480 - pspRows) / 2, 640, pspRows, 9600, all},
+            {"540 lines on 720, true grid 540x540 of 1.3333 at 0", 720, 720, 540, 540, 0, 0, 720, 720, 9700, all},
+            {"384 across 720, true grid 384x224 of 1.875 and 2.4107 at 0 and 90", 720, 720, 384, 224, 0, 90, 720,
+             540, 9800, {Scale::SharpSmooth}},
+            {"160x144, true grid of 4.5 and 3.75 at 0 and 90", 720, 720, 160, 144, 0, 90, 720, 540, 9820,
+             {Scale::Prescale}},
+            {"240x160, true grid of 3 and 3.375 at 0 and 90", 720, 720, 240, 160, 0, 90, 720, 540, 9840,
+             {Scale::Prescale}},
+    };
+    const int kinds = 12;
+    for (const Case& c : cases) {
+        for (Scale m : c.scales) {
+            std::vector<Frame> shown;
+            for (int i = 0; i < kinds; i++) {
+                shown.push_back(blank(c.fw, c.fh));
+                draw(shown.back(), pixelArt(c.nw, c.nh, c.seed + i), m, c.vx, c.vy, c.vw, c.vh);
+            }
+            Pair pair;
+            int64_t now = 0;
+            runFrames(pair, [&](int i) { return shown[i % kinds]; }, 60, &now,
+                      std::string("wrong grid? ") + name(m) + " " + c.label);
+        }
+    }
+
+    // A full-screen menu, then a 320x240 bilinear game with a small menu over it, then the game alone.
+    const Game g = game(320, 240, Scale::Bilinear);
+    std::vector<Frame> under, alone;
+    for (int i = 0; i < kinds; i++) {
+        under.push_back(g.frame(9870 + i));
+        drawMenu(under.back(), 9890 + i, 200, 300, 240, 96);
+        alone.push_back(g.frame(9920 + i));
+    }
+    Pair pair;
+    int64_t now = 0;
+    const auto menu = [](int i) {
+        Frame f = blank(720, 720);
+        drawMenu(f, 9860 + i, 0, 0, 720, 720);
+        return f;
+    };
+    if (!runFrames(pair, menu, 4, &now, "wrong grid? full-screen menu")) return;
+    if (!runFrames(pair, [&](int i) { return under[i % kinds]; }, 20, &now, "wrong grid? game under a menu")) return;
+    runFrames(pair, [&](int i) { return alone[i % kinds]; }, 60, &now,
+              "wrong grid? game after a menu, true grid 320x240 of 2.25 at 0 and 90");
+}
+
 // A picture doubled with nearest, then bilinear (Android's DoubledThenBilinearLocksTheArtOrTheInternal
 // Grid): the fractions of the coarse stage's phased grids, and the art-grid check.
 TEST(PixelGridParity, DoubledPicturesAndFractions) {
@@ -941,6 +1069,8 @@ TEST(PixelGridParity, DoubledPicturesAndFractions) {
         int64_t now = 0;
         runFrames(pair, [&](int i) { return blurColumns(blurRows(soft.frame(9100 + nw + i), 0.1), 0.1); }, 4, &now,
                   "soft sharp " + std::to_string(nw));
+        // Neither axis locks at 320; at 256 the columns do.
+        if (nw == 256 && !pair.diverged) expectGrid(pair.c->x.lock, 256, 720.0 / 256, 0.0, "soft sharp 256 x");
     }
 }
 
@@ -965,6 +1095,7 @@ TEST(PixelGridParity, GridsInsideAWiderUnion) {
         const std::string label = std::string("coarse in the union ") + name(m);
         if (!runFrames(pair, [&](int i) { return g.frame(8600 + i); }, 6, &now, label)) continue;
         if (m == Scale::Bilinear) expectGrid(pair.c->y.lock, 200, 2.25, 135.0, label, 0.1);
+        expectPicture(pair, 256, 200, 0, 135, 720, 450, 15, 0.2);
     }
     for (double vy : {108.0, 112.5}) {
         Pair pair;
@@ -991,6 +1122,7 @@ TEST(PixelGridParity, GridsInsideAWiderUnion) {
             EXPECT_EQ(pair.c->y.lock.grid.type, PG_BILINEAR) << label;
         }
         runFrames(pair, [&](int i) { return ps1(20 + i); }, 4, &now, label + ", on");
+        expectPicture(pair, 512, 448, 0, vy, 720, 504, asAndroid ? 21 : 22);
     }
     // An overlay icon outside the picture, above it (ARMSX2's pause icon): a detached island, left out
     // of the span off the centre (withoutOverlay); icons above and below keep the content centred, and
@@ -1005,6 +1137,9 @@ TEST(PixelGridParity, GridsInsideAWiderUnion) {
             if (both && i >= 6) drawMenu(f, 8780 + i, 640, 640, 40, 40);
             return f;
         }, 12, &now, both ? "icons above and below" : "icon above");
+        // (Icons above and below cost the columns their lock.)
+        if (!both) expectPicture(icon, 512, 448, 0, 108, 720, 504, 3);
+        if (both && !icon.diverged) expectGrid(icon.c->y.lock, 448, 1.125, 108.0, "icons above and below y");
     }
     // Icons above and below from the first frame, so the span the fine lock was made on holds them;
     // once they go the content is inside that span at both ends, a move after snapBackNs (the clock
@@ -1021,6 +1156,7 @@ TEST(PixelGridParity, GridsInsideAWiderUnion) {
         now += i == 10 ? 1100000000 : kFrameNs;
         if (!icons.push(f, now, "icons from the start frame " + std::to_string(i))) break;
     }
+    expectPicture(icons, 512, 448, 0, 108, 720, 504, 13);
 }
 
 // On-screen notifications (Android's toast tests): in the bar (withoutOverlay leaves it out), over the
@@ -1140,14 +1276,14 @@ TEST(PixelGridParity, LockReachPastTheEnds) {
     Pair pair;
     int64_t now = 0;
     if (!run(pair, g, 1700, 3, 1, &now, "reach locks")) return;
-    const bool lockedY = pair.c->y.lock.locked && pair.c->y.lock.grid.n == 120;
+    expectPicture(pair, 160, 120, 0, 90, 720, 540, 2);
     for (int past : {2, 3}) {
         Frame f = g.frame(1710 + past);
         for (int y = 630; y < 630 + past; y++)
             for (int x = 0; x < 720; x++) f.set(x, y, Rgb{f.get(x, 629, 0), f.get(x, 629, 1), f.get(x, 629, 2)});
         now += kFrameNs;
         if (!pair.push(f, now, "reach past by " + std::to_string(past))) return;
-        if (lockedY) EXPECT_EQ(pair.c->y.span_changes, past == 2 ? 0 : 1) << past << " texels past the end";
+        EXPECT_EQ(pair.c->y.span_changes, past == 2 ? 0 : 1) << past << " texels past the end";
     }
 }
 
