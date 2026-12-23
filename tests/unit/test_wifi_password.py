@@ -164,9 +164,13 @@ class WifiPassword(util.TestCase):
 
     def test_back_and_cancel_stay_while_it_connects(self):
         ps3 = self.src("NanoMenuPS3Menu.cpp")
-        self.assertIn('ps3DlgHint(cancelCX, false, "Cancel", hintY, S, ap);   // connecting: Back only', ps3)
+        footer = body(ps3, "void NanoMenu::renderNetWizard() {").split("// ---- footer hints ----")[1]
+        waiting = footer.split("(mPs3WizId == WS_SAVE && wizSavePending())) {")[1].split("} else if")[0]   # connecting: Back only
+        self.assertIn('false, "Cancel", hintY', waiting)
+        self.assertNotIn("BTN_SOUTH", waiting)
         self.assertIn('(d.kind == WK_PROGRESS || (id == WS_SAVE && wizSavePending())) ? nullptr : "OK"', ps3)
-        self.assertIn('if (d.kind != WK_PROGRESS && !(id == WS_SAVE && wizSavePending())) legend(0, "OK"', ps3)
+        self.assertIn("okPill = d.kind != WK_PROGRESS && !(id == WS_SAVE && wizSavePending())", ps3)
+        self.assertIn('if (okPill) legend(0, "OK"', ps3)
         # Back skips a Save page that ended joined, so Manage > Connect then Back from the
         # connection-test prompt does not connect again.
         self.assertIn("const bool joinedSave = prev == WS_SAVE && mPs3WizId != WS_SAVE", ps3)
