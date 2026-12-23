@@ -27,17 +27,6 @@
 
 #include "platform/seams/Window.h"
 
-#ifndef EGL_CONTEXT_LOST
-#define EGL_CONTEXT_LOST 0x300E
-#endif
-
-nanoapp::Shown nanoapp::swapFrame(EGLDisplay display, EGLSurface surface) {
-    if (eglSwapBuffers(display, surface) == EGL_TRUE) return Shown::Yes;
-    const EGLint error = eglGetError();
-    ALOGW("window: a frame was not shown (0x%x)", error);
-    return error == EGL_CONTEXT_LOST ? Shown::ContextLost : Shown::No;
-}
-
 namespace nanoseam {
 namespace window {
 
@@ -114,6 +103,7 @@ bool present() {
         case nanoapp::Shown::No: releaseSurface(); break;   // a new surface on the same window may do
         case nanoapp::Shown::ContextLost: gContextLost = true; break;
     }
+    ALOGW("window: a frame was not shown%s", gContextLost ? ": the context is lost" : "");
     return false;
 }
 

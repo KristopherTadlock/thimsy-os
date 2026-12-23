@@ -36,6 +36,26 @@ STILL = {"persist.gammaos.nano.ps3xmb.wave": "0", "persist.gammaos.nano.ps3xmb.w
 XMB = dict(STILL, **{"persist.gammaos.nano.ndstheme": "0"})
 GAMES = {"/storage/1234-ABCD/ROMs/snes/Test Game.sfc": "not a real ROM\n",
          "/storage/1234-ABCD/ROMs/snes/Another Game.sfc": "not a real ROM\n"}
+# A small ES-DE theme of the parts themes are made of: a colour, a drawing, a text, a list of systems and of games.
+THEME = "/data/user/0/org.thimsy.launcher/files/nano_esde_themes/window-es-de/"
+FILES = dict(GAMES, **{
+    THEME + "capabilities.xml": "<themeCapabilities><themeName>Window</themeName></themeCapabilities>",
+    THEME + "logo.svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 50"><rect width="100" height="50" '
+                        'fill="#2080c0"/><circle cx="50" cy="25" r="20" fill="#ffcc00"/></svg>',
+    THEME + "theme.xml": """<theme>
+ <view name="system, gamelist">
+  <image name="back"><path>./logo.svg</path><pos>0 0</pos><size>1 1</size><color>306040FF</color><zIndex>0</zIndex></image>
+  <image name="logo"><path>./logo.svg</path><pos>0.1 0.1</pos><size>0.3 0.3</size><zIndex>10</zIndex></image>
+  <text name="title"><text>A theme on a window</text><pos>0.5 0.1</pos><size>0.4 0.1</size><fontSize>0.06</fontSize>
+   <color>FFFFFFFF</color><zIndex>20</zIndex></text>
+ </view>
+ <view name="system"><carousel name="systems"><pos>0 0.5</pos><size>1 0.3</size><color>202020FF</color>
+  <textColor>FFFFFFFF</textColor><fontSize>0.08</fontSize><zIndex>30</zIndex></carousel></view>
+ <view name="gamelist"><textlist name="games"><pos>0.1 0.45</pos><size>0.8 0.5</size><primaryColor>FFFFFFFF</primaryColor>
+  <selectedColor>FFCC00FF</selectedColor><fontSize>0.05</fontSize><zIndex>30</zIndex></textlist></view>
+</theme>""",
+})
+ESDE = dict(STILL, **{"persist.gammaos.nano.ndstheme": "3", "persist.gammaos.nano.esde.themeset": "window-es-de"})
 TO_SETTINGS = ["DPAD_LEFT"] * 4
 # Each kind of screen: the properties Nano starts with, and the keys that lead there.
 SCREENS = {
@@ -50,9 +70,12 @@ SCREENS = {
     "videos": (XMB, ["DPAD_LEFT"]),
     "DSi menu": (dict(STILL, **{"persist.gammaos.nano.ndstheme": "1"}), []),
     "Minima": (dict(STILL, **{"persist.gammaos.nano.ndstheme": "2"}), []),
-    "ES-DE theme": (dict(STILL, **{"persist.gammaos.nano.ndstheme": "3"}), []),
+    "ES-DE theme": (ESDE, []),
+    "ES-DE games": (ESDE, ["A"]),
     "setup": (dict(XMB, **{"persist.gammaos.nano.setup_done": "0"}), []),
 }
+# Its background never stands still, so its pictures are only kept to be looked at.
+MOVING = {"setup"}
 
 
 def read_ppm(path):
@@ -65,7 +88,7 @@ def read_ppm(path):
     return w, h, data
 
 
-def difference(a, b, cell=16):
+def difference(a, b, cell=8):
     """How much of two pictures of one size differs: the share of cells whose mean colour is more than 24 of
     255 apart. Cells, not pixels: a glyph drawn half a pixel off is the same picture."""
     if a[:2] != b[:2]:
@@ -78,10 +101,10 @@ def difference(a, b, cell=16):
             for c in range(3):
                 sums = [0, 0]
                 for i, data in enumerate((a[2], b[2])):
-                    for row in range(y, y + cell, 4):
+                    for row in range(y, y + cell, 2):
                         at = (row * w + x) * 3 + c
                         sums[i] += sum(data[at:at + cell * 3:3])
-                if abs(sums[0] - sums[1]) > 24 * cell * (cell // 4):
+                if abs(sums[0] - sums[1]) > 24 * cell * (cell // 2):
                     bad += 1
                     break
     return bad / cells
@@ -114,14 +137,21 @@ class NanoWindow(util.TestCase):
         super().setUp()
         self.assertTrue(os.path.isfile(BINARY), BINARY)
         self.assertTrue(Jail.available(), "unprivileged user namespaces are not available")
+        self.differ = []
 
     # -- one run of Nano
 
-    def begin(self, name, props, size=FIRST):
-        boot = {"boot": {"props": props, "files": GAMES,
+    def compared(self):
+        """Fails with every picture that was not the same, not only the first."""
+        differ, self.differ = self.differ, []
+        self.assertEqual(differ, [])
+
+    def begin(self, name, props, size=FIRST, env=None):
+        boot = {"boot": {"props": props, "files": FILES,
                          "display": {"width": size[0], "height": size[1], "refresh_hz": 60}}}
-        env = {"EGL_PLATFORM": "surfaceless", "LIBGL_ALWAYS_SOFTWARE": "1",
-               "MESA_SHADER_CACHE_DISABLE": "true"} if REAL_GL else {}
+        gl = {"EGL_PLATFORM": "surfaceless", "LIBGL_ALWAYS_SOFTWARE": "1",
+              "MESA_SHADER_CACHE_DISABLE": "true"} if REAL_GL else {}
+        env = dict(env or {}, **gl)
         run = nano_scenario.HeadlessRun(BINARY, nano_scenario.parse(json.dumps(boot), name), self.path(name),
                                         assets=os.environ.get("THIMSY_NANO_ASSETS") or None,
                                         fonts=os.environ.get("THIMSY_NANO_FONTS") or None, env=env, app=True)
@@ -192,13 +222,14 @@ class NanoWindow(util.TestCase):
         return read_ppm(path)
 
     def same(self, a, b, what):
-        """Two pictures of one screen: the same but for a clock's minute or a moving highlight."""
+        """Two pictures of one screen: the same but for a digit of the clock (a line of text is over 0.5 %)."""
         if a is None:
             return
         share = difference(a, b)
         print("  %-44s %.2f %% of the picture differs" % (what, share * 100), flush=True)
         self.assertGreater(len(set(b[2])), 8, what + ": an empty picture")
-        self.assertLess(share, 0.04, what)
+        if what.split(":")[0] not in MOVING:
+            self.differ += [] if share < 0.001 else ["%s: %.2f %%" % (what, share * 100)]
 
     def end(self, run):
         try:
@@ -259,9 +290,7 @@ class NanoWindow(util.TestCase):
                     self.same(before, self.picture(run, name + " 8 first size"), screen + ": back at the first size")
                     self.count(run)
                 self.playing(run, steps)
-                if not REAL_GL:
-                    continue
-                for n, size in ((5, SECOND), (7, UPRIGHT)):
+                for n, size in ((5, SECOND), (7, UPRIGHT)) if REAL_GL else ():
                     fresh = self.begin("%s-%dx%d" % (name, size[0], size[1]), props, size)
 
                     def compare():
@@ -269,6 +298,7 @@ class NanoWindow(util.TestCase):
                         self.same(pictures[size], self.picture(fresh, "%s %d fresh %dx%d" % (name, n, *size)),
                                   "%s: at %dx%d as from a fresh start" % (screen, *size))
                     self.playing(fresh, compare)
+                self.compared()
 
     def test_two_screens_are_not_the_same_picture(self):
         """The comparison above can tell screens apart: the home and a settings list."""
@@ -281,7 +311,7 @@ class NanoWindow(util.TestCase):
             self.keys(run, SCREENS["settings list"][1])
             share = difference(home, self.picture(run, "two settings"))
             print("  %-44s %.2f %% of the picture differs" % ("two screens", share * 100), flush=True)
-            self.assertGreater(share, 0.04)
+            self.assertGreater(share, 0.02)
         self.playing(run, steps)
 
     def test_the_window_goes_twice_and_the_context_with_it(self):
@@ -317,7 +347,13 @@ class NanoWindow(util.TestCase):
         """The objects and the memory after 100 losses are those after 20."""
         if REAL_GL:
             self.skipTest("counted with the GL stub")
-        run = self.begin("hundred", XMB)
+        # The sanitizer keeps what is freed for a while; with less of that the size of the process says more.
+        run = self.begin("hundred", XMB, env={"ASAN_OPTIONS": "detect_leaks=0:abort_on_error=1:handle_abort=1:"
+                                                              "quarantine_size_mb=1:thread_local_quarantine_size_kb=64"})
+
+        def resident():
+            with open("/proc/%d/status" % run.jail.descendants(run.proc.pid)[-1], encoding="utf-8") as f:
+                return int(next(line for line in f if line.startswith("VmRSS:")).split()[1])
 
         def steps():
             self.keys(run, SCREENS["game list"][1])
@@ -327,12 +363,13 @@ class NanoWindow(util.TestCase):
                 self.frames(run, 3, 0)
                 if i in (1, 20, 60, 100):
                     self.frames(run, 10, 2)
-                    at[i] = self.count(run)
-                    print("  after %3d context losses: %d GL objects, %d KiB allocated"
-                          % (i, at[i]["objects"], at[i]["heap"] // 1024), flush=True)
+                    at[i] = dict(self.count(run), resident=resident())
+                    print("  after %3d context losses: %d GL objects, %d bytes allocated, %d KiB resident"
+                          % (i, at[i]["objects"], at[i]["heap"], at[i]["resident"]), flush=True)
             self.assertGreater(at[20]["objects"], 20)
             self.assertLessEqual(abs(at[100]["objects"] - at[20]["objects"]), 4)
             self.assertLess(at[100]["heap"] - at[20]["heap"], 1 << 20)
+            self.assertLess(at[100]["resident"] - at[20]["resident"], 8 << 10)
         self.playing(run, steps)
 
 

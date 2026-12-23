@@ -284,6 +284,14 @@ std::shared_ptr<NanoMenu::WindowRows> NanoMenu::windowGlDrop() {
 
 void NanoMenu::windowGlMake(bool resized, const WindowRows& rows) {
     initShaders();   // the programs, the glyph atlas and the console icons
+    // render() sends the turn of the picture to these only when it changes, and a new program has none.
+    const std::pair<GLuint, GLint> turned[] = {{mShaderProgram, mLocRotation}, {mTextProgram, mTextLocRotation},
+                                               {mParticleProgram, mParticleLocRotation}, {mFxProgram, mFxLocRotation},
+                                               {mXmbProgram, mXmbLocRotation}};
+    for (const auto& [program, rotation] : turned) {
+        glUseProgram(program);
+        glUniformMatrix2fv(rotation, 1, GL_FALSE, sDrmRotMat);
+    }
     if (mPs3MenuBuilt) {
         initGlassIcons();
         ps3LoadCatIcons();

@@ -23,6 +23,10 @@
 
 #include "platform/android/WindowGate.h"
 
+#ifndef EGL_CONTEXT_LOST
+#define EGL_CONTEXT_LOST 0x300E
+#endif
+
 namespace nanoapp {
 
 // The one window of the process.
@@ -37,6 +41,9 @@ EGLSurface surfaceOn(EGLDisplay display, EGLConfig config, const WindowGate::Hel
 enum class Shown { Yes, No, ContextLost };
 Shown showFrame(EGLDisplay display, EGLSurface surface, int width, int height);
 // eglSwapBuffers, and what it failed with.
-Shown swapFrame(EGLDisplay display, EGLSurface surface);
+inline Shown swapFrame(EGLDisplay display, EGLSurface surface) {
+    if (eglSwapBuffers(display, surface) == EGL_TRUE) return Shown::Yes;
+    return eglGetError() == EGL_CONTEXT_LOST ? Shown::ContextLost : Shown::No;
+}
 
 }  // namespace nanoapp
