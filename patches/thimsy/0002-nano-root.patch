@@ -41080,10 +41080,10 @@ index 00000000000..3757b0dee37
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapArcade.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMapArcade.cpp
 new file mode 100644
-index 00000000000..465f22d1059
+index 00000000000..ab5de19d5c6
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapArcade.cpp
-@@ -0,0 +1,708 @@
+@@ -0,0 +1,744 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -41615,11 +41615,50 @@ index 00000000000..465f22d1059
 +    return v;
 +}
 +
++// The text without its <!-- comments -->, which MAME's XML reader skips; one that never closes ends it.
++std::string withoutComments(const std::string& text) {
++    std::string out;
++    size_t pos = 0;
++    while (true) {
++        const size_t open = text.find("<!--", pos);
++        out.append(text, pos, open == std::string::npos ? std::string::npos : open - pos);
++        if (open == std::string::npos) return out;
++        const size_t close = text.find("-->", open + 4);
++        if (close == std::string::npos) return out;
++        pos = close + 3;
++    }
++}
++
++// The joystick buttons in a sequence, the first of each "OR" alternative, each once.
++std::vector<int> sequenceButtons(const std::string& seq) {
++    std::vector<int> out;
++    bool taken = false;   // this alternative has its button
++    size_t i = 0;
++    while (i < seq.size()) {
++        while (i < seq.size() && isspace((unsigned char)seq[i])) i++;
++        size_t e = i;
++        while (e < seq.size() && !isspace((unsigned char)seq[e])) e++;
++        const std::string token = seq.substr(i, e - i);
++        i = e;
++        if (token == "OR") {
++            taken = false;
++            continue;
++        }
++        const int j = taken ? 0 : numberAfter(token, "JOYCODE_1_BUTTON");
++        if (!j) continue;
++        taken = true;
++        if (std::find(out.begin(), out.end(), j) == out.end()) out.push_back(j);
++    }
++    return out;
++}
++
 +}  // namespace
 +
-+bool parseMameCfg(const std::string& text, const std::string& system, MameCfgButtons* out) {
++bool parseMameCfg(const std::string& cfgText, const std::string& system, MameCfgButtons* out) {
 +    out->clear();
-+    if (text.size() > kMaxMameCfg || system.empty() || text.find("<mameconfig") == std::string::npos) return false;
++    if (cfgText.size() > kMaxMameCfg || system.empty()) return false;
++    const std::string text = withoutComments(cfgText);
++    if (text.find("<mameconfig") == std::string::npos) return false;
 +    // The <system name="..."> element: its start tag, then its end.
 +    const std::string open = "<system name=\"" + system + "\"";
 +    size_t at = text.find(open);
@@ -41659,17 +41698,7 @@ index 00000000000..465f22d1059
 +            const size_t sclose = body.find("</newseq>", se);
 +            if (sclose == std::string::npos) return false;
 +            if (tagAttr(stag, "type") == "standard") {
-+                const std::string seq = body.substr(se + 1, sclose - se - 1);
-+                int j = 0;
-+                size_t i = 0;
-+                while (i < seq.size() && !j) {
-+                    while (i < seq.size() && isspace((unsigned char)seq[i])) i++;
-+                    size_t e = i;
-+                    while (e < seq.size() && !isspace((unsigned char)seq[e])) e++;
-+                    j = numberAfter(seq.substr(i, e - i), "JOYCODE_1_BUTTON");
-+                    i = e;
-+                }
-+                got[k] = j;
++                got[k] = sequenceButtons(body.substr(se + 1, sclose - se - 1));
 +                break;
 +            }
 +            s = sclose + 9;
@@ -41680,23 +41709,30 @@ index 00000000000..465f22d1059
 +}
 +
 +bool applyMameCfg(const MameCfgButtons& cfg, ArcadeLayout* layout, int buttons) {
-+    bool changed = false;
++    // Every game button with its RetroPad button, in the game buttons' order.
++    std::vector<std::pair<int, std::string>> was;
++    for (const auto& b : layout->button) was.emplace_back(b.second, b.first);
++    for (const auto& b : layout->more) was.emplace_back(b.second, b.first);
++    std::sort(was.begin(), was.end());
++    std::vector<std::pair<int, std::string>> now = was;
 +    for (const auto& kj : cfg) {
-+        const int k = kj.first, j = kj.second;
-+        if (buttons >= 0 && k > buttons) continue;   // not a button this game has (default.cfg is every game's)
-+        std::string pad;
-+        if (j >= 1 && (size_t)j <= layout->joy.size() && layout->joy[(size_t)j - 1] != "-") pad = layout->joy[(size_t)j - 1];
-+        auto cur = std::find_if(layout->button.begin(), layout->button.end(),
-+                                [&](const std::pair<const std::string, int>& b) { return b.second == k; });
-+        if (cur != layout->button.end() && cur->first == pad) continue;   // as it was
-+        // Only a button the game has (the layout already holds it, or MAME's default pad for it).
-+        const bool known = cur != layout->button.end() || (k >= 1 && (size_t)k <= layout->joy.size());
-+        if (!known) continue;
-+        if (cur != layout->button.end()) layout->button.erase(cur);
-+        if (!pad.empty()) layout->button[pad] = k;
-+        changed = true;
++        const int k = kj.first;
++        // Not a button this game has (default.cfg is every game's), or, its count not known, past the layout's.
++        if (k > (buttons >= 0 ? buttons : (int)layout->joy.size())) continue;
++        now.erase(std::remove_if(now.begin(), now.end(),
++                                 [k](const std::pair<int, std::string>& b) { return b.first == k; }),
++                  now.end());
++        for (const int j : kj.second)
++            if (j >= 1 && (size_t)j <= layout->joy.size() && layout->joy[(size_t)j - 1] != "-")
++                now.emplace_back(k, layout->joy[(size_t)j - 1]);
 +    }
-+    return changed;
++    std::sort(now.begin(), now.end());
++    if (now == was) return false;
++    layout->button.clear();
++    layout->more.clear();
++    for (const auto& b : now)   // as layoutFor: a pad button's first game button, then its further ones
++        if (!layout->button.emplace(b.second, b.first).second) layout->more.emplace_back(b.second, b.first);
++    return true;
 +}
 +
 +// ---- build 44: names per RetroPad button ----
@@ -41794,10 +41830,10 @@ index 00000000000..465f22d1059
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapArcade.h b/frameworks/base/cmds/gammaos-nano/NanoButtonMapArcade.h
 new file mode 100644
-index 00000000000..397342bb0f2
+index 00000000000..d13b47e8059
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapArcade.h
-@@ -0,0 +1,225 @@
+@@ -0,0 +1,230 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -41898,7 +41934,8 @@ index 00000000000..397342bb0f2
 +    std::string name;                         // the header layout used
 +    std::map<std::string, int> button;        // RetroPad id -> game button (1-based), its first
 +    // A RetroPad button's further game buttons, in the layout's order: FinalBurn Neo puts two on one in
-+    // a few games (Forgotten Worlds' "No Attack" and "Turn - (digital)" on B). MAME's cores never do.
++    // a few games (Forgotten Worlds' "No Attack" and "Turn - (digital)" on B), and a player's own
++    // MAME settings can (applyMameCfg); MAME's tables never do.
 +    std::vector<std::pair<std::string, int>> more;
 +    // The layout's numbered entries in order: the RetroPad id the core reads for its button 1, 2 ...
 +    // ("-" none), whatever the game has. libretro MAME's joystick button j (JOYCODE_1_BUTTONj) is
@@ -41966,18 +42003,22 @@ index 00000000000..397342bb0f2
 +};
 +std::string mameCfgFolder(const SaveDirInputs& in);
 +
-+// One P1 button's setting in a MAME cfg: the joystick button j (JOYCODE_1_BUTTONj) that presses game
-+// button k, 0 when its sequence has none (NONE, a key, another pad: not on the pad in hand).
-+using MameCfgButtons = std::map<int, int>;   // k -> j
++// One P1 button's setting in a MAME cfg: the joystick buttons j (JOYCODE_1_BUTTONj) that press game
++// button k, one per "OR" alternative (its first); none when its sequence has none (NONE, a key, another
++// pad: not on the pad in hand).
++using MameCfgButtons = std::map<int, std::vector<int>>;   // k -> its j's
 +// The <port type="P1_BUTTONk"> entries of a cfg's <system name="..."> (the game's set, or "default")
-+// with a <newseq type="standard">: a bounded scan of the text, not an XML parser (this
-+// file needs no tinyxml2). False when the text is not a MAME cfg (no <mameconfig>, a
-+// tag that never closes, the system missing, or larger than kMaxMameCfg): then nothing changes.
++// with a <newseq type="standard">: a bounded scan of the text without its comments, not an XML parser
++// (this file needs no tinyxml2). Of two entries for one button the last counts. False when the text is
++// not a MAME cfg (no <mameconfig>, a tag that never closes, the system missing, or larger than
++// kMaxMameCfg): then nothing changes.
 +bool parseMameCfg(const std::string& text, const std::string& system, MameCfgButtons* out);
-+// The layout with the cfg's buttons applied: game button k is pressed by RetroPad joy[j-1] instead
-+// (0: by nothing). buttons: the game's highest button when known (-1: not known); a P1_BUTTONk past it is
-+// not the game's and changes nothing (default.cfg holds the changes for every game, so a 2-button
-+// game must not get a "Button 3" over its button 1). True when anything changed.
++// The layout with the cfg's buttons applied: game button k is pressed by RetroPad joy[j-1] for each of
++// its j instead (none: by nothing). Two game buttons on one pad button are both kept (button and more):
++// MAME presses both, and saves only the port the player changed. buttons: the game's highest button when
++// known (-1: not known); a P1_BUTTONk past it is not the game's and changes nothing (default.cfg holds
++// the changes for every game, so a 2-button game must not get a "Button 3" over its button 1). True when
++// anything changed.
 +bool applyMameCfg(const MameCfgButtons& cfg, ArcadeLayout* layout, int buttons = -1);
 +
 +// ---- build 44: a name for each RetroPad button (RetroArch's Quick Menu) ----
