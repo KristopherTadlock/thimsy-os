@@ -6560,6 +6560,12 @@
     "nano:test/unit/nano_test_util.h"
    ]
   },
+  "test/unit/NanoFedQueue_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoFedQueue.h"
+   ]
+  },
   "test/unit/NanoFocus_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -7120,6 +7126,12 @@
     "gtest:gtest/gtest.h",
     "nano:NanoVidContainer.h",
     "nano:test/unit/nano_test_fs.h"
+   ]
+  },
+  "test/unit/NanoVideoGuard_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoVideoGuard.h"
    ]
   },
   "test/unit/NanoWifiResult_test.cpp": {
@@ -10771,6 +10783,12 @@
     ]
    }
   },
+  "test/unit/NanoFedQueue_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "test/unit/NanoFocus_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
@@ -11289,6 +11307,12 @@
    "needs": {}
   },
   "test/unit/NanoVidContainer_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoVideoGuard_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],
