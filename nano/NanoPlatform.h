@@ -72,10 +72,11 @@ class Display {
     virtual int startScanout(int earlyDrmFd, bool overlayMode, bool (*forceSfPath)()) = 0;
 
     // The hand-off to a child process that becomes DRM master itself (a game), and back. Only
-    // Linux's launch test switch uses it (THIMSY_LAUNCH_FORK=1, where Nano forks the game itself);
-    // by then threadLoop's exit path has usually stopped the display, so releaseForChild returns
-    // false. Linux's default launch hands over to thimsy-session and Nano exits, and the
-    // firmware's home exits on a launch, so the firmware's versions do nothing and return false.
+    // platform/linux calls it: its display and its monitor modes light the screen anew with it (a new
+    // output, a new mode), and its launch test switch hands over with it (THIMSY_LAUNCH_FORK=1, where
+    // Nano forks the game itself; by then threadLoop's exit path has usually stopped the display, so
+    // releaseForChild returns false). Linux's default launch hands over to thimsy-session and Nano
+    // exits, and the firmware's home exits on a launch, so the firmware's versions do nothing and return false.
     // releaseForChild: finishes the GPU's work, waits for the flip in flight, disables Nano's
     // overlay planes, frees the scanout ring and drops master; false when the panel was not Nano's.
     // reacquire: takes master back (retrying while the child's file is still being closed),
@@ -172,11 +173,10 @@ class Launcher {
     // while it runs, as it writes them back when it closes. Any thread; reads /proc or the store and
     // never blocks. The firmware's is the scan of /proc's command lines that NanoHotkeys.cpp made
     // (runningPackages), moved: each process's name, "com.app:service" counted as com.app. Linux's
-    // is the game sys.thimsy.game.pid names while its process is there, its executable mapped to an
-    // id through the launcher's table (RetroArch only today). Nano's Linux launcher writes that key
-    // today, so only games it started are seen; the session or the stage writes it for every game
-    // with overlay.md 4.4. childRunning() cannot serve, as Nano exits at every launch and the overlay
-    // is another process (REV4-1). The host's is the fake child's from its launch until pollChild()
+    // is the game sys.thimsy.game.pid names while its process is there, by the definition the session
+    // started (sys.thimsy.game.definition) or its executable, and the apps kept running behind it.
+    // childRunning() cannot serve, as Nano exits at every launch and the overlay is another process
+    // (REV4-1). The host's is the fake child's from its launch until pollChild()
     // reports its end, a child asked to quit included.
     virtual std::set<std::string> runningEmulators() const = 0;
     // RetroArch's settings files as this platform's launches use them. The firmware's are Android's,
@@ -206,8 +206,12 @@ class AudioStream {
  public:
     virtual ~AudioStream() = default;
     virtual bool start() = 0;               // true when the output accepted the start
+    // Linux's and the host's return once no Fill runs; the firmware's (AAudio) only asks, and a Fill
+    // may still run for a moment after it.
     virtual void pause() = 0;
-    virtual int sampleRate() const = 0;     // what the output agreed to (may differ from the request)
+    // What the output agreed to: the firmware's may differ from the request, Linux's and the host's
+    // is the request (ALSA converts).
+    virtual int sampleRate() const = 0;
     virtual int channelCount() const = 0;
 };
 
@@ -411,8 +415,8 @@ class SystemActions {
 //
 // Threads. Each call blocks for as long as its commands run: seconds, a pairing up to minutes. The
 // callers make them from their own worker threads, except wifiRadioEnabled, wifiAddresses and
-// wifiMacAndIp (the menu's render thread), as on the firmware, where a timeout bounds each command;
-// every platform bounds those to a few seconds.
+// wifiMacAndIp (the menu's render thread) and wifiConnectedSsidNow (the input thread): every platform
+// bounds each command of those to 1 to 3 seconds.
 
 // A Wi-Fi network as the screens list it (NanoMenu::WifiNetEntry's fields).
 struct WifiNetEntry {
@@ -668,7 +672,8 @@ class Boot {
 // not implemented, so it is never attempted. The firmware's answers true for every capability
 // (Android does all of these today) except ShaderStatusEveryCustomType, which says how Android's
 // shaders behave rather than what it can do (platform/firmware/Capabilities.cpp). Linux's answers
-// true only for what it really implements (platform/linux/Capabilities.cpp); the host's answers as
+// true only for what it really implements (platform/linux/Capabilities.cpp: what the image and the
+// device have is read once as Nano starts, a key the session writes is followed); the host's answers as
 // the firmware's unless its config answers otherwise, so a scenario can run with either platform's
 // (platform/host/FakeCapabilities.cpp). Any thread; never blocks. Adding a capability: append it
 // before Count, and give each platform's answer (the firmware's and Linux's switches have no
@@ -785,9 +790,8 @@ enum class Cap {
     SecondScreenApps,
     // The Control Center: the dashboard on a two-panel device's bottom panel while an app runs on the
     // top (NanoControlCenter.cpp) and its rows (Control Centre Double Tap, Control Centre Timeout).
-    // The firmware: the overlay draws it on the second panel's SurfaceFlinger surface. Linux: not yet;
-    // it needs the overlay on the bottom panel's lease while a game holds the top (DUAL-PANEL-b;
-    // DECISIONS.md CU-DUAL-PANEL-3).
+    // The firmware: the overlay draws it on the second panel's SurfaceFlinger surface. Linux: on the
+    // bottom panel's lease, while the session splits the panels (DECISIONS.md CU-DUAL-PANEL-5, -7).
     ControlCenter,
     // Per-app Screen Orientation (Quick Menu > Display over a game, and an app's options): the
     // system turns an app's output to the orientation Nano picks for it (appOrientSet's file and
@@ -842,8 +846,8 @@ class Settings {
 // way on every platform, as its launch fields do: a libretro core by its Android file name
 // (<core>_libretro_android.so) and a standalone emulator by its Android package. The firmware's
 // answers are NanoMenu::coreSoExists and packageInstalled, moved (platform/firmware/Emulators.cpp);
-// Linux's come from the image's core folder and fail closed for every app, since it starts none yet
-// (platform/linux/Emulators.cpp); the host's from the config's scripted lists
+// Linux's come from the image's core folder and the emulator definitions, which are read once, at the
+// first question (platform/linux/Emulators.cpp); the host's from the config's scripted lists
 // (platform/host/FakeEmulators.cpp). Any thread; each call may touch the filesystem.
 
 // One system's emulator in the launch fields' terms (NanoMenu::XmbSystem's): a core, or an app.
