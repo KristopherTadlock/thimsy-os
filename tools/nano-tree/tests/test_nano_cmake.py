@@ -53,7 +53,6 @@ DESIGN = os.path.join(ROOT, "docs", "linux", "IMPLEMENTATION.md")
 LINUX_WRAPS = os.path.join(NANO, "platform", "linux", "linker-wraps.txt")
 LIBTHIMSY = os.path.join(ROOT, "libthimsy")
 PACKAGES = os.path.join(ROOT, "linux", "package")
-HAVE = os.path.isfile(CMAKELISTS) and os.path.isfile(SOURCES) and os.path.isfile(ANDROID_BP)
 
 # Each Buildroot recipe built from this repository with CMake, and the CMakeLists.txt it configures.
 CMAKE_PACKAGES = {
@@ -192,22 +191,26 @@ def _cmake_args(text: str, i: int) -> Tuple[List[str], int]:
 
 
 def cmake_set(cmds: Sequence[Command], var: str) -> List[str]:
-    """The values of the first set(<var> ...), without CACHE/PARENT_SCOPE trailers."""
-    for c in cmds:
-        if c.name == "set" and c.args and c.args[0] == var:
-            vals = c.args[1:]
-            for stop in ("CACHE", "PARENT_SCOPE"):
-                if stop in vals:
-                    vals = vals[:vals.index(stop)]
-            return vals
-    raise AssertionError("no set(%s ...)" % var)
+    """The values of the one set(<var> ...), without CACHE/PARENT_SCOPE trailers. Two are an error:
+    which of them counts is CMake's to say, and this reader would guess."""
+    found = [c for c in cmds if c.name == "set" and c.args and c.args[0] == var]
+    if len(found) != 1:
+        raise AssertionError("%d set(%s ...), not one: %r" % (len(found), var, found))
+    vals = found[0].args[1:]
+    for stop in ("CACHE", "PARENT_SCOPE"):
+        if stop in vals:
+            vals = vals[:vals.index(stop)]
+    return vals
 
 
 def cmake_options(cmds: Sequence[Command]) -> Dict[str, str]:
-    """The project's options and cache variables: name -> default."""
+    """The project's options and cache variables: name -> default. An option() declared twice is an
+    error (CMake keeps the first)."""
     out: Dict[str, str] = {}
     for c in cmds:
         if c.name == "option" and c.args:
+            if c.args[0] in out:
+                raise AssertionError("%r: declared a second time" % c)
             out[c.args[0]] = c.args[2] if len(c.args) > 2 else "OFF"
         elif c.name == "set" and "CACHE" in c.args:
             out[c.args[0]] = c.args[1] if c.args.index("CACHE") > 1 else ""
@@ -408,11 +411,12 @@ def bp_value(bp: Blueprint, module: str, path: str) -> List[str]:
 # --- make and recipe readers -----------------------------------------------------------------------
 
 def make_var(path: str, var: str) -> List[str]:
-    """A make variable's words (`:=`/`=`/`?=`, continuation lines joined; first assignment)."""
+    """A make variable's words (`:=`/`=`/`?=`, continuation lines joined). One set again or added to
+    is an error: this reads one assignment only."""
     text = _read(path).replace("\\\n", " ")
-    m = re.search(r"^%s\s*[:?]?=(.*)$" % re.escape(var), text, re.M)
-    assert m, "%s sets no %s" % (path, var)
-    return m.group(1).split()
+    found = re.findall(r"^%s\s*[:?+]?=(.*)$" % re.escape(var), text, re.M)
+    assert len(found) == 1, "%s sets %s %d times, not once" % (path, var, len(found))
+    return found[0].split()
 
 
 def recipe_conf_opts(pkg: str) -> Dict[str, str]:
@@ -437,7 +441,7 @@ def design_c2() -> str:
 
 # --- the tests -------------------------------------------------------------------------------------
 
-@unittest.skipUnless(HAVE, "nano/CMakeLists.txt, sources.txt or Android.bp missing")
+# No skip where a file is missing: a renamed nano/CMakeLists.txt would turn these tests off unseen.
 class Base(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -627,8 +631,9 @@ class Targets(Base):
         self.assertEqual(self.targets["nano_unit_tests"].name, "add_custom_target")
 
     def test_installs(self):
-        installed = [c.args[1] for c in self.cmds if c.name == "install" and c.args[:1] == ["TARGETS"]]
-        self.assertEqual(sorted(installed), ["thimsy-nano", "thimsy-nano-scrape", "thimsy-pad-shell", "thimsy-rescue"])
+        installed = sorted(c.args for c in self.cmds if c.name == "install")
+        self.assertEqual(installed, [["TARGETS", t, "RUNTIME", "DESTINATION", "${CMAKE_INSTALL_BINDIR}"] for t in
+                                     ("thimsy-nano", "thimsy-nano-scrape", "thimsy-pad-shell", "thimsy-rescue")])
         # thimsy-session starts the first two from /usr/bin (Session.h) and thimsy-pad-shell from its
         # PadShell module (W40-D5c); the stage starts thimsy-rescue.
         session_h = _read(os.path.join(ROOT, "linux", "src", "thimsy-session", "src", "Session.h"))
@@ -636,9 +641,6 @@ class Targets(Base):
         self.assertIn('"/usr/bin/thimsy-nano-scrape"', session_h)
         pad_shell_h = _read(os.path.join(ROOT, "linux", "src", "thimsy-session", "src", "modules", "PadShell.h"))
         self.assertIn('"/usr/bin/thimsy-pad-shell"', pad_shell_h)
-        for c in self.cmds:
-            if c.name == "install":
-                self.assertIn("${CMAKE_INSTALL_BINDIR}", c.args)
 
     def test_guarded_targets_check_their_entry_points(self):
         # Targets whose sources other steps write fail at configure with a message, not at link.
@@ -806,8 +808,6 @@ class Flags(Base):
         self.assertIn('"LINKER:--wrap=${_s}"', self.text)
 
     def test_linker_wraps_file_holds_the_shell_list(self):
-        if not os.path.isfile(LINUX_WRAPS):
-            self.skipTest("platform/linux/linker-wraps.txt is G9's, not in this tree yet")
         names = [ln.split("#")[0].strip() for ln in _read(LINUX_WRAPS).split("\n")]
         names = [n for n in names if n]
         rx = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*[ \t]*$")      # the REGEX nano/CMakeLists.txt reads it with
@@ -930,7 +930,7 @@ class Features(Base):
             self.assertIn("nano::" + dep, core_links, lib)
         for sec in ("core", "drm"):
             for p in self.src[sec]:
-                for key in census["sources"].get(p, {}).get("needs", {}):
+                for key in census["sources"][p].get("needs", {}):
                     if key in ("stub",):
                         continue
                     self.assertTrue(key.startswith("lib:"), "%s reaches %s" % (p, key))
@@ -1119,7 +1119,6 @@ class Libthimsy(unittest.TestCase):
         self.assertEqual(srcs, sorted(make_var(os.path.join(LIBTHIMSY, "Makefile"), "LIB_NAMES")))
 
 
-@unittest.skipUnless(HAVE, "nano/CMakeLists.txt missing")
 class UnitTests(Base):
     def test_every_closure_header_has_a_rule(self):
         body = self.text[self.text.index("function(nano_unit_header_dep"):]
