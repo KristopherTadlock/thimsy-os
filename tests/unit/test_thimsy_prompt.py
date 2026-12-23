@@ -507,7 +507,8 @@ class Patch(util.TestCase):
         # Nor under the CPU Quick Menu, which takes the raise and the controller.
         self.assertIn('if (property_get_bool("sys.gammaos.nano.rescue_active", false)) return "CPU Quick Menu";', prompt)
         self.assertNotIn('if (quickMenuOpen()) return "Quick Menu";', prompt)
-        self.assertIn('promptReply(nanoprompt::replyState(d.req.id, d.seq, "busy", 0));', prompt)
+        self.assertIn('promptBusy(d.req.id, d.seq);', prompt)
+        self.assertIn('promptReply(nanoprompt::replyState(id, seq, "busy", 0));', prompt)
         render = prompt[prompt.index("void NanoMenu::renderBanner()"):prompt.index("nanoprompt::Rect NanoMenu::drawBanner()")]
         self.assertIn("if (!mBanner.up || quickMenuShowing()) return;", render)
         # The brightness bar by touch.
