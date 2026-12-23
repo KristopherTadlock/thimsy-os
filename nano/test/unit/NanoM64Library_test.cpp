@@ -460,7 +460,9 @@ TEST(M64Merge, NewGamesJoinTheOwnersAndTheirsAreKept) {
     theirs.goodName = "Better Name";
     MergeOut kept = merge(kOwnerCfg, false, {theirs}, Record(), never, kArt);
     EXPECT_EQ(kOwnerCfg, kept.text);
-    EXPECT_TRUE(kept.record.empty());
+    ASSERT_EQ(1u, kept.record.size());
+    EXPECT_EQ('A', kept.record.at(theirs.md5).state);   // noted as the app's, with nothing of Nano's
+    EXPECT_EQ("", kept.record.at(theirs.md5).fp);
     // Nor added twice under another MD5 when the app lists the same file (a zipped .v64's MD5 may differ).
     theirs.md5 = "11111111111111111111111111111111";
     kept = merge(kOwnerCfg, false, {theirs}, Record(), never, kArt);
@@ -492,7 +494,7 @@ TEST(M64Merge, NanosSectionsFollowTheFileAndKeepWhatTheAppAdded) {
     w.goodName = "Another Name";
     MergeOut mine = merge(picked, false, {w}, u.record, never, kArt);
     EXPECT_EQ(picked, mine.text);
-    EXPECT_EQ(0u, mine.record.count(w.md5));
+    EXPECT_EQ('A', mine.record.at(w.md5).state);
     // And never removed by Nano, even when its file is gone.
     MergeOut gone = merge(picked, false, {}, mine.record, [](const Section&) { return true; }, kArt);
     EXPECT_EQ(picked, gone.text);
@@ -579,13 +581,13 @@ TEST(M64Merge, ASectionTheAppTookOverLetsNanosCoverGoOnlyWhenItNamesAnother) {
     const std::string art = "artPath=" + kArt + "/thimsy_" + w.md5 + ".png";
     theirs.replace(theirs.find(art), art.size(), "artPath=" + kArt + "/Game A.png");
     MergeOut t = merge(theirs, false, {w}, m.record, never, kArt);
-    EXPECT_EQ(0u, t.record.count(w.md5));
+    EXPECT_EQ('A', t.record.at(w.md5).state);
     EXPECT_EQ((std::vector<std::string>{w.artName}), t.artGone);
     // Only the name changed by the user (the cover still Nano's file): the cover stays.
     std::string renamed = m.text;
     renamed.replace(renamed.find("goodName=A"), 10, "goodName=My A");
     MergeOut k = merge(renamed, false, {w}, m.record, never, kArt);
-    EXPECT_EQ(0u, k.record.count(w.md5));
+    EXPECT_EQ('A', k.record.at(w.md5).state);
     EXPECT_TRUE(k.artGone.empty());
 }
 
@@ -688,7 +690,7 @@ TEST(M64Merge, ZippedGamesAndRecords) {
     EXPECT_EQ("Zipped (USA).z64", cfgValue(s, "romPathUri"));
     EXPECT_EQ(w.zipPathUri, cfgValue(s, "zipPathUri"));
     Record r = m.record;
-    r["0123456789ABCDEF0123456789ABCDEF"] = Owned{'X', "", "", ""};
+    r["0123456789ABCDEF0123456789ABCDEF"] = Owned{'X', "", "", "", false};
     r[w.md5].artSig = "/a b/c.png|10|20";
     EXPECT_EQ(recordText(r), recordText(parseRecord(recordText(r))));
     EXPECT_EQ(2u, parseRecord(recordText(r) + "bad line\n").size());
@@ -1081,4 +1083,316 @@ TEST(M64Run, CoversTheAppDownloadedAreKept) {
     syncLibrary(c.env(), c.folders(), games);
     struct stat st;
     EXPECT_NE(0, stat(cdest.c_str(), &st));
+}
+
+// ---- the review of PR 160 (2026-12-23) ----
+
+namespace {
+
+// The library without these games, as the app saves it after its "Remove from library".
+std::string without(const std::string& text, const std::set<std::string>& md5s) {
+    std::vector<Section> s, left;
+    std::string why;
+    EXPECT_TRUE(parseCfg(text, &s, &why)) << why;
+    for (const auto& x : s)
+        if (!md5s.count(x.name)) left.push_back(x);
+    return cfgText(left);
+}
+
+bool never(const Section&) { return false; }
+
+}  // namespace
+
+TEST(M64Scan, ADamagedRomInAZipIsLeftToTheApp) {
+    nanotest::TempDir t("m64crc");
+    const std::string one = z64Rom("ONE", 0x45, 0x3000), two = z64Rom("TWO", 0x45, 0x3000, 1, 2);
+    nanotest::ZipMember bad = member("Two.z64", two, 8);
+    bad.fakeCrc = true;
+    bad.crc = 0x12345678;
+    ASSERT_TRUE(put(t / "bad.zip", zipOf({bad})));
+    EXPECT_EQ('U', scanOf(t / "bad.zip").kind);
+    // The good one before it is listed.
+    ASSERT_TRUE(put(t / "half.zip", zipOf({member("One.z64", one, 8), bad})));
+    const Scan half = scanOf(t / "half.zip");
+    EXPECT_EQ('Z', half.kind);
+    ASSERT_EQ(1u, half.items.size());
+    EXPECT_EQ(md5Of(one), half.items[0].md5);
+    // Another size than the zip's directory gives.
+    std::string size = zipOf({member("One.z64", one, 0)});
+    const size_t eocd = size.size() - 22;
+    const uint32_t cdOff = (uint8_t)size[eocd + 16] | (uint8_t)size[eocd + 17] << 8 | (uint8_t)size[eocd + 18] << 16 |
+                           (uint32_t)(uint8_t)size[eocd + 19] << 24;
+    size[cdOff + 24] ^= 1;
+    ASSERT_TRUE(put(t / "size.zip", size));
+    EXPECT_EQ('U', scanOf(t / "size.zip").kind);
+}
+
+TEST(M64Scan, AFileTooBigForAGameIsNotReadToItsEnd) {
+    nanotest::TempDir t("m64big");
+    ASSERT_TRUE(put(t / "huge.z64", z64Rom("HUGE", 0x45, 0x2000)));
+    ASSERT_EQ(0, truncate((t / "huge.z64").c_str(), (128 << 20) + 1));   // a sparse file
+    int calls = 0;   // asked before each read of a ROM
+    Scan s;
+    EXPECT_TRUE(scanFile(t / "huge.z64", [&] { calls++; return false; }, &s));
+    EXPECT_EQ('U', s.kind);
+    EXPECT_TRUE(s.items.empty());
+    EXPECT_EQ(0, calls);
+}
+
+TEST(M64Scan, ZippedNamesTheAppWouldReadAsAnotherAreLeftToIt) {
+    nanotest::TempDir t("m64names");
+    const std::string one = z64Rom("ONE", 0x45, 0x3000);
+    const nanotest::ZipMember space = member(" One.z64", one, 0), old = member("Pok\x82mon.z64", one, 0);
+    ASSERT_TRUE(put(t / "names.zip", zipOf({space, old})));
+    EXPECT_EQ('U', scanOf(t / "names.zip").kind);
+    ASSERT_TRUE(put(t / "one.zip", zipOf({space, old, member("Pok\xC3\xA9mon.z64", one, 0)})));
+    const Scan s = scanOf(t / "one.zip");
+    EXPECT_EQ('Z', s.kind);
+    ASSERT_EQ(1u, s.items.size());
+    EXPECT_EQ("Pok\xC3\xA9mon.z64", s.items[0].entry);
+}
+
+TEST(M64Cache, AnEntryNameWithALineBreakIsReadAgain) {
+    // Written by a build before review54: the name would add lines to romInfoCache.cfg.
+    CacheEntry zip;
+    zip.size = 100;
+    zip.mtime = 5;
+    zip.scan.kind = 'Z';
+    Item it;
+    it.entry = "Game.z64";
+    it.md5 = "03AF8F67EE32C964EEEAFE75647A85D2";
+    it.header.crc = "E4928616 B520CB65";
+    it.header.valid = true;
+    zip.scan.items.push_back(it);
+    Cache c;
+    c["/a/good.zip"] = zip;
+    zip.scan.items[0].entry = "Game\n[X].z64";
+    c["/a/old.zip"] = zip;
+    const Cache back = parseCache(cacheText(c));
+    EXPECT_EQ(1u, back.size());
+    EXPECT_EQ(1u, back.count("/a/good.zip"));
+}
+
+TEST(M64Merge, AGameOfTheAppsOwnTheUserRemovedStaysOut) {
+    Want w = want(z64Rom("TELO", 0x45, 0x2000), "Telocation Gemini.n64");
+    w.md5 = "03AF8F67EE32C964EEEAFE75647A85D2";   // listed by the app's own scan
+    const MergeOut m = merge(kOwnerCfg, false, {w}, Record(), never, kArt);
+    ASSERT_EQ('A', m.record.at(w.md5).state);
+    const Record saved = parseRecord(recordText(m.record));
+    const std::string removed = without(kOwnerCfg, {w.md5});
+    const MergeOut r = merge(removed, false, {w}, saved, never, kArt);
+    EXPECT_EQ(removed, r.text);
+    EXPECT_EQ(0, r.added);
+    EXPECT_EQ('X', r.record.at(w.md5).state);
+    // With its file gone too there is nothing to keep out.
+    EXPECT_TRUE(merge(removed, false, {}, saved, never, kArt).record.empty());
+}
+
+TEST(M64Merge, SeveralGamesRemovedTwiceStayRemoved) {
+    const Want wa = want(z64Rom("GAME A", 0x45, 0x2000), "A.z64"), wb = want(z64Rom("GAME B", 0x50, 0x2000, 1, 2), "B.z64"),
+               wc = want(z64Rom("GAME C", 0x4a, 0x2000, 3, 4), "C.z64");
+    const MergeOut m = merge(kOwnerCfg, false, {wa, wb, wc}, Record(), never, kArt);
+    const MergeOut back = merge(without(m.text, {wa.md5, wb.md5}), false, {wa, wb, wc}, m.record, never, kArt);
+    ASSERT_EQ(2, back.added);   // once: it may have been the app
+    const Record saved = parseRecord(recordText(back.record));
+    EXPECT_TRUE(saved.at(wa.md5).again);
+    EXPECT_FALSE(saved.at(wc.md5).again);
+    const std::string removed = without(back.text, {wa.md5, wb.md5});
+    const MergeOut r = merge(removed, false, {wa, wb, wc}, saved, never, kArt);
+    EXPECT_EQ(removed, r.text);
+    EXPECT_FALSE(r.reset);
+    EXPECT_EQ('X', r.record.at(wa.md5).state);
+    EXPECT_EQ('X', r.record.at(wb.md5).state);
+    // Every one gone (the app's "clear gallery"): added again, however often.
+    const MergeOut all = merge(kOwnerCfg, false, {wa, wb, wc}, saved, never, kArt);
+    EXPECT_EQ(3, all.added);
+}
+
+TEST(M64Merge, ACoverALaterSectionOfTheSameGameNamesStays) {
+    const Want w = want(z64Rom("GAME A", 0x45, 0x2000), "A.z64");
+    MergeOut m = merge("", true, {w}, Record(), never, kArt);
+    m.record[w.md5].artSig = "/media/a.png|1|2";
+    std::string first = m.text;
+    const std::string art = "artPath=" + kArt + "/" + w.artName;
+    first.replace(first.find(art), art.size(), "artPath=" + kArt + "/Game A.png");
+    const std::string both = first + m.text;   // the game twice: the app reads the last, with Nano's cover
+    const MergeOut r = merge(both, false, {w}, m.record, never, kArt);
+    EXPECT_EQ(both, r.text);
+    EXPECT_TRUE(r.artGone.empty());
+}
+
+TEST(M64Merge, TheSameFileUnderAnotherGrantIsNotAddedTwice) {
+    // The app was given ROMs, Nano gives it ROMs/n64; a zipped .v64's MD5 differs between the two.
+    Want w = want(z64Rom("GAME A", 0x45, 0x2000), "x");
+    w.romPathUri = "Game A.v64";
+    w.zipPathUri = documentUri(Folder{"primary", "ROMs/n64"}, "Game A.zip");
+    const std::string theirs = "[11111111111111111111111111111111]\ngoodName=Game A\nromPathUri=Game A.v64\nzipPathUri=" +
+                               documentUri(Folder{"primary", "ROMs"}, "n64/Game A.zip") + "\n";
+    const MergeOut r = merge(theirs, false, {w}, Record(), never, kArt);
+    EXPECT_EQ(theirs, r.text);
+    w.romPathUri = "Game B.v64";   // another ROM of that zip
+    EXPECT_EQ(1, merge(theirs, false, {w}, Record(), never, kArt).added);
+}
+
+TEST(M64Run, TheAppStartedWhileACoverIsCopiedKeepsItsLibrary) {
+    Box b;
+    const std::string a = z64Rom("A", 0x45, 0x10000);
+    mkdir((b.t / "app/files").c_str(), 0755);
+    ASSERT_TRUE(put(b.cfgPath(), kOwnerCfg));
+    ASSERT_TRUE(put(b.n64() + "/A.z64", a));
+    ASSERT_TRUE(put(b.t / "media/a.png", png(4)));
+    std::map<std::string, Game> games;
+    games[gameKey("/storage/emulated/0/ROMs/n64/A.z64")] = Game{"", {b.t / "media/a.png"}};
+    LibEnv e = b.env();
+    const auto writeArt = e.writeArt;
+    e.writeArt = [&](const std::string& p, const std::string& bytes) {
+        b.runningPkgs.insert(kPkg);
+        return writeArt(p, bytes);
+    };
+    auto r = syncLibrary(e, b.folders(), games);
+    EXPECT_EQ((int)Outcome::kLater, (int)r.outcome);
+    EXPECT_EQ("running", r.note);
+    EXPECT_EQ(0, b.writes);
+    EXPECT_EQ(kOwnerCfg, get(b.cfgPath()));
+    // Closed: the game joins, and the cover copied before is known as Nano's.
+    b.runningPkgs.clear();
+    r = syncLibrary(b.env(), b.folders(), games);
+    EXPECT_EQ("1 added, 0 updated, 0 removed", r.note);
+    EXPECT_FALSE(parseRecord(b.record).at(md5Of(a)).artSig.empty());
+}
+
+TEST(M64Run, AGameLostToTheAppStartingDuringTheWriteIsAddedAgain) {
+    Box b;
+    const std::string a = z64Rom("A", 0x45, 0x10000);
+    mkdir((b.t / "app/files").c_str(), 0755);
+    ASSERT_TRUE(put(b.cfgPath(), kOwnerCfg));
+    ASSERT_TRUE(put(b.n64() + "/A.z64", a));
+    LibEnv e = b.env();
+    const auto writeApp = e.writeApp;
+    e.writeApp = [&](const std::string& p, const std::string& original, const std::string& text) {
+        b.runningPkgs.insert(kPkg);
+        return writeApp(p, original, text);
+    };
+    auto r = syncLibrary(e, b.folders(), {});
+    EXPECT_EQ((int)Outcome::kLater, (int)r.outcome);
+    EXPECT_EQ(1, b.writes);
+    ASSERT_TRUE(put(b.cfgPath(), kOwnerCfg));   // the app saves the list it had read before
+    b.runningPkgs.clear();
+    r = syncLibrary(b.env(), b.folders(), {});
+    EXPECT_EQ("1 added, 0 updated, 0 removed", r.note);   // one game missing, but not removed by the user
+}
+
+TEST(M64Run, AGameRemovedAfterAnUpdateThatFailedStaysRemoved) {
+    Box b;
+    const std::string a = z64Rom("A", 0x45, 0x10000);
+    mkdir((b.t / "app/files").c_str(), 0755);
+    ASSERT_TRUE(put(b.cfgPath(), kOwnerCfg));
+    ASSERT_TRUE(put(b.n64() + "/A.z64", a));
+    ASSERT_EQ((int)Outcome::kSeeded, (int)syncLibrary(b.env(), b.folders(), {}).outcome);
+    std::map<std::string, Game> games;
+    games[gameKey("/storage/emulated/0/ROMs/n64/A.z64")] = Game{"Game A", {}};
+    b.failWrite = true;
+    EXPECT_EQ("write failed", syncLibrary(b.env(), b.folders(), games).note);
+    EXPECT_EQ('U', parseRecord(b.record).at(md5Of(a)).state);
+    b.failWrite = false;
+    ASSERT_TRUE(put(b.cfgPath(), kOwnerCfg));   // removed in the app
+    EXPECT_EQ((int)Outcome::kUnchanged, (int)syncLibrary(b.env(), b.folders(), games).outcome);
+    EXPECT_EQ(kOwnerCfg, get(b.cfgPath()));
+    EXPECT_EQ('X', parseRecord(b.record).at(md5Of(a)).state);
+}
+
+TEST(M64Run, ACardThatShowsNothingForAMomentKeepsItsGames) {
+    // Its own mount is up (mounted says so), the folder apps see is empty, then not there at all.
+    Box b;
+    ASSERT_TRUE(put(b.cardN64() + "/On Card.z64", z64Rom("ON CARD", 0x45, 0x10000)));
+    ASSERT_EQ("1 added, 0 updated, 0 removed", syncLibrary(b.env(), b.folders(), {}).note);
+    const std::string cfg = get(b.cfgPath()), cache = b.cache;
+    ASSERT_EQ(0, rename((b.t / "card").c_str(), (b.t / "out").c_str()));
+    for (const bool empty : {true, false}) {
+        ASSERT_EQ(0, empty ? mkdir((b.t / "card").c_str(), 0755) : rmdir((b.t / "card").c_str()));
+        EXPECT_EQ((int)Outcome::kUnchanged, (int)syncLibrary(b.env(), b.folders(), {}).outcome) << empty;
+        EXPECT_EQ(cfg, get(b.cfgPath())) << empty;
+        EXPECT_EQ(cache, b.cache) << empty;
+    }
+    // The card shows its files, and the folder is not among them: deleted.
+    ASSERT_EQ(0, mkdir((b.t / "card").c_str(), 0755));
+    ASSERT_EQ(0, mkdir((b.t / "card/Music").c_str(), 0755));
+    EXPECT_EQ("0 added, 0 updated, 1 removed", syncLibrary(b.env(), b.folders(), {}).note);
+}
+
+TEST(M64Run, AZipThatCannotBeReadAnyMoreKeepsItsGame) {
+    Box b;
+    const std::string zip = zipOf({member("A.z64", z64Rom("A", 0x45, 0x10000), 0)});
+    ASSERT_TRUE(put(b.n64() + "/A.zip", zip));
+    ASSERT_EQ("1 added, 0 updated, 0 removed", syncLibrary(b.env(), b.folders(), {}).note);
+    const std::string cfg = get(b.cfgPath());
+    ASSERT_TRUE(put(b.n64() + "/A.zip", zip.substr(0, zip.size() - 30)));   // cut short: still being copied
+    EXPECT_EQ((int)Outcome::kUnchanged, (int)syncLibrary(b.env(), b.folders(), {}).outcome);
+    EXPECT_EQ(cfg, get(b.cfgPath()));
+}
+
+TEST(M64Run, ACoverPutOverNanosCopyIsKept) {
+    const std::string a = z64Rom("A", 0x45, 0x10000), mine = png(9) + "mine";
+    for (const bool runBetween : {true, false}) {
+        Box b;
+        ASSERT_TRUE(put(b.n64() + "/A.z64", a));
+        ASSERT_TRUE(put(b.t / "media/a.png", png(2)));
+        std::map<std::string, Game> games;
+        games[gameKey("/storage/emulated/0/ROMs/n64/A.z64")] = Game{"", {b.t / "media/a.png"}};
+        syncLibrary(b.env(), b.folders(), games);
+        const std::string dest = b.t / ("app/files/CoverArt/thimsy_" + md5Of(a) + ".png");
+        ASSERT_EQ(png(2), get(dest));
+        ASSERT_TRUE(put(dest, mine));   // the app's download, or the user's own picture
+        if (runBetween) {
+            ASSERT_TRUE(put(b.t / "media/a.png", png(3) + "x"));   // Nano's source is new: not copied over it
+            touchLater(b.t / "media/a.png");
+            syncLibrary(b.env(), b.folders(), games);
+            EXPECT_EQ(mine, get(dest));
+        }
+        unlink((b.n64() + "/A.z64").c_str());   // the game goes, the picture stays
+        EXPECT_EQ("0 added, 0 updated, 1 removed", syncLibrary(b.env(), b.folders(), games).note);
+        EXPECT_EQ(mine, get(dest)) << runBetween;
+    }
+}
+
+TEST(M64Run, ACopyOfAGameDoesNotMoveItsSaveFolder) {
+    const std::string rom = z64Rom("TWICE", 0x45, 0x10000);
+    const std::string zip = zipOf({member("Twice (USA).z64", rom, 8)});
+    // Both new: the ROM file, which Nano starts directly (region 0), though the zip comes first by name.
+    Box both;
+    ASSERT_TRUE(put(both.n64() + "/A.zip", zip));
+    ASSERT_TRUE(put(both.n64() + "/B.z64", rom));
+    EXPECT_EQ("1 added, 0 updated, 0 removed", syncLibrary(both.env(), both.folders(), {}).note);
+    Section s = section(get(both.cfgPath()), md5Of(rom));
+    EXPECT_EQ("0", cfgValue(s, "countryCode"));
+    EXPECT_EQ("", cfgValue(s, "zipPathUri"));
+    EXPECT_EQ("B", cfgValue(s, "goodName"));
+    // A copy added later, before or after it by name: the section stays as it is.
+    Box romFirst;
+    ASSERT_TRUE(put(romFirst.n64() + "/B.z64", rom));
+    syncLibrary(romFirst.env(), romFirst.folders(), {});
+    ASSERT_TRUE(put(romFirst.n64() + "/A.zip", zip));
+    EXPECT_EQ((int)Outcome::kUnchanged, (int)syncLibrary(romFirst.env(), romFirst.folders(), {}).outcome);
+    Box zipFirst;
+    ASSERT_TRUE(put(zipFirst.n64() + "/C.zip", zip));
+    syncLibrary(zipFirst.env(), zipFirst.folders(), {});
+    ASSERT_TRUE(put(zipFirst.n64() + "/B.z64", rom));
+    EXPECT_EQ((int)Outcome::kUnchanged, (int)syncLibrary(zipFirst.env(), zipFirst.folders(), {}).outcome);
+    s = section(get(zipFirst.cfgPath()), md5Of(rom));
+    EXPECT_EQ("69", cfgValue(s, "countryCode"));
+}
+
+TEST(M64Run, TheRomsOfOneZipAreNamedEachByItsOwnName) {
+    Box b;
+    const std::string one = z64Rom("ONE", 0x45, 0x10000), two = z64Rom("TWO", 0x45, 0x10000, 1, 2);
+    ASSERT_TRUE(put(b.n64() + "/Set.zip", zipOf({member("One (USA).z64", one, 8), member("Two (USA).z64", two, 8)})));
+    ASSERT_TRUE(put(b.n64() + "/Three.zip", zipOf({member("x.z64", z64Rom("THREE", 0x45, 0x10000, 3, 4), 8)})));
+    std::map<std::string, Game> games;
+    games[gameKey("/storage/emulated/0/ROMs/n64/Set.zip")] = Game{"The Set", {}};
+    games[gameKey("/storage/emulated/0/ROMs/n64/Three.zip")] = Game{"Game Three", {}};
+    EXPECT_EQ("3 added, 0 updated, 0 removed", syncLibrary(b.env(), b.folders(), games).note);
+    const std::string cfg = get(b.cfgPath());
+    EXPECT_EQ("One (USA)", cfgValue(section(cfg, md5Of(one)), "goodName"));
+    EXPECT_EQ("Two (USA)", cfgValue(section(cfg, md5Of(two)), "goodName"));
+    EXPECT_EQ("Game Three", cfgValue(section(cfg, md5Of(z64Rom("THREE", 0x45, 0x10000, 3, 4))), "goodName"));
 }

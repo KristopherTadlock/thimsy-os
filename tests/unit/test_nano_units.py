@@ -811,7 +811,23 @@ class HostTests(util.TestCase):
                      "M64Merge.APendingRecordAfterAWriteThatDidOrDidNotHappen",
                      "M64Run.ALibraryThatIsThereButCannotBeReadIsNeverWrittenOver",
                      "M64Run.StillAsReadTellsAbsentFromUnreadable", "M64Run.AFileThatCannotBeReadNowKeepsItsGame",
-                     "M64Run.NanoStoppedBetweenTheLibraryAndItsRecordLosesNothing"):
+                     "M64Run.NanoStoppedBetweenTheLibraryAndItsRecordLosesNothing",
+                     # The review of PR 160: nothing of the user's is lost or comes back (a cover put over Nano's
+                     # copy, a game removed in the app, a card that shows nothing now, the app started meanwhile).
+                     "M64Scan.ADamagedRomInAZipIsLeftToTheApp", "M64Scan.AFileTooBigForAGameIsNotReadToItsEnd",
+                     "M64Scan.ZippedNamesTheAppWouldReadAsAnotherAreLeftToIt",
+                     "M64Cache.AnEntryNameWithALineBreakIsReadAgain",
+                     "M64Merge.AGameOfTheAppsOwnTheUserRemovedStaysOut",
+                     "M64Merge.SeveralGamesRemovedTwiceStayRemoved",
+                     "M64Merge.ACoverALaterSectionOfTheSameGameNamesStays",
+                     "M64Merge.TheSameFileUnderAnotherGrantIsNotAddedTwice",
+                     "M64Run.TheAppStartedWhileACoverIsCopiedKeepsItsLibrary",
+                     "M64Run.AGameLostToTheAppStartingDuringTheWriteIsAddedAgain",
+                     "M64Run.AGameRemovedAfterAnUpdateThatFailedStaysRemoved",
+                     "M64Run.ACardThatShowsNothingForAMomentKeepsItsGames",
+                     "M64Run.AZipThatCannotBeReadAnyMoreKeepsItsGame", "M64Run.ACoverPutOverNanosCopyIsKept",
+                     "M64Run.ACopyOfAGameDoesNotMoveItsSaveFolder",
+                     "M64Run.TheRomsOfOneZipAreNamedEachByItsOwnName"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
         self.assertNotIn("[  FAILED  ]", proc.stdout)
 

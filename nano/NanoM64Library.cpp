@@ -181,6 +181,11 @@ std::string baseName(const std::string& p) {
     return sl == std::string::npos ? p : p.substr(sl + 1);
 }
 
+// A control character (a line break above all) would break the one line a value has in romInfoCache.cfg.
+bool hasControl(const std::string& s) {
+    return std::any_of(s.begin(), s.end(), [](char c) { return (unsigned char)c < 0x20 || c == 0x7f; });
+}
+
 }  // namespace
 
 // ---- header ----
@@ -366,51 +371,57 @@ namespace {
 struct ZipEntry {
     std::string name;
     uint16_t flags = 0, method = 0;
-    uint32_t csize = 0, usize = 0, local = 0;
+    uint32_t crc = 0, csize = 0, usize = 0, local = 0;
 };
 
-bool zipDirectory(int fd, off_t size, std::vector<ZipEntry>* out) {
+// kBad: the zip is damaged or of a kind not read here (the same next time). kUnread: the drive did not answer
+// (nothing is known about the file: read again next time).
+enum class Feed { kDone, kStopped, kBad, kUnread };
+
+Feed zipDirectory(int fd, off_t size, std::vector<ZipEntry>* out) {
     const size_t tail = (size_t)std::min<off_t>(size, 65535 + 22);
     std::vector<uint8_t> t(tail);
     size_t got = 0;
-    if (!readFull(fd, t.data(), tail, size - (off_t)tail, &got) || got != tail || tail < 22) return false;
+    if (!readFull(fd, t.data(), tail, size - (off_t)tail, &got)) return Feed::kUnread;
+    if (got != tail || tail < 22) return Feed::kBad;
     size_t eocd = std::string::npos;
     for (size_t i = tail - 22 + 1; i-- > 0;)
         if (le32(&t[i]) == 0x06054b50) { eocd = i; break; }
-    if (eocd == std::string::npos) return false;
+    if (eocd == std::string::npos) return Feed::kBad;
     const uint16_t count = le16(&t[eocd + 10]);
     const uint32_t cdSize = le32(&t[eocd + 12]), cdOff = le32(&t[eocd + 16]);
-    if (count == 0xFFFF || cdSize == 0xFFFFFFFFu || cdOff == 0xFFFFFFFFu) return false;   // zip64
-    if ((off_t)cdOff + (off_t)cdSize > size || cdSize > (64u << 20)) return false;
+    if (count == 0xFFFF || cdSize == 0xFFFFFFFFu || cdOff == 0xFFFFFFFFu) return Feed::kBad;   // zip64
+    if ((off_t)cdOff + (off_t)cdSize > size || cdSize > (64u << 20)) return Feed::kBad;
     std::vector<uint8_t> cd(cdSize);
-    if (!readFull(fd, cd.data(), cdSize, cdOff, &got) || got != cdSize) return false;
+    if (!readFull(fd, cd.data(), cdSize, cdOff, &got)) return Feed::kUnread;
+    if (got != cdSize) return Feed::kBad;
     size_t p = 0;
     for (uint16_t i = 0; i < count; i++) {
-        if (p + 46 > cd.size() || le32(&cd[p]) != 0x02014b50) return false;
+        if (p + 46 > cd.size() || le32(&cd[p]) != 0x02014b50) return Feed::kBad;
         ZipEntry e;
         e.flags = le16(&cd[p + 8]);
         e.method = le16(&cd[p + 10]);
+        e.crc = le32(&cd[p + 16]);
         e.csize = le32(&cd[p + 20]);
         e.usize = le32(&cd[p + 24]);
         const uint16_t nl = le16(&cd[p + 28]), xl = le16(&cd[p + 30]), cl = le16(&cd[p + 32]);
         e.local = le32(&cd[p + 42]);
-        if (p + 46 + nl > cd.size()) return false;
+        if (p + 46 + nl > cd.size()) return Feed::kBad;
         e.name.assign((const char*)&cd[p + 46], nl);
-        if (e.csize == 0xFFFFFFFFu || e.usize == 0xFFFFFFFFu || e.local == 0xFFFFFFFFu) return false;
+        if (e.csize == 0xFFFFFFFFu || e.usize == 0xFFFFFFFFu || e.local == 0xFFFFFFFFu) return Feed::kBad;
         out->push_back(e);
         p += 46 + (size_t)nl + xl + cl;
     }
-    return true;
+    return Feed::kDone;
 }
-
-enum class Feed { kDone, kStopped, kBad };
 
 // The entry's bytes to sink, until sink says enough (false).
 Feed zipRead(int fd, off_t size, const ZipEntry& e, const std::function<bool()>& stop,
              const std::function<bool(const uint8_t*, size_t)>& sink) {
     uint8_t lh[30];
     size_t got = 0;
-    if (!readFull(fd, lh, 30, e.local, &got) || got != 30 || le32(lh) != 0x04034b50) return Feed::kBad;
+    if (!readFull(fd, lh, 30, e.local, &got)) return Feed::kUnread;
+    if (got != 30 || le32(lh) != 0x04034b50) return Feed::kBad;
     const off_t data = (off_t)e.local + 30 + le16(lh + 26) + le16(lh + 28);
     if (data + (off_t)e.csize > size) return Feed::kBad;
     std::vector<uint8_t> in(256u << 10), outb(256u << 10);
@@ -420,7 +431,8 @@ Feed zipRead(int fd, off_t size, const ZipEntry& e, const std::function<bool()>&
         while (left > 0) {
             if (stop && stop()) return Feed::kStopped;
             const size_t n = (size_t)std::min<uint64_t>(left, in.size());
-            if (!readFull(fd, in.data(), n, at, &got) || got != n) return Feed::kBad;
+            if (!readFull(fd, in.data(), n, at, &got)) return Feed::kUnread;
+            if (got != n) return Feed::kBad;
             at += (off_t)n;
             left -= n;
             if (!sink(in.data(), n)) return Feed::kDone;
@@ -436,7 +448,8 @@ Feed zipRead(int fd, off_t size, const ZipEntry& e, const std::function<bool()>&
         if (zs.avail_in == 0) {
             if (left == 0) { res = Feed::kBad; break; }   // the data ended before the stream did
             const size_t n = (size_t)std::min<uint64_t>(left, in.size());
-            if (!readFull(fd, in.data(), n, at, &got) || got != n) { res = Feed::kBad; break; }
+            if (!readFull(fd, in.data(), n, at, &got)) { res = Feed::kUnread; break; }
+            if (got != n) { res = Feed::kBad; break; }
             at += (off_t)n;
             left -= n;
             zs.next_in = in.data();
@@ -455,6 +468,10 @@ Feed zipRead(int fd, off_t size, const ZipEntry& e, const std::function<bool()>&
     return res;
 }
 
+// The largest N64 cartridge is 64 MB (a 64DD disk is about as big): twice that is no game, whatever its first
+// bytes say, and Nano's own start refuses it too (mupenRomMeta).
+constexpr uint64_t kMaxRomBytes = 128ull << 20;
+
 }  // namespace
 
 bool scanFile(const std::string& path, const std::function<bool()>& stop, Scan* out) {
@@ -469,7 +486,9 @@ bool scanFile(const std::string& path, const std::function<bool()>& stop, Scan* 
     bool ok = true;
     if (got == kHeaderSize) {
         const Header h = parseHeader(head, got);
-        if (h.valid || h.ndd) {
+        if ((h.valid || h.ndd) && (uint64_t)st.st_size > kMaxRomBytes) {
+            out->kind = 'U';   // not read to its end: a stop would start it again from the first byte at every run
+        } else if (h.valid || h.ndd) {
             RomMd5 md5;
             std::vector<uint8_t> buf(kMd5Chunk);
             off_t at = 0;
@@ -487,17 +506,21 @@ bool scanFile(const std::string& path, const std::function<bool()>& stop, Scan* 
             }
         } else if (head[0] == 0x50 && head[1] == 0x4b && head[2] == 0x03 && head[3] == 0x04) {
             std::vector<ZipEntry> entries;
-            if (!zipDirectory(fd, st.st_size, &entries)) {
+            const Feed listed = zipDirectory(fd, st.st_size, &entries);
+            if (listed == Feed::kUnread) {
+                ok = false;
+            } else if (listed != Feed::kDone) {
                 out->kind = 'U';
             } else {
                 out->kind = 'Z';
                 int misses = 0;
-                // Bounds (review54): the largest N64 cartridge is 64 MB, so an entry inflating past 128 MB,
-                // or a zip past 1 GB in all, is not a ROM collection (entries can share one deflate bomb):
-                // listed by the app's own scan only, and cached, so it is not read again at every run.
-                constexpr uint64_t kMaxEntryBytes = 128ull << 20, kMaxZipBytes = 1ull << 30;
+                // Bounds (review54): an entry inflating past kMaxRomBytes, or a zip past 1 GB in all, is not a
+                // ROM collection (entries can share one deflate bomb): listed by the app's own scan only, and
+                // cached, so it is not read again at every run.
+                constexpr uint64_t kMaxZipBytes = 1ull << 30;
                 uint64_t zipBytes = 0;
                 bool tooBig = false;
+                bool unnamed = false;   // a ROM left out for its name
                 for (const auto& e : entries) {
                     if (misses >= 10) break;   // cacheZipFast's maxChances
                     if ((e.flags & 1) || (e.method != 0 && e.method != 8)) {
@@ -510,10 +533,12 @@ bool scanFile(const std::string& path, const std::function<bool()>& stop, Scan* 
                     RomMd5 md5;
                     bool rom = false, decided = false;
                     uint64_t entryBytes = 0;
+                    uLong crc = crc32(0, nullptr, 0);
                     const Feed f = zipRead(fd, st.st_size, e, stop, [&](const uint8_t* d, size_t n) {
                         entryBytes += n;
                         zipBytes += n;
-                        if (entryBytes > kMaxEntryBytes || zipBytes > kMaxZipBytes) {
+                        crc = crc32(crc, d, (uInt)n);
+                        if (entryBytes > kMaxRomBytes || zipBytes > kMaxZipBytes) {
                             tooBig = true;
                             return false;
                         }
@@ -532,7 +557,7 @@ bool scanFile(const std::string& path, const std::function<bool()>& stop, Scan* 
                         md5.update(d, n);
                         return true;
                     });
-                    if (f == Feed::kStopped) { ok = false; break; }
+                    if (f == Feed::kStopped || f == Feed::kUnread) { ok = false; break; }
                     if (tooBig) {
                         out->items.clear();
                         out->kind = 'U';
@@ -552,20 +577,29 @@ bool scanFile(const std::string& path, const std::function<bool()>& stop, Scan* 
                         if (rom) md5.update((const uint8_t*)first.data(), first.size());
                     }
                     if (!rom) { misses++; continue; }
+                    // Read whole, but not what was packed: a damaged ROM, listed under an MD5 no game has.
+                    if (entryBytes != e.usize || (uint32_t)crc != e.crc) {
+                        if (out->items.empty()) out->kind = 'U';
+                        break;
+                    }
                     // The entry's name goes into romInfoCache.cfg as a value on one line: a name with a
-                    // line break or another control character would break the file (review54).
-                    if (std::any_of(e.name.begin(), e.name.end(),
-                                    [](char c) { return (unsigned char)c < 0x20 || c == 0x7f; })) {
+                    // line break or another control character would break the file (review54). An empty name,
+                    // one with spaces at its ends, or one that is not UTF-8 is read back as another name, and
+                    // the app would look for that one in the zip.
+                    Item it;
+                    it.entry = baseName(e.name);
+                    if (it.entry.empty() || hasControl(e.name) ||
+                        javaString((const uint8_t*)it.entry.data(), it.entry.size()) != it.entry) {
+                        unnamed = true;
                         misses++;
                         continue;
                     }
                     misses = 0;
-                    Item it;
-                    it.entry = baseName(e.name);
                     it.header = hdr;
                     it.md5 = md5.finish();
                     out->items.push_back(it);
                 }
+                if (unnamed && out->items.empty()) out->kind = 'U';   // it holds a ROM: left to the app
             }
         } else if (head[0] == 0x7a && head[1] == 0x37 && head[2] == 0xaf && head[3] == 0xbc) {
             out->kind = 'U';   // a 7z: listed by the app's own scan only
@@ -593,6 +627,8 @@ Cache parseCache(const std::string& text) {
             std::string name;
             good = fromHex(f[i], &it.entry) && f[i + 1].size() == 32 && fromHex(f[i + 5], &name) &&
                    (f[i + 4] == "V" || f[i + 4] == "D");
+            // A cache from before review54 can hold an entry with a line break in its name: read again.
+            good = good && !hasControl(it.entry);
             if (!good) break;
             it.md5 = f[i + 1];
             it.header.crc = f[i + 2];
@@ -867,9 +903,10 @@ Record parseRecord(const std::string& text) {
     Record r;
     for (const auto& line : splitLines(text)) {
         const auto f = splitTabs(line);
-        if (f.size() != 5 || f[0].size() != 32 || f[1].size() != 1 || !strchr("WXP", f[1][0])) continue;
+        if (f.size() != 5 || f[0].size() != 32 || f[1].size() != 1 || !strchr("WRXPUA", f[1][0])) continue;
         Owned o;
-        o.state = f[1][0];
+        o.again = f[1][0] == 'R';
+        o.state = o.again ? 'W' : f[1][0];
         o.fp = f[2];
         o.artName = f[3];
         o.artSig = f[4];
@@ -883,7 +920,7 @@ std::string recordText(const Record& record) {
     for (const auto& kv : record) {
         const Owned& o = kv.second;
         if ((o.fp + o.artName + o.artSig).find_first_of("\t\n") != std::string::npos) continue;
-        t += kv.first + "\t" + o.state + "\t" + o.fp + "\t" + o.artName + "\t" + o.artSig + "\n";
+        t += kv.first + "\t" + (o.state == 'W' && o.again ? 'R' : o.state) + "\t" + o.fp + "\t" + o.artName + "\t" + o.artSig + "\n";
     }
     return t;
 }
@@ -921,9 +958,16 @@ void setOwned(Section* s, const Want& w, const std::string& appArtDir) {
     }
 }
 
-std::string fileOf(const Section& s) {
-    return urlDecode(cfgValue(s, "zipPathUri")) + "\n" + urlDecode(cfgValue(s, "romPathUri"));
+// One file, whichever folder's grant its URI goes through (the app may hold one for a folder above Nano's); a
+// zipped ROM's entry name, and any other URI, as text.
+std::string sameFile(const std::string& uri) {
+    nanoromseed::Folder f;
+    return documentOf(uri, &f) ? gameKey(f) : urlDecode(uri);
 }
+std::string fileOf(const std::string& zipPathUri, const std::string& romPathUri) {
+    return sameFile(zipPathUri) + "\n" + sameFile(romPathUri);
+}
+std::string fileOf(const Section& s) { return fileOf(cfgValue(s, "zipPathUri"), cfgValue(s, "romPathUri")); }
 
 }  // namespace
 
@@ -944,16 +988,23 @@ MergeOut merge(const std::string& text, bool fresh, const std::vector<Want>& wan
     std::set<std::string> twice;
     for (size_t i = 1; i < secs.size(); i++)
         if (!at.emplace(secs[i].name, i).second) twice.insert(secs[i].name);
+    std::set<std::string> wanted;
+    for (const auto& w : wants) wanted.insert(w.md5);
     // Still Nano's: written by Nano and as written (one of its fingerprints). Another fingerprint: the app or
     // the user changed it (a cover picked, the app's single-file scan): theirs from now on.
     std::set<std::string> owned;
     std::map<std::string, Owned> forgot;   // pending ones not there, and a reset's: added again if wanted
-    std::vector<std::string> vanished;     // 'W' ones not there
+    std::vector<std::string> vanished;     // known ones ('W', 'U', a wanted 'A') not there
+    bool someLeft = false;                 // one of the known ones still is
     for (auto it = out.record.begin(); it != out.record.end();) {
         if (it->second.state == 'X') { ++it; continue; }
         const auto s = at.find(it->first);
+        if (s != at.end()) someLeft = true;
+        if (s != at.end() && it->second.state == 'A') { ++it; continue; }
         if (s == at.end()) {
-            if (it->second.state == 'P') {
+            if (it->second.state == 'A' && !wanted.count(it->first)) {
+                it = out.record.erase(it);   // theirs, and no file of it now: nothing to keep out
+            } else if (it->second.state == 'P') {
                 forgot[it->first] = it->second;
                 it = out.record.erase(it);
             } else {
@@ -967,9 +1018,8 @@ MergeOut merge(const std::string& text, bool fresh, const std::vector<Want>& wan
         bool mine = false;
         for (const auto& f : splitBy(it->second.fp, ',')) mine = mine || f == fp;
         if (twice.count(it->first) || !mine) {
-            // Theirs now. Nano's copy of the cover goes once their section no longer names it.
-            if (!it->second.artSig.empty() && baseName(cfgValue(sec, "artPath")) != it->second.artName)
-                out.artGone.push_back(it->second.artName);
+            // Theirs now. Nano's copy of the cover goes once no section names it (below).
+            if (!it->second.artSig.empty()) out.artGone.push_back(it->second.artName);
             it = out.record.erase(it);
             continue;
         }
@@ -978,21 +1028,21 @@ MergeOut merge(const std::string& text, bool fresh, const std::vector<Want>& wan
         owned.insert(it->first);
         ++it;
     }
-    if (vanished.size() >= 2) {
+    for (const auto& md5 : vanished) {
+        Owned& o = out.record[md5];
         // Several at once: not the user's "Remove from library" one game at a time, but a stale save by the
-        // app, its "clear gallery", its own scan while the grant was missing, or a save cut short. Added again.
-        out.reset = true;
-        for (const auto& md5 : vanished) {
-            forgot[md5] = out.record[md5];
+        // app, its "clear gallery", its own scan while the grant was missing, or a save cut short. Added again;
+        // but some of them gone a second time while others stay were removed by the user, between two runs.
+        if (vanished.size() >= 2 && !(someLeft && o.again)) {
+            out.reset = true;
+            o.again = someLeft;
+            forgot[md5] = o;
             out.record.erase(md5);
+            continue;
         }
-    } else {
-        for (const auto& md5 : vanished) {
-            // Removed by the app (its Remove from library): never added again.
-            Owned& o = out.record[md5];
-            if (!o.artSig.empty()) out.artGone.push_back(o.artName);
-            o = Owned{'X', std::string(), std::string(), std::string()};
-        }
+        // Removed by the app (its Remove from library): never added again.
+        if (!o.artSig.empty()) out.artGone.push_back(o.artName);
+        o = Owned{'X', std::string(), std::string(), std::string(), false};
     }
     std::set<std::string> appFiles;
     for (size_t i = 1; i < secs.size(); i++)
@@ -1004,7 +1054,11 @@ MergeOut merge(const std::string& text, bool fresh, const std::vector<Want>& wan
         if (rec != out.record.end() && rec->second.state == 'X') continue;
         const auto s = at.find(w.md5);
         if (s != at.end()) {
-            if (!owned.count(w.md5)) continue;   // the app's own
+            if (!owned.count(w.md5)) {
+                // The app's own: noted, so that it stays out when the user removes it there.
+                out.record[w.md5] = Owned{'A', std::string(), std::string(), std::string(), false};
+                continue;
+            }
             Section& sec = secs[s->second];
             const std::string before = fingerprint(sec);
             setOwned(&sec, w, appArtDir);
@@ -1021,7 +1075,7 @@ MergeOut merge(const std::string& text, bool fresh, const std::vector<Want>& wan
             }
             continue;
         }
-        if (appFiles.count(urlDecode(w.zipPathUri) + "\n" + urlDecode(w.romPathUri))) continue;   // the app lists it
+        if (appFiles.count(fileOf(w.zipPathUri, w.romPathUri))) continue;   // the app lists it
         Section sec;
         sec.name = w.md5;
         sec.lines.push_back("[" + w.md5 + "]");
@@ -1029,9 +1083,10 @@ MergeOut merge(const std::string& text, bool fresh, const std::vector<Want>& wan
         secs.push_back(sec);
         at[w.md5] = secs.size() - 1;
         owned.insert(w.md5);
-        Owned o{'W', fingerprint(sec), w.artName, std::string()};
+        Owned o{'W', fingerprint(sec), w.artName, std::string(), false};
         const auto f = forgot.find(w.md5);
         if (f != forgot.end()) {
+            o.again = f->second.again;
             if (f->second.artName == w.artName) o.artSig = f->second.artSig;   // Nano's cover there already
             else if (!f->second.artSig.empty()) out.artGone.push_back(f->second.artName);
             forgot.erase(f);
@@ -1057,20 +1112,32 @@ MergeOut merge(const std::string& text, bool fresh, const std::vector<Want>& wan
         }
         kept.push_back(secs[i]);
     }
+    if (!out.artGone.empty()) {
+        // Never a cover a section still names, whoever's it is (a game listed twice: the app reads the last one).
+        std::set<std::string> named;
+        for (const auto& s : kept) named.insert(baseName(cfgValue(s, "artPath")));
+        out.artGone.erase(std::remove_if(out.artGone.begin(), out.artGone.end(),
+                                         [&](const std::string& a) { return named.count(a) > 0; }),
+                          out.artGone.end());
+    }
     out.text = changed ? cfgText(kept) : text;
     return out;
 }
 
 namespace {
 
-// The record saved just before the library's write: what changes is pending ('P').
-Record pendingRecord(const Record& before, const Record& after) {
+// The record saved just before the library's write: what changes is pending ('P', or 'U' for a section the
+// file has already). secs: the file as it is before the write.
+Record pendingRecord(const Record& before, const Record& after, const std::vector<Section>& secs) {
+    std::set<std::string> listed;
+    for (size_t i = 1; i < secs.size(); i++) listed.insert(secs[i].name);
     Record j = after;
     for (auto& kv : j) {
         if (kv.second.state != 'W') continue;
+        const bool in = listed.count(kv.first) > 0;
         const auto b = before.find(kv.first);
-        if (b != before.end() && b->second.state == 'W' && b->second.fp == kv.second.fp) continue;
-        kv.second.state = 'P';
+        if (in && b != before.end() && b->second.state == 'W' && b->second.fp == kv.second.fp) continue;
+        kv.second.state = in ? 'U' : 'P';
         if (b != before.end() && b->second.state != 'X' && !b->second.fp.empty()) kv.second.fp += "," + b->second.fp;
     }
     // Sections the write takes out: Nano's still if the write does not happen.
@@ -1102,13 +1169,23 @@ struct Walk {
     Cache next;
     std::vector<Found> found;
     std::set<std::string> paths, keys;
+    std::vector<std::string> unread;   // folders ("<path>/") and files that did not answer: unknown, not gone
     bool stopped = false;
 
     void dir(const nanoromseed::Folder& tree, const std::string& path, const std::string& rel, int depth) {
         DIR* d = opendir(path.c_str());
-        if (!d) return;
+        if (!d) {
+            if (errno != ENOENT && errno != ENOTDIR) unread.push_back(path + "/");
+            return;
+        }
         std::vector<std::string> names;
-        while (const dirent* e = readdir(d)) {
+        for (;;) {
+            errno = 0;
+            const dirent* e = readdir(d);
+            if (!e) {
+                if (errno != 0) unread.push_back(path + "/");   // the rest of it is not known
+                break;
+            }
             const std::string n = e->d_name;
             if (n.empty() || n[0] == '.') continue;
             names.push_back(n);
@@ -1119,7 +1196,10 @@ struct Walk {
             if (stopped) return;
             const std::string p = path + "/" + n, r = rel.empty() ? n : rel + "/" + n;
             struct stat st;
-            if (lstat(p.c_str(), &st) != 0) continue;
+            if (lstat(p.c_str(), &st) != 0) {
+                if (errno != ENOENT) unread.push_back(p);
+                continue;
+            }
             if (S_ISDIR(st.st_mode)) {
                 if (depth < kMaxDepth) dir(tree, p, r, depth + 1);
                 continue;
@@ -1145,14 +1225,31 @@ struct Walk {
                 ce.scan = s;
             }
             next[p] = ce;
-            keys.insert(key);   // looked at: what it holds is known
+            if (ce.scan.kind != 'U') keys.insert(key);   // looked at: what it holds is known
             if (ce.scan.kind == 'R' || ce.scan.kind == 'Z') found.push_back(Found{tree, r, p, key, ce.scan});
         }
     }
 };
 
+// The drive answers in the folder apps see: mounted, and its top folder lists something. A card's own mount
+// can be up while that folder is still (or again) missing or empty.
+bool volumeThere(const LibEnv& env, const std::string& volume) {
+    if (!env.mounted(volume)) return false;
+    DIR* d = opendir(env.pathOf(nanoromseed::Folder{volume, std::string()}).c_str());
+    if (!d) return false;
+    bool any = false;
+    while (const dirent* e = readdir(d)) {
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        any = true;
+        break;
+    }
+    closedir(d);
+    return any;
+}
+
 // A cover the app can show: a PNG, JPEG or WebP file of a sane size.
 bool imageFile(const std::string& path, std::string* ext, std::string* sig) {
+    if (path.find_first_of("\t\n") != std::string::npos) return false;   // Nano's record could not name it
     struct stat st;
     if (stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < 12 || (size_t)st.st_size > kMaxArtBytes)
         return false;
@@ -1188,9 +1285,20 @@ bool readAll(const std::string& path, std::string* out) {
     return ok;
 }
 
-bool there(const std::string& path) {
+long long sizeOf(const std::string& path) {   // -1: not there
     struct stat st;
-    return lstat(path.c_str(), &st) == 0;
+    return lstat(path.c_str(), &st) == 0 ? (long long)st.st_size : -1;
+}
+
+// The size in a cover's signature ("<path>|<size>|<mtime>"), so of Nano's copy of it; -2: none.
+long long sigSize(const std::string& sig) {
+    const size_t b = sig.rfind('|');
+    const size_t a = b == std::string::npos || b == 0 ? std::string::npos : sig.rfind('|', b - 1);
+    if (a == std::string::npos || a + 1 == b) return -2;
+    const std::string n = sig.substr(a + 1, b - a - 1);
+    char* end = nullptr;
+    const long long v = strtoll(n.c_str(), &end, 10);
+    return end && !*end && v >= 0 ? v : -2;
 }
 
 std::string extOf(const std::string& name) {
@@ -1222,13 +1330,15 @@ nanoromseed::Report syncLibrary(const LibEnv& env, const std::vector<nanoromseed
     Walk walk;
     walk.env = &env;
     walk.cache = &cache;
-    std::vector<std::string> away;   // folders on a volume that is not there: their cache is kept
     for (const auto& tree : folders) {
-        const std::string p = env.pathOf(tree);
-        if (!env.mounted(tree.volume)) { away.push_back(p + "/"); continue; }
-        walk.dir(tree, p, std::string(), 0);
+        if (!env.mounted(tree.volume)) continue;
+        walk.dir(tree, env.pathOf(tree), std::string(), 0);
         if (walk.stopped) break;
     }
+    // What did not answer, and folders on a volume that is not there (any more): their cache is kept.
+    std::vector<std::string> away = walk.unread;
+    for (const auto& tree : folders)
+        if (!volumeThere(env, tree.volume)) away.push_back(env.pathOf(tree) + "/");
     for (const auto& kv : cache) {
         if (walk.next.count(kv.first)) continue;
         bool keep = walk.stopped;   // stopped part way: what was not looked at yet stays
@@ -1257,7 +1367,28 @@ nanoromseed::Report syncLibrary(const LibEnv& env, const std::vector<nanoromseed
     // What each file holds, named, with its cover's file name.
     struct Art { std::string src, sig; };
     std::vector<Want> wants;
-    std::map<std::string, Art> art;   // by md5: the cover to copy
+    std::map<std::string, size_t> place;   // by md5: its want
+    std::map<std::string, Art> art;        // by md5: the cover to copy
+    // The covers in place, by file name: their size, -1 = none (each looked at once).
+    std::map<std::string, long long> covers;
+    auto coverSize = [&](const std::string& name) {
+        const auto c = covers.find(name);
+        if (c != covers.end()) return c->second;
+        const long long size = sizeOf(env.artDir + "/" + name);
+        covers[name] = size;
+        return size;
+    };
+    // The same game in two files (a copy, a ROM and its zip): the one its section names already, so a copy added
+    // later moves nothing (a zip's section has another region than a ROM file's, and so another save folder);
+    // else a ROM file, which Nano starts directly, before a zip; else the first.
+    auto rank = [&](const Want& w) {
+        for (size_t i = secs.size(); i-- > 1;) {
+            if (secs[i].name != w.md5) continue;
+            if (fileOf(secs[i]) == fileOf(w.zipPathUri, w.romPathUri)) return 2;
+            break;
+        }
+        return w.zipPathUri.empty() ? 1 : 0;
+    };
     for (const auto& f : walk.found) {
         const auto g = games.find(f.key);
         const std::string title = g == games.end() ? std::string() : g->second.title;
@@ -1265,10 +1396,13 @@ nanoromseed::Report syncLibrary(const LibEnv& env, const std::vector<nanoromseed
         for (const auto& it : f.scan.items) {
             Want w;
             w.md5 = it.md5;
-            const std::string file = it.entry.empty() || f.scan.items.size() == 1 ? baseName(f.rel) : it.entry;
-            namesFor(title, file, &w.goodName, &w.baseName);
             w.romPathUri = it.entry.empty() ? uri : it.entry;
             w.zipPathUri = it.entry.empty() ? std::string() : uri;
+            const auto had = place.emplace(w.md5, wants.size());
+            if (!had.second && rank(w) <= rank(wants[had.first->second])) continue;
+            // The title Nano shows is the file's: a zip of several ROMs names each by its own file name.
+            const bool one = it.entry.empty() || f.scan.items.size() == 1;
+            namesFor(one ? title : std::string(), one ? baseName(f.rel) : it.entry, &w.goodName, &w.baseName);
             w.crc = it.header.crc;
             w.headerName = oneLine(it.header.name) == it.header.name ? it.header.name : std::string();
             w.countryCode = listCountry(it);
@@ -1279,15 +1413,19 @@ nanoromseed::Report syncLibrary(const LibEnv& env, const std::vector<nanoromseed
                     if (imageFile(cand, &ext, &a.sig)) { a.src = cand; break; }
             const auto rec = record.find(w.md5);
             const Owned* o = rec == record.end() || rec->second.state == 'X' ? nullptr : &rec->second;
-            if (o && !o->artName.empty() && (o->artSig.empty() ? there(env.artDir + "/" + o->artName) : a.src.empty())) {
-                // A cover in place that Nano did not copy (the app's download, one the user picked), or Nano's
-                // with no source now: kept.
+            const long long inPlace = o && !o->artName.empty() ? coverSize(o->artName) : -1;
+            const bool theirs = inPlace >= 0 && (o->artSig.empty() || inPlace != sigSize(o->artSig));
+            if (theirs || (o && !o->artName.empty() && !o->artSig.empty() && a.src.empty())) {
+                // A cover in place that Nano did not copy (the app's download, one the user picked, also over
+                // Nano's copy), or Nano's with no source now: kept.
                 w.artName = o->artName;
             } else {
                 w.artName = "thimsy_" + w.md5 + (a.src.empty() ? (o && !o->artName.empty() ? extOf(o->artName) : ".png") : ext);
             }
-            if (!a.src.empty()) art[w.md5] = a;
-            wants.push_back(w);
+            if (a.src.empty()) art.erase(w.md5);
+            else art[w.md5] = a;
+            if (had.second) wants.push_back(w);
+            else wants[had.first->second] = w;
         }
     }
 
@@ -1298,8 +1436,11 @@ nanoromseed::Report syncLibrary(const LibEnv& env, const std::vector<nanoromseed
         if (!documentOf(uri, &file) || !env.mounted(file.volume)) return false;
         if (walk.keys.count(gameKey(file))) return true;   // looked at: it holds another game now
         const std::string p = env.pathOf(file);
+        for (const auto& u : walk.unread)
+            if (p.compare(0, u.size(), u) == 0) return false;
         struct stat st;
-        return lstat(p.c_str(), &st) != 0 && errno == ENOENT;
+        if (lstat(p.c_str(), &st) == 0 || (errno != ENOENT && errno != ENOTDIR)) return false;
+        return volumeThere(env, file.volume);   // a drive that shows nothing now: its games are not gone
     };
     MergeOut m = merge(cfg, !have, wants, record, gone, env.appArtDir);
     const bool changed = m.text != cfg || (!have && m.added > 0);
@@ -1319,20 +1460,29 @@ nanoromseed::Report syncLibrary(const LibEnv& env, const std::vector<nanoromseed
         const auto a = art.find(w.md5);
         if (rec == m.record.end() || rec->second.state != 'W' || a == art.end() || rec->second.artName != w.artName) continue;
         const std::string dest = env.artDir + "/" + w.artName;
-        const bool ours = !rec->second.artSig.empty();
-        if (there(dest) && (!ours || rec->second.artSig == a->second.sig)) continue;
+        const long long inPlace = coverSize(w.artName);
+        std::string& sig = rec->second.artSig;
+        if (inPlace >= 0 && !sig.empty() && inPlace != sigSize(sig)) sig.clear();   // another one put there: theirs
+        if (inPlace >= 0 && (sig.empty() || sig == a->second.sig)) continue;
         std::string bytes;
         if (!readAll(a->second.src, &bytes)) continue;
-        if (env.writeArt(dest, bytes)) rec->second.artSig = a->second.sig;
+        if (env.writeArt(dest, bytes)) sig = a->second.sig;
         else retry.push_back(w.md5);
     }
 
-    if (changed) {
+    if (changed || !m.artGone.empty()) {
         // The record first, pending: whatever happens to the write (it fails, Nano stops before the
         // record's final write), the next run knows which sections and covers are Nano's.
-        if (env.writeRecord) env.writeRecord(recordText(pendingRecord(record, m.record)));
+        if (env.writeRecord) env.writeRecord(recordText(pendingRecord(record, m.record, secs)));
+        // Asked again: the covers can take minutes, and the app saves the library it holds over this one.
+        if (env.running(kPkg)) return done(nanoromseed::Outcome::kLater, "running");
+    }
+    if (changed) {
         if (!env.writeApp(env.cfgFile, have ? cfg : std::string(), m.text))
             return done(nanoromseed::Outcome::kLater, "write failed");
+        // Started just now: it may have read the old library and save it over this one. The record stays
+        // pending, so a game lost that way is added again, not taken as removed by the user.
+        if (env.running(kPkg)) return done(nanoromseed::Outcome::kLater, "running");
     }
     for (const auto& md5 : retry) {
         if (stopped || (env.stop && env.stop())) { stopped = true; break; }
@@ -1343,8 +1493,14 @@ nanoromseed::Report syncLibrary(const LibEnv& env, const std::vector<nanoromseed
             && env.writeArt(env.artDir + "/" + rec->second.artName, bytes))
             rec->second.artSig = a->second.sig;
     }
-    for (const auto& g : m.artGone)
-        if (!g.empty() && g.find('/') == std::string::npos && env.removeArt) env.removeArt(env.artDir + "/" + g);
+    for (const auto& g : m.artGone) {
+        if (g.empty() || g.find('/') != std::string::npos || !env.removeArt) continue;
+        // Only Nano's copy: not one the app or the user put in its place since.
+        std::string sig;
+        for (const auto& kv : record)
+            if (kv.second.artName == g) sig = kv.second.artSig;
+        if (sizeOf(env.artDir + "/" + g) == sigSize(sig)) env.removeArt(env.artDir + "/" + g);
+    }
     if (env.writeRecord) env.writeRecord(recordText(m.record));
     // Stopped among the covers: the rest is written; "later", so the run is made again at the home and
     // copies the covers left (their record has no signature yet; review54).
