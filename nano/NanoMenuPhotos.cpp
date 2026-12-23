@@ -1217,6 +1217,9 @@ void NanoMenu::photoFreeThumbs() {
 bool NanoMenu::photoDecodeCoverPixels(const std::string& path, int s, std::vector<uint8_t>* out) {
     return photoDecodeCropRGBACpu(path, s, *out);
 }
+bool NanoMenu::photoDecodePixels(const std::string& path, int maxDim, int* w, int* h, std::vector<uint8_t>* out) {
+    return photoDecodeRGBACpu(path, maxDim, w, h, *out);
+}
 GLuint NanoMenu::photoUploadCover(const uint8_t* px, int w, int h) {
     return uploadRGBATex(px, w, h);
 }
@@ -2704,21 +2707,7 @@ bool NanoMenu::wallpaperApplyPick(const std::string& file) {
     std::string& path = (tgt == 1) ? mWpPathBottom : mWpPathTop;
     if (tex) glDeleteTextures(1, &tex);
     tex = ntex; w = nw; h = nh; path = file;
-    if (share) {   // mpDrainAlbumArt puts it in the slot
-        mpStartArtWorker();
-        {
-            std::lock_guard<std::mutex> lk(mMpArtLock);
-            if (mMpArtPending.insert("wp:" + file).second) {
-                MpArtJob job;
-                job.album = "wp:" + file;
-                job.track = file;
-                job.wpSlot = tgt;
-                job.decodePx = 2048;
-                mMpArtQueue.push_back(std::move(job));
-            }
-        }
-        mMpArtCv.notify_one();
-    }
+    if (share) wpQueueShare(tgt == 1 ? 1 : 0, file);   // mpDrainAlbumArt puts it in the slot
     mDisplayDirty = true;
     return true;
 }

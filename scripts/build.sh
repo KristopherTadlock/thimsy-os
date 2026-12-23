@@ -473,8 +473,11 @@ if [[ "$DOCK_FIX" == 1 ]]; then
   python3 -I "$ROOT/scripts/patch_dtbo.py" check "$dtbo.patched" "$vendor_boot.patched"
   for slot in DTBO DTBO_B; do
     python3 -I "$ROOT/scripts/pactool.py" replace "$pac.partial" "$slot" "$dtbo.patched"
+    # The image just checked is what the package holds: a wrong one here can keep a device from starting.
+    python3 -I "$ROOT/scripts/pactool.py" extract "$pac.partial" "$slot" "$dtbo.slot"
+    cmp "$dtbo.slot" "$dtbo.patched"
   done
-  rm -f "$dtbo" "$dtbo.patched"
+  rm -f "$dtbo" "$dtbo.patched" "$dtbo.slot"
 fi
 rm -f "$vendor_boot.patched"
 if [[ -n "${SYSTEM_IMG:-}" ]]; then

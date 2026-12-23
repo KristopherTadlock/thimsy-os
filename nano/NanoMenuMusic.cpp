@@ -521,6 +521,7 @@ void NanoMenu::musicDrainScanResults() {
 // and mMpIdx follows the file that is currently playing. The live decoder is untouched (it
 // already has its file open); this only repairs the queue bookkeeping.
 void NanoMenu::musicRemapQueueAfterReload() {
+    mpFreeArt();   // the cover shown is kept by index too
     if (mMpQueue.empty() || mMpQueueFiles.size() != mMpQueue.size()) return;
     std::map<std::string, int> idxByFile;
     for (int i = 0; i < (int)mMusicTracks.size(); i++) idxByFile[mMusicTracks[i].file] = i;
@@ -665,6 +666,7 @@ void NanoMenu::buildMusicColumnItems(std::vector<Ps3Item>& out) {
         Ps3Item it; it.kind = PS3_MUSIC_ALBUM; it.a = (int)a;
         it.label = mMusicFolderView ? baseName(albums[a]) : albums[a];   // folder view shows the folder name, not the full path
         if (it.label.empty()) it.label = "/";
+        it.payloadStr = albums[a];   // the album's key, for its cover and the playing mark
         char v[32]; snprintf(v, sizeof(v), trDyn("%zu Tracks"), stats.at(albums[a]).second); it.value = v;
         it.iconTex = iconTexForIcon(62); it.nmapTex = folderNmap; it.iconR = it.iconG = it.iconB = 1.0f;
         out.push_back(it);

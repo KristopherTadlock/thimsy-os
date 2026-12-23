@@ -6156,20 +6156,26 @@ private:
     // Thin wrappers so the art worker (a different translation unit) can decode and upload a photo
     // cover: the real helpers are file-static in NanoMenuPhotos.cpp.
     static bool photoDecodeCoverPixels(const std::string& path, int s, std::vector<uint8_t>* out);
+    static bool photoDecodePixels(const std::string& path, int maxDim,   // the whole picture, within maxDim
+                                  int* w, int* h, std::vector<uint8_t>* out);
     GLuint      photoUploadCover(const uint8_t* px, int w, int h);
     void        photoWriteCoverCache(const std::string& file, const uint8_t* px, int w, int h);
     struct MpArtJob    { std::string album; std::string track; bool isTrack = false; int ti = -1;
                          bool isPhoto = false; int photoIdx = -1; std::string cacheFile;
                          // wpSlot 0 = top, 1 = bottom; -1 = not a wallpaper job.
-                         int wpSlot = -1; int decodePx = 0; };
+                         int wpSlot = -1; int decodePx = 0;
+                         int gen = 0; };   // mMpArtGen when it was queued
     // Pixels rather than a texture: GL calls belong to the render thread, so the worker decodes
     // and the render thread uploads.
     struct MpArtResult { std::string album; int w = 0; int h = 0; std::vector<uint8_t> px;
                          bool isTrack = false; int ti = -1;
                          bool isPhoto = false; int photoIdx = -1; std::string cacheFile;
                          // wpSlot 0 = top, 1 = bottom; -1 = not a wallpaper job.
-                         int wpSlot = -1; int decodePx = 0; };
+                         int wpSlot = -1; int decodePx = 0;
+                         int gen = 0;
+                         bool unread = false; };   // nothing, and its file could not be read: ask again later
 
+    void wpQueueShare(int slot, const std::string& path);  // a wallpaper on a network share: the worker reads it
     void mpRequestAlbumArt(const std::string& albumName);  // queue one album (idempotent)
     void mpDrainAlbumArt();                                // render thread: upload finished work
     void mpClearAlbumArt();                                // free the cached covers (on rescan)
@@ -6207,7 +6213,7 @@ private:
     // how a per-track cover overrides the album one.
     static bool mpResolveArtPixels(const std::string& firstTrackPath, int maxDim,
                                    int* w, int* h, std::vector<uint8_t>* px,
-                                   bool preferTrackStem = false);
+                                   bool preferTrackStem, bool* unread);
 
     std::mutex               mMpArtLock;
     std::condition_variable  mMpArtCv;
@@ -6217,6 +6223,8 @@ private:
     std::thread              mMpArtThread;
     std::atomic<bool>        mMpArtQuit{false};
     bool                     mMpArtStarted = false;
+    int                      mMpArtGen = 0;       // render thread: the album covers' round (mpClearAlbumArt)
+    int64_t                  mMpArtRetryAt = 0;   // render thread, ms: when what could not be read is asked for again (0: nothing)
     void renderMusicPlayer();         // the Now-Playing fullscreen draw
     void openMpOpt(bool byTouch = false);  // open the control panel
     float mpPanelUi();                // mpUiScale, enlarged when opened by touch
@@ -6883,6 +6891,9 @@ private:
     // Decode a RetroArch icon (by name, no .png) to a mono-white RGBA buffer.
     // Resolves the dev override then the bundled set. Used by the grid picker.
     bool decodeRetroIconRGBA(const std::string& name, std::vector<uint8_t>* outPx, int* w, int* h);
+    // A user's own icon, a PNG or JPEG, in its colours and reduced to an icon's size; and saved as a PNG.
+    static bool decodeUserIcon(const std::string& path, std::vector<uint8_t>* outPx, int* w, int* h);
+    static bool writeUserIcon(const std::string& path, const std::vector<uint8_t>& px, int w, int h);
     GLuint loadPs3NmapTex(const char* file);             // RGBA normal-map loader
     // Draw an icon with the glass shader (device px coords, like drawIconTex).
     // Refraction samples the live wave (ps3bg work texture) behind the icon.

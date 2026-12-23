@@ -30,7 +30,8 @@ new one is left as it is.
 `patch` checks IN's sha256 (the device's stock dtbo, or an image this patch made from it that
 PATCHED_INPUTS lists), re-signs the unpatched image and requires it byte-identical to IN (so the
 same avbtool and key sign the result), then patches and signs it with IN's salt, properties and AVB
-options (avb_footer.py). --tested makes the image approved for the device, which build.sh requires:
+options (avb_footer.py). An OUT from an earlier run is deleted first, and OUT may not be IN or an
+image `patch` starts from. --tested makes the image approved for the device, which build.sh requires:
 the 900 mA offer and the device's approved jeita tables (its tested_jeita), and the result must be
 its tested_sha256.
 
@@ -401,8 +402,10 @@ def parse_fdt(blob, what="FDT"):
      size_struct) = struct.unpack_from(">10I", blob, 0)
     if magic != FDT_MAGIC:
         sys.exit("%s: not an FDT" % what)
-    if version < 17 or total != len(blob):
-        sys.exit("%s: FDT version %d, size %d of %d" % (what, version, total, len(blob)))
+    # A last compatible version above 17 is one libfdt (the bootloader's, the kernel's) does not read.
+    if version < 17 or last_comp > 17 or total != len(blob):
+        sys.exit("%s: FDT version %d (compatible with %d), size %d of %d"
+                 % (what, version, last_comp, total, len(blob)))
     rsv_end = off_rsv
     while True:
         if rsv_end + 16 > len(blob):
@@ -779,6 +782,17 @@ def source_ma_of(root):
     return DEFAULT_SOURCE_MA
 
 
+def repeated_name(root):
+    """The first property or subnode of a node of ROOT whose name the node has twice, as a path, or None.
+    dtc refuses both; prop() and child() answer the first only, so a second one would go unchecked."""
+    for path, node in root.walk():
+        for names in ([p[0] for p in node.props], [c.name for c in node.children]):
+            twice = next((n for i, n in enumerate(names) if n in names[:i]), None)
+            if twice is not None:
+                return path.rstrip("/") + "/" + twice
+    return None
+
+
 def pdo_limits(pdo):
     """(maximum voltage in mV, maximum current in mA or None) of a USB PD power data object."""
     kind = pdo >> 30
@@ -795,6 +809,11 @@ def check_entry(blob, allow_over_rating=False):
     """Exits unless the overlay BLOB is fully patched and stays within the plan's limits (source PDOs
     up to OVER_RATING_MAX_MA with ALLOW_OVER_RATING, a test image's; jeita tables check_jeita()'s)."""
     fdt = parse_fdt(blob, "dtbo entry")
+    if build_fdt(fdt) != blob:
+        sys.exit("dtbo entry: the FDT does not rebuild byte for byte")
+    twice = repeated_name(fdt.root)
+    if twice is not None:
+        sys.exit("dtbo entry: %s is there twice" % twice)
     left = patch_overlay(fdt.root, source_ma_of(fdt.root))
     if left:
         sys.exit("dtbo entry: not patched (%s %s)" % left[0][:2])
@@ -969,10 +988,28 @@ def sha256(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def clear_output(src, dst):
+    """Deletes an earlier run's DST, so a run that fails leaves no image that looks like its result. Refuses
+    a DST that is SRC or an image `patch` starts from (the arguments swapped): it would be lost."""
+    if not os.path.lexists(dst):
+        return
+    if not os.path.isfile(dst):
+        sys.exit("dtbo: %s is not a file" % dst)
+    if os.path.exists(src) and os.path.samefile(src, dst):
+        sys.exit("dtbo: %s is the input too; write the patched image to another file" % dst)
+    with open(dst, "rb") as f:
+        sha = sha256(f.read())
+    if sha in DEVICES or sha in PATCHED_INPUTS:
+        sys.exit("dtbo: %s is an image this patch starts from; it is not overwritten" % dst)
+    os.unlink(dst)
+
+
 def cmd_patch(src, dst, tested, source_ma=None, allow_over_rating=False, jeita=None, pr_swap=False):
     """Patches SRC into DST. SOURCE_MA None: DEFAULT_SOURCE_MA, or what an already patched SRC offers.
     TESTED: the device's approved image, with its approved jeita tables (JEITA None or those); with
-    PR_SWAP that image plus PR_SWAP, which must be the device's prswap_sha256."""
+    PR_SWAP that image plus PR_SWAP, which must be the device's prswap_sha256. DST is there afterwards
+    only when all went well (clear_output())."""
+    clear_output(src, dst)
     if tested and (source_ma not in (None, DEFAULT_SOURCE_MA) or allow_over_rating):
         sys.exit("dtbo: --tested is the approved %d mA image only; a --source-ma or --allow-over-rating "
                  "image is a test image" % DEFAULT_SOURCE_MA)
@@ -1037,7 +1074,13 @@ def cmd_patch(src, dst, tested, source_ma=None, allow_over_rating=False, jeita=N
         if tested and not pr_swap and sha256(result) != device.tested_sha256:
             sys.exit("dtbo: the result (sha256 %s) is not the image approved for the %s (%s)"
                      % (sha256(result), device.name, device.tested_sha256 or "none yet"))
-        shutil.copyfile(out, dst)
+        part = dst + ".part"
+        try:
+            shutil.copyfile(out, part)
+            os.replace(part, dst)
+        finally:
+            if os.path.lexists(part):
+                os.unlink(part)
     for path, name, value in changes:
         print("%s %s = %s" % (path, name, show(value) if value else "(true)"))
     print("patched %s entry %d -> %s (sha256 %s)" % (device.name, device.dtbo_idx, dst, sha256(result)))
@@ -1047,7 +1090,12 @@ def cmd_check(image, vendor_boot=None, allow_over_rating=False):
     with open(image, "rb") as f:
         raw = f.read()
     device, idx = device_entry(raw)
-    _, entries = parse_table(raw)
+    header, entries = parse_table(raw)
+    # The RG Cube's total size is 48 bytes short (replace_entry()); none reaches past the entries' end, or
+    # leaves out a whole one.
+    last = entries[-1]
+    if not last[1] < header[1] <= last[1] + last[0]:
+        sys.exit("%s: the dt_table's total size is %d; its entries end at %d" % (image, header[1], last[1] + last[0]))
     blob = entry_blob(raw, entries, idx)
     fdt = check_entry(blob, allow_over_rating)
     source_ma = source_ma_of(fdt.root)

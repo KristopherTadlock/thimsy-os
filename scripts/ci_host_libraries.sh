@@ -3,12 +3,13 @@
 # (Ubuntu 24.04). One list: a library only one job had would make the other skip its tests.
 # busybox-static: the init and card scripts' tests run under its sh, the devices' shell, when it is
 # there (linux/tools/check_rcs.py), and under dash otherwise. glslang-tools: the converted custom
-# shaders of YabaSanshiro 2 are compiled (tests/unit/test_yabasanshiro2.py).
+# shaders of YabaSanshiro 2 are compiled (tests/unit/test_yabasanshiro2.py). device-tree-compiler:
+# fdtoverlay, for the merge check of the RG Cube's board overlay (tests/unit/test_dtbo.py).
 set -euo pipefail
 
 sudo apt-get update -q
 sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
-  build-essential cmake pkg-config python3 util-linux busybox-static glslang-tools \
+  build-essential cmake pkg-config python3 util-linux busybox-static glslang-tools device-tree-compiler \
   libssl-dev zlib1g-dev libpng-dev libfreetype-dev \
   libcurl4-openssl-dev libegl-dev libgles-dev libdrm-dev libgbm-dev \
   libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libswresample-dev \
