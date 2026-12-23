@@ -55636,10 +55636,10 @@ index 00000000000..7eaa155664f
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoListMove_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoListMove_test.cpp
 new file mode 100644
-index 00000000000..59d63b919c9
+index 00000000000..81cdaa0cfe8
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoListMove_test.cpp
-@@ -0,0 +1,73 @@
+@@ -0,0 +1,86 @@
 +// Whatever points at a game by its place in a list follows the game when the list changes (NanoListMove.h):
 +// the lists open in the home, those kept behind the Quick Menu, the option menu. What NanoMenu does with it
 +// is played by the host scenarios games_moved_*.jsonl.
@@ -55651,6 +55651,7 @@ index 00000000000..59d63b919c9
 +
 +#include "NanoListMove.h"
 +
++using android::listmove::gained;
 +using android::listmove::highlightedRow;
 +using android::listmove::Moved;
 +
@@ -55710,6 +55711,18 @@ index 00000000000..59d63b919c9
 +    EXPECT_EQ(0, highlightedRow(List{}, self, "c", 1));
 +    EXPECT_EQ(1, highlightedRow(List{"", "b"}, self, "", 1, &found));     // a row that names no game
 +    EXPECT_FALSE(found);
++}
++
++// A system's folders with games after a scan: one more is news, the same or fewer (a card taken out) are not.
++TEST(ListMove, OneMoreFolder) {
++    const std::string in = "/storage/emulated/0/ROMs/ps2", card = "/storage/1A2B-3C4D/ROMs/ps2";
++    EXPECT_TRUE(gained({}, {in}));
++    EXPECT_TRUE(gained({in}, {in, card}));
++    EXPECT_TRUE(gained({in}, {card}));
++    EXPECT_FALSE(gained({in, card}, {card, in}));
++    EXPECT_FALSE(gained({in, card}, {in}));
++    EXPECT_FALSE(gained({in}, {}));
++    EXPECT_FALSE(gained({}, {}));
 +}
 +
 +}  // namespace
