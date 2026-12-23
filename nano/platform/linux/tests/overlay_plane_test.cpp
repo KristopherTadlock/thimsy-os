@@ -1083,6 +1083,44 @@ TEST_F(PlaneTest, TheSeamInTheOverlayProcess) {
     EXPECT_NE(lstat(sock.c_str(), &st), 0);   // the socket file goes with the plane
 }
 
+// A game that makes its video again has no hook for a second. A gate asked for or lifted then is what the
+// next hook is told: else the game runs on under the menu, or stands still with the menu gone.
+TEST_F(PlaneTest, TheGateAskedForWithNoHookReachesTheNextOne) {
+    installPlatform();
+    // This launch's earlier overlay was laid out again at the hook's size. The new one takes it, or it
+    // would start again and again.
+    property_set(kLaunchKey, std::to_string(static_cast<long>(getppid())).c_str());
+    property_set(kLayoutKey, "1234x567");
+    GpuLog* log = &gpu;
+    ASSERT_TRUE(enableOverlayProcess(options(), [log](void*, void*) { return std::unique_ptr<Gpu>(new FakeGpu(log)); }));
+    PlaneLayer* p = processPlane();
+    ASSERT_NE(p, nullptr);
+    ol::Created made;
+    ASSERT_TRUE(ol::create(ol::Spec(), &made));
+    EXPECT_EQ(made.width, 1234);
+    EXPECT_EQ(made.height, 567);
+    ol::Gate gate = ol::gamePauseGate();
+    ASSERT_TRUE(static_cast<bool>(gate));
+    EXPECT_FALSE(gate(true));
+    ol::show();
+    {
+        FakeHook hook(sock);
+        ASSERT_TRUE(hook.ok());
+        EXPECT_EQ(hook.next(), "pause on\n");
+        EXPECT_EQ(hook.next(), "show\n");
+    }
+    ASSERT_TRUE(compat_test::eventually([&] { return !p->connected(); }));
+    EXPECT_FALSE(gate(false));
+    FakeHook second(sock);
+    ASSERT_TRUE(second.ok());
+    EXPECT_EQ(second.next(), "show\n");
+    // The overlay ends with the game paused under it: hung up on, the hook lets the game go.
+    EXPECT_TRUE(gate(true));
+    EXPECT_EQ(second.next(), "pause on\n");
+    ol::destroy();
+    EXPECT_TRUE(second.closed());
+}
+
 // ---- Follow Screen over the game (W40-D12b) -----------------------------------------------------------
 
 namespace {
