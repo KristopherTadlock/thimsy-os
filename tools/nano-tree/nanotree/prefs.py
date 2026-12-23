@@ -36,7 +36,9 @@ out. Keys in other namespaces there (`bluetooth.profile.*`, `apexd.status`) are 
 
 For each key the scan keeps the files, how it is used (get, set, a settings row, built from a family,
 other) and the default values the code passes (the default argument of property_get and its kin, a
-settings row's default and options, and a family table's default column).
+settings row's default and options, and a family table's default column). A key with a settings row must
+have one default in all of them, whatever its class: the menu shows the row's default while the key is
+unset, and the reader uses its own.
 
 Glob rows take in any new key under them. For the persist.* globs (the namespaces that can hold a
 pref) the covered keys are listed in tools/nano-tree/prefs-globs.txt, so a new key there is reviewed
@@ -140,6 +142,9 @@ GET_DEFAULT_ARG = {
     "__system_property_find": None, "prop": 1, "propEq": None,
 }
 SET_CALLS = ("property_set", "SetProperty", "drastic_settings::set")
+
+# Calls that write a settings row's key: SettingSource::kX, "key", "the value written".
+ROW_WRITES = ("writeSettingValue", "saveSetting")
 
 _TOKEN = re.compile(r"""
     (?P<comment>//[^\n]*|/\*.*?(?:\*/|\Z))
@@ -255,6 +260,7 @@ class Use:
         self.files: Set[str] = set()
         self.ops: Set[str] = set()
         self.defaults: Set[str] = set()
+        self.passed: Set[str] = set()   # the defaults settings rows and getters pass (not an image's seed)
         self.options: List[str] = []
         self.calls: Set[str] = set()
         self.where: List[str] = []
@@ -329,9 +335,13 @@ def scan_text(text: str, rel: str, out: Dict[str, Use], ctx: Optional[Context] =
             key = vals[0] if src == "kProp" else "%s:%s" % (SETTINGS_NS[src], vals[0])
             if src == "kProp" and not is_key(key):
                 continue
+            if i >= 2 and toks[i - 1].text == "(" and _short(toks[i - 2].text) in ROW_WRITES:
+                use(key, "set", t.line)
+                continue
             u = use(key, "row", t.line)
-            if len(vals) > 1:
+            if len(vals) > 1 and not is_key(vals[1]):   # Settings.cpp's kNative: the key Linux keeps it under
                 u.defaults.add(vals[1])
+                u.passed.add(vals[1])
             if len(vals) > 2 and vals[2] not in u.options:
                 u.options.append(vals[2])
             continue
@@ -367,6 +377,7 @@ def scan_text(text: str, rel: str, out: Dict[str, Use], ctx: Optional[Context] =
                 u.calls.add(fn)
             if default is not None:
                 u.defaults.add(default)
+                u.passed.add(default)
             continue
         m = PACKED_SPEC.match(s)
         if m:
@@ -810,6 +821,15 @@ def bool_norm(v: str) -> str:
     return {"true": "1", "false": "0", "on": "1", "off": "0", "yes": "1", "no": "0"}.get(v.lower(), v)
 
 
+def default_norm(v: str) -> str:
+    """One spelling for the defaults that mean the same: true and 1, 1.0f and 1.00."""
+    v = bool_norm(v)
+    try:
+        return repr(float(re.sub(r"(?<=[\d.])[fF]\Z", "", v)))
+    except ValueError:
+        return v
+
+
 def option_values(options: str) -> List[str]:
     """The values of a settings row's options string ("v:Label,v:Label"); [] for sliders and specials."""
     if not options or options.startswith(("@", "slider:")):
@@ -819,8 +839,8 @@ def option_values(options: str) -> List[str]:
 
 def check_table(table: dict, found: Dict[str, Use]) -> List[str]:
     """Problems: malformed rows (an enum's default must be one of its values), scanned keys with no
-    row, rows that cover nothing, a broken unclassified list, and portable rows whose default or values
-    disagree with the code."""
+    row, rows that cover nothing, a broken unclassified list, portable rows whose default or values
+    disagree with the code, and keys whose settings row and readers disagree on the default."""
     problems: List[str] = list(getattr(found, "problems", []))
     rows = table.get("rows", [])
     unclassified = table.get("unclassified", [])
@@ -850,17 +870,20 @@ def check_table(table: dict, found: Dict[str, Use]) -> List[str]:
                                 % (m, r["default"], ", ".join(r["values"])))
         ini = r.get("ini")
         part_of = r.get("part_of")
+        if c in PORTABLE and is_glob(m):
+            problems.append("%s: a class %s row must name one key, not a glob" % (m, c))
         if part_of:
             base = exact.get(part_of)
             if base is None:
                 problems.append("%s: part_of %s, which has no row" % (m, part_of))
+            elif base.get("part_of"):
+                problems.append("%s: part_of %s, which is itself part of %s: name the row that has the \"ini\""
+                                % (m, part_of, base["part_of"]))
             elif base.get("class") != c:
                 problems.append("%s: class %s, but it is part of %s, class %s" % (m, c, part_of, base.get("class")))
             if ini:
                 problems.append("%s: part of %s, whose ini key covers it, but has its own \"ini\"" % (m, part_of))
         elif c in PORTABLE:
-            if is_glob(m):
-                problems.append("%s: a class %s row must name one key, not a glob" % (m, c))
             if not ini:
                 problems.append("%s: class %s, but no settings.ini key (\"ini\")" % (m, c))
             if not r.get("type"):
@@ -931,6 +954,11 @@ def check_table(table: dict, found: Dict[str, Use]) -> List[str]:
         r = covering_row(key, rows)
         if r is None:
             problems.append("no row for %s (in %s)" % (key, ", ".join(u.where[:3])))
+        elif "row" in u.ops and not r.get("default_note") \
+                and len({default_norm(d) for d in u.passed if d}) > 1:   # "": the reader handles unset itself
+            problems.append("%s: its settings row and its readers use different defaults (%s; in %s), so the menu "
+                            "shows a value that is not in effect: make them one, or give the key an exact row that "
+                            "says why in \"default_note\"" % (key, ", ".join(sorted(u.passed)), ", ".join(u.where)))
         elif outside_only(u) and not key.startswith(NON_PREF_NAMESPACES) and ":" not in key \
                 and (r["match"] != key or not r.get("owner")):
             problems.append("%s: only %s name it, outside nano/: give it an exact row with an \"owner\" (the "
