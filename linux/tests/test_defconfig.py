@@ -749,17 +749,40 @@ class Scratch(unittest.TestCase):
 
     def test_malformed_path(self):
         # Buildroot passes over a patch folder that does not exist without a word.
-        self.fragments["pkgs"] += 'BR2_GLOBAL_PATCH_DIR="$(BR2_EXTERNAL_THIMSY_PATH)gpl/patches"\n'
-        self.build()
-        code, _, err = self.check()
-        self.assertEqual(code, 1)
-        self.assertIn("malformed path in BR2_GLOBAL_PATCH_DIR", err)
+        pkgs = self.fragments["pkgs"]
+        for path in ("$(BR2_EXTERNAL_THIMSY_PATH)gpl/patches", "$(BR2_EXTERNAL_THIMSY)/gpl/patches",
+                     "$(BR2_EXTERNAL)/gpl/patches"):
+            with self.subTest(path=path):
+                self.fragments["pkgs"] = pkgs + 'BR2_GLOBAL_PATCH_DIR="%s"\n' % path
+                self.build()
+                code, _, err = self.check()
+                self.assertEqual(code, 1)
+                self.assertIn("malformed path in BR2_GLOBAL_PATCH_DIR", err)
 
     def test_unsourced_package(self):
         self.write("package/thimsy-bar/Config.in", 'config BR2_PACKAGE_THIMSY_BAR\n\tbool "bar"\n')
         self.build()
         code, _, err = self.check()
         self.assertIn("package/thimsy-bar/Config.in is not sourced", err)
+
+    def test_unsourced_package_of_the_gpl_tree(self):
+        # gpl/package/Config.in is written by hand: without its line there the option does not exist.
+        foo = 'config BR2_PACKAGE_THIMSY_COG\n\tbool "cog"\n'
+        line = 'source "$BR2_EXTERNAL_THIMSY_PATH/%s/Config.in"\n'
+        top = (self.dir / "Config.in").read_text(encoding="utf-8")
+        self.write("Config.in", top + line % "gpl/package")
+        self.write("gpl/package/Config.in", "# nothing\n")
+        self.write("gpl/package/thimsy-cog/Config.in", foo)
+        self.fragments["pkgs"] += "BR2_PACKAGE_THIMSY_COG=y\n"
+        self.build()
+        code, _, err = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn("gpl/package/thimsy-cog/Config.in is not sourced", err)
+        self.assertIn("BR2_PACKAGE_THIMSY_COG is not defined in any Config.in", err)
+        self.write("gpl/package/Config.in", line % "gpl/package/thimsy-cog")
+        self.assertEqual(self.check()[0], 0)
+        self.write("gpl/package/Config.in", line % "gpl/package/thimsy-cog" + line % "gpl/package/gone")
+        self.assertIn("gpl/package/Config.in:2 sources a missing file: gpl/package/gone/Config.in", self.check()[2])
 
     def test_libthimsy_packages_sit_in_the_thimsy_menu(self):
         # CU-SHADER-PKG-9: libthimsy, libthimsy-* and thimsy-* under "Thimsy"; libretro-*
@@ -806,6 +829,13 @@ class Scratch(unittest.TestCase):
         del self.pending["generated/x/defconfig.fragment"]
         self.build(generate=False)
         self.assertEqual(self.check()[0], 1)
+        # Written at last: still named by its target, and the entry can go.
+        self.pending = {"generated/x/defconfig.fragment": "Phase 2a"}
+        self.write("generated/x/defconfig.fragment", "BR2_SOMETHING=y\n")
+        self.build()
+        code, _, err = self.check("-v")
+        self.assertEqual(code, 0, err)
+        self.assertIn("generated/x/defconfig.fragment exists now; drop it from pending_paths", err)
 
     def test_check_finds_stale_and_orphan_defconfigs(self):
         self.build()
@@ -839,6 +869,12 @@ class Scratch(unittest.TestCase):
         self.build()
         code, _, err = self.check()
         self.assertIn("t_hw is published but its SDK comes from t_dev", err)
+        # Neither side naming a version is no agreement.
+        self.fragments["base"] = self.fragments["base"].replace("BR2_GCC_VERSION_14_X=y\n", "\n")
+        self.fragments["hw"] = self.fragments["hw"].replace("BR2_TOOLCHAIN_EXTERNAL_GCC_13=y\n", "\n").replace(
+            "# override: no toolchain of its own\n            # BR2_GCC_VERSION_14_X is not set\n", "\n")
+        self.build()
+        self.assertIn("t_hw states GCC None for its SDK", self.check()[2])
 
     # -- CU-REG-BUILD: package-owned fragments --------------------------------
 
