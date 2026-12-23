@@ -17,8 +17,9 @@ the design is `docs/linux/overlay.md` 2A.2, 3.3 and 5.3, and the decisions are
 | `0008` | `input/drivers_joypad/udev_joypad.c` | A pad RetroArch's user may read and not write is opened for reading (ROOT-ORDERS-5: only padd's pads are writable, for their rumble), and one connected during a game is tried for 300 ms until the session has opened its node to the input group. |
 
 Nothing here is per frame: `0001` changes the link, `0002` runs when a core sets its rotation,
-`0003`, `0005` and `0007` once at video init, `0004` once at start, `0006` only when the overlay sends
-`THIMSY_ROTATION`, and `0008` once for each pad connected. With `video_rotation` 0 (every output that is not turned) `0007` changes nothing.
+`0003`, `0005` and `0007` once at video init, `0004` once at start, and `0006` only when the overlay sends
+`THIMSY_ROTATION`. `0008` runs once for each pad connected. With `video_rotation` 0 (every output that
+is not turned) `0007` changes nothing.
 
 **Not compiled (OA-36).** Each hunk's context lines were read from RetroArch's `v1.22.2` tag
 through a web reader, line by line, not from a checkout, and the line numbers are estimates.

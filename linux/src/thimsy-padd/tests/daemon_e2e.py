@@ -253,11 +253,10 @@ def run(padd, made):
           padd.get("sys.thimsy.padd.player.16"))
     # What makes a player's device a game's to write to (ROOT-ORDERS-5): each is on the list, as a pad.
     pad_inputs = {input_of(names["Thimsy Gamepad" if n == 1 else "Thimsy Player %d" % n]) for n in range(1, 17)}
-    listed = padd.devices()
-    check("the session's list names all sixteen as gamepads",
-          {i for i, kind in listed.items() if kind == "pad"} == pad_inputs, (sorted(pad_inputs), listed))
-    check("and nobody else's device", {input_of(e) for name, e in names.items() if name.startswith("Thimsy ")}
-          == set(listed), listed)
+    listed = {i: "pad" for i in pad_inputs}
+    listed[input_of(names["Thimsy Keys"])] = "keys"
+    check("the session's list names all sixteen as gamepads, Thimsy Keys, and nobody else's device",
+          until(lambda: padd.devices() == listed), (listed, padd.devices()))
     ids = set()
     for n in range(2, 17):
         with open("/sys/class/input/%s/device/id/vendor" % names["Thimsy Player %d" % n], encoding="utf-8") as f:
@@ -357,7 +356,8 @@ def run(padd, made):
     padd.set("sys.thimsy.game.package", "")
     padd.set("sys.thimsy.game.pid", "")
     gone = input_of(nodes()["Thimsy Player 16"])
-    check("after the restart the list names the new devices", padd.devices().get(gone) == "pad", padd.devices())
+    check("after the restart the list names the new devices",
+          until(lambda: padd.devices().get(gone) == "pad"), padd.devices())
     pads[15].close()
     made.remove(pads[15])
     check("on the home an empty player's device goes", until(lambda: "Thimsy Player 16" not in nodes(), 8))

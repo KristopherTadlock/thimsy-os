@@ -31,8 +31,8 @@ const char* toString(ViewAccess a) {
 const std::vector<std::string>& emulatorConfigFolders() {
     static const std::vector<std::string> folders = {
         "/storage/.config/retroarch",   "/storage/.config/ppsspp",      "/storage/.config/scummvm",
-        "/storage/.config/flycast",     "/storage/.config/mupen64plus", "/storage/.config/yabasanshiro2",
-        "/storage/.config/seedlessds",
+        "/storage/.config/flycast",     "/storage/.config/mupen64plus",
+        "/storage/.config/yabasanshiro2", "/storage/.config/seedlessds",
     };
     return folders;
 }

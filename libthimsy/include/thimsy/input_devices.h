@@ -20,7 +20,7 @@ namespace padd {
 inline constexpr const char* kInputDevicesFile = "devices";   // in kInputDir (padd_protocol.h)
 
 enum class DeviceKind {
-    Pad,     // a player's device (Thimsy Gamepad, Thimsy Player 2 to 16): a game writes its force feedback to it
+    Pad,     // Thimsy Gamepad or a player's device: a game writes its force feedback to it
     Keys,    // Thimsy Keys
     Mouse,   // Thimsy Virtual Mouse
 };
