@@ -1025,7 +1025,7 @@ void NanoMenu::fileCopyThreadFunc(std::vector<FileCopyPair> pairs) {
             overlayPauseRelease(overlaypause::releaseCall(held, false, true, false));
             property_set("sys.gammaos.nano.drop_input", "0");
             property_set("sys.gammaos.nano.overlay_esc", "1");
-            for (int i = 0; i < 50 && isRetroArchRunning(); i++) {
+            for (int i = 0; i < nanolaunchguard::kEscWaitMs / 100 && isRetroArchRunning(); i++) {
                 // The overlay can also be raised over RetroArch while it quits, and its hold pauses it
                 // again (lifecycle: the pause activity takes its focus; Linux: the gate closes), which
                 // would end in the force-stop below without its save. Whenever it is held it is let

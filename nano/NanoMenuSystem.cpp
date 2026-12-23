@@ -766,14 +766,17 @@ void NanoMenu::prepareShutdown(const char* action) {
         ALOGI("NanoMenu: RetroArch running, sending keyboard ESC (overlay_esc) to save+quit");
         property_set("sys.gammaos.nano.drop_input", "0");
         property_set("sys.gammaos.nano.overlay_esc", "1");
-        for (int i = 0; i < 50 && isRetroArchRunning(); i++) {
+        for (int i = 0; i < nanolaunchguard::kEscWaitMs / 100 && isRetroArchRunning(); i++) {
             // Re-send a couple of times to beat quit_press_twice and any key
             // dropped while focus settles after drop_input clears.
             if (i == 10 || i == 25) property_set("sys.gammaos.nano.overlay_esc", "1");
-            usleep(100000); // 100ms, up to ~5s for save+quit
+            usleep(100000); // 100ms, up to kEscWaitMs for save+quit
         }
         if (isRetroArchRunning()) {
             ALOGW("NanoMenu: RetroArch did not exit after ESC, proceeding anyway");
+            // Its save did not finish: the next boot must not resume an older state than the player left
+            // (the session's rule on Linux too, CU-QUICK-RESUME-4).
+            if (closing.rearm) property_set("persist.gammaos.nano.qr_prepared", "0");
         }
     }
 
