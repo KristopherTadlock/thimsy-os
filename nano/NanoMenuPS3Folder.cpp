@@ -629,9 +629,9 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
         out.items.push_back(it);
     };
     if (path.empty()) {
+        mFbCacheValid = false;   // the folder opened from here is read anew: a card or a share may be back
         // Storage roots.
         out.title = "Storage";
-        mFbCacheValid = false;   // the folder opened from here is read anew: a card or a share may be back
         // #90 DraStic data-folder picker (target 5): offer a reset-to-default at the top of the roots,
         // since the roots pseudo-folder has no "Select This Folder". Selecting it clears the override.
         // Same for the Boxart Folder picker (target 7): "Use Default Folder" moves the art back to internal.
