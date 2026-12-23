@@ -51,7 +51,14 @@ jobs:
           python3 tools/nano-tree/nano_tree.py fetch
           python3 tools/nano-tree/nano_tree.py compose work/nano-composed
 
+      # Ubuntu 24.04 lets AppArmor refuse unprivileged user namespaces, in which the mods and the
+      # first-boot script run (tests/e2e/modrun.py, tests/fixtures/setup_sandbox.py).
+      - name: Allow the mod tests' user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
       - name: Quick tests
+        env:
+          THIMSY_NEED_USERNS: 1   # the mod tests fail, not skip, without them or a tool they need
         run: tests/run.sh quick
 
       # A suite that failed does not hold the next ones back: one run names every fault. The job fails

@@ -2634,10 +2634,12 @@ The tests use only Python's standard library (`python3 -I -m unittest discover
 -s tests -t .` runs the quick ones). `tests/unit` covers the scripts in
 `scripts/` and lints the data in `mods/`; `tests/e2e` runs the mods on fake
 system trees as root in a user namespace (`unshare -Ur`, with `sudo` and
-`setfattr` shimmed and no network), runs each twice to check a second run
-changes nothing, packs a tree through ext4, a super image and a PAC and reads
-it back, and runs first-boot `setup.sh` (from `~/gammaos-src/gammaos`, or
-`AOSP=<tree>`) in a chroot with fake Android commands. `tests/fixtures` builds
+`setfattr` shimmed and no network), alone and all in the build's order, twice, to
+check a second run changes nothing, packs a tree through ext4, a super image and
+a PAC and reads it back, and runs first-boot `setup.sh` with the mods' steps in a chroot with fake
+Android commands: GammaOS's script where its tree is (`~/gammaos-src/gammaos`, or
+`AOSP=<tree>`), else a small stand-in of ours (`tests/fixtures/setup_nano.sh`),
+which leaves out only the tests of GammaOS's own parts. `tests/fixtures` builds
 the images they use. The ext4 tests need `mke2fs`, `debugfs`, `dumpe2fs` and
 `e2fsck` (on `PATH` or in the AOSP host build); the mod and `setup.sh` tests
 need user namespaces. Nano's host unit tests for the USB-C port and the
@@ -2645,7 +2647,8 @@ monitor's modes are built from the patch with `g++`
 (`tests/unit/test_nano_units.py`, with a small stand-in for GoogleTest), and
 the display arrangement's Java check from the patch with `javac`. The menu's
 screen timeout (`tests/unit/test_screen_timeout.py`) builds its two host gtests
-and its Java check the same way. Tests skip when what they need is missing.
+and its Java check the same way. Tests skip when what they need is missing; with
+`THIMSY_NEED_USERNS=1` (as on GitHub) the mod and `setup.sh` tests fail instead.
 
 ### Boot time
 

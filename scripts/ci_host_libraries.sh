@@ -7,11 +7,13 @@
 # fdtoverlay, for the merge check of the RG Cube's board overlay (tests/unit/test_dtbo.py). locales,
 # for German: the shader bundles' numbers keep their '.' where the decimal point is a comma
 # (nano/test/unit/shaderc/ShadeBundle_test.cpp, linux/src/libthimsy-shade/tests/core_test.c).
+# zstd, unzip, xz-utils: the mods read and write the image's payloads with them (tests/e2e/modrun.py).
 set -euo pipefail
 
 sudo apt-get update -q
 sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
   build-essential cmake pkg-config python3 util-linux busybox-static glslang-tools device-tree-compiler locales \
+  zstd unzip xz-utils \
   libssl-dev zlib1g-dev libpng-dev libfreetype-dev \
   libcurl4-openssl-dev libegl-dev libgles-dev libdrm-dev libgbm-dev \
   libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libswresample-dev \
