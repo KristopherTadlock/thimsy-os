@@ -23,6 +23,7 @@
 #include <ctype.h>
 #include "NanoMenu.h"
 #include "NanoMenuPS3.h"   // ps3::gFontScale
+#include "NanoMenuShaders.h"   // FONT_CHAR_H
 #include "NanoScraper.h"
 #include "NanoScrapePlan.h"   // which games a scrape leaves out
 #include "NanoJson.h"
