@@ -52967,10 +52967,17 @@ index b6edb203a2d..c1e2dccf998 100644
  // kOskKb[] tables stay confined to the single TU that includes NanoOskLayouts.h.
  enum OskKbId : int {
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoOtaCheck.cpp b/frameworks/base/cmds/gammaos-nano/NanoOtaCheck.cpp
-index 58a8a1d6c20..d24c641c6dc 100644
+index 58a8a1d6c20..297cca2897d 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoOtaCheck.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoOtaCheck.cpp
-@@ -39,6 +39,7 @@
+@@ -34,11 +34,14 @@
+ //   bgN/bvN/bvS build suffix). If either prop is empty the check is skipped, matching Java.
+ 
+ #include "NanoOtaCheck.h"
++#include "NanoLogUrl.h"
++#include "NanoOtaRules.h"
+ 
+ #include <android-base/properties.h>
  #include <android/log.h>
  
  #include <sys/stat.h>
@@ -52978,24 +52985,131 @@ index 58a8a1d6c20..d24c641c6dc 100644
  #include <sys/types.h>
  #include <sys/wait.h>
  #include <unistd.h>
-@@ -54,6 +55,8 @@
+@@ -54,6 +57,9 @@
  #include <string>
  #include <vector>
  
++#include <zlib.h>
 +#include <ziparchive/zip_archive.h>
 +
  #define NOC_TAG "GammaOSNano"
  #define NOC_I(...) __android_log_print(ANDROID_LOG_INFO, NOC_TAG, __VA_ARGS__)
  #define NOC_W(...) __android_log_print(ANDROID_LOG_WARN, NOC_TAG, __VA_ARGS__)
-@@ -77,6 +80,7 @@ static const char* kDefaultServerUrl =
+@@ -77,11 +83,7 @@ static const char* kDefaultServerUrl =
  
  static const char* kOtaDir      = "/data/gammaos_ota";
  static const char* kPackageDir  = "/data/gammaos_ota/package";
+-
+-// -----------------------------------------------------------------------------
+-// Tiny hand-rolled JSON scanning. The manifest is small and flat; we only need
+-// the first object's string/number fields inside "response".
+-// -----------------------------------------------------------------------------
 +const char* const kOtaPackageDir = kPackageDir;
  
+ // Replace every occurrence of `from` in `s` with `to`.
+ static void replaceAll(std::string& s, const std::string& from, const std::string& to) {
+@@ -93,80 +95,6 @@ static void replaceAll(std::string& s, const std::string& from, const std::strin
+     }
+ }
+ 
+-// Find the byte offset just past the first "response" array's opening '['.
+-// Returns std::string::npos if not present.
+-static size_t findResponseArrayStart(const std::string& j) {
+-    size_t k = j.find("\"response\"");
+-    if (k == std::string::npos) return std::string::npos;
+-    size_t br = j.find('[', k);
+-    if (br == std::string::npos) return std::string::npos;
+-    return br + 1;
+-}
+-
+-// Extract a JSON string value for `key` starting the search at `from`. Handles the
+-// common escapes we expect in URLs/filenames (\/ \\ \"). Returns true and fills out
+-// on success; leaves *nextPos at the byte after the closing quote.
+-static bool scanStringField(const std::string& j, size_t from, const char* key,
+-                            std::string* out, size_t* nextPos) {
+-    std::string needle = std::string("\"") + key + "\"";
+-    size_t k = j.find(needle, from);
+-    if (k == std::string::npos) return false;
+-    size_t colon = j.find(':', k + needle.size());
+-    if (colon == std::string::npos) return false;
+-    // Skip whitespace to the opening quote.
+-    size_t p = colon + 1;
+-    while (p < j.size() && std::isspace(static_cast<unsigned char>(j[p]))) p++;
+-    if (p >= j.size() || j[p] != '"') return false;
+-    p++;  // past opening quote
+-    std::string val;
+-    while (p < j.size()) {
+-        char c = j[p];
+-        if (c == '\\' && p + 1 < j.size()) {
+-            char n = j[p + 1];
+-            switch (n) {
+-                case '/':  val.push_back('/');  break;
+-                case '\\': val.push_back('\\'); break;
+-                case '"':  val.push_back('"');  break;
+-                case 'n':  val.push_back('\n'); break;
+-                case 't':  val.push_back('\t'); break;
+-                case 'r':  val.push_back('\r'); break;
+-                default:   val.push_back(n);    break;
+-            }
+-            p += 2;
+-            continue;
+-        }
+-        if (c == '"') { p++; break; }
+-        val.push_back(c);
+-        p++;
+-    }
+-    *out = val;
+-    if (nextPos) *nextPos = p;
+-    return true;
+-}
+-
+-// Extract a JSON numeric value for `key` starting the search at `from`.
+-static bool scanNumberField(const std::string& j, size_t from, const char* key,
+-                            std::string* out) {
+-    std::string needle = std::string("\"") + key + "\"";
+-    size_t k = j.find(needle, from);
+-    if (k == std::string::npos) return false;
+-    size_t colon = j.find(':', k + needle.size());
+-    if (colon == std::string::npos) return false;
+-    size_t p = colon + 1;
+-    while (p < j.size() && std::isspace(static_cast<unsigned char>(j[p]))) p++;
+-    std::string val;
+-    // Accept leading sign, digits, and a decimal point (sizes/datetimes are integers,
+-    // but be tolerant).
+-    if (p < j.size() && (j[p] == '-' || j[p] == '+')) { val.push_back(j[p]); p++; }
+-    while (p < j.size() && (std::isdigit(static_cast<unsigned char>(j[p])) || j[p] == '.')) {
+-        val.push_back(j[p]);
+-        p++;
+-    }
+-    if (val.empty() || val == "-" || val == "+") return false;
+-    *out = val;
+-    return true;
+-}
+-
  // -----------------------------------------------------------------------------
- // Tiny hand-rolled JSON scanning. The manifest is small and flat; we only need
-@@ -252,6 +256,10 @@ static void mkdirs(const std::string& path) {
+ // Process helpers (fork + execvp, no shell). Returns child exit status (0 == ok),
+ // or -1 on spawn failure.
+@@ -206,7 +134,7 @@ static int runProcess(const std::vector<std::string>& argv) {
+     return -1;
+ }
+ 
+-// Read an entire small file into a string. Returns false on error.
++// Read an entire small file into a string. Returns false on error, and for more than an answer may have.
+ static bool readFileToString(const std::string& path, std::string* out) {
+     FILE* f = fopen(path.c_str(), "rb");
+     if (!f) return false;
+@@ -215,8 +143,9 @@ static bool readFileToString(const std::string& path, std::string* out) {
+     size_t n;
+     while ((n = fread(buf, 1, sizeof(buf), f)) > 0) {
+         out->append(buf, n);
++        if (out->size() > nanoota::kMaxAnswerBytes) break;
+     }
+-    bool ok = (ferror(f) == 0);
++    bool ok = (ferror(f) == 0) && out->size() <= nanoota::kMaxAnswerBytes;
+     fclose(f);
+     return ok;
+ }
+@@ -252,6 +181,10 @@ static void mkdirs(const std::string& path) {
  
  bool otaCheckForUpdate(OtaUpdateInfo& info) {
      info = OtaUpdateInfo{};
@@ -53006,51 +53120,350 @@ index 58a8a1d6c20..d24c641c6dc 100644
  
      // Current build identity.
      std::string device  = android::base::GetProperty(kPropGammaDevice, "");
-@@ -446,8 +454,9 @@ bool otaCheckForUpdate(OtaUpdateInfo& info) {
-         // 1) timestamp: newer than current, unless downgrading is allowed.
-         bool tsOk = allowDowngrade || (entryDate > curDate);
-         // 2) version: entry version must NOT be older than the current version
+@@ -279,6 +212,21 @@ bool otaCheckForUpdate(OtaUpdateInfo& info) {
+         return false;
+     }
+ 
++    // What the server's builds are compared with. Without one of these every build, or none, would do.
++    nanoota::InstalledBuild now;
++    now.version = cmpVersion;
++    now.releaseType = android::base::GetProperty(kPropReleaseType, "");
++    now.date = atoll(android::base::GetProperty(kPropBuildDateUtc, "0").c_str());
++    now.allowDowngrade = android::base::GetBoolProperty(kPropAllowDowngrade, false);
++    const char* missing = now.version.empty() ? kPropBuildVersion
++            : now.releaseType.empty() ? kPropReleaseType
++            : now.date <= 0 ? kPropBuildDateUtc : nullptr;
++    if (missing) {
++        info.error = std::string(missing) + " is not set";
++        NOC_W("ota: %s, skipping check", info.error.c_str());
++        return false;
++    }
++
+     // Build the manifest URL from the template (optionally overridden by the prop).
+     std::string tmpl = android::base::GetProperty(kPropUpdaterUri, "");
+     // trim
+@@ -299,10 +247,10 @@ bool otaCheckForUpdate(OtaUpdateInfo& info) {
+         replaceAll(url, "{incr}", android::base::GetProperty(kPropBuildVerIncr, ""));
+     }
+ 
+-    NOC_I("ota: checking %s", url.c_str());
++    NOC_I("ota: checking %s", logUrl(url).c_str());
+ 
+-    // Fetch to a temp file with curl. -sfL: silent, fail on HTTP error, follow redirects.
+-    // A unique temp path keyed on pid avoids collision with a concurrent caller.
++    // Fetch to a temp file with curl. -sL: silent, follow redirects. One check runs at a time in a
++    // process (its screen cannot be left), so the pid keeps two callers' files apart.
+     std::string tmpFile = std::string(kOtaDir) + "/manifest_check_" +
+                           std::to_string(static_cast<long>(getpid())) + ".json";
+     mkdirs(kOtaDir);
+@@ -315,14 +263,9 @@ bool otaCheckForUpdate(OtaUpdateInfo& info) {
+     // into curl exit code 22, which users saw verbatim in the dialog.)
+     std::string hdrFile = tmpFile + ".hdr";
+     unlink(hdrFile.c_str());
+-    std::vector<std::string> curlArgv = {
+-        "/system/bin/curl",
+-        "-sL",
+-        "--max-time", "20",
+-        "-D", hdrFile,
+-        "-o", tmpFile,
+-        url,
+-    };
++    std::vector<std::string> curlArgv = nanoota::fetchArgs({"-sL", "--max-time", "20", "-D", hdrFile},
++                                                           nanoota::kMaxAnswerBytes, tmpFile, url);
++    curlArgv.insert(curlArgv.begin(), "/system/bin/curl");
+     int rc = runProcess(curlArgv);
+     int httpCode = 0;
+     {
+@@ -350,7 +293,7 @@ bool otaCheckForUpdate(OtaUpdateInfo& info) {
+         case 127: info.error = "The download tool is missing from this system image."; break;
+         default: info.error = "The update server could not be reached (network error " + std::to_string(rc) + ")."; break;
+         }
+-        NOC_W("ota: curl rc %d for %s: %s", rc, url.c_str(), info.error.c_str());
++        NOC_W("ota: curl rc %d for %s: %s", rc, logUrl(url).c_str(), info.error.c_str());
+         return false;
+     }
+     if (httpCode == 404) {
+@@ -363,7 +306,7 @@ bool otaCheckForUpdate(OtaUpdateInfo& info) {
+     if (httpCode >= 400) {
+         unlink(tmpFile.c_str());
+         info.error = "The update server returned an error (HTTP " + std::to_string(httpCode) + "). Try again later.";
+-        NOC_W("ota: %s for %s", info.error.c_str(), url.c_str());
++        NOC_W("ota: %s for %s", info.error.c_str(), logUrl(url).c_str());
+         return false;
+     }
+ 
+@@ -376,104 +319,23 @@ bool otaCheckForUpdate(OtaUpdateInfo& info) {
+     }
+     unlink(tmpFile.c_str());
+ 
+-    // Locate the response array. An empty array means "no build published".
+-    size_t respStart = findResponseArrayStart(body);
+-    if (respStart == std::string::npos) {
+-        info.error = "malformed manifest (no response array)";
++    // An empty list, or none of its builds for this system: the check succeeded, there is no update.
++    nanoota::PublishedBuild best;
++    const nanoota::Answer answer = nanoota::newestBuild(body, now, &best);
++    if (answer == nanoota::Answer::Unreadable) {
++        info.error = "empty or unreadable manifest response";
+         NOC_W("ota: %s", info.error.c_str());
+         return false;
+     }
+-    // If the array is empty ("response":[]) -> successful query, no update.
+-    {
+-        size_t p = respStart;
+-        while (p < body.size() && std::isspace(static_cast<unsigned char>(body[p]))) p++;
+-        if (p < body.size() && body[p] == ']') {
+-            NOC_I("ota: server has no build for %s/%s", device.c_str(), variant.c_str());
+-            info.available = false;
+-            return true;  // query succeeded
+-        }
+-    }
+-
+-    // Current build reference values.
+-    long long curDate = 0;
+-    {
+-        std::string d = android::base::GetProperty(kPropBuildDateUtc, "0");
+-        curDate = atoll(d.c_str());
+-    }
+-    bool allowDowngrade = android::base::GetBoolProperty(kPropAllowDowngrade, false);
+-    std::string curReleaseType = android::base::GetProperty(kPropReleaseType, "");
+-
+-    // Iterate the entries. Track the newest compatible build (highest datetime).
+-    // Entries are flat JSON objects separated by "},{"; scan each object's fields.
+-    // We find object boundaries by braces to keep field scans within one entry.
+-    bool foundAny = false;
+-    long long bestDate = curDate;  // must beat the current build (unless allowDowngrade)
+-
+-    size_t pos = respStart;
+-    while (pos < body.size()) {
+-        size_t objStart = body.find('{', pos);
+-        if (objStart == std::string::npos) break;
+-        // find matching close brace (entries are flat: no nested objects expected,
+-        // but handle nesting defensively).
+-        int depth = 0;
+-        size_t objEnd = std::string::npos;
+-        for (size_t q = objStart; q < body.size(); ++q) {
+-            char c = body[q];
+-            if (c == '{') depth++;
+-            else if (c == '}') {
+-                depth--;
+-                if (depth == 0) { objEnd = q; break; }
+-            }
+-        }
+-        if (objEnd == std::string::npos) break;
+-
+-        std::string obj = body.substr(objStart, objEnd - objStart + 1);
+-        pos = objEnd + 1;
+-
+-        std::string sVersion, sFilename, sUrl, sRomtype;
+-        std::string sDatetime, sSize;
+-        scanStringField(obj, 0, "version",  &sVersion,  nullptr);
+-        scanStringField(obj, 0, "filename", &sFilename, nullptr);
+-        scanStringField(obj, 0, "url",      &sUrl,      nullptr);
+-        scanStringField(obj, 0, "romtype",  &sRomtype,  nullptr);
+-        scanNumberField(obj, 0, "datetime", &sDatetime);
+-        scanNumberField(obj, 0, "size",     &sSize);
+-
+-        long long entryDate = atoll(sDatetime.c_str());
+-        uint64_t  entrySize = static_cast<uint64_t>(strtoull(sSize.c_str(), nullptr, 10));
+-
+-        // --- Compatibility (port of Utils.canInstall + the romtype check) ---
+-        // 1) timestamp: newer than current, unless downgrading is allowed.
+-        bool tsOk = allowDowngrade || (entryDate > curDate);
+-        // 2) version: entry version must NOT be older than the current version
 -        //    (String.compareTo >= 0). This is the GammaOS-relaxed rule.
 -        bool verOk = (strcmp(sVersion.c_str(), cmpVersion.c_str()) >= 0);
-+        //    (numerically per dotted part, so 1.10 is not older than 1.9). This is the
-+        //    GammaOS-relaxed rule.
-+        bool verOk = otaCompareVersions(sVersion, cmpVersion) >= 0;
-         // 3) romtype must match the current release type, case-insensitive.
-         bool typeOk = !curReleaseType.empty() &&
-                       (strcasecmp(sRomtype.c_str(), curReleaseType.c_str()) == 0);
-@@ -487,6 +496,12 @@ bool otaDownloadAndStage(const OtaUpdateInfo& info,
+-        // 3) romtype must match the current release type, case-insensitive.
+-        bool typeOk = !curReleaseType.empty() &&
+-                      (strcasecmp(sRomtype.c_str(), curReleaseType.c_str()) == 0);
+-
+-        if (!(tsOk && verOk && typeOk)) {
+-            NOC_I("ota: skip entry %s (ts=%d ver=%d type=%d, datetime=%lld cur=%lld)",
+-                  sFilename.c_str(), tsOk, verOk, typeOk, entryDate, curDate);
+-            continue;
+-        }
+-
+-        // Newest wins.
+-        if (!foundAny || entryDate > bestDate) {
+-            foundAny         = true;
+-            bestDate         = entryDate;
+-            info.available   = true;
+-            info.version     = sVersion;
+-            info.filename    = sFilename;
+-            info.url         = sUrl;
+-            info.size        = entrySize;
+-        }
+-    }
+-
+-    if (info.available) {
++    if (answer == nanoota::Answer::Update) {
++        info.available = true;
++        info.version = best.version;
++        info.filename = best.filename;
++        info.url = best.url;
++        info.size = best.size;
+         NOC_I("ota: update available %s (%s) size=%llu url=%s",
+               info.version.c_str(), info.filename.c_str(),
+-              (unsigned long long)info.size, info.url.c_str());
++              (unsigned long long)info.size, logUrl(info.url).c_str());
+     } else {
+         NOC_I("ota: no compatible update for %s/%s (current %s)",
+               device.c_str(), variant.c_str(), curVersion.c_str());
+@@ -487,8 +349,14 @@ bool otaDownloadAndStage(const OtaUpdateInfo& info,
          if (progress) progress(pct, phase);
      };
  
+-    if (info.url.empty() || info.filename.empty()) {
+-        NOC_E("ota: download requested with empty url/filename");
 +    if (!kOnlineOtaEnabled) {
 +        NOC_E("ota: online update download is disabled in this build");
 +        report(0, "Download failed");
 +        return false;
 +    }
 +
-     if (info.url.empty() || info.filename.empty()) {
-         NOC_E("ota: download requested with empty url/filename");
++    if (info.url.empty() || info.filename.empty() || info.size == 0) {
++        NOC_E("ota: download requested without url, filename or size");
          report(0, "Invalid update");
-@@ -635,4 +650,137 @@ bool otaDownloadAndStage(const OtaUpdateInfo& info,
+         return false;
+     }
+@@ -503,7 +371,9 @@ bool otaDownloadAndStage(const OtaUpdateInfo& info,
+ 
+     mkdirs(kOtaDir);
+ 
+-    std::string zipPath = std::string(kOtaDir) + "/" + info.filename;
++    // A name of its own, not the server's: a package the user copied here stays, and the storage-media
++    // list does not show a download.
++    std::string zipPath = std::string(kOtaDir) + "/download.part";
+     // Start from a clean slate for this download.
+     unlink(zipPath.c_str());
+ 
+@@ -512,13 +382,12 @@ bool otaDownloadAndStage(const OtaUpdateInfo& info,
+     // Spawn curl in the background so the caller thread can poll the growing file
+     // size against info.size and report download progress (0..90). We do NOT rely
+     // on curl's own progress meter (it goes to a /dev/null'd stderr).
+-    std::vector<std::string> curlArgv = {
+-        "/system/bin/curl",
+-        "-fL",                  // fail on HTTP error, follow redirects
+-        "--connect-timeout", "30",
+-        "-o", zipPath,
+-        info.url,
+-    };
++    // -fL: fail on HTTP error, follow redirects. A big package may take hours; one minute with next to
++    // nothing arriving ends it.
++    std::vector<std::string> curlArgv = nanoota::fetchArgs(
++            {"-fL", "--connect-timeout", "30", "--speed-limit", "1024", "--speed-time", "60"},
++            info.size, zipPath, info.url);
++    curlArgv.insert(curlArgv.begin(), "/system/bin/curl");
+ 
+     // Build argv for a manual fork (we want the pid to poll + waitpid).
+     std::vector<char*> cargv;
+@@ -545,39 +414,34 @@ bool otaDownloadAndStage(const OtaUpdateInfo& info,
+ 
+     // Parent: poll while curl runs.
+     int status = 0;
++    bool ended = false;   // its exit status is known
+     for (;;) {
+         pid_t w = waitpid(pid, &status, WNOHANG);
+-        if (w == pid) break;               // curl exited
++        if (w == pid) { ended = true; break; }   // curl exited
+         if (w < 0) {
+             if (errno == EINTR) continue;
+             NOC_E("ota: waitpid(curl) failed: %s", strerror(errno));
+             break;
+         }
+-        // Still running: report growing-file progress mapped to 0..90.
+-        if (info.size > 0) {
+-            uint64_t have = fileSizeBytes(zipPath);
+-            if (have > info.size) have = info.size;
+-            int pct = static_cast<int>((have * 90ULL) / info.size);
+-            if (pct < 0) pct = 0;
+-            if (pct > 90) pct = 90;
+-            report(pct, "Downloading");
+-        } else {
+-            report(0, "Downloading");
+-        }
++        // Still running: report growing-file progress mapped to 0..90. More than was announced is
++        // not the package (an older curl minds --max-filesize only when the server names a length).
++        const uint64_t have = fileSizeBytes(zipPath);
++        if (have > info.size) kill(pid, SIGKILL);
++        report(nanoota::percentOf(have, info.size) * 90 / 100, "Downloading");
+         // Poll ~4x/sec.
+         struct timespec ts { 0, 250L * 1000L * 1000L };
+         nanosleep(&ts, nullptr);
+     }
+ 
+-    int curlRc = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
++    int curlRc = ended && WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+     if (curlRc != 0) {
+-        NOC_E("ota: download failed (curl rc %d) url=%s", curlRc, info.url.c_str());
++        NOC_E("ota: download failed (curl rc %d) url=%s", curlRc, logUrl(info.url).c_str());
+         unlink(zipPath.c_str());  // clean up partial
+         report(0, "Download failed");
+         return false;
+     }
+ 
+-    // Sanity: the downloaded size should match the manifest if it was provided.
++    // Sanity: the downloaded size must match the manifest.
+     uint64_t got = fileSizeBytes(zipPath);
+     if (got == 0) {
+         NOC_E("ota: download produced an empty file");
+@@ -585,7 +449,7 @@ bool otaDownloadAndStage(const OtaUpdateInfo& info,
+         report(0, "Download failed");
+         return false;
+     }
+-    if (info.size > 0 && got != info.size) {
++    if (got != info.size) {
+         NOC_W("ota: size mismatch (got %llu, expected %llu) for %s",
+               (unsigned long long)got, (unsigned long long)info.size,
+               info.filename.c_str());
+@@ -597,36 +461,12 @@ bool otaDownloadAndStage(const OtaUpdateInfo& info,
+     NOC_I("ota: downloaded %s (%llu bytes)", zipPath.c_str(), (unsigned long long)got);
+     report(90, "Extracting");
+ 
+-    // Fresh package dir.
+-    removeTree(kPackageDir);
+-    mkdirs(kPackageDir);
+-
+-    // Extract with unzip -o <zip> -d <packageDir>.
+-    std::vector<std::string> unzipArgv = {
+-        "/system/bin/unzip",
+-        "-o",
+-        zipPath,
+-        "-d", kPackageDir,
+-    };
+-    int unzipRc = runProcess(unzipArgv);
+-    if (unzipRc != 0) {
+-        NOC_E("ota: unzip failed (rc %d) for %s", unzipRc, zipPath.c_str());
+-        removeTree(kPackageDir);
+-        // Leave the (verified) zip in place so a retry can re-extract without
+-        // re-downloading; but a failed extract usually means a corrupt zip, so
+-        // drop it to force a clean re-download.
+-        unlink(zipPath.c_str());
+-        report(90, "Extract failed");
+-        return false;
+-    }
+-
+-    // Verify the staged package.
+-    std::string manifest = std::string(kPackageDir) + "/manifest.json";
+-    if (!fileExists(manifest)) {
+-        NOC_E("ota: no manifest.json in staged package %s", kPackageDir);
+-        removeTree(kPackageDir);
+-        unlink(zipPath.c_str());
+-        report(90, "Invalid package");
++    // Unpacked and checked as a package from storage media is.
++    const OtaUnpackStatus st = otaUnpackPackage(zipPath, std::function<bool()>(),
++                                                [&](int p) { report(90 + p / 10, "Extracting"); });
++    unlink(zipPath.c_str());
++    if (st.result != OtaUnpackResult::Ok) {
++        report(90, st.result == OtaUnpackResult::Invalid ? "Invalid package" : "Extract failed");
+         return false;
+     }
+ 
+@@ -635,4 +475,137 @@ bool otaDownloadAndStage(const OtaUpdateInfo& info,
      return true;
  }
  
 +// ---- Storage-media package: unpacked to the private folder before it is confirmed --------
-+
-+// A zip member name that stays inside the package folder.
-+static bool safeMemberName(const std::string& n) {
-+    if (n.empty() || n[0] == '/' || n.find('\\') != std::string::npos || n.find('\0') != std::string::npos)
-+        return false;
-+    size_t i = 0;
-+    while (i <= n.size()) {
-+        size_t e = n.find('/', i);
-+        if (e == std::string::npos) e = n.size();
-+        const std::string seg = n.substr(i, e - i);
-+        if (seg == "..") return false;
-+        i = e + 1;
-+    }
-+    return true;
-+}
 +
 +namespace {
 +struct UnpackSink {
@@ -53060,12 +53473,16 @@ index 58a8a1d6c20..d24c641c6dc 100644
 +    const std::function<void(int)>* progress;
 +    int lastPct;
 +    bool stopped;
++    nanoota::MemberCheck file;   // the one being written
++    uLong crc;
 +};
 +}  // namespace
 +
 +static bool unpackWrite(const uint8_t* buf, size_t len, void* cookie) {
 +    UnpackSink& s = *static_cast<UnpackSink*>(cookie);
 +    if (*s.cancelled && (*s.cancelled)()) { s.stopped = true; return false; }
++    if (!s.file.take(len)) return false;
++    s.crc = crc32(s.crc, buf, (uInt)len);
 +    size_t off = 0;
 +    while (off < len) {
 +        const ssize_t n = write(s.fd, buf + off, len - off);
@@ -53074,7 +53491,7 @@ index 58a8a1d6c20..d24c641c6dc 100644
 +        off += (size_t)n;
 +    }
 +    s.done += len;
-+    const int pct = s.total ? (int)(s.done * 100 / s.total) : 100;
++    const int pct = nanoota::percentOf(s.done, s.total);
 +    if (pct != s.lastPct && *s.progress) { s.lastPct = pct; (*s.progress)(pct); }
 +    return true;
 +}
@@ -53100,9 +53517,9 @@ index 58a8a1d6c20..d24c641c6dc 100644
 +        int32_t r;
 +        while ((r = Next(cookie, &m.e, &m.name)) == 0) {
 +            if (!m.name.empty() && m.name.back() == '/') continue;   // folders are made as needed
-+            if (!safeMemberName(m.name)) { bad = true; break; }
++            if (!nanoota::safeMemberName(m.name)) { bad = true; break; }
 +            if (m.name == "manifest.json") manifest = true;
-+            total += m.e.uncompressed_length;
++            total = nanoota::addSizes(total, m.e.uncompressed_length);
 +            members.push_back(m);
 +        }
 +        if (r < -1) bad = true;
@@ -53120,23 +53537,33 @@ index 58a8a1d6c20..d24c641c6dc 100644
 +    otaRemovePackage();
 +    mkdir(kOtaDir, 0700);
 +    chmod(kOtaDir, 0700);
-+    mkdir(kPackageDir, 0700);
++    // Made here, so it is new, empty and Nano's own. One that is still there could not be removed, and what
++    // is left in it would go to the flasher with the new package.
++    if (mkdir(kPackageDir, 0700) != 0) {
++        NOC_E("ota: could not make %s anew: %s", kPackageDir, strerror(errno));
++        CloseArchive(za);
++        return st;   // Failed
++    }
 +    struct statvfs vfs{};
 +    const uint64_t margin = 64ull << 20;   // room for the flasher's log and staging files
 +    if (statvfs(kOtaDir, &vfs) == 0) {
 +        const uint64_t avail = (uint64_t)vfs.f_bavail * vfs.f_frsize;
-+        if (total + margin > avail) {
++        const uint64_t need = nanoota::addSizes(total, margin);
++        if (need > avail) {
 +            CloseArchive(za);
 +            st.result = OtaUnpackResult::NoSpace;
-+            st.needBytes = total + margin;
++            st.needBytes = need;
 +            st.freeBytes = avail;
 +            return st;
 +        }
 +    }
 +
-+    UnpackSink sink{-1, 0, total, &cancelled, &progress, -1, false};
++    UnpackSink sink{-1, 0, total, &cancelled, &progress, -1, false, nanoota::MemberCheck(0, 0), 0};
 +    bool ok = true;
 +    for (const Member& m : members) {
++        if (cancelled && cancelled()) { sink.stopped = true; ok = false; break; }   // an empty file writes nothing
++        sink.file = nanoota::MemberCheck(m.e.uncompressed_length, m.e.crc32);
++        sink.crc = crc32(0L, Z_NULL, 0);
 +        const std::string out = std::string(kPackageDir) + "/" + m.name;
 +        for (size_t sl = out.find('/', strlen(kPackageDir) + 1); sl != std::string::npos; sl = out.find('/', sl + 1))
 +            mkdir(out.substr(0, sl).c_str(), 0700);
@@ -53144,7 +53571,7 @@ index 58a8a1d6c20..d24c641c6dc 100644
 +        if (sink.fd < 0) { ok = false; break; }
 +        const int32_t r = ProcessZipEntryContents(za, &m.e, unpackWrite, &sink);
 +        const bool closed = close(sink.fd) == 0;
-+        if (r != 0 || !closed) { ok = false; break; }
++        if (r != 0 || !closed || !sink.file.whole((uint32_t)sink.crc)) { ok = false; break; }
 +    }
 +    CloseArchive(za);
 +    if (ok) sync();
@@ -53164,16 +53591,25 @@ index 58a8a1d6c20..d24c641c6dc 100644
 +}
 +
 +void otaDropStalePackage() {
-+    if (android::base::GetProperty("init.svc.gammaos-ota", "") == "running") return;
++    if (nanoota::flasherHasPackage(android::base::GetProperty("init.svc.gammaos-ota", ""),
++                                   android::base::GetProperty("sys.gammaos.ota.prestage", ""))) return;
 +    if (fileExists(kPackageDir)) removeTree(kPackageDir);
 +}
 +
  }  // namespace nano
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoOtaCheck.h b/frameworks/base/cmds/gammaos-nano/NanoOtaCheck.h
-index 6c78937b8e5..387ee3d9b81 100644
+index 6c78937b8e5..65f99f70271 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoOtaCheck.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoOtaCheck.h
-@@ -30,12 +30,19 @@
+@@ -24,18 +24,24 @@
+ //   -> {"response":[{"datetime":<utc seconds>,"filename":"...","id":"...",
+ //                    "romtype":"unofficial","size":<bytes>,"url":"...","version":"1.3.2"}]}
+ //
+-// Dependency-light by design: fetches with a fork+exec of the on-device curl and
+-// hand-rolls a tiny JSON scan (no libcurl / no JSON library), mirroring how nano
+-// already shells out to curl elsewhere.
++// Fetches with a fork+exec of the on-device curl, as nano does elsewhere (HTTPS only). What is
++// taken from the server's answer is NanoOtaRules.h's (newestBuild).
  
  #pragma once
  
@@ -53193,7 +53629,7 @@ index 6c78937b8e5..387ee3d9b81 100644
  struct OtaUpdateInfo {
      bool        available = false;      // a build newer than current exists for this device/variant
      std::string version;                // e.g. "1.3.2"
-@@ -57,4 +64,54 @@ bool otaCheckForUpdate(OtaUpdateInfo& info);
+@@ -57,4 +63,54 @@ bool otaCheckForUpdate(OtaUpdateInfo& info);
  bool otaDownloadAndStage(const OtaUpdateInfo& info,
                           const std::function<void(int, const char*)>& progress);
  
@@ -53244,16 +53680,16 @@ index 6c78937b8e5..387ee3d9b81 100644
 +void otaRemovePackage();
 +
 +// Startup: delete a package a failed or abandoned update left behind, unless the flasher is
-+// running (it may still be reading it).
++// running or was asked for since the device started (it may still be reading it).
 +void otaDropStalePackage();
 +
  }  // namespace nano
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoOtaRules.h b/frameworks/base/cmds/gammaos-nano/NanoOtaRules.h
 new file mode 100644
-index 00000000000..2d79699e8c3
+index 00000000000..811b6f23b9f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoOtaRules.h
-@@ -0,0 +1,86 @@
+@@ -0,0 +1,213 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -53270,9 +53706,13 @@ index 00000000000..2d79699e8c3
 + * limitations under the License.
 + */
 +
-+// System Update's rules that need no device (NanoMenuOta.cpp, platform/firmware/Updater.cpp): which
-+// files its browser lists, and when Android's flasher counts as gone.
++// System Update's rules that need no device (NanoMenuOta.cpp, NanoOtaCheck.cpp,
++// platform/firmware/Updater.cpp): which files its browser lists, when Android's flasher counts as gone, what
++// an Android package's files are held to while they are unpacked, and what the online check takes from its
++// server's answer.
 +#pragma once
++
++#include <strings.h>
 +
 +#include <algorithm>
 +#include <cstdint>
@@ -53280,6 +53720,9 @@ index 00000000000..2d79699e8c3
 +#include <string>
 +#include <utility>
 +#include <vector>
++
++#include "NanoJson.h"
++#include "NanoOtaCheck.h"   // otaCompareVersions
 +
 +namespace nanoota {
 +
@@ -53338,6 +53781,126 @@ index 00000000000..2d79699e8c3
 +    int mPercent = 0;
 +    bool mSeen = false;
 +};
++
++// ---- Android's package, unpacked before it is confirmed (NanoOtaCheck.cpp, otaUnpackPackage) ----
++
++// Whether an unpacked package belongs to the flasher and must be left alone by a Nano that starts: its
++// service runs, or Nano has asked init to start it (the key is empty again after a restart of the device).
++inline bool flasherHasPackage(const std::string& service, const std::string& prestage) {
++    return service == "running" || prestage == "1";
++}
++
++// A zip member's name that stays inside the package folder.
++inline bool safeMemberName(const std::string& n) {
++    if (n.empty() || n[0] == '/' || n.find('\\') != std::string::npos || n.find('\0') != std::string::npos)
++        return false;
++    size_t i = 0;
++    while (i <= n.size()) {
++        size_t e = n.find('/', i);
++        if (e == std::string::npos) e = n.size();
++        const std::string seg = n.substr(i, e - i);
++        if (seg == "..") return false;
++        i = e + 1;
++    }
++    return true;
++}
++
++// The sizes are the zip's own word: a sum of them stops at the top instead of starting again at 0.
++inline uint64_t addSizes(uint64_t a, uint64_t b) { return a > UINT64_MAX - b ? UINT64_MAX : a + b; }
++
++inline int percentOf(uint64_t done, uint64_t total) {
++    if (done >= total) return 100;
++    return total > UINT64_MAX / 100 ? (int)(done / (total / 100)) : (int)(done * 100 / total);
++}
++
++// One file while it is unpacked, held to what the zip says of it. libziparchive looks at the length only
++// after the last byte, and never at the checksum.
++class MemberCheck {
++ public:
++    MemberCheck(uint64_t size, uint32_t crc) : mSize(size), mCrc(crc) {}
++    // The next n bytes may be written: the file is not longer than the space check counted.
++    bool take(uint64_t n) {
++        if (n > mSize - mDone) return false;
++        mDone += n;
++        return true;
++    }
++    // All of it came out, and it is what was packed.
++    bool whole(uint32_t crc) const { return mDone == mSize && crc == mCrc; }
++
++ private:
++    uint64_t mSize, mDone = 0;
++    uint32_t mCrc;
++};
++
++// ---- The online check and download (off: nano::kOnlineOtaEnabled) ----
++
++constexpr uint64_t kMaxAnswerBytes = 1u << 20;   // the server's list of builds is a few KB
++
++// curl's arguments for one address: options, then HTTPS only (redirects too), no more than maxBytes, and the
++// address behind "--", so that no address is read as an option.
++inline std::vector<std::string> fetchArgs(std::vector<std::string> options, uint64_t maxBytes,
++                                          const std::string& out, const std::string& url) {
++    for (const std::string& a : {std::string("--proto"), std::string("=https"), std::string("--proto-redir"),
++                                 std::string("=https"), std::string("--max-filesize"),
++                                 std::to_string(maxBytes), std::string("-o"), out, std::string("--"), url})
++        options.push_back(a);
++    return options;
++}
++
++// The installed system, as the server's entries are compared with it.
++struct InstalledBuild {
++    std::string version, releaseType;
++    int64_t date = 0;               // seconds, UTC
++    bool allowDowngrade = false;
++};
++
++struct PublishedBuild {
++    std::string version, filename, url;
++    uint64_t size = 0;
++    int64_t date = 0;
++};
++
++// A whole number above 0 that a double holds exactly; 0 for anything else.
++inline int64_t positiveWhole(const android::njson::Value* v) {
++    if (!v || !v->isNumber() || android::njson::nonFinite(v->num)) return 0;
++    if (v->num < 1.0 || v->num > 9007199254740992.0) return 0;
++    const int64_t n = (int64_t)v->num;
++    return (double)n == v->num ? n : 0;
++}
++
++// Unreadable: not the server's format, or nothing to offer while an entry is broken (that is no "up to date").
++enum class Answer { Unreadable, NoUpdate, Update };
++
++// The newest entry of {"response":[...]} that this device may install: of the same release type, not an older
++// version, and built later than the installed system (unless downgrading is allowed).
++inline Answer newestBuild(const std::string& body, const InstalledBuild& now, PublishedBuild* out) {
++    android::njson::Value root;
++    if (body.size() > kMaxAnswerBytes || !android::njson::parse(body, &root, 65536)) return Answer::Unreadable;
++    const android::njson::Value* list = root.find("response");
++    if (!list || !list->isArray()) return Answer::Unreadable;
++    bool found = false, broken = false;
++    for (const android::njson::Value& e : list->arr) {
++        PublishedBuild b;
++        b.version = e.getString("version");
++        b.filename = e.getString("filename");
++        b.url = e.getString("url");
++        b.size = (uint64_t)positiveWhole(e.find("size"));
++        b.date = positiveWhole(e.find("datetime"));
++        const std::string type = e.getString("romtype");
++        if (b.version.empty() || b.filename.empty() || b.size == 0 || b.date == 0 || type.empty() ||
++            strncasecmp(b.url.c_str(), "https://", 8) != 0) {
++            broken = true;
++            continue;
++        }
++        if (strcasecmp(type.c_str(), now.releaseType.c_str()) != 0) continue;
++        if (nano::otaCompareVersions(b.version, now.version) < 0) continue;
++        if (!now.allowDowngrade && b.date <= now.date) continue;
++        if (found && b.date <= out->date) continue;
++        found = true;
++        *out = std::move(b);
++    }
++    return found ? Answer::Update : broken ? Answer::Unreadable : Answer::NoUpdate;
++}
 +
 +}  // namespace nanoota
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoOverlayGate.h b/frameworks/base/cmds/gammaos-nano/NanoOverlayGate.h
@@ -55507,382 +56070,4 @@ index 00000000000..89d39f8fcff
 +};
 +
 +}  // namespace padactions
-+}  // namespace android
-diff --git a/frameworks/base/cmds/gammaos-nano/NanoPadAxes.h b/frameworks/base/cmds/gammaos-nano/NanoPadAxes.h
-new file mode 100644
-index 00000000000..3465f6c9828
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/NanoPadAxes.h
-@@ -0,0 +1,37 @@
-+// The axes a slot sends the right stick on, for the calibration wizard (Gamepad Settings >
-+// Calibrate): gammapad applies persist.gammaos.gamepad.cal_axisN by the code the axis goes out on,
-+// so the right stick's calibration must be saved under that code. The slot identity is fixed
-+// (padmerge56 Q3: "Thimsy Player N", 045e:0b13) with a real Xbox Wireless Controller's axes: the
-+// right stick on ABS_Z/ABS_RZ and no ABS_RX/ABS_RY at all (gammapad PadAxes.h, padaxes53). The
-+// Xbox 360 layout (the old device_pid 0x02fd) is gone; a calibration saved under ABS_RX/ABS_RY
-+// for it is moved to ABS_Z/ABS_RZ by the slots56 migration. The wizard used to save ABS_RX/ABS_RY
-+// whatever the identity, so the right stick's calibration never took effect.
-+// No Android calls: Android's Nano and the Linux build (nanoplat) can share it.
-+#pragma once
-+
-+#include <linux/input.h>
-+
-+namespace nanopadaxes {
-+
-+struct StickAxes {
-+    int x, y;
-+};
-+
-+inline StickAxes rightStickAxes() { return {ABS_Z, ABS_RZ}; }
-+
-+// The wizard's dead zone starts at 0%: gammapad already gives the built-in sticks a 5% round dead zone
-+// around where they rest (PadAxes.h kRestDeadzone), and the wizard measures the stick after it. It
-+// used to start at 8%, which on top of that left about 13% of the stick's throw doing nothing.
-+constexpr int kCalibDeadzoneDefault = 0;
-+
-+// A side of a stick's range as the wizard saves it: at least kCalibMinTravel from the centre (a quarter
-+// of full travel; a stick turned in full circles goes well past it), else the default. A stick barely
-+// moved, or moved one way only, would otherwise give full travel from a small movement.
-+constexpr int kCalibMinTravel = 8192;
-+constexpr int kCalibDefaultTravel = 25000;
-+inline void calibRange(int center, int* min, int* max) {
-+    if (center - *min < kCalibMinTravel) *min = center - kCalibDefaultTravel;
-+    if (*max - center < kCalibMinTravel) *max = center + kCalibDefaultTravel;
-+}
-+
-+}  // namespace nanopadaxes
-diff --git a/frameworks/base/cmds/gammaos-nano/NanoPadLights.h b/frameworks/base/cmds/gammaos-nano/NanoPadLights.h
-new file mode 100644
-index 00000000000..7233ae2b7e1
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/NanoPadLights.h
-@@ -0,0 +1,329 @@
-+// Player LEDs and lightbars (docs/linux/controls.md 4.12; the owner's OA-76 Q7): each external pad's
-+// LEDs show its player number, the number nano/NanoPadMerge.h's PlayerPlan gives it, so the pad merged
-+// into player 1 shows 1 and every other pad its own 2 to N. Header only, plain C++ with POSIX file
-+// reads and writes, so thimsy-padd on Linux and gammapad on Android (the one owner of the numbers on
-+// each build) light pads by one rule (OA-72, OA-73), held to the same cases
-+// (test/fixtures/padlights/cases.json).
-+//
-+// The kernel drivers expose a pad's lights as LED class devices (<device>/leds/<name>/brightness), and
-+// each driver sets them from its own counter when the pad is probed, which knows nothing of Thimsy's
-+// numbers. These are the drivers and names this header knows (from the drivers' sources, torvalds/linux
-+// master, 2026-11-30):
-+//   xpad (Xbox 360 wired and wireless only; CONFIG_JOYSTICK_XPAD_LEDS): one LED "xpad<N>" on the USB
-+//     device, whose brightness is a ring command: 6 to 9 light quadrant 1 to 4 steadily.
-+//   hid-playstation DualSense: five "<input dev>:white:player-1..5" (0 or 1) and a multicolor lightbar
-+//     "<input dev>:rgb:indicator" (multi_intensity "r g b", brightness 0-255), on the HID device. The
-+//     driver centres the number across the five, as the PS5 does.
-+//   hid-playstation DualShock 4 (and hid-sony's before 5.12, and hid-sony's Move): a lightbar as
-+//     "<dev>:red", ":green", ":blue" (0-255) and ":global" (the bar on or off).
-+//   hid-nintendo (Switch Pro, Joy-Con, the Online pads; Switch 2 pads on the input device): four
-+//     "<dev>:green:player-1..4" (0 or 1); a Pro Controller or right Joy-Con also has its home LED named
-+//     "<dev>:blue:player-5", which is not a player LED (its colour is not player-1's).
-+//   hid-sony Sixaxis (DualShock 3): four "<dev>::sony1..4" (0 or 1).
-+// Xbox One and Series pads (xpad, hid-microsoft over Bluetooth) have no LED the kernel exposes.
-+//
-+// Android 14 does none of this by itself: EventHub's controller LEDs need key layout "led" lines no
-+// pad's layout has, and a PlayerIdLight is composed only from names like "sony1", never "player-1",
-+// and only an app's LightsManager call drives it (controls.md 4.12). So on Android gammapad writes
-+// the same sysfs files with this header (TODO.md, AOSP job).
-+#pragma once
-+
-+#include <dirent.h>
-+#include <limits.h>
-+#include <stdlib.h>
-+
-+#include <algorithm>
-+#include <cstdio>
-+#include <string>
-+#include <string_view>
-+#include <vector>
-+
-+namespace android {
-+namespace padlights {
-+
-+// ---- the patterns (each driver's own table, so a pad looks as its console shows that number) ----
-+
-+// xpad's ring: player n is brightness 6 + (n - 1) % 4 (the "1/top-left on" to "4/bottom-right on"
-+// commands; xpad_send_led_command).
-+inline constexpr int kXpadRingFirst = 6;
-+// The DualSense's five LEDs, left to right, for players 1 to 5 (hid-playstation's player_ids, centred
-+// like the PS5); player n uses row (n - 1) % 5.
-+inline constexpr unsigned char kPs5Bar[5][5] = {
-+    {0, 0, 1, 0, 0},
-+    {0, 1, 0, 1, 0},
-+    {1, 0, 1, 0, 1},
-+    {1, 1, 0, 1, 1},
-+    {1, 1, 1, 1, 1},
-+};
-+// Nintendo's four LEDs (hid-nintendo's joycon_player_led_patterns, the Switch's own table); player n
-+// uses row (n - 1) % 8.
-+inline constexpr unsigned char kNintendoBar[8][4] = {
-+    {1, 0, 0, 0}, {1, 1, 0, 0}, {1, 1, 1, 0}, {1, 1, 1, 1},
-+    {1, 0, 0, 1}, {1, 0, 1, 0}, {1, 0, 1, 1}, {0, 1, 1, 0},
-+};
-+// The DualShock 3's four LEDs (hid-sony's sixaxis_leds, the PS3's own); player n uses row (n - 1) % 10.
-+inline constexpr unsigned char kPs3Bar[10][4] = {
-+    {1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}, {1, 0, 0, 1},
-+    {0, 1, 0, 1}, {0, 0, 1, 1}, {1, 0, 1, 1}, {0, 1, 1, 1}, {1, 1, 1, 1},
-+};
-+// A lightbar's colour, red green blue (hid-playstation's player_colors, the PS4's own: blue, red,
-+// green, pink); player n uses row (n - 1) % 4. The DualSense's bar takes the same colours.
-+inline constexpr unsigned char kLightbar[4][3] = {
-+    {0x00, 0x00, 0x40},
-+    {0x40, 0x00, 0x00},
-+    {0x00, 0x40, 0x00},
-+    {0x20, 0x00, 0x20},
-+};
-+// A multicolor lightbar's brightness while it shows a colour (hid-playstation's max_brightness).
-+inline constexpr int kRgbBrightness = 255;
-+
-+// ---- one pad's LEDs ----
-+
-+enum class Bar { None, Ps5, Nintendo, Ps3 };
-+
-+struct LedSet {
-+    std::string ring;                       // xpad's "xpad<N>"
-+    int rings = 0;                          // xpad LEDs seen; more than one cannot be told apart
-+    Bar bar = Bar::None;
-+    std::vector<std::string> barLeds;       // the player LEDs, first (left) to last
-+    std::string red, green, blue, global;   // a lightbar as three LEDs and its switch
-+    std::string rgb;                        // a multicolor lightbar
-+    bool empty() const { return ring.empty() && barLeds.empty() && red.empty() && rgb.empty(); }
-+};
-+
-+// One file to write: <leds dir>/<led>/<file>.
-+struct LedWrite {
-+    std::string led;
-+    std::string file;  // "brightness" or "multi_intensity"
-+    std::string value;
-+    bool operator==(const LedWrite& o) const { return led == o.led && file == o.file && value == o.value; }
-+};
-+
-+// An LED class name's last two ':' fields: "input8:white:player-1" is colour "white", function
-+// "player-1"; "input8:red" is colour "input8", function "red"; "0005:054C:0268.0001::sony1" is colour
-+// "", function "sony1". A name without ':' has both empty.
-+inline void splitLedName(std::string_view name, std::string_view* colour, std::string_view* function) {
-+    *colour = {};
-+    *function = {};
-+    const size_t last = name.rfind(':');
-+    if (last == std::string_view::npos) return;
-+    *function = name.substr(last + 1);
-+    const size_t prev = last == 0 ? std::string_view::npos : name.rfind(':', last - 1);
-+    *colour = prev == std::string_view::npos ? name.substr(0, last) : name.substr(prev + 1, last - prev - 1);
-+}
-+
-+// "<word><digits>" with the digits' value, or -1: ("player-", "player-3") gives 3.
-+inline int numberAfter(std::string_view prefix, std::string_view s) {
-+    if (s.size() <= prefix.size() || s.compare(0, prefix.size(), prefix) != 0) return -1;
-+    int n = 0;
-+    for (size_t i = prefix.size(); i < s.size(); ++i) {
-+        if (s[i] < '0' || s[i] > '9' || n > 1000) return -1;
-+        n = n * 10 + (s[i] - '0');
-+    }
-+    return n;
-+}
-+
-+// Sorts one leds directory's names into the lights it knows; anything else (a keyboard's capslock,
-+// a mute LED, another driver's) is left out. A bar needs every one of its LEDs, all one colour.
-+inline LedSet classifyLeds(const std::vector<std::string>& names) {
-+    LedSet s;
-+    std::string barColour;
-+    bool barColourSet = false;
-+    std::vector<std::string> player(6), sony(5);
-+    for (const std::string& name : names) {
-+        if (numberAfter("xpad", name) >= 0) {
-+            ++s.rings;
-+            s.ring = name;
-+            continue;
-+        }
-+        std::string_view colour, function;
-+        splitLedName(name, &colour, &function);
-+        if (function == "player-1") {
-+            barColour = std::string(colour);
-+            barColourSet = true;
-+        }
-+        const int k = numberAfter("player-", function);
-+        if (k >= 1 && k <= 5) player[k] = name;
-+        const int j = numberAfter("sony", function);
-+        if (j >= 1 && j <= 4 && colour.empty()) sony[j] = name;
-+        if (function == "red") s.red = name;
-+        else if (function == "green") s.green = name;
-+        else if (function == "blue") s.blue = name;
-+        else if (function == "global") s.global = name;
-+        else if (function == "indicator" && colour == "rgb") s.rgb = name;
-+    }
-+    if (s.rings != 1) s.ring.clear();  // a wireless receiver's several pads: which is which is not known
-+    // Player LEDs of player-1's colour: five is the DualSense's bar, four Nintendo's (a blue player-5
-+    // beside four green ones is a home LED).
-+    auto sameColour = [&](int k) {
-+        if (player[k].empty()) return false;
-+        std::string_view c, f;
-+        splitLedName(player[k], &c, &f);
-+        return c == barColour;
-+    };
-+    if (barColourSet && sameColour(1) && sameColour(2) && sameColour(3) && sameColour(4)) {
-+        s.bar = sameColour(5) ? Bar::Ps5 : Bar::Nintendo;
-+        for (int k = 1; k <= (s.bar == Bar::Ps5 ? 5 : 4); ++k) s.barLeds.push_back(player[k]);
-+    } else if (!sony[1].empty() && !sony[2].empty() && !sony[3].empty() && !sony[4].empty()) {
-+        s.bar = Bar::Ps3;
-+        for (int k = 1; k <= 4; ++k) s.barLeds.push_back(sony[k]);
-+    }
-+    if (s.red.empty() || s.green.empty() || s.blue.empty()) {  // a lightbar needs all three colours
-+        s.red.clear();
-+        s.green.clear();
-+        s.blue.clear();
-+        s.global.clear();
-+    }
-+    return s;
-+}
-+
-+// What to write so the pad shows player (1 or more; anything less writes nothing). In order: the ring,
-+// the player LEDs left to right, a three-LED lightbar's colours and then its switch, a multicolor
-+// lightbar's colour and then its brightness.
-+inline std::vector<LedWrite> ledWrites(const LedSet& s, int player) {
-+    std::vector<LedWrite> out;
-+    if (player < 1) return out;
-+    const int i = player - 1;
-+    if (!s.ring.empty()) out.push_back({s.ring, "brightness", std::to_string(kXpadRingFirst + i % 4)});
-+    for (size_t k = 0; k < s.barLeds.size(); ++k) {
-+        int on = 0;
-+        if (s.bar == Bar::Ps5) on = kPs5Bar[i % 5][k];
-+        else if (s.bar == Bar::Nintendo) on = kNintendoBar[i % 8][k];
-+        else if (s.bar == Bar::Ps3) on = kPs3Bar[i % 10][k];
-+        out.push_back({s.barLeds[k], "brightness", on ? "1" : "0"});
-+    }
-+    const unsigned char* c = kLightbar[i % 4];
-+    if (!s.red.empty()) {
-+        out.push_back({s.red, "brightness", std::to_string(c[0])});
-+        out.push_back({s.green, "brightness", std::to_string(c[1])});
-+        out.push_back({s.blue, "brightness", std::to_string(c[2])});
-+        if (!s.global.empty()) out.push_back({s.global, "brightness", "1"});
-+    }
-+    if (!s.rgb.empty()) {
-+        out.push_back({s.rgb, "multi_intensity",
-+                       std::to_string(c[0]) + " " + std::to_string(c[1]) + " " + std::to_string(c[2])});
-+        out.push_back({s.rgb, "brightness", std::to_string(kRgbBrightness)});
-+    }
-+    return out;
-+}
-+
-+// ---- where a pad's LEDs are ----
-+
-+inline bool isHex(char c) { return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'F') || (c >= 'a' && c <= 'f'); }
-+
-+// A HID device's sysfs name: "0005:054C:0CE6.0003" (bus:vendor:product.instance, hex).
-+inline bool isHidDeviceName(std::string_view n) {
-+    if (n.size() != 19 || n[4] != ':' || n[9] != ':' || n[14] != '.') return false;
-+    for (size_t i = 0; i < n.size(); ++i) {
-+        if (i == 4 || i == 9 || i == 14) continue;
-+        if (!isHex(n[i])) return false;
-+    }
-+    return true;
-+}
-+
-+// A USB device's sysfs name: "1-1", "3-1.4.2" (bus-port[.port...]); not an interface ("1-1:1.0"), not
-+// a root hub ("usb1").
-+inline bool isUsbDeviceName(std::string_view n) {
-+    const size_t dash = n.find('-');
-+    if (n.empty() || dash == 0 || dash == std::string_view::npos || dash + 1 >= n.size()) return false;
-+    for (char c : n) {
-+        if (!((c >= '0' && c <= '9') || c == '-' || c == '.')) return false;
-+    }
-+    return true;
-+}
-+
-+// The directories whose leds/ may hold a pad's LEDs, nearest first, from its event node's real sysfs
-+// path (/sys/devices/.../inputN/eventM): the input device, then each parent up to and including the
-+// pad's own HID device or USB device, never past /sys/devices and never more than six. The first
-+// leds/ with names classifyLeds knows is the pad's (as EventHub looks for the first leds/ going up),
-+// so a hub's or another device's LEDs are never reached.
-+inline std::vector<std::string> ledSearchDirs(std::string_view eventSysPath) {
-+    std::vector<std::string> out;
-+    std::string p(eventSysPath);
-+    while (p.size() > 1 && p.back() == '/') p.pop_back();
-+    size_t cut = p.rfind('/');
-+    if (cut == std::string::npos || cut == 0) return out;
-+    p.resize(cut);  // the input device
-+    while (out.size() < 6 && p.size() > 1 && p != "/sys/devices" && p != "/sys") {
-+        out.push_back(p);
-+        cut = p.rfind('/');
-+        const std::string_view base = std::string_view(p).substr(cut == std::string::npos ? 0 : cut + 1);
-+        if (isHidDeviceName(base) || isUsbDeviceName(base)) break;
-+        if (cut == std::string::npos || cut == 0) break;
-+        p.resize(cut);
-+    }
-+    return out;
-+}
-+
-+// ---- the sysfs side (root on both builds: padd, gammapad) ----
-+
-+// The names in dir, sorted; empty when it cannot be read.
-+inline std::vector<std::string> listNames(const std::string& dir) {
-+    std::vector<std::string> out;
-+    DIR* d = opendir(dir.c_str());
-+    if (!d) return out;
-+    while (struct dirent* e = readdir(d)) {
-+        const std::string n = e->d_name;
-+        if (n != "." && n != "..") out.push_back(n);
-+    }
-+    closedir(d);
-+    std::sort(out.begin(), out.end());
-+    return out;
-+}
-+
-+// The real sysfs path of an event node ("event8") under sysDir (normally /sys): its
-+// class/input/eventN link resolved; "" when it cannot be.
-+inline std::string eventSysPath(const std::string& sysDir, const std::string& event) {
-+    char real[PATH_MAX];
-+    if (!realpath((sysDir + "/class/input/" + event).c_str(), real)) return "";
-+    return real;
-+}
-+
-+// The pad's LEDs, from its event node's real sysfs path; *ledsDir: the leds/ directory they are in.
-+// Empty when it has none (an Xbox One pad, a pad whose driver registers none, a kernel built without
-+// them).
-+inline LedSet findLeds(const std::string& eventSysPathText, std::string* ledsDir) {
-+    for (const std::string& dir : ledSearchDirs(eventSysPathText)) {
-+        const std::string leds = dir + "/leds";
-+        LedSet s = classifyLeds(listNames(leds));
-+        if (s.empty()) continue;
-+        if (ledsDir) *ledsDir = leds;
-+        return s;
-+    }
-+    if (ledsDir) ledsDir->clear();
-+    return LedSet{};
-+}
-+
-+// Writes the files; returns how many writes failed (0: all done). *firstError: the first failure's
-+// path. A pad gone midway fails its writes, which does no harm.
-+inline int writeLeds(const std::string& ledsDir, const std::vector<LedWrite>& writes, std::string* firstError) {
-+    int failed = 0;
-+    for (const LedWrite& w : writes) {
-+        const std::string path = ledsDir + "/" + w.led + "/" + w.file;
-+        bool ok = false;
-+        if (FILE* f = fopen(path.c_str(), "w")) {
-+            ok = fputs(w.value.c_str(), f) >= 0;
-+            ok = (fclose(f) == 0) && ok;
-+        }
-+        if (!ok) {
-+            if (failed == 0 && firstError) *firstError = path;
-+            ++failed;
-+        }
-+    }
-+    return failed;
-+}
-+
-+// Lights a pad as player: finds its LEDs and writes them. Returns the writes made (empty: the pad has
-+// no LEDs this header knows); *failed: how many of them failed.
-+inline std::vector<LedWrite> showPlayer(const std::string& eventSysPathText, int player, int* failed,
-+                                        std::string* firstError) {
-+    std::string dir;
-+    const LedSet s = findLeds(eventSysPathText, &dir);
-+    std::vector<LedWrite> w = ledWrites(s, player);
-+    const int f = w.empty() ? 0 : writeLeds(dir, w, firstError);
-+    if (failed) *failed = f;
-+    return w;
-+}
-+
-+}  // namespace padlights
 +}  // namespace android
