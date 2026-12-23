@@ -4513,7 +4513,7 @@ index b3221c1d5d6..181ea5eb850 100644
  }
  
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Globe.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Globe.cpp
-index 045dda8c1b5..86853fdc558 100644
+index 045dda8c1b5..7e00f9cb420 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Globe.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Globe.cpp
 @@ -64,13 +64,16 @@ static const char* FS_GLOBE =
@@ -4534,6 +4534,17 @@ index 045dda8c1b5..86853fdc558 100644
      "     float lit=clamp(dot(normalize(vec3(d.x,-d.y,0.001)),vec3(-0.7,0.4,0.))*0.5+0.5,0.,1.);\n"
      "     vec3 space=vec3(0.012,0.022,0.05);\n"
      "     gl_FragColor=vec4(space + vec3(0.27,0.5,0.92)*g*0.6*lit, 1.0); return;\n"
+@@ -392,7 +395,9 @@ void render(int panelW, int panelH, const float rotMat2[4], float alpha) {
+     glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)prevFbo);
+     glViewport(prevVp[0], prevVp[1], prevVp[2], prevVp[3]);
+     glEnable(GL_BLEND);
+-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
++    // The overlay's own blending (setUiBlend): the alpha of what is drawn here, and of the menu's text and
++    // panels drawn after it, adds up to 1, or a game running behind shines through them.
++    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+     glUseProgram(sCompProg);
+     float fx0 = ps3::gFrameX, fy0 = ps3::gFrameY;
+     float fx1 = fx0 + ps3::gFrameW, fy1 = fy0 + ps3::gFrameH;
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3IconGrid.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3IconGrid.cpp
 index 21032a0bc5d..e0d4c434908 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3IconGrid.cpp
