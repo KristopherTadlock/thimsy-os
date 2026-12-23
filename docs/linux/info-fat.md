@@ -308,8 +308,10 @@ names that all become `RTW885~N`, and a `link_to` entry
 
 **The fork's test** is `linux/tests/test_card_image.py` (`FwpackFixtureTest`):
 it checks the inputs' hashes, `firmware.json`'s bytes, each case's sha256 and
-sector dumps, and reads each image back with its own FAT reader. `FatSpecTest`
-checks the rules one at a time.
+sector dumps, and reads each image back with its own FAT reader. It also holds
+the fixture to the installer's copy: by `spec.json`'s sha256
+(`INSTALLER_SPEC`), and file by file once `fatpack.rs` is in the same tree.
+`FatSpecTest` checks the rules one at a time.
 
 **The installer's test must reproduce the same fixture.** The installer lane
 copies the folder into the engine's test data (unchanged, with the same
@@ -320,15 +322,15 @@ case's size, hidden sectors, the spec's label, serial and epoch and the
 `firmware` folder (hidden and system), and compares the sha256 and the
 sector dumps. It also checks that `Cards::firmware_json` gives
 `expected/firmware.json`'s bytes from the spec's list when `written_by` is
-the spec's (or with only that field replaced). Until it lands, the engine's
-own tests pin the geometry (32, 64, 96, 192 and 256 MiB) and the short-name
-rule, which match this spec.
+the spec's (or with only that field replaced). That test is on the branch
+`step/linux-cfw` (`the_forks_golden_fixture_comes_out_byte_for_byte`), with the
+same fixture; it passed on GitHub's Windows and macOS runners on 2026-11-30.
 
 **Changing the spec** changes the fixture: edit `spec.json`'s inputs or
 `files/`, run `py -3.12 -I tests/test_card_image.py --write-fwpack` (from
-`linux/`), review the new hashes and dumps, and tell the installer lane, whose
-copy must follow in the same release. A failing fixture test is never fixed
-by writing the fixture again.
+`linux/`), review the new hashes and dumps, bring the installer's copy to the
+same files, and set `INSTALLER_SPEC` to the new `spec.json`'s sha256. A failing
+fixture test is never fixed by writing the fixture again.
 
 ## 11. What this spec does not cover
 
