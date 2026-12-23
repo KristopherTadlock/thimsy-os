@@ -1119,6 +1119,7 @@
     "nano:NanoMenuPS3.h",
     "nano:NanoMenuPS3Bg.h",
     "nano:NanoMenuShaders.h",
+    "nano:NanoPhotoRules.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/utils/Log.h",
     "shim:compat/include/utils/SystemClock.h"
@@ -1773,6 +1774,7 @@
     "nano:NanoMenu.h",
     "nano:NanoMenuDrm.h",
     "nano:NanoMenuPS3.h",
+    "nano:NanoPhotoRules.h",
     "nano:NanoTextWrap.h",
     "nano:NanoTsDescramble.h",
     "nano:NanoVidContainer.h",

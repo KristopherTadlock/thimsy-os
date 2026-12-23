@@ -21,6 +21,7 @@
 #include "NanoVidContainer.h"   // the bounds of the MP4 and Matroska reading below
 #include "NanoLogUrl.h"   // a stream in the log without its login
 #include "NanoAtomicFile.h"
+#include "NanoPhotoRules.h"   // file times in JSON, list windows, text cut by characters
 
 #include <algorithm>
 #include <cstdint>
@@ -187,7 +188,7 @@ bool NanoMenu::loadVideoConfig() {
             it.w = v.getInt("w", 0);
             it.h = v.getInt("h", 0);
             it.sz = v.find("sz") ? (int64_t)v.find("sz")->asNumber(0) : 0;
-            it.mtime = v.find("mtime") ? (int64_t)v.find("mtime")->asNumber(0) : 0;
+            it.mtime = nanophoto::stampOf(v.find("mtime"));
             it.resumeSec = v.find("pos") ? v.find("pos")->asNumber(0) : 0;   // Resume position
             it.hasIcon = v.getInt("icon", 0) != 0;                            // custom Change-Icon poster
             mVideos.push_back(std::move(it));
@@ -246,7 +247,7 @@ void NanoMenu::saveVideoConfig() {
         v.set("w") = njson::Value::makeNumber(it.w);
         v.set("h") = njson::Value::makeNumber(it.h);
         v.set("sz") = njson::Value::makeNumber((double)it.sz);
-        v.set("mtime") = njson::Value::makeNumber((double)it.mtime);
+        v.set("mtime") = nanophoto::stampValue(it.mtime);
         if (it.resumeSec > 0.0) v.set("pos") = njson::Value::makeNumber((double)(int64_t)it.resumeSec);   // whole seconds
         if (it.hasIcon) v.set("icon") = njson::Value::makeNumber(1);   // custom Change-Icon poster set
         vids.arr.push_back(std::move(v));
@@ -366,6 +367,8 @@ std::vector<std::string> NanoMenu::nanoMediaScanDirs(int kind, const std::vector
 }
 
 bool NanoMenu::videoStorageReady() const {
+    // The last scan found nothing and a folder it could not read (a card that is out): not again at once.
+    if (android::uptimeMillis() < mVideoScanRetryAt) return false;
     // Defaults live on storage that mounts at/after boot, so always wait for boot.
     char bc[PROPERTY_VALUE_MAX] = {0};
     property_get("sys.boot_completed", bc, "0");
@@ -388,20 +391,23 @@ void NanoMenu::videoScanAsync() {
     if (!videoStorageReady()) { mVideoScanPending = true; return; }
     mVideoScanPending = false;
     mVideoScanRunning = true;
-    std::thread(&NanoMenu::videoScanThreadFunc, this).detach();
+    // On copies: the library is the render thread's. User folders + default media dirs.
+    std::thread([this, running = mWorkerExit.enter(), folders = nanoMediaScanDirs(1, mVideoFolders),
+                 known = mVideos, reprobe = mVideoCfgVersion < kVideoMetaVersion] {
+        videoScanThreadFunc(folders, known, reprobe);
+    }).detach();
 }
 
 void NanoMenu::videoRefresh() {
     videoEnsureLoaded();
+    mVideoScanRetryAt = 0;
     videoScanAsync();
     if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == VIDEO_FOLDER)
         buildVideoFoldersScreen(mPs3Stack.back());
 }
 
-void NanoMenu::videoScanThreadFunc() {
-    std::vector<std::string> folders = nanoMediaScanDirs(1, mVideoFolders);   // user folders + default media dirs
-    bool forceReprobe = (mVideoCfgVersion < kVideoMetaVersion);
-    std::vector<VideoItem> cacheVec = mVideos;
+void NanoMenu::videoScanThreadFunc(const std::vector<std::string>& folders, const std::vector<VideoItem>& cacheVec,
+                                   bool forceReprobe) {
     std::map<std::string, const VideoItem*> cache;
     if (!forceReprobe) for (const auto& v : cacheVec) cache[v.file] = &v;
     // Resume positions must survive a re-probe / metaVersion bump (cache is empty
@@ -425,7 +431,8 @@ void NanoMenu::videoScanThreadFunc() {
         if (folders.empty()) safe = cacheVec.empty();
         else { safe = true; for (const auto& f : folders) { DIR* d = opendir(f.c_str()); if (!d) safe = false; else closedir(d); } }
         if (!safe) {
-            mVideoScanRunning = false; mVideoScanPending = true;
+            mVideoScanRetryAt = android::uptimeMillis() + 10000;
+            mVideoScanPending = true; mVideoScanRunning = false;
             VLOGW("NanoMenu: video scan found nothing + a source is unreadable; deferring");
             return;
         }
@@ -436,6 +443,7 @@ void NanoMenu::videoScanThreadFunc() {
     std::vector<VideoItem> results;
     results.reserve(files.size());
     for (const auto& path : files) {
+        if (mWorkerExit.quitting()) return;
         struct stat st;
         int64_t mt = 0; int64_t sz = 0;
         if (stat(path.c_str(), &st) == 0) {
@@ -1084,7 +1092,11 @@ void NanoMenu::drawVidPlChooser() {
     const char* plTitle = trDyn("Add to Playlist");
     float mw = measureText(plTitle, fs);
     for (auto& o : mVidPlChooserOpts) mw = fmaxf(mw, measureText(o.c_str(), fs));
-    float pw = mw + W * 0.08f, ph = lh * (n + 1) + H * 0.05f;
+    // As many rows as fit, and names cut to the screen's width.
+    mw = fminf(mw, W * 0.84f);
+    const int rows = std::max(1, std::min(n, (int)((H * 0.87f) / lh) - 1));
+    const int first = nanophoto::firstRow(n, rows, mVidPlChooserSel);
+    float pw = mw + W * 0.08f, ph = lh * (rows + 1) + H * 0.05f;
     float px = (W - pw) * 0.5f, py = (H - ph) * 0.5f;
     drawQuad(px, py, pw, ph, 0.07f, 0.08f, 0.10f, 0.92f * t);
     // Touch: a row is chosen as X chooses it; a tap outside the panel cancels, as O does.
@@ -1094,12 +1106,20 @@ void NanoMenu::drawVidPlChooser() {
             if (mVidPlChooserActive) { vidPlChooserCancel(); mDisplayDirty = true; }
         });
         mTouch.block({px, py, pw, ph});
+        if (rows < n)
+            mTouch.scroll({px, py, pw, ph}, TouchZones::kUpDown, lh, [this](int dir) {
+                const int s = mVidPlChooserSel + dir;
+                if (!mVidPlChooserActive || s < 0 || s >= (int)mVidPlChooserOpts.size()) return false;
+                mVidPlChooserSel = s;
+                mDisplayDirty = true;
+                return true;
+            });
     }
     float cx = W * 0.5f, titleY = py + H * 0.05f;
     float tw = measureText(plTitle, fs);
     drawText(plTitle, cx - tw * 0.5f, ps3::baselineToTopY(titleY, fs), fs, 1, 1, 1, 0.95f * t);
-    for (int i = 0; i < n; i++) {
-        float oy = titleY + lh * (i + 1);
+    for (int i = first; i < first + rows; i++) {
+        float oy = titleY + lh * (i - first + 1);
         bool sel = (i == mVidPlChooserSel);
         if (touch)
             mTouch.tap({px, oy - lh * 0.5f, pw, lh}, [this, i]() {
@@ -1109,8 +1129,13 @@ void NanoMenu::drawVidPlChooser() {
                 mDisplayDirty = true;
             });
         if (sel) drawQuad(px + W * 0.02f, oy - lh * 0.42f, pw - W * 0.04f, lh * 0.82f, 1, 1, 1, 0.18f * t);
-        float ow = measureText(mVidPlChooserOpts[i].c_str(), fs);
-        drawText(mVidPlChooserOpts[i].c_str(), cx - ow * 0.5f, ps3::baselineToTopY(oy, fs), fs,
+        std::string name = mVidPlChooserOpts[i];
+        float ow = measureText(name.c_str(), fs);
+        if (ow > mw + 0.5f) {
+            while (!name.empty() && (ow = measureText((name + "...").c_str(), fs)) > mw) nanophoto::dropLastChar(&name);
+            name += "...";
+        }
+        drawText(name.c_str(), cx - ow * 0.5f, ps3::baselineToTopY(oy, fs), fs,
                  sel ? 1.0f : 0.82f, sel ? 1.0f : 0.82f, sel ? 1.0f : 0.85f, 0.95f * t);
     }
 }
@@ -1167,6 +1192,7 @@ void NanoMenu::videoFolderSelect(const std::string& path) {
     mVideoFolders.push_back(path);
     VLOGI("NanoMenu: added video folder %s", path.c_str());
     saveVideoConfig();
+    mVideoScanRetryAt = 0;
     videoScanAsync();
     if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == GS_FOLDERBROWSE) mPs3Stack.pop_back();
     if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == VIDEO_FOLDER)
@@ -1177,6 +1203,7 @@ void NanoMenu::videoRemoveFolder(int idx) {
     if (idx < 0 || idx >= (int)mVideoFolders.size()) return;
     mVideoFolders.erase(mVideoFolders.begin() + idx);
     saveVideoConfig();
+    mVideoScanRetryAt = 0;
     videoScanAsync();
     if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == VIDEO_FOLDER)
         buildVideoFoldersScreen(mPs3Stack.back());

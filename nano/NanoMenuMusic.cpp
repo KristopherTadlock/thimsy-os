@@ -24,6 +24,7 @@
 
 #include "NanoMenu.h"
 #include "NanoAtomicFile.h"
+#include "NanoPhotoRules.h"   // file times in JSON
 #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
 #include "NanoMenuPS3.h"
 #include "NanoMenuPS3Bg.h"
@@ -161,7 +162,7 @@ bool NanoMenu::loadMusicConfig() {
             mt.codec = t.getString("codec");
             mt.durationSec = t.find("dur") ? t.find("dur")->asNumber(0) : 0;
             mt.trackNo = t.getInt("track", 0);
-            mt.mtime = t.find("mtime") ? (int64_t)t.find("mtime")->asNumber(0) : 0;
+            mt.mtime = nanophoto::stampOf(t.find("mtime"));
             mt.albumHidden = t.getInt("ah", 0) != 0;
             mMusicTracks.push_back(std::move(mt));
         }
@@ -204,7 +205,7 @@ void NanoMenu::saveMusicConfig() {
         v.set("codec") = njson::Value::makeString(t.codec);
         v.set("dur") = njson::Value::makeNumber(t.durationSec);
         v.set("track") = njson::Value::makeNumber(t.trackNo);
-        v.set("mtime") = njson::Value::makeNumber((double)t.mtime);
+        v.set("mtime") = nanophoto::stampValue(t.mtime);
         if (t.albumHidden) v.set("ah") = njson::Value::makeNumber(1);
         tracks.arr.push_back(std::move(v));
     }
@@ -333,6 +334,8 @@ bool NanoMenu::parseM3u(const std::string& m3uPath, NanoMenu::MusicPlaylist& out
 // it is ready would see an empty tree and could wipe the saved library. We wait
 // for boot completion AND at least one configured folder to be openable.
 bool NanoMenu::musicStorageReady() const {
+    // The last scan found nothing and a folder it could not read (a card that is out): not again at once.
+    if (android::uptimeMillis() < mMusicScanRetryAt) return false;
     // Defaults live on storage that mounts at/after boot, so always wait for boot.
     char bc[PROPERTY_VALUE_MAX] = {0};
     property_get("sys.boot_completed", bc, "0");
@@ -351,7 +354,7 @@ bool NanoMenu::musicStorageReady() const {
 }
 
 void NanoMenu::musicScanAsync() {
-    if (mMusicScanRunning) return;
+    if (mMusicScanRunning) { mMusicScanPending = true; return; }   // folders changed meanwhile: once more after it
     if (!musicStorageReady()) {   // defer until external storage mounts (retried each frame)
         mMusicScanPending = true;
         ALOGI("NanoMenu: music scan deferred (storage not ready yet)");
@@ -359,25 +362,27 @@ void NanoMenu::musicScanAsync() {
     }
     mMusicScanPending = false;
     mMusicScanRunning = true;
-    std::thread(&NanoMenu::musicScanThreadFunc, this).detach();
+    // On copies, so the worker never races the render thread. User folders + default media dirs.
+    std::thread([this, running = mWorkerExit.enter(), folders = nanoMediaScanDirs(2, mMusicFolders),
+                 known = mMusicTracks, reprobe = mMusicCfgVersion < kMusicMetaVersion] {
+        musicScanThreadFunc(folders, known, reprobe);
+    }).detach();
 }
 
 // User-triggered rescan (the Refresh row in the Music Folders screen).
 void NanoMenu::musicRefresh() {
     musicEnsureLoaded();
+    mMusicScanRetryAt = 0;
     musicScanAsync();
     if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == MUSIC_FOLDER)
         buildMusicFoldersScreen(mPs3Stack.back());
 }
 
-void NanoMenu::musicScanThreadFunc() {
-    // Snapshot the inputs so the worker never races the render thread.
-    std::vector<std::string> folders = nanoMediaScanDirs(2, mMusicFolders);   // user folders + default media dirs
+void NanoMenu::musicScanThreadFunc(const std::vector<std::string>& folders, const std::vector<MusicTrack>& cacheVec,
+                                   bool forceReprobe) {
     // mtime cache: path -> existing track (carry metadata over if unchanged). When
     // the on-disk library predates the current metadata-parser version, drop the
     // cache so every track re-probes once and picks up the real container tags.
-    bool forceReprobe = (mMusicCfgVersion < kMusicMetaVersion);
-    std::vector<MusicTrack> cacheVec = mMusicTracks;
     std::map<std::string, const MusicTrack*> cache;
     if (!forceReprobe) for (const auto& t : cacheVec) cache[t.file] = &t;
 
@@ -399,8 +404,9 @@ void NanoMenu::musicScanThreadFunc() {
             }
         }
         if (!safe) {
-            mMusicScanRunning = false;
+            mMusicScanRetryAt = android::uptimeMillis() + 10000;
             mMusicScanPending = true;
+            mMusicScanRunning = false;
             ALOGW("NanoMenu: music scan found no files and a source is unreadable; "
                   "deferring instead of wiping the library (storage not ready)");
             return;
@@ -413,6 +419,7 @@ void NanoMenu::musicScanThreadFunc() {
     std::vector<MusicTrack> results;
     results.reserve(files.size());
     for (const auto& path : files) {
+        if (mWorkerExit.quitting()) return;
         struct stat st;
         int64_t mt = (stat(path.c_str(), &st) == 0)
                          ? (int64_t)st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec : 0;
@@ -754,6 +761,7 @@ void NanoMenu::musicFolderSelect(const std::string& path) {
     mMusicFolders.push_back(path);
     ALOGI("NanoMenu: added music folder %s", path.c_str());
     saveMusicConfig();
+    mMusicScanRetryAt = 0;
     musicScanAsync();
     if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == GS_FOLDERBROWSE) mPs3Stack.pop_back();
     if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == MUSIC_FOLDER)
@@ -764,6 +772,7 @@ void NanoMenu::musicRemoveFolder(int idx) {
     if (idx < 0 || idx >= (int)mMusicFolders.size()) return;
     mMusicFolders.erase(mMusicFolders.begin() + idx);
     saveMusicConfig();
+    mMusicScanRetryAt = 0;
     musicScanAsync();
     if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == MUSIC_FOLDER)
         buildMusicFoldersScreen(mPs3Stack.back());

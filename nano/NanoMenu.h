@@ -4808,9 +4808,10 @@ private:
     std::mutex mMusicScanMutex;
     std::vector<MusicTrack> mMusicScanResults;
     std::vector<MusicPlaylist> mMusicScanPlaylists;   // m3u-derived playlists from the last scan
-    bool mMusicScanReady = false;
-    bool mMusicScanRunning = false;
-    bool mMusicScanPending = false;        // scan deferred until external storage is mounted
+    std::atomic<bool> mMusicScanReady{false};
+    std::atomic<bool> mMusicScanRunning{false};
+    std::atomic<bool> mMusicScanPending{false};   // scan again: storage was not mounted yet, or folders changed during one
+    std::atomic<int64_t> mMusicScanRetryAt{0};    // as mPhotoScanRetryAt
     bool musicStorageReady() const;        // true when the imported folders are reachable
     void musicRefresh();                   // user-triggered rescan of the imported folders
     // Default media directories: nano always scans the standard media folders that
@@ -5384,7 +5385,8 @@ private:
     void musicOnCatFocus();                // lazy-load the library when the Music category is focused
     // scan
     void musicScanAsync();                 // detached worker over mMusicFolders
-    void musicScanThreadFunc();            // the worker body
+    void musicScanThreadFunc(const std::vector<std::string>& folders, const std::vector<MusicTrack>& cacheVec,
+                             bool forceReprobe);   // the worker body, on copies
     static bool parseM3u(const std::string& m3uPath, MusicPlaylist& out);  // .m3u/.m3u8 -> playlist
     void musicDrainScanResults();          // render-thread: swap in finished results + rebuild
     // folder import (Search for Media Servers)
@@ -5492,9 +5494,10 @@ private:
     int  mVideoSortDir = 1;                 // 0 = desc, 1 = asc (name forced asc)
     std::mutex mVideoScanMutex;
     std::vector<VideoItem> mVideoScanResults;
-    bool mVideoScanReady = false;
-    bool mVideoScanRunning = false;
-    bool mVideoScanPending = false;
+    std::atomic<bool> mVideoScanReady{false};
+    std::atomic<bool> mVideoScanRunning{false};
+    std::atomic<bool> mVideoScanPending{false};
+    std::atomic<int64_t> mVideoScanRetryAt{0};    // as mPhotoScanRetryAt
     bool videoStorageReady() const;
     int64_t videoConfigStamp() const;
     bool loadVideoConfig();
@@ -5502,7 +5505,8 @@ private:
     void videoEnsureLoaded();               // parse JSON + kick a stale scan (guarded)
     void videoOnCatFocus();                 // lazy-load when the Video category is focused
     void videoScanAsync();
-    void videoScanThreadFunc();
+    void videoScanThreadFunc(const std::vector<std::string>& folders, const std::vector<VideoItem>& cacheVec,
+                             bool forceReprobe);
     void videoDrainScanResults();           // render-thread: swap in finished results + rebuild
     void videoRefresh();                    // user-triggered rescan
     void videoOpenFolders();                // push the video folders screen (import)
@@ -6322,6 +6326,7 @@ private:
     void gsearchRebuildRows();            // fill mGSearchRows / mGSearchRowOf from mGSearchResults
     void gsearchOpen();           // Select pressed on the home XMB: open the search view (bar highlighted)
     void gsearchBuild(const std::string& q);  // run the search, populate results
+    void gsearchLibraryChanged();             // the results hold places in the media lists: found again, in place
     void gsearchClose();
     void gsearchMove(int dir);    // up/down through results
     void gsearchActivate();       // launch / open the selected result

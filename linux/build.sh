@@ -659,7 +659,7 @@ docker run --rm --platform "$PLATFORM" \
     printf "sha=%s\nversion=%s\ntarget=%s\npublish=%s\ndirty=%s\n" "$THIMSY_GIT_SHA" \
       "$THIMSY_VERSION" "$TARGET" "$PUBLISH" "$THIMSY_DIRTY" >"$O/images/$STAMP_NAME"
   fi
-  # What an earlier build left there under another version's or device's name
+  # What an earlier build left there under the name of another version or device
   # goes first; the copy replaces the rest. --publish emptied it before this run.
   if [ -n "${THIMSY_DEVICES:-}" ]; then
     for d in $THIMSY_DEVICES; do

@@ -6179,6 +6179,7 @@ if (sRingPrimedCount >= 2) {
                         mVideoCatsStale = true;
                     }
                     if (mPs3CatsStale || mMusicCatsStale || mPhotoCatsStale || mVideoCatsStale) {
+                        if (mMusicCatsStale || mPhotoCatsStale || mVideoCatsStale) gsearchLibraryChanged();
                         rebuildPs3CatsPreserveSel();
                         mPs3CatsStale = false;
                         mMusicCatsStale = false;

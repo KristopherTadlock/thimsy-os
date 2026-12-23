@@ -393,6 +393,23 @@ void NanoMenu::gsearchBuild(const std::string& q) {
     if (!mGSearchActive) { mGSearchActive = true; mGSearchAnim = 0.0f; }   // typing into an open view must not restart its fade-in
 }
 
+// The music, photo or video list was replaced under open results, which hold places in it: the same
+// search again, with the chosen row and the scroll kept.
+void NanoMenu::gsearchLibraryChanged() {
+    if (!mGSearchActive || mGSearchHome || mGSearchResults.empty()) return;
+    GSearchResult was;
+    const bool had = mGSearchSel >= 0 && mGSearchSel < (int)mGSearchResults.size();
+    if (had) was = mGSearchResults[mGSearchSel];
+    const int scroll = mGSearchScrollRow;
+    gsearchBuild(std::string(mGSearchQuery));
+    mGSearchScrollRow = scroll;   // the render clamps it to the new length
+    for (int i = 0; had && i < (int)mGSearchResults.size(); i++) {
+        const GSearchResult& g = mGSearchResults[i];
+        if (g.section == was.section && g.label == was.label && g.sub == was.sub) { mGSearchSel = i; break; }
+    }
+    if (mGSearchResults.empty()) mGSearchOnBar = true;
+}
+
 // The visual rows, built once when the list is (not per frame): one header row before each section's
 // first result, then a row per result. Drawing, scrolling and the touch hit-test all read this.
 void NanoMenu::gsearchRebuildRows() {
