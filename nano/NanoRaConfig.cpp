@@ -205,7 +205,7 @@ std::string storageSpelling(const std::string& p) {
         const size_t n = strlen(a);
         if (p.compare(0, n, a) == 0 && (p.size() == n || p[n] == '/')) return "/storage/emulated/0" + p.substr(n);
     }
-    static const std::string kRaw = "/mnt/media_rw/";
+    static const std::string kRaw = kRaVolumes;
     if (p.compare(0, kRaw.size(), kRaw) == 0 && p.size() > kRaw.size()) return "/storage/" + p.substr(kRaw.size());
     return p;
 }
@@ -235,16 +235,7 @@ int mapValue(const std::string& v, const PathMap& map, std::string* out) {
 
 bool movesFolder(const PathMap& map, int i) { return i >= 0 && map[(size_t)i].first != map[(size_t)i].second; }
 
-// A setting's line, as RetroArch's own reader takes it (libretro-common's config_file.c): blanks before the
-// key, the value in quotes up to the next quote or without them up to the next blank or #, what follows it
-// ignored. A line that starts with # is a comment, but for #reference and #include, which name a file: their
-// key is "".
-struct CfgLine {
-    std::string key;
-    size_t keyEnd = 0;
-    size_t begin = 0, end = 0;   // the value, without its quotes
-    bool quoted = false;
-};
+}  // namespace
 
 bool cfgLine(const std::string& l, CfgLine* c) {
     auto blank = [&l](size_t i) { return l[i] == ' ' || l[i] == '\t'; };
@@ -272,11 +263,12 @@ bool cfgLine(const std::string& l, CfgLine* c) {
     return true;
 }
 
-// The line with another value, in the form RetroArch writes.
 std::string cfgLineWith(const std::string& l, const CfgLine& c, const std::string& value) {
     const size_t rest = c.quoted && c.end < l.size() ? c.end + 1 : c.end;
     return l.substr(0, c.keyEnd) + (c.key.empty() ? " \"" : " = \"") + value + "\"" + l.substr(rest);
 }
+
+namespace {
 
 // A playlist's `"key": "value",` line whose value is a content path: where the value starts and
 // ends. RetroArch's JSON writer leaves '/' unescaped, so a path is compared as it is.
@@ -606,7 +598,7 @@ std::string raLaunchConfig(const std::string& dir, bool volumeMounted, bool cfgT
 std::string raRawPath(const std::string& p) {
     const std::string emu = "/storage/emulated/0";
     if (p == emu || p.compare(0, emu.size() + 1, emu + "/") == 0) return "/data/media/0" + p.substr(emu.size());
-    if (p.compare(0, 9, "/storage/") == 0 && p.compare(0, 14, "/storage/self/") != 0) return "/mnt/media_rw/" + p.substr(9);
+    if (p.compare(0, 9, "/storage/") == 0 && p.compare(0, 14, "/storage/self/") != 0) return kRaVolumes + p.substr(9);
     return p;
 }
 
