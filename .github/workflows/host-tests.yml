@@ -103,6 +103,20 @@ jobs:
           THIMSY_NEED_FFMPEG: 1   # the media tests fail, not skip, without FFmpeg 6.1 or an encoder they need
         run: tests/run.sh cxx
 
+      # The File Explorer's zip and 7z: nothing of the player's lost or overwritten, whatever the archive. On
+      # the two libraries Android's Nano has, which the suites above lack. A SKIP is a failure here.
+      - name: Zip and 7z archives
+        if: ${{ !cancelled() && steps.base.outcome == 'success' }}
+        run: |
+          set -o pipefail
+          bash scripts/ci_archive_sources.sh work/archive-src
+          make -C nano/test/host -j2 O="$HOME/.cache/thimsy/nano-archive" ARCHIVE_FUZZ_SECONDS=60 \
+            check-archive check-archive-rar check-archive-fuzz | tee "$RUNNER_TEMP/archive.log"
+          if grep -q '^SKIP' "$RUNNER_TEMP/archive.log"; then
+            echo "an archive suite was skipped" >&2
+            exit 1
+          fi
+
       # thimsy-padd as a program, on input devices the runner's kernel makes (uinput, uhid): the players'
       # devices, a pad that drops out in a game, a restart. After the C++ suites, which build it.
       - name: thimsy-padd on the kernel's input devices
