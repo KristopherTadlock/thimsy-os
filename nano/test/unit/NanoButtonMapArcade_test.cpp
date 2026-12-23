@@ -764,14 +764,48 @@ TEST(MameCfg, ParsesTheGamesButtons) {
                                                "</port>\n");
     ASSERT_TRUE(parseMameCfg(text, "sf2", &b));
     EXPECT_EQ(4u, b.size());
-    EXPECT_EQ(3, b[1]);
-    EXPECT_EQ(5, b[2]);
-    EXPECT_EQ(0, b[3]);   // NONE
-    EXPECT_EQ(0, b[4]);   // player 2's pad: not on this one
+    EXPECT_EQ(std::vector<int>{3}, b[1]);
+    EXPECT_EQ(std::vector<int>{5}, b[2]);
+    EXPECT_TRUE(b[3].empty());   // NONE
+    EXPECT_TRUE(b[4].empty());   // player 2's pad: not on this one
     // Another game's settings, or default.cfg's own system.
     EXPECT_FALSE(parseMameCfg(text, "sf2ua", &b));
     ASSERT_TRUE(parseMameCfg(cfgFor("default", port(1, "JOYCODE_1_BUTTON2")), "default", &b));
-    EXPECT_EQ(2, b[1]);
+    EXPECT_EQ(std::vector<int>{2}, b[1]);
+}
+
+// "OR" gives a button a second pad button; buttons held together are one alternative, by its first.
+TEST(MameCfg, EveryAlternativeOfASequence) {
+    MameCfgButtons b;
+    ASSERT_TRUE(parseMameCfg(cfgFor("sf2", port(1, "JOYCODE_1_BUTTON3 OR KEYCODE_LCONTROL OR JOYCODE_1_BUTTON1") +
+                                               port(2, "JOYCODE_1_BUTTON5 JOYCODE_1_BUTTON6 OR JOYCODE_1_BUTTON5")),
+                             "sf2", &b));
+    EXPECT_EQ((std::vector<int>{3, 1}), b[1]);
+    EXPECT_EQ(std::vector<int>{5}, b[2]);
+    ArcadeLayout l = mameLayout("sf2", false);   // B A Y X L R
+    ASSERT_TRUE(applyMameCfg({{1, {3, 1}}}, &l, 6));
+    EXPECT_EQ(1, l.button["b"]);
+    EXPECT_EQ(1, l.button["y"]);
+    EXPECT_EQ((std::vector<std::pair<std::string, int>>{{"y", 3}}), l.more);
+}
+
+// A setting put in a comment is not MAME's, wherever the comment stands; of two for one button the last counts.
+TEST(MameCfg, CommentsAndASecondPort) {
+    MameCfgButtons b;
+    ASSERT_TRUE(parseMameCfg(cfgFor("sf2", "<!--" + port(1, "JOYCODE_1_BUTTON6") + "-->\n" + port(2, "JOYCODE_1_BUTTON4")),
+                             "sf2", &b));
+    EXPECT_EQ(0u, b.count(1));
+    EXPECT_EQ(std::vector<int>{4}, b[2]);
+    // A whole system in a comment before the real one.
+    std::string text = cfgFor("sf2", port(1, "JOYCODE_1_BUTTON3"));
+    text.insert(text.find("    <system"), "<!-- <system name=\"sf2\"><input></input></system> -->\n");
+    ASSERT_TRUE(parseMameCfg(text, "sf2", &b));
+    EXPECT_EQ(std::vector<int>{3}, b[1]);
+    // A comment that never closes takes the rest of the file with it.
+    EXPECT_FALSE(parseMameCfg(cfgFor("sf2", port(1, "JOYCODE_1_BUTTON3") + "<!--"), "sf2", &b));
+    EXPECT_TRUE(b.empty());
+    ASSERT_TRUE(parseMameCfg(cfgFor("sf2", port(1, "JOYCODE_1_BUTTON3") + port(1, "JOYCODE_1_BUTTON4")), "sf2", &b));
+    EXPECT_EQ(std::vector<int>{4}, b[1]);
 }
 
 TEST(MameCfg, MalformedAndLargeChangeNothing) {
@@ -788,13 +822,13 @@ TEST(MameCfg, MalformedAndLargeChangeNothing) {
     fits.insert(fits.find("<mameconfig"), "<!--" + std::string(kMaxMameCfg - fits.size() - 7, 'x') + "-->");
     ASSERT_EQ(kMaxMameCfg, fits.size());
     EXPECT_TRUE(parseMameCfg(fits, "sf2", &b));
-    EXPECT_EQ(3, b[1]);
+    EXPECT_EQ(std::vector<int>{3}, b[1]);
 }
 
 // The cfg's joystick button j is the RetroPad button the active layout reads for button j: with
 // profiles off button 3 is Y, with Street Fighter's profile on L.
 TEST(MameCfg, InvertedThroughTheActiveLayout) {
-    const MameCfgButtons swap13 = {{1, 3}, {3, 1}};
+    const MameCfgButtons swap13 = {{1, {3}}, {3, {1}}};
     ArcadeLayout off = mameLayout("sf2", false);
     ASSERT_TRUE(applyMameCfg(swap13, &off));
     EXPECT_EQ(1, off.button["y"]);   // Jab moved to joystick button 3 = Y
@@ -805,26 +839,42 @@ TEST(MameCfg, InvertedThroughTheActiveLayout) {
     EXPECT_EQ(3, on.button["y"]);
     // King of Fighters '98, the Neo Geo profile (Y B X A): A on joystick button 2 is B.
     ArcadeLayout neo = mameLayout("kof98", true);
-    ASSERT_TRUE(applyMameCfg({{1, 2}, {2, 1}}, &neo));
+    ASSERT_TRUE(applyMameCfg({{1, {2}}, {2, {1}}}, &neo));
     EXPECT_EQ(1, neo.button["b"]);
     EXPECT_EQ(2, neo.button["y"]);
     // Samurai Shodown II's layout B (Y X B A): button 4 set to NONE has no button; one to 3 is on B.
     ArcadeLayout b = mameLayout("samsho2", true);
-    ASSERT_TRUE(applyMameCfg({{4, 0}, {1, 3}}, &b));
+    ASSERT_TRUE(applyMameCfg({{4, std::vector<int>()}, {1, {3}}}, &b));
     EXPECT_EQ(1, b.button["b"]);
     for (const auto& kv : b.button) EXPECT_NE(4, kv.second) << kv.first;
     // Settings that change nothing say so.
     ArcadeLayout same = mameLayout("sf2", true);
-    EXPECT_FALSE(applyMameCfg({{1, 1}, {2, 2}}, &same));
+    EXPECT_FALSE(applyMameCfg({{1, {1}}, {2, {2}}}, &same));
     EXPECT_EQ(8u, same.joy.size());
     // A button past the game's own (default.cfg is every game's): nothing, with the count given.
     ArcadeLayout two = mameLayout("1942", false);
     const std::map<std::string, int> before = two.button;
-    EXPECT_FALSE(applyMameCfg({{3, 1}}, &two, 2));
+    EXPECT_FALSE(applyMameCfg({{3, {1}}}, &two, 2));
     EXPECT_EQ(before, two.button);
-    EXPECT_TRUE(applyMameCfg({{2, 1}, {3, 2}}, &two, 2));
-    EXPECT_EQ(2, two.button["b"]);
+    EXPECT_TRUE(applyMameCfg({{2, {1}}, {3, {2}}}, &two, 2));
+    EXPECT_EQ((std::vector<std::pair<std::string, int>>{{"b", 2}}), two.more);   // beside button 1
+    EXPECT_EQ(0u, two.button.count("a"));
     for (const auto& kv : two.button) EXPECT_NE(3, kv.second) << kv.first;
+}
+
+// MAME saves only the port the player changed: Street Fighter II's Weak Punch moved to joystick button 3
+// (Y) leaves Strong Punch on Y too, and MAME presses both. The map used to lose Strong Punch.
+TEST(MameCfg, TheButtonAlreadyThereStays) {
+    ArcadeLayout l = mameLayout("sf2", false);
+    ASSERT_TRUE(applyMameCfg({{1, {3}}}, &l, 6));
+    EXPECT_EQ(0u, l.button.count("b"));
+    EXPECT_EQ(1, l.button["y"]);
+    EXPECT_EQ((std::vector<std::pair<std::string, int>>{{"y", 3}}), l.more);
+    // The game's own cfg over default.cfg moves it back: the layout is as it was.
+    const std::map<std::string, int> before = mameLayout("sf2", false).button;
+    ASSERT_TRUE(applyMameCfg({{1, {1}}}, &l, 6));
+    EXPECT_EQ(before, l.button);
+    EXPECT_TRUE(l.more.empty());
 }
 
 // ---- build 44, plan §15.6: names beyond the core's own ----

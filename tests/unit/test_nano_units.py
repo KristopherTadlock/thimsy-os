@@ -1014,7 +1014,8 @@ class HostTests(util.TestCase):
                      # phases 4 and 5: the class drawings, the header's notes, MAME's own cfg
                      "ArcadeDrawing.EachClassItsPanel", "ArcadeDrawing.HeaderNotes", "MameCfg.Folder",
                      "MameCfg.ParsesTheGamesButtons", "MameCfg.MalformedAndLargeChangeNothing",
-                     "MameCfg.InvertedThroughTheActiveLayout"):
+                     "MameCfg.InvertedThroughTheActiveLayout", "MameCfg.TheButtonAlreadyThereStays",
+                     "MameCfg.EveryAlternativeOfASequence", "MameCfg.CommentsAndASecondPort"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_owned_files(self):
