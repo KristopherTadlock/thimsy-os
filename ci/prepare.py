@@ -19,4 +19,10 @@ sub('''  make -C "$B" O="$O" THIMSY_GIT_SHA="$THIMSY_GIT_SHA" THIMSY_SRC_DIR=/dl
     ${SS''', '''  make -C "$B" O="$O" THIMSY_GIT_SHA="$THIMSY_GIT_SHA" THIMSY_SRC_DIR=/dl/thimsy-src \\
     THIMSY_FETCH_NO_CHECK_HASH_FOR="$nocheck" \\
     ${SS''')
+import os
+if os.environ.get("BROWSER"):
+    # The runner died under WebKit: the container is held to less than the runner has, with swap.
+    sub('docker run --rm --platform "$PLATFORM" ', 'docker run --rm --memory=13g --memory-swap=33g --platform "$PLATFORM" ')
+    k = 'THIMSY_FETCH_NO_CHECK_HASH_FOR="$nocheck" \\\n    ${SS'
+    sub(k, 'BR2_JLEVEL=4 ' + k)
 open(p, "w").write(t)
