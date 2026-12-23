@@ -1160,7 +1160,7 @@ bool NanoMenu::resortGames(int sysIdx, const std::string& keepRom, bool keepTop)
 void NanoMenu::gamesMoved(int sysIdx, const std::vector<std::string>& before, const std::string& keepRom, bool keepTop) {
     if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return;
     const listmove::Moved moved(before, mXmbSystems[sysIdx].roms);
-    for (auto& gr : mGSearchResults) if (gr.kind == PS3_ROM && gr.a == sysIdx) gr.b = moved.of(gr.b);
+    gsearchLibraryChanged();   // its rows name their game by its path: only the list on screen is old
     for (auto& sr : mSearchResults) if (sr.sysIdx == sysIdx) sr.gameIdx = moved.of(sr.gameIdx);
     if (!mDiscLaunch.search && mDiscLaunch.sys == sysIdx && moved.of(mDiscLaunch.game) >= 0)
         mDiscLaunch.game = moved.of(mDiscLaunch.game);   // the disc chooser's game (one that left: discGate refuses)
@@ -1196,7 +1196,8 @@ void NanoMenu::gamesMoved(int sysIdx, const std::vector<std::string>& before, co
             if (li + 1 == stack->size() && !keep.empty() && !found) focusGone = true;
         }
     }
-    if (focusGone && mLaunchPending) cancelPendingLaunch();   // never the game that took its place
+    // Never the game that took its place. A search's launch waits by itself, not on the list's focus.
+    if (focusGone && mLaunchPending && !gsearchLaunchWaits()) cancelPendingLaunch();
     mDisplayDirty = true;
 }
 

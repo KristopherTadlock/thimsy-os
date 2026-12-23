@@ -5678,7 +5678,6 @@ private:
     int mIptvEnabledCache = -1;                       // last-seen persist.gammaos.nano.iptv (live toggle-hide)
     void iptvOpen();                                  // disclaimer-passed entry: load + push the categories screen
     void iptvEnsureLoaded();                          // lazy: kick the (24h) refresh worker (async publish)
-    void iptvEnsureLoadedSync();                      // parse the on-disk cache inline if not loaded (for search), then kick refresh
     void iptvFetchAsync();                            // spawn the download/parse worker (guarded)
     void iptvFetchThreadFunc();                       // worker: 24h-gated download -> parse -> publish (keep cache on fail)
     bool iptvDownloadIndex(const std::string& dst);   // curl the index.m3u to a temp file (true on non-empty success)
@@ -5715,7 +5714,6 @@ private:
     int mRadioEnabledCache = -1;                       // last-seen persist.gammaos.nano.radio (live toggle-hide)
     void radioOpen();                                  // disclaimer-passed entry: load + push the stations screen
     void radioEnsureLoaded();                          // lazy: kick the (24h) refresh worker (async publish)
-    void radioEnsureLoadedSync();                      // parse the on-disk cache inline if not loaded (for search), then kick refresh
     void radioFetchAsync();                            // spawn the download/parse worker (guarded)
     void radioFetchThreadFunc();                       // worker: 24h-gated download -> parse -> publish (keep cache on fail)
     bool radioDownloadIndex(const std::string& dst);   // curl the m3u to a temp file (true on non-empty success)
@@ -6381,8 +6379,9 @@ private:
         std::string label;        // primary display text
         std::string sub;          // secondary text (system / artist+album / date / codec)
         int kind = 0;             // dispatch kind (PS3_ROM / PS3_RECENT / PS3_APP / PS3_MUSIC_TRACK / PS3_VIDEO_FILE / PS3_PHOTO)
-        int a = 0, b = 0;         // dispatch indices (kind specific)
-        std::string payload;      // dispatch payload (app package)
+        // What it opens, never a place in a list (the lists change under the view): the ROM's path and its
+        // system's id, a recent's path, the media file, the stream's URL, the app's package.
+        std::string sysId, payload;
     };
     bool mGSearchActive = false;
     std::string mGSearchQuery;
@@ -6396,19 +6395,32 @@ private:
     // (section 6, alphabetical). "See more..." opens the same view's second list (mGSearchMore): every
     // recently played game, newest first; Back returns to the home on the "See more..." row. The first
     // typed character replaces the lists with the normal results (alphabetical by section); deleting the
-    // query brings the home back. The home is built once on open and again only when the recents or
-    // favorites change (gsearchSync compares a cheap signature).
+    // query brings the home back. Either list is built once and again only when what it shows changed
+    // (gsearchSync: a signature twice a second, and mGSearchStale).
     bool mGSearchOnBar = true;            // focus: the search bar (true) or the list (false)
     bool mGSearchHome = false;            // the list shows the home (empty query), not results
     bool mGSearchMore = false;            // ...and it is the "See more..." list (all recents), with mGSearchHome set
     std::string mGSearchBuiltQuery;       // the query the list was last built from
-    size_t mGSearchHomeSig = 0;           // recents/favorites signature the home was built from
+    size_t mGSearchHomeSig = 0;           // gsearchHomeSignature when the list was built
+    bool mGSearchStale = false;           // a library changed under the open list: gsearchSync builds it again
+    bool mGSearchCut = false;             // more matched than a section lists
+    int mGSearchStreamLists = 0;          // mStreamLists when the list was built
+    std::atomic<int> mStreamLists{0};     // counts the IPTV and radio lists read (their workers)
+    GSearchResult mGSearchWaiting;        // the row whose launch waits (mLaunchPending), with mGSearchWaits
+    bool mGSearchWaits = false;
+    void gsearchStart(const GSearchResult& r);         // looks up what the row names and opens it
+    void gsearchKeepWaiting(const GSearchResult& r);   // after a launch: when it waits, the row waits with it
+    void gsearchStartWaiting();                        // the main loop, when it can start
+    bool gsearchLaunchWaits() const { return mLaunchPending && mGSearchWaits; }
     std::string mGSearchPendingQuery;     // typed text waiting out the 200 ms debounce
     int64_t mGSearchPendingAtMs = 0;      // when that text last changed (uptimeMillis)
-    int64_t mGSearchHomeBuiltMs = 0;      // when the home was last built (a refresh waits 500 ms)
-    void gsearchBuildHome(bool keepPlace = false);   // fill the list with the home sections
-    size_t gsearchHomeSignature() const;  // cheap: sizes and the ends of the recents and favorites
-    void gsearchSync();                   // once a frame: follow the keyboard's text, refresh a stale home
+    int64_t mGSearchHomeBuiltMs = 0;      // when the list was last built or compared (every 500 ms)
+    void gsearchBuildHome();              // fill the list with the home sections
+    void gsearchMarkBuilt();              // the list is built from what there is now
+    void gsearchRefresh();                // build the same list again, the highlight on what it was on
+    size_t gsearchHomeSignature() const;  // the recents, the favorites and the systems, as one number
+    void gsearchSync();                   // once a frame: follow the keyboard's text, refresh a stale list
+    std::string gsearchCountText() const; // "12 results"
     void gsearchOpenKeyboard();           // A / a tap on the bar: the keyboard, filled with the query
     void gsearchBack();                   // Back: from the "See more..." list to the home (cursor on "See more..."), else close the view
     std::vector<int> mGSearchRows;        // visual rows, built once per build: a result index, or -(section+1) for a header
@@ -6416,7 +6428,7 @@ private:
     void gsearchRebuildRows();            // fill mGSearchRows / mGSearchRowOf from mGSearchResults
     void gsearchOpen();           // Select pressed on the home XMB: open the search view (bar highlighted)
     void gsearchBuild(const std::string& q);  // run the search, populate results
-    void gsearchLibraryChanged();             // the results hold places in the media lists: found again, in place
+    void gsearchLibraryChanged();             // the games or a media list changed: the open list is built again
     void gsearchClose();
     void gsearchMove(int dir);    // up/down through results
     void gsearchActivate();       // launch / open the selected result

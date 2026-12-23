@@ -2736,7 +2736,7 @@ class SearchReturnWiring(util.TestCase):
 
     def test_the_search_notes_the_game_and_the_commit_points_record_it(self):
         search = self.side("NanoMenuSearch.cpp")
-        act = SdAdoptWiring.body(search, "void NanoMenu::gsearchActivate()")
+        act = SdAdoptWiring.body(search, "void NanoMenu::gsearchStart(const GSearchResult& r)")
         self.assertEqual(act.count("mLaunchSearchRom = "), 2)   # a ROM hit and a Recently Played hit
         for kind in ("case PS3_RECENT:", "case PS3_ROM:"):
             part = act[act.index(kind):]
@@ -2751,9 +2751,9 @@ class SearchReturnWiring(util.TestCase):
 
     def test_a_refused_or_cancelled_launch_leaves_no_note_armed(self):
         search = self.side("NanoMenuSearch.cpp")
-        act = SdAdoptWiring.body(search, "void NanoMenu::gsearchActivate()")
+        act = SdAdoptWiring.body(search, "void NanoMenu::gsearchStart(const GSearchResult& r)")
         self.assertEqual(act.count("searchLaunchNoteSettle();"), 2)
-        self.assertIn("    if (mDiscLaunch.rom.empty() && !mLaunchPending) mLaunchSearchRom.clear();",
+        self.assertIn("    if (mDiscLaunch.rom.empty()) mLaunchSearchRom.clear();",
                       SdAdoptWiring.body(search, "void NanoMenu::searchLaunchNoteSettle()"))
         # Only the game the search handed over is noted; any other launch clears the note.
         note = SdAdoptWiring.body(search, "void NanoMenu::noteLaunchPlace(int sysIdx, const std::string& romPath)")
@@ -2842,7 +2842,7 @@ class SearchEntryWiring(util.TestCase):
         search = self.side("NanoMenuSearch.cpp")
         leave = SdAdoptWiring.body(search, "void NanoMenu::gsearchLeaveGameOptions()")
         self.assertLess(leave.index("mPs3Stack.clear();"), leave.index("esdeApplySettingsTheme();"))
-        act = SdAdoptWiring.body(search, "void NanoMenu::gsearchActivate()")
+        act = SdAdoptWiring.body(search, "void NanoMenu::gsearchStart(const GSearchResult& r)")
         for kind in ("case PS3_RECENT:", "case PS3_ROM:"):
             part = act[act.index(kind):]
             self.assertLess(part.index("gsearchLeaveGameOptions();"), part.index("launchXmbGame();"))
@@ -2915,7 +2915,9 @@ class SearchHomeWiring(util.TestCase):
         self.assertIn('mOskPasswordPrompt == "Search"', sync)
         self.assertIn("!mOsk.closing", sync)   # the cleared text of a closing keyboard is never read
         self.assertIn("if (blank || nowMs - mGSearchPendingAtMs >= 200) gsearchBuild(mOskQuery);", sync)
-        self.assertIn("gsearchBuildHome(true);", sync)   # a refresh keeps the user's place
+        self.assertIn("gsearchRefresh();", sync)   # a refresh keeps the user's place
+        self.assertIn("nanosearchmatch::samePlace(mGSearchResults, was, place)",
+                      SdAdoptWiring.body(self.search, "void NanoMenu::gsearchRefresh()"))
         build = SdAdoptWiring.body(self.search, "void NanoMenu::gsearchBuild(const std::string& q)")
         empty = build[build.index("if (query.empty()) {"):build.index("mGSearchHome = false;")]
         self.assertIn("gsearchBuildHome();", empty)
@@ -2924,13 +2926,13 @@ class SearchHomeWiring(util.TestCase):
         self.assertEqual(SdAdoptWiring.body(self.search, "void NanoMenu::renderGlobalSearch()").count("gsearchSync();"), 1)
 
     def test_the_home_is_built_from_the_helper_and_launches_like_a_search_hit(self):
-        home = SdAdoptWiring.body(self.search, "void NanoMenu::gsearchBuildHome(bool keepPlace)")
+        home = SdAdoptWiring.body(self.search, "void NanoMenu::gsearchBuildHome()")
         self.assertIn("nanosearchhome::build(rec, fav)", home)
         self.assertIn("x.exists = false;", home)   # a standalone app is not a game
         self.assertIn("gr.kind = PS3_RECENT;", home)
         self.assertIn("gr.kind = PS3_ROM;", home)
         self.assertIn("romFileExists(r.romPath)", home)
-        self.assertIn("collectionResolveRom(path, &s, &r)", home)
+        self.assertIn("collectionResolveRoms(mXmbFavorites)", home)
         self.assertIn("hiddenKey(", home)
         self.assertNotIn("std::stable_sort", home)   # the helper's order is the order
         self.assertIn("constexpr int kSecRecent = 5, kSecFavorite = 6;", self.search)
@@ -2940,10 +2942,31 @@ class SearchHomeWiring(util.TestCase):
         render = SdAdoptWiring.body(self.search, "void NanoMenu::renderGlobalSearch()")
         for banned in ("gsearchBuildHome()", "gsearchBuild(", "gsearchRebuildRows()", "romFileExists", "collectionResolveRom"):
             self.assertNotIn(banned, render)
-        sig = SdAdoptWiring.body(self.search, "size_t NanoMenu::gsearchHomeSignature() const")
-        self.assertNotIn("for (const auto& r : mXmbRecent", sig)   # a few reads, not a walk of the recents
         sync = SdAdoptWiring.body(self.search, "void NanoMenu::gsearchSync()")
-        self.assertIn("nowMs - mGSearchHomeBuiltMs >= 500 && gsearchHomeSignature() != mGSearchHomeSig", sync)
+        # compared twice a second, not every frame
+        self.assertLess(sync.index("nowMs - mGSearchHomeBuiltMs < 500) return;"), sync.index("gsearchHomeSignature()"))
+
+    def test_a_row_names_what_it_opens_and_is_looked_up_when_it_is_opened(self):
+        menu = self.side("NanoMenu.h")
+        row = menu[menu.index("struct GSearchResult {"):menu.index("bool mGSearchActive = false;")]
+        self.assertNotIn("int a = 0", row)   # never a place in a list
+        self.assertIn("std::string sysId, payload;", row)
+        start = SdAdoptWiring.body(self.search, "void NanoMenu::gsearchStart(const GSearchResult& r)")
+        self.assertLess(start.index("nanoreturnplace::resolve("), start.index("gsearchClose();"))
+        self.assertLess(start.index("showRomMissingMsg(r.label);"), start.index("gsearchClose();"))
+        self.assertIn("gsearchLibraryChanged();", SdAdoptWiring.body(
+            self.side("NanoMenuPS3Menu.cpp"), "void NanoMenu::gamesMoved(int sysIdx, const std::vector<std::string>& before, "
+                                              "const std::string& keepRom, bool keepTop)"))
+
+    def test_a_result_whose_launch_waits_is_the_one_that_starts(self):
+        loop = self.side("NanoMenu.cpp")
+        fire = loop[loop.index("deferred launch firing"):]
+        self.assertLess(fire.index("else if (mGSearchWaits) gsearchStartWaiting();"), fire.index("else handleSelect();"))
+        start = SdAdoptWiring.body(self.search, "void NanoMenu::gsearchStart(const GSearchResult& r)")
+        self.assertEqual(start.count("gsearchKeepWaiting(r);"), 3)   # a recent game, a game, an app
+        system = self.side("NanoMenuSystem.cpp")
+        for fn in ("void NanoMenu::showLaunchBusyToast()", "void NanoMenu::cancelPendingLaunch()"):
+            self.assertIn("mGSearchWaits = false;", SdAdoptWiring.body(system, fn))
 
     def test_the_rows_are_built_once_and_read_by_all_three_themes(self):
         rebuild = SdAdoptWiring.body(self.search, "void NanoMenu::gsearchRebuildRows()")
@@ -2980,14 +3003,14 @@ class SearchHomeWiring(util.TestCase):
     def test_see_more_is_the_sixth_row_and_opens_the_full_recents_list(self):
         """Owner 2026-12-10: five recents, then "See more..." (only when there are more), which opens a list of
         every recent game in the same view; Back returns to the home on that row."""
-        home = SdAdoptWiring.body(self.search, "void NanoMenu::gsearchBuildHome(bool keepPlace)")
+        home = SdAdoptWiring.body(self.search, "void NanoMenu::gsearchBuildHome()")
         self.assertIn("mGSearchMore ? nanosearchhome::buildAllRecents(rec)", home)
         self.assertIn("nanosearchhome::Section::SeeMore", home)
         self.assertIn("gr.kind = kKindSeeMore;", home)
         self.assertIn('trDyn("See more...")', home)
         self.assertIn("constexpr int kKindSeeMore = -7;", self.search)
         act = SdAdoptWiring.body(self.search, "void NanoMenu::gsearchActivate()")
-        see = act[:act.index("switch (r.kind)")]
+        see = act[:act.index("gsearchStart(r);")]
         self.assertIn("if (r.kind == kKindSeeMore)", see)
         self.assertIn("mGSearchMore = true;", see)
         self.assertIn("gsearchBuildHome();", see)
@@ -3029,13 +3052,14 @@ class SearchHomeWiring(util.TestCase):
         self.assertIn("std::stable_sort(fav.begin(), fav.end()", header)
         build = SdAdoptWiring.body(self.search, "void NanoMenu::gsearchBuild(const std::string& q)")
         self.assertNotIn("strcasecmp(a.label", build)   # the locale-dependent compare is gone from the sorts
-        self.assertEqual(build.count("nanosearchhome::compareNames(a.label, b.label) < 0"), 2)
+        self.assertEqual(build.count("nanosearchhome::compareNames(a.label, b.label) < 0"), 1)
+        self.assertEqual(build.count("best(k"), 6)   # each section keeps its best, whatever order they were found in
         final = build[build.index("// Stable order:"):]
         self.assertIn("if (a.section != b.section) return a.section < b.section;", final)
         self.assertIn("nanosearchhome::compareNames(a.label, b.label) < 0", final)
         # the typed results do not float the recents first: they are collected in the Games section and sorted
         self.assertNotIn("recent", final.lower().replace("recently", ""))
-        home = SdAdoptWiring.body(self.search, "void NanoMenu::gsearchBuildHome(bool keepPlace)")
+        home = SdAdoptWiring.body(self.search, "void NanoMenu::gsearchBuildHome()")
         self.assertIn("x.name = ", home)   # the Favorites are sorted by the name the row shows
 
     def test_see_more_is_translated_in_all_languages(self):

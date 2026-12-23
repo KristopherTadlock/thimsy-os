@@ -397,6 +397,7 @@ bool NanoMenu::isLaunchReady() const {
 }
 
 void NanoMenu::showLaunchBusyToast() {
+    mGSearchWaits = false;   // the launch asked for now, not a search result's from before
     mBusyLine1.clear(); mBusyLine2.clear();   // fall back to the default "Booting up..." wording
     mShowLaunchBusy = true;
     mLaunchBusyTimer = 180; // ~3s at 60fps
@@ -461,6 +462,7 @@ void NanoMenu::cancelPendingLaunch() {
     // stays (Circle stops the move there, and the launch then starts).
     if (!mEmuWaitShown) mLaunchQueued = QueuedLaunch();
     mLaunchPending = false;
+    mGSearchWaits = false;
     if (mDiscLaunch.chosen >= 0) { mDiscLaunch = DiscLaunch(); mLaunchSearchRom.clear(); }   // a disc chooser's answer waiting with it
     mShowLaunchBusy = false;
     mLaunchBusyTimer = 0;
