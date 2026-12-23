@@ -26,16 +26,20 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <fstream>
 #include <functional>
 #include <set>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include <gtest/gtest.h>
 
+#include "NanoEsdeSystemName.h"
 #include "NanoJson.h"
 #include "nano_test_fs.h"
+#include "nano_test_util.h"
 
 using namespace android::nanosys;
 
@@ -1234,4 +1238,117 @@ TEST(NanoSystemsAutoAdd, AFoldersOwnPlatformComesBeforeItsAliases) {
     EXPECT_EQ(platformForFolder("MAME", ids), 1);
     EXPECT_EQ(platformForFolder("mame2003", ids), 0);
     EXPECT_EQ(platformForFolder("bios", ids), -1);
+}
+
+// The picker's order among cores and among apps is by name, and the first that runs is taken from it.
+TEST(NanoSystemsHeal, PlayerChoicesAreByNameWithinCoresAndApps) {
+    auto player = [](const char* name, const char* so, const char* package) {
+        Player p;
+        p.name = name;
+        p.libretro = *so != 0;
+        p.coreSo = so;
+        p.package = package;
+        return p;
+    };
+    const std::vector<Player> players = {player("Zed", "", "org.zed"), player("RetroArch 64 - zeta", "zeta.so", ""),
+                                         player("Retroarch 64 - Alpha", "alpha.so", ""), player("an app", "", "org.an")};
+    bool noneReady = true;
+    EXPECT_EQ(playerChoices(players, [](const Player&) { return true; }, &noneReady), (std::vector<size_t>{2, 1, 3, 0}));
+    const auto all = [](const std::string&) { return true; };
+    EXPECT_EQ(firstPlayerThatRuns(players, all, all), 2);
+}
+
+// ---- the systems the build really ships ----
+
+namespace {
+
+struct Shipped {
+    SysCore system;
+    std::string platform;   // its player's platform in the emulator catalog, "" for a launch written out
+};
+
+// mods/nano-systems.txt: "<folder>  name=...  player=<platform>.ra64.<core>", or player=<platform>.<app>, or package=<app>.
+std::vector<Shipped> shippedSystems(const std::string& repo) {
+    std::vector<Shipped> out;
+    std::ifstream f(repo + "/mods/nano-systems.txt");
+    for (std::string line; std::getline(f, line);) {
+        const std::string folder = line.substr(0, line.find(' '));
+        if (folder.empty() || folder[0] == '#') continue;
+        Shipped s;
+        s.system = app(folder.c_str());
+        const size_t at = line.find("  player=");
+        if (at != std::string::npos) {
+            std::string player = line.substr(at + 9);
+            player = player.substr(0, player.find_first_of(" \r"));
+            const size_t dot = player.find('.');
+            s.platform = player.substr(0, dot);
+            if (dot != std::string::npos && player.compare(dot, 6, ".ra64.") == 0)
+                s.system = core(folder.c_str(), (player.substr(dot + 6) + "_libretro_android.so").c_str());
+        }
+        out.push_back(s);
+    }
+    return out;
+}
+
+// mods/retroarch-cores.txt: "<core>  # ..." or "D - <core>  # ...".
+std::set<std::string> shippedCores(const std::string& repo) {
+    std::set<std::string> out;
+    std::ifstream f(repo + "/mods/retroarch-cores.txt");
+    for (std::string line; std::getline(f, line);) {
+        std::istringstream words(line.substr(0, line.find('#')));
+        std::string word;
+        while (words >> word)
+            if (word != "D" && word != "-") out.insert(word + "_libretro_android.so");
+    }
+    return out;
+}
+
+}  // namespace
+
+// The repair with the lists the image is made from: every system of Nano's own table ends on a core
+// that is there, and exactly the build's other systems come back.
+TEST(NanoSystemsShipped, NanosOwnTableIsRepairedToTheImages) {
+    const std::string repo = nanotest::buildRepo("mods/nano-systems.txt");
+    if (repo.empty()) GTEST_SKIP() << "the build repo's mods/nano-systems.txt is not reachable (THIMSY_DIR)";
+    std::vector<SysCore> bundled;
+    for (const auto& s : shippedSystems(repo)) bundled.push_back(s.system);
+    const std::set<std::string> cores = shippedCores(repo);
+    ASSERT_FALSE(bundled.empty());
+    ASSERT_FALSE(cores.empty());
+    auto systems = nanoSeed();
+    const auto installed = [&cores](const std::string& so) { return cores.count(so) > 0; };
+    for (const auto& r : staleCoreRepairs(systems, bundled, kNanoCores, installed)) systems[r.index].coreSo = r.coreSo;
+    std::set<std::string> had;
+    for (const auto& s : systems) {
+        had.insert(s.id);
+        if (s.libretro) {
+            EXPECT_TRUE(cores.count(s.coreSo)) << s.id << " " << s.coreSo;
+        }
+    }
+    std::vector<std::string> others, back;
+    for (const auto& b : bundled)
+        if (!had.count(b.id)) others.push_back(b.id);
+    for (size_t i : missingBundledSystems(systems, bundled)) back.push_back(bundled[i].id);
+    EXPECT_EQ(back, others);
+}
+
+// Arcade's Emulator screen searched for "ARC", which every RetroArch core's name has: its folder was not
+// known for the catalog's MAME platform. Each system's folder names the platform its player is from, for
+// the picker and the image defaults (emuCatalogPlatformOf) and for the auto-add (platformForFolder).
+TEST(NanoSystemsShipped, EachIsItsPlayersPlatform) {
+    const std::string repo = nanotest::buildRepo("mods/nano-systems.txt");
+    if (repo.empty()) GTEST_SKIP() << "the build repo's mods/nano-systems.txt is not reachable (THIMSY_DIR)";
+    const auto shipped = shippedSystems(repo);
+    std::vector<std::string> platforms;
+    for (const auto& s : shipped)
+        if (!s.platform.empty()) platforms.push_back(s.platform);
+    ASSERT_FALSE(platforms.empty());
+    for (const auto& s : shipped) {
+        if (s.platform.empty()) continue;
+        SCOPED_TRACE(s.system.id + " played as " + s.platform);
+        EXPECT_TRUE(android::esdesys::emuCatalogPlatformOf(s.system.id, s.platform));
+        const int i = platformForFolder(s.system.id, platforms);
+        ASSERT_GE(i, 0);
+        EXPECT_EQ(platforms[i], s.platform);
+    }
 }
