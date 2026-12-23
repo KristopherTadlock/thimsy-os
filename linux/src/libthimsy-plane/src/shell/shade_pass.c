@@ -1426,6 +1426,31 @@ static void turn_rect_locked(int fd, const tp_fb* src) {
     tp_g.rect_rewrite = 1;
 }
 
+/* The rectangle that shows the copy (rect_out, rect_rewrite) of src in a w x h buffer. */
+static void turn_place_locked(int fd, const tp_fb* src, int degrees, int live, uint32_t w, uint32_t h) {
+    if (live) {
+        /* The fitted buffer is the whole mode: the plane takes all of it. */
+        uint32_t own_w = w, own_h = h;
+        tp_turn_mode_locked(&own_w, &own_h);
+        tp_g.rect_rewrite = 0;
+        if ((tp_g.plane_rect_mask & 0xffu) == 0xffu) {
+            tp_g.rect_out[0] = 0;
+            tp_g.rect_out[1] = 0;
+            tp_g.rect_out[2] = (uint64_t)w << 16;
+            tp_g.rect_out[3] = (uint64_t)h << 16;
+            tp_g.rect_out[4] = 0;
+            tp_g.rect_out[5] = 0;
+            tp_g.rect_out[6] = own_w;
+            tp_g.rect_out[7] = own_h;
+            tp_g.rect_rewrite = 1;
+        }
+    } else if (degrees != 0) {
+        turn_rect_locked(fd, src);
+    } else {
+        tp_g.rect_rewrite = 0; /* the copy is the game's size: the game's own rectangle shows it */
+    }
+}
+
 /* The program's frame is ready once fence signals (its IN_FENCE_FD, which the copy's commit no longer
  * carries): the copy waits for it on the GPU, or here where EGL cannot take it. */
 static void wait_fence(int fence) {
@@ -1455,8 +1480,10 @@ static void wait_fence(int fence) {
 }
 
 /* Draws fb_id into the next of the turn's scanout buffers turned by degrees, the launch's turn (0: an
- * exact copy, for Black Frame Insertion), and by delta, the live turn on top (parity item 20). */
-static uint32_t turn_copy_locked(int fd, uint32_t fb_id, int degrees, int delta) {
+ * exact copy, for Black Frame Insertion), and by delta, the live turn on top (parity item 20). ask: a test
+ * commit's question (tp_turn_ask_locked), answered with one of the ring's buffers and nothing drawn: its
+ * image may never have been drawn itself, and the panel may be showing any of the three. */
+static uint32_t turn_copy_locked(int fd, uint32_t fb_id, int degrees, int delta, int ask) {
     egl_saved sv;
     tp_fb like;
     tp_fb* fb;
@@ -1472,7 +1499,7 @@ static uint32_t turn_copy_locked(int fd, uint32_t fb_id, int degrees, int delta)
     if (degrees != 0 && tp_g.ctx == EGL_NO_CONTEXT && tp_g.dpy == EGL_NO_DISPLAY) tp_g.own_gl = 1;
     if (!ensure_context()) return turn_failed_locked("no GLES context with dma-buf import");
     if (!make_current(&sv)) return turn_failed_locked("cannot make the hook's context current");
-    if (tp_g.turn_must && tp_g.turn_fence >= 0) wait_fence(tp_g.turn_fence);
+    if (!ask && tp_g.turn_must && tp_g.turn_fence >= 0) wait_fence(tp_g.turn_fence);
     if ((s_retired_count || s_turn_retired_count) && tp_g.shade.last_flip_ns > s_retired_at) free_retired();
     tex = shade_ring_texture(fb_id, &like);
     fb = tex ? &like : NULL;
@@ -1507,6 +1534,11 @@ static uint32_t turn_copy_locked(int fd, uint32_t fb_id, int degrees, int delta)
     if (!turn_program_locked() || !turn_ensure_ring(fd, fb, w, h)) {
         restore_current(&sv);
         return turn_failed_locked(tp_g.turn_program ? "no scanout buffer the plane accepts" : "the copy's program did not build");
+    }
+    if (ask) {
+        restore_current(&sv);
+        turn_place_locked(fd, fb, degrees, live, w, h);
+        return tp_g.turn_ring[0].fb_id;
     }
     out = &tp_g.turn_ring[tp_g.turn_ring_next];
     tp_g.turn_ring_next = (tp_g.turn_ring_next + 1) % tp_g.turn_ring_count;
@@ -1564,27 +1596,7 @@ static uint32_t turn_copy_locked(int fd, uint32_t fb_id, int degrees, int delta)
     }
     glFlush(); /* no CPU wait: the dma-buf's implicit fences order the scanout after the draw */
     restore_current(&sv);
-    if (live) {
-        /* The fitted buffer is the whole mode: the plane takes all of it. */
-        uint32_t own_w = w, own_h = h;
-        tp_turn_mode_locked(&own_w, &own_h);
-        tp_g.rect_rewrite = 0;
-        if ((tp_g.plane_rect_mask & 0xffu) == 0xffu) {
-            tp_g.rect_out[0] = 0;
-            tp_g.rect_out[1] = 0;
-            tp_g.rect_out[2] = (uint64_t)w << 16;
-            tp_g.rect_out[3] = (uint64_t)h << 16;
-            tp_g.rect_out[4] = 0;
-            tp_g.rect_out[5] = 0;
-            tp_g.rect_out[6] = own_w;
-            tp_g.rect_out[7] = own_h;
-            tp_g.rect_rewrite = 1;
-        }
-    } else if (degrees != 0) {
-        turn_rect_locked(fd, fb);
-    } else {
-        tp_g.rect_rewrite = 0; /* the copy is the game's size: the game's own rectangle shows it */
-    }
+    turn_place_locked(fd, fb, degrees, live, w, h);
     if (tp_g.turn_frames++ == 0) {
         if (degrees != 0 || live)
             tp_log("turned copy: %ux%u frames shown turned %d degrees on %ux%u", fb->width, fb->height, effective, w, h);
@@ -1596,12 +1608,17 @@ static uint32_t turn_copy_locked(int fd, uint32_t fb_id, int degrees, int delta)
 
 uint32_t tp_turn_frame_locked(int fd, uint32_t fb_id) {
     if (!tp_turn_active() || tp_g.turn_failed) return 0;
-    return turn_copy_locked(fd, fb_id, tp_g.turn_deg, tp_g.live_turn_delta);
+    return turn_copy_locked(fd, fb_id, tp_g.turn_deg, tp_g.live_turn_delta, 0);
+}
+
+uint32_t tp_turn_ask_locked(int fd, uint32_t fb_id) {
+    if (!tp_turn_active() || tp_g.turn_failed) return 0;
+    return turn_copy_locked(fd, fb_id, tp_g.turn_deg, tp_g.live_turn_delta, 1);
 }
 
 uint32_t tp_bfi_copy_frame_locked(int fd, uint32_t fb_id) {
     if (tp_turn_active() || tp_g.turn_failed) return 0; /* a turned game's frame is a copy already */
-    return turn_copy_locked(fd, fb_id, 0, 0);
+    return turn_copy_locked(fd, fb_id, 0, 0, 0);
 }
 
 /* fb_id's record: one of the hook's own scanout buffers, the game's framebuffer, or the card's answer. */

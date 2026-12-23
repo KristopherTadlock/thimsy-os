@@ -163,7 +163,7 @@ endif
 # (as root, after: modprobe vkms enable_overlay=1 enable_writeback=1); .github/workflows/turned-vkms.yml.
 $(O)/rel/turned_vkms: $(SRC)/tests/vkms/turned_vkms.c | guard
 	@mkdir -p $(@D)
-	$(CC_RUN) $(CC) -std=gnu11 $(WARN) -O1 -g -I$(SRC)/include $(SYS_CFLAGS) $< -ldrm -ldl -o $@
+	$(CC_RUN) $(CC) -std=gnu11 $(WARN) -O1 -g -I$(SRC)/include $(SYS_CFLAGS) $< -ldrm -ldl -lpthread -o $@
 
 vkms-programs: $(O)/rel/libthimsy-plane.so $(O)/rel/turned_vkms
 

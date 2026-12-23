@@ -15,6 +15,7 @@
 
 #include <pthread.h>
 #include <stdint.h>
+#include <sys/stat.h>
 #include <sys/types.h>
 
 #include <EGL/egl.h>
@@ -89,6 +90,10 @@ drmModeCrtcPtr tp_real_get_crtc(int fd, uint32_t crtc_id);
 /* The real drmSetClientCap, for the hook's own caps (menu_kms.c): the interposer refuses a stacked
  * game the atomic cap (CU-DUAL-PANEL-9). drmSetClientCap's return; -1 with ENOSYS when missing. */
 int tp_real_set_client_cap(int fd, uint64_t capability, uint64_t value);
+/* Every cap in force on the program's descriptors, set again on fd: a kept game's new lease. The kernel
+ * keeps them with the open file and gives a lease none of them. All of a kept game's descriptors are
+ * copies of its one lease (lease.c), so the last value set is the value. 0 when one was refused. */
+int tp_real_caps_again(int fd);
 int tp_real_create_blob(int fd, const void* data, size_t size, uint32_t* id);
 
 /* ---- Keep Running's re-target (retarget.c, core/retarget.h; DECISIONS KEEPRUN-3) ---------------- */
@@ -193,6 +198,7 @@ typedef struct {
     drmModeAtomicReqPtr req;
     uint32_t object_id, property_id;
     uint64_t value;
+    uint64_t asked; /* as the game gave it: its own id, where a re-target mapped it (retarget.c) */
 } tp_req_prop;
 
 /* What the atomic interposer read from a game's request (interpose.c): the FB_ID of the plane that
@@ -295,6 +301,7 @@ typedef struct {
     int turn_own, turn_must, turn_fence;
     int own_gl;                 /* a program with no EGL display: the hook may make its own (shade_pass.c) */
     int turn_deg;               /* 0 off; 90, 180 or 270: the hook turns the game's frames */
+    int live_delta_rotation;    /* live_turn_delta came from a `rotation` line (menu_kms.c) */
     int live_turn_delta;        /* parity item 20: the live turn beyond turn_deg, clockwise as
                                    turn_deg is (the overlay's `turn <delta>` converted from the
                                    session's counter-clockwise value, or Thimsy's SDL's
@@ -445,6 +452,9 @@ void tp_turn_init(void);
  * is still fitted into the panel's. */
 static inline int tp_turn_active(void) { return tp_g.turn_deg != 0 || tp_g.live_turn_delta != 0; }
 uint32_t tp_turn_frame_locked(int fd, uint32_t fb_id);
+/* The framebuffer and the rectangle a commit of fb_id would carry, for a TEST_ONLY commit: nothing is
+ * waited for or drawn, and no buffer of the ring changes, since the panel shows one of them. */
+uint32_t tp_turn_ask_locked(int fd, uint32_t fb_id);
 void tp_turn_refused_locked(const char* what);
 
 /* ---- The turn the hook owns (turn_kms.c), tp_g.lock held but for tp_turn_any ---- */
@@ -462,6 +472,9 @@ int tp_turn_owns_locked(int fd);
 /* Before a commit of fd's: whose turn tp_g.turn_deg is. fd -1: none registered is left. */
 void tp_turn_select_locked(int fd);
 void tp_turn_fb_removed_locked(uint32_t fb_id);
+/* Keep Running put `lease` in place of the file old (its fstat before): the registrations of old's
+ * descriptors go on, each on the new file, every other number of old moved there too. */
+void tp_turn_moved_locked(const struct stat* old, int lease);
 /* The live orientation from overlay.sock (`rotation`, or `turn` with is_delta): 1 when a registered
  * program's frames take it, so nothing else has to. */
 int tp_turn_live_locked(int session_degrees, int is_delta);
@@ -493,6 +506,7 @@ typedef struct {
     uint64_t s_plane_rect[8];
     unsigned s_rect_mask;
     uint32_t s_plane;
+    int s_failed;            /* and what a test with a mode set clears before it asks */
 } tp_turn_made;
 
 /* Rewrites base for the panel: 0 with m filled (m->req to commit), or the error for the program. first is
@@ -501,10 +515,11 @@ typedef struct {
 int tp_turn_begin_locked(int fd, drmModeAtomicReqPtr base, const tp_turn_req* v, uint32_t flags, int first,
                          tp_turn_made* m);
 int tp_turn_end_locked(tp_turn_made* m, int r, int test);
-/* Legacy calls as requests. The mode is the panel's real one. NULL when one cannot be made. */
+/* Legacy calls as requests. The mode is the panel's real one. NULL when one cannot be made. whole: the
+ * whole framebuffer over the whole screen, whatever its size, not the mode's size of it from x and y. */
 drmModeAtomicReqPtr tp_turn_set_request_locked(int fd, uint32_t crtc, uint32_t fb_id, uint32_t x, uint32_t y,
                                                const uint32_t* conns, int count, const drmModeModeInfo* mode,
-                                               tp_turn_req* v);
+                                               int whole, tp_turn_req* v);
 void tp_turn_flip_request_locked(int fd, uint32_t crtc, uint32_t fb_id, tp_turn_req* v);
 /* 1 when a legacy mode set puts back a picture that is not the program's (Nano's, or none). */
 int tp_turn_restores_locked(int fd, uint32_t fb_id, const drmModeModeInfo* mode);
@@ -517,9 +532,10 @@ void tp_turn_forget_locked(void); /* with no commit: the file is going, or gone 
  * program's plane, best first (like, the program's buffer's, before the others; linear last). */
 int tp_turn_mode_locked(uint32_t* w, uint32_t* h);
 int tp_turn_copy_mods_locked(uint32_t format, uint64_t like, uint64_t* out, int max);
-/* interpose.c: a mode set of a program whose turn the hook owns, from Keep Running's re-target. */
+/* interpose.c: a mode set of a program whose turn the hook owns, from Keep Running's re-target too
+ * (whole: as in tp_turn_set_request_locked). */
 int tp_turned_set_crtc_locked(int fd, uint32_t crtc, uint32_t fb_id, uint32_t x, uint32_t y, const uint32_t* conns,
-                              int count, const drmModeModeInfo* mode);
+                              int count, const drmModeModeInfo* mode, int whole);
 
 /* ---- The hook's own GL for a program with none (shade_pass.c), tp_g.lock held ---- */
 

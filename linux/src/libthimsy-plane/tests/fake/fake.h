@@ -58,7 +58,7 @@ void fk_refuse_plane(uint32_t plane_id, int refuse);
 /* Sets a plane's framebuffer as if an earlier commit had (a game's start state). */
 void fk_set_plane_fb(uint32_t plane_id, uint32_t crtc_id, uint32_t fb_id);
 
-int fk_cap_atomic(void);
+int fk_cap_atomic(void); /* 1 when any open file has it (they are kept per file) */
 int fk_cap_universal(void);
 uint32_t fk_plane_fb(uint32_t plane_id);
 uint32_t fk_plane_crtc(uint32_t plane_id);
@@ -161,6 +161,8 @@ void* fk_egl_game_surface(void);
  * the call; 0, the default that fk_reset sets, leaves the destination alone. */
 void fk_gl_read_fill(uint32_t rgba);
 int fk_gl_reads(void);
+/* The viewport (x, y, width, height) the last glDrawArrays drew into. */
+void fk_gl_draw_view(int out[4]);
 
 /* ---- Misuse ----------------------------------------------------------------------------------- */
 

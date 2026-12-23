@@ -704,7 +704,7 @@ TP_EXPORT int drmSetClientCap(int fd, uint64_t capability, uint64_t value) {
         }
         pthread_mutex_unlock(&tp_g.lock);
     }
-    return tp_real.drmSetClientCap(fd, capability, value);
+    return tp_real_set_client_cap(fd, capability, value); /* noted for a kept game's next lease */
 }
 
 /* ---- The turned copy's landscape view (ORIENT D4c, core/turn.h) ---- */
@@ -1606,10 +1606,10 @@ static int turned_commit_locked(int fd, drmModeAtomicReqPtr req, const tp_turn_r
 
 /* The same for a legacy mode set, with the panel's real mode. */
 int tp_turned_set_crtc_locked(int fd, uint32_t crtc, uint32_t fb_id, uint32_t x, uint32_t y, const uint32_t* conns,
-                              int count, const drmModeModeInfo* mode) {
+                              int count, const drmModeModeInfo* mode, int whole) {
     tp_turn_req v;
     int r, held;
-    drmModeAtomicReqPtr req = tp_turn_set_request_locked(fd, crtc, fb_id, x, y, conns, count, mode, &v);
+    drmModeAtomicReqPtr req = tp_turn_set_request_locked(fd, crtc, fb_id, x, y, conns, count, mode, whole, &v);
     if (req == NULL) return -EINVAL;
     r = turned_commit_locked(fd, req, &v, DRM_MODE_ATOMIC_ALLOW_MODESET, NULL, &held);
     tp_real.drmModeAtomicFree(req);
@@ -1711,7 +1711,7 @@ static int set_crtc_once(int fd, uint32_t crtc_id, uint32_t buffer_id, uint32_t 
         tp_turn_select_locked(fd);
         if (tp_turn_owns_locked(fd)) {
             if (!tp_turn_restores_locked(fd, buffer_id, mode)) {
-                r = tp_turned_set_crtc_locked(fd, crtc_id, buffer_id, x, y, connectors, count, mode);
+                r = tp_turned_set_crtc_locked(fd, crtc_id, buffer_id, x, y, connectors, count, mode, 0);
                 pthread_mutex_unlock(&tp_g.lock);
                 return r;
             }
@@ -1913,6 +1913,7 @@ static void forget_prop_caches(void) {
 
 TP_EXPORT int drmModeAtomicAddProperty(drmModeAtomicReqPtr req, uint32_t object_id, uint32_t property_id,
                                        uint64_t value) {
+    const uint64_t asked = value;
     int r;
     tp_real_resolve();
     if (tp_real.drmModeAtomicAddProperty == NULL) return -ENOSYS;
@@ -1948,6 +1949,7 @@ TP_EXPORT int drmModeAtomicAddProperty(drmModeAtomicReqPtr req, uint32_t object_
                 tp_g.req_props[slot].object_id = object_id;
                 tp_g.req_props[slot].property_id = property_id;
                 tp_g.req_props[slot].value = value;
+                tp_g.req_props[slot].asked = asked;
             }
         }
     }
@@ -2462,20 +2464,16 @@ TP_EXPORT int drmModeAtomicCommit(int fd, drmModeAtomicReqPtr req, uint32_t flag
     int n = 0, i, r;
     r = atomic_commit_once(fd, req, flags, user_data);
     if (r >= 0 || tp_g.forked || (flags & DRM_MODE_ATOMIC_TEST_ONLY) || req == NULL) return r;
-    /* The request's framebuffer and mode values, before the re-target's teardown forgets them. */
+    /* What the hook follows of the request, before the re-target's teardown forgets it. */
     pthread_mutex_lock(&tp_g.lock);
     for (i = 0; i < TP_REQ_MAX; i++)
         if (tp_g.req_props[i].req == req) mine[n++] = tp_g.req_props[i];
     pthread_mutex_unlock(&tp_g.lock);
     if (!tp_retarget(fd, failed_errno(r))) return r;
-    for (i = 0; i < n; i++) {
-        int kind;
-        pthread_mutex_lock(&tp_g.lock);
-        kind = prop_kind(fd, mine[i].property_id);
-        pthread_mutex_unlock(&tp_g.lock);
-        /* Added again with the new ids (mapped by the interposer); libdrm keeps the later of two. */
-        if (kind == PROP_FB_ID || kind == PROP_MODE_ID)
-            drmModeAtomicAddProperty(req, mine[i].object_id, mine[i].property_id, mine[i].value);
-    }
+    /* Added again as the game gave it, its framebuffer and mode by the ids it holds: the interposer maps
+     * those to the new lease's and follows the rest (a turned program's rectangle) as before. libdrm keeps
+     * the later of two. */
+    for (i = 0; i < n; i++)
+        drmModeAtomicAddProperty(req, mine[i].object_id, mine[i].property_id, mine[i].asked);
     return atomic_commit_once(fd, req, flags, user_data);
 }

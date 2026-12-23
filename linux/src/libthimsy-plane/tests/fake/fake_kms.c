@@ -121,7 +121,15 @@ static int s_ncrtcs;
 static fb_t s_fbs[MAX_FBS];
 static int s_check_viewport; /* fk_check_viewport */
 static unsigned char s_handles[MAX_HANDLES]; /* 1: open; handle n is index n (0 unused) */
-static int s_cap_atomic, s_cap_universal;
+/* The client caps, kept with the open file as the kernel keeps them: a kept game's new lease has none.
+ * Files are told apart by device and inode; the numbers no file is behind (the tests' 10) are one. */
+typedef struct {
+    int used, atomic, universal;
+    dev_t dev;
+    ino_t ino;
+} file_caps;
+static file_caps s_caps[16];
+static pthread_mutex_t s_caps_lock = PTHREAD_MUTEX_INITIALIZER;
 static conn_t s_conns[MAX_CONNS];
 static int s_nconns;
 static int s_probes;
@@ -268,7 +276,9 @@ void fk_reset(const char* driver) {
     memset(s_fbs, 0, sizeof(s_fbs));
     memset(s_handles, 0, sizeof(s_handles));
     s_nplanes = s_ncrtcs = 0;
-    s_cap_atomic = s_cap_universal = 0;
+    pthread_mutex_lock(&s_caps_lock);
+    memset(s_caps, 0, sizeof(s_caps));
+    pthread_mutex_unlock(&s_caps_lock);
     s_nevents = 0;
     s_strict = 0;
     {
@@ -445,8 +455,53 @@ int fk_fb_size(uint32_t fb_id, uint32_t* w, uint32_t* h) {
     return ok;
 }
 
-int fk_cap_atomic(void) { return s_cap_atomic; }
-int fk_cap_universal(void) { return s_cap_universal; }
+/* fd's entry, made at its first use; under s_caps_lock. */
+static file_caps* caps_of(int fd) {
+    struct stat st;
+    int i;
+    memset(&st, 0, sizeof(st));
+    if (fd < 0 || fstat(fd, &st) != 0) memset(&st, 0, sizeof(st));
+    for (i = 0; i < 16 && s_caps[i].used; i++)
+        if (s_caps[i].dev == st.st_dev && s_caps[i].ino == st.st_ino) return &s_caps[i];
+    if (i == 16) i = 15;
+    memset(&s_caps[i], 0, sizeof(s_caps[i]));
+    s_caps[i].used = 1;
+    s_caps[i].dev = st.st_dev;
+    s_caps[i].ino = st.st_ino;
+    return &s_caps[i];
+}
+
+static int cap_atomic(int fd) {
+    int v;
+    pthread_mutex_lock(&s_caps_lock);
+    v = caps_of(fd)->atomic;
+    pthread_mutex_unlock(&s_caps_lock);
+    return v;
+}
+
+static int cap_universal(int fd) {
+    int v;
+    pthread_mutex_lock(&s_caps_lock);
+    v = caps_of(fd)->universal;
+    pthread_mutex_unlock(&s_caps_lock);
+    return v;
+}
+
+int fk_cap_atomic(void) {
+    int i, any = 0;
+    pthread_mutex_lock(&s_caps_lock);
+    for (i = 0; i < 16; i++) any |= s_caps[i].used && s_caps[i].atomic;
+    pthread_mutex_unlock(&s_caps_lock);
+    return any;
+}
+
+int fk_cap_universal(void) {
+    int i, any = 0;
+    pthread_mutex_lock(&s_caps_lock);
+    for (i = 0; i < 16; i++) any |= s_caps[i].used && s_caps[i].universal;
+    pthread_mutex_unlock(&s_caps_lock);
+    return any;
+}
 
 uint32_t fk_plane_fb(uint32_t plane_id) {
     plane_t* p;
@@ -873,9 +928,10 @@ int drmHandleEvent(int fd, drmEventContextPtr evctx) {
 }
 
 int drmSetClientCap(int fd, uint64_t capability, uint64_t value) {
-    (void)fd;
     if (capability == DRM_CLIENT_CAP_UNIVERSAL_PLANES) {
-        s_cap_universal = value != 0;
+        pthread_mutex_lock(&s_caps_lock);
+        caps_of(fd)->universal = value != 0;
+        pthread_mutex_unlock(&s_caps_lock);
         fk_logf("cap universal");
         return 0;
     }
@@ -887,8 +943,10 @@ int drmSetClientCap(int fd, uint64_t capability, uint64_t value) {
             fk_logf("cap atomic refused");
             return -EOPNOTSUPP;
         }
-        s_cap_atomic = value != 0;
-        if (value) s_cap_universal = 1;
+        pthread_mutex_lock(&s_caps_lock);
+        caps_of(fd)->atomic = value != 0;
+        if (value) caps_of(fd)->universal = 1;
+        pthread_mutex_unlock(&s_caps_lock);
         fk_logf("cap atomic");
         return 0;
     }
@@ -1095,7 +1153,7 @@ drmModePlaneResPtr drmModeGetPlaneResources(int fd) {
     pthread_mutex_lock(&s_lock);
     r->planes = (uint32_t*)calloc((size_t)(s_nplanes ? s_nplanes : 1), sizeof(uint32_t));
     for (i = 0; i < s_nplanes && r->planes; i++)
-        if (s_planes[i].d.type == 0 || s_cap_universal) r->planes[r->count_planes++] = s_planes[i].d.id;
+        if (s_planes[i].d.type == 0 || cap_universal(fd)) r->planes[r->count_planes++] = s_planes[i].d.id;
     pthread_mutex_unlock(&s_lock);
     return r;
 }
@@ -1112,7 +1170,7 @@ drmModePlanePtr drmModeGetPlane(int fd, uint32_t plane_id) {
     (void)fd;
     pthread_mutex_lock(&s_lock);
     p = plane_by_id(plane_id);
-    if (p == NULL || (p->d.type != 0 && !s_cap_universal)) {
+    if (p == NULL || (p->d.type != 0 && !cap_universal(fd))) {
         pthread_mutex_unlock(&s_lock);
         return NULL;
     }
@@ -1157,7 +1215,7 @@ drmModeObjectPropertiesPtr drmModeObjectGetProperties(int fd, uint32_t object_id
         crtc_t* c;
         pthread_mutex_lock(&s_lock);
         c = crtc_by_id(object_id);
-        if (c != NULL && s_cap_atomic) { /* DRM_MODE_PROP_ATOMIC: atomic clients only */
+        if (c != NULL && cap_atomic(fd)) { /* DRM_MODE_PROP_ATOMIC: atomic clients only */
             o->props[o->count_props] = FK_PROP_MODE_ID;
             o->prop_values[o->count_props++] = 0;
             o->props[o->count_props] = FK_PROP_ACTIVE;
@@ -1176,7 +1234,7 @@ drmModeObjectPropertiesPtr drmModeObjectGetProperties(int fd, uint32_t object_id
         pthread_mutex_unlock(&s_lock);
         return o;
     }
-    if (object_type == DRM_MODE_OBJECT_CONNECTOR && s_cap_atomic) {
+    if (object_type == DRM_MODE_OBJECT_CONNECTOR && cap_atomic(fd)) {
         o->props[o->count_props++] = P_CRTC_ID; /* the same property as a plane's, as in the kernel */
         return o;
     }
@@ -1188,7 +1246,7 @@ drmModeObjectPropertiesPtr drmModeObjectGetProperties(int fd, uint32_t object_id
         for (k = 1; k < P_COUNT; k++) {
             uint32_t id = (uint32_t)k;
             uint64_t v = p->val[k];
-            if (k <= P_CRTC_H && !s_cap_atomic) continue; /* DRM_MODE_PROP_ATOMIC: atomic clients only */
+            if (k <= P_CRTC_H && !cap_atomic(fd)) continue; /* DRM_MODE_PROP_ATOMIC: atomic clients only */
             if (k == P_ALPHA && !p->d.alpha) continue;
             if (k == P_BLEND && !p->d.blend) continue;
             if (k == P_ZPOS && !p->d.zpos) continue;
@@ -1201,7 +1259,7 @@ drmModeObjectPropertiesPtr drmModeObjectGetProperties(int fd, uint32_t object_id
             o->prop_values[o->count_props] = v;
             o->count_props++;
         }
-        if (s_in_fence && s_cap_atomic) {
+        if (s_in_fence && cap_atomic(fd)) {
             o->props[o->count_props] = FK_PROP_IN_FENCE_FD;
             o->prop_values[o->count_props++] = (uint64_t)-1;
         }
@@ -1714,7 +1772,7 @@ int drmModeAtomicCommit(int fd, const drmModeAtomicReqPtr req, uint32_t flags, v
                                 (unsigned long long)items[i].value);
     fk_logf("%s flags=0x%x ud=%p%s", test ? "test" : "atomic", flags, user_data, text);
     pthread_mutex_lock(&s_lock);
-    if (!s_cap_atomic) bad = 1;
+    if (!cap_atomic(fd)) bad = 1;
     if (test && (flags & DRM_MODE_PAGE_FLIP_EVENT)) bad = 1; /* the kernel refuses an event with TEST_ONLY */
     for (i = 0; i < n && !bad; i++) {
         plane_t* p = plane_by_id(items[i].obj);
@@ -1868,7 +1926,7 @@ int drmModeSetPlane(int fd, uint32_t plane_id, uint32_t crtc_id, uint32_t fb_id,
     pthread_mutex_lock(&s_lock);
     p = plane_by_id(plane_id);
     /* Without the universal-planes cap a cursor or primary plane cannot be named (2A.4 b). */
-    ok = p != NULL && (p->d.type == 0 || s_cap_universal) && (fb_id == 0 || fb_live(fb_id)) && !(fb_id && p->refuse);
+    ok = p != NULL && (p->d.type == 0 || cap_universal(fd)) && (fb_id == 0 || fb_live(fb_id)) && !(fb_id && p->refuse);
     if (ok) {
         p->val[P_FB_ID] = fb_id;
         p->val[P_CRTC_ID] = fb_id ? crtc_id : 0;

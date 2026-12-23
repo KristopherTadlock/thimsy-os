@@ -19,6 +19,7 @@
 #define _GNU_SOURCE
 
 #include <errno.h>
+#include <fcntl.h>
 #include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
@@ -84,6 +85,25 @@ static turn_reg* reg_checked(int fd) {
     tp_log("turn: descriptor %d is another file now: its registration is dropped", fd);
     reg_drop(r);
     return NULL;
+}
+
+void tp_turn_moved_locked(const struct stat* old, int lease) {
+    int i;
+    for (i = 0; i < REGS; i++) {
+        turn_reg* r = &s_regs[i];
+        struct stat now;
+        if (!r->used || r->dev != old->st_dev || r->ino != old->st_ino) continue;
+        if (fstat(r->fd, &now) == 0 && now.st_dev == old->st_dev && now.st_ino == old->st_ino) {
+            /* Another number of the old lease (SDL's beside its Vulkan driver's), or this one, where both
+             * leases are opens of the same device node: the same to do. */
+            const int flags = fcntl(r->fd, F_GETFD);
+            if (dup3(lease, r->fd, (flags >= 0 && (flags & FD_CLOEXEC)) ? O_CLOEXEC : 0) < 0) {
+                tp_log("turn: descriptor %d stays on the old lease: %s", r->fd, strerror(errno));
+                continue;
+            }
+        }
+        file_of(r->fd, &r->dev, &r->ino);
+    }
 }
 
 static int owned(const turn_reg* r) {
@@ -397,6 +417,8 @@ TP_EXPORT int thimsy_plane_turn_fd(int fd, int how) {
     r->how = how;
     if (how != THIMSY_TURN_ON && how != THIMSY_TURN_PLANE_ONLY) {
         r->how = THIMSY_TURN_SELF;
+        if (tp_g.live_delta_rotation) /* it reads the live orientation itself (thimsy_plane_rotation) */
+            tp_g.live_delta_rotation = tp_g.live_turn_delta = 0;
         pthread_mutex_unlock(&tp_g.lock);
         return 0;
     }
@@ -807,6 +829,12 @@ void tp_turn_select_locked(int fd) {
     tp_g.turn_failed = 0;
 }
 
+/* The state a test commit found, for the frames that go on after it (the lock is held in between). */
+static struct {
+    uint32_t mode_w, mode_h;
+    int crtc_index, no_plane;
+} s_asked;
+
 int tp_turn_begin_locked(int fd, drmModeAtomicReqPtr base, const tp_turn_req* v, uint32_t flags, int first,
                          tp_turn_made* m) {
     const int test = (flags & DRM_MODE_ATOMIC_TEST_ONLY) != 0;
@@ -819,6 +847,13 @@ int tp_turn_begin_locked(int fd, drmModeAtomicReqPtr base, const tp_turn_req* v,
     int cw, i, r;
     memset(m, 0, sizeof(*m));
     bind_fd(fd);
+    if (test) { /* put back by tp_turn_end_locked */
+        s_asked.mode_w = T.mode_w;
+        s_asked.mode_h = T.mode_h;
+        s_asked.crtc_index = T.crtc_index;
+        s_asked.no_plane = T.no_plane;
+        m->s_failed = tp_g.turn_failed;
+    }
     if (first && (modeset || (flags & DRM_MODE_ATOMIC_ALLOW_MODESET))) {
         T.decided = 0;
         T.no_plane = 0;
@@ -921,7 +956,7 @@ int tp_turn_begin_locked(int fd, drmModeAtomicReqPtr base, const tp_turn_req* v,
     for (i = 0; i < 8; i++) tp_shade_note_rect_locked(show->t.id, i, ids[i], rect[i]);
     if (m->path == PATH_COPY && test) {
         /* The answer for a buffer the copy will show: the copy's own, tested on the program's plane. */
-        const uint32_t out = tp_turn_frame_locked(fd, now.fb);
+        const uint32_t out = tp_turn_ask_locked(fd, now.fb);
         if (out == 0) return -EINVAL;
         if (!tp_g.rect_rewrite) return -EINVAL;
         m->req = build(base, &now, NULL, 0, out, tp_g.rect_out, v);
@@ -965,6 +1000,16 @@ int tp_turn_end_locked(tp_turn_made* m, int r, int test) {
         memcpy(tp_g.plane_rect, m->s_plane_rect, sizeof(m->s_plane_rect));
     }
     if (test) {
+        tp_g.turn_failed = m->s_failed;
+        if (T.mode_w != s_asked.mode_w || T.mode_h != s_asked.mode_h || T.crtc_index != s_asked.crtc_index ||
+            T.no_plane != s_asked.no_plane) {
+            /* The answer was for another mode than the one the frames go to: asked again for those. */
+            T.mode_w = s_asked.mode_w;
+            T.mode_h = s_asked.mode_h;
+            T.crtc_index = s_asked.crtc_index;
+            T.no_plane = s_asked.no_plane;
+            T.decided = 0;
+        }
         if (T.menu_moves) tp_menu_plane_moved_locked();
         T.menu_moves = 0;
         return 0;
@@ -1027,7 +1072,7 @@ int tp_turn_restores_locked(int fd, uint32_t fb_id, const drmModeModeInfo* mode)
 
 drmModeAtomicReqPtr tp_turn_set_request_locked(int fd, uint32_t crtc, uint32_t fb_id, uint32_t x, uint32_t y,
                                                const uint32_t* conns, int count, const drmModeModeInfo* mode,
-                                               tp_turn_req* v) {
+                                               int whole, tp_turn_req* v) {
     drmModeAtomicReqPtr req;
     uint32_t blob = 0;
     const int swaps = tp_turn_swaps(launch_deg());
@@ -1043,7 +1088,7 @@ drmModeAtomicReqPtr tp_turn_set_request_locked(int fd, uint32_t crtc, uint32_t f
     v->has_fb = v->has_crtc = 1;
     v->fb = fb_id;
     v->crtc = crtc;
-    v->rect_mask = 0xffu;
+    v->rect_mask = whole ? 0 : 0xffu; /* none set: tp_turn_begin_locked's full_rect */
     v->rect[0] = (uint64_t)x << 16;
     v->rect[1] = (uint64_t)y << 16;
     v->rect[6] = swaps ? mode->vdisplay : mode->hdisplay;

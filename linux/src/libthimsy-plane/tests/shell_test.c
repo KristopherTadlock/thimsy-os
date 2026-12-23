@@ -95,6 +95,12 @@
  *                   running a second time, the game's old ids still name its framebuffers
  *   retarget_bfi    the same with Black Frame Insertion: the first flip after BFI starts again goes to
  *                   the kernel, so the lost lease is found, and BFI runs on the new one
+ *   retarget_atomic  an atomic program on a landscape panel, twice: the client caps, which the kernel keeps
+ *                   with the open file, are set on each new lease
+ *   retarget_turn_fd, retarget_turn_fd_copy, retarget_turn_fd_small  a Vulkan program whose turn the hook
+ *                   owns, by the plane, by the copy, and with images smaller than the mode; both of its
+ *                   numbers of the card go to the new lease
+ *   retarget_turn_legacy  RetroArch's legacy calls, turned by the plane
  *
  * The turn the hook owns (DECISIONS.md CU-TURN-1; shell/turn_kms.c), on an ARC-D in small (a 480x640 panel,
  * a primary that turns nothing, Cluster0 that turns AFBC). The program is a Vulkan driver's display: it
@@ -102,6 +108,8 @@
  *   turn_fd_plane_90, _180, _270  its own buffers on Cluster0 with the right rotation, the primary off
  *   turn_fd_primary_rotates  a primary that turns: the same plane, nothing taken off
  *   turn_fd_test_only  a test's answer is the commit's, and it changes nothing that is shown
+ *   turn_fd_test_draws_nothing  tests of new images while the copy is shown: no draw, the ring as it was
+ *   turn_fd_test_other_mode  a test of another mode: the frames shown keep theirs
  *   turn_fd_refused_copy  Cluster0 refuses in a test, or later in a commit: the turned copy, in the same call
  *   turn_fd_busy_other_crtc, turn_fd_not_in_lease, turn_fd_width, turn_fd_linear_swapchain  the copy where
  *                   no plane is free, listed, able at that width, or takes the buffer
@@ -121,6 +129,8 @@
  *   turn_fd_vulkan_leaves  THIMSY_TURN_OFF and the cap: the plane given back, an OpenGL ES window next
  *   turn_legacy_plane, turn_legacy_restore, turn_legacy_declined  RetroArch's legacy calls
  *   turn_auto_bundled, turn_auto_self  THIMSY_TURN_COPY=auto
+ *   turn_auto_live, turn_auto_self_live  a live `rotation` there: the copy's for the port's own SDL, the
+ *                   program's for Thimsy's
  *   turn_unturned_passthrough  a landscape panel: the program's requests as they are
  *
  * Per-app Screen Orientation's live turn (parity item 20):
@@ -2715,17 +2725,12 @@ static int same_file(int a, int b) {
     return fstat(a, &sa) == 0 && fstat(b, &sb) == 0 && sa.st_dev == sb.st_dev && sa.st_ino == sb.st_ino;
 }
 
-/* A kept game on its lease: the two leases' stand-ins, stage.sock, the card opened, two framebuffers
- * and the mode set. Returns the game's descriptor. */
-static int retarget_start(stage_lease* s, int* old_lease_out, uint32_t fbs[2]) {
+/* The two leases' stand-ins and stage.sock, in the launch's environment. Returns the game's first lease. */
+static int retarget_leases(stage_lease* s) {
     char old_path[700], new_path[700], sock_path[700], var[16];
     struct sockaddr_un addr;
     stage_lease st;
-    drmModeModeInfo mode;
-    uint32_t conn = 70;
-    int old_lease, fd, i;
-    dev_h700();
-    add_outputs(0);
+    int old_lease;
     snprintf(old_path, sizeof(old_path), "%s/lease-old", s_dir);
     snprintf(new_path, sizeof(new_path), "%s/lease-new", s_dir);
     snprintf(sock_path, sizeof(sock_path), "%s/stage.sock", s_dir);
@@ -2744,10 +2749,23 @@ static int retarget_start(stage_lease* s, int* old_lease_out, uint32_t fbs[2]) {
     CHECK(st.listen_fd >= 0 && bind(st.listen_fd, (struct sockaddr*)&addr, sizeof(addr)) == 0 &&
               listen(st.listen_fd, 4) == 0,
           "the stage's stage.sock");
+    *s = st;
+    return old_lease;
+}
+
+/* A kept game on its lease (retarget_leases): the card opened, two framebuffers and the mode set.
+ * Returns the game's descriptor. */
+static int retarget_start(stage_lease* s, int* old_lease_out, uint32_t fbs[2]) {
+    drmModeModeInfo mode;
+    uint32_t conn = 70;
+    int fd, i;
+    dev_h700();
+    add_outputs(0);
+    *old_lease_out = retarget_leases(s);
 
     /* The game opens the card: the hook hands it a copy of its lease. */
     fd = open("/dev/dri/card0", O_RDWR | O_CLOEXEC);
-    CHECK(fd >= 0 && same_file(fd, old_lease), "the game's card is its lease");
+    CHECK(fd >= 0 && same_file(fd, *old_lease_out), "the game's card is its lease");
     for (i = 0; i < 2; i++) {
         struct drm_mode_create_dumb cd;
         uint32_t handles[4] = {0, 0, 0, 0}, pitches[4] = {0, 0, 0, 0}, offsets[4] = {0, 0, 0, 0};
@@ -2766,8 +2784,6 @@ static int retarget_start(stage_lease* s, int* old_lease_out, uint32_t fbs[2]) {
     mode.vdisplay = 480;
     mode.vrefresh = 60;
     CHECK(drmModeSetCrtc(fd, CRTC, fbs[0], 0, 0, &conn, 1, &mode) == 0, "the game's mode set");
-    *s = st;
-    *old_lease_out = old_lease;
     return fd;
 }
 
@@ -4559,22 +4575,24 @@ static void scenario_turn_fd_vulkan_leaves(void) {
 }
 
 /* RetroArch: legacy calls, an EGL display, AFBC buffers it was told to make. */
-static int legacy_open(game* g, int how, drmModeModeInfo* mode) {
+static int legacy_open_fd(game* g, int fd, int how, drmModeModeInfo* mode) {
     vk_game v;
     drmModeConnectorPtr c;
     int r;
     fk_egl_make_game_current();
     eglSwapBuffers(fk_egl_display(), fk_egl_game_surface());
-    r = thimsy_plane_turn_fd(10, how);
-    c = drmModeGetConnector(10, 70);
+    r = thimsy_plane_turn_fd(fd, how);
+    c = drmModeGetConnector(fd, 70);
     *mode = c->modes[0];
     drmModeFreeConnector(c);
     memset(&v, 0, sizeof(v));
-    v.g.fd = 10;
+    v.g.fd = fd;
     if (r == 1) vk_images(&v, mode->hdisplay, mode->vdisplay, FK_AFBC_MOD);
     *g = v.g;
     return r;
 }
+
+static int legacy_open(game* g, int how, drmModeModeInfo* mode) { return legacy_open_fd(g, 10, how, mode); }
 
 static void scenario_turn_legacy_plane(void) {
     game g;
@@ -4710,6 +4728,264 @@ static void scenario_turn_unturned_passthrough(void) {
     no_violations();
 }
 
+/* THIMSY_TURN_COPY=auto and a live orientation: the launch took the port for one with Thimsy's SDL, so the
+ * overlay sends `rotation`, and with the port's own SDL the hook's copy has to follow it. */
+static void scenario_turn_auto_live(void) {
+    overlay o;
+    game g;
+    int view[4], mark;
+    setenv("THIMSY_PANEL_ROTATION", "90", 1);
+    setenv("THIMSY_TURN_COPY", "auto", 1);
+    dev_arc_portrait();
+    CHECK(connect_game(&o, &g, 640, 480), "a port with its own SDL");
+    fk_gl_draw_view(view);
+    CHECK(view[0] == 0 && view[1] == 0 && view[2] == 480 && view[3] == 640, "copied turned, the whole panel: %d,%d %dx%d",
+          view[0], view[1], view[2], view[3]);
+    ov_send(&o, "rotation 0");
+    sleep_ms(300);
+    mark = fk_log_lines();
+    CHECK(game_flip(&g, 0, EVENT) == 0 && hook_frames(&g, mark, 480, 640, NULL) == 1, "still a copy:\n%s", fk_log());
+    fk_gl_draw_view(view);
+    CHECK(view[0] == 0 && view[1] == 140 && view[2] == 480 && view[3] == 360,
+          "the panel's own way up: fitted, bars above and below: %d,%d %dx%d", view[0], view[1], view[2], view[3]);
+    ov_send(&o, "rotation 90");
+    sleep_ms(300);
+    CHECK(game_flip(&g, 1, EVENT) == 0, "a flip");
+    fk_gl_draw_view(view);
+    CHECK(view[1] == 0 && view[2] == 480 && view[3] == 640, "back as it was launched: %d,%d %dx%d", view[0], view[1],
+          view[2], view[3]);
+    no_violations();
+}
+
+/* The same with Thimsy's SDL, which turns by itself: `rotation` is its to read, and the hook adds nothing,
+ * also when the line came before the window. */
+static void scenario_turn_auto_self_live(void) {
+    overlay o;
+    game g;
+    setenv("THIMSY_PANEL_ROTATION", "90", 1);
+    setenv("THIMSY_TURN_COPY", "auto", 1);
+    dev_arc_portrait();
+    ov_listen(&o);
+    CHECK(thimsy_plane_turn_fd(10, THIMSY_TURN_SELF) == 0, "Thimsy's SDL");
+    game_start(&g, 480, 640);
+    game_flip(&g, 1, EVENT);
+    CHECK(ov_accept(&o, 3000) && ov_expect(&o, "hello 1 ", 1000), "connected");
+    ov_send(&o, "rotation 0");
+    sleep_ms(300);
+    CHECK(game_flip(&g, 0, EVENT) == 0 && fk_plane_fb(ESMART0) == g.fbs[0] && thimsy_plane_rotation() == 0,
+          "its frames as they are:\n%s", fk_log());
+    thimsy_plane_turn_fd(10, THIMSY_TURN_OFF); /* between two windows */
+    ov_send(&o, "rotation 180");
+    sleep_ms(300);
+    CHECK(thimsy_plane_turn_fd(10, THIMSY_TURN_SELF) == 0, "the next window");
+    CHECK(game_flip(&g, 1, EVENT) == 0 && fk_plane_fb(ESMART0) == g.fbs[1] && thimsy_plane_rotation() == 180,
+          "not turned twice:\n%s", fk_log());
+    no_violations();
+}
+
+/* A swapchain made again while the copy is shown (another mode, vsync switched): the Vulkan driver tests each
+ * of its new images, none of them drawn yet. Nothing may be drawn for a test: the ring has three buffers, one
+ * of them on the panel. */
+static void scenario_turn_fd_test_draws_nothing(void) {
+    vk_game v, l;
+    uint32_t before, shown, next;
+    int i;
+    setenv("THIMSY_PANEL_ROTATION", "90", 1);
+    unsetenv("THIMSY_OVERLAY_SOCK");
+    dev_no_turn();
+    CHECK(vk_open(&v, 10, DRM_FORMAT_MOD_LINEAR) == 1, "registered:\n%s", fk_log());
+    fk_log_clear();
+    CHECK(vk_test(&v, 0) == 0 && vk_test(&v, 1) == 0 && fk_log_count("gl-draw") == 0, "the first images: tested, not drawn:\n%s",
+          fk_log());
+    CHECK(vk_first(&v) == 0, "shown");
+    before = fk_plane_fb(ESMART0);
+    CHECK(vk_flip(&v, 1) == 0 && vk_copied(&v), "the copy:\n%s", fk_log());
+    shown = fk_plane_fb(ESMART0);
+    l = v;
+    vk_images(&l, 640, 480, DRM_FORMAT_MOD_LINEAR);
+    for (i = 0; i < 3; i++) {
+        fk_log_clear();
+        CHECK(vk_test(&l, i) == 0 && fk_log_count("gl-draw") == 0 && fk_plane_fb(ESMART0) == shown,
+              "test %d of an undrawn image draws nothing:\n%s", i, fk_log());
+        CHECK(log_find("test", 0, "41.SRC_W=31457280", "41.CRTC_H=640") >= 0, "and asks for the copy's rectangle:\n%s", fk_log());
+        CHECK(vk_test(&l, i + 1) == 0, "and once more");
+        CHECK(vk_flip(&v, i) == 0, "the old picture goes on");
+        next = fk_plane_fb(ESMART0);
+        CHECK(next != shown && next != before, "in the ring's next buffer: %u after %u and %u", next, before, shown);
+        before = shown;
+        shown = next;
+    }
+    CHECK(vk_first(&l) == 0 && vk_copied(&l), "then the new ones:\n%s", fk_log());
+    no_violations();
+}
+
+/* A test of another mode (a program that lists what it could use) leaves the frames of the one shown as
+ * they are. */
+static void scenario_turn_fd_test_other_mode(void) {
+    vk_game v, l;
+    setenv("THIMSY_PANEL_ROTATION", "90", 1);
+    unsetenv("THIMSY_OVERLAY_SOCK");
+    dev_arc_turns();
+    CHECK(vk_start(&v, FK_AFBC_MOD), "started:\n%s", fk_log());
+    l = v;
+    l.mode.hdisplay = 320;
+    l.mode.vdisplay = 240;
+    drmModeCreatePropertyBlob(10, &l.mode, sizeof(l.mode), &l.mode_blob);
+    fk_log_clear();
+    CHECK(vk_test(&l, 0) == 0 && log_find("test", 0, "51.CRTC_W=240", "51.CRTC_H=320") >= 0, "asked in its own mode:\n%s",
+          fk_log());
+    CHECK(vk_flip(&v, 0) == 0 && vk_on(&v, CLUSTER0, DRM_MODE_ROTATE_90), "the frames go on over the whole panel:\n%s", fk_log());
+    no_violations();
+}
+
+/* ---- Keep Running with a program the hook turns, or one with an atomic display --------------------- */
+
+/* Parked and resumed: the lease revoked, Nano's picture on the primary while the home was up, then off. */
+static void lease_lost(int lease) {
+    fk_revoke_file(lease);
+    fk_set_plane_fb(CLUSTER0, 0, 0);
+    fk_set_plane_fb(ESMART0, 0, 0);
+    fk_log_clear();
+}
+
+/* The program's image, by its id on the new lease, turned on Cluster0. */
+static int lease_turned(const vk_game* v) {
+    return fk_plane_fb(CLUSTER0) != 0 && !is_game_fb(&v->g, fk_plane_fb(CLUSTER0)) && fk_plane_crtc(CLUSTER0) == CRTC &&
+           fk_plane_prop(CLUSTER0, "rotation") == DRM_MODE_ROTATE_90 && fk_plane_prop(CLUSTER0, "CRTC_W") == 480 &&
+           fk_plane_prop(CLUSTER0, "CRTC_H") == 640 && fk_plane_prop(CLUSTER0, "SRC_W") == (uint64_t)v->g.w << 16 &&
+           fk_plane_fb(ESMART0) == 0;
+}
+
+/* A Vulkan program on a turned panel, by the plane and by the copy (mod), its images w x h. */
+static void retarget_vk_case(uint64_t mod, uint32_t w, uint32_t h) {
+    stage_lease st;
+    pthread_t t;
+    vk_game v;
+    int old_lease, fd, sdl, lit, r;
+    const int plane = mod == FK_AFBC_MOD;
+    setenv("THIMSY_PANEL_ROTATION", "90", 1);
+    unsetenv("THIMSY_OVERLAY_SOCK");
+    dev_arc_turns();
+    old_lease = retarget_leases(&st);
+    sdl = open("/dev/dri/card0", O_RDWR | O_CLOEXEC); /* SDL's own number, and the one its driver was given */
+    fd = open("/dev/dri/card0", O_RDWR | O_CLOEXEC);
+    CHECK(thimsy_plane_turn_fd(sdl, THIMSY_TURN_ON) == 1 && vk_open(&v, fd, mod) == 1, "registered:\n%s", fk_log());
+    if (w != v.g.w) vk_images(&v, w, h, mod);
+    CHECK(vk_first(&v) == 0 && vk_flip(&v, 1) == 0, "shown on its first lease:\n%s", fk_log());
+    lease_lost(old_lease);
+    pthread_create(&t, NULL, stage_lease_serve, &st);
+    r = vk_flip(&v, 0);
+    pthread_join(t, NULL);
+    CHECK(strcmp(st.got, "lease") == 0 && r == 0, "the commit works on the new lease (%d, '%s'):\n%s", r, st.got, fk_log());
+    CHECK(same_file(fd, st.lease_fd) && same_file(sdl, st.lease_fd), "both of its numbers name the new lease");
+    CHECK(fk_log_count("cap atomic") >= 1, "with the atomic cap:\n%s", fk_log());
+    lit = log_find("atomic", 0, "40.MODE_ID=", "40.ACTIVE=1");
+    CHECK(lit >= 0 && log_find("atomic", lit + 1, "flags=0x201", "ud=0x1234") > lit && fk_log_count("setcrtc") == 0,
+          "the screen lit by one commit, then the frame with its event:\n%s", fk_log());
+    CHECK(plane ? lease_turned(&v) : vk_copied(&v), "turned by the %s:\n%s", plane ? "plane" : "copy", fk_log());
+    fk_log_clear();
+    CHECK(vk_flip(&v, 1) == 0 && vk_flip(&v, 0) == 0 && fk_log_count("refused") == 0 && fk_log_count("revoked") == 0 &&
+              fk_log_count("cap atomic") == 0,
+          "and nothing more after it:\n%s", fk_log());
+    CHECK(seen_width(sdl) == 640 && seen_width(fd) == 640, "it still sees a landscape panel");
+    /* The window closes: the plane given back through SDL's number, which is the last. */
+    CHECK(thimsy_plane_turn_fd(fd, THIMSY_TURN_OFF) == 0 && thimsy_plane_turn_fd(sdl, THIMSY_TURN_OFF) == 0, "closed");
+    CHECK(fk_plane_fb(CLUSTER0) == 0 && fk_plane_prop(CLUSTER0, "rotation") <= DRM_MODE_ROTATE_0 &&
+              fk_log_count("revoked") == 0,
+          "the plane off and upright:\n%s", fk_log());
+    close(fd);
+    close(sdl);
+    close(old_lease);
+    close(st.lease_fd);
+    close(st.listen_fd);
+    no_violations();
+}
+
+static void scenario_retarget_turn_fd(void) { retarget_vk_case(FK_AFBC_MOD, 640, 480); }
+static void scenario_retarget_turn_fd_copy(void) { retarget_vk_case(DRM_FORMAT_MOD_LINEAR, 640, 480); }
+static void scenario_retarget_turn_fd_small(void) { retarget_vk_case(FK_AFBC_MOD, 320, 240); }
+
+/* RetroArch: legacy calls, a plane that turns them. */
+static void scenario_retarget_turn_legacy(void) {
+    stage_lease st;
+    pthread_t t;
+    game g;
+    vk_game v;
+    drmModeModeInfo mode;
+    uint32_t conn = 70;
+    int old_lease, fd, r;
+    setenv("THIMSY_PANEL_ROTATION", "90", 1);
+    unsetenv("THIMSY_OVERLAY_SOCK");
+    dev_arc_turns();
+    old_lease = retarget_leases(&st);
+    fd = open("/dev/dri/card0", O_RDWR | O_CLOEXEC);
+    CHECK(legacy_open_fd(&g, fd, THIMSY_TURN_PLANE_ONLY, &mode) == 1, "a plane turns it");
+    memset(&v, 0, sizeof(v));
+    v.g = g;
+    CHECK(drmModeSetCrtc(fd, CRTC, g.fbs[0], 0, 0, &conn, 1, &mode) == 0 &&
+              drmModePageFlip(fd, CRTC, g.fbs[1], EVENT, UD) == 0 && vk_on(&v, CLUSTER0, DRM_MODE_ROTATE_90),
+          "shown on its first lease:\n%s", fk_log());
+    lease_lost(old_lease);
+    pthread_create(&t, NULL, stage_lease_serve, &st);
+    r = drmModePageFlip(fd, CRTC, g.fbs[0], EVENT, UD);
+    pthread_join(t, NULL);
+    CHECK(r == 0 && same_file(fd, st.lease_fd), "the flip works on the new lease (%d):\n%s", r, fk_log());
+    CHECK(lease_turned(&v) && fk_log_count("setcrtc") == 0 && log_find("flip", 0, NULL, NULL) < 0,
+          "turned by the plane, never sideways:\n%s", fk_log());
+    fk_log_clear();
+    CHECK(drmModePageFlip(fd, CRTC, g.fbs[1], EVENT, UD) == 0 && lease_turned(&v) && fk_log_count("import") == 0,
+          "and the next one:\n%s", fk_log());
+    close(fd);
+    close(old_lease);
+    close(st.lease_fd);
+    close(st.listen_fd);
+    no_violations();
+}
+
+/* An atomic program nothing turns (a Vulkan game on a landscape panel): its commits need the cap on the new
+ * lease, twice, each time with its framebuffers by the ids it got on the first. */
+static void scenario_retarget_atomic(void) {
+    char third_path[700];
+    stage_lease st;
+    pthread_t t;
+    vk_game v;
+    uint32_t again;
+    int old_lease, fd, k, r;
+    setenv("THIMSY_PANEL_ROTATION", "0", 1);
+    unsetenv("THIMSY_OVERLAY_SOCK");
+    dev_unturned();
+    old_lease = retarget_leases(&st);
+    fd = open("/dev/dri/card0", O_RDWR | O_CLOEXEC);
+    CHECK(vk_open(&v, fd, DRM_FORMAT_MOD_LINEAR) == 1, "opened");
+    thimsy_plane_turn_fd(fd, THIMSY_TURN_OFF); /* a program that never registered */
+    CHECK(vk_first(&v) == 0 && vk_flip(&v, 1) == 0, "shown on its first lease:\n%s", fk_log());
+    fk_revoke_file(old_lease);
+    for (k = 0; k < 2; k++) {
+        fk_log_clear();
+        pthread_create(&t, NULL, stage_lease_serve, &st);
+        r = vk_flip(&v, 0);
+        pthread_join(t, NULL);
+        CHECK(r == 0 && same_file(fd, st.lease_fd), "round %d: the commit works on the new lease (%d):\n%s", k, r, fk_log());
+        CHECK(fk_log_count("cap atomic") >= 1, "with the atomic cap:\n%s", fk_log());
+        again = fk_plane_fb(ESMART0);
+        CHECK(vk_flip(&v, 1) == 0 && fk_plane_fb(ESMART0) != again && vk_flip(&v, 0) == 0 && fk_plane_fb(ESMART0) == again &&
+                  !is_game_fb(&v.g, again),
+              "round %d: the commit made again named the image it was given: %u:\n%s", k, again, fk_log());
+        if (k == 1) break;
+        CHECK(vk_flip(&v, 1) == 0, "the other image was the last before the next park");
+        sleep_ms(1100); /* TP_RETARGET_RETRY_NS */
+        snprintf(third_path, sizeof(third_path), "%s/lease-third", s_dir);
+        fk_revoke_file(st.lease_fd);
+        close(st.lease_fd);
+        st.lease_fd = open(third_path, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    }
+    close(fd);
+    close(old_lease);
+    close(st.lease_fd);
+    close(st.listen_fd);
+    no_violations();
+}
+
 static const scenario kScenarios[] = {
     {"turn_fd_plane_90", scenario_turn_fd_plane_90},
     {"turn_fd_plane_180", scenario_turn_fd_plane_180},
@@ -4749,6 +5025,10 @@ static const scenario kScenarios[] = {
     {"turn_legacy_declined", scenario_turn_legacy_declined},
     {"turn_auto_bundled", scenario_turn_auto_bundled},
     {"turn_auto_self", scenario_turn_auto_self},
+    {"turn_auto_live", scenario_turn_auto_live},
+    {"turn_auto_self_live", scenario_turn_auto_self_live},
+    {"turn_fd_test_draws_nothing", scenario_turn_fd_test_draws_nothing},
+    {"turn_fd_test_other_mode", scenario_turn_fd_test_other_mode},
     {"turn_unturned_passthrough", scenario_turn_unturned_passthrough},
     {"cluster_menu", scenario_cluster_menu},   {"cluster_menu_put_back", scenario_cluster_menu_put_back},
     {"cluster_rescue", scenario_cluster_rescue}, {"cluster_shader", scenario_cluster_shader},
@@ -4789,6 +5069,11 @@ static const scenario kScenarios[] = {
     {"bfi_rescue_link", scenario_bfi_rescue_link}, {"bfi_banner", scenario_bfi_banner},
     {"bfi_fence", scenario_bfi_fence},
     {"retarget", scenario_retarget},         {"retarget_bfi", scenario_retarget_bfi},
+    {"retarget_turn_fd", scenario_retarget_turn_fd},
+    {"retarget_turn_fd_copy", scenario_retarget_turn_fd_copy},
+    {"retarget_turn_fd_small", scenario_retarget_turn_fd_small},
+    {"retarget_turn_legacy", scenario_retarget_turn_legacy},
+    {"retarget_atomic", scenario_retarget_atomic},
 };
 
 int main(int argc, char** argv) {

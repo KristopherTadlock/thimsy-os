@@ -22,6 +22,7 @@ run() { # shape, THIMSY_PANEL_ROTATION, path, extra
 	mkdir -p "$dir/run"
 	# The live orientation starts on a plane and needs the copy where vkms, which cannot scale, must fit.
 	[ "$path" = none ] || [ "$extra" = live ] || env+=("THIMSY_TURN_PATH=$path")
+	[ "$extra" != kept ] || env+=("THIMSY_STAGE_SOCK=$dir/stage.sock")
 	[ "$extra" != menu ] || env+=("THIMSY_OVERLAY_SOCK=$dir/overlay.sock")
 	if env "${env[@]}" THIMSY_PANEL_ROTATION="$turn" THIMSY_RUN_DIR="$dir/run" THIMSY_PERSIST_FILE="$dir/persist.props" \
 		THIMSY_SHADER_CACHE="$dir/cache" THIMSY_COLOUR_FILE="$dir/colour" LD_PRELOAD="$hook" \
@@ -47,6 +48,7 @@ done
 for turn in 90 180 270; do
 	for path in plane overlay copy; do
 		run mesa $turn $path menu
+		run mesa $turn $path kept
 	done
 	for path in plane copy; do
 		run mesa $turn $path shader
@@ -54,6 +56,9 @@ for turn in 90 180 270; do
 	done
 done
 run mesa 0 none shader
+run mesa 0 none kept
+run legacy 90 plane kept
+run legacy 270 overlay kept
 run mesa 90 plane live
 run mesa 180 plane live
 run legacy 90 plane restore

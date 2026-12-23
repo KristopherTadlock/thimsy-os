@@ -16,7 +16,10 @@
  *          menu     the Quick Menu over the frame, and gone again
  *          shader   a one-pass preset that inverts the colours
  *          live     the live orientation: half a turn on (exact), and a quarter (fitted, with bars)
- *          recreate new images in another format
+ *          recreate new images in another format, tested before they are drawn: the picture stays
+ *          kept     Keep Running: the program is on a display lease, which is revoked; its plane is put
+ *                   upright and Nano's picture shown on the same planes; a new lease from stage.sock, and
+ *                   the program goes on
  *          restore  what was on screen before is put back (legacy)
  *
  * The panel is 480x640 at 90 and 270 degrees and 640x480 at 0 and 180: vkms lists landscape modes only, so
@@ -28,6 +31,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -148,16 +152,17 @@ static int raw_commit(raw_req* q, uint32_t flags) {
 }
 
 /* What the panel shows, in a buffer of its own mode. */
+static image g_out;
+
 static const image* capture(void) {
-    static image out;
     raw_req q = {.n = 0};
     int32_t fence = -1;
     struct pollfd p;
     int r;
-    if (out.fb == 0) out = make_image((uint32_t)g_pw, (uint32_t)g_ph, DRM_FORMAT_XRGB8888, 1);
-    memset(out.px, 0x5a, (size_t)out.stride * 4 * out.h);
+    if (g_out.fb == 0) g_out = make_image((uint32_t)g_pw, (uint32_t)g_ph, DRM_FORMAT_XRGB8888, 1);
+    memset(g_out.px, 0x5a, (size_t)g_out.stride * 4 * g_out.h);
     radd(&q, g_wb, prop(g_wb, DRM_MODE_OBJECT_CONNECTOR, "CRTC_ID", NULL), g_crtc);
-    radd(&q, g_wb, prop(g_wb, DRM_MODE_OBJECT_CONNECTOR, "WRITEBACK_FB_ID", NULL), out.fb);
+    radd(&q, g_wb, prop(g_wb, DRM_MODE_OBJECT_CONNECTOR, "WRITEBACK_FB_ID", NULL), g_out.fb);
     radd(&q, g_wb, prop(g_wb, DRM_MODE_OBJECT_CONNECTOR, "WRITEBACK_OUT_FENCE_PTR", NULL), (uintptr_t)&fence);
     r = raw_commit(&q, DRM_MODE_ATOMIC_ALLOW_MODESET);
     NEED(r == 0, "writeback: %s", strerror(-r));
@@ -169,7 +174,7 @@ static const image* capture(void) {
     radd(&q, g_wb, prop(g_wb, DRM_MODE_OBJECT_CONNECTOR, "CRTC_ID", NULL), 0);
     r = raw_commit(&q, DRM_MODE_ATOMIC_ALLOW_MODESET);
     NEED(r == 0, "the writeback connector off: %s", strerror(-r));
-    return &out;
+    return &g_out;
 }
 
 /* ---- The picture and what the panel must show ------------------------------------------------------- */
@@ -347,17 +352,27 @@ static void frames(int n) {
     for (i = 0; i < n; i++) flip((i + 1) & 1); /* the last of an even count is image 0 */
 }
 
+/* What capture() needs; the kernel gives the writeback cap only to a file with the atomic one. */
+static void writeback_cap(void) {
+    struct drm_set_client_cap cap = {DRM_CLIENT_CAP_WRITEBACK_CONNECTORS, 1};
+    const int r = raw(DRM_IOCTL_SET_CLIENT_CAP, &cap);
+    NEED(r == 0, "no writeback cap (it needs the atomic one): %s", strerror(-r));
+}
+
+static void raw_caps(void) {
+    struct drm_set_client_cap cap = {DRM_CLIENT_CAP_UNIVERSAL_PLANES, 1};
+    raw(DRM_IOCTL_SET_CLIENT_CAP, &cap);
+    cap.capability = DRM_CLIENT_CAP_ATOMIC;
+    NEED(raw(DRM_IOCTL_SET_CLIENT_CAP, &cap) == 0, "no atomic cap");
+    writeback_cap();
+}
+
 static void find_output(void) {
     drmModeResPtr res;
     drmModePlaneResPtr pr;
     int i, k;
     uint32_t j;
-    struct drm_set_client_cap cap = {DRM_CLIENT_CAP_UNIVERSAL_PLANES, 1};
-    raw(DRM_IOCTL_SET_CLIENT_CAP, &cap);
-    cap.capability = DRM_CLIENT_CAP_ATOMIC;
-    NEED(raw(DRM_IOCTL_SET_CLIENT_CAP, &cap) == 0, "no atomic cap");
-    cap.capability = DRM_CLIENT_CAP_WRITEBACK_CONNECTORS;
-    NEED(raw(DRM_IOCTL_SET_CLIENT_CAP, &cap) == 0, "no writeback cap");
+    raw_caps();
     res = drmModeGetResources(g_fd);
     NEED(res != NULL && res->count_crtcs > 0, "no CRTC");
     g_crtc = res->crtcs[0];
@@ -568,6 +583,165 @@ static void case_live(void) {
     }
 }
 
+/* The panel's own mode, from the one the program sees. */
+static drmModeModeInfo real_mode(void) {
+    drmModeModeInfo real = g_mode;
+    if (g_deg % 180) {
+        real.hdisplay = g_mode.vdisplay, real.hsync_start = g_mode.vsync_start, real.hsync_end = g_mode.vsync_end;
+        real.htotal = g_mode.vtotal, real.vdisplay = g_mode.hdisplay, real.vsync_start = g_mode.hsync_start;
+        real.vsync_end = g_mode.hsync_end, real.vtotal = g_mode.htotal;
+    }
+    return real;
+}
+
+/* ---- Keep Running: the program on a display lease, the session and the stage in this same process -------- */
+
+static int g_master = -1;
+static uint32_t g_lessee;
+static int g_stage = -1, g_next_lease = -1;
+
+/* A lease of the output, the writeback connector and every plane, as the session makes one. */
+static int new_lease(void) {
+    uint32_t objs[32];
+    int n = 0, fd;
+    uint32_t j;
+    drmModePlaneResPtr pr = drmModeGetPlaneResources(g_master);
+    objs[n++] = g_crtc;
+    objs[n++] = g_conn;
+    objs[n++] = g_wb;
+    for (j = 0; pr != NULL && j < pr->count_planes && n < 32; j++) {
+        drmModePlanePtr p = drmModeGetPlane(g_master, pr->planes[j]);
+        if (p != NULL && (p->possible_crtcs & 1u)) objs[n++] = p->plane_id;
+        if (p != NULL) drmModeFreePlane(p);
+    }
+    if (pr != NULL) drmModeFreePlaneResources(pr);
+    fd = drmModeCreateLease(g_master, objs, n, O_CLOEXEC, &g_lessee);
+    NEED(fd >= 0, "no lease: %s", strerror(-fd));
+    return fd;
+}
+
+static void stage_listen(void) {
+    struct sockaddr_un a = {.sun_family = AF_UNIX};
+    snprintf(a.sun_path, sizeof(a.sun_path), "%s", getenv("THIMSY_STAGE_SOCK"));
+    unlink(a.sun_path);
+    g_stage = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
+    NEED(bind(g_stage, (struct sockaddr*)&a, sizeof(a)) == 0 && listen(g_stage, 1) == 0, "stage.sock: %s", strerror(errno));
+}
+
+/* thimsy-stage's answer to `lease`, once. */
+static void* stage_serve(void* arg) {
+    char got[64], text[] = "lease";
+    union {
+        char b[CMSG_SPACE(sizeof(int))];
+        struct cmsghdr a;
+    } u = {{0}};
+    struct iovec iov = {text, sizeof(text) - 1};
+    struct msghdr m = {.msg_iov = &iov, .msg_iovlen = 1, .msg_control = u.b, .msg_controllen = sizeof(u.b)};
+    struct cmsghdr* c = CMSG_FIRSTHDR(&m);
+    const int conn = accept(g_stage, NULL, NULL);
+    (void)arg;
+    if (conn < 0 || recv(conn, got, sizeof(got), 0) <= 0) return NULL;
+    c->cmsg_level = SOL_SOCKET;
+    c->cmsg_type = SCM_RIGHTS;
+    c->cmsg_len = CMSG_LEN(sizeof(int));
+    memcpy(CMSG_DATA(c), &g_next_lease, sizeof(int));
+    if (sendmsg(conn, &m, MSG_NOSIGNAL) < 0) perror("stage.sock");
+    close(conn);
+    return NULL;
+}
+
+static int raw_setcrtc(uint32_t fb) {
+    drmModeModeInfo real = real_mode();
+    struct drm_mode_crtc c = {.crtc_id = g_crtc, .fb_id = fb};
+    if (fb != 0) {
+        c.set_connectors_ptr = (uintptr_t)&g_conn;
+        c.count_connectors = 1;
+        c.mode_valid = 1;
+        memcpy(&c.mode, &real, sizeof(c.mode));
+    }
+    return raw(DRM_IOCTL_MODE_SETCRTC, &c);
+}
+
+/* What the session does before Nano (libthimsy's uprightPlanes): every plane with a rotation left on it off,
+ * and upright. How many there were. */
+static int upright(void) {
+    drmModePlaneResPtr pr = drmModeGetPlaneResources(g_fd);
+    uint32_t j;
+    int n = 0;
+    for (j = 0; pr != NULL && j < pr->count_planes; j++) {
+        const uint32_t id = pr->planes[j];
+        uint64_t turn = DRM_MODE_ROTATE_0;
+        const uint32_t rot = prop(id, DRM_MODE_OBJECT_PLANE, "rotation", &turn);
+        raw_req q = {.n = 0};
+        int r;
+        if (rot == 0 || turn == DRM_MODE_ROTATE_0) continue;
+        radd(&q, id, prop(id, DRM_MODE_OBJECT_PLANE, "FB_ID", NULL), 0);
+        radd(&q, id, prop(id, DRM_MODE_OBJECT_PLANE, "CRTC_ID", NULL), 0);
+        radd(&q, id, rot, DRM_MODE_ROTATE_0);
+        r = raw_commit(&q, 0);
+        NEED(r == 0, "plane %u not put upright: %s", id, strerror(-r));
+        n++;
+    }
+    if (pr != NULL) drmModeFreePlaneResources(pr);
+    return n;
+}
+
+/* The home while the program is parked: a plain mode set of Nano's own frame by the card's master. */
+static void home_again(const char* path) {
+    const int game = g_fd;
+    image nano;
+    const image* m;
+    int r, n, x, y;
+    long bad = 0;
+    g_fd = g_master;
+    nano = make_image((uint32_t)g_pw, (uint32_t)g_ph, DRM_FORMAT_XRGB8888, 1);
+    draw(&nano, 3);
+    if (strcmp(path, "plane") == 0) {
+        /* Nano's mode set names no rotation, so it gets the program's: refused, or shown turned. */
+        r = raw_setcrtc(nano.fb);
+        printf("  with the program's rotation left on the primary, Nano's mode set: %s\n", r == 0 ? "taken" : strerror(-r));
+    }
+    n = upright();
+    NEED(n == (strcmp(path, "plane") == 0 || strcmp(path, "overlay") == 0 ? 1 : 0), "%d planes had a rotation left", n);
+    r = raw_setcrtc(nano.fb);
+    NEED(r == 0, "Nano's mode set: %s", strerror(-r));
+    g_out.fb = 0;
+    m = capture();
+    for (y = 0; y < g_ph; y++)
+        for (x = 0; x < g_pw; x++)
+            bad += (m->px[(uint32_t)y * m->stride + (uint32_t)x] & 0xffffffu) != picture(x, y, g_pw, g_ph, 3);
+    if (bad) {
+        save(m, "home");
+        DIE("home: %ld pixels of Nano's picture differ", bad);
+    }
+    printf("  home: Nano's own picture while the program is parked\n");
+    r = raw_setcrtc(0);
+    NEED(r == 0, "the screen off: %s", strerror(-r));
+    g_out.fb = 0; /* the program's own goes with its old lease */
+    g_fd = game;
+}
+
+static void case_kept(const char* path) {
+    pthread_t t;
+    int round;
+    for (round = 0; round < 2; round++) {
+        NEED(drmModeRevokeLease(g_master, g_lessee) == 0, "revoke: %s", strerror(errno));
+        home_again(path);
+        g_next_lease = new_lease();
+        NEED(pthread_create(&t, NULL, stage_serve, NULL) == 0, "no thread");
+        flip(0); /* fails on the old lease; the hook fetches the new one and makes it again */
+        pthread_join(t, NULL);
+        close(g_next_lease);
+        writeback_cap(); /* the atomic cap it needs is the hook's doing: nothing here set it on this lease */
+        check(round == 0 ? "kept" : "kept-again", 0);
+        flip(1);
+        check("kept-second", 1);
+        frames(4);
+        check("kept-frames", 0);
+        usleep(1100 * 1000); /* TP_RETARGET_RETRY_NS */
+    }
+}
+
 static void drop_images(void) {
     int i;
     for (i = 0; i < 2; i++) drmModeRmFB(g_fd, g_img[i].fb);
@@ -595,15 +769,19 @@ int main(int argc, char** argv) {
     NEED(g_fd >= 0, "%s: %s", argv[1], strerror(errno));
     find_output();
     if (strcmp(extra, "restore") == 0) { /* Nano's own frame, in the panel's shape */
-        drmModeModeInfo real = g_mode;
-        if (g_deg % 180) {
-            real.hdisplay = g_mode.vdisplay, real.hsync_start = g_mode.vsync_start, real.hsync_end = g_mode.vsync_end;
-            real.htotal = g_mode.vtotal, real.vdisplay = g_mode.hdisplay, real.vsync_start = g_mode.hsync_start;
-            real.vsync_end = g_mode.hsync_end, real.vtotal = g_mode.htotal;
-        }
+        drmModeModeInfo real = real_mode();
         native = make_image((uint32_t)g_pw, (uint32_t)g_ph, DRM_FORMAT_XRGB8888, 0);
         draw(&native, 3);
         NEED(drmModeSetCrtc(g_fd, g_crtc, native.fb, 0, 0, &g_conn, 1, &real) == 0, "Nano's mode: %s", strerror(errno));
+    }
+    if (strcmp(extra, "kept") == 0) { /* the session's launch on a lease; the program has only that */
+        char var[16];
+        g_master = g_fd;
+        g_fd = new_lease();
+        raw_caps();
+        snprintf(var, sizeof(var), "%d", g_fd);
+        setenv("THIMSY_DRM_LEASE_FD", var, 1);
+        stage_listen();
     }
     if (strcmp(extra, "menu") == 0) overlay_listen();
     if (strcmp(extra, "shader") == 0) shader_files();
@@ -639,13 +817,24 @@ int main(int argc, char** argv) {
     if (strcmp(extra, "menu") == 0) case_menu();
     if (strcmp(extra, "shader") == 0) case_shader();
     if (strcmp(extra, "live") == 0) case_live();
+    if (strcmp(extra, "kept") == 0) case_kept(path);
     if (strcmp(extra, "recreate") == 0) {
         const image old[2] = {g_img[0], g_img[1]};
-        g_img[0] = make_image(W, H, DRM_FORMAT_ARGB8888, 0);
-        g_img[1] = make_image(W, H, DRM_FORMAT_ARGB8888, 0);
+        image fresh[3];
+        int i;
+        for (i = 0; i < 3; i++) fresh[i] = make_image(W, H, DRM_FORMAT_ARGB8888, 0);
+        /* As a Vulkan driver makes a swapchain: every image tested, none drawn, the old picture up. The
+         * same again in the old format, where the copy's ring is the one on screen. */
+        for (i = 0; i < 6 && g_atomic; i++) {
+            g_img[0] = i < 3 ? make_image(W, H, DRM_FORMAT_XRGB8888, 0) : fresh[i - 3];
+            NEED(commit(0, DRM_MODE_ATOMIC_TEST_ONLY | DRM_MODE_ATOMIC_ALLOW_MODESET) == 0, "new image %d's test", i);
+            g_img[0] = old[0];
+            check(i < 3 ? "tested" : "tested-other-format", 0);
+        }
+        g_img[0] = fresh[0];
+        g_img[1] = fresh[1];
         draw(&g_img[0], 2);
         draw(&g_img[1], 1);
-        if (g_atomic) NEED(commit(0, DRM_MODE_ATOMIC_TEST_ONLY | DRM_MODE_ATOMIC_ALLOW_MODESET) == 0, "the new image's test");
         flip(0);
         drmModeRmFB(g_fd, old[0].fb);
         drmModeRmFB(g_fd, old[1].fb);

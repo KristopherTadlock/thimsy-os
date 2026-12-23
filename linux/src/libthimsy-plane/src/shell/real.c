@@ -115,13 +115,30 @@ drmModeCrtcPtr tp_real_get_crtc(int fd, uint32_t crtc_id) {
     return tp_real.drmModeGetCrtc ? tp_real.drmModeGetCrtc(fd, crtc_id) : NULL;
 }
 
+/* The caps last set, by the program or by the hook, for a kept game's next lease (tp_real_caps_again). */
+#define CAPS 8 /* DRM_CLIENT_CAP_STEREO_3D (1) to DRM_CLIENT_CAP_CURSOR_PLANE_HOTSPOT (6) */
+static uint64_t s_caps[CAPS];
+
 int tp_real_set_client_cap(int fd, uint64_t capability, uint64_t value) {
+    int r;
     tp_real_resolve();
     if (tp_real.drmSetClientCap == NULL) {
         errno = ENOSYS;
         return -1;
     }
-    return tp_real.drmSetClientCap(fd, capability, value);
+    r = tp_real.drmSetClientCap(fd, capability, value);
+    if (r == 0 && capability < CAPS) __atomic_store_n(&s_caps[capability], value, __ATOMIC_RELAXED);
+    return r;
+}
+
+int tp_real_caps_again(int fd) {
+    uint64_t c;
+    int ok = 1;
+    for (c = 0; c < CAPS; c++) {
+        const uint64_t v = __atomic_load_n(&s_caps[c], __ATOMIC_RELAXED);
+        if (v != 0 && tp_real.drmSetClientCap(fd, c, v) != 0) ok = 0;
+    }
+    return ok;
 }
 
 int tp_real_create_blob(int fd, const void* data, size_t size, uint32_t* id) {

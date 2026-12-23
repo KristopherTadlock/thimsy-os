@@ -1113,6 +1113,16 @@ void tp_menu_on_message_locked(const tp_msg* m, int* fds, int nfds, int64_t now)
             tp_menu_heartbeat(M, now);
             __atomic_store_n(&tp_g.live_rotation, m->degrees, __ATOMIC_RELEASE);
             if (tp_turn_live_locked(m->degrees, 0)) break; /* nor does the program turn anything then */
+            if (tp_g.turn_env_auto && !tp_turn_any()) {
+                /* A program the launch took for one of Thimsy's SDL's, whose own SDL turns nothing: no
+                 * registration said otherwise, and the hook's copy turns its frames, so the copy follows. */
+                tp_g.live_delta_rotation = 1;
+                tp_g.live_turn_delta = (tp_turn_clockwise(m->degrees) - tp_g.turn_env + 360) % 360;
+                tp_g.turn_frames = 0; /* log the copy's new angle once */
+                tp_log("live rotation: %d, by the copy (%d clockwise on top of the launch's %d)", m->degrees,
+                       tp_g.live_turn_delta, tp_g.turn_env);
+                break;
+            }
             tp_g.panel_rotation = tp_turn_clockwise(m->degrees);
             tp_log("live rotation: %d (%d clockwise for the shader)", m->degrees, tp_g.panel_rotation);
             break;
