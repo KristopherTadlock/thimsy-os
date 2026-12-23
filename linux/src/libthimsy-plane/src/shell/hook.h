@@ -207,11 +207,14 @@ typedef struct {
     uint64_t game_value; /* as the game gave it: a framebuffer or mode by its first id (retarget.c) */
 } tp_req_prop;
 
+#define TP_SCAN_OTHER_FBS 4
+
 /* What the atomic interposer read from a game's request (interpose.c): the primary plane's FB_ID
  * (plane 0 when the request sets none), the game's MODE_ID, the primary plane's rectangle the
  * request sets itself (bit i of req_rect: property i of plane_rect), whether it sets a fence
- * (IN_FENCE_FD or OUT_FENCE_PTR: a commit that must go when the game makes it, never held), and
- * whether it puts a frame on the game's plane of the menu's own CRTC. */
+ * (IN_FENCE_FD or OUT_FENCE_PTR) or a property blob (the game may destroy it once the call returns):
+ * a commit that must go when the game makes it, never held; the framebuffers it puts on other planes;
+ * and whether it puts a frame on the game's plane of the menu's own CRTC. */
 typedef struct {
     uint32_t plane, fb_prop, game_fb;
     uint32_t mode_crtc, mode_prop;
@@ -219,6 +222,8 @@ typedef struct {
     uint32_t req_rect_plane;
     unsigned req_rect;
     int fence;
+    uint32_t other_fb[TP_SCAN_OTHER_FBS];
+    int other_fbs;
     int menu_crtc;
 } tp_atomic_scan;
 
@@ -762,7 +767,8 @@ void tp_bfi_wait_after_hold(int fd);
 /* A game frame went through without being held while BFI is on (modeset: it set a mode, or turned the
  * CRTC off). A black made by the CRTC's colour is taken away here, since no such frame carries it. */
 void tp_bfi_passed_locked(int modeset);
-/* The game removed a framebuffer: a held frame on it is dropped (its event still sent). */
+/* The game removed a framebuffer: a held frame that shows it, on any plane, is dropped (its event still
+ * sent). */
 void tp_bfi_fb_removed_locked(uint32_t fb_id);
 /* The hook's thread, without the lock: waits for the next vblank on BFI's CRTC. Returns its time
  * (monotonic ns) with *seq, or -1 when the wait failed. */

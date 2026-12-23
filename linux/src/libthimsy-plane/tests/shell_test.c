@@ -190,6 +190,8 @@
  *   bfi_first_drop  the frame dropped at the game's first drmHandleEvent: its event waits for the vblank
  *   bfi_fence       an atomic game whose commits set OUT_FENCE_PTR: none is held (each fence is
  *                   written at the call), BFI stays off for the launch
+ *   bfi_blob        the same for one that sets a CTM blob of its own and destroys it after the commit
+ *   bfi_overlay_fb  a held frame whose second plane's framebuffer the game removes is not committed
  *
  * The game's own errors and teardowns:
  *   flip_busy       a shaded flip refused as busy is the game's answer, not tried again with its own
@@ -3610,7 +3612,7 @@ static void scenario_osk_overlay_gone(void) {
  * paces it to its own frame rate on top of that (0: as fast as its events come). */
 typedef struct {
     game g;
-    int atomic, bypass, fence;
+    int atomic, bypass, fence, blob;
     int64_t period_ns;
     int run; /* atomic */
     int park; /* atomic: it waits after its next flip, before it reads that flip's event */
@@ -3657,12 +3659,19 @@ static void* bfi_game_loop(void* arg) {
         int r;
         if (b->atomic) {
             int32_t out_fence = -2;
+            uint32_t blob = 0;
             drmModeAtomicReqPtr req = drmModeAtomicAlloc();
             drmModeAtomicAddProperty(req, PRIMARY, PROP_FB_ID, b->g.fbs[i & 1]);
             drmModeAtomicAddProperty(req, PRIMARY, PROP_CRTC_ID, CRTC);
             if (b->fence) drmModeAtomicAddProperty(req, CRTC, FK_PROP_OUT_FENCE_PTR, (uint64_t)(uintptr_t)&out_fence);
+            if (b->blob) {
+                const uint64_t m[9] = {0x80000000ull, 0, 0, 0, 0x80000000ull, 0, 0, 0, 0x80000000ull};
+                drmModeCreatePropertyBlob(b->g.fd, m, sizeof(m), &blob);
+                drmModeAtomicAddProperty(req, CRTC, FK_PROP_CTM, blob);
+            }
             r = drmModeAtomicCommit(b->g.fd, req, EVENT | DRM_MODE_ATOMIC_NONBLOCK, ud);
             drmModeAtomicFree(req);
+            if (blob != 0) drmModeDestroyPropertyBlob(b->g.fd, blob);
             if (b->fence && r == 0 && __atomic_load_n(&out_fence, __ATOMIC_ACQUIRE) != -1)
                 __atomic_add_fetch(&b->late_fences, 1, __ATOMIC_RELAXED);
         } else {
@@ -4491,6 +4500,70 @@ static void scenario_bfi_fence(void) {
     no_violations();
 }
 
+/* An atomic game that gives each frame a CTM of its own and destroys the blob at once, as the kernel
+ * allows: a commit made later would name a blob that is gone. */
+static void scenario_bfi_blob(void) {
+    bfi_game b;
+    write_settings("persist.gammaos.bfi.enable=true\npersist.gammaos.bfi.mode=layer\n");
+    dev_h700();
+    fk_crtc_colour(CRTC, 0);
+    bfi_game_start(&b, 1, 60000);
+    b.blob = 1;
+    b.period_ns = 16666667;
+    fk_strict_flips(1);
+    sleep_ms(50);
+    fk_log_clear();
+    bfi_run(&b);
+    sleep_ms(600);
+    bfi_stop(&b);
+    CHECK(bfi_count(&b.flips) >= 20, "the game runs: %d commits in 0.6 s", bfi_count(&b.flips));
+    CHECK(fk_log_count("refused") == 0, "no commit names a blob that is gone:\n%s", fk_log());
+    CHECK(fk_log_count("dumb") == 0 && fk_log_count("vblank") == 0, "BFI off for the launch:\n%s", fk_log());
+    bfi_events_ok(&b, "blob");
+    no_violations();
+}
+
+/* A held frame with a second plane (a video under the picture, say), whose framebuffer the game removes
+ * before the frame is shown. 10 Hz, right after a vblank: the frame is held for 0.1 s. */
+static void scenario_bfi_overlay_fb(void) {
+    bfi_game b;
+    drmModeAtomicReqPtr req;
+    drmVBlank v;
+    struct drm_mode_create_dumb cd;
+    uint32_t handles[4] = {0, 0, 0, 0}, pitches[4] = {0, 0, 0, 0}, offsets[4] = {0, 0, 0, 0}, fb = 0;
+    char text[32];
+    write_settings("persist.gammaos.bfi.enable=true\npersist.gammaos.bfi.mode=layer\npersist.gammaos.bfi.black_floor=0.1\n");
+    dev_h700();
+    bfi_game_start(&b, 1, 10000);
+    memset(&cd, 0, sizeof(cd));
+    cd.width = 640;
+    cd.height = 480;
+    cd.bpp = 32;
+    drmIoctl(b.g.fd, DRM_IOCTL_MODE_CREATE_DUMB, &cd);
+    handles[0] = cd.handle;
+    pitches[0] = cd.pitch;
+    CHECK(drmModeAddFB2(b.g.fd, 640, 480, DRM_FORMAT_XRGB8888, handles, pitches, offsets, &fb, 0) == 0, "its buffer");
+    sleep_ms(50);
+    fk_log_clear();
+    memset(&v, 0, sizeof(v));
+    v.request.type = DRM_VBLANK_RELATIVE;
+    v.request.sequence = 1;
+    CHECK(drmWaitVBlank(b.g.fd, &v) == 0, "a vblank");
+    req = drmModeAtomicAlloc();
+    drmModeAtomicAddProperty(req, PRIMARY, PROP_FB_ID, b.g.fbs[0]);
+    drmModeAtomicAddProperty(req, PRIMARY, PROP_CRTC_ID, CRTC);
+    drmModeAtomicAddProperty(req, 31, PROP_FB_ID, fb);
+    drmModeAtomicAddProperty(req, 31, PROP_CRTC_ID, CRTC);
+    CHECK(drmModeAtomicCommit(b.g.fd, req, EVENT | DRM_MODE_ATOMIC_NONBLOCK, (void*)(uintptr_t)1) == 0, "the frame");
+    drmModeAtomicFree(req);
+    drmModeRmFB(b.g.fd, fb);
+    sleep_ms(400);
+    snprintf(text, sizeof(text), "31.FB_ID=%u ", fb);
+    CHECK(log_find("atomic", 0, text, NULL) < 0 && fk_log_count("refused") == 0,
+          "the removed framebuffer is not committed:\n%s", fk_log());
+    no_violations();
+}
+
 /* One frame of the kept atomic game while the stage serves one `lease` request. */
 static int retarget_atomic_frame(game* g, stage_lease* st, int i) {
     pthread_t t;
@@ -4720,6 +4793,7 @@ static const scenario kScenarios[] = {
     {"bfi_bypass", scenario_bfi_bypass},       {"bfi_toggle", scenario_bfi_toggle},
     {"bfi_rescue_link", scenario_bfi_rescue_link}, {"bfi_banner", scenario_bfi_banner},
     {"bfi_fence", scenario_bfi_fence},
+    {"bfi_blob", scenario_bfi_blob},         {"bfi_overlay_fb", scenario_bfi_overlay_fb},
     {"bfi_ctm_stalled", scenario_bfi_ctm_stalled}, {"bfi_gamma_stalled", scenario_bfi_gamma_stalled},
     {"bfi_ctm_modeset", scenario_bfi_ctm_modeset}, {"bfi_ctm_legacy", scenario_bfi_ctm_legacy},
     {"bfi_ctm_reinit", scenario_bfi_ctm_reinit}, {"bfi_ctm_device", scenario_bfi_ctm_device},

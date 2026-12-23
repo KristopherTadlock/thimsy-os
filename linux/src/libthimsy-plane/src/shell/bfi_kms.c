@@ -945,10 +945,11 @@ int tp_bfi_hold_atomic_locked(int fd, drmModeAtomicReqPtr req, uint32_t flags, v
     if (scan->fence) {
         /* A fence the game sets is for this commit as it makes it: an IN_FENCE_FD it may close once
          * the call returns, an OUT_FENCE_PTR the kernel writes into the game's memory at the
-         * commit. A held copy would commit them later, so BFI stays off for this launch. */
+         * commit. So is a blob (a CTM or GAMMA_LUT of its own), which it may destroy at once, and
+         * the held copy would then be refused. BFI stays off for this launch. */
         tp_g.bfi.disabled_for_launch = 1;
         tp_g.bfi_active = 0;
-        tp_log("bfi: the game's commits carry fences (IN_FENCE_FD or OUT_FENCE_PTR): off for this launch");
+        tp_log("bfi: the game's commits carry fences or property blobs, which cannot wait: off for this launch");
         return 0;
     }
     crtc = plane_crtc_locked(fd, scan->plane);
@@ -1006,7 +1007,12 @@ void tp_bfi_passed_locked(int modeset) {
 }
 
 void tp_bfi_fb_removed_locked(uint32_t fb_id) {
-    if (tp_g.bfi_pending.kind == 0 || tp_g.bfi_pending.fb_id != fb_id) return;
+    const tp_bfi_frame* p = &tp_g.bfi_pending;
+    int i, used;
+    if (p->kind == 0) return;
+    used = p->fb_id == fb_id;
+    for (i = 0; i < p->scan.other_fbs; i++) used |= p->scan.other_fb[i] == fb_id;
+    if (!used) return;
     tp_bfi_drop_pending(&tp_g.bfi);
     drop_pending_locked();
 }

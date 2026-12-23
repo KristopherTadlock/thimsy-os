@@ -1757,6 +1757,7 @@ enum {
     PROP_OTHER,
     PROP_MODE_ID,
     PROP_FENCE, /* IN_FENCE_FD or OUT_FENCE_PTR: Black Frame Insertion never holds such a commit */
+    PROP_BLOB,  /* any other property that names a blob (CTM, GAMMA_LUT): nor one that sets it */
     PROP_RECT0  /* + 0..7: SRC_X ... CRTC_H */
 };
 
@@ -1794,6 +1795,8 @@ static int prop_kind(int fd, uint32_t prop_id) {
             int k;
             for (k = 0; k < 8; k++)
                 if (strcmp(p->name, kRectProps[k]) == 0) kind = PROP_RECT0 + k;
+            if (kind == PROP_OTHER && (p->flags & DRM_MODE_PROP_BLOB) && !(p->flags & DRM_MODE_PROP_IMMUTABLE))
+                kind = PROP_BLOB;
         }
         drmModeFreeProperty(p);
     }
@@ -1874,6 +1877,7 @@ TP_EXPORT int drmModeAtomicAddProperty(drmModeAtomicReqPtr req, uint32_t object_
          * plane does not fill the table with theirs (plane_is_primary is cached per plane, so this
          * is no ioctl per frame). */
         if (kind == PROP_FB_ID || kind == PROP_ROTATION || kind == PROP_MODE_ID || kind == PROP_FENCE ||
+            (kind == PROP_BLOB && value != 0) ||
             (kind >= PROP_RECT0 && plane_is_primary(tp_g.drm_fd, object_id))) {
             int i, slot = -1;
             for (i = 0; i < TP_REQ_MAX; i++) {
@@ -2160,10 +2164,22 @@ static int atomic_commit_once(int fd, drmModeAtomicReqPtr req, uint32_t flags, v
             sc.fence = 1;
             continue;
         }
+        if (kind == PROP_BLOB) {
+            if (e->value != 0) sc.fence = 1;
+            continue;
+        }
         if (kind == PROP_FB_ID && e->value != 0 &&
             (e->object_id == tp_g.mk.primary || e->object_id == tp_g.mk.game_plane))
             sc.menu_crtc = 1;
-        if (!plane_is_primary(fd, e->object_id)) continue;
+        if (!plane_is_primary(fd, e->object_id)) {
+            if (kind == PROP_FB_ID && e->value != 0) {
+                if (sc.other_fbs < TP_SCAN_OTHER_FBS)
+                    sc.other_fb[sc.other_fbs++] = (uint32_t)e->value;
+                else
+                    sc.fence = 1; /* more than are kept: not held, since one could go unnoticed */
+            }
+            continue;
+        }
         if (kind == PROP_FB_ID && e->value != 0) {
             sc.plane = e->object_id;
             sc.fb_prop = e->property_id;
