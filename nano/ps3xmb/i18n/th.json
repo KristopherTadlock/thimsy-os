@@ -3249,6 +3249,7 @@
  "The share settings could not be saved.": "บันทึกการตั้งค่าการแชร์ไม่ได้",
  "Another share already has this name.": "มีการแชร์อื่นใช้ชื่อนี้อยู่แล้ว",
  "Another share with this name is switched on. Rename one of them first.": "การแชร์อื่นที่ใช้ชื่อนี้เปิดอยู่ โปรดเปลี่ยนชื่ออันใดอันหนึ่งก่อน",
+ "Files on this share are still being copied or moved. Try again when that is done.": "ยังคงคัดลอกหรือย้ายไฟล์ในการแชร์นี้อยู่ โปรดลองอีกครั้งเมื่อเสร็จแล้ว",
  "The name is too long.": "ชื่อยาวเกินไป",
  "The server address is too long.": "ที่อยู่เซิร์ฟเวอร์ยาวเกินไป",
  "The path is too long.": "เส้นทางยาวเกินไป",

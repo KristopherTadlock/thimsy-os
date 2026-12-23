@@ -4783,6 +4783,7 @@ private:
     // feTick polls done and reaps. One op at a time (mFeOp non-null = busy).
     struct FeOp {
         std::atomic<bool> done{false}; std::atomic<bool> ok{false}; int kind = 0; std::string name;
+        std::string src, dst;   // what it reads and where it writes ("" = nowhere else), set before the worker starts
         // Extract / compress only: progress + Cancel shared with the worker, and the result text it
         // writes before setting done.
         nanoarc::Progress prog;
@@ -4846,6 +4847,7 @@ private:
     void nsOpenEditor(int slot, bool isNew);    // drill into one share
     void buildShareEditor(Ps3Level& out);       // the field rows for mNsEditSlot
     void nsEditField(int field);                // OSK / chooser / toggle for one field
+    bool nsRefusedInUse(const std::string& name);  // an edit would break a copy or a game on it: say so, true
     void nsSetType(int typeIdx);                // apply the type chooser result
     void nsToggleEnabled();                     // enable/disable the mount (validates first)
     void nsAddShare();                          // create a share in the first free slot

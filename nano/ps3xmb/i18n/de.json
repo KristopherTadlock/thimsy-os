@@ -3249,6 +3249,7 @@
  "The share settings could not be saved.": "Die Freigabeeinstellungen konnten nicht gespeichert werden.",
  "Another share already has this name.": "Eine andere Freigabe hat bereits diesen Namen.",
  "Another share with this name is switched on. Rename one of them first.": "Eine andere Freigabe mit diesem Namen ist eingeschaltet. Benennen Sie zuerst eine von beiden um.",
+ "Files on this share are still being copied or moved. Try again when that is done.": "Dateien auf dieser Freigabe werden noch kopiert oder verschoben. Versuchen Sie es erneut, wenn das abgeschlossen ist.",
  "The name is too long.": "Der Name ist zu lang.",
  "The server address is too long.": "Die Serveradresse ist zu lang.",
  "The path is too long.": "Der Pfad ist zu lang.",

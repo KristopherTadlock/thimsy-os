@@ -26,11 +26,14 @@
 #include <stdlib.h>
 #include <sys/stat.h>
 
+#include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <cutils/properties.h>
+#include <nanocompat/nanocompat.h>
 
 #include "NanoShareConfig.h"
 #include "compat_test_util.h"
@@ -167,6 +170,105 @@ TEST_F(SharesTest, LengthLimits) {
     c.domain.clear();
     c.path = std::string(kMaxPropValue + 1, 'p');
     EXPECT_EQ(shareTooLong(c), "The path is too long.");
+}
+
+// What makes a connected share reconnect: every field but its name and whether it is on.
+TEST(ShareConfigText, WhatChangesAConnection) {
+    EXPECT_FALSE(connectionChanged(nas(), nas()));
+    const std::vector<std::function<void(ShareConfig&)>> edits = {
+        [](ShareConfig& c) { c.type = ShareType::kNfs; },
+        [](ShareConfig& c) { c.host = "192.168.1.11"; },
+        [](ShareConfig& c) { c.port = 4455; },
+        [](ShareConfig& c) { c.path = "music"; },
+        [](ShareConfig& c) { c.user = "guest"; },
+        [](ShareConfig& c) { c.password = "new"; },
+        [](ShareConfig& c) { c.domain = "WORK"; },
+        [](ShareConfig& c) { c.readOnly = !c.readOnly; },
+        [](ShareConfig& c) { c.useTls = !c.useTls; },
+        [](ShareConfig& c) { c.allowSelfSigned = !c.allowSelfSigned; },
+    };
+    for (size_t i = 0; i < edits.size(); i++) {
+        ShareConfig c = nas();
+        edits[i](c);
+        EXPECT_TRUE(connectionChanged(nas(), c)) << i;
+    }
+    ShareConfig c = nas();
+    c.name = "Media";
+    c.enabled = true;
+    EXPECT_FALSE(connectionChanged(nas(), c));
+}
+
+// A switched-on share is off while its new keys are written, so what mounts it never reads the new
+// server with the old password: enabled 0 comes before every other key, enabled 1 after them.
+TEST_F(SharesTest, AnEditOfASwitchedOnShareSwitchesItOffAndOnAroundTheKeys) {
+    ASSERT_TRUE(saveShare(nas()));
+    setShareEnabled(1, true);
+    ShareConfig before;
+    ASSERT_TRUE(loadShare(1, &before));
+    ShareConfig after = before;
+    after.host = "192.168.1.11";
+    after.password = "new";
+    std::vector<std::string> writes;
+    const int id = nanocompat::addPropertyObserver(
+            "persist.gammaos.share.1.", [&writes](std::string_view key, std::string_view value) {
+                writes.push_back(std::string(key) + "=" + std::string(value));
+            });
+    const bool ok = saveShareEdit(before, after);
+    nanocompat::removePropertyObserver(id);
+    EXPECT_TRUE(ok);
+    ASSERT_GE(writes.size(), 4u);
+    EXPECT_EQ(writes.front(), "persist.gammaos.share.1.enabled=0");
+    EXPECT_EQ(writes.back(), "persist.gammaos.share.1.enabled=1");
+    for (size_t i = 1; i + 1 < writes.size(); i++) {
+        EXPECT_EQ(writes[i].find("persist.gammaos.share.1.enabled"), std::string::npos) << writes[i];
+    }
+    EXPECT_EQ(prop("persist.gammaos.share.1.host"), "192.168.1.11");
+    EXPECT_EQ(prop("persist.gammaos.share.1.pass"), "6e6577");
+}
+
+TEST_F(SharesTest, AnEditThatNeedsNoReconnectLeavesTheSwitchAlone) {
+    ASSERT_TRUE(saveShare(nas()));
+    ShareConfig before;
+    ASSERT_TRUE(loadShare(1, &before));
+    ShareConfig after = before;
+    after.host = "192.168.1.11";
+    EXPECT_TRUE(saveShareEdit(before, after));   // a share that is off stays off
+    EXPECT_EQ(prop("persist.gammaos.share.1.host"), "192.168.1.11");
+    EXPECT_EQ(prop("persist.gammaos.share.1.enabled"), "<unset>");
+    // Switched on and saved with nothing changed: it is not taken down.
+    setShareEnabled(1, true);
+    ASSERT_TRUE(loadShare(1, &before));
+    int switched = 0;
+    const int id = nanocompat::addPropertyObserver(
+            "persist.gammaos.share.1.enabled", [&switched](std::string_view, std::string_view) { switched++; });
+    const bool ok = saveShareEdit(before, before);
+    nanocompat::removePropertyObserver(id);
+    EXPECT_TRUE(ok);
+    EXPECT_EQ(switched, 0);
+    after.slot = 2;
+    EXPECT_FALSE(saveShareEdit(before, after));   // two shares are no edit
+}
+
+TEST_F(SharesTest, AnEditThatCannotConnect) {
+    ASSERT_TRUE(saveShare(nas()));
+    setShareEnabled(1, true);
+    ShareConfig before;
+    ASSERT_TRUE(loadShare(1, &before));
+    // Too long: refused with the connection untouched.
+    ShareConfig after = before;
+    after.password = std::string(46, 'p');
+    EXPECT_FALSE(saveShareEdit(before, after));
+    EXPECT_EQ(prop("persist.gammaos.share.1.pass"), "70772c31");
+    EXPECT_EQ(prop("persist.gammaos.share.1.enabled"), "1");
+    // Incomplete: saved, and off until the user completes it and switches it on.
+    after = before;
+    after.host.clear();
+    EXPECT_TRUE(saveShareEdit(before, after));
+    ShareConfig stored;
+    ASSERT_TRUE(loadShare(1, &stored));
+    EXPECT_EQ(stored.host, "");
+    EXPECT_FALSE(stored.enabled);
+    EXPECT_EQ(shareProblem(stored), "Enter the server address");
 }
 
 TEST(ShareConfigText, ProblemsAndMountInfo) {

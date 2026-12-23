@@ -3249,6 +3249,7 @@
  "The share settings could not be saved.": "共有の設定を保存できませんでした。",
  "Another share already has this name.": "この名前の共有は既にあります。",
  "Another share with this name is switched on. Rename one of them first.": "同じ名前の別の共有がオンになっています。先にどちらかの名前を変更してください。",
+ "Files on this share are still being copied or moved. Try again when that is done.": "この共有のファイルをまだコピーまたは移動しています。完了してからもう一度お試しください。",
  "The name is too long.": "名前が長すぎます。",
  "The server address is too long.": "サーバーアドレスが長すぎます。",
  "The path is too long.": "パスが長すぎます。",

@@ -3249,6 +3249,7 @@
  "The share settings could not be saved.": "Δεν ήταν δυνατή η αποθήκευση των ρυθμίσεων κοινής χρήσης.",
  "Another share already has this name.": "Ένας άλλος κοινόχρηστος φάκελος έχει ήδη αυτό το όνομα.",
  "Another share with this name is switched on. Rename one of them first.": "Ένας άλλος κοινόχρηστος φάκελος με αυτό το όνομα είναι ενεργοποιημένος. Μετονομάστε πρώτα έναν από τους δύο.",
+ "Files on this share are still being copied or moved. Try again when that is done.": "Αρχεία σε αυτόν τον κοινόχρηστο φάκελο αντιγράφονται ή μετακινούνται ακόμη. Δοκιμάστε ξανά όταν ολοκληρωθεί.",
  "The name is too long.": "Το όνομα είναι πολύ μεγάλο.",
  "The server address is too long.": "Η διεύθυνση διακομιστή είναι πολύ μεγάλη.",
  "The path is too long.": "Η διαδρομή είναι πολύ μεγάλη.",

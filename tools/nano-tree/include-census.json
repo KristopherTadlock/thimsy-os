@@ -1695,10 +1695,12 @@
   },
   "NanoMenuShares.cpp": {
    "includes": [
+    "nano:NanoAppFiles.h",
     "nano:NanoI18n.h",
     "nano:NanoMenu.h",
     "nano:NanoPlatform.h",
     "nano:NanoShareConfig.h",
+    "shim:compat/include/cutils/properties.h",
     "shim:compat/include/utils/Log.h"
    ]
   },
@@ -5214,7 +5216,8 @@
     "missing:compat_test_util.h",
     "nano:NanoShareConfig.h",
     "nano:platform/seams/ShareSecrets.h",
-    "shim:compat/include/cutils/properties.h"
+    "shim:compat/include/cutils/properties.h",
+    "shim:compat/include/nanocompat/nanocompat.h"
    ]
   },
   "platform/linux/tests/shellgate_test.cpp": {

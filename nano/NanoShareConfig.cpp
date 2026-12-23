@@ -135,9 +135,29 @@ bool saveShare(const ShareConfig& cfg) {
     ok &= setShareProp(cfg.slot, "ro", cfg.readOnly ? "1" : "0");
     ok &= setShareProp(cfg.slot, "tls", cfg.useTls ? "1" : "0");
     ok &= setShareProp(cfg.slot, "insecure", cfg.allowSelfSigned ? "1" : "0");
-    // enabled is written by setShareEnabled, which is also what starts and stops the mount, so a
-    // plain edit of an already-running share does not silently restart it under the user.
+    // enabled is written by setShareEnabled, which is also what starts and stops the mount;
+    // saveShareEdit is the one that restarts a share for an edit.
     return ok;
+}
+
+bool connectionChanged(const ShareConfig& a, const ShareConfig& b) {
+    return a.type != b.type || a.host != b.host || a.port != b.port || a.path != b.path ||
+           a.user != b.user || a.password != b.password || a.domain != b.domain ||
+           a.readOnly != b.readOnly || a.useTls != b.useTls ||
+           a.allowSelfSigned != b.allowSelfSigned;
+}
+
+bool saveShareEdit(const ShareConfig& before, const ShareConfig& after) {
+    if (before.slot != after.slot) return false;
+    if (!before.enabled || !connectionChanged(before, after)) return saveShare(after);
+    if (!shareTooLong(after).empty()) return false;   // refused before the connection is touched
+    setShareEnabled(after.slot, false);
+    if (!saveShare(after)) {
+        if (saveShare(before)) setShareEnabled(before.slot, true);
+        return false;
+    }
+    if (shareProblem(after).empty()) setShareEnabled(after.slot, true);
+    return true;
 }
 
 void setShareEnabled(int slot, bool enabled) {

@@ -3249,6 +3249,7 @@
  "The share settings could not be saved.": "Impossibile salvare le impostazioni della condivisione.",
  "Another share already has this name.": "Un'altra condivisione ha già questo nome.",
  "Another share with this name is switched on. Rename one of them first.": "Un'altra condivisione con questo nome è attiva. Rinomina prima una delle due.",
+ "Files on this share are still being copied or moved. Try again when that is done.": "Alcuni file di questa condivisione sono ancora in fase di copia o spostamento. Riprova al termine dell'operazione.",
  "The name is too long.": "Il nome è troppo lungo.",
  "The server address is too long.": "L'indirizzo del server è troppo lungo.",
  "The path is too long.": "Il percorso è troppo lungo.",

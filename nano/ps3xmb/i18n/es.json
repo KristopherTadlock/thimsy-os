@@ -3249,6 +3249,7 @@
  "The share settings could not be saved.": "No se pudo guardar la configuración del recurso compartido.",
  "Another share already has this name.": "Otro recurso compartido ya tiene este nombre.",
  "Another share with this name is switched on. Rename one of them first.": "Otro recurso compartido con este nombre está activado. Cambia primero el nombre de uno de ellos.",
+ "Files on this share are still being copied or moved. Try again when that is done.": "Todavía se están copiando o moviendo archivos en este recurso compartido. Inténtalo de nuevo cuando termine.",
  "The name is too long.": "El nombre es demasiado largo.",
  "The server address is too long.": "La dirección del servidor es demasiado larga.",
  "The path is too long.": "La ruta es demasiado larga.",

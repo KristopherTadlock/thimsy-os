@@ -3249,6 +3249,7 @@
  "The share settings could not be saved.": "Не удалось сохранить настройки общего ресурса.",
  "Another share already has this name.": "Другой общий ресурс уже имеет это имя.",
  "Another share with this name is switched on. Rename one of them first.": "Другой общий ресурс с этим именем включён. Сначала переименуйте один из них.",
+ "Files on this share are still being copied or moved. Try again when that is done.": "Файлы на этом общем ресурсе ещё копируются или перемещаются. Повторите попытку, когда это завершится.",
  "The name is too long.": "Слишком длинное имя.",
  "The server address is too long.": "Слишком длинный адрес сервера.",
  "The path is too long.": "Слишком длинный путь.",

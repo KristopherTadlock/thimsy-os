@@ -26,10 +26,12 @@
 #define LOG_TAG "GammaOSNano"
 
 #include "NanoMenu.h"
+#include "NanoAppFiles.h"  // sdLexical, sdUnder: whether a path is on a share
 #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
 #include "NanoPlatform.h"  // nanoplat::get().has(): which protocols this platform mounts
 #include "NanoShareConfig.h"
 
+#include <cutils/properties.h>
 #include <stdio.h>
 #include <stdlib.h>   // atoi, for the port field
 #include <string.h>
@@ -153,11 +155,13 @@ void NanoMenu::buildSharesList(Ps3Level& out) {
                   (c.path.empty() ? std::string() : "/" + c.path);
         // Distinguish "the user turned this off" from "it is on but not connected": the second is
         // a problem to look at, the first is not.
-        // A failed attempt is reported by its label ("Sign-in refused"); the editor explains it.
+        // A failed attempt is reported by its label ("Sign-in refused"); the editor explains it. Asked
+        // before the mount: an error is cleared once a share mounts, so a mount beside one is the dead
+        // one of the connection before an edit.
         const ShareError err = nanoshare::shareError(c.slot);
         if (!c.enabled)                                       it.value = "Off";
-        else if (nanoshare::isShareMounted(c.name))    it.value = "Connected";
         else if (err != ShareError::kNone)                    it.value = nanoshare::shareErrorLabel(err);
+        else if (nanoshare::isShareMounted(c.name))    it.value = "Connected";
         else                                                  it.value = "Connecting...";
         it.iconTex = nicon; it.nmapTex = nmap;
         it.iconR = it.iconG = it.iconB = 1.0f;
@@ -291,16 +295,17 @@ void NanoMenu::buildShareEditor(Ps3Level& out) {
     // noticing an empty folder later.
     { Ps3Item it; it.kind = PS3_NS_FIELD; it.a = NSF_STATUS; it.label = "Status";
       if (!c.enabled) it.value = "Not connected";
-      else if (nanoshare::isShareMounted(c.name)) {
+      else if (const ShareError e = nanoshare::shareError(c.slot);
+               e != ShareError::kNone) {
+          // The daemon's last attempt failed and init will try again; say why it failed. Before the
+          // mount, as in the list.
+          it.value = nanoshare::shareErrorLabel(e);
+          it.desc = nanoshare::shareErrorHint(e, c.type);
+      } else if (nanoshare::isShareMounted(c.name)) {
           it.value = "Connected";
           char b[320];
           snprintf(b, sizeof(b), trDyn("Available at %s"), nanoshare::shareMountPoint(c.name).c_str());
           it.desc = b;
-      } else if (const ShareError e = nanoshare::shareError(c.slot);
-                 e != ShareError::kNone) {
-          // The daemon's last attempt failed and init will try again; say why it failed.
-          it.value = nanoshare::shareErrorLabel(e);
-          it.desc = nanoshare::shareErrorHint(e, c.type);
       } else {
           it.value = "Connecting...";
           it.desc = "If this does not change, check the server address and sign-in details.";
@@ -434,10 +439,10 @@ void NanoMenu::nsSetType(int typeIdx) {
     // themselves change shape (NFS drops the credentials), so reset the port to "default" rather
     // than leaving 445 on an FTP share.
     c.port = 0;
-    nanoshare::saveShare(c);
-    // Changing the protocol of a live mount would leave it serving the old one until something
-    // restarted it, so take it down and let the user turn it back on when the details are right.
+    // The other fields were typed for the old protocol, so it does not reconnect by itself as other
+    // edits do: take it down first, and let the user turn it back on when the details are right.
     if (c.enabled) nanoshare::setShareEnabled(c.slot, false);
+    nanoshare::saveShare(c);
     nsRefreshStackLevels();
 }
 
@@ -467,9 +472,38 @@ void NanoMenu::nsRemoveShare() {
     nsRefreshStackLevels();
 }
 
+// An edit of a connected share reconnects it, which ends what is being read and written there: a copy
+// would go on on another server or fail half way, and a game would lose its files (Android) or find
+// another server's (Linux). So while one of them uses the share the edit is refused, with the reason.
+// Nano's own copies and the game it started are what it knows of. True when it was refused.
+bool NanoMenu::nsRefusedInUse(const std::string& name) {
+    if (!nanoshare::isShareMounted(name)) return false;
+    const std::string root = nanoshare::shareMountPoint(name);
+    const std::vector<std::string> names{name};
+    auto onIt = [&](const std::string& p) { return !p.empty() && sdUnder(sdLexical(p, names), root); };
+    if (mFeOp && !mFeOp->done.load(std::memory_order_acquire) && (onIt(mFeOp->src) || onIt(mFeOp->dst))) {
+        feInfoDialog("Network Shares", trDyn("Files on this share are still being copied or moved. Try again when that is done."));
+        return true;
+    }
+    // A game over which this menu is up, or one kept running behind the home.
+    char left[PROPERTY_VALUE_MAX] = {};
+    property_get("sys.gammaos.nano.left_pkg", left, "");
+    if ((left[0] != '\0' || property_get_bool("sys.gammaos.nano.app_launched", false)) &&
+        onIt(overlayLaunchedRomPath())) {
+        feInfoDialog("Network Shares", trDyn("Close the game first."));
+        return true;
+    }
+    return false;
+}
+
 void NanoMenu::nsEditField(int field) {
     ShareConfig cur;
     if (!nanoshare::loadShare(mNsEditSlot, &cur)) return;
+    // Asked before the keyboard opens, so nothing is typed for nothing, and again when it is saved.
+    const bool reconnects = field == NSF_HOST || field == NSF_PORT || field == NSF_PATH ||
+                            field == NSF_USER || field == NSF_PASS || field == NSF_DOMAIN ||
+                            field == NSF_TLS || field == NSF_SELFSIGNED || field == NSF_READONLY;
+    if (reconnects && cur.enabled && nsRefusedInUse(cur.name)) return;
 
     switch (field) {
         case NSF_ENABLED:  nsToggleEnabled(); return;
@@ -482,13 +516,8 @@ void NanoMenu::nsEditField(int field) {
             if (field == NSF_TLS)             c.useTls = !c.useTls;
             else if (field == NSF_SELFSIGNED) c.allowSelfSigned = !c.allowSelfSigned;
             else                              c.readOnly = !c.readOnly;
-            nanoshare::saveShare(c);
-            // These flags are applied when the connection is made, so a running share has to be
-            // restarted to pick the change up. Do that only when it is actually up.
-            if (c.enabled && nanoshare::isShareMounted(c.name)) {
-                nanoshare::setShareEnabled(c.slot, false);
-                nanoshare::setShareEnabled(c.slot, true);
-            }
+            if (!nanoshare::saveShareEdit(cur, c))
+                feInfoDialog(trDyn("Cannot Save"), trDyn("The share settings could not be saved."));
             nsRefreshStackLevels();
             return;
         }
@@ -568,6 +597,7 @@ void NanoMenu::nsEditField(int field) {
             c = ShareConfig();
             c.slot = slot;
         }
+        const ShareConfig before = c;
         switch (field) {
             case NSF_NAME: {
                 std::string v = val;
@@ -606,7 +636,9 @@ void NanoMenu::nsEditField(int field) {
         // A property silently drops a value over 91 bytes, so say so instead of losing the edit.
         const std::string tooLong = nanoshare::shareTooLong(c);
         if (!tooLong.empty()) { cannotSave(tooLong.c_str()); return; }
-        if (!nanoshare::saveShare(c)) cannotSave("The share settings could not be saved.");
+        // A switched-on share reconnects with the new settings at once.
+        if (before.enabled && nanoshare::connectionChanged(before, c) && nsRefusedInUse(before.name)) return;
+        if (!nanoshare::saveShareEdit(before, c)) cannotSave("The share settings could not be saved.");
         nsRefreshStackLevels();
     });
     mOskPasswordMode = masked; mOskPlaintext = !masked;

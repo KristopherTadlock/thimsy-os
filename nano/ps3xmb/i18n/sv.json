@@ -3249,6 +3249,7 @@
  "The share settings could not be saved.": "Det gick inte att spara inställningarna för delningen.",
  "Another share already has this name.": "En annan resurs har redan det här namnet.",
  "Another share with this name is switched on. Rename one of them first.": "En annan resurs med det här namnet är på. Byt namn på en av dem först.",
+ "Files on this share are still being copied or moved. Try again when that is done.": "Filer på den här delningen kopieras eller flyttas fortfarande. Försök igen när det är klart.",
  "The name is too long.": "Namnet är för långt.",
  "The server address is too long.": "Serveradressen är för lång.",
  "The path is too long.": "Sökvägen är för lång.",

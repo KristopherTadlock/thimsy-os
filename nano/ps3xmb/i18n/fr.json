@@ -3249,6 +3249,7 @@
  "The share settings could not be saved.": "Impossible d'enregistrer les paramètres du partage.",
  "Another share already has this name.": "Un autre partage porte déjà ce nom.",
  "Another share with this name is switched on. Rename one of them first.": "Un autre partage portant ce nom est activé. Renommez d'abord l'un des deux.",
+ "Files on this share are still being copied or moved. Try again when that is done.": "Des fichiers de ce partage sont encore en cours de copie ou de déplacement. Réessayez une fois l'opération terminée.",
  "The name is too long.": "Le nom est trop long.",
  "The server address is too long.": "L'adresse du serveur est trop longue.",
  "The path is too long.": "Le chemin est trop long.",
