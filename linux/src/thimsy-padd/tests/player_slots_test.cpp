@@ -110,6 +110,27 @@ TEST(PlayerSlots, APlayerSharedByTwoPadsIsOnePad) {
     EXPECT_TRUE(b.host.devices.count(2));
 }
 
+// Sticks rest a little off the middle: the pad of the two that moved last has the player's stick.
+TEST(PlayerSlots, APlayerSharedByTwoPadsHasTheStickMovedLast) {
+    Bench b(kMergeOff);
+    Pad x = xpad("1"), y = xpad("2");
+    y.abs[ABS_X] = 800;  // it lies there
+    b.plug(&x);
+    b.plug(&y);
+    b.app("retro");
+    b.assign(&y, 2);
+    b.event(&x, EV_ABS, ABS_X, 20000);
+    EXPECT_EQ(b.host.axes[2][ABS_X], 20000);
+    b.event(&y, EV_ABS, ABS_X, 740);
+    EXPECT_EQ(b.host.axes[2][ABS_X], 20000);
+    b.event(&y, EV_ABS, ABS_X, -30000);
+    EXPECT_EQ(b.host.axes[2][ABS_X], -30000);
+    b.event(&x, EV_ABS, ABS_X, 19900);  // held, a hand's tremble
+    EXPECT_EQ(b.host.axes[2][ABS_X], -30000);
+    b.event(&y, EV_ABS, ABS_X, 800);  // let go: the other one is still pushed
+    EXPECT_EQ(b.host.axes[2][ABS_X], 19900);
+}
+
 // ---- pads that come, go and move with a button held ----
 
 TEST(PlayerSlots, APadThatMovesLetsGoWhereItWasAndIsNoPressWhereItGoes) {
@@ -262,6 +283,137 @@ TEST(PlayerSlots, AParkedAppKeepsItsPlayersDevices) {
     b.set(pp::kLaunchParkedKey, "1:other");  // closed from the App Drawer
     b.wait(6000);
     EXPECT_FALSE(b.host.devices.count(2));
+}
+
+// Behind the app that is played, a parked one still has its players' devices open.
+TEST(PlayerSlots, AnotherLaunchLeavesAParkedAppItsDevices) {
+    Bench b(kMergeOff);
+    Pad x = btPad("aa:01");
+    b.plug(&x);
+    b.app("joey");
+    EXPECT_EQ(b.host.devices, (std::set<int>{2, 3, 4}));
+    b.app("");
+    b.set(pp::kLaunchParkedKey, "1:joey");
+    b.app("retro");
+    EXPECT_EQ(b.router->session(), "retro");
+    EXPECT_EQ(b.host.devices, (std::set<int>{2, 3, 4}));
+    EXPECT_EQ(b.slotsLine(2), "live");
+    EXPECT_EQ(b.slotsLine(4), "idle");
+    b.unplug(&x);  // it sleeps during the other game
+    b.wait(60000);
+    b.app("");
+    b.wait(6000);
+    EXPECT_EQ(b.router->session(), "");
+    EXPECT_EQ(b.host.devices, (std::set<int>{2, 3, 4}));
+    // It comes back: off the list first, its keys a moment later.
+    b.set(pp::kLaunchParkedKey, "");
+    b.wait(1000);
+    b.app("joey");
+    EXPECT_EQ(b.slotsLine(2), "standby");
+    b.plug(&x);
+    b.press(&x, BTN_SOUTH);
+    EXPECT_TRUE(b.holds(2, BTN_SOUTH));
+    b.release(&x, BTN_SOUTH);
+    EXPECT_EQ(b.host.created, (std::map<int, int>{{2, 1}, {3, 1}, {4, 1}}));
+    EXPECT_TRUE(b.host.destroyed.empty());
+    b.app("");
+    b.wait(6000);
+    EXPECT_EQ(b.host.devices, std::set<int>{2});  // the pad's
+}
+
+TEST(PlayerSlots, AParkedAppThatIsClosedLetsItsDevicesGo) {
+    Bench b;
+    b.app("joey");
+    b.app("");
+    b.set(pp::kLaunchParkedKey, "1:joey");
+    b.app("retro");
+    b.set(pp::kLaunchParkedKey, "");  // from the App Drawer, over the game
+    EXPECT_TRUE(b.host.devices.empty());
+    EXPECT_EQ(b.router->session(), "retro");
+    // On the home it may be on its way back, so it has the same moment as a launch that ends.
+    b.app("joey");
+    b.app("");
+    b.set(pp::kLaunchParkedKey, "2:joey");
+    b.app("retro");
+    b.app("");
+    b.wait(6000);
+    b.set(pp::kLaunchParkedKey, "");
+    b.wait(4999);
+    EXPECT_EQ(b.host.devices, (std::set<int>{2, 3, 4}));
+    b.wait(1);
+    EXPECT_TRUE(b.host.devices.empty());
+    EXPECT_EQ(b.router->nextDeadlineNs(), -1);
+}
+
+// The session writes a launch's keys one by one (Launch.cpp's setGameKeys), and padd may wake between any two.
+TEST(PlayerSlots, HalfWrittenLaunchKeysAreNoOtherApp) {
+    Bench b;
+    b.app("joey");
+    b.app("");
+    b.set(pp::kLaunchParkedKey, "1:joey");
+    b.wait(60000);
+    b.set(pp::kLaunchParkedKey, "");
+    b.set(pp::kGameDefinitionKey, "yaba");  // its definition's id, which could be any row's name
+    EXPECT_EQ(b.router->session(), "joey");
+    b.set(pp::kGamePackageKey, "joey");
+    b.set(pp::kStagePidKey, "77");
+    b.set(pp::kGamePidKey, "78");
+    EXPECT_EQ(b.router->session(), "joey");
+    // Another game under the same stage: the definition first again.
+    b.set(pp::kGameDefinitionKey, "solo");
+    EXPECT_EQ(b.router->session(), "joey");
+    // Cleared as it ends, all of it between two of padd's reads: no launch, not one without a name.
+    b.host.beforeRead = [&b](const std::string& key) {
+        if (key != pp::kGamePackageKey) return;
+        for (const char* k : {pp::kStagePidKey, pp::kGamePidKey, pp::kGameDefinitionKey, pp::kGamePackageKey}) {
+            b.host.store[k] = "";
+        }
+    };
+    b.set(pp::kSwapKey, "1");
+    b.host.beforeRead = nullptr;
+    EXPECT_EQ(b.router->session(), "joey");
+    EXPECT_TRUE(b.host.destroyed.empty());
+    EXPECT_EQ(b.host.created, (std::map<int, int>{{2, 1}, {3, 1}, {4, 1}}));
+    b.set(pp::kSwapKey, "0");
+    b.wait(6000);
+    EXPECT_EQ(b.router->session(), "");
+    // A launch that has no package goes by its definition, once it runs.
+    b.set(pp::kGameDefinitionKey, "yaba");
+    EXPECT_EQ(b.router->session(), "");
+    b.set(pp::kStagePidKey, "79");
+    EXPECT_EQ(b.router->session(), "yaba");
+    EXPECT_EQ(b.router->gate().appLimit, 2);
+}
+
+// Nano announces the next app while the game it leaves is still in front (the Quick Menu's switch).
+TEST(PlayerSlots, AnAnnouncedAppsDevicesStayUntilItComes) {
+    Bench b(kMergeOff);
+    Pad x = btPad("aa:01"), y = btPad("aa:02");
+    b.plug(&x);
+    b.plug(&y);
+    b.app("retro");
+    b.unplug(&x);  // player 2 is idle
+    b.set(pp::kSessionKey, "1;joey");
+    EXPECT_EQ(b.router->session(), "joey");
+    EXPECT_EQ(parsed(b.host.slots).sessionSeq, 1);
+    EXPECT_EQ(b.host.devices, (std::set<int>{2, 3, 4}));
+    b.set(pp::kSwapKey, "1");  // any key read again
+    EXPECT_EQ(b.router->session(), "joey");
+    EXPECT_FALSE(b.host.get(std::string(pp::kPlayerKeyPrefix) + "4").empty());
+    // The switch is refused: the game still played keeps its idle player.
+    b.set(pp::kSessionKey, "2;");
+    EXPECT_EQ(b.router->session(), "retro");
+    EXPECT_EQ(b.host.devices, (std::set<int>{2, 3}));
+    EXPECT_EQ(b.router->life(2), ps::SlotLife::Idle);
+    // And once it goes through.
+    b.set(pp::kSessionKey, "3;joey");
+    b.app("");
+    b.app("joey");
+    b.wait(6000);
+    EXPECT_EQ(b.router->session(), "joey");
+    EXPECT_EQ(b.host.devices, (std::set<int>{2, 3, 4}));
+    EXPECT_EQ(b.host.created[2], 1);
+    EXPECT_EQ(b.host.destroyed.count(2), 0u);
 }
 
 TEST(PlayerSlots, StandbyDevicesAreThereBeforeTheAppLooks) {
@@ -465,6 +617,31 @@ TEST(PlayerSlots, NoOtherPlayerReachesTheHotkeysOrTheMouse) {
     EXPECT_FALSE(b.router->intercept());
     // The buttons themselves are the game's: Select from View too.
     EXPECT_GE(b.host.at("p2 BTN_SELECT 1"), 0);
+}
+
+// Mouse Mode's combo is of buttons somebody holds: not one whose pad went with it.
+TEST(PlayerSlots, APadThatGoesTakesItsHalfOfTheMouseComboWithIt) {
+    Bench b;
+    Pad x = xpad("1");
+    b.plug(&x);  // merged
+    b.app("retro");
+    b.press(&x, BTN_SELECT);
+    b.unplug(&x);
+    b.own(b.buttons, EV_KEY, BTN_TR, 1);
+    b.wait(4000);
+    EXPECT_NE(b.host.get(pp::kMouseActiveKey), "1");
+    // Moved to another player it is not player 1's either.
+    b.own(b.buttons, EV_KEY, BTN_TR, 0);
+    b.plug(&x);
+    b.press(&x, BTN_SELECT);
+    b.assign(&x, 3);
+    b.own(b.buttons, EV_KEY, BTN_TR, 1);
+    b.wait(4000);
+    EXPECT_NE(b.host.get(pp::kMouseActiveKey), "1");
+    // Both held on the handheld itself: the combo.
+    b.own(b.buttons, EV_KEY, BTN_SELECT, 1);
+    b.wait(2000);
+    EXPECT_EQ(b.host.get(pp::kMouseActiveKey), "1");
 }
 
 TEST(PlayerSlots, TheSettingsReachEveryPlayerButTheCombos) {
@@ -915,6 +1092,27 @@ TEST(PlayerSlots, TheLightsShowThePlayerAndAreAskedOnce) {
     b.assign(&y, 6);
     EXPECT_EQ(b.host.lit[y.id], 6);
     EXPECT_EQ(b.host.lightCalls, 3);
+}
+
+// The daemon's scans place what they find together (gather, settled): a new node of a controller that has its
+// number shows it, whatever the kernel lit it with.
+TEST(PlayerSlots, ANewNodeOfAControllerShowsItsNumber) {
+    Bench b(kMergeOff);
+    Pad x = btPad("aa:01");
+    b.plug(&x);
+    Pad cable = btPad("aa:01");
+    cable.info.bus = BUS_USB;
+    cable.info.phys = "usb-xhci-hcd.0.auto-1/input0";
+    cable.info.usbInterface = 0;
+    b.router->gather();
+    b.plug(&cable);
+    b.router->settled(b.ms * kNsPerMs);
+    EXPECT_EQ(b.router->handleOf(cable.id), b.router->handleOf(x.id));
+    EXPECT_EQ(b.host.lit, (std::map<int, int>{{x.id, 2}, {cable.id, 2}}));
+    EXPECT_EQ(b.host.lightCalls, 2);
+    b.router->gather();  // a scan with nothing new
+    b.router->settled(b.ms * kNsPerMs);
+    EXPECT_EQ(b.host.lightCalls, 2);
 }
 
 // ---- a device or a file that cannot be made ----

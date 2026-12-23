@@ -29,7 +29,7 @@
 // the pad, each as one more source after device.json's (attachMember gives its index). Their buttons,
 // sticks, triggers and hats go to Thimsy Gamepad's by position (mergedRoutes), so a game sees one pad
 // driven by all of them: a button is down while any of them holds it, and an axis follows the one that is
-// off its rest (the last to have joined, where two are). Each member's face buttons carry its own tag and
+// off its rest (the last to have moved it, where two are: core/PadSlots.h's axisWins). Each member's face buttons carry its own tag and
 // the built-in pad's carry its own, as gammapad's slots tag each source. Because uinput cannot add
 // capabilities later, merge room makes the pad declare the standard set from the start (computeLayout):
 // every gamepad button, both sticks, the hat and FF_RUMBLE.
@@ -269,6 +269,8 @@ class Merger {
         AxisMap map;
         AxisRange range;
         std::optional<int32_t> raw;
+        int32_t from = 0;    // its output when it last counted as moved (rest before that)
+        uint64_t moved = 0;  // when that was, in moves_; 0: not since its pad came
     };
     using Input = std::pair<int, uint16_t>;  // source, code
 
@@ -307,6 +309,8 @@ class Merger {
     void emitTo(const std::vector<int32_t>& target, const std::vector<int>* tags, bool tap,
                 std::vector<OutEvent>* out);
     void rebuildAxisRoutes();
+    int32_t axisOut(const Axis& a) const;    // a.raw in the output's range, calibrated
+    void moveAxis(Axis* a, int32_t raw);
     bool validSource(int source) const { return source >= 0 && source < sourceCount_; }
     void suppressHeld();
     // The gate over the ABS_Z/ABS_RZ outputs, fed from a raw desired() state; and its block
@@ -330,6 +334,8 @@ class Merger {
     std::map<Input, std::vector<Target>> buttonRoutes_;
     std::vector<Axis> axes_;
     std::map<std::pair<int, uint16_t>, std::vector<size_t>> axisRoutes_;  // (source, ABS_) -> axes_
+    std::map<size_t, std::vector<size_t>> outputs_;  // slot -> the axes_ that drive it
+    uint64_t moves_ = 0;
     int passSource_ = -1;  // the kernel-joypad source when passing through
     bool mergeRoom_ = false;
     int sourceCount_ = 0;  // device.json's sources, plus the members' places

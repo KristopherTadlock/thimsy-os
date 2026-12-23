@@ -10,6 +10,7 @@
 #include <linux/input.h>
 
 #include <algorithm>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -96,6 +97,7 @@ class SlotsHost : public padd::RouterHost {
     std::map<int, int> lit;                   // pad id -> the player its LEDs show
     int lightCalls = 0;
     int reads = 0;                            // store reads
+    std::function<void(const std::string&)> beforeRead;  // another process writing between two of padd's reads
     std::string slots, boot = "boot-1", table;
     bool saves = true;                        // the slots file can be written
     bool motorsPlay = true;
@@ -179,6 +181,7 @@ class SlotsHost : public padd::RouterHost {
     }
     std::string get(const std::string& key) override {
         ++reads;
+        if (beforeRead) beforeRead(key);
         auto it = store.find(key);
         return it == store.end() ? std::string() : it->second;
     }

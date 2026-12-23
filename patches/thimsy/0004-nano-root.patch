@@ -14417,12 +14417,13 @@ index 00000000000..6f37898a82f
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoProvisionFile.cpp b/frameworks/base/cmds/gammaos-nano/NanoProvisionFile.cpp
 new file mode 100644
-index 00000000000..a68fc12799a
+index 00000000000..f2135582bf8
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoProvisionFile.cpp
-@@ -0,0 +1,1380 @@
+@@ -0,0 +1,1389 @@
 +#include "NanoProvisionFile.h"
 +
++#include <ctype.h>
 +#include <errno.h>
 +#include <fcntl.h>
 +#include <stdio.h>
@@ -14838,6 +14839,14 @@ index 00000000000..a68fc12799a
 +    return true;
 +}
 +
++// "hhhh:hhhh <name>", a pad by its USB ids and name (kPadIdsDefault).
++static bool namesPadByIds(const std::string& v) {
++    if (v.size() < 11 || v[4] != ':' || v[9] != ' ') return false;
++    for (size_t i = 0; i < 9; ++i)
++        if (i != 4 && !isxdigit((unsigned char)v[i])) return false;
++    return true;
++}
++
 +// The decision for one key of a "onceIfDefault" rule (player bindings,
 +// padmerge56 section 15): recorded either way, written only where the key
 +// is missing, empty, or still one of the rule's listed defaults for it, so
@@ -14863,7 +14872,7 @@ index 00000000000..a68fc12799a
 +            const std::string dv = valueText(d);
 +            // XML values are compared as they sit in the file (escaped) and
 +            // as the rule lists them (raw): either spelling is the default.
-+            if (cur == dv || cur == xmlEscape(dv)) {
++            if (cur == dv || cur == xmlEscape(dv) || (dv == kPadIdsDefault && namesPadByIds(cur))) {
 +                *out = want;
 +                return true;
 +            }
@@ -15803,10 +15812,10 @@ index 00000000000..a68fc12799a
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoProvisionFile.h b/frameworks/base/cmds/gammaos-nano/NanoProvisionFile.h
 new file mode 100644
-index 00000000000..60c16b335a4
+index 00000000000..74684768c45
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoProvisionFile.h
-@@ -0,0 +1,143 @@
+@@ -0,0 +1,147 @@
 +// Provisioning an emulator's settings file: the rule formats Nano writes into another program's
 +// settings (ini, retroarch_cfg, flycast_mapping, xml_prefs, melonds_mapper), and the safe way to
 +// open, read and replace such a file. The hotkey profiles' "provision" rules (NanoHotkeys.cpp) and
@@ -15909,6 +15918,10 @@ index 00000000000..60c16b335a4
 +// A missing file never clears a record (at boot app data and storage may not be mounted yet).
 +// "onceIfDefault" (player_slots_plan.md section 15): as "once", but written only where the key is
 +// missing, empty or still one of the rule's "defaults" for it; the user's value is recorded and kept.
++// A default of kPadIdsDefault stands for every "vid:pid name" (RetroArch's reserved devices as Thimsy's own
++// Linux launcher wrote them at each start before the players had devices of their own): a value that names
++// one physical pad, which no game sees any more. A name alone is the user's and stays.
++constexpr const char* kPadIdsDefault = "<vid:pid name>";
 +bool provisionFile(const std::string& path, const njson::Value& rule, const RuleState& st);
 +
 +// Whether every ${...} of a rule's path is one Nano knows (${sdcard}, ${azahar}, ${flycast},

@@ -523,6 +523,40 @@ TEST(MergeRoom, TheMergedStickWinsOffRest) {
     EXPECT_EQ(feed(m, x, {{EV_ABS, ABS_X, 0}}), (Strings{"pad ABS_X 32767", "pad SYN_REPORT 0"}));
 }
 
+// Real sticks do not rest at 0. A pad that lies on the table, its stick a little off the middle and trembling,
+// never takes the stick from the one played on; the one moved last has it (player_slots_plan.md 7.4).
+TEST(MergeRoom, AnIdlePadsStickNeverTakesTheBuiltInOne) {
+    Merger m(spec(), caps(), true);
+    SourceCaps xbox = xpadCaps(), sense = xpadCaps();
+    xbox.abs[ABS_X] = range(-32768, 32767);
+    sense.abs[ABS_X] = range(0, 255);
+    const int x = m.attachMember(xbox, 2), y = m.attachMember(sense, 2);
+    feed(m, x, {{EV_ABS, ABS_X, 800}});
+    feed(m, y, {{EV_ABS, ABS_X, 125}});
+    EXPECT_EQ(feed(m, kSticks, {{EV_ABS, ABS_X, 4000}}), (Strings{"pad ABS_X 32767", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(feed(m, x, {{EV_ABS, ABS_X, 760}}), Strings{});
+    EXPECT_EQ(feed(m, y, {{EV_ABS, ABS_X, 126}}), Strings{});
+    EXPECT_EQ(feed(m, kSticks, {{EV_ABS, ABS_X, 0}}), (Strings{"pad ABS_X -32768", "pad SYN_REPORT 0"}));
+    // Back in the middle it is at rest, not where an idle pad rests.
+    EXPECT_EQ(feed(m, kSticks, {{EV_ABS, ABS_X, 2000}}), (Strings{"pad ABS_X 0", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(feed(m, x, {{EV_ABS, ABS_X, 820}}), Strings{});
+    // Picked up, the pad has it; let go a little off the middle, the built-in stick held since then does.
+    EXPECT_EQ(feed(m, x, {{EV_ABS, ABS_X, 32767}}), (Strings{"pad ABS_X 32767", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(feed(m, kSticks, {{EV_ABS, ABS_X, 0}}), (Strings{"pad ABS_X -32768", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(feed(m, x, {{EV_ABS, ABS_X, 800}}), Strings{});
+}
+
+// The same for the triggers, whose rest is one end of their travel.
+TEST(MergeRoom, AnIdlePadsTriggerNeverTakesTheBuiltInOne) {
+    Merger m(spec(), caps(), true);
+    const int x = m.attachMember(xpadCaps(), 2);
+    feed(m, x, {{EV_ABS, ABS_Z, 3}});
+    EXPECT_EQ(feed(m, kSticks, {{EV_ABS, ABS_Z, 1100}}), (Strings{"pad ABS_Z 255", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(feed(m, x, {{EV_ABS, ABS_Z, 4}}), Strings{});
+    EXPECT_EQ(feed(m, x, {{EV_ABS, ABS_Z, 200}}), (Strings{"pad ABS_Z 200", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(feed(m, x, {{EV_ABS, ABS_Z, 3}}), (Strings{"pad ABS_Z 255", "pad SYN_REPORT 0"}));
+}
+
 // OA-76 Q10: a merged pad reaches Thimsy Gamepad by position through its code family. xpad's X (the
 // left button, 307) is BTN_WEST there, its Y (308) BTN_NORTH; the Xbox One S pad's first Bluetooth
 // firmware's X (306) BTN_WEST, Y (307) BTN_NORTH, LB (308) BTN_TL, RB (309) BTN_TR, View (310)

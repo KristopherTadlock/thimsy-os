@@ -115,17 +115,23 @@ struct SettingNode {
 @ADDED_FIELDS@
 };
 
-// readSettingValue, kProp branch: the shipped Merge block, then the plain property read.
-std::string readSettingValue(SettingSource src, const std::string& key, const std::string& def) {
-    if (key.empty()) return def;
-    if (src != SettingSource::kProp) return def;
-    {
-@MERGE_BLOCK@
+// The platform's settings, as far as readSettingValue reaches them: the property store, only for kProp.
+struct FakeSettings {
+    std::string read(SettingSource src, const std::string& key, const std::string& def) const {
+        if (src != SettingSource::kProp || key.empty()) return def;
         char buf[PROPERTY_VALUE_MAX] = {};
         property_get(key.c_str(), buf, def.c_str());
         return buf;
     }
-}
+};
+namespace nanoplat {
+struct FakePlatform { FakeSettings* settings; };
+inline FakePlatform get() { static FakeSettings settings; return {&settings}; }
+}  // namespace nanoplat
+inline SettingSource platformSource(SettingSource src) { return src; }
+
+// readSettingValue as shipped.
+@READ_SETTING@
 
 static const char* const kSettingsExtPadsId = "gp_ext_pads";
 
@@ -663,9 +669,9 @@ class SettingsTreeExtPads(unittest.TestCase):
         enum = between(self.header, "    kExtPad,", "kExtPadSet,", True)
         enum = enum[:enum.index("kExtPadSet,") + len("kExtPadSet,")]
         fields = between(self.header, "    bool ownValue = false;", "int lightId = -1;")
-        merge = between(self.tree, "        if (key == padmerge::kMergeKey) {", "\n        }\n")
+        read = function_text(self.tree, "std::string readSettingValue(SettingSource src, const std::string& key,\n")
         text = HARNESS.replace("@ADDED_ENUM@", enum).replace("@ADDED_FIELDS@", fields)
-        text = text.replace("@MERGE_BLOCK@", merge).replace("@FUNCS@", "\n".join(funcs))
+        text = text.replace("@READ_SETTING@", read).replace("@FUNCS@", "\n".join(funcs))
         return text
 
     def test_sliced_pieces_are_the_shipped_ones(self):

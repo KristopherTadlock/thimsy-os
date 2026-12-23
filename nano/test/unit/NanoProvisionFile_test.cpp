@@ -367,6 +367,27 @@ TEST(ProvisionFilePlayers, OnceIfDefaultKeepsTheUsersValue) {
     EXPECT_EQ("b = \"5\"\n", slurp(cfg));
 }
 
+// RetroArch ports an older Linux launcher reserved for one physical pad ("vid:pid name") go to the player's
+// device; a name the user wrote, and one that only looks like ids, stay; without the token so does the pad.
+TEST(ProvisionFilePlayers, APadByItsIdsIsAnOldDefault) {
+    nanotest::TempDir dir("provision");
+    const std::string sc = dir / "owned.json", cfg = dir / "retroarch.cfg";
+    const std::string old =
+        "a = \"045e:028e Microsoft X-Box 360 pad\"\nb = \"2DC8:6006 8BitDo\"\nc = \"My pad\"\n"
+        "d = \"045e:028e\"\ne = \"045g:028e Pad\"\nf = \"045e:028e Pad\"\n";
+    spit(cfg, old);
+    const njson::Value r = rule(R"({"format": "retroarch_cfg", "mode": "onceIfDefault",
+        "defaults": {"a": ["", "<vid:pid name>"], "b": ["<vid:pid name>"], "c": ["<vid:pid name>"], "d": ["<vid:pid name>"],
+                     "e": ["<vid:pid name>"], "f": [""]},
+        "values": {"a": "Thimsy Gamepad", "b": "Thimsy Player 2", "c": "x", "d": "x", "e": "x", "f": "x"}})");
+    EXPECT_TRUE(prov::provisionFile(cfg, r, withSidecar(sc)));
+    EXPECT_EQ("a = \"Thimsy Gamepad\"\nb = \"Thimsy Player 2\"\nc = \"My pad\"\n"
+              "d = \"045e:028e\"\ne = \"045g:028e Pad\"\nf = \"045e:028e Pad\"\n", slurp(cfg));
+    spit(cfg, old);   // recorded: one chosen in RetroArch's own menu later stays
+    EXPECT_TRUE(prov::provisionFile(cfg, r, withSidecar(sc)));
+    EXPECT_EQ(old, slurp(cfg));
+}
+
 // A whole ini section: made with its file, not over a section the user bound, and each section on its own.
 TEST(ProvisionFilePlayers, IniSectionOnce) {
     nanotest::TempDir dir("provision");

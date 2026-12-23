@@ -5,7 +5,7 @@
 // docs/linux/DECISIONS.md OA-85). Everything below the line that says so is copied word for word from
 // Android's frameworks/native/services/gammapad/PadSlots.h (patches/thimsy/0013-frameworks-native.patch),
 // whose tests are gammapad's PadSlots_test.cpp: the players.txt grammar, when players 2 to 16 may send
-// (decideGate), which devices exist (SlotLifecycle), a controller's key and the nodes that belong to it,
+// (decideGate), which devices exist (SlotLifecycle), which of several pads has an axis (axisWins), a controller's key and the nodes that belong to it,
 // Nano's commands and the reports back, the Vibrate rule and the slots file. padd uses it as it is, so
 // Linux decides as Android does. Do not edit it here: change gammapad's and copy the piece again;
 // tests/unit/test_padd_slots_parity.py compares the two and names the piece that differs.
@@ -280,6 +280,22 @@ class SlotLifecycle {
     std::string mSession;
     int mStandby = 0;
 };
+
+// §7.4 axes: where several members drive one axis, the one that moved it last wins, among those off their
+// rest while there is one. An axis has moved once it is more than 1/16 of its travel from where it last
+// counted: sticks do not rest at exactly 0 and they tremble, so a controller lying on the table would
+// otherwise take the stick from the one being played, with every event it sends.
+inline constexpr int kAxisMovePart = 16;
+inline bool axisPast(int value, int from, int travel) {
+    return std::abs(value - from) > travel / kAxisMovePart;
+}
+// Whether a member with `value`, which moved at `moved` (0: never), goes before the best one so far.
+inline bool axisWins(int value, uint64_t moved, int bestValue, uint64_t bestMoved, int travel) {
+    const bool off = axisPast(value, 0, travel);
+    if (off != axisPast(bestValue, 0, travel)) return off;
+    if (moved != bestMoved) return moved > bestMoved;
+    return value != 0;
+}
 
 // ---- §5.4 controller key and §5.9 companion matching ----
 inline std::string usbPathPrefix(const std::string& phys) {

@@ -100,6 +100,10 @@ struct RuleState {
 // A missing file never clears a record (at boot app data and storage may not be mounted yet).
 // "onceIfDefault" (player_slots_plan.md section 15): as "once", but written only where the key is
 // missing, empty or still one of the rule's "defaults" for it; the user's value is recorded and kept.
+// A default of kPadIdsDefault stands for every "vid:pid name" (RetroArch's reserved devices as Thimsy's own
+// Linux launcher wrote them at each start before the players had devices of their own): a value that names
+// one physical pad, which no game sees any more. A name alone is the user's and stays.
+constexpr const char* kPadIdsDefault = "<vid:pid name>";
 bool provisionFile(const std::string& path, const njson::Value& rule, const RuleState& st);
 
 // Whether every ${...} of a rule's path is one Nano knows (${sdcard}, ${azahar}, ${flycast},

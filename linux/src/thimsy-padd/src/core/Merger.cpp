@@ -10,6 +10,8 @@
 #include <climits>
 #include <iterator>
 
+#include "core/PadSlots.h"
+
 namespace padd {
 namespace {
 
@@ -245,7 +247,30 @@ Merger::~Merger() = default;
 
 void Merger::rebuildAxisRoutes() {
     axisRoutes_.clear();
-    for (size_t i = 0; i < axes_.size(); ++i) axisRoutes_[{axes_[i].map.source, axes_[i].map.code}].push_back(i);
+    outputs_.clear();
+    for (size_t i = 0; i < axes_.size(); ++i) {
+        axisRoutes_[{axes_[i].map.source, axes_[i].map.code}].push_back(i);
+        auto it = slotIndex_.find({EV_ABS, axes_[i].map.to});
+        if (it != slotIndex_.end()) outputs_[it->second].push_back(i);
+    }
+}
+
+int32_t Merger::axisOut(const Axis& a) const {
+    int32_t out = a.map.trigger ? scaleTrigger(a.range, *a.raw) : scaleStick(a.range, *a.raw);
+    // The user calibration (cal_axis<N>): the built-in sticks only, and not while the wizard runs.
+    if (!userCal_.empty() && !a.map.trigger && !calibrating_ && a.map.source < specSources()) {
+        auto c = userCal_.find(a.map.to);
+        if (c != userCal_.end()) out = android::padxform::applyUserCal(c->second, out);
+    }
+    return out;
+}
+
+void Merger::moveAxis(Axis* a, int32_t raw) {
+    a->raw = raw;
+    const int32_t out = axisOut(*a);
+    if (!android::padslots::axisPast(out, a->from, a->map.trigger ? kTriggerMax : kStickMax)) return;
+    a->from = out;
+    a->moved = ++moves_;
 }
 
 std::vector<int32_t> Merger::neutral() const {
@@ -284,7 +309,7 @@ void Merger::apply(const SourceEvent& ev) {
     } else if (ev.type == EV_ABS) {
         auto it = axisRoutes_.find({ev.source, ev.code});
         if (it != axisRoutes_.end()) {
-            for (size_t i : it->second) axes_[i].raw = ev.value;
+            for (size_t i : it->second) moveAxis(&axes_[i], ev.value);
         }
         if (ev.source == passSource_ && (ev.code == ABS_HAT0X || ev.code == ABS_HAT0Y) &&
             slotIndex_.count({EV_ABS, ev.code})) {
@@ -356,21 +381,24 @@ std::vector<int32_t> Merger::desired(std::vector<int>* tags) const {
     }
     set(EV_ABS, ABS_HAT0X, hx);
     set(EV_ABS, ABS_HAT0Y, hy);
-    // Axes in their order: the built-in pad's (device.json's) come first, then the members' as they
-    // joined, so where several drive the same output the last one off its rest wins, and a member at rest
-    // never holds back another's stick.
-    for (const Axis& a : axes_) {
-        if (!a.raw) continue;
-        int32_t out = a.map.trigger ? scaleTrigger(a.range, *a.raw) : scaleStick(a.range, *a.raw);
-        // The user calibration (cal_axis<N>): the built-in sticks only, and not while the wizard runs.
-        if (!userCal_.empty() && !a.map.trigger && !calibrating_ && a.map.source < specSources()) {
-            auto c = userCal_.find(a.map.to);
-            if (c != userCal_.end()) out = android::padxform::applyUserCal(c->second, out);
+    // Where several pads drive one output, the one moved last wins, among those off their rest while there is
+    // one (axisWins, gammapad's rule: player_slots_plan.md 7.4): a pad let go never holds back another's
+    // stick, and one that lies idle, its stick resting a little off the middle, never takes it.
+    for (const auto& o : outputs_) {
+        const Axis* best = nullptr;
+        int32_t bestOut = 0;
+        for (size_t i : o.second) {
+            const Axis& a = axes_[i];
+            if (!a.raw) continue;
+            const int32_t out = axisOut(a);
+            if (best && !android::padslots::axisWins(out, a.moved, bestOut, best->moved,
+                                                     a.map.trigger ? kTriggerMax : kStickMax)) {
+                continue;
+            }
+            best = &a;
+            bestOut = out;
         }
-        auto it = slotIndex_.find({EV_ABS, a.map.to});
-        if (it == slotIndex_.end()) continue;
-        if (a.map.source >= specSources() && out == slots_[it->second].neutral) continue;
-        v[it->second] = out;
+        if (best) v[o.first] = bestOut;
     }
     for (size_t k = 0; k < members_.size(); ++k) {
         for (const auto& t : members_[k].triggerAxes) {
@@ -645,7 +673,10 @@ void Merger::dropSource(int source, std::vector<OutEvent>* out, std::set<uint16_
         }
     }
     for (Axis& a : axes_) {
-        if (a.map.source == source) a.raw.reset();
+        if (a.map.source != source) continue;
+        a.raw.reset();
+        a.from = 0;
+        a.moved = 0;
     }
     if (source == passSource_) passHat_.clear();
     if (Member* m = memberAt(source)) {

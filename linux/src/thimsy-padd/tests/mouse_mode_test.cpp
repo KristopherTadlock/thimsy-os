@@ -255,6 +255,23 @@ TEST(MouseMode, TheComboHeldTwoSeconds) {
     EXPECT_FALSE(m.takeToggle(7000 * kMs));
 }
 
+// A pad that goes with a button of the combo held lets nobody finish it with the other button.
+TEST(MouseMode, AComboKeyWhosePadWentIsNotHeld) {
+    MouseMode m;
+    m.configure(twoSticks(), true);
+    m.comboKeys({{BTN_SELECT, true}}, true, 0);
+    m.keysGone({BTN_SELECT, BTN_SOUTH});
+    m.comboKeys({{BTN_TR, true}}, true, 100 * kMs);
+    EXPECT_EQ(m.nextDeadlineNs(), -1);
+    EXPECT_FALSE(m.takeToggle(9000 * kMs));
+    m.comboKeys({{BTN_SELECT, true}}, true, 10000 * kMs);  // both held now
+    m.keysGone({BTN_SOUTH});
+    EXPECT_EQ(m.nextDeadlineNs(), 12000 * kMs);
+    m.keysGone({BTN_SELECT, BTN_TR});
+    EXPECT_EQ(m.nextDeadlineNs(), -1);
+    EXPECT_FALSE(m.takeToggle(20000 * kMs));
+}
+
 // ---- in the Router ----
 
 namespace {

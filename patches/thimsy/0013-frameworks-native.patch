@@ -12342,7 +12342,7 @@ index 22c715c..c0f0e75 100644
      std::unordered_map<int, VirtualEffect> mEffects;
  };
 diff --git a/frameworks/native/services/gammapad/GamepadManager.cpp b/frameworks/native/services/gammapad/GamepadManager.cpp
-index 77d0b8b..89ad65e 100644
+index 77d0b8b..537442a 100644
 --- a/frameworks/native/services/gammapad/GamepadManager.cpp
 +++ b/frameworks/native/services/gammapad/GamepadManager.cpp
 @@ -1,6 +1,9 @@
@@ -13184,11 +13184,11 @@ index 77d0b8b..89ad65e 100644
 +        }
 +        LOG(INFO) << "slots56: the Xbox 360 identity (device_pid 0x02fd) is retired";
 +        ok = SetProperty("persist.gammaos.gamepad.device_pid", "") && ok;
-+    }
-+    if (!ok || !SetProperty(kMarker, "1")) {
-+        LOG(WARNING) << "slots56 migration could not be stored; trying again next start";
      }
 -    buttons.insert(mPerAppActionKeyCodes.begin(), mPerAppActionKeyCodes.end());
++    if (!ok || !SetProperty(kMarker, "1")) {
++        LOG(WARNING) << "slots56 migration could not be stored; trying again next start";
++    }
 +}
  
 -    // Remove blacklisted buttons from virtual pad
@@ -13362,7 +13362,7 @@ index 77d0b8b..89ad65e 100644
  }
  
  void GamepadManager::releaseAllDevices() {
-@@ -1012,21 +1298,84 @@ void GamepadManager::releaseAllDevices() {
+@@ -1012,21 +1298,88 @@ void GamepadManager::releaseAllDevices() {
  void GamepadManager::handleInputEvent(int fd) {
      struct input_event ev;
  
@@ -13449,13 +13449,17 @@ index 77d0b8b..89ad65e 100644
 +    // mGateSynth is filled by slot 1's gate only.
 +    auto routeGateSynth = [&]() {
 +        if (mGateSynth.empty()) return;
-+        for (const auto& synth : mGateSynth) routeExtra(synth);
++        for (const auto& synth : mGateSynth) {
++            // The gate's value is the device's, whichever members hold the trigger.
++            if (synth.type == EV_ABS) mAxisOwners[1].forget(synth.code);
++            routeExtra(synth);
++        }
 +        mGateSynth.clear();
 +    };
  
      while (true) {
          ssize_t n = read(fd, &ev, sizeof(ev));
-@@ -1037,8 +1386,8 @@ void GamepadManager::handleInputEvent(int fd) {
+@@ -1037,8 +1390,8 @@ void GamepadManager::handleInputEvent(int fd) {
                  // Save path for deferred rescan — a replacement device may
                  // already exist but its inotify IN_CREATE was discarded
                  // because this fd was still in mDevices at the time.
@@ -13466,7 +13470,7 @@ index 77d0b8b..89ad65e 100644
                  releaseDevice(fd);
                  mPendingRescanPaths.push_back(std::move(path));
                  return;
-@@ -1047,63 +1396,129 @@ void GamepadManager::handleInputEvent(int fd) {
+@@ -1047,63 +1400,131 @@ void GamepadManager::handleInputEvent(int fd) {
          }
          if (n != sizeof(ev)) break;
  
@@ -13576,6 +13580,8 @@ index 77d0b8b..89ad65e 100644
 +        } else if (ev.value == 1 && !mSlotOut[1].markSent(ev.code)) {
 +            return;  // already down
 +        }
++    } else if (ev.type == EV_ABS) {
++        mAxisOwners[1].forget(ev.code);
 +    }
 +    mVirtualGamepad->writeEvent(ev);
  }
@@ -13616,7 +13622,7 @@ index 77d0b8b..89ad65e 100644
  void GamepadManager::handleInotifyEvent() {
      char buf[4096] __attribute__((aligned(__alignof__(struct inotify_event))));
      ssize_t len = read(mInotifyFd, buf, sizeof(buf));
-@@ -1128,11 +1543,17 @@ void GamepadManager::handleInotifyEvent() {
+@@ -1128,11 +1549,17 @@ void GamepadManager::handleInotifyEvent() {
                          break;
                      }
                  }
@@ -13635,7 +13641,7 @@ index 77d0b8b..89ad65e 100644
                      }
                  } else if (trackedHidden) {
                      // We hid this path (unlinked the source node) yet a fresh
-@@ -1154,8 +1575,10 @@ void GamepadManager::handleInotifyEvent() {
+@@ -1154,8 +1581,10 @@ void GamepadManager::handleInotifyEvent() {
                  // ignore.
              } else if (event->mask & IN_DELETE) {
                  // Find and release by path, but skip if we intentionally hid this node
@@ -13646,7 +13652,7 @@ index 77d0b8b..89ad65e 100644
                          if (!dev.nodeHidden) {
                              releaseDevice(fd);
                              needRebuild = true;
-@@ -1163,6 +1586,7 @@ void GamepadManager::handleInotifyEvent() {
+@@ -1163,6 +1592,7 @@ void GamepadManager::handleInotifyEvent() {
                          break;
                      }
                  }
@@ -13654,7 +13660,7 @@ index 77d0b8b..89ad65e 100644
              }
          }
  
-@@ -1189,6 +1613,9 @@ void GamepadManager::handleInotifyEvent() {
+@@ -1189,6 +1619,9 @@ void GamepadManager::handleInotifyEvent() {
  void GamepadManager::handleUinputEvent() {
      struct input_event ev;
  
@@ -13664,7 +13670,7 @@ index 77d0b8b..89ad65e 100644
      while (true) {
          ssize_t n = read(mVirtualGamepad->fd(), &ev, sizeof(ev));
          if (n < 0) {
-@@ -1199,14 +1626,14 @@ void GamepadManager::handleUinputEvent() {
+@@ -1199,14 +1632,14 @@ void GamepadManager::handleUinputEvent() {
          if (n != sizeof(ev)) break;
  
          if (ev.type == EV_UINPUT) {
@@ -13681,7 +13687,7 @@ index 77d0b8b..89ad65e 100644
              mForceFeedback->handlePlayStop(ev, mDevices);
          }
      }
-@@ -1230,9 +1657,22 @@ void GamepadManager::checkConfigChange() {
+@@ -1230,9 +1663,22 @@ void GamepadManager::checkConfigChange() {
  
          if (needFullReload) {
              LOG(INFO) << "Full config reload (devices + virtual pad)";
@@ -13704,7 +13710,7 @@ index 77d0b8b..89ad65e 100644
  
              if (!mDevices.empty()) {
                  rebuildGlobalMaps();
-@@ -1244,13 +1684,22 @@ void GamepadManager::checkConfigChange() {
+@@ -1244,13 +1690,22 @@ void GamepadManager::checkConfigChange() {
                      LOG(INFO) << "Code change detected, recreating virtual device";
                      recreateVirtualGamepad(reqButtons, reqAxes);
                  }
@@ -13727,7 +13733,7 @@ index 77d0b8b..89ad65e 100644
          }
  
          // Add/recreate/tear-down the companion keyboard to match the (possibly
-@@ -1277,6 +1726,7 @@ void GamepadManager::checkForegroundApp() {
+@@ -1277,6 +1732,7 @@ void GamepadManager::checkForegroundApp() {
      // profile for the new foreground package on top of the global config.
      loadPerAppProfiles();
      applyPerAppProfile(fgPkg);
@@ -13735,7 +13741,7 @@ index 77d0b8b..89ad65e 100644
  
      // A per-app key-emit action target may need advertising on the keyboard.
      refreshVirtualKeyboard();
-@@ -1295,6 +1745,7 @@ void GamepadManager::loadPerAppProfiles() {
+@@ -1295,6 +1751,7 @@ void GamepadManager::loadPerAppProfiles() {
      mPerAppComboCodes.clear();
      mPerAppActionKeyCodes.clear();
      mPerAppActionKbCodes.clear();
@@ -13743,7 +13749,7 @@ index 77d0b8b..89ad65e 100644
  
      int paCount = GetIntProperty("persist.gammaos.gamepad.pa_count", 0);
      for (int i = 0; i < paCount && i < 20; i++) {
-@@ -1334,6 +1785,20 @@ void GamepadManager::loadPerAppProfiles() {
+@@ -1334,6 +1791,20 @@ void GamepadManager::loadPerAppProfiles() {
  
          mPerAppProfiles[pkg] = profile;
  
@@ -13764,7 +13770,7 @@ index 77d0b8b..89ad65e 100644
          // Collect combo emit codes for virtual device creation
          if (!profile.comboMap.empty()) {
              std::istringstream ss(profile.comboMap);
-@@ -1428,11 +1893,13 @@ void GamepadManager::executeAction(int type, const std::string& arg) {
+@@ -1428,11 +1899,13 @@ void GamepadManager::executeAction(int type, const std::string& arg) {
              if (code <= 0) return;
              if (isGamepadButton(code)) {
                  if (mVirtualGamepad && mVirtualGamepad->isValid()) {
@@ -13783,7 +13789,7 @@ index 77d0b8b..89ad65e 100644
                  }
              } else if (mVirtualKeyboard && mVirtualKeyboard->isValid()) {
                  mVirtualKeyboard->tapKey(code);
-@@ -1522,45 +1989,26 @@ void GamepadManager::refreshVirtualKeyboard() {
+@@ -1522,45 +1995,26 @@ void GamepadManager::refreshVirtualKeyboard() {
      }
  }
  
@@ -13845,7 +13851,7 @@ index 77d0b8b..89ad65e 100644
  }
  
  bool GamepadManager::recreateVirtualGamepad(const std::set<int>& buttons,
-@@ -1572,10 +2020,13 @@ bool GamepadManager::recreateVirtualGamepad(const std::set<int>& buttons,
+@@ -1572,10 +2026,13 @@ bool GamepadManager::recreateVirtualGamepad(const std::set<int>& buttons,
      mVirtualGamepad->destroy();
  
      // Create new virtual device with updated codes
@@ -13859,7 +13865,7 @@ index 77d0b8b..89ad65e 100644
  
      // Re-add to epoll
      struct epoll_event ev = {};
-@@ -1588,6 +2039,7 @@ bool GamepadManager::recreateVirtualGamepad(const std::set<int>& buttons,
+@@ -1588,6 +2045,7 @@ bool GamepadManager::recreateVirtualGamepad(const std::set<int>& buttons,
  
      LOG(INFO) << "Virtual gamepad recreated with " << buttons.size()
                << " buttons and " << axes.size() << " axes";
@@ -13867,7 +13873,7 @@ index 77d0b8b..89ad65e 100644
      return true;
  }
  
-@@ -1715,4 +2167,1286 @@ void GamepadManager::recoverHiddenNodes() {
+@@ -1715,4 +2173,1291 @@ void GamepadManager::recoverHiddenNodes() {
      unlink(HIDDEN_NODES_FILE);
  }
  
@@ -14352,18 +14358,18 @@ index 77d0b8b..89ad65e 100644
 +    mSlotsDirty = true;
 +}
 +
-+// A member lets go of its slot (it moves, or leaves): what it held comes up, the axes it moved last go
-+// back to centre and its uploaded effects there stop, so nothing is stuck (§5.3, §7.4, T-G27). A
++// A member lets go of its slot (it moves, or leaves): what it held comes up, the axes it drove go to
++// another member that holds them, else back to centre, and its uploaded effects there stop, so nothing is stuck (§5.3, §7.4, T-G27). A
 +// Vibrate buzz keeps playing.
 +void GamepadManager::releaseMemberSlot(int slot, int memberId) {
 +    VirtualGamepad* pad = slotPad(slot);
 +    const std::vector<int> keys = mSlotOut[slot].releaseMember(memberId);
 +    const std::vector<int> axes = mAxisOwners[slot].release(memberId);
 +    if (slot == 1) {
-+        // Player 1's gate keeps what the virtual pad's triggers read: a centred one is at 0 there too.
++        // Player 1's gate keeps what the virtual pad's triggers read.
 +        for (int axis : axes) {
 +            bool drop = false;
-+            mTriggerGate.onAxis(axis, 0, &mPendingTriggerKeys, &drop);
++            mTriggerGate.onAxis(axis, mAxisOwners[slot].shown(axis), &mPendingTriggerKeys, &drop);
 +        }
 +        flushTriggerKeys();
 +    }
@@ -14379,7 +14385,7 @@ index 77d0b8b..89ad65e 100644
 +            struct input_event ev = {};
 +            ev.type = EV_ABS;
 +            ev.code = static_cast<uint16_t>(axis);
-+            ev.value = 0;
++            ev.value = mAxisOwners[slot].shown(axis);
 +            pad->writeEvent(ev);
 +        }
 +        pad->writeSyn();
@@ -14615,8 +14621,13 @@ index 77d0b8b..89ad65e 100644
 +            return false;  // not a key edge
 +        }
 +    } else if (ev.type == EV_ABS) {
-+        if (out.gated()) return false;  // gated: nothing; last mover wins otherwise
-+        mAxisOwners[slot].moved(ev.code, memberId);
++        if (out.gated()) return false;  // gated: nothing
++        // The last mover wins (§7.4): an idle pad's trembling stick writes nothing.
++        if (!mAxisOwners[slot].moved(ev.code, memberId, ev.value)) return false;
++        struct input_event axis = ev;
++        axis.value = mAxisOwners[slot].shown(ev.code);
++        pad->setSource(sourceNintendo ? VirtualGamepad::kSourceNintendo : VirtualGamepad::kSourceXbox);
++        return pad->writeEvent(axis);
 +    } else if (ev.type == EV_SW) {
 +        if (slot > 1) return false;  // the tablet switch is player 1's
 +    }
@@ -16592,10 +16603,10 @@ index 00000000000..d1c6c8efb48
 +}  // namespace gammapad
 diff --git a/frameworks/native/services/gammapad/PadSlots.h b/frameworks/native/services/gammapad/PadSlots.h
 new file mode 100644
-index 0000000..99c34db
+index 0000000..5170a30
 --- /dev/null
 +++ b/frameworks/native/services/gammapad/PadSlots.h
-@@ -0,0 +1,1435 @@
+@@ -0,0 +1,1502 @@
 +// Player slots core logic (padmerge56, player_slots_plan.md §6, §7.4, §7.5, §7.8).
 +// Header-only, no Android dependency: gammapad includes it, host tests run it.
 +#pragma once
@@ -17121,30 +17132,97 @@ index 0000000..99c34db
 +    std::map<int, KeyBits> mSuppressed;  // per member
 +};
 +
-+// §7.4 axes: last mover wins. The member that moved an axis last owns it, so
-+// when that member leaves a slot (or the slot closes) exactly its axes go
-+// back to centre and another member's stick is never reset (§5.3).
++// §7.4 axes: where several members drive one axis, the one that moved it last wins, among those off their
++// rest while there is one. An axis has moved once it is more than 1/16 of its travel from where it last
++// counted: sticks do not rest at exactly 0 and they tremble, so a controller lying on the table would
++// otherwise take the stick from the one being played, with every event it sends.
++inline constexpr int kAxisMovePart = 16;
++inline bool axisPast(int value, int from, int travel) {
++    return std::abs(value - from) > travel / kAxisMovePart;
++}
++// Whether a member with `value`, which moved at `moved` (0: never), goes before the best one so far.
++inline bool axisWins(int value, uint64_t moved, int bestValue, uint64_t bestMoved, int travel) {
++    const bool off = axisPast(value, 0, travel);
++    if (off != axisPast(bestValue, 0, travel)) return off;
++    if (moved != bestMoved) return moved > bestMoved;
++    return value != 0;
++}
++
++// What the members' axes read, and what the slot's device shows of them (the rule above). When a member
++// leaves a slot (or the slot closes) the axes it drove go to the next one, or back to centre, and another
++// member's stick is never reset (§5.3).
 +class SlotAxisOwners {
 +  public:
 +    static constexpr int kAxes = 0x40;  // ABS_CNT
-+    void moved(int axis, int memberId) {
-+        if (axis >= 0 && axis < kAxes) mOwner[axis] = memberId;
++    // An axis's full travel on the slot's device: the hats' (ABS_HAT0X..ABS_HAT3Y) is 1.
++    static int travel(int axis) { return axis >= 0x10 && axis <= 0x17 ? 1 : 32767; }
++
++    // `memberId`'s axis reads `value` now. Whether the device is told: shown(axis), its own value or, as it
++    // lets go, that of a member still holding the axis.
++    bool moved(int axis, int memberId, int value) {
++        if (axis < 0 || axis >= kAxes || memberId == 0) return false;
++        Source& s = mMembers[memberId].axes[axis];
++        s.used = true;
++        s.value = value;
++        if (axisPast(value, s.from, travel(axis))) {
++            s.from = value;
++            s.moved = ++mMoves;
++        }
++        const int before = mShown[axis];
++        settle(axis);
++        return mOwner[axis] == memberId || mShown[axis] != before;
 +    }
-+    // The axes `memberId` moved last; they stop being owned.
++    int shown(int axis) const { return axis >= 0 && axis < kAxes ? mShown[axis] : 0; }
++    // The axes `memberId` drove; shown() has what each reads without it.
 +    std::vector<int> release(int memberId) {
 +        std::vector<int> out;
++        if (mMembers.erase(memberId) == 0) return out;
 +        for (int a = 0; a < kAxes; ++a) {
-+            if (mOwner[a] == memberId && memberId != 0) {
-+                mOwner[a] = 0;
-+                out.push_back(a);
-+            }
++            if (mOwner[a] != memberId) continue;
++            settle(a);
++            out.push_back(a);
 +        }
 +        return out;
 +    }
-+    void clear() { for (int& o : mOwner) o = 0; }
++    // The device was written past the members (a mode's flush, the trigger gate): what they had there is
++    // over until they move it again.
++    void forget(int axis) {
++        if (axis < 0 || axis >= kAxes) return;
++        for (auto& [id, m] : mMembers) m.axes[axis] = Source();
++        settle(axis);
++    }
++    void clear() {
++        mMembers.clear();
++        mOwner.fill(0);
++        mShown.fill(0);
++    }
 +
 +  private:
-+    int mOwner[kAxes] = {};  // 0 = nobody (member ids start at 1)
++    struct Source {
++        bool used = false;
++        int value = 0;
++        int from = 0;        // where it last counted as moved
++        uint64_t moved = 0;  // when that was, in mMoves
++    };
++    struct MemberAxes {
++        std::array<Source, kAxes> axes{};
++    };
++    void settle(int axis) {
++        const Source* best = nullptr;
++        mOwner[axis] = 0;
++        for (const auto& [id, m] : mMembers) {
++            const Source& s = m.axes[axis];
++            if (!s.used) continue;
++            if (best && !axisWins(s.value, s.moved, best->value, best->moved, travel(axis))) continue;
++            best = &s;
++            mOwner[axis] = id;
++        }
++        mShown[axis] = best ? best->value : 0;
++    }
++    std::map<int, MemberAxes> mMembers;   // made at a member's first axis event, not per event
++    std::array<int, kAxes> mOwner{};      // 0 = nobody (member ids start at 1)
++    std::array<int, kAxes> mShown{};
++    uint64_t mMoves = 0;
 +};
 +
 +// An analog trigger value on the 0..32767 scale from its source range.
@@ -20615,10 +20693,10 @@ index 00000000000..39e80a5430f
 +}  // namespace gammapad
 diff --git a/frameworks/native/services/gammapad/test/PadSlots_test.cpp b/frameworks/native/services/gammapad/test/PadSlots_test.cpp
 new file mode 100644
-index 0000000..c12c0f7
+index 0000000..a8b1965
 --- /dev/null
 +++ b/frameworks/native/services/gammapad/test/PadSlots_test.cpp
-@@ -0,0 +1,879 @@
+@@ -0,0 +1,932 @@
 +// PadSlots core (PadSlots.h): identity, gate, merger and the players.txt
 +// grammar, in gammapad_unit_tests (test/*_test.cpp glob; GoogleTest main).
 +#include <gtest/gtest.h>
@@ -21215,24 +21293,77 @@ index 0000000..c12c0f7
 +
 +TEST(PadSlots, AxisOwnersGiveBackOnlyTheLeaversAxes) {  // §5.3 (axes centred), T-G4 last mover
 +    SlotAxisOwners owners;
-+    owners.moved(0, 7);   // member 7 moved X
-+    owners.moved(1, 7);   // and Y
-+    owners.moved(3, 9);   // member 9 moved a stick axis
-+    owners.moved(1, 9);   // then took Y over (last mover wins)
++    EXPECT_TRUE(owners.moved(0, 7, 20000));   // member 7 moved X
++    EXPECT_TRUE(owners.moved(1, 7, 20000));   // and Y
++    EXPECT_TRUE(owners.moved(3, 9, 20000));   // member 9 moved a stick axis
++    EXPECT_TRUE(owners.moved(1, 9, -20000));  // then took Y over (last mover wins)
++    EXPECT_EQ(owners.shown(1), -20000);
 +    const auto seven = owners.release(7);
 +    ASSERT_EQ(seven.size(), 1u);
 +    EXPECT_EQ(seven[0], 0);
++    EXPECT_EQ(owners.shown(0), 0);
 +    EXPECT_TRUE(owners.release(7).empty());
 +    const auto nine = owners.release(9);
 +    EXPECT_EQ(nine.size(), 2u);   // Y and the axis 3
 +    // Nobody and out-of-range axes are never owned.
-+    owners.moved(-1, 5);
-+    owners.moved(SlotAxisOwners::kAxes, 5);
++    EXPECT_FALSE(owners.moved(-1, 5, 20000));
++    EXPECT_FALSE(owners.moved(SlotAxisOwners::kAxes, 5, 20000));
++    EXPECT_EQ(owners.shown(SlotAxisOwners::kAxes), 0);
 +    EXPECT_TRUE(owners.release(5).empty());
 +    EXPECT_TRUE(owners.release(0).empty());
-+    owners.moved(2, 4);
++    owners.moved(2, 4, 20000);
 +    owners.clear();
++    EXPECT_EQ(owners.shown(2), 0);
 +    EXPECT_TRUE(owners.release(4).empty());
++}
++
++TEST(PadSlots, AnIdlePadNeverTakesTheStick) {  // §7.4: a stick resting off 0 and trembling
++    SlotAxisOwners owners;
++    owners.moved(0, 2, 800);  // pad 2 lies on the table
++    EXPECT_TRUE(owners.moved(0, 1, 32767));
++    EXPECT_FALSE(owners.moved(0, 2, 760));
++    EXPECT_EQ(owners.shown(0), 32767);
++    EXPECT_TRUE(owners.moved(0, 1, 0));   // let go: 0, not pad 2's 760
++    EXPECT_EQ(owners.shown(0), 0);
++    EXPECT_FALSE(owners.moved(0, 2, 820));
++    // Picked up, it has the stick; the trembling hand on the other one does not take it back.
++    EXPECT_TRUE(owners.moved(0, 1, 20000));
++    EXPECT_TRUE(owners.moved(0, 2, -30000));
++    EXPECT_FALSE(owners.moved(0, 1, 19900));
++    EXPECT_EQ(owners.shown(0), -30000);
++    // Let go a little off the middle: told, with the other one's value, which is still pushed.
++    EXPECT_TRUE(owners.moved(0, 2, 800));
++    EXPECT_EQ(owners.shown(0), 19900);
++    // Off again and unplugged: the other's too.
++    owners.moved(0, 2, -30000);
++    EXPECT_EQ(owners.release(2), std::vector<int>{0});
++    EXPECT_EQ(owners.shown(0), 19900);
++    // One member alone: every value, however small.
++    SlotAxisOwners alone;
++    for (int v : {5, 9, -3, 0}) {
++        EXPECT_TRUE(alone.moved(3, 1, v));
++        EXPECT_EQ(alone.shown(3), v);
++    }
++}
++
++TEST(PadSlots, AHatIsMovedByOneAndAForgottenAxisIsNobodys) {
++    SlotAxisOwners owners;
++    EXPECT_TRUE(owners.moved(0x10, 1, 1));    // ABS_HAT0X
++    EXPECT_TRUE(owners.moved(0x10, 2, -1));
++    EXPECT_EQ(owners.shown(0x10), -1);
++    EXPECT_TRUE(owners.moved(0x10, 2, 0));
++    EXPECT_EQ(owners.shown(0x10), 1);
++    // The gate (or a mode) wrote the trigger itself: a member that held it does not come back by itself.
++    owners.moved(9, 1, 32767);
++    owners.moved(9, 2, 32767);
++    owners.forget(9);
++    EXPECT_EQ(owners.shown(9), 0);
++    EXPECT_TRUE(owners.moved(9, 2, 0));
++    EXPECT_EQ(owners.shown(9), 0);
++    EXPECT_TRUE(owners.moved(9, 1, 32767));
++    EXPECT_EQ(owners.shown(9), 32767);
++    owners.forget(-1);
++    owners.forget(SlotAxisOwners::kAxes);
 +}
 +
 +TEST(PadSlots, TriggerScale) {  // T-G11: the analog trigger count uses the pad's own range

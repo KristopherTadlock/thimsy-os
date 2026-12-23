@@ -1,5 +1,6 @@
 #include "NanoProvisionFile.h"
 
+#include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -415,6 +416,14 @@ static bool onceSettled(const RuleState& st, const std::string& path, const njso
     return true;
 }
 
+// "hhhh:hhhh <name>", a pad by its USB ids and name (kPadIdsDefault).
+static bool namesPadByIds(const std::string& v) {
+    if (v.size() < 11 || v[4] != ':' || v[9] != ' ') return false;
+    for (size_t i = 0; i < 9; ++i)
+        if (i != 4 && !isxdigit((unsigned char)v[i])) return false;
+    return true;
+}
+
 // The decision for one key of a "onceIfDefault" rule (player bindings,
 // padmerge56 section 15): recorded either way, written only where the key
 // is missing, empty, or still one of the rule's listed defaults for it, so
@@ -440,7 +449,7 @@ static bool onceIfDefaultValue(const RuleState& st, const std::set<std::string>&
             const std::string dv = valueText(d);
             // XML values are compared as they sit in the file (escaped) and
             // as the rule lists them (raw): either spelling is the default.
-            if (cur == dv || cur == xmlEscape(dv)) {
+            if (cur == dv || cur == xmlEscape(dv) || (dv == kPadIdsDefault && namesPadByIds(cur))) {
                 *out = want;
                 return true;
             }

@@ -33,8 +33,9 @@
 //   - A player's device stays while a game runs (core/PadSlots.h's SlotLifecycle): one whose last pad dropped
 //     out is idle until the session ends, and an app that needs its players there from the start (Joey64) has
 //     standby devices. The session is Nano's (sys.gammaos.gamepad.session), else the launch in front's
-//     package; a parked app keeps its own; the launch gone, it ends kSessionEndNs later, so a switch of
-//     launch or a park does not take a device away and bring it back.
+//     package. An app that is parked keeps its players' devices while another is played. The launch gone, the
+//     session ends kSessionEndNs later, so a switch of launch or a park does not take a device away and bring
+//     it back.
 //   - Players 2 to 16 play games only (decideGate): while Nano's menu has the pad, with no launch in front, or
 //     over the number of players the app takes (players.txt), their devices are silent, what they held let go.
 //     They never reach the tap, the hotkey layer, Back's hold, Mouse Mode, Browser Mode, Custom Button
@@ -293,7 +294,8 @@ class Router {
     const Merger* player(int n) const { return n >= 2 && n <= kMaxPlayers ? players_[n].core.get() : nullptr; }
     // Whether players past the first may play now, and how many the app takes (core/PadSlots.h).
     const android::padslots::GateDecision& gate() const { return gate_; }
-    android::padslots::SlotLife life(int player) const { return lifecycle_.life(player); }
+    // Whether a player's device stands: for the session, or (idle) for a parked app that has it open.
+    android::padslots::SlotLife life(int player) const;
     const std::string& session() const { return lifecycle_.session(); }
 
     // ---- Merge Controllers and the External Controllers sub-section ----
@@ -395,13 +397,13 @@ class Router {
         int source = -1;   // its place in that player's Merger; -1 when it is in none (the device is not there)
         PressWatch press;
         bool heard = false;  // it has sent something (attachPadTo)
+        int lit = 0;         // the player its LEDs were last asked to show (0: none yet)
     };
     // One controller: a member of the plan, with its nodes.
     struct MemberRec {
         std::string key, baseKey;  // core/PadSlots.h's placeNode
         bool planned = false;
         std::set<int> nodes;       // pads_ ids
-        int lit = 0;               // the player its LEDs were last asked to show (0: none yet)
         int64_t vibratedMs = 0;    // its last Vibrate
     };
     // Another player's device.
@@ -493,8 +495,10 @@ class Router {
     void applyVibrate(int member, int64_t seq);
     // The session follows the launch in front (above).
     void followSession();
-    // The launch in front: its package, else its definition's id; "" with none.
+    // The launch in front: its package, else (once it runs) its definition's id; "" with none.
     std::string frontPackage();
+    // Lets go of the sessions kept for apps that are no longer parked. front: frontPackage().
+    void followKept(const std::string& front);
     // Whether the session keeps this package behind the home.
     bool parked(const std::string& pkg);
     void startSession(const std::string& pkg, bool fromLaunch);
@@ -533,6 +537,13 @@ class Router {
     int64_t sessionSeq_ = 0;        // Nano's last session command, the slots file's answer to it
     bool sessionFromLaunch_ = false;
     int64_t sessionEndAt_ = -1;     // when the session of a launch that went ends
+    std::string frontApp_;          // the app in front as followSession last saw it
+    // The sessions of apps behind the one that is played (parked, or about to be): what each has open.
+    struct Kept {
+        android::padslots::SlotLifecycle life;
+        int64_t endAt = -1;  // when it ends, once its app is neither parked nor in front
+    };
+    std::map<std::string, Kept> kept_;
     bool identifyOn_ = false;       // Nano's command
     bool identifyActive_ = false;   // and Nano has the pad
     android::padslots::PressReporter pressReports_;

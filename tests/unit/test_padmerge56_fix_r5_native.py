@@ -233,7 +233,10 @@ public:
         struct input_event ev = {};
         ev.type = type; ev.code = code; ev.value = value;
         if (m.slot != 1 || gateEvent(ev)) slotWrite(m.slot, m.id, ev, false);
-        for (const auto& synth : mGateSynth) slotWrite(m.slot, m.id, synth, false);
+        for (const auto& synth : mGateSynth) {
+            if (synth.type == EV_ABS) mAxisOwners[1].forget(synth.code);
+            slotWrite(m.slot, m.id, synth, false);
+        }
         mGateSynth.clear();
         if (m.slot == 1) flushTriggerKeys();
     }
@@ -502,6 +505,28 @@ static void leavingPlayerOne() {   // R57N-4
         m.send("b", EV_ABS, ABS_GAS, 32767);
         m.assign("x", 2);
         EXPECT(m.macro(gammapad::kTriggerKeyR) && m.mVirtualGamepad->axes[ABS_GAS] == 32767);
+    }
+    {   // A trigger held on both: the one that stays has it.
+        GamepadManager m;
+        m.plugged = {builtIn(), pad("x", "X", "usb-1/input0")};
+        m.boot();
+        m.send("b", EV_ABS, ABS_GAS, 32767);
+        m.send("x", EV_ABS, ABS_GAS, 30000);
+        EXPECT(m.mVirtualGamepad->axes[ABS_GAS] == 30000);
+        m.assign("x", 2);
+        EXPECT(m.mVirtualGamepad->axes[ABS_GAS] == 32767);
+    }
+    {   // A pad lying on the table, its stick resting off the middle, does not take the built-in one.
+        GamepadManager m;
+        m.plugged = {builtIn(), pad("x", "X", "usb-1/input0")};
+        m.boot();
+        m.send("b", EV_ABS, ABS_X, 32767);
+        for (int rest : {800, 760, 815}) m.send("x", EV_ABS, ABS_X, rest);
+        EXPECT(m.mVirtualGamepad->axes[ABS_X] == 32767);
+        m.send("b", EV_ABS, ABS_X, 0);
+        EXPECT(m.mVirtualGamepad->axes[ABS_X] == 0);
+        m.send("x", EV_ABS, ABS_X, -20000);
+        EXPECT(m.mVirtualGamepad->axes[ABS_X] == -20000);
     }
     {   // A move between other players is none of player 1's business.
         GamepadManager m(false);
