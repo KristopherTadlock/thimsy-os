@@ -1716,6 +1716,7 @@
  "Port (blank = default, %d)": "Θύρα (κενό = προεπιλογή, %d)",
  "Port Number": "Αριθμός θύρας",
  "Port must be 1-65535": "Η θύρα πρέπει να είναι 1-65535",
+ "PortMaster games": "Παιχνίδια PortMaster",
  "Portrait": "Κάθετα",
  "Portrait (reverse)": "Κάθετα (αντίστροφα)",
  "Portrait Controls": "Χειρισμοί σε κάθετη προβολή",

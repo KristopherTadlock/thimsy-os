@@ -132,7 +132,25 @@ struct StReader {
     nanost::Client client;
     std::string lastError;
     bool named = false;
+    bool defaultsSent = false;
 };
+
+// Folders the daemon accepts by itself belong where the menu puts the ones the player accepts.
+static void stAcceptedFolders(StReader& r, Snapshot& s) {
+    const std::string root = nanoseam::syncthingpaths::defaultFolderRoot();
+    if (s.defaultsRead && !r.defaultsSent) {
+        const njson::Value change = nanost::newFolderDefaults(s.newFolderPath, nanost::isSupportedFolderPath(s.newFolderPath), root);
+        r.defaultsSent = true;   // once: one that fails is tried again when the screens are opened again
+        std::string err;
+        if (!change.obj.empty() && r.client.patchFolderDefaults(change, err)) s.newFolderPath = root;
+    }
+    if (s.newFolderPath != root) return;   // the player's own choice
+    if (std::none_of(s.devices.begin(), s.devices.end(), [](const DeviceCfg& d) { return d.autoAcceptFolders; })) return;
+    // Made here, or the daemon would make it for itself alone.
+    nanoseam::syncthingpaths::prepareFolderDir(root);
+    for (const FolderCfg& f : s.folders)
+        if (f.path.size() > root.size() + 1 && f.path.compare(0, root.size() + 1, root + "/") == 0) nanost::openAcceptedFolder(f.path);
+}
 
 static void stRead(StReader& r, bool wantLog, Snapshot& s, const std::function<bool()>& wanted) {
     if (!property_get_bool(kStEnabledProp, false)) { s.error = "off"; return; }
@@ -143,6 +161,7 @@ static void stRead(StReader& r, bool wantLog, Snapshot& s, const std::function<b
         return;
     }
     if (wantLog) s.logRead = r.client.fetchLog(s.log, 60, s.logError);
+    stAcceptedFolders(r, s);
     // First run: Syncthing names a new device after the hostname ("localhost" on Android, the image's
     // or the System Name's on Linux). It gets its own name as long as nothing is paired or shared:
     // after that the name is the user's, whatever it is.

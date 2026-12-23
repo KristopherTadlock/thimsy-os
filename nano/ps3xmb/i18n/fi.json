@@ -1716,6 +1716,7 @@
  "Port (blank = default, %d)": "Portti (tyhjä = oletus, %d)",
  "Port Number": "Portin numero",
  "Port must be 1-65535": "Portin on oltava 1-65535",
+ "PortMaster games": "PortMaster-pelit",
  "Portrait": "Pysty",
  "Portrait (reverse)": "Pysty (käänteinen)",
  "Portrait Controls": "Pystyasennon ohjaimet",

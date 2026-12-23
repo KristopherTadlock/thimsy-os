@@ -7159,7 +7159,8 @@
   "test/unit/NanoSyncthingRules_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
-    "nano:NanoSyncthingRules.h"
+    "nano:NanoSyncthingRules.h",
+    "nano:test/unit/nano_test_fs.h"
    ]
   },
   "test/unit/NanoSyncthingWorker_test.cpp": {

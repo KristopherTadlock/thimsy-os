@@ -1716,6 +1716,7 @@
  "Port (blank = default, %d)": "พอร์ต (เว้นว่าง = ค่าเริ่มต้น, %d)",
  "Port Number": "หมายเลขพอร์ต",
  "Port must be 1-65535": "พอร์ตต้องอยู่ระหว่าง 1-65535",
+ "PortMaster games": "เกม PortMaster",
  "Portrait": "แนวตั้ง",
  "Portrait (reverse)": "แนวตั้ง (กลับด้าน)",
  "Portrait Controls": "การควบคุมแนวตั้ง",

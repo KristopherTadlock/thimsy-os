@@ -473,6 +473,31 @@ TEST(NanoSystemsHeal, SameEmulatorIsTheSameCoreOrApp) {
     EXPECT_FALSE(sameEmulator(coreLaunch(""), appLaunch("", "")));
 }
 
+// Recently Played after the system's emulator was changed: the new one, an app or a core.
+TEST(NanoSystemsHeal, ARecentGameStartsWithItsSystemsEmulatorAsItIsNow) {
+    const SeededLaunch played = coreLaunch("snes9x.so");
+    const SeededLaunch core = coreLaunch("bsnes.so"), app = appLaunch("com.explusalpha.Snes9xPlus", "-d {file.uri}");
+    EXPECT_EQ(recentLaunch(played, &core, nullptr).coreSo, "bsnes.so");
+    EXPECT_EQ(recentLaunch(played, &app, nullptr).launchPkg, "com.explusalpha.Snes9xPlus");
+    EXPECT_EQ(recentLaunch(played, &app, nullptr).launchIntent, "-d {file.uri}");
+    EXPECT_EQ(recentLaunch(app, &core, nullptr).coreSo, "bsnes.so");
+    EXPECT_EQ(recentLaunch(app, &core, nullptr).launchPkg, "");
+}
+
+// A game with an emulator of its own keeps it, whatever its system's is now.
+TEST(NanoSystemsHeal, ARecentGameKeepsItsOwnEmulator) {
+    const SeededLaunch played = coreLaunch("snes9x.so"), system = coreLaunch("bsnes.so"), own = coreLaunch("mesen-s.so");
+    EXPECT_EQ(recentLaunch(played, &system, &own).coreSo, "mesen-s.so");
+    EXPECT_EQ(recentLaunch(played, nullptr, &own).coreSo, "mesen-s.so");
+}
+
+// A game whose system is gone, or has no emulator on this device, starts with what it was played with.
+TEST(NanoSystemsHeal, ARecentGameWithoutItsSystemStartsAsItWasPlayed) {
+    const SeededLaunch played = coreLaunch("snes9x.so"), none = coreLaunch("");
+    EXPECT_EQ(recentLaunch(played, nullptr, nullptr).coreSo, "snes9x.so");
+    EXPECT_EQ(recentLaunch(played, &none, nullptr).coreSo, "snes9x.so");
+}
+
 // One row of the picker is Active, also where the catalog starts one app in two ways.
 TEST(NanoSystemsHeal, ActiveRowIsTheOneThatWasPicked) {
     const std::string duck = "com.github.stenzek.duckstation";
@@ -1244,6 +1269,45 @@ TEST(NanoSystemsAutoAdd, AFoldersOwnPlatformComesBeforeItsAliases) {
     EXPECT_EQ(platformForFolder("MAME", ids), 1);
     EXPECT_EQ(platformForFolder("mame2003", ids), 0);
     EXPECT_EQ(platformForFolder("bios", ids), -1);
+}
+
+// The names of handheld cards and of ES-DE's variants that no alias group has.
+TEST(NanoSystemsAutoAdd, ShortAndVariantFolderNamesAreTheirConsoles) {
+    const std::vector<std::string> ids = {"amiga", "amigacd32", "cps1", "cps2", "cps3", "fbneo", "fds", "gc", "mame",
+                                          "master", "nes", "ps2", "ps3", "psp", "psx", "sg-1000", "snes"};
+    auto platform = [&](const char* folder) {
+        const int i = autoAddPlatform(folder, ids);
+        return i < 0 ? std::string() : ids[i];
+    };
+    for (const auto& [folder, want] : std::vector<std::pair<const char*, const char*>>{
+             {"PS", "psx"}, {"ps", "psx"}, {"FC", "nes"}, {"SFC", "snes"}, {"amiga600", "amiga"},
+             {"Amiga1200", "amiga"}, {"mark3", "master"}, {"cps", "mame"}})
+        EXPECT_EQ(platform(folder), want) << folder;
+    // A name that is another system's stays that one's.
+    for (const char* own : {"ps2", "ps3", "psp", "cps1", "cps2", "cps3", "fds", "gc", "amigacd32", "fbneo", "sg-1000"})
+        EXPECT_EQ(platform(own), own);
+    EXPECT_EQ(platform("media"), "");
+    EXPECT_EQ(platform(""), "");
+    // A platform the catalog calls by the name itself comes first; one it has not is not made up.
+    EXPECT_EQ(autoAddPlatform("PS", {"psx", "ps"}), 1);
+    EXPECT_EQ(autoAddPlatform("PS", {"nes"}), -1);
+    // A system does not begin to scan these folders by itself.
+    for (const auto& a : romFolderAliases("psx")) EXPECT_NE(a, "ps");
+    for (const auto& a : romFolderAliases("nes")) EXPECT_NE(a, "fc");
+}
+
+// A system the player made for such a folder keeps it: its games are not listed under PlayStation too.
+TEST(NanoSystemsAutoAdd, APlayersSystemKeepsItsFolder) {
+    SysCore psx = core("psx", "mednafen_psx_hw_libretro_android.so");
+    SysCore mine = core("my_playstation", "pcsx_rearmed_libretro_android.so", false);
+    mine.folders = {"/mnt/media_rw/1234-ABCD/Roms/PS/"};
+    EXPECT_EQ(systemOfFolder({psx, mine}, "/mnt/media_rw/1234-ABCD/ROMs/PS"), 1);   // cards ignore case
+    EXPECT_EQ(systemOfFolder({psx, mine}, "/data/media/0/ROMs/PS"), -1);            // another PS folder
+    EXPECT_EQ(systemOfFolder({psx, mine}, "/mnt/media_rw/1234-ABCD/ROMs/PS/Disc 1"), -1);
+    const SysCore named = catalogMade("ps", "PS", "PS");   // by its name, with no folder chosen
+    EXPECT_EQ(systemOfFolder({psx, named}, "/data/media/0/ROMs/PS"), 1);
+    EXPECT_EQ(systemOfFolder({named, mine}, "/mnt/media_rw/1234-ABCD/ROMs/PS"), 1);   // the chosen one first
+    EXPECT_EQ(systemOfFolder({psx}, "/"), -1);
 }
 
 // The picker's order among cores and among apps is by name, and the first that runs is taken from it.

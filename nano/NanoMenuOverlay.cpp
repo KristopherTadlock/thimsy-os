@@ -3958,7 +3958,8 @@ void NanoMenu::overlayLaunchGame() {
     bool fromRecent = false;
     if (mXmbSystemIndex == -1) {                  // Recently Played
         if (mXmbGameIndex < 0 || mXmbGameIndex >= (int)mXmbRecent.size()) return;
-        const XmbRecentEntry& re = mXmbRecent[mXmbGameIndex];
+        XmbRecentEntry re = mXmbRecent[mXmbGameIndex];
+        recentTakeEmulator(re);   // its system's may have changed since it was played
         romPath = re.romPath; romDir = re.romDir; coreSo = re.coreSo;
         launchPkg = re.launchPkg; launchIntent = re.launchIntent; standalone = re.standalone;
         romName = re.displayName; fromRecent = true;
@@ -4214,6 +4215,7 @@ void NanoMenu::overlayLaunchGame() {
         if (mXmbGameIndex >= 0 && mXmbGameIndex < (int)mXmbRecent.size()) esdeGamelistPlayed(mXmbRecent[mXmbGameIndex].romPath);
         if (mXmbGameIndex > 0 && mXmbGameIndex < (int)mXmbRecent.size()) {
             XmbRecentEntry moved = mXmbRecent[mXmbGameIndex];
+            recentTakeEmulator(moved);   // as the home records it
             mXmbRecent.erase(mXmbRecent.begin() + mXmbGameIndex);
             mXmbRecent.insert(mXmbRecent.begin(), moved);
             saveXmbRecent();
