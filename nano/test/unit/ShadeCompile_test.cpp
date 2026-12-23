@@ -1506,6 +1506,37 @@ TEST(ShadeCompileDriver, APresetPickedAsACompileEndsIsCompiledOnce) {
     EXPECT_FALSE(d.launcher().running());
 }
 
+TEST(ShadeCompileDriver, AListWrittenAfterThePickIsNotTheNewPresets) {
+    // The compile that runs parses its preset after the next one was picked. Its list under the new
+    // preset's name would have a slider save the new preset's file from the old one's parameters.
+    const std::string target = std::string(kUser) + "/" + GS_TARGET_FILE;
+    FakeIo io;
+    customOn(io);
+    io.put(kPreset, "shaders = 1\n");
+    io.put(kOther, "shaders = 1\n");
+    ShadeDriver d(io, config());
+    d.tick();
+    ASSERT_EQ(io.spawned.size(), 1u);
+    io.put(kMeta, "CURV|Curvature|0.5|0|1|0.05\n");
+    d.tick();
+    EXPECT_TRUE(io.has(kMeta));  // its own, shown while it compiles
+    io.props[kPresetKey] = kOther;
+    d.tick();
+    EXPECT_FALSE(io.has(kMeta));
+    io.put(kMeta, "CURV|Curvature|0.5|0|1|0.05\n");
+    io.put(target, "composition preset\n");
+    d.tick();
+    EXPECT_FALSE(io.has(kMeta));
+    EXPECT_FALSE(io.has(target));
+    // Picked back before it ended: the list is its own again.
+    io.props[kPresetKey] = kPreset;
+    d.tick();
+    io.put(kMeta, "CURV|Curvature|0.5|0|1|0.05\n");
+    d.tick();
+    EXPECT_TRUE(io.has(kMeta));
+    EXPECT_EQ(io.spawned.size(), 1u);
+}
+
 TEST(ShadeCompileDriver, APickOrATargetWhileItCompilesIsInTheResult) {
     FakeIo io;
     customOn(io);

@@ -882,6 +882,13 @@ class ShadeLauncher {
         io_.setProperty(kCompileKey, text);
     }
 
+    // A preset picked while another one's compile runs waits for its end, and shaderc writes the
+    // list and target of the one it compiles as soon as it has parsed it, which can be after the
+    // pick removed them: removed again, for as long as the new preset waits.
+    void keepListClear() {
+        if (running_ && pending_ && currentPreset() != job_.preset) forgetPresetFiles();
+    }
+
     // The last look found no file at the preset's path, and there is one now: the card or games
     // drive it is on was put in, or mounted, after Nano started. Costs one realpath a call, and only
     // while a preset is gone.
@@ -1176,6 +1183,7 @@ class ShadeDriver {
             launcher_.ended(end);
             ends_++;
         }
+        launcher_.keepListClear();
         last_ = now;
         have_ = true;
         ShadeShown s;
