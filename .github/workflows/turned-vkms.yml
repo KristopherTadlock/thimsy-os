@@ -1,7 +1,7 @@
 # The turned panels' picture on the kernel's virtual display (docs/linux/overlay.md 3.3): the plane hook
 # preloaded into a small DRM program, vkms's planes turning its frames or the hook's GL copy doing it (Mesa's
 # llvmpipe), the output read back through a writeback connector and compared pixel by pixel. No device, no
-# AFBC and no Rockchip or Allwinner limits: linux/TEST-PLAN.md has the checks a real panel needs.
+# AFBC and no Rockchip or Allwinner limits: docs/linux/TEST-PLAN.md has the checks a real panel needs.
 name: Turned panels (vkms)
 
 on:
@@ -11,7 +11,6 @@ on:
   pull_request:
     paths: ["linux/src/libthimsy-plane/**", "linux/src/libthimsy-shade/**", ".github/workflows/turned-vkms.yml"]
   workflow_dispatch:
-  workflow_call: # temporary
 
 permissions:
   contents: read
