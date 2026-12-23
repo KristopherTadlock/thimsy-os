@@ -2,7 +2,6 @@
 // Copyright (c) 2026 Thimsy OS contributors
 #include "modules/Shares.h"
 
-#include <algorithm>
 #include <string>
 #include <utility>
 #include <vector>
@@ -54,25 +53,15 @@ bool SharesModule::start(Context& ctx) {
             if (!why.empty()) ctx.log(slotName(c) + " is switched on but cannot be mounted: " + why);
         }
     }
-    // A session started again finds the shares the one before mounted. A WebDAV or FTP one is
-    // served by a client the session before started, which this one cannot watch: taken down (the
-    // client ends once the kernel lets go of it) and mounted again with a client of its own.
-    const std::string info = io_->mountInfo();
-    const std::vector<std::string> fuse = shares::fuseSharesInMountInfo(info);
-    for (const std::string& mp : shares::sharesInMountInfo(info)) {
-        if (std::find(fuse.begin(), fuse.end(), mp) != fuse.end()) {
-            planner_.stray(mp);
-            ctx.log("taking down " + mp + ", whose thimsy-sharefs a session before started");
-            continue;
-        }
-        int owner = 0;
-        for (int n = 1; n <= shares::kMaxShares && owner == 0; n++) {
-            const Config c = read(ctx, n);
-            if (c.enabled && c.present() && shares::mountPoint(c.name) == mp) owner = n;
-        }
-        planner_.adopt(owner, mp);
-        ctx.log(planner_.mounted(owner) ? "kept " + mp + ", mounted before this session"
-                                        : "taking down " + mp + ", which no switched-on share owns");
+    // A session started again finds what the one before mounted. None of it is kept: the mount table
+    // does not say which sign-in a mount was made with, nor for certain which server, and the keys may
+    // have changed since. A WebDAV or FTP share's client is also not this session's to watch (it ends
+    // once the kernel lets go of its mount). Each switched-on share is mounted again from its keys, as
+    // Android's daemon reads them when init starts it again; Nano and the game were ended with the
+    // session before, so nobody is reading from the shares.
+    for (const std::string& mp : shares::sharesInMountInfo(io_->mountInfo())) {
+        planner_.stray(mp);
+        ctx.log("taking down " + mp + ", mounted by a session before");
     }
     // This boot's errors start empty (a session before may have left some).
     for (int n = 1; n <= shares::kMaxShares; n++) {

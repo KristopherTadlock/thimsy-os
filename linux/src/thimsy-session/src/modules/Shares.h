@@ -24,9 +24,8 @@
 //     starts again (kPostWakeRank) mounts them again.
 //   - A WebDAV or FTP share's client that ends while its mount is up (a crash): the dead mount is
 //     taken down and the share tried again after retryDelay, with the client's reason as the error.
-//   - Start: a share still mounted from a session before is kept when its slot still wants it there,
-//     else taken down; a WebDAV or FTP one is always taken down and mounted again, since its client
-//     is not this session's child. Stop (the session ends): every share is taken down and every
+//   - Start: what a session before left mounted is taken down, and each switched-on share is mounted
+//     again from its keys as they are now. Stop (the session ends): every share is taken down and every
 //     thimsy-sharefs client is stopped.
 //
 // Nothing per frame, and nothing at all while no share is switched on (OA-4 R3/R4: Nano hides the

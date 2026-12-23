@@ -72,8 +72,8 @@ class ShareIo {
     virtual pid_t startMount(const Config& c, const std::string& mountPoint, DoneFn done, LostFn lost) = 0;
     // Ends an attempt that takes too long (SIGKILL to its process group). Its done still runs.
     virtual void cancel(pid_t pid) = 0;
-    // Takes the share at mountPoint down at once (MNT_DETACH: open files keep working until closed,
-    // nothing waits on the server) and removes its folder. False with *err when the kernel refused.
+    // Takes everything mounted at mountPoint down at once (MNT_DETACH: open files keep working until
+    // closed, nothing waits on the server) and removes its folder. False with *err when the kernel refused.
     // A thimsy-sharefs client serving it is left to end on its own once the mount is let go.
     virtual bool unmount(const std::string& mountPoint, std::string* err) = 0;
     // Whether the image can mount WebDAV and FTP shares: thimsy-sharefs and /dev/fuse are there

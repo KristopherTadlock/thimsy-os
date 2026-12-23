@@ -1314,7 +1314,7 @@ follows the documented key layout and shares no code with Nano or thimsy-sharefs
 |---|---|---|
 | `persist.gammaos.share.<n>.name` | Nano | The share's name and its folder, `/mnt/shares/<name>`. Empty: the slot is free. |
 | `persist.gammaos.share.<n>.type` | Nano | `smb` or `nfs` (the kernel's clients); `webdav` or `ftp` (thimsy-sharefs; an image without it, or without `/dev/fuse`, reports `failed` and does not retry). |
-| `persist.gammaos.share.<n>.host`, `.port`, `.path` | Nano | The server (name or address), the port (`0`: 445 for SMB, NFS asks rpcbind, 80 or 443 for WebDAV, 21 for FTP), the SMB share name (folders below it allowed), the NFS export, or the WebDAV or FTP folder (empty: the server's own; FTP's is relative to the folder it signs the user in to). |
+| `persist.gammaos.share.<n>.host`, `.port`, `.path` | Nano | The server (name or address; `nas:4455` and `[fd00::5]:4455` hold the port too, used when `.port` is `0`; not for NFS), the port (`0`: 445 for SMB, 80 or 443 for WebDAV, 21 for FTP; NFS asks the server's rpcbind and has no Port row), the SMB share name (folders below it allowed), the NFS export, or the WebDAV or FTP folder (empty: the server's own; FTP's is relative to the folder it signs the user in to). |
 | `persist.gammaos.share.<n>.user`, `.domain` | Nano | The sign-in; an empty user signs in to SMB as `guest` with no password, to FTP anonymously, to WebDAV with none. The workgroup is SMB's. |
 | `persist.gammaos.share.<n>.pass` | Nano | The password's bytes as lowercase hex (Linux's form, `nano/platform/linux/ShareSecrets.cpp`); a secret key (`isSecretKey`), in the mode-0600 persist file. |
 | `persist.gammaos.share.<n>.ro` | Nano | `1`: mounted read-only. |
@@ -1351,10 +1351,12 @@ first one the module mounts a 64 KiB tmpfs over the root's empty `/mnt/shares` (
 read-only) and makes it shared; Nano's namespace is a slave of the session's, so the shares reach
 Nano as drives do. An attempt that takes more than 90 s is killed and counts as `unreachable`. A
 failure is tried again after 5 s, 10 s, 30 s, 60 s, then every 2 minutes; a change of the slot's
-keys tries at once. An edit of a share that is mounted waits for its next mount, as on Android.
+keys tries at once. An edit of a share that is mounted waits for its next mount, as on Android; one
+made while the share still connects is used at once (what came up with the old keys is taken down).
 Nano switches a share off for a rename or a new type (the user switches it on again), and off and
-on for TLS, Allow Self-Signed and Read Only; the Planner remounts a mounted share whose Read Only
-changed, because the session can see the off and on as one unchanged value (CU-SHARES-7). A rename
+on for TLS, Allow Self-Signed and Read Only; the Planner remounts a mounted share whose Read Only (or,
+for WebDAV and FTP, TLS or Allow Self-Signed) changed, because the session can see the off and on as
+one unchanged value (CU-SHARES-7). A rename
 is mounted again under the new folder. Switching it off takes it down. Two switched-on shares of one
 name would be one folder: the one that is mounted there keeps it (else the lower slot), and the other
 reports `failed` until the folder is free. Nano does not let two shares have one name. Each attempt's calls and the
@@ -1367,9 +1369,10 @@ interface every share is taken down (lazily, `MNT_DETACH`: nothing waits on the 
 `kWifi - 50`) every share is taken down; after Wi-Fi starts at the wake (`kWakeWifi + 50`) they are
 mounted again. With no share switched on the module does nothing at all.
 
-**Start and stop.** At start a share still mounted from a session before is kept when its slot still
-wants it at that folder, else taken down; a WebDAV or FTP one is always taken down and mounted again,
-since its client is not this session's child. At stop every share is taken down and every
+**Start and stop.** What a session before left mounted under `/mnt/shares` is taken down at start, and
+each switched-on share is mounted again from its keys as they are then, so an edit made meanwhile
+counts (Android's daemon reads the keys when init starts it again). An attempt that finds something
+mounted at its folder takes it down first and never keeps it: it may be another server's. At stop every share is taken down and every
 thimsy-sharefs client gets SIGTERM.
 
 **Where it is offered.** Nano shows the row where the image has the marker

@@ -144,6 +144,44 @@ std::string nfsExportPath(const std::string& path) {
     return "/" + path;
 }
 
+// A port as typed after an address: its digits and nothing else; 0 when it is none.
+int portFrom(const std::string& s) {
+    if (s.empty() || s.size() > 5 || s.find_first_not_of("0123456789") != std::string::npos) return 0;
+    const long port = strtol(s.c_str(), nullptr, 10);
+    return port <= 65535 ? static_cast<int>(port) : 0;
+}
+
+// The server's address as people type it can hold its port ("nas:4455", "[fd00::5]:4455"), and an IPv6
+// address its brackets. The name lookup and the kernel take the bare address: the port goes to c->port
+// unless Nano's Port row has one. NFS has no port to give (the server's portmapper names it). What
+// stays in the address then is a configProblem.
+void splitAddress(Config* c) {
+    const std::string& h = c->host;
+    std::string bare;
+    std::string port;
+    if (!h.empty() && h[0] == '[') {
+        const size_t end = h.find(']');
+        if (end == std::string::npos) return;
+        bare = h.substr(1, end - 1);
+        if (end + 1 < h.size()) {
+            if (h[end + 1] != ':') return;
+            port = h.substr(end + 2);
+            if (portFrom(port) == 0) return;
+        }
+    } else {
+        const size_t colon = h.find(':');
+        if (colon == std::string::npos || h.find(':', colon + 1) != std::string::npos) return;   // none, or IPv6
+        bare = h.substr(0, colon);
+        port = h.substr(colon + 1);
+        if (portFrom(port) == 0) return;
+    }
+    if (!port.empty()) {
+        if (c->kind == Kind::Nfs) return;
+        if (c->port == 0) c->port = portFrom(port);
+    }
+    c->host = bare;
+}
+
 bool isIpv6(const std::string& address) {
     return address.find(':') != std::string::npos;
 }
@@ -276,6 +314,7 @@ Config readConfig(const Getter& get, int slot) {
     c.useTls = get(slotKey(slot, "tls")) == "1";
     c.allowSelfSigned = get(slotKey(slot, "insecure")) == "1";
     c.enabled = get(slotKey(slot, "enabled")) == "1";
+    splitAddress(&c);
     return c;
 }
 
@@ -303,8 +342,12 @@ std::string configProblem(const Config& c, bool fuseClient) {
         return std::string(kindName(c.kind)) + " shares need thimsy-sharefs, which this image does not have";
     if (c.host.empty()) return "the share has no server address";
     // The address goes into the mount's source (//host/share, host:/export) or the client's URL.
-    if (hasAny(c.host, "/\\, \t\n\r")) return "the server address has a character the mount cannot take";
-    if (usesFuseClient(c.kind) && hasAny(c.host, "@?#%"))
+    // A % is an IPv6 zone (fe80::1%wlan0), which the name lookup drops: the address then leads nowhere.
+    if (hasAny(c.host, "/\\, \t\n\r%")) return "the server address has a character the mount cannot take";
+    // One colon is no IPv6 address: a port splitAddress could not take (no number, or an NFS share's).
+    if (std::count(c.host.begin(), c.host.end(), ':') == 1 || c.host.find("]:") != std::string::npos)
+        return "the server address has a port this share cannot take";
+    if (usesFuseClient(c.kind) && hasAny(c.host, "@?#"))
         return "the server address has a character a URL cannot take";
     if (c.path.find('\n') != std::string::npos || c.path.find('\r') != std::string::npos)
         return "the path has a line break";
@@ -446,19 +489,6 @@ bool clientProbed(const std::string& statusText) {
         if (eol - start == 6 && statusText.compare(start, 6, "probed") == 0) return true;
         start = eol + 1;
     }
-}
-
-std::vector<std::string> fuseSharesInMountInfo(const std::string& mountinfo) {
-    const std::string prefix = std::string(kSharesRoot) + "/";
-    std::vector<std::string> out;
-    for (const MountInfo& m : parseMountInfo(mountinfo)) {
-        if (m.fsType != kFuseFsType) continue;
-        const std::string p = decodeMountPoint(m.mountPoint);
-        if (p.size() <= prefix.size() || p.compare(0, prefix.size(), prefix) != 0) continue;
-        if (p.find('/', prefix.size()) != std::string::npos) continue;
-        if (std::find(out.begin(), out.end(), p) == out.end()) out.push_back(p);
-    }
-    return out;
 }
 
 Error classifyMountErrno(Kind kind, int err) {
@@ -609,7 +639,6 @@ void Planner::unmountSlot(Slot& s) {
     unmounts_.push_back(s.mountedAt);
     s.mounted = false;
     s.mountedAt.clear();
-    s.mountedSig.clear();
     s.mountedConfig = Config();
 }
 
@@ -629,7 +658,9 @@ bool Planner::nameTaken(int n) const {
 }
 
 bool Planner::remountNeeded(const Config& mounted, const std::string& mountedAt, const Config& now) {
-    return mountPoint(now.name) != mountedAt || now.readOnly != mounted.readOnly;
+    if (mountPoint(now.name) != mountedAt || now.readOnly != mounted.readOnly) return true;
+    // Read by thimsy-sharefs when it starts; the kernel's clients take neither.
+    return usesFuseClient(now.kind) && (now.useTls != mounted.useTls || now.allowSelfSigned != mounted.allowSelfSigned);
 }
 
 void Planner::update(const Config& c, Ms now) {
@@ -652,10 +683,10 @@ void Planner::update(const Config& c, Ms now) {
     s.problem = !configProblem(c, fuseClient_).empty();
     if (s.mounted) {
         // An edit of a share that is up waits for its next mount, as Android's daemon reads the
-        // keys when it starts. A new name is a new folder, and Read Only is a flag of the mount
-        // itself: down, and up again after the keys settle. Nano restarts a mounted share for a
-        // Read Only change by writing enabled 0 then 1, which the session can read as one
-        // unchanged value (CU-SHARES-7).
+        // keys when it starts. A new name is a new folder; Read Only is a flag of the mount itself,
+        // and HTTPS, FTPS and Allow Self-Signed are how its client connects: down, and up again after
+        // the keys settle. Nano restarts a mounted share for these switches by writing enabled 0 then
+        // 1, which the session can read as one unchanged value (CU-SHARES-7).
         if (!remountNeeded(s.mountedConfig, s.mountedAt, c)) return;
         unmountSlot(s);
     }
@@ -671,25 +702,6 @@ void Planner::update(const Config& c, Ms now) {
         s.failures = 0;
         s.nextTry = now + kSettleMs;
     }
-}
-
-void Planner::adopt(int n, const std::string& mp) {
-    if (n < 1 || n > kMaxShares) {
-        stray(mp);
-        return;
-    }
-    Slot& s = slot(n);
-    if (s.mounted || s.busy || !wanted(s) || mountPoint(s.config.name) != mp) {
-        stray(mp);
-        return;
-    }
-    s.mounted = true;
-    s.mountedAt = mp;
-    s.mountedSig = s.config.signature();
-    s.mountedConfig = s.config;
-    s.error = Error::None;
-    s.failures = 0;
-    s.nextTry = kNever;
 }
 
 void Planner::stray(const std::string& mp) {
@@ -737,12 +749,16 @@ void Planner::mountDone(int n, bool ok, Error error, Ms now) {
     if (ok) {
         s.mounted = true;
         s.mountedAt = s.attemptAt;
-        s.mountedSig = s.attemptSig;
         s.mountedConfig = s.attemptConfig;
-        if (!wanted(s) || remountNeeded(s.mountedConfig, s.mountedAt, s.config)) {
-            // Switched off, renamed, asleep or offline while it connected, or Read Only changed.
+        if (!wanted(s) || s.attemptSig != s.config.signature()) {
+            // Switched off, asleep or offline while it connected; or its keys changed, and what came
+            // up is the share as it was before (another server, another folder).
             unmountSlot(s);
-            if (wanted(s)) s.nextTry = now;
+            if (wanted(s)) {
+                s.error = Error::None;
+                s.failures = 0;
+                s.nextTry = now + kSettleMs;
+            }
             return;
         }
         s.error = Error::None;
