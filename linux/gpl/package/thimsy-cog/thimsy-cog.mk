@@ -7,7 +7,8 @@
 # Buildroot 2026.08.2's cog recipe (GPL-2.0, linux/gpl/README.md), cut to the
 # browser (CU-BROWSER): DRM and headless platforms, no libmanette, user-bus
 # control, and Thimsy's patches (linux/gpl/patches/thimsy-cog/0.18.5/, MIT:
-# keys, Nano's keyboard, process/memory, tabs), which Buildroot applies itself:
+# keys, Nano's keyboard, process/memory, tabs, input devices that may only be
+# read), which Buildroot applies itself:
 # BR2_GLOBAL_PATCH_DIR's <package>/<version>/. It installs cog-start and
 # the web-browser feature marker Cap::WebBrowser reads.
 THIMSY_COG_VERSION = 0.18.5

@@ -66,6 +66,7 @@ class GameStoreModule : public Module {
 
     void declare(Declarations& d) override {
         for (const char* k : kShown) d.watch(k);
+        for (const char* f : kShownFamilies) d.watch(std::string(f) + ".");
     }
 
     bool start(Context& ctx) override {

@@ -96,6 +96,23 @@ TEST(GameStore, FollowsAChangeWhileTheGamePlays) {
     EXPECT_EQ(rig.svc.read(gs::kPersistFile), "");
 }
 
+// The EQ's switch in the Control Center and a speaker effect's slider, heard in the game being played
+// (CU-EQ-5), and written once for a preset of many keys.
+TEST(GameStore, FollowsTheEqualizerWhileTheGamePlays) {
+    Rig rig;
+    rig.start(makeGameStoreModule());
+    rig.setKey("persist.sys.gammaeq.enable", "1");
+    rig.advance(0);
+    EXPECT_EQ(rig.svc.read(gs::kPersistFile), "persist.sys.gammaeq.enable=1\n");
+    rig.setKey("persist.sys.spk.peq.pregain", "-3");
+    rig.setKey("persist.sys.gammaeq.enable", "0");
+    rig.advance(0);
+    EXPECT_EQ(rig.svc.read(gs::kPersistFile), "persist.sys.gammaeq.enable=0\npersist.sys.spk.peq.pregain=-3\n");
+    rig.setKey("persist.sys.spkr.x", "1");   // another's key: not copied
+    rig.advance(0);
+    EXPECT_EQ(rig.svc.read(gs::kPersistFile), "persist.sys.gammaeq.enable=0\npersist.sys.spk.peq.pregain=-3\n");
+}
+
 TEST(GameStore, ReadAsAStoreItGivesTheSameValues) {
     Rig rig;
     const std::string odd = "two\nlines \\ and a = sign";
