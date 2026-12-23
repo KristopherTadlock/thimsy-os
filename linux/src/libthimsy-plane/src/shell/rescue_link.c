@@ -104,7 +104,8 @@ void tp_rescue_hang_up(int64_t now, int later) {
 }
 
 void tp_rescue_read(int64_t now) {
-    for (;;) {
+    int left = TP_READ_MAX;
+    while (left-- > 0) {
         char buf[TP_PROTO_LINE_MAX];
         int fds[TP_PROTO_MAX_FDS];
         int nfds, cut, i;

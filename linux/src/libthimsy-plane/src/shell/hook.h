@@ -545,6 +545,9 @@ int tp_overlay_try_connect(int64_t now);
 /* The hook's thread, when the socket is readable or hung up: every queued message goes to
  * tp_menu_on_message_locked (tp_g.lock taken per message); a close goes to tp_menu_on_lost_locked. */
 void tp_overlay_read(int64_t now);
+/* Lines either link reads in one pass of the hook's thread. The rest wait for the next pass, so a peer
+ * that never stops sending keeps the thread neither from its commits nor from its watchdogs. */
+#define TP_READ_MAX 64
 
 /* The next time tp_overlay_try_connect wants to run (1 for now), or 0 (connected, or no overlay). */
 int64_t tp_overlay_next_try(void);

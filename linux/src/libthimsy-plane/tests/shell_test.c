@@ -22,6 +22,7 @@
  *                   its frame
  *   down_refused    the menu's plane will not go off: its buffers are removed, `hidden` is answered, and
  *                   the overlay gets new ones
+ *   flood           an overlay that never stops sending: the menu comes up all the same
  *   x_name          a process name starting with X: the atomic cap is refused, path (c)
  *   path_b          RK3326: the universal-planes cap and not the atomic cap; drmModeSetPlane on the
  *                   cursor plane; a vblank before `shown`
@@ -806,6 +807,39 @@ static void scenario_down_refused(void) {
     ov_send(&o, "frame 0");
     ov_send(&o, "show");
     CHECK(ov_expect(&o, "shown", 1000) && covers(31, 640, 480), "and the menu comes back");
+    no_violations();
+}
+
+static overlay* s_flood;
+static int s_flooding; /* atomic */
+
+static void* flood_loop(void* arg) {
+    (void)arg;
+    while (__atomic_load_n(&s_flooding, __ATOMIC_ACQUIRE)) ov_send(s_flood, "heartbeat");
+    return NULL;
+}
+
+static void scenario_flood(void) {
+    overlay o;
+    game g;
+    pthread_t t[2];
+    int i;
+    dev_h700();
+    CHECK(connect_game(&o, &g, 640, 480) && ov_expect(&o, "path a", 1000), "connected");
+    s_flood = &o;
+    __atomic_store_n(&s_flooding, 1, __ATOMIC_RELEASE);
+    for (i = 0; i < 2; i++)
+        if (pthread_create(&t[i], NULL, flood_loop, NULL) != 0) {
+            CHECK(0, "no thread to send from");
+            exit(1);
+        }
+    sleep_ms(50);
+    ov_send(&o, "pause on");
+    ov_send(&o, "frame 0");
+    ov_send(&o, "show");
+    CHECK(ov_expect(&o, "shown", 3000), "shown, with lines still coming");
+    __atomic_store_n(&s_flooding, 0, __ATOMIC_RELEASE);
+    for (i = 0; i < 2; i++) pthread_join(t[i], NULL);
     no_violations();
 }
 
@@ -4189,6 +4223,7 @@ static const scenario kScenarios[] = {
     {"rescue_no_memory", scenario_rescue_no_memory}, {"demotion_b", scenario_demotion_b},
     {"down_refused", scenario_down_refused},   {"primary_refused", scenario_primary_refused},
     {"game_refused", scenario_game_refused},
+    {"flood", scenario_flood},
     {"plane_rect", scenario_plane_rect}, {"no_float", scenario_no_float},
     {"output_filter", scenario_output_filter}, {"output_gone", scenario_output_gone},
     {"output_none", scenario_output_none},     {"colour", scenario_colour},

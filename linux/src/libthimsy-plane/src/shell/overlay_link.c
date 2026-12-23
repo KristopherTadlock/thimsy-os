@@ -154,7 +154,8 @@ static void close_link(int64_t now) {
 }
 
 void tp_overlay_read(int64_t now) {
-    for (;;) {
+    int left = TP_READ_MAX;
+    while (left-- > 0) {
         char buf[TP_PROTO_LINE_MAX];
         int fds[TP_PROTO_MAX_FDS];
         int nfds, cut, i;
