@@ -75,6 +75,15 @@ def keep_committed_binaries(generated: bytes, committed_blocks: List[bytes]) -> 
     return gen.to_bytes() if changed else generated
 
 
+def files_with_markers(block: bytes) -> List[str]:
+    """The files whose lines BLOCK adds hold git's conflict markers. A line of `=======` alone is
+    ordinary text, so only the outer two count."""
+    marks = (b"\n+<<<<<<< ", b"\n+>>>>>>> ")
+    if not any(m in block for m in marks):
+        return []
+    return [s.path for s in Patch.parse(block).sections if any(m in s.data for m in marks)]
+
+
 def build_block(layout: Layout, cfg: Upstream, fork: Fork, cache: Cache, committed_block: bytes,
                 nano: Optional[Entries] = None, extra_blocks: Optional[List[bytes]] = None) -> bytes:
     if not cache.has_commit(cfg.base):
@@ -93,6 +102,10 @@ def build_block(layout: Layout, cfg: Upstream, fork: Fork, cache: Cache, committ
         generated = diff_block(cfg, cache, index)
     finally:
         cache.cleanup()
+    marked = files_with_markers(generated)
+    if marked:
+        raise NanoTreeError("conflict markers left in %s: settle the conflict and `git add` the file first"
+                            % ", ".join("nano/" + p[len(cfg.prefix):] for p in marked[:5]))
     return keep_committed_binaries(generated, [committed_block] + list(extra_blocks or []))
 
 

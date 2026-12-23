@@ -106,6 +106,8 @@ def composed_entries(cfg: Upstream, base_tree: Entries, nano: Entries) -> Entrie
 
 def write_file(path: str, data: bytes, mode: str) -> None:
     os.makedirs(os.path.dirname(path), exist_ok=True)
+    if os.path.islink(path):
+        os.remove(path)  # else the file it points at would be written
     with open(path, "wb") as f:
         f.write(data)
     if os.name == "posix":
