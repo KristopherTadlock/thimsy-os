@@ -377,6 +377,9 @@ inline const char* driverName(Driver d) {
     return "none";
 }
 
+// Whether d stops the app's processes: it can do nothing itself (save, lay itself out) until let run.
+inline bool freezes(Driver d) { return d == Driver::kAppCtl || d == Driver::kSigStop; }
+
 // `name` as a driver; `otherwise` for "" and for a name it does not know.
 inline Driver driverFromName(const std::string& name, Driver otherwise) {
     if (name == "appctl") return Driver::kAppCtl;
@@ -407,10 +410,10 @@ inline Choice choiceFrom(const std::string& driver, const std::string& fallback)
 
 // The PSP clock's choice from the profile's: never a freeze. Freeze App Under Clock pauses the game
 // through its own lifecycle, as nano-144 does (pspClockFreezeApp: "NOT SIGSTOP or the cgroup
-// freezer"), so appctl becomes lifecycle; a profile's other drivers stay.
+// freezer"), so appctl and sigstop become lifecycle; a profile's other drivers stay.
 inline Choice clockChoice(Choice c) {
-    if (c.first == Driver::kAppCtl) c.first = Driver::kLifecycle;
-    if (c.fallback == Driver::kAppCtl) c.fallback = Driver::kLifecycle;
+    if (freezes(c.first)) c.first = Driver::kLifecycle;
+    if (freezes(c.fallback)) c.fallback = Driver::kLifecycle;
     if (c.fallback == c.first) c.fallback = Driver::kNone;
     return c;
 }
@@ -563,6 +566,8 @@ struct Target {
 enum class Sent {
     kOk,        // it took effect
     kFailed,    // it did not (a definite answer)
+    kNoNeed,    // a suspend of an app that has ended, or that a later request already let run: nothing
+                // to pause, so the profile's fallback is not tried either
     kUnknown,   // no answer in time: system_server may still carry it out (a binder call cannot be
                 // cancelled), so a suspend with no answer may freeze the app later
     kRetry,     // a suspend that froze nothing because the app's binder was busy (nano-144
@@ -599,6 +604,7 @@ inline Sent sentOutcome(AppCtlOp op, int st) {
     switch (op) {
     case AppCtlOp::kSuspend:
         if (st == status::kNotFrozen) return Sent::kRetry;
+        if (st == status::kNotRunning || st == status::kSuperseded) return Sent::kNoNeed;
         return st == status::kOk || st == status::kPartial ? Sent::kOk : Sent::kFailed;
     case AppCtlOp::kResume:
         return st == status::kOk || st == status::kNotRunning || st == status::kSuperseded ? Sent::kOk
@@ -966,7 +972,7 @@ class PauseWorker {
             mPending = Target();
             // Only a frozen app cannot do its part (its Esc save, a Quick Resume save, laying itself
             // out again). The other drivers' pauses leave it able to: their exits go through abandon.
-            if (mMenu.driver != Driver::kAppCtl) return Outcome();
+            if (!freezes(mMenu.driver)) return Outcome();
             if (r.closing.valid() && mMenu.target == r.closing) return Outcome();   // closed as it is
             return letRun(r.madeNs);
         case Kind::kClose: {
@@ -1103,8 +1109,8 @@ class PauseWorker {
             d = c.fallback;
             sent = engage(l, d, t, r.madeNs);
             if (sent == Sent::kRetry) return retryOutcome(o, r, d);
-            if (sent == Sent::kFailed) d = Driver::kNone;
         }
+        if (sent == Sent::kFailed || sent == Sent::kNoNeed) d = Driver::kNone;
         mPending = Target();
         if (d != Driver::kNone) {
             l.driver = d;

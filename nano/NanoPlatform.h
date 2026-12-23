@@ -1023,7 +1023,8 @@ class GamePause {
     // save before a launch over it, a quit or a power-off, a Quick Resume save, laying itself out for
     // an orientation or a screen move; Kill All thaws it before its force-stop, as nano-144 does).
     // Blocks, at most timeoutMs, until it can; true when it could in time. The firmware thaws an
-    // `appctl` freeze and waits for system_server's answer (nano-144's resume-and-wait); its other
+    // `appctl` freeze and waits for system_server's answer (nano-144's resume-and-wait), and
+    // continues a `sigstop`; its other
     // drivers' pauses leave the app able to act (their exits go through abandon), and so does Linux's
     // gate (abandon and stopping lift it before the game is sent anything), so they return true at
     // once. The hold itself stays: the menu's close or the exit's release still follows.
