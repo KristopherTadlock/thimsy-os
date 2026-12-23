@@ -174,21 +174,30 @@ $(O)/android/pixelgrid/pixel_grid_body.cpp: $(O)/android/pixelgrid/ThimsyPixelGr
 	sed -E 's/\bTEST\(ThimsyPixelGrid, ([A-Za-z0-9_]+)\)/[[maybe_unused]] static void unused\1()/' $< > $@.new
 	test -s $@.new && mv -f $@.new $@
 
-# Both copies with the same flags, no sanitizer (the frames are 720x720) and no contraction into
-# fused multiply-adds, so the same arithmetic gives the same bits.
+# Both copies with the same flags and no contraction into fused multiply-adds, so the same arithmetic
+# gives the same bits. AddressSanitizer would be too slow for the test's frames (720x720, over a
+# thousand of them), so the parity build has only the port's fixed arrays' bounds checked; the
+# benchmark's object has no sanitizer.
 GRID_FLAGS := -O2 -g -ffp-contract=off
+GRID_BOUNDS := -fsanitize=bounds -fno-sanitize-recover=bounds
 GTEST_DIR := $(abspath $(SRC)/../../../tests/fixtures/nano_gtest)
 
 $(O)/test/PixelGrid_c.o: $(NANO_SHADE)/PixelGrid.c $(NANO_SHADE)/PixelGrid.h | guard
 	@mkdir -p $(@D)
 	$(CC_RUN) $(CC) $(STD) $(WARN) $(GRID_FLAGS) -I$(NANO_SHADE) -c $< -o $@
 
-$(O)/test/pixel_grid_parity: $(SRC)/tests/pixel_grid_parity.cpp $(O)/test/PixelGrid_c.o \
+# (-Werror stays with the objects without a sanitizer: its checks can set off warnings of their own.)
+$(O)/test/PixelGrid_bounds.o: $(NANO_SHADE)/PixelGrid.c $(NANO_SHADE)/PixelGrid.h | guard
+	@mkdir -p $(@D)
+	$(CC_RUN) $(CC) $(STD) $(filter-out -Werror,$(WARN)) $(GRID_FLAGS) $(GRID_BOUNDS) -I$(NANO_SHADE) -c $< -o $@
+
+$(O)/test/pixel_grid_parity: $(SRC)/tests/pixel_grid_parity.cpp $(O)/test/PixelGrid_bounds.o \
 		$(O)/android/pixelgrid/ThimsyPixelGrid.h $(O)/android/pixelgrid/ThimsyPixelGrid.cpp \
 		$(O)/android/pixelgrid/pixel_grid_body.cpp | guard
 	@mkdir -p $(@D)
-	$(CC_RUN) $(CXX) -std=c++17 $(GRID_FLAGS) -I$(GTEST_DIR) -I$(O)/android/pixelgrid -I$(NANO_SHADE) \
-		$(SRC)/tests/pixel_grid_parity.cpp $(O)/android/pixelgrid/ThimsyPixelGrid.cpp $(O)/test/PixelGrid_c.o -o $@
+	$(CC_RUN) $(CXX) -std=c++17 $(GRID_FLAGS) $(GRID_BOUNDS) -I$(GTEST_DIR) -I$(O)/android/pixelgrid \
+		-I$(NANO_SHADE) $(SRC)/tests/pixel_grid_parity.cpp $(O)/android/pixelgrid/ThimsyPixelGrid.cpp \
+		$(O)/test/PixelGrid_bounds.o -o $@
 
 # Android's ThimsySurfaceFilter.h and the ThimsyShaderTarget.h it includes, new files in the patch, as
 # the AOSP tree has them.
