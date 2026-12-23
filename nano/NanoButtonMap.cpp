@@ -1568,7 +1568,8 @@ std::vector<HotkeyRow> chordRows(const std::map<std::string, std::string>& actio
                 any = true;
             }
         }
-        if (active("quit") && on("persist.gammaos.hotkeys.quithold")) {
+        // Whatever Hold to Quit says: that is the Quit Game Button's own 1 s.
+        if (active("quit")) {
             char buf[160];
             snprintf(buf, sizeof(buf), "Hold %s for 3 s", fn.c_str());
             rows.push_back({buf, "Quit game"});
