@@ -1,5 +1,5 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
-index dfca5685285..19f536feea4 100644
+index dfca5685285..3225c2aeeac 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 @@ -7,8 +7,6 @@
@@ -1029,7 +1029,7 @@ index dfca5685285..19f536feea4 100644
   "Cleaning": "清理中",
   "Completion": "完成度",
   "Compression": "壓縮",
-@@ -1836,82 +1742,2086 @@
+@@ -1836,82 +1742,2088 @@
   "{1} devices": "{1} 台裝置",
   "{1}, {2} files": "{1}，{2} 個檔案",
   "Choose a folder on internal storage or on an SD card.": "請選擇內部儲存空間或 SD 卡上的資料夾。",
@@ -3176,7 +3176,9 @@ index dfca5685285..19f536feea4 100644
 + "File transfer restarts: the copy in progress stops": "檔案傳輸將重新開始：進行中的複製會停止",
 + "Log in over SSH with the password or key you set, through the USB cable.": "使用您設定的密碼或金鑰，透過 USB 傳輸線以 SSH 登入。",
 + "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "使用您設定的密碼或金鑰，在您允許的網路上透過 Wi-Fi 以 SSH 登入。",
-+ "%s Menu": "%s 選單"
++ "%s Menu": "%s 選單",
++ "Connecting...\nIf the device is off, switch it on now.": "正在連線...\n如果裝置已關閉，請立即開啟。",
++ "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "裝置未連線。\n請用裝置本身的按鈕將其開啟，然後再次選取「連線」。\n如果裝置之後進入過配對模式，請在此處將其刪除並重新配對。"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/rcheevos/LICENSE b/frameworks/base/cmds/gammaos-nano/rcheevos/LICENSE
 deleted file mode 100644

@@ -3823,5 +3823,7 @@
  "File transfer restarts: the copy in progress stops": "Tiedostonsiirto käynnistyy uudelleen: käynnissä oleva kopiointi keskeytyy",
  "Log in over SSH with the password or key you set, through the USB cable.": "Kirjaudu SSH:lla asettamallasi salasanalla tai avaimella USB-kaapelin kautta.",
  "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Kirjaudu SSH:lla asettamallasi salasanalla tai avaimella Wi-Fin kautta sallimassasi verkossa.",
- "%s Menu": "%s-valikko"
+ "%s Menu": "%s-valikko",
+ "Connecting...\nIf the device is off, switch it on now.": "Yhdistetään...\nJos laite on pois päältä, kytke se päälle nyt.",
+ "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Laite ei muodostanut yhteyttä.\nKytke se päälle sen omalla painikkeella ja valitse uudelleen Yhdistä.\nJos se on sen jälkeen ollut pariliitostilassa, poista se täältä ja muodosta pariliitos uudelleen."
 }

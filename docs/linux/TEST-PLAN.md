@@ -758,3 +758,10 @@ What GitHub Actions showed is in DECISIONS.md CU-TURN-10. vkms has no AFBC, no V
 - [ ] 7. FBNeo (`sf2`, `kof98`), a GBA game on mGBA and a SNES game on bsnes each start; each core's name and version is in RetroArch's log.
 - [ ] 8. Start a theme download in the Theme Downloader, leave it, and start a game at once: the game starts and no `nano` crash is in the log (CU-FIRST-IMAGE-7). Again with a game of the same app parked by Keep Running: it closes, then the new game starts. On Android too, once nano-144 has it.
 - [ ] 9. The browser opens an https page (example.org) and plays a video (libsoup's TLS and GStreamer's GL library, CU-FIRST-IMAGE-9). Also open three tabs and switch between them: each fills the panel, on a turned panel too.
+
+### Bluetooth list from padmerge56 (CU-SYNC58): host-tested, device checks owed
+
+- [ ] 1. Quick Menu > Bluetooth with two paired controllers, one of them off: both have a row, the connected one first and marked. Disconnect it: its row stays. Two pads of one model show the end of their address.
+- [ ] 2. Connect with the controller off: the "did not connect" page comes. Go Back during it and connect the other one: the first does not end the second's page.
+- [ ] 3. Pair Device in the Thimsy, DSi and Minima menu styles: a long name and its type side by side, not over each other.
+- [ ] 4. Clean close, Connect's wait and controller timing: with the changes that write them (CU-SYNC58-6).

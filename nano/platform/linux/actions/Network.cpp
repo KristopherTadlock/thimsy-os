@@ -70,6 +70,8 @@ constexpr int kWatchMs = 90000;         // how long a join's events are read (th
 constexpr int kBtQuickMs = 3000;        // show, devices, info
 constexpr int kBtRemoveMs = 4000;       // on the menu's input thread
 constexpr int kBtConnectMs = 20000;
+constexpr int kBtConnectSettleMs = 1200;      // btWizConnect's and btWizDisconnect's wait after the answer
+constexpr int kBtDisconnectSettleMs = 800;
 constexpr int kBtPairMs = 60000;
 constexpr int kBtBackoffMs = 30000;
 constexpr int kBtScanMax = 32;          // devices looked up after an inquiry
@@ -880,8 +882,18 @@ class LinuxNetwork : public nanoplat::Network {
     // btWizInboundAcceptAsync()'s accept, for the agent.
     void btConfirmInbound(const std::string& a, int v) override { (void)net::btConfirmInbound(a, v, true, o_); }
 
-    bool btWizConnect(const std::string& a) override { return btSimple("connect", a, kBtConnectMs); }
-    bool btWizDisconnect(const std::string& a) override { return btSimple("disconnect", a, kBtConnectMs); }
+    // SYNC58: BlueZ's own answer, then the moment the wizard's shared worker waited here before the
+    // firmware's helper took to waiting for the link itself (CU-SYNC58-6: that wait is the next change).
+    bool btWizConnect(const std::string& a) override {
+        const bool ok = btSimple("connect", a, kBtConnectMs);
+        o_.sleep(kBtConnectSettleMs);   // the profiles attach before the state is read again
+        return ok;
+    }
+    bool btWizDisconnect(const std::string& a) override {
+        const bool ok = btSimple("disconnect", a, kBtConnectMs);
+        o_.sleep(kBtDisconnectSettleMs);
+        return ok;
+    }
     bool btWizUnpair(const std::string& a) override { return btSimple("remove", a, kBtQuickMs); }
 
  private:

@@ -216,26 +216,32 @@ std::vector<FileRecord> fileRecords(const std::string& sidecar, const std::strin
     return out;
 }
 
-bool recordFile(const std::string& sidecar, const FileRecord& r) {
-    if (r.file.empty() || r.sha256.size() != 64) return false;
+bool recordFile(const std::string& sidecar, const FileRecord& r) { return recordFiles(sidecar, {r}); }
+
+bool recordFiles(const std::string& sidecar, const std::vector<FileRecord>& rs) {
+    for (const auto& r : rs)
+        if (r.file.empty() || r.sha256.size() != 64) return false;
+    if (rs.empty()) return true;
     njson::Value v;
     if (!load(sidecar, &v)) return false;
     v.set("version") = njson::Value::makeNumber(1);
     njson::Value& files = v.set("files");
     if (!files.isObject()) files = njson::Value::makeObject();
-    if (!files.find(r.file) && files.obj.size() >= kMaxFiles) return false;
-    njson::Value rec = njson::Value::makeObject();
-    rec.set("owner") = njson::Value::makeString(r.owner);
-    njson::Value keys = njson::Value::makeArray();
-    for (const auto& k : r.keys) keys.arr.push_back(njson::Value::makeString(k));
-    rec.set("keys") = keys;
-    if (!r.values.empty()) {
-        njson::Value values = njson::Value::makeObject();
-        for (const auto& kv : r.values) values.set(kv.first) = njson::Value::makeString(kv.second);
-        rec.set("values") = values;
+    for (const auto& r : rs) {
+        if (!files.find(r.file) && files.obj.size() >= kMaxFiles) return false;
+        njson::Value rec = njson::Value::makeObject();
+        rec.set("owner") = njson::Value::makeString(r.owner);
+        njson::Value keys = njson::Value::makeArray();
+        for (const auto& k : r.keys) keys.arr.push_back(njson::Value::makeString(k));
+        rec.set("keys") = keys;
+        if (!r.values.empty()) {
+            njson::Value values = njson::Value::makeObject();
+            for (const auto& kv : r.values) values.set(kv.first) = njson::Value::makeString(kv.second);
+            rec.set("values") = values;
+        }
+        rec.set("sha256") = njson::Value::makeString(r.sha256);
+        files.set(r.file) = rec;
     }
-    rec.set("sha256") = njson::Value::makeString(r.sha256);
-    files.set(r.file) = rec;
     return writeSidecar(sidecar, njson::serialize(v, true) + "\n");
 }
 

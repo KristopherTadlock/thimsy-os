@@ -775,6 +775,10 @@ void NanoMenu::prepareShutdown(const char* action) {
         }
     }
 
+    // An app that writes the end of a save only as it ends (Android: Flycast) would lose it to the power
+    // action: it is closed, and waited for, first.
+    if (!platformCloses) nanoplat::get().power->closeBeforePowerAction();
+
     // Quick Resume is primed at game launch time (handleSelect) and by
     // ShutdownThread when the user reboots from within RetroArch via legacy
     // global actions.  Do NOT re-prime here — the nano menu only runs after

@@ -326,7 +326,11 @@ class FirmwareGamePause : public nanoplat::GamePause, private overlaypause::Driv
         Request r = request(Kind::kClose);
         r.target = target(package);
         if (!r.target.valid()) return;
+        const int64_t madeNs = r.madeNs;
         postAndWait(std::move(r), kCloseWaitMs, "closeGame");
+        // An app that saves as it ends takes up to kCleanCloseMs: waited for here, on the caller's
+        // thread, so the pause of a game started meanwhile is not held up behind it on the worker.
+        if (nanoappctl::closesCleanly(package)) terminate(package, madeNs);
     }
     void recover() override { post(request(Kind::kRecover)); }
 
@@ -550,18 +554,23 @@ class FirmwareGamePause : public nanoplat::GamePause, private overlaypause::Driv
     // app dies the same. Only when the service gave no answer does `am force-stop` follow: an explicit
     // refusal is final.
     void close(const Target& t, int64_t madeNs) override {
-        if (t.pkg.empty()) return;
+        if (t.pkg.empty() || nanoappctl::closesCleanly(t.pkg)) return;   // closeGame terminates it itself
+        terminate(t.pkg, madeNs);
+    }
+
+    static void terminate(const std::string& pkg, int64_t madeNs) {
         const int64_t t0 = uptimeMillis();
-        const int st = nanoappctl::call(nanoappctl::kTerminate, t.pkg, kAppCtlCallMs, madeNs);
-        ALOGI("appctl: terminate %s: %s (%lld ms)", t.pkg.c_str(), nanoappctl::statusName(st),
+        const int st = nanoappctl::call(nanoappctl::kTerminate, pkg, nanoappctl::closeTimeoutMs(pkg, kAppCtlCallMs),
+                                        madeNs);
+        ALOGI("appctl: terminate %s: %s (%lld ms)", pkg.c_str(), nanoappctl::statusName(st),
               (long long)(uptimeMillis() - t0));
         if (nanoappctl::closeFallbackAllowed(st)) {
-            ALOGW("overlay: thimsy_app_control close of %s: %s, force-stopping", t.pkg.c_str(),
+            ALOGW("overlay: thimsy_app_control close of %s: %s, force-stopping", pkg.c_str(),
                   nanoappctl::statusName(st));
-            const std::string cmd = "am force-stop " + nanolaunch::shellQuote(t.pkg) + " 2>/dev/null";
+            const std::string cmd = "am force-stop " + nanolaunch::shellQuote(pkg) + " 2>/dev/null";
             system(cmd.c_str());
         } else if (st != nanoappctl::kOk) {
-            ALOGW("overlay: thimsy_app_control close of %s: %s: not closed", t.pkg.c_str(),
+            ALOGW("overlay: thimsy_app_control close of %s: %s: not closed", pkg.c_str(),
                   nanoappctl::statusName(st));
         }
     }

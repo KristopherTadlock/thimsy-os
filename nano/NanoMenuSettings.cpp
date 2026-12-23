@@ -1780,7 +1780,8 @@ void NanoMenu::btWizToggleRadioAsync(bool on) {
 
 void NanoMenu::btWizScanAsync() {
     mBtWizBusy = true;
-    std::thread([this]() {
+    const int op = mBtWizOpSeq.load();
+    std::thread([this, op]() {
         // Merge (never replace) so a device seen in one pass does not vanish if the next
         // pass misses it (the "devices only appear after several scans" problem).
         auto mergeInto = [this](std::vector<NanoMenu::BtDevEntry>& devs) {
@@ -1802,7 +1803,7 @@ void NanoMenu::btWizScanAsync() {
         if (nanoNetBridgeCmd("bt_scan_start", "")) {
             // Bridge runs BluetoothAdapter.startDiscovery() and streams found devices into
             // nano_bt_list.txt; read + merge each second so they appear live over ~15s.
-            for (int pass = 0; pass < 16 && mBtWizBusy; pass++) {
+            for (int pass = 0; pass < 16 && mBtWizBusy && op == mBtWizOpSeq.load(); pass++) {
                 usleep(1000 * 1000);
                 std::vector<NanoMenu::BtDevEntry> devs;
                 int fd = open("/data/system/nano_bt_list.txt", O_RDONLY | O_CLOEXEC);
@@ -1833,11 +1834,13 @@ void NanoMenu::btWizScanAsync() {
                 mergeInto(devs);
                 mDisplayDirty = true;
             }
-            (void)nanoNetBridgeCmd("bt_scan_stop", "");
+            // Not once another operation has started: this would end a newer scan's discovery.
+            if (op == mBtWizOpSeq.load()) (void)nanoNetBridgeCmd("bt_scan_stop", "");
         } else {
             auto devs = toMenu(nanoplat::get().net->btWizScan());
             mergeInto(devs);
         }
+        if (op != mBtWizOpSeq.load()) { mDisplayDirty = true; return; }   // backed out, and another one started
         mBtWizBusy = false;
         mDisplayDirty = true;
     }).detach();
@@ -1849,11 +1852,14 @@ void NanoMenu::btWizPairAsync(const std::string& addr, const std::string& pin) {
     property_set("sys.gammaos.bt.pair_request", "");
     property_set("sys.gammaos.bt.pair_reply", "");
     std::string a = addr, p = pin;
-    std::thread([this, a, p]() {
-        mBtWizOpOk = nanoplat::get().net->btWizPair(a, p);
+    const int op = mBtWizOpSeq.load();
+    std::thread([this, a, p, op]() {
+        const bool ok = nanoplat::get().net->btWizPair(a, p);
         // Refresh bonded so the freshly paired device appears in Manage.
         auto devs = toMenu(nanoplat::get().net->bondedBt());
         { std::lock_guard<std::mutex> lk(mBtWizMutex); mBtWizBonded.swap(devs); }
+        if (op != mBtWizOpSeq.load()) { mBtWizPairRunning = false; mDisplayDirty = true; return; }   // its wizard was closed, and another one started
+        mBtWizOpOk = ok;
         mBtWizPairRunning = false;
         mBtWizBusy = false;
         mDisplayDirty = true;
@@ -1881,19 +1887,23 @@ void NanoMenu::btWizCloseOsk() {
 void NanoMenu::btWizInboundAcceptAsync(const std::string& addr, int variant) {
     mBtWizBusy = true; mBtWizOpOk = false;
     std::string a = addr; int v = variant;
-    std::thread([this, a, v]() {
+    const int op = mBtWizOpSeq.load();
+    std::thread([this, a, v, op]() {
         nanoplat::get().net->btConfirmInbound(a, v);
         // Poll for the bond to land. A real bond completes in the first couple of
         // iterations; the cap bounds the failure path (each list-bonded already
         // costs ~1.5s to spawn, so 8 iterations is ~15s worst case).
-        for (int i = 0; i < 8 && !mBtWizOpOk; i++) {
+        bool ok = false;
+        for (int i = 0; i < 8 && !ok; i++) {
             usleep(700 * 1000);
             auto devs = toMenu(nanoplat::get().net->bondedBt());
             bool bonded = false;
             for (auto& d : devs) if (d.address == a) { bonded = true; break; }
             { std::lock_guard<std::mutex> lk(mBtWizMutex); mBtWizBonded.swap(devs); }
-            if (bonded) mBtWizOpOk = true;
+            if (bonded) ok = true;
         }
+        if (op != mBtWizOpSeq.load()) { mDisplayDirty = true; return; }   // backed out, and another one started
+        mBtWizOpOk = ok;
         mBtWizBusy = false;
         mDisplayDirty = true;
     }).detach();
@@ -1902,11 +1912,15 @@ void NanoMenu::btWizInboundAcceptAsync(const std::string& addr, int variant) {
 void NanoMenu::btWizConnectAsync(const std::string& addr) {
     mBtWizBusy = true; mBtWizOpOk = false;
     std::string a = addr;
-    std::thread([this, a]() {
-        mBtWizOpOk = nanoplat::get().net->btWizConnect(a);
-        usleep(1200 * 1000);   // let the profiles attach before re-reading state
+    const int op = mBtWizOpSeq.load();
+    std::thread([this, a, op]() {
+        // Back once the device is really connected, or has not been within the platform's wait.
+        const bool ok = nanoplat::get().net->btWizConnect(a);
         auto devs = toMenu(nanoplat::get().net->bondedBt());
         { std::lock_guard<std::mutex> lk(mBtWizMutex); mBtWizBonded.swap(devs); }
+        mBtWizBondedGen++;
+        if (op != mBtWizOpSeq.load()) { mDisplayDirty = true; return; }   // backed out, and another one started
+        mBtWizOpOk = ok;
         mBtWizBusy = false;
         mDisplayDirty = true;
     }).detach();
@@ -1915,11 +1929,15 @@ void NanoMenu::btWizConnectAsync(const std::string& addr) {
 void NanoMenu::btWizDisconnectAsync(const std::string& addr) {
     mBtWizBusy = true; mBtWizOpOk = false;
     std::string a = addr;
-    std::thread([this, a]() {
-        mBtWizOpOk = nanoplat::get().net->btWizDisconnect(a);
-        usleep(800 * 1000);
+    const int op = mBtWizOpSeq.load();
+    std::thread([this, a, op]() {
+        // Back once the link has ended, so the list read next no longer says connected.
+        const bool ok = nanoplat::get().net->btWizDisconnect(a);
         auto devs = toMenu(nanoplat::get().net->bondedBt());
         { std::lock_guard<std::mutex> lk(mBtWizMutex); mBtWizBonded.swap(devs); }
+        mBtWizBondedGen++;
+        if (op != mBtWizOpSeq.load()) { mDisplayDirty = true; return; }   // backed out, and another one started
+        mBtWizOpOk = ok;
         mBtWizBusy = false;
         mDisplayDirty = true;
     }).detach();
@@ -1928,10 +1946,13 @@ void NanoMenu::btWizDisconnectAsync(const std::string& addr) {
 void NanoMenu::btWizUnpairAsync(const std::string& addr) {
     mBtWizBusy = true; mBtWizOpOk = false;
     std::string a = addr;
-    std::thread([this, a]() {
-        mBtWizOpOk = nanoplat::get().net->btWizUnpair(a);
+    const int op = mBtWizOpSeq.load();
+    std::thread([this, a, op]() {
+        const bool ok = nanoplat::get().net->btWizUnpair(a);
         auto devs = toMenu(nanoplat::get().net->bondedBt());
         { std::lock_guard<std::mutex> lk(mBtWizMutex); mBtWizBonded.swap(devs); }
+        if (op != mBtWizOpSeq.load()) { mDisplayDirty = true; return; }   // backed out, and another one started
+        mBtWizOpOk = ok;
         mBtWizBusy = false;
         mDisplayDirty = true;
     }).detach();

@@ -529,7 +529,7 @@ public:
     }
 
     nanorescuecore::CallResult terminate(const nanofocus::Focus& f, int /*nativePid*/) override {
-        const int st = nanoappctl::call(nanoappctl::kTerminate, f.pkg, 1000);
+        const int st = nanoappctl::call(nanoappctl::kTerminate, f.pkg, nanoappctl::closeTimeoutMs(f.pkg, 1000));
         ALOGI("terminate %s: %s", f.pkg.c_str(), nanoappctl::statusName(st));
         return result(nanoappctl::kTerminate, st);
     }
@@ -558,6 +558,14 @@ public:
     }
 
     void power(bool reboot) override {
+        // Flycast writes the end of a save only as it ends (ThimsyCleanClose), and init kills it.
+        for (const char* pkg : nanoappctl::kCleanClosePackages) {
+            if (pidsOfPackage(mPackages, pkg).empty()) continue;
+            setProp("sys.gammaos.nano.shutting_down", "1");
+            setProp("sys.gammaos.nano.killing", "1");
+            const int st = nanoappctl::call(nanoappctl::kTerminate, pkg, nanoappctl::closeTimeoutMs(pkg, 1000));
+            ALOGI("closed %s before the power action: %s", pkg, nanoappctl::statusName(st));
+        }
         // As nano-powerwatch: the display crash guard must not take it for a crash.
         setProp("sys.gammaos.power_hold", "1");
         setProp("sys.powerctl", reboot ? "reboot" : "shutdown");

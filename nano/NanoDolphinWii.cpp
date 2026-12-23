@@ -190,6 +190,11 @@ const Profile* Data::profile(const std::string& name) const {
     return nullptr;
 }
 
+std::string Game::playerProfile(int n) const {
+    if (n <= 1) return profile;
+    return (others.empty() ? profile : others) + " P" + std::to_string(n);
+}
+
 bool parseGames(const std::string& json, Data* out) {
     njson::Value v;
     if (json.size() > (1u << 20) || !njson::parse(json, &v) || !v.isObject()) return false;
@@ -202,6 +207,7 @@ bool parseGames(const std::string& json, Data* out) {
         Game x;
         x.id3 = g.getString("id3");
         x.profile = g.getString("profile");
+        x.others = g.getString("others");
         x.title = g.getString("title");
         if (const njson::Value* s = g.find("sidevice0"); s && s->isNumber()) x.sidevice0 = s->asInt(-1);
         // A 3-letter id names the file: letters and digits only.
@@ -246,8 +252,12 @@ bool loadData(const std::string& dir, Data* out, std::string* why) {
             return fail(dir + "/" + file + ": not a Thimsy profile");
         d.profiles.push_back(p);
     }
-    for (const auto& g : d.games)
+    for (const auto& g : d.games) {
         if (g.profile != "default" && !d.profile(g.profile)) return fail(g.id3 + ": no profile " + g.profile);
+        // Players 2-4's own layout needs a file, so a named profile for player 1 too.
+        if (!g.others.empty() && (g.profile == "default" || !d.profile(g.others)))
+            return fail(g.id3 + ": players 2-4: no profile " + g.others);
+    }
     *out = std::move(d);
     return true;
 }
@@ -284,8 +294,7 @@ std::string gameText(const Game& g) {
     // leave remotes 2-4 empty in Dolphin's IniFile::Load.
     std::string t = std::string(kGameMarker) + "\n[Controls]\n";
     for (int n = 1; n <= 4; n++)
-        t += "WiimoteProfile" + std::to_string(n) + " = " +
-             (n == 1 ? g.profile : g.profile + " P" + std::to_string(n)) + "\n";
+        t += "WiimoteProfile" + std::to_string(n) + " = " + g.playerProfile(n) + "\n";
     if (g.sidevice0 >= 0) {
         t += "[Core]\n";
         for (int n = 0; n < 4; n++)
@@ -465,7 +474,7 @@ void restoreWiimote1(std::string* text, const Profile& nunchuk, const std::strin
     *text = fromLines(lines, eol);
 }
 
-bool dropCopiedLines(std::string* text, const std::string& profile, int sidevice0) {
+bool dropCopiedLines(std::string* text, const std::string& profile, int sidevice0, const std::string& others) {
     std::string eol;
     std::vector<std::string> lines = toLines(*text, &eol);
     // Each line of the section that is key = want (the value compared as Dolphin reads it).
@@ -483,8 +492,12 @@ bool dropCopiedLines(std::string* text, const std::string& profile, int sidevice
         return any;
     };
     if (profile.empty() || !drop("Controls", "WiimoteProfile1", profile)) return false;
-    for (int n = 2; n <= 4; n++)
+    for (int n = 2; n <= 4; n++) {
+        // Either layout: a copy Dolphin made before the game had one of its own for players 2-4 too.
         drop("Controls", "WiimoteProfile" + std::to_string(n), profile + " P" + std::to_string(n));
+        if (!others.empty())
+            drop("Controls", "WiimoteProfile" + std::to_string(n), others + " P" + std::to_string(n));
+    }
     if (sidevice0 >= 0) {
         for (int n = 0; n < 4; n++) {
             drop("Controls", "PadType" + std::to_string(n), std::to_string(sidevice0));
@@ -495,7 +508,7 @@ bool dropCopiedLines(std::string* text, const std::string& profile, int sidevice
     return true;
 }
 
-bool completeProfiles(std::string* text, const std::string& profile) {
+bool completeProfiles(std::string* text, const std::string& profile, const std::string& others) {
     if (profile.empty()) return false;
     std::string eol;
     std::vector<std::string> lines = toLines(*text, &eol);
@@ -514,10 +527,32 @@ bool completeProfiles(std::string* text, const std::string& profile) {
     std::vector<std::string> add;
     for (int n = 2; n <= 4; n++)
         if (!has.count(n))
-            add.push_back("WiimoteProfile" + std::to_string(n) + " = " + profile + " P" +
-                          std::to_string(n));
+            add.push_back("WiimoteProfile" + std::to_string(n) + " = " +
+                          (others.empty() ? profile : others) + " P" + std::to_string(n));
     if (add.empty()) return false;
     lines.insert(lines.begin() + (long)s.end, add.begin(), add.end());
+    *text = fromLines(lines, eol);
+    return true;
+}
+
+bool moveToOthers(std::string* text, const std::string& profile, const std::string& others) {
+    if (profile.empty() || others.empty() || others == profile) return false;
+    std::string eol;
+    std::vector<std::string> lines = toLines(*text, &eol);
+    const Span s = findSection(lines, "Controls");
+    if (s.head == std::string::npos) return false;
+    size_t at[5] = {};   // the lines WiimoteProfile1..4
+    for (size_t i = s.head + 1; i < s.end; i++) {
+        std::string k, v;
+        if (!keyValue(lines[i], &k, &v)) continue;
+        for (int n = 1; n <= 4; n++)
+            if (k == "WiimoteProfile" + std::to_string(n) && v == (n == 1 ? profile : profile + " P" + std::to_string(n)))
+                at[n] = i;
+    }
+    for (int n = 1; n <= 4; n++)
+        if (!at[n]) return false;
+    for (int n = 2; n <= 4; n++)
+        lines[at[n]] = "WiimoteProfile" + std::to_string(n) + " = " + others + " P" + std::to_string(n);
     *text = fromLines(lines, eol);
     return true;
 }
@@ -607,6 +642,11 @@ struct Run {
     std::string pad;                                     // player 1's pad in this root (padFor)
     std::map<std::string, std::string> shipped;          // profile name -> its hash now (with the token)
     std::map<std::string, nanoowned::FileRecord> recs;   // the sidecar's records of kOwner, read once a run
+    // Records not in the sidecar yet: written together (flush), not one synced rewrite of the sidecar
+    // for each of the hundred-odd files. A run cut short before it loses nothing it wrote: the next one
+    // knows Thimsy's files by their shipped hashes and records them again. Files about to be deleted
+    // have no such second look, so they are recorded first (disableFirst).
+    std::map<std::string, nanoowned::FileRecord> pending;
 
     void load() {
         for (auto& f : nanoowned::fileRecords(p.sidecar, kOwner)) recs[f.file] = f;
@@ -617,19 +657,25 @@ struct Run {
         *out = it->second;
         return true;
     }
-    bool put(const nanoowned::FileRecord& f) {
-        if (!nanoowned::recordFile(p.sidecar, f)) return false;
+    void put(const nanoowned::FileRecord& f) {
         recs[f.file] = f;
-        return true;
+        pending[f.file] = f;
     }
-    bool record(const std::string& path, const std::string& state, const std::string& sha) {
+    void flush() {
+        std::vector<nanoowned::FileRecord> all;
+        for (const auto& kv : pending) all.push_back(kv.second);
+        pending.clear();
+        if (!nanoowned::recordFiles(p.sidecar, all))
+            r.notes.push_back(p.sidecar + ": " + std::to_string(all.size()) + " file(s) not recorded");
+    }
+    void record(const std::string& path, const std::string& state, const std::string& sha) {
         nanoowned::FileRecord f;
         f.file = path;
         f.owner = kOwner;
         f.keys = {"state"};
         f.values["state"] = state;
         f.sha256 = sha;
-        return put(f);
+        put(f);
     }
     const Game* gameFor(const std::string& id3) const {
         for (const auto& g : p.data.games)
@@ -687,9 +733,21 @@ struct Run {
             // The earlier version is still there for its games; a new one that failed is tried again.
             return kind == 1 ? Had::kThere : Had::kUnknown;
         }
-        if (!record(path, "written", wantHash)) r.notes.push_back(path + ": written, not recorded");
+        record(path, "written", wantHash);
         r.written.push_back(path);
         return Had::kThere;
+    }
+
+    // The switch is off: every game file of Thimsy's here is recorded as such, on disk, before any is
+    // deleted. Cut short in between, a file that is gone and still recorded as written would be the
+    // user's deletion to the next run, and never come back.
+    void disableFirst(const std::string& dir) {
+        for (const auto& g : p.data.games) {
+            const std::string path = dir + "/" + g.id3 + ".ini";
+            nanoowned::FileRecord rec;
+            if (own(path, &rec) && stateOf(rec) == "written") record(path, "disabled", rec.sha256);
+        }
+        flush();
     }
 
     // A game's 3-letter file, by what its profile is in this root.
@@ -745,6 +803,20 @@ struct Run {
         r.written.push_back(path);
     }
 
+    // What a game's profiles are in this root: the worse of player 1's and players 2-4's (a file may
+    // name them only while all are there).
+    static Had gameHad(const std::map<std::string, Had>& had, const Game& g) {
+        Had worst = Had::kThere;
+        for (const std::string& name : {g.profile, g.others}) {
+            if (name.empty()) continue;
+            auto it = had.find(name);
+            const Had h = it == had.end() ? Had::kUnknown : it->second;
+            if (h == Had::kGone) return h;
+            if (h == Had::kUnknown) worst = h;
+        }
+        return worst;
+    }
+
     // Thimsy's lines Dolphin copied into a game's <ID6>.ini or <ID6>r<rev>.ini (its per-game settings
     // saved), taken out when the switch is off or the profile they name is gone. Dolphin writes these
     // files: never while it has a process.
@@ -767,8 +839,8 @@ struct Run {
         for (const auto& n : names) {
             const Game* g = gameFor(n.substr(0, 3));
             if (!g || g->profile == "default") continue;
-            auto h = had.find(g->profile);
-            const bool gone = h != had.end() && h->second == Had::kGone;
+            const Had h = gameHad(had, *g);
+            const bool gone = h == Had::kGone;
             const std::string path = dir + "/" + n;
             std::string cur;
             if (kindOf(path) != 1 || !readText(path, &cur)) continue;
@@ -777,8 +849,10 @@ struct Run {
                 // The invariant in a user's own file too (section 15.3): a file naming only
                 // WiimoteProfile1 gets its P2-P4 lines added, nothing else touched, and only
                 // while those profile copies are there.
-                if (h == had.end() || h->second != Had::kThere) continue;
-                if (!completeProfiles(&t, g->profile)) continue;
+                if (h != Had::kThere) continue;
+                // Or all three name player 1's layout, as Thimsy wrote them before the game had one of
+                // its own for players 2-4: that one now.
+                if (!moveToOthers(&t, g->profile, g->others) && !completeProfiles(&t, g->profile, g->others)) continue;
                 const int err = nanora::raReplaceFile(path, t, [&](bool exists, const std::string& now) {
                     return exists && now == cur;
                 });
@@ -787,11 +861,12 @@ struct Run {
                     continue;
                 }
                 r.written.push_back(path);
-                r.notes.push_back(path + ": WiimoteProfile2-4 added (" + g->profile +
+                r.notes.push_back(path + ": WiimoteProfile2-4 set (" +
+                                  (g->others.empty() ? g->profile : g->others) +
                                   " P2-P4); remotes 2-4 are not left empty");
                 continue;
             }
-            if (!dropCopiedLines(&t, g->profile, g->sidevice0)) continue;
+            if (!dropCopiedLines(&t, g->profile, g->sidevice0, g->others)) continue;
             const int err = nanora::raReplaceFile(path, t, [&](bool exists, const std::string& now) {
                 return exists && now == cur;
             });
@@ -822,7 +897,8 @@ struct Run {
         if (!launch.empty()) w.values["launch"] = launch;
         // The record's hash (the sidecar keeps only hashed records): of the lines.
         w.sha256 = nanoowned::sha256Hex(lines);
-        if (!put(w)) r.notes.push_back(key + ": not recorded");
+        put(w);
+        flush();   // before the fill's migration id: a recorded fill always has its lines
     }
     static Lines recorded(const nanoowned::FileRecord& rec) {
         Lines out;
@@ -907,8 +983,12 @@ struct Run {
                 if (kindOf(path) != 1 || !readText(path, &cur)) continue;
                 const std::string prof = gameProfile1(cur);
                 if (prof.empty() || prof[0] == '.' || prof.find('/') != std::string::npos) continue;
+                // Players 2-4 on the game's own layout for them, as in the file Thimsy writes.
+                const std::string file = path.substr(root.gameSettings.size() + 1);
+                const Game* g = gameFor(file.substr(0, 3));
+                const std::string rest = g && g->profile == prof && !g->others.empty() ? g->others : prof;
                 std::string t = cur;
-                if (!completeProfiles(&t, prof)) continue;   // all four lines are there
+                if (!completeProfiles(&t, prof, rest)) continue;   // all four lines are there
                 std::string base;
                 const bool userOwn = p.data.profile(prof) == nullptr;
                 if (userOwn && (kindOf(profDir + "/" + prof + ".ini") != 1 ||
@@ -917,7 +997,7 @@ struct Run {
                 bool all = true;
                 std::vector<std::string> made;
                 for (int n = 2; n <= 4 && all; n++) {
-                    const std::string copy = profDir + "/" + prof + " P" + std::to_string(n) + ".ini";
+                    const std::string copy = profDir + "/" + rest + " P" + std::to_string(n) + ".ini";
                     const int kind = kindOf(copy);
                     if (kind == 1) continue;
                     if (kind != 0 || !userOwn) { all = false; break; }
@@ -946,7 +1026,7 @@ struct Run {
                 }
                 changed.push_back(path);
                 r.written.push_back(path);
-                r.notes.push_back(path + ": slots56 added WiimoteProfile2-4 (" + prof + " P2-P4)");
+                r.notes.push_back(path + ": slots56 added WiimoteProfile2-4 (" + rest + " P2-P4)");
             }
         }
         if (!failed && !nanoowned::recordMigration(p.sidecar, id, changed)) failed = true;
@@ -1045,7 +1125,7 @@ Result run(const Places& p) {
     // profiles and the 3-letter game files.
     const bool running = p.running.count(kPackage) > 0;
     if (running) r.ran = Ran::kRunning;
-    Run run{p, r, p.padName, {}, {}};
+    Run run{p, r, p.padName, {}, {}, {}};
     run.load();
     for (const auto& pr : p.data.profiles)
         for (int n = 1; n <= 4; n++)
@@ -1056,7 +1136,9 @@ Result run(const Places& p) {
         if (root.config.empty() || std::find(done.begin(), done.end(), root.config) != done.end()) continue;
         done.push_back(root.config);
         // A root whose Config is not there (Dolphin never ran, the card is out): nothing is made.
-        if (kindOf(root.config) != 2) continue;
+        const int kind = kindOf(root.config);
+        if (kind == 3) r.notes.push_back(root.config + ": a link, not a folder; left alone");   // never silent
+        if (kind != 2) continue;
         run.pad = run.padFor(root);
         const std::string profiles = root.config + "/Profiles/Wiimote";
         const bool fresh = kindOf(profiles) == 0;
@@ -1077,6 +1159,7 @@ Result run(const Places& p) {
                 }
                 had[pr.name] = worst;
             }
+            run.flush();
         }
         if (!root.gameSettings.empty()) {
             const bool gsThere = kindOf(root.gameSettings) == 2;
@@ -1086,11 +1169,12 @@ Result run(const Places& p) {
             if (gerr) {
                 r.notes.push_back(root.gameSettings + ": could not be made (" + std::to_string(gerr) + ")");
             } else if (gsThere || p.gameLayouts) {
+                if (!p.gameLayouts) run.disableFirst(root.gameSettings);
                 for (const auto& g : p.data.games) {
                     if (g.profile == "default") continue;
-                    auto h = had.find(g.profile);
-                    run.game(root.gameSettings, g, h == had.end() ? Had::kUnknown : h->second, fresh);
+                    run.game(root.gameSettings, g, Run::gameHad(had, g), fresh);
                 }
+                run.flush();
                 if (!running) run.copies(root.gameSettings, had);
             }
         }

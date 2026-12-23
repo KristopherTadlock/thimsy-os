@@ -28,11 +28,13 @@
 #include "NanoCloseLabel.h"   // Close Game / Close App (PLAN.md section 2)
 #include "NanoQuickEmuMenu.h"   // the Quick Menu's "<Emulator> Menu" row (parity item 21)
 #include "NanoPadMerge.h"   // Merge Controllers key (External Controllers, player_slots_plan.md 10/14)
+#include "NanoBtRows.h"   // the Bluetooth chooser's device rows
 #include "NanoHotkeys.h"   // universal hotkey profiles for Gamepad Settings > Hotkeys
 #include "NanoDeviceKeys.h"   // devkeys: the function button, and Kiosk Mode's guard
 #include "NanoPadAxes.h"   // the right stick's codes on gammapad's virtual pad (calibration)
 #include "NanoScreenCal.h"   // RG DS / RG DS Plus Screen Calibration (Display settings)
 #include "NanoTextWrap.h"   // textwrap: line breaks of the item descriptions (drawDesc)
+#include "NanoRowFit.h"   // rowfit: a list row's name and its right-hand detail share the row
 #include "NanoScraper.h"   // nanoscraper::cacheKey for the per-game custom boxart cache path
 #include "NanoMenuPS3.h"
 #include "NanoMenuPS3Bg.h"
@@ -16755,7 +16757,8 @@ void NanoMenu::renderPs3Dialog() {
             // A choice wider than the panel's room to the screen edge is drawn smaller to fit.
             const float roomW = (float)mWidth - ps3::devS(12.0f) - tx;
             const float optW = measureText(optTxt, fs);
-            if (optW > roomW && roomW > 0.0f) fs *= fmaxf(0.6f, roomW / optW);
+            // The floor is low because a Bluetooth row ends in (Connected), which must stay on the screen.
+            if (optW > roomW && roomW > 0.0f) fs *= fmaxf(0.35f, roomW / optW);
             float ty = cyDev - 0.45f * ps3::emPx(fs);   // web textBaseline='middle'
             drawText(optTxt, tx + so[0], ty + so[1], fs, 0.0f, 0.0f, 0.0f, 0.35f * ap);
             drawText(optTxt, tx, ty, fs, 1.0f, 1.0f, 1.0f, ta);
@@ -17140,7 +17143,8 @@ enum WizScr {
     WS_BT_DELETE_CONFIRM, WS_BT_DELETING, WS_BT_INFO,
     WS_BT_BD_REMOTE,
     WS_BT_INBOUND_WAIT, WS_BT_INBOUND_CONFIRM, WS_BT_INBOUND_PAIRING,
-    WS_BT_AD_MENU, WS_BT_AD_INPUT, WS_BT_AD_OUTPUT, WS_BT_AD_MIC
+    WS_BT_AD_MENU, WS_BT_AD_INPUT, WS_BT_AD_OUTPUT, WS_BT_AD_MIC,
+    WS_BT_CONNECT_FAILED
 };
 
 // Wi-Fi manage step (WS_MANAGE): shown when the AP the user picked in the scan list
@@ -17179,6 +17183,11 @@ static const char* btTypeLabel(int cod) {
         case 0x0700: return trDyn("Wearable");
         default:     return trDyn("Bluetooth Device");
     }
+}
+// The right-hand detail of a row in the device list: (Paired) for a device this system already has,
+// else its type. Both together leave no room for the name on a small screen.
+static const char* btRowDetail(int cod, bool bonded) {
+    return bonded ? trDyn("(Paired)") : btTypeLabel(cod);
 }
 // Build the pass-key instruction shown while pairing. gammaos-net publishes the
 // system-generated code in sys.gammaos.bt.passkey and the SSP variant in
@@ -17366,7 +17375,9 @@ static void wizDesc(int id, WizDesc& d) {
     case WS_BT_DEVICE_OPTS: d.kind = WK_CHOOSER; d.title = "Manage Bluetooth® Devices";
         d.opts[0] = "Connect"; d.opts[1] = "Disconnect"; d.opts[2] = "Delete"; d.opts[3] = "Information"; break;
     case WS_BT_CONNECTING: d.kind = WK_PROGRESS; d.title = "Manage Bluetooth® Devices";
-        d.body = "Connecting...\nPlease wait."; d.autoNext = WS_BT_MANAGE; break;
+        d.body = "Connecting...\nIf the device is off, switch it on now."; d.autoNext = WS_BT_MANAGE; break;
+    case WS_BT_CONNECT_FAILED: d.kind = WK_INFO; d.title = "Manage Bluetooth® Devices";
+        d.body = "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again."; break;
     case WS_BT_DISCONNECTING: d.kind = WK_PROGRESS; d.title = "Manage Bluetooth® Devices";
         d.body = "Disconnecting...\nPlease wait."; d.autoNext = WS_BT_MANAGE; break;
     case WS_BT_DELETE_CONFIRM: d.kind = WK_CONFIRM; d.title = "Manage Bluetooth® Devices";
@@ -17434,9 +17445,10 @@ void NanoMenu::ps3DlgBtAppendRows() {
     bool radioOff; { std::lock_guard<std::mutex> lk(mNetStateMutex); radioOff = (mBtLevel == kBtLevel_Off); }
     if (radioOff) return;
     { std::lock_guard<std::mutex> lk(mBtWizMutex);
-      for (const auto& d : mBtWizBonded) if (d.connected) mPs3DlgBtDevs.push_back(d); }
-    for (const auto& d : mPs3DlgBtDevs) {
-        mPs3DlgOptions.push_back(d.name.empty() ? d.address : d.name); mPs3DlgSwatch.push_back(-1);
+      for (size_t i : nanobt::chooserOrder(mBtWizBonded)) mPs3DlgBtDevs.push_back(mBtWizBonded[i]); }
+    for (size_t i = 0; i < mPs3DlgBtDevs.size(); i++) {
+        mPs3DlgOptions.push_back(nanobt::chooserLabel(mPs3DlgBtDevs, i, trDyn("(Connected)")));
+        mPs3DlgSwatch.push_back(-1);
     }
     mPs3DlgOptions.push_back(trDyn("Pair Device")); mPs3DlgSwatch.push_back(-1);
 }
@@ -17701,6 +17713,11 @@ void NanoMenu::wizEnter(int id, int dir) {
     if (id == WS_BT_REGISTER_INFO || id == WS_BT_BD_REMOTE) {           // start a fresh discovery session
         std::lock_guard<std::mutex> lk(mBtWizMutex); mBtWizScan.clear(); mBtWizPin.clear();
     }
+    // Registering entered again after a prompt is still the same pairing.
+    if (btIsBusyProgress(id) && !(id == WS_BT_REGISTERING && (mBtWizPairRunning || mBtWizResuming))) mBtWizOpSeq++;
+    // A pairing left running when its wizard was closed (Home held) ends before a new registration:
+    // while it runs, Registering starts no other.
+    if (id == WS_BT_SCANNING && mBtWizPairRunning) { mBtWizAskVariant = -1; btWizPairReply("cancel"); }
     if (id == WS_BT_SCANNING)      btWizScanAsync();                    // real inquiry -> device list (accumulates)
     // Real createBond + connect. Leaving a pairing prompt re-enters this screen (mBtWizResuming):
     // it carries on, or shows the result if the pairing has just ended, rather than starting again.
@@ -17973,7 +17990,7 @@ void NanoMenu::wizConfirm() {
         else wizBack();
         return;
     }
-    if (mPs3WizId == WS_BT_INFO) { wizBack(); return; }   // "OK" dismisses
+    if (mPs3WizId == WS_BT_INFO || mPs3WizId == WS_BT_CONNECT_FAILED) { wizBack(); return; }   // "OK" dismisses
     if (mPs3WizId == WS_BT_AD_INPUT)  { mBtWizAdInput = mPs3WizSel;
         property_set("persist.gammaos.nano.bt.ad_in", std::to_string(mPs3WizSel).c_str()); wizBack(); return; }
     if (mPs3WizId == WS_BT_AD_OUTPUT) { mBtWizAdOutput = mPs3WizSel;
@@ -18291,6 +18308,7 @@ void NanoMenu::renderNetWizard() {
         float dwell = mEffectTime - mPs3WizScreenStart; if (dwell < 0.0f) dwell += 500.0f;
         if (dwell >= 0.5f) {
             int nx = d.autoNext;
+            if (mPs3WizId == WS_BT_CONNECTING && !mBtWizOpOk) nx = WS_BT_CONNECT_FAILED;
             if (nx == WS_BT_MANAGE) { mPs3WizStack.clear(); wizEnter(WS_BT_MANAGE, -1); }
             else { mPs3WizStack.push_back(mPs3WizId); wizEnter(nx, 1); }
             wizDesc(mPs3WizId, d);
@@ -18674,10 +18692,14 @@ void NanoMenu::renderNetWizard() {
             bool sel = (i == mPs3WizSel);
             if (sel) drawRoundedRect(rowX - DS(20.0f), ry - DS(24.0f), DS(ps3::XCF(VW * 0.66f)), DS(46.0f), DS(8.0f), 1, 1, 1, 0.14f * ap);
             std::string nm = devs[i].name.empty() ? devs[i].address : devs[i].name;
-            ps3DlgText(nm.c_str(), rowX, ry + DS(7.0f), FS(sel ? 24.0f : 23.0f), 1, 1, 1, (sel ? 1.0f : 0.85f) * ap, 0);
-            ps3DlgText(btTypeLabel(devs[i].cod), typeX, ry + DS(7.0f), FS(20.0f), 1, 1, 1, (sel ? 0.9f : 0.7f) * ap, 0);
-            if (devs[i].bonded)
-                ps3DlgText("(Paired)", typeX + DS(190.0f), ry + DS(7.0f), FS(18.0f), 0.6f, 0.85f, 0.6f, ap, 0);
+            const char* detail = btRowDetail(devs[i].cod, devs[i].bonded);
+            const float typeRoom = rowX - DS(20.0f) + DS(ps3::XCF(VW * 0.66f)) - DS(8.0f) - typeX;   // to the highlight's end
+            float nmFs = FS(sel ? 24.0f : 23.0f), dtFs = FS(20.0f);
+            nmFs *= rowfit::shrink(typeX - rowX - DS(16.0f), measureText(trDyn(nm.c_str()), nmFs));
+            dtFs *= rowfit::shrink(typeRoom, measureText(detail, dtFs));
+            ps3DlgText(nm.c_str(), rowX, ry + DS(7.0f), nmFs, 1, 1, 1, (sel ? 1.0f : 0.85f) * ap, 0);
+            if (devs[i].bonded) ps3DlgText(detail, typeX, ry + DS(7.0f), dtFs, 0.6f, 0.85f, 0.6f, ap, 0);
+            else ps3DlgText(detail, typeX, ry + DS(7.0f), dtFs, 1, 1, 1, (sel ? 0.9f : 0.7f) * ap, 0);
         }
     } else if (d.kind == WK_SCANLIST) {
         ps3DlgText(d.body, bodyCx, Y(innerTop + 70.0f), FS(24.0f), 0.95f, 0.95f, 0.95f, ap, 1);
@@ -18810,12 +18832,12 @@ void NanoMenu::renderNetWizard() {
     } else if (mPs3WizId == WS_BT_INBOUND_WAIT) {
         const TouchRect cancel = ps3DlgHint(cancelCX, false, "Cancel", hintY, S, ap);   // back out of receive mode
         if (wizTouch) touchButtonZone(BTN_EAST, cancel);
-    } else if (mPs3WizId == WS_SAVE && wizSavePending()) {
+    } else if (mPs3WizId == WS_BT_CONNECTING || (mPs3WizId == WS_SAVE && wizSavePending())) {
         const TouchRect cancel = ps3DlgHint(cancelCX, false, "Cancel", hintY, S, ap);   // connecting: Back only
         if (wizTouch) touchButtonZone(BTN_EAST, cancel);
     } else if (d.kind == WK_PROGRESS) {
         // no input
-    } else if (d.kind == WK_RESULT || mPs3WizId == WS_BT_INFO || (d.kind == WK_TEST && !mPs3NetTestActive)) {
+    } else if (d.kind == WK_RESULT || mPs3WizId == WS_BT_INFO || mPs3WizId == WS_BT_CONNECT_FAILED || (d.kind == WK_TEST && !mPs3NetTestActive)) {
         // OK is Confirm (wizConfirm moves on); Cancel would go back a screen.
         const TouchRect ok = ps3DlgHint(enterCX, true, "OK", hintY, S, ap);
         if (wizTouch) touchButtonZone(BTN_SOUTH, ok);
@@ -18989,8 +19011,10 @@ void NanoMenu::renderNdsNetWizardBody(float rx, float ry, float rw, float rh) {
     // extra (signal bars / device type). Row geometry lives in WizListGeom (shared with ndsWizTouch);
     // these outer consts are only what the scan-list detail callbacks + WK_REVIEW reference directly.
     const float LB_X = 34.0f, LB_W = 186.0f, LIST_BOT = 164.0f;
+    // details: a text per row at the right edge; the name and it share the row (rowfit).
     auto drawGlossyList = [&](const std::vector<std::string>& labels,
-                              const std::function<void(int, float)>& rightDetail){
+                              const std::function<void(int, float)>& rightDetail,
+                              const std::vector<std::string>* details = nullptr){
         int n = (int)labels.size();
         if (mPs3WizSel >= n) mPs3WizSel = n > 0 ? n - 1 : 0;
         if (mPs3WizSel < 0) mPs3WizSel = 0;
@@ -19014,7 +19038,16 @@ void NanoMenu::renderNdsNetWizardBody(float rx, float ry, float rw, float rh) {
             float ic = sel ? 1.0f : 0.157f;                                  // white selected / #282828 idle
             float fs = fsFor(16.0f);
             const std::string lbl = trDyn(labels[i].c_str());
-            if (leftAlign) {                                                  // name left, clipped clear of the detail
+            if (details) {                                                    // name left, detail right, sharing the row
+                const char* det = (*details)[i].c_str();
+                float detFs = fsFor(11.0f);
+                const rowfit::Scales f = rowfit::fit(S(g.LB_W - 16.0f), S(8.0f), measureText(lbl.c_str(), fs), measureText(det, detFs));
+                fs *= f.name; detFs *= f.detail;
+                drawText(lbl.c_str(), X(g.LB_X + 10.0f), Y(rowY + 6.0f + 8.0f * (1.0f - f.name)), fs, ic, ic, ic, 1.0f);
+                const float dc = sel ? 0.90f : 0.30f;
+                drawText(det, X(g.LB_X + g.LB_W - 6.0f) - measureText(det, detFs),
+                         Y(rowY + 8.0f + 5.5f * (1.0f - f.detail)), detFs, dc, dc, dc, 1.0f);
+            } else if (leftAlign) {                                           // name left, clipped clear of the detail
                 float lx = X(g.LB_X + 10.0f), lmax = S(g.LB_W - 10.0f - rightReserve);
                 float lw = measureText(lbl.c_str(), fs);
                 if (lw > lmax && lmax > 0.0f) fs *= lmax / lw;
@@ -19184,13 +19217,8 @@ void NanoMenu::renderNdsNetWizardBody(float rx, float ry, float rw, float rh) {
         }
         else {
             std::vector<std::string> labels; for (auto& b : devs) labels.push_back(b.name.empty() ? b.address : b.name);
-            drawGlossyList(labels, [&](int i, float rowDevY){
-                if (i < 0 || i >= (int)devs.size()) return;
-                std::string t = btTypeLabel(devs[i].cod); if (devs[i].bonded) t += std::string("  ") + trDyn("(Paired)");
-                float fs = fsFor(11.0f), tw = measureText(t.c_str(), fs);
-                float ic = (i == mPs3WizSel) ? 0.90f : 0.30f;
-                drawText(t.c_str(), X(LB_X + LB_W - 6.0f) - tw, rowDevY + S(8.0f), fs, ic, ic, ic, 1.0f);
-            });
+            std::vector<std::string> details; for (auto& b : devs) details.push_back(btRowDetail(b.cod, b.bonded));
+            drawGlossyList(labels, nullptr, &details);
         }
     } else if (d.kind == WK_SCANLIST) {
         std::vector<WifiNetEntry> aps; { std::lock_guard<std::mutex> lk(mWifiListMutex); for (auto& e : mWifiEntries) if (e.bssid != "__TOGGLE__") aps.push_back(e); }
@@ -19520,7 +19548,9 @@ void NanoMenu::renderMinimaNetWizardBody(float rx, float ry, float rw, float rh)
     // row a white capsule with black text, others white on black. fullWidth (scan lists) makes the
     // pill span the row and reserves the right edge for the per-row detail. Returns the geom so the
     // scan-list detail loops reuse the exact row rects. listTop is the dynamic post-prompt top. ----
-    auto drawWizList = [&](const std::vector<std::string>& labels, float listTop, bool fullWidth) -> MinimaWizGeom {
+    // details: a text per row at the right edge; the name and it share the row (rowfit).
+    auto drawWizList = [&](const std::vector<std::string>& labels, float listTop, bool fullWidth,
+                           const std::vector<std::string>* details = nullptr) -> MinimaWizGeom {
         int n = (int)labels.size();
         if (mPs3WizSel >= n) mPs3WizSel = n > 0 ? n - 1 : 0; if (mPs3WizSel < 0) mPs3WizSel = 0;
         MinimaWizGeom lg = minimaWizGeomCalc(rx, ry, rw, rh, n, mPs3WizSel, listTop);
@@ -19542,10 +19572,17 @@ void NanoMenu::renderMinimaNetWizardBody(float rx, float ry, float rw, float rh)
                     wizConfirm();
                     mDisplayDirty = true;
                 });
-            float ty = rowY + (rowH - MW_FONT * sc) * 0.5f, fs = fsRow;
+            float ty = rowY + (rowH - MW_FONT * sc) * 0.5f, fs = fsRow, detFs = fsHint;
             const std::string lbl = trDyn(labels[i].c_str());
+            const char* det = details ? (*details)[i].c_str() : "";
+            const float detRight = rowRight - 6.0f * sc;
             float lmax = (rowRight - lg.listLeft) - btnPad * 2.0f - rightReserve;
-            float tw = measureText(lbl.c_str(), fs); if (tw > lmax && lmax > 0.0f) fs *= lmax / tw;
+            float tw = measureText(lbl.c_str(), fs);
+            if (details) {
+                const rowfit::Scales f = rowfit::fit(detRight - (lg.listLeft + btnPad), btnPad, tw, measureText(det, detFs));
+                fs *= f.name; detFs *= f.detail;
+                ty += MW_FONT * sc * (1.0f - f.name) * 0.5f;
+            } else if (tw > lmax && lmax > 0.0f) fs *= lmax / tw;
             if (sel) {
                 float pillH = rowH * 0.86f, pillY = rowY + rowH * 0.07f;
                 float pillW = fullWidth ? (rowRight - lg.listLeft)
@@ -19554,6 +19591,11 @@ void NanoMenu::renderMinimaNetWizardBody(float rx, float ry, float rw, float rh)
             }
             float tr = sel ? 0.0f : 1.0f;   // black on the white pill, white otherwise
             drawText(lbl.c_str(), lg.listLeft + btnPad, ty, fs, tr, tr, tr, 1.0f);
+            if (*det) {   // dark on the white pill, dim otherwise
+                const float ic = sel ? 0.20f : 0.55f;
+                drawText(det, detRight - measureText(det, detFs),
+                         rowY + (rowH - MW_FONT_S * sc * detFs / fsHint) * 0.5f, detFs, ic, ic, ic, 1.0f);
+            }
         }
         if (n > lg.visRows) {   // accent scrollbar thumb
             float trackH = lg.listBot - lg.listTop;
@@ -19645,7 +19687,12 @@ void NanoMenu::renderMinimaNetWizardBody(float rx, float ry, float rw, float rh)
             cbody = ps3Fmt(trDyn("Check that %s shows this pass key:\n\n%s\n\nDo the codes match?"),
                           (mBtWizSelName.empty() ? mBtWizSelAddr : mBtWizSelName).c_str(), mBtWizAskKey.c_str());
         auto lines = wrap(trDyn(cbody.c_str()), fsRow, rw - pad * 3.0f);
-        centeredBlock(lines, g.bodyTop + (g.bodyBot - g.bodyTop) * 0.32f, rowH * 0.9f, fsRow, 0.90f, 0.90f, 0.92f);
+        // Between the header and the buttons, however many lines a name or a language needs.
+        const float gaps = (float)((int)lines.size() - 1);
+        const float room = (g.footerTop - rowH - g.btnMg * 2.0f) - g.bodyTop - MW_FONT * sc * ps3::gFontScale;
+        const float lineH = gaps > 0.0f ? fminf(rowH * 0.9f, room / gaps) : rowH * 0.9f;
+        const float midY = fmaxf(g.bodyTop + (g.bodyBot - g.bodyTop) * 0.32f, g.bodyTop + gaps * lineH * 0.5f);
+        centeredBlock(lines, midY, lineH, fsRow, 0.90f, 0.90f, 0.92f);
         float pillH = rowH, by = g.footerTop - rowH - g.btnMg;
         const char* yy = trDyn("Yes"); const char* nn = trDyn("No");
         float wY = measureText(yy, fsRow) + btnPad * 2.0f, wN = measureText(nn, fsRow) + btnPad * 2.0f, gap = pad;
@@ -19668,7 +19715,7 @@ void NanoMenu::renderMinimaNetWizardBody(float rx, float ry, float rw, float rh)
     } else if (d.kind == WK_PROGRESS) {
         auto lines = wrap(trDyn(d.body), fsRow, rw - pad * 3.0f);
         centeredBlock(lines, g.bodyTop + (g.bodyBot - g.bodyTop) * 0.62f, rowH * 0.9f, fsRow, 0.90f, 0.90f, 0.92f);
-        if (id == WS_BT_REGISTERING || id == WS_BT_INBOUND_PAIRING) { std::string pl = btPasskeyLine(); if (!pl.empty()) tCenter(pl.c_str(), g.bodyBot - rowH, fsHint, 1.0f, 0.92f, 0.66f); }
+        if (id == WS_BT_REGISTERING || id == WS_BT_INBOUND_PAIRING) { std::string pl = btPasskeyLine(); if (!pl.empty()) tCenter(pl.c_str(), g.bodyBot - rowH, fsHint * rowfit::shrink(rw - pad * 2.0f, measureText(pl.c_str(), fsHint)), 1.0f, 0.92f, 0.66f); }
         float mcx = cx, mcy = g.bodyTop + rowH * 0.8f, rad = rowH * 0.55f;
         int lead = (int)(mEffectTime * 8.0f) % 8;
         for (int i = 0; i < 8; i++) { float a = (float)i / 8.0f * 2.0f * (float)M_PI - (float)M_PI * 0.5f; int dist = (lead - i + 8) % 8; float br = 0.25f + 0.75f * fmaxf(0.0f, 1.0f - dist * 0.18f); ps3FillCircle(mcx + cosf(a) * rad, mcy + sinf(a) * rad, rowH * 0.10f, 0.9f, 0.9f, 0.95f, br); }
@@ -19682,13 +19729,8 @@ void NanoMenu::renderMinimaNetWizardBody(float rx, float ry, float rw, float rh)
                 if (mPs3WizActive && mPs3WizId == id) { wizRescan(); mDisplayDirty = true; } });
         } else {
             std::vector<std::string> labels; for (auto& b : devs) labels.push_back(b.name.empty() ? b.address : b.name);
-            MinimaWizGeom lg = drawWizList(labels, listTop, true);
-            for (int i = lg.first; i < (int)devs.size() && i < lg.first + lg.visRows; i++) {
-                std::string t = btTypeLabel(devs[i].cod); if (devs[i].bonded) t += std::string("  ") + trDyn("(Paired)");
-                bool sel = (i == mPs3WizSel); float ic = sel ? 0.20f : 0.55f;   // dark on the white pill, dim otherwise
-                float ty = lg.rowY(i) + (rowH - MW_FONT_S * sc) * 0.5f;
-                tRight(t.c_str(), rx + rw - pad - 6.0f * sc, ty, fsHint, ic, ic, ic);
-            }
+            std::vector<std::string> details; for (auto& b : devs) details.push_back(btRowDetail(b.cod, b.bonded));
+            drawWizList(labels, listTop, true, &details);
         }
     } else if (d.kind == WK_SCANLIST) {
         std::vector<WifiNetEntry> aps; { std::lock_guard<std::mutex> lk(mWifiListMutex); for (auto& e : mWifiEntries) if (e.bssid != "__TOGGLE__") aps.push_back(e); }
@@ -19714,7 +19756,8 @@ void NanoMenu::renderMinimaNetWizardBody(float rx, float ry, float rw, float rh)
             }
         }
     } else if (d.kind == WK_TEXT) {
-        tLeft(trDyn(d.label), rx + pad + g.btnMg, g.bodyTop, fsRow, 0.95f, 0.95f, 0.95f);
+        tLeft(trDyn(d.label), rx + pad + g.btnMg, g.bodyTop,
+              fsRow * rowfit::shrink(rw - (pad + g.btnMg) * 2.0f, measureText(trDyn(d.label), fsRow)), 0.95f, 0.95f, 0.95f);
         float bxx = rx + pad + g.btnMg, byy = g.bodyTop + rowH, bww = rw - pad * 2.0f - g.btnMg * 2.0f, bhh = rowH;
         // Opaque non-black fill so the field reads as a distinct surface over the black Minima
         // background (a 0,0,0,0.55 fill was invisible - the box appeared to be just the accent line).

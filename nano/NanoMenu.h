@@ -3940,7 +3940,7 @@ private:
     // signal bars; ps3DlgRowIcon gives that row its signal icon in every theme's chooser.
     int mPs3DlgWifiRow = -1, mPs3DlgWifiBars = 0;
     GLuint ps3DlgRowIcon(int row);
-    // Bluetooth chooser: Off / On, then the connected devices (mPs3DlgBtDevs, from mPs3DlgBtBase),
+    // Bluetooth chooser: Off / On, then the paired devices, connected first (mPs3DlgBtDevs, from mPs3DlgBtBase),
     // then "Pair Device" (both only while the radio is on). ps3DlgBtSync rebuilds the device rows
     // when the bonded list refreshes.
     bool mPs3DlgBtRows = false;
@@ -7068,6 +7068,7 @@ private:
     std::atomic<bool> mBtWizRadioOn{true};    // cached real radio state (dumpsys enabled:)
     std::atomic<bool> mBtWizToggling{false};  // a radio enable/disable is settling
     std::atomic<int>  mBtWizBondedGen{0};     // bumped each time mBtWizBonded is replaced
+    std::atomic<int>  mBtWizOpSeq{0};         // bumped as each busy screen opens: one backed out of must not end a later one
     float mBtWizManageRefreshT = -999.0f;     // last live-refresh time while sitting on Manage
     void btWizToggleRadioAsync(bool on);      // enable/disable the radio + settle + refresh
 

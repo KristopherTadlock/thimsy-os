@@ -1325,6 +1325,7 @@
     "lib:gles:GLES2/gl2.h",
     "lib:libpng:png.h",
     "nano:NanoArcadeRemap.h",
+    "nano:NanoBtRows.h",
     "nano:NanoButtonMap.h",
     "nano:NanoButtonMapArcade.h",
     "nano:NanoCloseLabel.h",
@@ -1356,6 +1357,7 @@
     "nano:NanoPkgList.h",
     "nano:NanoPlatform.h",
     "nano:NanoQuickEmuMenu.h",
+    "nano:NanoRowFit.h",
     "nano:NanoScraper.h",
     "nano:NanoScreenCal.h",
     "nano:NanoSearchEngines.h",
@@ -2692,6 +2694,7 @@
   },
   "platform/firmware/OverlayLaunch.cpp": {
    "includes": [
+    "nano:NanoAppSuspendClient.h",
     "nano:NanoLaunch.h",
     "nano:platform/seams/Apps.h",
     "nano:platform/seams/LaunchWatch.h",
@@ -2756,6 +2759,7 @@
   },
   "platform/firmware/Power.cpp": {
    "includes": [
+    "nano:NanoAppSuspendClient.h",
     "nano:NanoMenu.h",
     "nano:NanoPlatform.h",
     "nano:platform/firmware/Power.h",
@@ -5832,6 +5836,12 @@
     "nano:test/unit/nano_test_fs.h"
    ]
   },
+  "test/unit/NanoBtRows_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoBtRows.h"
+   ]
+  },
   "test/unit/NanoButtonLabelEdit_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -6416,6 +6426,12 @@
    "includes": [
     "gtest:gtest/gtest.h",
     "nano:NanoRomSeed.h"
+   ]
+  },
+  "test/unit/NanoRowFit_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoRowFit.h"
    ]
   },
   "test/unit/NanoRumbleRoute_test.cpp": {
@@ -9356,7 +9372,11 @@
    "modules": [
     "gammaos-nano"
    ],
-   "needs": {}
+   "needs": {
+    "stub": [
+     "binder/IBinder.h"
+    ]
+   }
   },
   "platform/firmware/OverlayLayerSf.cpp": {
    "modules": [
@@ -9696,6 +9716,12 @@
    }
   },
   "test/unit/NanoBiosUtil_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoBtRows_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],
@@ -10226,6 +10252,12 @@
    "needs": {}
   },
   "test/unit/NanoRomSeed_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoRowFit_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],

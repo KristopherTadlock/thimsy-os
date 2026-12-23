@@ -690,8 +690,11 @@ TEST_F(NetworkTest, RemoveConnectDisconnectAndPower) {
     EXPECT_TRUE(n->unpairBt(mac));
     EXPECT_LE(timeouts["remove " + mac], 4000);   // the menu's input thread waits on it
     EXPECT_TRUE(n->btWizUnpair(mac));
+    slept = 0;
     EXPECT_FALSE(n->btWizConnect(mac));
+    EXPECT_EQ(slept, 1200);   // the wizard's own wait, behind the seam since SYNC58
     EXPECT_TRUE(n->btWizDisconnect(mac));
+    EXPECT_EQ(slept, 1200 + 800);
     const size_t before = runs.size();
     n->btConfirmInbound(mac, 0);   // no pairing agent runs: logged
     EXPECT_EQ(runs.size(), before);
