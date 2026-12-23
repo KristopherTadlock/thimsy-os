@@ -87,6 +87,7 @@ extern "C" uint32_t __system_property_area_serial(void);
 #include "NanoGlyphPack.h"    // glyph atlas packing, raster size and pixel snapping (host-tested)
 #include "NanoPlatform.h"  // nanoplat::get().boot: startupPreloadStart's settings check
 #include "NanoMenuStrings.h"  // NanoLocale / LocaleInfo / nanoGetLocaleInfo (DSi language picker)
+#include "NanoFeatures.gen.h"
 #include "NanoMenuDrm.h"
 #include "NanoDisplayTargetSf.h"
 #include "NanoMenuShaders.h"
@@ -102,6 +103,12 @@ extern "C" uint32_t __system_property_area_serial(void);
 #include "xmb_icons.h"
 
 namespace android {
+
+// Whether Nano draws Show Touches and Pointer Location; never where the build has neither.
+static bool touchVizNanoDraws() {
+    if constexpr (feature::kTouchViz) return nanoseam::touchviz::nanoDraws();
+    else return false;
+}
 
 using ui::DisplayMode;
 
@@ -564,7 +571,7 @@ void NanoMenu::startupPreloadStart() {
     auto pre = std::make_shared<StartupPreload>();
     pre->startMs = (int64_t)uptimeMillis();
     const bool fonts = nanoplat::get().boot->savedSettingsLoaded();
-    const bool icons = !sDrasticQrFastPath;
+    const bool icons = !drasticQrFastPath();
     StartupPreload* p = pre.get();
     pre->worker = std::thread([p, fonts, icons] {
         pthread_setname_np(pthread_self(), "nano-preload");
@@ -5982,7 +5989,7 @@ void NanoMenu::drawTouchViz() {
 }
 
 void NanoMenu::touchVizFrame() {
-    if (!nanoseam::touchviz::nanoDraws()) return;
+    if (!touchVizNanoDraws()) return;
     if (!mShowTouches.load() && !mPointerLocation.load()) return;
     drawTouchViz();
 }
@@ -6006,7 +6013,7 @@ static_assert(nanotouchviz::kBtnTouch == BTN_TOUCH && nanotouchviz::kAbsMtSlot =
 // searched for once per park; when none can be opened the search waits 5 s before the next.
 // Opened, its backlog is dropped and the contacts already down are read from the device.
 int NanoMenu::touchVizParkedFd() {
-    if (!nanoseam::touchviz::nanoDraws()) return -1;
+    if (!touchVizNanoDraws()) return -1;
     if (!mShowTouches.load() && !mPointerLocation.load()) return -1;
     if (mTouchVizFd >= 0) return mTouchVizFd;
     const int64_t nowMs = (int64_t)uptimeMillis();
@@ -6096,7 +6103,7 @@ int NanoMenu::touchVizWaitMs(bool& withTouch) {
 
 void NanoMenu::touchVizParkedTick() {
     if (!mOverlayMode || mOverlayShown) return;
-    if (!nanoseam::touchviz::nanoDraws()) return;
+    if (!touchVizNanoDraws()) return;
     const bool show = mShowTouches.load();
     const bool pointer = mPointerLocation.load();
     if (!show && !pointer) {
@@ -6199,7 +6206,7 @@ void NanoMenu::bannerParkedTick() {
     if (!mOverlayMode || mOverlayShown) return;
     // Show Touches / Pointer Location share the parked frame (parity-13): when either is on,
     // touchVizParkedTick draws the banner and then the dots into the same buffer.
-    if (nanoseam::touchviz::nanoDraws() && (mShowTouches.load() || mPointerLocation.load()))
+    if (touchVizNanoDraws() && (mShowTouches.load() || mPointerLocation.load()))
         return;
     // The layer is the overlay layer seam's (CU-OVERLAY-SEAM): ready() is the layer's own word that it
     // exists, on every platform (Android: the same SurfaceControl as mFlingerSurfaceControl in overlay
@@ -6344,7 +6351,7 @@ void NanoMenu::hudParkedTick() {
     // Show Touches / Pointer Location on (parity-13): the parked frame is touchVizParkedTick's, right
     // after this, with the banner, the bars and the dots in it. A bar to draw or one whose time is over
     // only asks for that frame; without anything left to show, that tick hides the layer.
-    if (nanoseam::touchviz::nanoDraws() && (mShowTouches.load() || mPointerLocation.load())) {
+    if (touchVizNanoDraws() && (mShowTouches.load() || mPointerLocation.load())) {
         switch (mHudPark.tick(now, stepped, mBanner.up && mPromptOwner, mBanner.cur.gen)) {
             case android::hudpark::Action::None:
                 return;
@@ -7017,7 +7024,8 @@ void NanoMenu::render() {
     // "Quick Resuming..." text overlay matches the LibretroRunner QR
     // look, with a fade from desaturated+dark to full color once
     // boot_completed fires.
-    DrasticRunner* drastic = DrasticRunner::getInstance();
+    DrasticRunner* drastic = nullptr;
+    if constexpr (feature::kDsPlayer) drastic = DrasticRunner::getInstance();
     const bool drasticActive = drastic && drastic->isInitialized();
     // Half Resolution (Theme Settings): three INDEPENDENT per-subsystem toggles - wave wallpaper, glass
     // icons, and the PSP clock - each renders ONLY its subsystem at half res and sharp-linear upscales it.
@@ -7038,7 +7046,7 @@ void NanoMenu::render() {
     mClockHalfActive = mPs3HalfResClock && halfScope;
     static float sDrasticSaturation = 0.15f;
     static float sDrasticGradient   = 1.0f;
-    if (drasticActive) {
+    if constexpr (feature::kDsPlayer) if (drasticActive) {
         // Idempotent: initSurface is a no-op after the first call.
         drastic->initSurface(mWidth, mHeight, false);
         // Push the DRM rotation matrix so our DS quads come out in
@@ -7158,7 +7166,7 @@ void NanoMenu::render() {
             // setup.sh. The OSK is routed to the primary by clearing oskOnSecondary during setup below.
         } else if (drasticActive) {
             // Secondary display -> BOTTOM DS screen fullscreen.
-            drastic->renderBottomScreen(sDrasticSaturation, sDrasticGradient);
+            if constexpr (feature::kDsPlayer) drastic->renderBottomScreen(sDrasticSaturation, sDrasticGradient);
             // drawText inside the overlay lambda uses mWidth/mHeight for
             // pixel->NDC; panel-native AHB dims would mis-project the text
             // on rotated single-display devices (RK3576 1080x1920).
@@ -7357,7 +7365,7 @@ void NanoMenu::render() {
     // Primary pass -> TOP DS screen fullscreen + QR overlay when
     // drastic quick-resume is active. Skip the wallpaper + XMB.
     if (drasticActive) {
-        drastic->renderTopScreen(sDrasticSaturation, sDrasticGradient);
+        if constexpr (feature::kDsPlayer) drastic->renderTopScreen(sDrasticSaturation, sDrasticGradient);
         // drawText in the overlay uses mWidth/mHeight internally; the
         // shader's uRotation uniform handles the panel rotation. Passing
         // AHB dims here drops the text off-NDC on rotated panels.
@@ -7569,7 +7577,7 @@ void NanoMenu::render() {
                              // in this theme, so the worker's results must be applied from here too).
             feTick();        // File Explorer: reap a finished copy / move / delete op + its result dialog.
             nsTick();        // Network Shares: follow a mount coming up / going away while the list is open.
-            stTick();        // Syncthing: refresh worker + rebuild while a Syncthing screen is open.
+            if constexpr (feature::kSyncthing) stTick();   // Syncthing: refresh worker + rebuild while a Syncthing screen is open.
             ensureNdsAssets();
             bool ndsDual = !mNdsStack &&
                 (sAhbTargetSecondary.glFbo != 0 || !mSecondaryEglSurfaces.empty());
@@ -7629,7 +7637,7 @@ void NanoMenu::render() {
                                  // in the Minima theme too, so apply the worker's results from here).
                 feTick();    // File Explorer: reap a finished copy / move / delete op + its result dialog.
                 nsTick();    // Network Shares: follow a mount coming up / going away while the list is open.
-                stTick();    // Syncthing: refresh worker + rebuild while a Syncthing screen is open.
+                if constexpr (feature::kSyncthing) stTick();   // Syncthing: refresh worker + rebuild while a Syncthing screen is open.
                 renderMinima();
                 if (minSidePanel)    renderMinimaSidePanel(0.0f, 0.0f, (float)mWidth, (float)mHeight);
                 else if (minInfoPage) renderMinimaInfoPage(0.0f, 0.0f, (float)mWidth, (float)mHeight);
@@ -7710,7 +7718,7 @@ void NanoMenu::render() {
         renderButtonMap();        // the button map (Anbernic + the bottom button), over any theme
         renderEsdeInfo();         // ES-DE game information panel (Game Options > Information)
         renderEsdeViewer();       // ES-DE media viewer (X in a game list), full screen
-        renderPdf();              // a game's manual, opened from the media viewer
+        if constexpr (feature::kManuals) renderPdf();              // a game's manual, opened from the media viewer
         // Dual-screen: the home OSK (search / Wi-Fi password / System Name) draws on the BOTTOM touch
         // panel via the secondary pass (oskOnSecondary hoisted above the setup-wizard branch); a
         // single-panel device draws it here on the only panel.
@@ -8408,7 +8416,7 @@ if (sRingPrimedCount >= 2) {
             // oskOnSecondary during setup below.
         } else if (drasticActive) {
             // Secondary display -> bottom DS screen fullscreen.
-            drastic->renderBottomScreen(sDrasticSaturation, sDrasticGradient);
+            if constexpr (feature::kDsPlayer) drastic->renderBottomScreen(sDrasticSaturation, sDrasticGradient);
             drawDrasticQrOverlay(mWidth, mHeight,
                                  sDrasticSaturation, sDrasticGradient);
         } else if (secondIsMonitor()) {

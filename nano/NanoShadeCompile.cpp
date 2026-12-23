@@ -18,6 +18,7 @@
 #include <utils/Log.h>
 
 #include "NanoFrameFlag.h"
+#include "NanoFeatures.gen.h"
 #include "NanoPlatform.h"
 #include "platform/seams/ShaderCompile.h"
 
@@ -60,7 +61,7 @@ void loop(thimsy::shade::ShadeIo* io, thimsy::shade::ShadeConfig cfg) {
             s.rootsNew = s.picked = false;
         }
         if (!claimed) {
-            claimed = nanoseam::shadercompile::claim();
+            if constexpr (feature::kGlobalShaders) claimed = nanoseam::shadercompile::claim();
             if (!claimed) continue;   // the other Nano drives; try again
             ALOGI("shader compile: this process drives custom shader compiles");
         }
@@ -85,12 +86,14 @@ void start(const std::vector<std::string>& roots) {
         s.started = true;
     }
     if (!nanoplat::get().has(nanoplat::Cap::CustomShaders)) return;
+    if constexpr (feature::kGlobalShaders) {
     thimsy::shade::ShadeIo* io = nanoseam::shadercompile::io();
     if (io == nullptr) return;
     thimsy::shade::ShadeConfig cfg = nanoseam::shadercompile::config();
     cfg.roots = roots;   // each compile resolves them then (ShadeLauncher::start)
     s.running.store(true);
     std::thread(loop, io, std::move(cfg)).detach();
+    }   // feature::kGlobalShaders
 }
 
 void picked(const std::vector<std::string>& roots) {

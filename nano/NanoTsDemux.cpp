@@ -4,6 +4,7 @@
 #include "NanoAudio.h"
 #include "NanoVideo.h"
 #include "NanoHls.h"
+#include "NanoFeatures.gen.h"
 
 #include <fcntl.h>
 #include <unistd.h>
@@ -33,7 +34,13 @@ double pcrSeconds(const uint8_t* b) {
 }
 }  // namespace
 
-NanoTsDemux::~NanoTsDemux() { close(); }
+NanoTsDemux::NanoTsDemux() {
+    if constexpr (feature::kAc3) mAc3 = new NanoAc3();
+}
+NanoTsDemux::~NanoTsDemux() {
+    close();
+    if constexpr (feature::kAc3) delete mAc3;
+}
 
 // Scan a buffer for the TS sync alignment (offset where 0x47 repeats every 188 bytes).
 static int findAlign(const uint8_t* buf, size_t n) {
@@ -485,7 +492,7 @@ void NanoTsDemux::stop() {
     mAudioPes.buf.clear(); mAudioPes.started = false;
     mVideoPes.buf.clear(); mVideoPes.started = false;
     mAc3Buf.clear(); mAacBuf.clear();
-    mAc3.free();                  // release the liba52 state (no idle audio-decoder footprint when closed)
+    if constexpr (feature::kAc3) mAc3->free();               // release the liba52 state (no idle audio-decoder footprint when closed)
     mAac.free();                  // release the AAC AMediaCodec (nothing resident when closed)
     mAudioFedOpen = false;
     mLiveAudioReady.store(false);
@@ -618,7 +625,8 @@ void NanoTsDemux::decodeAudioES(const uint8_t* es, size_t esLen) {
     } else {                                               // AC-3 -> liba52
         mAc3Buf.insert(mAc3Buf.end(), es, es + esLen);
         rate = mStreamRate;
-        int consumed = mAc3.decode(mAc3Buf.data(), (int)mAc3Buf.size(), pcm, rate);
+        int consumed = 0;
+        if constexpr (feature::kAc3) consumed = mAc3->decode(mAc3Buf.data(), (int)mAc3Buf.size(), pcm, rate);
         if (consumed > 0) mAc3Buf.erase(mAc3Buf.begin(), mAc3Buf.begin() + consumed);
         if (rate > 0) mStreamRate = rate;
         chans = 2;
@@ -788,8 +796,10 @@ void NanoTsDemux::workerFunc(double startSec) {
     mAudioPes.buf.clear(); mAudioPes.started = false;
     mVideoPes.buf.clear(); mVideoPes.started = false; mVideoStartedFeed = false;
     mAc3Buf.clear();
-    mAc3.init();        // allocate the liba52 state (without this decode() no-ops -> silent audio)
-    mAc3.reset();
+    if constexpr (feature::kAc3) {
+        mAc3->init();       // allocate the liba52 state (without this decode() no-ops -> silent audio)
+        mAc3->reset();
+    }
     mCea608.reset(); mCcGenApplied = -1; mCcReorder.clear();   // captions decode fresh from this start position
 
     const size_t kChunk = (size_t)kPkt * 64;     // ~12 KB working set
@@ -801,7 +811,8 @@ void NanoTsDemux::workerFunc(double startSec) {
         int ps = mPendSelPid.exchange(-1);
         if (ps >= 0) {
             flushAudioPes();
-            mAc3Buf.clear(); mAc3.reset();
+            mAc3Buf.clear();
+            if constexpr (feature::kAc3) mAc3->reset();
             mAacBuf.clear(); mAac.reset();
             mSelPid.store(ps);
         }
@@ -821,7 +832,8 @@ void NanoTsDemux::workerFunc(double startSec) {
             mAudioFirstPtsUs = -1;   // re-derive the audio-clock origin from the first POST-seek audio PES
             mAudioPes.buf.clear(); mAudioPes.started = false;
             mVideoPes.buf.clear(); mVideoPes.started = false; mVideoStartedFeed = false;
-            mAc3Buf.clear(); mAc3.reset();
+            mAc3Buf.clear();
+            if constexpr (feature::kAc3) mAc3->reset();
             mAacBuf.clear(); mAac.reset();
             mCea608.reset(); mCcReorder.clear(); { std::lock_guard<std::mutex> lk(mCueMx); mCues.clear(); }   // captions re-decode from here
             if (mSink) mSink->seekFed(sk);

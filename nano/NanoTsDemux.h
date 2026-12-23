@@ -53,7 +53,7 @@ public:
     };
     struct Cue { double startSec = 0, endSec = 0; std::string text; };
 
-    NanoTsDemux() = default;
+    NanoTsDemux();
     ~NanoTsDemux();
 
     // Parse PAT/PMT (one bounded head read) + estimate duration/bitrate from PCR
@@ -219,7 +219,7 @@ private:
     std::mutex mLiveAudMx;
     std::condition_variable mLiveAudCv;
     std::thread mAudDecoder;
-    NanoAc3 mAc3;
+    NanoAc3* mAc3 = nullptr;                 // the demuxer's own; null in a build without AC-3
     NanoAacDec mAac;                         // AAC decoder (live .ts AAC PID); idle for AC-3 streams
     PidPes mAudioPes;
     std::vector<uint8_t> mAc3Buf;            // AC-3 ES accumulator across PES

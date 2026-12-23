@@ -8,6 +8,7 @@
 
 #include "NanoMenu.h"
 #include "NanoBootChime.h"     // direct-ALSA early-audio engine (bypasses AudioFlinger)
+#include "NanoFeatures.gen.h"
 #include "NanoPlatform.h"      // nanoplat::get().boot: the boot sound's wait for the sound system
 
 #include <math.h>
@@ -84,9 +85,12 @@ static std::atomic<bool> gNdsSfxOpening[NDS_SFX_COUNT] = {};   // per-clip open-
 // early BGM bed. Lives here because dsiBootCompleted / dsiEarlyAudioGain / dsiAudioPath are file-local.
 // Returns true if it was queued to the direct mixer (caller done); false -> the caller uses AAudio.
 bool NanoMenu::earlySfxOneShot(const char* wavName, float master) {
-    if (!(nanoDirectAudioUsable() && !dsiBootCompleted())) return false;
-    nanoDirectPlayOneShot(dsiAudioPath(wavName), dsiEarlyAudioGain(master));
-    return true;
+    if constexpr (feature::kEarlySound) {
+        if (!(nanoDirectAudioUsable() && !dsiBootCompleted())) return false;
+        nanoDirectPlayOneShot(dsiAudioPath(wavName), dsiEarlyAudioGain(master));
+        return true;
+    }
+    return false;
 }
 
 // User setting (persist.gammaos.nano.nav_sounds, default on): when off, silence the interactive
@@ -339,6 +343,7 @@ void NanoMenu::ndsSfxTick() {
 // Per-frame carousel background ambiance: loop menu_ambiance.wav while the DSi home is up,
 // stopped otherwise. Looped by seeking back to 0 when the track ends. Independent player instance.
 void NanoMenu::ndsAmbianceTick(bool wantOnHome) {
+    if constexpr (feature::kEarlySound) {
     const bool direct = nanoDirectAudioUsable() && !dsiBootCompleted();
 
     // ---- Phase A: pre-boot-complete -> DIRECT PCM loop (audio server not up yet) ----
@@ -367,6 +372,7 @@ void NanoMenu::ndsAmbianceTick(bool wantOnHome) {
         mDirectHandedOff = true;              // card0 handed to the HAL; the safety-net tick need not repeat it
         // fall through: mAmbiancePlaying is still false, so the AAudio block opens fresh.
     }
+    }   // feature::kEarlySound
 
     // ---- Phase B: AAudio path (all devices post-boot, or where direct is unavailable) ----
     if (mAmbianceOpening) return;   // a bg open is in flight: never touch the player concurrently
@@ -401,6 +407,7 @@ void NanoMenu::ndsAmbianceTick(bool wantOnHome) {
 // boot_completed so post-boot audio is unaffected. DSi is handled by ndsAmbianceTick; this is the
 // PS3 (!mNdsTheme) equivalent. Called once per frame from render().
 void NanoMenu::ps3EarlyAudioTick() {
+    if constexpr (feature::kEarlySound) {
     if (mNdsTheme) {
         // A LIVE PS3->DSi theme switch (the Home Theme row flips mNdsTheme in-memory without a
         // restart) during the hold window would leak our hold; release it so ndsAmbianceTick
@@ -422,6 +429,7 @@ void NanoMenu::ps3EarlyAudioTick() {
         mPs3DirectHolding = false;
         mDirectHandedOff = true;              // card0 handed to the HAL; the safety-net tick need not repeat it
     }
+    }   // feature::kEarlySound
 }
 
 // Guaranteed direct-PCM -> audio-HAL handoff, called every frame from the main run loop
@@ -437,7 +445,7 @@ void NanoMenu::nanoDirectHandoffTick() {
     // If a direct bed is still up, let its own tick do the smooth handoff (and set the flag);
     // only step in for the case where nothing on the home ever ran (the setup wizard).
     if (mDirectAmbiancePlaying || mPs3DirectHolding) return;
-    nanoDirectShutdown();                     // bounded wait: card0 is free before the HAL opens it
+    if constexpr (feature::kEarlySound) nanoDirectShutdown();   // bounded wait: card0 is free before the HAL opens it
     mDirectHandedOff = true;
 }
 

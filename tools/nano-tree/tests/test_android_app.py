@@ -16,6 +16,7 @@ ROOT = os.path.dirname(os.path.dirname(TOOL_DIR))
 sys.path.insert(0, TOOL_DIR)
 
 import android_build  # noqa: E402
+import features  # noqa: E402
 from nanotree.config import Upstream  # noqa: E402
 from nanotree.sources import SourceList  # noqa: E402
 
@@ -51,17 +52,18 @@ class Sources(unittest.TestCase):
         self.assertLessEqual(set(self.src["android-drop"]), known)
 
     def test_what_linux_stubs_the_app_drops(self):
-        # A file Linux's link stubs is firmware only; the app's link lacks the same names.
-        self.assertLessEqual(set(self.src["dropped-linux"]), set(self.src["android-drop"]))
+        # A file Linux's link stubs is firmware only: the app drops it too, or lacks its feature.
+        off = features.off_sources(features.load(), "android")
+        self.assertLessEqual(set(self.src["dropped-linux"]), set(self.src["android-drop"]) | set(off))
 
     def test_every_core_file_is_built_or_dropped(self):
-        # cmake/android.cmake compiles NANO_CORE_SOURCES ([core] less the features that are off) less
-        # [android-drop], and names no other core file itself (one gets a compile definition).
+        # cmake/android.cmake compiles NANO_CORE_SOURCES ([core] less the libraries that are off) less
+        # [android-drop] and the features the app lacks, and names no other core file itself (one gets a compile definition).
         text = "\n".join(ln for ln in _read(os.path.join(NANO, "cmake", "android.cmake")).split("\n")
                          if not ln.startswith("#"))
         self.assertIn("set(NANO_ANDROID_CORE ${NANO_CORE_SOURCES})", text)
-        self.assertIn("list(REMOVE_ITEM NANO_ANDROID_CORE ${NANO_SRC_android_drop})", text)
-        self.assertIn("FROM ${NANO_SRC_android_drop} ${NANO_LEFT_OUT})", text)
+        self.assertIn("list(REMOVE_ITEM NANO_ANDROID_CORE ${NANO_SRC_android_drop} ${NANO_OFF_SOURCES_android})", text)
+        self.assertIn("FROM ${NANO_SRC_android_drop})", text)
         named = [p for p in self.src["core"] if "/" + p in text or " " + p in text]
         self.assertEqual(named, ["NanoButtonMap.cpp"])
         self.assertEqual(text.count("NanoButtonMap.cpp"), 1)

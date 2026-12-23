@@ -48,6 +48,7 @@
 #include "NanoDisplayTarget.h"   // the panel for a dock notice (panelForNotice)
 #include "NanoI18n.h"    // trDyn() runtime translation of the messages
 #include "NanoMenuShaders.h"     // FONT_CHAR_H
+#include "NanoFeatures.gen.h"
 #include "NanoPlatform.h"        // nanoplat: Power's charger reads, Display's dock-notice ask
 #include "NanoTypec.h"
 #include "NanoUsbGuard.h"
@@ -411,7 +412,20 @@ void wbufReadInflight(const std::string& path, writebuf::DiskStat& out) {
 // The write buffer's cap: vm.dirty_bytes, and half of it before the kernel writes back, set by the
 // platform (platform/seams/WriteBuffer.h: Android writes both itself, in NanoWriteBufferCap.h's order;
 // Linux asks the session, which runs as root).
-bool wbufSetCap(int64_t cap, int64_t was) { return nanoseam::writebuffer::setCap(cap, was); }
+bool wbufSetCap(int64_t cap, int64_t was) {
+    if constexpr (feature::kUsbTransfer) return nanoseam::writebuffer::setCap(cap, was);
+    else return false;
+}
+int64_t wbufCurrentCap() {
+    if constexpr (feature::kUsbTransfer) return nanoseam::writebuffer::currentCap();
+    else return -1;
+}
+
+// Whether Nano sets the USB gadget up for File Transfer; never where the build has no File Transfer.
+bool nanoSetsGadget() {
+    if constexpr (feature::kUsbTransfer) return nanoseam::usbtransfer::nanoSetsGadget();
+    else return false;
+}
 
 // The storage files the MTP host has open for writing (the file a computer sends goes there), looked
 // at below FUSE only (usbguard::storageLookPath): a stat of a FUSE file could wait on a stuck FUSE
@@ -539,7 +553,8 @@ void NanoMenu::setUsbMode(const std::string& mode) {
     const std::string m = mode.empty() ? std::string("none") : mode;
     // Where the platform owns the gadget (Linux: thimsy-session), File Transfer is asked of it; it
     // keeps a connection that is up (platform/seams/UsbTransfer.h).
-    if (!nanoseam::usbtransfer::nanoSetsGadget() && m == "mtp") nanoseam::usbtransfer::ensureOn();
+    if constexpr (feature::kUsbTransfer)
+        if (!nanoSetsGadget() && m == "mtp") nanoseam::usbtransfer::ensureOn();
     property_set("persist.gammaos.nano.usb_mode", m.c_str());
     mUsbLastApplyMs = 0;   // apply it now, not after a failed attempt's back-off
     if (m == "mtp")
@@ -1147,7 +1162,7 @@ void NanoMenu::usbModeTick() {
     // Where the platform sets the gadget up (Linux: thimsy-session's gadget and umtprd, mtp_plan.md
     // 4.2), nothing below runs: no gammaos-net, no MtpService wait, no /proc search for its host, so
     // a gadget bound there is never mistaken for Android's (platform/seams/UsbTransfer.h).
-    if (!nanoseam::usbtransfer::nanoSetsGadget()) return;
+    if (!nanoSetsGadget()) return;
     // During boot the mode is applied (in the background, usbApplyAsync) once system_server's USB
     // service is up: before that the helper, a Java process, only failed and retried, taking CPU
     // from the boot. Looked for only with a cable in.
@@ -1249,7 +1264,7 @@ void NanoMenu::mtpActivityTick() {
     const int64_t now = mtpNowMs();
     if (now - mMtpLookMs < 1000) return;
     mMtpLookMs = now;
-    if (!nanoseam::usbtransfer::nanoSetsGadget()) {   // the platform runs the responder (Linux)
+    if (!nanoSetsGadget()) {   // the platform runs the responder (Linux)
         mtpResponderLook(now);
         return;
     }
@@ -1343,7 +1358,8 @@ void NanoMenu::mtpActivityTick() {
 // so once per responder. mtp_writing stays what was measured (nothing): holding every card scan
 // for as long as a computer is plugged in would be the larger harm there.
 void NanoMenu::mtpResponderLook(int64_t now) {
-    const int pid = nanoseam::usbtransfer::responderPid();
+    int pid = 0;
+    if constexpr (feature::kUsbTransfer) pid = nanoseam::usbtransfer::responderPid();
     const bool up = pid > 0;
     std::vector<usbguard::ThreadIo> threads;
     bool waiting = false, refused = false;
@@ -1428,7 +1444,7 @@ bool NanoMenu::mtpStorageBusy(const std::vector<usbguard::OpenFile>& files, int6
 // a slow card's buffer up meanwhile. It costs nothing on the render thread. While nothing is written
 // it looks once a second: /proc/meminfo and each storage device's stat file (a few small reads).
 void NanoMenu::writeBufferStart() {
-    if (mWbufStarted) return;
+    if (!feature::kUsbTransfer || mWbufStarted) return;
     mWbufStarted = true;
     std::thread([this] { writeBufferLoop(); }).detach();
 }
@@ -1505,7 +1521,7 @@ void NanoMenu::writeBufferLoop() {
         } else if (written >= 0) {
             // Set by someone else since (init's write of the idle cap when the other Nano process
             // stops, gammaos-nano.rc): written again at the next look. Nothing else writes it.
-            const int64_t cur = nanoseam::writebuffer::currentCap();
+            const int64_t cur = wbufCurrentCap();
             if (cur >= 0 && cur != written) {
                 ctl.writeFailed();
                 written = -1;

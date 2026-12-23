@@ -15,22 +15,19 @@
  */
 
 // The Android app's seams (platform/seams), all "not available" for now (AL-02), except the names of the
-// storage folders, which are Android's on every Android. Each one leaves this file for a file of its own
+// storage folders, which are Android's on every Android. A feature the app will never have (nano/features.json)
+// has nothing here, and shared code does not call it. Each of the others leaves this file for a file of its own
 // when its pull request brings the real thing (docs/android-launcher/README.md).
 #include <string>
 #include <vector>
 
-#include "NanoWriteBufferCap.h"
 #include "platform/seams/Apps.h"
 #include "platform/seams/BtPairing.h"
 #include "platform/seams/ButtonMapPaths.h"
 #include "platform/seams/Clock.h"
 #include "platform/seams/ControlCenter.h"
-#include "platform/seams/Debug.h"
 #include "platform/seams/DeviceInfo.h"
-#include "platform/seams/Dock.h"
 #include "platform/seams/EmulatorPaths.h"
-#include "platform/seams/FactoryReset.h"
 #include "platform/seams/FileOps.h"
 #include "platform/seams/GameMenu.h"
 #include "platform/seams/HotkeyPaths.h"
@@ -39,7 +36,6 @@
 #include "platform/seams/Keyboards.h"
 #include "platform/seams/LaunchWatch.h"
 #include "platform/seams/MenuFeed.h"
-#include "platform/seams/MonitorModes.h"
 #include "platform/seams/OverlayLaunch.h"
 #include "platform/seams/OverlayLayer.h"
 #include "platform/seams/PadOpen.h"
@@ -47,19 +43,13 @@
 #include "platform/seams/Pdf.h"
 #include "platform/seams/PerfMode.h"
 #include "platform/seams/Radios.h"
-#include "platform/seams/RgbFollow.h"
 #include "platform/seams/SecondScreen.h"
 #include "platform/seams/SetupInstall.h"
-#include "platform/seams/ShaderCompile.h"
 #include "platform/seams/ShareSecrets.h"
 #include "platform/seams/StorageNames.h"
 #include "platform/seams/StorePaths.h"
-#include "platform/seams/SyncthingPaths.h"
-#include "platform/seams/TouchViz.h"
 #include "platform/seams/Updater.h"
-#include "platform/seams/UsbTransfer.h"
 #include "platform/seams/WifiConfig.h"
-#include "platform/seams/WriteBuffer.h"
 
 namespace nanoseam {
 
@@ -107,13 +97,6 @@ bool canScreenshot() { return false; }
 void screenshot() {}
 }  // namespace controlcenter
 
-namespace debug {
-bool passwordSet() { return false; }
-bool setPassword(const std::string&) { return false; }
-const char* helpText(const char*) { return nullptr; }
-void setPasswordSetForTest(bool) {}
-}  // namespace debug
-
 namespace deviceinfo {
 SystemLines systemLines() { return {}; }
 std::vector<StoragePlace> storagePlaces() { return {}; }
@@ -124,11 +107,6 @@ int gpuTempC() { return -1; }
 BatteryReading readBattery() { return {}; }
 std::string boardStopModel() { return std::string(); }
 }  // namespace deviceinfo
-
-namespace dock {
-bool heldAwakeForDock() { return false; }
-Facts facts() { return {}; }
-}  // namespace dock
 
 bool scummvmListsGames(const std::string&) { return false; }
 std::string scummvmIniPath(const std::string&) { return std::string(); }
@@ -152,11 +130,6 @@ bool romSeedReady() { return false; }
 bool romFoldersReady() { return false; }
 std::string retroarchDefaultSaveDir() { return std::string(); }
 std::string retroarchDefaultStateDir() { return std::string(); }
-
-namespace factoryreset {
-void request() {}
-bool restoreDefaultsErases() { return false; }
-}  // namespace factoryreset
 
 namespace fileops {
 bool makeDirs(const std::string&, const Options&) { return false; }
@@ -203,15 +176,6 @@ bool menuFeedPresent() { return false; }
 void menuFeedStandby(bool) {}
 int menuFeedFd() { return -1; }
 size_t readMenuFeed(std::vector<struct input_event>*, std::vector<int>*) { return 0; }
-
-namespace monitormodes {
-bool displayCommand(const char*, const std::string&, std::string* out) {
-    if (out) *out = "Error: not available\n";
-    return false;
-}
-bool renderTick() { return false; }
-bool busy() { return false; }
-}  // namespace monitormodes
 
 namespace overlaylaunch {
 Closed closeForSwitch(std::string* why) {
@@ -270,18 +234,6 @@ void resetRadios() {}
 void setAirplaneMode(bool) {}
 }  // namespace radios
 
-namespace rgbfollow {
-nanorgbfollow::GateDefaults gateDefaults() {
-    nanorgbfollow::GateDefaults d;
-    d.leds = false;
-    return d;
-}
-bool screenOn() { return true; }
-float screenLevel() { return 1.0f; }
-bool rampHere() { return false; }
-void publish(const std::string&) {}
-}  // namespace rgbfollow
-
 namespace secondscreen {
 bool available() { return false; }
 bool poll(State*) { return false; }
@@ -306,13 +258,6 @@ void markProvisioned() {}
 void markProvisionedEarly() {}
 }  // namespace setupinstall
 
-namespace shadercompile {
-thimsy::shade::ShadeIo* io() { return nullptr; }   // no compile is ever started
-thimsy::shade::ShadeConfig config() { return {}; }
-bool claim() { return false; }
-std::string rootPath(Root) { return std::string(); }
-}  // namespace shadercompile
-
 namespace sharesecrets {
 std::string encode(const std::string&) { return std::string(); }
 std::string decode(const std::string&) { return std::string(); }
@@ -324,23 +269,6 @@ bool hasDefaultStore() { return false; }
 std::string defaultStoreDir() { return std::string(); }
 std::vector<std::string> cardAliases(const std::string&) { return {}; }
 std::string canonicalStorePath(const std::string& path, const std::string&) { return path; }
-
-namespace syncthingpaths {
-bool installed() { return false; }
-std::string configXml() { return std::string(); }
-std::string defaultFolderRoot() { return std::string(); }
-std::string factoryDeviceName() { return std::string(); }
-std::string canonicalFolderPath(const std::string& path) { return path; }
-bool isSupportedFolderPath(const std::string&) { return false; }
-bool isRemovableFolderPath(const std::string&) { return false; }
-void prepareFolderDir(const std::string&) {}
-std::string serviceProblem() { return "Syncthing is not available."; }
-}  // namespace syncthingpaths
-
-namespace touchviz {
-bool nanoDraws() { return false; }
-void setNanoDrawsForTest(bool) {}
-}  // namespace touchviz
 
 UpdateSource updateSource() { return {}; }
 const char* updateNotFoundText() { return "No update files were found."; }
@@ -364,20 +292,8 @@ bool updateHoldAwake(bool) { return false; }
 UpdateResult updateResult(std::string*) { return UpdateResult::None; }
 void updateResultShown() {}
 
-namespace usbtransfer {
-bool nanoSetsGadget() { return false; }
-void ensureOn() {}
-int responderPid() { return 0; }
-}  // namespace usbtransfer
-
 namespace wificonfig {
 bool joinWifiWithConfig(const std::string&, int, const std::string&, const IpConfig&) { return false; }
 }  // namespace wificonfig
-
-// Android looks after its own write buffer: nothing is set, and asking again would not help.
-namespace writebuffer {
-bool setCap(int64_t, int64_t) { return true; }
-int64_t currentCap() { return android::writebuf::kIdleCap; }
-}  // namespace writebuffer
 
 }  // namespace nanoseam

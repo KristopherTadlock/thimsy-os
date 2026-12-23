@@ -9,6 +9,8 @@ on:
       - "nano/**"
       - "libthimsy/**"
       - "tools/nano-tree/**"
+      - "tests/run.sh"
+      - "tests/e2e/**"
       - ".github/workflows/android-core.yml"
   push:
     branches: [android-launcher, linux-next]
@@ -16,6 +18,8 @@ on:
       - "nano/**"
       - "libthimsy/**"
       - "tools/nano-tree/**"
+      - "tests/run.sh"
+      - "tests/e2e/**"
       - ".github/workflows/android-core.yml"
   workflow_dispatch:
 
@@ -40,7 +44,10 @@ jobs:
           persist-credentials: false
 
       - name: Source list and tool tests
-        run: python3 -m unittest discover -s tools/nano-tree/tests -t tools/nano-tree/tests -p 'test_android_app.py'
+        run: |
+          python3 tools/nano-tree/features.py check
+          python3 -m unittest discover -s tools/nano-tree/tests -t tools/nano-tree/tests -p 'test_android_app.py'
+          python3 -m unittest discover -s tools/nano-tree/tests -t tools/nano-tree/tests -p 'test_features.py'
 
       - name: The NDK
         run: |
@@ -86,3 +93,38 @@ jobs:
             nano/build/android-build.json
             build/android/stubgen/android/dropped-stubs.cpp
           if-no-files-found: ignore
+
+  # Nano with the app's features, booted in the host jail: it links with no stub for a feature the app
+  # lacks, comes up and can be moved through.
+  menus:
+    name: Nano with the app's features (host)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Install the build and test libraries
+        run: |
+          sudo apt-get update -q
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
+            build-essential pkg-config python3 util-linux libssl-dev zlib1g-dev libpng-dev libfreetype-dev \
+            libcurl4-openssl-dev libegl-dev libgles-dev libdrm-dev libgbm-dev libtinyxml2-dev
+
+      - name: Fetch and compose the Nano base
+        run: |
+          python3 tools/nano-tree/nano_tree.py fetch
+          python3 tools/nano-tree/nano_tree.py compose work/nano-composed
+
+      - name: Allow the jail's user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      # -k: one run names every file that does not compile.
+      - name: Boot and navigate
+        env:
+          MAKEFLAGS: -k
+          THIMSY_NANO_FEATURES: android
+        run: |
+          THIMSY_SCENARIO=boot_home.jsonl tests/run.sh scenarios
+          THIMSY_SCENARIO=navigate.jsonl tests/run.sh scenarios

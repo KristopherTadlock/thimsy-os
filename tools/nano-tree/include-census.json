@@ -165,6 +165,7 @@
    "includes": [
     "nano:NanoAc3.h",
     "nano:NanoAudio.h",
+    "nano:NanoFeatures.gen.h",
     "nano:NanoHls.h",
     "nano:NanoIcyDemux.h",
     "nano:NanoPlatform.h",
@@ -182,6 +183,7 @@
    "conditional": [
     "nano:NanoAc3.h",
     "nano:NanoAudio.h",
+    "nano:NanoFeatures.gen.h",
     "nano:NanoVideo.h",
     "stub:compat/stubs/include/media/NdkMediaCodec.h",
     "stub:compat/stubs/include/media/NdkMediaFormat.h"
@@ -707,6 +709,7 @@
     "nano:NanoCanvasTurn.h",
     "nano:NanoDeviceKeys.h",
     "nano:NanoDisplayTargetSf.h",
+    "nano:NanoFeatures.gen.h",
     "nano:NanoHotkeys.h",
     "nano:NanoI18n.h",
     "nano:NanoLaunchCommit.h",
@@ -907,6 +910,7 @@
     "lib:gles:GLES2/gl2ext.h",
     "lib:libdrm:drm.h",
     "lib:libdrm:drm_mode.h",
+    "nano:NanoFeatures.gen.h",
     "stub:compat/stubs/include/android/hardware_buffer.h"
    ]
   },
@@ -952,6 +956,7 @@
     "nano:NanoArchive.h",
     "nano:NanoEsdeTheme.h",
     "nano:NanoEsdeThemeDownload.h",
+    "nano:NanoFeatures.gen.h",
     "nano:NanoI18n.h",
     "nano:NanoJson.h",
     "nano:NanoLaunch.h",
@@ -971,6 +976,7 @@
   "NanoMenuFileExplorer.cpp": {
    "includes": [
     "nano:NanoAppFiles.h",
+    "nano:NanoFeatures.gen.h",
     "nano:NanoFileJob.h",
     "nano:NanoI18n.h",
     "nano:NanoMenu.h",
@@ -995,6 +1001,7 @@
     "nano:NanoAbxy.h",
     "nano:NanoBacklight.h",
     "nano:NanoDeviceKeys.h",
+    "nano:NanoFeatures.gen.h",
     "nano:NanoHotkeys.h",
     "nano:NanoI18n.h",
     "nano:NanoIdlePolicy.h",
@@ -1063,6 +1070,7 @@
   },
   "NanoMenuMonitorMode.cpp": {
    "includes": [
+    "nano:NanoFeatures.gen.h",
     "nano:NanoI18n.h",
     "nano:NanoLaunch.h",
     "nano:NanoMenu.h",
@@ -1078,6 +1086,7 @@
   "NanoMenuMtp.cpp": {
    "includes": [
     "nano:NanoDisplayTarget.h",
+    "nano:NanoFeatures.gen.h",
     "nano:NanoI18n.h",
     "nano:NanoMenu.h",
     "nano:NanoMenuShaders.h",
@@ -1245,6 +1254,7 @@
    "includes": [
     "lib:gles:GLES2/gl2.h",
     "nano:NanoBootChime.h",
+    "nano:NanoFeatures.gen.h",
     "nano:NanoMenu.h",
     "nano:NanoPlatform.h",
     "shim:compat/include/cutils/properties.h",
@@ -1286,6 +1296,7 @@
   },
   "NanoMenuPS3Data.h": {
    "includes": [
+    "nano:NanoFeatures.gen.h",
     "nano:NanoMenu.h",
     "nano:platform/seams/EmulatorPaths.h"
    ]
@@ -1371,6 +1382,7 @@
     "nano:NanoCloseLabel.h",
     "nano:NanoDeviceKeys.h",
     "nano:NanoDsLayout.h",
+    "nano:NanoFeatures.gen.h",
     "nano:NanoHotkeys.h",
     "nano:NanoI18n.h",
     "nano:NanoJson.h",
@@ -1497,6 +1509,7 @@
     "lib:libpng:png.h",
     "nano:DrasticRunner.h",
     "nano:NanoDisplayTargetSf.h",
+    "nano:NanoFeatures.gen.h",
     "nano:NanoGlyphPack.h",
     "nano:NanoI18n.h",
     "nano:NanoMenu.h",
@@ -1592,6 +1605,7 @@
   "NanoMenuSettings.cpp": {
    "includes": [
     "lib:gles:GLES2/gl2.h",
+    "nano:NanoFeatures.gen.h",
     "nano:NanoI18n.h",
     "nano:NanoMenu.h",
     "nano:NanoMenuShaders.h",
@@ -1617,6 +1631,7 @@
   },
   "NanoMenuSettingsTree.cpp": {
    "includes": [
+    "nano:NanoFeatures.gen.h",
     "nano:NanoI18n.h",
     "nano:NanoMenu.h",
     "nano:NanoMenuSettingsTree.h",
@@ -1902,6 +1917,7 @@
   },
   "NanoPlatform.cpp": {
    "includes": [
+    "nano:NanoFeatures.gen.h",
     "nano:NanoPlatform.h",
     "shim:compat/include/log/log.h"
    ]
@@ -2106,6 +2122,7 @@
   },
   "NanoShadeCompile.cpp": {
    "includes": [
+    "nano:NanoFeatures.gen.h",
     "nano:NanoFrameFlag.h",
     "nano:NanoPlatform.h",
     "nano:NanoShadeCompile.h",
@@ -2159,6 +2176,7 @@
     "nano:NanoEsdeSystemName.h",
     "nano:NanoEsdeTheme.h",
     "nano:NanoEsdeThemeFallback.h",
+    "nano:NanoFeatures.gen.h",
     "nano:NanoI18n.h",
     "nano:NanoManual.h",
     "nano:NanoMenu.h",
@@ -2191,6 +2209,7 @@
   "NanoTsDemux.cpp": {
    "includes": [
     "nano:NanoAudio.h",
+    "nano:NanoFeatures.gen.h",
     "nano:NanoHls.h",
     "nano:NanoTsDemux.h",
     "nano:NanoVideo.h",
@@ -2486,17 +2505,13 @@
   },
   "platform/android/Seams.cpp": {
    "includes": [
-    "nano:NanoWriteBufferCap.h",
     "nano:platform/seams/Apps.h",
     "nano:platform/seams/BtPairing.h",
     "nano:platform/seams/ButtonMapPaths.h",
     "nano:platform/seams/Clock.h",
     "nano:platform/seams/ControlCenter.h",
-    "nano:platform/seams/Debug.h",
     "nano:platform/seams/DeviceInfo.h",
-    "nano:platform/seams/Dock.h",
     "nano:platform/seams/EmulatorPaths.h",
-    "nano:platform/seams/FactoryReset.h",
     "nano:platform/seams/FileOps.h",
     "nano:platform/seams/GameMenu.h",
     "nano:platform/seams/HotkeyPaths.h",
@@ -2505,7 +2520,6 @@
     "nano:platform/seams/Keyboards.h",
     "nano:platform/seams/LaunchWatch.h",
     "nano:platform/seams/MenuFeed.h",
-    "nano:platform/seams/MonitorModes.h",
     "nano:platform/seams/OverlayLaunch.h",
     "nano:platform/seams/OverlayLayer.h",
     "nano:platform/seams/PadOpen.h",
@@ -2513,19 +2527,13 @@
     "nano:platform/seams/Pdf.h",
     "nano:platform/seams/PerfMode.h",
     "nano:platform/seams/Radios.h",
-    "nano:platform/seams/RgbFollow.h",
     "nano:platform/seams/SecondScreen.h",
     "nano:platform/seams/SetupInstall.h",
-    "nano:platform/seams/ShaderCompile.h",
     "nano:platform/seams/ShareSecrets.h",
     "nano:platform/seams/StorageNames.h",
     "nano:platform/seams/StorePaths.h",
-    "nano:platform/seams/SyncthingPaths.h",
-    "nano:platform/seams/TouchViz.h",
     "nano:platform/seams/Updater.h",
-    "nano:platform/seams/UsbTransfer.h",
-    "nano:platform/seams/WifiConfig.h",
-    "nano:platform/seams/WriteBuffer.h"
+    "nano:platform/seams/WifiConfig.h"
    ]
   },
   "platform/firmware/Apps.cpp": {
@@ -6466,6 +6474,12 @@
     "lib:libziparchive:ziparchive/zip_archive.h",
     "nano:NanoEsdeTheme.h",
     "nano:test/unit/nano_test_util.h"
+   ]
+  },
+  "test/unit/NanoFeatures_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoFeatures.gen.h"
    ]
   },
   "test/unit/NanoFocus_test.cpp": {
@@ -10558,6 +10572,12 @@
      "ziparchive/zip_archive.h"
     ]
    }
+  },
+  "test/unit/NanoFeatures_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
   },
   "test/unit/NanoFocus_test.cpp": {
    "modules": [
