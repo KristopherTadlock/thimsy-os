@@ -23001,10 +23001,10 @@ index 00000000000..44a1a3d353a
 +}  // namespace nanoshade
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoShareConfig.cpp b/frameworks/base/cmds/gammaos-nano/NanoShareConfig.cpp
 new file mode 100644
-index 00000000000..c05751c5a2e
+index 00000000000..e6f06ca8ae1
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoShareConfig.cpp
-@@ -0,0 +1,329 @@
+@@ -0,0 +1,349 @@
 +/*
 + * Copyright (C) 2026 GammaOS
 + *
@@ -23142,9 +23142,29 @@ index 00000000000..c05751c5a2e
 +    ok &= setShareProp(cfg.slot, "ro", cfg.readOnly ? "1" : "0");
 +    ok &= setShareProp(cfg.slot, "tls", cfg.useTls ? "1" : "0");
 +    ok &= setShareProp(cfg.slot, "insecure", cfg.allowSelfSigned ? "1" : "0");
-+    // enabled is written by setShareEnabled, which is also what starts and stops the mount, so a
-+    // plain edit of an already-running share does not silently restart it under the user.
++    // enabled is written by setShareEnabled, which is also what starts and stops the mount;
++    // saveShareEdit is the one that restarts a share for an edit.
 +    return ok;
++}
++
++bool connectionChanged(const ShareConfig& a, const ShareConfig& b) {
++    return a.type != b.type || a.host != b.host || a.port != b.port || a.path != b.path ||
++           a.user != b.user || a.password != b.password || a.domain != b.domain ||
++           a.readOnly != b.readOnly || a.useTls != b.useTls ||
++           a.allowSelfSigned != b.allowSelfSigned;
++}
++
++bool saveShareEdit(const ShareConfig& before, const ShareConfig& after) {
++    if (before.slot != after.slot) return false;
++    if (!before.enabled || !connectionChanged(before, after)) return saveShare(after);
++    if (!shareTooLong(after).empty()) return false;   // refused before the connection is touched
++    setShareEnabled(after.slot, false);
++    if (!saveShare(after)) {
++        if (saveShare(before)) setShareEnabled(before.slot, true);
++        return false;
++    }
++    if (shareProblem(after).empty()) setShareEnabled(after.slot, true);
++    return true;
 +}
 +
 +void setShareEnabled(int slot, bool enabled) {
@@ -23336,10 +23356,10 @@ index 00000000000..c05751c5a2e
 +}  // namespace nanoshare
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoShareConfig.h b/frameworks/base/cmds/gammaos-nano/NanoShareConfig.h
 new file mode 100644
-index 00000000000..ae4569dc7be
+index 00000000000..9c2c319df77
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoShareConfig.h
-@@ -0,0 +1,159 @@
+@@ -0,0 +1,172 @@
 +/*
 + * Copyright (C) 2026 GammaOS
 + *
@@ -23444,6 +23464,19 @@ index 00000000000..ae4569dc7be
 +// Write a share into its slot. Encodes the password. Does not start or stop anything. False, with
 +// nothing written, when a field is too long (shareTooLong), or when a property write failed.
 +bool saveShare(const ShareConfig& cfg);
++
++// Whether a share edited from a to b connects in another way: any field but the slot, the name (a
++// rename has rules of its own in the editor) and enabled.
++bool connectionChanged(const ShareConfig& a, const ShareConfig& b);
++
++// Save an edit: before is the slot as stored, after the same slot edited. A share that is switched on
++// and connects in another way now reconnects at once, on both builds: it is switched off, its keys are
++// written, and it is switched on again, so whatever mounts it never sees half of an edit (the old
++// password with the new server), and the old connection is gone first. An edit that leaves it
++// incomplete (shareProblem) leaves it off. False when it could not be saved: nothing is written when a
++// field is too long; after a failed write the old settings are put back and connected again, and a
++// share whose old settings cannot be put back either stays off.
++bool saveShareEdit(const ShareConfig& before, const ShareConfig& after);
 +
 +// Clear a slot completely, stopping its mount first.
 +void deleteShare(int slot);

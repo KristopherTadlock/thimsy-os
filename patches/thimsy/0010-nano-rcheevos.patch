@@ -1,5 +1,5 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
-index cfdda019e0b..9cbd177b945 100644
+index cfdda019e0b..1029138b98a 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 @@ -1,4 +1,8 @@
@@ -1060,7 +1060,7 @@ index cfdda019e0b..9cbd177b945 100644
   "This Device": "本设备",
   "This build does not include the Syncthing service.": "此版本不包含 Syncthing 服务。",
   "Transferred": "已传输",
-@@ -1836,82 +1750,2108 @@
+@@ -1836,82 +1750,2109 @@
   "{1} devices": "{1} 台设备",
   "{1}, {2} files": "{1}，{2} 个文件",
   "Choose a folder on internal storage or on an SD card.": "请选择内部存储或 SD 卡上的文件夹。",
@@ -2625,6 +2625,7 @@ index cfdda019e0b..9cbd177b945 100644
 + "The share settings could not be saved.": "无法保存共享设置。",
 + "Another share already has this name.": "已有其他共享使用此名称。",
 + "Another share with this name is switched on. Rename one of them first.": "另一个同名共享已开启。请先重命名其中一个。",
++ "Files on this share are still being copied or moved. Try again when that is done.": "此共享上的文件仍在复制或移动。请在完成后重试。",
 + "The name is too long.": "名称太长。",
 + "The server address is too long.": "服务器地址太长。",
 + "The path is too long.": "路径太长。",
@@ -3232,7 +3233,7 @@ index cfdda019e0b..9cbd177b945 100644
 + "%s Menu": "%s 菜单"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
-index dfca5685285..2eda3e97c9b 100644
+index dfca5685285..074b99c7b37 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 @@ -1,4 +1,8 @@
@@ -4293,7 +4294,7 @@ index dfca5685285..2eda3e97c9b 100644
   "This Device": "本裝置",
   "This build does not include the Syncthing service.": "此版本不包含 Syncthing 服務。",
   "Transferred": "已傳輸",
-@@ -1836,82 +1750,2108 @@
+@@ -1836,82 +1750,2109 @@
   "{1} devices": "{1} 台裝置",
   "{1}, {2} files": "{1}，{2} 個檔案",
   "Choose a folder on internal storage or on an SD card.": "請選擇內部儲存空間或 SD 卡上的資料夾。",
@@ -5858,6 +5859,7 @@ index dfca5685285..2eda3e97c9b 100644
 + "The share settings could not be saved.": "無法儲存共用設定。",
 + "Another share already has this name.": "已有其他共用使用此名稱。",
 + "Another share with this name is switched on. Rename one of them first.": "另一個同名共用已開啟。請先重新命名其中一個。",
++ "Files on this share are still being copied or moved. Try again when that is done.": "此共用上的檔案仍在複製或移動。請在完成後重試。",
 + "The name is too long.": "名稱太長。",
 + "The server address is too long.": "伺服器位址太長。",
 + "The path is too long.": "路徑太長。",

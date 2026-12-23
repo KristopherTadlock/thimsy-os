@@ -1,5 +1,5 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
-index fabc43cd0d8..bff50a7f97a 100644
+index fabc43cd0d8..b05747110db 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 @@ -1,4 +1,8 @@
@@ -1047,7 +1047,7 @@ index fabc43cd0d8..bff50a7f97a 100644
   "This Device": "Questo dispositivo",
   "This build does not include the Syncthing service.": "Questa build non include il servizio Syncthing.",
   "Transferred": "Trasferito",
-@@ -1827,82 +1750,2108 @@
+@@ -1827,82 +1750,2109 @@
   "{1} devices": "{1} dispositivi",
   "{1}, {2} files": "{1}, {2} file",
   "Choose a folder on internal storage or on an SD card.": "Scegli una cartella nella memoria interna o su una scheda SD.",
@@ -2612,6 +2612,7 @@ index fabc43cd0d8..bff50a7f97a 100644
 + "The share settings could not be saved.": "Impossibile salvare le impostazioni della condivisione.",
 + "Another share already has this name.": "Un'altra condivisione ha già questo nome.",
 + "Another share with this name is switched on. Rename one of them first.": "Un'altra condivisione con questo nome è attiva. Rinomina prima una delle due.",
++ "Files on this share are still being copied or moved. Try again when that is done.": "Alcuni file di questa condivisione sono ancora in fase di copia o spostamento. Riprova al termine dell'operazione.",
 + "The name is too long.": "Il nome è troppo lungo.",
 + "The server address is too long.": "L'indirizzo del server è troppo lungo.",
 + "The path is too long.": "Il percorso è troppo lungo.",
@@ -3219,7 +3220,7 @@ index fabc43cd0d8..bff50a7f97a 100644
 + "%s Menu": "Menu di %s"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
-index 727476b8ab2..8e05bcb1579 100644
+index 727476b8ab2..1616054a602 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 @@ -1,4 +1,8 @@
@@ -4247,7 +4248,7 @@ index 727476b8ab2..8e05bcb1579 100644
   "This Device": "このデバイス",
   "This build does not include the Syncthing service.": "このビルドには Syncthing サービスが含まれていません。",
   "Transferred": "転送量",
-@@ -1820,82 +1750,2108 @@
+@@ -1820,82 +1750,2109 @@
   "{1} devices": "{1} 台のデバイス",
   "{1}, {2} files": "{1}、{2} ファイル",
   "Choose a folder on internal storage or on an SD card.": "内部ストレージまたは SD カード上のフォルダーを選んでください。",
@@ -5812,6 +5813,7 @@ index 727476b8ab2..8e05bcb1579 100644
 + "The share settings could not be saved.": "共有の設定を保存できませんでした。",
 + "Another share already has this name.": "この名前の共有は既にあります。",
 + "Another share with this name is switched on. Rename one of them first.": "同じ名前の別の共有がオンになっています。先にどちらかの名前を変更してください。",
++ "Files on this share are still being copied or moved. Try again when that is done.": "この共有のファイルをまだコピーまたは移動しています。完了してからもう一度お試しください。",
 + "The name is too long.": "名前が長すぎます。",
 + "The server address is too long.": "サーバーアドレスが長すぎます。",
 + "The path is too long.": "パスが長すぎます。",
@@ -6419,7 +6421,7 @@ index 727476b8ab2..8e05bcb1579 100644
 + "%s Menu": "%sメニュー"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
-index 88e9a1716f1..799ec1d9298 100644
+index 88e9a1716f1..f4d1841931a 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 @@ -1,4 +1,8 @@
@@ -7447,7 +7449,7 @@ index 88e9a1716f1..799ec1d9298 100644
   "This Device": "이 기기",
   "This build does not include the Syncthing service.": "이 빌드에는 Syncthing 서비스가 포함되어 있지 않습니다.",
   "Transferred": "전송량",
-@@ -1820,82 +1750,2108 @@
+@@ -1820,82 +1750,2109 @@
   "{1} devices": "기기 {1}대",
   "{1}, {2} files": "{1}, 파일 {2}개",
   "Choose a folder on internal storage or on an SD card.": "내부 저장소 또는 SD 카드의 폴더를 선택하세요.",
@@ -9012,6 +9014,7 @@ index 88e9a1716f1..799ec1d9298 100644
 + "The share settings could not be saved.": "공유 설정을 저장할 수 없습니다.",
 + "Another share already has this name.": "이 이름을 사용하는 다른 공유가 이미 있습니다.",
 + "Another share with this name is switched on. Rename one of them first.": "이름이 같은 다른 공유가 켜져 있습니다. 먼저 둘 중 하나의 이름을 바꾸세요.",
++ "Files on this share are still being copied or moved. Try again when that is done.": "이 공유의 파일을 아직 복사하거나 이동하는 중입니다. 완료된 후 다시 시도하세요.",
 + "The name is too long.": "이름이 너무 깁니다.",
 + "The server address is too long.": "서버 주소가 너무 깁니다.",
 + "The path is too long.": "경로가 너무 깁니다.",
@@ -9620,10 +9623,10 @@ index 88e9a1716f1..799ec1d9298 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
 new file mode 100644
-index 00000000000..9d35d493590
+index 00000000000..a7fd96ae8b8
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
-@@ -0,0 +1,3857 @@
+@@ -0,0 +1,3858 @@
 +{
 + "Player %d": "Spiller %d",
 + "This controller": "Denne kontrolleren",
@@ -12875,6 +12878,7 @@ index 00000000000..9d35d493590
 + "The share settings could not be saved.": "Delingsinnstillingene kunne ikke lagres.",
 + "Another share already has this name.": "En annen deling har allerede dette navnet.",
 + "Another share with this name is switched on. Rename one of them first.": "En annen deling med dette navnet er slått på. Gi en av dem nytt navn først.",
++ "Files on this share are still being copied or moved. Try again when that is done.": "Filer på denne delingen kopieres eller flyttes fortsatt. Prøv igjen når det er ferdig.",
 + "The name is too long.": "Navnet er for langt.",
 + "The server address is too long.": "Serveradressen er for lang.",
 + "The path is too long.": "Banen er for lang.",
@@ -13482,7 +13486,7 @@ index 00000000000..9d35d493590
 + "%s Menu": "%s-meny"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
-index 4b29a41811b..8e867b3671c 100644
+index 4b29a41811b..3e6285bbef9 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 @@ -1,4 +1,8 @@
@@ -14510,7 +14514,7 @@ index 4b29a41811b..8e867b3671c 100644
   "This Device": "Dit apparaat",
   "This build does not include the Syncthing service.": "Deze build bevat de Syncthing-service niet.",
   "Transferred": "Overgedragen",
-@@ -1820,82 +1750,2108 @@
+@@ -1820,82 +1750,2109 @@
   "{1} devices": "{1} apparaten",
   "{1}, {2} files": "{1}, {2} bestanden",
   "Choose a folder on internal storage or on an SD card.": "Kies een map op de interne opslag of op een SD-kaart.",
@@ -16075,6 +16079,7 @@ index 4b29a41811b..8e867b3671c 100644
 + "The share settings could not be saved.": "De instellingen van de share konden niet worden opgeslagen.",
 + "Another share already has this name.": "Een andere share heeft deze naam al.",
 + "Another share with this name is switched on. Rename one of them first.": "Een andere share met deze naam is ingeschakeld. Hernoem eerst een van beide.",
++ "Files on this share are still being copied or moved. Try again when that is done.": "Er worden nog bestanden op deze share gekopieerd of verplaatst. Probeer het opnieuw als dat klaar is.",
 + "The name is too long.": "De naam is te lang.",
 + "The server address is too long.": "Het serveradres is te lang.",
 + "The path is too long.": "Het pad is te lang.",
@@ -16682,7 +16687,7 @@ index 4b29a41811b..8e867b3671c 100644
 + "%s Menu": "%s-menu"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
-index 15afaff1086..ae8faad5322 100644
+index 15afaff1086..c6d725b9b86 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 @@ -1,4 +1,8 @@
@@ -17711,7 +17716,7 @@ index 15afaff1086..ae8faad5322 100644
   "This Device": "To urządzenie",
   "This build does not include the Syncthing service.": "Ta kompilacja nie zawiera usługi Syncthing.",
   "Transferred": "Przesłano",
-@@ -1820,82 +1750,2108 @@
+@@ -1820,82 +1750,2109 @@
   "{1} devices": "{1} urządzeń",
   "{1}, {2} files": "{1}, {2} plików",
   "Choose a folder on internal storage or on an SD card.": "Wybierz folder w pamięci wewnętrznej lub na karcie SD.",
@@ -19276,6 +19281,7 @@ index 15afaff1086..ae8faad5322 100644
 + "The share settings could not be saved.": "Nie udało się zapisać ustawień udziału.",
 + "Another share already has this name.": "Inny udział ma już tę nazwę.",
 + "Another share with this name is switched on. Rename one of them first.": "Inny udział o tej nazwie jest włączony. Najpierw zmień nazwę jednego z nich.",
++ "Files on this share are still being copied or moved. Try again when that is done.": "Pliki w tym udziale są nadal kopiowane lub przenoszone. Spróbuj ponownie po zakończeniu.",
 + "The name is too long.": "Nazwa jest za długa.",
 + "The server address is too long.": "Adres serwera jest za długi.",
 + "The path is too long.": "Ścieżka jest za długa.",
@@ -19883,7 +19889,7 @@ index 15afaff1086..ae8faad5322 100644
 + "%s Menu": "Menu %s"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
-index 319c4a507b1..c23591879cd 100644
+index 319c4a507b1..399b51c007c 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 @@ -1,4 +1,8 @@
@@ -20911,7 +20917,7 @@ index 319c4a507b1..c23591879cd 100644
   "This Device": "Este dispositivo",
   "This build does not include the Syncthing service.": "Esta compilação não inclui o serviço Syncthing.",
   "Transferred": "Transferido",
-@@ -1820,82 +1750,2108 @@
+@@ -1820,82 +1750,2109 @@
   "{1} devices": "{1} dispositivos",
   "{1}, {2} files": "{1}, {2} ficheiros",
   "Choose a folder on internal storage or on an SD card.": "Escolha uma pasta no armazenamento interno ou num cartão SD.",
@@ -22476,6 +22482,7 @@ index 319c4a507b1..c23591879cd 100644
 + "The share settings could not be saved.": "Não foi possível guardar as definições da partilha.",
 + "Another share already has this name.": "Outro compartilhamento já tem este nome.",
 + "Another share with this name is switched on. Rename one of them first.": "Outro compartilhamento com este nome está ativado. Renomeie um deles primeiro.",
++ "Files on this share are still being copied or moved. Try again when that is done.": "Ainda há ficheiros desta partilha a serem copiados ou movidos. Tente novamente quando terminar.",
 + "The name is too long.": "O nome é demasiado longo.",
 + "The server address is too long.": "O endereço do servidor é demasiado longo.",
 + "The path is too long.": "O caminho é demasiado longo.",
@@ -23083,7 +23090,7 @@ index 319c4a507b1..c23591879cd 100644
 + "%s Menu": "Menu do %s"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
-index 82805fed7da..64368a14c1b 100644
+index 82805fed7da..8ffd9a2969c 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 @@ -1,4 +1,8 @@
@@ -24111,7 +24118,7 @@ index 82805fed7da..64368a14c1b 100644
   "This Device": "Это устройство",
   "This build does not include the Syncthing service.": "Эта сборка не содержит службу Syncthing.",
   "Transferred": "Передано",
-@@ -1820,82 +1750,2108 @@
+@@ -1820,82 +1750,2109 @@
   "{1} devices": "{1} устройств",
   "{1}, {2} files": "{1}, файлов: {2}",
   "Choose a folder on internal storage or on an SD card.": "Выберите папку во внутренней памяти или на SD-карте.",
@@ -25676,6 +25683,7 @@ index 82805fed7da..64368a14c1b 100644
 + "The share settings could not be saved.": "Не удалось сохранить настройки общего ресурса.",
 + "Another share already has this name.": "Другой общий ресурс уже имеет это имя.",
 + "Another share with this name is switched on. Rename one of them first.": "Другой общий ресурс с этим именем включён. Сначала переименуйте один из них.",
++ "Files on this share are still being copied or moved. Try again when that is done.": "Файлы на этом общем ресурсе ещё копируются или перемещаются. Повторите попытку, когда это завершится.",
 + "The name is too long.": "Слишком длинное имя.",
 + "The server address is too long.": "Слишком длинный адрес сервера.",
 + "The path is too long.": "Слишком длинный путь.",
@@ -26284,10 +26292,10 @@ index 82805fed7da..64368a14c1b 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
 new file mode 100644
-index 00000000000..473471f83fb
+index 00000000000..4e0c87c504a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
-@@ -0,0 +1,3857 @@
+@@ -0,0 +1,3858 @@
 +{
 + "Player %d": "Spelare %d",
 + "This controller": "Den här handkontrollen",
@@ -29539,6 +29547,7 @@ index 00000000000..473471f83fb
 + "The share settings could not be saved.": "Det gick inte att spara inställningarna för delningen.",
 + "Another share already has this name.": "En annan resurs har redan det här namnet.",
 + "Another share with this name is switched on. Rename one of them first.": "En annan resurs med det här namnet är på. Byt namn på en av dem först.",
++ "Files on this share are still being copied or moved. Try again when that is done.": "Filer på den här delningen kopieras eller flyttas fortfarande. Försök igen när det är klart.",
 + "The name is too long.": "Namnet är för långt.",
 + "The server address is too long.": "Serveradressen är för lång.",
 + "The path is too long.": "Sökvägen är för lång.",
@@ -30147,10 +30156,10 @@ index 00000000000..473471f83fb
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
 new file mode 100644
-index 00000000000..2a67b3e88ca
+index 00000000000..6433a3d795c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
-@@ -0,0 +1,3857 @@
+@@ -0,0 +1,3858 @@
 +{
 + "Player %d": "ผู้เล่น %d",
 + "This controller": "คอนโทรลเลอร์ตัวนี้",
@@ -33402,6 +33411,7 @@ index 00000000000..2a67b3e88ca
 + "The share settings could not be saved.": "บันทึกการตั้งค่าการแชร์ไม่ได้",
 + "Another share already has this name.": "มีการแชร์อื่นใช้ชื่อนี้อยู่แล้ว",
 + "Another share with this name is switched on. Rename one of them first.": "การแชร์อื่นที่ใช้ชื่อนี้เปิดอยู่ โปรดเปลี่ยนชื่ออันใดอันหนึ่งก่อน",
++ "Files on this share are still being copied or moved. Try again when that is done.": "ยังคงคัดลอกหรือย้ายไฟล์ในการแชร์นี้อยู่ โปรดลองอีกครั้งเมื่อเสร็จแล้ว",
 + "The name is too long.": "ชื่อยาวเกินไป",
 + "The server address is too long.": "ที่อยู่เซิร์ฟเวอร์ยาวเกินไป",
 + "The path is too long.": "เส้นทางยาวเกินไป",
@@ -34009,7 +34019,7 @@ index 00000000000..2a67b3e88ca
 + "%s Menu": "เมนู %s"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
-index 858e735ad3e..f4d6449b24d 100644
+index 858e735ad3e..1bf7ffca777 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 @@ -1,4 +1,8 @@
@@ -35037,7 +35047,7 @@ index 858e735ad3e..f4d6449b24d 100644
   "This Device": "Bu Cihaz",
   "This build does not include the Syncthing service.": "Bu derleme Syncthing hizmetini içermiyor.",
   "Transferred": "Aktarılan",
-@@ -1820,82 +1750,2108 @@
+@@ -1820,82 +1750,2109 @@
   "{1} devices": "{1} cihaz",
   "{1}, {2} files": "{1}, {2} dosya",
   "Choose a folder on internal storage or on an SD card.": "Dahili depolamada veya bir SD kartta bir klasör seçin.",
@@ -36602,6 +36612,7 @@ index 858e735ad3e..f4d6449b24d 100644
 + "The share settings could not be saved.": "Paylaşım ayarları kaydedilemedi.",
 + "Another share already has this name.": "Başka bir paylaşım zaten bu ada sahip.",
 + "Another share with this name is switched on. Rename one of them first.": "Bu ada sahip başka bir paylaşım açık. Önce birinin adını değiştirin.",
++ "Files on this share are still being copied or moved. Try again when that is done.": "Bu paylaşımdaki dosyalar hâlâ kopyalanıyor veya taşınıyor. Bu bittiğinde yeniden deneyin.",
 + "The name is too long.": "Ad çok uzun.",
 + "The server address is too long.": "Sunucu adresi çok uzun.",
 + "The path is too long.": "Yol çok uzun.",
