@@ -4800,7 +4800,7 @@ private:
         double durationSec = 0.0;
         int trackNo = 0;
         int64_t mtime = 0;       // for incremental rescan
-        bool albumHidden = false; // track lives in a folder that has an .m3u: shown via the playlist,
+        bool albumHidden = false; // track of an .m3u in its own folder: shown via the playlist,
                                   // not as a duplicate folder-fallback album
     };
     struct MusicPlaylist {
@@ -5424,7 +5424,7 @@ private:
     // stays on-disk by file path, deliberately - user 2026-06-15).
     int  mMusicSortField = 0;               // 0 = name, 1 = date (newest album track mtime), 2 = track count
     int  mMusicSortDir   = 1;               // 0 = desc, 1 = asc (name forced asc)
-    int64_t musicAlbumNewestMtime(const std::string& album) const;
+    std::map<std::string, std::pair<int64_t, size_t>> musicAlbums() const;   // each one's newest file time and track count
     std::string musicSortLabelCur() const;
     void musicSortCycleY();                 // Y on the Music column: cycle sort + banner
     // playlists
@@ -5432,6 +5432,7 @@ private:
     void musicAddTrackToPlaylist(int plIdx, const std::string& file);
     void musicRemoveTrackFromPlaylist(int plIdx, const std::string& file);   // drop a track from a playlist + save
     void musicMoveInPlaylist(int plIdx, const std::string& file, int dir);   // reorder a track within a playlist (dir -1/+1) + save
+    bool musicRemoveFile(const std::string& path);   // delete one file, never a folder
     void musicDeletePlaylist(int plIdx);   // erase a playlist (user JSON entry; m3u-derived also unlinks the .m3u) + save + rebuild
     // The audio engine instance (decode + AAudio + FFT). Lazy: init() on first Music
     // entry; open()/play() on first track play.
@@ -6002,12 +6003,17 @@ private:
     void musicTick();                  // per-frame: auto-advance on EOS + fades
     void mpAutoAdvance();              // next track at end of stream (no GL: every loop pass, screen off too)
     bool mpIsOpening() const;          // a track/station is loading (for the open spinner)
+    bool mpOpened() const;             // the audio worker is through with the last open
+    bool mpOpenDone() const;           // ... and it plays or failed
+    void mpDropModals();               // the player's panel, playlist list, delete question and message
+    int  mMpOpenId = 0;                // counts the opens; mMpOpenedId is the last one the worker finished
+    std::atomic<int> mMpOpenedId{0};
+    bool mMpAtEnd = false;             // the queue ended (repeat off), or none of it plays
+    int  mMpBadRow = 0;                // tracks in a row that did not play
     float mMpOpenStartT = 0.0f;        // when the current open began (spinner delay + spin)
     bool mMpOpening = false;           // an OpenPlay was issued and audio has not started/failed yet.
                                        // Latch: set in mpPlayCurrent, cleared in musicTick once the
-                                       // player starts (isPlaying) or fails (openFailed). NOT mMpAdvancing:
-                                       // that is cleared the moment the open begins (ended() goes false),
-                                       // so it cannot track a slow network/HLS open.
+                                       // player starts or fails (mpOpenDone).
     // Shared rotating loading/buffering spinner (icon 114); used by music + video overlays.
     void drawLoadingSpinner(float ccx, float ccy, float sz, float alpha);
 
@@ -6055,16 +6061,15 @@ private:
     // a watchdog abort or a hang. The render thread enqueues a command (cheap) and a
     // dedicated worker executes the blocking op, so the render loop never stalls.
     enum class MpAudioCmd { Play, Pause, Stop, Seek, OpenPlay, Release };
-    struct MpAudioReq { MpAudioCmd cmd; double arg; std::string path; bool radio = false; };
+    struct MpAudioReq { MpAudioCmd cmd = MpAudioCmd::Play; double arg = 0.0; std::string path; bool radio = false; int id = 0; };
     std::mutex mMpAudioMutex;
     std::condition_variable mMpAudioCv;
     std::deque<MpAudioReq> mMpAudioQueue;
     bool mMpAudioStarted = false;
     void mpAudioCmd(MpAudioCmd cmd, double arg = 0.0, const std::string& path = std::string(), bool radio = false);
     void mpAudioWorker();
-    // True while an auto-advance OpenPlay is in flight. Since open() is async now,
-    // ended() stays true until the worker loads the next track; without this the
-    // per-frame auto-advance would fire repeatedly and skip tracks.
+    // True while an OpenPlay is in flight (mpAutoAdvance clears it): the sound is only between tracks,
+    // so the screen-off code keeps the device awake.
     bool mMpAdvancing = false;
     int  mMpVolLevel = 0;              // -4..+4 (web volLevel); maps to (lvl+4)/8 gain
     float mMpEnterT = 0.0f;            // player-presence fade 0..1 (bar fades in), smoothstep of mMpEnterRaw
@@ -6217,11 +6222,12 @@ private:
     int   mMpDelConfirmSel = 0;                  // 0 = Cancel (default), 1 = Delete
     float mMpDelConfirmAnim = 0.0f;              // open fade
     std::string mMpDelConfirmName;               // track title shown in the prompt
+    std::string mMpDelConfirmFile;               // its file: what Delete deletes
     void mpDelConfirmOpen();          // open the confirm for the current track
     void mpDelConfirmMove(int dir);   // toggle Delete / Cancel
     void mpDelConfirmSelect();        // act on the highlighted choice
     void mpDelConfirmCancel();        // dismiss without deleting
-    void mpDeleteCurrent();           // unlink the current track, drop it from the queue, advance
+    void mpDeleteFile(const std::string& f);   // delete a track, drop it from the queue, go on if it was playing
     void drawMpDelConfirm();          // render the confirm modal
 
     // ======================= Photo viewer (PS3 XMB port) =======================

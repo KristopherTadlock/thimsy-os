@@ -2741,7 +2741,7 @@ void NanoMenu::vidBeginOpen(const VidPending& p) {
         if (p.isStream) photoShowBanner(trDyn("Could not open this channel"));
         return;
     }
-    if (mMusicPlayer.isPlaying()) mMusicPlayer.pause();   // the video owns the audio path (web 12350)
+    if (mMusicPlayer.isPlaying() || mMpOpening) mpAudioCmd(MpAudioCmd::Pause);   // the video owns the audio path (web 12350)
 
     // Fresh on-open player state (was inline in openVideoPlayer/openIptvStream).
     mVidActive = true;

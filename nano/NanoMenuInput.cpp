@@ -1593,14 +1593,8 @@ bool NanoMenu::enterDrmSleep() {
         // wake handling below relights the panel and the framework takes over.
         if (!asleep) holdWakeWakelock();
         // Keep the album playing through track changes while the screen is off
-        // (audio-only, no GL touched). Mirrors musicTick's auto-advance + the
-        // mMpAdvancing gate (async open keeps ended() true until the next track loads).
-        if (mMpAdvancing && !mMusicPlayer.ended()) mMpAdvancing = false;
-        if (keepAudio && !mMpQueue.empty() && mMusicPlayer.ended() && !mMpAdvancing) {
-            mMpAdvancing = true;
-            if (mMpRepeat == 2) mpPlayCurrent();
-            else mpStep(1, true);
-        }
+        // (audio-only, no GL touched), as musicTick does.
+        if (keepAudio) mpAutoAdvance();
         // No more audio to play: at the end of the queue (repeat off) mpStep issues a
         // Pause, so the player settles into isPaused() (it is never paused during a
         // track-to-track advance, which calls mpPlayCurrent). When that holds for a

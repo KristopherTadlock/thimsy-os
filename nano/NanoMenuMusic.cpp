@@ -24,7 +24,7 @@
 
 #include "NanoMenu.h"
 #include "NanoAtomicFile.h"
-#include "NanoPhotoRules.h"   // file times in JSON
+#include "NanoPhotoRules.h"   // file times in JSON, ages on mEffectTime
 #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
 #include "NanoMenuPS3.h"
 #include "NanoMenuPS3Bg.h"
@@ -110,7 +110,11 @@ bool NanoMenu::loadMusicConfig() {
     const char* path = "/data/system/nano_music.json";
     mMusicCfgLoadErr = false;
     int fd = open(path, O_RDONLY);
-    if (fd < 0) { mMusicCfgStamp = -1; return false; }   // absent: clean start, safe to save
+    if (fd < 0) {   // absent: clean start, safe to save; there but not readable: never written over
+        mMusicCfgStamp = -1;
+        mMusicCfgLoadErr = errno != ENOENT;
+        return false;
+    }
     std::string content;
     struct stat st;
     bool present = false;
@@ -118,8 +122,14 @@ bool NanoMenu::loadMusicConfig() {
         present = true;
         if (st.st_size < 64 * 1024 * 1024) {   // 64MB, not 8MB: a large music library would exceed 8MB and the whole list would silently fail to load
             content.resize(st.st_size);
-            ssize_t rd = read(fd, &content[0], st.st_size);
-            if (rd > 0) content.resize(rd); else { content.clear(); mMusicCfgLoadErr = true; }
+            size_t got = 0;
+            while (got < content.size()) {
+                const ssize_t rd = read(fd, &content[got], content.size() - got);
+                if (rd < 0 && errno == EINTR) continue;
+                if (rd <= 0) break;
+                got += (size_t)rd;
+            }
+            if (got < content.size()) { content.clear(); mMusicCfgLoadErr = true; }
         } else {
             mMusicCfgLoadErr = true;           // present but over the ceiling: never let a save clobber it
         }
@@ -188,6 +198,7 @@ void NanoMenu::saveMusicConfig() {
     // Never clobber good on-disk data if the last load failed (see saveScrapeIndex).
     if (mMusicCfgLoadErr) {
         ALOGW("NanoMenu: NOT saving nano_music.json - prior load failed (avoiding data loss)");
+        photoShowBanner(trDyn("Save failed"));
         return;
     }
     njson::Value root = njson::Value::makeObject();
@@ -226,6 +237,7 @@ void NanoMenu::saveMusicConfig() {
     const char* path = "/data/system/nano_music.json";
     if (!atomicfile::writeFile(path, text)) {
         ALOGW("NanoMenu: cannot write %s (errno %d)", path, errno);
+        photoShowBanner(trDyn("Save failed"));
         return;
     }
     (void)chown(path, 0, 0);
@@ -449,18 +461,20 @@ void NanoMenu::musicScanThreadFunc(const std::vector<std::string>& folders, cons
     std::sort(m3uFiles.begin(), m3uFiles.end());
     m3uFiles.erase(std::unique(m3uFiles.begin(), m3uFiles.end()), m3uFiles.end());
     std::vector<MusicPlaylist> m3uPlaylists;
-    std::set<std::string> m3uDirs;
+    std::set<std::string> m3uDirs, m3uTracks;
     for (const auto& mp : m3uFiles) {
         MusicPlaylist pl;
         if (parseM3u(mp, pl)) {
             m3uDirs.insert(mp.substr(0, mp.rfind('/') + 1));
+            m3uTracks.insert(pl.files.begin(), pl.files.end());
             m3uPlaylists.push_back(std::move(pl));
         }
     }
-    // Recompute albumHidden fresh each scan (an m3u may have been added or removed).
+    // Recompute albumHidden fresh each scan (an m3u may have been added or removed). Tracks its
+    // playlist leaves out stay in their album, or they could not be reached at all.
     for (auto& tr : results) {
         std::string d = tr.file.substr(0, tr.file.rfind('/') + 1);
-        tr.albumHidden = (m3uDirs.count(d) > 0);
+        tr.albumHidden = m3uDirs.count(d) > 0 && m3uTracks.count(tr.file) > 0;
     }
     {
         std::lock_guard<std::mutex> lk(mMusicScanMutex);
@@ -521,7 +535,10 @@ void NanoMenu::musicRemapQueueAfterReload() {
         newQueue.push_back(it->second);
         newFiles.push_back(mMpQueueFiles[i]);
     }
-    if (newQueue.empty()) return;                       // keep the old queue + the live decoder
+    if (newQueue.empty()) {                             // keep the queue's files + the live decoder
+        std::fill(mMpQueue.begin(), mMpQueue.end(), -1);
+        return;
+    }
     bool sizeChanged = (newQueue.size() != mMpQueue.size());
     if (newIdx < 0) newIdx = survivingBeforeCur;        // the playing file was removed: next survivor
     if (newIdx >= (int)newQueue.size()) newIdx = (int)newQueue.size() - 1;
@@ -534,45 +551,39 @@ void NanoMenu::musicRemapQueueAfterReload() {
 // ---------------------------------------------------------------------------
 // Album grouping (derived from mMusicTracks).
 // ---------------------------------------------------------------------------
-int64_t NanoMenu::musicAlbumNewestMtime(const std::string& album) const {
-    int64_t newest = 0;
-    // In folder view the key is a parent-directory path; match by folder so the date sort of the
-    // Music column stays correct (the album-tag match is a no-op on a path key otherwise).
-    if (mMusicFolderView) {
-        std::string want = (album == "/") ? std::string() : album;
-        for (const auto& t : mMusicTracks)
-            if (!t.albumHidden && parentDir(t.file) == want && t.mtime > newest) newest = t.mtime;
-        return newest;
+// Every album shown, with its newest file's time and its number of tracks. In folder view the
+// "album" is the track's full parent directory (unique across the library), so two folders with the
+// same name never merge. musicAlbumTrackIndices matches on the same key.
+std::map<std::string, std::pair<int64_t, size_t>> NanoMenu::musicAlbums() const {
+    std::map<std::string, std::pair<int64_t, size_t>> out;
+    for (const auto& t : mMusicTracks) {
+        if (t.albumHidden) continue;
+        std::string key = mMusicFolderView ? parentDir(t.file) : t.album;
+        if (mMusicFolderView && key.empty()) key = "/";
+        auto& a = out[key];
+        a.first = std::max(a.first, t.mtime);
+        a.second++;
     }
-    for (const auto& t : mMusicTracks)
-        if (!t.albumHidden && t.album == album && t.mtime > newest) newest = t.mtime;
-    return newest;
+    return out;
 }
 
 std::vector<std::string> NanoMenu::musicAlbumNames() const {
+    const auto albums = musicAlbums();
     std::vector<std::string> names;
-    std::set<std::string> seen;
-    // Folder view: the "album" key is the track's full parent directory (unique across the library),
-    // so two folders with the same name never merge. musicAlbumTrackIndices matches on the same key.
-    if (mMusicFolderView) {
-        for (const auto& t : mMusicTracks) {
-            if (t.albumHidden) continue;
-            std::string d = parentDir(t.file); if (d.empty()) d = "/";
-            if (seen.insert(d).second) names.push_back(d);
-        }
-    } else
-    for (const auto& t : mMusicTracks)
-        if (!t.albumHidden && seen.insert(t.album).second) names.push_back(t.album);
-    auto nameLess = [](const std::string& a, const std::string& b){ return strcasecmp(a.c_str(), b.c_str()) < 0; };
+    for (const auto& a : albums) names.push_back(a.first);
+    auto nameLess = [](const std::string& a, const std::string& b){
+        const int c = strcasecmp(a.c_str(), b.c_str());
+        return c != 0 ? c < 0 : a < b;
+    };
     if (mMusicSortField == 1) {            // date: by the album's newest track mtime
         std::sort(names.begin(), names.end(), [&](const std::string& a, const std::string& b){
-            int64_t ma = musicAlbumNewestMtime(a), mb = musicAlbumNewestMtime(b);
+            const int64_t ma = albums.at(a).first, mb = albums.at(b).first;
             if (ma != mb) return mMusicSortDir == 0 ? (ma > mb) : (ma < mb);
             return nameLess(a, b);
         });
     } else if (mMusicSortField == 2) {     // track count
         std::sort(names.begin(), names.end(), [&](const std::string& a, const std::string& b){
-            size_t ca = musicAlbumTrackIndices(a).size(), cb = musicAlbumTrackIndices(b).size();
+            const size_t ca = albums.at(a).second, cb = albums.at(b).second;
             if (ca != cb) return mMusicSortDir == 0 ? (ca > cb) : (ca < cb);
             return nameLess(a, b);
         });
@@ -649,12 +660,12 @@ std::vector<int> NanoMenu::musicAlbumTrackIndices(const std::string& album) cons
 void NanoMenu::buildMusicColumnItems(std::vector<Ps3Item>& out) {
     GLuint folderNmap = nmapForIcon(62);
     std::vector<std::string> albums = musicAlbumNames();
+    const auto stats = musicAlbums();
     for (size_t a = 0; a < albums.size(); a++) {
-        std::vector<int> tr = musicAlbumTrackIndices(albums[a]);
         Ps3Item it; it.kind = PS3_MUSIC_ALBUM; it.a = (int)a;
         it.label = mMusicFolderView ? baseName(albums[a]) : albums[a];   // folder view shows the folder name, not the full path
         if (it.label.empty()) it.label = "/";
-        char v[32]; snprintf(v, sizeof(v), trDyn("%zu Tracks"), tr.size()); it.value = v;
+        char v[32]; snprintf(v, sizeof(v), trDyn("%zu Tracks"), stats.at(albums[a]).second); it.value = v;
         it.iconTex = iconTexForIcon(62); it.nmapTex = folderNmap; it.iconR = it.iconG = it.iconB = 1.0f;
         out.push_back(it);
     }
@@ -697,10 +708,12 @@ void NanoMenu::buildMusicPlaylistSubmenu(int plIdx, Ps3Level& out) {
     const MusicPlaylist& pl = mMusicPlaylists[plIdx];
     out.title = pl.name;
     GLuint noteNmap = nmapForIcon(37);
+    std::map<std::string, int> idxByFile;
+    for (int i = 0; i < (int)mMusicTracks.size(); i++) idxByFile[mMusicTracks[i].file] = i;
     for (const auto& file : pl.files) {
-        int ti = -1;
-        for (size_t i = 0; i < mMusicTracks.size(); i++) if (mMusicTracks[i].file == file) { ti = (int)i; break; }
-        if (ti < 0) continue;
+        const auto at = idxByFile.find(file);
+        if (at == idxByFile.end()) continue;
+        const int ti = at->second;
         const MusicTrack& t = mMusicTracks[ti];
         Ps3Item it; it.label = t.title; it.kind = PS3_MUSIC_TRACK; it.a = ti; it.payloadStr = file;
         it.desc = musicMetaShown(t.artist) + " / " + musicMetaShown(t.album);
@@ -725,7 +738,7 @@ void NanoMenu::buildMusicFoldersScreen(Ps3Level& out) {
     for (size_t i = 0; i < mMusicFolders.size(); i++) {
         int cnt = 0;
         for (const auto& t : mMusicTracks)
-            if (t.file.compare(0, mMusicFolders[i].size(), mMusicFolders[i]) == 0) cnt++;
+            if (nanophoto::inFolder(t.file, mMusicFolders[i])) cnt++;
         Ps3Item it; it.label = mMusicFolders[i]; it.kind = PS3_MUSIC_FOLDER_ROW; it.a = (int)i;
         char v[48]; snprintf(v, sizeof(v), trDyn("%d tracks"), cnt); it.value = v;
         it.iconTex = iconTexForIcon(62); it.nmapTex = nmapForIcon(62); it.iconR = it.iconG = it.iconB = 1.0f;
@@ -805,10 +818,20 @@ void NanoMenu::musicDeletePlaylist(int plIdx) {
     // backing file too. A user-created playlist has no m3uPath and lives solely in
     // nano_music.json, so erase + save is enough.
     const std::string m3u = mMusicPlaylists[plIdx].m3uPath;
-    if (!m3u.empty()) nanoRemovePath(m3u);
+    if (!m3u.empty() && !musicRemoveFile(m3u)) {
+        photoShowBanner(trDyn("Delete failed."));
+        return;
+    }
     mMusicPlaylists.erase(mMusicPlaylists.begin() + plIdx);
     saveMusicConfig();
     mMusicCatsStale = true;   // rebuild the Music column (Playlists count) at the settled root
+}
+
+// Deletes one file for good, never a folder. True when it is gone.
+bool NanoMenu::musicRemoveFile(const std::string& path) {
+    struct stat st;
+    if (lstat(path.c_str(), &st) != 0) return errno == ENOENT;
+    return !S_ISDIR(st.st_mode) && nanoRemovePath(path);
 }
 
 // Remove one track (matched by file path) from a playlist. Non-destructive: the audio file is
@@ -860,6 +883,7 @@ void NanoMenu::openMusicPlayer(const std::vector<Ps3Item>& list, int listSel) {
     mMpIdx = (start >= 0 && start < (int)mMpQueue.size()) ? start : 0;
     mMpRepeat = 0;
     mMpShuffle = false;
+    mMpBadRow = 0;
     mpRebuildOrder();
     mMpActive = true;
     mpPlayCurrent();
@@ -885,6 +909,7 @@ void NanoMenu::openRadioStation(const std::vector<Ps3Item>& list, int listSel) {
     mMpIdx = (start >= 0 && start < (int)mMpRadioQueue.size()) ? start : 0;
     mMpRepeat = 0;
     mMpShuffle = false;
+    mMpBadRow = 0;
     mpRebuildOrder();
     mMpActive = true;
     mMpEnterT = 0.0f;          // play the presence fade-in like a fresh open
@@ -895,6 +920,8 @@ void NanoMenu::closeMusicPlayer() {
     mMpActive = false;
     mMpSeekPending = false;
     mMpOpening = false;   // cancel any in-flight open latch (Back during the loading spinner)
+    mMpAdvancing = false;
+    mpDropModals();
     // Tear the decoder down on the audio worker (serialized with any in-flight op so
     // they never race on the decode thread). Drop pending commands first so a stale
     // play/open can't fire after close.
@@ -922,12 +949,21 @@ void NanoMenu::closeMusicPlayer() {
 // Only the visualizer GL is released (it re-inits on resume); the audio is untouched.
 void NanoMenu::minimizeMusicPlayer() {
     mMpActive = false;
-    mMpCpOpen = false; mMpCpClosing = false; mMpVolSub = false;
+    mpDropModals();
     // Do NOT shut down the Canyon/Globe GL here: let musicTick ramp their alpha to 0 over
     // the ~1.0s leave fade (matching the bar) so the visualizer fades out instead of
     // cutting, then free the GL once faded (Guard A in musicTick). If the loop is occluded
     // by a foreground app mid-fade, the park point frees it (Guard B / freeMusicVisGl), so
     // the GL never lingers behind a running app.
+}
+
+// The screen goes: its panel, lists, question and message go too, or they would come back with
+// another track under them.
+void NanoMenu::mpDropModals() {
+    mMpCpOpen = false; mMpCpClosing = false; mMpVolSub = false;
+    mMpPlChooserActive = false; mMpPlChooserAnim = 0.0f;
+    mMpDelConfirmActive = false; mMpDelConfirmAnim = 0.0f;
+    mMpMsg.clear(); mMpMsgStart = -1.0f; mMpMsgThen = 0;
 }
 
 // Free the Canyon/Globe visualizer GL immediately (idempotent; ready()-gated). Called at
@@ -952,6 +988,15 @@ void NanoMenu::resumeMusicPlayer() {
 // non-blocking: the worker runs the (possibly blocking) NanoAudio op so the render
 // loop never stalls on the audio server / codec. Lazy-starts the worker.
 void NanoMenu::mpAudioCmd(MpAudioCmd cmd, double arg, const std::string& path, bool radio) {
+    // Play with nothing left to play: a track that ended or did not open starts again, and a paused
+    // station is live again rather than going on with what it had stored.
+    if (cmd == MpAudioCmd::Play && mpOpened()
+        && (mMpIsRadio ? !mMpOpening && !mMusicPlayer.isPlaying()
+                       : mMusicPlayer.ended() || mMusicPlayer.openFailed())) {
+        mMpBadRow = 0;
+        mpPlayCurrent();
+        return;
+    }
     if (!mMpAudioStarted) {
         mMpAudioStarted = true;
         std::thread([this, running = mWorkerExit.enter()] { mpAudioWorker(); }).detach();
@@ -965,8 +1010,9 @@ void NanoMenu::mpAudioCmd(MpAudioCmd cmd, double arg, const std::string& path, b
             mMpAudioQueue.back().arg = arg;
             mMpAudioQueue.back().path = path;
             mMpAudioQueue.back().radio = radio;
+            mMpAudioQueue.back().id = mMpOpenId;
         } else {
-            mMpAudioQueue.push_back({cmd, arg, path, radio});
+            mMpAudioQueue.push_back({cmd, arg, path, radio, mMpOpenId});
         }
     }
     mMpAudioCv.notify_one();
@@ -986,30 +1032,46 @@ void NanoMenu::mpAudioWorker() {
             case MpAudioCmd::Play:  mMusicPlayer.play();  break;
             case MpAudioCmd::Pause: mMusicPlayer.pause(); break;
             case MpAudioCmd::Stop:  mMusicPlayer.stop();  break;
-            case MpAudioCmd::Seek:  mMusicPlayer.seek(req.arg); break;
-            case MpAudioCmd::OpenPlay:
-                if (!req.path.empty() && mMusicPlayer.open(req.path, -1, req.radio)) mMusicPlayer.play();
+            // The blocking one: seek() would go on beside the next command, an open among them.
+            case MpAudioCmd::Seek:  mMusicPlayer.seekSync(req.arg); break;
+            case MpAudioCmd::OpenPlay: {
+                const bool ok = !req.path.empty() && mMusicPlayer.open(req.path, -1, req.radio);
+                if (req.path.empty()) mMusicPlayer.markOpenFailed();
+                bool wanted = true;   // not when paused, closed or skipped while it opened
+                {
+                    std::lock_guard<std::mutex> lk(mMpAudioMutex);
+                    for (const auto& r : mMpAudioQueue)
+                        if (r.cmd != MpAudioCmd::Play && r.cmd != MpAudioCmd::Seek) wanted = false;
+                }
+                if (ok && wanted) mMusicPlayer.play();
+                else if (!ok && req.radio) mMusicPlayer.pause();   // no station: not "playing" silence
+                mMpOpenedId = req.id;
                 break;
+            }
             case MpAudioCmd::Release: mMusicPlayer.release(); break;
         }
     }
 }
 
 void NanoMenu::mpPlayCurrent() {
+    // Internet Radio opens the station's URL as a continuous stream; a track goes by its file, as its
+    // place in the library can change.
+    std::string path;
+    if (mMpIsRadio) {
+        if (mMpIdx < 0 || mMpIdx >= (int)mMpRadioQueue.size()) return;
+        path = mMpRadioQueue[mMpIdx].url;
+    } else {
+        if (mMpIdx < 0 || mMpIdx >= (int)mMpQueueFiles.size()) return;
+        path = mMpQueueFiles[mMpIdx];
+    }
     mMpSeekPending = false;   // drop any in-flight scrub so it can't apply to the new track
-    mMpAdvancing = true;      // a track is loading (async); suppress auto-advance until ended() clears
+    mMpAdvancing = true;      // a track is loading (async); no auto-advance until it is open
+    mMpAtEnd = false;
     mMpOpening = true;        // loading latch for the spinner (cleared in musicTick on play/fail)
+    mMpOpenId++;
     mMpOpenStartT = mEffectTime;  // for the loading spinner's delay-before-show + spin
     mMpRadioErrShown = false; // re-arm the radio open-error message for this station
-    if (mMpIsRadio) {         // Internet Radio: open the station URL as a continuous stream
-        if (mMpIdx < 0 || mMpIdx >= (int)mMpRadioQueue.size()) return;
-        mpAudioCmd(MpAudioCmd::OpenPlay, 0.0, mMpRadioQueue[mMpIdx].url, /*radio=*/true);
-        return;
-    }
-    if (mMpIdx < 0 || mMpIdx >= (int)mMpQueue.size()) return;
-    int ti = mMpQueue[mMpIdx];
-    if (ti < 0 || ti >= (int)mMusicTracks.size()) return;
-    mpAudioCmd(MpAudioCmd::OpenPlay, 0.0, mMusicTracks[ti].file);   // open()+play() off the render thread
+    mpAudioCmd(MpAudioCmd::OpenPlay, 0.0, path, mMpIsRadio);   // open()+play() off the render thread
 }
 
 // A track/station is still opening when we have asked to play (mMpOpening, set in
@@ -1020,9 +1082,17 @@ void NanoMenu::mpPlayCurrent() {
 // instant the open begins (ended() goes false), which is far sooner than the stream
 // connects, so it could never represent "still connecting".
 bool NanoMenu::mpIsOpening() const {
-    return mMpActive && mMpOpening
-        && !mMusicPlayer.isPlaying()
-        && !mMusicPlayer.openFailed();
+    return mMpActive && mMpOpening && !mpOpenDone();
+}
+
+// Whether the worker is through with the last open; until then the player's answers are about the
+// one before it.
+bool NanoMenu::mpOpened() const { return mMpOpenedId == mMpOpenId; }
+
+// ...and it plays or failed. A track paused while it opened is done too; a station may connect on its
+// own thread after that.
+bool NanoMenu::mpOpenDone() const {
+    return mpOpened() && (!mMpIsRadio || mMusicPlayer.isPlaying() || mMusicPlayer.openFailed());
 }
 
 void NanoMenu::mpRebuildOrder() {
@@ -1040,15 +1110,19 @@ void NanoMenu::mpRebuildOrder() {
 void NanoMenu::mpStep(int dir, bool isAuto) {
     int n = (int)mMpOrder.size();
     if (n == 0) return;
+    if (!isAuto) mMpBadRow = 0;
     int pos = 0;
     for (int i = 0; i < n; i++) if (mMpOrder[i] == mMpIdx) { pos = i; break; }
     pos += dir;
     if (pos < 0) pos = n - 1;                       // manual wrap backward
     else if (pos >= n) {
         if (isAuto) {
-            if (mMpRepeat == 0) { mpAudioCmd(MpAudioCmd::Pause); return; }   // off: stop at end
+            if (mMpRepeat == 0) { mMpAtEnd = true; mpAudioCmd(MpAudioCmd::Pause); return; }   // off: stop at end
             pos = 0;                                                // all: loop (+ reshuffle)
-            if (mMpShuffle) { mMpIdx = mMpOrder[0]; mpRebuildOrder(); pos = 0; }
+            if (mMpShuffle && n > 1) {                              // another first track each time, not the last one again
+                mMpIdx = mMpOrder[rand() % (n - 1)];
+                mpRebuildOrder();
+            }
         } else {
             pos = 0;                                                // manual wrap forward
         }
@@ -1059,18 +1133,38 @@ void NanoMenu::mpStep(int dir, bool isAuto) {
 
 void NanoMenu::mpNext() { mpStep(1, false); }
 void NanoMenu::mpPrev() {
-    if (mMusicPlayer.position() > 3.0) { mpAudioCmd(MpAudioCmd::Seek, 0.0); return; }   // restart current
+    if (!mMpIsRadio && mMusicPlayer.position() > 3.0) { mpAudioCmd(MpAudioCmd::Seek, 0.0); return; }   // restart current
     mpStep(-1, false);
 }
 
-// Auto-advance at end of track (repeat-one replays), minimized or not. mMpAdvancing gates against
-// the async open: ended() stays true until the worker loads the next track, so it fires once per end.
+// Auto-advance at end of track (repeat-one replays), minimized or not, screen on or off. Nothing is
+// decided while the worker loads the next track (mpOpened): ended() is about the last one until then.
+// A track that does not open, or ends without a sound, is stepped over; once every track of the queue
+// did that in a row, the player pauses.
 void NanoMenu::mpAutoAdvance() {
-    if (mMpAdvancing && !mMusicPlayer.ended()) mMpAdvancing = false;
-    if (mMpQueue.empty() || !mMusicPlayer.ended() || mMpAdvancing) return;
-    mMpAdvancing = true;
-    if (mMpRepeat == 2) mpPlayCurrent();
-    else mpStep(1, true);
+    if (!mpOpened()) return;
+    mMpAdvancing = false;
+    if (mMpIsRadio) {   // a stream that ended: connect again, unless it hardly played
+        if (mMpAtEnd || mMusicPlayer.openFailed() || !mMusicPlayer.ended()) return;
+        if (mMusicPlayer.position() > 10.0) { mpPlayCurrent(); return; }
+        mMpAtEnd = true;
+        mpAudioCmd(MpAudioCmd::Pause);
+        return;
+    }
+    if (mMpQueue.empty()) return;
+    const bool failed = mMusicPlayer.openFailed();
+    if (!failed && !mMusicPlayer.ended()) { mMpAtEnd = false; return; }
+    if (mMpAtEnd) return;
+    const bool bad = failed || mMusicPlayer.position() < 0.05;
+    mMpBadRow = bad ? mMpBadRow + 1 : 0;
+    if (mMpBadRow >= (int)mMpQueue.size()) {
+        mMpAtEnd = true;
+        mpAudioCmd(MpAudioCmd::Pause);
+    } else if (mMpRepeat == 2 && !bad) {
+        mpPlayCurrent();
+    } else {
+        mpStep(1, true);
+    }
     requestFrame();   // the now-playing bar and Quick Menu show the new track
 }
 
@@ -1131,14 +1225,14 @@ void NanoMenu::musicTick() {
     // Commit a debounced scrub seek once input has settled (~0.22s). The heavy seek
     // (it joins+restarts the decoder) runs on the audio worker, so the render thread
     // never blocks; debouncing also avoids per-press churn while scrubbing.
-    if (mMpSeekPending && (mEffectTime - mMpSeekInputT) >= 0.22f) {
+    if (mMpSeekPending && nanophoto::sinceS(mEffectTime, mMpSeekInputT) >= 0.22f) {
         mMpSeekPending = false;
         mpAudioCmd(MpAudioCmd::Seek, mMpSeekTarget);
     }
-    // Clear the loading latch once the worker actually starts the stream (isPlaying) or
-    // gives up (openFailed); until then mpIsOpening() drives the loading spinner. This is
-    // independent of mMpAdvancing/ended() (the auto-advance gate, cleared much sooner).
-    if (mMpOpening && (mMusicPlayer.isPlaying() || mMusicPlayer.openFailed())) mMpOpening = false;
+    // Clear the loading latch once the worker actually starts the stream or gives up; until then
+    // mpIsOpening() drives the loading spinner.
+    if (mMpOpening && mpOpenDone()) mMpOpening = false;
+    if (mMpTransientIcon >= 0 && nanophoto::untilS(mEffectTime, mMpTransientUntil) <= 0.0f) mMpTransientIcon = -1;
     mpAutoAdvance();
     // Internet Radio: a station the platform extractor cannot open (some Ogg/FLAC/HE-AAC raw
     // streams) would otherwise sit at a silent 0:00 - surface a clear one-shot message so the
@@ -1150,7 +1244,7 @@ void NanoMenu::musicTick() {
 
     if (!mMpActive) return;
     // Full-screen message chain (Deleting... -> Delete completed. -> mpNext).
-    if (mMpMsgStart >= 0.0f && (mEffectTime - mMpMsgStart) >= mMpMsgDur / 1000.0f) {
+    if (mMpMsgStart >= 0.0f && nanophoto::sinceS(mEffectTime, mMpMsgStart) >= mMpMsgDur / 1000.0f) {
         int then = mMpMsgThen; mMpMsgStart = -1.0f; mMpMsg.clear(); mMpMsgThen = 0;
         if (then == 1) mpShowMsg(trDyn("Delete completed."), 900.0f, 2);
         else if (then == 2) mpNext();
@@ -1179,7 +1273,7 @@ static inline float mpUiScale(int w, int h) { return ((w < h ? w : h) <= 768) ? 
 
 
 static std::string mpFmtTime(double sec) {
-    if (sec < 0 || !(sec == sec)) sec = 0;
+    sec = std::min(std::max(0.0, sec), 359999.0);   // a file can name any length
     int s = (int)sec; int h = s / 3600; int m = (s % 3600) / 60; int ss = s % 60;
     char b[16]; snprintf(b, sizeof(b), "%02d:%02d:%02d", h, m, ss); return b;
 }
@@ -1207,6 +1301,7 @@ static const int kMpCpCount = (int)(sizeof(kMpCp) / sizeof(kMpCp[0]));
 static int mpCpDefault() { for (int i = 0; i < kMpCpCount; i++) if (!strcmp(kMpCp[i].act, "play")) return i; return 0; }
 
 void NanoMenu::mpShowMsg(const std::string& text, float durMs, int then) {
+    if (!mMpActive) { photoShowBanner(text); return; }   // the playlist list over the Music column
     mMpMsg = text; mMpMsgStart = mEffectTime; mMpMsgDur = durMs; mMpMsgThen = then;
 }
 
@@ -1243,7 +1338,7 @@ void NanoMenu::mpCycleVis() {
 }
 
 void NanoMenu::renderMusicPlayer() {
-    // Resolve the current item's display data: a local track for the Internet Radio session
+    // Resolve the current item's display data: a made-up track for the Internet Radio session
     // (synthesized from the station + the live stream's codec), else the real library track.
     MusicTrack radioT;
     const MusicTrack* tp = nullptr;
@@ -1261,8 +1356,14 @@ void NanoMenu::renderMusicPlayer() {
     } else {
         if (mMpQueue.empty()) { mMpActive = false; return; }
         ti = (mMpIdx >= 0 && mMpIdx < (int)mMpQueue.size()) ? mMpQueue[mMpIdx] : -1;
-        if (ti < 0 || ti >= (int)mMusicTracks.size()) return;
-        tp = &mMusicTracks[ti];
+        if (ti >= 0 && ti < (int)mMusicTracks.size()) {
+            tp = &mMusicTracks[ti];
+        } else {   // gone from the library, but still playing
+            ti = -1;
+            radioT.title = mMpIdx >= 0 && mMpIdx < (int)mMpQueueFiles.size()
+                    ? stripExt(baseName(mMpQueueFiles[mMpIdx])) : std::string();
+            tp = &radioT;
+        }
     }
     const MusicTrack& t = *tp;
     float enter = mMpEnterT;
@@ -1329,8 +1430,8 @@ void NanoMenu::renderMusicPlayer() {
         // (jacket + info compressed into the top) when the panel is up, freeing the lower half for the
         // grid. panelT tracks the same 0.2s open/close animation drawMpOpt uses.
         float panelT;
-        if (mMpCpOpen)         panelT = (mMpCpAnimStart >= 0.0f) ? fminf(1.0f, (mEffectTime - mMpCpAnimStart) / 0.2f) : 1.0f;
-        else if (mMpCpClosing) panelT = fmaxf(0.0f, 1.0f - (mEffectTime - mMpCpCloseStart) / 0.2f);
+        if (mMpCpOpen)         panelT = (mMpCpAnimStart >= 0.0f) ? fminf(1.0f, nanophoto::sinceS(mEffectTime, mMpCpAnimStart) / 0.2f) : 1.0f;
+        else if (mMpCpClosing) panelT = fmaxf(0.0f, 1.0f - nanophoto::sinceS(mEffectTime, mMpCpCloseStart) / 0.2f);
         else                   panelT = 0.0f;
         if (panelT > 0.001f && panelT < 0.999f) mDisplayDirty = true;   // keep animating the transition
         const float pe = panelT * panelT * (3.0f - 2.0f * panelT);      // smoothstep ease
@@ -1487,7 +1588,7 @@ void NanoMenu::renderMusicPlayer() {
 
     // visualizer-name banner (1500ms, fade 150 in / 300 out, top-left)
     if (mMpBannerStart >= 0.0f) {
-        float el = (mEffectTime - mMpBannerStart) * 1000.0f;
+        float el = nanophoto::sinceS(mEffectTime, mMpBannerStart) * 1000.0f;
         if (el > 1500.0f) mMpBannerStart = -1.0f;
         else {
             float a = el < 150.0f ? el / 150.0f : (el > 1200.0f ? (1500.0f - el) / 300.0f : 1.0f);
@@ -1499,7 +1600,7 @@ void NanoMenu::renderMusicPlayer() {
     // Touch exit chevron (top-left), shown with the control panel; tapping it leaves
     // the Now Playing view. Styled like the photo/video viewer chevrons.
     if (mMpCpOpen || mMpCpClosing) {
-        float ca = enter * (mMpCpOpen ? 1.0f : fmaxf(0.0f, 1.0f - (mEffectTime - mMpCpCloseStart) / 0.2f));
+        float ca = enter * (mMpCpOpen ? 1.0f : fmaxf(0.0f, 1.0f - nanophoto::sinceS(mEffectTime, mMpCpCloseStart) / 0.2f));
         const char* arrow = "\xE2\x80\xB9";   // U+2039
         // Full-panel placement, sized to the short side.
         float shortSide = (float)(mWidth < mHeight ? mWidth : mHeight);
@@ -1523,13 +1624,13 @@ void NanoMenu::renderMusicPlayer() {
     // control panel
     if (mMpCpOpen) drawMpOpt(-1.0f);
     else if (mMpCpClosing) {
-        float p = (mEffectTime - mMpCpCloseStart) / 0.2f;
+        float p = nanophoto::sinceS(mEffectTime, mMpCpCloseStart) / 0.2f;
         if (p >= 1.0f) mMpCpClosing = false; else drawMpOpt(1.0f - p);
     }
 
     // full-screen message (Deleting... / Delete completed.)
     if (mMpMsgStart >= 0.0f) {
-        float el = (mEffectTime - mMpMsgStart) * 1000.0f;
+        float el = nanophoto::sinceS(mEffectTime, mMpMsgStart) * 1000.0f;
         float fade = fminf(1.0f, el / 150.0f) * fminf(1.0f, fmaxf(0.0f, (mMpMsgDur - el)) / 200.0f);
         drawQuad(0, 0, (float)mWidth, (float)mHeight, 0, 0, 0, 0.45f * fade);
         float ms = FSZ(28.0f * mpUi); float mw = measureText(mMpMsg.c_str(), ms);
@@ -1544,8 +1645,9 @@ void NanoMenu::renderMusicPlayer() {
     // start playing within a frame, and the ~300ms delay-before-show keeps the spinner
     // from flashing for them. Audio open is already off the render thread, so this is
     // purely a visible "is it loading" indicator + a cancel affordance (Back aborts).
-    if (mpIsOpening() && mEffectTime - mMpOpenStartT > 0.3f) {
-        float a = fminf(1.0f, (mEffectTime - mMpOpenStartT - 0.3f) / 0.25f);
+    const float openFor = nanophoto::sinceS(mEffectTime, mMpOpenStartT);
+    if (mpIsOpening() && openFor > 0.3f) {
+        float a = fminf(1.0f, (openFor - 0.3f) / 0.25f);
         drawQuad(0, 0, (float)mWidth, (float)mHeight, 0, 0, 0, 0.35f * a);   // dim scrim
         drawLoadingSpinner(mWidth * 0.5f, mHeight * 0.5f, mHeight * 0.06f, 0.9f * a);
         float fs = ps3::fontScale(24.0f);
@@ -1596,7 +1698,7 @@ void NanoMenu::drawMpStatusRow(float ax, float fade) {
     };
     bool paused = mMusicPlayer.isPaused(), stopped = mMusicPlayer.isStopped();
     // base play-state glyph; a transient transport action briefly overrides it
-    if (mMpTransientIcon >= 0 && mEffectTime < mMpTransientUntil) ico(mMpTransientIcon, 1.0f);
+    if (mMpTransientIcon >= 0 && nanophoto::untilS(mEffectTime, mMpTransientUntil) > 0.0f) ico(mMpTransientIcon, 1.0f);
     else ico(stopped ? 4 : (paused ? 3 : 0), 1.0f);
     x += DXD(0.004f * mpUi);
     if (mMpRepeat == 1) ico(7, 1.0f);                       // repeat ALL = loop
@@ -1631,7 +1733,7 @@ static MpLayout mpLayout(int W, int H) {
 
 void NanoMenu::drawMpOpt(float closeT) {
     float t = (closeT >= 0.0f) ? closeT
-            : (mMpCpAnimStart >= 0.0f ? fminf(1.0f, (mEffectTime - mMpCpAnimStart) / 0.2f) : 1.0f);
+            : (mMpCpAnimStart >= 0.0f ? fminf(1.0f, nanophoto::sinceS(mEffectTime, mMpCpAnimStart) / 0.2f) : 1.0f);
     if (t < 0) t = 0;
     MpLayout m = mpLayout(mWidth, mHeight);
     float ox = m.ox - (1.0f - t) * m.cellX * 0.5f;   // slide in from the left
@@ -1653,7 +1755,7 @@ void NanoMenu::drawMpOpt(float closeT) {
         // focus grow-in / shrink-back (~140ms cubic ease-out), web drawMpOpt
         float baseScale = focus ? 1.18f : 1.0f;
         if (mMpCpFocusStart >= 0.0f) {
-            float fe = fminf(1.0f, (mEffectTime - mMpCpFocusStart) / 0.14f);
+            float fe = fminf(1.0f, nanophoto::sinceS(mEffectTime, mMpCpFocusStart) / 0.14f);
             float fk = 1.0f - powf(1.0f - fe, 3.0f);
             if (focus) baseScale = 1.0f + 0.18f * fk;
             else if (i == mMpCpSelPrev) baseScale = 1.18f - 0.18f * fk;
@@ -1661,7 +1763,7 @@ void NanoMenu::drawMpOpt(float closeT) {
         // press dip + brightness flash on the activated control (240ms)
         float ps = baseScale, flash = 0.0f;
         if (mMpCpPressSel == i && mMpCpPressStart >= 0.0f) {
-            float e = (mEffectTime - mMpCpPressStart) / 0.24f;
+            float e = nanophoto::sinceS(mEffectTime, mMpCpPressStart) / 0.24f;
             if (e < 1.0f) { float s = sinf(e * 3.14159265f); ps *= 1.0f - 0.18f * s; flash = s * 0.55f; }
         }
         // The web SKIPS the firmware "shadow" plate (b.s, a near-opaque dark square that
@@ -1780,13 +1882,13 @@ float NanoMenu::mpPanelUi() {
     return ui;
 }
 void NanoMenu::openMpOpt(bool byTouch) {
-    if (mMpCpOpen) return;
+    if (mMpCpOpen || mMpPlChooserActive || mMpDelConfirmActive) return;
     mMpCpTouch = byTouch;
     mMpCpOpen = true; mMpCpClosing = false; mMpVolSub = false;
     mMpCpSel = mpCpDefault(); mMpCpAnimStart = mEffectTime; mMpCpFocusStart = mEffectTime;
 }
 void NanoMenu::closeMpOpt() {
-    if (!mMpCpOpen) return;
+    if (!mMpCpOpen || mMpDelConfirmActive) return;
     if (mMpVolSub) { mMpVolSub = false; return; }
     mMpCpOpen = false; mMpCpClosing = true; mMpCpCloseStart = mEffectTime;
 }
@@ -1796,7 +1898,7 @@ void NanoMenu::mpOptBack() {
 }
 
 void NanoMenu::mpOptMove(int dx, int dy) {
-    if (!mMpCpOpen) return;
+    if (!mMpCpOpen || mMpDelConfirmActive) return;
     if (mMpVolSub) {
         if (dx) { mMpVolLevel += (dx > 0 ? 1 : -1); if (mMpVolLevel < -4) mMpVolLevel = -4; if (mMpVolLevel > 4) mMpVolLevel = 4;
                   mMusicPlayer.setVolume((mMpVolLevel + 4) / 8.0f); }
@@ -1892,7 +1994,9 @@ void NanoMenu::mpPlChooserSelect() {
     if (sel == 0) {
         openOskForPassword("Enter a name for the playlist",
             [this, file](const std::string& nm){ musicCreatePlaylist(nm);
-                if (!file.empty()) musicAddTrackToPlaylist((int)mMusicPlaylists.size() - 1, file); });
+                // The one of that name, which may have been there before.
+                for (int i = 0; i < (int)mMusicPlaylists.size(); i++)
+                    if (mMusicPlaylists[i].name == nm) { musicAddTrackToPlaylist(i, file); break; } });
         mOskPasswordMode = false; mOskPlaintext = true;   // a playlist name is plain text, not masked
     } else {
         int pl = sel - 1;
@@ -1921,7 +2025,10 @@ void NanoMenu::drawMpPlChooser() {
     float titleH = SZ(0.072f * ui);
     float padX   = DXD(0.018f);
     float panelW = DXD(0.44f);
-    float panelH = titleH + (float)n * rowH + SZ(0.026f);
+    // As many rows as fit the screen, around the chosen one.
+    const int rows = std::max(1, std::min(n, (int)((mHeight * 0.92f - titleH - SZ(0.026f)) / rowH)));
+    const int first = nanophoto::firstRow(n, rows, mMpPlChooserSel);
+    float panelH = titleH + (float)rows * rowH + SZ(0.026f);
     float px = DXP(0.5f) - panelW * 0.5f;
     float py = DYP(0.5f) - panelH * 0.5f;
     drawQuad(px, py, panelW, panelH, 0.10f, 0.12f, 0.16f, 0.92f * a);
@@ -1932,6 +2039,14 @@ void NanoMenu::drawMpPlChooser() {
             if (mMpPlChooserActive) { mpPlChooserCancel(); mDisplayDirty = true; }
         });
         mTouch.block({px, py, panelW, panelH});
+        if (rows < n)
+            mTouch.scroll({px, py, panelW, panelH}, TouchZones::kUpDown, rowH, [this](int dir) {
+                const int s = mMpPlChooserSel + dir;
+                if (!mMpPlChooserActive || s < 0 || s >= (int)mMpPlChooserOpts.size()) return false;
+                mMpPlChooserSel = s;
+                mDisplayDirty = true;
+                return true;
+            });
     }
     float ts = FSZ(24.0f * ui);
     drawText(trDyn("Add to Playlist"), px + padX, ps3::baselineToTopY(py + titleH * 0.62f, ts),
@@ -1940,7 +2055,7 @@ void NanoMenu::drawMpPlChooser() {
              fmaxf(1.0f, SZ(0.0015f)), 1.0f, 1.0f, 1.0f, 0.25f * a);
     float os = FSZ(19.0f * ui);
     float ry = py + titleH + SZ(0.006f);
-    for (int i = 0; i < n; i++) {
+    for (int i = first; i < first + rows; i++) {
         bool seld = (i == mMpPlChooserSel);
         if (touch)
             mTouch.tap({px, ry, panelW, rowH}, [this, i]() {
@@ -1953,7 +2068,13 @@ void NanoMenu::drawMpPlChooser() {
             drawQuad(px + SZ(0.006f), ry, panelW - SZ(0.012f), rowH,
                      0.30f, 0.52f, 0.96f, 0.55f * a);
         float c = seld ? 1.0f : 0.85f;
-        drawText(mMpPlChooserOpts[i].c_str(), px + padX,
+        std::string name = mMpPlChooserOpts[i];
+        const float nameW = panelW - 2.0f * padX;
+        if (measureText(name.c_str(), os) > nameW) {
+            while (!name.empty() && measureText((name + "...").c_str(), os) > nameW) nanophoto::dropLastChar(&name);
+            name += "...";
+        }
+        drawText(name.c_str(), px + padX,
                  ps3::baselineToTopY(ry + rowH * 0.64f, os), os,
                  c, c, c, (seld ? 1.0f : 0.80f) * a);
         ry += rowH;
@@ -1969,6 +2090,7 @@ void NanoMenu::mpDelConfirmOpen() {
     if (mMpIdx < 0 || mMpIdx >= (int)mMpQueue.size()) return;
     int ti = mMpQueue[mMpIdx];
     mMpDelConfirmName = (ti >= 0 && ti < (int)mMusicTracks.size()) ? mMusicTracks[ti].title : std::string();
+    mMpDelConfirmFile = mMpIdx < (int)mMpQueueFiles.size() ? mMpQueueFiles[mMpIdx] : std::string();
     mMpDelConfirmSel = 0;             // default to Cancel (this is destructive)
     mMpDelConfirmActive = true;
     mDisplayDirty = true;
@@ -1986,37 +2108,58 @@ void NanoMenu::mpDelConfirmSelect() {
     if (!mMpDelConfirmActive) return;
     bool doDelete = (mMpDelConfirmSel == 1);
     mMpDelConfirmActive = false;
-    if (doDelete) mpDeleteCurrent();
+    if (doDelete) mpDeleteFile(mMpDelConfirmFile);   // the one asked about: the queue may have gone on
     mDisplayDirty = true;
 }
 
-// Unlink the current track, drop it from the live queue AND the in-memory library (fixing up the
-// remaining queue's track indices), then advance to the next track - so the player stays alive.
-// Deleting from the library in place avoids a rescan that would reindex mMusicTracks under the
-// still-open player.
-void NanoMenu::mpDeleteCurrent() {
-    if (mMpIsRadio) return;
-    int cur = mMpIdx;
-    if (cur < 0 || cur >= (int)mMpQueueFiles.size()) return;
-    std::string f = mMpQueueFiles[cur];
-    int ti = (cur < (int)mMpQueue.size()) ? mMpQueue[cur] : -1;
-    if (!f.empty()) nanoRemovePath(f);   // permanent delete from storage
+// Deletes a track's file, drops it from the live queue, the playlists AND the in-memory library
+// (fixing up the remaining track indices), then goes on with the next track if it was playing - so the
+// player stays alive. Deleting from the library in place avoids a rescan that would reindex
+// mMusicTracks under the still-open player.
+void NanoMenu::mpDeleteFile(const std::string& f) {
+    if (mMpIsRadio || f.empty()) return;
+    if (!musicRemoveFile(f)) {   // permanent delete from storage
+        mpShowMsg(trDyn("Delete failed."), 1600.0f, 0);
+        return;
+    }
     // drop from the live queue (keep mMpQueue / mMpQueueFiles parallel)
-    mMpQueueFiles.erase(mMpQueueFiles.begin() + cur);
-    if (cur < (int)mMpQueue.size()) mMpQueue.erase(mMpQueue.begin() + cur);
-    // drop from the in-memory library and shift the remaining queue indices, so no rescan is needed
-    if (ti >= 0 && ti < (int)mMusicTracks.size()) {
+    const bool playing = mMpIdx >= 0 && mMpIdx < (int)mMpQueueFiles.size() && mMpQueueFiles[mMpIdx] == f;
+    int before = 0;   // what is left of the queue before the current track
+    for (int i = (int)mMpQueueFiles.size() - 1; i >= 0; i--) {
+        if (mMpQueueFiles[i] == f) {
+            mMpQueueFiles.erase(mMpQueueFiles.begin() + i);
+            if (i < (int)mMpQueue.size()) mMpQueue.erase(mMpQueue.begin() + i);
+        } else if (i < mMpIdx) {
+            before++;
+        }
+    }
+    // drop from the playlists, and from the in-memory library, so no rescan is needed
+    for (auto& p : mMusicPlaylists) p.files.erase(std::remove(p.files.begin(), p.files.end(), f), p.files.end());
+    int ti = -1;
+    for (int i = 0; i < (int)mMusicTracks.size() && ti < 0; i++) if (mMusicTracks[i].file == f) ti = i;
+    if (ti >= 0) {
         mMusicTracks.erase(mMusicTracks.begin() + ti);
         for (auto& q : mMpQueue) if (q > ti) --q;
-        saveMusicConfig();           // persist the updated library (drops it from nano_music.json)
+        for (auto& lvl : mPs3Stack)       // the lists behind the player name tracks by index too
+            for (int i = (int)lvl.items.size() - 1; i >= 0; i--) {
+                Ps3Item& it = lvl.items[i];
+                if (it.kind != PS3_MUSIC_TRACK) continue;
+                if (it.a > ti) --it.a;
+                else if (it.a == ti) {
+                    lvl.items.erase(lvl.items.begin() + i);
+                    if (lvl.sel > i || lvl.sel >= (int)lvl.items.size()) lvl.sel = std::max(0, lvl.sel - 1);
+                }
+            }
+        mpFreeArt();                 // the cover is kept by index
         mMusicCatsStale = true;      // rebuild the Music column (behind the player) on the next settle
     }
+    saveMusicConfig();               // persist the updated library (drops it from nano_music.json)
     int n = (int)mMpQueue.size();
     if (n == 0) { closeMusicPlayer(); return; }   // nothing left -> leave the player
-    // the next track shifted into `cur`; wrap to the first if we deleted the last
-    mMpIdx = (cur < n) ? cur : 0;
+    // the next track shifted into its place; wrap to the first if we deleted the last
+    mMpIdx = before < n ? before : 0;
     mpRebuildOrder();
-    mpPlayCurrent();
+    if (playing) mpPlayCurrent();
     mMpMsg.clear(); mMpMsgStart = -1.0f; mMpMsgThen = 0;   // no leftover Deleting.../Delete-completed chain
     mpShowMsg(trDyn("Track deleted"), 900.0f, 0);
 }
