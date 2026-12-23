@@ -704,9 +704,8 @@ TEST_F(EmulatorsTest, NoShippedLabelPicks) {
 }
 
 // CU-YABA2-LINUX-1: with no package list, a runnable definition makes a catalog
-// standalone ready, and an auto-added system takes the image default. (The
-// firmware answers the opposite on both, so Android is unchanged.)
-TEST_F(DefinitionsTest, CatalogReadyAndAutoAddFollowTheDefinitions) {
+// standalone ready. (The firmware counts the package list alone.)
+TEST_F(DefinitionsTest, CatalogReadyFollowsTheDefinitions) {
     define(emudefs::kImageDir, "ppsspp", kPpssppDef);
     auto emus = make({"rk3566", 1024});
     EXPECT_FALSE(emus->catalogAppReady("org.ppsspp.ppsspp", false));   // defined, not installed
@@ -715,7 +714,6 @@ TEST_F(DefinitionsTest, CatalogReadyAndAutoAddFollowTheDefinitions) {
     emus = make({"rk3566", 1024});
     EXPECT_TRUE(emus->catalogAppReady("org.ppsspp.ppsspp", false));
     EXPECT_FALSE(emus->catalogAppReady("org.scummvm.scummvm", false));   // no definition
-    EXPECT_TRUE(emus->autoAddTakesImageDefault());
 }
 
 TEST_F(EmulatorsTest, NoDefinitionsNoDefaults) {

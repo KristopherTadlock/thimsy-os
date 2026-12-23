@@ -231,16 +231,13 @@ std::vector<int> NanoMenu::emuPlatformChoices(const std::string& uid, bool& none
     return out;
 }
 
-// Which catalog entry a newly added system starts with. On Linux the image
-// default's emulator when it can run here (CU-YABA2-LINUX-1: Saturn's default
-// is the YabaSanshiro 2 standalone, and the libretro-first ready order would
-// otherwise seed Beetle Saturn wherever it shows, making the default
-// fallback-only); on Android the first ready entry, as before, so its auto-add
-// pick does not change. Else the platform's first entry.
+// Which catalog entry a system Nano adds by itself starts with, the same on Android and Linux
+// (PARITY.md PA-313): of the platform's emulators that can run here (ready, emuPlatformChoices), the
+// image's default (CU-YABA2-LINUX-1: Saturn's on Linux is the YabaSanshiro 2 standalone, which the
+// cores-first order would pass over), else the first. fallback, the platform's first entry, when none
+// can. The image's own table is asked (autoAddDefaults), and only when there is a choice.
 int NanoMenu::emuAutoAddPick(const std::string& uid, const std::vector<int>& ready, int fallback) {
-    if (!nanoplat::get().emulators->autoAddTakesImageDefault())
-        return ready.empty() ? fallback : ready[0];
-    if (!mEmuDefaultsLoaded) loadEmuDefaults();
+    if (ready.size() < 2) return ready.empty() ? fallback : ready[0];
     std::vector<nanosys::Player> players;
     for (int ci : ready) {
         XmbSystem launch;
@@ -251,9 +248,7 @@ int NanoMenu::emuAutoAddPick(const std::string& uid, const std::vector<int>& rea
         p.package = launch.packageName;
         players.push_back(std::move(p));
     }
-    const int pick = nanosys::imageDefaultPlayer(mEmuDefaults, uid, players);
-    if (pick >= 0) return ready[pick];
-    return ready.empty() ? fallback : ready[0];
+    return ready[nanosys::autoAddPlayer(autoAddDefaults(), uid, players)];   // never -1: there are players
 }
 
 // A platform's catalog players as they launch; *catIdx gets their mEmuCatalog indexes.

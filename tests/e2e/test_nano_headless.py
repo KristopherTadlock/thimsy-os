@@ -199,6 +199,8 @@ class ScenarioFormat(util.TestCase):
             '{"boot": {"volumes": [{"kind": "sd"}]}}',
             '{"boot": {"emulators": {"cores": "snes9x_libretro_android.so"}}}',
             '{"boot": {"emulators": {"games": []}}}',
+            '{"boot": {"emulators": {"choices_ready": "yes"}}}',
+            '{"boot": {}}\n{"expect_file": {"path": "/data/a", "without": "x"}}',
             '{"boot": {"caps": "android"}}',
             '{"boot": {}}\n{"expect_shader": {}}',
             '{"boot": {}}\n{"expect_shader": {"type": "crt-simple", "shade": 1}}',

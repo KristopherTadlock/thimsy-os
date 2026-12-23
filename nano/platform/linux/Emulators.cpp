@@ -180,8 +180,6 @@ class LinuxEmulators : public nanoplat::Emulators {
         return inPackageList || appInstalled(package);
     }
 
-    bool autoAddTakesImageDefault() override { return true; }   // the definitions' defaults
-
     bool choicesReady() override { return !defs().empty(); }   // read once, at the first question
 
     std::vector<nanoplat::SystemEmulator> imageDefaults() override {

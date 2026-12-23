@@ -337,12 +337,12 @@ def _validate(kind: str, step: Dict[str, Any], where: str, first: bool) -> None:
             raise ScenarioError("%s: boot.volumes lists drives, each with an \"id\" (FakeVolumes.h)" % where)
         emus = v.get("emulators", {})
         if not isinstance(emus, dict) or \
-                set(emus) - {"cores", "apps", "defaults", "catalog_app_ready", "auto_add_image_default"} or \
+                set(emus) - {"cores", "apps", "defaults", "catalog_app_ready", "choices_ready"} or \
                 not all(isinstance(emus.get(k, []), list) for k in ("cores", "apps", "defaults")) or \
                 not all(isinstance(emus.get(k, False), bool)
-                        for k in ("catalog_app_ready", "auto_add_image_default")):
+                        for k in ("catalog_app_ready", "choices_ready")):
             raise ScenarioError("%s: boot.emulators takes the lists cores, apps and defaults and the "
-                                "booleans catalog_app_ready and auto_add_image_default (FakeEmulators.h)"
+                                "booleans catalog_app_ready and choices_ready (FakeEmulators.h)"
                                 % where)
         caps = v.get("caps", {})
         if caps == "linux":
@@ -386,8 +386,8 @@ def _validate(kind: str, step: Dict[str, Any], where: str, first: bool) -> None:
             raise ScenarioError("%s: expect_shader takes %s (params: {key suffix: number})" % (where, ", ".join(SHADER_FIELDS)))
     elif kind == "expect_file":
         if not isinstance(v, dict) or not str(v.get("path", "")).startswith("/") or \
-                set(v) - {"path", "contains", "equals", "exists"}:
-            raise ScenarioError("%s: expect_file takes path and contains, equals or exists" % where)
+                set(v) - {"path", "contains", "lacks", "equals", "exists"}:
+            raise ScenarioError("%s: expect_file takes path and contains, lacks, equals or exists" % where)
     elif kind == "expect_launch":
         if not isinstance(v, dict) or set(v) - {"kind", "core", "rom_endswith", "package"} or \
                 v.get("kind", "Core") not in ("Core", "Package"):
@@ -1047,6 +1047,8 @@ class HeadlessRun:
             return text == v["equals"]
         if "contains" in v:
             return v["contains"] in text
+        if "lacks" in v:   # the file is there without this text (now: wait for what comes before it first)
+            return v["lacks"] not in text
         return True
 
     def handshake(self) -> Dict[str, str]:

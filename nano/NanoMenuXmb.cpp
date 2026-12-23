@@ -989,37 +989,48 @@ void NanoMenu::seedSystemsConfig() {
     saveSystemsConfig();
 }
 
-// OA-38: the image's default emulator for each system, written into the device's store
-// (nano_emu_defaults.json, which emuApplyDefault reads) the first time Nano runs, as OA-35 stores the
-// theme's defaults: a later release that changes a default reaches new installs only. They are the
-// platform's own table when it has one (Linux's), else the build's systems, else Nano's built-in table.
-void NanoMenu::seedEmuDefaults() {
-    if (emuDefaultsStored()) return;
+std::map<std::string, NanoMenu::EmuDefault> NanoMenu::imageEmuDefaults(const char** from) {
     std::map<std::string, EmuDefault> defaults;
     for (const auto& e : nanoplat::get().emulators->imageDefaults())
         if (!e.system.empty() && e.coreSo.empty() != e.package.empty())
             defaults.emplace(e.system, EmuDefault{e.coreSo, e.package, e.intent});
-    const char* from = "the platform's table";
-    if (defaults.empty()) {
-        std::vector<XmbSystem> image;
-        if (loadBundledSystems(&image)) {
-            from = nanosys::kBundledSystems;
-            for (const auto& s : image) {
-                const std::string key = s.romDir.empty() ? s.id : s.romDir;
-                if (key.empty()) continue;
-                if (s.isStandalone()) defaults.emplace(key, EmuDefault{std::string(), s.launchPkg, s.launchIntent});
-                else if (s.launchType == XLT_LIBRETRO_CORE && !s.coreSo.empty())
-                    defaults.emplace(key, EmuDefault{s.coreSo, std::string(), std::string()});
-            }
-        } else {
-            from = "the built-in systems";
-            for (int i = 0; i < kNumXmbSystemDefs; i++) {
-                const SystemDef& d = kXmbSystemDefs[i];
-                if (d.launchPkg[0]) defaults.emplace(d.romDir, EmuDefault{std::string(), d.launchPkg, d.launchIntent});
-                else if (d.coreSo[0]) defaults.emplace(d.romDir, EmuDefault{d.coreSo, std::string(), std::string()});
-            }
+    *from = "the platform's table";
+    if (!defaults.empty()) return defaults;
+    std::vector<nanosys::SeededLaunch> systems;
+    std::vector<XmbSystem> image;
+    if (loadBundledSystems(&image)) {
+        *from = nanosys::kBundledSystems;
+        for (const auto& s : image)
+            systems.push_back({s.id, s.romDir, s.launchType == XLT_LIBRETRO_CORE, s.coreSo, s.packageName,
+                               s.launchPkg, s.launchIntent, s.launchArgs});
+    } else {   // the image has none, or it cannot be read
+        *from = "the built-in systems";
+        for (int i = 0; i < kNumXmbSystemDefs; i++) {
+            const SystemDef& d = kXmbSystemDefs[i];
+            systems.push_back({d.romDir, d.romDir, !d.launchPkg[0], d.coreSo, d.launchPkg, d.launchPkg,
+                               d.launchIntent, std::string()});
         }
     }
+    return nanosys::imageDefaultsOf(systems);
+}
+
+const std::map<std::string, NanoMenu::EmuDefault>& NanoMenu::autoAddDefaults() {
+    if (!mAutoAddDefaultsRead) {
+        const char* from = "";
+        mAutoAddDefaults = imageEmuDefaults(&from);
+        mAutoAddDefaultsRead = true;
+        ALOGI("NanoMenu: the default emulators of added systems: %zu, from %s", mAutoAddDefaults.size(), from);
+    }
+    return mAutoAddDefaults;
+}
+
+// OA-38: the image's default emulator for each system, written into the device's store
+// (nano_emu_defaults.json, which emuApplyDefault reads) the first time Nano runs, as OA-35 stores the
+// theme's defaults: a later release that changes a default reaches new installs only.
+void NanoMenu::seedEmuDefaults() {
+    if (emuDefaultsStored()) return;
+    const char* from = "";
+    const std::map<std::string, EmuDefault> defaults = imageEmuDefaults(&from);
     if (emuDefaultsSave(defaults))
         ALOGI("NanoMenu: the image's default emulators stored (%zu systems, from %s)", defaults.size(), from);
 }
@@ -1071,7 +1082,7 @@ void NanoMenu::seededSystemsTakeImageDefaults() {
 }
 
 // On a first run, a system the image seeds that has no image default on this platform has no emulator
-// here (OA-55 Q15): Linux's built-in PSP, whose PPSSPP is an Android app. Only for a platform with a
+// here (OA-55 Q15): one whose only emulator the device's definitions hide (OA-22). Only for a platform with a
 // table of its own: the firmware's defaults are these systems, so none lacks one.
 void NanoMenu::systemsWithoutEmuOff() {
     if (nanoplat::get().emulators->imageDefaults().empty()) return;
@@ -2177,7 +2188,7 @@ void NanoMenu::gsAutoAddTick() {
             if (needsEmu(s)) needEmu++;
         } else {
             // The platform's first player may be one this device can't run (WonderSwan's is the
-            // SwanEmu app): the first that can, when there is one.
+            // SwanEmu app): of those that can, the image's default, else the first (emuAutoAddPick).
             bool noneReady = true;
             const std::vector<int> ready = emuPlatformChoices(platformId, noneReady);
             const int ci = !noneReady ? emuAutoAddPick(platformId, ready, c.catIdx) : c.catIdx;

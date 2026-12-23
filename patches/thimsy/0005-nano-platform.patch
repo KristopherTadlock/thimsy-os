@@ -11866,10 +11866,10 @@ index 00000000000..f0a9dde9b30
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Emulators.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Emulators.cpp
 new file mode 100644
-index 00000000000..b3fb860af8c
+index 00000000000..9f7e83b8caf
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Emulators.cpp
-@@ -0,0 +1,120 @@
+@@ -0,0 +1,119 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -11889,7 +11889,7 @@ index 00000000000..b3fb860af8c
 +// The firmware Emulators (docs/linux/IMPLEMENTATION.md B.6, W8-EMU): NanoMenuXmb.cpp's pre-launch
 +// checks (NanoMenu::coreSoExists, NanoMenu::packageInstalled), moved here verbatim. The image's
 +// default emulators are the systems shared code reads already (the build's nano_systems.json, else
-+// Nano's built-in table), so imageDefaults() has none of its own.
++// Nano's built-in table: NanoMenu::imageEmuDefaults), so imageDefaults() has none of its own.
 +
 +#include "Emulators.h"
 +
@@ -11920,7 +11920,6 @@ index 00000000000..b3fb860af8c
 +    bool catalogAppReady(const std::string& /*package*/, bool inPackageList) override {
 +        return inPackageList;
 +    }
-+    bool autoAddTakesImageDefault() override { return false; }   // Android's pick is unchanged
 +    // NanoMenu::splitFoldersHealTick's test before the seam, unchanged: the cores are in
 +    // credential-encrypted storage.
 +    bool choicesReady() override {
@@ -18116,7 +18115,7 @@ index 00000000000..1bb13942a1b
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/EmulatorPaths.h b/frameworks/base/cmds/gammaos-nano/platform/seams/EmulatorPaths.h
 new file mode 100644
-index 00000000000..effa9b8a52e
+index 00000000000..15597e97330
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/EmulatorPaths.h
 @@ -0,0 +1,178 @@
@@ -18282,7 +18281,7 @@ index 00000000000..effa9b8a52e
 +// empty look means there are no games there, not that the storage is still coming. The split-off
 +// folders heal (NanoMenuXmb.cpp splitFoldersHealTick), which runs once per config, waits for it.
 +// The firmware's: its test before the seam (primary storage is served to apps and every drive under
-+// /mnt/media_rw is served under /storage). Linux: romSeedReady's. The host: false. One look, no
++// /mnt/media_rw is served under /storage). Linux: romSeedReady's. The host: true. One look, no
 +// wait; the render thread asks, at most every two seconds and only until the heal is done.
 +bool romFoldersReady();
 +

@@ -185,10 +185,10 @@ index 00000000000..22d7bd863d9
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoSystemsHeal_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSystemsHeal_test.cpp
 new file mode 100644
-index 00000000000..26df7cf1f38
+index 00000000000..aedd0b5cf5a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSystemsHeal_test.cpp
-@@ -0,0 +1,1140 @@
+@@ -0,0 +1,1258 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -1328,6 +1328,124 @@ index 00000000000..26df7cf1f38
 +    // A core is never taken for an app of the same name, nor an app for a core.
 +    EXPECT_EQ(imageDefaultPlayer({{"x", {"a", "", ""}}}, "x", {app("a")}), -1);
 +    EXPECT_EQ(imageDefaultPlayer({{"x", {"", "a", ""}}}, "x", {core("a")}), -1);
++}
++
++// The emulator of a system Nano adds by itself (PARITY.md PA-313), one rule on Android and Linux.
++
++namespace {
++
++Player autoAddCore(const char* so) {
++    Player p;
++    p.libretro = true;
++    p.coreSo = so;
++    return p;
++}
++
++Player autoAddApp(const char* package) {
++    Player p;
++    p.package = package;
++    return p;
++}
++
++// An image's own systems, as Nano reads its nano_systems.json.
++std::vector<SeededLaunch> imageSystems() {
++    return {
++        {"sgb", "sgb", true, "sameboy_libretro_android.so", "", "", "", ""},
++        {"n64", "n64", false, "", "com.joeysretro.joey64", "com.joeysretro.joey64", "-n com.joeysretro.joey64/.M", ""},
++        {"arcade", "arcade", true, "mamearcade_libretro_android.so", "", "", "", ""},
++        {"pcengine", "pcengine", true, "mednafen_pce_fast_libretro_android.so", "", "", "", ""},
++    };
++}
++
++}  // namespace
++
++TEST(ImageDefaultsOf, EachSystemsOwnEmulator) {
++    const auto d = imageDefaultsOf(imageSystems());
++    ASSERT_EQ(d.size(), 4u);
++    EXPECT_EQ(d.at("sgb").coreSo, "sameboy_libretro_android.so");
++    EXPECT_EQ(d.at("sgb").package, "");
++    EXPECT_EQ(d.at("n64").coreSo, "");
++    EXPECT_EQ(d.at("n64").package, "com.joeysretro.joey64");
++    EXPECT_EQ(d.at("n64").intent, "-n com.joeysretro.joey64/.M");
++}
++
++TEST(ImageDefaultsOf, NamesAndSystemsWithoutAnEmulator) {
++    const auto d = imageDefaultsOf({
++        {"custom-id", "", true, "by_id.so", "", "", "", ""},          // no ROM folder: its id
++        {"other-id", "snes", true, "first.so", "", "", "", ""},       // the ROM folder before the id
++        {"snes", "snes", true, "second.so", "", "", "", ""},          // the first of two
++        {"", "", true, "nameless.so", "", "", "", ""},
++        {"ports", "ports", true, "", "", "", "", ""},                 // no emulator
++        {"intent", "intent", false, "x.so", "com.example", "", "", ""},   // a RetroArch intent: neither
++    });
++    ASSERT_EQ(d.size(), 2u);
++    EXPECT_EQ(d.at("custom-id").coreSo, "by_id.so");
++    EXPECT_EQ(d.at("snes").coreSo, "first.so");
++    EXPECT_TRUE(imageDefaultsOf({}).empty());
++}
++
++TEST(AutoAddPlayer, TheImagesDefaultWhenItCanRun) {
++    const auto d = imageDefaultsOf(imageSystems());
++    EXPECT_EQ(autoAddPlayer(d, "sgb", {autoAddCore("mesen2_libretro_android.so"), autoAddCore("mgba_libretro_android.so"),
++                                       autoAddCore("sameboy_libretro_android.so")}), 2);
++    // An app, though a core comes first in the picker's order.
++    EXPECT_EQ(autoAddPlayer(d, "n64", {autoAddCore("mupen64plus_next_libretro_android.so"),
++                                       autoAddApp("com.joeysretro.joey64")}), 1);
++}
++
++TEST(AutoAddPlayer, TheFirstThatRunsWhenTheDefaultIsNotAmongThem) {
++    // Its app or core is not installed, or hidden on this device: either way it is not among the ready.
++    const auto d = imageDefaultsOf(imageSystems());
++    EXPECT_EQ(autoAddPlayer(d, "sgb", {autoAddCore("mesen2_libretro_android.so"),
++                                       autoAddCore("mgba_libretro_android.so")}), 0);
++    EXPECT_EQ(autoAddPlayer(d, "n64", {autoAddApp("org.mupen64plusae.v3.fzurita"),
++                                       autoAddApp("org.mupen64plusae.v3.alpha")}), 0);
++}
++
++TEST(AutoAddPlayer, TheFirstThatRunsWhenTheImageNamesNone) {
++    const std::vector<Player> neocd = {autoAddCore("fbneo_libretro_android.so"), autoAddCore("neocd_libretro_android.so")};
++    EXPECT_EQ(autoAddPlayer(imageDefaultsOf(imageSystems()), "neogeocd", neocd), 0);   // not listed
++    EXPECT_EQ(autoAddPlayer({}, "neogeocd", neocd), 0);                                // no list at all
++    EXPECT_EQ(autoAddPlayer(imageDefaultsOf(imageSystems()), "", neocd), 0);
++}
++
++TEST(AutoAddPlayer, NoneWhenNoneRuns) {
++    // The caller then takes the catalog's first.
++    EXPECT_EQ(autoAddPlayer(imageDefaultsOf(imageSystems()), "sgb", {}), -1);
++}
++
++TEST(AutoAddPlayer, TheCatalogsNameIsNotTheFolders) {
++    const auto d = imageDefaultsOf(imageSystems());
++    // esdesys::emuCatalogAlias's pair.
++    EXPECT_EQ(autoAddPlayer(d, "tg16", {autoAddCore("mednafen_pce_libretro_android.so"),
++                                        autoAddCore("mednafen_pce_fast_libretro_android.so")}), 1);
++    // The folder "arcade" is the catalog's "mame", which only the folders' alias groups know.
++    const std::vector<Player> mame = {autoAddCore("mame2003_plus_libretro_android.so"),
++                                      autoAddCore("mamearcade_libretro_android.so")};
++    EXPECT_EQ(autoAddPlayer(d, "mame", mame), 1);
++    EXPECT_EQ(autoAddPlayer(d, "MAME", mame), 1);
++    // A platform's own entry comes before its group's ("mame" and "arcade" are both listed on Linux).
++    EXPECT_EQ(autoAddPlayer({{"arcade", {"mamearcade_libretro_android.so", "", ""}},
++                             {"mame", {"mame2003_plus_libretro_android.so", "", ""}}}, "mame", mame), 0);
++    // Another arcade board is not MAME.
++    EXPECT_EQ(autoAddPlayer(d, "fbneo", {autoAddCore("fbneo_libretro_android.so"),
++                                         autoAddCore("mamearcade_libretro_android.so")}), 0);
++}
++
++TEST(AutoAddPlayer, TheSplitOffFoldersHeal) {
++    // The heal adds the platforms no system has (splitFolderAdds) and asks for each of those alone:
++    // Satellaview is there, with the emulator its user picked, and is not touched.
++    const std::vector<std::string> ids = {"satellaview", "sgb"};
++    SysCore bsx;
++    bsx.id = bsx.romDir = "satellaview";
++    bsx.libretro = true;
++    bsx.coreSo = "bsnes_libretro_android.so";
++    const std::vector<FoundFolder> found = {{"satellaview", "/r/satellaview", 0}, {"sgb", "/r/sgb", 1}};
++    const auto adds = splitFolderAdds({bsx}, found, ids);
++    ASSERT_EQ(adds.size(), 1u);
++    EXPECT_EQ(ids[adds[0].platform], "sgb");
++    EXPECT_EQ(autoAddPlayer(imageDefaultsOf(imageSystems()), ids[adds[0].platform],
++                            {autoAddCore("mgba_libretro_android.so"), autoAddCore("sameboy_libretro_android.so")}), 1);
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoTextWrap_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoTextWrap_test.cpp
 new file mode 100644

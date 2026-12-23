@@ -52,7 +52,7 @@ deadline), `hold_ms` (`press`), `device` (`press`: the node, default the first d
 | `expect` | object: `present_count_at_least` N, `prop` {cond}, `event` {fields}, `after` {fields}, `none` {fields}, `exited` bool | waits until all of them hold; `after` (with `event`): the event comes later than the last event matching it, e.g. a show after a hide; `none`: no event of the current process matches it (holds at once: wait first) |
 | `expect_prop` | {cond} | waits until the property's value (as the store keeps it) matches |
 | `expect_persist` | {cond} on a `persist.*` key | waits until `persist.props` on disk holds it |
-| `expect_file` | `{"path": "/data/...", "contains"\|"equals": text}` or `"exists": bool` | waits for a file in the jail (links followed as Nano sees them) |
+| `expect_file` | `{"path": "/data/...", "contains"\|"lacks"\|"equals": text}` or `"exists": bool` | waits for a file in the jail (links followed as Nano sees them) |
 | `expect_launch` | `{"kind": "Core"\|"Package", "core", "rom_endswith", "package"}` | waits until the fake launcher records a launch with those values (below) |
 | `expect_no_shell` | list of command prefixes | fails if any shell command so far starts with one |
 | `expect_order` | list of two or more event conditions (`{fields}`, each with `ev`) | waits until events of the current Nano process match them in that order, each after the one before; the next `expect_order` looks only past the last event this one matched |
@@ -94,7 +94,9 @@ Nano process whose fields equal the given ones, e.g. `{"ev": "grab", "on": true}
 - `record_props`: key prefixes logged as `prop` events (default every key).
 - `emulators`: `{"cores": [...], "apps": [...], "defaults": [{"system", "core", "package",
   "intent"}]}`, the emulators that run here and the image's defaults (`FakeEmulators.h`, W8-EMU).
-  Left out, no core and no app runs, so a scenario that launches lists its core.
+  Left out, no core and no app runs, so a scenario that launches lists its core. `"choices_ready":
+  true` lets the split-off folders heal run (false by default); `"catalog_app_ready": true` counts a
+  listed app as ready in the emulator catalog, as Linux does.
 - `quick_resume`: `"firmware"` (the default) or `"linux"`: whose Quick Resume answers at boot the fake
   boot gives (`FakeBoot.h`, parity-07): the firmware's (a preview, always allowed, always ready) or
   Linux's (no preview, allowed only while `persist.thimsy.qr.closed` is `graceful`, ready at once).
@@ -193,6 +195,9 @@ The runner talks to `nano-headless` through `/run/thimsy/headless/` (`nano/platf
 | `overlay_parked_banner.jsonl` | round 2 T2: a toast published as system_server publishes one (`toast.json`, then `sys.gammaos.prompt.toast`) over the parked overlay: one frame, the layer cropped to the banner and shown not stale, the game neither paused nor silenced (`expect_no_event`); when its duration ends the crop is lifted and the layer hidden, and the instance stays parked |
 | `first_boot_setup.jsonl` | parity-01: an empty store runs the setup wizard to "You're all set!": the host's SetupInstall tails the jail's `setup.log` lines, `setup_done` is persisted, no `settings`/`locksettings` command, and the home presents afterwards |
 | `systems_seed_linux.jsonl` | parity-02: the bundled systems list seeds `/data/system/nano_systems.json`, seeded systems take the image defaults (GBA mgba, NES fceumm), a system with no default here is `noEmulator` |
+| `systems_autoadd_firmware.jsonl` | PARITY PA-313, as Android: the split-off folders heal adds four systems; each takes the default of the image's `nano_systems.json` when that core runs here, else the first that does, else the catalog's first; the device's store of defaults is not asked, no system is turned off, a user's pick is kept |
+| `systems_autoadd_broken_image.jsonl` | the same with an image list that cannot be read: the first emulator that runs |
+| `systems_autoadd_linux.jsonl` | the same with a platform table of defaults, as Linux: the table's, and a system nothing runs here is `noEmulator` |
 | `hud_over_game.jsonl` | parity-08: the `--overlay` instance parked behind a game; a volume step as the session writes it draws a frame on the layer and shows it (not stale), the layer hides about 1.5 s after the last step, a brightness step the same, the game is neither paused nor silenced (`expect_no_event`), and the instance stays parked. The parked bar's frame count, the 30/s cap, banners and the wait are `test/unit/NanoHudPark_test.cpp`'s |
 | `overlay_show_touches.jsonl` | parity-13: Show Touches on before the `--overlay` instance starts, parked from the start: the parked loop reads the setting itself; a finger on the touchscreen (read without a grab) gives a parked frame and the whole layer shown, the lift a hide after the fade; a toast with Show Touches on shares that frame (uncropped), and so does the volume bar |
 | `overlay_pointer_location.jsonl` | parity-13: Pointer Location's bar shows the parked layer with no touch; the Quick Menu raised and closed over it, the next parked pass shows the layer again |
