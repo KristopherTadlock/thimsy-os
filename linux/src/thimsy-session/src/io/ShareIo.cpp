@@ -164,6 +164,39 @@ bool resolveHost(const std::string& host, std::string* address, int* gaiError) {
     return true;
 }
 
+// More mounts than ever stand on one folder: an end for takeDown's loop.
+constexpr int kMaxStacked = 16;
+
+// Takes down everything mounted at target, lazily (files that are open keep working until they are
+// closed, nothing waits on the server), and removes the folder. All of it: of two mounts on one folder
+// the first would show again under the second. umountTool: fake hardware's umount, given root as
+// THIMSY_ROOT; "" on a device.
+bool takeDown(const std::string& target, const std::string& umountTool, const std::string& root, std::string* err) {
+    if (!umountTool.empty()) {
+        SpawnSpec s;
+        s.argv = {umountTool, "-l", target};
+        if (!root.empty()) s.env.push_back("THIMSY_ROOT=" + root);
+        const int st = runWait(s, kFakeToolTimeoutMs, err);
+        rmdir(target.c_str());
+        if (st != 0) {
+            if (err->empty()) *err = "umount exited " + std::to_string(st);
+            return false;
+        }
+        return true;
+    }
+    for (int i = 0; i < kMaxStacked; i++) {
+        if (umount2(target.c_str(), MNT_DETACH) == 0) continue;
+        if (errno != EINVAL && errno != ENOENT) {
+            *err = strerror(errno);
+            return false;
+        }
+        rmdir(target.c_str());   // nothing is mounted there (any more)
+        return true;
+    }
+    *err = "more than " + std::to_string(kMaxStacked) + " mounts on it";
+    return false;
+}
+
 // What one attempt needs, copied into the child before fork.
 struct Attempt {
     Config config;
@@ -172,6 +205,7 @@ struct Attempt {
     std::string mountInfoPath;   // the root + /proc/self/mountinfo
     bool fake = false;
     std::string mountTool;       // fake hardware: the tool directory's mount
+    std::string umountTool;      // and umount
     std::string root;            // fake hardware: THIMSY_ROOT for it
 };
 
@@ -194,11 +228,16 @@ int fakeMount(const Attempt& a, const MountCall& m) {
 [[noreturn]] void runAttempt(const Attempt& a) {
     const Config& c = a.config;
     std::string info;
-    // A mount the session lost track of (an attempt it gave up on that went through after all):
-    // kept, never stacked.
+    // A mount the session lost track of (an attempt it gave up on that went through after all, one
+    // that could not be taken down): it may be another server's, since the share can have been edited
+    // since. Taken down, never kept as this share and never mounted over.
     if (readFile(a.mountInfoPath, &info) && mountInfoHas(info, a.mountPoint)) {
-        childSay(a.mountPoint + " is mounted already");
-        _exit(exitCodeFor(true, Error::None));
+        std::string err;
+        if (!takeDown(a.target, a.umountTool, a.root, &err)) {
+            childSay("cannot take down what is mounted at " + a.mountPoint + ": " + err);
+            _exit(exitCodeFor(false, Error::Failed));
+        }
+        childSay("took down what was mounted at " + a.mountPoint);
     }
     if (mkdir(a.target.c_str(), 0755) != 0 && errno != EEXIST) {
         childSay("cannot make " + a.mountPoint + ": " + strerror(errno));
@@ -333,6 +372,7 @@ class SystemShareIo : public ShareIo {
         a.fake = fake_;
         if (fake_) {
             a.mountTool = ctx_.tool("mount");
+            a.umountTool = ctx_.tool("umount");
             a.root = ctx_.sysfs().root();
         }
         SpawnSpec s;
@@ -367,25 +407,7 @@ class SystemShareIo : public ShareIo {
         for (auto& e : clients_) {
             if (e.second.mountPoint == mountPoint && e.second.phase == Phase::Mounted) e.second.phase = Phase::Detached;
         }
-        const std::string target = ctx_.path(mountPoint);
-        if (fake_) {
-            SpawnSpec s;
-            s.argv = {ctx_.tool("umount"), "-l", target};
-            if (!ctx_.sysfs().root().empty()) s.env.push_back("THIMSY_ROOT=" + ctx_.sysfs().root());
-            const int st = runWait(s, kFakeToolTimeoutMs, err);
-            rmdir(target.c_str());
-            if (st != 0) {
-                if (err->empty()) *err = "umount exited " + std::to_string(st);
-                return false;
-            }
-            return true;
-        }
-        if (umount2(target.c_str(), MNT_DETACH) != 0 && errno != EINVAL && errno != ENOENT) {
-            *err = strerror(errno);
-            return false;
-        }
-        rmdir(target.c_str());
-        return true;
+        return takeDown(ctx_.path(mountPoint), fake_ ? ctx_.tool("umount") : std::string(), ctx_.sysfs().root(), err);
     }
 
     bool fuseClientAvailable() override {

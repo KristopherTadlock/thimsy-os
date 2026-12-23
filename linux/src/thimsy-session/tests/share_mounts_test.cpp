@@ -450,18 +450,6 @@ TEST(ShareFuse, TheProbedLine) {
     EXPECT_FALSE(clientProbed(""));
 }
 
-TEST(ShareFuse, ItsMountsInTheTable) {
-    const std::string mi =
-        "60 22 0:50 / /mnt/shares rw - tmpfs thimsy-shares rw\n"
-        "61 60 0:51 / /mnt/shares/NAS rw - cifs //nas/media rw\n"
-        "62 60 0:52 / /mnt/shares/My\\040Dav rw,nosuid,nodev - fuse.thimsy-sharefs https://nas/dav rw,user_id=1000\n"
-        "63 62 0:53 / /mnt/shares/My\\040Dav/inner rw - fuse.thimsy-sharefs https://x/ rw\n"
-        "64 60 0:54 / /mnt/shares/Other rw - fuse.sshfs x:/ rw\n";
-    EXPECT_EQ(fuseSharesInMountInfo(mi), (std::vector<std::string>{"/mnt/shares/My Dav"}));
-    EXPECT_EQ(sharesInMountInfo(mi).size(), 3u);
-    EXPECT_TRUE(fuseSharesInMountInfo("").empty());
-}
-
 TEST(ShareCalls, ErrnoClassesAndTheNextCall) {
     EXPECT_EQ(classifyMountErrno(Kind::Smb, EACCES), Error::SignIn);
     EXPECT_EQ(classifyMountErrno(Kind::Nfs, EACCES), Error::Denied);
@@ -818,29 +806,54 @@ TEST(SharePlanner, ChangesDuringAnAttempt) {
     p.update(renamed, 600);
     p.mountDone(1, true, Error::None, 700);
     std::vector<ShareStep> steps = p.due(700);
-    ASSERT_EQ(steps.size(), 2u);
+    ASSERT_EQ(steps.size(), 1u);
     EXPECT_TRUE(steps[0].what == ShareStep::Do::Unmount);
     EXPECT_EQ(steps[0].mountPoint, "/mnt/shares/NAS");
-    EXPECT_TRUE(steps[1].what == ShareStep::Do::Mount);
-    EXPECT_EQ(steps[1].mountPoint, "/mnt/shares/Media");
+    steps = p.due(700 + kSettleMs);
+    ASSERT_EQ(steps.size(), 1u);
+    EXPECT_TRUE(steps[0].what == ShareStep::Do::Mount);
+    EXPECT_EQ(steps[0].mountPoint, "/mnt/shares/Media");
     // A failed attempt whose keys changed meanwhile is tried again with the new keys, uncounted.
     Config other = renamed;
     other.host = "192.168.1.11";
-    p.update(other, 800);
-    p.mountDone(1, false, Error::Unreachable, 900);
+    p.update(other, 1300);
+    p.mountDone(1, false, Error::Unreachable, 1400);
     EXPECT_EQ(p.error(1), Error::None);
-    EXPECT_EQ(p.nextDeadline(), 900 + kSettleMs);
+    EXPECT_EQ(p.nextDeadline(), 1400 + kSettleMs);
     // Switched off while it connects: a mount that then succeeds is taken down.
-    steps = p.due(900 + kSettleMs);
+    steps = p.due(1400 + kSettleMs);
     ASSERT_EQ(steps.size(), 1u);
     Config off = other;
     off.enabled = false;
-    p.update(off, 1500);
-    p.mountDone(1, true, Error::None, 1600);
-    steps = p.due(1600);
+    p.update(off, 2000);
+    p.mountDone(1, true, Error::None, 2100);
+    steps = p.due(2100);
     ASSERT_EQ(steps.size(), 1u);
     EXPECT_TRUE(steps[0].what == ShareStep::Do::Unmount);
     EXPECT_EQ(p.error(1), Error::None);
+}
+
+// The server is corrected while the wrong one still answers: its files never stay under the new address.
+TEST(SharePlanner, AServerEditedWhileItConnectsIsTheOneMounted) {
+    Planner p;
+    p.update(smb(), 0);
+    ASSERT_EQ(p.due(kSettleMs).size(), 1u);
+    Config other = smb();
+    other.host = "192.168.1.11";
+    p.update(other, 600);
+    p.mountDone(1, true, Error::None, 700);
+    EXPECT_FALSE(p.mounted(1));
+    std::vector<ShareStep> steps = p.due(700);
+    ASSERT_EQ(steps.size(), 1u);
+    EXPECT_TRUE(steps[0].what == ShareStep::Do::Unmount);
+    EXPECT_EQ(p.nextDeadline(), 700 + kSettleMs);
+    steps = p.due(700 + kSettleMs);
+    ASSERT_EQ(steps.size(), 1u);
+    EXPECT_TRUE(steps[0].what == ShareStep::Do::Mount);
+    EXPECT_EQ(steps[0].config.host, "192.168.1.11");
+    p.mountDone(1, true, Error::None, 1500);
+    EXPECT_TRUE(p.mounted(1));
+    EXPECT_TRUE(p.due(100000).empty());
 }
 
 TEST(SharePlanner, AnEditOfAMountedShareWaitsForItsNextMount) {
@@ -898,10 +911,12 @@ TEST(SharePlanner, AReadOnlyChangeMountsAgain) {
     p.mountDone(1, true, Error::None, 11700);
     EXPECT_FALSE(p.mounted(1));
     steps = p.due(11700);
-    ASSERT_EQ(steps.size(), 2u);
+    ASSERT_EQ(steps.size(), 1u);
     EXPECT_TRUE(steps[0].what == ShareStep::Do::Unmount);
-    EXPECT_TRUE(steps[1].what == ShareStep::Do::Mount);
-    EXPECT_TRUE(steps[1].config.readOnly);
+    steps = p.due(11700 + kSettleMs);
+    ASSERT_EQ(steps.size(), 1u);
+    EXPECT_TRUE(steps[0].what == ShareStep::Do::Mount);
+    EXPECT_TRUE(steps[0].config.readOnly);
 }
 
 TEST(SharePlanner, AMountedShareEditedIntoAProblemIsNotTriedAfterAWake) {
@@ -994,33 +1009,31 @@ TEST(SharePlanner, AFolderIsFreeOnlyOnceItsAttemptEnded) {
     p.update(second, 600);
     EXPECT_TRUE(p.due(2000).empty());
     p.mountDone(1, true, Error::None, 3000);
-    const std::vector<ShareStep> steps = p.due(3000);
-    ASSERT_EQ(steps.size(), 3u);
+    std::vector<ShareStep> steps = p.due(3000);
+    ASSERT_EQ(steps.size(), 2u);
     EXPECT_TRUE(steps[0].what == ShareStep::Do::Unmount);
     EXPECT_EQ(steps[0].mountPoint, "/mnt/shares/NAS");
-    EXPECT_EQ(steps[1].mountPoint, "/mnt/shares/Media");
-    EXPECT_EQ(steps[2].mountPoint, "/mnt/shares/NAS");
-    EXPECT_EQ(steps[2].slot, 2);
+    EXPECT_EQ(steps[1].mountPoint, "/mnt/shares/NAS");
+    EXPECT_EQ(steps[1].slot, 2);
+    steps = p.due(3000 + kSettleMs);
+    ASSERT_EQ(steps.size(), 1u);
+    EXPECT_EQ(steps[0].mountPoint, "/mnt/shares/Media");
 }
 
 TEST(SharePlanner, MountsFromASessionBefore) {
     Planner p;
     p.update(smb(1), 0);
-    Config off = nfs(2);
-    off.enabled = false;
-    p.update(off, 0);
-    p.adopt(1, "/mnt/shares/NAS");       // still wanted there: kept
-    p.adopt(2, "/mnt/shares/Exports");   // switched off: down
-    p.stray("/mnt/shares/Old");          // nobody's: down
-    p.adopt(0, "/mnt/shares/Gone");
-    EXPECT_TRUE(p.mounted(1));
+    p.stray("/mnt/shares/NAS");
+    p.stray("/mnt/shares/Old");
     std::vector<ShareStep> steps = p.due(0);
-    ASSERT_EQ(steps.size(), 3u);
-    EXPECT_EQ(steps[0].mountPoint, "/mnt/shares/Exports");
+    ASSERT_EQ(steps.size(), 2u);
+    EXPECT_EQ(steps[0].mountPoint, "/mnt/shares/NAS");
     EXPECT_EQ(steps[1].mountPoint, "/mnt/shares/Old");
-    EXPECT_EQ(steps[2].mountPoint, "/mnt/shares/Gone");
     for (const ShareStep& s : steps) EXPECT_TRUE(s.what == ShareStep::Do::Unmount);
-    EXPECT_TRUE(p.due(kSettleMs).empty());   // slot 1 is not mounted again
+    steps = p.due(kSettleMs);
+    ASSERT_EQ(steps.size(), 1u);
+    EXPECT_TRUE(steps[0].what == ShareStep::Do::Mount);
+    EXPECT_EQ(steps[0].mountPoint, "/mnt/shares/NAS");
 }
 
 // ---- The module ----------------------------------------------------------------------------------
@@ -1347,19 +1360,20 @@ TEST_F(SharesModuleTest, TheNetworkAndSleep) {
     EXPECT_EQ(io->starts.size(), 3u);
 }
 
-TEST_F(SharesModuleTest, KeepsAMountFromASessionBefore) {
+// The mount at the share's own folder is the server the share had before it was edited.
+TEST_F(SharesModuleTest, MountsFromASessionBeforeAreMountedAgain) {
     info = "22 1 179:3 / / ro - erofs /dev/root ro\n"
            "60 22 0:50 / /mnt/shares rw - tmpfs thimsy-shares rw\n"
-           "61 60 0:51 / /mnt/shares/NAS rw - cifs //192.168.1.10/media rw\n"
+           "61 60 0:51 / /mnt/shares/NAS rw - cifs //192.168.1.9/media rw\n"
            "62 60 0:52 / /mnt/shares/Old rw - cifs //x/y rw\n";
     enableNas();
-    setSlot(2, {{"name", "NAS"}, {"type", "nfs"}, {"host", "nas"}, {"path", "/e"}});   // off: not its owner
     start();
-    EXPECT_TRUE(module->planner().mounted(1));
-    EXPECT_EQ(io->unmounts, (std::vector<std::string>{"/mnt/shares/Old"}));
+    EXPECT_FALSE(module->planner().mounted(1));
+    EXPECT_EQ(io->unmounts, (std::vector<std::string>{"/mnt/shares/NAS", "/mnt/shares/Old"}));
     advance(kSettleMs);
-    EXPECT_TRUE(io->starts.empty());
-    EXPECT_TRUE(services.logged("kept /mnt/shares/NAS"));
+    ASSERT_EQ(io->starts.size(), 1u);
+    EXPECT_EQ(io->starts[0].config.host, "192.168.1.10");
+    EXPECT_EQ(io->starts[0].mountPoint, "/mnt/shares/NAS");
 }
 
 TEST_F(SharesModuleTest, StaleErrorsAreClearedAtStartAndAWebdavShareFails) {
@@ -1408,20 +1422,6 @@ TEST_F(SharesModuleTest, AWebdavShareGoesToTheClientAndALossMountsItAgain) {
     host->stop();
     EXPECT_EQ(io->clientsStopped, 1);
     host.reset();
-}
-
-TEST_F(SharesModuleTest, AWebdavMountFromASessionBeforeIsMountedAgain) {
-    fuse = true;
-    info = "60 22 0:50 / /mnt/shares rw - tmpfs thimsy-shares rw\n"
-           "61 60 0:51 / /mnt/shares/Dav rw,nosuid,nodev - fuse.thimsy-sharefs https://nas:5006/dav rw\n";
-    enableDav();
-    start();
-    EXPECT_FALSE(module->planner().mounted(3));
-    EXPECT_EQ(io->unmounts, (std::vector<std::string>{"/mnt/shares/Dav"}));
-    EXPECT_TRUE(services.logged("whose thimsy-sharefs a session before started"));
-    advance(kSettleMs);
-    ASSERT_EQ(io->starts.size(), 1u);
-    EXPECT_EQ(io->starts[0].mountPoint, "/mnt/shares/Dav");
 }
 
 TEST_F(SharesModuleTest, AnFtpShareWithoutTheClientFails) {
@@ -1556,6 +1556,13 @@ int checkTheSharesRoot(ShareIo& io) {
     if (!io.unmount(nas, &err)) return 13;
     if (mkdir(nas.c_str(), 0755) != 0 || !io.unmount(nas, &err) || access(nas.c_str(), F_OK) == 0) return 14;
     if (!mountInfoHas(io.mountInfo(), "/mnt/card") || !mountInfoHas(io.mountInfo(), kSharesRoot)) return 15;
+    // Two mounts on one folder: the first must not show again once the share is off.
+    if (mkdir(nas.c_str(), 0755) != 0) return 16;
+    for (const char* source : {"old", "new"}) {
+        if (mount(source, nas.c_str(), "tmpfs", 0, nullptr) != 0) return 17;
+    }
+    if (!io.unmount(nas, &err)) return 18;
+    if (access(nas.c_str(), F_OK) == 0 || mountInfoHas(io.mountInfo(), nas)) return 19;
     return 0;
 }
 

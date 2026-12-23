@@ -1351,7 +1351,8 @@ first one the module mounts a 64 KiB tmpfs over the root's empty `/mnt/shares` (
 read-only) and makes it shared; Nano's namespace is a slave of the session's, so the shares reach
 Nano as drives do. An attempt that takes more than 90 s is killed and counts as `unreachable`. A
 failure is tried again after 5 s, 10 s, 30 s, 60 s, then every 2 minutes; a change of the slot's
-keys tries at once. An edit of a share that is mounted waits for its next mount, as on Android.
+keys tries at once. An edit of a share that is mounted waits for its next mount, as on Android; one
+made while the share still connects is used at once (what came up with the old keys is taken down).
 Nano switches a share off for a rename or a new type (the user switches it on again), and off and
 on for TLS, Allow Self-Signed and Read Only; the Planner remounts a mounted share whose Read Only
 changed, because the session can see the off and on as one unchanged value (CU-SHARES-7). A rename
@@ -1367,9 +1368,10 @@ interface every share is taken down (lazily, `MNT_DETACH`: nothing waits on the 
 `kWifi - 50`) every share is taken down; after Wi-Fi starts at the wake (`kWakeWifi + 50`) they are
 mounted again. With no share switched on the module does nothing at all.
 
-**Start and stop.** At start a share still mounted from a session before is kept when its slot still
-wants it at that folder, else taken down; a WebDAV or FTP one is always taken down and mounted again,
-since its client is not this session's child. At stop every share is taken down and every
+**Start and stop.** What a session before left mounted under `/mnt/shares` is taken down at start, and
+each switched-on share is mounted again from its keys as they are then, so an edit made meanwhile
+counts (Android's daemon reads the keys when init starts it again). An attempt that finds something
+mounted at its folder takes it down first and never keeps it: it may be another server's. At stop every share is taken down and every
 thimsy-sharefs client gets SIGTERM.
 
 **Where it is offered.** Nano shows the row where the image has the marker

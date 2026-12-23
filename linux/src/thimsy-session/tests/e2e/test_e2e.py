@@ -2619,6 +2619,28 @@ class NetworkShares(SessionCase):
         self.assertIsNone(self.proc.poll())
 
 
+class NetworkShareOverAnOldMount(SessionCase):
+    """Something is mounted at the share's folder already, here another server's (the table stays as it
+    is, so the mount cannot be taken down for good): the session takes it down at its start, and the
+    attempt again before its own mount. It is never kept as the share."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.write("/storage/.config/thimsy/persist.props", share_persist("1"), 0o600)
+        r.write("/proc/self/mountinfo",
+                "22 1 179:3 / / ro,relatime shared:1 - erofs /dev/mmcblk1p3 ro\n"
+                "60 22 0:50 / /mnt/shares rw - tmpfs thimsy-shares rw\n"
+                "61 60 0:51 / /mnt/shares/NAS rw - cifs //192.168.1.9/media rw\n")
+
+    def test_the_old_mount_goes_first(self):
+        target = self.r.p("/mnt/shares/NAS")
+        self.logs("share 1 mounted")
+        ours = [c for c in self.commands() if c.startswith(("umount -l " + target, "mount -t cifs"))]
+        self.assertEqual(ours, ["umount -l " + target, "umount -l " + target,
+                                "mount -t cifs -o %s //192.168.1.10/media %s" % (SMB_OPTS, target)])
+        self.assertTrue(os.path.isdir(target))
+
+
 class NetworkShareRefused(SessionCase):
     """A server that refuses the sign-in (the fake mount exits with EACCES, 13): Nano's list reads
     "signin" from sys.gammaos.share.1.error, and SMB 2.1 is not tried (only a protocol answer moves

@@ -448,19 +448,6 @@ bool clientProbed(const std::string& statusText) {
     }
 }
 
-std::vector<std::string> fuseSharesInMountInfo(const std::string& mountinfo) {
-    const std::string prefix = std::string(kSharesRoot) + "/";
-    std::vector<std::string> out;
-    for (const MountInfo& m : parseMountInfo(mountinfo)) {
-        if (m.fsType != kFuseFsType) continue;
-        const std::string p = decodeMountPoint(m.mountPoint);
-        if (p.size() <= prefix.size() || p.compare(0, prefix.size(), prefix) != 0) continue;
-        if (p.find('/', prefix.size()) != std::string::npos) continue;
-        if (std::find(out.begin(), out.end(), p) == out.end()) out.push_back(p);
-    }
-    return out;
-}
-
 Error classifyMountErrno(Kind kind, int err) {
     switch (err) {
         case 0:
@@ -609,7 +596,6 @@ void Planner::unmountSlot(Slot& s) {
     unmounts_.push_back(s.mountedAt);
     s.mounted = false;
     s.mountedAt.clear();
-    s.mountedSig.clear();
     s.mountedConfig = Config();
 }
 
@@ -673,25 +659,6 @@ void Planner::update(const Config& c, Ms now) {
     }
 }
 
-void Planner::adopt(int n, const std::string& mp) {
-    if (n < 1 || n > kMaxShares) {
-        stray(mp);
-        return;
-    }
-    Slot& s = slot(n);
-    if (s.mounted || s.busy || !wanted(s) || mountPoint(s.config.name) != mp) {
-        stray(mp);
-        return;
-    }
-    s.mounted = true;
-    s.mountedAt = mp;
-    s.mountedSig = s.config.signature();
-    s.mountedConfig = s.config;
-    s.error = Error::None;
-    s.failures = 0;
-    s.nextTry = kNever;
-}
-
 void Planner::stray(const std::string& mp) {
     if (std::find(unmounts_.begin(), unmounts_.end(), mp) == unmounts_.end()) unmounts_.push_back(mp);
 }
@@ -737,12 +704,16 @@ void Planner::mountDone(int n, bool ok, Error error, Ms now) {
     if (ok) {
         s.mounted = true;
         s.mountedAt = s.attemptAt;
-        s.mountedSig = s.attemptSig;
         s.mountedConfig = s.attemptConfig;
-        if (!wanted(s) || remountNeeded(s.mountedConfig, s.mountedAt, s.config)) {
-            // Switched off, renamed, asleep or offline while it connected, or Read Only changed.
+        if (!wanted(s) || s.attemptSig != s.config.signature()) {
+            // Switched off, asleep or offline while it connected; or its keys changed, and what came
+            // up is the share as it was before (another server, another folder).
             unmountSlot(s);
-            if (wanted(s)) s.nextTry = now;
+            if (wanted(s)) {
+                s.error = Error::None;
+                s.failures = 0;
+                s.nextTry = now + kSettleMs;
+            }
             return;
         }
         s.error = Error::None;
