@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 """Fake build tools for test_post_image.py: fsck.erofs, mkfs.erofs,
-mkfs.ext4, genimage, and stand-ins for tools/fit.py and tools/gpt_check.py.
+mkfs.ext4, genimage, bmaptool, and stand-ins for tools/fit.py and tools/gpt_check.py.
 
     post_image_fake_tool.py NAME ARGS...
 
@@ -23,6 +23,7 @@ can be followed end to end without Buildroot:
     cfg's size (64 MiB on RK3566) with the start of info.vfat at its place,
     and the 1 MiB tail after it; "basic" adds a second Microsoft basic data
     entry (a vold breach);
+  * bmaptool create writes the image's digest as its map;
   * fit.py build writes cards/<id>/fit/boot.img with the THIMSFIT header;
   * gpt_check.py fails for the device $FAKE_GPT_BAD names.
 
@@ -246,6 +247,17 @@ def genimage(args: List[str]) -> int:
     return 0
 
 
+def bmaptool(args: List[str]) -> int:
+    if len(args) != 4 or args[:2] != ["create", "-o"]:
+        print("bmaptool: want create -o MAP IMAGE, got %r" % args, file=sys.stderr)
+        return 2
+    with open(native(args[3]), "rb") as f:
+        digest = hashlib.sha256(f.read()).hexdigest()
+    with open(native(args[2]), "w", encoding="utf-8") as f:
+        f.write(digest)
+    return 0
+
+
 def fit_py(args: List[str]) -> int:
     if not args or args[0] != "build":
         return 2
@@ -276,6 +288,8 @@ def main(argv: List[str]) -> int:
         return mkfs_ext4(args)
     if name == "genimage":
         return genimage(args)
+    if name == "bmaptool":
+        return bmaptool(args)
     if name == "fit.py":
         return fit_py(args)
     if name == "gpt_check.py":

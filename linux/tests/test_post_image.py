@@ -65,7 +65,7 @@ PAD = 16320 * 512  # u-boot.itb's offset in u-boot-rockchip.bin
 # card_image.py: info per device (28-info.sh), then cfg before each genimage (30-genimage.sh).
 TOOLS_ORDER_RK3566 = ["fsck.erofs", "fsck.erofs", "fsck.erofs", "mkfs.erofs", "mkfs.erofs",
                       "mkfs.ext4", "mkfs.ext4", "fit.py", "fit.py", "card_image.py", "card_image.py",
-                      "card_image.py", "genimage", "card_image.py", "genimage",
+                      "card_image.py", "genimage", "bmaptool", "card_image.py", "genimage", "bmaptool",
                       "gpt_check.py", "gpt_check.py"]
 BT_FILES = {"usr/libexec/bluetooth/bluetoothd": "btd\n", "usr/bin/dbus-daemon": "bus\n",
             "etc/init.d/deferred/D35bluetooth": "d35\n",
@@ -123,7 +123,8 @@ class Rig:
             d.mkdir(parents=True)
         py = posix(Path(sys.executable))
         tool = posix(HERE / "post_image_fake_tool.py")
-        for name in ("mkfs.erofs", "fsck.erofs", "mkfs.ext4", "genimage"):
+        # bmaptool too: the image's build has it (hw-common.fragment), a computer may or may not.
+        for name in ("mkfs.erofs", "fsck.erofs", "mkfs.ext4", "genimage", "bmaptool"):
             p = self.fakebin / name
             write_lf(p, '#!/bin/sh\nexec "%s" "%s" %s "$@"\n' % (py, tool, name))
             os.chmod(str(p), 0o755)
@@ -260,7 +261,9 @@ class Rk3566CardTest(unittest.TestCase):
         bin_ = self.rig.bin
         cards = bin_ / "cards"
         for dev in ARC:
-            self.assertTrue((bin_ / ("thimsy-%s.img" % dev)).is_file())
+            card = bin_ / ("thimsy-%s.img" % dev)
+            self.assertEqual((bin_ / (card.name + ".bmap")).read_text(encoding="utf-8"),
+                             hashlib.sha256(card.read_bytes()).hexdigest())  # this card's own map
             for f in ("rootfs.erofs", "data.ext4", "boot.img", "idbloader.img", "u-boot.itb",
                       "info.vfat", "genimage.cfg"):
                 self.assertTrue((cards / dev / f).is_file(), f)
@@ -534,7 +537,7 @@ class Rk3566OtherRunsTest(unittest.TestCase):
         self.run_ok("hw", "rk3566", "--family=rk3566", "--tier-dir=" + posix(other))
         # One device (the ARC-D): root, GPU and Bluetooth packs unpacked, then one call of
         # each other tool, and card_image.py twice (info, cfg).
-        self.assertEqual(len(self.rig.calls()), 10)
+        self.assertEqual(len(self.rig.calls()), 11)
 
     def test_device_filter(self) -> None:
         self.run_ok("hw", "--family=rk3566", THIMSY_DEVICES="anbernic-rg-arc-s")
@@ -652,8 +655,8 @@ class Rk3566OtherRunsTest(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("the GPT check failed for: %s\n" % ARC[0], r.stdout)
         self.assertIn("40-gpt-check.sh failed", r.stdout)
-        self.assertEqual([p.name for p in self.rig.bin.glob("thimsy-*.img*")],
-                         ["thimsy-%s.img" % ARC[1]])
+        self.assertEqual(sorted(p.name for p in self.rig.bin.glob("thimsy-*.img*")),
+                         ["thimsy-%s.img" % ARC[1], "thimsy-%s.img.bmap" % ARC[1]])
 
     def test_root_larger_than_its_slot(self) -> None:
         r = self.run1("hw", "--family=rk3566", FAKE_EROFS_BYTES=str(1024 ** 3 + 4096))
@@ -721,7 +724,7 @@ class Rk3566OtherRunsTest(unittest.TestCase):
         r = self.run1("hw", "--family=rk3566", FAKE_EROFS_BYTES=str(1024 ** 3 + 4096))
         self.assertNotEqual(r.returncode, 0)
         left = sorted(p.name for p in self.rig.bin.glob("thimsy-*"))
-        self.assertEqual(left, ["thimsy-anbernic-rg-arc-s.img",
+        self.assertEqual(left, ["thimsy-anbernic-rg-arc-s.img", "thimsy-anbernic-rg-arc-s.img.bmap",
                                 "thimsy-linux-%s-anbernic-rg-arc-s.update.tar" % RELEASE])
 
     def test_idbloader_without_its_magic_stops_the_build(self) -> None:
@@ -823,7 +826,7 @@ class QemuCardTest(unittest.TestCase):
         self.assertIn("no gpu-swrast.erofs in the tier", r.stdout)
         tools = [c["tool"] for c in self.rig.calls()]
         self.assertEqual(tools, ["fsck.erofs", "mkfs.erofs", "mkfs.ext4", "card_image.py",
-                                 "card_image.py", "genimage", "gpt_check.py"])
+                                 "card_image.py", "genimage", "bmaptool", "gpt_check.py"])
         card = self.rig.bin / "thimsy-qemu-virt.img"
         self.assertEqual(sorted(json.loads(card.read_text())["inputs"]),
                          ["data.ext4", "info.vfat", "rootfs.erofs"])
