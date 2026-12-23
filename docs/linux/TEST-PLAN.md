@@ -690,8 +690,8 @@ protocol, stage_core, launch, router_lease, libthimsy config). Device checks, fr
 - [ ] **11. ARC-D with a TV: play PPSSPP on the TV, go home, unplug the TV, start the game again.** It is on
   the panel where it was, upright, fitted, with the Quick Menu right over it; the plane hook logs `another
   screen`. Go home, plug the TV in, start it again: it is on the TV. Unplug while it plays: it saves and
-  closes. Repeat with PortMaster's GUI, a game drawn with Vulkan (it cannot be copied: it saves and closes,
-  and the home says so) and a second TV on the same port. Record the frame time on the other screen.
+  closes. Repeat with PortMaster's GUI, a game drawn with Vulkan (back on the panel a plane turns it again, with
+  no copy) and a second TV on the same port. Record the frame time on the other screen.
 
 ### Web browser (parity item 18, CU-BROWSER): Nano's, padd's and the session's side host-tested; Cog and WPE WebKit not built; no device yet
 
