@@ -8,6 +8,7 @@ import contextlib
 import io
 import os
 import pathlib
+import re
 import shutil
 import stat
 import subprocess
@@ -473,6 +474,10 @@ class Unit(unittest.TestCase):
         inst = androidbp.etc_installs(bp, files)
         self.assertEqual(sorted(i[2] for i in inst),
                          ["bin/r.sh", "nano_xmb/icons/x.png", "nano_xmb/icons/y.png"])
+        # An asset renamed or gone, by glob or by name, stops the export instead of missing from the image.
+        for left, gone in ((files[:3], "run.sh"), (files[2:], "ps3xmb/icons/*.png")):
+            with self.assertRaisesRegex(NanoTreeError, re.escape("installs %s, and there is no such file" % gone)):
+                androidbp.etc_installs(bp, left)
         with self.assertRaises(NanoTreeError):
             androidbp.Blueprint("cc_binary { srcs: [unknown_var] }")
 
