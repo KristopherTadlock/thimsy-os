@@ -235,6 +235,7 @@ persist.gammaos.launch.guard.enabled
 persist.gammaos.launch.guard.targets
 persist.gammaos.multidisplay.dual_focus
 persist.gammaos.multidisplay.split_brightness
+persist.gammaos.multidisplay.split_brightness.d1.last
 persist.gammaos.nano.accel_seeded
 persist.gammaos.nano.apps.showall
 persist.gammaos.nano.background_pkgs
@@ -902,6 +903,7 @@ sys.gammaos.gamepad.fg_live
 sys.gammaos.gamepad.fg_pkg
 sys.gammaos.gamepad.fg_prev_gone
 sys.gammaos.gamepad.mouse_active
+sys.gammaos.multidisplay.split_brightness.d1.override
 sys.gammaos.nano.activities_generation
 sys.gammaos.nano.adb_usb_pause
 sys.gammaos.nano.app_action

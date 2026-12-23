@@ -763,8 +763,9 @@ private:
     void openWifiScreen();
     void closeWifiScreen();
     void refreshWifiList();              // blocking: list-networks + scan + list-scan-results
+    void publishWifiList(bool radioOn, std::vector<WifiNetEntry> body);   // the on/off row and the networks
     void startWifiScanAsync();           // kick a background scan thread
-    void wifiScanThreadFunc();
+    void wifiScanThreadFunc(int run);
     int  wifiRealApCount();              // count of real (non-toggle) Wi-Fi entries in the live list
     void renderWifiScreen();
     void handleWifiScreenSelect();
@@ -787,6 +788,7 @@ private:
     enum WifiAttemptState { WAS_IDLE = 0, WAS_PENDING, WAS_CONNECTED, WAS_FAILED };
     int  wifiAttemptBegin(const std::string& ssid, int security, bool wizard);
     void wifiAttemptPublish(int gen, bool connected, nanowifi::Fail fail, bool forgotten);
+    void wifiAttemptCancel(const std::string& ssid);   // radio off, or the network forgotten
     void wifiAttemptApply();
     // Look at the attempt until it connects, fails or runs out of time, then publish it. Runs on the
     // calling worker thread. CONNECTCMDFAILED: the platform refused to start the connect
@@ -830,7 +832,7 @@ private:
     std::string buildNetStatusBody();    // real SSID/IP/gateway/DNS/MAC for the status list
     std::string buildSysInfoBody();      // real build/model/serial/MAC/IP/storage for System Information
     void startNetTest();                 // async connectivity test (IP / internet / DNS)
-    void stopNetTest();                  // stop + join the test thread
+    void stopNetTest();                  // the test's thread ends by itself
 
     // Bluetooth screen state + helpers
     void openBtScreen();
@@ -839,8 +841,9 @@ private:
     void discoverBtDevices();            // blocking: ~8 s discovery run
     void startBtScanAsync();
     void startBtDiscoveryAsync();
-    void btScanThreadFunc();
-    void btDiscoveryThreadFunc();
+    void btScanThreadFunc(int run);
+    void btDiscoveryThreadFunc(int run);
+    void btSetStatus(const char* english, int ms);   // the screen's message, from any thread
     void renderBtScreen();
     void handleBtScreenSelect();
     void handleBtScreenUp();
@@ -2779,6 +2782,7 @@ private:
     float  mAppGridScroll = 0.0f;                        // eased first visible row
     float  mAppGridHlX = 0.0f, mAppGridHlY = 0.0f;       // eased highlight cell (column, row)
     int  minimaListLevel(int** sel);                     // home list level: row count + live selection
+    size_t minimaRowKey(int i) const;                    // which row of that level this is (0 = none)
     bool minimaOptSubOpen() const;                       // the option panel lists its open submenu
     bool minimaPanelStep(bool optSrc, bool subOpen, int dir);   // side-panel list drag: one row
     bool minimaSliderStep(int steps);                    // side-panel slider: move by steps
@@ -2810,7 +2814,7 @@ private:
     bool    mListWrapSnap    = false;  // set by ndsNavHoriz on a wrap-around jump; the Minima list +
                                        // DSi submenu snap their scroll to the new end (no glide-through)
     float   mMinimaMarquee   = 0.0f;   // marquee offset (px) for a long selected label
-    int     mMinimaMarqueeSel = -1;    // which row the marquee offset belongs to (reset on change)
+    size_t  mMinimaMarqueeKey = 0;     // which row the marquee offset belongs to (minimaRowKey; reset on change)
     int64_t mMinimaMarqueeStart = 0;   // uptimeMillis when the current long label settled (start-pause)
     int     mMinimaPrevDepth = -1;     // last nav depth (root/category/submenu) for the slide+fade transition
     int     mMinimaTransDir  = 0;      // +1 drill / -1 back, for the horizontal slide direction
@@ -4803,7 +4807,7 @@ private:
         double durationSec = 0.0;
         int trackNo = 0;
         int64_t mtime = 0;       // for incremental rescan
-        bool albumHidden = false; // track lives in a folder that has an .m3u: shown via the playlist,
+        bool albumHidden = false; // track of an .m3u in its own folder: shown via the playlist,
                                   // not as a duplicate folder-fallback album
     };
     struct MusicPlaylist {
@@ -5431,7 +5435,7 @@ private:
     // stays on-disk by file path, deliberately - user 2026-06-15).
     int  mMusicSortField = 0;               // 0 = name, 1 = date (newest album track mtime), 2 = track count
     int  mMusicSortDir   = 1;               // 0 = desc, 1 = asc (name forced asc)
-    int64_t musicAlbumNewestMtime(const std::string& album) const;
+    std::map<std::string, std::pair<int64_t, size_t>> musicAlbums() const;   // each one's newest file time and track count
     std::string musicSortLabelCur() const;
     void musicSortCycleY();                 // Y on the Music column: cycle sort + banner
     // playlists
@@ -5439,6 +5443,7 @@ private:
     void musicAddTrackToPlaylist(int plIdx, const std::string& file);
     void musicRemoveTrackFromPlaylist(int plIdx, const std::string& file);   // drop a track from a playlist + save
     void musicMoveInPlaylist(int plIdx, const std::string& file, int dir);   // reorder a track within a playlist (dir -1/+1) + save
+    bool musicRemoveFile(const std::string& path);   // delete one file, never a folder
     void musicDeletePlaylist(int plIdx);   // erase a playlist (user JSON entry; m3u-derived also unlinks the .m3u) + save + rebuild
     // The audio engine instance (decode + AAudio + FFT). Lazy: init() on first Music
     // entry; open()/play() on first track play.
@@ -6009,12 +6014,17 @@ private:
     void musicTick();                  // per-frame: auto-advance on EOS + fades
     void mpAutoAdvance();              // next track at end of stream (no GL: every loop pass, screen off too)
     bool mpIsOpening() const;          // a track/station is loading (for the open spinner)
+    bool mpOpened() const;             // the audio worker is through with the last open
+    bool mpOpenDone() const;           // ... and it plays or failed
+    void mpDropModals();               // the player's panel, playlist list, delete question and message
+    int  mMpOpenId = 0;                // counts the opens; mMpOpenedId is the last one the worker finished
+    std::atomic<int> mMpOpenedId{0};
+    bool mMpAtEnd = false;             // the queue ended (repeat off), or none of it plays
+    int  mMpBadRow = 0;                // tracks in a row that did not play
     float mMpOpenStartT = 0.0f;        // when the current open began (spinner delay + spin)
     bool mMpOpening = false;           // an OpenPlay was issued and audio has not started/failed yet.
                                        // Latch: set in mpPlayCurrent, cleared in musicTick once the
-                                       // player starts (isPlaying) or fails (openFailed). NOT mMpAdvancing:
-                                       // that is cleared the moment the open begins (ended() goes false),
-                                       // so it cannot track a slow network/HLS open.
+                                       // player starts or fails (mpOpenDone).
     // Shared rotating loading/buffering spinner (icon 114); used by music + video overlays.
     void drawLoadingSpinner(float ccx, float ccy, float sz, float alpha);
 
@@ -6062,16 +6072,15 @@ private:
     // a watchdog abort or a hang. The render thread enqueues a command (cheap) and a
     // dedicated worker executes the blocking op, so the render loop never stalls.
     enum class MpAudioCmd { Play, Pause, Stop, Seek, OpenPlay, Release };
-    struct MpAudioReq { MpAudioCmd cmd; double arg; std::string path; bool radio = false; };
+    struct MpAudioReq { MpAudioCmd cmd = MpAudioCmd::Play; double arg = 0.0; std::string path; bool radio = false; int id = 0; };
     std::mutex mMpAudioMutex;
     std::condition_variable mMpAudioCv;
     std::deque<MpAudioReq> mMpAudioQueue;
     bool mMpAudioStarted = false;
     void mpAudioCmd(MpAudioCmd cmd, double arg = 0.0, const std::string& path = std::string(), bool radio = false);
     void mpAudioWorker();
-    // True while an auto-advance OpenPlay is in flight. Since open() is async now,
-    // ended() stays true until the worker loads the next track; without this the
-    // per-frame auto-advance would fire repeatedly and skip tracks.
+    // True while an OpenPlay is in flight (mpAutoAdvance clears it): the sound is only between tracks,
+    // so the screen-off code keeps the device awake.
     bool mMpAdvancing = false;
     int  mMpVolLevel = 0;              // -4..+4 (web volLevel); maps to (lvl+4)/8 gain
     float mMpEnterT = 0.0f;            // player-presence fade 0..1 (bar fades in), smoothstep of mMpEnterRaw
@@ -6224,11 +6233,12 @@ private:
     int   mMpDelConfirmSel = 0;                  // 0 = Cancel (default), 1 = Delete
     float mMpDelConfirmAnim = 0.0f;              // open fade
     std::string mMpDelConfirmName;               // track title shown in the prompt
+    std::string mMpDelConfirmFile;               // its file: what Delete deletes
     void mpDelConfirmOpen();          // open the confirm for the current track
     void mpDelConfirmMove(int dir);   // toggle Delete / Cancel
     void mpDelConfirmSelect();        // act on the highlighted choice
     void mpDelConfirmCancel();        // dismiss without deleting
-    void mpDeleteCurrent();           // unlink the current track, drop it from the queue, advance
+    void mpDeleteFile(const std::string& f);   // delete a track, drop it from the queue, go on if it was playing
     void drawMpDelConfirm();          // render the confirm modal
 
     // ======================= Photo viewer (PS3 XMB port) =======================
@@ -6661,6 +6671,7 @@ private:
     float mCcPassXoff = 0.0f;
     int   mCcAppScroll = 0;                // first app row shown in the grid (vertical scroll)
     void   renderCcApps(bool st, bool dy); // the app-launcher grid page (icons + labels)
+    static bool ccHasAppsPage();          // page 1 is the app grid; without it the screen options
     void   renderCcSettings();             // the screen-options page (double-tap wake, idle timeout)
     void   ccOnSettingsTap(float px, float py);  // options-page hit-test (design space) -> toggle the prop
     void   renderCcPageDots();             // pagination dots (dashboard <-> apps <-> options) at the CC bottom edge
@@ -6887,13 +6898,13 @@ private:
 
     // Wi-Fi sub-screen state
     std::vector<WifiNetEntry> mWifiEntries;
-    int mWifiEntrySelected;
+    std::atomic<int> mWifiEntrySelected;
     int mWifiScrollTop;
     int64_t mWifiLastScanMs;
-    bool mWifiScanInProgress;       // scan thread is running
+    std::atomic<int> mWifiScanInProgress;   // the running scan's number, 0 = none
+    std::atomic<int> mWifiToggling{0};      // the radio switch under way, 0 = none
     bool mWifiListDirty;            // bg thread produced a fresh list; render should re-read
     std::mutex mWifiListMutex;
-    std::thread mWifiScanThread;
     std::string mWifiStatusMsg;
     int64_t mWifiStatusMsgUntilMs;
     // Pending new-network add: when the user picks an unsaved SSID we pop
@@ -6923,6 +6934,7 @@ private:
     std::atomic<int> mWifiAttemptGen{0};
     std::atomic<bool> mWifiAttemptFresh{false};   // a final outcome the input thread has not applied yet
     std::atomic<int64_t> mWifiAttemptStartMs{0};
+    std::mutex mWifiJoinMutex;   // an attempt's look at the generation and its join are one step
     std::mutex mWifiAttemptMutex;
     std::string mWifiAttemptSsid;
     int  mWifiAttemptSecurity = 0;
@@ -6935,9 +6947,9 @@ private:
     // copies it into the dialog body each frame while mPs3NetTestLive is set.
     bool mPs3NetTestLive = false;        // the open dialog is the live connection test
     std::atomic<bool> mPs3NetTestActive{false};
+    std::atomic<int> mPs3NetTestRun{0};  // the running test's number, 0 = none
     std::string mPs3NetTestBody;
     std::mutex mPs3NetTestMutex;
-    std::thread mPs3NetTestThread;
 
     // ---- Internet Connection Settings wizard (NanoMenuPS3Menu.cpp) -------------
     // 1:1 port of the web NETCONF wireless flow with a real cmd-wifi backend:
@@ -7015,15 +7027,13 @@ private:
 
     // Bluetooth sub-screen state
     std::vector<BtDevEntry> mBtEntries;
-    int mBtEntrySelected;
+    std::atomic<int> mBtEntrySelected;
     int mBtScrollTop;
     int64_t mBtLastScanMs;
-    bool mBtScanInProgress;
-    bool mBtDiscoveryInProgress;
+    std::atomic<int> mBtScanInProgress;        // the running one's number, 0 = none
+    std::atomic<int> mBtDiscoveryInProgress;
     bool mBtListDirty;
-    std::mutex mBtListMutex;
-    std::thread mBtScanThread;
-    std::thread mBtDiscoveryThread;
+    std::mutex mBtListMutex;                   // guards mBtEntries and the message
     std::string mBtStatusMsg;
 
     // Accessory Settings Bluetooth wizard (PS3 UI). Reuses the net-wizard
@@ -7043,7 +7053,12 @@ private:
     int  mBtWizInVariant = -1;                // inbound pairing variant (0 = classic PIN)
     std::string mBtWizInPasskey;              // inbound passkey to display for confirmation
     std::atomic<bool> mBtWizRadioOn{true};    // cached real radio state (dumpsys enabled:)
-    std::atomic<bool> mBtWizToggling{false};  // a radio enable/disable is settling
+    std::atomic<int>  mBtWizToggling{0};      // the radio switch that is settling, 0 = none
+    std::atomic<bool> mBtWizRefreshing{false}, mBtWizRefreshAgain{false};   // btWizRefreshBondedAsync
+    std::atomic<int>  mBtWizJob{0};           // the job mBtWizBusy and mBtWizOpOk are about
+    int  btWizJobBegin();
+    void btWizJobEnd(int job, bool ok);
+    bool btWizReadBonded(const std::string& addr);   // blocks; whether addr is paired
     std::atomic<int>  mBtWizBondedGen{0};     // bumped each time mBtWizBonded is replaced
     float mBtWizManageRefreshT = -999.0f;     // last live-refresh time while sitting on Manage
     void btWizToggleRadioAsync(bool on);      // enable/disable the radio + settle + refresh

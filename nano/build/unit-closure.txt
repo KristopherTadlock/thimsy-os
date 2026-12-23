@@ -98,6 +98,7 @@ NanoWriteBuffer_test	NanoWriteBuffer.cpp	-
 ShadeCompile_test	-	-
 NanoAtomicFile_test	-	-
 NanoLowMem_test	-	-
+NanoControlCenterRules_test	-	-
 NanoDockWake_test	-	-
 NanoEmuDefs_test	NanoJson.cpp NanoDiscs.cpp NanoEmuDefs.cpp	zlib.h
 NanoEsdeFiles_test	-	-
@@ -109,6 +110,7 @@ menu_a_clock_test	-	-
 menu_a_remap_test	-	-
 menu_a_sys_test	-	-
 NanoSvg_test	-	-
+NanoNetLists_test	-	-
 NanoOrientToken_test	NanoJson.cpp	-
 NanoOskText_test	-	-
 OverlayLayer_test	-	-

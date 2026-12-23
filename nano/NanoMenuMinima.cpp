@@ -6,8 +6,8 @@
  * rounded capsule pill with inverted (black) text, a small accent status pill top-right and an
  * accent button-hint bar along the bottom. Like the DSi theme, Minima rides the shared PS3 XMB
  * state machine (mPs3Cats / mPs3Stack / mNdsAtRoot and the nds* nav helpers) and only swaps the
- * home render, the top-level nav mapping and the nav SFX - every modal
- * (options, dialogs, pickers, OSK, media players) still reuses the existing chrome via the
+ * home render, the top-level nav mapping, the nav SFX and the look of the option panel, the dialogs and
+ * the info page - every other modal (pickers, OSK, media players) reuses the existing chrome via the
  * ndsInModal() delegation, so the whole menu tree works for free.
  *
  * Faithful NextUI proportions (authored at its unscaled 256-tall reference and scaled to the
@@ -134,8 +134,7 @@ float NanoMenu::minimaStatusPill(float rx, float ry, float rw, float rh, bool dr
     const float fsHint = (MIN_FONT_S * sc) / (float)FONT_CHAR_H;
     // Theme Settings > Battery Percentage: the charge as a number next to the battery icon (NextUI
     // Appearance "Show Battery Percent"). Shared with the DSi status bar; read live.
-    char bpv[PROPERTY_VALUE_MAX] = {}; property_get("persist.gammaos.nano.battpct", bpv, "0");
-    const bool minBattPct = (bpv[0] == '1' || bpv[0] == 't' || bpv[0] == 'o');
+    const bool minBattPct = property_get_bool("persist.gammaos.nano.battpct", false);
     int wl, wb, bl;
     { std::lock_guard<std::mutex> lk(mNetStateMutex); wl = mWifiLevel; wb = mWifiBars; bl = mBtLevel; }
     char clockbuf[24] = {};
@@ -261,8 +260,7 @@ void NanoMenu::renderMinimaList(float rx, float ry, float rw, float rh) {
     const float fsHint  = (MIN_FONT_S * sc) / (float)FONT_CHAR_H;
     // Theme Settings > Long Names: 1 = keep the font size and scroll the focused name / clip the rest
     // (default), 0 = shrink a too-long name to fit. Read live so a chooser change applies at once.
-    char nsv[PROPERTY_VALUE_MAX] = {}; property_get("persist.gammaos.nano.minima.namescroll", nsv, "1");
-    const bool minNameScroll = (nsv[0] == '1' || nsv[0] == 't' || nsv[0] == 'o');
+    const bool minNameScroll = property_get_bool("persist.gammaos.nano.minima.namescroll", true);
 
     // ---- resolve the current level's rows (categories at root, else the category/submenu items) ----
     // vals holds the inline right-aligned value for value-bearing rows (else empty). Only the
@@ -416,10 +414,11 @@ void NanoMenu::renderMinimaList(float rx, float ry, float rw, float rh) {
         float rowY = listTop + ((float)i - mMinimaScroll) * listRowH;
         if (rowY + listRowH < listTop - 1.0f || rowY > listBottom + 1.0f) continue;   // clip to the list band
         if (touchList)
-            mTouch.tap(TouchRect{lx, rowY, rx + rw - pad - lx, listRowH}.clippedTo(listBox), [this, touchDepth, i]() {
+            mTouch.tap(TouchRect{lx, rowY, rx + rw - pad - lx, listRowH}.clippedTo(listBox), [this, touchDepth, i, key = minimaRowKey(i)]() {
+                // The same row still: a rescan can rebuild the list under the finger.
                 int* s = nullptr;
                 const int cnt = minimaListLevel(&s);
-                if (!s || ndsNavDepth() != touchDepth || ndsInModal() || i >= cnt) return;
+                if (!s || ndsNavDepth() != touchDepth || ndsInModal() || i >= cnt || minimaRowKey(i) != key) return;
                 *s = i;
                 mDisplayDirty = true;
                 ndsNavSelect(true);
@@ -497,7 +496,8 @@ void NanoMenu::renderMinimaList(float rx, float ry, float rw, float rh) {
         const float maxPillW = pillRightLimit - lx;
         const float maxTextW = maxPillW - btnPad * 2.0f - (isCkSel ? ckShiftW : 0.0f);
         const float ty = pillY + (pillH - MIN_FONT * sc * lfg) * 0.5f;
-        if (sel != mMinimaMarqueeSel) { mMinimaMarqueeSel = sel; mMinimaMarquee = 0.0f; mMinimaMarqueeStart = (int64_t)uptimeMillis(); }
+        const size_t rowKey = minimaRowKey(si);
+        if (rowKey != mMinimaMarqueeKey) { mMinimaMarqueeKey = rowKey; mMinimaMarquee = 0.0f; mMinimaMarqueeStart = (int64_t)uptimeMillis(); }
         if (!val.empty()) {
             // value-bearing selected row: full-width capsule, label left + value right (both black)
             drawRoundedRect(lx, pillY, maxPillW, pillH, pillH * 0.5f, 1.0f, 1.0f, 1.0f, 1.0f);
@@ -733,7 +733,7 @@ void NanoMenu::renderMinimaSecondary(float rx, float ry, float rw, float rh) {
     // so the enable state is visible on the bottom screen too.
     if (selItem && (selItem->kind == PS3_GS_SYSTEM_ROW || selItem->kind == PS3_GS_FIELD
                     || selItem->kind == PS3_CATORDER_ROW || selItem->kind == PS3_ITEMHIDE_ROW
-                    || selItem->kind == PS3_ST_ROW)
+                    || selItem->kind == PS3_ST_ROW || ps3FolderRowKind(selItem->kind))
         && !selItem->value.empty()) {
         float fsV = (18.0f * sc) / (float)FONT_CHAR_H;
         const char* val = trDyn(selItem->value.c_str());
@@ -815,9 +815,10 @@ void NanoMenu::renderMinimaSidePanel(float rx, float ry, float rw, float rh) {
 
     if (slider) {
         float mn = mPs3DlgSldMin, mx = mPs3DlgSldMax, v = mPs3DlgSldVal;
-        float t = (mx > mn) ? (v - mn) / (mx - mn) : 0.0f; if (t < 0.0f) t = 0.0f; if (t > 1.0f) t = 1.0f;
+        float t = (mx > mn) ? (v * 0.5f - mn * 0.5f) / (mx * 0.5f - mn * 0.5f) : 0.0f; if (t < 0.0f) t = 0.0f; if (t > 1.0f) t = 1.0f;
         char buf[32];
-        if (mPs3DlgSldScale <= 0) snprintf(buf, sizeof(buf), "%d", (int)lroundf(v));
+        // A custom shader names its own range, any float; whole numbers stay whole ones here and below.
+        if (mPs3DlgSldScale <= 0) snprintf(buf, sizeof(buf), "%d", (int)lroundf(fmaxf(-1e9f, fminf(1e9f, v))));
         else snprintf(buf, sizeof(buf), "%.*f", mPs3DlgSldScale, v);
         float fsV = (34.0f * sc) / (float)FONT_CHAR_H, tw = measureText(buf, fsV);
         drawText(buf, px + panelW * 0.5f - tw * 0.5f, ry + rh * 0.38f, fsV, 1.0f, 1.0f, 1.0f, ap);
@@ -831,7 +832,7 @@ void NanoMenu::renderMinimaSidePanel(float rx, float ry, float rw, float rh) {
         const float range = mx - mn, pxPerStep = (range > 0.0f && mPs3DlgSldStep > 0.0f) ? bw * mPs3DlgSldStep / range : 0.0f;
         if (touchPanel && pxPerStep > 0.0f) {
             const TouchRect band{px, by - 22.0f * sc, panelW, 52.0f * sc};
-            const int k = (int)ceilf(3.0f / pxPerStep);   // keep the pitch at 3 px or more
+            const int k = (int)fminf(1e6f, ceilf(3.0f / pxPerStep));   // keep the pitch at 3 px or more
             mTouch.scroll(band, TouchZones::kAcross, pxPerStep * (float)k,
                           [this, k](int dir) { return mTouch.tracking() && minimaSliderStep(-dir * k); });
             mTouch.tap({band.x, band.y, thumbX - band.x, band.h}, [this]() { minimaSliderStep(-1); });
@@ -1064,6 +1065,20 @@ int NanoMenu::minimaListLevel(int** sel) {
     if (!mPs3Stack.empty()) { *sel = &mPs3Stack.back().sel; return (int)mPs3Stack.back().items.size(); }
     if (mPs3CatIdx >= 0 && mPs3CatIdx < (int)mPs3Cats.size()) { *sel = &mPs3ItemIdx; return (int)mPs3Cats[mPs3CatIdx].items.size(); }
     return 0;
+}
+
+// Which row this is: its place and what it stands for, so another level's row at the same place, or a
+// rebuilt list's, is a different one.
+size_t NanoMenu::minimaRowKey(int i) const {
+    const std::hash<std::string> h;
+    size_t key = (size_t)i * 1000003u + 1u;   // never 0 for the first row: 0 is no row
+    if (mNdsAtRoot) return i >= 0 && i < (int)mPs3Cats.size() ? key ^ h(mPs3Cats[i].name) : 0;
+    const std::vector<Ps3Item>* items = !mPs3Stack.empty() ? &mPs3Stack.back().items
+            : mPs3CatIdx >= 0 && mPs3CatIdx < (int)mPs3Cats.size() ? &mPs3Cats[mPs3CatIdx].items : nullptr;
+    if (!items || i < 0 || i >= (int)items->size()) return 0;
+    const Ps3Item& it = (*items)[i];
+    key = (key ^ h(it.label)) * 31u + (size_t)it.kind;
+    return key * 31u + h(it.payloadStr);
 }
 
 // The option panel shows the open submenu's rows rather than its own.
@@ -1354,6 +1369,7 @@ void NanoMenu::minimaAppGridReveal() {
 
 void NanoMenu::minimaAppGridMove(int dx, int dy) {
     if (!minimaAppGridActive()) return;
+    minimaAppGridSync();   // a press can come before the first frame of a list just opened
     mTouch.stopFling();
     const int n = (int)mAppGridIdx.size(), cols = std::max(1, mAppGridCols);
     int& sel = mPs3Stack.back().sel;
@@ -1393,6 +1409,7 @@ void NanoMenu::minimaAppGridMove(int dx, int dy) {
 
 void NanoMenu::minimaAppGridPage(int dir) {
     if (!minimaAppGridActive()) return;
+    minimaAppGridSync();
     const int n = (int)mAppGridIdx.size(), cols = std::max(1, mAppGridCols), vis = std::max(1, mAppGridRows);
     if (n <= 0) return;
     if (mAppGridOnSearch || minimaAppGridPos() < 0) { if (dir > 0) minimaAppGridMove(0, 1); return; }
@@ -1580,7 +1597,11 @@ void NanoMenu::renderMinimaAppGrid(float rx, float ry, float rw, float rh) {
     auto fitLabel = [&](int ii) {
         std::string& l1 = mAppGridLbl[(size_t)ii * 2];
         std::string& l2 = mAppGridLbl[(size_t)ii * 2 + 1];
-        const std::string& str = lvl.items[ii].label;
+        // An app can call itself anything: 256 bytes are more than two lines hold, and each cut is measured.
+        const std::string& whole = lvl.items[ii].label;
+        size_t keep = std::min(whole.size(), (size_t)256);
+        if (keep < whole.size()) while (keep > 0 && ((unsigned char)whole[keep] & 0xC0) == 0x80) keep--;
+        const std::string str = whole.substr(0, keep);
         l2.clear();
         if (!twoLines || measureText(str.c_str(), fsLbl) <= lblMaxW) {
             l1 = ellipsize(str);
@@ -1628,7 +1649,8 @@ void NanoMenu::renderMinimaAppGrid(float rx, float ry, float rw, float rh) {
             const float ly = iy + iconSz + tGap + (lineH - lblPx * lfg) * 0.5f;
             if (focused && nLines == 1 && mAppGridLbl[(size_t)ii * 2] != it.label) {
                 // A focused name too long for its tile marquee-scrolls like a long list row (pause, then loop).
-                if (lvl.sel != mMinimaMarqueeSel) { mMinimaMarqueeSel = lvl.sel; mMinimaMarquee = 0.0f; mMinimaMarqueeStart = (int64_t)uptimeMillis(); }
+                const size_t rowKey = minimaRowKey(lvl.sel);
+                if (rowKey != mMinimaMarqueeKey) { mMinimaMarqueeKey = rowKey; mMinimaMarquee = 0.0f; mMinimaMarqueeStart = (int64_t)uptimeMillis(); }
                 const float gap = 30.0f * sc, loopW = measureText(it.label.c_str(), fsLbl) + gap;
                 if ((int64_t)uptimeMillis() - mMinimaMarqueeStart > 700) {
                     mMinimaMarquee += 2.0f * sc * fmaxf(0.0f, fminf(3.0f, mFrameDt * 60.0f));

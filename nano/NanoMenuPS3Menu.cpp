@@ -17497,7 +17497,8 @@ void NanoMenu::wizStartNetWork(int id) {
                 bool custom = (mPs3WizIpMode == "Manual") || (mPs3WizDnsMode == "Manual")
                            || (mPs3WizMtuMode == "Manual") || (mPs3WizProxyMode == "Use");
                 if (custom) connectWithWizardSettings();
-                else addAndConnectWifi(mPs3WizSsid, mPs3WizSecTok, mPs3WizKey, false, true);
+                // A changed password goes in even while the network is joined with the old one.
+                else addAndConnectWifi(mPs3WizSsid, mPs3WizSecTok, mPs3WizKey, mPs3WizChangePwOnly, true);
             }
         }
     }

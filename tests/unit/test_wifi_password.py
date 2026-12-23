@@ -158,7 +158,7 @@ class WifiPassword(util.TestCase):
         self.assertIn("mPs3WizStack.pop_back();", retry)                           # Back must not resend the wrong key
         self.assertIn("wizEnter(WS_SAVE, 0);", retry)
         start = body(ps3, "void NanoMenu::wizStartNetWork(")
-        self.assertIn("addAndConnectWifi(mPs3WizSsid, mPs3WizSecTok, mPs3WizKey, false, true);", start)
+        self.assertIn("addAndConnectWifi(mPs3WizSsid, mPs3WizSecTok, mPs3WizKey, mPs3WizChangePwOnly, true);", start)
         self.assertIn("connectToSavedWifi(mPs3WizSavedNetId, true);", start)
         self.assertIn("if (id == WS_SAVE) wifiAttemptBegin(mPs3WizSsid, mPs3WizSecTok, true);", ps3)
 

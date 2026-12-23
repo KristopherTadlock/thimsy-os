@@ -47,6 +47,7 @@
 #include "NanoMenu.h"
 #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
 #include "NanoMenuShaders.h"
+#include "NanoNetLists.h"  // the bridge's Wi-Fi and Bluetooth lists
 #include "NanoPlatform.h"
 #include "NanoSysInfo.h"   // System Information's System Software lines
 #include "platform/seams/DeviceInfo.h"   // System Information's system lines and storage places
@@ -100,8 +101,9 @@ std::string runCmdUnlocked(const std::string& cmdline, int timeoutSecs) {
     full = "timeout " + std::to_string(timeoutSecs) + " " + full;
     FILE* f = popen(full.c_str(), "r");
     if (!f) {
-        ALOGE("NanoMenu runCmd popen failed for '%s': %s",
-              full.c_str(), strerror(errno));
+        // Up to the first quote only: a Wi-Fi password comes after it.
+        ALOGE("NanoMenu runCmd popen failed for %s: %s",
+              full.substr(0, full.find('\'')).c_str(), strerror(errno));
         return result;
     }
     char buf[4096];
@@ -290,6 +292,13 @@ std::vector<NanoMenu::BtDevEntry> toMenu(std::vector<nanoplat::BtDevEntry> in) {
 
 } // anonymous namespace
 
+// A number of its own for each background run (a scan, a test, a pairing): the run whose number is no
+// longer the current one ends by itself. Never 0, which means none.
+static int nextRun() {
+    static std::atomic<int> last{0};
+    return ++last;
+}
+
 // ---------------------------------------------------------------------------
 // Settings column lifecycle
 // ---------------------------------------------------------------------------
@@ -335,10 +344,7 @@ void NanoMenu::openWifiScreen() {
 void NanoMenu::closeWifiScreen() {
     mWifiManageActive = false;
     mWifiRepromptPending.store(false, std::memory_order_relaxed);
-    if (mWifiScanThread.joinable()) {
-        mWifiScanInProgress = false;
-        mWifiScanThread.detach();
-    }
+    mWifiScanInProgress = 0;   // the scan ends by itself
     if (!mSettingsNavStack.empty()) {
         mMenuState = MENU_SETTINGS;
     } else {
@@ -347,128 +353,91 @@ void NanoMenu::closeWifiScreen() {
     mDisplayDirty = true;
 }
 
+// A file NanoNetBridge writes, whole.
+static std::string readBridgeFile(const char* path) {
+    std::string buf;
+    const int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return buf;
+    char tmp[4096];
+    ssize_t n;
+    while ((n = read(fd, tmp, sizeof(tmp))) > 0 || (n < 0 && errno == EINTR)) {
+        if (n > 0) buf.append(tmp, (size_t)n);
+        if (buf.size() > 256 * 1024) break;
+    }
+    close(fd);
+    return buf;
+}
+
+// Shows a new list: the on/off row, then the networks. The cursor stays on its network.
+void NanoMenu::publishWifiList(bool radioOn, std::vector<WifiNetEntry> body) {
+    std::vector<WifiNetEntry> list;
+    list.reserve(body.size() + 1);
+    // Prepend a synthetic toggle row: renderWifiScreen / handleWifiScreenSelect
+    // detect it via bssid.
+    WifiNetEntry toggle{};
+    toggle.ssid = std::string(trDyn("Wi-Fi")) + ": " + (radioOn ? trDyn("On") : trDyn("Off"));
+    toggle.bssid = "__TOGGLE__";
+    toggle.rssi = -127;
+    toggle.security = 0;
+    toggle.savedNetId = radioOn ? -3 : -4; // both negative so it can't match a real id
+    toggle.connected = false;
+    list.push_back(std::move(toggle));
+    for (auto& e : body) list.push_back(std::move(e));
+    {
+        std::lock_guard<std::mutex> lk(mWifiListMutex);
+        int sel = mWifiEntrySelected;
+        if (sel > 0 && sel < (int)mWifiEntries.size()) {
+            for (int i = 1; i < (int)list.size(); i++)
+                if (list[i].ssid == mWifiEntries[sel].ssid) { sel = i; break; }
+        }
+        mWifiEntrySelected = std::max(0, std::min(sel, (int)list.size() - 1));
+        mWifiEntries.swap(list);
+        mWifiListDirty = true;
+    }
+    // Force the render pipeline to pick up the fresh list. Without this
+    // the Wi-Fi screen keeps drawing stale entries (old "(Connected)"
+    // marker, missing toggle-row state flip, etc.) until the next input
+    // event happens to set mDisplayDirty.
+    mDisplayDirty = true;
+}
+
 void NanoMenu::refreshWifiList() {
+    // Cache the authoritative radio state for the net wizard's WS_APLIST empty-state
+    // (which shows "Wi-Fi is off. Press <btn> to turn it on." and enables it on A/X).
+    // refreshWifiList runs on a worker (it shells out), so this is off the render
+    // thread; the painters + wizConfirm/wizRescan only read mWifiRadioOn under the mutex.
+    // Re-synced on every scan/rescan/toggle, so it also catches a radio turned off
+    // mid-wizard. Not while a switch is under way: the radio has yet to follow it.
+    auto radioRead = [this](bool on) {
+        if (mWifiToggling) return;
+        std::lock_guard<std::mutex> lk(mNetStateMutex);
+        mWifiRadioOn = on;
+    };
     // Bridge path: NanoNetBridge (system_server) publishes the merged saved+scan list to
     // /data/system/nano_wifi_list.txt, so read it directly - no `cmd wifi` fork, no
     // free-form text parse. Falls through to the shell path when the bridge is absent
     // (full boot / not yet published) or disabled via persist.gammaos.net_bridge.
     if (property_get_bool("persist.gammaos.net_bridge", true)
             && property_get_int32("sys.gammaos.nano.wifi_generation", 0) > 0) {
-        int fd = open("/data/system/nano_wifi_list.txt", O_RDONLY | O_CLOEXEC);
-        if (fd >= 0) {
-            std::string buf;
-            char tmp[4096];
-            ssize_t n;
-            while ((n = read(fd, tmp, sizeof(tmp))) > 0) buf.append(tmp, (size_t)n);
-            close(fd);
-            bool haveRadio = false, radioOn = false;
-            std::vector<NanoMenu::WifiNetEntry> body;
-            size_t p = 0;
-            while (p < buf.size()) {
-                size_t eol = buf.find('\n', p);
-                if (eol == std::string::npos) eol = buf.size();
-                std::string line = buf.substr(p, eol - p);
-                p = eol + 1;
-                if (line.empty()) continue;
-                if (line[0] == '#') {
-                    if (line.rfind("#radio=", 0) == 0) {
-                        radioOn = (line.substr(7) == "1");
-                        haveRadio = true;
-                    }
-                    continue;
-                }
-                // ssid|bssid|rssi|security|savedNetId|connected
-                std::string fld[6];
-                size_t q = 0;
-                for (int fi = 0; fi < 6; fi++) {
-                    size_t bar = line.find('|', q);
-                    if (fi == 5 || bar == std::string::npos) { fld[fi] = line.substr(q); break; }
-                    fld[fi] = line.substr(q, bar - q);
-                    q = bar + 1;
-                }
-                NanoMenu::WifiNetEntry e{};
-                e.ssid = fld[0];
-                e.bssid = fld[1];
-                e.rssi = atoi(fld[2].c_str());
-                e.security = atoi(fld[3].c_str());
-                e.savedNetId = atoi(fld[4].c_str());
-                e.connected = (atoi(fld[5].c_str()) != 0);
-                body.push_back(std::move(e));
-            }
-            if (haveRadio) {
-                std::vector<NanoMenu::WifiNetEntry> merged;
-                NanoMenu::WifiNetEntry toggle{};
-                toggle.ssid = std::string(trDyn("Wi-Fi")) + ": "
-                            + (radioOn ? trDyn("On") : trDyn("Off"));
-                toggle.bssid = "__TOGGLE__";
-                toggle.rssi = -127;
-                toggle.security = 0;
-                toggle.savedNetId = radioOn ? -3 : -4;
-                toggle.connected = false;
-                merged.push_back(std::move(toggle));
-                for (auto& e : body) merged.push_back(std::move(e));
-                {
-                    std::lock_guard<std::mutex> lk(mWifiListMutex);
-                    mWifiEntries.swap(merged);
-                    mWifiListDirty = true;
-                }
-                if (mWifiEntrySelected >= (int)mWifiEntries.size()) {
-                    mWifiEntrySelected = mWifiEntries.empty() ? 0
-                                       : (int)mWifiEntries.size() - 1;
-                }
-                if (mWifiEntrySelected < 0) mWifiEntrySelected = 0;
-                mDisplayDirty = true;
-                return;
-            }
+        auto l = nanonet::parseWifi<WifiNetEntry>(readBridgeFile("/data/system/nano_wifi_list.txt"));
+        if (l.haveRadio) {
+            radioRead(l.radioOn);
+            if (!l.radioOn) l.rows.clear();   // as below: a radio that is off has no networks
+            publishWifiList(l.radioOn, std::move(l.rows));
+            return;
         }
     }
 
     const nanoplat::Network::WifiRadio radio = nanoplat::get().net->wifiListRadio();
-    bool radioOn = radio.on;
-    // Cache the authoritative radio state for the net wizard's WS_APLIST empty-state
-    // (which shows "Wi-Fi is off. Press <btn> to turn it on." and enables it on A/X).
-    // refreshWifiList runs on the scan worker (it shells out), so this is off the render
-    // thread; the painters + wizConfirm/wizRescan only read mWifiRadioOn under the mutex.
-    // Re-synced on every scan/rescan/toggle, so it also catches a radio turned off
-    // mid-wizard.
-    { std::lock_guard<std::mutex> lk(mNetStateMutex); mWifiRadioOn = radioOn; }
-    std::vector<NanoMenu::WifiNetEntry> merged;
-    // Prepend a synthetic toggle row. Sentinel: savedNetId == kWifiToggleSentinel,
-    // bssid == "__TOGGLE__". renderWifiScreen / handleWifiScreenSelect
-    // detect it via bssid.
-    {
-        NanoMenu::WifiNetEntry toggle{};
-        toggle.ssid = std::string(trDyn("Wi-Fi")) + ": " + (radioOn ? trDyn("On") : trDyn("Off"));
-        toggle.bssid = "__TOGGLE__";
-        toggle.rssi = -127;
-        toggle.security = 0;
-        toggle.savedNetId = radioOn ? -3 : -4; // both negative so it can't match a real id
-        toggle.connected = false;
-        merged.push_back(std::move(toggle));
-    }
-    if (radioOn) {
+    radioRead(radio.on);
+    std::vector<NanoMenu::WifiNetEntry> body;
+    if (radio.on) {
         nanoplat::Network::WifiLists lists = nanoplat::get().net->wifiLists();
         auto saved = toMenu(std::move(lists.saved));
         auto scanned = toMenu(std::move(lists.scanned));
-        std::string connSsid = radio.connectedSsid;
-        auto body = mergeWifiLists(std::move(saved), std::move(scanned), connSsid);
-        for (auto& e : body) merged.push_back(std::move(e));
+        body = mergeWifiLists(std::move(saved), std::move(scanned), radio.connectedSsid);
     }
-    {
-        std::lock_guard<std::mutex> lk(mWifiListMutex);
-        mWifiEntries.swap(merged);
-        mWifiListDirty = true;
-    }
-    if (mWifiEntrySelected >= (int)mWifiEntries.size()) {
-        mWifiEntrySelected = mWifiEntries.empty() ? 0
-                           : (int)mWifiEntries.size() - 1;
-    }
-    if (mWifiEntrySelected < 0) mWifiEntrySelected = 0;
-    // Force the render pipeline to pick up the fresh list. Without this
-    // the Wi-Fi screen keeps drawing stale entries (old "(Connected)"
-    // marker, missing toggle-row state flip, etc.) until the next input
-    // event happens to set mDisplayDirty.
-    mDisplayDirty = true;
+    publishWifiList(radio.on, std::move(body));
 }
 
 int NanoMenu::wifiRealApCount() {
@@ -478,7 +447,11 @@ int NanoMenu::wifiRealApCount() {
     return n;
 }
 
-void NanoMenu::wifiScanThreadFunc() {
+void NanoMenu::wifiScanThreadFunc(int run) {
+    auto going = [this, run]() { return mWifiScanInProgress == run; };
+    // A radio being switched on is waited for: a scan asked of it now finds nothing, and on
+    // Android it would replace the unread command that switches it on.
+    while (mWifiToggling && going()) usleep(100 * 1000);
     // Show the saved/last-known list immediately so the UI doesn't
     // look empty during the scan window.
     refreshWifiList();
@@ -486,10 +459,10 @@ void NanoMenu::wifiScanThreadFunc() {
     // to land before re-reading the list (from the bridge when it is live).
     nanoplat::get().net->startWifiScan();
     // 3 second sleep so the radio has time to produce a fresh scan.
-    for (int i = 0; i < 30 && mWifiScanInProgress; i++) {
+    for (int i = 0; i < 30 && going(); i++) {
         usleep(100 * 1000);
     }
-    if (mWifiScanInProgress) refreshWifiList();
+    if (going()) refreshWifiList();
 
     // First-boot resilience. On a fresh wipe the Wi-Fi firmware/driver takes far
     // longer than one scan window to return results (the first boot is saturated by
@@ -503,26 +476,26 @@ void NanoMenu::wifiScanThreadFunc() {
     // no-op. Device-verified: the driver becomes ready on the SAME boot (no reboot),
     // just several tens of seconds in. The list populates live while the user is on the
     // AP list because it reads mWifiEntries, which each pass refreshes.
-    for (int pass = 0; pass < 30 && mWifiScanInProgress && wifiRealApCount() == 0; pass++) {
+    for (int pass = 0; pass < 30 && going() && wifiRealApCount() == 0; pass++) {
         if ((pass % 5) == 0) nanoplat::get().net->startWifiScan();   // ~every 15s
-        for (int i = 0; i < 30 && mWifiScanInProgress; i++) {
+        for (int i = 0; i < 30 && going(); i++) {
             usleep(100 * 1000);                                     // ~3s dwell per pass
         }
-        if (mWifiScanInProgress) refreshWifiList();
+        if (going()) refreshWifiList();
     }
-    mWifiScanInProgress = false;
+    int mine = run;
+    mWifiScanInProgress.compare_exchange_strong(mine, 0);
     mWifiLastScanMs = std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
 void NanoMenu::startWifiScanAsync() {
-    if (mWifiScanInProgress) return;
-    if (mWifiScanThread.joinable()) mWifiScanThread.detach();
-    mWifiScanInProgress = true;
-    mWifiStatusMsg = trDyn("Scanning...");
-    mWifiStatusMsgUntilMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now().time_since_epoch()).count() + 4000;
-    mWifiScanThread = std::thread([this]() { wifiScanThreadFunc(); });
+    // Called from the menu, the network poll and the connect workers, so the message on screen is not
+    // touched here: the Wi-Fi screen says "Scanning..." by itself when there is no other one.
+    int idle = 0;
+    const int run = nextRun();
+    if (!mWifiScanInProgress.compare_exchange_strong(idle, run)) return;
+    std::thread([this, run]() { wifiScanThreadFunc(run); }).detach();
 }
 
 void NanoMenu::connectToSavedWifi(int savedNetId, bool wizard) {
@@ -560,7 +533,12 @@ void NanoMenu::connectToSavedWifi(int savedNetId, bool wizard) {
             std::lock_guard<std::mutex> lk(mWifiAttemptMutex);
             if (mWifiAttemptGen.load() == gen) { mWifiAttemptSsid = ssid; mWifiAttemptSecurity = security; }
         }
-        bool ok = nanoplat::get().net->connectSavedWifi(savedNetId);
+        bool ok;
+        {
+            std::lock_guard<std::mutex> joining(mWifiJoinMutex);
+            if (mWifiAttemptGen.load() != gen) return;   // a newer attempt began: its network counts
+            ok = nanoplat::get().net->connectSavedWifi(savedNetId);
+        }
         // Stop showing "Connecting..." the moment the helper returns.
         // Without this the HUD ran out the full 35s budget regardless
         // of how fast the real switch landed, so the UI looked frozen
@@ -612,7 +590,10 @@ void NanoMenu::addAndConnectWifi(const std::string& ssid, int security,
         const bool wasSaved = wifiSavedNow(ssid);
         // The platform saves the network and starts the connect (Network::joinWifi; it leaves a
         // working link to this network alone unless force, an explicit "Change Password").
+        std::unique_lock<std::mutex> joining(mWifiJoinMutex);
+        if (mWifiAttemptGen.load() != gen) return;   // a newer attempt began: its network counts
         const bool cmdFailed = nanoplat::get().net->joinWifi(ssid, security, password, force);
+        joining.unlock();
         // Verify the association instead of firing a scan right away. A scan kicked
         // while the supplicant is still associating can abort the association on a
         // flaky driver - exactly the first-boot setup-wizard window - which left the
@@ -668,7 +649,14 @@ void NanoMenu::connectWithWizardSettings() {
     std::thread([this, ssid, security, key, ip, gen]() {
         const bool wasSaved = wifiSavedNow(ssid);   // review50: as addAndConnectWifi
         // static-IP apply + associate + DHCP (the firmware's command has its 30 s limit)
-        (void)nanoseam::wificonfig::joinWifiWithConfig(ssid, security, key, ip);
+        std::unique_lock<std::mutex> joining(mWifiJoinMutex);
+        if (mWifiAttemptGen.load() != gen) return;   // a newer attempt began: its network counts
+        const bool taken = nanoseam::wificonfig::joinWifiWithConfig(ssid, security, key, ip);
+        joining.unlock();
+        if (!taken) {   // the settings were refused, whatever network is joined now
+            wifiAttemptPublish(gen, false, nanowifi::Fail::Unknown, false);
+            return;
+        }
         wifiAwaitOutcome(gen, ssid, security, false, nullptr, true, wasSaved);
         startWifiScanAsync();
     }).detach();
@@ -676,9 +664,19 @@ void NanoMenu::connectWithWizardSettings() {
 
 void NanoMenu::forgetWifiNetwork(int savedNetId) {
     if (savedNetId < 0) { startWifiScanAsync(); return; }
-    nanoplat::get().actions->forgetWifiNetwork(savedNetId);
-    // Refresh on the scan thread so we don't block the caller.
-    startWifiScanAsync();
+    // A connect to it still under way would save it again.
+    std::string ssid;
+    {
+        std::lock_guard<std::mutex> lk(mWifiListMutex);
+        for (const auto& e : mWifiEntries) if (e.savedNetId == savedNetId) { ssid = e.ssid; break; }
+    }
+    if (!ssid.empty()) wifiAttemptCancel(ssid);
+    // On a worker: on Android it waits for a connect that is under way, up to 30 s.
+    std::thread([this, savedNetId]() {
+        nanoplat::get().actions->forgetWifiNetwork(savedNetId);
+        refreshWifiList();
+        startWifiScanAsync();
+    }).detach();
 }
 
 bool NanoMenu::wifiRadioEnabled() {
@@ -686,21 +684,37 @@ bool NanoMenu::wifiRadioEnabled() {
 }
 
 void NanoMenu::toggleWifiRadio(bool on) {
-    nanoplat::get().actions->setWifiEnabled(on);
+    if (!on) wifiAttemptCancel(std::string());   // a connect under way must not go on
     { std::lock_guard<std::mutex> lk(mNetStateMutex); mWifiRadioOn = on; }
     mWifiStatusMsg = trDyn(on ? "Enabling Wi-Fi..." : "Disabling Wi-Fi...");
     mWifiStatusMsgUntilMs = std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now().time_since_epoch()).count() + 2000;
+    // On a worker (the platform may take seconds), one switch after another, the last one counting,
+    // until the radio has followed. A scan waits for it (wifiScanThreadFunc).
+    const int turn = nextRun();
+    mWifiToggling = turn;
+    std::thread([this, on, turn]() {
+        static std::mutex order;
+        std::lock_guard<std::mutex> lk(order);
+        if (mWifiToggling != turn) return;   // switched again meanwhile
+        nanoplat::get().actions->setWifiEnabled(on);
+        for (int i = 0; i < 20 && mWifiToggling == turn && nanoplat::get().net->wifiListRadio().on != on; i++)
+            usleep(250 * 1000);
+        int mine = turn;
+        if (mWifiToggling.compare_exchange_strong(mine, 0) && !on) refreshWifiList();
+    }).detach();
     if (on) startWifiScanAsync();
 }
 
 void NanoMenu::handleWifiScreenUp() {
+    std::lock_guard<std::mutex> lk(mWifiListMutex);
     if (mWifiEntries.empty()) return;
     if (mWifiEntrySelected > 0) mWifiEntrySelected--;
     mDisplayDirty = true;
 }
 
 void NanoMenu::handleWifiScreenDown() {
+    std::lock_guard<std::mutex> lk(mWifiListMutex);
     if (mWifiEntries.empty()) return;
     if (mWifiEntrySelected + 1 < (int)mWifiEntries.size()) mWifiEntrySelected++;
     mDisplayDirty = true;
@@ -838,9 +852,19 @@ void NanoMenu::wifiAttemptPublish(int gen, bool connected, nanowifi::Fail fail, 
         mWifiAttemptFail = fail;
         mWifiAttemptForgotten = forgotten;
         mWifiAttemptState.store(connected ? WAS_CONNECTED : WAS_FAILED);
+        mWifiAttemptFresh.store(true);
     }
-    mWifiAttemptFresh.store(true);
     mDisplayDirty = true;
+}
+
+// Ends the attempt under way when it is for this network ("": whichever it is), without a word: its
+// worker joins nothing any more.
+void NanoMenu::wifiAttemptCancel(const std::string& ssid) {
+    std::lock_guard<std::mutex> lk(mWifiAttemptMutex);
+    if (mWifiAttemptState.load() != WAS_PENDING || (!ssid.empty() && ssid != mWifiAttemptSsid)) return;
+    mWifiAttemptGen.store(mWifiAttemptGen.load() + 1);
+    mWifiAttemptFail = nanowifi::Fail::Unknown;
+    mWifiAttemptState.store(WAS_FAILED);
 }
 
 // The Wi-Fi list takes a finished attempt's outcome here, on the input thread (the worker never
@@ -909,7 +933,7 @@ void NanoMenu::wifiAwaitOutcome(int gen, const std::string& ssid, int /*security
         const int64_t elapsed = wifiSteadyMs() - mWifiAttemptStartMs.load();
         nanowifi::Observation o;
         o.connectCmdFailed = connectCmdFailed;
-        o.connected = nanoplat::get().net->wifiListRadio().connectedSsid == ssid;
+        o.connected = !ssid.empty() && nanoplat::get().net->wifiListRadio().connectedSsid == ssid;
         // review50: the platform reads its record without the shared helper lock
         // (Network::wifiNetState): a read that the render path's helper calls must not wait behind.
         if (!o.connected) o.block = nanoplat::get().net->wifiNetState(ssid);
@@ -954,6 +978,7 @@ void NanoMenu::wifiAwaitOutcome(int gen, const std::string& ssid, int /*security
         }
         if (!retried && elapsed >= 12000) {   // a silent no-association: one more try
             retried = true;
+            std::lock_guard<std::mutex> joining(mWifiJoinMutex);   // no newer attempt joins in between
             if (mWifiAttemptGen.load() != gen) return;   // never re-add an old key over a newer attempt's
             (*retry)();
         }
@@ -1339,28 +1364,34 @@ std::string NanoMenu::buildSysInfoBody() {
     return body;
 }
 
+// The test ends by itself at its next step: a look at the link can take seconds, which the menu must
+// not wait for.
 void NanoMenu::stopNetTest() {
+    std::lock_guard<std::mutex> lk(mPs3NetTestMutex);
+    mPs3NetTestRun = 0;
     mPs3NetTestActive = false;
-    if (mPs3NetTestThread.joinable()) mPs3NetTestThread.join();
 }
 
 void NanoMenu::startNetTest() {
-    stopNetTest();
+    const int run = nextRun();
     {
         std::lock_guard<std::mutex> lk(mPs3NetTestMutex);
+        mPs3NetTestRun = run;
+        mPs3NetTestActive = true;
         mPs3NetTestBody = std::string(trDyn("Testing the Internet connection.")) + "\n" + trDyn("Please wait...") + "\n";
     }
-    mPs3NetTestActive = true;
-    mPs3NetTestThread = std::thread([this]() {
-        auto pub = [this](const std::string& s) {
+    std::thread([this, run]() {
+        auto alive = [this, run]() { return mPs3NetTestRun == run; };
+        auto pub = [&](const std::string& s, bool last = false) {
             std::lock_guard<std::mutex> lk(mPs3NetTestMutex);
+            if (!alive()) return;   // stopped, or another test began
             mPs3NetTestBody = s;
+            if (last) mPs3NetTestActive = false;
         };
-        auto alive = [this]() { return mPs3NetTestActive.load(); };
         const std::string L1 = std::string(trDyn("Obtain IP Address")) + "  ";
         const std::string L2 = std::string(trDyn("Internet Connection")) + "  ";
         const std::string L3 = std::string(trDyn("Name Resolution")) + "  ";
-        // Sleep in 100ms chunks so stopNetTest() stays responsive.
+        // Sleep in 100ms chunks, so a stopped test ends soon.
         auto nap = [&](int ms) { for (int k = 0; k < ms / 100 && alive(); k++)
             std::this_thread::sleep_for(std::chrono::milliseconds(100)); };
         // 1. Address from DHCP - poll up to ~12s (a fresh connect may settle).
@@ -1398,9 +1429,17 @@ void NanoMenu::startNetTest() {
                         + L3 + (dnsOk ? trDyn("Succeeded") : trDyn("Failed")) + "\n"
                         + "\n" + trDyn("IP Address") + "  "
                         + (!ip.empty() ? ip : (haveIp ? std::string("(IPv6)") : std::string("-"))) + "\n";
-        pub(out);
-        mPs3NetTestActive = false;
-    });
+        pub(out, true);
+    }).detach();
+}
+
+// The Bluetooth screen's message, from the menu and from its workers.
+void NanoMenu::btSetStatus(const char* english, int ms) {
+    const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+    std::lock_guard<std::mutex> lk(mBtListMutex);
+    mBtStatusMsg = trDyn(english);
+    mBtStatusMsgUntilMs = now + ms;
 }
 
 // ---------------------------------------------------------------------------
@@ -1414,21 +1453,14 @@ void NanoMenu::openBtScreen() {
     // `dumpsys bluetooth_manager` is slow (sometimes > 500 ms) so we
     // never run it inline. Show a loading state and let the scan
     // thread populate the list.
-    mBtStatusMsg = trDyn("Loading...");
-    mBtStatusMsgUntilMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now().time_since_epoch()).count() + 3000;
+    btSetStatus("Loading...", 3000);
     mDisplayDirty = true;
     startBtScanAsync();
 }
 
 void NanoMenu::closeBtScreen() {
-    if (mBtScanThread.joinable()) {
-        mBtScanInProgress = false;
-        mBtScanThread.detach();
-    }
-    if (mBtDiscoveryThread.joinable()) {
-        mBtDiscoveryThread.detach();
-    }
+    mBtScanInProgress = 0;   // both end by themselves
+    mBtDiscoveryInProgress = 0;
     if (!mSettingsNavStack.empty()) {
         mMenuState = MENU_SETTINGS;
     } else {
@@ -1438,141 +1470,60 @@ void NanoMenu::closeBtScreen() {
 }
 
 void NanoMenu::refreshBtList() {
+    bool btOn = false;
+    std::vector<NanoMenu::BtDevEntry> devs;
     // Bridge path: NanoNetBridge (system_server) publishes the bonded devices + the REAL
     // radio state to /data/system/nano_bt_list.txt, so read it directly - no
     // `gammaos-net bt list-bonded` JVM fork, and the toggle reflects the live adapter state
-    // instead of the stale `settings get global bluetooth_on`. Non-bonded devices found by
-    // an active gammaos-net discovery are preserved across refreshes, same as the shell path.
+    // instead of the stale `settings get global bluetooth_on`.
+    bool fromBridge = false;
     if (property_get_bool("persist.gammaos.net_bridge", true)
             && property_get_int32("sys.gammaos.nano.bt_generation", 0) > 0) {
-        int fd = open("/data/system/nano_bt_list.txt", O_RDONLY | O_CLOEXEC);
-        if (fd >= 0) {
-            std::string buf;
-            char tmp[4096];
-            ssize_t n;
-            while ((n = read(fd, tmp, sizeof(tmp))) > 0) buf.append(tmp, (size_t)n);
-            close(fd);
-            bool haveRadio = false, btOn = false;
-            std::vector<NanoMenu::BtDevEntry> devs;
-            size_t p = 0;
-            while (p < buf.size()) {
-                size_t eol = buf.find('\n', p);
-                if (eol == std::string::npos) eol = buf.size();
-                std::string line = buf.substr(p, eol - p);
-                p = eol + 1;
-                if (line.empty()) continue;
-                if (line[0] == '#') {
-                    if (line.rfind("#radio=", 0) == 0) {
-                        btOn = (line.substr(7) == "1");
-                        haveRadio = true;
-                    }
-                    continue;
-                }
-                // name|address|bonded|connected|cod
-                std::string fld[5];
-                size_t q = 0;
-                for (int fi = 0; fi < 5; fi++) {
-                    size_t bar = line.find('|', q);
-                    if (fi == 4 || bar == std::string::npos) { fld[fi] = line.substr(q); break; }
-                    fld[fi] = line.substr(q, bar - q);
-                    q = bar + 1;
-                }
-                NanoMenu::BtDevEntry e{};
-                e.name = fld[0];
-                e.address = fld[1];
-                e.bonded = (atoi(fld[2].c_str()) != 0);
-                e.connected = (atoi(fld[3].c_str()) != 0);
-                e.cod = atoi(fld[4].c_str());
-                devs.push_back(std::move(e));
-            }
-            if (haveRadio) {
-                // Preserve non-bonded discovered devices (from gammaos-net bt scan).
-                std::vector<NanoMenu::BtDevEntry> preservedUnbonded;
-                {
-                    std::lock_guard<std::mutex> lk(mBtListMutex);
-                    for (auto& d : mBtEntries) {
-                        if (d.address == "__TOGGLE__") continue;
-                        if (!d.bonded) preservedUnbonded.push_back(d);
-                    }
-                }
-                if (btOn) {
-                    for (auto& u : preservedUnbonded) {
-                        bool already = false;
-                        for (auto& d : devs) if (d.address == u.address) { already = true; break; }
-                        if (!already) devs.push_back(std::move(u));
-                    }
-                }
-                std::vector<NanoMenu::BtDevEntry> merged;
-                NanoMenu::BtDevEntry toggle{};
-                toggle.address = "__TOGGLE__";
-                toggle.name = std::string(trDyn("Bluetooth")) + ": "
-                            + (btOn ? trDyn("On") : trDyn("Off"));
-                toggle.bonded = false;
-                toggle.connected = false;
-                merged.push_back(std::move(toggle));
-                for (auto& d : devs) merged.push_back(std::move(d));
-                {
-                    std::lock_guard<std::mutex> lk(mBtListMutex);
-                    mBtEntries.swap(merged);
-                    mBtListDirty = true;
-                }
-                if (mBtEntrySelected >= (int)mBtEntries.size()) {
-                    mBtEntrySelected = mBtEntries.empty() ? 0
-                                     : (int)mBtEntries.size() - 1;
-                }
-                if (mBtEntrySelected < 0) mBtEntrySelected = 0;
-                mDisplayDirty = true;
-                return;
-            }
+        auto l = nanonet::parseBt<BtDevEntry>(readBridgeFile("/data/system/nano_bt_list.txt"));
+        if (l.haveRadio) {
+            fromBridge = true;
+            btOn = l.radioOn;
+            devs = std::move(l.rows);
         }
     }
-
-    nanoplat::Network::BtList list = nanoplat::get().net->btListState();
-    bool btOn = list.on;
-    auto devs = toMenu(std::move(list.devices));
-    // If an active discovery landed non-bonded devices, preserve those
-    // between refreshes so the list doesn't flash back to "bonded only"
-    // while the user is still deciding which result to pair with.
-    std::vector<NanoMenu::BtDevEntry> preservedUnbonded;
-    {
-        std::lock_guard<std::mutex> lk(mBtListMutex);
-        for (auto& d : mBtEntries) {
-            if (d.address == "__TOGGLE__") continue;
-            if (!d.bonded) preservedUnbonded.push_back(d);
-        }
+    if (!fromBridge) {
+        nanoplat::Network::BtList list = nanoplat::get().net->btListState();
+        btOn = list.on;
+        devs = toMenu(std::move(list.devices));
     }
-    if (btOn) {
-        for (auto& u : preservedUnbonded) {
-            bool alreadyBonded = false;
-            for (auto& d : devs) {
-                if (d.address == u.address) { alreadyBonded = true; break; }
-            }
-            if (!alreadyBonded) devs.push_back(std::move(u));
-        }
-    }
-    // Prepend a synthetic toggle row. Sentinel: address == "__TOGGLE__".
-    // renderBtScreen / handleBtScreenSelect detect it via address.
+    // Prepend a synthetic toggle row, its cod the radio's state (1 on). Sentinel: address ==
+    // "__TOGGLE__". renderBtScreen / handleBtScreenSelect detect it via address.
     std::vector<NanoMenu::BtDevEntry> merged;
-    {
-        NanoMenu::BtDevEntry toggle{};
-        toggle.address = "__TOGGLE__";
-        toggle.name = std::string(trDyn("Bluetooth")) + ": " + (btOn ? trDyn("On") : trDyn("Off"));
-        toggle.bonded = false;
-        toggle.connected = false;
-        merged.push_back(std::move(toggle));
-    }
+    NanoMenu::BtDevEntry toggle{};
+    toggle.address = "__TOGGLE__";
+    toggle.name = std::string(trDyn("Bluetooth")) + ": " + (btOn ? trDyn("On") : trDyn("Off"));
+    toggle.bonded = false;
+    toggle.connected = false;
+    toggle.cod = btOn ? 1 : 0;
+    merged.push_back(std::move(toggle));
     for (auto& d : devs) merged.push_back(std::move(d));
     {
         std::lock_guard<std::mutex> lk(mBtListMutex);
+        // If an active discovery landed non-bonded devices, preserve those
+        // between refreshes so the list doesn't flash back to "bonded only"
+        // while the user is still deciding which result to pair with.
+        for (const auto& u : mBtEntries) {
+            if (!btOn || u.bonded || u.address == "__TOGGLE__") continue;
+            bool already = false;
+            for (const auto& d : merged) if (d.address == u.address) { already = true; break; }
+            if (!already) merged.push_back(u);
+        }
+        // The cursor stays on its device.
+        int sel = mBtEntrySelected;
+        if (sel > 0 && sel < (int)mBtEntries.size()) {
+            for (int i = 1; i < (int)merged.size(); i++)
+                if (merged[i].address == mBtEntries[sel].address) { sel = i; break; }
+        }
+        mBtEntrySelected = std::max(0, std::min(sel, (int)merged.size() - 1));
         mBtEntries.swap(merged);
         mBtListDirty = true;
     }
-    if (mBtEntrySelected >= (int)mBtEntries.size()) {
-        mBtEntrySelected = mBtEntries.empty() ? 0
-                         : (int)mBtEntries.size() - 1;
-    }
-    if (mBtEntrySelected < 0) mBtEntrySelected = 0;
-    // Force render redraw; see refreshWifiList() for rationale.
+    // Force render redraw; see publishWifiList() for rationale.
     mDisplayDirty = true;
 }
 
@@ -1601,7 +1552,8 @@ void NanoMenu::discoverBtDevices() {
     mDisplayDirty = true;
 }
 
-void NanoMenu::btScanThreadFunc() {
+void NanoMenu::btScanThreadFunc(int run) {
+    auto going = [this, run]() { return mBtScanInProgress == run; };
     // Populate the list immediately (runs on this background thread,
     // so the UI stays responsive).
     refreshBtList();
@@ -1609,68 +1561,64 @@ void NanoMenu::btScanThreadFunc() {
     // that transition from Paired to Connected after a reconnect appear
     // quickly. Real inquiry (ACL discovery) is a separate, heavier
     // path driven by startBtDiscoveryAsync().
-    for (int i = 0; i < 8 && mBtScanInProgress; i++) {
-        usleep(250 * 1000);
-        if (!mBtScanInProgress) break;
-    }
-    if (mBtScanInProgress) refreshBtList();
-    mBtScanInProgress = false;
+    for (int i = 0; i < 8 && going(); i++) usleep(250 * 1000);
+    if (going()) refreshBtList();
+    int mine = run;
+    mBtScanInProgress.compare_exchange_strong(mine, 0);
     mBtLastScanMs = std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
 void NanoMenu::startBtScanAsync() {
-    if (mBtScanInProgress) return;
-    if (mBtScanThread.joinable()) mBtScanThread.detach();
-    mBtScanInProgress = true;
-    mBtStatusMsg = trDyn("Refreshing...");
-    mBtStatusMsgUntilMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now().time_since_epoch()).count() + 2000;
-    mBtScanThread = std::thread([this]() { btScanThreadFunc(); });
+    // The message on screen is not touched: the Bluetooth screen says "Refreshing..." by itself when
+    // there is no other one.
+    int idle = 0;
+    const int run = nextRun();
+    if (!mBtScanInProgress.compare_exchange_strong(idle, run)) return;
+    std::thread([this, run]() { btScanThreadFunc(run); }).detach();
 }
 
-void NanoMenu::btDiscoveryThreadFunc() {
+void NanoMenu::btDiscoveryThreadFunc(int run) {
+    auto going = [this, run]() { return mBtDiscoveryInProgress == run; };
     // Actively inquire for nearby devices. Prefer the resident bridge: it runs
     // BluetoothAdapter.startDiscovery() in system_server and streams found devices into
     // nano_bt_list.txt (as bonded=0 rows), which refreshBtList() reads - so devices appear
     // live as they are discovered. Fall back to the one-shot gammaos-net scan otherwise.
     if (nanoNetBridgeCmd("bt_scan_start", "")) {
-        for (int i = 0; i < 14 && mBtDiscoveryInProgress; i++) {
+        for (int i = 0; i < 14 && going(); i++) {
             usleep(1000 * 1000);
-            if (!mBtDiscoveryInProgress) break;
-            refreshBtList();
+            if (going()) refreshBtList();
         }
-        (void)nanoNetBridgeCmd("bt_scan_stop", "");
-        refreshBtList();
+        // Not when another one began meanwhile: it would end with this one.
+        if (going() || mBtDiscoveryInProgress == 0) (void)nanoNetBridgeCmd("bt_scan_stop", "");
+        if (going()) refreshBtList();
     } else {
         discoverBtDevices();
     }
-    mBtDiscoveryInProgress = false;
+    int mine = run;
+    if (!mBtDiscoveryInProgress.compare_exchange_strong(mine, 0)) return;   // the screen was left
     mBtLastScanMs = std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now().time_since_epoch()).count();
-    mBtStatusMsg = trDyn("Scan complete");
-    mBtStatusMsgUntilMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now().time_since_epoch()).count() + 2500;
+    btSetStatus("Scan complete", 2500);
     mDisplayDirty = true;
 }
 
 void NanoMenu::startBtDiscoveryAsync() {
-    if (mBtDiscoveryInProgress) return;
-    if (mBtDiscoveryThread.joinable()) mBtDiscoveryThread.detach();
-    mBtDiscoveryInProgress = true;
-    mBtStatusMsg = trDyn("Scanning for devices...");
-    mBtStatusMsgUntilMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now().time_since_epoch()).count() + 10000;
+    int idle = 0;
+    const int run = nextRun();
+    if (!mBtDiscoveryInProgress.compare_exchange_strong(idle, run)) return;
+    btSetStatus("Scanning for devices...", 10000);
     mDisplayDirty = true;
-    mBtDiscoveryThread = std::thread([this]() { btDiscoveryThreadFunc(); });
+    std::thread([this, run]() { btDiscoveryThreadFunc(run); }).detach();
 }
 
 void NanoMenu::toggleBtRadio(bool on) {
-    nanoplat::get().actions->setBluetoothEnabled(on);
-    mBtStatusMsg = trDyn(on ? "Enabling Bluetooth..." : "Disabling Bluetooth...");
-    mBtStatusMsgUntilMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now().time_since_epoch()).count() + 2000;
-    if (on) startBtScanAsync();
+    btSetStatus(on ? "Enabling Bluetooth..." : "Disabling Bluetooth...", 2000);
+    // On a worker: on Android it can wait for another helper, for seconds.
+    std::thread([this, on]() {
+        nanoplat::get().actions->setBluetoothEnabled(on);
+        startBtScanAsync();
+    }).detach();
 }
 
 void NanoMenu::pairBtDevice(const std::string& mac) {
@@ -1679,9 +1627,7 @@ void NanoMenu::pairBtDevice(const std::string& mac) {
     // variants (the set Settings' BluetoothPairingController handles
     // without user input). Classic gamepads / headsets typically use
     // just-works or 0000, so this works without any extra UI from us.
-    mBtStatusMsg = trDyn("Pairing...");
-    mBtStatusMsgUntilMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now().time_since_epoch()).count() + 30000;
+    btSetStatus("Pairing...", 30000);
     mDisplayDirty = true;
     // createBond() blocks for up to ~30 s on the pairing confirmation,
     // so run it on a thread and refresh the list when it resolves so
@@ -1703,34 +1649,28 @@ void NanoMenu::pairBtDevice(const std::string& mac) {
         } else {
             ok = nanoplat::get().net->pairBt(macCopy);
         }
-        mBtStatusMsg = trDyn(ok ? "Paired" : "Pair failed");
-        mBtStatusMsgUntilMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-                std::chrono::steady_clock::now().time_since_epoch()).count() + 3000;
+        btSetStatus(ok ? "Paired" : "Pair failed", 3000);
         refreshBtList();
         mDisplayDirty = true;
     }).detach();
 }
 
 void NanoMenu::unpairBtDevice(const std::string& mac) {
-    bool ok;
-    if (nanoNetBridgeCmd("bt_unpair", mac)) {
-        ok = true;   // fire-and-forget; the bond-state broadcast repopulates the list
-    } else {
-        ok = nanoplat::get().net->unpairBt(mac);
-    }
-    mBtStatusMsg = trDyn(ok ? "Removed" : "Unpair failed");
-    mBtStatusMsgUntilMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now().time_since_epoch()).count() + 2500;
-    startBtScanAsync();
+    // On a worker: the helper may take 20 s.
+    std::thread([this, mac]() {
+        // The bridge's command is fire-and-forget; the bond-state broadcast repopulates the list.
+        const bool ok = nanoNetBridgeCmd("bt_unpair", mac) || nanoplat::get().net->unpairBt(mac);
+        btSetStatus(ok ? "Removed" : "Unpair failed", 2500);
+        startBtScanAsync();
+    }).detach();
 }
 
 void NanoMenu::connectBtDevice(const std::string& mac) {
-    nanoplat::get().actions->connectBluetooth(mac);
-    (void)mac;
-    mBtStatusMsg = trDyn("Reconnecting...");
-    mBtStatusMsgUntilMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now().time_since_epoch()).count() + 3000;
-    startBtScanAsync();
+    btSetStatus("Reconnecting...", 3000);
+    std::thread([this, mac]() {
+        nanoplat::get().actions->connectBluetooth(mac);
+        startBtScanAsync();
+    }).detach();
 }
 
 // ---------------------------------------------------------------------------
@@ -1743,47 +1683,100 @@ void NanoMenu::connectBtDevice(const std::string& mac) {
 // ---------------------------------------------------------------------------
 void NanoMenu::btWizRefreshBondedAsync() {
     if (mBtWizToggling) return;   // a radio toggle owns the state until it settles
+    // One look at a time (it can take 12 s, and the Manage page asks every 2 s); one asked for
+    // meanwhile follows it.
+    mBtWizRefreshAgain = true;
+    if (mBtWizRefreshing.exchange(true)) return;
     std::thread([this]() {
-        // Cache the REAL radio state so the Manage chooser can show a Turn On/Off
-        // toggle and hide the rest when off. Read dumpsys (not `settings global
-        // bluetooth_on`, which is stale, and NOT gammaos-net, which auto-enables
-        // the radio - that would re-enable BT every refresh while it is off).
-        bool on = nanoplat::get().net->btRadioOn();
-        mBtWizRadioOn = on;
-        auto devs = on ? toMenu(nanoplat::get().net->bondedBt()) : std::vector<NanoMenu::BtDevEntry>();
-        { std::lock_guard<std::mutex> lk(mBtWizMutex); mBtWizBonded.swap(devs); }
-        mBtWizBondedGen++;
-        mDisplayDirty = true;
+        do {
+            while (mBtWizRefreshAgain.exchange(false)) {
+                // Cache the REAL radio state so the Manage chooser can show a Turn On/Off
+                // toggle and hide the rest when off. Read dumpsys (not `settings global
+                // bluetooth_on`, which is stale, and NOT gammaos-net, which auto-enables
+                // the radio - that would re-enable BT every refresh while it is off).
+                const bool on = nanoplat::get().net->btRadioOn();
+                if (mBtWizToggling) break;
+                auto devs = on ? toMenu(nanoplat::get().net->bondedBt()) : std::vector<NanoMenu::BtDevEntry>();
+                if (mBtWizToggling) break;   // switched meanwhile: that worker shows the state
+                mBtWizRadioOn = on;
+                { std::lock_guard<std::mutex> lk(mBtWizMutex); mBtWizBonded.swap(devs); }
+                mBtWizBondedGen++;
+                mDisplayDirty = true;
+            }
+            mBtWizRefreshing = false;
+        } while (!mBtWizToggling && mBtWizRefreshAgain && !mBtWizRefreshing.exchange(true));
     }).detach();
 }
 
 // Toggle the radio cleanly: optimistic UI immediately, then enable/disable and
 // wait for the adapter to settle before re-reading the true state + bonded list.
 // mBtWizToggling suspends the periodic Manage refresh so it can't fight the
-// transition (or re-enable BT via list-bonded's auto-enable).
+// transition (or re-enable BT via list-bonded's auto-enable). Of several quick
+// switches the last one counts.
 void NanoMenu::btWizToggleRadioAsync(bool on) {
-    mBtWizToggling = true;
+    const int turn = nextRun();
+    mBtWizToggling = turn;
     mBtWizRadioOn = on;            // optimistic
     if (!on) { std::lock_guard<std::mutex> lk(mBtWizMutex); mBtWizBonded.clear(); }
     mDisplayDirty = true;
-    std::thread([this, on]() {
+    std::thread([this, on, turn]() {
+        static std::mutex order;
+        std::lock_guard<std::mutex> one(order);
+        if (mBtWizToggling != turn) return;   // switched again meanwhile
         nanoplat::get().net->setBtRadio(on);
         bool realOn = nanoplat::get().net->btRadioOn();
-        mBtWizRadioOn = realOn;
+        for (int i = 0; i < 20 && realOn != on && mBtWizToggling == turn; i++) {
+            usleep(500 * 1000);
+            realOn = nanoplat::get().net->btRadioOn();
+        }
+        if (mBtWizToggling != turn) return;
         auto devs = realOn ? toMenu(nanoplat::get().net->bondedBt()) : std::vector<NanoMenu::BtDevEntry>();
+        if (mBtWizToggling != turn) return;
+        mBtWizRadioOn = realOn;
         { std::lock_guard<std::mutex> lk(mBtWizMutex); mBtWizBonded.swap(devs); }
         mBtWizBondedGen++;
-        mBtWizToggling = false;
+        int mine = turn;
+        mBtWizToggling.compare_exchange_strong(mine, 0);
         mDisplayDirty = true;
     }).detach();
 }
 
-void NanoMenu::btWizScanAsync() {
+// The wizard's one job at a time (a scan, a pairing, a connect...): the latest one owns the busy
+// state its page waits for and the result the next page shows.
+int NanoMenu::btWizJobBegin() {
+    const int job = nextRun();
+    mBtWizJob = job;
+    mBtWizOpOk = false;
     mBtWizBusy = true;
-    std::thread([this]() {
+    return job;
+}
+
+void NanoMenu::btWizJobEnd(int job, bool ok) {
+    if (mBtWizJob != job) return;
+    mBtWizOpOk = ok;
+    mBtWizBusy = false;
+    mDisplayDirty = true;
+}
+
+// Reads the paired devices again (blocks), for the wizard's lists.
+bool NanoMenu::btWizReadBonded(const std::string& addr) {
+    auto devs = toMenu(nanoplat::get().net->bondedBt());
+    bool bonded = false;
+    for (const auto& d : devs) if (d.address == addr) { bonded = true; break; }
+    std::lock_guard<std::mutex> lk(mBtWizMutex);
+    mBtWizBonded.swap(devs);
+    return bonded;
+}
+
+void NanoMenu::btWizScanAsync() {
+    static std::atomic<int> scan{0};   // the latest scan
+    const int job = btWizJobBegin();
+    scan = job;
+    std::thread([this, job]() {
+        auto going = [this, job]() { return mBtWizJob == job && mBtWizBusy; };
         // Merge (never replace) so a device seen in one pass does not vanish if the next
         // pass misses it (the "devices only appear after several scans" problem).
-        auto mergeInto = [this](std::vector<NanoMenu::BtDevEntry>& devs) {
+        auto mergeInto = [this](std::vector<NanoMenu::BtDevEntry> devs) {
             std::lock_guard<std::mutex> lk(mBtWizMutex);
             for (auto& s : devs) {
                 bool found = false;
@@ -1802,60 +1795,33 @@ void NanoMenu::btWizScanAsync() {
         if (nanoNetBridgeCmd("bt_scan_start", "")) {
             // Bridge runs BluetoothAdapter.startDiscovery() and streams found devices into
             // nano_bt_list.txt; read + merge each second so they appear live over ~15s.
-            for (int pass = 0; pass < 16 && mBtWizBusy; pass++) {
+            for (int pass = 0; pass < 16 && going(); pass++) {
                 usleep(1000 * 1000);
-                std::vector<NanoMenu::BtDevEntry> devs;
-                int fd = open("/data/system/nano_bt_list.txt", O_RDONLY | O_CLOEXEC);
-                if (fd >= 0) {
-                    std::string buf; char tmp[4096]; ssize_t n;
-                    while ((n = read(fd, tmp, sizeof(tmp))) > 0) buf.append(tmp, (size_t)n);
-                    close(fd);
-                    size_t p = 0;
-                    while (p < buf.size()) {
-                        size_t eol = buf.find('\n', p);
-                        if (eol == std::string::npos) eol = buf.size();
-                        std::string line = buf.substr(p, eol - p); p = eol + 1;
-                        if (line.empty() || line[0] == '#') continue;
-                        std::string f[5]; size_t q = 0;
-                        for (int fi = 0; fi < 5; fi++) {
-                            size_t bar = line.find('|', q);
-                            if (fi == 4 || bar == std::string::npos) { f[fi] = line.substr(q); break; }
-                            f[fi] = line.substr(q, bar - q); q = bar + 1;
-                        }
-                        NanoMenu::BtDevEntry e{};
-                        e.name = f[0]; e.address = f[1];
-                        e.bonded = (atoi(f[2].c_str()) != 0);
-                        e.connected = (atoi(f[3].c_str()) != 0);
-                        e.cod = atoi(f[4].c_str());
-                        devs.push_back(std::move(e));
-                    }
-                }
-                mergeInto(devs);
+                if (!going()) break;
+                mergeInto(nanonet::parseBt<BtDevEntry>(readBridgeFile("/data/system/nano_bt_list.txt")).rows);
                 mDisplayDirty = true;
             }
-            (void)nanoNetBridgeCmd("bt_scan_stop", "");
+            if (scan == job) (void)nanoNetBridgeCmd("bt_scan_stop", "");   // not a newer scan's
         } else {
-            auto devs = toMenu(nanoplat::get().net->btWizScan());
-            mergeInto(devs);
+            mergeInto(toMenu(nanoplat::get().net->btWizScan()));
         }
-        mBtWizBusy = false;
-        mDisplayDirty = true;
+        btWizJobEnd(job, false);
     }).detach();
 }
 
 void NanoMenu::btWizPairAsync(const std::string& addr, const std::string& pin) {
-    mBtWizBusy = true; mBtWizOpOk = false; mBtWizPairRunning = true;
+    const int job = btWizJobBegin();
+    mBtWizPairRunning = true;
     mBtWizAskSeq = 0;
     property_set("sys.gammaos.bt.pair_request", "");
     property_set("sys.gammaos.bt.pair_reply", "");
     std::string a = addr, p = pin;
-    std::thread([this, a, p]() {
-        mBtWizOpOk = nanoplat::get().net->btWizPair(a, p);
+    std::thread([this, a, p, job]() {
+        const bool ok = nanoplat::get().net->btWizPair(a, p);
         // Refresh bonded so the freshly paired device appears in Manage.
-        auto devs = toMenu(nanoplat::get().net->bondedBt());
-        { std::lock_guard<std::mutex> lk(mBtWizMutex); mBtWizBonded.swap(devs); }
+        btWizReadBonded(a);
+        btWizJobEnd(job, ok);
         mBtWizPairRunning = false;
-        mBtWizBusy = false;
         mDisplayDirty = true;
     }).detach();
 }
@@ -1879,71 +1845,63 @@ void NanoMenu::btWizCloseOsk() {
 }
 
 void NanoMenu::btWizInboundAcceptAsync(const std::string& addr, int variant) {
-    mBtWizBusy = true; mBtWizOpOk = false;
+    const int job = btWizJobBegin();
     std::string a = addr; int v = variant;
-    std::thread([this, a, v]() {
+    std::thread([this, a, v, job]() {
         nanoplat::get().net->btConfirmInbound(a, v);
         // Poll for the bond to land. A real bond completes in the first couple of
         // iterations; the cap bounds the failure path (each list-bonded already
         // costs ~1.5s to spawn, so 8 iterations is ~15s worst case).
-        for (int i = 0; i < 8 && !mBtWizOpOk; i++) {
+        bool bonded = false;
+        for (int i = 0; i < 8 && !bonded; i++) {
             usleep(700 * 1000);
-            auto devs = toMenu(nanoplat::get().net->bondedBt());
-            bool bonded = false;
-            for (auto& d : devs) if (d.address == a) { bonded = true; break; }
-            { std::lock_guard<std::mutex> lk(mBtWizMutex); mBtWizBonded.swap(devs); }
-            if (bonded) mBtWizOpOk = true;
+            bonded = btWizReadBonded(a);
         }
-        mBtWizBusy = false;
-        mDisplayDirty = true;
+        btWizJobEnd(job, bonded);
     }).detach();
 }
 
 void NanoMenu::btWizConnectAsync(const std::string& addr) {
-    mBtWizBusy = true; mBtWizOpOk = false;
+    const int job = btWizJobBegin();
     std::string a = addr;
-    std::thread([this, a]() {
-        mBtWizOpOk = nanoplat::get().net->btWizConnect(a);
+    std::thread([this, a, job]() {
+        const bool ok = nanoplat::get().net->btWizConnect(a);
         usleep(1200 * 1000);   // let the profiles attach before re-reading state
-        auto devs = toMenu(nanoplat::get().net->bondedBt());
-        { std::lock_guard<std::mutex> lk(mBtWizMutex); mBtWizBonded.swap(devs); }
-        mBtWizBusy = false;
-        mDisplayDirty = true;
+        btWizReadBonded(a);
+        btWizJobEnd(job, ok);
     }).detach();
 }
 
 void NanoMenu::btWizDisconnectAsync(const std::string& addr) {
-    mBtWizBusy = true; mBtWizOpOk = false;
+    const int job = btWizJobBegin();
     std::string a = addr;
-    std::thread([this, a]() {
-        mBtWizOpOk = nanoplat::get().net->btWizDisconnect(a);
+    std::thread([this, a, job]() {
+        const bool ok = nanoplat::get().net->btWizDisconnect(a);
         usleep(800 * 1000);
-        auto devs = toMenu(nanoplat::get().net->bondedBt());
-        { std::lock_guard<std::mutex> lk(mBtWizMutex); mBtWizBonded.swap(devs); }
-        mBtWizBusy = false;
-        mDisplayDirty = true;
+        btWizReadBonded(a);
+        btWizJobEnd(job, ok);
     }).detach();
 }
 
 void NanoMenu::btWizUnpairAsync(const std::string& addr) {
-    mBtWizBusy = true; mBtWizOpOk = false;
+    const int job = btWizJobBegin();
     std::string a = addr;
-    std::thread([this, a]() {
-        mBtWizOpOk = nanoplat::get().net->btWizUnpair(a);
-        auto devs = toMenu(nanoplat::get().net->bondedBt());
-        { std::lock_guard<std::mutex> lk(mBtWizMutex); mBtWizBonded.swap(devs); }
-        mBtWizBusy = false;
-        mDisplayDirty = true;
+    std::thread([this, a, job]() {
+        const bool ok = nanoplat::get().net->btWizUnpair(a);
+        btWizReadBonded(a);
+        btWizJobEnd(job, ok);
     }).detach();
 }
 
 void NanoMenu::handleBtScreenUp() {
+    std::lock_guard<std::mutex> lk(mBtListMutex);
     if (mBtEntries.empty()) return;
     if (mBtEntrySelected > 0) mBtEntrySelected--;
     mDisplayDirty = true;
 }
 
 void NanoMenu::handleBtScreenDown() {
+    std::lock_guard<std::mutex> lk(mBtListMutex);
     if (mBtEntries.empty()) return;
     if (mBtEntrySelected + 1 < (int)mBtEntries.size()) mBtEntrySelected++;
     mDisplayDirty = true;
@@ -1991,8 +1949,7 @@ void NanoMenu::handleBtScreenSelect() {
         d = mBtEntries[mBtEntrySelected];
     }
     if (d.address == "__TOGGLE__") {
-        bool turningOn = (d.name == std::string(trDyn("Bluetooth")) + ": " + trDyn("Off"));
-        toggleBtRadio(turningOn);
+        toggleBtRadio(d.cod == 0);   // its cod is the radio's state (refreshBtList)
         return;
     }
     if (!d.bonded) {
@@ -2207,8 +2164,9 @@ void NanoMenu::renderWifiScreen() {
     if (!mSetupWizardActive) {
         // Offer "Y: Forget" only when a saved network is selected.
         bool selSaved = false;
-        if (mWifiEntrySelected >= 0 && mWifiEntrySelected < (int)mWifiEntries.size()) {
-            const WifiNetEntry& se = mWifiEntries[mWifiEntrySelected];
+        const int cur = mWifiEntrySelected;
+        if (cur >= 0 && cur < (int)entries.size()) {
+            const WifiNetEntry& se = entries[cur];
             selSaved = (se.bssid != "__TOGGLE__" && se.savedNetId >= 0);
         }
         std::string footer = themeButtonText(trDyn(selSaved
@@ -2253,16 +2211,20 @@ void NanoMenu::renderBtScreen() {
         drawText(trDyn("Bluetooth"), pad, pad, titleScale, 0.95f, 0.95f, 1.0f, 1.0f);
 
     std::vector<BtDevEntry> devs;
+    std::string statusMsg;
+    int64_t statusUntilMs;
     {
         std::lock_guard<std::mutex> lk(mBtListMutex);
         devs = mBtEntries;
+        statusMsg = mBtStatusMsg;
+        statusUntilMs = mBtStatusMsgUntilMs;
     }
 
     int64_t nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now().time_since_epoch()).count();
     float statusY = pad + FONT_CHAR_H * titleScale + 4.0f * sf;
-    if (!mBtStatusMsg.empty() && nowMs < mBtStatusMsgUntilMs) {
-        drawText(mBtStatusMsg.c_str(), pad, statusY,
+    if (!statusMsg.empty() && nowMs < statusUntilMs) {
+        drawText(statusMsg.c_str(), pad, statusY,
                  footScale, 0.80f, 0.75f, 0.15f, 0.95f);
     } else if (mBtDiscoveryInProgress) {
         drawText(trDyn("Scanning for devices..."), pad, statusY,
@@ -2300,7 +2262,7 @@ void NanoMenu::renderBtScreen() {
                          rowH, 0.15f, 0.35f, 0.70f, 0.65f);
             }
             if (isToggle) {
-                bool on = (d.name == std::string(trDyn("Bluetooth")) + ": " + trDyn("On"));
+                bool on = d.cod != 0;   // the radio's state (refreshBtList)
                 float textX = pad + 4.0f * sf;
                 float textY = y + rowH * 0.15f;
                 drawText(d.name.c_str(), textX, textY, rowScale,
