@@ -3,8 +3,8 @@
 //
 // The I/O layer as far as it runs without a device: sysfs listing, event reading from a socket,
 // the uinput setup sequence and force-feedback handshake through a recording ioctl, the control
-// key through a real config store, and the tap socket. Grabbing, hiding and real uinput need root
-// on a device (Phase 0 (c)).
+// key through a real config store, and the tap socket. Grabbing, hiding, letting go of held keys and
+// real uinput need a kernel's own devices and root: daemon_e2e.py runs the daemon on those, in CI.
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/input.h>
@@ -503,7 +503,7 @@ TEST(Io, TheUsbInterfaceOfANode) {
     EXPECT_EQ(usbInterfaceOf(d, "event9"), -1);
 }
 
-TEST(Io, ControlFollowsSwapAndTheStage) {
+TEST(Io, ControlWakesForTheSettingsItFollows) {
     std::string d = scratch();
     thimsy::ConfigStore::Roots roots;
     roots.persistFile = d + "/persist.props";
@@ -511,8 +511,6 @@ TEST(Io, ControlFollowsSwapAndTheStage) {
     std::string err;
     std::unique_ptr<Control> c = Control::create(roots, nullptr, &err);
     ASSERT_NE(c, nullptr) << err;
-    EXPECT_FALSE(c->swap());
-    EXPECT_FALSE(c->gameRunning());
     std::unique_ptr<thimsy::ConfigStore> other = thimsy::ConfigStore::open(roots, &err);
     ASSERT_NE(other, nullptr) << err;
     pollfd p = {c->fd(), POLLIN, 0};
@@ -522,8 +520,8 @@ TEST(Io, ControlFollowsSwapAndTheStage) {
         ASSERT_EQ(poll(&p, 1, 5000), 1);  // each wakes the loop
         c->drain();
     }
-    EXPECT_TRUE(c->swap());
-    EXPECT_TRUE(c->gameRunning());
+    EXPECT_EQ(c->get(kSwapKey), "1");
+    EXPECT_EQ(c->get("sys.thimsy.stage.pid"), "1234");
     EXPECT_EQ(c->get("persist.gammaos.hotkeys.save"), "1234");
     EXPECT_TRUE(c->set("sys.thimsy.padd.player.2", "event9 045e:028e pad"));
     EXPECT_EQ(other->get("sys.thimsy.padd.player.2"), "event9 045e:028e pad");
@@ -543,7 +541,7 @@ TEST(Io, ControlSeesAnotherWritersIntercept) {
     std::string err;
     std::unique_ptr<Control> c = Control::create(roots, nullptr, &err);
     ASSERT_NE(c, nullptr) << err;
-    EXPECT_FALSE(c->intercept());
+    EXPECT_EQ(c->get(kInterceptKey), "");
     c->setReady(true);
     std::unique_ptr<thimsy::ConfigStore> other = thimsy::ConfigStore::open(roots, &err);
     ASSERT_NE(other, nullptr) << err;
@@ -552,12 +550,12 @@ TEST(Io, ControlSeesAnotherWritersIntercept) {
     pollfd p = {c->fd(), POLLIN, 0};
     ASSERT_EQ(poll(&p, 1, 5000), 1);  // the watcher thread woke the loop
     c->drain();
-    EXPECT_TRUE(c->intercept());
+    EXPECT_EQ(c->get(kInterceptKey), "1");
     EXPECT_EQ(poll(&p, 1, 0), 0);  // drained
     ASSERT_TRUE(other->set(kInterceptKey, "0"));
     ASSERT_EQ(poll(&p, 1, 5000), 1);
     c->drain();
-    EXPECT_FALSE(c->intercept());
+    EXPECT_EQ(c->get(kInterceptKey), "0");
     c->setReady(false);
     EXPECT_EQ(other->get(kReadyKey), "");
     c.reset();
@@ -710,6 +708,44 @@ TEST(Io, TapTellsOfAClientASendFoundGone) {
     EXPECT_EQ(t->clients(), 0u);
     EXPECT_EQ(t->takeGone(), added);  // once, for its lease
     EXPECT_TRUE(t->takeGone().empty());
+    t.reset();
+    removeTree(d);
+}
+
+TEST(Io, ASlowTapClientMissesPacketsAndKeepsItsConnection) {
+    // The parked overlay reads seldom while another menu has the pad. Taken for gone, it would lose its
+    // lease and its summons; and neither it nor a client that went may cost the others a packet.
+    std::string d = scratch();
+    std::string path = d + "/tap.sock";
+    std::string err;
+    std::unique_ptr<TapServer> t = TapServer::create(path, &err);
+    ASSERT_NE(t, nullptr) << err;
+    int slow = connectSeqpacket(path), went = connectSeqpacket(path), menu = connectSeqpacket(path);
+    ASSERT_GE(slow, 0);
+    ASSERT_GE(went, 0);
+    ASSERT_GE(menu, 0);
+    const std::vector<int> added = t->acceptClients();
+    ASSERT_EQ(added.size(), 3u);
+    close(went);
+    const int sent = 4000;  // far more than a socket holds
+    int got = 0;
+    TapRecord r[8];
+    for (int i = 0; i < sent; ++i) {
+        t->send({{Dev::Tap, EV_ABS, ABS_X, i}, {Dev::Tap, EV_SYN, SYN_REPORT, 0}});
+        if (recv(menu, r, sizeof r, MSG_DONTWAIT) == 24 && r[1].value == i) ++got;
+    }
+    EXPECT_EQ(got, sent);
+    EXPECT_EQ(t->takeGone(), std::vector<int>{added[1]});
+    EXPECT_EQ(t->clients(), 2u);
+    int kept = 0;
+    while (recv(slow, r, sizeof r, MSG_DONTWAIT) == 24) ++kept;
+    EXPECT_GT(kept, 0);
+    EXPECT_LT(kept, sent);  // its socket was full
+    t->sendSummon(1, 1, 7);
+    EXPECT_EQ(recv(slow, r, sizeof r, MSG_DONTWAIT), 24);  // read again, it is served again
+    EXPECT_EQ(r[1].type, kTapSummonRecord);
+    close(slow);
+    close(menu);
     t.reset();
     removeTree(d);
 }
