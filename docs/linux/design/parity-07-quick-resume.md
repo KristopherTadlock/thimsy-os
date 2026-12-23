@@ -37,7 +37,7 @@ What Linux already has that this design uses:
 
 ## Goal
 
-With Quick Resume on, a RetroArch game running at a power-off or reboot is saved, and the next boot starts that game from the saved point, as on Android. A normal quit always returns to the home, and no boot ever resumes an older state than the one the player left. Standalone emulators and ports are not resumed (Android resumes only RetroArch and drastic-nano, and drastic-nano does not ship on Linux).
+With Quick Resume on, a RetroArch game running at a power-off or reboot is saved, and the next boot starts that game from the saved point, as on Android. A normal quit always returns to the home, and no boot ever resumes an older state than the one the player left. Standalone emulators and ports are not resumed (Android resumes only RetroArch too).
 
 ## Scope
 

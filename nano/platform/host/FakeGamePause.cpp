@@ -23,6 +23,8 @@
 #include <memory>
 #include <string>
 
+#include <android-base/properties.h>
+
 #include "HostControl.h"
 
 namespace nanohost {
@@ -51,12 +53,14 @@ class FakeGamePause : public nanoplat::GamePause {
         event("pause", std::string("\"op\":\"abandon\",\"exit_key\":") + (exitKey ? "true" : "false"));
     }
     void stopping() override { event("pause", "\"op\":\"stopping\""); }
-    // Keep Running (KEEPRUN): recorded, and answered as the firmware answers (no stage to freeze the
-    // app), so the host's keep paths stay Android's (the restart over the live app).
+    // Keep Running (KEEPRUN): recorded, and answered as the scenario says (FakeGamePause.h); as the
+    // firmware answers by default, so the host's keep paths are Android's then (the restart over the
+    // live app).
     bool park() override {
         event("pause", "\"op\":\"park\"");
-        return false;
+        return parkAnswer() == "ok";
     }
+    bool parks() const override { return !parkAnswer().empty(); }
     void resumeKept() override {
         held_ = false;
         event("pause", "\"op\":\"resume_kept\"");
@@ -81,6 +85,10 @@ class FakeGamePause : public nanoplat::GamePause {
     void recover() override { event("pause", "\"op\":\"recover\""); }
 
  private:
+    static std::string parkAnswer() {
+        return android::base::GetProperty("sys.thimsy.host.game_pause_park", "");
+    }
+
     std::string package_;
     bool held_ = false;
 };

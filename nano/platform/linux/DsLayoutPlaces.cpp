@@ -17,8 +17,8 @@
 // Linux's dsLayoutPlaces (nano/platform/seams/EmulatorPaths.h; parity-17, DECISIONS.md
 // CU-SEEDLESS-LINUX-7): the DS screen layout step's places for a SeedlessDS launch. What it decides
 // is EmulatorPaths.cpp's dsLayoutPlacesFor, which emulators_test checks; this file only measures:
-// the output the game will run on (the overlay's own prediction, CU-OVERLAY-NANO-3: the docked
-// connector's mode, else the built-in panel's, as SDL's KMSDRM keeps it), the frontend's
+// the output the game will run on (the overlay's own prediction, CU-OVERLAY-NANO-3: the monitor's
+// mode, else the built-in panel's, as SDL's KMSDRM keeps it) with the turn of this launch, the frontend's
 // prefs-version and the launcher's running emulators. Called once per launch on the launch path,
 // never per frame.
 
@@ -32,9 +32,8 @@
 #include <string>
 #include <utility>
 
-#include <cutils/properties.h>
-
 #include "Emulators.h"
+#include "Launcher.h"
 #include "NanoDsLayout.h"
 #include "display/DisplayOverlayPlane.h"
 #include "platform/seams/EmulatorPaths.h"
@@ -53,28 +52,25 @@ std::string readSmall(const char* path) {
     return out;
 }
 
-// The output a game started now runs on, as SDL sees it: the docked connector (rotation 0, the TV's
-// mode) or the built-in panel, turned landscape as the firmware's screensNow turns a portrait-native
-// panel (Thimsy SDL turns the game's window, rotation.mode sdl).
-android::nanodsl::Screens screensNow() {
+// The output a game started now runs on, at the size its window has there: the monitor's mode, which is
+// never turned, or the built-in panel's, turned as the launcher turns this launch (launchRotation: the
+// panel's own rotation and the app's Screen Orientation). The panel as a screen of the device is
+// landscape, as the firmware's screensNow turns a portrait-native one.
+android::nanodsl::Screens screensNow(const std::string& pkg, bool appLaunch) {
+    namespace launcher = nanolinux::launcher;
     android::nanodsl::Screens s;
-    char output[PROPERTY_VALUE_MAX] = {};
-    property_get("sys.thimsy.display.output", output, "");
-    const bool docked = property_get_bool("sys.thimsy.display.docked", false) && output[0]
-                        && std::string(output) != "panel";
-    const nanolinux::overlayplane::Size size =
-            nanolinux::overlayplane::predictSize("/sys/class/drm", docked ? std::string(output) : std::string());
-    android::nanodsl::Size main{size.w, size.h};
-    if (docked) {
+    launcher::GameFacts facts = launcher::gameFactsNow();
+    facts.orientToken = launcher::orientTokenFor(pkg, appLaunch);
+    const bool monitor = launcher::onMonitor(facts);
+    const nanolinux::overlayplane::Size panel = nanolinux::overlayplane::predictSize("/sys/class/drm", std::string());
+    s.panel = {panel.w, panel.h};
+    if (monitor) {
+        const nanolinux::overlayplane::Size out = nanolinux::overlayplane::predictSize("/sys/class/drm", facts.output);
         s.mode = android::nanodsl::Mode::kDocked;
-        s.main = main;
-        const nanolinux::overlayplane::Size panel = nanolinux::overlayplane::predictSize("/sys/class/drm", std::string());
-        s.panel = {panel.w, panel.h};
+        s.main = {out.w, out.h};
     } else {
-        if (main.w < main.h) std::swap(main.w, main.h);
         s.mode = android::nanodsl::Mode::kHandheld;
-        s.main = main;
-        s.panel = main;
+        s.main = nanolinux::launchedSize(s.panel, launcher::launchRotation(facts));
     }
     if (s.panel.w < s.panel.h) std::swap(s.panel.w, s.panel.h);
     return s;
@@ -87,7 +83,7 @@ namespace nanoseam {
 void dsLayoutPlaces(const std::string& pkg, android::nanodsl::Places* p) {
     if (pkg != nanolinux::kSeedlessPackage) return;
     nanolinux::dsLayoutPlacesFor(pkg, nanolinux::emulatorDefinitions().defs, nanolinux::deviceFacts(), std::string(),
-                                 screensNow(), readSmall(nanolinux::kSeedlessPrefsVersionFile),
+                                 screensNow(pkg, p->romPath.empty()), readSmall(nanolinux::kSeedlessPrefsVersionFile),
                                  hotkeyRunningEmulators(), p);
 }
 

@@ -25,7 +25,8 @@
 #include <cutils/properties.h>
 
 #include "NanoJson.h"
-#include "NanoOrientToken.h"  // orienttoken::turnFor (parity item 20)
+#include "NanoOrientToken.h"  // orienttoken::gameTurn (parity item 20)
+#include "display/AccelKey.h"
 
 #include <errno.h>
 #include <poll.h>
@@ -183,12 +184,6 @@ void LinuxGamePause::setVerbSender(VerbSender sender) {
     verbSender_ = std::move(sender);
 }
 
-namespace {
-// The session's Accel module's turn (IIO-ACCEL; display/Display.h's kAccelTurnKey, whose header's
-// padd and colour includes this file does without): what a token of "auto" turns by.
-constexpr const char kAccelTurnKey[] = "sys.thimsy.accel.turn";
-}  // namespace
-
 // Parity item 20, section 6: turn the running program as the overlay hides. launch.json says how
 // it was launched (its rotation, rotation_mode, sdl_program, close); the new launch rotation is
 // the panel's plus the token's turn. RetroArch turns itself (THIMSY_ROTATION through the stage's
@@ -219,9 +214,8 @@ bool LinuxGamePause::turnLive(const std::string& token) {
     char pb[PROPERTY_VALUE_MAX] = {};
     property_get("ro.thimsy.device.panel.rotation", pb, "0");
     const int panel = atoi(pb);
-    const int panelTurn = panel == 90 || panel == 180 || panel == 270 ? panel : 0;
-    property_get(kAccelTurnKey, pb, "");
-    const int now = (panelTurn + android::orienttoken::turnFor(token, atoi(pb))) % 360;
+    property_get(display::kAccelTurnKey, pb, "");   // what a token of "auto" turns by
+    const int now = android::orienttoken::gameTurn(panel, token, atoi(pb));
     VerbSender sender;
     {
         std::lock_guard<std::mutex> lock(mu_);

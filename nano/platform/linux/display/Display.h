@@ -93,6 +93,7 @@
 #include <string>
 #include <vector>
 
+#include "AccelKey.h"           // kAccelTurnKey
 #include "NanoDisplayColour.h"  // DISPLAY-2: the colour's composition
 #include "NanoPlatform.h"
 #include "thimsy/padd_protocol.h"  // the session's power-state key
@@ -241,10 +242,8 @@ constexpr const char kShownKey[] = "sys.thimsy.display.shown";               // 
 constexpr const char kRotationKey[] = "sys.thimsy.display.rotation";
 // The home's Screen Orientation row, Nano's own preference (Settings.cpp; W40-D4b).
 constexpr const char kHomeOrientationKey[] = "persist.gammaos.nano.orientation";
-// The session's Accel module (IIO-ACCEL): the home's Auto turn in degrees. (Its
-// sys.thimsy.accel.present, with the device flag, is Cap::Accelerometer's runtime key in
-// Capabilities.cpp.)
-constexpr const char kAccelTurnKey[] = "sys.thimsy.accel.turn";
+// The session's Accel module's Auto turn is AccelKey.h's kAccelTurnKey. (Its sys.thimsy.accel.present,
+// with the device flag, is Cap::Accelerometer's runtime key in Capabilities.cpp.)
 // Nano: the Screen Orientation turn its home shows with, in degrees (0 on an output), written
 // after each splash and cleared as its scanout begins, as kShownKey is. The Accel module
 // compares Auto's turn with it.

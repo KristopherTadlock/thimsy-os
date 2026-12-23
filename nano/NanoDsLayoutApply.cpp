@@ -29,6 +29,7 @@
 #include <utils/Log.h>
 
 #include "NanoDsLayout.h"
+#include "NanoDsLayoutIo.h"
 #include "NanoHotkeys.h"
 #include "NanoOwnedFiles.h"
 #include "NanoRaConfig.h"
@@ -38,22 +39,6 @@ namespace android {
 namespace nanodsl {
 
 namespace {
-
-bool readFile(const std::string& path, std::string* out) {
-    const int fd = open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
-    if (fd < 0) return false;
-    struct stat st;
-    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size > (16 << 20)) {
-        close(fd);
-        return false;
-    }
-    out->clear();
-    char buf[16384];
-    ssize_t n;
-    while ((n = read(fd, buf, sizeof buf)) > 0) out->append(buf, (size_t)n);
-    close(fd);
-    return n == 0;
-}
 
 // The game the launch starts, as setLaunchGame recorded it (NanoMenuUtils.h): the property, or the
 // file beside it when the path is too long for a property.

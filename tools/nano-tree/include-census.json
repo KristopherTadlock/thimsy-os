@@ -432,12 +432,24 @@
    "includes": [
     "nano:NanoDsLayout.h",
     "nano:NanoDsLayoutApply.h",
+    "nano:NanoDsLayoutIo.h",
     "nano:NanoHotkeys.h",
     "nano:NanoOwnedFiles.h",
     "nano:NanoRaConfig.h",
     "nano:platform/seams/EmulatorPaths.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/utils/Log.h"
+   ]
+  },
+  "NanoDsLayoutIo.cpp": {
+   "includes": [
+    "nano:NanoDsLayoutIo.h",
+    "nano:NanoRaConfig.h"
+   ]
+  },
+  "NanoDsLayoutIo.h": {
+   "includes": [
+    "nano:NanoDsLayout.h"
    ]
   },
   "NanoDvbSub.cpp": {
@@ -601,6 +613,11 @@
    "includes": [
     "nano:NanoLaunchCommit.h",
     "nano:NanoPlatform.h"
+   ]
+  },
+  "NanoLaunchGuard.h": {
+   "includes": [
+    "nano:NanoKeepRule.h"
    ]
   },
   "NanoM64Library.cpp": {
@@ -1311,6 +1328,7 @@
     "nano:NanoHotkeys.h",
     "nano:NanoI18n.h",
     "nano:NanoJson.h",
+    "nano:NanoKeepRule.h",
     "nano:NanoLaunch.h",
     "nano:NanoLaunchCommit.h",
     "nano:NanoMenu.h",
@@ -1836,6 +1854,7 @@
   },
   "NanoPkgList.cpp": {
    "includes": [
+    "nano:NanoKeepRule.h",
     "nano:NanoPkgList.h",
     "shim:compat/include/cutils/properties.h"
    ]
@@ -2498,6 +2517,7 @@
     "nano:NanoBiosWorker.h",
     "nano:NanoDisplayTargetSf.h",
     "nano:NanoDsLayout.h",
+    "nano:NanoDsLayoutIo.h",
     "nano:NanoMenuUtils.h",
     "nano:NanoRaConfig.h",
     "nano:NanoRomSeed.h",
@@ -3013,7 +3033,8 @@
   "platform/host/FakeGamePause.cpp": {
    "includes": [
     "nano:platform/host/FakeGamePause.h",
-    "nano:platform/host/HostControl.h"
+    "nano:platform/host/HostControl.h",
+    "shim:compat/include/android-base/properties.h"
    ]
   },
   "platform/host/FakeGamePause.h": {
@@ -3490,15 +3511,16 @@
    "includes": [
     "nano:NanoDsLayout.h",
     "nano:platform/linux/Emulators.h",
+    "nano:platform/linux/Launcher.h",
     "nano:platform/linux/display/DisplayOverlayPlane.h",
     "nano:platform/seams/EmulatorPaths.h",
-    "nano:platform/seams/HotkeyPaths.h",
-    "shim:compat/include/cutils/properties.h"
+    "nano:platform/seams/HotkeyPaths.h"
    ]
   },
   "platform/linux/EmulatorPaths.cpp": {
    "includes": [
     "nano:NanoBiosWorker.h",
+    "nano:NanoDsLayoutIo.h",
     "nano:NanoEmuDefs.h",
     "nano:NanoPlatform.h",
     "nano:platform/linux/Emulators.h",
@@ -3572,6 +3594,7 @@
     "nano:NanoJson.h",
     "nano:NanoOrientToken.h",
     "nano:platform/linux/GamePause.h",
+    "nano:platform/linux/display/AccelKey.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h"
    ]
@@ -3859,6 +3882,7 @@
     "nano:NanoCanvasTurn.h",
     "nano:platform/linux/Capabilities.h",
     "nano:platform/linux/Settings.h",
+    "nano:platform/linux/display/AccelKey.h",
     "nano:shade/GlobalShaderModel.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h"
@@ -4110,7 +4134,8 @@
    "includes": [
     "libthimsy:thimsy/padd_protocol.h",
     "nano:NanoDisplayColour.h",
-    "nano:NanoPlatform.h"
+    "nano:NanoPlatform.h",
+    "nano:platform/linux/display/AccelKey.h"
    ]
   },
   "platform/linux/display/DisplayKms.cpp": {
@@ -4545,6 +4570,7 @@
     "missing:Volumes.h",
     "missing:compat_test_util.h",
     "nano:NanoBiosWorker.h",
+    "nano:NanoDsLayoutIo.h",
     "nano:NanoEmuDefs.h",
     "nano:NanoPlatform.h",
     "nano:platform/seams/EmulatorPaths.h",
@@ -6038,6 +6064,13 @@
     "nano:NanoJson.h"
    ]
   },
+  "test/unit/NanoKeepRule_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoKeepRule.h",
+    "nano:NanoLaunchGuard.h"
+   ]
+  },
   "test/unit/NanoLaunchDisk_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -6377,6 +6410,12 @@
     "nano:NanoJson.h",
     "nano:NanoSdAdopt.h",
     "nano:test/unit/nano_test_fs.h"
+   ]
+  },
+  "test/unit/NanoSearchEngines_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoSearchEngines.h"
    ]
   },
   "test/unit/NanoSearchHome_test.cpp": {
@@ -7109,6 +7148,12 @@
    "needs": {}
   },
   "NanoDsLayoutApply.cpp": {
+   "modules": [
+    "gammaos-nano"
+   ],
+   "needs": {}
+  },
+  "NanoDsLayoutIo.cpp": {
    "modules": [
     "gammaos-nano"
    ],
@@ -9847,6 +9892,12 @@
    ],
    "needs": {}
   },
+  "test/unit/NanoKeepRule_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "test/unit/NanoLaunchDisk_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
@@ -10159,6 +10210,12 @@
    ],
    "needs": {}
   },
+  "test/unit/NanoSearchEngines_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "test/unit/NanoSearchHome_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
@@ -10433,6 +10490,7 @@
    "NanoTriggerPins.cpp": "",
    "NanoDolphinWii.cpp": "",
    "NanoDsLayout.cpp": "",
+   "NanoDsLayoutIo.cpp": "",
    "NanoDsLayoutApply.cpp": "",
    "NanoArcadeRemap.cpp": "",
    "NanoFileJob.cpp": "",

@@ -454,10 +454,14 @@ Acts StageCore::exitNow() {
     done_ = true;
     overlayStopAt_ = kNever;
     exitAt_ = kNever;
-    Acts out{Act::setKey(kKeyStageDisplay, "")};
-    // The launch is over (C3): no first frame or start stays behind for the next launch to read.
-    out.push_back(Act::setKey(kKeyGameDrawn, ""));
-    if (setup_.bootMs > 0) out.push_back(Act::setKey(kKeyGameStartMs, ""));
+    Acts out;
+    // The launch is over (C3): no first frame or start stays behind for the next launch to read. Since a
+    // park these keys are the next launch's: a parked launch that ends leaves them alone.
+    if (!keysGivenUp_) {
+        out.push_back(Act::setKey(kKeyStageDisplay, ""));
+        out.push_back(Act::setKey(kKeyGameDrawn, ""));
+        if (setup_.bootMs > 0) out.push_back(Act::setKey(kKeyGameStartMs, ""));
+    }
     if (rescueActive_) {   // the stage stopped waiting for the rescue to exit
         rescueActive_ = false;
         out.push_back(Act::setKey(kKeyRescueActive, "0"));
@@ -595,6 +599,7 @@ StageCore::Answer StageCore::verb(Ms now, const Verb& v, bool fromChannel) {
                 break;
             }
             parked_ = false;
+            keysGivenUp_ = false;
             parkKillAt_ = kNever;
             overlay_.park(false);
             rescue_.park(false);
@@ -647,6 +652,7 @@ Acts StageCore::parkDone(Ms now) {
     parkDeadline_ = kNever;
     parkPollAt_ = kNever;
     parked_ = true;
+    keysGivenUp_ = true;
     Acts out{Act::reply("ok"), Act::log("parked: the game's cgroup is frozen; the overlay and the rescue stop")};
     overlay_.park(true);
     rescue_.park(true);

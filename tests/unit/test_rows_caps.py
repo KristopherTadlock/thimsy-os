@@ -132,7 +132,7 @@ class RowGates(util.TestCase):
         then, so a stale background_pkgs cannot keep a game running where nothing can keep one."""
         self.assertIn("if (!menurows::keepRunningOffered(mRowCaps)) return;", self.menu)
         body = dual.function(self.menu, "bool NanoMenu::backgroundHas(const std::string& pkg) {")
-        self.assertIn("return menurows::backgroundKept(nanoPkgListHas(kBackgroundProp, pkg), mRowCaps);", body)
+        self.assertIn("return menurows::backgroundKept(nanoPkgListHas(kBackgroundPkgsKey, pkg), mRowCaps);", body)
 
     def test_app_orientation_rows(self):
         """Quick Menu > Display over a game and an app's options ask Cap::AppOrientation."""

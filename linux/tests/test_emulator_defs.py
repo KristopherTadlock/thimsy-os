@@ -69,7 +69,7 @@ class SchemaTest(unittest.TestCase):
 
     def test_the_package_ships_its_files(self):
         self.assertEqual(sorted(self.defs), [
-            "bsnes", "cog", "doublecherrygb", "flycast", "gpsp", "joey64", "joey64-app", "mednafen-psx-hw",
+            "bsnes", "cog", "doublecherrygb", "flycast", "gpsp", "joey64", "mednafen-psx-hw",
             "mednafen-saturn", "mupen64plus", "portmaster", "portmaster-gui", "ppsspp", "retroarch", "scummvm",
             "seedlessds",
             "swanstation",
@@ -186,7 +186,7 @@ class RulesTest(unittest.TestCase):
                     first = d["launch"]["linux"][0]
                     self.assertNotEqual(first["id"], "app")   # the content entry stays the first
                     self.assertEqual(e["argv"][0], first["argv"][0])
-        self.assertEqual(with_app, {"ppsspp", "flycast", "scummvm"})   # Mupen64Plus has no screen of its own
+        self.assertEqual(with_app, {"ppsspp", "flycast", "joey64", "scummvm"})   # Mupen64Plus has no screen of its own
         self.assertIn("--config={config}", self.defs["scummvm"]["launch"]["linux"][1]["argv"])
 
     def test_paths(self):
@@ -626,7 +626,7 @@ class Joey64Test(unittest.TestCase):
                                       "no_card_dir": "{home}/files/bios"}])
         self.assertEqual(d["defaults"], [{"system": "n64"}, {"system": "n64dd"}])
         self.assertNotIn("devices", d)   # the light profile's 1 GB devices too: open question 1, decided (b)
-        (e,) = d["launch"]["linux"]
+        e = d["launch"]["linux"][0]
         self.assertEqual(e["argv"], ["/usr/share/thimsy/joey64/joey64-run", "{file.path}"])
         self.assertEqual(e["env"], {"HOME": "/storage", "JOEY64_HOME": d["config"]["home"]})
         # Joey64 turns its own picture and touch by the turn joey64-run gives it (CU-JOEY64-LINUX-12).
@@ -635,13 +635,11 @@ class Joey64Test(unittest.TestCase):
         self.assertEqual(e["close"], {"step": "sigterm", "grace_ms": 15000})
         self.assertEqual(e["exit_key"], "hotkey+start")
 
-    def test_the_app_definition(self):
-        a = self.defs["joey64-app"]
-        self.assertEqual(a["kind"], "app")
-        for key in ("packages", "systems", "defaults", "bios"):
-            self.assertNotIn(key, a)
-        (e,) = a["launch"]["linux"]
-        g = self.defs["joey64"]["launch"]["linux"][0]
+    def test_its_library_is_the_same_apps_other_entry(self):
+        # One app on both builds: Applications, Keep Running, Screen Orientation and the Button Map all go
+        # by com.joeysretro.joey64, whether a game or the library started it (CU-GROUP-PARITY-B-3).
+        g, e = self.defs["joey64"]["launch"]["linux"]
+        self.assertEqual(e["id"], "app")
         self.assertEqual(e["argv"], ["/usr/share/thimsy/joey64/joey64-run"])
         for key in ("env", "hook", "display", "sdl", "rotation", "close", "first_frame_timeout_s", "exit_key"):
             self.assertEqual(e[key], g[key], key)

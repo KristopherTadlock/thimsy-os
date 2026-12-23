@@ -199,7 +199,12 @@ int tp_menu_gate(const tp_menu* m);
  * 0 every interposer is pure pass-through (2A.2). */
 int tp_menu_busy(const tp_menu* m);
 
-/* At a game flip or commit (path (a) only touches it): what to add. */
+/* 1 while Black Frame Insertion must stop for the menu: the game is paused under it, it is the CPU
+ * Quick Menu, or it is not on a plane of its own (paths (b) to (d)). A banner, the volume bar or Show
+ * Touches over the running game on path (a) is a plane the frames BFI shows carry, so it goes on. */
+int tp_menu_stops_bfi(const tp_menu* m);
+
+/* At a game flip or commit (path (a) only touches it), and at a frame BFI shows again: what to add. */
 void tp_menu_plan_game(tp_menu* m, tp_menu_plan* p);
 
 /* On the hook's thread: a commit of its own that is due now, or p->touch 0. Path (b) applies each

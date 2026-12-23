@@ -565,12 +565,12 @@ class Standalones(unittest.TestCase):
         self.assertEqual(a["load_state"], {"driver": "key", "key": "F7"})
         self.assertEqual(a["fast_forward"], {"driver": "key_hold", "key": "F"})
 
-    def test_joey64_serves_both_definitions_with_the_shared_keys(self):
+    def test_joey64_has_the_shared_keys(self):
         # CU-JOEY64-LINUX-3: the shared profile's F2, F4, F6 and F8 as they are (Joey64 matches Android key
         # codes on both builds), for a game from Nano and one from Joey64's own library; the quit timeout is
         # the shared 10 s on both builds, so Linux changes no action.
         p = self.profiles["joey64.json"]
-        self.assertEqual(p["definitions"], ["joey64", "joey64-app"])
+        self.assertEqual(p["definitions"], ["joey64"])
         a = p["actions"]
         self.assertEqual(a["save_state"], {"driver": "key", "key": "F2"})
         self.assertEqual(a["load_state"], {"driver": "key", "key": "F4"})

@@ -2334,7 +2334,7 @@ void NanoMenu::overlayQuitToHome(bool keepApp) {
     std::string pkg = mOverlayPausedPkg;
     mOverlayPausedPkg.clear();
     unlink(kOverlayFrozenMarker);
-    bool isGame = !pkg.empty() && nanolaunchguard::isEscApp(pkg);
+    const bool isGame = nanolaunchguard::isEscApp(pkg);   // quits and saves on ESC; never kept
     // Per-app "Keep Running in Background": leave the app alive when exiting to the menu so it can
     // resume warm. We still return to the launcher (raise the overlay wallpaper / hide to the DRM
     // home), we just skip the ESC/force-stop below. Explicit Kill All / Kill Background still stop it.
@@ -3174,7 +3174,12 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
                 if (mLaunchGen.load() == launchGen) {
                     clearLaunchSignals();
                     property_set("persist.gammaos.nano.qr_prepared", "0");
-                    // A kept app was not parked: it is still under the menu, with its record.
+                    // A kept app was not parked: it is still under the menu, with its record, and
+                    // still the app that runs.
+                    if (parkOld) {
+                        commitLaunch(LaunchTuple().app(old.c_str()));
+                        property_set("sys.gammaos.nano.app_launched", "1");
+                    }
                     if (parkOld && keys.record != LaunchKeys::Record::None) restoreLaunchRecord(oldRecord);
                     property_set("sys.gammaos.nano.killing", "0");
                 }
@@ -4049,7 +4054,7 @@ void NanoMenu::overlayLaunchGame() {
 
 static int64_t nanoAppOrientMtime() {
     struct stat st;
-    if (stat("/data/system/nano_app_orient.json", &st) != 0) return -1;
+    if (stat(orienttoken::kAppOrientFile, &st) != 0) return -1;
     return (int64_t)st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec;
 }
 
@@ -4057,7 +4062,7 @@ void NanoMenu::appOrientLoad() {
     mAppOrientLoaded = true;
     mAppOrient.clear();
     mAppOrientStamp = nanoAppOrientMtime();
-    int fd = open("/data/system/nano_app_orient.json", O_RDONLY);
+    int fd = open(orienttoken::kAppOrientFile, O_RDONLY);
     if (fd < 0) return;
     std::string content;
     struct stat st;
@@ -4078,8 +4083,9 @@ void NanoMenu::appOrientSave() {
     root.set("apps") = std::move(apps);
     std::string text = njson::serialize(root, true);
 
-    const char* path = "/data/system/nano_app_orient.json";
-    const char* tmp = "/data/system/nano_app_orient.json.tmp";
+    const char* path = orienttoken::kAppOrientFile;
+    const std::string tmpPath = std::string(path) + ".tmp";
+    const char* tmp = tmpPath.c_str();
     int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd < 0) { ALOGW("nano: cannot write %s (errno %d)", tmp, errno); return; }
     size_t off = 0; bool ok = true;
@@ -5149,6 +5155,21 @@ void NanoMenu::rebuildSecondarySurfaces(int w, int h) {
     mDisplayDirty = true;
 }
 
+orienttoken::Inputs NanoMenu::orientInputsNow() {
+    const auto prop = [](const char* key) {
+        char v[PROPERTY_VALUE_MAX] = {};
+        property_get(key, v, "");
+        return std::string(v);
+    };
+    orienttoken::Inputs in;
+    in.orientMode = prop("persist.gammaos.nano.orient_mode");
+    in.nanoSetting = prop("persist.gammaos.nano.orientation");
+    in.launchedPkg = prop("sys.gammaos.nano.launched_pkg");
+    in.appLaunched = property_get_bool("sys.gammaos.nano.app_launched", false);
+    in.launchApp = prop("sys.gammaos.nano.launch_app");
+    return in;
+}
+
 void NanoMenu::orientationTick() {
     // One-shot: seed auto-rotation from the persisted Screen Orientation - "auto" ->
     // sensor ON, any fixed orientation -> OFF (nano forces it via mapOrientationRequest,
@@ -5199,10 +5220,6 @@ void NanoMenu::orientationTick() {
         }).detach();
     }
 
-    char nb[PROPERTY_VALUE_MAX] = {};
-    property_get("persist.gammaos.nano.orientation", nb, "landscape");
-    std::string nanoSetting = nb[0] ? std::string(nb) : std::string("landscape");
-
     // Foreground context. nano is what the user sees when it holds the panel as
     // the DRM-direct home (drm_active) or when the overlay is raised over an app
     // (show_overlay). Otherwise an app owns the SurfaceFlinger display: resolve
@@ -5218,24 +5235,11 @@ void NanoMenu::orientationTick() {
     // independent axis (forcing the XMB home to portrait is the deferred DRM AHB item).
     // Note: an app that cannot render the forced orientation (e.g. a landscape-locked game
     // asked for portrait) will still black-screen - that is inherent to the app, not this.
-    char mb[PROPERTY_VALUE_MAX] = {};
-    property_get("persist.gammaos.nano.orient_mode", mb, "normal");
-    std::string mode = mb[0] ? std::string(mb) : std::string("normal");
     // The shared resolver (NanoOrientToken.h): rules 1-3 as they were, rule 4 now resolving a
     // ROM game's emulator package too, so the Quick Menu's row over a game turns it (parity
     // item 20, Q8). app_launched/launch_app name that game; launched_pkg an app.
-    orienttoken::Inputs in;
+    orienttoken::Inputs in = orientInputsNow();
     in.nanoInFront = overlayShown || drmActive;
-    in.orientMode = mode;
-    in.nanoSetting = nanoSetting;
-    {
-        char pb[PROPERTY_VALUE_MAX] = {};
-        property_get("sys.gammaos.nano.launched_pkg", pb, "");
-        in.launchedPkg = pb;
-        property_get("sys.gammaos.nano.launch_app", pb, "");
-        in.launchApp = pb;
-    }
-    in.appLaunched = property_get_bool("sys.gammaos.nano.app_launched", false);
     const std::string token = orienttoken::resolve(
         in, [this](const std::string& pkg) { return appOrientGet(pkg); });
 

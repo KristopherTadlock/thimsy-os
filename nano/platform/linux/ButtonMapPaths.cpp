@@ -43,13 +43,13 @@ namespace buttonmap {
 
 const char kPpssppMemstick[] = "/storage/.config/ppsspp";
 const char kScummvmIni[] = "/storage/.config/scummvm/scummvm.ini";
-const char kYabasanshiro2Keymap[] = "/storage/.config/yabasanshiro2/keymap_v2.json";
+const char kYabasanshiro2Home[] = "/storage/.config/yabasanshiro2";
 const char kFlycastHome[] = "/storage/.config/flycast";
 const char kFlycastSystemMappings[] = "/etc/flycast/mappings";
 const char kM64Cfg[] = "/storage/.config/mupen64plus/mupen64plus.cfg";
 const char kM64DataDir[] = "/usr/share/mupen64plus";
 const char kSeedlessData[] = "/storage/.config/seedlessds";
-const char kJoey64Files[] = "/storage/.local/share/joey64/files";
+const char kJoey64Home[] = "/storage/.local/share/joey64";
 const char kPortsSystem[] = "ports";
 const char kCoreCommitDir[] = "/usr/share/libretro/thimsy-commits";
 const char kJoypadDriver[] = "udev";
@@ -196,13 +196,18 @@ android::bmap::ReaderPaths pathsFor(const nanoplat::RetroArchFiles& ra, const Pa
         const emudefs::Definition* d = emudefs::byId(defs, id);
         return d && !d->configHome.empty() ? d->configHome : std::string(fallback);
     };
+    // A file or folder of a definition's config folder, by its place under it.
+    auto under = [](std::string home, const char* rest) {
+        while (home.size() > 1 && home.back() == '/') home.pop_back();
+        return home + rest;
+    };
     auto configMain = [&defs](const char* id, const char* fallback) {
         const emudefs::Definition* d = emudefs::byId(defs, id);
         return d && !d->configMain.empty() ? d->configMain : std::string(fallback);
     };
     p.ppssppMemstick = configHome("ppsspp", kPpssppMemstick);
     p.scummvmIni = configMain("scummvm", kScummvmIni);
-    p.yabasanshiro2Keymap = kYabasanshiro2Keymap;
+    p.yabasanshiro2Keymap = under(configHome("yabasanshiro2", kYabasanshiro2Home), "/keymap_v2.json");
     p.flycastHome = configHome("flycast", kFlycastHome);
     p.flycastSystemMappings = kFlycastSystemMappings;
     p.m64Cfg = configMain("mupen64plus", kM64Cfg);
@@ -220,8 +225,9 @@ android::bmap::ReaderPaths pathsFor(const nanoplat::RetroArchFiles& ra, const Pa
             }
         }
     }
-    p.seedlessData = kSeedlessData;
-    p.joey64Files = kJoey64Files;
+    p.seedlessData = under(configHome("seedlessds", kSeedlessData), "");
+    p.joey64Files = under(configHome("joey64", kJoey64Home), "/files");
+    p.browserPadAlways = true;
     p.portsSystem = kPortsSystem;
     return p;
 }
