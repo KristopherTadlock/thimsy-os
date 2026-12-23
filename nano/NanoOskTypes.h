@@ -16,14 +16,10 @@
 
 // Shared type definitions for the GammaOS Nano on-screen keyboard.
 //
-// These structs/enums are the contract between the GENERATED layout tables
-// (NanoOskLayouts.h, produced by tools/osk/gen_osk_layouts.py from the
-// LeanbackIME res/xml keyboards) and the runtime (NanoOsk.cpp). Geometry is
+// These structs/enums are the contract between the layout tables
+// (NanoOskLayouts.h and NanoOskLayoutsExtra.h) and the runtime (NanoOsk.cpp). Geometry is
 // stored as fractions of the keyboard's logical box so a single set of tables
 // scales to any aspect ratio (1:1, 3:2, 4:3, 16:9) and to portrait.
-//
-// Do NOT hand-edit the generated layout data; edit the Leanback XML or the
-// generator and re-run it. This header is hand-written and stable.
 
 #ifndef GAMMAOS_NANO_OSK_TYPES_H
 #define GAMMAOS_NANO_OSK_TYPES_H
@@ -63,10 +59,9 @@ enum OskGlyph : int {
     GLYPH_ACCENT_CLOSE, // close-popup affordance (unused on base grids)
 };
 
-// Stable identifiers for the shipped Leanback keyboards, in the SAME order the
-// generator (tools/osk/gen_osk_layouts.py) emits kOskKb[]. The generated
-// NanoOskLayouts.h static_asserts that OSK_KB_COUNT matches its array length,
-// so this enum and the data cannot silently drift. This enum carries no data,
+// Stable identifiers for the shipped Leanback keyboards, in the SAME order as
+// kOskKb[] (NanoOskLayouts.h static_asserts the count, tests/unit/test_osk_layouts.py
+// checks the order). This enum carries no data,
 // so it is safe to include widely (via NanoOsk.h -> NanoMenu.h); the bulky
 // kOskKb[] tables stay confined to the single TU that includes NanoOskLayouts.h.
 enum OskKbId : int {
