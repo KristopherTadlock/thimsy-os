@@ -167,6 +167,8 @@ listed under System modules.
 | `sys.thimsy.shutdown_started` | session | `1` from the first step of every power-off or reboot the session runs (OA-17). With Nano's `sys.gammaos.shutdown_started` it tells the Power hold's watch a shutdown is under way. |
 | `persist.thimsy.qr.closed` | session (Launch) | `graceful` when a shutdown close saved the game (the stage's `closed graceful`, for a launch whose `sys.thimsy.launch.autosave` is `1`), so the next boot may Quick Resume it (parity-07, DECISIONS.md CU-QUICK-RESUME-4). Written at the launch's end, before Nano returns; a power-off or reboot that closed the game through the stage waits for that end (at most 7 s) before it flushes and syncs. Nano's Launcher clears it at every launch; a normal or non-saving close instead writes `persist.gammaos.nano.qr_prepared=0`. |
 | `persist.thimsy.retroarch.turned` | Nano (Launcher) | `1` once a RetroArch launch was turned on this device: from then on an unturned launch writes RetroArch's three widget keys on, because a turned one may have saved them off (DECISIONS.md CU-GROUP-W40-8). The session does not read it. |
+| `persist.thimsy.retroarch.autostate` | Nano (Launcher) | The user's own Auto Save State and Auto Load State in RetroArch, what the last launch appended over them, and the config file's stamp then (DECISIONS.md CU-GROUP-PARITY-A-2). The session does not read it. |
+| `sys.thimsy.launch.next_kind` | Nano (Launcher) | `game` or `app`: what a switch from the Quick Menu is about to start, written before its `next`. The Launch module reads it for the `launch_failed` notice's words and clears it at the launch's end. |
 | `sys.thimsy.launch.autosave` | Nano (Launcher) | `1` when the launch starting now has RetroArch's auto save (a RetroArch launch with Quick Resume on and `Cap::QuickResume`), else `0`; read and cleared by the Launch module at the launch's end for `persist.thimsy.qr.closed` (parity-07). |
 | `sys.thimsy.launch.resume` | Nano (the boot resume) | `1` just before the boot resume's hand-off; the Launcher reads and clears it, and that launch alone gets `savestate_auto_load` (parity-07, CU-QUICK-RESUME-6). |
 | `sys.gammaos.prompt.toast` | session (Battery module) | The banner generation Nano's shared banner code reads, with `toast.json` in `/storage/.config/thimsy/data/system/nano_prompt/` (Android's `/data/system/nano_prompt`): `{"v":1,"gen":N,"kind":"notice","key":"battery_low","arg":"<percent>","duration_ms":4000}`. |
@@ -663,9 +665,10 @@ outside `Between` on its channel, answers `next-failed not-between` before it re
 anything). Once the stage took `close keep`, the overlay opens the hook's gate (`pause off`, no
 `resume`), so a game held for the menu reads its `QUIT` or `SIGTERM` and saves. In `Between`, an
 overlay exit, `close`, `close now` or the timer ends the launch with stage status **4**; step 7 then
-also writes the `launch_failed` Nano notice ("The game did not start"), and the launch-loop rules
-count it as one launch. A sleep while `Between` waits until `spawned` or the launch's end (at most
-the 20 s timer); a power-off closes the launch as today.
+also writes the `launch_failed` Nano notice ("The game did not start", or "The app did not start" when
+`sys.thimsy.launch.next_kind` is `app`), and the launch-loop rules count it as one launch. A sleep in
+`Between` before `next` is taken at once: nothing plays, and the switch goes on after the wake. After
+`next` it waits until `spawned` or the launch's end; a power-off closes the launch as today.
 
 **With no stage installed** (the direct path, for images built without it) step 4 is skipped: the
 session forks the game itself in step 5's way, with `/dev/null` for stdin and `/run/thimsy/log/nano/game.log`

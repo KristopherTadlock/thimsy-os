@@ -27,6 +27,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <chrono>
 #include <map>
 #include <memory>
 #include <set>
@@ -1389,7 +1390,38 @@ TEST_F(LaunchTest, Status4StartsTheHomeWithTheLaunchFailedNotice) {
     const std::string toast =
         readAt(services.root() + "/storage/.config/thimsy/data/system/nano_prompt/toast.json");
     EXPECT_NE(toast.find("\"key\":\"launch_failed\""), std::string::npos) << toast;
+    EXPECT_NE(toast.find("\"arg\":\"\""), std::string::npos) << toast;   // nothing named: a game
     EXPECT_NE(key("sys.gammaos.prompt.toast"), "");
+}
+
+// The notice's argument is what Nano's switch said it was starting (sys.thimsy.launch.next_kind), and
+// the key does not outlive the launch: the next failure is not named after this one.
+TEST_F(LaunchTest, TheLaunchFailedNoticeNamesAnApp) {
+    installStage();
+    startHost();
+    const std::string toastFile = services.root() + "/storage/.config/thimsy/data/system/nano_prompt/toast.json";
+    int launches = 0;
+    auto failedSwitch = [&](const char* kind) {
+        const size_t before = services.spawned.size();
+        EXPECT_EQ(send(std::to_string(++launches) + ":launch"), "");
+        host->launchReady();
+        const pid_t stage = services.spawnedPids[before];
+        const int chan = sessionEnd();
+        stageSend("spawn");
+        host->fdReady(chan);
+        const pid_t game = services.spawnedPids[before + 1];
+        stageRecv();
+        services.endChild(game, SIGTERM);
+        stageRecv();
+        if (*kind) services.store().set("sys.thimsy.launch.next_kind", kind);
+        services.endChildCode(stage, 4);
+        EXPECT_EQ(services.ended, launches);
+        EXPECT_EQ(key("sys.thimsy.launch.next_kind"), "");
+        return readAt(toastFile);
+    };
+    EXPECT_NE(failedSwitch("app").find("\"arg\":\"app\""), std::string::npos);
+    EXPECT_NE(failedSwitch("game").find("\"arg\":\"\""), std::string::npos);
+    EXPECT_NE(failedSwitch("").find("\"arg\":\"\""), std::string::npos);
 }
 
 TEST_F(LaunchTest, SleepWaitsForTheSpawnInBetween) {
@@ -1423,6 +1455,112 @@ TEST_F(LaunchTest, SleepWaitsForTheSpawnInBetween) {
     services.endChild(services.spawnedPids[2], SIGTERM);
     stageRecv();
     services.endChild(stage, SIGTERM);
+}
+
+// CU-GROUP-PARITY-A-1: before Nano asked for the next game nothing is on its way, so the console sleeps
+// at once (Nano's `next` is served by this same loop: waiting for it here ran into the stage's 20 s
+// timer and lost the switch). The switch goes on after the wake.
+TEST_F(LaunchTest, SleepBetweenGamesBeforeNextDoesNotWait) {
+    installStage();
+    startHost();
+    send("1:launch");
+    host->launchReady();
+    const pid_t stage = services.spawnedPids[0];
+    const int chan = sessionEnd();
+    stageSend("spawn");
+    host->fdReady(chan);
+    stageRecv();
+    services.endChild(services.spawnedPids[1], SIGTERM);
+    stageRecv();
+    stageSend("between");
+    host->fdReady(chan);
+    const auto t0 = std::chrono::steady_clock::now();
+    host->runSleepStep(step(SleepPhase::PreSuspend, "freeze"));
+    EXPECT_LT(std::chrono::steady_clock::now() - t0, std::chrono::seconds(1));
+    // The first thing the stage hears is the wake's thaw: no freeze was sent.
+    stageSend("thawed sleep");
+    host->runSleepStep(step(SleepPhase::PostWake, "thaw"));
+    EXPECT_EQ(stageRecv(), "thaw sleep");
+    // And the switch goes on.
+    writeAt(services.root() + "/run/thimsy/launch.json",
+            R"({"definition": "ppsspp", "kind": "standalone", "argv": ["/usr/bin/PPSSPPSDL"]})");
+    EXPECT_EQ(send("2:next"), "");
+    EXPECT_EQ(stageRecv(), "next");
+    stageSend("spawn");
+    host->fdReady(chan);
+    ASSERT_EQ(services.spawned.size(), 3u);
+    EXPECT_EQ(services.answers.back(), "2:ok");
+    EXPECT_EQ(services.ended, 0);
+    stageRecv();
+    services.endChild(services.spawnedPids[2], SIGTERM);
+    stageRecv();
+    services.endChild(stage, SIGTERM);
+}
+
+// The old game goes while its freeze is being answered: the stage holds the sleep for whatever runs
+// next, so the wake thaws although no game runs, or the next game would start frozen.
+TEST_F(LaunchTest, AGameThatEndsDuringItsFreezeIsThawedBetweenGames) {
+    installStage();
+    startHost();
+    send("1:launch");
+    host->launchReady();
+    const pid_t stage = services.spawnedPids[0];
+    const int chan = sessionEnd();
+    stageSend("spawn");
+    host->fdReady(chan);
+    stageRecv();
+    stageSend("between");
+    stageSend("frozen sleep");
+    host->runSleepStep(step(SleepPhase::PreSuspend, "freeze"));
+    EXPECT_EQ(stageRecv(), "freeze sleep");
+    EXPECT_EQ(key("sys.thimsy.game.pid"), "");   // between games now
+    stageSend("thawed sleep");
+    const auto t0 = std::chrono::steady_clock::now();
+    host->runSleepStep(step(SleepPhase::PostWake, "thaw"));
+    EXPECT_LT(std::chrono::steady_clock::now() - t0, std::chrono::seconds(1));
+    EXPECT_EQ(stageRecv(), "thaw sleep");
+    services.endChild(services.spawnedPids[1], SIGTERM);   // the stage said so already: nothing is sent
+    writeAt(services.root() + "/run/thimsy/launch.json",
+            R"({"definition": "ppsspp", "kind": "standalone", "argv": ["/usr/bin/PPSSPPSDL"]})");
+    EXPECT_EQ(send("2:next"), "");
+    EXPECT_EQ(stageRecv(), "next");
+    stageSend("spawn");
+    host->fdReady(chan);
+    ASSERT_EQ(services.spawned.size(), 3u);
+    EXPECT_EQ(services.answers.back(), "2:ok");
+    stageRecv();
+    services.endChild(services.spawnedPids[2], SIGTERM);
+    stageRecv();
+    services.endChild(stage, SIGTERM);
+}
+
+// A stage that refuses `next` ends the sleep's wait at once, and the launch is closed.
+TEST_F(LaunchTest, ARefusedNextEndsTheSleepsWait) {
+    installStage();
+    startHost();
+    send("1:launch");
+    host->launchReady();
+    const pid_t stage = services.spawnedPids[0];
+    const int chan = sessionEnd();
+    stageSend("spawn");
+    host->fdReady(chan);
+    stageRecv();
+    services.endChild(services.spawnedPids[1], SIGTERM);
+    stageRecv();
+    stageSend("between");
+    host->fdReady(chan);
+    writeAt(services.root() + "/run/thimsy/launch.json",
+            R"({"definition": "ppsspp", "kind": "standalone", "argv": ["/usr/bin/PPSSPPSDL"]})");
+    EXPECT_EQ(send("2:next"), "");
+    EXPECT_EQ(stageRecv(), "next");
+    stageSend("next-failed no launch.json");
+    const auto t0 = std::chrono::steady_clock::now();
+    host->runSleepStep(step(SleepPhase::PreSuspend, "freeze"));
+    EXPECT_LT(std::chrono::steady_clock::now() - t0, std::chrono::seconds(2));
+    EXPECT_EQ(services.answers.back(), "2:error:no launch.json");
+    EXPECT_EQ(stageRecv(), "close");
+    services.endChildCode(stage, 4);
+    EXPECT_EQ(services.ended, 1);
 }
 
 // ---- Quick Resume's disarm and record (parity-07) ------------------------------------------------

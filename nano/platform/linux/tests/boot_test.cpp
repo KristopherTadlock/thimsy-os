@@ -26,7 +26,9 @@
 
 #include <chrono>
 #include <memory>
+#include <set>
 #include <string>
+#include <vector>
 
 #include <cutils/properties.h>
 
@@ -45,6 +47,30 @@ std::string prop(const char* key) {
 
 int64_t elapsedMs(std::chrono::steady_clock::time_point since) {
     return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - since).count();
+}
+
+// The drives that are in, by id; nothing else of Volumes is asked.
+class Drives : public nanoplat::Volumes {
+ public:
+    std::set<std::string> in;
+    std::string cardRoot() override { return ""; }
+    bool isSlot(const std::string&) override { return false; }
+    bool present(const std::string& id) override { return in.count(id) > 0; }
+    bool absent(const std::string& id) override { return !present(id); }
+    std::vector<std::string> writableFolders(const std::string&, const std::string&) override { return {}; }
+    std::string rawRoot(const std::string& id) override { return "/storage/" + id; }
+    bool rawMounted(const std::string& id) override { return present(id); }
+    bool slotVolumePresent() override { return false; }
+    bool directMountOk(const std::string&) override { return false; }
+};
+
+// install() runs once a process: one platform for the tests that need get().
+void installPlatform() {
+    static const bool installed = [] {
+        nanoplat::install(std::unique_ptr<nanoplat::Platform>(new nanoplat::Platform()));
+        return true;
+    }();
+    (void)installed;
 }
 
 class LinuxBootTest : public ::testing::Test {
@@ -97,10 +123,41 @@ TEST_F(LinuxBootTest, QuickResumeAnswers) {
     property_set("sys.boot_completed", "1");
     EXPECT_TRUE(boot->quickResumeReady("/storage/emulated/0/ROMs/snes/a.smc"));
     EXPECT_TRUE(boot->quickResumeReady("/data/roms/a.smc"));
-    // No Volumes installed in this test: a removable volume is not ready.
-    std::unique_ptr<nanoplat::Platform> owned(new nanoplat::Platform());
-    nanoplat::install(std::move(owned));
+    // No Volumes installed: a removable volume is not ready.
+    installPlatform();
+    nanoplat::get().volumes.reset();
     EXPECT_FALSE(boot->quickResumeReady("/storage/AAAA-0001/ROMs/snes/a.smc"));
+}
+
+// The ROM's drive, by the shared rule for a path's volume (StorePaths.h volumeIdOf): both spellings of
+// a drive's folder, a FAT and a UUID id; internal storage, a share and a path elsewhere wait for none.
+TEST_F(LinuxBootTest, QuickResumeWaitsForTheRomsOwnDrive) {
+    installPlatform();
+    Drives* drives = new Drives;
+    nanoplat::get().volumes.reset(drives);
+    property_set("sys.boot_completed", "1");
+    const std::string uuid = "0a1b2c3d-1111-2222-3333-444455556666";
+    const std::vector<std::string> onDrives = {"/storage/1234-ABCD/ROMs/snes/a.smc", "/mnt/media_rw/1234-ABCD/ROMs/snes/a.smc",
+                                               "/storage/" + uuid + "/ROMs/snes/a.smc"};
+    for (const std::string& rom : onDrives) EXPECT_FALSE(boot->quickResumeReady(rom)) << rom;
+    drives->in = {"9602-C755"};   // another drive
+    for (const std::string& rom : onDrives) EXPECT_FALSE(boot->quickResumeReady(rom)) << rom;
+    drives->in = {"1234-ABCD", uuid};
+    for (const std::string& rom : onDrives) EXPECT_TRUE(boot->quickResumeReady(rom)) << rom;
+    drives->in.clear();
+    for (const char* rom : {"/storage/emulated/0/ROMs/a.smc", "/storage/self/primary/ROMs/a.smc",
+                            "/mnt/shares/nas/ROMs/a.smc", "/data/roms/a.smc"})
+        EXPECT_TRUE(boot->quickResumeReady(rom)) << rom;
+    property_set("sys.boot_completed", "0");
+    drives->in = {"1234-ABCD"};
+    EXPECT_FALSE(boot->quickResumeReady("/storage/1234-ABCD/ROMs/snes/a.smc"));
+    nanoplat::get().volumes.reset();
+}
+
+TEST_F(LinuxBootTest, QuickResumeStartingFlagsTheNextLaunch) {
+    EXPECT_EQ(prop("sys.thimsy.launch.resume"), "<unset>");
+    boot->quickResumeStarting();
+    EXPECT_EQ(prop("sys.thimsy.launch.resume"), "1");   // Launcher.cpp reads and clears it
 }
 
 TEST_F(LinuxBootTest, HandOverTouchesNothingAndReturns) {

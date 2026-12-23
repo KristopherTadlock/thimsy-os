@@ -1168,8 +1168,7 @@ void NanoMenu::openHelpPage() {
         "the whole library. A free ScreenScraper account raises the daily download limit.\n\n"
         "Multi-disc games. Put the discs in one folder with an .m3u playlist. The launcher shows one "
         "entry per game and launches the .m3u. Subfolders are scanned automatically.\n\n"
-        "Saves. Each emulator handles its own saves, not the launcher. For DraStic DS games, the save "
-        "data and the firmware language come from the DraStic app's own settings.\n\n"
+        "Saves. Each emulator handles its own saves, not the launcher.\n\n"
         "Tip. Press Left or Right (Up or Down on XMB) to page through this guide. Press B or Circle to "
         "close.";
     if (mPs3DlgFanTex) { glDeleteTextures(1, &mPs3DlgFanTex); mPs3DlgFanTex = 0; }

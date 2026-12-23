@@ -82,10 +82,12 @@ std::string stagePath(const std::string& configured = std::string());
 // and `path` this way (OVERLAY-NANO, CU-OVERLAY-NANO-6).
 bool sendStageVerb(const std::string& path, const char* verb, bool logFailure = true);
 
-// Sends one verb to the stage and waits, at most timeoutMs, for its one-packet answer (KEEPRUN's
-// `park`, answered `ok` once the game's cgroup is frozen, or `error <why>`). true with *reply when an
-// answer came; false (logged) when the stage is absent or did not answer in time. Blocks: never on
-// the render thread's per-frame path (a park is a one-off way home).
+// Sends one verb to the stage and waits for its one-packet answer (at most 1024 bytes): KEEPRUN's
+// `park`, answered `ok` once the game's cgroup is frozen, or `error <why>`, and a switch's `close keep`
+// and `status` (OverlayLaunch.cpp). true with *reply when an answer came; false (logged) when the
+// stage is absent or did not answer. timeoutMs covers the whole call: a stage whose backlog is full is
+// tried again until then. Blocks: never on the render thread's per-frame path (a park is a one-off
+// way home; a switch closes the game on its worker thread).
 bool requestStageVerb(const std::string& path, const char* verb, int timeoutMs, std::string* reply);
 // The wait for `park`'s answer: the stage's own wait for the freeze (500 ms) and a margin.
 constexpr int kParkAnswerMs = 600;

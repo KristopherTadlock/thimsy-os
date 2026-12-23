@@ -4028,14 +4028,17 @@ void NanoMenu::handleRight() {
 // on the Applications list when the app exits.
 void NanoMenu::launchInstalledApp(const std::string& pkg, bool returnToApps) {
     if ((!mOverlayMode && !isLaunchReady()) || biosWorkerBusy()) { showLaunchBusyToast(); return; }
+    const bool toMonitor = !mPanelApp.empty() && pkg == mPanelApp;
+    // Over a running app the launch can still wait or be refused, so its worker drops the prime as the
+    // app starts (overlayLaunchPackage).
+    if (mOverlayMode && !toMonitor) { overlayLaunchPackage(pkg); return; }
     // An app replacing the last game means the next boot must not resume that game. Selecting the
     // app already running in the overlay only brings it back, so its Quick Resume stays.
     if (!mOverlayMode || pkg != mOverlayPausedPkg) {
         property_set("persist.gammaos.nano.qr_prepared", "0");
         property_set("persist.gammaos.nano.qr_core", "");
     }
-    if (!mPanelApp.empty() && pkg == mPanelApp) { panelAppToMonitor(); return; }   // it moves there
-    if (mOverlayMode) { overlayLaunchPackage(pkg); return; }
+    if (toMonitor) { panelAppToMonitor(); return; }   // it moves there
     ALOGI("ps3menu: launching app %s", pkg.c_str());
     // An app with an entry in nanolaunch::plainAppComponent (Flycast) is opened by that component, as one
     // of its games is: the framework reads this file for a standalone launch and falls back to the

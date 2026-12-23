@@ -722,6 +722,7 @@ class LaunchModule : public Module {
     void resumeLaunch(Context& ctx);
     // The launch could not start: answered, Nano comes back.
     void failStart(Context& ctx, const std::string& why);
+    void launchFailedNotice(Context& ctx);
     bool startStage(Context& ctx, std::string* err);
     // Forks the game with the stdio given (-1: the default). Returns its pid, or -1 with *err.
     pid_t spawnGame(Context& ctx, int inFd, int outFd, int errFd, std::string* err);
@@ -1186,8 +1187,15 @@ std::string LaunchModule::replaceParked(Context& ctx, const Request& r, int n) {
     return holdNano(ctx);
 }
 
+// The home that starts next says "The app did not start" or "The game did not start"; nothing named
+// (Nano went before it could): the game.
+void LaunchModule::launchFailedNotice(Context& ctx) {
+    writeNanoNotice(ctx, "launch_failed", ctx.store().get(kKeyLaunchNextKind) == "app" ? "app" : "");
+}
+
 void LaunchModule::failStart(Context& ctx, const std::string& why) {
-    if (a_.chained) writeNanoNotice(ctx, "launch_failed", "");
+    if (a_.chained) launchFailedNotice(ctx);
+    if (!ctx.store().get(kKeyLaunchNextKind).empty()) ctx.store().set(kKeyLaunchNextKind, "");
     ctx.kmsg("launch of " + a_.spec.definition + " failed: " + why);
     answer(ctx, "error:" + why);
     closeChannel(ctx);
@@ -1604,13 +1612,14 @@ LaunchModule::Answer LaunchModule::waitSleepAnswer(Context& ctx, ChanKind ok, Ch
 }
 
 void LaunchModule::onSleepStep(Context& ctx, SleepPhase phase, const std::string& id) {
-    if (phase_ == Phase::Between || phase_ == Phase::StartingNext) {
-        // Design: a sleep while Between waits until spawned or the launch's end (at most the
-        // stage's 20 s between timer). Poll the channel, handling packets, until Running/Ending/Idle
-        // or 20 s; then freeze/thaw as usual for the new game (or nothing, if it ended).
+    if (phase_ == Phase::StartingNext) {
+        // A switch's next game was asked of the stage: its spawn is on the way, so the sleep waits
+        // for it (or for the launch's end; 20 s at most, the stage's own timer) and then freezes the
+        // new game as any other. In plain Between nothing is on the way: Nano's `next` is served by
+        // this same loop, so waiting for it here would only run into the stage's timer. The console
+        // sleeps at once and the switch goes on after the wake (CU-GROUP-PARITY-A-1).
         const Ms until = realNow() + 20000;
-        while ((phase_ == Phase::Between || phase_ == Phase::StartingNext) && a_.channel >= 0 &&
-               realNow() < until) {
+        while (phase_ == Phase::StartingNext && a_.channel >= 0 && realNow() < until) {
             struct pollfd pfd;
             pfd.fd = a_.channel; pfd.events = POLLIN; pfd.revents = 0;
             const Ms left = until - realNow();
@@ -1621,9 +1630,12 @@ void LaunchModule::onSleepStep(Context& ctx, SleepPhase phase, const std::string
             handlePacket(ctx, text, fds);
             for (int f : fds) close(f);
         }
-        if (phase_ != Phase::Running && phase_ != Phase::Starting) return;
     }
-    if (phase_ != Phase::Starting && phase_ != Phase::Running) return;
+    const bool haveGame = phase_ == Phase::Starting || phase_ == Phase::Running;
+    // The old game may have gone while its freeze was answered (`between` before `frozen sleep`): the
+    // stage then holds the sleep's reason for the next game, so a wake in Between thaws too.
+    const bool wakeBetween = phase_ == Phase::Between && phase == SleepPhase::PostWake;
+    if (!haveGame && !wakeBetween) return;
     const std::string game = a_.hasCgroup ? tree_.gameDir(a_.n) : std::string();
     std::string err;
     if (phase == SleepPhase::PreSuspend && id == "freeze") {
@@ -1885,7 +1897,8 @@ void LaunchModule::finishLaunch(Context& ctx) {
         startThen(ctx, then);
         return;
     }
-    if (notice) writeNanoNotice(ctx, "launch_failed", "");
+    if (notice) launchFailedNotice(ctx);
+    if (!ctx.store().get(kKeyLaunchNextKind).empty()) ctx.store().set(kKeyLaunchNextKind, "");
     ctx.launchEnded();   // Nano comes back
 }
 
