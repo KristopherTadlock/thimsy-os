@@ -24,6 +24,10 @@ class HeldRun implements EngineRun {
   final StreamController<EngineEvent> ctl = StreamController();
   bool cancelled = false;
 
+  /// When set, [cancel] is done only once this completes, like an engine
+  /// that takes a while to exit.
+  Completer<void>? cancelGate;
+
   void add(EngineEvent e) => ctl.add(e);
   Future<void> finish([EngineEvent? last]) async {
     if (last != null) ctl.add(last);
@@ -34,7 +38,10 @@ class HeldRun implements EngineRun {
   Stream<EngineEvent> get events => ctl.stream;
 
   @override
-  Future<void> cancel() async => cancelled = true;
+  Future<void> cancel() async {
+    cancelled = true;
+    await cancelGate?.future;
+  }
 }
 
 /// The fake engine, with builds, flashes, space checks and plan resolves the
@@ -53,6 +60,11 @@ class ControlledEngine extends FakeEngine {
   final List<HeldRun> flashes = [];
   final List<HeldRun> detects = [];
   final List<HeldRun> unlocks = [];
+
+  /// The job each `prepare` and `flash` was given ([calls] has only the
+  /// mode).
+  final List<String> prepareJobs = [];
+  final List<String> flashJobs = [];
 
   /// When set, `drivers` waits for it.
   Completer<void>? driverGate;
@@ -123,6 +135,7 @@ class ControlledEngine extends FakeEngine {
 
   @override
   EngineRun prepare({required String job, FlashMode mode = FlashMode.full}) {
+    prepareJobs.add(job);
     if (!holdPrepare) return super.prepare(job: job, mode: mode);
     calls.add('prepare ${mode.name}');
     final run = HeldRun();
@@ -195,6 +208,7 @@ class ControlledEngine extends FakeEngine {
     bool dryRun = false,
     FlashMode mode = FlashMode.full,
   }) {
+    flashJobs.add(job);
     if (failFlashes > 0) {
       failFlashes--;
       calls.add('flash ${mode.name}${dryRun ? ' dry' : ''}');
@@ -220,14 +234,30 @@ ResultEvent buildOk(String device) => ResultEvent(true, {
   'image': '/ws/jobs/$device-medium/out/Thimsy.pac',
 });
 
+ResultEvent notOk() => ResultEvent(false, {'type': 'result', 'ok': false});
+
+/// What the device watch reports when [ids] are plugged in.
+DevicesEvent connected(List<String> ids) => DevicesEvent([
+  for (final id in ids)
+    DetectedDevice(
+      vidpid: '1782:4d00',
+      mode: 'download',
+      device: id,
+      label: 'Unisoc download mode',
+    ),
+]);
+
 /// Lets the fake engine's zero-length timers and microtasks run.
 Future<void> settle() => Future<void>.delayed(const Duration(milliseconds: 20));
 
-/// Waits (up to 2 s) for [condition], for steps that take several turns.
+/// Waits for [condition], for steps that take several turns; fails when it
+/// hasn't come after 10 s.
 Future<void> until(bool Function() condition) async {
-  for (var i = 0; i < 400 && !condition(); i++) {
+  for (var i = 0; i < 2000; i++) {
+    if (condition()) return;
     await Future<void>.delayed(const Duration(milliseconds: 5));
   }
+  fail('waited 10 s in vain');
 }
 
 /// Device → Profile → Journey → Build, as state calls.
@@ -261,6 +291,16 @@ Future<void> toReviewState(AppState s) async {
   await settle();
   s.next(); // review
   expect(s.step, WizardStep.review);
+}
+
+/// Everything up to Review: built, got ready, the device connected.
+Future<AppState> readyToInstall(ControlledEngine engine) async {
+  final s = await toBuild(engine);
+  await s.startBuild();
+  await until(() => engine.prepareJobs.isNotEmpty && !s.prepareRun.running);
+  await toReviewState(s);
+  await until(() => s.canInstallForReal);
+  return s;
 }
 
 // ------------------------------------------------------------ widget helpers
@@ -444,6 +484,51 @@ void main() {
       expect(s.canProceed(WizardStep.build), isTrue);
     });
 
+    test('the newest build is installed, never an older one', () async {
+      final engine = ControlledEngine()..failFlashes = 1;
+      final s = await readyToInstall(engine);
+      s.install();
+      await until(() => s.flashRun.failed);
+      expect(s.canRunAgain, isTrue);
+
+      // Built again, in another folder.
+      s.goTo(WizardStep.build);
+      s.setWorkspace('/other');
+      await s.startBuild();
+      expect(s.canRunAgain, isFalse);
+      await until(
+        () => engine.prepareJobs.length == 2 && !s.prepareRun.running,
+      );
+      s.goTo(WizardStep.review);
+      await until(() => s.canInstallForReal);
+      s.install();
+      await until(() => s.flashRun.ok);
+      const jobs = ['/ws/jobs/$cube-medium', '/other/jobs/$cube-medium'];
+      expect(engine.prepareJobs, jobs);
+      expect(engine.flashJobs, jobs);
+    });
+
+    test('a failed build leaves nothing to install', () async {
+      final engine = ControlledEngine();
+      final s = await readyToInstall(engine);
+      s.goTo(WizardStep.build);
+      engine.holdBuild = true;
+      await s.startBuild();
+      await engine.builds.single.finish(notOk());
+      await settle();
+      expect(s.busy, isFalse);
+      expect(s.job, isNull);
+      expect(s.canProceed(WizardStep.build), isFalse);
+      expect(engine.prepareJobs, hasLength(1));
+
+      // The build before it doesn't count either.
+      s.goTo(WizardStep.review);
+      await until(() => s.matchedDevice != null);
+      s.install();
+      expect(s.step, WizardStep.review);
+      expect(engine.flashJobs, isEmpty);
+    });
+
     testWidgets('the rail and Back are disabled while building', (
       tester,
     ) async {
@@ -477,19 +562,91 @@ void main() {
     });
   });
 
+  group('a run that ends late does not touch the one after it', () {
+    test('install', () async {
+      final engine = ControlledEngine()..holdFlash = true;
+      final s = await readyToInstall(engine);
+      s.install();
+      // Failed, but its engine hasn't exited yet.
+      final first = engine.flashes.single;
+      first.add(notOk());
+      await until(() => s.flashRun.failed);
+      s.runAgain();
+      expect(engine.flashes, hasLength(2));
+      final second = engine.flashes.last;
+      second.add(const StageEvent('flash', 'Writing Thimsy'));
+      await until(() => s.stopNeedsConfirmation);
+
+      first.add(const StageEvent('check', 'late stage'));
+      first.add(const LogEvent('info', 'late line'));
+      first.add(const ErrorEvent(code: 'not_enough_space', message: 'late'));
+      await first.finish(ResultEvent(true, {'type': 'result', 'ok': true}));
+      await settle();
+      expect(s.flashRun.running, isTrue);
+      expect(s.flashRun.result, isNull);
+      expect(s.flashRun.error, isNull);
+      expect(s.flashRun.log, isNot(contains('late line')));
+      expect(s.spaceProblem, isNull);
+      expect(s.stopNeedsConfirmation, isTrue);
+      // Stop still reaches the install that is writing.
+      await s.cancelFlash();
+      expect(second.cancelled, isTrue);
+      expect(first.cancelled, isFalse);
+      await second.finish(notOk());
+    });
+
+    test('build and unlock', () async {
+      final engine = ControlledEngine()
+        ..holdBuild = true
+        ..holdUnlock = true;
+      final s = await toBuild(engine, device: rp4);
+      await s.startBuild();
+      final build = engine.builds.single..add(notOk());
+      await until(() => s.buildRun.failed);
+      await s.startBuild();
+      expect(engine.builds, hasLength(2));
+      await build.finish(buildOk(rp4));
+      await settle();
+      expect(s.buildRun.running, isTrue);
+      expect(s.job, isNull);
+      await s.cancelBuild();
+      expect(engine.builds.last.cancelled, isTrue);
+      await engine.builds.last.finish(notOk());
+      await settle();
+
+      s.startUnlock();
+      final unlock = engine.unlocks.single..add(notOk());
+      await until(() => s.unlockRun.failed);
+      expect(s.canProceed(WizardStep.unlock), isFalse);
+      s.startUnlock();
+      expect(engine.unlocks, hasLength(2));
+      await unlock.finish(ResultEvent(true, {'type': 'result', 'ok': true}));
+      await settle();
+      expect(s.unlockRun.running, isTrue);
+      expect(s.canProceed(WizardStep.unlock), isFalse);
+      s.cancelUnlock();
+      expect(engine.unlocks.last.cancelled, isTrue);
+      await engine.unlocks.last.finish(notOk());
+    });
+  });
+
   group('Run again repeats only what was confirmed', () {
     testWidgets('after a failed update, a journey change allows no rerun', (
       tester,
     ) async {
-      final engine = ControlledEngine()..failFlashes = 1;
+      final engine = ControlledEngine()..failFlashes = 2;
       final s = await startApp(tester, engine);
       await toReview(tester);
       await tap(tester, key('mode-update'));
       await tap(tester, key('install-button'));
       await tap(tester, key('confirm-install-yes'));
+      // Until then, the same update of the same build.
+      await tap(tester, key('run-again'));
       expect(engine.calls.where((c) => c.startsWith('flash')), [
         'flash update',
+        'flash update',
       ]);
+      expect(engine.flashJobs, [s.job, s.job]);
       expect(key('run-again'), findsOneWidget);
 
       // Change the journey, then try to open Install from the rail.
@@ -501,13 +658,12 @@ void main() {
       await tester.tap(key('rail-install'), warnIfMissed: false);
       await tester.pumpAndSettle();
       expect(key('run-again'), findsNothing);
-      // Even called directly, it only goes back to Review.
+      // Even called directly, it starts nothing, and Review stays closed
+      // until the steps after the journey were passed again.
       s.runAgain();
       await tester.pumpAndSettle();
-      expect(engine.calls.where((c) => c.startsWith('flash')), [
-        'flash update',
-      ]);
-      expect(engine.calls, isNot(contains('flash full')));
+      expect(s.step, WizardStep.journey);
+      expect(engine.flashJobs, hasLength(2));
     });
 
     testWidgets('a mode change on Review clears the failed install', (
@@ -667,6 +823,62 @@ void main() {
       await tester.pumpAndSettle();
     });
 
+    testWidgets('until a stopped install is over, it stays one', (
+      tester,
+    ) async {
+      final engine = ControlledEngine()..holdFlash = true;
+      final s = await startApp(tester, engine);
+      await toReview(tester);
+      await tap(tester, key('install-button'));
+      await tester.tap(key('confirm-install-yes'));
+      await pumpFor(tester);
+      final run = engine.flashes.single;
+      run.add(const StageEvent('flash', 'Writing Thimsy'));
+      await pumpFor(tester);
+      await tapRunning(tester, key('stop-install'));
+      await tapRunning(tester, key('confirm-stop-yes'));
+      expect(run.cancelled, isTrue);
+      // The engine hasn't exited: nothing else can start, and Stop stays.
+      expect(s.busy, isTrue);
+      expect(key('stop-install'), findsOneWidget);
+      expect(key('run-again'), findsNothing);
+      expect(key('back-to-review'), findsNothing);
+
+      run.add(const ErrorEvent(code: 'cancelled', message: '', local: true));
+      await run.finish(notOk());
+      await tester.pumpAndSettle();
+      expect(s.busy, isFalse);
+      expect(key('stop-install'), findsNothing);
+      expect(key('install-complete'), findsNothing);
+      expect(s.canProceed(WizardStep.install), isFalse);
+      expect(key('run-again'), findsOneWidget);
+    });
+
+    test('Stop asks in the stages that write, and only there', () async {
+      final engine = ControlledEngine()..holdFlash = true;
+      final s = await readyToInstall(engine);
+      s.install();
+      final run = engine.flashes.single;
+      expect(s.stopNeedsConfirmation, isFalse);
+      for (final (stage, asks) in [
+        ('check', false),
+        ('driver', false),
+        ('prepare', false),
+        ('wait_device', false),
+        ('flash', true),
+        // Reading the device failed: it is waited for once more, with
+        // nothing written yet.
+        ('wait_device', false),
+        ('flash', true),
+        ('reboot', true),
+      ]) {
+        run.add(StageEvent(stage, stage));
+        await until(() => s.flashRun.stage == stage);
+        expect(s.stopNeedsConfirmation, asks, reason: stage);
+      }
+      await run.finish(notOk());
+    });
+
     testWidgets('a dry run stops without asking', (tester) async {
       final engine = ControlledEngine()..holdFlash = true;
       final run = await startInstall(tester, engine, dry: true);
@@ -705,6 +917,35 @@ void main() {
       expect(await stop, AppExitResponse.exit);
       expect(run.cancelled, isTrue);
       await run.finish(ResultEvent(false, {'type': 'result', 'ok': false}));
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('the window closes only once the engine is gone', (
+      tester,
+    ) async {
+      final engine = ControlledEngine()..holdFlash = true;
+      final run = await startInstall(tester, engine, guardWindowClose: true);
+      run.add(const StageEvent('flash', 'Writing Thimsy'));
+      await pumpFor(tester);
+      final gone = run.cancelGate = Completer<void>();
+
+      AppExitResponse? first, second;
+      unawaited(tester.binding.handleRequestAppExit().then((r) => first = r));
+      await pumpFor(tester);
+      // The close button again: still one question.
+      unawaited(tester.binding.handleRequestAppExit().then((r) => second = r));
+      await pumpFor(tester);
+      expect(key('confirm-stop'), findsOneWidget);
+      expect(second, AppExitResponse.cancel);
+
+      await tapRunning(tester, key('confirm-stop-yes'));
+      expect(key('confirm-stop'), findsNothing);
+      expect(run.cancelled, isTrue);
+      expect(first, isNull);
+      gone.complete();
+      await pumpFor(tester);
+      expect(first, AppExitResponse.exit);
+      await run.finish(notOk());
       await tester.pumpAndSettle();
     });
 
@@ -807,6 +1048,45 @@ void main() {
     });
   });
 
+  group('closing the app', () {
+    test('a build that finishes meanwhile is not got ready', () async {
+      final engine = ControlledEngine()
+        ..holdBuild = true
+        ..holdPrepare = true;
+      final s = await toBuild(engine);
+      await s.startBuild();
+      final run = engine.builds.single;
+      final gone = run.cancelGate = Completer<void>();
+      final closing = s.shutdown();
+      expect(run.cancelled, isTrue);
+      await run.finish(buildOk(cube));
+      gone.complete();
+      await closing;
+      await settle();
+      expect(engine.prepares, isEmpty);
+    });
+
+    test('a build waiting for the space check never starts', () async {
+      final engine = ControlledEngine();
+      final s = await toBuild(engine);
+      final gate = engine.spaceGate = Completer<void>();
+      final starting = s.startBuild();
+      await settle();
+      await s.shutdown();
+      gate.complete();
+      await starting;
+      expect(engine.calls.where((c) => c.startsWith('build')), isEmpty);
+    });
+
+    test('a running unlock is stopped', () async {
+      final engine = ControlledEngine()..holdUnlock = true;
+      final s = await toBuild(engine, device: rp4);
+      s.startUnlock();
+      await s.shutdown();
+      expect(engine.unlocks.single.cancelled, isTrue);
+    });
+  });
+
   group('a dry run is never reported as installed', () {
     testWidgets('after a dry run, Next stays off on Install', (tester) async {
       final engine = ControlledEngine();
@@ -902,6 +1182,89 @@ void main() {
       s.restartDetect();
       expect(engine.detects, hasLength(2));
     });
+
+    test('Install needs the chosen device to be connected now', () async {
+      final (engine, s) = await watching();
+      s.next(); // review: still watching
+      await until(() => s.canInstallForReal);
+      final watch = engine.detects.single;
+      void refused(String why) {
+        expect(s.canInstallForReal, isFalse, reason: why);
+        s.install();
+        expect(s.step, WizardStep.review, reason: why);
+        expect(engine.flashJobs, isEmpty, reason: why);
+      }
+
+      watch.add(connected([rp4]));
+      await settle();
+      refused('another device');
+      watch.add(connected([]));
+      await settle();
+      refused('unplugged');
+      watch.add(connected([cube]));
+      await settle();
+      expect(s.canInstallForReal, isTrue);
+      watch.add(const ErrorEvent(code: 'usb_error', message: 'denied'));
+      await settle();
+      expect(s.detectError?.code, 'usb_error');
+      refused('the watch failed');
+
+      s.restartDetect();
+      engine.detects.last.add(connected([cube]));
+      await until(() => s.canInstallForReal);
+      s.install();
+      expect(engine.flashJobs, ['/ws/jobs/$cube-medium']);
+      await until(() => s.flashRun.ok);
+    });
+
+    test('closing the app ends it, and nothing starts after that', () async {
+      final (engine, s) = await watching();
+      s.next(); // review: still watching
+      await until(() => s.canInstallForReal);
+      await s.shutdown();
+      expect(engine.detects.single.cancelled, isTrue);
+      final calls = [...engine.calls];
+      s.startDetect();
+      s.setDryRun(true); // needs no device
+      s.install();
+      s.runAgain();
+      s.startUnlock();
+      await s.startBuild();
+      await settle();
+      expect(engine.calls, calls);
+      expect(s.busy, isFalse);
+    });
+
+    for (final (what, change)
+        in <(String, void Function(ControlledEngine, AppState))>[
+          ('unplugged', (e, s) => e.detects.single.add(connected([]))),
+          ('another package chosen', (e, s) => s.setImportFiles(['/dl/b.tar'])),
+        ]) {
+      testWidgets('$what while Install asks: a yes starts nothing', (
+        tester,
+      ) async {
+        final engine = ControlledEngine();
+        final s = await startApp(tester, engine);
+        await toReview(tester);
+        // From here on, the test says what is connected.
+        engine.holdDetect = true;
+        s.goTo(WizardStep.backup);
+        s.goTo(WizardStep.review);
+        engine.detects.single.add(connected([cube]));
+        await tester.pumpAndSettle();
+        await tap(tester, key('install-button'));
+        expect(key('confirm-install'), findsOneWidget);
+        change(engine, s);
+        await tester.pumpAndSettle();
+        await tap(tester, key('confirm-install-yes'));
+        expect(engine.flashJobs, isEmpty);
+        expect(s.step, WizardStep.review);
+        expect(
+          tester.widget<FilledButton>(key('install-button')).onPressed,
+          isNull,
+        );
+      });
+    }
 
     testWidgets('Connect shows the stopped watch with Try again', (
       tester,
@@ -1267,6 +1630,28 @@ void main() {
       expect(engine.prepares.last.cancelled, isTrue);
       expect(s.prepareRun.running, isFalse);
       expect(s.preparingCurrent, isFalse);
+    });
+
+    test('a new build starts only once the old one is gone', () async {
+      final engine = ControlledEngine()..holdPrepare = true;
+      final s = await built(engine);
+      final first = engine.prepares.single;
+      final gone = first.cancelGate = Completer<void>();
+      final starting = s.startBuild();
+      await until(() => first.cancelled);
+      await settle();
+      List<String> builds() =>
+          engine.calls.where((c) => c.startsWith('build')).toList();
+      expect(builds(), hasLength(1));
+      gone.complete();
+      await starting;
+      expect(builds(), hasLength(2));
+      await until(() => engine.prepares.length == 2);
+      // The old one's end doesn't hide the new one from closing.
+      await first.finish(notOk());
+      expect(s.prepareRun.running, isTrue);
+      await s.shutdown();
+      expect(engine.prepares.last.cancelled, isTrue);
     });
 
     test('closing the app stops it', () async {
