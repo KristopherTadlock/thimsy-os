@@ -1,8 +1,26 @@
 . ci/env.sh
 O="$THIMSY_BUILD_DIR/output-$1"
-P="$O/per-package/seedlessds/target" f="$O/per-package/seedlessds/target/usr/bin/seedlessds"
 bad=0
 fail() { echo "FAIL: $*"; bad=1; }
+# The package's target folder as the image gets it: Buildroot's target-finalize runs over a copy of it,
+# the two steps that count here: ca-certificates' bundle (its recipe's hook) and fix-rpath.
+P=/tmp/image f=/tmp/image/usr/bin/seedlessds
+sudo cp -a "$O/per-package/seedlessds/target" $P
+sudo cp -a "$O"/per-package/ca-certificates/target/usr/share/ca-certificates $P/usr/share/
+sudo chown -R "$(id -un)" $P
+echo "run paths before target-finalize:"
+find $P -type f -print0 | xargs -0 -n1 sh -c 'r=$(readelf -d "$0" 2>/dev/null | sed -n "s/.*(\(RPATH\|RUNPATH\)).*\[\(.*\)\]/\2/p"); [ -z "$r" ] || echo "  ${0#/tmp/image} $r"'
+mkdir -p $P/etc/ssl/certs; rm -f $P/etc/ssl/certs/*
+(cd $P && for i in $(find usr/share/ca-certificates -name '*.crt' | LC_COLLATE=C sort); do cat "$i"; done) >/tmp/bundle.crt
+cp /tmp/bundle.crt $P/etc/ssl/certs/ca-certificates.crt
+BR=$(dirname "$(find "$THIMSY_WORK" -path '*/support/scripts/fix-rpath' -print -quit)")
+sudo apt-get update -q >/dev/null; sudo apt-get install -y -q qemu-user-static gcc-aarch64-linux-gnu >/dev/null
+H=/build/output-$1/per-package/host-patchelf/host
+docker run --rm -v "$THIMSY_BUILD_DIR:/build" -v $P:$P -v "$BR:/br:ro" -e HOST_DIR=$H -e TARGET_DIR=$P -e STAGING_DIR=/nonexistent \
+  -e PER_PACKAGE_DIR=/build/output-$1/per-package debian:trixie-slim bash /br/fix-rpath target || fail "fix-rpath"
+sudo chown -R "$(id -un)" $P
+echo "run paths after it:"
+find $P -type f -print0 | xargs -0 -n1 sh -c 'r=$(readelf -d "$0" 2>/dev/null | sed -n "s/.*(\(RPATH\|RUNPATH\)).*\[\(.*\)\]/\2/p"); [ -z "$r" ] || echo "  ${0#/tmp/image} $r"'
 echo "=== seedlessds ($(stat -c %s "$f") bytes)"
 readelf -h "$f" | grep -E 'Class|Type|Machine'
 readelf -h "$f" | grep -q AArch64 || fail "not aarch64"
@@ -22,7 +40,7 @@ while [ -n "$queue" ]; do
   queue="$queue $(readelf -d "$p" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' | tr '\n' ' ')"
 done
 for so in libcurl.so.4 libSDL2-2.0.so.0 libGLESv2.so.2 libssl.so.3; do case "$seen" in *" $so "*) ;; *) fail "$so is not among them" ;; esac; done
-echo "build folder names in the program: $(strings "$f" | grep -c '/build/' || true)"
+echo "build folder names in the program:"; strings "$f" | grep '/build/' || true
 strings "$f" | grep -E '^/usr/share/(fonts|seedlessds)' | sort -u
 strings "$f" | grep -qx /usr/share/fonts/thimsy/NotoSansCJK-Regular.ttc || fail "the CJK font's name"
 S="$P/usr/share/seedlessds"
@@ -47,12 +65,28 @@ echo '--- TLS'
 grep -E 'BR2_PACKAGE_(LIBCURL|LIBCURL_OPENSSL|CA_CERTIFICATES|THIMSY_FONTS|SEEDLESSDS)=' "$O/.config"
 [ "$(grep -cE 'BR2_PACKAGE_(LIBCURL|LIBCURL_OPENSSL|CA_CERTIFICATES|THIMSY_FONTS|SEEDLESSDS)=y' "$O/.config")" = 5 ] || fail "the configuration"
 strings "$P"/usr/lib/libcurl.so.4 | grep -E '^/etc/ssl' || fail "libcurl has no folder of certificates"
-C="$O/per-package/ca-certificates/target"; ls "$C/etc/ssl/certs" | wc -l; [ -s "$C/etc/ssl/certs/ca-certificates.crt" ] || fail "no certificates"
+grep -c 'BEGIN CERTIFICATE' $P/etc/ssl/certs/ca-certificates.crt || fail "no certificates"
 echo '--- under qemu: the program loads with the target folder'"'"'s own libraries and starts'
-sudo apt-get update -q >/dev/null; sudo apt-get install -y -q qemu-user-static >/dev/null
 qemu-aarch64-static -cpu cortex-a53 -L "$P" "$P"/lib/ld-linux-aarch64.so.1 --library-path "$P/lib:$P/usr/lib:$P/usr/lib/thimsy" --list "$f" || fail "does not load"
 run() { echo "\$ seedlessds $*"; rc=0; HOME=/tmp/h SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout 60 qemu-aarch64-static -cpu cortex-a53 -L "$P" \
   -E LD_LIBRARY_PATH="$P/usr/lib/thimsy" "$f" "$@" >/tmp/out.txt 2>&1 || rc=$?; head -20 /tmp/out.txt; echo "exit $rc"; [ $rc -lt 126 ] || fail "it ended by a signal or was not there"; }
+echo '--- HTTPS with the image'"'"'s libcurl and certificates, no path given'
+cat >/tmp/get.c <<'C'
+#include <stdio.h>
+void *curl_easy_init(void); int curl_easy_setopt(void *, int, ...); int curl_easy_perform(void *);
+const char *curl_easy_strerror(int); char *curl_version(void);
+int main(int n, char **v) {
+    void *c = curl_easy_init(); int e;
+    puts(curl_version());
+    curl_easy_setopt(c, 10002, v[1]); curl_easy_setopt(c, 44, 1L); /* URL, NOBODY */
+    e = curl_easy_perform(c); printf("%s: %d %s\n", v[1], e, curl_easy_strerror(e));
+    return e;
+}
+C
+aarch64-linux-gnu-gcc -o /tmp/get /tmp/get.c -Wl,--unresolved-symbols=ignore-all -L$P/usr/lib -l:libcurl.so.4
+get() { qemu-aarch64-static -cpu cortex-a53 -L $P -E LD_LIBRARY_PATH=$P/usr/lib "$@"; }
+get /tmp/get https://github.com/ || fail "no HTTPS"
+sudo mv $P/etc/ssl/certs/ca-certificates.crt /tmp/away.crt; get /tmp/get https://github.com/ && fail "HTTPS without certificates"; sudo mv /tmp/away.crt $P/etc/ssl/certs/ca-certificates.crt
 run
 head -c 4096 /dev/zero >/tmp/none.nds; run /tmp/none.nds
 find /tmp/h -type f 2>/dev/null | head -40 || true
