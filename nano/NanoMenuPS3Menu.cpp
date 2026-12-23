@@ -7599,13 +7599,15 @@ void NanoMenu::ps3XmbSelect() {
                     mDisplayDirty = true; return;
                 }
                 case QA_GAME_EMU_SET: {
+                    bool saved;
                     if (it.b >= 0 && it.b < (int)mEmuCatalog.size()) {
                         GameEmulator ge{it.label, mEmuCatalog[it.b].amArgs};
-                        setGameEmulator(mGameEmuRom, &ge);
+                        saved = setGameEmulator(mGameEmuRom, &ge);
                     } else {
-                        setGameEmulator(mGameEmuRom, nullptr);
+                        saved = setGameEmulator(mGameEmuRom, nullptr);
                     }
-                    showXmbMessage(trDyn("Emulator for this game"), it.label, 200);
+                    if (saved) showXmbMessage(trDyn("Emulator for this game"), it.label, 200);
+                    else       settingNotSaved(std::string());
                     mPs3Stack.pop_back();
                     // Back on Game Options: its Emulator row shows the new choice.
                     if (!mPs3Stack.empty() && isGameOptionsLevel(mPs3Stack.back())) {

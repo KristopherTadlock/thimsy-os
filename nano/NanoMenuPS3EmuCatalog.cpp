@@ -6,7 +6,7 @@
  */
 
 // Game Systems editor: the Emulator chooser, backed by the bundled Daijishou
-// community platform configs (119 platforms, ~917 players). Covers RetroArch
+// community platform configs (ps3xmb/daijishou). Covers RetroArch
 // libretro cores AND standalone emulators (AetherSX2, Dolphin, azahar, ...).
 // Parsed once at runtime with the embedded NanoJson reader; picking an entry
 // auto-fills the system's launch type, core/package, intent template and
@@ -15,6 +15,7 @@
 #define LOG_TAG "GammaOSNano"
 
 #include "NanoMenu.h"
+#include "NanoAtomicFile.h"
 #include "NanoPlatform.h"   // nanoplat::get().emulators: catalog readiness, auto-add pick
 #include "NanoEsdeSystemName.h"
 #include "NanoJson.h"
@@ -412,9 +413,9 @@ void NanoMenu::gsOpenEmulatorPicker() {
 // bundled /system/etc/nano_xmb/icons_retroarch set). The catalog platform
 // display names ("Sony PlayStation 2") do NOT match the LibretroDB icon
 // naming ("Sony - PlayStation 2"), so new systems created from the catalog
-// resolve their icon through this table. Verified complete against the
-// bundled icon set; platforms with no sensible icon (pico8/lowresnx/wasm4)
-// are absent and fall back to the sanitized-name guess -> generic cartridge.
+// resolve their icon through this table. A platform not in it (pico8, lowresnx,
+// wasm4, and those Thimsy added: coco, dragon32, samcoupe, ...) falls back to the
+// sanitized-name guess -> generic cartridge.
 static const struct { const char* uid; const char* icon; } kPlatformIconMap[] = {
     { "3do", "The_3DO_Company_-_3DO" },   // 3DO
     { "3ds", "Nintendo_-_Nintendo_3DS" },   // Nintendo 3DS
@@ -715,6 +716,13 @@ std::string NanoMenu::gameEmuKey(const std::string& romPath) {
 
 std::string NanoMenu::gameEmusLockPath() { return std::string(kGameEmusPath) + ".lock"; }
 
+// As systemsConfigStamp: when the file was last written, in ns; -1 when absent.
+static int64_t gameEmusStamp() {
+    struct stat st;
+    if (stat(kGameEmusPath, &st) != 0) return -1;
+    return (int64_t)st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec;
+}
+
 void NanoMenu::loadGameEmulators() {
     const nanosys::FileLock lock(gameEmusLockPath());   // gameEmusImportDecide may save what it read
     if (!lock.held()) {
@@ -726,6 +734,7 @@ void NanoMenu::loadGameEmulators() {
 
 void NanoMenu::readGameEmulators() {
     mGameEmusLoaded = true;
+    mGameEmusStamp = gameEmusStamp();   // before the read: a write meanwhile is read next time
     mGameEmus.clear();
     mGameEmusLoadErr = false;
     mGameEmusImportPending = false;
@@ -761,8 +770,8 @@ void NanoMenu::readGameEmulators() {
     }
 }
 
-void NanoMenu::saveGameEmulators() {
-    if (mGameEmusLoadErr) return;
+bool NanoMenu::saveGameEmulators() {
+    if (mGameEmusLoadErr) return false;
     njson::Value root = njson::Value::makeObject();
     njson::Value items = njson::Value::makeArray();
     for (const auto& kv : mGameEmus) {
@@ -785,32 +794,31 @@ void NanoMenu::saveGameEmulators() {
     } else {
         root.set(kGameEmusImported) = njson::Value::makeBool(true);
     }
-    std::string text = njson::serialize(root, true);
-    std::string tmp = std::string(kGameEmusPath) + ".tmp";
-    int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
-    if (fd < 0) { ALOGW("emucatalog: cannot write %s", tmp.c_str()); return; }
-    bool ok = write(fd, text.data(), text.size()) == (ssize_t)text.size() && fsync(fd) == 0;
-    close(fd);
-    if (ok) rename(tmp.c_str(), kGameEmusPath);
-    else    unlink(tmp.c_str());
+    if (!atomicfile::writeFile(kGameEmusPath, njson::serialize(root, true), 0600)) {
+        ALOGW("emucatalog: cannot write %s: %s", kGameEmusPath, strerror(errno));
+        return false;
+    }
+    mGameEmusStamp = gameEmusStamp();
+    return true;
 }
 
 const NanoMenu::GameEmulator* NanoMenu::gameEmulatorFor(const std::string& romPath) {
-    if (!mGameEmusLoaded) loadGameEmulators();
+    // The other Nano process may have saved a pick since: this one starts the game with that one too.
+    if (!mGameEmusLoaded || gameEmusStamp() != mGameEmusStamp) loadGameEmulators();
     auto it = mGameEmus.find(gameEmuKey(romPath));
     return it == mGameEmus.end() ? nullptr : &it->second;
 }
 
-void NanoMenu::setGameEmulator(const std::string& romPath, const GameEmulator* emu) {
-    setGameEmulators({romPath}, emu);
+bool NanoMenu::setGameEmulator(const std::string& romPath, const GameEmulator* emu) {
+    return setGameEmulators({romPath}, emu);
 }
 
 // Every one of romPaths (a deleted game's files) in one read, change and save of the file, so a bulk
-// change holds the lock and syncs the file once.
-void NanoMenu::setGameEmulators(const std::vector<std::string>& romPaths, const GameEmulator* emu) {
+// change holds the lock and syncs the file once. False when it could not be saved: nothing is changed then.
+bool NanoMenu::setGameEmulators(const std::vector<std::string>& romPaths, const GameEmulator* emu) {
     std::set<std::string> keys;
     for (const auto& p : romPaths) keys.insert(gameEmuKey(p));
-    if (keys.empty()) return;
+    if (keys.empty()) return true;
     const GameEmulator chosen = emu ? *emu : GameEmulator{};   // emu may be one of mGameEmus, read again below
     {
         // Under the file's lock, read again first: the other Nano process may have chosen games or
@@ -823,7 +831,10 @@ void NanoMenu::setGameEmulators(const std::vector<std::string>& romPaths, const 
             else     mGameEmus.erase(key);
             if (mGameEmusImportPending) mGameEmusChosenHere.insert(key);   // the import leaves it as chosen
         }
-        saveGameEmulators();
+        if (!saveGameEmulators()) {
+            readGameEmulators();   // the picks as the file has them
+            return false;
+        }
     }
     // Recently Played records the emulator a game was started with, and the overlay launches from
     // that record: give the game's entry its system's current emulator, then its own, if it has one.
@@ -842,6 +853,7 @@ void NanoMenu::setGameEmulators(const std::vector<std::string>& romPaths, const 
         changed = true;
     }
     if (changed) saveXmbRecent();
+    return true;
 }
 
 // A platform added twice shares its shortname across both systems, so the folder decides; the
@@ -931,13 +943,10 @@ bool NanoMenu::emuDefaultsSave(const std::map<std::string, EmuDefault>& defaults
     njson::Value root = njson::Value::makeObject();
     root.set("version") = njson::Value::makeNumber(1);
     root.set("systems") = std::move(systems);
-    const std::string text = njson::serialize(root, true);
-    const std::string tmp = std::string(kEmuDefaultsPath) + ".tmp." + std::to_string(getpid());
-    const int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
-    if (fd < 0) { ALOGW("emucatalog: cannot write %s", tmp.c_str()); return false; }
-    const bool ok = write(fd, text.data(), text.size()) == (ssize_t)text.size() && fsync(fd) == 0;
-    close(fd);
-    if (!ok || rename(tmp.c_str(), kEmuDefaultsPath) != 0) { unlink(tmp.c_str()); return false; }
+    if (!atomicfile::writeFile(kEmuDefaultsPath, njson::serialize(root, true))) {
+        ALOGW("emucatalog: cannot write %s: %s", kEmuDefaultsPath, strerror(errno));
+        return false;
+    }
     mEmuDefaultsLoaded = false;   // read again at the next fallback
     return true;
 }
