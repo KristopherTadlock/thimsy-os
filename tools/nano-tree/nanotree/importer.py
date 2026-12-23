@@ -13,8 +13,8 @@ from .compose import (MARKER, Entries, composed_entries, dirty_nano, files_probl
                       tracked_entries, worktree_entries, write_file)
 from .config import PATCH_REL, Layout, NanoTreeError, Upstream, base_from_fetch_script
 from .gitcache import Cache, Fork, posix
-from .patchfile import Patch, sha256
-from .series import (SERIES_REL, manifest_text, parse_manifest, patch_at_rev,
+from .patchfile import Patch, merge_outside, sha256
+from .series import (SERIES_REL, manifest_text, parse_manifest, part_bodies, patch_at_rev,
                      split_patch)
 
 Entry = Tuple[str, str]  # (mode, blob)
@@ -440,6 +440,15 @@ def _incoming_candidates(fork: Fork) -> List[str]:
     return [r for r in revs if not (r in seen or seen.add(r))]
 
 
+def _merging_commit(fork: Fork) -> Optional[str]:
+    """The commit being merged: the GITHEAD_<sha> variable git sets for its drivers, or MERGE_HEAD."""
+    heads = [k[len("GITHEAD_"):].lower() for k in os.environ
+             if k.upper().startswith("GITHEAD_") and len(k) == len("GITHEAD_") + 40]
+    head = fork.rev_parse("HEAD")
+    others = [h for h in heads if h != head]
+    return others[0] if len(others) == 1 else fork.rev_parse("MERGE_HEAD")
+
+
 def _blobs_at(fork: Fork, revs: List[str], path: str) -> List[Optional[str]]:
     """The blob id of PATH in each of REVS (None where it is missing)."""
     if not revs:
@@ -515,18 +524,6 @@ def identify_fork_merge(fork: Fork, path: str, o_data: bytes, a_data: bytes, b_d
     return ForkMerge(ours, theirs, bases[0]), ""
 
 
-MARK = b"@@@ nano_tree.py: the Nano block @@@\n"
-
-
-def _merge_outside(cache: Cache, o: bytes, a: bytes, b: bytes) -> Optional[bytes]:
-    if a == o or a == b:
-        return b
-    if b == o:
-        return a
-    merged, nconf = merge_file(cache, a, o, b, ("ours", "base", "theirs"))
-    return None if nconf else merged
-
-
 def compute_fork_merge(layout: Layout, fork: Fork, cache: Cache, fm: ForkMerge, log=_err
                        ) -> Optional[Tuple[bytes, str]]:
     """(merged patch, its block's sha256), or None (with the reasons logged) when nano/ or the
@@ -566,12 +563,12 @@ def compute_fork_merge(layout: Layout, fork: Fork, cache: Cache, fm: ForkMerge, 
         return None
     parts = [Patch.parse(p).split_block(cfg.prefix) for p in patches]
     cache.alternates = [fork.objects_dir()]
-    outside = _merge_outside(cache, *[p[0] + MARK + p[2] for p in parts])
-    if outside is None or outside.count(MARK) != 1:
+    outside, clash = merge_outside(*[(p[0], p[2]) for p in parts], cfg.prefix)
+    if outside is None:
         log("nanopatch: both sides changed the same framework sections of the patch (outside the "
-            "Nano block)")
+            "Nano block): %s" % ", ".join(clash[:5]))
         return None
-    before, after = outside.split(MARK)
+    before, after = outside
     O, M, T = (_nano_entries_at(fork, r) for r in (fm.base, fm.ours, fm.theirs))
     plan = three_way(cache, O, T, M, labels=("ours", "base", "theirs"))
     if plan.conflicts:
@@ -598,6 +595,69 @@ def compute_fork_merge(layout: Layout, fork: Fork, cache: Cache, fm: ForkMerge, 
     except OSError:
         pass
     return new_data, digest
+
+
+def framework_of_running_merge(layout: Layout, cfg: Upstream, fork: Fork, on_disk: Optional[bytes],
+                               warn=_err) -> Optional[Tuple[bytes, bytes, List[bytes]]]:
+    """What regen puts around the Nano block while a merge runs: (before, after, blocks whose binary
+    sections may be kept), or None for what the patch on disk has. ON_DISK is that patch, None when
+    its parts do not make one.
+
+    A merge of two fork commits that stops (a conflict in nano/, or part boundaries that moved)
+    leaves the series as this side's, or as a mixture of both sides' parts, so the other side's
+    framework sections would be missing from what regen writes. They are merged here from the
+    commits instead. A patch edited by hand is kept, with a warning; so is this side's in a merge
+    of nano-144, which import-patch or --framework-of finishes."""
+    theirs = fork.rev_parse("MERGE_HEAD")
+    if not theirs:
+        return None
+    ours_data, theirs_data = patch_at_rev(fork, "HEAD"), patch_at_rev(fork, theirs)
+    if ours_data is None or theirs_data is None:
+        return None
+    ob, ours_block, oa = Patch.parse(ours_data).split_block(cfg.prefix)
+    tb, theirs_block, ta = Patch.parse(theirs_data).in_path_order().split_block(cfg.prefix)
+    disk = None
+    if on_disk is not None:
+        d = Patch.parse(on_disk).split_block(cfg.prefix)
+        disk = (d[0], d[2])
+    theirs_cfg = fork.show(theirs, UPSTREAM_REL)
+    if theirs_cfg is None:
+        if disk == (ob, oa) and disk != (tb, ta):
+            warn("regen: warning: the patch keeps this side's framework sections (outside the Nano "
+                 "block); MERGE_HEAD's differ. `regen --force --framework-of MERGE_HEAD` takes them.")
+        return None
+    bases = fork.git("merge-base", "--all", "HEAD", theirs, check=False, ok_codes=(0, 1)).decode().split()
+    base_data = patch_at_rev(fork, bases[0]) if len(bases) == 1 else None
+    if (ob, oa) == (tb, ta):
+        merged, why = (ob, oa), ""
+    elif base_data is None:
+        merged, why = None, "%d merge bases" % len(bases)
+    elif base_of_commit(fork, "HEAD") != Upstream.from_text(theirs_cfg.decode("utf-8")).base:
+        merged, why = None, "the sides are on different GammaOS bases"
+    else:
+        bb, _block, ba = Patch.parse(base_data).split_block(cfg.prefix)
+        merged, clash = merge_outside((bb, ba), (ob, oa), (tb, ta), cfg.prefix)
+        why = "both sides changed %s" % ", ".join(clash[:5])
+    if disk is not None and disk == merged:
+        return None
+    if merged is None:
+        if disk is not None and disk != (ob, oa):
+            return None  # one side was chosen, or they were merged by hand
+        raise NanoTreeError("the two sides of this merge have different framework sections (outside the "
+                            "Nano block), and they can't be merged here (%s). Merge them by hand in "
+                            "patches/thimsy, or take one side's with `regen --force --framework-of HEAD` "
+                            "or `--framework-of MERGE_HEAD`" % why)
+    known = set()
+    for data in (ours_data, theirs_data, merged[0] + ours_block + merged[1]):
+        known.update(body for _name, body in split_patch(data, cfg.prefix))
+    if any(body not in known and any(not s.path.startswith(cfg.prefix) for s in Patch.parse(body).sections)
+           for body in part_bodies(layout.patch_dir)):
+        warn("regen: warning: the framework sections (outside the Nano block) were edited by hand and are "
+             "not the merge of HEAD's and MERGE_HEAD's; they are kept as they are")
+        return None
+    warn("regen: the framework sections (outside the Nano block) are HEAD's and MERGE_HEAD's merged; "
+         "--framework-of takes one side's")
+    return merged[0], merged[1], [ours_block, theirs_block]
 
 
 _dirty_nano = dirty_nano
@@ -678,6 +738,10 @@ def merge_patch(layout: Layout, cfg: Upstream, fork: Fork, cache: Cache, o_path:
     with open(b_path, "rb") as f:
         b_data = f.read()
     theirs = _commit_with_blob(fork, _hash(fork, b_data), name)
+    if theirs is None and name != PATCH_REL:
+        # Git paired this part with one of another name (the numbers moved): no commit has the
+        # incoming bytes under NAME.
+        theirs = _merging_commit(fork)
     if theirs and fork.show(theirs, UPSTREAM_REL) is not None:
         # Both sides are the fork: git merges nano/ itself, and the patch is regenerated from the
         # merge of the two nano/ trees. The driver runs per series file; each
@@ -687,8 +751,8 @@ def merge_patch(layout: Layout, cfg: Upstream, fork: Fork, cache: Cache, o_path:
         if result is None:
             if not fm:
                 log("nanopatch: can't regenerate the patch for this merge (%s)." % why)
-            log("nanopatch: %s was left as this side's. Once nano/ and %s are merged, run "
-                "`nano_tree.py regen --force` and `git add patches/thimsy %s`."
+            log("nanopatch: %s was left as this side's. Once nano/ and %s are merged, and before the "
+                "merge is committed, run `nano_tree.py regen --force` and `git add -A patches/thimsy %s`."
                 % (name, UPSTREAM_REL, BLOCK_SHA_REL))
             return 1
         merged = result[0]
@@ -699,8 +763,8 @@ def merge_patch(layout: Layout, cfg: Upstream, fork: Fork, cache: Cache, o_path:
         else:
             part = dict(split_patch(merged, cfg.prefix)).get(os.path.basename(name))
             if part is None:
-                log("nanopatch: %s is not a part of the merged series. Once the merge "
-                    "finishes, run `nano_tree.py regen --force` and "
+                log("nanopatch: %s is not a part of the merged series. Before the merge is "
+                    "committed, run `nano_tree.py regen --force` and "
                     "`git add -A patches/thimsy %s`." % (name, BLOCK_SHA_REL))
                 return 1
             out = part
@@ -712,8 +776,8 @@ def merge_patch(layout: Layout, cfg: Upstream, fork: Fork, cache: Cache, o_path:
                 "%s may conflict; its merged value is %s" % (BLOCK_SHA_REL, result[1]))
         if name == PATCH_REL or _series_merge_is_exact(fork, fm, merged, cfg.prefix):
             return 0
-        log("nanopatch: the merged series' part boundaries moved. Once the merge finishes, "
-            "run `nano_tree.py regen --force` and `git add -A patches/thimsy %s`, then commit."
+        log("nanopatch: the merged series' part boundaries moved. Before the merge is committed, "
+            "run `nano_tree.py regen --force` and `git add -A patches/thimsy %s`."
             % BLOCK_SHA_REL)
         return 1
     if name != PATCH_REL:

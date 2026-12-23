@@ -230,6 +230,32 @@ def splice(data: bytes, prefix: str, block: bytes) -> bytes:
     return before + block + after
 
 
+def _path_key(path: str) -> bytes:
+    return path.encode("utf-8", "surrogateescape")
+
+
+def merge_outside(o: Tuple[bytes, bytes], a: Tuple[bytes, bytes], b: Tuple[bytes, bytes], prefix: str
+                  ) -> Tuple[Optional[Tuple[bytes, bytes]], List[str]]:
+    """The sections outside the Nano block, each side given as (before, after) of split_block, merged
+    three-way with whole sections as the unit: ((before, after), []), or (None, the paths that A and
+    B changed differently)."""
+    if a == o or a == b:
+        return b, []
+    if b == o:
+        return a, []
+    parsed = [Patch.parse(before + after).in_path_order() for before, after in (o, a, b)]
+    so, sa, sb = [dict([("", p.preamble)] + [(s.path, s.data) for s in p.sections]) for p in parsed]
+    out = [b"", b""]
+    clash = []
+    for path in sorted(set(so) | set(sa) | set(sb), key=_path_key):
+        x, y, z = so.get(path), sa.get(path), sb.get(path)
+        if y != x and z != x and y != z:
+            clash.append(path or "the text before the first section")
+            continue
+        out[_path_key(path) >= _path_key(prefix)] += (z if y == x else y) or b""
+    return (None, clash) if clash else ((out[0], out[1]), [])
+
+
 def first_difference(a: bytes, b: bytes) -> Optional[Tuple[int, bytes, bytes]]:
     """(line number, line in A, line in B) of the first line where A and B differ, else None."""
     if a == b:

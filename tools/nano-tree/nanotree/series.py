@@ -159,6 +159,17 @@ def read_series_dir(patch_dir: str) -> Optional[bytes]:
     return None
 
 
+def part_bodies(patch_dir: str) -> List[bytes]:
+    """The contents of every part file in PATCH_DIR, listed in the manifest or not."""
+    out = []
+    for name in sorted(os.listdir(patch_dir)):
+        path = os.path.join(patch_dir, name)
+        if _PART_NAME.match(name) and os.path.isfile(path) and not os.path.islink(path):
+            with open(path, "rb") as f:
+                out.append(f.read())
+    return out
+
+
 def write_series_dir(patch_dir: str, data: bytes, nano_prefix: str) -> List[str]:
     """Write DATA as the series in PATCH_DIR, removing stale parts and the old
     single file. Returns the part names. Only files that change are rewritten,
