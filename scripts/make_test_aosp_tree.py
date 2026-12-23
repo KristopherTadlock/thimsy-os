@@ -46,12 +46,16 @@ EXTRA_DIRS = (
     "system/sepolicy/public",
     "device/lineage/sepolicy/common/private",
     "device/phh/treble/sepolicy",
+    # The C library host modules are compiled with (tests/unit/test_app_lockdown_host_headers.py).
+    "prebuilts/gcc/linux-x86/host/x86_64-linux-glibc2.17-4.8/sysroot/usr/include",
 )
 EXTRA_FILES = (
     "frameworks/base/core/java/android/view/KeyEvent.java",
     "frameworks/base/core/java/com/android/internal/os/ZygoteInit.java",
     "packages/apps/GammaScreenMapper/AndroidManifest.xml",   # whose app the touch maps are
     "frameworks/base/cmds/gammaos-sharefs/gammaos-sharefs.rc",   # when a share starts
+    "packages/apps/Settings/AndroidManifest.xml",   # who calls update_engine: apps that are system
+    "packages/apps/Updater/app/src/main/AndroidManifest.xml",
 )
 
 

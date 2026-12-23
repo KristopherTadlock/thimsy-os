@@ -9,6 +9,7 @@ import os
 import re
 import subprocess
 import unittest
+from xml.etree import ElementTree
 
 from tests import util
 from tests.unit import test_app_lockdown_guard as guard
@@ -104,6 +105,15 @@ class Wiring(unittest.TestCase):
                                             r"NanoOrderCodec\.OTA_INSTALL,", text)), calls, rel)
             self.assertNotIn("AUTOINSTALL", text)
 
+    def test_the_order_for_an_update_is_not_kept_waiting(self):
+        # It is good for a minute: sync(), which can take longer on a slow card, comes before it.
+        nano = self.post(f"{NANO}/NanoMenuOta.cpp")
+        body = nano[nano.index("void NanoMenu::otaStartFlash(const char* pkg) {"):]
+        body = body[:body.index("\n}\n")]
+        self.assertEqual(body.count("    sync();\n"), 1)
+        self.assertLess(body.index("    sync();\n"), body.index("nanoorder::send(order)"))
+        self.assertLess(body.index("nanoorder::send(order)"), body.index('"sys.gammaos.ota.prestage", "1"'))
+
     def test_nano_says_so_when_an_update_does_not_start(self):
         nano = self.post(f"{NANO}/NanoMenuOta.cpp")
         body = nano[nano.index("if (mOtaStage == OTA_PREPARING)"):]
@@ -115,6 +125,19 @@ class Wiring(unittest.TestCase):
                         nano.index('property_set("persist.gammaos.setupwizard_run", "1")'))
         wizard = self.post("packages/apps/SetupWizard/src/org/lineageos/setupwizard/LineageSettingsActivity.java")
         self.assertLess(wizard.index("NanoOrder.keepSetupRerun();"), wizard.index('set(PROP_RUN, "1")'))
+
+    def test_no_app_can_open_a_page_of_the_setup(self):
+        # LineageSettingsActivity gives the order as it opens; the others pass their caller's next page on.
+        android = "{http://schemas.android.com/apk/res/android}"
+        app = ElementTree.fromstring(self.post("packages/apps/SetupWizard/AndroidManifest.xml")).find("application")
+        pages = {a.get(android + "name"): a.get(android + "exported") for a in app.findall("activity")}
+        self.assertEqual(pages.pop(".SetupWizardActivity"), "true")   # the home of a first boot
+        self.assertIn(".LineageSettingsActivity", pages)
+        self.assertGreater(len(pages), 12)
+        self.assertEqual({name for name, exported in pages.items() if exported != "false"}, set())
+        # Each other component is one that Android has to reach.
+        self.assertEqual([r.get(android + "name") for r in app.findall("receiver")], [".PartnerReceiver"])
+        self.assertEqual(app.findall("service") + app.findall("provider") + app.findall("activity-alias"), [])
 
     def test_init_runs_the_setup_through_the_gate(self):
         rc = self.post("system/core/rootdir/init.rc")
