@@ -19267,7 +19267,7 @@ index 20b108caa40..48622b684a0 100644
  }
 \ No newline at end of file
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
-index 41460c4134e..ab01aa34c7f 100644
+index 41460c4134e..841a5dce07c 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 @@ -1,4 +1,8 @@
@@ -19651,7 +19651,7 @@ index 41460c4134e..ab01aa34c7f 100644
   "Cleaning": "جارٍ التنظيف",
   "Completion": "الإكمال",
   "Compression": "الضغط",
-@@ -1899,5 +1947,2196 @@
+@@ -1899,5 +1947,2198 @@
   "save states": "حالات حفظ",
   "file": "ملف",
   "files": "ملفات",
@@ -21775,6 +21775,8 @@ index 41460c4134e..ab01aa34c7f 100644
 + "Motion": "الحركة",
 + "Motion sensor": "مستشعر الحركة",
 + "Needs a motion sensor": "يحتاج إلى مستشعر حركة",
++ "Not on this device": "غير متاح على هذا الجهاز",
++ "Not in this browser": "غير متاح في هذا المتصفح",
 + "Extension: %s": "الملحق: %s",
 + "Wii Remote held sideways": "Wii Remote ممسوك أفقيًا",
 + "Classic Controller": "Classic Controller",
@@ -21851,10 +21853,10 @@ index 41460c4134e..ab01aa34c7f 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
 new file mode 100644
-index 00000000000..9a41ba50d2d
+index 00000000000..c90b94d7d31
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
-@@ -0,0 +1,4142 @@
+@@ -0,0 +1,4144 @@
 +{
 + "Flycast's defaults for this pad": "Flycasts standarder for denne controller",
 + "This game may use its own mapping": "Dette spil bruger muligvis sin egen tildeling",
@@ -25923,6 +25925,8 @@ index 00000000000..9a41ba50d2d
 + "Motion": "Bevægelse",
 + "Motion sensor": "Bevægelsessensor",
 + "Needs a motion sensor": "Kræver en bevægelsessensor",
++ "Not on this device": "Ikke på denne enhed",
++ "Not in this browser": "Ikke i denne browser",
 + "Extension: %s": "Udvidelse: %s",
 + "Wii Remote held sideways": "Wii Remote holdt på tværs",
 + "Classic Controller": "Classic Controller",
@@ -25998,7 +26002,7 @@ index 00000000000..9a41ba50d2d
 + "%s Menu": "%s-menu"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
-index 807f860d69d..a8199658ca1 100644
+index 807f860d69d..b6408a3bc24 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 @@ -1,4 +1,8 @@
@@ -26382,7 +26386,7 @@ index 807f860d69d..a8199658ca1 100644
   "Cleaning": "Aufräumen",
   "Completion": "Fortschritt",
   "Compression": "Komprimierung",
-@@ -1897,5 +1945,2198 @@
+@@ -1897,5 +1945,2200 @@
   "save states": "Spielstände",
   "file": "Datei",
   "files": "Dateien",
@@ -28508,6 +28512,8 @@ index 807f860d69d..a8199658ca1 100644
 + "Motion": "Bewegung",
 + "Motion sensor": "Bewegungssensor",
 + "Needs a motion sensor": "Braucht einen Bewegungssensor",
++ "Not on this device": "Nicht auf diesem Gerät",
++ "Not in this browser": "Nicht in diesem Browser",
 + "Extension: %s": "Erweiterung: %s",
 + "Wii Remote held sideways": "Wii-Fernbedienung quer gehalten",
 + "Classic Controller": "Classic Controller",
@@ -28584,10 +28590,10 @@ index 807f860d69d..a8199658ca1 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
 new file mode 100644
-index 00000000000..396027ccba9
+index 00000000000..3d1fe592933
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
-@@ -0,0 +1,4142 @@
+@@ -0,0 +1,4144 @@
 +{
 + "Flycast's defaults for this pad": "Προεπιλογές του Flycast για αυτό το χειριστήριο",
 + "This game may use its own mapping": "Αυτό το παιχνίδι μπορεί να έχει δική του αντιστοίχιση",
@@ -32656,6 +32662,8 @@ index 00000000000..396027ccba9
 + "Motion": "Κίνηση",
 + "Motion sensor": "Αισθητήρας κίνησης",
 + "Needs a motion sensor": "Χρειάζεται αισθητήρα κίνησης",
++ "Not on this device": "Όχι σε αυτή τη συσκευή",
++ "Not in this browser": "Όχι σε αυτό το πρόγραμμα περιήγησης",
 + "Extension: %s": "Επέκταση: %s",
 + "Wii Remote held sideways": "Wii Remote οριζόντια",
 + "Classic Controller": "Classic Controller",
@@ -32731,7 +32739,7 @@ index 00000000000..396027ccba9
 + "%s Menu": "Μενού %s"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
-index 8735fdbe40f..af335c7b3fd 100644
+index 8735fdbe40f..77437685b62 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 @@ -1,4 +1,8 @@
@@ -33115,7 +33123,7 @@ index 8735fdbe40f..af335c7b3fd 100644
   "Cleaning": "Limpiando",
   "Completion": "Progreso",
   "Compression": "Compresión",
-@@ -1911,5 +1959,2184 @@
+@@ -1911,5 +1959,2186 @@
   "save states": "estados",
   "file": "archivo",
   "files": "archivos",
@@ -35227,6 +35235,8 @@ index 8735fdbe40f..af335c7b3fd 100644
 + "Motion": "Movimiento",
 + "Motion sensor": "Sensor de movimiento",
 + "Needs a motion sensor": "Necesita un sensor de movimiento",
++ "Not on this device": "No en este dispositivo",
++ "Not in this browser": "No en este navegador",
 + "Extension: %s": "Extensión: %s",
 + "Wii Remote held sideways": "Mando de Wii en horizontal",
 + "Classic Controller": "Mando Clásico",
@@ -35303,10 +35313,10 @@ index 8735fdbe40f..af335c7b3fd 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
 new file mode 100644
-index 00000000000..8b51a7374d6
+index 00000000000..01898fe98ef
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
-@@ -0,0 +1,4142 @@
+@@ -0,0 +1,4144 @@
 +{
 + "Flycast's defaults for this pad": "Flycastin oletukset tälle ohjaimelle",
 + "This game may use its own mapping": "Tämä peli voi käyttää omaa näppäinasetteluaan",
@@ -39375,6 +39385,8 @@ index 00000000000..8b51a7374d6
 + "Motion": "Liike",
 + "Motion sensor": "Liiketunnistin",
 + "Needs a motion sensor": "Vaatii liiketunnistimen",
++ "Not on this device": "Ei tällä laitteella",
++ "Not in this browser": "Ei tässä selaimessa",
 + "Extension: %s": "Lisäohjain: %s",
 + "Wii Remote held sideways": "Wii Remote vaakatasossa",
 + "Classic Controller": "Classic Controller",
@@ -39450,7 +39462,7 @@ index 00000000000..8b51a7374d6
 + "%s Menu": "%s-valikko"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
-index 0ced4d0cba7..1cf8c0c5f67 100644
+index 0ced4d0cba7..f852b9e2295 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 @@ -1,4 +1,8 @@
@@ -39836,7 +39848,7 @@ index 0ced4d0cba7..1cf8c0c5f67 100644
   "Cleaning": "Nettoyage",
   "Completion": "Progression",
   "Compression": "Compression",
-@@ -1897,5 +1945,2198 @@
+@@ -1897,5 +1945,2200 @@
   "save states": "états",
   "file": "fichier",
   "files": "fichiers",
@@ -41962,6 +41974,8 @@ index 0ced4d0cba7..1cf8c0c5f67 100644
 + "Motion": "Mouvement",
 + "Motion sensor": "Capteur de mouvement",
 + "Needs a motion sensor": "Nécessite un capteur de mouvement",
++ "Not on this device": "Pas sur cet appareil",
++ "Not in this browser": "Pas dans ce navigateur",
 + "Extension: %s": "Extension : %s",
 + "Wii Remote held sideways": "Wiimote tenue à l'horizontale",
 + "Classic Controller": "Manette Classique",
@@ -42038,10 +42052,10 @@ index 0ced4d0cba7..1cf8c0c5f67 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
 new file mode 100644
-index 00000000000..907ecc0d3b9
+index 00000000000..aefafc239dd
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
-@@ -0,0 +1,4142 @@
+@@ -0,0 +1,4144 @@
 +{
 + "Flycast's defaults for this pad": "ברירות המחדל של Flycast לבקר זה",
 + "This game may use its own mapping": "ייתכן שהמשחק משתמש במיפוי משלו",
@@ -46110,6 +46124,8 @@ index 00000000000..907ecc0d3b9
 + "Motion": "תנועה",
 + "Motion sensor": "חיישן תנועה",
 + "Needs a motion sensor": "נדרש חיישן תנועה",
++ "Not on this device": "לא במכשיר הזה",
++ "Not in this browser": "לא בדפדפן הזה",
 + "Extension: %s": "הרחבה: %s",
 + "Wii Remote held sideways": "Wii Remote מוחזק לרוחב",
 + "Classic Controller": "Classic Controller",
@@ -46185,7 +46201,7 @@ index 00000000000..907ecc0d3b9
 + "%s Menu": "תפריט %s"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
-index fabc43cd0d8..404755646de 100644
+index fabc43cd0d8..eaed2377957 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 @@ -1,4 +1,8 @@
@@ -46569,7 +46585,7 @@ index fabc43cd0d8..404755646de 100644
   "Cleaning": "Pulizia",
   "Completion": "Avanzamento",
   "Compression": "Compressione",
-@@ -1904,5 +1952,2191 @@
+@@ -1904,5 +1952,2193 @@
   "save states": "stati",
   "file": "file",
   "files": "file",
@@ -48688,6 +48704,8 @@ index fabc43cd0d8..404755646de 100644
 + "Motion": "Movimento",
 + "Motion sensor": "Sensore di movimento",
 + "Needs a motion sensor": "Serve un sensore di movimento",
++ "Not on this device": "Non su questo dispositivo",
++ "Not in this browser": "Non in questo browser",
 + "Extension: %s": "Estensione: %s",
 + "Wii Remote held sideways": "Wii Remote in orizzontale",
 + "Classic Controller": "Controller Classic",

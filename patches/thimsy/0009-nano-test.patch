@@ -28323,10 +28323,10 @@ index 00000000000..16f74badd28
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoAtomicFile_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoAtomicFile_test.cpp
 new file mode 100644
-index 00000000000..c17d1146201
+index 00000000000..2464b29c72a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoAtomicFile_test.cpp
-@@ -0,0 +1,119 @@
+@@ -0,0 +1,158 @@
 +/*
 + * Copyright (C) 2026 GammaOS
 + *
@@ -28360,6 +28360,7 @@ index 00000000000..c17d1146201
 +#include "NanoAtomicFile.h"
 +#include "nano_test_util.h"
 +
++using android::atomicfile::copyFile;
 +using android::atomicfile::Sync;
 +using android::atomicfile::writeFile;
 +
@@ -28443,6 +28444,44 @@ index 00000000000..c17d1146201
 +    ta.join();
 +    tb.join();
 +    EXPECT_EQ(std::vector<std::string>{"a.json"}, names(dir));
++    unlink(file.c_str());
++    rmdir(dir.c_str());
++}
++
++TEST(AtomicFile, CopiesAWholeFileAndRefusesWhatIsNoFile) {
++    const std::string dir = nanotest::makeTempDir("atomicfile");
++    ASSERT_FALSE(dir.empty());
++    const std::string src = dir + "/cover.png", dst = dir + "/kept.png";
++    const std::string bytes(300000, 'p');   // more than one read
++    ASSERT_TRUE(writeFile(src, bytes));
++    ASSERT_TRUE(writeFile(dst, "old"));
++    ASSERT_TRUE(copyFile(src, dst, 0600));
++    EXPECT_EQ(bytes, slurp(dst));
++    EXPECT_EQ(bytes, slurp(src));
++    // Missing, a folder, a FIFO with no writer: refused at once, what was there kept.
++    ASSERT_EQ(0, mkfifo((dir + "/fifo").c_str(), 0600));
++    for (const std::string& bad : {dir + "/missing", dir, dir + "/fifo"}) {
++        errno = 0;
++        EXPECT_FALSE(copyFile(bad, dst)) << bad;
++        EXPECT_NE(0, errno);
++        EXPECT_EQ(bytes, slurp(dst));
++    }
++    EXPECT_EQ(3u, names(dir).size());   // no temporary file left
++    for (const char* n : {"/cover.png", "/kept.png", "/fifo"}) unlink((dir + n).c_str());
++    rmdir(dir.c_str());
++}
++
++// Something else took the temporary name (a link to a file elsewhere): that file is never written.
++TEST(AtomicFile, NeverWritesThroughALink) {
++    const std::string dir = nanotest::makeTempDir("atomicfile");
++    ASSERT_FALSE(dir.empty());
++    const std::string other = dir + "/other", file = dir + "/a.json";
++    ASSERT_TRUE(writeFile(other, "theirs"));
++    ASSERT_EQ(0, symlink(other.c_str(), file.c_str()));
++    ASSERT_TRUE(writeFile(file, "mine"));   // the link is replaced, not followed
++    EXPECT_EQ("theirs", slurp(other));
++    EXPECT_EQ("mine", slurp(file));
++    unlink(other.c_str());
 +    unlink(file.c_str());
 +    rmdir(dir.c_str());
 +}
@@ -31701,10 +31740,10 @@ index 00000000000..8a639a37f10
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
 new file mode 100644
-index 00000000000..ffe4a690514
+index 00000000000..944e4e15269
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
-@@ -0,0 +1,5016 @@
+@@ -0,0 +1,5046 @@
 +// The button map's per-emulator readers on fixture trees laid out like the device (T1, T2), and
 +// build()'s rows through the pad model. Each fixture is an excerpt of a shipped config (RetroArch's
 +// payload) or written from the emulator's format at the shipped version (button_map_overlay_plan.md §3).
@@ -36721,12 +36760,42 @@ index 00000000000..ffe4a690514
 +    for (const char* sys : {"naomi", "naomi2", "naomigd", "atomiswave"})
 +        EXPECT_EQ(Source::kConfig, readFlycast(linuxEnvAt(r), game("flycast", sys)).source) << sys;
 +}
++
++// A direction with a chord of its own keeps the four rows apart: one "D-pad" row would show Up's chord
++// for all of them.
++TEST(ButtonMapPpsspp, ADirectionsOwnChordKeepsTheRows) {
++    nanotest::TempDir t("bmapdirchord");
++    ReaderEnv e;
++    e.root = realDir(t);
++    writeFile(e.root + "/data/media/0/PSP/SYSTEM/ppsspp.ini", "[General]\n");
++    writeFile(e.root + "/data/media/0/PSP/SYSTEM/controls.ini",
++              "[ControlMapping]\nUp = 10-19,10-102:10-96\nDown = 10-20\nLeft = 10-21\nRight = 10-22\n");
++    const PadModel pad = cube();
++    auto m = rows(build(e, game("ppsspp", "psp"), pad, cat()), pad);
++    EXPECT_EQ(0u, m.count("dpad"));
++    EXPECT_EQ("D-pad Up / L1 + B", m["dpad-up"]);
++    EXPECT_EQ("D-pad Down", m["dpad-down"]);
++}
++
++// A control on the missing motion sensor or on two buttons held together: the buttons work, so they show.
++TEST(ButtonMapDolphin, MotionOrAChordShowsTheChord) {
++    nanotest::TempDir t("bmapwiichord");
++    std::string s = slurp(nanotest::fixture("dolphinwii/owner/WiimoteNew.ini"));
++    s.insert(s.find("Extension = Nunchuk"),
++             "Buttons/2 = `Android/0/Device Sensors:Gyro Pitch Up` | (`Button L1` & `Button A`)\n");
++    const PadModel pad = cube(true);
++    const MapResult r = build(wiiEnv(t, s), game("dolphin", "wii"), pad, cat());
++    const Row* two = rowNamed(r, "btn-2");
++    ASSERT_NE(nullptr, two);
++    EXPECT_FALSE(two->dim);
++    EXPECT_EQ("L1 + B", rowKeys(*two, pad));
++}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp
 new file mode 100644
-index 00000000000..5b47d66ce44
+index 00000000000..41e5d00747e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp
-@@ -0,0 +1,1453 @@
+@@ -0,0 +1,1609 @@
 +// The button map's core (button_map_overlay_plan.md §9.2): the pad model and ABXY Swap (T3), the
 +// context (T4), the trigger rules, the art catalogue and retropad.json, the browser list's drift
 +// guard against gammapad's BrowserMode (T7) and the Button Map Button setting (T8).
@@ -37925,13 +37994,16 @@ index 00000000000..5b47d66ce44
 +    for (const char* action : {"Previous tab", "Next tab", "Close tab", "New tab"}) {
 +        ASSERT_TRUE(byAction.count(action)) << action;
 +        EXPECT_TRUE(byAction[action]->dim) << action;
-+        EXPECT_EQ("Not on this device", byAction[action]->note) << action;
++        EXPECT_EQ("Not on this device", rowKeys(*byAction[action], cube(true))) << action;
 +    }
 +    for (const char* action : {"Bookmark this page", "Bookmarks"}) {
 +        ASSERT_TRUE(byAction.count(action)) << action;
 +        EXPECT_TRUE(byAction[action]->dim) << action;
-+        EXPECT_EQ("Not in this browser", byAction[action]->note) << action;
++        EXPECT_EQ("Not in this browser", rowKeys(*byAction[action], cube(true))) << action;
 +    }
++    const std::set<std::string> ui(uiStrings().begin(), uiStrings().end());
++    for (const Row& row : r.rows)
++        if (row.dim) EXPECT_TRUE(ui.count(row.keys)) << row.keys;   // shown in the user's language
 +    EXPECT_FALSE(byAction["Enter"]->dim);
 +    ctx.browserTabs = true;   // ARC-D: tabs live, bookmarks still greyed
 +    const MapResult d = build(env, ctx, cube(true), catalog());
@@ -38179,6 +38251,159 @@ index 00000000000..5b47d66ce44
 +    };
 +    EXPECT_EQ("Münze mit Select, dann START", translate("Insert a coin with Select, then press Start", tr));
 +    EXPECT_EQ("Core remap: x.rmp", translate("Core remap: x.rmp", nullptr));
++}
++
++// Linux: thimsy-padd stands in front of every pad with no gammapad running (axisHotkeys), and its hotkeys
++// go by the position games see, after ABXY Swap, while the Button Map and Disc Swap buttons go by the
++// position itself. A setting names the button that does it, so no hotkey looks taken when it is not.
++TEST(ButtonMapSetting, HotkeysFollowTheSwapOnLinux) {
++    DeviceId d;
++    d.vendor = 0x5448;
++    d.product = 1;
++    GamepadState gp;
++    gp.axisHotkeys = true;
++    const PadModel plain = padModel(standardPadSpec(d), gp);
++    gp.swap = true;
++    const PadModel swapped = padModel(standardPadSpec(d), gp);
++    EXPECT_EQ(Phys::South, settingButton("BUTTON_A", plain));
++    EXPECT_EQ(Phys::East, settingButton("BUTTON_A", swapped));
++    EXPECT_EQ(Phys::South, settingButton("BUTTON_B", swapped));
++    EXPECT_EQ(Phys::North, settingButton("BUTTON_X", swapped));
++    EXPECT_EQ(Phys::West, settingButton("BUTTON_Y", swapped));
++    EXPECT_EQ(Phys::R1, settingButton("BUTTON_R1", swapped));
++    EXPECT_EQ(Phys::South, settingButton("FACE_SOUTH", swapped));
++    // Nano's own codes stay as they were.
++    for (Phys p : {Phys::South, Phys::East, Phys::North, Phys::West})
++        EXPECT_EQ(plain.input(p, Input::kEvKey), swapped.input(p, Input::kEvKey)) << physId(p);
++    std::string log;
++    EXPECT_EQ("FACE_EAST", migrateButtonMap("FACE_SOUTH", {"BUTTON_A"}, plain, &log));
++    EXPECT_EQ("FACE_SOUTH", migrateButtonMap("FACE_SOUTH", {"BUTTON_A"}, swapped, &log));
++    EXPECT_EQ("", log);
++    EXPECT_EQ("FACE_SOUTH", migrateButtonMap("FACE_EAST", {"BUTTON_A"}, swapped, &log));
++    std::map<std::string, std::string> props = {{"persist.gammaos.hotkeys.save", "BUTTON_A"}};
++    ReaderEnv env;
++    env.prop = [&](const std::string& k) { auto it = props.find(k); return it == props.end() ? std::string() : it->second; };
++    const std::map<std::string, std::string> acts = {{"save_state", "retroarch"}, {"disc_next", "key_sequence"}};
++    std::map<std::string, std::string> keys;
++    for (const auto& r : chordRows(acts, env, swapped, "Home")) keys[r.action] = r.keys;
++    EXPECT_EQ("Home + Right", keys["Save state"]);
++    EXPECT_EQ("Home + Left", keys["Next disc"]);
++}
++
++// Linux's emulators read what padd sends: ABXY Swap, then Button Remap (in gammapad's codes: 307 is the
++// left button). The rows name the button in hand that does it. PPSSPP's built-in controls, by position.
++TEST(ButtonMapSetting, RowsFollowTheSwapAndRemapOnLinux) {
++    nanotest::TempDir t("bmaplinuxswap");
++    std::map<std::string, std::string> props;
++    ReaderEnv env;
++    env.root = t.path();
++    env.prop = [&](const std::string& k) { auto it = props.find(k); return it == props.end() ? std::string() : it->second; };
++    env.paths.plainPaths = true;
++    env.paths.sdlPads = true;
++    env.paths.ppssppMemstick = "/storage/.config/ppsspp";
++    Context ctx;
++    ctx.kind = Context::kGame;
++    ctx.emulator = "ppsspp";
++    ctx.systemId = "psp";
++    DeviceId d;
++    d.vendor = 0x5448;
++    d.product = 1;
++    auto phys = [&](bool swap, const std::string& remap) {
++        props["persist.gammaos.gamepad.remap_btn"] = remap;
++        GamepadState gp;
++        gp.axisHotkeys = true;
++        gp.swap = swap;
++        gp.remap = remap;
++        std::map<std::string, std::vector<Phys>> m;
++        for (const Row& row : build(env, ctx, padModel(standardPadSpec(d), gp), catalog()).rows)
++            m[row.consoleId] = row.phys;
++        return m;
++    };
++    using P = std::vector<Phys>;
++    auto m = phys(false, "");
++    EXPECT_TRUE(m["btn-cross"] == P{Phys::South});
++    EXPECT_TRUE(m["btn-square"] == P{Phys::West});
++    m = phys(true, "");
++    EXPECT_TRUE(m["btn-cross"] == P{Phys::East});
++    EXPECT_TRUE(m["btn-circle"] == P{Phys::South});
++    EXPECT_TRUE(m["btn-square"] == P{Phys::North});
++    EXPECT_TRUE(m["btn-triangle"] == P{Phys::West});
++    EXPECT_TRUE(m["btn-l"] == P{Phys::L1});
++    m = phys(false, "307:304");   // the left button is the bottom one too
++    P cross = m["btn-cross"];
++    std::sort(cross.begin(), cross.end());
++    P want = {Phys::South, Phys::West};
++    std::sort(want.begin(), want.end());
++    EXPECT_TRUE(cross == want);
++    EXPECT_TRUE(m["btn-square"].empty());
++    EXPECT_TRUE(m["btn-triangle"] == P{Phys::North});
++    m = phys(true, "310:311,311:310");
++    EXPECT_TRUE(m["btn-l"] == P{Phys::R1});
++    EXPECT_TRUE(m["btn-cross"] == P{Phys::East});
++}
++
++// Button Remap is read as gammapad and padd read it: hex as well as decimal, the last rule for a button.
++TEST(ButtonMapPad, RemapReadsHexAndTheLastRule) {
++    const PadModel dec = cube(true, false, "310:311"), hex = cube(true, false, "0x136:0x137");
++    const PadModel last = cube(true, false, "310:304,310:311");
++    EXPECT_EQ(103, dec.input(Phys::L1, Input::kKey).code);
++    EXPECT_EQ(103, hex.input(Phys::L1, Input::kKey).code);
++    EXPECT_EQ(103, last.input(Phys::L1, Input::kKey).code);
++}
++
++// A browser opened after a PortMaster port: the launch record is still the port's, the map is the browser's.
++TEST(ButtonMapContext, ABrowserAfterAPortIsTheBrowser) {
++    ContextInputs in = over("emu:cog");
++    in.defaultBrowserPkgs = "emu:cog";
++    in.portsSystem = "ports";
++    in.launchSystem = "ports";
++    in.launchGame = "/storage/roms/ports/Game.sh";
++    EXPECT_EQ(Context::kBrowser, resolveContext(in, catalog()).kind);
++    in.fgPkg = "emu:game";
++    const Context c = resolveContext(in, catalog());
++    EXPECT_EQ(Context::kGame, c.kind);
++    EXPECT_EQ("portmaster", c.emulator);
++}
++
++// The Quick Menu's Button Map row over the platform's own browser (Linux's Cog); the user's list wins.
++TEST(ButtonMapContext, QuickMenuRowOverThePlatformsBrowser) {
++    EXPECT_TRUE(quickMenuMapRow(false, "emu:cog", profiles(), "", "emu:cog"));
++    EXPECT_FALSE(quickMenuMapRow(false, "emu:cog", profiles(), ""));
++    EXPECT_FALSE(quickMenuMapRow(false, "emu:cog", profiles(), "com.brave.browser", "emu:cog"));
++}
++
++// Nano's view of gammapad's settings, from the properties as they are stored.
++TEST(ButtonMapPad, GamepadStateFromTheProperties) {
++    std::map<std::string, std::string> props;
++    auto prop = [&](const std::string& k) { auto it = props.find(k); return it == props.end() ? std::string() : it->second; };
++    GamepadState g = gamepadStateFrom(prop);
++    EXPECT_FALSE(g.running);
++    EXPECT_FALSE(g.swap);
++    EXPECT_FALSE(g.axisHotkeys);   // the caller's, from the platform
++    EXPECT_EQ("", g.remap);
++    props["init.svc.gammapad"] = "stopped";
++    EXPECT_FALSE(gamepadStateFrom(prop).running);
++    props["init.svc.gammapad"] = "running";
++    props["persist.gammaos.gamepad.abxy_swap"] = "1";
++    props["persist.gammaos.gamepad.remap_btn"] = "304:305";
++    g = gamepadStateFrom(prop);
++    EXPECT_TRUE(g.running);
++    EXPECT_TRUE(g.swap);
++    EXPECT_EQ("304:305", g.remap);
++    props["persist.gammaos.gamepad.abxy_swap"] = "0";
++    EXPECT_FALSE(gamepadStateFrom(prop).swap);
++}
++
++// The hotkeys section's fixed rows: Start opens Applications, Select switches the shader.
++TEST(ButtonMapHotkeys, TheFixedRowsNameTheirButtons) {
++    ReaderEnv env;
++    std::map<std::string, std::string> keys;
++    for (const auto& r : chordRows({}, env, cube(true), "Fn")) keys[r.action] = r.keys;
++    EXPECT_EQ("Fn", keys["Quick Menu"]);
++    EXPECT_EQ("Fn + Start", keys["Applications"]);
++    EXPECT_EQ("Fn + Select", keys["Shader on/off"]);
++    EXPECT_EQ("Fn + Volume", keys["Brightness"]);
++    EXPECT_EQ("Fn + B", keys["Button map"]);
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoCanvasTurn_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoCanvasTurn_test.cpp
 new file mode 100644
@@ -39204,6 +39429,67 @@ index 00000000000..1b10c749ea8
 +    EXPECT_TRUE(c.key(Key::Right) == Result::No);
 +    EXPECT_TRUE(c.key(Key::A) == Result::No);
 +    EXPECT_FALSE(c.isOpen());
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoControlCenterRules_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoControlCenterRules_test.cpp
+new file mode 100644
+index 00000000000..215d60c8be4
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoControlCenterRules_test.cpp
+@@ -0,0 +1,55 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#include <gtest/gtest.h>
++
++#include "NanoControlCenterRules.h"
++
++namespace nanocc = android::nanocc;
++
++TEST(NanoControlCenterRules, EveryAppCanBeScrolledTo) {
++    EXPECT_EQ(nanocc::firstAppRow(3, 0), 0);
++    EXPECT_EQ(nanocc::firstAppRow(3, 20), 0);    // they all fit
++    EXPECT_EQ(nanocc::firstAppRow(3, 21), 1);    // one row more
++    EXPECT_EQ(nanocc::firstAppRow(3, 100), 3);
++    EXPECT_EQ(nanocc::firstAppRow(99, 100), 16);
++    EXPECT_EQ(nanocc::firstAppRow(-2, 100), 0);
++}
++
++TEST(NanoControlCenterRules, APanelThatCountsTo15IsNotLeftDark) {
++    EXPECT_EQ(nanocc::darkestLevel(255), 4);
++    EXPECT_EQ(nanocc::darkestLevel(4095), 4);
++    EXPECT_EQ(nanocc::darkestLevel(15), 1);
++    EXPECT_EQ(nanocc::wakeLevel(200, 255), 200);
++    EXPECT_EQ(nanocc::wakeLevel(8, 255), 8);
++    EXPECT_EQ(nanocc::wakeLevel(7, 255), 128);
++    EXPECT_EQ(nanocc::wakeLevel(5, 15), 5);
++    EXPECT_EQ(nanocc::wakeLevel(0, 15), 8);
++}
++
++TEST(NanoControlCenterRules, TheLoadStaysBetweenNoneAndAll) {
++    EXPECT_EQ(nanocc::busyPct(200, 50), 75);
++    EXPECT_EQ(nanocc::busyPct(200, 0), 100);
++    EXPECT_EQ(nanocc::busyPct(200, 201), 0);
++    EXPECT_EQ(nanocc::busyPct(0, 0), 0);
++}
++
++TEST(NanoControlCenterRules, ATapGoesThroughEveryTimeout) {
++    EXPECT_EQ(nanocc::nextTimeout(300000), 600000);   // Settings offers 10 minutes too
++    EXPECT_EQ(nanocc::nextTimeout(600000), 0);
++    EXPECT_EQ(nanocc::nextTimeout(0), 15000);
++    EXPECT_EQ(nanocc::nextTimeout(45000), 0);
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoCpuRaster_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoCpuRaster_test.cpp
 new file mode 100644
@@ -42670,10 +42956,10 @@ index 00000000000..0be91629c2a
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoDsLayout_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDsLayout_test.cpp
 new file mode 100644
-index 00000000000..9f66ce64022
+index 00000000000..b96b9513349
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDsLayout_test.cpp
-@@ -0,0 +1,2049 @@
+@@ -0,0 +1,2308 @@
 +// DS and 3DS screen profiles (NanoDsLayout.h, dslayout53): the geometry on every screen size
 +// GammaOS runs at, the choice file, each app's settings text, and the launch step's ownership rule.
 +#include "NanoDsLayout.h"
@@ -44723,6 +45009,265 @@ index 00000000000..9f66ce64022
 +    EXPECT_FALSE(melonGameValue(loadChoices(w.p.choicesFile), key, Item::kLayout, &v));
 +    EXPECT_TRUE(loadChoices(w.p.choicesFile).melonGames.empty());
 +}
++
++// ---- PR 160's review: files Nano cannot read, a change that stays the user's, names on disk
++
++// The names other files hold (WatermelonDS's preferences and layouts.json, Nano's choice file and its
++// ownership records): written out here, since another name would lose every choice and layout on a device.
++TEST(DsLayoutChoices, TheNamesOnDiskStay) {
++    const struct { Profile p; const char* id; const char* melon; const char* swapped; } kNames[] = {
++        {Profile::kSingle, "single", "7468696d-7379-4473-9000-000000000001", "7468696d-7379-4473-9000-000000000011"},
++        {Profile::kStacked, "stacked", "7468696d-7379-4473-9000-000000000002", "7468696d-7379-4473-9000-000000000012"},
++        {Profile::kStackedBL, "stacked_bl", "7468696d-7379-4473-9000-000000000003", "7468696d-7379-4473-9000-000000000013"},
++        {Profile::kSide, "side", "7468696d-7379-4473-9000-000000000004", "7468696d-7379-4473-9000-000000000014"},
++        {Profile::kSideBL, "side_bl", "7468696d-7379-4473-9000-000000000005", "7468696d-7379-4473-9000-000000000015"},
++        {Profile::kAuto, "auto", "7468696d-7379-4473-9000-000000000006", "7468696d-7379-4473-9000-000000000016"}};
++    for (const auto& n : kNames) {
++        EXPECT_STREQ(profileId(n.p), n.id);
++        EXPECT_EQ(melonLayoutId(n.p, false), n.melon);
++        EXPECT_EQ(melonLayoutId(n.p, true), n.swapped);
++    }
++    EXPECT_STREQ(profileId(Profile::kOwn), "own");
++    Choices c;
++    ASSERT_TRUE(parseChoices(
++        "{\"version\":1,\"counter\":3,\"systems\":{\"nds\":{\"layout\":\"stacked_bl\",\"swap\":true,\"picked\":3}},"
++        "\"games\":{\"/sdcard/a.nds\":{\"layout\":\"side\",\"picked\":2}},\"kept\":[\"org.azahar_emu.azahar\"],"
++        "\"watermelonGames\":{\"/sdcard/b.nds\":\"7468696d-7379-4473-9000-000000000014\"}}", &c));
++    EXPECT_EQ(c.counter, 3);
++    EXPECT_EQ(resolve(c, Console::kDs, "").profile, Profile::kStackedBL);
++    EXPECT_TRUE(resolve(c, Console::kDs, "").swap);
++    EXPECT_EQ(resolve(c, Console::kDs, "/sdcard/a.nds").profile, Profile::kSide);
++    EXPECT_EQ(c.kept.count(kAzaharPkg), 1u);
++    EXPECT_EQ(c.melonGames["/sdcard/b.nds"], melonLayoutId(Profile::kSide, true));
++}
++
++// A pick is always newer than every pick in the file, whatever its counter says; a number that is no
++// count of picks is none.
++TEST(DsLayoutChoices, ThePickCounterNeverFallsBehind) {
++    Choices c;
++    ASSERT_TRUE(parseChoices("{\"counter\":1,\"games\":{\"/sdcard/a.nds\":{\"layout\":\"side\",\"picked\":9}}}", &c));
++    EXPECT_EQ(c.counter, 9);
++    cycleSystem(&c, Console::kDs, Item::kLayout);
++    EXPECT_EQ(resolve(c, Console::kDs, "/sdcard/a.nds").picked, 10);
++    for (const char* odd : {"1e100", "-1e100", "-3", "\"7\""}) {
++        SCOPED_TRACE(odd);
++        ASSERT_TRUE(parseChoices(std::string("{\"systems\":{\"nds\":{\"layout\":\"side\",\"picked\":") + odd + "}}}", &c));
++        EXPECT_EQ(resolve(c, Console::kDs, "").picked, 0);
++        EXPECT_EQ(c.counter, 0);
++    }
++}
++
++// Every size the test knows is one Nano recognises its own layouts at (a card from another device).
++TEST(DsLayoutGeometry, EveryDeviceSizeIsKnown) {
++    const std::vector<Size> known = knownSizes();
++    for (Size s : kSizes)
++        EXPECT_NE(std::find(known.begin(), known.end(), s), known.end()) << s.w << "x" << s.h;
++}
++
++// A choice file that is there but not readable as one: nothing is written, and nothing is saved over it.
++// The next pick in Nano makes a new one.
++TEST(DsLayoutRun, ABrokenChoiceFileIsLeftAlone) {
++    World w(kSeedlessPkg);
++    spit(w.p.choicesFile, "{\"systems\":{\"nds\"");
++    EXPECT_EQ(run(w.p).ran, Ran::kFailed);
++    EXPECT_EQ(slurp(w.p.choicesFile), "{\"systems\":{\"nds\"");
++    EXPECT_EQ(w.writes, 0);
++    w.pick(Console::kDs, Item::kLayout);
++    EXPECT_EQ(run(w.p).ran, Ran::kWritten);
++    World e(kSeedlessPkg);   // an empty file is no choice yet
++    spit(e.p.choicesFile, "\n");
++    EXPECT_EQ(run(e.p).ran, Ran::kWritten);
++}
++
++// The choice file lost after picks: the count starts again, and a pick made then still counts as one.
++TEST(DsLayoutRun, APickAfterTheChoiceFileWasLostCounts) {
++    World w(kMelonPkg);
++    const std::string prefs = w.p.melonData + "/shared_prefs/me.magnum.melondualds_preferences.xml";
++    for (int i = 0; i < 3; i++) w.pick(Console::kDs, Item::kLayout);
++    ASSERT_EQ(run(w.p).ran, Ran::kWritten);
++    std::string t = slurp(prefs);
++    prefSet(&t, {{"input_layout_id", "string", "11111111-2222-3333-4444-555555555555"}});
++    spit(prefs, t);
++    unlink(w.p.choicesFile.c_str());
++    EXPECT_EQ(run(w.p).ran, Ran::kKept);   // no pick: the user's layout stays
++    w.pick(Console::kDs, Item::kLayout);
++    EXPECT_EQ(run(w.p).ran, Ran::kWritten);
++    EXPECT_EQ(w.pref(prefs, "input_layout_id"), melonLayoutId(Profile::kSingle, false));
++    EXPECT_EQ(run(w.p).ran, Ran::kUnchanged);
++}
++
++// An app's file that is there but cannot be read is never replaced by a new one of Nano's.
++TEST(DsLayoutRun, AFileThatCannotBeReadIsNeverReplaced) {
++    const auto unreadable = [](World* w, const std::string& path) {
++        const auto read = w->p.io.read;
++        w->p.io.read = [read, path](const std::string& p, std::string* out) { return p != path && read(p, out); };
++    };
++    World m(kMelonPkg);
++    const std::string layouts = m.p.melonData + "/files/layouts.json";
++    spit(layouts, "[{\"id\":\"the user's\"}]");
++    unreadable(&m, layouts);
++    EXPECT_EQ(run(m.p).ran, Ran::kFailed);
++    EXPECT_EQ(slurp(layouts), "[{\"id\":\"the user's\"}]");
++    for (const char* name : {"seedless_config.xml", "ctrl_layout.xml"}) {
++        SCOPED_TRACE(name);
++        World s(kSeedlessPkg);
++        const std::string file = s.p.seedlessData + "/shared_prefs/" + name;
++        spit(file, "<map>\n    <int name=\"_Volume\" value=\"7\" />\n</map>\n");
++        unreadable(&s, file);
++        EXPECT_EQ(run(s.p).ran, Ran::kFailed);
++        EXPECT_EQ(slurp(file), "<map>\n    <int name=\"_Volume\" value=\"7\" />\n</map>\n");
++    }
++    // An empty settings file has nothing to lose: filled, as the app itself would.
++    World e(kSeedlessPkg);
++    const std::string cfg = e.p.seedlessData + "/shared_prefs/seedless_config.xml";
++    spit(cfg, "");
++    EXPECT_EQ(run(e.p).ran, Ran::kWritten);
++    EXPECT_EQ(e.pref(cfg, "_CurrentFx"), "sharp_bilinear");
++}
++
++// A shader, filter or R3 list the user changed in the app stays theirs at every later launch.
++TEST(DsLayoutRun, AnExtraKeyTheUserChangedStaysTheirs) {
++    World m(kMelonPkg);
++    m.p.melonShader = true;
++    const std::string prefs = m.p.melonData + "/shared_prefs/me.magnum.melondualds_preferences.xml";
++    ASSERT_EQ(run(m.p).ran, Ran::kWritten);
++    std::string t = slurp(prefs);
++    prefSet(&t, {{"video_filtering", "string", "quilez"}});
++    spit(prefs, t);
++    for (int launch = 0; launch < 3; launch++) {
++        EXPECT_EQ(run(m.p).ran, Ran::kUnchanged);
++        EXPECT_EQ(m.pref(prefs, "video_filtering"), "quilez");
++    }
++    m.pick(Console::kDs, Item::kLayout);   // a layout picked in Nano is no pick of a filter
++    EXPECT_EQ(run(m.p).ran, Ran::kWritten);
++    EXPECT_EQ(m.pref(prefs, "video_filtering"), "quilez");
++    m.p.melonShader = false;               // nor is the option turned off
++    run(m.p);
++    EXPECT_EQ(m.pref(prefs, "video_filtering"), "quilez");
++
++    World s(kSeedlessPkg);
++    const std::string cfg = s.p.seedlessData + "/shared_prefs/seedless_config.xml";
++    ASSERT_EQ(run(s.p).ran, Ran::kWritten);
++    t = slurp(cfg);
++    prefSet(&t, {{"_CurrentFx", "string", "nearest"}});
++    spit(cfg, t);
++    for (int launch = 0; launch < 3; launch++) {
++        EXPECT_EQ(run(s.p).ran, Ran::kUnchanged);
++        EXPECT_EQ(s.pref(cfg, "_CurrentFx"), "nearest");
++    }
++
++    // Azahar's own default list, picked over Nano's: theirs until a layout is picked in Nano.
++    World a(kAzaharPkg);
++    const std::string ini = a.p.azaharUser + "/config/config.ini";
++    ASSERT_EQ(run(a.p).ran, Ran::kWritten);
++    t = slurp(ini);
++    iniSet(&t, "Layout", "layouts_to_cycle", "0, 1, 2, 3, 4, 5");
++    spit(ini, t);
++    for (int launch = 0; launch < 3; launch++) {
++        EXPECT_EQ(run(a.p).ran, Ran::kUnchanged);
++        EXPECT_EQ(iniGet(slurp(ini), "Layout", "layouts_to_cycle"), "0, 1, 2, 3, 4, 5");
++    }
++    a.pick(Console::k3ds, Item::kLayout);
++    EXPECT_EQ(run(a.p).ran, Ran::kWritten);
++    EXPECT_EQ(iniGet(slurp(ini), "Layout", "layouts_to_cycle"), "1, 0, 2, 3");
++}
++
++// WatermelonDS's data cleared: its new settings file holds none of Nano's keys, which is no change of
++// the user's. The layout and the shader are written again.
++TEST(DsLayoutRun, WatermelonDsDataClearedGetsItsLayoutAgain) {
++    World w(kMelonPkg);
++    w.p.melonShader = true;
++    const std::string prefs = w.p.melonData + "/shared_prefs/me.magnum.melondualds_preferences.xml";
++    ASSERT_EQ(run(w.p).ran, Ran::kWritten);
++    std::string t = emptyPrefs();
++    prefSet(&t, {{"last_update_check", "long", "1"}});
++    spit(prefs, t);
++    unlink((w.p.melonData + "/files/layouts.json").c_str());
++    EXPECT_EQ(run(w.p).ran, Ran::kWritten);
++    EXPECT_EQ(w.pref(prefs, "input_layout_id"), melonLayoutId(Profile::kAuto, false));
++    EXPECT_EQ(w.pref(prefs, "video_filtering"), "retroarch");
++    EXPECT_EQ(w.pref(prefs, "last_update_check"), "1");
++    EXPECT_FALSE(loadChoices(w.p.choicesFile).kept.count(kMelonPkg));
++}
++
++// A pick that reached only one of SeedlessDS's two files is still due at the next launch.
++TEST(DsLayoutRun, AHalfWrittenPickIsWrittenAtTheNextLaunch) {
++    World w(kSeedlessPkg);
++    const std::string cfg = w.p.seedlessData + "/shared_prefs/seedless_config.xml";
++    const std::string ctrl = w.p.seedlessData + "/shared_prefs/ctrl_layout.xml";
++    ASSERT_EQ(run(w.p).ran, Ran::kWritten);
++    std::string t = slurp(ctrl);
++    prefSet(&t, {{"top_scale", "float", "1.7"}});
++    spit(ctrl, t);
++    w.pick(Console::kDs, Item::kLayout);   // Single, over the user's nudge
++    const auto write = w.p.io.write;
++    w.p.io.write = [write, ctrl](const std::string& p, const std::string& s) { return p == ctrl ? ENOSPC : write(p, s); };
++    EXPECT_EQ(run(w.p).ran, Ran::kFailed);
++    EXPECT_EQ(w.pref(cfg, "_SingleScreen"), "true");
++    EXPECT_EQ(w.pref(ctrl, "top_scale"), "1.7");
++    w.p.io.write = write;
++    EXPECT_EQ(run(w.p).ran, Ran::kWritten);
++    EXPECT_EQ(w.pref(ctrl, "top_scale"), "1.0");
++    EXPECT_EQ(run(w.p).ran, Ran::kUnchanged);
++}
++
++// Out of Dual Screen, Azahar's second screen goes back to Azahar's default; one the user turned on
++// outside Dual Screen is theirs.
++TEST(DsLayoutRun, AzaharsSecondScreenGoesWithDualScreen) {
++    World w(kAzaharPkg);
++    const std::string ini = w.p.azaharUser + "/config/config.ini";
++    w.p.screens.mode = Mode::kDual;
++    w.p.screens.main = {1920, 1080};
++    w.p.screens.second = {720, 720};
++    ASSERT_EQ(run(w.p).ran, Ran::kWritten);
++    EXPECT_EQ(iniGet(slurp(ini), "Layout", "enable_secondary_display"), "true");
++    w.p.screens = cube();
++    ASSERT_EQ(run(w.p).ran, Ran::kWritten);
++    EXPECT_EQ(iniGet(slurp(ini), "Layout", "enable_secondary_display"), "");
++    EXPECT_EQ(iniGet(slurp(ini), "Layout", "secondary_display_layout"), "");
++    EXPECT_EQ(run(w.p).ran, Ran::kUnchanged);
++    std::string t = slurp(ini);
++    iniSet(&t, "Layout", "enable_secondary_display", "true");
++    spit(ini, t);
++    EXPECT_EQ(run(w.p).ran, Ran::kUnchanged);
++    EXPECT_EQ(iniGet(slurp(ini), "Layout", "enable_secondary_display"), "true");
++}
++
++// A nudge of SeedlessDS's single screen, or of its second display, from before Nano wrote is an own
++// layout too.
++TEST(DsLayoutRun, SeedlessDsFirstRunKeepsEveryNudge) {
++    for (const char* k : {"screen_scale", "screen_offx", "screen_offy", "ext_scale"}) {
++        SCOPED_TRACE(k);
++        World w(kSeedlessPkg);
++        std::string t = emptyPrefs();
++        prefSet(&t, {{k, "float", "0.8"}});
++        spit(w.p.seedlessData + "/shared_prefs/ctrl_layout.xml", t);
++        EXPECT_EQ(run(w.p).ran, Ran::kKept);
++        EXPECT_EQ(w.writes, 0);
++    }
++    World d(kSeedlessPkg);   // the app's defaults are no nudge
++    std::string t = emptyPrefs();
++    prefSet(&t, {{"screen_scale", "float", "1.0"}, {"screen_offx", "float", "0.0"}, {"ext_scale", "float", "1.0"}});
++    spit(d.p.seedlessData + "/shared_prefs/ctrl_layout.xml", t);
++    EXPECT_EQ(run(d.p).ran, Ran::kWritten);
++}
++
++// A game of the same name in another folder is another game: its own layout is not this one's.
++TEST(DsLayoutMelon, AnotherFoldersGameOfTheSameName) {
++    const std::string side = melonLayoutId(Profile::kSide, false);
++    auto file = [&](const std::string& doc) {
++        return "[{\"fileName\":\"Game One.nds\",\"uri\":\"content://com.android.externalstorage.documents/tree/x/document/"
++               + doc + "\",\"config\":{\"layoutId\":\"" + side + "\"}}]";
++    };
++    std::string id;
++    EXPECT_FALSE(melonGameLayout(file("primary%3AROMs%2Fb%2FGame%20One.nds"), "/sdcard/ROMs/a/Game One.nds", &id));
++    EXPECT_EQ(id, "");
++    ASSERT_TRUE(melonGameLayout(file("primary%3AROMs%2Fa%2FGame%20One.nds"), "/sdcard/ROMs/a/Game One.nds", &id));
++    EXPECT_EQ(id, side);
++    // The provider's "home" is the Documents folder.
++    ASSERT_TRUE(melonGameLayout(file("home%3AROMs%2FGame%20One.nds"), "/sdcard/Documents/ROMs/Game One.nds", &id));
++    EXPECT_EQ(id, side);
++}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuDefs_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuDefs_test.cpp
 new file mode 100644
 index 00000000000..2a23de6e482
@@ -45981,6 +46526,73 @@ index 00000000000..2316f562cfb
 +TEST(EmuSyncStamp, SettingsFilesThatAreNeverEmpty) {
 +    for (const char* p : {"/a/b.xml", "/a/layouts.json", "/a/scummvm.ini", "/a/config.yml"}) EXPECT_TRUE(emusync::neverEmpty(p)) << p;
 +    for (const char* p : {"/a/b.opt", "/a/.ini", "/a/b", ""}) EXPECT_EQ(std::string(p) == "/a/.ini", emusync::neverEmpty(p)) << p;
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeFiles_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeFiles_test.cpp
+new file mode 100644
+index 00000000000..0167418a057
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeFiles_test.cpp
+@@ -0,0 +1,61 @@
++/*
++ * Copyright (C) 2026 GammaOS
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// NanoEsdeFiles.h: what Nano reads of the ES-DE folder on a card, which anything can write to.
++
++#include <gtest/gtest.h>
++
++#include <sys/stat.h>
++#include <unistd.h>
++
++#include <string>
++
++#include "NanoAtomicFile.h"
++#include "NanoEsdeFiles.h"
++#include "nano_test_util.h"
++
++using android::esdefiles::gameRelOk;
++using android::esdefiles::readFile;
++
++TEST(EsdeFiles, AGamesPathStaysBelowItsFolder) {
++    for (const char* rel : {"game.zip", "sub/game.zip", "./sub/game.zip", "Wait...zip", "..game.zip", "a../b..", "Game/"})
++        EXPECT_TRUE(gameRelOk(rel)) << rel;
++    for (const char* rel : {"", ".", "./", "/", "..", "../game.zip", "sub/../../data/system", "sub/..", "./.."})
++        EXPECT_FALSE(gameRelOk(rel)) << rel;
++}
++
++TEST(EsdeFiles, ReadsRegularFilesOnly) {
++    const std::string dir = nanotest::makeTempDir("esdefiles");
++    ASSERT_FALSE(dir.empty());
++    const std::string file = dir + "/es_settings.xml", fifo = dir + "/gamelist.xml";
++    std::string text = "before";
++    EXPECT_FALSE(readFile(file, &text));   // not there
++    ASSERT_TRUE(android::atomicfile::writeFile(file, "<?xml version=\"1.0\"?>\n"));
++    EXPECT_TRUE(readFile(file, &text));
++    EXPECT_EQ("<?xml version=\"1.0\"?>\n", text);
++    ASSERT_TRUE(android::atomicfile::writeFile(file, ""));
++    EXPECT_TRUE(readFile(file, &text));
++    EXPECT_EQ("", text);
++    ASSERT_EQ(0, mkfifo(fifo.c_str(), 0600));   // nobody writes it: refused, never waited for
++    EXPECT_FALSE(readFile(fifo, &text));
++    EXPECT_FALSE(readFile(dir, &text));
++    // Longer than any gamelist: refused before a byte is read (a file with a hole takes no room).
++    ASSERT_EQ(0, truncate(file.c_str(), (off_t)android::esdefiles::kMaxBytes));
++    EXPECT_FALSE(readFile(file, &text));
++    unlink(file.c_str());
++    unlink(fifo.c_str());
++    rmdir(dir.c_str());
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeSystemArt_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeSystemArt_test.cpp
 new file mode 100644
@@ -54280,6 +54892,119 @@ index 00000000000..59568ea147e
 +    if (read(t, ".zip")) EXPECT_EQ(info.rgba.size(), 32u * 32 * 4);
 +  }
 +}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoNetLists_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoNetLists_test.cpp
+new file mode 100644
+index 00000000000..a41a334927f
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoNetLists_test.cpp
+@@ -0,0 +1,107 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#include <gtest/gtest.h>
++
++#include "NanoNetLists.h"
++
++namespace nanonet = android::nanonet;
++
++namespace {
++// NanoMenu's WifiNetEntry and BtDevEntry.
++struct Wifi {
++    std::string ssid, bssid;
++    int rssi, security, savedNetId;
++    bool connected;
++};
++struct Bt {
++    std::string name, address;
++    bool bonded, connected;
++    int cod = 0;
++};
++}  // namespace
++
++TEST(NanoNetLists, ReadsNetworksAndTheRadio) {
++    const auto l = nanonet::parseWifi<Wifi>(
++            "#radio=1\n"
++            "Home|aa:bb:cc:dd:ee:ff|-48|3|2|1\n"
++            "Far away||-127|2|7|0\n");
++    EXPECT_TRUE(l.haveRadio);
++    EXPECT_TRUE(l.radioOn);
++    ASSERT_EQ(l.rows.size(), 2u);
++    EXPECT_EQ(l.rows[0].ssid, "Home");
++    EXPECT_EQ(l.rows[0].bssid, "aa:bb:cc:dd:ee:ff");
++    EXPECT_EQ(l.rows[0].rssi, -48);
++    EXPECT_EQ(l.rows[0].security, 3);
++    EXPECT_EQ(l.rows[0].savedNetId, 2);
++    EXPECT_TRUE(l.rows[0].connected);
++    EXPECT_EQ(l.rows[1].savedNetId, 7);
++    EXPECT_FALSE(l.rows[1].connected);
++
++    EXPECT_FALSE(nanonet::parseWifi<Wifi>("").haveRadio);
++    EXPECT_FALSE(nanonet::parseWifi<Wifi>("#radio=0\n").radioOn);
++}
++
++TEST(NanoNetLists, ANetworksNameCannotPassForOtherFields) {
++    // A network named "Free|aa|-40|0|3|0" is not saved network 3, and one named as Nano's on/off row
++    // is only a network.
++    const auto l = nanonet::parseWifi<Wifi>(
++            "#radio=1\n"
++            "Free|aa|-40|0|3|0|02:00:00:00:00:01|-60|2|-1|0\n"
++            "x|__TOGGLE__|-1|0|-4|0|02:00:00:00:00:02|-60|0|-1|0\n"
++            "y|__TOGGLE__|-1|0|-4|0\n"
++            "#radio=0\n"
++            "#1 fan|02:00:00:00:00:03|-60|0|-1|0\n");
++    EXPECT_TRUE(l.radioOn);
++    ASSERT_EQ(l.rows.size(), 4u);
++    EXPECT_EQ(l.rows[0].ssid, "Free|aa|-40|0|3|0");
++    EXPECT_EQ(l.rows[0].savedNetId, -1);
++    EXPECT_EQ(l.rows[0].security, 2);
++    EXPECT_EQ(l.rows[1].ssid, "x|__TOGGLE__|-1|0|-4|0");
++    EXPECT_EQ(l.rows[1].bssid, "02:00:00:00:00:02");
++    EXPECT_EQ(l.rows[2].bssid, "");
++    EXPECT_EQ(l.rows[3].ssid, "#1 fan");
++}
++
++TEST(NanoNetLists, LeavesOutRowsThatAreNoneAndBoundsNumbers) {
++    const auto l = nanonet::parseWifi<Wifi>(
++            "#radio=1\n"
++            "|02:00:00:00:00:01|-60|0|-1|0\n"          // a hidden network has no name to show
++            "short|row\n"
++            "Odd|02:00:00:00:00:02|99999999999|9|x|7\n");
++    ASSERT_EQ(l.rows.size(), 1u);
++    EXPECT_EQ(l.rows[0].ssid, "Odd");
++    EXPECT_EQ(l.rows[0].rssi, -127);
++    EXPECT_EQ(l.rows[0].security, 2);   // not known: asks for a password, never joined as open
++    EXPECT_EQ(l.rows[0].savedNetId, -1);
++    EXPECT_FALSE(l.rows[0].connected);
++}
++
++TEST(NanoNetLists, ReadsDevicesWithARealAddressOnly) {
++    const auto l = nanonet::parseBt<Bt>(
++            "#radio=1\n"
++            "Pad|One|AA:BB:CC:DD:EE:FF|1|1|1344\n"
++            "|AA:BB:CC:DD:EE:01|0|0|0\n"
++            "Bad|AA:BB; reboot #|1|1|0\n");
++    ASSERT_EQ(l.rows.size(), 2u);
++    EXPECT_EQ(l.rows[0].name, "Pad|One");
++    EXPECT_EQ(l.rows[0].address, "AA:BB:CC:DD:EE:FF");
++    EXPECT_TRUE(l.rows[0].bonded);
++    EXPECT_TRUE(l.rows[0].connected);
++    EXPECT_EQ(l.rows[0].cod, 1344);
++    EXPECT_EQ(l.rows[1].name, "AA:BB:CC:DD:EE:01");
++    EXPECT_FALSE(l.rows[1].bonded);
++}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoOrientToken_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoOrientToken_test.cpp
 new file mode 100644
 index 00000000000..3fd9b234a39
@@ -54446,6 +55171,164 @@ index 00000000000..3fd9b234a39
 +    EXPECT_TRUE(ot::parseApps(R"([1,2])").empty());
 +    EXPECT_TRUE(ot::parseApps(R"({"version":1})").empty());
 +}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoOskText_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoOskText_test.cpp
+new file mode 100644
+index 00000000000..2a5ac806915
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoOskText_test.cpp
+@@ -0,0 +1,152 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// Tests the on-screen keyboard's text rules (NanoOskText.h).
++
++#include <gtest/gtest.h>
++
++#include <string>
++
++#include "NanoOskText.h"
++
++namespace android {
++namespace {
++
++using namespace nanoosk;
++
++TEST(NanoOskText, TheCaretStepsOverWholeCharacters) {
++    const std::string s = "a\xc3\xa9\xe0\xb8\x81";   // a é ก
++    EXPECT_EQ(nextStart(s, 0), 1);
++    EXPECT_EQ(nextStart(s, 1), 3);
++    EXPECT_EQ(nextStart(s, 3), 6);
++    EXPECT_EQ(nextStart(s, 6), 6);
++    EXPECT_EQ(prevStart(s, 6), 3);
++    EXPECT_EQ(prevStart(s, 3), 1);
++    EXPECT_EQ(prevStart(s, 0), 0);
++    EXPECT_EQ(prevStart(s, 99), 3);   // a caret left past a text that got shorter
++}
++
++TEST(NanoOskText, TypingGoesInAtTheCaret) {
++    std::string s = "ac";
++    int caret = 1;
++    insertAtCaret(s, caret, "\xc3\xa9");
++    EXPECT_EQ(s, "a\xc3\xa9""c");
++    EXPECT_EQ(caret, 3);
++    caret = 50;
++    insertAtCaret(s, caret, "d");
++    EXPECT_EQ(s, "a\xc3\xa9""cd");
++    EXPECT_EQ(caret, 5);
++}
++
++TEST(NanoOskText, TextPastTheLimitIsCutBetweenCharacters) {
++    std::string s(kTextCap - 3, 'x');
++    int caret = (int)s.size();
++    insertAtCaret(s, caret, "\xc3\xa9\xc3\xa9");   // four bytes, room for three
++    EXPECT_EQ(s.size(), kTextCap - 1);
++    EXPECT_EQ(s.substr(s.size() - 2), "\xc3\xa9");
++    EXPECT_EQ(caret, (int)s.size());
++    insertAtCaret(s, caret, "yz");
++    EXPECT_EQ(s.size(), kTextCap);
++    insertAtCaret(s, caret, "!");
++    EXPECT_EQ(s.size(), kTextCap);
++    EXPECT_EQ(s.back(), 'y');
++}
++
++TEST(NanoOskText, APastedPasswordLosesItsLineEnd) {
++    EXPECT_EQ(cleanPaste("hunter2\r\n", 100), "hunter2");
++    EXPECT_EQ(cleanPaste("\n\thunter2", 100), "hunter2");
++    EXPECT_EQ(cleanPaste(" two words ", 100), " two words ");   // spaces are the text's own
++}
++
++TEST(NanoOskText, APasteOfSeveralLinesBecomesOneLine) {
++    EXPECT_EQ(cleanPaste("one\r\n\ttwo\nthree", 100), "one two three");
++}
++
++TEST(NanoOskText, APasteBringsNoInvisibleOrBrokenCharacters) {
++    EXPECT_EQ(cleanPaste("a\x1b[0mb\x7f", 100), "a[0mb");
++    EXPECT_EQ(cleanPaste("\xef\xbb\xbf""a\xe2\x80\xae""b\xe2\x80\x8b""c", 100), "abc");   // BOM, RLO, ZWSP
++    EXPECT_EQ(cleanPaste("a\xff\xc3", 100), "a");
++    EXPECT_EQ(cleanPaste("a\xc0\xaf""b", 100), "ab");           // an overlong slash
++    EXPECT_EQ(cleanPaste("a\xed\xa0\x80""b", 100), "ab");       // a surrogate
++    EXPECT_EQ(cleanPaste(std::string("ab\0cd", 5), 100), "ab");
++    // The joiners that Persian and Indic text need stay.
++    EXPECT_EQ(cleanPaste("a\xe2\x80\x8c""b", 100), "a\xe2\x80\x8c""b");
++}
++
++TEST(NanoOskText, APasteIsCutBetweenCharacters) {
++    EXPECT_EQ(cleanPaste("ab\xc3\xa9", 3), "ab");
++    EXPECT_EQ(cleanPaste("ab\xc3\xa9", 4), "ab\xc3\xa9");
++    EXPECT_EQ(cleanPaste("ab\nc", 3), "ab");
++}
++
++TEST(NanoOskText, WipingOverwritesTheText) {
++    std::string s = "a password that is too long to be kept inside the string object";
++    const char* p = s.data();
++    const size_t n = s.size();
++    wipe(s);
++    EXPECT_TRUE(s.empty());
++    ASSERT_EQ(s.data(), p);   // the same memory, still the string's own
++    for (size_t i = 0; i < n; i++) EXPECT_EQ(p[i], '\0') << i;
++}
++
++float ten(int, int) { return 10.0f; }
++
++TEST(NanoOskText, AShortTextIsShownWhole) {
++    int start = -1, end = -1;
++    float before = -1.0f;
++    visibleText("abcde", 2, 100.0f, ten, &start, &end, &before);
++    EXPECT_EQ(start, 0);
++    EXPECT_EQ(end, 5);
++    EXPECT_FLOAT_EQ(before, 20.0f);
++}
++
++TEST(NanoOskText, ALongTextIsShownAroundTheCaret) {
++    const std::string s(50, 'a');
++    int start = -1, end = -1;
++    float before = -1.0f;
++    visibleText(s, 25, 100.0f, ten, &start, &end, &before);
++    EXPECT_EQ(start, 17);
++    EXPECT_EQ(end, 27);
++    EXPECT_FLOAT_EQ(before, 80.0f);
++    visibleText(s, 50, 100.0f, ten, &start, &end, &before);   // at the end the room is used up
++    EXPECT_EQ(start, 40);
++    EXPECT_EQ(end, 50);
++    visibleText(s, 0, 100.0f, ten, &start, &end, &before);
++    EXPECT_EQ(start, 0);
++    EXPECT_EQ(end, 10);
++}
++
++TEST(NanoOskText, ALongTextIsMeasuredOnlyWhereItIsShown) {
++    const std::string s(100000, 'a');
++    int start = 0, end = 0, asked = 0;
++    float before = 0.0f;
++    visibleText(s, 50000, 100.0f, [&](int, int) { asked++; return 10.0f; }, &start, &end, &before);
++    EXPECT_LE(asked, 12);
++}
++
++float thirty(int) { return 30.0f; }
++
++TEST(NanoOskText, TheFocusedCandidateIsInView) {
++    EXPECT_EQ(firstCandidate(0, -1, 9, 100.0f, thirty), 0);
++    EXPECT_EQ(firstCandidate(0, 2, 9, 100.0f, thirty), 0);   // three fit
++    EXPECT_EQ(firstCandidate(0, 3, 9, 100.0f, thirty), 1);
++    EXPECT_EQ(firstCandidate(4, 3, 9, 100.0f, thirty), 3);
++    EXPECT_EQ(firstCandidate(8, -1, 4, 100.0f, thirty), 0);  // the list got shorter
++    EXPECT_EQ(firstCandidate(0, 5, 9, 10.0f, thirty), 5);    // one wider than the bar
++}
++
++}  // namespace
++}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoOtaVersion_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoOtaVersion_test.cpp
 new file mode 100644
 index 00000000000..fc9d037b138
@@ -58580,176 +59463,4 @@ index 00000000000..e2f7cc5e00d
 +    EXPECT_TRUE(environmentFor("proxy lan").empty());
 +    EXPECT_TRUE(environmentFor("proxy\nlan").empty());
 +    EXPECT_TRUE(environmentFor(std::string("proxy\0lan", 9)).empty());
-+}
-diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoQuickEmuMenu_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoQuickEmuMenu_test.cpp
-new file mode 100644
-index 00000000000..66d02205311
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoQuickEmuMenu_test.cpp
-@@ -0,0 +1,166 @@
-+// The Quick Menu's "<Emulator> Menu" row (NanoQuickEmuMenu.h; parity item 21,
-+// docs/linux/design/parity-21-seedlessds-screens.md section 4; DECISIONS.md CU-SEEDLESS-SCREENS-2):
-+// it shows over a game whose profile says "menu_row": true and has a menu action, nowhere else, and
-+// Android's shipped profiles never show it.
-+
-+#include <gtest/gtest.h>
-+
-+#include <stdlib.h>
-+#include <unistd.h>
-+
-+#include <string>
-+#include <vector>
-+
-+#include "NanoCloseLabel.h"
-+#include "NanoHotkeys.h"
-+#include "NanoJson.h"
-+#include "NanoQuickEmuMenu.h"
-+
-+using android::nanohotkeys::Profile;
-+namespace nanoquick = android::nanoquick;
-+namespace njson = android::njson;
-+
-+namespace {
-+
-+Profile profile(const std::string& text) {
-+    Profile p;
-+    EXPECT_TRUE(njson::parse(text, &p.json)) << text;
-+    p.id = p.json.getString("id");
-+    p.name = p.json.getString("name", p.id);
-+    if (const njson::Value* pk = p.json.find("packages"))
-+        for (const auto& v : pk->arr) p.packages.push_back(v.asString());
-+    return p;
-+}
-+
-+// Linux's merged SeedlessDS profile (mods/hotkeys/seedlessds.json with mods/hotkeys/linux/seedlessds.json
-+// applied by linux/tools/hotkey_profiles.py): the menu action is Escape, which the frontend reads as
-+// Android's Back.
-+const char* kSeedlessLinux = R"({
-+  "id": "seedlessds", "name": "SeedlessDS", "packages": ["com.seedlessds.app"],
-+  "definitions": ["seedlessds"],
-+  "actions": {
-+    "save_state": {"driver": "key", "key": "F2"},
-+    "quit": {"driver": "exit"},
-+    "menu": {"driver": "key", "key": "ESCAPE"}
-+  },
-+  "menu_row": true
-+})";
-+
-+const char* kRetroArch = R"({
-+  "id": "retroarch", "name": "RetroArch", "packages": ["com.retroarch.aarch64", "com.retroarch"],
-+  "actions": {"menu": {"driver": "retroarch_cmd", "command": "MENU_TOGGLE"}}
-+})";
-+
-+const char* kFallback = R"({
-+  "id": "fallback", "name": "Other apps", "packages": ["*"],
-+  "actions": {"quit": {"driver": "exit"}, "menu": {"driver": "key", "key": "ESCAPE"}},
-+  "menu_row": true
-+})";
-+
-+std::vector<Profile> linuxSet() {
-+    return {profile(kFallback), profile(kRetroArch), profile(kSeedlessLinux)};
-+}
-+
-+}  // namespace
-+
-+TEST(QuickEmuMenu, ShownOverASeedlessGameWithMenuRow) {
-+    const std::vector<Profile> set = linuxSet();
-+    EXPECT_TRUE(nanoquick::emuMenuRowShown(true, true, "com.seedlessds.app", set));
-+    const Profile* p = nanoquick::emuMenuProfile("com.seedlessds.app", set);
-+    ASSERT_NE(p, nullptr);
-+    EXPECT_EQ(p->id, "seedlessds");
-+    EXPECT_EQ(nanoquick::emuMenuName(*p), "SeedlessDS");
-+}
-+
-+TEST(QuickEmuMenu, HiddenOverARetroArchGame) {
-+    // RetroArch's profile has a menu action (padd's no-overlay path) but no menu_row.
-+    EXPECT_FALSE(nanoquick::emuMenuRowShown(true, true, "com.retroarch.aarch64", linuxSet()));
-+}
-+
-+TEST(QuickEmuMenu, HiddenAtTheHomeAndOverApps) {
-+    const std::vector<Profile> set = linuxSet();
-+    // No Close row: the home (cold boot, the overlay as the launcher) or the app has gone.
-+    EXPECT_FALSE(nanoquick::emuMenuRowShown(false, true, "com.seedlessds.app", set));
-+    // Not a game in focus.
-+    EXPECT_FALSE(nanoquick::emuMenuRowShown(true, false, "com.seedlessds.app", set));
-+    // Nothing in front.
-+    EXPECT_FALSE(nanoquick::emuMenuRowShown(true, true, "", set));
-+    // The "*" fallback never makes the row, even if it says menu_row.
-+    EXPECT_FALSE(nanoquick::emuMenuRowShown(true, true, "org.example.game", set));
-+}
-+
-+TEST(QuickEmuMenu, MenuRowFalseOrNotABooleanHidesIt) {
-+    EXPECT_FALSE(nanoquick::emuMenuRowShown(true, true, "com.seedlessds.app", {profile(R"({
-+      "id": "seedlessds", "packages": ["com.seedlessds.app"],
-+      "actions": {"menu": {"driver": "key", "key": "ESCAPE"}}, "menu_row": false})")}));
-+    EXPECT_FALSE(nanoquick::emuMenuRowShown(true, true, "com.seedlessds.app", {profile(R"({
-+      "id": "seedlessds", "packages": ["com.seedlessds.app"],
-+      "actions": {"menu": {"driver": "key", "key": "ESCAPE"}}, "menu_row": "true"})")}));
-+    EXPECT_FALSE(nanoquick::emuMenuRowShown(true, true, "com.seedlessds.app", {profile(R"({
-+      "id": "seedlessds", "packages": ["com.seedlessds.app"],
-+      "actions": {"menu": {"driver": "key", "key": "ESCAPE"}}})")}));
-+}
-+
-+TEST(QuickEmuMenu, MenuRowWithoutAMenuActionHidesIt) {
-+    // No menu action at all.
-+    EXPECT_FALSE(nanoquick::emuMenuRowShown(true, true, "com.seedlessds.app", {profile(R"({
-+      "id": "seedlessds", "packages": ["com.seedlessds.app"],
-+      "actions": {"quit": {"driver": "exit"}}, "menu_row": true})")}));
-+    // A menu action that does nothing.
-+    EXPECT_FALSE(nanoquick::emuMenuRowShown(true, true, "com.seedlessds.app", {profile(R"({
-+      "id": "seedlessds", "packages": ["com.seedlessds.app"],
-+      "actions": {"menu": {"driver": "none"}}, "menu_row": true})")}));
-+    // Not an object.
-+    EXPECT_FALSE(nanoquick::emuMenuRowShown(true, true, "com.seedlessds.app", {profile(R"({
-+      "id": "seedlessds", "packages": ["com.seedlessds.app"],
-+      "actions": {"menu": "ESCAPE"}, "menu_row": true})")}));
-+}
-+
-+TEST(QuickEmuMenu, TheAppsOwnProfileDecides) {
-+    // The first profile naming the package decides; a later one with menu_row does not add the row.
-+    EXPECT_FALSE(nanoquick::emuMenuRowShown(true, true, "com.seedlessds.app", {
-+        profile(R"({"id": "a", "packages": ["com.seedlessds.app"], "actions": {}})"),
-+        profile(kSeedlessLinux)}));
-+    // A prefix entry ("net.example.*") serves the package as gammapad's rule says.
-+    EXPECT_TRUE(nanoquick::emuMenuRowShown(true, true, "net.example.emu", {profile(R"({
-+      "id": "x", "packages": ["net.example.*"],
-+      "actions": {"menu": {"driver": "key", "key": "ESCAPE"}}, "menu_row": true})")}));
-+}
-+
-+TEST(QuickEmuMenu, TheNameFallsBackToTheId) {
-+    Profile p = profile(R"({"id": "seedlessds", "packages": ["com.seedlessds.app"]})");
-+    p.name.clear();
-+    EXPECT_EQ(nanoquick::emuMenuName(p), "seedlessds");
-+}
-+
-+// The row goes after Power (and after Button Map), never right under Close: the cursor still lands
-+// on the row after Close (D11; OWNER_DECISIONS_45.md wiibmap53-8), whether the row shows or not.
-+TEST(QuickEmuMenu, TheLandingRowIsUnchanged) {
-+    // Close Game, Power, Button Map, SeedlessDS Menu, Wi-Fi ...: row 1 (Power).
-+    EXPECT_EQ(android::nanoclose::landingRow(true, 5), 1);
-+    // Without the row: Close Game, Power, Button Map, Wi-Fi: row 1 too.
-+    EXPECT_EQ(android::nanoclose::landingRow(true, 4), 1);
-+}
-+
-+// Android's profiles (mods/hotkeys/*.json, installed as they are by mods/55-hotkeys.sh) never show the
-+// row: none says menu_row, so Android's Quick Menu is unchanged.
-+TEST(QuickEmuMenu, AndroidsShippedProfilesNeverShowIt) {
-+    std::string thimsy;
-+    for (const std::string& d : {std::string(getenv("THIMSY_DIR") ? getenv("THIMSY_DIR") : ""),
-+                                 std::string(getenv("HOME") ? getenv("HOME") : "") + "/thimsy"}) {
-+        if (!d.empty() && access((d + "/mods/hotkeys/seedlessds.json").c_str(), R_OK) == 0) {
-+            thimsy = d;
-+            break;
-+        }
-+    }
-+    if (thimsy.empty()) GTEST_SKIP() << "the build repo's mods/hotkeys is not reachable (THIMSY_DIR)";
-+    const std::vector<Profile> shipped = android::nanohotkeys::loadProfilesFrom({thimsy + "/mods/hotkeys"});
-+    ASSERT_FALSE(shipped.empty());
-+    for (const Profile& p : shipped) {
-+        EXPECT_EQ(p.json.find("menu_row"), nullptr) << p.id;
-+        for (const std::string& pkg : p.packages) {
-+            if (pkg == "*") continue;
-+            EXPECT_FALSE(nanoquick::emuMenuRowShown(true, true, pkg, shipped)) << p.id << " " << pkg;
-+        }
-+    }
 +}
