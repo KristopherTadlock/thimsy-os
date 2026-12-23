@@ -36,8 +36,10 @@ namespace nanofilejob {
 // files (a chosen folder), so its absence (a card that is out) fails the copy instead of skipping.
 // move: after a clean copy (and the group's relocation) the sources that copied are deleted and the
 // ones already at the destination go to backup (the conflict prompt then offers to overwrite the
-// destination's copy with them). merged: files under src not copied (another file of the job holds
-// what they had) and deleted with the rest. overwrite: replace what is at the destination.
+// destination's copy with them). An empty file at the destination is not kept over one that is not: a
+// power cut can leave one of an earlier copy. merged: files under src not copied (another file of the job holds
+// what they had) and deleted with the rest. overwrite: replace what is at the destination (of two such
+// sources for one file the first is taken, the other stays where it is).
 struct Pair {
     std::string src, dst;
     bool replaceOlder = false;
@@ -61,7 +63,8 @@ struct Pair {
     uint64_t spare = 0;                  // free bytes the destination's drive must keep after the copy (0: the usual 8 MB); internal storage, which the system itself needs
     // An earlier try's leftovers (its copy, which a power cut can leave at many GB), removed on the
     // job's thread before anything is counted, never through a link anywhere in their path: the
-    // planning runs on the render thread, which must not wait for that.
+    // planning runs on the render thread, which must not wait for that. One that cannot be removed
+    // fails the pair as a source that cannot be read: its old files would pass for new copies.
     std::vector<std::string> removeFirst;
 };
 
@@ -112,7 +115,8 @@ struct Hooks {
     int copyThreads = 0;                                                 // 0: kCopyThreads
     // A move of several programs' files (Move Emulator Files): a group that cannot move (no room for
     // it, a folder that cannot be read, a file that does not copy) is left as it is, and the others
-    // move. Else one such problem stops the whole job.
+    // move; so do the ones on another drive than one that filled up. Else one such problem stops the
+    // whole job.
     bool groupsApart = false;
 };
 
@@ -128,9 +132,11 @@ struct Result {
     std::vector<Conflict> conflicts;
     std::vector<int> failedGroups;   // groups kept as they were: their relocation failed, or (groupsApart) problems
     std::vector<GroupProblem> problems;   // each of failedGroups once, in the order they failed
-    bool committed = false;          // a move past its copy
+    bool committed = false;          // a move past its copy (groupsApart: and a program was pointed at its files)
     bool allGroupsOut = false;       // groupsApart: every group was left as it was (problems says why)
-    bool incomplete = false;         // a move whose backup or deletion stopped part way
+    // A move that left originals which are not safely at the destination or in the backup. (One that is,
+    // but could not be deleted, only counts in counters.fail, named in counters.error.)
+    bool incomplete = false;
 };
 
 Result run(std::vector<Pair> pairs, const Hooks& hooks);

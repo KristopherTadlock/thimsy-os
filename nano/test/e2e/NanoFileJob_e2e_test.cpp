@@ -1714,6 +1714,311 @@ TEST_F(FileJob, ExplorerCopyAndMoveNeverReplaceAFile) {
   EXPECT_TRUE(listFiles(src) == before);
 }
 
+// ---- the review of the engine: what a move must never call done, mix or lose ----
+
+namespace {
+
+void setMtime(const std::string& p, time_t t) {
+  struct timespec ts[2] = {{t, 0}, {t, 0}};
+  ASSERT_EQ(0, utimensat(AT_FDCWD, p.c_str(), ts, 0)) << p;
+}
+
+}  // namespace
+
+// A bring-back whose earlier copy cannot be removed (here a link in its path): the old files would be
+// taken for new copies, and the emulator pointed at old and new ones mixed.
+TEST_F(FileJob, AnEarlierTrysCopyThatStaysIsNeverPointedAt) {
+  const std::string real = root + "/internal/real", copy = root + "/internal/via/vita.nano-new";
+  put(real + "/vita.nano-new/a.sav", "an older a");
+  ASSERT_EQ(0, symlink(real.c_str(), (root + "/internal/via").c_str()));
+  Pair p{src, copy};
+  p.relocate = true;
+  p.group = 7;
+  p.removeFirst = {copy};
+  for (const bool apart : {false, true}) {
+    int relocated = 0;
+    Hooks h = testHooks();
+    h.groupsApart = apart;
+    h.relocate = [&](int) { relocated++; return true; };
+    const Result r = run({p}, h);
+    EXPECT_FALSE(r.committed) << apart;
+    EXPECT_EQ(0, relocated) << apart;
+    EXPECT_GE(r.counters.fail, 1) << apart;
+    EXPECT_EQ("an older a", get(real + "/vita.nano-new/a.sav")) << apart;
+    EXPECT_EQ(1, countFiles(real)) << apart;
+    EXPECT_EQ(3, countFiles(src)) << apart;
+  }
+}
+
+// The card pulled out right after the last file: nothing is pointed at it.
+TEST_F(FileJob, ACardGoneBeforeTheFlushFailsTheMove) {
+  int relocated = 0;
+  Hooks h = testHooks();
+  h.progress = [&](const Counters& c) {
+    if (c.total > 0 && c.done == c.total) (void)rename((root + "/card").c_str(), (root + "/card.out").c_str());
+  };
+  h.relocate = [&](int) { relocated++; return true; };
+  const Result r = run({movePair()}, h);
+  EXPECT_FALSE(r.committed);
+  EXPECT_EQ(0, relocated);
+  EXPECT_EQ(1, r.counters.fail);
+  EXPECT_EQ(3, countFiles(src));
+}
+
+TEST_F(FileJob, ACancelDuringTheFlushGivesEverythingBack) {
+  bool asked = false;
+  Hooks h = testHooks();
+  h.io.syncfs = [&](int) { asked = true; return 0; };
+  h.cancelled = [&]() { return asked; };
+  const Result r = run({movePair()}, h);
+  EXPECT_FALSE(r.committed);
+  EXPECT_EQ(3, countFiles(src));
+  EXPECT_EQ(0, countFiles(root + "/card"));
+}
+
+// ES-DE's media folder is switched to the copy: one its drive did not take is not a copy.
+TEST_F(FileJob, ACopyItsDriveRefusesAtTheFlushFails) {
+  Hooks h = testHooks();
+  h.io.syncfs = [](int) { errno = EIO; return -1; };
+  const Result r = run({Pair{src, card}}, h);
+  EXPECT_EQ(1, r.counters.fail);
+  EXPECT_EQ(3, countFiles(src));
+}
+
+// What a power cut can leave of an earlier copy: an empty file. It is not the card's own to be kept.
+TEST_F(FileJob, AnEmptyFileOnTheCardIsNotKeptOverTheOriginal) {
+  put(card + "/a.sav", "");
+  const Result r = run({movePair()}, testHooks());
+  EXPECT_TRUE(r.committed);
+  EXPECT_FALSE(r.incomplete);
+  EXPECT_TRUE(r.conflicts.empty());
+  EXPECT_EQ("AAAA", get(card + "/a.sav"));
+  EXPECT_FALSE(exists(src));
+}
+
+// An original written again after it was copied, to the same size: its copy is the old one.
+TEST_F(FileJob, AnOriginalChangedSinceItsCopyStays) {
+  setMtime(src + "/a.sav", 1000);
+  Hooks h = testHooks();
+  h.relocate = [&](int) {
+    put(src + "/a.sav", "BBBB");
+    setMtime(src + "/a.sav", 2000);
+    return true;
+  };
+  const Result r = run({movePair()}, h);
+  EXPECT_TRUE(r.committed);
+  EXPECT_TRUE(r.incomplete);
+  EXPECT_EQ("BBBB", get(src + "/a.sav"));
+  EXPECT_FALSE(exists(src + "/sub"));   // the rest went as it should
+}
+
+// The card's file an original clashed with has gone meanwhile: the original is the only one left.
+TEST_F(FileJob, AClashWhoseCardFileIsGoneStaysWhereItIs) {
+  put(card + "/a.sav", "card's");
+  Hooks h = testHooks();
+  h.relocate = [&](int) { return unlink((card + "/a.sav").c_str()) == 0; };
+  const Result r = run({movePair()}, h);
+  EXPECT_TRUE(r.committed);
+  EXPECT_TRUE(r.incomplete);
+  EXPECT_TRUE(r.conflicts.empty());
+  EXPECT_EQ("AAAA", get(src + "/a.sav"));
+  EXPECT_FALSE(exists(backup + "/a.sav"));
+  EXPECT_FALSE(exists(src + "/sub"));
+}
+
+// Files that should have gone and did not are counted and named: an original, and a failed move's copy.
+TEST_F(FileJob, AnOriginalThatCannotBeDeletedIsSaid) {
+  setMtime(src + "/a.sav", 1000);
+  Hooks h = testHooks();
+  h.relocate = [&](int) {   // a folder with something in it where the file was
+    unlink((src + "/a.sav").c_str());
+    put(src + "/a.sav/x", "x");
+    setMtime(src + "/a.sav", 1000);
+    return true;
+  };
+  const Result r = run({movePair()}, h);
+  EXPECT_TRUE(r.committed);
+  EXPECT_FALSE(r.incomplete);   // its copy is on the card
+  EXPECT_EQ(1, r.counters.fail);
+  EXPECT_NE(std::string::npos, r.counters.error.find("a.sav could not be deleted")) << r.counters.error;
+  EXPECT_EQ("x", get(src + "/a.sav/x"));
+}
+
+TEST_F(FileJob, AFailedMovesCopyThatStaysIsCounted) {
+  Hooks h = testHooks();
+  h.relocate = [&](int) {
+    unlink((card + "/a.sav").c_str());
+    put(card + "/a.sav/x", "x");
+    return false;
+  };
+  const Result r = run({movePair()}, h);
+  EXPECT_EQ(2, r.counters.fail);   // the program that was not pointed at the card, and the copy still there
+  EXPECT_EQ(3, countFiles(src));
+}
+
+// "Nothing was deleted" is so: a backup that stops part way leaves every folder too.
+TEST_F(FileJob, ABackupThatStopsPartWayDeletesNothing) {
+  const std::string one = root + "/internal/one", cardOne = root + "/card/emulator_config/one";
+  put(one + "/deep/f.sav", "ones");
+  put(cardOne + "/deep/f.sav", "card's one");
+  put(card + "/a.sav", "card's");
+  put(root + "/blocked", "not a folder");
+  Pair p{one, cardOne}, q = movePair();
+  p.move = true;
+  p.backup = root + "/internal/Nano Backup/one";
+  p.group = 7;
+  q.backup = root + "/blocked/emu";
+  const Result r = run({p, q}, testHooks());
+  EXPECT_TRUE(r.incomplete);
+  EXPECT_NE(std::string::npos, r.counters.error.find("Nothing was deleted")) << r.counters.error;
+  EXPECT_EQ(3, countFiles(src));
+  EXPECT_TRUE(isDir(one + "/deep"));
+  EXPECT_EQ("ones", get(p.backup + "/deep/f.sav"));
+}
+
+// Two names a card sees as one (here one file under two names): a clash within the move, whose backup is
+// the only copy of a different file, so no choice about the card's files may delete it.
+TEST_F(FileJob, AClashOfTwoNamesACardSeesAsOneIsWithinTheMove) {
+  const std::string dir = root + "/internal/covers", to = root + "/card/covers";
+  put(dir + "/1/Cover.png", "the first");
+  put(dir + "/2/m.png", "m");
+  put(dir + "/3/cover.png", "another picture");
+  std::vector<Pair> pairs;
+  for (const char* f : {"1/Cover.png", "2/m.png", "3/cover.png"}) {
+    Pair p{dir + "/" + f, to + std::string(f).substr(1)};
+    p.move = true;
+    p.backup = root + "/internal/Nano Backup" + std::string(f).substr(1);
+    pairs.push_back(p);
+  }
+  Hooks h = testHooks();
+  h.copyThreads = 1;   // in order: the card "has" cover.png once Cover.png is there
+  h.io.write = [&](int fd, const void* b, size_t n) -> ssize_t {
+    if (endsWith(fdPath(fd), "/m.png.nanocopy")) { EXPECT_EQ(0, link((to + "/Cover.png").c_str(), (to + "/cover.png").c_str())); }
+    return write(fd, b, n);
+  };
+  const Result r = run(pairs, h);
+  EXPECT_TRUE(r.committed);
+  ASSERT_EQ(1u, r.conflicts.size());
+  EXPECT_TRUE(r.conflicts[0].sameJob);
+  EXPECT_EQ("another picture", get(r.conflicts[0].backup));
+  EXPECT_EQ("the first", get(to + "/Cover.png"));
+}
+
+// The clash prompt's Overwrite with two backups of one card file: one goes there, the other stays.
+TEST_F(FileJob, TwoOverwritesOfOneFileLoseNeither) {
+  put(card + "/g.png", "card's");
+  put(backup + "/g.png", "AAAA");
+  put(backup + "/g (2).png", "BBBB");   // the same size: a look at the sizes would let it be deleted
+  std::vector<Pair> pairs;
+  for (const char* f : {"/g.png", "/g (2).png"}) {
+    Pair p{backup + f, card + "/g.png"};
+    p.move = true;
+    p.overwrite = true;
+    pairs.push_back(p);
+  }
+  const Result r = run(pairs, testHooks());
+  EXPECT_TRUE(r.committed);
+  EXPECT_TRUE(r.incomplete);
+  EXPECT_EQ("AAAA", get(card + "/g.png"));
+  EXPECT_FALSE(exists(backup + "/g.png"));
+  EXPECT_EQ("BBBB", get(backup + "/g (2).png"));
+}
+
+// ---- its links ----
+
+// A link whose folder is not there is found before the program's own settings change.
+TEST_F(FileJob, ALinkWithNoFolderToGoToChangesNoSettings) {
+  put(root + "/card/not-a-folder", "x");
+  Pair p = movePair();
+  p.linkTo = root + "/card/not-a-folder";
+  int relocated = 0;
+  Hooks h = testHooks();
+  h.relocate = [&](int) { relocated++; return true; };
+  const Result r = run({p}, h);
+  EXPECT_EQ(0, relocated);
+  EXPECT_EQ(std::vector<int>{7}, r.failedGroups);
+  EXPECT_EQ(3, countFiles(src));
+  EXPECT_EQ(1, countFiles(root + "/card"));
+}
+
+// The second link fails once the first is made (its original is not a folder): the first goes back.
+TEST_F(FileJob, ALinkThatFailsAfterAnotherPutsThatOneBack) {
+  const std::string two = root + "/internal/two.sav";
+  put(two, "TT");
+  Pair p = movePair(), q{two, root + "/card/emulator_config/two.sav"};
+  p.linkTo = card;
+  q.move = true;
+  q.group = p.group;
+  q.linkTo = root + "/card/emulator_config";
+  const Result r = run({p, q}, testHooks());
+  EXPECT_EQ(std::vector<int>{7}, r.failedGroups);
+  EXPECT_TRUE(isDir(src));
+  EXPECT_EQ(3, countFiles(src));
+  EXPECT_EQ("TT", get(two));
+  EXPECT_FALSE(exists(src + ".nanomove"));
+  EXPECT_EQ(0, countFiles(root + "/card"));
+}
+
+// ---- its groups ----
+
+TEST_F(EmuMove, NoEmulatorPointedAtTheCardIsNoMove) {
+  Hooks h = testHooks();
+  h.groupsApart = true;
+  h.relocate = [](int) { return false; };
+  const Result r = run({emuPair(big, "big", 1), emuPair(small, "small", 2)}, h);
+  EXPECT_FALSE(r.committed);
+  EXPECT_TRUE(r.allGroupsOut);
+  EXPECT_EQ(2u, r.problems.size());
+  EXPECT_EQ(0, countFiles(root + "/card"));
+  EXPECT_EQ(3, countFiles(small) + countFiles(big));
+}
+
+// Two drives in one move (emulators to the card, others back to internal storage): the card filling up, or
+// failing when it is flushed, leaves only the emulators that go there.
+TEST_F(EmuMove, AFailingCardDoesNotStopWhatGoesToAnotherDrive) {
+  struct stat a, b;
+  if (stat("/dev/shm", &b) != 0 || stat(root.c_str(), &a) != 0 || a.st_dev == b.st_dev)
+    GTEST_SKIP() << "needs /dev/shm on another filesystem";
+  char tmpl[] = "/dev/shm/nano_filejob_back_XXXXXX";
+  ASSERT_NE(nullptr, mkdtemp(tmpl));
+  const std::string other = tmpl;
+  const dev_t cardDev = a.st_dev;
+  for (const bool full : {true, false}) {
+    Hooks h = testHooks();
+    h.groupsApart = true;
+    h.copyThreads = 1;
+    if (full)
+      h.io.write = [](int fd, const void* p, size_t n) -> ssize_t {
+        if (fdPath(fd).find("/emulator_config/small/") != std::string::npos) { errno = ENOSPC; return -1; }
+        return ::write(fd, p, n);
+      };
+    else
+      h.io.syncfs = [cardDev](int fd) {
+        struct stat st;
+        if (fstat(fd, &st) == 0 && st.st_dev == cardDev) { errno = EIO; return -1; }
+        return 0;
+      };
+    std::vector<int> relocated;
+    h.relocate = [&](int g) { relocated.push_back(g); return true; };
+    const std::string to = other + (full ? "/one" : "/two");
+    Pair back{big, to};
+    back.relocate = true;
+    back.group = 2;
+    const Result r = run({emuPair(small, "small", 1), back}, h);
+    EXPECT_TRUE(r.committed) << full;
+    EXPECT_EQ(std::vector<int>{2}, relocated) << full;
+    ASSERT_EQ(1u, r.problems.size()) << full;
+    EXPECT_EQ(1, r.problems[0].group) << full;
+    EXPECT_EQ(full ? kGroupCardFull : kGroupCopyFailed, r.problems[0].why) << full;
+    EXPECT_TRUE(exists(to + "/state.sav")) << full;
+    EXPECT_EQ(2, countFiles(small)) << full;
+    EXPECT_EQ(0, countFiles(root + "/card")) << full;
+    unlink((to + "/state.sav").c_str());
+    rmdir(to.c_str());
+  }
+  rmdir(other.c_str());
+}
+
 // ---- its files ----
 
 // A name with no room for ".nanocopy" after it (255 bytes are the most a name can have).

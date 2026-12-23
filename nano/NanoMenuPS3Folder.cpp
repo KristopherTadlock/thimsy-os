@@ -1059,6 +1059,7 @@ void NanoMenu::fileCopyThreadFunc(std::vector<FileCopyPair> pairs) {
     mFileJobProblems = std::move(r.problems);
     mFileJobAllOut = r.allGroupsOut;
     mFileJobIncomplete = r.incomplete;
+    mFileJobCommitted = r.committed;   // not when no emulator could be pointed at its files: nothing moved
     mScrapeRunning = false;
     mScrapeDoneFlag = true;
 }
