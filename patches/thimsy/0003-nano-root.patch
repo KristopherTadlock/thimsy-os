@@ -47198,7 +47198,7 @@ index 9741cb6a068..243adf57bb5 100644
  #include "NanoMenuPS3.h"
  
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuMusicGlobe.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuMusicGlobe.cpp
-index ac7e96d4183..a7e7b7e37b3 100644
+index ac7e96d4183..48ff6e0467a 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuMusicGlobe.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuMusicGlobe.cpp
 @@ -20,6 +20,8 @@
@@ -47210,6 +47210,40 @@ index ac7e96d4183..a7e7b7e37b3 100644
  #include "NanoMenuMusicGlobe.h"
  #include "NanoMenuMusicGlobeScenes.h"
  #include "NanoMenuPS3.h"
+@@ -84,6 +86,9 @@ static const char* SCENE_FS =
+     "  return vec2(u, v);\n"
+     "}\n"
+     "float hash(vec3 p){ return fract(sin(dot(p, vec3(12.9898,78.233,37.719))) * 43758.5453); }\n"
++    // smoothstep(hi, lo, x) by its own formula: GLSL ES leaves it undefined with the higher edge first.
++    "float fallstep(float hi, float lo, float x){ float t = clamp((x - hi) / (lo - hi), 0.0, 1.0);\n"
++    "  return t * (t * (3.0 - 2.0 * t)); }\n"
+     "void main(){\n"
+     "  vec3 rd = normalize(uFwd + (vUV.x * uAspect * uRight + vUV.y * uUp) * uTanHF);\n"
+     "  vec3 ro = uEye;\n"
+@@ -103,12 +108,12 @@ static const char* SCENE_FS =
+     "      float cloud = clamp(texture2D(uClouds, uv).r, 0.0, 1.0);\n"
+     "      vec3 ntex = texture2D(uNight, uv).rgb;\n"
+     "      float ndl = dot(N, uSun);\n"
+-    "      float day = 1.0 - smoothstep(0.62, -0.30, ndl);\n"
++    "      float day = 1.0 - fallstep(0.62, -0.30, ndl);\n"
+     "      vec3 dayC = mix(alb, vec3(1.0), cloud * 0.5) * uDayK * vec3(0.98,1.0,1.04);\n"  // neutral-to-slightly-cool lit side to match the web earth (was a warm golden cast)
+     "      vec3 nightC = ntex * uNightBri + uNightLift * (vec3(0.020,0.042,0.072)\n"  // city lights + per-scene cool ambient (darker/less blue so the lit crescents pop, matches web night)
+     "                  + cloud * vec3(0.010,0.014,0.020));\n"
+     "      vec3 termGlow = vec3(0.11,0.06,0.035) *\n"
+-    "         (smoothstep(0.32,-0.02,ndl) * (1.0 - smoothstep(-0.02,-0.42,ndl)));\n"  // wider twilight band
++    "         (fallstep(0.32,-0.02,ndl) * (1.0 - fallstep(-0.02,-0.42,ndl)));\n"  // wider twilight band
+     "      col = mix(nightC, dayC, day) + termGlow * 0.7 * uNightLift;\n"
+     "      vec3 V = normalize(uEye - p);\n"
+     "      vec3 H = normalize(V + uSun);\n"
+@@ -148,7 +153,7 @@ static const char* SCENE_FS =
+     "      if (h > 0.94) {\n"                              // more cells -> many faint stars (was a sparse few large blobs)
+     "        vec3 fc = fract(g) - 0.5;\n"
+     "        float d2 = dot(fc, fc);\n"
+-    "        float star = smoothstep(0.045, 0.0, d2) * (0.25 + 0.75 * hash(cell + 3.1));\n"  // small crisp points
++    "        float star = fallstep(0.045, 0.0, d2) * (0.25 + 0.75 * hash(cell + 3.1));\n"  // small crisp points
+     "        col += star * 0.65 * vec3(0.85,0.92,1.0);\n"  // faint, slightly cool
+     "      }\n"
+     "    }\n"
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuNdsBanner.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuNdsBanner.cpp
 index 475bef4efd2..e6dc093ad3a 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuNdsBanner.cpp
@@ -53651,7 +53685,7 @@ index afbd4bb49c5..7f41548cade 100644
      if (token != mLastOrientToken) {
          mLastOrientToken = token;
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Bg.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Bg.cpp
-index b44202e3509..f3860ea94cb 100644
+index b44202e3509..f4a33a7f0ac 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Bg.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Bg.cpp
 @@ -15,14 +15,14 @@
@@ -53756,7 +53790,26 @@ index b44202e3509..f3860ea94cb 100644
  
  // ---------------------------------------------------------------------------
  // shaders
-@@ -469,44 +478,49 @@ static GLuint linkProgram(const char* vsSrc, const char* fsSrc) {
+@@ -314,6 +323,9 @@ static const char* FS_BG =
+     // does the gradient. uMusicTop is the saturated peak colour (index.html FS_BG 3674).
+     "uniform float uMusicVis;\n"
+     "uniform vec3 uMusicTop;\n"
++    // smoothstep(hi, lo, x) by its own formula: GLSL ES leaves it undefined with the higher edge first.
++    "float fallstep(float hi, float lo, float x){ float t = clamp((x - hi) / (lo - hi), 0.0, 1.0);\n"
++    "  return t * (t * (3.0 - 2.0 * t)); }\n"
+     "void main(){\n"
+     "  float screenY = 1.0 - vUV.y;\n"
+     "  vec3 gradColor = mix(uMonthBase, uMonthBaseBot, smoothstep(0.70, 1.0, screenY));\n"
+@@ -321,7 +333,7 @@ static const char* FS_BG =
+     "    gradColor = l + (gradColor - l) * 1.25; gradColor = max(gradColor, 0.0); }\n"
+     "  float dip = exp(-pow((screenY - 0.68) / 0.14, 2.0));\n"
+     "  float vEnvM = 1.05 - 0.26 * dip;\n"
+-    "  vEnvM *= 1.0 + 0.05 * smoothstep(0.30, 0.0, screenY);\n"
++    "  vEnvM *= 1.0 + 0.05 * fallstep(0.30, 0.0, screenY);\n"
+     "  vEnvM *= 1.0 + 0.06 * smoothstep(0.85, 1.0, screenY);\n"
+     "  gradColor *= vEnvM;\n"
+     "  { float l = dot(gradColor, vec3(0.299,0.587,0.114));\n"
+@@ -469,44 +481,49 @@ static GLuint linkProgram(const char* vsSrc, const char* fsSrc) {
      return p;
  }
  
@@ -53833,7 +53886,7 @@ index b44202e3509..f3860ea94cb 100644
  }
  
  // 3x3 separable box blur over a 128x128 field (clamped), matching the JS
-@@ -530,10 +544,8 @@ static void blur1D(const float* src, float* dst, bool horiz) {
+@@ -530,10 +547,8 @@ static void blur1D(const float* src, float* dst, bool horiz) {
  // wave geometry / sequence load
  // ---------------------------------------------------------------------------
  static void loadWaveGeo() {
@@ -53846,7 +53899,7 @@ index b44202e3509..f3860ea94cb 100644
      const float* data = (const float*)raw;   // 16384 * 9 (clip4, normal3, uv2), no header
  
      // The wave's per-vertex clip position now comes entirely from the keyframe
-@@ -559,6 +571,7 @@ static void loadWaveGeo() {
+@@ -559,6 +574,7 @@ static void loadWaveGeo() {
      }
      free(raw);
  
@@ -53854,7 +53907,7 @@ index b44202e3509..f3860ea94cb 100644
      glGenBuffers(1, &sWaveAttrVBO);
      glBindBuffer(GL_ARRAY_BUFFER, sWaveAttrVBO);
      glBufferData(GL_ARRAY_BUFFER, attr.size() * sizeof(float), attr.data(), GL_STATIC_DRAW);
-@@ -582,30 +595,28 @@ static void loadWaveGeo() {
+@@ -582,30 +598,28 @@ static void loadWaveGeo() {
      sWaveIndexCount = (int)idx.size();
      glBindBuffer(GL_ARRAY_BUFFER, 0);
      glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
@@ -53899,7 +53952,7 @@ index b44202e3509..f3860ea94cb 100644
  
      sSeqFrames.clear();
      sSeqFrames.resize(frameCount);
-@@ -652,8 +663,9 @@ static void loadWaveSeq() {
+@@ -652,8 +666,9 @@ static void loadWaveSeq() {
                  if (w <= 1e-4f) continue;
                  float xr = sSeqFrames[f][i * 4 + 0] / w;
                  float yr = sSeqFrames[f][i * 4 + 1] / w;
@@ -53911,7 +53964,7 @@ index b44202e3509..f3860ea94cb 100644
                  row[b] += yr; cnt[b]++;
              }
              for (int b = 0; b < NC; b++) if (cnt[b] > 0) row[b] /= (float)cnt[b];
-@@ -676,6 +688,7 @@ static void loadWaveSeq() {
+@@ -676,6 +691,7 @@ static void loadWaveSeq() {
      // the Catmull-Rom interpolation, so this replaces the per-frame CPU interp +
      // dynamic VBO re-upload. Keyframe f occupies [f*NV*4 .. (f+1)*NV*4) floats.
      // Then drop the CPU copies (the GPU owns them) - saves ~21MB resident.
@@ -53919,7 +53972,7 @@ index b44202e3509..f3860ea94cb 100644
      glGenBuffers(1, &sWaveSeqVBO);
      glBindBuffer(GL_ARRAY_BUFFER, sWaveSeqVBO);
      const GLsizeiptr frameBytes = (GLsizeiptr)NV * 4 * (GLsizeiptr)sizeof(float);
-@@ -684,6 +697,10 @@ static void loadWaveSeq() {
+@@ -684,6 +700,10 @@ static void loadWaveSeq() {
          glBufferSubData(GL_ARRAY_BUFFER, (GLintptr)f * frameBytes, frameBytes, sSeqFrames[f].data());
      glBindBuffer(GL_ARRAY_BUFFER, 0);
      std::vector<std::vector<float>>().swap(sSeqFrames);
@@ -53930,7 +53983,7 @@ index b44202e3509..f3860ea94cb 100644
  
      sSeqCount = (int)frameCount;
      sSeqReady = true;
-@@ -747,6 +764,15 @@ static bool ensureFbo(GLuint* fbo, GLuint* tex, int w, int h, int samples = 1) {
+@@ -747,6 +767,15 @@ static bool ensureFbo(GLuint* fbo, GLuint* tex, int w, int h, int samples = 1) {
      return glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
  }
  
@@ -53946,7 +53999,7 @@ index b44202e3509..f3860ea94cb 100644
  // PowerVR Rogue is a TBDR: at the start of a render pass it LOADs the bound
  // render target's existing contents into on-chip tile memory unless told they
  // are undefined. The wave build pass binds sWorkFbo and immediately overwrites
-@@ -798,20 +824,24 @@ static void drawFullQuad(GLint posLoc, GLint uvLoc) {
+@@ -798,20 +827,24 @@ static void drawFullQuad(GLint posLoc, GLint uvLoc) {
  // init / shutdown
  // ---------------------------------------------------------------------------
  bool init() {
@@ -53979,7 +54032,7 @@ index b44202e3509..f3860ea94cb 100644
          if (sBgProg) {
              sBgPos = glGetAttribLocation(sBgProg, "aPos");
              sBgUV = glGetAttribLocation(sBgProg, "aUV");
-@@ -862,12 +892,20 @@ bool init() {
+@@ -862,12 +895,20 @@ bool init() {
              sCompWhite = glGetUniformLocation(sCompProg, "uWhiteLevel");
          }
      }
@@ -54006,7 +54059,7 @@ index b44202e3509..f3860ea94cb 100644
  }
  
  bool ready() { return sReady; }
-@@ -890,11 +928,6 @@ void freeWaveSeq() {
+@@ -890,11 +931,6 @@ void freeWaveSeq() {
      sSeqCount = 0;
      sWaveLutCols = 0;   // the glitter LUT rebuilds when loadWaveSeq re-runs on the next live home frame
  }
@@ -54018,7 +54071,7 @@ index b44202e3509..f3860ea94cb 100644
  
  // PSP-clock transition reveal scalar (spec 5.6 wave surge). 0 = no surge.
  static float sClockReveal = 0.0f;
-@@ -920,20 +953,20 @@ void accentColor(float* rgb) {
+@@ -920,20 +956,20 @@ void accentColor(float* rgb) {
      hsvToRgb(kMonthH[m], 0.70f, 0.80f, rgb);
  }
  void setParticlesEnabled(bool e) { sParticlesEnabled = e; }
@@ -54043,7 +54096,7 @@ index b44202e3509..f3860ea94cb 100644
  // Half-resolution render-scale (Theme Settings > Half Resolution, XMB-only). Bind a half-size FBO as
  // the scene target so the whole XMB (wave + chrome + text) draws at quarter the pixel count; the
  // upscale then GL_LINEAR-magnifies it to the panel. Returns 0 (leaving the previously bound target
-@@ -984,22 +1017,21 @@ void shutdown() {
+@@ -984,22 +1020,21 @@ void shutdown() {
      if (sBlitProg) glDeleteProgram(sBlitProg);
      if (sBlitAProg) glDeleteProgram(sBlitAProg);
      if (sCompProg) glDeleteProgram(sCompProg);
@@ -54076,7 +54129,7 @@ index b44202e3509..f3860ea94cb 100644
      sGradDirty = true;
  }
  
-@@ -1093,8 +1125,6 @@ float waveDisplacementAt(float ndcX) {
+@@ -1093,8 +1128,6 @@ float waveDisplacementAt(float ndcX) {
  // render() bumps the serial once per frame via newFrame(); the first ps3bg
  // call of the frame advances time and rebuilds the work texture, later calls
  // in the same frame only composite the finished texture to their target.
@@ -54085,7 +54138,7 @@ index b44202e3509..f3860ea94cb 100644
  void newFrame() { sFrameSerial++; }
  
  // Disable every vertex attrib the wave draw enables, so the menu/UI pass after us
-@@ -1112,7 +1142,7 @@ static void disableWaveAttribs() {
+@@ -1112,7 +1145,7 @@ static void disableWaveAttribs() {
  
  void render(int panelW, int panelH, float dt, const float rotMat2[4], bool /*rotActive*/,
              bool compositeToScreen) {
@@ -54094,7 +54147,7 @@ index b44202e3509..f3860ea94cb 100644
  
      const int fw = (int)(ps3::gFrameW + 0.5f);
      const int fh = (int)(ps3::gFrameH + 0.5f);
-@@ -1136,13 +1166,31 @@ void render(int panelW, int panelH, float dt, const float rotMat2[4], bool /*rot
+@@ -1136,13 +1169,31 @@ void render(int panelW, int panelH, float dt, const float rotMat2[4], bool /*rot
      GLint prevFbo = 0; glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prevFbo);
      GLint prevVp[4] = {0, 0, panelW, panelH}; glGetIntegerv(GL_VIEWPORT, prevVp);
  
@@ -54130,7 +54183,7 @@ index b44202e3509..f3860ea94cb 100644
          sFbW = fw; sFbH = fh;                       // LOGICAL frame size (composite NDC mapping)
          sWorkW = ww; sWorkH = wh;                   // ACTUAL work-texture pixel size
          sGradDirty = true;
-@@ -1155,11 +1203,6 @@ void render(int panelW, int panelH, float dt, const float rotMat2[4], bool /*rot
+@@ -1155,11 +1206,6 @@ void render(int panelW, int panelH, float dt, const float rotMat2[4], bool /*rot
      localtime_r(&tt, &lt);
      float hour = lt.tm_hour + lt.tm_min / 60.0f + lt.tm_sec / 3600.0f;
  
@@ -54142,7 +54195,7 @@ index b44202e3509..f3860ea94cb 100644
      // Theme cross-fade (web stepThemeFade, index.html 586): glide the manual
      // Colour tint + strength and the day/night blend toward their targets each
      // frame. Day/night target = the forced override (>=0) or the clock. k =
-@@ -1189,30 +1232,30 @@ void render(int panelW, int panelH, float dt, const float rotMat2[4], bool /*rot
+@@ -1189,30 +1235,30 @@ void render(int panelW, int panelH, float dt, const float rotMat2[4], bool /*rot
             || fabsf(sThemeCurG   - sThemeTgtG)   > 2.0e-3f
             || fabsf(sThemeCurB   - sThemeTgtB)   > 2.0e-3f
             || fabsf(sDayNightCur - blendTarget)  > 2.0e-3f;
@@ -54185,7 +54238,7 @@ index b44202e3509..f3860ea94cb 100644
  
      // Music "XMB Waves" morph: advance linear progress toward the target over ~1.0s,
      // then smoothstep into the blend (index.html drawBG 7228-7231). This drives the
-@@ -1229,7 +1272,6 @@ void render(int panelW, int panelH, float dt, const float rotMat2[4], bool /*rot
+@@ -1229,7 +1275,6 @@ void render(int panelW, int panelH, float dt, const float rotMat2[4], bool /*rot
      // or day/night cross-fade is in flight these change every frame so the cache
      // refreshes every frame; once settled the deltas fall below epsilon and the
      // gradient is static again (one cheap quad into a small FBO, not the blur).
@@ -54193,7 +54246,7 @@ index b44202e3509..f3860ea94cb 100644
      bool themeMoved = fabsf(sThemeStrCur - sGradLastStr) > 1e-3f
                     || fabsf(sThemeCurR - sGradLastR) > 1.5e-3f
                     || fabsf(sThemeCurG - sGradLastG) > 1.5e-3f
-@@ -1276,7 +1318,12 @@ void render(int panelW, int panelH, float dt, const float rotMat2[4], bool /*rot
+@@ -1276,7 +1321,12 @@ void render(int panelW, int panelH, float dt, const float rotMat2[4], bool /*rot
      // UNfrozen frame (the scrim-freeze early-return above bails first), so the
      // one-time reload lands on the real home/wallpaper where the wave is actually
      // drawn - never while parked or while the overlay sits frozen over a game.
@@ -54207,7 +54260,7 @@ index b44202e3509..f3860ea94cb 100644
  
      if (sWaveGeoReady && sSeqReady && sWaveSeqVBO) {
          glUseProgram(sWaveProg);
-@@ -1302,7 +1349,6 @@ void render(int panelW, int panelH, float dt, const float rotMat2[4], bool /*rot
+@@ -1302,7 +1352,6 @@ void render(int panelW, int panelH, float dt, const float rotMat2[4], bool /*rot
          glBindBuffer(GL_ARRAY_BUFFER, sWaveAttrVBO);
          if (sWNormal >= 0) { glEnableVertexAttribArray(sWNormal); glVertexAttribPointer(sWNormal, 3, GL_FLOAT, GL_FALSE, 20, (const void*)0); }
          if (sWUV >= 0) { glEnableVertexAttribArray(sWUV); glVertexAttribPointer(sWUV, 2, GL_FLOAT, GL_FALSE, 20, (const void*)12); }
@@ -54215,7 +54268,7 @@ index b44202e3509..f3860ea94cb 100644
          glUniform1f(sWYFlip, 1.0f);
          // PSP-clock wave surge (spec 5.6): swell the crest amplitude with a half-sine
          // over reveal 0.001..0.40 (peak ~0.20). The web adds 0.26 to the vertical wave
-@@ -1318,7 +1364,7 @@ void render(int panelW, int panelH, float dt, const float rotMat2[4], bool /*rot
+@@ -1318,7 +1367,7 @@ void render(int panelW, int panelH, float dt, const float rotMat2[4], bool /*rot
          // Music "XMB Waves" morph: the wave LIFTS into the visualizer position
          // (uOffset.y += 0.30*blend) and its emission is boosted (index.html 5544/5592).
          glUniform2f(sWOffset, 0.0f, 0.30f * sMvBlend);
@@ -54224,7 +54277,7 @@ index b44202e3509..f3860ea94cb 100644
          // Wave base tint: silvery by default, blended toward the user-chosen
          // Colour by the animated strength (web updateWaveTintConstants writes
          // dispTint into the ribbon base-tint constants so the wave + glints pick
-@@ -1376,16 +1422,19 @@ void render(int panelW, int panelH, float dt, const float rotMat2[4], bool /*rot
+@@ -1376,16 +1425,19 @@ void render(int panelW, int panelH, float dt, const float rotMat2[4], bool /*rot
      // device px -> panel NDC (y-down device to y-up NDC)
      float nx0 = fx0 / panelW * 2.0f - 1.0f, nx1 = fx1 / panelW * 2.0f - 1.0f;
      float ny0 = 1.0f - fy0 / panelH * 2.0f, ny1 = 1.0f - fy1 / panelH * 2.0f;
@@ -54250,7 +54303,7 @@ index b44202e3509..f3860ea94cb 100644
          };
          if (!sCompQuadVBO) glGenBuffers(1, &sCompQuadVBO);
          glBindBuffer(GL_ARRAY_BUFFER, sCompQuadVBO);
-@@ -1424,7 +1473,6 @@ void render(int panelW, int panelH, float dt, const float rotMat2[4], bool /*rot
+@@ -1424,7 +1476,6 @@ void render(int panelW, int panelH, float dt, const float rotMat2[4], bool /*rot
      // double-compresses the band toward centre and lifts it off the wave.
      // ps3part restores the standard blend when done.
      if (sParticlesEnabled && sWaveEnabled) {   // glitter belongs to the wave: hidden when the wave is off
