@@ -92,7 +92,7 @@ void nsvgDeleteRasterizer(NSVGrasterizer*);
 // work is about one pixel or one edge on one scan line; a picture whose work runs out stays as far as
 // it got.
 #define NSVG__MAXWORK		(1 << 30)
-#define NSVG__MAXITEMS		(1 << 22)	// edges of a shape, points of a path
+#define NSVG__MAXITEMS		(1 << 20)	// edges of a shape, points of a path: 32 MB for each list
 #define NSVG__MAXDASHES		65536		// dashes and gaps of one path; the rest of it is drawn unbroken
 #define NSVG__MAXX			524288.0f	// an edge's x in pixels, so that x and dx fit fixed point
 
@@ -227,6 +227,9 @@ static void nsvg__resetPool(NSVGrasterizer* r)
 	NSVGmemPage* p = r->pages;
 	while (p != NULL) {
 		p->size = 0;
+		// Thimsy: the pages after this one were not used since the last reset. Without this, one shape of
+		// very many edges made each shape after it walk all its pages.
+		if (p == r->curpage) break;
 		p = p->next;
 	}
 	r->curpage = r->pages;
