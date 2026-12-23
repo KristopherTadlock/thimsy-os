@@ -656,6 +656,7 @@
   "NanoIcyDemux.cpp": {
    "includes": [
     "nano:NanoAudio.h",
+    "nano:NanoAudioCore.h",
     "nano:NanoHls.h",
     "nano:NanoIcyDemux.h",
     "nano:NanoMediaFetch.h",
