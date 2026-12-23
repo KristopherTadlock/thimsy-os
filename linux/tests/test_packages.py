@@ -519,6 +519,15 @@ class CommittedRecipes(unittest.TestCase):
         patch, = (LINUX / "gpl/patches/thimsy-gst1-libav").glob("*.patch")
         self.assertIn("+#if LIBAVCODEC_VERSION_MAJOR < 63\n", patch.read_text(encoding="utf-8"))
 
+    def test_the_browser_selects_what_its_options_need(self):
+        # CU-FIRST-IMAGE-9: USE_GSTREAMER_GL stops configure without GStreamer's GL library, and libsoup
+        # without its TLS module builds a browser that loads no https page.
+        pkg = LINUX / "gpl/package/thimsy-wpewebkit"
+        self.assertIn("-DUSE_GSTREAMER_GL=ON", (pkg / "thimsy-wpewebkit.mk").read_text(encoding="utf-8"))
+        cfg = (pkg / "Config.in").read_text(encoding="utf-8")
+        for sym in ("GST1_PLUGINS_BASE_LIB_OPENGL", "LIBSOUP3_SSL"):
+            self.assertRegex(cfg, r"(?m)^\tselect BR2_PACKAGE_" + sym + r"\b")
+
     def test_no_core_or_emulator_needs_its_own_parts_as_libraries(self):
         """CU-FIRST-IMAGE-9: Buildroot's cmake-package builds shared libraries. SwanStation's first
         build needed libcore.so and five more that nothing installs, so it could never load."""
