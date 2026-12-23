@@ -32,4 +32,4 @@
 {"done":12774372,"label":"Checksumming the image","stage":"validate","total":12774372,"type":"progress"}
 {"level":"info","message":"The image matches the reference build exactly","type":"log"}
 {"stage":"publish","title":"Finishing","type":"stage"}
-{"bytes":12774372,"image":"<workspace>/jobs/testdev-heavy/out/testdev-thimsy-heavy.pac","job":"<workspace>/jobs/testdev-heavy","matches_reference":true,"ok":true,"sha256":"7a7616a6d532aa177f638078e622fd783c779fedb8e29003a25bb5a35b986336","type":"result"}
+{"bytes":12774372,"image":"<workspace>/jobs/testdev-heavy/out/testdev-thimsy-heavy.pac","job":"<workspace>/jobs/testdev-heavy","matches_reference":true,"ok":true,"sha256":"cdc26972f726ce63a57b823e97c9f52fe6625df536cd0d64dffd5f9e7ebdc3b2","type":"result"}
