@@ -80,7 +80,22 @@ jobs:
         if: ${{ !cancelled() && steps.base.outcome == 'success' }}
         env:
           MAKEFLAGS: -k
+          THIMSY_NEED_USERNS: 1   # the network shares' mount test fails, not skips, without them
         run: tests/run.sh cxx
+
+      # How the session gives up root for Nano, a game and the helpers can only be tested by root, so the
+      # suite above skips those cases. Each drops its rights in a child of its own; nothing is mounted
+      # and nothing outside the test is changed.
+      - name: The session's tests that need root
+        if: ${{ !cancelled() && steps.base.outcome == 'success' }}
+        run: |
+          set -o pipefail
+          t=$(ls -d "$HOME"/.cache/thimsy/cxx-*/thimsy-session/test/privileges_test)
+          sudo setarch "$(uname -m)" -R "$t" | tee "$RUNNER_TEMP/privileges_test.log"
+          if grep -q SKIPPED "$RUNNER_TEMP/privileges_test.log"; then
+            echo "a test that needs root was skipped as root" >&2
+            exit 1
+          fi
 
       - name: Nano's Linux program (CMake, the image's switches but zip/7z)
         if: ${{ !cancelled() && steps.base.outcome == 'success' }}

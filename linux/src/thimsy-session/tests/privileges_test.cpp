@@ -206,3 +206,26 @@ TEST(Privileges, DropToNanoInAChild) {
     EXPECT_EQ(inChild(dropAndCheck), 0);
     EXPECT_EQ(inChild(becomeWithoutGroups), 0);
 }
+
+namespace {
+
+// What a helper run with Nano's rights has left (Syncthing, thimsy-sharefs): nothing of root's.
+int helperDropAndCheck() {
+    std::string err;
+    if (!dropPrivileges(true, 1000, 1000, &err)) return 1;
+    uid_t r, e, s;
+    gid_t rg, eg, sg;
+    if (getresuid(&r, &e, &s) != 0 || r != 1000 || e != 1000 || s != 1000) return 2;
+    if (getresgid(&rg, &eg, &sg) != 0 || rg != 1000 || eg != 1000 || sg != 1000) return 3;
+    if (getgroups(0, nullptr) != 0) return 4;
+    if (prctl(PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0) != 1) return 5;
+    if (setuid(0) == 0 || setgid(0) == 0 || setgroups(0, nullptr) == 0) return 6;   // no way back
+    return 0;
+}
+
+}  // namespace
+
+TEST(Privileges, AHelperIsNanoWithNoGroups) {
+    if (geteuid() != 0) GTEST_SKIP() << "needs root";
+    EXPECT_EQ(inChild(helperDropAndCheck), 0);
+}

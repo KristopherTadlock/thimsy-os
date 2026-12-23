@@ -88,6 +88,12 @@ class ShareIo {
     virtual NetState network() = 0;
 };
 
+// mkdir -p for a folder root makes and then gives to uid:gid with mode 0700 (a client's spool), never
+// following a link on the way (CU-WEBDAV-12): the data partition can be edited on a PC, and a link
+// anywhere in the path would have root hand the link's target to that user. False with *err when a
+// part of the path is a link or not a folder; what a link leads to is left as it was.
+bool makePrivateDir(const std::string& path, uid_t uid, gid_t gid, std::string* err);
+
 // The device's (mount(2), umount2) or, with ctx.fakeHw(), the fake hardware's (the tool directory's
 // mount and umount). ctx must outlive it.
 std::unique_ptr<ShareIo> makeShareIo(Context& ctx);

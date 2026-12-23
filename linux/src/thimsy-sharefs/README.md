@@ -26,8 +26,8 @@ WebDAV or FTP slot:
    and makes the spool folder `/storage/.cache/thimsy-sharefs/<slot>` (nano's, mode 0700; a link
    anywhere in that path refuses the start).
 2. It starts `/usr/libexec/thimsy/thimsy-sharefs` as **nano** (uid and gid 1000, no other groups,
-   `PR_SET_NO_NEW_PRIVS`), with the descriptors as 3 to 6. The program never runs as root, so no
-   network answer is ever parsed with root's rights.
+   `PR_SET_NO_NEW_PRIVS`), with the descriptors as 3 to 6. The program never runs as root (it refuses
+   to, but for `--probe-only`), so no network answer is ever parsed with root's rights.
 3. The program reads the password to its end, reaches the share's folder and signs in. On failure it
    exits with 20 + the error (below) and nothing is mounted.
 4. It writes `probed` on the status pipe. The session mounts `fuse.thimsy-sharefs` at
