@@ -5014,3 +5014,33 @@ TEST(ButtonMapLinux, FlycastArcadeSystems) {
     for (const char* sys : {"naomi", "naomi2", "naomigd", "atomiswave"})
         EXPECT_EQ(Source::kConfig, readFlycast(linuxEnvAt(r), game("flycast", sys)).source) << sys;
 }
+
+// A direction with a chord of its own keeps the four rows apart: one "D-pad" row would show Up's chord
+// for all of them.
+TEST(ButtonMapPpsspp, ADirectionsOwnChordKeepsTheRows) {
+    nanotest::TempDir t("bmapdirchord");
+    ReaderEnv e;
+    e.root = realDir(t);
+    writeFile(e.root + "/data/media/0/PSP/SYSTEM/ppsspp.ini", "[General]\n");
+    writeFile(e.root + "/data/media/0/PSP/SYSTEM/controls.ini",
+              "[ControlMapping]\nUp = 10-19,10-102:10-96\nDown = 10-20\nLeft = 10-21\nRight = 10-22\n");
+    const PadModel pad = cube();
+    auto m = rows(build(e, game("ppsspp", "psp"), pad, cat()), pad);
+    EXPECT_EQ(0u, m.count("dpad"));
+    EXPECT_EQ("D-pad Up / L1 + B", m["dpad-up"]);
+    EXPECT_EQ("D-pad Down", m["dpad-down"]);
+}
+
+// A control on the missing motion sensor or on two buttons held together: the buttons work, so they show.
+TEST(ButtonMapDolphin, MotionOrAChordShowsTheChord) {
+    nanotest::TempDir t("bmapwiichord");
+    std::string s = slurp(nanotest::fixture("dolphinwii/owner/WiimoteNew.ini"));
+    s.insert(s.find("Extension = Nunchuk"),
+             "Buttons/2 = `Android/0/Device Sensors:Gyro Pitch Up` | (`Button L1` & `Button A`)\n");
+    const PadModel pad = cube(true);
+    const MapResult r = build(wiiEnv(t, s), game("dolphin", "wii"), pad, cat());
+    const Row* two = rowNamed(r, "btn-2");
+    ASSERT_NE(nullptr, two);
+    EXPECT_FALSE(two->dim);
+    EXPECT_EQ("L1 + B", rowKeys(*two, pad));
+}

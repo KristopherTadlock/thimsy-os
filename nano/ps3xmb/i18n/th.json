@@ -4066,6 +4066,8 @@
  "Motion": "การเคลื่อนไหว",
  "Motion sensor": "เซ็นเซอร์ตรวจจับการเคลื่อนไหว",
  "Needs a motion sensor": "ต้องมีเซ็นเซอร์ตรวจจับการเคลื่อนไหว",
+ "Not on this device": "ใช้ไม่ได้บนอุปกรณ์นี้",
+ "Not in this browser": "ใช้ไม่ได้ในเบราว์เซอร์นี้",
  "Extension: %s": "ส่วนเสริม: %s",
  "Wii Remote held sideways": "ถือ Wii Remote แนวนอน",
  "Classic Controller": "Classic Controller",

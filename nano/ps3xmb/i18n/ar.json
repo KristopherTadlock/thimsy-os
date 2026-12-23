@@ -4066,6 +4066,8 @@
  "Motion": "الحركة",
  "Motion sensor": "مستشعر الحركة",
  "Needs a motion sensor": "يحتاج إلى مستشعر حركة",
+ "Not on this device": "غير متاح على هذا الجهاز",
+ "Not in this browser": "غير متاح في هذا المتصفح",
  "Extension: %s": "الملحق: %s",
  "Wii Remote held sideways": "Wii Remote ممسوك أفقيًا",
  "Classic Controller": "Classic Controller",

@@ -4066,6 +4066,8 @@
  "Motion": "Bevegelse",
  "Motion sensor": "Bevegelsessensor",
  "Needs a motion sensor": "Krever en bevegelsessensor",
+ "Not on this device": "Ikke på denne enheten",
+ "Not in this browser": "Ikke i denne nettleseren",
  "Extension: %s": "Utvidelse: %s",
  "Wii Remote held sideways": "Wii Remote holdt på tvers",
  "Classic Controller": "Classic Controller",

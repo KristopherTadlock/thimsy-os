@@ -4066,6 +4066,8 @@
  "Motion": "Hareket",
  "Motion sensor": "Hareket sensörü",
  "Needs a motion sensor": "Hareket sensörü gerekir",
+ "Not on this device": "Bu cihazda yok",
+ "Not in this browser": "Bu tarayıcıda yok",
  "Extension: %s": "Eklenti: %s",
  "Wii Remote held sideways": "Wii Remote yatay tutuluyor",
  "Classic Controller": "Classic Controller",

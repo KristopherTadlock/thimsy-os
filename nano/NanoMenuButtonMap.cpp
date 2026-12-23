@@ -681,8 +681,10 @@ bool NanoMenu::bmapOpenHere(int fd, const bmap::DeviceId& dev, bool notAnbernic,
 // the map covers (bmap::quickMenuMapRow), where Close shows. Read when the Quick Menu's rows are built.
 bool NanoMenu::bmapQuickRowShown() {
     if (!quickCloseRowShown()) return false;
+    bmap::ContextInputs in;
+    browserInputs(&in);   // the platform's own browsers (Linux's Cog)
     return bmap::quickMenuMapRow(mRaiseFocus.game(), mRaiseFocus.pkg, profileRefs(nanohotkeys::loadProfiles()),
-                                 prop("persist.gammaos.gamepad.browser_pkgs"));
+                                 prop("persist.gammaos.gamepad.browser_pkgs"), in.defaultBrowserPkgs);
 }
 
 // The pad that pressed a menu row that opens the map (Nano's OK on the Quick Menu or Game Options row):

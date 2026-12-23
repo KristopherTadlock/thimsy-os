@@ -148,6 +148,8 @@ struct GamepadState {
     bool l2Key = false, r2Key = false;
     // With gammapad stopped, the platform's hotkeys still take L2 and R2 from a pad whose triggers are
     // axes only (nanoseam::axisTriggerHotkeys: Linux's padd does, Android has nothing that would).
+    // That is also the platform where padd stands in front of every pad with no gammapad running: games
+    // get its buttons after ABXY Swap and Button Remap, and its hotkeys go by position after the swap.
     bool axisHotkeys = false;
 };
 
@@ -382,9 +384,10 @@ Context resolveContext(const ContextInputs& in, const Catalog& cat);
 bool sameRomPath(const std::string& a, const std::string& b);
 // Whether the Quick Menu over what has focus gets its "Button Map" row (wiibmap53): a game (Nano's
 // launch with its package in front, or drastic-nano), an emulator's app (a profile names its package),
-// or a browser the map covers. Not over other apps, where the map only says "Nothing to map here".
+// or a browser the map covers (browserPkgs and defaultBrowserPkgs as in ContextInputs). Not over other
+// apps, where the map only says "Nothing to map here".
 bool quickMenuMapRow(bool focusIsGame, const std::string& fgPkg, const std::vector<ProfileRef>& profiles,
-                     const std::string& browserPkgs);
+                     const std::string& browserPkgs, const std::string& defaultBrowserPkgs = std::string());
 // A system id as the catalogue knows it: itself, else the first of its ROM-folder aliases it has
 // (systems made from the emulator catalogue are named by its platform, "ws", or by their folder,
 // "gamecube"). "" when it knows none.

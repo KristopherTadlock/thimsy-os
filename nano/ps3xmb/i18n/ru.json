@@ -4066,6 +4066,8 @@
  "Motion": "Движение",
  "Motion sensor": "Датчик движения",
  "Needs a motion sensor": "Нужен датчик движения",
+ "Not on this device": "Недоступно на этом устройстве",
+ "Not in this browser": "Недоступно в этом браузере",
  "Extension: %s": "Расширение: %s",
  "Wii Remote held sideways": "Wii Remote горизонтально",
  "Classic Controller": "Classic Controller",

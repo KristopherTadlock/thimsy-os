@@ -33,6 +33,7 @@
 #include "NanoJson.h"
 #include "NanoPackageMatch.h"
 #include "NanoPadMerge.h"
+#include "NanoPadRemap.h"
 #include "NanoPadStandard.h"
 #include "NanoSystemsHeal.h"
 
@@ -312,21 +313,21 @@ int swapAbxy(int c) {   // A<->B, X<->Y, as gammapad's InputTransformer swaps th
     return c;
 }
 
+// Button Remap's code for a button, by the rules gammapad and thimsy-padd read (padremap::parseRemap).
 int remapCode(const std::string& remap, int c) {
-    size_t i = 0;
-    while (i < remap.size()) {
-        size_t e = remap.find(',', i);
-        if (e == std::string::npos) e = remap.size();
-        const std::string pair = remap.substr(i, e - i);
-        const size_t colon = pair.find(':');
-        if (colon != std::string::npos) {
-            const int from = atoi(pair.substr(0, colon).c_str());
-            const int to = atoi(pair.substr(colon + 1).c_str());
-            if (from == c && to > 0 && to < 0x300) return to;
-        }
-        i = e + 1;
-    }
-    return c;
+    const std::map<int, int> rules = padremap::parseRemap(remap);
+    const auto it = rules.find(c);
+    return it != rules.end() && it->second > 0 && it->second < 0x300 ? it->second : c;
+}
+
+// The Android keycode apps get from a button of a pad behind Linux's thimsy-padd: ABXY Swap by position,
+// which its hotkeys go by too (core/Chords.h).
+int paddKeycode(const PadSpec::Button& b, bool swap) {
+    const Phys seen = swap ? swappedPhys(b.phys) : b.phys;
+    if (seen == b.phys) return b.android;
+    for (const StandardButton& s : kStandardButtons)
+        if (s.phys == seen) return s.keycode;
+    return b.android;
 }
 
 // The virtual device's axes (PID 0b13 keeps its native layout, gammapad/README.md) and the Android
@@ -381,7 +382,8 @@ PadModel padModel(const PadSpec& src, const GamepadState& gp) {
         m.present[i] = true;
         if (!b.label.empty()) m.label[i] = b.label;
         if (!gp.running) {
-            if (b.android > 0) addSend(&m, Input::key(b.android), b.phys);
+            const int k = gp.axisHotkeys ? paddKeycode(b, gp.swap) : b.android;
+            if (k > 0) addSend(&m, Input::key(k), b.phys);
             if (b.evdev >= 0) addSend(&m, Input::evKey(b.evdev), b.phys);
             continue;
         }
@@ -828,9 +830,11 @@ Context resolveContext(const ContextInputs& in, const Catalog& cat) {
         return c;
     }
 
-    // A PortMaster port Nano launched (Linux): its launch script is the game, whatever runs it.
+    // A PortMaster port Nano launched (Linux): its launch script is the game, whatever runs it. Not under a
+    // browser opened after the port: the launch record is still the port's.
     if (!in.portsSystem.empty() && in.launchSystem == in.portsSystem && !in.launchGame.empty() &&
-        emulatorForPackage(in.profiles, in.fgPkg).empty()) {
+        emulatorForPackage(in.profiles, in.fgPkg).empty() &&
+        !isBrowserPackage(in.browserPkgs, in.fgPkg, in.defaultBrowserPkgs)) {
         c.kind = Context::kGame;
         c.emulator = "portmaster";
         c.package = in.fgPkg;
@@ -909,10 +913,10 @@ bool sameRomPath(const std::string& a, const std::string& b) {
 }
 
 bool quickMenuMapRow(bool focusIsGame, const std::string& fgPkg, const std::vector<ProfileRef>& profiles,
-                     const std::string& browserPkgs) {
+                     const std::string& browserPkgs, const std::string& defaultBrowserPkgs) {
     if (focusIsGame) return true;
     if (fgPkg.empty()) return false;
-    return !emulatorForPackage(profiles, fgPkg).empty() || isBrowserPackage(browserPkgs, fgPkg);
+    return !emulatorForPackage(profiles, fgPkg).empty() || isBrowserPackage(browserPkgs, fgPkg, defaultBrowserPkgs);
 }
 
 bool parseContentHistory(const std::string& json, HistoryEntry* newest) {
@@ -1031,7 +1035,8 @@ std::string anchorName(const std::string& id, const Drawing* dr, const SystemArt
 // The four rows of one d-pad or stick, when each direction is pressed by the same group(s) of
 // physical directions and has the same label (wiibmap53: a direction with an action of its own, Twilight
 // Princess's Midna on D-pad Up, keeps its rows apart): one row on the whole control, whose label id is
-// the group's ("D-Pad", "Nunchuk/Stick", "dpad", "stick-l").
+// the group's ("D-Pad", "Nunchuk/Stick", "dpad", "stick-l"). Directions that differ in their keys (a chord
+// of its own each), note or greying keep their rows too: one row has room for one of each.
 void collapseGroup(std::vector<Row>* rows, const std::string dirIds[4], const std::string& whole,
                    const std::string& wholeName) {
     int at[4];
@@ -1046,7 +1051,9 @@ void collapseGroup(std::vector<Row>* rows, const std::string dirIds[4], const st
     for (int d = 0; d < 4; d++) {
         const Row& r = (*rows)[at[d]];
         if (r.phys.empty() || !r.offPad.empty()) return;
-        if (r.labelDefault != (*rows)[at[0]].labelDefault || r.labelUser != (*rows)[at[0]].labelUser) return;
+        const Row& up = (*rows)[at[0]];
+        if (r.labelDefault != up.labelDefault || r.labelUser != up.labelUser) return;
+        if (r.keys != up.keys || r.note != up.note || r.dim != up.dim) return;
         int g = 0;
         for (Phys p : r.phys) {
             DirOf o;
@@ -1143,6 +1150,7 @@ std::vector<Row> makeRows(const std::vector<EmuBind>& binds, const Drawing* dr, 
             row.keys = k;
             row.offPad.clear();
         }
+        const bool chorded = !row.keys.empty();
         if (!b.keysFormat.empty() && !row.unbound()) {
             char buf[256];
             snprintf(buf, sizeof(buf), b.keysFormat.c_str(), rowKeys(row, pad).c_str());
@@ -1150,7 +1158,7 @@ std::vector<Row> makeRows(const std::vector<EmuBind>& binds, const Drawing* dr, 
         }
         // Bound to the handheld's motion sensor, which this one lacks: shown, greyed.
         for (const auto& in : b.in)
-            if (in.kind == Input::kOther && in.text == "Motion sensor" && !pad.motionSensor && row.phys.empty()) {
+            if (in.kind == Input::kOther && in.text == "Motion sensor" && !pad.motionSensor && row.phys.empty() && !chorded) {
                 row.dim = true;
                 row.keys = "Needs a motion sensor";   // "Motion: Needs a motion sensor"
             }
@@ -1177,6 +1185,33 @@ std::vector<Row> makeRows(const std::vector<EmuBind>& binds, const Drawing* dr, 
     };
     std::stable_sort(rows.begin(), rows.end(), [&](const Row& a, const Row& b) { return order(a) < order(b); });
     return rows;
+}
+
+// The pad with the codes a game gets from it, behind Linux's thimsy-padd. PadModel's evdev codes are the
+// ones Nano reads, which undoes ABXY Swap for its own menus; Linux's emulators read what padd sends: the
+// button after ABXY Swap (its Android keycode already is) and then Button Remap, whose codes are
+// gammapad's (XInput's: 307 the left button, 308 the top one).
+PadModel asGamesSee(const PadModel& pad, const std::string& remap) {
+    PadModel m = pad;
+    m.sends.clear();
+    for (const auto& s : pad.sends) {
+        if (s.first.kind == Input::kEvKey && standardPhysOf(s.first.code) != Phys::kCount &&
+            pad.input(s.second, Input::kKey).kind == Input::kKey)
+            continue;   // given again below, from its keycode
+        const StandardButton* button = nullptr;
+        for (const StandardButton& b : kStandardButtons)
+            if (s.first == Input::key(b.keycode)) button = &b;
+        if (!button) {
+            addSend(&m, s.first, s.second);
+            continue;
+        }
+        const int rule = evdevOf(PadCodes::XInput, button->phys);
+        const int to = toStandard(PadCodes::XInput, remapCode(remap, rule));
+        addSend(&m, Input::evKey(to), s.second);
+        for (const StandardButton& b : kStandardButtons)
+            if (b.evdev == to) addSend(&m, Input::key(b.keycode), s.second);
+    }
+    return m;
 }
 
 }  // namespace
@@ -1225,8 +1260,9 @@ MapResult build(const ReaderEnv& env, const Context& ctx, const PadModel& pad, c
                                 b.control == "BTN_THUMBL" || b.control == "BTN_THUMBR" ||
                                 b.control == "BTN_SELECT+BTN_TL" || b.control == "BTN_SELECT+BTN_TR";
             const bool bookmarkRow = b.control == "BTN_Y" || b.control == "BTN_SELECT";
-            if (tabRow && !ctx.browserTabs) { row.dim = true; row.note = "Not on this device"; }
-            if (bookmarkRow && ctx.browserNoBookmarks) { row.dim = true; row.note = "Not in this browser"; }
+            const char* whyNot = nullptr;
+            if (tabRow && !ctx.browserTabs) whyNot = "Not on this device";
+            if (bookmarkRow && ctx.browserNoBookmarks) whyNot = "Not in this browser";
             // "BTN_SELECT+BTN_TL": a chord; the row's buttons are its parts, in order.
             std::string rest = b.control;
             if (rest == "HOTKEY_COMBO") {   // the hotkey combo's buttons; no row when it is off
@@ -1249,12 +1285,19 @@ MapResult build(const ReaderEnv& env, const Context& ctx, const PadModel& pad, c
             if (keys.size() > 1) {
                 for (size_t i = 0; i < keys.size(); i++) row.keys += (i ? " + " : "") + keys[i];
             }
+            if (whyNot) {   // in the buttons' place, as "Needs a motion sensor": the panel shows no note
+                row.dim = true;
+                row.keys = whyNot;
+            }
             r.rows.push_back(row);
         }
         return r;
     }
 
     const ReadResult rr = readEmulator(env, ctx, cat);
+    const PadModel sent = pad.axisHotkeys && !pad.viaGammapad
+                                  ? asGamesSee(pad, env.prop_("persist.gammaos.gamepad.remap_btn"))
+                                  : pad;
     // The game's labels (wiibmap53): its key, the user's labels (read once, by the reader when it
     // needed them), and whether they can be changed here.
     r.gameKey = !rr.gameKey.empty() ? rr.gameKey : labels::gameKey(env, ctx, &cat);
@@ -1286,9 +1329,9 @@ MapResult build(const ReaderEnv& env, const Context& ctx, const PadModel& pad, c
             b.id = a.id;
             anchors.push_back(b);
         }
-        r.rows = makeRows(anchors, dr, sa, pad, user);
+        r.rows = makeRows(anchors, dr, sa, sent, user);
     } else {
-        r.rows = makeRows(rr.binds, dr, sa, pad, user);
+        r.rows = makeRows(rr.binds, dr, sa, sent, user);
     }
     for (const auto& v : rr.views) {
         MapView mv;
@@ -1298,7 +1341,7 @@ MapResult build(const ReaderEnv& env, const Context& ctx, const PadModel& pad, c
         const SystemArt* vsa = vit == cat.systems.end() ? nullptr : &vit->second;
         const Drawing* vdr = cat.drawing(v.drawing);
         if (!vdr) mv.drawing.clear();
-        mv.rows = makeRows(v.binds, vdr, vsa, pad, user);
+        mv.rows = makeRows(v.binds, vdr, vsa, sent, user);
         for (const auto& n : v.headerNotes) mv.headerNotes.push_back(clipText(n));
         r.views.push_back(mv);
     }
@@ -1329,7 +1372,7 @@ MapResult build(const ReaderEnv& env, const Context& ctx, const PadModel& pad, c
         std::string keys;
         bool ok = !h.chord.empty();
         for (const auto& in : h.chord) {
-            const std::vector<Phys> ps = pad.physFor(in);
+            const std::vector<Phys> ps = sent.physFor(in);
             if (ps.empty()) { ok = false; break; }   // a key the pad can't press is not shown
             keys += (keys.empty() ? "" : " + ") + pad.labelOf(ps[0]);
         }
@@ -1851,6 +1894,8 @@ const std::vector<const char*>& uiStrings() {
         "Your labels file could not be read; nothing was changed", "Labels file is from a newer Thimsy; not changed",
         "The labels could not be saved", "In-game actions are for Thimsy's layout for this game",
         "Macro", "Analog control", "Extra button",
+        // a browser row that does nothing here (CU-BROWSER)
+        "Not on this device", "Not in this browser",
         "Swing up", "Swing down", "Swing left", "Swing right", "Swing forward", "Swing back",
         "Tilt forward", "Tilt back", "Tilt left", "Tilt right",
         "Nunchuk swing up", "Nunchuk swing down", "Nunchuk swing left", "Nunchuk swing right",
