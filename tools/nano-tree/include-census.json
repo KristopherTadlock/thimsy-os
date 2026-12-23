@@ -1992,6 +1992,7 @@
   "NanoRescueCore.cpp": {
    "includes": [
     "nano:NanoCloseLabel.h",
+    "nano:NanoOverlayPause.h",
     "nano:NanoRescueCore.h"
    ]
   },

@@ -202,7 +202,8 @@ class Programs(util.TestCase):
 
     def test_rescue_input(self):
         """Every way a pad reports the D-pad and face buttons, and the function button's hold."""
-        self.run_program("rescueinput")
+        self.expect_passed(self.run_program("rescueinput"),
+                           "RescueInput.AHeldBackIsTheFunctionHoldWhereBackDoublesAsThatButton")
 
     def test_rescue_processes(self):
         """Without system_server, nano-rescue acts on the package's own processes only: on a uid other
@@ -237,11 +238,13 @@ class Programs(util.TestCase):
         waits; input, the blind timer and Close go on (and with no buffer at all)."""
         self.expect_passed(self.run_program("rescue_e2e"), "RescueE2E.ADisplayStuckInABufferCallStillTakesTheClose",
                            "RescueE2E.AHealthyDisplayGetsTheMenuFromTheRenderThread",
-                           "RescueE2E.NoBufferAtAllStillGoesBlind")
+                           "RescueE2E.NoBufferAtAllStillGoesBlind",
+                           "RescueE2E.ASurfaceFlingerStuckAsTheRescueStartsStillTakesTheClose")
 
     def test_suspend_timeouts_and_refusals(self):
         """A suspend with no answer is still resumed; a refused close kills nothing."""
         self.expect_passed(self.run_program("rescue_e2e"), "RescueE2E.ASuspendWithNoAnswerIsStillResumed",
+                           "RescueE2E.ASuspendThatFrozeNothingIsAskedAgainWhileTheMenuIsUp",
                            "RescueE2E.ARefusedCloseKillsNothing")
 
     def test_a_display_change_is_no_stall(self):
@@ -454,7 +457,13 @@ class Wiring(util.TestCase):
         the loop that reads the controller and closes the app holds no layer of its own."""
         src = arrangement.new_file(self.patch, RESCUE)
         self.assertIn("class SfBackend : public nanorescuecore::SurfaceBackend", src)
-        self.assertIn("nanorescuecore::AsyncSurface surface(backend, backend.geometry(), [] {", src)
+        self.assertIn("nanorescuecore::AsyncSurface surface(backend, nanorescuecore::Geometry(), [&backend] {", src)
+        # The connection too, which a stuck SurfaceFlinger holds up: made on the render thread, once.
+        main = src[src.index("int main()"):]
+        self.assertEqual(main.count("backend."), 1)
+        self.assertLess(main.index("AsyncSurface surface("), main.index("backend.connect();"))
+        # SurfaceFlinger's death ends the process (its layer is gone for good), and init starts a new one.
+        self.assertIn("mClient->linkToComposerDeath(mDeath)", src)
         self.assertNotIn("public nanorescuecore::Surface {", src)
         loop = src[src.index("for (;;) {", src.index("int main()")):]
         self.assertNotIn("backend.", loop)
@@ -495,6 +504,19 @@ class Wiring(util.TestCase):
         self.assertRegex(rc, r"(?m)^on property:sys\.boot_completed=1 && property:sys\.gammaos\.minimal_boot=1 && "
                              r"property:persist\.gammaos\.nano\.overlay=1\n    start nano-rescue$")
         self.assertRegex(rc, r"(?m)^    mkdir /dev/nano 0755 root graphics$")
+
+    def test_a_rescue_that_dies_with_its_menu_up_gives_the_game_its_input_back(self):
+        """Its two keys go at once, before init starts it again: drop_input unless the overlay is up, and
+        rescue_active, which keeps the function button and the overlay from raising anything."""
+        rc = self.shipped(RC)
+        died = "on property:init.svc.nano-rescue=restarting"
+        shown = died + " && property:sys.gammaos.nano.rescue_active=1"
+        # In this order: show_overlay may be unset, so no trigger can ask for an overlay that is not up.
+        at = [rc.index(shown + "\n    setprop sys.gammaos.nano.drop_input 0\n"),
+              rc.index(shown + " && property:sys.gammaos.nano.show_overlay=1\n"
+                       "    setprop sys.gammaos.nano.drop_input 1\n"),
+              rc.index(died + "\n    setprop sys.gammaos.nano.rescue_active 0\n")]
+        self.assertEqual(at, sorted(at))
 
     def test_the_overlay_writes_the_heartbeat_and_hands_raises_over(self):
         overlay = self.shipped(OVERLAY)

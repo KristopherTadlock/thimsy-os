@@ -47,8 +47,30 @@ constexpr int64_t kRestartMs = 10000;
 // After the menu's first frame is posted, it must be presented within this long, or the menu runs
 // blind (SurfaceFlinger is stuck too): input still works, with the same fixed layout.
 constexpr int64_t kPresentMs = 1000;
-// How often tick() wants calling while something is watched.
+// How often tick() wants calling while something is watched, and the rest of the time.
 constexpr int64_t kTickMs = 50;
+constexpr int64_t kIdleTickMs = 1000;
+
+// When a loop calls tick(). nano-rescue's wakes for every controller event, and a stick moved in a
+// game sends hundreds a second: those wakes only read the event, and the system is looked at on time.
+class Pace {
+public:
+    // How long to wait for an event at most.
+    int waitMs(int64_t nowMs, bool watching) const {
+        const int64_t every = watching ? kTickMs : kIdleTickMs;
+        const int64_t left = mLastMs + every - nowMs;
+        return (int)(left < 0 ? 0 : left > every ? every : left);
+    }
+    // Whether to call tick() now. asked: something it reads changed (a property, a key, the hold).
+    bool due(int64_t nowMs, bool watching, bool asked) {
+        if (!asked && nowMs - mLastMs < (watching ? kTickMs : kIdleTickMs)) return false;
+        mLastMs = nowMs;
+        return true;
+    }
+
+private:
+    int64_t mLastMs = -kIdleTickMs;
+};
 
 class Clock {
 public:
@@ -118,7 +140,8 @@ public:
 
 // How a call to system_server ended. TimedOut: no answer (stuck, restarting, or the call failed on the
 // way), and a suspend may still land later. Refused: an explicit no (the app may not be closed, the
-// caller may not ask): final, nothing else is tried.
+// caller may not ask): final, nothing else is tried. Failed, for a suspend: nothing was frozen (the
+// app was busy); it is asked again.
 enum class CallResult { Ok, Failed, TimedOut, Refused };
 
 class Actions {
@@ -181,6 +204,7 @@ public:
 
 private:
     void open(nanostall::Verdict why, const Inputs& in);
+    void suspendApp();
     void followDisplays(int64_t now, const Inputs& in, const nanorescue::Snapshot& hb);
     void close(bool resumeApp);
     void doClose();
@@ -205,6 +229,8 @@ private:
     bool mLastShow = false;
     int mNativePid = 0;
     bool mSuspended = false;   // the app may be frozen (a suspend took, or had no answer)
+    int mSuspendTry = 0;            // suspends that froze nothing since the menu opened
+    int64_t mSuspendAgainMs = 0;    // when to ask again (0: not)
     bool mOverHome = false;    // opened while the overlay was up as Nano's home
     nanofocus::Focus mGone;    // the app the menu was for, found not running (at the open, or since)
     int64_t mPostedMs = 0;
