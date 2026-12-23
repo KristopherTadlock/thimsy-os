@@ -705,8 +705,9 @@ What GitHub Actions showed is in DECISIONS.md CU-TURN-10. vkms has no AFBC, no V
 - [ ] 4. Pacing: 10 minutes by the plane, by the copy and over HDMI; late frames no more than on an unturned output.
 - [ ] 5. HDMI plugged in and pulled out while a Vulkan program runs: it is told, and the next launch is right on either output.
 - [ ] 6. Dual Screen while Cluster0 shows the other output: the program is copied, not refused.
-- [ ] 7. **RetroArch, Z3 and RA-4:** its own menu, a "State saved" message, widgets, an input overlay, cheats, a screenshot, a vertical arcade game, saving, loading and leaving, all upright on the ARC-D. The log says `[KMS] A display plane turns the picture`. On an RG28XX: the game upright, no widgets, and the user's own settings unchanged afterwards.
+- [ ] 7. **RetroArch, Z3 and RA-4:** its own menu, a "State saved" message, widgets, an input overlay, cheats, a screenshot, a vertical arcade game, saving, loading and leaving, all upright on the ARC-D. The log says `[KMS] A display plane turns the picture`. On an RG28XX: the game upright, no widgets, and the user's own settings unchanged afterwards. On both: RetroArch's own Quick Menu > Overrides > Save Game Overrides after a turn while playing, close, launch again: upright, and the override file has no `video_rotation`.
 - [ ] 8. Screen Orientation from the Quick Menu in all four positions over a Vulkan program, RetroArch and an SDL OpenGL ES program: the picture follows at once.
 - [ ] 9. Touch in each of the four positions: a tap in each corner lands there.
 - [ ] 10. **Z7:** a PortMaster port with an SDL2 of its own and one on Thimsy's: both upright, neither turned twice; the first one's log says `turned copy`.
-- [ ] 11. Sleep and wake, and Keep Running in Background, in a Vulkan program and in RetroArch: the picture comes back upright.
+- [ ] 11. Sleep and wake, and Keep Running in Background, in a Vulkan program and in RetroArch: the picture comes back upright. Nano's home is upright and filled while the program is kept, and twice in a row.
+- [ ] 12. End a Vulkan program with `kill -9` over ssh, from a launch and from a switch to another game: the next picture (Nano's home, the next game) is upright. `session.log` names the plane that was left turned, if one was.

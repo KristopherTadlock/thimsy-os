@@ -3129,7 +3129,7 @@ On an ARC, over the debug shell:
 ## Panels mounted sideways (2026-12-22, docs/linux/DECISIONS.md CU-TURN): compiled and run on GitHub Actions, not tried on a device
 The checks are in docs/linux/TEST-PLAN.md, "Panels mounted sideways". First on an ARC-D: 1 (Vulkan and OpenGL ES on Cluster0) and 2 (the Quick Menu over both).
 - [ ] The device checks.
-- [ ] For the owner, after check 3's figures: on the chips whose planes cannot turn, RetroArch whole and upright for one GPU copy a frame, or as it is (its own menu sideways, no widgets, no cost).
+- [ ] **Open against the owner's decision of 2026-12-22:** on H700, RK3326 and S922X RetroArch's own menu lies on its side and its widgets, messages and input overlays are missing. The hook's copy closes it (patch `0007`: `ON` in place of `PLANE_ONLY`) at one GPU copy a frame. Measure that first (check 3), then the owner chooses.
 - [ ] `sdl2-compat` in place of SDL2 was not run; its Vulkan windows are SDL3's.
 - Not covered: a program that draws through the console framebuffer, one with its own copy of libdrm linked in, and a Vulkan program that uses neither SDL.
 

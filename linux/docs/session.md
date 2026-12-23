@@ -493,7 +493,8 @@ code in libthimsy's `thimsy/kms.h`):
   rule (safe mode, or no hook copy installed for the game's ABI), which would otherwise find the
   session master of the card and show nothing.
 - **At the launch's end** (`onLaunchEnded`), and when the session stops, it revokes both leases,
-  drops master and closes the card, before Nano is started again.
+  puts the planes a program left turned upright (below, "Planes left turned"), drops master and closes
+  the card, before Nano is started again.
 
 ### Deferred services
 
@@ -794,10 +795,17 @@ Design: `docs/linux/design/parity-19-keep-running.md`; DECISIONS KEEPRUN-1 to -8
   (descriptor 9, `THIMSY_DRM_LEASE_FD`), and gives it `THIMSY_STAGE_SOCK`. A launch that is not kept
   runs as before, and the log says why.
 - **`parked`** (from its stage, after the overlay's `park`): each game process's `oom_score_adj`
-  becomes 900 (the old value kept), the lease is revoked, master dropped and the card closed,
+  becomes 900 (the old value kept), the lease is revoked, the planes it left turned put upright, master dropped and the card closed,
   `sys.thimsy.game.pid`, `sys.thimsy.stage.pid`, `sys.thimsy.game.definition` and
   `sys.thimsy.game.package` are cleared, and Nano comes back. The launch's cgroups and processes stay.
   A launch that is not kept is answered `close` (its ladder thaws it): going home ends it.
+- **Planes left turned** (CU-TURN-11). The kernel keeps a plane's `rotation` when its program is parked,
+  killed or loses its lease, and the next program's plain mode set would be shown with it or refused.
+  So `kms::uprightPlanes` puts each such plane off and upright: after a kept launch's lease is revoked;
+  when a launch's game has ended, before its stage hears of it (not while another process of the game's
+  lives: then at the launch's end); and when Dual Screen's leases end. The Launch module opens the card
+  for it where it does not hold it; a card another program is master of is left alone. session.log names
+  each plane. A plane that was not turned gets no commit.
 - **The list.** `sys.thimsy.launch.parked` is `<n>:<package>` comma-separated, oldest first;
   `/run/thimsy/parked.json` is a JSON array of `{n, definition, package, rom, parked_at}` (an
   atomic write). A parked launch being closed is left out of both.
