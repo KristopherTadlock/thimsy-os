@@ -647,8 +647,9 @@ A failed `drivers` ends with the current state:
 - `cancelled`: the app went away before the first write was confirmed.
 - `drive_protected` (`sdcard-write`): the chosen drive may not be written
   -- a system disk, a partition, a fixed internal disk, a drive in use
-  (mounted, swap, dm/md/LVM), read-only, not 512-byte sectors, a file, or
-  one that could not be opened (no permission; the message says why).
+  (mounted, swap, dm/md/LVM, or held by anything else the kernel knows of),
+  read-only, not 512-byte sectors, a file, or one that could not be opened
+  or read (no permission, no card in it; the message says why).
   Nothing was written.
 - `drive_too_small` (`sdcard-write`): the card is smaller than the device's
   `min_card_bytes`, than the image, or leaves under 64 MiB for the games
@@ -656,10 +657,11 @@ A failed `drivers` ends with the current state:
 - `drive_changed` (`sdcard-write`): the drive is not the size the user
   confirmed, or it changed (size, serial or node) between the check and the
   write. Nothing was written.
-- `write_failed` (`sdcard-write`): writing the card failed part way. The
-  card was erased: its old partition table is gone and it holds no new one
-  (the image's is written last), so it is neither the old card nor a
-  half-bootable one. Write it again, or try another card.
+- `write_failed` (`sdcard-write`): writing the card failed part way, or the
+  image file changed while it was being written. The card was erased: its
+  old partition table is gone and it holds no new one (the image's is
+  written last), so it is neither the old card nor a half-bootable one.
+  Check and write it again, or try another card.
 - `verify_failed` (`sdcard-write`): the card did not read back as written
   (a read error, a lost backup GPT, a sector that differs, or its cache
   could not be dropped first). The card was erased and written; the card
@@ -683,7 +685,8 @@ run's result carries `drive_serial` (the card's CID, the drive's serial
 or WWID, or `null` where the host reports none); the write repeats it as
 `--confirm-serial` (empty when the check reported `null`), so a same-size
 card swapped in at the same path between check and write is
-`drive_changed` before anything is erased. Where no serial is reported
+`drive_changed` before anything is erased (looked at once more after the
+image is hashed, right before the first erase). Where no serial is reported
 (some USB readers show only the reader), that swap cannot be told apart;
 the path and size binding still applies. The check always hashes the
 image it checked and reports that hash as `image_sha256`, pinned or

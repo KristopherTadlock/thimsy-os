@@ -559,28 +559,8 @@ fn dispatch(
                 // What a real write would keep and still owe, so the app
                 // can say both before anything is erased: an old library
                 // re-adopted at its own extent, and the BL31 swap.
-                let mut disk =
-                    std::fs::File::open(&drive).map_err(|e| sdcard::open_failed(&drive, &e))?;
-                // The handle must be the drive that was checked, as on
-                // the real write path.
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::MetadataExt;
-                    let (hm, dm) = (disk.metadata()?, std::fs::metadata(&drive)?);
-                    if hm.dev() != dm.dev() || hm.ino() != dm.ino() || hm.rdev() != dm.rdev() {
-                        return Err(crate::EngineError::new(
-                            crate::Code::DriveChanged,
-                            "the drive changed before the check",
-                        )
-                        .into());
-                    }
-                }
-                let adopted = sdcard::probe_library(&mut disk, first, last).map_err(|e| {
-                    crate::EngineError::new(
-                        crate::Code::DriveProtected,
-                        format!("reading the drive where the games drive goes: {e:#}"),
-                    )
-                })?;
+                let mut disk = sdcard::open_drive(&drive, &target, false)?;
+                let adopted = sdcard::kept_library(&mut disk, first, last)?;
                 let (games_last, games_adopted) = match adopted {
                     Some(sectors) if sectors > 0 => (first + sectors - 1, true),
                     _ => (last, false),
@@ -592,41 +572,21 @@ fn dispatch(
                     "games_adopted": games_adopted,
                     "bl31_swap_required": linux.bl31_swap}));
             } else {
-                let mut open = std::fs::OpenOptions::new();
-                open.read(true).write(true);
-                // Claim the drive exclusively (Linux): fails if a
-                // partition is mounted, and keeps an automounter from
-                // mounting one mid-write. Not for test-hook files.
-                #[cfg(target_os = "linux")]
-                if !target.is_file {
-                    use std::os::unix::fs::OpenOptionsExt;
-                    open.custom_flags(libc::O_EXCL);
-                }
-                let mut disk = open
-                    .open(&drive)
-                    .map_err(|e| sdcard::open_failed(&drive, &e))?;
-                // Re-check after opening, and that the handle is the
-                // drive that was checked (not a swapped path).
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::MetadataExt;
-                    let (hm, dm) = (disk.metadata()?, std::fs::metadata(&drive)?);
-                    if hm.dev() != dm.dev() || hm.ino() != dm.ino() || hm.rdev() != dm.rdev() {
+                let mut disk = sdcard::open_drive(&drive, &target, true)?;
+                // Checked again now that it is open, and once more after
+                // the image is hashed, right before the first erase.
+                let unchanged = || -> Result<()> {
+                    let again = sdcard::check_target(&drive, confirm_size)?;
+                    if again.size != target.size || again.serial != target.serial {
                         return Err(crate::EngineError::new(
                             crate::Code::DriveChanged,
                             "the drive changed before writing started",
                         )
                         .into());
                     }
-                }
-                let again = sdcard::check_target(&drive, confirm_size)?;
-                if again.size != target.size || again.serial != target.serial {
-                    return Err(crate::EngineError::new(
-                        crate::Code::DriveChanged,
-                        "the drive changed before writing started",
-                    )
-                    .into());
-                }
+                    Ok(())
+                };
+                unchanged()?;
                 if linux.bl31_swap {
                     rep.warn(
                         "this device needs its own BL31 swapped in (decision 18); \
@@ -638,6 +598,7 @@ fn dispatch(
                     &mut disk,
                     target.size,
                     expected_sha256.as_deref(),
+                    &unchanged,
                     rep,
                 )?;
                 out(
