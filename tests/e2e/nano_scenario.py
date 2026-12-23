@@ -19,6 +19,7 @@ import json
 import os
 import re
 import signal
+import stat
 import struct
 import subprocess
 import time
@@ -694,11 +695,46 @@ class Events:
         return list(self.all)
 
 
+# The Android app's folders in the jail (docs/android-launcher/04-folder-roots.md): what the app sets
+# before it loads Nano, and the places its files may be written.
+APP_DIR = "/data/user/0/org.thimsy.launcher"
+APP_ENV = {"NANO_FILES_DIR": APP_DIR + "/files", "NANO_CACHE_DIR": APP_DIR + "/cache"}
+# The jail's writable trees (/data is under /storage), and what may change in them besides APP_DIR:
+# the property store, which is the host's and not a file of Nano's.
+WATCHED = ("storage", "mnt", "tmp")
+NOT_NANOS = "storage/.config/thimsy/persist.props"
+
+
+def writable_files(root: str) -> Dict[str, Tuple[int, int, int]]:
+    """{path below root: what changes when it is written} of WATCHED's files, links and folders."""
+    out: Dict[str, Tuple[int, int, int]] = {}
+    for top in WATCHED:
+        for here, dirs, files in os.walk(os.path.join(root, top)):
+            for name in dirs + files:
+                p = os.path.join(here, name)
+                st = os.lstat(p)
+                changes = (st.st_ino, st.st_size, st.st_mtime_ns) if stat.S_ISREG(st.st_mode) else (st.st_ino, 0, 0)
+                out[os.path.relpath(p, root).replace(os.sep, "/")] = changes
+    return out
+
+
+def touched_outside(before: Dict[str, Tuple[int, int, int]], after: Dict[str, Tuple[int, int, int]],
+                    app_dir: str) -> List[str]:
+    """The paths made, changed or deleted between two writable_files, but for the app's own folder."""
+    return sorted(p for p in set(before) | set(after)
+                  if before.get(p) != after.get(p) and p != app_dir and not p.startswith((app_dir + "/", NOT_NANOS)))
+
+
 class HeadlessRun:
     """Plays one scenario. `binary` is nano-headless; `work` an empty folder for the jail and logs."""
 
     def __init__(self, binary: str, steps: List[Dict[str, Any]], work: str, assets: Optional[str] = None,
-                 fonts: Optional[str] = None, time_scale: float = 1.0, env: Optional[Dict[str, str]] = None):
+                 fonts: Optional[str] = None, time_scale: float = 1.0, env: Optional[Dict[str, str]] = None,
+                 app: bool = False):
+        """`app`: the binary has the Android app's features: Nano's files are in the app's folders, and
+        the scenario fails if it writes anywhere else."""
+        self.app = app
+        self.before: Dict[str, Tuple[int, int, int]] = {}
         self.binary = os.path.abspath(binary)
         self.steps = steps
         self.work = os.path.abspath(work)
@@ -748,6 +784,12 @@ class HeadlessRun:
             with open(p, "w", encoding="utf-8", newline="") as f:
                 f.write(text)
         write_shader_bundles(self.boot.get("shader_bundles", []), self.layout)
+        if self.app:
+            for d in APP_ENV.values():
+                os.makedirs(self.layout.resolve(d), exist_ok=True)
+            os.symlink("/system/etc", self.layout.resolve(APP_ENV["NANO_FILES_DIR"]) + "/assets")
+            self.env.update(APP_ENV)
+            self.before = writable_files(self.layout.root)
         with open(self.layout.path(HEADLESS_DIR + "/host.json"), "w", encoding="utf-8") as f:
             json.dump(host_config(self.boot), f, indent=1)
         self.fifos = Fifos(self.layout, control=self.layout.path(HEADLESS_DIR + "/ctl"))
@@ -826,6 +868,15 @@ class HeadlessRun:
         if problems:
             raise ScenarioFailure("; ".join(problems))
 
+    def check_outside(self) -> None:
+        """Fails when the app's Nano made, changed or deleted anything but in the app's folder."""
+        if not self.app:
+            return
+        own = os.path.relpath(self.layout.resolve(APP_DIR), self.layout.root).replace(os.sep, "/")
+        bad = touched_outside(self.before, writable_files(self.layout.root), own)
+        if bad:
+            raise ScenarioFailure("the app's Nano wrote outside its folder:\n    %s" % "\n    ".join(bad[:40]))
+
     def abort_stuck(self) -> None:
         """Nano did not end: the names and wait channels of its threads, then SIGABRT, on which the
         sanitizer writes the main thread's stack to the output (handle_abort)."""
@@ -874,6 +925,7 @@ class HeadlessRun:
             self.check_shell()
             self.stop()   # a quit; a process that does not end on it is killed, and that fails below
             self.check_exits()
+            self.check_outside()
         except ScenarioFailure as e:
             raise ScenarioFailure("%s\n%s" % (e, self.context()))
         finally:
