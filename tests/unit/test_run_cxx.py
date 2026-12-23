@@ -142,8 +142,18 @@ class RunCxx(util.TestCase):
         self.assertFalse([line for line in log if "linux/src/thimsy-btagent all" in line], log)
         proc, log = self.cxx(pkgs="dbus-1")
         self.assertOk(proc)
-        self.assertNotIn("skipped", proc.stdout)
+        self.assertNotIn("thimsy-btagent-program: skipped", proc.stdout)
         self.assertEqual(self.guard_of(log, "-C linux/src/thimsy-btagent all"), "guard thimsy-padd")
+
+    def test_the_gpu_lock_test_compiles_only_where_sdl_is(self):
+        proc, log = self.cxx()
+        self.assertOk(proc)
+        self.assertIn("=== gpu-lock-test-program: skipped: no SDL 2, EGL and GLES development files", proc.stdout)
+        self.assertFalse([line for line in log if "linux/tools/gpu-lock-test all" in line], log)
+        proc, log = self.cxx(pkgs="sdl2")
+        self.assertOk(proc)
+        self.assertNotIn("gpu-lock-test-program: skipped", proc.stdout)
+        self.assertEqual(self.guard_of(log, "-C linux/tools/gpu-lock-test all"), "guard thimsy-padd")
 
     def test_a_refused_suite_fails_the_mode(self):
         proc, log = self.cxx(refuse="thimsy-session")

@@ -16,9 +16,10 @@
 #           libthimsy-shade (check: the grid, the core and the crop; host-tests.yml runs
 #           check-gl), libthimsy-plane
 #           (check, and check-shell, the hook over its fake libdrm, GBM, EGL and GLES, which its
-#           Makefile skips where pkg-config finds none of their headers) and overlay-z (check: the
-#           core's tests, no libdrm, GL or SDL; MEM_FLOOR_KB=0, as the guard replaces its own
-#           memory floor). The stubs, headless and
+#           Makefile skips where pkg-config finds none of their headers), overlay-z and gpu-lock-test
+#           (check: the core's tests, no libdrm, GL or SDL; MEM_FLOOR_KB=0, as the guard replaces their
+#           own memory floor; and gpu-lock-test's program, compiled and not run, where pkg-config finds
+#           sdl2, egl and glesv2; skipped and said so elsewhere). The stubs, headless and
 #           shaderc suites run under check-unit-0's guard class, the platform one under
 #           check-compat's, thimsy-btagent's, thimsy-pdf-render's, thimsy-charge's, libthimsy-shade's,
 #           libthimsy-plane's and overlay-z's under thimsy-padd's, thimsy-update, thimsy-sharefs and
@@ -255,6 +256,13 @@ case "$mode" in
     # own memory floor.
     suite overlay-z thimsy-padd -C linux/tools/overlay-z check O="$out/overlay-z" MEM_FLOOR_KB=0
     suite gpu-lock-test thimsy-padd -C linux/tools/gpu-lock-test check O="$out/gpu-lock-test" MEM_FLOOR_KB=0
+    # The program itself is only compiled and linked, where SDL 2's development files are (as on CI):
+    # it needs a screen and locks up the GPU.
+    if pkg-config --exists sdl2 egl glesv2 2>/dev/null; then
+      suite gpu-lock-test-program thimsy-padd -C linux/tools/gpu-lock-test all O="$out/gpu-lock-test" MEM_FLOOR_KB=0
+    else
+      echo "=== gpu-lock-test-program: skipped: no SDL 2, EGL and GLES development files (pkg-config sdl2 egl glesv2)"
+    fi
     if [ -n "$failed" ]; then
       echo "tests/run.sh cxx: FAILED:$failed" >&2
       exit 1

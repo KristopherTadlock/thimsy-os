@@ -9,6 +9,7 @@
 # (nano/test/unit/shaderc/ShadeBundle_test.cpp, linux/src/libthimsy-shade/tests/core_test.c).
 # libegl-mesa0, libgl1-mesa-dri: Mesa's software driver, on which the global shaders' GL tests draw
 # (linux/src/libthimsy-shade's check-gl).
+# libsdl2-dev: the GPU Lock Test for dev images is compiled (linux/tools/gpu-lock-test).
 # zstd, unzip, xz-utils: the mods read and write the image's payloads with them (tests/e2e/modrun.py).
 set -euo pipefail
 
@@ -21,5 +22,5 @@ sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommend
   libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libswresample-dev \
   libarchive-dev libasound2-dev libfuse3-dev libpoppler-cpp-dev libgtest-dev \
   libtinyxml2-dev libjpeg-turbo8-dev libwebp-dev libgif-dev libavif-dev libdbus-1-dev \
-  libglib2.0-dev
+  libglib2.0-dev libsdl2-dev
 sudo locale-gen de_DE.UTF-8

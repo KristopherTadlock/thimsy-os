@@ -9,7 +9,8 @@
 #   make clean
 #
 # Buildroot builds it through package/thimsy-devtools (dev images only), with MEM_FLOOR_KB=0.
-# tests/run.sh cxx runs check (CU-TOOLS-OVZ-8); the programs wait for a dev image. By hand:
+# tests/run.sh cxx runs check, and compiles the program where SDL2's development files are (as on
+# GitHub); running it needs a dev image. By hand:
 #   nice -n 19 make -C linux/tools/gpu-lock-test -j1 check
 
 O ?= $(HOME)/.cache/thimsy/gpu-lock-test
