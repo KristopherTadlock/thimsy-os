@@ -26,7 +26,8 @@
 // included) keeps its place, then one being checked, else the earliest to arrive. At start the drives
 // arrive in slot order (D10cards and coldplug() walk /sys/class/block by name: mmcblk1, mmcblk2,
 // then sda...), so there the lower slot wins (decided by the coordinator, for owner audit). When
-// the one used goes, the next is used in its place.
+// the one used goes, or its check or mount fails, the next is used in its place. An ejected one
+// keeps its place until it is taken out.
 // A drive is checked first (vfat: fsck.fat -a when a dirty flag is set; exFAT: fsck.exfat -p
 // always, the plan's choice until Phase 0 times it; ext4: e2fsck -p), then mounted at
 // /storage/<id>. Removing a mounted drive detaches its mount; "eject" unmounts it fully.
@@ -229,7 +230,11 @@ class VolumeManager {
     bool takeChanged();
     json::Value toJson() const;
     const std::map<std::string, Volume>& volumes() const { return vols_; }
+    // The drive with this id; of clones the one used, never one that waits or failed beside it.
     const Volume* byId(const std::string& id) const;
+    // The order a respawned session looks at the block devices in: those it found mounted
+    // (adoptMounted) first, so that no clone of one is checked or mounted before it is known.
+    std::vector<std::string> coldplugOrder(std::vector<std::string> names) const;
     const PolicyConfig& config() const { return cfg_; }
 
  private:

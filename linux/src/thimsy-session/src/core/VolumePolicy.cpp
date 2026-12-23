@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Thimsy OS contributors
 #include "core/VolumePolicy.h"
 
+#include <algorithm>
 #include <cctype>
 
 namespace thimsy {
@@ -68,6 +69,9 @@ bool allZeroHex(const std::string& s) {
     }
     return any;
 }
+
+// Its check or its mount failed: it stays listed with its reason and holds no place among its clones.
+bool hasFailed(const Volume& v) { return v.state == VolState::CheckFailed || v.state == VolState::MountFailed; }
 
 // Splits at spaces; empty fields are dropped.
 std::vector<std::string> fieldsOf(const std::string& line) {
@@ -282,10 +286,24 @@ Ownership VolumeManager::decided(const std::string& id, Ownership own) const {
 }
 
 const Volume* VolumeManager::byId(const std::string& id) const {
+    const Volume* best = nullptr;
+    int bestRank = -1;
     for (const auto& kv : vols_) {
-        if (kv.second.id == id) return &kv.second;
+        const Volume& v = kv.second;
+        if (v.id != id) continue;
+        const int rank = v.state == VolState::Duplicate ? 0 : hasFailed(v) ? 1 : 2;
+        if (rank > bestRank) {
+            best = &v;
+            bestRank = rank;
+        }
     }
-    return nullptr;
+    return best;
+}
+
+std::vector<std::string> VolumeManager::coldplugOrder(std::vector<std::string> names) const {
+    std::stable_partition(names.begin(), names.end(),
+                          [this](const std::string& n) { return adopted_.count(n) > 0; });
+    return names;
 }
 
 bool VolumeManager::takeChanged() {
@@ -359,8 +377,10 @@ std::vector<VolAction> VolumeManager::resolveDuplicates() {
         std::vector<Volume*>& group = kv.second;
         // Clones (OA-64 A54): one card. The one used is the one attached first: a mounted drive
         // (a mount a respawned session adopted included), then one being checked, then the earliest
-        // to arrive; the rest wait as duplicates until it goes.
+        // to arrive; the rest wait as duplicates until it goes. One that failed gives way to any
+        // other, and keeps its own state and reason.
         auto rank = [this](const Volume* v) {
+            if (hasFailed(*v)) return -1;
             const Extra& x = extra_[v->dev];
             return x.mounted ? 2 : x.started ? 1 : 0;
         };
@@ -370,7 +390,7 @@ std::vector<VolAction> VolumeManager::resolveDuplicates() {
             if (rv > ru || (rv == ru && extra_[v->dev].seq < extra_[used->dev].seq)) used = v;
         }
         for (Volume* v : group) {
-            if (v == used || v->state == VolState::Duplicate) continue;
+            if (v == used || v->state == VolState::Duplicate || hasFailed(*v)) continue;
             std::vector<VolAction> r = release(v, false);
             out.insert(out.end(), r.begin(), r.end());
             v->state = VolState::Duplicate;
@@ -423,9 +443,12 @@ std::vector<VolAction> VolumeManager::onDevice(const BlockDev& dev, const BootDi
     if (it != vols_.end()) {
         Volume& old = it->second;
         if (!nv.id.empty() && old.id == nv.id && old.fs == nv.fs) {
-            if (old.label != nv.label || old.sizeBytes != nv.sizeBytes) {
+            // A USB stick can turn itself read-only while it is in. One mounted read-only stays so.
+            const bool readOnly = nv.readOnly || (old.readOnly && extra_[dev.name].mounted);
+            if (old.label != nv.label || old.sizeBytes != nv.sizeBytes || old.readOnly != readOnly) {
                 old.label = nv.label;
                 old.sizeBytes = nv.sizeBytes;
+                old.readOnly = readOnly;
                 changed_ = true;
             }
             return out;  // the same drive again (D10cards' coldplug, a change event)
@@ -484,7 +507,7 @@ std::vector<VolAction> VolumeManager::onFsckDone(int job, int exitCode) {
             v.state = VolState::CheckFailed;
             v.error = exitCode < 0 ? "the check was killed" : "the check failed (exit " + std::to_string(exitCode) + ")";
             changed_ = true;
-            return out;
+            return resolveDuplicates();  // a clone that waits is used instead
         }
         out.push_back(mountAction(v));
         return out;
@@ -509,6 +532,7 @@ std::vector<VolAction> VolumeManager::onMountDone(const std::string& dev, bool o
         v.error = err.empty() ? "mount failed" : err;
     }
     changed_ = true;
+    if (!ok) return resolveDuplicates();  // a clone that waits is used instead
     return {};
 }
 
@@ -584,6 +608,8 @@ std::vector<VolAction> VolumeManager::onTakeOwnershipDone(const std::string& dev
         extra_[dev].mounted = false;
         v.state = VolState::MountFailed;
         v.ownership = Ownership::None;
+        changed_ = true;
+        return resolveDuplicates();  // a clone that waits is used instead
     } else if (fsError) {
         v.ownership = Ownership::FsError;
         v.error = kFsErrorText;

@@ -64,7 +64,7 @@ with no breadcrumbs folder it does not wait, and it stops waiting 300 s after `d
 | `version` | `1`. A reader refuses a larger version it does not know. |
 | `volumes` | One entry per partition (or partitionless disk) that is a drive by the policy below, sorted by kernel name. Partitions that are not drives (the eMMC, the boot card's system partitions, a half-made games partition) never appear. |
 | `id` | The drive's id, `<VOLID>` of plan 7.3: the FAT or exFAT serial as `XXXX-XXXX` (upper case, as vold and blkid print it), or an ext4 UUID (lower case, dashed). Empty when the state is `unsupported` or `no_id`. |
-| `state` | `checking` (the filesystem check runs), `mounted`, `ejected` (unmounted by an `eject` request; it stays listed until the card is removed), `check_failed`, `mount_failed`, `unsupported` (no FAT, exFAT or ext4 filesystem), `no_id` (an all-zero or missing serial: plan 7.3 forbids using it), `duplicate` (a clone: another drive has the same id and is the one used, so this one is ignored until that one goes; OA-64 A54, replacing decision 17's refusal of both. The one used is the one attached first; at start, when the drives arrive in name order, the lower slot). Only `mounted` drives may be used. |
+| `state` | `checking` (the filesystem check runs), `mounted`, `ejected` (unmounted by an `eject` request; it stays listed until the card is removed), `check_failed`, `mount_failed`, `unsupported` (no FAT, exFAT or ext4 filesystem), `no_id` (an all-zero or missing serial: plan 7.3 forbids using it), `duplicate` (a clone: another drive has the same id and is the one used, so this one is ignored until that one goes, or its check or mount fails; OA-64 A54, replacing decision 17's refusal of both. The one used is the one attached first; at start, when the drives arrive in name order, the lower slot). Only `mounted` drives may be used. |
 | `path` | The mount point, `/storage/<id>`. It is a permanent directory on the data partition, made immutable (`chattr +i`) so nothing can be created in it while the drive is out: check `state`, and before writing compare the `st_dev` of `path` with `/storage`'s (plan 7.3). |
 | `media_rw` | The root-side alias, `/mnt/media_rw/<id>`, a symbolic link to `path` while mounted (B.5). |
 | `dev`, `disk`, `partition` | The block device, its disk, and its partition table entry (0 for a partitionless disk). |
@@ -72,7 +72,7 @@ with no breadcrumbs folder it does not wait, and it stops waiting 300 s after `d
 | `label` | The filesystem label (exFAT's volume label entry; FAT's root-directory label, else the boot sector's; ext's). |
 | `kind` | `sd`, `usb`, `virtio` or `other`. |
 | `boot_disk` | On the card Thimsy booted from. The boot card's `games` partition is the default library drive (decision I44). |
-| `read_only` | The device is read-only (a card's lock switch): mounted `ro`, never checked. |
+| `read_only` | The device is read-only (a card's lock switch): mounted `ro`, never checked. Also set when a mounted drive's device turns read-only while it is in (worn-out flash). |
 | `size_bytes` | The partition's size. |
 | `ownership` | Only for a mounted ext2/3/4 drive that is not read-only (OA-29, below): `nano` (its top folder belongs to `nano`, uid and gid 1000: as it was made, or after `take-ownership`), `idmapped` (an idmapped mount shows the drive's owner as `nano`; the drive itself is unchanged), `needs_decision` (no idmapped mount could be made: the drive is mounted read-only until the user agrees to `take-ownership`; Nano should ask, and send `keep-read-only` if the user declines), `declined` (read-only: the user declined, and the session keeps that per drive id, so Nano does not ask again at each insert; `take-ownership` still works when the user asks for it), `fs_error` (the filesystem went read-only by itself, as ext4's `errors=remount-ro` does: read-only, nothing to ask; `error` says so). |
 | `error` | Present when there is something to say: why a check or mount failed, which drive a duplicate is a clone of, that an eject failed because the drive is busy. |
@@ -1000,7 +1000,8 @@ Nano runs as `nano` since OA-27's switch (W40-D14c; `kNanoRunsAsNano` in `Sessio
 drives get the `ownership` above. With the switch off, Nano would be root and the drives mounted as
 they are, with no `ownership`: root needs no mapping, and could not create files through one.
 
-A check that exits above 1 (above 3 for `e2fsck`) leaves the drive `check_failed`. A card pulled while
+A check that exits above 1 (above 3 for `e2fsck`) leaves the drive `check_failed`; a clone that waits
+is then used in its place, as after a failed mount. A card pulled while
 being checked stops the check and is never mounted; one pulled while mounted is detached
 (`umount -l`). Filesystem serials and labels are read from the superblocks by the session itself
 (`src/io/Blkid.cpp`): there is no libblkid.

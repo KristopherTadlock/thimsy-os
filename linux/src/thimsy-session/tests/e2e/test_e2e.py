@@ -800,6 +800,35 @@ class BootDrivesKeysAndRequests(SessionCase):
         self.assertIn("thimsy-session: poweroff requested", self.r.read("/dev/kmsg"))
 
 
+class TwoClones(SessionCase):
+    """A card and a copy of it, both in: the one attached first is used (OA-64 A54). Its name sorts
+    after its copy's here, and an eject by the id they share still acts on the one in use and
+    answers for it."""
+
+    SLOT3 = "platform/fe000000.mmc/mmc_host/mmc3/mmc3:cccc"
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.disk(cls.SLOT3, "mmcblk3", "SD", [(1, "")])
+        r.write("/dev/mmcblk3", gpt_image([(1, BASIC_DATA, "")]))
+        r.write("/dev/mmcblk3p1", fat32_image(0x1234ABCD, "CARD2"))
+
+    def states(self) -> dict:
+        return {v["dev"]: v["state"] for v in (self.volumes() or {}).get("volumes", [])}
+
+    def test_an_eject_answers_for_the_one_in_use(self):
+        self.uevent("add", "mmcblk3p1", "partition")
+        wait_for(lambda: self.states() == {"/dev/mmcblk3p1": "mounted"}, what="the first card mounted")
+        self.uevent("add", "mmcblk2p1", "partition")
+        wait_for(lambda: self.states() == {"/dev/mmcblk2p1": "duplicate", "/dev/mmcblk3p1": "mounted"},
+                 what="its copy left waiting")
+        self.set_prop("sys.thimsy.session.request", "1:eject:1234-ABCD")
+        wait_for(lambda: self.prop("sys.thimsy.session.done").startswith("1:"), what="the eject answered")
+        self.assertEqual(self.prop("sys.thimsy.session.done"), "1:ok")
+        self.assertEqual(self.states(), {"/dev/mmcblk2p1": "duplicate", "/dev/mmcblk3p1": "ejected"})
+        self.assertEqual(len(self.ran("mount ")), 1)
+
+
 class LateEmmc(SessionCase):
     """An eMMC whose nodes appear after Nano started (a host controller that probes late), the disk
     first and its partitions later: Nano is started again each time, and its new plan masks them
