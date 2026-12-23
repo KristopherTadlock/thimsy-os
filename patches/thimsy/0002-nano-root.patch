@@ -42562,10 +42562,10 @@ index 00000000000..7725be825a6
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoFileJob.cpp b/frameworks/base/cmds/gammaos-nano/NanoFileJob.cpp
 new file mode 100644
-index 00000000000..27e679ef786
+index 00000000000..7f626123f5c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoFileJob.cpp
-@@ -0,0 +1,1169 @@
+@@ -0,0 +1,1170 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -43681,10 +43681,11 @@ index 00000000000..27e679ef786
 +                const Pair& pr = pairs[it.pair];
 +                if (skipped(pr) || (it.result != 0 && it.result != 4) || srcReal[it.pair].empty()) continue;
 +                const std::string src = join(srcReal[it.pair], it.rel);
-+                // Its copy must still be on the card, whole (pulled out meanwhile?).
++                // Its copy must still be on the card, whole (pulled out meanwhile?), and a file: a link's
++                // size is its target's name's length.
 +                struct stat st, sst;
 +                if (lstat(join(pr.dst, it.rel).c_str(), &st) != 0 || lstat(src.c_str(), &sst) != 0
-+                    || (S_ISREG(sst.st_mode) && st.st_size != sst.st_size)) {
++                    || !S_ISREG(st.st_mode) || (S_ISREG(sst.st_mode) && st.st_size != sst.st_size)) {
 +                    dstMissing = true;
 +                    continue;
 +                }
