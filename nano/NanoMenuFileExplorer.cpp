@@ -507,6 +507,7 @@ void NanoMenu::feStartOp(int kind, const std::string& src, const std::string& ds
     if (mFeOp) return;   // one op at a time
     auto op = std::make_shared<FeOp>();
     op->kind = kind; op->name = feBaseName(src);
+    op->src = src; op->dst = dst;
     mFeOp = op;
     bool move = (kind == 2);
     std::string s = src, dt = dst;
@@ -528,6 +529,7 @@ void NanoMenu::feStartArchiveOp(int kind, const std::string& src, const std::str
     if (mFeOp) return;
     auto op = std::make_shared<FeOp>();
     op->kind = kind; op->name = feBaseName(inner.empty() ? src : inner);
+    op->src = src; op->dst = dest;
     op->prog.notify = []() { FrameFlag::wakeThrottled(); };   // feTick redraws the progress, ~4 a second
     mFeOp = op;
     std::thread([op, kind, src, inner, dest, newFolder]() {

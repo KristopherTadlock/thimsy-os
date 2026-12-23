@@ -103,6 +103,19 @@ std::string shareTooLong(const ShareConfig& cfg);
 // nothing written, when a field is too long (shareTooLong), or when a property write failed.
 bool saveShare(const ShareConfig& cfg);
 
+// Whether a share edited from a to b connects in another way: any field but the slot, the name (a
+// rename has rules of its own in the editor) and enabled.
+bool connectionChanged(const ShareConfig& a, const ShareConfig& b);
+
+// Save an edit: before is the slot as stored, after the same slot edited. A share that is switched on
+// and connects in another way now reconnects at once, on both builds: it is switched off, its keys are
+// written, and it is switched on again, so whatever mounts it never sees half of an edit (the old
+// password with the new server), and the old connection is gone first. An edit that leaves it
+// incomplete (shareProblem) leaves it off. False when it could not be saved: nothing is written when a
+// field is too long; after a failed write the old settings are put back and connected again, and a
+// share whose old settings cannot be put back either stays off.
+bool saveShareEdit(const ShareConfig& before, const ShareConfig& after);
+
 // Clear a slot completely, stopping its mount first.
 void deleteShare(int slot);
 

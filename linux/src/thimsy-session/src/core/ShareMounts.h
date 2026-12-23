@@ -224,17 +224,18 @@ struct ShareStep {
 //   - an attempt that succeeds after its slot's keys changed mounted the share as it was before
 //     (another server, another folder): down, and tried again with the new keys after kSettleMs;
 //   - a config problem is reported as Failed and not retried until the config changes (a mounted
-//     share edited into one stays up, and is reported once it is down);
+//     share edited into one is taken down);
 //   - two switched-on slots with one name would be one folder: the slot that is mounted there (or
 //     whose attempt runs) keeps it, else the lower one. The other is Failed until the folder is free;
 //   - the network going away unmounts every share and reports Unreachable for each enabled slot;
 //   - a sleep unmounts every share (the error stays as it was); the wake tries them again;
-//   - a mount whose config changed while it was up (other than enabled) stays as it is, as on
-//     Android, where the daemon reads the keys when it starts. A rename (the folder is the name), a
-//     Read Only change (a flag of the mount) and, for WebDAV and FTP, a change of TLS or Allow
-//     Self-Signed are the exceptions: down, and up again after kSettleMs. Nano switches a share off
-//     for a rename and off and on for the others, but the session can read the off and on as one
-//     unchanged "enabled";
+//   - a mount whose config changed while it was up is another share: down at once, and up again with
+//     the new keys once they have rested kSettleMs, so never with half of an edit. TLS and Allow
+//     Self-Signed count for WebDAV and FTP only (the kernel's clients take neither). Nano writes an
+//     edit between enabled 0 and 1, but the session can read the off and on as one unchanged
+//     "enabled"; what the mount was made with is compared instead;
+//   - an attempt whose slot's keys changed is ended (takeOutdatedAttempt), and the next one starts
+//     only when it is gone, so an old server's mount never lands on the new one's folder;
 //   - a slot switched off, removed or renamed has its error cleared;
 //   - a WebDAV or FTP mount whose client ended (lost) is taken down and tried again after
 //     retryDelay, with the client's reason as the error.
@@ -257,6 +258,10 @@ class Planner {
     // The end of the attempt a Mount step started. ok: mounted at the step's mount point; else
     // error says why (an attempt ended by a sleep or the network's loss is not counted).
     void mountDone(int slot, bool ok, Error error, Ms now);
+    // True once when the slot is switched on and its running attempt started with other keys than it
+    // has now: the caller ends that attempt (ShareIo::cancel) and still reports its end to mountDone,
+    // which starts over with the new keys, whatever the attempt came to.
+    bool takeOutdatedAttempt(int slot);
     // The client serving the slot's mount at mountPoint ended on its own (thimsy-sharefs crashed or
     // was killed): its dead mount is taken down, error is shown and the slot is tried again after
     // retryDelay, as a failed attempt; a client that keeps ending backs off further each time, even
@@ -290,7 +295,7 @@ class Planner {
         Config mountedConfig;      // the config it was mounted with
         bool busy = false;         // an attempt runs
         std::string attemptAt;     // its mount point
-        std::string attemptSig;    // the config's signature when it started
+        std::string attemptSig;    // the config's signature when it started; "" once outdated
         Config attemptConfig;      // the config it started with
         bool problem = false;      // configProblem was not ""
         int failures = 0;
@@ -301,10 +306,9 @@ class Planner {
     Slot& slot(int n) { return slots_[n - 1]; }
     const Slot& slot(int n) const { return slots_[n - 1]; }
     bool wanted(const Slot& s) const;
-    // Whether a share mounted at mountedAt with config mounted must be mounted again for now: a new
-    // name (a new folder), a new Read Only (a flag of the mount), or a WebDAV or FTP share's new TLS
-    // or Allow Self-Signed (its client reads them when it starts).
-    static bool remountNeeded(const Config& mounted, const std::string& mountedAt, const Config& now);
+    // Whether a share mounted with config mounted must be mounted again for now: any field a mount of
+    // its kind depends on differs.
+    static bool remountNeeded(const Config& mounted, const Config& now);
     void unmountSlot(Slot& s);
 
     Slot slots_[kMaxShares];

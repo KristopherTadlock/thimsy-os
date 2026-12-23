@@ -897,25 +897,88 @@ TEST(SharePlanner, AServerEditedWhileItConnectsIsTheOneMounted) {
     EXPECT_TRUE(p.due(100000).empty());
 }
 
-TEST(SharePlanner, AnEditOfAMountedShareWaitsForItsNextMount) {
+// Each field of a connected share: the old server is let go at once, and the new keys are used once
+// they have rested.
+TEST(SharePlanner, AnEditOfAMountedShareIsUsedAtOnce) {
+    const std::vector<std::function<void(Config&)>> edits = {
+        [](Config& c) { c.host = "192.168.1.11"; },
+        [](Config& c) { c.port = 4455; },
+        [](Config& c) { c.path = "music"; },
+        [](Config& c) { c.user = "guest"; },
+        [](Config& c) { c.password = "new"; },
+        [](Config& c) { c.domain = "HOME"; },
+        [](Config& c) { c.name = "Media"; },
+    };
+    for (size_t i = 0; i < edits.size(); i++) {
+        Planner p;
+        p.update(smb(), 0);
+        ASSERT_EQ(p.due(kSettleMs).size(), 1u) << i;
+        p.mountDone(1, true, Error::None, kSettleMs);
+        Config c = smb();
+        edits[i](c);
+        p.update(c, 2000);
+        EXPECT_FALSE(p.mounted(1)) << i;
+        EXPECT_EQ(p.error(1), Error::None) << i;   // "Connecting..."
+        std::vector<ShareStep> steps = p.due(2000);
+        ASSERT_EQ(steps.size(), 1u) << i;
+        EXPECT_TRUE(steps[0].what == ShareStep::Do::Unmount) << i;
+        EXPECT_EQ(steps[0].mountPoint, "/mnt/shares/NAS") << i;
+        EXPECT_EQ(p.nextDeadline(), 2000 + kSettleMs) << i;
+        steps = p.due(2000 + kSettleMs);
+        ASSERT_EQ(steps.size(), 1u) << i;
+        EXPECT_TRUE(steps[0].what == ShareStep::Do::Mount) << i;
+        EXPECT_EQ(steps[0].config.signature(), c.signature()) << i;
+    }
+}
+
+// Nano saves key by key. The server is written well before the password: nothing is tried with the
+// new server and the old password, however the session's reads fall between the writes.
+TEST(SharePlanner, AnEditWrittenKeyByKeyConnectsOnce) {
     Planner p;
     p.update(smb(), 0);
     ASSERT_EQ(p.due(kSettleMs).size(), 1u);
     p.mountDone(1, true, Error::None, kSettleMs);
-    Config edited = smb();
-    edited.password = "new";
-    p.update(edited, 2000);
-    EXPECT_TRUE(p.mounted(1));
-    EXPECT_TRUE(p.due(10000).empty());   // as Android's daemon: read at its next start
-    // A rename is a new folder: down, and up under the new name.
-    Config renamed = edited;
-    renamed.name = "Media";
-    p.update(renamed, 3000);
-    std::vector<ShareStep> steps = p.due(3000 + kSettleMs);
-    ASSERT_EQ(steps.size(), 2u);
-    EXPECT_TRUE(steps[0].what == ShareStep::Do::Unmount);
-    EXPECT_EQ(steps[1].mountPoint, "/mnt/shares/Media");
-    EXPECT_EQ(steps[1].config.password, "new");
+    Config c = smb();
+    c.host = "192.168.1.11";
+    p.update(c, 2000);
+    ASSERT_EQ(p.due(2000).size(), 1u);   // the old mount goes
+    EXPECT_TRUE(p.due(2400).empty());
+    c.password = "new";
+    p.update(c, 2400);
+    EXPECT_TRUE(p.due(2000 + kSettleMs).empty());
+    std::vector<ShareStep> steps = p.due(2400 + kSettleMs);
+    ASSERT_EQ(steps.size(), 1u);
+    EXPECT_TRUE(steps[0].what == ShareStep::Do::Mount);
+    EXPECT_EQ(steps[0].config.host, "192.168.1.11");
+    EXPECT_EQ(steps[0].config.password, "new");
+    // A new sign-in the server refuses is reported as ever.
+    p.mountDone(1, false, Error::SignIn, 3000);
+    EXPECT_EQ(p.error(1), Error::SignIn);
+}
+
+TEST(SharePlanner, AnAttemptWithOldKeysIsTakenOnce) {
+    Planner p;
+    EXPECT_FALSE(p.takeOutdatedAttempt(1));   // none runs
+    p.update(smb(), 0);
+    ASSERT_EQ(p.due(kSettleMs).size(), 1u);
+    EXPECT_FALSE(p.takeOutdatedAttempt(1));   // it has the slot's keys
+    Config other = smb();
+    other.host = "192.168.1.11";
+    p.update(other, 600);
+    EXPECT_TRUE(p.takeOutdatedAttempt(1));
+    EXPECT_FALSE(p.takeOutdatedAttempt(1));
+    EXPECT_TRUE(p.busy(1));                   // until it has ended
+    EXPECT_TRUE(p.due(100000).empty());
+    // Changed back meanwhile: still no failure of the share's.
+    p.update(smb(), 700);
+    p.mountDone(1, false, Error::Failed, 800);
+    EXPECT_EQ(p.error(1), Error::None);
+    EXPECT_EQ(p.nextDeadline(), 800 + kSettleMs);
+    // Switched off, the attempt is left to end by itself.
+    ASSERT_EQ(p.due(800 + kSettleMs).size(), 1u);
+    other.enabled = false;
+    p.update(other, 1400);
+    EXPECT_FALSE(p.takeOutdatedAttempt(1));
 }
 
 TEST(SharePlanner, AReadOnlyChangeMountsAgain) {
@@ -996,7 +1059,7 @@ TEST(SharePlanner, AnEncryptionChangeOfAWebdavShareMountsAgain) {
     EXPECT_TRUE(p.due(100000).empty());
 }
 
-TEST(SharePlanner, AMountedShareEditedIntoAProblemIsNotTriedAfterAWake) {
+TEST(SharePlanner, AMountedShareEditedIntoAProblemIsTakenDown) {
     Planner p;
     p.update(smb(), 0);
     ASSERT_EQ(p.due(kSettleMs).size(), 1u);
@@ -1004,10 +1067,10 @@ TEST(SharePlanner, AMountedShareEditedIntoAProblemIsNotTriedAfterAWake) {
     Config noHost = smb();
     noHost.host.clear();
     p.update(noHost, 2000);
-    EXPECT_TRUE(p.mounted(1));   // the edit waits for the next mount
-    EXPECT_EQ(p.error(1), Error::None);
+    EXPECT_FALSE(p.mounted(1));
+    EXPECT_EQ(p.error(1), Error::Failed);
+    ASSERT_EQ(p.due(2000).size(), 1u);   // the unmount
     p.sleep();
-    ASSERT_EQ(p.due(3000).size(), 1u);   // the unmount
     p.wake(4000);
     EXPECT_TRUE(p.due(4000).empty());
     EXPECT_EQ(p.nextDeadline(), kNever);
@@ -1335,6 +1398,57 @@ TEST_F(SharesModuleTest, AReadOnlyRestartReadAsOneChangeMountsAgain) {
     ASSERT_EQ(io->starts.size(), 2u);
     EXPECT_TRUE(io->starts[1].config.readOnly);
     EXPECT_EQ(io->starts[1].mountPoint, "/mnt/shares/NAS");
+}
+
+// Nano's edit of a connected share: enabled 0, the keys, enabled 1.
+TEST_F(SharesModuleTest, AnEditOfAConnectedShareConnectsToTheNewServer) {
+    start();
+    enableNas();
+    host->persistChanged();
+    advance(kSettleMs);
+    ASSERT_EQ(io->starts.size(), 1u);
+    io->starts[0].done(true, Error::None);
+    // Read in the middle of the edit: the share is off, and nothing connects with half of it.
+    setSlot(1, {{"enabled", "0"}, {"host", "192.168.1.11"}});
+    host->persistChanged();
+    EXPECT_EQ(io->unmounts, (std::vector<std::string>{"/mnt/shares/NAS"}));
+    advance(5000);
+    EXPECT_EQ(io->starts.size(), 1u);
+    setSlot(1, {{"pass", hex("newpw")}});
+    setSlot(1, {{"enabled", "1"}});
+    host->persistChanged();
+    advance(kSettleMs);
+    ASSERT_EQ(io->starts.size(), 2u);
+    EXPECT_EQ(io->starts[1].config.host, "192.168.1.11");
+    EXPECT_EQ(io->starts[1].config.password, "newpw");
+    // The new server refuses it: the usual error, and no password in the log.
+    io->starts[1].done(false, Error::SignIn);
+    EXPECT_EQ(errorOf(1), "signin");
+    EXPECT_FALSE(services.logged("newpw"));
+    EXPECT_FALSE(services.logged(hex("newpw")));
+    EXPECT_EQ(io->unmounts.size(), 1u);
+}
+
+// The address is corrected while the wrong one is still being tried, which can take over a minute.
+TEST_F(SharesModuleTest, AnEditEndsTheAttemptWithTheOldKeys) {
+    start();
+    enableNas();
+    host->persistChanged();
+    advance(kSettleMs);
+    ASSERT_EQ(io->starts.size(), 1u);
+    setSlot(1, {{"host", "192.168.1.11"}, {"user", "guest"}});
+    host->persistChanged();
+    EXPECT_EQ(io->cancelled, (std::vector<pid_t>{700}));   // once, for both keys
+    advance(5000);
+    EXPECT_EQ(io->starts.size(), 1u);   // not before the old attempt is gone
+    io->starts[0].done(false, Error::Failed);
+    EXPECT_EQ(errorOf(1), "");
+    advance(kSettleMs);
+    ASSERT_EQ(io->starts.size(), 2u);
+    EXPECT_EQ(io->starts[1].config.host, "192.168.1.11");
+    EXPECT_EQ(io->starts[1].config.user, "guest");
+    io->starts[1].done(true, Error::None);
+    EXPECT_TRUE(module->planner().mounted(1));
 }
 
 TEST_F(SharesModuleTest, AnAttemptThatNeverEndsIsGivenUp) {

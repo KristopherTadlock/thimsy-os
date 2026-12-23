@@ -3251,6 +3251,7 @@
  "The share settings could not be saved.": "تعذّر حفظ إعدادات المشاركة.",
  "Another share already has this name.": "توجد مشاركة أخرى بهذا الاسم بالفعل.",
  "Another share with this name is switched on. Rename one of them first.": "توجد مشاركة أخرى مفعّلة بهذا الاسم. أعد تسمية إحداهما أولاً.",
+ "Files on this share are still being copied or moved. Try again when that is done.": "لا يزال يجري نسخ ملفات على هذه المشاركة أو نقلها. حاول مرة أخرى عند انتهاء ذلك.",
  "The name is too long.": "الاسم طويل جدًا.",
  "The server address is too long.": "عنوان الخادم طويل جدًا.",
  "The path is too long.": "المسار طويل جدًا.",

@@ -93,6 +93,13 @@ void SharesModule::onKeyChanged(Context& ctx, const std::string& key, const std:
     const Config c = read(ctx, slot);
     const bool wasOn = planner_.anyEnabled();
     planner_.update(c, ctx.now());
+    const auto attempt = running_.find(slot);
+    if (attempt != running_.end() && planner_.takeOutdatedAttempt(slot)) {
+        // It connects with the old keys, which can take over a minute. Its end (attemptEnded, once the
+        // child is reaped) starts the next one.
+        ctx.log("share " + std::to_string(slot) + ": edited while it connects, starting over");
+        io_->cancel(attempt->second.pid);
+    }
     if (planner_.anyEnabled() && !wasOn) {
         pollNetwork(ctx);   // the first share switched on: watch the network (pumps)
         return;

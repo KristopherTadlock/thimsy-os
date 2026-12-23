@@ -3249,6 +3249,7 @@
  "The share settings could not be saved.": "无法保存共享设置。",
  "Another share already has this name.": "已有其他共享使用此名称。",
  "Another share with this name is switched on. Rename one of them first.": "另一个同名共享已开启。请先重命名其中一个。",
+ "Files on this share are still being copied or moved. Try again when that is done.": "此共享上的文件仍在复制或移动。请在完成后重试。",
  "The name is too long.": "名称太长。",
  "The server address is too long.": "服务器地址太长。",
  "The path is too long.": "路径太长。",

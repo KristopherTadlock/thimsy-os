@@ -3249,6 +3249,7 @@
  "The share settings could not be saved.": "לא ניתן היה לשמור את הגדרות השיתוף.",
  "Another share already has this name.": "לשיתוף אחר כבר יש את השם הזה.",
  "Another share with this name is switched on. Rename one of them first.": "שיתוף אחר בשם הזה מופעל. יש לשנות קודם את השם של אחד מהם.",
+ "Files on this share are still being copied or moved. Try again when that is done.": "קבצים בשיתוף הזה עדיין מועתקים או מועברים. יש לנסות שוב כשהפעולה תסתיים.",
  "The name is too long.": "השם ארוך מדי.",
  "The server address is too long.": "כתובת השרת ארוכה מדי.",
  "The path is too long.": "הנתיב ארוך מדי.",

@@ -1369,12 +1369,15 @@ first one the module mounts a 64 KiB tmpfs over the root's empty `/mnt/shares` (
 read-only) and makes it shared; Nano's namespace is a slave of the session's, so the shares reach
 Nano as drives do. An attempt that takes more than 90 s is killed and counts as `unreachable`. A
 failure is tried again after 5 s, 10 s, 30 s, 60 s, then every 2 minutes; a change of the slot's
-keys tries at once. An edit of a share that is mounted waits for its next mount, as on Android; one
-made while the share still connects is used at once (what came up with the old keys is taken down).
-Nano switches a share off for a rename or a new type (the user switches it on again), and off and
-on for TLS, Allow Self-Signed and Read Only; the Planner remounts a mounted share whose Read Only (or,
-for WebDAV and FTP, TLS or Allow Self-Signed) changed, because the session can see the off and on as
-one unchanged value (CU-SHARES-7). A rename
+keys tries at once. An edit of a switched-on share is used at once, as on Android (CU-SHARES-7): a
+share that is mounted is taken down and, once its keys have rested, mounted again with the new ones; an
+attempt that still connects with the old ones is ended and the next one starts when it is gone.
+Taken down means lazily: a program that has a file on it open keeps that file, on the old server, until
+it closes it. Nano writes an edit between `enabled` 0 and 1 (`nanoshare::saveShareEdit`), which the
+session can see as one unchanged value, so the Planner compares what the share was mounted with (TLS
+and Allow Self-Signed count for WebDAV and FTP only). Nano refuses the edit while a copy of its own or
+the game it started uses the share. It switches a share off for a rename or a new type (the user
+switches it on again). A rename
 is mounted again under the new folder. Switching it off takes it down. Two switched-on shares of one
 name would be one folder: the one that is mounted there keeps it (else the lower slot), and the other
 reports `failed` until the folder is free. Nano does not let two shares have one name. Each attempt's calls and the
