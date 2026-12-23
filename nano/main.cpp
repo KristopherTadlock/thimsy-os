@@ -1020,7 +1020,15 @@ int main(int argc, char** argv) {
         // nor show_overlay is set, the DRM home is still the home and this overlay start
         // is premature/stray - exit (mirrors the stray-home guard on the non-overlay
         // branch below). Do NOT key on drm_active: the overlay never writes it.
-        if (!property_get_bool("sys.gammaos.nano.app_launched", false) &&
+        // An overlay that crashed while hidden behind an app Nano did not start (both
+        // flags 0) is no stray: it ran before (overlay_ran) and the DRM home is gone.
+        // Exiting there left init starting it again every 5 s, for nothing.
+        char homeSvc[PROPERTY_VALUE_MAX] = {};
+        property_get("init.svc.gammaos-nano", homeSvc, "");
+        const bool overlayIsHome = property_get_bool("sys.gammaos.nano.overlay_ran", false) &&
+                                   strcmp(homeSvc, "running") != 0;
+        if (!overlayIsHome &&
+            !property_get_bool("sys.gammaos.nano.app_launched", false) &&
             !property_get_bool("sys.gammaos.nano.show_overlay", false)) {
             ALOGI("GammaOS Nano: overlay started while the DRM home owns the display "
                   "(app_launched=0, show_overlay=0) - exiting so only the home runs");
