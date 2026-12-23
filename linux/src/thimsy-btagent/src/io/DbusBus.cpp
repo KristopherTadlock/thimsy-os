@@ -832,6 +832,7 @@ int DbusBus::onPlayerMessage(DBusMessage* msg) {
         return DBUS_HANDLER_RESULT_HANDLED;
     }
     if (iface && strcmp(iface, kPlayerIface) != 0) return DBUS_HANDLER_RESULT_NOT_YET_HANDLED;
+    if (!fromBluez(msg)) return DBUS_HANDLER_RESULT_NOT_YET_HANDLED;   // the buttons, as the agent's calls
     if (media_->method(member)) {
         if (!dbus_message_get_no_reply(msg)) sendReply(dbus_message_new_method_return(msg));
     } else {
