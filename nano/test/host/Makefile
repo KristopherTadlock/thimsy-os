@@ -451,6 +451,9 @@ hl_extra_firmware_padopen_test := $(HL_O)/obj/platform/firmware/PadOpen.o
 # which the test defines (by its ABI, no EGL header).
 HL_TESTS += fake_overlaylayer_test
 hl_extra_fake_overlaylayer_test := $(HL_O)/obj/platform/host/FakeOverlayLayer.o
+# The app's window between the system's thread and Nano's (AL-05): platform/android/WindowGate.h alone. Not a
+# unit test, as the firmware's build has those and not platform/android.
+HL_TESTS += window_gate_test
 # DrmHost.cpp itself with the fake display's binding to it (FakeDisplayDrm.cpp): the panel's flip
 # keys and the canvas matrix (PR #93). NanoMenuDrm.h needs the EGL, GLES and libdrm headers, so
 # drm_host_test is built only where they are; every GL and EGL call is the GL stub's.

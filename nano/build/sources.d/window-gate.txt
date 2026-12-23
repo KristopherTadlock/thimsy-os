@@ -1,3 +1,0 @@
-# The window handed between the system and Nano's render thread (platform/android/WindowGate.h, AL-05).
-[test-unit]
-test/unit/window_gate_test.cpp

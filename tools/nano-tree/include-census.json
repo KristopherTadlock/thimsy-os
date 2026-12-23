@@ -6465,6 +6465,12 @@
     "nano:test/host/headless/tests/headless_test_util.h"
    ]
   },
+  "test/host/headless/tests/window_gate_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:platform/android/WindowGate.h"
+   ]
+  },
   "test/host/stubgen/testdata/core.cpp": {
    "includes": [
     "nano:test/host/stubgen/testdata/fake.h"
@@ -7428,12 +7434,6 @@
     "nano:shaderc/Diag.h",
     "nano:shaderc/Frontend.h",
     "nano:shaderc/SourceFs.h"
-   ]
-  },
-  "test/unit/window_gate_test.cpp": {
-   "includes": [
-    "gtest:gtest/gtest.h",
-    "nano:platform/android/WindowGate.h"
    ]
   },
   "tools/esde-parsecheck/main.cpp": {
@@ -11442,12 +11442,6 @@
    "needs": {}
   },
   "test/unit/menu_rows_caps_test.cpp": {
-   "modules": [
-    "gammaos_nano_unit_tests"
-   ],
-   "needs": {}
-  },
-  "test/unit/window_gate_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],
