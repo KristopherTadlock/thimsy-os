@@ -544,3 +544,28 @@ TEST(ProvisionFile, ALineWithANulByteIsKept) {
     EXPECT_TRUE(prov::provisionFile(ini, prov::iniSetRule("s", {{"k", "1"}})));
     EXPECT_EQ("[s]\nk = 1\n" + damaged, slurp(ini));
 }
+
+// The folders provisioning never makes, however the path is spelled (openTarget opens each of these).
+TEST(ProvisionFile, AnAppsFolderIsAndroidsInEverySpelling) {
+    for (const char* d : {"/data//user/0", "/data/./user/0", "/data/user/./0/", "//data/data", "/./"})
+        EXPECT_TRUE(prov::isAppDataRoot(d)) << d;
+    for (const char* d : {"/data//user/0/com.x", "/data/data/./com.x", "/data/user.x"})
+        EXPECT_FALSE(prov::isAppDataRoot(d)) << d;
+}
+
+// A mistyped rule is refused: an entry type Android does not know would cost the app its whole file, and a
+// "requires" with nothing to look for would wait for good.
+TEST(ProvisionFile, AMistypedRuleIsRefused) {
+    auto valid = [](const std::string& rest) {
+        return prov::validRule(rule(R"({"file": "/data/data/x/shared_prefs/p.xml", "format": "xml_prefs", )" + rest +
+                                    R"("values": {"k": "5"}})"));
+    };
+    for (const char* type : {"string", "int", "long", "boolean", "set"})
+        EXPECT_TRUE(valid(std::string("\"type\": \"") + type + "\", ")) << type;
+    EXPECT_TRUE(valid(""));
+    EXPECT_FALSE(valid(R"("type": "integer", )"));
+    EXPECT_TRUE(valid(R"("requires": {"file": "/a", "line": "x"}, )"));
+    EXPECT_TRUE(valid(R"("requires": {"file": "/a", "contains": "x"}, )"));
+    EXPECT_FALSE(valid(R"("requires": {"file": "/a"}, )"));
+    EXPECT_FALSE(valid(R"("requires": {"line": "x"}, )"));
+}

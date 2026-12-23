@@ -588,7 +588,13 @@ bool validRule(const njson::Value& rule) {
     }
     if (const njson::Value* r = rule.find("requires")) {
         if (!r->isObject() || !knownPathVars(r->getString("file"))) return false;
+        // Never met: the rule would wait for good and nothing would say so.
+        if (r->getString("file").empty() || (trim(r->getString("line")).empty() && r->getString("contains").empty()))
+            return false;
     }
+    // The type is the entry's tag: with one Android does not know, the app loses every setting in the file.
+    if (format == "xml_prefs" && !oneOf(rule.getString("type", "string"), {"string", "int", "long", "boolean", "set"}))
+        return false;
     return true;
 }
 
@@ -1258,9 +1264,14 @@ static bool applyMelonds(Target& t, const njson::Value& rule, const RuleState& s
 
 
 bool isAppDataRoot(const std::string& dir) {
-    std::string d = dir;
-    while (d.size() > 1 && d.back() == '/') d.pop_back();
-    if (d.empty() || d == "/" || d == "/data" || d == "/data/data" || d == "/data/user" || d == "/data/user_de") return true;
+    std::string d;   // as openTarget walks it: no empty or "." parts
+    for (size_t from = 0; from < dir.size();) {
+        const size_t to = std::min(dir.find('/', from), dir.size());
+        const std::string part = dir.substr(from, to - from);
+        if (!part.empty() && part != ".") d += "/" + part;
+        from = to + 1;
+    }
+    if (d.empty() || d == "/data" || d == "/data/data" || d == "/data/user" || d == "/data/user_de") return true;
     for (const char* top : {"/data/user/", "/data/user_de/"}) {
         const size_t n = strlen(top);
         if (d.compare(0, n, top) == 0 && d.size() > n && d.find_first_not_of("0123456789", n) == std::string::npos)
