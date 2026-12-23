@@ -453,7 +453,8 @@ Before anything is written:
   SIGHUP kill it before the engine exits.
 - If the app goes away (writing an event to it fails, or on Linux and macOS
   the engine gets a new parent process) before the first "yes", `spd_dump`
-  is killed and the engine stops (`cancelled`). After that the flash runs to
+  is killed and the engine stops (`cancelled`), also when it goes away while
+  the checks above are still running. After that the flash runs to
   its end: stopping in the middle of a partition is worse, and every further
   write still needs its own confirmation from the checked plan.
 
