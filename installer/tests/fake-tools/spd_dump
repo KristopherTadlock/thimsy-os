@@ -192,8 +192,9 @@ while i < len(args):
         log_line(f"load_partition: {name}, target: 0x{size:x}, written: 0x{size:x}")
         log.write(f"write_part {name} {f} {size}\n")
         # Writing takes the real tool a while; without questions in between
-        # that's the only thing pacing it.
-        if os.environ.get("FAKE_SPD_NO_PROMPT"): time.sleep(0.5)
+        # that's the only thing pacing it. The engine stops it meanwhile: long
+        # enough for one on a busy machine.
+        if os.environ.get("FAKE_SPD_NO_PROMPT"): time.sleep(2)
         if os.environ.get("FAKE_SPD_HASH"):
             h = hashlib.sha256()
             with open(f, "rb") as src:

@@ -1166,6 +1166,26 @@ fn read_member(pkg: &Package, a: &package::Member) -> Result<Vec<u8>> {
     Ok(v)
 }
 
+/// The entry a `pac_delta` step patches, and its bytes: of the entries with
+/// this ID or file name (IDs can repeat), the one the step was made from.
+/// When none is, the first, which the patch then refuses.
+fn delta_entry(p: &pac::Pac, name: &str, in_sha256: &str) -> Result<(pac::Entry, Vec<u8>)> {
+    let mut first = None;
+    for e in &p.entries {
+        if e.size == 0 || (e.id != name && e.file != name) {
+            continue;
+        }
+        let data = p.read_entry(e)?;
+        if util::sha256_hex(&data) == in_sha256 {
+            return Ok((e.clone(), data));
+        }
+        if first.is_none() {
+            first = Some((e.clone(), data));
+        }
+    }
+    first.with_context(|| format!("no entry {name:?} in {}", p.path.display()))
+}
+
 fn run_op(
     op: &Op,
     pac_path: &Path,
@@ -1256,14 +1276,7 @@ fn run_op(
         } => {
             let patch = read_member(pkg, member(artifact)?)?;
             let p = pac::Pac::open(pac_path)?;
-            // Every entry with this ID or file name (e.g. both slots).
-            let e = p
-                .entries
-                .iter()
-                .find(|x| x.size > 0 && (&x.id == entry || &x.file == entry))
-                .context("no such entry")?
-                .clone();
-            let cur = p.read_entry(&e)?;
+            let (e, cur) = delta_entry(&p, entry, in_sha256)?;
             let new = delta::apply(&cur, &patch, Some(in_sha256), Some(out_sha256), entry)?;
             pac::replace(pac_path, &e, &new)?;
         }
@@ -1287,6 +1300,32 @@ fn run_op(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testutil::{build_pac, pattern, E};
+
+    #[test]
+    fn a_patch_goes_to_the_entry_it_was_made_from() {
+        let (one, two) = (pattern(4096, 1), pattern(4096, 2));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("x.pac");
+        let entries = [
+            E("UBOOTLoader", "u-boot.bin", one.clone()),
+            E("BOOT", "boot.img", pattern(4096, 3)),
+            E("UBOOTLoader", "u-boot.bin", two.clone()),
+        ];
+        std::fs::write(&path, build_pac(&entries, "v", "a")).unwrap();
+        let p = pac::Pac::open(&path).unwrap();
+        let find = |name: &str, data: &[u8]| {
+            let (e, got) = delta_entry(&p, name, &util::sha256_hex(data)).unwrap();
+            (e.index, got)
+        };
+        assert_eq!(find("UBOOTLoader", &one), (0, one.clone()));
+        assert_eq!(find("UBOOTLoader", &two), (2, two.clone()));
+        // By its file name too.
+        assert_eq!(find("u-boot.bin", &two), (2, two.clone()));
+        // Made from none of them: the first, for the patch to refuse.
+        assert_eq!(find("UBOOTLoader", b"other"), (0, one.clone()));
+        assert!(delta_entry(&p, "Nope", &util::sha256_hex(&one)).is_err());
+    }
 
     #[test]
     fn cache_kind_knows_write_atomics_temporary() {
