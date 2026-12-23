@@ -1,8 +1,8 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoDvbSub.cpp b/frameworks/base/cmds/gammaos-nano/NanoDvbSub.cpp
-index d5af64276f0..c185323b623 100644
+index d5af64276f0..a9e64aed1aa 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoDvbSub.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoDvbSub.cpp
-@@ -2,13 +2,19 @@
+@@ -2,13 +2,21 @@
  //
  // Faithful translation of VLC's modules/codec/dvbsub.c (ETSI EN 300 743) plus a
  // minimal MPEG-TS demuxer good enough to find and reassemble the subtitle PES.
@@ -16,6 +16,8 @@ index d5af64276f0..c185323b623 100644
  
  #include "NanoDvbSub.h"
  
++#include "NanoTsRead.h"
++
 +#include <algorithm>
  #include <cmath>
 -#include <cstdio>
@@ -24,7 +26,7 @@ index d5af64276f0..c185323b623 100644
  
  #include <fcntl.h>
  #include <unistd.h>
-@@ -21,17 +27,13 @@ namespace {
+@@ -21,17 +29,13 @@ namespace {
  class BitReader {
  public:
      BitReader(const uint8_t* data, size_t len)
@@ -47,7 +49,7 @@ index d5af64276f0..c185323b623 100644
  
      bool eof() const { return (mBitPos >> 3) >= mLen; }
  
-@@ -63,7 +65,6 @@ public:
+@@ -63,7 +67,6 @@ public:
  
  private:
      const uint8_t* mStart;
@@ -55,7 +57,7 @@ index d5af64276f0..c185323b623 100644
      size_t mLen;
      size_t mBitPos = 0;
  };
-@@ -72,16 +73,14 @@ private:
+@@ -72,16 +75,14 @@ private:
  // DVB subtitle decoder state model (mirrors VLC's decoder_sys_t).
  // ---------------------------------------------------------------------------
  
@@ -76,7 +78,7 @@ index d5af64276f0..c185323b623 100644
  };
  
  struct ObjectDef {
-@@ -91,6 +90,12 @@ struct ObjectDef {
+@@ -91,6 +92,12 @@ struct ObjectDef {
      int y = 0;
  };
  
@@ -89,7 +91,7 @@ index d5af64276f0..c185323b623 100644
  struct Region {
      int id = 0;
      int version = -1;
-@@ -119,8 +124,7 @@ struct Display {
+@@ -119,8 +126,7 @@ struct Display {
      int version = 0xff;
      int widthMinus1 = 720 - 1;
      int heightMinus1 = 576 - 1;
@@ -99,7 +101,7 @@ index d5af64276f0..c185323b623 100644
  };
  
  // Segment types (EN 300-743 table 2).
-@@ -147,109 +151,100 @@ enum {
+@@ -147,109 +153,100 @@ enum {
  class DvbSubDecoder {
  public:
      // Output produced for one completed display set.
@@ -280,7 +282,7 @@ index d5af64276f0..c185323b623 100644
      }
  
      void freeAll() {
-@@ -269,25 +264,31 @@ private:
+@@ -269,25 +266,31 @@ private:
      }
  
      // ----- segment dispatch -------------------------------------------------
@@ -326,7 +328,7 @@ index d5af64276f0..c185323b623 100644
          int timeout = (int)bs.read(8);
          int version = (int)bs.read(4);
          int state = (int)bs.read(2);
-@@ -298,41 +299,35 @@ private:
+@@ -298,41 +301,35 @@ private:
              freeAll();
          }
  
@@ -378,7 +380,7 @@ index d5af64276f0..c185323b623 100644
          if (!region) {
              mRegions.emplace_back();
              region = &mRegions.back();
-@@ -357,10 +352,17 @@ private:
+@@ -357,10 +354,17 @@ private:
  
          region->objects.clear();
  
@@ -397,7 +399,7 @@ index d5af64276f0..c185323b623 100644
              fill = !region->pixbuf.empty();
              // depth is implicitly reset to be re-set below
          }
-@@ -377,8 +379,7 @@ private:
+@@ -377,8 +381,7 @@ private:
          region->clut = clut;
  
          // Object definitions follow (6 or 8 bytes each).
@@ -407,7 +409,7 @@ index d5af64276f0..c185323b623 100644
              ObjectDef o;
              o.id = (int)bs.read(16);
              o.type = (int)bs.read(2);
-@@ -386,25 +387,19 @@ private:
+@@ -386,25 +389,19 @@ private:
              o.x = (int)bs.read(12);
              bs.skip(4);  // reserved
              o.y = (int)bs.read(12);
@@ -438,7 +440,7 @@ index d5af64276f0..c185323b623 100644
          if (!clut) {
              mCluts.emplace_back();
              clut = &mCluts.back();
-@@ -412,136 +407,98 @@ private:
+@@ -412,136 +409,98 @@ private:
  
          // Initialise to the default CLUT, then apply the entries (VLC resets
          // the CLUT to the default before parsing a new version).
@@ -630,7 +632,7 @@ index d5af64276f0..c185323b623 100644
          int offset = 0;
          uint8_t* rowBase = region.pixbuf.data() + (size_t)y * region.width;
  
-@@ -558,12 +515,11 @@ private:
+@@ -558,12 +517,11 @@ private:
                  case 0x12:
                      pdata8bpp(bs, rowBase + x, region.width - x, offset);
                      break;
@@ -648,7 +650,7 @@ index d5af64276f0..c185323b623 100644
                  case 0xf0:  // end of line
                      rowBase += 2 * region.width;
                      offset = 0;
-@@ -675,30 +631,44 @@ private:
+@@ -675,30 +633,44 @@ private:
          s.align();
      }
  
@@ -711,7 +713,7 @@ index d5af64276f0..c185323b623 100644
          for (auto& rd : mPage.regionDefs) {
              Region* region = findRegion(rd.id);
              if (!region || region->pixbuf.empty()) continue;
-@@ -707,45 +677,34 @@ private:
+@@ -707,45 +679,34 @@ private:
  
              // Resolve the palette for this region depth, falling back to the
              // default CLUTs when the referenced CLUT is missing (per spec).
@@ -774,16 +776,32 @@ index d5af64276f0..c185323b623 100644
  
      Page mPage;
      Display mDisplay;
-@@ -755,24 +714,72 @@ private:
+@@ -755,189 +716,232 @@ private:
  };
  
  // ---------------------------------------------------------------------------
 -// Minimal MPEG-TS demuxer: find the subtitle PID and reassemble its PES.
-+// Minimal MPEG-TS reading: the program's streams, the player's zero, the subtitle PES.
++// Minimal MPEG-TS reading: the program's streams, the player's zero, the subtitle PES. The packets, the
++// tables' sections and the times are read as NanoTsDemux does (NanoTsRead.h).
  // ---------------------------------------------------------------------------
  
- constexpr int TS_PACKET = 188;
-+constexpr int64_t kPtsWrap = int64_t(1) << 33;            // a PTS has 33 bits: it starts again after 26.5 hours
+-constexpr int TS_PACKET = 188;
+-
+-// Find the byte offset of the first TS sync byte (0x47) such that 0x47 recurs
+-// every 188 bytes; handles files with a leading offset.
+-long findTsAlignment(const std::vector<uint8_t>& d) {
+-    for (long off = 0; off < TS_PACKET && off + 4 * TS_PACKET <= (long)d.size(); off++) {
+-        bool ok = true;
+-        for (int k = 0; k < 4; k++) {
+-            if (d[off + (size_t)k * TS_PACKET] != 0x47) { ok = false; break; }
+-        }
+-        if (ok) return off;
++using nanots::pesPts;
++using nanots::ptsDiff;
++using nanots::SectionAssembler;
++using nanots::TsPacket;
++
++constexpr int TS_PACKET = nanots::kPacket;
 +constexpr int64_t kHeadBudget = 8 * 1024 * 1024;          // PAT, PMT and the first pictures are at the head
 +constexpr size_t kMaxPes = 6 + 0xffff;                    // the largest PES whose length is given
 +
@@ -793,25 +811,38 @@ index d5af64276f0..c185323b623 100644
 +        if (d[off] == 0x47 && d[off + TS_PACKET] == 0x47 && d[off + 2 * TS_PACKET] == 0x47 &&
 +            d[off + 3 * TS_PACKET] == 0x47)
 +            return (long)off;
-+    }
-+    return -1;
-+}
-+
-+struct TsPacket {
-+    int pid = 0;
-+    bool start = false;               // a section or PES begins in it
-+    int cc = 0;                       // continuity counter
-+    const uint8_t* payload = nullptr;
-+    int len = 0;
-+};
+     }
+-    // Fallback: first 0x47.
+-    for (size_t i = 0; i < d.size(); i++) if (d[i] == 0x47) return (long)i;
+     return -1;
+ }
  
--// Find the byte offset of the first TS sync byte (0x47) such that 0x47 recurs
--// every 188 bytes; handles files with a leading offset.
--long findTsAlignment(const std::vector<uint8_t>& d) {
--    for (long off = 0; off < TS_PACKET && off + 4 * TS_PACKET <= (long)d.size(); off++) {
--        bool ok = true;
--        for (int k = 0; k < 4; k++) {
--            if (d[off + (size_t)k * TS_PACKET] != 0x47) { ok = false; break; }
+-// Section reassembler for PSI (PAT/PMT). Collects payload across TS packets
+-// using payload_unit_start_indicator and the pointer_field.
+-struct SectionAssembler {
+-    std::vector<uint8_t> buf;
+-    int expectLen = -1;  // total section length (incl. header) or -1
+-
+-    // Feed a TS payload. Returns a complete section in 'section' if one is ready.
+-    bool feed(const uint8_t* payload, int len, bool pusi, std::vector<uint8_t>& section) {
+-        const uint8_t* p = payload;
+-        int remaining = len;
+-        if (pusi) {
+-            if (remaining < 1) return false;
+-            int ptr = p[0];
+-            p += 1; remaining -= 1;
+-            if (ptr > remaining) ptr = remaining;
+-            // Bytes before the pointer belong to a previous section; ignore for
+-            // simplicity (PAT/PMT here start fresh at the pointer).
+-            p += ptr; remaining -= ptr;
+-            buf.clear();
+-            expectLen = -1;
+-        }
+-        if (buf.empty() && !pusi) return false;  // waiting for a start
+-        buf.insert(buf.end(), p, p + remaining);
+-        if (expectLen < 0 && buf.size() >= 3) {
+-            int sectionLen = ((buf[1] & 0x0f) << 8) | buf[2];
+-            expectLen = sectionLen + 3;  // 3-byte prefix before section_length field count
 +// Calls fn(packet) for the file's packets that carry a payload, until fn returns false, `budget` bytes
 +// were read (-1: all) or `abort` is set. Reads in pieces: a recording can have gigabytes. A file that
 +// does not start as a transport stream is left at once; where bytes are missing later on, the packets
@@ -833,43 +864,37 @@ index d5af64276f0..c185323b623 100644
 +                pos += at > 0 ? (int64_t)at : (int64_t)n;
 +                continue;
 +            }
-+        }
+         }
+-        if (expectLen > 0 && (int)buf.size() >= expectLen) {
+-            section.assign(buf.begin(), buf.begin() + expectLen);
+-            buf.clear();
+-            expectLen = -1;
+-            return true;
 +        const int nPkts = (int)(n / TS_PACKET);
 +        pos += (int64_t)nPkts * TS_PACKET;
 +        for (int i = 0; i < nPkts; i++) {
 +            const uint8_t* pkt = chunk.data() + (size_t)i * TS_PACKET;
-+            if (pkt[0] != 0x47 || (pkt[1] & 0x80)) continue;   // out of step, or received with errors
-+            const int afc = (pkt[3] >> 4) & 0x03;
-+            if (!(afc & 0x01)) continue;                       // no payload
-+            const int off = afc == 0x03 ? 5 + pkt[4] : 4;
-+            if (off >= TS_PACKET) continue;
 +            TsPacket p;
-+            p.pid = ((pkt[1] & 0x1f) << 8) | pkt[2];
-+            p.start = (pkt[1] & 0x40) != 0;
-+            p.cc = pkt[3] & 0x0f;
-+            p.payload = pkt + off;
-+            p.len = TS_PACKET - off;
++            if (!nanots::readPacket(pkt, p)) continue;
 +            if (!fn(p)) return;
          }
--        if (ok) return off;
-     }
--    // Fallback: first 0x47.
--    for (size_t i = 0; i < d.size(); i++) if (d[i] == 0x47) return (long)i;
--    return -1;
- }
- 
- // Section reassembler for PSI (PAT/PMT). Collects payload across TS packets
-@@ -814,7 +821,7 @@ struct SectionAssembler {
- 
- // Parse the PAT section, return the first program's PMT PID (-1 if none).
- int parsePat(const std::vector<uint8_t>& s) {
+-        return false;
+-    }
+-};
+-
+-// Parse the PAT section, return the first program's PMT PID (-1 if none).
+-int parsePat(const std::vector<uint8_t>& s) {
 -    if (s.size() < 8) return -1;
-+    if (s.size() < 8 || s[0] != 0x00 || !(s[5] & 0x01)) return -1;   // table_id, current_next
-     int sectionLen = ((s[1] & 0x0f) << 8) | s[2];
-     int end = 3 + sectionLen - 4;  // minus CRC32
-     int i = 8;  // skip table_id, len, transport_stream_id(2), ver/cur(1), sec_num, last_sec_num
-@@ -827,117 +834,192 @@ int parsePat(const std::vector<uint8_t>& s) {
-     return -1;
+-    int sectionLen = ((s[1] & 0x0f) << 8) | s[2];
+-    int end = 3 + sectionLen - 4;  // minus CRC32
+-    int i = 8;  // skip table_id, len, transport_stream_id(2), ver/cur(1), sec_num, last_sec_num
+-    while (i + 4 <= end && i + 4 <= (int)s.size()) {
+-        int programNumber = (s[i] << 8) | s[i + 1];
+-        int pid = ((s[i + 2] & 0x1f) << 8) | s[i + 3];
+-        i += 4;
+-        if (programNumber != 0) return pid;  // network PID has program_number 0
+     }
+-    return -1;
  }
  
 -// Parse a PMT section. Sets subtitlePid to the elementary PID whose stream_type
@@ -938,8 +963,7 @@ index d5af64276f0..c185323b623 100644
 +                    audio = true;             // AC-3, E-AC-3, DTS, AAC
 +                } else if (tag != 0x0a && tag != 0x52) {
 +                    other = true;             // teletext and the like; a language or a stream number says nothing
-                 }
--                d += 2 + dlen;
++                }
 +            }
 +            if (wantPid >= 0 && pid != wantPid) {
 +                // not the one asked for
@@ -948,7 +972,8 @@ index d5af64276f0..c185323b623 100644
 +                    prog.subPid = pid;
 +                    prog.subPages[0] = pages[0];
 +                    prog.subPages[1] = pages[1];
-+                }
+                 }
+-                d += 2 + dlen;
 +            } else if (!audio && !other && unnamed < 0) {
 +                unnamed = pid;
              }
@@ -971,32 +996,17 @@ index d5af64276f0..c185323b623 100644
 +    eachPacket(fd, kHeadBudget, abort, [&](const TsPacket& p) {
 +        if (p.pid == 0) {
 +            if (patAsm.feed(p.payload, p.len, p.start, section)) {
-+                const int found = parsePat(section);
-+                if (found >= 0 && found != pmtPid) { pmtPid = found; pmtAsm = SectionAssembler(); }
++                const std::vector<int> found = nanots::patPrograms(section);
++                if (!found.empty() && found[0] != pmtPid) { pmtPid = found[0]; pmtAsm = SectionAssembler(); }
 +            }
 +        } else if (p.pid == pmtPid && pmtAsm.feed(p.payload, p.len, p.start, section)) {
 +            parsePmt(section, wantPid, prog);
 +        }
 +        return prog.subPid < 0;
 +    });
-+}
-+
-+// The PTS (90 kHz) of the PES that begins at `pes`; false when it is not one or has none.
-+bool pesPts(const uint8_t* pes, size_t len, int64_t& pts) {
-+    if (len < 14 || pes[0] != 0x00 || pes[1] != 0x00 || pes[2] != 0x01) return false;
-+    if ((pes[6] & 0xc0) != 0x80 || !(pes[7] & 0x80) || pes[8] < 5) return false;
-+    const uint8_t* p = pes + 9;
-+    pts = ((int64_t)(p[0] & 0x0e) << 29) | ((int64_t)p[1] << 22) | ((int64_t)(p[2] & 0xfe) << 14) |
-+          ((int64_t)p[3] << 7) | (int64_t)(p[4] >> 1);
-+    return true;
-+}
-+
-+// a - b for two PTS less than 13 hours apart, whichever side of the counter's wrap each is on.
-+int64_t ptsDiff(int64_t a, int64_t b) {
-+    int64_t d = (a - b) & (kPtsWrap - 1);
-+    return d >= kPtsWrap / 2 ? d - kPtsWrap : d;
-+}
-+
+ }
+ 
+-// PES reassembler for the subtitle PID.
 +// The PTS the player calls 0 (NanoDvbSub::Zero). False when the head has none.
 +bool findZero(int fd, const Program& prog, NanoDvbSub::Zero zero, const std::atomic<bool>* abort, int64_t& pts) {
 +    std::vector<int> wait;                       // the streams whose first PTS is still to come
@@ -1016,9 +1026,8 @@ index d5af64276f0..c185323b623 100644
 +        return !wait.empty();
 +    });
 +    return found;
- }
- 
--// PES reassembler for the subtitle PID.
++}
++
 +// PES reassembler for the subtitle PID. A PES with a lost packet is left out: what comes after the gap
 +// would be read as something else.
  struct PesAssembler {
@@ -1136,7 +1145,7 @@ index d5af64276f0..c185323b623 100644
  
      payload = pes.data() + headerEnd;
      payloadLen = pes.size() - headerEnd;
-@@ -952,206 +1034,99 @@ bool parsePesHeader(const std::vector<uint8_t>& pes, double& ptsSec,
+@@ -952,206 +956,99 @@ bool parsePesHeader(const std::vector<uint8_t>& pes, double& ptsSec,
  
  NanoDvbSub::~NanoDvbSub() { close(); }
  
@@ -1253,7 +1262,13 @@ index d5af64276f0..c185323b623 100644
 -    long align = findTsAlignment(head);
 -    if (align < 0) { ::close(fd); return false; }
 -    head.clear(); head.shrink_to_fit();
--
++    Program prog;
++    findProgram(fd, pid, abort, prog);
++    const int subPid = pid >= 0 ? pid : prog.subPid;
++    if (subPid < 0) { ::close(fd); return false; }
++    int64_t zeroPts = 0;
++    const bool haveZero = findZero(fd, prog, zero, abort, zeroPts);
+ 
 -    int pmtPid = -1;
 -    int subPid = pid;  // if >= 0, use directly (auto-detect skipped)
 -    SectionAssembler patAsm;
@@ -1308,13 +1323,7 @@ index d5af64276f0..c185323b623 100644
 -    pesAsm.flush(pesList);
 -
 -    if (pesList.empty()) return false;
-+    Program prog;
-+    findProgram(fd, pid, abort, prog);
-+    const int subPid = pid >= 0 ? pid : prog.subPid;
-+    if (subPid < 0) { ::close(fd); return false; }
-+    int64_t zeroPts = 0;
-+    const bool haveZero = findZero(fd, prog, zero, abort, zeroPts);
- 
+-
 -    // Decode each PES payload into display sets, carrying the PTS.
 -    DvbSubDecoder dec;
 +    // Each PES is decoded as it is complete, so only the timeline stays in memory.
@@ -12481,7 +12490,7 @@ index b98dee73eef..fac10aec34b 100644
      setDone();
      // Unlink the temp file now that no more bytes will be written. The reader fd stays
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHls.h b/frameworks/base/cmds/gammaos-nano/NanoHls.h
-index 8a9818a4280..07436eea2d0 100644
+index 8a9818a4280..c7f26ee2d89 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoHls.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHls.h
 @@ -18,7 +18,9 @@
@@ -12495,17 +12504,19 @@ index 8a9818a4280..07436eea2d0 100644
  // raw transport-stream bytes into a temp file, while an AMediaDataSource (custom source)
  // serves those bytes to AMediaExtractor with blocking reads (so the system MPEG2TS
  // extractor + HW codecs decode the stream exactly as for a local .ts).
-@@ -72,6 +74,9 @@ public:
+@@ -71,6 +73,11 @@ public:
+     // Bytes fetched so far (lets the caller pre-buffer before opening the extractor, so a
      // raw-codec container probe has the full setup headers and is not racing the first byte).
      int64_t produced() const { return mProduced.load(); }
- 
++    // Nothing more will come: the end, or a dead address.
++    bool finished() const { return mDone.load(); }
++
 +    // The folder of the temp files (default /data/system). For the host tests; set it before start().
 +    static void setTempDir(const std::string& dir);
-+
+ 
      // Internal (public for the C data-source trampolines). Do not call from app code.
      ssize_t readAt(off64_t offset, void* buffer, size_t size);
-     ssize_t getSize() { return -1; }   // unknown / streaming
-@@ -81,15 +86,18 @@ private:
+@@ -81,15 +88,18 @@ private:
      // Stream a non-playlist URL straight to the temp file (direct progressive source, single
      // pass: read until EOF/timeout, then done). Used for IPTV's rare direct sources.
      void streamDirect(const std::string& url);
