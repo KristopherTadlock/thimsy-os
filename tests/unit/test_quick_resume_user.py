@@ -163,8 +163,11 @@ class Service(util.TestCase):
         nano = post(self, f"{NANO}/gammaos-nano.rc")
         nano = nano[nano.index("service gammaos-nano "):]
         nano = nano[:nano.index("\n\n")]
-        for word in ("task_profiles", "ioprio", "priority"):
+        for word in ("task_profiles", "ioprio"):
             self.assertIn(f"    {word} {self.options[word][0]}", nano)
+        # Nano gives its drawing thread the nice value itself.
+        self.assertIn(f"setpriority(PRIO_PROCESS, selfTid, {self.options['priority'][0]});",
+                      post(self, f"{NANO}/NanoMenu.cpp"))
 
     def test_the_guard_knows_the_user(self):
         header = arrangement.new_file(guard.patch_text(), "system/core/init/app_order_guard.h")
@@ -262,9 +265,18 @@ class NoCoreInNano(util.TestCase):
         self.assertIn('property_set("persist.gammaos.nano.qr_prepared", "0");', menu[back:back + 400])
         self.assertIn("runner.stop();\n                                nativeLaunch = false;", menu)
         # The handoff's order: the launch, then the saves, and the player's end when RetroArch has drawn.
-        launch = menu.rindex('property_set("sys.gammaos.nano.do_launch", "1");', 0, menu.index("runner.save("))
-        self.assertLess(menu.index("persist.gammaos.nano.qr_prepared", launch - 6000), menu.index("runner.save("))
-        self.assertLess(menu.index("runner.save("), menu.index("runner.quit();"))
+        at = menu.index('ALOGI("Quick Resume: handoff to RetroArch, "')
+        for step in ("retroarchConfigFile();", "nanohotkeys::arcadeRemap(qrCore, qrRom);",
+                     'property_set("sys.gammaos.nano.app_drawn", "0");',
+                     'property_set("sys.gammaos.nano.handoff_fired", "1");',
+                     'property_set("sys.gammaos.nano.pending_exit", "0");',
+                     'property_set("sys.gammaos.nano.xmb_return_sys", buf);',
+                     'property_set("sys.gammaos.nano.return_recent", "0");',
+                     'property_set("sys.gammaos.nano.drop_input", "1");', "emuSettingsSyncLaunch(",
+                     'property_set("sys.gammaos.nano.do_launch", "1");', "nanoDropReclaimableCaches();",
+                     'property_set("service.bootanim.nano_retroarch", "1");', "runner.save(", "handoffFired = true;",
+                     "runner.quit();"):
+            at = menu.index(step, at) + 1
         # While it loads, the watchdog's heartbeat goes on and the pads are read.
         loading = menu[menu.index("                                if (!loaded) {\n"):]
         self.assertIn("mRenderHeartbeat.fetch_add(1", loading[:300])
@@ -315,7 +327,7 @@ class DrasticNanoIsGone(util.TestCase):
             self.assertFalse(os.path.exists(os.path.join(util.AOSP, "frameworks/base/cmds/drastic-nano")))
 
     def test_nothing_starts_or_builds_it(self):
-        bp = pad_code(post(self, f"{NANO}/Android.bp"))
+        bp = re.sub(r"//[^\n]*", "", post(self, f"{NANO}/Android.bp"))   # no block comments; its globs hold /*
         for name in ("drastic-nano", "drastic_nano", "librcheevos_nano\","):
             self.assertEqual(bp.count(name), 1 if name.startswith("librc") else 0, name)
         self.assertEqual(bp.count('"DsScreenLayout.cpp"'), 1)   # its layout rule, still tested
