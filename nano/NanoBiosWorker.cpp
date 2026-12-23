@@ -924,7 +924,9 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
                     continue;
                 }
                 bool dropped = false;   // a file of it that cannot be taken: then no xboxdash.xbe either
+                std::set<std::string> taken;   // one name in two spellings (a zip can hold both): the first counts
                 auto addOp = [&](const std::string& rel, uint64_t size, const std::string& src, const ZipEntry* ze) {
+                    if (!taken.insert(lowerStr(rel)).second) return;
                     const std::string have = caseResolved(b, rel);
                     const std::string dst = b + "/" + have;
                     if (have.empty() || !safePath(dst) || size > kMaxFile) { dropped = true; return; }
@@ -1269,7 +1271,7 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
                 m.failed++;
                 continue;
             }
-            if (kinds.count(m.font)) { m.already++; continue; }
+            if (kinds.count(m.font)) continue;   // a second one of its kind: not installed, so not said to be
             kinds.insert(m.font);
             todo.push_back(mi);
         }
