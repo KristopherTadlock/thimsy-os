@@ -1959,6 +1959,56 @@ TEST_F(FileJob, ALinkThatFailsAfterAnotherPutsThatOneBack) {
   EXPECT_EQ(0, countFiles(root + "/card"));
 }
 
+// ---- its room ----
+
+// A pair that leaves the card's file alone does not hide the one that writes it.
+TEST_F(FileJob, TheRoomForAnOverwriteCountsAfterAClash) {
+  put(card + "/a.sav", "card's");
+  putSparse(root + "/internal/new/a.sav", 20 << 20);
+  Pair stays{src + "/a.sav", card + "/a.sav"}, over{root + "/internal/new/a.sav", card + "/a.sav"};
+  stays.move = over.move = over.overwrite = true;
+  Hooks h = testHooks();
+  h.statvfs = freeSpace(9ull << 20);
+  const Result r = run({stays, over}, h);
+  EXPECT_FALSE(r.committed);
+  EXPECT_NE(std::string::npos, r.counters.error.find("Not enough space")) << r.counters.error;
+  EXPECT_EQ("card's", get(card + "/a.sav"));
+}
+
+// Four overwrites at once hold four new files beside four old ones: 4 MB more, 4 MB meanwhile, 8 MB kept.
+TEST_F(FileJob, TheRoomForOverwritesCountsTheOnesCopiedAtOnce) {
+  std::vector<Pair> pairs;
+  for (int i = 0; i < 4; i++) {
+    const std::string f = "/" + std::to_string(i) + ".state";
+    putSparse(root + "/internal/new" + f, 2 << 20);
+    putSparse(card + f, 1 << 20);
+    Pair p{root + "/internal/new" + f, card + f};
+    p.move = p.overwrite = true;
+    pairs.push_back(p);
+  }
+  Hooks h = testHooks();
+  h.statvfs = freeSpace(15ull << 20);
+  EXPECT_NE(std::string::npos, run(pairs, h).counters.error.find("Not enough space"));
+  h.statvfs = freeSpace(16ull << 20);
+  EXPECT_TRUE(run(pairs, h).committed);
+}
+
+// The files a merge replaces are copied to the backup: that takes room too.
+TEST_F(FileJob, TheRoomForWhatAMergeKeepsIsCounted) {
+  putSparse(card + "/a.sav", 20 << 20);
+  setMtime(card + "/a.sav", 1000);
+  Pair p{src, card};
+  p.replaceOlder = p.saveReplaced = p.relocate = true;
+  p.backup = backup;
+  p.group = 7;
+  Hooks h = testHooks();
+  h.statvfs = freeSpace(9ull << 20);
+  const Result r = run({p}, h);
+  EXPECT_FALSE(r.committed);
+  EXPECT_NE(std::string::npos, r.counters.error.find("Not enough space")) << r.counters.error;
+  EXPECT_FALSE(exists(backup));
+}
+
 // ---- its groups ----
 
 TEST_F(EmuMove, NoEmulatorPointedAtTheCardIsNoMove) {

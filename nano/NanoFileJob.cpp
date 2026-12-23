@@ -634,8 +634,24 @@ Result run(std::vector<Pair> pairs, const Hooks& h) {
     // as it is (dropGroups), and the next one may still fit.
     {
         struct Drive { std::string path; uint64_t avail = 0, cluster = 4096; bool known = false; };
-        // An overwrite needs only what it adds, but its copy sits beside the old file until the rename.
-        struct Need { uint64_t want = 0, peak = 0, spare = 0; };
+        // An overwrite needs only what it adds, but its copy sits beside the old file until the rename:
+        // beside holds the biggest of those, as many as are copied at once. copies: a file of the job
+        // lands on the drive (else only what goes to a backup folder does, and no room is kept to spare).
+        struct Need {
+            uint64_t want = 0, spare = 0;
+            std::vector<uint64_t> beside;
+            bool copies = false;
+            uint64_t peak() const {
+                uint64_t sum = 0;
+                for (const uint64_t b : beside) sum += b;
+                return sum;
+            }
+        };
+        const size_t atOnce = (size_t)(h.copyThreads > 0 ? h.copyThreads : kCopyThreads);
+        auto addBeside = [&](Need* to, uint64_t bytes) {
+            to->beside.insert(std::upper_bound(to->beside.begin(), to->beside.end(), bytes, std::greater<uint64_t>()), bytes);
+            if (to->beside.size() > atOnce) to->beside.pop_back();
+        };
         std::map<dev_t, Drive> drives;
         std::map<dev_t, Need> total;   // what the groups kept need
         std::set<std::string> newDirs, counted;
@@ -684,15 +700,25 @@ Result run(std::vector<Pair> pairs, const Hooks& h) {
             std::map<dev_t, Need> need;
             std::set<std::string> dirs, files;   // this part's new folders, and the files it writes
             // The drive a new folder lands on, its missing parents counted a cluster each.
-            auto place = [&](const std::string& dirPath) -> const Place& {
+            auto place = [&](const std::string& dirPath, bool copies) -> const Place& {
                 const Place& pl = placeOf(dirPath);
                 if (pl.parent.size() > 1) {
                     const Drive& d = drive(pl.dev, pl.parent);
                     Need& n = need[pl.dev];
+                    n.copies = n.copies || copies;
                     for (const auto& m : pl.made)
                         if (!newDirs.count(m) && dirs.insert(m).second) n.want += d.cluster;
                 }
                 return pl;
+            };
+            // A file copied to a backup folder (one on the drive it is on already is only renamed: from).
+            auto toBackup = [&](const Pair& pr, const std::string& rel, off_t bytes, const dev_t* from) {
+                const std::string dir = dirOf(rawPath(join(pr.backup, rel)));
+                const Place& to = placeOf(dir);
+                if (to.parent.size() <= 1 || (from && to.dev == *from)) return;
+                place(dir, false);
+                const Drive& d = drive(to.dev, to.parent);
+                if (d.known) need[to.dev].want += ((uint64_t)bytes + d.cluster - 1) / d.cluster * d.cluster;
             };
             for (size_t ii : partItems[part]) {
                 if ((++seen & 255) == 0 && cancelled()) break;
@@ -701,12 +727,23 @@ Result run(std::vector<Pair> pairs, const Hooks& h) {
                 if (!pr.merged.empty() && std::find(pr.merged.begin(), pr.merged.end(), it.rel) != pr.merged.end()) continue;
                 const std::string src = join(srcReal[it.pair], it.rel);
                 const std::string dst = join(canonDst[it.pair], it.rel);
-                if (counted.count(dst) || !files.insert(dst).second) continue;   // another pair of the job writes it already
+                if (counted.count(dst) || files.count(dst)) continue;   // another pair of the job writes it already
                 struct stat sst, dstSt;
                 if (lstat(src.c_str(), &sst) != 0) continue;
                 const bool exists = lstat(dst.c_str(), &dstSt) == 0;
-                if (exists && !pr.overwrite && (pr.move || !pr.replaceOlder || sst.st_mtime <= dstSt.st_mtime)) continue;
-                const Place& pl = place(dirOf(dst));
+                const bool newer = exists && !pr.move && pr.replaceOlder && sst.st_mtime > dstSt.st_mtime;
+                const bool hollow = exists && S_ISREG(dstSt.st_mode) && dstSt.st_size == 0 && sst.st_size > 0;   // as copyOne's
+                if (exists && !pr.overwrite && !newer && !hollow) {
+                    // It stays. A move's original that is not the same file goes to the backup.
+                    struct stat raw;
+                    if (pr.move && !pr.backup.empty() && sst.st_size != dstSt.st_size && stat(dirOf(rawPath(src)).c_str(), &raw) == 0)
+                        toBackup(pr, it.rel, sst.st_size, &raw.st_dev);
+                    continue;
+                }
+                files.insert(dst);
+                if (newer && pr.saveReplaced && !pr.backup.empty() && S_ISREG(dstSt.st_mode))
+                    toBackup(pr, it.rel, dstSt.st_size, nullptr);
+                const Place& pl = place(dirOf(dst), true);
                 if (pl.parent.size() <= 1) continue;
                 const Drive& d = drive(pl.dev, pl.parent);
                 if (!d.known) continue;
@@ -716,24 +753,28 @@ Result run(std::vector<Pair> pairs, const Hooks& h) {
                 if (exists && S_ISREG(dstSt.st_mode)) {
                     const uint64_t old = ((uint64_t)dstSt.st_size + d.cluster - 1) / d.cluster * d.cluster;
                     if (size > old) n.want += size - old;
-                    n.peak = std::max(n.peak, size);
+                    addBeside(&n, std::min(size, old));
                 } else {
                     n.want += size;
                 }
             }
-            for (size_t di : partDirs[part]) place(join(canonDst[emptyDirs[di].first], emptyDirs[di].second));
+            for (size_t di : partDirs[part]) place(join(canonDst[emptyDirs[di].first], emptyDirs[di].second), true);
             // With what the parts kept so far need on each drive.
             GroupProblem lack;
             for (const auto& kv : need) {
                 const Drive& d = drives[kv.first];
                 if (!d.known) continue;
                 const Need& t = total[kv.first];
-                const uint64_t margin = std::max<uint64_t>(8ull * 1024 * 1024, std::max(t.spare, kv.second.spare));
-                const uint64_t want = margin + t.want + kv.second.want + std::max(t.peak, kv.second.peak);
+                const uint64_t margin = !t.copies && !kv.second.copies ? 0
+                                        : std::max<uint64_t>(8ull * 1024 * 1024, std::max(t.spare, kv.second.spare));
+                Need both = t;
+                for (const uint64_t b : kv.second.beside) addBeside(&both, b);
+                const uint64_t want = margin + t.want + kv.second.want + both.peak();
                 if (want > d.avail) {
                     // What it needs, and what the parts kept so far leave of the drive.
-                    const uint64_t kept = margin + t.want + t.peak;
-                    lack = {part, kGroupNoRoom, h.groupsApart ? kv.second.want + kv.second.peak : want,
+                    // (No room for the backups alone is not the card's lack of it.)
+                    const uint64_t kept = margin + t.want + t.peak();
+                    lack = {part, kv.second.copies ? kGroupNoRoom : kGroupCopyFailed, h.groupsApart ? kv.second.want + kv.second.peak() : want,
                             h.groupsApart ? d.avail - std::min(d.avail, kept) : d.avail};
                     if (h.groupsApart)
                         ALOGI("ps3menu: copy: group %d: %s needs %llu bytes, %llu free", part, d.path.c_str(),
@@ -752,9 +793,11 @@ Result run(std::vector<Pair> pairs, const Hooks& h) {
                 problem = buf;
             }
             for (const auto& kv : need) {
-                total[kv.first].want += kv.second.want;
-                total[kv.first].peak = std::max(total[kv.first].peak, kv.second.peak);
-                total[kv.first].spare = std::max(total[kv.first].spare, kv.second.spare);
+                Need& t = total[kv.first];
+                t.want += kv.second.want;
+                for (const uint64_t b : kv.second.beside) addBeside(&t, b);
+                t.spare = std::max(t.spare, kv.second.spare);
+                t.copies = t.copies || kv.second.copies;
             }
             newDirs.insert(dirs.begin(), dirs.end());
             counted.insert(files.begin(), files.end());
@@ -763,7 +806,7 @@ Result run(std::vector<Pair> pairs, const Hooks& h) {
             const Drive& d = drives[kv.first];
             if (!d.known) continue;
             ALOGI("ps3menu: copy: %s needs %llu bytes, %llu free", d.path.c_str(),
-                  (unsigned long long)(8ull * 1024 * 1024 + kv.second.want + kv.second.peak), (unsigned long long)d.avail);
+                  (unsigned long long)(8ull * 1024 * 1024 + kv.second.want + kv.second.peak()), (unsigned long long)d.avail);
         }
         if (!cancelled()) dropGroups(noRoom);
         const bool noneLeft = h.groupsApart && pairs.empty() && !failedGroups.empty();
