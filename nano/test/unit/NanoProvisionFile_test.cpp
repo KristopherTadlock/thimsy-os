@@ -488,3 +488,49 @@ TEST(ProvisionFile, SettingsFilesUpToSixteenMegabytes) {
     EXPECT_EQ(prov::kMaxSettingsFile + 1, st.st_size);
     EXPECT_EQ((off_t)16 << 20, prov::kMaxSettingsFile);
 }
+
+// ---- Android's preferences files as they can be found (PR 160).
+
+// A text of several lines is one entry: all of it is replaced, and nothing of it left behind, which would make
+// Android drop every setting in the file.
+TEST(ProvisionFileXml, ATextOfSeveralLinesIsOneEntry) {
+    nanotest::TempDir dir("provision");
+    const std::string xml = dir / "prefs.xml";
+    const std::string other = "    <string name=\"other\">a\nb</string>\n</map>\n";
+    spit(xml, "<map>\n    <string name=\"k\">one\ntwo\nthree</string>\n" + other);
+    const njson::Value set = rule(R"({"format": "xml_prefs", "mode": "set", "values": {"k": "new"}})");
+    EXPECT_TRUE(prov::provisionFile(xml, set));
+    EXPECT_EQ("<map>\n    <string name=\"k\">new</string>\n" + other, slurp(xml));
+    // One that does not end: the file is left as it is.
+    const std::string cut = "<map>\n    <string name=\"k\">one\ntwo\n";
+    spit(xml, cut);
+    EXPECT_FALSE(prov::provisionFile(xml, set));
+    EXPECT_EQ(cut, slurp(xml));
+}
+
+// A file with no settings, as Android writes it.
+TEST(ProvisionFileXml, AnEmptyMapTakesItsFirstSetting) {
+    nanotest::TempDir dir("provision");
+    const std::string xml = dir / "prefs.xml";
+    const std::string head = "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n";
+    spit(xml, head + "<map />\n");
+    EXPECT_TRUE(prov::provisionFile(xml, rule(R"({"format": "xml_prefs", "type": "int", "values": {"s_1": "136"}})")));
+    EXPECT_EQ(head + "<map>\n    <int name=\"s_1\" value=\"136\" />\n</map>\n", slurp(xml));
+}
+
+// The app was stopped while it saved (Android's "<file>.bak" is there): nothing written, made or recorded until
+// Android has put that copy back.
+TEST(ProvisionFileXml, WaitsWhileAndroidsBackupIsThere) {
+    nanotest::TempDir dir("provision");
+    const std::string sc = dir / "owned.json", xml = dir / "prefs.xml";
+    const std::string text = "<map>\n    <string name=\"pref_filter\">0</string>\n</map>\n";
+    const njson::Value r = rule(R"({"format": "xml_prefs", "mode": "once", "template": "<map>\n</map>\n",
+        "values": {"pref_filter": "7"}})");
+    spit(xml + ".bak", text);
+    EXPECT_FALSE(prov::provisionFile(xml, r, withSidecar(sc)));
+    EXPECT_FALSE(exists(xml));
+    EXPECT_TRUE(onceKeys(sc, xml).empty());
+    ASSERT_EQ(0, rename((xml + ".bak").c_str(), xml.c_str()));
+    EXPECT_TRUE(prov::provisionFile(xml, r, withSidecar(sc)));
+    EXPECT_EQ("<map>\n    <string name=\"pref_filter\">7</string>\n</map>\n", slurp(xml));
+}
