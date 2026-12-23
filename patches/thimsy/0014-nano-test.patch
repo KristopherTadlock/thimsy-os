@@ -3860,10 +3860,10 @@ index 00000000000..6ebb46ee3bf
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoPrompt_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoPrompt_test.cpp
 new file mode 100644
-index 00000000000..2670f2bf43f
+index 00000000000..7d08556395d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoPrompt_test.cpp
-@@ -0,0 +1,624 @@
+@@ -0,0 +1,643 @@
 +// Nano mode's pop-ups (NanoPrompt): the request and its checks, the replies, the press rule and the
 +// 640x480 layout (nano_systemui_plan.md 5.2.4, 5.2.5).
 +#include <gtest/gtest.h>
@@ -4487,6 +4487,25 @@ index 00000000000..2670f2bf43f
 +    b.key = kLaunchFailedKey;
 +    b.notice = false;
 +    EXPECT_FALSE(shownAtStart(b, false, ""));      // an app's toast
++}
++
++// A pop-up whose first frame never comes (the presentation stalled) still ends, as a deny: its time
++// counts from its opening. Its first frame starts the time anew.
++TEST(Prompt, OneThatIsNeverShownExpiresToo) {
++    Dialog d = shown();
++    d.shownMs = 0;
++    EXPECT_FALSE(d.expired(1000000));   // not opened through Nano (no time known)
++    d.openedMs = 1000;
++    EXPECT_FALSE(d.expired(62999));
++    EXPECT_TRUE(d.expired(63000));
++    d.answer(false, 63000);
++    EXPECT_FALSE(d.allowed);
++    d.shownMs = 31000;
++    EXPECT_FALSE(d.expired(92999));
++    EXPECT_TRUE(d.expired(93000));
++    const Request again = d.req;
++    d.open(again, 2);                   // opened again: nothing left of the last time
++    EXPECT_EQ(d.openedMs, 0);
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoProvisionFile_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoProvisionFile_test.cpp
 new file mode 100644
