@@ -983,7 +983,7 @@ Owner request (2026-12-01): "Only a single 1440p option should be shown." On a 1
   - `cinfo-bg-photogallery.jpg`;
   - the player control-panel icons.
 
-  Drop the unused files (gradients, `noise.png`, `icon_fw_folder.png`, `wave_boot.bin`).
+  Drop the unused files (gradients, `noise.png`, `icon_fw_folder.png`; `wave_boot.bin` is out).
 - Replace the DSi theme's Mirsany font (`dsvec.ttf`), its sprites, `menu_ambiance.wav` and the five navigation sounds.
 - **(decide)** The ASK items: `icon_amb.png`/`texenv.png`, `canyon_normalmap.png`, and the 13 ES-DE controller badges.
 - **(decide)** M64Plus FZ ships ad SDKs, so there's no complete source for it. Keep it or drop it?

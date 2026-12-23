@@ -535,9 +535,15 @@ sh_binary {
 // /system/etc/nano_xmb/<sub_dir>/; the renderer also checks
 // /data/system/nano_xmb/ first so assets can be pushed during development
 // without rebuilding the system image.
+// The fonts Nano opens; ps3-rodin-bold.ttf and ps3-rodin-light.ttf beside them are not installed.
 prebuilt_etc {
     name: "nano_xmb_fonts",
-    srcs: ["ps3xmb/fonts/*.ttf"],
+    srcs: [
+        "ps3xmb/fonts/akrobat-regular.ttf",
+        "ps3xmb/fonts/akrobat-semibold.ttf",
+        "ps3xmb/fonts/fontawesome-webfont.ttf",
+        "ps3xmb/fonts/ps3-rodin-regular.ttf",
+    ],
     sub_dir: "nano_xmb/fonts",
 }
 
@@ -565,9 +571,13 @@ prebuilt_etc {
     sub_dir: "nano_esde_assets/badges",
 }
 
+// Not wave_boot.bin (5.5 MB): it was the boot intro's, which is gone.
 prebuilt_etc {
     name: "nano_xmb_wave",
-    srcs: ["ps3xmb/wave/*.bin"],
+    srcs: [
+        "ps3xmb/wave/wave_geo.bin",
+        "ps3xmb/wave/wave_seq2.bin",
+    ],
     sub_dir: "nano_xmb/wave",
 }
 
