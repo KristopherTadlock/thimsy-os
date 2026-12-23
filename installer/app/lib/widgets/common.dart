@@ -137,28 +137,37 @@ class GuideList extends StatelessWidget {
   const GuideList(this.steps, {super.key});
 
   @override
-  Widget build(BuildContext context) {
-    final l = AppLocalizations.of(context);
-    return Column(
-      children: [
-        for (var i = 0; i < steps.length; i++)
-          Card(
-            child: ListTile(
-              leading: CircleAvatar(child: Text('${i + 1}')),
-              title: Text(steps[i].title),
-              subtitle: Text(steps[i].body),
-              trailing: steps[i].link == null
-                  ? null
-                  : IconButton(
-                      tooltip: l.open,
-                      icon: const Icon(Icons.open_in_new),
-                      onPressed: () => launchUrl(Uri.parse(steps[i].link!)),
-                    ),
-            ),
+  Widget build(BuildContext context) => Column(
+    children: [
+      for (final (i, step) in steps.indexed)
+        Card(
+          child: ListTile(
+            leading: CircleAvatar(child: Text('${i + 1}')),
+            title: Text(step.title),
+            subtitle: Text(step.body),
+            trailing: _openButton(context, webLink(step.link)),
           ),
-      ],
+        ),
+    ],
+  );
+
+  Widget? _openButton(BuildContext context, Uri? link) {
+    if (link == null) return null;
+    final l = AppLocalizations.of(context);
+    return IconButton(
+      tooltip: l.open,
+      icon: const Icon(Icons.open_in_new),
+      onPressed: () =>
+          tryOrSay(context, l.openFailed('$link'), () => openLink(link)),
     );
   }
+}
+
+/// [link] as the address of a web page; null when it isn't one.
+Uri? webLink(String? link) {
+  final uri = Uri.tryParse(link ?? '');
+  if (uri == null || uri.host.isEmpty) return null;
+  return uri.isScheme('https') || uri.isScheme('http') ? uri : null;
 }
 
 /// Live view of a streaming engine command: stage, progress, prompts,
@@ -470,17 +479,27 @@ Future<bool> confirmStopCard(BuildContext context) async {
   return stop ?? false;
 }
 
-/// Opens the native folder picker. Replaceable in tests.
-Future<String?> Function() pickDirectory = _pickWithFileSelector;
-
-Future<String?> _pickWithFileSelector() async {
+/// Runs [action], something the computer may refuse (its file chooser, its
+/// browser). When it fails, says [failed] at the bottom of the window and
+/// returns null.
+Future<T?> tryOrSay<T>(
+  BuildContext context,
+  String failed,
+  Future<T> Function() action,
+) async {
+  final messenger = ScaffoldMessenger.maybeOf(context);
   try {
-    return await getDirectoryPath();
+    return await action();
   } catch (_) {
-    // No native picker on this platform: the text field still works.
+    messenger?.showSnackBar(SnackBar(content: Text(failed)));
     return null;
   }
 }
+
+/// Opens the native folder picker. Returns null when cancelled, and throws
+/// when there is no picker to open, as the two below do: call them through
+/// [tryOrSay]. Replaceable in tests.
+Future<String?> Function() pickDirectory = getDirectoryPath;
 
 /// Opens the native picker for the Thimsy package: one `.tar` file or
 /// several of its numbered parts (`.tar.001`, `.tar.002`, …). Returns the
@@ -489,23 +508,19 @@ Future<List<String>> Function(AppLocalizations l) pickPackFiles =
     _pickPackWithFileSelector;
 
 Future<List<String>> _pickPackWithFileSelector(AppLocalizations l) async {
-  try {
-    final files = await openFiles(
-      acceptedTypeGroups: [
-        XTypeGroup(
-          label: l.packFileType,
-          extensions: [
-            'tar',
-            for (var i = 1; i < 100; i++) i.toString().padLeft(3, '0'),
-          ],
-        ),
-        XTypeGroup(label: l.allFiles),
-      ],
-    );
-    return [for (final f in files) f.path];
-  } catch (_) {
-    return const [];
-  }
+  final files = await openFiles(
+    acceptedTypeGroups: [
+      XTypeGroup(
+        label: l.packFileType,
+        extensions: [
+          'tar',
+          for (var i = 1; i < 100; i++) i.toString().padLeft(3, '0'),
+        ],
+      ),
+      XTypeGroup(label: l.allFiles),
+    ],
+  );
+  return [for (final f in files) f.path];
 }
 
 /// Opens the native picker for a Thimsy Linux card image file. Returns
@@ -514,17 +529,13 @@ Future<String?> Function(AppLocalizations l) pickImageFile =
     _pickImageWithFileSelector;
 
 Future<String?> _pickImageWithFileSelector(AppLocalizations l) async {
-  try {
-    final file = await openFile(
-      acceptedTypeGroups: [
-        XTypeGroup(label: l.linuxImageFileType, extensions: ['img']),
-        XTypeGroup(label: l.allFiles),
-      ],
-    );
-    return file?.path;
-  } catch (_) {
-    return null;
-  }
+  final file = await openFile(
+    acceptedTypeGroups: [
+      XTypeGroup(label: l.linuxImageFileType, extensions: ['img']),
+      XTypeGroup(label: l.allFiles),
+    ],
+  );
+  return file?.path;
 }
 
 /// The translated title of every error code the engine sends (see
@@ -649,15 +660,17 @@ String logFolderOf(String path) {
   return path.substring(0, root ? i + 1 : i);
 }
 
-/// Opens [dir] in the computer's file browser. Replaceable in tests.
+/// Opens [dir] in the computer's file browser. Throws when that fails: call
+/// it through [tryOrSay]. Replaceable in tests.
 Future<void> Function(String dir) openFolder = _openFolderWithLauncher;
 
-Future<void> _openFolderWithLauncher(String dir) async {
-  try {
-    await launchUrl(Uri.directory(dir));
-  } catch (_) {
-    // Nothing to open it with: the path is still shown to copy.
-  }
+Future<void> _openFolderWithLauncher(String dir) => _launch(Uri.directory(dir));
+
+/// Opens a web page in the browser, otherwise like [openFolder].
+Future<void> Function(Uri link) openLink = _launch;
+
+Future<void> _launch(Uri uri) async {
+  if (!await launchUrl(uri)) throw StateError('nothing opens $uri');
 }
 
 /// "Log: `path`", for the log file the engine wrote for a run. The path is
@@ -707,11 +720,13 @@ class OpenLogFolderButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
+    final dir = logFolderOf(path);
     return TextButton.icon(
       key: const ValueKey('open-log-folder'),
       icon: const Icon(Icons.folder_open, size: 18),
       label: Text(l.openLogFolder),
-      onPressed: () => openFolder(logFolderOf(path)),
+      onPressed: () =>
+          tryOrSay(context, l.openFailed(dir), () => openFolder(dir)),
     );
   }
 }
@@ -798,8 +813,14 @@ class CopyDetailsButton extends StatelessWidget {
       onPressed: () async {
         final text = context.read<AppState>().diagnostics(run);
         final messenger = ScaffoldMessenger.maybeOf(context);
-        await Clipboard.setData(ClipboardData(text: text));
-        messenger?.showSnackBar(SnackBar(content: Text(l.detailsCopied)));
+        var said = l.detailsCopied;
+        try {
+          await Clipboard.setData(ClipboardData(text: text));
+        } catch (_) {
+          // On Windows another program can hold the clipboard.
+          said = l.copyFailed;
+        }
+        messenger?.showSnackBar(SnackBar(content: Text(said)));
       },
     );
   }

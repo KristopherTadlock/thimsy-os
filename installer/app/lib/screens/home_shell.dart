@@ -165,7 +165,8 @@ class _HomeShellState extends State<HomeShell> {
       case SpaceChoice.freeUp:
         s.clearSpaceProblem();
       case SpaceChoice.chooseFolder:
-        final dir = await pickDirectory();
+        if (!mounted) return;
+        final dir = await tryOrSay(context, l.pickerFailed, pickDirectory);
         s.clearSpaceProblem();
         if (dir != null) s.setWorkspace(dir);
       case SpaceChoice.cancel:

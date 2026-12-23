@@ -60,7 +60,11 @@ class _LinuxCardScreenState extends State<LinuxCardScreen> {
   }
 
   Future<void> _pickFolder(void Function(String) set) async {
-    final dir = await pickDirectory();
+    final dir = await tryOrSay(
+      context,
+      AppLocalizations.of(context).pickerFailed,
+      pickDirectory,
+    );
     if (dir != null) set(dir);
   }
 
@@ -228,7 +232,11 @@ class _LinuxCardScreenState extends State<LinuxCardScreen> {
               onPressed: busy
                   ? null
                   : () async {
-                      final path = await pickImageFile(l);
+                      final path = await tryOrSay(
+                        context,
+                        l.pickerFailed,
+                        () => pickImageFile(l),
+                      );
                       if (path != null) s.setCardImage(path);
                     },
               child: Text(l.linuxChooseImage),

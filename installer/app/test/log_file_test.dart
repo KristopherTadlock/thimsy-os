@@ -165,6 +165,18 @@ void main() {
       expect(opened, ['/ws/logs']);
     });
 
+    testWidgets('says so when the folder cannot be opened', (tester) async {
+      stubOpenFolder();
+      openFolder = (dir) async => throw StateError('no file browser');
+      final run = RunState()
+        ..apply(const LogFileEvent('/ws/logs/a.log'))
+        ..apply(failure);
+      await tester.pumpWidget(notice(ErrorNotice(error: failure, run: run)));
+      await tester.tap(key('open-log-folder'));
+      await tester.pumpAndSettle();
+      expect(find.text(en.openFailed('/ws/logs')), findsOneWidget);
+    });
+
     testWidgets('shows no log line or button without a log', (tester) async {
       final opened = stubOpenFolder();
       await tester.pumpWidget(

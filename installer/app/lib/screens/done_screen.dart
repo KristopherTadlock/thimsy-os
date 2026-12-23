@@ -1,6 +1,5 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../l10n/app_localizations.dart';
 import '../state/app_state.dart';
@@ -72,7 +71,8 @@ class DoneScreen extends StatelessWidget {
           Align(
             alignment: AlignmentDirectional.centerStart,
             child: FilledButton.icon(
-              onPressed: () => launchUrl(Uri.directory(job)),
+              onPressed: () =>
+                  tryOrSay(context, l.openFailed(job), () => openFolder(job)),
               icon: const Icon(Icons.folder_open),
               label: Text(l.openJobFolder),
             ),
