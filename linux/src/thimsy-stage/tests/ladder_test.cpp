@@ -49,7 +49,7 @@ TEST(Ladder, ASwitchsNextGameHasItsOwnGrace) {
     Ladder l(LadderConfig(), true, true);
     EXPECT_EQ(l.closeMs(), 6000);
     l.close(0);
-    l.reset(false, 5000);
+    l.reset(false, 5000, false);
     EXPECT_EQ(l.step(), Ladder::Step::Idle);
     l.close(100);
     EXPECT_EQ(l.nextDeadline(), 5100);
@@ -119,4 +119,172 @@ TEST(Ladder, FinishedStopsEveryTimer) {
     EXPECT_EQ(l.nextDeadline(), kNever);
     EXPECT_TRUE(l.onTick(100000).empty());
     EXPECT_TRUE(l.closeNow(100000).empty());
+}
+
+// ---- The clean close (CU-CLOSE58-1; Android's ThimsyCleanClose): Flycast's `close now` ----
+
+namespace {
+
+Ladder cleanLadder() {
+    LadderConfig config;
+    config.graceMs = 5000;   // Flycast's
+    config.clean = true;
+    return Ladder(config, false, true);
+}
+
+// Runs the ladder's ticks to `until`, answering each reading with cpuUsec(now). Returns when the kill
+// came, or -1.
+template <typename Cpu>
+Ms killedAt(Ladder* l, Ms from, Ms until, Cpu cpuUsec) {
+    for (Ms t = from; t <= until; t += 10) {
+        Acts a = l->onTick(t);
+        if (count(a, ActKind::ReadWork) > 0) {
+            Acts more = l->work(t, cpuUsec(t));
+            a.insert(a.end(), more.begin(), more.end());
+        }
+        if (count(a, ActKind::CgroupKill) > 0) return t;
+        EXPECT_EQ(count(a, ActKind::SignalGame), 0) << "asked twice, at " << t;
+    }
+    return -1;
+}
+
+}  // namespace
+
+TEST(LadderClean, CloseNowAsksTheProgramToEndAndDoesNotKillIt) {
+    Ladder l = cleanLadder();
+    Acts a = l.closeNow(1000);
+    EXPECT_EQ(l.step(), Ladder::Step::Clean);
+    EXPECT_TRUE(l.running());
+    EXPECT_EQ(count(a, ActKind::SignalGame, SIGCONT), 1);
+    EXPECT_EQ(count(a, ActKind::SignalGame, SIGTERM), 1);
+    EXPECT_EQ(count(a, ActKind::CgroupKill), 0);
+    EXPECT_EQ(count(a, ActKind::ReadWork), 1);
+}
+
+TEST(LadderClean, OneThatEndsAtOnceIsSweptUpAtOnce) {
+    Ladder l = cleanLadder();
+    l.closeNow(0);
+    Acts a = l.mainExited(80);   // a child it forked, still running, goes with it
+    EXPECT_EQ(l.step(), Ladder::Step::Killed);
+    EXPECT_EQ(count(a, ActKind::CgroupKill), 1);
+    EXPECT_TRUE(l.work(100, 5000000).empty());   // a reading that comes late changes nothing
+}
+
+TEST(LadderClean, OneThatWritesForThreeSecondsIsWaitedFor) {
+    Ladder l = cleanLadder();
+    l.closeNow(0);
+    l.work(0, 500000);
+    EXPECT_EQ(killedAt(&l, 10, 3000, [](Ms t) { return 500000 + t * 300; }), -1);   // 30 % of a core
+    EXPECT_EQ(l.step(), Ladder::Step::Clean);
+    EXPECT_EQ(count(l.mainExited(3010), ActKind::CgroupKill), 1);
+}
+
+TEST(LadderClean, OneThatDoesNothingIsKilledAfterOneAndAHalfSeconds) {
+    Ladder l = cleanLadder();
+    l.closeNow(0);
+    l.work(0, 500000);
+    EXPECT_EQ(killedAt(&l, 10, 7000, [](Ms) { return 500000; }), 1500);
+}
+
+TEST(LadderClean, TheIdleLimitCountsFromItsLastWork) {
+    Ladder l = cleanLadder();
+    l.closeNow(0);
+    l.work(0, 0);
+    EXPECT_EQ(killedAt(&l, 10, 7000, [](Ms t) { return (t < 2000 ? t : 2000) * 1000; }), 3500);
+}
+
+// Less than a clock tick in all is no work, as Android's reading cannot show it.
+TEST(LadderClean, AFewMicrosecondsAreNoWork) {
+    Ladder l = cleanLadder();
+    l.closeNow(0);
+    l.work(0, 0);
+    EXPECT_EQ(killedAt(&l, 10, 7000, [](Ms t) { return t; }), 1500);
+}
+
+// A hung program that spins looks busy: the total limit covers it.
+TEST(LadderClean, OneThatSpinsIsKilledAfterSixSeconds) {
+    Ladder l = cleanLadder();
+    l.closeNow(0);
+    l.work(0, 0);
+    EXPECT_EQ(killedAt(&l, 10, 7000, [](Ms t) { return t * 1000; }), 6000);
+}
+
+TEST(LadderClean, OneWhoseWorkCannotBeReadHasTheTotalLimitAlone) {
+    Ladder l = cleanLadder();
+    l.closeNow(0);
+    l.work(0, -1);
+    EXPECT_EQ(killedAt(&l, 10, 7000, [](Ms) { return -1; }), 6000);
+}
+
+TEST(LadderClean, ASecondCloseNowAndACloseWaitForTheFirst) {
+    Ladder l = cleanLadder();
+    l.closeNow(0);
+    l.work(0, 0);
+    EXPECT_TRUE(l.closeNow(1000).empty());
+    EXPECT_TRUE(l.close(1200).empty());   // a power-off meanwhile
+    EXPECT_EQ(l.step(), Ladder::Step::Clean);
+    EXPECT_EQ(killedAt(&l, 1200, 7000, [](Ms) { return 0; }), 1500);   // counted from the first
+}
+
+TEST(LadderClean, CloseNowDuringACloseCountsItsSigtermAsTheAsking) {
+    Ladder l = cleanLadder();
+    l.close(0);
+    Acts a = l.closeNow(2000);
+    EXPECT_EQ(count(a, ActKind::SignalGame), 0);   // it has its SIGTERM
+    EXPECT_EQ(count(a, ActKind::CgroupKill), 0);
+    EXPECT_EQ(l.step(), Ladder::Step::Clean);
+    l.work(2000, 0);
+    EXPECT_EQ(killedAt(&l, 2010, 9000, [](Ms t) { return t * 1000; }), 6000);   // six seconds from the `close`
+}
+
+TEST(LadderClean, CloseNowSixSecondsIntoACloseIsTheKill) {
+    Ladder l = cleanLadder();
+    l.close(0);
+    l.onTick(5000);
+    EXPECT_EQ(l.step(), Ladder::Step::Term);
+    EXPECT_EQ(count(l.closeNow(6500), ActKind::CgroupKill), 1);
+}
+
+TEST(LadderClean, TheTimeItIsFrozenDoesNotCount) {
+    Ladder l = cleanLadder();
+    l.closeNow(0);
+    l.work(0, 0);
+    l.hold(1000, true);
+    EXPECT_EQ(l.nextDeadline(), kNever);
+    EXPECT_TRUE(l.onTick(60000).empty());
+    EXPECT_TRUE(l.work(60000, 0).empty());
+    l.hold(100000, false);
+    EXPECT_EQ(killedAt(&l, 100000, 110000, [](Ms) { return 0; }), 100500);   // 1 s was gone before it
+}
+
+TEST(Ladder, AFrozenGamesLadderStandsStillToo) {
+    Ladder l(LadderConfig(), false, true);
+    l.close(0);
+    l.hold(1000, true);
+    EXPECT_TRUE(l.onTick(50000).empty());
+    l.hold(50000, false);
+    EXPECT_EQ(l.nextDeadline(), 52000);
+    // Not the wait for the kill, which a frozen game takes too.
+    l.onTick(52000);
+    l.onTick(55000);
+    EXPECT_EQ(l.step(), Ladder::Step::Killed);
+    l.hold(55000, true);
+    EXPECT_EQ(l.nextDeadline(), 65000);
+}
+
+// OA-80: RetroArch's Close Game saves nothing, whatever a definition says.
+TEST(LadderClean, NeverForRetroArch) {
+    LadderConfig config;
+    config.clean = true;
+    Ladder l(config, true, true);
+    EXPECT_FALSE(l.clean());
+    EXPECT_EQ(count(l.closeNow(0), ActKind::CgroupKill), 1);
+}
+
+TEST(LadderClean, ASwitchsNextGameHasItsOwn) {
+    Ladder l = cleanLadder();
+    l.reset(false, 3000, false);
+    EXPECT_EQ(count(l.closeNow(0), ActKind::CgroupKill), 1);
+    l.reset(false, 5000, true);
+    EXPECT_EQ(count(l.closeNow(0), ActKind::SignalGame, SIGTERM), 1);
 }

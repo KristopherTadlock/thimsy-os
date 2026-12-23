@@ -130,7 +130,9 @@ void giveUp(const std::string& /*pkg*/) {
     nanolinux::gamepause::sendStageVerb(nanolinux::gamepause::stagePath(""), "close now");
 }
 
-// SYNC58: no program is waited for yet (CU-SYNC58-6: the clean close is the next change here).
+// The stage waits, not Nano (CU-CLOSE58-1): a program that must end itself is asked by `close now`, and the
+// launch goes on until it has. closeForSwitch's `close keep` joins that close and answers once the game is
+// gone, and at the home there is no home before the launch ends.
 int cleanCloseMs(const std::string& /*pkg*/) { return 0; }
 
 // The package names Nano launches by are Android's; on Linux the stage writes the launch's

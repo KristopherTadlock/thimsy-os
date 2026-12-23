@@ -11,9 +11,12 @@
 //                 ending kills what is left of its cgroup (Ladder.h); the cgroup emptying ends the
 //                 launch: the overlay gets SIGTERM, then SIGKILL after overlayStopMs, and the stage
 //                 exits 0 (1 when the spawn failed, 3 when the game would not die).
-//   closing       `close` runs the ladder, `close now` kills at once (Ladder.h). A close that comes
-//                 before `spawned` waits for it. Both drop the overlay's reasons first, with no
-//                 PAUSE_TOGGLE back, and `close` also thaws a frozen game so it can read QUIT.
+//   closing       `close` runs the ladder, `close now` kills at once (Ladder.h), or asks first and waits
+//                 while the program works where launch.json says close_clean (CU-CLOSE58-1). A close
+//                 that comes before `spawned` waits for it. Both drop the overlay's reasons first,
+//                 with no PAUSE_TOGGLE back, and one that asks also thaws a frozen game so it can read
+//                 QUIT or SIGTERM. A `close keep` during that asking joins it: a launch asked for
+//                 meanwhile waits for the end and then starts.
 //   run state     `pause` and `resume` (menu, clock), and the session's `freeze sleep` and
 //                 `thaw sleep` (RunState.h). The answer to freeze and thaw goes back on the channel.
 //   the overlay   restarted by Respawn.h's rule; when it gives up, sys.thimsy.overlay.path=none, so
@@ -129,6 +132,8 @@ class StageCore {
     const LaunchInfo& launch() const { return setup_.launch; }
     // cgroup.events' frozen value, each time the shell reads it (a park waits for 1).
     Acts cgroupFrozen(Ms now, bool frozen);
+    // The answer to Act ReadWork: the processor time the launch has used (Ladder::work).
+    Acts gameWork(Ms now, int64_t cpuUsec);
     // The overlay's fork: pid > 0, or a failure (pid <= 0).
     Acts overlayStarted(Ms now, int pid);
     Acts overlayExited(Ms now);

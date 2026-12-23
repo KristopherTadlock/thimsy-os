@@ -173,7 +173,8 @@
           "properties": {
             "step": {"enum": ["sigterm", "retroarch_quit", "key"]},
             "key": {"type": "string", "pattern": "^KEY_[A-Z0-9_]+$"},
-            "grace_ms": {"type": "integer", "minimum": 0, "maximum": 60000}
+            "grace_ms": {"type": "integer", "minimum": 0, "maximum": 60000},
+            "clean": {"type": "boolean", "description": "true: the program writes the end of a finished save only as it ends, so Close Game and the force-stop chord, which stop every other program at once, ask it to end (SIGTERM) and wait while it works: until it has done nothing for 1.5 s, 6 s in all. Not with step retroarch_quit. The same programs as Android's kCleanClosePackages (default false)."}
           },
           "description": "The first step of a close that saves. The stage waits grace_ms (default 3000) for it, then sends SIGTERM, and kills what is left 3 s later."
         },

@@ -12,9 +12,10 @@ namespace thimsy {
 namespace stage {
 namespace {
 
-// The launch's own grace (its definition's close.grace_ms, in launch.json) in place of the default.
+// The launch's own grace and clean close (its definition's close, in launch.json) in place of the default.
 LadderConfig ladderFor(LadderConfig config, const LaunchInfo& launch) {
     config.graceMs = launch.closeGraceMs;
+    config.clean = launch.closeClean;
     return config;
 }
 
@@ -38,6 +39,7 @@ const char* toString(ActKind k) {
         case ActKind::Exit: return "exit";
         case ActKind::Reply: return "reply";
         case ActKind::CheckCgroup: return "check-cgroup";
+        case ActKind::ReadWork: return "read-work";
         case ActKind::ServeSock: return "serve-sock";
     }
     return "?";
@@ -346,7 +348,7 @@ Acts StageCore::nextGame(Ms, const LaunchInfo& info, long long bootMs) {
     drawn_ = false;
     path_ = "unknown";
     pathWhy_.clear();
-    ladder_.reset(info.retroarch(), info.closeGraceMs);
+    ladder_.reset(info.retroarch(), info.closeGraceMs, info.closeClean);
     runState_.resetForNext(info.retroarch());
     unplug_.reset(isExternalConnector(info.output));
     Acts out{Act::log("next game: " + info.definition + " (rotation " + std::to_string(info.rotation) + ")")};
@@ -371,6 +373,7 @@ Acts StageCore::close(Ms now) {
             if (parked_) out.push_back(Act::log("a parked launch closes: thawed for its ladder"));
             parked_ = false;   // dropHolds thaws it: QUIT or SIGTERM must reach it
             append(&out, runState_.dropHolds(true));
+            ladder_.hold(now, false);
             append(&out, ladder_.close(now));
             return out;
         }
@@ -393,7 +396,9 @@ Acts StageCore::closeNow(Ms now) {
             Acts out;
             if (parkPending_) append(&out, parkFailed(now, "error the game is closing"));
             parked_ = false;
-            append(&out, runState_.dropHolds(false));   // cgroup.kill kills a frozen cgroup too
+            // cgroup.kill kills a frozen cgroup too; a program that is asked first must run to end itself.
+            append(&out, runState_.dropHolds(ladder_.clean()));
+            ladder_.hold(now, false);
             append(&out, ladder_.closeNow(now));
             return out;
         }
@@ -403,10 +408,17 @@ Acts StageCore::closeNow(Ms now) {
 }
 
 Acts StageCore::closeKeep(Ms now) {
-    // Only a running game with no close already under way can be switched away from.
-    if (state_ != GameState::Running || ladder_.running()) return {};
+    // Only a running game with no close already under way can be switched away from; one that Close Game
+    // asked to end is waited for, and the switch goes on once it has.
+    const bool joins = ladder_.step() == Ladder::Step::Clean;
+    if (state_ != GameState::Running || (ladder_.running() && !joins)) return {};
     keepOverlay_ = true;
+    if (joins) {
+        exitStatus_ = kExitDone;
+        return {Act::log("close keep: the game is ending itself; the next one starts once it has")};
+    }
     Acts out = runState_.dropHolds(true);
+    ladder_.hold(now, false);
     append(&out, ladder_.close(now));
     return out;
 }
@@ -491,7 +503,8 @@ StageCore::Answer StageCore::verb(Ms now, const Verb& v, bool fromChannel) {
             a.acts = runState_.remove(now, v.reason);
             break;
         case VerbKind::Close:
-            if (fromChannel) sessionClose_ = true;   // parity-07: report how it ended
+            // parity-07: report how it ended. Not one Close Game asked for (Clean): it is no save to go on with.
+            if (fromChannel && ladder_.step() != Ladder::Step::Clean) sessionClose_ = true;
             a.acts = close(now);
             break;
         case VerbKind::CloseNow:
@@ -499,7 +512,8 @@ StageCore::Answer StageCore::verb(Ms now, const Verb& v, bool fromChannel) {
             a.acts = closeNow(now);
             break;
         case VerbKind::CloseKeep:
-            if (state_ != GameState::Running || ladder_.running()) {
+            if (state_ != GameState::Running ||
+                (ladder_.running() && ladder_.step() != Ladder::Step::Clean)) {
                 a.reply = "error no game";
                 break;
             }
@@ -621,6 +635,7 @@ StageCore::Answer StageCore::verb(Ms now, const Verb& v, bool fromChannel) {
                 break;
             }
             a.acts = runState_.add(now, kReasonSleep);
+            ladder_.hold(now, true);
             watchdog_.setAsleep(true, now);
             a.acts.push_back(Act::channel("frozen sleep"));
             break;
@@ -630,6 +645,7 @@ StageCore::Answer StageCore::verb(Ms now, const Verb& v, bool fromChannel) {
                 break;
             }
             a.acts = runState_.remove(now, kReasonSleep);
+            ladder_.hold(now, false);
             watchdog_.setAsleep(false, now);
             a.acts.push_back(Act::channel("thawed sleep"));
             break;
@@ -643,6 +659,11 @@ StageCore::Answer StageCore::verb(Ms now, const Verb& v, bool fromChannel) {
 Acts StageCore::cgroupFrozen(Ms now, bool frozen) {
     if (done_ || !parkPending_ || !frozen) return {};
     return parkDone(now);
+}
+
+Acts StageCore::gameWork(Ms now, int64_t cpuUsec) {
+    if (done_ || state_ != GameState::Running) return {};
+    return ladder_.work(now, cpuUsec);
 }
 
 // The freeze took: the overlay hears `ok` and hides; the children are stopped, stage.sock is given

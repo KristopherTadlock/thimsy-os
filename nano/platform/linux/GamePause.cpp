@@ -304,12 +304,14 @@ void LinuxGamePause::abandon(bool) {
 void LinuxGamePause::closeGame(const std::string& package) {
     // Close Game / Close App closes at once (OA-80): the stage's `close now` kills the game's cgroup
     // with no QUIT, Esc or SIGTERM, so it does not save, as nano-144's terminate does. Not the ladder
-    // (`close`), which the other exits keep. The stage drops reason `menu` with the game.
+    // (`close`), which the other exits keep. The stage drops reason `menu` with the game. Flycast alone is
+    // asked to end itself and waited for there (launch.json's close_clean, CU-CLOSE58-1): stopping() has
+    // lifted the gate, so it can.
     if (!send("close now")) {
         ALOGW("game pause: `close now` of %s not sent to the stage", package.c_str());
         return;
     }
-    ALOGI("game pause: the stage kills %s at once (close now)", package.c_str());
+    ALOGI("game pause: the stage closes %s now (close now)", package.c_str());
     std::lock_guard<std::mutex> lock(mu_);
     if (package_ == package) {
         paused_ = false;

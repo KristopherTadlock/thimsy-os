@@ -468,7 +468,7 @@ bool parseEntry(const njson::Value& e, Origin origin, const std::string& defId, 
         out->firstFrameTimeoutS = t;
     }
     if (const njson::Value* c = e.find("close")) {
-        if (!c->isObject() || !onlyKeys(*c, {"step", "key", "grace_ms"}, "close", why)) {
+        if (!c->isObject() || !onlyKeys(*c, {"step", "key", "grace_ms", "clean"}, "close", why)) {
             if (why->empty()) *why = "close is not an object";
             *why = where + *why;
             return false;
@@ -494,6 +494,18 @@ bool parseEntry(const njson::Value& e, Origin origin, const std::string& defId, 
                 return false;
             }
             out->close.graceMs = ms;
+        }
+        if (const njson::Value* v = c->find("clean")) {
+            if (!v->isBool()) {
+                *why = where + "close clean is not true or false";
+                return false;
+            }
+            out->close.clean = v->b;
+        }
+        // RetroArch ends without its save on Close Game (OA-80), so it is never asked there.
+        if (out->close.clean && out->close.step == CloseStep::RetroarchQuit) {
+            *why = where + "close clean is for a program that ends on SIGTERM";
+            return false;
         }
     }
     if (!readString(e, "exit_key", &out->exitKey, why)) return false;

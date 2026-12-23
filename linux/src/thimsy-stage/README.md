@@ -32,7 +32,10 @@ What it does:
   game's process group; 3 s later (launch.json's `close_grace_ms` when it has one: Joey64's 15 s)
   SIGCONT and SIGTERM; 3 s later `cgroup.kill`. `close now`
   (Close Game / Close App, OA-80) writes `cgroup.kill` at once, with no QUIT, key or SIGTERM, so
-  the game does not save. A game that will not die is given up 10 s after the kill (exit 3), and
+  the game does not save. Where launch.json says `close_clean` (Flycast, which writes the end of a
+  save only as it ends) it sends SIGCONT and SIGTERM instead and waits while the launch uses
+  processor time: the kill comes after 1.5 s without any, 6 s in all (CU-CLOSE58-1). The time a
+  game spends frozen counts in none of these waits. A game that will not die is given up 10 s after the kill (exit 3), and
   the session's guard 4 takes over.
 - **Owns the game's run state.** Reasons `menu` and `clock` (from `pause` and `resume`) hold the
   game: the hook's gate does it (the overlay drives the gate), and RetroArch also gets
@@ -97,8 +100,8 @@ root or the stage's own uid. When the session passes an already bound listening 
 | `pause [menu\|clock\|rescue]` | the overlay (`GamePause`); `thimsy-rescue` (`rescue`) | adds the reason (default `menu`) |
 | `resume [menu\|clock\|rescue]` | the overlay; `thimsy-rescue` (`rescue`) | removes it |
 | `close` | the overlay, padd (hold-quit, the `exit` driver) | the ladder |
-| `close now` | the overlay (`GamePause::closeGame`), padd | `cgroup.kill` at once |
-| `close keep` | the overlay (a switch) | the save ladder, keeping the overlay; `error no game` unless Running |
+| `close now` | the overlay (`GamePause::closeGame`), padd, thimsy-rescue | `cgroup.kill` at once; with launch.json's `close_clean` (Flycast, CU-CLOSE58-1) SIGTERM first, then the kill after 1.5 s without work or 6 s in all |
+| `close keep` | the overlay (a switch) | the save ladder, keeping the overlay; `error no game` unless Running; during `close_clean`'s wait it joins that close |
 | `ra <COMMAND>` | padd's router | one RetroArch command on its stdin (RetroArch games only) |
 | `heartbeat`, `heartbeat off` | the overlay | the watchdog |
 | `overlay-reset` | padd (the 10 s hold), `thimsy-rescue` | as the watchdog firing |

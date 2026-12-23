@@ -764,4 +764,13 @@ What GitHub Actions showed is in DECISIONS.md CU-TURN-10. vkms has no AFBC, no V
 - [ ] 1. Quick Menu > Bluetooth with two paired controllers, one of them off: both have a row, the connected one first and marked. Disconnect it: its row stays. Two pads of one model show the end of their address.
 - [ ] 2. Connect with the controller off: the "did not connect" page comes. Go Back during it and connect the other one: the first does not end the second's page.
 - [ ] 3. Pair Device in the Thimsy, DSi and Minima menu styles: a long name and its type side by side, not over each other.
-- [ ] 4. Clean close, Connect's wait and controller timing: with the changes that write them (CU-SYNC58-6).
+- [ ] 4. Connect's wait and controller timing: with the changes that write them (CU-SYNC58-6).
+
+### The clean close (CU-CLOSE58): tested in CI, device checks owed
+
+- [ ] 1. A Dreamcast game: save on the memory card, and as soon as the game says it is done Quick Menu > Close Game. Start it again: the save is there and loads. Ten times. The stage's log says "it writes the end of a save as it ends" and no "asked to end, and it does nothing".
+- [ ] 2. The same with the force-stop chord, with the CPU Quick Menu (System Settings > CPU Quick Menu), with another game started from the Quick Menu, and with Power Off and Restart from the Quick Menu.
+- [ ] 3. How long the screen stays dark from Close Game to Nano's home with Flycast, and with PPSSPP for comparison (CU-CLOSE58-5).
+- [ ] 4. Save, Close Game, and press the power button at once: after the wake the home comes and the save is whole.
+- [ ] 5. Flycast parked by Keep Running (where the image has it): start another Dreamcast game, and once power off: the parked game's save is whole.
+- [ ] 6. `cat /sys/fs/cgroup/thimsy/launch-*/game/cpu.stat` during a game, as `nano`: it has a `usage_usec` line.

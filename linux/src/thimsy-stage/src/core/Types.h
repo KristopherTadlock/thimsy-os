@@ -42,6 +42,8 @@ enum class ActKind {
     // Keep Running (parity item 19, the park):
     Reply,          // text: the deferred answer to the stage.sock connection that asked `park`
     CheckCgroup,    // read the game cgroup's cgroup.events again (the freeze's progress)
+    // The clean close (CU-CLOSE58-1):
+    ReadWork,       // read the processor time the launch has used, for Ladder::work
     ServeSock,      // num: 1 serve stage.sock (bind it again), 0 stop serving it (a parked launch)
 };
 
@@ -73,6 +75,7 @@ struct Act {
     static Act exit(int status) { return Act{ActKind::Exit, status, {}, {}}; }
     static Act reply(std::string text) { return Act{ActKind::Reply, 0, std::move(text), {}}; }
     static Act checkCgroup() { return Act{ActKind::CheckCgroup, 0, {}, {}}; }
+    static Act readWork() { return Act{ActKind::ReadWork, 0, {}, {}}; }
     static Act serveSock(bool on) { return Act{ActKind::ServeSock, on ? 1 : 0, {}, {}}; }
 };
 

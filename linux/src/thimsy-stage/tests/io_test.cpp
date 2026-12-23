@@ -89,6 +89,27 @@ TEST(Cgroup, FreezeAndKillWriteTheirFiles) {
     EXPECT_FALSE(frozen);
 }
 
+TEST(Cgroup, TheLaunchsProcessorTimeIsReadFromCpuStat) {
+    EXPECT_EQ(parseCpuStat("usage_usec 1234567\nuser_usec 1000000\nsystem_usec 234567\n"), 1234567);
+    EXPECT_EQ(parseCpuStat("user_usec 5\nusage_usec 9\n"), 9);
+    EXPECT_EQ(parseCpuStat("user_usec 5\n"), -1);
+    EXPECT_EQ(parseCpuStat(""), -1);
+    const std::string dir = fakeCgroup();
+    Cgroup cg(dir);
+    EXPECT_EQ(cg.cpuUsec(), -1);   // no cpu.stat: the main process's own time is read instead
+    put(dir + "/cpu.stat", "usage_usec 42\nuser_usec 40\nsystem_usec 2\n");
+    EXPECT_EQ(cg.cpuUsec(), 42);
+}
+
+TEST(Proc, AProcesssProcessorTimeIsReadFromItsStat) {
+    // utime 7 and stime 3 are fields 14 and 15; the name may hold spaces and brackets.
+    EXPECT_EQ(parseStatTicks("12 (a (b) c) S 1 12 12 0 -1 4194304 100 0 0 0 7 3 0 0 20 0 1 0 5\n"), 10);
+    EXPECT_EQ(parseStatTicks("12 (flycast) S 1 12"), -1);
+    EXPECT_EQ(parseStatTicks(""), -1);
+    EXPECT_GE(processCpuUsec(getpid()), 0);
+    EXPECT_EQ(processCpuUsec(0), -1);
+}
+
 TEST(Cgroup, AMissingCgroupIsNotPresentAndItsWritesFail) {
     Cgroup cg(testing::TempDir() + "/no-such-cgroup");
     EXPECT_FALSE(cg.present());
