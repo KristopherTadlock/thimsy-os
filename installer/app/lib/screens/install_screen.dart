@@ -71,10 +71,14 @@ class InstallScreen extends StatelessWidget {
                 )
               : null,
         ),
-        // The device never entered download mode, or wasn't the only one
-        // there: the steps again, then Run again (the same confirmed
-        // install).
-        if (code == 'device_not_found' || code == 'more_than_one_device') ...[
+        // The device never entered download mode, wasn't the only one there,
+        // or was written wrong: the steps again, then Run again (the same
+        // confirmed install).
+        if (const {
+          'device_not_found',
+          'more_than_one_device',
+          'install_not_verified',
+        }.contains(code)) ...[
           const SizedBox(height: 12),
           Text(
             l.downloadModeAgain,
@@ -89,9 +93,24 @@ class InstallScreen extends StatelessWidget {
             key: const ValueKey('install-complete'),
             icon: Icons.check_circle,
             title: s.flashRunDry ? l.dryRunComplete : l.installWritten,
-            body: s.flashRunDry ? l.dryRunCompleteBody : l.installWrittenBody,
+            body: s.flashRunDry
+                ? l.dryRunCompleteBody
+                : run.result?.data['restarted'] == false
+                ? l.installRestartBody
+                : l.installWrittenBody,
             color: Colors.green,
           ),
+        if (run.ok &&
+            !s.flashRunDry &&
+            run.result?.data['verified'] == false) ...[
+          const SizedBox(height: 12),
+          Notice(
+            key: const ValueKey('install-unchecked'),
+            icon: Icons.warning_amber_outlined,
+            title: l.installUncheckedTitle,
+            body: l.installUncheckedBody,
+          ),
+        ],
         const SizedBox(height: 12),
         Row(
           children: [

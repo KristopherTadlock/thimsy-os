@@ -330,6 +330,52 @@ void main() {
     expect(key('install-complete'), findsOneWidget);
   });
 
+  testWidgets('a partition that reads back wrong: says which and to keep the '
+      'device connected, with the steps and Run again', (tester) async {
+    final engine = FakeEngine(step: Duration.zero)
+      ..flashErrors.add(
+        const ErrorEvent(
+          code: 'install_not_verified',
+          message: "everything was written, but boot_a doesn't read back",
+          hint:
+              "boot_a didn't read back as it was written. Keep the device "
+              "connected, and don't unplug or restart it yet.",
+        ),
+      );
+    await start(tester, engine);
+    await toReview(tester);
+    await install(tester);
+    expect(find.text(en.errTitleInstallNotVerified), findsOneWidget);
+    expect(find.textContaining("boot_a didn't read back"), findsOneWidget);
+    expect(key('download-mode-again'), findsOneWidget);
+    expect(key('install-complete'), findsNothing);
+    expect(key('run-again'), findsOneWidget);
+  });
+
+  testWidgets('an install that ends without a restart or a full check says '
+      'so', (tester) async {
+    final engine = FakeEngine(step: Duration.zero);
+    await start(tester, engine);
+    await toReview(tester);
+    engine
+      ..flashRestarts = false
+      ..flashVerified = false;
+    await install(tester);
+    expect(key('install-complete'), findsOneWidget);
+    expect(find.text(en.installRestartBody), findsOneWidget);
+    expect(find.text(en.installWrittenBody), findsNothing);
+    expect(key('install-unchecked'), findsOneWidget);
+    expect(find.text(en.installUncheckedBody), findsOneWidget);
+  });
+
+  testWidgets('an install that ends well says nothing more', (tester) async {
+    await start(tester, FakeEngine(step: Duration.zero));
+    await toReview(tester);
+    await install(tester);
+    expect(find.text(en.installWrittenBody), findsOneWidget);
+    expect(key('install-unchecked'), findsNothing);
+  });
+
   group('C-5 device access on Linux', () {
     testWidgets('Linux: "Allow access to the device" installs the rule', (
       tester,

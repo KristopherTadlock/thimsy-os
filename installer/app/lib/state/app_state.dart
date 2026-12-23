@@ -435,7 +435,7 @@ class AppState extends ChangeNotifier {
   /// device is connected and being installed. Before them
   /// (checks, preparing, waiting for the device) nothing has been written,
   /// so stopping needs no confirmation.
-  static const _writingStages = {'flash', 'reboot'};
+  static const _writingStages = {'flash', 'verify', 'reboot'};
 
   // ------------------------------------------------------------ linux card
   /// The preseed profile chosen for a Linux device: one of its

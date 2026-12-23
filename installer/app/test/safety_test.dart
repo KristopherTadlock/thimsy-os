@@ -889,6 +889,7 @@ void main() {
         // nothing written yet.
         ('wait_device', false),
         ('flash', true),
+        ('verify', true),
         ('reboot', true),
       ]) {
         run.add(StageEvent(stage, stage));
