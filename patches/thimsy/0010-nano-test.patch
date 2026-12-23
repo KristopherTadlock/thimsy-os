@@ -13441,6 +13441,115 @@ index 00000000000..2886c61534a
 +    EXPECT_FALSE(startsNumber("-inf"));
 +    EXPECT_FALSE(startsNumber(""));
 +}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoWaveRules_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoWaveRules_test.cpp
+new file mode 100644
+index 00000000000..b959d346ae5
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoWaveRules_test.cpp
+@@ -0,0 +1,103 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The XMB wave's rules without GL: a file is refused before it is read out of bounds, a failed load is
++// not tried on every frame, and the frozen picture is built again exactly when something it shows changed.
++
++#include <gtest/gtest.h>
++
++#include <vector>
++
++#include "NanoWaveRules.h"
++
++using namespace android::waverules;
++
++namespace {
++
++std::vector<uint8_t> seqHeader(uint32_t frames, uint32_t grid = 128, uint32_t stride = 3, const char* magic = "WSQ2") {
++    std::vector<uint8_t> raw(kSeqHeader, 0);
++    memcpy(raw.data(), magic, 4);
++    memcpy(raw.data() + 4, &frames, 4);
++    memcpy(raw.data() + 8, &grid, 4);
++    memcpy(raw.data() + 12, &stride, 4);
++    return raw;
++}
++
++}  // namespace
++
++TEST(WaveRules, TheShippedFilesAreTaken) {
++    EXPECT_TRUE(geoOk(nullptr, 589824));                         // 128 x 128 x 9 floats
++    EXPECT_TRUE(seqOk(seqHeader(85).data(), 8355864));           // 24 bytes and 85 keyframes
++}
++
++TEST(WaveRules, ShortOrForeignFilesAreRefused) {
++    EXPECT_FALSE(geoOk(nullptr, 589823));
++    EXPECT_FALSE(seqOk(seqHeader(85).data(), 8355863));          // cut off by one byte
++    EXPECT_FALSE(seqOk(seqHeader(85).data(), 23));               // not even the header
++    EXPECT_FALSE(seqOk(seqHeader(85, 128, 3, "WSQ1").data(), 8355864));
++    EXPECT_FALSE(seqOk(seqHeader(85, 64).data(), 8355864));
++    EXPECT_FALSE(seqOk(seqHeader(85, 128, 4).data(), 8355864));
++}
++
++TEST(WaveRules, TheFrameCountIsBounded) {
++    EXPECT_FALSE(seqOk(seqHeader(0).data(), kMaxFileBytes));     // the average divides by it
++    EXPECT_TRUE(seqOk(seqHeader(256).data(), kMaxFileBytes));
++    EXPECT_FALSE(seqOk(seqHeader(257).data(), (size_t)1 << 30));
++    EXPECT_FALSE(seqOk(seqHeader(0xffffffffu).data(), (size_t)1 << 30));
++}
++
++TEST(WaveRules, AFailedLoadWaitsLongerEachTime) {
++    Retry r;
++    EXPECT_TRUE(r.due(0));                                       // nothing failed yet
++    int64_t now = 1000;
++    for (int64_t wait : {2000, 4000, 8000, 16000, 32000, 60000, 60000}) {
++        r.failed(now);
++        EXPECT_EQ(wait, r.waitMs());
++        EXPECT_FALSE(r.due(now + wait - 1));
++        EXPECT_TRUE(r.due(now + wait));
++        now += wait;
++    }
++    r.failed(now);
++    r.reset();                                                   // the overlay comes back from its park
++    EXPECT_TRUE(r.due(now));
++    r.failed(now);
++    EXPECT_EQ(2000, r.waitMs());
++}
++
++TEST(WaveRules, TheFrozenPictureStaysWhileNothingItShowsChanges) {
++    const Scene built{3, 11, lightStep(0.5f)};
++    EXPECT_TRUE(sceneCurrent(built, built, false, 0.0f, 0.0f));
++    EXPECT_TRUE(sceneCurrent(built, {3, 11, lightStep(0.51f)}, false, 0.0f, 0.0f));   // within a step of dusk
++    EXPECT_TRUE(sceneCurrent(built, built, false, 1.0f, 1.0f));                       // the music wave, arrived
++}
++
++TEST(WaveRules, TheFrozenPictureIsBuiltAgainForWhatItShows) {
++    const Scene built{3, 11, lightStep(0.5f)};
++    EXPECT_FALSE(sceneCurrent(built, {4, 11, built.light}, false, 0.0f, 0.0f));       // a colour or a size
++    EXPECT_FALSE(sceneCurrent(built, {3, 0, built.light}, false, 0.0f, 0.0f));        // a new month
++    EXPECT_FALSE(sceneCurrent(built, {3, 11, lightStep(0.53f)}, false, 0.0f, 0.0f));  // dusk went on
++    EXPECT_FALSE(sceneCurrent(built, built, true, 0.0f, 0.0f));                       // a colour on its way
++    EXPECT_FALSE(sceneCurrent(built, built, false, 1.0f, 0.0f));                      // the player just closed
++    EXPECT_FALSE(sceneCurrent(built, built, false, 0.25f, 0.0f));                     // its wave still leaving
++    EXPECT_FALSE(sceneCurrent(Scene(), built, false, 0.0f, 0.0f));                    // nothing built yet
++}
++
++TEST(WaveRules, ASecondScreenShowsTheMiddleOfAWiderPicture) {
++    EXPECT_EQ(1.0f, shownWidth(1.0f, 1.0f));
++    EXPECT_EQ(1.0f, shownWidth(0.75f, 0.75f));
++    EXPECT_EQ(0.5625f, shownWidth(0.5625f, 1.0f));               // a square panel beside a 16:9 monitor
++    EXPECT_EQ(1.0f, shownWidth(1.0f, 0.5625f));                  // wider than the picture: all of it
++}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoWifiResult_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoWifiResult_test.cpp
 new file mode 100644
 index 00000000000..29df4a65b65

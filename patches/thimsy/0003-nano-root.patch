@@ -26670,21 +26670,571 @@ index afbd4bb49c5..243e81a7f88 100644
      if (token != mLastOrientToken) {
          mLastOrientToken = token;
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Bg.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Bg.cpp
-index b44202e3509..2f6a6eda884 100644
+index b44202e3509..f3860ea94cb 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Bg.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Bg.cpp
-@@ -892,10 +892,6 @@ void freeWaveSeq() {
- }
- void invalidateScrimWave() { sScrimEpoch++; }
+@@ -15,14 +15,14 @@
+  */
  
+ // GammaOS Nano PS3 XMB background (see NanoMenuPS3Bg.h). 1:1 port of the source
+-// web app's steady drawBGWebGL pipeline. Only the active steady-state branches
+-// are ported; the boot / theme-HSV / month-base / in-gradient-silk branches are
+-// inactive in the shipped steady look (the captured mesh is enabled, so
+-// uWaveFade==0 and uHSVStrength==0) and are intentionally not carried over.
++// web app's steady drawBGWebGL pipeline: the month-base gradient with the theme
++// colour, and the captured mesh. The boot and in-gradient-silk branches are not
++// carried over.
+ 
+ #include "NanoMenuPS3Bg.h"
+ #include "NanoMenuPS3.h"
+ #include "NanoMenuPS3Particles.h"
++#include "NanoWaveRules.h"
+ #include <android-base/properties.h>   // defer heavy home assets during the SetupWizard
+ 
+ #include <math.h>
+@@ -30,15 +30,12 @@
+ #include <stdlib.h>
+ #include <string.h>
+ #include <time.h>
++#include <chrono>
+ #include <vector>
+ 
+ #include <GLES2/gl2.h>
+ #include <GLES2/gl2ext.h>
+ #include <EGL/egl.h>
+-#include <png.h>
+-#if defined(__aarch64__)
+-#include <arm_neon.h>
+-#endif
+ 
+ #define LOG_TAG "GammaOSNano"
+ #include <utils/Log.h>
+@@ -46,14 +43,20 @@
+ namespace android {
+ namespace ps3bg {
+ 
+-static const int WAVE_N  = 128;
++static const int WAVE_N  = (int)waverules::kGrid;   // 128
+ static const int WAVE_NV = WAVE_N * WAVE_N;     // 16384
+ 
+ // ---------------------------------------------------------------------------
+ // state
+ // ---------------------------------------------------------------------------
+-static bool   sTriedInit = false;
+ static bool   sReady     = false;
++static waverules::Retry sLoadRetry;   // shaders and wave files
++static waverules::Retry sFboRetry;    // the gradient and work textures
++
++static int64_t nowMs() {
++    return std::chrono::duration_cast<std::chrono::milliseconds>(
++        std::chrono::steady_clock::now().time_since_epoch()).count();
++}
+ 
+ // programs + locations
+ static GLuint sBgProg = 0, sWaveProg = 0, sBlitProg = 0, sCompProg = 0;
+@@ -109,6 +112,11 @@ static float sDayNightTgt = -1.0f;   // <0 = auto (follow the clock); 0..1 = for
+ static float sDayNightCur = 0.0f;    // animated effective blend used downstream
+ static bool  sThemeFadeInit = false; // first frame snaps (no fade-from-zero)
+ static bool  sThemeFadingNow = false; // a colour/day-night cross-fade is in flight
++// The frame gate (see newFrame): the app frame, the one the work texture was built in, and the one
++// that last moved the cross-fade.
++static uint32_t sFrameSerial = 0;
++static uint32_t sBuiltSerial = ~0u;
++static uint32_t sFadeSerial = 0;
+ // Background == Classic removes the glitter particle field (Theme Settings).
+ static bool  sParticlesEnabled = true;
+ // XMB Wave on/off (Theme Settings). When off, the cloth wave (and its glitter) are skipped so only the
+@@ -213,18 +221,18 @@ static int    sHalfW = 0, sHalfH = 0;
+ // per-frame wave cost (CPU animate + vertex + gradient blit + fragment). Only the
+ // overlay process enables it (setScrimWaveFreeze); the home XMB and any composited
+ // (visible) wave always render live. sScrimEpoch bumps on every change to the
+-// wave's STATIC inputs (theme, day/night, gradient, resize, a fresh overlay show);
+-// render() re-renders the frozen wave once whenever the epoch advances or a
+-// theme/day-night cross-fade is still settling.
++// wave's STATIC inputs (theme, day/night, resize, wave settings); render() re-renders
++// the frozen wave whenever waverules::sceneCurrent says it no longer shows them.
+ static bool sScrimFreeze = false;
+ static int  sScrimEpoch = 1;       // bumped on any static-input change
+-static int  sScrimLastEpoch = 0;   // epoch of the last rendered offscreen wave
++static int  sScrimLastEpoch = 0;   // epoch of the last built work texture
+ static int    sFbW = 0, sFbH = 0;
+ // Wave Half Resolution (Theme Settings): when on, the work texture (the composited wave background AND
+ // the glass-icon refraction source) is built at half the frame size and upscaled for free by the
+ // composite's GL_LINEAR. sWorkW/sWorkH = the actual work-texture pixel size (== fw/fh, or half of it).
+ static bool   sWaveHalfEnabled = false;
+ static int    sWorkW = 0, sWorkH = 0;
++static float  sWorkFit = 1.0f;     // LAYOUT_FIT the work texture was built with
+ static bool   sGradDirty = true;
+ static int    sGradMonth = -1;
+ static float  sGradBlendQ = -1.0f;
+@@ -248,6 +256,7 @@ static float  sBgLumaEst = 0.5f;
+ 
+ // quad VBO (fullscreen, pos.xy + uv)
+ static GLuint sQuadVBO = 0;
++static GLuint sCompQuadVBO = 0;   // the composite's quad (render)
+ 
+ // ---------------------------------------------------------------------------
+ // shaders
+@@ -469,44 +478,49 @@ static GLuint linkProgram(const char* vsSrc, const char* fsSrc) {
+     return p;
+ }
+ 
+-// f16 -> f32 (matches index.html f16tof32).
++// f16 -> f32 (index.html f16tof32). Infinity and not-a-number, which only a damaged file holds, are 0.
+ static inline float f16tof32(uint16_t h) {
+     uint32_t s = (h & 0x8000u) >> 15;
+     uint32_t e = (h & 0x7c00u) >> 10;
+     uint32_t f = h & 0x03ffu;
+     float sign = s ? -1.0f : 1.0f;
+     if (e == 0)  return sign * powf(2.0f, -14.0f) * ((float)f / 1024.0f);
+-    if (e == 31) return f ? NAN : sign * INFINITY;
++    if (e == 31) return 0.0f;
+     return sign * powf(2.0f, (float)e - 15.0f) * (1.0f + (float)f / 1024.0f);
+ }
+ 
+-// Resolve an asset path: prefer the dev push dir, fall back to the shipped one.
+-static bool resolveAsset(const char* sub, const char* file, char* out, size_t n) {
+-    snprintf(out, n, "/data/system/nano_xmb/%s/%s", sub, file);
+-    FILE* f = fopen(out, "rb");
+-    if (f) { fclose(f); return true; }
+-    snprintf(out, n, "/system/etc/nano_xmb/%s/%s", sub, file);
+-    f = fopen(out, "rb");
+-    if (f) { fclose(f); return true; }
+-    return false;
++// Read a file of nano_xmb/wave into a heap buffer: the dev push dir's when there is a good one, else
++// the shipped one. Caller frees with free().
++static uint8_t* readAsset(const char* file, bool (*good)(const uint8_t*, size_t)) {
++    static const char* const kRoots[] = {"/data/system/nano_xmb", "/system/etc/nano_xmb"};
++    for (const char* root : kRoots) {
++        char path[256];
++        snprintf(path, sizeof(path), "%s/wave/%s", root, file);
++        FILE* f = fopen(path, "rb");
++        if (!f) continue;
++        fseek(f, 0, SEEK_END);
++        const long sz = ftell(f);
++        fseek(f, 0, SEEK_SET);
++        uint8_t* buf = (sz > 0 && (size_t)sz <= waverules::kMaxFileBytes) ? (uint8_t*)malloc((size_t)sz) : nullptr;
++        const bool ok = buf && fread(buf, 1, (size_t)sz, f) == (size_t)sz && good(buf, (size_t)sz);
++        fclose(f);
++        if (ok) return buf;
++        free(buf);
++        ALOGE("ps3bg: %s cannot be used (%ld bytes)", path, sz);
++    }
++    ALOGE("ps3bg: no usable %s", file);
++    return nullptr;
+ }
+ 
+-// Read a whole asset file into a heap buffer. Caller frees with free().
+-static uint8_t* readAsset(const char* sub, const char* file, long* sizeOut) {
+-    char path[256];
+-    if (!resolveAsset(sub, file, path, sizeof(path))) return nullptr;
+-    FILE* f = fopen(path, "rb");
+-    if (!f) return nullptr;
+-    fseek(f, 0, SEEK_END);
+-    long sz = ftell(f);
+-    fseek(f, 0, SEEK_SET);
+-    if (sz <= 0) { fclose(f); return nullptr; }
+-    uint8_t* buf = (uint8_t*)malloc((size_t)sz);
+-    if (!buf) { fclose(f); return nullptr; }
+-    if (fread(buf, 1, (size_t)sz, f) != (size_t)sz) { free(buf); fclose(f); return nullptr; }
+-    fclose(f);
+-    if (sizeOut) *sizeOut = sz;
+-    return buf;
++// A big buffer upload is checked: without the memory for it the wave would draw from an empty buffer.
++static void clearGlErrors() {
++    for (int i = 0; i < 16 && glGetError() != GL_NO_ERROR; i++) {}
++}
++static bool uploaded(const char* what) {
++    const GLenum err = glGetError();
++    if (err == GL_NO_ERROR) return true;
++    ALOGE("ps3bg: %s upload failed (0x%x)", what, err);
++    return false;
+ }
+ 
+ // 3x3 separable box blur over a 128x128 field (clamped), matching the JS
+@@ -530,10 +544,8 @@ static void blur1D(const float* src, float* dst, bool horiz) {
+ // wave geometry / sequence load
+ // ---------------------------------------------------------------------------
+ static void loadWaveGeo() {
+-    long sz = 0;
+-    uint8_t* raw = readAsset("wave", "wave_geo.bin", &sz);
+-    if (!raw) { ALOGE("ps3bg: wave_geo.bin missing"); return; }
+-    if (sz < (long)(WAVE_NV * 9 * sizeof(float))) { free(raw); ALOGE("ps3bg: wave_geo.bin short"); return; }
++    uint8_t* raw = readAsset("wave_geo.bin", waverules::geoOk);
++    if (!raw) return;
+     const float* data = (const float*)raw;   // 16384 * 9 (clip4, normal3, uv2), no header
+ 
+     // The wave's per-vertex clip position now comes entirely from the keyframe
+@@ -559,6 +571,7 @@ static void loadWaveGeo() {
+     }
+     free(raw);
+ 
++    clearGlErrors();
+     glGenBuffers(1, &sWaveAttrVBO);
+     glBindBuffer(GL_ARRAY_BUFFER, sWaveAttrVBO);
+     glBufferData(GL_ARRAY_BUFFER, attr.size() * sizeof(float), attr.data(), GL_STATIC_DRAW);
+@@ -582,30 +595,28 @@ static void loadWaveGeo() {
+     sWaveIndexCount = (int)idx.size();
+     glBindBuffer(GL_ARRAY_BUFFER, 0);
+     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
++    if (!uploaded("wave_geo")) {
++        glDeleteBuffers(1, &sWaveAttrVBO); sWaveAttrVBO = 0;
++        glDeleteBuffers(1, &sWaveIBO); sWaveIBO = 0;
++        return;
++    }
+     sWaveGeoReady = true;
+     ALOGI("ps3bg: wave_geo loaded (%d verts, %d indices)", WAVE_NV, sWaveIndexCount);
+ }
+ 
+ static void loadWaveSeq() {
+-    long sz = 0;
+-    uint8_t* raw = readAsset("wave", "wave_seq2.bin", &sz);
+-    if (!raw) { ALOGE("ps3bg: wave_seq2.bin missing"); return; }
+-    if (sz < 24 || memcmp(raw, "WSQ2", 4) != 0) { free(raw); ALOGE("ps3bg: wave_seq2 bad magic"); return; }
+-    uint32_t frameCount, gridN, vstride;
++    // seqOk checked the length against the header: a truncated or corrupt file (e.g. an
++    // interrupted flash) would otherwise overread the heap at boot, since the wave loads on
++    // startup. frameCount is 1 to kSeqMaxFrames.
++    uint8_t* raw = readAsset("wave_seq2.bin", waverules::seqOk);
++    if (!raw) return;
++    uint32_t frameCount;
+     memcpy(&frameCount, raw + 4, 4);
+-    memcpy(&gridN, raw + 8, 4);
+-    memcpy(&vstride, raw + 12, 4);
+     float zwRatio;
+     memcpy(&zwRatio, raw + 20, 4);
+-    const int NV = (int)(gridN * gridN);
+-    if (NV != WAVE_NV || vstride != 3) { free(raw); ALOGE("ps3bg: wave_seq2 unexpected layout"); return; }
+-    // Validate the payload length against the header BEFORE indexing it: a truncated
+-    // or corrupt file (e.g. an interrupted flash) would otherwise overread the heap and
+-    // SIGSEGV at boot, since the wave loads on startup. frameCount==0 also guards the
+-    // meanY divide below. Mirrors the size check loadWaveGeo already does.
+-    size_t need = 24 + (size_t)frameCount * (size_t)NV * (size_t)vstride * sizeof(uint16_t);
+-    if (frameCount == 0 || (size_t)sz < need) { free(raw); ALOGE("ps3bg: wave_seq2 truncated/corrupt"); return; }
+-    const uint16_t* u16 = (const uint16_t*)(raw + 24);
++    const int NV = WAVE_NV;
++    const uint32_t vstride = waverules::kSeqStride;
++    const uint16_t* u16 = (const uint16_t*)(raw + waverules::kSeqHeader);
+ 
+     sSeqFrames.clear();
+     sSeqFrames.resize(frameCount);
+@@ -652,8 +663,9 @@ static void loadWaveSeq() {
+                 if (w <= 1e-4f) continue;
+                 float xr = sSeqFrames[f][i * 4 + 0] / w;
+                 float yr = sSeqFrames[f][i * 4 + 1] / w;
+-                int b = (int)((xr - kWaveLutXMin) / span * (float)NC);
+-                if (b < 0 || b >= NC) continue;
++                const float bin = (xr - kWaveLutXMin) / span * (float)NC;
++                if (bin <= -1.0f || bin >= (float)NC) continue;   // before the cast: a tiny w goes past int
++                const int b = (int)bin;
+                 row[b] += yr; cnt[b]++;
+             }
+             for (int b = 0; b < NC; b++) if (cnt[b] > 0) row[b] /= (float)cnt[b];
+@@ -676,6 +688,7 @@ static void loadWaveSeq() {
+     // the Catmull-Rom interpolation, so this replaces the per-frame CPU interp +
+     // dynamic VBO re-upload. Keyframe f occupies [f*NV*4 .. (f+1)*NV*4) floats.
+     // Then drop the CPU copies (the GPU owns them) - saves ~21MB resident.
++    clearGlErrors();
+     glGenBuffers(1, &sWaveSeqVBO);
+     glBindBuffer(GL_ARRAY_BUFFER, sWaveSeqVBO);
+     const GLsizeiptr frameBytes = (GLsizeiptr)NV * 4 * (GLsizeiptr)sizeof(float);
+@@ -684,6 +697,10 @@ static void loadWaveSeq() {
+         glBufferSubData(GL_ARRAY_BUFFER, (GLintptr)f * frameBytes, frameBytes, sSeqFrames[f].data());
+     glBindBuffer(GL_ARRAY_BUFFER, 0);
+     std::vector<std::vector<float>>().swap(sSeqFrames);
++    if (!uploaded("wave_seq2")) {
++        glDeleteBuffers(1, &sWaveSeqVBO); sWaveSeqVBO = 0;
++        return;
++    }
+ 
+     sSeqCount = (int)frameCount;
+     sSeqReady = true;
+@@ -747,6 +764,15 @@ static bool ensureFbo(GLuint* fbo, GLuint* tex, int w, int h, int samples = 1) {
+     return glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+ }
+ 
++static void dropFrameFbos() {
++    const GLuint texs[] = {sGradTex, sWorkTex};
++    glDeleteTextures(2, texs);
++    const GLuint fbos[] = {sGradFbo, sWorkFbo};
++    glDeleteFramebuffers(2, fbos);
++    sGradFbo = sWorkFbo = sGradTex = sWorkTex = 0;
++    sFbW = sFbH = sWorkW = sWorkH = 0;
++}
++
+ // PowerVR Rogue is a TBDR: at the start of a render pass it LOADs the bound
+ // render target's existing contents into on-chip tile memory unless told they
+ // are undefined. The wave build pass binds sWorkFbo and immediately overwrites
+@@ -798,20 +824,24 @@ static void drawFullQuad(GLint posLoc, GLint uvLoc) {
+ // init / shutdown
+ // ---------------------------------------------------------------------------
+ bool init() {
+-    if (sReady) return true;
++    // Ready, but without its textures (no memory for them): not drawn until they are due again.
++    if (sReady) return sWorkTex != 0 || sFboRetry.due(nowMs());
+     // Defer the heavy home GL assets (wave geometry + the 85-keyframe wave sequence ~21MB of GPU
+     // memory + shaders) while the first-boot SetupWizard runs. The wizard only draws text/globe, and
+     // on a 1GB device carrying 21MB+ of GPU memory through the extract+dexopt storm worsens the swap
+     // thrash that slows setup. sReady stays false, so callers fall back cleanly; the assets load
+     // lazily on the first home frame once setup finishes (sys.gammaos.nano.setup_active clears).
+     if (android::base::GetBoolProperty("sys.gammaos.nano.setup_active", false)) return false;
+-    if (!sTriedInit) {
+-        sTriedInit = true;
+-        sBgProg   = linkProgram(VS_FULL, FS_BG);
+-        sWaveProg = linkProgram(VS_WAVECAP, FS_WAVECAP);
+-        sBlitProg = linkProgram(VS_FULL, FS_BLIT);
+-        sBlitAProg = linkProgram(VS_FULL, FS_BLITA);   // alpha-preserving (half-res clock overlay)
+-        sCompProg = linkProgram(VS_COMP, FS_COMP);
++    if (!sLoadRetry.due(nowMs())) return false;
++    auto shaders = [] { return sBgProg && sWaveProg && sBlitProg && sCompProg; };
++    if (!shaders()) {
++        if (!sBgProg)   sBgProg   = linkProgram(VS_FULL, FS_BG);
++        if (!sWaveProg) sWaveProg = linkProgram(VS_WAVECAP, FS_WAVECAP);
++        if (!sBlitProg) sBlitProg = linkProgram(VS_FULL, FS_BLIT);
++        // Alpha-preserving (half-res clock overlay). Not needed to be ready: without it the clock
++        // draws at full resolution (beginHalfRes).
++        if (!sBlitAProg) sBlitAProg = linkProgram(VS_FULL, FS_BLITA);
++        if (!sCompProg) sCompProg = linkProgram(VS_COMP, FS_COMP);
+         if (sBgProg) {
+             sBgPos = glGetAttribLocation(sBgProg, "aPos");
+             sBgUV = glGetAttribLocation(sBgProg, "aUV");
+@@ -862,12 +892,20 @@ bool init() {
+             sCompWhite = glGetUniformLocation(sCompProg, "uWhiteLevel");
+         }
+     }
+-    if (!sWaveGeoReady) loadWaveGeo();
+-    if (!sSeqReady) loadWaveSeq();
+-    sReady = sBgProg && sWaveProg && sBlitProg && sCompProg &&
+-             sWaveGeoReady && sSeqReady;
+-    if (sReady) ALOGI("ps3bg: ready");
+-    return sReady;
++    // The 21 MB of keyframes only for shaders that can draw them.
++    if (shaders()) {
++        if (!sWaveGeoReady) loadWaveGeo();
++        if (sWaveGeoReady && !sSeqReady) loadWaveSeq();
++    }
++    sReady = shaders() && sWaveGeoReady && sSeqReady;
++    if (!sReady) {
++        sLoadRetry.failed(nowMs());
++        ALOGW("ps3bg: not ready, next try in %d s", (int)(sLoadRetry.waitMs() / 1000));
++        return false;
++    }
++    sLoadRetry.reset();
++    ALOGI("ps3bg: ready");
++    return true;
+ }
+ 
+ bool ready() { return sReady; }
+@@ -890,11 +928,6 @@ void freeWaveSeq() {
+     sSeqCount = 0;
+     sWaveLutCols = 0;   // the glitter LUT rebuilds when loadWaveSeq re-runs on the next live home frame
+ }
+-void invalidateScrimWave() { sScrimEpoch++; }
+-
 -// Cold-boot wave brightness on uFade (1.0 = steady; the intro ramps 0->1).
 -static float sBootWaveBrightness = 1.0f;
 -void setBootWaveBrightness(float b) { sBootWaveBrightness = b; }
--
+ 
  // PSP-clock transition reveal scalar (spec 5.6 wave surge). 0 = no surge.
  static float sClockReveal = 0.0f;
- void setClockWaveSurge(float reveal) { sClockReveal = reveal; }
-@@ -1318,7 +1314,7 @@ void render(int panelW, int panelH, float dt, const float rotMat2[4], bool /*rot
+@@ -920,20 +953,20 @@ void accentColor(float* rgb) {
+     hsvToRgb(kMonthH[m], 0.70f, 0.80f, rgb);
+ }
+ void setParticlesEnabled(bool e) { sParticlesEnabled = e; }
+-void setWaveEnabled(bool e) { sWaveEnabled = e; }
++void setWaveEnabled(bool e) { if (e != sWaveEnabled) { sWaveEnabled = e; sScrimEpoch++; } }
+ // Wave Half Resolution toggle. Bumping sScrimEpoch re-renders a frozen offscreen wave at the new size;
+ // the work-texture reallocation happens in render() when sWorkW/sWorkH no longer match the target.
+ void setWaveHalfRes(bool e) { if (e != sWaveHalfEnabled) { sWaveHalfEnabled = e; sScrimEpoch++; } }
+ float backgroundLuma() { return sBgLumaEst; }
+-bool themeFading() { return sThemeFadingNow; }
++// Only render() moves the fade on: one that stopped halfway because the wave is no longer drawn (another
++// theme, a full-screen player) is not fading, or the menu would never go to its idle rate.
++bool themeFading() { return sThemeFadingNow && sFrameSerial - sFadeSerial <= 1u; }
+ 
+ // Music "XMB Waves" morph target: 1 while the player is open on the Waves visualizer,
+ // 0 otherwise. render() ramps toward it over ~1s; the host sets it every frame.
+ void setMusicVisTarget(float target) { sMvTarget = (target > 0.5f) ? 1.0f : 0.0f; }
+ float musicVisBlend() { return sMvBlend; }
+ 
+-void invalidateGradient() { sGradDirty = true; sScrimEpoch++; }
+-
+ // Half-resolution render-scale (Theme Settings > Half Resolution, XMB-only). Bind a half-size FBO as
+ // the scene target so the whole XMB (wave + chrome + text) draws at quarter the pixel count; the
+ // upscale then GL_LINEAR-magnifies it to the panel. Returns 0 (leaving the previously bound target
+@@ -984,22 +1017,21 @@ void shutdown() {
+     if (sBlitProg) glDeleteProgram(sBlitProg);
+     if (sBlitAProg) glDeleteProgram(sBlitAProg);
+     if (sCompProg) glDeleteProgram(sCompProg);
+-    GLuint texs[] = {sGradTex, sWorkTex, sHalfTex};
+-    glDeleteTextures(3, texs);
+-    GLuint fbos[] = {sGradFbo, sWorkFbo, sHalfFbo};
+-    glDeleteFramebuffers(3, fbos);
++    dropFrameFbos();
++    glDeleteTextures(1, &sHalfTex);
++    glDeleteFramebuffers(1, &sHalfFbo);
+     sHalfFbo = sHalfTex = 0; sHalfW = sHalfH = 0;
+-    GLuint bufs[] = {sWaveSeqVBO, sWaveAttrVBO, sWaveIBO, sQuadVBO};
+-    glDeleteBuffers(4, bufs);
+-    sBgProg = sWaveProg = sBlitProg = sCompProg = 0;
+-    sGradFbo = sWorkFbo = sGradTex = sWorkTex = 0;
+-    sFbW = sFbH = sWorkW = sWorkH = 0; sWaveHalfEnabled = false;   // wave half-res state
++    GLuint bufs[] = {sWaveSeqVBO, sWaveAttrVBO, sWaveIBO, sQuadVBO, sCompQuadVBO};
++    glDeleteBuffers(5, bufs);
++    sBgProg = sWaveProg = sBlitProg = sBlitAProg = sCompProg = 0;
++    sWaveHalfEnabled = false;   // wave half-res state
+     sScrimFreeze = false; sScrimEpoch = 1; sScrimLastEpoch = 0;
+-    sWaveSeqVBO = sWaveAttrVBO = sWaveIBO = sQuadVBO = 0;
++    sWaveSeqVBO = sWaveAttrVBO = sWaveIBO = sQuadVBO = sCompQuadVBO = 0;
+     sSeqCount = 0;
+     sSeqFrames.clear();
+     sWaveLut.clear(); sWaveLutMean.clear(); sWaveLutCols = 0;   // glitter-wave coupling LUT
+-    sReady = false; sTriedInit = false; sWaveGeoReady = false; sSeqReady = false;
++    sReady = false; sWaveGeoReady = false; sSeqReady = false;
++    sLoadRetry.reset(); sFboRetry.reset();   // coming back tries at once
+     sGradDirty = true;
+ }
+ 
+@@ -1093,8 +1125,6 @@ float waveDisplacementAt(float ndcX) {
+ // render() bumps the serial once per frame via newFrame(); the first ps3bg
+ // call of the frame advances time and rebuilds the work texture, later calls
+ // in the same frame only composite the finished texture to their target.
+-static uint32_t sFrameSerial = 0;
+-static uint32_t sBuiltSerial = ~0u;
+ void newFrame() { sFrameSerial++; }
+ 
+ // Disable every vertex attrib the wave draw enables, so the menu/UI pass after us
+@@ -1112,7 +1142,7 @@ static void disableWaveAttribs() {
+ 
+ void render(int panelW, int panelH, float dt, const float rotMat2[4], bool /*rotActive*/,
+             bool compositeToScreen) {
+-    if (!sReady && !init()) return;
++    if (!init()) return;
+ 
+     const int fw = (int)(ps3::gFrameW + 0.5f);
+     const int fh = (int)(ps3::gFrameH + 0.5f);
+@@ -1136,13 +1166,31 @@ void render(int panelW, int panelH, float dt, const float rotMat2[4], bool /*rot
+     GLint prevFbo = 0; glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prevFbo);
+     GLint prevVp[4] = {0, 0, panelW, panelH}; glGetIntegerv(GL_VIEWPORT, prevVp);
+ 
+-    // (Re)create the frame-sized FBOs on a size change OR a wave-half toggle (ww/wh changed).
+-    if (fw != sFbW || fh != sFbH || ww != sWorkW || wh != sWorkH) {
+-        ensureFbo(&sGradFbo, &sGradTex, gw, gh);   // half-res smooth gradient (upscaled by the blit)
++    // First ps3bg call of this app frame? Only that call advances animation
++    // time and rebuilds the work texture; same-frame calls for other display
++    // targets reuse it (see newFrame above).
++    const bool buildFrame = sBuiltSerial != sFrameSerial || sWorkTex == 0;
++
++    // (Re)create the frame-sized FBOs on a size change OR a wave-half toggle (ww/wh changed). Only
++    // where the picture is built: a second screen of another size shows the first one's (the composite
++    // below fits it), or both would allocate every frame and the second would show an empty texture.
++    if (buildFrame && (fw != sFbW || fh != sFbH || ww != sWorkW || wh != sWorkH)) {
++        // Half-res smooth gradient (upscaled by the blit).
++        bool ok = ensureFbo(&sGradFbo, &sGradTex, gw, gh);
+         // Wave Half Resolution: render the reduced-size work buffer with 4x MSAA (implicit,
+         // resolved in tile memory - nearly free on this TBDR) so the wave silhouette / ribbon
+         // edges do not stair-step when the composite upscales it. Full-res stays single-sample.
+-        ensureFbo(&sWorkFbo, &sWorkTex, ww, wh, sWaveHalfEnabled ? 4 : 1);
++        ok = ok && ensureFbo(&sWorkFbo, &sWorkTex, ww, wh, sWaveHalfEnabled ? 4 : 1);
++        if (!ok) {
++            // No memory for them. None at all is better than broken ones: workTex() is 0, and init()
++            // sends the home to the plain ribbon until the next try.
++            dropFrameFbos();
++            sFboRetry.failed(nowMs());
++            ALOGE("ps3bg: no %dx%d work texture, next try in %d s", ww, wh, (int)(sFboRetry.waitMs() / 1000));
++            glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)prevFbo);
++            return;
++        }
++        sFboRetry.reset();
+         sFbW = fw; sFbH = fh;                       // LOGICAL frame size (composite NDC mapping)
+         sWorkW = ww; sWorkH = wh;                   // ACTUAL work-texture pixel size
+         sGradDirty = true;
+@@ -1155,11 +1203,6 @@ void render(int panelW, int panelH, float dt, const float rotMat2[4], bool /*rot
+     localtime_r(&tt, &lt);
+     float hour = lt.tm_hour + lt.tm_min / 60.0f + lt.tm_sec / 3600.0f;
+ 
+-    // First ps3bg call of this app frame? Only that call advances animation
+-    // time and rebuilds the work texture; same-frame calls for other display
+-    // targets reuse it (see newFrame above).
+-    const bool buildFrame = (sBuiltSerial != sFrameSerial);
+-
+     // Theme cross-fade (web stepThemeFade, index.html 586): glide the manual
+     // Colour tint + strength and the day/night blend toward their targets each
+     // frame. Day/night target = the forced override (>=0) or the clock. k =
+@@ -1189,30 +1232,30 @@ void render(int panelW, int panelH, float dt, const float rotMat2[4], bool /*rot
+            || fabsf(sThemeCurG   - sThemeTgtG)   > 2.0e-3f
+            || fabsf(sThemeCurB   - sThemeTgtB)   > 2.0e-3f
+            || fabsf(sDayNightCur - blendTarget)  > 2.0e-3f;
++        sFadeSerial = sFrameSerial;
+     }
+     float nightDayBlend = sDayNightCur;
+ 
+     // In-game overlay: the offscreen wave is FROZEN. Reuse the cached work-texture
+     // and skip the entire per-frame wave build (gradient cache + animate + the
+-    // work-buffer render), unless a static input changed (sScrimEpoch advanced:
+-    // theme / day-night / gradient / resize / a fresh show) or a theme/day-night
+-    // cross-fade is still settling. On a steady frame prevFbo is still bound here
+-    // (the resize + gradient passes only rebind when they actually run); restore it
+-    // defensively so the caller's draw target is correct after the early return.
+-    // A calendar month rollover changes the per-month base colour, but the freeze
+-    // path returns before the gradient-cache month check below; detect it here so a
+-    // frozen overlay held open across local midnight still picks up the new hue.
+-    if (sScrimFreeze && lt.tm_mon != sGradMonth) sScrimEpoch++;
+-    if (!compositeToScreen && sScrimFreeze && sScrimEpoch == sScrimLastEpoch
+-        && !sThemeFadingNow && sWorkTex != 0) {
++    // work-buffer render), unless something it shows changed or is still moving
++    // (waverules::sceneCurrent): theme, day-night, month, size, wave settings, or
++    // the music player's wave on its way out. On a steady frame prevFbo is still
++    // bound here (the resize + gradient passes only rebind when they actually run);
++    // restore it defensively so the caller's draw target is correct after the return.
++    const float blendQ = waverules::lightStep(nightDayBlend);
++    if (!compositeToScreen && sScrimFreeze && sWorkTex != 0
++        && waverules::sceneCurrent({sScrimLastEpoch, sGradMonth, sGradBlendQ},
++                                   {sScrimEpoch, lt.tm_mon, blendQ},
++                                   sThemeFadingNow, sMvRaw, sMvTarget)) {
+         glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)prevFbo);
+         glViewport(prevVp[0], prevVp[1], prevVp[2], prevVp[3]);
+         return;
+     }
+-    sScrimLastEpoch = sScrimEpoch;   // we are (re)building the wave this frame
+ 
+     if (buildFrame) {
+     sBuiltSerial = sFrameSerial;
++    sScrimLastEpoch = sScrimEpoch;   // the work texture is built below, for this
+ 
+     // Music "XMB Waves" morph: advance linear progress toward the target over ~1.0s,
+     // then smoothstep into the blend (index.html drawBG 7228-7231). This drives the
+@@ -1229,7 +1272,6 @@ void render(int panelW, int panelH, float dt, const float rotMat2[4], bool /*rot
+     // or day/night cross-fade is in flight these change every frame so the cache
+     // refreshes every frame; once settled the deltas fall below epsilon and the
+     // gradient is static again (one cheap quad into a small FBO, not the blur).
+-    float blendQ = floorf(nightDayBlend * 50.0f) / 50.0f;
+     bool themeMoved = fabsf(sThemeStrCur - sGradLastStr) > 1e-3f
+                    || fabsf(sThemeCurR - sGradLastR) > 1.5e-3f
+                    || fabsf(sThemeCurG - sGradLastG) > 1.5e-3f
+@@ -1276,7 +1318,12 @@ void render(int panelW, int panelH, float dt, const float rotMat2[4], bool /*rot
+     // UNfrozen frame (the scrim-freeze early-return above bails first), so the
+     // one-time reload lands on the real home/wallpaper where the wave is actually
+     // drawn - never while parked or while the overlay sits frozen over a game.
+-    if (sWaveGeoReady && !sSeqReady) loadWaveSeq();
++    if (sWaveGeoReady && !sSeqReady && sLoadRetry.due(nowMs())) {
++        loadWaveSeq();
++        if (sSeqReady) sLoadRetry.reset(); else sLoadRetry.failed(nowMs());
++    }
++    const float layoutFit = ps3::LAYOUT_FIT > 0.0f ? ps3::LAYOUT_FIT : 1.0f;
++    sWorkFit = layoutFit;
+ 
+     if (sWaveGeoReady && sSeqReady && sWaveSeqVBO) {
+         glUseProgram(sWaveProg);
+@@ -1302,7 +1349,6 @@ void render(int panelW, int panelH, float dt, const float rotMat2[4], bool /*rot
+         glBindBuffer(GL_ARRAY_BUFFER, sWaveAttrVBO);
+         if (sWNormal >= 0) { glEnableVertexAttribArray(sWNormal); glVertexAttribPointer(sWNormal, 3, GL_FLOAT, GL_FALSE, 20, (const void*)0); }
+         if (sWUV >= 0) { glEnableVertexAttribArray(sWUV); glVertexAttribPointer(sWUV, 2, GL_FLOAT, GL_FALSE, 20, (const void*)12); }
+-        float layoutFit = ps3::LAYOUT_FIT > 0.0f ? ps3::LAYOUT_FIT : 1.0f;
+         glUniform1f(sWYFlip, 1.0f);
+         // PSP-clock wave surge (spec 5.6): swell the crest amplitude with a half-sine
+         // over reveal 0.001..0.40 (peak ~0.20). The web adds 0.26 to the vertical wave
+@@ -1318,7 +1364,7 @@ void render(int panelW, int panelH, float dt, const float rotMat2[4], bool /*rot
          // Music "XMB Waves" morph: the wave LIFTS into the visualizer position
          // (uOffset.y += 0.30*blend) and its emission is boosted (index.html 5544/5592).
          glUniform2f(sWOffset, 0.0f, 0.30f * sMvBlend);
@@ -26693,23 +27243,93 @@ index b44202e3509..2f6a6eda884 100644
          // Wave base tint: silvery by default, blended toward the user-chosen
          // Colour by the animated strength (web updateWaveTintConstants writes
          // dispTint into the ribbon base-tint constants so the wave + glints pick
+@@ -1376,16 +1422,19 @@ void render(int panelW, int panelH, float dt, const float rotMat2[4], bool /*rot
+     // device px -> panel NDC (y-down device to y-up NDC)
+     float nx0 = fx0 / panelW * 2.0f - 1.0f, nx1 = fx1 / panelW * 2.0f - 1.0f;
+     float ny0 = 1.0f - fy0 / panelH * 2.0f, ny1 = 1.0f - fy1 / panelH * 2.0f;
++    // The whole picture, or its middle on a second screen narrower than the one it was built for.
++    const float layoutFit = ps3::LAYOUT_FIT > 0.0f ? ps3::LAYOUT_FIT : 1.0f;
++    const float shown = waverules::shownWidth(layoutFit, sWorkFit);
+     // Composite quad lives in a VBO, recomputed only when the frame rect / panel
+     // changes (on resize) rather than marshalled as a client-side array every
+     // frame. The rotation is a uniform (sCompRot), not baked into the verts.
+-    static GLuint sCompQuadVBO = 0;
+-    static float sCq0 = 2.f, sCq1 = 2.f, sCq2 = 2.f, sCq3 = 2.f;
+-    if (sCompQuadVBO == 0 || nx0 != sCq0 || nx1 != sCq1 || ny0 != sCq2 || ny1 != sCq3) {
+-        sCq0 = nx0; sCq1 = nx1; sCq2 = ny0; sCq3 = ny1;
++    static float sCq0 = 2.f, sCq1 = 2.f, sCq2 = 2.f, sCq3 = 2.f, sCq4 = 2.f;
++    if (sCompQuadVBO == 0 || nx0 != sCq0 || nx1 != sCq1 || ny0 != sCq2 || ny1 != sCq3 || shown != sCq4) {
++        sCq0 = nx0; sCq1 = nx1; sCq2 = ny0; sCq3 = ny1; sCq4 = shown;
++        const float u0 = 0.5f - 0.5f * shown, u1 = 0.5f + 0.5f * shown;
+         const GLfloat cv[] = {
+-            nx0, ny1, 0.f, 0.f,   nx1, ny1, 1.f, 0.f,   nx1, ny0, 1.f, 1.f,
+-            nx0, ny1, 0.f, 0.f,   nx1, ny0, 1.f, 1.f,   nx0, ny0, 0.f, 1.f,
++            nx0, ny1, u0, 0.f,   nx1, ny1, u1, 0.f,   nx1, ny0, u1, 1.f,
++            nx0, ny1, u0, 0.f,   nx1, ny0, u1, 1.f,   nx0, ny0, u0, 1.f,
+         };
+         if (!sCompQuadVBO) glGenBuffers(1, &sCompQuadVBO);
+         glBindBuffer(GL_ARRAY_BUFFER, sCompQuadVBO);
+@@ -1424,7 +1473,6 @@ void render(int panelW, int panelH, float dt, const float rotMat2[4], bool /*rot
+     // double-compresses the band toward centre and lifts it off the wave.
+     // ps3part restores the standard blend when done.
+     if (sParticlesEnabled && sWaveEnabled) {   // glitter belongs to the wave: hidden when the wave is off
+-        float layoutFit = ps3::LAYOUT_FIT > 0.0f ? ps3::LAYOUT_FIT : 1.0f;
+         const float frameNdc[4] = { nx0, ny1, nx1, ny0 };
+         // Music "XMB Waves" morph: the doubled particle pool fades in with the blend.
+         ps3part::setMusicVisBlend(sMvBlend);
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Bg.h b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Bg.h
-index 25ca944af11..f53c5c8b8d1 100644
+index 25ca944af11..d0340a65ac7 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Bg.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Bg.h
-@@ -114,12 +114,6 @@ void   upscaleHalfResAlpha(int fullW, int fullH);
- void setScrimWaveFreeze(bool on);
- void invalidateScrimWave();
+@@ -36,9 +36,10 @@
+ namespace android {
+ namespace ps3bg {
  
+-// Compile shaders, load wave geometry/sequence + month textures, create FBOs.
+-// Returns true once everything is ready to render. Cheap to call every frame
+-// until ready (it retries asset loads that have not yet succeeded).
++// Compile shaders, load wave geometry/sequence. Returns true once everything is
++// ready to render. Cheap to call every frame: what failed is tried again after
++// 2 s, then ever later up to a minute (waverules::Retry). Also false, until the
++// next try, while there is no memory for the frame textures.
+ bool init();
+ 
+ // Free all GL objects and CPU keyframe buffers.
+@@ -73,11 +74,6 @@ void newFrame();
+ void render(int panelW, int panelH, float dt,
+             const float rotMat2[4], bool rotActive, bool compositeToScreen = true);
+ 
+-// Force the cached gradient to be re-rendered next frame (call on layout change
+-// or a forced day/night refresh; month + time-of-day changes are detected
+-// automatically).
+-void invalidateGradient();
+-
+ // The work texture holding the composited (gradient + additive wave) scene in
+ // LINEAR space, sampled by the glass-icon shader for live-wave refraction. 0
+ // until render() has run at least once. The texture spans ps3::gFrame* exactly:
+@@ -107,18 +103,11 @@ void   upscaleHalfResAlpha(int fullW, int fullH);
+ // source, never composited). setScrimWaveFreeze(true) makes render() build the
+ // work-texture ONCE and reuse it every frame - the wave's animation is imperceptible
+ // in the small glass icons on the dark scrim, so it is visually identical while
+-// removing the entire per-frame wave cost. invalidateScrimWave() forces a single
+-// fresh re-render (call on a fresh overlay show; theme / day-night / resize all
+-// self-invalidate). The home XMB never enables this; any composited (visible) wave
+-// always renders live.
++// removing the entire per-frame wave cost. Theme, day-night, month, size, wave
++// settings and the music player's leaving wave rebuild it by themselves
++// (waverules::sceneCurrent). The home XMB never enables this; any composited
++// (visible) wave always renders live.
+ void setScrimWaveFreeze(bool on);
+-void invalidateScrimWave();
+-
 -// Cold-boot wave brightness multiplier on the silk-wave fade (uFade). 1.0 = the
 -// normal steady wave; the boot intro ramps this 0->1 so the wave emerges from
 -// black, then resets it to 1.0 when the intro ends. Default 1.0 = steady path
 -// byte-identical (no effect unless the boot intro is driving it).
 -void setBootWaveBrightness(float b);
--
+ 
  // PSP-clock transition wave surge (spec 5.6): the host sets the clock reveal
  // scalar each frame; the wave crest swells with a half-sine over reveal
- // 0.001..0.40 (peak ~0.20), receding by 0.40, and replays in reverse on close.
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Boot.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Boot.cpp
 index 95933cb3497..c2c401e5876 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Boot.cpp
