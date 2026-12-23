@@ -26732,10 +26732,10 @@ index 00000000000..241bbe6788e
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/media_apps.mk b/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/media_apps.mk
 new file mode 100644
-index 00000000000..dff09df445a
+index 00000000000..6fadb8554da
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/media_apps.mk
-@@ -0,0 +1,114 @@
+@@ -0,0 +1,123 @@
 +# Copyright (C) 2026 The Thimsy OS Project
 +#
 +# Licensed under the Apache License, Version 2.0 (the "License");
@@ -26760,11 +26760,12 @@ index 00000000000..dff09df445a
 +#   hlsfetch_test          NanoHls over Linux's Http (libcurl) against a loopback server
 +#                          (libcurl4-openssl-dev, nano/test/host/DEPS.md)
 +#   media_apps_ffmpeg_test the back end's tags, cover, audio seek and streaming sources, and
-+#                          NanoHls feeding it; built only when pkg-config finds FFmpeg 7 or later
-+#                          (libavcodec 61) with libswresample and libswscale, as mk.d/media.mk's
++#                          NanoHls feeding it; built only when pkg-config finds FFmpeg 6.1 or later
++#                          (libavcodec 60.31) with libswresample and libswscale, as mk.d/media.mk's
 +#                          media_test (NANO_MEDIA_FFMPEG defined, hardware decoding off)
 +#
-+# Output under MA_O. Written, not run yet (decision OA-36).
++# With THIMSY_NEED_FFMPEG=1 (as on GitHub) check fails when media_apps_ffmpeg_test is left out.
++# Output under MA_O.
 +
 +MA_MK := $(abspath $(lastword $(MAKEFILE_LIST)))
 +MA_DIR := $(patsubst %/,%,$(dir $(MA_MK)))
@@ -26795,7 +26796,7 @@ index 00000000000..dff09df445a
 +MA_LIBS_hlsfetch_test := -lcurl
 +
 +MA_MEDIA_PKGS := libavformat libavcodec libavutil libswresample libswscale
-+MA_HAVE_FFMPEG := $(shell pkg-config --exists 'libavcodec >= 61' $(MA_MEDIA_PKGS) 2>/dev/null && echo yes)
++MA_HAVE_FFMPEG := $(shell pkg-config --exists 'libavcodec >= 60.31' $(MA_MEDIA_PKGS) 2>/dev/null && echo yes)
 +ifeq ($(MA_HAVE_FFMPEG),yes)
 +MA_TESTS += media_apps_ffmpeg_test
 +MA_NANO_SRCS_media_apps_ffmpeg_test := NanoHls.cpp compat/src/ndk_media_ffmpeg.cpp compat/src/imagereader_linux.cpp
@@ -26805,7 +26806,8 @@ index 00000000000..dff09df445a
 +MA_DEFS_media_apps_ffmpeg_test := -DNANO_MEDIA_FFMPEG $(shell pkg-config --cflags $(MA_MEDIA_PKGS))
 +MA_LIBS_media_apps_ffmpeg_test := $(shell pkg-config --libs $(MA_MEDIA_PKGS)) -lcurl
 +else
-+$(info nano media-apps: media_apps_ffmpeg_test left out (no FFmpeg 7 development files: pkg-config $(MA_MEDIA_PKGS)))
++MA_LEFT_OUT := media_apps_ffmpeg_test
++$(info nano media-apps: media_apps_ffmpeg_test left out (no FFmpeg 6.1 development files: pkg-config $(MA_MEDIA_PKGS)))
 +endif
 +
 +.PHONY: check check-media-apps media-apps-clean
@@ -26831,18 +26833,25 @@ index 00000000000..dff09df445a
 +endef
 +$(foreach t,$(MA_TESTS),$(eval $(call MA_TEST_RULE,$(t))))
 +
++# Runs every test program; fails if one fails or runs another number of tests than its source has, or
++# if one that is needed was left out.
 +check-media-apps: compat-guard $(MA_TESTS:%=$(MA_O)/bin/%)
-+	@mkdir -p $(MA_O)/log $(MA_O)/tmp; total=0; failed=0; bad=""; \
++	@mkdir -p $(MA_O)/log $(MA_O)/tmp; total=0; failed=0; skipped=0; bad=""; \
++	if [ "$${THIMSY_NEED_FFMPEG:-}" = 1 ]; then for t in $(MA_LEFT_OUT); do \
++		echo "$$t: left out, but THIMSY_NEED_FFMPEG=1" >&2; bad="$$bad $$t"; done; fi; \
 +	for t in $(MA_TESTS); do \
 +		echo "== $$t"; \
 +		if TMPDIR=$(MA_O)/tmp $(COMPAT_TEST_ENV) $(COMPAT_TEST_RUN) $(MA_O)/bin/$$t >$(MA_O)/log/$$t.log 2>&1; then ok=1; else ok=0; fi; \
 +		cat $(MA_O)/log/$$t.log; \
 +		line=$$(grep -E '^[0-9]+ tests, [0-9]+ failed$$' $(MA_O)/log/$$t.log | tail -n 1); \
 +		n=$$(echo "$$line" | awk '{print $$1}'); m=$$(echo "$$line" | awk '{print $$3}'); \
-+		total=$$((total + $${n:-0})); failed=$$((failed + $${m:-0})); \
-+		if [ $$ok = 0 ] || [ -z "$$line" ]; then bad="$$bad $$t"; fi; \
++		s=$$(sed -n 's/^\[  SKIPPED \] \([0-9][0-9]*\) tests\{0,1\}, listed below:$$/\1/p' $(MA_O)/log/$$t.log | tail -n 1); \
++		total=$$((total + $${n:-0})); failed=$$((failed + $${m:-0})); skipped=$$((skipped + $${s:-0})); \
++		want=$$(grep -cE '^TEST(_F)?\(' $(MA_DIR)/$$t.cpp); \
++		if [ $$ok = 0 ] || [ -z "$$line" ]; then bad="$$bad $$t"; \
++		elif [ "$$n" != "$$want" ]; then echo "$$t: ran $$n of the $$want tests in its source" >&2; bad="$$bad $$t"; fi; \
 +	done; \
-+	echo "nano media-apps: $$total tests, $$failed failed"; \
++	echo "nano media-apps: $$total tests, $$failed failed, $$skipped skipped"; \
 +	if [ -n "$$bad" ]; then echo "nano media-apps: FAILED:$$bad" >&2; exit 1; fi
 +
 +media-apps-clean:
@@ -26852,10 +26861,10 @@ index 00000000000..dff09df445a
 +-include $(wildcard $(MA_O)/*/*.d $(MA_O)/*/*/*.d $(MA_O)/*/*/*/*.d $(MA_O)/*/*/*/*/*.d)
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/media_apps_ffmpeg_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/media_apps_ffmpeg_test.cpp
 new file mode 100644
-index 00000000000..55d0897e2bf
+index 00000000000..595abc449c8
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/media_apps_ffmpeg_test.cpp
-@@ -0,0 +1,743 @@
+@@ -0,0 +1,754 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -26887,9 +26896,9 @@ index 00000000000..55d0897e2bf
 +//   - NanoHls itself (nano/NanoHls.cpp over Linux's Http) feeding the extractor: an HLS list of
 +//     MPEG-TS segments, and a Shoutcast MP3 station, from a loopback server.
 +//
-+// A case whose encoder or muxer the host FFmpeg lacks is skipped. Hardware decoding is off.
-+// Built by media_apps.mk only when pkg-config finds FFmpeg 7 or later, with NANO_MEDIA_FFMPEG.
-+// Written, not compiled yet (decision OA-36).
++// A case whose encoder or muxer the host FFmpeg lacks is skipped, or fails with THIMSY_NEED_FFMPEG=1
++// (as on GitHub). Hardware decoding is off. Built by media_apps.mk only when pkg-config finds FFmpeg
++// 6.1 or later, with NANO_MEDIA_FFMPEG.
 +
 +#include <fcntl.h>
 +#include <math.h>
@@ -26909,6 +26918,7 @@ index 00000000000..55d0897e2bf
 +#include <libavutil/channel_layout.h>
 +#include <libavutil/dict.h>
 +#include <libavutil/frame.h>
++#include <libavutil/opt.h>
 +#include <libavutil/samplefmt.h>
 +}
 +
@@ -26989,9 +26999,11 @@ index 00000000000..55d0897e2bf
 +        codec = avcodec_find_encoder_by_name(e);
 +        if (codec) break;
 +    }
-+    if (!codec) return false;
 +    AVFormatContext* oc = nullptr;
-+    if (avformat_alloc_output_context2(&oc, nullptr, t.format, path.c_str()) < 0 || !oc) return false;
++    if (!codec || avformat_alloc_output_context2(&oc, nullptr, t.format, path.c_str()) < 0 || !oc) {
++        compat_test::cannotEncode(path);
++        return false;
++    }
 +    for (const auto& kv : t.tags) av_dict_set(&oc->metadata, kv.first.c_str(), kv.second.c_str(), 0);
 +    AVStream* st = avformat_new_stream(oc, nullptr);
 +    AVCodecContext* enc = avcodec_alloc_context3(codec);
@@ -27072,9 +27084,11 @@ index 00000000000..55d0897e2bf
 +// Any later error fails the test.
 +bool writeVideo(const std::string& path, int frames) {
 +    const AVCodec* codec = avcodec_find_encoder_by_name("libx264");
-+    if (!codec) return false;
 +    AVFormatContext* oc = nullptr;
-+    if (avformat_alloc_output_context2(&oc, nullptr, nullptr, path.c_str()) < 0 || !oc) return false;
++    if (!codec || avformat_alloc_output_context2(&oc, nullptr, nullptr, path.c_str()) < 0 || !oc) {
++        compat_test::cannotEncode(path);
++        return false;
++    }
 +    AVStream* st = avformat_new_stream(oc, nullptr);
 +    AVCodecContext* enc = avcodec_alloc_context3(codec);
 +    AVFrame* f = av_frame_alloc();
@@ -27087,6 +27101,7 @@ index 00000000000..55d0897e2bf
 +        enc->framerate = AVRational{25, 1};
 +        enc->gop_size = 5;
 +        enc->max_b_frames = 0;
++        av_opt_set(enc->priv_data, "x264-params", "scenecut=0", 0);   // key frames at every fifth only
 +        if (oc->oformat->flags & AVFMT_GLOBALHEADER) enc->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
 +        ok = avcodec_open2(enc, codec, nullptr) >= 0 && avcodec_parameters_from_context(st->codecpar, enc) >= 0;
 +    }
@@ -27314,7 +27329,8 @@ index 00000000000..55d0897e2bf
 +    EXPECT_STREQ(s, "2/3");
 +    EXPECT_TRUE(AMediaFormat_getString(file, "date", &s));
 +    EXPECT_STREQ(s, "2004-05-06");
-+    if (AMediaFormat_getString(file, "compilation", &s)) EXPECT_STREQ(s, "1");   // TCMP: not every FFmpeg maps it
++    EXPECT_TRUE(AMediaFormat_getString(file, "compilation", &s));
++    EXPECT_STREQ(s, "1");
 +    void* art = nullptr;
 +    size_t artSize = 0;
 +    ASSERT_TRUE(AMediaFormat_getBuffer(file, "albumart", &art, &artSize));
@@ -27417,9 +27433,13 @@ index 00000000000..55d0897e2bf
 +    ASSERT_GE(tr, 0);
 +    ASSERT_EQ(AMediaExtractor_selectTrack(ex, (size_t)tr), AMEDIA_OK);
 +    ASSERT_EQ(AMediaExtractor_seekTo(ex, 1100000, kPreviousSync), AMEDIA_OK);
-+    const int64_t t = AMediaExtractor_getSampleTime(ex);   // the key frame at 1.0 s, not 1.08
-+    EXPECT_GE(t, 1000000 - 1000);
-+    EXPECT_LE(t, 1000000 + 1000);
++    // The key frame at 1.0 s, not the picture at 1.08.
++    EXPECT_NEAR((double)AMediaExtractor_getSampleTime(ex), 1e6, 1000);
++    // The nearest key frame, as NanoVideo resumes a video and seeks in it: before the target or after.
++    ASSERT_EQ(AMediaExtractor_seekTo(ex, 1060000, AMEDIAEXTRACTOR_SEEK_CLOSEST_SYNC), AMEDIA_OK);
++    EXPECT_NEAR((double)AMediaExtractor_getSampleTime(ex), 1e6, 1000);
++    ASSERT_EQ(AMediaExtractor_seekTo(ex, 1140000, AMEDIAEXTRACTOR_SEEK_CLOSEST_SYNC), AMEDIA_OK);
++    EXPECT_NEAR((double)AMediaExtractor_getSampleTime(ex), 1.2e6, 1000);
 +    AMediaExtractor_delete(ex);
 +}
 +
