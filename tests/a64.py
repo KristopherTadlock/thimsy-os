@@ -171,3 +171,27 @@ def disassemble(addr, w):
             return "%sxt%s %s, %s" % ("u" if unsigned else "s", {7: "b", 15: "h", 31: "w"}[imms], d, _reg(rn, False))
         return "%s %s, %s, #%d, #%d" % ("ubfx" if unsigned else "sbfx", d, n, immr, imms - immr + 1)
     return "? %08x" % w
+
+
+def fixed_access(w):
+    """(first byte, one past the last, is a store) of the load or store W, from its base register, for
+    the forms whose offset can be over 255: one register at an unsigned offset, and a pair. Every width,
+    and sign-extending, floating-point and vector ones too. None for any other word, a prefetch, and an
+    access to the stack."""
+    size, vector, opc = w >> 30, (w >> 26) & 1, (w >> 22) & 3
+    if (w >> 5) & 31 == 31:
+        return None
+    if w & 0x3b000000 == 0x39000000:                       # unsigned offset
+        if size == 3 and opc == 2 and not vector:          # prfm
+            return None
+        if vector:
+            size, store = size | (opc >> 1) << 2, not opc & 1
+        else:
+            store = opc == 0
+        off = ((w >> 10) & 0xfff) << size
+        return off, off + (1 << size), store
+    if w & 0x3a000000 == 0x28000000 and (w >> 23) & 3 != 1:   # pair, but post-index (its offset comes after)
+        size = size + 2 if vector else 3 if size == 2 else 2
+        off = _signed((w >> 15) & 0x7f, 7) << size
+        return off, off + (2 << size), not opc & 1
+    return None
