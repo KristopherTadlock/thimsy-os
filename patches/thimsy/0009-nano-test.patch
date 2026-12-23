@@ -23597,10 +23597,10 @@ index 00000000000..967834ff16e
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/i18n_check.py b/frameworks/base/cmds/gammaos-nano/test/i18n_check.py
 new file mode 100644
-index 00000000000..e1b0f837e4e
+index 00000000000..fb708d88672
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/i18n_check.py
-@@ -0,0 +1,642 @@
+@@ -0,0 +1,680 @@
 +#!/usr/bin/env python3
 +"""Consistency check for Nano's translation files (ps3xmb/i18n/*.json).
 +
@@ -23609,8 +23609,8 @@ index 00000000000..e1b0f837e4e
 +  * a duplicate key in a file (NanoI18n keeps the first, so a later fix would be ignored);
 +  * a missing key: one some language translates and another lacks or leaves empty, and, when the
 +    Nano sources are reachable, a trDyn()/tfmt()/EN_ONLY() literal, a string a uiStrings() list
-+    names (the button map's), or a BIOS catalogue row's qualifier or note, that a language does not
-+    translate;
++    names (the button map's), a BIOS catalogue row's qualifier or note, or a settings row's name or
++    description, that a language does not translate;
 +  * a placeholder mismatch: a translation whose printf conversions differ from its key's in
 +    number, order or type (NanoI18n's formatSafe drops those at load, so the text stays English);
 +    where every conversion is numbered (%1$s, %2$s) the order may differ;
@@ -23920,6 +23920,30 @@ index 00000000000..e1b0f837e4e
 +}
 +
 +
++# The two settings lists' rows, translated as they are drawn from a variable, so source_keys does not see
++# them: DATA_TREE's names and descriptions, and the labels of the old list's builder. Left out: sample
++# rows, a product name, and two texts of the External Controllers work, whose branch translates them.
++OLD_TREE = 'NanoMenuSettingsTree.cpp'
++DATA_ROW = re.compile(r'^\s*\{"((?:[^"\\\n]|\\.)*)",\d+,(?:"((?:[^"\\\n]|\\.)*)"|nullptr),', re.M)
++OLD_ROW = re.compile(r'\bb\.(?:beginCategory|toggle|text|list|action|screen|info)\(\s*(?:"[^"]*"|\w+),\s*'
++                     r'"((?:[^"\\\n]|\\.)*)"')
++SETTINGS_NOT_KEYS = ('*User', 'LiveDisplay', 'External Controllers')
++SETTINGS_WAITING = ('On: the built-in controls and one external controller play together',)
++
++
++def settings_texts(nano):
++    """The settings rows' texts: text -> 'file:line'."""
++    found = {}
++    for f, rows in ((DATA_TREE, DATA_ROW), (OLD_TREE, OLD_ROW)):
++        src = stripped_source(nano, f)
++        for m in rows.finditer(src):
++            for body in m.groups():
++                text = decode_c_literal(body or '').decode('utf-8', 'replace')
++                if text.strip() and text not in SETTINGS_NOT_KEYS and not text.startswith(SETTINGS_WAITING):
++                    found.setdefault(text, '%s:%d' % (f, src.count('\n', 0, m.start()) + 1))
++    return found
++
++
 +def brand_literals(nano):
 +    """String literals naming the brand outside log calls and BRAND_ALLOWED: 'file:line: literal'."""
 +    out = []
@@ -24134,6 +24158,20 @@ index 00000000000..e1b0f837e4e
 +                langs = 'every language' if len(missing) == len(self.t.langs) else ','.join(missing)
 +                probs.append('%r (%s) missing in %s' % (k, where, langs))
 +        self.assertFalse(probs, report(probs, 'source strings with no translation'))
++
++    def test_settings_texts_translated(self):
++        """Every settings row's name and description has a translation in every language."""
++        nano = find_source_dir(NANO_ARG)
++        if not nano:
++            self.skipTest('Nano sources not reachable')
++        probs = []
++        for k, where in sorted(settings_texts(nano).items()):
++            missing = [lang for lang in self.t.langs
++                       if not (isinstance(self.t.tables[lang].get(k), str) and self.t.tables[lang].get(k))]
++            if missing:
++                langs = 'every language' if len(missing) == len(self.t.langs) else ','.join(missing)
++                probs.append('%r (%s) missing in %s' % (k, where, langs))
++        self.assertFalse(probs, report(probs, 'settings texts with no translation'))
 +
 +    def test_card_texts_translated(self):
 +        """Every text the sources hold about the microSD card or internal storage has a translation in

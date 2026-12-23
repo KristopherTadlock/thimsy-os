@@ -3448,7 +3448,7 @@ index 6a4a89c92ff..c9ee4773c68 100644
 +
  }  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuSettings.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuSettings.cpp
-index f9a33380b54..2e76a7b0d31 100644
+index f9a33380b54..f695e2a6115 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuSettings.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuSettings.cpp
 @@ -33,6 +33,7 @@
@@ -3865,7 +3865,15 @@ index f9a33380b54..2e76a7b0d31 100644
  // ---------------------------------------------------------------------------
  // Settings column lifecycle
  // ---------------------------------------------------------------------------
-@@ -561,10 +344,7 @@ void NanoMenu::openWifiScreen() {
+@@ -527,7 +310,6 @@ void NanoMenu::initSettingsItems() {
+     mSettingsTreeSelected = 0;
+     mSettingsTreeScrollTop = 0;
+     mSettingsEditNodeIdx = -1;
+-    mSettingsValuesDirty = false;
+     buildSettingsTree();
+ }
+ 
+@@ -561,10 +343,7 @@ void NanoMenu::openWifiScreen() {
  void NanoMenu::closeWifiScreen() {
      mWifiManageActive = false;
      mWifiRepromptPending.store(false, std::memory_order_relaxed);
@@ -3877,7 +3885,7 @@ index f9a33380b54..2e76a7b0d31 100644
      if (!mSettingsNavStack.empty()) {
          mMenuState = MENU_SETTINGS;
      } else {
-@@ -573,129 +353,47 @@ void NanoMenu::closeWifiScreen() {
+@@ -573,129 +352,47 @@ void NanoMenu::closeWifiScreen() {
      mDisplayDirty = true;
  }
  
@@ -4041,7 +4049,7 @@ index f9a33380b54..2e76a7b0d31 100644
      // Force the render pipeline to pick up the fresh list. Without this
      // the Wi-Fi screen keeps drawing stale entries (old "(Connected)"
      // marker, missing toggle-row state flip, etc.) until the next input
-@@ -703,6 +401,45 @@ void NanoMenu::refreshWifiList() {
+@@ -703,6 +400,45 @@ void NanoMenu::refreshWifiList() {
      mDisplayDirty = true;
  }
  
@@ -4087,7 +4095,7 @@ index f9a33380b54..2e76a7b0d31 100644
  int NanoMenu::wifiRealApCount() {
      std::lock_guard<std::mutex> lk(mWifiListMutex);
      int n = 0;
-@@ -710,18 +447,22 @@ int NanoMenu::wifiRealApCount() {
+@@ -710,18 +446,22 @@ int NanoMenu::wifiRealApCount() {
      return n;
  }
  
@@ -4114,7 +4122,7 @@ index f9a33380b54..2e76a7b0d31 100644
  
      // First-boot resilience. On a fresh wipe the Wi-Fi firmware/driver takes far
      // longer than one scan window to return results (the first boot is saturated by
-@@ -735,30 +476,29 @@ void NanoMenu::wifiScanThreadFunc() {
+@@ -735,30 +475,29 @@ void NanoMenu::wifiScanThreadFunc() {
      // no-op. Device-verified: the driver becomes ready on the SAME boot (no reboot),
      // just several tens of seconds in. The list populates live while the user is on the
      // AP list because it reads mWifiEntries, which each pass refreshes.
@@ -4158,7 +4166,7 @@ index f9a33380b54..2e76a7b0d31 100644
      // AOSP Android 14's `cmd wifi` has no "connect to saved network by
      // ID" subcommand. Kicking a scan and hoping auto-join picks the
      // right network doesn't actually switch between two saved networks
-@@ -774,27 +514,43 @@ void NanoMenu::connectToSavedWifi(int savedNetId) {
+@@ -774,27 +513,43 @@ void NanoMenu::connectToSavedWifi(int savedNetId) {
      // same 35s so it remains visible throughout the full
      // disconnect-scan-connect-maybe-retry cycle (cross-band switches
      // on congested 5 GHz need 20-25s end-to-end).
@@ -4213,7 +4221,7 @@ index f9a33380b54..2e76a7b0d31 100644
          }
          // Rebuild the list immediately so the connected marker and
          // selection land before the follow-up scan fires. refreshWifiList
-@@ -805,168 +561,160 @@ void NanoMenu::connectToSavedWifi(int savedNetId) {
+@@ -805,168 +560,160 @@ void NanoMenu::connectToSavedWifi(int savedNetId) {
      }).detach();
  }
  
@@ -4490,7 +4498,7 @@ index f9a33380b54..2e76a7b0d31 100644
      if (mWifiEntries.empty()) return;
      if (mWifiEntrySelected + 1 < (int)mWifiEntries.size()) mWifiEntrySelected++;
      mDisplayDirty = true;
-@@ -1001,7 +749,7 @@ void NanoMenu::handleWifiScreenSelect() {
+@@ -1001,7 +748,7 @@ void NanoMenu::handleWifiScreenSelect() {
          // can Connect / Change Password / Forget. This replaces the old "reconnect
          // with the saved key" behaviour, which had no way to correct a wrong saved
          // password -- the framework just silently retried the bad key. See
@@ -4499,7 +4507,7 @@ index f9a33380b54..2e76a7b0d31 100644
          openWifiManage(e);
          return;
      }
-@@ -1021,7 +769,9 @@ void NanoMenu::handleWifiScreenSelect() {
+@@ -1021,7 +768,9 @@ void NanoMenu::handleWifiScreenSelect() {
      // Secure unsaved net: prompt for password.
      mWifiPendingSsid = e.ssid;
      mWifiPendingSecurity = e.security;
@@ -4510,7 +4518,7 @@ index f9a33380b54..2e76a7b0d31 100644
      openOskForPassword(prompt,
          [this](const std::string& pw) {
              if (pw.empty()) {
-@@ -1068,54 +818,244 @@ void NanoMenu::handleWifiScreenY() {
+@@ -1068,54 +817,244 @@ void NanoMenu::handleWifiScreenY() {
  // Wi-Fi manage dialog (saved-network Connect / Change Password / Forget)
  // ---------------------------------------------------------------------------
  
@@ -4798,7 +4806,7 @@ index f9a33380b54..2e76a7b0d31 100644
  }
  
  void NanoMenu::openWifiManage(const WifiNetEntry& e) {
-@@ -1176,14 +1116,15 @@ void NanoMenu::wifiManageActivate() {
+@@ -1176,14 +1115,15 @@ void NanoMenu::wifiManageActivate() {
      switch (action) {
      case WMA_CONNECT:
          if (netId >= 0) {
@@ -4817,7 +4825,7 @@ index f9a33380b54..2e76a7b0d31 100644
          openOskForPassword(prompt, [this](const std::string& pw) {
              if (pw.empty()) {
                  int64_t t = std::chrono::duration_cast<std::chrono::milliseconds>(
-@@ -1212,91 +1153,16 @@ void NanoMenu::wifiManageActivate() {
+@@ -1212,91 +1152,16 @@ void NanoMenu::wifiManageActivate() {
      mDisplayDirty = true;
  }
  
@@ -4917,7 +4925,7 @@ index f9a33380b54..2e76a7b0d31 100644
  }
  
  // Themed overlay drawn on top of renderWifiScreen when the manage dialog is up.
-@@ -1313,6 +1179,15 @@ void NanoMenu::renderWifiManage() {
+@@ -1313,6 +1178,15 @@ void NanoMenu::renderWifiManage() {
          return "";
      };
      const int n = (int)mWifiManageActions.size();
@@ -4933,7 +4941,7 @@ index f9a33380b54..2e76a7b0d31 100644
  
      if (mNdsTheme) {
          // DSi glossy card, DS-256x192 mapped (mirrors renderNdsNetWizardBody chrome).
-@@ -1343,10 +1218,12 @@ void NanoMenu::renderWifiManage() {
+@@ -1343,10 +1217,12 @@ void NanoMenu::renderWifiManage() {
          // glossy option list, vertically centered in the 56..164 band
          const float LB_X = 34.0f, LB_W = 186.0f, LB_H = 24.0f, pitch = 40.0f;
          float top0 = roundf(0.5f * (56.0f + 164.0f) - (float)(n - 1) * pitch * 0.5f - 12.0f);
@@ -4946,7 +4954,7 @@ index f9a33380b54..2e76a7b0d31 100644
              float ic = sel ? 1.0f : 0.157f, fs = fsFor(16.0f);
              std::string lbl = label(mWifiManageActions[i]);
              float tw = measureText(lbl.c_str(), fs), maxW = S(LB_W - 16.0f);
-@@ -1358,6 +1235,10 @@ void NanoMenu::renderWifiManage() {
+@@ -1358,6 +1234,10 @@ void NanoMenu::renderWifiManage() {
          drawText(trDyn("Back"), X(8.0f), Y(173.0f), fsFor(12.0f), 0.90f, 0.90f, 0.90f, 1.0f);
          { std::string ok = trDyn("OK"); float fs = fsFor(12.0f), tw = measureText(ok.c_str(), fs);
            drawText(ok.c_str(), X(248.0f) - tw, Y(173.0f), fs, 0.90f, 0.90f, 0.90f, 1.0f); }
@@ -4957,7 +4965,7 @@ index f9a33380b54..2e76a7b0d31 100644
          mTextOutlineMode = ndsPrevOutline; mNdsFontPref = ndsPrevFont;
      } else {
          // XMB dark PS3 panel, centered over the dimmed Wi-Fi list.
-@@ -1367,6 +1248,11 @@ void NanoMenu::renderWifiManage() {
+@@ -1367,6 +1247,11 @@ void NanoMenu::renderWifiManage() {
          float pX = ((float)mWidth - pw) * 0.5f, pY = ((float)mHeight - ph) * 0.5f;
          drawQuad(0, 0, mWidth, mHeight, 0.0f, 0.0f, 0.0f, 0.45f);
          drawRoundedRect(pX, pY, pw, ph, 14.0f * sf, 0.06f, 0.08f, 0.12f, 0.97f);
@@ -4969,7 +4977,7 @@ index f9a33380b54..2e76a7b0d31 100644
          drawRoundedRect(pX, pY, pw, 3.0f * sf, 1.5f * sf, 0.40f, 0.60f, 0.90f, 0.55f);   // top accent
          // title = SSID
          { float ts = 2.0f * sf; std::string s = mWifiManageSsid;
-@@ -1385,10 +1271,12 @@ void NanoMenu::renderWifiManage() {
+@@ -1385,10 +1270,12 @@ void NanoMenu::renderWifiManage() {
              float ts = 1.7f * sf, ty = ry + rowH * 0.5f - FONT_CHAR_H * ts * 0.5f;
              float c = sel ? 1.0f : 0.85f;
              drawText(lbl.c_str(), pX + 34.0f * sf, ty, ts, c, c, c, 1.0f);
@@ -4982,7 +4990,7 @@ index f9a33380b54..2e76a7b0d31 100644
      }
  }
  
-@@ -1396,71 +1284,6 @@ void NanoMenu::renderWifiManage() {
+@@ -1396,71 +1283,6 @@ void NanoMenu::renderWifiManage() {
  // Network Settings dialogs backed by the live system state
  // ---------------------------------------------------------------------------
  
@@ -5054,7 +5062,7 @@ index f9a33380b54..2e76a7b0d31 100644
  std::string NanoMenu::buildNetStatusBody() {
      std::string ssid; bool connected = false;
      {
-@@ -1468,18 +1291,7 @@ std::string NanoMenu::buildNetStatusBody() {
+@@ -1468,18 +1290,7 @@ std::string NanoMenu::buildNetStatusBody() {
          ssid = mWifiSsid;
          connected = (mWifiLevel == kWifiLevel_Connected);
      }
@@ -5074,7 +5082,7 @@ index f9a33380b54..2e76a7b0d31 100644
      auto orDash = [](const std::string& s) { return s.empty() ? std::string("-") : s; };
      std::string body;
      body += std::string(trDyn("Connection Method")) + "  " + trDyn("Wireless (Wi-Fi)") + "\n";
-@@ -1494,7 +1306,10 @@ std::string NanoMenu::buildNetStatusBody() {
+@@ -1494,7 +1305,10 @@ std::string NanoMenu::buildNetStatusBody() {
  }
  
  // System Settings -> System Information: the real device facts (build/version,
@@ -5086,7 +5094,7 @@ index f9a33380b54..2e76a7b0d31 100644
  std::string NanoMenu::buildSysInfoBody() {
      char buf[PROPERTY_VALUE_MAX];
      auto prop = [&](const char* key, const char* def) -> std::string {
-@@ -1505,101 +1320,90 @@ std::string NanoMenu::buildSysInfoBody() {
+@@ -1505,101 +1319,90 @@ std::string NanoMenu::buildSysInfoBody() {
  
      std::string model = prop("ro.product.model", "");
      if (model.empty()) model = prop("ro.product.vendor.model", "");
@@ -5244,7 +5252,7 @@ index f9a33380b54..2e76a7b0d31 100644
              if (!ip.empty() || validated) break;
              nap(500);
          }
-@@ -1611,8 +1415,7 @@ void NanoMenu::startNetTest() {
+@@ -1611,8 +1414,7 @@ void NanoMenu::startNetTest() {
          bool inet = validated;
          for (int t = 0; t < 16 && haveIp && alive() && !inet; t++) {
              nap(700);
@@ -5254,7 +5262,7 @@ index f9a33380b54..2e76a7b0d31 100644
          }
          if (!alive()) return;
          // 3. Name resolution - Android's validation probe resolves a hostname over
-@@ -1626,9 +1429,17 @@ void NanoMenu::startNetTest() {
+@@ -1626,9 +1428,17 @@ void NanoMenu::startNetTest() {
                          + L3 + (dnsOk ? trDyn("Succeeded") : trDyn("Failed")) + "\n"
                          + "\n" + trDyn("IP Address") + "  "
                          + (!ip.empty() ? ip : (haveIp ? std::string("(IPv6)") : std::string("-"))) + "\n";
@@ -5275,7 +5283,7 @@ index f9a33380b54..2e76a7b0d31 100644
  }
  
  // ---------------------------------------------------------------------------
-@@ -1642,21 +1453,14 @@ void NanoMenu::openBtScreen() {
+@@ -1642,21 +1452,14 @@ void NanoMenu::openBtScreen() {
      // `dumpsys bluetooth_manager` is slow (sometimes > 500 ms) so we
      // never run it inline. Show a loading state and let the scan
      // thread populate the list.
@@ -5300,7 +5308,7 @@ index f9a33380b54..2e76a7b0d31 100644
      if (!mSettingsNavStack.empty()) {
          mMenuState = MENU_SETTINGS;
      } else {
-@@ -1666,160 +1470,60 @@ void NanoMenu::closeBtScreen() {
+@@ -1666,160 +1469,60 @@ void NanoMenu::closeBtScreen() {
  }
  
  void NanoMenu::refreshBtList() {
@@ -5500,7 +5508,7 @@ index f9a33380b54..2e76a7b0d31 100644
      mDisplayDirty = true;
  }
  
-@@ -1827,8 +1531,7 @@ void NanoMenu::discoverBtDevices() {
+@@ -1827,8 +1530,7 @@ void NanoMenu::discoverBtDevices() {
      // `gammaos-net bt scan` blocks until discovery finishes or the
      // timeout elapses (~8 s by default). Must NOT run on the UI thread;
      // callers go through startBtDiscoveryAsync() which spawns a thread.
@@ -5510,7 +5518,7 @@ index f9a33380b54..2e76a7b0d31 100644
      // Merge into the live list: update existing entries in place so
      // their connected state isn't clobbered, and append new ones.
      std::lock_guard<std::mutex> lk(mBtListMutex);
-@@ -1849,7 +1552,8 @@ void NanoMenu::discoverBtDevices() {
+@@ -1849,7 +1551,8 @@ void NanoMenu::discoverBtDevices() {
      mDisplayDirty = true;
  }
  
@@ -5520,7 +5528,7 @@ index f9a33380b54..2e76a7b0d31 100644
      // Populate the list immediately (runs on this background thread,
      // so the UI stays responsive).
      refreshBtList();
-@@ -1857,70 +1561,64 @@ void NanoMenu::btScanThreadFunc() {
+@@ -1857,70 +1560,64 @@ void NanoMenu::btScanThreadFunc() {
      // that transition from Paired to Connected after a reconnect appear
      // quickly. Real inquiry (ACL discovery) is a separate, heavier
      // path driven by startBtDiscoveryAsync().
@@ -5622,7 +5630,7 @@ index f9a33380b54..2e76a7b0d31 100644
  }
  
  void NanoMenu::pairBtDevice(const std::string& mac) {
-@@ -1929,9 +1627,7 @@ void NanoMenu::pairBtDevice(const std::string& mac) {
+@@ -1929,9 +1626,7 @@ void NanoMenu::pairBtDevice(const std::string& mac) {
      // variants (the set Settings' BluetoothPairingController handles
      // without user input). Classic gamepads / headsets typically use
      // just-works or 0000, so this works without any extra UI from us.
@@ -5633,7 +5641,7 @@ index f9a33380b54..2e76a7b0d31 100644
      mDisplayDirty = true;
      // createBond() blocks for up to ~30 s on the pairing confirmation,
      // so run it on a thread and refresh the list when it resolves so
-@@ -1951,62 +1647,30 @@ void NanoMenu::pairBtDevice(const std::string& mac) {
+@@ -1951,62 +1646,30 @@ void NanoMenu::pairBtDevice(const std::string& mac) {
                  for (auto& d : mBtEntries) if (d.address == macCopy && d.bonded) { ok = true; break; }
              }
          } else {
@@ -5710,7 +5718,7 @@ index f9a33380b54..2e76a7b0d31 100644
  }
  
  // ---------------------------------------------------------------------------
-@@ -2019,54 +1683,100 @@ void NanoMenu::connectBtDevice(const std::string& mac) {
+@@ -2019,54 +1682,100 @@ void NanoMenu::connectBtDevice(const std::string& mac) {
  // ---------------------------------------------------------------------------
  void NanoMenu::btWizRefreshBondedAsync() {
      if (mBtWizToggling) return;   // a radio toggle owns the state until it settles
@@ -5839,7 +5847,7 @@ index f9a33380b54..2e76a7b0d31 100644
              std::lock_guard<std::mutex> lk(mBtWizMutex);
              for (auto& s : devs) {
                  bool found = false;
-@@ -2085,148 +1795,113 @@ void NanoMenu::btWizScanAsync() {
+@@ -2085,148 +1794,113 @@ void NanoMenu::btWizScanAsync() {
          if (nanoNetBridgeCmd("bt_scan_start", "")) {
              // Bridge runs BluetoothAdapter.startDiscovery() and streams found devices into
              // nano_bt_list.txt; read + merge each second so they appear live over ~15s.
@@ -6046,7 +6054,7 @@ index f9a33380b54..2e76a7b0d31 100644
      if (mBtEntries.empty()) return;
      if (mBtEntrySelected + 1 < (int)mBtEntries.size()) mBtEntrySelected++;
      mDisplayDirty = true;
-@@ -2274,8 +1949,7 @@ void NanoMenu::handleBtScreenSelect() {
+@@ -2274,8 +1948,7 @@ void NanoMenu::handleBtScreenSelect() {
          d = mBtEntries[mBtEntrySelected];
      }
      if (d.address == "__TOGGLE__") {
@@ -6056,7 +6064,7 @@ index f9a33380b54..2e76a7b0d31 100644
          return;
      }
      if (!d.bonded) {
-@@ -2385,6 +2059,14 @@ void NanoMenu::renderWifiScreen() {
+@@ -2385,6 +2058,14 @@ void NanoMenu::renderWifiScreen() {
      int visibleRows = (int)((mHeight - listTop - 60.0f * sf) / rowH);
      if (visibleRows < 4) visibleRows = 4;
  
@@ -6071,7 +6079,7 @@ index f9a33380b54..2e76a7b0d31 100644
      if (entries.empty()) {
          drawText(themeButtonText(trDyn("No Wi-Fi networks. Press Triangle to rescan.")).c_str(),
                   pad, listTop, rowScale, 0.6f, 0.6f, 0.65f, 0.85f);
-@@ -2403,6 +2085,13 @@ void NanoMenu::renderWifiScreen() {
+@@ -2403,6 +2084,13 @@ void NanoMenu::renderWifiScreen() {
              float y = listTop + (i - mWifiScrollTop) * rowH;
              bool sel = (i == mWifiEntrySelected);
              bool isToggle = (e.bssid == "__TOGGLE__");
@@ -6085,7 +6093,7 @@ index f9a33380b54..2e76a7b0d31 100644
  
              if (sel) {
                  drawQuad(pad - 6.0f * sf, y - 4.0f * sf,
-@@ -2419,7 +2108,8 @@ void NanoMenu::renderWifiScreen() {
+@@ -2419,7 +2107,8 @@ void NanoMenu::renderWifiScreen() {
                           sel ? 1.0f : 0.90f,
                           sel ? 1.0f : 0.90f,
                           sel ? 1.0f : 0.92f, 1.0f);
@@ -6095,7 +6103,7 @@ index f9a33380b54..2e76a7b0d31 100644
                  float pScale = rowScale * 0.9f;
                  float pw = measureText(pill, pScale);
                  drawText(pill, mWidth - pw - pad, y + rowH * 0.18f,
-@@ -2474,8 +2164,9 @@ void NanoMenu::renderWifiScreen() {
+@@ -2474,8 +2163,9 @@ void NanoMenu::renderWifiScreen() {
      if (!mSetupWizardActive) {
          // Offer "Y: Forget" only when a saved network is selected.
          bool selSaved = false;
@@ -6107,7 +6115,7 @@ index f9a33380b54..2e76a7b0d31 100644
              selSaved = (se.bssid != "__TOGGLE__" && se.savedNetId >= 0);
          }
          std::string footer = themeButtonText(trDyn(selSaved
-@@ -2485,6 +2176,11 @@ void NanoMenu::renderWifiScreen() {
+@@ -2485,6 +2175,11 @@ void NanoMenu::renderWifiScreen() {
          drawText(footer.c_str(), (mWidth - fw) / 2.0f,
                   mHeight - FONT_CHAR_H * footScale - 12.0f * sf,
                   footScale, 0.60f, 0.60f, 0.65f, 0.90f);
@@ -6119,7 +6127,7 @@ index f9a33380b54..2e76a7b0d31 100644
      }
  
      // Manage dialog (Connect / Change Password / Forget) for a saved network,
-@@ -2515,16 +2211,20 @@ void NanoMenu::renderBtScreen() {
+@@ -2515,16 +2210,20 @@ void NanoMenu::renderBtScreen() {
          drawText(trDyn("Bluetooth"), pad, pad, titleScale, 0.95f, 0.95f, 1.0f, 1.0f);
  
      std::vector<BtDevEntry> devs;
@@ -6142,7 +6150,7 @@ index f9a33380b54..2e76a7b0d31 100644
                   footScale, 0.80f, 0.75f, 0.15f, 0.95f);
      } else if (mBtDiscoveryInProgress) {
          drawText(trDyn("Scanning for devices..."), pad, statusY,
-@@ -2562,14 +2262,15 @@ void NanoMenu::renderBtScreen() {
+@@ -2562,14 +2261,15 @@ void NanoMenu::renderBtScreen() {
                           rowH, 0.15f, 0.35f, 0.70f, 0.65f);
              }
              if (isToggle) {
@@ -6161,7 +6169,7 @@ index f9a33380b54..2e76a7b0d31 100644
                  float pw = measureText(pill, pScale);
                  drawText(pill, mWidth - pw - pad, y + rowH * 0.18f,
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuSettingsRender.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuSettingsRender.cpp
-index 978adceb21e..0544195e629 100644
+index 978adceb21e..a719fda8000 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuSettingsRender.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuSettingsRender.cpp
 @@ -20,10 +20,15 @@
@@ -6207,7 +6215,28 @@ index 978adceb21e..0544195e629 100644
      drawText(breadcrumb.c_str(), pad, pad, titleScale,
               0.90f, 0.90f, 1.0f, 1.0f);
  
-@@ -108,7 +133,7 @@ void NanoMenu::renderSettingsTree() {
+@@ -92,11 +117,19 @@ void NanoMenu::renderSettingsTree() {
+             float labelB = sel ? 1.0f : 0.88f;
+             float labelA = (node.type == SettingNodeType::kInfo) ? 0.65f : 1.0f;
+ 
+-            drawText(trDyn(node.label.c_str()), textX, textY, rowScale,
++            // A controller's own name is not a text of Nano's: shown as it is.
++            const bool named = node.type == SettingNodeType::kExtPad;
++            drawText(named ? node.label.c_str() : trDyn(node.label.c_str()), textX, textY, rowScale,
+                      labelR, labelG, labelB, labelA);
+ 
+             float rightEdge = mWidth - pad - 4.0f * sf;
+ 
++            if (!settingsValueKnown(nodeIdx)) {   // still being read: not its default, which can be wrong
++                drawText("...", rightEdge - measureText("...", valueScale), y + rowH * 0.22f, valueScale,
++                         0.55f, 0.55f, 0.60f, 0.90f);
++                continue;
++            }
++
+             switch (node.type) {
+             case SettingNodeType::kCategory:
+             case SettingNodeType::kScreen: {
+@@ -108,7 +141,7 @@ void NanoMenu::renderSettingsTree() {
              }
              case SettingNodeType::kToggle: {
                  std::string val = getSettingsCachedValue(nodeIdx);
@@ -6216,7 +6245,7 @@ index 978adceb21e..0544195e629 100644
                  std::string pillStr = std::string("[ ") + (isOn ? trDyn("On") : trDyn("Off")) + " ]";
                  const char* pill = pillStr.c_str();
                  float pScale = rowScale * 0.85f;
-@@ -121,8 +146,11 @@ void NanoMenu::renderSettingsTree() {
+@@ -121,8 +154,11 @@ void NanoMenu::renderSettingsTree() {
                  break;
              }
              case SettingNodeType::kText:
@@ -6230,26 +6259,29 @@ index 978adceb21e..0544195e629 100644
                  if (val.empty()) val = "-";
                  if (val.size() > 30) val = val.substr(0, 27) + "...";
                  float vw = measureText(val.c_str(), valueScale);
-@@ -142,12 +170,16 @@ void NanoMenu::renderSettingsTree() {
+@@ -142,12 +178,16 @@ void NanoMenu::renderSettingsTree() {
              }
              case SettingNodeType::kList: {
                  std::string val = getSettingsCachedValue(nodeIdx);
 -                auto opts = parseListOptions(node.options);
+-                std::string display = val;
+-                for (const auto& o : opts) {
+-                    if (o.value == val) { display = trDyn(o.label.c_str()); break; }
 +                auto opts = parseListOptions(settingsListOptions(node));   // CU-W40-C8-3
-                 std::string display = val;
-                 for (const auto& o : opts) {
-                     if (o.value == val) { display = trDyn(o.label.c_str()); break; }
-                 }
--                if (display.size() > 25) display = display.substr(0, 22) + "...";
++                std::vector<std::string> values;
++                for (const auto& o : opts) values.push_back(o.value);
++                const int at = settingrows::choiceIndex(values, val);   // "1.30" is the choice 1.3
++                std::string display = at >= 0 ? trDyn(opts[(size_t)at].label.c_str()) : val.c_str();
 +                if (display.size() > 25) {
 +                    size_t cut = 22;
 +                    while (cut > 0 && ((unsigned char)display[cut] & 0xC0) == 0x80) cut--;   // UTF-8 boundary
 +                    display = display.substr(0, cut) + "...";
-+                }
+                 }
+-                if (display.size() > 25) display = display.substr(0, 22) + "...";
                  std::string listStr = "< " + display + " >";
                  float lw = measureText(listStr.c_str(), valueScale);
                  drawText(listStr.c_str(), rightEdge - lw, y + rowH * 0.22f,
-@@ -161,6 +193,17 @@ void NanoMenu::renderSettingsTree() {
+@@ -161,6 +201,17 @@ void NanoMenu::renderSettingsTree() {
                           0.90f, 0.55f, 0.35f, 0.8f);
                  break;
              }
@@ -6267,11 +6299,67 @@ index 978adceb21e..0544195e629 100644
              }
          }
  
+@@ -186,6 +237,45 @@ void NanoMenu::renderSettingsTree() {
+              footScale, 0.50f, 0.50f, 0.55f, 0.85f);
+ 
+     // OSK (with its inline preview line) is drawn last in render() by renderOsk().
++    if (mSettingsConfirm.isOpen()) renderSettingsConfirm(sf);
++}
++
++// The question over the page (settingsConfirmKey): what will happen, then No and Yes, the chosen one
++// on the page's own cursor bar.
++void NanoMenu::renderSettingsConfirm(float sf) {
++    const float titleScale = 1.9f * sf, textScale = 1.5f * sf, inner = 24.0f * sf;
++    const float titleH = FONT_CHAR_H * titleScale + 6.0f * sf;
++    const float lineH = FONT_CHAR_H * textScale + 6.0f * sf;
++    const float answerH = FONT_CHAR_H * titleScale + 12.0f * sf;
++    const float boxW = fminf((float)mWidth - 48.0f * sf, 760.0f * sf), textW = boxW - 2.0f * inner;
++    const std::vector<std::string> title = wrapTextToWidth(trDyn("Factory Reset"), titleScale, textW);
++    const std::vector<std::string> body = wrapTextToWidth(
++        trDyn("Resets this system to its default settings. All apps, saves and settings on internal storage are erased."),
++        textScale, textW);
++    const float boxH = 2.0f * inner + (float)title.size() * titleH + (float)body.size() * lineH + inner + answerH;
++    const float boxX = ((float)mWidth - boxW) / 2.0f, boxY = fmaxf(0.0f, ((float)mHeight - boxH) / 2.0f);
++    drawQuad(0, 0, mWidth, mHeight, 0.0f, 0.0f, 0.0f, 0.70f);
++    drawQuad(boxX, boxY, boxW, boxH, 0.10f, 0.10f, 0.15f, 1.0f);
++    float y = boxY + inner;
++    for (const std::string& line : title) {
++        drawText(line.c_str(), boxX + inner, y, titleScale, 0.90f, 0.90f, 1.0f, 1.0f);
++        y += titleH;
++    }
++    for (const std::string& line : body) {
++        drawText(line.c_str(), boxX + inner, y, textScale, 0.85f, 0.85f, 0.88f, 1.0f);
++        y += lineH;
++    }
++    y += inner;
++    const bool yes = mSettingsConfirm.selection() == nanoconfirm::Choice::Yes;
++    for (int i = 0; i < 2; i++) {
++        const bool sel = (i == 1) == yes;
++        const char* answer = i == 1 ? trDyn("Yes") : trDyn("No");
++        const float x = boxX + inner + (float)i * textW / 2.0f;
++        if (sel) drawQuad(x, y, textW / 2.0f, answerH, 0.15f, 0.30f, 0.65f, 1.0f);
++        const float c = sel ? 1.0f : 0.60f;
++        drawText(answer, x + (textW / 2.0f - measureText(answer, titleScale)) / 2.0f, y + 6.0f * sf, titleScale,
++                 c, c, c, 1.0f);
++    }
+ }
+ 
+ } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuSettingsTree.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuSettingsTree.cpp
-index 6ea6d3295dd..c06436bd0de 100644
+index 6ea6d3295dd..a6de299a1cc 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuSettingsTree.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuSettingsTree.cpp
-@@ -16,6 +16,8 @@
+@@ -8,14 +8,15 @@
+  * uses a parent-index stack; the render thread reads cached property
+  * values that a background thread refreshes.
+  *
+- * All user-visible strings are in English. The string table approach
+- * (id-based lookup) is designed so a future translation layer can
+- * override labels by id without changing the tree structure.
++ * Labels are in English here and translated as they are drawn (trDyn);
++ * test/i18n_check.py checks that every language has them.
+  */
+ 
  #define LOG_TAG "GammaOSNano"
  
  #include <algorithm>
@@ -6280,7 +6368,7 @@ index 6ea6d3295dd..c06436bd0de 100644
  #include <cerrno>
  #include <cstdio>
  #include <cstdlib>
-@@ -34,10 +36,17 @@
+@@ -34,10 +35,17 @@
  #include "NanoMenuSettingsTree.h"
  #include "NanoMenuStrings.h"
  #include "NanoI18n.h"
@@ -6299,7 +6387,7 @@ index 6ea6d3295dd..c06436bd0de 100644
  // ---------------------------------------------------------------------------
  // SettingListOption parser
  // ---------------------------------------------------------------------------
-@@ -220,7 +229,14 @@ void NanoMenu::buildSettingsTree() {
+@@ -220,7 +228,14 @@ void NanoMenu::buildSettingsTree() {
               "zh-TW:\xE7\xB9\x81\xE9\xAB\x94\xE4\xB8\xAD\xE6\x96\x87,"
               "ar-SA:\xD8\xA7\xD9\x84\xD8\xB9\xD8\xB1\xD8\xA8\xD9\x8A\xD8\xA9,"
               "tr-TR:T\xC3\xBCrk\xC3\xA7""e,"
@@ -6315,7 +6403,7 @@ index 6ea6d3295dd..c06436bd0de 100644
      b.endCategory();
  
      // ===== Connected Devices =====
-@@ -235,8 +251,9 @@ void NanoMenu::buildSettingsTree() {
+@@ -235,8 +250,9 @@ void NanoMenu::buildSettingsTree() {
               "15000:15 seconds,30000:30 seconds,60000:1 minute,"
               "120000:2 minutes,300000:5 minutes,600000:10 minutes,"
               "1800000:30 minutes,-1:Never");
@@ -6327,7 +6415,7 @@ index 6ea6d3295dd..c06436bd0de 100644
        // Screen Orientation is the single control for accelerometer_rotation (its
        // "Auto" value enables the sensor), so no separate Auto-Rotate toggle - two
        // controls on the same key desync (Auto-Rotate On silently overrides a fixed
-@@ -275,7 +292,7 @@ void NanoMenu::buildSettingsTree() {
+@@ -275,7 +291,7 @@ void NanoMenu::buildSettingsTree() {
      b.endCategory();
  
      // ===== GammaOS Toolbox =====
@@ -6336,7 +6424,7 @@ index 6ea6d3295dd..c06436bd0de 100644
  
        // -- Display --
        b.beginCategory("gos_display", "Display");
-@@ -364,6 +381,11 @@ void NanoMenu::buildSettingsTree() {
+@@ -364,6 +380,11 @@ void NanoMenu::buildSettingsTree() {
                 SettingSource::kProp, "persist.gammaos.bfi.flip.rgb.b", "1.0");
        b.endCategory();
  
@@ -6348,7 +6436,7 @@ index 6ea6d3295dd..c06436bd0de 100644
        // -- CRT Shader --
        b.beginCategory("gos_shader", "CRT Shader");
          b.toggle("shader_enable", "Enable",
-@@ -372,10 +394,12 @@ void NanoMenu::buildSettingsTree() {
+@@ -372,10 +393,12 @@ void NanoMenu::buildSettingsTree() {
                 SettingSource::kProp, "persist.gammaos.shader.type", "");
          b.text("shader_bp_grace", "BP Grace Frames",
                 SettingSource::kProp, "persist.gammaos.shader.bp_grace_frames", "6");
@@ -6361,7 +6449,7 @@ index 6ea6d3295dd..c06436bd0de 100644
        b.endCategory();
  
        // -- CRT Simple --
-@@ -441,6 +465,7 @@ void NanoMenu::buildSettingsTree() {
+@@ -441,6 +464,7 @@ void NanoMenu::buildSettingsTree() {
          b.text("blurfill_orientation", "Orientation",
                 SettingSource::kProp, "persist.gammaos.shader.blurfill.orientation", "auto");
        b.endCategory();
@@ -6369,7 +6457,7 @@ index 6ea6d3295dd..c06436bd0de 100644
  
        // -- Dual-Stack Display --
        b.beginCategory("gos_dualstack", "Dual-Stack Display");
-@@ -470,22 +495,13 @@ void NanoMenu::buildSettingsTree() {
+@@ -470,22 +494,13 @@ void NanoMenu::buildSettingsTree() {
  
        // -- External Display --
        b.beginCategory("gos_external", "External Display");
@@ -6395,7 +6483,16 @@ index 6ea6d3295dd..c06436bd0de 100644
          b.text("delay_primary_frames", "Display Delay Primary (frames)",
                 SettingSource::kProp, "persist.gammaos.display.delay.primary_frames", "0");
          b.text("delay_external_frames", "Display Delay External (frames)",
-@@ -536,8 +552,15 @@ void NanoMenu::buildSettingsTree() {
+@@ -497,7 +512,7 @@ void NanoMenu::buildSettingsTree() {
+         b.toggle("dual_focus", "Dual Focus",
+                  SettingSource::kProp, "persist.gammaos.multidisplay.dual_focus", "false");
+         b.toggle("split_brightness", "Split Brightness",
+-                 SettingSource::kProp, "persist.gammaos.multidisplay.split_brightness", "false");
++                 SettingSource::kProp, "persist.gammaos.multidisplay.split_brightness", "0");
+       b.endCategory();
+ 
+       // -- IME --
+@@ -536,8 +551,15 @@ void NanoMenu::buildSettingsTree() {
          // never matches =1 and fails GetIntProperty), like the transform toggles below.
          b.toggle("gp_enable", "Enable",
                   SettingSource::kProp, "persist.gammaos.gamepad.enable", "0");
@@ -6413,7 +6510,7 @@ index 6ea6d3295dd..c06436bd0de 100644
          b.toggle("gp_hide_source", "Hide Source Device",
                   SettingSource::kProp, "persist.gammaos.gamepad.hide_source", "1");
          b.text("gp_devices", "Device Paths",
-@@ -546,6 +569,13 @@ void NanoMenu::buildSettingsTree() {
+@@ -546,6 +568,13 @@ void NanoMenu::buildSettingsTree() {
          // store 0/1 (a "true"/"false" string parses to 0 = Off). Default "0".
          b.toggle("gp_abxy_swap", "ABXY Swap",
                   SettingSource::kProp, "persist.gammaos.gamepad.abxy_swap", "0");
@@ -6427,7 +6524,7 @@ index 6ea6d3295dd..c06436bd0de 100644
          b.toggle("gp_invert_left", "Invert Left Stick",
                   SettingSource::kProp, "persist.gammaos.gamepad.invert_left", "0");
          b.toggle("gp_invert_right", "Invert Right Stick",
-@@ -572,11 +602,15 @@ void NanoMenu::buildSettingsTree() {
+@@ -572,11 +601,15 @@ void NanoMenu::buildSettingsTree() {
                 SettingSource::kProp, "persist.gammaos.gamepad.combo_map", "");
          b.text("gp_axis_btn", "Axis to Button",
                 SettingSource::kProp, "persist.gammaos.gamepad.axis_btn", "");
@@ -6448,16 +6545,29 @@ index 6ea6d3295dd..c06436bd0de 100644
          b.text("gp_btn_axis", "Button to Trigger Axis",
                 SettingSource::kProp, "persist.gammaos.gamepad.btn_axis", "");
          b.text("gp_ff_device", "FF Vibrate Device",
-@@ -611,7 +645,7 @@ void NanoMenu::buildSettingsTree() {
+@@ -611,17 +644,17 @@ void NanoMenu::buildSettingsTree() {
          b.text("rgb_brightness", "LED Brightness",
                 SettingSource::kProp, "persist.gammaos.rgb.led_brightness", "255");
          b.toggle("rgb_scale", "Scale with Display Brightness",
 -                 SettingSource::kProp, "persist.gammaos.rgb.scale_with_brightness", "false");
 +                 SettingSource::kProp, "persist.gammaos.rgb.scale_with_brightness", "1");
          b.toggle("rgb_fade", "Fade Enable",
-                  SettingSource::kProp, "persist.gammaos.rgb.fade.enable", "true");
+-                 SettingSource::kProp, "persist.gammaos.rgb.fade.enable", "true");
++                 SettingSource::kProp, "persist.gammaos.rgb.fade.enable", "1");
          b.text("rgb_fade_fps", "Fade FPS",
-@@ -688,7 +722,6 @@ void NanoMenu::buildSettingsTree() {
+                SettingSource::kProp, "persist.gammaos.rgb.fade.fps", "60");
+         b.toggle("rgb_pre_fx", "Pre-FX Sampling",
+-                 SettingSource::kProp, "persist.gammaos.rgb.sample.pre_fx", "true");
++                 SettingSource::kProp, "persist.gammaos.rgb.sample.pre_fx", "1");
+         b.text("rgb_effect", "Effect Name",
+                SettingSource::kProp, "persist.gammaos.rgb.effect", "");
+         b.toggle("rgb_split", "Split LEDs",
+-                 SettingSource::kProp, "persist.gammaos.rgb.split", "false");
++                 SettingSource::kProp, "persist.gammaos.rgb.split", "0");
+         b.text("rgb_sat_boost", "Saturation Boost",
+                SettingSource::kProp, "persist.gammaos.rgb.saturation_boost", "1.4");
+       b.endCategory();
+@@ -688,7 +721,6 @@ void NanoMenu::buildSettingsTree() {
          // path SystemUI's File Transfer notification uses), links mtp.gs0, rebinds the UDC and
          // starts MtpService. Non-persistent: resets to charge-only on unplug/reboot, as stock.
          b.action("usb_mtp",    "File Transfer (MTP)");
@@ -6465,7 +6575,7 @@ index 6ea6d3295dd..c06436bd0de 100644
          b.toggle("dc_dimming", "DC Dimming Emulation",
                   SettingSource::kProp, "persist.gammaos.dcdimmingemulation", "0");
        b.endCategory();
-@@ -716,6 +749,10 @@ void NanoMenu::buildSettingsTree() {
+@@ -716,6 +748,10 @@ void NanoMenu::buildSettingsTree() {
                   SettingSource::kSystem, "time_12_24", "12");
        b.endCategory();
  
@@ -6476,7 +6586,7 @@ index 6ea6d3295dd..c06436bd0de 100644
        b.beginCategory("sys_dev_options", "Developer Options");
          b.toggle("stay_awake", "Stay Awake While Charging",
                   SettingSource::kGlobal, "stay_on_while_plugged_in", "0");
-@@ -734,6 +771,8 @@ void NanoMenu::buildSettingsTree() {
+@@ -734,6 +770,8 @@ void NanoMenu::buildSettingsTree() {
                 "0:Off,0.5:0.5x,1.0:1x,1.5:1.5x,2.0:2x");
          b.toggle("usb_debug", "USB Debugging",
                   SettingSource::kGlobal, "adb_enabled", "0");
@@ -6485,7 +6595,7 @@ index 6ea6d3295dd..c06436bd0de 100644
        b.endCategory();
  
        b.beginCategory("sys_reset", "Reset Options");
-@@ -758,6 +797,7 @@ void NanoMenu::buildSettingsTree() {
+@@ -758,6 +796,7 @@ void NanoMenu::buildSettingsTree() {
               SettingSource::kProp, "gsm.version.baseband", "");
      b.endCategory();
  
@@ -6493,7 +6603,7 @@ index 6ea6d3295dd..c06436bd0de 100644
      ALOGI("Settings tree built: %zu nodes", mSettingsNodes.size());
  }
  
-@@ -765,11 +805,45 @@ void NanoMenu::buildSettingsTree() {
+@@ -765,11 +804,45 @@ void NanoMenu::buildSettingsTree() {
  // Navigation
  // ---------------------------------------------------------------------------
  
@@ -6540,16 +6650,22 @@ index 6ea6d3295dd..c06436bd0de 100644
              out.push_back(i);
          }
      }
-@@ -778,6 +852,8 @@ void NanoMenu::settingsTreeGetChildren(int parentIdx,
+@@ -777,34 +850,47 @@ void NanoMenu::settingsTreeGetChildren(int parentIdx,
+ 
  void NanoMenu::openSettingsTree() {
      mMenuState = MENU_SETTINGS;
++    (void)mSettingsConfirm.cancel(nanoconfirm::Cancel::OverlayDismissed);   // a question left open means No
      mSettingsNavStack.clear();
 +    if (mSettingsNodes.size() > mSettingsBuiltNodes)   // External Controllers' rows from a last visit
 +        mSettingsNodes.erase(mSettingsNodes.begin() + static_cast<std::ptrdiff_t>(mSettingsBuiltNodes), mSettingsNodes.end());
      mSettingsNavStack.push_back(-1);
      settingsTreeGetChildren(-1, mSettingsTreeVisible);
      mSettingsTreeSelected = 0;
-@@ -789,6 +865,11 @@ void NanoMenu::openSettingsTree() {
+     mSettingsTreeScrollTop = 0;
+-    mSettingsValuesDirty = true;
+     mDisplayDirty = true;
+     startSettingsValueRefresh();
+ }
  
  void NanoMenu::settingsTreePushCategory(int nodeIdx) {
      mSettingsNavStack.push_back(nodeIdx);
@@ -6561,7 +6677,10 @@ index 6ea6d3295dd..c06436bd0de 100644
      settingsTreeGetChildren(nodeIdx, mSettingsTreeVisible);
      mSettingsTreeSelected = 0;
      mSettingsTreeScrollTop = 0;
-@@ -799,10 +880,18 @@ void NanoMenu::settingsTreePushCategory(int nodeIdx) {
+-    mSettingsValuesDirty = true;
+     mDisplayDirty = true;
+     startSettingsValueRefresh();
+ }
  
  bool NanoMenu::settingsTreePop() {
      if (mSettingsNavStack.size() <= 1) return false;
@@ -6578,9 +6697,21 @@ index 6ea6d3295dd..c06436bd0de 100644
 +    // controller's row, where the PS3 menus keep it.
 +    if (popped >= (int)mSettingsBuiltNodes) settingsExtPadsSelect(mExtPadId, mSettingsExtPadsListSel);
      mSettingsTreeScrollTop = 0;
-     mSettingsValuesDirty = true;
+-    mSettingsValuesDirty = true;
      mDisplayDirty = true;
-@@ -824,112 +913,191 @@ std::string NanoMenu::settingsTreeBreadcrumb() const {
+     startSettingsValueRefresh();
+     return true;
+@@ -816,7 +902,8 @@ std::string NanoMenu::settingsTreeBreadcrumb() const {
+         int idx = mSettingsNavStack[i];
+         if (idx >= 0 && idx < (int)mSettingsNodes.size()) {
+             if (!trail.empty()) trail += " > ";
+-            trail += trDyn(mSettingsNodes[idx].label.c_str());
++            const SettingNode& n = mSettingsNodes[idx];
++            trail += n.type == SettingNodeType::kExtPad ? n.label.c_str() : trDyn(n.label.c_str());   // a controller's own name
+         }
+     }
+     if (trail.empty()) trail = trDyn("Settings");
+@@ -824,112 +911,191 @@ std::string NanoMenu::settingsTreeBreadcrumb() const {
  }
  
  // ---------------------------------------------------------------------------
@@ -6867,13 +6998,13 @@ index 6ea6d3295dd..c06436bd0de 100644
      // The friendly slide-clock Parallax rows (on/off, strength, direction) recompose into the single
      // pspclock.tilt.cal "gain,rot,sx,sy" string that pspClockPollTilt re-reads ~1s. The rot field is a
      // per-device accel-mount correction the user never sets, so preserve whatever is already in
-@@ -964,23 +1132,65 @@ void writeSettingValue(SettingSource src, const std::string& key,
+@@ -964,29 +1130,90 @@ void writeSettingValue(SettingSource src, const std::string& key,
          snprintf(cal, sizeof(cal), "%.4g,%d,%d,%d", gain, rot, sx, sy);
          property_set("persist.gammaos.nano.pspclock.tilt.cal", cal);
      }
 +    return true;
-+}
-+
+ }
+ 
 +bool NanoMenu::saveSetting(SettingSource source, const std::string& key, const std::string& val) {
 +    if (writeSettingValue(source, key, val)) return true;
 +    if (!settingSupported(source, key)) return true;   // nothing to keep here; its row is not shown
@@ -6902,40 +7033,79 @@ index 6ea6d3295dd..c06436bd0de 100644
 +
 +bool ps3BindingSupported(const Ps3SettingBinding* b) {
 +    return b == nullptr || settingSupported(b->source, b->key);
- }
- 
++}
++
++// A row with a stored value this platform keeps: what the refresh below reads.
++static bool settingsRowStored(const SettingNode& n) {
++    return n.source != SettingSource::kNone && n.type != SettingNodeType::kCategory && settingSupported(n.source, n.key);
++}
++
++// The shown rows' stored values, read on a thread (a Settings-provider read takes a command each) and
++// shown row by row as they come. Until its first value comes a row shows "..." and a press on it does
++// nothing (settingsValueKnown).
  void NanoMenu::startSettingsValueRefresh() {
-     std::vector<int> visible = mSettingsTreeVisible;
-     std::vector<SettingNode> nodes = mSettingsNodes;
+-    std::vector<int> visible = mSettingsTreeVisible;
+-    std::vector<SettingNode> nodes = mSettingsNodes;
 -    std::thread([this, visible, nodes]() {
+-        std::unordered_map<int, std::string> cache;
+-        for (int idx : visible) {
+-            if (idx < 0 || idx >= (int)nodes.size()) continue;
+-            const auto& n = nodes[idx];
+-            if (n.source == SettingSource::kNone) continue;
+-            if (n.type == SettingNodeType::kCategory) continue;
+-            cache[idx] = readSettingValue(n.source, n.key, n.defaultVal);
+-        }
+-        {
+-            std::lock_guard<std::mutex> lk(mSettingsValueMutex);
+-            for (auto& kv : cache) mSettingsValueCache[kv.first] = std::move(kv.second);
++    struct Row {
++        int idx;
++        SettingSource source;
++        std::string key, def;
++    };
++    std::vector<Row> rows;
++    for (int idx : mSettingsTreeVisible) {
++        if (idx < 0 || idx >= (int)mSettingsNodes.size()) continue;
++        const SettingNode& n = mSettingsNodes[idx];
++        if (settingsRowStored(n)) rows.push_back({idx, n.source, n.key, n.defaultVal});
++    }
++    if (rows.empty()) return;
 +    unsigned began;
 +    {
 +        std::lock_guard<std::mutex> lk(mSettingsValueMutex);
 +        began = mSettingsValueWrites;
 +    }
-+    std::thread([this, visible, nodes, began]() {
-         std::unordered_map<int, std::string> cache;
-         for (int idx : visible) {
-             if (idx < 0 || idx >= (int)nodes.size()) continue;
-             const auto& n = nodes[idx];
-             if (n.source == SettingSource::kNone) continue;
-             if (n.type == SettingNodeType::kCategory) continue;
-+            if (!settingSupported(n.source, n.key)) continue;   // hidden: shows its default (W6-caps)
-             cache[idx] = readSettingValue(n.source, n.key, n.defaultVal);
-         }
-         {
-             std::lock_guard<std::mutex> lk(mSettingsValueMutex);
--            for (auto& kv : cache) mSettingsValueCache[kv.first] = std::move(kv.second);
-+            for (auto& kv : cache) {
++    std::thread([this, running = mWorkerExit.enter(), rows, began] {
++        for (const Row& r : rows) {
++            if (mWorkerExit.quitting()) return;   // ~NanoMenu: the cache is its member
++            std::string val = readSettingValue(r.source, r.key, r.def);
++            if (mWorkerExit.quitting()) return;
++            {
++                std::lock_guard<std::mutex> lk(mSettingsValueMutex);
 +                // A row changed since this read began keeps what was saved: the read may be older.
-+                const auto w = mSettingsValueWritten.find(kv.first);
++                const auto w = mSettingsValueWritten.find(r.idx);
 +                if (w == mSettingsValueWritten.end() || w->second <= began)
-+                    mSettingsValueCache[kv.first] = std::move(kv.second);
++                    mSettingsValueCache[r.idx] = std::move(val);
 +            }
++            mDisplayDirty = true;
          }
-         mSettingsValuesDirty = false;
-         mDisplayDirty = true;
-@@ -996,22 +1206,62 @@ std::string NanoMenu::getSettingsCachedValue(int nodeIdx) const {
+-        mSettingsValuesDirty = false;
+-        mDisplayDirty = true;
+     }).detach();
+ }
+ 
++bool NanoMenu::settingsValueKnown(int nodeIdx) const {
++    {
++        std::lock_guard<std::mutex> lk(mSettingsValueMutex);
++        if (mSettingsValueCache.count(nodeIdx) != 0) return true;
++    }
++    return nodeIdx < 0 || nodeIdx >= (int)mSettingsNodes.size() || !settingsRowStored(mSettingsNodes[nodeIdx]);
++}
++
+ std::string NanoMenu::getSettingsCachedValue(int nodeIdx) const {
+     std::lock_guard<std::mutex> lk(mSettingsValueMutex);
+     auto it = mSettingsValueCache.find(nodeIdx);
+@@ -996,22 +1223,63 @@ std::string NanoMenu::getSettingsCachedValue(int nodeIdx) const {
      return "";
  }
  
@@ -6962,6 +7132,7 @@ index 6ea6d3295dd..c06436bd0de 100644
 +
  void NanoMenu::settingsToggleValue(int nodeIdx) {
      if (nodeIdx < 0 || nodeIdx >= (int)mSettingsNodes.size()) return;
++    if (!settingsValueKnown(nodeIdx)) return;   // not read yet: there is nothing to turn round
      const auto& n = mSettingsNodes[nodeIdx];
      std::string cur = getSettingsCachedValue(nodeIdx);
 -    bool isOn = (cur == "1" || cur == "true");
@@ -6992,14 +7163,14 @@ index 6ea6d3295dd..c06436bd0de 100644
 +        })) {
 +        mDisplayDirty = true;
 +        return;
-+    }
+     }
 +    // Use 24-Hour Format sets the clock's format as Setup's Time Format does: Nano's clocks, the XMB's
 +    // Time Format row and the system's time_12_24 (PARITY PA-85, CU-W40-C8-1).
 +    if (effect == settingrows::ToggleEffect::TimeFormat) applyTimeFormat(newVal == values.off);
 +    else if (!saveSetting(n.source, n.key, newVal)) {   // the user was told: the row keeps its value
 +        mDisplayDirty = true;
 +        return;
-     }
++    }
 +    noteDeveloperOptionWrite(n.key, newVal);   // Stay Awake / touches apply at once (parity-13)
 +    settingsCacheSaved(nodeIdx, newVal);
 +    // Airplane Mode turns the radios off and back as the Quick Menu's toggle does
@@ -7008,32 +7179,50 @@ index 6ea6d3295dd..c06436bd0de 100644
      // ROM scan-behaviour toggles: re-scan the library (the recursion / .m3u
      // grouping is baked into each system's cache; a stale cache would keep the old
      // grouping). Same effect as the XMB-theme commit in closePs3Dialog.
-@@ -1030,7 +1280,7 @@ void NanoMenu::settingsToggleValue(int nodeIdx) {
+@@ -1029,37 +1297,37 @@ void NanoMenu::settingsToggleValue(int nodeIdx) {
+ 
  void NanoMenu::settingsCycleListValue(int nodeIdx, int direction) {
      if (nodeIdx < 0 || nodeIdx >= (int)mSettingsNodes.size()) return;
++    if (!settingsValueKnown(nodeIdx)) return;   // not read yet: no place to step from
      const auto& n = mSettingsNodes[nodeIdx];
 -    auto opts = parseListOptions(n.options);
 +    auto opts = parseListOptions(settingsListOptions(n));
      if (opts.empty()) return;
-     std::string cur = getSettingsCachedValue(nodeIdx);
-     int curIdx = -1;
-@@ -1040,11 +1290,11 @@ void NanoMenu::settingsCycleListValue(int nodeIdx, int direction) {
-     int newIdx = curIdx + direction;
-     if (newIdx < 0) newIdx = (int)opts.size() - 1;
-     if (newIdx >= (int)opts.size()) newIdx = 0;
+-    std::string cur = getSettingsCachedValue(nodeIdx);
+-    int curIdx = -1;
+-    for (int i = 0; i < (int)opts.size(); i++) {
+-        if (opts[i].value == cur) { curIdx = i; break; }
+-    }
+-    int newIdx = curIdx + direction;
+-    if (newIdx < 0) newIdx = (int)opts.size() - 1;
+-    if (newIdx >= (int)opts.size()) newIdx = 0;
 -    writeSettingValue(n.source, n.key, opts[newIdx].value);
 -    {
 -        std::lock_guard<std::mutex> lk(mSettingsValueMutex);
 -        mSettingsValueCache[nodeIdx] = opts[newIdx].value;
-+    if (!saveSetting(n.source, n.key, opts[newIdx].value)) {
++    const std::string cur = getSettingsCachedValue(nodeIdx);
++    std::vector<std::string> values, every;
++    for (const SettingListOption& o : opts) values.push_back(o.value);
++    for (const SettingListOption& o : parseListOptions(n.options)) every.push_back(o.value);
++    // A value that is none of the row's choices stays one more choice (settingrows::steppedChoice), but
++    // not one this platform leaves out (settingsListOptions).
++    if (!cur.empty() && settingrows::choiceIndex(every, cur) < 0) mSettingsUnlisted[nodeIdx] = cur;
++    const auto kept = mSettingsUnlisted.find(nodeIdx);
++    const std::string newVal = settingrows::steppedChoice(
++        values, kept == mSettingsUnlisted.end() ? std::string() : kept->second, cur, direction);
++    if (!saveSetting(n.source, n.key, newVal)) {
 +        mDisplayDirty = true;
 +        return;
      }
-+    settingsCacheSaved(nodeIdx, opts[newIdx].value);
++    settingsCacheSaved(nodeIdx, newVal);
      if (n.key == "persist.sys.locale") {
          nanoInitLocaleFromSystem();
          buildMenu();
-@@ -1055,11 +1305,7 @@ void NanoMenu::settingsCycleListValue(int nodeIdx, int direction) {
+     }
++    if (n.key == "ui_night_mode") darkThemeApply(newVal);   // as the PS3 menus' row
+     mDisplayDirty = true;
+ }
+ 
  void NanoMenu::settingsSetTextValue(int nodeIdx, const std::string& val) {
      if (nodeIdx < 0 || nodeIdx >= (int)mSettingsNodes.size()) return;
      const auto& n = mSettingsNodes[nodeIdx];
@@ -7046,7 +7235,32 @@ index 6ea6d3295dd..c06436bd0de 100644
      mDisplayDirty = true;
  }
  
-@@ -1106,30 +1352,28 @@ void NanoMenu::handleSettingsTreeSelect() {
+@@ -1067,7 +1335,16 @@ void NanoMenu::settingsSetTextValue(int nodeIdx, const std::string& val) {
+ // Input handling for MENU_SETTINGS
+ // ---------------------------------------------------------------------------
+ 
++// A key while the page asks before an action that cannot be undone (Factory Reset): the shared
++// No / Yes question (NanoConfirm.h), which opens on No. Only Yes does it.
++void NanoMenu::settingsConfirmKey(nanoconfirm::Key k) {
++    if (mSettingsConfirm.key(k) == nanoconfirm::Result::Yes && mSettingsConfirm.target() == "factory_reset")
++        nanoseam::factoryreset::request();   // firmware: sys.gammaos.nano.factory_reset=1
++    mDisplayDirty = true;
++}
++
+ void NanoMenu::handleSettingsTreeSelect() {
++    if (mSettingsConfirm.isOpen()) { settingsConfirmKey(nanoconfirm::Key::A); return; }
+     if (mSettingsTreeVisible.empty()) return;
+     if (mSettingsTreeSelected < 0 ||
+         mSettingsTreeSelected >= (int)mSettingsTreeVisible.size()) return;
+@@ -1087,6 +1364,7 @@ void NanoMenu::handleSettingsTreeSelect() {
+         settingsCycleListValue(nodeIdx, 1);
+         break;
+     case SettingNodeType::kText: {
++        if (!settingsValueKnown(nodeIdx)) break;   // not read yet: the keyboard opens on the stored text
+         mSettingsEditNodeIdx = nodeIdx;
+         std::string prompt = node.label;
+         std::string cur = getSettingsCachedValue(nodeIdx);
+@@ -1106,46 +1384,53 @@ void NanoMenu::handleSettingsTreeSelect() {
          else if (node.screenId == 1) openBtScreen();
          break;
      case SettingNodeType::kAction:
@@ -7063,7 +7277,8 @@ index 6ea6d3295dd..c06436bd0de 100644
 +            std::thread([] { nanoseam::radios::resetRadios(); }).detach();
          } else if (node.id == "factory_reset") {
 -            property_set("sys.gammaos.nano.factory_reset", "1");
-+            nanoseam::factoryreset::request();   // firmware: sys.gammaos.nano.factory_reset=1, as before
++            mSettingsConfirm.open(node.id);   // it erases everything: it asks first (settingsConfirmKey)
++            mDisplayDirty = true;
          } else if (node.id == "usb_mtp") {
 -            // Switch the USB gadget into MTP so a desktop can transfer files. Route through
 -            // gammaos-net (not `svc usb` directly): nano runs in init's bootstrap mount namespace
@@ -7091,7 +7306,47 @@ index 6ea6d3295dd..c06436bd0de 100644
      }
  }
  
-@@ -1174,6 +1418,8 @@ void NanoMenu::handleSettingsTreeRight() {
+ void NanoMenu::handleSettingsTreeBack() {
++    if (mSettingsConfirm.isOpen()) { settingsConfirmKey(nanoconfirm::Key::B); return; }
++    const int left = mSettingsNavStack.empty() ? -1 : mSettingsNavStack.back();
+     if (!settingsTreePop()) {
+         mMenuState = MENU_MAIN;
+         mDisplayDirty = true;
++        return;
+     }
++    // The cursor on the category just left (settingsTreePop puts a Player Number page's on its controller).
++    for (size_t i = 0; left < (int)mSettingsBuiltNodes && i < mSettingsTreeVisible.size(); i++)
++        if (mSettingsTreeVisible[i] == left) mSettingsTreeSelected = (int)i;
+ }
+ 
+ void NanoMenu::handleSettingsTreeUp() {
++    if (mSettingsConfirm.isOpen()) { settingsConfirmKey(nanoconfirm::Key::Up); return; }
+     if (mSettingsTreeSelected > 0) mSettingsTreeSelected--;
+     mDisplayDirty = true;
+ }
+ 
+ void NanoMenu::handleSettingsTreeDown() {
++    if (mSettingsConfirm.isOpen()) { settingsConfirmKey(nanoconfirm::Key::Down); return; }
+     int maxIdx = (int)mSettingsTreeVisible.size() - 1;
+     if (mSettingsTreeSelected < maxIdx) mSettingsTreeSelected++;
+     mDisplayDirty = true;
+@@ -1153,6 +1438,7 @@ void NanoMenu::handleSettingsTreeDown() {
+ 
+ void NanoMenu::handleSettingsTreeLeft() {
+     if (mSettingsTreeVisible.empty()) return;
++    if (mSettingsConfirm.isOpen()) { settingsConfirmKey(nanoconfirm::Key::Left); return; }
+     if (mSettingsTreeSelected < 0 ||
+         mSettingsTreeSelected >= (int)mSettingsTreeVisible.size()) return;
+     int nodeIdx = mSettingsTreeVisible[mSettingsTreeSelected];
+@@ -1165,6 +1451,7 @@ void NanoMenu::handleSettingsTreeLeft() {
+ 
+ void NanoMenu::handleSettingsTreeRight() {
+     if (mSettingsTreeVisible.empty()) return;
++    if (mSettingsConfirm.isOpen()) { settingsConfirmKey(nanoconfirm::Key::Right); return; }
+     if (mSettingsTreeSelected < 0 ||
+         mSettingsTreeSelected >= (int)mSettingsTreeVisible.size()) return;
+     int nodeIdx = mSettingsTreeVisible[mSettingsTreeSelected];
+@@ -1174,6 +1461,8 @@ void NanoMenu::handleSettingsTreeRight() {
          settingsCycleListValue(nodeIdx, 1);
      } else if (node.type == SettingNodeType::kCategory) {
          settingsTreePushCategory(nodeIdx);
@@ -44169,10 +44424,10 @@ index 00000000000..63b639bc939
 +}  // namespace nanosearchhome
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSettingRows.h b/frameworks/base/cmds/gammaos-nano/NanoSettingRows.h
 new file mode 100644
-index 00000000000..580b7ce97ec
+index 00000000000..6d29fb2ebd1
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSettingRows.h
-@@ -0,0 +1,129 @@
+@@ -0,0 +1,177 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -44196,7 +44451,9 @@ index 00000000000..580b7ce97ec
 +#pragma once
 +
 +#include <atomic>
++#include <cstddef>
 +#include <string>
++#include <vector>
 +
 +namespace android {
 +namespace settingrows {
@@ -44298,6 +44555,52 @@ index 00000000000..580b7ce97ec
 +        start = end + 1;
 +    }
 +    return out;
++}
++
++// A plain decimal number in its shortest spelling ("1.30" is "1.3", "1.0" is "1"); any other text as
++// it is. Text only, so nothing is rounded.
++inline std::string plainNumber(const std::string& v) {
++    const bool minus = !v.empty() && v[0] == '-';
++    const size_t first = minus ? 1 : 0;
++    const size_t dot = v.find('.');
++    const size_t wholeEnd = dot == std::string::npos ? v.size() : dot;
++    if (wholeEnd <= first || dot == v.size() - 1) return v;   // no digits before or after the dot
++    for (size_t i = first; i < v.size(); i++)
++        if (i != dot && (v[i] < '0' || v[i] > '9')) return v;
++    size_t from = first;
++    while (from + 1 < wholeEnd && v[from] == '0') from++;
++    size_t to = v.size();
++    if (dot != std::string::npos) {
++        while (to > dot + 1 && v[to - 1] == '0') to--;
++        if (to == dot + 1) to = dot;
++    }
++    const std::string out = v.substr(from, to - from);
++    return minus && out != "0" ? "-" + out : out;
++}
++
++// Where a stored value stands among a list row's choices, or -1: the same text, else the same number
++// (Android and apps store a scale of 1 as "1.0" or "1").
++inline int choiceIndex(const std::vector<std::string>& values, const std::string& stored) {
++    for (size_t i = 0; i < values.size(); i++)
++        if (values[i] == stored) return (int)i;
++    const std::string number = plainNumber(stored);
++    for (size_t i = 0; i < values.size(); i++)
++        if (plainNumber(values[i]) == number) return (int)i;
++    return -1;
++}
++
++// What a list row stores after one step (direction 1 or -1, wrapping). `kept` is the value the row
++// held that is none of its choices (set by hand, by an app or by Android), or empty: it stays one
++// more choice, after the last, so a step off it can be taken back.
++inline std::string steppedChoice(const std::vector<std::string>& values, const std::string& kept,
++                                 const std::string& stored, int direction) {
++    if (values.empty()) return stored;
++    const int count = (int)values.size();
++    const int at = choiceIndex(values, stored);
++    if (at < 0) return direction > 0 ? values.front() : values.back();
++    const int places = count + (kept.empty() ? 0 : 1);
++    const int next = (at + (direction > 0 ? 1 : places - 1)) % places;
++    return next < count ? values[(size_t)next] : kept;
 +}
 +
 +}  // namespace settingrows

@@ -19267,7 +19267,7 @@ index 20b108caa40..48622b684a0 100644
  }
 \ No newline at end of file
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
-index 41460c4134e..756a6930053 100644
+index 41460c4134e..ef1d21f69d8 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 @@ -1,4 +1,8 @@
@@ -19634,17 +19634,18 @@ index 41460c4134e..756a6930053 100644
   "Widen the stereo image.": "توسيع صورة الاستريو.",
   "Widener Amount": "مقدار الموسّع",
   "Widener Centre": "مركز الموسّع",
-@@ -1597,7 +1642,9 @@
+@@ -1597,7 +1642,10 @@
   "Wired Connection": "الاتصال السلكي",
   "Wireless": "لاسلكي",
   "Wireless (Wi-Fi)": "لاسلكي (Wi-Fi)",
 + "Wireless Debugging": "تصحيح الأخطاء اللاسلكي",
++ "Allow debugging over Wi-Fi on a network you allow. On this build any computer on that network can connect without pairing: turn it off on public Wi-Fi.": "السماح بتصحيح الأخطاء عبر Wi-Fi على شبكة تسمح بها. في هذا الإصدار يمكن لأي حاسوب على تلك الشبكة الاتصال دون إقران: أوقفه على شبكات Wi-Fi العامة.",
   "Wireless Stereo Headset Settings": "إعدادات سماعة الرأس اللاسلكية ستيريو",
 + "Wrong password. The network was not saved.": "كلمة المرور غير صحيحة. لم يتم حفظ الشبكة.",
   "Y Pb/Cb Pr/Cr Super-White (HDMI)": "Y Pb/Cb Pr/Cr Super-White (HDMI)",
   "Yellow": "أصفر",
   "Yes": "نعم",
-@@ -1619,9 +1666,9 @@
+@@ -1619,9 +1667,9 @@
   "results": "نتائج",
   "unlocked": "مفتوح",
   "Home Theme": "مظهر الشاشة الرئيسية",
@@ -19656,7 +19657,7 @@ index 41460c4134e..756a6930053 100644
   "1 day": "يوم واحد",
   "1 hour": "ساعة واحدة",
   "Accept folders this device offers without asking.": "قبول المجلدات التي يعرضها هذا الجهاز دون سؤال.",
-@@ -1639,6 +1686,7 @@
+@@ -1639,6 +1687,7 @@
   "Apply Limits on LAN": "تطبيق الحدود على الشبكة المحلية",
   "Auto Accept Folders": "قبول المجلدات تلقائياً",
   "Choose a path for the folder first.": "اختر مساراً للمجلد أولاً.",
@@ -19664,7 +19665,7 @@ index 41460c4134e..756a6930053 100644
   "Cleaning": "جارٍ التنظيف",
   "Completion": "الإكمال",
   "Compression": "الضغط",
-@@ -1899,5 +1947,2202 @@
+@@ -1899,5 +1948,2202 @@
   "save states": "حالات حفظ",
   "file": "ملف",
   "files": "ملفات",
@@ -21870,10 +21871,10 @@ index 41460c4134e..756a6930053 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
 new file mode 100644
-index 00000000000..46b3ca0bb68
+index 00000000000..693302df6be
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
-@@ -0,0 +1,4148 @@
+@@ -0,0 +1,4149 @@
 +{
 + "Flycast's defaults for this pad": "Flycasts standarder for denne controller",
 + "This game may use its own mapping": "Dette spil bruger muligvis sin egen tildeling",
@@ -24535,6 +24536,7 @@ index 00000000000..46b3ca0bb68
 + "Wireless": "Trådløs",
 + "Wireless (Wi-Fi)": "Trådløs (Wi-Fi)",
 + "Wireless Debugging": "Trådløs fejlretning",
++ "Allow debugging over Wi-Fi on a network you allow. On this build any computer on that network can connect without pairing: turn it off on public Wi-Fi.": "Tillad fejlretning via Wi-Fi på et netværk, du tillader. I denne version kan enhver computer på netværket oprette forbindelse uden parring: slå det fra på offentligt Wi-Fi.",
 + "Wireless Stereo Headset Settings": "Indstillinger for trådløst stereoheadset",
 + "Workgroup": "Arbejdsgruppe",
 + "Workgroup or domain (usually blank)": "Arbejdsgruppe eller domæne (normalt tom)",
@@ -26023,7 +26025,7 @@ index 00000000000..46b3ca0bb68
 + "%s Menu": "%s-menu"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
-index 807f860d69d..0921cc076bb 100644
+index 807f860d69d..432f7e43fea 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 @@ -1,4 +1,8 @@
@@ -26390,17 +26392,18 @@ index 807f860d69d..0921cc076bb 100644
   "Widen the stereo image.": "Verbreitern Sie das Stereobild.",
   "Widener Amount": "Verbreiterer-Stärke",
   "Widener Centre": "Verbreiterer-Mitte",
-@@ -1595,7 +1640,9 @@
+@@ -1595,7 +1640,10 @@
   "Wired Connection": "Kabelgebundene Verbindung",
   "Wireless": "Drahtlos",
   "Wireless (Wi-Fi)": "Drahtlos (WLAN)",
 + "Wireless Debugging": "Kabelloses Debugging",
++ "Allow debugging over Wi-Fi on a network you allow. On this build any computer on that network can connect without pairing: turn it off on public Wi-Fi.": "Debugging über WLAN in einem Netzwerk erlauben, das du zulässt. In dieser Version kann sich jeder Computer in diesem Netzwerk ohne Kopplung verbinden: In öffentlichen WLANs ausschalten.",
   "Wireless Stereo Headset Settings": "Wireless-Stereo-Headset-Einstellungen",
 + "Wrong password. The network was not saved.": "Falsches Passwort. Das Netzwerk wurde nicht gespeichert.",
   "Y Pb/Cb Pr/Cr Super-White (HDMI)": "Y Pb/Cb Pr/Cr Super-White (HDMI)",
   "Yellow": "Gelb",
   "Yes": "Ja",
-@@ -1617,9 +1664,9 @@
+@@ -1617,9 +1665,9 @@
   "results": "Ergebnisse",
   "unlocked": "freigeschaltet",
   "Home Theme": "Startbildschirm-Design",
@@ -26412,7 +26415,7 @@ index 807f860d69d..0921cc076bb 100644
   "1 day": "1 Tag",
   "1 hour": "1 Stunde",
   "Accept folders this device offers without asking.": "Von diesem Gerät angebotene Ordner ohne Nachfrage annehmen.",
-@@ -1637,6 +1684,7 @@
+@@ -1637,6 +1685,7 @@
   "Apply Limits on LAN": "Limits auch im LAN anwenden",
   "Auto Accept Folders": "Ordner automatisch annehmen",
   "Choose a path for the folder first.": "Wähle zuerst einen Pfad für den Ordner.",
@@ -26420,7 +26423,7 @@ index 807f860d69d..0921cc076bb 100644
   "Cleaning": "Aufräumen",
   "Completion": "Fortschritt",
   "Compression": "Komprimierung",
-@@ -1897,5 +1945,2204 @@
+@@ -1897,5 +1946,2204 @@
   "save states": "Spielstände",
   "file": "Datei",
   "files": "Dateien",
@@ -28628,10 +28631,10 @@ index 807f860d69d..0921cc076bb 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
 new file mode 100644
-index 00000000000..dc50888ac1b
+index 00000000000..dd81028107c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
-@@ -0,0 +1,4148 @@
+@@ -0,0 +1,4149 @@
 +{
 + "Flycast's defaults for this pad": "Προεπιλογές του Flycast για αυτό το χειριστήριο",
 + "This game may use its own mapping": "Αυτό το παιχνίδι μπορεί να έχει δική του αντιστοίχιση",
@@ -31293,6 +31296,7 @@ index 00000000000..dc50888ac1b
 + "Wireless": "Ασύρματο",
 + "Wireless (Wi-Fi)": "Ασύρματο (Wi-Fi)",
 + "Wireless Debugging": "Ασύρματος εντοπισμός σφαλμάτων",
++ "Allow debugging over Wi-Fi on a network you allow. On this build any computer on that network can connect without pairing: turn it off on public Wi-Fi.": "Επιτρέπει τον εντοπισμό σφαλμάτων μέσω Wi-Fi σε δίκτυο που επιτρέπετε. Σε αυτή την έκδοση κάθε υπολογιστής σε αυτό το δίκτυο μπορεί να συνδεθεί χωρίς σύζευξη: απενεργοποιήστε το σε δημόσιο Wi-Fi.",
 + "Wireless Stereo Headset Settings": "Ρυθμίσεις ασύρματων στερεοφωνικών ακουστικών",
 + "Workgroup": "Workgroup",
 + "Workgroup or domain (usually blank)": "Workgroup ή domain (συνήθως κενό)",
@@ -32781,7 +32785,7 @@ index 00000000000..dc50888ac1b
 + "%s Menu": "Μενού %s"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
-index 8735fdbe40f..c34cb5248f8 100644
+index 8735fdbe40f..3a81594855a 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 @@ -1,4 +1,8 @@
@@ -33148,17 +33152,18 @@ index 8735fdbe40f..c34cb5248f8 100644
   "Widen the stereo image.": "Ensancha la imagen estéreo.",
   "Widener Amount": "Cantidad del ensanchador",
   "Widener Centre": "Centro del ensanchador",
-@@ -1609,7 +1654,9 @@
+@@ -1609,7 +1654,10 @@
   "Wired Connection": "Conexión por cable",
   "Wireless": "Inalámbrico",
   "Wireless (Wi-Fi)": "Inalámbrico (Wi-Fi)",
 + "Wireless Debugging": "Depuración inalámbrica",
++ "Allow debugging over Wi-Fi on a network you allow. On this build any computer on that network can connect without pairing: turn it off on public Wi-Fi.": "Permite la depuración por Wi-Fi en una red que autorices. En esta versión, cualquier ordenador de esa red puede conectarse sin emparejarse: desactívala en redes Wi-Fi públicas.",
   "Wireless Stereo Headset Settings": "Configuración de auriculares estéreo inalámbricos",
 + "Wrong password. The network was not saved.": "Contraseña incorrecta. La red no se guardó.",
   "Y Pb/Cb Pr/Cr Super-White (HDMI)": "Y Pb/Cb Pr/Cr superblanco (HDMI)",
   "Yellow": "Amarillo",
   "Yes": "Sí",
-@@ -1631,9 +1678,9 @@
+@@ -1631,9 +1679,9 @@
   "results": "resultados",
   "unlocked": "desbloqueado",
   "Home Theme": "Tema de inicio",
@@ -33170,7 +33175,7 @@ index 8735fdbe40f..c34cb5248f8 100644
   "1 day": "1 día",
   "1 hour": "1 hora",
   "Accept folders this device offers without asking.": "Aceptar sin preguntar las carpetas que ofrezca este dispositivo.",
-@@ -1651,6 +1698,7 @@
+@@ -1651,6 +1699,7 @@
   "Apply Limits on LAN": "Aplicar límites en la LAN",
   "Auto Accept Folders": "Aceptar carpetas automáticamente",
   "Choose a path for the folder first.": "Elige primero una ruta para la carpeta.",
@@ -33178,7 +33183,7 @@ index 8735fdbe40f..c34cb5248f8 100644
   "Cleaning": "Limpiando",
   "Completion": "Progreso",
   "Compression": "Compresión",
-@@ -1911,5 +1959,2190 @@
+@@ -1911,5 +1960,2190 @@
   "save states": "estados",
   "file": "archivo",
   "files": "archivos",
@@ -35372,10 +35377,10 @@ index 8735fdbe40f..c34cb5248f8 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
 new file mode 100644
-index 00000000000..815cf33b55c
+index 00000000000..19b65f8b23a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
-@@ -0,0 +1,4148 @@
+@@ -0,0 +1,4149 @@
 +{
 + "Flycast's defaults for this pad": "Flycastin oletukset tälle ohjaimelle",
 + "This game may use its own mapping": "Tämä peli voi käyttää omaa näppäinasetteluaan",
@@ -38037,6 +38042,7 @@ index 00000000000..815cf33b55c
 + "Wireless": "Langaton",
 + "Wireless (Wi-Fi)": "Langaton (Wi-Fi)",
 + "Wireless Debugging": "Langaton virheenkorjaus",
++ "Allow debugging over Wi-Fi on a network you allow. On this build any computer on that network can connect without pairing: turn it off on public Wi-Fi.": "Salli virheenkorjaus Wi-Fin kautta sallimassasi verkossa. Tässä versiossa mikä tahansa verkon tietokone voi muodostaa yhteyden ilman laiteparia: poista käytöstä julkisessa Wi-Fi-verkossa.",
 + "Wireless Stereo Headset Settings": "Langattoman stereokuulokemikrofonin asetukset",
 + "Workgroup": "Työryhmä",
 + "Workgroup or domain (usually blank)": "Työryhmä tai toimialue (yleensä tyhjä)",
@@ -39525,7 +39531,7 @@ index 00000000000..815cf33b55c
 + "%s Menu": "%s-valikko"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
-index 0ced4d0cba7..46c474e7f73 100644
+index 0ced4d0cba7..529e01b6739 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 @@ -1,4 +1,8 @@
@@ -39894,17 +39900,18 @@ index 0ced4d0cba7..46c474e7f73 100644
   "Widen the stereo image.": "Élargir l'image stéréo.",
   "Widener Amount": "Quantité de l'élargisseur",
   "Widener Centre": "Centre de l'élargisseur",
-@@ -1595,7 +1640,9 @@
+@@ -1595,7 +1640,10 @@
   "Wired Connection": "Connexion filaire",
   "Wireless": "Sans fil",
   "Wireless (Wi-Fi)": "Sans fil (Wi-Fi)",
 + "Wireless Debugging": "Débogage sans fil",
++ "Allow debugging over Wi-Fi on a network you allow. On this build any computer on that network can connect without pairing: turn it off on public Wi-Fi.": "Autorise le débogage par Wi-Fi sur un réseau que vous autorisez. Dans cette version, tout ordinateur de ce réseau peut se connecter sans association : désactivez-le sur un Wi-Fi public.",
   "Wireless Stereo Headset Settings": "Paramètres du casque stéréo sans fil",
 + "Wrong password. The network was not saved.": "Mot de passe incorrect. Le réseau n'a pas été enregistré.",
   "Y Pb/Cb Pr/Cr Super-White (HDMI)": "Y Pb/Cb Pr/Cr Super-White (HDMI)",
   "Yellow": "Jaune",
   "Yes": "Oui",
-@@ -1617,9 +1664,9 @@
+@@ -1617,9 +1665,9 @@
   "results": "résultats",
   "unlocked": "débloqué",
   "Home Theme": "Thème de l'accueil",
@@ -39916,7 +39923,7 @@ index 0ced4d0cba7..46c474e7f73 100644
   "1 day": "1 jour",
   "1 hour": "1 heure",
   "Accept folders this device offers without asking.": "Accepter sans demander les dossiers proposés par cet appareil.",
-@@ -1637,6 +1684,7 @@
+@@ -1637,6 +1685,7 @@
   "Apply Limits on LAN": "Appliquer les limites sur le LAN",
   "Auto Accept Folders": "Accepter les dossiers automatiquement",
   "Choose a path for the folder first.": "Choisissez d'abord un chemin pour le dossier.",
@@ -39924,7 +39931,7 @@ index 0ced4d0cba7..46c474e7f73 100644
   "Cleaning": "Nettoyage",
   "Completion": "Progression",
   "Compression": "Compression",
-@@ -1897,5 +1945,2204 @@
+@@ -1897,5 +1946,2204 @@
   "save states": "états",
   "file": "fichier",
   "files": "fichiers",
@@ -42132,10 +42139,10 @@ index 0ced4d0cba7..46c474e7f73 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
 new file mode 100644
-index 00000000000..ef78d0ca80c
+index 00000000000..dbbb030b8d8
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
-@@ -0,0 +1,4148 @@
+@@ -0,0 +1,4149 @@
 +{
 + "Flycast's defaults for this pad": "ברירות המחדל של Flycast לבקר זה",
 + "This game may use its own mapping": "ייתכן שהמשחק משתמש במיפוי משלו",
@@ -44797,6 +44804,7 @@ index 00000000000..ef78d0ca80c
 + "Wireless": "אלחוטי",
 + "Wireless (Wi-Fi)": "אלחוטי (Wi-Fi)",
 + "Wireless Debugging": "ניפוי באגים אלחוטי",
++ "Allow debugging over Wi-Fi on a network you allow. On this build any computer on that network can connect without pairing: turn it off on public Wi-Fi.": "מאפשר ניפוי באגים דרך Wi-Fi ברשת שאישרת. בגרסה זו כל מחשב באותה רשת יכול להתחבר ללא צימוד: יש לכבות ברשת Wi-Fi ציבורית.",
 + "Wireless Stereo Headset Settings": "הגדרות אוזניות סטריאו אלחוטיות",
 + "Workgroup": "קבוצת עבודה",
 + "Workgroup or domain (usually blank)": "קבוצת עבודה או דומיין (בדרך כלל ריק)",
@@ -46285,7 +46293,7 @@ index 00000000000..ef78d0ca80c
 + "%s Menu": "תפריט %s"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
-index fabc43cd0d8..26bda15ab38 100644
+index fabc43cd0d8..77dbbc3d0d5 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 @@ -1,4 +1,8 @@
@@ -46652,17 +46660,18 @@ index fabc43cd0d8..26bda15ab38 100644
   "Widen the stereo image.": "Allarga l'immagine stereo.",
   "Widener Amount": "Quantità allargatore",
   "Widener Centre": "Centro allargatore",
-@@ -1602,7 +1647,9 @@
+@@ -1602,7 +1647,10 @@
   "Wired Connection": "Connessione cablata",
   "Wireless": "Wireless",
   "Wireless (Wi-Fi)": "Wireless (Wi-Fi)",
 + "Wireless Debugging": "Debug wireless",
++ "Allow debugging over Wi-Fi on a network you allow. On this build any computer on that network can connect without pairing: turn it off on public Wi-Fi.": "Consente il debug tramite Wi-Fi su una rete che autorizzi. In questa versione qualsiasi computer di quella rete può connettersi senza associazione: disattivalo sulle reti Wi-Fi pubbliche.",
   "Wireless Stereo Headset Settings": "Impostazioni cuffia stereo wireless",
 + "Wrong password. The network was not saved.": "Password errata. La rete non è stata salvata.",
   "Y Pb/Cb Pr/Cr Super-White (HDMI)": "Y Pb/Cb Pr/Cr Super-White (HDMI)",
   "Yellow": "Giallo",
   "Yes": "Sì",
-@@ -1624,9 +1671,9 @@
+@@ -1624,9 +1672,9 @@
   "results": "risultati",
   "unlocked": "sbloccato",
   "Home Theme": "Tema della Home",
@@ -46674,7 +46683,7 @@ index fabc43cd0d8..26bda15ab38 100644
   "1 day": "1 giorno",
   "1 hour": "1 ora",
   "Accept folders this device offers without asking.": "Accetta senza chiedere le cartelle offerte da questo dispositivo.",
-@@ -1644,6 +1691,7 @@
+@@ -1644,6 +1692,7 @@
   "Apply Limits on LAN": "Applica i limiti sulla LAN",
   "Auto Accept Folders": "Accetta cartelle automaticamente",
   "Choose a path for the folder first.": "Scegli prima un percorso per la cartella.",
@@ -46682,7 +46691,7 @@ index fabc43cd0d8..26bda15ab38 100644
   "Cleaning": "Pulizia",
   "Completion": "Avanzamento",
   "Compression": "Compressione",
-@@ -1904,5 +1952,2197 @@
+@@ -1904,5 +1953,2197 @@
   "save states": "stati",
   "file": "file",
   "files": "file",
