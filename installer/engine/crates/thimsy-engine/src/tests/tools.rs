@@ -1,10 +1,8 @@
-use crate::error::Code;
+use crate::error::{Code, EngineError};
 #[cfg(unix)]
-use crate::error::EngineError;
-#[cfg(unix)]
-use crate::events::{Event, MemorySink, Reporter};
+use crate::events::Event;
+use crate::events::{MemorySink, Reporter};
 use crate::tools::{self, Invocation};
-#[cfg(unix)]
 use std::sync::Arc;
 
 fn inv(tool: &str, args: &[&str], stdin: &[&str], prompt: Option<&str>) -> Invocation {
@@ -39,7 +37,6 @@ fn script(dir: &std::path::Path, name: &str, body: &str) -> std::path::PathBuf {
     p
 }
 
-#[cfg(unix)]
 fn quiet() -> (Reporter, Arc<MemorySink>) {
     let sink = Arc::new(MemorySink::default());
     (Reporter::new(sink.clone()), sink)
@@ -667,4 +664,142 @@ fn ticks_wait_until_the_tools_lines_are_handled() {
     assert!(err.to_string().contains("stop now"), "{err}");
     // Never between the two lines: a tick waits for the tool to go quiet.
     assert!(!seen.contains(&1), "{seen:?}");
+}
+
+/// Set to have [`pretend_tool`] play the tool.
+const PRETEND: &str = "THIMSY_PRETEND_TOOL";
+
+/// Not a test itself: the tool of the tests below, which run this test
+/// program again. The scripts above only run on Unix; this runs on Windows
+/// too, where most people install from and a tool is started suspended, in
+/// a job. Like spd_dump it logs on stderr, asks on stdout without a newline,
+/// and gives up with exit code 1 when a question gets no answer.
+#[test]
+fn pretend_tool() {
+    use std::io::Write;
+    let Ok(what) = std::env::var(PRETEND) else {
+        return;
+    };
+    if what == "breaks" {
+        eprintln!("unexpected response (0x00fe)");
+        std::thread::sleep(std::time::Duration::from_secs(30));
+    }
+    let question = "Answer \"yes\" to confirm the \"write partition\" command: ";
+    for n in 1..=2 {
+        let mut out = std::io::stdout();
+        out.write_all(question.as_bytes()).unwrap();
+        out.flush().unwrap();
+        let mut answer = String::new();
+        std::io::stdin().read_line(&mut answer).unwrap();
+        if answer.trim_end() != "yes" {
+            eprintln!("operation is not confirmed");
+            std::process::exit(1);
+        }
+        eprintln!("written {n}");
+    }
+    std::process::exit(0);
+}
+
+/// Runs [`pretend_tool`], which asks twice. Returns how that went and what
+/// it logged.
+fn run_pretend(
+    what: &str,
+    answers: &[&str],
+    on_line: impl Fn(&str) -> anyhow::Result<()>,
+    approve: impl FnMut(usize) -> anyhow::Result<()>,
+) -> (anyhow::Result<()>, Vec<String>) {
+    let exe = std::env::current_exe().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (rep, _) = quiet();
+    let i = inv(
+        "pretend",
+        &["--exact", "tests::tools::pretend_tool", "--nocapture"],
+        answers,
+        Some(crate::flash::SPD_PROMPT),
+    );
+    let env = vec![(PRETEND.to_string(), what.to_string())];
+    tools::test::ENV.with(|e| *e.borrow_mut() = env);
+    let mut lines = Vec::new();
+    let ran = tools::run_exe(
+        &exe,
+        &i,
+        dir.path(),
+        &rep,
+        |l| {
+            lines.push(l.to_string());
+            on_line(l)
+        },
+        approve,
+    );
+    tools::test::ENV.with(|e| e.borrow_mut().clear());
+    (ran, lines)
+}
+
+fn written(lines: &[String]) -> usize {
+    lines.iter().filter(|l| l.starts_with("written")).count()
+}
+
+#[test]
+fn every_system_answers_each_question() {
+    let mut asked = Vec::new();
+    let (ran, lines) = run_pretend(
+        "asks",
+        &["yes", "yes"],
+        |_| Ok(()),
+        |n| {
+            asked.push(n);
+            Ok(())
+        },
+    );
+    ran.unwrap();
+    assert_eq!(written(&lines), 2, "{lines:?}");
+    assert_eq!(asked, [0, 1]);
+}
+
+#[test]
+fn every_system_leaves_a_question_too_many_unanswered() {
+    let (ran, lines) = run_pretend("asks", &["yes"], |_| Ok(()), |_| Ok(()));
+    let err = ran.unwrap_err();
+    assert_eq!(crate::error::code_of(&err).0, Code::ToolFailed);
+    assert_eq!(written(&lines), 1, "{lines:?}");
+}
+
+#[test]
+fn every_system_ends_the_tool_when_an_answer_is_refused() {
+    let (ran, lines) = run_pretend(
+        "asks",
+        &["yes", "yes"],
+        |_| Ok(()),
+        |_| Err(EngineError::new(Code::WrongDevice, "not this one").into()),
+    );
+    let err = ran.unwrap_err();
+    assert_eq!(crate::error::code_of(&err).0, Code::WrongDevice);
+    assert_eq!(written(&lines), 0, "{lines:?}");
+    assert!(
+        lines.iter().any(|l| l == "operation is not confirmed"),
+        "{lines:?}"
+    );
+}
+
+#[test]
+fn every_system_kills_the_tool_at_a_fatal_line() {
+    let started = std::time::Instant::now();
+    let (ran, lines) = run_pretend(
+        "breaks",
+        &["yes", "yes"],
+        |l| {
+            if l.contains("unexpected response") {
+                return Err(EngineError::new(Code::ToolFailed, "the write broke off").into());
+            }
+            Ok(())
+        },
+        |_| Ok(()),
+    );
+    let err = ran.unwrap_err();
+    assert!(err.to_string().contains("broke off"), "{err}");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(20),
+        "killed, not waited for"
+    );
+    assert_eq!(written(&lines), 0, "{lines:?}");
 }
