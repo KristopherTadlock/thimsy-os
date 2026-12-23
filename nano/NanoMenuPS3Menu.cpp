@@ -12673,7 +12673,8 @@ void NanoMenu::shaderSaveOverrides() {
         gs_override_format(entries.data(), (int)entries.size(), canonical.c_str(), &out[0], out.size());
         out.resize((size_t)need);
     }
-    thimsy::shade::writeOverrides(gsFiles(), gsDirString(), canonical, out);
+    if (!thimsy::shade::writeOverrides(gsFiles(), gsDirString(), canonical, out))
+        photoShowBanner(trDyn("The setting could not be saved."));   // a full card
 }
 
 void NanoMenu::shaderApplyParamLive(int idx) {
@@ -13219,6 +13220,8 @@ void NanoMenu::buildShaderBrowser(const std::string& path, Ps3Level& out) {
 // metadata poll so the Parameters row picks up the new params.
 void NanoMenu::shaderSelectPreset(const std::string& path) {
     if (path.empty()) return;
+    // The key cannot hold it: the preset that is on would stay on, with this one's values.
+    if (path.size() >= PROPERTY_VALUE_MAX) { photoShowBanner(trDyn("The path is too long.")); return; }
     // The preset being left keeps its values: with no override file yet, .shader_params still
     // holds them from before the override file existed, and the pick below overwrites it (9.6's
     // migration, at the last moment it can still be done for that preset).
