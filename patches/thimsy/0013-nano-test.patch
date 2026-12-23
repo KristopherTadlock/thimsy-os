@@ -254,10 +254,10 @@ index b7a812e4485..9c0389890ec 100644
 +liblog; `tools/esde-parsecheck` loads every theme in a folder across its full capability matrix.
 diff --git a/frameworks/base/cmds/gammaos-nano/test/archive/NanoArchive_test.cpp b/frameworks/base/cmds/gammaos-nano/test/archive/NanoArchive_test.cpp
 new file mode 100644
-index 00000000000..f04357583e1
+index 00000000000..71630f55dbd
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/archive/NanoArchive_test.cpp
-@@ -0,0 +1,1043 @@
+@@ -0,0 +1,1179 @@
 +// Host tests for NanoArchive (zip via libziparchive, 7z via the LZMA SDK), and comic book manual pages
 +// read through it (NanoManual).
 +//
@@ -276,11 +276,13 @@ index 00000000000..f04357583e1
 +#include <string.h>
 +#include <sys/stat.h>
 +#include <sys/statfs.h>
++#include <sys/statvfs.h>
 +#include <unistd.h>
 +#include <zlib.h>
 +
 +#include <linux/magic.h>
 +
++#include <algorithm>
 +#include <fstream>
 +#include <functional>
 +#include <sstream>
@@ -307,6 +309,7 @@ index 00000000000..f04357583e1
 +    int64_t declSize = -1;        // uncompressed size to declare; -1 = the real one
 +    uint16_t flags = 0x0800;      // bit 11: names are UTF-8
 +    uint32_t mode = 0100644;      // unix mode, stored in the high half of the external attributes
++    int method = -1;              // compression method to declare; -1 = the one used
 +};
 +
 +void put16(std::string& s, uint16_t v) { s.push_back((char)(v & 0xFF)); s.push_back((char)(v >> 8)); }
@@ -333,13 +336,14 @@ index 00000000000..f04357583e1
 +        const uint32_t crc = (uint32_t)crc32(0, (const Bytef*)e.data.data(), (uInt)e.data.size());
 +        const uint32_t usize = e.declSize >= 0 ? (uint32_t)e.declSize : (uint32_t)e.data.size();
 +        const uint32_t off = (uint32_t)out.size();
-+        put32(out, 0x04034b50); put16(out, 20); put16(out, e.flags); put16(out, e.deflate ? 8 : 0);
++        const uint16_t method = (uint16_t)(e.method >= 0 ? e.method : e.deflate ? 8 : 0);
++        put32(out, 0x04034b50); put16(out, 20); put16(out, e.flags); put16(out, method);
 +        put16(out, 0); put16(out, 0x21); put32(out, crc); put32(out, (uint32_t)body.size());
 +        put32(out, usize); put16(out, (uint16_t)e.name.size()); put16(out, 0);
 +        out += e.name;
 +        out += body;
 +        put32(cd, 0x02014b50); put16(cd, (3 << 8) | 20); put16(cd, 20); put16(cd, e.flags);
-+        put16(cd, e.deflate ? 8 : 0); put16(cd, 0); put16(cd, 0x21); put32(cd, crc);
++        put16(cd, method); put16(cd, 0); put16(cd, 0x21); put32(cd, crc);
 +        put32(cd, (uint32_t)body.size()); put32(cd, usize); put16(cd, (uint16_t)e.name.size());
 +        put16(cd, 0); put16(cd, 0); put16(cd, 0); put16(cd, 0); put32(cd, e.mode << 16); put32(cd, off);
 +        cd += e.name;
@@ -1297,6 +1301,138 @@ index 00000000000..f04357583e1
 +    }
 +    Progress p;
 +    EXPECT_EQ(nanoarc::compressToZip(src, p).err, Err::Read);
++    EXPECT_FALSE(exists(src + ".zip"));
++}
++
++// ---- what a damaged, odd or oversized archive does to the player's files ------------------------------
++
++TEST_F(ArchiveTest, TheListIsExact) {
++    const std::string a = zip("list.zip", {
++        {"b/a.txt", "12345"},
++        {"b/", "", false, -1, 0x0800, 040755},
++        {"lnk", "/etc/passwd", false, -1, 0x0800, 0120777},
++        {"../up.txt", "u"},
++        {"/abs.txt", "a"},
++        {"./w\\c.txt", "123", false},
++    });
++    const Index idx = nanoarc::readIndex(a);
++    ASSERT_EQ(idx.err, Err::None);
++    std::vector<std::string> got;
++    for (const auto& e : idx.entries)
++        got.push_back(e.path + (e.isDir ? " folder " : e.isLink ? " link " : " file ") + std::to_string(e.size));
++    std::sort(got.begin(), got.end());   // libziparchive gives entries in its own order
++    EXPECT_EQ(got, (std::vector<std::string>{"b folder 0", "b/a.txt file 5", "lnk link 11", "w/c.txt file 3"}));
++}
++
++TEST_F(ArchiveTest, ZipDamagedContentIsNotADone) {
++    // Stored, so neither its length nor the unpacking tells: only its checksum does.
++    const ZEntry game{"game.bin", std::string(3000, 'g'), false};
++    std::string z = buildZip({game});
++    z[z.find("gggg")] = 'h';
++    const std::string a = tmp + "/a.zip";
++    writeFile(a, z);
++    ExtractResult r = extractAll(a, tmp + "/out");
++    EXPECT_EQ(r.err, Err::Corrupt);
++    EXPECT_TRUE(r.rolledBack);
++    EXPECT_FALSE(exists(tmp + "/out"));
++
++    // Into a folder that was there: nothing half right is left, and what was in it stays.
++    const std::string dest = tmp + "/dest";
++    mkdir(dest.c_str(), 0755);
++    writeFile(dest + "/mine.txt", "mine");
++    r = extractAll(a, dest, /*newFolder=*/false);
++    EXPECT_EQ(r.err, Err::Corrupt);
++    EXPECT_FALSE(r.rolledBack);
++    EXPECT_EQ(countEntries(dest), 1);
++    EXPECT_EQ(readFile(dest + "/mine.txt"), "mine");
++}
++
++TEST_F(ArchiveTest, TwoEntriesOfOneNameNeverOverwrite) {
++    // The same file by two spellings, and a file with the name of another's folder.
++    const std::string a = zip("twice.zip", {{"d/x.txt", "1"}, {"d\\x.txt", "2"}, {"n", "3"}, {"n/y.txt", "4"}});
++    ExtractResult r = extractAll(a, tmp + "/out");
++    ASSERT_EQ(r.err, Err::None);
++    EXPECT_EQ(r.extracted, 2);
++    EXPECT_EQ(r.existing, 2);
++    const std::string x = readFile(r.dest + "/d/x.txt");
++    EXPECT_TRUE(x == "1" || x == "2") << x;   // whichever came first
++
++    // A file of the player's where the archive has a folder.
++    const std::string have = tmp + "/have";
++    mkdir(have.c_str(), 0755);
++    writeFile(have + "/n", "mine");
++    r = extractAll(a, have, /*newFolder=*/false);
++    ASSERT_EQ(r.err, Err::None);
++    EXPECT_EQ(r.extracted, 1);
++    EXPECT_EQ(r.existing, 3);
++    EXPECT_EQ(readFile(have + "/n"), "mine");
++}
++
++TEST_F(ArchiveTest, AMethodThatIsNotReadIsSaid) {
++    ZEntry odd{"big.bin", "packed another way", false};
++    odd.method = 9;   // Deflate64: Windows' own zips use it for files over 2 GB
++    const std::string a = zip("odd.zip", {odd});
++    ExtractResult r = extractAll(a, tmp + "/out");
++    EXPECT_EQ(r.err, Err::Method);
++    EXPECT_EQ(r.unsupported, 1);
++    EXPECT_FALSE(exists(tmp + "/out"));
++    EXPECT_EQ(nanoarc::readEntry(a, Format::Zip, "big.bin", kMiB, kMiB).err, Err::Method);
++
++    r = extractAll(zip("mix.zip", {odd, {"plain.txt", "p"}}), tmp + "/mix");
++    EXPECT_EQ(r.err, Err::None);
++    EXPECT_EQ(r.extracted, 1);
++    EXPECT_EQ(r.unsupported, 1);
++    EXPECT_EQ(countEntries(r.dest), 1);
++}
++
++TEST_F(ArchiveTest, TooLittleSpaceIsSaidBeforeAnythingIsWritten) {
++    struct statvfs v;
++    ASSERT_EQ(statvfs(tmp.c_str(), &v), 0);
++    constexpr uint64_t kDeclared = 0xFFFFFFF0u;   // about the most an entry can declare without zip64
++    const uint64_t n = (uint64_t)v.f_bavail * (uint64_t)v.f_frsize / kDeclared + 2;
++    if (n > 60000) GTEST_SKIP() << "the drive has more free than a plain zip can declare";
++    std::vector<ZEntry> many;
++    for (uint64_t i = 0; i < n; i++) many.push_back({"f" + std::to_string(i), "f", true, (int64_t)kDeclared});
++    const ExtractResult r = extractAll(zip("full.zip", many), tmp + "/out");
++    EXPECT_EQ(r.err, Err::NoSpaceCheck);
++    EXPECT_GT(r.needBytes, r.freeBytes);
++    EXPECT_FALSE(exists(tmp + "/out"));
++}
++
++TEST_F(ArchiveTest, SevenZipCancelRollsBack) {
++    const std::string a = nanotest::fixture("archive/good.7z");
++    Progress before;
++    before.cancel = true;
++    EXPECT_EQ(nanoarc::extract(a, "", tmp + "/out", true, before).err, Err::Cancelled);
++    EXPECT_FALSE(exists(tmp + "/out"));
++
++    Progress during;
++    stepAt(during, 1, [&] { during.cancel = true; });
++    const ExtractResult r = nanoarc::extract(a, "", tmp + "/out", true, during);
++    EXPECT_EQ(r.err, Err::Cancelled);
++    EXPECT_TRUE(r.rolledBack);
++    EXPECT_EQ(r.extracted, 0);
++    EXPECT_FALSE(exists(tmp + "/out"));
++}
++
++TEST_F(ArchiveTest, CompressStoppedLeavesNoZip) {
++    if (onTmpfs(tmp)) GTEST_SKIP() << "temp dir is tmpfs";
++    const std::string src = tmp + "/src";
++    mkdir(src.c_str(), 0755);
++    writeFile(src + "/a.txt", "first");
++    writeFile(src + "/b.txt", "second");
++    Progress p;
++    stepAt(p, 1, [&] { p.cancel = true; });
++    EXPECT_EQ(nanoarc::compressToZip(src, p).err, Err::Cancelled);
++    EXPECT_FALSE(exists(src + ".zip"));
++    EXPECT_EQ(countEntries(src), 2);
++
++    // A name that is not UTF-8 is named, not left out of the zip.
++    writeFile(src + "/caf\x82.txt", "x");
++    Progress q;
++    const nanoarc::CompressResult c = nanoarc::compressToZip(src, q);
++    EXPECT_EQ(c.err, Err::BadName);
++    EXPECT_EQ(c.detail, "src/caf\x82.txt");
 +    EXPECT_FALSE(exists(src + ".zip"));
 +}
 +

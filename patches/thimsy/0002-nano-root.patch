@@ -23370,10 +23370,10 @@ index 00000000000..4e733e92e77
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoArchive.cpp b/frameworks/base/cmds/gammaos-nano/NanoArchive.cpp
 new file mode 100644
-index 00000000000..c61e2ee4c25
+index 00000000000..fc8ad4118b5
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoArchive.cpp
-@@ -0,0 +1,1117 @@
+@@ -0,0 +1,1129 @@
 +#define LOG_TAG "NanoArchive"
 +
 +#include "NanoArchive.h"
@@ -23624,8 +23624,15 @@ index 00000000000..c61e2ee4c25
 +    size_t mNameBytes = 0;
 +};
 +
++// The SDK's CRC-32, which is zip's too: its table, made once.
++void needCrcTable() {
++    static std::once_flag once;
++    std::call_once(once, CrcGenerateTable);
++}
++
 +// libziparchive keeps inflating until the deflate stream ends and checks the length only then, so
-+// the cap has to be enforced here or a bomb would fill the disk first.
++// the cap has to be enforced here or a bomb would fill the disk first. Nor does it compare the CRC, so
++// that is summed here.
 +class CappedFdWriter final : public zip_archive::Writer {
 +  public:
 +    CappedFdWriter(int fd, uint64_t cap, Progress& prog) : mFd(fd), mCap(cap), mProg(prog) {}
@@ -23633,15 +23640,18 @@ index 00000000000..c61e2ee4c25
 +        if (n > mCap - mWritten) return false;
 +        if (!writeAll(mFd, buf, n)) { sysErr = errno; return false; }
 +        mWritten += n;
++        mCrc = CrcUpdate(mCrc, buf, n);
 +        if (!step(mProg, n)) { cancelled = true; return false; }
 +        return true;
 +    }
++    uint32_t crc() const { return CRC_GET_DIGEST(mCrc); }
 +    int sysErr = 0;
 +    bool cancelled = false;
 +
 +  private:
 +    int mFd;
 +    uint64_t mCap, mWritten = 0;
++    UInt32 mCrc = CRC_INIT_VAL;
 +    Progress& mProg;
 +};
 +
@@ -23665,6 +23675,7 @@ index 00000000000..c61e2ee4c25
 +    ~ZipSource() override { if (mHandle) CloseArchive(mHandle); }
 +
 +    Err open(const std::string& path, Progress*) override {
++        needCrcTable();
 +        // The handle exists even when opening fails, and must still be closed.
 +        const int32_t r0 = OpenArchive(path.c_str(), &mHandle);
 +        if (r0 == -10) return Err::NameEncoding;   // kInvalidEntryName (zip_error.h, not exported)
@@ -23694,7 +23705,9 @@ index 00000000000..c61e2ee4c25
 +
 +    Err write(const RawEntry& e, int fd, Progress& prog, int* sysErr) override {
 +        CappedFdWriter w(fd, e.size, prog);
-+        if (ExtractToWriter(mHandle, &mZips[e.ref], &w) == 0) return Err::None;
++        // A damaged file, above all a stored one, can come out whole in length and wrong in content.
++        if (ExtractToWriter(mHandle, &mZips[e.ref], &w) == 0)
++            return w.crc() == mZips[e.ref].crc32 ? Err::None : Err::Corrupt;
 +        if (w.cancelled) return Err::Cancelled;
 +        if (w.sysErr) { *sysErr = w.sysErr; return writeErr(w.sysErr); }
 +        return Err::Corrupt;   // also an entry that inflated past its declared size
@@ -23801,8 +23814,7 @@ index 00000000000..c61e2ee4c25
 +    }
 +
 +    Err open(const std::string& path, Progress* prog) override {
-+        static std::once_flag crcOnce;
-+        std::call_once(crcOnce, CrcGenerateTable);
++        needCrcTable();
 +        File_Construct(&mFile.file);
 +        if (InFile_Open(&mFile.file, path.c_str()) != 0) return Err::Open;
 +        mFileOpen = true;
@@ -24493,10 +24505,10 @@ index 00000000000..c61e2ee4c25
 +}  // namespace nanoarc
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoArchive.h b/frameworks/base/cmds/gammaos-nano/NanoArchive.h
 new file mode 100644
-index 00000000000..29ef419dc82
+index 00000000000..63fbbbf22d5
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoArchive.h
-@@ -0,0 +1,169 @@
+@@ -0,0 +1,170 @@
 +// Archive reading, extraction and zip creation for the File Explorer.
 +//
 +// Zip goes through libziparchive (read) and ZipWriter (create, deflate); 7z through the LZMA SDK
@@ -24535,7 +24547,8 @@ index 00000000000..29ef419dc82
 +enum class Err {
 +    None,
 +    Open,          // the archive or a source could not be opened; readEntry: no such file in it
-+    Corrupt,       // damaged, not a valid archive, or an entry did not match its declared size
++    Corrupt,       // damaged, not a valid archive, or an entry did not match its declared size or (when
++                   // extracted) its checksum
 +    NameEncoding,  // a zip whose names are not UTF-8 (CP437, Shift-JIS...), which libziparchive refuses
 +    Unsupported,   // a 7z whose file list needs a method the decoder lacks (usually encrypted names)
 +    Rar,
