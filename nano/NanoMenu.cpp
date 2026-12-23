@@ -640,7 +640,7 @@ status_t NanoMenu::readyToRunSetup() {
 
     // Diagnostic: write DRM splash result to file (logcat overflows)
     {
-        int logfd = open("/data/local/tmp/drm_grab.log", O_WRONLY|O_APPEND|O_CREAT, 0644);
+        int logfd = open(NANO_SCRATCH("drm_grab.log"), O_WRONLY|O_APPEND|O_CREAT, 0644);
         if (logfd >= 0) {
             char buf[256];
             int n = snprintf(buf, sizeof(buf),

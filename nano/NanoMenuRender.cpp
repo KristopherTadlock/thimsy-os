@@ -423,7 +423,7 @@ void NanoMenu::overlayCaptureBackground() {
     GLuint rawTex = overlayCaptureInProcess(&capW, &capH);
     if (rawTex == 0) {
         // Fallback: spawn the screencap binary (~1s) + PNG load.
-        const char* path = "/data/local/tmp/nano_overlay_bg.png";
+        const char* path = NANO_SCRATCH("nano_overlay_bg.png");
         unlink(path);
         int rc = system("screencap -p /data/local/tmp/nano_overlay_bg.png 2>/dev/null");
         if (!loadPngAsAlphaTexture(path, &rawTex, /*monoWhite=*/false)) {

@@ -702,7 +702,7 @@ APP_ENV = {"NANO_FILES_DIR": APP_DIR + "/files", "NANO_CACHE_DIR": APP_DIR + "/c
 # The jail's writable trees (/data is under /storage), and what may change in them besides APP_DIR:
 # the property store, which is the host's and not a file of Nano's.
 WATCHED = ("storage", "mnt", "tmp")
-NOT_NANOS = "storage/.config/thimsy/persist.props"
+NOT_NANOS = "storage/.config/thimsy/persist."   # .props and .lock
 
 
 def writable_files(root: str) -> Dict[str, Tuple[int, int, int]]:

@@ -51587,7 +51587,7 @@ index 00000000000..4e5660e3ae0
 +}  // namespace mediafetch
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenu.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenu.cpp
-index dcd7bbaf475..4b5c883c3c9 100644
+index dcd7bbaf475..354be92b850 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenu.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenu.cpp
 @@ -19,6 +19,7 @@
@@ -51989,7 +51989,7 @@ index dcd7bbaf475..4b5c883c3c9 100644
              ALOGW("NanoMenu: drastic QR fast-path ACTIVE "
                    "(smoke=%d qr_primed=%d), skipping heavy init",
                    smokeActive ? 1 : 0, drasticQrPrimed ? 1 : 0);
-@@ -635,39 +619,23 @@ status_t NanoMenu::readyToRun() {
+@@ -635,44 +619,28 @@ status_t NanoMenu::readyToRun() {
          }
      }
  
@@ -52046,6 +52046,12 @@ index dcd7bbaf475..4b5c883c3c9 100644
      tlog("drmEarlySplash done");
  
      // Diagnostic: write DRM splash result to file (logcat overflows)
+     {
+-        int logfd = open("/data/local/tmp/drm_grab.log", O_WRONLY|O_APPEND|O_CREAT, 0644);
++        int logfd = open(NANO_SCRATCH("drm_grab.log"), O_WRONLY|O_APPEND|O_CREAT, 0644);
+         if (logfd >= 0) {
+             char buf[256];
+             int n = snprintf(buf, sizeof(buf),
 @@ -688,7 +656,7 @@ status_t NanoMenu::readyToRun() {
      // so it can be running alongside us with the same z-layer.
      //

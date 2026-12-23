@@ -59,7 +59,7 @@ A seam, `platform/seams/Folders.h`:
 | `NANO_VOLUMES_RAW` | `/mnt/media_rw` | `/storage` |
 
 - **Why macros.** On the firmware and Linux a name is the same string literal as before, put together by the compiler. Nothing is made at start and nothing is looked up. Many names are constants made while the library loads, which a function's value could not safely replace.
-- **The app's folders** are known only when it runs. The app must set `NANO_FILES_DIR` and `NANO_CACHE_DIR` with `Os.setenv` before `System.loadLibrary`. Without them Nano ends at once and says why. A name is made once, the first time its line runs. AL-05 or whichever pull request first loads the library sets them.
+- **The app's folders** are known only when it runs. The app must set `NANO_FILES_DIR` and `NANO_CACHE_DIR` with `Os.setenv` before `System.loadLibrary`. Without them Nano ends at once and says why. A name is made once, the first time its line runs. The pull request that first loads the library in the app sets them.
 - **Assets** are looked for where they were: the development copy (`NANO_STATE`) first in the places that had one, then the shipped one. There is no `assetDirs()`.
 - **Cards.** On the app the raw folder of cards is `/storage` itself, so the two places that list both folders list it once (`NANO_VOLUMES_APART`).
 - **`StorageNames.h`** has a second list, for the app, without raw folders.
@@ -70,14 +70,14 @@ A seam, `platform/seams/Folders.h`:
 | Root | Before | After |
 |---|---|---|
 | `/data/system` | 206 | 27 |
-| `/data/local` | 32 | 29 |
+| `/data/local` | 32 | 27 |
 | `/data/media` | 67 | 30 |
 | `/mnt/media_rw` | 42 | 19 |
 | `/system/etc` | 49 | 2 |
 
 - Android's own files: `packages.list` and `urigrants.xml`.
 - The built-in DraStic and libretro players, `main.cpp` and the rescue program, which the app does not have.
-- Three debug or firmware files in `/data/local/tmp`.
+- The marker in `/data/local/tmp` that says a game under the overlay is frozen. AL-04 leaves it to the pull request that brings the overlay.
 - Code that recognises a path from a file, whichever name it has, and keys that are stored in users' files. Those are data.
 - `/storage/emulated/0`, `/storage` and `/sdcard` are the names apps use on every platform. They stay.
 - `/data/data` is for AL-24.

@@ -24,7 +24,7 @@
      "note": "Apps' private folders: on Linux the emulators' homes (S00base makes data/)."},
     {"root": "/data/gammaos_ota", "disposition": "link", "linux": "/storage/.config/thimsy/data/gammaos_ota", "android": "refused",
      "note": "The OTA package folder exists (S00base); the OTA hand-off itself is refused (control-keys.json)."},
-    {"root": "/data/local", "disposition": "link", "linux": "/storage/.config/thimsy/data/local", "android": "folders", "ceiling": 29,
+    {"root": "/data/local", "disposition": "link", "linux": "/storage/.config/thimsy/data/local", "android": "folders", "ceiling": 27,
      "note": "local/tmp, 1777 (S00base)."},
     {"root": "/data/media", "disposition": "link", "linux": "/storage/.config/thimsy/data/media", "android": "folders", "ceiling": 30,
      "note": "media/0 -> /storage/emulated/0 (S00base)."},
