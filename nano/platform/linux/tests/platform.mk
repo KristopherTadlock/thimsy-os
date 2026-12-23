@@ -119,7 +119,7 @@ PLAT_STORAGE_NAMES_USERS := NanoLaunch.cpp NanoM64Library.cpp NanoRomSeed.cpp
 $(foreach t,$(PLAT_TESTS),$(if $(filter $(PLAT_STORAGE_NAMES_USERS),$(PLAT_NANO_SRCS_$(t))),\
     $(if $(filter StorageNames.cpp,$(PLAT_SRCS_$(t))),,$(eval PLAT_SRCS_$(t) += StorageNames.cpp))))
 PLAT_TEST_BINS := $(PLAT_TESTS:%=$(PLAT_O)/test/%)
-# volumes_test reads thimsy-session's own volumes.json files from data/.
+# volumes_test reads thimsy-session's own volumes.json files from data/; emulators_test finds the repository from it.
 PLAT_TEST_DEFS := -DPLAT_TEST_DATA_DIR='"$(PLAT_TEST_DIR)/data"'
 
 .PHONY: check check-platform-linux platform-linux-clean

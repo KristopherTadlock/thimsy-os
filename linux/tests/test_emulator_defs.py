@@ -242,11 +242,11 @@ class RulesTest(unittest.TestCase):
         self.assertEqual(self.defs["portmaster"]["kind"], "port")   # NanoEmuDefs' safe mode skips kind port
 
 
-WEAK = ("h700", "rk3326", "rk3566")
-# Every family a Linux device has (linux/catalog), with a memory size each such device has.
-FAMILIES = {"h700": 1024, "rk3326": 1024, "rk3399": 4096, "rk3566": 2048, "rk3576": 4096, "rk3588": 8192,
-            "s922x": 4096, "sdm845": 8192, "sm4450": 6144, "sm6115": 4096, "sm8250": 8192, "sm8550": 12288,
-            "sm8650": 12288, "sm8750": 12288}
+# What the definitions must come to: every family a Linux device has (linux/catalog) with a memory size
+# each such device has, the image's cores, the devices that hide one, and the default per system. The rules
+# below are a copy of Nano's; its own code is held to the same table by emulators_test.cpp (ShippedDefinitions).
+SHIPPED = load(HERE / "fixtures" / "shipped-emulators.json")
+FAMILIES = SHIPPED["devices"]
 
 
 def visible(devices, family, ram):
@@ -285,17 +285,11 @@ def core_hidden(defs, core, family, ram):
     return named
 
 
-# Cores no tier ships (parity-03): their retroarch.json defaults are skipped as not
-# installed, and the standalone default (flycast) is the effective one.
-# yabasanshiro likewise: Saturn's default is the YabaSanshiro 2 standalone (yabasanshiro2.json).
-NOT_SHIPPED_CORES = {"mupen64plus_next", "flycast", "yabasanshiro"}
-
-
 def image_defaults(defs, family, ram):
     """Emulators.cpp's imageDefaultsFor over the shipped definitions, in their load order (file
     name order): system -> "core:<name>" or the standalone's package. Only installed
-    candidates count (parity-03; a core in NOT_SHIPPED_CORES is not in the image, every
-    standalone named here is); a device-specific default wins over a plain one, then
+    candidates count (parity-03; the table's cores, which test_defaults_installed.py holds to
+    the image's packages, and every standalone named here); a device-specific default wins over a plain one, then
     RetroArch's definition over another, then file order."""
     picks = {}
     for name in sorted(defs):
@@ -307,7 +301,7 @@ def image_defaults(defs, family, ram):
             if specific and not applies(e["devices"], family, ram):
                 continue
             if "core" in e:
-                if e["core"] in NOT_SHIPPED_CORES or core_hidden(defs, e["core"], family, ram):
+                if e["core"] not in SHIPPED["cores"] or core_hidden(defs, e["core"], family, ram):
                     continue
                 value = "core:" + e["core"]
             else:
@@ -320,14 +314,14 @@ def image_defaults(defs, family, ram):
 
 
 def packaged_cores():
-    """Every core the image can build: each libretro-<core> package's library name."""
-    out = set()
+    """Every core the image can build: each libretro-<core> package and its library's name."""
+    out = {}
     for d in PACKAGES.glob("libretro-*"):
         mk = d / (d.name + ".mk")
         if not mk.is_file():
             continue
         m = re.search(r"(?m)^LIBRETRO_[A-Z0-9_]+_CORE = (\S+)$", mk.read_text(encoding="utf-8"))
-        out.add(m.group(1) if m else d.name[len("libretro-"):].replace("-", "_"))
+        out[d.name] = m.group(1) if m else d.name[len("libretro-"):].replace("-", "_")
     return out
 
 
@@ -335,24 +329,7 @@ class DefaultsTest(unittest.TestCase):
     """The image's default emulators (CU-CORES-1 to 3): OA-67's light defaults on every device."""
 
     # OA-67's light defaults, plus the image's other systems' cores (CU-CORES-2).
-    LIGHT = {
-        "nes": "core:fceumm", "fds": "core:mesen", "snes": "core:snes9x", "gb": "core:sameboy", "gbc": "core:sameboy",
-        "gba": "core:mgba", "n64": "com.joeysretro.joey64", "n64dd": "com.joeysretro.joey64",
-        "nds": "com.seedlessds.app",
-        "genesis": "core:genesis_plus_gx", "megadrive": "core:genesis_plus_gx",
-        "mastersystem": "core:genesis_plus_gx", "gamegear": "core:genesis_plus_gx",
-        "segacd": "core:genesis_plus_gx", "sega32x": "core:picodrive", "psx": "core:pcsx_rearmed",
-        "dreamcast": "com.flycast.emulator", "naomi": "com.flycast.emulator",
-        "atomiswave": "com.flycast.emulator",
-        "psp": "org.ppsspp.ppsspp", "arcade": "core:mame2003_plus", "mame": "core:mame2003_plus",
-        "fbneo": "core:fbneo", "neogeo": "core:fbneo", "scummvm": "org.scummvm.scummvm", "ports": "emu:portmaster",
-        "ngp": "core:mednafen_ngp", "ngpc": "core:mednafen_ngp", "pcengine": "core:mednafen_pce_fast", "pcenginecd": "core:mednafen_pce_fast",
-        "atari2600": "core:stella", "atari5200": "core:a5200", "atari7800": "core:prosystem",
-        "atarilynx": "core:mednafen_lynx", "colecovision": "core:gearcoleco", "msx": "core:bluemsx",
-        "virtualboy": "core:mednafen_vb", "wonderswan": "core:mednafen_wswan",
-        "wonderswancolor": "core:mednafen_wswan", "pico8": "core:fake08", "3do": "core:opera",
-        "saturn": "org.devmiyax.yabasanshioro2",
-    }
+    LIGHT = SHIPPED["defaults"]
 
     @classmethod
     def setUpClass(cls):
@@ -365,7 +342,7 @@ class DefaultsTest(unittest.TestCase):
     def test_every_family_gets_the_light_defaults(self):
         for family, ram in list(FAMILIES.items()) + [("", 0)]:
             with self.subTest(family=family or "unknown"):
-                self.assertEqual(image_defaults(self.defs, family, ram), dict(self.LIGHT))
+                self.assertEqual(image_defaults(self.defs, family, ram), self.LIGHT)
 
     def test_beetle_saturn_is_a_pick_never_the_default(self):
         """Beetle Saturn shows only on the strong families and no default names it."""
@@ -408,14 +385,14 @@ class DefaultsTest(unittest.TestCase):
                     self.assertEqual("core" in e, d["kind"] == "retroarch")
 
     def test_default_cores_are_packaged_and_opened_by_retroarch(self):
-        cores = packaged_cores()
+        cores = set(packaged_cores().values())
         ra_systems = set(self.defs["retroarch"]["systems"])
         for e in self.defs["retroarch"]["defaults"]:
             self.assertIn(e["core"], cores, e)
             self.assertIn(e["system"], ra_systems, e)
 
     def test_only_the_image_core_definitions_name_packaged_cores(self):
-        cores = {c.lower() for c in packaged_cores()}
+        cores = {c.lower() for c in packaged_cores().values()}
         for name, d in self.defs.items():
             for e in d.get("launch", {}).get("linux", []):
                 if "core" in e:
@@ -446,13 +423,9 @@ class CoresTest(unittest.TestCase):
     def test_visibility_by_family(self):
         shown = {name: {f for f, ram in FAMILIES.items() if not core_hidden(self.defs, core, f, ram)}
                  for name, core in self.CORES.items()}
-        everywhere = set(FAMILIES)
-        self.assertEqual(shown["doublecherrygb"], everywhere)
-        self.assertEqual(shown["gpsp"], everywhere)
-        self.assertEqual(shown["swanstation"], everywhere)
-        self.assertEqual(shown["bsnes"], everywhere - set(WEAK))
-        self.assertEqual(shown["mednafen-psx-hw"], everywhere - set(WEAK))
-        self.assertEqual(shown["mednafen-saturn"], {"rk3588", "sm8250", "sm8550", "sm8650", "sm8750"})
+        for name, core in self.CORES.items():
+            self.assertEqual(shown[name], set(FAMILIES) - set(SHIPPED["hidden_cores"].get(core, [])), name)
+        self.assertLessEqual(set(SHIPPED["hidden_cores"]), set(self.CORES.values()))
         for name, core in self.CORES.items():   # an unknown device hides nothing
             self.assertFalse(core_hidden(self.defs, core, "", 0), name)
 
@@ -719,6 +692,8 @@ class PackagingTest(unittest.TestCase):
     def test_definitions_package_installs_every_file(self):
         mk = (LINUX / "package" / "thimsy-emulators" / "thimsy-emulators.mk").read_text(encoding="utf-8")
         self.assertIn("/usr/share/thimsy/emulators", mk)
+        header = (REPO / "nano" / "NanoEmuDefs.h").read_text(encoding="utf-8")   # where Nano looks for them
+        self.assertIn('kImageDir = "/usr/share/thimsy/emulators";', header)
         build = (LINUX / "build.sh").read_text(encoding="utf-8")
         self.assertRegex(build, r"(?m)^archive thimsy-emulators emulators mods/emulators$")
 

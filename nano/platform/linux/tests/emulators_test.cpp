@@ -18,15 +18,18 @@
 // folder and hidden where their definition does not show the device, apps from the emulator
 // definitions in a scratch root (installed, shown on the device, the user's set aside in safe mode),
 // the image defaults from the image definitions' "defaults" lists for the device, and the
-// EmulatorPaths seam's BIOS layout from the definitions (the BIOS path fixtures).
+// EmulatorPaths seam's BIOS layout from the definitions (the BIOS path fixtures). Last, the same over
+// the definitions the image ships (ShippedDefinitions).
 
 #include "Emulators.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <stdio.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <map>
 #include <memory>
 #include <optional>
@@ -41,10 +44,15 @@
 #include "NanoBiosWorker.h"
 #include "NanoDsLayoutIo.h"
 #include "NanoEmuDefs.h"
+#include "NanoJson.h"
 #include "NanoPlatform.h"
 #include "Volumes.h"
 #include "compat_test_util.h"
 #include "platform/seams/EmulatorPaths.h"
+
+#ifndef PLAT_TEST_DATA_DIR
+#error "platform.mk defines PLAT_TEST_DATA_DIR"
+#endif
 
 namespace {
 
@@ -1420,3 +1428,159 @@ TEST_F(DefinitionsTest, DsLayoutFilesKeepModesAndFollowNoLink) {
     ASSERT_TRUE(io.read("/storage/x/y/a.xml", &t));
     EXPECT_EQ(t, "two");
 }
+
+namespace {
+
+// ---- The definitions the image ships (mods/emulators), all of them, with everything they run installed ----
+//
+// The tests above use definitions of their own. These read the real ones with Nano's own code and hold
+// them to linux/tests/fixtures/shipped-emulators.json: each device's cores and default emulators.
+// linux/tests/test_emulator_defs.py checks its copy of the rules against the same table, and
+// test_defaults_installed.py that every tier's image holds the table's cores and the programs.
+class ShippedDefinitions : public DefinitionsTest {
+ protected:
+    void SetUp() override {
+        DefinitionsTest::SetUp();
+        const std::string repo = std::string(PLAT_TEST_DATA_DIR) + "/../../../../..";
+        ASSERT_TRUE(android::njson::parse(
+            compat_test::readFile(repo + "/linux/tests/fixtures/shipped-emulators.json"), &table));
+        for (const char* key : {"devices", "cores", "hidden_cores", "defaults"})
+            ASSERT_TRUE(table.find(key) != nullptr) << key;
+        // A copy, as thimsy-emulators installs them: every .json file of the folder.
+        size_t files = 0;
+        DIR* d = opendir((repo + "/mods/emulators").c_str());
+        ASSERT_TRUE(d != nullptr);
+        while (const dirent* e = readdir(d)) {
+            const std::string name = e->d_name;
+            if (name.size() <= 5 || name.compare(name.size() - 5, 5, ".json") != 0) continue;
+            writeText(root + emudefs::kImageDir + "/" + name, compat_test::readFile(repo + "/mods/emulators/" + name));
+            files++;
+        }
+        closedir(d);
+        emudefs::LoadOptions lo;
+        lo.root = root;
+        loaded = emudefs::load(lo);
+        for (const std::string& e : loaded.errors) ADD_FAILURE() << e;
+        ASSERT_GT(files, 0u);
+        ASSERT_EQ(loaded.defs.size(), files);   // none refused, none left out
+        for (const emudefs::Definition& def : loaded.defs)
+            for (const emudefs::LinuxLaunch& e : def.launch) install(e.argv[0]);
+        for (const android::njson::Value& core : table.find("cores")->arr) installCore(core.str);
+        // The library name core options are filed under is the core's own, from its info file.
+        mkdirs(root + "/usr/share/libretro/info");
+        writeText(root + "/usr/share/libretro/info/mednafen_psx_hw_libretro.info", "corename = \"Beetle PSX HW\"\n");
+    }
+    // Every family of the table with its memory, and a device whose family and memory are not known.
+    std::vector<emudefs::DeviceFacts> devices() const {
+        std::vector<emudefs::DeviceFacts> out;
+        for (const auto& kv : table.find("devices")->obj) out.push_back({kv.first, kv.second.asInt()});
+        out.push_back({"", 0});
+        return out;
+    }
+
+    android::njson::Value table;
+    emudefs::LoadResult loaded;
+};
+
+TEST_F(ShippedDefinitions, EachDeviceGetsTheTablesDefaultsAndTheyRunThere) {
+    std::vector<std::string> want;
+    for (const auto& kv : table.find("defaults")->obj) want.push_back(kv.first + "=" + kv.second.asString());
+    std::sort(want.begin(), want.end());
+    ASSERT_FALSE(want.empty());
+    for (const emudefs::DeviceFacts& f : devices()) {
+        auto emus = make(f);
+        std::vector<std::string> got;
+        for (const nanoplat::SystemEmulator& e : emus->imageDefaults()) {
+            got.push_back(e.system + "=" + (e.coreSo.empty() ? e.package
+                                                             : "core:" + nanolinux::launcher::coreName(e.coreSo)));
+            EXPECT_TRUE(emus->coreInstalled(e.coreSo) && emus->appInstalled(e.package)) << f.family << " " << got.back();
+        }
+        std::sort(got.begin(), got.end());
+        EXPECT_EQ(got, want) << "on " << f.family;
+    }
+}
+
+TEST_F(ShippedDefinitions, EachDeviceHidesTheTablesCoresAndNoOthers) {
+    const android::njson::Value& hidden = *table.find("hidden_cores");
+    for (const emudefs::DeviceFacts& f : devices()) {
+        auto emus = make(f);
+        for (const android::njson::Value& core : table.find("cores")->arr) {
+            bool shown = true;
+            if (const android::njson::Value* families = hidden.find(core.str))
+                for (const android::njson::Value& family : families->arr) shown = shown && family.str != f.family;
+            EXPECT_EQ(emus->coreInstalled(core.str + "_libretro_android.so"), shown) << core.str << " on " << f.family;
+        }
+        // Beetle PSX HW's software renderer, on the Mali devices that show the core (CU-CORES-4).
+        const bool software = std::set<std::string>{"rk3399", "rk3576", "rk3588", "s922x"}.count(f.family) != 0;
+        const std::vector<nanoplat::CoreOptions> options = emus->coreOptions();
+        ASSERT_EQ(options.size(), software ? 1u : 0u) << f.family;
+        if (!software) continue;
+        EXPECT_EQ(options[0].library, "Beetle PSX HW");
+        EXPECT_EQ(options[0].options, (std::vector<std::pair<std::string, std::string>>{
+                                          {"beetle_psx_hw_renderer", "software"}}));
+    }
+}
+
+TEST_F(ShippedDefinitions, TheMenusListTheSameAppsOnEveryDevice) {
+    for (const emudefs::DeviceFacts& f : devices()) {
+        auto emus = make(f);
+        const auto apps = emus->applications();
+        const auto scopes = emus->padActionApps();
+        const auto browsers = emus->browsers();
+        ASSERT_TRUE(apps && scopes && browsers);
+        std::vector<std::string> got;
+        for (const nanoplat::ListedApp& a : *apps) got.push_back(a.package + "=" + a.label);
+        EXPECT_EQ(got, (std::vector<std::string>{"emu:cog=Cog", "com.flycast.emulator=Flycast",
+                                                 "com.joeysretro.joey64=Joey64", "emu:portmaster-gui=PortMaster",
+                                                 "org.ppsspp.ppsspp=PPSSPP", "org.scummvm.scummvm=ScummVM"}))
+            << f.family;
+        got.clear();
+        for (const nanoplat::PadActionApp& a : *scopes) got.push_back(a.id);
+        EXPECT_EQ(got, (std::vector<std::string>{"cog", "flycast", "joey64", "mupen64plus", "portmaster-gui",
+                                                 "portmaster", "ppsspp", "retroarch", "scummvm", "seedlessds",
+                                                 "yabasanshiro2"}))
+            << f.family;
+        ASSERT_EQ(browsers->size(), 1u);
+        EXPECT_EQ((*browsers)[0].component, "emu:cog/browser");
+        const std::vector<nanoplat::PlatformSystem> systems = emus->platformSystems();
+        ASSERT_EQ(systems.size(), 1u);
+        EXPECT_EQ(systems[0].package, "emu:portmaster");
+        EXPECT_EQ(systems[0].exts, ".sh");
+    }
+}
+
+// Where Nano writes for the shipped emulators: BIOS files and settings, all on the data partition or
+// the card. A folder misspelt in a definition would leave the emulator without its BIOS.
+TEST_F(ShippedDefinitions, BiosFoldersAndSettingsFilesAreTheEmulatorsOwn) {
+    const emudefs::DeviceFacts f{"rk3566", 2048};
+    android::nanobios::Layout l;
+    nanolinux::biosLayoutFor("/storage/1234-ABCD", loaded.defs, f, root, &l);
+    EXPECT_EQ(l.slotDirs, (std::map<std::string, std::string>{
+                              {"flycast", "/storage/.local/share/flycast/data"},
+                              {"joey64", "/storage/1234-ABCD/emulator_config/joey64/bios"},
+                              {"ppsspp_font", "/storage/1234-ABCD/emulator_config/ppsspp/PSP/flash0/font"},
+                              {"retroarch", "/storage/1234-ABCD/emulator_config/retroarch/system"},
+                              {"seedlessds", "/storage/.config/seedlessds/system"},
+                              {"yabasanshiro2", "/storage/.config/yabasanshiro2/bios"}}));
+    nanolinux::biosLayoutFor("", loaded.defs, f, root, &l);
+    EXPECT_EQ(l.slotDirs, (std::map<std::string, std::string>{
+                              {"flycast", "/storage/.local/share/flycast/data"},
+                              {"joey64", "/storage/.local/share/joey64/files/bios"},
+                              {"ppsspp_font", "/storage/.config/ppsspp/PSP/flash0/font"},
+                              {"retroarch", "/storage/.config/retroarch/system"},
+                              {"seedlessds", "/storage/.config/seedlessds/system"},
+                              {"yabasanshiro2", "/storage/.config/yabasanshiro2/bios"}}));
+    EXPECT_EQ(l.scummvmIni, "/storage/.config/scummvm/scummvm.ini");
+    EXPECT_EQ(l.scummvmExtraDefault, "/storage/.local/share/scummvm/extra");
+    EXPECT_EQ(l.yaba2Ini, "/storage/.config/yabasanshiro2/yabasanshiro2.ini");
+    // The emulators whose ROM folders Nano writes have their file.
+    EXPECT_EQ(nanolinux::romSeedSettingsFileFor(loaded.defs, "com.flycast.emulator"), "/storage/.config/flycast/emu.cfg");
+    EXPECT_EQ(nanolinux::romSeedSettingsFileFor(loaded.defs, "org.ppsspp.ppsspp"),
+              "/storage/.config/ppsspp/PSP/SYSTEM/ppsspp.ini");
+    EXPECT_EQ(nanolinux::romSeedSettingsFileFor(loaded.defs, "com.joeysretro.joey64"),
+              "/storage/.local/share/joey64/files/datastore/launcher_settings.preferences_pb");
+    EXPECT_EQ(nanolinux::seedlessDataDirFor(loaded.defs, f, root), "/storage/.config/seedlessds");
+    EXPECT_EQ(nanolinux::retroarchDefaultDirFor(loaded.defs, false), "/storage/.config/retroarch/saves");
+}
+
+}  // namespace

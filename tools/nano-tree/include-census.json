@@ -4747,6 +4747,7 @@
     "nano:NanoBiosWorker.h",
     "nano:NanoDsLayoutIo.h",
     "nano:NanoEmuDefs.h",
+    "nano:NanoJson.h",
     "nano:NanoPlatform.h",
     "nano:platform/seams/EmulatorPaths.h",
     "shim:compat/include/cutils/properties.h",
