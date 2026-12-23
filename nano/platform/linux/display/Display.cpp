@@ -190,6 +190,12 @@ class LinuxDisplay : public nanoplat::Display {
             routePending_.store(true);
             android::FrameFlag::wake();
         }));
+        // namedOutput() reads the connectors' facts too (a ghost): a monitor that comes back while the
+        // session still names it changes this key alone.
+        observers_.push_back(nanocompat::addPropertyObserver(kConnectedKey, [this](std::string_view, std::string_view) {
+            routePending_.store(true);
+            android::FrameFlag::wake();
+        }));
         observers_.push_back(nanocompat::addPropertyObserver(
             kPowerStateKey, [this](std::string_view, std::string_view value) {
                 if (value != "sleeping" && routePending_.load()) android::FrameFlag::wake();

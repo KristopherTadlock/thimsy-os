@@ -3872,7 +3872,8 @@
     "nano:platform/linux/SysSeams.h",
     "nano:platform/linux/display/Display.h",
     "nano:platform/seams/MonitorModes.h",
-    "shim:compat/include/log/log.h"
+    "shim:compat/include/log/log.h",
+    "shim:compat/include/nanocompat/nanocompat.h"
    ]
   },
   "platform/linux/OverlayLaunch.cpp": {

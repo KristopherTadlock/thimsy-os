@@ -64,6 +64,7 @@ struct Recorder {
     bool outputLights = true;  // a named output lights at the splash and the take-back
     // DISPLAY-2: the card's fd (-1: no colour calls at all), the lit CRTCs, the frame hook set.
     int fd = -1;
+    int lockHz = -1;  // the last lockRefresh; -1: none
     std::vector<Kms::LitCrtc> crtcs;
     void (*hook)() = nullptr;
 
@@ -124,6 +125,7 @@ class FakeKms : public Kms {
     int fd() const override { return r_->fd; }
     std::vector<LitCrtc> litCrtcs() const override { return r_->active ? r_->crtcs : std::vector<LitCrtc>(); }
     void lockRefresh(uint32_t hz) override {
+        r_->lockHz = (int)hz;
         if (hz != 0) r_->calls.push_back("lock(" + std::to_string(hz) + ")");  // none: not a word
     }
     void setFrameHook(void (*hook)()) override { r_->hook = hook; }
@@ -286,6 +288,14 @@ TEST_F(DisplayTest, DeviceTreeSourceFallsBackToDrm) {
     rec.orientation = "Upside Down";
     make()->startScanout(-1, false, nullptr);
     EXPECT_EQ(rec.joined(), "splash(-1) orientation rot=180");
+}
+
+TEST_F(DisplayTest, DeviceTreeSourceOverridesDrmNormal) {
+    property_set("ro.thimsy.device.panel.rotation_source", "device-tree");
+    property_set("ro.thimsy.device.panel.rotation", "270");
+    rec.orientation = "Normal";
+    make()->startScanout(-1, false, nullptr);
+    EXPECT_EQ(rec.joined(), "splash(-1) rot=270");
 }
 
 TEST_F(DisplayTest, FbconSourceFirst) {
@@ -790,6 +800,59 @@ TEST_F(DisplayTest, AMonitorThatDoesNotLightIsNotTriedAgain) {
     EXPECT_EQ(rec.joined(), "");
 }
 
+// The screen given up for a move and not taken back: the caller is told, and that nothing shows
+// (MonitorModesSeam.cpp then ends the process, for the session to start Nano again).
+TEST_F(DisplayTest, AMoveWhoseTakeBackFailsShowsNothing) {
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(-1, false, nullptr);
+    rec.calls.clear();
+    rec.takeBackOk = false;
+    property_set("sys.thimsy.display.output", "HDMI-A-1");
+    EXPECT_TRUE(followRoute());
+    EXPECT_EQ(rec.joined(), "finish flips planes matrix stop use(HDMI-A-1) takeBack takeBack takeBack");
+    EXPECT_FALSE(homeScreen().shown);
+}
+
+// --- A monitor named but not connected: a ghost (NanoDockState.h, SYNC54 slice 6) -------------------
+
+TEST_F(DisplayTest, AGhostMonitorIsNotLitUntilItIsBack) {
+    property_set("sys.thimsy.display.output", "HDMI-A-1");
+    property_set("sys.thimsy.display.connected", "-");
+    rec.orientation = "Upside Down";
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(-1, false, nullptr);
+    EXPECT_EQ(rec.joined(), "splash(-1) orientation rot=180");  // the panel
+    EXPECT_EQ(propOr("sys.thimsy.display.shown"), "panel");
+    // Connected again before the session named the panel: the output's own key never changes.
+    rec.calls.clear();
+    property_set("sys.thimsy.display.connected", "HDMI-A-1");
+    EXPECT_TRUE(routePending());
+    EXPECT_TRUE(followRoute());
+    EXPECT_EQ(rec.joined(), "finish flips planes matrix stop use(HDMI-A-1) takeBack onOutput rot=0 rebuild");
+    EXPECT_EQ(propOr("sys.thimsy.display.shown"), "HDMI-A-1");
+}
+
+TEST_F(DisplayTest, AMonitorUnpluggedDuringAGameIsNotLitAtTheTakeBack) {
+    property_set("sys.thimsy.display.output", "HDMI-A-1");
+    property_set("sys.thimsy.display.connected", "DP-1,HDMI-A-1");
+    rec.orientation = "Upside Down";
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(-1, false, nullptr);
+    EXPECT_EQ(rec.joined(), "use(HDMI-A-1) splash(-1) onOutput rot=0");  // connected: no ghost
+    ASSERT_TRUE(d->releaseForChild());
+    property_set("sys.thimsy.display.connected", "DP-1");  // the output's name is held for the game
+    rec.calls.clear();
+    ASSERT_TRUE(d->reacquire());
+    EXPECT_EQ(rec.joined(), "takeBack orientation rot=180 rebuild");
+    EXPECT_EQ(rec.output, "");
+    EXPECT_EQ(propOr("sys.thimsy.display.shown"), "panel");
+    // The session names the panel now: Nano is there already.
+    rec.calls.clear();
+    property_set("sys.thimsy.display.output", "panel");
+    EXPECT_FALSE(followRoute());
+    EXPECT_EQ(rec.joined(), "");
+}
+
 TEST_F(DisplayTest, TheOverlayProcessNeverMoves) {
     std::unique_ptr<nanoplat::Display> d = make();
     d->startScanout(-1, true, nullptr);
@@ -1100,6 +1163,13 @@ TEST_F(DisplayTest, TheLockGoesToEverySplash) {
     rec.calls.clear();
     ASSERT_TRUE(d->reacquire());
     EXPECT_EQ(rec.joined(), "takeBack rot=0");  // no lock for the take-back
+    EXPECT_EQ(rec.lockHz, 0);                   // and the splash's taken off
+    ASSERT_TRUE(d->releaseForChild());
+    property_set("persist.gammaos.refresh.lock", "1");  // on again, at another rate
+    property_set("persist.gammaos.refresh.rate", "60");
+    rec.calls.clear();
+    ASSERT_TRUE(d->reacquire());
+    EXPECT_EQ(rec.joined(), "lock(60) takeBack rot=0");
 }
 
 // --- The colour over a fake card (DISPLAY-2) -------------------------------------------------------

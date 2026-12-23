@@ -24,12 +24,26 @@
 #include <string>
 
 #include <log/log.h>
+#include <nanocompat/nanocompat.h>
 
 #include "NanoPlatform.h"
 #include "platform/linux/MonitorModes.h"
 #include "platform/linux/SysSeams.h"
 #include "platform/linux/display/Display.h"
 #include "platform/seams/MonitorModes.h"
+
+namespace {
+
+// After a move to another output or mode: with the screen given up and not taken back nothing is lit, and
+// nothing here would try again. The process ends, and the session starts a new Nano (its back-off
+// between two), whose splash lights what is there.
+void endWithoutAScreen() {
+    if (nanolinux::display::homeScreen().shown) return;
+    ALOGE("no screen after the move: ending, for the session to start Nano again");
+    nanocompat::endProcess(1);
+}
+
+}  // namespace
 
 namespace nanoseam {
 namespace monitormodes {
@@ -44,7 +58,10 @@ bool displayCommand(const char* verb, const std::string& args, std::string* out)
 
 bool renderTick() {
     // Another output named: the take-back lights it, at the mode its monitor holds (the pick).
-    if (nanolinux::display::followRoute()) return true;
+    if (nanolinux::display::followRoute()) {
+        endWithoutAScreen();
+        return true;
+    }
     if (!nanolinux::monitormodes::output().tick()) return false;
     // The re-splash: as around a game (releaseForChild, reacquire), whose take-back asks the pick again.
     nanoplat::Display* display = nanoplat::get().display.get();
@@ -55,6 +72,7 @@ bool renderTick() {
         if (display->reacquire()) return true;
     }
     ALOGE("monitor mode: the screen could not be taken back");
+    endWithoutAScreen();
     return true;   // the size may have changed all the same
 }
 
