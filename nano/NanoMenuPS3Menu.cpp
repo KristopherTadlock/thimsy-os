@@ -10872,6 +10872,8 @@ static const Ps3SettingBinding kPs3Bindings[] = {
     {"Split Colours", SettingSource::kProp, "persist.gammaos.rgb.color_split", "0", "0:Off,1:On"},
     {"Left Colour", SettingSource::kProp, "persist.gammaos.rgb.left_hex_custom", "", "@rgbcolor"},
     {"Right Colour", SettingSource::kProp, "persist.gammaos.rgb.right_hex_custom", "", "@rgbcolor"},
+    // The defaults of the EQ rows are the values GammaEqDsp.h (and AudioFlinger, which it copies) uses
+    // while a key is unset, so a row shows what is heard (tools/nano-tree/tests/test_prefs.py).
     // GammaEQ master (persist.sys.gammaeq.*; every write bumps the .seq props - see ps3BumpEqSeqs)
     {"Enable EQ", SettingSource::kProp, "persist.sys.gammaeq.enable", "0", "0:Off,1:On"},
     {"Speaker Only", SettingSource::kProp, "persist.sys.gammaeq.spk_only", "1", "0:Off,1:On"},
@@ -10879,32 +10881,32 @@ static const Ps3SettingBinding kPs3Bindings[] = {
     {"Postgain (dB)", SettingSource::kProp, "persist.sys.gammaeq.postgain_db", "0", "slider:-12:12:1:0"},
     // GammaEQ Crystalizer (persist.sys.spk.cryst*)
     {"Crystalizer", SettingSource::kProp, "persist.sys.spk.cryst", "0", "0:Off,1:On"},
-    {"Cryst Amount", SettingSource::kProp, "persist.sys.spk.cryst.amount", "0.5", "slider:0:4:0.1:1"},
-    {"Cryst Mix", SettingSource::kProp, "persist.sys.spk.cryst.mix", "1.0", "slider:0:1:0.05:2"},
-    {"Cryst Frequency", SettingSource::kProp, "persist.sys.spk.cryst.hz", "11500", "slider:2000:20000:500:0"},
+    {"Cryst Amount", SettingSource::kProp, "persist.sys.spk.cryst.amount", "4.0", "slider:0:4:0.1:1"},
+    {"Cryst Mix", SettingSource::kProp, "persist.sys.spk.cryst.mix", "0.95", "slider:0:1:0.05:2"},
+    {"Cryst Frequency", SettingSource::kProp, "persist.sys.spk.cryst.hz", "9000", "slider:2000:20000:500:0"},
     {"Cryst Limit", SettingSource::kProp, "persist.sys.spk.cryst.limit", "0.30", "slider:0:1:0.05:2"},
-    {"Cryst Pre-gain", SettingSource::kProp, "persist.sys.spk.cryst.pregain_db", "0", "slider:-24:6:1:0"},
+    {"Cryst Pre-gain", SettingSource::kProp, "persist.sys.spk.cryst.pregain_db", "-8", "slider:-24:6:1:0"},
     {"Cryst Post-gain", SettingSource::kProp, "persist.sys.spk.cryst.postgain_db", "0", "slider:-12:12:1:0"},
     // GammaEQ Bass Limiter (persist.sys.spk.lbp*)
     {"Bass Limiter", SettingSource::kProp, "persist.sys.spk.lbp", "0", "0:Off,1:On"},
-    {"Bass Threshold", SettingSource::kProp, "persist.sys.spk.lbp.thr", "0.69", "slider:0:2.5:0.05:2"},
+    {"Bass Threshold", SettingSource::kProp, "persist.sys.spk.lbp.thr", "0.85", "slider:0:2.5:0.05:2"},
     {"Bass Attack", SettingSource::kProp, "persist.sys.spk.lbp.atk", "4", "slider:1:50:1:0"},
-    {"Bass Release", SettingSource::kProp, "persist.sys.spk.lbp.rel", "110", "slider:10:500:10:0"},
-    {"Bass Frequency", SettingSource::kProp, "persist.sys.spk.lbp.fc", "160", "slider:20:400:5:0"},
+    {"Bass Release", SettingSource::kProp, "persist.sys.spk.lbp.rel", "60", "slider:10:500:10:0"},
+    {"Bass Frequency", SettingSource::kProp, "persist.sys.spk.lbp.fc", "120", "slider:20:400:5:0"},
     // GammaEQ Mid Protector (persist.sys.spk.mp*)
     {"Mid Protector", SettingSource::kProp, "persist.sys.spk.mp", "0", "0:Off,1:On"},
-    {"Mid High-Pass", SettingSource::kProp, "persist.sys.spk.mp.hpf", "220", "slider:20:1000:10:0"},
-    {"Mid Low-Pass", SettingSource::kProp, "persist.sys.spk.mp.lpf", "5800", "slider:2000:16000:100:0"},
-    {"Mid Threshold", SettingSource::kProp, "persist.sys.spk.mp.thr", "0.92", "slider:0:1:0.01:2"},
-    {"Mid Attack", SettingSource::kProp, "persist.sys.spk.mp.atk", "2", "slider:1:50:1:0"},
-    {"Mid Release", SettingSource::kProp, "persist.sys.spk.mp.rel", "120", "slider:10:500:10:0"},
-    // GammaEQ Stereo Widener (persist.sys.spk.wide*)
+    {"Mid High-Pass", SettingSource::kProp, "persist.sys.spk.mp.hpf", "200", "slider:20:1000:10:0"},
+    {"Mid Low-Pass", SettingSource::kProp, "persist.sys.spk.mp.lpf", "6000", "slider:2000:16000:100:0"},
+    {"Mid Threshold", SettingSource::kProp, "persist.sys.spk.mp.thr", "0.90", "slider:0:1:0.01:2"},
+    {"Mid Attack", SettingSource::kProp, "persist.sys.spk.mp.atk", "3", "slider:1:50:1:0"},
+    {"Mid Release", SettingSource::kProp, "persist.sys.spk.mp.rel", "80", "slider:10:500:10:0"},
+    // GammaEQ Stereo Widener (persist.sys.spk.wide*). Its Pre-gain is a plain factor, not dB: 0 is silence.
     {"Stereo Widener", SettingSource::kProp, "persist.sys.spk.wide", "0", "0:Off,1:On"},
     {"Widener Amount", SettingSource::kProp, "persist.sys.spk.wide.amount", "1.0", "slider:0:2:0.05:2"},
     {"Widener Mix", SettingSource::kProp, "persist.sys.spk.wide.mix", "0.35", "slider:0:1:0.05:2"},
-    {"Widener Pre-gain", SettingSource::kProp, "persist.sys.spk.wide.pre", "0", "slider:-12:12:1:0"},
-    {"Widener Limit", SettingSource::kProp, "persist.sys.spk.wide.limit", "0.5", "slider:0:1:0.05:2"},
-    {"Widener High-Pass", SettingSource::kProp, "persist.sys.spk.wide.hpf", "500", "slider:500:16000:250:0"},
+    {"Widener Pre-gain", SettingSource::kProp, "persist.sys.spk.wide.pre", "1.00", "slider:0.1:2:0.05:2"},
+    {"Widener Limit", SettingSource::kProp, "persist.sys.spk.wide.limit", "1.00", "slider:0:1:0.05:2"},
+    {"Widener High-Pass", SettingSource::kProp, "persist.sys.spk.wide.hpf", "2500", "slider:500:16000:250:0"},
     {"Widener Centre", SettingSource::kProp, "persist.sys.spk.wide.fc", "2000", "slider:500:16000:250:0"},
     // GammaEQ Parametric EQ bands (persist.sys.spk.peq*/peq2* biquad b0/b1/b2)
     {"Parametric EQ 1", SettingSource::kProp, "persist.sys.spk.peq", "0", "0:Off,1:On"},
