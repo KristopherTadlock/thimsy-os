@@ -584,10 +584,19 @@ static void bind_texture(int unit, GLuint tex, GLint filter) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 }
 
-/* (Re)makes a texture and framebuffer of w x h in internal format fmt. 0 when it is not complete. */
+static void drain_errors(void) {
+    int i;
+    for (i = 0; i < 16 && glGetError() != GL_NO_ERROR; i++) {
+    }
+}
+
+/* (Re)makes a texture and framebuffer of w x h in internal format fmt. 0 when it is not complete: the
+ * frame is then drawn without it, so the refusal's error is not left for the shader pass to find, and
+ * the size is kept negated, so a size the GPU has no memory for is not asked for again every frame. */
 static int make_target(GLuint* tex, GLuint* fbo, int* cur_w, int* cur_h, int w, int h, GLenum internal, GLenum format,
                   GLenum type) {
     if (*tex && *cur_w == w && *cur_h == h) return 1;
+    if (*cur_w == -w && *cur_h == -h) return 0;
     if (*tex == 0) glGenTextures(1, tex);
     if (*fbo == 0) glGenFramebuffers(1, fbo);
     glActiveTexture(GL_TEXTURE0);
@@ -601,7 +610,9 @@ static int make_target(GLuint* tex, GLuint* fbo, int* cur_w, int* cur_h, int w, 
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, *tex, 0);
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
-        *cur_w = *cur_h = 0;
+        drain_errors();
+        *cur_w = -w;
+        *cur_h = -h;
         return 0;
     }
     *cur_w = w;
@@ -613,12 +624,6 @@ static void set_mat3(GLint loc, const pg_affine* a) {
     float m[9];
     ts_grid_mat3(a, m);
     glUniformMatrix3fv(loc, 1, GL_FALSE, m);
-}
-
-static void drain_errors(void) {
-    int i;
-    for (i = 0; i < 16 && glGetError() != GL_NO_ERROR; i++) {
-    }
 }
 
 /* ---- Pass A and its readback ------------------------------------------------------------------ */

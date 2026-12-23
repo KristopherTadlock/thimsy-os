@@ -63,6 +63,24 @@ void sgr_caps_query(scp_caps* caps) {
     caps->max_texture_size = max_tex > 0 ? (int)max_tex : 2048;
 }
 
+/* ---- Errors ----------------------------------------------------------------------------------- */
+
+/* Reads away what glGetError still holds, for the paths that have dealt with it: left there, it would
+ * convict the next frame, or whatever else runs in this context. A lost context reports errors for
+ * ever, so the loop ends. Never on the path of a frame that drew. */
+static void sgr_drain_errors_(void) {
+    int i;
+    for (i = 0; i < 16 && glGetError() != GL_NO_ERROR; i++) {
+    }
+}
+
+/* The end of a frame: the one check it makes. */
+static sgr_run_result sgr_result_(void) {
+    if (glGetError() == GL_NO_ERROR) return SGR_RUN_OK;
+    sgr_drain_errors_();
+    return SGR_RUN_GL_ERROR;
+}
+
 /* ---- Formats ---------------------------------------------------------------------------------- */
 
 typedef struct {
@@ -652,6 +670,7 @@ sgr_chain* sgr_chain_create(const sgr_input* in, const scp_caps* caps, const cha
     c->copy_tex = glGetUniformLocation(c->copy_prog, "uTex");
     c->copy_mul = glGetUniformLocation(c->copy_prog, "uMul");
     c->copy_pos = glGetAttribLocation(c->copy_prog, "aPosition");
+    if (m->lut_count > 0) sgr_drain_errors_(); /* the check below is of the textures alone */
     for (i = 0; i < m->lut_count; i++) {
         const sb_lut* l = &m->luts[i];
         if (in->luts == NULL || in->luts[i] == NULL) {
@@ -670,6 +689,13 @@ sgr_chain* sgr_chain_create(const sgr_input* in, const scp_caps* caps, const cha
     glBindTexture(GL_TEXTURE_2D, 0);
     /* Make the compile finish here, on the compile thread's context, not at the first frame. */
     glFinish();
+    if (m->lut_count > 0 && glGetError() != GL_NO_ERROR) {
+        /* No memory for them, most likely: the shader would draw with black in their place. */
+        sgr_drain_errors_();
+        snprintf(err, err_len, "the GPU refused the preset's textures");
+        sgr_chain_destroy(c);
+        return NULL;
+    }
     *status = GS_STATUS_OK;
     return c;
 }
@@ -712,6 +738,9 @@ static int sgr_alloc_tex_(sgr_chain* c, GLuint tex, GLuint fbo, int w, int h, sb
             *got = fmt;
             return 1;
         }
+        /* The refusal's own error (no memory, say) is answered here: by the fallback, or by the caller's
+         * SGR_RUN_GL_ERROR. Left pending, it would fail the frame the fallback draws. */
+        sgr_drain_errors_();
         if (fmt == SB_FMT_RGBA8 || is_int) return 0;
         if (pass >= 0) {
             char what[96];
@@ -1194,7 +1223,7 @@ sgr_run_result sgr_chain_run(sgr_chain* c, const sgr_frame* f) {
         sgr_copy_(c, r.original_tex, scp_affine_mul(r.original_xform, viewport_to_original), f->target_fbo, f->target_w,
                   f->target_h, f->final_to_logical, 0, SGR_TEST_OVERLAY_MUL);
         glUseProgram(0);
-        return glGetError() == GL_NO_ERROR ? SGR_RUN_OK : SGR_RUN_GL_ERROR;
+        return sgr_result_();
     }
 
     /* The last pass draws straight into the final target only when it is viewport:1 on both axes: a
@@ -1232,5 +1261,5 @@ sgr_run_result sgr_chain_run(sgr_chain* c, const sgr_frame* f) {
     }
 
     glUseProgram(0);
-    return glGetError() == GL_NO_ERROR ? SGR_RUN_OK : SGR_RUN_GL_ERROR;
+    return sgr_result_();
 }

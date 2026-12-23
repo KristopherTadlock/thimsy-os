@@ -69,10 +69,10 @@ typedef struct {
 typedef struct sgr_chain sgr_chain;
 
 /* Plans the bundle for caps (scp_plan_load), compiles and links every pass at its variant and uploads
- * the LUTs. NULL on failure with *status (GS_STATUS_UNSUPPORTED: no variant for this context;
- * GS_STATUS_COMPILE_FAIL: the driver refused a stage or the link, an unbound uniform, a missing
- * source) and the reason in err. debug_dir, when not NULL, receives each stage's final source
- * (persist.gammaos.shader.debug). */
+ * the LUTs. NULL on failure with *status (GS_STATUS_UNSUPPORTED: no variant for this context, or a LUT
+ * larger than it takes; GS_STATUS_COMPILE_FAIL: the driver refused a stage, the link or the LUTs, an
+ * unbound uniform, a missing source) and the reason in err. debug_dir, when not NULL, receives each
+ * stage's final source (persist.gammaos.shader.debug). */
 sgr_chain* sgr_chain_create(const sgr_input* in, const scp_caps* caps, const char* debug_dir, gs_status* status,
                             char* err, size_t err_len);
 
@@ -144,7 +144,9 @@ typedef enum { SGR_RUN_OK = 0, SGR_RUN_BUDGET, SGR_RUN_GL_ERROR } sgr_run_result
 
 /* Runs every pass. Sets the blend, depth, stencil, scissor, cull and dither state it needs and leaves
  * it so; the caller saves and restores what its context needs (libthimsy-plane's gl_state on path
- * S2). */
+ * S2). A GL error that is pending when it is called counts as the frame's: a caller in someone else's
+ * context reads those first. After SGR_RUN_GL_ERROR part of the frame may have run, history and
+ * feedback included: the caller lets the chain go or resets it, and does not run the frame again. */
 sgr_run_result sgr_chain_run(sgr_chain* c, const sgr_frame* f);
 
 /* The bytes the last sizing took (the budget's measure), for a passes:N status. */

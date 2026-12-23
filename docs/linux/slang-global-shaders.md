@@ -417,6 +417,7 @@ The bind table records the vec2 form, so the runner sets two components.
 | More than 64 LUTs | `parse_fail`, as `GFX_MAX_TEXTURES` 64 (`video_shader_parse.h`:34) |
 | `OriginalHistory` deeper than 32 | `parse_fail`. RetroArch allows 128 (`GFX_MAX_FRAME_HISTORY`, `video_shader_parse.h`:42); 32 keeps the ring inside the memory budget, and no preset in the corpus is known to go deeper *(unverified; the corpus compile, 12.2, lists any that do)* |
 | More than 2048 inputs (`bind` lines) over all passes, a shader file or a manifest over 1 MB, or a bundle over 64 MB | `compile_fail`, naming which. They are the runner's own limits (`ShadeBundle.h`'s `SB_MAX_BINDS`, `SB_MAX_SOURCE_BYTES` and `SB_MAX_BUNDLE_BYTES`), so shaderc never publishes a bundle the runner then refuses. shaderc names every declared member of both stages, used or not, so presets of dozens of passes with hundreds of parameters can go over *(unverified; the corpus compile, 12.2, lists any that do)* |
+| A LUT wider or higher than the GPU's largest texture | the runner refuses the preset as `unsupported`, naming the LUT and both sizes; it would read black with no word of why |
 | A chain bigger than the device's memory budget | the runner refuses it with `passes:<n>` (7.6) |
 
 These limits replace the format-1 limits (32 passes, 128 parameters, 16 LUTs, history 16; `SHADE:include/thimsy/shade_core.h`:215-218).

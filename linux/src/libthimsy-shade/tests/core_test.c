@@ -952,6 +952,20 @@ static void test_chain_plan(void) {
         c = caps_of(3, 0, 1, 1, 0, 0);
         CHECK(scp_plan_load(&mi.sb, &c, &load) && !load.passes[0].filter_linear, "integer targets are never linear");
     }
+    {
+        /* A texture the GPU cannot take would read black and say nothing: the preset is refused. */
+        static ts_manifest ml;
+        const char* text = "thimsy-bundle 2\ntarget surface\ntarget-from default\nneeds es100\ngeometry quad01\n"
+                           "preamble bare\npass 0 p scale=viewport:1,viewport:1 filter=linear wrap=edge mipmap=0 "
+                           "format=rgba8 variants=es100\nlut Bezel lut0.rgba 4096 2160 linear edge 0\n";
+        CHECK(ts_manifest_parse(text, strlen(text), &ml, err, sizeof(err)), "lut manifest: %s", err);
+        c = caps_of(3, 2, 1, 1, 1, 1);
+        CHECK(scp_plan_load(&ml.sb, &c, &load), "a texture as wide as the GPU's limit loads (%s)", load.reason);
+        c.max_texture_size = 4095;
+        CHECK(!scp_plan_load(&ml.sb, &c, &load) && load.status == GS_STATUS_UNSUPPORTED &&
+                  strcmp(load.reason, "texture Bezel is 4096x2160, this GPU takes 4095") == 0,
+              "one texel wider is unsupported (%s)", load.reason);
+    }
     c = caps_of(3, 0, 1, 1, 0, 1);
     CHECK(!scp_format_filterable(SB_FMT_RGBA32F, &c) && scp_format_filterable(SB_FMT_RGBA16F, &c) &&
               !scp_format_filterable(SB_FMT_RGBA8UI, &c),
