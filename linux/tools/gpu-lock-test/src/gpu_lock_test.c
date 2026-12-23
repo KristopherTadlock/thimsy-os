@@ -68,10 +68,13 @@ static const char kVertex[] =
     "}\n";
 
 /* A loop of uSteps steps whose exit test reads a uniform (uStop is always -1 and v stays in
- * [0, 1)), so the compiler can neither unroll nor drop it, and it always runs uSteps times. */
+ * [0, 1)), so the compiler can neither unroll nor drop it, and it always runs uSteps times. The
+ * integers are highp: ES 3's fragment default is mediump, which may be 16 bits, where 2^31 - 1 is
+ * no longer 2^31 - 1. */
 static const char kFragment[] =
     "#version 300 es\n"
     "precision highp float;\n"
+    "precision highp int;\n"
     "uniform int uSteps;\n"
     "uniform float uStop;\n"
     "uniform float uSeed;\n"

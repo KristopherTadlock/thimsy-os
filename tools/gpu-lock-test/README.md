@@ -21,8 +21,10 @@ draw. A fence signals when its job ends for any reason, so an "endless" draw see
 milliseconds had its job ended early (by the driver, or a fault), not run to its end. `stall` logs,
 when its fence wait returns, whether its draw wrote the centre pixel. Every draw writes its own tag
 in blue, so a pixel an earlier draw left is never counted as this draw's. On the RG Cube (test 47)
-`hang` and `stall` draws ended within milliseconds and the Quick Menu opened normally over them;
-run `probe` to see where a draw stops.
+`hang` and `stall` draws ended within milliseconds and the Quick Menu opened normally over them.
+That app left the shader's integers at `mediump`, which a driver may make 16 bits wide, so its loop
+may never have been longer than 32767 steps. The result says nothing about the driver: measure again
+with a build whose shader has `precision highp int;` (`probe` says where a draw stops).
 
 While it can still draw it shows the mode, the frame counter, the last per-draw time, N, and the
 context count and losses. It logs under the tag `GpuLockTest` (the mode, the tuned N, the per-draw

@@ -22,7 +22,8 @@ import javax.microedition.khronos.opengles.GL10;
  *
  * One fragment shader serves every mode: a loop of uIters steps whose exit test (a < uExit) reads
  * a uniform, so the compiler can neither unroll nor drop it. uExit is always -1 and a stays in
- * [0, 1) (or NaN), so the exit is never taken: the loop runs uIters times.
+ * [0, 1) (or NaN), so the exit is never taken: the loop runs uIters times. The integers are highp:
+ * ES 3's fragment default is mediump, which may be 16 bits, where 2^31 - 1 is no longer 2^31 - 1.
  *
  * Whether the GPU really runs a draw to its end is measured, not assumed: HANG logs when the GPU
  * finished each draw (a fence per draw), STALL reads back a pixel to see whether its draw wrote,
@@ -77,6 +78,7 @@ final class GpuRenderer implements GLSurfaceView.Renderer {
     private static final String FRAGMENT =
             "#version 300 es\n"
             + "precision highp float;\n"
+            + "precision highp int;\n"
             + "uniform int uIters;\n"
             + "uniform float uExit;\n"
             + "uniform float uSeed;\n"
