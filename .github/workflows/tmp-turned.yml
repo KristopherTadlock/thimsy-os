@@ -47,8 +47,6 @@ jobs:
       - name: thimsy-session
         if: always()
         run: make -C linux/src/thimsy-session -j4 check
-  vkms:
-    uses: ./.github/workflows/turned-vkms.yml
   sdl:
     runs-on: ubuntu-24.04
     timeout-minutes: 150
