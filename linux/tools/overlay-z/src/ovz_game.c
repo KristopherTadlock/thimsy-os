@@ -103,6 +103,7 @@ static int64_t menu_zpos = -1;
 static uint64_t menu_commits, menu_errors, menu_ebusy, convert_failures;
 static uint64_t menu_solo_commits; /* the hook thread's stand-in: the menu alone, the game silent */
 static pthread_mutex_t menu_lock = PTHREAD_MUTEX_INITIALIZER;
+static int menu_asked; /* --inject-menu was given (inject_ms goes to 0 when the driver refuses) */
 static double start_ms;
 
 /* S2 and S6 */
@@ -636,12 +637,14 @@ static int parse(int argc, char** argv) {
             NEED();
             opt.baseline = v;
         } else if (!strcmp(a, "--check")) {
+            const ovz_check* c;
             NEED();
-            if (!ovz_check_find(v)) {
+            c = ovz_check_find(v);
+            if (!c) {
                 fprintf(stderr, "ovz-game: no check %s\n", v);
                 return -1;
             }
-            opt.check = v;
+            opt.check = c->id;
         } else if (!strcmp(a, "--device")) {
             NEED();
             opt.device = v;
@@ -702,6 +705,7 @@ static int open_input(void) {
 static int setup_menu(void) {
     int i;
     if (opt.inject_ms <= 0) return 0;
+    menu_asked = 1;
     if (!opt.menu_plane) {
         opt.menu_plane = ovz_overlay_plane(&K, DRM_FORMAT_ARGB8888, 1, primary_id);
     }
@@ -752,8 +756,11 @@ static int setup_buffers(char* err, size_t err_len) {
     return 0;
 }
 
-static void summarise(void) {
+/* Prints and saves the run. 0, or 1 when it fails against the baseline, cannot be compared or
+ * cannot be saved. */
+static int summarise(void) {
     ovz_summary s;
+    int rc = 0;
     double elapsed = (ovz_now_ms() - start_ms) / 1000.0;
     ovz_summary_clear(&s);
     s.frames = (double)frames;
@@ -779,7 +786,7 @@ static void summarise(void) {
            s.frames, elapsed, s.fps, s.missed, (unsigned long long)flips.late, s.ebusy, s.errors, s.foreign);
     printf("flip interval: mean %.3f ms, spread %.3f ms, 95th %.3f ms, max %.3f ms\n", s.mean_ms, s.stddev_ms,
            s.p95_ms, s.max_ms);
-    if (opt.inject_ms > 0 || menu_commits) {
+    if (menu_asked) {
         printf("menu: %llu commits; converted flips refused %llu; set-plane or take-down EBUSY %llu, other errors "
                "%llu; ASYNC dropped on %llu flips while shown\n",
                (unsigned long long)menu_commits, (unsigned long long)convert_failures, (unsigned long long)menu_ebusy,
@@ -798,6 +805,37 @@ static void summarise(void) {
         printf("key to flip event of the white frame: %.0f presses, median %.2f ms\n", s.latency_count,
                s.latency_median_ms);
     }
+    /* The baseline before the save: both may name one file. */
+    if (opt.baseline) {
+        FILE* f = fopen(opt.baseline, "r");
+        char text[4096];
+        ovz_summary base;
+        char why[1024];
+        size_t got;
+        rc = 1;
+        if (!f) {
+            printf("result: no baseline (%s: %s)\n", opt.baseline, strerror(errno));
+        } else {
+            got = fread(text, 1, sizeof(text) - 1, f);
+            text[got] = 0;
+            fclose(f);
+            if (ovz_summary_parse(text, &base) < 0) {
+                printf("result: %s is not a saved run\n", opt.baseline);
+            } else {
+                int ok = !strcmp(opt.check, "S2") ? ovz_compare_s2(&base, &s, why, sizeof(why))
+                                                  : ovz_compare_z2(&base, &s, why, sizeof(why));
+                printf("%s\n", why);
+                if (menu_asked && !menu_commits) {
+                    printf("fail: the menu was never shown\n");
+                    ok = 0;
+                }
+                if (ok) rc = 0;
+                printf("result: %s\n", ok ? "PASS" : "FAIL");
+            }
+        }
+    } else {
+        printf("result: recorded; compare with a run without the menu or the hook (--save, then --baseline)\n");
+    }
     if (opt.save) {
         FILE* f = fopen(opt.save, "w");
         if (f) {
@@ -806,32 +844,10 @@ static void summarise(void) {
             printf("saved: %s\n", opt.save);
         } else {
             fprintf(stderr, "ovz-game: %s: %s\n", opt.save, strerror(errno));
+            rc = 1;
         }
     }
-    if (opt.baseline) {
-        FILE* f = fopen(opt.baseline, "r");
-        char text[4096];
-        size_t got = 0;
-        ovz_summary base;
-        char why[1024];
-        int ok;
-        if (!f) {
-            printf("result: no baseline (%s: %s)\n", opt.baseline, strerror(errno));
-            return;
-        }
-        got = fread(text, 1, sizeof(text) - 1, f);
-        text[got] = 0;
-        fclose(f);
-        if (ovz_summary_parse(text, &base) < 0) {
-            printf("result: %s is not a saved run\n", opt.baseline);
-            return;
-        }
-        ok = !strcmp(opt.check, "S2") ? ovz_compare_s2(&base, &s, why, sizeof(why))
-                                      : ovz_compare_z2(&base, &s, why, sizeof(why));
-        printf("%s\nresult: %s\n", why, ok ? "PASS" : "FAIL");
-    } else {
-        printf("result: recorded; compare with a run without the menu or the hook (--save, then --baseline)\n");
-    }
+    return rc;
 }
 
 int main(int argc, char** argv) {
@@ -964,9 +980,9 @@ int main(int argc, char** argv) {
     g_stop = 1;
     if (have_thread) pthread_join(menu_thread, NULL);
     wait_idle();
-    summarise();
+    rc = summarise();
     ovz_kms_restore(&K);
     if (opt.gl) ovz_egl_close(&E);
     ovz_kms_close(&K);
-    return 0;
+    return rc;
 }
