@@ -29,6 +29,7 @@ files on 2026-12-22. Take a newer upstream as a three-way merge against it, or t
   of no length is its last colour.
 - A comment ends at `-->`; a style text ending in spaces is not read past its end; a `viewBox` may
   start with a space; a gradient's plain `href` works like `xlink:href`.
-- The rasterizer passes over the rows a shape does not reach. The pixels are the same.
+- The rasterizer passes over the rows a shape does not reach, and resets only the memory pages the last
+  shape used. The pixels are the same.
 
 The cases are in `../test/unit/NanoSvg_test.cpp`.
