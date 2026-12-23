@@ -5,10 +5,15 @@
 
 #include "NanoSyncthingRules.h"
 
+#include <sys/stat.h>
+#include <unistd.h>
+
 #include <string>
 #include <vector>
 
 #include <gtest/gtest.h>
+
+#include "nano_test_fs.h"
 
 using namespace android;
 using namespace android::nanost;
@@ -55,6 +60,37 @@ TEST(NanoSyncthingRules, OnlyThisDevicesOwnAddressesKeepTheWebInterfaceOffTheNet
     EXPECT_TRUE(openToNetwork("[::]:8384"));
     EXPECT_TRUE(openToNetwork("192.168.1.5:8384"));
     EXPECT_TRUE(openToNetwork("localhost.example:8384"));
+}
+
+// Auto Accept Folders put them in the daemon's home, where the player cannot reach them.
+TEST(NanoSyncthingRules, FoldersAcceptedByThemselvesGoIntoTheSyncthingFolder) {
+    const std::string root = "/data/media/0/Syncthing";
+    EXPECT_EQ(R"({"path":"/data/media/0/Syncthing","ignorePerms":true})", sent(newFolderDefaults("~", false, root)));
+    EXPECT_EQ(R"({"path":"/data/media/0/Syncthing","ignorePerms":true})", sent(newFolderDefaults("", false, root)));
+    EXPECT_EQ("{}", sent(newFolderDefaults(root, true, root)));                             // set already
+    EXPECT_EQ("{}", sent(newFolderDefaults("/mnt/media_rw/1234-ABCD/Sync", true, root)));   // the player's choice
+    EXPECT_EQ("{}", sent(newFolderDefaults("~", false, "")));
+}
+
+TEST(NanoSyncthingRules, AnAcceptedFolderIsOpenedToTheGames) {
+    nanotest::TempDir t("stfolder");
+    const auto mode = [](const std::string& p) {
+        struct stat st = {};
+        return stat(p.c_str(), &st) == 0 ? (int)(st.st_mode & 0777) : -1;
+    };
+    const std::string own = t / "Saves", open = t / "Music", link = t / "Link";
+    ASSERT_EQ(0, mkdir(own.c_str(), 0700));
+    ASSERT_EQ(0, chmod(own.c_str(), 0700));
+    ASSERT_EQ(0, mkdir(open.c_str(), 0750));
+    ASSERT_EQ(0, chmod(open.c_str(), 0750));
+    ASSERT_EQ(0, symlink(own.c_str(), link.c_str()));
+    EXPECT_FALSE(openAcceptedFolder(link));   // never what a link names
+    EXPECT_EQ(0700, mode(own));
+    EXPECT_TRUE(openAcceptedFolder(own));
+    EXPECT_EQ(0775, mode(own));
+    EXPECT_FALSE(openAcceptedFolder(open));   // somebody's own bits
+    EXPECT_EQ(0750, mode(open));
+    EXPECT_FALSE(openAcceptedFolder(t / "gone"));
 }
 
 // Two devices offer a folder named Saves: the second gets its own directory.

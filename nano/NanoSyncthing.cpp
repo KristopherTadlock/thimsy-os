@@ -293,6 +293,11 @@ bool Client::fetchSnapshot(Snapshot& out, const std::function<bool()>& wanted) {
         s.gui.address = g->getString("address"); s.gui.user = g->getString("user");
         s.gui.passwordSet = !g->getString("password").empty(); s.gui.useTLS = g->getBool("useTLS");
     }
+    if (const njson::Value* d = cfg.find("defaults"); d && d->isObject())
+        if (const njson::Value* f = d->find("folder"); f && f->isObject()) {
+            s.defaultsRead = true;
+            s.newFolderPath = f->getString("path");
+        }
 
     for (const FolderCfg& f : s.folders) {
         if (stopped()) return false;
@@ -473,6 +478,10 @@ bool Client::patchOptions(const njson::Value& change, std::string& err) {
 
 bool Client::patchGui(const njson::Value& change, std::string& err) {
     return sendJson("PATCH", "/rest/config/gui", change, err);
+}
+
+bool Client::patchFolderDefaults(const njson::Value& change, std::string& err) {
+    return sendJson("PATCH", "/rest/config/defaults/folder", change, err);
 }
 
 bool Client::restart(std::string& err)  { return post("/rest/system/restart", err); }

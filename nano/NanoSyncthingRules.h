@@ -6,6 +6,8 @@
 // Header only and plain C++, for the unit tests.
 #pragma once
 
+#include <sys/stat.h>
+
 #include <algorithm>
 #include <cstddef>
 #include <string>
@@ -69,6 +71,28 @@ inline std::string freePath(const std::string& base, const std::vector<std::stri
     std::string path = base;
     for (int n = 2; taken(path); n++) path = base + " " + std::to_string(n);
     return path;
+}
+
+// What to change in the daemon's defaults for a new folder, so that the folders it accepts by itself
+// (Auto Accept Folders) go into root, Nano's own Syncthing folder. Its factory path is "~", its home,
+// which the player cannot reach. now: the path it has; usable: whether that is a place for folders at
+// all, so one chosen in the web interface stays. No permission bits, as in every folder made here:
+// cards have none. An empty object when there is nothing to change.
+inline njson::Value newFolderDefaults(const std::string& now, bool usable, const std::string& root) {
+    njson::Value change = njson::Value::makeObject();
+    if (root.empty() || now == root || usable) return change;
+    change.set("path") = njson::Value::makeString(root);
+    change.set("ignorePerms") = njson::Value::makeBool(true);
+    return change;
+}
+
+// The daemon makes a folder it accepts by itself for its own user only (0700), which hides it from the
+// games and apps it is for: it gets the bits of the folders beside it. One that others may enter
+// already is left as it is. Whether it was changed.
+inline bool openAcceptedFolder(const std::string& path) {
+    struct stat st;
+    if (lstat(path.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) || (st.st_mode & 077) != 0) return false;
+    return chmod(path.c_str(), (st.st_mode & 07777) | 0775) == 0;
 }
 
 // A folder's "devices" with one device added or taken out. The others keep all the daemon stores for
