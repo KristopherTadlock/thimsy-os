@@ -383,10 +383,12 @@ static bool fileExists(const std::string& p) {
 }
 
 // Renames from -> to, and the thumbnail beside it when there is one. The state first: a failure
-// leaves the thumbnail alone.
+// leaves the thumbnail alone. With none to move, a thumbnail left at the new place goes: it showed the
+// state that was replaced there.
 static bool moveState(const std::string& from, const std::string& to) {
     if (rename(from.c_str(), to.c_str()) != 0) return false;
-    if (fileExists(from + ".png")) rename((from + ".png").c_str(), (to + ".png").c_str());
+    const std::string png = from + ".png", toPng = to + ".png";
+    if (!fileExists(png) || rename(png.c_str(), toPng.c_str()) != 0) unlink(toPng.c_str());
     return true;
 }
 
@@ -494,7 +496,11 @@ std::string ldciImagePath(const std::string& ldciText, const std::vector<Disc>& 
         if (d.line.empty() || d.line[0] == '/') continue;
         const std::string tail = "/" + d.line;
         if (seen == d.corePath) return want.corePath;
-        if (seen.size() > tail.size() && seen.compare(seen.size() - tail.size(), tail.size(), tail) == 0)
+        // The same file under another name of its storage only: a disc index file that came along when the
+        // game was moved (internal storage to a card) names the old place, and a core that is given a path
+        // that is not its disc's starts on disc 1.
+        if (seen.size() > tail.size() && seen.compare(seen.size() - tail.size(), tail.size(), tail) == 0 &&
+            recordKey(seen) == recordKey(d.corePath))
             return seen.substr(0, seen.size() - tail.size()) + "/" + want.line;
     }
     return want.corePath;

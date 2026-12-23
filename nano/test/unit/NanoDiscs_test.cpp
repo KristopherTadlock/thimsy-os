@@ -767,3 +767,44 @@ TEST(Discs, PickerWindowFollowsTheSelection) {
                 EXPECT_TRUE(sel >= f && sel < f + std::min(n, vis)) << n << " " << vis << " " << sel;
             }
 }
+
+// ---- Cases from the review of this file (PR 160) ----
+
+// The disc index file lies beside the playlist (the shipped retroarch.cfg), so it comes along when the player
+// moves the game's folder to another storage, and still names the old place.
+TEST(Discs, AMovedGamesDiscIndexFileNamesItsNewPlace) {
+    const std::string lines = "G (Disc 1).chd\nG (Disc 2).chd\n";
+    const auto card = nanodiscs::parsePlaylist(lines, "/storage/1234-ABCD/ROMs/psx/G.m3u");
+    // From internal storage to the card, and from another card.
+    EXPECT_EQ(nanodiscs::ldciImagePath(nanodiscs::ldciText(0, "/storage/emulated/0/ROMs/psx/G (Disc 1).chd"), card, 1),
+              "/storage/1234-ABCD/ROMs/psx/G (Disc 2).chd");
+    EXPECT_EQ(nanodiscs::ldciImagePath(nanodiscs::ldciText(1, "/storage/5678-EF01/ROMs/psx/G (Disc 2).chd"), card, 1),
+              "/storage/1234-ABCD/ROMs/psx/G (Disc 2).chd");
+    // To another folder of the same storage.
+    const auto internal = nanodiscs::parsePlaylist(lines, "/sdcard/ROMs/psx/G/G.m3u");
+    EXPECT_EQ(nanodiscs::ldciImagePath(nanodiscs::ldciText(0, "/sdcard/ROMs/psx/G (Disc 1).chd"), internal, 1),
+              "/sdcard/ROMs/psx/G/G (Disc 2).chd");
+    // The same card under its other name is no move: that name stays.
+    EXPECT_EQ(nanodiscs::ldciImagePath(nanodiscs::ldciText(0, "/mnt/media_rw/1234-ABCD/ROMs/psx/G (Disc 1).chd"), card, 1),
+              "/mnt/media_rw/1234-ABCD/ROMs/psx/G (Disc 2).chd");
+}
+
+// RetroArch saves a state with no thumbnail once Savestate Thumbnails is off: the thumbnail of the older state
+// it replaces, or of one that is gone, must not be shown for it.
+TEST(Discs, AReplacedStatesThumbnailGoesWithIt) {
+    nanotest::TempDir dir("discs");
+    ASSERT_FALSE(dir.path().empty());
+    const std::string a = dir / "G.state.auto", stash = dir / "G.nano-disc1.state.auto";
+    const auto exists = [](const std::string& p) { struct stat st; return stat(p.c_str(), &st) == 0; };
+    ASSERT_TRUE(writeFile(stash, "old state"));
+    ASSERT_TRUE(writeFile(stash + ".png", "old picture"));
+    ASSERT_TRUE(writeFile(a, "new state"));
+    EXPECT_TRUE(nanodiscs::swapState(a, 0, 1).ok);   // on disc 1, disc 2 picked
+    EXPECT_EQ(readFile(stash), "new state");
+    EXPECT_FALSE(exists(stash + ".png"));
+    // Put back beside a thumbnail left without its state.
+    ASSERT_TRUE(writeFile(a + ".png", "left over"));
+    EXPECT_TRUE(nanodiscs::swapState(a, -1, 0).restored);
+    EXPECT_EQ(readFile(a), "new state");
+    EXPECT_FALSE(exists(a + ".png"));
+}
