@@ -1137,14 +1137,13 @@ class ShadeDriver {
  public:
     ShadeDriver(ShadeIo& io, ShadeConfig cfg) : io_(io), userDir_(cfg.userDir), launcher_(io, std::move(cfg)) {}
 
-    // Collects an ended compile, then acts on what changed since the last reading. true when what
-    // Nano shows (shown()) changed.
+    // Acts on what changed since the last reading, then on a compile that ended. In that order a
+    // preset picked in the tick that collects an end is looked up once: the other way round its
+    // compile started from the end, and the pick then had it compiled again when it failed. true
+    // when what Nano shows (shown()) changed.
     bool tick() {
         CompileEnd end;
-        if (launcher_.running() && io_.pollEnd(&end)) {
-            launcher_.ended(end);
-            ends_++;
-        }
+        const bool ended = launcher_.running() && io_.pollEnd(&end);
         const ShadeKeys now = readKeys(io_);
         const bool on = keysCustomOn(now);
         Moment m;
@@ -1156,6 +1155,10 @@ class ShadeDriver {
         }
         picked_ = false;
         if (act) launcher_.moment(m, on);
+        if (ended) {
+            launcher_.ended(end);
+            ends_++;
+        }
         last_ = now;
         have_ = true;
         ShadeShown s;

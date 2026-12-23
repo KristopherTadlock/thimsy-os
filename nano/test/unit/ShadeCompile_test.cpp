@@ -1414,6 +1414,57 @@ TEST(ShadeCompileDriver, APickThatChangesNoKeyStillWritesTheParametersAgain) {
     EXPECT_EQ(io.props[kBundleKey], "");
 }
 
+TEST(ShadeCompileDriver, APresetPickedAsACompileEndsIsCompiledOnce) {
+    FakeIo io;
+    customOn(io);
+    io.put(kPreset, "shaders = 1\n");
+    io.put(kOther, "shaders = 1\n");
+    ShadeDriver d(io, config());
+    d.tick();
+    ASSERT_EQ(io.spawned.size(), 1u);
+    cached(io, kKeyA);
+    io.put(kStatus, "ok\n");
+    io.ends.push_back(exited(0));
+    io.props[kPresetKey] = kOther;  // within the same half second
+    d.tick();
+    EXPECT_EQ(d.ends(), 1u);
+    EXPECT_EQ(io.props[kBundleKey], "");
+    ASSERT_EQ(io.spawned.size(), 2u);
+    EXPECT_EQ(io.spawned[1].preset, kOther);
+    // It fails: the user is told then, not after a second try.
+    io.put(kStatus, "parse_fail\nother.slangp:1: no passes\n");
+    io.ends.push_back(exited(1));
+    EXPECT_TRUE(d.tick());
+    EXPECT_EQ(io.spawned.size(), 2u);
+    EXPECT_EQ(d.shown().compile, "parse_fail");
+    EXPECT_FALSE(d.launcher().running());
+}
+
+TEST(ShadeCompileDriver, APickOrATargetWhileItCompilesIsInTheResult) {
+    FakeIo io;
+    customOn(io);
+    io.put(kPreset, "shaders = 1\n");
+    ShadeDriver d(io, config());
+    d.tick();
+    ASSERT_EQ(io.spawned.size(), 1u);
+    // shaderc wrote the parameter list, and the menu picks the same preset again, which removes it.
+    io.put(kMeta, "CURV|Curvature|0.5|0|1|0.05\n");
+    io.removeFile(kMeta);
+    d.picked();
+    d.tick();
+    EXPECT_FALSE(io.has(kMeta));
+    // Apply To is chosen as the compile ends: published with it, the list back, nothing compiled again.
+    cached(io, kKeyA);
+    io.put(kStatus, "ok\n");
+    io.ends.push_back(exited(0));
+    io.props[kMenuTargetKey] = "composition";
+    EXPECT_TRUE(d.tick());
+    EXPECT_EQ(io.spawned.size(), 1u);
+    EXPECT_EQ(io.props[kBundleKey], std::string("composition:") + kKeyA);
+    EXPECT_EQ(io.text(kMeta), "CURV|Curvature|0.5|0|1|0.05\n");
+    EXPECT_EQ(d.shown().compile, "ok");
+}
+
 TEST(ShadeCompileDriver, AFailureShowsTheFirstLineOfTheError) {
     FakeIo io;
     customOn(io);
