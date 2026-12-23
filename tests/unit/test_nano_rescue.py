@@ -237,7 +237,8 @@ class Programs(util.TestCase):
         waits; input, the blind timer and Close go on (and with no buffer at all)."""
         self.expect_passed(self.run_program("rescue_e2e"), "RescueE2E.ADisplayStuckInABufferCallStillTakesTheClose",
                            "RescueE2E.AHealthyDisplayGetsTheMenuFromTheRenderThread",
-                           "RescueE2E.NoBufferAtAllStillGoesBlind")
+                           "RescueE2E.NoBufferAtAllStillGoesBlind",
+                           "RescueE2E.ASurfaceFlingerStuckAsTheRescueStartsStillTakesTheClose")
 
     def test_suspend_timeouts_and_refusals(self):
         """A suspend with no answer is still resumed; a refused close kills nothing."""
@@ -454,7 +455,13 @@ class Wiring(util.TestCase):
         the loop that reads the controller and closes the app holds no layer of its own."""
         src = arrangement.new_file(self.patch, RESCUE)
         self.assertIn("class SfBackend : public nanorescuecore::SurfaceBackend", src)
-        self.assertIn("nanorescuecore::AsyncSurface surface(backend, backend.geometry(), [] {", src)
+        self.assertIn("nanorescuecore::AsyncSurface surface(backend, nanorescuecore::Geometry(), [&backend] {", src)
+        # The connection too, which a stuck SurfaceFlinger holds up: made on the render thread, once.
+        main = src[src.index("int main()"):]
+        self.assertEqual(main.count("backend."), 1)
+        self.assertLess(main.index("AsyncSurface surface("), main.index("backend.connect();"))
+        # SurfaceFlinger's death ends the process (its layer is gone for good), and init starts a new one.
+        self.assertIn("mClient->linkToComposerDeath(mDeath)", src)
         self.assertNotIn("public nanorescuecore::Surface {", src)
         loop = src[src.index("for (;;) {", src.index("int main()")):]
         self.assertNotIn("backend.", loop)

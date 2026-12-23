@@ -1500,3 +1500,48 @@ TEST(RescueE2E, TheDisplaysChangingOrTheScreenComingOnIsADisplayChange) {
         EXPECT_TRUE(rig.core.shown());
     }
 }
+
+TEST(RescueE2E, ASurfaceFlingerStuckAsTheRescueStartsStillTakesTheClose) {
+    // nano-rescue starts again while SurfaceFlinger is stuck: its render thread waits for the connection
+    // and there is no layer and no size yet. The loop opens the menu blind and takes its keys, and the
+    // menu is drawn once SurfaceFlinger answers.
+    FakeClock clock;
+    const std::string path = tempHb();
+    FakeOverlay overlay(clock, path);
+    FakeEnv env(path);
+    env.in.focus = romInRetroArch();
+    env.in.forced = true;
+    MovingBackend backend(720, 720);
+    backend.moveTo(720, 720, false);   // what the first look at the displays finds
+    std::atomic<bool> connected{false};
+    FakeActions actions;
+    nanoraster::BitmapText text;
+    nanorescuecore::AsyncSurface surface(backend, nanorescuecore::Geometry(), [&connected] {
+        while (!connected.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    });
+    nanorescuecore::Core core(clock, surface, env, actions, text, nullptr);
+    auto tick = [&] {
+        clock.advance(50);
+        core.tick();
+    };
+    env.in.qsSummon = 1;
+    env.in.showOverlay = true;
+    core.tick();
+    EXPECT_TRUE(core.shown());
+    for (int i = 0; i < 22; i++) tick();
+    EXPECT_TRUE(core.blind());
+    core.key(Key::A);
+    EXPECT_TRUE(core.menu().confirmOpen());
+    EXPECT_EQ(backend.posts.load(), 0u);
+    connected = true;   // before any ASSERT: the surface ends only once its thread runs
+    ASSERT_TRUE(eventually([&] {
+        tick();
+        return core.layout().screen.w == 720;
+    }));
+    ASSERT_TRUE(eventually([&] { return backend.shown.load() && backend.posts.load() >= 1; }));
+    EXPECT_TRUE(core.menu().confirmOpen());
+    core.key(Key::Right);
+    core.key(Key::A);
+    ASSERT_EQ(actions.terminated.size(), 1u);
+    EXPECT_EQ(actions.terminated[0], kRetroArch);
+}

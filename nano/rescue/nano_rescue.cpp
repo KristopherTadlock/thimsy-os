@@ -119,18 +119,28 @@ void setProp(const char* key, const char* value) {
 
 // ---- Surface --------------------------------------------------------------------------------------
 
+// SurfaceFlinger died: the layer and the connection are gone with it and the CPU Quick Menu could never
+// show again, so this process ends, as Nano's own does (NanoMenu::binderDied), and init starts it anew.
+class ComposerDeath : public IBinder::DeathRecipient {
+public:
+    void binderDied(const wp<IBinder>&) override {
+        ALOGW("SurfaceFlinger died: starting again");
+        _exit(1);
+    }
+};
+
 // The layer's SurfaceFlinger side. Every call here may block when the display is stuck, so only
-// AsyncSurface's render thread makes them (init, before the loop starts, aside).
+// AsyncSurface's render thread makes them, the connection and the first layer included.
 class SfBackend : public nanorescuecore::SurfaceBackend {
 public:
-    bool init() {
-        mClient = sp<SurfaceComposerClient>::make();
-        if (mClient->initCheck() != NO_ERROR) {
+    // The connection to SurfaceFlinger, waited for. The layer is set up at the first look (follow).
+    void connect() {
+        for (;;) {
+            mClient = sp<SurfaceComposerClient>::make();
+            if (mClient->initCheck() == NO_ERROR && mClient->linkToComposerDeath(mDeath) == NO_ERROR) return;
             ALOGE("surface: no SurfaceFlinger");
-            return false;
+            sleep(2);
         }
-        follow(false);
-        return mControl != nullptr;
     }
 
     nanorescuecore::Geometry geometry() const { return nanorescuecore::Geometry{mW, mH, mRot}; }
@@ -300,6 +310,7 @@ private:
         return true;
     }
 
+    const sp<ComposerDeath> mDeath = sp<ComposerDeath>::make();
     sp<SurfaceComposerClient> mClient;
     sp<SurfaceControl> mControl;
     sp<android::Surface> mSurface;
@@ -761,13 +772,14 @@ int main() {
     ALOGI("text: %zu font(s) for %s", text.faceCount(), lang.c_str());
 
     SfBackend backend;
-    while (!backend.init()) sleep(2);
     // The render thread runs SCHED_FIFO too, just below the loop: a busy system must not starve the
-    // picture, and the loop's input still comes first.
-    nanorescuecore::AsyncSurface surface(backend, backend.geometry(), [] {
+    // picture, and the loop's input still comes first. It connects to SurfaceFlinger itself, so one that
+    // is stuck or restarting as this process starts never keeps the loop from the controller.
+    nanorescuecore::AsyncSurface surface(backend, nanorescuecore::Geometry(), [&backend] {
         sched_param sp{};
         sp.sched_priority = 3;
         if (sched_setscheduler(0, SCHED_FIFO, &sp) != 0) ALOGW("render thread SCHED_FIFO: %s", strerror(errno));
+        backend.connect();
     });
 
     InputState inputState;

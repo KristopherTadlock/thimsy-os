@@ -87,7 +87,9 @@ public:
     static constexpr int64_t kIdlePollMs = 1000;
     static constexpr int64_t kShownFollowMs = 250;
 
-    // threadInit runs first on the render thread (the device raises its priority there).
+    // threadInit runs first on the render thread (the device raises its priority and connects to
+    // SurfaceFlinger there). A backend that has no size before that is given an empty g: the first look
+    // at the displays, right after threadInit, brings it.
     AsyncSurface(SurfaceBackend& backend, Geometry g, std::function<void()> threadInit = nullptr)
         : mBackend(backend), mGeometry(g) {
         mThread = std::thread([this, threadInit] {
@@ -162,6 +164,12 @@ public:
 private:
     void run() {
         bool shown = false;
+        bool sized;
+        {
+            std::lock_guard<std::mutex> lk(mMutex);
+            sized = mGeometry.w > 0 && mGeometry.h > 0;
+        }
+        if (!sized) follow(false);
         auto lastFollow = std::chrono::steady_clock::now();
         std::vector<nanoraster::Pixel> work;
         for (;;) {
