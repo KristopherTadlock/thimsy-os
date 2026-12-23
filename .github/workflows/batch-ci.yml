@@ -138,3 +138,12 @@ jobs:
           name: logs-v82
           path: /home/runner/report
           retention-days: 14
+      - if: failure()
+        run: bash ci/pack.sh tree
+      - if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: tree-v82
+          path: /home/runner/tree.tar.zst
+          compression-level: 0
+          retention-days: 3

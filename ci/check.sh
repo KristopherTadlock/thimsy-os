@@ -2,6 +2,8 @@
 # Every folder it makes is new (a fresh runner), so nothing is cleared.
 . ci/env.sh
 T=${1:?target} KIND=${2:?kind} O=/build/output-$1 bad=0
+# The core the tier is compiled for (BR2_GCC_TARGET_CPU): the weakest of its devices.
+CPU=$(sed -n 's/^BR2_GCC_TARGET_CPU="\(.*\)"$/\1/p' "$THIMSY_BUILD_DIR/output-$1/.config")
 fail() { echo "FAIL: $*"; bad=1; }
 say() { echo; echo "=== $*"; }
 # The container's paths, which the build's tools and wrappers carry.
@@ -86,7 +88,7 @@ CCB() {
 }
 CCB thimsy-sdl2 sdlprobe2.c -lSDL2; CCB thimsy-sdl3 sdlprobe3.c -lSDL3; CCB vulkan-loader vkprobe.c -lvulkan; CCB mesa3d eglprobe.c -lEGL -lGLESv2
 
-say "Started under qemu-user in the card's root (chroot), as a Cortex-A53, as user 1000"
+say "Started under qemu-user in the card's root (chroot), as a $CPU, as user 1000"
 sudo apt-get update -q >/dev/null; sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q qemu-user-static binfmt-support >/dev/null 2>&1
 head -3 /proc/sys/fs/binfmt_misc/qemu-aarch64
 for d in proc dev sys tmp storage run/thimsy; do sudo mkdir -p "$S/$d"; done
@@ -94,7 +96,7 @@ sudo chmod 1777 "$S/tmp" "$S/storage"; echo rk3566 | sudo tee "$S/run/thimsy/fam
 sudo mount -t proc proc "$S/proc"; sudo mount --bind /dev "$S/dev"
 trap 'sudo umount "$S/proc" "$S/dev" || true' EXIT
 sudo cp ci/inroot.sh "$S/usr/bin/inroot"
-inroot() { sudo --preserve-env=THIMSY_PANEL_ROTATION QEMU_CPU=cortex-a53 timeout "${LIMIT:-120}" chroot --userspec=1000:1000 "$S" /bin/sh /usr/bin/inroot "$@" </dev/null; }
+inroot() { sudo --preserve-env=THIMSY_PANEL_ROTATION QEMU_CPU="$CPU" timeout "${LIMIT:-120}" chroot --userspec=1000:1000 "$S" /bin/sh /usr/bin/inroot "$@" </dev/null; }
 # expect NAME PATTERN CODE command...: the output has PATTERN and the command exits with CODE ("any": not
 # by a signal, not by the time limit).
 expect() {
@@ -108,7 +110,7 @@ symbols() {
   local f out
   for f in "$@"; do
     out=$(inroot symbols "$f" 2>&1) || true
-    if printf '%s\n' "$out" | grep -E 'not found|undefined symbol|rror'; then fail "$f"; else echo "  $f: $(printf '%s\n' "$out" | grep -c '=>') libraries, every symbol found"; fi
+    if printf '%s\n' "$out" | grep -E 'not found|undefined symbol|rror|uncaught' || ! printf '%s\n' "$out" | grep -q '=>'; then fail "$f"; else echo "  $f: $(printf '%s\n' "$out" | grep -c '=>') libraries, every symbol found"; fi
   done
 }
 echo "--- every symbol bound (ldd -r)"
