@@ -18,11 +18,12 @@
 // Nano makes (compat/src/ndk_media_ffmpeg.cpp, compat/src/imagereader_linux.cpp) and the Linux
 // NanoAc3 (media/NanoAc3Ffmpeg.cpp), on small fixtures this test writes with the host FFmpeg's
 // encoders into a scratch folder: H.264 in MP4, AAC in M4A, FLAC, MP3, Opus in Ogg, and AC-3 (stereo
-// and 5.1). A case whose encoder or muxer the host FFmpeg lacks is skipped. Hardware decoding is
-// off (persist.thimsy.video.hwdec=off): hwdecode_test covers the policy, a device the rest.
+// and 5.1). A case whose encoder or muxer the host FFmpeg lacks is skipped, or fails with
+// THIMSY_NEED_FFMPEG=1 (as on GitHub; HE-AAC's stays a skip). Hardware decoding is off
+// (persist.thimsy.video.hwdec=off): hwdecode_test covers the policy, a device the rest.
 //
-// Built by mk.d/media.mk only when pkg-config finds FFmpeg 7 or later (libavcodec 61) on the host,
-// with NANO_MEDIA_FFMPEG defined. Written, not compiled yet (decision OA-36).
+// Built by mk.d/media.mk only when pkg-config finds FFmpeg 6.1 or later (libavcodec 60.31) on the
+// host, with NANO_MEDIA_FFMPEG defined.
 
 #include <fcntl.h>
 #include <math.h>
@@ -97,7 +98,8 @@ struct Muxer {
         }
     }
 
-    // The output file and one stream encoded with the first of the encoders this FFmpeg has.
+    // The output file and one stream encoded with the first of the encoders this FFmpeg has. Without an
+    // encoder or a muxer, `oc` stays null.
     bool open(const std::string& path, const std::vector<const char*>& encoders, const char* title) {
         const AVCodec* codec = nullptr;
         for (const char* e : encoders) {
@@ -140,11 +142,19 @@ enum AVSampleFormat sampleFormatFor(const char* name) {
     return AV_SAMPLE_FMT_FLTP;   // aac, ac3, libmp3lame, opus
 }
 
-// One second of a 440 Hz tone, written with the first encoder available (in profile when one is
-// given); false when there is none.
-bool writeTone(const std::string& path, const std::vector<const char*>& encoders, int rate, int channels,
-               const char* title = nullptr, int profile = AV_PROFILE_UNKNOWN) {
-    Muxer m;
+// What writeTone and writeVideo return. A missing encoder or muxer is a reason to skip
+// (compat_test::cannotEncode); any other failure fails the test.
+bool made(const Muxer& m, bool ok, const std::string& path) {
+    if (!m.oc) {
+        compat_test::cannotEncode(path);
+        return false;
+    }
+    if (!ok) ADD_FAILURE() << "cannot make " << path;
+    return ok;
+}
+
+bool encodeTone(Muxer& m, const std::string& path, const std::vector<const char*>& encoders, int rate, int channels,
+                const char* title, int profile) {
     if (!m.open(path, encoders, title)) return false;
     if (profile != AV_PROFILE_UNKNOWN) m.enc->profile = profile;
     m.enc->sample_fmt = sampleFormatFor(m.enc->codec->name);
@@ -186,9 +196,16 @@ bool writeTone(const std::string& path, const std::vector<const char*>& encoders
     return ok && m.finish();
 }
 
-// frames frames of a moving 64x48 gradient in H.264 (MP4), key frames every 5.
-bool writeVideo(const std::string& path, int frames) {
+// One second of a 440 Hz tone, written with the first encoder available (in profile when one is
+// given); false when there is none.
+bool writeTone(const std::string& path, const std::vector<const char*>& encoders, int rate, int channels,
+               const char* title = nullptr, int profile = AV_PROFILE_UNKNOWN) {
     Muxer m;
+    const bool ok = encodeTone(m, path, encoders, rate, channels, title, profile);
+    return made(m, ok, path);
+}
+
+bool encodeVideo(Muxer& m, const std::string& path, int frames) {
     if (!m.open(path, {"libx264", "libopenh264"}, nullptr)) return false;
     m.enc->width = 64;
     m.enc->height = 48;
@@ -218,6 +235,14 @@ bool writeVideo(const std::string& path, int frames) {
     }
     av_frame_free(&f);
     return ok && m.finish();
+}
+
+// frames frames of a moving 64x48 gradient in H.264 (MP4), key frames at least every 5; false when
+// there is no encoder.
+bool writeVideo(const std::string& path, int frames) {
+    Muxer m;
+    const bool ok = encodeVideo(m, path, frames);
+    return made(m, ok, path);
 }
 
 std::vector<uint8_t> readAll(const std::string& path) {
@@ -399,7 +424,8 @@ TEST_F(MediaTest, AacInAdts) {
 TEST_F(MediaTest, HeAacInAdts) {
     // HE-AAC in ADTS: the config names the 22.05 kHz core and leaves SBR implicit, so the decoder
     // gives 44.1 kHz (with the output rate taken as the core rate it would give 88.2 kHz).
-    // Needs libfdk_aac, which FFmpeg builds rarely have.
+    // Needs libfdk_aac, which FFmpeg builds rarely have (GitHub's has not), so this one may always skip.
+    if (!avcodec_find_encoder_by_name("libfdk_aac")) GTEST_SKIP();
     const std::string path = dir_ / "he.aac";
     if (!writeTone(path, {"libfdk_aac"}, 44100, 2, nullptr, AV_PROFILE_AAC_HE)) GTEST_SKIP();
     checkTone(path, "audio/mp4a-latm", 44100, 2);

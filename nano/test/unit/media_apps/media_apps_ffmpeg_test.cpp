@@ -29,9 +29,9 @@
 //   - NanoHls itself (nano/NanoHls.cpp over Linux's Http) feeding the extractor: an HLS list of
 //     MPEG-TS segments, and a Shoutcast MP3 station, from a loopback server.
 //
-// A case whose encoder or muxer the host FFmpeg lacks is skipped. Hardware decoding is off.
-// Built by media_apps.mk only when pkg-config finds FFmpeg 7 or later, with NANO_MEDIA_FFMPEG.
-// Written, not compiled yet (decision OA-36).
+// A case whose encoder or muxer the host FFmpeg lacks is skipped, or fails with THIMSY_NEED_FFMPEG=1
+// (as on GitHub). Hardware decoding is off. Built by media_apps.mk only when pkg-config finds FFmpeg
+// 6.1 or later, with NANO_MEDIA_FFMPEG.
 
 #include <fcntl.h>
 #include <math.h>
@@ -131,9 +131,11 @@ bool writeTone(const std::string& path, const Tone& t) {
         codec = avcodec_find_encoder_by_name(e);
         if (codec) break;
     }
-    if (!codec) return false;
     AVFormatContext* oc = nullptr;
-    if (avformat_alloc_output_context2(&oc, nullptr, t.format, path.c_str()) < 0 || !oc) return false;
+    if (!codec || avformat_alloc_output_context2(&oc, nullptr, t.format, path.c_str()) < 0 || !oc) {
+        compat_test::cannotEncode(path);
+        return false;
+    }
     for (const auto& kv : t.tags) av_dict_set(&oc->metadata, kv.first.c_str(), kv.second.c_str(), 0);
     AVStream* st = avformat_new_stream(oc, nullptr);
     AVCodecContext* enc = avcodec_alloc_context3(codec);
@@ -214,9 +216,11 @@ bool writeTone(const std::string& path, const Tone& t) {
 // Any later error fails the test.
 bool writeVideo(const std::string& path, int frames) {
     const AVCodec* codec = avcodec_find_encoder_by_name("libx264");
-    if (!codec) return false;
     AVFormatContext* oc = nullptr;
-    if (avformat_alloc_output_context2(&oc, nullptr, nullptr, path.c_str()) < 0 || !oc) return false;
+    if (!codec || avformat_alloc_output_context2(&oc, nullptr, nullptr, path.c_str()) < 0 || !oc) {
+        compat_test::cannotEncode(path);
+        return false;
+    }
     AVStream* st = avformat_new_stream(oc, nullptr);
     AVCodecContext* enc = avcodec_alloc_context3(codec);
     AVFrame* f = av_frame_alloc();
@@ -456,7 +460,8 @@ TEST_F(MediaAppsTest, FileFormatTagsAndCover) {
     EXPECT_STREQ(s, "2/3");
     EXPECT_TRUE(AMediaFormat_getString(file, "date", &s));
     EXPECT_STREQ(s, "2004-05-06");
-    if (AMediaFormat_getString(file, "compilation", &s)) EXPECT_STREQ(s, "1");   // TCMP: not every FFmpeg maps it
+    EXPECT_TRUE(AMediaFormat_getString(file, "compilation", &s));
+    EXPECT_STREQ(s, "1");
     void* art = nullptr;
     size_t artSize = 0;
     ASSERT_TRUE(AMediaFormat_getBuffer(file, "albumart", &art, &artSize));
@@ -559,9 +564,8 @@ TEST_F(MediaAppsTest, VideoSeekKeepsTheKeyFrame) {
     ASSERT_GE(tr, 0);
     ASSERT_EQ(AMediaExtractor_selectTrack(ex, (size_t)tr), AMEDIA_OK);
     ASSERT_EQ(AMediaExtractor_seekTo(ex, 1100000, kPreviousSync), AMEDIA_OK);
-    const int64_t t = AMediaExtractor_getSampleTime(ex);   // the key frame at 1.0 s, not 1.08
-    EXPECT_GE(t, 1000000 - 1000);
-    EXPECT_LE(t, 1000000 + 1000);
+    // The key frame at 1.0 s, not the picture at 1.08.
+    EXPECT_NEAR((double)AMediaExtractor_getSampleTime(ex), 1e6, 1000);
     AMediaExtractor_delete(ex);
 }
 

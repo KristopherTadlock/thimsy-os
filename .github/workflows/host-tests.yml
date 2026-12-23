@@ -100,6 +100,7 @@ jobs:
         env:
           MAKEFLAGS: -k
           THIMSY_NEED_USERNS: 1   # the network shares' mount test fails, not skips, without them
+          THIMSY_NEED_FFMPEG: 1   # the media tests fail, not skip, without FFmpeg 6.1 or an encoder they need
         run: tests/run.sh cxx
 
       # thimsy-padd as a program, on input devices the runner's kernel makes (uinput, uhid): the players'

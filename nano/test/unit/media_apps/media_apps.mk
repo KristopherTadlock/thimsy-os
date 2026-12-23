@@ -22,11 +22,12 @@
 #   hlsfetch_test          NanoHls over Linux's Http (libcurl) against a loopback server
 #                          (libcurl4-openssl-dev, nano/test/host/DEPS.md)
 #   media_apps_ffmpeg_test the back end's tags, cover, audio seek and streaming sources, and
-#                          NanoHls feeding it; built only when pkg-config finds FFmpeg 7 or later
-#                          (libavcodec 61) with libswresample and libswscale, as mk.d/media.mk's
+#                          NanoHls feeding it; built only when pkg-config finds FFmpeg 6.1 or later
+#                          (libavcodec 60.31) with libswresample and libswscale, as mk.d/media.mk's
 #                          media_test (NANO_MEDIA_FFMPEG defined, hardware decoding off)
 #
-# Output under MA_O. Written, not run yet (decision OA-36).
+# With THIMSY_NEED_FFMPEG=1 (as on GitHub) check fails when media_apps_ffmpeg_test is left out.
+# Output under MA_O.
 
 MA_MK := $(abspath $(lastword $(MAKEFILE_LIST)))
 MA_DIR := $(patsubst %/,%,$(dir $(MA_MK)))
@@ -57,7 +58,7 @@ MA_PLAT_SRCS_hlsfetch_test := Http.cpp
 MA_LIBS_hlsfetch_test := -lcurl
 
 MA_MEDIA_PKGS := libavformat libavcodec libavutil libswresample libswscale
-MA_HAVE_FFMPEG := $(shell pkg-config --exists 'libavcodec >= 61' $(MA_MEDIA_PKGS) 2>/dev/null && echo yes)
+MA_HAVE_FFMPEG := $(shell pkg-config --exists 'libavcodec >= 60.31' $(MA_MEDIA_PKGS) 2>/dev/null && echo yes)
 ifeq ($(MA_HAVE_FFMPEG),yes)
 MA_TESTS += media_apps_ffmpeg_test
 MA_NANO_SRCS_media_apps_ffmpeg_test := NanoHls.cpp compat/src/ndk_media_ffmpeg.cpp compat/src/imagereader_linux.cpp
@@ -67,7 +68,8 @@ MA_PLAT_SRCS_media_apps_ffmpeg_test := Http.cpp media/MediaSink.cpp media/MediaM
 MA_DEFS_media_apps_ffmpeg_test := -DNANO_MEDIA_FFMPEG $(shell pkg-config --cflags $(MA_MEDIA_PKGS))
 MA_LIBS_media_apps_ffmpeg_test := $(shell pkg-config --libs $(MA_MEDIA_PKGS)) -lcurl
 else
-$(info nano media-apps: media_apps_ffmpeg_test left out (no FFmpeg 7 development files: pkg-config $(MA_MEDIA_PKGS)))
+MA_LEFT_OUT := media_apps_ffmpeg_test
+$(info nano media-apps: media_apps_ffmpeg_test left out (no FFmpeg 6.1 development files: pkg-config $(MA_MEDIA_PKGS)))
 endif
 
 .PHONY: check check-media-apps media-apps-clean
@@ -93,18 +95,25 @@ $(MA_O)/bin/$(1): $(MA_O)/$(1)/test.o $(MA_NANO_SRCS_$(1):%.cpp=$(MA_O)/$(1)/nan
 endef
 $(foreach t,$(MA_TESTS),$(eval $(call MA_TEST_RULE,$(t))))
 
+# Runs every test program; fails if one fails or runs another number of tests than its source has, or
+# if one that is needed was left out.
 check-media-apps: compat-guard $(MA_TESTS:%=$(MA_O)/bin/%)
-	@mkdir -p $(MA_O)/log $(MA_O)/tmp; total=0; failed=0; bad=""; \
+	@mkdir -p $(MA_O)/log $(MA_O)/tmp; total=0; failed=0; skipped=0; bad=""; \
+	if [ "$${THIMSY_NEED_FFMPEG:-}" = 1 ]; then for t in $(MA_LEFT_OUT); do \
+		echo "$$t: left out, but THIMSY_NEED_FFMPEG=1" >&2; bad="$$bad $$t"; done; fi; \
 	for t in $(MA_TESTS); do \
 		echo "== $$t"; \
 		if TMPDIR=$(MA_O)/tmp $(COMPAT_TEST_ENV) $(COMPAT_TEST_RUN) $(MA_O)/bin/$$t >$(MA_O)/log/$$t.log 2>&1; then ok=1; else ok=0; fi; \
 		cat $(MA_O)/log/$$t.log; \
 		line=$$(grep -E '^[0-9]+ tests, [0-9]+ failed$$' $(MA_O)/log/$$t.log | tail -n 1); \
 		n=$$(echo "$$line" | awk '{print $$1}'); m=$$(echo "$$line" | awk '{print $$3}'); \
-		total=$$((total + $${n:-0})); failed=$$((failed + $${m:-0})); \
-		if [ $$ok = 0 ] || [ -z "$$line" ]; then bad="$$bad $$t"; fi; \
+		s=$$(sed -n 's/^\[  SKIPPED \] \([0-9][0-9]*\) tests\{0,1\}, listed below:$$/\1/p' $(MA_O)/log/$$t.log | tail -n 1); \
+		total=$$((total + $${n:-0})); failed=$$((failed + $${m:-0})); skipped=$$((skipped + $${s:-0})); \
+		want=$$(grep -cE '^TEST(_F)?\(' $(MA_DIR)/$$t.cpp); \
+		if [ $$ok = 0 ] || [ -z "$$line" ]; then bad="$$bad $$t"; \
+		elif [ "$$n" != "$$want" ]; then echo "$$t: ran $$n of the $$want tests in its source" >&2; bad="$$bad $$t"; fi; \
 	done; \
-	echo "nano media-apps: $$total tests, $$failed failed"; \
+	echo "nano media-apps: $$total tests, $$failed failed, $$skipped skipped"; \
 	if [ -n "$$bad" ]; then echo "nano media-apps: FAILED:$$bad" >&2; exit 1; fi
 
 media-apps-clean:

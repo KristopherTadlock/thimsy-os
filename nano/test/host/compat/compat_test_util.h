@@ -103,6 +103,14 @@ inline std::string readFile(const std::string& path) {
     return out;
 }
 
+// A fixture that this host's FFmpeg has no encoder or muxer for. The test skips itself; with
+// THIMSY_NEED_FFMPEG=1 (as on GitHub, where they are installed) it fails instead.
+inline void cannotEncode(const std::string& path) {
+    const char* need = getenv("THIMSY_NEED_FFMPEG");
+    if (need && strcmp(need, "1") == 0)
+        ADD_FAILURE() << "THIMSY_NEED_FFMPEG=1, and this FFmpeg has no encoder or muxer for " << path;
+}
+
 // Polls cond every millisecond for up to timeoutMs.
 template <class Cond>
 bool eventually(Cond cond, int timeoutMs = 3000) {
