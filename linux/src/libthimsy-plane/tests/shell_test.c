@@ -101,6 +101,8 @@
  *                   owns, by the plane, by the copy, and with images smaller than the mode; both of its
  *                   numbers of the card go to the new lease
  *   retarget_turn_legacy  RetroArch's legacy calls, turned by the plane
+ *   retarget_turn_self  an OpenGL ES window that Thimsy's SDL turns with its own plane: its flip names the
+ *                   framebuffer alone, which no longer lights the plane; its whole state again does
  *
  * The turn the hook owns (DECISIONS.md CU-TURN-1; shell/turn_kms.c), on an ARC-D in small (a 480x640 panel,
  * a primary that turns nothing, Cluster0 that turns AFBC). The program is a Vulkan driver's display: it
@@ -4943,6 +4945,79 @@ static void scenario_retarget_turn_legacy(void) {
     no_violations();
 }
 
+/* Thimsy's SDL with its own plane: the whole state (THIMSY_PlaneLight, THIMSY_PlaneRelight), or a flip, which
+ * names the framebuffer alone (THIMSY_PlaneFlip). */
+static int self_commit(vk_game* v, int i, int whole) {
+    drmModeAtomicReqPtr req = drmModeAtomicAlloc();
+    const uint64_t rect[8] = {0, 0, (uint64_t)v->g.w << 16, (uint64_t)v->g.h << 16, 0, 0, v->mode.hdisplay,
+                              v->mode.vdisplay};
+    int k, r;
+    drmModeAtomicAddProperty(req, CLUSTER0, PROP_FB_ID, v->g.fbs[i & 1]);
+    if (whole) {
+        drmModeAtomicAddProperty(req, 70, FK_PROP_CRTC_ID, CRTC);
+        drmModeAtomicAddProperty(req, CRTC, FK_PROP_MODE_ID, v->mode_blob);
+        drmModeAtomicAddProperty(req, CRTC, FK_PROP_ACTIVE, 1);
+        drmModeAtomicAddProperty(req, CLUSTER0, PROP_CRTC_ID, CRTC);
+        for (k = 0; k < 8; k++) drmModeAtomicAddProperty(req, CLUSTER0, PROP_SRC_X + (uint32_t)k, rect[k]);
+        drmModeAtomicAddProperty(req, CLUSTER0, ROT_CLUSTER0, DRM_MODE_ROTATE_90);
+        drmModeAtomicAddProperty(req, ESMART0, PROP_FB_ID, 0);
+        drmModeAtomicAddProperty(req, ESMART0, PROP_CRTC_ID, 0);
+    }
+    r = drmModeAtomicCommit(v->g.fd, req, whole ? DRM_MODE_ATOMIC_ALLOW_MODESET : DRM_MODE_ATOMIC_NONBLOCK | EVENT,
+                            whole ? NULL : UD);
+    drmModeAtomicFree(req);
+    return r;
+}
+
+/* The session put SDL's plane off and upright while the program was parked (kms::uprightPlanes), as the hook
+ * cannot know: SDL is told its flip was refused, and the whole state it then sends is shown on the new lease. */
+static void scenario_retarget_turn_self(void) {
+    stage_lease st;
+    pthread_t t;
+    vk_game v;
+    drmModeConnectorPtr c;
+    int old_lease, fd, r;
+    setenv("THIMSY_PANEL_ROTATION", "90", 1);
+    unsetenv("THIMSY_OVERLAY_SOCK");
+    dev_arc_turns();
+    fk_check_viewport(1);
+    old_lease = retarget_leases(&st);
+    fd = open("/dev/dri/card0", O_RDWR | O_CLOEXEC);
+    memset(&v, 0, sizeof(v));
+    v.g.fd = fd;
+    drmSetClientCap(fd, DRM_CLIENT_CAP_UNIVERSAL_PLANES, 1);
+    drmSetClientCap(fd, DRM_CLIENT_CAP_ATOMIC, 1);
+    CHECK(thimsy_plane_turn_fd(fd, THIMSY_TURN_SELF) == 0, "SDL turns it itself");
+    c = drmModeGetConnector(fd, 70);
+    CHECK(c != NULL && c->count_modes >= 1 && c->modes[0].hdisplay == 480, "and sees the panel as it is");
+    if (c == NULL || c->count_modes < 1) return;
+    v.mode = c->modes[0];
+    drmModeFreeConnector(c);
+    drmModeCreatePropertyBlob(fd, &v.mode, sizeof(v.mode), &v.mode_blob);
+    vk_images(&v, 640, 480, FK_AFBC_MOD);
+    CHECK(self_commit(&v, 0, 1) == 0 && self_commit(&v, 1, 0) == 0 && vk_on(&v, CLUSTER0, DRM_MODE_ROTATE_90),
+          "shown on its first lease:\n%s", fk_log());
+    lease_lost(old_lease);
+    fk_set_plane_prop(CLUSTER0, "rotation", DRM_MODE_ROTATE_0);
+    pthread_create(&t, NULL, stage_lease_serve, &st);
+    r = self_commit(&v, 0, 0);
+    pthread_join(t, NULL);
+    CHECK(r < 0 && strcmp(st.got, "lease") == 0 && same_file(fd, st.lease_fd),
+          "on the new lease, and SDL is told that the flip showed nothing (%d, '%s'):\n%s", r, st.got, fk_log());
+    CHECK(fk_plane_fb(ESMART0) == 0, "never sideways on the primary:\n%s", fk_log());
+    fk_log_clear();
+    r = self_commit(&v, 0, 1);
+    CHECK(r == 0 && lease_turned(&v), "its whole state again lights the plane (%d):\n%s", r, fk_log());
+    CHECK(self_commit(&v, 1, 0) == 0 && self_commit(&v, 0, 0) == 0 && lease_turned(&v) &&
+              fk_log_count("refused") == 0 && fk_log_count("revoked") == 0,
+          "and its flips work as before:\n%s", fk_log());
+    close(fd);
+    close(old_lease);
+    close(st.lease_fd);
+    close(st.listen_fd);
+    no_violations();
+}
+
 /* An atomic program nothing turns (a Vulkan game on a landscape panel): its commits need the cap on the new
  * lease, twice, each time with its framebuffers by the ids it got on the first. */
 static void scenario_retarget_atomic(void) {
@@ -5074,6 +5149,7 @@ static const scenario kScenarios[] = {
     {"retarget_turn_fd_copy", scenario_retarget_turn_fd_copy},
     {"retarget_turn_fd_small", scenario_retarget_turn_fd_small},
     {"retarget_turn_legacy", scenario_retarget_turn_legacy},
+    {"retarget_turn_self", scenario_retarget_turn_self},
     {"retarget_atomic", scenario_retarget_atomic},
 };
 

@@ -722,5 +722,5 @@ What GitHub Actions showed is in DECISIONS.md CU-TURN-10. vkms has no AFBC, no V
 - [ ] 8. Screen Orientation from the Quick Menu in all four positions over a Vulkan program, RetroArch and an SDL OpenGL ES program: the picture follows at once.
 - [ ] 9. Touch in each of the four positions: a tap in each corner lands there.
 - [ ] 10. **Z7:** a PortMaster port with an SDL2 of its own and one on Thimsy's: both upright, neither turned twice; the first one's log says `turned copy`.
-- [ ] 11. Sleep and wake, and Keep Running in Background, in a Vulkan program and in RetroArch: the picture comes back upright. Nano's home is upright and filled while the program is kept, and twice in a row.
+- [ ] 11. Sleep and wake, and Keep Running in Background, in a Vulkan program, in an SDL OpenGL ES program (Flycast or PPSSPP on the ARC-D, which Cluster0 turns) and in RetroArch: the picture comes back upright. Nano's home is upright and filled while the program is kept, and twice in a row.
 - [ ] 12. End a Vulkan program with `kill -9` over ssh, from a launch and from a switch to another game: the next picture (Nano's home, the next game) is upright. `session.log` names the plane that was left turned, if one was.

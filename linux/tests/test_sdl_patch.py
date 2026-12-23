@@ -17,8 +17,8 @@
   keyboard bridge (the keys Nano reads, CU-KEYBOARD);
 - features/sdl.fragment puts Thimsy's SDL in every tier, and nothing selects Buildroot's SDL2.
 
-Only the pure core file is compiled here (its plane rules, against the plane hook's fixture), and
-nothing reaches SDL's upstream sources: the series were checked against the release tags with git
+Only the pure core and plane files are compiled here (the plane rules, against the plane hook's fixture; a
+parked window's plane, against a kernel's plane rule), and nothing reaches SDL's upstream sources: the series were checked against the release tags with git
 apply and GNU patch when written (CU-SDL-PATCH-9).
 """
 from __future__ import annotations
@@ -104,6 +104,154 @@ def new_file(name: str, rel: str) -> str:
             assert len(f["hunks"]) == 1
             return "\n".join(b[1:] for b in f["hunks"][0][4]) + "\n"
     raise AssertionError("%s adds no %s" % (name, rel))
+
+
+# A plane and its CRTC as the kernel keeps them. Plane 50 (the one that turns), its primary 51, CRTC 40,
+# connector 70; a property's id is its object's times 100 plus its place in kNames.
+RELIGHT_C = r"""
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "SDL_kmsdrm_thimsy_plane.h"
+
+static const char *const kNames[] = {"FB_ID", "CRTC_ID", "SRC_X", "SRC_Y", "SRC_W", "SRC_H", "CRTC_X", "CRTC_Y",
+                                     "CRTC_W", "CRTC_H", "rotation", "MODE_ID", "ACTIVE"};
+#define N 13
+enum { FB, CRTC, SRC_W = 4, SRC_H, CRTC_W = 8, CRTC_H, ROT, MODE, ACTIVE };
+
+typedef struct { int n; uint32_t obj[32], prop[32]; uint64_t value[32]; } req_t;
+static uint64_t state[100][N];
+static int commits, revoked;
+
+static int cap(int fd, uint64_t c, uint64_t v) { (void)fd; (void)c; (void)v; return 0; }
+static drmModeObjectPropertiesPtr get_props(int fd, uint32_t obj, uint32_t type)
+{
+    drmModeObjectPropertiesPtr p = calloc(1, sizeof(*p));
+    int i;
+    (void)fd;
+    (void)type;
+    p->count_props = N;
+    p->props = calloc(N, sizeof(*p->props));
+    p->prop_values = calloc(N, sizeof(*p->prop_values));
+    for (i = 0; i < N; i++) {
+        p->props[i] = obj * 100 + (uint32_t)i;
+        p->prop_values[i] = state[obj][i];
+    }
+    return p;
+}
+static void free_props(drmModeObjectPropertiesPtr p) { free(p->props); free(p->prop_values); free(p); }
+static drmModePropertyPtr get_prop(int fd, uint32_t id)
+{
+    drmModePropertyPtr p = calloc(1, sizeof(*p));
+    (void)fd;
+    p->prop_id = id;
+    strcpy(p->name, kNames[id % 100]);
+    return p;
+}
+static void free_prop(drmModePropertyPtr p) { free(p); }
+static int make_blob(int fd, const void *data, size_t size, uint32_t *id)
+{ (void)fd; (void)data; (void)size; *id = 9; return 0; }
+static int drop_blob(int fd, uint32_t id) { (void)fd; (void)id; return 0; }
+static drmModeAtomicReqPtr req_new(void) { return (drmModeAtomicReqPtr)calloc(1, sizeof(req_t)); }
+static void req_free(drmModeAtomicReqPtr r) { free(r); }
+static int req_add(drmModeAtomicReqPtr req, uint32_t obj, uint32_t prop, uint64_t value)
+{
+    req_t *r = (req_t *)req;
+    r->obj[r->n] = obj;
+    r->prop[r->n] = prop % 100;
+    r->value[r->n] = value;
+    return ++r->n;
+}
+static int commit(int fd, drmModeAtomicReqPtr req, uint32_t flags, void *ud)
+{
+    uint64_t next[100][N];
+    const req_t *r = (const req_t *)req;
+    int i;
+    (void)fd;
+    (void)ud;
+    commits++;
+    if (revoked) {
+        return -ENOENT;
+    }
+    memcpy(next, state, sizeof(next));
+    for (i = 0; i < r->n; i++) {
+        next[r->obj[i]][r->prop[i]] = r->value[i];
+    }
+    if ((next[50][FB] == 0) != (next[50][CRTC] == 0) || (next[51][FB] == 0) != (next[51][CRTC] == 0)) {
+        return -EINVAL;
+    }
+    if (!(flags & DRM_MODE_ATOMIC_TEST_ONLY)) {
+        memcpy(state, next, sizeof(state));
+    }
+    return 0;
+}
+static int shown(uint32_t fb)
+{
+    return state[50][FB] == fb && state[50][CRTC] == 40 && state[50][SRC_W] == (uint64_t)640 << 16 &&
+           state[50][SRC_H] == (uint64_t)480 << 16 && state[50][CRTC_W] == 480 && state[50][CRTC_H] == 640 &&
+           state[50][ROT] == DRM_MODE_ROTATE_90 && state[51][FB] == 0 && state[51][CRTC] == 0 &&
+           state[40][MODE] == 9 && state[40][ACTIVE] == 1 && state[70][CRTC] == 40;
+}
+/* The plane off and upright, Nano's picture on the primary. */
+static void park(void)
+{
+    state[50][FB] = state[50][CRTC] = 0;
+    state[50][ROT] = DRM_MODE_ROTATE_0;
+    state[51][FB] = 7;
+    state[51][CRTC] = 40;
+}
+
+static int failures;
+#define CHECK(c) do { if (!(c)) { printf("line %d: %s\n", __LINE__, #c); failures++; } } while (0)
+
+int main(void)
+{
+    THIMSY_DrmFns d;
+    THIMSY_Plane pl;
+    drmModeModeInfo mode;
+    memset(&d, 0, sizeof(d));
+    d.SetClientCap = cap;
+    d.ObjectGetProperties = get_props;
+    d.FreeObjectProperties = free_props;
+    d.GetProperty = get_prop;
+    d.FreeProperty = free_prop;
+    d.CreatePropertyBlob = make_blob;
+    d.DestroyPropertyBlob = drop_blob;
+    d.AtomicAlloc = req_new;
+    d.AtomicFree = req_free;
+    d.AtomicAddProperty = req_add;
+    d.AtomicCommit = commit;
+    memset(&pl, 0, sizeof(pl));
+    pl.plane_id = 50;
+    pl.primary_id = 51;
+    pl.crtc_id = 40;
+    pl.connector_id = 70;
+    pl.rotation_bit = DRM_MODE_ROTATE_90;
+    memset(&mode, 0, sizeof(mode));
+    mode.hdisplay = 480;
+    mode.vdisplay = 640;
+
+    CHECK(THIMSY_PlaneRelight(&d, 3, &pl, &mode, 1, 640, 480) == -EINVAL && commits == 0); /* never lit */
+    CHECK(THIMSY_PlaneLight(&d, 3, &pl, &mode, 1, 640, 480) == 0 && shown(1));
+    commits = 0;
+    CHECK(THIMSY_PlaneFlip(&d, 3, &pl, 2, NULL) == 0 && shown(2) && commits == 1);
+
+    park();
+    revoked = 1; /* the lease went and the new one is not there yet */
+    CHECK(THIMSY_PlaneFlip(&d, 3, &pl, 1, NULL) == -ENOENT);
+    CHECK(THIMSY_PlaneRelight(&d, 3, &pl, &mode, 1, 640, 480) == -ENOENT && pl.lit && !pl.failed);
+    revoked = 0;
+    CHECK(THIMSY_PlaneFlip(&d, 3, &pl, 1, NULL) == -EINVAL); /* the framebuffer alone lights nothing */
+    CHECK(THIMSY_PlaneRelight(&d, 3, &pl, &mode, 1, 640, 480) == 0 && shown(1));
+    commits = 0;
+    CHECK(THIMSY_PlaneFlip(&d, 3, &pl, 2, NULL) == 0 && shown(2) && commits == 1);
+
+    THIMSY_PlaneOff(&d, 3, &pl);
+    CHECK(state[50][FB] == 0 && state[50][CRTC] == 0 && state[50][ROT] == DRM_MODE_ROTATE_0 && !pl.lit);
+    return failures != 0;
+}
+"""
 
 
 class SeriesTest(unittest.TestCase):
@@ -244,6 +392,35 @@ class GlueTest(unittest.TestCase):
             off = plane[plane.index("void THIMSY_PlaneOff("):]
             self.assertIn("d->AtomicAddProperty(req, pl->plane_id, pl->rotation, DRM_MODE_ROTATE_0);",
                           off[:off.index("\n}\n")], name)
+
+    def test_a_refused_flip_sends_the_whole_state_again(self):
+        # Keep Running (CU-TURN-11): the plane went off while the program was parked.
+        for name in SERIES:
+            glue = self.glue(name)
+            swap = glue[glue.index("int KMSDRM_Thimsy_SwapWindow("):]
+            swap = swap[:swap.index("\n}\n")]
+            self.assertRegex(swap, r"THIMSY_PlaneFlip\([^;]*;\s+if \(ret == 0\) \{\s+windata->waiting_for_flip = "
+                                   r"THIMSY_TRUE;\s+\} else if \(ret == -EBUSY \|\|\s+THIMSY_PlaneRelight\(", name)
+
+    @unittest.skipIf(sys.platform == "win32" or shutil.which("cc") is None, "no C compiler")
+    def test_a_parked_windows_plane_is_lit_again(self):
+        """The plane file, compiled, against a kernel that refuses a framebuffer on a plane with no CRTC."""
+        flags = subprocess.run(["pkg-config", "--cflags", "libdrm"], capture_output=True, text=True) \
+            if shutil.which("pkg-config") else None
+        if flags is None or flags.returncode != 0:
+            self.skipTest("no libdrm headers")
+        with tempfile.TemporaryDirectory() as tmp:
+            files = ["SDL_kmsdrm_thimsy_core.h", "SDL_kmsdrm_thimsy_core.c", "SDL_kmsdrm_thimsy_plane.h",
+                     "SDL_kmsdrm_thimsy_plane.c"]
+            for f in files:
+                (Path(tmp) / f).write_text(new_file("sdl3", KMS + f), encoding="utf-8")
+            (Path(tmp) / "relight.c").write_text(RELIGHT_C, encoding="utf-8")
+            exe = Path(tmp) / "relight"
+            subprocess.run(["cc", "-DSDL_THIMSY", "-Wall", "-Wextra", "-Werror", *flags.stdout.split(), "-o", str(exe)] +
+                           [str(Path(tmp) / f) for f in files if f.endswith(".c")] + [str(Path(tmp) / "relight.c"), "-lm"],
+                           check=True)
+            r = subprocess.run([str(exe)], capture_output=True, text=True)
+            self.assertEqual((r.returncode, r.stdout), (0, ""))
 
     @unittest.skipIf(sys.platform == "win32" or shutil.which("cc") is None, "no C compiler")
     def test_plane_rules_are_the_hooks(self):

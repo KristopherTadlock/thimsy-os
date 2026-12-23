@@ -1062,7 +1062,7 @@ diff --git a/src/video/kmsdrm/SDL_kmsdrm_thimsy_plane.h b/src/video/kmsdrm/SDL_k
 new file mode 100644
 --- /dev/null
 +++ b/src/video/kmsdrm/SDL_kmsdrm_thimsy_plane.h
-@@ -0,0 +1,101 @@
+@@ -0,0 +1,108 @@
 +/*
 +  Thimsy OS changes to Simple DirectMedia Layer
 +  Copyright (C) 2026 Thimsy OS contributors
@@ -1159,6 +1159,13 @@ new file mode 100644
 +   waiting_for_flip, as its legacy flips pass). */
 +int THIMSY_PlaneFlip(const THIMSY_DrmFns *d, int fd, THIMSY_Plane *pl, uint32_t fb_id, void *user_data);
 +
++/* A later frame whose flip was refused: the first frame's whole state again, in one blocking commit.
++   While Keep Running parked the program the plane was put off and upright for Nano, and a flip names only
++   the framebuffer (Thimsy OS docs/linux/DECISIONS.md CU-TURN-11). 0 when fb_id is shown, with no event to
++   wait for; an error leaves the plane as it was, so the next frame tries again. */
++int THIMSY_PlaneRelight(const THIMSY_DrmFns *d, int fd, THIMSY_Plane *pl, const drmModeModeInfo *mode,
++                        uint32_t fb_id, int src_w, int src_h);
++
 +/* Takes the plane off the CRTC with a blocking commit, its rotation back at none, and frees the mode
 +   blob, before SDL puts the CRTC's old framebuffer back with its legacy set-CRTC. */
 +void THIMSY_PlaneOff(const THIMSY_DrmFns *d, int fd, THIMSY_Plane *pl);
@@ -1168,7 +1175,7 @@ diff --git a/src/video/kmsdrm/SDL_kmsdrm_thimsy_plane.c b/src/video/kmsdrm/SDL_k
 new file mode 100644
 --- /dev/null
 +++ b/src/video/kmsdrm/SDL_kmsdrm_thimsy_plane.c
-@@ -0,0 +1,365 @@
+@@ -0,0 +1,391 @@
 +/*
 +  Thimsy OS changes to Simple DirectMedia Layer
 +  Copyright (C) 2026 Thimsy OS contributors
@@ -1442,6 +1449,30 @@ new file mode 100644
 +           (!pl->primary_id || (pl->primary_fb && pl->primary_crtc));
 +}
 +
++/* The window's whole state: the CRTC lit in its mode, the picture turned over all of it, the primary off. */
++static void add_state(const THIMSY_DrmFns *d, drmModeAtomicReqPtr req, const THIMSY_Plane *pl,
++                      const drmModeModeInfo *mode, uint32_t fb_id, int src_w, int src_h)
++{
++    d->AtomicAddProperty(req, pl->connector_id, pl->conn_crtc, pl->crtc_id);
++    d->AtomicAddProperty(req, pl->crtc_id, pl->crtc_mode, pl->mode_blob);
++    d->AtomicAddProperty(req, pl->crtc_id, pl->crtc_active, 1);
++    d->AtomicAddProperty(req, pl->plane_id, pl->fb, fb_id);
++    d->AtomicAddProperty(req, pl->plane_id, pl->crtc, pl->crtc_id);
++    d->AtomicAddProperty(req, pl->plane_id, pl->src_x, 0);
++    d->AtomicAddProperty(req, pl->plane_id, pl->src_y, 0);
++    d->AtomicAddProperty(req, pl->plane_id, pl->src_w, (uint64_t)src_w << 16);
++    d->AtomicAddProperty(req, pl->plane_id, pl->src_h, (uint64_t)src_h << 16);
++    d->AtomicAddProperty(req, pl->plane_id, pl->crtc_x, 0);
++    d->AtomicAddProperty(req, pl->plane_id, pl->crtc_y, 0);
++    d->AtomicAddProperty(req, pl->plane_id, pl->crtc_w, mode->hdisplay);
++    d->AtomicAddProperty(req, pl->plane_id, pl->crtc_h, mode->vdisplay);
++    d->AtomicAddProperty(req, pl->plane_id, pl->rotation, pl->rotation_bit);
++    if (pl->primary_id) {
++        d->AtomicAddProperty(req, pl->primary_id, pl->primary_fb, 0);
++        d->AtomicAddProperty(req, pl->primary_id, pl->primary_crtc, 0);
++    }
++}
++
 +int THIMSY_PlaneLight(const THIMSY_DrmFns *d, int fd, THIMSY_Plane *pl, const drmModeModeInfo *mode,
 +                      uint32_t fb_id, int src_w, int src_h)
 +{
@@ -1464,24 +1495,7 @@ new file mode 100644
 +        pl->failed = 1;
 +        return -ENOMEM;
 +    }
-+    d->AtomicAddProperty(req, pl->connector_id, pl->conn_crtc, pl->crtc_id);
-+    d->AtomicAddProperty(req, pl->crtc_id, pl->crtc_mode, pl->mode_blob);
-+    d->AtomicAddProperty(req, pl->crtc_id, pl->crtc_active, 1);
-+    d->AtomicAddProperty(req, pl->plane_id, pl->fb, fb_id);
-+    d->AtomicAddProperty(req, pl->plane_id, pl->crtc, pl->crtc_id);
-+    d->AtomicAddProperty(req, pl->plane_id, pl->src_x, 0);
-+    d->AtomicAddProperty(req, pl->plane_id, pl->src_y, 0);
-+    d->AtomicAddProperty(req, pl->plane_id, pl->src_w, (uint64_t)src_w << 16);
-+    d->AtomicAddProperty(req, pl->plane_id, pl->src_h, (uint64_t)src_h << 16);
-+    d->AtomicAddProperty(req, pl->plane_id, pl->crtc_x, 0);
-+    d->AtomicAddProperty(req, pl->plane_id, pl->crtc_y, 0);
-+    d->AtomicAddProperty(req, pl->plane_id, pl->crtc_w, mode->hdisplay);
-+    d->AtomicAddProperty(req, pl->plane_id, pl->crtc_h, mode->vdisplay);
-+    d->AtomicAddProperty(req, pl->plane_id, pl->rotation, pl->rotation_bit);
-+    if (pl->primary_id) {
-+        d->AtomicAddProperty(req, pl->primary_id, pl->primary_fb, 0);
-+        d->AtomicAddProperty(req, pl->primary_id, pl->primary_crtc, 0);
-+    }
++    add_state(d, req, pl, mode, fb_id, src_w, src_h);
 +    r = d->AtomicCommit(fd, req, DRM_MODE_ATOMIC_TEST_ONLY | DRM_MODE_ATOMIC_ALLOW_MODESET, NULL);
 +    if (r == 0) {
 +        r = d->AtomicCommit(fd, req, DRM_MODE_ATOMIC_ALLOW_MODESET, NULL);
@@ -1509,6 +1523,25 @@ new file mode 100644
 +    }
 +    d->AtomicAddProperty(req, pl->plane_id, pl->fb, fb_id);
 +    r = d->AtomicCommit(fd, req, DRM_MODE_ATOMIC_NONBLOCK | DRM_MODE_PAGE_FLIP_EVENT, user_data);
++    d->AtomicFree(req);
++    return r;
++}
++
++int THIMSY_PlaneRelight(const THIMSY_DrmFns *d, int fd, THIMSY_Plane *pl, const drmModeModeInfo *mode,
++                        uint32_t fb_id, int src_w, int src_h)
++{
++    drmModeAtomicReqPtr req;
++    int r;
++
++    if (!pl->lit) {
++        return -EINVAL;
++    }
++    req = d->AtomicAlloc();
++    if (!req) {
++        return -ENOMEM;
++    }
++    add_state(d, req, pl, mode, fb_id, src_w, src_h);
++    r = d->AtomicCommit(fd, req, DRM_MODE_ATOMIC_ALLOW_MODESET, NULL);
 +    d->AtomicFree(req);
 +    return r;
 +}
@@ -1645,7 +1678,7 @@ diff --git a/src/video/kmsdrm/SDL_kmsdrm_thimsy.c b/src/video/kmsdrm/SDL_kmsdrm_
 new file mode 100644
 --- /dev/null
 +++ b/src/video/kmsdrm/SDL_kmsdrm_thimsy.c
-@@ -0,0 +1,824 @@
+@@ -0,0 +1,827 @@
 +/*
 +  Thimsy OS changes to Simple DirectMedia Layer
 +  Copyright (C) 2026 Thimsy OS contributors
@@ -2392,7 +2425,10 @@ new file mode 100644
 +            ret = THIMSY_PlaneFlip(drm_fns(), viddata->drm_fd, &tw->plane, fb_info->fb_id, &windata->waiting_for_flip);
 +            if (ret == 0) {
 +                windata->waiting_for_flip = THIMSY_TRUE;
-+            } else {
++            } else if (ret == -EBUSY ||
++                       THIMSY_PlaneRelight(drm_fns(), viddata->drm_fd, &tw->plane, &dispdata->mode, fb_info->fb_id,
++                                           tw->logical_w, tw->logical_h) != 0) {
++                /* Refused, and not because Keep Running put the plane off while the program was parked. */
 +                SDL_LogError(SDL_LOG_CATEGORY_VIDEO, "Thimsy: could not queue the plane's flip: %d", ret);
 +            }
 +        }
