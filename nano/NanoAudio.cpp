@@ -809,8 +809,10 @@ void NanoAudioPlayer::decodeThreadFunc(std::string /*path*/) {
     bool rawPcm = false;
     if (!useAc3 && (!codec || AMediaCodec_configure(codec, tf, nullptr, nullptr, 0) != AMEDIA_OK ||
         AMediaCodec_start(codec) != AMEDIA_OK)) {
-        // No decoder (e.g. raw PCM WAV): copy extractor sample data straight through.
+        // No decoder. Plain samples (a WAV) are copied straight through; compressed data played that way
+        // would be loud noise.
         if (codec) { AMediaCodec_delete(codec); codec = nullptr; }
+        if (!mime || strcmp(mime, "audio/raw") != 0) { mEos = true; return; }
         rawPcm = true;
     }
 

@@ -82,7 +82,7 @@ static const float PV_TOUCH_PANEL_SCALE = 1.55f;
 // Image extensions the scanner accepts (AImageDecoder handles all of these).
 static bool isPhotoExt(const std::string& nameLower) {
     static const char* kExts[] = { ".jpg", ".jpeg", ".png", ".webp", ".bmp",
-                                   ".gif", ".heic", ".heif" };
+                                   ".gif", ".heic", ".heif", ".avif" };
     size_t dot = nameLower.rfind('.');
     if (dot == std::string::npos) return false;
     std::string ext = nameLower.substr(dot);
