@@ -459,7 +459,8 @@ class Network {
     };
 
     // The net poll thread (NanoMenuNet.cpp). autoEnableWifi: once at its start, turns the radio on
-    // when it is off and networks are saved (the firmware's "remember last on/off"). pollState:
+    // when it is off though it should be on and networks are saved; never one the player turned off, nor in
+    // Airplane Mode (the firmware: nanowifi::mayStartRadio; Linux's boot script follows the switch). pollState:
     // each tick the bridge did not answer, the state written in place over the caller's
     // Unknown/0/"" (wifiBars 0-4, wifiSsid the connected network's, btConnected the devices
     // connected); what can't be read is left as it was.
@@ -507,7 +508,7 @@ class Network {
     // wifiAwaitOutcome() (nano-144 review50): forgets the saved network savedNetId after a failed join,
     // but only if stillCurrent() says so when it is asked, under the lock the platform's joins take,
     // so a newer attempt's join (which may re-add the name) cannot slip between the check and the
-    // forget. True when it was forgotten.
+    // forget. True when it was forgotten; false when it was not asked for, or the platform refused.
     virtual bool forgetFailedJoin(int savedNetId, const std::function<bool()>& stillCurrent) = 0;
     // wifiConnectedNow(): one live look at the connected network's SSID ("" for none), without the
     // shared helper lock and bounded to about 2 s (review50: it runs on the input thread).

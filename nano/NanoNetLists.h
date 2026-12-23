@@ -20,6 +20,8 @@
 // The first field is a name anyone nearby can choose, "|" included, so a row is read from its end. A
 // row that cannot be one (no name, no address) is left out. Entry is NanoMenu's WifiNetEntry or
 // BtDevEntry.
+// Below them, what `cmd wifi` prints (status, list-scan-results), for the times without the bridge and for
+// a connect's outcome.
 #pragma once
 
 #include <stdlib.h>
@@ -126,6 +128,103 @@ inline List<Entry> parseBt(const std::string& text) {
         l.rows.push_back(std::move(d));
     });
     return l;
+}
+
+// What `cmd wifi status` says:
+//   Wifi is enabled                      (or: Wifi is disabled)
+//   Wifi is connected to "Home"
+//   WifiInfo: SSID: "Home", BSSID: ..., IP: /192.168.1.5, ..., Supplicant state: COMPLETED, ..., RSSI: -55, ...
+// A network's name can hold any of these words, so it ends at its line's last ", BSSID:" and the other
+// values are read after it.
+struct WifiStatus {
+    bool known = false, on = false;   // known: the service said whether the radio is on
+    std::string ssid;                 // the joined network, "" for none
+    int rssi = -127;                  // dBm, -127 when not known
+    std::string ip;                   // IPv4, "" for none
+};
+
+inline WifiStatus parseWifiStatus(const std::string& text) {
+    WifiStatus st;
+    const size_t npos = std::string::npos;
+    for (size_t p = 0, eol = 0; p < text.size() && st.ssid.empty(); p = eol + 1) {
+        eol = text.find('\n', p);
+        if (eol == npos) eol = text.size();
+        const std::string line = text.substr(p, eol - p);
+        if (line.rfind("Wifi is ", 0) == 0) {
+            const bool off = line.rfind("Wifi is disabled", 0) == 0;
+            if (off || line.rfind("Wifi is enabled", 0) == 0 || line.rfind("Wifi is connected to", 0) == 0) {
+                st.known = true;
+                st.on = !off;
+            }
+            continue;
+        }
+        size_t s = line.find("SSID: ");
+        while (s != npos && s > 0 && line[s - 1] == 'B') s = line.find("SSID: ", s + 1);   // not BSSID
+        const size_t e = line.rfind(", BSSID:");
+        if (s == npos || e == npos || e < s + 6) continue;
+        const size_t state = line.find("Supplicant state: ", e);
+        if (state != npos && line.compare(state + 18, 9, "COMPLETED") != 0) continue;   // still joining
+        const std::string rest = text.substr(p + e);
+        size_t at = rest.find("RSSI: ");
+        if (at == npos) at = rest.find("Rssi: ");
+        if (at != npos) {
+            const int v = atoi(rest.c_str() + at + 6);
+            if (v < 0 && v > -127) st.rssi = v;
+        }
+        at = rest.find("IP: /");
+        if (at != npos) {
+            const size_t end = rest.find_first_not_of("0123456789.", at + 5);
+            st.ip = rest.substr(at + 5, end == npos ? npos : end - (at + 5));
+            if (st.ip == "0.0.0.0" || st.ip.find('.') == npos) st.ip.clear();
+        }
+        std::string name = line.substr(s + 6, e - (s + 6));
+        if (name.size() >= 2 && name.front() == '"' && name.back() == '"') name = name.substr(1, name.size() - 2);
+        if (name != "<unknown ssid>" && name != "<none>") st.ssid = name;
+    }
+    return st;
+}
+
+// `cmd wifi list-scan-results`, one access point a line:
+//   BSSID              Frequency      RSSI           Age(sec)     SSID                 Flags
+//   aa:bb:cc:dd:ee:ff       5180      -52            1.234        The Wireless Signal  [WPA2-PSK-CCMP][ESS]
+// The first four and the last never hold a blank, the name may hold anything ("Free [WPA2] wifi"): it is
+// what is left between them. A hidden network has none and is left out.
+template <typename Entry>
+inline std::vector<Entry> parseWifiScan(const std::string& text) {
+    std::vector<Entry> out;
+    const char* blanks = " \t\r";
+    const size_t npos = std::string::npos;
+    for (size_t p = 0, eol = 0; p < text.size(); p = eol + 1) {
+        eol = text.find('\n', p);
+        if (eol == npos) eol = text.size();
+        std::string line = text.substr(p, eol - p);
+        line.erase(line.find_last_not_of(blanks) + 1);
+        std::string col[4];
+        size_t i = 0;
+        for (std::string& c : col) {
+            const size_t from = line.find_first_not_of(blanks, i);
+            i = from == npos ? npos : line.find_first_of(blanks, from);
+            if (i == npos) break;
+            c = line.substr(from, i - from);
+        }
+        if (i == npos || !isMac(col[0])) continue;   // the header, or no scan row
+        const size_t name = line.find_first_not_of(blanks, i), flags = line.find_last_of(blanks) + 1;
+        if (flags <= name || line[flags] != '[') continue;
+        Entry e{};
+        e.ssid = line.substr(name, flags - name);
+        e.ssid.erase(e.ssid.find_last_not_of(blanks) + 1);
+        if (e.ssid.size() >= 2 && e.ssid.front() == '"' && e.ssid.back() == '"')
+            e.ssid = e.ssid.substr(1, e.ssid.size() - 2);
+        if (e.ssid.empty() || e.ssid == "<unknown ssid>") continue;
+        e.bssid = col[0];
+        const int dbm = atoi(col[2].c_str());   // "-52", or with each antenna's: "-52(0:-54/1:-57)"
+        e.rssi = dbm < 0 && dbm >= -120 ? dbm : -127;
+        e.security = nanowifi::securityOfFlags(line.substr(flags));
+        e.savedNetId = -1;
+        e.connected = false;
+        out.push_back(std::move(e));
+    }
+    return out;
 }
 
 }  // namespace nanonet

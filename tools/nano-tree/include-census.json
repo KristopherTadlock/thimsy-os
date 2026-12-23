@@ -2784,6 +2784,7 @@
   },
   "platform/firmware/Network.cpp": {
    "includes": [
+    "nano:NanoNetLists.h",
     "nano:NanoPlatform.h",
     "nano:platform/firmware/Network.h",
     "shim:compat/include/cutils/properties.h",

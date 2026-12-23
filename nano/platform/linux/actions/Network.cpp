@@ -1512,16 +1512,7 @@ std::string decodeWpaText(const std::string& s) { return wpa::decodeText(s); }
 
 std::string hexOf(const std::string& s) { return wpa::hexOf(s); }
 
-int securityOfFlags(const std::string& flags) {
-    std::string f = flags;
-    for (char& c : f) c = (char)toupper((unsigned char)c);
-    if (f.find("SAE") != std::string::npos || f.find("WPA3") != std::string::npos) return 3;
-    if (f.find("OWE") != std::string::npos) return 4;
-    if (f.find("WPA") != std::string::npos || f.find("PSK") != std::string::npos || f.find("EAP") != std::string::npos)
-        return 2;
-    if (f.find("WEP") != std::string::npos) return 1;
-    return 0;
-}
+int securityOfFlags(const std::string& flags) { return nanowifi::securityOfFlags(flags); }
 
 int securityOfKeyMgmt(const std::string& keyMgmt, bool hasWepKey) {
     std::string k = keyMgmt;
@@ -1532,13 +1523,7 @@ int securityOfKeyMgmt(const std::string& keyMgmt, bool hasWepKey) {
     return hasWepKey ? 1 : 0;
 }
 
-int barsOfRssi(int rssi) {
-    if (rssi >= -55) return 4;
-    if (rssi >= -66) return 3;
-    if (rssi >= -77) return 2;
-    if (rssi >= -88) return 1;
-    return 0;
-}
+int barsOfRssi(int rssi) { return nanowifi::barsOfRssi(rssi); }
 
 std::unique_ptr<nanoplat::Network> create(Options options) {
     return std::unique_ptr<nanoplat::Network>(new LinuxNetwork(std::move(options)));
