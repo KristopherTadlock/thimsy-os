@@ -353,9 +353,13 @@ class Module {
     // this module takes the close over, it returns how long the session should wait for the game to
     // end: the Launch module sends it to the launch's thimsy-stage, whose close ladder lets the game
     // save (QUIT or SIGTERM, then SIGTERM, then cgroup.kill; STAGE-2, W40-D1). `now`: Close Game's
-    // cgroup.kill at once, with no save. 0 (the default): not taken, and the session signals the
-    // game's group itself (Supervisor::quitGame).
-    virtual Ms closeGame(Context&, bool /*now*/) { return 0; }
+    // cgroup.kill at once, with no save. *running is set when the game in front is closed this way;
+    // left false (the default), the session signals its group itself (Supervisor::quitGame), also
+    // beside a wait returned for launches parked behind the home.
+    virtual Ms closeGame(Context&, bool /*now*/, bool* /*running*/) { return 0; }
+    // A launch of this module's is still open: running, parked, or not yet cleaned up after. A
+    // power-off or reboot closes it (closeGame) and goes on once none is, or the wait is over.
+    virtual bool launchOpen(Context&) { return false; }
 
     // The session is about to eject a mounted drive (`eject:<id>`, its id in volumes.json): a module
     // that holds a mount of it lets go first, so the eject leaves nothing of the drive mounted. ""
@@ -427,7 +431,9 @@ class ModuleHost {
     // Module::launchFds on each running module, in order.
     LaunchFds launchFds(const GameInfo& game);
     // Module::closeGame on each running module in turn, until one takes it: its wait, or 0.
-    Ms closeGame(bool now);
+    Ms closeGame(bool now, bool* running = nullptr);
+    // Module::launchOpen of any running module.
+    bool launchOpen();
     // Module::releaseDrive on each running module in turn: the first refusal, or "".
     std::string releaseDrive(const std::string& id);
 

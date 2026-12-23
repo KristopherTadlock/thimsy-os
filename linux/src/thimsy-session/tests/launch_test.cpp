@@ -20,6 +20,7 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -76,7 +77,11 @@ std::string tempDir() {
     std::string tmpl = std::string(t && *t ? t : "/tmp") + "/thimsy-launch-test-XXXXXX";
     std::vector<char> buf(tmpl.begin(), tmpl.end());
     buf.push_back('\0');
-    return mkdtemp(buf.data()) ? std::string(buf.data()) : std::string();
+    if (!mkdtemp(buf.data())) {
+        perror("launch_test: mkdtemp");
+        abort();   // an empty root would point every fake path at the real one
+    }
+    return std::string(buf.data());
 }
 
 void writeAt(const std::string& path, const std::string& text, mode_t mode = 0644) {
@@ -220,6 +225,7 @@ class FakeServices : public Services {
     std::string tool(const std::string& nameOrPath) const override { return root_ + nameOrPath; }
     // A real child in its own group, parked: the module's kills reach only it.
     pid_t spawn(SpawnSpec spec, ExitFn onExit) override {
+        if (spawnFails) return -1;
         const pid_t pid = fork();
         if (pid == 0) {
             setpgid(0, 0);
@@ -259,6 +265,7 @@ class FakeServices : public Services {
         qrClosedAtEnd = store_->get("persist.thimsy.qr.closed");
     }
     bool watchFd(int fd) override {
+        if (watchFails) return false;
         watched.insert(fd);
         return true;
     }
@@ -310,6 +317,8 @@ class FakeServices : public Services {
     ModuleHost* host = nullptr;
     bool nanoUp = true;
     std::string holdRefusal;
+    bool spawnFails = false;   // no memory for a fork
+    bool watchFails = false;
     int holds = 0, cancels = 0, ended = 0, jailCalls = 0;
     std::vector<std::string> jailMask{"/dev/mmcblk0", "/dev/mmcblk0p1"};
     std::vector<std::string> jailDirs{"/sys/class/typec"};
@@ -323,8 +332,21 @@ class FakeServices : public Services {
 
  private:
     int reapChild(pid_t pid, int sig = SIGKILL) {
+        if (pid <= 0) {   // kill() would take 0 for this test's own group
+            ADD_FAILURE() << "no child " << pid;
+            return 0;
+        }
         if (sig > 0) kill(pid, sig);
         int st = 0;
+        for (int i = 0; i < 1000; ++i) {
+            const pid_t r = waitpid(pid, &st, WNOHANG);
+            if (r == pid) return st;
+            if (r < 0 && errno != EINTR) return 0;
+            usleep(5000);
+        }
+        // sig 0: the module was to have killed it.
+        ADD_FAILURE() << "child " << pid << " still runs after 5 s";
+        kill(pid, SIGKILL);
         while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
         return st;
     }
@@ -428,6 +450,11 @@ class LaunchTest : public ::testing::Test {
             if (s.phase == phase && s.id == id && s.module == "Launch") return s.hook;
         }
         return -1;
+    }
+
+    // The notice the home shows as it starts ("" for none).
+    std::string toast() {
+        return readAt(services.root() + "/storage/.config/thimsy/data/system/nano_prompt/toast.json");
     }
 
     // The channel's session end: the one descriptor the module watches.
@@ -1528,6 +1555,220 @@ TEST_F(LaunchTest, ARefusedNextEndsTheSleepsWait) {
     EXPECT_EQ(services.ended, 1);
 }
 
+// ---- Starts that fail, and a stage that hangs ----------------------------------------------------
+
+// Nano has gone before anything starts, so it reads no answer: the home that starts again says it.
+TEST_F(LaunchTest, AStageThatCannotStartBringsNanoBackWithANotice) {
+    installStage();
+    startHost();
+    EXPECT_EQ(send("1:launch"), "");
+    services.spawnFails = true;
+    host->launchReady();
+    EXPECT_EQ(services.answers.back(), "1:error:cannot start thimsy-stage");
+    EXPECT_EQ(services.ended, 1);
+    EXPECT_FALSE(isDir(cg("/launch-1")));
+    EXPECT_EQ(key("sys.thimsy.game.definition"), "");
+    EXPECT_TRUE(services.watched.empty());
+    EXPECT_NE(toast().find("\"key\":\"launch_failed\""), std::string::npos) << toast();
+    EXPECT_FALSE(host->launchOpen());
+    services.spawnFails = false;   // and the next launch starts
+    EXPECT_EQ(send("2:launch"), "");
+    host->launchReady();
+    EXPECT_EQ(services.answers.back(), "2:ok");
+}
+
+TEST_F(LaunchTest, WithNoStageAGameThatCannotStartBringsNanoBack) {
+    startHost();
+    EXPECT_EQ(send("1:launch"), "");
+    services.spawnFails = true;
+    host->launchReady();
+    EXPECT_EQ(services.answers.back(), "1:error:cannot start /usr/bin/retroarch");
+    EXPECT_EQ(services.ended, 1);
+    EXPECT_FALSE(isDir(cg("/launch-1")));
+}
+
+TEST_F(LaunchTest, AGameThatCannotStartEndsWithItsStageAndANotice) {
+    installStage();
+    startHost();
+    send("1:launch");
+    host->launchReady();
+    const pid_t stage = services.spawnedPids[0];
+    services.spawnFails = true;
+    ASSERT_TRUE(stageSend("spawn"));
+    host->fdReady(sessionEnd());
+    EXPECT_EQ(stageRecv(), "spawn-failed cannot start /usr/bin/retroarch");
+    EXPECT_EQ(key("sys.thimsy.game.pid"), "");
+    EXPECT_EQ(services.ended, 0);
+    services.endChildCode(stage, 1);
+    EXPECT_EQ(services.ended, 1);
+    EXPECT_NE(toast().find("launch_failed"), std::string::npos) << toast();
+}
+
+// A power-off while the stage starts is no failed launch.
+TEST_F(LaunchTest, APowerOffDuringTheStartLeavesNoNotice) {
+    installStage();
+    startHost();
+    send("1:launch");
+    host->launchReady();
+    services.store().set("sys.thimsy.shutdown_started", "1");
+    EXPECT_EQ(host->closeGame(false), launch::kStageCloseWaitMs);
+    EXPECT_EQ(stageRecv(), "close");
+    services.endChild(services.spawnedPids[0], SIGTERM);
+    EXPECT_EQ(services.ended, 1);
+    EXPECT_EQ(toast(), "");
+}
+
+TEST_F(LaunchTest, AChannelThatCannotBeWatchedEndsAtTheSpawnWait) {
+    installStage();
+    startHost();
+    send("1:launch");
+    services.watchFails = true;
+    host->launchReady();
+    EXPECT_TRUE(services.logged("the launch channel is not watched"));
+    services.clock += launch::kSpawnWaitMs;
+    host->tick();
+    services.reportKilled(services.spawnedPids[0]);
+    EXPECT_EQ(services.ended, 1);
+}
+
+// The game ended, but its stage never does: the session ends the launch, so Nano comes back.
+TEST_F(LaunchTest, AStageThatHangsAfterItsGameIsEnded) {
+    installStage();
+    startHost();
+    send("1:launch");
+    host->launchReady();
+    const pid_t stage = services.spawnedPids[0];
+    stageSend("spawn");
+    host->fdReady(sessionEnd());
+    ASSERT_EQ(services.spawnedPids.size(), 2u);
+    stageRecv();
+    services.clock += 600000;   // a long game: no deadline while it runs
+    host->tick();
+    EXPECT_FALSE(services.logged("the stage hangs"));
+    services.endChild(services.spawnedPids[1], SIGTERM);
+    services.clock += launch::kStageEndMs - 1;
+    host->tick();
+    EXPECT_FALSE(services.logged("the stage hangs"));
+    services.clock += 1;
+    host->tick();
+    EXPECT_TRUE(services.logged("the stage hangs"));
+    services.reportKilled(stage);
+    EXPECT_EQ(services.ended, 1);
+    EXPECT_FALSE(isDir(cg("/launch-1")));
+    EXPECT_EQ(toast(), "");   // the game had run
+}
+
+// The stage's own 20 s between two games come first; then the session's.
+TEST_F(LaunchTest, AStageThatHangsBetweenGamesIsEnded) {
+    installStage();
+    startHost();
+    send("1:launch");
+    host->launchReady();
+    const pid_t stage = services.spawnedPids[0];
+    const int chan = sessionEnd();
+    stageSend("spawn");
+    host->fdReady(chan);
+    ASSERT_EQ(services.spawnedPids.size(), 2u);
+    stageRecv();
+    services.endChild(services.spawnedPids[1], SIGTERM);
+    stageRecv();
+    stageSend("between");
+    host->fdReady(chan);
+    services.clock += launch::kStageBetweenMs - 1;
+    host->tick();
+    EXPECT_FALSE(services.logged("the stage hangs"));
+    services.clock += 1;
+    host->tick();
+    services.reportKilled(stage);
+    EXPECT_EQ(services.ended, 1);
+    EXPECT_NE(toast().find("launch_failed"), std::string::npos) << toast();
+}
+
+// A `next` the stage takes but never answers, and a refused one whose close it does not obey.
+TEST_F(LaunchTest, AStageThatHangsAtTheNextGameIsEnded) {
+    installStage();
+    startHost();
+    int launches = 0;
+    auto between = [&]() {
+        const size_t at = services.spawnedPids.size();
+        send(std::to_string(++launches) + ":launch");
+        host->launchReady();
+        const int chan = sessionEnd();
+        stageSend("spawn");
+        host->fdReady(chan);
+        stageRecv();
+        services.endChild(services.spawnedPids[at + 1], SIGTERM);
+        stageRecv();
+        stageSend("between");
+        host->fdReady(chan);
+        return services.spawnedPids[at];
+    };
+    pid_t stage = between();
+    EXPECT_EQ(send("8:next"), "");
+    EXPECT_EQ(stageRecv(), "next");
+    services.clock += launch::kSpawnWaitMs;
+    host->tick();
+    EXPECT_EQ(services.answers.back(), "8:error:the stage hangs");
+    services.reportKilled(stage);
+    EXPECT_EQ(services.ended, 1);
+
+    stage = between();
+    writeAt(services.root() + "/run/thimsy/launch.json", R"({"definition": "nosuch", "argv": ["/a"]})");
+    EXPECT_EQ(send("9:next"), "");
+    EXPECT_EQ(stageRecv(), "close");
+    services.clock += launch::closeLimitMs(launch::kStageGraceMs);
+    host->tick();
+    services.reportKilled(stage);
+    EXPECT_EQ(services.ended, 2);
+}
+
+// A launch cgroup that has gone counts as empty: Nano does not wait for it for ever.
+TEST_F(LaunchTest, ACgroupThatHasGoneDoesNotHoldNanoBack) {
+    startHost();
+    send("1:launch");
+    host->launchReady();
+    ASSERT_EQ(services.spawnedPids.size(), 1u);
+    removeTree(cg("/launch-1"));
+    services.endChild(services.spawnedPids[0], SIGTERM);
+    EXPECT_EQ(services.ended, 1);
+}
+
+// A power-off before Nano has gone: the launch it asked for never starts.
+TEST_F(LaunchTest, APowerOffDropsTheLaunchThatWaitsForNano) {
+    installStage();
+    startHost();
+    EXPECT_FALSE(host->launchOpen());
+    EXPECT_EQ(send("1:launch"), "");
+    EXPECT_TRUE(host->launchOpen());
+    bool running = false;
+    EXPECT_EQ(host->closeGame(false, &running), 0);
+    EXPECT_FALSE(running);
+    EXPECT_FALSE(host->launchOpen());
+    EXPECT_EQ(services.cancels, 1);
+    EXPECT_EQ(services.answers.back(), "1:error:the session closes everything");
+    host->launchReady();
+    EXPECT_TRUE(services.spawned.empty());
+}
+
+// The shutdown waits for the launch's end, not the game's: the stage reports the close after it.
+TEST_F(LaunchTest, ALaunchIsOpenUntilItsStageHasGone) {
+    installStage();
+    startHost();
+    send("1:launch");
+    host->launchReady();
+    stageSend("spawn");
+    host->fdReady(sessionEnd());
+    ASSERT_EQ(services.spawnedPids.size(), 2u);
+    stageRecv();
+    bool running = false;
+    EXPECT_EQ(host->closeGame(false, &running), launch::kStageCloseWaitMs);
+    EXPECT_TRUE(running);
+    services.endChild(services.spawnedPids[1], SIGTERM);
+    EXPECT_TRUE(host->launchOpen());
+    services.endChild(services.spawnedPids[0], SIGTERM);
+    EXPECT_FALSE(host->launchOpen());
+}
+
 // ---- Quick Resume's disarm and record (parity-07) ------------------------------------------------
 
 namespace {
@@ -1649,6 +1890,48 @@ TEST_F(QuickResumeTest, TheReportIsReadWhenTheStagesExitIsHandledFirst) {
     run(c);
     EXPECT_EQ(qrPrepared(), "1");
     EXPECT_EQ(qrClosed(), "graceful");
+}
+
+// Close Game saves too, but it is a normal end: nothing is resumed at the next boot.
+TEST_F(QuickResumeTest, AGracefulCloseWithoutAShutdownDisarms) {
+    QrCase c;
+    c.closed = "graceful";
+    run(c);
+    EXPECT_EQ(qrPrepared(), "0");
+    EXPECT_EQ(qrClosed(), "");
+}
+
+// How the game before a switch was closed says nothing of the one that runs at the power-off.
+TEST_F(QuickResumeTest, TheCloseOfTheGameBeforeASwitchDoesNotCount) {
+    installStage();
+    startHost();
+    services.store().set("persist.gammaos.nano.qr_prepared", "1");
+    services.store().set("sys.thimsy.launch.autosave", "1");
+    ASSERT_EQ(send("1:launch"), "");
+    host->launchReady();
+    const int chan = sessionEnd();
+    stageSend("spawn");
+    host->fdReady(chan);
+    ASSERT_EQ(services.spawnedPids.size(), 2u);
+    stageRecv();
+    services.endChild(services.spawnedPids[1], SIGTERM);
+    stageRecv();
+    stageSend("closed graceful");
+    stageSend("between");
+    host->fdReady(chan);
+    EXPECT_EQ(send("2:next"), "");
+    EXPECT_EQ(stageRecv(), "next");
+    stageSend("spawn");
+    host->fdReady(chan);
+    ASSERT_EQ(services.spawnedPids.size(), 3u);
+    stageRecv();
+    services.store().set("sys.thimsy.shutdown_started", "1");
+    host->closeGame(false);
+    services.endChild(services.spawnedPids[2], SIGTERM);
+    services.endChild(services.spawnedPids[0], SIGTERM);   // no report: it was killed
+    EXPECT_EQ(services.ended, 1);
+    EXPECT_EQ(qrPrepared(), "0");
+    EXPECT_EQ(qrClosed(), "");
 }
 
 // ---- Keep Running in Background (parity item 19) ---------------------------------------------------
@@ -2185,4 +2468,157 @@ TEST_F(KeepRunningTest, AReplaceWhoseLadderHangsIsKilledAfterItsWait) {
     EXPECT_EQ(services.spawnedPids.size(), spawned + 1);   // the new launch goes on
     services.reportKilled(a.game);
     services.reportKilled(a.stage);
+}
+
+// ---- Keep Running: power-offs, refusals and exits in an awkward order -------------------------------
+
+// Nothing in front, an app behind the home: a power-off lets it save as it closes, and waits for it.
+TEST_F(KeepRunningTest, APowerOffWithOnlyAParkedAppClosesIt) {
+    startKeep();
+    const Run a = run("1");
+    parkIt(a);
+    EXPECT_TRUE(host->launchOpen());
+    bool running = false;
+    EXPECT_EQ(host->closeGame(false, &running), launch::kStageCloseWaitMs);
+    EXPECT_FALSE(running);   // no game in front
+    EXPECT_EQ(stageRecvOn(a.end), "close");
+    services.endChild(a.game, SIGTERM);
+    EXPECT_TRUE(host->launchOpen());
+    services.endChild(a.stage, SIGTERM);
+    EXPECT_FALSE(host->launchOpen());
+}
+
+// A game no stage runs, beside a parked app: the app's wait, and the session told to signal the game.
+TEST_F(KeepRunningTest, APowerOffSaysWhenTheGameInFrontIsNotTheStages) {
+    startKeep();
+    const Run a = run("1");
+    parkIt(a);
+    unlink((services.root() + "/usr/share/thimsy/features/stage").c_str());
+    writeAt(services.root() + "/run/thimsy/launch.json", kRetroarchLaunch);
+    EXPECT_EQ(send("2:launch"), "");
+    host->launchReady();
+    const pid_t game = services.spawnedPids.back();
+    ASSERT_NE(game, a.game);
+    bool running = true;
+    EXPECT_EQ(host->closeGame(false, &running), launch::kStageCloseWaitMs);
+    EXPECT_FALSE(running);
+    EXPECT_EQ(stageRecvOn(a.end), "close");
+    services.endChild(game, SIGTERM);
+    EXPECT_TRUE(host->launchOpen());   // the parked one still saves
+    services.endChild(a.game, SIGTERM);
+    services.endChild(a.stage, SIGTERM);
+    EXPECT_FALSE(host->launchOpen());
+}
+
+// A parked app on its way back (Nano has not gone yet) closes with the rest at a power-off, and ends
+// with them when the session stops.
+TEST_F(KeepRunningTest, AResumeThatWaitsForNanoIsClosedByAPowerOff) {
+    startKeep();
+    const Run a = run("1");
+    parkIt(a);
+    EXPECT_EQ(send("2:launch:resume:1"), "");
+    EXPECT_EQ(host->closeGame(false), launch::kStageCloseWaitMs);
+    EXPECT_EQ(stageRecvOn(a.end), "close");   // not unpark
+    EXPECT_EQ(services.answers.back(), "2:error:the session closes everything");
+    EXPECT_EQ(services.cancels, 1);
+    services.endChild(a.game, SIGTERM);
+    services.endChild(a.stage, SIGTERM);
+    EXPECT_FALSE(host->launchOpen());
+    EXPECT_FALSE(isDir(cg("/launch-1")));
+}
+
+TEST_F(KeepRunningTest, AResumeThatWaitsForNanoEndsWithTheSession) {
+    startKeep();
+    const Run a = run("1");
+    parkIt(a);
+    EXPECT_EQ(send("2:launch:resume:1"), "");
+    host->stop();
+    services.reportKilled(a.game);
+    services.reportKilled(a.stage);
+    EXPECT_FALSE(isDir(cg("/launch-1")));
+}
+
+// Nano cannot be held (it left a game of its own): the parked app stays as it was, not closed for a
+// launch that never comes.
+TEST_F(KeepRunningTest, ARefusedResumeOrReplaceLeavesTheAppParked) {
+    startKeep();
+    const Run a = run("1");
+    parkIt(a);
+    services.holdRefusal = "a game Nano started is still running";
+    EXPECT_EQ(send("2:launch:replace:1"), "error:a game Nano started is still running");
+    EXPECT_EQ(key("sys.thimsy.launch.parked"), "1:org.ppsspp.ppsspp");
+    EXPECT_EQ(send("3:launch:resume:1"), "error:a game Nano started is still running");
+    EXPECT_EQ(key("sys.thimsy.launch.parked"), "1:org.ppsspp.ppsspp");
+    EXPECT_EQ(parkedJson().size(), 1u);
+    services.holdRefusal = "";
+    EXPECT_EQ(send("4:launch:resume:1"), "");
+    host->launchReady();
+    EXPECT_EQ(stageRecvOn(a.end), "unpark");   // the first word its stage hears
+    services.endChild(a.game, SIGTERM);
+    services.endChild(a.stage, SIGTERM);
+}
+
+// The stage's `parked` is still queued when its exit is handled: the launch is parked by then, with no
+// stage to thaw it, and ends without Nano being started twice.
+TEST_F(KeepRunningTest, AStageThatDiesRightAfterItsParkTakesTheAppWithIt) {
+    startKeep();
+    const Run a = run("1");
+    ASSERT_TRUE(stageSendOn(a.end, "parked"));
+    services.endChild(a.stage, SIGKILL);
+    EXPECT_EQ(services.ended, 1);
+    EXPECT_TRUE(services.logged("parked launch 1 (ppsspp) is ended: its stage ended"));
+    services.reportKilled(a.game);
+    EXPECT_FALSE(isDir(cg("/launch-1")));
+    EXPECT_EQ(key("sys.thimsy.launch.parked"), "");
+    EXPECT_EQ(services.ended, 1);
+    EXPECT_FALSE(host->launchOpen());
+}
+
+// A switch inside a kept launch to a game without the plane hook: it could never get the new lease a
+// resume brings, so going home closes it.
+TEST_F(KeepRunningTest, AGameSwitchedToWithoutTheHookIsNotParked) {
+    startKeep();
+    const Run a = run("1");
+    services.endChild(a.game, SIGTERM);
+    stageRecvOn(a.end);
+    ASSERT_TRUE(stageSendOn(a.end, "between"));
+    host->fdReady(a.chan);
+    writeAt(services.root() + "/run/thimsy/launch.json",
+            R"({"version": 1, "definition": "ppsspp", "kind": "standalone", "argv": ["/usr/bin/ppsspp", "/r/b.iso"],
+                "package": "org.ppsspp.ppsspp", "rom": "/r/b.iso", "hook": "none"})");
+    EXPECT_EQ(send("2:next"), "");
+    EXPECT_EQ(stageRecvOn(a.end), "next");
+    ASSERT_TRUE(stageSendOn(a.end, "spawn"));
+    host->fdReady(a.chan);
+    const pid_t game = services.spawnedPids.back();
+    ASSERT_NE(game, a.game);
+    EXPECT_EQ(stageRecvOn(a.end), "spawned " + std::to_string(game));
+    parkIt(a);
+    EXPECT_EQ(stageRecvOn(a.end), "close");
+    EXPECT_TRUE(services.logged("runs without the plane hook"));
+    EXPECT_EQ(key("sys.thimsy.launch.parked"), "");
+    services.endChild(game, SIGTERM);
+    services.endChild(a.stage, SIGTERM);
+    EXPECT_EQ(services.ended, 1);
+}
+
+// The gates one by one: leases that do not work here, and RetroArch, which is never kept.
+TEST_F(KeepRunningTest, NotKeptWithoutLeasesNorForRetroArch) {
+    startKeep();
+    services.store().set("sys.thimsy.display.leases", "0");
+    Run a = run("1");
+    EXPECT_FALSE(kms.master);
+    EXPECT_TRUE(services.logged("is not kept running: display leases do not work here"));
+    services.endChild(a.game, SIGTERM);
+    services.endChild(a.stage, SIGTERM);
+    services.store().set("sys.thimsy.display.leases", "1");
+    services.store().set("persist.gammaos.nano.background_pkgs", "com.retroarch.aarch64");
+    writeAt(services.root() + "/run/thimsy/launch.json",
+            R"({"version": 1, "definition": "retroarch", "kind": "retroarch", "argv": ["/usr/bin/retroarch"],
+                "package": "com.retroarch.aarch64"})");
+    a = run("2");
+    EXPECT_FALSE(kms.master);
+    EXPECT_TRUE(services.logged("RetroArch and the DS player are never kept"));
+    services.endChild(a.game, SIGTERM);
+    services.endChild(a.stage, SIGTERM);
 }

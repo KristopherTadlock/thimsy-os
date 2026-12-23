@@ -414,7 +414,7 @@ namespace {
 
 using namespace launch;
 
-enum TimerId { kTimerNanoExit = 1, kTimerSpawnWait, kTimerReap, kTimerReplace, kTimerParkedReap, kTimerMemPoll, kTimerThen };
+enum TimerId { kTimerNanoExit = 1, kTimerSpawnWait, kTimerReap, kTimerReplace, kTimerParkedReap, kTimerMemPoll, kTimerThen, kTimerStage };
 enum FdId { kFdChannel = 1, kFdParkedChannel, kFdPressure };
 
 // What a launched child does between fork and exec, as root (io/Proc.h's preExec). Everything is
@@ -634,7 +634,8 @@ class LaunchModule : public Module {
     void onTimer(Context& ctx, int id) override;
     void onFdReady(Context& ctx, int fd, int id) override;
     void onLaunchReady(Context& ctx) override;
-    Ms closeGame(Context& ctx, bool now) override;
+    Ms closeGame(Context& ctx, bool now, bool* running) override;
+    bool launchOpen(Context&) override { return phase_ != Phase::Idle || !parked_.empty(); }
     void gameEnvironment(Context& ctx, const GameInfo& game, Env& env) override;
     void onSleepStep(Context& ctx, SleepPhase phase, const std::string& id) override;
 
@@ -669,7 +670,6 @@ class LaunchModule : public Module {
         bool nextPending = false;
         bool nextAnswered = true;
         bool switchFailed = false;  // stage status 4: home with launch_failed notice
-        bool chained = false;       // started by startThen, its request long answered: a failure is a notice
         // Keep Running (parity item 19).
         bool keep = false;        // its own lease of the panel: it may park behind the home
         std::string keepWhy;      // why it is not kept ("" when it was never asked for)
@@ -706,6 +706,11 @@ class LaunchModule : public Module {
     // The newest parked launch of this package that is not closing; -1 without one.
     int parkedOfPackage(const std::string& package) const;
     void refuseNext(Context& ctx, const std::string& why);
+    // The stage is asked to close the active launch, which ends with the stage's exit; a stage that
+    // cannot be asked, or has not exited closeLimitMs later, has it ended by the session.
+    void closeActive(Context& ctx, const std::string& why);
+    // The launch that waits for Nano's exit is dropped; one that was to come back stays parked.
+    void dropWaiting(Context& ctx, const std::string& why);
     // A new launch from launch.json into a_ (parsed and checked against its definition); "" when
     // ready, else "error:<why>" with a_ cleared.
     std::string prepareLaunch(Context& ctx, const Request& r);
@@ -718,7 +723,7 @@ class LaunchModule : public Module {
     void resumeLaunch(Context& ctx);
     // The launch could not start: answered, Nano comes back.
     void failStart(Context& ctx, const std::string& why);
-    void launchFailedNotice(Context& ctx);
+    void launchFailedNotice(Context& ctx, const std::string& kind);
     bool startStage(Context& ctx, std::string* err);
     // Forks the game with the stdio given (-1: the default). Returns its pid, or -1 with *err.
     pid_t spawnGame(Context& ctx, int inFd, int outFd, int errFd, std::string* err);
@@ -844,6 +849,7 @@ void LaunchModule::cleanLeftovers(Context& ctx) {
 
 void LaunchModule::stop(Context& ctx) {
     then_ = Then();
+    if (phase_ == Phase::WaitingForNano && a_.resume) parked_.push_back(a_);   // frozen: it ends with them
     // Parked launches end with the session too (a respawned session finds and kills leftovers anyway).
     for (size_t i = 0; i < parked_.size(); ++i) {
         Active& p = parked_[i];
@@ -935,7 +941,30 @@ void LaunchModule::refuseNext(Context& ctx, const std::string& why) {
     ctx.log("next refused: " + why + "; closing the launch");
     answerNext(ctx, "error:" + why);
     a_.nextPending = false;
-    if (a_.channel >= 0) sendPacket(a_.channel, kCloseVerb);
+    a_.switchFailed = true;   // as the stage's status 4 says, should the session have to end it
+    closeActive(ctx, "next refused: " + why);
+}
+
+void LaunchModule::closeActive(Context& ctx, const std::string& why) {
+    if (a_.channel >= 0 && sendPacket(a_.channel, kCloseVerb)) {
+        ctx.setTimerIn(kTimerStage, closeLimitMs(a_.spec.closeGraceMs));
+        return;
+    }
+    endLaunch(ctx, why);
+}
+
+void LaunchModule::dropWaiting(Context& ctx, const std::string& why) {
+    ctx.cancelTimer(kTimerNanoExit);
+    ctx.cancelLaunch();
+    answer(ctx, "error:" + why);
+    if (a_.resume) {
+        a_.resume = false;
+        parked_.push_back(a_);
+        publishParked(ctx);
+        watchPressure(ctx);
+    }
+    phase_ = Phase::Idle;
+    a_ = Active();
 }
 
 bool LaunchModule::readNextSpec(Context& ctx, Spec* spec, std::string* err) const {
@@ -953,7 +982,7 @@ bool LaunchModule::readNextSpec(Context& ctx, Spec* spec, std::string* err) cons
 std::string LaunchModule::onNextRequest(Context& ctx, const Request& r) {
     if (r.arg == "park") return onNextAfterPark(ctx);
     if (!r.arg.empty()) return "error:next takes no argument";   // but park
-    if (phase_ != Phase::Between || a_.nextPending) {
+    if (phase_ != Phase::Between || a_.nextPending || then_.on) {
         // Not between: refuse, and (design) send close only when a launch is between/running?
         // Before between the old game may still run; a stray next must not kill it. The design's
         // "otherwise ... sends close" is for a next in Between that fails its checks.
@@ -976,7 +1005,7 @@ std::string LaunchModule::onNextRequest(Context& ctx, const Request& r) {
         then_.spec = spec;
         answerNext(ctx, "ok");
         a_.nextPending = false;
-        if (a_.channel < 0 || !sendPacket(a_.channel, kCloseVerb)) endLaunch(ctx, "a parked app comes back");
+        closeActive(ctx, "a parked app comes back");
         return "";
     }
     a_.nextSpec = spec;
@@ -986,6 +1015,7 @@ std::string LaunchModule::onNextRequest(Context& ctx, const Request& r) {
         refuseNext(ctx, "the stage channel is closed");
         return "";
     }
+    ctx.setTimerIn(kTimerStage, kSpawnWaitMs);
     ctx.log("next game " + spec.definition + " (" + spec.kind + ") asked of the stage");
     return "";
 }
@@ -1034,7 +1064,6 @@ void LaunchModule::startThen(Context& ctx, const Then& then) {
         a_ = parked_[static_cast<size_t>(i)];
         parked_.erase(parked_.begin() + i);
         a_.answered = true;
-        a_.chained = true;
         publishParked(ctx);
         if (parked_.empty()) unwatchPressure(ctx);
         resumeLaunch(ctx);
@@ -1043,7 +1072,6 @@ void LaunchModule::startThen(Context& ctx, const Then& then) {
     a_ = Active();
     a_.spec = then.spec;
     a_.answered = true;
-    a_.chained = true;
     if (i >= 0) {
         a_.replaceN = parked_[static_cast<size_t>(i)].n;
         phase_ = Phase::WaitingForReplace;
@@ -1140,19 +1168,24 @@ std::string LaunchModule::replaceParked(Context& ctx, const Request& r, int n) {
     const std::string err = prepareLaunch(ctx, r);
     if (!err.empty()) return err;
     a_.replaceN = n;
-    closeParked(ctx, static_cast<size_t>(i), false, "replaced by a launch of " + a_.spec.definition);
+    // Nano first: refused, the parked launch stays as it is. onLaunchReady may run inside it, and then
+    // waits for the parked one, which is still there.
+    const std::string held = holdNano(ctx);
+    if (!held.empty()) return held;
     ctx.setTimerIn(kTimerReplace, closeLimitMs(parked_[static_cast<size_t>(i)].spec.closeGraceMs));
-    return holdNano(ctx);
+    closeParked(ctx, static_cast<size_t>(i), false, "replaced by a launch of " + a_.spec.definition);
+    return "";
 }
 
 // The home that starts next says "The app did not start" or "The game did not start"; nothing named
-// (Nano went before it could): the game.
-void LaunchModule::launchFailedNotice(Context& ctx) {
-    writeNanoNotice(ctx, "launch_failed", ctx.store().get(kKeyLaunchNextKind) == "app" ? "app" : "");
+// (Nano went before it could): the launch's own kind.
+void LaunchModule::launchFailedNotice(Context& ctx, const std::string& kind) {
+    const std::string named = ctx.store().get(kKeyLaunchNextKind);
+    writeNanoNotice(ctx, "launch_failed", (named.empty() ? kind : named) == "app" ? "app" : "");
 }
 
 void LaunchModule::failStart(Context& ctx, const std::string& why) {
-    if (a_.chained) launchFailedNotice(ctx);
+    launchFailedNotice(ctx, a_.spec.kind);   // Nano went before the start: it reads no answer
     if (!ctx.store().get(kKeyLaunchNextKind).empty()) ctx.store().set(kKeyLaunchNextKind, "");
     ctx.kmsg("launch of " + a_.spec.definition + " failed: " + why);
     answer(ctx, "error:" + why);
@@ -1254,10 +1287,9 @@ void LaunchModule::resumeLaunch(Context& ctx) {
     if (!why.empty()) {
         ctx.kmsg("resume of launch " + std::to_string(a_.n) + " failed (" + why + "): it is closed");
         answer(ctx, "error:" + why);
-        a_.switchFailed = a_.chained;
+        a_.switchFailed = true;
         releaseLease(ctx, &a_);
-        if (a_.channel >= 0 && sendPacket(a_.channel, kCloseVerb)) return;   // the stage's exit ends it
-        endLaunch(ctx, why);
+        closeActive(ctx, why);
         return;
     }
     a_.gameFd = a_.leaseFd;
@@ -1408,6 +1440,7 @@ void LaunchModule::handlePacket(Context& ctx, const std::string& text, std::vect
                 a_.gameSpawned = false;
                 a_.gamePid = 0;
                 if (!ctx.store().get(kKeyGamePid).empty()) ctx.store().set(kKeyGamePid, "");
+                ctx.setTimerIn(kTimerStage, kStageBetweenMs);
                 ctx.log("the stage is between games (a switch)");
             }
             return;
@@ -1433,7 +1466,7 @@ void LaunchModule::handlePacket(Context& ctx, const std::string& text, std::vect
         case ChanKind::UnparkFailed:
             // The stage could not thaw it: it cannot come back, so it is closed (its ladder thaws).
             ctx.kmsg("launch " + std::to_string(a_.n) + " could not be thawed (" + m.why + "): it is closed");
-            if (a_.channel < 0 || !sendPacket(a_.channel, kCloseVerb)) endLaunch(ctx, "unpark failed");
+            closeActive(ctx, "unpark failed");
             return;
         case ChanKind::Invalid:
             ctx.log("the stage sent a bad message: " + m.why);
@@ -1460,6 +1493,7 @@ void LaunchModule::handleSpawn(Context& ctx, const ChanIn& m, std::vector<int>& 
     }
     if (isNext) {
         a_.spec = a_.nextSpec;
+        a_.closedHow.clear();   // how the game before it was closed says nothing of this one's save
         setGameKeys(ctx);   // its package too: Keep Running is asked per app, not per launch
     }
     std::string why;
@@ -1472,6 +1506,7 @@ void LaunchModule::handleSpawn(Context& ctx, const ChanIn& m, std::vector<int>& 
         return;   // the stage decides: it exits (status 4 for a switch), and the launch ends
     }
     ctx.cancelTimer(kTimerSpawnWait);
+    ctx.cancelTimer(kTimerStage);
     phase_ = Phase::Running;
     a_.nextPending = false;
     // The pidfd: the stage watches the game with it (the session is the parent and reaps it).
@@ -1634,7 +1669,18 @@ void LaunchModule::stageExited(Context& ctx, pid_t pid, int st) {
     ctx.log("thimsy-stage " + std::to_string(pid) + " ended (" + howEnded(st) + ")");
     // What the stage sent before it exited and is still queued (its `closed <how>`, parity-07): the
     // channel's readiness and the stage's SIGCHLD come from one epoll_wait in no set order.
+    const int n = a_.n;
     drainChannel(ctx);
+    if (phase_ == Phase::Idle || a_.n != n) {
+        // Its `parked` was among them: the launch is behind the home by now (and Nano, or the next app,
+        // has the screen), frozen with no stage left to thaw it. It goes with its stage.
+        const int i = parkedIndex(n);
+        if (i >= 0) {
+            killParked(ctx, static_cast<size_t>(i), "its stage ended");
+            checkParked(ctx);
+        }
+        return;
+    }
     if (WIFEXITED(st) && WEXITSTATUS(st) == 4) a_.switchFailed = true;
     answerNext(ctx, "error:the stage ended");
     a_.nextPending = false;
@@ -1670,13 +1716,16 @@ void LaunchModule::gameExited(Context& ctx, pid_t pid, int st) {
         checkEnded(ctx);
     } else if (!a_.withStage) {
         endLaunch(ctx, "the game ended");
+    } else if (phase_ == Phase::Running) {
+        // The stage ends the launch: it kills the game's cgroup and exits, or says `between`.
+        ctx.setTimerIn(kTimerStage, kStageEndMs);
     }
-    // With a stage, the stage ends the launch: it kills the game's cgroup and exits.
 }
 
 // The session closes the game (a power-off or reboot): the stage's close ladder (STAGE-2, W40-D1).
-// Only a launch the stage runs and whose channel is open; otherwise the session signals the game.
-Ms LaunchModule::closeGame(Context& ctx, bool now) {
+// Only a launch the stage runs and whose channel is open (*running); otherwise the session signals the
+// game itself.
+Ms LaunchModule::closeGame(Context& ctx, bool now, bool* running) {
     // Keep Running (section 7): every parked launch closes by its own ladder beside the active one, in
     // parallel, so the wait is the longest ladder's. `close` thaws it first (the stage's dropHolds).
     Ms wait = 0;
@@ -1685,6 +1734,9 @@ Ms LaunchModule::closeGame(Context& ctx, bool now) {
     };
     size_t closed = 0;
     then_ = Then();   // nothing starts after this
+    // Nano has not gone yet: the launch it asked for does not start, and an app on its way back to the
+    // screen closes with the other parked ones.
+    if (phase_ == Phase::WaitingForNano) dropWaiting(ctx, "the session closes everything");
     if (phase_ == Phase::WaitingForReplace) {
         // The launch that waits for a parked one's ladder does not start any more; the ladder goes on.
         const int i = parkedIndex(a_.replaceN);
@@ -1696,8 +1748,8 @@ Ms LaunchModule::closeGame(Context& ctx, bool now) {
         ctx.launchEnded();
     }
     for (size_t i = 0; i < parked_.size(); ++i) {
+        waitFor(parked_[i].spec);   // one that closes already is waited for too
         if (parked_[i].closing) continue;
-        waitFor(parked_[i].spec);
         closeParked(ctx, i, now, now ? "the session closes everything now" : "power-off or reboot");
         ++closed;
     }
@@ -1713,6 +1765,7 @@ Ms LaunchModule::closeGame(Context& ctx, bool now) {
         ctx.log(std::string("the launch channel took no \"") + verb + "\": the session closes the game itself");
         return wait;
     }
+    if (running) *running = true;
     ctx.log(std::string("asked the stage to ") + verb + " launch " + std::to_string(a_.n));
     waitFor(a_.spec);
     if (phase_ == Phase::StartingNext) waitFor(a_.nextSpec);   // the stage may have the next game already
@@ -1744,8 +1797,11 @@ void LaunchModule::endLaunch(Context& ctx, const std::string& why) {
         phase_ == Phase::WaitingForReplace)
         return;
     ctx.log("launch " + std::to_string(a_.n) + " ends: " + why);
+    // Its game never ran and Nano has long gone, so the home says it did not start. Not for a power-off.
+    if (phase_ == Phase::Starting && ctx.store().get(kKeyShutdownStarted) != "1") a_.switchFailed = true;
     phase_ = Phase::Ending;
     ctx.cancelTimer(kTimerSpawnWait);
+    ctx.cancelTimer(kTimerStage);
     answer(ctx, "error:" + why);   // only when the stage ended before the request was answered
     answerNext(ctx, "error:" + why);
     a_.nextPending = false;
@@ -1759,7 +1815,8 @@ void LaunchModule::checkEnded(Context& ctx) {
     bool empty = a_.gamePid == 0 && a_.stagePid == 0;
     if (empty && a_.hasCgroup) {
         CgroupEvents ev;
-        empty = tree_.events(tree_.launchDir(a_.n), &ev) && !ev.populated;
+        // A cgroup that cannot be read has gone (as in checkParked): Nano does not wait for it forever.
+        empty = !tree_.events(tree_.launchDir(a_.n), &ev) || !ev.populated;
     }
     if (empty) {
         ctx.cancelTimer(kTimerReap);
@@ -1797,13 +1854,14 @@ void LaunchModule::finishLaunch(Context& ctx) {
     if (!then.on) recordQuickResume(ctx);   // a switch's next game keeps the prime its launch set
     ctx.kmsg("launch " + std::to_string(a_.n) + " ended");
     const bool notice = a_.switchFailed;
+    const std::string kind = a_.spec.kind;
     phase_ = Phase::Idle;
     a_ = Active();
     if (then.on) {
         startThen(ctx, then);
         return;
     }
-    if (notice) launchFailedNotice(ctx);
+    if (notice) launchFailedNotice(ctx, kind);
     if (!ctx.store().get(kKeyLaunchNextKind).empty()) ctx.store().set(kKeyLaunchNextKind, "");
     ctx.launchEnded();   // Nano comes back
 }
@@ -1955,6 +2013,9 @@ void LaunchModule::park(Context& ctx) {
             !pkgListHas([&store](const std::string& key) { return store.get(key); }, kBackgroundPkgsKey, pkg->second)) {
             a_.keep = false;
             a_.keepWhy = "the game it was switched to is not on Keep Running's list";
+        } else if (a_.spec.display != "kms" || a_.spec.hook == "none") {
+            a_.keep = false;   // decideKeep's rule: without the plane hook it never gets the new lease
+            a_.keepWhy = "the game it was switched to runs without the plane hook";
         }
     }
     if (phase_ != Phase::Running || !a_.keep) {
@@ -1962,16 +2023,16 @@ void LaunchModule::park(Context& ctx) {
                                 : a_.keepWhy.empty()     ? std::string("Keep Running is off for it")
                                                          : a_.keepWhy;
         ctx.log("launch " + std::to_string(a_.n) + " cannot stay behind the home (" + why + "): its stage closes it");
-        if (a_.channel < 0 || !sendPacket(a_.channel, kCloseVerb)) endLaunch(ctx, "a park that cannot be kept");
+        closeActive(ctx, "a park that cannot be kept");
         return;
     }
     saveOom(ctx, &a_);
     releaseLease(ctx, &a_);
     clearKeys(ctx);
     ctx.cancelTimer(kTimerSpawnWait);
+    ctx.cancelTimer(kTimerStage);
     a_.parkedAt = ctx.now();
     a_.answered = true;
-    a_.chained = false;
     const int n = a_.n;
     const std::string def = a_.spec.definition;
     parked_.push_back(a_);
@@ -2128,15 +2189,16 @@ void LaunchModule::publishParked(Context& ctx) {
         e.parkedAt = p.parkedAt;
         entries.push_back(e);
     }
-    ConfigStore& s = ctx.store();
-    const std::string key = parkedKey(entries);
-    if (s.get(kKeyParked) != key) s.set(kKeyParked, key);
     std::string err;
     AtomicWriteOptions opts;
     opts.durable = false;   // the run directory is tmpfs
     if (!writeFileAtomic(ctx.path(kParkedJson), parkedJson(entries), opts, &err)) {
         ctx.log("parked.json not written: " + err);
     }
+    // The key last: who watches it reads the file then.
+    ConfigStore& s = ctx.store();
+    const std::string key = parkedKey(entries);
+    if (s.get(kKeyParked) != key) s.set(kKeyParked, key);
 }
 
 // Section 6: memory pressure ends the oldest parked launch, as Android's lmkd ends cached apps. A PSI
@@ -2180,17 +2242,8 @@ void LaunchModule::onTimer(Context& ctx, int id) {
     switch (id) {
         case kTimerNanoExit:
             if (phase_ != Phase::WaitingForNano) return;
-            ctx.cancelLaunch();
             ctx.log("Nano did not exit within 5 s of its launch request: the launch is dropped");
-            answer(ctx, "error:Nano did not exit");
-            if (a_.resume) {   // a resume that did not happen: the launch stays parked
-                a_.resume = false;
-                parked_.push_back(a_);
-                publishParked(ctx);
-                watchPressure(ctx);
-            }
-            phase_ = Phase::Idle;
-            a_ = Active();
+            dropWaiting(ctx, "Nano did not exit");
             return;
         case kTimerReplace: {
             // The parked launch's ladder took too long: what is left of it is killed, and the new
@@ -2229,6 +2282,12 @@ void LaunchModule::onTimer(Context& ctx, int id) {
             if (phase_ != Phase::Starting) return;
             ctx.kmsg("thimsy-stage asked for no game within 15 s: ending launch " + std::to_string(a_.n));
             endLaunch(ctx, "the stage started no game");
+            return;
+        case kTimerStage:
+            // The stage hangs: only its exit would have ended the launch and brought Nano back.
+            if (phase_ == Phase::Between || phase_ == Phase::StartingNext) a_.switchFailed = true;
+            ctx.kmsg("thimsy-stage did not end launch " + std::to_string(a_.n) + " in time: the session does");
+            endLaunch(ctx, "the stage hangs");
             return;
         case kTimerReap: checkEnded(ctx); return;
         default: return;
