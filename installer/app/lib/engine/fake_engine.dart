@@ -36,6 +36,11 @@ class FakeEngine extends Engine {
   /// so it uses up neither.
   final List<ErrorEvent> flashErrors = [];
 
+  /// What a real flash that works says of its end (docs/engine-protocol.md):
+  /// the device restarted by itself, and what was written read back right.
+  bool flashRestarts = true;
+  bool flashVerified = true;
+
   /// When set, `space` answers `ok: false` with this `reason` (`fat32`,
   /// `probe_failed`).
   String? spaceReason;
@@ -845,6 +850,8 @@ class FakeEngine extends Engine {
             'ok': true,
             'backup': null,
             'commands': [_flashCommand],
+            'restarted': null,
+            'verified': null,
           }),
         ],
         log: log,
@@ -863,6 +870,13 @@ class FakeEngine extends Engine {
       const StageEvent('flash', 'Installing Thimsy'),
       for (var i = 1; i <= 4; i++)
         ProgressEvent(stage: 'flash', label: 'super', done: i, total: 4),
+      const StageEvent('verify', 'Checking the installation'),
+      const ProgressEvent(
+        stage: 'verify',
+        label: 'Checking boot_a',
+        done: 1,
+        total: 1,
+      ),
       const StageEvent('reboot', 'Restarting'),
     ];
     final error = hostError ?? _nextFlashError();
@@ -887,6 +901,8 @@ class FakeEngine extends Engine {
           'ok': true,
           'backup': '$job/backup/run-20261110-081500',
           'commands': const [_flashCommand],
+          'restarted': flashRestarts,
+          'verified': flashVerified,
         }),
       ],
       log: log,
@@ -903,6 +919,8 @@ class FakeEngine extends Engine {
     'wrong_device': 'flash',
     'full_install_needed': 'flash',
     'tool_failed': 'flash',
+    'other_driver': 'wait_device',
+    'install_not_verified': 'verify',
   };
 
   ErrorEvent? _nextFlashError() {
@@ -977,6 +995,31 @@ class FakeEngine extends Engine {
           ? "Unisoc's USB driver will be installed for 1782:4d00 the first time you flash"
           : 'No udev rule gives access to 1782:4d00',
     });
+  }
+
+  @override
+  EngineRun replaceDriver({required String device}) {
+    calls.add('drivers $device replace');
+    final failure = driversFailure;
+    return _script(
+      () => [
+        const StageEvent('driver', 'Replacing the USB driver'),
+        if (failure == null)
+          const PromptEvent(
+            id: 'enter_download_mode',
+            title: 'Hold Back and plug in the cable',
+            body: 'Keep holding until installation starts.',
+          ),
+        ?failure,
+        ResultEvent(failure == null, {
+          'type': 'result',
+          'ok': failure == null,
+          'status': failure == null ? 'ok' : 'missing',
+          'detail': '',
+        }),
+      ],
+      log: _logPath('drivers', device),
+    );
   }
 
   @override

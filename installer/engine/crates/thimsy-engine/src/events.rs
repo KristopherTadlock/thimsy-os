@@ -240,7 +240,7 @@ impl Reporter {
         });
     }
     pub fn error(&self, err: &anyhow::Error) {
-        let (code, hint) = crate::error::code_of(err);
+        let (code, _) = crate::error::code_of(err);
         let message = err
             .chain()
             .map(|c| c.to_string())
@@ -249,7 +249,7 @@ impl Reporter {
         self.emit(Event::Error {
             code: code.as_str().into(),
             message,
-            hint: hint.map(|h| crate::i18n::tr(&h)),
+            hint: crate::error::shown_hint(err),
         });
     }
 }

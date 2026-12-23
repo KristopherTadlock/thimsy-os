@@ -268,7 +268,8 @@ const CUBE: &[Row] = &[
 ];
 
 /// What a full install ran on the RG Cube before the plan's checks of sizes
-/// and names were added (from a run's log).
+/// and names were added (from a run's log), and the question about reading
+/// back what was written.
 const CUBE_FULL: &str = "\
     spd_dump --wait 300 keep_charge 1 fdl fdl.img 0x65000800 fdl fdl2.img 0xb4fffe00 \
     partition_list_4k backup/device-partitions.xml read_part prodnv 0 0x4000000 \
@@ -300,7 +301,7 @@ const CUBE_FULL: &str = "\
     common_rs1_b common_rs1_b.img write_part common_rs2_a common_rs2_a.img write_part \
     common_rs2_b common_rs2_b.img write_part ise_a ise_a.img write_part ise_b ise_b.img \
     write_part splloader splloader.img write_part splloader_bak splloader_bak.img \
-    erase_part userdata erase_part metadata reset";
+    erase_part userdata erase_part metadata ask reset";
 
 const CUBE_UPDATE: &str = "\
     spd_dump --wait 300 keep_charge 1 fdl fdl.img 0x65000800 fdl fdl2.img 0xb4fffe00 \
@@ -324,7 +325,7 @@ const CUBE_UPDATE: &str = "\
     0x100000 backup/check-vbmeta_odm_b.img write_part logo logo.img write_part \
     fbootlogo fbootlogo.img write_part vendor_boot_a vendor_boot_a.img write_part \
     vendor_boot_b vendor_boot_b.img write_part dtbo_a dtbo_a.img write_part dtbo_b \
-    dtbo_b.img write_part super super.img reset";
+    dtbo_b.img write_part super super.img ask reset";
 
 /// A PAC with these entries. Only its config can be read: the images are
 /// just their sizes.
@@ -408,13 +409,28 @@ fn the_real_rg_cube_firmware_installs_as_before() {
     let full = flash::spd_plan(&d, &p, Mode::Full).unwrap();
     let inv = flash::spd_invocation(&d, &full, "backup", false);
     assert_eq!(inv.display(), CUBE_FULL);
-    assert_eq!(inv.stdin.len(), 61, "59 writes and 2 erases");
+    assert_eq!(inv.stdin.len(), 62, "59 writes, 2 erases and the ask");
+    let mib = |p: &flash::SpdPlan| p.read_back.iter().map(|w| w.bytes).sum::<u64>() / MIB;
+    assert_eq!((full.read_back.len(), mib(&full)), (22, 388));
     let update = flash::spd_plan(&d, &p, Mode::Update).unwrap();
     let inv = flash::spd_invocation(&d, &update, "backup", false);
     assert_eq!(inv.display(), CUBE_UPDATE);
+    let read_back: Vec<&str> = update.read_back.iter().map(|w| &w.partition[..]).collect();
+    assert_eq!(
+        read_back,
+        ["vendor_boot_a", "vendor_boot_b", "dtbo_a", "dtbo_b"]
+    );
+    assert_eq!(mib(&update), 216);
     let device = p.config().unwrap().partitions;
     flash::check_device(&full.checks, &device).unwrap();
     flash::check_device(&update.checks, &device).unwrap();
+}
+
+#[test]
+fn a_misspelt_read_back_entry_is_refused() {
+    let d = recipe_with(|f| f.read_back.push("B00T".to_string()));
+    let why = refused(&d, CUBE, Mode::Update);
+    assert!(why.contains("read_back names B00T"), "{why}");
 }
 
 #[test]

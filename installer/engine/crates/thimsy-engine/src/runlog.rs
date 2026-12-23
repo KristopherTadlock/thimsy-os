@@ -74,8 +74,9 @@ pub fn target(cmd: &Command, user_dir: &dyn Fn() -> Option<PathBuf>) -> Option<T
         Command::Preseed { device, .. } => (user_dir(), "preseed", Some(device.clone())),
         Command::Drivers {
             device,
-            install: true,
-        } => (user_dir(), "drivers", Some(device.clone())),
+            install,
+            replace,
+        } if *install || *replace => (user_dir(), "drivers", Some(device.clone())),
         _ => return None,
     };
     Some(Target {

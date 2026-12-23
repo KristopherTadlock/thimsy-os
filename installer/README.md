@@ -18,7 +18,7 @@ on a Linux computer (below). Design:
 | `tools/make-thimsy-build.sh` | Turns a firmware from `scripts/build.sh` into the Thimsy package the installer takes (system image + patches + `pack.json`), checking the rebuild is byte-identical |
 | `tools/gen_systems.py` | Writes `catalog/systems.yaml` (the `ROMs/` folders and the extensions that place a ROM) from `mods/nano-systems.txt`; CI runs it with `--check` |
 | `tools/apply_pack.py` | Points a device's default package download at a new file name or release (rarely needed) |
-| `tools/spd_dump.patch` | Applied to `spd_dump` on every platform: FDL2's raw data writes and larger reads, progress during reads and writes, and the one-byte first message to FDL1. On the 32-bit Windows build it also opens the device through Unisoc's own driver (`Channel9.dll` the way Unisoc's tools use it, then Windows serial I/O done the same way) or WinUSB, and logs what Windows has for Unisoc USB devices |
+| `tools/spd_dump.patch` | Applied to `spd_dump` on every platform: FDL2's raw data writes and larger reads, progress during reads and writes, the one-byte first message to FDL1, and `ask`, which lets the engine check what was written before the device restarts. On the 32-bit Windows build it also opens the device through Unisoc's own driver (`Channel9.dll` the way Unisoc's tools use it, then Windows serial I/O done the same way) or WinUSB, and logs what Windows has for Unisoc USB devices |
 
 ## Status (0.1.0 test 1)
 

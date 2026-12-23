@@ -117,6 +117,24 @@ impl Invocation {
     }
 }
 
+/// What to say when the tool asks: `()` from an `approve` closure is
+/// [`Answer::Planned`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Answer {
+    /// The next line of the invocation's `stdin`.
+    Planned,
+    /// This line in its place, and after it "yes" to `more` further
+    /// questions (what the line has the tool do now), each of them approved
+    /// first like the others.
+    Instead { line: String, more: usize },
+}
+
+impl From<()> for Answer {
+    fn from(_: ()) -> Answer {
+        Answer::Planned
+    }
+}
+
 /// Runs `inv`, forwarding output as log events and calling `on_line` for
 /// each line (for progress parsing). If `on_line` fails, nothing more is
 /// answered, the tool is killed and that error is returned.
@@ -130,21 +148,22 @@ pub fn run(
 }
 
 /// Like [`run`], with `approve(n)` called before the `n`th answer (from 0)
-/// is given to the tool's prompt. If it fails, the answer is withheld,
-/// stdin is closed (the tool gives up without doing the operation), and
-/// its error is returned once the tool has exited.
+/// is given to the tool's prompt; it may give another one (see [`Answer`]).
+/// If it fails, the answer is withheld, stdin is closed (the tool gives up
+/// without doing the operation), and its error is returned once the tool
+/// has exited.
 ///
 /// With `answer_prompt` set, a tool that exits without having asked for
 /// every answer fails too: it didn't wait for the confirmations the caller
 /// counted on. If the app goes away before the first answer, the tool is
 /// killed; after it, the tool is left to finish (stopping a write halfway
 /// is worse, and every further step is still confirmed one by one).
-pub fn run_answering(
+pub fn run_answering<A: Into<Answer>>(
     inv: &Invocation,
     cwd: &Path,
     rep: &Reporter,
     on_line: impl FnMut(&str) -> Result<()>,
-    approve: impl FnMut(usize) -> Result<()>,
+    approve: impl FnMut(usize) -> Result<A>,
 ) -> Result<()> {
     let exe = locate(&inv.tool)?;
     run_exe(&exe, inv, cwd, rep, on_line, approve)
@@ -153,12 +172,12 @@ pub fn run_answering(
 /// Like [`run_answering`], with `tick` also called about every 200 ms while
 /// the tool runs (whether or not it prints anything). If it fails, the tool
 /// is killed as when `on_line` fails, and its error is returned.
-pub fn run_answering_ticking(
+pub fn run_answering_ticking<A: Into<Answer>>(
     inv: &Invocation,
     cwd: &Path,
     rep: &Reporter,
     on_line: impl FnMut(&str) -> Result<()>,
-    approve: impl FnMut(usize) -> Result<()>,
+    approve: impl FnMut(usize) -> Result<A>,
     tick: impl FnMut() -> Result<()>,
 ) -> Result<()> {
     let exe = locate(&inv.tool)?;
@@ -465,24 +484,24 @@ fn count(hay: &[u8], needle: &[u8]) -> usize {
     n
 }
 
-pub(crate) fn run_exe(
+pub(crate) fn run_exe<A: Into<Answer>>(
     exe: &Path,
     inv: &Invocation,
     cwd: &Path,
     rep: &Reporter,
     on_line: impl FnMut(&str) -> Result<()>,
-    approve: impl FnMut(usize) -> Result<()>,
+    approve: impl FnMut(usize) -> Result<A>,
 ) -> Result<()> {
     run_exe_ticking(exe, inv, cwd, rep, on_line, approve, || Ok(()))
 }
 
-pub(crate) fn run_exe_ticking(
+pub(crate) fn run_exe_ticking<A: Into<Answer>>(
     exe: &Path,
     inv: &Invocation,
     cwd: &Path,
     rep: &Reporter,
     mut on_line: impl FnMut(&str) -> Result<()>,
-    mut approve: impl FnMut(usize) -> Result<()>,
+    mut approve: impl FnMut(usize) -> Result<A>,
     mut tick: impl FnMut() -> Result<()>,
 ) -> Result<()> {
     if parent_is_gone() {
@@ -536,6 +555,8 @@ pub(crate) fn run_exe_ticking(
     let out_thread = std::thread::spawn(move || pump(stdout, false, prompt, tx));
 
     let mut err_lines = Vec::new();
+    // The answers planned; one given instead may add to them.
+    let mut answers = inv.stdin.clone();
     // Answers given so far (all of them, when written up front).
     let mut answered = if up_front { inv.stdin.len() } else { 0 };
     // Why the run stopped early: a refused answer, a fatal line, the app
@@ -630,16 +651,23 @@ pub(crate) fn run_exe_ticking(
                     continue;
                 }
                 queue.extend(later);
-                let answer = inv.stdin.get(answered);
-                let (Some(w), Some(answer)) = (stdin.as_mut(), answer) else {
+                let planned = answers.get(answered).cloned();
+                let (Some(w), Some(planned)) = (stdin.as_mut(), planned) else {
                     stdin = None; // nothing (more) to say: the tool gives up
                     continue;
                 };
-                if let Err(e) = approve(answered) {
-                    stopped = Some(e);
-                    stdin = None;
-                    continue;
-                }
+                let answer = match approve(answered).map(Into::<Answer>::into) {
+                    Ok(Answer::Planned) => planned,
+                    Ok(Answer::Instead { line, more }) => {
+                        answers.extend(vec!["yes".to_string(); more]);
+                        line
+                    }
+                    Err(e) => {
+                        stopped = Some(e);
+                        stdin = None;
+                        continue;
+                    }
+                };
                 // Approving can take a while (it may read whole
                 // partitions): the app may have gone meanwhile.
                 if answered == 0 && parent_is_gone() {
@@ -650,7 +678,7 @@ pub(crate) fn run_exe_ticking(
                 }
                 answered += 1;
                 if writeln!(w, "{answer}").and_then(|_| w.flush()).is_err()
-                    || answered == inv.stdin.len()
+                    || answered == answers.len()
                 {
                     stdin = None;
                 }
@@ -684,14 +712,14 @@ pub(crate) fn run_exe_ticking(
         .hint("Check the cable and that the device is still in its flashing mode, then try again.")
         .into());
     }
-    if answered < inv.stdin.len() {
+    if answered < answers.len() {
         return Err(EngineError::new(
             Code::ToolFailed,
             format!(
                 "{} finished without asking to confirm {} of its {} operations, so they weren't checked before they ran",
                 inv.tool,
-                inv.stdin.len() - answered,
-                inv.stdin.len()
+                answers.len() - answered,
+                answers.len()
             ),
         )
         .hint("Reinstall Thimsy Installer: its flashing tool isn't the version it expects.")

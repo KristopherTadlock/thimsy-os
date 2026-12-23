@@ -204,6 +204,7 @@ flash:
   fdl: [FDL, FDL2]
   update: [Super, VENDORBOOT, VENDORBOOT_B]
   update_check: [BOOT]
+  read_back: [VENDORBOOT, BOOT]
   writes_full: [vendor_boot_a, vendor_boot_b, boot_a, super]
   writes_update: [vendor_boot_a, vendor_boot_b, super]
   erase_full: [userdata, metadata]
@@ -1204,7 +1205,8 @@ fn flash_checks_the_image_the_device_and_the_backups() {
     // reading 4 KB at a time (the device restarted in download mode). It
     // stays short: each run's file is kept, marked incomplete.
     // The device is still in download mode's loader after the first run:
-    // the second waits until it's gone and back.
+    // the second waits until it's gone and back. (The first two looks at
+    // USB, before the run and before its first answer, count the devices.)
     let cube = (0x1782u16, 0x4d00u16, None::<String>);
     let restarts = || {
         crate::detect::test::SCANS.with(|s| {
@@ -1514,6 +1516,27 @@ fn flash_checks_the_base_the_connection_and_each_partition() {
     assert_eq!(code, Code::DeviceNotFound, "{err:#}");
     assert!(hint.unwrap().contains("USB connection"), "{err:#}");
     crate::detect::test::DEVICES.with(|d| *d.borrow_mut() = Some(vec![]));
+    // Two devices in download mode: refused before spd_dump even starts.
+    let cube = (0x1782u16, 0x4d00u16, None::<String>);
+    let two = vec![cube.clone(), cube.clone()];
+    crate::detect::test::DEVICES.with(|d| *d.borrow_mut() = Some(two));
+    fake_env(&[]);
+    let (rep, _) = quiet();
+    let err = flash::flash(&fx.catalog, &o(flash::Mode::Full), &rep).unwrap_err();
+    let more_than_one = Code::MoreThanOneDevice;
+    assert_eq!(crate::error::code_of(&err).0, more_than_one, "{err:#}");
+    assert!(!log.exists(), "spd_dump never ran");
+    // The second one joins while the first is waited for: refused before
+    // the first write.
+    crate::detect::test::SCANS.with(|s| s.borrow_mut().push_back(vec![cube]));
+    let (rep, _) = quiet();
+    let err = flash::flash(&fx.catalog, &o(flash::Mode::Full), &rep).unwrap_err();
+    assert_eq!(crate::error::code_of(&err).0, more_than_one, "{err:#}");
+    assert!(!format!("{err:#}").contains("stopped partway"), "{err:#}");
+    let text = std::fs::read_to_string(&log).unwrap();
+    assert!(text.contains("read_part prodnv"), "{text}");
+    assert!(!written(&text), "{text}");
+    crate::detect::test::DEVICES.with(|d| *d.borrow_mut() = Some(vec![]));
     // A write that breaks off after the first confirmed one: says so.
     fake_env(&[("FAKE_SPD_SHORT_WRITE", "vendor_boot_b")]);
     let (rep, _) = quiet();
@@ -1588,6 +1611,160 @@ fn flash_checks_the_base_the_connection_and_each_partition() {
     flash::flash(&fx.catalog, &dry, &rep).unwrap();
     drop(lock);
     job::clean(&fx.catalog, &ws, &["scratch"], &[]).unwrap();
+    tools::test::ENV.with(|e| e.borrow_mut().clear());
+    tools::test::TOOLS_DIR.with(|d| *d.borrow_mut() = None);
+    crate::detect::test::DEVICES.with(|d| *d.borrow_mut() = None);
+}
+
+/// What was written is read back before the device restarts: right, wrong
+/// once, wrong twice, and when it can't be read or the restart fails.
+#[cfg(unix)]
+#[test]
+fn boot_partitions_are_read_back_before_the_restart() {
+    use crate::tools;
+    let fx = good_fixture();
+    let ws = fx.dir.path().join("ws");
+    let (rep, _) = quiet();
+    job::build(&fx.catalog, &opts(&ws, false), &rep).unwrap();
+    let job_dir = job::job_dir(&ws, "testdev", "heavy");
+    let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tests/fake-tools");
+    tools::test::TOOLS_DIR.with(|d| *d.borrow_mut() = Some(fake));
+    crate::detect::test::DEVICES.with(|d| *d.borrow_mut() = Some(vec![]));
+    let log = fx.dir.path().join("spd.log");
+    // One install: how it ended, spd_dump's log and the engine's events.
+    let install = |mode, fault: &[(&str, &str)]| {
+        let _ = std::fs::remove_file(&log);
+        let mut env = vec![("FAKE_SPD_LOG".to_string(), log.display().to_string())];
+        env.extend(fault.iter().map(|(k, v)| (k.to_string(), v.to_string())));
+        tools::test::ENV.with(|e| *e.borrow_mut() = env);
+        let o = flash::FlashOptions {
+            job: job_dir.clone(),
+            mode,
+            dry_run: false,
+            host: Host::Linux,
+        };
+        let (rep, sink) = quiet();
+        let r = flash::flash(&fx.catalog, &o, &rep);
+        // Nothing read to be compared stays with the backups.
+        for run in std::fs::read_dir(job_dir.join("backup")).unwrap() {
+            for f in std::fs::read_dir(run.unwrap().path()).unwrap() {
+                let name = f.unwrap().file_name().into_string().unwrap();
+                assert!(!name.starts_with("check-"), "{name} was kept");
+            }
+        }
+        let events = std::mem::take(&mut *sink.0.lock().unwrap());
+        (r, std::fs::read_to_string(&log).unwrap(), events)
+    };
+    let count = |text: &str, line: &str| text.lines().filter(|l| l.starts_with(line)).count();
+    let stages = |events: &[Event]| -> Vec<String> {
+        let mut names = Vec::new();
+        for e in events {
+            if let Event::Stage { stage, .. } = e {
+                names.push(stage.clone());
+            }
+        }
+        names
+    };
+
+    // Right: read once each, after every write and erase, then restarted.
+    let (r, text, events) = install(flash::Mode::Full, &[]);
+    let r = r.unwrap();
+    assert_eq!((r.restarted, r.verified), (Some(true), Some(true)));
+    let after = text.split_once("erase_part metadata\n").expect(&text).1;
+    let mut lines = after.lines().map(|l| l.split(" ../").next().unwrap());
+    // The sizes are those of the images, in the order they're written.
+    for want in ["ask", "read_part vendor_boot_a", "read_part boot_a 0x2000"] {
+        let line = lines.next().unwrap();
+        assert!(line.starts_with(want), "{want}: {text}");
+    }
+    assert_eq!(lines.collect::<Vec<_>>(), ["ask", "reset"], "{text}");
+    let last = stages(&events).split_off(4);
+    assert_eq!(last, ["flash", "verify", "reboot"]);
+    assert!(events.iter().any(|e| matches!(e,
+        Event::Progress { stage, label, done, total }
+            if stage == "verify" && label == "Checking boot_a" && done == total)));
+    // An update reads back only what it wrote.
+    let (r, text, _) = install(flash::Mode::Update, &[]);
+    assert_eq!(r.unwrap().verified, Some(true));
+    let after = text.split_once("ask\n").expect(&text).1;
+    assert_eq!(count(after, "read_part vendor_boot_a"), 1, "{text}");
+    assert_eq!(count(after, "read_part"), 1, "{text}");
+
+    // Written wrong once: only that partition is written again, read back,
+    // and then the device restarts.
+    let (r, text, _) = install(flash::Mode::Full, &[("FAKE_SPD_BAD_WRITE", "boot_a")]);
+    let r = r.unwrap();
+    assert_eq!((r.restarted, r.verified), (Some(true), Some(true)));
+    assert_eq!(count(&text, "write_part boot_a"), 2, "{text}");
+    assert_eq!(count(&text, "read_part boot_a"), 2, "{text}");
+    assert_eq!(count(&text, "write_part vendor_boot_a"), 1, "{text}");
+    assert_eq!(count(&text, "read_part vendor_boot_a"), 1, "{text}");
+    assert_eq!(count(&text, "erase_part"), 2, "{text}");
+    assert_eq!(count(&text, "ask"), 4, "{text}");
+    assert!(text.ends_with("ask\nreset\n"), "{text}");
+
+    // Wrong again: said by name, and the device isn't restarted.
+    let (r, text, events) = install(flash::Mode::Full, &[("FAKE_SPD_BAD_WRITE", "boot_a:9")]);
+    let err = r.unwrap_err();
+    let (code, hint) = crate::error::code_of(&err);
+    assert_eq!(code, Code::InstallNotVerified, "{err:#}");
+    assert!(err.to_string().contains("boot_a doesn't read back"));
+    assert!(!format!("{err:#}").contains("partway"), "{err:#}");
+    assert!(hint.unwrap().contains("don't unplug or restart it yet"));
+    let shown = crate::error::shown_hint(&err).unwrap();
+    assert!(shown.starts_with("boot_a didn't read back"), "{shown}");
+    assert_eq!(count(&text, "write_part boot_a"), 2, "{text}");
+    assert!(!text.contains("reset"), "{text}");
+    assert!(!stages(&events).contains(&"reboot".to_string()));
+
+    // The second write breaks off: that is an install stopped partway.
+    let broken = [
+        ("FAKE_SPD_BAD_WRITE", "boot_a:9"),
+        ("FAKE_SPD_SHORT_WRITE_AGAIN", "boot_a"),
+    ];
+    let (r, text, _) = install(flash::Mode::Full, &broken);
+    let err = format!("{:#}", r.unwrap_err());
+    assert!(err.contains("stopped partway"), "{err}");
+    assert!(!text.contains("reset"), "{text}");
+
+    // One that can't be read isn't called wrong: the install goes on.
+    let (r, text, events) = install(
+        flash::Mode::Full,
+        &[("FAKE_SPD_READ_BACK_SHORT", "vendor_boot_a")],
+    );
+    let r = r.unwrap();
+    assert_eq!((r.restarted, r.verified), (Some(true), Some(false)));
+    assert_eq!(count(&text, "read_part boot_a"), 1, "{text}");
+    assert_eq!(count(&text, "write_part vendor_boot_a"), 1, "{text}");
+    assert!(text.ends_with("ask\nreset\n"), "{text}");
+    assert!(events.iter().any(|e| matches!(e,
+        Event::Log { level, message } if level == "warn" && message.contains("couldn't read vendor_boot_a back"))));
+
+    // The connection breaks while it's read back, or the device doesn't
+    // take the restart: installed all the same, and restarted by hand.
+    for (fault, value, verified) in [
+        ("FAKE_SPD_READ_BACK_DIES", "vendor_boot_a", false),
+        ("FAKE_SPD_NO_RESET", "1", true),
+    ] {
+        let (r, text, events) = install(flash::Mode::Full, &[(fault, value)]);
+        let r = r.unwrap();
+        assert_eq!(r.restarted, Some(false), "{fault}");
+        assert_eq!(r.verified, Some(verified), "{fault}");
+        assert_eq!(count(&text, "erase_part"), 2, "{text}");
+        assert!(!stages(&events).contains(&"reboot".to_string()));
+        assert!(r.backup.unwrap().join("prodnv.img").exists());
+    }
+
+    // A dry run says nothing about either.
+    let dry = flash::FlashOptions {
+        job: job_dir.clone(),
+        mode: flash::Mode::Full,
+        dry_run: true,
+        host: Host::Linux,
+    };
+    let r = flash::flash(&fx.catalog, &dry, &rep).unwrap();
+    assert_eq!((r.restarted, r.verified), (None, None));
+    assert!(r.commands[0].ends_with("erase_part metadata ask reset"));
     tools::test::ENV.with(|e| e.borrow_mut().clear());
     tools::test::TOOLS_DIR.with(|d| *d.borrow_mut() = None);
     crate::detect::test::DEVICES.with(|d| *d.borrow_mut() = None);

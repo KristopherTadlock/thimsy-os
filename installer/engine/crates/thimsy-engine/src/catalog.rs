@@ -204,6 +204,11 @@ pub struct Flash {
     /// `update` writes.
     #[serde(default)]
     pub update_check: Vec<String>,
+    /// PAC entries that are read back and compared once everything is
+    /// written, when the mode writes them; one that differs is written
+    /// again, once. Only partitions the loader stores exactly as sent.
+    #[serde(default)]
+    pub read_back: Vec<String>,
     /// Device partitions a full install writes and an update writes, as the
     /// plan shows them before anything is built. Flashing refuses to start
     /// when the firmware would write anything else.
