@@ -675,6 +675,21 @@ class Scratch(unittest.TestCase):
         self.build()
         self.assertEqual(self.check()[0], 0)
 
+    def test_fragment_file_nobody_reads(self):
+        # Only *.fragment right in features/ is merged: the package would be in no image.
+        self.build()
+        for name in ("features/foo.frag", "features/foo.fragment.txt", "features/audio/foo.fragment",
+                     "extra/foo.fragment", "foo.config"):
+            with self.subTest(name=name):
+                self.write("configs/fragments/" + name, "BR2_PACKAGE_THIMSY_FOO=y\n")
+                code, _, err = self.check()
+                self.assertEqual(code, 1)
+                self.assertIn("configs/fragments/%s is in no target" % name, err)
+                (self.dir / "configs/fragments" / name).unlink()
+        for name in ("features/README.md", "features/.foo.fragment.swp", "features/foo.fragment~"):
+            self.write("configs/fragments/" + name, "x\n")
+        self.assertEqual(self.check()[0], 0)
+
     def test_target_kinds(self):
         # A tier under a mistyped kind takes no features fragment: an image without its emulators.
         self.targets["t_dev"]["kind"] = "teir"
@@ -904,6 +919,19 @@ class Scratch(unittest.TestCase):
                 self.assertEqual(code, 1)
                 self.assertIn(message, err)
 
+    def test_tiers_line_written_wrong(self):
+        # It is only a comment then: the dev tool would go into every release.
+        for line in ("# tier: dev", "# Tiers: dev", "# tiers = dev", "# tiers : dev", "## tiers: dev", "# tiers dev"):
+            with self.subTest(line=line):
+                self.feature("tool", line + "\nBR2_SOMETHING=y\n")
+                self.build()
+                code, _, err = self.check()
+                self.assertEqual(code, 1)
+                self.assertIn("tool.fragment:1: write '# tiers: dev'", err)
+        self.feature("tool", "# For every\n# tier the dev and release images are built from.\nBR2_SOMETHING=y\n")
+        self.build()
+        self.assertEqual(self.check()[0], 0)
+
     def test_feature_changing_a_value_needs_override(self):
         self.feature("bad", "# BR2_aarch64 is not set\n")
         self.build()
@@ -935,6 +963,21 @@ class Scratch(unittest.TestCase):
                 self.assertIn("(%s=y)" % sym, err)
         self.feature("console", "# tiers: dev\nBR2_PACKAGE_STRACE=y\n")
         self.build()
+        self.assertEqual(self.check()[0], 0)
+
+    def test_what_dev_fragment_turns_on_stays_in_the_dev_images(self):
+        self.fragments["dev"] = (textwrap.dedent(self.fragments["dev"])
+                                 + "BR2_PACKAGE_LIBDRM_INSTALL_TESTS=y\nBR2_PACKAGE_ANDROID_TOOLS=y\n")
+        self.feature("gpu", "BR2_PACKAGE_LIBDRM_INSTALL_TESTS=y\n")
+        self.build()
+        code, _, err = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn("t_release (marked publish): BR2_PACKAGE_LIBDRM_INSTALL_TESTS=y "
+                      "(configs/fragments/features/gpu.fragment:1) is for development images", err)
+        self.assertNotIn("t_dev (", err)
+        self.feature("gpu", "# tiers: dev\nBR2_PACKAGE_LIBDRM_INSTALL_TESTS=y\n")
+        # USB Debugging's own fragment needs the package adbd is in.
+        self.feature("adbd", "BR2_PACKAGE_ANDROID_TOOLS=y\nBR2_PACKAGE_ANDROID_TOOLS_ADBD=y\n")
         self.assertEqual(self.check()[0], 0)
 
     def test_adbd_only_from_the_usb_debugging_fragment(self):
@@ -1014,6 +1057,17 @@ class Scratch(unittest.TestCase):
         self.assertEqual(self.kernel_errors(a="CONFIG_A=y\n", b="CONFIG_B=y\n# CONFIG_A is not set\n"),
                          ["board/fam/linux.d/b.fragment:2: CONFIG_A is n here and y at "
                           "board/fam/linux.d/a.fragment:1"])
+
+    def test_kernel_fragment_nobody_reads(self):
+        # Buildroot gets linux.d's *.fragment only: the driver would be missing.
+        for name in ("wifi.config", "wifi/a.fragment"):
+            with self.subTest(name=name):
+                self.write("board/fam/linux.d/README.md", "Not a fragment.\n")
+                self.write("board/fam/linux.d/" + name, "CONFIG_A=y\n")
+                self.assertEqual(defconfig.kernel_fragment_problems(self.dir),
+                                 ["board/fam/linux.d/%s: not read: a kernel fragment is "
+                                  "board/fam/linux.d/<name>.fragment" % name])
+                (self.dir / "board/fam/linux.d" / name).unlink()
 
     def test_kernel_option_the_kernel_does_not_offer(self):
         # ROCKNIX's RK3566 config has SND_DRIVERS off, so SND_ALOOP=m was dropped and Bluetooth

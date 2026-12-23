@@ -95,6 +95,7 @@ FORCED_PREFIXES = ("BR2_PACKAGE_THIMSY_", "BR2_PACKAGE_LIBRETRO_", "BR2_THIMSY_"
 SET_RE = re.compile(r"^(BR2_[A-Za-z0-9_]+)=(.*)$")
 UNSET_RE = re.compile(r"^# (BR2_[A-Za-z0-9_]+) is not set$")
 TIERS_RE = re.compile(r"^#\s*tiers:\s*(.*)$")
+TIERS_LIKE_RE = re.compile(r"^#+\s*tiers?\s*([:=]?)\s*(.*)$", re.IGNORECASE)
 FEATURES_REL = "configs/fragments/features"
 # targets.json's fragments: a name, or a path under linux/ (no "..", nothing absolute).
 REF_RE = re.compile(r"^\w[\w.-]*(?:/\w[\w.-]*)*$", re.ASCII)
@@ -316,6 +317,13 @@ class Tree:
         if ref not in self._fragments:
             self._fragments[ref] = parse_fragment(self.fragment_path(ref), self.fragment_label(ref))
         return self._fragments[ref]
+
+    def dev_settings(self) -> List[Setting]:
+        """What dev.fragment turns on; nothing when it cannot be read (the lint says so)."""
+        try:
+            return [s for s in self.parse(DEV_FRAGMENT) if s.value == "y"]
+        except (OSError, FragmentError):
+            return []
 
     # -- merging -------------------------------------------------------------
 
@@ -542,6 +550,14 @@ def read_lines(path: Path) -> List[str]:
         return f.read().replace("\r\n", "\n").split("\n")
 
 
+def fragment_files(folder: Path) -> List[Path]:
+    """Every file in and below a folder of fragments, whatever its name, but README.md, hidden files
+    and an editor's backups: the merges read only *.fragment right in it, so a file with
+    another name or place would be passed over without a word."""
+    return sorted(p for p in folder.rglob("*") if p.is_file() and p.name != "README.md"
+                  and not p.name.startswith(".") and not p.name.endswith("~"))
+
+
 def rel(base: Path, path: Path) -> str:
     return path.relative_to(base).as_posix()
 
@@ -655,12 +671,13 @@ def release_problems(tree: Tree, m: Merge) -> List[str]:
     if s is None or s.value is not None:
         no("root password not locked: needs '# BR2_TARGET_ENABLE_ROOT_LOGIN is not set' "
            "(Buildroot's default is root login with an empty password)")
-    for sym, what in (("BR2_PACKAGE_ANDROID_TOOLS_ADBD", "adbd"),
-                      ("BR2_PACKAGE_ANDROID_TOOLS_ADB", "adb"),
-                      ("BR2_TARGET_GENERIC_GETTY", "a serial getty"),
-                      ("BR2_PACKAGE_GDB", "gdb"), ("BR2_PACKAGE_GDB_SERVER", "gdbserver"),
-                      ("BR2_PACKAGE_STRACE", "strace"), ("BR2_PACKAGE_EVTEST", "evtest"),
-                      ("BR2_PACKAGE_THIMSY_DEVTOOLS", "the developer tools")):
+    tools = {"BR2_PACKAGE_ANDROID_TOOLS_ADBD": "adbd",
+             "BR2_PACKAGE_ANDROID_TOOLS_ADB": "adb",
+             "BR2_TARGET_GENERIC_GETTY": "a serial getty",
+             "BR2_PACKAGE_GDB": "gdb", "BR2_PACKAGE_GDB_SERVER": "gdbserver",
+             "BR2_PACKAGE_STRACE": "strace", "BR2_PACKAGE_EVTEST": "evtest",
+             "BR2_PACKAGE_THIMSY_DEVTOOLS": "the developer tools"}
+    for sym, what in tools.items():
         if m.is_y(sym):
             # The catch-up plan's OQ-ADB (decided, critic 27: USB Debugging only, off by
             # default; MTP-B) overrides I37 for USB Debugging only: adbd in every image, off
@@ -669,6 +686,12 @@ def release_problems(tree: Tree, m: Merge) -> List[str]:
             if sym == "BR2_PACKAGE_ANDROID_TOOLS_ADBD" and s.label == USB_DEBUGGING_FRAGMENT:
                 continue
             no("%s is enabled (%s=y)" % (what, sym))
+    # Whatever else dev.fragment turns on (test programs, ffmpeg's tools) is for dev images too.
+    named = {"BR2_THIMSY_FLAVOUR_DEV", "BR2_TARGET_ENABLE_ROOT_LOGIN"} | set(tools)
+    for s in tree.dev_settings():
+        if s.symbol not in named and m.is_y(s.symbol) and m.settings[s.symbol].label != USB_DEBUGGING_FRAGMENT:
+            no("%s=y (%s) is for development images: %s turns it on"
+               % (s.symbol, m.settings[s.symbol].where(), s.where()))
     for p in ext_paths(m.value("BR2_ROOTFS_OVERLAY")):
         if p.rstrip("/").endswith("-dev"):
             no("uses the dev overlay %s" % p)
@@ -699,7 +722,10 @@ def kernel_fragment_problems(linux: Path) -> List[str]:
         family = d.parent.name
         set_at: Dict[str, Tuple[str, str]] = {}  # option -> (value, "n" for off; where)
         needs: Dict[str, str] = {}
-        for f in sorted(d.glob("*.fragment")):
+        for f in fragment_files(d):
+            if f.parent != d or not f.name.endswith(".fragment"):
+                errors.append("%s: not read: a kernel fragment is %s/<name>.fragment" % (rel(linux, f), rel(linux, d)))
+                continue
             above = ""
             for n, line in enumerate(read_lines(f), 1):
                 where = "%s:%d" % (rel(linux, f), n)
@@ -786,10 +812,11 @@ def lint(tree: Tree, merges: Dict[str, Merge]) -> Tuple[List[str], List[str]]:
 
     refs = tree.all_fragment_refs()
     in_targets = {tree.fragment_path(r) for t in tree.targets.values() for r in t.fragments}
-    for p in sorted((linux / "configs" / "fragments").glob("*.fragment")):
+    in_targets.update(tree.fragment_path(r) for r in tree.feature_refs())
+    for p in fragment_files(linux / "configs" / "fragments"):
         if p not in in_targets:
             errors.append("%s is in no target of targets.json, so no image gets what it selects; a package's "
-                          "own fragment goes in %s/" % (rel(linux, p), FEATURES_REL))
+                          "own fragment is %s/<name>.fragment" % (rel(linux, p), FEATURES_REL))
     used_paths = set()
     overrides: List[Tuple[str, str, int]] = []
     for ref in refs:
@@ -847,6 +874,12 @@ def lint(tree: Tree, merges: Dict[str, Merge]) -> Tuple[List[str], List[str]]:
                           % (ref, marks[-1]))
         elif tiers == []:
             errors.append("%s:%d: '# tiers:' names nothing, so no image gets the fragment" % (ref, marks[0]))
+        for n, line in enumerate(read_lines(tree.fragment_path(ref)), 1):
+            mo = TIERS_LIKE_RE.match(line)
+            words = mo.group(2).split() if mo and not TIERS_RE.match(line) else []
+            if words and (mo.group(1) or tokens.issuperset(words)):
+                errors.append("%s:%d: write '# tiers: %s', or it is only a comment and every tier gets the "
+                              "fragment" % (ref, n, " ".join(words)))
         for tok in tiers or []:
             if tok not in tokens:
                 errors.append("%s: '# tiers:' names %s, which is no tier, tier target or flavour"
