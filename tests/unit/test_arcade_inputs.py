@@ -1114,3 +1114,73 @@ class NamesInTheTables(util.TestCase):
                     if name != "mame.tsv":
                         want = self.OTHER_ORDER.get((name, set_), want)
                     self.assertEqual(want, f[6])
+
+
+class RefusedByTheTool(util.TestCase):
+    """What merge.py must stop at: Nano shows a wrong or empty map for it without a word."""
+
+    LAYOUTS = [("two", "b,a"), ("one", "b")]
+    GOOD = {"class": "stick", "players": "2", "ways": "8", "buttons": "2", "layout": "on:two;off:one",
+            "labels": "Shot|Bomb", "extras": "r2=Gas Pedal;names=thimsy"}
+
+    def render(self, layouts=None, head=None, **changes):
+        row = {k: v for k, v in dict(self.GOOD, **changes).items() if v is not None}
+        return merge.render("mamearcade", {"game": row}, self.LAYOUTS if layouts is None else layouts,
+                            header(**(head or {})))
+
+    def test_the_shipped_tables_pass_unchanged(self):
+        for name, core in TABLE_CORES:
+            with self.subTest(name):
+                text = util.slurp(os.path.join(TABLES, name), text=True)
+                headers, _, games = parse_table(text)
+                layouts = [tuple(line.split("\t")[1:]) for line in text.splitlines() if line.startswith("#layout\t")]
+                rows = {}
+                for set_, f in games.items():
+                    parent = f[0].lstrip("=-")
+                    full = [f[0]] + games[parent][1:] if f[0].startswith("=") else f
+                    rows[set_] = dict(zip(merge.COLUMNS[2:], full[1:]), parent=parent)
+                self.assertEqual(text, merge.render(core, rows, layouts, {k: v[0] for k, v in headers.items()}))
+
+    def test_game_lines(self):
+        self.assertIn("game\t-\tstick\t2\t8\t2\ton:two;off:one\tShot|Bomb\tr2=Gas Pedal;names=thimsy\n", self.render())
+        for change in ({"class": "sti\tck"}, {"class": "Stick"}, {"players": "17"}, {"ways": "x"},
+                       {"buttons": "999", "labels": None}, {"labels": "Shot"}, {"buttons": "~2"},
+                       {"layout": "on:two;off:gone"}, {"layout": "dev"}, {"parent": "No Set"},
+                       {"extras": "r9=Gas Pedal"}, {"extras": "r2=Gas\nother\t-\tstick"}, {"labels": "Shot|\x1bBomb"}):
+            with self.subTest(change), self.assertRaises(merge.MergeError):
+                self.render(**change)
+
+    def test_header_lines(self):
+        for layouts in (self.LAYOUTS + [("two", "a,b")], self.LAYOUTS + [("bad", "b,z")],
+                        self.LAYOUTS + [("bad", "b,l=")], self.LAYOUTS + [("bad", ",".join(["b"] * 33))]):
+            with self.subTest(layouts[-1]), self.assertRaises(merge.MergeError):
+                self.render(layouts)
+        for head in ({"licence": "x\r"}, {"licence": "x" * 1100}):
+            with self.subTest(head), self.assertRaises(merge.MergeError):
+                self.render(head=head)
+
+    def test_the_dumps_records(self):
+        text = fixture("fbneo_dump.txt")
+        fire = "I\t6\t1\tp1 fire 1\tP1 Weak Punch\n"
+        for new in (fire + fire, fire + "Q\t1\n", "I\t6\n", "I\tsix\t1\tp1 fire 1\tP1 Weak Punch\n",
+                    fire + "V\tGIT85c89235d\t9\n", fire + "D\t5\t0\t1\t0\t1\tIsix\tWeak Punch\n"):
+            with self.subTest(new), self.assertRaisesRegex(merge.MergeError, r"dump\.txt:\d+: "):
+                merge.fbneo_rows(self.write("dump.txt", text.replace(fire, new, 1)))
+
+    def test_a_game_that_is_left_out_is_said(self):
+        report = merge.collections.Counter()
+        merge.fbneo_rows(self.write("dump.txt", fixture("fbneo_dump.txt") + "X\tlostgame\tsignal 11\n"), None, report)
+        self.assertEqual(1, report["left out, its driver failed in the dump: lostgame"])
+        merge.apply_thimsy("mamearcade", {}, {"renamed": {"buttons": 1, "labels": ["Shot"], "check": "one"}}, None, report)
+        self.assertEqual(1, report["not a set of this core: renamed"])
+
+    def test_a_fire_0_does_not_take_the_last_buttons_place(self):
+        text = fixture("fbneo_dump.txt").replace("p1 fire 1\tP1 Weak Punch", "p1 fire 0\tP1 Weak Punch", 1)
+        rows, layouts, _ = merge.fbneo_rows(self.write("dump.txt", text))
+        entries = dict(layouts)[re.match(r"c:(\w+)", rows["sf2"]["layout"]).group(1)].split(",")
+        self.assertEqual(["-", "x", "l", "b", "a", "r", "y=Weak Punch"], entries[:7])
+
+    def test_a_core_without_a_locked_file(self):
+        lock = self.write("lock", "fbneo_libretro_android.so.zip  bundled\n")
+        with self.assertRaises(merge.MergeError):
+            merge.lock_sha(lock, "fbneo")

@@ -370,7 +370,7 @@ ArcadeLayout layoutFor(const ArcadeGame& game, const ArcadeHeader& header, const
         out.joy.push_back(e.empty() ? std::string("-") : e);
         if (e == "-" || e.empty()) continue;
         if (game.buttonsKnown && k > game.buttons) continue;
-        if (!out.button.count(e)) out.button[e] = k;
+        if (!out.button.emplace(e, k).second) out.more.emplace_back(e, k);
     }
     for (const std::string& e : game.extras) {
         const size_t eq = e.find('=');
