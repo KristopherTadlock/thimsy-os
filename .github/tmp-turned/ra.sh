@@ -41,9 +41,11 @@ __attribute__((constructor)) static void begin(void)
 }
 C
   # With configuration.c's own flags: settings_t's layout follows them.
-  cc=$(make -nB V=1 "$(find . -name configuration.o | head -1 | sed 's#^\./##')" 2>/dev/null | grep -E 'configuration\.c' | tail -1)
+  obj=$(find . -name configuration.o | head -1 | sed 's#^./##'); echo "object: $obj"; touch configuration.c
+  make -n V=1 "$obj" > /tmp/dry.log 2>&1 || true; tail -5 /tmp/dry.log | cut -c1-3000
+  cc=$(grep -E 'configuration\.c' /tmp/dry.log | grep -v '^ *echo' | tail -1 || true)
   cc=$(echo "$cc" | sed -E 's# -c # #; s#-o [^ ]+#-fPIC -shared -o /tmp/save.so#; s#(^| )[^ ]*configuration\.c#\1/tmp/save.c -I.#; s#-M[MTFP]?D? [^ ]*\.d##g')
-  echo "$cc"; eval "$cc"
+  echo "$cc"; eval "$cc"; ls -l /tmp/save.so
   cd ..
 fi
 set +e
