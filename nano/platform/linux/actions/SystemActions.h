@@ -20,7 +20,9 @@
 //   session request `wifi:on` or `wifi:off`, for which thimsy-session runs `D30net start` or `stop`
 //   as root (wpa_supplicant on the first wlan interface, with its control socket in
 //   /run/wpa_supplicant, and udhcpc). Nano does not start daemons itself: it will run as user nano
-//   (OA-27, OA-30; W40-D14b).
+//   (OA-27, OA-30; W40-D14b). After an `on` that failed the key stays 1, and the next `on` asks for
+//   `wifi:off` first: a start cut short may have left wpa_supplicant running, which a second start
+//   fails on.
 // - forgetWifiNetwork: REMOVE_NETWORK <id> and SAVE_CONFIG on wpa_supplicant's control socket
 //   (WpaCtrl.h); the id is wpa_supplicant's own network id. Once saved, the Internet Connection
 //   wizard's settings for its SSID (netConfDir/<hex SSID>.conf) are removed, unless another saved
@@ -51,6 +53,7 @@
 // on the caller's thread: it is quick, and Nano reads the zone back right after.
 #pragma once
 
+#include <atomic>
 #include <functional>
 #include <memory>
 #include <string>
@@ -91,6 +94,14 @@ bool validZoneId(const std::string& id);
 
 // "AA:BB:CC:DD:EE:FF" (either case).
 bool validMac(const std::string& mac);
+
+// The last time this Nano turned the radio on, it did not come on (the session's error or silence, or
+// no `power on`): its switch's key says 1 all the same. False again once it is switched. Settings asks,
+// so that On chosen again is not taken as "already on".
+inline std::atomic<bool>& radioStartFailed(bool bluetooth) {
+    static std::atomic<bool> failed[2] = {};
+    return failed[bluetooth ? 1 : 0];
+}
 
 // setBluetoothEnabled's switch, all of it on the caller's thread: the key, then D35bluetooth start
 // and `bluetoothctl power on` (with its tries), or `power off` and bt:off. Uses the options' ask,

@@ -124,6 +124,7 @@ void writeBluetoothKey(bool on) {
 // The switch after the key: on, D-Bus and bluetoothd first, then the radio; off, the radio, then the
 // daemons.
 void bluetoothSwitch(const Options& o, bool on) {
+    radioStartFailed(true) = false;
     if (on) {
         const int status = btScript(o, true);
         if (status == kBtNoneStatus) {
@@ -132,11 +133,17 @@ void bluetoothSwitch(const Options& o, bool on) {
             ALOGW("Bluetooth on: this device has none; %s back to 0", kBluetoothEnabledKey);
             writeBluetoothKey(false);
         }
-        if (status != 0) return;
+        if (status != 0) {
+            radioStartFailed(true) = status != kBtNoneStatus;
+            return;
+        }
         for (int i = 1;; i++) {
             const RunResult r = bluetoothctl(o, {"bluetoothctl", "power", "on"}, kBtPowerMs, i < kBtPowerTries);
             // Retried only while it fails at once: not found, a timeout or the last try ends it.
-            if (r.status == 0 || r.status == 127 || r.timedOut || i >= kBtPowerTries) break;
+            if (r.status == 0 || r.status == 127 || r.timedOut || i >= kBtPowerTries) {
+                radioStartFailed(true) = r.status != 0;
+                break;
+            }
             o.pause(kBtRetryMs);
         }
     } else {
@@ -169,7 +176,11 @@ class LinuxSystemActions : public nanoplat::SystemActions {
     void setWifiEnabled(bool on) override {
         // The setting at once, so it reads back; the script on the worker.
         if (property_set(kWifiEnabledKey, on ? "1" : "0") != 0) ALOGE("could not write %s", kWifiEnabledKey);
-        post([this, on] { wifiScript(on); });
+        const bool again = radioStartFailed(false).exchange(false);
+        post([this, on, again] {
+            if (on && again) wifiScript(false);   // what the failed start may have left running
+            wifiScript(on);
+        });
     }
 
     void forgetWifiNetwork(int savedNetId) override {
@@ -259,6 +270,7 @@ class LinuxSystemActions : public nanoplat::SystemActions {
             ALOGI("Wi-Fi %s", on ? "on" : "off");
         else if (r.state == SessionReply::State::Error)
             ALOGW("Wi-Fi %s: %s", on ? "on" : "off", r.error.c_str());
+        radioStartFailed(false) = on && r.state != SessionReply::State::Ok;
     }
 
     void forget(int savedNetId) {

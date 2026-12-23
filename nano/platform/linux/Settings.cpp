@@ -34,6 +34,7 @@
 #include <log/log.h>
 
 #include "Capabilities.h"   // globalShadersShipped (W26-shaders)
+#include "actions/SystemActions.h"   // radioStartFailed
 #include "display/AccelKey.h"
 #include "NanoCanvasTurn.h"  // canvasturn::homeTurnFor: the Screen Orientation row (ORIENT W40-D4b)
 #include "shade/GlobalShaderModel.h"   // GS_KEY_PREFIX: the global shader settings (W26-shaders)
@@ -666,7 +667,8 @@ class LinuxSettings : public nanoplat::Settings {
 
     // "1" or "true" turns the radio on, "0" or "false" off; any other value is refused. A switch
     // already in that state is left alone: D30net start is not idempotent (a second wpa_supplicant
-    // fails on the control socket and a second udhcpc starts).
+    // fails on the control socket and a second udhcpc starts). Not after a start that failed: the switch
+    // says on, the radio is off, and On chosen again tries again, as on Android.
     bool switchRadio(const RadioSetting& r, const std::string& value) {
         bool on = false;
         if (value == "1" || value == "true") {
@@ -678,7 +680,7 @@ class LinuxSettings : public nanoplat::Settings {
                   value.size());
             return false;
         }
-        if (propIs(r.switchKey, "1") == on) return true;
+        if (propIs(r.switchKey, "1") == on && !(on && actions::radioStartFailed(r.bluetooth))) return true;
         if (r.bluetooth) {
             radios_->setBluetoothEnabled(on);
         } else {

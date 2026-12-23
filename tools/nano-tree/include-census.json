@@ -4067,6 +4067,7 @@
     "nano:NanoCanvasTurn.h",
     "nano:platform/linux/Capabilities.h",
     "nano:platform/linux/Settings.h",
+    "nano:platform/linux/actions/SystemActions.h",
     "nano:platform/linux/display/AccelKey.h",
     "nano:shade/GlobalShaderModel.h",
     "shim:compat/include/cutils/properties.h",
@@ -5156,6 +5157,7 @@
    "includes": [
     "missing:Capabilities.h",
     "missing:Settings.h",
+    "missing:actions/SystemActions.h",
     "missing:compat_test_util.h",
     "shim:compat/include/cutils/properties.h"
    ]
