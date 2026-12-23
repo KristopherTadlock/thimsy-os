@@ -116,6 +116,13 @@ class LaunchCase(SessionCase):
         lines = self.ran("fake-game")
         return lines[0] if lines else ""
 
+    def started_directly(self) -> int:
+        """The game's pid once the session has written it and the answer: the game notes itself as soon as it
+        is forked, which may be before either."""
+        wait_for(lambda: self.prop("sys.thimsy.session.done").startswith("1:"), what="the launch's answer")
+        self.assertEqual(self.prop("sys.thimsy.session.done"), "1:ok")
+        return int(self.prop("sys.thimsy.game.pid"))
+
 
 class ALaunchThroughTheStage(LaunchCase):
     """overlay.md 4.4 with a stage: Nano held, the cgroups, the stage as fd 3's peer, the game at its
@@ -263,12 +270,11 @@ class ALaunchWithNoStage(LaunchCase):
 
     def test_the_launch(self):
         wait_for(self.game_line, what="the game")
+        game = self.started_directly()
         self.assertIn("OVERLAY=unset", self.game_line())
         self.assertIn("SDL_VIDEODRIVER=kmsdrm", self.game_line())
         self.assertEqual(self.ran("thimsy-stage"), [])
         self.assertEqual(self.prop("sys.thimsy.stage.pid"), "")
-        game = int(self.prop("sys.thimsy.game.pid"))
-        self.assertEqual(self.prop("sys.thimsy.session.done"), "1:ok")
         self.assertEqual(self.r.read("/sys/fs/cgroup/thimsy/launch-1/game/cgroup.procs"), "0")
         self.sync()
         self.assertEqual(self.nano_starts(), 1)
@@ -318,10 +324,11 @@ class ALaunchAskedForDuringAMount(LaunchCase):
         wait_for(lambda: self.ran("mount-saw-nano"), what="the mount")
         self.assertEqual(self.ran("mount-saw-nano"), ["mount-saw-nano Z"])
         wait_for(lambda: self.game_line() or self.nano_starts() > 1, what="the game")
+        game = self.started_directly() if self.nano_starts() == 1 else 0
         self.sync()
         self.assertEqual(self.nano_starts(), 1, self.log())
         self.assertEqual(len(self.ran("fake-game")), 1)
-        os.killpg(int(self.prop("sys.thimsy.game.pid")), signal.SIGTERM)
+        os.killpg(game, signal.SIGTERM)
         wait_for(lambda: len(self.ran("thimsy-nano")) == 2, what="Nano back after the game")
 
 
