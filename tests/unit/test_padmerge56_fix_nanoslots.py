@@ -135,9 +135,10 @@ class LaunchPathsWriteTheSession(unittest.TestCase):
         # No gammapad to answer: nothing is waited for (test_padmerge56_fix_r7_nano runs it).
         self.assertLess(ack.index("!appSessionAnswered()"), ack.index("std::thread("))
         # The held start is released by whichever comes first: the worker, the exit, the end of the loop.
-        # (pollInput's exit branch, right before it asks the loop to end.)
-        exit_branch = self.input_cpp.split("fireHeldLaunchTrigger();   // review X1: a start still waiting", 1)[1][:200]
-        self.assertIn("mExitRequested = true;", exit_branch)
+        # (pollInput's exit branch, right before afterLaunch() asks the loop to end.)
+        exit_branch = self.input_cpp.split("fireHeldLaunchTrigger();   // review X1: a start still waiting", 1)[1][:500]
+        self.assertIn("afterLaunch(", exit_branch)
+        self.assertIn("mExitRequested = true;", function_text(self.input_cpp, "void NanoMenu::afterLaunch("))
         self.assertIn("fireHeldLaunchTrigger();   // review X1: an app start still waiting", self.menu_cpp)
         fire = function_text(self.input_cpp, "void NanoMenu::fireHeldLaunchTrigger() {")
         self.assertIn("mLaunchTriggerHeld.exchange(false)", fire)
@@ -168,10 +169,10 @@ class LaunchPathsWriteTheSession(unittest.TestCase):
             self.assertNotIn("mCcBottomApp = pkg", around)   # the bottom-panel path is not one of them
 
     def test_quick_resume_exits_end_the_runner_session(self):
-        # NR-4: every QR exit that sets mExitRequested ends it first (the loop's top call is never reached
+        # NR-4: every QR exit (afterLaunch(), which sets mExitRequested) ends it first (the loop's top call is never reached
         # again). The two RetroArch hand-offs hand the app's own session over in the same write.
         text = self.menu_cpp
-        qr_exits = [m.start() for m in re.finditer(r"mExitRequested = true;", text)]
+        qr_exits = [m.start() for m in re.finditer(r"afterLaunch\(LaunchResult::Started", text)]
         covered = 0
         for pos in qr_exits:
             before = text[max(0, pos - 450):pos]
