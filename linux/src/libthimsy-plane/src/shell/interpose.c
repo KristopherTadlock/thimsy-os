@@ -680,6 +680,21 @@ TP_EXPORT int drmSetClientCap(int fd, uint64_t capability, uint64_t value) {
             return -1;
         }
     }
+    if (capability == DRM_CLIENT_CAP_ATOMIC && value == 0 && !tp_g.forked) {
+        pthread_mutex_lock(&tp_g.lock);
+        /* A Vulkan game has no GBM device to destroy: giving back its atomic cap is the end of its
+         * window (SDL's, CU-GPU-LINUX-2). The next window may be on another open of the card, where
+         * neither the cap nor the menu's buffers hold. With an EGL display this is not that. */
+        if (tp_g.mk.game_atomic && tp_g.dpy == EGL_NO_DISPLAY) {
+            tp_bfi_teardown_locked();
+            tp_menu_teardown_locked("the game gave its atomic cap back");
+            tp_shade_teardown_locked("the game gave its atomic cap back");
+            forget_prop_caches();
+            tp_display_forget_locked();
+            tp_g.drm_fd = -1; /* SDL may close it next; the next window's own comes with its first call */
+        }
+        pthread_mutex_unlock(&tp_g.lock);
+    }
     return tp_real.drmSetClientCap(fd, capability, value);
 }
 

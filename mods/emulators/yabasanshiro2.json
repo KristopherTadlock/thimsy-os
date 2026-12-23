@@ -56,10 +56,11 @@
   },
   "name": "YabaSanshiro 2",
   "notes": [
-    "Thimsy's YabaSanshiro 2 build 7 of 1.20.55 (the Android app's fork) with a Linux SDL2 frontend (linux/package/yabasanshiro2, tools/yabasanshiro2/linux; CU-YABA2-LINUX-1). The Saturn default on Linux on every family; Beetle Saturn (mednafen-saturn.json) stays a pick where it shows; the yabasanshiro core is not shipped (CU-PARITY03-1). Android's Saturn default is unchanged (Beetle, yaba2-2).",
+    "Thimsy's YabaSanshiro 2 build 8 of 1.20.55 (the Android app's fork) with a Linux SDL2 frontend (linux/package/yabasanshiro2, tools/yabasanshiro2/linux; CU-YABA2-LINUX-1). The Saturn default on Linux on every family; Beetle Saturn (mednafen-saturn.json) stays a pick where it shows; the yabasanshiro core is not shipped (CU-PARITY03-1). Android's Saturn default is unchanged (Beetle, yaba2-2).",
     "It stands for Android's YabaSanshiro 2 app (org.devmiyax.yabasanshioro2), so the BIOS installer's Yaba slot and systems.json's launchPkg find it. Shown on every device: the dynarec build is the light Saturn emulator, as on Android's weak devices.",
     "With HOME=/storage its settings, backup RAM, cartridge, states and BIOS folder are /storage/.config/yabasanshiro2 (yabasanshiro2.ini, memory.ram, dram32.ram, states/<game code>/, bios/). The built-in BIOS is the default, as the app's; a BIOS file the installer copies into bios/ is used when the settings name it (bios=<file>).",
-    "The universal hotkeys are native, as in the app: F2 save state, F4 load newest, F6 fast forward, F8 exit (mods/hotkeys/yabasanshiro2.json, shipped on Linux by mods/hotkeys/linux/yabasanshiro2.json). Close sends F8 so the exit flushes backup RAM as the app's Exit does. Rotation is the SDL patch's (rotation.mode sdl). First run on a device checks the SDL/KMS context, the async-rendering second context and SIGTERM-less close (docs/linux/TEST-PLAN.md YABA2-LINUX)."
+    "The universal hotkeys are native, as in the app: F2 save state, F4 load newest, F6 fast forward, F8 exit (mods/hotkeys/yabasanshiro2.json, shipped on Linux by mods/hotkeys/linux/yabasanshiro2.json). Close sends F8 so the exit flushes backup RAM as the app's Exit does. Rotation is the SDL patch's (rotation.mode sdl). First run on a device checks the SDL/KMS context, the async-rendering second context and SIGTERM-less close (docs/linux/TEST-PLAN.md YABA2-LINUX).",
+    "Players follow their device, as in the app's build 8: player 1 and 2 are the pads thimsy-padd gives those numbers (the built-in controls and a merged pad are player 1), mid-game too; any other pad drives nobody, and a pad that goes lets its buttons go (yaba_linux_players.h; CU-YABA8-LINUX-1)."
   ],
   "packages": [
     "org.devmiyax.yabasanshioro2"

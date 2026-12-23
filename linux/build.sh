@@ -569,9 +569,11 @@ docker run --rm --platform "$PLATFORM" \
   "$DOCKER_IMAGE" sh -euc '
   export DEBIAN_FRONTEND=noninteractive FORCE_UNSAFE_CONFIGURE=1
   apt-get -qq update >/dev/null
+  # bison and flex: Buildroot builds its own for the target Mesa, but its
+  # host-mesa3d (the shader compiler Panfrost needs) only looks in PATH.
   apt-get -qq install -y --no-install-recommends build-essential file wget cpio unzip \
     rsync bc git ca-certificates python3 perl patch xz-utils bzip2 gzip libncurses-dev \
-    cmake >/dev/null
+    cmake bison flex >/dev/null
   B="/build/buildroot-$BR_VERSION"
   [ -d "$B" ] || tar -xJf "/dl/buildroot-$BR_VERSION.tar.xz" -C /build
   O="/build/$OUT_NAME"

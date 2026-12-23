@@ -165,6 +165,25 @@ TEST(StageCore, SessionCloseReportsClosedGracefulTermKilled) {
 // parity-07: RetroArch quits on QUIT. Its main process's exit (the pidfd) comes before the cgroup
 // empties, and the ladder then kills what is left of the cgroup: the report is still the step the
 // game ended in, not that sweep-up kill.
+// The launch's own close_grace_ms (launch.json): a game that needs 12 s to save ends in the graceful step,
+// and the status line gives the ladder's length to the overlay's switch.
+TEST(StageCore, TheLaunchsGraceIsTheLadders) {
+    StageSetup setup = setupFor(false);
+    setup.launch.closeGraceMs = 15000;
+    Running r(false, setup, true);
+    EXPECT_NE(r.reply(0, "status").find(" close_ms=18000 "), std::string::npos);
+    Acts a = r.channel(0, "close");
+    EXPECT_EQ(count(a, ActKind::SignalGame, SIGTERM), 1);
+    a = r.core.onTick(12000);
+    EXPECT_EQ(count(a, ActKind::SignalGame), 0);
+    EXPECT_EQ(count(a, ActKind::CgroupKill), 0);
+    r.core.gameExited(12100);
+    a = r.core.cgroupEmptied(12150);
+    EXPECT_EQ(count(a, ActKind::ChannelSend, "closed graceful"), 1);
+    Running plain(false);
+    EXPECT_NE(plain.reply(0, "status").find(" close_ms=6000 "), std::string::npos);
+}
+
 TEST(StageCore, SessionCloseReportsTheStepTheMainProcessEndedIn) {
     {   // ended on QUIT
         Running r(true);
@@ -820,6 +839,7 @@ TEST(StageCore, NextReadsTheNewLaunchAndSpawns) {
     info.definition = "ppsspp";
     info.kind = "standalone";
     info.display = "kms";
+    info.closeGraceMs = 15000;
     Acts a = r.core.nextGame(1000, info, 9999);
     EXPECT_EQ(r.core.state(), StageCore::GameState::Starting);
     EXPECT_EQ(count(a, ActKind::SpawnGame), 1);
@@ -832,6 +852,8 @@ TEST(StageCore, NextReadsTheNewLaunchAndSpawns) {
     a = r.verb(1200, "close");
     EXPECT_EQ(count(a, ActKind::SignalGame, SIGTERM), 1);
     EXPECT_EQ(count(a, ActKind::WriteRa, "QUIT"), 0);
+    // Its own grace too.
+    EXPECT_EQ(r.core.ladder().nextDeadline(), 1200 + 15000);
 }
 
 TEST(StageCore, NextTakesTheNewRotation) {

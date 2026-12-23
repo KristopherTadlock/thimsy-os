@@ -15,6 +15,8 @@ THIMSY_SDL2_TTF_SITE = https://github.com/libsdl-org/SDL_ttf/releases/download/r
 THIMSY_SDL2_TTF_LICENSE = Zlib
 THIMSY_SDL2_TTF_LICENSE_FILES = LICENSE.txt
 THIMSY_SDL2_TTF_INSTALL_STAGING = YES
+# Its CMakeLists.txt refuses to configure in its own source folder.
+THIMSY_SDL2_TTF_SUPPORTS_IN_SOURCE_BUILD = NO
 THIMSY_SDL2_TTF_DEPENDENCIES = host-pkgconf thimsy-sdl2 freetype
 THIMSY_SDL2_TTF_CONF_OPTS = \
 	-DSDL2TTF_VENDORED=OFF \

@@ -8,19 +8,23 @@
 # The writers and the used-profile guard are mods/joey64/seed.sh's, which Android's setup hook uses too
 # (installed beside this file as seed.sh): the same player 1 buttons in controls/all.json, the same hotkeys.json
 # and toggleface.done bytes, and the same DataStore protobuf writer. Android binds players 1-4 to gammapad's slot
-# devices; here player 1 is the built-in pad and Joey64 maps the others, until padd has those devices (CU-SYNC57-6). What Linux adds is the folders, as plain paths under the keys Joey64's
-# Linux build reads (the fork's item 4 section 7, at KristopherTadlock/Joey64 456d4f38: a folder reference is
-# written by its own platform only, under the Android key plus "_linux"):
+# devices; here player 1 is the built-in pad and Joey64 maps the others, until this seed binds thimsy-padd's
+# players too (CU-PADSLOTS-8 item 5). What Linux adds is the folders, as plain paths under Android's own key
+# names, which Joey64's Linux build reads (SettingsStore.kt and DataFolder.kt at the pinned release,
+# v0.2.18-linux1; Android's hold content:// URIs there):
 #   files/datastore/launcher_settings.preferences_pb (Joey64's root is JOEY64_HOME, item 4 section 2)
-#     rom_folders_linux   string set: the N64 ROMs folder, <games drive>/ROMs/n64, else internal storage's
+#     rom_folders         string set: the N64 ROMs folder, <games drive>/ROMs/n64, else internal storage's
 #                         /storage/emulated/0/ROMs/n64 (Android's hook gives primary:ROMs/n64 the same way;
 #                         Nano's ROM seeding adds every other drive's later, CU-JOEY64-LINUX-5)
 #     import_asked        bool, shared key: the "import saves from RetroArch" offer is answered
-#     data_folder_linux   string, with a games drive only: <games drive>/emulator_config/joey64
-#     data_asked          bool, shared key, with data_folder_linux
+#     data_folder         string, with a games drive only: <games drive>/emulator_config/joey64
+#     data_asked          bool, shared key, with data_folder
 #   shared_prefs/data_folder.xml (SharedPreferences XML, Joey64's KeyValueStore on Linux, item 4 section 3)
-#     tree_linux          string, with a games drive only: the same folder, which is what Joey64 reads
+#     tree                string, with a games drive only: the same folder, which is what Joey64 reads
 # setup_done stays unset, so Joey64 still offers its RetroAchievements sign-in, as on Android.
+# Nothing answers Continue on Play (savesettings/saves.json), as on Android (CU-JOEY64-LINUX-11), nor the
+# new-controller question (controls/connecting.json): Android's hook answers that one Never, with the players it
+# binds, and Linux will with its own (CU-PADSLOTS-8 item 5).
 # Owners and modes: the caller's (the game user's); folders made here 0771 (Joey64's root 0700, as Joey64 makes
 # it), files 0660, as Android's hook leaves them.
 #
@@ -97,7 +101,7 @@ joey64_linux_first_run() {
 	# start, with the parent's mode: Joey64's root is 0700 and files 0771 either way.
 	mkdir -p "$home" && chmod 0700 "$home" || return 1
 	joey64_mkdir "$files" && chmod 0771 "$files" && joey64_mkdir "$files/controls" && joey64_mkdir "$files/datastore" || return 1
-	# Player 1 on the built-in pad only, until padd has a fixed device for each player (CU-SYNC57-6).
+	# Player 1 on the built-in pad only, until this seed binds padd's players (CU-PADSLOTS-8 item 5).
 	joey64_controls "$files/controls" builtin || return 1
 	for f in all.json hotkeys.json toggleface.done; do
 		[ ! -f "$files/controls/$f" ] || chmod 0660 "$files/controls/$f"
@@ -113,16 +117,16 @@ joey64_linux_first_run() {
 	fi
 	mkdir -p "$r$roms" || roms=
 	{
-		[ -n "$roms" ] && joey64_pb_put rom_folders_linux set "$roms"
+		[ -n "$roms" ] && joey64_pb_put rom_folders set "$roms"
 		joey64_pb_put import_asked bool
 		if [ -n "$data" ]; then
-			joey64_pb_put data_folder_linux str "$data"
+			joey64_pb_put data_folder str "$data"
 			joey64_pb_put data_asked bool
 		fi
 	} | joey64_write "$ds" || return 1
 	if [ -n "$data" ] && [ ! -e "$prefs/data_folder.xml" ]; then
 		joey64_mkdir "$prefs" || return 1
-		printf "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n    <string name=\"tree_linux\">%s</string>\n</map>\n" \
+		printf "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n    <string name=\"tree\">%s</string>\n</map>\n" \
 			"$data" | joey64_write "$prefs/data_folder.xml" || return 1
 	fi
 	return 0

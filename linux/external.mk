@@ -13,6 +13,15 @@ include $(sort $(wildcard $(BR2_EXTERNAL_THIMSY_PATH)/gpl/package/*/*.mk))
 # builds (a hook on Buildroot's linux package; Phase 2a).
 include $(BR2_EXTERNAL_THIMSY_PATH)/linux-extra-firmware.mk
 
+# Buildroot reads BR2_PACKAGE_OVERRIDE_FILE with "-include", which says nothing
+# when the file is not there: a build that would take Buildroot's own Mesa, with
+# a PanVK Joey64 cannot use, stops here instead (buildroot-overrides.mk).
+ifeq ($(BR2_PACKAGE_MESA3D),y)
+ifneq ($(origin MESA3D_VERSION):$(MESA3D_PKGDIR),override:$(BR2_EXTERNAL_THIMSY_PATH)/package/mesa3d/)
+$(error Mesa $(MESA3D_VERSION) from $(MESA3D_PKGDIR): BR2_PACKAGE_OVERRIDE_FILE does not name linux/buildroot-overrides.mk)
+endif
+endif
+
 # linux/build.sh --fetch (BUILD-4): the downloads whose hashes wait for their
 # first download (tools/pin_hashes.py --placeholders), so the fetch run takes
 # them. Buildroot passes this list to its download wrapper only while

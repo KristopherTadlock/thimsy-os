@@ -272,6 +272,7 @@ Player 1's pads' extra nodes are left alone: not grabbed or hidden. Games read t
   - `sys.thimsy.padd.player.<N>`, N 1 to 16: `<event node> 5448:0001 <device name>`, empty while the player has no device. The name is the device's, not the pad's.
   - `/run/thimsy/padd-slots`: the whole list, in gammapad's format (`nano/NanoExtPads.h` reads both). `sys.thimsy.padd.slots_gen` changes after each new file.
 - **What the launch does with it.** Nano's launcher pins RetroArch's ports from `sys.thimsy.padd.player.<N>` (check C-7).
+- **YabaSanshiro 2's frontend** is Thimsy's own and reads each device's number from its phys, `thimsy-padd/p<N>` (CU-YABA8-LINUX-1), so its players 1 and 2 are padd's with nothing stored.
 - **The LEDs** show each pad's number (4.12).
 
 ### 4.8 Menu blocking on every pad
@@ -570,7 +571,7 @@ The Hotkey Combo's two buttons are not withheld; both still reach the game. On t
 - `nano/NanoAbxy.h`: `isGammapadPad` also accepts the phys prefix `thimsy-padd/`. This is an Android-shared file. The change does nothing on Android, where no device has that phys, and it is flagged for cherry-pick to nano-144.
 - `nano/NanoAbxy.h` and `nano/NanoPadStandard.h` (OA-76 Q10, android-surface): every device's keys read through its code family before the print and the swap (5.4), on both builds; flagged for cherry-pick to nano-144, **held** until gammapad translates each captured pad to XInput codes and check C-5A confirms the `gammapad-virtual` row (`TODO.md`, Xbox pads' X and Y): cherry-picked alone, it crosses a DualSense's, Switch Pro's or DualShock 3's top and left buttons in Nano's menus on Android with gammapad on.
 - `nano/platform/linux/InputPolicy.*`: `readTap` handles the pad record and keeps `NanoAbxy` state per player. The `pollInput` wiring is already planned (G7-input, FEATURE-GAPS Q-5).
-- Environment: `SDL_JOYSTICK_HIDAPI=0` and `SDL_GAMECONTROLLER_USE_BUTTON_LABELS=0` for every game. The stage's spawn already has the first. `Launcher.cpp` writes both, with `SDL_GAMECONTROLLERCONFIG_FILE`, into launch.json's `env` for every launch (LAUNCH-NANO, CU-LAUNCH-NANO-5), and into the child's environment under the test switch.
+- Environment: `SDL_JOYSTICK_HIDAPI=0`, `SDL_JOYSTICK_DISABLE_UDEV=1` (pads that join mid-game, CU-SEEDLESS-PIN-5) and `SDL_GAMECONTROLLER_USE_BUTTON_LABELS=0` for every game. The stage's spawn already has the first two. `Launcher.cpp` writes all three, with `SDL_GAMECONTROLLERCONFIG_FILE`, into launch.json's `env` for every launch (LAUNCH-NANO, CU-LAUNCH-NANO-5), and into the child's environment under the test switch.
 - Settings: accept `persist.gammaos.gamepad.abxy_swap` and the hotkey keys on Linux, and show their rows (`tools/nano-tree/prefs.json`).
 - Launch provisioning: RetroArch player reservations (4.7), hotkey binds (NanoHotkeys with Linux paths), and `SDL_GAMECONTROLLERCONFIG_FILE`.
 
@@ -711,7 +712,7 @@ Tests, in padd's own style: `padclass_test` (the shared node table), `mirror_tes
 
 - `nano/NanoAbxy.h` (Android-shared, android-surface): `isGammapadPad` also accepts a phys starting `thimsy-padd/`; `unswap` becomes `unswapAs` with the pad check as a parameter, unchanged on Android, and `unswapTagged(tapKey(player), ev)` decodes the tap's events per pad. Flagged for cherry-pick to nano-144.
 - `nano/platform/linux/InputPolicy.*`: `readTap(out, players)` consumes pad records, reads each packet's face buttons by their print with that pad's own state, and passes summon records through. A packet without a pad record (an older padd) is passed as read.
-- `nano/platform/linux/Launcher.*`: `gameEnvironment` adds `SDL_JOYSTICK_HIDAPI=0`, `SDL_GAMECONTROLLER_USE_BUTTON_LABELS=0` and `SDL_GAMECONTROLLERCONFIG_FILE=/run/thimsy/input/gamecontrollerdb.txt` to every game's environment.
+- `nano/platform/linux/Launcher.*`: `gameEnvironment` adds `SDL_JOYSTICK_HIDAPI=0`, `SDL_JOYSTICK_DISABLE_UDEV=1`, `SDL_GAMECONTROLLER_USE_BUTTON_LABELS=0` and `SDL_GAMECONTROLLERCONFIG_FILE=/run/thimsy/input/gamecontrollerdb.txt` to every game's environment.
 - `nano/platform/linux/Settings.*`: `kPaddSettings`, the keys padd acts on (ABXY Swap, Devices to Capture, the hotkey keys, Controller Bindings), are supported, so their rows show. The pad transforms stay hidden (C-2).
 - Python: `tools/nano-tree/tests/test_controls_linux.py` holds padd and Nano to the same tap records, phys prefix, mapping path and watched keys; `test_nano_ratchets.py` holds `kPaddSettings` to keys padd's source reads; `prefs.json` has a row for `persist.gammaos.hotkeys.combo`.
 

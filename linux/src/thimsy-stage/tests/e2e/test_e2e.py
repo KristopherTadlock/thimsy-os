@@ -103,7 +103,7 @@ def write_in_place(path: str, text: str) -> None:
 
 class Stage:
     def __init__(self, test: unittest.TestCase, retroarch=False, ignore_term=False, overlay=True,
-                 contentless_first=False, rescue=True, lease=False):
+                 contentless_first=False, rescue=True, lease=False, close_grace_ms=None):
         self.test = test
         self.retroarch = retroarch
         self.contentless_first = contentless_first
@@ -127,6 +127,8 @@ class Stage:
         launch = {"definition": "retroarch" if retroarch else "ppsspp",
                   "kind": "retroarch" if retroarch else "standalone",
                   "rom": "/storage/roms/x/a.bin", "output": "DSI-1"}
+        if close_grace_ms is not None:
+            launch["close_grace_ms"] = close_grace_ms
         self.launch = os.path.join(d, "launch.json")
         with open(self.launch, "w") as f:
             json.dump(launch, f)
@@ -322,6 +324,20 @@ class StageE2E(unittest.TestCase):
                  what="cgroup.kill")
         self.assertGreaterEqual(time.monotonic() - t0, 5.5)   # 3 s, then 3 s more
         self.assertGreaterEqual(s.game_events().count("signal %d" % signal.SIGTERM), 2)
+        s.kill_game_as_the_kernel()
+        self.assertEqual(s.wait_exit(), 0)
+
+    def test_close_waits_the_grace_launch_json_gives(self):
+        s = self.start(ignore_term=True, close_grace_ms=6000)
+        s.spawn()
+        self.assertIn(" close_ms=9000 ", s.verb("status"))
+        t0 = time.monotonic()
+        self.assertEqual(s.verb("close"), "ok")
+        wait_for(lambda: s.game_events().count("signal %d" % signal.SIGTERM) >= 2, timeout=10,
+                 what="the second SIGTERM")
+        self.assertGreaterEqual(time.monotonic() - t0, 5.5)   # the default's kill would be out at 6 s
+        self.assertEqual(read_text(os.path.join(s.cg, "cgroup.kill")).strip(), "")
+        self.assertEqual(s.verb("close now"), "ok")
         s.kill_game_as_the_kernel()
         self.assertEqual(s.wait_exit(), 0)
 

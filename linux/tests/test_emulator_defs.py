@@ -629,7 +629,8 @@ class Joey64Test(unittest.TestCase):
         (e,) = d["launch"]["linux"]
         self.assertEqual(e["argv"], ["/usr/share/thimsy/joey64/joey64-run", "{file.path}"])
         self.assertEqual(e["env"], {"HOME": "/storage", "JOEY64_HOME": d["config"]["home"]})
-        self.assertEqual((e["hook"], e["display"], e["sdl"], e["rotation"]), ("linked", "kms", True, {"mode": "sdl"}))
+        # Joey64 turns its own picture and touch by the turn joey64-run gives it (CU-JOEY64-LINUX-12).
+        self.assertEqual((e["hook"], e["display"], e["sdl"], e["rotation"]), ("linked", "kms", True, {"mode": "none"}))
         self.assertEqual(e["first_frame_timeout_s"], 60)
         self.assertEqual(e["close"], {"step": "sigterm", "grace_ms": 15000})
         self.assertEqual(e["exit_key"], "hotkey+start")

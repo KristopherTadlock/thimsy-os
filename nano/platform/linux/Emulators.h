@@ -156,7 +156,7 @@ bool romSeedInstalledFor(const std::vector<android::nanoemudefs::Definition>& de
 std::string romSeedSettingsFileFor(const std::vector<android::nanoemudefs::Definition>& defs,
                                    const std::string& package);
 // CU-JOEY64-LINUX-5: true for a package whose Linux build reads plain folders from the file
-// romSeedSettingsFileFor answers (Joey64: rom_folders_linux); false for every other package.
+// romSeedSettingsFileFor answers (Joey64: rom_folders); false for every other package.
 bool romSeedPlainFoldersFor(const std::vector<android::nanoemudefs::Definition>& defs, const std::string& package);
 // romseed's writers on Linux (the EmulatorPaths seam's romSeedWriterOnPlatform): RetroArch, whose
 // config is the menu's, and every package romSeedSettingsFileFor names a file for. One rule, so an

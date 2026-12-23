@@ -2,9 +2,10 @@
 """Joey64's first start on Linux (DECISIONS.md CU-JOEY64-LINUX-4): linux/package/joey64/first-run.sh with
 mods/joey64/seed.sh (the writers Android's setup hook uses), run under a POSIX shell on a temporary root
 (THIMSY_ROOT, as the init scripts' tests): a fresh profile gets Android's controls bytes and a DataStore with
-the games drive's plain paths under Joey64's Linux keys; a used profile, a link or a FIFO gets nothing; no
+the games drive's plain paths under Android's key names; a used profile, a link or a FIFO gets nothing; no
 games drive gives internal storage's ROMs folder and no data folder; a second run changes nothing; every file
-is the caller's own with Android's modes; and root never seeds.
+is the caller's own with Android's modes; and root never seeds. JoeyRun runs joey64-run itself, under its own
+`set -u`, with a stand-in for Joey64 at the end.
 
 Standard library only; runs the scripts with the shell check_rcs.find_shells() finds (skipped without one).
 
@@ -82,8 +83,9 @@ def decode_preferences(data: bytes) -> dict:
     return out
 
 
-@unittest.skipIf(SH is None, "no POSIX shell")
-class FirstRun(unittest.TestCase):
+class FirstRunRoot(unittest.TestCase):
+    """A temporary root (THIMSY_ROOT) with no Joey64 profile yet."""
+
     def setUp(self):
         self.root = Path(tempfile.mkdtemp(prefix="thimsy-joey64-"))
         self.addCleanup(shutil.rmtree, str(self.root), True)
@@ -104,17 +106,11 @@ class FirstRun(unittest.TestCase):
         with open(self.root / "proc/mounts", "a", encoding="utf-8", newline="\n") as f:
             f.write("/dev/%s %s exfat %s 0 0\n" % (part, drive, opts))
 
-    def run_seed(self, uid=None):
-        script = "".join([
-            # id: the caller's uid (a test stand-in for root), as the shell's own id would answer.
-            ("id() { echo %d; }\n" % uid) if uid is not None else "",
-            ". '%s'\n. '%s'\n" % (SEED.as_posix(), FIRST_RUN.as_posix()),
-            "joey64_linux_first_run\n",
-        ])
+    def env(self):
         env = dict(os.environ, THIMSY_ROOT=str(self.root), JOEY64_HOME=HOME)
         if os.name == "nt":   # the shell's own tools (sort, head) before Windows' namesakes
             env["PATH"] = str(Path(SH[0]).parent.parent / "usr" / "bin") + os.pathsep + env.get("PATH", "")
-        return subprocess.run(SH + ["-c", script], capture_output=True, text=True, env=env)
+        return env
 
     def tree(self):
         out = {}
@@ -128,14 +124,26 @@ class FirstRun(unittest.TestCase):
     def settings(self):
         return decode_preferences(self.ds.read_bytes())
 
+
+@unittest.skipIf(SH is None, "no POSIX shell")
+class FirstRun(FirstRunRoot):
+    def run_seed(self, uid=None):
+        script = "".join([
+            # id: the caller's uid (a test stand-in for root), as the shell's own id would answer.
+            ("id() { echo %d; }\n" % uid) if uid is not None else "",
+            ". '%s'\n. '%s'\n" % (SEED.as_posix(), FIRST_RUN.as_posix()),
+            "joey64_linux_first_run\n",
+        ])
+        return subprocess.run(SH + ["-c", script], capture_output=True, text=True, env=self.env())
+
     def test_a_fresh_profile_on_a_boot_card(self):
         self.boot_card()
         proc = self.run_seed()
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(self.settings(), {
-            "rom_folders_linux": {DRIVE + "/ROMs/n64"},
+            "rom_folders": {DRIVE + "/ROMs/n64"},
             "import_asked": True,
-            "data_folder_linux": DRIVE + "/emulator_config/joey64",
+            "data_folder": DRIVE + "/emulator_config/joey64",
             "data_asked": True,
         })
         self.assertNotIn("setup_done", self.settings())   # RetroAchievements' sign-in is still offered
@@ -143,12 +151,12 @@ class FirstRun(unittest.TestCase):
         self.assertTrue((self.root / "storage/9602-C755/emulator_config/joey64").is_dir())
         xml = (self.home / "shared_prefs/data_folder.xml").read_text(encoding="utf-8")
         self.assertEqual(xml, "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n"
-                              '    <string name="tree_linux">%s/emulator_config/joey64</string>\n</map>\n' % DRIVE)
+                              '    <string name="tree">%s/emulator_config/joey64</string>\n</map>\n' % DRIVE)
 
     def test_the_controls_are_androids_bytes(self):
         """The same writer as Android's hook: hotkeys.json and toggleface.done byte for byte, and player 1's
         buttons. Android's four players are gammapad's slot devices; here player 1 is the built-in pad, the others
-        and the "new controller" question stay Joey64's until padd has those devices (CU-SYNC57-6)."""
+        and the "new controller" question stay Joey64's until the seed binds padd's players (CU-PADSLOTS-8 item 5)."""
         self.boot_card()
         self.assertEqual(self.run_seed().returncode, 0)
         ref = self.root / "ref"
@@ -174,6 +182,16 @@ class FirstRun(unittest.TestCase):
         self.assertEqual(json.loads((self.files / "controls/all.json").read_text(encoding="utf-8"))
                          ["players"][0]["buttons"]["A"], "k96")   # the bottom button
 
+    def test_the_controls_writer_under_set_u(self):
+        """joey64-run runs with `set -u`: one player has no comma to pass, and four have three."""
+        for players, count in (("builtin", 1), ("slots", 4)):
+            out = self.root / players
+            out.mkdir()
+            proc = subprocess.run(SH + ["-uc", ". '%s'\njoey64_controls '%s' %s\n"
+                                        % (SEED.as_posix(), out.as_posix(), players)], capture_output=True, text=True)
+            self.assertEqual((proc.returncode, proc.stderr), (0, ""), players)
+            self.assertEqual(len(json.loads((out / "all.json").read_text(encoding="utf-8"))["players"]), count)
+
     @unittest.skipIf(os.name == "nt", "modes and owners need a POSIX file system")
     def test_files_are_the_callers_with_androids_modes(self):
         self.boot_card()
@@ -198,7 +216,7 @@ class FirstRun(unittest.TestCase):
         (self.files / "video/all.json").write_text('{"shader": "sharp"}\n', encoding="utf-8", newline="\n")
         self.assertEqual(self.run_seed().returncode, 0)
         self.assertEqual((self.files / "video/all.json").read_bytes(), b'{"shader": "sharp"}\n')
-        self.assertEqual(self.settings()["rom_folders_linux"], {DRIVE + "/ROMs/n64"})
+        self.assertEqual(self.settings()["rom_folders"], {DRIVE + "/ROMs/n64"})
         self.assertTrue((self.files / "controls/hotkeys.json").is_file())
         if os.name != "nt":
             self.assertEqual(stat.S_IMODE(os.stat(self.home).st_mode), 0o700)
@@ -207,7 +225,7 @@ class FirstRun(unittest.TestCase):
     def test_no_games_drive_gives_internal_roms_and_no_data_folder(self):
         # An eMMC boot: no boot card drive. Joey64 asks for its data folder itself, as Android without a card.
         self.assertEqual(self.run_seed().returncode, 0)
-        self.assertEqual(self.settings(), {"rom_folders_linux": {"/storage/emulated/0/ROMs/n64"}, "import_asked": True})
+        self.assertEqual(self.settings(), {"rom_folders": {"/storage/emulated/0/ROMs/n64"}, "import_asked": True})
         self.assertTrue((self.root / "storage/emulated/0/ROMs/n64").is_dir())
         self.assertFalse((self.home / "shared_prefs").exists())
         self.assertTrue((self.files / "controls/all.json").is_file())
@@ -221,12 +239,12 @@ class FirstRun(unittest.TestCase):
         for d in ("0000-0001", "0000-0000", "0000-0002"):
             (self.root / "storage" / d).mkdir()
         self.assertEqual(self.run_seed().returncode, 0)
-        self.assertEqual(self.settings()["rom_folders_linux"], {DRIVE + "/ROMs/n64"})
+        self.assertEqual(self.settings()["rom_folders"], {DRIVE + "/ROMs/n64"})
         # With two drives on the boot disk, the first by path (CU-ESDE-STORE-2).
         shutil.rmtree(str(self.home))
         self.boot_card(drive="/storage/1111-2222", part="mmcblk1p8")
         self.assertEqual(self.run_seed().returncode, 0)
-        self.assertEqual(self.settings()["data_folder_linux"], "/storage/1111-2222/emulator_config/joey64")
+        self.assertEqual(self.settings()["data_folder"], "/storage/1111-2222/emulator_config/joey64")
 
     def test_a_used_profile_is_never_touched(self):
         self.boot_card()
@@ -297,6 +315,95 @@ class FirstRun(unittest.TestCase):
         self.assertEqual(self.tree(), before)
 
 
+@unittest.skipIf(SH is None, "no POSIX shell")
+class JoeyRun(FirstRunRoot):
+    """joey64-run itself on the temporary root: Thimsy's files where the package installs them, and a stand-in
+    /usr/bin/joey64 that says how it was started."""
+
+    def setUp(self):
+        super().setUp()
+        share = self.root / "usr/share/thimsy/joey64"
+        share.mkdir(parents=True)
+        for src in (SEED, FIRST_RUN, RUN):
+            shutil.copyfile(src, share / src.name)
+        fake = self.root / "usr/bin/joey64"
+        fake.parent.mkdir(parents=True)
+        fake.write_text("#!/bin/sh\necho \"args=$#\"\nfor a in \"$@\"; do echo \"arg=$a\"; done\n"
+                        "for v in JOEY64_HOME JOEY64_ROTATION THIMSY_SDL_ROTATE PAN_I_WANT_A_BROKEN_VULKAN_DRIVER; do\n"
+                        "\teval \"echo \\\"$v=\\${$v-unset}\\\"\"\ndone\nexit 7\n", encoding="utf-8", newline="\n")
+        fake.chmod(0o755)
+
+    def start(self, *args, **env):
+        e = self.env()
+        for name in ("THIMSY_PANEL_ROTATION", "THIMSY_SDL_ROTATE", "JOEY64_ROTATION", "PAN_I_WANT_A_BROKEN_VULKAN_DRIVER"):
+            e.pop(name, None)
+        e.update(env)
+        proc = subprocess.run(SH + [(self.root / "usr/share/thimsy/joey64/joey64-run").as_posix(), *args],
+                              capture_output=True, text=True, env=e)
+        self.assertEqual(proc.returncode, 7, proc.stderr)   # Joey64's own exit code comes through
+        return proc.stdout.splitlines(), proc.stderr
+
+    def test_the_first_start_writes_every_setting(self):
+        """The whole first run under joey64-run's `set -u`: every key, not only those before the first bool
+        (seed.sh read a third argument the bools do not pass, which ended the writer there)."""
+        self.assertRegex(RUN.read_text(encoding="utf-8"), r"(?m)^set -u$")
+        self.boot_card()
+        rom = DRIVE + "/ROMs/n64/A Game (USA).z64"
+        out, err = self.start(rom)
+        self.assertNotIn("not all written", err)
+        self.assertNotIn("unbound", err)
+        self.assertNotIn("parameter not set", err)
+        self.assertEqual(self.settings(), {
+            "rom_folders": {DRIVE + "/ROMs/n64"},
+            "import_asked": True,
+            "data_folder": DRIVE + "/emulator_config/joey64",
+            "data_asked": True,
+        })
+        self.assertIn('<string name="tree">%s/emulator_config/joey64</string>' % DRIVE,
+                      (self.home / "shared_prefs/data_folder.xml").read_text(encoding="utf-8"))
+        for name in ("all.json", "hotkeys.json", "toggleface.done"):
+            self.assertTrue((self.files / "controls" / name).is_file(), name)
+        # What Android's setup leaves to Joey64 is left here too: its two questions are asked (CU-JOEY64-LINUX-11).
+        self.assertFalse((self.files / "controls/connecting.json").exists())
+        self.assertFalse((self.files / "savesettings").exists())
+        self.assertEqual(out[:3], ["args=1", "arg=" + rom, "JOEY64_HOME=" + HOME])
+
+    def test_the_second_start_and_the_library_change_nothing(self):
+        self.boot_card()
+        self.start("/x.z64")
+        before = self.tree()
+        out, err = self.start()   # Applications: Joey64's library, no arguments
+        self.assertEqual(out[0], "args=0")
+        self.assertEqual(err, "")
+        self.assertEqual(self.tree(), before)
+
+    def test_no_games_drive(self):
+        out, err = self.start("/x.z64")
+        self.assertNotIn("not all written", err)
+        self.assertEqual(self.settings(), {"rom_folders": {"/storage/emulated/0/ROMs/n64"}, "import_asked": True})
+
+    def test_the_panels_turn(self):
+        # CU-JOEY64-LINUX-12: Joey64 turns its picture and touch, so Thimsy's SDL must not turn it again.
+        for turn in ("0", "90", "180", "270"):
+            out, _ = self.start(THIMSY_PANEL_ROTATION=turn)
+            self.assertIn("JOEY64_ROTATION=" + turn, out)
+            self.assertIn("THIMSY_SDL_ROTATE=0", out)
+        # No value from the session, or one that is not a quarter turn: Joey64 reads the panel itself.
+        for env in ({}, {"THIMSY_PANEL_ROTATION": ""}, {"THIMSY_PANEL_ROTATION": "45"}):
+            out, _ = self.start(**env)
+            self.assertIn("JOEY64_ROTATION=unset", out)
+            self.assertIn("THIMSY_SDL_ROTATE=unset", out)
+
+    def test_panvk_is_turned_on_for_rk3566_alone(self):
+        for family, want in (("rk3566", "1"), ("rk3326", "unset"), (None, "unset")):
+            f = self.root / "run/thimsy/family"
+            f.unlink(missing_ok=True)
+            if family:
+                f.write_text(family + "\n", encoding="utf-8", newline="\n")
+            out, _ = self.start()
+            self.assertIn("PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=" + want, out)
+
+
 class Scripts(unittest.TestCase):
     def test_they_parse(self):
         if SH is None:
@@ -313,13 +420,13 @@ class Scripts(unittest.TestCase):
         for fn in ("joey64_pb_put() {", "joey64_controls() {", "joey64_seed_guard() {", "joey64_byte() {"):
             self.assertNotIn(fn, first)
             self.assertIn(fn, SEED.read_text(encoding="utf-8"))
-        for call in ("joey64_seed_guard ", "joey64_controls ", "joey64_pb_put rom_folders_linux set",
-                     "joey64_pb_put data_folder_linux str"):
+        for call in ("joey64_seed_guard ", "joey64_controls ", "joey64_pb_put rom_folders set",
+                     "joey64_pb_put data_folder str"):
             self.assertIn(call, first)
         run = RUN.read_text(encoding="utf-8")
         self.assertIn('. "$SHARE/seed.sh"', run)
         self.assertIn('. "$SHARE/first-run.sh"', run)
-        self.assertLess(run.index("joey64_linux_first_run"), run.index('exec /usr/bin/joey64 "$@"'))
+        self.assertLess(run.index("joey64_linux_first_run"), run.index('exec "$ROOT/usr/bin/joey64" "$@"'))
         self.assertIn("JOEY64_ROMS=n64", first)
         self.assertIn("\nJOEY64_ROMS=n64\n", HOOK.read_text(encoding="utf-8"))   # the same system's folder
 

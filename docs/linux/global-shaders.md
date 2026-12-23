@@ -223,7 +223,7 @@ Ranges, steps and defaults of the sliders are the shared model's (`nano/shade/Gl
 | Type | Android engine | Linux |
 |---|---|---|
 | `custom-gl` (Custom (GLSL)) | GLES `.glslp`: up to 8 passes, no sRGB, no history, no feedback | `.glslp` through `thimsy-shaderc`, with no pass limit and every feature below |
-| `custom-vk` (Custom (Vulkan)) | Vulkan `.slangp`: history, feedback, LUTs, float and sRGB targets | `.slangp` compiled to SPIR-V and translated to GLSL ES 3.00 or 3.10. PanVK does not run on Bifrost (`overlay.md` 3.1), so Vulkan is not used on any family, Turnip's Snapdragons included, for one code path |
+| `custom-vk` (Custom (Vulkan)) | Vulkan `.slangp`: history, feedback, LUTs, float and sRGB targets | `.slangp` compiled to SPIR-V and translated to GLSL ES 3.00 or 3.10. PanVK runs on Bifrost only for a program that opts in (DECISIONS.md CU-GPU-LINUX-4), so Vulkan is not used on any family, Turnip's Snapdragons included, for one code path |
 | `custom` (the SkSL engine; not in Nano's list, offered by ShaderControl) | `.slangp` translated to SkSL; history and feedback faked | the same path as `custom-vk`: Linux has no Skia, and real history beats a faked one |
 
 **`thimsy-shaderc`** (new, C++17, Apache-2.0 OR MIT; links glslang and SPIRV-Cross, as RetroArch's slang support does). *Written 2026-12-08, uncompiled (CU-SHADERC): shared code in `nano/shaderc/`, licensed Apache-2.0 OR MIT, writing bundle format 2 (`slang-global-shaders.md` 4 and 5); the session's runner is SHADER-CUSTOM's:*

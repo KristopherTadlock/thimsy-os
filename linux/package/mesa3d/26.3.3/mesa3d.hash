@@ -1,0 +1,8 @@
+# From https://docs.mesa3d.org/relnotes/26.3.3.html
+sha256  36d5dd6f96244ceb3ab27e93cd20da63c8c57800151d032955d4d7adc81df025  mesa-26.3.3.tar.xz
+sha512  cdf57f90f9bec7e9d6480cbce6f449652916c48ff5279cea79ebda1c0e373f5e83044c73fe54555ef36e4a5bfa37ba8864b91726e10d3005a30003c7b6b7760d  mesa-26.3.3.tar.xz
+
+# License files: the texts Buildroot 2026.08.2 pins for 26.1.8, unchanged in 26.3.3
+sha256  0d1a0472ecc81830e75c20d59b0ea02841e3db21255e0ebad97ab682c54d6615  docs/license.rst
+sha256  323c587d0ccf10e376f8bf9a7f31fb4ca6078105194b42e0b1e0ee2bc9bde71f  licenses/MIT
+sha256  686bf035a1fd22076416fd3b90370ac67771e884bf57f55693d51f8ce7c710a7  licenses/SGI-B-2.0
