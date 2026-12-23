@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:thimsy_installer/engine/engine.dart';
+import 'package:thimsy_installer/engine/fake_engine.dart';
 import 'package:thimsy_installer/engine/process_engine.dart';
 import 'package:thimsy_installer/l10n/app_localizations.dart';
 import 'package:thimsy_installer/state/app_state.dart';
@@ -257,6 +258,19 @@ void main() {
       isEmpty,
     );
     expect((s.events.last as ResultEvent).ok, isTrue);
+  });
+
+  test('the fake engine installs through the same stages', () async {
+    // The app's tests run on the fake one: by these stages the app decides
+    // whether Stop asks first.
+    final events = await FakeEngine(step: Duration.zero)
+        .flash(job: '/ws/jobs/anbernic-rg-cube-medium')
+        .events
+        .toList();
+    expect(
+      events.whereType<StageEvent>().map((e) => e.stage),
+      sample('flash-full.jsonl').of<StageEvent>().map((e) => e.stage),
+    );
   });
 
   test('detect: device lists', () {

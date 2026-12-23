@@ -821,8 +821,6 @@ class FakeEngine extends Engine {
       () => [
         const StageEvent('check', 'Checking the image'),
         const StageEvent('driver', 'Checking the USB driver'),
-        if (mode == FlashMode.full)
-          const StageEvent('backup', 'Backing up calibration'),
         const StageEvent('prepare', 'Preparing the partitions'),
         const StageEvent('wait_device', 'Connect the device in download mode'),
         const PromptEvent(

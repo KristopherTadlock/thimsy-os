@@ -47,6 +47,9 @@ class HomeShell extends StatefulWidget {
 
 class _HomeShellState extends State<HomeShell> {
   bool _dialogOpen = false;
+
+  /// The question about closing is up, or was answered with Stop.
+  bool _closeAsked = false;
   late final AppLifecycleListener _lifecycle;
   late final AppState _state;
 
@@ -82,10 +85,14 @@ class _HomeShellState extends State<HomeShell> {
   Future<AppExitResponse> _onExitRequested() async {
     final s = context.read<AppState>();
     if (_guardClose && s.stopNeedsConfirmation) {
+      // The close button pressed again: the first press decides.
+      if (_closeAsked) return AppExitResponse.cancel;
+      _closeAsked = true;
       final cardWriting = s.cardRun.running && !s.cardRunDry;
       final stop = cardWriting
           ? await confirmStopCard(context)
           : await confirmStopInstall(context);
+      _closeAsked = stop;
       if (!stop) return AppExitResponse.cancel;
     }
     await s.shutdown();

@@ -431,10 +431,11 @@ class AppState extends ChangeNotifier {
           _writingStages.contains(flashRun.stage)) ||
       (cardRun.running && !cardRunDry);
 
-  /// Stages where the device is connected and being installed. Before them
+  /// Stages of the engine's `flash` (docs/engine-protocol.md) where the
+  /// device is connected and being installed. Before them
   /// (checks, preparing, waiting for the device) nothing has been written,
   /// so stopping needs no confirmation.
-  static const _writingStages = {'flash', 'backup', 'reboot'};
+  static const _writingStages = {'flash', 'reboot'};
 
   // ------------------------------------------------------------ linux card
   /// The preseed profile chosen for a Linux device: one of its
