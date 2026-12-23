@@ -715,6 +715,8 @@ TEST_F(DualMainTest, ATrialNotKeptGivesTheMonitorBack) {
     EXPECT_EQ(key(kKeyDisplaySecond), "HDMI-A-1");
     EXPECT_EQ(key(kKeyDisplayMain), "");   // not kept yet
     EXPECT_EQ(ask("try panel"), "error:trial");
+    // Nano's Keep This Main Screen? counts down its own 15 (MonitorModes.h, held by monitormodes_test).
+    EXPECT_EQ(kMainTrialSeconds, 15);
     advance(kMainTrialSeconds * 1000 - 1);
     EXPECT_EQ(key(kKeyDisplayMainNow), "panel");
     advance(1);
