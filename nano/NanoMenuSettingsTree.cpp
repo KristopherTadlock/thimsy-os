@@ -1300,6 +1300,7 @@ void NanoMenu::settingsCycleListValue(int nodeIdx, int direction) {
         nanoInitLocaleFromSystem();
         buildMenu();
     }
+    if (n.key == "ui_night_mode") darkThemeApply(opts[newIdx].value == "2");   // as the PS3 menus' row
     mDisplayDirty = true;
 }
 

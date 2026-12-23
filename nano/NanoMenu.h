@@ -888,6 +888,7 @@ private:
     bool saveSetting(SettingSource source, const std::string& key, const std::string& val);
     void settingNotSaved(const std::string& val);   // that message, for a write made another way
     void settingsToggleValue(int nodeIdx);
+    void darkThemeApply(bool on);      // the running apps too, after the setting is stored
     void airplaneModeApply(bool on);   // the radios, latest toggle wins (NanoSettingRows.h)
     void settingsCycleListValue(int nodeIdx, int direction);
     void settingsSetTextValue(int nodeIdx, const std::string& val);
