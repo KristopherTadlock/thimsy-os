@@ -73,9 +73,9 @@ set sys.thimsy.padd.pads="2:2 3:3"
 800 p5 EV_SYN SYN_REPORT 0
 800 set sys.thimsy.padd.pads="2:2"
 900 game off
-5910 gone p3
-5910 gone p5
-5910 set sys.thimsy.padd.player.3=""
-5910 set sys.thimsy.padd.player.5=""
+5900 gone p3
+5900 gone p5
+5900 set sys.thimsy.padd.player.3=""
+5900 set sys.thimsy.padd.player.5=""
 7000 pad EV_KEY BTN_START 1
 7000 pad EV_SYN SYN_REPORT 0
