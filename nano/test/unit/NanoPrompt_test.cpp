@@ -604,3 +604,21 @@ TEST(Prompt, BannersFitAndLongToastsAreCut) {
     EXPECT_NE(L.lines.back().text.find("..."), std::string::npos);
     EXPECT_TRUE(bannerLayout("", 640, 480, measure).lines.empty());
 }
+
+// A banner already there at a start is from before, except the one written for that start: the notice that
+// the game a switch was to start never did, which the home says once.
+TEST(Prompt, TheLaunchFailedNoticeIsShownAtTheHomesStartOnce) {
+    Banner b;
+    b.gen = 7;
+    b.notice = true;
+    b.key = kLaunchFailedKey;
+    EXPECT_TRUE(shownAtStart(b, /*overlay=*/false, ""));
+    EXPECT_TRUE(shownAtStart(b, false, "6"));      // an older one was shown
+    EXPECT_FALSE(shownAtStart(b, false, "7"));     // shown by the last start
+    EXPECT_FALSE(shownAtStart(b, true, ""));       // the overlay is not the home
+    b.key = "saved";
+    EXPECT_FALSE(shownAtStart(b, false, ""));      // another notice, from before
+    b.key = kLaunchFailedKey;
+    b.notice = false;
+    EXPECT_FALSE(shownAtStart(b, false, ""));      // an app's toast
+}

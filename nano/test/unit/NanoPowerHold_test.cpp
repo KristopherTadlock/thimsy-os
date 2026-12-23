@@ -60,3 +60,29 @@ TEST(PowerHoldHome, NoMenuDropsTheHold) {
     // The setup wizard and the boot screens (mPs3Xmb false).
     EXPECT_FALSE(homePowerMenu(true, false, false, false));
 }
+
+// Quick Menu > Power over a running RetroArch game.
+TEST(ShutdownExit, NoGameNothingToDo) {
+    const ShutdownExit e = shutdownExit(false, false, true, true);
+    EXPECT_FALSE(e.keepPrime || e.rearm || e.sendKey);
+}
+
+TEST(ShutdownExit, AndroidSendsTheExitKeyAndRearms) {
+    const ShutdownExit e = shutdownExit(true, false, true, true);
+    EXPECT_TRUE(e.keepPrime && e.rearm && e.sendKey);
+}
+
+TEST(ShutdownExit, WhereThePlatformClosesTheGameNoKeyIsSent) {
+    // Linux: nothing delivers an Android key, and the wait for one was 5 s of a stopped screen.
+    const ShutdownExit e = shutdownExit(true, true, true, true);
+    EXPECT_TRUE(e.keepPrime && e.rearm);
+    EXPECT_FALSE(e.sendKey);
+}
+
+TEST(ShutdownExit, SafeModeOrQuickResumeOffRearmsNothing) {
+    for (bool platformCloses : {false, true}) {
+        EXPECT_FALSE(shutdownExit(true, platformCloses, false, true).rearm) << platformCloses;   // safe mode
+        EXPECT_FALSE(shutdownExit(true, platformCloses, true, false).rearm) << platformCloses;
+        EXPECT_TRUE(shutdownExit(true, platformCloses, false, true).keepPrime) << platformCloses;
+    }
+}

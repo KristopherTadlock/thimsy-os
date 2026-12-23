@@ -14,7 +14,8 @@
 # NanoButtonMap.h it includes, Merge Controllers' NanoPadMerge.h and NanoRumbleRoute.h, and the
 # player LEDs' NanoPadLights.h: header only, OA-73) come from THIMSY_NANO_DIR, by default the repository's
 # ../../../nano; Buildroot's recipe unpacks those from the nano tarball and points THIMSY_NANO_DIR at
-# them. The pad settings' NanoPadTransform.h and NanoPadRemap.h come the same way.
+# them. The pad settings' NanoPadTransform.h and NanoPadRemap.h and the triggers' NanoTriggerGate.h come the
+# same way.
 cmake_minimum_required(VERSION 3.16)
 project(thimsy-padd VERSION 0.1.0 LANGUAGES CXX)
 
@@ -29,7 +30,8 @@ set(THIMSY_NANO_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../nano" CACHE PATH
     "Where Nano's shared rule headers are (NanoHotkeyCombo.h and the others)")
 foreach(_h NanoHotkeyCombo.h NanoDeviceKeysRules.h NanoPadStandard.h NanoButtonMap.h NanoPadMerge.h
            NanoRumbleRoute.h NanoPadLights.h NanoPadTransform.h NanoPadRemap.h NanoBackHold.h
-           NanoTwoFingerTap.h NanoPadActions.h NanoDockWake.h NanoLowMem.h)
+           NanoTwoFingerTap.h NanoPadActions.h NanoDockWake.h NanoLowMem.h
+           NanoTriggerGate.h)
     if(NOT EXISTS "${THIMSY_NANO_DIR}/${_h}")
         message(FATAL_ERROR "thimsy-padd: ${THIMSY_NANO_DIR}/${_h} not found: set THIMSY_NANO_DIR")
     endif()

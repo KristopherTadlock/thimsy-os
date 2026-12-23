@@ -20,11 +20,6 @@
 
 #include "platform/seams/OverlayLaunch.h"
 
-#include <errno.h>
-#include <poll.h>
-#include <string.h>
-#include <sys/socket.h>
-#include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -46,36 +41,8 @@ namespace nanoseam {
 namespace overlaylaunch {
 namespace {
 
-bool stageRequest(const std::string& path, const char* verb, std::string* reply) {
-    struct sockaddr_un addr;
-    memset(&addr, 0, sizeof addr);
-    addr.sun_family = AF_UNIX;
-    if (path.empty() || path.size() >= sizeof addr.sun_path) return false;
-    memcpy(addr.sun_path, path.data(), path.size());
-    const int fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
-    if (fd < 0) return false;
-    struct timeval tv;
-    tv.tv_sec = 1;
-    tv.tv_usec = 0;
-    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
-    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
-    bool ok = connect(fd, reinterpret_cast<struct sockaddr*>(&addr), sizeof addr) == 0;
-    if (ok) {
-        const size_t len = strlen(verb);
-        ok = ::send(fd, verb, len, MSG_NOSIGNAL) == static_cast<ssize_t>(len);
-    }
-    if (ok && reply) {
-        char buf[1024];
-        const ssize_t n = recv(fd, buf, sizeof buf - 1, 0);
-        if (n <= 0) {
-            ok = false;
-        } else {
-            reply->assign(buf, static_cast<size_t>(n));
-        }
-    }
-    close(fd);
-    return ok;
-}
+// How long the stage has to answer `close keep` and each `status`.
+constexpr int kStageAnswerMs = 1000;
 
 // The definition the last switch started (start(), from the session's key once it answered `next`
 // with ok): the game in front is that one once its pid is set. Cleared at each close.
@@ -104,7 +71,7 @@ Closed closeForSwitch(std::string* why) {
     setStartedDefinition("");
     const std::string path = nanolinux::gamepause::stagePath("");
     std::string reply;
-    if (!stageRequest(path, "close keep", &reply)) {
+    if (!nanolinux::gamepause::requestStageVerb(path, "close keep", kStageAnswerMs, &reply)) {
         if (why) *why = "no stage";
         ALOGW("overlay launch: close keep not sent to %s", path.c_str());
         return Closed::Refused;   // nothing was sent to the game: it stays held (the gate closed)
@@ -126,7 +93,7 @@ Closed closeForSwitch(std::string* why) {
     int failures = 0;
     while (nowMs() - start < waitMs) {
         std::string status;
-        if (stageRequest(path, "status", &status)) {
+        if (nanolinux::gamepause::requestStageVerb(path, "status", kStageAnswerMs, &status)) {
             failures = 0;
             waitMs = std::max(waitMs, nanolinux::gamepause::closeKeepWaitMs(status));
             if (status.find("state=between") != std::string::npos) return Closed::Gone;

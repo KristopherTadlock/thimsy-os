@@ -124,12 +124,18 @@ extern const char kAutoconfigDir[];
 // game (cleared at every launch, refused ones included); and whether this launch auto-saves ("1" or
 // "0", written as it starts, read by the session's record; linux/docs/session.md).
 extern const char kQuickResumeKey[];
-extern const char kLaunchResumeKey[];
+inline constexpr char kLaunchResumeKey[] = "sys.thimsy.launch.resume";  // here, as Boot.cpp writes it
 extern const char kQrClosedKey[];
 extern const char kLaunchAutosaveKey[];
 // "1" once a RetroArch launch on this device was turned, on any panel, and kept from then on: RetroArch may
 // have saved that run's widget keys (retroarchAppend; CU-GROUP-W40-8).
 extern const char kRetroarchTurnedKey[];
+// The user's own savestate_auto_save and _load, and what the last RetroArch launch appended over them
+// (AutoStateRecord; CU-GROUP-PARITY-A-2). Kept: RetroArch may have saved the appended values.
+extern const char kRetroarchAutoStateKey[];
+// "game" or "app": what a switch (switchFromHandshake) is starting, by Nano's rule
+// (nanolaunchguard::launchIsGame). thimsy-session passes it on in the launch_failed notice and clears it.
+extern const char kLaunchNextKindKey[];
 // Where the retroarch-joypad-autoconfig package installs the udev profiles for common pads (P-56).
 // Defined here, not in Launcher.cpp: Options' default constructor names it, and code that builds an
 // Options without linking the launcher (ButtonMapPaths.cpp and its test) must still link.
@@ -169,7 +175,7 @@ struct Options {
     // request of Nano's shares).
     std::function<void(const std::string& verb)> sessionRequest;
     // switchFromHandshake's answer wait: sends verb, true on "<seq>:ok". Empty: with sessionRequest
-    // set (tests) it is called and taken as ok; else the real request/done keys are watched.
+    // set (tests) it is called and taken as ok; else sysseams::requestAndWait (SysSeams.h).
     std::function<bool(const std::string& verb, std::string* error)> sessionRequestAndWait;
     // One stage.sock verb for a failed switch ("close"); empty: GamePause's sendStageVerb.
     std::function<bool(const std::string& verb)> stageVerb;
@@ -209,6 +215,12 @@ std::string coreName(const std::string& corePath);
 
 // ---- The game's environment (controls.md P-7, P-13, P-57; S-17; D-2c) ----
 
+// RetroArch's Auto Save State and Auto Load State (savestate_auto_save, savestate_auto_load).
+struct AutoState {
+    bool save = false;
+    bool load = false;
+};
+
 // What the game's environment and launch.json read at the start, once per launch (never per frame).
 struct GameFacts {
     std::string locale;          // persist.sys.locale ("" is Nano's default, en-US)
@@ -233,6 +245,9 @@ struct GameFacts {
     int accelTurn = 0;
     // A RetroArch launch on this device was turned before (kRetroarchTurnedKey is "1").
     bool raTurnedBefore = false;
+    // RetroArch's own Auto Save State and Auto Load State as the user set them (userAutoState); set by
+    // prepareRun for a RetroArch launch.
+    AutoState userAutoState;
 };
 // Reads them from the store.
 GameFacts gameFactsNow();
@@ -305,6 +320,7 @@ struct LaunchPlan {
     bool retroarch = false;           // RetroArch: the append config is written
     bool quickResume = false;         // parity-07: append savestate_auto_save (the close saves)
     bool resumeLoad = false;          // parity-07: append savestate_auto_load (this resume launch only)
+    std::string configMain;           // the definition's main settings file ({config}), "" for none
     std::string rom;                  // the content ("" for none)
     std::string system;               // the ROM folder's system id
     std::string core;                 // RetroArch's core name ("snes9x"), else ""
@@ -388,8 +404,32 @@ std::string reservedDevice(const std::string& playerValue);
 // rotation-0 launch of a turned panel (docked, Dual Screen's monitor) or of a device whose RetroArch was
 // turned before (GameFacts::raTurnedBefore: Screen Orientation or Auto on a landscape panel), so a
 // turned run's saved false does not stay off there; a device that never turned RetroArch writes none of
-// the three (CU-W40-D2-8, CU-GROUP-W40-8).
+// the three (CU-W40-D2-8, CU-GROUP-W40-8). savestate_auto_save and savestate_auto_load are in every
+// append config: on for Quick Resume or where the user has them on (appendedAutoState).
 std::string retroarchAppend(const LaunchPlan& plan, const GameFacts& facts, const std::string& autoconfigDir);
+
+// Quick Resume turns RetroArch's Auto Save State (and, for the boot's resume launch, Auto Load State)
+// on over whatever the user chose, and RetroArch's config_save_on_exit may write that into
+// retroarch.cfg. So each launch records the user's values, the appended ones and the config's last
+// change (kRetroarchAutoStateKey), and the next one tells the two apart (CU-GROUP-PARITY-A-2).
+struct AutoStateRecord {
+    bool present = false;
+    AutoState user;
+    AutoState appended;
+    std::string stamp;   // retroarch.cfg's last change and size before that launch
+};
+// The two keys in retroarch.cfg's text; RetroArch's default for either is off.
+AutoState autoStateIn(const std::string& cfgText);
+// What the user has set, from the file's values now, its stamp and the last launch's record: the file's
+// without a record; the record's where the file is unchanged or a value is still the appended one; else
+// the user changed it in RetroArch, and the file's counts.
+AutoState userAutoState(const AutoState& file, const std::string& stamp, const AutoStateRecord& last);
+// What a launch appends: Quick Resume's or the user's.
+AutoState appendedAutoState(const LaunchPlan& plan, const AutoState& user);
+// The record as kRetroarchAutoStateKey holds it ("<4 digits> <stamp>"), and back (present false for
+// anything else).
+std::string autoStateRecordText(const AutoStateRecord& record);
+AutoStateRecord parseAutoStateRecord(const std::string& text);
 
 // Fills <dir>/udev with links to every *.cfg of shippedDir (once per boot: a marker file
 // .thimsy-linked records it) and to paddProfile (Thimsy Gamepad's, made again each time, so a

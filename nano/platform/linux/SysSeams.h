@@ -16,7 +16,8 @@
 
 // What Linux's system seams share (SEAM-SYS; nano/platform/seams/PerfMode.h, FactoryReset.h,
 // Radios.h, Clock.h; docs/linux/IMPLEMENTATION.md B.10): their keys, their thimsy-session verbs, the
-// request-and-answer helper, and the parts a test replaces.
+// request-and-answer helper (the one copy: the launcher's "next" waits with it too, CU-SEAM-SYS-15),
+// and the parts a test replaces.
 #pragma once
 
 #include <functional>
