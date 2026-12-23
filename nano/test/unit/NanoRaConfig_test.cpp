@@ -751,6 +751,7 @@ namespace {
 struct LinuxHost {
   TempDir t{"rahost"};
   bool retroarchRuns = false;
+  std::string build = "com.retroarch.aarch64";   // the RetroArch that runs then
   bool ready = true;
   std::string ra() const { return t / ".config/retroarch"; }
   LinuxHost() {
@@ -763,7 +764,7 @@ struct LinuxHost {
   android::nanohotkeys::Host host() {
     android::nanohotkeys::Host h;
     h.running = [this] {
-      return retroarchRuns ? std::set<std::string>{"com.retroarch.aarch64"} : std::set<std::string>();
+      return retroarchRuns ? std::set<std::string>{build} : std::set<std::string>();
     };
     const std::string home = t.path();
     h.files = [this, home] {
@@ -813,6 +814,11 @@ TEST(RaConfig, ProvisionTurnsMameProfilesOnThroughTheHostsPaths) {
   const std::string opt = l.ra() + "/config/MAME/MAME.opt";
   writeFile(opt, "mame_buttons_profiles = \"disabled\"\n");
   l.retroarchRuns = true;
+  android::nanohotkeys::provisionWith(l.host(), "");
+  EXPECT_EQ("mame_buttons_profiles = \"disabled\"\n", readFile(opt));
+  // Another build of RetroArch shares the folder and writes MAME.opt back when it closes; the step is
+  // recorded once, so written under it, it would be undone for good.
+  l.build = "com.retroarch.ra32";
   android::nanohotkeys::provisionWith(l.host(), "");
   EXPECT_EQ("mame_buttons_profiles = \"disabled\"\n", readFile(opt));
   l.retroarchRuns = false;
