@@ -76,6 +76,7 @@ fn where_each_command_logs() {
         import: vec![],
         set: vec![],
         delete_downloads: false,
+        package: crate::job::PackageChoice::Ask,
     })
     .unwrap();
     assert_eq!(build.dir, Some(ws.join("logs")));
@@ -565,6 +566,7 @@ fn flash_dry_run_writes_a_log() {
             import: vec![],
             set: vec![],
             delete_downloads: false,
+            package: crate::job::PackageChoice::Ask,
         },
     );
     assert_eq!(code, 0, "{l:#?}");

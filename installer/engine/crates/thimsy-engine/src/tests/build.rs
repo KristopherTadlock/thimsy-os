@@ -6,7 +6,7 @@
 use crate::catalog::Catalog;
 use crate::events::{Event, MemorySink, Reporter};
 use crate::host::Host;
-use crate::job::{self, BuildOptions};
+use crate::job::{self, BuildOptions, PackageChoice};
 use crate::lp::Super;
 use crate::pac::{self, Pac};
 use crate::testutil::*;
@@ -256,6 +256,7 @@ pub(super) fn opts(ws: &Path, delete_downloads: bool) -> BuildOptions {
         overrides: vec![],
         host: Host::Linux,
         delete_downloads,
+        package: PackageChoice::Ask,
     }
 }
 
@@ -2230,4 +2231,114 @@ fn picked_package_parts_are_used_in_order_found_next_to_each_other_and_missing_o
         .join("ws3/cache")
         .join(format!("{PACKAGE}.partial"))
         .exists());
+}
+
+/// Another package under the same name on the server: `min_installer` and a
+/// release of its own, and another size.
+fn publish_newer(fx: &Fixture, min_installer: &str) -> String {
+    let release = format!("Thimsy Newer {}", "x".repeat(2000));
+    let mut m = fx.manifest.clone();
+    m["release"] = release.clone().into();
+    m["min_installer"] = min_installer.into();
+    write_package(fx.dir.path(), &m, &fx.package, &[]);
+    release
+}
+
+/// The server has a newer package than the one an earlier build downloaded:
+/// the build stops for the answer, and does what it says.
+#[test]
+fn a_newer_package_is_used_only_after_a_yes() {
+    let fx = good_fixture();
+    let ws = fx.dir.path().join("ws");
+    let (rep, _) = quiet();
+    let build = |package| {
+        let o = BuildOptions {
+            package,
+            ..opts(&ws, false)
+        };
+        job::build(&fx.catalog, &o, &rep)
+    };
+    let release = |r: anyhow::Result<job::JobRecord>| r.unwrap().release.unwrap();
+    build(PackageChoice::Ask).unwrap();
+    let cached = ws.join("cache").join(PACKAGE);
+    let old = std::fs::read(&cached).unwrap();
+    // The server still has the same one: nothing to ask.
+    assert_eq!(release(build(PackageChoice::Ask)), "Thimsy Test");
+
+    let newer = publish_newer(&fx, crate::package::MIN_INSTALLER);
+    let size = std::fs::metadata(&fx.package).unwrap().len();
+    let err = build(PackageChoice::Ask).unwrap_err();
+    assert_eq!(crate::error::code_of(&err).0, Code::NewerPackage, "{err:#}");
+    // The question says how much there is to download.
+    let hint = crate::error::shown_hint(&err).unwrap();
+    assert!(hint.contains(&crate::util::human_bytes(size)), "{hint}");
+    // Nothing was touched: the last build can still be installed.
+    assert_eq!(std::fs::read(&cached).unwrap(), old);
+    let last = job::load_job(&job::job_dir(&ws, "testdev", "heavy")).unwrap();
+    assert_eq!(last.release.as_deref(), Some("Thimsy Test"));
+
+    assert_eq!(release(build(PackageChoice::Cached)), "Thimsy Test");
+    // The server can't be reached: the one that is here, without a word.
+    let away = fx.dir.path().join("away.tar");
+    std::fs::rename(&fx.package, &away).unwrap();
+    assert_eq!(release(build(PackageChoice::Ask)), "Thimsy Test");
+    // The newer one was asked for, and the connection is gone since: said,
+    // and the older one isn't used in its place, nor lost.
+    let err = build(PackageChoice::Newest).unwrap_err();
+    assert_eq!(crate::error::code_of(&err).0, Code::DownloadFailed);
+    assert_eq!(std::fs::read(&cached).unwrap(), old);
+    std::fs::rename(&away, &fx.package).unwrap();
+
+    assert_eq!(release(build(PackageChoice::Newest)), newer);
+    assert_ne!(std::fs::read(&cached).unwrap(), old);
+    assert_eq!(release(build(PackageChoice::Ask)), newer);
+}
+
+/// The newer package can't be used by this installer: the one that is here
+/// stays, and can still be chosen.
+#[test]
+fn a_newer_package_for_a_newer_installer_does_not_replace_the_cached_one() {
+    let fx = good_fixture();
+    let ws = fx.dir.path().join("ws");
+    let (rep, _) = quiet();
+    let mut o = opts(&ws, false);
+    job::build(&fx.catalog, &o, &rep).unwrap();
+    publish_newer(&fx, "99.0.0");
+    o.package = PackageChoice::Newest;
+    let err = job::build(&fx.catalog, &o, &rep).unwrap_err();
+    let (code, hint) = crate::error::code_of(&err);
+    assert_eq!(code, Code::BadPackage, "{err:#}");
+    assert!(hint.unwrap().contains("newer Thimsy Installer"));
+    o.package = PackageChoice::Cached;
+    let rec = job::build(&fx.catalog, &o, &rep).unwrap();
+    assert_eq!(rec.release.as_deref(), Some("Thimsy Test"));
+}
+
+/// The older package stays until the newer one is here, so both must fit;
+/// what is there already of the newer one isn't asked for again.
+#[test]
+fn a_newer_package_needs_room_beside_the_cached_one() {
+    let fx = good_fixture();
+    let ws = fx.dir.path().join("ws");
+    let (rep, _) = quiet();
+    let mut o = opts(&ws, false);
+    job::build(&fx.catalog, &o, &rep).unwrap();
+    publish_newer(&fx, crate::package::MIN_INSTALLER);
+    let size = std::fs::metadata(&fx.package).unwrap().len();
+    let sc = job::check_space(&fx.catalog, "testdev", "heavy", &ws, &[], false).unwrap();
+    // Room for the build, but not for that package.
+    let room = crate::disk::Probe {
+        free: sc.need + 10_000,
+        fat32: false,
+    };
+    crate::disk::test::PROBE.with(|p| *p.borrow_mut() = Some(Ok(room)));
+    o.package = PackageChoice::Newest;
+    let err = job::build(&fx.catalog, &o, &rep).unwrap_err();
+    assert_eq!(crate::error::code_of(&err).0, Code::NotEnoughSpace);
+    assert!(ws.join("cache").join(PACKAGE).exists());
+    // All but the end of it was downloaded before.
+    let begun = vec![0u8; size as usize - 1000];
+    std::fs::write(ws.join("cache").join(format!("{PACKAGE}.partial")), begun).unwrap();
+    job::build(&fx.catalog, &o, &rep).unwrap();
+    crate::disk::test::PROBE.with(|p| *p.borrow_mut() = None);
 }

@@ -168,6 +168,25 @@ void main() {
     );
   });
 
+  test('build passes which package to use only when it was asked', () async {
+    for (final package in PackageChoice.values) {
+      await engine
+          .build(device: 'd', profile: 'p', workspace: '/w', package: package)
+          .events
+          .toList();
+      final answer = switch (package) {
+        PackageChoice.ask => '',
+        PackageChoice.cached => ' --package cached',
+        PackageChoice.newest => ' --package newest',
+      };
+      expect(
+        engine.stderrLog.last,
+        'args: build --device d --profile p --workspace /w$answer '
+        '--lang en --json',
+      );
+    }
+  });
+
   test('a one-shot error becomes an EngineException', () async {
     expect(
       () => engine.resolve(device: 'd', profile: 'nope'),

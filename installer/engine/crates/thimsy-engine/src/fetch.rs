@@ -15,7 +15,8 @@ use std::time::Duration;
 
 /// Where verified files live: `<workspace>/cache/<file>`, with a
 /// `<file>.ok` marker recording the hash it was verified against (or, for
-/// a downloaded package, that its download finished).
+/// a downloaded package, that its download finished and which file of the
+/// server's it is).
 /// `imports` are folders to look in, or files the user picked.
 pub struct Cache {
     pub dir: PathBuf,
@@ -389,21 +390,37 @@ pub fn package_in_folders(
     .into())
 }
 
-/// The files the package `pkg` is downloaded as: itself, or its parts.
-pub(crate) fn package_files(pkg: &Package) -> Vec<&str> {
+/// The files the package `pkg` is downloaded as, itself or its parts, each
+/// with its addresses.
+fn package_pieces(pkg: &Package) -> Vec<(&str, &[String])> {
     if pkg.parts.is_empty() {
-        vec![pkg.file.as_str()]
+        vec![(pkg.file.as_str(), pkg.urls.as_slice())]
     } else {
-        pkg.parts.iter().map(|p| p.file.as_str()).collect()
+        pkg.parts
+            .iter()
+            .map(|p| (p.file.as_str(), p.urls.as_slice()))
+            .collect()
     }
+}
+
+/// The names of the files the package `pkg` is downloaded as.
+pub(crate) fn package_files(pkg: &Package) -> Vec<&str> {
+    package_pieces(pkg).into_iter().map(|(f, _)| f).collect()
+}
+
+/// What is known of the package file `file` in `cache_dir`, if its download
+/// finished: which file of the server's it is, or nothing about that (an
+/// empty record) when an earlier engine downloaded it.
+fn download_record(cache_dir: &Path, file: &str) -> Option<PartialInfo> {
+    let marker = fs::read_to_string(cache_dir.join(format!("{file}.ok"))).ok()?;
+    let (done, record) = marker.split_once('\n').unwrap_or((marker.as_str(), ""));
+    let here = done.trim() == DOWNLOADED && cache_dir.join(file).is_file();
+    here.then(|| serde_json::from_str(record).unwrap_or_default())
 }
 
 /// The package file `file` in `cache_dir`, if its download finished.
 pub(crate) fn downloaded(cache_dir: &Path, file: &str) -> Option<PathBuf> {
-    let path = cache_dir.join(file);
-    let done = fs::read_to_string(cache_dir.join(format!("{file}.ok")))
-        .is_ok_and(|m| m.trim() == DOWNLOADED);
-    (done && path.is_file()).then_some(path)
+    download_record(cache_dir, file).map(|_| cache_dir.join(file))
 }
 
 /// The package `pkg` (or each of its parts) as an earlier run downloaded
@@ -435,11 +452,19 @@ fn package_max(approx_size: u64) -> u64 {
     approx_size.saturating_mul(2).saturating_add(16 << 20)
 }
 
-/// What a finished package download's marker holds.
+/// What a finished package download's marker starts with. The next line, when
+/// there is one, is its [`PartialInfo`].
 const DOWNLOADED: &str = "downloaded";
 
+/// The longest wait for the server to say which package it has. Without a
+/// connection the package that is here is used, and nobody should wait long
+/// for that.
+const ASK_TIMEOUT: Duration = Duration::from_secs(8);
+
 /// What `<file>.partial.json` records about a download in progress, so a
-/// resume only ever continues the same file from the same server.
+/// resume only ever continues the same file from the same server. A finished
+/// package keeps it in its marker, to be compared with what the server has
+/// later.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 struct PartialInfo {
     url: String,
@@ -447,6 +472,36 @@ struct PartialInfo {
     size: u64,
     etag: Option<String>,
     last_modified: Option<String>,
+}
+
+/// Whether the server's file is the package that was downloaded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OnServer {
+    /// It is, as far as can be told.
+    Same,
+    /// It's another one, of this many bytes.
+    Newer(u64),
+    /// The server didn't say (no connection, or the file isn't public).
+    Unknown,
+}
+
+/// Whether the server's file `now` is another one than the finished download
+/// `known`, which is `len` bytes long. One of the same size counts as the
+/// same unless what the server calls it (its `ETag`, its date) has changed
+/// altogether: a file only moved to another store may get a new `ETag`.
+fn differs(len: u64, known: &PartialInfo, now: &PartialInfo) -> bool {
+    if len != now.size {
+        return true;
+    }
+    if known.url != now.url {
+        return false;
+    }
+    let same = |a: &Option<String>, b: &Option<String>| Some(a.as_ref()? == b.as_ref()?);
+    let told = [
+        same(&known.etag, &now.etag),
+        same(&known.last_modified, &now.last_modified),
+    ];
+    told.contains(&Some(false)) && !told.contains(&Some(true))
 }
 
 impl Cache {
@@ -550,46 +605,177 @@ impl Cache {
             urls: a.urls.clone(),
             note: a.note.clone(),
         };
-        let dest = self.fetch(&f, rep, &|p| self.verify(a, p, &a.file, rep))?;
+        let (dest, _) = self.fetch(&f, rep, &|p| self.verify(a, p, &a.file, rep))?;
         self.mark(a)?;
         Ok(dest)
     }
 
     /// Downloads the package `pkg` (or each of its parts) into the cache.
     /// Its size and contents aren't known in advance: the caller opens it
-    /// and checks it against its own manifest.
+    /// and checks it against its own manifest. Parts an earlier run finished
+    /// are kept unless the server has others by now: the missing ones come
+    /// from there, and parts of two releases don't make a package.
     pub fn download_package(&self, pkg: &Package, rep: &Reporter) -> Result<Vec<PathBuf>> {
-        let pieces: Vec<(&str, &[String])> = if pkg.parts.is_empty() {
-            vec![(pkg.file.as_str(), pkg.urls.as_slice())]
-        } else {
-            pkg.parts
-                .iter()
-                .map(|p| (p.file.as_str(), p.urls.as_slice()))
-                .collect()
-        };
+        let pieces = package_pieces(pkg);
         let mut out = Vec::new();
-        for (file, urls) in pieces {
-            let marker = self.marker_for(file);
-            let dest = self.dir.join(file);
-            if fs::read_to_string(&marker).is_ok_and(|m| m.trim() == DOWNLOADED) && dest.is_file() {
-                rep.info(format!("{file} already downloaded"));
-                out.push(dest);
-                continue;
+        for (file, urls) in &pieces {
+            if let Some(known) = download_record(&self.dir, file) {
+                let dest = self.dir.join(file);
+                let len = file_len(&dest).unwrap_or(0);
+                let now = match pieces.len() {
+                    1 => None,
+                    _ => self.ask_server(urls, &known, pkg).ok(),
+                };
+                if now.is_none_or(|now| !differs(len, &known, &now)) {
+                    rep.info(format!("{file} already downloaded"));
+                    out.push(dest);
+                    continue;
+                }
+                rep.info(format!(
+                    "{file} is from another release than the server has now; downloading it again"
+                ));
             }
-            let _ = fs::remove_file(&marker);
-            let f = Fetch {
-                file: file.to_string(),
-                size: None,
-                max: package_max(pkg.approx_size),
-                sha256: None,
-                urls: urls.to_vec(),
-                note: pkg.note.clone(),
-            };
-            let path = self.fetch(&f, rep, &|_| Ok(()))?;
-            util::write_atomic(&marker, DOWNLOADED.as_bytes())?;
-            out.push(path);
+            let _ = fs::remove_file(self.marker_for(file));
+            out.push(self.download_piece(pkg, file, urls, rep, &|_| Ok(()))?);
         }
         Ok(out)
+    }
+
+    /// Downloads the package `pkg` although one is here. That one stays until
+    /// the new one is complete and `check` accepts it: a download that fails,
+    /// or a package this installer can't use, takes nothing away. One in parts
+    /// goes first, so that parts of two releases never lie here as one package.
+    pub fn replace_package(
+        &self,
+        pkg: &Package,
+        rep: &Reporter,
+        check: &dyn Fn(&Path) -> Result<()>,
+    ) -> Result<Vec<PathBuf>> {
+        if pkg.parts.is_empty() {
+            let path = self.download_piece(pkg, &pkg.file, &pkg.urls, rep, check)?;
+            return Ok(vec![path]);
+        }
+        self.forget_package(pkg)
+            .context("removing the package that is replaced")?;
+        self.download_package(pkg, rep)
+    }
+
+    /// Downloads one file of the package `pkg`, once `check` accepts it, and
+    /// records which file of the server's it is.
+    fn download_piece(
+        &self,
+        pkg: &Package,
+        file: &str,
+        urls: &[String],
+        rep: &Reporter,
+        check: &dyn Fn(&Path) -> Result<()>,
+    ) -> Result<PathBuf> {
+        let f = Fetch {
+            file: file.to_string(),
+            size: None,
+            max: package_max(pkg.approx_size),
+            sha256: None,
+            urls: urls.to_vec(),
+            note: pkg.note.clone(),
+        };
+        let (path, info) = self.fetch(&f, rep, check)?;
+        let record = serde_json::to_string(&info)?;
+        let marker = format!("{DOWNLOADED}\n{record}\n");
+        util::write_atomic(&self.marker_for(file), marker.as_bytes())?;
+        Ok(path)
+    }
+
+    /// Whether the server has another package than `pkg` as it is here, from
+    /// its answers' headers alone: nothing is downloaded. Not finding out is
+    /// no error, and ends the asking.
+    pub fn compare_with_server(&self, pkg: &Package, rep: &Reporter) -> OnServer {
+        let mut newer = false;
+        let mut size = 0;
+        for (file, urls) in package_pieces(pkg) {
+            let Some(known) = download_record(&self.dir, file) else {
+                return OnServer::Unknown;
+            };
+            let now = match self.ask_server(urls, &known, pkg) {
+                Ok(now) => now,
+                Err(e) => {
+                    rep.info(format!(
+                        "couldn't find out whether there is a newer {file}: {e:#}"
+                    ));
+                    return OnServer::Unknown;
+                }
+            };
+            let len = file_len(&self.dir.join(file)).unwrap_or(0);
+            newer |= differs(len, &known, &now);
+            size += now.size;
+        }
+        if newer {
+            OnServer::Newer(size)
+        } else {
+            OnServer::Same
+        }
+    }
+
+    /// What the server has now for a file of the package `pkg`, without
+    /// downloading it: asked once, at the address the finished download
+    /// `known` came from, else at the first of `urls`.
+    fn ask_server(
+        &self,
+        urls: &[String],
+        known: &PartialInfo,
+        pkg: &Package,
+    ) -> Result<PartialInfo> {
+        let url = urls
+            .iter()
+            .find(|u| **u == known.url)
+            .or(urls.first())
+            .context("it has no download address")?;
+        let mut now = PartialInfo {
+            url: url.clone(),
+            ..Default::default()
+        };
+        if let Some(local) = url.strip_prefix("file://") {
+            now.size = fs::metadata(local)?.len();
+            return Ok(now);
+        }
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .timeout_global(Some(self.read_timeout.min(ASK_TIMEOUT)))
+            .http_status_as_error(false)
+            .user_agent(format!("thimsy-installer/{}", crate::VERSION))
+            .build()
+            .into();
+        // One byte, asked for as a download is: an address signed for
+        // downloading may refuse a HEAD request. A server that sends the
+        // whole file instead isn't read further than its headers.
+        let resp = agent
+            .get(url)
+            .header("Accept-Encoding", "identity")
+            .header("Range", "bytes=0-0")
+            .call()
+            .with_context(|| format!("connecting to {url}"))?;
+        let header = |name: &str| {
+            resp.headers()
+                .get(name)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_string)
+        };
+        let size = match resp.status().as_u16() {
+            206 => header("content-range")
+                .and_then(|v| content_range_start(&v))
+                .and_then(|(_, total)| total),
+            200 => header("content-length").and_then(|v| v.trim().parse().ok()),
+            404 | 410 => return Err(NotPublished.into()),
+            status => anyhow::bail!("server answered HTTP {status}"),
+        };
+        // A login page of a hotel's network, say, is no package.
+        if header("content-type").is_some_and(|t| t.starts_with("text/html")) {
+            anyhow::bail!("the server answered with a web page");
+        }
+        now.size = size
+            .filter(|&n| n > 0 && n <= package_max(pkg.approx_size))
+            .context("the server didn't say a size a package can have")?;
+        now.etag = header("etag");
+        now.last_modified = header("last-modified");
+        Ok(now)
     }
 
     /// Removes the finished download `file` from the cache, and says whether
@@ -621,13 +807,14 @@ impl Cache {
 
     /// Downloads `a` into the cache from the first of its addresses that
     /// works, resuming interrupted attempts, and returns its path once
-    /// `check` accepts it.
+    /// `check` accepts it, with what the server said it is (nothing for a
+    /// file on this computer). An older file of its name stays until then.
     fn fetch(
         &self,
         a: &Fetch,
         rep: &Reporter,
         check: &dyn Fn(&Path) -> Result<()>,
-    ) -> Result<PathBuf> {
+    ) -> Result<(PathBuf, PartialInfo)> {
         let dest = self.dir.join(&a.file);
         if a.urls.is_empty() {
             return Err(EngineError::new(
@@ -655,12 +842,22 @@ impl Cache {
                 match self.download(url, &partial, a, rep) {
                     Ok(resumed) => match check(&partial) {
                         Ok(()) => {
+                            let info = Some(read_sidecar(&partial))
+                                .filter(|i| i.url == *url)
+                                .unwrap_or_default();
+                            // An older file's marker isn't this one's.
+                            let _ = fs::remove_file(self.marker_for(&a.file));
                             fs::rename(&partial, &dest)?;
                             let _ = fs::remove_file(sidecar(&partial));
-                            return Ok(dest);
+                            return Ok((dest, info));
                         }
                         Err(e) => {
                             discard(&partial);
+                            // Not one this installer can use: the same bytes
+                            // again won't be either.
+                            if crate::error::code_of(&e).0 == Code::BadPackage {
+                                return Err(e);
+                            }
                             if resumed && !restarted {
                                 // The file may have changed on the server
                                 // between the pieces: once more from zero.
@@ -734,10 +931,7 @@ impl Cache {
             return Ok(false);
         }
         let info_path = sidecar(partial);
-        let mut info: PartialInfo = fs::read(&info_path)
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
+        let mut info = read_sidecar(partial);
         let mut have = fs::metadata(partial).map(|m| m.len()).unwrap_or(0);
         let sha = a.sha256.clone().unwrap_or_default();
         let same = info.url == url && info.sha256 == sha && a.size.is_none_or(|s| info.size == s);
@@ -887,6 +1081,14 @@ fn sidecar(partial: &Path) -> PathBuf {
     let mut s = partial.as_os_str().to_owned();
     s.push(".json");
     PathBuf::from(s)
+}
+
+/// What is recorded about a partial download; an empty record when nothing is.
+fn read_sidecar(partial: &Path) -> PartialInfo {
+    fs::read(sidecar(partial))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
 }
 
 /// Removes a partial download and what's recorded about it.

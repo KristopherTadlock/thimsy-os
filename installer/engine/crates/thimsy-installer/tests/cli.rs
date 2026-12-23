@@ -283,3 +283,30 @@ fn a_picked_file_that_isnt_a_package_is_refused_without_downloading() {
     let cache = ws.path().join("cache");
     assert!(std::fs::read_dir(&cache).map_or(true, |mut d| d.next().is_none()));
 }
+
+/// The answer to `newer_package`, as the app gives it.
+#[test]
+fn build_takes_which_package_to_use() {
+    let ws = tempfile::tempdir().unwrap();
+    let build = |package: &str| {
+        run(&[
+            "--json",
+            "build",
+            "--device",
+            "anbernic-rg-cube",
+            "--profile",
+            "light",
+            "--workspace",
+            ws.path().to_str().unwrap(),
+            "--package",
+            package,
+        ])
+    };
+    for package in ["cached", "newest"] {
+        let (_, l) = build(package);
+        let err = l.iter().find(|e| e["type"] == "error").unwrap();
+        assert_eq!(err["code"], "profile_unavailable", "{package}");
+    }
+    let (ok, l) = build("oldest");
+    assert!(!ok && l.is_empty(), "{l:?}");
+}

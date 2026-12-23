@@ -61,6 +61,10 @@ enum Cmd {
         /// Delete each download once it's used.
         #[arg(long)]
         delete_downloads: bool,
+        /// Which Thimsy package to use when the server has a newer one than
+        /// an earlier build downloaded. Without it, the build stops then.
+        #[arg(long, value_parser = ["cached", "newest"])]
+        package: Option<String>,
     },
     /// Check free space for a build before starting it.
     Space {
@@ -362,6 +366,7 @@ fn main() {
             import,
             set,
             delete_downloads,
+            package,
         } => cli::Command::Build {
             device,
             profile,
@@ -369,6 +374,11 @@ fn main() {
             import,
             set,
             delete_downloads,
+            package: match package.as_deref() {
+                Some("cached") => job::PackageChoice::Cached,
+                Some("newest") => job::PackageChoice::Newest,
+                _ => job::PackageChoice::Ask,
+            },
         },
         Cmd::Space {
             device,

@@ -186,6 +186,7 @@ class ControlledEngine extends FakeEngine {
     required String workspace,
     List<String> imports = const [],
     bool deleteDownloads = false,
+    PackageChoice package = PackageChoice.ask,
   }) {
     if (!holdBuild) {
       return super.build(
@@ -194,6 +195,7 @@ class ControlledEngine extends FakeEngine {
         workspace: workspace,
         imports: imports,
         deleteDownloads: deleteDownloads,
+        package: package,
       );
     }
     calls.add('build $device $profile');

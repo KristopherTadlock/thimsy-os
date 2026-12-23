@@ -3,7 +3,7 @@
 
 use crate::catalog::{Artifact, Package};
 use crate::events::{MemorySink, Reporter};
-use crate::fetch::Cache;
+use crate::fetch::{cached_package, Cache, OnServer};
 use crate::testutil::pattern;
 use crate::util::sha256_hex;
 use crate::Code;
@@ -548,4 +548,212 @@ fn a_full_drive_is_said_to_be_full() {
     assert_eq!(code, Code::NotEnoughSpace, "{err:#}");
     assert!(hint.unwrap().contains("more free space"));
     assert_eq!(hits.load(Ordering::SeqCst), 1);
+}
+
+/// Leaves `data` in `dir` as the finished package file `file`, with `marker`.
+fn leave_downloaded(dir: &std::path::Path, file: &str, data: &[u8], marker: &str) {
+    std::fs::write(dir.join(file), data).unwrap();
+    std::fs::write(dir.join(format!("{file}.ok")), marker).unwrap();
+}
+
+/// The marker of a finished download from `url`: last modified on 1 January.
+fn january_marker(url: &str) -> String {
+    let info = serde_json::json!({"url": url, "sha256": "", "size": 200_000, "etag": "\"a\"", "last_modified": JANUARY});
+    format!("downloaded\n{info}\n")
+}
+
+/// The server's answer when it's asked for the first byte of a file.
+fn first_byte(total: &str, etag: &str, date: &str) -> Vec<u8> {
+    let head = format!(
+        "206 Partial Content\r\nContent-Length: 1\r\nContent-Range: bytes 0-0/{total}\r\nETag: \"{etag}\"\r\nLast-Modified: {date}"
+    );
+    reply(&head, b"x")
+}
+
+/// Whether there is a newer package is asked with one request that downloads
+/// nothing; anything but a clear answer leaves the one that is here.
+#[test]
+fn a_cached_package_is_compared_with_the_servers() {
+    let data = pattern(200_000, 23);
+    let page = "200 OK\r\nContent-Type: text/html\r\nContent-Length: 5000";
+    let whole = "200 OK\r\nContent-Length: 300000";
+    for (what, answer, want) in [
+        (
+            "the same file",
+            first_byte("200000", "a", JANUARY),
+            OnServer::Same,
+        ),
+        (
+            "another size",
+            first_byte("300000", "b", JUNE),
+            OnServer::Newer(300_000),
+        ),
+        (
+            "another of the same size",
+            first_byte("200000", "b", JUNE),
+            OnServer::Newer(200_000),
+        ),
+        (
+            "the same, moved to another store",
+            first_byte("200000", "b", JANUARY),
+            OnServer::Same,
+        ),
+        ("no ranges", reply(whole, b""), OnServer::Newer(300_000)),
+        ("no size", first_byte("*", "b", JUNE), OnServer::Unknown),
+        ("a login page", reply(page, b""), OnServer::Unknown),
+        (
+            "withdrawn",
+            reply("404 Not Found\r\nContent-Length: 0", b""),
+            OnServer::Unknown,
+        ),
+        (
+            "out of order",
+            reply("503 Service Unavailable\r\nContent-Length: 0", b""),
+            OnServer::Unknown,
+        ),
+    ] {
+        let (url, hits, seen) = serve_versions(vec![answer], Mode::Raw);
+        let ws = tempfile::tempdir().unwrap();
+        let cache = Cache::new(ws.path().to_path_buf(), vec![]).unwrap();
+        let pkg = package(&url);
+        leave_downloaded(ws.path(), "p.tar", &data, &january_marker(&pkg.urls[0]));
+        assert_eq!(cache.compare_with_server(&pkg, &rep()), want, "{what}");
+        assert_eq!(hits.load(Ordering::SeqCst), 1, "{what}");
+        let seen = seen.lock().unwrap();
+        assert!(seen.iter().any(|l| l == "range: bytes=0-0"), "{seen:?}");
+        assert!(cached_package(ws.path(), &pkg).is_some(), "{what}");
+    }
+}
+
+/// A package an earlier installer downloaded has nothing recorded about it:
+/// it still counts as downloaded, and its size is compared.
+#[test]
+fn a_package_cached_by_an_earlier_engine_is_compared_by_size() {
+    let newer = OnServer::Newer(200_000);
+    for (len, want) in [(200_000, OnServer::Same), (150_000, newer)] {
+        let answer = first_byte("200000", "b", JUNE);
+        let (url, _, _) = serve_versions(vec![answer], Mode::Raw);
+        let ws = tempfile::tempdir().unwrap();
+        let cache = Cache::new(ws.path().to_path_buf(), vec![]).unwrap();
+        let pkg = package(&url);
+        leave_downloaded(ws.path(), "p.tar", &pattern(len, 24), "downloaded");
+        assert!(cached_package(ws.path(), &pkg).is_some());
+        assert_eq!(cache.compare_with_server(&pkg, &rep()), want);
+    }
+}
+
+/// No connection, or a server that never answers: soon over, and the package
+/// that is here can be used.
+#[test]
+fn without_an_answer_the_cached_package_stays_usable() {
+    // A port nobody listens on, and one where nobody answers.
+    let silent = TcpListener::bind("127.0.0.1:0").unwrap();
+    let quiet = format!("http://{}", silent.local_addr().unwrap());
+    for url in ["http://127.0.0.1:1".to_string(), quiet] {
+        let ws = tempfile::tempdir().unwrap();
+        let cache = quick_cache(ws.path());
+        let pkg = package(&url);
+        let marker = january_marker(&pkg.urls[0]);
+        leave_downloaded(ws.path(), "p.tar", &pattern(1000, 25), &marker);
+        let started = std::time::Instant::now();
+        let got = cache.compare_with_server(&pkg, &rep());
+        assert_eq!(got, OnServer::Unknown);
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        assert!(cached_package(ws.path(), &pkg).is_some());
+    }
+}
+
+/// The package that is here goes only when the newer one is complete and can
+/// be used; that one is then known for what it is.
+#[test]
+fn a_package_is_replaced_only_by_one_that_can_be_used() {
+    let old = pattern(200_000, 26);
+    let new = pattern(200_000, 27);
+    let whole = format!("200 OK\r\nContent-Length: 200000\r\nLast-Modified: {JUNE}");
+    let missing = reply("404 Not Found\r\nContent-Length: 0", b"");
+    let replies = vec![missing, reply(&whole, &new)];
+    let (url, hits, _) = serve_versions(replies, Mode::Raw);
+    let ws = tempfile::tempdir().unwrap();
+    let cache = quick_cache(ws.path());
+    let pkg = package(&url);
+    leave_downloaded(ws.path(), "p.tar", &old, &january_marker(&pkg.urls[0]));
+    let here = || std::fs::read(&cached_package(ws.path(), &pkg).unwrap()[0]).unwrap();
+
+    let accept = |_: &std::path::Path| Ok(());
+    let err = cache.replace_package(&pkg, &rep(), &accept).unwrap_err();
+    assert_eq!(crate::error::code_of(&err).0, Code::DownloadFailed);
+    assert_eq!(here(), old);
+
+    let refuse = |_: &std::path::Path| -> anyhow::Result<()> {
+        let e = crate::EngineError::new(Code::BadPackage, "too new");
+        Err(e.into())
+    };
+    let err = cache.replace_package(&pkg, &rep(), &refuse).unwrap_err();
+    assert_eq!(crate::error::code_of(&err).0, Code::BadPackage);
+    assert_eq!(hits.load(Ordering::SeqCst), 2, "not downloaded again");
+    assert_eq!(here(), old);
+
+    cache.replace_package(&pkg, &rep(), &accept).unwrap();
+    assert_eq!(here(), new);
+    assert_eq!(cache.compare_with_server(&pkg, &rep()), OnServer::Same);
+}
+
+fn package_in_two(url: &str) -> Package {
+    let part = |n: u32| crate::catalog::PackagePart {
+        file: format!("p.tar.00{n}"),
+        urls: vec![format!("{url}/p.tar.00{n}")],
+    };
+    Package {
+        urls: vec![],
+        parts: vec![part(1), part(2)],
+        ..package(url)
+    }
+}
+
+/// A download in parts goes on after another release came out: a part of the
+/// old release isn't joined with one of the new, though it's as large.
+#[test]
+fn parts_of_two_releases_are_never_joined() {
+    let (old1, new1) = (pattern(200_000, 28), pattern(200_000, 29));
+    let new2 = pattern(70_000, 30);
+    let whole = |len: usize| format!("200 OK\r\nContent-Length: {len}\r\nLast-Modified: {JUNE}");
+    let part1 = reply(&whole(200_000), &new1);
+    let part2 = reply(&whole(70_000), &new2);
+    for (asked, first, requests) in [
+        // Another release now: the first part again, too.
+        (
+            vec![first_byte("200000", "b", JUNE), part1.clone()],
+            &new1,
+            3,
+        ),
+        // Still the same: only what is missing.
+        (vec![first_byte("200000", "a", JANUARY)], &old1, 2),
+    ] {
+        let mut replies = asked;
+        replies.push(part2.clone());
+        let (url, hits, _) = serve_versions(replies, Mode::Raw);
+        let ws = tempfile::tempdir().unwrap();
+        let cache = quick_cache(ws.path());
+        let pkg = package_in_two(&url);
+        let marker = january_marker(&pkg.parts[0].urls[0]);
+        leave_downloaded(ws.path(), "p.tar.001", &old1, &marker);
+        let paths = cache.download_package(&pkg, &rep()).unwrap();
+        assert_eq!(&std::fs::read(&paths[0]).unwrap(), first);
+        assert_eq!(std::fs::read(&paths[1]).unwrap(), new2);
+        assert_eq!(hits.load(Ordering::SeqCst), requests);
+    }
+    // All of the old one here, and the newer one chosen: every part is
+    // downloaded, and one that stops in between leaves no package.
+    let missing = reply("404 Not Found\r\nContent-Length: 0", b"");
+    let (url, _, _) = serve_versions(vec![part1.clone(), missing, part2], Mode::Raw);
+    let ws = tempfile::tempdir().unwrap();
+    let cache = quick_cache(ws.path());
+    let pkg = package_in_two(&url);
+    leave_downloaded(ws.path(), "p.tar.001", &old1, "downloaded");
+    leave_downloaded(ws.path(), "p.tar.002", &new2, "downloaded");
+    let accept = |_: &std::path::Path| Ok(());
+    cache.replace_package(&pkg, &rep(), &accept).unwrap_err();
+    assert!(cached_package(ws.path(), &pkg).is_none());
+    assert_eq!(std::fs::read(ws.path().join("p.tar.001")).unwrap(), new1);
+    assert!(!ws.path().join("p.tar.002").exists());
 }

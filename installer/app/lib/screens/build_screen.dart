@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:provider/provider.dart';
 
+import '../engine/engine.dart';
 import '../l10n/app_localizations.dart';
 import '../state/app_state.dart';
 import '../widgets/common.dart';
@@ -61,11 +62,41 @@ class _BuildScreenState extends State<BuildScreen> {
     s.setImportFiles(files);
   }
 
+  /// The server has a newer package than the one downloaded earlier: which
+  /// one to build with. The engine's hint says how large the download is.
+  Widget _newerPackage(AppLocalizations l, AppState s, ErrorEvent question) {
+    VoidCallback? answer(PackageChoice package) =>
+        s.spaceChecking ? null : () => s.startBuild(package: package);
+    return Notice(
+      key: const ValueKey('newer-package'),
+      icon: Icons.help_outline,
+      title: l.errTitleNewerPackage,
+      body: question.hint ?? question.message,
+      action: Wrap(
+        spacing: 12,
+        runSpacing: 8,
+        children: [
+          FilledButton(
+            key: const ValueKey('package-newest'),
+            onPressed: answer(PackageChoice.newest),
+            child: Text(l.packageNewest),
+          ),
+          OutlinedButton(
+            key: const ValueKey('package-cached'),
+            onPressed: answer(PackageChoice.cached),
+            child: Text(l.packageCached),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     final s = context.watch<AppState>();
     final run = s.buildRun;
+    final newerPackage = s.newerPackage;
     final space = s.space;
     final downloadsSize = space?.deletableDownloads ?? 0;
     return StepPage(
@@ -229,7 +260,11 @@ class _BuildScreenState extends State<BuildScreen> {
                   ? null
                   : s.startBuild,
               icon: const Icon(Icons.build),
-              label: Text(run.result == null ? l.startBuild : l.buildAgain),
+              label: Text(
+                run.result == null || newerPackage != null
+                    ? l.startBuild
+                    : l.buildAgain,
+              ),
             ),
             const SizedBox(width: 12),
             if (run.running)
@@ -237,7 +272,10 @@ class _BuildScreenState extends State<BuildScreen> {
           ],
         ),
         const SizedBox(height: 20),
-        RunView(run),
+        if (newerPackage != null)
+          _newerPackage(l, s, newerPackage)
+        else
+          RunView(run),
         if (s.buildCurrent)
           Notice(
             key: const ValueKey('build-complete'),
