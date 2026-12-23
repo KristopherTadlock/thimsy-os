@@ -1016,9 +1016,11 @@ TEST_F(FindConnectorTest, TheMainPanelOfTwo) {
     EXPECT_EQ(connectorNameById(9, 56, fakeCardIoctl), "DSI-2");
     EXPECT_EQ(connectorNameById(9, 99, fakeCardIoctl), "");
     EXPECT_FALSE(card.probed);
-    EXPECT_EQ(panelMainConnector(9, 56, 2, false, fakeCardIoctl), "DSI-2");
-    EXPECT_EQ(panelMainConnector(9, 56, 1, false, fakeCardIoctl), "");   // one panel: nothing to split
-    EXPECT_EQ(panelMainConnector(9, 56, 2, true, fakeCardIoctl), "");    // on the output: not the panels
+    EXPECT_EQ(panelMainConnector(9, 56, 2, 0, fakeCardIoctl), "DSI-2");
+    EXPECT_EQ(panelMainConnector(9, 56, 1, 0, fakeCardIoctl), "");    // one panel: nothing to split
+    EXPECT_EQ(panelMainConnector(9, 56, 2, 56, fakeCardIoctl), "");   // on the output: not the panels
+    // An output was named and could not be lit: both panels are lit in its place, and split as ever.
+    EXPECT_EQ(panelMainConnector(9, 56, 2, 70, fakeCardIoctl), "DSI-2");
 }
 
 TEST_F(FindConnectorTest, NoSuchConnector) {

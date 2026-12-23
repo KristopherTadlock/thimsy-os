@@ -21,8 +21,8 @@
 // the firmware never sets it, so Android's splash is as before. So are DISPLAY-2's panel refresh
 // pick (sDrmPanelModePick, only while a lock is asked for) and frame hook (sDrmPlatformFrameHook).
 //
-// Written, not compiled here (NanoMenuDrm.h needs the EGL, GLES and libdrm headers): G10 runs
-// -fsyntax-only on it against them.
+// Not in the platform's tests (NanoMenuDrm.h needs the EGL, GLES and libdrm headers): CI compiles it
+// with Nano's Linux program, and only a device runs it.
 
 #define LOG_TAG "ThimsyDisplay"
 
@@ -173,7 +173,7 @@ class DrmKms : public Kms {
         const int idx = android::sDrmPrimaryIdx;
         const bool valid = idx >= 0 && idx < (int)android::sDrmDisplays.size();
         return valid ? panelMainConnector(android::sDrmFd, android::sDrmDisplays[idx].connId,
-                                          android::sDrmDisplays.size(), android::sDrmOutputConnector != 0, sysIoctl)
+                                          android::sDrmDisplays.size(), android::sDrmOutputConnector, sysIoctl)
                      : std::string();
     }
 

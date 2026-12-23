@@ -816,9 +816,9 @@ std::string connectorNameById(int drmFd, uint32_t id, IoctlFn ioctlFn) {
     return connectorName(conn.connector_type, conn.connector_type_id);
 }
 
-std::string panelMainConnector(int drmFd, uint32_t menuConnectorId, size_t panelsLit, bool onOutput,
+std::string panelMainConnector(int drmFd, uint32_t menuConnectorId, size_t panelsLit, uint32_t outputConnectorId,
                                IoctlFn ioctlFn) {
-    if (onOutput || panelsLit < 2) return "";
+    if (panelsLit < 2 || menuConnectorId == outputConnectorId) return "";
     return connectorNameById(drmFd, menuConnectorId, ioctlFn);
 }
 

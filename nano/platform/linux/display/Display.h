@@ -268,10 +268,11 @@ uint32_t findConnector(int drmFd, const std::string& name, IoctlFn ioctlFn);
 std::string connectorNameById(int drmFd, uint32_t id, IoctlFn ioctlFn);
 
 // The main panel of a two-panel device, for the session (DUAL-PANEL-b, CU-DUAL-PANEL-5): the
-// connector Nano lit its menu on when it lit two or more panels and no output, else "". The session's
-// DualScreen module leases that panel to a game and the other to the overlay.
+// connector Nano lit its menu on when it lit two or more panels and not the output, else "". The
+// session's DualScreen module leases that panel to a game and the other to the overlay. outputConnectorId:
+// the output named for the splash (0: none); one that could not be lit left the panels lit in its place.
 constexpr const char kPanelMainConnectorKey[] = "sys.thimsy.display.panel_main";
-std::string panelMainConnector(int drmFd, uint32_t menuConnectorId, size_t panelsLit, bool onOutput,
+std::string panelMainConnector(int drmFd, uint32_t menuConnectorId, size_t panelsLit, uint32_t outputConnectorId,
                                IoctlFn ioctlFn);
 
 // One mode of a connector's list, as the output's pick needs it.

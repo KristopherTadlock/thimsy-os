@@ -1374,8 +1374,9 @@ void drmEarlySplash(int existingFd) {
         char primaryProp[PROPERTY_VALUE_MAX] = {};
         property_get("persist.gammaos.nano.primary_display", primaryProp, "0");
         int wantIdx = atoi(primaryProp);
-        // The platform names the main panel by its video port (DUAL-PANEL): the display on that CRTC.
-        if (sDrmPanelMainPortHook && sDrmOutputConnector == 0) {
+        // The platform names the main panel by its video port (DUAL-PANEL): the display on that CRTC,
+        // also when the panels are lit in place of an output that could not be.
+        if (sDrmPanelMainPortHook && !outputLit) {
             const int port = sDrmPanelMainPortHook();
             wantIdx = 0;
             for (size_t i = 0; port >= 0 && i < sDrmDisplays.size(); i++)
