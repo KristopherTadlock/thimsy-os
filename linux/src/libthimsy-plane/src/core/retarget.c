@@ -72,10 +72,38 @@ uint32_t tp_idmap_give(tp_idmap* m, uint32_t real, uint32_t* next_own) {
 
 int tp_retarget_lost(int err) { return err == EACCES || err == ENOENT || err == EINVAL || err == EPERM; }
 
-int tp_retarget_answer_ok(const char* text, long len) {
+int tp_retarget_answer_ok(const char* text, long len, int* rotation) {
     static const char kWant[] = TP_RETARGET_REQUEST;
+    static const char* const kTurns[4] = {" 0", " 90", " 180", " 270"};
     const long want = (long)sizeof(kWant) - 1;
+    int i;
+    *rotation = -1;
     if (text == NULL) return 0;
     while (len > 0 && (text[len - 1] == '\n' || text[len - 1] == '\r')) len--;
-    return len == want && memcmp(text, kWant, (size_t)want) == 0;
+    if (len < want || memcmp(text, kWant, (size_t)want) != 0) return 0;
+    if (len == want) return 1;
+    for (i = 0; i < 4; i++) {
+        const size_t n = strlen(kTurns[i]);
+        if ((size_t)(len - want) != n || memcmp(text + want, kTurns[i], n) != 0) continue;
+        *rotation = i * 90;
+        return 1;
+    }
+    return 0;
+}
+
+static int listed(uint32_t id, const uint32_t* ids, int n) {
+    int i;
+    for (i = 0; i < n; i++)
+        if (ids[i] == id) return 1;
+    return id == 0;
+}
+
+int tp_retarget_same_screen(uint32_t conn, uint32_t crtc, const uint32_t* conns, int conn_count, const uint32_t* crtcs,
+                            int crtc_count) {
+    return listed(conn, conns, conn_count) && listed(crtc, crtcs, crtc_count);
+}
+
+void tp_retarget_turn(int launch, int panel, int plane, int now, int* base, int* delta) {
+    *base = (launch - panel + plane + 360) % 360;
+    *delta = (now - launch + *base + 360) % 360;
 }

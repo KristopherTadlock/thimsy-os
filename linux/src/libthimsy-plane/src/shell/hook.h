@@ -106,6 +106,9 @@ uint32_t tp_retarget_give_blob(uint32_t real);
 uint32_t tp_retarget_take_fb(uint32_t id);
 /* A mode blob the game made, as the kernel got it, by the id the game has: made again at a re-target. */
 void tp_retarget_note_mode(uint32_t blob_id, const drmModeModeInfo* mode);
+/* The game made a mode blob on fd: an atomic game's connector and CRTC, its lease's only ones, are read
+ * once, to know its screen by at a re-target. */
+void tp_retarget_note_screen(int fd);
 /* A client cap the game set and the kernel took: set again on the new lease. */
 void tp_retarget_note_cap(uint64_t cap, uint64_t value);
 /* 1 for a kept game on its display lease (THIMSY_DRM_LEASE_FD and THIMSY_STAGE_SOCK), whose lease can go
@@ -115,6 +118,14 @@ int tp_retarget_possible(void);
  * THIMSY_STAGE_SOCK set) whose lease is gone, fetches the new one from the stage and moves the game
  * onto it; 1 when the call should be made again. Takes tp_g.lock (recursive). Never per frame. */
 int tp_retarget(int fd, int err);
+/* Keep Running on another screen (tp_g.moved): 1 while the game's lease is of a screen it was not started
+ * on, and the CRTC to use for the one the game names (itself otherwise). */
+int tp_retarget_moved(void);
+uint32_t tp_retarget_crtc(uint32_t crtc);
+/* After a call of a re-targeted game (ok: it worked): the stage is told, once, that the game shows on the
+ * screen it named, or that it cannot. One read of a flag once that is said and the game is on its own
+ * screen. */
+void tp_retarget_called(int ok);
 
 /* For the dlsym interposer: this library's replacement for name, or NULL when it has none. */
 void* tp_interposer_for(const char* name);
@@ -307,6 +318,21 @@ typedef struct {
     int live_rotation;          /* parity item 20: the overlay's `rotation <deg>` for Thimsy's SDL,
                                    as the session's THIMSY_PANEL_ROTATION value (counter-clockwise);
                                    -1 for none yet. Atomic: SDL reads it at its swap */
+    int turn_base;              /* what a live turn's delta counts from after a move to another screen: the
+                                   turn the program itself had made of its picture since its launch, and
+                                   the plane's (retarget.c); else 0 */
+    /* Keep Running on another screen (retarget.c): the game came back on a lease of a screen it was not
+     * started on. Its calls name the old CRTC, connector and mode; the interposers use these instead,
+     * and every frame is shown through the copy above, fitted into this mode. Guarded by lock; on is
+     * also read without it (atomic). */
+    struct {
+        int on;
+        uint32_t game_crtc;     /* as the game knows it */
+        uint32_t crtc, conn;
+        drmModeModeInfo mode;
+        int rotation;           /* from the picture to this screen, clockwise (the rescue's hello) */
+        uint32_t pic_w, pic_h;  /* the shape the game's plane gave its frame; 0: the frame's own */
+    } moved;
     int turn_failed;            /* the copy failed: the game's frames pass through, sideways (logged) */
     tp_scanout turn_ring[TP_RING];
     int turn_ring_count, turn_ring_next;
@@ -445,8 +471,10 @@ void tp_shade_s2_locked(EGLDisplay dpy, EGLSurface surface);
 void tp_turn_init(void);
 /* Whether the copy runs for this frame (tp_g.lock held): a launch turn, or a live one (parity item
  * 20), even when the two add up to a whole turn: a hook port's frame is at the swapped mode, so it
- * is still fitted into the panel's. */
-static inline int tp_turn_active(void) { return tp_g.turn_deg != 0 || tp_g.live_turn_delta != 0; }
+ * is still fitted into the panel's. A game on another screen than its own (moved) always needs it. */
+static inline int tp_turn_active(void) {
+    return tp_g.turn_deg != 0 || tp_g.live_turn_delta != 0 || tp_g.moved.on;
+}
 uint32_t tp_turn_frame_locked(int fd, uint32_t fb_id);
 void tp_turn_refused_locked(const char* what);
 /* Black Frame Insertion's copy (tp_g.lock held): fb_id drawn unturned into one of the turn's scanout
@@ -802,6 +830,10 @@ void tp_colour_bfi_forget_locked(void);
  * file's colour on the new lease (interpose.c). */
 void tp_display_forget_locked(void);
 void tp_display_lit_locked(int fd, uint32_t crtc);
+/* The game's lease is of connector conn, another than it was started on, or of its own again (0): the
+ * output's name for the colour file, and the output filter. 0 for a game stacked over two panels, which
+ * one screen cannot show. */
+int tp_display_moved_locked(int fd, uint32_t conn);
 /* 1 while Dual-Stack Display's stacked view is on (no BFI then). */
 int tp_stack_active_locked(void);
 

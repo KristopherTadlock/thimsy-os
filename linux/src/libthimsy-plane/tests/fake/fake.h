@@ -83,6 +83,10 @@ void fk_revoke_file(int fd);
  * ones set on it hold for it alone. Every other descriptor shares one set of caps, which
  * fk_cap_atomic and fk_cap_universal read. */
 void fk_lease_file(int fd);
+/* The file behind fd is a lease of one CRTC and one connector: drmModeGetResources lists those two alone,
+ * and a flip or SetCrtc that names another fails with ENOENT (logged "unleased <op>"), as a lessee's do.
+ * Every other descriptor lists everything. */
+void fk_lease_objects(int fd, uint32_t crtc_id, uint32_t connector_id);
 
 /* The vblank clock: vblank n of a CRTC is n refresh periods after fk_reset. Its refresh is the
  * mode's (vrefresh Hz) unless set here in millihertz (59960 for the ARC's panel). drmWaitVBlank

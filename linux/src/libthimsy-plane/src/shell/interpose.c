@@ -16,6 +16,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -347,9 +348,13 @@ static const char* output_name_locked(void) {
     return s_out.name;
 }
 
+/* Keep Running on another screen (tp_display_moved_locked): that output, as the colour file names it. */
+static char s_moved_output[32];
+
 /* The output the game draws on, as the colour file's `output` line names it. */
 static const char* game_output_locked(void) {
     const char* named = output_name_locked();
+    if (s_moved_output[0] != '\0') return s_moved_output;
     return named[0] != '\0' && !s_out.absent ? named : "panel";
 }
 
@@ -794,6 +799,7 @@ TP_EXPORT int drmModeCreatePropertyBlob(int fd, const void* data, size_t size, u
     if (r == 0 && id != NULL) {
         *id = tp_retarget_give_blob(*id);
         tp_retarget_note_mode(*id, &m);
+        tp_retarget_note_screen(fd);
     }
     return r;
 }
@@ -1477,6 +1483,29 @@ void tp_display_forget_locked(void) {
  * meanwhile, so the colour is given again as after a mode set. */
 void tp_display_lit_locked(int fd, uint32_t crtc) { colour_after_setcrtc_locked(fd, crtc); }
 
+int tp_display_moved_locked(int fd, uint32_t conn) {
+    drmModeConnectorPtr c;
+    char name[48];
+    s_moved_output[0] = '\0';
+    if (conn == 0) return 1;
+    if (s_stack.want) return 0;
+    s_out.active = 0; /* the connector it kept is not in this lease, which lists one */
+    c = tp_real.drmModeGetConnectorCurrent != NULL ? tp_real.drmModeGetConnectorCurrent(fd, conn) : NULL;
+    if (c == NULL) return 1;
+    connector_name(c, name, sizeof(name));
+    switch (c->connector_type) {
+        case DRM_MODE_CONNECTOR_DSI:
+        case DRM_MODE_CONNECTOR_eDP:
+        case DRM_MODE_CONNECTOR_LVDS:
+        case DRM_MODE_CONNECTOR_DPI: snprintf(s_moved_output, sizeof(s_moved_output), "panel"); break;
+        default:
+            if (strlen(name) < sizeof(s_moved_output)) memcpy(s_moved_output, name, strlen(name) + 1);
+            break;
+    }
+    drmModeFreeConnector(c);
+    return 1;
+}
+
 /* ---- The flips -------------------------------------------------------------------------------- */
 
 /* Whether the last shade_for shaded, and whether it turned: a refused buffer is then put down to the
@@ -1757,6 +1786,7 @@ enum {
     PROP_OTHER,
     PROP_MODE_ID,
     PROP_FENCE, /* IN_FENCE_FD or OUT_FENCE_PTR: Black Frame Insertion never holds such a commit */
+    PROP_OUT_FENCE,
     PROP_BLOB,  /* any other property that names a blob (CTM, GAMMA_LUT): nor one that sets it */
     PROP_RECT0  /* + 0..7: SRC_X ... CRTC_H */
 };
@@ -1790,7 +1820,8 @@ static int prop_kind(int fd, uint32_t prop_id) {
         if (strcmp(p->name, "FB_ID") == 0) kind = PROP_FB_ID;
         else if (strcmp(p->name, "rotation") == 0) kind = PROP_ROTATION;
         else if (strcmp(p->name, "MODE_ID") == 0) kind = PROP_MODE_ID;
-        else if (strcmp(p->name, "IN_FENCE_FD") == 0 || strcmp(p->name, "OUT_FENCE_PTR") == 0) kind = PROP_FENCE;
+        else if (strcmp(p->name, "IN_FENCE_FD") == 0) kind = PROP_FENCE;
+        else if (strcmp(p->name, "OUT_FENCE_PTR") == 0) kind = PROP_OUT_FENCE;
         else {
             int k;
             for (k = 0; k < 8; k++)
@@ -1877,7 +1908,7 @@ TP_EXPORT int drmModeAtomicAddProperty(drmModeAtomicReqPtr req, uint32_t object_
          * plane does not fill the table with theirs (plane_is_primary is cached per plane, so this
          * is no ioctl per frame). */
         if (kind == PROP_FB_ID || kind == PROP_ROTATION || kind == PROP_MODE_ID || kind == PROP_FENCE ||
-            (kind == PROP_BLOB && value != 0) ||
+            kind == PROP_OUT_FENCE || (kind == PROP_BLOB && value != 0) ||
             (kind >= PROP_RECT0 && plane_is_primary(tp_g.drm_fd, object_id))) {
             int i, slot = -1;
             for (i = 0; i < TP_REQ_MAX; i++) {
@@ -2160,7 +2191,7 @@ static int atomic_commit_once(int fd, drmModeAtomicReqPtr req, uint32_t flags, v
             sc.mode_blob = e->value;
             continue;
         }
-        if (kind == PROP_FENCE) { /* a plane's IN_FENCE_FD or a CRTC's OUT_FENCE_PTR */
+        if (kind == PROP_FENCE || kind == PROP_OUT_FENCE) { /* a plane's IN_FENCE_FD or a CRTC's OUT_FENCE_PTR */
             sc.fence = 1;
             continue;
         }
@@ -2280,25 +2311,118 @@ TP_EXPORT unsigned thimsy_plane_settings_generation(void) {
 /* libdrm's mode calls return -errno, -1 (EPERM) included; errno itself may be another call's by now. */
 static int failed_errno(int r) { return -r; }
 
+static int page_flip_mapped(int fd, uint32_t crtc_id, uint32_t fb_id, uint32_t flags, void* user_data) {
+    int r;
+    if (!tp_retarget_active()) return page_flip_once(fd, crtc_id, fb_id, flags, user_data);
+    r = page_flip_once(fd, tp_retarget_crtc(crtc_id), tp_retarget_fb(fb_id), flags, user_data);
+    tp_retarget_called(r == 0);
+    return r;
+}
+
+/* Keep Running on another screen (tp_g.moved): a mode set of the game's CRTC is that screen's, with its
+ * own mode, whatever mode the game asks for; the frame is fitted into it (shade_for). */
+static int set_crtc_moved(int fd, uint32_t crtc_id, uint32_t buffer_id) {
+    drmModeModeInfo mode;
+    uint32_t conn;
+    if (buffer_id == 0) return set_crtc_once(fd, crtc_id, 0, 0, 0, NULL, 0, NULL);
+    pthread_mutex_lock(&tp_g.lock);
+    mode = tp_g.moved.mode;
+    conn = tp_g.moved.conn;
+    pthread_mutex_unlock(&tp_g.lock);
+    if (view_turned()) turn_mode(&mode); /* set_crtc_once takes the game's view, and turns it back */
+    return set_crtc_once(fd, crtc_id, buffer_id, 0, 0, &conn, 1, &mode);
+}
+
+static int set_crtc_mapped(int fd, uint32_t crtc_id, uint32_t buffer_id, uint32_t x, uint32_t y, uint32_t* connectors,
+                           int count, drmModeModeInfoPtr mode) {
+    uint32_t crtc;
+    int r;
+    if (!tp_retarget_active()) return set_crtc_once(fd, crtc_id, buffer_id, x, y, connectors, count, mode);
+    crtc = tp_retarget_crtc(crtc_id);
+    if (tp_retarget_moved() && crtc == tp_g.moved.crtc)
+        r = set_crtc_moved(fd, crtc, tp_retarget_fb(buffer_id));
+    else
+        r = set_crtc_once(fd, crtc_id, tp_retarget_fb(buffer_id), x, y, connectors, count, mode);
+    tp_retarget_called(r == 0 && buffer_id != 0);
+    return r;
+}
+
+/* An atomic game on another screen: its request names the planes, the CRTC and the mode of the screen it
+ * was started on, which its new lease does not hold. Its frame is taken out of the request and shown as a
+ * legacy game's is. A test is answered with yes: the game's set-up is not the screen's any more. The
+ * game's in-fence is waited for (the copy reads the buffer now), and its out-fence is one that is
+ * already signalled (-1). */
+static int commit_moved(int fd, drmModeAtomicReqPtr req, uint32_t flags, void* user_data) {
+    const uint32_t event = flags & DRM_MODE_PAGE_FLIP_EVENT;
+    uint32_t fb = 0, crtc;
+    int i, r, primary = 0, fence = -1;
+    if (flags & DRM_MODE_ATOMIC_TEST_ONLY) return 0;
+    pthread_mutex_lock(&tp_g.lock);
+    for (i = 0; i < TP_REQ_MAX; i++) {
+        const tp_req_prop* e = &tp_g.req_props[i];
+        int kind;
+        if (e->req != req || e->value == 0) continue;
+        kind = prop_kind(fd, e->property_id);
+        if (kind == PROP_FB_ID) {
+            const int is_primary = plane_is_primary(fd, e->object_id);
+            if (fb == 0 || (is_primary && !primary)) fb = (uint32_t)e->value;
+            primary |= is_primary;
+        } else if (kind == PROP_FENCE) {
+            fence = (int)(int64_t)e->value;
+        } else if (kind == PROP_OUT_FENCE) {
+            *(int32_t*)(uintptr_t)e->value = -1;
+        }
+    }
+    if (fb == 0 && event != 0) fb = tp_g.last_game_fb; /* no new frame, but the game waits for the event */
+    crtc = tp_g.moved.crtc;
+    pthread_mutex_unlock(&tp_g.lock);
+    if (fb == 0) return event != 0 ? -EINVAL : 0;
+    if (fence >= 0) {
+        struct pollfd p;
+        p.fd = fence;
+        p.events = POLLIN;
+        p.revents = 0;
+        poll(&p, 1, 1000);
+    }
+    if (event == 0 && !(flags & DRM_MODE_ATOMIC_NONBLOCK)) {
+        r = set_crtc_moved(fd, crtc, fb); /* returns with the frame on screen, as the commit would */
+    } else {
+        for (i = 0;; i++) { /* a blocking commit waits for the last flip instead of being refused */
+            r = page_flip_once(fd, crtc, fb, event, user_data);
+            if (r != -EBUSY || (flags & DRM_MODE_ATOMIC_NONBLOCK) || i == 100) break;
+            usleep(1000);
+        }
+    }
+    return r;
+}
+
+static int atomic_commit_mapped(int fd, drmModeAtomicReqPtr req, uint32_t flags, void* user_data) {
+    int r;
+    if (!tp_retarget_active() || tp_g.forked) return atomic_commit_once(fd, req, flags, user_data);
+    r = tp_retarget_moved() ? commit_moved(fd, req, flags, user_data) : atomic_commit_once(fd, req, flags, user_data);
+    if (!(flags & DRM_MODE_ATOMIC_TEST_ONLY)) tp_retarget_called(r == 0);
+    return r;
+}
+
 TP_EXPORT int drmModePageFlip(int fd, uint32_t crtc_id, uint32_t fb_id, uint32_t flags, void* user_data) {
-    int r = page_flip_once(fd, crtc_id, tp_retarget_fb(fb_id), flags, user_data);
+    int r = page_flip_mapped(fd, crtc_id, fb_id, flags, user_data);
     if (r < 0 && !tp_g.forked && tp_retarget(fd, failed_errno(r)))
-        r = page_flip_once(fd, crtc_id, tp_retarget_fb(fb_id), flags, user_data);
+        r = page_flip_mapped(fd, crtc_id, fb_id, flags, user_data);
     return r;
 }
 
 TP_EXPORT int drmModeSetCrtc(int fd, uint32_t crtc_id, uint32_t buffer_id, uint32_t x, uint32_t y,
                              uint32_t* connectors, int count, drmModeModeInfoPtr mode) {
-    int r = set_crtc_once(fd, crtc_id, tp_retarget_fb(buffer_id), x, y, connectors, count, mode);
+    int r = set_crtc_mapped(fd, crtc_id, buffer_id, x, y, connectors, count, mode);
     if (r < 0 && !tp_g.forked && tp_retarget(fd, failed_errno(r)))
-        r = set_crtc_once(fd, crtc_id, tp_retarget_fb(buffer_id), x, y, connectors, count, mode);
+        r = set_crtc_mapped(fd, crtc_id, buffer_id, x, y, connectors, count, mode);
     return r;
 }
 
 TP_EXPORT int drmModeAtomicCommit(int fd, drmModeAtomicReqPtr req, uint32_t flags, void* user_data) {
     tp_req_prop mine[TP_REQ_MAX];
     int n = 0, i, r;
-    r = atomic_commit_once(fd, req, flags, user_data);
+    r = atomic_commit_mapped(fd, req, flags, user_data);
     if (r >= 0 || tp_g.forked || (flags & DRM_MODE_ATOMIC_TEST_ONLY) || req == NULL) return r;
     /* What the hook read of the request, before the re-target's teardown forgets it. */
     pthread_mutex_lock(&tp_g.lock);
@@ -2311,5 +2435,5 @@ TP_EXPORT int drmModeAtomicCommit(int fd, drmModeAtomicReqPtr req, uint32_t flag
      * again; libdrm keeps the later of two. */
     for (i = 0; i < n; i++)
         drmModeAtomicAddProperty(req, mine[i].object_id, mine[i].property_id, mine[i].game_value);
-    return atomic_commit_once(fd, req, flags, user_data);
+    return atomic_commit_mapped(fd, req, flags, user_data);
 }

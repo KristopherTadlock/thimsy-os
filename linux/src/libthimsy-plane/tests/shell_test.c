@@ -129,6 +129,19 @@
  *                   its framebuffers there, lights the screen once with its last mode and frame, and
  *                   the flip is made again on the new ids; the next flip needs nothing more; kept
  *                   running a second time, the game's old ids still name its framebuffers
+ *   retarget_moved  the new lease is of a TV: the game's CRTC, connector and mode become that screen's,
+ *                   its frames go out as copies of the TV's size, and the stage hears `lease shown`; then
+ *                   a lease of its own screen again: its own frames, and nothing of the copy left
+ *   retarget_moved_panel
+ *                   from a TV to a turned panel (`lease 90`): copies at the panel's size, turned
+ *   retarget_moved_atomic
+ *                   an atomic game: its frame shown by a flip, its test commits answered, its out-fence
+ *                   written, a blocking commit a mode set
+ *   retarget_moved_refused, retarget_moved_no_copy
+ *                   the TV refuses its mode, or the hook cannot copy (no EGL display, as with Vulkan): the
+ *                   stage hears `lease refused`
+ *   retarget_other_tv
+ *                   another TV on the same connector, which does not list the game's mode
  *   retarget_bfi    the same with Black Frame Insertion: the first flip after BFI starts again goes to
  *                   the kernel, so the lost lease is found, and BFI runs on the new one
  *   retarget_atomic the same from an atomic commit, twice: the game's atomic cap is set on each new
@@ -3368,13 +3381,31 @@ static void scenario_lease_open(void) {
 
 /* ---- Keep Running's re-target ---------------------------------------------------------------- */
 
-/* The stage's side of `lease` (thimsy-stage's stage.sock): one request, answered `lease` with the
- * new lease's descriptor, or without one when lease_fd is -1. */
+/* The stage's side of `lease` (thimsy-stage's stage.sock): one request, answered `lease` (or answer) with
+ * the new lease's descriptor, or without one when lease_fd is -1. With hears, then the hook's word about
+ * the screen, into told. */
 typedef struct {
     int listen_fd;
     int lease_fd;
     char got[64];
+    const char* answer;
+    int hears;
+    char told[64];
 } stage_lease;
+
+static void stage_lease_hear(stage_lease* s) {
+    struct pollfd p;
+    ssize_t n;
+    int conn;
+    p.fd = s->listen_fd;
+    p.events = POLLIN;
+    p.revents = 0;
+    if (poll(&p, 1, 5000) <= 0 || (conn = accept(s->listen_fd, NULL, NULL)) < 0) return;
+    p.fd = conn;
+    p.revents = 0;
+    if (poll(&p, 1, 5000) > 0 && (n = recv(conn, s->told, sizeof(s->told) - 1, 0)) > 0) s->told[n] = '\0';
+    close(conn);
+}
 
 static void* stage_lease_serve(void* arg) {
     stage_lease* s = (stage_lease*)arg;
@@ -3386,9 +3417,10 @@ static void* stage_lease_serve(void* arg) {
         struct cmsghdr align;
     } u;
     struct cmsghdr* c;
-    char text[] = "lease";
+    char text[32];
     ssize_t n;
     int conn;
+    snprintf(text, sizeof(text), "%s", s->answer != NULL ? s->answer : "lease");
     p.fd = s->listen_fd;
     p.events = POLLIN;
     p.revents = 0;
@@ -3418,6 +3450,7 @@ static void* stage_lease_serve(void* arg) {
         if (sendmsg(conn, &msg, MSG_NOSIGNAL) < 0) fprintf(stderr, "stage.sock: %s\n", strerror(errno));
     }
     close(conn);
+    if (s->hears) stage_lease_hear(s);
     return NULL;
 }
 
@@ -3541,6 +3574,224 @@ static void scenario_retarget(void) {
     close(fd);
     close(old_lease);
     close(third);
+    close(st.listen_fd);
+    no_violations();
+}
+
+/* ---- The new lease is of another screen (a TV unplugged or plugged in while the game was parked) ---- */
+
+#define TV 71u
+#define PANEL 72u
+
+/* retarget_start's game, on connector 70 of CRTC 40, with another screen on VP1 beside it: a 1920x1080 TV
+ * or a 480x640 panel. swapped: it draws by EGL, so the hook can copy its frames. */
+static int moved_start(stage_lease* s, int* old_lease, uint32_t fbs[2], uint32_t other, int swapped) {
+    fk_plane p;
+    int fd = retarget_start(s, old_lease, fbs);
+    fk_add_crtc(VP1, other == TV ? 1920 : 480, other == TV ? 1080 : 640, 60);
+    p = plane(41, 1, 1, 1);
+    p.possible_crtcs = 2u;
+    fk_add_plane(&p);
+    fk_set_connector_connected(TV, other == TV);
+    if (other == PANEL) {
+        fk_add_connector(PANEL, DRM_MODE_CONNECTOR_DSI, 2, 1);
+        fk_add_connector_mode(PANEL, 480, 640, 60, 1);
+    }
+    fk_lease_objects(*old_lease, CRTC, 70);
+    fk_lease_objects(s->lease_fd, VP1, other);
+    if (swapped) {
+        fk_egl_make_game_current();
+        eglSwapBuffers(fk_egl_display(), fk_egl_game_surface());
+    }
+    return fd;
+}
+
+/* The resume: old is gone, the stage answers with its lease, and the game flips fbs[0]. */
+static int moved_flip(stage_lease* s, int old, int fd, uint32_t fb, const char* answer, int hears) {
+    pthread_t t;
+    int r;
+    fk_revoke_file(old);
+    memset(s->got, 0, sizeof(s->got));
+    memset(s->told, 0, sizeof(s->told));
+    s->answer = answer;
+    s->hears = hears;
+    fk_log_clear();
+    CHECK(pthread_create(&t, NULL, stage_lease_serve, s) == 0, "the stage's thread");
+    r = drmModePageFlip(fd, CRTC, fb, EVENT, UD);
+    pthread_join(t, NULL);
+    CHECK(strcmp(s->got, "lease") == 0, "the hook asked stage.sock for `lease`: '%s'", s->got);
+    return r;
+}
+
+/* The hook's frames of w x h the log says were shown. */
+static int shown_frames(uint32_t w, uint32_t h) {
+    game none;
+    memset(&none, 0, sizeof(none));
+    return hook_frames(&none, 0, w, h, NULL);
+}
+
+static void scenario_retarget_moved(void) {
+    char third_path[700];
+    drmModeModeInfo mode;
+    stage_lease st;
+    uint32_t fbs[2], conn = 70;
+    int old_lease, tv_lease, fd, r;
+    fd = moved_start(&st, &old_lease, fbs, TV, 1);
+    tv_lease = st.lease_fd;
+    CHECK(drmModePageFlip(fd, CRTC, fbs[1], EVENT, UD) == 0 && shown_frames(1920, 1080) == 0, "a flip on its own screen");
+    r = moved_flip(&st, old_lease, fd, fbs[0], "lease 0", 1);
+    CHECK(r == 0 && same_file(fd, tv_lease), "the flip works on the TV's lease (%d):\n%s", r, fk_log());
+    CHECK(log_find("setcrtc", 0, "crtc=45", "1920x1080") >= 0 && log_find("flip", 0, "crtc=45", NULL) >= 0,
+          "the TV is lit with its own mode, then the flip is made there:\n%s", fk_log());
+    CHECK(shown_frames(1920, 1080) == 2, "both with copies of the TV's size:\n%s", fk_log());
+    CHECK(strcmp(st.told, "lease shown") == 0, "the stage hears it: '%s'", st.told);
+
+    fk_log_clear();
+    CHECK(drmModePageFlip(fd, CRTC, fbs[1], EVENT, UD) == 0 && shown_frames(1920, 1080) == 1, "the next flip:\n%s", fk_log());
+    CHECK(fk_log_count("import") == 0 && fk_log_count("unleased") == 0, "asks nothing more:\n%s", fk_log());
+    /* The game sets its mode again, as it knows it. */
+    memset(&mode, 0, sizeof(mode));
+    mode.hdisplay = 640;
+    mode.vdisplay = 480;
+    mode.vrefresh = 60;
+    fk_log_clear();
+    CHECK(drmModeSetCrtc(fd, CRTC, fbs[0], 0, 0, &conn, 1, &mode) == 0 && log_find("setcrtc", 0, "crtc=45", "1920x1080") >= 0,
+          "its mode set is the TV's:\n%s", fk_log());
+
+    /* Parked again, the TV unplugged: its own screen, its own frames. */
+    sleep_ms(1100); /* TP_RETARGET_RETRY_NS */
+    snprintf(third_path, sizeof(third_path), "%s/lease-third", s_dir);
+    st.lease_fd = open(third_path, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    fk_lease_objects(st.lease_fd, CRTC, 70);
+    r = moved_flip(&st, tv_lease, fd, fbs[0], "lease 0", 1);
+    CHECK(r == 0 && same_file(fd, st.lease_fd), "back on its own screen (%d):\n%s", r, fk_log());
+    CHECK(log_find("setcrtc", 0, "crtc=40", "640x480") >= 0 && log_find("flip", 0, "crtc=40", NULL) >= 0,
+          "lit with the game's last mode there:\n%s", fk_log());
+    CHECK(strcmp(st.told, "lease shown") == 0, "the stage hears that too: '%s'", st.told);
+    fk_log_clear();
+    CHECK(drmModePageFlip(fd, CRTC, fbs[1], EVENT, UD) == 0 && fk_log_count("flip") == 1 && fk_log_count("addfb") == 0 &&
+              shown_frames(1920, 1080) == 0,
+          "then a flip is one flip of the game's own frame:\n%s", fk_log());
+    close(fd);
+    close(old_lease);
+    close(tv_lease);
+    close(st.lease_fd);
+    close(st.listen_fd);
+    no_violations();
+}
+
+static void scenario_retarget_moved_panel(void) {
+    stage_lease st;
+    uint32_t fbs[2];
+    int old_lease, fd, r;
+    setenv("THIMSY_PANEL_ROTATION", "0", 1);
+    fd = moved_start(&st, &old_lease, fbs, PANEL, 1);
+    r = moved_flip(&st, old_lease, fd, fbs[0], "lease 90", 1);
+    CHECK(r == 0 && log_find("setcrtc", 0, "crtc=45", "480x640") >= 0, "the panel is lit with its own mode (%d):\n%s", r,
+          fk_log());
+    CHECK(shown_frames(480, 640) == 2 && strcmp(st.told, "lease shown") == 0, "with turned copies ('%s'):\n%s", st.told,
+          fk_log());
+    close(fd);
+    close(old_lease);
+    close(st.lease_fd);
+    close(st.listen_fd);
+    no_violations();
+}
+
+static void scenario_retarget_moved_atomic(void) {
+    stage_lease st;
+    game g;
+    drmModeAtomicReqPtr req;
+    pthread_t t;
+    int32_t out_fence = -2;
+    int old_lease, r;
+    memset(&g, 0, sizeof(g));
+    g.fd = moved_start(&st, &old_lease, g.fbs, TV, 1);
+    CHECK(drmSetClientCap(g.fd, DRM_CLIENT_CAP_ATOMIC, 1) == 0, "the game's atomic cap");
+    CHECK(atomic_flip(&g, 1, NULL) == 0 && fk_plane_fb(PRIMARY) == g.fbs[1], "a commit on its own screen:\n%s", fk_log());
+    fk_revoke_file(old_lease);
+    st.answer = "lease 0";
+    st.hears = 1;
+    fk_log_clear();
+    CHECK(pthread_create(&t, NULL, stage_lease_serve, &st) == 0, "the stage's thread");
+    r = atomic_flip(&g, 0, NULL);
+    pthread_join(t, NULL);
+    CHECK(r == 0 && log_find("setcrtc", 0, "crtc=45", "1920x1080") >= 0 && log_find("flip", 0, "crtc=45", "ud=0x1234") >= 0,
+          "the commit is a flip on the TV, with the game's event (%d):\n%s", r, fk_log());
+    CHECK(shown_frames(1920, 1080) == 2 && strcmp(st.told, "lease shown") == 0, "copies of its size ('%s'):\n%s", st.told,
+          fk_log());
+    /* A test, and a blocking commit with an out-fence. */
+    fk_log_clear();
+    req = drmModeAtomicAlloc();
+    drmModeAtomicAddProperty(req, PRIMARY, PROP_FB_ID, g.fbs[1]);
+    drmModeAtomicAddProperty(req, PRIMARY, PROP_CRTC_ID, CRTC);
+    drmModeAtomicAddProperty(req, CRTC, FK_PROP_OUT_FENCE_PTR, (uint64_t)(uintptr_t)&out_fence);
+    CHECK(drmModeAtomicCommit(g.fd, req, DRM_MODE_ATOMIC_TEST_ONLY, NULL) == 0 && fk_log_count("test") == 0,
+          "a test is answered:\n%s", fk_log());
+    CHECK(out_fence == -2, "and writes no fence (%d)", (int)out_fence);
+    CHECK(drmModeAtomicCommit(g.fd, req, 0, NULL) == 0 && log_find("setcrtc", 0, "crtc=45", "1920x1080") >= 0,
+          "a blocking commit is a mode set:\n%s", fk_log());
+    CHECK(out_fence == -1, "its out-fence is written (%d)", (int)out_fence);
+    drmModeAtomicFree(req);
+    close(g.fd);
+    close(old_lease);
+    close(st.lease_fd);
+    close(st.listen_fd);
+    no_violations();
+}
+
+static void scenario_retarget_moved_refused(void) {
+    stage_lease st;
+    uint32_t fbs[2];
+    int old_lease, fd, r;
+    fd = moved_start(&st, &old_lease, fbs, TV, 1);
+    fk_refuse_refresh(60);
+    r = moved_flip(&st, old_lease, fd, fbs[0], "lease 0", 1);
+    CHECK(r == -ENOENT && fk_log_count("flip") == 0, "nothing of it is shown there (%d):\n%s", r, fk_log());
+    CHECK(strcmp(st.told, "lease refused") == 0, "the stage hears it, and closes the game: '%s'", st.told);
+    close(fd);
+    close(old_lease);
+    close(st.lease_fd);
+    close(st.listen_fd);
+    no_violations();
+}
+
+static void scenario_retarget_moved_no_copy(void) {
+    stage_lease st;
+    uint32_t fbs[2];
+    int old_lease, fd, r;
+    fd = moved_start(&st, &old_lease, fbs, TV, 0);
+    r = moved_flip(&st, old_lease, fd, fbs[0], "lease 0", 1);
+    CHECK(r == -ENOENT && fk_log_count("setcrtc") == 0, "nothing of it is shown there (%d):\n%s", r, fk_log());
+    CHECK(strcmp(st.told, "lease refused") == 0, "the stage hears it, and closes the game: '%s'", st.told);
+    close(fd);
+    close(old_lease);
+    close(st.lease_fd);
+    close(st.listen_fd);
+    no_violations();
+}
+
+static void scenario_retarget_other_tv(void) {
+    drmModeModeInfo mode;
+    stage_lease st;
+    uint32_t fbs[2], conn = 70;
+    int old_lease, fd, r;
+    fd = moved_start(&st, &old_lease, fbs, TV, 1);
+    fk_lease_objects(st.lease_fd, CRTC, 70);
+    memset(&mode, 0, sizeof(mode));
+    mode.hdisplay = 800;
+    mode.vdisplay = 600;
+    mode.vrefresh = 60;
+    CHECK(drmModeSetCrtc(fd, CRTC, fbs[0], 0, 0, &conn, 1, &mode) == 0, "a mode the next screen there does not list");
+    r = moved_flip(&st, old_lease, fd, fbs[0], NULL, 0);
+    CHECK(r == 0 && log_find("setcrtc", 0, "crtc=40", "640x480") >= 0 && log_find("setcrtc", 0, "800x600", NULL) < 0,
+          "it is lit with its preferred mode (%d):\n%s", r, fk_log());
+    fk_log_clear();
+    CHECK(drmModeSetCrtc(fd, CRTC, fbs[1], 0, 0, &conn, 1, &mode) == 0 && log_find("setcrtc", 0, "640x480", NULL) >= 0,
+          "and stays in it when the game sets its own:\n%s", fk_log());
+    close(fd);
+    close(old_lease);
+    close(st.lease_fd);
     close(st.listen_fd);
     no_violations();
 }
@@ -4831,6 +5082,11 @@ static const scenario kScenarios[] = {
     {"colour_docked", scenario_colour_docked}, {"refresh_refused", scenario_refresh_refused},
     {"refresh_refused_atomic", scenario_refresh_refused_atomic}, {"bfi_menu", scenario_bfi_menu},
     {"retarget_atomic", scenario_retarget_atomic}, {"flip_busy", scenario_flip_busy},
+    {"retarget_moved", scenario_retarget_moved}, {"retarget_moved_panel", scenario_retarget_moved_panel},
+    {"retarget_moved_atomic", scenario_retarget_moved_atomic},
+    {"retarget_moved_refused", scenario_retarget_moved_refused},
+    {"retarget_moved_no_copy", scenario_retarget_moved_no_copy},
+    {"retarget_other_tv", scenario_retarget_other_tv},
     {"mode_refused", scenario_mode_refused},   {"second_gbm", scenario_second_gbm},
     {"shade_s2", scenario_shade_s2},
 };
