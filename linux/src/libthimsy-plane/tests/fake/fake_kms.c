@@ -141,6 +141,8 @@ static int64_t s_vbl_base;
 static fk_event s_events[MAX_EVENTS];
 static int s_nevents;
 static int s_strict; /* fk_strict_flips */
+static uint32_t s_refuse_hz; /* fk_refuse_refresh */
+
 /* ---- The log and the violations --------------------------------------------------------------- */
 
 static pthread_mutex_t s_log_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -268,6 +270,7 @@ void fk_reset(const char* driver) {
     s_cap_atomic = s_cap_universal = 0;
     s_nevents = 0;
     s_strict = 0;
+    s_refuse_hz = 0;
     {
         struct timespec ts;
         clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -394,6 +397,12 @@ void fk_crtc_refresh_mhz(uint32_t crtc_id, uint32_t mhz) {
 void fk_strict_flips(int on) {
     pthread_mutex_lock(&s_lock);
     s_strict = on;
+    pthread_mutex_unlock(&s_lock);
+}
+
+void fk_refuse_refresh(uint32_t vrefresh) {
+    pthread_mutex_lock(&s_lock);
+    s_refuse_hz = vrefresh;
     pthread_mutex_unlock(&s_lock);
 }
 
@@ -634,6 +643,7 @@ static int crtc_item_ok(const crtc_t* c, uint32_t prop, uint64_t v, uint32_t fla
         if (v == 0) return (flags & DRM_MODE_ATOMIC_ALLOW_MODESET) != 0;
         if (b == NULL || b->len != sizeof(m)) return 0;
         memcpy(&m, b->data, sizeof(m));
+        if (s_refuse_hz != 0 && m.vrefresh == s_refuse_hz) return 0;
         /* A change of mode needs ALLOW_MODESET (drm_atomic_helper_check_modeset). */
         if ((m.hdisplay != c->w || m.vdisplay != c->h || m.vrefresh != c->vrefresh) &&
             !(flags & DRM_MODE_ATOMIC_ALLOW_MODESET))
@@ -994,7 +1004,10 @@ static drmModeConnectorPtr get_connector(uint32_t id, int probe) {
             if (c->modes != NULL && k->nmodes) memcpy(c->modes, k->modes, sizeof(drmModeModeInfo) * (size_t)k->nmodes);
         }
         c->encoders = (uint32_t*)calloc(1, sizeof(uint32_t));
-        c->count_encoders = 0;
+        if (c->encoders != NULL) {
+            c->encoders[0] = c->encoder_id = k->id + 1000u;
+            c->count_encoders = 1;
+        }
     }
     pthread_mutex_unlock(&s_lock);
     if (c != NULL) fk_logf("%s id=%u", probe ? "getconnector" : "getconnector-current", id);
@@ -1593,6 +1606,26 @@ static int prop_slot(uint32_t id) {
     return -1;
 }
 
+/* With s_lock held: whether plane p takes property id = v, as the kernel checks a commit's items: the
+ * plane has the property, and the value is in its range. */
+static int plane_item_ok(const plane_t* p, uint32_t id, uint64_t v) {
+    const int slot = prop_slot(id);
+    switch (slot) {
+        case P_FB_ID: return v == 0 || (fb_live((uint32_t)v) && !p->refuse);
+        case P_CRTC_ID: {
+            const int ci = crtc_index((uint32_t)v);
+            return v == 0 || (ci >= 0 && (p->d.possible_crtcs & (1u << ci)) != 0);
+        }
+        case P_ZPOS:
+            if (p->d.zpos == 0 || id != P_ZPOS_BASE + (uint32_t)(p - s_planes)) return 0;
+            if (p->d.zpos == 2) return v == p->d.zpos_value; /* immutable */
+            return v >= p->d.zpos_min && v <= p->d.zpos_max;
+        case P_ALPHA: return p->d.alpha && v <= 0xffff;
+        case P_BLEND: return p->d.blend && v <= 2;
+        default: return slot > 0; /* the rectangle; no other property can be set */
+    }
+}
+
 int drmModeAtomicCommit(int fd, const drmModeAtomicReqPtr req, uint32_t flags, void* user_data) {
     item_t* items;
     int n = 0, i, j, bad = 0;
@@ -1623,17 +1656,13 @@ int drmModeAtomicCommit(int fd, const drmModeAtomicReqPtr req, uint32_t flags, v
     if (!s_cap_atomic) bad = 1;
     if (test && (flags & DRM_MODE_PAGE_FLIP_EVENT)) bad = 1; /* the kernel refuses an event with TEST_ONLY */
     for (i = 0; i < n && !bad; i++) {
-        plane_t* p = plane_by_id(items[i].obj);
-        const int slot = prop_slot(items[i].prop);
-        crtc_t* c = crtc_by_id(items[i].obj);
+        const plane_t* p = plane_by_id(items[i].obj);
+        const crtc_t* c = crtc_by_id(items[i].obj);
         if (c != NULL) { /* a CRTC's property: colour, mode, active */
             if (!crtc_item_ok(c, items[i].prop, items[i].value, flags)) bad = 1;
-            continue;
+        } else if (p == NULL || !plane_item_ok(p, items[i].prop, items[i].value)) {
+            bad = 1;
         }
-        if (p == NULL || slot < 0) continue;
-        if (slot == P_FB_ID && items[i].value != 0 && !fb_live((uint32_t)items[i].value)) bad = 1;
-        if (slot == P_FB_ID && items[i].value != 0 && p->refuse) bad = 1;
-        if (slot == P_ZPOS && p->d.zpos == 2 && items[i].value != p->d.zpos_value) bad = 1; /* immutable */
     }
     if (!bad && !test) {
         /* The CRTC the commit touches: one of its own items, else a plane's. */
@@ -1724,6 +1753,7 @@ int drmModeSetCrtc(int fd, uint32_t crtc_id, uint32_t buffer_id, uint32_t x, uin
     c = crtc_by_id(crtc_id);
     p = primary_of(crtc_id);
     ok = c != NULL && p != NULL && (buffer_id == 0 || fb_live(buffer_id));
+    if (mode && s_refuse_hz != 0 && mode->vrefresh == s_refuse_hz) ok = 0;
     /* The kernel refuses a viewport that runs off the buffer (drm_crtc_check_viewport). */
     if (ok && s_check_viewport && buffer_id && mode) {
         const fb_t* f = &s_fbs[buffer_id - FB_BASE];
@@ -1752,10 +1782,6 @@ int drmModeSetPlane(int fd, uint32_t plane_id, uint32_t crtc_id, uint32_t fb_id,
     int ok;
     (void)fd;
     (void)flags;
-    (void)crtc_x;
-    (void)crtc_y;
-    (void)src_x;
-    (void)src_y;
     fk_logf("setplane plane=%u crtc=%u fb=%u %ux%u src=%ux%u", plane_id, crtc_id, fb_id, crtc_w, crtc_h, src_w >> 16,
             src_h >> 16);
     pthread_mutex_lock(&s_lock);
@@ -1765,6 +1791,14 @@ int drmModeSetPlane(int fd, uint32_t plane_id, uint32_t crtc_id, uint32_t fb_id,
     if (ok) {
         p->val[P_FB_ID] = fb_id;
         p->val[P_CRTC_ID] = fb_id ? crtc_id : 0;
+        p->val[P_SRC_X] = src_x;
+        p->val[P_SRC_Y] = src_y;
+        p->val[P_SRC_W] = src_w;
+        p->val[P_SRC_H] = src_h;
+        p->val[P_CRTC_X] = (uint64_t)(int64_t)crtc_x;
+        p->val[P_CRTC_Y] = (uint64_t)(int64_t)crtc_y;
+        p->val[P_CRTC_W] = crtc_w;
+        p->val[P_CRTC_H] = crtc_h;
     }
     pthread_mutex_unlock(&s_lock);
     return ok ? 0 : -EINVAL;

@@ -14,7 +14,8 @@
 #                   reinit with a shader on, and the display extras (the output filter, the colour,
 #                   Refresh Rate Lock, the docked menu plane, the target line). UBSan only:
 #                   AddressSanitizer would itself call the hook's dlsym before the process is set up.
-#                   Skipped, and said so, where pkg-config finds no libdrm, gbm, egl or glesv2
+#                   Skipped, and said so, where pkg-config finds no libdrm, gbm, egl or glesv2; on a
+#                   GitHub runner, which installs them, that is a failure
 #   make clean
 #
 # The hook is C11 with no libstdc++ (overlay.md 10): it is loaded into arbitrary games. It links
@@ -147,7 +148,7 @@ $(SHELL_DIR)/libtp-fakes.so: $(FAKE_NAMES:%=$(SHELL_DIR)/fake/%.o) | guard
 $(SHELL_DIR)/shell_test: $(SRC)/tests/shell_test.c $(SRC)/src/core/menu_proto.c $(SHELL_DIR)/libthimsy-plane-test.so \
 		$(SHELL_DIR)/libtp-fakes.so | guard
 	$(CC_RUN) $(CC) $(STD) $(WARN) $(SHELL_TEST_FLAGS) -I$(SRC)/tests -I$(SRC)/src $(SYS_CFLAGS) $< $(SRC)/src/core/menu_proto.c -L$(SHELL_DIR) \
-		-Wl,--no-as-needed -lthimsy-plane-test -ltp-fakes -Wl,--as-needed -Wl,-rpath,$(SHELL_DIR) -lpthread -o $@
+		-Wl,--no-as-needed -lthimsy-plane-test -ltp-fakes -Wl,--as-needed -Wl,-rpath,$(SHELL_DIR) -ldl -lpthread -o $@
 
 ifeq ($(HAVE_SYS),yes)
 check-shell: guard $(SHELL_DIR)/shell_test
@@ -155,6 +156,7 @@ check-shell: guard $(SHELL_DIR)/shell_test
 else
 check-shell: guard
 	@echo "libthimsy-plane: no libdrm, GBM, EGL or GLES headers (pkg-config libdrm gbm egl glesv2): the shell test is skipped" >&2
+	@[ "$$GITHUB_ACTIONS" != true ] || { echo "libthimsy-plane: a CI runner must run it" >&2; exit 1; }
 endif
 
 clean:
