@@ -81,8 +81,6 @@ const char kLaunchJsonFile[] = "launch.json";
 const char kParkedJsonFile[] = "parked.json";
 // How often endParkedCopy looks at parked.json, only while a parked launch closes for the next one.
 constexpr int kParkedPollMs = 50;
-// Keep Running in Background's list (NanoMenuPS3Menu.cpp kBackgroundProp; NanoPkgList.h).
-constexpr char kBackgroundPkgsKey[] = "persist.gammaos.nano.background_pkgs";
 const char kAppendFile[] = "ra-append.cfg";
 const char kAutoconfigDir[] = "ra-autoconfig";
 const char kSdlRotateVar[] = "THIMSY_SDL_ROTATE";
@@ -852,7 +850,7 @@ class LinuxLauncherImpl : public LinuxLauncher {
         }
         // With nothing to wait for, the menu's own run wrote them, unless a parked copy was there then and
         // has ended since (memory pressure): only a package on the Keep Running list can have had one.
-        if (waitedMs == 0 && !nanoPkgListHas(kBackgroundPkgsKey, plan.package)) return;
+        if (waitedMs == 0 && !nanoPkgListHas(thimsy::padd::kKeepRunningPkgsKey, plan.package)) return;
         if (waitedMs > 0) ALOGI("launch of %s: its parked launch ended after %d ms", plan.package.c_str(), waitedMs);
         if (gParkedProvision) gParkedProvision(plan.package);
     }
