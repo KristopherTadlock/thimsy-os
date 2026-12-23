@@ -6163,15 +6163,19 @@ private:
     struct MpArtJob    { std::string album; std::string track; bool isTrack = false; int ti = -1;
                          bool isPhoto = false; int photoIdx = -1; std::string cacheFile;
                          // wpSlot 0 = top, 1 = bottom; -1 = not a wallpaper job.
-                         int wpSlot = -1; int decodePx = 0; };
+                         int wpSlot = -1; int decodePx = 0;
+                         int gen = 0; };   // mMpArtGen when it was queued
     // Pixels rather than a texture: GL calls belong to the render thread, so the worker decodes
     // and the render thread uploads.
     struct MpArtResult { std::string album; int w = 0; int h = 0; std::vector<uint8_t> px;
                          bool isTrack = false; int ti = -1;
                          bool isPhoto = false; int photoIdx = -1; std::string cacheFile;
                          // wpSlot 0 = top, 1 = bottom; -1 = not a wallpaper job.
-                         int wpSlot = -1; int decodePx = 0; };
+                         int wpSlot = -1; int decodePx = 0;
+                         int gen = 0;
+                         bool unread = false; };   // nothing, and its file could not be read: ask again later
 
+    void wpQueueShare(int slot, const std::string& path);  // a wallpaper on a network share: the worker reads it
     void mpRequestAlbumArt(const std::string& albumName);  // queue one album (idempotent)
     void mpDrainAlbumArt();                                // render thread: upload finished work
     void mpClearAlbumArt();                                // free the cached covers (on rescan)
@@ -6209,7 +6213,7 @@ private:
     // how a per-track cover overrides the album one.
     static bool mpResolveArtPixels(const std::string& firstTrackPath, int maxDim,
                                    int* w, int* h, std::vector<uint8_t>* px,
-                                   bool preferTrackStem = false);
+                                   bool preferTrackStem, bool* unread);
 
     std::mutex               mMpArtLock;
     std::condition_variable  mMpArtCv;
@@ -6219,6 +6223,8 @@ private:
     std::thread              mMpArtThread;
     std::atomic<bool>        mMpArtQuit{false};
     bool                     mMpArtStarted = false;
+    int                      mMpArtGen = 0;       // render thread: the album covers' round (mpClearAlbumArt)
+    int64_t                  mMpArtRetryAt = 0;   // render thread, ms: when what could not be read is asked for again (0: nothing)
     void renderMusicPlayer();         // the Now-Playing fullscreen draw
     void openMpOpt(bool byTouch = false);  // open the control panel
     float mpPanelUi();                // mpUiScale, enlarged when opened by touch

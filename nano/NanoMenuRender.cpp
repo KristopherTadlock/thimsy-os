@@ -7007,6 +7007,7 @@ void NanoMenu::render() {
     wpVideoTick();   // video wallpaper: adopt a finished open + loop / re-open, once per frame (both themes)
     vidPreviewTick();   // Video Wallpaper picker: manage the focused-cell live preview (owns the single decoder there)
     videoThumbTick();   // auto-thumbnail: decode one frame per fresh video into the 'v' poster cache (hard-gated on a free HW decoder)
+    if (mMpArtStarted) mpDrainAlbumArt();   // covers and share wallpapers read off this thread: upload what finished (every look)
     wallpaperRetryIfNeeded();   // cold boot may run the theme load before /storage is ready; retry until it loads
 
     // GammaOS: Helper lambda that uploads the DRM rotation matrix to all

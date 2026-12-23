@@ -548,48 +548,20 @@ GLuint NanoMenu::mpJacket() {
     return mMpJacketTex;
 }
 
-// Box-average downscale of an RGBA image into dst (dw x dh).
-static void artDownscaleRGBA(const uint8_t* src, int sw, int sh,
-                             int dw, int dh, std::vector<uint8_t>& dst) {
-    dst.resize((size_t)dw * dh * 4);
-    for (int y = 0; y < dh; y++) {
-        int sy0 = y * sh / dh, sy1 = (y + 1) * sh / dh; if (sy1 <= sy0) sy1 = sy0 + 1;
-        for (int x = 0; x < dw; x++) {
-            int sx0 = x * sw / dw, sx1 = (x + 1) * sw / dw; if (sx1 <= sx0) sx1 = sx0 + 1;
-            uint32_t r = 0, g = 0, b = 0, a = 0, cnt = 0;
-            for (int yy = sy0; yy < sy1 && yy < sh; yy++)
-                for (int xx = sx0; xx < sx1 && xx < sw; xx++) {
-                    const uint8_t* p = src + ((size_t)yy * sw + xx) * 4;
-                    r += p[0]; g += p[1]; b += p[2]; a += p[3]; cnt++;
-                }
-            uint8_t* d = dst.data() + ((size_t)y * dw + x) * 4;
-            if (cnt) { d[0] = r / cnt; d[1] = g / cnt; d[2] = b / cnt; d[3] = a / cnt; }
-            else     { d[0] = d[1] = d[2] = 0; d[3] = 255; }
-        }
-    }
-}
-
 // Decode a JPEG/PNG/BMP album-art file to RGBA, downscaled so the longest side is
 // <= maxDim (the jacket renders tiny, and this bounds GPU + transient memory on the
-// 1GB unit). Returns false if the file is missing/undecodable or absurdly large.
+// 1GB unit). Returns false if the file is missing/undecodable or large: photoDecodePixels
+// then reads it (WebP too), which reduces a large picture while it decodes.
 static bool decodeArtRGBA(const char* path, int maxDim,
                           int* outW, int* outH, std::vector<uint8_t>* out) {
     int iw = 0, ih = 0, ic = 0;
     if (!stbi_info(path, &iw, &ih, &ic)) return false;          // missing / not an image (fast)
-    if (iw <= 0 || ih <= 0 || (long)iw * ih > 4000000L) return false;   // cap ~4MP transient
+    if (iw <= 0 || ih <= 0 || (int64_t)iw * ih > 4000000) return false;   // cap ~4MP transient
     int w = 0, h = 0, n = 0;
     stbi_uc* data = stbi_load(path, &w, &h, &n, 4);             // force RGBA
     if (!data) return false;
-    int longSide = w > h ? w : h;
-    if (longSide > maxDim && longSide > 0) {
-        int dw = w * maxDim / longSide, dh = h * maxDim / longSide;
-        if (dw < 1) dw = 1; if (dh < 1) dh = 1;
-        artDownscaleRGBA(data, w, h, dw, dh, *out);
-        *outW = dw; *outH = dh;
-    } else {
-        out->assign(data, data + (size_t)w * h * 4);
-        *outW = w; *outH = h;
-    }
+    nanophoto::fitWithin(w, h, maxDim, outW, outH);
+    nanophoto::resizeRgba(data, w, h, *outW, *outH, out);
     stbi_image_free(data);
     return true;
 }
@@ -659,62 +631,36 @@ GLuint NanoMenu::mpTrackArt(int ti) {
 // Two changes: this is off the render thread, and the probe is now ONE directory listing matched
 // in memory instead of dozens of speculative opens. That is both faster everywhere and, on a
 // share, the difference between one request and eighty.
+//
+// *unread, when there is no cover: whether the folder or the track could not be read at all (a share
+// that is down), so that "none" is not the last word.
 bool NanoMenu::mpResolveArtPixels(const std::string& firstTrackPath, int maxDim,
                                   int* outW, int* outH, std::vector<uint8_t>* outPx,
-                                  bool preferTrackStem) {
+                                  bool preferTrackStem, bool* unread) {
     const size_t slash = firstTrackPath.find_last_of('/');
     if (slash == std::string::npos) return false;
     const std::string dir = firstTrackPath.substr(0, slash);
-    const size_t pslash = dir.find_last_of('/');
-    const std::string folderName = (pslash != std::string::npos) ? dir.substr(pslash + 1) : dir;
 
-    auto lower = [](std::string s) {
-        for (auto& c : s) if (c >= 'A' && c <= 'Z') c += 32;
-        return s;
-    };
-    // Accepted stems, lowercased once. The folder's own name is the strongest hint, so it is
-    // tried first; the rest are the conventional cover filenames.
-    std::vector<std::string> stems;
-    if (preferTrackStem) {
-        // A cover named after the track itself beats the album's, which is how a per-track
-        // override works in Now-Playing.
-        const std::string fname = firstTrackPath.substr(slash + 1);
-        const size_t dot = fname.find_last_of('.');
-        stems.push_back(lower(dot == std::string::npos ? fname : fname.substr(0, dot)));
-    }
-    stems.push_back(lower(folderName));
-    for (const char* nm : {"cover", "folder", "front", "album", "albumart", "thumb"})
-        stems.push_back(nm);
-    auto isArtExt = [&](const std::string& lname) {
-        for (const char* e : {".jpg", ".jpeg", ".png", ".bmp", ".webp"}) {
-            const size_t n = strlen(e);
-            if (lname.size() > n && lname.compare(lname.size() - n, n, e) == 0) return true;
-        }
-        return false;
-    };
-
-    // One listing, then match in memory. Ranked so the folder-name cover wins over "cover.jpg".
-    std::string best;
-    int bestRank = 1 << 30;
+    // One listing, then match in memory (nanophoto::coverFiles). One that does not decode is passed over
+    // for the next.
+    std::vector<std::string> names;
+    bool listed = false;
     if (DIR* d = opendir(dir.c_str())) {
-        while (struct dirent* e = readdir(d)) {
-            if (e->d_name[0] == '.') continue;
-            const std::string lname = lower(e->d_name);
-            if (!isArtExt(lname)) continue;
-            const size_t dot = lname.find_last_of('.');
-            const std::string stem = (dot == std::string::npos) ? lname : lname.substr(0, dot);
-            for (size_t i = 0; i < stems.size(); i++) {
-                if (stem == stems[i] && (int)i < bestRank) { bestRank = (int)i; best = e->d_name; }
-            }
-        }
+        listed = true;
+        while (struct dirent* e = readdir(d)) if (e->d_name[0] != '.') names.push_back(e->d_name);
         closedir(d);
     }
-    if (!best.empty() && decodeArtRGBA((dir + "/" + best).c_str(), maxDim, outW, outH, outPx))
-        return true;
+    for (const auto& name : nanophoto::coverFiles(firstTrackPath, preferTrackStem, names)) {
+        const std::string file = dir + "/" + name;
+        if (decodeArtRGBA(file.c_str(), maxDim, outW, outH, outPx) ||
+            photoDecodePixels(file, maxDim, outW, outH, outPx)) return true;
+    }
 
     // Fallback: the cover embedded in the first track's ID3v2 tag. Reading a tag means pulling the
     // head of the file, which is why this too has to stay off the render thread.
-    return musicEmbeddedArtPixels(firstTrackPath, maxDim, outW, outH, outPx);
+    if (musicEmbeddedArtPixels(firstTrackPath, maxDim, outW, outH, outPx)) return true;
+    *unread = !listed || access(firstTrackPath.c_str(), R_OK) != 0;
+    return false;
 }
 
 void NanoMenu::mpStartArtWorker() {
@@ -740,10 +686,11 @@ void NanoMenu::mpStartArtWorker() {
             r.photoIdx = job.photoIdx;
             r.cacheFile = job.cacheFile;
             r.wpSlot = job.wpSlot;
+            r.gen = job.gen;
             if (job.wpSlot >= 0) {
-                // Wallpaper still on a share: decode to pixels here, upload on the render thread.
-                photoDecodeCoverPixels(job.track, job.decodePx, &r.px);
-                if (!r.px.empty()) { r.w = job.decodePx; r.h = job.decodePx; }
+                // Wallpaper still on a share: decode to pixels here, as photoDecodeTex does a local one,
+                // upload on the render thread.
+                if (!photoDecodePixels(job.track, job.decodePx, &r.w, &r.h, &r.px)) r.px.clear();
                 {
                     std::lock_guard<std::mutex> lk(mMpArtLock);
                     mMpArtDone.push_back(std::move(r)); FrameFlag::wake();
@@ -754,6 +701,8 @@ void NanoMenu::mpStartArtWorker() {
                 // job.track holds the photo's path; decode to the cover size off-thread.
                 if (photoDecodeCoverPixels(job.track, kPhotoCoverPx, &r.px)) {
                     r.w = kPhotoCoverPx; r.h = kPhotoCoverPx;
+                } else {
+                    r.unread = access(job.track.c_str(), R_OK) != 0;
                 }
                 {
                     std::lock_guard<std::mutex> lk(mMpArtLock);
@@ -763,7 +712,7 @@ void NanoMenu::mpStartArtWorker() {
             }
             // A failure is still a result: it is what stops the album being asked for again every
             // frame. The render thread turns an empty pixel buffer into a cached 0.
-            mpResolveArtPixels(job.track, 256, &r.w, &r.h, &r.px, job.isTrack);
+            if (!mpResolveArtPixels(job.track, 256, &r.w, &r.h, &r.px, job.isTrack, &r.unread)) r.px.clear();
             {
                 std::lock_guard<std::mutex> lk(mMpArtLock);
                 mMpArtDone.push_back(std::move(r)); FrameFlag::wake();
@@ -774,10 +723,28 @@ void NanoMenu::mpStartArtWorker() {
 
 void NanoMenu::mpStopArtWorker() {
     if (!mMpArtStarted) return;
-    mMpArtQuit.store(true, std::memory_order_relaxed);
+    {   // under the lock: set between the worker's look and its wait, it would sleep on
+        std::lock_guard<std::mutex> lk(mMpArtLock);
+        mMpArtQuit.store(true, std::memory_order_relaxed);
+    }
     mMpArtCv.notify_all();
     if (mMpArtThread.joinable()) mMpArtThread.join();
     mMpArtStarted = false;
+}
+
+void NanoMenu::wpQueueShare(int slot, const std::string& path) {
+    mpStartArtWorker();
+    {
+        std::lock_guard<std::mutex> lk(mMpArtLock);
+        MpArtJob job;
+        job.album = (slot == 1 ? "wp1:" : "wp0:") + path;   // the key: one per screen, or the same picture on both would come for one
+        if (!mMpArtPending.insert(job.album).second) return;   // on its way
+        job.track = path;
+        job.wpSlot = slot;
+        job.decodePx = 2048;
+        mMpArtQueue.push_back(std::move(job));
+    }
+    mMpArtCv.notify_one();
 }
 
 void NanoMenu::mpRequestAlbumArt(const std::string& albumName) {
@@ -793,14 +760,28 @@ void NanoMenu::mpRequestAlbumArt(const std::string& albumName) {
     {
         std::lock_guard<std::mutex> lk(mMpArtLock);
         if (!mMpArtPending.insert(albumName).second) return;   // already queued or in flight
-        mMpArtQueue.push_back(MpArtJob{albumName, track});
+        MpArtJob job;
+        job.album = albumName;
+        job.track = track;
+        job.gen = mMpArtGen;
+        mMpArtQueue.push_back(std::move(job));
     }
     mMpArtCv.notify_one();
 }
 
-// Render thread: take whatever the worker finished and turn it into textures. Called once a frame,
-// so a slow share costs a placeholder for a few frames rather than a dead menu.
+// Render thread: take whatever the worker finished and turn it into textures. Called once a frame, in
+// every look, so a slow share costs a placeholder for a few frames rather than a dead menu.
 void NanoMenu::mpDrainAlbumArt() {
+    // Something could not be read (a share that was down): what shows no picture is asked for again.
+    if (mMpArtRetryAt != 0 && systemTime(SYSTEM_TIME_MONOTONIC) / 1000000 >= mMpArtRetryAt) {
+        mMpArtRetryAt = 0;
+        auto dropNone = [](auto& m) {
+            for (auto it = m.begin(); it != m.end();) it = it->second ? std::next(it) : m.erase(it);
+        };
+        dropNone(mMpAlbumArt);
+        dropNone(mPhotoCoverCache);
+        if (!mMpArtTex) mMpArtTi = -1;
+    }
     std::vector<MpArtResult> done;
     {
         std::lock_guard<std::mutex> lk(mMpArtLock);
@@ -809,7 +790,11 @@ void NanoMenu::mpDrainAlbumArt() {
         for (const auto& r : done) mMpArtPending.erase(r.album);
     }
     for (auto& r : done) {
+        if (r.unread && mMpArtRetryAt == 0)
+            mMpArtRetryAt = systemTime(SYSTEM_TIME_MONOTONIC) / 1000000 + 30000;
         if (r.wpSlot >= 0) {
+            // Another picture (or video, or none) was chosen for that screen meanwhile: this one is not it.
+            if (r.album.compare(4, std::string::npos, r.wpSlot == 1 ? mWpPathBottom : mWpPathTop) != 0) continue;
             GLuint wt = 0;
             if (r.w > 0 && r.h > 0 && !r.px.empty()) wt = photoUploadCover(r.px.data(), r.w, r.h);
             if (r.wpSlot == 0) {
@@ -839,13 +824,15 @@ void NanoMenu::mpDrainAlbumArt() {
             else if (ptex) glDeleteTextures(1, &ptex);
             continue;
         }
+        if (!r.isTrack && r.gen != mMpArtGen) continue;   // of the library before a scan: asked for again
         GLuint tex = 0;
         if (r.w > 0 && r.h > 0 && !r.px.empty())
             tex = uploadRGBA(r.px.data(), r.w, r.h, /*wantMipmap=*/false);
         if (r.isTrack) {
             // Drop it if the user has already moved on to another track: mMpArtTi is what the
             // player is showing now, and uploading a stale cover over it would be worse than none.
-            if (r.ti == mMpArtTi) {
+            // By its file: a scan may have moved the track to another place in the list.
+            if (mMpArtTi >= 0 && mMpArtTi < (int)mMusicTracks.size() && mMusicTracks[mMpArtTi].file == r.album) {
                 if (mMpArtTex) glDeleteTextures(1, &mMpArtTex);
                 mMpArtTex = tex;
             } else if (tex) {
@@ -855,6 +842,9 @@ void NanoMenu::mpDrainAlbumArt() {
             mMpAlbumArt[r.album] = tex;   // 0 = tried, none found
         }
     }
+    // A long list of albums: over 128 covers (32 MB), those on screen are loaded again.
+    if (std::count_if(mMpAlbumArt.begin(), mMpAlbumArt.end(), [](const auto& kv) { return kv.second != 0; }) > 128)
+        mpClearAlbumArt();
     mDisplayDirty = true;
 }
 
@@ -870,6 +860,14 @@ GLuint NanoMenu::mpAlbumArt(const std::string& albumName) {
 void NanoMenu::mpClearAlbumArt() {
     for (auto& kv : mMpAlbumArt) if (kv.second) glDeleteTextures(1, &kv.second);
     mMpAlbumArt.clear();
+    // Nor those asked for: one of the library before a scan would come back as this one's.
+    mMpArtGen++;
+    std::lock_guard<std::mutex> lk(mMpArtLock);
+    for (auto it = mMpArtQueue.begin(); it != mMpArtQueue.end();) {
+        if (it->isTrack || it->isPhoto || it->wpSlot >= 0) { ++it; continue; }
+        mMpArtPending.erase(it->album);
+        it = mMpArtQueue.erase(it);
+    }
 }
 
 // Framework/SystemUI vector icons, rasterised to mono-white silhouettes and

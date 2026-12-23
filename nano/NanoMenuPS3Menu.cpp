@@ -8245,7 +8245,6 @@ void NanoMenu::renderPs3Xmb() {
     if (!mPs3MenuBuilt) initPs3Menu();
     eqPreviewTick();   // retry the GammaEQ preview open if the audio HAL was not ready
     musicTick();       // music player: auto-advance to the next track at end-of-stream
-    mpDrainAlbumArt(); // album art resolved off-thread: upload whatever finished since last frame
     fbTick();          // folder browser: adopt a directory listing the worker finished
     gsAutoAddTick();   // ES-DE bulk auto-add: apply the matched folders once the worker finishes
     photoTick();       // photo viewer: enter-fade easing + slideshow timers
@@ -8774,8 +8773,11 @@ void NanoMenu::renderPs3Xmb() {
     bool npLive = !mMpQueue.empty() &&
                   (mMusicPlayer.isPlaying() || mMusicPlayer.isPaused());
     int  npTi = (npLive && mMpIdx >= 0 && mMpIdx < (int)mMpQueue.size()) ? mMpQueue[mMpIdx] : -1;
-    std::string npAlbum = (npTi >= 0 && npTi < (int)mMusicTracks.size())
-                          ? mMusicTracks[npTi].album : std::string();
+    std::string npAlbum;   // the playing track's row in the column (its payloadStr, buildMusicColumnItems)
+    if (npTi >= 0 && npTi < (int)mMusicTracks.size()) {
+        const MusicTrack& t = mMusicTracks[npTi];
+        npAlbum = mMusicFolderView ? t.file.substr(0, t.file.rfind('/')) : t.album;
+    }
     float npPulse = 0.5f + 0.5f * sinf(mEffectTime * 2.0f * 3.14159265f / 1.4f);  // ~1.4s breathe
     bool listTouch = false;   // drawList registers its rows (the settled list only)
     auto drawList = [&](std::vector<Ps3Item>& items, float selPos, float xShiftV, float alphaMul) {
@@ -8816,7 +8818,7 @@ void NanoMenu::renderPs3Xmb() {
             // currently playing, drawn as concentric cyan discs (no glow shader on ES2).
             bool nowPlaying = npLive &&
                 ((it.kind == PS3_MUSIC_TRACK && it.a == npTi) ||
-                 (it.kind == PS3_MUSIC_ALBUM && !npAlbum.empty() && it.label == npAlbum));
+                 (it.kind == PS3_MUSIC_ALBUM && !npAlbum.empty() && it.payloadStr == npAlbum));
             if (nowPlaying) {
                 float cxg = ix + dsz * 0.5f, cyg = iy + dsz * 0.5f;
                 float gb = (0.18f + 0.16f * npPulse) * alpha;
@@ -8828,7 +8830,7 @@ void NanoMenu::renderPs3Xmb() {
             // Album folder art embedded in the column icon (like the web XMB photo
             // folders): a per-folder cover replaces the generic glass folder icon.
             bool isFolderKind = (it.kind == PS3_MUSIC_ALBUM || it.kind == PS3_PHOTO_ALBUM);
-            GLuint folderCover = (it.kind == PS3_MUSIC_ALBUM) ? mpAlbumArt(it.label)
+            GLuint folderCover = (it.kind == PS3_MUSIC_ALBUM) ? mpAlbumArt(it.payloadStr)
                             : (it.kind == PS3_PHOTO_ALBUM && it.b >= 0) ? photoGroupCover(it.b) : 0;
             // Scraped boxart cover replaces a ROM's generic cartridge icon when
             // available (lazy GL texture, freed on leaving Game). Aspect-fit inside
@@ -9161,7 +9163,7 @@ void NanoMenu::renderPs3Xmb() {
             // Now-playing glow + embedded album folder art (same as the main column).
             bool nowPlaying = npLive &&
                 ((it.kind == PS3_MUSIC_TRACK && it.a == npTi) ||
-                 (it.kind == PS3_MUSIC_ALBUM && !npAlbum.empty() && it.label == npAlbum));
+                 (it.kind == PS3_MUSIC_ALBUM && !npAlbum.empty() && it.payloadStr == npAlbum));
             if (nowPlaying) {
                 float cxg = ix + dsz * 0.5f, cyg = iy + dsz * 0.5f;
                 float gb = (0.18f + 0.16f * npPulse) * a;
@@ -9170,7 +9172,7 @@ void NanoMenu::renderPs3Xmb() {
                 ps3FillCircle(cxg, cyg, gr * 0.72f,  0.55f, 0.90f, 1.0f, gb * 0.8f);
                 ps3FillCircle(cxg, cyg, gr * 0.50f,  0.70f, 0.95f, 1.0f, gb);
             }
-            GLuint albumArt = (it.kind == PS3_MUSIC_ALBUM) ? mpAlbumArt(it.label)
+            GLuint albumArt = (it.kind == PS3_MUSIC_ALBUM) ? mpAlbumArt(it.payloadStr)
                             : (it.kind == PS3_PHOTO_ALBUM && it.b >= 0) ? photoGroupCover(it.b) : 0;
             if (albumArt) {
                 drawIconStroke(albumArt, ix, iy, dsz, dsz, mPs3ShadowAlpha * 0.7f * a);
@@ -10201,20 +10203,7 @@ void NanoMenu::loadWallpaperTextures() {
                 // slow or asleep would re-run exactly that every couple of seconds, forever. The
                 // slot stays empty (the wave shows) until the result arrives. Local wallpapers keep
                 // the synchronous path: they are fast, and that is the common case.
-                const int slot = (&tex == &mWpTexTop) ? 0 : 1;
-                mpStartArtWorker();
-                {
-                    std::lock_guard<std::mutex> lk(mMpArtLock);
-                    if (mMpArtPending.insert("wp:" + np).second) {
-                        MpArtJob job;
-                        job.album = "wp:" + np;   // pending-set key
-                        job.track = np;           // what the worker decodes
-                        job.wpSlot = slot;
-                        job.decodePx = 2048;
-                        mMpArtQueue.push_back(std::move(job));
-                    }
-                }
-                mMpArtCv.notify_one();
+                wpQueueShare((&tex == &mWpTexTop) ? 0 : 1, np);
                 return;
             }
             // A picture that is there but did not decode three times is damaged: left alone until the

@@ -2707,21 +2707,7 @@ bool NanoMenu::wallpaperApplyPick(const std::string& file) {
     std::string& path = (tgt == 1) ? mWpPathBottom : mWpPathTop;
     if (tex) glDeleteTextures(1, &tex);
     tex = ntex; w = nw; h = nh; path = file;
-    if (share) {   // mpDrainAlbumArt puts it in the slot
-        mpStartArtWorker();
-        {
-            std::lock_guard<std::mutex> lk(mMpArtLock);
-            if (mMpArtPending.insert("wp:" + file).second) {
-                MpArtJob job;
-                job.album = "wp:" + file;
-                job.track = file;
-                job.wpSlot = tgt;
-                job.decodePx = 2048;
-                mMpArtQueue.push_back(std::move(job));
-            }
-        }
-        mMpArtCv.notify_one();
-    }
+    if (share) wpQueueShare(tgt == 1 ? 1 : 0, file);   // mpDrainAlbumArt puts it in the slot
     mDisplayDirty = true;
     return true;
 }

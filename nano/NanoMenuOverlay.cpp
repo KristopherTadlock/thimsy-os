@@ -1919,6 +1919,8 @@ void NanoMenu::overlayGpuPark() {
     freeGlassScratch();
     glassScratchFree();
     scraperFreeBoxart();
+    mpClearAlbumArt();
+    photoFreeCovers();
     iconGridResetCache();
     auto dropMap = [&keep](auto& m) {
         for (auto it = m.begin(); it != m.end();) {

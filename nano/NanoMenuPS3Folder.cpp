@@ -732,7 +732,10 @@ void NanoMenu::fbTick() {
 
 void NanoMenu::fbStopWorker() {
     if (!mFbStarted) return;
-    mFbQuit.store(true, std::memory_order_relaxed);
+    {   // under the lock: set between the worker's look and its wait, it would sleep on
+        std::lock_guard<std::mutex> lk(mFbLock);
+        mFbQuit.store(true, std::memory_order_relaxed);
+    }
     mFbCv.notify_all();
     if (mFbThread.joinable()) mFbThread.join();
     mFbStarted = false;
