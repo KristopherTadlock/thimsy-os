@@ -315,8 +315,8 @@ def is_bl31(node: Node) -> bool:
 
 
 def has_signature(node: Node) -> bool:
-    return any(c.name == "signature" or c.name.startswith("signature-") or has_signature(c)
-               for c in node.children)
+    """By U-Boot's own rule: any name that starts so (signature, signature-1, signature@1)."""
+    return any(c.name.startswith("signature") or has_signature(c) for c in node.children)
 
 
 def hash_value(algo: str, data: bytes) -> bytes:

@@ -86,7 +86,7 @@ RKBIN = [(0x40000, b"\x11" * 3000), (0xFDCC1000, b"\x22" * 700), (0xFDCCE000, b"
 TEE = b"\x44" * 1500
 
 
-def make_fit(mode, atf=RKBIN, with_tee=False, signed=False, loadables=None):
+def make_fit(mode, atf=RKBIN, with_tee=False, signed="", loadables=None):
     """A Rockchip-style U-Boot FIT: uboot, atf-1..N, [tee], fdt-1 (binman's order)."""
     imgs = [("uboot", "u-boot", "U-Boot", 0x00A00000, UBOOT)]
     for i, (load, data) in enumerate(atf, 1):
@@ -114,7 +114,7 @@ def make_fit(mode, atf=RKBIN, with_tee=False, signed=False, loadables=None):
                 props += [("entry", be32(0x40000))]
         children = [sha256_node(data)] if name != "fdt-1" else [crc_node(data)]
         if signed and name == "uboot":
-            children.append(("signature-1", [("algo", cstr("sha256,rsa2048"))], []))
+            children.append((signed, [("algo", cstr("sha256,rsa2048"))], []))
         nodes.append([name, props, children])
         datas.append(data)
     if loadables is None:
@@ -418,8 +418,9 @@ class SwapTest(unittest.TestCase):
             self.assertIs(elf_meta2["source_hashes_verified"], False)
 
     def test_signed_fit_refused(self):
-        with self.assertRaises(bl31_fit.InputError):
-            bl31_fit.swap(make_fit("offset", signed=True), [bl31_fit.Segment(0x40000, 0x40000, b"x")])
+        for name in ("signature", "signature-1", "signature@1"):
+            with self.assertRaises(bl31_fit.InputError):
+                bl31_fit.swap(make_fit("offset", signed=name), [bl31_fit.Segment(0x40000, 0x40000, b"x")])
 
     def test_trust_image_refused_with_reason(self):
         with tempfile.TemporaryDirectory() as d:
