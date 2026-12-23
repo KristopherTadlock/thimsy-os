@@ -15,7 +15,8 @@
 #include "NanoMenu.h"
 #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
 #include "NanoMenuPS3.h"   // ps3:: layout for the XMB Y prompt
-#include "NanoAppFiles.h"  // sdCanon, sdUnder
+#include "NanoAppFiles.h"  // sdCanon, sdUnder, sdOnShare
+#include "NanoBiosUtil.h"  // rawView, appView
 #include "NanoLaunch.h"    // shellQuote
 #include "NanoRaConfig.h"
 #include "platform/seams/Apps.h"            // the RetroArch stop and grant (CU-W40-C1)
@@ -141,9 +142,76 @@ std::vector<std::string> NanoMenu::otherIconRefs(int exceptIdx) const {
     return out;
 }
 
+bool NanoMenu::gsSystemsLoading(bool quiet) {
+    if (!mEsdeSystemsAdopted) return false;
+    ALOGW("NanoMenu: systems not changed; the ES-DE folder's are being loaded");
+    if (!quiet) {
+        photoShowBanner(trDyn("The microSD card's systems are loading. Try again in a moment."));
+        mGsReloadAsked = true;
+    }
+    return true;
+}
+
+void NanoMenu::gsReloadSystems() {
+    mGsReloadAsked = false;
+    std::vector<std::string> oldIds;
+    for (const auto& s : mXmbSystems) oldIds.push_back(s.id);
+    {
+        std::lock_guard<std::mutex> lock(mBgScanMutex);
+        mBgScanResults.clear();
+        mBgScanResultReady = false;
+    }
+    initXmbSystems();
+    const int edited = mGsEditIdx;
+    mGsEditIdx = -1;
+    for (size_t i = 0; i < mXmbSystems.size() && edited >= 0 && edited < (int)oldIds.size(); i++)
+        if (mXmbSystems[i].id == oldIds[edited]) { mGsEditIdx = (int)i; break; }
+    for (auto* st : {&mPs3Stack, &mQsReturn.stack, &mAppsReturn.stack}) gsFollowSystems(st, oldIds);
+    if (mPs3Stack.empty()) {
+        mPs3CatsStale = true;
+    } else {
+        rebuildPs3CatsPreserveSel();
+        mNdsCamera = (float)ndsFocusSel();
+        mDisplayDirty = true;
+    }
+    forceRescanAllSystems();
+}
+
+// After the systems were read again (oldIds: the ids in the places they had): the list shows the new
+// ones, a system's games and the screens of the one being edited (mGsEditIdx) show it as it is now, and
+// close when it is gone. So does a list of several systems' games, whose rows name the old places.
+void NanoMenu::gsFollowSystems(std::vector<Ps3Level>* stack, const std::vector<std::string>& oldIds) {
+    for (size_t i = 0; i < stack->size(); i++) {
+        Ps3Level& lvl = (*stack)[i];
+        const int keep = lvl.sel;
+        const bool gsScreen = lvl.screenKind == GS_EDITOR || lvl.screenKind == GS_FOLDER;
+        const bool games = std::any_of(lvl.items.begin(), lvl.items.end(),
+                                       [](const Ps3Item& it) { return it.kind == PS3_ROM; });
+        int sys = gsScreen ? mGsEditIdx : -1;
+        for (size_t k = 0; k < mXmbSystems.size() && lvl.sysIdx >= 0 && lvl.sysIdx < (int)oldIds.size(); k++)
+            if (mXmbSystems[k].id == oldIds[lvl.sysIdx]) { sys = (int)k; break; }
+        if (lvl.screenKind == GS_LIST) {
+            buildGameSystemsList(lvl);
+        } else if (!gsScreen && !games && lvl.sysIdx < 0) {
+            continue;
+        } else if (sys < 0) {
+            stack->erase(stack->begin() + (std::ptrdiff_t)i, stack->end());
+            return;
+        } else if (lvl.screenKind == GS_EDITOR) {
+            buildGameSystemEditor(sys, lvl);
+        } else if (lvl.screenKind == GS_FOLDER) {
+            buildScanFoldersScreen(lvl);
+        } else {
+            buildRomSubmenu(sys, lvl);
+        }
+        lvl.sel = std::max(0, std::min(keep, (int)lvl.items.size() - 1));
+    }
+}
+
 // Create a blank custom system and open its editor (the "Custom..." path of the
 // add flow). The emulator picker was already popped by the dispatch.
 void NanoMenu::gsAddBlankSystem() {
+    if (gsSystemsLoading()) return;
     int idx = nano_makeUniqueSystem(mXmbSystems, "New System", "");
     systemMadeHere(mXmbSystems[idx]);
     mGsEditIdx = idx;
@@ -158,6 +226,7 @@ void NanoMenu::gsRemoveSystem(int sysIdx) {
     if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return;
     XmbSystem& s = mXmbSystems[sysIdx];
     if (s.builtin) return;   // built-ins can only be disabled, never removed
+    if (gsSystemsLoading()) return;
     ALOGI("ps3menu: removing custom system %s", s.id.c_str());
     unlink(xmbCachePath(s).c_str());
     // Its imported icon (<id>.png, or the one its iconRef names there), unless another system's icon
@@ -167,8 +236,9 @@ void NanoMenu::gsRemoveSystem(int sysIdx) {
     std::vector<std::string> userIcons = {userDir + s.id + ".png"};
     if (s.iconRef.compare(0, 5 + userDir.size(), "file:" + userDir) == 0) userIcons.push_back(s.iconRef.substr(5));
     const std::vector<std::string> others = otherIconRefs(sysIdx);
-    for (const auto& f : userIcons)
-        if (!nanosys::iconFileUsed(f, others)) unlink(f.c_str());
+    userIcons.erase(std::remove_if(userIcons.begin(), userIcons.end(),
+                                   [&](const std::string& f) { return nanosys::iconFileUsed(f, others); }),
+                    userIcons.end());
     // OA-56, OA-60: a card's system that showed this device's own systems (the same platform): the
     // view shows them again, in its place, as they are stored.
     std::vector<XmbSystem> back;
@@ -197,7 +267,9 @@ void NanoMenu::gsRemoveSystem(int sysIdx) {
     mGsEditIdx = -1;
     // If we were removing from this system's editor, pop back to the list.
     if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == GS_EDITOR) mPs3Stack.pop_back();
-    saveSystemsConfig();
+    // Not saved, the system is back at the next start: with its icon.
+    if (saveSystemsConfig())
+        for (const auto& f : userIcons) unlink(f.c_str());
     gsRefreshStackLevels();
     buildPs3Cats();
 }
@@ -207,7 +279,8 @@ void NanoMenu::gsOpenRemoveConfirm(int sysIdx) {
     if (mXmbSystems[sysIdx].builtin) return;   // no remove for built-ins
     mGsEditIdx = sysIdx;   // case 23 reads mGsEditIdx
     mPs3DlgOptions.clear(); mPs3DlgSwatch.clear();
-    mPs3DlgSlider = false; mPs3DlgKind = 1; mPs3DlgThemeKey = 23; mPs3DlgTitle = "Remove System"; mPs3DlgBody.clear();
+    mPs3DlgSlider = false; mPs3DlgKind = 1; mPs3DlgThemeKey = 23; mPs3DlgTitle = "Remove System";
+    mPs3DlgBody = mXmbSystems[sysIdx].name;
     mPs3DlgOptions.push_back("Cancel");          mPs3DlgSwatch.push_back(-1);
     mPs3DlgOptions.push_back("Remove System");   mPs3DlgSwatch.push_back(-1);
     mPs3DlgSel = 0;
@@ -319,15 +392,16 @@ void NanoMenu::buildScanFoldersScreen(Ps3Level& out) {
 
     // Normalise a path to one stable identity for de-duping AND display. /storage/emulated/0,
     // /data/media/0 and /sdcard are three separate mount VIEWS of the same internal storage
-    // (realpath does NOT collapse the two FUSE mounts), so fold them all to the familiar
-    // /storage/emulated/0 form users recognise; realpath first resolves the /sdcard symlink and
-    // any case variants of an existing dir.
-    auto norm = [](const std::string& p) -> std::string {
-        char rp[4096]; std::string q = realpath(p.c_str(), rp) ? std::string(rp) : p;
-        if (q.rfind("/data/media/0/", 0) == 0)      q = "/storage/emulated/0/" + q.substr(14);
-        else if (q.rfind("/sdcard/", 0) == 0)       q = "/storage/emulated/0/" + q.substr(8);
-        else if (q == "/data/media/0")              q = "/storage/emulated/0";
-        return q;
+    // (realpath does NOT collapse the two FUSE mounts), and /storage/<volume> and
+    // /mnt/media_rw/<volume> two of a card, so fold them all to the familiar /storage form users
+    // recognise; realpath first resolves the /sdcard symlink and any case variants of an existing
+    // dir. A folder on a network share is taken as it is written: this is the render thread, and a
+    // look at a share whose server is gone does not return.
+    const std::vector<std::string> shares = mountedShareNames();
+    auto norm = [&shares](const std::string& p) -> std::string {
+        char rp[4096];
+        const std::string q = !sdOnShare(p, shares) && realpath(p.c_str(), rp) ? std::string(rp) : p;
+        return nanobios::appView(nanobios::rawView(q));
     };
 
     // Read-only: the DEFAULT folders (built-in ROMs/<romDir> candidates across internal +
@@ -348,11 +422,15 @@ void NanoMenu::buildScanFoldersScreen(Ps3Level& out) {
         }
         activeCount.push_back({norm(ap), cnt});
     }
+    // Scanned whatever default folders are removed: this device's own folders for a card's system
+    // (OA-56) and the path set by property. They are shown, but Y has nothing to remove.
+    std::set<std::string> fixedPaths = {scanPathOverride(sys)};
+    for (const auto& src : sys.deviceSources) fixedPaths.insert(src.type == 0 ? src.value : src.rawHint);
     int defaultShown = 0;
     std::vector<std::string> cands = buildScanCandidates(sys);
     for (const auto& cp : cands) {
-        struct stat st;
-        if (stat(cp.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) continue;   // only real, existing dirs
+        struct stat st;   // only real, existing dirs; one on a share is not looked at (norm)
+        if (!sdOnShare(cp, shares) && (stat(cp.c_str(), &st) != 0 || !S_ISDIR(st.st_mode))) continue;
         std::string c = norm(cp);
         bool dup = false;
         for (const auto& s : shownNorm) if (s == c) { dup = true; break; }
@@ -360,7 +438,8 @@ void NanoMenu::buildScanFoldersScreen(Ps3Level& out) {
         shownNorm.push_back(c);
         int cnt = 0;
         for (const auto& ac : activeCount) if (ac.first == c) { cnt = ac.second; break; }
-        Ps3Item it; it.label = c; it.kind = PS3_GS_DEFFOLDER; it.a = -1;   // default folder; Y removes it
+        Ps3Item it; it.label = c; it.a = -1;   // default folder; Y removes it
+        it.kind = fixedPaths.count(cp) ? PS3_GS_FIELD : PS3_GS_DEFFOLDER;
         // Alias = last path component (ROMs/<alias> or /<alias>), lowercased -- the key stored in
         // disabledDefaultFolders so removing here drops that alias from every mount it maps to.
         { size_t sl = c.rfind('/'); std::string al = (sl == std::string::npos) ? c : c.substr(sl + 1);
@@ -417,6 +496,7 @@ void NanoMenu::gsRemoveScanSource(int srcIdx) {
     if (mGsEditIdx < 0 || mGsEditIdx >= (int)mXmbSystems.size()) return;
     XmbSystem& s = mXmbSystems[mGsEditIdx];
     if (srcIdx < 0 || srcIdx >= (int)s.scanSources.size()) return;
+    if (gsSystemsLoading()) return;
     s.scanSources.erase(s.scanSources.begin() + srcIdx);
     invalidateSystemScan(s);
     forceRescanAllSystems();
@@ -445,6 +525,7 @@ void NanoMenu::gsDisableDefaultFolder(const std::string& alias) {
     XmbSystem& s = mXmbSystems[mGsEditIdx];
     std::string la; for (char c : alias) la += (char)((c >= 'A' && c <= 'Z') ? c + 32 : c);
     for (const auto& d : s.disabledDefaultFolders) if (d == la) return;   // already removed
+    if (gsSystemsLoading()) return;
     s.disabledDefaultFolders.push_back(la);
     gsAfterScanFolderChange(s);
 }
@@ -452,6 +533,7 @@ void NanoMenu::gsDisableDefaultFolder(const std::string& alias) {
 // Restore a previously-removed default scan folder.
 void NanoMenu::gsEnableDefaultFolder(const std::string& alias) {
     if (mGsEditIdx < 0 || mGsEditIdx >= (int)mXmbSystems.size() || alias.empty()) return;
+    if (gsSystemsLoading()) return;
     XmbSystem& s = mXmbSystems[mGsEditIdx];
     std::string la; for (char c : alias) la += (char)((c >= 'A' && c <= 'Z') ? c + 32 : c);
     for (size_t i = 0; i < s.disabledDefaultFolders.size(); i++) {
@@ -547,6 +629,7 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
         out.items.push_back(it);
     };
     if (path.empty()) {
+        mFbCacheValid = false;   // the folder opened from here is read anew: a card or a share may be back
         // Storage roots.
         out.title = "Storage";
         // #90 DraStic data-folder picker (target 5): offer a reset-to-default at the top of the roots,
@@ -584,7 +667,7 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
         // puts them behind "Search for Media Servers" in Photos/Music/Video as well, since all of
         // those open this same browser.
         for (const std::string& s : shareNames)
-            addDir(folderFmt(trDyn("Share: %s"), s), std::string("/mnt/shares/") + s);
+            addDir(folderFmt(trDyn("Share: %s"), s), std::string(kSharesDir) + s);
         return;
     }
     out.title = path;
@@ -641,112 +724,77 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
     }
 }
 
-// Queue a directory listing for the folder browser. Render thread; never blocks.
+// Reads one folder for the folder browser and the File Explorer. On a thread of its own, so it uses
+// nothing of the menu.
+static void readFolder(const std::string& path, FolderListing* out) {
+    DIR* d = opendir(path.c_str());
+    if (!d) return;
+    while (struct dirent* e = readdir(d)) {
+        if (e->d_name[0] == '.') continue;
+        const std::string child = path + "/" + e->d_name;
+        struct stat st;
+        if (stat(child.c_str(), &st) != 0) continue;
+        FolderEntry fe;
+        fe.name = e->d_name;
+        fe.isDir = S_ISDIR(st.st_mode);
+        fe.size = (long long)st.st_size;
+        // Directories and regular files only: a socket or a device node in a share
+        // is not something either browser can do anything with.
+        if (fe.isDir || S_ISREG(st.st_mode)) out->entries.push_back(std::move(fe));
+    }
+    closedir(d);
+    out->ok = true;
+    // Directories first, then files, each case-insensitively by name - the order both
+    // browsers present.
+    std::sort(out->entries.begin(), out->entries.end(),
+              [](const FolderEntry& a, const FolderEntry& b) {
+                  if (a.isDir != b.isDir) return a.isDir;
+                  return strcasecmp(a.name.c_str(), b.name.c_str()) < 0;
+              });
+}
+
+// Ask for a directory listing for the folder browser. Render thread; never blocks (NanoFolderLister.h).
 void NanoMenu::fbRequestListing(const std::string& path) {
-    if (!mFbStarted) {
-        mFbStarted = true;
-        mFbThread = std::thread([this]() {
-            for (;;) {
-                std::string p;
-                {
-                    std::unique_lock<std::mutex> lk(mFbLock);
-                    mFbCv.wait(lk, [this]{
-                        return mFbQuit.load(std::memory_order_relaxed) || !mFbQueue.empty();
-                    });
-                    if (mFbQuit.load(std::memory_order_relaxed)) return;
-                    p = mFbQueue.front();
-                    mFbQueue.pop_front();
-                }
-                FbResult r;
-                r.path = p;
-                if (DIR* d = opendir(p.c_str())) {
-                    while (struct dirent* e = readdir(d)) {
-                        if (e->d_name[0] == '.') continue;
-                        const std::string child = p + "/" + e->d_name;
-                        struct stat st;
-                        if (stat(child.c_str(), &st) != 0) continue;
-                        FbEntry fe;
-                        fe.name = e->d_name;
-                        fe.isDir = S_ISDIR(st.st_mode);
-                        fe.size = (long long)st.st_size;
-                        // Directories and regular files only: a socket or a device node in a share
-                        // is not something either browser can do anything with.
-                        if (fe.isDir || S_ISREG(st.st_mode)) r.entries.push_back(std::move(fe));
-                    }
-                    closedir(d);
-                    r.ok = true;
-                }
-                // Directories first, then files, each case-insensitively by name - the order both
-                // browsers present.
-                std::sort(r.entries.begin(), r.entries.end(),
-                          [](const FbEntry& a, const FbEntry& b) {
-                              if (a.isDir != b.isDir) return a.isDir;
-                              return strcasecmp(a.name.c_str(), b.name.c_str()) < 0;
-                          });
-                {
-                    std::lock_guard<std::mutex> lk(mFbLock);
-                    mFbDone.push_back(std::move(r));
-                }
-                FrameFlag::wake();   // fbTick adopts it on the next frame
-            }
-        });
-    }
-    {
-        std::lock_guard<std::mutex> lk(mFbLock);
-        if (!mFbPending.insert(path).second) return;   // already queued or in flight
-        mFbQueue.push_back(path);
-    }
-    mFbCv.notify_one();
+    mFbLister.request(path, readFolder, [] { FrameFlag::wake(); });   // fbTick adopts it on the next frame
 }
 
 // Render thread: adopt a finished listing and rebuild the screen showing it.
 void NanoMenu::fbTick() {
-    std::vector<FbResult> done;
-    {
-        std::lock_guard<std::mutex> lk(mFbLock);
-        if (mFbDone.empty()) return;
-        done.swap(mFbDone);
-        for (const auto& r : done) mFbPending.erase(r.path);
-    }
-    for (auto& r : done) {
-        // Cache even a failed listing, so an unreachable folder shows as empty instead of
-        // re-requesting forever; leaving the screen and coming back retries it.
-        mFbCachePath = r.path;
-        mFbCacheEntries = std::move(r.entries);
-        mFbCacheValid = true;
-        // Only the screen currently showing this path needs rebuilding.
-        const int kind = mPs3Stack.empty() ? -1 : mPs3Stack.back().screenKind;
-        const bool isFolder = (kind == GS_FOLDERBROWSE && mGsFolderPath == r.path);
-        const bool isFile   = (kind == FE_BROWSE      && mFeBrowsePath  == r.path);
-        if (isFolder || isFile) {
-            int keep = mPs3Stack.back().sel;
-            if (isFolder) buildFolderBrowser(r.path, mPs3Stack.back());
-            else          buildFileBrowser(r.path, mPs3Stack.back());
-            int n = (int)mPs3Stack.back().items.size();
-            if (keep >= n) keep = n - 1;
-            mPs3Stack.back().sel = keep < 0 ? 0 : keep;
-            mDisplayDirty = true;
-        }
+    FolderListing r;
+    if (!mFbLister.take(&r)) return;
+    // Cache even a failed listing, so an unreachable folder shows as empty instead of
+    // re-requesting forever; going up and coming back retries it.
+    mFbCachePath = r.path;
+    mFbCacheEntries = std::move(r.entries);
+    mFbCacheOk = r.ok;
+    mFbCacheValid = true;
+    // Only the screen currently showing this path needs rebuilding.
+    const int kind = mPs3Stack.empty() ? -1 : mPs3Stack.back().screenKind;
+    const bool isFolder = (kind == GS_FOLDERBROWSE && mGsFolderPath == r.path);
+    const bool isFile   = (kind == FE_BROWSE      && mFeBrowsePath  == r.path);
+    if (isFolder || isFile) {
+        int keep = mPs3Stack.back().sel;
+        if (isFolder) buildFolderBrowser(r.path, mPs3Stack.back());
+        else          buildFileBrowser(r.path, mPs3Stack.back());
+        int n = (int)mPs3Stack.back().items.size();
+        if (keep >= n) keep = n - 1;
+        mPs3Stack.back().sel = keep < 0 ? 0 : keep;
+        mDisplayDirty = true;
     }
 }
 
-void NanoMenu::fbStopWorker() {
-    if (!mFbStarted) return;
-    {   // under the lock: set between the worker's look and its wait, it would sleep on
-        std::lock_guard<std::mutex> lk(mFbLock);
-        mFbQuit.store(true, std::memory_order_relaxed);
-    }
-    mFbCv.notify_all();
-    if (mFbThread.joinable()) mFbThread.join();
-    mFbStarted = false;
+// Whether a listing the screen on top waits for is on its way.
+bool NanoMenu::fbWaiting() const {
+    const int kind = ps3TopScreenKind();
+    return (kind == GS_FOLDERBROWSE || kind == FE_BROWSE || mBiosDlgActive) && mFbLister.pending();
 }
 
 // A folder chosen for the system: ask whether its subfolders are scanned too (case 61 adds it).
 void NanoMenu::gsFolderSelect(const std::string& path) {
     if (mGsEditIdx < 0 || mGsEditIdx >= (int)mXmbSystems.size() || path.empty()) return;
     const XmbSystem& s = mXmbSystems[mGsEditIdx];
-    // Skip duplicates.
-    for (const auto& src : s.scanSources) if (src.value == path) {
+    // Skip duplicates, however the folder is spelled (/storage/<card> and /mnt/media_rw/<card>).
+    for (const auto& src : s.scanSources) if (nanobios::rawView(src.value) == nanobios::rawView(path)) {
         if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == GS_FOLDERBROWSE) mPs3Stack.pop_back();
         return;
     }
@@ -765,6 +813,7 @@ void NanoMenu::gsFolderSelect(const std::string& path) {
 
 void NanoMenu::gsFolderAdd(const std::string& path, bool subfolders) {
     if (mGsEditIdx < 0 || mGsEditIdx >= (int)mXmbSystems.size() || path.empty()) return;
+    if (gsSystemsLoading()) return;   // the browser stays open on the folder
     XmbSystem& s = mXmbSystems[mGsEditIdx];
     ScanSource src; src.type = 0; src.value = path; src.subfolders = subfolders ? 1 : 0;
     s.scanSources.push_back(src);
@@ -817,10 +866,17 @@ void NanoMenu::esdeMediaFolderSelect(const std::string& path) {
     }
     std::string p = (path == "@default") ? std::string() : path;
     while (p.size() > 1 && p.back() == '/') p.pop_back();
+    if (p.size() >= PROPERTY_VALUE_MAX) { photoShowBanner(trDyn("The path is too long.")); return; }
+    // A folder on a network share is not looked at here (a share whose server is gone does not
+    // answer): that the browser could list it is enough.
+    const std::vector<std::string> shares = mountedShareNames();
     struct stat st = {};
-    if (!p.empty() && (stat(p.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) || access(p.c_str(), R_OK) != 0)) {
+    const bool readable = p.empty()
+        || (sdOnShare(p, shares) ? mFbCacheValid && mFbCacheOk && mFbCachePath == p
+                                 : stat(p.c_str(), &st) == 0 && S_ISDIR(st.st_mode) && access(p.c_str(), R_OK) == 0);
+    if (!readable) {
         photoShowBanner(trDyn("ES-DE media folder: not readable"));
-        ALOGW("ps3menu: ES-DE media folder %s rejected: %s", p.c_str(), strerror(errno));
+        ALOGW("ps3menu: ES-DE media folder %s rejected", p.c_str());
         return;
     }
     char cur[PROPERTY_VALUE_MAX] = {};
@@ -828,9 +884,11 @@ void NanoMenu::esdeMediaFolderSelect(const std::string& path) {
     const std::string from = cur[0] ? std::string(cur) : std::string("/storage/emulated/0/ES-DE/downloaded_media");
     const std::string to = p.empty() ? std::string("/storage/emulated/0/ES-DE/downloaded_media") : p;
     bool hasMedia = false;
-    if (from != to) nanoMkdirs(to);
-    if (from != to && access(to.c_str(), W_OK) == 0) {
-        if (DIR* d = opendir(from.c_str())) {
+    if (from != to && p.empty()) nanoMkdirs(to);   // a picked folder is there
+    if (from != to && (sdOnShare(to, shares) || access(to.c_str(), W_OK) == 0)) {
+        if (sdOnShare(from, shares)) {
+            hasMedia = true;   // asked unseen; the copy finds out
+        } else if (DIR* d = opendir(from.c_str())) {
             while (dirent* e = readdir(d)) if (e->d_name[0] != '.') { hasMedia = true; break; }
             closedir(d);
         }
@@ -851,7 +909,11 @@ void NanoMenu::esdeMediaFolderSelect(const std::string& path) {
 }
 
 void NanoMenu::esdeMediaFolderApply(const std::string& p) {
-    property_set("persist.gammaos.nano.esde.mediadir", p.c_str());
+    if (property_set("persist.gammaos.nano.esde.mediadir", p.c_str()) != 0) {
+        photoShowBanner(trDyn("The setting could not be saved."));
+        ALOGW("ps3menu: ES-DE media folder %s not saved", p.c_str());
+        return;
+    }
     mEsdeMediaPath.clear();   // re-resolve every game's media from the new folder
     mEsdeLoadedSysIdx = -1;   // and the focused system's noMedia/noVideos variant with it
     photoShowBanner(p.empty() ? trDyn("ES-DE media folder: Default") : trDyn("ES-DE media folder set"));
@@ -872,9 +934,13 @@ bool NanoMenu::fileCopyStart(int kind, const char* title, std::vector<FileCopyPa
     }
     // Compared as the same spelling (the raw mount, links resolved): /storage/X and /mnt/media_rw/X
     // are one folder. A move never copies a folder onto or into itself, which would delete the files.
+    // A copy to or from a network share is compared as it is written: this is the render thread.
+    const std::vector<std::string> shares = mountedShareNames();
     std::vector<FileCopyPair> kept;
     for (auto& pr : pairs) {
-        const std::string cs = sdCanon(pr.src), cd = sdCanon(pr.dst);
+        const bool look = pr.move || !(sdOnShare(pr.src, shares) || sdOnShare(pr.dst, shares));
+        const std::string cs = look ? sdCanon(pr.src) : sdLexical(pr.src, shares);
+        const std::string cd = look ? sdCanon(pr.dst) : sdLexical(pr.dst, shares);
         if (pr.move) {
             if (cs == cd) { ALOGI("ps3menu: move: %s is already there", pr.src.c_str()); continue; }
             if (sdUnder(cd, cs) || sdUnder(cs, cd)) {
@@ -1070,6 +1136,9 @@ std::string NanoMenu::retroarchConfigFile() {
     return cfg;
 }
 
+// Set once this boot's repair of RetroArch's configs was done (retroarchHealStart).
+static constexpr const char* kRaHealedProp = "sys.gammaos.retroarch.healed";
+
 // Keeps sys.gammaos.retroarch.cfg_dir current for RootWindowContainer's launches: at once, on every
 // mount or unmount (a card in or out, storage coming up at boot), and every half minute for the
 // file itself.
@@ -1095,7 +1164,10 @@ void NanoMenu::retroarchConfigWatchStart() {
                           cfg.c_str());
             }
             pollfd p = {fd, POLLPRI, 0};
-            if (fd < 0 || poll(&p, 1, 30000) < 0) sleep(30);
+            const int n = fd < 0 ? -1 : poll(&p, 1, 30000);
+            if (n < 0) sleep(30);
+            // The card may have come up after the boot's repair gave up waiting for it.
+            else if (n > 0 && !property_get_bool(kRaHealedProp, false)) retroarchHealStart(false);
         }
     }).detach();
 }
@@ -1184,7 +1256,9 @@ bool raStorageUp(const std::string& dir) {
     return nanora::raMountListed(mounts, root);
 }
 
-void raHealNow() {
+// Whether it was done; false when storage, a running RetroArch, a folder changed meanwhile or a config
+// that could not be read or written kept it from it.
+bool raHealNow() {
     char d[PROPERTY_VALUE_MAX] = {};
     bool up = false;
     for (int i = 0; i < 120 && !up; i++) {   // storage and the card come up after Nano at boot
@@ -1192,25 +1266,28 @@ void raHealNow() {
         property_get(nanora::kRaDirProp, d, "");
         up = d[0] != '/' || raStorageUp(d);
     }
-    property_set("sys.gammaos.retroarch.healed", "1");
-    if (d[0] != '/' || !up) return;
+    if (!up) return false;
+    if (d[0] != '/') return true;
     // A RetroArch still open writes its own settings back when it closes.
     for (int i = 0; i < 20 && raProcessRunning(); i++) usleep(250000);
-    if (raProcessRunning()) return;
+    if (raProcessRunning()) return false;
     const std::string dir = d;
+    property_get(nanora::kRaDirProp, d, "");
+    if (dir != d) return false;   // moved while this waited: not back to the old folder
     nanora::raRepairOwner(nanora::kRaDefCfgRaw);
-    bool any = false;
+    bool any = false, ok = true;
     for (const std::string& f : {std::string(kRaDefCfgDir) + "/retroarch.cfg", dir + "/retroarch.cfg"}) {
         std::vector<std::string> fixed;
         const int err = nanora::raHealConfig(f, dir, &fixed);
         if (err && err != ENOENT) {
+            ok = false;
             ALOGW("ps3menu: RetroArch config %s: %s", f.c_str(), strerror(err));
         } else if (!fixed.empty()) {
             any = true;
             ALOGW("ps3menu: RetroArch config %s pointed at %s again (%s)", f.c_str(), dir.c_str(), raJoin(fixed).c_str());
         }
     }
-    if (any || !property_get_bool(nanora::kRaHealPendingProp, false)) return;
+    if (!ok || any || !property_get_bool(nanora::kRaHealPendingProp, false)) return ok;
     // Both right after a RetroArch session (a config saved since the move): nothing to watch for now.
     char was[PROPERTY_VALUE_MAX] = {};
     property_get(nanora::kRaHealMtimeProp, was, "0");
@@ -1219,6 +1296,7 @@ void raHealNow() {
         property_set(nanora::kRaHealMtimeProp, "");
         ALOGI("ps3menu: RetroArch kept its folders on the card after the move");
     }
+    return true;
 }
 
 }  // namespace
@@ -1227,15 +1305,28 @@ void NanoMenu::retroarchHealStart(bool force) {
     char d[PROPERTY_VALUE_MAX] = {};
     property_get(nanora::kRaDirProp, d, "");
     if (d[0] != '/') return;   // on its defaults: no folder to point the configs at
-    if (!force && property_get_bool("sys.gammaos.retroarch.healed", false)
+    if (!force && property_get_bool(kRaHealedProp, false)
         && !property_get_bool(nanora::kRaHealPendingProp, false))
         return;
-    static std::atomic<bool> busy{false};
-    if (busy.exchange(true)) return;
+    static std::mutex mu;
+    static bool busy = false, again = false;   // guarded by mu
+    {
+        std::lock_guard<std::mutex> lk(mu);
+        if (busy) {   // asked for while one runs: that one may be past what this is for
+            again = again || force;
+            return;
+        }
+        busy = true;
+    }
     std::thread([]() {
         nanoThreadNormalPriority();
-        raHealNow();
-        busy = false;
+        for (;;) {
+            if (raHealNow()) property_set(kRaHealedProp, "1");
+            std::lock_guard<std::mutex> lk(mu);
+            busy = again;
+            if (!again) return;
+            again = false;
+        }
     }).detach();
 }
 

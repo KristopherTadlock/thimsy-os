@@ -64,6 +64,14 @@ inline constexpr const char* kExternalStorageTree = "content://com.android.exter
 // apps see need not resolve to the raw folder for root.
 std::string sdCanon(const std::string& p);
 bool sdUnder(const std::string& a, const std::string& b);   // a is b or inside it
+inline constexpr const char* kSharesDir = "/mnt/shares/";   // the network shares, each in a folder of its name
+// A folder on a network share, by its spelling alone: under kSharesDir, or under /storage/<name> for
+// one of the shares mounted now (they are bound there for apps). A look at one whose server is gone can
+// block for minutes, so the render thread asks this first.
+bool sdOnShare(const std::string& p, const std::vector<std::string>& shareNames);
+// The raw spelling of p without a look at the storage (sdCanon looks): a share's folder under
+// /mnt/shares whichever of its two names it is given by.
+std::string sdLexical(const std::string& p, const std::vector<std::string>& shareNames);
 // A folder that holds more than one program's files, never moved whole: a storage root, one of its
 // standard folders, Android's app folders, or one holding Nano Backup (or, unless it is the one
 // moved, the ES-DE folder).

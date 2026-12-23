@@ -278,7 +278,6 @@ NanoMenu::~NanoMenu() {
     // on a share whose server has stopped answering, which is exactly why the exemption above is
     // already in force by this point.
     mpStopArtWorker();
-    fbStopWorker();
     // The detached workers waiting on this object's condition variables: ended before those go, which
     // on Linux waits for the last waiter (NanoWorkerExit.h). Idle ones end at once; one in the middle
     // of a job is given 300 ms and ends with the process.
@@ -6078,6 +6077,11 @@ if (sRingPrimedCount >= 2) {
                     }
                 }
 
+                // A change in Game Systems met the card's systems on their way in: they are loaded now,
+                // with those screens open, since the block below waits until they are left.
+                if (mGsReloadAsked && !mPs3DlgActive && !mPs3OptActive && !mOskActive
+                    && !mBgScanThreadRunning && !esdeGamelistBusy()) gsReloadSystems();
+
                 // Deferred Game-column refreshes, applied only at the settled
                 // XMB root (never mid-navigation, mid-animation or with UI on
                 // top, so the user's position is preserved):
@@ -6123,16 +6127,10 @@ if (sRingPrimedCount >= 2) {
                     // dropped: they are indexed against the pre-reload systems
                     // vector.
                     if (!mBgScanThreadRunning && !esdeGamelistBusy()
+                        && !mPs3OptActive && !mGSearchActive   // both hold places in the list
                         && systemsConfigStamp() != mSystemsCfgStamp) {
                         ALOGI("NanoMenu: nano_systems.json changed externally, reloading");
-                        {
-                            std::lock_guard<std::mutex> lock(mBgScanMutex);
-                            mBgScanResults.clear();
-                            mBgScanResultReady = false;
-                        }
-                        initXmbSystems();
-                        mPs3CatsStale = true;
-                        forceRescanAllSystems();
+                        gsReloadSystems();
                     }
                     // Home category order/visibility: reload nano_categories.json
                     // if the OTHER nano process (overlay vs DRM home) edited it, so
@@ -6496,7 +6494,7 @@ bool NanoMenu::frameTicksPending() {
     if (mFeOp || mBulkAddScanning.load() || mEsdeDlFetching.load() || mEsdeDlInstalling.load() || biosWorkerBusy()
         || sdAutoDeleting()) return true;
     if ((mVidThumbState != VT_IDLE || mVidThumbQIdx < mVidThumbQueue.size()) && !videoThumbContended()) return true;
-    { std::lock_guard<std::mutex> lk(mFbLock); if (!mFbPending.empty()) return true; }
+    if (fbWaiting()) return true;
     if (stScreenOpen()) return true;
     if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == EXT_DISPLAY) return true;   // externalDisplayTick
     if (mMonModeCall != MMC_NONE || mMonTrialOpen || mMonModeRevertDue) return true;     // monitorModeTick

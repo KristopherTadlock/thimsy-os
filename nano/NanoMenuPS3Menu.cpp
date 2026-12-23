@@ -14102,6 +14102,7 @@ void NanoMenu::closePs3Dialog(bool apply) {
                     if (mPs3DlgSel == 1) photoShowBanner(trDyn("Setting changed"));
                     break;
                 default:
+                    if (mGsReloadAsked) break;               // a system's setting that was refused: said already
                     photoShowBanner(trDyn("Setting changed"));
                     break;
             }

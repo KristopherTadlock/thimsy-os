@@ -48,10 +48,10 @@
   },
   "android_paths": {
     "/config": 12,
-    "/data": 329,
+    "/data": 327,
     "/mnt": 58,
-    "/sdcard": 26,
-    "/storage": 157,
+    "/sdcard": 25,
+    "/storage": 156,
     "/system": 80
   },
   "device_literals": {

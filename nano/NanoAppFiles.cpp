@@ -47,6 +47,21 @@ bool sdUnder(const std::string& a, const std::string& b) {
     return a == b || (a.size() > b.size() && a.compare(0, b.size(), b) == 0 && a[b.size()] == '/');
 }
 
+bool sdOnShare(const std::string& p, const std::vector<std::string>& shareNames) {
+    if (p.compare(0, strlen(kSharesDir), kSharesDir) == 0) return true;
+    for (const auto& n : shareNames)
+        if (!n.empty() && sdUnder(p, "/storage/" + n)) return true;
+    return false;
+}
+
+std::string sdLexical(const std::string& p, const std::vector<std::string>& shareNames) {
+    std::string q = p;
+    while (q.size() > 1 && q.back() == '/') q.pop_back();
+    for (const auto& n : shareNames)
+        if (!n.empty() && sdUnder(q, "/storage/" + n)) return kSharesDir + q.substr(9);
+    return nanobios::rawView(q);
+}
+
 bool sdTooBroad(const std::string& src, bool esdeItself) {
     const std::string c = sdCanon(src);
     auto isRoot = [](const std::string& d) {

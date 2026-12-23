@@ -813,6 +813,7 @@
     "nano:NanoEsdeTheme.h",
     "nano:NanoFileJob.h",
     "nano:NanoFocus.h",
+    "nano:NanoFolderLister.h",
     "nano:NanoFrameFlag.h",
     "nano:NanoHotkeyCombo.h",
     "nano:NanoHudPark.h",
@@ -1346,6 +1347,7 @@
   "NanoMenuPS3Folder.cpp": {
    "includes": [
     "nano:NanoAppFiles.h",
+    "nano:NanoBiosUtil.h",
     "nano:NanoI18n.h",
     "nano:NanoLaunch.h",
     "nano:NanoMenu.h",
@@ -6576,6 +6578,12 @@
     "nano:NanoFocus.h"
    ]
   },
+  "test/unit/NanoFolderLister_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoFolderLister.h"
+   ]
+  },
   "test/unit/NanoFrameFlag_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -10804,6 +10812,12 @@
    "needs": {}
   },
   "test/unit/NanoFocus_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoFolderLister_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],

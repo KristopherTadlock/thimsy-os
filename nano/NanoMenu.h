@@ -39,6 +39,7 @@
 #include <sys/syscall.h>
 #include <unistd.h>
 
+#include "NanoFolderLister.h"
 #include "NanoFrameFlag.h"
 #include "NanoHudPark.h"   // the volume/brightness bar over a game (parity-08)
 
@@ -535,7 +536,7 @@ private:
     std::string platformGamelistFor(int sysIdx) const;
     void systemsWithoutEmuOff();   // OA-55 Q15: seeded systems with no image default here, disabled here
     void seededSystemsTakeImageDefaults();   // parity-02: seeded systems take the image defaults' launch fields
-    void saveSystemsConfig(bool quiet = false);   // quiet: no banner when it cannot be saved now
+    bool saveSystemsConfig(bool quiet = false);   // false: not saved; quiet: without saying so
     // Cross-process config coherence: nanosecond mtime stamp of
     // nano_systems.json (-1 when absent) and the stamp of this process's last
     // load/save. The threadLoop polls the file and reloads when an external
@@ -603,6 +604,7 @@ private:
     // withExternal false: only the folders it was given and its default folders on internal storage,
     // none found on the volumes mounted now (systemsView: an answer that does not hang on a mount).
     std::vector<std::string> buildScanCandidates(const XmbSystem& sys, bool withExternal = true);
+    static std::string scanPathOverride(const XmbSystem& sys);   // persist.gammaos.nano.xmb.<id>.path, "" when unset
     // buildScanCandidates plus <romsRoot>/<each folder name of the system> that exists there (ES-DE's
     // ROM folder; a system whose scan sources the user chose is left to them): what the emulators'
     // own ROM folders are seeded from (NanoMenuRomSeed.cpp).
@@ -4371,6 +4373,14 @@ private:
     void buildGameSystemEditor(int sysIdx, Ps3Level& out);
     void gsEditField(int field);                // A on an editor field row -> open OSK / chooser
     void gsRefreshStackLevels();                // rebuild any GS list/editor levels on the stack after an edit
+    // The systems read again from nano_systems.json, and the Game Systems screens and game lists open
+    // now or kept to return to (Quick Menu, Applications) following their system to its new place.
+    void gsReloadSystems();
+    void gsFollowSystems(std::vector<Ps3Level>* stack, const std::vector<std::string>& oldIds);
+    // The card's systems are about to replace the list: says so, and has them loaded at once
+    // (mGsReloadAsked) also with the Game Systems screens open. A change made now would be lost.
+    bool gsSystemsLoading(bool quiet = false);
+    bool mGsReloadAsked = false;
     void gsOpenLaunchTypeChooser();             // side-panel chooser (theme key 20)
     void gsOpenTintChooser();                   // colour-swatch chooser (theme key 21)
     void gsOpenResetConfirm();                  // Cancel / Reset-to-default chooser (theme key 22)
@@ -4541,8 +4551,9 @@ private:
     static std::string retroarchConfigFile();              // the retroarch.cfg launches pass to RetroArch (NanoRaConfig.h)
     static void retroarchConfigWatchStart();               // publishes it for RootWindowContainer
     // Points RetroArch's configs at its folder on the card again where a session that could not
-    // read them saved its internal defaults (worker thread): once a boot, after a move until a
-    // RetroArch session left them right, and (force) whenever asked.
+    // read them saved its internal defaults (worker thread): once a boot (tried again at the next
+    // home start or mount until it could be done), after a move until a RetroArch session left them
+    // right, and (force) whenever asked.
     static void retroarchHealStart(bool force);
     static bool esdeStoragePath(const std::string& p);   // user storage (/storage, /mnt/media_rw, ...), no ".."
     static std::string rawStoragePath(const std::string& p);   // /storage path -> its backing path (/data/media/0, /mnt/media_rw)
@@ -6191,24 +6202,16 @@ private:
     // the watchdog kills nano at 8s. The listing now happens on a worker and the screen shows a
     // "Loading..." row until it lands. Only the roots screen stays synchronous: it reads /storage,
     // /mnt/media_rw and the mount table, none of which touch a server.
-    struct FbEntry  { std::string name; bool isDir = false; long long size = 0; };
-    struct FbResult { std::string path; std::vector<FbEntry> entries; bool ok = false; };
     void fbRequestListing(const std::string& path);
     void fbTick();                                         // render thread: swap in a finished listing
-    void fbStopWorker();
+    bool fbWaiting() const;
 
-    std::mutex               mFbLock;
-    std::condition_variable  mFbCv;
-    std::deque<std::string>  mFbQueue;      // guarded by mFbLock
-    std::vector<FbResult>    mFbDone;       // guarded by mFbLock
-    std::set<std::string>    mFbPending;    // guarded by mFbLock
-    std::thread              mFbThread;
-    std::atomic<bool>        mFbQuit{false};
-    bool                     mFbStarted = false;
+    FolderLister             mFbLister;
     // One-entry cache: the browser shows a single directory at a time, so this is all the memory
     // it needs to avoid re-requesting the listing on every rebuild of the same screen.
     std::string              mFbCachePath;
-    std::vector<FbEntry>     mFbCacheEntries;
+    std::vector<FolderEntry> mFbCacheEntries;
+    bool                     mFbCacheOk = false;      // it could be read
     bool                     mFbCacheValid = false;
     void mpStartArtWorker();
     void mpStopArtWorker();

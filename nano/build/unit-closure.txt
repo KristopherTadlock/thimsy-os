@@ -105,6 +105,7 @@ NanoDockWake_test	-	-
 NanoEmuDefs_test	NanoJson.cpp NanoDiscs.cpp NanoEmuDefs.cpp	zlib.h
 NanoEsdeFiles_test	-	-
 esde_theme_download_test	NanoJson.cpp NanoLaunch.cpp platform/firmware/StorageNames.cpp	-
+NanoFolderLister_test	-	-
 NanoProxyKey_test	-	-
 NanoHudPark_test	-	-
 NanoImageCap_test	-	-
