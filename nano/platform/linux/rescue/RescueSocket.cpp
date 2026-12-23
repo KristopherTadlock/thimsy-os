@@ -174,6 +174,7 @@ void SockBackend::dropConnection() {
     if (mConn >= 0) close(mConn);
     mConn = -1;
     mGeometry = nrc::Geometry();
+    mFrameMissed = false;   // the next hook's hello is a move of its own
 }
 
 void SockBackend::accept() {
@@ -302,8 +303,12 @@ bool SockBackend::lock(nraster::Canvas* out) {
         }
         const int64_t until = monoMs() + kAllocWaitMs;
         while (mMap[0] == nullptr && mConn >= 0 && monoMs() < until) pump((int)(until - monoMs()));
-        if (mMap[0] == nullptr) return false;
+        if (mMap[0] == nullptr) {
+            mFrameMissed = mConn >= 0;
+            return false;
+        }
     }
+    mFrameMissed = false;
     mLocked = mNext;
     syncBuffer(mFd[mLocked], true);
     *out = nraster::Canvas{static_cast<nraster::Pixel*>(mMap[mLocked]), mBuf.w, mBuf.h, mBuf.stride / 4,
@@ -339,6 +344,13 @@ nrc::DisplayCheck SockBackend::follow(bool) {
         c.g = mGeometry;
         mConnectionsSeen = mConnections;
         mGeometrySeen = mGeometry;
+    }
+    // The buffers a dropped frame waited for are here: the core paints again for a move, and nothing
+    // else would (the menu is drawn once as it opens, then only for a key).
+    if (mFrameMissed && mMap[0] != nullptr) {
+        mFrameMissed = false;
+        c.moved = true;
+        c.g = mGeometry;
     }
     return c;
 }

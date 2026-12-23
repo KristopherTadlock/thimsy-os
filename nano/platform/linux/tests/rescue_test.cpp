@@ -15,10 +15,13 @@
  */
 
 // thimsy-rescue's Linux side (RESCUE, W40-D13a): launch.json and the property readers, LinuxEnv and
-// LinuxActions with fakes, the shared Core run over them with a real heartbeat file, and SockBackend
-// against a fake hook on a real rescue.sock with memfd buffers.
+// LinuxActions with fakes, the shared Core run over them with a real heartbeat file, its keys read
+// through the real input policy from a stand-in for padd's tap, and SockBackend against a fake hook on
+// a real rescue.sock with memfd buffers.
 
+#include <dirent.h>
 #include <fcntl.h>
+#include <linux/input.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -27,6 +30,7 @@
 #include <sys/un.h>
 #include <unistd.h>
 
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -35,6 +39,7 @@
 
 #include <gtest/gtest.h>
 
+#include "InputPolicy.h"
 #include "NanoCpuRaster.h"
 #include "NanoRescueCore.h"
 #include "NanoRescueInput.h"
@@ -61,7 +66,8 @@ struct Fakes {
     std::vector<int> alivePids;
     std::vector<std::string> stage, session, logs;
     std::vector<bool> drops;
-    bool stageUp = true;
+    std::function<void(bool)> onDrop;   // what the main's input does with the lease, when a test runs one
+    bool stageUp = true, sessionUp = true;
     int64_t now = 100000;  // the hold key's clock (Options::nowMs)
 
     Options options(const std::string& hbPath) {
@@ -88,9 +94,12 @@ struct Fakes {
         };
         o.sessionRequest = [this](const std::string& v) {
             session.push_back(v);
-            return true;
+            return sessionUp;
         };
-        o.dropInput = [this](bool on) { drops.push_back(on); };
+        o.dropInput = [this](bool on) {
+            drops.push_back(on);
+            if (onDrop) onDrop(on);
+        };
         o.nowMs = [this] { return now; };
         o.heartbeatPath = hbPath;
         o.log = [this](const std::string& l) { logs.push_back(l); };
@@ -169,6 +178,35 @@ TEST(RescueReaders, SystemStuckIsAnOverlayThatCannotAnswer) {
     hb.gpuOpStartNs = (uint64_t)(now - android::nanostall::kDisplayChangeCapMs - 1) * 1000000ull;
     hb.displayChangeNs = hb.gpuOpStartNs;
     EXPECT_TRUE(systemStuckFrom(hb, true, true, now));
+    // One that ended long before the section began is none of it: the short cap, so a monitor plugged in
+    // once does not slow every later take-over.
+    const int64_t start = now - android::nanostall::kGpuOpMs - 1;
+    hb.gpuOpStartNs = (uint64_t)start * 1000000ull;
+    hb.displayChangeNs = (uint64_t)(start - android::nanostall::kDisplayChangeWindowMs) * 1000000ull;
+    EXPECT_FALSE(systemStuckFrom(hb, true, true, now));
+    hb.displayChangeNs = (uint64_t)(start - android::nanostall::kDisplayChangeWindowMs - 1) * 1000000ull;
+    EXPECT_TRUE(systemStuckFrom(hb, true, true, now));
+}
+
+// What thimsy-rescue runs with on a device where no test's function stands in.
+TEST(RescueReaders, TheDefaultsReadTheRealSystem) {
+    const Options o = withDefaults(Options());
+    EXPECT_TRUE(o.alive((int)getpid()));
+    EXPECT_FALSE(o.alive(1));   // never the game's or the overlay's
+    EXPECT_FALSE(o.alive(0));
+    EXPECT_FALSE(o.alive(-1));
+    const std::string path = tempDir() + "/launch.json";
+    std::string text = "left";
+    EXPECT_FALSE(o.readFile(path, &text));
+    FILE* f = fopen(path.c_str(), "w");
+    ASSERT_NE(f, nullptr);
+    fputs("{\"rom\":\"/a\"}\n", f);
+    fclose(f);
+    EXPECT_TRUE(o.readFile(path, &text));
+    EXPECT_EQ(text, "{\"rom\":\"/a\"}\n");
+    EXPECT_EQ(o.heartbeatPath, nshm::kHeartbeatPath);
+    const int64_t before = MonoClock().nowMs();
+    EXPECT_GE(o.nowMs(), before);   // the hold key's clock is the loop's
 }
 
 // ---- LinuxEnv -----------------------------------------------------------------------------------
@@ -191,6 +229,7 @@ TEST(RescueEnv, ALiveGameIsTheNativeGameInFrontNamedByLaunchJson) {
     EXPECT_TRUE(in.focus.drasticSession);
     EXPECT_EQ(in.nativePid, 777);
     EXPECT_EQ(in.romPath, "/storage/roms/snes/Mario.sfc");
+    EXPECT_EQ(in.gameName, "");   // named by its ROM, not by the emulator's definition
     EXPECT_TRUE(in.appLaunched);
     EXPECT_TRUE(in.fgPublished);
     EXPECT_TRUE(in.screenOn);
@@ -200,6 +239,7 @@ TEST(RescueEnv, ALiveGameIsTheNativeGameInFrontNamedByLaunchJson) {
     const nfocus::Focus focus = nfocus::resolve(in.focus);
     EXPECT_EQ(focus.kind, nfocus::FocusKind::NativeGame);
     EXPECT_TRUE(env.targetAlive(focus, 777));
+    EXPECT_FALSE(env.targetAlive(nfocus::Focus(), 777));   // nothing in front, whatever pid is given
     f.alivePids = {4000};
     EXPECT_FALSE(env.targetAlive(focus, 777));
     nshm::unmap(hb);
@@ -308,6 +348,27 @@ TEST(RescueEnv, ThePublishedHoldIsTimedAndASummonDuringItIsSeen) {
     nshm::unmap(hb);
 }
 
+// A hold first read in the millisecond it began is a hold already: a summon at the next read is its own.
+TEST(RescueEnv, ASummonRightAfterTheHoldBeganIsDuringIt) {
+    const std::string dir = tempDir();
+    Fakes f;
+    const Options o = f.options(dir + "/hb");
+    nshm::OverlayHeartbeat* hb = writeHeartbeat(dir + "/hb", 4000);
+    ASSERT_NE(hb, nullptr);
+    f.alivePids = {4000};
+    LinuxEnv env(o);
+    f.props[kFnHoldKey] = std::to_string(f.now);
+    nrc::Inputs in = env.read();
+    EXPECT_EQ(in.functionHeldMs, 0);
+    EXPECT_FALSE(in.summonDuringHold);
+    f.now += 100;
+    f.props[kShowOverlayKey] = "1";
+    in = env.read();
+    EXPECT_EQ(in.functionHeldMs, 100);
+    EXPECT_TRUE(in.summonDuringHold);
+    nshm::unmap(hb);
+}
+
 // ---- LinuxActions -------------------------------------------------------------------------------
 
 TEST(RescueActions, TheGameIsPausedResumedAndClosedThroughTheStage) {
@@ -332,10 +393,15 @@ TEST(RescueActions, AStageThatCannotBeReachedIsNoAnswerAndTheSessionClosesTheGam
     const Options o = f.options("/nonexistent");
     LinuxActions a(o);
     const nfocus::Focus game;
+    // Not one of the three says it was done.
+    EXPECT_EQ(a.suspend(game, 7), nrc::CallResult::TimedOut);
+    EXPECT_EQ(a.resume(game, 7), nrc::CallResult::TimedOut);
     EXPECT_EQ(a.terminate(game, 7), nrc::CallResult::TimedOut);
     EXPECT_FALSE(f.logs.empty());
     EXPECT_TRUE(a.killDirect(game, 7));
-    EXPECT_EQ(f.session, (std::vector<std::string>{"quit-game"}));
+    f.sessionUp = false;
+    EXPECT_FALSE(a.killDirect(game, 7));
+    EXPECT_EQ(f.session, (std::vector<std::string>{"quit-game", "quit-game"}));
 }
 
 TEST(RescueActions, PowerGoesThroughTheSession) {
@@ -367,17 +433,19 @@ TEST(RescueActions, TheMenuTakesThePadAndMarksItselfActive) {
     EXPECT_EQ(f.props[kRescueActiveKey], "1");
 }
 
-// padd's summon keys stay set in the store: the menu's close clears them, as nano-144's does.
+// padd's summon keys stay set in the store: the menu's close clears both, also where Android keeps
+// show_overlay for an overlay that is Nano's home (false), which Linux has none of.
 TEST(RescueActions, ClosingClearsTheSummonKeys) {
     Fakes f;
     const Options o = f.options("/nonexistent");
     LinuxActions a(o);
     f.props[kQsSummonKey] = "1";
     f.props[kShowOverlayKey] = "1";
-    a.clearSummon(false);   // over Nano's home the overlay stays up
+    a.clearSummon(false);
     EXPECT_EQ(f.props[kQsSummonKey], "0");
-    EXPECT_EQ(f.props[kShowOverlayKey], "1");
+    EXPECT_EQ(f.props[kShowOverlayKey], "0");
     f.props[kQsSummonKey] = "2";
+    f.props[kShowOverlayKey] = "1";
     a.clearSummon(true);
     EXPECT_EQ(f.props[kQsSummonKey], "0");
     EXPECT_EQ(f.props[kShowOverlayKey], "0");
@@ -408,6 +476,36 @@ struct FakeSurface : nrc::Surface {
         *h = 480;
     }
     uint64_t displayChanges() override { return 0; }
+};
+
+// The core over the Linux side with a game (777) and a live overlay (4000).
+struct CoreRig {
+    const std::string dir = tempDir();
+    Fakes f;
+    const Options o = f.options(dir + "/hb");
+    nshm::OverlayHeartbeat* hb = writeHeartbeat(dir + "/hb", 4000);
+    FakeClock clock;
+    FakeSurface surface;
+    LinuxEnv env{o};
+    LinuxActions actions{o};
+    android::nanoraster::BitmapText text;
+    nrc::Core core{clock, surface, env, actions, text, nullptr};
+
+    CoreRig() {
+        f.alivePids = {4000, 777};
+        f.props[kGamePidKey] = "777";
+    }
+    ~CoreRig() {
+        if (hb) nshm::unmap(hb);
+    }
+    CoreRig(const CoreRig&) = delete;
+    CoreRig& operator=(const CoreRig&) = delete;
+    // padd's Quick Menu summon, seen at the next tick.
+    void summon() {
+        f.props[kQsSummonKey] = "1";
+        f.props[kShowOverlayKey] = "1";
+        core.tick();
+    }
 };
 
 }  // namespace
@@ -518,6 +616,101 @@ TEST(RescueCore, ResumeDoesNotOpenTheMenuAgain) {
     nshm::unmap(hb);
 }
 
+namespace {
+
+// Close Game, then Right to Yes and A: what closes the game from the menu's first row.
+void closeTheGame(nrc::Core& core) {
+    using android::nanoconfirm::Key;
+    core.key(Key::A);
+    core.key(Key::Right);
+    core.key(Key::A);
+}
+
+}  // namespace
+
+// Close Game ends the game through the stage and leaves nothing up for the home that starts next: a
+// show_overlay left at 1 keeps it from drawing for about a second and a half.
+TEST(RescueCore, CloseGameEndsTheGameAndLeavesNoSummonForTheHome) {
+    CoreRig r;
+    ASSERT_NE(r.hb, nullptr);
+    r.f.props[kForcedKey] = "1";
+    r.core.tick();
+    r.summon();
+    ASSERT_TRUE(r.core.shown());
+    closeTheGame(r.core);
+    EXPECT_FALSE(r.core.shown());
+    EXPECT_FALSE(r.surface.shown);
+    EXPECT_EQ(r.f.stage, (std::vector<std::string>{"rescue-active 1", "pause rescue", "close now",
+                                                   "rescue-active 0"}));
+    EXPECT_TRUE(r.f.session.empty());
+    EXPECT_EQ(r.f.props[kShowOverlayKey], "0");
+    EXPECT_EQ(r.f.props[kQsSummonKey], "0");
+    EXPECT_EQ(r.f.props[kRescueActiveKey], "0");
+}
+
+// The stage does not answer: the session is asked to close the game. When that cannot be asked either,
+// the game still runs, so the menu stays up with every row, not gone over a game left paused.
+TEST(RescueCore, AGameNobodyCouldCloseLeavesTheMenuUp) {
+    CoreRig r;
+    ASSERT_NE(r.hb, nullptr);
+    r.f.props[kForcedKey] = "1";
+    r.core.tick();
+    r.summon();
+    ASSERT_TRUE(r.core.shown());
+    r.f.stageUp = false;
+    r.f.sessionUp = false;
+    closeTheGame(r.core);
+    EXPECT_TRUE(r.core.shown());
+    EXPECT_EQ(r.f.session, (std::vector<std::string>{"quit-game"}));
+    EXPECT_EQ(r.f.props[kRescueActiveKey], "1");
+    // The session is back: the same row closes the game through it.
+    r.f.sessionUp = true;
+    closeTheGame(r.core);
+    EXPECT_FALSE(r.core.shown());
+    EXPECT_EQ(r.f.session, (std::vector<std::string>{"quit-game", "quit-game"}));
+}
+
+// The overlay died under the game: a summon opens the CPU menu. After its Close the overlay has 5 s to
+// come back, and then the stage is asked for a new one and the pad is given back.
+TEST(RescueCore, ADeadOverlayOpensTheMenuAndIsRestartedAfterTheClose) {
+    CoreRig r;
+    ASSERT_NE(r.hb, nullptr);
+    r.f.alivePids = {777};
+    r.core.tick();
+    EXPECT_FALSE(r.core.shown());
+    r.summon();
+    ASSERT_TRUE(r.core.shown());
+    EXPECT_EQ(r.core.reason(), android::nanostall::Verdict::OverlayDead);
+    closeTheGame(r.core);
+    ASSERT_FALSE(r.core.shown());
+    r.f.alivePids = {};   // the game is gone
+    r.clock.now += nrc::kRecoverMs - 1;
+    r.core.tick();
+    EXPECT_EQ(r.f.stage.back(), "rescue-active 0");
+    r.clock.now += 1;
+    r.core.tick();
+    EXPECT_EQ(r.f.stage.back(), "overlay-reset");
+    EXPECT_EQ(r.f.drops, (std::vector<bool>{true, false}));
+    EXPECT_FALSE(r.core.shown());
+}
+
+// Restart and Power Off, each after its Yes, are the session's requests: the third and the last row.
+TEST(RescueCore, RestartAndPowerOffAreAskedOfTheSessionAfterYes) {
+    using android::nanoconfirm::Key;
+    CoreRig r;
+    ASSERT_NE(r.hb, nullptr);
+    r.f.props[kForcedKey] = "1";
+    r.core.tick();
+    r.summon();
+    ASSERT_TRUE(r.core.shown());
+    for (Key k : {Key::Down, Key::Down, Key::A, Key::A}) r.core.key(k);   // the dialog opens on No
+    EXPECT_TRUE(r.f.session.empty());
+    for (Key k : {Key::A, Key::Right, Key::A}) r.core.key(k);
+    EXPECT_EQ(r.f.session, (std::vector<std::string>{"reboot"}));
+    for (Key k : {Key::Down, Key::A, Key::Right, Key::A}) r.core.key(k);
+    EXPECT_EQ(r.f.session, (std::vector<std::string>{"reboot", "poweroff"}));
+}
+
 // rescue_main's tap is leased only while the menu is up, so its decoder sees nothing between menus.
 // A button or direction still down when a lease ends (Function held while B closes the menu, the
 // hat held right) must not carry into the next menu: TapKeys forgets the tap at each lease start,
@@ -581,6 +774,144 @@ TEST(RescueCore, ANewTapLeaseForgetsWhatTheLastLeftDown) {
     EXPECT_TRUE(is(feed(nri::kEvKey, kFnCode, 0), Key::Function));
     EXPECT_FALSE(core.shown());
     nshm::unmap(hb);
+}
+
+// padd keeps the function button's own key from every menu: a tap of it with a menu up reaches the tap
+// as a Quick Menu summon record, after the summon keys. The CPU menu closes on it, as on Android, and
+// the keys that came with it open nothing.
+TEST(RescueCore, ATapOfTheFunctionButtonClosesTheMenu) {
+    using android::nanoconfirm::Key;
+    using thimsy::padd::kTapSummonRecord;
+    CoreRig r;
+    ASSERT_NE(r.hb, nullptr);
+    r.f.props[kForcedKey] = "1";
+    r.core.tick();
+    r.summon();
+    ASSERT_TRUE(r.core.shown());
+    TapKeys tap([](int) { return false; }, [](int) { return false; });
+    tap.leased(true);
+    const int64_t opened = r.core.openedAtMs();
+    r.clock.now += 300;
+    const int64_t now = r.clock.now;
+    // The other two summons (Applications, the button map) are nothing in this menu, and one from
+    // before it opened is the one that opened it.
+    EXPECT_FALSE(tap.key(kTapSummonRecord, 2, 1, now, now, true, opened).has_value());
+    EXPECT_FALSE(tap.key(kTapSummonRecord, 3, 2, now, now, true, opened).has_value());
+    EXPECT_FALSE(tap.key(kTapSummonRecord, 1, 3, now, opened - 1, true, opened).has_value());
+    r.f.props[kQsSummonKey] = "1";
+    r.f.props[kShowOverlayKey] = "1";
+    const auto key = tap.key(kTapSummonRecord, 1, 4, now, now, r.core.shown(), opened);
+    ASSERT_TRUE(key.has_value());
+    EXPECT_TRUE(*key == Key::Function);
+    r.core.key(*key);
+    EXPECT_FALSE(r.core.shown());
+    EXPECT_EQ(r.f.stage, (std::vector<std::string>{"rescue-active 1", "pause rescue", "resume rescue",
+                                                   "rescue-active 0"}));
+    for (int i = 0; i < 3; i++) {
+        r.clock.now += 100;
+        r.core.tick();
+        EXPECT_FALSE(r.core.shown()) << "tick " << i;
+    }
+    EXPECT_FALSE(tap.key(kTapSummonRecord, 1, 5, now, now, r.core.shown(), opened).has_value());
+}
+
+namespace {
+
+// padd's side of its tap: one client at a time, packets of its 8-byte records.
+struct FakePadd {
+    struct Record {
+        uint16_t type, code;
+        int32_t value;
+    };
+    static_assert(sizeof(Record) == 8, "padd's TapRecord is 8 bytes");
+    int listener = -1, client = -1;
+
+    explicit FakePadd(const std::string& path) {
+        struct sockaddr_un a;
+        memset(&a, 0, sizeof a);
+        a.sun_family = AF_UNIX;
+        strncpy(a.sun_path, path.c_str(), sizeof a.sun_path - 1);
+        listener = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+        if (bind(listener, (struct sockaddr*)&a, sizeof a) != 0 || listen(listener, 4) != 0) {
+            close(listener);
+            listener = -1;
+        }
+    }
+    ~FakePadd() {
+        if (client >= 0) close(client);
+        if (listener >= 0) close(listener);
+    }
+    FakePadd(const FakePadd&) = delete;
+    FakePadd& operator=(const FakePadd&) = delete;
+    // The connection made since the last one; false: none was.
+    bool accept() {
+        if (client >= 0) close(client);
+        client = accept4(listener, nullptr, nullptr, SOCK_CLOEXEC);
+        return client >= 0;
+    }
+    // The next request, "" when none waits.
+    std::string asked() {
+        char t[64];
+        const ssize_t n = recv(client, t, sizeof t, MSG_DONTWAIT);
+        return n > 0 ? std::string(t, (size_t)n) : std::string();
+    }
+    bool send(const std::vector<Record>& batch) {
+        const size_t size = batch.size() * sizeof(Record);
+        return ::send(client, batch.data(), size, MSG_NOSIGNAL) == (ssize_t)size;
+    }
+};
+
+}  // namespace
+
+// The menu opens while padd restarts: the pad stays with the game at that moment, and the loop's next
+// pass with padd back takes it, so the menu is never up without its controls. The keys then come
+// through the policy, a keyboard's Escape and the function button's summon record alike.
+TEST(RescueCore, AMenuOpenedWhilePaddWasAwayTakesThePadOnceItIsBack) {
+    using thimsy::padd::kTapPadRecord;
+    using thimsy::padd::kTapSummonRecord;
+    CoreRig r;
+    ASSERT_NE(r.hb, nullptr);
+    const std::string path = r.dir + "/padd-tap.sock";
+    nanolinux::input::Options tap;
+    tap.tapPath = path;
+    nanolinux::input::LinuxInputPolicy input(tap);
+    r.f.onDrop = [&input](bool on) { input.silenceGamePad(on); };
+    r.f.props[kForcedKey] = "1";
+    TapKeys keys([](int) { return false; }, [](int) { return false; });
+    std::vector<struct input_event> events;
+    MonoClock mono;   // the policy stamps events with the real clock, so the menu opens by it
+    auto pass = [&] { readMenuKeys(input, keys, r.core, mono.nowMs(), &events); };
+
+    r.clock.now = mono.nowMs();
+    r.core.tick();
+    r.summon();
+    ASSERT_TRUE(r.core.shown());
+    pass();
+    EXPECT_FALSE(input.silenced());   // no padd yet
+    FakePadd padd(path);
+    ASSERT_GE(padd.listener, 0);
+    pass();
+    EXPECT_TRUE(input.silenced());
+    ASSERT_TRUE(padd.accept());
+    EXPECT_EQ(padd.asked(), thimsy::padd::kTapLeaseOn);
+    ASSERT_TRUE(padd.send({{kTapPadRecord, 0, 0}, {EV_KEY, KEY_ESC, 1}, {EV_SYN, SYN_REPORT, 0}}));
+    pass();
+    EXPECT_FALSE(r.core.shown());   // Escape is Resume, and the pad goes back
+    EXPECT_EQ(padd.asked(), thimsy::padd::kTapLeaseOff);
+    EXPECT_FALSE(input.silenced());
+
+    // With padd there the next menu has the pad from its open.
+    r.clock.now = mono.nowMs();
+    r.core.tick();
+    r.summon();
+    ASSERT_TRUE(r.core.shown());
+    EXPECT_TRUE(input.silenced());
+    ASSERT_TRUE(padd.accept());
+    EXPECT_EQ(padd.asked(), thimsy::padd::kTapLeaseOn);
+    ASSERT_TRUE(padd.send({{kTapPadRecord, 1, 0}, {kTapSummonRecord, 1, 1}, {EV_SYN, SYN_REPORT, 0}}));
+    pass();
+    EXPECT_FALSE(r.core.shown());
+    EXPECT_FALSE(input.silenced());
 }
 
 // PLAN D5 on Linux (CU-W40-D13-4): the function button held 2 s with no summon opens the CPU menu
@@ -739,6 +1070,33 @@ TEST(RescueWire, TheHooksMessagesParse) {
     EXPECT_EQ(frameMessage(0), "frame 0");
     EXPECT_EQ(geometryOf(Hello{640, 480, 45}).rot, 0);
     EXPECT_EQ(geometryOf(Hello{640, 480, 270}).rot, 270);
+    EXPECT_EQ(geometryOf(Hello{640, 480, 180}).rot, 180);
+    EXPECT_TRUE(parseHello("hello 640 480 180\r\n", &h));
+    EXPECT_EQ(h.rot, 180);
+    EXPECT_TRUE(parseHello("hello 16384 1 0", &h));
+    EXPECT_TRUE(parsePresented("presented 0", &idx));
+    EXPECT_EQ(idx, 0);
+}
+
+// The hook lives in the game's process, so what it says is checked: a turn that is none, a line shorter
+// than its pixels (painting would run past the buffer), a buffer that does not exist.
+TEST(RescueWire, WhatNoHookSaysIsRefused) {
+    for (const char* m : {"hello 640 480 45", "hello 640 480 999", "hello 0 480 0", "hello 640 0 0",
+                          "hello 16385 480 0", "hello 640 480 0 1", "hello 640  480 0", "helloo 640 480 0", "hello",
+                          ""}) {
+        Hello h;
+        EXPECT_FALSE(parseHello(m, &h)) << m;
+    }
+    for (const char* m : {"buffers 640 480 2559", "buffers 0 480 2560", "buffers 640 0 2560",
+                          "buffers 640 480 2560 1", "buffers 640 480 65537"}) {
+        Buffers b;
+        EXPECT_FALSE(parseBuffers(m, &b)) << m;
+    }
+    for (const char* m : {"presented 2", "presented 99", "presented -1", "presented 0 1"}) {
+        int idx = -1;
+        EXPECT_FALSE(parsePresented(m, &idx)) << m;
+        EXPECT_EQ(idx, -1) << m;
+    }
 }
 
 namespace {
@@ -764,6 +1122,13 @@ struct FakeHook {
         char t[128];
         const ssize_t n = recv(fd, t, sizeof t, 0);
         return n > 0 ? std::string(t, (size_t)n) : std::string();
+    }
+    // The other side closed the connection (hear() reads that as "", as it does a silent one).
+    bool closed(int waitMs = 2000) {
+        struct timeval tv = {waitMs / 1000, (waitMs % 1000) * 1000};
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+        char t[128];
+        return recv(fd, t, sizeof t, 0) == 0;
     }
     void sendBuffers(int w, int h) {
         const int stride = w * 4;
@@ -879,7 +1244,7 @@ TEST(RescueSock, TheNextGamesHookReplacesTheLastAndIsShownAtOnceWhileUp) {
     EXPECT_TRUE(d.changed);
     EXPECT_EQ(d.g, (nrc::Geometry{1280, 720, 270}));
     // The first connection was closed.
-    EXPECT_EQ(first.hear(200), "");
+    EXPECT_TRUE(first.closed());
 }
 
 TEST(RescueSock, AHookThatGoesAwayLeavesNothingToPaint) {
@@ -940,6 +1305,120 @@ TEST(RescueSock, ABufferShorterThanItsMessageIsRefused) {
     answer.join();
     EXPECT_EQ(mappingsOf("rescue-short"), 0);
     EXPECT_TRUE(backend.connected());   // the hook stays: the next lock asks again
+}
+
+namespace {
+
+// This process's open descriptors.
+int openFds() {
+    DIR* d = opendir("/proc/self/fd");
+    if (!d) return -1;
+    int n = 0;
+    while (readdir(d)) n++;
+    closedir(d);
+    return n;
+}
+
+}  // namespace
+
+// Buffers of another size than the hook's hello (an answer from before a mode change) are not painted
+// into, and their descriptors are closed; the right ones afterwards are taken.
+TEST(RescueSock, BuffersOfAnotherSizeThanTheHelloAreRefused) {
+    const std::string path = tempDir() + "/rescue.sock";
+    SockBackend backend(path);
+    ASSERT_TRUE(backend.ok());
+    FakeHook hook;
+    ASSERT_TRUE(hook.connect(path));
+    hook.say("hello 320 240 0");
+    backend.pump(500);
+    backend.pump(100);
+    hook.sendBuffers(240, 320);
+    const int before = openFds();
+    ASSERT_GT(before, 0);
+    backend.pump(500);
+    EXPECT_EQ(openFds(), before);
+    EXPECT_EQ(mappingsOf("rescue-buf"), 0);
+    EXPECT_TRUE(backend.connected());
+    for (int& b : hook.buf) {
+        close(b);
+        b = -1;
+    }
+    std::thread answer([&hook] {
+        if (hook.hear() == "alloc") hook.sendBuffers(320, 240);
+    });
+    android::nanoraster::Canvas c;
+    ASSERT_TRUE(backend.lock(&c));
+    answer.join();
+    EXPECT_EQ(c.w, 320);
+    EXPECT_EQ(c.h, 240);
+}
+
+// The game turns its picture on the same connection: the menu is laid out again, but no display came or
+// went, which would give the stall detector its longer cap.
+TEST(RescueSock, ANewSizeOnTheSameConnectionIsAMoveNotADisplayChange) {
+    const std::string path = tempDir() + "/rescue.sock";
+    SockBackend backend(path);
+    ASSERT_TRUE(backend.ok());
+    FakeHook hook;
+    ASSERT_TRUE(hook.connect(path));
+    hook.say("hello 320 240 0");
+    backend.pump(500);
+    backend.pump(100);
+    EXPECT_TRUE(backend.follow(true).changed);
+    hook.say("hello 240 320 90");
+    backend.pump(500);
+    const nrc::DisplayCheck d = backend.follow(true);
+    EXPECT_FALSE(d.changed);
+    EXPECT_TRUE(d.moved);
+    EXPECT_EQ(d.g, (nrc::Geometry{240, 320, 90}));
+}
+
+// A socket file a killed thimsy-rescue left is replaced, and the program takes its own with it, so the
+// hook of the next game finds a server or nothing.
+TEST(RescueSock, TheSocketFileIsReplacedAndRemoved) {
+    const std::string path = tempDir() + "/rescue.sock";
+    FILE* f = fopen(path.c_str(), "w");
+    ASSERT_NE(f, nullptr);
+    fclose(f);
+    {
+        SockBackend backend(path);
+        ASSERT_TRUE(backend.ok());
+        FakeHook hook;
+        EXPECT_TRUE(hook.connect(path));
+    }
+    EXPECT_NE(access(path.c_str(), F_OK), 0);
+    EXPECT_FALSE(SockBackend(tempDir() + "/none/rescue.sock").ok());
+    EXPECT_FALSE(SockBackend("/tmp/" + std::string(200, 'x')).ok());
+}
+
+// The hook answers alloc late (its thread waits behind the stuck game's commit): the menu's one frame is
+// dropped, and the buffers' coming asks the core for another. Without that a hung game stayed on
+// screen with an invisible menu over it until a key was pressed.
+TEST(RescueSock, BuffersThatComeLateAreAMoveSoTheMenuIsPaintedAgain) {
+    const std::string path = tempDir() + "/rescue.sock";
+    SockBackend backend(path);
+    ASSERT_TRUE(backend.ok());
+    FakeHook hook;
+    ASSERT_TRUE(hook.connect(path));
+    hook.say("hello 320 240 90");
+    backend.pump(500);
+    backend.pump(100);
+    EXPECT_TRUE(backend.follow(true).changed);
+    android::nanoraster::Canvas c;
+    EXPECT_FALSE(backend.lock(&c));   // asked, waited for, not there
+    EXPECT_EQ(hook.hear(), "alloc");
+    EXPECT_FALSE(backend.follow(true).moved);   // still nothing to paint into
+    hook.sendBuffers(320, 240);
+    backend.pump(500);
+    const nrc::DisplayCheck d = backend.follow(true);
+    EXPECT_TRUE(d.moved);
+    EXPECT_FALSE(d.changed);   // no display came or went: the stall detector gets no pause
+    EXPECT_EQ(d.g, (nrc::Geometry{320, 240, 90}));
+    EXPECT_FALSE(backend.follow(true).moved);   // once
+    ASSERT_TRUE(backend.lock(&c));
+    backend.post();
+    EXPECT_EQ(hook.hear(), "frame 0");   // the first line since alloc: it was asked for once
+    EXPECT_FALSE(backend.follow(true).moved);
 }
 
 // The second buffer refused after the first was mapped: the first is unmapped again (its length is

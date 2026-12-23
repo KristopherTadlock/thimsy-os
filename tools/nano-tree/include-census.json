@@ -4639,6 +4639,7 @@
   "platform/linux/rescue/RescueLinux.h": {
    "includes": [
     "libthimsy:thimsy/padd_protocol.h",
+    "nano:NanoGpuStall.h",
     "nano:NanoRescueCore.h",
     "nano:NanoRescueInput.h",
     "nano:NanoRescueShm.h"
@@ -5026,6 +5027,7 @@
   "platform/linux/tests/rescue_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
+    "missing:InputPolicy.h",
     "missing:rescue/RescueLinux.h",
     "missing:rescue/RescueSocket.h",
     "nano:NanoCpuRaster.h",

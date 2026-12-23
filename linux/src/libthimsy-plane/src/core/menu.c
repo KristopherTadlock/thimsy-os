@@ -453,7 +453,12 @@ void tp_menu_rescue_frame(tp_menu* m, int idx) {
     slot = TP_MENU_RESCUE_FIRST + idx;
     if (m->buf[slot] == TP_BUF_HELD) {
         /* Painted in the buffer on screen (the rescue paints its two in turn and did not wait):
-         * the plane scans it out as it is. */
+         * the plane scans it out as it is. The other buffer, still waiting for its commit, is the
+         * older frame: put out now, it would show the cursor a key behind. */
+        if (m->plane == slot && is_rescue_slot(m->ready)) {
+            release(m, m->ready);
+            m->ready = -1;
+        }
         if (m->plane == slot && !m->inflight) ev(m, TP_EV_PRESENTED, idx);
         return;
     }
