@@ -45,8 +45,9 @@ PathMap raDirKeys(const std::string& loc);
 PathMap raMoveKeys(const std::string& from, const std::string& to);
 // Old path prefix -> new, longest first.
 PathMap raPrefixMap(const std::string& from, const std::string& to);
-// Rewrites a config or shader preset in place: every quoted path under an old prefix moves to the new
-// one, and (forceKeys) the folder settings are set. A path matches in any of Android's spellings of
+// Rewrites a config or shader preset in place: every setting's path under an old prefix moves to the new
+// one, and (forceKeys) the folder settings are set. Lines are taken as RetroArch reads them, a hand-edited
+// one (indented, without quotes) too; comments stay as they are. A path matches in any of Android's spellings of
 // the same storage folder (/sdcard, /storage/self/primary, /data/media/0, /mnt/media_rw/<vol>), in
 // any letter case (storage is case-insensitive), and is written in the /storage form apps use.
 // The file keeps its owner, group and mode. 0 (also when nothing changed), or the errno: ENOENT for
