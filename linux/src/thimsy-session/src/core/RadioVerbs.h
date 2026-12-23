@@ -5,6 +5,8 @@
 // nonroot_nano_plan.md "New session verbs"; DECISIONS.md CU-W40-D14-7, CU-NET-WIFI-10):
 //
 //   wifi:on | wifi:off           D30net start | stop (wpa_supplicant, wpa_cli and udhcpc)
+//   wifi:follow                  D30net follow: what runs in line with the wlan interfaces there now
+//                                (the Wlan module's own, when one came or went)
 //   wifi:apply:<iface>:<id>      wpa-action <iface> APPLY <id>: a saved network's settings now
 //   bt:on | bt:off               D35bluetooth start | stop (D-Bus, bluetoothd, the pairing agent)
 //
@@ -31,7 +33,7 @@ constexpr int kBtNoneStatus = 3;
 constexpr int kScriptMs = 30000;
 
 struct Job {
-    enum class Kind { WifiOn, WifiOff, WifiApply, BtOn, BtOff };
+    enum class Kind { WifiOn, WifiOff, WifiFollow, WifiApply, BtOn, BtOff };
     Kind kind = Kind::WifiOn;
     std::string iface;   // WifiApply
     std::string id;      // WifiApply: the network's id_str, its SSID in lower-case hex

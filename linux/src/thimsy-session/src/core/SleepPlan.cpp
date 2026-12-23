@@ -108,7 +108,7 @@ SleepPlan planSleep(const SleepContext& ctx) {
         s.signal = SIGCONT;
         add(&wake, kWakeGame, s);
     }
-    if (ctx.wifiRunning) add(&wake, kWakeWifi, Step(StepKind::Script, "D30net", "start"));
+    if (ctx.wifiRunning) add(&wake, kWakeWifi, Step(StepKind::Script, "D30net", "follow"));
     add(&wake, kWakePowerState, prop("sys.thimsy.power.state", "awake"));
 
     SleepPlan p;

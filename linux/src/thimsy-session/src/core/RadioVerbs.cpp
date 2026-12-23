@@ -32,6 +32,8 @@ bool parse(const std::string& prefix, const std::string& arg, Job* job, std::str
             j.kind = Job::Kind::WifiOn;
         } else if (arg == "off") {
             j.kind = Job::Kind::WifiOff;
+        } else if (arg == "follow") {
+            j.kind = Job::Kind::WifiFollow;
         } else if (arg.compare(0, 6, "apply:") == 0) {
             const std::string rest = arg.substr(6);
             const size_t colon = rest.find(':');
@@ -75,6 +77,7 @@ std::vector<std::string> argvFor(const Job& job, const std::string& root) {
     switch (job.kind) {
         case Job::Kind::WifiOn: return {"/bin/sh", root + kNetScript, "start"};
         case Job::Kind::WifiOff: return {"/bin/sh", root + kNetScript, "stop"};
+        case Job::Kind::WifiFollow: return {"/bin/sh", root + kNetScript, "follow"};
         case Job::Kind::WifiApply: return {"/bin/sh", root + kWpaAction, job.iface, "APPLY", job.id};
         case Job::Kind::BtOn: return {"/bin/sh", root + kBtScript, "start"};
         case Job::Kind::BtOff: return {"/bin/sh", root + kBtScript, "stop"};
@@ -94,6 +97,7 @@ std::string describe(const Job& job) {
     switch (job.kind) {
         case Job::Kind::WifiOn: return "wifi:on";
         case Job::Kind::WifiOff: return "wifi:off";
+        case Job::Kind::WifiFollow: return "wifi:follow";
         case Job::Kind::WifiApply: return "wifi:apply:" + job.iface + ":" + job.id;
         case Job::Kind::BtOn: return "bt:on";
         case Job::Kind::BtOff: return "bt:off";

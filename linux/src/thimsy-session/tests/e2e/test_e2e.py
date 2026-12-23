@@ -705,7 +705,7 @@ class BootDrivesKeysAndRequests(SessionCase):
             stop = log.rindex("sleep: signal group %d STOP" % game.pid)
             self.assertLess(stop, log.rindex("sleep: suspend /sys/power/state mem"))
             self.assertIn("D30net stop", self.commands())
-            self.assertIn("D30net start", self.commands())
+            self.assertIn("D30net follow", self.commands())
             self.assertIsNone(game.poll())
             with open("/proc/%d/stat" % game.pid) as f:
                 self.assertNotEqual(f.read().split(") ")[1][0], "T")  # running, not stopped
