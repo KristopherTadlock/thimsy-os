@@ -91,11 +91,22 @@ STEPS = ("boot", "expect", "expect_prop", "expect_persist", "expect_file", "expe
          "expect_no_event", "expect_shader", "expect_order", "expect_no_launch",
          "press", "events", "feed", "frames", "barrier", "capture", "wait_ms", "set_prop", "write_file", "child_exit", "quit")
 MODIFIERS = ("within_ms", "hold_ms", "device", "note")
+# The steps each modifier means something for ("note" goes with any).
+MODIFIER_STEPS = {
+    "within_ms": ("expect", "expect_prop", "expect_persist", "expect_file", "expect_launch", "expect_shader",
+                  "expect_order", "frames", "child_exit", "quit"),
+    "hold_ms": ("press",),
+    "device": ("press", "events"),
+}
 BOOT_FIELDS = ("props", "devices", "display", "shell", "barrier", "files", "record_props", "volumes",
                "emulators", "caps", "http", "overlay", "quick_resume", "settings",
                "touch_viz_nano_draws", "shader_bundles")
 # The jail's read-only folders: the image's files are mounted over anything written there before.
 IMAGE_ROOTS = ("/system/", "/usr/", "/etc/", "/opt/nano/", "/proc/", "/dev/")
+# The runner's own files in the jail: the event log and host config, and the property store (props, set_prop).
+RUNNER_FILES = (HEADLESS_DIR + "/", RUN_DIR + "/", PERSIST_FILE)
+# A property's name, which is a file's name in the store too.
+PROP_KEY = re.compile(r"[A-Za-z0-9_@:-][A-Za-z0-9_.@:-]*\Z")
 # boot.quick_resume: whose answers the fake boot gives for Quick Resume at boot (FakeBoot.h, parity-07):
 # "firmware" (the default: a preview, always allowed, always ready) or "linux" (no preview, allowed
 # only with persist.thimsy.qr.closed=graceful, ready at once), so a scenario runs the Linux branch of
@@ -237,13 +248,74 @@ def _is_int(x: Any) -> bool:
     return isinstance(x, int) and not isinstance(x, bool)
 
 
+def _is_text(x: Any) -> bool:
+    return isinstance(x, str)
+
+
+def _is_name(x: Any) -> bool:
+    return isinstance(x, str) and x != ""
+
+
+def _is_bool(x: Any) -> bool:
+    return isinstance(x, bool)
+
+
+def _whole(low: int, high: int) -> Callable[[Any], bool]:
+    return lambda x: _is_int(x) and low <= x <= high
+
+
+_INT32 = _whole(-2 ** 31, 2 ** 31 - 1)
+# The members of boot's objects and what each may be, as HostConfig.cpp takes them. A device's keys and
+# an axis's code are looked up by name besides.
+DEVICE_MEMBERS = {"node": lambda x: isinstance(x, str) and re.match(r"event[0-9]+\Z", x) is not None, "name": _is_text,
+                  "bus": _whole(0, 0xFFFF), "vendor": _whole(0, 0xFFFF), "product": _whole(0, 0xFFFF),
+                  "version": _whole(0, 0xFFFF), "keys": lambda x: isinstance(x, list),
+                  "abs": lambda x: isinstance(x, list),
+                  "props": lambda x: isinstance(x, list) and all(_whole(0, 31)(p) for p in x)}
+AXIS_MEMBERS = {"code": lambda x: True, "value": _INT32, "min": _INT32, "max": _INT32, "fuzz": _INT32, "flat": _INT32,
+                "resolution": _INT32}
+RULE_MEMBERS = {"match": _is_name, "exact": _is_bool, "status": _whole(0, 255), "stdout": _is_text}
+DISPLAY_MEMBERS = {"width": _whole(1, 16384), "height": _whole(1, 16384), "refresh_hz": _whole(1, 1000),
+                   "count": _whole(1, 4), "rotation": lambda x: _is_int(x) and x in (0, 90, 180, 270), "pace": _is_bool}
+VOLUME_MEMBERS = {"id": _is_name, "path": _is_text, "kind": _is_text, "state": _is_text, "boot_disk": _is_bool,
+                  "read_only": _is_bool}
+DEFAULT_MEMBERS = {"system": _is_name, "core": _is_text, "package": _is_text, "intent": _is_text}
+
+
+def _check_list(items: Any, members: Dict[str, Callable[[Any], bool]], needed: str, where: str, what: str) -> None:
+    """A list of objects with these members, NEEDED in each. A member that is not one of them is a
+    typing mistake: the host config would leave it out and a different test would run."""
+    if not isinstance(items, list):
+        raise ScenarioError("%s: %s is a list" % (where, what))
+    for item in items:
+        _check_object(item, members, where, "one of " + what)
+        if needed not in item:
+            raise ScenarioError("%s: each of %s has a \"%s\"" % (where, what, needed))
+
+
+def _check_object(o: Any, members: Dict[str, Callable[[Any], bool]], where: str, what: str) -> None:
+    if not isinstance(o, dict) or set(o) - set(members):
+        raise ScenarioError("%s: %s takes %s" % (where, what, ", ".join(members)))
+    for k, x in o.items():
+        if not members[k](x):
+            raise ScenarioError("%s: %s: %s cannot be %s" % (where, what, k, json.dumps(x)))
+
+
+def _check_props(props: Any, where: str, what: str) -> None:
+    if not isinstance(props, dict) or not all(PROP_KEY.match(k) and isinstance(x, str) for k, x in props.items()):
+        raise ScenarioError("%s: %s maps property names to string values" % (where, what))
+
+
 def _check_prop_cond(c: Any, where: str) -> None:
-    if not isinstance(c, dict) or not isinstance(c.get("key"), str):
+    if not isinstance(c, dict) or not isinstance(c.get("key"), str) or not PROP_KEY.match(c["key"]):
         raise ScenarioError("%s: needs {\"key\": ..., and one of equals, contains, endswith, nonempty}" % where)
     ops = [k for k in ("equals", "contains", "endswith", "nonempty") if k in c]
     extra = set(c) - {"key", "equals", "contains", "endswith", "nonempty"}
     if len(ops) != 1 or extra:
         raise ScenarioError("%s: exactly one of equals, contains, endswith, nonempty" % where)
+    # A number equals no property's text, and every text contains "": neither checks anything.
+    if not {"equals": _is_text, "contains": _is_name, "endswith": _is_name, "nonempty": _is_bool}[ops[0]](c[ops[0]]):
+        raise ScenarioError("%s: %s cannot be %s" % (where, ops[0], json.dumps(c[ops[0]])))
 
 
 def match_value(value: str, cond: Dict[str, Any]) -> bool:
@@ -257,8 +329,18 @@ def match_value(value: str, cond: Dict[str, Any]) -> bool:
 
 
 def event_matches(e: Dict[str, Any], want: Dict[str, Any]) -> bool:
-    """An event matches when each of the wanted fields equals the event's."""
-    return all(e.get(k) == x for k, x in want.items())
+    """An event matches when each of the wanted fields equals the event's (true is not 1 here, as it is
+    in Python)."""
+    return all(e.get(k) == x and isinstance(e.get(k), bool) == isinstance(x, bool) for k, x in want.items())
+
+
+def _no_member_twice(pairs: List[Tuple[str, Any]]) -> Dict[str, Any]:
+    """json.loads would keep the last of two members with one name: the other check would never run."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        names = [k for k, _ in pairs]
+        raise ScenarioError("named twice in one object: %s" % ", ".join(sorted({k for k in names if names.count(k) > 1})))
+    return out
 
 
 def parse(text: str, name: str = "scenario") -> List[Dict[str, Any]]:
@@ -270,7 +352,9 @@ def parse(text: str, name: str = "scenario") -> List[Dict[str, Any]]:
             continue
         where = "%s:%d" % (name, n)
         try:
-            step = json.loads(line)
+            step = json.loads(line, object_pairs_hook=_no_member_twice)
+        except ScenarioError as e:
+            raise ScenarioError("%s: %s" % (where, e))
         except ValueError as e:
             raise ScenarioError("%s: not JSON: %s" % (where, e))
         if not isinstance(step, dict):
@@ -281,7 +365,7 @@ def parse(text: str, name: str = "scenario") -> List[Dict[str, Any]]:
             raise ScenarioError("%s: one step per line (got %s; unknown %s)" % (where, kinds, unknown))
         kind = kinds[0]
         try:
-            _validate(kind, step, where, first=not steps)
+            _validate(kind, step, where, first=not steps, boot=steps[0]["boot"] if steps else {})
         except ScenarioError as e:
             if not str(e).startswith(where + ":"):
                 raise ScenarioError("%s: %s" % (where, e))
@@ -303,52 +387,68 @@ def _check_event_match(v: Any, where: str, what: str) -> None:
         raise ScenarioError("%s: %s needs \"ev\" and scalar field values" % (where, what))
 
 
-def _validate(kind: str, step: Dict[str, Any], where: str, first: bool) -> None:
+def _validate(kind: str, step: Dict[str, Any], where: str, first: bool, boot: Dict[str, Any]) -> None:
     v = step[kind]
     if first != (kind == "boot"):
         raise ScenarioError("%s: the first step, and only it, is \"boot\"" % where)
+    for m, kinds in MODIFIER_STEPS.items():
+        if m in step and kind not in kinds:
+            raise ScenarioError("%s: %s goes with %s, not %s" % (where, m, ", ".join(kinds), kind))
     if "within_ms" in step and (not _is_int(step["within_ms"]) or step["within_ms"] <= 0):
         raise ScenarioError("%s: within_ms is a positive integer" % where)
     if kind == "boot":
         if not isinstance(v, dict) or set(v) - set(BOOT_FIELDS):
             raise ScenarioError("%s: boot takes %s" % (where, ", ".join(BOOT_FIELDS)))
-        props = v.get("props", {})
-        if not isinstance(props, dict) or not all(isinstance(k, str) and isinstance(x, str) for k, x in props.items()):
-            raise ScenarioError("%s: boot.props maps keys to string values" % where)
-        for d in v.get("devices", [DEFAULT_PAD]):
-            if not isinstance(d, dict) or not isinstance(d.get("node"), str) or "/" in d["node"]:
-                raise ScenarioError("%s: each device has a \"node\" (eventN)" % where)
+        _check_props(v.get("props", {}), where, "boot.props")
+        devices = v.get("devices", [DEFAULT_PAD])
+        _check_list(devices, DEVICE_MEMBERS, "node", where, "boot.devices")
+        if len({d["node"] for d in devices}) != len(devices):
+            raise ScenarioError("%s: boot.devices names a node twice" % where)
+        for d in devices:
             for k in d.get("keys", []):
                 key_code(k)
+            _check_list(d.get("abs", []), AXIS_MEMBERS, "code", where, "a device's abs")
             for a in d.get("abs", []):
-                abs_code(a.get("code") if isinstance(a, dict) else None)
+                abs_code(a["code"])
+        if not isinstance(v.get("barrier", False), bool):
+            raise ScenarioError("%s: boot.barrier is true or false" % where)
+        _check_object(v.get("display", {}), DISPLAY_MEMBERS, where, "boot.display")
+        record = v.get("record_props", [])
+        if not isinstance(record, list) or not all(isinstance(x, str) for x in record):
+            raise ScenarioError("%s: boot.record_props lists key prefixes" % where)
         shell = v.get("shell", {})
         if not isinstance(shell, dict) or set(shell) - {"rules", "unexpected", "default_status"} or \
                 shell.get("unexpected", "fail") not in ("fail", "allow"):
             raise ScenarioError("%s: boot.shell takes rules, default_status and unexpected (fail|allow)" % where)
-        for r in shell.get("rules", []):
-            if not isinstance(r, dict) or not isinstance(r.get("match"), str):
-                raise ScenarioError("%s: each shell rule has a \"match\"" % where)
+        if not _whole(0, 255)(shell.get("default_status", 127)):
+            raise ScenarioError("%s: boot.shell.default_status is 0 to 255" % where)
+        _check_list(shell.get("rules", []), RULE_MEMBERS, "match", where, "boot.shell.rules")
         files = v.get("files", {})
-        if not isinstance(files, dict) or not all(k.startswith("/") and isinstance(x, str) for k, x in files.items()):
-            raise ScenarioError("%s: boot.files maps absolute jail paths to their text" % where)
+        if not isinstance(files, dict) or not all(_jail_path(k) and isinstance(x, str) for k, x in files.items()):
+            raise ScenarioError("%s: boot.files maps absolute jail paths (no \"..\") to their text" % where)
+        own = [k for k in files if k.startswith(RUNNER_FILES)]
+        if own:
+            raise ScenarioError("%s: these files are the runner's own (properties go in props): %s" % (
+                where, ", ".join(own)))
         hidden = [k for k in files if k.startswith(IMAGE_ROOTS) and not k.startswith(SYSTEM_ETC)]
         if hidden:
             raise ScenarioError("%s: boot.files cannot add these, which the image is mounted "
                                 "over (only /system/etc may be added to): %s" % (where, ", ".join(hidden)))
         vols = v.get("volumes", [])
-        if not isinstance(vols, list) or not all(isinstance(x, dict) and isinstance(x.get("id"), str) and x["id"]
-                                                 for x in vols):
-            raise ScenarioError("%s: boot.volumes lists drives, each with an \"id\" (FakeVolumes.h)" % where)
+        _check_list(vols, VOLUME_MEMBERS, "id", where, "boot.volumes")   # FakeVolumes.h
+        if len({x["id"] for x in vols}) != len(vols):
+            raise ScenarioError("%s: boot.volumes names a drive twice" % where)
         emus = v.get("emulators", {})
         if not isinstance(emus, dict) or \
                 set(emus) - {"cores", "apps", "defaults", "catalog_app_ready", "auto_add_image_default"} or \
-                not all(isinstance(emus.get(k, []), list) for k in ("cores", "apps", "defaults")) or \
+                not all(isinstance(emus.get(k, []), list) and all(_is_name(x) for x in emus.get(k, []))
+                        for k in ("cores", "apps")) or \
                 not all(isinstance(emus.get(k, False), bool)
                         for k in ("catalog_app_ready", "auto_add_image_default")):
             raise ScenarioError("%s: boot.emulators takes the lists cores, apps and defaults and the "
                                 "booleans catalog_app_ready and auto_add_image_default (FakeEmulators.h)"
                                 % where)
+        _check_list(emus.get("defaults", []), DEFAULT_MEMBERS, "system", where, "boot.emulators.defaults")
         caps = v.get("caps", {})
         if caps == "linux":
             caps = LINUX_CAPS
@@ -364,11 +464,6 @@ def _validate(kind: str, step: Dict[str, Any], where: str, first: bool) -> None:
             raise ScenarioError("%s: boot.touch_viz_nano_draws is true or false" % where)
         _check_settings(v.get("settings", {}), where)
         _check_shader_bundles(v.get("shader_bundles", []), files, where)
-        for d in v.get("devices", []):
-            props = d.get("props", []) if isinstance(d, dict) else []
-            if not isinstance(props, list) or not all(isinstance(x, int) and not isinstance(x, bool) and
-                                                      0 <= x < 32 for x in props):
-                raise ScenarioError("%s: a device's props are INPUT_PROP_* numbers" % where)
     elif kind == "expect":
         if not isinstance(v, dict) or not v or set(v) - set(EXPECT_FIELDS):
             raise ScenarioError("%s: expect takes %s" % (where, ", ".join(EXPECT_FIELDS)))
@@ -379,26 +474,35 @@ def _validate(kind: str, step: Dict[str, Any], where: str, first: bool) -> None:
                 _check_event_match(v[k], where, "expect.%s" % k)
         if "after" in v and "event" not in v:
             raise ScenarioError("%s: expect.after goes with expect.event" % where)
+        if not _whole(1, 2 ** 31)(v.get("present_count_at_least", 1)):
+            raise ScenarioError("%s: present_count_at_least is a positive integer" % where)
+        if not isinstance(v.get("exited", False), bool):
+            raise ScenarioError("%s: exited is true or false" % where)
     elif kind in ("expect_prop", "expect_persist"):
         _check_prop_cond(v, where)
         if kind == "expect_persist" and not v["key"].startswith("persist."):
             raise ScenarioError("%s: expect_persist is for persist.* keys" % where)
     elif kind == "expect_shader":
         if not isinstance(v, dict) or not v or set(v) - set(SHADER_FIELDS) or \
-                ("params" in v and (not isinstance(v["params"], dict) or
+                not isinstance(v.get("enabled", True), bool) or not _is_name(v.get("type", "off")) or \
+                v.get("orientation", "auto") not in ("auto", "vertical", "horizontal") or \
+                ("params" in v and (not isinstance(v["params"], dict) or not v["params"] or
                                     not all(isinstance(x, (int, float)) and not isinstance(x, bool)
                                             for x in v["params"].values()))):
             raise ScenarioError("%s: expect_shader takes %s (params: {key suffix: number})" % (where, ", ".join(SHADER_FIELDS)))
     elif kind == "expect_file":
-        if not isinstance(v, dict) or not str(v.get("path", "")).startswith("/") or \
-                set(v) - {"path", "contains", "equals", "exists"}:
-            raise ScenarioError("%s: expect_file takes path and contains, equals or exists" % where)
+        ops = {"contains": _is_name, "equals": _is_text, "exists": _is_bool}
+        if not isinstance(v, dict) or not _jail_path(v.get("path")) or len(v) != 2 or \
+                not all(k in ops and ops[k](x) for k, x in v.items() if k != "path"):
+            raise ScenarioError("%s: expect_file takes an absolute jail path (no \"..\") and one of contains "
+                                "(text), equals (text) and exists (true or false)" % where)
     elif kind == "expect_launch":
         if not isinstance(v, dict) or not v or set(v) - {"kind", "core", "rom_endswith", "package"} or \
-                v.get("kind", "Core") not in ("Core", "Package"):
-            raise ScenarioError("%s: expect_launch takes kind (Core|Package), core, rom_endswith, package" % where)
+                v.get("kind", "Core") not in ("Core", "Package") or not all(_is_name(x) for x in v.values()):
+            raise ScenarioError("%s: expect_launch takes kind (Core|Package) and the texts core, rom_endswith and "
+                                "package" % where)
     elif kind == "expect_no_shell":
-        if not isinstance(v, list) or not all(isinstance(x, str) and x for x in v):
+        if not isinstance(v, list) or not v or not all(_is_name(x) for x in v):
             raise ScenarioError("%s: expect_no_shell lists command prefixes" % where)
     elif kind == "expect_order":
         if not isinstance(v, list) or len(v) < 2:
@@ -414,10 +518,10 @@ def _validate(kind: str, step: Dict[str, Any], where: str, first: bool) -> None:
         key_code(v)
         if "hold_ms" in step and (not _is_int(step["hold_ms"]) or step["hold_ms"] < 0):
             raise ScenarioError("%s: hold_ms is a non-negative integer" % where)
+        _check_device(step, boot, where)
     elif kind == "events":
         event_items(v)
-        if "device" in step and not isinstance(step["device"], str):
-            raise ScenarioError("%s: device names a node (eventN)" % where)
+        _check_device(step, boot, where)
     elif kind == "feed":
         if not isinstance(v, list) or not v:
             raise ScenarioError("%s: feed lists events" % where)
@@ -430,23 +534,32 @@ def _validate(kind: str, step: Dict[str, Any], where: str, first: bool) -> None:
         if not isinstance(v, bool):
             raise ScenarioError("%s: barrier is true or false" % where)
     elif kind == "capture":
-        if not isinstance(v, str) or not v or "/" in v or v.startswith("."):
-            raise ScenarioError("%s: capture names a file (no folders)" % where)
+        if not isinstance(v, str) or not re.match(r"[A-Za-z0-9_-]+\.ppm\Z", v):
+            raise ScenarioError("%s: capture names a .ppm file (no folders)" % where)
     elif kind == "set_prop":
-        if not isinstance(v, dict) or not all(isinstance(k, str) and isinstance(x, str) for k, x in v.items()):
-            raise ScenarioError("%s: set_prop maps keys to string values" % where)
+        _check_props(v, where, "set_prop")
     elif kind == "write_file":
         if not isinstance(v, dict) or set(v) != {"path", "text"} or not isinstance(v["text"], str) or \
-                not str(v["path"]).startswith("/") or str(v["path"]).startswith(IMAGE_ROOTS):
-            raise ScenarioError("%s: write_file takes an absolute jail path outside the image and its text" % where)
+                not _jail_path(v["path"]) or v["path"].startswith(IMAGE_ROOTS + RUNNER_FILES):
+            raise ScenarioError("%s: write_file takes an absolute jail path (no \"..\"), not the image's nor the "
+                                "runner's, and its text" % where)
     elif kind == "child_exit":
         if not isinstance(v, dict) or set(v) - {"status", "after_ms"}:
             raise ScenarioError("%s: child_exit takes status and after_ms" % where)
+        if not _whole(0, 0)(v.get("status", 0)):   # Nano is not told the game's status: any other would test nothing
+            raise ScenarioError("%s: child_exit's status can only be 0" % where)
         if not _is_int(v.get("after_ms", 0)) or v.get("after_ms", 0) < 0:
             raise ScenarioError("%s: child_exit's after_ms is a non-negative integer" % where)
     elif kind == "quit":
         if v not in (True, {}):
             raise ScenarioError("%s: quit is true" % where)
+
+
+def _check_device(step: Dict[str, Any], boot: Dict[str, Any], where: str) -> None:
+    """The node a press or events step writes to is one of boot's."""
+    nodes = [d["node"] for d in boot.get("devices", [DEFAULT_PAD])]
+    if not nodes or step.get("device", nodes[0]) not in nodes:
+        raise ScenarioError("%s: no such device among boot.devices (%s)" % (where, ", ".join(nodes) or "none"))
 
 
 def _check_feed_item(item: Any, where: str) -> None:
@@ -503,6 +616,12 @@ def _relative_path(p: Any) -> bool:
     if not isinstance(p, str) or not p or p.startswith("/") or "\\" in p:
         return False
     return all(part not in ("", ".", "..") for part in p.split("/"))
+
+
+def _jail_path(p: Any) -> bool:
+    """An absolute path in the jail, written out plainly: a ".." would leave the jail's folder on this
+    machine, and it or a "//" would pass the refusals that go by a path's start."""
+    return isinstance(p, str) and p.startswith("/") and _relative_path(p[1:])
 
 
 def _check_http(http: Any, where: str) -> None:

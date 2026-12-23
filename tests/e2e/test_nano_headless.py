@@ -18,6 +18,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import shutil
 import stat
 import struct
@@ -106,7 +107,6 @@ class GlstubGen(util.TestCase):
 
     def test_glue_names_are_not_generated(self):
         """Every function glue.c defines is one gen.py would otherwise stub (the regex matches it)."""
-        import re
         with open(os.path.join(NANO, "test", "host", "glstub", "glue.c"), "r", encoding="utf-8") as f:
             glue = f.read()
         defined = set(re.findall(r"^[A-Za-z][\w \*]*?\b((?:gl|egl)[A-Z]\w*)\(", glue, re.M))
@@ -273,10 +273,118 @@ class ScenarioFormat(util.TestCase):
             '"params": ["CURV|0.5"]}]}}' % ("a" * 32),
             '{"boot": {"files": {"/p.slangp": ""}, "shader_bundles": [{"preset": "/p.slangp", "key": "%s", '
             '"passes": []}]}}' % ("a" * 32),
+            # What the host config would drop, take for true or run without, and checks that check nothing
+            '{"boot": {"barrier": "false"}}',
+            '{"boot": {"display": {"widht": 640}}}',
+            '{"boot": {"display": {"rotation": 45}}}',
+            '{"boot": {"record_props": "sys."}}',
+            '{"boot": {"devices": [{"node": "event0", "keyz": ["A"]}]}}',
+            '{"boot": {"devices": [{"node": "event0"}, {"node": "event0"}]}}',
+            '{"boot": {"devices": [{"node": "event0", "vendor": "045e"}]}}',
+            '{"boot": {"devices": [{"node": "event0", "abs": [{"code": "X", "mim": 0}]}]}}',
+            '{"boot": {"devices": [{"node": "event0", "abs": [{"min": 0}]}]}}',
+            '{"boot": {"shell": {"rules": [{"match": "am ", "exact": "false"}]}}}',
+            '{"boot": {"shell": {"rules": [{"match": "am ", "stauts": 1}]}}}',
+            '{"boot": {"shell": {"rules": [{"match": ""}]}}}',      # begins every command
+            '{"boot": {"shell": {"default_status": "0"}}}',
+            '{"boot": {"volumes": [{"id": "9602-C755"}, {"id": "9602-C755"}]}}',
+            '{"boot": {"emulators": {"defaults": [{"sytem": "snes"}]}}}',
+            '{"boot": {}}\n{"expect": {"present_count_at_least": "3"}}',
+            '{"boot": {}}\n{"expect": {"present_count_at_least": 0}}',
+            '{"boot": {}}\n{"expect": {"exited": "false"}}',
+            '{"boot": {}}\n{"expect_prop": {"key": "sys.x", "equals": 3}}',
+            '{"boot": {}}\n{"expect_prop": {"key": "sys.x", "contains": ""}}',
+            '{"boot": {}}\n{"expect_prop": {"key": "sys.x", "nonempty": "false"}}',
+            '{"boot": {}}\n{"expect_file": {"path": "/sdcard/a"}}',
+            '{"boot": {}}\n{"expect_file": {"path": "/sdcard/a", "equals": "a", "contains": "a"}}',
+            '{"boot": {}}\n{"expect_file": {"path": "/sdcard/a", "exists": "no"}}',
+            '{"boot": {}}\n{"expect_shader": {"enabled": "false"}}',
+            '{"boot": {}}\n{"expect_shader": {"params": {}}}',
+            '{"boot": {}}\n{"expect_shader": {"orientation": "upright"}}',
+            '{"boot": {}}\n{"expect_launch": {"kind": "Core", "rom_endswith": ""}}',
+            '{"boot": {}}\n{"expect_no_shell": []}',
+            '{"boot": {}}\n{"child_exit": {"status": 1}}',           # nothing would come of it
+            '{"boot": {}}\n{"capture": "events.jsonl"}',
+            '{"boot": {}}\n{"press": "A", "within_ms": 100}',       # modifiers of other steps
+            '{"boot": {}}\n{"expect": {"exited": false}, "hold_ms": 100}',
+            '{"boot": {}}\n{"wait_ms": 100, "device": "event0"}',
+            '{"boot": {}}\n{"press": "A", "device": "event1"}',     # no such device
+            '{"boot": {"devices": []}}\n{"press": "A"}',
+            '{"boot": {}}\n{"expect_no_event": {"ev": "pause"}, "expect_no_event": {"ev": "input"}}',
+            '{"boot": {}}\n{"expect": {"none": {"ev": "pause"}, "none": {"ev": "input"}}}',
+            # Out of the jail, past the image's folders, or over the runner's own files
+            '{"boot": {"files": {"/storage/../../x": "x"}}}',
+            '{"boot": {"files": {"/storage/../system/bin/sh": "x"}}}',
+            '{"boot": {"files": {"//system/bin/sh": "x"}}}',
+            '{"boot": {"files": {"/run/thimsy/headless/events.jsonl": "x"}}}',
+            '{"boot": {"files": {"/storage/.config/thimsy/persist.props": "x"}}}',
+            '{"boot": {"props": {"../../x": "1"}}}',
+            '{"boot": {"devices": [{"node": ".."}]}}',
+            '{"boot": {}}\n{"set_prop": {"sys/x": "1"}}',
+            '{"boot": {}}\n{"expect_prop": {"key": "../host.json", "nonempty": true}}',
+            '{"boot": {}}\n{"expect_file": {"path": "/../../x", "exists": false}}',
+            '{"boot": {}}\n{"write_file": {"path": "/storage/../../x", "text": ""}}',
+            '{"boot": {}}\n{"write_file": {"path": "/run/thimsy/headless/events.jsonl", "text": ""}}',
         ]
         for text in bad:
             with self.assertRaises(ScenarioError, msg=text):
                 nano_scenario.parse(text)
+
+    def test_a_check_named_twice_says_so(self):
+        with self.assertRaises(ScenarioError) as cm:
+            nano_scenario.parse('{"boot": {}}\n{"expect_no_shell": ["am "], "expect_no_shell": ["pm "]}', "t")
+        self.assertIn("t:2: named twice in one object: expect_no_shell", str(cm.exception))
+
+    def test_scenarios_name_events_the_host_writes(self):
+        """A mistyped name in a negative (expect_no_event, expect's none) forbids what can never
+        happen and passes. So every event a scenario names has a kind the host writes, with fields, an
+        "op" and a "call" that are in the sources writing it."""
+        texts = []
+        host = os.path.join(NANO, "platform", "host")
+        for path in [os.path.join(host, f) for f in sorted(os.listdir(host)) if f.endswith(".cpp")] + \
+                [os.path.join(NANO, "test", "host", "headless", "main_headless.cpp")]:
+            with open(path, encoding="utf-8") as f:
+                texts.append(f.read())
+        calls = [c for t in texts for args in re.findall(r"recordSys\(([^;]*);", t)
+                 for c in re.findall(r'"([^"]+)"', args)]
+        self.assertIn("overlayLaunch start ", calls)
+
+        def why_not(want):
+            writers = "".join(t for t in texts if re.search(r'\bevent\("%s"' % re.escape(want["ev"]), t))
+            if not writers:
+                return "no such event"
+            for k in want:
+                if k not in ("ev", "t_ms") and '\\"%s\\":' % k not in writers:
+                    return "no field %s" % k
+            if "op" in want and '\\"op\\":\\"%s\\"' % want["op"] not in writers and \
+                    not re.search(r'overlayEvent\(\s*"%s"' % re.escape(want["op"]), writers):
+                return "no op %s" % want["op"]
+            if want["ev"] == "sys" and "call" in want and not any(want["call"].startswith(c) for c in calls):
+                return "no call %s" % want["call"]
+            return ""
+        self.assertEqual(why_not({"ev": "puase"}), "no such event")
+        self.assertEqual(why_not({"ev": "pause", "pkg": "a"}), "no field pkg")
+        self.assertEqual(why_not({"ev": "overlay", "op": "shown"}), "no op shown")
+        self.assertEqual(why_not({"ev": "sys", "call": "overlaylaunch start a"}), "no call overlaylaunch start a")
+        seen = 0
+        for f in sorted(os.listdir(SCENARIOS)):
+            if not f.endswith(".jsonl"):
+                continue
+            for step in nano_scenario.load(os.path.join(SCENARIOS, f)):
+                v = step[step["_kind"]]
+                wants = {"expect_no_event": lambda: [v], "expect_order": lambda: v,
+                         "expect": lambda: [v[k] for k in ("event", "after", "none") if k in v]}
+                for want in wants.get(step["_kind"], list)():
+                    seen += 1
+                    self.assertEqual(why_not(want), "", "%s: %s" % (step["_where"], want))
+        self.assertGreater(seen, 100)
+
+    def test_event_matches(self):
+        match = nano_scenario.event_matches
+        self.assertTrue(match({"ev": "grab", "on": True, "n": 1}, {"ev": "grab", "on": True}))
+        self.assertFalse(match({"ev": "grab", "on": 1}, {"ev": "grab", "on": True}))   # Python has True == 1
+        self.assertFalse(match({"ev": "splash", "displays": True}, {"ev": "splash", "displays": 1}))
+        self.assertFalse(match({"ev": "grab"}, {"ev": "grab", "on": False}))
 
     def test_http_fixture_files(self):
         """boot.http laid out as the fixture serves it (CU-ESDE-THEMES): files by "<host>/<path>", zips
@@ -449,7 +557,8 @@ class ScenarioFormat(util.TestCase):
                                            ["KEY", "BTN_TOUCH", 0], ["SYN", "REPORT", 0], [3, 0x36, 7],
                                            ["SYN", "DROPPED", 0]])
         self.assertEqual(items, [(3, 0x2F, 1), (3, 0x39, -1), (1, 0x14A, 0), (0, 0, 0), (3, 0x36, 7), (0, 3, 0)])
-        steps = nano_scenario.parse('{"boot": {}}\n{"events": [["SYN", "REPORT", 0]], "device": "event1"}')
+        steps = nano_scenario.parse('{"boot": {"devices": [{"node": "event0"}, {"node": "event1"}]}}\n'
+                                    '{"events": [["SYN", "REPORT", 0]], "device": "event1"}')
         self.assertEqual(steps[1]["_kind"], "events")
         self.assertEqual(steps[1]["device"], "event1")
 
@@ -460,6 +569,7 @@ class ScenarioFormat(util.TestCase):
         self.assertEqual(struct.unpack("llHHi", data[:24]), (3, 250000, 3, 0x35, 640))
         self.assertEqual(struct.unpack("llHHi", data[24:])[2:], (0, 0, 0))
 
+    @unittest.skipUnless(struct.calcsize("l") == 8, "struct input_event's 64-bit layout")
     def test_input_events(self):
         data = nano_scenario.input_events(0x130, 1, now=12.5)
         self.assertEqual(len(data), 48)
