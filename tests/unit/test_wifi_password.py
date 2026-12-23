@@ -111,7 +111,7 @@ class WifiPassword(util.TestCase):
         # A network saved before the attempt is never forgotten (Android resets "ever connected" with a new key).
         self.assertIn("if (!keepProfile && o.block.found && nanowifi::shouldForget(v.fail, o.block.everConnected))", wait)
         self.assertIn("[this, gen] { return mWifiAttemptGen.load() == gen; }", wait)   # a newer attempt took over
-        self.assertIn("if (!forgotten) return;", wait)
+        self.assertIn("if (mWifiAttemptGen.load() != gen) return;   // a newer attempt took over: nothing to say", wait)
         self.assertIn("nanowifi::classify(o)", wait)
         self.assertIn("nanowifi::shouldForget(v.fail, o.block.everConnected)", wait)
         self.assertIn("nanoplat::get().net->forgetFailedJoin(", wait)

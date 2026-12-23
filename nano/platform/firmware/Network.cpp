@@ -690,8 +690,9 @@ class FirmwareNetwork : public nanoplat::Network {
         snprintf(cmd, sizeof(cmd), "cmd wifi forget-network %d 2>&1", savedNetId);
         std::lock_guard<std::mutex> lk(netHelperMutex());
         if (!stillCurrent()) return false;
-        (void)runCmdUnlocked(cmd, 3);
-        return true;
+        // It says "Forget successful", "Forget failed", or nothing when Android takes its time.
+        const std::string out = runCmdUnlocked(cmd, 3);
+        return out.find("Forget failed") == std::string::npos;
     }
 
     std::string wifiConnectedSsidNow() override {

@@ -966,7 +966,7 @@ void NanoMenu::wifiAwaitOutcome(int gen, const std::string& ssid, int /*security
                     // a newer attempt's connect cannot slip between them and lose its profile.
                     forgotten = nanoplat::get().net->forgetFailedJoin(
                             e.savedNetId, [this, gen] { return mWifiAttemptGen.load() == gen; });
-                    if (!forgotten) return;   // a newer attempt took over: nothing to say
+                    if (mWifiAttemptGen.load() != gen) return;   // a newer attempt took over: nothing to say
                     break;
                 }
             }

@@ -504,7 +504,7 @@ class Network {
     // wifiAwaitOutcome() (nano-144 review50): forgets the saved network savedNetId after a failed join,
     // but only if stillCurrent() says so when it is asked, under the lock the platform's joins take,
     // so a newer attempt's join (which may re-add the name) cannot slip between the check and the
-    // forget. True when it was forgotten.
+    // forget. True when it was forgotten; false when it was not asked for, or the platform refused.
     virtual bool forgetFailedJoin(int savedNetId, const std::function<bool()>& stillCurrent) = 0;
     // wifiConnectedNow(): one live look at the connected network's SSID ("" for none), without the
     // shared helper lock and bounded to about 2 s (review50: it runs on the input thread).
