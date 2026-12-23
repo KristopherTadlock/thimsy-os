@@ -174,8 +174,9 @@ class RunView extends StatelessWidget {
   final String? Function(ErrorEvent e)? errorExtra;
 
   /// Show an `unsupported_host` error here instead of leaving it to the
-  /// needs-Windows dialog (the Linux card job, where that dialog would
-  /// name the wrong computer).
+  /// needs-Windows dialog, and a `not_enough_space` error instead of leaving
+  /// it to the workspace's dialog (the Linux card job, where those dialogs
+  /// would name the wrong computer and the wrong drive).
   final bool showUnsupportedHost;
 
   /// How many log lines are shown, the last ones: they are laid out again
@@ -234,8 +235,8 @@ class RunView extends StatelessWidget {
     }
     final e = run.error;
     if (e != null &&
-        (showUnsupportedHost || e.code != 'unsupported_host') &&
-        e.code != 'not_enough_space') {
+        (showUnsupportedHost ||
+            (e.code != 'unsupported_host' && e.code != 'not_enough_space'))) {
       children.add(const SizedBox(height: 12));
       children.add(
         ErrorNotice(

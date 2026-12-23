@@ -27,9 +27,10 @@
 //! landed, and they keep refreshing.
 
 use crate::catalog::Catalog;
+use crate::disk::FAT32_MAX_FILE;
 use crate::error::EngineError;
 use crate::{Code, Reporter};
-use anyhow::{bail, Context, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -189,11 +190,13 @@ pub struct StorageOptions {
 /// (`statfs` f_fsid is not that identity on Linux: FAT and exFAT set
 /// it from the block device number, `huge_encode_dev(sb->s_bdev->bd_dev)`,
 /// so two cards in the same reader share it, exactly like the device
-/// number itself.) A different card mounted at the same path between
+/// number itself.) On macOS the volume's UUID is added the same way. A
+/// Windows volume whose serial is 0 has no identity (`None`), which the
+/// app tells the user. A different card mounted at the same path between
 /// preview and Prepare changes the token where a volume identity is
-/// obtainable; where none is (no udev links), it binds the device and
-/// root inode only and a same-reader swap may go undetected, as with
-/// a drive serial the host does not report. Remounting the same card
+/// obtainable; where none is (no udev links, no UUID), it binds the
+/// device and root inode only and a same-reader swap may go undetected,
+/// as with a drive serial the host does not report. Remounting the same card
 /// may change it too, which only costs a fresh preview; cloned cards
 /// with the same serial cannot be told apart by any of this.
 pub fn root_id(root: &Path) -> Option<String> {
@@ -206,6 +209,11 @@ pub fn root_id(root: &Path) -> Option<String> {
         for volume in linux_volume_ids(root) {
             id.push(':');
             id.push_str(&volume);
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(uuid) = macos_volume_uuid(root) {
+            id.push_str(":uuid=");
+            id.push_str(&uuid);
         }
         Some(id)
     }
@@ -235,13 +243,55 @@ pub fn root_id(root: &Path) -> Option<String> {
                 return None;
             }
         }
-        Some(format!("{serial:08x}"))
+        (serial != 0).then(|| format!("{serial:08x}"))
     }
     #[cfg(not(any(unix, windows)))]
     {
         let _ = root;
         None
     }
+}
+
+/// The UUID of the volume `root` is on, where its file system reports one.
+/// Without it two cards in one reader look the same: they share the device
+/// number, and the inode of a FAT or exFAT root is always the same.
+#[cfg(target_os = "macos")]
+fn macos_volume_uuid(root: &Path) -> Option<String> {
+    use std::os::unix::ffi::OsStrExt;
+    /// What `getattrlist` fills in: its own length, then the UUID.
+    #[repr(C)]
+    struct Answer {
+        len: u32,
+        uuid: [u8; 16],
+    }
+    let root = std::ffi::CString::new(root.as_os_str().as_bytes()).ok()?;
+    let mut answer = Answer {
+        len: 0,
+        uuid: [0; 16],
+    };
+    // SAFETY: the zeroed structs are plain data, the answer is sized as
+    // passed, and both paths are NUL-terminated. Volume attributes are
+    // answered for the mount point only, hence the statfs.
+    let rc = unsafe {
+        let mut st: libc::statfs = std::mem::zeroed();
+        if libc::statfs(root.as_ptr(), &mut st) != 0 {
+            return None;
+        }
+        let mut want: libc::attrlist = std::mem::zeroed();
+        want.bitmapcount = libc::ATTR_BIT_MAP_COUNT;
+        want.volattr = libc::ATTR_VOL_INFO | libc::ATTR_VOL_UUID;
+        libc::getattrlist(
+            st.f_mntonname.as_ptr(),
+            (&mut want as *mut libc::attrlist).cast(),
+            (&mut answer as *mut Answer).cast(),
+            std::mem::size_of::<Answer>(),
+            0,
+        )
+    };
+    let reported = rc == 0
+        && answer.len as usize == std::mem::size_of::<Answer>()
+        && answer.uuid != [0; 16];
+    reported.then(|| hex::encode(answer.uuid))
 }
 
 /// Unescapes a mountinfo field: space, tab, newline and backslash are
@@ -700,17 +750,17 @@ fn sha256_unbuffered(path: &Path, len: u64) -> std::io::Result<String> {
         .collect())
 }
 
-/// Removes the temporaries stopped runs left beside the files this run
-/// places (`planned`, card-relative) and beside the record: a game image
-/// cut part way is gigabytes, and the next run has another pid, so nothing
-/// else would ever free them. Only this job makes a file with a
-/// destination's own name plus `.tmp.<pid>`; anything else, a folder or
-/// link of that name, a planned destination and a recorded file stay. Each
-/// folder is listed once, before the first copy, so the space is free for
-/// it.
-fn sweep_stale_temps(root: &Path, planned: &[String], record: &Record, rep: &Reporter) {
+/// The temporaries stopped runs left beside the files this run places
+/// (`planned`: each source and its card-relative destination) and beside the
+/// record, as card-relative paths with their sizes. The run removes them
+/// before its first copy, so their space is free for it: a game image cut
+/// part way is gigabytes, and the next run has another pid, so nothing else
+/// would ever free them. Only this job makes a file with a destination's own
+/// name plus `.tmp.<pid>`; anything else, a folder or link of that name, a
+/// planned destination and a recorded file are not listed.
+fn stale_temps(root: &Path, planned: &[(&Path, String)], record: &Record) -> Vec<(String, u64)> {
     let mut folders: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
-    for rel in planned.iter().map(String::as_str).chain([RECORD]) {
+    for rel in planned.iter().map(|(_, rel)| rel.as_str()).chain([RECORD]) {
         let (folder, name) = rel.rsplit_once('/').unwrap_or(("", rel));
         folders
             .entry(folder)
@@ -719,9 +769,12 @@ fn sweep_stale_temps(root: &Path, planned: &[String], record: &Record, rep: &Rep
     }
     let keep: BTreeSet<String> = planned
         .iter()
+        .map(|(_, rel)| rel)
         .chain(record.files.keys())
+        .chain(record.pending.keys())
         .map(|rel| rel.to_lowercase())
         .collect();
+    let mut stale = Vec::new();
     for (folder, names) in folders {
         let in_folder = |name: &str| match folder {
             "" => name.to_string(),
@@ -741,20 +794,36 @@ fn sweep_stale_temps(root: &Path, planned: &[String], record: &Record, rep: &Rep
             let ours = crate::util::strip_pid_tmp(name)
                 .is_some_and(|base| names.contains(&base.to_lowercase()));
             let rel = in_folder(name);
-            // The entry's own type: a link is not followed.
-            if !ours
-                || keep.contains(&rel.to_lowercase())
-                || !e.file_type().is_ok_and(|t| t.is_file())
-            {
+            if !ours || keep.contains(&rel.to_lowercase()) {
                 continue;
             }
-            if let Err(e) = std::fs::remove_file(e.path()) {
-                rep.warn(format!(
-                    "{rel}: a stopped run's leftover could not be removed: {e}"
-                ));
+            // The entry's own metadata: a link is not followed.
+            if let Ok(m) = e.metadata() {
+                if m.is_file() {
+                    stale.push((rel, m.len()));
+                }
             }
         }
     }
+    stale
+}
+
+/// The bytes a run needs on the card at the least: the sources whose
+/// destination is not there yet, each destination once. (A file that is
+/// there is kept, or replaced by one of its own kind.) One too large for a
+/// FAT32 card is left out: it is reported, not copied.
+fn room_needed(root: &Path, planned: &[(&Path, String)], fat32: bool) -> u64 {
+    let mut seen = BTreeSet::new();
+    planned
+        .iter()
+        .filter(|(_, rel)| seen.insert(rel.to_lowercase()))
+        .filter(|(_, rel)| {
+            !dest_blocked(root, rel) && std::fs::symlink_metadata(root.join(rel)).is_err()
+        })
+        .filter_map(|(src, _)| std::fs::metadata(src).ok())
+        .map(|m| m.len())
+        .filter(|len| !fat32 || *len <= FAT32_MAX_FILE)
+        .fold(0, u64::saturating_add)
 }
 
 /// Whether a pack-in tree's file belongs on a card: only its `ROMs/` and
@@ -810,14 +879,24 @@ fn resolve_pending(root: &Path, record: &mut Record, rep: &Reporter) {
     }
 }
 
+/// The card a run copies to.
+struct Card<'a> {
+    root: &'a Path,
+    /// It holds no file over [`FAT32_MAX_FILE`].
+    fat32: bool,
+    /// Fails once the card at `root` is not the one the run started on.
+    same: &'a dyn Fn() -> Result<()>,
+}
+
 /// Copies one file onto the card under the record rules. `src_hash` is the
 /// source's sha256 when the caller already has it. `claims` is
 /// every destination already claimed in this run (case-folded: the card
 /// is case-insensitive), so flattening collisions keep the first file
-/// and report the rest instead of overwriting.
+/// and report the rest instead of overwriting. An error is the card's
+/// (another one, or none, is at its place): the run ends there.
 #[allow(clippy::too_many_arguments)]
 fn copy_recorded(
-    root: &Path,
+    card: &Card,
     src: &Path,
     src_hash: Option<String>,
     rel: &str,
@@ -826,9 +905,10 @@ fn copy_recorded(
     claims: &mut BTreeMap<String, String>,
     dry_run: bool,
     rep: &Reporter,
-) -> CopyOutcome {
+) -> Result<CopyOutcome> {
+    let root = card.root;
     if rel == RECORD || !plain_rel(rel) || dest_blocked(root, rel) {
-        return CopyOutcome::KeptChanged;
+        return Ok(CopyOutcome::KeptChanged);
     }
     let dest = root.join(rel);
     // One file's failure (an unreadable source, a full card, a read-only
@@ -838,19 +918,26 @@ fn copy_recorded(
         rep.warn(format!("{rel}: {e:#}"));
         CopyOutcome::Failed
     };
+    // Said at once: the copy would write 4 GB, fail, and do it again on
+    // every later run.
+    if card.fat32 && std::fs::metadata(src).is_ok_and(|m| m.len() > FAT32_MAX_FILE) {
+        return Ok(failed(anyhow!(
+            "the card is formatted as FAT32, which can't hold files over 4 GB"
+        )));
+    }
     let src_hash = match src_hash {
         Some(hash) => hash,
         None => match crate::util::sha256_file(src, |_, _| {}) {
             Ok(hash) => hash,
-            Err(e) => return failed(e),
+            Err(e) => return Ok(failed(e)),
         },
     };
     if let Some(claimed) = claims.get(&rel.to_lowercase()) {
-        return if *claimed == src_hash {
+        return Ok(if *claimed == src_hash {
             CopyOutcome::Identical
         } else {
             CopyOutcome::KeptChanged
-        };
+        });
     }
     claims.insert(rel.to_lowercase(), src_hash.clone());
     if dest.is_file() {
@@ -858,7 +945,7 @@ fn copy_recorded(
             Ok(cur) => cur,
             Err(e) => {
                 claims.remove(&rel.to_lowercase());
-                return failed(e);
+                return Ok(failed(e));
             }
         };
         if cur == src_hash {
@@ -870,7 +957,7 @@ fn copy_recorded(
             if origin == Origin::Packin && ours {
                 record.credit(rel, src_hash, origin);
             }
-            return CopyOutcome::Identical;
+            return Ok(CopyOutcome::Identical);
         }
         // Refresh only our own unmodified pack-in.
         let ours = record
@@ -887,17 +974,19 @@ fn copy_recorded(
             if !dry_run {
                 claims.remove(&rel.to_lowercase());
             }
-            return CopyOutcome::KeptChanged;
+            return Ok(CopyOutcome::KeptChanged);
         }
     }
     if !dry_run {
+        // Hashing a disc image takes minutes: look again before writing.
+        (card.same)()?;
         if let Err(e) = copy_via_temp(src, &dest, rel, &src_hash) {
             claims.remove(&rel.to_lowercase());
-            return failed(e);
+            return Ok(failed(e));
         }
     }
     record.credit(rel, src_hash, origin);
-    CopyOutcome::Copied
+    Ok(CopyOutcome::Copied)
 }
 
 enum CopyOutcome {
@@ -1052,70 +1141,43 @@ fn load_record(root: &Path) -> Result<Record> {
 
 fn write_record(root: &Path, record: &Record) -> Result<()> {
     let text = serde_json::to_string_pretty(record)?;
-    let dest = root.join(RECORD);
-    let mut tmp = root.join(format!("{RECORD}.tmp.{}", std::process::id()));
-    let mut f = None;
-    for n in 0..16 {
-        match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&tmp)
-        {
-            Ok(file) => {
-                f = Some(file);
-                break;
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                tmp = root.join(format!("{RECORD}.tmp.{}-{n}", std::process::id()));
-            }
-            Err(e) => return Err(e).context(format!("writing {RECORD} on the card")),
-        }
-    }
-    let mut f = f.with_context(|| format!("writing {RECORD} on the card"))?;
-    use std::io::Write;
-    let result = (|| -> Result<()> {
-        f.write_all(text.as_bytes())?;
-        f.sync_all()?;
-        drop(f);
-        std::fs::rename(&tmp, &dest)?;
-        #[cfg(unix)]
-        if let Ok(d) = std::fs::File::open(root) {
-            let _ = d.sync_all();
-        }
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    result
+    crate::util::write_atomic(&root.join(RECORD), text.as_bytes())
+        .with_context(|| format!("writing {RECORD} on the card"))
 }
 
-/// This computer's system root, canonical: `/`, or on Windows the system
-/// drive's root (`%SystemDrive%\`).
-fn system_root() -> Option<PathBuf> {
+/// This computer's own places, canonical: the system root (`/`, or on
+/// Windows the system drive's, `%SystemDrive%\`), the user's home folder,
+/// and on macOS the system disk's data volume, which has a mount point of
+/// its own. `None`: Windows does not say which drive is the system's.
+fn system_places() -> Option<Vec<PathBuf>> {
     #[cfg(windows)]
-    {
+    let (root, home) = {
         let mut root = PathBuf::from(std::env::var_os("SystemDrive")?);
         root.push("\\");
-        std::fs::canonicalize(root).ok()
-    }
+        (std::fs::canonicalize(root).ok()?, "USERPROFILE")
+    };
     #[cfg(not(windows))]
-    {
-        Some(PathBuf::from("/"))
-    }
+    let (root, home) = (PathBuf::from("/"), "HOME");
+    let mut places = vec![root];
+    places.extend(std::env::var_os(home).and_then(|h| std::fs::canonicalize(h).ok()));
+    #[cfg(target_os = "macos")]
+    places.push(PathBuf::from("/System/Volumes/Data"));
+    Some(places)
 }
 
-/// Whether a canonical card root may be prepared: anything but the
-/// system root. A drive root such as `E:\` is a card on Windows (its
-/// `parent()` is None, so that is no test for "/").
-fn root_allowed(canon_root: &Path, system_root: Option<&Path>) -> bool {
-    system_root != Some(canon_root)
+/// Whether a canonical card root may be prepared: not one of the system's
+/// places, nor a folder that holds one (`/home`, `C:\Users`), and nothing
+/// where those are not known. A drive root such as `E:\` is a card on
+/// Windows (its `parent()` is None, so that is no test for "/").
+fn root_allowed(canon_root: &Path, system: Option<&[PathBuf]>) -> bool {
+    system.is_some_and(|places| !places.iter().any(|p| p.starts_with(canon_root)))
 }
 
 /// Runs the Prepare-storage job on a mounted card root.
 pub fn prepare(cat: &Catalog, opts: &StorageOptions, rep: &Reporter) -> Result<StorageReport> {
+    let places = system_places();
     let allowed =
-        std::fs::canonicalize(&opts.root).is_ok_and(|c| root_allowed(&c, system_root().as_deref()));
+        std::fs::canonicalize(&opts.root).is_ok_and(|c| root_allowed(&c, places.as_deref()));
     if !opts.root.is_dir() || !allowed {
         return Err(EngineError::new(
             Code::BadInput,
@@ -1157,10 +1219,11 @@ pub fn prepare(cat: &Catalog, opts: &StorageOptions, rep: &Reporter) -> Result<S
     };
     let root_id = check_root_id(opts)?;
     // And before each file: a card unmounted mid-run leaves its empty mount
-    // folder, where the rest would land on this computer's own disk.
+    // folder, where the rest would land on this computer's own disk. In a
+    // preview too: its report and its `root_id` are of one card.
     let started_on = root_id.clone();
     let same_card = || -> Result<()> {
-        if !opts.dry_run && check_root_id(opts)? != started_on {
+        if check_root_id(opts)? != started_on || !opts.root.is_dir() {
             return Err(EngineError::new(
                 Code::DriveChanged,
                 "the card was taken out or changed while storage was being prepared",
@@ -1212,10 +1275,47 @@ pub fn prepare(cat: &Catalog, opts: &StorageOptions, rep: &Reporter) -> Result<S
             .into());
         }
     }
-    let mut record = load_record(&opts.root)?;
+    // A record that can't be used is something the user can act on.
+    let record = load_record(&opts.root);
+    let mut record = record.map_err(|e| EngineError::new(Code::BadInput, format!("{e:#}")))?;
+    // Every file this run places: its source and where it goes.
+    let planned: Vec<(&Path, String)> = {
+        let packins = packins.iter().flat_map(|(files, _)| files);
+        let roms = roms.iter().flat_map(|(files, _)| files);
+        let bios = bios.iter().flat_map(|(files, _)| files);
+        packins
+            .filter(|(_, rel)| in_packin_layout(rel))
+            .map(|(src, rel)| (src.as_path(), rel.clone()))
+            .chain(roms.filter_map(|(src, rel)| Some((src.as_path(), rom_dest(cat, rel)?))))
+            .chain(bios.map(|(src, rel)| (src.as_path(), bios_dest(rel))))
+            .collect()
+    };
+    let leftovers = stale_temps(&opts.root, &planned, &record);
+    // What cannot fit is refused in the preview, not found out hours into
+    // the copy. Where the free space is not known this says nothing: a copy
+    // that finds the card full is `failed` and changes nothing.
+    let space = crate::disk::probe(&opts.root).ok();
+    let fat32 = space.is_some_and(|p| p.fat32);
+    if let Some(space) = space {
+        let need = room_needed(&opts.root, &planned, fat32);
+        let free = leftovers
+            .iter()
+            .fold(space.free, |sum, (_, len)| sum.saturating_add(*len));
+        if need > free {
+            return Err(EngineError::new(
+                Code::NotEnoughSpace,
+                format!(
+                    "the files need {} on the card; only {} is free",
+                    crate::util::human_bytes(need),
+                    crate::util::human_bytes(free)
+                ),
+            )
+            .into());
+        }
+    }
     // The binding again, with the walk behind us and the first write
     // ahead: the card at this path must still be the previewed one.
-    check_root_id(opts)?;
+    same_card()?;
     let mut report = StorageReport {
         root_id,
         ..StorageReport::default()
@@ -1238,8 +1338,15 @@ pub fn prepare(cat: &Catalog, opts: &StorageOptions, rep: &Reporter) -> Result<S
         Ok(())
     };
 
+    let card = Card {
+        root: &opts.root,
+        fat32,
+        same: &same_card,
+    };
+
     let run = (|| -> Result<()> {
         rep.stage("storage_layout", "Preparing storage");
+        same_card()?;
         let mut blocked: Vec<String> = Vec::new();
         for folder in layout_folders(cat) {
             let p = opts.root.join(&folder);
@@ -1267,16 +1374,13 @@ pub fn prepare(cat: &Catalog, opts: &StorageOptions, rep: &Reporter) -> Result<S
         }
 
         if !opts.dry_run {
-            let packin_rels = packins.iter().flat_map(|(files, _)| files);
-            let rom_rels = roms.iter().flat_map(|(files, _)| files);
-            let bios_rels = bios.iter().flat_map(|(files, _)| files);
-            let planned: Vec<String> = packin_rels
-                .filter(|(_, rel)| in_packin_layout(rel))
-                .map(|(_, rel)| rel.clone())
-                .chain(rom_rels.filter_map(|(_, rel)| rom_dest(cat, rel)))
-                .chain(bios_rels.map(|(_, rel)| bios_dest(rel)))
-                .collect();
-            sweep_stale_temps(&opts.root, &planned, &record, rep);
+            for (rel, _) in &leftovers {
+                if let Err(e) = std::fs::remove_file(opts.root.join(rel)) {
+                    rep.warn(format!(
+                        "{rel}: a stopped run's leftover could not be removed: {e}"
+                    ));
+                }
+            }
         }
 
         if let Some((files, skipped)) = &packins {
@@ -1304,7 +1408,7 @@ pub fn prepare(cat: &Catalog, opts: &StorageOptions, rep: &Reporter) -> Result<S
                 }
                 same_card()?;
                 let outcome = copy_recorded(
-                    &opts.root,
+                    &card,
                     src,
                     hash,
                     rel,
@@ -1313,7 +1417,7 @@ pub fn prepare(cat: &Catalog, opts: &StorageOptions, rep: &Reporter) -> Result<S
                     &mut claims,
                     opts.dry_run,
                     rep,
-                );
+                )?;
                 tally(&mut report, rel.clone(), outcome);
             }
             // Every copy is in `files` now.
@@ -1330,7 +1434,7 @@ pub fn prepare(cat: &Catalog, opts: &StorageOptions, rep: &Reporter) -> Result<S
                     Some(dest_rel) => {
                         same_card()?;
                         let outcome = copy_recorded(
-                            &opts.root,
+                            &card,
                             src,
                             None,
                             &dest_rel,
@@ -1339,7 +1443,7 @@ pub fn prepare(cat: &Catalog, opts: &StorageOptions, rep: &Reporter) -> Result<S
                             &mut claims,
                             opts.dry_run,
                             rep,
-                        );
+                        )?;
                         tally(&mut report, dest_rel, outcome);
                     }
                     None => report.unplaced.push(rel.clone()),
@@ -1356,7 +1460,7 @@ pub fn prepare(cat: &Catalog, opts: &StorageOptions, rep: &Reporter) -> Result<S
                 let dest_rel = bios_dest(rel);
                 same_card()?;
                 let outcome = copy_recorded(
-                    &opts.root,
+                    &card,
                     src,
                     None,
                     &dest_rel,
@@ -1365,7 +1469,7 @@ pub fn prepare(cat: &Catalog, opts: &StorageOptions, rep: &Reporter) -> Result<S
                     &mut claims,
                     opts.dry_run,
                     rep,
-                );
+                )?;
                 tally(&mut report, dest_rel, outcome);
             }
             flush(&record, &mut written)?;
@@ -1380,6 +1484,7 @@ pub fn prepare(cat: &Catalog, opts: &StorageOptions, rep: &Reporter) -> Result<S
     run?;
     flushed?;
     if !opts.dry_run && !opts.root.join(RECORD).exists() {
+        same_card()?;
         write_record(&opts.root, &record)?;
     }
     Ok(report)
@@ -1623,28 +1728,64 @@ mod tests {
     #[test]
     fn a_card_taken_out_mid_run_gets_nothing_more() {
         use crate::events::{Event, Sink};
-        /// Moves the card away as the copying starts, and leaves the
-        /// empty mount folder.
-        struct TakeOut(PathBuf);
+        /// Moves the card away as a stage starts, and leaves the empty
+        /// mount folder.
+        struct TakeOut(PathBuf, &'static str);
         impl Sink for TakeOut {
             fn emit(&self, event: &Event) {
-                if matches!(event, Event::Stage { stage, .. } if stage == "storage_copy") {
+                if matches!(event, Event::Stage { stage, .. } if stage == self.1) {
                     std::fs::rename(&self.0, self.0.with_extension("out")).unwrap();
                     std::fs::create_dir(&self.0).unwrap();
                 }
             }
         }
-        let (d, cat) = fixture();
-        let root = d.path().join("card");
-        let roms = d.path().join("roms");
-        std::fs::create_dir_all(roms.join("gb")).unwrap();
-        std::fs::write(roms.join("gb/g.gb"), b"rom").unwrap();
+        // A preview too: it would describe one card and name another.
+        for (stage, dry_run) in [
+            ("storage_layout", false),
+            ("storage_copy", false),
+            ("storage_copy", true),
+        ] {
+            let (d, cat) = fixture();
+            let root = d.path().join("card");
+            let roms = d.path().join("roms");
+            std::fs::create_dir_all(roms.join("gb")).unwrap();
+            std::fs::write(roms.join("gb/g.gb"), b"rom").unwrap();
+            std::fs::create_dir_all(&root).unwrap();
+            let mut o = opts(&root);
+            o.roms = Some(roms);
+            o.dry_run = dry_run;
+            let rep = Reporter::new(std::sync::Arc::new(TakeOut(root.clone(), stage)));
+            let err = prepare(&cat, &o, &rep).unwrap_err();
+            assert_eq!(crate::error::code_of(&err).0, Code::DriveChanged, "{stage}");
+            assert!(std::fs::read_dir(&root).unwrap().next().is_none());
+        }
+    }
+
+    #[test]
+    fn the_card_is_looked_at_again_after_a_source_is_hashed() {
+        let (d, _) = fixture();
+        let (root, src) = (d.path().join("card"), d.path().join("game.gb"));
         std::fs::create_dir_all(&root).unwrap();
-        let mut o = opts(&root);
-        o.roms = Some(roms);
-        let rep = Reporter::new(std::sync::Arc::new(TakeOut(root.clone())));
-        let err = prepare(&cat, &o, &rep).unwrap_err();
-        assert_eq!(crate::error::code_of(&err).0, Code::DriveChanged);
+        write(&src, b"rom");
+        let card = Card {
+            root: &root,
+            fat32: false,
+            same: &|| Err(anyhow!("taken out")),
+        };
+        let mut record = Record::default();
+        let copied = copy_recorded(
+            &card,
+            &src,
+            None,
+            GAME,
+            Origin::User,
+            &mut record,
+            &mut BTreeMap::new(),
+            false,
+            &reporter(),
+        );
+        assert!(copied.is_err());
+        assert!(record.files.is_empty());
         assert!(std::fs::read_dir(&root).unwrap().next().is_none());
     }
 
@@ -1775,10 +1916,20 @@ mod tests {
     fn a_drive_root_is_a_card_and_the_system_root_is_not() {
         // A Windows card root has no parent, which the old check took
         // for "/" and refused: every Windows card failed.
-        assert!(root_allowed(Path::new(r"E:\"), Some(Path::new(r"C:\"))));
-        assert!(!root_allowed(Path::new(r"C:\"), Some(Path::new(r"C:\"))));
-        assert!(!root_allowed(Path::new("/"), Some(Path::new("/"))));
-        assert!(root_allowed(Path::new("/media/card"), Some(Path::new("/"))));
+        let windows = [PathBuf::from(r"C:\")];
+        assert!(root_allowed(Path::new(r"E:\"), Some(&windows)));
+        assert!(!root_allowed(Path::new(r"C:\"), Some(&windows)));
+        // The home folder, and a folder that holds it, are no card either;
+        // a folder in it may be one's mount point.
+        let unix = [PathBuf::from("/"), PathBuf::from("/home/me")];
+        for system in ["/", "/home", "/home/me"] {
+            assert!(!root_allowed(Path::new(system), Some(&unix)), "{system}");
+        }
+        for card in ["/media/card", "/home/me/card", "/home/me2"] {
+            assert!(root_allowed(Path::new(card), Some(&unix)), "{card}");
+        }
+        // Which drive is the system's is not known: none is a card.
+        assert!(!root_allowed(Path::new(r"E:\"), None));
         #[cfg(windows)]
         assert!(Path::new(r"E:\").parent().is_none());
         #[cfg(unix)]
@@ -2029,7 +2180,8 @@ mod tests {
             let (d, cat) = fixture();
             let (root, _, o) = with_packin(d.path(), b"v1");
             write(&root.join(RECORD), record.as_bytes());
-            assert!(prepare(&cat, &o, &reporter()).is_err(), "{record}");
+            let err = prepare(&cat, &o, &reporter()).unwrap_err();
+            assert_eq!(crate::error::code_of(&err).0, Code::BadInput, "{record}");
             let kept = std::fs::read_to_string(root.join(RECORD)).unwrap();
             assert_eq!(kept, record);
             assert!(!root.join("ROMs").exists(), "{record}");
@@ -2293,6 +2445,84 @@ mod tests {
         std::fs::remove_file(roms.join("gb/game.gb.tmp.7")).unwrap();
         prepare(&cat, &o, &reporter()).unwrap();
         assert!(named.is_file());
+    }
+
+    /// What the card's drive reports, until this is dropped.
+    struct Space;
+    impl Space {
+        fn new(free: u64, fat32: bool) -> Self {
+            let probe = crate::disk::Probe { free, fat32 };
+            crate::disk::test::PROBE.with(|p| *p.borrow_mut() = Some(Ok(probe)));
+            Space
+        }
+    }
+    impl Drop for Space {
+        fn drop(&mut self) {
+            crate::disk::test::PROBE.with(|p| *p.borrow_mut() = None);
+        }
+    }
+
+    #[test]
+    fn files_that_do_not_fit_are_refused_before_the_card_changes() {
+        let (d, cat) = fixture();
+        let (root, roms) = (d.path().join("card"), d.path().join("roms"));
+        std::fs::create_dir_all(&root).unwrap();
+        write(&roms.join("gb/a.gb"), &[1; 60]);
+        write(&roms.join("gb/b.gb"), &[2; 50]);
+        let mut o = opts(&root);
+        o.roms = Some(roms);
+        let _space = Space::new(109, false);
+        for dry_run in [true, false] {
+            o.dry_run = dry_run;
+            let err = prepare(&cat, &o, &reporter()).unwrap_err();
+            assert_eq!(crate::error::code_of(&err).0, Code::NotEnoughSpace);
+            assert!(std::fs::read_dir(&root).unwrap().next().is_none());
+        }
+        // A stopped run's leftover makes room: it goes before the copying.
+        let leftover = root.join("ROMs/gb/a.gb.tmp.12");
+        write(&leftover, b"x");
+        prepare(&cat, &o, &reporter()).unwrap();
+        assert!(!leftover.exists());
+        // What is on the card already needs none.
+        let _space = Space::new(0, false);
+        let r = prepare(&cat, &o, &reporter()).unwrap();
+        assert_eq!(r.kept_identical.len(), 2, "{r:?}");
+    }
+
+    /// Unix: the source is a hole there, not 4 GB on the disk.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_over_4_gb_is_failed_on_a_fat32_card_and_the_rest_copied() {
+        let (d, cat) = fixture();
+        let (root, roms) = (d.path().join("card"), d.path().join("roms"));
+        std::fs::create_dir_all(&root).unwrap();
+        write(&roms.join("gb/game.gb"), b"rom");
+        let big = std::fs::File::create(roms.join("gb/big.gb")).unwrap();
+        big.set_len(FAT32_MAX_FILE + 1).unwrap();
+        let mut o = opts(&root);
+        o.roms = Some(roms);
+        // Room for the small one: the large one is not counted.
+        let _space = Space::new(3, true);
+        for dry_run in [true, false] {
+            o.dry_run = dry_run;
+            let r = prepare(&cat, &o, &reporter()).unwrap();
+            assert_eq!(r.failed, ["ROMs/gb/big.gb"]);
+            assert_eq!(r.copied, [GAME]);
+        }
+        assert!(!root.join("ROMs/gb/big.gb").exists());
+    }
+
+    /// The user's own folder is on the system drive and no card.
+    #[cfg(unix)]
+    #[test]
+    fn the_home_folder_is_refused() {
+        let Some(home) = std::env::var_os("HOME") else {
+            return;
+        };
+        let mut o = opts(Path::new(&home));
+        o.dry_run = true;
+        let err = prepare(&Catalog::bundled().unwrap(), &o, &reporter()).unwrap_err();
+        assert_eq!(crate::error::code_of(&err).0, Code::BadInput);
     }
 
     #[cfg(target_os = "linux")]
