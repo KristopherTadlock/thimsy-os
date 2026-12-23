@@ -84,6 +84,7 @@ class Stage {
     void onListen();
     void onConn(int fd, uint32_t events);
     void onSignal();
+    void drainSock();
     void onPidfd();
     void onCgroup();
     void onRaOut();
@@ -358,7 +359,10 @@ int Stage::run() {
                 case FdKind::Channel: onChannel(); break;
                 case FdKind::Listen: onListen(); break;
                 case FdKind::Conn: onConn(fd, evs[i].events); break;
-                case FdKind::Signal: onSignal(); break;
+                case FdKind::Signal:
+                    onSignal();
+                    i = n;   // it may have closed a descriptor of this round: epoll tells the rest again
+                    break;
                 case FdKind::Pidfd: onPidfd(); break;
                 case FdKind::Cgroup: onCgroup(); break;
                 case FdKind::RaOut: onRaOut(); break;
@@ -745,6 +749,22 @@ void Stage::onConn(int fd, uint32_t events) {
     if (events & (EPOLLHUP | EPOLLRDHUP | EPOLLERR)) closeConn(fd);
 }
 
+// A child's exit and the last verbs it sent wait side by side, and epoll gives them in no set order. The
+// verbs come first: taken after the exit, a dead rescue's `pause rescue` would hold the game with no menu
+// to resume it, and its `rescue-active 1` would keep the overlay from starting again.
+void Stage::drainSock() {
+    if (listenFd_ >= 0) onListen();
+    std::vector<int> conns;
+    for (auto& kv : fds_) {
+        if (kv.second == FdKind::Conn) conns.push_back(kv.first);
+    }
+    for (int fd : conns) {
+        if (exit_) return;
+        auto it = fds_.find(fd);
+        if (it != fds_.end() && it->second == FdKind::Conn) onConn(fd, 0);
+    }
+}
+
 void Stage::onSignal() {
     struct signalfd_siginfo si;
     while (read(sigfd_, &si, sizeof si) == static_cast<ssize_t>(sizeof si)) {
@@ -754,6 +774,8 @@ void Stage::onSignal() {
                 int st = 0;
                 pid_t p = waitpid(-1, &st, WNOHANG);
                 if (p <= 0) break;
+                if (p == overlayPid_ || p == rescuePid_) drainSock();
+                if (exit_) return;
                 if (p == overlayPid_) {
                     log("overlay " + std::to_string(p) + " exited (" +
                         (WIFSIGNALED(st) ? "signal " + std::to_string(WTERMSIG(st))

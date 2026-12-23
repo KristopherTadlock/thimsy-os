@@ -213,13 +213,14 @@ Acts StageCore::rescueStarted(Ms now, int pid) {
 Acts StageCore::rescueExited(Ms now) {
     if (done_) return {};
     // A rescue that died with its menu up left rescue_active at 1: nothing else clears it, and the
-    // overlay never raises while it is set.
+    // overlay never raises while it is set. Cleared whatever the stage heard: the rescue writes the key
+    // before it sends `rescue-active 1`. After a park the key is the next launch's.
     Acts out = setRescueSvc(false);
     if (rescueActive_) {
-        out.push_back(Act::log("thimsy-rescue exited with its menu up: rescue_active is cleared"));
-        out.push_back(Act::setKey(kKeyRescueActive, "0"));
+        out.push_back(Act::log("thimsy-rescue exited with its menu up"));
         append(&out, setRescueActive(false));
     }
+    if (!keysGivenUp_) out.push_back(Act::setKey(kKeyRescueActive, "0"));
     // A dead rescue holds nothing either: the game it paused under its menu would stay held with
     // no menu to resume it from.
     if (runState_.has(kReasonRescue)) {
@@ -550,6 +551,10 @@ StageCore::Answer StageCore::verb(Ms now, const Verb& v, bool fromChannel) {
             a.acts = resetOverlay(now, "overlay-reset");
             break;
         case VerbKind::RescueActive:
+            if (v.arg == "1" && !rescue_.running()) {   // no rescue would ever say 0
+                a.reply = "error no rescue";
+                break;
+            }
             a.acts = setRescueActive(v.arg == "1");
             break;
         case VerbKind::Path:
@@ -677,6 +682,12 @@ Acts StageCore::parkDone(Ms now) {
     out.push_back(Act::setKey(kKeyStageDisplay, ""));
     out.push_back(Act::setKey(kKeyGameDrawn, ""));
     if (setup_.bootMs > 0) out.push_back(Act::setKey(kKeyGameStartMs, ""));
+    // The rescue's keys too, now: at its exit the next launch's rescue may run already.
+    if (rescueActive_) {
+        append(&out, setRescueActive(false));
+        out.push_back(Act::setKey(kKeyRescueActive, "0"));
+    }
+    append(&out, setRescueSvc(false));
     out.push_back(Act::channel("parked"));
     return out;
 }

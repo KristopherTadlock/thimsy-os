@@ -492,6 +492,31 @@ class StageE2E(unittest.TestCase):
         wait_for(lambda: len(s.rescue_list()) >= 2, timeout=3, what="the rescue's restart")
         wait_for(lambda: s.key("init.svc.nano-rescue") == "running", what="the restart's service state")
 
+    def test_what_a_child_sent_before_it_died_is_taken_before_its_end(self):
+        # The rescue pauses the game for its menu and crashes before the stage runs again. The stage is
+        # stopped meanwhile, so it finds the verbs and the exit together.
+        def state(pid):
+            return read_text("/proc/%d/stat" % pid).rpartition(")")[2].split()[:1]
+
+        s = self.start()
+        s.spawn()
+        (first, _sock), = wait_for(lambda: s.rescue_list(), what="thimsy-rescue")
+        wait_for(lambda: s.key("init.svc.nano-rescue") == "running", what="the rescue's service state")
+        s.proc.send_signal(signal.SIGSTOP)
+        wait_for(lambda: state(s.proc.pid) == ["T"], what="the stage to stop")
+        for verb in ("rescue-active 1", "pause rescue"):
+            c = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+            c.connect(s.sock)
+            c.send(verb.encode())
+            c.close()   # as GamePause.cpp's sendStageVerb: no wait for the answer
+        os.kill(first, signal.SIGKILL)
+        wait_for(lambda: state(first) == ["Z"], what="the rescue's end")
+        s.proc.send_signal(signal.SIGCONT)
+        wait_for(lambda: len(s.rescue_list()) >= 2, timeout=3, what="the rescue's restart")
+        status = s.verb("status")
+        self.assertIn("reasons=none", status)   # no hold is left with no menu to end it
+        self.assertNotIn("rescue-active=1", status)
+
     def test_no_rescue_without_the_overlay(self):
         s = self.start(overlay=False)
         s.spawn()

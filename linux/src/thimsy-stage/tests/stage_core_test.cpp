@@ -654,12 +654,24 @@ TEST(StageCore, ARescueThatDiesWithItsMenuUpClearsTheKeyAndTheHold) {
     EXPECT_EQ(count(r.core.onTick(1500), ActKind::StartRescue), 1);
 }
 
-TEST(StageCore, ARescueThatExitsWithItsMenuDownLeavesTheKey) {
+// The rescue writes rescue_active=1 before it tells the stage. One that dies in between leaves the key at 1,
+// and with it the overlay would leave every raise to a menu that is not there.
+TEST(StageCore, ARescueThatDiesBeforeItSaidItsMenuIsUpLeavesNoKeyEither) {
     Rescued x;
     Acts a = x.r.core.rescueExited(500);
-    EXPECT_EQ(count(a, ActKind::SetKey, kKeyRescueActive), 0);
-    EXPECT_EQ(count(a, ActKind::SetKey), 1);            // only its service state (below)
+    ASSERT_EQ(count(a, ActKind::SetKey, kKeyRescueActive), 1);
+    EXPECT_EQ(a[indexOf(a, ActKind::SetKey, kKeyRescueActive)].value, "0");
     EXPECT_EQ(count(x.r.core.onTick(1500), ActKind::StartRescue), 1);
+}
+
+// With no rescue to say 0 again, a 1 would keep the overlay from ever starting again.
+TEST(StageCore, NoRescueNoHoldOnTheOverlaysRestart) {
+    Rescued x;
+    Running& r = x.r;
+    r.core.rescueExited(100);
+    EXPECT_EQ(r.reply(110, "rescue-active 1"), "error no rescue");
+    r.core.overlayExited(200);
+    EXPECT_EQ(count(r.core.onTick(1200), ActKind::StartOverlay), 1);
 }
 
 // The stage is thimsy-rescue's init: it keeps the service state the overlay reads before it leaves
@@ -844,7 +856,8 @@ TEST(StageCore, ARescueForkThatEndsAfterTheLaunchIsStopped) {
 }
 
 TEST(StageCore, RescueActiveTakesOnlyZeroOrOne) {
-    Running r(false);
+    Rescued x;
+    Running& r = x.r;
     EXPECT_EQ(r.reply(0, "rescue-active").compare(0, 6, "error "), 0);
     EXPECT_EQ(r.reply(0, "rescue-active 2").compare(0, 6, "error "), 0);
     EXPECT_EQ(r.reply(0, "rescue-active 1"), "ok");
@@ -1260,6 +1273,22 @@ TEST(StageCore, AParkThatDoesNotFreezeIn500MsIsRefusedAndTheGameRunsOn) {
     EXPECT_FALSE(c.parkPending());
     EXPECT_FALSE(c.parked());
     EXPECT_FALSE(c.runState().frozen());
+}
+
+// The next launch's stage may run before the parked one's rescue has gone (`next:park`): the rescue's keys are
+// the next launch's by then, and its overlay reads them to know whether a CPU menu can take a raise.
+TEST(StageCore, AParkedLaunchsRescueLeavesTheNextLaunchsKeys) {
+    Parkable p;
+    StageCore& c = p.r.core;
+    p.r.verb(0, "rescue-active 1");
+    p.park(10);
+    Acts f = c.cgroupFrozen(20, true);
+    ASSERT_EQ(count(f, ActKind::SetKey, kKeyRescueSvc), 1);
+    EXPECT_EQ(f[indexOf(f, ActKind::SetKey, kKeyRescueSvc)].value, "stopped");
+    ASSERT_EQ(count(f, ActKind::SetKey, kKeyRescueActive), 1);
+    EXPECT_EQ(f[indexOf(f, ActKind::SetKey, kKeyRescueActive)].value, "0");
+    EXPECT_LT(indexOf(f, ActKind::SetKey, kKeyRescueSvc), indexOf(f, ActKind::ChannelSend, "parked"));
+    EXPECT_EQ(count(c.rescueExited(100), ActKind::SetKey), 0);
 }
 
 TEST(StageCore, AChildThatIgnoresTheParksSigtermIsKilledAfterASecond) {

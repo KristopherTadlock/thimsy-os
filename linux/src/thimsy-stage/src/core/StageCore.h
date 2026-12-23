@@ -22,8 +22,9 @@
 //   the rescue    thimsy-rescue, the CPU Quick Menu (overlay.md 8.1, RESCUE), started beside the
 //                 overlay and restarted by the same rule in a slot of its own. While it says its
 //                 menu is up (`rescue-active 1`, as it sets sys.gammaos.nano.rescue_active) the
-//                 overlay's restart waits; a rescue that exits with its menu up has the stage clear
-//                 the key, which nothing else would. The launch's end stops it with the overlay.
+//                 overlay's restart waits; at the rescue's exit the stage clears the key, which
+//                 nothing else would do for one that died with its menu up. The launch's end stops
+//                 it with the overlay.
 //                 Its hold on the game is its own reason (`pause rescue`): the overlay's exit or
 //                 reset leaves it, and the rescue's exit drops it. The stage is the rescue's init,
 //                 so it keeps the service state the overlay reads (kKeyRescueSvc).
@@ -62,7 +63,7 @@ constexpr const char* kKeyStageDisplay = "sys.thimsy.stage.display";
 constexpr const char* kKeyOverlayPath = "sys.thimsy.overlay.path";
 constexpr const char* kKeyOverlayLayout = "sys.thimsy.overlay.layout";
 // Written by thimsy-rescue (NanoRescueCore's setRescueActive) and read by the overlay; the stage only
-// clears it when no rescue can (at start, and when the rescue exits with its menu up).
+// clears it when no rescue can (at start, and when the rescue exits).
 constexpr const char* kKeyRescueActive = "sys.gammaos.nano.rescue_active";
 // Android init's state of the nano-rescue service, which the overlay reads before it leaves a raise
 // to the CPU Quick Menu (NanoMenuOverlay.cpp, overlayRescueRunning). The stage is thimsy-rescue's

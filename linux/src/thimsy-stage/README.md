@@ -61,10 +61,11 @@ What it does:
   `sys.gammaos.nano.rescue_active=0` first, since a key left at 1 keeps the overlay from raising.
   While the rescue says its menu is up (`rescue-active 1`, sent with the key), the overlay's restart
   waits, so a crash under a wedged GPU does not use up the overlay's five; at `rescue-active 0` it
-  goes on. A rescue that exits with its menu up has the stage write the key back to 0. The stage
-  is the rescue's init, so it keeps the service state the overlay reads before it leaves a raise to
-  the CPU menu, Android init's `init.svc.nano-rescue`: `stopped` at its own start and at the
-  rescue's exit, `running` from the fork (as thimsy-session keeps the scraper's, W37-docs-1). The
+  goes on. At the rescue's exit the stage writes the key back to 0. What a child sent before it died
+  is always taken before its exit. The stage is the rescue's init, so it keeps the service state the
+  overlay reads before it leaves a raise to the CPU menu, Android init's `init.svc.nano-rescue`: `stopped` at its own start and at the
+  rescue's exit (or at a park, after which the key is the next launch's), `running` from the fork (as
+  thimsy-session keeps the scraper's, W37-docs-1). The
   rescue holds the game with a reason of its own (`pause rescue`): an exit or reset of the overlay
   drops only `menu` and `clock`, so the game stays held under the CPU menu, and an exit of the
   rescue drops `rescue`, so no game stays held with no menu to resume it from. The launch's
@@ -104,7 +105,7 @@ root or the stage's own uid. When the session passes an already bound listening 
 | `ra <COMMAND>` | padd's router | one RetroArch command on its stdin (RetroArch games only) |
 | `heartbeat`, `heartbeat off` | the overlay | the watchdog |
 | `overlay-reset` | padd (the 10 s hold), `thimsy-rescue` | as the watchdog firing |
-| `rescue-active <0\|1>` | `thimsy-rescue` | the CPU Quick Menu is up (1): the overlay's restart waits; down (0) |
+| `rescue-active <0\|1>` | `thimsy-rescue` | the CPU Quick Menu is up (1; `error no rescue` when none runs): the overlay's restart waits; down (0) |
 | `path <a\|b\|c\|d\|none> [why]` | the overlay | the hook's path, for `status` and the miss record |
 | `status` | anyone allowed | `status state=... game=... reasons=... ra=... toggled=... ladder=... close_ms=<the ladder's length> overlay=... [rescue=... rescue-active=1] path=... heartbeat=... [parked=1\|pending]` |
 | `park` | the overlay (`GamePause::park`, Keep Running) | reason `park`; the answer waits for `frozen 1`: `ok`, or `error frozen` after 500 ms; `error no game`, `error no cgroup`, `error already parked` |
