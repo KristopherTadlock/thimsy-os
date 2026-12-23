@@ -18,6 +18,7 @@
 #include "NanoAppFiles.h"  // sdCanon, sdUnder, sdOnShare
 #include "NanoBiosUtil.h"  // rawView, appView
 #include "NanoLaunch.h"    // shellQuote
+#include "NanoPowerHold.h" // isRetroArchProcess
 #include "NanoRaConfig.h"
 #include "platform/seams/Apps.h"            // the RetroArch stop and grant (CU-W40-C1)
 #include "platform/seams/EmulatorPaths.h"   // ScummVM's list (CU-EMU-DEFS)
@@ -1230,14 +1231,10 @@ bool raProcessRunning() {
         snprintf(path, sizeof(path), "/proc/%s/cmdline", e->d_name);
         const int fd = open(path, O_RDONLY | O_CLOEXEC);
         if (fd < 0) continue;
-        char cmd[64] = {};
+        char cmd[256] = {};
         const ssize_t n = read(fd, cmd, sizeof(cmd) - 1);
         close(fd);
-        if (n <= 0) continue;
-        static const char kPkg[] = "com.retroarch.aarch64";   // "<package>" or "<package>:<process>"
-        found = strncmp(cmd, kPkg, sizeof(kPkg) - 1) == 0 && (cmd[sizeof(kPkg) - 1] == '\0' || cmd[sizeof(kPkg) - 1] == ':');
-        const char* slash = strrchr(cmd, '/');   // cmd ends at the program's own name
-        found = found || strcmp(slash ? slash + 1 : cmd, "retroarch") == 0;
+        found = n > 0 && powerhold::isRetroArchProcess(cmd);
     }
     closedir(d);
     return found;

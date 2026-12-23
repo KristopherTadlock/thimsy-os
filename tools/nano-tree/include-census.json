@@ -1303,6 +1303,7 @@
     "nano:NanoLaunch.h",
     "nano:NanoMenu.h",
     "nano:NanoMenuPS3.h",
+    "nano:NanoPowerHold.h",
     "nano:NanoRaConfig.h",
     "nano:NanoSdMove.h",
     "nano:NanoSystemsHeal.h",

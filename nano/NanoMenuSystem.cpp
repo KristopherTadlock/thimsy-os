@@ -50,7 +50,7 @@
 #include "NanoMenu.h"
 #include "NanoMenuShaders.h"
 #include "NanoPlatform.h"
-#include "NanoPowerHold.h"   // shutdownExit
+#include "NanoPowerHold.h"   // shutdownExit, isRetroArchProcess
 #include "NanoSdMove.h"
 #include "NanoSliderHud.h"
 
@@ -700,12 +700,12 @@ bool NanoMenu::isRetroArchRunning() {
         if (*end != '\0' || pid <= 0) continue;
         char cmdPath[64];
         snprintf(cmdPath, sizeof(cmdPath), "/proc/%ld/cmdline", pid);
-        int fd = open(cmdPath, O_RDONLY);
+        int fd = open(cmdPath, O_RDONLY | O_CLOEXEC);
         if (fd < 0) continue;
         char cmdline[256] = {};
-        read(fd, cmdline, sizeof(cmdline) - 1);
+        const ssize_t n = read(fd, cmdline, sizeof(cmdline) - 1);
         close(fd);
-        if (strstr(cmdline, "retroarch")) {
+        if (n > 0 && powerhold::isRetroArchProcess(cmdline)) {
             closedir(dir);
             return true;
         }

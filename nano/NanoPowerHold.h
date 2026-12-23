@@ -25,6 +25,8 @@
 // does this work), so these run only where a platform's power owner reports one (Linux's session).
 #pragma once
 
+#include <string>
+
 namespace android {
 namespace powerhold {
 
@@ -52,6 +54,18 @@ inline OverlayAct overlayAction(bool taken, bool shutdown, bool shown, bool wall
 // (overlayAction answers there, and pollInput does not take the hold, so the overlay's poll gets it).
 inline bool homePowerMenu(bool taken, bool overlayMode, bool promptUp, bool menuOn) {
     return taken && !overlayMode && !promptUp && menuOn;
+}
+
+// Whether a process is RetroArch, by its own name: CMDLINE is what /proc/<pid>/cmdline starts with, up
+// to the first NUL. The Android app (each of its packages, "<package>" or "<package>:<process>") or
+// Linux's program; not a command that only names the package among its arguments (cmd, am), which made a
+// shutdown wait for an exit and arm Quick Resume for a game that had ended.
+inline bool isRetroArchProcess(const char* cmdline) {
+    const std::string name = cmdline;
+    static const std::string kPkg = "com.retroarch";
+    if (name.compare(0, kPkg.size(), kPkg) == 0)
+        return name.size() == kPkg.size() || name[kPkg.size()] == '.' || name[kPkg.size()] == ':';
+    return name.substr(name.rfind('/') + 1) == "retroarch";   // rfind's npos + 1 is 0
 }
 
 // What Nano's own shutdown (NanoMenuSystem.cpp's prepareShutdown, Quick Menu > Power) does about a
