@@ -389,6 +389,20 @@ TEST(IsobmffHeader, IrotAndImirFromTheFile) {
     EXPECT_EQ(h.orientation, 5);
 }
 
+// A picture is shrunk by 8, 4 or 2 as it is decoded, and never below the size asked for.
+TEST(IsobmffHeader, HowFarAPhotoIsShrunkWhileItIsDecoded) {
+    using nanocompat::img::decodeShrink;
+    EXPECT_EQ(decodeShrink(8064, 6048, 256, 192), 8);     // a tile of the photo column
+    EXPECT_EQ(decodeShrink(8064, 6048, 1440, 1080), 4);   // 2016 x 1512
+    EXPECT_EQ(decodeShrink(4032, 3024, 1440, 1080), 2);   // a quarter would be 1008 wide
+    EXPECT_EQ(decodeShrink(4032, 3024, 2016, 1512), 2);   // exactly the half
+    EXPECT_EQ(decodeShrink(4031, 3024, 2016, 1512), 1);   // the half is a pixel short
+    EXPECT_EQ(decodeShrink(8000, 1000, 500, 126), 4);     // the shorter side decides
+    EXPECT_EQ(decodeShrink(4032, 3024, 4032, 3024), 1);
+    EXPECT_EQ(decodeShrink(64, 48, 640, 480), 1);
+    EXPECT_EQ(decodeShrink(4, 1, 0, 0), 1);
+}
+
 TEST(IsobmffHeader, CleanAperture) {
     Header h;
     // 20 x 10 in the middle of 40 x 30: left (40 - 20) / 2 = 10, top (30 - 10) / 2 = 10.
@@ -610,6 +624,15 @@ TEST(ImageDecoderIsobmff, UnsupportedWithoutTheLibrary) {
         EXPECT_STREQ(AImageDecoderHeaderInfo_getMimeType(info), "image/heif");
         EXPECT_EQ(AImageDecoderHeaderInfo_getAlphaFlags(info), ANDROID_BITMAP_FLAGS_ALPHA_OPAQUE);
         AImageDecoder_delete(dec);
+        // A phone's 108 megapixel photo opens, as a JPEG does; more than any phone's does not.
+        s.props[0] = ispe(12000, 9000);
+        const Bytes large = build(s);
+        EXPECT_EQ(AImageDecoder_createFromBuffer(large.data(), large.size(), &dec), ANDROID_IMAGE_DECODER_SUCCESS);
+        AImageDecoder_delete(dec);
+        s.props[0] = ispe(65000, 65000);
+        const Bytes huge = build(s);
+        EXPECT_EQ(AImageDecoder_createFromBuffer(huge.data(), huge.size(), &dec),
+                  ANDROID_IMAGE_DECODER_INVALID_INPUT);
     }
 }
 
@@ -962,6 +985,9 @@ struct Ycc {
     int y, cb, cr;
 };
 const Ycc kYRed{81, 90, 240}, kYGreen{145, 54, 34}, kYBlue{41, 240, 110}, kYWhite{235, 128, 128};
+// How far a flat colour may be off. Read as BT.709 instead, the red would have 24 of green and the
+// green 216 of it.
+constexpr int kFlat = 12;
 
 // A HEIC holding one 64 x 64 HEVC item.
 Bytes heicSingle(const Hevc& hevc, const std::vector<Bytes>& extra) {
@@ -1007,10 +1033,10 @@ TEST(HeifDecode, SingleItem) {
     int w = 0, h = 0;
     ASSERT_EQ(decodeAll(dec, &px, &w, &h), ANDROID_IMAGE_DECODER_SUCCESS);
     EXPECT_EQ(w, 64);
-    EXPECT_TRUE(near(px, w, 32, 32, kRed, 40)) << pixelText(px, w, 32, 32);
+    EXPECT_TRUE(near(px, w, 32, 32, kRed, kFlat)) << pixelText(px, w, 32, 32);
     EXPECT_EQ(int(px[3]), 255);
     ASSERT_EQ(decodeAll(dec, &px, &w, &h, 16, 16), ANDROID_IMAGE_DECODER_SUCCESS);
-    EXPECT_TRUE(near(px, w, 8, 8, kRed, 40)) << pixelText(px, w, 8, 8);
+    EXPECT_TRUE(near(px, w, 8, 8, kRed, kFlat)) << pixelText(px, w, 8, 8);
     AImageDecoder_delete(dec);
 }
 
@@ -1034,7 +1060,7 @@ TEST(HeifDecode, FromAFileLikeThePhotoColumn) {
     // The clean aperture: 32 x 16 from the middle.
     EXPECT_EQ(w, 32);
     EXPECT_EQ(h, 16);
-    EXPECT_TRUE(near(px, w, 16, 8, kBlue, 40)) << pixelText(px, w, 16, 8);
+    EXPECT_TRUE(near(px, w, 16, 8, kBlue, kFlat)) << pixelText(px, w, 16, 8);
     AImageDecoder_delete(dec);
 }
 
@@ -1053,10 +1079,16 @@ TEST(HeifDecode, GridStitchedAndCut) {
     ASSERT_EQ(decodeAll(dec, &px, &w, &h), ANDROID_IMAGE_DECODER_SUCCESS);
     EXPECT_EQ(w, 120);
     EXPECT_EQ(h, 100);
-    EXPECT_TRUE(near(px, w, 10, 10, kRed, 40)) << pixelText(px, w, 10, 10);
-    EXPECT_TRUE(near(px, w, 110, 10, kGreen, 40)) << pixelText(px, w, 110, 10);
-    EXPECT_TRUE(near(px, w, 10, 90, kBlue, 40)) << pixelText(px, w, 10, 90);
-    EXPECT_TRUE(near(px, w, 110, 90, kWhite, 40)) << pixelText(px, w, 110, 90);
+    EXPECT_TRUE(near(px, w, 10, 10, kRed, kFlat)) << pixelText(px, w, 10, 10);
+    EXPECT_TRUE(near(px, w, 110, 10, kGreen, kFlat)) << pixelText(px, w, 110, 10);
+    EXPECT_TRUE(near(px, w, 10, 90, kBlue, kFlat)) << pixelText(px, w, 10, 90);
+    EXPECT_TRUE(near(px, w, 110, 90, kWhite, kFlat)) << pixelText(px, w, 110, 90);
+    // At a quarter of its size, which the tiles are decoded at: 30 x 25, each still in its place.
+    ASSERT_EQ(decodeAll(dec, &px, &w, &h, 30, 25), ANDROID_IMAGE_DECODER_SUCCESS);
+    EXPECT_TRUE(near(px, w, 3, 3, kRed, kFlat)) << pixelText(px, w, 3, 3);
+    EXPECT_TRUE(near(px, w, 26, 3, kGreen, kFlat)) << pixelText(px, w, 26, 3);
+    EXPECT_TRUE(near(px, w, 3, 21, kBlue, kFlat)) << pixelText(px, w, 3, 21);
+    EXPECT_TRUE(near(px, w, 26, 21, kWhite, kFlat)) << pixelText(px, w, 26, 21);
     AImageDecoder_delete(dec);
 
     // The same grid turned a quarter anti-clockwise: 100 x 120, the top-right tile (green) now at
@@ -1066,8 +1098,8 @@ TEST(HeifDecode, GridStitchedAndCut) {
     ASSERT_EQ(decodeAll(dec, &px, &w, &h), ANDROID_IMAGE_DECODER_SUCCESS);
     EXPECT_EQ(w, 100);
     EXPECT_EQ(h, 120);
-    EXPECT_TRUE(near(px, w, 10, 10, kGreen, 40)) << pixelText(px, w, 10, 10);
-    EXPECT_TRUE(near(px, w, 90, 110, kBlue, 40)) << pixelText(px, w, 90, 110);
+    EXPECT_TRUE(near(px, w, 10, 10, kGreen, kFlat)) << pixelText(px, w, 10, 10);
+    EXPECT_TRUE(near(px, w, 90, 110, kBlue, kFlat)) << pixelText(px, w, 90, 110);
     AImageDecoder_delete(dec);
 }
 
