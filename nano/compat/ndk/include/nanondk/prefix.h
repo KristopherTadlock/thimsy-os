@@ -39,10 +39,14 @@
 #ifdef __cplusplus
 #include <android/imagedecoder.h>
 #include <android/performance_hint.h>
+#include <linux/input.h>  // NanoMenu.h keeps a deque of input_event, which this libc++ wants whole
 #include <stddef.h>
 #include <stdint.h>
 
 extern "C" {
+// log/log.h's fatal macros; the declaration is in compat's <android/log.h>, which the NDK's replaces.
+void nanocompat_log_fatal(const char* cond, const char* tag, const char* fmt, ...)
+        __attribute__((__noreturn__, __format__(__printf__, 3, 4)));
 // Android 12.
 AImageDecoderFrameInfo* nanondk_AImageDecoderFrameInfo_create();
 void nanondk_AImageDecoderFrameInfo_delete(AImageDecoderFrameInfo* info);
