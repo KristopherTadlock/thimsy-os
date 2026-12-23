@@ -25,20 +25,9 @@
 #include <cstring>
 #include <dirent.h>
 #include <fcntl.h>
-#include <atomic>
-#include <thread>
 #include <unistd.h>
 #include <math.h>
 #include <string>
-
-#include <aidl/android/hardware/health/BatteryStatus.h>
-#include <aidl/android/hardware/health/IHealth.h>
-#include <aidl/android/hardware/light/ILights.h>
-#include <aidl/android/hardware/light/HwLight.h>
-#include <aidl/android/hardware/light/HwLightState.h>
-#include <aidl/android/hardware/light/LightType.h>
-#include <android/binder_manager.h>
-#include <android/hardware/health/2.0/IHealth.h>   // HIDL fallback (Brick ships @2.0)
 
 #include <cutils/properties.h>
 #include <utils/Log.h>

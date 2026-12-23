@@ -1738,15 +1738,7 @@
     "nano:NanoSdMove.h",
     "nano:NanoSliderHud.h",
     "shim:compat/include/cutils/properties.h",
-    "shim:compat/include/utils/Log.h",
-    "stub:compat/stubs/include/aidl/android/hardware/health/BatteryStatus.h",
-    "stub:compat/stubs/include/aidl/android/hardware/health/IHealth.h",
-    "stub:compat/stubs/include/aidl/android/hardware/light/HwLight.h",
-    "stub:compat/stubs/include/aidl/android/hardware/light/HwLightState.h",
-    "stub:compat/stubs/include/aidl/android/hardware/light/ILights.h",
-    "stub:compat/stubs/include/aidl/android/hardware/light/LightType.h",
-    "stub:compat/stubs/include/android/binder_manager.h",
-    "stub:compat/stubs/include/android/hardware/health/2.0/IHealth.h"
+    "shim:compat/include/utils/Log.h"
    ]
   },
   "NanoMenuUtils.h": {
@@ -2870,20 +2862,20 @@
   },
   "platform/firmware/Power.cpp": {
    "includes": [
+    "android:aidl/android/hardware/health/BatteryStatus.h",
+    "android:aidl/android/hardware/health/IHealth.h",
+    "android:android/hardware/health/2.0/IHealth.h",
     "nano:NanoIdlePolicy.h",
     "nano:NanoMenu.h",
     "nano:NanoPlatform.h",
     "nano:platform/firmware/Power.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/utils/Log.h",
-    "stub:compat/stubs/include/aidl/android/hardware/health/BatteryStatus.h",
-    "stub:compat/stubs/include/aidl/android/hardware/health/IHealth.h",
     "stub:compat/stubs/include/aidl/android/hardware/light/HwLight.h",
     "stub:compat/stubs/include/aidl/android/hardware/light/HwLightState.h",
     "stub:compat/stubs/include/aidl/android/hardware/light/ILights.h",
     "stub:compat/stubs/include/aidl/android/hardware/light/LightType.h",
-    "stub:compat/stubs/include/android/binder_manager.h",
-    "stub:compat/stubs/include/android/hardware/health/2.0/IHealth.h"
+    "stub:compat/stubs/include/android/binder_manager.h"
    ]
   },
   "platform/firmware/Power.h": {
@@ -8952,14 +8944,6 @@
      "GLES2/gl2.h"
     ],
     "stub": [
-     "aidl/android/hardware/health/BatteryStatus.h",
-     "aidl/android/hardware/health/IHealth.h",
-     "aidl/android/hardware/light/HwLight.h",
-     "aidl/android/hardware/light/HwLightState.h",
-     "aidl/android/hardware/light/ILights.h",
-     "aidl/android/hardware/light/LightType.h",
-     "android/binder_manager.h",
-     "android/hardware/health/2.0/IHealth.h",
      "android/looper.h",
      "android/sensor.h",
      "binder/IBinder.h"
@@ -9775,6 +9759,11 @@
     "gammaos-nano"
    ],
    "needs": {
+    "android": [
+     "aidl/android/hardware/health/BatteryStatus.h",
+     "aidl/android/hardware/health/IHealth.h",
+     "android/hardware/health/2.0/IHealth.h"
+    ],
     "lib:egl": [
      "EGL/egl.h"
     ],
@@ -9785,14 +9774,11 @@
      "GLES2/gl2.h"
     ],
     "stub": [
-     "aidl/android/hardware/health/BatteryStatus.h",
-     "aidl/android/hardware/health/IHealth.h",
      "aidl/android/hardware/light/HwLight.h",
      "aidl/android/hardware/light/HwLightState.h",
      "aidl/android/hardware/light/ILights.h",
      "aidl/android/hardware/light/LightType.h",
      "android/binder_manager.h",
-     "android/hardware/health/2.0/IHealth.h",
      "android/looper.h",
      "android/sensor.h",
      "binder/IBinder.h"

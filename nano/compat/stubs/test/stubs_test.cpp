@@ -19,15 +19,12 @@
 // call site in a [core] file, named in its comment), and at run time everything is inert: creates
 // and lookups fail, nothing crashes, and each stubbed function logs once.
 
-#include <aidl/android/hardware/health/BatteryStatus.h>
-#include <aidl/android/hardware/health/IHealth.h>
 #include <aidl/android/hardware/light/HwLight.h>
 #include <aidl/android/hardware/light/HwLightState.h>
 #include <aidl/android/hardware/light/ILights.h>
 #include <aidl/android/hardware/light/LightType.h>
 #include <android/binder_manager.h>
 #include <android/gui/BnScreenCaptureListener.h>
-#include <android/hardware/health/2.0/IHealth.h>
 #include <android/hardware/light/2.0/ILight.h>
 #include <android/hardware_buffer.h>
 #include <android/looper.h>
@@ -283,7 +280,7 @@ TEST(Binder, ServiceManagerKnowsNothing) {
     IPCThreadState::self()->stopProcess();
 }
 
-TEST(Hals, NoLightsNoHealth) {
+TEST(Hals, NoLights) {
     {
         using aidl::android::hardware::light::HwLight;
         using aidl::android::hardware::light::HwLightState;
@@ -320,35 +317,6 @@ TEST(Hals, NoLightsNoHealth) {
             state.brightnessMode = HidlBrightness::USER;
             hal->setLight(HidlType::BACKLIGHT, state);
         }
-    }
-    {
-        using aidl::android::hardware::health::BatteryStatus;
-        using aidl::android::hardware::health::IHealth;
-        std::shared_ptr<IHealth> h = IHealth::fromBinder(ndk::SpAIBinder(AServiceManager_checkService("x")));
-        EXPECT_FALSE(h);
-        BatteryStatus st = BatteryStatus::UNKNOWN;
-        if (h) {
-            int32_t cap = -1;
-            auto s1 = h->getCapacity(&cap);
-            if (s1.isOk()) h->getChargeStatus(&st);
-        }
-        EXPECT_TRUE(st != BatteryStatus::FULL);
-    }
-    {
-        namespace H2 = android::hardware::health::V2_0;
-        namespace H1 = android::hardware::health::V1_0;
-        android::sp<H2::IHealth> hidl = H2::IHealth::getService("default");
-        EXPECT_TRUE(hidl == nullptr);
-        bool charging = false;
-        if (hidl != nullptr) {
-            auto r1 = hidl->getCapacity([&](H2::Result, int32_t) {});
-            if (r1.isOk())
-                hidl->getChargeStatus([&](H2::Result res, H1::BatteryStatus st) {
-                    if (res == H2::Result::SUCCESS) charging = (st == H1::BatteryStatus::CHARGING);
-                });
-        }
-        hidl = nullptr;
-        EXPECT_FALSE(charging);
     }
 }
 
