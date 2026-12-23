@@ -164,7 +164,8 @@ an `argv[0]` named `retroarch`.
 finishing: holds dropped, `sys.thimsy.game.drawn`/`.start_ms` and
 `sys.thimsy.overlay.path`/`.layout` cleared, overlay and rescue kept, `between` sent on the launch
 channel, 20 s timer. In Between, an overlay exit (no respawn), `close`, `close now` or the timer
-ends the launch with exit status **4**. `next` re-reads `launch.json`, takes definition, kind,
+ends the launch with exit status **4**; so does an overlay that exits while `close keep` is still
+closing the old game, as soon as that game is gone. `next` re-reads `launch.json`, takes definition, kind,
 output and rotation, refuses only a different `display` (`next-failed display`), resets the ladder,
 run state, unplug watch and drawn state, writes `start_ms`, and sends `spawn` with new pipes. A
 `next` outside Between is answered `next-failed not-between` before the shell reads `launch.json` or

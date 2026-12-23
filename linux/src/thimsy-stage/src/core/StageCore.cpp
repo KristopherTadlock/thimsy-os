@@ -159,6 +159,13 @@ Acts StageCore::overlayExited(Ms now) {
         return out;
     }
     Acts out;
+    if (keepOverlay_) {
+        // It died while the old game was closing for its switch, and only that overlay knew the next one:
+        // the game still ends by its ladder, then the launch does, not after 20 s of an empty Between.
+        out.push_back(Act::log("the overlay exited while a switch was closing the game: no next game comes"));
+        keepOverlay_ = false;
+        exitStatus_ = kExitSwitchFailed;
+    }
     watchdog_.disarm();
     // A dead overlay holds nothing: its hook lifts the gate when the socket closes, and padd drops
     // its intercept lease with its tap connection (guard 3). The stage drops its reasons, and

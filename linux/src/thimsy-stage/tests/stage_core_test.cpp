@@ -1065,6 +1065,20 @@ TEST(StageCore, BetweenTimerEndsTheLaunch) {
     EXPECT_EQ(count(a, ActKind::Exit, kExitSwitchFailed), 1);
 }
 
+// The overlay that asked for the switch dies while the old game is still saving: no `next` can come, so the
+// launch ends with that game, not after 20 s of a black screen.
+TEST(StageCore, AnOverlayThatDiesDuringCloseKeepEndsTheLaunchWithTheOldGame) {
+    Running r(false);
+    r.verb(0, "close keep");
+    Acts a = r.core.overlayExited(50);
+    EXPECT_EQ(count(a, ActKind::SignalGame), 0);   // the game keeps its time to save
+    EXPECT_EQ(count(a, ActKind::CgroupKill), 0);
+    r.core.gameExited(100);
+    a = r.core.cgroupEmptied(150);
+    EXPECT_EQ(count(a, ActKind::ChannelSend, "between"), 0);
+    EXPECT_EQ(count(a, ActKind::Exit, kExitSwitchFailed), 1);
+}
+
 TEST(StageCore, CloseKeepWithNoGameIsRefused) {
     StageCore c(StageConfig(), setupFor(false));
     c.start(0);
