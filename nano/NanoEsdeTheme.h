@@ -194,7 +194,8 @@ public:
     const std::string& selectedAspect() const { return mSelAspect; }
 
     // The active transition animation for entering / leaving a gamelist, resolved at load from the
-    // theme's first declared <transitions> profile (ES-DE's "automatic"), INSTANT when none.
+    // profile the variant names, else the theme's first declared one (ES-DE's "automatic"), INSTANT
+    // when none.
     XsAnim xsSystemToGamelist() const { return mXsSysToGl; }
     XsAnim xsGamelistToSystem() const { return mXsGlToSys; }
 
@@ -211,7 +212,9 @@ public:
     static Capabilities parseCapabilities(const std::string& themeSetDir);
 
     // ${var} substitution. keepSystem leaves ${system.*} placeholders raw (used for path
-    // properties so the renderer can resolve them per system). Public for the parse walk.
+    // properties so the renderer can resolve them per system). Nano has no ES-DE collections, so
+    // ${system.X.noCollections} is ${system.X}, and a property that uses ${system.X.autoCollections}
+    // or ${system.X.customCollections} is left out, as ES-DE does for a plain system.
     std::string subst(const std::string& in, bool keepSystem = false) const;
 
     // The UI locale ("en_GB", "de_DE"; "en-GB" is accepted) used to pick a theme's <language>
@@ -252,6 +255,7 @@ private:
     // The ES-DE ThemeData parse order (see parseFile): variables, colour scheme / font size /
     // language blocks, includes, views, then variants and aspect ratios, recursively.
     void parseFile(tinyxml2::XMLElement* root, const std::string& baseDir, int depth);
+    void parseTransitions(tinyxml2::XMLElement* node);
     void parseVariables(tinyxml2::XMLElement* node, const std::string& baseDir);
     void parseIncludes(tinyxml2::XMLElement* node, const std::string& baseDir, int depth);
     void parseVariants(tinyxml2::XMLElement* node, const std::string& baseDir, int depth);

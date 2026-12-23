@@ -153,10 +153,7 @@ static std::map<std::string, std::string> esdeSysVars(const std::string& sysThem
     // the full display name; use the short theme id (romDir/shortname) to match, consistent with the
     // per-path resolver which already substitutes ${system.name} with the short id.
     v["system.name"] = sysTheme;
-    v["system.fullName"] = full;
-    v["system.fullName.noCollections"] = full;
-    v["system.fullName.autoCollections"] = full;
-    v["system.fullName.customCollections"] = full;
+    v["system.fullName"] = full;   // the parser answers the .noCollections/.autoCollections/... forms
     return v;
 }
 

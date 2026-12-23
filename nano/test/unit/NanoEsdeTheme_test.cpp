@@ -386,3 +386,86 @@ TEST(EsdeThemeRules, EveryPropertyTheRendererReadsIsKept) {
     EXPECT_EQ(carousel->getS("gradientType", ""), "vertical");
     removeTree(dir);
 }
+
+// A system is never an ES-DE collection here: the .noCollections form is the plain variable, and a
+// property (or a variable) made for collections is left out instead of drawn over the system's own.
+TEST(EsdeThemeRules, CollectionVariablesDoNotApply) {
+    const std::string dir = tempTheme("collections");
+    writeFile(dir + "/theme.xml",
+              "<theme><variables><label>${system.fullName.autoCollections}</label></variables>"
+              "<view name=\"system\"><image name=\"logo\">"
+              "<path>./logos/${system.theme.noCollections}.svg</path>"
+              "<path>./logos/auto-${system.theme.autoCollections}.svg</path></image>"
+              "<text name=\"plain\"><text>${system.fullName.noCollections}</text></text>"
+              "<text name=\"auto\"><text>${system.fullName.autoCollections}</text></text>"
+              "<text name=\"custom\"><text>${system.name.customCollections}</text></text>"
+              "<text name=\"label\"><text>${label}</text></text></view></theme>");
+    Theme t;
+    ASSERT_TRUE(loadTheme(t, dir)) << t.error();
+    ASSERT_NE(t.element("system", "image", "logo"), nullptr);
+    EXPECT_EQ(t.element("system", "image", "logo")->getPath("path"), dir + "/logos/${system.theme}.svg");
+    ASSERT_NE(t.element("system", "text", "plain"), nullptr);
+    EXPECT_EQ(t.element("system", "text", "plain")->getS("text", ""), "Super Nintendo");
+    for (const char* name : {"auto", "custom", "label"}) {
+        const Element* e = t.element("system", "text", name);
+        ASSERT_NE(e, nullptr) << name;
+        EXPECT_FALSE(e->has("text")) << name;
+    }
+    removeTree(dir);
+}
+
+TEST(EsdeThemeRules, YesAndNoGoByTheFirstLetter) {
+    const std::string dir = tempTheme("bools");
+    writeFile(dir + "/capabilities.xml",
+              "<themeCapabilities><variant name=\"default\"><selectable>True</selectable></variant>"
+              "<variant name=\"one\"><selectable>1</selectable></variant>"
+              "<variant name=\"hidden\"><selectable>False</selectable></variant></themeCapabilities>");
+    writeFile(dir + "/theme.xml",
+              "<theme><view name=\"gamelist\"><rating name=\"r\"><hideIfZero>Yes</hideIfZero>"
+              "<overlay>False</overlay></rating></view></theme>");
+    Theme t;
+    ASSERT_TRUE(loadTheme(t, dir)) << t.error();
+    ASSERT_EQ(t.capabilities().variants.size(), 3u);
+    EXPECT_TRUE(t.capabilities().variants[0].selectable);
+    EXPECT_TRUE(t.capabilities().variants[1].selectable);
+    EXPECT_FALSE(t.capabilities().variants[2].selectable);
+    const Element* r = t.element("gamelist", "rating", "r");
+    ASSERT_NE(r, nullptr);
+    EXPECT_TRUE(r->getB("hideIfZero", false));
+    EXPECT_FALSE(r->getB("overlay", true));
+    removeTree(dir);
+}
+
+TEST(EsdeThemeRules, NamesAreSplitAtLineBreaksToo) {
+    const std::string dir = tempTheme("names");
+    writeFile(dir + "/theme.xml",
+              "<theme><view name=\"system\n\tgamelist\"><text name=\"a\nb,,c\"><text>x</text></text>"
+              "</view></theme>");
+    Theme t;
+    ASSERT_TRUE(loadTheme(t, dir)) << t.error();
+    for (const char* view : {"system", "gamelist"})
+        for (const char* name : {"a", "b", "c"}) EXPECT_NE(t.element(view, "text", name), nullptr) << view << name;
+    removeTree(dir);
+}
+
+TEST(EsdeThemeRules, AVariantPicksItsTransitions) {
+    const std::string dir = tempTheme("transitions");
+    writeFile(dir + "/capabilities.xml",
+              "<themeCapabilities><variant name=\"default\"/><variant name=\"calm\"/><variant name=\"odd\"/>"
+              "<transitions name=\"moving\"><systemToGamelist>slide</systemToGamelist>"
+              "<gamelistToSystem>slide</gamelistToSystem></transitions>"
+              "<transitions name=\"soft\"><systemToGamelist>fade</systemToGamelist></transitions>"
+              "</themeCapabilities>");
+    writeFile(dir + "/theme.xml",
+              "<theme><variant name=\"calm\"><transitions>soft</transitions></variant>"
+              "<variant name=\"odd\"><transitions>unknown</transitions></variant></theme>");
+    Theme first, calm, odd;
+    ASSERT_TRUE(loadTheme(first, dir)) << first.error();
+    EXPECT_EQ(first.xsSystemToGamelist(), nanoesde::XsAnim::SLIDE);
+    ASSERT_TRUE(loadTheme(calm, dir, "calm")) << calm.error();
+    EXPECT_EQ(calm.xsSystemToGamelist(), nanoesde::XsAnim::FADE);
+    EXPECT_EQ(calm.xsGamelistToSystem(), nanoesde::XsAnim::INSTANT);
+    ASSERT_TRUE(loadTheme(odd, dir, "odd")) << odd.error();
+    EXPECT_EQ(odd.xsGamelistToSystem(), nanoesde::XsAnim::SLIDE);
+    removeTree(dir);
+}

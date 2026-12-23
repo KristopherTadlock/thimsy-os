@@ -18,6 +18,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <limits.h>
+#include <set>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -354,20 +355,31 @@ static int splitFloats(const std::string& in, float* out, int max) {
     return n;
 }
 
-// Split a comma/space separated list of names.
+// Split a list of names at commas and white space, each name once: a block is read again for every
+// name that matches it.
 static std::vector<std::string> splitNames(const char* in) {
     std::vector<std::string> out;
     if (!in) return out;
-    std::string s = in;
-    for (size_t i = 0; i < s.size();) {
-        size_t j = s.find_first_of(", ", i);
-        std::string one = trim(s.substr(i, j == std::string::npos ? j : j - i));
-        if (!one.empty()) out.push_back(one);
-        if (j == std::string::npos) break;
-        i = j + 1;
+    static const char kDelims[] = ", \t\r\n";
+    const std::string s = in;
+    std::set<std::string> seen;
+    size_t i = s.find_first_not_of(kDelims);
+    while (i != std::string::npos) {
+        const size_t j = s.find_first_of(kDelims, i);
+        const std::string one = s.substr(i, j == std::string::npos ? j : j - i);
+        if (seen.insert(one).second) out.push_back(one);
+        i = s.find_first_not_of(kDelims, j);
     }
     return out;
 }
+
+static bool endsWith(const std::string& s, const char* tail) {
+    const size_t n = strlen(tail);
+    return s.size() >= n && s.compare(s.size() - n, n, tail) == 0;
+}
+
+// What a ${system.*} variable that does not apply stands for: a property holding it is left out.
+static const char kDoesNotApply = '\b';
 
 static bool underDir(const std::string& path, const std::string& dir) {
     if (dir.empty()) return false;
@@ -436,13 +448,26 @@ std::string Theme::subst(const std::string& in, bool keepSystem) const {
             size_t end = s.find('}', pos);
             if (end == std::string::npos) break;
             std::string name = s.substr(pos + 2, end - pos - 2);
-            if (keepSystem && name.rfind("system.", 0) == 0) {
-                pos = s.find("${", end + 1);   // leave ${system.*} raw for the renderer
-                continue;
+            std::string rep;
+            if (name.rfind("system.", 0) == 0 &&
+                (endsWith(name, ".autoCollections") || endsWith(name, ".customCollections"))) {
+                rep = kDoesNotApply;   // Nano's systems are never ES-DE collections
+            } else {
+                if (name.rfind("system.", 0) == 0) {
+                    static const char kNoCollections[] = ".noCollections";
+                    if (endsWith(name, kNoCollections)) {   // so this is the plain variable
+                        name.resize(name.size() - strlen(kNoCollections));
+                        s.replace(pos + 2, end - pos - 2, name);
+                        end = pos + 2 + name.size();
+                    }
+                    if (keepSystem) {
+                        pos = s.find("${", end + 1);   // leave ${system.*} raw for the renderer
+                        continue;
+                    }
+                }
+                auto it = mVars.find(name);
+                if (it != mVars.end()) rep = it->second;
             }
-            auto it = mVars.find(name);
-            static const std::string kEmpty;
-            const std::string& rep = it == mVars.end() ? kEmpty : it->second;
             if (s.size() - (end + 1 - pos) + rep.size() > kMaxThemeValue) {
                 overLimit("a substituted value over 64 KB");
                 return std::string();
@@ -500,9 +525,10 @@ Capabilities Theme::parseCapabilities(const std::string& themeSetDir) {
             cap.label = pickCapabilityLabel(c);
             for (XMLElement* ch = c->FirstChildElement(); ch; ch = ch->NextSiblingElement()) {
                 std::string t = ch->Name();
-                if (t == "selectable")
-                    cap.selectable = ch->GetText() && trim(ch->GetText()) == "true";
-                else if (t == "override") {
+                if (t == "selectable") {   // ES-DE: yes, unless it starts as "0", "false" or "no" does
+                    const std::string v = ch->GetText() ? trim(ch->GetText()) : "";
+                    cap.selectable = v.empty() || !strchr("0fFnN", v[0]);
+                } else if (t == "override") {
                     // ES-DE's <override> uses CHILD elements <trigger>/<mediaType>/<useVariant>
                     // (ThemeData::parseThemeCapabilities), NOT a trigger= attribute. Read them as
                     // children; an override with no useVariant is ignored, exactly as ES-DE does.
@@ -599,6 +625,7 @@ const Element* Theme::element(const std::string& view, const std::string& type,
 // every system and resolves those per system at draw time.
 void Theme::parseFile(XMLElement* root, const std::string& baseDir, int depth) {
     if (!root || depth > 40 || stopped()) return;
+    parseTransitions(root);
     parseVariables(root, baseDir);
     parseColorSchemes(root, baseDir, depth);
     parseFontSizes(root, baseDir, depth);
@@ -607,6 +634,20 @@ void Theme::parseFile(XMLElement* root, const std::string& baseDir, int depth) {
     parseViews(root, baseDir);
     parseVariants(root, baseDir, depth);
     parseAspectRatios(root, baseDir, depth);
+}
+
+void Theme::parseTransitions(XMLElement* node) {
+    // <transitions>name</transitions> in a variant picks one of the capabilities' profiles instead of
+    // the first (ES-DE's variant-defined transitions).
+    XMLElement* t = node->FirstChildElement("transitions");
+    if (!t || !t->GetText()) return;
+    const std::string want = trim(t->GetText());
+    for (const auto& p : mCaps.transitions) {
+        if (p.name != want) continue;
+        mXsSysToGl = p.systemToGamelist;
+        mXsGlToSys = p.gamelistToSystem;
+        return;
+    }
 }
 
 void Theme::parseVariables(XMLElement* node, const std::string& baseDir) {
@@ -647,6 +688,7 @@ void Theme::parseVariants(XMLElement* node, const std::string& baseDir, int dept
     for (XMLElement* c = node->FirstChildElement("variant"); c; c = c->NextSiblingElement("variant")) {
         for (auto& one : splitNames(c->Attribute("name"))) {
             if (one != mSelVariant && one != "all") continue;
+            parseTransitions(c);
             parseVariables(c, baseDir);
             parseColorSchemes(c, baseDir, depth);
             parseFontSizes(c, baseDir, depth);
@@ -740,8 +782,10 @@ void Theme::parseViews(XMLElement* node, const std::string& baseDir) {
                                 if (!key) key = p->Attribute("badge");
                                 const char* raw = p->GetText();
                                 if (key && raw && *raw) {
+                                    const std::string val = trim(subst(raw, /*keepSystem=*/true));
+                                    if (val.find(kDoesNotApply) != std::string::npos) continue;
                                     Prop pr; pr.type = PT_PATH;
-                                    pr.s = confine(resolvePath(trim(subst(raw, /*keepSystem=*/true)), baseDir));
+                                    pr.s = confine(resolvePath(val, baseDir));
                                     if (!pr.s.empty()) elem.props[std::string(pn) + ":" + key] = pr;
                                 }
                                 continue;
@@ -753,7 +797,7 @@ void Theme::parseViews(XMLElement* node, const std::string& baseDir) {
                             // system (slate uses a folder segment, Art Book Next a filename).
                             std::string val = trim(subst(raw ? raw : "",
                                                          /*keepSystem=*/pit->second == PT_PATH));
-                            if (val.empty()) continue;
+                            if (val.empty() || val.find(kDoesNotApply) != std::string::npos) continue;
                             Prop pr; pr.type = pit->second;
                             switch (pit->second) {
                                 case PT_NORMALIZED_PAIR: {
@@ -770,7 +814,8 @@ void Theme::parseViews(XMLElement* node, const std::string& baseDir) {
                                 case PT_STRING: pr.s = val; break;
                                 case PT_UINT: pr.u = (unsigned)strtoul(val.c_str(), nullptr, 10); break;
                                 case PT_FLOAT: pr.f = themeNumber(strtof(val.c_str(), nullptr)); break;
-                                case PT_BOOL: pr.b = (val == "true" || val == "1"); break;
+                                // As ES-DE, by its first letter: "True", "yes" and "1" are all yes.
+                                case PT_BOOL: pr.b = strchr("1tTyY", val[0]) != nullptr; break;
                             }
                             elem.props[p->Name()] = pr;
                         }
