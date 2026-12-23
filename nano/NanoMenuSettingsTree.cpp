@@ -820,6 +820,8 @@ static bool settingsHintAvailable(const std::string& id) {
     if (id == "apps_info") return nanoplat::get().has(nanoplat::Cap::SystemSettingsApp);
     // Network & Internet > Wi-Fi: only where the device has Wi-Fi.
     if (id == "wifi") return nanoplat::get().has(nanoplat::Cap::Wifi);
+    // Connected Devices > Bluetooth: only where the device has Bluetooth.
+    if (id == "bt") return nanoplat::get().has(nanoplat::Cap::Bluetooth);
     return true;
 }
 

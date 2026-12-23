@@ -113,6 +113,7 @@ class FirmwareCapabilities : public nanoplat::Capabilities {
         case Cap::AppOrientation:      // WindowManagerService reads force_orientation
         case Cap::WirelessDebugging:   // Android's adb over Wi-Fi (parity-14)
         case Cap::Wifi:                // every device this firmware is made for has it
+        case Cap::Bluetooth:           // and this
             return true;
         case Cap::Count:
             return false;

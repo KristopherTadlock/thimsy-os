@@ -770,7 +770,7 @@ What GitHub Actions showed is in DECISIONS.md CU-TURN-10. vkms has no AFBC, no V
 ### A device without Wi-Fi (Cap::Wifi, PA-323): written, uncompiled; device checks owed
 
 - [ ] 1. RG ARC-S, first boot: wait 15 s at the language page. The setup goes from the language straight to the time zone, and back again; it ends as usual. `thimsy-prop get sys.thimsy.net.wifi` says `0`.
-- [ ] 2. RG ARC-S, 15 s after a boot: no Wi-Fi in the Quick Menu (also in the DSi, Minima and ES-DE looks), no Internet Connection or Internet Connection Settings under Network Settings, no Airplane Mode, no Wireless Debugging. Internet Connection Test, Network Shares, Syncthing, System Update and the scraper are still there.
+- [ ] 2. RG ARC-S, 15 s after a boot: no Wi-Fi in the Quick Menu (also in the DSi, Minima and ES-DE looks), no Internet Connection or Internet Connection Settings under Network Settings, no Airplane Mode, no Wireless Debugging, no Accessory Settings (Bluetooth's devices; none on this device either). Internet Connection Test, Network Shares, Syncthing, System Update and the scraper are still there.
 - [ ] 3. RG ARC-D: all of them are there right after a boot, with Wi-Fi off, after a sleep, and after `rmmod rtw88_8821cs` (a crashed driver), also when `D30net` is run again then. The key stays `1`.
 - [ ] 4. RG ARC-S with a USB Wi-Fi stick whose driver was loaded by hand (nothing loads modules when a device is plugged in): the rows come at once at the home, and go about 10 s after it is pulled. After a sleep with the stick in, they are still there.
 - [ ] 5. A device with a second panel and Wi-Fi: the Control Center's Wi-Fi tile is there, and turning Wi-Fi off leaves it.

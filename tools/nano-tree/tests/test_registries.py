@@ -258,6 +258,7 @@ class Capabilities(unittest.TestCase):
                           ("SecondScreenApps", "never()"),
                           ("AppOrientation", 'marker("app-orientation")'),
                           ("Wifi", 'runtimeKeyNotOff("sys.thimsy.net.wifi")'),
+                          ("Bluetooth", 'deviceFlag("bluetooth")'),
                           ("WirelessDebugging", 'marker("usb-debugging"), runtimeKeyNotOff("sys.thimsy.net.wifi")'),
                           ("ControlCenter", 'deviceCount("panels"), runtimeKey("sys.thimsy.display.panels_split")'),
                           ("DualStack", 'deviceCount("panels"), runtimeKey("sys.thimsy.display.panels_split")')):

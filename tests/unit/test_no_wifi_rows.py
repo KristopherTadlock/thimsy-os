@@ -1,4 +1,5 @@
-"""The Wi-Fi settings hide on a device without Wi-Fi (Cap::Wifi; the owner, 2026-12-23), as the
+"""The Wi-Fi settings hide on a device without Wi-Fi (Cap::Wifi; the owner, 2026-12-23), and Bluetooth's
+device screens on one without Bluetooth (Cap::Bluetooth), as the
 Bluetooth switch and Wireless Debugging do: every place in the menus asks the one capability.
 
 The rules themselves run in nano/test/unit (menu_rows_caps_test.cpp, NanoSetupRules_test.cpp),
@@ -52,6 +53,23 @@ class NoWifiRows(util.TestCase):
         self.assertIn('b.screen("wifi", "Wi-Fi", 0);', tree)
         body = dual.function(tree, "static bool settingsHintAvailable(const std::string& id) {")
         self.assertIn('if (id == "wifi") return %s;' % HAS, body)
+
+    def test_bluetooths_device_screens(self):
+        """They hide on a device without Bluetooth, as the switch does. Accessory Settings has no other row
+        in a build without the PS3's dead ones, so it hides too instead of opening empty."""
+        has = "platform.has(nanoplat::Cap::Bluetooth);"
+        body = dual.function(self.menu, "static bool ps3FeatureRowAvailable(const char* name) {")
+        self.assertRegex(body, r'"Accessory Settings"\) \|\| !strcmp\(name, "Manage Bluetooth® Devices"\)\)\s+return ' +
+                         re.escape(has))
+        data = read("NanoMenuPS3Data.h")
+        self.assertRegex(data, r"#ifndef NANO_XMB_HIDE_LEGACY\n#define NANO_XMB_HIDE_LEGACY 1\n")
+        table = re.search(r"kAccessoryCh\[\] = \{\n(.*?)\n\};", data, re.S).group(1)
+        shown = re.sub(r"(?s)#if !NANO_XMB_HIDE_LEGACY.*?#endif", "", table)
+        self.assertEqual(re.findall(r'(?m)^  \{"([^"]+)"', shown), ["Manage Bluetooth® Devices"])
+        tree = read("NanoMenuSettingsTree.cpp")
+        self.assertIn('b.screen("bt", "Bluetooth", 1);', tree)
+        self.assertIn('if (id == "bt") return nanoplat::get().has(nanoplat::Cap::Bluetooth);',
+                      dual.function(tree, "static bool settingsHintAvailable(const std::string& id) {"))
 
     def test_the_control_centers_tile(self):
         """Neither drawn nor tapped, and the baked layer is made again when the answer changes."""

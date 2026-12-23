@@ -251,6 +251,13 @@ TEST_F(CapabilityRulesTest, WifiShowsUntilTheSessionSaysNone) {
     EXPECT_FALSE(caps->has(Cap::Wifi));   // and pulled
 }
 
+// Cap::Bluetooth is the device's description, as the Bluetooth switch: a device that says nothing has none.
+TEST_F(CapabilityRulesTest, BluetoothIsTheDevicesDescription) {
+    EXPECT_FALSE(nanolinux::caps::create()->has(Cap::Bluetooth));   // no "bluetooth" (the ARC-S)
+    ASSERT_EQ(property_set("ro.thimsy.device.bluetooth", "true"), 0);
+    EXPECT_TRUE(nanolinux::caps::create()->has(Cap::Bluetooth));
+}
+
 // Airplane Mode and Reset Wi-Fi & Bluetooth hide only with no radio left. (Their capabilities also
 // need a feature define this program is built without, so the condition is asked alone.)
 TEST_F(CapabilityRulesTest, AirplaneModeAndResetNeedARadio) {

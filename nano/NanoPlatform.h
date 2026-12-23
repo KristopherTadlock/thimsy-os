@@ -814,6 +814,9 @@ enum class Cap {
     // sys.thimsy.net.wifi, unset until the session knows (shown); it changes while Nano runs, as a USB
     // Wi-Fi stick comes and goes, so ask when a menu is built and never keep the answer.
     Wifi,
+    // The device has Bluetooth (off still counts): the menus' Bluetooth device screens. The firmware: every
+    // device has it. Linux: ro.thimsy.device.bluetooth, as the Bluetooth switch (bluetooth_on).
+    Bluetooth,
     Count                // not a capability: how many there are
 };
 

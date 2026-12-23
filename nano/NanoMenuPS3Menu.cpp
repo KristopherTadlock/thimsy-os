@@ -1022,6 +1022,9 @@ static bool ps3FeatureRowAvailable(const char* name) {
     // System Update installs through the platform's updater (CU-UPDATER; Linux: thimsy-update's
     // ota-update marker).
     if (!strcmp(name, "System Update")) return platform.has(nanoplat::Cap::OtaUpdate);
+    // Bluetooth's devices, the only row Accessory Settings has here, so that goes with it.
+    if (!strcmp(name, "Accessory Settings") || !strcmp(name, "Manage Bluetooth® Devices"))
+        return platform.has(nanoplat::Cap::Bluetooth);
     // Quick Resume (Game Settings) saves and resumes the game across a power off
     // (Cap::QuickResume; Linux: the quick-resume marker its backend installs, parity plan item 7).
     // Without it the switch would toggle a key nothing acts on.
