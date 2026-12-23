@@ -225,8 +225,9 @@ sys.exit(0)
 """
 
 # The power-off tool: what persist.props holds of Quick Resume when it runs (after the session's
-# flush and sync).
+# flush and sync), then a last line, so the test knows it has all of them.
 POWEROFF_PERSIST = TOOL + r"""grep -h 'qr' "$THIMSY_ROOT/storage/.config/thimsy/persist.props" | sed 's/^/poweroff-persist /' >> "$THIMSY_ROOT/commands.log"
+echo "poweroff-read" >> "$THIMSY_ROOT/commands.log"
 """
 
 
@@ -248,7 +249,7 @@ class APowerOffWaitsForTheStagesReport(LaunchCase):
         wait_for(lambda: self.ran("stage-got spawned"), what="the stage's game")
         wait_for(self.game_line, what="the game")
         self.set_prop("sys.powerctl", "shutdown,userrequested")
-        wait_for(lambda: self.ran("poweroff"), what="poweroff")
+        wait_for(lambda: self.ran("poweroff-read"), what="poweroff")
         cmds = self.commands()
         self.assertIn("stage-got close", cmds)
         self.assertIn("stage-sent closed graceful", cmds)
