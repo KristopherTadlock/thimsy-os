@@ -467,14 +467,25 @@ void ModuleHost::fdReady(int fd) {
     call(i, "descriptor", [&] { entries_[i].module->onFdReady(*entries_[i].ctx, fd, id); });
 }
 
-Ms ModuleHost::closeGame(bool now) {
+Ms ModuleHost::closeGame(bool now, bool* running) {
+    bool taken = false;
     for (size_t i = 0; i < entries_.size(); ++i) {
         if (!entries_[i].running) continue;
         Ms wait = 0;
-        call(i, "close game", [&] { wait = entries_[i].module->closeGame(*entries_[i].ctx, now); });
+        call(i, "close game", [&] { wait = entries_[i].module->closeGame(*entries_[i].ctx, now, &taken); });
+        if (running) *running = taken;
         if (wait > 0) return wait;
     }
     return 0;
+}
+
+bool ModuleHost::launchOpen() {
+    bool open = false;
+    for (size_t i = 0; i < entries_.size() && !open; ++i) {
+        if (!entries_[i].running) continue;
+        call(i, "open launch", [&] { open = entries_[i].module->launchOpen(*entries_[i].ctx); });
+    }
+    return open;
 }
 
 std::string ModuleHost::releaseDrive(const std::string& id) {

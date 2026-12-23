@@ -168,6 +168,11 @@ constexpr int kFreezeRank = 150;   // before the game's SIGSTOP (sleeprank::kSto
 constexpr int kThawRank = 250;     // after the backlight, before the game's SIGCONT (300)
 constexpr int kNanoExitWaitMs = 5000;    // Nano exits right after its request
 constexpr int kSpawnWaitMs = 15000;      // the stage asks for its game soon after it starts
+// The stage's last word on a launch it is to end: its game has gone (it kills what is left in the
+// cgroup and gives up on that after 10 s), or it waits between two games (its own timer is 20 s). A
+// stage that hangs would leave the screen black for good, so the session ends the launch then.
+constexpr int kStageEndMs = 20000;
+constexpr int kStageBetweenMs = 30000;
 constexpr int kSleepAnswerMs = 500;      // overlay.md 6: the stage's answer to freeze or thaw
 constexpr int kReapPollMs = 100;         // while a launch's processes die
 constexpr int kReapSlowPollMs = 1000;    // after kReapWarnMs

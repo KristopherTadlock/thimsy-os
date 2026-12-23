@@ -2244,6 +2244,27 @@ class AnExt4DriveWaitsForADecision(PersistKeys, SessionCase):
         wait_for(lambda: self.ran("poweroff"), what="poweroff")
         self.assertEqual(self.prop("sys.thimsy.shutdown_started"), "1")
         self.assertEqual(self.ran("reboot"), [])
+        # Until init stops the session: nothing else is taken, a sleep above all.
+        self.assertEqual(self.ask(7, "sleep"), "error:shutting down")
+        self.assertEqual(self.ask(8, "scrape"), "error:shutting down")
+        self.assertNotIn("thimsy-session: sleep", self.r.read("/dev/kmsg"))
+
+
+class APowerOffThatFails(PersistKeys, SessionCase):
+    """BusyBox's poweroff ends with an error: the session says so and asks init itself (on the device:
+    fake hardware signals no init). A shutdown an earlier session left marked is not this one's."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.tool("poweroff", TOOL + "exit 1\n")
+        r.write("/run/thimsy/props/sys.thimsy.shutdown_started", "1")
+
+    def test_the_failure_is_seen(self):
+        self.assertNotEqual(self.prop("sys.thimsy.shutdown_started"), "1")
+        self.assertEqual(self.ask(1, "poweroff"), "ok")
+        wait_for(lambda: "poweroff failed (exit 1): asking init itself" in self.r.read("/dev/kmsg"),
+                 what="the failure in the kernel log")
+        self.assertEqual(self.prop("sys.thimsy.shutdown_started"), "1")
 
 
 class SafeModeBoot(PersistKeys, SessionCase):

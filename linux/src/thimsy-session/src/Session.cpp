@@ -186,6 +186,25 @@ std::string baseName(const std::string& p) {
     return s == std::string::npos ? p : p.substr(s + 1);
 }
 
+// Whether a child has ended; reap() still collects it.
+bool childEnded(pid_t pid) {
+    siginfo_t si;
+    memset(&si, 0, sizeof si);
+    return waitid(P_PID, static_cast<id_t>(pid), &si, WEXITED | WNOHANG | WNOWAIT) != 0 || si.si_pid == pid;
+}
+
+// Ends a drive's check (its process group) and sees it gone, 2 s at most: the next step may check or
+// mount the same device again, never under a check that still writes to it.
+void stopCheck(pid_t pid) {
+    for (int sig : {SIGTERM, SIGKILL}) {
+        kill(-pid, sig);
+        for (int i = 0; i < 100; ++i) {
+            if (childEnded(pid)) return;
+            usleep(10000);
+        }
+    }
+}
+
 Ownership ownershipFor(NanoAccess a) {
     switch (a) {
         case NanoAccess::Owned: return Ownership::Nano;
@@ -208,15 +227,12 @@ class Session : public Services {
         // The stage's ladder when a module takes the close (the Launch module, STAGE-2), else the
         // game's group signalled here. Returns how long the shutdown waits for the game.
         closeGame_ = [this](int pgid) -> Ms {
-            const Ms wait = modules_.closeGame(/*now=*/false);
-            if (wait > 0) {
-                // The stage's close: the shutdown also waits for the launch's end (parity-07), when
-                // the Launch module has read the stage's `closed` report and recorded Quick Resume.
-                closeWaitsForLaunch_ = true;
-                return wait;
-            }
-            runSup(sup_.quitGame(monoNow(), pgid));
-            return kGameCloseWaitMs;
+            bool running = false;
+            const Ms wait = modules_.closeGame(/*now=*/false, &running);
+            if (running) return wait;
+            // No stage closes the running game (a parked launch's wait may still be longer).
+            runSup(sup_.quitGame(monoNow(), pgid));   // nothing for no game
+            return std::max(wait, kGameCloseWaitMs);
         };
     }
     ~Session() override;
@@ -276,7 +292,7 @@ class Session : public Services {
     void ownNanoLogs();
     void applyNodePolicy();
     bool applyNodePolicyTo(const std::string& devname, bool quiet);
-    void addFd(int fd, Tag t);
+    bool addFd(int fd, Tag t);
     void delFd(int fd);
     void registerEvdev();
     void adoptMounts();
@@ -324,6 +340,7 @@ class Session : public Services {
     std::string setBrightness(int percent);
     void power(Verb v, const std::string& why = "requested");
     void finishShutdown();
+    void askInitToEnd(const std::string& why);
     void forceShutdown();
     bool shutdownUnderway();
     void runPowerWatch(Ms now);
@@ -401,14 +418,13 @@ class Session : public Services {
     bool shutdownWaiting_ = false;
     Ms shutdownWaitUntil_ = kNever;
     Ms shutdownPollAt_ = kNever;
-    // The shutdown's close went to the stage (closeGame_): it goes on only once the launch has ended
-    // (launchEnded), not when the game alone has, since the stage reports how the close ended after
-    // the game is gone and the Launch module writes Quick Resume's record from it at the launch's end
-    // (parity-07). shutdownWaitUntil_ still caps the wait.
-    bool closeWaitsForLaunch_ = false;
+    pid_t shutdownToolPid_ = 0;         // BusyBox poweroff or reboot, while it runs
     // The "close game" hook point of the shutdown (OA-17): the stage's ladder through the modules
-    // (STAGE-2, W40-D1); with no stage, the game's process group gets SIGCONT and SIGTERM, and
-    // SIGKILL 3 s later. Returns how long the shutdown waits for the game.
+    // (STAGE-2, W40-D1), the parked launches' too; with no stage, the game's process group gets
+    // SIGCONT and SIGTERM, and SIGKILL 3 s later. Returns how long the shutdown waits. It goes on
+    // once no launch is open (ModuleHost::launchOpen), not when the game alone has gone: the stage
+    // reports how the close ended after that, and the Launch module writes Quick Resume's record from
+    // it at the launch's end (parity-07). shutdownWaitUntil_ caps the wait.
     std::function<Ms(int pgid)> closeGame_;
     // Function + Volume (C-9b): the brightness step (device.json power.brightness_steps).
     int brightnessStep_ = kAndroidBrightnessStep;
@@ -578,7 +594,6 @@ std::string Session::holdNanoForLaunch() {
 void Session::cancelLaunch() { sup_.cancelLaunch(); }
 
 void Session::launchEnded() {
-    closeWaitsForLaunch_ = false;
     clearAppState("the launch ended");
     runSup(sup_.launchEnded(monoNow()));
 }
@@ -900,7 +915,11 @@ void Session::killOrphanNano() {
     kill(-pid, SIGTERM);
     kill(pid, SIGTERM);
     for (int i = 0; i < 40 && alive(pid); ++i) usleep(50000);
-    if (alive(pid)) kill(-pid, SIGKILL);
+    if (alive(pid)) {
+        kill(-pid, SIGKILL);
+        kill(pid, SIGKILL);
+        for (int i = 0; i < 20 && alive(pid); ++i) usleep(50000);   // the card is free for the next one
+    }
 }
 
 // A check (fsck) started by an earlier session that died is still writing to its drive, and a
@@ -945,12 +964,12 @@ void Session::checkNanoJail() {
     runSup(sup_.restartNano(monoNow()));
 }
 
-void Session::addFd(int fd, Tag t) {
+bool Session::addFd(int fd, Tag t) {
     struct epoll_event e;
     memset(&e, 0, sizeof e);
     e.events = EPOLLIN;
     e.data.u64 = tag(t, fd);
-    epoll_ctl(epfd_, EPOLL_CTL_ADD, fd, &e);
+    return epoll_ctl(epfd_, EPOLL_CTL_ADD, fd, &e) == 0;
 }
 
 void Session::delFd(int fd) { epoll_ctl(epfd_, EPOLL_CTL_DEL, fd, nullptr); }
@@ -963,10 +982,9 @@ void Session::registerEvdev() {
         if (!nowSet.count(fd)) delFd(fd);
     }
     for (int fd : now) {
-        if (!evdevFds_.count(fd)) {
-            addFd(fd, kTagEvdev);
-            log("reading input " + evdev_.nameOf(fd));
-        }
+        // Every one is offered: the scan closes a node that has gone and may open a new one under the
+        // same number, which epoll does not have yet. The ones it has are refused (EEXIST).
+        if (addFd(fd, kTagEvdev)) log("reading input " + evdev_.nameOf(fd));
     }
     evdevFds_ = nowSet;
 }
@@ -1035,6 +1053,9 @@ bool Session::init() {
         for (const std::string& n : notes) log("node rules: " + n);
     }
     store_->set(kKeyScrapeSvc, "stopped");   // this session runs no scraper yet
+    // A shutdown an earlier session of this boot had begun ended with it: left at "1", Nano and the
+    // long Power hold would take this session for one that is powering off.
+    if (!store_->get(kKeyShutdownStarted).empty()) store_->set(kKeyShutdownStarted, "");
 
     epfd_ = epoll_create1(EPOLL_CLOEXEC);
     if (epfd_ < 0 || sigfd_ < 0) {
@@ -1356,7 +1377,7 @@ void Session::runVol(const std::vector<VolAction>& acts) {
                 auto it = fsckPids_.find(a.job);
                 if (it != fsckPids_.end()) {
                     log("stopping the check of " + a.dev);
-                    kill(-it->second, SIGTERM);
+                    stopCheck(it->second);
                     fsckPids_.erase(it);
                     auto pf = fsckPidFiles_.find(a.job);
                     if (pf != fsckPidFiles_.end()) {
@@ -1781,8 +1802,11 @@ void Session::power(Verb v, const std::string& why) {
     kmsg(std::string(what) + " requested" + (why == "requested" ? std::string() : " (" + why + ")"));
     shutdownVerb_ = v;
     const int pg = gamePgid();
-    if (pg > 0 && closeGame_) {
-        log("closing the game (group " + std::to_string(pg) + ") before the " + what);
+    // A launch with no game in front counts too: apps parked behind the home save as they close, and
+    // a stage between two games ends its launch.
+    if ((pg > 0 || modules_.launchOpen()) && closeGame_) {
+        log(pg > 0 ? "closing the game (group " + std::to_string(pg) + ") before the " + what
+                   : std::string("closing the open launches before the ") + what);
         const Ms wait = closeGame_(pg);
         const Ms now = monoNow();
         shutdownWaiting_ = true;
@@ -1795,7 +1819,6 @@ void Session::power(Verb v, const std::string& why) {
 
 void Session::finishShutdown() {
     shutdownWaiting_ = false;
-    closeWaitsForLaunch_ = false;
     shutdownWaitUntil_ = kNever;
     shutdownPollAt_ = kNever;
     const char* what = shutdownVerb_ == Verb::Reboot ? "reboot" : "poweroff";
@@ -1804,7 +1827,18 @@ void Session::finishShutdown() {
     SpawnSpec s;
     s.argv = {tool(what)};
     s.logFile = P(std::string(kLogDir) + "/session-tools.log");
-    spawnChild(s, Role::Tool);
+    shutdownToolPid_ = spawnChild(s, Role::Tool);
+    if (shutdownToolPid_ <= 0) askInitToEnd("it did not start");
+}
+
+// BusyBox's poweroff and reboot only signal init. When the program could not (no memory for it, a
+// card that stopped answering), the session sends init the same signal: nothing starts again after
+// the shutdown's first step, so the device would stay up with a black screen.
+void Session::askInitToEnd(const std::string& why) {
+    const bool reboot = shutdownVerb_ == Verb::Reboot;
+    kmsg(std::string(reboot ? "reboot" : "poweroff") + " failed (" + why + "): asking init itself");
+    if (opts_.fakeHw || !opts_.root.empty()) return;
+    if (kill(1, reboot ? SIGTERM : SIGUSR2) != 0) log(std::string("signal init: ") + strerror(errno));
 }
 
 // 12 s into a hold and no shutdown under way (OA-17): power off at once, without the game's wait.
@@ -1942,6 +1976,7 @@ std::string Session::dozeHeldBy() {
 // nothing.
 void Session::doSleep() {
     if (sleeping_ || dozing_) return;
+    if (sup_.shuttingDown()) return;   // the game's close is under way: suspended, it would wait for the wake
     SleepContext ctx = sleepContext();
     const std::string held = dozeHeldBy();
     if (!held.empty()) {
@@ -1983,7 +2018,7 @@ void Session::finishDoze() {
 
 // The scraper exited, or a module's doze reason changed: finish the doze when nothing else holds it.
 void Session::finishDozeIfFree() {
-    if (!dozing_) return;
+    if (!dozing_ || sup_.shuttingDown()) return;
     const std::string held = dozeHeldBy();
     if (!held.empty()) {
         log("doze: still held (" + held + ")");
@@ -2023,6 +2058,11 @@ void Session::handleRequest(const Request& req, bool wantsAnswer) {
     std::string result = "ok";
     log(std::string("request: ") + (r.verb == Verb::Module ? r.name : std::string(toString(r.verb))) +
         (r.arg.empty() ? "" : " " + r.arg) + (r.seq.empty() ? "" : " (#" + r.seq + ")"));
+    if (sup_.shuttingDown() && r.verb != Verb::PowerOff && r.verb != Verb::Reboot) {
+        log("refused: a power-off or reboot is under way");
+        if (answer) store_->set(kKeyDone, doneValue(r, "error:shutting down"));
+        return;
+    }
     switch (r.verb) {
         case Verb::Module:
             // A module's verb (core/Module.h): its answer, or "" when it answers later
@@ -2173,6 +2213,7 @@ void Session::reap() {
             }
             case Role::Padd:
                 log("thimsy-padd exited (" + how + ")");
+                if (pid == paddPid_) paddPid_ = 0;
                 runSup(sup_.paddExited(now));
                 break;
             case Role::Scrape:
@@ -2204,6 +2245,9 @@ void Session::reap() {
                 store_->set(kKeyDeferredDone, "1");
                 break;
             case Role::Tool:
+                if (pid != shutdownToolPid_) break;
+                shutdownToolPid_ = 0;
+                if (!WIFEXITED(st) || WEXITSTATUS(st) != 0) askInitToEnd(how);
                 break;
             case Role::Module: {
                 auto f = moduleExits_.find(pid);
@@ -2258,7 +2302,7 @@ void Session::tick() {
     runPowerWatch(now);
     runSup(sup_.onTick(now));
     if (shutdownWaiting_ && now >= shutdownPollAt_) {
-        if (gamePgid() <= 0 && !closeWaitsForLaunch_) {
+        if (gamePgid() <= 0 && !modules_.launchOpen()) {
             log("the game has ended: going on with the shutdown");
             finishShutdown();
         } else if (now >= shutdownWaitUntil_) {
@@ -2340,6 +2384,9 @@ int Session::loop() {
                         delFd(fd);
                         evdevFds_.erase(fd);
                         evdev_.close(fd);
+                        // A device back under the same node name was passed over while the old one
+                        // was still open here.
+                        registerEvdev();
                     }
                     for (const KeyEvent& ev : list) {
                         KeyContext ctx;
@@ -2365,6 +2412,7 @@ int Session::loop() {
                     delFd(paddPidfd_);
                     close(paddPidfd_);
                     paddPidfd_ = -1;
+                    paddPid_ = 0;
                     log("thimsy-padd (started by S02padd) exited");
                     runSup(sup_.paddExited(monoNow()));
                     break;

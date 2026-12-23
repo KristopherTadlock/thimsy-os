@@ -35,8 +35,8 @@ struct SpawnSpec {
 // the child exiting 127, with the reason in the log file.
 pid_t spawn(const SpawnSpec& spec, std::string* err = nullptr);
 
-// Starts and waits up to timeoutMs (then SIGKILL to its group). Returns the exit status, 128 + the
-// signal for a signal death, or -1 if it could not be started.
+// Starts and waits up to timeoutMs (then SIGKILL to its group, and a second at most for its end).
+// Returns the exit status, 128 + the signal for a signal death, or -1 if it could not be started.
 int runWait(const SpawnSpec& spec, int timeoutMs, std::string* err = nullptr);
 
 // An exit status from waitpid as one number: the exit code, or -1 for a death by signal.
