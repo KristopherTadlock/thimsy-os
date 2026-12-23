@@ -412,8 +412,8 @@ class SystemActions {
 //
 // Threads. Each call blocks for as long as its commands run: seconds, a pairing up to minutes. The
 // callers make them from their own worker threads, except wifiRadioEnabled, wifiAddresses and
-// wifiMacAndIp (the menu's render thread) and unpairBt (its input handling), as on the firmware,
-// where a timeout bounds each command; every platform bounds those to a few seconds.
+// wifiMacAndIp (the menu's render thread), as on the firmware, where a timeout bounds each command;
+// every platform bounds those to a few seconds.
 
 // A Wi-Fi network as the screens list it (NanoMenu::WifiNetEntry's fields).
 struct WifiNetEntry {

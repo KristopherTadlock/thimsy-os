@@ -108,6 +108,7 @@ menu_a_clock_test	-	-
 menu_a_remap_test	-	-
 menu_a_sys_test	-	-
 NanoSvg_test	-	-
+NanoNetLists_test	-	-
 NanoOrientToken_test	NanoJson.cpp	-
 OverlayLayer_test	-	-
 NanoPadTransform_test	NanoJson.cpp	-

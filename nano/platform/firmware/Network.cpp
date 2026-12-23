@@ -442,7 +442,7 @@ static std::string netTrim(std::string s) {
 // ConnectivityService's LinkProperties), and direct ip/ip route do not work in
 // nano's domain - but dumpsys (binder) does.
 static void netGwDnsFromDumpsys(std::string& gw, std::string& dns1, std::string& dns2) {
-    std::string d = runCmd("dumpsys connectivity 2>/dev/null");
+    std::string d = runCmdUnlocked("dumpsys connectivity 2>/dev/null", 3);   // wifiAddresses
     size_t at = d.find("InterfaceName: wlan0");
     if (at == std::string::npos) return;
     size_t end = d.find("}  nc{", at);
@@ -707,8 +707,10 @@ class FirmwareNetwork : public nanoplat::Network {
         return chars < (security == nanowifi::kSecWpa2 ? 8u : 1u) || chars > 63;
     }
 
+    // This, wifiAddresses, wifiMacAndIp and wifiLink run on the menu's thread, or it waits for them:
+    // without the shared lock (a connect holds it for up to 30 s), each bounded.
     bool wifiRadioEnabled() override {
-        std::string st = runCmd("cmd wifi status 2>/dev/null");
+        std::string st = runCmdUnlocked("cmd wifi status 2>/dev/null", 2);
         // "Wifi is enabled" / "Wifi is connected to ..." vs "Wifi is disabled".
         if (st.find("Wifi is disabled") != std::string::npos) return false;
         return st.find("Wifi is enabled") != std::string::npos
@@ -720,7 +722,7 @@ class FirmwareNetwork : public nanoplat::Network {
         // IP from the framework status (binder); gateway + DNS from the connectivity
         // dump's LinkProperties (the legacy dhcp.*/net.dns* props are unset). MAC via
         // sysfs. Direct ip/ip route do not work in nano (see startNetTest).
-        std::string st = runCmd("cmd wifi status 2>/dev/null");
+        std::string st = runCmdUnlocked("cmd wifi status 2>/dev/null", 2);
         std::string ip;
         { size_t p = st.find("IP: /");
           if (p != std::string::npos) { p += 5; size_t e = p;
@@ -728,7 +730,7 @@ class FirmwareNetwork : public nanoplat::Network {
             ip = st.substr(p, e - p); if (ip == "0.0.0.0") ip.clear(); } }
         std::string gw, dns, dns2;
         if (connected) netGwDnsFromDumpsys(gw, dns, dns2);
-        std::string mac = netTrim(runCmd("cat /sys/class/net/wlan0/address 2>/dev/null"));
+        std::string mac = netTrim(runCmdUnlocked("cat /sys/class/net/wlan0/address 2>/dev/null", 1));
         return {ip, gw, dns, dns2, mac};
     }
 
@@ -736,8 +738,8 @@ class FirmwareNetwork : public nanoplat::Network {
     WifiMacAndIp wifiMacAndIp() override {
         // Wi-Fi MAC via sysfs; IPv4 from the framework status (binder), exactly like
         // buildNetStatusBody (direct ip/route do not work in nano's restricted runtime).
-        std::string mac = netTrim(runCmd("cat /sys/class/net/wlan0/address 2>/dev/null"));
-        std::string st  = runCmd("cmd wifi status 2>/dev/null");
+        std::string mac = netTrim(runCmdUnlocked("cat /sys/class/net/wlan0/address 2>/dev/null", 1));
+        std::string st  = runCmdUnlocked("cmd wifi status 2>/dev/null", 2);
         std::string ip;
         { size_t p = st.find("IP: /");
           if (p != std::string::npos) { p += 5; size_t e = p;
@@ -765,7 +767,7 @@ class FirmwareNetwork : public nanoplat::Network {
         };
         std::string ip, st;
         bool validated = false;
-        st = runCmd("cmd wifi status 2>/dev/null");
+        st = runCmdUnlocked("cmd wifi status 2>/dev/null", 2);
         ip = ipFromStatus(st);
         validated = st.find("VALIDATED") != std::string::npos;
         return {ip, validated};

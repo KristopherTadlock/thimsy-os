@@ -1621,6 +1621,7 @@
     "nano:NanoI18n.h",
     "nano:NanoMenu.h",
     "nano:NanoMenuShaders.h",
+    "nano:NanoNetLists.h",
     "nano:NanoPlatform.h",
     "nano:NanoSysInfo.h",
     "nano:platform/seams/Debug.h",
@@ -1848,6 +1849,11 @@
     "lib:zlib:zlib.h",
     "nano:NanoNdsBanner.h",
     "shim:compat/include/log/log.h"
+   ]
+  },
+  "NanoNetLists.h": {
+   "includes": [
+    "nano:NanoWifiResult.h"
    ]
   },
   "NanoOrientToken.h": {
@@ -6672,6 +6678,12 @@
     "nano:test/unit/nano_test_zip.h"
    ]
   },
+  "test/unit/NanoNetLists_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoNetLists.h"
+   ]
+  },
   "test/unit/NanoOrientToken_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -10822,6 +10834,12 @@
      "zlib.h"
     ]
    }
+  },
+  "test/unit/NanoNetLists_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
   },
   "test/unit/NanoOrientToken_test.cpp": {
    "modules": [

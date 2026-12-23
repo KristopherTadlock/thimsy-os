@@ -758,8 +758,9 @@ private:
     void openWifiScreen();
     void closeWifiScreen();
     void refreshWifiList();              // blocking: list-networks + scan + list-scan-results
+    void publishWifiList(bool radioOn, std::vector<WifiNetEntry> body);   // the on/off row and the networks
     void startWifiScanAsync();           // kick a background scan thread
-    void wifiScanThreadFunc();
+    void wifiScanThreadFunc(int run);
     int  wifiRealApCount();              // count of real (non-toggle) Wi-Fi entries in the live list
     void renderWifiScreen();
     void handleWifiScreenSelect();
@@ -782,6 +783,7 @@ private:
     enum WifiAttemptState { WAS_IDLE = 0, WAS_PENDING, WAS_CONNECTED, WAS_FAILED };
     int  wifiAttemptBegin(const std::string& ssid, int security, bool wizard);
     void wifiAttemptPublish(int gen, bool connected, nanowifi::Fail fail, bool forgotten);
+    void wifiAttemptCancel(const std::string& ssid);   // radio off, or the network forgotten
     void wifiAttemptApply();
     // Look at the attempt until it connects, fails or runs out of time, then publish it. Runs on the
     // calling worker thread. CONNECTCMDFAILED: the platform refused to start the connect
@@ -825,7 +827,7 @@ private:
     std::string buildNetStatusBody();    // real SSID/IP/gateway/DNS/MAC for the status list
     std::string buildSysInfoBody();      // real build/model/serial/MAC/IP/storage for System Information
     void startNetTest();                 // async connectivity test (IP / internet / DNS)
-    void stopNetTest();                  // stop + join the test thread
+    void stopNetTest();                  // the test's thread ends by itself
 
     // Bluetooth screen state + helpers
     void openBtScreen();
@@ -834,8 +836,9 @@ private:
     void discoverBtDevices();            // blocking: ~8 s discovery run
     void startBtScanAsync();
     void startBtDiscoveryAsync();
-    void btScanThreadFunc();
-    void btDiscoveryThreadFunc();
+    void btScanThreadFunc(int run);
+    void btDiscoveryThreadFunc(int run);
+    void btSetStatus(const char* english, int ms);   // the screen's message, from any thread
     void renderBtScreen();
     void handleBtScreenSelect();
     void handleBtScreenUp();
@@ -6877,13 +6880,13 @@ private:
 
     // Wi-Fi sub-screen state
     std::vector<WifiNetEntry> mWifiEntries;
-    int mWifiEntrySelected;
+    std::atomic<int> mWifiEntrySelected;
     int mWifiScrollTop;
     int64_t mWifiLastScanMs;
-    bool mWifiScanInProgress;       // scan thread is running
+    std::atomic<int> mWifiScanInProgress;   // the running scan's number, 0 = none
+    std::atomic<int> mWifiToggling{0};      // the radio switch under way, 0 = none
     bool mWifiListDirty;            // bg thread produced a fresh list; render should re-read
     std::mutex mWifiListMutex;
-    std::thread mWifiScanThread;
     std::string mWifiStatusMsg;
     int64_t mWifiStatusMsgUntilMs;
     // Pending new-network add: when the user picks an unsaved SSID we pop
@@ -6913,6 +6916,7 @@ private:
     std::atomic<int> mWifiAttemptGen{0};
     std::atomic<bool> mWifiAttemptFresh{false};   // a final outcome the input thread has not applied yet
     std::atomic<int64_t> mWifiAttemptStartMs{0};
+    std::mutex mWifiJoinMutex;   // an attempt's look at the generation and its join are one step
     std::mutex mWifiAttemptMutex;
     std::string mWifiAttemptSsid;
     int  mWifiAttemptSecurity = 0;
@@ -6925,9 +6929,9 @@ private:
     // copies it into the dialog body each frame while mPs3NetTestLive is set.
     bool mPs3NetTestLive = false;        // the open dialog is the live connection test
     std::atomic<bool> mPs3NetTestActive{false};
+    std::atomic<int> mPs3NetTestRun{0};  // the running test's number, 0 = none
     std::string mPs3NetTestBody;
     std::mutex mPs3NetTestMutex;
-    std::thread mPs3NetTestThread;
 
     // ---- Internet Connection Settings wizard (NanoMenuPS3Menu.cpp) -------------
     // 1:1 port of the web NETCONF wireless flow with a real cmd-wifi backend:
@@ -7005,15 +7009,13 @@ private:
 
     // Bluetooth sub-screen state
     std::vector<BtDevEntry> mBtEntries;
-    int mBtEntrySelected;
+    std::atomic<int> mBtEntrySelected;
     int mBtScrollTop;
     int64_t mBtLastScanMs;
-    bool mBtScanInProgress;
-    bool mBtDiscoveryInProgress;
+    std::atomic<int> mBtScanInProgress;        // the running one's number, 0 = none
+    std::atomic<int> mBtDiscoveryInProgress;
     bool mBtListDirty;
-    std::mutex mBtListMutex;
-    std::thread mBtScanThread;
-    std::thread mBtDiscoveryThread;
+    std::mutex mBtListMutex;                   // guards mBtEntries and the message
     std::string mBtStatusMsg;
 
     // Accessory Settings Bluetooth wizard (PS3 UI). Reuses the net-wizard
@@ -7033,7 +7035,12 @@ private:
     int  mBtWizInVariant = -1;                // inbound pairing variant (0 = classic PIN)
     std::string mBtWizInPasskey;              // inbound passkey to display for confirmation
     std::atomic<bool> mBtWizRadioOn{true};    // cached real radio state (dumpsys enabled:)
-    std::atomic<bool> mBtWizToggling{false};  // a radio enable/disable is settling
+    std::atomic<int>  mBtWizToggling{0};      // the radio switch that is settling, 0 = none
+    std::atomic<bool> mBtWizRefreshing{false}, mBtWizRefreshAgain{false};   // btWizRefreshBondedAsync
+    std::atomic<int>  mBtWizJob{0};           // the job mBtWizBusy and mBtWizOpOk are about
+    int  btWizJobBegin();
+    void btWizJobEnd(int job, bool ok);
+    bool btWizReadBonded(const std::string& addr);   // blocks; whether addr is paired
     std::atomic<int>  mBtWizBondedGen{0};     // bumped each time mBtWizBonded is replaced
     float mBtWizManageRefreshT = -999.0f;     // last live-refresh time while sitting on Manage
     void btWizToggleRadioAsync(bool on);      // enable/disable the radio + settle + refresh
