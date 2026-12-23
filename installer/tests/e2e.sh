@@ -112,6 +112,7 @@ RUN1=$(tail -1 "$WS/flash.jsonl" | python3 -I -c "import json, sys; print(json.l
 case "$RUN1" in "$JOB/backup/run-"*) pass "backups read into their own run folder";; *) fail "backup folder $RUN1";; esac
 [ "$(stat -c %s "$RUN1/prodnv.img")" = 67108864 ] && pass "prodnv backup is the whole 64 MiB partition" || fail "prodnv backup size"
 [ "$(stat -c %s "$RUN1/miscdata.img")" = 1048576 ] && pass "miscdata backup is the whole 1 MiB partition" || fail "miscdata backup size"
+(cd "$RUN1" && [ "$(wc -l < SHA256SUMS)" = 2 ] && sha256sum -c --quiet SHA256SUMS) && pass "backups match their recorded checksums" || fail "backup checksums"
 [ ! -d "$JOB/flash" ] && pass "flash scratch cleaned up" || fail "scratch left behind"
 # Backup runs that read something (a run cut short before it reads stays empty).
 runs() { ls "$JOB"/backup/run-*/prodnv.img* 2>/dev/null | wc -l; }

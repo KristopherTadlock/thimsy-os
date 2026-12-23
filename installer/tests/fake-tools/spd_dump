@@ -26,6 +26,8 @@ FAKE_SPD_NO_PROMPT=1: an old or forked spd_dump that never asks before
   writing or erasing.
 FAKE_SPD_UPDATE_MISMATCH=PART: the device runs another base: reading PART
   returns different bytes.
+FAKE_SPD_SWAP=FILE: another program changes FILE, one of those to write,
+  while the device is awaited (the same size, other bytes).
 FAKE_SPD_NO_DEVICE=1: the device never shows up: like the real tool when
   its wait runs out, "libusb_open_device failed" and exit 1."""
 import hashlib, json, os, re, struct, sys, time
@@ -144,6 +146,11 @@ while i < len(args):
                 log.write("no device\n")
                 log_line("libusb_open_device failed")
                 sys.exit(1)
+            if os.environ.get("FAKE_SPD_SWAP"):
+                with open(os.environ["FAKE_SPD_SWAP"], "r+b") as swapped:
+                    first = swapped.read(1)
+                    swapped.seek(0)
+                    swapped.write(bytes([first[0] ^ 0xFF]))
             log_line('BSL_REP_VER: "Spreadtrum Boot Block version 1.1"')
             connected = True
         log.write(f"fdl {f} {addr}\n"); log_line(f"FDL loaded from {f} at {addr}"); i += 3

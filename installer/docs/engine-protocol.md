@@ -426,8 +426,14 @@ Before anything is written:
   written without this check are the ones the recipe lists in
   `unchecked_partitions` (boot-area loaders such as `splloader`, which the
   table doesn't contain).
-- Every backup must have been read at the partition's full size; otherwise
-  nothing is confirmed and the command fails with `tool_failed`.
+- Every backup must have been read at the partition's full size, and be
+  readable again; otherwise nothing is confirmed and the command fails with
+  `tool_failed`. Each is flushed to the drive and its sha256 written to
+  `SHA256SUMS` in the run's folder. One whose bytes are all the same is only
+  told in a `warn` log: what's in a backup can't be judged otherwise.
+- The files to write are still the ones that were checked: the device may
+  have been waited for since. One whose size or time changed is read again,
+  and if its bytes differ the command fails with `hash_mismatch`.
 - `update` only: the images the update relies on but doesn't write (the
   recipe's `update_check`: for the RG Cube boot, init_boot, dtb and every
   vbmeta, both slots) are read back from the device at their PAC entry's
@@ -563,8 +569,9 @@ time>/<partition>.img` (the final `backup` field), outside the scratch
 folder, so nothing moves, replaces or deletes them. They are whole
 partitions and are kept even when flashing fails; one of the wrong size gets
 `.incomplete` added (and the command fails). The folder also holds
-`device-partitions.xml` and `device.json` (`device`, `device_name`,
-`partition_table_sha256`, `time`, `mode`, `engine`).
+`device-partitions.xml`, `device.json` (`device`, `device_name`,
+`partition_table_sha256`, `time`, `mode`, `engine`) and, once the backups are
+complete, `SHA256SUMS`.
 
 ### `unlock --device ID --json`
 For devices whose unlock is `automated` (fastboot `flashing unlock` with

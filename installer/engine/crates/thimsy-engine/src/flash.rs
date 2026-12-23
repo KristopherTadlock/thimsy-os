@@ -16,6 +16,7 @@ use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -100,6 +101,10 @@ pub const DEVICE_PARTITIONS: &str = "device-partitions.xml";
 /// Written next to each run's backups: which device and partition table
 /// they came from, and when.
 pub const DEVICE_INFO: &str = "device.json";
+
+/// Next to them too, once they're complete: each backup's sha256, as
+/// `sha256sum -c` reads it.
+pub const BACKUP_SUMS: &str = "SHA256SUMS";
 
 /// File (in the run's backup folder) an update-mode base check reads.
 fn base_file(partition: &str) -> String {
@@ -1006,10 +1011,15 @@ fn new_backup_run(backup_root: &Path, suffix: &str) -> Result<PathBuf> {
 /// then leave `flash/` alone) if one can't be moved.
 pub(crate) fn rescue_old_backups(job_dir: &Path) -> Result<()> {
     let old = job_dir.join("flash").join("backup");
-    let Ok(rd) = fs::read_dir(&old) else {
+    if !old.is_dir() {
         return Ok(());
-    };
-    let files: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
+    }
+    // One that can't be listed would be deleted with the scratch folder.
+    let listing = || format!("listing the unsaved backups in {}", old.display());
+    let mut files = Vec::new();
+    for e in fs::read_dir(&old).with_context(listing)? {
+        files.push(e.with_context(listing)?.path());
+    }
     if files.is_empty() {
         let _ = fs::remove_dir(&old);
         return Ok(());
@@ -1048,6 +1058,65 @@ fn check_backups(plan: &SpdPlan, run_dir: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Makes the backups last, before anything is confirmed: each is flushed to
+/// the drive, read back and listed with its sha256 in [BACKUP_SUMS]. One
+/// that can't be read back is no backup, so that stops the run; the rest is
+/// only told, as the partitions backed up are never written.
+fn seal_backups(plan: &SpdPlan, run_dir: &Path, rep: &Reporter) -> Result<()> {
+    let mut sums = String::new();
+    for b in &plan.backups {
+        let name = format!("{}.img", b.partition);
+        let p = run_dir.join(&name);
+        // Windows flushes only a file opened for writing.
+        let flushed = fs::OpenOptions::new()
+            .write(true)
+            .open(&p)
+            .and_then(|f| f.sync_all());
+        if let Err(e) = flushed {
+            rep.warn(format!("couldn't flush {} to the drive: {e}", p.display()));
+        }
+        let sha = util::sha256_file(&p, |_, _| {}).map_err(|e| {
+            EngineError::new(
+                Code::ToolFailed,
+                format!(
+                    "the backup of {} can't be read back ({e:#}); nothing was written",
+                    b.partition
+                ),
+            )
+            .hint("The drive the workspace is on may be failing. Choose a workspace on another drive and build again.")
+        })?;
+        sums.push_str(&format!("{sha}  {name}\n"));
+        if is_blank(&p).unwrap_or(false) {
+            rep.warn(format!(
+                "{} is blank on the device (every byte is the same), so its backup holds nothing; keep any older backup",
+                b.partition
+            ));
+        }
+    }
+    if let Err(e) = util::write_atomic(&run_dir.join(BACKUP_SUMS), sums.as_bytes()) {
+        rep.warn(format!("couldn't record the backups' checksums: {e:#}"));
+    }
+    Ok(())
+}
+
+/// Whether every byte of a file is the same. Real data shows in the first
+/// read.
+fn is_blank(path: &Path) -> std::io::Result<bool> {
+    let mut f = fs::File::open(path)?;
+    let mut buf = vec![0u8; util::CHUNK];
+    let mut first = None;
+    loop {
+        let n = f.read(&mut buf)?;
+        if n == 0 {
+            return Ok(true);
+        }
+        let same = *first.get_or_insert(buf[0]);
+        if buf[..n].iter().any(|b| *b != same) {
+            return Ok(false);
+        }
+    }
 }
 
 /// After the run: what's missing or wrong in its backups. A file of the
@@ -1412,10 +1481,42 @@ fn check_image(rec: &JobRecord, prev: &Prepared, rep: &Reporter) -> Result<Vec<j
     verify_image(rec, rep)
 }
 
+/// A file `spd_dump` will read, as [ready_files] checked it.
+struct ReadyFile {
+    name: String,
+    sha256: String,
+    /// None when the drive gave no usable size and time.
+    stamp: Option<FileStamp>,
+}
+
+/// Just before the first write is confirmed: the files are still the ones
+/// [ready_files] checked. The device may have been waited for since, for
+/// minutes. One written to in the meantime is read again.
+fn check_ready(ready: &[ReadyFile], flash_dir: &Path) -> Result<()> {
+    for f in ready {
+        let path = flash_dir.join(&f.name);
+        let now = FileStamp::of(&path);
+        if now.is_some() && now == f.stamp {
+            continue;
+        }
+        if !util::sha256_file(&path, |_, _| {}).is_ok_and(|sha| sha == f.sha256) {
+            return Err(EngineError::new(
+                Code::HashMismatch,
+                format!(
+                    "{} changed after the installer checked it (another program may have written to it); nothing was written. Install again: it's unpacked again first",
+                    f.name
+                ),
+            )
+            .into());
+        }
+    }
+    Ok(())
+}
+
 /// Unpacks every file `spd_dump` will read into `flash_dir` and checks each
 /// against its PAC entry (one that doesn't match is unpacked again, once).
 /// `reads` is what the run will also read from the device, for the space
-/// check. Records what was checked in [PREPARED].
+/// check. Records what was checked in [PREPARED], and returns it.
 #[allow(clippy::too_many_arguments)]
 fn ready_files(
     rec: &JobRecord,
@@ -1426,7 +1527,7 @@ fn ready_files(
     entries: &[job::EntryHash],
     reads: u64,
     rep: &Reporter,
-) -> Result<()> {
+) -> Result<Vec<ReadyFile>> {
     prepare_flash_dir(flash_dir, &rec.sha256)?;
     let prev = load_prepared(flash_dir, &rec.sha256);
     // An earlier engine read the device's table into the scratch folder.
@@ -1489,6 +1590,7 @@ fn ready_files(
             .map(|(n, v)| (n.clone(), v.clone()))
             .collect(),
     };
+    let mut ready = Vec::new();
     let mut checked_bytes = 0;
     for (name, e) in &files {
         let want = entry_hash(entries, e.index)?;
@@ -1507,6 +1609,8 @@ fn ready_files(
                 rep.warn(format!(
                     "{name} doesn't match the image; unpacking it again"
                 ));
+                // Its room is needed: the space check counted it as done.
+                let _ = fs::remove_file(&path);
                 unpack(name, e, 0)?;
                 if hash(&path, checked_bytes)? != want {
                     return Err(EngineError::new(
@@ -1526,6 +1630,11 @@ fn ready_files(
                 }
             }
         }
+        ready.push(ReadyFile {
+            name: name.clone(),
+            sha256: want.to_string(),
+            stamp: record.files.get(name).map(|(s, _)| *s),
+        });
         checked_bytes += e.size;
         rep.progress("Checking the partitions", checked_bytes, total);
     }
@@ -1536,7 +1645,7 @@ fn ready_files(
         // Only means the next run checks everything again.
         rep.warn(format!("couldn't record the checked files: {e:#}"));
     }
-    Ok(())
+    Ok(ready)
 }
 
 /// The job, its device and the plan for `mode`: shared by [prepare] and
@@ -1643,7 +1752,7 @@ pub fn flash(cat: &Catalog, opts: &FlashOptions, rep: &Reporter) -> Result<Flash
         }
     }
     let reads: u64 = plan.backups.iter().chain(&plan.base).map(|b| b.bytes).sum();
-    ready_files(&rec, &p, &plan, &flash_dir, &opts.job, &entries, reads, rep)?;
+    let ready = ready_files(&rec, &p, &plan, &flash_dir, &opts.job, &entries, reads, rep)?;
     // The device's own button steps, translated with its name filled in.
     let step = crate::resolve::trs(&d.guides.download_mode, &d.name)
         .into_iter()
@@ -1681,6 +1790,7 @@ pub fn flash(cat: &Catalog, opts: &FlashOptions, rep: &Reporter) -> Result<Flash
             opts,
             plan: &plan,
             entries: &entries,
+            ready: &ready,
             run_dir: &run_dir,
             step: step.as_ref(),
         };
@@ -1746,6 +1856,7 @@ struct SpdRun<'a> {
     opts: &'a FlashOptions,
     plan: &'a SpdPlan,
     entries: &'a [job::EntryHash],
+    ready: &'a [ReadyFile],
     run_dir: &'a Path,
     /// The device's download-mode step, shown while waiting.
     step: Option<&'a crate::catalog::Step>,
@@ -1822,8 +1933,9 @@ impl SpdRun<'_> {
             Ok(())
         };
         // Nothing is confirmed until the device's partition table matches,
-        // every backup was read in full and (update mode) the device holds
-        // the base the update relies on.
+        // every backup was read in full, (update mode) the device holds
+        // the base the update relies on, and the files to write are still
+        // the ones checked.
         let approve = |n: usize| {
             if n == 0 {
                 let (text, table) = read_device_table(run_dir)?;
@@ -1835,10 +1947,12 @@ impl SpdRun<'_> {
                 check_device(&plan.checks, &table)?;
                 rep.info("The device's partition table matches this firmware");
                 check_backups(plan, run_dir)?;
+                seal_backups(plan, run_dir, rep)?;
                 if !plan.base.is_empty() {
                     check_base(plan, run_dir, self.entries)?;
                     rep.info("The device runs the base this update needs");
                 }
+                check_ready(self.ready, flash_dir)?;
                 checked.set(true);
             }
             Ok(())
@@ -2035,6 +2149,68 @@ mod tests {
         let b = new_backup_run(dir.path(), "").unwrap();
         assert_ne!(a, b);
         assert!(a.is_dir() && b.is_dir());
+    }
+
+    #[test]
+    fn a_file_changed_after_its_check_is_read_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("super.img");
+        let write = |data: &[u8], secs: u64| {
+            fs::write(&path, data).unwrap();
+            let f = fs::OpenOptions::new().write(true).open(&path).unwrap();
+            f.set_modified(std::time::UNIX_EPOCH + Duration::from_secs(secs))
+                .unwrap();
+        };
+        write(b"image", 1_000_000);
+        let ready = [ReadyFile {
+            name: "super.img".into(),
+            sha256: util::sha256_hex(b"image"),
+            stamp: FileStamp::of(&path),
+        }];
+        assert!(ready[0].stamp.is_some());
+        check_ready(&ready, dir.path()).unwrap();
+        // Only touched: the same bytes.
+        write(b"image", 1_000_010);
+        check_ready(&ready, dir.path()).unwrap();
+        // Other bytes, the same size.
+        write(b"imagE", 1_000_020);
+        let err = check_ready(&ready, dir.path()).unwrap_err();
+        assert_eq!(crate::error::code_of(&err).0, Code::HashMismatch);
+        assert!(err.to_string().contains("nothing was written"), "{err}");
+        fs::remove_file(&path).unwrap();
+        assert!(check_ready(&ready, dir.path()).is_err());
+    }
+
+    #[test]
+    fn backups_are_listed_with_their_checksums_and_a_blank_one_is_told() {
+        let dir = tempfile::tempdir().unwrap();
+        let sink = std::sync::Arc::new(crate::events::MemorySink::default());
+        let rep = Reporter::new(sink.clone());
+        let warned = || {
+            sink.0
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|e| matches!(e, crate::events::Event::Log { level, .. } if level == "warn"))
+                .count()
+        };
+        let mut plan = plan_writing(&[]);
+        plan.backups = vec![planned("prodnv", 4)];
+        fs::write(dir.path().join("prodnv.img"), b"abcd").unwrap();
+        seal_backups(&plan, dir.path(), &rep).unwrap();
+        assert_eq!(
+            fs::read_to_string(dir.path().join(BACKUP_SUMS)).unwrap(),
+            format!("{}  prodnv.img\n", util::sha256_hex(b"abcd"))
+        );
+        assert_eq!(warned(), 0);
+        // Every byte the same: kept and told, not refused.
+        fs::write(dir.path().join("prodnv.img"), [0xFFu8; 4]).unwrap();
+        seal_backups(&plan, dir.path(), &rep).unwrap();
+        assert_eq!(warned(), 1);
+        // One that can't be read back is no backup.
+        fs::remove_file(dir.path().join("prodnv.img")).unwrap();
+        let err = seal_backups(&plan, dir.path(), &rep).unwrap_err();
+        assert_eq!(crate::error::code_of(&err).0, Code::ToolFailed);
     }
 
     #[test]
