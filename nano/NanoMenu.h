@@ -4097,6 +4097,7 @@ private:
     uint32_t mPromptReqSerial = 0xffffffffu;
     int64_t mPromptReadyCheckMs = 0;
     int64_t mPromptBusyId = 0;
+    int64_t mPromptBusyMs = 0;               // when a request was last answered busy; 0: none waits
     std::set<int> mPromptSwallowUp;          // keys it took the press of: their release is dropped
     void promptPoll();
     void promptShow(int64_t id, int64_t seq);
@@ -4105,6 +4106,9 @@ private:
     void promptFinish();
     void promptReply(const std::string& v);
     const char* promptBusyReason();
+    const char* promptCoveredReason();       // what hides a pop-up, one that is up too
+    void promptBusy(int64_t id, int64_t seq);       // the reply "busy": looked at again soon
+    void promptSetAside(const char* why);    // takes an up pop-up down unanswered (busy)
     void promptOnOverlayHidden();
     void promptHandoff();
     void promptPark();
