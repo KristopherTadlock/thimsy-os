@@ -27,6 +27,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <chrono>
 #include <map>
 #include <memory>
 #include <set>
@@ -544,6 +545,20 @@ TEST(LaunchSpec, ParsesTheContract) {
     EXPECT_EQ(s.extra["rom"], "/storage/G/snes/a.sfc");
 }
 
+// The stage's ladder is the launch's close_grace_ms, 3 s more and the kill (thimsy-stage's Ladder.h).
+TEST(LaunchSpec, TheCloseWaitsFollowTheLaunchsGrace) {
+    launch::Spec s;
+    std::string err;
+    ASSERT_TRUE(launch::parseSpec(R"({"definition": "x", "argv": ["/a"]})", &s, &err)) << err;
+    EXPECT_EQ(s.closeGraceMs, launch::kStageGraceMs);
+    EXPECT_EQ(launch::stageCloseWaitMs(s.closeGraceMs), 7000);
+    EXPECT_EQ(launch::closeLimitMs(s.closeGraceMs), 10000);
+    ASSERT_TRUE(launch::parseSpec(R"({"definition": "x", "argv": ["/a"], "close_grace_ms": 15000})", &s, &err)) << err;
+    EXPECT_EQ(s.closeGraceMs, 15000);
+    EXPECT_EQ(launch::stageCloseWaitMs(s.closeGraceMs), 19000);
+    EXPECT_EQ(launch::closeLimitMs(s.closeGraceMs), 22000);
+}
+
 TEST(LaunchSpec, RefusesWhatItCannotRun) {
     const char* bad[] = {
         "not json",
@@ -557,6 +572,9 @@ TEST(LaunchSpec, RefusesWhatItCannotRun) {
         R"({"definition": "x", "argv": ["/a"], "env": {"1BAD": "v"}})",
         R"({"definition": "x", "argv": ["/a"], "env": {"A": 1}})",
         R"({"definition": "x", "argv": ["/a"], "rotation": 45})",
+        R"({"definition": "x", "argv": ["/a"], "close_grace_ms": -1})",
+        R"({"definition": "x", "argv": ["/a"], "close_grace_ms": 60001})",
+        R"({"definition": "x", "argv": ["/a"], "close_grace_ms": "15000"})",
         R"({"definition": "x", "argv": ["/a"], "display": "x11"})",
         R"({"definition": "x", "argv": ["/a"], "hook": "maybe"})",
         R"({"definition": "x", "argv": ["/a"], "sdl": "bundled"})",
@@ -676,6 +694,7 @@ TEST(LaunchSpec, TheGamesEnvironment) {
     launch::overlayEnvironment(g, true, exists, &e);
     EXPECT_EQ(e.get("SDL_VIDEODRIVER"), "kmsdrm");
     EXPECT_EQ(e.get("SDL_JOYSTICK_HIDAPI"), "0");
+    EXPECT_EQ(e.get("SDL_JOYSTICK_DISABLE_UDEV"), "1");   // a pad that joins mid-game is seen
     EXPECT_EQ(e.get("THIMSY_OVERLAY_SOCK"), "/run/thimsy/overlay.sock");
     EXPECT_EQ(e.get("THIMSY_RESCUE_SOCK"), "/run/thimsy/rescue.sock");   // the CPU Quick Menu (D13c)
     EXPECT_EQ(e.get("LD_PRELOAD"), std::string(launch::kSdlLib32) + ":" + launch::kHookLib32);
@@ -1040,6 +1059,30 @@ TEST_F(LaunchTest, APowerOffClosesTheGameThroughTheStagesLadder) {
     EXPECT_EQ(host->closeGame(false), 0);
 }
 
+// A program that saves for longer (Joey64: up to 12 s, its definition asks 15 s) is waited for.
+TEST_F(LaunchTest, APowerOffWaitsTheLaunchsOwnGrace) {
+    startHost();
+    installStage();
+    writeAt(services.root() + "/run/thimsy/launch.json",
+            R"({"version": 1, "definition": "ppsspp", "kind": "standalone", "argv": ["/usr/bin/ppsspp", "/r/a.iso"],
+                "close": "sigterm", "close_grace_ms": 15000})");
+    EXPECT_EQ(send("1:launch"), "");
+    host->launchReady();
+    const int chan = sessionEnd();
+    ASSERT_GE(chan, 0);
+    ASSERT_TRUE(stageSend("hello 1"));
+    ASSERT_TRUE(stageSend("spawn"));
+    host->fdReady(chan);
+    ASSERT_EQ(services.spawnedPids.size(), 2u);
+    EXPECT_EQ(stageRecv(), "spawned " + std::to_string(services.spawnedPids[1]));
+    EXPECT_EQ(host->closeGame(false), 19000);
+    EXPECT_EQ(stageRecv(), "close");
+    EXPECT_EQ(host->closeGame(true), launch::kStageCloseNowWaitMs);
+    EXPECT_EQ(stageRecv(), "close now");
+    services.endChild(services.spawnedPids[1], SIGTERM);
+    services.endChild(services.spawnedPids[0], SIGTERM);
+}
+
 TEST_F(LaunchTest, WithNoStageAPowerOffIsTheSessionsOwnClose) {
     startHost();
     EXPECT_EQ(send("1:launch"), "");
@@ -1312,7 +1355,38 @@ TEST_F(LaunchTest, Status4StartsTheHomeWithTheLaunchFailedNotice) {
     const std::string toast =
         readAt(services.root() + "/storage/.config/thimsy/data/system/nano_prompt/toast.json");
     EXPECT_NE(toast.find("\"key\":\"launch_failed\""), std::string::npos) << toast;
+    EXPECT_NE(toast.find("\"arg\":\"\""), std::string::npos) << toast;   // nothing named: a game
     EXPECT_NE(key("sys.gammaos.prompt.toast"), "");
+}
+
+// The notice's argument is what Nano's switch said it was starting (sys.thimsy.launch.next_kind), and
+// the key does not outlive the launch: the next failure is not named after this one.
+TEST_F(LaunchTest, TheLaunchFailedNoticeNamesAnApp) {
+    installStage();
+    startHost();
+    const std::string toastFile = services.root() + "/storage/.config/thimsy/data/system/nano_prompt/toast.json";
+    int launches = 0;
+    auto failedSwitch = [&](const char* kind) {
+        const size_t before = services.spawned.size();
+        EXPECT_EQ(send(std::to_string(++launches) + ":launch"), "");
+        host->launchReady();
+        const pid_t stage = services.spawnedPids[before];
+        const int chan = sessionEnd();
+        stageSend("spawn");
+        host->fdReady(chan);
+        const pid_t game = services.spawnedPids[before + 1];
+        stageRecv();
+        services.endChild(game, SIGTERM);
+        stageRecv();
+        if (*kind) services.store().set("sys.thimsy.launch.next_kind", kind);
+        services.endChildCode(stage, 4);
+        EXPECT_EQ(services.ended, launches);
+        EXPECT_EQ(key("sys.thimsy.launch.next_kind"), "");
+        return readAt(toastFile);
+    };
+    EXPECT_NE(failedSwitch("app").find("\"arg\":\"app\""), std::string::npos);
+    EXPECT_NE(failedSwitch("game").find("\"arg\":\"\""), std::string::npos);
+    EXPECT_NE(failedSwitch("").find("\"arg\":\"\""), std::string::npos);
 }
 
 TEST_F(LaunchTest, SleepWaitsForTheSpawnInBetween) {
@@ -1346,6 +1420,112 @@ TEST_F(LaunchTest, SleepWaitsForTheSpawnInBetween) {
     services.endChild(services.spawnedPids[2], SIGTERM);
     stageRecv();
     services.endChild(stage, SIGTERM);
+}
+
+// CU-GROUP-PARITY-A-1: before Nano asked for the next game nothing is on its way, so the console sleeps
+// at once (Nano's `next` is served by this same loop: waiting for it here ran into the stage's 20 s
+// timer and lost the switch). The switch goes on after the wake.
+TEST_F(LaunchTest, SleepBetweenGamesBeforeNextDoesNotWait) {
+    installStage();
+    startHost();
+    send("1:launch");
+    host->launchReady();
+    const pid_t stage = services.spawnedPids[0];
+    const int chan = sessionEnd();
+    stageSend("spawn");
+    host->fdReady(chan);
+    stageRecv();
+    services.endChild(services.spawnedPids[1], SIGTERM);
+    stageRecv();
+    stageSend("between");
+    host->fdReady(chan);
+    const auto t0 = std::chrono::steady_clock::now();
+    host->runSleepStep(step(SleepPhase::PreSuspend, "freeze"));
+    EXPECT_LT(std::chrono::steady_clock::now() - t0, std::chrono::seconds(1));
+    // The first thing the stage hears is the wake's thaw: no freeze was sent.
+    stageSend("thawed sleep");
+    host->runSleepStep(step(SleepPhase::PostWake, "thaw"));
+    EXPECT_EQ(stageRecv(), "thaw sleep");
+    // And the switch goes on.
+    writeAt(services.root() + "/run/thimsy/launch.json",
+            R"({"definition": "ppsspp", "kind": "standalone", "argv": ["/usr/bin/PPSSPPSDL"]})");
+    EXPECT_EQ(send("2:next"), "");
+    EXPECT_EQ(stageRecv(), "next");
+    stageSend("spawn");
+    host->fdReady(chan);
+    ASSERT_EQ(services.spawned.size(), 3u);
+    EXPECT_EQ(services.answers.back(), "2:ok");
+    EXPECT_EQ(services.ended, 0);
+    stageRecv();
+    services.endChild(services.spawnedPids[2], SIGTERM);
+    stageRecv();
+    services.endChild(stage, SIGTERM);
+}
+
+// The old game goes while its freeze is being answered: the stage holds the sleep for whatever runs
+// next, so the wake thaws although no game runs, or the next game would start frozen.
+TEST_F(LaunchTest, AGameThatEndsDuringItsFreezeIsThawedBetweenGames) {
+    installStage();
+    startHost();
+    send("1:launch");
+    host->launchReady();
+    const pid_t stage = services.spawnedPids[0];
+    const int chan = sessionEnd();
+    stageSend("spawn");
+    host->fdReady(chan);
+    stageRecv();
+    stageSend("between");
+    stageSend("frozen sleep");
+    host->runSleepStep(step(SleepPhase::PreSuspend, "freeze"));
+    EXPECT_EQ(stageRecv(), "freeze sleep");
+    EXPECT_EQ(key("sys.thimsy.game.pid"), "");   // between games now
+    stageSend("thawed sleep");
+    const auto t0 = std::chrono::steady_clock::now();
+    host->runSleepStep(step(SleepPhase::PostWake, "thaw"));
+    EXPECT_LT(std::chrono::steady_clock::now() - t0, std::chrono::seconds(1));
+    EXPECT_EQ(stageRecv(), "thaw sleep");
+    services.endChild(services.spawnedPids[1], SIGTERM);   // the stage said so already: nothing is sent
+    writeAt(services.root() + "/run/thimsy/launch.json",
+            R"({"definition": "ppsspp", "kind": "standalone", "argv": ["/usr/bin/PPSSPPSDL"]})");
+    EXPECT_EQ(send("2:next"), "");
+    EXPECT_EQ(stageRecv(), "next");
+    stageSend("spawn");
+    host->fdReady(chan);
+    ASSERT_EQ(services.spawned.size(), 3u);
+    EXPECT_EQ(services.answers.back(), "2:ok");
+    stageRecv();
+    services.endChild(services.spawnedPids[2], SIGTERM);
+    stageRecv();
+    services.endChild(stage, SIGTERM);
+}
+
+// A stage that refuses `next` ends the sleep's wait at once, and the launch is closed.
+TEST_F(LaunchTest, ARefusedNextEndsTheSleepsWait) {
+    installStage();
+    startHost();
+    send("1:launch");
+    host->launchReady();
+    const pid_t stage = services.spawnedPids[0];
+    const int chan = sessionEnd();
+    stageSend("spawn");
+    host->fdReady(chan);
+    stageRecv();
+    services.endChild(services.spawnedPids[1], SIGTERM);
+    stageRecv();
+    stageSend("between");
+    host->fdReady(chan);
+    writeAt(services.root() + "/run/thimsy/launch.json",
+            R"({"definition": "ppsspp", "kind": "standalone", "argv": ["/usr/bin/PPSSPPSDL"]})");
+    EXPECT_EQ(send("2:next"), "");
+    EXPECT_EQ(stageRecv(), "next");
+    stageSend("next-failed no launch.json");
+    const auto t0 = std::chrono::steady_clock::now();
+    host->runSleepStep(step(SleepPhase::PreSuspend, "freeze"));
+    EXPECT_LT(std::chrono::steady_clock::now() - t0, std::chrono::seconds(2));
+    EXPECT_EQ(services.answers.back(), "2:error:no launch.json");
+    EXPECT_EQ(stageRecv(), "close");
+    services.endChildCode(stage, 4);
+    EXPECT_EQ(services.ended, 1);
 }
 
 // ---- Quick Resume's disarm and record (parity-07) ------------------------------------------------
@@ -1935,6 +2115,60 @@ TEST_F(KeepRunningTest, ASwitchWithNoParkIsDropped) {
     stageRecvOn(a.end);
     services.endChild(a.stage, SIGTERM);
     EXPECT_EQ(services.ended, 1);
+}
+
+// The waits follow the closing launch's own grace: a parked app that asked 15 s is not killed at 10 s for a
+// replace, a switch waits as long for its close, and a power-off waits for the longest ladder.
+TEST_F(KeepRunningTest, TheWaitsFollowTheClosingLaunchsGrace) {
+    const char* slow = R"({"version": 1, "definition": "ppsspp", "kind": "standalone", "argv": ["/usr/bin/ppsspp", "/r/a.iso"],
+                "package": "org.ppsspp.ppsspp", "rom": "/r/a.iso", "close_grace_ms": 15000})";
+    writeAt(services.root() + "/run/thimsy/launch.json", slow);
+    startKeep();
+    const Run a = run("1");
+    // `next:park` with neither a park nor a close: dropped at the limit of the running launch, not before.
+    writeAt(services.root() + "/run/thimsy/launch.json", kRetroarchLaunch);
+    EXPECT_EQ(send("2:next:park"), "ok");
+    services.clock += launch::kThenWaitMs;
+    host->tick();
+    EXPECT_FALSE(services.logged("the launch waiting for it is dropped"));
+    services.clock += launch::closeLimitMs(15000) - launch::kThenWaitMs;
+    host->tick();
+    EXPECT_TRUE(services.logged("the launch waiting for it is dropped"));
+
+    parkIt(a);
+    writeAt(services.root() + "/run/thimsy/launch.json", kRetroarchLaunch);
+    const Run b = run("3");   // the default grace: the parked app's is the longer one
+    EXPECT_EQ(host->closeGame(false), launch::stageCloseWaitMs(15000));
+    EXPECT_EQ(stageRecvOn(a.end), "close");
+    EXPECT_EQ(stageRecvOn(b.end), "close");
+    services.endChild(a.game, SIGTERM);
+    services.endChild(a.stage, SIGTERM);
+    services.endChild(b.game, SIGTERM);
+    services.endChild(b.stage, SIGTERM);
+}
+
+TEST_F(KeepRunningTest, AReplaceOfASlowCloserIsNotCutAtTheDefaultsWait) {
+    const char* slow = R"({"version": 1, "definition": "ppsspp", "kind": "standalone", "argv": ["/usr/bin/ppsspp", "/r/a.iso"],
+                "package": "org.ppsspp.ppsspp", "rom": "/r/a.iso", "close_grace_ms": 15000})";
+    writeAt(services.root() + "/run/thimsy/launch.json", slow);
+    startKeep();
+    const Run a = run("1");
+    parkIt(a);
+    const size_t spawned = services.spawnedPids.size();
+    // The new launch's own grace is the default: the wait is the closing one's.
+    writeAt(services.root() + "/run/thimsy/launch.json", kPpssppLaunch);
+    EXPECT_EQ(send("6:launch:replace:1"), "");
+    host->launchReady();
+    services.clock += launch::kReplaceWaitMs;
+    host->tick();
+    EXPECT_FALSE(services.logged("its ladder did not end"));
+    EXPECT_EQ(services.spawnedPids.size(), spawned);
+    services.clock += launch::closeLimitMs(15000) - launch::kReplaceWaitMs;
+    host->tick();
+    EXPECT_TRUE(services.logged("its ladder did not end within 22 s for a replace"));
+    EXPECT_EQ(services.spawnedPids.size(), spawned + 1);
+    services.reportKilled(a.game);
+    services.reportKilled(a.stage);
 }
 
 TEST_F(KeepRunningTest, AReplaceWhoseLadderHangsIsKilledAfterItsWait) {

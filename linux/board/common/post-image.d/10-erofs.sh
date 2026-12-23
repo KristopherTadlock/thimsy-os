@@ -17,6 +17,11 @@
 # root (users.table defines no other user). The result must fit the
 # family's root partition.
 #
+# The GPU driver (CU-GPU-LINUX-3): before any root is made, lib/gpu_check.py
+# checks that the root has every part of the family's driver set (for panfrost:
+# Mesa's Gallium, EGL, GLES and GBM libraries, PanVK, its ICD file and the
+# Vulkan loader) and names what is missing.
+#
 # Bluetooth (decision OA-15): only a device whose JSON says "bluetooth": true
 # gets the tier's bluetooth.erofs (BlueZ, D-Bus and D35bluetooth, from
 # post-build.d/40-bt-pack.sh). The pack is unpacked on its own before any
@@ -145,6 +150,12 @@ if [ -d "$overlay" ]; then
 	done
 fi
 mkdir -p "$stage/usr/share/thimsy"
+
+# The whole driver set is in the root, or no card is made (CU-GPU-LINUX-3).
+if [ -n "${CARD_GPU_PACK:-}" ]; then
+	$PY "$(dirname "$0")/lib/gpu_check.py" "$stage" "$CARD_GPU_PACK" ||
+		card_die "the root has no working $CARD_GPU_PACK driver set (named above): check the tier's Mesa and gpu-$CARD_GPU_PACK.erofs"
+fi
 
 # Bluetooth (decision OA-15): devices without it first, then the pack, then
 # the devices with it. Checked before any root is made.

@@ -101,7 +101,7 @@ store's limit of 91 bytes.
 | Verb | Does | Answer |
 |---|---|---|
 | `sleep` | Sleep now (below), or doze while the scraper runs. | `ok`, written before the device sleeps |
-| `poweroff`, `reboot` | The orderly shutdown (OA-17, SESSION-POWER): sets `sys.thimsy.shutdown_started=1`, stops restarting anything, closes a running game and waits for it: under a stage, the stage's `close` on the launch channel (its ladder: QUIT or SIGTERM, SIGTERM 3 s later, `cgroup.kill` 3 s after that), waited for at most 7 s (STAGE-2, W40-D1); with no stage, SIGCONT and SIGTERM to its group, SIGKILL 3 s later, waited for at most 4 s. Then it syncs, then runs BusyBox `poweroff` or `reboot` (init then runs `rcK`). | `ok`, written first |
+| `poweroff`, `reboot` | The orderly shutdown (OA-17, SESSION-POWER): sets `sys.thimsy.shutdown_started=1`, stops restarting anything, closes a running game and waits for it: under a stage, the stage's `close` on the launch channel (its ladder: QUIT or SIGTERM, SIGTERM once launch.json's `close_grace_ms` is over, 3 s without it, `cgroup.kill` 3 s after that), waited for at most that grace and 4 s, so 7 s by default and 19 s for Joey64; the longest of the active and parked launches' (STAGE-2, W40-D1, CU-JOEY64-LINUX-13); with no stage, SIGCONT and SIGTERM to its group, SIGKILL 3 s later, waited for at most 4 s. Then it syncs, then runs BusyBox `poweroff` or `reboot` (init then runs `rcK`). | `ok`, written first |
 | `quit-game` | The running game's process group (`sys.thimsy.game.pid`): SIGCONT and SIGTERM, then SIGKILL after 3 s. The fallback where no stage runs or its channel takes nothing (padd's profile quit, PADD-ROUTER). | `error:no game` when none runs |
 | `launch` | Starts the launch `/run/thimsy/launch.json` describes, once Nano has exited (Launches, below; the Launch module's verb). | `ok` once the stage (or, with no stage, the game) runs; `error:...` when the file or its definition is refused, a launch already runs, or Nano does not exit within 5 s. Nano has exited by then; the answer is for the log and for other requesters |
 | `next` | Starts the next game `/run/thimsy/launch.json` names in the running launch, only while its stage is `Between` (a switch from the Quick Menu over a game: Launches, "A switch"; the Launch module's verb). `next:park` instead starts it once the running, kept launch has parked ("Parked launches"). | `ok` once the stage has the new game's pid (`spawned`); `error:not between games` when the launch is not between games (nothing is sent to the stage), or `error:<why>` when the file or its definition is refused or the spawn fails in `Between`, and the session then sends the stage `close`, which ends the launch (status 4, the home with the `launch_failed` notice) |
@@ -167,6 +167,8 @@ listed under System modules.
 | `sys.thimsy.shutdown_started` | session | `1` from the first step of every power-off or reboot the session runs (OA-17). With Nano's `sys.gammaos.shutdown_started` it tells the Power hold's watch a shutdown is under way. |
 | `persist.thimsy.qr.closed` | session (Launch) | `graceful` when a shutdown close saved the game (the stage's `closed graceful`, for a launch whose `sys.thimsy.launch.autosave` is `1`), so the next boot may Quick Resume it (parity-07, DECISIONS.md CU-QUICK-RESUME-4). Written at the launch's end, before Nano returns; a power-off or reboot that closed the game through the stage waits for that end (at most 7 s) before it flushes and syncs. Nano's Launcher clears it at every launch; a normal or non-saving close instead writes `persist.gammaos.nano.qr_prepared=0`. |
 | `persist.thimsy.retroarch.turned` | Nano (Launcher) | `1` once a RetroArch launch was turned on this device: from then on an unturned launch writes RetroArch's three widget keys on, because a turned one may have saved them off (DECISIONS.md CU-GROUP-W40-8). The session does not read it. |
+| `persist.thimsy.retroarch.autostate` | Nano (Launcher) | The user's own Auto Save State and Auto Load State in RetroArch, what the last launch appended over them, and the config file's stamp then (DECISIONS.md CU-GROUP-PARITY-A-2). The session does not read it. |
+| `sys.thimsy.launch.next_kind` | Nano (Launcher) | `game` or `app`: what a switch from the Quick Menu is about to start, written before its `next`. The Launch module reads it for the `launch_failed` notice's words and clears it at the launch's end. |
 | `sys.thimsy.launch.autosave` | Nano (Launcher) | `1` when the launch starting now has RetroArch's auto save (a RetroArch launch with Quick Resume on and `Cap::QuickResume`), else `0`; read and cleared by the Launch module at the launch's end for `persist.thimsy.qr.closed` (parity-07). |
 | `sys.thimsy.launch.resume` | Nano (the boot resume) | `1` just before the boot resume's hand-off; the Launcher reads and clears it, and that launch alone gets `savestate_auto_load` (parity-07, CU-QUICK-RESUME-6). |
 | `sys.gammaos.prompt.toast` | session (Battery module) | The banner generation Nano's shared banner code reads, with `toast.json` in `/storage/.config/thimsy/data/system/nano_prompt/` (Android's `/data/system/nano_prompt`): `{"v":1,"gen":N,"kind":"notice","key":"battery_low","arg":"<percent>","duration_ms":4000}`. |
@@ -646,9 +648,10 @@ outside `Between` on its channel, answers `next-failed not-between` before it re
 anything). Once the stage took `close keep`, the overlay opens the hook's gate (`pause off`, no
 `resume`), so a game held for the menu reads its `QUIT` or `SIGTERM` and saves. In `Between`, an
 overlay exit, `close`, `close now` or the timer ends the launch with stage status **4**; step 7 then
-also writes the `launch_failed` Nano notice ("The game did not start"), and the launch-loop rules
-count it as one launch. A sleep while `Between` waits until `spawned` or the launch's end (at most
-the 20 s timer); a power-off closes the launch as today.
+also writes the `launch_failed` Nano notice ("The game did not start", or "The app did not start" when
+`sys.thimsy.launch.next_kind` is `app`), and the launch-loop rules count it as one launch. A sleep in
+`Between` before `next` is taken at once: nothing plays, and the switch goes on after the wake. After
+`next` it waits until `spawned` or the launch's end; a power-off closes the launch as today.
 
 **With no stage installed** (the direct path, for images built without it) step 4 is skipped: the
 session forks the game itself in step 5's way, with `/dev/null` for stdin and `/run/thimsy/log/nano/game.log`
@@ -680,8 +683,8 @@ among them), then the Wi-Fi network's proxy. **The proxy (W40-D15a, CU-W40-D15-1
 starts a game or `thimsy-nano-scrape`, it reads `persist.thimsy.net.proxy` and, for a proxy, sets
 `http_proxy`, `https_proxy` and `HTTPS_PROXY` to its URL and `no_proxy` and `NO_PROXY` to
 `localhost,127.0.0.1,::1`, by `nano/NanoProxyKey.h`'s rules (the ones Nano's own fetches use; never
-`HTTP_PROXY`). A program started before a network change keeps the proxy it started with. The Launch module's own contribution is `overlay.md` 4.2's: `SDL_VIDEODRIVER=kmsdrm`
-and `SDL_JOYSTICK_HIDAPI=0`; `THIMSY_OVERLAY_SOCK=/run/thimsy/overlay.sock` while a stage runs the
+`HTTP_PROXY`). A program started before a network change keeps the proxy it started with. The Launch module's own contribution is `overlay.md` 4.2's: `SDL_VIDEODRIVER=kmsdrm`,
+`SDL_JOYSTICK_HIDAPI=0` and `SDL_JOYSTICK_DISABLE_UDEV=1`; `THIMSY_OVERLAY_SOCK=/run/thimsy/overlay.sock` while a stage runs the
 game; for `hook: preload`, `/usr/lib/thimsy/libthimsy-plane.so` in `LD_PRELOAD`; for `sdl:
 preload`, Thimsy's `/usr/lib/libSDL2-2.0.so.0` ahead of it (`/usr/lib32/...` for `abi: armhf`); each
 library only when the file is there. `LD_PRELOAD` joins: the session's libraries go ahead of the
@@ -804,11 +807,11 @@ Design: `docs/linux/design/parity-19-keep-running.md`; DECISIONS KEEPRUN-1 to -8
   `close` and the answer is `error:<why>`.
 - **`<seq>:launch:replace:<n>`** (the same package with other content): launch.json is checked first;
   the parked launch gets `close` (its ladder; it saves); Nano is held; the new launch starts once the
-  parked launch's stage has exited and its cgroups are removed, or after 10 s, when what is left is
-  killed.
+  parked launch's stage has exited and its cgroups are removed, or once its ladder is well over (its
+  `close_grace_ms` and 7 s, so 10 s by default), when what is left is killed.
 - **`<seq>:next:park`** (the overlay, for a launch over a kept app): launch.json is checked and kept, and
   the answer is `ok` at once. It starts when the running launch parks, or ends, with Nano still down;
-  with neither in 10 s it is dropped. A `<seq>:next` between games whose package is parked ends the
+  with neither in the running launch's `close_grace_ms` and 7 s (10 s by default) it is dropped. A `<seq>:next` between games whose package is parked ends the
   launch in front and brings the parked one back (resume, or replace for other content).
 - **Beside the active launch** any number may be parked. A parked stage or game that exits is reaped,
   its cgroups removed and the list updated, without starting Nano.

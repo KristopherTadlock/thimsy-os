@@ -1,0 +1,31 @@
+# Parity item 4: a switch whose old game ended with the session (closeForSwitch says Ended: it did not
+# close in time, or the stage went with it). Nothing starts, and every launch signal is cleared, so nothing
+# can start the pick or the old game later. The Quick Resume prime is the old game's still: thimsy-session
+# keeps or drops it by how that game closed.
+{"boot": {"overlay": true, "props": {"persist.gammaos.nano.theme": "xmb", "sys.thimsy.host.overlay_launch_close": "ended"}, "files": {"/data/system/packages.list": "com.retroarch.aarch64 10100 0 /data/user/0/com.retroarch.aarch64 default 3003 0 1 1 @system\norg.ppsspp.ppsspp 10101 0 /data/user/0/org.ppsspp.ppsspp default 3003 0 1 1 @null\n", "/storage/1234-ABCD/ROMs/snes/First Game.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Second Game.sfc": "not a real ROM\n", "/data/system/nano_xmb_recent.list": "#nano-recent v2\n/storage/1234-ABCD/ROMs/snes/First Game.sfc\tsnes9x_libretro_android.so\t\t\tFirst Game\tSNES\tsnes\n/storage/1234-ABCD/ROMs/snes/Second Game.sfc\tsnes9x_libretro_android.so\t\t\tSecond Game\tSNES\tsnes\n"}, "shell": {"unexpected": "allow"}, "emulators": {"cores": ["snes9x_libretro_android.so"], "apps": ["org.ppsspp.ppsspp"]}}}
+{"expect": {"event": {"ev": "overlay", "op": "create", "applied": true}}, "within_ms": 30000, "note": "the layer is made once, at start"}
+{"set_prop": {"sys.gammaos.nano.qs_summon": "1", "sys.gammaos.nano.show_overlay": "1"}, "note": "the function button, as padd writes it"}
+{"expect": {"event": {"ev": "overlay", "op": "show", "applied": true}}, "within_ms": 10000}
+{"wait_ms": 2000, "note": "the first raise finds the storage and scans the ROMs"}
+{"feed": [{"press": "DPAD_RIGHT"}, {"press": "DPAD_RIGHT"}, {"press": "DPAD_RIGHT"}, {"press": "DPAD_RIGHT"}, {"press": "DPAD_RIGHT"}], "note": "the Game column"}
+{"wait_ms": 300}
+{"feed": [{"press": "DPAD_DOWN"}, {"press": "DPAD_DOWN"}, {"press": "A"}], "note": "Recently Played, Applications, then the SNES system"}
+{"wait_ms": 500}
+{"set_prop": {"sys.gammaos.nano.launch_intent": "file", "sys.gammaos.nano.launch_core": "old.so", "persist.gammaos.nano.qr_rom": "/old/game.sfc", "persist.gammaos.nano.qr_core": "/c/old.so", "persist.gammaos.nano.qr_prepared": "1"}, "note": "left by the game under the menu"}
+{"feed": [{"press": "DPAD_DOWN"}, {"press": "A"}], "note": "Second Game"}
+{"expect": {"event": {"ev": "sys", "call": "overlayLaunch closeForSwitch ended"}}, "within_ms": 15000}
+{"wait_ms": 500}
+{"expect_prop": {"key": "sys.gammaos.nano.killing", "equals": "0"}, "within_ms": 10000}
+{"expect_prop": {"key": "sys.gammaos.nano.app_launched", "equals": "0"}, "within_ms": 10000}
+{"expect_prop": {"key": "sys.gammaos.nano.launch_app", "equals": ""}, "within_ms": 10000}
+{"expect_prop": {"key": "sys.gammaos.nano.launch_game", "equals": ""}, "within_ms": 10000}
+{"expect_prop": {"key": "sys.gammaos.nano.launch_rom", "equals": ""}, "within_ms": 10000}
+{"expect_prop": {"key": "sys.gammaos.nano.launch_intent", "equals": ""}, "within_ms": 10000}
+{"expect_prop": {"key": "sys.gammaos.nano.launch_core", "equals": ""}, "within_ms": 10000}
+{"expect_prop": {"key": "sys.gammaos.nano.launch_start_ms", "equals": ""}, "within_ms": 10000}
+{"expect_prop": {"key": "service.bootanim.nano_retroarch", "equals": "0"}, "within_ms": 10000}
+{"expect_prop": {"key": "persist.gammaos.nano.qr_rom", "equals": "/old/game.sfc"}, "within_ms": 10000}
+{"expect_prop": {"key": "persist.gammaos.nano.qr_prepared", "equals": "1"}, "within_ms": 10000}
+{"expect_no_event": {"ev": "sys", "call": "overlayLaunch start com.retroarch.aarch64"}}
+{"expect": {"exited": false}}
+{"quit": true}

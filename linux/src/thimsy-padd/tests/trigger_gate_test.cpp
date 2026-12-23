@@ -2,15 +2,21 @@
 // Copyright (c) 2026 Thimsy OS contributors
 //
 // The trigger gate (core/TriggerGate.h, docs/linux/design/parity-10-padd-triggers.md): one
-// test per rule, named after gammapad's own cases for the same rules on Android.
+// test per rule, named after gammapad's own cases for the same rules on Android, and the shared cases.
 #include "core/TriggerGate.h"
 
 #include <linux/input.h>
 
+#include <stdlib.h>
+
+#include <string>
 #include <utility>
 #include <vector>
 
 #include "gtest/gtest.h"
+#include "padd_test_util.h"
+#include "thimsy/atomic_file.h"
+#include "thimsy/json.h"
 
 using namespace padd;
 
@@ -35,7 +41,60 @@ void chord(TriggerGate& g, bool on) {
     g.setChord(on, &outputs);
 }
 
+// nano/test/fixtures (THIMSY_NANO_FIXTURES, set by the Makefile and CTest).
+std::string fixturesDir() {
+    const char* d = getenv("THIMSY_NANO_FIXTURES");
+    return d && *d ? d : padd_test::tracesDir() + "/../../../../../nano/test/fixtures";
+}
+
 }  // namespace
+
+// The cases Nano's NanoTriggerGate_test runs on the shared header (nano/test/fixtures/triggergate).
+TEST(TriggerGate, TheSharedCases) {
+    using thimsy::json::Value;
+    std::string text, err;
+    ASSERT_TRUE(thimsy::readFile(fixturesDir() + "/triggergate/cases.json", &text)) << fixturesDir();
+    Value doc;
+    ASSERT_TRUE(thimsy::json::parse(text, &doc, &err)) << err;
+    int run = 0;
+    for (const Value& c : doc["cases"].elements()) {
+        SCOPED_TRACE(c["name"].asString());
+        const std::vector<Value>& sides = c["sides"].elements();
+        ASSERT_EQ(sides.size(), 2u);
+        TriggerGate g;
+        g.configure({sides[0]["present"].asBool(), sides[0]["key"].asBool(), BTN_TL2},
+                    {sides[1]["present"].asBool(), sides[1]["key"].asBool(), BTN_TR2});
+        int n = 0;
+        for (const Value& s : c["steps"].elements()) {
+            SCOPED_TRACE("step " + std::to_string(++n));
+            const std::string what = s["do"].asString();
+            const int t = static_cast<int>(s["side"].asInt());
+            std::vector<KeyEdge> edges;
+            if (what == "axis") g.onAxis(t, static_cast<int>(s["value"].asInt()), &edges);
+            else if (what == "chord") g.setChord(s["on"].asBool(), nullptr);
+            else if (what == "claim") g.claim(t);
+            else if (what == "adopt") g.adopt(t, static_cast<int>(s["value"].asInt()));
+            else if (what == "release") g.releaseKeys(&edges);
+            else FAIL() << what;
+            std::string got, want;
+            for (const KeyEdge& e : edges)
+                got += std::string(e.code == BTN_TL2 ? "L" : "R") + (e.down ? "+ " : "- ");
+            for (const Value& e : s["edges"].elements()) want += e.asString() + " ";
+            EXPECT_EQ(got, want);
+            if (s.find("out")) {
+                EXPECT_EQ(g.output(t), s["out"].asInt());
+            }
+            const std::vector<Value>& game = s["game"].elements();
+            if (!game.empty()) {
+                ASSERT_EQ(game.size(), 2u);
+                EXPECT_EQ(g.output(0), game[0].asInt());
+                EXPECT_EQ(g.output(1), game[1].asInt());
+            }
+        }
+        ++run;
+    }
+    EXPECT_GE(run, 13);
+}
 
 TEST(TriggerGate, TheThresholdsAreHalfAndThreeEighths) {
     EXPECT_EQ(kTriggerPress, 256 / 2);

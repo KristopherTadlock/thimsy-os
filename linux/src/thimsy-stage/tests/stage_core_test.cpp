@@ -165,6 +165,25 @@ TEST(StageCore, SessionCloseReportsClosedGracefulTermKilled) {
 // parity-07: RetroArch quits on QUIT. Its main process's exit (the pidfd) comes before the cgroup
 // empties, and the ladder then kills what is left of the cgroup: the report is still the step the
 // game ended in, not that sweep-up kill.
+// The launch's own close_grace_ms (launch.json): a game that needs 12 s to save ends in the graceful step,
+// and the status line gives the ladder's length to the overlay's switch.
+TEST(StageCore, TheLaunchsGraceIsTheLadders) {
+    StageSetup setup = setupFor(false);
+    setup.launch.closeGraceMs = 15000;
+    Running r(false, setup, true);
+    EXPECT_NE(r.reply(0, "status").find(" close_ms=18000 "), std::string::npos);
+    Acts a = r.channel(0, "close");
+    EXPECT_EQ(count(a, ActKind::SignalGame, SIGTERM), 1);
+    a = r.core.onTick(12000);
+    EXPECT_EQ(count(a, ActKind::SignalGame), 0);
+    EXPECT_EQ(count(a, ActKind::CgroupKill), 0);
+    r.core.gameExited(12100);
+    a = r.core.cgroupEmptied(12150);
+    EXPECT_EQ(count(a, ActKind::ChannelSend, "closed graceful"), 1);
+    Running plain(false);
+    EXPECT_NE(plain.reply(0, "status").find(" close_ms=6000 "), std::string::npos);
+}
+
 TEST(StageCore, SessionCloseReportsTheStepTheMainProcessEndedIn) {
     {   // ended on QUIT
         Running r(true);
@@ -820,6 +839,7 @@ TEST(StageCore, NextReadsTheNewLaunchAndSpawns) {
     info.definition = "ppsspp";
     info.kind = "standalone";
     info.display = "kms";
+    info.closeGraceMs = 15000;
     Acts a = r.core.nextGame(1000, info, 9999);
     EXPECT_EQ(r.core.state(), StageCore::GameState::Starting);
     EXPECT_EQ(count(a, ActKind::SpawnGame), 1);
@@ -832,6 +852,8 @@ TEST(StageCore, NextReadsTheNewLaunchAndSpawns) {
     a = r.verb(1200, "close");
     EXPECT_EQ(count(a, ActKind::SignalGame, SIGTERM), 1);
     EXPECT_EQ(count(a, ActKind::WriteRa, "QUIT"), 0);
+    // Its own grace too.
+    EXPECT_EQ(r.core.ladder().nextDeadline(), 1200 + 15000);
 }
 
 TEST(StageCore, NextTakesTheNewRotation) {
@@ -890,6 +912,67 @@ TEST(StageCore, CloseKeepWithNoGameIsRefused) {
     Running r = betweenStage(false);
     EXPECT_EQ(r.reply(1000, "close keep"), "error no game");
     EXPECT_EQ(r.reply(1000, "pause"), "error no game");
+}
+
+// Power held while a switch closes the old game: the session's `close` ends the switch, and reports how
+// that game ended. Quick Resume's prime is still that game's (Nano primes the next one as it starts).
+TEST(StageCore, ASessionCloseDuringCloseKeepReportsTheOldGame) {
+    {   // before the old game has quit
+        Running r(true);
+        r.verb(0, "close keep");
+        r.channel(100, "close");
+        r.core.gameExited(200);
+        Acts a = r.core.cgroupEmptied(300);
+        EXPECT_EQ(r.core.state(), StageCore::GameState::Gone);
+        EXPECT_EQ(count(a, ActKind::ChannelSend, "between"), 0);
+        EXPECT_EQ(count(a, ActKind::ChannelSend, "closed graceful"), 1);
+        EXPECT_EQ(count(a, ActKind::SignalOverlay, SIGTERM), 1);
+    }
+    {   // between its main process's exit and its cgroup emptying
+        Running r(true);
+        r.verb(0, "close keep");
+        r.core.gameExited(200);
+        r.channel(250, "close");
+        Acts a = r.core.cgroupEmptied(300);
+        EXPECT_EQ(r.core.state(), StageCore::GameState::Gone);
+        EXPECT_EQ(count(a, ActKind::ChannelSend, "closed graceful"), 1);
+    }
+    {   // the old game needed SIGTERM: not a saved close
+        Running r(true);
+        r.verb(0, "close keep");
+        r.core.onTick(3100);
+        r.channel(3150, "close");
+        r.core.gameExited(3200);
+        Acts a = r.core.cgroupEmptied(3300);
+        EXPECT_EQ(count(a, ActKind::ChannelSend, "closed graceful"), 0);
+        EXPECT_EQ(count(a, ActKind::ChannelSend, "closed term"), 1);
+    }
+}
+
+// Between games none is running: the session's `close` ends the launch and there is no end to report.
+TEST(StageCore, ASessionCloseInBetweenReportsNothing) {
+    Running r = betweenStage(true);
+    Acts a = r.channel(1000, "close");
+    EXPECT_EQ(r.core.state(), StageCore::GameState::Gone);
+    for (const char* m : {"closed graceful", "closed term", "closed killed"})
+        EXPECT_EQ(count(a, ActKind::ChannelSend, m), 0) << m;
+}
+
+// After the switch the report is the new game's own.
+TEST(StageCore, ASessionCloseAfterASwitchReportsTheNewGame) {
+    Running r = betweenStage(true);
+    LaunchInfo info;
+    info.definition = "retroarch";
+    info.kind = "retroarch";
+    info.display = "kms";
+    r.core.nextGame(1000, info, 0);
+    r.core.gameSpawned(1100, 200);
+    r.channel(1200, "close");
+    r.core.onTick(1200 + 3100);
+    r.core.gameExited(4400);
+    Acts a = r.core.cgroupEmptied(4500);
+    EXPECT_EQ(count(a, ActKind::ChannelSend, "closed term"), 1);
+    EXPECT_EQ(count(a, ActKind::ChannelSend, "closed graceful"), 0);
 }
 
 TEST(StageCore, NextWhileRunningIsRefusedAndLeavesTheGame) {

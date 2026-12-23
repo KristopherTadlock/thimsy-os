@@ -47,7 +47,7 @@ per_device_config_plan.md phase 0b, user_emulators_plan.md 1a).
 ## DraStic is not shipped (parity-03)
 
 Thimsy has no grant to redistribute DraStic, so no `drastic.json` ships. The DS
-default is SeedlessDS (`seedlessds.json`, plan item 17); the melonDS DS core is a pick.
+default is SeedlessDS (`seedlessds.json`, parity-17); the melonDS DS core is a pick.
 A user who owns DraStic can still run their own copy: put the aarch64 binary
 under `/storage/.config/thimsy/emulators/drastic/`, DraStic's `config/` and
 `system/` (BIOS) folders under `/storage/.config/drastic/` (DraStic reads

@@ -22,6 +22,7 @@
 #include "GamePause.h"
 
 #include <errno.h>
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -324,19 +325,15 @@ TEST_F(GamePauseTest, NoStageMeansNoPauseAndNoGate) {
     EXPECT_TRUE(gated.empty());   // an ungated game, as with no stage at all
 }
 
-TEST_F(GamePauseTest, ABusyStageDropsThePauseWithoutWaiting) {
-    // A stage whose backlog is full: the connect would wait, so the request is dropped at once, the
-    // render thread does not stall, and the game is neither held nor gated.
-    Stage stage(stagePath, 0);
-    ASSERT_TRUE(stage.ok());
-    const struct sockaddr_un addr = unixAddr(stagePath);
-    std::vector<int> fillers;
+// Connections that fill the backlog of the stage at path, until a connect would wait.
+void fillBacklog(const std::string& path, std::vector<int>* fillers) {
+    const struct sockaddr_un addr = unixAddr(path);
     bool full = false;
     for (int i = 0; i < 64 && !full; i++) {
         const int fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
         ASSERT_GE(fd, 0);
         if (connect(fd, reinterpret_cast<const struct sockaddr*>(&addr), sizeof addr) == 0) {
-            fillers.push_back(fd);
+            fillers->push_back(fd);
             continue;
         }
         const int e = errno;
@@ -345,6 +342,15 @@ TEST_F(GamePauseTest, ABusyStageDropsThePauseWithoutWaiting) {
         full = true;
     }
     ASSERT_TRUE(full);
+}
+
+TEST_F(GamePauseTest, ABusyStageDropsThePauseWithoutWaiting) {
+    // A stage whose backlog is full: the connect would wait, so the request is dropped at once, the
+    // render thread does not stall, and the game is neither held nor gated.
+    Stage stage(stagePath, 0);
+    ASSERT_TRUE(stage.ok());
+    std::vector<int> fillers;
+    ASSERT_NO_FATAL_FAILURE(fillBacklog(stagePath, &fillers));
     std::vector<std::string> gated;
     std::unique_ptr<LinuxGamePause> p = make([&gated](bool on) {
         gated.push_back(on ? "on" : "off");
@@ -507,6 +513,63 @@ TEST_F(GamePauseTest, ParkNeedsKeepRunningAndTheStagesOk) {
     EXPECT_FALSE(create(o)->park());   // no stage at all
 }
 
+// A switch's `status` (OverlayLaunch.cpp) carries more than `park`'s "ok": the answer comes whole.
+TEST_F(GamePauseTest, ARequestReadsAnAnswerOverOneHundredBytesWhole) {
+    const std::string answer = "state=between rom=/storage/1234-ABCD/ROMs/psx/" + std::string(300, 'x') + " end";
+    AnsweringStage stage(stagePath, answer);
+    ASSERT_TRUE(stage.ok());
+    std::string reply;
+    ASSERT_TRUE(requestStageVerb(stagePath, "status", 1000, &reply));
+    EXPECT_EQ(reply, answer);
+    EXPECT_EQ(stage.got(), "status");
+}
+
+// A stage whose backlog is full for a moment still gets the request (a dropped `close keep` would
+// refuse the user's switch); one that stays full is given up at the timeout, not later.
+TEST_F(GamePauseTest, ARequestWaitsForAFullBacklogWithinItsTimeout) {
+    const struct sockaddr_un addr = unixAddr(stagePath);
+    const int l = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
+    ASSERT_GE(l, 0);
+    ASSERT_EQ(bind(l, reinterpret_cast<const struct sockaddr*>(&addr), sizeof addr), 0);
+    ASSERT_EQ(listen(l, 0), 0);
+    std::vector<int> fillers;
+    ASSERT_NO_FATAL_FAILURE(fillBacklog(stagePath, &fillers));
+
+    const auto start = std::chrono::steady_clock::now();
+    std::string reply;
+    EXPECT_FALSE(requestStageVerb(stagePath, "status", 200, &reply));
+    const auto took = std::chrono::steady_clock::now() - start;
+    EXPECT_GE(took, std::chrono::milliseconds(190));
+    EXPECT_LT(took, std::chrono::milliseconds(2000));
+
+    std::atomic<bool> done{false};
+    std::thread stage([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        while (!done) {
+            const int c = accept4(l, nullptr, nullptr, SOCK_CLOEXEC);
+            if (c < 0) return;
+            struct pollfd p = {c, POLLIN, 0};
+            poll(&p, 1, 200);   // the fillers send nothing
+            char buf[64];
+            const ssize_t n = recv(c, buf, sizeof buf, MSG_DONTWAIT);
+            if (n > 0) {
+                EXPECT_EQ(std::string(buf, static_cast<size_t>(n)), "status");
+                send(c, "state=gone", 10, MSG_NOSIGNAL);
+                done = true;
+            }
+            close(c);
+        }
+    });
+    EXPECT_TRUE(requestStageVerb(stagePath, "status", 3000, &reply));
+    EXPECT_EQ(reply, "state=gone");
+    done = true;
+    shutdown(l, SHUT_RDWR);
+    stage.join();
+    close(l);
+    unlink(stagePath.c_str());
+    for (int fd : fillers) close(fd);
+}
+
 }  // namespace
 
 // Parity item 20: the live turn's dispatch by how the program was launched (launch.json).
@@ -561,4 +624,17 @@ TEST_F(GamePauseTest, TurnLiveDispatchesByLaunchKind) {
     EXPECT_FALSE(p->turnLive("portrait"));
     EXPECT_EQ(lines.size(), before);
     unsetenv("THIMSY_LAUNCH_JSON");
+}
+
+// The wait of a switch (OverlayLaunch.cpp's closeForSwitch) follows the stage's ladder.
+TEST(CloseKeepWait, FollowsTheStagesLadder) {
+    using nanolinux::gamepause::closeKeepWaitMs;
+    EXPECT_EQ(closeKeepWaitMs(""), 8000);
+    EXPECT_EQ(closeKeepWaitMs("status state=between game=0"), 8000);
+    EXPECT_EQ(closeKeepWaitMs("status state=running ladder=graceful close_ms=6000 overlay=5"), 8000);
+    EXPECT_EQ(closeKeepWaitMs("status state=running ladder=graceful close_ms=3000 overlay=5"), 8000);
+    EXPECT_EQ(closeKeepWaitMs("status state=running ladder=graceful close_ms=18000 overlay=5"), 20000);   // Joey64
+    EXPECT_EQ(closeKeepWaitMs("status state=running close_ms=63000"), 65000);
+    EXPECT_EQ(closeKeepWaitMs("status state=running close_ms=99999999999999999999"), 65000);
+    EXPECT_EQ(closeKeepWaitMs("status state=running close_ms="), 8000);
 }

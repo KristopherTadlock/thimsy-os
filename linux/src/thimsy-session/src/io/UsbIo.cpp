@@ -266,7 +266,7 @@ class SystemUsbIo : public UsbIo {
             return false;
         }
         // A bind takes its flags only on a remount.
-        const unsigned long ro = fill.readOnly ? MS_RDONLY : 0;
+        const unsigned long ro = fill.readOnly ? static_cast<unsigned long>(MS_RDONLY) : 0UL;  // an unsigned enum in newer glibc
         if (mount(nullptr, to.c_str(), nullptr, MS_REMOUNT | MS_BIND | safe | ro, nullptr) != 0) {
             *err = "remount " + to + ": " + strerror(errno);
             umount2(to.c_str(), MNT_DETACH);

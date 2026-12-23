@@ -22,6 +22,7 @@ release tags with git apply and GNU patch when written (CU-SDL-PATCH-9).
 """
 from __future__ import annotations
 
+import json
 import re
 import sys
 import unittest
@@ -38,9 +39,9 @@ SERIES = {"sdl2": "2.32.10", "sdl3": "3.4.22"}
 KMS = "src/video/kmsdrm/"
 SHARED = ["SDL_kmsdrm_thimsy_core.h", "SDL_kmsdrm_thimsy_core.c", "SDL_kmsdrm_thimsy_blit.h",
           "SDL_kmsdrm_thimsy_blit.c", "SDL_kmsdrm_thimsy_plane.h", "SDL_kmsdrm_thimsy_plane.c",
-          "SDL_kmsdrm_thimsy.h", "SDL_kmsdrm_thimsy_osk.h"]
+          "SDL_kmsdrm_thimsy.h", "SDL_kmsdrm_thimsy_osk.h", "SDL_kmsdrm_thimsy_vulkan.h"]
 # Thimsy's .c files with SDL2 and SDL3 names above a "Common" line and the same code below it.
-SPLIT = ["SDL_kmsdrm_thimsy.c", "SDL_kmsdrm_thimsy_osk.c"]
+SPLIT = ["SDL_kmsdrm_thimsy.c", "SDL_kmsdrm_thimsy_osk.c", "SDL_kmsdrm_thimsy_vulkan.c"]
 HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
@@ -149,7 +150,7 @@ class SeriesTest(unittest.TestCase):
                 self.assertIn("Permission is granted to anyone to use this software", text, f)
                 if f.endswith(".c"):
                     self.assertRegex(text, r"#(ifdef SDL_THIMSY|if defined\(SDL_VIDEO_DRIVER_KMSDRM\) && "
-                                           r"defined\(SDL_THIMSY\))", f)
+                                           r"(defined\(SDL_VIDEO_VULKAN\) && )?defined\(SDL_THIMSY\))", f)
 
     def test_upstream_changes_under_sdl_thimsy(self):
         for name in SERIES:
@@ -295,12 +296,16 @@ class KeyboardTest(unittest.TestCase):
             self.assertIn("KMSDRM_Thimsy_OskDevice(device);", text, name)
             self.assertIn("KMSDRM_Thimsy_OskPump(_this);", text, name)
             self.assertIn("KMSDRM_Thimsy_OskQuit(_this);", text, name)
-            # The keyboard, Dual Screen's lease (DUAL-1b), then per-app orientation's live turn
-            # (parity item 20), last in the series.
-            self.assertEqual([p.name for p in series_files(name)[-3:]],
-                             ["%04d-thimsy-kmsdrm-nano-keyboard.patch" % (len(series_files(name)) - 2),
-                              "%04d-thimsy-kmsdrm-dual-screen-lease.patch" % (len(series_files(name)) - 1),
-                              "%04d-thimsy-live-rotation.patch" % len(series_files(name))], name)
+            # The keyboard, Dual Screen's lease (DUAL-1b), per-app orientation's live turn (parity item 20),
+            # the Vulkan surface, which uses the lease (CU-GPU-LINUX-2), and a window's end
+            # (CU-GPU-LINUX-6), last in the series.
+            last = len(series_files(name))
+            self.assertEqual([p.name for p in series_files(name)[-5:]],
+                             ["%04d-thimsy-kmsdrm-nano-keyboard.patch" % (last - 4),
+                              "%04d-thimsy-kmsdrm-dual-screen-lease.patch" % (last - 3),
+                              "%04d-thimsy-live-rotation.patch" % (last - 2),
+                              "%04d-thimsy-kmsdrm-vulkan-display.patch" % (last - 1),
+                              "%04d-thimsy-kmsdrm-destroy-window.patch" % last], name)
 
     def test_driver_opens_the_card_through_the_lease(self):
         # DUAL-1b (DECISIONS.md CU-DUAL-8): every open of the card asks the linked hook's
@@ -403,6 +408,230 @@ class KeyboardTest(unittest.TestCase):
         self.assertIn('"ime-%lld"', osk)
 
 
+class DestroyWindowTest(unittest.TestCase):
+    """A window's end touches no freed memory (DECISIONS.md CU-GPU-LINUX-6)."""
+
+    def hunks(self, name: str) -> list:
+        files = parse_patch(series_files(name)[-1])
+        self.assertEqual(sorted(files), [KMS + "SDL_kmsdrmvideo.c"], name)
+        hunks = files[KMS + "SDL_kmsdrmvideo.c"]["hunks"]
+        self.assertFalse([b for h in hunks for b in h[4] if b[:1] == "-"], name)
+        return ["\n".join(h[4]) for h in hunks]
+
+    def test_the_last_flips_event_is_read_before_the_window_is_freed(self):
+        # Its event points into the window's data; left queued, the next window's wait wrote there.
+        for name in SERIES:
+            text = "\n".join(self.hunks(name))
+            self.assertIn("windata->waiting_for_flip && viddata->drm_fd >= 0 && i < 10", text, name)  # it ends
+            self.assertIn("poll(&pfd, 1, 50)", text, name)
+            self.assertIn("+    KMSDRM_Thimsy_FinishFlip(viddata, windata);", text, name)
+
+    def test_sdl2_releases_the_buffers_before_the_egl_surface(self):
+        # After eglDestroySurface Mesa has freed what a release writes to. SDL3 has the right order.
+        text = self.hunks("sdl2")[-1]
+        for release, buf in (("+            KMSDRM_gbm_surface_release_buffer(windata->gs, windata->bo);", "bo"),
+                             ("+        KMSDRM_gbm_surface_release_buffer(windata->gs, windata->next_bo);", "next_bo")):
+            forget = text.index("+        windata->%s = NULL;" % buf)  # upstream's own release then does nothing
+            self.assertLess(text.index(release), forget)
+            self.assertLess(forget, text.index("/* Destroy the EGL surface */"))
+        self.assertIn("windata->bo != windata->next_bo", text)  # one buffer is given back once
+        self.assertNotIn("release_buffer", "\n".join(self.hunks("sdl3")))
+
+
+class VulkanTest(unittest.TestCase):
+    """SDL's output handed to the Vulkan driver (DECISIONS.md CU-GPU-LINUX-2)."""
+
+    def glue(self, name: str) -> str:
+        return new_file(name, KMS + "SDL_kmsdrm_thimsy_vulkan.c")
+
+    def body(self, name: str, start: str) -> str:
+        text = self.glue(name)
+        text = text[text.index(start):]
+        return text[:text.index("\n}\n")]
+
+    def patch(self, name: str) -> dict:
+        return parse_patch([f for f in series_files(name) if "vulkan-display" in f.name][0])
+
+    def added(self, name: str, rel: str) -> list:
+        return ["\n".join(b[1:] for b in h[4] if b[:1] == "+") for h in self.patch(name)[KMS + rel]["hunks"]]
+
+    def card(self, name: str) -> str:
+        """The card's functions in the shared driver file."""
+        (text,) = [a for a in self.added(name, "SDL_kmsdrmvideo.c") if "int KMSDRM_Thimsy_OpenVulkanCard(" in a]
+        return text
+
+    def test_files_and_nothing_removed(self):
+        for name in SERIES:
+            files = self.patch(name)
+            self.assertEqual(sorted(files), [KMS + f for f in (
+                "SDL_kmsdrm_thimsy_vulkan.c", "SDL_kmsdrm_thimsy_vulkan.h", "SDL_kmsdrmvideo.c",
+                "SDL_kmsdrmvulkan.c")], name)
+            for rel, f in files.items():
+                for h in f["hunks"]:
+                    self.assertFalse([b for b in h[4] if b[:1] == "-"], (name, rel))
+
+    def test_a_turned_panel_is_refused_before_a_window_is_made(self):
+        # The driver's display surface has the identity transform only, so the program's OpenGL ES path
+        # must be taken: SDL_Vulkan_LoadLibrary fails before it opens the loader.
+        for name, fail in (("sdl2", "return -1;"), ("sdl3", "return false;")):
+            hunk = [h for h in self.patch(name)[KMS + "SDL_kmsdrmvulkan.c"]["hunks"]
+                    if any("KMSDRM_Thimsy_VulkanRefused()" in b for b in h[4])]
+            self.assertEqual(len(hunk), 1, name)
+            text = "\n".join(b[1:] for b in hunk[0][4])
+            self.assertLess(text.index("Vulkan already loaded"), text.index("KMSDRM_Thimsy_VulkanRefused()"), name)
+            self.assertIn(fail, text[text.index("KMSDRM_Thimsy_VulkanRefused()"):], name)
+            refused = self.body(name, "int KMSDRM_Thimsy_VulkanRefused(void)")
+            self.assertIn("KMSDRM_Thimsy_Rotation()", refused)
+            self.assertIn('SDL_getenv("THIMSY_TURN_COPY")', refused)
+            self.assertEqual(refused.count("SDL_SetError("), refused.count("return 1;"), name)
+        # The hook turns frames for the same value, with the same panel rotation.
+        turn = (PLANE / "src" / "core" / "turn.c").read_text(encoding="utf-8")
+        self.assertIn('strcmp(turn_copy_env, "1") != 0) return 0;', turn)
+
+    def test_joey64_is_not_refused_on_a_turned_panel(self):
+        # Joey64 turns its own picture (CU-JOEY64-LINUX-12): joey64-run sets THIMSY_SDL_ROTATE=0
+        # (test_joey64_first_run.py runs it), with which SDL's rotation, the one the refusal asks for,
+        # is 0; and its definitions ask for no copy of the plane hook's, the other reason to refuse.
+        run = (LINUX / "package" / "joey64" / "joey64-run").read_text(encoding="utf-8")
+        self.assertRegex(run, r"(?m)^\tTHIMSY_SDL_ROTATE=0$")
+        self.assertRegex(run, r"(?m)^\texport JOEY64_ROTATION THIMSY_SDL_ROTATE$")
+        for name in SERIES:
+            rotation = c_function(new_file(name, KMS + "SDL_kmsdrm_thimsy.c"), "int KMSDRM_Thimsy_Rotation(void)")
+            off = rotation[rotation.index('if (!THIMSY_ParseBool(SDL_getenv("THIMSY_SDL_ROTATE"), 1)) {'):]
+            self.assertLess(off.index("r = 0;"), off.index("}"), name)
+            self.assertLess(off.index("}"), off.index("s_rotation = r;"), name)
+        for d in ("joey64.json", "joey64-app.json"):
+            launches = json.loads((LINUX.parent / "mods" / "emulators" / d).read_text(encoding="utf-8"))["launch"]
+            self.assertEqual([e["rotation"]["mode"] for e in launches["linux"]], ["none"], d)
+
+    def test_environment_documented(self):
+        header = new_file("sdl3", KMS + "SDL_kmsdrm_thimsy_vulkan.h")
+        read = set(re.findall(r'SDL_getenv\("(\w+)"\)', self.glue("sdl3")))
+        documented = set(re.findall(r"^\s+(THIMSY_\w+)\s+\w", header, flags=re.M))
+        self.assertEqual(read, documented)
+
+    def test_the_instance_gets_both_extensions_or_upstreams_list(self):
+        for name in SERIES:
+            glue = self.glue(name)
+            for ext in ("VK_KHR_SURFACE", "VK_KHR_DISPLAY", "VK_EXT_DIRECT_MODE_DISPLAY",
+                        "VK_EXT_ACQUIRE_DRM_DISPLAY"):
+                self.assertIn(ext + "_EXTENSION_NAME", glue[:glue.index("};")], name)
+            self.assertIn("s_have_extensions = direct && acquire;", glue, name)
+            self.assertIn("if (!s_have_extensions) {\n        return NULL;", glue, name)
+
+    def test_the_driver_gets_an_open_file_of_its_own(self):
+        # The kernel queues page flip events per open file, and the driver's thread reads its own for as
+        # long as the instance lives: on a copy of SDL's descriptor it took the event of an OpenGL ES
+        # window's last frame for one of its images and crashed (GitHub Actions, vkms, 2026-12-22).
+        for name in SERIES:
+            card = self.card(name)
+            opened = card[card.index("int KMSDRM_Thimsy_OpenVulkanCard("):]
+            opened = opened[:opened.index("\n}\n")]
+            self.assertIn("fd = KMSDRM_Thimsy_OpenCard(viddata->devpath, O_RDWR | O_CLOEXEC);", opened, name)
+            self.assertNotIn("return viddata->drm_fd", card, name)
+            self.assertNotIn(" open(", card, name)  # through the Dual Screen lease, always
+            # One open file is DRM master at a time: SDL's own gives it up first.
+            self.assertLess(opened.index("KMSDRM_DropMaster(_this);"), opened.index("KMSDRM_Thimsy_OpenCard("), name)
+            create = self.body(name, "int KMSDRM_Thimsy_VulkanCreateSurface(")
+            # vkReleaseDisplayEXT closes the descriptor it was given: the driver gets a copy.
+            self.assertIn("copy = fcntl(fd, F_DUPFD_CLOEXEC, 3);", create, name)
+            self.assertIn("vk.AcquireDrmDisplay(gpu, copy, display)", create, name)
+            self.assertNotIn("AcquireDrmDisplay(gpu, fd", create, name)
+
+    def test_a_leases_leftover_events_are_dropped_on_both_sides(self):
+        # A lease cannot be opened twice, so there SDL and the driver do share the queue.
+        for name in SERIES:
+            card = self.card(name)
+            for fn in ("int KMSDRM_Thimsy_OpenVulkanCard(", "void KMSDRM_Thimsy_LeaveVulkanCard("):
+                body = card[card.index(fn):]
+                self.assertIn("KMSDRM_Thimsy_DropLeaseEvents(fd);", body[:body.index("\n}\n")], (name, fn))
+            drop = card[card.index("static void KMSDRM_Thimsy_DropLeaseEvents("):]
+            drop = drop[:drop.index("\n}\n")]
+            self.assertIn("for (i = 0; i < 8; i++)", drop, name)  # it ends whatever the queue does
+
+    def test_every_failure_says_why_and_gives_the_card_back(self):
+        for name in SERIES:
+            create = self.body(name, "int KMSDRM_Thimsy_VulkanCreateSurface(")
+            main, fail = create.split("\nfail:\n")
+            parts = main.split("goto fail;")[:-1]
+            for before in parts[1:]:  # the first is OpenVulkanCard's, which sets its own errors
+                self.assertIn("SDL_SetError(", before[before.rindex("if ("):], name)
+            self.assertIn("if (fd < 0) {", parts[0][parts[0].rindex("if ("):], name)
+            self.assertIn("vk.ReleaseDisplay(gpu, display);\n        close_card();", fail, name)
+            self.assertIn("KMSDRM_Thimsy_LeaveVulkanCard(fd);\n        close(fd);", fail, name)
+            self.assertIn("KMSDRM_Thimsy_LeaveVulkanCard(s_vk.fd);", fail, name)
+            self.assertIn("return 0;", fail, name)
+            # Once the card is taken, only the end and "fail" leave the function.
+            taken = main[main.index("fd = KMSDRM_Thimsy_OpenVulkanCard("):]
+            self.assertEqual(re.findall(r"return (\w+);", taken), ["1"], name)
+            card = self.card(name)
+            opened = card[card.index("int KMSDRM_Thimsy_OpenVulkanCard("):]
+            opened = opened[:opened.index("\n}\n")]
+            self.assertEqual(opened.count("return -1;"), opened.count("SDL_SetError("), name)
+
+    def test_a_second_surface_of_an_instance_acquires_the_output_anew(self):
+        # Mesa sets the output's mode only at the first picture after an acquisition, so a second surface with
+        # another mode, or one after an OpenGL ES window with another, was shown in the wrong one. Releasing
+        # frees the display a live swapchain points to: only without one, and the mode is picked from the new one.
+        for name in SERIES:
+            create = self.body(name, "int KMSDRM_Thimsy_VulkanCreateSurface(")
+            first = create.index("result = vk.AcquireDrmDisplay(gpu, copy, display);")
+            cond = create[create.index("if (", first):create.index("vk.ReleaseDisplay(gpu, display);", first)]
+            for part in ("result != VK_SUCCESS", "s_vk.instance == instance", "s_vk.gpu == gpu",
+                         "s_vk.connector == connector", "!swapchain_alive()"):
+                self.assertIn(part, cond, name)
+            steps = [create.index(s, first) for s in (
+                "vk.ReleaseDisplay(gpu, display);", "close_card();", "KMSDRM_Thimsy_TakeVulkanCard(fd);",
+                "vk.GetDrmDisplay(gpu, fd, connector, &display);", "    result = vk.AcquireDrmDisplay(gpu, copy, display);",
+                "if (result == VK_SUCCESS) {\n        acquired = 1;", "pick_mode(&vk, gpu, display")]
+            self.assertEqual(steps, sorted(steps), name)
+
+    def test_a_live_swapchain_keeps_the_card_until_sdl_needs_it(self):
+        # A program that destroys its window, or quits SDL, before its swapchain: without DRM master Mesa waits
+        # for ever for the next flip and holds the lock vkDestroyInstance needs.
+        for name in SERIES:
+            self.assertIn("buffer_id != 0", self.body(name, "static int swapchain_alive(void)"), name)
+            gone = self.body(name, "void KMSDRM_Thimsy_VulkanWindowGone(")
+            self.assertLess(gone.index("s_vk.busy = swapchain_alive();"), gone.index("s_vk.window = NULL;"), name)
+            self.assertIn("if (!s_vk.busy) {\n            KMSDRM_Thimsy_LeaveVulkanCard(s_vk.fd);", gone, name)
+            self.assertIn("if (!swapchain_alive()) {\n        close_card();",
+                          self.body(name, "void KMSDRM_Thimsy_VulkanQuit("), name)
+            self.assertIn("if (s_vk.window || s_vk.busy) {\n            KMSDRM_Thimsy_TakeVulkanCard(s_vk.fd);",
+                          self.body(name, "int KMSDRM_Thimsy_VulkanCreateSurface("), name)
+            # SDL takes the card in two places, for an OpenGL ES window and in a new SDL_Init.
+            hunks = ["\n".join(b[1:] for b in h[4]) for h in self.patch(name)[KMS + "SDL_kmsdrmvideo.c"]["hunks"]
+                     if any("KMSDRM_Thimsy_VulkanLetGo();" in b for b in h[4])]
+            self.assertEqual(len(hunks), 2, name)
+            for h, then in zip(hunks, ("KMSDRM_drmSetMaster(drm_fd);", "if (viddata->drm_fd < 0) {")):
+                self.assertLess(h.index("KMSDRM_Thimsy_VulkanLetGo();"), h.index(then), name)
+
+    def test_no_vulkan_call_when_the_window_goes(self):
+        # The program may have destroyed its instance before its window.
+        for name in SERIES:
+            for fn in ("void KMSDRM_Thimsy_VulkanWindowGone(", "void KMSDRM_Thimsy_VulkanQuit(",
+                       "void KMSDRM_Thimsy_VulkanLetGo(", "static int swapchain_alive("):
+                self.assertNotRegex(self.body(name, fn), r"\bvk\.\w+|\bvk\w+\(", (name, fn))
+
+    def test_opengl_es_windows_untouched(self):
+        # In the shared driver file: an include, the card's new functions, the calls when a window or the video
+        # goes, and those before SDL takes the card. Nothing in the surfaces, the swap or the page flip.
+        for name in SERIES:
+            added = self.added(name, "SDL_kmsdrmvideo.c")
+            self.assertEqual(len(added), 6, name)
+            for a in added:
+                self.assertIn("#if defined(SDL_THIMSY) && defined(SDL_VIDEO_VULKAN)", a, name)
+            card = self.card(name)
+            calls = re.findall(r"(?m)^ +(KMSDRM_Thimsy_\w+\([^)]*\));$", "\n".join(a for a in added if a != card))
+            self.assertEqual(calls, ["KMSDRM_Thimsy_VulkanLetGo()"] * 2 + [
+                "KMSDRM_Thimsy_VulkanQuit()", "KMSDRM_Thimsy_VulkanWindowGone(window)"], name)
+            # The atomic capability is off again and master dropped, so an OpenGL ES window made next
+            # opens as if there had been no Vulkan one.
+            leave = card[card.index("void KMSDRM_Thimsy_LeaveVulkanCard("):]
+            for line in ("DRM_CLIENT_CAP_ATOMIC, 0);", "DRM_CLIENT_CAP_UNIVERSAL_PLANES, 0);",
+                         "KMSDRM_drmDropMaster(fd);"):
+                self.assertIn(line, leave, name)
+
+
 class RecipeTest(unittest.TestCase):
     def read(self, pkg: str, f: str) -> str:
         return (LINUX / "package" / pkg / f).read_text(encoding="utf-8")
@@ -461,6 +690,23 @@ class RecipeTest(unittest.TestCase):
         self.assertFalse((LINUX / "package" / "thimsy-sdl2" / "thimsy-sdl2.hash").exists())
 
 
+class OutOfSourceTest(unittest.TestCase):
+    def test_sdl2_and_its_add_ons_build_outside_their_source(self):
+        # The first lines of their CMakeLists.txt stop an in-tree build, Buildroot's
+        # default for a CMake package (the first real build, CU-SEEDLESS-PIN-4).
+        for pkg in ("thimsy-sdl2", "thimsy-sdl2-image", "thimsy-sdl2-mixer", "thimsy-sdl2-ttf"):
+            mk = (LINUX / "package" / pkg / (pkg + ".mk")).read_text(encoding="utf-8")
+            var = pkg.upper().replace("-", "_") + "_SUPPORTS_IN_SOURCE_BUILD"
+            self.assertRegex(mk, r"(?m)^%s = NO$" % var, pkg)
+
+    def test_no_run_path_to_the_build_folder(self):
+        # SDL_RPATH (on by default) puts -Wl,-rpath,<staging>/usr/lib in sdl2.pc and
+        # sdl3.pc: SeedlessDS came out of the first build with that RUNPATH.
+        for pkg in ("thimsy-sdl2", "thimsy-sdl3"):
+            mk = (LINUX / "package" / pkg / (pkg + ".mk")).read_text(encoding="utf-8")
+            self.assertRegex(mk, r"(?m)^\t-DSDL_RPATH=OFF \\$", pkg)
+
+
 class FragmentTest(unittest.TestCase):
     def test_every_tier_and_no_buildroot_sdl2(self):
         frag = LINUX / "configs" / "fragments" / "features" / "sdl.fragment"
@@ -473,6 +719,12 @@ class FragmentTest(unittest.TestCase):
             self.assertNotRegex(text, r"(?m)^BR2_PACKAGE_SDL2\w*=y", f.name)
         for cfg in (LINUX / "package").glob("*/Config.in"):
             self.assertNotIn("select BR2_PACKAGE_SDL2\n", cfg.read_text(encoding="utf-8"), cfg.parent.name)
+        # Refused in the .mk: in Config.in it is a recursive dependency through
+        # ffplay, Kodi, Python and thimsy-portmaster (CU-SEEDLESS-PIN-4).
+        sdl2 = LINUX / "package" / "thimsy-sdl2"
+        self.assertNotRegex((sdl2 / "Config.in").read_text(encoding="utf-8"), r"(?m)^\s*depends on .*BR2_PACKAGE_SDL2\b")
+        self.assertRegex((sdl2 / "thimsy-sdl2.mk").read_text(encoding="utf-8"),
+                         r"ifeq \(\$\(BR2_PACKAGE_THIMSY_SDL2\)\$\(BR2_PACKAGE_SDL2\),yy\)\n\$\(error ")
         for mk in (LINUX / "package").glob("*/*.mk"):
             for line in mk.read_text(encoding="utf-8").splitlines():
                 if "_DEPENDENCIES" in line and "=" in line:
@@ -537,9 +789,10 @@ class LiveRotationTest(unittest.TestCase):
     def glue(self, name):
         return patched_file(name, KMS + "SDL_kmsdrm_thimsy.c")
 
-    def test_last_in_the_series(self):
+    def test_its_place_in_the_series(self):
+        # After the lease; the Vulkan surface and a window's end (CU-GPU-LINUX) come after it.
         for name in SERIES:
-            self.assertRegex(series_files(name)[-1].name, r"^\d{4}-thimsy-live-rotation\.patch$", name)
+            self.assertRegex(series_files(name)[-3].name, r"^\d{4}-thimsy-live-rotation\.patch$", name)
 
     def test_the_series_applies(self):
         for name in SERIES:
@@ -605,7 +858,7 @@ class LiveRotationTest(unittest.TestCase):
             exported |= set(re.findall(r"^TP_EXPORT [\w* ]*?\b(thimsy_plane_\w+)\(",
                                        src.read_text(encoding="utf-8"), flags=re.M))
         for name in SERIES:
-            p = series_files(name)[-1]
+            p = series_files(name)[-3]
             looked = set(re.findall(r'hook_symbol\("(\w+)"\)', p.read_text(encoding="utf-8")))
             self.assertEqual(looked, {"thimsy_plane_rotation", "thimsy_plane_turn_copy"}, name)
             for n in looked:

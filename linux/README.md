@@ -78,6 +78,13 @@ linux/build.sh thimsy_rk3566_hw           # hardware pack, after its SDK tier
 linux/build.sh --publish thimsy_v8_2_release
 ```
 
+A fresh clone needs Nano's base files once, for the assets `build.sh` exports
+(about 100 MB, into `work/nano-base/`):
+
+```
+python3 tools/nano-tree/nano_tree.py fetch
+```
+
 Builds run in the `thimsy-linux` WSL2 distro, from a clone on ext4 (never under
 `/mnt/c`), with Docker Desktop. The distro's disk is on the 24 TB build drive,
 `G:\WSL\thimsy-linux`: the drive is G: as of 2026-12-20 (it was D:, which is now

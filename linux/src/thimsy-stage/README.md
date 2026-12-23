@@ -28,7 +28,8 @@ What it does:
   called `setsid`). When the cgroup is empty, the overlay and `thimsy-rescue` get SIGTERM (SIGKILL
   after 1 s) and the stage exits 0.
 - **Closes the game.** `close` runs the ladder: QUIT on RetroArch's stdin, or SIGTERM to the
-  game's process group; 3 s later SIGCONT and SIGTERM; 3 s later `cgroup.kill`. `close now`
+  game's process group; 3 s later (launch.json's `close_grace_ms` when it has one: Joey64's 15 s)
+  SIGCONT and SIGTERM; 3 s later `cgroup.kill`. `close now`
   (Close Game / Close App, OA-80) writes `cgroup.kill` at once, with no QUIT, key or SIGTERM, so
   the game does not save. A game that will not die is given up 10 s after the kill (exit 3), and
   the session's guard 4 takes over.
@@ -102,7 +103,7 @@ root or the stage's own uid. When the session passes an already bound listening 
 | `overlay-reset` | padd (the 10 s hold), `thimsy-rescue` | as the watchdog firing |
 | `rescue-active <0\|1>` | `thimsy-rescue` | the CPU Quick Menu is up (1): the overlay's restart waits; down (0) |
 | `path <a\|b\|c\|d\|none> [why]` | the overlay | the hook's path, for `status` and the miss record |
-| `status` | anyone allowed | `status state=... game=... reasons=... ra=... toggled=... ladder=... overlay=... [rescue=... rescue-active=1] path=... heartbeat=... [parked=1\|pending]` |
+| `status` | anyone allowed | `status state=... game=... reasons=... ra=... toggled=... ladder=... close_ms=<the ladder's length> overlay=... [rescue=... rescue-active=1] path=... heartbeat=... [parked=1\|pending]` |
 | `park` | the overlay (`GamePause::park`, Keep Running) | reason `park`; the answer waits for `frozen 1`: `ok`, or `error frozen` after 500 ms; `error no game`, `error no cgroup`, `error already parked` |
 | `lease` | the kept game's plane hook, after a resume | `lease` with the game's new display lease (`SCM_RIGHTS`), or `error no lease` |
 
@@ -125,7 +126,7 @@ A `SOCK_SEQPACKET` socketpair the session made (fd 3; `--channel-fd`). ASCII pac
 | stage to session | `between` | the old game is gone, the overlay kept (a switch); 20 s timer |
 | session to stage | `next` | start the new game `launch.json` names (Between only) |
 | stage to session | `next-failed <why>` | `next` refused: `not-between` (the game still runs or ends: nothing of it is touched, launch.json is not read), `launch.json`, `display`; a refusal in Between leaves the stage Between |
-| stage to session | `closed graceful`, `closed term`, `closed killed` | how the session's `close` ended (the ladder step the game ended in; parity-07 Quick Resume: only graceful saved), sent before the stage exits; `close now` sends none |
+| stage to session | `closed graceful`, `closed term`, `closed killed` | how the session's `close` ended (the ladder step the game ended in; parity-07 Quick Resume: only graceful saved), sent before the stage exits; also when that `close` came during a switch's `close keep` (the old game is the one still primed); none in Between, and none for `close now` |
 
 If the channel closes (the session was restarted), the stage goes on supervising the game through
 its pidfd and cgroup.
@@ -133,8 +134,8 @@ its pidfd and cgroup.
 ## launch.json
 
 `/run/thimsy/launch.json` (`--launch`), which Nano's launcher writes (LAUNCH-NANO): the stage reads
-`definition`, `kind`, `argv`, `rom`, `display`, `close` (`retroarch` or `sigterm`), `output` and
-`first_frame_timeout_s`; other fields are ignored. Without it the launch is `--def` alone.
+`definition`, `kind`, `argv`, `rom`, `display`, `close` (`retroarch` or `sigterm`),
+`close_grace_ms` (0 to 60000, default 3000), `output` and `first_frame_timeout_s`; other fields are ignored. Without it the launch is `--def` alone.
 RetroArch (QUIT and the pause commands on stdin) is `close: retroarch`, else kind `retroarch`, else
 an `argv[0]` named `retroarch`.
 

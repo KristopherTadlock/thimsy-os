@@ -19,6 +19,8 @@ BR2_PER_PACKAGE_DIRECTORIES=y
 BR2_GLOBAL_PATCH_DIR="$(BR2_EXTERNAL_THIMSY_PATH)/gpl/patches"
 BR2_DOWNLOAD_FORCE_CHECK_HASHES=y
 BR2_REPRODUCIBLE=y
+# Mesa newer than this Buildroot's (external.mk stops a build that missed it).
+BR2_PACKAGE_OVERRIDE_FILE="$(BR2_EXTERNAL_THIMSY_PATH)/buildroot-overrides.mk"
 
 # Toolchain: glibc and C++. GCC 14, not 15: GCC 15 compiles C as C23 by
 # default, which older emulator cores (typedefs of bool and the like) do not

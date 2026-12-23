@@ -82,13 +82,20 @@ std::string stagePath(const std::string& configured = std::string());
 // and `path` this way (OVERLAY-NANO, CU-OVERLAY-NANO-6).
 bool sendStageVerb(const std::string& path, const char* verb, bool logFailure = true);
 
-// Sends one verb to the stage and waits, at most timeoutMs, for its one-packet answer (KEEPRUN's
-// `park`, answered `ok` once the game's cgroup is frozen, or `error <why>`). true with *reply when an
-// answer came; false (logged) when the stage is absent or did not answer in time. Blocks: never on
-// the render thread's per-frame path (a park is a one-off way home).
+// Sends one verb to the stage and waits for its one-packet answer (at most 1024 bytes): KEEPRUN's
+// `park`, answered `ok` once the game's cgroup is frozen, or `error <why>`, and a switch's `close keep`
+// and `status` (OverlayLaunch.cpp). true with *reply when an answer came; false (logged) when the
+// stage is absent or did not answer. timeoutMs covers the whole call: a stage whose backlog is full is
+// tried again until then. Blocks: never on the render thread's per-frame path (a park is a one-off
+// way home; a switch closes the game on its worker thread).
 bool requestStageVerb(const std::string& path, const char* verb, int timeoutMs, std::string* reply);
 // The wait for `park`'s answer: the stage's own wait for the freeze (500 ms) and a margin.
 constexpr int kParkAnswerMs = 600;
+
+// How long a caller of `close keep` waits for the old game to go: the stage's ladder, from its `status`
+// line (`close_ms=<n>`: the launch's close_grace_ms, then 3 s), and 2 s for the kill; 8 s when the line
+// says none or less (CU-JOEY64-LINUX-13).
+int closeKeepWaitMs(const std::string& status);
 
 // Sends `pause on` (true) or `pause off` (false) to the hook in the game; false when it could not.
 // Called with the class's lock held, so it must not wait and must not call back into the class.

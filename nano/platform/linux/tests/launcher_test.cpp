@@ -327,9 +327,10 @@ TEST(LauncherArgv, GameEnvironmentReadsPadsByPositionThroughPadd) {
     char* base[] = {a, b, c, nullptr};
     std::vector<std::string> env = gameEnvironment(base, "/run/x/db.txt");
     EXPECT_EQ(env, (std::vector<std::string>{"HOME=/storage", "SDL_JOYSTICK_HIDAPI_X=1", "SDL_JOYSTICK_HIDAPI=0",
+                                             "SDL_JOYSTICK_DISABLE_UDEV=1",
                                              "SDL_GAMECONTROLLER_USE_BUTTON_LABELS=0",
                                              "SDL_GAMECONTROLLERCONFIG_FILE=/run/x/db.txt"}));
-    EXPECT_EQ(gameEnvironment(nullptr).size(), 3u);
+    EXPECT_EQ(gameEnvironment(nullptr).size(), 4u);
     EXPECT_EQ(gameEnvironment(nullptr).back(), "SDL_GAMECONTROLLERCONFIG_FILE=/run/thimsy/input/gamecontrollerdb.txt");
 }
 
@@ -1315,7 +1316,7 @@ TEST(LauncherPlan, PortMasterOpensAsAnApp) {
 // the linked hook, a JVM's 60 s first frame and a 15 s SIGTERM grace for its recovery-state write.
 TEST(LauncherPlan, Joey64GameAndLibrary) {
     const char* entry = R"("env": {"HOME": "/storage", "JOEY64_HOME": "/storage/.local/share/joey64"}, "hook": "linked",
-      "display": "kms", "sdl": true, "rotation": {"mode": "sdl"}, "first_frame_timeout_s": 60,
+      "display": "kms", "sdl": true, "rotation": {"mode": "none"}, "first_frame_timeout_s": 60,
       "close": {"step": "sigterm", "grace_ms": 15000}, "exit_key": "hotkey+start")";
     const std::vector<emudefs::Definition> defs = {
         parseDef(std::string(R"({"schema": 1, "id": "joey64", "name": "Joey64", "kind": "standalone",
@@ -1339,7 +1340,7 @@ TEST(LauncherPlan, Joey64GameAndLibrary) {
         EXPECT_EQ(plan.kind, "standalone");
         EXPECT_EQ(plan.hook, "linked");
         EXPECT_EQ(plan.display, "kms");
-        EXPECT_EQ(plan.rotationMode, "sdl");
+        EXPECT_EQ(plan.rotationMode, "none");   // joey64-run gives Joey64 the turn (CU-JOEY64-LINUX-12)
         EXPECT_EQ(plan.firstFrameTimeoutS, 60);
         EXPECT_EQ(plan.close, "sigterm");
         EXPECT_EQ(plan.closeGraceMs, 15000);
@@ -1484,6 +1485,7 @@ TEST(LauncherEnvironment, TheGamesVariables) {
     facts.output = "HDMI-A-1";
     const std::vector<EnvVar> v = nanolinux::launcher::gameVariables(facts, "/run/x/db.txt");
     EXPECT_EQ(v, (std::vector<EnvVar>{{"SDL_JOYSTICK_HIDAPI", "0"},
+                                      {"SDL_JOYSTICK_DISABLE_UDEV", "1"},
                                       {"SDL_GAMECONTROLLER_USE_BUTTON_LABELS", "0"},
                                       {"SDL_GAMECONTROLLERCONFIG_FILE", "/run/x/db.txt"},
                                       {"LANG", "de_DE.UTF-8"},
@@ -1493,7 +1495,7 @@ TEST(LauncherEnvironment, TheGamesVariables) {
     for (const EnvVar& e : v) EXPECT_NE(e.first, "ALSA_CARD");
     facts.docked = false;
     facts.locale = "id-ID";
-    EXPECT_EQ(nanolinux::launcher::gameVariables(facts).size(), 3u);   // no language, no output
+    EXPECT_EQ(nanolinux::launcher::gameVariables(facts).size(), 4u);   // no language, no output
     // Later values win, in first-seen order.
     EXPECT_EQ(nanolinux::launcher::mergeVariables({{"HOME", "/storage"}, {"LANG", "C"}}, {{"LANG", "fr_FR.UTF-8"}}),
               (std::vector<EnvVar>{{"HOME", "/storage"}, {"LANG", "fr_FR.UTF-8"}}));
@@ -1778,6 +1780,80 @@ TEST(LauncherPads, TheAppendConfigQuickResume) {
     EXPECT_TRUE(has("savestate_auto_load = \"false\""));
     plan.resumeLoad = true;
     EXPECT_TRUE(has("savestate_auto_load = \"true\""));
+    // RetroArch's own Auto Save and Auto Load stay on where the user has them on (Quick Resume off).
+    plan.quickResume = plan.resumeLoad = false;
+    facts.userAutoState = {true, false};
+    EXPECT_TRUE(has("savestate_auto_save = \"true\""));
+    EXPECT_TRUE(has("savestate_auto_load = \"false\""));
+    facts.userAutoState = {false, true};
+    EXPECT_TRUE(has("savestate_auto_save = \"false\""));
+    EXPECT_TRUE(has("savestate_auto_load = \"true\""));
+}
+
+// CU-GROUP-PARITY-A-2: the user's savestate_auto_save and _load, told apart from the values the last
+// launch appended, which RetroArch may have saved over them.
+TEST(LauncherPads, TheUsersAutoStateIsTheirs) {
+    using nanolinux::launcher::AutoState;
+    using nanolinux::launcher::AutoStateRecord;
+    using nanolinux::launcher::autoStateIn;
+    using nanolinux::launcher::autoStateRecordText;
+    using nanolinux::launcher::parseAutoStateRecord;
+    using nanolinux::launcher::userAutoState;
+
+    // retroarch.cfg's two keys: quoted or not, a comment and another key ignored, off by default.
+    AutoState s = autoStateIn("# savestate_auto_save = \"true\"\nsavestate_auto_load = \"true\"\r\nsavestate_auto_index = \"true\"\n");
+    EXPECT_FALSE(s.save);
+    EXPECT_TRUE(s.load);
+    s = autoStateIn("savestate_auto_save = true\nsavestate_auto_load = \"false\"\n");
+    EXPECT_TRUE(s.save);
+    EXPECT_FALSE(s.load);
+    s = autoStateIn("");
+    EXPECT_FALSE(s.save || s.load);
+
+    const AutoState off, both{true, true};
+    // No launch before: the file is the user's.
+    EXPECT_TRUE(userAutoState(both, "2 10", AutoStateRecord()).save);
+    AutoStateRecord last;
+    last.present = true;
+    last.stamp = "1 10";
+    // Quick Resume turned both on over the user's off, and RetroArch saved them: still off.
+    last.appended = both;
+    s = userAutoState(both, "2 10", last);
+    EXPECT_FALSE(s.save || s.load);
+    // It saved nothing (a crash, or config_save_on_exit off): off too, and a user's on stays on.
+    s = userAutoState(off, "1 10", last);
+    EXPECT_FALSE(s.save || s.load);
+    last.user = {false, true};
+    s = userAutoState(off, "1 10", last);
+    EXPECT_FALSE(s.save);
+    EXPECT_TRUE(s.load);
+    // The user turned Auto Save on in RetroArch while "off" was appended: theirs from now on.
+    last.user = last.appended = off;
+    s = userAutoState({true, false}, "2 10", last);
+    EXPECT_TRUE(s.save);
+    EXPECT_FALSE(s.load);
+    // And off while "on" was appended.
+    last.user = last.appended = both;
+    s = userAutoState({true, false}, "2 10", last);
+    EXPECT_TRUE(s.save);
+    EXPECT_FALSE(s.load);
+    // The launch after a resume launch that RetroArch did not survive: the file still holds the resume's
+    // saved "on", unchanged since the record, so it is not taken as the user's.
+    last.user = last.appended = off;
+    EXPECT_FALSE(userAutoState({false, true}, "1 10", last).load);
+
+    // The record's text, both ways; anything else is no record.
+    last.user = {true, false};
+    last.appended = {true, true};
+    last.stamp = "1734890000.5 99";
+    EXPECT_EQ(autoStateRecordText(last), "1011 1734890000.5 99");
+    const AutoStateRecord back = parseAutoStateRecord("1011 1734890000.5 99");
+    EXPECT_TRUE(back.present && back.user.save && !back.user.load && back.appended.save && back.appended.load);
+    EXPECT_EQ(back.stamp, last.stamp);
+    EXPECT_TRUE(parseAutoStateRecord("0000 ").present);   // no retroarch.cfg yet
+    for (const char* bad : {"", "1011", "10112", "10x1 5", "1", "1011x5"})
+        EXPECT_FALSE(parseAutoStateRecord(bad).present) << bad;
+    EXPECT_EQ(autoStateRecordText(AutoStateRecord()), "");
 }
 
 // parity-07: what a launch reads and writes of Quick Resume. The boot resume's one-shot flag gives
@@ -1834,6 +1910,48 @@ TEST_F(LauncherTest, QuickResumeAtEachLaunch) {
     property_set(kQrClosedKey, "graceful");
     EXPECT_FALSE(l->launch(packageRequest("org.ppsspp.ppsspp", "/r/a.iso"), &err));
     EXPECT_EQ(get(kQrClosedKey), "");
+}
+
+// CU-GROUP-PARITY-A-2: RetroArch's own Auto Save and Auto Load across launches, with a RetroArch that
+// saves the running values into retroarch.cfg as it quits (config_save_on_exit).
+TEST_F(LauncherTest, TheUsersAutoSaveAndLoadHoldAcrossLaunches) {
+    using nanolinux::launcher::kLaunchAutosaveKey;
+    using nanolinux::launcher::kLaunchResumeKey;
+    script("exit 0\n");
+    std::unique_ptr<LinuxLauncher> l = make();
+    std::string err;
+    auto cfg = [&](const char* save, const char* load) {
+        ASSERT_TRUE(writeExecutable(options.retroarchConfig,
+                                    std::string("savestate_auto_save = \"") + save + "\"\nsavestate_auto_load = \"" +
+                                        load + "\"\n", 0644));
+    };
+    auto launchOnce = [&](const char* save, const char* load) {
+        ASSERT_TRUE(launchNow(*l, core(), &err)) << err;
+        ASSERT_TRUE(nanolinux::launcher::waitForChild(*l, 5).has_value());
+        const std::string text = compat_test::readFile(append);
+        EXPECT_NE(text.find(std::string("savestate_auto_save = \"") + save + "\""), std::string::npos) << text;
+        EXPECT_NE(text.find(std::string("savestate_auto_load = \"") + load + "\""), std::string::npos) << text;
+    };
+    // The boot's resume launch turns both on over the user's off, and RetroArch saves that.
+    property_set(kLaunchResumeKey, "1");
+    launchOnce("true", "true");
+    cfg("true", "true");
+    // Neither is the user's: the next launch loads nothing by itself, and with Quick Resume off it
+    // saves nothing either.
+    launchOnce("true", "false");
+    cfg("true", "false");
+    property_set("persist.gammaos.nano.quick_resume", "0");
+    launchOnce("false", "false");
+    // The user turns both on in RetroArch: they hold with Quick Resume off, and the session's record
+    // stays Quick Resume's.
+    cfg("true", "true");
+    launchOnce("true", "true");
+    EXPECT_EQ(get(kLaunchAutosaveKey), "0");
+    cfg("true", "true");
+    launchOnce("true", "true");
+    // And off again.
+    cfg("false", "false");
+    launchOnce("false", "false");
 }
 
 TEST(LauncherPads, TheAutoconfigFolder) {
@@ -1897,6 +2015,7 @@ TEST(LauncherHandOff, LaunchJsonFields) {
     EXPECT_EQ(env->getString("HOME"), "/storage/nano");
     EXPECT_EQ(env->getString("LANG"), "ja_JP.UTF-8");
     EXPECT_EQ(env->getString("SDL_JOYSTICK_HIDAPI"), "0");
+    EXPECT_EQ(env->getString("SDL_JOYSTICK_DISABLE_UDEV"), "1");
     EXPECT_EQ(env->find("ALSA_CARD"), nullptr);
     EXPECT_EQ(env->find("THIMSY_OUTPUT"), nullptr);
     EXPECT_EQ(v.find("output"), nullptr);   // the stage's default connector
@@ -2347,6 +2466,93 @@ TEST_F(LauncherTest, SwitchFromHandshakeSendsNext) {
     l->commit(LaunchTuple().romPath("/r/a.iso").core("").app("org.ppsspp.ppsspp"));
     ASSERT_TRUE(l->switchFromHandshake(&err, true)) << err;
     EXPECT_EQ(requests, (std::vector<std::string>{"next:park"}));
+}
+
+// The switch's own request, with no hook in the way: "next" goes out on the session's request key, and
+// the answer to its sequence number is waited for on the done key (sysseams::requestAndWait). The
+// answer written within the request's write is seen too.
+TEST_F(LauncherTest, TheSwitchWaitsForTheSessionsOwnAnswer) {
+    using nanolinux::launcher::kLaunchNextKindKey;
+    script("exit 0\n");
+    options.start = nanolinux::launcher::Start::HandOff;
+    options.sessionRequest = nullptr;
+    // The control keys' own request writer: an earlier test's installPlatform() left one that writes nothing.
+    nanolinux::controlkeys::Handlers handlers;
+    handlers.launch = [](const nanolinux::controlkeys::LaunchRequest&) {};
+    handlers.runHook = [](const std::string&) {};
+    nanolinux::controlkeys::install(handlers);
+    std::vector<std::string> stageVerbs;
+    options.stageVerb = [&](const std::string& v) { stageVerbs.push_back(v); return true; };
+    std::unique_ptr<LinuxLauncher> l = make();
+    std::string answer;
+    std::vector<std::string> verbs;
+    const int id = nanocompat::addPropertyObserver(
+        "sys.thimsy.session.request", [&](std::string_view, std::string_view v) {
+            const std::string request(v);
+            const size_t colon = request.find(':');
+            ASSERT_NE(colon, std::string::npos);
+            verbs.push_back(request.substr(colon + 1));
+            // Another request's answer first: not this one's.
+            property_set("sys.thimsy.session.done", "999999:ok");
+            property_set("sys.thimsy.session.done", (request.substr(0, colon) + ":" + answer).c_str());
+        });
+    l->commit(LaunchTuple().romPath("/storage/roms/snes/a.sfc")
+                  .game("snes", "/storage/roms/snes/a.sfc", "/c/snes9x_libretro_android.so")
+                  .core("/c/snes9x_libretro_android.so")
+                  .app("com.retroarch.aarch64"));
+    std::string err;
+    answer = "ok";
+    EXPECT_TRUE(l->switchFromHandshake(&err)) << err;
+    EXPECT_EQ(verbs, (std::vector<std::string>{"next"}));
+    EXPECT_TRUE(stageVerbs.empty());
+    EXPECT_EQ(get(kLaunchNextKindKey), "game");
+    // The session's own words come back, and the stage is closed.
+    answer = "error:no launch in between";
+    EXPECT_FALSE(l->switchFromHandshake(&err));
+    EXPECT_EQ(err, "no launch in between");
+    EXPECT_EQ(stageVerbs, (std::vector<std::string>{"close"}));
+    nanocompat::removePropertyObserver(id);
+}
+
+// A RetroArch game picked over a running one, with the keys as the overlay writes them: the game's record
+// (its core in launch_game_core) and the package, and no launch_core. The core still reaches RetroArch.
+TEST_F(LauncherTest, SwitchFromHandshakeTakesTheOverlaysCore) {
+    script("exit 0\n");
+    options.start = nanolinux::launcher::Start::HandOff;
+    std::unique_ptr<LinuxLauncher> l = make();
+    l->commit(LaunchTuple().romPath("").core("").app(""));   // as the home's hand-off left them
+    l->commit(LaunchTuple().game("snes", "/storage/roms/snes/b.sfc",
+                                 "/data/data/com.retroarch.aarch64/cores/snes9x_libretro_android.so"));
+    l->commit(LaunchTuple().app("com.retroarch.aarch64"));
+    std::string err;
+    ASSERT_TRUE(l->switchFromHandshake(&err)) << err;
+    android::njson::Value v;
+    ASSERT_TRUE(android::njson::parse(compat_test::readFile(options.runDir + "/launch.json"), &v));
+    EXPECT_EQ(v.getString("core"), "snes9x");
+    EXPECT_EQ(v.getString("rom"), "/storage/roms/snes/b.sfc");
+    // RetroArch from Applications next: no game and no core left over.
+    l->commit(LaunchTuple().romPath("").core(""));
+    l->commit(LaunchTuple().app("com.retroarch.aarch64"));
+    ASSERT_TRUE(l->switchFromHandshake(&err)) << err;
+    ASSERT_TRUE(android::njson::parse(compat_test::readFile(options.runDir + "/launch.json"), &v));
+    EXPECT_EQ(v.getString("core"), "");
+    EXPECT_EQ(v.getString("rom"), "");
+}
+
+// A switch that fails after the old game closed is named for what was being started: the kind is
+// written first, so a plan refused here (nothing is sent to the session) has it too.
+TEST_F(LauncherTest, SwitchFromHandshakeNamesTheKindBeforeItCanFail) {
+    using nanolinux::launcher::kLaunchNextKindKey;
+    options.start = nanolinux::launcher::Start::HandOff;
+    options.stageVerb = [](const std::string&) { return true; };
+    std::unique_ptr<LinuxLauncher> l = make();
+    std::string err;
+    l->commit(LaunchTuple().romPath("").game("", "", "").core("").app("org.nosuch.app"));
+    EXPECT_FALSE(l->switchFromHandshake(&err));
+    EXPECT_EQ(get(kLaunchNextKindKey), "app");
+    l->commit(LaunchTuple().romPath("/r/a.iso").game("psp", "/r/a.iso", "").core("").app("org.nosuch.emulator"));
+    EXPECT_FALSE(l->switchFromHandshake(&err));
+    EXPECT_EQ(get(kLaunchNextKindKey), "game");
 }
 
 // Parity item 20: launchRotation adds the orient token's turn to the panel's; a monitor never
