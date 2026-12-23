@@ -581,7 +581,7 @@ TEST(RomSeedSettingsFile, FlycastAndPpssppFromTheirDefinitionsTheRestInert) {
 }
 
 // CU-JOEY64-LINUX-5 (amending CU-SYNC54-7): Joey64's launcher DataStore under its definition's root
-// (JOEY64_HOME), seeded with plain paths in its Linux key; the same rules keep it under /storage and its home.
+// (JOEY64_HOME), seeded with plain paths; the same rules keep it under /storage and its home.
 TEST(RomSeedSettingsFile, Joey64sDataStoreWithPlainFolders) {
     auto joey = [](const char* home) {
         emudefs::Definition d;
@@ -642,6 +642,26 @@ TEST(RomSeedWriterOnPlatform, EveryWriterWithASettingsFileAndRetroArch) {
         {def("joey64", {"com.joeysretro.joey64"}, "/etc/joey64", "")}, "com.joeysretro.joey64"));
     EXPECT_TRUE(nanolinux::romSeedWriterOnPlatformFor({}, "com.retroarch.aarch64"));
     EXPECT_FALSE(nanolinux::romSeedWriterOnPlatformFor({}, "com.flycast.emulator"));
+}
+
+// The menu asks romSeedWriterOnPlatform first (seedersOf), then romSeedSettingsFile: a package only the
+// second one knows is never seeded (as Joey64 once was). RetroArch is the one writer whose file
+// is the Launcher seam's.
+TEST(RomSeedWriterOnPlatform, EveryPackageWithASettingsFileHasAWriterAndTheOtherWayRound) {
+    for (const char* pkg : {"com.retroarch.aarch64", "com.flycast.emulator", "org.ppsspp.ppsspp", "org.ppsspp.ppssppgold",
+                            "com.joeysretro.joey64", "org.devmiyax.yabasanshioro2", "com.dsemu.drastic", "com.seedlessds.app",
+                            "me.magnum.melondualds", "com.armsx2", "org.dolphinemu.dolphinemu", "org.azahar_emu.azahar",
+                            "org.mupen64plusae.v3.fzurita"}) {
+        emudefs::Definition d;
+        d.id = "x";
+        d.packages = {pkg};
+        d.configHome = "/storage/.config/x";
+        const bool psp = std::string(pkg).compare(0, 10, "org.ppsspp") == 0;
+        d.configMain = std::string("/storage/.config/x/") + (psp ? "ppsspp.ini" : "emu.cfg");
+        const bool file = !nanolinux::romSeedSettingsFileFor({d}, pkg).empty();
+        const bool launcherSeam = std::string(pkg) == "com.retroarch.aarch64";
+        EXPECT_EQ(nanolinux::romSeedWriterOnPlatformFor({d}, pkg), file || launcherSeam) << pkg;
+    }
 }
 
 TEST(RetroarchDefaultDirs, BesideTheConfigFromTheDefinition) {

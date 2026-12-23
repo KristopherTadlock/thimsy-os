@@ -18,3 +18,19 @@ sha256  e3989a7aee74a91b8cdbdfe204a6b8d03288863ec7533a21c51f1a987ba73539  libchd
 sha256  06721414a6decad6d6677feb470f01f47126e154d895d85bc1e17628697715e5  libchdr-src/deps/lzma-24.05/LICENSE
 sha256  845efc77857d485d91fb3e0b884aaa929368c717ae8186b66fe1ed2495753243  libchdr-src/deps/zlib-1.3.1/LICENSE
 sha256  7055266497633c9025b777c78eb7235af13922117480ed5c674677adc381c9d8  libchdr-src/deps/zstd-1.5.6/LICENSE
+sha256  3c579b159fb3d3dc639f7f5404fa373e515bcd2b6c7616cf0b297debd809ef76  libchdr-src/include/dr_libs/dr_flac.h
+# The third-party code in yabause/src, by the source that carries each
+# notice; the fork's patches change none of them. Hashed 2026-12-22.
+sha256  56a8768224304205d431460d27891b1f61f22813e51fd02569753cca922c4a62  yabause/src/musashi/readme.txt
+sha256  dc27b4ea7d10e5125841597752ab87b95234c88c61b00bb423a184ce213a4b05  yabause/src/nanovg/nanovg.h
+sha256  60b0736588749da7305c6fd6819f76713aae15f6df059a9439423e50b71a5364  yabause/src/nanovg/fontstash.h
+sha256  37104cac8910237362cbb49288ad22c8c228d547a7124a430e72cf74c309d531  yabause/src/nanovg/stb_image.h
+sha256  322e548bf985f3edd2656152214fa21896325f1683b69bc200832df8cdb2fe35  yabause/src/nanovg/stb_truetype.h
+sha256  650477c2a7affdc3364c392b42936a972c48de5c8e7a73a2b2875b9a8b00c9bc  yabause/src/json/json-forwards.h
+sha256  e52a8c371f409ed94a46ebc621fb5adfc17dde60cdddd5d37f50095f0a3b248c  yabause/src/base64.h
+sha256  3ecc5aafcfcba9aa6c4f48abf0b9189157224447e2e7338e74636e93030db2a2  yabause/src/crt/README.md
+sha256  1fd821239c4cb4f8c0c728dd3c0d9f17626d25c18c89b6e8c26825bce58885ed  yabause/src/shaders/FXAA_DefaultES.h
+sha256  0fdbdbbb962995827efa623dd51abf0b5c280c6ae091d2dac8fbc2169a8a9e56  yabause/src/profile.h
+# The Apache License 2.0's own text (apache.org), for the Roboto fonts
+# in yabause/src/nanovg/Roboto-*.h.
+sha256  cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30  thimsy-tools/linux/Roboto-LICENSE.txt

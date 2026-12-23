@@ -1,15 +1,34 @@
 # The core's third-party archives: the SHA-256 pins of core/third_party/CMakeLists.txt
-# (SeedlessDS-Core e5cd9c1, read 2026-12-21), which the core's CMake checks again.
+# (SeedlessDS-Core 0a951ef28c324016b363ffcea0cef4576cdb1256, read 2026-12-22), which the core's CMake checks again.
 sha256  888c934f9d95648ecb9163dc8e23ab80a476ecb81a8f1154704a227b5b676dde  libarchive-3.8.9.tar.xz
 sha256  328efa04ea996dd38916b1247a8cf176ac29b85caf92174e34d31998de4174d2  unarr-1.1.1.tar.xz
 sha256  8ac221acdca8b6f6dd110120763af42b3707363752fc04e63c7bbff76774a445  lzma920.tar.bz2
-# TODO(parity-17 fork work, G10): the git tarball's and the licence files' hashes
-# are filled in at the first download of the pinned fork commit (SEEDLESSDS_VERSION),
-# which is not allowed now. With BR2_DOWNLOAD_FORCE_CHECK_HASHES the build refuses
-# these files until then, and linux/tools/lint_packages.py reports the package as
-# pending. One line per file:
-# sha256  <hash>  seedlessds-<commit>-git4.tar.gz
-# sha256  <hash>  LICENSE
-# sha256  <hash>  LICENSING.md
-# sha256  <hash>  core/LICENSE
-# sha256  <hash>  core/third_party/LICENSES.md
+# The git tarball of the pinned fork commit with its submodules, as Buildroot 2026.08.2 packs it:
+# the same from two separate downloads on GitHub runners, 2026-12-22.
+sha256  15ffca3ed18b76a8ce05087e0f5d9ac4a9e39e68bc200f2c02e15936e359ad4d  seedlessds-00e46d75193279a89227f7e346e4e80653269a42-git4.tar.gz
+# The licence files at the pinned commits, hashed 2026-12-22.
+sha256  3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986  LICENSE
+sha256  24d553b08c674642e8a868751425f38ed72a1fadde9aceb629a95142d8e81d63  LICENSING.md
+sha256  3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986  core/LICENSE
+sha256  42f6d17585bf46d30a3f8dbf8c7c96e8377d07a56cd98c4ef6cee3854535ac43  core/third_party/LICENSES.md
+sha256  a29cd246638974da7c6edf423a0a69d4a6f7d759940b7cfa9a2bc3442ac3834c  core/third_party/enet/LICENSE
+sha256  8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903  core/third_party/melonds_wifi/LICENSE
+sha256  86867f102e190c6ce3faa1c44a9b321976c6790ada918c567dd490de1db5b0ce  core/third_party/lua/lua.h
+sha256  1e08654022b4082550e9ae1272d6cdde3e4bb4bc090941e05f14e447260067e1  app/src/main/assets/licenses/00-SeedlessDS-notices.txt
+sha256  cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30  app/src/main/assets/licenses/Apache-2.0.txt
+sha256  ae30cfa598415a01657dcc7c49d639eb76ab1cf175f2de85457e49d26d25865a  app/src/main/assets/licenses/BIOS-BSD-2-Clause.txt
+sha256  2bf2022e8a37aaf6a33378257eb4264d602624752ff1ad18ee65890eee4ea7af  app/src/main/assets/licenses/FXAA-BSD-3-Clause.txt
+sha256  edaef632cbb643e4e7a221717a6c441a4c1a7c918e6e4d56debc3d8739b233f6  app/src/main/assets/licenses/GPL-2.0.txt
+sha256  8c42af4a0314685c8cdc247b328eefbfdb498fee2b04713d17f7d92abcbb7939  app/src/main/assets/licenses/GPL-shader-notices.txt
+sha256  448eaae15f07828965469ab7d373503ebba101bf23becd99b411820c68f65c54  app/src/main/assets/licenses/HQ2X-GPL.txt
+sha256  ea4fd506f9b86dc274bb8fc2a625db6b7679a87e606fcd911995726149288c25  app/src/main/assets/licenses/Scale2X-GPL.txt
+sha256  2b848b67ba50ac40b53e11cf1ccdaee2a190ca83b4652cba695a5f1ce81f52ae  app/src/main/assets/licenses/SMAA.txt
+sha256  ef3b5d82d520314fe14a7ad33fc247ae176de533c239a30e9c0fb81a18496816  app/src/main/assets/licenses/Quilez-public-domain.txt
+sha256  4aaecefb8666ac8a2323c489d6447e5b47cbf2a6565f53e1696c032c15c62dd9  app/src/main/assets/licenses/Scanline-public-domain.txt
+sha256  06e651878ecbe1eea769e25a106fcb672700e24c1ca0dcee21a5ac179b070c67  app/src/main/assets/licenses/libarchive-notices.txt
+sha256  d7e29ab7fd2091f9e57e248207475bb088d4e033ffe6b7820c338278a1dcb24d  app/src/main/assets/licenses/unarr-notices.txt
+sha256  c48a43b79c6150a18369c9b9f10ae94bee61c7ad519b9f8f33014b2470bb9593  app/src/main/assets/licenses/unarr-authors.txt
+sha256  ea7d049c7705dc13afc202dd18e1827f3484f8212fd3fa7b82fc4a0c363432c9  app/src/main/assets/licenses/LGPL-3.0.txt
+sha256  03d272e8feb21cab18535b41bc8653d604f6ecb445a4e01c6981d5c5eb92234d  app/src/main/assets/licenses/LZMA-public-domain.txt
+sha256  28f3f7e1554c043c4880fd294843692913f3af57f90e966704fc989d1edc299d  app/src/main/assets/licenses/melonDS-WiFi.txt
+sha256  cf1ad6045e55f422eee255038c39c78a7e3c4610d55ee80ebe54787dbf8cb15d  app/src/main/assets/licenses/melonDS-game-database.txt
