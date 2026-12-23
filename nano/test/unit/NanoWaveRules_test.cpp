@@ -14,8 +14,8 @@
  * limitations under the License.
  */
 
-// The XMB wave's rules without GL: a file is refused before it is read out of bounds, and a failed load
-// is not tried on every frame.
+// The XMB wave's rules without GL: a file is refused before it is read out of bounds, a failed load is
+// not tried on every frame, and the frozen picture is built again exactly when something it shows changed.
 
 #include <gtest/gtest.h>
 
@@ -75,4 +75,22 @@ TEST(WaveRules, AFailedLoadWaitsLongerEachTime) {
     EXPECT_TRUE(r.due(now));
     r.failed(now);
     EXPECT_EQ(2000, r.waitMs());
+}
+
+TEST(WaveRules, TheFrozenPictureStaysWhileNothingItShowsChanges) {
+    const Scene built{3, 11, lightStep(0.5f)};
+    EXPECT_TRUE(sceneCurrent(built, built, false, 0.0f, 0.0f));
+    EXPECT_TRUE(sceneCurrent(built, {3, 11, lightStep(0.51f)}, false, 0.0f, 0.0f));   // within a step of dusk
+    EXPECT_TRUE(sceneCurrent(built, built, false, 1.0f, 1.0f));                       // the music wave, arrived
+}
+
+TEST(WaveRules, TheFrozenPictureIsBuiltAgainForWhatItShows) {
+    const Scene built{3, 11, lightStep(0.5f)};
+    EXPECT_FALSE(sceneCurrent(built, {4, 11, built.light}, false, 0.0f, 0.0f));       // a colour or a size
+    EXPECT_FALSE(sceneCurrent(built, {3, 0, built.light}, false, 0.0f, 0.0f));        // a new month
+    EXPECT_FALSE(sceneCurrent(built, {3, 11, lightStep(0.53f)}, false, 0.0f, 0.0f));  // dusk went on
+    EXPECT_FALSE(sceneCurrent(built, built, true, 0.0f, 0.0f));                       // a colour on its way
+    EXPECT_FALSE(sceneCurrent(built, built, false, 1.0f, 0.0f));                      // the player just closed
+    EXPECT_FALSE(sceneCurrent(built, built, false, 0.25f, 0.0f));                     // its wave still leaving
+    EXPECT_FALSE(sceneCurrent(Scene(), built, false, 0.0f, 0.0f));                    // nothing built yet
 }

@@ -112,6 +112,11 @@ static float sDayNightTgt = -1.0f;   // <0 = auto (follow the clock); 0..1 = for
 static float sDayNightCur = 0.0f;    // animated effective blend used downstream
 static bool  sThemeFadeInit = false; // first frame snaps (no fade-from-zero)
 static bool  sThemeFadingNow = false; // a colour/day-night cross-fade is in flight
+// The frame gate (see newFrame): the app frame, the one the work texture was built in, and the one
+// that last moved the cross-fade.
+static uint32_t sFrameSerial = 0;
+static uint32_t sBuiltSerial = ~0u;
+static uint32_t sFadeSerial = 0;
 // Background == Classic removes the glitter particle field (Theme Settings).
 static bool  sParticlesEnabled = true;
 // XMB Wave on/off (Theme Settings). When off, the cloth wave (and its glitter) are skipped so only the
@@ -216,12 +221,11 @@ static int    sHalfW = 0, sHalfH = 0;
 // per-frame wave cost (CPU animate + vertex + gradient blit + fragment). Only the
 // overlay process enables it (setScrimWaveFreeze); the home XMB and any composited
 // (visible) wave always render live. sScrimEpoch bumps on every change to the
-// wave's STATIC inputs (theme, day/night, gradient, resize, a fresh overlay show);
-// render() re-renders the frozen wave once whenever the epoch advances or a
-// theme/day-night cross-fade is still settling.
+// wave's STATIC inputs (theme, day/night, resize, wave settings); render() re-renders
+// the frozen wave whenever waverules::sceneCurrent says it no longer shows them.
 static bool sScrimFreeze = false;
 static int  sScrimEpoch = 1;       // bumped on any static-input change
-static int  sScrimLastEpoch = 0;   // epoch of the last rendered offscreen wave
+static int  sScrimLastEpoch = 0;   // epoch of the last built work texture
 static int    sFbW = 0, sFbH = 0;
 // Wave Half Resolution (Theme Settings): when on, the work texture (the composited wave background AND
 // the glass-icon refraction source) is built at half the frame size and upscaled for free by the
@@ -923,7 +927,6 @@ void freeWaveSeq() {
     sSeqCount = 0;
     sWaveLutCols = 0;   // the glitter LUT rebuilds when loadWaveSeq re-runs on the next live home frame
 }
-void invalidateScrimWave() { sScrimEpoch++; }
 
 // PSP-clock transition reveal scalar (spec 5.6 wave surge). 0 = no surge.
 static float sClockReveal = 0.0f;
@@ -949,19 +952,19 @@ void accentColor(float* rgb) {
     hsvToRgb(kMonthH[m], 0.70f, 0.80f, rgb);
 }
 void setParticlesEnabled(bool e) { sParticlesEnabled = e; }
-void setWaveEnabled(bool e) { sWaveEnabled = e; }
+void setWaveEnabled(bool e) { if (e != sWaveEnabled) { sWaveEnabled = e; sScrimEpoch++; } }
 // Wave Half Resolution toggle. Bumping sScrimEpoch re-renders a frozen offscreen wave at the new size;
 // the work-texture reallocation happens in render() when sWorkW/sWorkH no longer match the target.
 void setWaveHalfRes(bool e) { if (e != sWaveHalfEnabled) { sWaveHalfEnabled = e; sScrimEpoch++; } }
 float backgroundLuma() { return sBgLumaEst; }
-bool themeFading() { return sThemeFadingNow; }
+// Only render() moves the fade on: one that stopped halfway because the wave is no longer drawn (another
+// theme, a full-screen player) is not fading, or the menu would never go to its idle rate.
+bool themeFading() { return sThemeFadingNow && sFrameSerial - sFadeSerial <= 1u; }
 
 // Music "XMB Waves" morph target: 1 while the player is open on the Waves visualizer,
 // 0 otherwise. render() ramps toward it over ~1s; the host sets it every frame.
 void setMusicVisTarget(float target) { sMvTarget = (target > 0.5f) ? 1.0f : 0.0f; }
 float musicVisBlend() { return sMvBlend; }
-
-void invalidateGradient() { sGradDirty = true; sScrimEpoch++; }
 
 // Half-resolution render-scale (Theme Settings > Half Resolution, XMB-only). Bind a half-size FBO as
 // the scene target so the whole XMB (wave + chrome + text) draws at quarter the pixel count; the
@@ -1121,8 +1124,6 @@ float waveDisplacementAt(float ndcX) {
 // render() bumps the serial once per frame via newFrame(); the first ps3bg
 // call of the frame advances time and rebuilds the work texture, later calls
 // in the same frame only composite the finished texture to their target.
-static uint32_t sFrameSerial = 0;
-static uint32_t sBuiltSerial = ~0u;
 void newFrame() { sFrameSerial++; }
 
 // Disable every vertex attrib the wave draw enables, so the menu/UI pass after us
@@ -1228,30 +1229,30 @@ void render(int panelW, int panelH, float dt, const float rotMat2[4], bool /*rot
            || fabsf(sThemeCurG   - sThemeTgtG)   > 2.0e-3f
            || fabsf(sThemeCurB   - sThemeTgtB)   > 2.0e-3f
            || fabsf(sDayNightCur - blendTarget)  > 2.0e-3f;
+        sFadeSerial = sFrameSerial;
     }
     float nightDayBlend = sDayNightCur;
 
     // In-game overlay: the offscreen wave is FROZEN. Reuse the cached work-texture
     // and skip the entire per-frame wave build (gradient cache + animate + the
-    // work-buffer render), unless a static input changed (sScrimEpoch advanced:
-    // theme / day-night / gradient / resize / a fresh show) or a theme/day-night
-    // cross-fade is still settling. On a steady frame prevFbo is still bound here
-    // (the resize + gradient passes only rebind when they actually run); restore it
-    // defensively so the caller's draw target is correct after the early return.
-    // A calendar month rollover changes the per-month base colour, but the freeze
-    // path returns before the gradient-cache month check below; detect it here so a
-    // frozen overlay held open across local midnight still picks up the new hue.
-    if (sScrimFreeze && lt.tm_mon != sGradMonth) sScrimEpoch++;
-    if (!compositeToScreen && sScrimFreeze && sScrimEpoch == sScrimLastEpoch
-        && !sThemeFadingNow && sWorkTex != 0) {
+    // work-buffer render), unless something it shows changed or is still moving
+    // (waverules::sceneCurrent): theme, day-night, month, size, wave settings, or
+    // the music player's wave on its way out. On a steady frame prevFbo is still
+    // bound here (the resize + gradient passes only rebind when they actually run);
+    // restore it defensively so the caller's draw target is correct after the return.
+    const float blendQ = waverules::lightStep(nightDayBlend);
+    if (!compositeToScreen && sScrimFreeze && sWorkTex != 0
+        && waverules::sceneCurrent({sScrimLastEpoch, sGradMonth, sGradBlendQ},
+                                   {sScrimEpoch, lt.tm_mon, blendQ},
+                                   sThemeFadingNow, sMvRaw, sMvTarget)) {
         glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)prevFbo);
         glViewport(prevVp[0], prevVp[1], prevVp[2], prevVp[3]);
         return;
     }
-    sScrimLastEpoch = sScrimEpoch;   // we are (re)building the wave this frame
 
     if (buildFrame) {
     sBuiltSerial = sFrameSerial;
+    sScrimLastEpoch = sScrimEpoch;   // the work texture is built below, for this
 
     // Music "XMB Waves" morph: advance linear progress toward the target over ~1.0s,
     // then smoothstep into the blend (index.html drawBG 7228-7231). This drives the
@@ -1268,7 +1269,6 @@ void render(int panelW, int panelH, float dt, const float rotMat2[4], bool /*rot
     // or day/night cross-fade is in flight these change every frame so the cache
     // refreshes every frame; once settled the deltas fall below epsilon and the
     // gradient is static again (one cheap quad into a small FBO, not the blur).
-    float blendQ = floorf(nightDayBlend * 50.0f) / 50.0f;
     bool themeMoved = fabsf(sThemeStrCur - sGradLastStr) > 1e-3f
                    || fabsf(sThemeCurR - sGradLastR) > 1.5e-3f
                    || fabsf(sThemeCurG - sGradLastG) > 1.5e-3f

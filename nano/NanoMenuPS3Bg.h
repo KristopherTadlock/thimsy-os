@@ -74,11 +74,6 @@ void newFrame();
 void render(int panelW, int panelH, float dt,
             const float rotMat2[4], bool rotActive, bool compositeToScreen = true);
 
-// Force the cached gradient to be re-rendered next frame (call on layout change
-// or a forced day/night refresh; month + time-of-day changes are detected
-// automatically).
-void invalidateGradient();
-
 // The work texture holding the composited (gradient + additive wave) scene in
 // LINEAR space, sampled by the glass-icon shader for live-wave refraction. 0
 // until render() has run at least once. The texture spans ps3::gFrame* exactly:
@@ -108,12 +103,11 @@ void   upscaleHalfResAlpha(int fullW, int fullH);
 // source, never composited). setScrimWaveFreeze(true) makes render() build the
 // work-texture ONCE and reuse it every frame - the wave's animation is imperceptible
 // in the small glass icons on the dark scrim, so it is visually identical while
-// removing the entire per-frame wave cost. invalidateScrimWave() forces a single
-// fresh re-render (call on a fresh overlay show; theme / day-night / resize all
-// self-invalidate). The home XMB never enables this; any composited (visible) wave
-// always renders live.
+// removing the entire per-frame wave cost. Theme, day-night, month, size, wave
+// settings and the music player's leaving wave rebuild it by themselves
+// (waverules::sceneCurrent). The home XMB never enables this; any composited
+// (visible) wave always renders live.
 void setScrimWaveFreeze(bool on);
-void invalidateScrimWave();
 
 // PSP-clock transition wave surge (spec 5.6): the host sets the clock reveal
 // scalar each frame; the wave crest swells with a half-sine over reveal

@@ -14,10 +14,11 @@
  * limitations under the License.
  */
 
-// The XMB wave's decisions that need no GL (NanoMenuPS3Bg.cpp): which files it takes, and when a
-// failed load is tried again.
+// The XMB wave's decisions that need no GL (NanoMenuPS3Bg.cpp): which files it takes, when a failed
+// load is tried again, and when the frozen picture behind the menu can be shown as it is.
 #pragma once
 
+#include <math.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
@@ -63,6 +64,23 @@ private:
     int64_t mWaitMs = 0;   // 0: nothing failed
     int64_t mNextMs = 0;
 };
+
+// ---- the frozen picture (setScrimWaveFreeze) ----
+// The day/night blend moves the gradient in steps of 1/50.
+inline float lightStep(float blend) { return floorf(blend * 50.0f) / 50.0f; }
+
+struct Scene {
+    int epoch = 0;             // counts the changes of colour, size and wave settings
+    int month = -1;            // the month's colour
+    float light = -1.0f;       // lightStep of the day/night blend
+};
+
+// Nothing the picture shows has changed since it was built, and nothing is on its way: no colour fade,
+// and the music player's wave is where it is going (it takes a second to leave after the player closes).
+inline bool sceneCurrent(const Scene& built, const Scene& now, bool fading, float musicAt, float musicTo) {
+    return built.epoch == now.epoch && built.month == now.month && fabsf(built.light - now.light) <= 1e-4f &&
+           !fading && musicAt == musicTo;
+}
 
 } // namespace waverules
 } // namespace android
