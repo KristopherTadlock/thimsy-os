@@ -217,6 +217,38 @@ static void test_modifiers(void) {
           "an entry's offset shifts its mask");
 }
 
+static void test_plane_order(void) {
+    /* VOP2 with the window-reorder patch: the menu's Cluster0 starts under the game's plane */
+    ovz_zpos game = {41, 1, 1, 4, 0, 5}, menu = {51, 1, 1, 2, 0, 5};
+    ovz_order o = ovz_plane_order(&game, &menu, -1);
+    CHECK(o.menu == 5 && o.game == 0 && o.above == 1, "just above the game, which goes to the bottom");
+    game.now = 5;
+    o = ovz_plane_order(&game, &menu, -1);
+    CHECK(o.menu == 5 && o.game == 0 && o.above == 1, "the game at the top makes room");
+    o = ovz_plane_order(&game, &menu, 3);
+    CHECK(o.menu == 3 && o.game == 0 && o.above == 1, "an explicit zpos");
+    o = ovz_plane_order(&game, &menu, 0);
+    CHECK(o.menu == 0 && o.game == -1 && o.above == 0, "an explicit zpos under the game");
+
+    /* fixed planes, as mixers have them: nothing to set, the numbers decide */
+    game.settable = menu.settable = 0;
+    game.now = 1;
+    menu.now = 2;
+    o = ovz_plane_order(&game, &menu, -1);
+    CHECK(o.menu == -1 && o.game == -1 && o.above == 1, "a fixed plane above the game");
+    menu.now = 0;
+    o = ovz_plane_order(&game, &menu, 7);
+    CHECK(o.menu == -1 && o.above == 0, "a fixed plane under the game stays there, whatever was asked");
+    menu.now = 1;
+    CHECK(ovz_plane_order(&game, &menu, -1).above == 1, "the same zpos: the higher id is on top");
+    menu.plane_id = 31;
+    CHECK(ovz_plane_order(&game, &menu, -1).above == 0, "the same zpos: the lower id is under it");
+
+    menu.has = 0;
+    o = ovz_plane_order(&game, &menu, 3);
+    CHECK(o.menu == -1 && o.game == -1 && o.above == -1, "no zpos property: the driver's own order");
+}
+
 static void test_kmsg(void) {
     uint64_t us = 0;
     const char* msg = NULL;
@@ -310,6 +342,7 @@ int main(void) {
     test_flips();
     test_summary();
     test_modifiers();
+    test_plane_order();
     test_kmsg();
     test_pictures();
     test_parse();
