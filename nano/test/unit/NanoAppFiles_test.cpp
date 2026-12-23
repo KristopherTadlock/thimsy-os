@@ -626,3 +626,12 @@ TEST(ShareFolder, IsToldByItsSpelling) {
   EXPECT_FALSE(sdOnShare("/mnt/media_rw/1234-5678/ROMs", shares));
   EXPECT_TRUE(sdOnShare("/mnt/shares/gone/ROMs", {}));   // not mounted: still a share's path
 }
+
+TEST(ShareFolder, HasOneSpellingWithoutALook) {
+  const std::vector<std::string> shares = {"nas"};
+  EXPECT_EQ("/mnt/shares/nas/media", sdLexical("/storage/nas/media/", shares));
+  EXPECT_EQ("/mnt/shares/nas/media", sdLexical("/mnt/shares/nas/media", shares));
+  EXPECT_EQ("/mnt/shares/nas", sdLexical("/storage/nas", shares));
+  EXPECT_EQ("/mnt/media_rw/nas2/media", sdLexical("/storage/nas2/media", shares));
+  EXPECT_EQ("/data/media/0/ES-DE", sdLexical("/storage/emulated/0/ES-DE", shares));
+}

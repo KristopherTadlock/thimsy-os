@@ -856,10 +856,17 @@ void NanoMenu::esdeMediaFolderSelect(const std::string& path) {
     }
     std::string p = (path == "@default") ? std::string() : path;
     while (p.size() > 1 && p.back() == '/') p.pop_back();
+    if (p.size() >= PROPERTY_VALUE_MAX) { photoShowBanner(trDyn("The path is too long.")); return; }
+    // A folder on a network share is not looked at here (a share whose server is gone does not
+    // answer): that the browser could list it is enough.
+    const std::vector<std::string> shares = mountedShareNames();
     struct stat st = {};
-    if (!p.empty() && (stat(p.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) || access(p.c_str(), R_OK) != 0)) {
+    const bool readable = p.empty()
+        || (sdOnShare(p, shares) ? mFbCacheValid && mFbCacheOk && mFbCachePath == p
+                                 : stat(p.c_str(), &st) == 0 && S_ISDIR(st.st_mode) && access(p.c_str(), R_OK) == 0);
+    if (!readable) {
         photoShowBanner(trDyn("ES-DE media folder: not readable"));
-        ALOGW("ps3menu: ES-DE media folder %s rejected: %s", p.c_str(), strerror(errno));
+        ALOGW("ps3menu: ES-DE media folder %s rejected", p.c_str());
         return;
     }
     char cur[PROPERTY_VALUE_MAX] = {};
@@ -867,9 +874,11 @@ void NanoMenu::esdeMediaFolderSelect(const std::string& path) {
     const std::string from = cur[0] ? std::string(cur) : std::string("/storage/emulated/0/ES-DE/downloaded_media");
     const std::string to = p.empty() ? std::string("/storage/emulated/0/ES-DE/downloaded_media") : p;
     bool hasMedia = false;
-    if (from != to) nanoMkdirs(to);
-    if (from != to && access(to.c_str(), W_OK) == 0) {
-        if (DIR* d = opendir(from.c_str())) {
+    if (from != to && p.empty()) nanoMkdirs(to);   // a picked folder is there
+    if (from != to && (sdOnShare(to, shares) || access(to.c_str(), W_OK) == 0)) {
+        if (sdOnShare(from, shares)) {
+            hasMedia = true;   // asked unseen; the copy finds out
+        } else if (DIR* d = opendir(from.c_str())) {
             while (dirent* e = readdir(d)) if (e->d_name[0] != '.') { hasMedia = true; break; }
             closedir(d);
         }
@@ -890,7 +899,11 @@ void NanoMenu::esdeMediaFolderSelect(const std::string& path) {
 }
 
 void NanoMenu::esdeMediaFolderApply(const std::string& p) {
-    property_set("persist.gammaos.nano.esde.mediadir", p.c_str());
+    if (property_set("persist.gammaos.nano.esde.mediadir", p.c_str()) != 0) {
+        photoShowBanner(trDyn("The setting could not be saved."));
+        ALOGW("ps3menu: ES-DE media folder %s not saved", p.c_str());
+        return;
+    }
     mEsdeMediaPath.clear();   // re-resolve every game's media from the new folder
     mEsdeLoadedSysIdx = -1;   // and the focused system's noMedia/noVideos variant with it
     photoShowBanner(p.empty() ? trDyn("ES-DE media folder: Default") : trDyn("ES-DE media folder set"));
@@ -911,9 +924,13 @@ bool NanoMenu::fileCopyStart(int kind, const char* title, std::vector<FileCopyPa
     }
     // Compared as the same spelling (the raw mount, links resolved): /storage/X and /mnt/media_rw/X
     // are one folder. A move never copies a folder onto or into itself, which would delete the files.
+    // A copy to or from a network share is compared as it is written: this is the render thread.
+    const std::vector<std::string> shares = mountedShareNames();
     std::vector<FileCopyPair> kept;
     for (auto& pr : pairs) {
-        const std::string cs = sdCanon(pr.src), cd = sdCanon(pr.dst);
+        const bool look = pr.move || !(sdOnShare(pr.src, shares) || sdOnShare(pr.dst, shares));
+        const std::string cs = look ? sdCanon(pr.src) : sdLexical(pr.src, shares);
+        const std::string cd = look ? sdCanon(pr.dst) : sdLexical(pr.dst, shares);
         if (pr.move) {
             if (cs == cd) { ALOGI("ps3menu: move: %s is already there", pr.src.c_str()); continue; }
             if (sdUnder(cd, cs) || sdUnder(cs, cd)) {
