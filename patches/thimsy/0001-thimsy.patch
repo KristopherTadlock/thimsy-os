@@ -33113,10 +33113,10 @@ index 00000000000..3501a77ae1c
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoDolphinWii.cpp b/frameworks/base/cmds/gammaos-nano/NanoDolphinWii.cpp
 new file mode 100644
-index 0000000..17e0f09
+index 00000000000..7d1e6813202
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoDolphinWii.cpp
-@@ -0,0 +1,1188 @@
+@@ -0,0 +1,1213 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -33766,12 +33766,24 @@ index 0000000..17e0f09
 +    // knows Thimsy's files by their shipped hashes and records them again. Files about to be deleted
 +    // have no such second look, so they are recorded first (disableFirst).
 +    std::map<std::string, nanoowned::FileRecord> pending;
++    // This root's folders moved by Move Emulator Files: (folder now, folder before), Root::configBefore.
++    std::vector<std::pair<std::string, std::string>> moved;
++    // What the profiles are in this root, by name: player 1's copy, and the worst of players 2-4's
++    // (a game names its profile's first and its others' (or its profile's) P2-P4, Game::playerProfile).
++    struct Hads {
++        std::map<std::string, Had> first, rest;
++    };
 +
 +    void load() {
 +        for (auto& f : nanoowned::fileRecords(p.sidecar, kOwner)) recs[f.file] = f;
 +    }
 +    bool own(const std::string& path, nanoowned::FileRecord* out) const {
 +        auto it = recs.find(path);
++        for (size_t i = 0; it == recs.end() && i < moved.size(); i++) {   // recorded before a move
++            const std::string& now = moved[i].first;
++            if (path.size() > now.size() && path.compare(0, now.size(), now) == 0 && path[now.size()] == '/')
++                it = recs.find(moved[i].second + path.substr(now.size()));
++        }
 +        if (it == recs.end()) return false;
 +        *out = it->second;
 +        return true;
@@ -33780,12 +33792,13 @@ index 0000000..17e0f09
 +        recs[f.file] = f;
 +        pending[f.file] = f;
 +    }
-+    void flush() {
++    bool flush() {
 +        std::vector<nanoowned::FileRecord> all;
 +        for (const auto& kv : pending) all.push_back(kv.second);
 +        pending.clear();
-+        if (!nanoowned::recordFiles(p.sidecar, all))
-+            r.notes.push_back(p.sidecar + ": " + std::to_string(all.size()) + " file(s) not recorded");
++        if (all.empty() || nanoowned::recordFiles(p.sidecar, all)) return true;
++        r.notes.push_back(p.sidecar + ": " + std::to_string(all.size()) + " file(s) not recorded");
++        return false;
 +    }
 +    void record(const std::string& path, const std::string& state, const std::string& sha) {
 +        nanoowned::FileRecord f;
@@ -33859,14 +33872,15 @@ index 0000000..17e0f09
 +
 +    // The switch is off: every game file of Thimsy's here is recorded as such, on disk, before any is
 +    // deleted. Cut short in between, a file that is gone and still recorded as written would be the
-+    // user's deletion to the next run, and never come back.
-+    void disableFirst(const std::string& dir) {
++    // user's deletion to the next run, and never come back. False: not recorded (a full /data), so
++    // nothing may be deleted in this run (review58-6).
++    bool disableFirst(const std::string& dir) {
 +        for (const auto& g : p.data.games) {
 +            const std::string path = dir + "/" + g.id3 + ".ini";
 +            nanoowned::FileRecord rec;
 +            if (own(path, &rec) && stateOf(rec) == "written") record(path, "disabled", rec.sha256);
 +        }
-+        flush();
++        return flush();
 +    }
 +
 +    // A game's 3-letter file, by what its profile is in this root.
@@ -33922,14 +33936,16 @@ index 0000000..17e0f09
 +        r.written.push_back(path);
 +    }
 +
-+    // What a game's profiles are in this root: the worse of player 1's and players 2-4's (a file may
-+    // name them only while all are there).
-+    static Had gameHad(const std::map<std::string, Had>& had, const Game& g) {
++    // What a game's profiles are in this root: the worse of the copies it names, its profile's player 1
++    // and its others' (or its profile's) players 2-4 (a file may name them only while all are there). A
++    // copy no game names (Co-Star's player 1) counts for none (review58-7).
++    static Had gameHad(const Hads& had, const Game& g) {
 +        Had worst = Had::kThere;
-+        for (const std::string& name : {g.profile, g.others}) {
-+            if (name.empty()) continue;
-+            auto it = had.find(name);
-+            const Had h = it == had.end() ? Had::kUnknown : it->second;
++        const std::pair<const std::map<std::string, Had>*, std::string> named[] = {
++            {&had.first, g.profile}, {&had.rest, g.others.empty() ? g.profile : g.others}};
++        for (const auto& [map, name] : named) {
++            auto it = map->find(name);
++            const Had h = it == map->end() ? Had::kUnknown : it->second;
 +            if (h == Had::kGone) return h;
 +            if (h == Had::kUnknown) worst = h;
 +        }
@@ -33939,7 +33955,7 @@ index 0000000..17e0f09
 +    // Thimsy's lines Dolphin copied into a game's <ID6>.ini or <ID6>r<rev>.ini (its per-game settings
 +    // saved), taken out when the switch is off or the profile they name is gone. Dolphin writes these
 +    // files: never while it has a process.
-+    void copies(const std::string& dir, const std::map<std::string, Had>& had) {
++    void copies(const std::string& dir, const Hads& had) {
 +        DIR* d = opendir(dir.c_str());
 +        if (!d) return;
 +        std::vector<std::string> names;
@@ -34244,7 +34260,7 @@ index 0000000..17e0f09
 +    // profiles and the 3-letter game files.
 +    const bool running = p.running.count(kPackage) > 0;
 +    if (running) r.ran = Ran::kRunning;
-+    Run run{p, r, p.padName, {}, {}, {}};
++    Run run{p, r, p.padName, {}, {}, {}, {}};
 +    run.load();
 +    for (const auto& pr : p.data.profiles)
 +        for (int n = 1; n <= 4; n++)
@@ -34258,25 +34274,31 @@ index 0000000..17e0f09
 +        const int kind = kindOf(root.config);
 +        if (kind == 3) r.notes.push_back(root.config + ": a link, not a folder; left alone");   // never silent
 +        if (kind != 2) continue;
++        run.moved.clear();
++        if (!root.configBefore.empty() && root.configBefore != root.config)
++            run.moved.push_back({root.config, root.configBefore});
++        if (!root.gameSettings.empty() && !root.gameSettingsBefore.empty() && root.gameSettingsBefore != root.gameSettings)
++            run.moved.push_back({root.gameSettings, root.gameSettingsBefore});
 +        run.pad = run.padFor(root);
 +        const std::string profiles = root.config + "/Profiles/Wiimote";
 +        const bool fresh = kindOf(profiles) == 0;
 +        int err = makeDirLike(root.config + "/Profiles");
 +        if (!err) err = makeDirLike(profiles);
-+        std::map<std::string, Had> had;   // none when the folder could not be made: every game file stays
++        Run::Hads had;   // none when the folder could not be made: every game file stays
 +        if (err) {
 +            r.notes.push_back(profiles + ": could not be made (" + std::to_string(err) + ")");
 +        } else {
 +            for (const auto& pr : p.data.profiles) {
-+                // Profiles before game files, all four players: a game file may name the profile
-+                // only while every copy is there (worst of the four).
++                // Profiles before game files, all four players: a game file may name a copy only
++                // while it is there (player 1's, and the worst of players 2-4's).
++                had.first[pr.name] = run.profile(profiles, pr, fresh, 1);
 +                Had worst = Had::kThere;
-+                for (int n = 1; n <= 4; n++) {
++                for (int n = 2; n <= 4; n++) {
 +                    const Had h = run.profile(profiles, pr, fresh, n);
 +                    if (h == Had::kGone) worst = Had::kGone;
 +                    else if (h == Had::kUnknown && worst == Had::kThere) worst = Had::kUnknown;
 +                }
-+                had[pr.name] = worst;
++                had.rest[pr.name] = worst;
 +            }
 +            run.flush();
 +        }
@@ -34288,13 +34310,16 @@ index 0000000..17e0f09
 +            if (gerr) {
 +                r.notes.push_back(root.gameSettings + ": could not be made (" + std::to_string(gerr) + ")");
 +            } else if (gsThere || p.gameLayouts) {
-+                if (!p.gameLayouts) run.disableFirst(root.gameSettings);
-+                for (const auto& g : p.data.games) {
-+                    if (g.profile == "default") continue;
-+                    run.game(root.gameSettings, g, Run::gameHad(had, g), fresh);
++                if (!p.gameLayouts && !run.disableFirst(root.gameSettings)) {
++                    r.notes.push_back(root.gameSettings + ": switched off, but not recorded; nothing deleted");
++                } else {
++                    for (const auto& g : p.data.games) {
++                        if (g.profile == "default") continue;
++                        run.game(root.gameSettings, g, Run::gameHad(had, g), fresh);
++                    }
++                    run.flush();
++                    if (!running) run.copies(root.gameSettings, had);
 +                }
-+                run.flush();
-+                if (!running) run.copies(root.gameSettings, had);
 +            }
 +        }
 +        if (!running) run.slots56(root);
@@ -34307,10 +34332,10 @@ index 0000000..17e0f09
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoDolphinWii.h b/frameworks/base/cmds/gammaos-nano/NanoDolphinWii.h
 new file mode 100644
-index 0000000..e5eecfa
+index 00000000000..30515da0b72
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoDolphinWii.h
-@@ -0,0 +1,206 @@
+@@ -0,0 +1,211 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -34490,6 +34515,11 @@ index 0000000..e5eecfa
 +struct Root {
 +    std::string config;         // Dolphin's Config folder, as root reaches it (through Move's links)
 +    std::string gameSettings;   // its GameSettings folder, the same way
++    // The same folders before Move Emulator Files' links ("" or the same: not moved). The records of the
++    // files written there before a move count for the moved folder (review58-5: a profile the user
++    // deleted is not written again on the card).
++    std::string configBefore;
++    std::string gameSettingsBefore;
 +};
 +struct Places {
 +    std::vector<Root> roots;
@@ -45112,10 +45142,10 @@ index 00000000000..739b3d0d14b
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
 new file mode 100644
-index 0000000..a5fa054
+index 00000000000..dadacf8dd48
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
-@@ -0,0 +1,2215 @@
+@@ -0,0 +1,2218 @@
 +#include "NanoHotkeys.h"
 +#include "NanoAbxy.h"
 +#include "NanoArcadeRemap.h"
@@ -46634,7 +46664,10 @@ index 0000000..a5fa054
 +        const std::string config = folderThroughMoveLinks(std::string(base) + "/Config", isCardEmulatorFolder);
 +        const std::string games = folderThroughMoveLinks(std::string(base) + "/GameSettings", isCardEmulatorFolder);
 +        if (config.empty()) continue;
-+        p.roots.push_back({nanora::raRawPath(config), games.empty() ? std::string() : nanora::raRawPath(games)});
++        // With the folders before Move Emulator Files' links: the records of the files written there (review58-5).
++        p.roots.push_back({nanora::raRawPath(config), games.empty() ? std::string() : nanora::raRawPath(games),
++                           nanora::raRawPath(std::string(base) + "/Config"),
++                           nanora::raRawPath(std::string(base) + "/GameSettings")});
 +    }
 +    char pad[PROPERTY_VALUE_MAX] = {};
 +    property_get("persist.gammaos.gamepad.device_name", pad, "Xbox Wireless Controller");   // gammapad's pad
@@ -251652,10 +251685,10 @@ index 00000000000..a35aec3db9d
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoDolphinWii_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDolphinWii_test.cpp
 new file mode 100644
-index 0000000..88aca6b
+index 00000000000..83c5d924ac9
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDolphinWii_test.cpp
-@@ -0,0 +1,1431 @@
+@@ -0,0 +1,1491 @@
 +// Thimsy's Wii Remote layouts for Dolphin (NanoDolphinWii.h, wiictl53): the shipped profiles and the
 +// per-game table (test/fixtures/dolphinwii, the copy tools/dolphin-wii/wii_layouts.py writes of
 +// mods/dolphin-wii), each checked against the pad's input names and the position rule; then the run
@@ -252618,6 +252651,66 @@ index 0000000..88aca6b
 +    nanoowned::FileRecord rec;
 +    ASSERT_TRUE(nanoowned::fileRecord(p.sidecar, gs(t, "RMC"), &rec));
 +    EXPECT_EQ("written", rec.values["state"]);   // the ones left in place are Thimsy's again
++}
++
++// Move Emulator Files (review58-5): the folders on the card, the records still of the internal ones. A
++// profile and a game file the user deleted before the move are not written again on the card.
++TEST(DolphinWiiRun, AMoveKeepsTheUsersDeletions) {
++    nanotest::TempDir t("dolwii");
++    put(t / "files/Config/WiimoteNew.ini", owner());
++    dolwii::run(places(t));
++    ASSERT_EQ(0, unlink(gs(t, "SOU").c_str()));
++    ASSERT_EQ(0, unlink(prof(t, "Thimsy Classic").c_str()));
++    dolwii::run(places(t));   // recorded as the user's deletions
++    ASSERT_EQ(0, mkdir((t / "card").c_str(), 0755));
++    ASSERT_EQ(0, rename((t / "files").c_str(), (t / "card/files").c_str()));   // what the move copied
++    dolwii::Places p = places(t);
++    p.roots[0] = {t / "card/files/Config", t / "card/files/GameSettings", t / "files/Config", t / "files/GameSettings"};
++    const dolwii::Result r = dolwii::run(p);
++    EXPECT_FALSE(exists(t / "card/files/GameSettings/SOU.ini"));
++    EXPECT_FALSE(exists(t / "card/files/Config/Profiles/Wiimote/Thimsy Classic.ini"));
++    EXPECT_TRUE(exists(t / "card/files/GameSettings/RZD.ini"));
++    EXPECT_TRUE(r.written.empty());
++    // Without the records before the move, both would come back (the test is of the fallback).
++    dolwii::Places unmoved = places(t);
++    unmoved.roots[0] = {t / "card/files/Config", t / "card/files/GameSettings"};
++    unmoved.sidecar = t / "other.json";
++    dolwii::run(unmoved);
++    EXPECT_TRUE(exists(t / "card/files/Config/Profiles/Wiimote/Thimsy Classic.ini"));
++}
++
++// The switch off while the records cannot be saved (a full /data, review58-6): nothing is deleted, so no
++// file is lost to a record that still says written.
++TEST(DolphinWiiRun, ASwitchOffNotRecordedDeletesNothing) {
++    nanotest::TempDir t("dolwii");
++    put(t / "files/Config/WiimoteNew.ini", owner());
++    dolwii::Places p = places(t);
++    dolwii::run(p);
++    p.gameLayouts = false;
++    if (!lockDir(t.path(), true)) GTEST_SKIP() << "this file system cannot make a folder unwritable";
++    const dolwii::Result r = dolwii::run(p);
++    ASSERT_TRUE(lockDir(t.path(), false));
++    EXPECT_TRUE(r.removed.empty());
++    EXPECT_TRUE(exists(gs(t, "RSB")));
++    EXPECT_TRUE(exists(gs(t, "RMC")));
++    p.gameLayouts = true;
++    dolwii::run(p);
++    EXPECT_TRUE(exists(gs(t, "RSB")));
++}
++
++// Co-Star's player 1 copy names no game (Mario Galaxy's player 1 has its own layout): deleted, it takes
++// no game file with it (review58-7).
++TEST(DolphinWiiRun, AnUnusedCoStarCopyTakesNothing) {
++    nanotest::TempDir t("dolwii");
++    put(t / "files/Config/WiimoteNew.ini", owner());
++    dolwii::run(places(t));
++    ASSERT_TRUE(exists(prof(t, "Thimsy Co-Star")));
++    ASSERT_EQ(0, unlink(prof(t, "Thimsy Co-Star").c_str()));
++    dolwii::run(places(t));
++    dolwii::run(places(t));
++    EXPECT_TRUE(exists(gs(t, "RMG")));
++    EXPECT_TRUE(exists(gs(t, "SB4")));
++    EXPECT_FALSE(exists(prof(t, "Thimsy Co-Star")));
 +}
 +
 +// Every file's record is in the sidecar after a run, though they are written together.
@@ -275794,7 +275887,7 @@ index 00000000000..5c4dded886c
 +    return 0;
 +}
 diff --git a/frameworks/base/cmds/gammaos-net/src/com/gammaos/net/BtSubcommand.java b/frameworks/base/cmds/gammaos-net/src/com/gammaos/net/BtSubcommand.java
-index c46516e..05603c8 100644
+index c46516e1ccb..a49ead85000 100644
 --- a/frameworks/base/cmds/gammaos-net/src/com/gammaos/net/BtSubcommand.java
 +++ b/frameworks/base/cmds/gammaos-net/src/com/gammaos/net/BtSubcommand.java
 @@ -27,7 +27,12 @@ import android.os.Handler;
@@ -276085,7 +276178,7 @@ index c46516e..05603c8 100644
      private static int connect(BluetoothAdapter adapter, String[] args) {
          if (args.length < 3) {
              System.err.println("usage: gammaos-net bt connect <address>");
-@@ -841,9 +1019,28 @@ public final class BtSubcommand {
+@@ -841,9 +1019,29 @@ public final class BtSubcommand {
              return 5;
          }
          try {
@@ -276102,9 +276195,10 @@ index c46516e..05603c8 100644
 +                return 5;
 +            }
 +            // An LE attempt lasts 30 s, and a controller that is switched on meanwhile connects by
-+            // itself, so wait that long.
++            // itself, so wait that long, and for the link to hold after it (36 s in all; Nano's
++            // command limit is 50 s).
 +            int up = 0;
-+            for (int i = 0; i < 64; i++) {
++            for (int i = 0; i < 72; i++) {
 +                Thread.sleep(500);
 +                up = Boolean.TRUE.equals(isConnected.invoke(dev)) ? up + 1 : 0;
 +                if (up >= need) {
@@ -276117,7 +276211,7 @@ index c46516e..05603c8 100644
          } catch (Throwable t) {
              System.err.println("gammaos-net bt: connect() failed: " + t);
              return 5;
-@@ -863,6 +1060,11 @@ public final class BtSubcommand {
+@@ -863,6 +1061,11 @@ public final class BtSubcommand {
          BluetoothDevice dev = adapter.getRemoteDevice(addr);
          try {
              BluetoothDevice.class.getMethod("disconnect").invoke(dev);
@@ -276129,7 +276223,7 @@ index c46516e..05603c8 100644
              System.out.println("OK");
              return 0;
          } catch (Throwable t) {
-@@ -993,10 +1195,7 @@ public final class BtSubcommand {
+@@ -993,10 +1196,7 @@ public final class BtSubcommand {
                      dev.setPairingConfirmation(true);
                  }
              } else {
@@ -331943,6 +332037,105 @@ index bd714284560..79530be7d9d 100644
          // GammaOS Nano: when a pair is driven by the gammaos-net helper
          // (which sets sys.gammaos.bt_autopair=1 for the duration of a
          // createBond call), auto-confirm the common just-works/consent
+diff --git a/packages/modules/Bluetooth/system/gd/hci/acl_manager/le_impl.h b/packages/modules/Bluetooth/system/gd/hci/acl_manager/le_impl.h
+index 6169286fb91..82e7864f2ac 100644
+--- a/packages/modules/Bluetooth/system/gd/hci/acl_manager/le_impl.h
++++ b/packages/modules/Bluetooth/system/gd/hci/acl_manager/le_impl.h
+@@ -32,6 +32,7 @@
+ #include "hci/acl_manager/le_connection_callbacks.h"
+ #include "hci/acl_manager/le_connection_management_callbacks.h"
+ #include "hci/acl_manager/round_robin_scheduler.h"
++#include "hci/acl_manager/thimsy_game_link.h"  // Thimsy
+ #include "hci/controller.h"
+ #include "hci/hci_layer.h"
+ #include "hci/hci_packets.h"
+@@ -607,6 +608,14 @@ struct le_impl : public bluetooth::hci::LeAddressManagerCallback {
+     }
+ 
+     auto handle = request_view.GetConnectionHandle();
++    if (ThimsyIsGameLinkHandle(handle)) {
++      // Thimsy: a game controller keeps the timing L2CA_SetGameLink gave it (thimsy_game_link.h)
++      le_acl_connection_interface_->EnqueueCommand(
++          LeRemoteConnectionParameterRequestNegativeReplyBuilder::Create(
++              handle, ErrorCode::UNACCEPTABLE_CONNECTION_PARAMETERS),
++          handler_->BindOnce([](CommandCompleteView /* status */) {}));
++      return;
++    }
+     connections.execute(handle, [=](LeConnectionManagementCallbacks* /* callbacks */) {
+       // TODO: this is blindly accepting any parameters, just so we don't hang connection
+       // have proper parameter negotiation
+diff --git a/packages/modules/Bluetooth/system/gd/hci/acl_manager/thimsy_game_link.h b/packages/modules/Bluetooth/system/gd/hci/acl_manager/thimsy_game_link.h
+new file mode 100644
+index 00000000000..11b48f6930f
+--- /dev/null
++++ b/packages/modules/Bluetooth/system/gd/hci/acl_manager/thimsy_game_link.h
+@@ -0,0 +1,43 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// Thimsy: the LE connection handles that are game links (L2CA_SetGameLink, stack/l2cap/l2c_game_link.h).
++// The legacy L2CAP code marks them (main thread); gd's le_impl reads them (its handler thread) and refuses
++// such a pad's own link layer timing request (LE Remote Connection Parameter Request), which it otherwise
++// accepts without asking the legacy code. Atomics: the two run on different threads.
++#pragma once
++
++#include <atomic>
++#include <cstdint>
++
++namespace bluetooth {
++namespace hci {
++namespace acl_manager {
++
++inline constexpr uint16_t kThimsyHandleCount = 0x0F00;  // HCI connection handles are 0x0000-0x0EFF
++inline std::atomic<bool> thimsy_game_link_handles[kThimsyHandleCount];
++
++inline void ThimsySetGameLinkHandle(uint16_t handle, bool game_link) {
++  if (handle < kThimsyHandleCount) thimsy_game_link_handles[handle].store(game_link, std::memory_order_relaxed);
++}
++
++inline bool ThimsyIsGameLinkHandle(uint16_t handle) {
++  return handle < kThimsyHandleCount && thimsy_game_link_handles[handle].load(std::memory_order_relaxed);
++}
++
++}  // namespace acl_manager
++}  // namespace hci
++}  // namespace bluetooth
+diff --git a/packages/modules/Bluetooth/system/stack/l2cap/l2c_utils.cc b/packages/modules/Bluetooth/system/stack/l2cap/l2c_utils.cc
+index e7b9f962575..5552bc93bf8 100644
+--- a/packages/modules/Bluetooth/system/stack/l2cap/l2c_utils.cc
++++ b/packages/modules/Bluetooth/system/stack/l2cap/l2c_utils.cc
+@@ -31,6 +31,7 @@
+ #include "device/include/controller.h"
+ #include "hal/snoop_logger.h"
+ #include "hci/controller_interface.h"
++#include "hci/acl_manager/thimsy_game_link.h"  // Thimsy
+ #include "internal_include/bt_target.h"
+ #include "main/shim/entry.h"
+ #include "os/log.h"
+@@ -154,6 +155,10 @@ void l2cu_update_lcb_4_bonding(const RawAddress& p_bd_addr, bool is_bonding) {
+ void l2cu_release_lcb(tL2C_LCB* p_lcb) {
+   tL2C_CCB* p_ccb;
+ 
++  if (p_lcb->game_link) { /* Thimsy: the handle may go to another link */
++    bluetooth::hci::acl_manager::ThimsySetGameLinkHandle(p_lcb->Handle(), false);
++    p_lcb->game_link = false;
++  }
+   p_lcb->in_use = false;
+   p_lcb->ResetBonding();
+ 
 diff --git a/packages/providers/DownloadProvider/Android.bp b/packages/providers/DownloadProvider/Android.bp
 index 710f0388dfd..3a4789cf47a 100644
 --- a/packages/providers/DownloadProvider/Android.bp
@@ -345490,32 +345683,52 @@ index bc1ad23..3619f48 100644
   * fastest value, and we won't accept request to change it from remote. When
   * called with lock=false, parameters are relaxed.
 diff --git a/packages/modules/Bluetooth/system/stack/l2cap/l2c_ble.cc b/packages/modules/Bluetooth/system/stack/l2cap/l2c_ble.cc
-index 54789c8..3f41c04 100644
+index 54789c83145..99b423add97 100644
 --- a/packages/modules/Bluetooth/system/stack/l2cap/l2c_ble.cc
 +++ b/packages/modules/Bluetooth/system/stack/l2cap/l2c_ble.cc
-@@ -177,6 +177,9 @@ bool l2cble_conn_comp(uint16_t handle, uint8_t role, const RawAddress& bda,
+@@ -36,6 +36,7 @@
+ #include "btif/include/core_callbacks.h"
+ #include "btif/include/stack_manager_t.h"
+ #include "device/include/controller.h"
++#include "hci/acl_manager/thimsy_game_link.h"  // Thimsy
+ #include "internal_include/bt_target.h"
+ #include "internal_include/stack_config.h"
+ #include "main/shim/acl_api.h"
+@@ -177,6 +178,10 @@ bool l2cble_conn_comp(uint16_t handle, uint8_t role, const RawAddress& bda,
    p_lcb->min_interval = p_lcb->max_interval = conn_interval;
    p_lcb->timeout = conn_timeout;
    p_lcb->latency = conn_latency;
 +  p_lcb->min_ce_len = p_lcb->max_ce_len = 0;
 +  p_lcb->game_link = false;
 +  p_lcb->game_link_restores = 0;
++  bluetooth::hci::acl_manager::ThimsySetGameLinkHandle(handle, false);
    p_lcb->conn_update_mask = L2C_BLE_NOT_DEFAULT_PARAM;
    p_lcb->conn_update_blocked_by_profile_connection = false;
    p_lcb->conn_update_blocked_by_service_discovery = false;
-@@ -323,6 +326,7 @@ void l2cble_process_sig_cmd(tL2C_LCB* p_lcb, uint8_t* p, uint16_t pkt_len) {
+@@ -321,6 +326,10 @@ void l2cble_process_sig_cmd(tL2C_LCB* p_lcb, uint8_t* p, uint16_t pkt_len) {
+             timeout > BTM_BLE_CONN_SUP_TOUT_MAX ||
+             max_interval < min_interval) {
            l2cu_send_peer_ble_par_rsp(p_lcb, L2CAP_CFG_UNACCEPTABLE_PARAMS, id);
++        } else if (p_lcb->game_link) {
++          /* Thimsy: it keeps its timing. Refused, not accepted and left: an
++           * accepted request tells the pad an update is coming */
++          l2cu_send_peer_ble_par_rsp(p_lcb, L2CAP_CFG_UNACCEPTABLE_PARAMS, id);
          } else {
            l2cu_send_peer_ble_par_rsp(p_lcb, L2CAP_CFG_OK, id);
-+          if (p_lcb->game_link) break; /* Thimsy: it keeps its timing */
  
-           p_lcb->min_interval = min_interval;
-           p_lcb->max_interval = max_interval;
 diff --git a/packages/modules/Bluetooth/system/stack/l2cap/l2c_ble_conn_params.cc b/packages/modules/Bluetooth/system/stack/l2cap/l2c_ble_conn_params.cc
-index 2db0deb..ed4f62a 100644
+index 2db0debba13..b55545bb00a 100644
 --- a/packages/modules/Bluetooth/system/stack/l2cap/l2c_ble_conn_params.cc
 +++ b/packages/modules/Bluetooth/system/stack/l2cap/l2c_ble_conn_params.cc
-@@ -36,6 +36,7 @@
+@@ -29,6 +29,7 @@
+ #include <bluetooth/log.h>
+ #include <log/log.h>
+ 
++#include "hci/acl_manager/thimsy_game_link.h"  // Thimsy
+ #include "internal_include/stack_config.h"
+ #include "main/shim/acl_api.h"
+ #include "os/log.h"
+@@ -36,6 +37,7 @@
  #include "stack/include/acl_api.h"
  #include "stack/include/btm_ble_api_types.h"
  #include "stack/include/l2c_api.h"
@@ -345523,7 +345736,7 @@ index 2db0deb..ed4f62a 100644
  #include "stack/l2cap/l2c_int.h"
  #include "types/raw_address.h"
  
-@@ -93,6 +94,30 @@ bool L2CA_UpdateBleConnParams(const RawAddress& rem_bda, uint16_t min_int,
+@@ -93,6 +95,33 @@ bool L2CA_UpdateBleConnParams(const RawAddress& rem_bda, uint16_t min_int,
    return (true);
  }
  
@@ -345549,29 +345762,39 @@ index 2db0deb..ed4f62a 100644
 +  p_lcb->game_link =
 +      L2CA_UpdateBleConnParams(rem_bda, interval, interval, 0, kGameLinkTimeout,
 +                               kGameLinkEvent, kGameLinkEvent);
++  /* gd refuses the pad's own link layer timing requests from now on */
++  bluetooth::hci::acl_manager::ThimsySetGameLinkHandle(p_lcb->Handle(),
++                                                       p_lcb->game_link);
 +}
 +
  static bool l2c_enable_update_ble_conn_params(tL2C_LCB* p_lcb, bool enable);
  
  /* When called with lock=true, LE connection parameters will be locked on
-@@ -306,6 +331,16 @@ void l2cble_process_conn_update_evt(uint16_t handle, uint8_t status,
+@@ -306,6 +335,23 @@ void l2cble_process_conn_update_evt(uint16_t handle, uint8_t status,
  
    if (status != HCI_SUCCESS) {
      log::warn("Error status: {}", status);
++    if (p_lcb->game_link) {
++      /* Thimsy: the game timing is not in place (the pad refused it): the link
++       * is an ordinary one again, and its interval is free for the next pad */
++      p_lcb->game_link = false;
++      bluetooth::hci::acl_manager::ThimsySetGameLinkHandle(handle, false);
++    }
 +  } else if (p_lcb->game_link && p_lcb->game_link_restores < 3 &&
 +             !(p_lcb->conn_update_mask &
 +               (L2C_BLE_NEW_CONN_PARAM | L2C_BLE_CONN_UPDATE_DISABLE)) &&
 +             (interval < p_lcb->min_interval ||
 +              interval > p_lcb->max_interval || latency != p_lcb->latency)) {
-+    /* Thimsy: gd accepts the pad's own link layer request without asking here
-+     * (le_impl.h, on_remote_connection_parameter_request): put the timing back,
-+     * a few times only, so a pad that insists cannot keep this going */
++    /* Thimsy: gd refuses the pad's own link layer request for a game link
++     * (le_impl.h, on_remote_connection_parameter_request, thimsy_game_link.h);
++     * a change that comes another way anyway is put back, a few times only, so
++     * a pad that insists cannot keep this going */
 +    p_lcb->game_link_restores++;
 +    p_lcb->conn_update_mask |= L2C_BLE_NEW_CONN_PARAM;
    }
  
    l2cble_start_conn_update(p_lcb);
-@@ -331,6 +366,13 @@ void l2cble_process_rc_param_request_evt(uint16_t handle, uint16_t int_min,
+@@ -331,6 +377,13 @@ void l2cble_process_rc_param_request_evt(uint16_t handle, uint16_t int_min,
    tL2C_LCB* p_lcb = l2cu_find_lcb_by_handle(handle);
  
    if (p_lcb != NULL) {
