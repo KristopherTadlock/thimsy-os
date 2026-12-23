@@ -233,6 +233,27 @@ TEST_F(DefinitionsTest, PerAppActionsOffersTheDefinitionsThatRunHere) {
     EXPECT_EQ(got, (std::vector<std::string>{"drastic", "retroarch"}));
 }
 
+// A core's own definition (mods/emulators/bsnes.json) offers no scope: its games run as RetroArch's
+// definition, so rules saved for it would never act. The list is by name, not in the files' order.
+TEST_F(DefinitionsTest, PerAppActionsHasOneScopeForRetroArchAndIsSortedByName) {
+    define(emudefs::kImageDir, "bsnes", R"({"schema": 1, "id": "bsnes", "name": "bsnes", "kind": "retroarch",
+  "systems": ["snes"], "extensions": "core_info",
+  "cores": {"dir": "/usr/lib/libretro", "info_dir": "/usr/share/libretro/info"},
+  "launch": {"linux": [{"id": "bsnes", "core": "bsnes", "core_file": "{core}_libretro.so",
+                        "argv": ["/usr/bin/retroarch", "-L", "{core.path}", "{file.path}"]}]}})");
+    define(emudefs::kImageDir, "retroarch", kRetroarchDef);
+    define(emudefs::kImageDir, "a-player", R"({"schema": 1, "id": "a-player", "name": "Zed", "kind": "standalone",
+  "systems": ["psp"], "extensions": [".iso"],
+  "launch": {"linux": [{"id": "zed", "argv": ["/usr/bin/zed", "{file.path}"]}]}})");
+    install("/usr/bin/retroarch");
+    install("/usr/bin/zed");
+    std::optional<std::vector<nanoplat::PadActionApp>> apps = make({"rk3588", 8192})->padActionApps();
+    ASSERT_TRUE(apps.has_value());
+    std::vector<std::string> got;
+    for (const nanoplat::PadActionApp& a : *apps) got.push_back(a.id);
+    EXPECT_EQ(got, (std::vector<std::string>{"retroarch", "a-player"}));
+}
+
 TEST_F(EmulatorsTest, PerAppActionsWithNoDefinitionsIsAnEmptyList) {
     std::optional<std::vector<nanoplat::PadActionApp>> apps = emus->padActionApps();
     ASSERT_TRUE(apps.has_value());   // Linux lists its own, never Android's packages

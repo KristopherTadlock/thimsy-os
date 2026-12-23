@@ -456,7 +456,10 @@ bool coreHiddenOn(const std::vector<emudefs::Definition>& defs, const std::strin
 std::vector<nanoplat::PadActionApp> padActionAppsFor(const std::vector<emudefs::Definition>& defs,
                                                      const emudefs::DeviceFacts& facts, const std::string& root) {
     std::vector<nanoplat::PadActionApp> out;
+    const emudefs::Definition* retroarch = emudefs::libretroFrontend(defs);
     for (const emudefs::Definition& def : defs) {
+        if (def.kind == emudefs::Kind::RetroArch && def.origin == emudefs::Origin::Image && &def != retroarch)
+            continue;   // one core's: its games run as RetroArch's definition
         if (!emudefs::installed(def, root) || !emudefs::visibleOn(def, facts)) continue;
         out.push_back({def.id, def.name.empty() ? def.id : def.name});
     }
