@@ -25,7 +25,8 @@ from tests.unit import test_nano_units as units
 NANO = units.NANO
 TESTS = ("TriggerPinsRetroArch.TheOwnersPinsAndStateHotkeys", "TriggerPinsRetroArch.TheUsersOwnBindsStay",
          "TriggerPinsRetroArch.OtherBindsOnTheTriggerKeysMoveToTheAxis",
-         "TriggerPinsRetroArch.LineEndsAndTheLastLineAreKept", "TriggerPinsRetroArch.TheConfigFolder",
+         "TriggerPinsRetroArch.LineEndsAndTheLastLineAreKept",
+         "TriggerPinsRetroArch.AHandEditedConfigIsReadAsRetroArchReadsIt",
          "TriggerPinsDolphin.TheOwnersGameCubePad", "TriggerPinsDolphin.QualifiedTokensAndOtherDevices",
          "TriggerPinsPpsspp.FastForwardAndPauseKeepOnlyTheAxes", "TriggerPinsPpsspp.AUsersOwnKeyBindMovesToTheAxis",
          "TriggerPinsAzahar.AutoMappedZlZrGoToTheAxes", "TriggerPinsAzahar.ASetKeepsItsOtherButtons",
@@ -40,7 +41,10 @@ TESTS = ("TriggerPinsRetroArch.TheOwnersPinsAndStateHotkeys", "TriggerPinsRetroA
          "TriggerPinsRun.OnceForEachEmulatorThenNever", "TriggerPinsRun.NotWhileTheEmulatorRuns",
          "TriggerPinsRun.NoFileYetOrOneThatCannotBeWrittenIsTriedAgain",
          "TriggerPinsRun.TheCardsLaunchConfigIsDoneWhenItIsThere", "TriggerPinsRun.ARecordedStepReadsNothing",
-         "TriggerPinsSeedless.AnalogTriggersSwitchedOff", "TriggerPinsRun.SeedlessKeepsLAndRWhenItsAnalogTriggersAreOff",
+         "TriggerPinsSeedless.WhetherTheAnalogTriggersAreOn", "TriggerPinsSeedless.ACommentIsNoEntry",
+         "TriggerPinsRun.SeedlessWaitsWhenItsSettingCannotBeRead",
+         "TriggerPinsRun.OverridesOnACardThatIsOutAreWaitedFor", "TriggerPinsRun.EachDolphinFolderHasItsOwnStep",
+         "TriggerPinsRun.DolphinWaitsForThePadsNewName", "TriggerPinsRun.SeedlessKeepsLAndRWhenItsAnalogTriggersAreOff",
          "TriggerPinsRun.NothingMovesWhileThePadHasItsTriggerKeys",
          "TriggerPinsRun.ThePadIsAnalogOnlyWithoutBothTriggerKeys")
 HEADERS = ("NanoJson.h", "NanoOwnedFiles.h", "NanoRaConfig.h", "NanoTriggerPins.h", "test/unit/nano_test_fs.h",
@@ -98,7 +102,8 @@ class NanoStep(util.TestCase):
         for want in ("throughMoveLinks(dir, isCardEmulatorFolder)", "relocatedFile(\"/storage/emulated/0/PSP/SYSTEM/controls.ini\", moved)",
                      # player 1's slot device, fixed (padmerge56): the old device_name is the Dolphin step's
                      # (dolphinWiiLocked) to migrate, which runs before this one
-                     'p.padName = "Thimsy Player 1";', "nanoowned::kOwnedFile", "p.running = skip;",
+                     # a folder where that rename did not get through waits for it
+                     'p.padName = "Thimsy Player 1";', "p.dolphinRenameId = dolwii::kSlots56Id;", "nanoowned::kOwnedFile", "p.running = skip;",
                      # only on the analog-only pad: another identity or digital_triggers keeps 104/105
                      "p.padAnalogOnly = virtualPadAnalogOnly();",
                      "/data/data/org.azahar_emu.azahar/shared_prefs/org.azahar_emu.azahar_preferences.xml",

@@ -66,6 +66,20 @@ int raStaleKeysIn(const std::string& path, const PathMap& map, const PathMap* fo
 // not read it saved RetroArch's defaults there, say) pointed at `dir` again. 0 or the errno; *fixed
 // gets the keys that were stale.
 int raHealConfig(const std::string& path, const std::string& dir, std::vector<std::string>* fixed);
+// A setting's line, as RetroArch's own reader takes it (libretro-common's config_file.c): blanks before the
+// key, the value in quotes up to the next quote or without them up to the next blank or #, what follows it
+// ignored. A line that starts with # is a comment, but for #reference and #include, which name a file: their
+// key is "". Of two lines with one key RetroArch keeps the first.
+struct CfgLine {
+    std::string key;
+    size_t keyEnd = 0;
+    size_t begin = 0, end = 0;   // the value, without its quotes
+    bool quoted = false;
+};
+// The line l (without its line end) read into *c; false for a comment and anything else that sets nothing.
+bool cfgLine(const std::string& l, CfgLine* c);
+// The line with another value, in the form RetroArch writes.
+std::string cfgLineWith(const std::string& l, const CfgLine& c, const std::string& value);
 // Rewrites a text file in place as raRewriteFileEx does (same checks, owner, group and mode kept):
 // edit changes the text and returns whether it did. 0 or the errno.
 int raEditFile(const std::string& path, const std::function<bool(std::string*)>& edit);
@@ -132,8 +146,10 @@ std::string raLaunchConfig(const std::string& dir, bool volumeMounted, bool cfgT
 // process's mount table and the file at its raw path. *verifiedDir (when given) gets dir when the
 // config there is the one, else "".
 std::string raLaunchConfigNow(const std::string& dir, std::string* verifiedDir);
+// Where the cards and drives are mounted, as root reaches them without FUSE.
+inline constexpr const char* kRaVolumes = "/mnt/media_rw/";
 // A /storage path as root reaches it without FUSE: /storage/emulated/0 is /data/media/0, a drive's
-// /storage/<vol> is /mnt/media_rw/<vol>. Other paths are returned as they are.
+// /storage/<vol> is kRaVolumes<vol>. Other paths are returned as they are.
 std::string raRawPath(const std::string& p);
 
 // ---- D1: libretro MAME's per-game button profiles, turned on once (arcade_controls_plan.md §6.3) ----

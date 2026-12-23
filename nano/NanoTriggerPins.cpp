@@ -23,9 +23,7 @@
 
 #include <dirent.h>
 #include <errno.h>
-#include <fcntl.h>
 #include <sys/stat.h>
-#include <unistd.h>
 
 #include <algorithm>
 #include <cctype>
@@ -39,7 +37,6 @@ namespace android {
 namespace trigpins {
 namespace {
 
-constexpr off_t kMaxText = 16 << 20;
 constexpr size_t kMaxListed = 4096;   // files taken from one folder
 const char* const kBom = "\xEF\xBB\xBF";
 
@@ -128,10 +125,20 @@ struct Entry {
     std::string eol;             // the line end after it
 };
 
+bool blankAt(const std::string& t, size_t i) { return i < t.size() && isspace((unsigned char)t[i]); }
+
+// Whether pos is inside an XML comment.
+bool inComment(const std::string& t, size_t pos) {
+    const size_t open = t.rfind("<!--", pos);
+    if (open == std::string::npos) return false;
+    const size_t close = t.find("-->", open + 4);
+    return close == std::string::npos || close > pos;
+}
+
 Entry findEntry(const std::string& t, const std::string& name) {
     const std::string attr = "name=\"" + name + "\"";
     for (size_t pos = t.find(attr); pos != std::string::npos; pos = t.find(attr, pos + attr.size())) {
-        if (pos == 0 || t[pos - 1] != ' ') continue;
+        if (pos == 0 || !blankAt(t, pos - 1) || inComment(t, pos)) continue;
         const size_t lt = t.rfind('<', pos);
         if (lt == std::string::npos) continue;
         const size_t gtBefore = t.find('>', lt);
@@ -140,7 +147,7 @@ Entry findEntry(const std::string& t, const std::string& name) {
         while (te < t.size() && isalpha((unsigned char)t[te])) te++;
         Entry e;
         e.tag = t.substr(lt + 1, te - lt - 1);
-        if (e.tag.empty() || te >= t.size() || t[te] != ' ') continue;
+        if (e.tag.empty() || !blankAt(t, te)) continue;
         const size_t gt = t.find('>', pos);
         if (gt == std::string::npos) return Entry();
         size_t end;
@@ -216,28 +223,32 @@ bool putEntry(std::string* t, const std::string& name, const std::string& line) 
 
 // ---- the run ----
 
-bool readText(const std::string& path, std::string* out) {
-    const int fd = open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
-    if (fd < 0) return false;
-    struct stat st;
-    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size > kMaxText) {
-        close(fd);
+bool absent(int err) { return err == ENOENT || err == ENOTDIR; }
+
+// A file's text, read as raEditFile reads it and never written: 0 or the errno.
+int readText(const std::string& path, std::string* out) {
+    return nanora::raEditFile(path, [out](std::string* t) {
+        *out = *t;
         return false;
-    }
-    out->clear();
-    char buf[8192];
-    ssize_t n;
-    while ((n = read(fd, buf, sizeof(buf))) > 0) out->append(buf, (size_t)n);
-    close(fd);
-    return n == 0;
+    });
 }
 
 // The names in dir (never through a link) that are folders (dirs) or plain files ending in suffix.
-std::vector<std::string> listed(const std::string& dir, bool dirs, const std::string& suffix = std::string()) {
+// *complete turns false when dir is there but could not be read to its end.
+std::vector<std::string> listed(const std::string& dir, bool dirs, const std::string& suffix, bool* complete) {
     std::vector<std::string> out;
     DIR* d = opendir(dir.c_str());
-    if (!d) return out;
-    while (dirent* e = readdir(d)) {
+    if (!d) {
+        if (!absent(errno)) *complete = false;
+        return out;
+    }
+    for (;;) {
+        errno = 0;
+        const dirent* e = readdir(d);
+        if (!e) {
+            if (errno) *complete = false;
+            break;
+        }
         const std::string n = e->d_name;
         if (n == "." || n == "..") continue;
         if (!dirs && (n.size() <= suffix.size() || n.compare(n.size() - suffix.size(), suffix.size(), suffix) != 0)) continue;
@@ -258,14 +269,28 @@ bool anyRunning(const Places& p, std::initializer_list<const char*> pkgs) {
     return false;
 }
 
+// Whether dir, as root reaches it, is on a card or drive that is not mounted now. Nothing is mounted on a
+// folder of kRaVolumes that is on the same file system as kRaVolumes itself.
+bool onAbsentVolume(const std::string& dir) {
+    static const std::string kVolumes = nanora::kRaVolumes;
+    if (dir.compare(0, kVolumes.size(), kVolumes) != 0) return false;
+    const std::string volume = dir.substr(0, dir.find('/', kVolumes.size()));
+    struct stat st, above;
+    return lstat(volume.c_str(), &st) != 0 || lstat(kVolumes.c_str(), &above) != 0 || st.st_dev == above.st_dev;
+}
+
 // One emulator's one-time step over files: edit gets each file's text (and the file's path, for
-// its notes). Absent files are skipped; recorded once at least one was there and none failed. The
-// file list is made only when the step is to run: a recorded step reads and lists nothing.
-Ran once(const Places& p, const std::string& id, bool running, const std::function<std::vector<std::string>()>& list,
+// its notes). Absent files are skipped; recorded once at least one was there, none failed and the list
+// was complete (list turns *complete false when it could not see everything: the files it did find are
+// still edited, and the step is tried again). The list is made only when the step is to run: a
+// recorded step reads and lists nothing.
+Ran once(const Places& p, const std::string& id, bool running,
+         const std::function<std::vector<std::string>(bool* complete)>& list,
          const std::function<bool(const std::string&, std::string*)>& edit, Result* r) {
     if (nanoowned::migrationDone(p.sidecar, id)) return Ran::kAlreadyDone;
     if (running) return Ran::kRunning;
-    const std::vector<std::string> files = list();
+    bool complete = true;
+    const std::vector<std::string> files = list(&complete);
     bool any = false, failed = false;
     std::vector<std::string> done, written;
     for (const auto& f : files) {
@@ -276,7 +301,7 @@ Ran once(const Places& p, const std::string& id, bool running, const std::functi
             did = edit(f, t);
             return did;
         });
-        if (err == ENOENT || err == ENOTDIR) continue;
+        if (absent(err)) continue;
         if (err) {
             failed = true;
             r->notes.push_back(f + ": could not be rewritten (" + std::to_string(err) + "); tried again");
@@ -286,12 +311,12 @@ Ran once(const Places& p, const std::string& id, bool running, const std::functi
         if (did) written.push_back(f);
     }
     r->changed.insert(r->changed.end(), written.begin(), written.end());
-    if (failed) return Ran::kFailed;
+    if (failed || !complete) return Ran::kFailed;
     if (!any) return Ran::kNoFile;
     return nanoowned::recordMigration(p.sidecar, id, written) ? Ran::kDone : Ran::kFailed;
 }
 
-// The sum of several steps' results (RetroArch's configs).
+// The sum of several steps' results (RetroArch's configs, Dolphin's folders).
 Ran worse(Ran a, Ran b) {
     auto rank = [](Ran x) {
         switch (x) {
@@ -312,32 +337,39 @@ std::string retroarchStepId(const std::string& config) {
     return std::string(kRetroArchId) + ":" + config;
 }
 
-bool seedlessAnalogTriggersOff(const std::string& configText) {
+std::string dolphinStepId(const std::string& configDir) {
+    return std::string(kDolphinId) + ":" + configDir;
+}
+
+AnalogTriggers seedlessAnalogTriggers(const std::string& configText) {
     const Entry e = findEntry(configText, "_AnalogTriggers");
-    return e.found && e.tag == "boolean" && e.value == "false";
+    if (e.found && e.tag == "boolean" && e.value == "false") return AnalogTriggers::kOff;
+    if (e.found && e.tag == "boolean" && e.value == "true") return AnalogTriggers::kOn;
+    // Named, but not in a form this reads: not taken for unset.
+    return configText.find("\"_AnalogTriggers\"") == std::string::npos ? AnalogTriggers::kOn : AnalogTriggers::kUnknown;
 }
 
 bool retroarchPins(std::string* text) {
     std::vector<Line> lines = splitLines(*text);
+    // Each setting's line, as RetroArch reads it: the first with its key; a later one means nothing.
+    std::vector<nanora::CfgLine> read(lines.size());
     std::map<std::string, size_t> at;
-    for (size_t i = 0; i < lines.size(); i++) {
-        std::string k, v;
-        if (keyValue(lines[i].body, &k, &v) && !at.count(k)) at[k] = i;
-    }
+    for (size_t i = 0; i < lines.size(); i++)
+        if (nanora::cfgLine(lines[i].body, &read[i]) && !read[i].key.empty()) at.emplace(read[i].key, i);
+    auto valueOf = [&](size_t i) { return lines[i].body.substr(read[i].begin, read[i].end - read[i].begin); };
     bool changed = false;
     std::vector<std::pair<size_t, Line>> inserts;
     for (size_t i = 0; i < lines.size(); i++) {
-        std::string key, val;
-        if (!keyValue(lines[i].body, &key, &val) || (val != "104" && val != "105")) continue;
+        const std::string key = read[i].key;
+        const auto first = at.find(key);
+        if (first == at.end() || first->second != i) continue;
+        const std::string val = valueOf(i);
+        if (val != "104" && val != "105") continue;
         if (key.size() <= 10 || key.compare(0, 6, "input_") != 0 || key.compare(key.size() - 4, 4, "_btn") != 0) continue;
         const std::string base = key.substr(0, key.size() - 4);
         const std::string axisKey = base + "_axis";
         const auto it = at.find(axisKey);
-        std::string axisVal;
-        if (it != at.end()) {
-            std::string k;
-            keyValue(lines[it->second].body, &k, &axisVal);
-        }
+        const std::string axisVal = it == at.end() ? std::string() : valueOf(it->second);
         if (!axisVal.empty() && axisVal != "nul") continue;   // the user's own axis bind: theirs
         // input_player<N>_<button>: a player's bind; any other input_<name>: a hotkey.
         static const std::string kPlayer = "input_player";
@@ -345,30 +377,21 @@ bool retroarchPins(std::string* text) {
         while (base.compare(0, kPlayer.size(), kPlayer) == 0 && d < base.size() && isdigit((unsigned char)base[d])) d++;
         const bool player = d > kPlayer.size() && d < base.size() && base[d] == '_';
         const std::string button = player ? base.substr(d + 1) : std::string();
-        lines[i].body = key + " = \"nul\"";
+        lines[i].body = nanora::cfgLineWith(lines[i].body, read[i], "nul");
         changed = true;
         // The trigger pins themselves: the pad's autoconfig gives L2/R2 (+6/+7 for the Xbox pad).
         if (player && ((button == "l2" && val == "104") || (button == "r2" && val == "105"))) continue;
-        const std::string axisLine = axisKey + " = \"" + (val == "104" ? "+6" : "+7") + "\"";
+        const std::string axis = val == "104" ? "+6" : "+7";
         if (it != at.end()) {
-            lines[it->second].body = axisLine;
+            lines[it->second].body = nanora::cfgLineWith(lines[it->second].body, read[it->second], axis);
         } else {
-            inserts.push_back({i + 1, Line{axisLine, lines[i].eol}});
+            inserts.push_back({i + 1, Line{axisKey + " = \"" + axis + "\"", lines[i].eol}});
             if (lines[i].eol.empty()) lines[i].eol = "\n";
         }
     }
     for (auto ins = inserts.rbegin(); ins != inserts.rend(); ++ins) lines.insert(lines.begin() + ins->first, ins->second);
     if (changed) *text = joinLines(lines);
     return changed;
-}
-
-std::string retroarchConfigDir(const std::string& cfgText) {
-    std::string dir;
-    for (const auto& l : splitLines(cfgText)) {
-        std::string k, v;
-        if (keyValue(l.body, &k, &v) && k == "rgui_config_directory") dir = v;
-    }
-    return dir == "default" ? std::string() : dir;
 }
 
 bool dolphinPins(std::string* text, const std::string& padName) {
@@ -707,19 +730,26 @@ Result run(const Places& p) {
     r.retroarch = cfgs.empty() ? Ran::kNoFile : Ran::kAlreadyDone;
     for (const auto& cfg : cfgs) {
         const Ran one = once(p, retroarchStepId(cfg), raRunning,
-                             [&p, &cfg, &r]() {
+                             [&p, &cfg, &r](bool* complete) {
                                  std::vector<std::string> ra{cfg};
                                  std::string text;
                                  r.looked++;
-                                 if (!readText(cfg, &text)) return ra;
-                                 std::string dir = retroarchConfigDir(text);
-                                 dir = dir.empty() ? p.raDefaultConfigDir : nanora::raRawPath(dir);
-                                 while (dir.size() > 1 && dir.back() == '/') dir.pop_back();
+                                 if (const int err = readText(cfg, &text)) {
+                                     if (!absent(err)) *complete = false;
+                                     return ra;
+                                 }
+                                 const std::string dir = nanora::raConfigDirFor(text, p.raDefaultConfigDir, nullptr);
                                  if (dir.empty()) return ra;
+                                 // The config is internal, its overrides on a card that is out (or not
+                                 // mounted yet): the config now, the step again for them.
+                                 if (onAbsentVolume(dir)) {
+                                     *complete = false;
+                                     return ra;
+                                 }
                                  r.looked++;
-                                 for (const auto& core : listed(dir, true)) {
+                                 for (const auto& core : listed(dir, true, std::string(), complete)) {
                                      r.looked++;
-                                     for (const auto& f : listed(core, false, ".cfg")) ra.push_back(f);
+                                     for (const auto& f : listed(core, false, ".cfg", complete)) ra.push_back(f);
                                  }
                                  return ra;
                              },
@@ -727,45 +757,71 @@ Result run(const Places& p) {
         r.retroarch = worse(r.retroarch, one);
     }
 
-    // Dolphin: the pad's settings and its saved profiles in each Config folder.
+    // Dolphin: the pad's settings and its saved profiles, a step for each Config folder: one that is on a
+    // card that is out is done when it is back, whatever the other one has.
     const std::string pad = p.padName;
-    r.dolphin = once(p, kDolphinId, anyRunning(p, {"org.dolphinemu.dolphinemu"}),
-                     [&p, &r]() {
-                         std::vector<std::string> dol;
-                         for (const auto& dir : p.dolphinConfigDirs) {
-                             dol.push_back(dir + "/GCPadNew.ini");
-                             dol.push_back(dir + "/WiimoteNew.ini");
-                             for (const char* sub : {"/Profiles/GCPad", "/Profiles/Wiimote"}) {
-                                 r.looked++;
-                                 for (const auto& f : listed(dir + sub, false, ".ini")) dol.push_back(f);
-                             }
-                         }
-                         return dol;
-                     },
-                     [&pad](const std::string&, std::string* t) { return dolphinPins(t, pad); }, &r);
+    const bool dolphinRunning = anyRunning(p, {"org.dolphinemu.dolphinemu"});
+    if (nanoowned::migrationDone(p.sidecar, kDolphinId)) {
+        r.dolphin = Ran::kAlreadyDone;   // by a build that had one step for all the folders
+    } else {
+        std::vector<std::string> dirs;
+        struct stat st;
+        for (const auto& dir : p.dolphinConfigDirs)
+            if (lstat(dir.c_str(), &st) == 0 && std::find(dirs.begin(), dirs.end(), dir) == dirs.end()) dirs.push_back(dir);
+        if (!dirs.empty()) r.dolphin = Ran::kAlreadyDone;
+        for (const auto& dir : dirs) {
+            const Ran one = once(p, dolphinStepId(dir), dolphinRunning,
+                                 [&p, &dir, &r](bool* complete) {
+                                     std::vector<std::string> dol;
+                                     // Files that may still name the old pad: their pins would not be seen.
+                                     if (!p.dolphinRenameId.empty()
+                                         && !nanoowned::migrationDone(p.sidecar, p.dolphinRenameId + dir)) {
+                                         *complete = false;
+                                         return dol;
+                                     }
+                                     dol.push_back(dir + "/GCPadNew.ini");
+                                     dol.push_back(dir + "/WiimoteNew.ini");
+                                     for (const char* sub : {"/Profiles/GCPad", "/Profiles/Wiimote"}) {
+                                         r.looked++;
+                                         for (const auto& f : listed(dir + sub, false, ".ini", complete)) dol.push_back(f);
+                                     }
+                                     return dol;
+                                 },
+                                 [&pad](const std::string&, std::string* t) { return dolphinPins(t, pad); }, &r);
+            r.dolphin = worse(r.dolphin, one);
+        }
+    }
 
     // PPSSPP: controls.ini and the per-game settings beside it.
     r.ppsspp = once(p, kPpssppId, anyRunning(p, {"org.ppsspp.ppsspp", "org.ppsspp.ppssppgold"}),
-                    [&p, &r]() {
+                    [&p, &r](bool* complete) {
                         std::vector<std::string> psp;
                         if (!p.ppssppSystemDir.empty()) {
                             r.looked++;
                             psp.push_back(p.ppssppSystemDir + "/controls.ini");
-                            for (const auto& f : listed(p.ppssppSystemDir, false, "_ppsspp.ini")) psp.push_back(f);
+                            for (const auto& f : listed(p.ppssppSystemDir, false, "_ppsspp.ini", complete)) psp.push_back(f);
                         }
                         return psp;
                     },
                     [](const std::string&, std::string* t) { return ppssppPins(t); }, &r);
 
     // SeedlessDS: with its analog-trigger path turned off by the user (D7 keeps that), DS L / R keep
-    // their key binds, so the digital_triggers switch still brings the old behaviour back.
+    // their key binds, so the digital_triggers switch still brings the old behaviour back. When that
+    // cannot be told, nothing is cleared and the step is tried again.
     bool seedlessAnalogOff = false;
     r.seedless = once(p, kSeedlessId, anyRunning(p, {"com.seedlessds.app"}),
-                      [&p, &r, &seedlessAnalogOff]() {
+                      [&p, &r, &seedlessAnalogOff](bool* complete) {
                           std::string cfg;
                           r.looked++;
-                          seedlessAnalogOff = !p.seedlessConfig.empty() && readText(p.seedlessConfig, &cfg)
-                                              && seedlessAnalogTriggersOff(cfg);
+                          const int err = p.seedlessConfig.empty() ? ENOENT : readText(p.seedlessConfig, &cfg);
+                          AnalogTriggers analog = AnalogTriggers::kOn;   // no file: the app's default
+                          if (!absent(err)) analog = err ? AnalogTriggers::kUnknown : seedlessAnalogTriggers(cfg);
+                          if (analog == AnalogTriggers::kUnknown) {
+                              r.notes.push_back(p.seedlessConfig + ": _AnalogTriggers could not be read; tried again");
+                              *complete = false;
+                              return std::vector<std::string>();
+                          }
+                          seedlessAnalogOff = analog == AnalogTriggers::kOff;
                           return p.seedlessKeymaps;
                       },
                       [&noted, &seedlessAnalogOff](const std::string& f, std::string* t) {
@@ -782,7 +838,7 @@ Result run(const Places& p) {
                           return did;
                       }, &r);
 
-    r.yaba = once(p, kYabaId, anyRunning(p, {"org.devmiyax.yabasanshioro2"}), [&p]() { return p.yabaKeymaps; },
+    r.yaba = once(p, kYabaId, anyRunning(p, {"org.devmiyax.yabasanshioro2"}), [&p](bool*) { return p.yabaKeymaps; },
                   [](const std::string&, std::string* t) { return yabaPins(t); }, &r);
 
     // Azahar: every time (its Auto-map puts ZL/ZR back on the keys), never while it runs. Its
@@ -800,7 +856,7 @@ Result run(const Places& p) {
                 return did;
             });
             noted(file, left);
-            if (err == ENOENT || err == ENOTDIR) return Ran::kNoFile;
+            if (absent(err)) return Ran::kNoFile;
             if (err) {
                 r.notes.push_back(file + ": could not be rewritten (" + std::to_string(err) + ")");
                 return Ran::kFailed;
@@ -812,7 +868,8 @@ Result run(const Places& p) {
         if (!p.azaharConfigDir.empty()) {
             // Not counted in looked (the one-time steps' reads): like the preferences, read at every run.
             std::vector<std::string> inis{p.azaharConfigDir + "/config.ini"};
-            for (const auto& f : listed(p.azaharConfigDir + "/custom", false, ".ini")) inis.push_back(f);
+            bool complete = true;   // not asked: this runs every time
+            for (const auto& f : listed(p.azaharConfigDir + "/custom", false, ".ini", &complete)) inis.push_back(f);
             for (const auto& f : inis) r.azahar = worse(r.azahar, one(f, azaharIniPins));
         }
     }

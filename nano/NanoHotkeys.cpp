@@ -392,9 +392,12 @@ void triggerPinsLocked(const std::set<std::string>& skip, const std::string& raC
     // Player 1's slot device (padmerge56 section 15.3). A Dolphin file still naming the old pad
     // (persist.gammaos.gamepad.device_name) is renamed by dolphinWiiLocked's slots56 step, which
     // therefore runs BEFORE this one (see provisionWith()): the Dolphin pin step records itself done
-    // once it has looked at the files, so it must see them already renamed. trigpins::Places has
-    // no old-name field and needs none.
+    // once it has looked at the files, so it must see them already renamed. A folder where the rename
+    // did not get through (a full card) waits for it.
     p.padName = "Thimsy Player 1";
+    char oldPad[PROPERTY_VALUE_MAX] = {};
+    property_get("persist.gammaos.gamepad.device_name", oldPad, "Xbox Wireless Controller");
+    if (p.padName != oldPad) p.dolphinRenameId = dolwii::kSlots56Id;
     p.sidecar = nanoowned::kOwnedFile;
     p.running = skip;
     p.padAnalogOnly = virtualPadAnalogOnly();
