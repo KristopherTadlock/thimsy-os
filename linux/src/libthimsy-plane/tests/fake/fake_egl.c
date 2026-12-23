@@ -32,6 +32,7 @@ typedef struct {
 
 static int s_display_obj, s_surface_obj, s_config_obj;
 static int s_gen = 1;
+static int s_no_surfaceless;
 static __thread EGLDisplay t_dpy = EGL_NO_DISPLAY;
 static __thread EGLContext t_ctx = EGL_NO_CONTEXT;
 static __thread EGLSurface t_draw = EGL_NO_SURFACE, t_read = EGL_NO_SURFACE;
@@ -39,6 +40,7 @@ static __thread EGLenum t_api = EGL_OPENGL_ES_API;
 
 void* fk_egl_display(void) { return &s_display_obj; }
 void* fk_egl_game_surface(void) { return &s_surface_obj; }
+void fk_egl_no_surfaceless(void) { s_no_surfaceless = 1; }
 
 static fk_ctx* new_ctx(int version) {
     fk_ctx* c = (fk_ctx*)calloc(1, sizeof(*c));
@@ -103,6 +105,8 @@ EGLBoolean eglMakeCurrent(EGLDisplay dpy, EGLSurface draw, EGLSurface read, EGLC
 
 const char* eglQueryString(EGLDisplay dpy, EGLint name) {
     (void)dpy;
+    if (name == EGL_EXTENSIONS && s_no_surfaceless)
+        return "EGL_EXT_image_dma_buf_import EGL_EXT_image_dma_buf_import_modifiers EGL_KHR_no_config_context";
     if (name == EGL_EXTENSIONS)
         return "EGL_KHR_surfaceless_context EGL_EXT_image_dma_buf_import EGL_EXT_image_dma_buf_import_modifiers "
                "EGL_KHR_no_config_context";

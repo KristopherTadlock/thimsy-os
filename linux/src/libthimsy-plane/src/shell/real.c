@@ -78,6 +78,7 @@ static void resolve(void) {
     LOAD(gbm_device_destroy);
     LOAD(eglSwapBuffers);
     LOAD(eglTerminate);
+    LOAD(eglDestroyContext);
     LOAD(drmModeGetResources);
     LOAD(drmModeGetConnector);
     LOAD(drmModeGetConnectorCurrent);
@@ -154,6 +155,7 @@ struct gbm_device* gbm_create_device(int);
 void gbm_device_destroy(struct gbm_device*);
 EGLBoolean eglSwapBuffers(EGLDisplay, EGLSurface);
 EGLBoolean eglTerminate(EGLDisplay);
+EGLBoolean eglDestroyContext(EGLDisplay, EGLContext);
 drmModeResPtr drmModeGetResources(int);
 drmModeConnectorPtr drmModeGetConnector(int, uint32_t);
 drmModeConnectorPtr drmModeGetConnectorCurrent(int, uint32_t);
@@ -181,6 +183,7 @@ void* tp_interposer_for(const char* name) {
         {"gbm_device_destroy", (void*)gbm_device_destroy},
         {"eglSwapBuffers", (void*)eglSwapBuffers},
         {"eglTerminate", (void*)eglTerminate},
+        {"eglDestroyContext", (void*)eglDestroyContext},
         {"drmModeGetResources", (void*)drmModeGetResources},
         {"drmModeGetConnector", (void*)drmModeGetConnector},
         {"drmModeGetConnectorCurrent", (void*)drmModeGetConnectorCurrent},

@@ -56,6 +56,7 @@ typedef struct {
     void (*gbm_device_destroy)(struct gbm_device*);
     EGLBoolean (*eglSwapBuffers)(EGLDisplay, EGLSurface);
     EGLBoolean (*eglTerminate)(EGLDisplay);
+    EGLBoolean (*eglDestroyContext)(EGLDisplay, EGLContext);
     void* (*dlsym)(void*, const char*);
     /* The output filter's queries (PLANE-DISPLAY, interpose.c). */
     drmModeResPtr (*drmModeGetResources)(int);
@@ -105,6 +106,8 @@ uint32_t tp_retarget_give_blob(uint32_t real);
 uint32_t tp_retarget_take_fb(uint32_t id);
 /* A mode blob the game made, as the kernel got it, by the id the game has: made again at a re-target. */
 void tp_retarget_note_mode(uint32_t blob_id, const drmModeModeInfo* mode);
+/* A client cap the game set and the kernel took: set again on the new lease. */
+void tp_retarget_note_cap(uint64_t cap, uint64_t value);
 /* 1 for a kept game on its display lease (THIMSY_DRM_LEASE_FD and THIMSY_STAGE_SOCK), whose lease can go
  * while it is parked. Read once. */
 int tp_retarget_possible(void);
@@ -190,7 +193,8 @@ typedef struct {
 typedef struct {
     drmModeAtomicReqPtr req;
     uint32_t object_id, property_id;
-    uint64_t value;
+    uint64_t value;      /* as the kernel gets it */
+    uint64_t game_value; /* as the game gave it: a framebuffer or mode by its first id (retarget.c) */
 } tp_req_prop;
 
 /* What the atomic interposer read from a game's request (interpose.c): the primary plane's FB_ID
@@ -446,6 +450,8 @@ void tp_shade_teardown_locked(const char* why);
 /* Path S2, in the game's context at its swap (tp_g.lock held): frees the chain and the copy 10 s
  * after the shader went off (global-shaders.md 3.5), with the game's GL state put back. */
 void tp_shade_s2_free_locked(void);
+/* The game's context that path S2's objects are in is gone, or going (tp_g.lock held): forgets them. */
+void tp_shade_s2_forget_locked(void);
 
 /* Forgets an import (tp_g.lock held): a framebuffer was removed or replaced. */
 void tp_shade_drop_import_locked(const tp_fb* fb);
@@ -699,6 +705,8 @@ void tp_menu_quad_drop_locked(int idx);
 
 /* The game's display or contexts are going: forget every import and cached GL name. */
 void tp_menu_quad_forget_locked(void);
+/* This context is being destroyed: the next one may get its address, but not its GL names. */
+void tp_menu_quad_context_gone_locked(EGLContext ctx);
 
 
 /* ---- Black Frame Insertion (shell/bfi_kms.c; parity item 15) ---------------------------------- */
