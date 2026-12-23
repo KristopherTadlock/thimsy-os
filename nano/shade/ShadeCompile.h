@@ -694,16 +694,18 @@ inline void nameValues(ShadeIo& io, const std::string& userDir, const std::strin
 
 // .shader_params and whose they are: the values first, so a stop between the two leaves the old
 // name on new values, which the migration then refuses, rather than the new name on the old
-// preset's values.
-inline void writeValues(ShadeIo& io, const std::string& userDir, const std::string& canonical,
+// preset's values. false when the values cannot be written (a full card): then nothing is named.
+inline bool writeValues(ShadeIo& io, const std::string& userDir, const std::string& canonical,
                         const std::string& values) {
-    writeUserFile(io, userDir, GS_PARAM_VALUES_FILE, values);
+    if (!writeUserFile(io, userDir, GS_PARAM_VALUES_FILE, values)) return false;
     nameValues(io, userDir, canonical);
+    return true;
 }
 
 // .shader_params from the preset's override file: its saved values, or none (the preset's own
 // stand) when it has no file, when the file is bad, or when the preset is gone. It needs no
-// parameter list and migrates nothing.
+// parameter list and migrates nothing. When they cannot be written, another preset's values are
+// removed rather than drawn with this one.
 inline void loadSavedValues(ShadeIo& io, const std::string& userDir, const std::string& canonical) {
     std::string text, values;
     if (!canonical.empty() && io.readFile(overridePath(userDir, canonical), &text)) {
@@ -711,7 +713,8 @@ inline void loadSavedValues(ShadeIo& io, const std::string& userDir, const std::
         const int n = gs_override_values_text(text.data(), text.size(), canonical.c_str(), &values[0], values.size());
         values.resize(n > 0 ? static_cast<size_t>(n) : 0);
     }
-    writeValues(io, userDir, canonical, values);
+    if (!writeValues(io, userDir, canonical, values) && valuesOwner(io, userDir, canonical) != ValuesOwner::Mine)
+        io.removeFile(joinPath_(userDir, GS_PARAM_VALUES_FILE));
 }
 
 // The preset's override file, whole; "" (nothing differs from the preset's own) removes it.
@@ -891,9 +894,18 @@ class ShadeLauncher {
     }
     std::string userFile(const char* name) const { return joinPath_(cfg_.userDir, name); }
 
+    // A file of GammaShader's that speaks for the preset that is on. When it cannot be written (a
+    // full card), what an earlier preset left there is removed rather than taken for this one's.
+    void writeOwn(const char* name, const std::string& text) {
+        const std::string path = userFile(name);
+        std::string there;
+        if (io_.writeFile(path, text) || (io_.readFile(path, &there) && there == text)) return;
+        io_.removeFile(path);
+    }
+
     void writeError(const std::string& text) {
         if (text.empty()) io_.removeFile(userFile(kErrorFile));
-        else io_.writeFile(userFile(kErrorFile), text);
+        else writeOwn(kErrorFile, text);
     }
 
     void clearPublished() {
@@ -964,14 +976,14 @@ class ShadeLauncher {
     void reuse(const std::string& key, const std::string& preset) {
         const std::string dir = joinPath_(cfg_.cacheDir, key);
         std::string meta;
-        if (io_.readFile(joinPath_(dir, "param_meta"), &meta)) io_.writeFile(userFile(GS_PARAM_META_FILE), meta);
+        if (io_.readFile(joinPath_(dir, "param_meta"), &meta)) writeOwn(GS_PARAM_META_FILE, meta);
         else io_.removeFile(userFile(GS_PARAM_META_FILE));  // never another preset's list
         std::string manifest;
         gs_target_resolved own;
         if (io_.readFile(joinPath_(dir, "manifest"), &manifest) && manifestTarget(manifest, &own)) {
             char line[64];
             gs_shader_target_format(own, line, sizeof(line));
-            io_.writeFile(userFile(GS_TARGET_FILE), line);
+            writeOwn(GS_TARGET_FILE, line);
         } else {
             io_.removeFile(userFile(GS_TARGET_FILE));
         }
@@ -1125,14 +1137,13 @@ class ShadeDriver {
  public:
     ShadeDriver(ShadeIo& io, ShadeConfig cfg) : io_(io), userDir_(cfg.userDir), launcher_(io, std::move(cfg)) {}
 
-    // Collects an ended compile, then acts on what changed since the last reading. true when what
-    // Nano shows (shown()) changed.
+    // Acts on what changed since the last reading, then on a compile that ended. In that order a
+    // preset picked in the tick that collects an end is looked up once: the other way round its
+    // compile started from the end, and the pick then had it compiled again when it failed. true
+    // when what Nano shows (shown()) changed.
     bool tick() {
         CompileEnd end;
-        if (launcher_.running() && io_.pollEnd(&end)) {
-            launcher_.ended(end);
-            ends_++;
-        }
+        const bool ended = launcher_.running() && io_.pollEnd(&end);
         const ShadeKeys now = readKeys(io_);
         const bool on = keysCustomOn(now);
         Moment m;
@@ -1144,6 +1155,10 @@ class ShadeDriver {
         }
         picked_ = false;
         if (act) launcher_.moment(m, on);
+        if (ended) {
+            launcher_.ended(end);
+            ends_++;
+        }
         last_ = now;
         have_ = true;
         ShadeShown s;
