@@ -3748,6 +3748,7 @@
   "platform/linux/Launcher.cpp": {
    "includes": [
     "nano:NanoJson.h",
+    "nano:NanoKeepRule.h",
     "nano:NanoLaunch.h",
     "nano:NanoLaunchCommit.h",
     "nano:NanoLaunchGuard.h",
@@ -4322,6 +4323,8 @@
   "platform/linux/main_linux.cpp": {
    "includes": [
     "nano:NanoBootSequence.h",
+    "nano:NanoDsLayoutApply.h",
+    "nano:NanoHotkeys.h",
     "nano:NanoMenu.h",
     "nano:NanoPlatform.h",
     "nano:platform/linux/ControlKeys.h",
@@ -4738,6 +4741,7 @@
     "missing:compat_test_util.h",
     "nano:NanoEmuDefs.h",
     "nano:NanoJson.h",
+    "nano:NanoKeepRule.h",
     "nano:NanoLaunchCommit.h",
     "nano:NanoPlatform.h",
     "shim:compat/include/cutils/properties.h"

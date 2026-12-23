@@ -579,11 +579,11 @@ Round 2 (2026-12-14):
 
 ## Android and Linux parity (OA-72)
 
-### SeedlessDS's own screens (parity item 21): the way in written, uncompiled; the screens not written yet
+### SeedlessDS's own screens (parity item 21): written and pinned (CU-SEEDLESS-PIN-6); no device yet
 
 - [ ] **Host, in CI:** `NanoQuickEmuMenu_test`, `NanoDsLayout_test`'s per-game names, `gamemenu_test`, thimsy-padd's `hotkey_router_test`, `router_lease_test`, `protocol_tables_test` and the `action-menu` replay golden (written by hand: check the first CI run's output), `test_hotkey_profiles.py`.
 - [x] **Host scenario** `overlay_emu_menu.jsonl` (in CI since 2026-12-22).
-- [ ] **Device (RG ARC-D / ARC-S):** the design's checks 1 to 12 (`docs/linux/design/parity-21-seedlessds-screens.md`, "Device"), once plan item 17 and the fork's 21a and 21b are in the image. Check 1 times the 500 ms thaw: the SeedlessDS menu must open on the resumed game, not on a paused one.
+- [ ] **Device (RG ARC-D / ARC-S):** the design's checks 1 to 12 (`docs/linux/design/parity-21-seedlessds-screens.md`, "Device") and TODO.md's list for this item. Check 1 times the 500 ms thaw: the SeedlessDS menu must open on the resumed game, not on a paused one.
 
 - [ ] **Comic manuals on Android at the build window (PA-65, OA-42).** `NanoManual` and the comic path in `NanoMenuPdf.cpp` are written on `linux-next` (W8-COMIC); after the cherry-pick, check a `.cbz` and a `.cb7` manual on the Cube, and that a `.cbr` is refused with a message. The fixtures `test/fixtures/archive/comic.cbz` and `comic.cbr` (CU-PDF-9) are in `gammaos_nano_archive_tests`' data glob.
 
@@ -660,7 +660,11 @@ protocol, stage_core, launch, router_lease, libthimsy config). Device checks, fr
   the plane hook logs its re-target. Repeat with PPSSPP and a game. (Checks 1 and 2 are Q7's test: if
   they fail, the option stays off and PARITY records the gap.)
 - [ ] **3. Park PPSSPP with game A, start game B in PPSSPP.** A closes through its ladder (its save is on
-  disk), then B starts.
+  disk), then B starts. The same from the Quick Menu over a RetroArch game.
+- [ ] **3b. The same in SeedlessDS, with another DS layout (then a swap, then a dock to a TV) picked in Nano
+  while A is parked.** B starts in the new layout, sized for the screen it is on; the log has `its parked
+  launch ended after N ms`, then `ds layouts: com.seedlessds.app` without `running`. A key bound in A's own
+  key map is still bound in B.
 - [ ] **4. Park an app, play and quit a RetroArch game.** The app is still parked; resume it.
 - [ ] **5. Back held 3 s over the kept app; Close App over a resumed kept app.** Home, the app kept; the
   close ends it at once.

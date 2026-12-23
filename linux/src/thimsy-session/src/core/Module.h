@@ -363,6 +363,9 @@ class Module {
     // cgroup.kill at once, with no save. 0 (the default): not taken, and the session signals the
     // game's group itself (Supervisor::quitGame).
     virtual Ms closeGame(Context&, bool /*now*/) { return 0; }
+    // Whether something closeGame asked to end has not ended yet beside the launch in front: the shutdown
+    // waits for it too, at most closeGame's wait (the Launch module's parked launches, Keep Running).
+    virtual bool stillClosing(Context&) { return false; }
 
     // The session is about to eject a mounted drive (`eject:<id>`, its id in volumes.json): a module
     // that holds a mount of it lets go first, so the eject leaves nothing of the drive mounted. ""
@@ -435,6 +438,8 @@ class ModuleHost {
     LaunchFds launchFds(const GameInfo& game);
     // Module::closeGame on each running module in turn, until one takes it: its wait, or 0.
     Ms closeGame(bool now);
+    // Module::stillClosing on any running module.
+    bool stillClosing();
     // Module::releaseDrive on each running module in turn: the first refusal, or "".
     std::string releaseDrive(const std::string& id);
 

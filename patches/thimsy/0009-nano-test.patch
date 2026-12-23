@@ -29569,10 +29569,10 @@ index 00000000000..8a639a37f10
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
 new file mode 100644
-index 00000000000..96b594456fd
+index 00000000000..5d530b53fdd
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
-@@ -0,0 +1,4874 @@
+@@ -0,0 +1,5032 @@
 +// The button map's per-emulator readers on fixture trees laid out like the device (T1, T2), and
 +// build()'s rows through the pad model. Each fixture is an excerpt of a shipped config (RetroArch's
 +// payload) or written from the emulator's format at the shipped version (button_map_overlay_plan.md §3).
@@ -33034,6 +33034,7 @@ index 00000000000..96b594456fd
 +    p.m64Cfg = "/storage/.config/mupen64plus/mupen64plus.cfg";
 +    p.m64DataDir = "/usr/share/mupen64plus";
 +    p.seedlessData = "/storage/.config/seedlessds";
++    p.seedlessBoundTriggerIsNoShoulder = true;
 +    p.joey64Files = "/storage/.local/share/joey64/files";
 +    p.portsSystem = "ports";
 +    return p;
@@ -33350,6 +33351,163 @@ index 00000000000..96b594456fd
 +    ReaderEnv a = e;
 +    a.paths.seedlessData.clear();
 +    EXPECT_EQ(Source::kDefaults, readEmulator(a, c, cat()).source);
++}
++
++// SeedlessDS's triggers with _AnalogTriggers on (CU-SEEDLESS-LINUX-4). Linux's program: a trigger is
++// what key 104/105 is bound to, and L/R only while it is bound to nothing. The Android app: its axis
++// presses L/R whatever the key does (EmulatorActivity.onGenericMotionEvent, 1.0.1).
++namespace {
++
++struct SeedlessTriggers {
++    std::map<std::string, std::string> linuxRows;   // Thimsy Gamepad, Linux's paths
++    ReadResult android;                             // the same files in the Android app's folder
++};
++
++SeedlessTriggers seedlessTriggers(const std::string& keymap, const std::string& config) {
++    nanotest::TempDir t("bmapseedless");
++    const std::string r = realDir(t);
++    const std::string head = "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n";
++    for (const char* data : {"/storage/.config/seedlessds", "/data/data/com.seedlessds.app"}) {
++        writeFile(r + data + "/shared_prefs/keymap.xml", head + keymap + "</map>\n");
++        if (!config.empty()) writeFile(r + data + "/shared_prefs/seedless_config.xml", head + config + "</map>\n");
++    }
++    const Context c = game("seedlessds", "nds");
++    const PadModel pad = thimsyPad();
++    SeedlessTriggers out;
++    out.linuxRows = rows(build(linuxEnvAt(r), c, pad, cat()), pad);
++    ReaderEnv a;
++    a.root = r;
++    a.dev = cubeDev();
++    out.android = readSeedlessDs(a, c);
++    return out;
++}
++
++std::string seedlessInt(const char* name, int value) {
++    return std::string("    <int name=\"") + name + "\" value=\"" + std::to_string(value) + "\" />\n";
++}
++const std::string kSeedlessVer = seedlessInt("_KeyMapVer", 2);
++const std::string kAnalogOn = "    <boolean name=\"_AnalogTriggers\" value=\"true\" />\n";
++const std::string kAnalogOff = "    <boolean name=\"_AnalogTriggers\" value=\"false\" />\n";
++const std::vector<Input> kAndroidL = {Input::key(102), Input::axis(aaxis::kLTrigger, 1)};
++const std::vector<Input> kAndroidR = {Input::key(103), Input::axis(aaxis::kRTrigger, 1)};
++
++}  // namespace
++
++// Two DS keys with one key code: both programs give it to the first of A, B, X, Y, L, R, Start, Select,
++// Up, Down, Left, Right (KeyMap.buttons; keymap_read), and the other has nothing. SeedlessDS's key map
++// screen writes such a file: DS Up on the top button removes DS Y's own entry, which is 100 by default.
++TEST(ButtonMapSeedlessDoubles, TheDPadOnAButtonsDefaultLeavesItToTheButton) {
++    SeedlessTriggers t = seedlessTriggers(kSeedlessVer + seedlessInt("k_0", 100), kAnalogOff);
++    EXPECT_EQ("Top", t.linuxRows["btn-y"]);
++    EXPECT_EQ(std::vector<Input>{Input::key(100)}, bind(t.android, "btn-y")->in);
++    // DS Up keeps what is fixed in the programs, the stick and the hat, and not the button.
++    const std::vector<Input> fixedUp = {Input::axis(aaxis::kY, -1), Input::axis(aaxis::kHatY, -1)};
++    EXPECT_EQ(fixedUp, bind(t.android, "dpad-up")->in);
++}
++
++TEST(ButtonMapSeedlessDoubles, TheDPadOnAMovedButtonIsTheDPads) {
++    // DS Y moved to the left stick's click: the top button is DS Up's alone.
++    SeedlessTriggers t = seedlessTriggers(kSeedlessVer + seedlessInt("k_0", 100) + seedlessInt("k_7", 106), kAnalogOff);
++    EXPECT_EQ("L3", t.linuxRows["btn-y"]);
++    EXPECT_EQ(std::vector<Input>{Input::key(106)}, bind(t.android, "btn-y")->in);
++    const std::vector<Input> up = {Input::key(100), Input::axis(aaxis::kY, -1), Input::axis(aaxis::kHatY, -1)};
++    EXPECT_EQ(up, bind(t.android, "dpad-up")->in);
++}
++
++TEST(ButtonMapSeedlessDoubles, OfTwoButtonsTheFirstInTheProgramsOrderHasIt) {
++    // DS Select on DS A's default: A is before it.
++    SeedlessTriggers t = seedlessTriggers(kSeedlessVer + seedlessInt("k_11", 96), kAnalogOff);
++    EXPECT_EQ("Bottom", t.linuxRows["btn-a"]);
++    EXPECT_EQ("\xE2\x80\x94", t.linuxRows["btn-select"]);
++    EXPECT_TRUE(bind(t.android, "btn-select")->in.empty());
++}
++
++TEST(ButtonMapSeedlessDoubles, OfTwoDPadKeysTheFirstHasIt) {
++    // DS Down on DS Up's default: Up is before it.
++    SeedlessTriggers t = seedlessTriggers(kSeedlessVer + seedlessInt("k_1", 19), kAnalogOff);
++    const std::vector<Input> up = {Input::key(19), Input::axis(aaxis::kY, -1), Input::axis(aaxis::kHatY, -1)};
++    const std::vector<Input> down = {Input::axis(aaxis::kY, 1), Input::axis(aaxis::kHatY, 1)};
++    EXPECT_EQ(up, bind(t.android, "dpad-up")->in);
++    EXPECT_EQ(down, bind(t.android, "dpad-down")->in);
++}
++
++TEST(ButtonMapSeedlessDoubles, TheRowsKeepTheirOrder) {
++    const SeedlessTriggers t = seedlessTriggers(kSeedlessVer, kAnalogOff);
++    std::vector<std::string> ids;
++    for (const auto& b : t.android.binds) ids.push_back(b.id);
++    EXPECT_EQ((std::vector<std::string>{"dpad-up", "dpad-down", "dpad-left", "dpad-right", "btn-a", "btn-b", "btn-x",
++                                        "btn-y", "btn-l", "btn-r", "btn-start", "btn-select"}), ids);
++}
++
++TEST(ButtonMapSeedlessTriggers, UnboundTheyAreLAndR) {
++    SeedlessTriggers t = seedlessTriggers(kSeedlessVer, kAnalogOn);
++    EXPECT_EQ("L1 / L2", t.linuxRows["btn-l"]);
++    EXPECT_EQ("R1 / R2", t.linuxRows["btn-r"]);
++    EXPECT_EQ(kAndroidL, bind(t.android, "btn-l")->in);
++    EXPECT_EQ(kAndroidR, bind(t.android, "btn-r")->in);
++}
++
++TEST(ButtonMapSeedlessTriggers, OneBoundToADsKeyIsThatKeyAlone) {
++    SeedlessTriggers t = seedlessTriggers(kSeedlessVer + seedlessInt("k_5", 104), kAnalogOn);   // DS B
++    EXPECT_EQ("L2", t.linuxRows["btn-b"]);
++    EXPECT_EQ("L1", t.linuxRows["btn-l"]);
++    EXPECT_EQ("R1 / R2", t.linuxRows["btn-r"]);   // the other trigger is still R
++    EXPECT_EQ(std::vector<Input>{Input::key(104)}, bind(t.android, "btn-b")->in);
++    EXPECT_EQ(kAndroidL, bind(t.android, "btn-l")->in);   // the app: B by the key, L by the axis
++}
++
++TEST(ButtonMapSeedlessTriggers, OneBoundToAFunctionIsNotR) {
++    SeedlessTriggers t = seedlessTriggers(kSeedlessVer + seedlessInt("s_4", 105), kAnalogOn);   // Swap screens
++    EXPECT_EQ("L1 / L2", t.linuxRows["btn-l"]);
++    EXPECT_EQ("R1", t.linuxRows["btn-r"]);
++    EXPECT_EQ(kAndroidR, bind(t.android, "btn-r")->in);
++}
++
++TEST(ButtonMapSeedlessTriggers, BoundToLAndRTheyAreShownOnce) {
++    SeedlessTriggers t = seedlessTriggers(kSeedlessVer + seedlessInt("k_8", 104) + seedlessInt("k_9", 105), kAnalogOn);
++    EXPECT_EQ("L2", t.linuxRows["btn-l"]);
++    EXPECT_EQ("R2", t.linuxRows["btn-r"]);
++    EXPECT_EQ((std::vector<Input>{Input::key(104), Input::axis(aaxis::kLTrigger, 1)}), bind(t.android, "btn-l")->in);
++}
++
++TEST(ButtonMapSeedlessTriggers, CrossedTheyAreEachOthersShoulder) {
++    SeedlessTriggers t = seedlessTriggers(kSeedlessVer + seedlessInt("k_8", 105) + seedlessInt("k_9", 104), kAnalogOn);
++    EXPECT_EQ("R2", t.linuxRows["btn-l"]);
++    EXPECT_EQ("L2", t.linuxRows["btn-r"]);
++}
++
++TEST(ButtonMapSeedlessTriggers, OnlyTheProfileInUseBindsThem) {
++    // Profile 2 is in use: profile 1's binds do not count, profile 2's own do.
++    const std::string other = kSeedlessVer + seedlessInt("_KeyMapId", 1) + seedlessInt("k_5", 104) + seedlessInt("s_4", 105);
++    SeedlessTriggers t = seedlessTriggers(other, kAnalogOn);
++    EXPECT_EQ("L1 / L2", t.linuxRows["btn-l"]);
++    EXPECT_EQ("R1 / R2", t.linuxRows["btn-r"]);
++    t = seedlessTriggers(other + seedlessInt("p1_s_4", 104), kAnalogOn);
++    EXPECT_EQ("L1", t.linuxRows["btn-l"]);
++    EXPECT_EQ("R1 / R2", t.linuxRows["btn-r"]);
++}
++
++TEST(ButtonMapSeedlessTriggers, AnOldFilesDsKeysAreForgottenItsFunctionsAreNot) {
++    SeedlessTriggers t = seedlessTriggers(seedlessInt("_KeyMapVer", 1) + seedlessInt("k_5", 104) + seedlessInt("s_4", 105),
++                                          kAnalogOn);
++    EXPECT_EQ("Right", t.linuxRows["btn-b"]);
++    EXPECT_EQ("L1 / L2", t.linuxRows["btn-l"]);
++    EXPECT_EQ("R1", t.linuxRows["btn-r"]);
++}
++
++TEST(ButtonMapSeedlessTriggers, OffTheyAreOnlyTheirBinds) {
++    SeedlessTriggers t = seedlessTriggers(kSeedlessVer + seedlessInt("k_5", 104), kAnalogOff);
++    EXPECT_EQ("L2", t.linuxRows["btn-b"]);
++    EXPECT_EQ("L1", t.linuxRows["btn-l"]);
++    EXPECT_EQ("R1", t.linuxRows["btn-r"]);
++    EXPECT_EQ(std::vector<Input>{Input::key(102)}, bind(t.android, "btn-l")->in);
++}
++
++TEST(ButtonMapSeedlessTriggers, NoSettingsFileIsOn) {
++    SeedlessTriggers t = seedlessTriggers(kSeedlessVer + seedlessInt("k_5", 104), "");
++    EXPECT_EQ("L2", t.linuxRows["btn-b"]);
++    EXPECT_EQ("L1", t.linuxRows["btn-l"]);
++    EXPECT_EQ("R1 / R2", t.linuxRows["btn-r"]);
 +}
 +
 +// Joey64 (CU-JOEY64-LINUX-3): one reader for both builds. Its files carry Android key codes on Linux too
@@ -40398,10 +40556,10 @@ index 00000000000..0be91629c2a
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoDsLayout_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDsLayout_test.cpp
 new file mode 100644
-index 00000000000..9f66ce64022
+index 00000000000..1a2e78010b5
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDsLayout_test.cpp
-@@ -0,0 +1,2049 @@
+@@ -0,0 +1,2068 @@
 +// DS and 3DS screen profiles (NanoDsLayout.h, dslayout53): the geometry on every screen size
 +// GammaOS runs at, the choice file, each app's settings text, and the launch step's ownership rule.
 +#include "NanoDsLayout.h"
@@ -41950,6 +42108,25 @@ index 00000000000..9f66ce64022
 +    v.p.seedlessVersion = -1;    // no prefs-version: not set up
 +    EXPECT_EQ(run(v.p).ran, Ran::kNotSetUp);
 +    EXPECT_EQ(v.writes, 0);
++}
++
++// _RotationMode is the place's: 0 where the system turns the window (Linux), so the program never turns
++// the picture back out of the user's Screen Orientation. Nano's own 0 stays Nano's, a 1 from before is
++// brought to 0, and a rotation picked in SeedlessDS itself is the user's: nothing is written over it.
++TEST(DsLayoutRun, SeedlessDsRotationIsThePlaces) {
++    World w(kSeedlessPkg);
++    const std::string cfg = w.p.seedlessData + "/shared_prefs/seedless_config.xml";
++    ASSERT_EQ(run(w.p).ran, Ran::kWritten);
++    EXPECT_EQ(w.pref(cfg, "_RotationMode"), "1");
++    w.p.seedlessRotation = 0;
++    ASSERT_EQ(run(w.p).ran, Ran::kWritten);
++    EXPECT_EQ(w.pref(cfg, "_RotationMode"), "0");
++    EXPECT_EQ(run(w.p).ran, Ran::kUnchanged);
++    std::string t = slurp(cfg);
++    prefSet(&t, {{"_RotationMode", "int", "2"}});
++    spit(cfg, t);
++    EXPECT_EQ(run(w.p).ran, Ran::kKept);
++    EXPECT_EQ(w.pref(cfg, "_RotationMode"), "2");
 +}
 +
 +TEST(DsLayoutRun, AzaharWritesTheIniAndTheSwapPreference) {
@@ -46695,12 +46872,12 @@ index 00000000000..f45c6c86d8c
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoKeepRule_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoKeepRule_test.cpp
 new file mode 100644
-index 00000000000..98c791e9d95
+index 00000000000..969939602db
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoKeepRule_test.cpp
-@@ -0,0 +1,87 @@
-+// NanoKeepRule: Keep Running in Background's package list and what is never kept, read by Nano,
-+// thimsy-padd and thimsy-session (CU-GROUP-PARITY-B-1).
+@@ -0,0 +1,129 @@
++// NanoKeepRule: Keep Running in Background's package list, what is never kept, and what a launch means for
++// the parked apps, read by Nano, thimsy-padd and thimsy-session (CU-GROUP-PARITY-B-1, CU-BATCH-NEXT1-1).
 +#include <gtest/gtest.h>
 +
 +#include <map>
@@ -46785,6 +46962,48 @@ index 00000000000..98c791e9d95
 +        EXPECT_FALSE(neverKept(pkg)) << pkg;
 +        EXPECT_FALSE(nanolaunchguard::isEscApp(pkg)) << pkg;
 +    }
++}
++
++namespace {
++
++struct Parked {
++    int n;
++    std::string package;
++    std::string rom;
++    bool closing;
++};
++
++std::string choice(const std::vector<Parked>& parked, const char* pkg, const char* rom, const char* url = "") {
++    const ParkedChoice c = parkedChoice(parked, pkg, rom, url);
++    return std::string(c.use == ParkedUse::Launch ? "launch" : c.use == ParkedUse::Resume ? "resume " : "replace ") +
++           (c.n > 0 ? std::to_string(c.n) : "");
++}
++
++}  // namespace
++
++TEST(NanoKeepRule, TheSameContentComesBackAndOtherContentMakesWay) {
++    const std::vector<Parked> parked = {{3, "a.b", "/x", false}, {5, "emu:cog", "", false}, {6, "a.b", "/y", false}};
++    EXPECT_EQ(choice(parked, "a.b", "/y"), "resume 6");
++    EXPECT_EQ(choice(parked, "a.b", ""), "resume 6");      // Applications: whatever it holds
++    EXPECT_EQ(choice(parked, "a.b", "/x"), "replace 6");   // the newest counts
++    EXPECT_EQ(choice(parked, "emu:cog", ""), "resume 5");
++    EXPECT_EQ(choice(parked, "emu:cog", "", "https://example.org/"), "replace 5");
++    EXPECT_EQ(choice(parked, "c.d", "/x"), "launch");
++    EXPECT_EQ(choice(parked, "", ""), "launch");
++}
++
++// A copy whose ladder runs neither comes back nor is closed again, whoever had it closed; its end is waited
++// for, and an older or newer copy that stays is still the answer.
++TEST(NanoKeepRule, ACopyThatClosesIsWaitedForAndNeverChosen) {
++    const std::vector<Parked> closing = {{3, "a.b", "/x", true}, {4, "c.d", "/x", false}};
++    EXPECT_EQ(choice(closing, "a.b", "/x"), "launch");
++    EXPECT_EQ(choice(closing, "a.b", "/y"), "launch");
++    EXPECT_TRUE(parkedCloses(closing, "a.b"));
++    EXPECT_FALSE(parkedCloses(closing, "c.d"));
++    EXPECT_FALSE(parkedCloses(closing, "e.f"));
++    EXPECT_FALSE(parkedCloses(closing, ""));
++    EXPECT_EQ(choice({{3, "a.b", "/x", true}, {4, "a.b", "/x", false}}, "a.b", "/x"), "resume 4");
++    EXPECT_EQ(choice({{3, "a.b", "/x", false}, {4, "a.b", "/x", true}}, "a.b", "/x"), "resume 3");
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoLaunchDisk_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLaunchDisk_test.cpp
 new file mode 100644
@@ -62080,162 +62299,4 @@ index 00000000000..ffa1d2cb1da
 +    EXPECT_TRUE(esdeDrawsXmbChrome(r));                        // the wizard's keyboard shares its panel
 +    r = EsdeRoute(); r.modalOpen = true; r.discList = true;
 +    EXPECT_FALSE(esdeDrawsXmbChrome(r));                       // the disc picker's own ES-DE list
-+}
-diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoSettingRows_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSettingRows_test.cpp
-new file mode 100644
-index 00000000000..a7cd08dc78a
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSettingRows_test.cpp
-@@ -0,0 +1,86 @@
-+// What a Settings tree row stores, what its toggle does, and the choices a list row offers
-+// (NanoSettingRows.h; DECISIONS.md CU-W40-C8-1 to 3).
-+
-+#include <gtest/gtest.h>
-+
-+#include "NanoSettingRows.h"
-+
-+using namespace android::settingrows;
-+
-+// Use 24-Hour Format stores Android's 24 and 12 and reads 24 as on (PARITY PA-85).
-+TEST(SettingRows, TimeFormatStoresTwentyFourAndTwelve) {
-+    ToggleValues v = toggleValues("time_12_24", "12");
-+    EXPECT_STREQ(v.on, "24");
-+    EXPECT_STREQ(v.off, "12");
-+    EXPECT_TRUE(toggleIsOn("time_12_24", "24"));
-+    EXPECT_FALSE(toggleIsOn("time_12_24", "12"));
-+    EXPECT_FALSE(toggleIsOn("time_12_24", "1"));      // the old toggle's value is not 24-hour
-+    EXPECT_FALSE(toggleIsOn("time_12_24", "null"));   // Android's unset value
-+    EXPECT_EQ(toggleEffect("time_12_24"), ToggleEffect::TimeFormat);
-+}
-+
-+// Every other toggle keeps the values it always wrote.
-+TEST(SettingRows, OtherTogglesKeepOneAndZeroOrTrueAndFalse) {
-+    ToggleValues a = toggleValues("airplane_mode_on", "0");
-+    EXPECT_STREQ(a.on, "1");
-+    EXPECT_STREQ(a.off, "0");
-+    ToggleValues b = toggleValues("persist.gammaos.sec_force_on", "false");
-+    EXPECT_STREQ(b.on, "true");
-+    EXPECT_STREQ(b.off, "false");
-+    EXPECT_TRUE(toggleIsOn("persist.gammaos.sec_force_on", "1"));
-+    EXPECT_TRUE(toggleIsOn("persist.gammaos.sec_force_on", "true"));
-+    EXPECT_FALSE(toggleIsOn("persist.gammaos.sec_force_on", "0"));
-+    EXPECT_FALSE(toggleIsOn("persist.gammaos.sec_force_on", "24"));
-+    EXPECT_EQ(toggleEffect("persist.gammaos.sec_force_on"), ToggleEffect::None);
-+}
-+
-+// The Settings tree's Airplane Mode turns the radios as the Quick Menu's does (PARITY PA-89).
-+TEST(SettingRows, AirplaneModeTurnsTheRadios) {
-+    EXPECT_EQ(toggleEffect("airplane_mode_on"), ToggleEffect::AirplaneMode);
-+}
-+
-+TEST(SettingRows, DisplayModeOffersOnlyWhatThePlatformDoes) {
-+    const std::string all = "docked:Docked,dual:Dual Screen,mirror:Mirror";
-+    EXPECT_EQ(listOptionsShown(kDisplayModeKey, all, ListCaps{}), all);
-+    EXPECT_EQ(listOptionsShown(kDisplayModeKey, all, ListCaps{false, false}), "docked:Docked");
-+    EXPECT_EQ(listOptionsShown(kDisplayModeKey, all, ListCaps{true, false}), "docked:Docked,dual:Dual Screen");
-+    EXPECT_EQ(listOptionsShown(kDisplayModeKey, all, ListCaps{false, true}), "docked:Docked,mirror:Mirror");
-+    // Another row's choices are never filtered, even when they share a value.
-+    EXPECT_EQ(listOptionsShown("persist.gammaos.display.delay.primary_frames", "dual:A,mirror:B", ListCaps{false, false}), "dual:A,mirror:B");
-+}
-+
-+// ORIENT (W40-D4b): Screen Orientation's Auto only where an accelerometer turns the home.
-+TEST(SettingRows, ScreenOrientationOffersAutoOnlyWithAnAccelerometer) {
-+    const std::string all = "auto:Auto,landscape:Landscape,rev_landscape:Landscape (reverse),"
-+                            "portrait:Portrait,rev_portrait:Portrait (reverse)";
-+    EXPECT_EQ(listOptionsShown(kScreenOrientationKey, all, ListCaps{}), all);
-+    ListCaps noAccel;
-+    noAccel.accelerometer = false;
-+    EXPECT_EQ(listOptionsShown(kScreenOrientationKey, all, noAccel),
-+              "landscape:Landscape,rev_landscape:Landscape (reverse),portrait:Portrait,rev_portrait:Portrait (reverse)");
-+    // The accelerometer never touches External Display's choices, and Dual Screen and Mirror never Screen Orientation's.
-+    const std::string modes = "docked:Docked,dual:Dual Screen,mirror:Mirror";
-+    EXPECT_EQ(listOptionsShown(kDisplayModeKey, modes, noAccel), modes);
-+    EXPECT_EQ(listOptionsShown(kScreenOrientationKey, "dual:A,mirror:B", ListCaps{false, false}), "dual:A,mirror:B");
-+}
-+
-+// SYNC54 slice 7: both Airplane Mode rows share the latest-toggle-wins ordering.
-+TEST(SettingRows, OnlyTheLatestAirplaneToggleApplies) {
-+    LatestToggle latest;
-+    const unsigned first = latest.next();
-+    EXPECT_TRUE(latest.current(first));
-+    const unsigned second = latest.next();
-+    EXPECT_FALSE(latest.current(first));   // superseded: applies nothing
-+    EXPECT_TRUE(latest.current(second));
-+}
-+
-+// Stay Awake While Charging stores 7 for on, as the XMB row does, not 1 (AC only) (parity-13).
-+TEST(SettingRows, StayAwakeStoresSeven) {
-+    ToggleValues v = toggleValues("stay_on_while_plugged_in", "0");
-+    EXPECT_STREQ(v.on, "7");
-+    EXPECT_STREQ(v.off, "0");
-+    EXPECT_TRUE(toggleIsOn("stay_on_while_plugged_in", "1"));
-+    EXPECT_TRUE(toggleIsOn("stay_on_while_plugged_in", "7"));
-+    EXPECT_FALSE(toggleIsOn("stay_on_while_plugged_in", "0"));
-+    EXPECT_FALSE(toggleIsOn("stay_on_while_plugged_in", ""));
-+}
-diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoSetupTzLookup_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSetupTzLookup_test.cpp
-new file mode 100644
-index 00000000000..7e6cbb00a16
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSetupTzLookup_test.cpp
-@@ -0,0 +1,60 @@
-+/*
-+ * Copyright (C) 2026 The Thimsy OS Project
-+ *
-+ * Licensed under the Apache License, Version 2.0 (the "License");
-+ * you may not use this file except in compliance with the License.
-+ * You may obtain a copy of the License at
-+ *
-+ *      http://www.apache.org/licenses/LICENSE-2.0
-+ *
-+ * Unless required by applicable law or agreed to in writing, software
-+ * distributed under the License is distributed on an "AS IS" BASIS,
-+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-+ * See the License for the specific language governing permissions and
-+ * limitations under the License.
-+ */
-+
-+// NanoSetupTzLookup.h's rules (W40-D9a): the setup wizard's time zone lookup, the same on both builds.
-+#include <gtest/gtest.h>
-+
-+#include "NanoSetupTzLookup.h"
-+
-+using namespace android::tzlookup;
-+
-+TEST(SetupTzLookup, TheRequestIsTheOldCurlWords) {
-+    // curl -s --max-time 6 URL: no redirects, no User-Agent of its own.
-+    const auto r = request(kPrimaryUrl);
-+    EXPECT_EQ(r.url, "https://ipapi.co/timezone/");
-+    EXPECT_EQ(r.timeoutSec, 6);
-+    EXPECT_FALSE(r.followRedirects);
-+    EXPECT_TRUE(r.userAgent.empty());
-+    EXPECT_TRUE(r.headers.empty());
-+    EXPECT_FALSE(r.headOnly);
-+    EXPECT_TRUE(nanoseam::http::requestAllowed(r));
-+    EXPECT_STREQ(kFallbackUrl, "http://ip-api.com/line/?fields=timezone");
-+    EXPECT_TRUE(nanoseam::http::requestAllowed(request(kFallbackUrl)));
-+}
-+
-+TEST(SetupTzLookup, AnAnswerIsAZoneOnItsFirstLine) {
-+    EXPECT_EQ(zoneFrom("America/Los_Angeles\n"), "America/Los_Angeles");
-+    EXPECT_EQ(zoneFrom("Europe/Berlin"), "Europe/Berlin");
-+    EXPECT_EQ(zoneFrom("America/Argentina/Buenos_Aires \r\n"), "America/Argentina/Buenos_Aires");
-+    EXPECT_EQ(zoneFrom("Etc/GMT+5\nsecond line"), "Etc/GMT+5");
-+    EXPECT_EQ(zoneFrom("America/Port-au-Prince\n"), "America/Port-au-Prince");
-+}
-+
-+TEST(SetupTzLookup, AnythingElseIsNoAnswer) {
-+    EXPECT_EQ(zoneFrom(""), "");
-+    EXPECT_EQ(zoneFrom("UTC\n"), "");                         // no "/"
-+    EXPECT_EQ(zoneFrom("<html><body>Too many requests"), "");  // an error page
-+    EXPECT_EQ(zoneFrom("RateLimited / try later\n"), "");      // a space inside
-+    EXPECT_EQ(zoneFrom("Europe/Berlin;reboot\n"), "");
-+    EXPECT_EQ(zoneFrom("\nEurope/Berlin\n"), "");               // only the first line counts
-+    EXPECT_EQ(zoneFrom(std::string(49, 'a') + "/b"), "");       // too long
-+    EXPECT_EQ(zoneFrom("a/" + std::string(200, 'b')), "");      // cut at 127, still too long
-+}
-+
-+TEST(SetupTzLookup, TheCapLeavesRoomForALine) {
-+    EXPECT_GE(kCapBytes, 128);
-+    EXPECT_EQ(kMaxIdLength, 48u);
 +}

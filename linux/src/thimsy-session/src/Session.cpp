@@ -209,15 +209,19 @@ class Session : public Services {
         pc.nanoRunsAsNano = kNanoRunsAsNano;
         vols_ = VolumeManager(pc);
         // The stage's ladder when a module takes the close (the Launch module, STAGE-2), else the
-        // game's group signalled here. Returns how long the shutdown waits for the game.
+        // game's group signalled here (pgid 0: none in front). Returns how long the shutdown waits, 0
+        // with nothing to wait for.
         closeGame_ = [this](int pgid) -> Ms {
             const Ms wait = modules_.closeGame(/*now=*/false);
             if (wait > 0) {
                 // The stage's close: the shutdown also waits for the launch's end (parity-07), when
                 // the Launch module has read the stage's `closed` report and recorded Quick Resume.
-                closeWaitsForLaunch_ = true;
+                // With only apps parked behind the home closing there is no launch to end: tick() asks
+                // the modules about those (stillClosing).
+                closeWaitsForLaunch_ = sup_.launchActive();
                 return wait;
             }
+            if (pgid <= 0) return 0;
             runSup(sup_.quitGame(monoNow(), pgid));
             return kGameCloseWaitMs;
         };
@@ -296,6 +300,7 @@ class Session : public Services {
     void onKeyActions(const std::vector<KeyAction>& acts);
     void handleUevent(const Uevent& ev);
     void drainUevents();   // every uevent waiting now, handled (reap's deferred-done key)
+    void drainStore();     // every property change waiting now, handled (reap's Nano, asking before it exits)
     void handleBlock(const std::string& name, const Uevent* ev);
     void onPropChanged(const std::string& key);
     void handleRequest(const Request& r, bool wantsAnswer);
@@ -418,7 +423,8 @@ class Session : public Services {
     bool closeWaitsForLaunch_ = false;
     // The "close game" hook point of the shutdown (OA-17): the stage's ladder through the modules
     // (STAGE-2, W40-D1); with no stage, the game's process group gets SIGCONT and SIGTERM, and
-    // SIGKILL 3 s later. Returns how long the shutdown waits for the game.
+    // SIGKILL 3 s later. Asked at the home too (pgid 0), for the apps parked behind it. Returns how long
+    // the shutdown waits, 0 with nothing to close.
     std::function<Ms(int pgid)> closeGame_;
     // Function + Volume (C-9b): the brightness step (device.json power.brightness_steps).
     int brightnessStep_ = kAndroidBrightnessStep;
@@ -1844,8 +1850,9 @@ std::string Session::setBrightness(int percent) {
 // Every power-off and reboot the session runs (OA-17, CU-SESSION-POWER): the shutdown flag first,
 // then the game closed through the "close game" hook point (closeGame_: the stage's ladder, waited
 // for at most the launch's close_grace_ms and 4 s, STAGE-2; with no stage, the game's group, at most
-// kGameCloseWaitMs), then sync and BusyBox poweroff or reboot (init then runs rcK). Nothing is started
-// again from the first step on.
+// kGameCloseWaitMs), with every app parked behind the home closed by its own ladder beside it (Keep
+// Running; at the home too, where no game is in front), then sync and BusyBox poweroff or reboot (init
+// then runs rcK). Nothing is started again from the first step on.
 void Session::power(Verb v, const std::string& why) {
     const char* what = v == Verb::Reboot ? "reboot" : "poweroff";
     if (sup_.shuttingDown()) return;
@@ -1854,9 +1861,9 @@ void Session::power(Verb v, const std::string& why) {
     kmsg(std::string(what) + " requested" + (why == "requested" ? std::string() : " (" + why + ")"));
     shutdownVerb_ = v;
     const int pg = gamePgid();
-    if (pg > 0 && closeGame_) {
-        log("closing the game (group " + std::to_string(pg) + ") before the " + what);
-        const Ms wait = closeGame_(pg);
+    if (pg > 0) log("closing the game (group " + std::to_string(pg) + ") before the " + what);
+    const Ms wait = closeGame_ ? closeGame_(pg) : 0;
+    if (wait > 0) {
         const Ms now = monoNow();
         shutdownWaiting_ = true;
         shutdownWaitUntil_ = now + wait;
@@ -2220,11 +2227,43 @@ void Session::drainUevents() {
     for (const Uevent& ev : list) handleUevent(ev);
 }
 
+void Session::drainStore() {
+    alignas(struct inotify_event) char buf[4096];
+    std::set<std::string> keys;
+    bool persist = false;   // the persist file was replaced (watched for modules only)
+    bool inputList = false;   // padd's list of its devices was
+    ssize_t len;
+    while ((len = read(inofd_, buf, sizeof buf)) > 0) {
+        for (char* p = buf; p < buf + len;) {
+            struct inotify_event* e = reinterpret_cast<struct inotify_event*>(p);
+            if (persistWd_ >= 0 && e->wd == persistWd_) {
+                if (e->len && baseName(kPersistFile) == e->name) persist = true;
+            } else if (inputWd_ >= 0 && e->wd == inputWd_) {
+                if (e->len && std::string(thimsy::padd::kInputDevicesFile) == e->name) inputList = true;
+            } else if (e->len && e->name[0] != '.') {
+                keys.insert(e->name);
+            }
+            p += sizeof(struct inotify_event) + e->len;
+        }
+    }
+    for (const std::string& k : keys) onPropChanged(k);
+    if (persist) modules_.persistChanged();
+    if (inputList) updateInputNodes(false);
+}
+
 void Session::reap() {
     for (;;) {
+        siginfo_t si;
+        memset(&si, 0, sizeof si);
+        if (waitid(P_ALL, 0, &si, WEXITED | WNOHANG | WNOWAIT) != 0 || si.si_pid <= 0) return;
+        // Nano asks for a launch and exits at once. This pass may have been called for another child, before
+        // the loop heard of the request (a drive's check ended, and its mount ran while the player picked a
+        // game): the exit alone would start Nano again at the next tick, and the launch would wait for a Nano
+        // that stays. What Nano wrote before it exited is read first.
+        if (si.si_pid == sup_.nanoPid()) drainStore();
         int st = 0;
-        pid_t pid = waitpid(-1, &st, WNOHANG);
-        if (pid <= 0) return;
+        const pid_t pid = waitpid(si.si_pid, &st, WNOHANG);
+        if (pid <= 0) continue;   // collected meanwhile
         auto it = children_.find(pid);
         if (it == children_.end()) continue;
         Child c = it->second;
@@ -2332,7 +2371,7 @@ void Session::tick() {
     runPowerWatch(now);
     runSup(sup_.onTick(now));
     if (shutdownWaiting_ && now >= shutdownPollAt_) {
-        if (gamePgid() <= 0 && !closeWaitsForLaunch_) {
+        if (gamePgid() <= 0 && !closeWaitsForLaunch_ && !modules_.stillClosing()) {
             log("the game has ended: going on with the shutdown");
             finishShutdown();
         } else if (now >= shutdownWaitUntil_) {
@@ -2385,30 +2424,7 @@ int Session::loop() {
             int fd = static_cast<int>(evs[i].data.u64 & 0xffffffffu);
             switch (t) {
                 case kTagSignal: onSignal(); break;
-                case kTagInotify: {
-                    alignas(struct inotify_event) char buf[4096];
-                    std::set<std::string> keys;
-                    bool persist = false;   // the persist file was replaced (watched for modules only)
-                    bool inputList = false;   // padd's list of its devices was
-                    ssize_t len;
-                    while ((len = read(inofd_, buf, sizeof buf)) > 0) {
-                        for (char* p = buf; p < buf + len;) {
-                            struct inotify_event* e = reinterpret_cast<struct inotify_event*>(p);
-                            if (persistWd_ >= 0 && e->wd == persistWd_) {
-                                if (e->len && baseName(kPersistFile) == e->name) persist = true;
-                            } else if (inputWd_ >= 0 && e->wd == inputWd_) {
-                                if (e->len && std::string(thimsy::padd::kInputDevicesFile) == e->name) inputList = true;
-                            } else if (e->len && e->name[0] != '.') {
-                                keys.insert(e->name);
-                            }
-                            p += sizeof(struct inotify_event) + e->len;
-                        }
-                    }
-                    for (const std::string& k : keys) onPropChanged(k);
-                    if (persist) modules_.persistChanged();
-                    if (inputList) updateInputNodes(false);
-                    break;
-                }
+                case kTagInotify: drainStore(); break;
                 case kTagUevent:
                     drainUevents();
                     break;

@@ -1,3 +1,161 @@
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoSettingRows_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSettingRows_test.cpp
+new file mode 100644
+index 00000000000..a7cd08dc78a
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSettingRows_test.cpp
+@@ -0,0 +1,86 @@
++// What a Settings tree row stores, what its toggle does, and the choices a list row offers
++// (NanoSettingRows.h; DECISIONS.md CU-W40-C8-1 to 3).
++
++#include <gtest/gtest.h>
++
++#include "NanoSettingRows.h"
++
++using namespace android::settingrows;
++
++// Use 24-Hour Format stores Android's 24 and 12 and reads 24 as on (PARITY PA-85).
++TEST(SettingRows, TimeFormatStoresTwentyFourAndTwelve) {
++    ToggleValues v = toggleValues("time_12_24", "12");
++    EXPECT_STREQ(v.on, "24");
++    EXPECT_STREQ(v.off, "12");
++    EXPECT_TRUE(toggleIsOn("time_12_24", "24"));
++    EXPECT_FALSE(toggleIsOn("time_12_24", "12"));
++    EXPECT_FALSE(toggleIsOn("time_12_24", "1"));      // the old toggle's value is not 24-hour
++    EXPECT_FALSE(toggleIsOn("time_12_24", "null"));   // Android's unset value
++    EXPECT_EQ(toggleEffect("time_12_24"), ToggleEffect::TimeFormat);
++}
++
++// Every other toggle keeps the values it always wrote.
++TEST(SettingRows, OtherTogglesKeepOneAndZeroOrTrueAndFalse) {
++    ToggleValues a = toggleValues("airplane_mode_on", "0");
++    EXPECT_STREQ(a.on, "1");
++    EXPECT_STREQ(a.off, "0");
++    ToggleValues b = toggleValues("persist.gammaos.sec_force_on", "false");
++    EXPECT_STREQ(b.on, "true");
++    EXPECT_STREQ(b.off, "false");
++    EXPECT_TRUE(toggleIsOn("persist.gammaos.sec_force_on", "1"));
++    EXPECT_TRUE(toggleIsOn("persist.gammaos.sec_force_on", "true"));
++    EXPECT_FALSE(toggleIsOn("persist.gammaos.sec_force_on", "0"));
++    EXPECT_FALSE(toggleIsOn("persist.gammaos.sec_force_on", "24"));
++    EXPECT_EQ(toggleEffect("persist.gammaos.sec_force_on"), ToggleEffect::None);
++}
++
++// The Settings tree's Airplane Mode turns the radios as the Quick Menu's does (PARITY PA-89).
++TEST(SettingRows, AirplaneModeTurnsTheRadios) {
++    EXPECT_EQ(toggleEffect("airplane_mode_on"), ToggleEffect::AirplaneMode);
++}
++
++TEST(SettingRows, DisplayModeOffersOnlyWhatThePlatformDoes) {
++    const std::string all = "docked:Docked,dual:Dual Screen,mirror:Mirror";
++    EXPECT_EQ(listOptionsShown(kDisplayModeKey, all, ListCaps{}), all);
++    EXPECT_EQ(listOptionsShown(kDisplayModeKey, all, ListCaps{false, false}), "docked:Docked");
++    EXPECT_EQ(listOptionsShown(kDisplayModeKey, all, ListCaps{true, false}), "docked:Docked,dual:Dual Screen");
++    EXPECT_EQ(listOptionsShown(kDisplayModeKey, all, ListCaps{false, true}), "docked:Docked,mirror:Mirror");
++    // Another row's choices are never filtered, even when they share a value.
++    EXPECT_EQ(listOptionsShown("persist.gammaos.display.delay.primary_frames", "dual:A,mirror:B", ListCaps{false, false}), "dual:A,mirror:B");
++}
++
++// ORIENT (W40-D4b): Screen Orientation's Auto only where an accelerometer turns the home.
++TEST(SettingRows, ScreenOrientationOffersAutoOnlyWithAnAccelerometer) {
++    const std::string all = "auto:Auto,landscape:Landscape,rev_landscape:Landscape (reverse),"
++                            "portrait:Portrait,rev_portrait:Portrait (reverse)";
++    EXPECT_EQ(listOptionsShown(kScreenOrientationKey, all, ListCaps{}), all);
++    ListCaps noAccel;
++    noAccel.accelerometer = false;
++    EXPECT_EQ(listOptionsShown(kScreenOrientationKey, all, noAccel),
++              "landscape:Landscape,rev_landscape:Landscape (reverse),portrait:Portrait,rev_portrait:Portrait (reverse)");
++    // The accelerometer never touches External Display's choices, and Dual Screen and Mirror never Screen Orientation's.
++    const std::string modes = "docked:Docked,dual:Dual Screen,mirror:Mirror";
++    EXPECT_EQ(listOptionsShown(kDisplayModeKey, modes, noAccel), modes);
++    EXPECT_EQ(listOptionsShown(kScreenOrientationKey, "dual:A,mirror:B", ListCaps{false, false}), "dual:A,mirror:B");
++}
++
++// SYNC54 slice 7: both Airplane Mode rows share the latest-toggle-wins ordering.
++TEST(SettingRows, OnlyTheLatestAirplaneToggleApplies) {
++    LatestToggle latest;
++    const unsigned first = latest.next();
++    EXPECT_TRUE(latest.current(first));
++    const unsigned second = latest.next();
++    EXPECT_FALSE(latest.current(first));   // superseded: applies nothing
++    EXPECT_TRUE(latest.current(second));
++}
++
++// Stay Awake While Charging stores 7 for on, as the XMB row does, not 1 (AC only) (parity-13).
++TEST(SettingRows, StayAwakeStoresSeven) {
++    ToggleValues v = toggleValues("stay_on_while_plugged_in", "0");
++    EXPECT_STREQ(v.on, "7");
++    EXPECT_STREQ(v.off, "0");
++    EXPECT_TRUE(toggleIsOn("stay_on_while_plugged_in", "1"));
++    EXPECT_TRUE(toggleIsOn("stay_on_while_plugged_in", "7"));
++    EXPECT_FALSE(toggleIsOn("stay_on_while_plugged_in", "0"));
++    EXPECT_FALSE(toggleIsOn("stay_on_while_plugged_in", ""));
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoSetupTzLookup_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSetupTzLookup_test.cpp
+new file mode 100644
+index 00000000000..7e6cbb00a16
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSetupTzLookup_test.cpp
+@@ -0,0 +1,60 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// NanoSetupTzLookup.h's rules (W40-D9a): the setup wizard's time zone lookup, the same on both builds.
++#include <gtest/gtest.h>
++
++#include "NanoSetupTzLookup.h"
++
++using namespace android::tzlookup;
++
++TEST(SetupTzLookup, TheRequestIsTheOldCurlWords) {
++    // curl -s --max-time 6 URL: no redirects, no User-Agent of its own.
++    const auto r = request(kPrimaryUrl);
++    EXPECT_EQ(r.url, "https://ipapi.co/timezone/");
++    EXPECT_EQ(r.timeoutSec, 6);
++    EXPECT_FALSE(r.followRedirects);
++    EXPECT_TRUE(r.userAgent.empty());
++    EXPECT_TRUE(r.headers.empty());
++    EXPECT_FALSE(r.headOnly);
++    EXPECT_TRUE(nanoseam::http::requestAllowed(r));
++    EXPECT_STREQ(kFallbackUrl, "http://ip-api.com/line/?fields=timezone");
++    EXPECT_TRUE(nanoseam::http::requestAllowed(request(kFallbackUrl)));
++}
++
++TEST(SetupTzLookup, AnAnswerIsAZoneOnItsFirstLine) {
++    EXPECT_EQ(zoneFrom("America/Los_Angeles\n"), "America/Los_Angeles");
++    EXPECT_EQ(zoneFrom("Europe/Berlin"), "Europe/Berlin");
++    EXPECT_EQ(zoneFrom("America/Argentina/Buenos_Aires \r\n"), "America/Argentina/Buenos_Aires");
++    EXPECT_EQ(zoneFrom("Etc/GMT+5\nsecond line"), "Etc/GMT+5");
++    EXPECT_EQ(zoneFrom("America/Port-au-Prince\n"), "America/Port-au-Prince");
++}
++
++TEST(SetupTzLookup, AnythingElseIsNoAnswer) {
++    EXPECT_EQ(zoneFrom(""), "");
++    EXPECT_EQ(zoneFrom("UTC\n"), "");                         // no "/"
++    EXPECT_EQ(zoneFrom("<html><body>Too many requests"), "");  // an error page
++    EXPECT_EQ(zoneFrom("RateLimited / try later\n"), "");      // a space inside
++    EXPECT_EQ(zoneFrom("Europe/Berlin;reboot\n"), "");
++    EXPECT_EQ(zoneFrom("\nEurope/Berlin\n"), "");               // only the first line counts
++    EXPECT_EQ(zoneFrom(std::string(49, 'a') + "/b"), "");       // too long
++    EXPECT_EQ(zoneFrom("a/" + std::string(200, 'b')), "");      // cut at 127, still too long
++}
++
++TEST(SetupTzLookup, TheCapLeavesRoomForALine) {
++    EXPECT_GE(kCapBytes, 128);
++    EXPECT_EQ(kMaxIdLength, 48u);
++}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoSharedFiles_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSharedFiles_test.cpp
 new file mode 100644
 index 00000000000..7abc8393623
