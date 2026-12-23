@@ -323,16 +323,35 @@ fn glob_matches(pattern: &[u8], s: &[u8]) -> bool {
     }
 }
 
-/// The udev rules giving the logged-in user access to the device's USB
-/// IDs (one line per ID).
-pub fn udev_rules(d: &Device) -> String {
-    let mut out =
-        String::from("# Written by Thimsy Installer: lets the logged-in user flash the device.\n");
-    for u in &d.identify.usb {
-        out.push_str(&format!(
-            "SUBSYSTEM==\"usb\", ATTR{{idVendor}}==\"{:04x}\", ATTR{{idProduct}}==\"{:04x}\", TAG+=\"uaccess\"\n",
-            u.vid, u.pid
-        ));
+/// The first line of the rule file.
+const UDEV_RULES_HEADER: &str =
+    "# Written by Thimsy Installer: lets the logged-in user flash the device.";
+
+/// The rule file's new text: the rules giving the logged-in user access to
+/// the device's USB IDs (one line per ID), after what else is in the file
+/// now (`before`): another device's rules, or an administrator's.
+pub fn udev_rules(d: &Device, before: &str) -> String {
+    let ours: Vec<String> = d
+        .identify
+        .usb
+        .iter()
+        .map(|u| {
+            format!(
+                "SUBSYSTEM==\"usb\", ATTR{{idVendor}}==\"{:04x}\", ATTR{{idProduct}}==\"{:04x}\", TAG+=\"uaccess\"",
+                u.vid, u.pid
+            )
+        })
+        .collect();
+    let mut out = format!("{UDEV_RULES_HEADER}\n");
+    for line in before.lines() {
+        if line != UDEV_RULES_HEADER && !ours.iter().any(|o| o == line) {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    for line in ours {
+        out.push_str(&line);
+        out.push('\n');
     }
     out
 }
@@ -922,23 +941,83 @@ fn first_existing(candidates: &[&str]) -> Option<PathBuf> {
     candidates.iter().map(PathBuf::from).find(|p| p.is_file())
 }
 
-/// The fixed shell script `pkexec` runs as root: writes the rules (`$1`)
-/// to [`UDEV_RULE_FILE`] and reloads udev with `$2` (udevadm's absolute
-/// path). The rules and path are arguments, never part of the script.
-pub const UDEV_INSTALL_SCRIPT: &str = "set -e; f=/etc/udev/rules.d/70-thimsy-installer.rules; umask 022; mkdir -p /etc/udev/rules.d; printf '%s' \"$1\" > \"$f.tmp\"; mv -f \"$f.tmp\" \"$f\"; \"$2\" control --reload-rules; \"$2\" trigger";
+/// The fixed shell script that runs as root: writes the rules (`$1`) to
+/// [`UDEV_RULE_FILE`], has udev read them with `$2` (udevadm's absolute
+/// path) and apply them to the USB devices already connected. The rules and
+/// path are arguments, never part of the script. It exits with
+/// [`NOT_WRITTEN`] or [`NOT_RELOADED`] when one of the first two failed.
+pub const UDEV_INSTALL_SCRIPT: &str = r#"f=/etc/udev/rules.d/70-thimsy-installer.rules
+t="$f.$$"
+umask 022
+if ! { mkdir -p "${f%/*}" && printf '%s' "$1" > "$t" && mv -f "$t" "$f"; }; then
+  rm -f "$t"
+  exit 10
+fi
+"$2" control --reload-rules || exit 11
+"$2" trigger --subsystem-match=usb
+"$2" settle --timeout=5
+exit 0
+"#;
 
-/// Linux: writes the udev rule through `pkexec` (one password prompt),
-/// then checks it took effect.
-fn linux_install(d: &Device, rep: &Reporter) -> Result<()> {
-    if linux_status(d).status == "ok" {
-        rep.info("USB access is already set up");
-        return Ok(());
+const NOT_WRITTEN: i32 = 10;
+const NOT_RELOADED: i32 = 11;
+
+/// What the run of [`UDEV_INSTALL_SCRIPT`] came to: its exit code (or
+/// pkexec's own) and what was said on stderr.
+fn udev_outcome(code: Option<i32>, stderr: &str) -> Result<(), EngineError> {
+    let lines: Vec<&str> = stderr
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    let said: String = lines.join("; ").chars().take(300).collect();
+    let message = match code {
+        Some(0) => return Ok(()),
+        // pkexec: the dialog was closed.
+        Some(126) => {
+            "setting up USB access was cancelled (the password prompt was declined)".to_string()
+        }
+        // pkexec: a wrong password, a user who may not, or nothing running
+        // that could ask.
+        Some(127) => format!("Linux didn't allow setting up USB access ({said})"),
+        Some(NOT_WRITTEN) => format!("{UDEV_RULE_FILE} couldn't be written ({said})"),
+        Some(NOT_RELOADED) => {
+            format!("{UDEV_RULE_FILE} was written, but udev didn't read it ({said})")
+        }
+        c => format!("setting up USB access failed (exit code {c:?}; {said})"),
+    };
+    let e = EngineError::new(Code::ToolFailed, message);
+    if code == Some(127) && said.contains("authentication agent") {
+        return Err(e.hint("Install polkit (pkexec), or add a udev rule for the device's download mode yourself, then try again."));
+    }
+    Err(match code {
+        Some(126) | Some(127) => e.hint("Enter your password when asked, then try again."),
+        Some(NOT_RELOADED) => e.hint("Restart the computer, then try again."),
+        _ => e.hint("Add a udev rule for the device's download mode yourself, then try again."),
+    })
+}
+
+/// A shell that runs as root: through `pkexec` (one password prompt)
+/// unless the engine is root itself.
+fn root_shell() -> Result<std::process::Command> {
+    if is_root() {
+        return Ok(std::process::Command::new("/bin/sh"));
     }
     let pkexec = first_existing(&["/usr/bin/pkexec", "/bin/pkexec", "/usr/local/bin/pkexec"])
         .ok_or_else(|| {
             EngineError::new(Code::ToolMissing, "pkexec isn't installed, so USB access can't be set up from the installer")
                 .hint("Install polkit (pkexec), or add a udev rule for the device's download mode yourself, then try again.")
         })?;
+    let mut run = std::process::Command::new(pkexec);
+    run.arg("/bin/sh");
+    Ok(run)
+}
+
+/// Linux: writes the udev rule through `pkexec` (one password prompt; as
+/// root, without it), then checks it took effect. Runs even when a rule
+/// seems to be there: it was asked for, and is the way to repair one that
+/// doesn't work.
+fn linux_install(d: &Device, rep: &Reporter) -> Result<()> {
     let udevadm = first_existing(&[
         "/usr/bin/udevadm",
         "/bin/udevadm",
@@ -947,48 +1026,35 @@ fn linux_install(d: &Device, rep: &Reporter) -> Result<()> {
     ])
     .ok_or_else(|| {
         EngineError::new(Code::ToolMissing, "udevadm isn't installed")
-            .hint("Install polkit (pkexec), or add a udev rule for the device's download mode yourself, then try again.")
+            .hint("Add a udev rule for the device's download mode yourself, then try again.")
     })?;
-    rep.info(format!(
-        "Writing {UDEV_RULE_FILE} for {}; Linux asks for your password",
-        ids(d)
-    ));
-    let status = std::process::Command::new(&pkexec)
-        .arg("/bin/sh")
+    let mut shell = root_shell()?;
+    let asks = if is_root() {
+        ""
+    } else {
+        "; Linux asks for your password"
+    };
+    rep.info(format!("Writing {UDEV_RULE_FILE} for {}{asks}", ids(d)));
+    let before = std::fs::read_to_string(UDEV_RULE_FILE).unwrap_or_default();
+    let ran = shell
         .arg("-c")
         .arg(UDEV_INSTALL_SCRIPT)
         .arg("sh")
-        .arg(udev_rules(d))
+        .arg(udev_rules(d, &before))
         .arg(&udevadm)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()?;
-    match status.code() {
-        Some(0) => {}
-        Some(126) | Some(127) => {
-            return Err(EngineError::new(
-                Code::ToolFailed,
-                "setting up USB access was cancelled (the password prompt was declined)",
-            )
-            .hint("Enter your password when asked, then try again.")
-            .into())
-        }
-        c => {
-            return Err(EngineError::new(
-                Code::ToolFailed,
-                format!("setting up USB access failed (pkexec exit {c:?})"),
-            )
-            .hint("Install polkit (pkexec), or add a udev rule for the device's download mode yourself, then try again.")
-            .into())
-        }
-    }
+        .output()?;
+    udev_outcome(ran.status.code(), &String::from_utf8_lossy(&ran.stderr))?;
     if linux_status(d).status != "ok" {
         return Err(EngineError::new(
             Code::ToolFailed,
-            format!("{UDEV_RULE_FILE} was written, but udev still has no rule for {}", ids(d)),
+            format!(
+                "{UDEV_RULE_FILE} was written, but this user still can't open {}",
+                ids(d)
+            ),
         )
-        .hint("Install polkit (pkexec), or add a udev rule for the device's download mode yourself, then try again.")
+        .hint("Add a udev rule for the device's download mode yourself, then try again.")
         .into());
     }
     Ok(())
@@ -1323,7 +1389,7 @@ pub(crate) mod tests {
     fn linux_udev_rules_are_fixed_text_and_cover_the_device() {
         let cat = crate::catalog::Catalog::bundled().unwrap();
         let d = cat.device("anbernic-rg-cube").unwrap();
-        let rules = udev_rules(d);
+        let rules = udev_rules(d, "");
         assert!(rules.contains(
             "SUBSYSTEM==\"usb\", ATTR{idVendor}==\"1782\", ATTR{idProduct}==\"4d00\", TAG+=\"uaccess\"\n"
         ));
@@ -1331,9 +1397,20 @@ pub(crate) mod tests {
             rules.lines().filter(|l| !l.starts_with('#')).count(),
             d.identify.usb.len()
         );
+        // Set up again: the same file. Another device's rule, and what an
+        // administrator added, stay.
+        assert_eq!(udev_rules(d, &rules), rules);
+        let mut other = d.clone();
+        other.identify.usb[0].pid = 0x4d01;
+        let both = udev_rules(&other, &format!("{rules}# mine\n"));
+        assert_eq!(both.lines().count(), 4, "{both}");
+        for line in rules.lines().chain(["# mine"]) {
+            assert!(both.lines().any(|l| l == line), "{line}: {both}");
+        }
+        assert!(both.contains("\"4d01\""));
         // The script pkexec runs takes the rules and udevadm as arguments.
         assert!(!UDEV_INSTALL_SCRIPT.contains("1782"));
-        assert!(UDEV_INSTALL_SCRIPT.contains("printf '%s' \"$1\""));
+        assert!(UDEV_INSTALL_SCRIPT.starts_with(&format!("f={UDEV_RULE_FILE}\n")));
         let dir = tempfile::tempdir().unwrap();
         let dirs = vec![dir.path().to_path_buf(), dir.path().join("missing")];
         let cover = |dirs: &[PathBuf]| rules_cover(dirs, d, &access(&[]));
@@ -1433,11 +1510,66 @@ pub(crate) mod tests {
         let dirs = [etc.path().to_path_buf(), lib.path().to_path_buf()];
         // A byte that isn't UTF-8 (in a comment) doesn't lose the file.
         let mut rules = b"# caf\xe9\n".to_vec();
-        rules.extend_from_slice(udev_rules(d).as_bytes());
+        rules.extend_from_slice(udev_rules(d, "").as_bytes());
         std::fs::write(lib.path().join("51-android.rules"), rules).unwrap();
         assert!(rules_cover(&dirs, d, &access(&[])));
         std::fs::write(etc.path().join("51-android.rules"), "").unwrap();
         assert!(!rules_cover(&dirs, d, &access(&[])));
+    }
+
+    /// The script itself, on a folder of the test's, with `echo` (or
+    /// `false`) as udevadm.
+    #[cfg(unix)]
+    #[test]
+    fn the_udev_script_writes_the_rules_and_says_what_failed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let folder = tmp.path().join("udev/rules.d");
+        let file = folder.join(RULE_NAME);
+        let run = |file: &Path, rules: &str, udevadm: &str| {
+            let script = UDEV_INSTALL_SCRIPT.replace(UDEV_RULE_FILE, file.to_str().unwrap());
+            let out = std::process::Command::new("/bin/sh")
+                .args(["-c", &script, "sh", rules, udevadm])
+                .output()
+                .unwrap();
+            let said = String::from_utf8(out.stdout).unwrap();
+            (out.status.code(), said)
+        };
+        let rules = "# 100% \"$HOME\" `id`\nx\n";
+        let (code, asked) = run(&file, rules, "echo");
+        assert_eq!(code, Some(0));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), rules);
+        let asked: Vec<&str> = asked.lines().collect();
+        assert_eq!(asked[0], "control --reload-rules");
+        assert_eq!(asked[1], "trigger --subsystem-match=usb");
+        // The old file is replaced whole, and nothing is left beside it.
+        assert_eq!(run(&file, "y\n", "false").0, Some(NOT_RELOADED));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "y\n");
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
+        // A folder that can't be made: udev isn't asked.
+        let blocked = file.join("rules.d").join(RULE_NAME);
+        let (code, asked) = run(&blocked, rules, "echo");
+        assert_eq!((code, asked.as_str()), (Some(NOT_WRITTEN), ""));
+    }
+
+    #[test]
+    fn a_failed_udev_setup_says_what_to_do() {
+        let of = |code: i32, said: &str| {
+            let e = udev_outcome(Some(code), said).unwrap_err();
+            (e.message, e.hint.unwrap())
+        };
+        udev_outcome(Some(0), "a warning").unwrap();
+        assert!(of(126, "").0.contains("cancelled"));
+        // As pkexec says it.
+        let said = "Error executing command as another user: Not authorized\n\nReported.\n";
+        let (message, hint) = of(127, said);
+        assert!(message.contains("Not authorized; Reported."), "{message}");
+        assert!(hint.starts_with("Enter your password"), "{hint}");
+        let said = "Error executing command as another user: No authentication agent found.";
+        assert!(of(127, said).1.starts_with("Install polkit"));
+        let (message, hint) = of(NOT_WRITTEN, "sh: cannot create: Read-only file system");
+        assert!(message.contains("Read-only file system"), "{message}");
+        assert!(hint.starts_with("Add a udev rule"), "{hint}");
+        assert!(of(NOT_RELOADED, "").1.starts_with("Restart the computer"));
     }
 
     #[test]

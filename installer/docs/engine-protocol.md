@@ -622,8 +622,9 @@ on-device confirmation). For `guided` devices it returns
   connected device the user can't open is `missing` whatever the rules
   say, and so is a rule whose conditions the engine doesn't know.
   `--install` writes `/etc/udev/rules.d/70-thimsy-installer.rules`
-  (`TAG+="uaccess"` for each ID) and reloads udev through `pkexec` (one
-  password prompt). `flash` only warns (in a `log`) when it's missing.
+  (`TAG+="uaccess"` for each ID; other lines in the file stay) and reloads
+  udev through `pkexec` (one password prompt; as root, none), also when a
+  rule seems to be there. `flash` only warns (in a `log`) when it's missing.
 - macOS and other hosts, and a device the catalog has no such USB ID for
   (Windows: a download-mode ID; Linux: any): `not_required`, and `--install`
   does nothing.
