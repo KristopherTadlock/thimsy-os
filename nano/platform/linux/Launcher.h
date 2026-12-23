@@ -543,6 +543,12 @@ class LinuxLauncher : public nanoplat::Launcher {
     // start (*error says why; the handshake is cleared, as at a launch's end).
     virtual bool startQueued(std::string* error) = 0;
 
+    // The long part of the queued launch's hand-off, before it: a parked copy of its app that makes way is
+    // closed and waited for (up to parkedCloseWaitMs), and the app's settings are written then.
+    // startAndLeave() does not repeat it, and does it itself where nobody asked for it first. Nothing
+    // without a queued launch, or where Nano forks the game itself.
+    virtual void settleParked() {}
+
     // What startAndLeave() did.
     enum class Leave {
         NoLaunch,    // no launch was asked for since the last one ended
@@ -594,7 +600,12 @@ std::optional<nanoplat::ChildExit> waitForChild(nanoplat::Launcher& launcher, in
 // is logged) and waits for the child (waitForChild). The child's end, or nullopt when no child ran.
 std::optional<nanoplat::ChildExit> runQueued(int pollMs = 100);
 
-// main_linux.cpp, after the menu thread has ended and NanoMenu is gone: the installed launcher's
+// main_linux.cpp, once the menu thread has ended and while NanoMenu is still there: the installed
+// launcher's settleParked(). The threads ~NanoMenu leaves behind (the render watchdog, the detached
+// workers) read NanoMenu until the process ends, so nothing may wait for seconds once it is freed.
+void settleParked();
+
+// main_linux.cpp, after settleParked(), when NanoMenu is gone: the installed launcher's
 // startAndLeave() (a launch that does not start is logged); *pid is the child left running, or -1.
 LinuxLauncher::Leave leaveQueued(int* pid);
 

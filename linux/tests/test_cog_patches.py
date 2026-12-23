@@ -88,6 +88,20 @@ class CogPatches(unittest.TestCase):
         self.assertEqual(added.count("tab_watch_view(self, "), 2)   # a tab's view and the first one
         self.assertNotIn("%.1f)", added)   # a number for the page is written the same in every language
 
+    def test_the_launcher_sees_what_the_patches_add(self):
+        """The first compile (CU-FIRST-IMAGE-9): the launcher includes Cog's headers through core/cog.h only,
+        which did not name cog-tabs.h; and two names it used are not in WPE's WebKit 2.50 (GTK's
+        allocated size, and an input purpose for a PIN)."""
+        added = "\n".join(l[1:] for p in self.patches() for l in p.read_text(encoding="utf-8").splitlines()
+                          if l.startswith("+"))
+        for header in ("cog-browser.h", "cog-tabs.h"):
+            self.assertTrue(any(re.search(r'(?ms)^diff --git a/core/cog\.h .*?^\+#include "%s"$' % re.escape(header),
+                                          p.read_text(encoding="utf-8")) for p in self.patches()), header)
+        self.assertNotRegex(added, r"webkit_web_view_get_allocated_")
+        used = set(re.findall(r"\bWEBKIT_INPUT_PURPOSE_\w+", added))
+        self.assertLessEqual(used, {"WEBKIT_INPUT_PURPOSE_" + n for n in (
+            "FREE_FORM", "DIGITS", "NUMBER", "PHONE", "URL", "EMAIL", "PASSWORD")})
+
     def test_the_cookie_jar_names_its_format(self):
         start = (ROOT / "linux/gpl/package/thimsy-cog/cog-start").read_text(encoding="utf-8")
         self.assertIn('--cookie-jar="text:$XDG_DATA_HOME/cog/cookies.txt"', start)

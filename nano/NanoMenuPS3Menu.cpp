@@ -12455,7 +12455,10 @@ void NanoMenu::openPs3Dialog(const Ps3Item& it) {
         mPs3NetTestLive = false;
         mNdsInfoPage = 0;   // start these (paginated in DSi/Minima) on the first page
 
-        if (n == "Settings and Connection Status List") {
+        if (n == "Restore Default Settings") {
+            mPs3DlgBody = menusys::restoreDefaultsText(tpl ? tpl->body : "",
+                                                       nanoseam::factoryreset::restoreDefaultsErases());
+        } else if (n == "Settings and Connection Status List") {
             mPs3DlgBody = buildNetStatusBody();          // real SSID/IP/gateway/DNS/MAC
         } else if (n == "Internet Connection Test") {
             startNetTest();                              // async; renderPs3Dialog shows live results

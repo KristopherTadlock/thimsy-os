@@ -557,6 +557,18 @@ class LinuxLauncherImpl : public LinuxLauncher {
         return ok;
     }
 
+    void settleParked() override {
+        LaunchPlan plan;
+        {
+            std::lock_guard<std::mutex> lock(mu_);
+            if (!queued_ || queued_->filesFree || start_ == Start::Fork) return;
+            plan = queued_->plan;
+        }
+        const bool free = endParkedCopy(plan);
+        std::lock_guard<std::mutex> lock(mu_);
+        if (queued_) queued_->filesFree = free;
+    }
+
     Leave startAndLeave(int* pidOut, std::string* error) override {
         std::unique_ptr<Queued> q;
         bool requested = false;
@@ -570,7 +582,7 @@ class LinuxLauncherImpl : public LinuxLauncher {
         Leave end = Leave::NoLaunch;
         pid_t started = -1;
         if (q) {
-            const bool filesFree = start_ == Start::Fork || endParkedCopy(q->plan);
+            const bool filesFree = start_ == Start::Fork || (q->filesFree ? *q->filesFree : endParkedCopy(q->plan));
             GameFacts facts;
             if (!prepareRun(*q, filesFree, &facts, error)) {
                 end = Leave::NotStarted;
@@ -706,6 +718,7 @@ class LinuxLauncherImpl : public LinuxLauncher {
     struct Queued {
         nanoplat::LaunchRequest request;
         LaunchPlan plan;
+        std::optional<bool> filesFree = std::nullopt;   // endParkedCopy's answer, once settleParked has it
     };
     struct Written {
         std::string full;    // the value commit() wrote
@@ -803,7 +816,7 @@ class LinuxLauncherImpl : public LinuxLauncher {
     // the app's files are free: before prepareRun, whose rotation settings are such a file too. False when
     // a copy has them: it comes back as it is, the session does not answer, or it does not end in time. The
     // launch goes on all the same, and the session waits for the end itself. Blocks as closeForSwitch does:
-    // the menu has ended (startAndLeave), or a worker thread switches.
+    // the menu's thread has ended (settleParked), or a worker thread switches.
     bool endParkedCopy(const LaunchPlan& plan) {
         if (plan.package.empty()) return true;
         namespace keeprule = android::keeprule;
@@ -1747,6 +1760,10 @@ std::optional<nanoplat::ChildExit> waitForChild(nanoplat::Launcher& launcher, in
         usleep((useconds_t)(pollMs > 0 ? pollMs : 1) * 1000);
     }
     return std::nullopt;
+}
+
+void settleParked() {
+    if (LinuxLauncher* launcher = linuxLauncher()) launcher->settleParked();
 }
 
 LinuxLauncher::Leave leaveQueued(int* pid) {

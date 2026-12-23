@@ -16,10 +16,8 @@
 #   NotoSansHebrew-Regular.ttf  the notofonts releases below (OFL-1.1)
 #   NotoColorEmoji.ttf          Noto Emoji 2.047 (OFL-1.1)
 #
-# Versions, URLs and archive layouts are from memory (guess): they and the
-# .hash file are filled in and checked at the first download, which is not
-# allowed now. Until then the .hash file holds no hash and lint_packages.py
-# reports the package as pending.
+# Downloaded, hashed and unpacked for the first time on 2026-12-22
+# (CU-FIRST-IMAGE-9).
 THIMSY_FONTS_VERSION = 2.138
 THIMSY_FONTS_SITE = https://github.com/googlefonts/roboto/releases/download/v$(THIMSY_FONTS_VERSION)
 THIMSY_FONTS_SOURCE = roboto-unhinted.zip
@@ -42,7 +40,7 @@ THIMSY_FONTS_EXTRA_DOWNLOADS = \
 	https://github.com/notofonts/thai/releases/download/NotoSansThai-v$(THIMSY_FONTS_NOTO_SANS_THAI_VERSION)/NotoSansThai-v$(THIMSY_FONTS_NOTO_SANS_THAI_VERSION).zip \
 	https://github.com/notofonts/hebrew/releases/download/NotoSansHebrew-v$(THIMSY_FONTS_NOTO_SANS_HEBREW_VERSION)/NotoSansHebrew-v$(THIMSY_FONTS_NOTO_SANS_HEBREW_VERSION).zip
 
-THIMSY_FONTS_DIR = /usr/share/fonts/thimsy
+THIMSY_FONTS_INSTALL_DIR = /usr/share/fonts/thimsy
 
 # Every archive is a zip but the emoji one: unpack each into its own directory.
 define THIMSY_FONTS_EXTRACT_CMDS
@@ -62,12 +60,12 @@ endef
 define THIMSY_FONTS_INSTALL_ONE
 	f=$$(find $(1) -name '$(2)' -type f | sort | head -n 1); \
 	test -n "$$f" || { echo "thimsy-fonts: no $(2) under $(1)"; exit 1; }; \
-	$(INSTALL) -D -m 0644 "$$f" $(TARGET_DIR)$(THIMSY_FONTS_DIR)/$(2)
+	$(INSTALL) -D -m 0644 "$$f" $(TARGET_DIR)$(THIMSY_FONTS_INSTALL_DIR)/$(2)
 endef
 
 define THIMSY_FONTS_INSTALL_TARGET_CMDS
 	$(call THIMSY_FONTS_INSTALL_ONE,$(@D)/roboto,Roboto-Regular.ttf)
-	ln -sf Roboto-Regular.ttf $(TARGET_DIR)$(THIMSY_FONTS_DIR)/DroidSans.ttf
+	ln -sf Roboto-Regular.ttf $(TARGET_DIR)$(THIMSY_FONTS_INSTALL_DIR)/DroidSans.ttf
 	$(call THIMSY_FONTS_INSTALL_ONE,$(@D)/noto-cjk,NotoSansCJK-Regular.ttc)
 	$(call THIMSY_FONTS_INSTALL_ONE,$(@D)/noto-emoji/fonts,NotoColorEmoji.ttf)
 	$(call THIMSY_FONTS_INSTALL_ONE,$(@D)/arabic,NotoNaskhArabic-Regular.ttf)

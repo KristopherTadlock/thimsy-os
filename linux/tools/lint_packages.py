@@ -26,7 +26,10 @@ For the libretro cores (package/libretro-*): the _VERSION equals the commit of
 mods/retroarch-cores.src.lock for the core, and the _SITE names the lock's
 repository (decision I10); a core pinned to a commit has a .hash file with a
 line (a hash or a placeholder) for the tarball Buildroot makes of that commit,
-<pkg>-<commit>.tar.gz, or <pkg>-<commit>-git4.tar.gz for a git site (BUILD-2).
+<pkg>-<commit>.tar.gz, or <pkg>-<commit>-git4.tar.gz for a git site (BUILD-2);
+and package/libretro/build-files.tsv (tools/core_build_files.py), read at that
+commit, has the folder, the makefile or CMakeLists.txt and the licence files the
+recipe names.
 For thimsy-data: package/thimsy-data/assets.list equals what
 tools/assets_allowlist.py generates from ASSETS.md, it keeps everything (OA-64 A45:
 no licence gate), and every original ASSETS.md records a replacement for
@@ -64,6 +67,8 @@ INFRAS = {
     "python-package", "libretro-core-package", "libretro-cmake-core-package",
     "golang-package",
 }
+# <PKG>_... names pkg-generic.mk's inner-generic-package assigns itself, over the recipe's value.
+BUILDROOT_OWN_VARS = {"NAME", "RAWNAME", "PKGDIR", "BASENAME", "BASENAME_RAW", "DIR", "SRCDIR", "DL_DIR", "TYPE"}
 # Variables a recipe may set that are not its own: hooks lists and the cores'
 # shared list (package/libretro/libretro.mk).
 SHARED_VARS = {"TARGET_FINALIZE_HOOKS", "ROOTFS_PRE_CMD_HOOKS", "LIBRETRO_CORE_NAMES"}
@@ -236,6 +241,44 @@ def site_repository(site: str) -> Optional[str]:
     return mo.group(1) if mo else None
 
 
+CORE_BUILD_FILES = "package/libretro/build-files.tsv"
+
+
+def read_build_files(path: Path) -> Dict[str, Tuple[str, str, List[str], List[str]]]:
+    """package/libretro/build-files.tsv: core -> (commit, folder, build files, licence files)."""
+    out: Dict[str, Tuple[str, str, List[str], List[str]]] = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line and not line.startswith("#"):
+            core, commit, folder, build, licences = line.split("\t")
+            out[core] = (commit, folder, [f for f in build.split() if f != "-"],
+                         [f for f in licences.split() if f != "-"])
+    return out
+
+
+def check_core_build(rep: Report, rel_mk: str, core: str, prefix: str, recipe: Recipe,
+                     known: Dict[str, Tuple[str, str, List[str], List[str]]]) -> None:
+    """The recipe against what its pinned commit has (tools/core_build_files.py recorded it): a
+    recipe that runs a makefile the commit lacks stops the first real build."""
+    again = "run tools/core_build_files.py"
+    if core not in known:
+        rep.error("%s: core %s has no line in %s: %s" % (rel_mk, core, CORE_BUILD_FILES, again))
+        return
+    commit, folder, build, licences = known[core]
+    here = recipe.vars.get(prefix + "_SUBDIR", "") or "."
+    if commit != recipe.vars.get(prefix + "_VERSION") or folder != here:
+        rep.error("%s: %s records %s at %s, not this recipe's folder and commit: %s"
+                  % (rel_mk, CORE_BUILD_FILES, folder, commit, again))
+        return
+    cmake = "libretro-cmake-core-package" in recipe.evals
+    want = "CMakeLists.txt" if cmake else recipe.vars.get(prefix + "_MAKEFILE", "Makefile")
+    if want not in build:
+        rep.error("%s: %s has no %s at %s (it has: %s)"
+                  % (rel_mk, folder, want, commit, " ".join(build) or "no build file"))
+    for f in recipe.vars.get(prefix + "_LICENSE_FILES", "").split():
+        if f not in licences:
+            rep.error("%s: licence file %s is not in the source at %s" % (rel_mk, f, commit))
+
+
 def core_name(pkg: str, recipe: Recipe) -> str:
     prefix = prefix_of(pkg)
     return recipe.vars.get(prefix + "_CORE") or pkg[len("libretro-"):].replace("-", "_")
@@ -252,6 +295,7 @@ def lint(linux: Path = LINUX, repo: Optional[Path] = REPO, rep: Optional[Report]
             rep.error("Config.in does not source %s" % menu)
     src_lock_path = repo / "mods" / "retroarch-cores.src.lock" if repo else None
     src_lock: Optional[Dict[str, Tuple[str, str]]] = None
+    build_files = read_build_files(linux / CORE_BUILD_FILES) if (linux / CORE_BUILD_FILES).is_file() else None
     if src_lock_path is not None and src_lock_path.is_file():
         src_lock = read_src_lock(src_lock_path)
 
@@ -281,6 +325,9 @@ def lint(linux: Path = LINUX, repo: Optional[Path] = REPO, rep: Optional[Report]
         for n, var in recipe.assigned:
             if var not in allowed and not var.startswith(prefix + "_"):
                 rep.error("%s:%d: %s is not %s_..." % (rel_mk, n, var, prefix))
+            elif var.startswith(prefix + "_") and var[len(prefix) + 1:] in BUILDROOT_OWN_VARS:
+                rep.error("%s:%d: %s is Buildroot's own (inner-generic-package sets it), so the recipe reads "
+                          "Buildroot's value (CU-FIRST-IMAGE-9)" % (rel_mk, n, var))
         for define in recipe.defines:
             if define not in SHARED_VARS and not define.startswith(prefix + "_"):
                 rep.error("%s: define %s is not %s_..." % (rel_mk, define, prefix))
@@ -390,6 +437,8 @@ def lint(linux: Path = LINUX, repo: Optional[Path] = REPO, rep: Optional[Report]
         if is_core:
             core = core_name(name, recipe)
             repo_url = site_repository(site)
+            if build_files is not None and FULL_COMMIT_RE.match(version):
+                check_core_build(rep, rel_mk, core, prefix, recipe, build_files)
             if repo_url is None:
                 rep.error("%s: _SITE must be a github site ($(call github,...) or a .git URL)" % rel_mk)
             if core in LINUX_PINNED_CORES:

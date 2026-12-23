@@ -1,8 +1,3 @@
-# TODO(G10): the hashes are filled in at the first download (linux/build.sh
-# --fetch, then linux/tools/pin_hashes.py, BUILD-4). With
-# BR2_DOWNLOAD_FORCE_CHECK_HASHES a real build refuses these files until
-# then, and linux/tools/lint_packages.py reports the package as pending.
-# A git site: Buildroot packs the clone, submodules included, as the -git4 tarball.
-# One line per file:
-# sha256  <hash>  libretro-doublecherrygb-a2a90f3486ce9b0d0fcc56f131405285a53cd758-git4.tar.gz
-# sha256  <hash>  LICENSE
+# Hashed from the downloads on 2026-12-22 (linux/tools/pin_hashes.py).
+sha256  ba213c6794b3b6dcb421b52ee2ea854fe102c401e231770186ee492d0d7fa7e7  libretro-doublecherrygb-a2a90f3486ce9b0d0fcc56f131405285a53cd758-git4.tar.gz
+sha256  8486a10c4393cee1c25392769ddd3b2d6c242d6ec7928e1414efff7dfb2f07ef  LICENSE

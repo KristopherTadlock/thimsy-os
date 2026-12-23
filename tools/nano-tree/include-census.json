@@ -3201,6 +3201,7 @@
     "nano:platform/host/FakeLauncher.h",
     "nano:platform/host/FakeMenuFeed.h",
     "nano:platform/host/FakeNetwork.h",
+    "nano:platform/host/FakeOverlayLayer.h",
     "nano:platform/host/FakePower.h",
     "nano:platform/host/FakeSettings.h",
     "nano:platform/host/HostConfig.h",

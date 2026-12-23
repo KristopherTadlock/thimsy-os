@@ -1,7 +1,3 @@
-# TODO(G10): the hashes are filled in at the first download (linux/build.sh
-# --fetch, then linux/tools/pin_hashes.py, BUILD-4). With
-# BR2_DOWNLOAD_FORCE_CHECK_HASHES a real build refuses these files until
-# then, and linux/tools/lint_packages.py reports the package as pending.
-# One line per file:
-# sha256  <hash>  libretro-mednafen-saturn-7126d65b83b65b4316736434ecca2f5ff4f1a3dd.tar.gz
-# sha256  <hash>  COPYING
+# Hashed from the downloads on 2026-12-22 (linux/tools/pin_hashes.py).
+sha256  22237f731b1ac67b830c918f70eb1f0560dd20740730edfa842713f150cfabea  libretro-mednafen-saturn-7126d65b83b65b4316736434ecca2f5ff4f1a3dd.tar.gz
+sha256  a6996dcf0c334281f734560926e079b2dbbd5b78e81c0ca00a413ec01e1cd2fb  COPYING

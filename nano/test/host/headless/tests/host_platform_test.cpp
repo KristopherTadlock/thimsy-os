@@ -49,6 +49,7 @@ TEST(HostConfig, Defaults) {
     EXPECT_EQ(c.shellDefaultStatus, 127);
     EXPECT_TRUE(c.nanoOwnsBootScreen);  // W6-boot
     EXPECT_TRUE(c.touchVizNanoDraws);   // parity-13: Linux's answer
+    EXPECT_TRUE(c.overlayLayer);
     EXPECT_TRUE(c.caps.empty());  // W6-caps: every capability true
     EXPECT_TRUE(c.settings.unsupported.empty());
     EXPECT_TRUE(c.settings.values.empty());
@@ -80,7 +81,7 @@ TEST(HostConfig, Full) {
     const char* text = R"({
       "events": "/run/e.jsonl", "control": "/run/ctl", "persist_file": "/p/persist.props",
       "run_dir": "/p/run", "log_file": "", "barrier": true, "nano_owns_boot_screen": false,
-      "touch_viz_nano_draws": false,
+      "touch_viz_nano_draws": false, "overlay_layer": false,
       "display": {"width": 640, "height": 480, "refresh_hz": 50, "count": 2, "rotation": 270, "pace": false},
       "devices": [{"path": "/dev/input/event0", "name": "Pad", "bus": 6, "vendor": 21576, "product": 1,
                    "keys": [304, 305], "abs": [{"code": 16, "min": -1, "max": 1}], "props": [0]}],
@@ -99,6 +100,7 @@ TEST(HostConfig, Full) {
     EXPECT_TRUE(c.barrier);
     EXPECT_FALSE(c.nanoOwnsBootScreen);  // W6-boot
     EXPECT_FALSE(c.touchVizNanoDraws);   // parity-13
+    EXPECT_FALSE(c.overlayLayer);
     ASSERT_EQ(c.caps.size(), 2u);  // W6-caps
     EXPECT_TRUE(c.caps[0].first == nanoplat::Cap::FactoryReset);
     EXPECT_FALSE(c.caps[0].second);
@@ -133,6 +135,7 @@ TEST(HostConfig, Errors) {
         "{\"shell\": {\"rules\": [{\"match\": \"a\", \"status\": 256}]}}", "{\"barrier\": 1}", "{\"events\": 3}",
         "{\"record_props\": [1]}", "{", "{\"nano_owns_boot_screen\": 0}",
         "{\"touch_viz_nano_draws\": 1}",   // parity-13
+        "{\"overlay_layer\": \"no\"}",
         // W6-caps
         "{\"caps\": []}", "{\"caps\": {\"NoSuchCap\": false}}", "{\"caps\": {\"Mtp\": 0}}",
         "{\"caps\": {\"Count\": false}}", "{\"settings\": {\"unsupported\": [\"registry\"]}}",

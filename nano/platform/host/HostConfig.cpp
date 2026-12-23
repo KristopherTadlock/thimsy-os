@@ -227,14 +227,16 @@ bool parseHostConfig(std::string_view text, HostConfig* out, std::string* err) {
     const std::string top = "host config";
     if (!r.object(root, top, {"events", "control", "persist_file", "run_dir", "log_file", "display", "barrier",
                               "devices", "shell", "record_props", "volumes", "network", "nano_owns_boot_screen",
-                              "quick_resume_boot", "caps", "settings", "emulators", "touch_viz_nano_draws"}))
+                              "quick_resume_boot", "caps", "settings", "emulators", "touch_viz_nano_draws",
+                              "overlay_layer"}))
         return false;
     HostConfig c = *out;
     if (!r.str(root, "events", top, &c.events) || !r.str(root, "control", top, &c.control) ||
         !r.str(root, "persist_file", top, &c.persistFile) || !r.str(root, "run_dir", top, &c.runDir) ||
         !r.str(root, "log_file", top, &c.logFile) || !r.boolean(root, "barrier", top, &c.barrier) ||
         !r.boolean(root, "nano_owns_boot_screen", top, &c.nanoOwnsBootScreen) ||
-        !r.boolean(root, "touch_viz_nano_draws", top, &c.touchVizNanoDraws))
+        !r.boolean(root, "touch_viz_nano_draws", top, &c.touchVizNanoDraws) ||
+        !r.boolean(root, "overlay_layer", top, &c.overlayLayer))
         return false;
     {   // parity-07: whose Quick Resume answers the fake boot gives (FakeBoot.h)
         std::string qr = c.linuxQuickResume ? "linux" : "firmware";
