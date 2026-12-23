@@ -1,0 +1,47 @@
+# Temporary, for this branch only: a launch asked for while the session collects another child. Removed
+# before the PR is done.
+name: session (temporary)
+
+on:
+  push:
+    branches: [sync57-padmerge]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: session-tmp-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  session:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: The launches, with the fix
+        run: |
+          B=$HOME/.cache/thimsy/thimsy-session/asan/thimsy-session
+          make -C linux/src/thimsy-session MEM_FLOOR_KB=1000000 -j4 $B > /tmp/build.log 2>&1 || { grep -v 'sh -c' /tmp/build.log | tail -n 60; exit 1; }
+          cd linux/src/thimsy-session/tests/e2e
+          THIMSY_SESSION_BIN=$B python3 -B launch_e2e.py
+          cp $B /tmp/fixed
+      - name: Without it the new test fails
+        run: |
+          git checkout -q HEAD~1 -- linux/src/thimsy-session/src/Session.cpp
+          touch linux/src/thimsy-session/src/Session.cpp
+          B=$HOME/.cache/thimsy/thimsy-session/asan/thimsy-session
+          make -C linux/src/thimsy-session MEM_FLOOR_KB=1000000 -j4 $B > /tmp/build.log 2>&1 || { tail -n 40 /tmp/build.log; exit 1; }
+          cd linux/src/thimsy-session/tests/e2e
+          if THIMSY_SESSION_BIN=$B python3 -B launch_e2e.py ALaunchAskedForDuringAMount; then echo "it passed without the fix"; exit 1; fi
+      - name: The launches 25 times on a busy machine
+        run: |
+          for i in $(seq 8); do (while :; do :; done) & done
+          cd linux/src/thimsy-session/tests/e2e
+          for i in $(seq 25); do
+            THIMSY_SESSION_BIN=/tmp/fixed python3 -B launch_e2e.py ALaunchThroughTheStage ALaunchWithNoStage > /tmp/run.log 2>&1 || { tail -n 30 /tmp/run.log; echo "run $i failed"; exit 1; }
+          done
+          echo "25 runs passed"

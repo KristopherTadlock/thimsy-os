@@ -289,6 +289,7 @@ class Session : public Services {
     void onKeyActions(const std::vector<KeyAction>& acts);
     void handleUevent(const Uevent& ev);
     void drainUevents();   // every uevent waiting now, handled (reap's deferred-done key)
+    void drainStore();     // every property change waiting now, handled (reap's Nano, asking before it exits)
     void handleBlock(const std::string& name, const Uevent* ev);
     void onPropChanged(const std::string& key);
     void handleRequest(const Request& r, bool wantsAnswer);
@@ -2145,11 +2146,39 @@ void Session::drainUevents() {
     for (const Uevent& ev : list) handleUevent(ev);
 }
 
+void Session::drainStore() {
+    alignas(struct inotify_event) char buf[4096];
+    std::set<std::string> keys;
+    bool persist = false;   // the persist file was replaced (watched for modules only)
+    ssize_t len;
+    while ((len = read(inofd_, buf, sizeof buf)) > 0) {
+        for (char* p = buf; p < buf + len;) {
+            struct inotify_event* e = reinterpret_cast<struct inotify_event*>(p);
+            if (persistWd_ >= 0 && e->wd == persistWd_) {
+                if (e->len && baseName(kPersistFile) == e->name) persist = true;
+            } else if (e->len && e->name[0] != '.') {
+                keys.insert(e->name);
+            }
+            p += sizeof(struct inotify_event) + e->len;
+        }
+    }
+    for (const std::string& k : keys) onPropChanged(k);
+    if (persist) modules_.persistChanged();
+}
+
 void Session::reap() {
     for (;;) {
+        siginfo_t si;
+        memset(&si, 0, sizeof si);
+        if (waitid(P_ALL, 0, &si, WEXITED | WNOHANG | WNOWAIT) != 0 || si.si_pid <= 0) return;
+        // Nano asks for a launch and exits at once. This pass may have been called for another child, before
+        // the loop heard of the request (a drive's check ended, and its mount ran while the player picked a
+        // game): the exit alone would start Nano again at the next tick, and the launch would wait for a Nano
+        // that stays. What Nano wrote before it exited is read first.
+        if (si.si_pid == sup_.nanoPid()) drainStore();
         int st = 0;
-        pid_t pid = waitpid(-1, &st, WNOHANG);
-        if (pid <= 0) return;
+        const pid_t pid = waitpid(si.si_pid, &st, WNOHANG);
+        if (pid <= 0) continue;   // collected meanwhile
         auto it = children_.find(pid);
         if (it == children_.end()) continue;
         Child c = it->second;
@@ -2308,26 +2337,7 @@ int Session::loop() {
             int fd = static_cast<int>(evs[i].data.u64 & 0xffffffffu);
             switch (t) {
                 case kTagSignal: onSignal(); break;
-                case kTagInotify: {
-                    alignas(struct inotify_event) char buf[4096];
-                    std::set<std::string> keys;
-                    bool persist = false;   // the persist file was replaced (watched for modules only)
-                    ssize_t len;
-                    while ((len = read(inofd_, buf, sizeof buf)) > 0) {
-                        for (char* p = buf; p < buf + len;) {
-                            struct inotify_event* e = reinterpret_cast<struct inotify_event*>(p);
-                            if (persistWd_ >= 0 && e->wd == persistWd_) {
-                                if (e->len && baseName(kPersistFile) == e->name) persist = true;
-                            } else if (e->len && e->name[0] != '.') {
-                                keys.insert(e->name);
-                            }
-                            p += sizeof(struct inotify_event) + e->len;
-                        }
-                    }
-                    for (const std::string& k : keys) onPropChanged(k);
-                    if (persist) modules_.persistChanged();
-                    break;
-                }
+                case kTagInotify: drainStore(); break;
                 case kTagUevent:
                     drainUevents();
                     break;
