@@ -3728,6 +3728,7 @@
  "This update file is for another device.": "Ten plik aktualizacji jest przeznaczony dla innego urządzenia.",
  "The update file is damaged or incomplete. Copy it again.": "Plik aktualizacji jest uszkodzony lub niekompletny. Skopiuj go ponownie.",
  "The update file could not be read.": "Nie udało się odczytać pliku aktualizacji.",
+ "The update file has changed. Choose it again.": "Plik aktualizacji zmienił się. Wybierz go ponownie.",
  "This update file needs a newer system to install it.": "Ten plik aktualizacji wymaga nowszego systemu do instalacji.",
  "The update does not fit this card's layout. Write the card again with the installer.": "Aktualizacja nie pasuje do układu tej karty. Zapisz kartę ponownie za pomocą instalatora.",
  "This card's layout cannot take updates. Write the card again with the installer.": "Układ tej karty nie obsługuje aktualizacji. Zapisz kartę ponownie za pomocą instalatora.",

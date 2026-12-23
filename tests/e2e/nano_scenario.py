@@ -923,7 +923,8 @@ class HeadlessRun:
 
     def start(self) -> None:
         env = {"ASAN_OPTIONS": "detect_leaks=0:abort_on_error=1:handle_abort=1", "UBSAN_OPTIONS": "print_stacktrace=1",
-               "GLSTUB_QUIET": "0"}
+               "GLSTUB_QUIET": "0",
+               "NANO_HOST_UPDATE_DIR": "/storage/1234-ABCD"}   # the host's Updater looks on the fixture drive
         env.update(self.env)
         self.starts += 1
         self.end_expected = False

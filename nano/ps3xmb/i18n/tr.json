@@ -3728,6 +3728,7 @@
  "This update file is for another device.": "Bu güncelleme dosyası başka bir cihaz için.",
  "The update file is damaged or incomplete. Copy it again.": "Güncelleme dosyası hasarlı veya eksik. Yeniden kopyalayın.",
  "The update file could not be read.": "Güncelleme dosyası okunamadı.",
+ "The update file has changed. Choose it again.": "Güncelleme dosyası değişti. Yeniden seçin.",
  "This update file needs a newer system to install it.": "Bu güncelleme dosyasının yüklenmesi için daha yeni bir sistem gerekiyor.",
  "The update does not fit this card's layout. Write the card again with the installer.": "Güncelleme bu kartın düzenine uymuyor. Kartı yükleyiciyle yeniden yazın.",
  "This card's layout cannot take updates. Write the card again with the installer.": "Bu kartın düzeni güncellemeleri desteklemiyor. Kartı yükleyiciyle yeniden yazın.",

@@ -3728,6 +3728,7 @@
  "This update file is for another device.": "Tämä päivitystiedosto on toiselle laitteelle.",
  "The update file is damaged or incomplete. Copy it again.": "Päivitystiedosto on vioittunut tai keskeneräinen. Kopioi se uudelleen.",
  "The update file could not be read.": "Päivitystiedostoa ei voitu lukea.",
+ "The update file has changed. Choose it again.": "Päivitystiedosto on muuttunut. Valitse se uudelleen.",
  "This update file needs a newer system to install it.": "Tämän päivitystiedoston asentaminen vaatii uudemman järjestelmän.",
  "The update does not fit this card's layout. Write the card again with the installer.": "Päivitys ei sovi tämän kortin osiojakoon. Kirjoita kortti uudelleen asennusohjelmalla.",
  "This card's layout cannot take updates. Write the card again with the installer.": "Tämän kortin osiojako ei salli päivityksiä. Kirjoita kortti uudelleen asennusohjelmalla.",

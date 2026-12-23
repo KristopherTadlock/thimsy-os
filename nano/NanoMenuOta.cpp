@@ -46,6 +46,7 @@
 
 #include "NanoMenu.h"
 #include "NanoOtaCheck.h"
+#include "NanoOtaRules.h"
 #include "platform/seams/Updater.h"
 #include "platform/seams/DeviceInfo.h"
 #include "NanoJson.h"
@@ -67,7 +68,6 @@
 #include <dirent.h>
 #include <sys/stat.h>
 #include <algorithm>
-#include <set>
 
 #include <cutils/properties.h>
 #include <utils/Log.h>
@@ -109,6 +109,8 @@ enum {
 
 constexpr int64_t kBoardStopShowMs = 10000;   // how long "This card is for ..." stays up before the power-off
 constexpr int64_t kBoardStopRetryMs = 15000;  // a power-off the platform did not carry out is asked for again
+constexpr int64_t kRestartRetryMs = 15000;    // and so is the restart into an installed update
+int64_t sRestartAskedMs = 0;                  // render thread only: when that restart was last asked for
 
 std::string humanSize(uint64_t bytes) {
     char buf[32];
@@ -138,7 +140,7 @@ std::string otaCopyingBody(int pct) {
 
 // Package unpacks and removals of kOtaPackageDir run one at a time, off the render thread.
 std::mutex sUnpackMu;
-std::atomic<uint64_t> sUnpackSeq{0};   // bumped as each unpack starts (under sUnpackMu)
+std::atomic<uint64_t> sUnpackSeq{0};   // bumped as each unpack starts to use the folder (under sUnpackMu)
 
 // Remove the unpacked package once no unpack is running, unless a newer one has started since
 // this was asked for (that one owns the folder now).
@@ -380,41 +382,36 @@ void NanoMenu::otaEndFlow() {
 // ---- Storage-media file browser (nano owns the panel; hands off only at Install) ----------
 
 // Scan the usual drop locations for GammaOS update *.zip packages. Worker-thread safe: fills
-// only `out` (no member access besides the file-local humanSize). Deduped by name+size, newest
-// first (so a just-copied package is at the top).
+// only `out` (no member access besides the file-local humanSize). Newest first, so a just-copied
+// package is at the top; what is listed is NanoOtaRules.h's.
 void NanoMenu::scanOtaZips(std::vector<OtaFileEntry>& out) const {
     out.clear();
-    struct Cand { std::string path, label; uint64_t size; long mtime; };
-    std::vector<Cand> cands;
-    std::set<std::string> seen;
+    std::vector<nanoota::UpdateFile> found;
     // The platform's folders and file ending (Android: *.zip in /sdcard, /sdcard/Download and
     // /data/gammaos_ota; Linux: *.update.tar on the card and drives).
     const nanoseam::UpdateSource src = nanoseam::updateSource();
-    const std::string& suffix = src.suffix;
     for (const std::string& d : src.dirs) {
         DIR* dir = opendir(d.c_str());
         if (!dir) continue;
         struct dirent* e;
         while ((e = readdir(dir)) != nullptr) {
-            std::string name = e->d_name;
-            if (name.size() <= suffix.size() || name.compare(name.size() - suffix.size(), suffix.size(), suffix) != 0)
-                continue;
-            std::string full = d + "/" + name;
+            nanoota::UpdateFile f;
+            f.name = e->d_name;
+            if (!nanoota::offered(f.name, src.suffix)) continue;
+            f.path = d + "/" + f.name;
             struct stat st;
-            if (stat(full.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) continue;
-            std::string key = name + "|" + std::to_string((long long)st.st_size);
-            if (!seen.insert(key).second) continue;   // same package via two mounts -> once
-            Cand c;
-            c.path = full; c.size = (uint64_t)st.st_size; c.mtime = (long)st.st_mtime;
-            c.label = name;
-            if (c.size > 0) c.label += "  (" + humanSize(c.size) + ")";
-            cands.push_back(std::move(c));
+            if (stat(f.path.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) continue;
+            f.size = (uint64_t)st.st_size;
+            f.mtime = (int64_t)st.st_mtime;
+            found.push_back(std::move(f));
         }
         closedir(dir);
     }
-    std::sort(cands.begin(), cands.end(),
-              [](const Cand& a, const Cand& b) { return a.mtime > b.mtime; });
-    for (auto& c : cands) out.push_back(OtaFileEntry{ c.path, c.label, c.size });
+    for (const nanoota::UpdateFile& f : nanoota::listed(std::move(found))) {
+        std::string label = f.name;
+        if (f.size > 0) label += "  (" + humanSize(f.size) + ")";
+        out.push_back(OtaFileEntry{ f.path, label, f.size });
+    }
 }
 
 // Read manifest.json of an unpacked package (pkgDir) and pull out the version + a partition
@@ -468,9 +465,10 @@ void NanoMenu::otaBrowseInit() {
     }
     otaSetDialog("System Update", "Looking for update packages on storage media...",
                  std::vector<std::string>(), /*info*/0, 0);
-    std::thread([this, myGen]() {
+    std::thread([this, running = mWorkerExit.enter(), myGen]() {
         std::vector<OtaFileEntry> files;
         scanOtaZips(files);
+        if (mWorkerExit.quitting()) return;   // ~NanoMenu
         std::lock_guard<std::mutex> lk(mOtaMutex);
         if (myGen != mOtaGen) return;   // superseded / cancelled: publish nothing
         mOtaBrowseFiles = std::move(files);
@@ -508,28 +506,32 @@ void NanoMenu::otaBrowseSelect() {
         mOtaError.clear();
     }
     otaSetDialog("System Update", otaCopyingBody(0), std::vector<std::string>{"Cancel"}, /*info*/0, 0);
-    std::thread([this, myGen, zip]() {
+    std::thread([this, running = mWorkerExit.enter(), myGen, zip]() {
         std::lock_guard<std::mutex> ul(sUnpackMu);
-        sUnpackSeq.fetch_add(1);
         auto stale = [this, myGen]() {
+            if (mWorkerExit.quitting()) return true;   // ~NanoMenu: the copy stops
             std::lock_guard<std::mutex> lk(mOtaMutex);
             return myGen != mOtaGen;
         };
+        // Cancelled while it waited for another package's copy to stop. The folder may already hold the
+        // package chosen after this one (the waiting workers take their turn in any order), with its
+        // confirm on screen: leave it alone.
+        if (stale()) return;
+        sUnpackSeq.fetch_add(1);
+        mOtaProgress.store(0);   // a copy that was still stopping may have written its own
         std::string ver, parts, err;
-        bool ok = false;
-        if (!stale()) {
-            const nano::OtaUnpackStatus st = nanoseam::updatePrepare(zip, stale, [this](int p) {
-                mOtaProgress.store(p);
-                FrameFlag::wakeThrottled();
-            });
-            if (st.result == nano::OtaUnpackResult::NoSpace) {
-                char b[256];
-                snprintf(b, sizeof(b), trDyn("Not enough space to verify the update: %s needed, %s free."),
-                         humanSize(st.needBytes).c_str(), humanSize(st.freeBytes).c_str());
-                err = b;
-            }
-            ok = st.result == nano::OtaUnpackResult::Ok && peekOtaManifest(nanoseam::updatePackageDir(), ver, parts);
+        const nano::OtaUnpackStatus st = nanoseam::updatePrepare(zip, stale, [this](int p) {
+            mOtaProgress.store(p);
+            FrameFlag::wakeThrottled();
+        });
+        if (st.result == nano::OtaUnpackResult::NoSpace) {
+            char b[256];
+            snprintf(b, sizeof(b), trDyn("Not enough space to verify the update: %s needed, %s free."),
+                     humanSize(st.needBytes).c_str(), humanSize(st.freeBytes).c_str());
+            err = b;
         }
+        const bool ok = st.result == nano::OtaUnpackResult::Ok &&
+                        peekOtaManifest(nanoseam::updatePackageDir(), ver, parts);
         bool publish;
         {
             std::lock_guard<std::mutex> lk(mOtaMutex);
@@ -593,9 +595,10 @@ void NanoMenu::startOtaFlow(bool internet) {
     otaSetDialog("System Update", "Checking for the latest system software...",
                  std::vector<std::string>(), /*info*/0, 0);
 
-    std::thread([this, myGen]() {
+    std::thread([this, running = mWorkerExit.enter(), myGen]() {
         nano::OtaUpdateInfo info;
         bool ok = nanoseam::updateCheckOnline(info);
+        if (mWorkerExit.quitting()) return;   // ~NanoMenu
         std::lock_guard<std::mutex> lk(mOtaMutex);
         if (myGen != mOtaGen) return;   // superseded or cancelled: publish nothing
         mOtaAvail = info.available;
@@ -623,6 +626,19 @@ void NanoMenu::otaFlowTick() {
 
     if (mOtaStage == OTA_BOARD_STOP) {
         boardStopTick();
+        return;
+    }
+
+    if (mOtaStage == OTA_RESTARTING) {
+        // Still here: the restart was not carried out (Linux's session was itself starting again, say).
+        // This screen has no buttons, so it is asked for again, as boardStopTick's power-off is. The
+        // session ignores a second request while its shutdown runs.
+        const int64_t now = android::uptimeMillis();
+        if (now - sRestartAskedMs >= kRestartRetryMs) {
+            sRestartAskedMs = now;
+            ALOGW("NanoMenu: the restart into the update did not happen: asking again");
+            prepareShutdown("reboot");
+        }
         return;
     }
 
@@ -763,6 +779,7 @@ void NanoMenu::otaFlowTick() {
                 mOtaStage = OTA_RESTARTING;
                 otaSetDialog("System Update", trDyn("Restarting to finish the update...\nDo not turn off the power."),
                              std::vector<std::string>(), /*info*/0, 0);
+                sRestartAskedMs = android::uptimeMillis();
                 prepareShutdown("reboot");   // the menu's own Restart path: games save, then the reboot
                 return;
             }
@@ -800,6 +817,7 @@ bool NanoMenu::otaDialogAccept() {
                     std::lock_guard<std::mutex> lk(mOtaMutex);
                     myGen = ++mOtaGen;
                     mOtaWorkerDone = false;
+                    mOtaError.clear();   // the check's own is not the download's
                     info.available = true;
                     info.version = mOtaVersion;
                     info.url = mOtaUrl;
@@ -808,9 +826,10 @@ bool NanoMenu::otaDialogAccept() {
                 }
                 otaSetDialog("System Update", otaDownloadingBody(0),
                              std::vector<std::string>(), /*info*/0, 0);
-                std::thread([this, myGen, info]() {
+                std::thread([this, running = mWorkerExit.enter(), myGen, info]() {
                     bool ok = nanoseam::updateDownload(info,
                         [this](int p, const char* /*phase*/) { mOtaProgress.store(p); });
+                    if (mWorkerExit.quitting()) return;   // ~NanoMenu
                     std::lock_guard<std::mutex> lk(mOtaMutex);
                     if (myGen != mOtaGen) return;   // superseded or cancelled
                     if (!ok && mOtaError.empty()) mOtaError = trDyn("Download failed");
@@ -823,8 +842,10 @@ bool NanoMenu::otaDialogAccept() {
             }
             return true;
         case OTA_BROWSE:
-            // A on a file in the list: peek that package's manifest (mPs3DlgSel = file index).
-            if (mPs3DlgSel >= 0 && mPs3DlgSel < (int)mOtaBrowseFiles.size()) {
+            // A on a file in the list: peek that package's manifest (mPs3DlgSel = file index). The scan's
+            // dialog has no options: A there picks nothing, though the worker may just have filled the list.
+            if (mPs3DlgSel >= 0 && mPs3DlgSel < (int)mPs3DlgOptions.size() &&
+                mPs3DlgSel < (int)mOtaBrowseFiles.size()) {
                 mOtaSelectedZip = mOtaBrowseFiles[mPs3DlgSel].path;
                 otaBrowseSelect();
             }

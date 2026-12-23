@@ -3728,6 +3728,7 @@
  "This update file is for another device.": "Denne oppdateringsfilen er for en annen enhet.",
  "The update file is damaged or incomplete. Copy it again.": "Oppdateringsfilen er skadet eller ufullstendig. Kopier den på nytt.",
  "The update file could not be read.": "Oppdateringsfilen kunne ikke leses.",
+ "The update file has changed. Choose it again.": "Oppdateringsfilen er endret. Velg den på nytt.",
  "This update file needs a newer system to install it.": "Denne oppdateringsfilen trenger et nyere system for å bli installert.",
  "The update does not fit this card's layout. Write the card again with the installer.": "Oppdateringen passer ikke til oppdelingen av dette kortet. Skriv kortet på nytt med installasjonsprogrammet.",
  "This card's layout cannot take updates. Write the card again with the installer.": "Oppdelingen av dette kortet kan ikke ta imot oppdateringer. Skriv kortet på nytt med installasjonsprogrammet.",

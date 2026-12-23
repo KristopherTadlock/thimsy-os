@@ -35,7 +35,7 @@ namespace update {
 constexpr const char* kVerb = "update";
 constexpr const char* kPackageKey = "sys.gammaos.ota.package";
 constexpr const char* kPreparedSource = "/run/thimsy/update/source";
-constexpr size_t kPreparedSourceMax = 8192;   // a path and its newline; a longer file is refused
+constexpr size_t kPreparedSourceMax = 8192;   // a path, and a line Nano keeps for itself; a longer file is refused
 constexpr const char* kStateKey = "sys.thimsy.update.state";
 constexpr const char* kProgressKey = "sys.thimsy.update.progress";
 constexpr const char* kFirstFrameKey = "sys.thimsy.nano.first_frame";

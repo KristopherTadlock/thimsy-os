@@ -43,12 +43,15 @@ three more GPT entries while it waits for its trial:
 2. **Confirm.** Nano reads only the archive's first member, `manifest`, checks that it is format 1
    for this device (`ro.thimsy.device.id`) and family (`ro.thimsy.family`), and writes
    `/run/thimsy/update/manifest.json` (the version and the three images with their sizes, which
-   the confirm shows) and `/run/thimsy/update/source` (the file's path). Nothing is copied: an
-   update file is hundreds of MiB and the data partition 256 MiB, and `thimsy-update` checks every
-   image as it writes it, so what boots is what the manifest promised. (Android copies its zip into
-   a private folder first, since its flasher reads the package later.)
-3. **Install.** Nano writes `sys.gammaos.ota.package` (the file; empty when the path is longer than
-   a key's 91 bytes), `sys.thimsy.update.state=queued`, then `sys.gammaos.ota.prestage=1`. The
+   the confirm shows) and `/run/thimsy/update/source` (the file's path, then a line with its size and
+   time). Nothing is copied: an update file is hundreds of MiB and the data partition 256 MiB, and
+   `thimsy-update` checks every image as it writes it, so what boots is what the file's manifest
+   promised. (Android copies its zip into a private folder first, since its flasher reads the
+   package later.)
+3. **Install.** A file whose size or time is no longer the one in `source` is another file than the
+   one confirmed: Nano shows `changed` and asks the session for nothing. Otherwise Nano writes
+   `sys.gammaos.ota.package` (the file; empty when the path is longer than a key's 91 bytes),
+   `sys.thimsy.update.state=queued`, then `sys.gammaos.ota.prestage=1`. The
    control key turns that into the session request `update`. The Update module refuses a second
    request while an apply runs (the running apply keeps the state). It answers a path that is not
    an update file under `/storage`, or a missing file, with `failed:nofile`, and a request while the
@@ -155,6 +158,7 @@ changed."
 | `space` | an image larger than its entry |
 | `io`, `readback` | a write failed, or a half reads back different |
 | `crashed` | the session's Update module: `thimsy-update` ended without a state of its own |
+| `changed` | Nano's: another file is at the path than the one confirmed; the session is not asked |
 | `timeout` | Nano's: the state stayed `queued` for 20 s (the session never got the request) |
 
 ## Device facts to check (Phase 0)

@@ -123,6 +123,8 @@ Nano process whose fields equal the given ones, e.g. `{"ev": "grab", "on": true}
   Linux's (no preview, allowed only while `persist.thimsy.qr.closed` is `graceful`, ready at once).
 - `settings`: `{"values": {"<global|secure|system>:<key>": text}, "unsupported": ["<store>" or
   "<store>:<key>"]}`, the host's settings tables (`FakeSettings.h`), e.g. `"system:show_touches": "1"`.
+- System Update (`nano/platform/host/Updater.cpp`) lists the `*.update.tar` of `files` at the top of the
+  fixture drive; any text will do as one.
 - `exit_status`: the status nano-headless must end with, 0 unless the scenario is a start that fails.
 - `overlay_layer`: false makes the fake overlay layer (`FakeOverlayLayer.h`) fail to be made.
 - `touch_viz_nano_draws`: false gives the firmware's answer to `platform/seams/TouchViz.h` (Android's
