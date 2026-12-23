@@ -17,8 +17,7 @@ config BR2_PACKAGE_JOEY64
 	  its mupen64plus core. Installed in /usr/lib/joey64 with
 	  /usr/bin/joey64, and Thimsy's joey64-run (first-run answers,
 	  PanVK's opt-in on RK3566) in /usr/share/thimsy/joey64.
-	  Started from mods/emulators/joey64.json and joey64-app.json
-	  (CU-JOEY64-LINUX). GPL-3.0+ with its bundled components'
+	  Started from mods/emulators/joey64.json (CU-JOEY64-LINUX). GPL-3.0+ with its bundled components'
 	  licences; legal-info keeps the fork's source, the core's and
 	  the Java runtime's.
 

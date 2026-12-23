@@ -52,7 +52,7 @@ const std::string kOverlay = "set sys.thimsy.overlay.path=a\n";
 TEST(Replay, GoldensMatch) {
     std::vector<std::string> names = traces();
     // The F.2 set: the ARC's three sources, a rocknix-joypad single source, an external pad
-    // mirrored (controls.md 4), the hotkey layer (controls.md 6), a pad unplugged mid-chord, Merge
+    // as players of their own (controls.md 4), the hotkey layer (controls.md 6), a pad unplugged mid-chord, Merge
     // Controllers (controls.md 4.11), the drivers' code families (controls.md 5.1, OA-76 Q10) and the
     // hotkey router with intercept as a lease (overlay.md 5.2 and section 8, PADD-ROUTER), and the
     // overlay's action request (the Quick Menu's "<Emulator> Menu" row, parity item 21).
@@ -142,7 +142,7 @@ TEST(Replay, QuotedNamesAndComments) {
     EXPECT_NE(got.find("5 pad EV_KEY BTN_SOUTH 1\n"), std::string::npos) << got;
 }
 
-// Thimsy Gamepad always has FF_RUMBLE (room for a merged pad's, core/Merger.h): on a device without a
+// Thimsy Gamepad always has FF_RUMBLE (room for an external pad's, core/Merger.h): on a device without a
 // motor its rumble goes nowhere until a pad is merged.
 TEST(Replay, APadWithoutAMotorStillTakesRumble) {
     std::string err;
@@ -187,12 +187,10 @@ TEST(Replay, SettingsReachTheHotkeyLayer) {
     EXPECT_EQ(got.find("60 pad"), std::string::npos) << got;
 }
 
-// The router's store writes for a summon from a mirror: the button map names that pad, as Nano's
-// overlay reads sys.gammaos.nano.bmap_dev (overlay.md 4.2), and the tap carries the summon.
-TEST(Replay, AMirrorsButtonMapSummonNamesItsPad) {
+// Only player 1 has the hotkeys (OA-85): the Button Map chord on player 2's controller summons nothing and
+// is the game's, but for its function button, which its device never sends.
+TEST(Replay, AnotherPlayersChordIsTheGames) {
     std::string err;
-    // Merge Controllers off (OA-77): merged, the one external pad would be player 1 through the
-    // Thimsy Gamepad, and the button map would name that.
     std::string got = replay(kArc + kOverlay + "set persist.gammaos.gamepad.merge_external=0\n" +
                                  "node pad name=\"8BitDo Pro 2\" bus=0x03 vendor=0x2dc8 product=0x6006\n"
                                  "caps pad keys BTN_SOUTH BTN_EAST BTN_NORTH BTN_WEST BTN_START BTN_SELECT BTN_MODE\n"
@@ -205,14 +203,10 @@ TEST(Replay, AMirrorsButtonMapSummonNamesItsPad) {
                                  "30 pad EV_SYN SYN_REPORT 0\n",
                              &err);
     EXPECT_EQ(err, "");
-    EXPECT_NE(got.find("30 chord summon 3 player 2\n"
-                       "30 set sys.gammaos.nano.bmap_dev=\"2dc8:6006::8BitDo Pro 2\"\n"
-                       "30 set sys.gammaos.nano.qs_summon=\"3\"\n"
-                       "30 set sys.gammaos.nano.show_overlay=\"1\"\n"
-                       "30 tap summon 3 player 2 seq 1\n"),
-              std::string::npos)
-        << got;
-    EXPECT_EQ(got.find("30 p2"), std::string::npos) << got;  // the chord never reaches the game
+    EXPECT_EQ(got.find("chord"), std::string::npos) << got;
+    EXPECT_EQ(got.find("summon"), std::string::npos) << got;
+    EXPECT_EQ(got.find("20 p2"), std::string::npos) << got;
+    EXPECT_NE(got.find("30 p2 EV_KEY BTN_SOUTH 1\n"), std::string::npos) << got;
 }
 
 const std::string kXbox =
@@ -241,59 +235,57 @@ TEST(Replay, MergeIsOnInEveryDisplayModeAndFollowsItsKey) {
     std::string err;
     std::string got = replay(kArc + kXbox, &err);
     EXPECT_EQ(err, "");
-    EXPECT_NE(got.find("merge xbox -> p1\n"), std::string::npos) << got;
+    EXPECT_NE(got.find("place xbox -> p1\n"), std::string::npos) << got;
     EXPECT_NE(got.find("set sys.thimsy.padd.merged=\"- 045e:0b13 Xbox Wireless Controller\"\n"), std::string::npos)
             << got;
     EXPECT_EQ(got.find("setup p2"), std::string::npos) << got;
     got = replay(kArc + kXbox + "10 set persist.gammaos.display.mode=dual\n20 set persist.gammaos.display.mode=mirror\n",
                  &err);
     EXPECT_EQ(err, "");
-    EXPECT_EQ(got.find("unmerge"), std::string::npos) << got;
+    EXPECT_EQ(got.find("0 place"), std::string::npos) << got;  // nothing moves at 10 or 20
     got = replay(kArc + kMergeOff + kXbox, &err);
-    EXPECT_NE(got.find("mirror xbox -> p2\n"), std::string::npos) << got;
-    EXPECT_EQ(got.find("merge xbox"), std::string::npos) << got;
+    EXPECT_NE(got.find("place xbox -> p2\n"), std::string::npos) << got;
+    EXPECT_NE(got.find("setup p2 name=\"Thimsy Player 2\" phys=\"thimsy-padd/p2\""), std::string::npos) << got;
+    EXPECT_EQ(got.find("place xbox -> p1"), std::string::npos) << got;
     got = replay(kArc + kXbox + "10 set persist.gammaos.gamepad.merge_external=0\n", &err);
-    EXPECT_NE(got.find("10 unmerge xbox\n10 mirror xbox -> p2\n"), std::string::npos) << got;
+    EXPECT_NE(got.find("10 place xbox -> p2\n"), std::string::npos) << got;
 }
 
-// The External Controllers sub-section (OA-77 F1): Nano's request in sys.thimsy.padd.assign gives a
-// pad a number once, swapping with the pad that had it, and sys.thimsy.padd.pads says every pad's id
-// and number. A request the rule refuses changes nothing; one already in the store when padd starts
-// is an earlier padd's and is not acted on.
+// The External Controllers sub-section (OA-85): Nano's request in sys.thimsy.padd.assign gives a pad a
+// number, 1 to 16, taken or not, or 0 for the lowest free one, and sys.thimsy.padd.pads says every pad's
+// id and number. A request the rule refuses changes nothing; one already in the store when padd starts is
+// an earlier padd's and is not acted on.
 TEST(Replay, TheExternalControllersSubSectionReassigns) {
     std::string err;
-    std::string got = replay(kArc + "set sys.thimsy.padd.assign=\"7 0 2\"\n" + kXbox + kEightBitDo +
-                                     "10 assign pad 1\n"
-                                     "20 assign pad 1\n"
-                                     "30 assign xbox 9\n"
-                                     "40 set persist.gammaos.gamepad.merge_external=0\n"
-                                     "50 assign xbox 1\n",
+    std::string got = replay(kArc + "set sys.thimsy.padd.assign=\"7 2 2\"\n" + kXbox + kEightBitDo +
+                                     "10 assign xbox 1\n"
+                                     "20 assign xbox 1\n"
+                                     "30 assign xbox 17\n"
+                                     "40 assign xbox 16\n"
+                                     "50 set persist.gammaos.gamepad.merge_external=0\n"
+                                     "60 assign xbox 0\n",
                              &err);
     EXPECT_EQ(err, "");
-    // At start: the Xbox pad (id 0) joins player 1, the 8BitDo pad (id 1) is player 2; the old
-    // request is left alone.
-    EXPECT_NE(got.find("set sys.thimsy.padd.pads=\"0:1 1:2\"\n"), std::string::npos) << got;
-    EXPECT_LT(got.find("10 assign pad"), got.find("unmerge")) << got;
-    // The 8BitDo pad to player 1: the two swap, every place given up before one is taken.
-    EXPECT_NE(got.find("10 assign pad -> p1\n10 unmirror pad (p2)\n10 unmerge xbox\n10 merge pad -> p1\n"
-                       "10 mirror xbox -> p2\n"),
-              std::string::npos)
-            << got;
-    EXPECT_NE(got.find("10 set sys.thimsy.padd.player.2=\"- 045e:0b13 Xbox Wireless Controller\"\n"
-                       "10 set sys.thimsy.padd.merged=\"- 2dc8:6006 8BitDo Pro 2\"\n"
-                       "10 set sys.thimsy.padd.pads=\"1:1 0:2\"\n"),
-              std::string::npos)
-            << got;
-    // The number it has, and one past the published players: nothing.
-    EXPECT_NE(got.find("20 assign pad -> p1\n30 assign xbox -> p9\n40 "), std::string::npos) << got;
-    // Merge off: the 8BitDo pad takes the lowest free number, 3; the Xbox pad stays 2 and cannot take 1.
-    EXPECT_NE(got.find("40 unmerge pad\n40 mirror pad -> p3\n"), std::string::npos) << got;
-    EXPECT_NE(got.find("40 set sys.thimsy.padd.pads=\"0:2 1:3\"\n"), std::string::npos) << got;
-    EXPECT_EQ(got.substr(got.find("50 assign")), "50 assign xbox -> p1\n") << got;
+    // At start: the 8BitDo pad (id 3), on USB, joins player 1, the Bluetooth Xbox pad (id 2) is player 2;
+    // the old request is left alone.
+    EXPECT_NE(got.find("set sys.thimsy.padd.pads=\"3:1 2:2\"\n"), std::string::npos) << got;
+    // The Xbox pad to player 1: the two share it, and player 2's device goes (on the home).
+    EXPECT_NE(got.find("10 place xbox -> p1\n"), std::string::npos) << got;
+    EXPECT_NE(got.find("10 gone p2\n"), std::string::npos) << got;
+    EXPECT_NE(got.find("10 set sys.thimsy.padd.pads=\"2:1 3:1\"\n"), std::string::npos) << got;
+    // The number it has, and one there is not: nothing.
+    EXPECT_NE(got.find("20 assign xbox -> p1\n30 assign xbox -> p17\n40 "), std::string::npos) << got;
+    EXPECT_NE(got.find("40 place xbox -> p16\n"), std::string::npos) << got;
+    // Merge off moves the automatic pad of player 1; the one set by hand stays.
+    EXPECT_NE(got.find("50 place pad -> p2\n"), std::string::npos) << got;
+    EXPECT_EQ(got.find("50 place xbox"), std::string::npos) << got;
+    // Automatic: the lowest free number, 3 now.
+    EXPECT_NE(got.find("60 place xbox -> p3\n"), std::string::npos) << got;
+    EXPECT_NE(got.find("60 set sys.thimsy.padd.pads=\"3:2 2:3\"\n"), std::string::npos) << got;
 }
 
 // Player LEDs (controls.md 4.12): the pad's LEDs are asked to show its player whenever it changes,
-// after its mirror or merge and before the players are published; merged, it shows 1. A leds line with
+// after the change and before the players are published; merged, it shows 1. A leds line with
 // no names (an Xbox One pad) prints none; a node with no leds line prints nothing.
 TEST(Replay, LedsFollowThePlayer) {
     std::string err;
@@ -304,7 +296,7 @@ TEST(Replay, LedsFollowThePlayer) {
     EXPECT_EQ(err, "");
     EXPECT_NE(got.find("led xbox -> p2: xpad0/brightness=\"7\"\nset sys.thimsy.padd.player.2="), std::string::npos)
             << got;
-    EXPECT_NE(got.find("10 merge xbox -> p1\n10 led xbox -> p1: xpad0/brightness=\"6\"\n"), std::string::npos) << got;
+    EXPECT_NE(got.find("10 led xbox -> p1: xpad0/brightness=\"6\"\n"), std::string::npos) << got;
     EXPECT_NE(got.find("20 led xbox -> p2: xpad0/brightness=\"7\"\n"), std::string::npos) << got;
     got = replay(kArc + kMergeOff + kXbox + "leds xbox\n", &err);
     EXPECT_NE(got.find("led xbox -> p2: none\n"), std::string::npos) << got;
@@ -349,7 +341,7 @@ TEST(Replay, TheVibrationDeviceWins) {
                                      "10 ff upload 0 100 0 20\n10 ff play 0 1\n",
                              &err);
     EXPECT_EQ(err, "");
-    EXPECT_NE(got.find("10 vib merged:xbox on strong=0x0064 weak=0x0000 for=20\n"), std::string::npos) << got;
+    EXPECT_NE(got.find("10 vib pad:xbox on strong=0x0064 weak=0x0000 for=20\n"), std::string::npos) << got;
     // Named after the motor's node: the built-in motor (the direct path).
     got = replay(kArc + "node event4 name=pwm-vibrator\ncaps event4 ff FF_RUMBLE\n" + kXbox +
                          "5 xbox EV_KEY BTN_SOUTH 1\n5 xbox EV_SYN SYN_REPORT 0\n"
@@ -361,7 +353,7 @@ TEST(Replay, TheVibrationDeviceWins) {
 }
 
 // The emergency hold drops every intercept lease (overlay.md 5.3, section 8 guard 3): the pad is the
-// game's again at once, and the mirror key says so. With no stage there is no overlay-reset to send.
+// game's again at once, and the key that shows it says so. With no stage there is no overlay-reset to send.
 TEST(Replay, TheEmergencyHoldDropsEveryLease) {
     std::string err;
     std::string got = replay(kArc +
@@ -395,7 +387,7 @@ TEST(Replay, InterceptIsALeaseNotTheKey) {
     EXPECT_EQ(err, "");
     // The store write: the pad still the game's (nothing released at 20).
     EXPECT_EQ(got.find("20 pad"), std::string::npos) << got;
-    // The lease: B let go in one batch, then the mirror key.
+    // The lease: B let go in one batch, then the key that shows it.
     EXPECT_NE(got.find("30 tap 4 intercept on\n30 pad EV_MSC MSC_SERIAL 1\n30 pad EV_KEY BTN_SOUTH 0\n"
                        "30 pad EV_SYN SYN_REPORT 0\n30 set sys.thimsy.padd.intercept=\"1\"\n"),
               std::string::npos)

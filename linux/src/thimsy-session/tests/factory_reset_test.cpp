@@ -35,7 +35,7 @@ TEST(FactoryReset, WritesTheFlagAndReboots) {
     ASSERT_TRUE(rig.running("FactoryReset"));
     EXPECT_FALSE(rig.svc.exists(factoryreset::kFlag));
     EXPECT_EQ(rig.ask("9:factory-reset"), "ok");
-    EXPECT_EQ(rig.svc.read(factoryreset::kFlag), "1\n");
+    EXPECT_EQ(rig.svc.read(factoryreset::kFlag), "erase-2\n");   // S00base's RESET_ORDER
     EXPECT_EQ(rig.svc.requests, (std::vector<std::string>{"reboot"}));
     // The session erases nothing itself: S00base does, at the next boot.
     EXPECT_EQ(rig.svc.read("/storage/.config/thimsy/keep"), "x\n");
@@ -64,8 +64,8 @@ TEST(FactoryReset, RefusesAnArgument) {
 
 TEST(FactoryReset, AFlagLeftAtStartIsReported) {
     Rig rig;
-    ASSERT_TRUE(rig.svc.write(factoryreset::kFlag, "1\n"));
+    ASSERT_TRUE(rig.svc.write(factoryreset::kFlag, factoryreset::kOrder));
     rig.start(makeFactoryResetModule());
     EXPECT_TRUE(rig.svc.logged("S00base did not erase the settings"));
-    EXPECT_TRUE(rig.svc.exists(factoryreset::kFlag));   // left for the next boot
+    EXPECT_TRUE(rig.svc.exists(factoryreset::kFlag));   // S00base's to act on or drop
 }

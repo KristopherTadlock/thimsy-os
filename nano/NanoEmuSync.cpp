@@ -77,7 +77,6 @@ const std::vector<Item>& items() {
         {"seedlessds", "com.seedlessds.app", false, "files/SeedlessDS/user", {"backup", "savestates"}},
         {"hakux", "com.rfandango.haku_x", false, "shared_prefs", {}},
         {"hakux", "com.rfandango.haku_x", false, "files/controllers.json", {}},
-        {"drastic", "com.dsemu.drastic", false, "shared_prefs", {}},
     };
     return kItems;
 }

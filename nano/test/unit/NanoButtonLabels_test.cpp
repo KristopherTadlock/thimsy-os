@@ -461,7 +461,4 @@ TEST(ButtonLabels, Path) {
     EXPECT_EQ("/data/system/nano_button_labels.json", L::labelsPath(""));
     EXPECT_EQ("/data/system/nano_button_labels.json", L::labelsPath("relative"));
     EXPECT_EQ("/storage/ABCD-1234/ES-DE/nano/button_labels.json", L::labelsPath("/storage/ABCD-1234/ES-DE/"));
-    // drastic-nano reads as root: the card's own mount, internal storage's media folder.
-    EXPECT_EQ("/mnt/media_rw/ABCD-1234/ES-DE/nano/button_labels.json", L::labelsPath("/storage/ABCD-1234/ES-DE", true));
-    EXPECT_EQ("/data/media/0/ES-DE/nano/button_labels.json", L::labelsPath("/storage/emulated/0/ES-DE", true));
 }

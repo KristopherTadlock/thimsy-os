@@ -94,6 +94,9 @@ class MountSys {
 
 std::unique_ptr<MountSys> makeRealMountSys();
 
+// The session's private staging point (step 0), under its own root-only run folder.
+constexpr const char* kPrivateStageDir = "/run/thimsy/session/stage";
+
 // Step 0: makes stageRoot a private mount (a bind of itself, after detaching whatever an earlier
 // session left there), so mounts under it never propagate. The bind itself does propagate, so this
 // runs before Nano's namespace exists. False (with *err) on failure, with the bind detached again.
@@ -102,6 +105,9 @@ bool prepareStage(MountSys& sys, const std::string& stageRoot, std::string* err)
 // The user namespace of step 3: maps uid -> 1000 and gid -> 1000, one id each. *nsFd is an open
 // /proc/<pid>/ns/user; the child is gone when this returns. On failure *err names the step.
 bool makeIdmapUserns(MountSys& sys, unsigned uid, unsigned gid, int* nsFd, std::string* err);
+// The same with the two map files' whole text (a launch's views, core/LaunchViews.h).
+bool makeIdmapUserns(MountSys& sys, const std::string& uidMap, const std::string& gidMap, int* nsFd,
+                     std::string* err);
 
 struct NanoMountResult {
     NanoAccess access = NanoAccess::Owned;

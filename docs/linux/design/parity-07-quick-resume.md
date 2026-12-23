@@ -37,7 +37,7 @@ What Linux already has that this design uses:
 
 ## Goal
 
-With Quick Resume on, a RetroArch game running at a power-off or reboot is saved, and the next boot starts that game from the saved point, as on Android. A normal quit always returns to the home, and no boot ever resumes an older state than the one the player left. Standalone emulators and ports are not resumed (Android resumes only RetroArch and drastic-nano, and drastic-nano does not ship on Linux).
+With Quick Resume on, a RetroArch game running at a power-off or reboot is saved, and the next boot starts that game from the saved point, as on Android. A normal quit always returns to the home, and no boot ever resumes an older state than the one the player left. Standalone emulators and ports are not resumed (Android resumes only RetroArch too).
 
 ## Scope
 
@@ -65,7 +65,7 @@ With Quick Resume on, a RetroArch game running at a power-off or reboot is saved
 
 **Save at the close.**
 
-2. Launcher (`nano/platform/linux/Launcher.cpp`, `retroarchAppend`): when `mQuickResumeEnabled` is passed in as a plan field (`LaunchPlan::quickResume`), add `savestate_auto_save = "true"`. RetroArch then writes `<content>.state.auto` when it quits on the stage's QUIT. Normal quits write it too; that is harmless, since auto load is only turned on for a resume launch (step 7).
+2. Launcher (`nano/platform/linux/Launcher.cpp`, `retroarchAppend`): when `mQuickResumeEnabled` is passed in as a plan field (`LaunchPlan::quickResume`), add `savestate_auto_save = "true"`. (As built, both keys are in every append config, and a user's own Auto Save State and Auto Load State are kept: CU-QUICK-RESUME-2, CU-GROUP-PARITY-A-2.) RetroArch then writes `<content>.state.auto` when it quits on the stage's QUIT. Normal quits write it too; that is harmless, since auto load is only turned on for a resume launch (step 7).
 3. Power-off from the Quick Menu over a game already goes through `prepareShutdown`, which lets the held game run and re-arms. On Linux its Esc writes (`overlay_esc`, `drop_input`) are store-only; the session's ladder sends the QUIT that matters. A game paused by the power-hold menu is let go by plan item 5's release on `shutdown_started`.
 
 **Record how the close ended, and disarm (the stale relaunch, part 2).**
@@ -82,9 +82,9 @@ With Quick Resume on, a RetroArch game running at a power-off or reboot is saved
 6. Add three answers to `nanoplat::Boot` (`nano/NanoPlatform.h`; firmware `platform/firmware/Boot.cpp`, Linux `platform/linux/Boot.cpp`, host fake):
    - `bool quickResumePreview()`: firmware true, Linux false.
    - `bool quickResumeAllowed()`: firmware true; Linux true only when `persist.thimsy.qr.closed` is `graceful`. A 12 s forced power-off, a non-graceful close, and a prime left by an earlier linux-next image never have it, so the boot clears `qr_prepared` and stays at the home (part 3 of the stale relaunch fix).
-   - `bool quickResumeReady(const std::string& rom)`: firmware returns `isQrRomStorageReady() && isRaConfigVolumeReady()` (today's gates, moved, so Android is unchanged); Linux returns true once `sys.boot_completed` is set and the drive holding the ROM is mounted (Android's Gate 2, the ROM's volume, `NanoMenuUtils.h:258-277`, read through the Linux drive list that `nanoseam::romSeedReady` uses, `platform/linux/EmulatorPaths.cpp:206-217`).
+   - `bool quickResumeReady(const std::string& rom)`: firmware returns `isQrRomStorageReady() && isRaConfigVolumeReady()` (today's gates, moved, so Android is unchanged); Linux returns true once `sys.boot_completed` is set and the drive holding the ROM is mounted (Android's Gate 2, the ROM's volume, `NanoMenuUtils.h:258-277`, read through the Linux drive list that `nanoseam::romSeedReady` uses, `platform/linux/EmulatorPaths.cpp:206-217`). The path's volume id comes from the shared `storepaths::volumeIdOf` on both builds.
 7. In the shared boot resume (`NanoMenu.cpp:3264` onwards): when `!quickResumeAllowed()`, clear `qr_prepared` and stay at the home. When `!quickResumePreview()`, skip the `/data/system/nano_cache` lookup and the `LibretroRunner` block, and go to the fallback splash. The fallback's wait (`:3944-3960`) asks `quickResumeReady` instead of the two Android gates and keeps Android's 1800-frame cap: if the drive never comes, RetroArch is started anyway after about 30 s, as on Android, and the session's normal-exit disarm (step 5) clears the prime when the user leaves it.
-8. One-shot resume flag: just before the handoff (`:4015-4020`), the Linux branch writes `sys.thimsy.launch.resume=1`. The Launcher reads it when it builds the plan, clears it, and adds `savestate_auto_load = "true"` to that launch's append config. `handoff_fired` is not reused for this: it stays "1" for the whole boot, which would make every later launch auto-load.
+8. One-shot resume flag: just before the handoff (`:4015-4020`), the platform's `Boot::quickResumeStarting()` runs (Linux's writes `sys.thimsy.launch.resume=1`; the firmware's does nothing). The Launcher reads it when it builds the plan, clears it, and adds `savestate_auto_load = "true"` to that launch's append config. `handoff_fired` is not reused for this: it stays "1" for the whole boot, which would make every later launch auto-load.
 9. Splash: the fallback's "Quick Resuming..." text and game name, unchanged.
 
 **Turn the Cap on.**
@@ -98,12 +98,12 @@ With Quick Resume on, a RetroArch game running at a power-off or reboot is saved
 - Plan item 5 (Power-hold menu) makes the overlay let the game run when a shutdown starts; without that release, a game paused by the power-hold menu could not take QUIT and would not save. Land item 5 first, or with this.
 - Plan item 6 (rows show only where their backend is in the image) makes the rows read `Cap::QuickResume`. Independent: either order works, since this item gates the behaviour itself (step 1).
 - Plan item 4 (Launch from the Quick Menu over a game): its launches arm through the overlay site; no change needed here.
-- Plan item 3 (light profile emulators) decides which RetroArch cores ship; this item works for any core that can save states. Plan item 17 (SeedlessDS on Linux) runs DS games in RetroArch, so they resume this way too if the core saves states.
+- Plan item 3 (light profile emulators) decides which RetroArch cores ship; this item works for any core that can save states. Corrected 2026-12-22: plan item 17 made SeedlessDS a standalone, the DS default, so a DS game is not resumed unless the melonDS DS core is picked for it.
 - Open PRs: the SYNC54 stack (#110-#113) touches `Launcher.cpp`'s neighbours and `NanoMenu.cpp` (+30 lines); rebase.
 
 ## Risks
 
-- **`prepareShutdown`'s Esc wait.** It waits up to 5 s for RetroArch to quit on an Esc sent through `sys.gammaos.nano.overlay_esc` (`NanoMenuSystem.cpp:787-795`), which nothing on Linux delivers. If `isRetroArchRunning()` sees the game on Linux, Power Off from the Quick Menu waits those 5 s before the session's QUIT. It does not break the save; check it on the device (check 1) and, if it shows, skip the wait where the platform closes the game itself.
+- **`prepareShutdown`'s Esc wait.** It waits up to 5 s for RetroArch to quit on an Esc sent through `sys.gammaos.nano.overlay_esc` (`NanoMenuSystem.cpp:787-795`), which nothing on Linux delivers. If `isRetroArchRunning()` sees the game on Linux, Power Off from the Quick Menu waits those 5 s before the session's QUIT. It does not break the save; check it on the device (check 1) and, if it shows, skip the wait where the platform closes the game itself. (Done in the group review: `Power::powerActionClosesGame()`, CU-GROUP-PARITY-A-5; the overlay sends no key and waits for nothing on Linux.)
 - **A core that cannot save states**: RetroArch writes no `.state.auto`, and the auto load at resume finds none, so the game starts from the beginning. Same as Android.
 - **QUIT not taken within 3 s** (a slow state write for a large core): the ladder moves to SIGTERM; the session sees `closed term` and disarms, so the next boot goes to the home, never to an older state. Measure the state write time for the heaviest shipped cores on the ARC.
 - **The 12 s forced power-off** skips the close; the `closed` packet never arrives and `persist.thimsy.qr.closed` is absent, so the next boot goes to the home.
@@ -160,6 +160,6 @@ With Quick Resume on, a RetroArch game running at a power-off or reboot is saved
 3. Never resume an older save after a close that did not save: the boot goes to the home (the `closed` record, steps 4 to 7). This is the owner's rule; Android's tree has no such check.
 4. No boot preview (no LibretroRunner on Linux).
 5. The splash's wait follows Android: up to 1800 frames for boot and the ROM's drive, then RetroArch starts anyway, with no message (`NanoMenu.cpp:3944-4021`). The "drive isn't there" toast and the 10 s Linux cap this doc first proposed are dropped.
-6. Which games: RetroArch only. Android also resumes drastic-nano, which leaves the Linux images (DS goes to SeedlessDS in RetroArch, plan item 17).
+6. Which games: RetroArch only. Android's code also resumes drastic-nano, which Thimsy's Android image does not have (`mods/15-update-apps.sh`). Corrected 2026-12-22: on Linux DS goes to SeedlessDS, a standalone that is not resumed; a DS game set to the melonDS DS core is.
 
 None open.

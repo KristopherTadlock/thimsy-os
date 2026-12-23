@@ -7,6 +7,7 @@ import contextlib
 import hashlib
 import io
 import os
+import re
 import zipfile
 
 from tests import util
@@ -240,24 +241,75 @@ class TestSourceLock(util.TestCase):
                     self.run_main(*args)
                 self.assertEqual(cm.exception.code, 2)
 
-    def test_commit_at_asks_for_the_branch_at_the_time(self):
+    AT = "2026-12-05T05:00:00Z"
+
+    def commit_at(self, repo, branch, commits, head):
+        """cs.commit_at over a made-up history (sha: (date, parents)), GitHub's list sorted by date
+        with every reachable commit, two to a page; and the paths asked for."""
         seen = []
 
-        def fake_api(repo, path, timeout=20.0):
+        def fake_api(_repo, path, timeout=20.0):
             seen.append(path)
             if path == "":
                 return {"default_branch": "main"}
-            return [{"sha": "f" * 40}]
+            start = re.match(r"/commits\?sha=([^&]+)&per_page=100$", path).group(1)
+            todo, reach = [commits.get(start) and start or head], set()
+            while todo:
+                c = todo.pop()
+                if c not in reach:
+                    reach.add(c)
+                    todo += [p for p in commits[c][1] if p in commits]
+            first = commits.get(start) and start or head
+            rest = sorted(reach - {first}, key=lambda c: commits[c][0], reverse=True)
+            return [{"sha": c, "commit": {"committer": {"date": commits[c][0]}},
+                     "parents": [{"sha": p} for p in commits[c][1]]} for c in ([first] + rest)[:2]]
         orig = cs.github_api
         cs.github_api = fake_api
         try:
-            self.assertEqual(cs.commit_at("https://github.com/o/r", None, "2026-12-05T05:00:00Z"), "f" * 40)
-            self.assertEqual(cs.commit_at("https://github.com/o/r", "libretro", "2026-12-05T05:00:00Z"),
-                             "f" * 40)
+            return cs.commit_at(repo, branch, self.AT), seen
         finally:
             cs.github_api = orig
-        self.assertEqual(seen, ["", "/commits?sha=main&until=2026-12-05T05%3A00%3A00Z&per_page=1",
-                                "/commits?sha=libretro&until=2026-12-05T05%3A00%3A00Z&per_page=1"])
+
+    # FBNeo's morning (read from GitHub 2026-12-22): upstream's 72481e64 of the evening before came
+    # in with the merge of 07:27, after the nightly's hour. The newest by date at 05:00 is 72481e64,
+    # which the branch did not have and which has no libretro folder.
+    FBNEO = {"20b55252" * 5: ("2026-12-05T07:27:21Z", ["ed65bcf5" * 5, "a4dfa0c9" * 5]),
+             "a4dfa0c9" * 5: ("2026-12-05T07:27:21Z", ["ed65bcf5" * 5, "7a3b0558" * 5]),
+             "7a3b0558" * 5: ("2026-12-05T07:26:16Z", ["72481e64" * 5]),
+             "72481e64" * 5: ("2026-12-04T22:44:37Z", ["db10982b" * 5]),
+             "ed65bcf5" * 5: ("2026-12-04T22:34:27Z", ["db10982b" * 5]),
+             "db10982b" * 5: ("2026-12-04T22:16:27Z", [])}
+
+    def test_commit_at_stays_on_the_branchs_own_line(self):
+        found, seen = self.commit_at("https://github.com/o/r", None, self.FBNEO, "20b55252" * 5)
+        self.assertEqual(found, "ed65bcf5" * 5)
+        self.assertEqual(seen, ["", "/commits?sha=main&per_page=100",
+                                "/commits?sha=%s&per_page=100" % ("ed65bcf5" * 5)])
+
+    def test_commit_at_asks_for_the_cores_own_branch(self):
+        found, seen = self.commit_at("https://github.com/o/r", "libretro", self.FBNEO, "ed65bcf5" * 5)
+        self.assertEqual(found, "ed65bcf5" * 5)
+        self.assertEqual(seen, ["/commits?sha=libretro&per_page=100"])
+
+    def test_commit_at_a_branch_younger_than_the_nightly(self):
+        self.assertIsNone(self.commit_at("https://github.com/o/r", "main",
+                                         {"b" * 40: ("2026-12-06T00:00:00Z", [])}, "b" * 40)[0])
+
+    def test_the_locks_commits_by_time_are_on_their_branchs_line(self):
+        # The four cores whose newest commit by date was not their branch's (BUILD-2's lookup of
+        # 2026-12-20): a pull request's commit merged later (mGBA, SwanStation) or upstream's
+        # (FBNeo, PCSX ReARMed). FBNeo's commit is read from Android's binary, the others are the
+        # heads GitHub's record of pushes gives for that hour.
+        rows = cs.read_src_lock(cs.OUT)
+        self.assertEqual({c: rows[c][1][:8] for c in ("fbneo", "mgba", "pcsx_rearmed", "swanstation")},
+                         {"fbneo": "20b55252", "mgba": "1cf9aba0", "pcsx_rearmed": "921faa09",
+                          "swanstation": "631f0fb3"})
+        self.assertNotIn("~at:", rows["fbneo"][2])
+
+    def test_fbneos_tables_and_core_are_one_commit(self):
+        with open(os.path.join(util.ROOT, "mods", "buttonmap-arcade", "fbneo.tsv"), encoding="utf-8") as f:
+            table = re.search(r"(?m)^#upstream\tlibretro/FBNeo ([0-9a-f]{40})$", f.read()).group(1)
+        self.assertEqual(cs.read_src_lock(cs.OUT)["fbneo"][1], table)
 
     def test_dry_run_writes_nothing(self):
         self.assertEqual(self.run_main("--dry-run"), 0)

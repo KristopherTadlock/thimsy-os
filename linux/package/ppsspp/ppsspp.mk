@@ -18,15 +18,22 @@ PPSSPP_SITE_METHOD = git
 PPSSPP_GIT_SUBMODULES = YES
 PPSSPP_LICENSE = GPL-2.0+
 PPSSPP_LICENSE_FILES = LICENSE.TXT
-# SDL is reached through its sdl2 pkg-config module: Thimsy's SDL2, or
-# sdl2-compat on Thimsy's SDL3 (thimsy-sdl2's choice, decision I43, SDL-PATCH).
-PPSSPP_DEPENDENCIES = host-pkgconf thimsy-sdl2 libegl libgles zlib libpng
-# GLES through EGL, no Vulkan on Mali (decision D11), the bundled FFmpeg, no
-# X11 or Wayland; option names from PPSSPP's CMakeLists.txt as remembered
-# (guess, checked at the first build).
+# PPSSPP 2.0 left SDL2 for SDL3 and SDL3_ttf, and does not configure without
+# them: Thimsy's SDL3, with the same hook and rotation patches as its SDL2
+# (CU-FIRST-IMAGE-10). libcurl is for its HTTPS (the store, achievements): the
+# headers here, the library opened at run time.
+PPSSPP_DEPENDENCIES = host-pkgconf thimsy-sdl3 thimsy-sdl3-ttf libegl libgles zlib libpng libcurl
+# GLES, no Vulkan on Mali (decision D11), the bundled FFmpeg, no X11 or
+# Wayland, its own parts linked in (Buildroot turns BUILD_SHARED_LIBS on).
+# USING_EGL off: PPSSPP's own EGL display, surface and swap know X11 and Wayland
+# windows only; without it the context and the swap are SDL's, which Thimsy's
+# rotation and hook patches need. USING_FBDEV on: always full screen, and no X11
+# in the EGL headers.
 PPSSPP_CONF_OPTS = \
 	-DARM64=ON \
-	-DUSING_EGL=ON \
+	-DBUILD_SHARED_LIBS=OFF \
+	-DUSING_EGL=OFF \
+	-DUSING_FBDEV=ON \
 	-DUSING_GLES2=ON \
 	-DUSING_X11_VULKAN=OFF \
 	-DUSE_WAYLAND_WSI=OFF \

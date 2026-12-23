@@ -701,7 +701,6 @@ TEST(BiosCatalog, LayoutNamesAreTheDefinitionsSlots) {
   EXPECT_STREQ(slotLayoutName(SLOT_RA), "retroarch");
   EXPECT_STREQ(slotLayoutName(SLOT_RA_FOLDER), "retroarch");
   EXPECT_STREQ(slotLayoutName(SLOT_PPSSPP_FONT), "ppsspp_font");
-  EXPECT_STREQ(slotLayoutName(SLOT_DRASTIC), "drastic");
   EXPECT_STREQ(slotLayoutName(SLOT_SCUMMVM), "scummvm");
   EXPECT_STREQ(slotLayoutName(SLOT_FLYCAST), "flycast");
   EXPECT_STREQ(slotLayoutName(SLOT_DOLPHIN_GC), "");

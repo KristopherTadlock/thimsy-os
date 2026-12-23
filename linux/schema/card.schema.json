@@ -32,7 +32,7 @@
     },
     "copies": {
       "type": "array",
-      "description": "Files one platform copied for its own emulator from another emulator's folder (Flycast data/ BIOS into retroarch/system/dc/, DraStic BIOS into the melonDS DS names). Paths are relative to emulator_config/.",
+      "description": "Files one platform copied for its own emulator from another emulator's folder (Flycast data/ BIOS into retroarch/system/dc/). Paths are relative to emulator_config/.",
       "items": {"$ref": "#/definitions/copy"}
     }
   },

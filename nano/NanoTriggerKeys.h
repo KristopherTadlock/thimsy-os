@@ -1,7 +1,7 @@
 // The L2/R2 press made from an analog trigger (xbox_triggers_plan.md step 2). gammapad's virtual pad
 // ("Xbox Wireless Controller") reports its triggers only as the axes ABS_BRAKE/ABS_GAS, as a real Xbox
 // pad does, with no BTN_TL2/BTN_TR2 (persist.gammaos.gamepad.digital_triggers 0, the default). Nano's
-// menus, its Quick Resume runner and drastic-nano act on a BTN_TL2/BTN_TR2 press, so each of their
+// menus and its Quick Resume runner act on a BTN_TL2/BTN_TR2 press, so each of their
 // evdev readers takes its events through readEvent here: a trigger pulled to half way gives a
 // BTN_TL2/BTN_TR2 press, let go below 37.5% its release, right after the axis event and before the
 // frame's SYN_REPORT. Every existing BTN_TL2/BTN_TR2 case then works unchanged.
@@ -15,11 +15,12 @@
 // One threshold everywhere Thimsy turns a trigger into a press (owner decision): press at 50% of the
 // axis's travel, release below 37.5%. On gammapad's 0..32767 scale press >= 16384, release < 12288
 // (gammapad TriggerGate.h, BrowserMode, ScreenMapMode); Android float 0.5 / 0.375; Linux padd 128 / 96
-// of 255 (Merger.h). The two AOSP copies (this and gammapad's) are pinned by host tests.
+// of 255 (Merger.h). The points and the rule are NanoTriggerGate.h's, which padd compiles too; gammapad's
+// own copy is pinned by a host test.
 //
 // No Android calls (only <linux/input.h>, ioctl and read): Android's Nano and the Linux build (nanoplat)
 // can share it. Work happens only on trigger axis events (no per-frame cost). Each fd is read by one
-// thread at a time (Nano's render thread; drastic-nano's render loop and fast input thread open their
+// thread at a time (Nano's render thread; a native game's render loop and fast input thread open their
 // own fds).
 #pragma once
 
@@ -29,6 +30,8 @@
 
 #include <cstdint>
 
+#include "NanoTriggerGate.h"   // pressPoint, releasePoint, pressed: shared with thimsy-padd
+
 namespace nanotrig {
 
 constexpr float kPressFrac = 0.5f;
@@ -37,14 +40,6 @@ constexpr float kReleaseFrac = 0.375f;
 constexpr int kPress32767 = 16384;
 constexpr int kRelease32767 = 12288;
 
-// The press and release points of an axis from MIN to MAX: a pull of at least pressPoint presses, a
-// value below releasePoint lets go.
-constexpr int pressPoint(int min, int max) {
-    return (int)(min + ((int64_t)max - min + 1) / 2);
-}
-constexpr int releasePoint(int min, int max) {
-    return (int)(min + ((int64_t)max - min + 1) * 3 / 8);
-}
 static_assert(pressPoint(0, 32767) == kPress32767 && releasePoint(0, 32767) == kRelease32767,
               "gammapad's scale: 16384 / 12288");
 static_assert(pressPoint(0, 255) == 128 && releasePoint(0, 255) == 96, "Linux padd: 128 / 96 of 255");
@@ -188,7 +183,7 @@ public:
         t &= 1;
         const Side& s = mCfg.side[t];
         if (!mProbed || !s.synth) return;
-        mDown[t] = ok && (mDown[t] ? value >= s.release : value >= s.press);
+        mDown[t] = ok && pressed(mDown[t], value, s.press, s.release);
     }
     // Key events still waiting to be read are dropped (their state is the one resynced).
     void dropQueued() { mCount = mHead = 0; }
@@ -229,9 +224,7 @@ private:
         const int t = sideOf(ev.code);
         if (t < 0 || !mCfg.side[t].synth) return -1;
         const Side& s = mCfg.side[t];
-        bool now = mDown[t];
-        if (!mDown[t] && ev.value >= s.press) now = true;
-        else if (mDown[t] && ev.value < s.release) now = false;
+        const bool now = pressed(mDown[t], ev.value, s.press, s.release);
         if (now == mDown[t]) return -1;
         mDown[t] = now;
         return t;

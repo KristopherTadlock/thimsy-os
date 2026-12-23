@@ -18,8 +18,10 @@
 // <ms> an event is stamped when it is read.
 #pragma once
 
+#include <functional>
 #include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "core/KeyMachine.h"
@@ -36,8 +38,12 @@ class Evdev {
     Evdev(const Sysfs& sysfs, bool fake);
     ~Evdev();
 
-    // Opens the relevant nodes not yet open; closes ones that vanished. Returns true if the set of
-    // descriptors changed (the loop re-registers them).
+    // Which nodes ("event3") may be read at all: a port's own devices may not, or its fake power key
+    // would be the user's (core/InputNodes.h). Without it every node may.
+    void setReadable(std::function<bool(const std::string&)> readable) { readable_ = std::move(readable); }
+
+    // Opens the relevant nodes not yet open; closes ones that vanished or may not be read any more.
+    // Returns true if the set of descriptors changed (the loop re-registers them).
     bool scan();
     std::vector<int> fds() const;
     // Reads what is ready on fd; nowMs stamps text events. False when the node went away.
@@ -61,6 +67,7 @@ class Evdev {
     const Sysfs& sysfs_;
     bool fake_;
     std::map<int, Node> nodes_;
+    std::function<bool(const std::string&)> readable_;
 };
 
 }  // namespace session

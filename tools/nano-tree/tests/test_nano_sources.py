@@ -22,8 +22,7 @@ from nanotree.sources import SECTIONS, SourceList  # noqa: E402
 NANO = os.path.join(ROOT, "nano")
 SOURCES = os.path.join(NANO, "build", "sources.txt")
 HAVE = os.path.isfile(SOURCES) and os.path.isfile(os.path.join(NANO, "Android.bp"))
-# drastic-nano's test: its production file is a sibling outside nano/ (C.1).
-NOT_HOST_TESTS = {"test/unit/DsScreenLayout_test.cpp"}
+NOT_HOST_TESTS = set()
 
 
 def _nano_files():
@@ -65,11 +64,11 @@ class Scan(unittest.TestCase):
         self.assertEqual(optional, {"gen.h"})
 
     def test_classify(self):
-        sib = {"DsScreenLayout.h"}
+        sib = {"SiblingLayout.h"}
         cases = {("zlib.h", "<"): ("lib", "zlib"), ("openssl/md5.h", "<"): ("lib", "openssl"),
                  ("binder/IBinder.h", "<"): ("android", ""), ("vector", "<"): ("system", ""),
                  ("sys/stat.h", "<"): ("system", ""), ("gtest/gtest.h", "<"): ("gtest", ""),
-                 ("DsScreenLayout.h", '"'): ("sibling", ""), ("Nope.h", '"'): ("missing", ""),
+                 ("SiblingLayout.h", '"'): ("sibling", ""), ("Nope.h", '"'): ("missing", ""),
                  ("weird/thing.h", "<"): ("unknown", ""), ("arm_neon.h", "<"): ("arch", ""),
                  ("windows.h", "<"): ("foreign", ""), ("thimsy/config.h", "<"): ("libthimsy", "")}
         for (name, quote), want in cases.items():
@@ -145,7 +144,7 @@ class AgainstAndroidBp(unittest.TestCase):
 
     def test_test_unit(self):
         """[test-unit]'s production files are gammaos_nano_unit_tests' (no more, no fewer), and its
-        tests are test/unit/*_test.cpp without drastic-nano's."""
+        tests are test/unit/*_test.cpp."""
         m = self.bp.module("gammaos_nano_unit_tests")
         entries = [s for s in self.bp.srcs(m) if not s.startswith(":")]
         globbed = [s for s in entries if any(c in s for c in "*?[")]

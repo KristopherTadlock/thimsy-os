@@ -25,6 +25,7 @@
 #include <vector>
 
 #include "HostControl.h"
+#include "NanoExtPads.h"
 
 namespace nanohost {
 
@@ -34,10 +35,30 @@ class FakeExternalPads : public nanoplat::ExternalPads {
  public:
     bool available() override { return true; }
     std::vector<nanoplat::ExternalPad> list() override { return {}; }
+    bool read(std::vector<nanoplat::ExternalPad>* out) override {
+        out->clear();
+        return true;
+    }
     bool assign(int id, int player) override {
         event("pads", "\"op\":\"assign\",\"id\":" + std::to_string(id) + ",\"player\":" + std::to_string(player));
         return true;
     }
+    bool vibrate(int id) override {
+        ++vibrateSeq_;
+        event("pads", "\"op\":\"vibrate\",\"id\":" + std::to_string(id));
+        return true;
+    }
+    int lastVibrateSeq() const override { return vibrateSeq_; }
+    bool identify(bool on) override {
+        event("pads", std::string("\"op\":\"identify\",\"on\":") + (on ? "true" : "false"));
+        return true;
+    }
+    const char* pressedKey() const override { return ""; }
+    const char* vibratedKey() const override { return ""; }
+    bool needsControllerEnable() const override { return false; }
+
+ private:
+    int vibrateSeq_ = -1;
 };
 
 }  // namespace

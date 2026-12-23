@@ -69,6 +69,9 @@ struct State {
     std::mutex storeMu;
     std::atomic<thimsy::ConfigStore*> current{nullptr};
     std::vector<std::unique_ptr<thimsy::ConfigStore>> stores;  // kept until exit: see init()
+    // The keyboard bridge's own small store (InitOptions::oskDir), or null; oskDir is its folder.
+    std::atomic<thimsy::ConfigStore*> osk{nullptr};
+    std::atomic<const std::string*> oskDir{nullptr};
     bool triedDefault = false;
 
     std::mutex infoMu;
@@ -129,6 +132,54 @@ void announce(std::string_view key, std::string_view value) {
     }
 }
 
+// The keyboard bridge's keys. The program that asks for the keyboard is a game or an app, which may not
+// write the property store (that is where orders to root travel), so these keys live in a folder of
+// their own that it may write (DECISIONS.md ROOT-ORDERS-4).
+constexpr const char* kOskPrefix = "sys.gammaos.nano.osk_";
+constexpr const char* kOskDirKey = "sys.gammaos.nano.osk_dir";
+
+bool isOskKey(std::string_view key) { return key.compare(0, strlen(kOskPrefix), kOskPrefix) == 0; }
+
+// The store a key lives in; the process-wide one for every key but the bridge's.
+thimsy::ConfigStore* storeFor(std::string_view key) {
+    if (isOskKey(key)) {
+        if (thimsy::ConfigStore* p = state().osk.load(std::memory_order_acquire)) return p;
+    }
+    return store();
+}
+
+// Opens the bridge's store beside the main one, or closes the way to an earlier one. Without it the
+// keys stay in the main store, where a game's request never comes. Caller holds storeMu.
+void openOskLocked(State& s, const InitOptions& options) {
+    s.osk.store(nullptr, std::memory_order_release);
+    s.oskDir.store(nullptr, std::memory_order_release);
+    if (options.oskDir.empty()) return;
+    thimsy::ConfigStore::Roots roots;
+    roots.runDir = options.oskDir;
+    roots.persistFile = options.oskDir + "/ro/persist.props";   // never read or written: no such key here
+    std::string err;
+    std::unique_ptr<thimsy::ConfigStore> st = thimsy::ConfigStore::open(roots, &err);
+    if (!st) {
+        __android_log_print(ANDROID_LOG_WARN, kTag, "keyboard bridge: %s: %s", options.oskDir.c_str(), err.c_str());
+        return;
+    }
+    thimsy::ConfigStore* raw = st.get();
+    raw->addObserver("", [raw](std::string_view key, std::string_view value) {
+        if (!isOskKey(key)) return;   // any other name in that folder means nothing
+        if (tlOwnSetKey != nullptr && key == tlOwnSetKey) return;
+        if (state().osk.load(std::memory_order_acquire) != raw) return;
+        announce(key, value);
+    });
+    if (options.watch && !raw->startWatching()) {
+        __android_log_print(ANDROID_LOG_WARN, kTag, "keyboard bridge: can't watch %s", options.oskDir.c_str());
+    }
+    s.stores.push_back(std::move(st));
+    static std::vector<std::unique_ptr<std::string>>* names = new std::vector<std::unique_ptr<std::string>>();
+    names->push_back(std::make_unique<std::string>(options.oskDir));
+    s.oskDir.store(names->back().get(), std::memory_order_release);
+    s.osk.store(raw, std::memory_order_release);
+}
+
 // Opens a store and makes it current. Caller holds storeMu.
 thimsy::ConfigStore* openLocked(State& s, const InitOptions& options, std::string* err) {
     thimsy::ConfigStore::Roots roots;
@@ -149,6 +200,7 @@ thimsy::ConfigStore* openLocked(State& s, const InitOptions& options, std::strin
     }
     s.stores.push_back(std::move(st));
     s.current.store(raw, std::memory_order_release);
+    openOskLocked(s, options);
     return raw;
 }
 
@@ -174,12 +226,16 @@ prop_info* existingInfo(std::string_view name) {
 
 std::string getValue(const char* key) {
     if (!validKey(key)) return std::string();
-    thimsy::ConfigStore* st = store();
+    // The folder is the bridge's own, never one the asking program names.
+    if (strcmp(key, kOskDirKey) == 0) {
+        if (const std::string* dir = state().oskDir.load(std::memory_order_acquire)) return *dir;
+    }
+    thimsy::ConfigStore* st = storeFor(key);
     return st ? st->get(key) : std::string();
 }
 
 uint32_t serialOf(const prop_info* pi) {
-    thimsy::ConfigStore* st = store();
+    thimsy::ConfigStore* st = storeFor(pi->name);
     const uint32_t base = st ? st->serial(pi->name) : 0;
     uint32_t serial = base + pi->ownSets.load(std::memory_order_acquire) + 1;
     return serial == 0 ? 1 : serial;
@@ -226,7 +282,7 @@ std::chrono::milliseconds pollInterval() {
 int setProperty(const char* key, const char* value) {
     if (key == nullptr) return -1;
     if (value == nullptr) value = "";
-    thimsy::ConfigStore* st = store();
+    thimsy::ConfigStore* st = storeFor(key);
     if (st == nullptr) return -1;
     const char* const outer = tlOwnSetKey;
     tlOwnSetKey = key;

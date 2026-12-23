@@ -81,14 +81,19 @@ bool batteryEmpty(const SupplyState& s, int shutdownMv);
 extern const char kPromptDir[];
 extern const char kToastKey[];   // sys.gammaos.prompt.toast
 constexpr Ms kNoticeMs = 4000;   // Android's NOTICE_MS
+constexpr Ms kToastMs = 2000;    // Toast.LENGTH_SHORT, as gammapad's toasts
 
 // toast.json's text for a notice.
 std::string noticeJson(long long gen, const std::string& key, const std::string& arg, Ms durationMs);
+// toast.json's text for a program's own words, shown as they are (Android's toasts, not translated).
+std::string toastJson(long long gen, const std::string& text, Ms durationMs);
 // The generation after the one sys.gammaos.prompt.toast holds ("<gen>" or "<gen>|hide").
 long long nextToastGen(const std::string& current);
 // Writes toast.json and sets sys.gammaos.prompt.toast. False (logged) when the file could not be
 // written.
 bool writeNanoNotice(Context& ctx, const std::string& key, const std::string& arg, Ms durationMs = kNoticeMs);
+// The same with a toast's text.
+bool writeNanoToast(Context& ctx, const std::string& text, Ms durationMs = kToastMs);
 
 std::unique_ptr<Module> makeBatteryModule();
 

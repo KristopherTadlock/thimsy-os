@@ -6,8 +6,6 @@
 sha256  7f607a00dd0d28a729d5a4811205812eef01cf6ef6155025febb6f36a9062d52  ffmpeg-9.0.tar.xz
 # The patch: hashed from its download on 2026-12-11 (linux/tools/pin_hashes.py).
 sha256  afd04c202c27081c355d8d34b58a52c4141de26433007e27ed6e0d2093d10d3c  0001-v4l2-request.patch
-# TODO(G10): the licence files get their hashes at the first download of the
-# tarball, which could not be fetched here (DECISIONS.md CU-W40-A4-1). With
-# BR2_DOWNLOAD_FORCE_CHECK_HASHES the build refuses them until then:
-# sha256  <hash>  LICENSE.md
-# sha256  <hash>  COPYING.LGPLv2.1
+# Hashed from the downloads on 2026-12-22 (linux/tools/pin_hashes.py).
+sha256  2e1d16c72fd74e12063776371da757322f8b77589386532f4fd8634bde7de1af  LICENSE.md
+sha256  246041b6ecf9bc32d718a62c57877c78b5eb397b6467e74ed7ae2626ab189c30  COPYING.LGPLv2.1

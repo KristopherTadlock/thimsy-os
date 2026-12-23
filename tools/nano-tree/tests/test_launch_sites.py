@@ -17,9 +17,10 @@ OVERLAY = "the menu over a game: it stays open on every platform and never ends 
 NONE = "keys set back or carried on; nothing is launched"
 #   (file, function): (number of commitLaunch() calls, what follows)
 SITES = {
-    ("NanoMenu.cpp", "threadLoop"): (19, ENDS),
+    ("NanoMenu.cpp", "threadLoop"): (10, ENDS),
     ("NanoMenuInput.cpp", "handleSelect"): (8, FADE),
     ("NanoMenuInput.cpp", "armAppLaunchTrigger"): (1, HELPER),
+    ("NanoMenuInput.cpp", "fireHeldLaunchTrigger"): (1, HELPER),   # armAppLaunchTrigger()'s start, after the controller service answered
     ("NanoMenuInput.cpp", "pollInput"): (1, ENDS),
     ("NanoMenuPS3Menu.cpp", "launchAndroidSettings"): (4, FADE),
     ("NanoMenuPS3Menu.cpp", "launchUrl"): (3, FADE),
@@ -31,11 +32,11 @@ SITES = {
     ("NanoControlCenter.cpp", "ccLaunchBottomApp"): (2, OVERLAY),
     ("NanoMenuOverlay.cpp", "moveAppTick"): (1, OVERLAY),
     ("NanoMenuOverlay.cpp", "overlayKillAll"): (1, OVERLAY),
-    ("NanoMenuOverlay.cpp", "overlayLaunchCommand"): (2, OVERLAY),
-    ("NanoMenuOverlay.cpp", "overlayLaunchGame"): (1, OVERLAY),
-    ("NanoMenuOverlay.cpp", "overlayLaunchPackage"): (2, OVERLAY),
+    ("NanoMenuOverlay.cpp", "overlayLaunchCommand"): (5, OVERLAY),
+    ("NanoMenuOverlay.cpp", "overlayLaunchPackage"): (1, OVERLAY),
     ("NanoMenuOverlay.cpp", "overlayLaunchUrl"): (1, OVERLAY),
     ("NanoMenuOverlay.cpp", "overlayQuitToHome"): (1, OVERLAY),
+    ("NanoMenuOverlay.cpp", "restoreLaunchRecord"): (2, NONE),   # a start that failed: the old game's record again
     ("NanoMenuPS3Menu.cpp", "ndsRestoreReturnPath"): (1, NONE),
     ("NanoMenuState.cpp", "buildMenu"): (2, NONE),
     ("platform/android/GameRunning.cpp", "resetForReturn"): (1, NONE),
@@ -43,19 +44,14 @@ SITES = {
 # Every _exit() in the shared code.
 EXITS = {
     ("NanoMenu.cpp", "readyToRun"): 1,
-    ("NanoMenu.cpp", "threadLoop"): 3,   # the DS player takes the display, twice (the launcher has none);
-                                         # Quick Resume cancelled: Nano starts afresh
     ("NanoMenuOta.cpp", "otaFlowTick"): 1,
-    ("NanoMenuOverlay.cpp", "overlayLaunchGame"): 1,   # a child process
     ("NanoMenuOverlay.cpp", "overlayTermHandler"): 1,
     ("NanoOtaCheck.cpp", "otaDownloadAndStage"): 1,    # a child process, as the next two
     ("NanoOtaCheck.cpp", "runProcess"): 1,
     ("NanoSdMove.cpp", "runArgv"): 1,
 }
-# threadLoop's launches each end within this many lines of their trigger, but for the DS game that Quick Resume
-# starts behind its own preview: it ends some frames later, with that preview's own trigger.
-FAR = ['.doLaunch(""));']
-NEAR = 40
+# threadLoop's launches each end within this many lines of their trigger.
+NEAR = 45
 
 
 def functions(text):
@@ -120,7 +116,7 @@ class LaunchSites(unittest.TestCase):
     def test_only_after_launch_ends_the_loop(self):
         self.assertEqual(self.having(r"\bmExitRequested = true"), {("NanoMenuInput.cpp", "afterLaunch"): 1})
         self.assertEqual(self.having(r"(?<!:)\bafterLaunch\("), {
-            ("NanoMenu.cpp", "threadLoop"): 5,       # Quick Resume, and the DS player from the boot
+            ("NanoMenu.cpp", "threadLoop"): 2,       # Quick Resume, with its preview and without
             ("NanoMenuInput.cpp", "pollInput"): 1,   # the end of the launch effect
             ("platform/android/GameRunning.cpp", "resumeGame"): 1})   # back to a game that runs
 
@@ -128,9 +124,9 @@ class LaunchSites(unittest.TestCase):
         body = self.bodies[("NanoMenu.cpp", "threadLoop")]
         ends = [i for i, x in enumerate(body) if "afterLaunch(" in x or "mLaunchFadeStart = uptimeMillis()" in x]
         triggers = [i for i, x in enumerate(body) if re.search(r"\.(retroarch|doLaunch)\(", x)]
-        self.assertGreaterEqual(len(triggers), 6)
+        self.assertGreaterEqual(len(triggers), 4)
         far = [body[i] for i in triggers if not any(i <= e <= i + NEAR for e in ends)]
-        self.assertEqual([x.strip() for x in far], FAR)
+        self.assertEqual([x.strip() for x in far], [])
 
     def test_no_launch_ends_the_process(self):
         self.assertEqual(self.having(r"\b_exit\("), EXITS)

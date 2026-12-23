@@ -15,7 +15,8 @@
 //      uinput, with RLIMIT_RTPRIO 2 and the launch channel (a SOCK_SEQPACKET socketpair) as fd 3,
 //      and writes sys.thimsy.stage.pid. The request is answered "ok" here.
 //   3. The stage sends "spawn" on the channel; the module forks the game into launch-<n>/game, in
-//      its own session (setsid), with uinput only for a port, RLIMIT_RTPRIO 0, the stdio the stage
+//      its own session (setsid), as the user game or app (never nano: core/Accounts.h
+//      launchIdentity), with its own view of the files (core/LaunchViews.h), uinput only for a port, RLIMIT_RTPRIO 0, the stdio the stage
 //      passed, and the game environment (launch.json's env, then the session's: the GPU pack's and
 //      every module's contribution, this module's overlay.md 4.2 variables among them). It writes
 //      sys.thimsy.game.pid and answers "spawned <pid>" with the game's pidfd; at the game's exit it
@@ -36,13 +37,16 @@
 // display leases working, gets its own lease of the panel (the module is master, the lessor). When its
 // stage reports `parked` (the overlay's way home, the game frozen) the lease is revoked, master dropped
 // and Nano comes back while the launch stays: parked, frozen, its cgroups and processes kept, its
-// game at oom_score_adj 900. `launch:resume:<n>` brings it back with a new lease (passed with `unpark`);
-// `launch:replace:<n>` closes it by its ladder, waits for it to end, then starts launch.json. Any number
-// may be parked beside the active launch. A launch from the Quick Menu over a kept app (`next:park`)
-// starts when that app has parked, and one of a parked app (`next`) brings it back once the game in
-// front has closed, both without Nano in between. Memory pressure (PSI, or MemAvailable without it)
-// ends the oldest, at most one a second; a power-off closes them all with the active one; a sleep
-// leaves them frozen. Parked launches are listed in sys.thimsy.launch.parked and /run/thimsy/parked.json.
+// game at oom_score_adj 900. A `launch` of the same package brings it back with a new lease (passed with
+// `unpark`), or, for other content or a page, closes it by its ladder, waits for it to end, then starts
+// launch.json (parkedChoice); Nano's request says neither. Before a launch with other content Nano asks
+// `launch:close:<n>` and writes the new game's settings once parked.json no longer lists the copy; a launch
+// that comes while one still closes waits for its end, so an app never runs twice. Any number may be parked
+// beside the active launch. A launch from the Quick Menu over a kept app (`next:park`) starts when that app
+// has parked, and one of a parked app (`next`) brings it back once the game in front has closed, both
+// without Nano in between. Memory pressure (PSI, or MemAvailable without it) ends the oldest, at most one a
+// second; a power-off closes them all with the active one; a sleep leaves them frozen. Parked launches are
+// listed in sys.thimsy.launch.parked and /run/thimsy/parked.json.
 //
 // Without thimsy-stage the module forks the game itself (step 3 with no stage: /dev/null and the
 // game log for its stdio, no overlay socket) and freezes its cgroup itself at a sleep: the old
@@ -50,7 +54,8 @@
 // writes sys.thimsy.game.pid itself) still works through the supervisor's WatchGame.
 //
 // MIT, like the rest of the session (I5): the definition's kind and the launch.json fields are read
-// as data; no Nano code is used.
+// as data; of Nano's code only the shared rules under Apache-2.0 OR MIT are used (NanoKeepRule.h,
+// NanoLowMem.h).
 #pragma once
 
 #include <sys/types.h>
@@ -63,6 +68,7 @@
 #include <utility>
 #include <vector>
 
+#include "NanoKeepRule.h"
 #include "core/Accounts.h"
 #include "core/Module.h"
 #include "thimsy/json.h"
@@ -121,10 +127,13 @@ constexpr const char* kKeyQrClosed = "persist.thimsy.qr.closed";
 // launch; nano/platform/linux/Launcher.cpp), "0" otherwise; only then can a graceful close save.
 constexpr const char* kKeyLaunchAutosave = "sys.thimsy.launch.autosave";
 constexpr const char* kKeyShutdownStarted = "sys.thimsy.shutdown_started";
+// "app" or "game": what Nano's switch is starting, by Nano's own rule, for the launch_failed notice's
+// argument if it never does. Read and cleared at the launch's end.
+constexpr const char* kKeyLaunchNextKind = "sys.thimsy.launch.next_kind";
 // The running launch's package (launch.json's "package"), for padd's Back hold (KEEPRUN).
 constexpr const char* kKeyGamePackage = "sys.thimsy.game.package";
 // Keep Running (parity item 19): the parked launches, "<n>:<package>" comma-separated, oldest first,
-// and the same with their definitions and content in parked.json (Nano's Launcher reads it).
+// and the same with their definitions and content in parked.json, the closing ones too (Nano reads it).
 constexpr const char* kKeyParked = "sys.thimsy.launch.parked";
 // Nano's guard while its overlay switches apps ("1"); the overlay ends with its stage before it could
 // clear it when the switch goes through a park.
@@ -145,10 +154,10 @@ constexpr const char* kStageSockEnv = "THIMSY_STAGE_SOCK";
 
 // ---- Users, limits and times -------------------------------------------------------------------
 
-// OA-27's switch (W40-D14c): the stage and the game run as the user Nano runs as, nano (1000), with
-// the groups below (groupNamesFor), as Session.cpp's kNanoRunsAsNano; the launch's game cgroup is
-// delegated to nano. Not under fake hardware, where everything is the test's own user.
-constexpr bool kRunAsNano = true;
+// The stage drops root for nano (OA-27, W40-D14c), and the game for the user game or app
+// (ROOT-ORDERS-1); the launch's game cgroup is delegated to nano, whose stage freezes and kills it.
+// Not under fake hardware, where everything is the test's own user.
+constexpr bool kDropsRoot = true;
 using session::kNanoGid;   // core/Accounts.h
 using session::kNanoUid;
 constexpr int kStageRtprio = 2;   // the overlay's SCHED_FIFO 2 (overlay.md 4.1, decision 12)
@@ -197,7 +206,9 @@ struct Spec {
     Ms closeGraceMs = 3000;        // the stage's graceful step (kStageGraceMs without the field)
     std::string cwd;               // the game's working directory; "" leaves the session's
     std::string rom;
+    std::string url;   // the page a browser launch opens; "" for a plain start of the browser
     bool browser = false;   // the definition says so (CU-BROWSER); launch.json alone never does
+    bool userDefinition = false;   // the definition is the user's own, from kUserDefinitions
     std::map<std::string, std::string> extra;   // every top-level string field
     std::string text;                           // launch.json itself (writeSpecBack)
 };
@@ -228,20 +239,19 @@ GameInfo gameInfoOf(const Spec& spec);
 
 // ---- The game's and the stage's start ----------------------------------------------------------
 
-// The supplementary groups a launched process gets when it runs as nano (OA-27, OA-45): video,
-// render, input and audio; plus uinput for a port's game. The stage never gets uinput.
-std::vector<std::string> groupNamesFor(const std::string& kind, bool isGame);
 // /etc/group: name -> gid (core/Accounts.h).
 using session::parseGroupFile;
 
 // overlay.md 4.2's variables for a game: SDL_VIDEODRIVER=kmsdrm, SDL_JOYSTICK_HIDAPI=0 and
 // SDL_JOYSTICK_DISABLE_UDEV=1 for a kms game; THIMSY_OVERLAY_SOCK while a stage runs it; the plane hook in LD_PRELOAD for hook mode
 // preload, and Thimsy's SDL2 ahead of it for sdl preload (the armhf copies for abi armhf), each
-// only when exists(path); and THIMSY_TURN_COPY=1 when the launch's rotation_mode is "hook" and the
-// hook is in the game (the plane hook then turns the game's frames on a portrait panel, ORIENT D4d,
-// CU-W40-D4-4). A wayland game (O7) gets none of them.
+// only when exists(path); and, on a turned output with the hook in the game, THIMSY_TURN_COPY: 1 when
+// the launch's rotation_mode is "hook" (the plane hook turns the game's frames, CU-W40-D4-4), auto for a
+// port whose rotation_mode is "sdl" (the hook turns what does not turn itself, CU-TURN-6). A wayland game
+// (O7) gets none of them.
 constexpr const char* kTurnCopyVar = "THIMSY_TURN_COPY";
 constexpr const char* kRotationModeHook = "hook";
+constexpr const char* kRotationModeSdl = "sdl";
 void overlayEnvironment(const GameInfo& game, bool withStage, const std::function<bool(const std::string&)>& exists,
                         Env* env);
 
@@ -266,6 +276,7 @@ std::vector<std::string> stageArgv(const std::string& program, const Spec& spec,
 //                      in that order) | frozen sleep | freeze-failed sleep <why> | thawed sleep |
 //                      thaw-failed sleep <why> | closed graceful | closed term | closed killed
 //                      (how the session's `close` ended; `close now` sends none)
+//                      signal term|cont|kill (for the game, which the stage's user may not signal) |
 //                      parked (Keep Running: the game is frozen, the overlay and rescue stopped) |
 //                      unparked | unpark-failed <why>
 //   session -> stage   spawned <pid> (with the game's pidfd, or none) | spawn-failed <why> |
@@ -294,13 +305,14 @@ constexpr Ms closeLimitMs(Ms graceMs) { return stageCloseWaitMs(graceMs) + 3000;
 constexpr Ms kReplaceWaitMs = closeLimitMs(kStageGraceMs);   // 10 s
 constexpr Ms kThenWaitMs = closeLimitMs(kStageGraceMs);
 
-enum class ChanKind { Hello, Spawn, Frozen, FreezeFailed, Thawed, ThawFailed, Between, NextFailed, Closed, Parked, Unparked, UnparkFailed, Invalid };
+enum class ChanKind { Hello, Spawn, Frozen, FreezeFailed, Thawed, ThawFailed, Between, NextFailed, Closed, Signal, Parked, Unparked, UnparkFailed, Invalid };
 
 struct ChanIn {
     ChanKind kind = ChanKind::Invalid;
     int version = 0;   // Hello
     // Spawn: the names in order ("stdin", "stdout", "stderr"; each at most once).
     std::vector<std::string> names;
+    int signal = 0;    // Signal: SIGTERM, SIGCONT or SIGKILL
     std::string why;   // FreezeFailed, ThawFailed, NextFailed, UnparkFailed; Invalid: what was wrong; Closed: graceful|term|killed
 };
 
@@ -318,12 +330,25 @@ struct ParkedEntry {
     std::string package;   // launch.json's "package", else the definition's id
     std::string rom;
     Ms parkedAt = 0;
+    bool closing = false;   // its ladder runs: in parked.json until it has ended ("closing"), not in the key
 };
-// sys.thimsy.launch.parked's value and parked.json's text (a JSON array, oldest first).
+// sys.thimsy.launch.parked's value (those that stay: one that closes is never resumed or replaced) and
+// parked.json's text (a JSON array, oldest first, the closing ones marked).
 std::string parkedKey(const std::vector<ParkedEntry>& entries);
 std::string parkedJson(const std::vector<ParkedEntry>& entries);
-// "resume:<n>" or "replace:<n>": the parked launch's number; 0 for anything else.
-int parkedArg(const std::string& arg, const char* verb);
+// Whether the devices programs make are kept from Nano and the session: while a port lives, and from
+// then on for as long as any launched program does (a kept app, one that did not end). A port can hand
+// its open /dev/uinput to a program that runs beside it, so the port's end alone does not end it; once
+// no launched program is left, nobody holds one.
+bool guardsPortDevices(bool guarded, bool portLives, bool anyLives);
+// What a launch means for the parked ones: Nano's launcher and this module ask one rule
+// (nano/NanoKeepRule.h), and this module's answer, on its own list at the request, is the one that counts.
+// One rule for a launch from the home and for one that follows another (startThen, onNextRequest).
+using android::keeprule::ParkedChoice;
+using android::keeprule::ParkedUse;
+using android::keeprule::parkedChoice;
+// "close:<n>": the parked launch Nano asks to have closed before a launch; 0 for anything else.
+int parkedCloseArg(const std::string& arg);
 // "exited <pid> code <n>" or "exited <pid> signal <n>" from a waitpid status.
 std::string exitedMessage(pid_t pid, int waitStatus);
 

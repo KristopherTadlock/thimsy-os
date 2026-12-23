@@ -26,8 +26,6 @@
     "NOTICE"
   ],
   "siblings": [
-    "frameworks/base/cmds/drastic-nano/DsScreenLayout.cpp",
-    "frameworks/base/cmds/drastic-nano/DsScreenLayout.h",
     "frameworks/base/cmds/gammaos-sharefs/share_config.h",
     "frameworks/native/services/surfaceflinger/gammargb/GammaRgbProcess.h"
   ]

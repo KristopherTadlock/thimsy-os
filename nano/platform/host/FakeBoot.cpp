@@ -108,6 +108,13 @@ class FakeBoot : public nanoplat::Boot {
         gRecord.qrReadyChecks++;
         return true;
     }
+    void quickResumeStarting() override {
+        {
+            std::lock_guard<std::mutex> lock(gRecordMu);
+            gRecord.qrStartings++;
+        }
+        if (linuxQr_) property_set("sys.thimsy.launch.resume", "1");   // platform/linux/Boot.cpp's
+    }
 
  private:
     const bool nanoOwns_;

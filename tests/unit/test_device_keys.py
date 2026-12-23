@@ -54,7 +54,7 @@ def check_key(tc, key, where):
     tc.assertTrue(key.get("label"), where)
     tc.assertIsInstance(key.get("linux"), int, where)
     tc.assertTrue(0 <= key["linux"] <= 0x2FF, where)
-    if "android" in key:   # absent: no Android keycode on the raw pad (Nano and drastic-nano only)
+    if "android" in key:   # absent: no Android keycode on the raw pad (Nano only)
         tc.assertRegex(key["android"], r"^[A-Z][A-Z0-9_]*$", where)
         tc.assertFalse(key["android"].startswith("KEYCODE_"), where)
     tc.assertIn(key.get("gamepad_only", False), (True, False), where)
@@ -148,7 +148,7 @@ class KeyLayouts(util.TestCase):
     def test_button_map_pad_matches_the_rg_cube_layout(self):
         """The button map's built-in pad (pads.json) gives each code the keycode the Cube's layout does.
 
-        Nano and drastic-nano find the Button Map Button through pads.json, PhoneWindowManager through
+        Nano finds the Button Map Button through pads.json, PhoneWindowManager through
         the key layout; if they disagree the chord is on another button over a game than in the menus.
         """
         if not os.path.isfile(PADS):

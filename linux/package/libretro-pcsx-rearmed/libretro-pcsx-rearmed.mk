@@ -12,7 +12,7 @@
 # branch libretro's buildbot built Android's 2026-12-05 nightly of this core
 # from, at the hour it was built (scripts/core_sources.py --at, BUILD-2).
 # tools/lint_packages.py checks it against the lock (--sync-cores writes it).
-LIBRETRO_PCSX_REARMED_VERSION = a4f5fc303075e6809ccb62ec01a7ca2d6ecaf466
+LIBRETRO_PCSX_REARMED_VERSION = 921faa093e588c892d702b96419af2196f3d08dc
 LIBRETRO_PCSX_REARMED_SITE = https://github.com/libretro/pcsx_rearmed.git
 LIBRETRO_PCSX_REARMED_SITE_METHOD = git
 LIBRETRO_PCSX_REARMED_GIT_SUBMODULES = YES

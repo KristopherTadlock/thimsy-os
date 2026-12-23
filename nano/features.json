@@ -773,16 +773,6 @@
    "sources": ["LibretroRunner.cpp"]
   },
   {
-   "id": "ds-player",
-   "title": "The built-in DS player",
-   "platforms": {
-    "firmware": "on",
-    "linux": {"off": "DraStic is an Android app"},
-    "android": {"off": "the launcher starts the player's own DS emulator"}
-   },
-   "sources": ["NanoMenuDrasticPark.cpp", "DrasticRunner.cpp", "DrasticGpu3d.cpp", "FakeJNI.cpp"]
-  },
-  {
    "id": "game-menu",
    "title": "The emulator's own menu",
    "platforms": {
@@ -874,7 +864,7 @@
     "linux": "on",
     "android": "on"
    },
-   "seams": ["Folders", "StorageNames", "StorePaths", "FileOps"]
+   "seams": ["Folders", "PrivatePlaces", "StorageNames", "StorePaths", "FileOps"]
   },
   {
    "id": "downloads",

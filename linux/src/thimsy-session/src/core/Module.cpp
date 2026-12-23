@@ -159,9 +159,9 @@ void Context::hearNextWrite(const std::string& key) { host_->seen_.erase(key); }
 
 void Context::dozeReasonChanged() { services().dozeReasonsChanged(); }
 
-bool Context::watchFd(int fd, int id) {
+bool Context::watchFd(int fd, int id, bool priorityOnly) {
     if (host_->stopped_ || fd < 0 || host_->fds_.count(fd)) return false;
-    if (!services().watchFd(fd)) return false;
+    if (!services().watchFd(fd, priorityOnly)) return false;
     host_->fds_[fd] = std::make_pair(index_, id);
     return true;
 }
@@ -214,6 +214,7 @@ void Context::launchJail(std::vector<std::string>* mask, std::vector<std::string
 }
 
 bool Context::giveNanoLog(const std::string& name) { return services().giveNanoLog(name); }
+void Context::portRuns(bool on) { services().portRuns(on); }
 
 void Context::wakeScreen(const std::string& why) { services().wakeScreen(name_ + ": " + why); }
 void Context::keepScreenOff(const std::string& why) { services().keepScreenOff(name_ + ": " + why); }
@@ -475,6 +476,16 @@ Ms ModuleHost::closeGame(bool now) {
         if (wait > 0) return wait;
     }
     return 0;
+}
+
+bool ModuleHost::stillClosing() {
+    for (size_t i = 0; i < entries_.size(); ++i) {
+        if (!entries_[i].running) continue;
+        bool closing = false;
+        call(i, "still closing", [&] { closing = entries_[i].module->stillClosing(*entries_[i].ctx); });
+        if (closing) return true;
+    }
+    return false;
 }
 
 std::string ModuleHost::releaseDrive(const std::string& id) {

@@ -1,5 +1,5 @@
 # Linux: a web browser (WPE WebKit with Cog, with tabs)
-> Design only. Part of the Linux parity plan of 2026-12-20 (plan item 18 of 21). No code in this PR yet.
+> Implemented in #139 (DECISIONS.md CU-BROWSER, CU-BROWSER-R1); device checks pending. Part of the Linux parity plan of 2026-12-20 (plan item 18 of 21).
 
 > **Owner decisions, 2026-12-20.** Ship a browser. Android uses Brave, and Fulguris on devices with 1.3 GB of RAM or less; Fulguris has no Linux build, so Linux ships WPE WebKit with Cog. Internet Browser and Internet Search show only on images that have the browser (`Cap::WebBrowser`, a marker the browser package installs). Round 2: Cog is patched with tabs in the first release. Low-memory rule: on a device with MemTotal at or below Android's cutoff (1300000 kB) there are no tabs, one page only.
 
@@ -97,6 +97,7 @@ New `linux/src/thimsy-padd/src/core/BrowserMode.{h,cpp}` (MIT), written to gamma
 
 - **On** while the launch in front is a browser and Controller Bindings is on (`sys.gammaos.bindings.enabled`). Linux has no Controller Enable switch (padd always runs, `docs/linux/controls.md:71`). It steps aside under Nano's overlay and keyboard, and Mouse Mode turns off while it runs, as on Android.
 - **Outputs, as Android's:** A Enter; B `KEY_BACK`; X Ctrl+R; D-pad arrows; R2/L2 clicks; left stick scroll; right stick cursor; Start Ctrl+L; L1 Ctrl+Shift+Tab; R1 Ctrl+Tab; L3 Ctrl+W; R3 Ctrl+T (on the release while L3 + R3 is the hotkey combo); Select + L1 Ctrl+W; Select + R1 Ctrl+T. The ARC has no sticks (DECISIONS G3a-2), so Select + D-pad scrolling and Select + A cursor mode are its paths, and Select + L1/R1 are its close and new tab.
+- **Speeds, as gammapad's:** the right stick 12 pixels a tick at full tilt on a square curve past a dead zone of 4096; the left stick half a wheel step a tick, squared, past 6000; the held D-pad's cursor from 2 to 12 pixels a tick and its scroll from 0.15 to 0.5 steps over a second; the triggers press and release where Nano's own trigger keys do (`NanoTriggerGate.h`). Cursor mode outlives the menu over the browser, and the session shows "Cursor mode on" or "off" as Android's banner does.
 - **Low-memory devices:** the tab outputs (L1, R1, L3, R3, Select + L1/R1) send nothing, as `lowMemory(memTotalKb(...))` decides once at padd's start. Y and Select's tap send nothing everywhere (no bookmarks).
 
 ### 6. The Cog patch set (`linux/gpl/patches/thimsy-cog/0.18.5/`, MIT)
@@ -108,8 +109,10 @@ New `linux/src/thimsy-padd/src/core/BrowserMode.{h,cpp}` (MIT), written to gamma
   - Ctrl+T opens a new tab at the default engine's home and makes it current; Ctrl+W closes the current tab (the last one quits Cog, which returns home); Ctrl+Tab and Ctrl+Shift+Tab switch, wrapping round. A page's `window.open` or a `target=_blank` link (the view's `create` signal) opens a new tab beside the current one.
   - A launch with a URL (Internet Browser, Internet Search, Go to URL) opens it in a new tab beside the restored ones, as Brave opens a VIEW intent in a new tab.
   - **Tab bar.** A strip along the top of the screen, drawn by Cog's GLES renderer as a second quad over the page (the page is already a texture in that pass): up to four tab titles around the current one, the current one highlighted, and "n of m". It shows for 2 s after any tab action and while Select is held, and never otherwise, so the page keeps the whole screen. Titles are drawn on the CPU with FreeType and HarfBuzz (already in the image for WebKit) into a texture when they change.
-  - **Limits above the cutoff (the ARC-D)** *(guesses, set from device check 6)*: at most 8 open tabs (Ctrl+T at the limit shows the tab bar with "Tab limit reached" and opens nothing; a `window.open` then loads in the current tab); at most 3 loaded tabs, the current one and the two most recently shown. An older tab is discarded: its view is destroyed and its address, title and scroll position kept; switching to it loads it again, as Chrome discards tabs. When MemAvailable falls below 200 MB (polled once a second) every background tab is discarded. Background tabs that stay loaded are hidden views, so WebKit throttles their timers and stops drawing them.
-  - **Restore.** At quit the open tabs' addresses and the current one are written to `/storage/.local/share/cog/tabs.json`; a start without a URL opens them, only the current one loaded, as Brave and Fulguris restore their tabs.
+  - **Limits above the cutoff (the ARC-D)** *(guesses, set from device check 6)*: at most 8 open tabs (Ctrl+T at the limit shows the tab bar with "Tab limit reached" and opens nothing; a `window.open` then loads in the current tab); at most 3 loaded tabs, the current one and the two most recently shown. An older tab is discarded: its view is destroyed and its address, title and scroll position kept; switching to it loads it again, as Chrome discards tabs. When MemAvailable falls below 200 MB (polled once a second) every background tab is discarded. Background tabs that stay loaded are hidden views, so WebKit throttles their timers and stops drawing them; a frame one still sends is given back and completed, never painted, so an animated page goes on when it is shown again.
+  - **The scroll position** is asked of the page (`window.scrollY`) as its tab is left and, for at most 300 ms, as the browser is closed by a signal; it is put back once, when the page loaded again for that tab has finished loading. Another page in the tab starts at its top.
+  - **A closed or discarded tab's frames** are forgotten by the renderer, the page flip on its way and the input's fallback before they are destroyed (`cog_browser_frames_remove`); one page flip is on its way at a time.
+  - **Restore.** At quit the open tabs' addresses, titles, scroll positions and the current one are written to `/storage/.local/share/cog/tabs.json`; a start without a URL opens them, only the current one loaded, as Brave and Fulguris restore their tabs.
   - **Low-memory devices (the ARC-S)**, by the patch's own MemTotal test (section 2): one view only. Tab keys do nothing, a `window.open` loads in the current view, no tab bar is drawn, and only the last page is restored.
 - **Rotation.** `cog-start` passes the launch's turn to Cog's GLES renderer (its `rotation` platform parameter), which turns the picture and the touch input in the pass it already does for the tab bar *(guess: checked against the 0.18.5 DRM platform; if the parameter does not turn touch, patch 0004 maps it; if the renderer cannot turn at all, cog.json falls back to `rotation: {mode: hook}`, the plane hook's turned copy, CU-W40-D4-3, at one more GPU copy a frame)*.
 
@@ -162,6 +165,9 @@ The preloaded hook gives the Quick Menu and Button Map over Cog. Close App in th
 8. A login field opens Nano's keyboard masked; text arrives. A 480p video plays with sound.
 9. Quick Menu over a page and Close App return home; B on the first page of the last tab returns home.
 10. Without the package (a test image), the rows are gone.
+11. Two tabs with a running animation: switching away and back, each goes on moving; closing the shown one, then the first one opened, crashes nothing and the pad still drives the page left.
+12. Scrolled halfway down a long page: another tab and back, a discard (three more tabs) and back, and Close App and a start from Applications each return to the same place; following a link starts at the top.
+13. A login is still there after a restart (the cookie jar, `text:/storage/.local/share/cog/cookies.txt`).
 
 ## Acceptance criteria
 
@@ -170,7 +176,7 @@ The preloaded hook gives the Quick Menu and Button Map over Cog. Close App in th
 - [ ] `nano/NanoLowMem.h`, the `memAbove` condition and `Cap::BrowserTabs` exist with tests; `test_cog_patches.py`'s `test_lowmem_constant_agrees` passes.
 - [ ] Linux writes `nano_browsers.txt`; the shared `launchUrl`, `ensureBrowserList` and `loadInstalledBrowsers` are unchanged; Android's build is unchanged.
 - [ ] padd's BrowserMode sends Android's tab keys above the cutoff and none at or below it.
-- [ ] Cog patches 0001-0004 carry SPDX lines and their host test passes.
+- [ ] Cog patches 0001-0005 carry SPDX lines and their host test passes.
 - [ ] DECISIONS gets CU-BROWSER entries (tabs, the low-memory rule); FEATURE-GAPS S-27 and S-31 and PARITY updated; `firmware-sizes.md` records the size.
 - [ ] `tests/run.sh cxx` and `tests/run.sh linux` pass; device checks 1 to 10 pass.
 
@@ -217,9 +223,3 @@ Low-memory devices (Android's cutoff, MemTotal of 1.3 GB or less; the ARC-S): no
 Left to open PRs, with no new PR:
 - Right-stick calibration after the SYNC54 merge: one added commit in the #110 to #113 stack, in which Linux reports the right-stick axes to the shared code (owner's choice, 2026-12-20). Planned, not pushed yet.
 - Saturn (#119), the Linux installer (#115 to #118, #120), the CPU Quick Menu hold and text (#97, #100), auto-rotate (#96).
-
----
-Draft for review: this PR holds only the design doc at `docs/linux/design/parity-18-web-browser.md`. Implementation follows once the design is agreed.
-
----
-_Generated by [Claude Code](https://claude.ai/code)_

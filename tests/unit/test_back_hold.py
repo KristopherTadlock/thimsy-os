@@ -23,7 +23,7 @@ RA = "com.retroarch.aarch64"
 PSP = "org.ppsspp.ppsspp"
 BRAVE = "com.brave.browser"
 # ThimsyBackHold.STEP_*
-DRASTIC, CLEAR, DIALOGS, RAISE, ESC, STOP, WATCH = 1, 2, 3, 4, 5, 6, 7
+CLEAR, DIALOGS, RAISE, ESC, STOP, WATCH = 2, 3, 4, 5, 6, 7
 
 
 class BackHoldPlan(util.TestCase):
@@ -65,15 +65,14 @@ class BackHoldPlan(util.TestCase):
                                        "com.android.server.policy.BackHoldCheck", *args]))
         return proc.stdout.strip()
 
-    def plan(self, main="-", panel="-", launched=0, launch="-", drastic=0, keep="-", drawn="-", start=0, now=0):
+    def plan(self, main="-", panel="-", launched=0, launch="-", keep="-", drawn="-", start=0, now=0):
         out = self.run_check("plan", f"main={main}", f"panel={panel}", f"launched={launched}",
-                             f"launch={launch}", f"drastic={drastic}", f"keep={keep}", f"drawn={drawn}",
+                             f"launch={launch}", f"keep={keep}", f"drawn={drawn}",
                              f"start={start}", f"now={now}")
         fields = dict(f.split("=", 1) for f in out.split(" "))
         steps = [int(x) for x in fields["steps"].strip("[]").split(",") if x]
         return {"esc": fields["esc"], "stop": [x for x in fields["stop"].split(",") if x],
-                "keep": [x for x in fields["keep"].split(",") if x], "steps": steps,
-                "drastic": fields["drastic"] == "true"}
+                "keep": [x for x in fields["keep"].split(",") if x], "steps": steps}
 
     def test_retroarch_saves_and_quits_on_esc_after_nano_is_raised(self):
         p = self.plan(main=RA, launched=1, launch=RA)
@@ -125,13 +124,8 @@ class BackHoldPlan(util.TestCase):
         self.assertEqual((kept["esc"], kept["keep"], kept["stop"]), (RA, [BRAVE], []))
 
     def test_two_esc_apps_one_is_asked_the_other_stopped(self):
-        p = self.plan(main=RA, panel="com.dsi.drastic", launched=1, launch=RA)
-        self.assertEqual((p["esc"], p["stop"]), (RA, ["com.dsi.drastic"]))
-
-    def test_drastic_nano_session_exits_through_its_own_flag(self):
-        p = self.plan(main="-", launched=1, launch="-", drastic=1)
-        self.assertTrue(p["drastic"])
-        self.assertEqual(p["steps"], [DRASTIC, DIALOGS, WATCH])
+        p = self.plan(main=RA, panel="com.retroarch", launched=1, launch=RA)
+        self.assertEqual((p["esc"], p["stop"]), (RA, ["com.retroarch"]))
 
     def test_the_same_package_is_one_target(self):
         p = self.plan(main=PSP, panel=PSP, launched=1, launch=PSP)
@@ -144,7 +138,6 @@ class BackHoldPlan(util.TestCase):
 
     def test_esc_apps(self):
         self.assertEqual(self.run_check("escapp", RA), "true")
-        self.assertEqual(self.run_check("escapp", "com.dsi.DraStic"), "true")
         self.assertEqual(self.run_check("escapp", PSP), "false")
 
     def test_nano_is_up_once_its_answer_reaches_the_request(self):
@@ -373,7 +366,6 @@ class BackHoldWiring(util.TestCase):
         self.assertIn("ThimsyBackHold.escCheckStillCurrent(startAtHold", esc)
         # review50: a launch Nano began after the hold (before launch_start_ms is written) is left alone too.
         self.assertIn('ThimsyBackHold.escCheckStillCurrent(begunAtHold, nanoProp("sys.gammaos.nano.launch_begun"))', esc)
-        self.assertLess(esc.index("escCheckStillCurrent(begunAtHold"), esc.index('"sys.gammaos.drastic_nano.session"'))
         self.assertLess(esc.index("escCheckStillCurrent"), esc.index("nanoBackHoldRaise();"))
         self.assertNotIn("nanoStopPackage(", esc)   # a responsive slow save is still never cut
 

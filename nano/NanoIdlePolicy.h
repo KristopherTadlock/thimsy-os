@@ -58,7 +58,6 @@ struct MenuState {
     bool launchInFlight = false;   // a game or app starting (a press started it a moment ago)
     bool powerPress = false;       // a Power press being timed
     bool setupWizard = false;      // the first-run wizard (pinned by PowerManagerService too)
-    bool drasticParked = false;    // a DS game in drastic-nano, the home parked behind it
     bool appLaunched = false;      // a game or app in front (sys.gammaos.nano.app_launched)
     bool panelApp = false;         // Dual Screen: an app on the panel (Android's timeout applies)
     bool mediaPlaying = false;     // sys.gammaos.nano.media_playing (a video)
@@ -82,7 +81,7 @@ inline bool holdScreen(const MenuState& s) {
 // Nano's own timer waits (where Nano runs it), and counts again from the moment this ends, so the
 // home never sleeps the instant a long game, copy or video ends (reported 2026-09-22).
 inline bool pauseTimer(const MenuState& s) {
-    return holdScreen(s) || s.launchInFlight || s.powerPress || s.setupWizard || s.drasticParked
+    return holdScreen(s) || s.launchInFlight || s.powerPress || s.setupWizard
             || s.appLaunched || s.panelApp || s.mediaPlaying || s.stayAwakeOnPower;
 }
 

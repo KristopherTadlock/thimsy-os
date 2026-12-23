@@ -1,0 +1,72 @@
+# The turned panels' picture on the kernel's virtual display (docs/linux/overlay.md 3.3): the plane hook
+# preloaded into a small DRM program, vkms's planes turning its frames or the hook's GL copy doing it (Mesa's
+# llvmpipe), the output read back through a writeback connector and compared pixel by pixel. No device, no
+# AFBC and no Rockchip or Allwinner limits: docs/linux/TEST-PLAN.md has the checks a real panel needs.
+name: Turned panels (vkms)
+
+on:
+  push:
+    branches: [linux-next]
+    paths: ["linux/src/libthimsy-plane/**", "linux/src/libthimsy-shade/**", ".github/workflows/turned-vkms.yml"]
+  pull_request:
+    paths: ["linux/src/libthimsy-plane/**", "linux/src/libthimsy-shade/**", ".github/workflows/turned-vkms.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: turned-vkms-${{ github.ref }}-${{ github.workflow }}
+  cancel-in-progress: true
+
+jobs:
+  vkms:
+    name: Turned panels on vkms
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      # Pinned to a full commit SHA, as installer.yml's "Pinned actions" job checks for every workflow.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install the build libraries, Mesa and the kernel's extra modules
+        run: |
+          sudo apt-get update -q
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
+            build-essential pkg-config python3 util-linux libegl-dev libgles-dev libdrm-dev libgbm-dev \
+            libegl1 libgles2 libgbm1 libegl-mesa0 libgl1-mesa-dri
+          # vkms is in a package of its own for some of the runners' kernels.
+          modinfo vkms >/dev/null 2>&1 || sudo apt-get install -y -q "linux-modules-extra-$(uname -r)"
+      - name: Load vkms
+        run: |
+          uname -r
+          sudo modprobe udmabuf || true
+          sudo modprobe vkms enable_overlay=1 enable_writeback=1
+          grep -H . /sys/module/vkms/parameters/* || true
+          ls -l /dev/dri /sys/class/drm; dpkg -l libegl-mesa0 | tail -1
+      - name: Build the hook and the program
+        run: make -C linux/src/libthimsy-plane -j4 O=/tmp/plane vkms-programs
+      - name: Every turn, by a plane and by the copy
+        run: sudo make -C linux/src/libthimsy-plane O=/tmp/plane check-vkms
+      - name: Pictures of failures
+        if: failure()
+        run: |
+          [ -d /tmp/plane/vkms ] || exit 0
+          sudo chown -R "$USER" /tmp/plane/vkms
+          python3 - <<'PY'
+          import pathlib, struct, zlib
+          for p in pathlib.Path("/tmp/plane/vkms").rglob("*.ppm"):
+              _, size, _, data = p.read_bytes().split(b"\n", 3)
+              w, h = map(int, size.split())
+              rows = b"".join(b"\0" + data[y * w * 3:(y + 1) * w * 3] for y in range(h))
+              chunk = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
+              p.with_suffix(".png").write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+                                                + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+              p.unlink()
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: failure()
+        with:
+          name: turned-vkms
+          path: /tmp/plane/vkms
+          retention-days: 14

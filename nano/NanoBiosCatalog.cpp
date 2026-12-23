@@ -63,7 +63,7 @@ const std::vector<Row> kRows = {
     {"psx", SEC_OPTIONAL, true, "PlayStation", "Beetle PSX HW, SwanStation, PCSX ReARMed", "", "Much better compatibility; recommended."},
     {"dc", SEC_OPTIONAL, true, "Dreamcast", "Flycast", "", "A few games need it."},
     {"gc", SEC_OPTIONAL, false, "GameCube", "Dolphin", "", "Plays the console's start-up animation; Dolphin also takes the console's own fonts from it."},
-    {"nds", SEC_OPTIONAL, false, "Nintendo DS", "SeedlessDS, DraStic", "", ""},
+    {"nds", SEC_OPTIONAL, false, "Nintendo DS", "SeedlessDS", "", ""},
     {"gba", SEC_OPTIONAL, false, "Game Boy Advance", "mGBA, gpSP", "", ""},
     {"gb", SEC_OPTIONAL, false, "Game Boy / Game Boy Color", "SameBoy, mGBA", "", "Shows the console's start-up screen."},
     {"md", SEC_OPTIONAL, false, "Genesis / Master System / Game Gear", "Genesis Plus GX", "", "Shows the console's start-up screen."},
@@ -79,7 +79,7 @@ const std::vector<Row> kRows = {
     {"3donorsa", SEC_OPTIONAL, false, "3DO", "Opera", "", "BIOS variants without the RSA check."},
     {"adam", SEC_SOME_GAMES, false, "ColecoVision", "GearColeco", "ADAM software", ""},
     {"dcflash", SEC_OPTIONAL, false, "Dreamcast", "Flycast", "", "Flash memory (settings) of a Dreamcast."},
-    {"ndsfw", SEC_OPTIONAL, false, "Nintendo DS", "DraStic, SeedlessDS", "", "Firmware of your own DS."},
+    {"ndsfw", SEC_OPTIONAL, false, "Nintendo DS", "SeedlessDS", "", "Firmware of your own DS."},
     {"pspfont", SEC_OPTIONAL, false, "PSP", "PPSSPP", "", "Fonts from a PSP's flash0 (PPSSPP has its own)."},
     {"mt32", SEC_OPTIONAL, false, "ScummVM", "ScummVM", "", "Roland MT-32 / CM-32L sound."},
     {"3ds", SEC_OPTIONAL, false, "Nintendo 3DS", "Azahar", "", "From your own 3DS. Not needed for decrypted games: Azahar has its own fonts and system data. The real shared font fixes Chinese, Korean and Taiwanese text."},
@@ -218,9 +218,9 @@ const std::vector<File> kFiles = {
           S(SLOT_DOLPHIN_GC, "JAP/IPL.bin", SLOTF_NTSC)}},
 
     F("nds", "bios7.bin", "ARM7 BIOS", 16384, "24f67bdea115a2c847c8813a262502ee1607b7df", "df692a80a5b1bc90728bc3dfc76cd948", REC_ALL,
-      S(SLOT_DRASTIC, "nds_bios_arm7.bin"), S(SLOT_SEEDLESSDS, "nds_bios_arm7.bin")),
+      S(SLOT_SEEDLESSDS, "nds_bios_arm7.bin")),
     F("nds", "bios9.bin", "ARM9 BIOS", 4096, "bfaac75f101c135e32e2aaf541de6b1be4c8c62d", "a392174eb3e572fed6447e956bde4b25", REC_ALL,
-      S(SLOT_DRASTIC, "nds_bios_arm9.bin"), S(SLOT_SEEDLESSDS, "nds_bios_arm9.bin")),
+      S(SLOT_SEEDLESSDS, "nds_bios_arm9.bin")),
 
     F("gba", "gba_bios.bin", "", 16384, "300c20df6731a33952ded8c436f7f186d25d3492", "a860e8c0b6d573d191e4ec7db1b1e4f6", REC_ALL, RA("")),
 
@@ -290,11 +290,9 @@ const std::vector<File> kFiles = {
     FN("dcflash", "dc_nvmem.bin", "Flash memory", 131072, 0, S(SLOT_FLYCAST, "dc_nvmem.bin", SLOTF_IF_ABSENT), RA("dc/dc_nvmem.bin", SLOTF_IF_ABSENT)),
     FN("dcflash", "dc_flash.bin", "Flash memory", 131072, 0, S(SLOT_FLYCAST, "dc_nvmem.bin", SLOTF_IF_ABSENT), RA("dc/dc_nvmem.bin", SLOTF_IF_ABSENT)),
 
-    FN("ndsfw", "firmware.bin", "DS firmware", 131072, 0, S(SLOT_DRASTIC, "nds_firmware.bin", SLOTF_IF_ABSENT)),
     // SeedlessDS reads only a 256 KB firmware.
-    FN("ndsfw", "firmware.bin", "DS Lite firmware", 262144, 0, S(SLOT_DRASTIC, "nds_firmware.bin", SLOTF_IF_ABSENT),
+    FN("ndsfw", "firmware.bin", "DS Lite firmware", 262144, 0,
        S(SLOT_SEEDLESSDS, "nds_firmware.bin", SLOTF_IF_ABSENT)),
-    FN("ndsfw", "firmware.bin", "DS firmware (iQue)", 524288, 0, S(SLOT_DRASTIC, "nds_firmware.bin", SLOTF_IF_ABSENT)),
 
     FN("pspfont", "jpn0.pgf", "", 0, 0, S(SLOT_PPSSPP_FONT, "", SLOTF_IF_ABSENT)),
     FN("pspfont", "kr0.pgf", "", 0, 0, S(SLOT_PPSSPP_FONT, "", SLOTF_IF_ABSENT)),
@@ -867,7 +865,6 @@ const char* slotPackage(int kind) {
         case SLOT_ARMSX2: return "com.armsx2";
         case SLOT_DOLPHIN_GC: return "org.dolphinemu.dolphinemu";
         case SLOT_FLYCAST: return "com.flycast.emulator";
-        case SLOT_DRASTIC: return "com.dsemu.drastic";
         case SLOT_MUPEN: return "org.mupen64plusae.v3.fzurita";
         case SLOT_PPSSPP_FONT: return "org.ppsspp.ppsspp";
         case SLOT_SCUMMVM: return "org.scummvm.scummvm";
@@ -889,8 +886,6 @@ const char* slotAppName(int kind) {
         case SLOT_ARMSX2: return "ARMSX2";
         case SLOT_DOLPHIN_GC: return "Dolphin";
         case SLOT_FLYCAST: return "Flycast";
-        case SLOT_DRASTIC: return "DraStic";
-        case SLOT_DRASTIC_NANO: return "built-in DS player";
         case SLOT_MUPEN: return "M64Plus FZ";
         case SLOT_PPSSPP_FONT: return "PPSSPP";
         case SLOT_SCUMMVM: return "ScummVM";
@@ -913,8 +908,6 @@ const char* slotWhere(int kind) {
         case SLOT_ARMSX2: return "Internal storage/Android/data/com.armsx2/files/bios";
         case SLOT_DOLPHIN_GC: return "Internal storage/Android/data/org.dolphinemu.dolphinemu/files/GC";
         case SLOT_FLYCAST: return "Flycast's home folder/data (by default Internal storage/Android/data/com.flycast.emulator/files/data)";
-        case SLOT_DRASTIC: return "DraStic's system folder (by default its app folder, files/DraStic/system)";
-        case SLOT_DRASTIC_NANO: return "/data/system/drastic-nano/DraStic/system (Thimsy's built-in DS player)";
         case SLOT_MUPEN: return "Internal storage/Android/data/org.mupen64plusae.v3.fzurita/files (and its 64DD IPL setting)";
         case SLOT_PPSSPP_FONT: return "PPSSPP's memory stick/PSP/flash0/font";
         case SLOT_SCUMMVM: return "ScummVM's extra path (if unset: its app folder, files/extra, set as the extra path)";
@@ -936,8 +929,6 @@ const char* slotWhereMoved(int kind) {
         case SLOT_ARMSX2: return "unchanged (the BIOS stays on internal storage)";
         case SLOT_DOLPHIN_GC: return "microSD card/emulator_config/dolphin/GC (the GC folder becomes a link to it)";
         case SLOT_FLYCAST: return "microSD card/emulator_config/flycast/data";
-        case SLOT_DRASTIC: return "microSD card/emulator_config/drastic/system";
-        case SLOT_DRASTIC_NANO: return "unchanged";
         case SLOT_MUPEN: return "unchanged";
         case SLOT_PPSSPP_FONT: return "microSD card/emulator_config/ppsspp/PSP/flash0/font";
         case SLOT_SCUMMVM: return "unchanged";
@@ -957,7 +948,6 @@ const char* slotLayoutName(int kind) {
     switch (kind) {
         case SLOT_RA: case SLOT_RA_FOLDER: return "retroarch";
         case SLOT_PPSSPP_FONT: return "ppsspp_font";
-        case SLOT_DRASTIC: return "drastic";
         case SLOT_SCUMMVM: return "scummvm";
         case SLOT_FLYCAST: return "flycast";
         case SLOT_JOEY64: return "joey64";

@@ -27,7 +27,7 @@ THIMSY_SESSION_SITE_METHOD = local
 # (below), all dual-licensed
 # Apache-2.0 OR MIT (decision I5), so legal-info saves nano/LICENSE beside the
 # session's own.
-THIMSY_SESSION_LICENSE = MIT, Apache-2.0 or MIT (nano/shade: the shader compile contract; nano/NanoWriteBufferCap.h: the rules of the write buffer; nano/NanoProxyKey.h: the rules of the Wi-Fi proxy; nano/NanoLowMem.h: the low-memory rule)
+THIMSY_SESSION_LICENSE = MIT, Apache-2.0 or MIT (nano/shade: the shader compile contract; nano/NanoWriteBufferCap.h: the rules of the write buffer; nano/NanoProxyKey.h: the rules of the Wi-Fi proxy; nano/NanoLowMem.h: the low-memory rule; nano/NanoKeepRule.h: the list of apps kept running and what a launch means for a parked one)
 THIMSY_SESSION_LICENSE_FILES = LICENSE nano-shared/LICENSE
 THIMSY_SESSION_DEPENDENCIES = libthimsy
 THIMSY_SESSION_CONF_OPTS = -DTHIMSY_BUILD_TESTS=OFF -DTHIMSY_NANO_DIR=$(@D)/nano-shared
@@ -38,10 +38,11 @@ THIMSY_SESSION_CONF_OPTS = -DTHIMSY_BUILD_TESTS=OFF -DTHIMSY_NANO_DIR=$(@D)/nano
 # thimsy-padd takes Nano's rule headers, so nothing untracked reaches the image;
 # the write buffer's rules (NanoWriteBufferCap.h; W40-D8f, CU-W40-D8-6) and the
 # Wi-Fi proxy's (NanoProxyKey.h; W40-D15a, CU-W40-D15-1), and the low-memory
-# rule Keep Running follows (NanoLowMem.h; parity item 19).
+# rule Keep Running follows, its list and what a launch means for a parked app (NanoLowMem.h,
+# NanoKeepRule.h; parity item 19).
 THIMSY_SESSION_NANO_HEADERS = shade/ShadeCompile.h shade/GlobalShaderModel.h \
 	shade/GlobalShaderParams.inc shade/ShadeBundle.h NanoWriteBufferCap.h NanoProxyKey.h \
-	NanoLowMem.h
+	NanoLowMem.h NanoKeepRule.h
 define THIMSY_SESSION_NANO_HEADERS_UNPACK
 	@test -n "$(THIMSY_GIT_SHA)" || { \
 		echo "thimsy-session: THIMSY_GIT_SHA is not set; build through linux/build.sh," \

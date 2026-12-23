@@ -91,11 +91,6 @@ ReadResult readFlycast(const ReaderEnv& env, const Context& ctx);
 ReadResult readArmsx2(const ReaderEnv& env, const Context& ctx);
 ReadResult readVita3k(const ReaderEnv& env, const Context& ctx);
 ReadResult readWatermelonDs(const ReaderEnv& env, const Context& ctx);
-ReadResult readDrasticNano(const ReaderEnv& env, const Context& ctx);
-ReadResult readDrastic(const ReaderEnv& env, const Context& ctx);
-// DraStic's Linux build: env.paths.drasticCfg (controls_a[...] keyboard keys, controls_b[...] the
-// joystick's buttons and axes through env.paths.padKeys and padAbs).
-ReadResult readDrasticCfg(const ReaderEnv& env, const Context& ctx);
 // A PortMaster port (Linux): ctx.romPath is its launch script; the .gptk gptokeyb is given there
 // (else the first in the port's folder) says which key or mouse action each pad button sends.
 ReadResult readPortMaster(const ReaderEnv& env, const Context& ctx);

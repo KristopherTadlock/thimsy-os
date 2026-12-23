@@ -21,6 +21,15 @@ inline constexpr int64_t kShowMs = 1500;    // the bar's time after the last ste
 inline constexpr int64_t kDrawGapMs = 33;   // 30 draws a second at most
 inline constexpr int64_t kRepollMs = 250;   // the parked loop's own re-poll
 
+// Whether the platform's steps (Hud.h) own the volume bar of the raised overlay: over a game the platform
+// steps the level itself and reports each step with it, and the volume key reaches Nano as well (its device
+// is read without a grab). The bar then takes the level from the step alone: moved by the key too, it showed
+// two steps for one press whenever the step's report came first. At the home, and on the firmware (no steps),
+// Nano's key moves it.
+inline constexpr bool stepsOwnBar(bool overlayMode, bool overlayShown, bool platformSteps) {
+    return overlayMode && overlayShown && platformSteps;
+}
+
 enum class Action {
     None,                // nothing now
     Draw,                // draw the bar's frame (the banner too when it is up), shown; then drawn()

@@ -37,8 +37,8 @@ LINUX_HOME = "933AC7E1-2EB4-4F13-B844-0E14E2AEF915"
 LINUX_RESERVED = "8DA63339-0007-60C0-C436-083AC8230908"
 LINUX_ROOT_ARM64 = "B921B045-1DF0-41C3-AF44-4C6F280D3FAE"
 
-# OA-27: FAT's files look owned by nano (VolumePolicy fatOwnerOptions).
-FAT_OWNER = "uid=1000,gid=1000,fmask=0022,dmask=0022"
+# OA-27: FAT's files look owned by nano, and group library may write them (VolumePolicy fatOwnerOptions).
+FAT_OWNER = "uid=1000,gid=1003,fmask=0002,dmask=0002"
 VFAT_OPTS = "utf8,shortname=mixed,dirsync,noatime,nodev,nosuid,noexec,flush," + FAT_OWNER
 EXFAT_OPTS = "dirsync,noatime,nodev,nosuid,noexec," + FAT_OWNER
 
@@ -351,7 +351,7 @@ def wait_for(pred, timeout: float = 30.0, what: str = "condition"):
         if v:
             return v
         if time.monotonic() > end:
-            raise AssertionError("timed out waiting for " + what)
+            raise AssertionError("timed out waiting for " + what + SessionCase.report())
         time.sleep(delay)
         delay = min(delay * 2, 0.1)
 
@@ -369,6 +369,24 @@ class SessionCase(unittest.TestCase):
     proc = None
     tmp = None
     r = None
+    running = None   # the class whose session runs now
+
+    @staticmethod
+    def report() -> str:
+        """What the running session did, for a wait that timed out: its log, the tools it ran, and
+        the last request with its answer. A fault seen once on a runner is read from this."""
+        case = SessionCase.running
+        if case is None:
+            return ""
+        out = ["", "--- %s: the session %s" % (
+            case.__name__, "runs" if case.proc.poll() is None else "exited %s" % case.proc.returncode)]
+        for key in ("sys.thimsy.session.request", "sys.thimsy.session.done"):
+            out.append("%s=%s" % (key, case.r.read("/run/thimsy/props/" + key)))
+        for name in ("/run/thimsy/log/session.log", "/commands.log"):
+            lines = case.r.read(name).splitlines()
+            out.append("--- %s (the last %d of %d lines)" % (name, min(len(lines), 150), len(lines)))
+            out += lines[-150:]
+        return "\n".join(out + ["---"])
 
     @classmethod
     def prepare(cls, r: Root) -> None:
@@ -385,6 +403,7 @@ class SessionCase(unittest.TestCase):
         cls.stderr = open(os.path.join(cls.tmp.name, "stderr.log"), "w")
         cls.proc = subprocess.Popen([BIN, "--root", cls.r.root, "--fake-hw", "--tooldir", cls.r.tools],
                                     stdin=subprocess.DEVNULL, stdout=cls.stderr, stderr=cls.stderr, env=env)
+        SessionCase.running = cls
         wait_for(lambda: "thimsy-session: started" in cls.r.read("/dev/kmsg") or cls.proc.poll() is not None,
                  what="start")
         if cls.proc.poll() is not None:
@@ -392,6 +411,7 @@ class SessionCase(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls) -> None:
+        SessionCase.running = None
         if cls.proc and cls.proc.poll() is None:
             cls.proc.send_signal(signal.SIGTERM)
             try:
@@ -1418,9 +1438,10 @@ class Leds(SessionCase):
         self.set_persist({"persist.gammaos.rgb.effect": "none", "persist.gammaos.primary.rgb_hex_custom": "#FF0000",
                           "persist.gammaos.rgb.scale_with_brightness": "0", "persist.gammaos.rgb.fade.enable": "0"})
         wait_for(lambda: self.node("l/multi_intensity") == "255 0 0", what="red on the left LED")
-        self.assertEqual(self.node("r/multi_intensity"), "255 0 0")
-        self.assertEqual(self.node("l/brightness"), "255")
-        self.assertEqual(self.node("rgb:kbd_backlight/brightness"), "1")
+        # The module writes the nodes one after the other: each is waited for.
+        wait_for(lambda: self.node("r/multi_intensity") == "255 0 0", what="red on the right LED")
+        wait_for(lambda: self.node("l/brightness") == "255", what="the left LED lit")
+        wait_for(lambda: self.node("rgb:kbd_backlight/brightness") == "1", what="the controller's power on")
         # The screen off (a sleep or a doze tells Nano so): dark, and the controller's power off.
         self.set_prop("sys.thimsy.power.state", "sleeping")
         wait_for(lambda: self.node("l/brightness") == "0", what="dark while the screen is off")
@@ -1895,7 +1916,7 @@ class SystemModules(PersistKeys, SessionCase):
 
     def test_09_restore_default_settings_reboots(self):
         self.assertEqual(self.ask(9, "factory-reset"), "ok")
-        self.assertEqual(self.r.read("/storage/.factory-reset"), "1\n")
+        self.assertEqual(self.r.read("/storage/.factory-reset"), "erase-2\n")
         wait_for(lambda: self.ran("reboot"), what="the reboot")
 
 
@@ -2175,7 +2196,7 @@ class BluetoothAcrossASleep(SessionCase):
 # --- network shares (SHARES) ------------------------------------------------------------------------
 
 SHARE_PASS_HEX = "70772c31"   # "pw,1": Linux keeps a share's password as hex (ShareSecrets.cpp)
-SMB_OPTS = ("vers=3,ip=192.168.1.10,port=445,uid=1000,forceuid,gid=1000,forcegid,file_mode=0664,"
+SMB_OPTS = ("vers=3,ip=192.168.1.10,port=445,uid=1000,forceuid,gid=1003,forcegid,file_mode=0664,"
             "dir_mode=0775,iocharset=utf8,username=kris,password=<redacted>")
 
 
@@ -2382,12 +2403,12 @@ class WebdavShare(NetworkShares):
         target = self.r.p("/mnt/shares/Dav")
         spool = self.r.p("/storage/.cache/thimsy-sharefs/3")
         client = ("thimsy-sharefs --slot 3 --name Dav --type webdav --host 192.168.1.10 --port 5006 --path dav "
-                  "--user kris --fuse-fd 3 --password-fd 4 --status-fd 5 --go-fd 6 --spool-dir %s --tls" % spool)
+                  "--user kris --fuse-fd 3 --password-fd 4 --status-fd 5 --go-fd 6 --spool-dir %s --gid 1003 --tls" % spool)
         wait_for(lambda: client in self.commands(), what="thimsy-sharefs started")
         wait_for(lambda: "thimsy-sharefs read the password" in self.commands(), what="the password on fd 4")
         self.assertNotIn("pw,1", " ".join(c for c in self.commands() if c.startswith("thimsy-sharefs --")))
         self.assertTrue(os.path.isdir(spool))
-        want = ("mount -t fuse.thimsy-sharefs -o fd=3,rootmode=40000,user_id=1000,group_id=1000,allow_other,"
+        want = ("mount -t fuse.thimsy-sharefs -o fd=3,rootmode=40000,user_id=1000,group_id=1003,allow_other,"
                 "default_permissions https://192.168.1.10:5006/dav %s" % target)
         wait_for(lambda: want in self.commands(), what="the FUSE mount")
         wait_for(lambda: "thimsy-sharefs got go" in self.commands(), what="the go line")

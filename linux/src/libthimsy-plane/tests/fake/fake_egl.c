@@ -37,7 +37,10 @@ static __thread EGLContext t_ctx = EGL_NO_CONTEXT;
 static __thread EGLSurface t_draw = EGL_NO_SURFACE, t_read = EGL_NO_SURFACE;
 static __thread EGLenum t_api = EGL_OPENGL_ES_API;
 
+static int s_own_display_obj, s_surfaceless = 1;
+
 void* fk_egl_display(void) { return &s_display_obj; }
+void fk_egl_surfaceless(int on) { s_surfaceless = on; }
 void* fk_egl_game_surface(void) { return &s_surface_obj; }
 
 static fk_ctx* new_ctx(int version) {
@@ -101,8 +104,19 @@ EGLBoolean eglMakeCurrent(EGLDisplay dpy, EGLSurface draw, EGLSurface read, EGLC
     return EGL_TRUE;
 }
 
-const char* eglQueryString(EGLDisplay dpy, EGLint name) {
+EGLBoolean eglInitialize(EGLDisplay dpy, EGLint* major, EGLint* minor) {
     (void)dpy;
+    if (major) *major = 1;
+    if (minor) *minor = 5;
+    fk_logf("egl-initialize");
+    return EGL_TRUE;
+}
+
+EGLint eglGetError(void) { return EGL_SUCCESS; }
+
+const char* eglQueryString(EGLDisplay dpy, EGLint name) {
+    if (dpy == EGL_NO_DISPLAY)
+        return s_surfaceless ? "EGL_EXT_client_extensions EGL_MESA_platform_surfaceless" : "EGL_EXT_client_extensions";
     if (name == EGL_EXTENSIONS)
         return "EGL_KHR_surfaceless_context EGL_EXT_image_dma_buf_import EGL_EXT_image_dma_buf_import_modifiers "
                "EGL_KHR_no_config_context";
@@ -208,8 +222,33 @@ static void fk_image_target_renderbuffer(GLenum target, GLeglImageOES image) {
     check_img(image, "glEGLImageTargetRenderbufferStorageOES");
 }
 
+static EGLDisplay fk_platform_display(EGLenum platform, void* native, const EGLint* attrib_list) {
+    (void)native;
+    (void)attrib_list;
+    return platform == 0x31DD && s_surfaceless ? (EGLDisplay)&s_own_display_obj : EGL_NO_DISPLAY;
+}
+
+/* What the fake GPU reads: linear and the fake AFBC modifier. */
+static EGLBoolean fk_query_modifiers(EGLDisplay dpy, EGLint format, EGLint max, EGLuint64KHR* mods, EGLBoolean* external,
+                                     EGLint* count) {
+    static const EGLuint64KHR kMods[2] = {0, FK_AFBC_MOD};
+    EGLint i;
+    (void)dpy;
+    (void)format;
+    for (i = 0; i < 2 && i < max; i++) {
+        mods[i] = kMods[i];
+        if (external) external[i] = EGL_FALSE;
+    }
+    *count = 2;
+    return EGL_TRUE;
+}
+
 __eglMustCastToProperFunctionPointerType eglGetProcAddress(const char* procname) {
     if (procname == NULL) return NULL;
+    if (strcmp(procname, "eglGetPlatformDisplayEXT") == 0)
+        return (__eglMustCastToProperFunctionPointerType)fk_platform_display;
+    if (strcmp(procname, "eglQueryDmaBufModifiersEXT") == 0)
+        return (__eglMustCastToProperFunctionPointerType)fk_query_modifiers;
     if (strcmp(procname, "eglCreateImageKHR") == 0) return (__eglMustCastToProperFunctionPointerType)fk_create_image;
     if (strcmp(procname, "eglDestroyImageKHR") == 0) return (__eglMustCastToProperFunctionPointerType)fk_destroy_image;
     if (strcmp(procname, "glEGLImageTargetTexture2DOES") == 0)

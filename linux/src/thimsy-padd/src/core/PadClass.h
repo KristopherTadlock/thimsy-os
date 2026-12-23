@@ -6,7 +6,7 @@
 //
 // The rule is base gammapad's (controller_layout_plan.md 1.3), so the same pads are taken on
 // Android and Linux. A node that no device.json source names is taken when it is real hardware
-// (not a uinput device under /devices/virtual/input, not BUS_VIRTUAL, and no mirror's phys:
+// (not a uinput device under /devices/virtual/input, not BUS_VIRTUAL, and not one of padd's by its phys:
 // padd's own devices, Thimsy Keys and every uinput device a port makes, gptokeyb's among them,
 // are never taken; a Bluetooth LE pad, which BlueZ makes through uhid under
 // /devices/virtual/misc/uhid with its real bus, is real hardware), is not a motion sensor or a
@@ -33,7 +33,7 @@ namespace padd {
 // One node as sysfs shows it under /sys/class/input/eventN/device.
 struct NodeClassInput {
     std::string name;            // name
-    std::string phys;            // phys (a mirror's starts with kPhysPrefix)
+    std::string phys;            // phys (a padd device's starts with kPhysPrefix)
     int bus = 0;                 // id/bustype
     bool isVirtual = false;      // a uinput device: isUinputPath(the node's real sysfs path)
     std::set<uint16_t> ev;       // capabilities/ev (EV_*)
@@ -44,7 +44,7 @@ struct NodeClassInput {
 
 enum class NodeClass { External, Ignore };
 // Why a node is left alone (nodes.json's "reason").
-enum class IgnoreReason { None, Virtual, OwnMirror, Sensor, Pointer, NoGamepadButton, NoStickOrHat };
+enum class IgnoreReason { None, Virtual, OwnDevice, Sensor, Pointer, NoGamepadButton, NoStickOrHat };
 
 struct Classified {
     NodeClass cls = NodeClass::Ignore;
@@ -87,17 +87,20 @@ int faceTagForExternal(const NodeInfo& node);
 
 // Which codes a pad sends for its positions (OA-76 Q10): nano/NanoPadStandard.h's padCodesFor on what
 // its node reports (bus, ids, driver, phys). xpad and the Xbox Bluetooth pads are XInput (the left
-// button 307, the top 308), 045e:02e0 XboxBtLegacy, every other pad gamepad.rst's Standard. The
-// mirror's ABXY Swap and tag (core/Mirror.h), the hotkey layer's positions (core/Chords.h) and a
-// merged pad's routes (core/Merger.h) follow it; Nano learns it from the mirror's phys and the tap.
+// button 307, the top 308), 045e:02e0 XboxBtLegacy, every other pad gamepad.rst's Standard. A pad's
+// routes to its player's device follow it (core/Merger.h's mergedRoutes), so every padd device's codes are
+// gamepad.rst's, whatever the pad.
 using PadCodes = android::bmap::PadCodes;
 PadCodes padCodesOf(const NodeInfo& node);
 
-// A mirror's phys (UI_SET_PHYS): "thimsy-padd/p<player>/<the pad's phys>", cut to 63 bytes, the
-// most Nano's EVIOCGPHYS buffer holds; a pad of another code family than gamepad.rst's carries its
-// token after the number ("thimsy-padd/p2/x/<the pad's phys>": padCodesToken), which Nano reads with
-// padCodesFromPhys. Thimsy Gamepad's is "thimsy-padd/p1".
-std::string mirrorPhys(int player, const std::string& padPhys, PadCodes codes = PadCodes::Standard);
+// Whether a node may be taken for one of device.json's sources, by its name. A driver may give its
+// input device no parent, so a virtual one can be a source; but only before the pad stands. A port
+// may make a device with a source's name later (OA-45), and its presses would come out of the
+// built-in pad, which presses Nano's menu (ROOT-ORDERS-5).
+inline bool mayBeSource(const NodeClassInput& n, bool padStands) { return !(n.isVirtual && padStands); }
+
+// A player's device's phys (UI_SET_PHYS): "thimsy-padd/p<player>", the same whatever pad is behind it.
+std::string playerPhys(int player);
 using thimsy::padd::kPhysPrefix;  // thimsy/padd_protocol.h, which Nano on Linux compiles too
 
 }  // namespace padd

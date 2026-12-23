@@ -156,7 +156,7 @@ class ScreenTimeout(util.TestCase):
         pin = self.new(REL_PIN)
         pins = re.search(r"static final String\[\] PINS = \{(.*?)\};", pin, re.S).group(1)
         self.assertEqual([p.strip() for p in pins.split(",") if p.strip()],
-                         ["OWN_TIMEOUT", "DRM_ACTIVE", "APP_LAUNCHED", "MEDIA_PLAYING", "DRASTIC_SESSION",
+                         ["OWN_TIMEOUT", "DRM_ACTIVE", "APP_LAUNCHED", "MEDIA_PLAYING",
                           "SETUP_ACTIVE", "SCREEN_HOLD", "OVERLAY_SCREEN_HOLD"])
         for prop in ("sys.gammaos.nano.menu_active", "sys.gammaos.nano.show_overlay",
                      "persist.gammaos.nano.grab_input"):
@@ -263,7 +263,6 @@ class ScreenTimeout(util.TestCase):
                       "st.launchInFlight = mLaunchFadeStart != 0 || mOverlayLaunchPending || mShowLaunchBusy "
                       "|| mWaitForRelease;",
                       "st.powerPress = mPowerPressTime != 0;", "st.setupWizard = mSetupWizardActive;",
-                      "st.drasticParked = mDrasticParked.load(std::memory_order_relaxed);",
                       'st.appLaunched = property_get_bool("sys.gammaos.nano.app_launched", false);',
                       "st.panelApp = !mPanelApp.empty();",
                       'st.mediaPlaying = property_get_bool("sys.gammaos.nano.media_playing", false);',
@@ -272,7 +271,7 @@ class ScreenTimeout(util.TestCase):
             self.assertIn(state, tick)
         policy = self.new(REL_POLICY)
         fields = re.findall(r"^\s+bool (\w+) = false;", policy, re.M)
-        self.assertEqual(14, len(fields))
+        self.assertEqual(13, len(fields))
         for field in fields:
             self.assertIn(f"st.{field} = ", tick)
             self.assertIn(f"s.{field}", arrangement.block(policy, "inline bool pauseTimer", "\n}\n")

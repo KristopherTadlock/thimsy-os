@@ -7,7 +7,7 @@ Date: 2026-11-30. Status: **design, with its first code written (step W26, secti
 - **Q12:** no compositor in the frame path, and no GPU work per game frame unless a feature the user turned on needs it. The shader runs in the game's own process when it shows a frame, through the overlay hook `libthimsy-plane` (`overlay.md` 2A), and costs GPU time only while a shader is on.
 - **Q14 and the owner's controller rule:** the controls behave identically on Android and Linux, the function + Select shader toggle included.
 
-**What this document covers.** Every Android global shader and every feature around them, over every game Linux runs (RetroArch and its cores, DraStic, PPSSPP, flycast, ScummVM, PortMaster ports) and on Nano's home: where the pass runs, how it learns the picture's geometry and the panel's rotation, the shader ports to GLSL ES, the settings shared with Android, the Nano rows, the toggle chord in padd, the Quick Menu over a game, Blur Fill, the overlay plane, cost, checks and failures.
+**What this document covers.** Every Android global shader and every feature around them, over every game Linux runs (RetroArch and its cores, SeedlessDS, PPSSPP, flycast, ScummVM, PortMaster ports) and on Nano's home: where the pass runs, how it learns the picture's geometry and the panel's rotation, the shader ports to GLSL ES, the settings shared with Android, the Nano rows, the toggle chord in padd, the Quick Menu over a game, Blur Fill, the overlay plane, cost, checks and failures.
 
 ---
 
@@ -28,7 +28,7 @@ The rules every reader of the shader keys follows are no longer written per prog
 ## 1. The design in one page
 
 ```
- the game (user nano, DRM master, D4)         renders its frame, already rotated to the panel, into its own buffer
+ the game (user game or app, ROOT-ORDERS-1; DRM master, D4)         renders its frame, already rotated to the panel, into its own buffer
    │ eglSwapBuffers, then drmModePageFlip(fb_game)
    ▼
  libthimsy-plane (inside the game)
@@ -72,7 +72,7 @@ The rules every reader of the shader keys follows are no longer written per prog
 | Toolbox > CRT Shader, Settings tree categories | rows writing the keys | the same rows | 7 |
 | Video player's Global Shaders button | NanoMenuVideo.cpp:4242 | follows the video player (media apps are later, A75) | 7 |
 | Control Centre Shader tile, SystemUI tile, ShaderControl app | dual-screen tile; Android apps | not on Linux (dual-screen and Android apps are out); Nano's rows cover them | 7 |
-| Mirror replay, BFI's black frame, RGB pre-FX sampling, protected content | SurfaceFlinger details | not applicable: no mirroring (D-2), BFI black refresh replaces the shaded copy (parity item 15); no RGB follow (S-30), no protected content on Linux | 14 |
+| Mirror replay, BFI's black frame, RGB pre-FX sampling, protected content | SurfaceFlinger details | mirror replay and protected content: not applicable (no mirroring, D-2; no protected content on Linux). BFI: the plane hook runs the shader once per shown content frame, and a black refresh is a black buffer in the shaded copy's place (Mode layer) or the CRTC's CTM or GAMMA_LUT (ctm, gamma) (parity item 15, PA-241). Pre-FX Sampling: the hook samples the game's frame before the shader, or what is shown (CU-W40-D12b-1, PA-226) | 14 |
 | Nano's menus shaded | composition shades everything, the Quick Menu included | the home is shaded; **the Quick Menu and button map over a game are not** (they sit on their own plane) | 3.5, 15 Q1 |
 
 ## 3. Where the pass runs
@@ -275,7 +275,7 @@ No key gets a Linux-only name or value. The legacy Settings tree's default for `
 
 **The hook reads the store's files itself,** so the shader keeps working, and the toggle keeps turning it off, if `nano --overlay` has crashed or is not running (`overlay.md` 8). The store's formats are fixed by `IMPLEMENTATION.md` B.3:
 
-- `persist.*` keys come from `/storage/.config/thimsy/persist.props`: sorted `key=value` lines with `\n` and `\\` escapes, replaced by rename. The game runs as `nano`, the file's owner (OA-27) *(guess: check the owner S00base gives it)*.
+- `persist.*` keys come from `/storage/.config/thimsy/persist.props`: sorted `key=value` lines with `\n` and `\\` escapes, replaced by rename. A game may not open that file or the run folder below: the session copies the keys the runner reads to `/run/thimsy/game` and points the game there (ROOT-ORDERS-3).
 - `sys.*` keys come from `/run/thimsy/props/<key>`, one file per key.
 - A small C reader in the runner's core parses only these: keys starting `persist.gammaos.shader.`, `sys.thimsy.shader.`, `sys.gammaos.nano.launch_app` and `sys.gammaos.nano.app_launched`. **It never keeps any other line**: `persist.props` also holds the user's scraper account (B.3, "Secrets").
 - inotify on the two directories and on `GammaShader/`, on the hook's own thread, picks up changes. Only events naming a file the runner reads (`persist.props`, the three `sys.*` keys of `ts_store_sys_keys`, `.shader_params`) re-read the store; other `sys.*` writes and the store's temp files are ignored, and the thread sleeps with no timeout while nothing is due. A change applies at the next game flip, or at once by a re-shade while the game is gated (3.5).
@@ -413,8 +413,8 @@ On the ARC-D first, then an H700 device (the RG CubeXX, whose 720x720 panel matc
 |---|---|---|
 | **SH-1** substitution | A KMS test game drawing a frame counter, with the hook and CRT Simple: framebuffer import through the `AddFB` record and through `GETFB2`; buffers on the game's GBM device (and the ARC's Cluster0 AFBC case through Thimsy's SDL); 60 fps for 10 minutes | no tearing, no stale or repeated frame, no `EBUSY`; the game's events intact; implicit fencing confirmed (no CPU wait in a trace) |
 | **SH-2** rotation | The ARC-D, the RG28XX, an OGA-class device, and the ARC docked: each built-in on a test pattern; a custom preset with `gl_FragCoord` in its last pass | scanlines horizontal to the user, LCD stripes and crop on the picture's axes, curvature centred; the `gl_FragCoord` preset correct |
-| **SH-3** parity with Android | The RG CubeXX against the RG Cube (720x720 both): each built-in at its defaults and at its extremes, the cropped types on RetroArch, DraStic and PPSSPP, Blur Fill on a GBA game | photos match the reference frames from SH0 within the panels' differences; the crop sizes identical |
-| **SH-4** cost | Each built-in at its defaults over RetroArch (a GLES core), PPSSPP and DraStic, 10 minutes each, against the shader off; Z6's hidden check repeated with the shader off | 10.1's targets; full speed kept where 10.1 says; shader off identical to no hook |
+| **SH-3** parity with Android | The RG CubeXX against the RG Cube (720x720 both): each built-in at its defaults and at its extremes, the cropped types on RetroArch, SeedlessDS and PPSSPP, Blur Fill on a GBA game | photos match the reference frames from SH0 within the panels' differences; the crop sizes identical |
+| **SH-4** cost | Each built-in at its defaults over RetroArch (a GLES core), PPSSPP and SeedlessDS, 10 minutes each, against the shader off; Z6's hidden check repeated with the shader off | 10.1's targets; full speed kept where 10.1 says; shader off identical to no hook |
 | **SH-5** custom presets | A list: `zfast-crt`, `crt-easymode`, `crt-geom`, `lcd-grid-v2`, a history preset (motion blur), a feedback preset, a LUT preset, an sRGB and a float preset, and `crt-royale` (expected to be refused or too slow on G31), each as `.glslp` and `.slangp` where both exist; compile time on the device, cold and from the cache | each runs or fails with the right status; the compatibility list with costs |
 | **SH-6** the toggle | function + Select over each O4 emulator with the menu hidden and shown, on the home, Back + Select on a Back-fallback device; Select never reaches the game | the picture changes within 2 frames of the press, plus the store's notification time (under 50 ms) |
 | **SH-7** the menu over a shader | Paths (a) to (d) with CRT Simple on | the menu unshaded on every path; path (d)'s frozen frame shaded |
@@ -430,10 +430,10 @@ On the ARC-D first, then an H700 device (the RG CubeXX, whose 720x720 panel matc
 | 1 | The Quick Menu and button map over a game are not shaded (Android shades them) | they sit on their own plane (3.5); question Q1 |
 | 2 | Games the hook cannot reach get no shader, though the key still flips | no hook, no pass (`overlay.md` 4.5); listed per game |
 | 3 | Frame counters and LCD's previous frame advance once per game frame, not per composition | Android composes when a layer changes, which for a game alone is the same rate; they differ only while another Android layer animates |
-| 4 | Custom (Vulkan) and Custom (SkSL) run as GLSL ES; history and feedback are real where the SkSL engine fakes them; `.glslp` presets get history, feedback and sRGB, which Android's GL chain lacks | there is no Vulkan on Bifrost and no Skia on Linux. A preset that relies on these features can look correct on Linux and wrong on Android |
+| 4 | Custom (Vulkan) and Custom (SkSL) run as GLSL ES; history and feedback are real where the SkSL engine fakes them; `.glslp` presets get history, feedback and sRGB, which Android's GL chain lacks | Mesa's PanVK refuses Bifrost without an opt-in that only Joey64 on RK3566 sets (CU-GPU-LINUX-4), so the shader engine does not use Vulkan, and there is no Skia on Linux. A preset that relies on these features can look correct on Linux and wrong on Android |
 | 5 | The first frames after a type or preset change may be unshaded, or still show the old shader, while the new chain compiles | compiling never blocks the game (3.1) |
 | 6 | ~~The cropped types' projection on panels other than 720x720, if question Q2 picks the output-relative rule~~ None since nano-144's `gammaCropScale`, which the hook draws on every path (CU-GRID-3); only the fallback bundles keep the old sizes | settled (Q2) |
-| 7 | No mirror replay, BFI interplay, RGB pre-FX sampling or protected-content bypass | the features they serve are not on Linux |
+| 7 | No mirror replay or protected-content bypass | the features they serve are not on Linux (mirroring: D-2) |
 | 8 | The video player's button and the Control Centre tile | the video player is later; the Control Centre is dual-screen only |
 | 9 | The Custom Shader row flags a failed preset for every custom type on Linux, for `custom-gl` only on Android | only Android's GL chain publishes `sys.gammaos.shader.status`; question Q8 |
 | 10 | A custom chain is refused by the device's memory budget, not by Android's GL chain limit of 8 passes | the budget is the real limit on 1 GB devices (10.1) |

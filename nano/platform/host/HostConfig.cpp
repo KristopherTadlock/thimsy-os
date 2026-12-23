@@ -176,11 +176,9 @@ bool parseNetwork(Reader& r, const Value& v, const std::string& where, FakeNetCo
 
 // "emulators" (FakeEmulators.h, W8-EMU).
 bool parseEmulators(Reader& r, const Value& v, const std::string& where, FakeEmulatorsConfig* e) {
-    if (!r.object(v, where, {"cores", "apps", "defaults", "catalog_app_ready", "auto_add_image_default",
-                                "choices_ready"}))
+    if (!r.object(v, where, {"cores", "apps", "defaults", "catalog_app_ready", "choices_ready"}))
         return false;
     if (!r.boolean(v, "catalog_app_ready", where, &e->catalogAppReadyBeyondList) ||
-        !r.boolean(v, "auto_add_image_default", where, &e->autoAddImageDefault) ||
         !r.boolean(v, "choices_ready", where, &e->choicesReady))
         return false;
     for (const char* key : {"cores", "apps"}) {
@@ -229,14 +227,16 @@ bool parseHostConfig(std::string_view text, HostConfig* out, std::string* err) {
     const std::string top = "host config";
     if (!r.object(root, top, {"events", "control", "persist_file", "run_dir", "log_file", "display", "barrier",
                               "devices", "shell", "record_props", "volumes", "network", "nano_owns_boot_screen",
-                              "quick_resume_boot", "caps", "settings", "emulators", "touch_viz_nano_draws"}))
+                              "quick_resume_boot", "caps", "settings", "emulators", "touch_viz_nano_draws",
+                              "overlay_layer"}))
         return false;
     HostConfig c = *out;
     if (!r.str(root, "events", top, &c.events) || !r.str(root, "control", top, &c.control) ||
         !r.str(root, "persist_file", top, &c.persistFile) || !r.str(root, "run_dir", top, &c.runDir) ||
         !r.str(root, "log_file", top, &c.logFile) || !r.boolean(root, "barrier", top, &c.barrier) ||
         !r.boolean(root, "nano_owns_boot_screen", top, &c.nanoOwnsBootScreen) ||
-        !r.boolean(root, "touch_viz_nano_draws", top, &c.touchVizNanoDraws))
+        !r.boolean(root, "touch_viz_nano_draws", top, &c.touchVizNanoDraws) ||
+        !r.boolean(root, "overlay_layer", top, &c.overlayLayer))
         return false;
     {   // parity-07: whose Quick Resume answers the fake boot gives (FakeBoot.h)
         std::string qr = c.linuxQuickResume ? "linux" : "firmware";

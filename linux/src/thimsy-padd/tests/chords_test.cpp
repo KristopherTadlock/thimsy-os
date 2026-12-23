@@ -446,10 +446,10 @@ TEST_F(ChordsTest, AComboChangeDropsAnArmedChordAtOnce) {
 }
 
 TEST_F(ChordsTest, APadGoingAwayWhileHoldingTheFunctionButtonIsNoTap) {
-    // The router forgets the controller before its mirror reports the releases (core/Router.h).
+    // The router forgets the controller before its device reports the releases (core/Router.h).
     key(2, BTN_MODE, true, 0);
     chords.controllerGone(2);
-    key(2, BTN_MODE, false, 500);  // the mirror's drop
+    key(2, BTN_MODE, false, 500);  // the pad's drop
     tick(5000);
     EXPECT_TRUE(actions.empty());
     // The built-in pad's function button is a first press again.
@@ -1274,6 +1274,69 @@ TEST_F(ChordsTest, TriggerChordFollowsTheFunctionButton) {
     // No game: nothing.
     key(kPad, BTN_MODE, true, 200);
     chords.setGameRunning(false);
+    EXPECT_FALSE(chords.triggerChord());
+}
+
+// A function button pressed with the menu shown and still held after it closed is the menu's: over the game
+// it is no chord, for the triggers and for the keys.
+TEST_F(ChordsTest, AHoldFromUnderTheMenuIsNoChordOnceItCloses) {
+    chords.setMenuShown(true);
+    key(kPad, BTN_MODE, true, 0);
+    EXPECT_FALSE(chords.triggerChord());
+    chords.setMenuShown(false);
+    EXPECT_FALSE(chords.triggerChord());
+    // A hotkey button runs nothing and is the game's.
+    EXPECT_FALSE(key(kPad, BTN_TR, true, 100));
+    key(kPad, BTN_TR, false, 150);
+    EXPECT_FALSE(key(kPad, BTN_TR2, true, 200));
+    key(kPad, BTN_TR2, false, 250);
+    // Start and the Button Map Button open nothing, and stay from the game.
+    EXPECT_TRUE(key(kPad, BTN_START, true, 300));
+    key(kPad, BTN_START, false, 350);
+    EXPECT_TRUE(key(kPad, BTN_SOUTH, true, 400));
+    key(kPad, BTN_SOUTH, false, 450);
+    // Let go, it opens nothing either; the next hold, over the game, chords.
+    key(kPad, BTN_MODE, false, 500);
+    EXPECT_TRUE(actions.empty());
+    key(kPad, BTN_MODE, true, 600);
+    EXPECT_TRUE(chords.triggerChord());
+    EXPECT_TRUE(key(kPad, BTN_TR, true, 700));
+    EXPECT_EQ(actions, Strings{"hotkey save_state -1"});
+}
+
+// With Universal Hotkeys off too: a key pressed with the leftover hold is the game's.
+TEST_F(ChordsTest, AHoldFromUnderTheMenuLeavesTheGameItsKeysWithHotkeysOff) {
+    ChordConfig c = chords.config();
+    c.hotkeysEnabled = false;
+    chords.setConfig(c);
+    chords.setMenuShown(true);
+    key(kPad, BTN_MODE, true, 0);
+    chords.setMenuShown(false);
+    EXPECT_FALSE(key(kPad, BTN_TR, true, 100));
+    EXPECT_TRUE(actions.empty());
+}
+
+// The recovery hold is not a chord: begun under the menu it still gives the pad back at 10 s.
+TEST_F(ChordsTest, AHoldFromUnderTheMenuKeepsItsEmergency) {
+    chords.setMenuShown(true);
+    key(kPad, BTN_MODE, true, 0);
+    chords.setMenuShown(false);
+    tick(9900);
+    EXPECT_TRUE(actions.empty());
+    tick(10000);
+    EXPECT_EQ(actions, Strings{"emergency -1"});
+}
+
+// A second pad's function button pressed over the game makes the hold the game's.
+TEST_F(ChordsTest, AFunctionButtonPressedOverTheGameChordsBesideTheMenusHold) {
+    chords.setMenuShown(true);
+    key(kPad, BTN_MODE, true, 0);
+    chords.setMenuShown(false);
+    key(2, BTN_MODE, true, 100);
+    EXPECT_TRUE(chords.triggerChord());
+    // That pad goes: the hold still has the built-in button, and stays what it was made.
+    chords.controllerGone(2);
+    key(kPad, BTN_MODE, false, 300);
     EXPECT_FALSE(chords.triggerChord());
 }
 

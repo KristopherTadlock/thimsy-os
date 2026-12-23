@@ -12,6 +12,5 @@ __system_property_area_serial
 __system_property_find
 __system_property_serial
 __system_property_wait
-getprogname
 gettid
 strlcpy

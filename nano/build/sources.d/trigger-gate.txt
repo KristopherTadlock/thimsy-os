@@ -1,0 +1,3 @@
+# Analog triggers during a hotkey chord (NanoTriggerGate.h, header only, shared with thimsy-padd).
+[test-unit]
+test/unit/NanoTriggerGate_test.cpp

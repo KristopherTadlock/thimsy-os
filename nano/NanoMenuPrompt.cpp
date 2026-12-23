@@ -29,6 +29,7 @@
 #include "NanoI18n.h"
 #include "NanoAbxy.h"
 #include "NanoTriggerKeys.h"
+#include "NanoPlatform.h"      // ExternalPads (waitingPadsPoll)
 
 #include <errno.h>
 #include <fcntl.h>
@@ -39,6 +40,7 @@
 // NanoMenuInput.cpp: the request is read only when its serial changes.
 extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 
+#include <android-base/properties.h>
 #include <cutils/properties.h>
 #include <log/log.h>
 #include <utils/SystemClock.h>
@@ -129,7 +131,6 @@ const char* NanoMenu::promptBusyReason() {
     // screen without the pad.
     if (mOverlayMode && mOverlayShown && mDualTouchOnly && !mPromptUp) return "touch-only menu";
     if (mOtaFlowActive) return "system update";
-    if (property_get_bool("sys.gammaos.drastic_nano.session", false)) return "drastic-nano";
     char ss[PROPERTY_VALUE_MAX] = {};
     property_get("sys.screen.state", ss, "on");
     if (strcmp(ss, "off") == 0) return "screen off";
@@ -238,6 +239,7 @@ void NanoMenu::promptPoll() {
         promptFinish();
     }
     bannerPoll(now);
+    waitingPadsPoll(now);
 }
 
 void NanoMenu::promptShow(int64_t id, int64_t seq) {
@@ -727,14 +729,15 @@ void NanoMenu::bannerPoll(int64_t now) {
         if (pi) {
             const uint32_t serial = __system_property_serial(pi);
             if (serial != mBannerSerial) {
-                // What was there when this Nano started is from before: not shown.
+                // What was there when this Nano started is from before: not shown, but for the notice
+                // that this home's start is about (shownAtStart).
                 const bool first = mBannerSerial == 0xffffffffu;
                 mBannerSerial = serial;
                 char v[PROPERTY_VALUE_MAX] = {};
                 property_get(nanoprompt::kToastProp, v, "");
                 int64_t gen = 0;
                 bool hide = false;
-                if (!first && nanoprompt::parseToastProp(v, &gen, &hide)) {
+                if (nanoprompt::parseToastProp(v, &gen, &hide) && !(first && (hide || mOverlayMode))) {
                     if (hide) {
                         if (mBanner.hide(gen, now)) mDisplayDirty = true;
                     } else {
@@ -744,7 +747,11 @@ void NanoMenu::bannerPoll(int64_t now) {
                             ALOGW("banner: can't read %lld: %s", (long long)gen, strerror(errno));
                         } else if (nanoprompt::parseToast(text, gen, &b) != nanoprompt::ParseResult::Ok) {
                             ALOGW("banner: %lld refused", (long long)gen);
-                        } else {
+                        } else if (!first || nanoprompt::shownAtStart(
+                                                 b, mOverlayMode,
+                                                 android::base::GetProperty(nanoprompt::kToastStartProp, ""))) {
+                            if (b.notice && b.key == nanoprompt::kLaunchFailedKey)
+                                property_set(nanoprompt::kToastStartProp, std::to_string((long long)gen).c_str());
                             b.text = bannerText(b);
                             if (b.text.empty()) ALOGW("banner: unknown notice %s", b.key.c_str());
                             else if (mBanner.offer(b, now)) mDisplayDirty = true;
@@ -759,6 +766,29 @@ void NanoMenu::bannerPoll(int64_t now) {
     if (mBanner.tick(now)) mDisplayDirty = true;
 }
 
+// A controller that starts waiting for a free player (a 17th, or one more than the players taken):
+// the notice is Nano's, so it is in the language of Nano's catalogues (plan section 10.3, section 12; the
+// slots file's `pad` line with player 0 is the signal, extpads::WaitingAnnouncer says when it is new).
+// The slots file is read only when slots_gen moved (and once at start, to take what already waits as
+// announced), looked for at most every 250 ms, so a steady state costs a serial compare. The banner is the
+// passive one (over Nano's screens, or parked over a game): it takes no controller and no focus.
+void NanoMenu::waitingPadsPoll(int64_t now) {
+    if (mWaitingCheckMs != 0 && now - mWaitingCheckMs < 250) return;
+    mWaitingCheckMs = now;
+    const bool moved = propEdge(mWaitingEdge);
+    if (!moved && mWaitingAnnouncer.primed()) return;
+    std::vector<extpads::Pad> pads;
+    nanoplat::get().pads->read(&pads);   // not there (gammapad off): no pads, nothing waits
+    if (!mWaitingAnnouncer.update(pads)) return;
+    nanoprompt::Banner b;
+    b.gen = --mWaitingBannerGen;
+    b.notice = true;
+    b.key = "players_taken";
+    b.text = trDyn("All 16 players are taken. This controller waits for a free player.");
+    b.durationMs = 4000;
+    if (mBanner.offer(b, now)) mDisplayDirty = true;
+}
+
 // What a banner says: an app's toast as it came (cleaned), a notice in Nano's language.
 std::string NanoMenu::bannerText(const nanoprompt::Banner& b) {
     if (!b.notice) return b.text;
@@ -766,7 +796,7 @@ std::string NanoMenu::bannerText(const nanoprompt::Banner& b) {
     if (b.key == "not_available") return trDyn("Not available in Nano mode");
     if (b.key == "sensor_blocked") return trDyn("The microphone or camera is blocked. Unblock it in Android mode.");
     if (b.key == "log_access") return trDyn("An app can't read the system log in Nano mode");
-    if (b.key == "launch_failed") return trDyn("The game did not start");
+    if (b.key == "launch_failed") return trDyn(b.arg == "app" ? "The app did not start" : "The game did not start");
     if (b.key == "battery_low") {
         char buf[160];
         snprintf(buf, sizeof(buf), trDyn("Battery low: %d%% left"), atoi(b.arg.c_str()));

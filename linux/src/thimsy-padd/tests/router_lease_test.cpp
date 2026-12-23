@@ -44,7 +44,7 @@ class LeaseHost : public RouterHost {
         padBatches.push_back(evs);
         for (const OutEvent& e : evs) calls.push_back(padd_test::fmt(e));
     }
-    void mirrorEvents(int, const std::vector<OutEvent>&) override {}
+    void playerEvents(int, const std::vector<OutEvent>&) override {}
     std::string get(const std::string& key) override {
         auto it = store.find(key);
         return it == store.end() ? std::string() : it->second;
@@ -56,8 +56,8 @@ class LeaseHost : public RouterHost {
     void summonTap(int player, int which, int32_t) override {
         calls.push_back("summon " + std::to_string(which) + " player " + std::to_string(player));
     }
-    bool createMirror(int, int, std::string*) override { return false; }
-    void destroyMirror(int, int) override {}
+    bool createPlayer(int, const Layout&, std::string*) override { return false; }
+    void destroyPlayer(int) override {}
     void interceptChanged(bool on) override { calls.push_back(on ? "intercept on" : "intercept off"); }
     bool stage(const std::string& verb) override {
         calls.push_back("stage " + verb);
@@ -187,6 +187,25 @@ TEST(RouterLease, WithNoTapClientASummonLeavesThePadToTheGame) {
     EXPECT_TRUE(a.host.called("summon 1 player 1"));
     EXPECT_FALSE(a.router->intercept());
     EXPECT_FALSE(a.host.called("intercept on"));
+}
+
+// The function button pressed under the menu and still held when it closes makes no chord over the game: R1
+// reaches the game and saves nothing.
+TEST(RouterLease, AFunctionHoldFromUnderTheMenuLeavesTheGameItsButtons) {
+    Arc a({{pp::kOverlayPathKey, "a"}, {pp::kStagePidKey, "100"}});
+    ASSERT_TRUE(a.router->tapRequest(7, pp::kTapLeaseOn, 10 * kMs));
+    a.fn(1, 100);
+    ASSERT_TRUE(a.router->tapRequest(7, pp::kTapLeaseOff, 200 * kMs));
+    a.host.calls.clear();
+    a.key(a.buttons, BTN_TR, 1, 300);
+    a.key(a.buttons, BTN_TR, 0, 350);
+    a.fn(0, 400);
+    EXPECT_TRUE(a.host.called("pad BTN_TR 1"));
+    EXPECT_TRUE(a.host.called("pad BTN_TR 0"));
+    for (const std::string& c : a.host.calls) {
+        EXPECT_NE(c.compare(0, 6, "stage "), 0) << c;    // no hotkey's verb
+        EXPECT_NE(c.compare(0, 7, "summon "), 0) << c;   // nor a menu
+    }
 }
 
 TEST(RouterLease, TheLastHoldersCloseTurnsInterceptOff) {

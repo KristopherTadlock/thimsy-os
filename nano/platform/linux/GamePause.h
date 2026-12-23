@@ -82,10 +82,12 @@ std::string stagePath(const std::string& configured = std::string());
 // and `path` this way (OVERLAY-NANO, CU-OVERLAY-NANO-6).
 bool sendStageVerb(const std::string& path, const char* verb, bool logFailure = true);
 
-// Sends one verb to the stage and waits, at most timeoutMs, for its one-packet answer (KEEPRUN's
-// `park`, answered `ok` once the game's cgroup is frozen, or `error <why>`). true with *reply when an
-// answer came; false (logged) when the stage is absent or did not answer in time. Blocks: never on
-// the render thread's per-frame path (a park is a one-off way home).
+// Sends one verb to the stage and waits for its one-packet answer (at most 1024 bytes): KEEPRUN's
+// `park`, answered `ok` once the game's cgroup is frozen, or `error <why>`, and a switch's `close keep`
+// and `status` (OverlayLaunch.cpp). true with *reply when an answer came; false (logged) when the
+// stage is absent or did not answer. timeoutMs covers the whole call: a stage whose backlog is full is
+// tried again until then. Blocks: never on the render thread's per-frame path (a park is a one-off
+// way home; a switch closes the game on its worker thread).
 bool requestStageVerb(const std::string& path, const char* verb, int timeoutMs, std::string* reply);
 // The wait for `park`'s answer: the stage's own wait for the freeze (500 ms) and a margin.
 constexpr int kParkAnswerMs = 600;
@@ -113,17 +115,17 @@ class LinuxGamePause : public nanoplat::GamePause {
  public:
     explicit LinuxGamePause(Options options);
 
-    void pause(const std::string& package, int pid, unsigned reasons) override;
+    void pause(const std::string& package, unsigned reasons) override;
     void resume() override;
-    void resumeTarget(const std::string& package, int pid) override;
-    bool held(const std::string& package, int pid) override;
+    void resumeTarget(const std::string& package) override;
+    bool held(const std::string& package) override;
     void abandon(bool exitKey) override;
     void stopping() override { abandon(false); }   // the same `pause off`, before the stop rather than after
     void resumeKept() override { resume(); }
     bool letRun(int) override { return true; }
     bool waitSent(int) override { return true; }   // pause sends at once (no worker queue)
     bool closeAsksFirst() const override { return true; }   // nano-144's No / Yes (OA-80)
-    void closeGame(const std::string& package, int pid) override;
+    void closeGame(const std::string& package) override;
     // KEEPRUN (parity item 19): the stage's `park`, only with Cap::KeepRunning; true when it
     // answered `ok` (the game's cgroup is frozen) within kParkAnswerMs.
     bool park() override;
@@ -155,7 +157,6 @@ class LinuxGamePause : public nanoplat::GamePause {
     VerbSender verbSender_; // guarded by mu_
     bool paused_ = false;   // guarded by mu_
     std::string package_;   // guarded by mu_: the game paused_ holds (held/resumeTarget)
-    int pid_ = 0;           // guarded by mu_
 };
 
 std::unique_ptr<LinuxGamePause> create(Options options = Options());

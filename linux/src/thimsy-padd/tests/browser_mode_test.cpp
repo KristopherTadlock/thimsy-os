@@ -8,6 +8,7 @@
 
 #include <linux/input.h>
 
+#include <cmath>
 #include <string>
 #include <vector>
 
@@ -49,6 +50,21 @@ bool has(const std::vector<OutEvent>& evs, Dev d, uint16_t type, uint16_t code, 
 std::vector<OutEvent> feed(BrowserMode& m, std::vector<OutEvent> evs, int64_t ms = 0) {
     m.filter(&evs, ms * 1000000);
     return evs;
+}
+// The sum of an axis' steps over the ticks from FROM ms to TO ms, both ends included.
+int sum(BrowserMode& m, uint16_t rel, int64_t from, int64_t to) {
+    int n = 0;
+    for (int64_t t = from; t <= to; t += 16) {
+        std::vector<OutEvent> out;
+        m.tick(t * 1000000, &out);
+        for (const OutEvent& e : out)
+            if (e.type == EV_REL && e.code == rel) n += e.value;
+    }
+    return n;
+}
+void cursorOn(BrowserMode& m) {
+    feed(m, batch({key(BTN_SELECT, 1), key(BTN_SOUTH, 1)}));
+    feed(m, batch({key(BTN_SOUTH, 0), key(BTN_SELECT, 0)}));
 }
 }  // namespace
 
@@ -202,7 +218,7 @@ TEST(BrowserMode, DpadArrowsCursorAndScroll) {
     feed(m, batch({key(BTN_SOUTH, 0), key(BTN_WEST, 0), absEv(ABS_HAT0X, 1)}), 16);
     std::vector<OutEvent> out;
     m.tick(32 * 1000000, &out);
-    EXPECT_TRUE(has(out, Dev::Mouse, EV_REL, REL_X, 6));   // dpadSpeed
+    EXPECT_TRUE(has(out, Dev::Mouse, EV_REL, REL_X, 2));   // its slow start
     feed(m, batch({absEv(ABS_HAT0X, 0)}), 48);
     // Select+d-pad scrolls.
     feed(m, batch({key(BTN_SELECT, 1), absEv(ABS_HAT0Y, 1)}), 64);
@@ -277,4 +293,163 @@ TEST(BrowserMode, SwitchOffReleasesAndSuppresses) {
     evs = feed(m, batch({key(BTN_SOUTH, 1)}));
     EXPECT_TRUE(has(evs, Dev::Pad, EV_KEY, BTN_SOUTH, 1));
     EXPECT_FALSE(has(evs, Dev::Keys, EV_KEY, KEY_ENTER, 1));
+}
+
+// ---- gammapad's speeds and dead zones (its BrowserMode.cpp) ----
+
+TEST(BrowserMode, TheCursorIsTwelvePixelsATickOnASquareCurve) {
+    BrowserMode m = on();
+    feed(m, batch({absEv(ABS_RX, kStickMax)}), 0);
+    EXPECT_EQ(sum(m, REL_X, 0, 9 * 16), 120);   // 10 ticks
+    feed(m, batch({absEv(ABS_RX, kStickMax / 2)}), 160);
+    EXPECT_NEAR(sum(m, REL_X, 160, 160 + 39 * 16), 120, 1);   // half over: a quarter of the speed
+}
+
+TEST(BrowserMode, TheDeadZonesAreRoundForTheCursorAndPerAxisForTheWheel) {
+    BrowserMode m = on();
+    feed(m, batch({absEv(ABS_RX, 4096)}), 0);
+    EXPECT_EQ(m.nextDeadlineNs(), -1);   // at the edge: no step due, so padd does not wake for it
+    feed(m, batch({absEv(ABS_RY, 4096)}), 0);   // together beyond it, though neither is alone
+    EXPECT_EQ(m.nextDeadlineNs(), 0);
+    feed(m, batch({absEv(ABS_RX, 0), absEv(ABS_RY, 0)}), 16);
+    sum(m, REL_X, 16, 32);
+    EXPECT_EQ(m.nextDeadlineNs(), -1);
+    feed(m, batch({absEv(ABS_X, 6000), absEv(ABS_Y, 6000)}), 48);
+    EXPECT_EQ(m.nextDeadlineNs(), -1);
+    feed(m, batch({absEv(ABS_Y, 20000)}), 48);
+    EXPECT_EQ(m.nextDeadlineNs(), 48 * 1000000);
+    EXPECT_EQ(sum(m, REL_HWHEEL, 48, 48 + 200 * 16), 0);   // X alone is inside its own dead zone
+}
+
+TEST(BrowserMode, TheWheelIsHalfAStepATickAndForgetsAPartStep) {
+    BrowserMode m = on();
+    feed(m, batch({absEv(ABS_Y, kStickMax)}), 0);
+    EXPECT_EQ(sum(m, REL_WHEEL, 0, 19 * 16), -10);   // 20 ticks down
+    EXPECT_EQ(sum(m, REL_WHEEL, 320, 320), 0);       // half a step waits
+    feed(m, batch({absEv(ABS_Y, 0)}), 336);
+    sum(m, REL_WHEEL, 336, 336);
+    feed(m, batch({absEv(ABS_Y, kStickMax)}), 352);
+    EXPECT_EQ(sum(m, REL_WHEEL, 352, 352), 0);       // and is not kept over the stop
+    EXPECT_EQ(sum(m, REL_WHEEL, 368, 368), -1);
+}
+
+TEST(BrowserMode, TheDpadsPointerSpeedsUpOverASecond) {
+    BrowserMode m = on();
+    cursorOn(m);
+    feed(m, batch({absEv(ABS_HAT0X, 1)}), 1000);
+    EXPECT_EQ(sum(m, REL_X, 1000, 1000), 2);
+    EXPECT_NEAR(sum(m, REL_X, 1016, 1500), 141, 1);     // 31 ticks, 2 to 7 pixels
+    sum(m, REL_X, 1516, 1996);
+    EXPECT_EQ(sum(m, REL_X, 2012, 2012 + 9 * 16), 120);   // full speed from a second on
+    feed(m, batch({absEv(ABS_HAT0X, -1)}), 3000);          // another direction starts again
+    EXPECT_NEAR(sum(m, REL_X, 3000, 3000), -2, 1);
+}
+
+TEST(BrowserMode, SelectAndDpadScrollEvenInCursorModeAndAddToTheStick) {
+    BrowserMode m = on();
+    cursorOn(m);
+    feed(m, batch({key(BTN_SELECT, 1), absEv(ABS_HAT0Y, 1)}), 1000);
+    EXPECT_EQ(sum(m, REL_Y, 1000, 3000), 0);   // Select has the d-pad: the pointer stays
+    // From a second on 0.5 a tick; with the stick fully over it is 1.
+    EXPECT_EQ(sum(m, REL_WHEEL, 3016, 3016 + 19 * 16), -10);
+    feed(m, batch({absEv(ABS_Y, kStickMax)}), 3336);
+    EXPECT_EQ(sum(m, REL_WHEEL, 3336, 3336 + 9 * 16), -10);
+}
+
+TEST(BrowserMode, ADpadHeldForArrowsAsksForNoSteps) {
+    BrowserMode m = on();
+    feed(m, batch({absEv(ABS_HAT0Y, 1)}), 0);
+    EXPECT_EQ(m.nextDeadlineNs(), -1);
+}
+
+// ---- triggers around the hotkey combo ----
+
+TEST(BrowserMode, ATriggerHeldThroughTheComboClicksOnTheNextPull) {
+    for (const uint16_t code : {uint16_t(ABS_RZ), uint16_t(ABS_Z)}) {
+        const uint16_t button = code == ABS_RZ ? BTN_LEFT : BTN_RIGHT;
+        BrowserMode m = on();
+        auto evs = feed(m, batch({absEv(code, kTriggerMax)}));
+        EXPECT_TRUE(has(evs, Dev::Mouse, EV_KEY, button, 1));
+        feed(m, batch({key(BTN_START, 1)}));
+        evs = feed(m, batch({key(BTN_SELECT, 1)}));
+        EXPECT_TRUE(has(evs, Dev::Mouse, EV_KEY, button, 0));   // the chord lets the click go
+        // Let go while the combo is held, then the combo: the next pull clicks, once.
+        feed(m, batch({absEv(code, 0)}));
+        feed(m, batch({key(BTN_START, 0), key(BTN_SELECT, 0)}));
+        evs = feed(m, batch({absEv(code, kTriggerMax)}));
+        EXPECT_TRUE(has(evs, Dev::Mouse, EV_KEY, button, 1));
+        evs = feed(m, batch({absEv(code, 0)}));
+        EXPECT_TRUE(has(evs, Dev::Mouse, EV_KEY, button, 0));
+        // Held past the combo's end: nothing until it has been let go.
+        feed(m, batch({absEv(code, kTriggerMax)}));
+        feed(m, batch({key(BTN_START, 1)}));
+        feed(m, batch({key(BTN_SELECT, 1)}));
+        feed(m, batch({key(BTN_START, 0), key(BTN_SELECT, 0)}));
+        evs = feed(m, batch({absEv(code, kTriggerMax - 1)}));
+        EXPECT_FALSE(has(evs, Dev::Mouse, EV_KEY, button, 1));
+        feed(m, batch({absEv(code, 0)}));
+        evs = feed(m, batch({absEv(code, kTriggerMax)}));
+        EXPECT_TRUE(has(evs, Dev::Mouse, EV_KEY, button, 1));
+    }
+}
+
+TEST(BrowserMode, ATriggerPulledDuringTheComboIsTheHotkeyLayers) {
+    for (const uint16_t code : {uint16_t(ABS_RZ), uint16_t(ABS_Z)}) {
+        const uint16_t button = code == ABS_RZ ? BTN_LEFT : BTN_RIGHT;
+        BrowserMode m = on();
+        feed(m, batch({key(BTN_START, 1)}));
+        feed(m, batch({key(BTN_SELECT, 1)}));
+        auto evs = feed(m, batch({absEv(code, kTriggerMax)}));
+        EXPECT_FALSE(has(evs, Dev::Mouse, EV_KEY, button, 1));
+        feed(m, batch({key(BTN_START, 0), key(BTN_SELECT, 0)}));
+        evs = feed(m, batch({absEv(code, kTriggerMax - 1)}));   // its tail
+        EXPECT_FALSE(has(evs, Dev::Mouse, EV_KEY, button, 1));
+        feed(m, batch({absEv(code, 0)}));
+        evs = feed(m, batch({absEv(code, kTriggerMax)}));
+        EXPECT_TRUE(has(evs, Dev::Mouse, EV_KEY, button, 1));
+    }
+}
+
+TEST(BrowserMode, ATriggerPressesAndLetsGoAtTheSharedPoints) {
+    BrowserMode m = on();
+    auto evs = feed(m, batch({absEv(ABS_RZ, kTriggerPress - 1)}));
+    EXPECT_FALSE(has(evs, Dev::Mouse, EV_KEY, BTN_LEFT, 1));
+    evs = feed(m, batch({absEv(ABS_RZ, kTriggerPress)}));
+    EXPECT_TRUE(has(evs, Dev::Mouse, EV_KEY, BTN_LEFT, 1));
+    evs = feed(m, batch({absEv(ABS_RZ, kTriggerRelease)}));
+    EXPECT_FALSE(has(evs, Dev::Mouse, EV_KEY, BTN_LEFT, 0));
+    evs = feed(m, batch({absEv(ABS_RZ, kTriggerRelease - 1)}));
+    EXPECT_TRUE(has(evs, Dev::Mouse, EV_KEY, BTN_LEFT, 0));
+}
+
+// ---- cursor mode over a switch ----
+
+TEST(BrowserMode, CursorModeStaysOverASwitchAndIsToldOnce) {
+    BrowserMode m = on();
+    EXPECT_FALSE(m.takeCursorToggle());
+    cursorOn(m);
+    EXPECT_TRUE(m.takeCursorToggle());
+    EXPECT_FALSE(m.takeCursorToggle());
+    std::vector<OutEvent> out;
+    m.setActive(false, 0, &out);
+    m.setActive(true, 0, &out);
+    EXPECT_TRUE(m.cursorMode());
+    EXPECT_FALSE(m.takeCursorToggle());
+    cursorOn(m);   // Select + A again: off
+    EXPECT_FALSE(m.cursorMode());
+    EXPECT_TRUE(m.takeCursorToggle());
+}
+
+TEST(BrowserMode, ADpadHeldAcrossTheSwitchMovesNothing) {
+    BrowserMode m = on();
+    cursorOn(m);
+    std::vector<OutEvent> out;
+    m.setActive(false, 0, &out);
+    feed(m, batch({absEv(ABS_HAT0X, 1)}), 10);   // pressed in the menu, still held as it closes
+    m.setActive(true, 20 * 1000000, &out);
+    EXPECT_EQ(m.nextDeadlineNs(), -1);
+    EXPECT_EQ(sum(m, REL_X, 20, 200), 0);
+    feed(m, batch({absEv(ABS_HAT0X, 0)}), 210);
+    feed(m, batch({absEv(ABS_HAT0X, 1)}), 220);
+    EXPECT_EQ(sum(m, REL_X, 220, 220), 2);
 }

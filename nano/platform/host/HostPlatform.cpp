@@ -48,6 +48,7 @@
 #include "FakePower.h"  // G7-power
 #include "FakeInput.h"  // G7-input
 #include "FakeMenuFeed.h"  // W40-D3c
+#include "FakeOverlayLayer.h"  // CU-FIRST-IMAGE-6: the config's overlay_layer
 #include "FakeNetwork.h"  // G7-net
 #include "FakeEmulators.h"  // W8-EMU
 #include "FakeGamePause.h"  // W28-android-pause
@@ -167,6 +168,7 @@ std::unique_ptr<nanoplat::Platform> nanoplat::createPlatform(const PlatformArgs&
     // parity-13: whether Nano draws Show Touches and Pointer Location (Linux's answer unless the
     // config gives the firmware's).
     nanoseam::touchviz::setNanoDrawsForTest(cfg.touchVizNanoDraws);
+    setOverlayLayerAvailable(cfg.overlayLayer);   // CU-FIRST-IMAGE-6
     std::unique_ptr<nanoplat::Platform> platform(new HostPlatform(std::move(cfg)));
     // The services, one line each (G7 steps).
     if constexpr (feature::kScanout) platform->display = createFakeDisplay(createHostDrm());  // G7-display

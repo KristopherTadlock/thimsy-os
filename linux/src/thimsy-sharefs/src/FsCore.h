@@ -19,7 +19,7 @@
 // fake Backend.
 //
 //   - Attributes and listings come from AttrCache (10 s), filled a folder at a time.
-//   - Files are nano's: 0664, folders 0775 (the kernel checks them: default_permissions). A
+//   - Files are nano's and group library's (--gid; games and apps are in it): 0664, folders 0775 (the kernel checks them: default_permissions). A
 //     read-only share refuses every change with EROFS (the mount is read-only too).
 //   - Reading: one request per 256 KiB read ahead, per open file, so a sequential read (a game,
 //     a video) costs a request per 256 KiB, not one per kernel read.

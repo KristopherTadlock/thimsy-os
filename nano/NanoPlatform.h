@@ -23,7 +23,7 @@
 // ExternalPads) is declared by the step that moves the code behind it, in the same commit as the
 // move, sized to that code.
 //
-// Who may use it. drastic-nano, gammaos-nano-scrape, the host tests and the other binaries built
+// Who may use it. gammaos-nano-scrape, the host tests and the other binaries built
 // from Nano's files never call install(). No file they compile may include this header or name
 // nanoplat:: (tools/nano-tree/tests/test_nano_ratchets.py holds that rule); they reach platform
 // behaviour through the shims and link-time substitution (layers 1 to 3).
@@ -50,6 +50,9 @@
 
 namespace android {
 struct LaunchTuple;  // NanoLaunchCommit.h (G7-launch-b)
+namespace extpads {
+struct Pad;  // NanoExtPads.h (ExternalPads)
+}  // namespace extpads
 }  // namespace android
 
 namespace nanoplat {
@@ -289,7 +292,7 @@ class Volumes {
 // PowerManagerService (W37-screen). The firmware's is that code, moved
 // (platform/firmware/Power.cpp); Linux reads /sys/class/power_supply and asks thimsy-session to
 // reboot or power off (platform/linux/Power.cpp); the host's records (platform/host/FakePower.cpp).
-// The backlight nodes themselves are not here: NanoBacklight.h (shared with drastic-nano) drives
+// The backlight nodes themselves are not here: NanoBacklight.h drives
 // /sys/class/backlight on every platform.
 class Power {
  public:
@@ -314,10 +317,14 @@ class Power {
     // be read. May block (the firmware runs `settings get`); not on the render thread after boot.
     virtual int savedBrightness() = 0;
 
-    // prepareShutdown()'s last step, after the running game was asked to save and quit: `action`
-    // is "reboot" or "shutdown" (also "recovery", "safemode" and "android", which only the firmware
-    // has). Returns at once; the platform carries it out.
+    // prepareShutdown()'s last step, after the running game was asked to save and quit (or not, where
+    // powerActionClosesGame): `action` is "reboot" or "shutdown" (also "safemode", and "recovery" and
+    // "android", which only the firmware has). Returns at once; the platform carries it out.
     virtual void powerAction(const char* action) = 0;
+    // The platform's power action closes the running game itself, with its save, before the power goes.
+    // The firmware: false; prepareShutdown sends the exit key and waits. Linux: true; the session's
+    // orderly shutdown runs the stage's close ladder, and nothing there delivers an Android key.
+    virtual bool powerActionClosesGame() { return false; }
 
     // The chargers, as NanoMenuMtp.cpp reads them (W37-storage). Small sysfs reads: any thread, no
     // wait; the USB-C and dock looks call them about once a second.
@@ -583,6 +590,11 @@ class InputPolicy {
     // or checkInputHotplug's once-a-second sweep for missed devices. The firmware's log lines name it.
     enum class Opened { AtStart, Hotplugged, Swept };
 
+    // Render thread only, before Nano opens the node `path`: false leaves it closed until the node
+    // goes and comes back. Every platform but Linux wants every device; there an overlay beside a
+    // game leaves padd's gamepads alone, whose nodes the game may write (platform/linux/InputPolicy.h).
+    virtual bool wantsDevice(const char* /*path*/) { return true; }
+
     // Render thread only (the NanoMenu thread: openInputDevices and checkInputHotplug).
     // deviceOpened: Nano has just opened the node `path` as `fd` (O_RDONLY | O_NONBLOCK; fd >= 0),
     // before it keeps the fd. deviceClosing: Nano is about to close `fd`, a device it opened whose
@@ -634,7 +646,7 @@ class Boot {
     // Render thread. Waits a bounded time for Nano's saved settings to become readable, and logs
     // when they still are not; Nano then goes on with what it reads. `reader` names the call site,
     // whose bound and log lines the firmware keeps: QuickResumeCheck is readyToRun's, before the
-    // DraStic Quick Resume pre-check (2 s); MenuSetup is threadLoop's first pass, before it re-reads
+    // Quick Resume pre-check (2 s); MenuSetup is threadLoop's first pass, before it re-reads
     // the settings and checks Quick Resume (3 s).
     enum class SettingsReader { QuickResumeCheck, MenuSetup };
     virtual void awaitSavedSettings(SettingsReader reader) = 0;
@@ -662,6 +674,11 @@ class Boot {
     // sys.boot_completed is set and the drive holding the ROM is mounted (internal storage is
     // always there). Nano waits at most 1800 splash frames, then launches anyway, as Android.
     virtual bool quickResumeReady(const std::string& rom) = 0;
+    // quickResumeStarting: the boot resume's hand-off comes next, so the launch it starts is the one
+    // that loads the saved state. Linux: sys.thimsy.launch.resume, which its Launcher reads and clears
+    // (that launch alone gets RetroArch's Auto Load State). The firmware: nothing, RetroArch's own
+    // settings load it there.
+    virtual void quickResumeStarting() = 0;
 };
 // --- end Boot ------------------------------------------------------------------------------------
 
@@ -795,8 +812,8 @@ enum class Cap {
     // Per-app Screen Orientation (Quick Menu > Display over a game, and an app's options): the
     // system turns an app's output to the orientation Nano picks for it (appOrientSet's file and
     // sys.gammaos.nano.force_orientation). The firmware: WindowManagerService reads the key.
-    // Linux: the app-orientation marker, installed by the package that turns the output (parity
-    // plan item 20); until then the rows would store a choice nothing applies, so they hide.
+    // Linux: the app-orientation marker, which thimsy-nano installs (parity plan item 20: Nano's
+    // Launcher and overlay turn the output); without it the rows hide, since nothing would apply it.
     AppOrientation,
     WirelessDebugging,   // Wireless Debugging (Android: adb over Wi-Fi; Linux: SSH, parity-14)
     Count                // not a capability: how many there are
@@ -914,11 +931,6 @@ class Emulators {
     // read, which must not make every standalone look ready on Android. Linux has no package
     // list, so its runnable definitions answer instead (CU-YABA2-LINUX-1).
     virtual bool catalogAppReady(const std::string& package, bool inPackageList) = 0;
-    // Whether a system Nano adds by itself (a split-off folder, the auto-add heal) starts with
-    // the image's default emulator when that can run, rather than the first ready catalog entry.
-    // Linux: yes, its defaults are the definitions' (Saturn's is the YabaSanshiro 2 standalone,
-    // CU-YABA2-LINUX-1). The firmware: no, Android's auto-add pick is unchanged.
-    virtual bool autoAddTakesImageDefault() = 0;
     // What can run here is known now, so a choice made from coreInstalled and catalogAppReady is not
     // made too early (the split-off folders heal, once per config). The firmware: RetroArch's cores
     // folder and the package list can be read, which a cold boot has only after the unlock. Linux: the
@@ -927,7 +939,9 @@ class Emulators {
     // The image's default emulator for each system it has one for, which Nano writes into the
     // device's store of defaults on its first run (OA-38). Empty when the image's defaults are the
     // systems shared code already reads: the firmware's are the build's nano_systems.json, else
-    // Nano's built-in table.
+    // Nano's built-in table (NanoMenu::imageEmuDefaults has them all). A platform with a table here
+    // also marks a system without a default in it off (OA-55 Q15) and gives seeded systems its
+    // defaults (parity-02), so the firmware's stays empty.
     virtual std::vector<SystemEmulator> imageDefaults() = 0;
     // This platform's shipped builds kept the emulator picks in ES-DE's labels in store mode, so the
     // first start of a build with per-device picks imports them once (OA-55 Q5). False where no
@@ -963,7 +977,7 @@ class Emulators {
 // Close Game / Close App. Shared code decides when (overlaypause::Hold and raiseHolds in
 // NanoOverlayPause.h, kept by NanoMenuOverlay.cpp); the platform decides how, and which call each exit
 // makes is overlaypause::releaseCall's. The firmware's runs the driver the game's hotkey profile names,
-// by default `appctl`, nano-144's freeze through system_server's thimsy_app_control (the drastic-nano
+// by default `appctl`, nano-144's freeze through system_server's thimsy_app_control (a native
 // session by its cgroup), else ShaderControl's NanoPauseActivity, RetroArch's command port or SIGSTOP;
 // the PSP clock's hold never freezes (platform/firmware/GamePause.cpp, W34-1). Linux's asks the stage
 // for reason `menu` on stage.sock (RetroArch's PAUSE_TOGGLE) and closes the plane hook's gate
@@ -977,20 +991,20 @@ class GamePause {
     // thread. pause: the hold's set of reasons (overlaypause::kReason*) is now `reasons`, never 0:
     // the first reason arrived, or the set changed while held (Linux pauses once for any set; the
     // firmware pauses the menu's and the clock's reasons differently). `package` is the app under the
-    // overlay; `pid` is a native game's (the drastic-nano session, which has no package), else 0.
+    // overlay.
     // resume: undo the pause it made, as a menu close does (a game the player had paused stays paused
     // where the driver can tell).
-    virtual void pause(const std::string& package, int pid, unsigned reasons) = 0;
+    virtual void pause(const std::string& package, unsigned reasons) = 0;
     virtual void resume() = 0;
     // resume, but only the game named: a main screen change's waiting resume (NanoMenuOverlay.cpp's
     // swapResumeWait) must not thaw a different game a newer raise holds (SYNC54 slice 5). A game
     // that is not held, or another game held, is left as it is. Any thread; returns at once.
-    virtual void resumeTarget(const std::string& package, int pid) = 0;
+    virtual void resumeTarget(const std::string& package) = 0;
     // The worker's read-back: this game is held now, or a suspend of it is scheduled to be tried
     // again (the firmware's busy-binder retry), so the ask still stands. The menu asks instead of
     // reckoning from its own flags (overlaySwapSuspended; needsSuspend's clientEffective). Any
     // thread; reads the platform's own state and does not block.
-    virtual bool held(const std::string& package, int pid) = 0;
+    virtual bool held(const std::string& package) = 0;
 
     // The game is closing while paused (Close Game, Kill All, a launch over it, a power-off, the
     // microSD move's RetroArch stop). It is not resumed first: with exitKey, the platform only lets
@@ -1043,11 +1057,10 @@ class GamePause {
     // closeGame: close the game under the overlay now, with no exit key and no save, after stopping()
     // and before abandon(false) (overlaypause::Release::kAbandonAfterGone). The firmware:
     // thimsy_app_control's terminate while it is still frozen (no thaw and no Esc save: nano-144,
-    // PLAN.md 2.3), `am force-stop` only when the service gave no answer; the drastic-nano session
-    // (`pid`) thawed and SIGKILLed. Linux: the stage's `close now`, cgroup.kill at once (SIGKILL to the
+    // PLAN.md 2.3), `am force-stop` only when the service gave no answer. Linux: the stage's `close now`, cgroup.kill at once (SIGKILL to the
     // game's cgroup; no QUIT, Esc or SIGTERM, so no save; not the ladder the other exits use). Blocks
     // until it is sent (the firmware: a few seconds at most), so call it off the render thread.
-    virtual void closeGame(const std::string& package, int pid) = 0;
+    virtual void closeGame(const std::string& package) = 0;
 
     // Keep Running in Background (KEEPRUN, parity item 19): freeze the kept app behind the home
     // instead of leaving it running. True once the stage says it is frozen (Linux: the stage's `park`,
@@ -1074,36 +1087,50 @@ class GamePause {
 };
 // --- end GamePause -------------------------------------------------------------------------------
 // --- ExternalPads (W31-external-controllers) -----------------------------------------------------
-// The external controllers attached now and their player numbers, for the External Controllers
-// sub-section (Quick Menu > Controller and Gamepad Settings > Controllers; OA-77 F1) and the legacy
-// Settings tree's Gamepad > External Controllers page (OA-77; the owner's 2026-12-06 answer), and the
-// way to ask for a new number. The platform's controller service owns the numbers and applies the shared
-// rule (NanoPadMerge.h's PlayerPlan: numbers assigned once, a number another pad holds swapped); Nano
-// only shows the list and asks. Linux's talks to thimsy-padd through the store
-// (thimsy/padd_protocol.h: it reads sys.thimsy.padd.pads and the player keys, and writes a request to
-// sys.thimsy.padd.assign; platform/linux/ExternalPads.cpp). The firmware's gammapad serves no list
-// yet: available() is false until the AOSP job gives it the same list and request
-// (platform/firmware/ExternalPads.cpp, TODO.md). The host's lists nothing and records each request
-// (platform/host/FakeExternalPads.cpp). Any thread; each call reads or writes a few store keys and
-// returns at once. A request is carried out a moment later, by the service: read the list again.
+// The controllers attached now and their player numbers, for the External Controllers screen (Quick Menu >
+// Controller, Gamepad Settings > Controllers and the legacy Settings tree's Gamepad page), and the ways to
+// ask for a new number and to find a controller (player_slots_plan.md section 10). The platform's controller
+// service owns the numbers and applies the shared rule (NanoPadMerge.h's PlayerPlan); Nano only shows the
+// list and asks. The rows, the picker and the lights are NanoExtPads.h's, one copy for every platform.
+// The firmware's talks to gammapad: its slots file (/data/misc/gammapad/slots) and the
+// sys.gammaos.gamepad.* properties (platform/firmware/ExternalPads.cpp). Linux's talks to thimsy-padd the
+// same way: its slots file, in the same format, and its keys in the store (thimsy/padd_protocol.h;
+// platform/linux/ExternalPads.cpp). The host's lists nothing and records each request
+// (platform/host/FakeExternalPads.cpp). Any thread; each call reads or writes a few store keys or one
+// small file and returns at once. A request is carried out a moment later, by the service: read the list
+// again.
 
-// One attached external controller.
-struct ExternalPad {
-    int id = -1;       // the service's handle for it: kept while it stays connected, never reused
-    std::string name;  // its name as its driver reports it ("" when the service does not say)
-    int player = 0;    // its player number; 1 when it plays together with the built-in controls
-};
+// One attached controller, the built-in controls included: NanoExtPads.h's Pad (an implementation or a
+// caller that looks into one includes that header; it brings linux/input.h, which this one may not).
+using ExternalPad = android::extpads::Pad;
 
 class ExternalPads {
  public:
     virtual ~ExternalPads() = default;
     // Whether this platform's controller service lists its pads and takes requests.
     virtual bool available() = 0;
-    // The attached external controllers, lowest player first; empty when none (or not available).
+    // The attached controllers, the built-in controls among them; empty when none (or not available).
     virtual std::vector<ExternalPad> list() = 0;
-    // Asks the service to make pad `id` player `player`. The service decides by the shared rule; a
-    // request it refuses changes nothing. False when the request could not be sent.
+    // available() and list() from one read: true when the service lists its pads (*out is them).
+    virtual bool read(std::vector<ExternalPad>* out) = 0;
+    // Asks the service to make pad `id` player `player` (0: Automatic). The service decides by the shared
+    // rule; a request it refuses changes nothing, and it never moves the built-in controls. False when
+    // the request could not be sent.
     virtual bool assign(int id, int player) = 0;
+    // Asks the service to buzz pad `id` once. False when the request could not be sent; the answer comes
+    // under vibratedKey() with this request's number, lastVibrateSeq().
+    virtual bool vibrate(int id) = 0;
+    virtual int lastVibrateSeq() const = 0;
+    // Identify mode, on while the screen is open: the service reports the pads that are pressed
+    // (pressedKey()) and acts on vibrate. False when it could not be asked.
+    virtual bool identify(bool on) = 0;
+    // The store keys of the service's two reports (NanoExtPads.h's parsePressed and parseVibrated); ""
+    // when it makes none. The caller watches the first one's serial, so a still screen costs no reads.
+    virtual const char* pressedKey() const = 0;
+    virtual const char* vibratedKey() const = 0;
+    // Whether the service numbers controllers only while Controller Enable is on (gammapad), so the
+    // screen says so when it is off. thimsy-padd always runs.
+    virtual bool needsControllerEnable() const = 0;
 };
 // --- end ExternalPads ----------------------------------------------------------------------------
 

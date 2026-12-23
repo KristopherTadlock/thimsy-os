@@ -10,6 +10,8 @@
 #include <cstdint>
 #include <string>
 
+#include "NanoKeepRule.h"   // RetroArch, by package name
+
 namespace nanolaunchguard {
 
 // An app Nano launched that has shown no window after this long is treated as stuck by the two rules
@@ -25,7 +27,7 @@ constexpr int64_t kNeverDrewMs = 20000;
 // start (1 GB device, cold ART, a big disc) must not be stopped by mistake. A GUESS: measure the
 // heaviest content on the Cube (the "launch dismiss" log line has the time) and set it from that.
 constexpr int64_t kStartWatchMs = 30000;
-// How long a running RetroArch or DraStic gets to save and quit after the ESC, before it is stopped.
+// How long a running RetroArch gets to save and quit after the ESC, before it is stopped.
 // Unchanged from before: a slow save (a big state, a slow card) must not be cut.
 constexpr int kEscWaitMs = 10000;
 
@@ -44,7 +46,7 @@ enum class Step {
 struct OldApp {
     std::string pkg;          // the running app, "" for none
     bool running = true;      // a process of it exists (false: a stale record, nothing to close)
-    bool escApp = false;      // RetroArch or DraStic: quits and saves on ESC
+    bool escApp = false;      // RetroArch: quits and saves on ESC
     bool keepAlive = false;   // Keep Running in Background, or a foreground service
     Drew drew = Drew::Unknown;
     bool onPanel = false;     // Dual Screen: the second screen's app (never ESC-closed)
@@ -61,10 +63,13 @@ struct Decision {
     int escWaitMs = 0;        // for EscThenForceStop
 };
 
-inline bool isEscApp(const std::string& pkg) {
-    std::string p;
-    for (char c : pkg) p += (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c;
-    return p.find("retroarch") != std::string::npos || p.find("drastic") != std::string::npos;
+// The apps that quit and save on ESC, which is why Keep Running never keeps them: one list.
+inline bool isEscApp(const std::string& pkg) { return android::keeprule::neverKept(pkg); }
+
+// Whether a launch is a game's or an app's, for what a failed one is called ("The game did not start"
+// or "The app did not start"): LAUNCH_GAME is sys.gammaos.nano.launch_game.
+inline bool launchIsGame(const std::string& pkg, const std::string& launchGame) {
+    return isEscApp(pkg) || !launchGame.empty();
 }
 
 // What the old app's window state is, from the properties Nano and system_server keep:
@@ -93,7 +98,7 @@ inline Decision decide(const Input& in) {
         d.step = (o.keepAlive && !same) ? Step::LeaveRunning : Step::ForceStopNow;
         return d;
     }
-    // A game that responds is asked to save first (also when it is kept: RetroArch and DraStic never are,
+    // A game that responds is asked to save first (also when it is kept: RetroArch never is,
     // but the same package is relaunched anyway and cannot share one instance).
     if (o.escApp && !o.onPanel && (same || !o.keepAlive)) {
         d.step = Step::EscThenForceStop;

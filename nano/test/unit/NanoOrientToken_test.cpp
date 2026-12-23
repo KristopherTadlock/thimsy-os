@@ -146,6 +146,17 @@ TEST(OrientToken, TurnForAutoTakesTheAccelerometer) {
         EXPECT_EQ(ot::turnFor(token, 90), ot::turnFor(token)) << token;
 }
 
+TEST(OrientToken, GameTurn) {
+    EXPECT_EQ(ot::gameTurn(0, "landscape", 0), 0);
+    EXPECT_EQ(ot::gameTurn(90, "landscape", 0), 90);
+    EXPECT_EQ(ot::gameTurn(90, "portrait", 90), 0);         // only Auto reads the sensor
+    EXPECT_EQ(ot::gameTurn(270, "rev_landscape", 0), 90);   // past a whole turn
+    EXPECT_EQ(ot::gameTurn(270, "auto", 180), 90);
+    EXPECT_EQ(ot::gameTurn(90, "auto", 45), 90);            // no turn of the four: Landscape
+    EXPECT_EQ(ot::gameTurn(45, "portrait", 0), 270);        // a panel turned by none of the four: unturned
+    EXPECT_EQ(ot::gameTurn(-90, "landscape", 0), 0);
+}
+
 TEST(OrientToken, ParseApps) {
     const auto m = ot::parseApps(
         R"({"version":1,"apps":{"app.a":"portrait","app.b":"","app.c":3,"app.d":"auto"}})");

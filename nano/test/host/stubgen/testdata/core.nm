@@ -3,7 +3,7 @@ core.o:
                  U __gxx_personality_v0
                  U _Unwind_Resume
 0000000000000000 W android::FakeMenu::core(int)
-                 U android::FakeMenu::drasticParkEnabled() const
+                 U android::FakeMenu::removedFeatureEnabled() const
                  U android::FakeMenu::ids(unsigned int)
                  U android::FakeMenu::label[abi:cxx11]() const
                  U android::FakeMenu::mode() const

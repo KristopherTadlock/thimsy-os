@@ -107,11 +107,12 @@ Classification classify(const BlockDev& dev, const BootDisk& boot, const PolicyC
 // The volume id for a filesystem, or empty (no filesystem, no serial, an all-zero serial).
 std::string volumeIdFor(const FsInfo& fs);
 // mount(8)-style options per plan 7.3. FAT and exFAT keep no owners, so their files are made to
-// look owned by Nano's user (OA-27; nonroot_nano_plan.md 4.2): uid and gid 1000, files 0644 and
-// folders 0755 (fatOwnerOptions). Nothing on the card changes, so Android sees the same card. Until
-// Nano runs as nano (L3) it is root and writes them anyway.
+// look owned by Nano's user (OA-27; nonroot_nano_plan.md 4.2) and open to group library, which games
+// and apps are in too (ROOT-ORDERS-1): uid 1000, gid 1003, files and folders 0775 (fatOwnerOptions).
+// A launch normally gets its own view of the card (core/LaunchViews.h); the group is what it writes
+// with on a card put in while it runs. Nothing on the card changes, so Android sees the same card.
 std::string mountOptions(const std::string& fsType, bool readOnly);
-// "uid=1000,gid=1000,fmask=0022,dmask=0022".
+// "uid=1000,gid=1003,fmask=0002,dmask=0002".
 std::string fatOwnerOptions();
 // Whether a check runs before the mount.
 bool fsckNeeded(const FsInfo& fs, bool readOnly);

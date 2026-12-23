@@ -17,20 +17,22 @@
 //   - Home /storage/.config/thimsy/syncthing (config.xml, the keys, the database). A fresh config
 //     serves the web GUI on 127.0.0.1:8384 only; Nano's Web Interface switch moves it to
 //     0.0.0.0:8384 with a sign-in, then asks for a restart.
-//   - The daemon runs as Nano's user, nano (1000:1000), its home given to nano first, by the
-//     session and on the folder's own descriptor, never through a link (kRunAsNano,
-//     on since OA-27's switch, W40-D14c). With kRunAsNano off it would be uid 0 with every
-//     capability dropped (bounding set included), no_new_privs and SECBIT_NOROOT. In both cases its mount namespace shows /storage/.config with only its
-//     home in it, /run/thimsy with only the pack in it, /storage/thimsy read-only, /dev with only
-//     null, zero, full, random and urandom, /sys read-only without what is mounted under it
-//     (configfs, the cgroup tree), and /proc/sys, /proc/sysrq-trigger, /proc/irq and /proc/bus
-//     read-only. Uid 0 without capabilities still owns root's files, which is why those are hidden
-//     or read-only: it cannot reach the settings store, the session's socket and keys, install.json,
-//     the disks, the USB gadget or the kernel's controls. Until OA-27's switch it can still signal
-//     root's processes (the session, Nano) and talk as root to services that trust uid 0 over
-//     sockets outside /run/thimsy (the D-Bus system bus); running as nano removes that. The drives
-//     under /storage (a slave of the session's namespace, so drives that come later appear) and
-//     internal storage are what it syncs.
+//   - The daemon runs as a user of its own, syncthing (1004:1004), with group library and no other
+//     (ROOT-ORDERS-9). Its page on 127.0.0.1 has no password, so any game or app can tell it what
+//     to do; it must therefore not be Nano, whose processes and settings lead to the orders root
+//     takes. Its files stay nano's on the disk, home included (given to nano first, by the session
+//     and on the folder's own descriptor, never through a link), so Nano reads its config.xml: the
+//     daemon has the views a game has (core/LaunchViews.h planSyncthingViews), in which nano's
+//     files are its own.
+//   - Its mount namespace shows /storage/.config with only its home in it, /run/thimsy with only
+//     the pack in it, /storage/thimsy read-only, /dev with only null, zero, full, random and
+//     urandom, /sys read-only without what is mounted under it (configfs, the cgroup tree), and
+//     /proc/sys, /proc/sysrq-trigger, /proc/irq and /proc/bus read-only. The folders of the
+//     system's programs are empty in it and nothing it can write may be run, so a setting of
+//     Syncthing's that names a command runs nothing.
+//   - It syncs internal storage, the ports, .local and the drives under /storage. A drive put in
+//     later appears by itself, but as nano's: the module starts the daemon again
+//     kDriveRestartMs after the last change, with a view of it.
 //   - Supervision: a daemon that ends while Syncthing is on is started again, after 2 s, 5 s, 10 s,
 //     30 s, then every 60 s (back to 2 s after a run of 60 s or more); one that ends with 0 or 3
 //     (shut down or restarted from its own GUI) is started again after 1 s. It runs with
@@ -57,6 +59,7 @@
 #include <vector>
 
 #include "core/Accounts.h"
+#include "core/LaunchViews.h"
 #include "core/Module.h"
 
 namespace thimsy {
@@ -81,11 +84,20 @@ constexpr const char kBinaryInPack[] = "/usr/bin/syncthing";
 constexpr const char kPidFile[] = "/run/thimsy/syncthing/syncthing.pid";
 constexpr const char kLogFile[] = "/run/thimsy/log/syncthing.log";
 
-// Nano's user (OA-27). The daemon runs as it, as Nano does since OA-27's switch (W40-D14c,
-// Session.cpp's kNanoRunsAsNano); before it, uid 0 without any capability (the header comment).
-using session::kNanoGid;   // core/Accounts.h
-using session::kNanoUid;
-constexpr bool kRunAsNano = true;
+// The session's: it moves when a drive comes or goes (core/UsbGadget.h has it too).
+constexpr const char kDrivesKey[] = "sys.thimsy.volumes.serial";
+
+// The daemon's user: its own ids and group library (network shares, a drive with no view).
+UserCreds daemonCreds();
+
+// The folders of the system's programs, empty in the daemon's namespace. The libraries are not
+// here: the daemon's own program uses them.
+extern const char* const kProgramFolders[5];
+
+// The drives a running daemon was started with, against the ones mounted now. Forgets the ones that
+// went, so the same drive put in again counts as new. True when one is there that it has no view of.
+bool newDrive(const std::vector<LaunchDrive>& now, std::vector<std::string>* known);
+std::vector<std::string> driveNames(const std::vector<LaunchDrive>& drives);
 
 // The daemon's scheduling: below Nano and a game.
 constexpr int kNice = 10;
@@ -149,6 +161,8 @@ class SyncthingIo {
     virtual pid_t leftover() = 0;
     virtual void recordPid(pid_t pid) = 0;
     virtual void clearPid() = 0;
+    // Whether a drive is mounted that the running daemon has no view of (newDrive).
+    virtual bool newDrive() = 0;
     // Cuts the log file back to nothing when it passes kLogCapBytes.
     virtual void trimLog() = 0;
 };
@@ -171,6 +185,9 @@ class SyncthingModule : public Module {
     static constexpr Ms kLeftoverPollMs = 250;
     // How often the log's size is looked at while the daemon runs.
     static constexpr Ms kLogCheckMs = 600000;
+    // The restart for a new drive waits this long after the last change: a card's drives come one
+    // after another.
+    static constexpr Ms kDriveRestartMs = 3000;
     static constexpr long kLogCapBytes = 1024L * 1024L;
 
     // io: nullptr makes the device's (or the fake hardware's) at start; tests give their own.
@@ -188,12 +205,13 @@ class SyncthingModule : public Module {
     int failures() const { return failures_; }
 
  private:
-    enum Timer { kStartTimer = 1, kKillTimer = 2, kLeftoverTimer = 3, kLogTimer = 4 };
+    enum Timer { kStartTimer = 1, kKillTimer = 2, kLeftoverTimer = 3, kLogTimer = 4, kDriveTimer = 5 };
 
     // Starts or stops the daemon to match the switch, unless a step is under way.
     void evaluate(Context& ctx);
     void startDaemon(Context& ctx);
     void stopDaemon(Context& ctx, const std::string& why);
+    void restartDaemon(Context& ctx, const std::string& why);
     void daemonEnded(Context& ctx, pid_t pid, int waitStatus);
     void scheduleStart(Context& ctx, Ms delay);
     void publish(Context& ctx, const std::string& state, const std::string& error);

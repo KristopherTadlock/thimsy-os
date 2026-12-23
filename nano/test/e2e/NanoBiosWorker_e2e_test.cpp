@@ -119,7 +119,7 @@ protected:
     media = root + "/data/media/0";
     raSystem = media + "/RetroArch/system";
     armsx2Bios = media + "/Android/data/com.armsx2/files/bios";
-    drastic = root + "/data/data/com.dsemu.drastic/files/DraStic/system";
+    seedless = root + "/data/data/com.seedlessds.app/files/SeedlessDS/system";
     scummExtra = root + "/data/data/org.scummvm.scummvm/files/extra";
     raCfg = media + "/Android/data/com.retroarch.aarch64/files/retroarch.cfg";
 
@@ -127,10 +127,10 @@ protected:
     put(root + "/data/system/packages.list",
         "com.retroarch.aarch64 10101 0 /data/user/0/com.retroarch.aarch64 default:targetSdkVersion=34 3003\n"
         "com.armsx2 10102 0 /data/user/0/com.armsx2 default 3003\n"
-        "com.dsemu.drastic 10103 0 /data/user/0/com.dsemu.drastic default 3003\n"
+        "com.seedlessds.app 10103 0 /data/user/0/com.seedlessds.app default 3003\n"
         "org.scummvm.scummvm 10104 0 /data/user/0/org.scummvm.scummvm default 3003\n"
         "org.mupen64plusae.v3.fzurita 10105 0 /data/user/0/org.mupen64plusae.v3.fzurita default 3003\n");
-    for (const char* pkg : {"com.retroarch.aarch64", "com.armsx2", "com.dsemu.drastic", "org.scummvm.scummvm",
+    for (const char* pkg : {"com.retroarch.aarch64", "com.armsx2", "com.seedlessds.app", "org.scummvm.scummvm",
                             "org.mupen64plusae.v3.fzurita"})
       mkdirs(root + "/data/data/" + pkg);
     mkdirs(media + "/Android/data/com.armsx2");
@@ -148,7 +148,7 @@ protected:
     disksys = pattern(8192, 3);
     put(folder + "/lynx-boot.bin", lynx);          // any name: recognised by its SHA-1
     put(folder + "/sub/coleco.rom", coleco);
-    std::string fw = pattern(131072, 4);
+    fw = pattern(262144, 4);   // a DS Lite's
     memcpy(&fw[8], "MAC", 3);
     put(folder + "/firmware.bin", fw);
     ps2 = ps2Image("0220EC20060210");
@@ -206,8 +206,8 @@ protected:
   }
 
   TempDir tmp{"bios_e2e"};
-  std::string root, card, folder, media, raSystem, armsx2Bios, drastic, scummExtra, raCfg;
-  std::string lynx, coleco, disksys, ps2;
+  std::string root, card, folder, media, raSystem, armsx2Bios, seedless, scummExtra, raCfg;
+  std::string lynx, coleco, disksys, ps2, fw;
   std::vector<File> catalog;
   std::vector<std::string> sha;
   Env env;
@@ -226,7 +226,7 @@ TEST_F(BiosE2e, FilesLandWhereEachEmulatorReadsThem) {
   EXPECT_EQ(coleco, get(raSystem + "/colecovision.rom")) << report;
   EXPECT_EQ(ps2, get(armsx2Bios + "/my-ps2.bin")) << report;
   EXPECT_TRUE(exists(armsx2Bios + "/my-ps2.nvm")) << report;
-  EXPECT_TRUE(exists(drastic + "/nds_firmware.bin")) << report;
+  EXPECT_EQ(fw, get(seedless + "/nds_firmware.bin")) << report;
   EXPECT_TRUE(exists(scummExtra + "/MT32_CONTROL.ROM")) << report;
   EXPECT_GE(p.installed, 5) << report;
   EXPECT_EQ(0, p.conflicts) << report;
@@ -405,8 +405,7 @@ TEST_F(BiosE2e, FoldersWithQuotesSpacesAndAmpersandsWork) {
   EXPECT_FALSE(exists(raSystem + "/lynxboot.img"));
 }
 
-// SeedlessDS reads the DS BIOS and a 256 KB firmware from files/SeedlessDS/system in its
-// app folder, under the same names as DraStic.
+// SeedlessDS reads the DS BIOS and a 256 KB firmware from files/SeedlessDS/system in its app folder.
 TEST_F(BiosE2e, SeedlessDsGetsTheDsFilesWhenInstalled) {
   const std::string bios7 = pattern(16384, 8), bios9 = pattern(4096, 9);
   const std::string sha7 = sha1Hex(bios7.data(), bios7.size()), sha9 = sha1Hex(bios9.data(), bios9.size());
@@ -416,37 +415,47 @@ TEST_F(BiosE2e, SeedlessDsGetsTheDsFilesWhenInstalled) {
   }
   put(folder + "/ds/arm7.bin", bios7);
   put(folder + "/ds/arm9.bin", bios9);
-  std::string lite = pattern(262144, 10);
-  memcpy(&lite[8], "MAC", 3);
-  put(folder + "/ds/firmware.bin", lite);
-  put(root + "/data/system/packages.list", get(root + "/data/system/packages.list") +
-      "com.seedlessds.app 10106 0 /data/user/0/com.seedlessds.app default 3003\n");
-  mkdirs(root + "/data/data/com.seedlessds.app");
 
   const InstallProgress p = install();
   const std::string report = allLines(p);
-  const std::string sys = root + "/data/data/com.seedlessds.app/files/SeedlessDS/system";
-  EXPECT_EQ(bios7, get(sys + "/nds_bios_arm7.bin")) << report;
-  EXPECT_EQ(bios9, get(sys + "/nds_bios_arm9.bin")) << report;
-  EXPECT_EQ(lite, get(sys + "/nds_firmware.bin")) << report;   // the 128 KB one is not for it
-  EXPECT_EQ(bios7, get(drastic + "/nds_bios_arm7.bin")) << report;
+  EXPECT_EQ(bios7, get(seedless + "/nds_bios_arm7.bin")) << report;
+  EXPECT_EQ(bios9, get(seedless + "/nds_bios_arm9.bin")) << report;
+  EXPECT_EQ(fw, get(seedless + "/nds_firmware.bin")) << report;
   EXPECT_FALSE(hasLine(p, "SeedlessDS not installed")) << report;
   EXPECT_EQ(0u, rec.forceStopped().count("com.seedlessds.app"));   // no settings of its are written
 }
 
+TEST_F(BiosE2e, ADsFirmwareOfAnotherSizeIsForNoEmulator) {
+  std::string old = pattern(131072, 10);
+  memcpy(&old[8], "MAC", 3);
+  put(folder + "/firmware.bin", old);
+  const InstallProgress p = install();
+  EXPECT_FALSE(exists(seedless + "/nds_firmware.bin")) << allLines(p);
+}
+
+// The manifest of an older image may name a 128 KB firmware it gave a DS player that read it: a
+// reinstall leaves that file where it is and gives it to nobody else.
+TEST_F(BiosE2e, AReinstallTakesNoFirmwareOfASizeTheCatalogueLeft) {
+  std::string old = pattern(131072, 10);
+  memcpy(&old[8], "MAC", 3);
+  const std::string at = root + "/data/data/com.example.dsplayer/files/system/nds_firmware.bin";
+  put(at, old);
+  put(root + kManifestPath, "{\"version\": 1, \"files\": [{\"row\": \"ndsfw\", \"file\": \"firmware.bin\", \"name\": \"firmware.bin\", "
+                            "\"sha1\": \"" + sha1Hex(old.data(), old.size()) + "\", \"targets\": [\"" + at + "\"]}]}");
+  const InstallProgress p = install(true);
+  EXPECT_FALSE(exists(seedless + "/nds_firmware.bin")) << allLines(p);
+  EXPECT_EQ(old, get(at));
+}
+
 TEST_F(BiosE2e, SeedlessDsSkippedWhenNotInstalled) {
-  const std::string bios9 = pattern(4096, 9);
-  const std::string sha9 = sha1Hex(bios9.data(), bios9.size());
-  for (auto& f : catalog)
-    if (!strcmp(f.row, "nds") && !strcmp(f.name, "bios9.bin")) f.sha1 = sha9.c_str();
-  put(folder + "/arm9.bin", bios9);
-  std::string lite = pattern(262144, 10);
-  memcpy(&lite[8], "MAC", 3);
-  put(folder + "/ds/firmware.bin", lite);
+  std::string pkgs = get(root + "/data/system/packages.list");
+  const size_t a = pkgs.find("com.seedlessds.app "), b = pkgs.find('\n', a);
+  ASSERT_NE(std::string::npos, a);
+  pkgs.erase(a, b + 1 - a);
+  put(root + "/data/system/packages.list", pkgs);
 
   const InstallProgress p = install();
-  EXPECT_EQ(bios9, get(drastic + "/nds_bios_arm9.bin")) << allLines(p);
-  EXPECT_FALSE(exists(root + "/data/data/com.seedlessds.app")) << allLines(p);
+  EXPECT_FALSE(exists(root + "/data/data/com.seedlessds.app/files")) << allLines(p);
   EXPECT_TRUE(hasLine(p, "SeedlessDS not installed")) << allLines(p);
 }
 
@@ -518,6 +527,26 @@ TEST_F(BiosE2e, XboxDumpsUnderXemuNamesLandInHakuX) {
   EXPECT_TRUE(hasLine(p, "Xbox: Complex_4627.bin already installed")) << report;
   EXPECT_EQ(bios, get(console + "/bios.bin")) << report;
   EXPECT_EQ(0, p.conflicts) << report;
+}
+
+// The Xbox BIOS names have a catalogue row for each size: a reinstall (after hakuX's data was cleared)
+// puts back the one that was installed, of either size.
+TEST_F(BiosE2e, AReinstallPutsBackAnXboxBiosOfEitherSize) {
+  put(root + "/data/system/packages.list", get(root + "/data/system/packages.list") +
+      "com.rfandango.haku_x 10108 0 /data/user/0/com.rfandango.haku_x default 3003\n");
+  mkdirs(root + "/data/data/com.rfandango.haku_x");
+  const std::string installed = root + "/data/data/com.rfandango.haku_x/files/console/bios.bin";
+  const std::string source = folder + "/xbox/Complex_4627.bin";
+  for (const size_t size : {(size_t)262144, (size_t)1048576}) {
+    const std::string bios = pattern(size, 41);
+    put(source, bios);
+    InstallProgress p = install();
+    ASSERT_EQ(bios, get(installed)) << size << "\n" << allLines(p);
+    ASSERT_EQ(0, unlink(installed.c_str()));
+    p = install(true);
+    EXPECT_EQ(bios, get(installed)) << size << "\n" << allLines(p);
+    unlink(installed.c_str());
+  }
 }
 
 // ---- GameCube (Dolphin) and the Xbox dashboard (hakuX), test 43's findings
@@ -893,44 +922,38 @@ TEST_F(GcXboxE2e, XboxFilesWithoutADashboardSaySo) {
 
 // ---- A platform layout (CU-EMU-DEFS-6): Linux's places, as the EmulatorPaths seam's biosLayout gives them
 
-// With no packages.list, the platform says which emulators are there (here RetroArch and DraStic, as
+// With no packages.list, the platform says which emulators are there (here RetroArch and SeedlessDS, as
 // their definitions would); each goes to the folder the layout fixes, under /storage, and the
-// manifest to the layout's folder. Android's places get nothing: no app folder, no built-in DS
-// player's folder (its slot has no package, so it is never there on a platform layout), and no
-// Android manifest. Emulators the layout does not name are not installed, even when Android's
+// manifest to the layout's folder. Android's places get nothing: no app folder and no Android
+// manifest. Emulators the layout does not name are not installed, even when Android's
 // packages.list (left in the fixture) lists them.
 TEST_F(BiosE2e, PlatformLayoutUsesItsOwnFoldersAndEmulators) {
   const std::string linuxRa = "/storage/X/emulator_config/retroarch/system";
-  const std::string linuxDrastic = "/storage/.config/drastic/system";
+  const std::string linuxDs = "/storage/.local/share/seedlessds/system";
   const std::string manifestDir = "/storage/.config/thimsy/nano_bios";
   mkdirs(root + "/storage/.config/thimsy");
   env.layout.packagesList = "";
   env.layout.installed = [](const std::string& pkg) {
-    return pkg == "com.retroarch.aarch64" || pkg == "com.dsemu.drastic";
+    return pkg == "com.retroarch.aarch64" || pkg == "com.seedlessds.app";
   };
-  env.layout.slotDirs = {{"retroarch", linuxRa}, {"drastic", linuxDrastic}};
+  env.layout.slotDirs = {{"retroarch", linuxRa}, {"seedlessds", linuxDs}};
   env.layout.allowedRoots = {"/storage"};
   env.layout.manifestDir = manifestDir;
   env.layout.scummvmIni = "/storage/.config/scummvm/scummvm.ini";
   env.layout.scummvmExtraDefault = "/storage/.config/scummvm/extra";
 
-  // A PSX BIOS, the DS BIOS (the fixture's firmware.bin is a DS one), a GameCube IPL, and a file
-  // only the built-in DS player's slot takes.
-  const std::string psx = pattern(524288, 30), bios7 = pattern(16384, 31), bios9 = pattern(4096, 32),
-                    dsn = pattern(2048, 33);
+  // A PSX BIOS, the DS BIOS (the fixture's firmware.bin is a DS one) and a GameCube IPL.
+  const std::string psx = pattern(524288, 30), bios7 = pattern(16384, 31), bios9 = pattern(4096, 32);
   const std::string shaPsx = sha1Hex(psx.data(), psx.size()), sha7 = sha1Hex(bios7.data(), bios7.size()),
-                    sha9 = sha1Hex(bios9.data(), bios9.size()), shaDsn = sha1Hex(dsn.data(), dsn.size());
+                    sha9 = sha1Hex(bios9.data(), bios9.size());
   for (auto& f : catalog) {
     if (!strcmp(f.row, "psx") && !strcmp(f.name, "scph5501.bin")) f.sha1 = shaPsx.c_str();
     if (!strcmp(f.row, "nds") && !strcmp(f.name, "bios7.bin")) f.sha1 = sha7.c_str();
     if (!strcmp(f.row, "nds") && !strcmp(f.name, "bios9.bin")) f.sha1 = sha9.c_str();
   }
-  catalog.push_back(File{"nds", "dsn-test.bin", "", MATCH_SHA1, 2048, 0, shaDsn.c_str(), "", REC_ALL,
-                         {Slot{SLOT_DRASTIC_NANO, "", 0}}});
   put(folder + "/psx/scph5501.bin", psx);
   put(folder + "/ds/arm7.bin", bios7);
   put(folder + "/ds/arm9.bin", bios9);
-  put(folder + "/ds/dsn.bin", dsn);
   put(folder + "/gc/IPL.bin", iplImage(false, 34));
 
   const InstallProgress p = install();
@@ -938,21 +961,16 @@ TEST_F(BiosE2e, PlatformLayoutUsesItsOwnFoldersAndEmulators) {
   EXPECT_TRUE(p.done) << report;
   EXPECT_EQ(psx, get(root + linuxRa + "/scph5501.bin")) << report;
   EXPECT_EQ(lynx, get(root + linuxRa + "/lynxboot.img")) << report;
-  EXPECT_EQ(bios7, get(root + linuxDrastic + "/nds_bios_arm7.bin")) << report;
-  EXPECT_EQ(bios9, get(root + linuxDrastic + "/nds_bios_arm9.bin")) << report;
-  EXPECT_TRUE(exists(root + linuxDrastic + "/nds_firmware.bin")) << report;
+  EXPECT_EQ(bios7, get(root + linuxDs + "/nds_bios_arm7.bin")) << report;
+  EXPECT_EQ(bios9, get(root + linuxDs + "/nds_bios_arm9.bin")) << report;
+  EXPECT_TRUE(exists(root + linuxDs + "/nds_firmware.bin")) << report;
   EXPECT_EQ(0, p.conflicts) << report;
 
   // Nothing in Android's places.
-  EXPECT_FALSE(exists(root + "/data/system/drastic-nano")) << report;
   EXPECT_FALSE(exists(raSystem)) << report;
-  EXPECT_FALSE(exists(drastic)) << report;
+  EXPECT_FALSE(exists(seedless)) << report;
   EXPECT_FALSE(exists(armsx2Bios + "/my-ps2.bin")) << report;
   EXPECT_FALSE(exists(root + kManifestPath)) << report;
-  std::vector<std::string> dsnCopies;
-  findNamed(root, "dsn-test.bin", &dsnCopies);
-  EXPECT_TRUE(dsnCopies.empty()) << report;
-
   // The emulators the layout does not name.
   EXPECT_TRUE(hasLine(p, "ARMSX2 not installed")) << report;
   EXPECT_TRUE(hasLine(p, "Dolphin not installed")) << report;
@@ -964,7 +982,6 @@ TEST_F(BiosE2e, PlatformLayoutUsesItsOwnFoldersAndEmulators) {
   njson::Value m;
   ASSERT_TRUE(njson::parse(manifest, &m)) << manifest;
   EXPECT_NE(std::string::npos, manifest.find(root + linuxRa + "/scph5501.bin")) << manifest;
-  EXPECT_EQ(std::string::npos, manifest.find("drastic-nano")) << manifest;
 }
 
 TEST_F(SaturnE2e, TheBiosGoesToYabaSanshiro2AndItsSettingNamesTheRegionsFile) {

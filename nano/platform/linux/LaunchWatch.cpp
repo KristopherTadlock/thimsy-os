@@ -73,7 +73,7 @@ std::string drawn() { return android::base::GetProperty(kDrawnKey, ""); }
 // dead, it is gone. Before any game ran the pid key is empty and nothing has focus, so
 // published is the key having been written at all is not distinguishable here: a focus
 // exists only over a launch, whose pid the session wrote, so empty means gone.
-LiveFacts liveFacts(const std::string& pkg, int pid) {
+LiveFacts liveFacts(const std::string& pkg) {
     LiveFacts f;
     f.published = true;
     const std::string v = android::base::GetProperty(kPidKey, "");
@@ -82,7 +82,6 @@ LiveFacts liveFacts(const std::string& pkg, int pid) {
     const bool running = gamePid > 1 && end != nullptr && *end == '\0' && (kill((pid_t)gamePid, 0) == 0 || errno == EPERM);
     f.front = running ? pkg : std::string();
     f.frontGone = !running;
-    f.pidRunning = pid > 1 && (kill(pid, 0) == 0 || errno == EPERM);
     return f;
 }
 

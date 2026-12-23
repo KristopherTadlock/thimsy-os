@@ -53,6 +53,7 @@
 //    "settings": {"unsupported": ["global", "secure:location_mode"],
 //                 "values": {"system:screen_off_timeout": "300000"}},
 //                                                        the settings stores (FakeSettings.h)
+//    "overlay_layer": true,                              false: FakeOverlayLayer.h's create() fails
 //    "touch_viz_nano_draws": true,                       platform/seams/TouchViz.h's nanoDraws()
 //                                                        (parity-13): Nano draws Show Touches and
 //                                                        Pointer Location, as on Linux; false as
@@ -98,6 +99,7 @@ struct HostConfig {
     CapAnswers caps;              // W6-caps (FakeCapabilities.h)
     FakeSettingsConfig settings;  // W6-caps (FakeSettings.h)
     FakeEmulatorsConfig emulators;   // W8-EMU
+    bool overlayLayer = true;        // CU-FIRST-IMAGE-6 (FakeOverlayLayer.h's setOverlayLayerAvailable)
     bool touchVizNanoDraws = true;   // parity-13 (platform/seams/TouchViz.h)
 };
 

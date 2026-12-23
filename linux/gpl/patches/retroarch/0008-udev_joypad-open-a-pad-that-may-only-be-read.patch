@@ -1,0 +1,54 @@
+SPDX-License-Identifier: GPL-3.0-or-later
+Thimsy-Provenance: written for Thimsy (ROOT-ORDERS, 2026-12-22) against RetroArch v1.22.2; docs/linux/DECISIONS.md ROOT-ORDERS-5
+From: Thimsy <thimsy@users.noreply.github.com>
+Subject: [PATCH] udev_joypad: open a pad that may only be read
+
+RetroArch runs as a user of its own, and Thimsy lets that user write
+only to the pads thimsy-padd makes (their force feedback). A pad whose
+node may be read and not written is opened for reading: it plays,
+without rumble, as SDL does it.
+
+The kernel makes a node for root alone and thimsy-session opens it to
+the input group a moment later, so a pad connected during a game may
+not be readable at the first try. It is tried again for 300 ms at most,
+once, at the connection.
+
+Upstream: not sent (the fallback could be; the wait is Thimsy's)
+Signed-off-by: Thimsy <thimsy@users.noreply.github.com>
+---
+ input/drivers_joypad/udev_joypad.c | 14 +++++++++++++-
+ 1 file changed, 13 insertions(+), 1 deletion(-)
+
+diff --git a/input/drivers_joypad/udev_joypad.c b/input/drivers_joypad/udev_joypad.c
+--- a/input/drivers_joypad/udev_joypad.c
++++ b/input/drivers_joypad/udev_joypad.c
+@@ -15,6 +15,7 @@
+  */
+ 
+ #include <stdint.h>
++#include <errno.h>
+ #include <unistd.h>
+ #include <string.h>
+ #include <limits.h>
+@@ -129,7 +130,18 @@
+    unsigned long evbit[NBITS(EV_MAX)]   = {0};
+    unsigned long keybit[NBITS(KEY_MAX)] = {0};
+    unsigned long absbit[NBITS(ABS_MAX)] = {0};
+-   int fd = open(path, O_RDWR | O_NONBLOCK);
++   int tries;
++   int fd                               = -1;
++
++   /* Thimsy: read-only without the right to write (no rumble), and a new
++    * node is the session's to open to this user, in a moment. */
++   for (tries = 0; tries < 15; tries++)
++   {
++      if (     (fd = open(path, O_RDWR   | O_NONBLOCK)) >= 0
++            || (fd = open(path, O_RDONLY | O_NONBLOCK)) >= 0
++            || errno != EACCES || usleep(20000) != 0)
++         break;
++   }
+ 
+    if (fd < 0)
+       return fd;
+-- 
+2.43.0

@@ -41,7 +41,9 @@ TEST(LaunchGuard, ADifferentGameOfTheRunningEmulatorSavesFirst) {
     EXPECT_EQ(d.escWaitMs, kEscWaitMs);
     // Another emulator replaces it: it saves too.
     EXPECT_EQ(decide(make(kPpsspp, kRa, Drew::Yes)).step, Step::EscThenForceStop);
-    EXPECT_EQ(decide(make(kRa, "com.dsemu.drastic", Drew::Unknown)).step, Step::EscThenForceStop);
+    // Any other app has no ESC save to wait for, a DS player the user installed included.
+    EXPECT_FALSE(isEscApp("org.example.ds"));
+    EXPECT_EQ(decide(make(kRa, "org.example.ds", Drew::Unknown)).step, Step::ForceStopNow);
 }
 
 TEST(LaunchGuard, AnInstanceThatNeverDrewAWindowIsStoppedAtOnce) {
@@ -132,4 +134,12 @@ TEST(LaunchGuard, TheOverlayDropsOnlyOnAnAppThatDrew) {
     EXPECT_FALSE(launchReady(true, false, true));    // the hung record is the resumed activity too
     EXPECT_TRUE(launchReady(false, false, true));    // a warm start: the foreground app is enough
     EXPECT_FALSE(launchReady(false, true, false));
+}
+
+TEST(LaunchGuard, AFailedLaunchIsCalledAGameOrAnApp) {
+    EXPECT_TRUE(launchIsGame(kRa, "/roms/snes/a.sfc"));
+    EXPECT_TRUE(launchIsGame(kRa, ""));                 // RetroArch with no record of the ROM
+    EXPECT_TRUE(launchIsGame(kPpsspp, "/roms/psp/a.iso"));
+    EXPECT_FALSE(launchIsGame(kPpsspp, ""));            // PPSSPP on its own menu
+    EXPECT_FALSE(launchIsGame(kBrave, ""));
 }

@@ -63,7 +63,7 @@ KEYS = ("sys.gammaos.nano.launch", "sys.gammaos.nano.do_launch", "sys.gammaos.na
         "sys.gammaos.nano.nds_return", "sys.gammaos.nano.esde_return", "sys.gammaos.nano.xmb_return",
         "sys.gammaos.nano.menu_active", "sys.gammaos.nano.app_launched", "sys.gammaos.nano.cache_",
         "sys.gammaos.nano.drm_active", "persist.gammaos.nano.qr_", "service.bootanim.", "sys.gammaos.drastic_nano.",
-        "sys.thimsy.launch.")
+        "sys.thimsy.launch.", "sys.gammaos.gamepad.session")
 TIMES = ("sys.gammaos.nano.drop_fence_ns", "sys.gammaos.nano.launch_time")
 
 

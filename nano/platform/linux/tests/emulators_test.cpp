@@ -39,6 +39,7 @@
 #include <nanocompat/nanocompat.h>
 
 #include "NanoBiosWorker.h"
+#include "NanoDsLayoutIo.h"
 #include "NanoEmuDefs.h"
 #include "NanoPlatform.h"
 #include "Volumes.h"
@@ -82,12 +83,11 @@ const char kScummvmDef[] = R"({"schema": 1, "id": "scummvm", "name": "ScummVM", 
   "config": {"home": "/storage/.config/scummvm", "main": "/storage/.config/scummvm/scummvm.ini"},
   "bios": [{"slot": "scummvm", "dir": "/storage/.local/share/scummvm/extra"}],
   "launch": {"linux": [{"id": "scummvm", "argv": ["/usr/bin/scummvm", "--config={config}", "{file.content}"]}]}})";
-const char kDrasticDef[] = R"({"schema": 1, "id": "drastic", "name": "DraStic", "kind": "standalone",
-  "packages": ["com.dsemu.drastic"], "systems": ["nds"], "extensions": [".nds", ".zip"],
-  "config": {"home": "/storage/.config/drastic", "main": "/storage/.config/drastic/config/drastic.cfg"},
-  "folders": {"data": "/storage/.config/drastic", "cheats": "/storage/.config/drastic/cheats"},
-  "bios": [{"slot": "drastic", "dir": "{home}/system"}],
-  "launch": {"linux": [{"id": "drastic", "argv": ["/usr/share/drastic/drastic-run", "{file.path}"], "sdl": true}]}})";
+// A program started through a wrapper script of its own folder.
+const char kWrappedDef[] = R"({"schema": 1, "id": "exampleds", "name": "Example DS", "kind": "standalone",
+  "packages": ["com.example.exampleds"], "systems": ["nds"], "extensions": [".nds", ".zip"],
+  "config": {"home": "/storage/.config/exampleds", "main": "/storage/.config/exampleds/config/exampleds.cfg"},
+  "launch": {"linux": [{"id": "exampleds", "argv": ["/usr/share/exampleds/exampleds-run", "{file.path}"], "sdl": true}]}})";
 
 // SeedlessDS's (mods/emulators/seedlessds.json, parity-17).
 const char kSeedlessDef[] = R"({"schema": 1, "id": "seedlessds", "name": "SeedlessDS", "kind": "standalone",
@@ -99,16 +99,15 @@ const char kSeedlessDef[] = R"({"schema": 1, "id": "seedlessds", "name": "Seedle
   "launch": {"linux": [{"id": "seedlessds", "argv": ["/usr/bin/seedlessds", "{file.path}"],
                         "env": {"HOME": "/storage"}, "hook": "linked", "sdl": true}]}})";
 
-// mods/emulators/joey64.json and joey64-app.json, cut down (CU-JOEY64-LINUX-2).
+// mods/emulators/joey64.json, cut down (CU-JOEY64-LINUX-2).
 const char kJoey64Def[] = R"({"schema": 1, "id": "joey64", "name": "Joey64", "kind": "standalone",
   "packages": ["com.joeysretro.joey64"], "systems": ["n64", "n64dd"], "extensions": [".z64", ".ndd"],
   "config": {"home": "/storage/.local/share/joey64"},
   "bios": [{"slot": "joey64", "dir": "{card}/emulator_config/joey64/bios", "no_card_dir": "{home}/files/bios"}],
   "defaults": [{"system": "n64"}, {"system": "n64dd"}],
   "launch": {"linux": [{"id": "joey64", "argv": ["/usr/share/thimsy/joey64/joey64-run", "{file.path}"],
-                        "sdl": true, "hook": "linked"}]}})";
-const char kJoey64AppDef[] = R"({"schema": 1, "id": "joey64-app", "name": "Joey64", "kind": "app",
-  "launch": {"linux": [{"id": "joey64-app", "argv": ["/usr/share/thimsy/joey64/joey64-run"], "sdl": true}]}})";
+                        "sdl": true, "hook": "linked"},
+                       {"id": "app", "argv": ["/usr/share/thimsy/joey64/joey64-run"], "sdl": true, "hook": "linked"}]}})";
 
 class EmulatorsTest : public ::testing::Test {
  protected:
@@ -155,7 +154,7 @@ TEST_F(EmulatorsTest, FailsClosed) {
 TEST_F(EmulatorsTest, NoDefinitionNoApp) {
     EXPECT_FALSE(emus->appInstalled("org.ppsspp.ppsspp"));
     EXPECT_FALSE(emus->appInstalled("com.retroarch.aarch64"));
-    EXPECT_FALSE(emus->appInstalled("com.dsemu.drastic"));
+    EXPECT_FALSE(emus->appInstalled("com.example.exampleds"));
     EXPECT_TRUE(emus->appInstalled(""));
 }
 
@@ -168,7 +167,7 @@ class DefinitionsTest : public ::testing::Test {
         mkdirs(root + emudefs::kImageDir);
         mkdirs(root + nanolinux::kUserDefinitionsDir);
         mkdirs(root + "/usr/bin");
-        mkdirs(root + "/usr/share/drastic");
+        mkdirs(root + "/usr/share/exampleds");
         mkdirs(root + "/usr/share/thimsy/portmaster");   // W40-D10's start and run-port
     }
     void define(const std::string& folder, const std::string& name, const char* text) {
@@ -215,22 +214,22 @@ TEST_F(DefinitionsTest, AStandaloneRunsWhenItsProgramIsInstalled) {
 // matches sys.thimsy.game.definition against), sorted by name.
 TEST_F(DefinitionsTest, PerAppActionsOffersTheDefinitionsThatRunHere) {
     for (const auto& d : {std::make_pair("retroarch", kRetroarchDef), std::make_pair("ppsspp", kPpssppDef),
-                          std::make_pair("scummvm", kScummvmDef), std::make_pair("drastic", kDrasticDef)})
+                          std::make_pair("scummvm", kScummvmDef), std::make_pair("exampleds", kWrappedDef)})
         define(emudefs::kImageDir, d.first, d.second);
     install("/usr/bin/retroarch");
     install("/usr/bin/ppsspp");
-    install("/usr/share/drastic/drastic-run");   // ScummVM is defined, not installed
+    install("/usr/share/exampleds/exampleds-run");   // ScummVM is defined, not installed
     std::optional<std::vector<nanoplat::PadActionApp>> apps = make({"rk3566", 1024})->padActionApps();
     ASSERT_TRUE(apps.has_value());
     std::vector<std::string> got;
     for (const nanoplat::PadActionApp& a : *apps) got.push_back(a.id + "=" + a.label);
-    EXPECT_EQ(got, (std::vector<std::string>{"drastic=DraStic", "ppsspp=PPSSPP", "retroarch=RetroArch"}));
+    EXPECT_EQ(got, (std::vector<std::string>{"exampleds=Example DS", "ppsspp=PPSSPP", "retroarch=RetroArch"}));
     // OA-22: PPSSPP's devices block leaves rk3326 out.
     got.clear();
     apps = make({"rk3326", 1024})->padActionApps();
     ASSERT_TRUE(apps.has_value());
     for (const nanoplat::PadActionApp& a : *apps) got.push_back(a.id);
-    EXPECT_EQ(got, (std::vector<std::string>{"drastic", "retroarch"}));
+    EXPECT_EQ(got, (std::vector<std::string>{"exampleds", "retroarch"}));
 }
 
 TEST_F(EmulatorsTest, PerAppActionsWithNoDefinitionsIsAnEmptyList) {
@@ -370,7 +369,7 @@ TEST_F(DefinitionsTest, SafeModeSetsTheUsersDefinitionsAside) {
 
 TEST_F(DefinitionsTest, BiosLayoutWithACardInUse) {
     for (const auto& d : {std::make_pair("retroarch", kRetroarchDef), std::make_pair("ppsspp", kPpssppDef),
-                          std::make_pair("scummvm", kScummvmDef), std::make_pair("drastic", kDrasticDef)})
+                          std::make_pair("scummvm", kScummvmDef), std::make_pair("exampleds", kWrappedDef)})
         define(emudefs::kImageDir, d.first, d.second);
     install("/usr/bin/retroarch");
     install("/usr/bin/ppsspp");
@@ -386,7 +385,6 @@ TEST_F(DefinitionsTest, BiosLayoutWithACardInUse) {
     EXPECT_EQ(l.packagesList, "");
     EXPECT_EQ(l.slotDirs["retroarch"], "/storage/1234-ABCD/emulator_config/retroarch/system");
     EXPECT_EQ(l.slotDirs["ppsspp_font"], "/storage/1234-ABCD/emulator_config/ppsspp/PSP/flash0/font");
-    EXPECT_EQ(l.slotDirs["drastic"], "/storage/.config/drastic/system");
     EXPECT_EQ(l.slotDirs.count("scummvm"), 0u);   // ScummVM's goes through its settings' extrapath
     EXPECT_EQ(l.scummvmIni, "/storage/.config/scummvm/scummvm.ini");
     EXPECT_EQ(l.scummvmExtraDefault, "/storage/.local/share/scummvm/extra");
@@ -397,7 +395,7 @@ TEST_F(DefinitionsTest, BiosLayoutWithACardInUse) {
     EXPECT_TRUE(l.installed("com.retroarch.aarch64"));
     EXPECT_TRUE(l.installed("org.ppsspp.ppsspp"));
     EXPECT_FALSE(l.installed("org.scummvm.scummvm"));   // defined, not installed here
-    EXPECT_FALSE(l.installed("com.dsemu.drastic"));
+    EXPECT_FALSE(l.installed("com.example.exampleds"));
     EXPECT_FALSE(l.installed("org.dolphinemu.dolphinemu"));
 }
 
@@ -417,37 +415,6 @@ TEST_F(DefinitionsTest, RomSeedInstalledIsARunnableDefinition) {
     for (const char* pkg : {"org.dolphinemu.dolphinemu", "com.armsx2", "org.azahar_emu.azahar",
                             "me.magnum.melondualds", "com.seedlessds.app"})
         EXPECT_FALSE(nanolinux::romSeedInstalledFor(defs.defs, {"rk3566", 1024}, root, pkg)) << pkg;
-}
-
-// parity-03 (CU-PARITY03-3): the DraStic Data and Cheats Folder rows show only for an image DraStic.
-// A user-supplied DraStic (mods/emulators/README.md) has nothing that links DraStic's folders to the
-// rows' choices, so the rows stay hidden for it.
-TEST_F(DefinitionsTest, DrasticFolderRowsOnlyForTheImagesDrastic) {
-    emudefs::LoadOptions lo;
-    lo.root = root;
-    lo.userDirs = {nanolinux::kUserDefinitionsDir};
-    EXPECT_FALSE(nanolinux::drasticFolderRowsFor(emudefs::load(lo).defs, {"rk3566", 1024}, root));   // none
-
-    const std::string userProgram = std::string(nanolinux::kUserDefinitionsDir) + "/drastic/drastic";
-    const std::string userDef = std::string(R"({"schema": 1, "id": "drastic", "name": "DraStic", "kind": "standalone",
-  "packages": ["com.dsemu.drastic"], "systems": ["nds"], "extensions": [".nds", ".zip"],
-  "config": {"home": "/storage/.config/drastic", "main": "/storage/.config/drastic/config/drastic.cfg"},
-  "folders": {"data": "/storage/.config/drastic", "cheats": "/storage/.config/drastic/cheats"},
-  "launch": {"linux": [{"id": "drastic", "argv": [")") + userProgram + R"(", "{file.path}"],
-                        "cwd": "/storage/.config/drastic", "sdl": true}]}})";
-    define(nanolinux::kUserDefinitionsDir, "drastic", userDef.c_str());
-    install(userProgram);
-    emudefs::LoadResult defs = emudefs::load(lo);
-    ASSERT_NE(nanolinux::runnableDefinition(defs.defs, "com.dsemu.drastic", {"rk3566", 1024}, root), nullptr)
-        << "the user's DraStic runs";
-    EXPECT_FALSE(nanolinux::drasticFolderRowsFor(defs.defs, {"rk3566", 1024}, root));
-
-    // An image definition (none ships since parity-03; a later image's) shows them once installed.
-    ASSERT_EQ(remove((root + nanolinux::kUserDefinitionsDir + "/drastic.json").c_str()), 0);
-    define(emudefs::kImageDir, "drastic", kDrasticDef);
-    EXPECT_FALSE(nanolinux::drasticFolderRowsFor(emudefs::load(lo).defs, {"rk3566", 1024}, root));   // not installed
-    install("/usr/share/drastic/drastic-run");
-    EXPECT_TRUE(nanolinux::drasticFolderRowsFor(emudefs::load(lo).defs, {"rk3566", 1024}, root));
 }
 
 // parity-17 (CU-SEEDLESS-LINUX-6): with its definition and program, SeedlessDS is installed for
@@ -562,7 +529,7 @@ TEST(RomSeedSettingsFile, FlycastAndPpssppFromTheirDefinitionsTheRestInert) {
                             "com.seedlessds.app", "org.devmiyax.yabasanshioro2",
                             "com.armsx2", "org.dolphinemu.dolphinemu", "org.azahar_emu.azahar",
                             "me.magnum.melondualds", "com.retroarch.aarch64", "org.scummvm.scummvm",
-                            "com.dsemu.drastic", ""})
+                            "com.example.exampleds", ""})
         EXPECT_EQ(nanolinux::romSeedSettingsFileFor(defs, pkg), "") << pkg;
     // No definition, no file; and a definition cannot point the seeding elsewhere: outside
     // /storage, outside its config home, another file's name, or through "..".
@@ -633,7 +600,7 @@ TEST(RomSeedWriterOnPlatform, EveryWriterWithASettingsFileAndRetroArch) {
     for (const char* pkg : {"com.retroarch.aarch64", "com.flycast.emulator", "org.ppsspp.ppsspp",
                             "org.ppsspp.ppssppgold", "com.joeysretro.joey64"})
         EXPECT_TRUE(nanolinux::romSeedWriterOnPlatformFor(defs, pkg)) << pkg;
-    for (const char* pkg : {"org.devmiyax.yabasanshioro2", "com.seedlessds.app", "com.dsemu.drastic",
+    for (const char* pkg : {"org.devmiyax.yabasanshioro2", "com.seedlessds.app", "com.example.exampleds",
                             "org.dolphinemu.dolphinemu", "io.github.lime3ds.android",
                             "org.mupen64plusae.v3.fzurita", ""})
         EXPECT_FALSE(nanolinux::romSeedWriterOnPlatformFor(defs, pkg)) << pkg;
@@ -649,7 +616,7 @@ TEST(RomSeedWriterOnPlatform, EveryWriterWithASettingsFileAndRetroArch) {
 // is the Launcher seam's.
 TEST(RomSeedWriterOnPlatform, EveryPackageWithASettingsFileHasAWriterAndTheOtherWayRound) {
     for (const char* pkg : {"com.retroarch.aarch64", "com.flycast.emulator", "org.ppsspp.ppsspp", "org.ppsspp.ppssppgold",
-                            "com.joeysretro.joey64", "org.devmiyax.yabasanshioro2", "com.dsemu.drastic", "com.seedlessds.app",
+                            "com.joeysretro.joey64", "org.devmiyax.yabasanshioro2", "com.seedlessds.app",
                             "me.magnum.melondualds", "com.armsx2", "org.dolphinemu.dolphinemu", "org.azahar_emu.azahar",
                             "org.mupen64plusae.v3.fzurita"}) {
         emudefs::Definition d;
@@ -704,9 +671,8 @@ TEST_F(EmulatorsTest, NoShippedLabelPicks) {
 }
 
 // CU-YABA2-LINUX-1: with no package list, a runnable definition makes a catalog
-// standalone ready, and an auto-added system takes the image default. (The
-// firmware answers the opposite on both, so Android is unchanged.)
-TEST_F(DefinitionsTest, CatalogReadyAndAutoAddFollowTheDefinitions) {
+// standalone ready. (The firmware counts the package list alone.)
+TEST_F(DefinitionsTest, CatalogReadyFollowsTheDefinitions) {
     define(emudefs::kImageDir, "ppsspp", kPpssppDef);
     auto emus = make({"rk3566", 1024});
     EXPECT_FALSE(emus->catalogAppReady("org.ppsspp.ppsspp", false));   // defined, not installed
@@ -715,7 +681,6 @@ TEST_F(DefinitionsTest, CatalogReadyAndAutoAddFollowTheDefinitions) {
     emus = make({"rk3566", 1024});
     EXPECT_TRUE(emus->catalogAppReady("org.ppsspp.ppsspp", false));
     EXPECT_FALSE(emus->catalogAppReady("org.scummvm.scummvm", false));   // no definition
-    EXPECT_TRUE(emus->autoAddTakesImageDefault());
 }
 
 TEST_F(EmulatorsTest, NoDefinitionsNoDefaults) {
@@ -890,7 +855,6 @@ TEST_F(DefinitionsTest, ADeviceSpecificDefaultStillWins) {
 TEST_F(DefinitionsTest, Joey64IsTheN64DefaultOnEveryDeviceAndAnApplication) {
     define(emudefs::kImageDir, "retroarch", kRetroarchDefaults);
     define(emudefs::kImageDir, "joey64", kJoey64Def);
-    define(emudefs::kImageDir, "joey64-app", kJoey64AppDef);
     define(emudefs::kImageDir, "mupen64plus", kMupenDefaults);
     install("/usr/bin/mupen64plus");
     installCore("fceumm");
@@ -910,7 +874,7 @@ TEST_F(DefinitionsTest, Joey64IsTheN64DefaultOnEveryDeviceAndAnApplication) {
         ASSERT_TRUE(apps.has_value());
         std::vector<std::string> got;
         for (const nanoplat::ListedApp& a : *apps) got.push_back(a.package + "=" + a.label);
-        EXPECT_EQ(got, (std::vector<std::string>{"emu:joey64-app=Joey64"})) << ram;
+        EXPECT_EQ(got, (std::vector<std::string>{"com.joeysretro.joey64=Joey64"})) << ram;
         EXPECT_TRUE(make({"rk3566", ram})->appInstalled("com.joeysretro.joey64")) << ram;
     }
 }
@@ -1177,6 +1141,37 @@ TEST(RomSeedReady, LinuxWaitsForTheFirstFrameAndTheDriveList) {
 
 // ---- SeedlessDS (parity-17, DECISIONS.md CU-SEEDLESS-LINUX) ----
 
+// A definition the user made for an older image: a BIOS slot the installer no longer knows and the old
+// "folders" key are left out, and the emulator still starts. The image's own must name known slots.
+TEST_F(DefinitionsTest, AUserDefinitionWithARetiredBiosSlotStillStarts) {
+    const char kOld[] = R"({"schema": 1, "id": "myds", "name": "My DS", "kind": "standalone",
+      "packages": ["com.example.myds"], "systems": ["nds"], "extensions": [".nds"],
+      "config": {"home": "/storage/.config/myds"}, "folders": {"saves": "{home}/backup"},
+      "bios": [{"slot": "retired_slot", "dir": "{home}/system"}, {"slot": "retroarch", "dir": "{home}/ra"}],
+      "launch": {"linux": [{"id": "myds", "argv": ["/usr/bin/myds", "{file.path}"], "sdl": true}]}})";
+    install("/usr/bin/myds");
+    emudefs::LoadOptions lo;
+    lo.root = root;
+    lo.userDirs = {nanolinux::kUserDefinitionsDir};
+
+    define(nanolinux::kUserDefinitionsDir, "myds", kOld);
+    emudefs::LoadResult r = emudefs::load(lo);
+    ASSERT_EQ(r.defs.size(), 1u);
+    EXPECT_TRUE(r.errors.empty());
+    ASSERT_EQ(r.notes.size(), 1u);
+    EXPECT_NE(r.notes[0].find("retired_slot"), std::string::npos);
+    ASSERT_EQ(r.defs[0].bios.size(), 1u);   // the slot it does know is kept
+    EXPECT_EQ(r.defs[0].bios[0].slot, "retroarch");
+    EXPECT_TRUE(make({"rk3566", 1024})->appInstalled("com.example.myds"));
+
+    ASSERT_EQ(unlink((root + nanolinux::kUserDefinitionsDir + "/myds.json").c_str()), 0);
+    define(emudefs::kImageDir, "myds", kOld);
+    r = emudefs::load(lo);
+    EXPECT_TRUE(r.defs.empty());
+    ASSERT_EQ(r.errors.size(), 1u);
+    EXPECT_NE(r.errors[0].find("retired_slot"), std::string::npos);
+}
+
 // The BIOS slot the schema and NanoEmuDefs accept, and its folder: the definition's system folder.
 TEST_F(DefinitionsTest, SeedlessDsBiosSlotIsItsSystemFolder) {
     define(emudefs::kImageDir, "seedlessds", kSeedlessDef);
@@ -1235,7 +1230,7 @@ TEST(SeedlessPrefsVersion, OneNumber) {
 }
 
 // The DS layout step's places on Linux: SeedlessDS only, its config home, prefs-version, never Dual
-// Screen, and the plain-file Io, with which the shared step writes 1.0.1's files under
+// Screen, and the shared file Io, with which the shared step writes 1.0.1's files under
 // /storage/.config/seedlessds/shared_prefs.
 TEST_F(DefinitionsTest, DsLayoutPlacesForSeedlessDs) {
     define(emudefs::kImageDir, "seedlessds", kSeedlessDef);
@@ -1267,6 +1262,7 @@ TEST_F(DefinitionsTest, DsLayoutPlacesForSeedlessDs) {
     EXPECT_EQ(p.seedlessData, "/storage/.config/seedlessds");
     EXPECT_EQ(p.seedlessVersion, 111);
     EXPECT_FALSE(p.seedlessDual);
+    EXPECT_EQ(p.seedlessRotation, 0);
     EXPECT_EQ(p.running, (std::set<std::string>{"com.retroarch.aarch64"}));
     EXPECT_EQ(p.screens.main, (android::nanodsl::Size{640, 480}));
     // Dual Screen never reaches the step on Linux: one output per game.
@@ -1280,7 +1276,7 @@ TEST_F(DefinitionsTest, DsLayoutPlacesForSeedlessDs) {
     EXPECT_EQ(q.screens.second, (android::nanodsl::Size{}));
     EXPECT_EQ(q.seedlessVersion, 115);
 
-    // The shared step with these places: 1.0.1's files under the config home, through the plain Io.
+    // The shared step with these places: 1.0.1's files under the config home, through the shared file Io.
     p.choicesFile = root + "/choices.json";
     p.sidecar = root + "/owned.json";
     p.romPath = "/storage/1234-ABCD/roms/nds/Game.nds";
@@ -1292,6 +1288,7 @@ TEST_F(DefinitionsTest, DsLayoutPlacesForSeedlessDs) {
     std::string text;
     ASSERT_TRUE(p.io.read("/storage/.config/seedlessds/shared_prefs/seedless_config.xml", &text));
     EXPECT_NE(text.find("sharp_bilinear"), std::string::npos);
+    EXPECT_NE(text.find("name=\"_RotationMode\" value=\"0\""), std::string::npos) << text;
     ASSERT_TRUE(p.io.read("/storage/.config/seedlessds/shared_prefs/ctrl_layout.xml", &text));
     EXPECT_NE(text.find("top_scale"), std::string::npos);
     EXPECT_EQ(android::nanodsl::run(p).ran, android::nanodsl::Ran::kUnchanged);
@@ -1304,24 +1301,85 @@ TEST_F(DefinitionsTest, DsLayoutPlacesForSeedlessDs) {
     EXPECT_EQ(android::nanodsl::run(p).ran, android::nanodsl::Ran::kNotSetUp);
 }
 
-// The plain Io: a link is never read or written through, a rewrite keeps the file's mode.
-TEST_F(DefinitionsTest, PlainFileIoKeepsModesAndFollowsNoLink) {
-    const android::nanodsl::Io io = nanolinux::plainFileIo(root);
+// A launch turned by the app's Screen Orientation lays its screens out on the turned window; the layout
+// step used the landscape panel for it, so a portrait SeedlessDS had its screens side by side off the edge.
+TEST_F(DefinitionsTest, TheDsLayoutIsForTheTurnedScreen) {
+    using android::nanodsl::Size;
+    // A portrait-native panel (mounted turned by 90) and a landscape one.
+    EXPECT_EQ(nanolinux::launchedSize({480, 640}, 0), (Size{480, 640}));
+    EXPECT_EQ(nanolinux::launchedSize({480, 640}, 90), (Size{640, 480}));
+    EXPECT_EQ(nanolinux::launchedSize({480, 640}, 180), (Size{480, 640}));
+    EXPECT_EQ(nanolinux::launchedSize({480, 640}, 270), (Size{640, 480}));
+    EXPECT_EQ(nanolinux::launchedSize({640, 480}, 0), (Size{640, 480}));
+    EXPECT_EQ(nanolinux::launchedSize({640, 480}, 270), (Size{480, 640}));
+
+    define(emudefs::kImageDir, "seedlessds", kSeedlessDef);
+    install("/usr/bin/seedlessds");
+    emudefs::LoadOptions lo;
+    lo.root = root;
+    const emudefs::LoadResult defs = emudefs::load(lo);
+    std::string layout[2];
+    int at = 0;
+    for (const Size main : {Size{640, 480}, Size{480, 640}}) {
+        android::nanodsl::Screens screens;
+        screens.mode = android::nanodsl::Mode::kHandheld;
+        screens.main = main;
+        screens.panel = {640, 480};
+        android::nanodsl::Places p;
+        p.pkg = "com.seedlessds.app";
+        const std::string dir = root + "/turn" + std::to_string(at);
+        mkdir(dir.c_str(), 0755);
+        nanolinux::dsLayoutPlacesFor(p.pkg, defs.defs, {"rk3566", 1024}, root, screens, "111", {}, &p);
+        ASSERT_TRUE(static_cast<bool>(p.io.read));
+        EXPECT_EQ(p.screens.main, main);
+        p.seedlessData = "/turn" + std::to_string(at);
+        p.choicesFile = dir + "/choices.json";
+        p.sidecar = dir + "/owned.json";
+        ASSERT_EQ(p.io.mkdirs(p.seedlessData + "/shared_prefs"), 0);
+        ASSERT_EQ(android::nanodsl::run(p).ran, android::nanodsl::Ran::kWritten);
+        ASSERT_TRUE(p.io.read(p.seedlessData + "/shared_prefs/ctrl_layout.xml", &layout[at]));
+        std::string config;
+        ASSERT_TRUE(p.io.read(p.seedlessData + "/shared_prefs/seedless_config.xml", &config));
+        layout[at] += config;
+        at++;
+    }
+    EXPECT_NE(layout[0], layout[1]);
+}
+
+// The step's files, the shared Io: a link is never read or written through, a rewrite keeps the file's
+// mode, a new file and a new folder take their folder's.
+TEST_F(DefinitionsTest, DsLayoutFilesKeepModesAndFollowNoLink) {
+    const android::nanodsl::Io io = android::nanodsl::fileIo(root);
+    EXPECT_FALSE(static_cast<bool>(io.relabel));
+    ASSERT_EQ(io.mkdirs("/storage"), 0);
+    ASSERT_EQ(chmod((root + "/storage").c_str(), 0750), 0);
     ASSERT_EQ(io.mkdirs("/storage/x/y"), 0);
     EXPECT_TRUE(io.isDir("/storage/x/y"));
     EXPECT_EQ(io.write("/storage/x/y/a.xml", "one"), ENOENT);   // write needs the file
     ASSERT_EQ(io.create("/storage/x/y/a.xml", "one"), 0);
+    struct stat st;
+    ASSERT_EQ(stat((root + "/storage/x/y").c_str(), &st), 0);
+    EXPECT_EQ(st.st_mode & 0777, 0750u);
+    ASSERT_EQ(stat((root + "/storage/x/y/a.xml").c_str(), &st), 0);
+    EXPECT_EQ(st.st_mode & 0777, 0660u);
     ASSERT_EQ(chmod((root + "/storage/x/y/a.xml").c_str(), 0600), 0);
     ASSERT_EQ(io.write("/storage/x/y/a.xml", "two"), 0);
     std::string t;
     ASSERT_TRUE(io.read("/storage/x/y/a.xml", &t));
     EXPECT_EQ(t, "two");
-    struct stat st;
     ASSERT_EQ(stat((root + "/storage/x/y/a.xml").c_str(), &st), 0);
     EXPECT_EQ(st.st_mode & 07777, 0600u);
     ASSERT_EQ(symlink((root + "/storage/x/y/a.xml").c_str(), (root + "/storage/x/y/l.xml").c_str()), 0);
     EXPECT_FALSE(io.read("/storage/x/y/l.xml", &t));
     EXPECT_NE(io.create("/storage/x/y/l.xml", "three"), 0);
+    ASSERT_TRUE(io.read("/storage/x/y/a.xml", &t));
+    EXPECT_EQ(t, "two");
+    // Nor a file in a folder that is a link.
+    ASSERT_EQ(symlink((root + "/storage/x/y").c_str(), (root + "/storage/x/d").c_str()), 0);
+    EXPECT_NE(io.write("/storage/x/d/a.xml", "three"), 0);
+    EXPECT_NE(io.create("/storage/x/d/b.xml", "three"), 0);
+    EXPECT_NE(io.mkdirs("/storage/x/d/z"), 0);
+    EXPECT_FALSE(io.isDir("/storage/x/y/z"));
     ASSERT_TRUE(io.read("/storage/x/y/a.xml", &t));
     EXPECT_EQ(t, "two");
 }

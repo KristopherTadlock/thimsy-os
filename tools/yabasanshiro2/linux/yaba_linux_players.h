@@ -13,9 +13,9 @@
  * (Thimsy's provisioning writes its Thimsy Player 1 and 2 devices there),
  * and 0012 keeps every other gamepad out. On Linux thimsy-padd presents the
  * pads and numbers the players, so nothing is stored here: a player's device
- * is the pad padd gives that number, read from the pad's phys. padd puts the
- * number there when it makes the device and makes the device again when the
- * number changes, so a pad connected mid-game carries its own.
+ * is the pad padd gives that number, read from the pad's phys. padd has
+ * one device per player, with the number there, and feeds it from whichever
+ * pads are that player's (OA-85). Its device stays while a game runs.
  *
  * Pure: no SDL and no core headers, so a host test can compile it.
  */
@@ -30,7 +30,7 @@
 constexpr int kYabaPlayers = 2;
 
 /* padd's devices: libthimsy's padd_protocol.h kPhysPrefix, then "p<N>"
- * (Thimsy Gamepad "thimsy-padd/p1", an external pad "thimsy-padd/p<N>/...").
+ * (Thimsy Gamepad "thimsy-padd/p1", Thimsy Player N "thimsy-padd/p<N>").
  * A copy, as this folder builds on its own; test_yabasanshiro2_linux.py
  * holds it to padd's. */
 constexpr char kYabaPlayerPhys[] = "thimsy-padd/p";

@@ -1,8 +1,7 @@
 {
   "id": "joey64",
   "definitions": [
-    "joey64",
-    "joey64-app"
+    "joey64"
   ],
   "note": "Joey64's first start gives a new Joey64 its hotkeys on F2 (save), F4 (load), F6 (fast-forward) and F8 (quit), pressed on their own. A Joey64 you have already used keeps its own hotkeys, so these do nothing there until you set them in Joey64's Controls > Hotkeys. Quit saves the game, then closes Joey64.",
   "provision": [
@@ -14,6 +13,48 @@
       "mkdir": 3,
       "template": "{}\n",
       "values": {"shader": "sharp"}
+    },
+    {
+      "file": "/storage/.local/share/joey64/files/controls/all.json",
+      "format": "json_players",
+      "mode": "onceIfDefault",
+      "always": true,
+      "players": [
+        {
+          "descriptor": "sdl:06000000485400000100000001000000",
+          "name": "Thimsy Gamepad",
+          "buttons": {"A": "k96", "B": "k99", "Z": "k104", "Start": "k108", "L": "k102", "R": "k103", "DUp": "k19", "DDown": "k20", "DLeft": "k21", "DRight": "k22", "CUp": "a14-", "CDown": "a14+", "CLeft": "a11-", "CRight": "a11+"},
+          "stick": "LeftStick"
+        },
+        {
+          "descriptor": "sdl:06000000485400000100000002000000",
+          "name": "Thimsy Player 2",
+          "buttons": {"A": "k96", "B": "k99", "Z": "k104", "Start": "k108", "L": "k102", "R": "k103", "DUp": "k19", "DDown": "k20", "DLeft": "k21", "DRight": "k22", "CUp": "a14-", "CDown": "a14+", "CLeft": "a11-", "CRight": "a11+"},
+          "stick": "LeftStick"
+        },
+        {
+          "descriptor": "sdl:06000000485400000100000003000000",
+          "name": "Thimsy Player 3",
+          "buttons": {"A": "k96", "B": "k99", "Z": "k104", "Start": "k108", "L": "k102", "R": "k103", "DUp": "k19", "DDown": "k20", "DLeft": "k21", "DRight": "k22", "CUp": "a14-", "CDown": "a14+", "CLeft": "a11-", "CRight": "a11+"},
+          "stick": "LeftStick"
+        },
+        {
+          "descriptor": "sdl:06000000485400000100000004000000",
+          "name": "Thimsy Player 4",
+          "buttons": {"A": "k96", "B": "k99", "Z": "k104", "Start": "k108", "L": "k102", "R": "k103", "DUp": "k19", "DDown": "k20", "DLeft": "k21", "DRight": "k22", "CUp": "a14-", "CDown": "a14+", "CLeft": "a11-", "CRight": "a11+"},
+          "stick": "LeftStick"
+        }
+      ]
+    },
+    {
+      "file": "/storage/.local/share/joey64/files/controls/connecting.json",
+      "format": "json_keys",
+      "mode": "onceIfDefault",
+      "always": true,
+      "mkdir": 3,
+      "template": "{}\n",
+      "defaults": {"ask": ["Every"]},
+      "values": {"ask": "Never"}
     }
   ]
 }

@@ -139,7 +139,7 @@ Owner ownerFor(const std::string& c, const std::string& pkg, const std::string& 
     Owner o;
     o.pkg = pkg;
     const std::string media = root + NANO_INTERNAL_RAW, ext = media + "/Android/data", obb = media + "/Android/obb";
-    const std::string data = root + "/data/data", sys = root + "/data/system/drastic-nano";
+    const std::string data = root + "/data/data";
     if (c == ext || c == obb || under(c, obb)) {
         o.kind = OWN_REFUSED;
     } else if (under(c, ext)) {
@@ -148,8 +148,6 @@ Owner ownerFor(const std::string& c, const std::string& pkg, const std::string& 
         o.kind = !pkg.empty() && under(c, data) && pkgAfter(c, data) == pkg ? OWN_APPDATA : OWN_REFUSED;
     } else if (under(c, media)) {
         o.kind = OWN_SHARED;
-    } else if (c == sys || under(c, sys)) {
-        o.kind = OWN_SYSTEM;
     } else if (under(c, root + NANO_VOLUMES_RAW)) {
         o.kind = OWN_NONE;
     } else if (underPlainRoot(c, root)) {
@@ -214,10 +212,6 @@ bool applyOwnerFd(int fd, bool dir, const Owner& o, const Packages& pk, int pare
             if (fchown(fd, pst.st_uid, pst.st_gid) != 0) ALOGW("bios: chown failed: %s", strerror(errno));
             fchmod(fd, dir ? (pst.st_mode & 07777) : (pst.st_mode & 0666));
             label();
-            break;
-        case OWN_SYSTEM:
-            if (fchown(fd, pst.st_uid, pst.st_gid) != 0) ALOGW("bios: chown failed: %s", strerror(errno));
-            fchmod(fd, dir ? 0755 : 0644);
             break;
     }
     return true;

@@ -7,10 +7,10 @@
 //
 // The rules are Nano's own, shared with Android (OA-73), not copied here:
 //   - the function button's tap and hold: nano/NanoDeviceKeysRules.h (devkeys::functionRelease,
-//     functionHold, kFunctionHoldMs, kRecoveryHoldMs), as Nano, drastic-nano and
+//     functionHold, kFunctionHoldMs, kRecoveryHoldMs), as Nano and
 //     ThimsyDeviceKeys.java decide them;
 //   - the hotkey combo: nano/NanoHotkeyCombo.h (hkcombo::resolve, boolValue, step, kHoldMs and
-//     kWindowMs), as Nano, drastic-nano and PhoneWindowManager run it;
+//     kWindowMs), as Nano and PhoneWindowManager run it;
 //   - which button a hotkey or Button Map setting names: nano/NanoPadStandard.h, the table Nano's
 //     standardPadSpec is built from, so a setting is matched by position on every pad (BUTTON_Y is
 //     the top button, as Android's keycode is; controls.md test 37). Each controller's keys are first
@@ -26,10 +26,9 @@
 // ThimsyHotkeyController (function + Start, the Button Map Button, the Quit Game Button's 1 s),
 // which both are held to through nano/test/fixtures/devkeys/cases.json's "chords" section.
 //
-// Its input is every padd device's key edges (Merger's and each Mirror's KeyHook), before ABXY Swap
-// and before withholding, each with its controller: kBuiltIn for Thimsy Gamepad (all built-in
-// source nodes count as one controller, as Android's nanoComboController does), the player number
-// for a mirror. It acts only while a game runs or the menu is shown. A game runs while the stage's
+// Its input is Thimsy Gamepad's key edges (its Merger's KeyHook), before ABXY Swap and before
+// withholding, with the controller kBuiltIn: all of player 1's pads count as one controller, as Android's
+// nanoComboController has them. Players 2 to 16 never reach it (core/Router.h). It acts only while a game runs or the menu is shown. A game runs while the stage's
 // pid is set (sys.thimsy.stage.pid, setGameRunning), or, with no stage, while the session's game pid
 // is (sys.thimsy.game.pid, ChordConfig::gameWithoutStage: C-7a). On the home nothing is withheld, so
 // Nano's own chords work as today. The menu shown with no game (intercept left on after the stage
@@ -62,6 +61,9 @@
 //   Every key pressed while the function button is held, and the function button itself, is kept
 //   from the game (press and release): the game never sees half a chord. A key already held when
 //   the function button went down passes untouched.
+//   A function button that went down with the menu shown and is still held once it has closed makes no
+//   chord over the game: Start and the Button Map Button open nothing (and stay from the game), any
+//   other key runs no hotkey and is the game's, and no trigger chord is on. Its 10 s emergency stays.
 //   The hotkey combo (hkcombo::step): Start + Select by default, or L3 + R3; both still reach the
 //   game. The combo + a hotkey button runs that hotkey (the button is withheld); the combo held 3 s
 //   on its own quits (with Hold to Quit on). It never opens the Quick Menu over a game.
@@ -231,8 +233,8 @@ class Chords {
     // change of fnUsed while the function button is held counts as a chord. A change of
     // gameWithoutStage that changes whether a game runs forgets every chord and timer.
     void setConfig(const ChordConfig& config);
-    // Which codes a controller's pad sends for its positions (core/PadClass.h's padCodesOf for a
-    // mirror's pad). Unset, and kBuiltIn (Thimsy Gamepad, whose merged pad Merger already gives by
+    // Which codes a controller's pad sends for its positions (core/PadClass.h's padCodesOf). Unset, and
+    // kBuiltIn (Thimsy Gamepad, whose external pads Merger already gives by
     // position): gamepad.rst's. Set it before the controller's first keys; controllerGone forgets it.
     void setControllerCodes(int controller, android::bmap::PadCodes codes);
     const ChordConfig& config() const { return cfg_; }
@@ -247,11 +249,11 @@ class Chords {
     // presses to keep from that device; the caller keeps their releases too. Runs tick() first.
     std::set<uint16_t> keys(int controller, const std::vector<KeyEdge>& edges, int64_t nowNs,
                             std::vector<ChordAction>* out);
-    // The controller went away: forgets it. Call it before the device reports its releases (a
-    // Mirror's drop), so they count as the pad going, not as keys let go.
+    // The controller went away: forgets it. Call it before the device reports its
+    // releases, so they count as the pad going, not as keys let go.
     void controllerGone(int controller);
-    // Some of a controller's keys went without being let go (codes: the device's own): the merged pad
-    // left Thimsy Gamepad (unplugged, or moved to its own mirror) while the built-in controls stay.
+    // Some of a controller's keys went without being let go (codes: the device's own): an external pad
+    // left Thimsy Gamepad (unplugged, or another player's now) while the built-in controls stay.
     // Forgets them as controllerGone forgets a whole controller: a function button among them is no
     // tap, and a hold it started ends.
     void keysGone(int controller, const std::set<uint16_t>& codes);
@@ -264,9 +266,10 @@ class Chords {
     bool comboArmed() const { return combo_.armed; }
     // A trigger chord is on now: padd acts over a game with the menu hidden, Universal
     // Hotkeys on, and either a function button held and the system's (Toolbox's switch), or
-    // the hotkey combo armed with Controller Bindings on. Android's triggerChordAllowed
+    // the hotkey combo armed with Controller Bindings on. The function button counts only when it went
+    // down over the game (a hold from under a menu since closed is not one). Android's triggerChordAllowed
     // exactly: Controller Bindings gates the combo's block, not the function button's. The
-    // Router tells every Merger and Mirror when this changes (core/TriggerGate.h).
+    // Router tells player 1's Merger when this changes (core/TriggerGate.h).
     bool triggerChord() const;
     // The function button's state last sent (a Function action), tests.
     bool functionShown() const { return fnShown_; }
@@ -338,6 +341,9 @@ class Chords {
     std::map<int, std::set<uint16_t>> held_;  // controller -> keys physically held
 
     bool armed_ = false;      // the function button went down while a game ran or the menu was shown
+    // A function button of this hold went down over a game with the menu hidden. False: the hold is the
+    // menu's, and makes no chord over the game after the menu closes. The menu opening under a hold leaves it.
+    bool fnOverGame_ = false;
     bool chordUsed_ = false;  // something happened while it was held: its release opens nothing
     bool fnSystem_ = true;    // Toolbox's switch when it was armed: off, its tap opens nothing
     int64_t fnDownAt_ = 0;

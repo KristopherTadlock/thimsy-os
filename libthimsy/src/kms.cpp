@@ -10,6 +10,7 @@
 #include <sys/ioctl.h>
 
 #include <algorithm>
+#include <functional>
 
 namespace thimsy {
 namespace kms {
@@ -116,8 +117,9 @@ bool readConnector(int fd, const IoctlFn& io, uint32_t id, const std::vector<uin
     return fail(err, "GETCONNECTOR " + std::to_string(id) + " kept changing");
 }
 
-// The plane's "type" property, by name.
-bool readPlaneType(int fd, const IoctlFn& io, uint32_t plane, PlaneType* out, std::string* err) {
+// The plane's properties, in the kernel's order, until see (name, id, value) returns false.
+bool eachPlaneProp(int fd, const IoctlFn& io, uint32_t plane,
+                   const std::function<bool(const std::string&, uint32_t, uint64_t)>& see, std::string* err) {
     for (int tries = 0; tries < 4; ++tries) {
         struct drm_mode_obj_get_properties p;
         memset(&p, 0, sizeof(p));
@@ -147,21 +149,25 @@ bool readPlaneType(int fd, const IoctlFn& io, uint32_t plane, PlaneType* out, st
             if (io(fd, DRM_IOCTL_MODE_GETPROPERTY, &prop) != 0) {
                 return fail(err, "GETPROPERTY " + std::to_string(ids[i]));
             }
-            if (strncmp(prop.name, "type", sizeof(prop.name)) != 0) continue;
-            *out = values[i] == kTypePrimary ? PlaneType::Primary
-                   : values[i] == kTypeCursor ? PlaneType::Cursor
-                                              : PlaneType::Overlay;
-            return true;
+            if (!see(std::string(prop.name, strnlen(prop.name, sizeof(prop.name))), ids[i], values[i])) return true;
         }
-        *out = PlaneType::Overlay;   // a driver without the property: an overlay, as the kernel's default
         return true;
     }
     errno = EAGAIN;
     return fail(err, "OBJ_GETPROPERTIES " + std::to_string(plane) + " kept changing");
 }
 
-bool readPlanes(int fd, const IoctlFn& io, const std::vector<uint32_t>& crtcs, std::vector<Plane>* out,
-                std::string* err) {
+// The plane's "type" property, by name.
+bool readPlaneType(int fd, const IoctlFn& io, uint32_t plane, PlaneType* out, std::string* err) {
+    *out = PlaneType::Overlay;   // a driver without the property: an overlay, as the kernel's default
+    return eachPlaneProp(fd, io, plane, [out](const std::string& name, uint32_t, uint64_t value) {
+        if (name != "type") return true;
+        *out = value == kTypePrimary ? PlaneType::Primary : value == kTypeCursor ? PlaneType::Cursor : PlaneType::Overlay;
+        return false;
+    }, err);
+}
+
+bool planeIds(int fd, const IoctlFn& io, std::vector<uint32_t>* out, std::string* err) {
     std::vector<uint32_t> ids;
     bool listed = false;
     for (int tries = 0; tries < 4 && !listed; ++tries) {
@@ -183,6 +189,14 @@ bool readPlanes(int fd, const IoctlFn& io, const std::vector<uint32_t>& crtcs, s
         errno = EAGAIN;
         return fail(err, "GETPLANERESOURCES kept changing");
     }
+    *out = ids;
+    return true;
+}
+
+bool readPlanes(int fd, const IoctlFn& io, const std::vector<uint32_t>& crtcs, std::vector<Plane>* out,
+                std::string* err) {
+    std::vector<uint32_t> ids;
+    if (!planeIds(fd, io, &ids, err)) return false;
     out->clear();
     for (uint32_t id : ids) {
         struct drm_mode_get_plane p;
@@ -452,6 +466,57 @@ bool removeFb(int fd, const IoctlFn& io, uint32_t fbId, std::string* err) {
     uint32_t id = fbId;
     if (io(fd, DRM_IOCTL_MODE_RMFB, &id) != 0) return fail(err, "RMFB " + std::to_string(fbId));
     return true;
+}
+
+bool uprightPlanes(int fd, const IoctlFn& io, std::vector<uint32_t>* planes, std::string* err) {
+    if (planes) planes->clear();
+    for (const uint64_t capability : {DRM_CLIENT_CAP_UNIVERSAL_PLANES, DRM_CLIENT_CAP_ATOMIC}) {
+        struct drm_set_client_cap cap;
+        memset(&cap, 0, sizeof(cap));
+        cap.capability = capability;
+        cap.value = 1;
+        if (io(fd, DRM_IOCTL_SET_CLIENT_CAP, &cap) != 0) return true;   // no atomic driver: nothing was turned
+    }
+    std::vector<uint32_t> ids;
+    if (!planeIds(fd, io, &ids, err)) return false;
+    bool ok = true;
+    for (uint32_t id : ids) {
+        uint32_t fbProp = 0, crtcProp = 0, rotationProp = 0;
+        uint64_t rotation = DRM_MODE_ROTATE_0, crtc = 0;
+        if (!eachPlaneProp(fd, io, id, [&](const std::string& name, uint32_t prop, uint64_t value) {
+                if (name == "FB_ID") fbProp = prop;
+                if (name == "CRTC_ID") {
+                    crtcProp = prop;
+                    crtc = value;
+                }
+                if (name == "rotation") {
+                    rotationProp = prop;
+                    rotation = value;
+                }
+                return true;
+            }, err)) {
+            ok = false;
+            continue;
+        }
+        if (rotationProp == 0 || rotation == DRM_MODE_ROTATE_0) continue;
+        uint32_t object = id, count = 3;
+        uint32_t props[3] = {fbProp, crtcProp, rotationProp};
+        uint64_t values[3] = {0, 0, DRM_MODE_ROTATE_0};
+        struct drm_mode_atomic a;
+        memset(&a, 0, sizeof(a));
+        a.count_objs = 1;
+        a.objs_ptr = ptr(&object);
+        a.count_props_ptr = ptr(&count);
+        a.props_ptr = ptr(props);
+        a.prop_values_ptr = ptr(values);
+        if (io(fd, DRM_IOCTL_MODE_ATOMIC, &a) != 0 &&
+            (errno != EINVAL || crtc == 0 || !crtcOff(fd, io, static_cast<uint32_t>(crtc), nullptr) || io(fd, DRM_IOCTL_MODE_ATOMIC, &a) != 0)) {
+            ok = fail(err, "ATOMIC: plane " + std::to_string(id) + " stays turned");
+            continue;
+        }
+        if (planes) planes->push_back(id);
+    }
+    return ok;
 }
 
 bool setMaster(int fd, const IoctlFn& io, std::string* err) {

@@ -112,13 +112,13 @@ class NanoSystems(util.TestCase):
              "acceptedFilenameRegex": r"^.*\.(?:gb|gbc|zip|7z)$"},
             {"uniqueId": "ra.gambatte", "amStartArguments": RA_ARGS.replace("CORE", "gambatte")}])
         self.platform("nds.json", r"^.*\.(?:nds|zip)$", [
-            {"uniqueId": "drastic", "amStartArguments": "-n com.dsemu.drastic/.DraSticActivity\n  -d {file.uri}"}])
+            {"uniqueId": "exampleds", "amStartArguments": "-n org.example.ds/.GameActivity\n  -d {file.uri}"}])
         self.platform("odd.json", r"^.*$", [
-            {"uniqueId": "noexts", "amStartArguments": "-n com.dsemu.drastic/.X -d {file.uri}",
+            {"uniqueId": "noexts", "amStartArguments": "-n org.example.ds/.X -d {file.uri}",
              "acceptedFilenameRegex": r"^.*\.(?:\w+)$"}])
         os.makedirs(self.path("icons"))
         self.write("icons/gb.png", b"png")
-        self.apps = self.write("apps.list", "# x\nDraStic|com.dsemu.drastic|/system/etc/d.apk||\n")
+        self.apps = self.write("apps.list", "# x\nExampleDS|org.example.ds|/system/etc/d.apk||\n")
         self.cores = self.write("cores.txt", "D - sameboy  # GB\nmgba\n")
         self.out = self.path("out.json")
 
@@ -139,7 +139,7 @@ class NanoSystems(util.TestCase):
 
     def test_systems(self):
         proc = self.systems("gb  name=Game Boy  short=GB  player=ra.sameboy  icon=retroarch:gb\n"
-                            "nds  name=DS  short=NDS  player=drastic  icon=builtin:nds\n"
+                            "nds  name=DS  short=NDS  player=exampleds  icon=builtin:nds\n"
                             "android  name=Android Games  short=AG  package=org.thimsy.androidgames  "
                             "intent=-n org.thimsy.androidgames/.Main  exts=.apk  icon=builtin:android\n",
                             "org.thimsy.androidgames")
@@ -149,8 +149,8 @@ class NanoSystems(util.TestCase):
         self.assertEqual((gb["launchType"], gb["coreSo"], gb["extensions"]),
                          ("libretro-core", "sameboy_libretro_android.so", [".gb", ".gbc", ".zip", ".7z"]))
         self.assertEqual((nds["launchType"], nds["package"], nds["extensions"]),
-                         ("custom-package", "com.dsemu.drastic", [".nds", ".zip"]))
-        self.assertEqual(nds["intentTemplate"], "-n com.dsemu.drastic/.DraSticActivity -d {file.uri}")
+                         ("custom-package", "org.example.ds", [".nds", ".zip"]))
+        self.assertEqual(nds["intentTemplate"], "-n org.example.ds/.GameActivity -d {file.uri}")
         self.assertEqual((android["package"], android["extensions"], android["order"]), ("org.thimsy.androidgames", [".apk"], 2))
 
     def linux_systems(self, text, defs):
@@ -160,7 +160,7 @@ class NanoSystems(util.TestCase):
     def test_linux_mode(self):
         # parity-02: keep only systems a shipped definition lists, name the
         # dropped ones, preserve order; Android package/core checks are off
-        # (gambatte is not in cores.txt, com.dsemu.drastic not in apps.list —
+        # (gambatte is not in cores.txt, org.example.ds not in apps.list —
         # neither file is even read).
         defs = self.path("defs")
         self.write("defs/retroarch.json", json.dumps({"systems": ["gb"]}))
@@ -168,7 +168,7 @@ class NanoSystems(util.TestCase):
         proc = self.linux_systems(
             "gb  name=Game Boy  short=GB  player=ra.gambatte  icon=retroarch:gb\n"
             "gc  name=GameCube  short=GC  package=com.other  intent=-n com.other/.A  exts=.dol  icon=builtin:gc\n"
-            "nds  name=DS  short=NDS  player=drastic  icon=builtin:nds\n", defs)
+            "nds  name=DS  short=NDS  player=exampleds  icon=builtin:nds\n", defs)
         self.assertOk(proc)
         self.assertIn("dropping gc", proc.stdout)
         out = json.loads(util.slurp(self.out))
@@ -226,7 +226,7 @@ class NanoSystems(util.TestCase):
             ("gb  name=G  short=G  player=ra.sameboy  icon=other:gb", "unknown icon other:gb"),
             # L9: a system Nano would list no games for.
             ("odd  name=O  short=O  player=noexts  icon=builtin:x", "line 1: no file extensions for odd"),
-            ("x  name=X  short=X  package=com.dsemu.drastic  intent=-n com.dsemu.drastic/.A  exts=  icon=builtin:x",
+            ("x  name=X  short=X  package=org.example.ds  intent=-n org.example.ds/.A  exts=  icon=builtin:x",
              "line 1: no file extensions for x"),
         ]:
             proc = self.systems(line + "\n")

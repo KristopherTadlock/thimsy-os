@@ -19,6 +19,8 @@ MOUNTED=
 # Nano's user and group (users.table; OA-27, nonroot_nano_plan.md 4.2). By
 # number, as this runs before anything reads /etc/group.
 NANO_ID=1000
+# Group library (users.table): nano, and every game and app.
+LIBRARY_ID=1003
 # The version of the /storage ownership migration (nano_owner). Raised when
 # the trees must be given to nano again: 2 since L3 (W40-D14c), which starts
 # Nano as nano, for the files a root Nano wrote meanwhile; 3 for the folders
@@ -105,15 +107,20 @@ run_dirs() {
 	is_mounted /run/thimsy/props/ro ||
 		"$MOUNT" --bind "$R/run/thimsy/props/ro" "$R/run/thimsy/props/ro" ||
 		thimsy_warn $TAG "props/ro is not a mount point: nano could rename it"
+	# The settings a game reads (thimsy-session's GameStore, ROOT-ORDERS-3):
+	# root's, readable by all, and made before nano could take the name.
+	mkdir -p "$R/run/thimsy/game" && chmod 0755 "$R/run/thimsy/game" || return 1
 	# Nano's Linux Updater prepares an update in /run/thimsy/update (0700).
 	mkdir -p "$R/run/thimsy/update" &&
 		"$CHOWN" "$NANO_ID:$NANO_ID" "$R/run/thimsy/update" &&
 		chmod 0700 "$R/run/thimsy/update"
-	# Nano's keyboard bridge for SDL games (DECISIONS.md CU-KEYBOARD-4):
-	# the game, as nano, writes the field there and Nano writes the text back.
+	# Nano's keyboard bridge for SDL games (DECISIONS.md CU-KEYBOARD-4,
+	# ROOT-ORDERS-4): a game or an app, neither of them nano, writes its
+	# request and the field there and Nano writes the text back, so the
+	# folder is nano's with group library, and its files take that group.
 	mkdir -p "$R/run/thimsy/osk" &&
-		"$CHOWN" "$NANO_ID:$NANO_ID" "$R/run/thimsy/osk" &&
-		chmod 0700 "$R/run/thimsy/osk"
+		"$CHOWN" "$NANO_ID:$LIBRARY_ID" "$R/run/thimsy/osk" &&
+		chmod 2770 "$R/run/thimsy/osk"
 }
 
 # The log folder stays root's (0755): root's programs and scripts open their
@@ -154,8 +161,10 @@ nano_logs() {
 #                     folder of nano's, nano could put its own file there);
 #   /tmp/dbus         D35bluetooth: the bus's machine id;
 #   swap.lock, ssh.lock   D15swap's and D50ssh's locks, opened with O_CREAT;
-#   the file /etc/resolv.conf links to (Buildroot's skeleton: in /tmp), which
-#   wpa-action and udhcpc.script write the name servers through.
+#   the file /etc/resolv.conf links to, which wpa-action and udhcpc.script
+#   write the name servers through: /run/resolv.conf, in root's own folder
+#   (30-permissions.sh). Buildroot's skeleton has it in /tmp, which a game or
+#   an app has one of its own of (thimsy-session's launch views).
 # D35bluetooth's lock is in /run, and D60firstboot's lock, probe and seed
 # names are in boot/ above, root's own folder (CU-REVIEW-48): made and
 # removed as it runs, they could not be made here and kept.
@@ -308,33 +317,70 @@ mount_info() {
 # /storage/emulated/0 (Android's internal storage), as Android's reset erases
 # userdata. The games drive is another partition and is kept, as Android
 # keeps the microSD card. first_boot_tree and S01props then make the tree and
-# the default settings again. The flag goes last, so a power cut repeats the
-# erase. Nothing is erased while a drive is mounted under /storage (none is,
-# this early), so a drive's files are never reached.
+# the default settings again.
+#
+# The order is good for one full pass (CU-FIRST-IMAGE-4). It goes last, so a
+# power cut repeats the erase. A name that cannot be erased is said and the
+# rest is erased all the same; the order goes then too, or every later boot
+# would erase the settings made since. thimsy-session's mount points
+# (/storage/<drive id>, empty while no drive is mounted) are immutable, which
+# rm cannot remove, so each name's flag is cleared first. An order that is not
+# this version's (kOrder in FactoryReset.h; an earlier one can have been left
+# armed by an erase that failed, long before) erases nothing: it is dropped, and
+# the user asks again if they still want it. Nothing is erased either while a
+# drive is mounted under /storage (none is, this early) or while the mounts
+# cannot be read, so a drive's files are never reached; that order is dropped as
+# well, not kept for a day the user no longer expects it.
+RESET_ORDER=erase-2
 factory_reset() {
 	flag=$R/storage/.factory-reset
-	[ -e "$flag" ] || return 0
+	[ -e "$flag" ] || [ -L "$flag" ] || return 0
 	[ "$STORAGE_VOLATILE" = 0 ] || return 0
+	_order=
+	[ -f "$flag" ] && [ ! -L "$flag" ] && { IFS= read -r _order < "$flag" || :; }
+	if [ "$_order" != "$RESET_ORDER" ]; then
+		reset_dropped "the order is an earlier image's"
+		return 0
+	fi
 	read_mounts
 	case $MOUNTED in
 	*" /storage/"*)
-		thimsy_warn $TAG "factory reset: a drive is mounted under /storage; nothing erased"
+		reset_dropped "a drive is mounted under /storage"
+		return 0
+		;;
+	*" /storage "*) ;;
+	*)
+		reset_dropped "the mounts cannot be read"
 		return 0
 		;;
 	esac
 	thimsy_warn $TAG "factory reset: erasing the settings and state on the data partition"
+	_left=
 	for _e in "$R"/storage/* "$R"/storage/.[!.]* "$R"/storage/..?*; do
 		[ -e "$_e" ] || [ -L "$_e" ] || continue
 		case ${_e##*/} in
 		thimsy | lost+found | .factory-reset) continue ;;
 		esac
-		if ! rm -rf "$_e"; then
-			thimsy_warn $TAG "factory reset: ${_e#"$R"} was not erased; trying again at the next boot"
-			return 0
+		[ -L "$_e" ] || [ ! -d "$_e" ] || "$CHATTR" -i "$_e" 2>/dev/null || :
+		rm -rf "$_e" 2>/dev/null
+		if [ -e "$_e" ] || [ -L "$_e" ]; then
+			thimsy_warn $TAG "factory reset: ${_e#"$R"} was not erased"
+			_left="$_left ${_e#"$R"}"
 		fi
 	done
-	rm -f "$flag"
-	thimsy_kmsg "factory reset done"
+	rm -rf "$flag"
+	if [ -n "$_left" ]; then
+		thimsy_kmsg "factory reset done, but not erased:$_left"
+	else
+		thimsy_kmsg "factory reset done"
+	fi
+}
+
+# reset_dropped WHY: an order that is not carried out, and not kept.
+reset_dropped() {
+	thimsy_warn $TAG "factory reset: $1: nothing erased; Restore Default Settings asks again"
+	thimsy_kmsg "factory reset not done: $1"
+	rm -rf "$R/storage/.factory-reset"
 }
 
 # Android's internal storage always holds an Android folder, and Nano takes it
@@ -356,7 +402,7 @@ android_folder() {
 # with HOME=/storage (mods/emulators/*.json's Linux launches): /storage and
 # /storage/.config are root's, so nano can make nothing in them, and a game
 # makes only its own folder inside one that is there. The standalone
-# emulators' config homes (PPSSPP, ScummVM, DraStic, Flycast, Mupen64Plus,
+# emulators' config homes (PPSSPP, ScummVM, Flycast, Mupen64Plus,
 # YabaSanshiro 2, and since .tree-v3 SeedlessDS's, parity-17);
 # XDG's data and cache homes, .local/share (Flycast's BIOS and VMUs, ScummVM's
 # and Mupen64Plus's saves) and .cache (thimsy-shaderc's shaders/, the shares'
@@ -402,7 +448,7 @@ first_boot_tree() {
 		"$R/storage/.config/retroarch" "$R/storage/thimsy" \
 		"$R/storage/emulated/0" "$R/storage/self" \
 		"$R/storage/.config/ppsspp" "$R/storage/.config/scummvm" \
-		"$R/storage/.config/drastic" "$R/storage/.config/flycast" \
+		"$R/storage/.config/flycast" \
 		"$R/storage/.config/mupen64plus" "$R/storage/.config/yabasanshiro2" \
 		"$R/storage/.config/seedlessds" \
 		"$R/storage/.local/share" "$R/storage/.cache" "$R/storage/ports" || return 1
@@ -466,6 +512,29 @@ persist_files() {
 # boot, not nano's as the plan has it: the persist file is replaced by a
 # rename in it, which needs the folder writable, and the sticky bit keeps nano
 # from renaming root's ssh/ and home/ (whose keys bind_home trusts).
+
+# RetroArch's first settings file (CU-FIRST-IMAGE-3): the image's, only when there
+# is none, looked at on every boot (after a factory reset, or once the user has
+# deleted it). It keeps saves and states beside the game and writes in-game
+# saves every 10 s, as on Android; with no file RetroArch would keep them in its
+# own folder on this partition, where another device never sees them. A name that
+# is there, a link too, is the user's. The folder is nano's, but nothing runs as
+# nano yet; the copy goes under another name first and its data to the disk before
+# the rename. ext4 writes a file's data up to half a minute after the name, and an
+# empty file left by a power cut would count as the user's for good. The one sync
+# on this path: only when the file is made.
+retroarch_config() {
+	_d=$R/storage/.config/retroarch
+	_s=$R/usr/share/thimsy/retroarch.cfg
+	[ -f "$_s" ] && [ -d "$_d" ] && [ ! -L "$_d" ] || return 0
+	[ ! -e "$_d/retroarch.cfg" ] && [ ! -L "$_d/retroarch.cfg" ] || return 0
+	rm -rf "$_d/.retroarch.cfg.new"
+	cp "$_s" "$_d/.retroarch.cfg.new" && chmod 0644 "$_d/.retroarch.cfg.new" &&
+		"$CHOWN" -h "$NANO_ID:$NANO_ID" "$_d/.retroarch.cfg.new" &&
+		"$FSYNC" "$_d/.retroarch.cfg.new" &&
+		mv "$_d/.retroarch.cfg.new" "$_d/retroarch.cfg" || return 1
+	thimsy_log $TAG "RetroArch's first settings file made"
+}
 
 # Root's names in the config folder (CU-REVIEW-48, what CU-REVIEW-2 left):
 # wifi/ and bluetooth/ (D30net's network list and D35bluetooth's pairings,
@@ -576,7 +645,7 @@ nano_owner() {
 		"$THIMSY_CONFIG/display" "$THIMSY_CONFIG/syncthing" \
 		"$R/storage/emulated/0" "$R/storage/thimsy" \
 		"$R/storage/.config/ppsspp" "$R/storage/.config/scummvm" \
-		"$R/storage/.config/drastic" "$R/storage/.config/flycast" \
+		"$R/storage/.config/flycast" \
 		"$R/storage/.config/mupen64plus" "$R/storage/.config/yabasanshiro2" \
 		"$R/storage/.config/seedlessds" \
 		"$R/storage/.local" "$R/storage/.cache" "$R/storage/ports"; do
@@ -663,6 +732,7 @@ start)
 	first_boot_tree || thimsy_warn $TAG "the /storage tree is incomplete"
 	android_folder || thimsy_warn $TAG "/storage/emulated/0/Android is not made: Nano starts no game"
 	nano_owner || thimsy_warn $TAG "Nano's trees on /storage stay root's"
+	retroarch_config || thimsy_warn $TAG "RetroArch's first settings file is not made: its saves stay on this partition"
 	config_names || thimsy_warn $TAG "root's names in the config folder were not all made"
 	old_names || thimsy_warn $TAG "an earlier image's names in the config folder were not all removed"
 	bind_home || thimsy_warn $TAG "/root is not bound to /storage: root's home is read-only"

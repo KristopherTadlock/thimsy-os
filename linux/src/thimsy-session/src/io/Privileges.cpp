@@ -9,6 +9,7 @@
 #include <string.h>
 #include <sys/prctl.h>
 #include <sys/resource.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 
@@ -97,6 +98,18 @@ bool dropPrivileges(bool asNano, uid_t uid, gid_t gid, std::string* err) {
         prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_CLEAR_ALL, 0, 0, 0);
     }
     if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) return fail(err, "no_new_privs");
+    return true;
+}
+
+bool givePipes(uid_t uid, std::string* err) {
+    for (int fd = 0; fd <= 2; ++fd) {
+        struct stat st;
+        if (fstat(fd, &st) != 0 || !S_ISFIFO(st.st_mode)) continue;
+        if (st.st_uid != uid && fchown(fd, uid, static_cast<gid_t>(-1)) != 0) {
+            if (err) *err = "stdio pipe " + std::to_string(fd) + ": " + strerror(errno);
+            return false;
+        }
+    }
     return true;
 }
 

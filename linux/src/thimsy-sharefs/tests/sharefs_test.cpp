@@ -48,7 +48,7 @@ std::vector<std::string> sessionArgs() {
     // As thimsy-session's ShareMounts.cpp fuseClient writes them.
     return {"--slot", "3", "--name", "Dav", "--type", "webdav", "--host", "nas", "--port", "5006",
             "--path", "/dav/Games", "--user", "kris", "--fuse-fd", "3", "--password-fd", "4",
-            "--status-fd", "5", "--go-fd", "6", "--spool-dir", "/storage/.cache/thimsy-sharefs/3",
+            "--status-fd", "5", "--go-fd", "6", "--spool-dir", "/storage/.cache/thimsy-sharefs/3", "--gid", "1003",
             "--tls", "--insecure", "--read-only"};
 }
 
@@ -72,6 +72,7 @@ TEST(SharefsOptions, TheSessionsCommandLine) {
     EXPECT_EQ(o.statusFd, 5);
     EXPECT_EQ(o.goFd, 6);
     EXPECT_EQ(o.spoolDir, "/storage/.cache/thimsy-sharefs/3");
+    EXPECT_EQ(o.gid, 1003);   // group library: games and apps write the share too (ROOT-ORDERS-1)
     EXPECT_TRUE(o.tls);
     EXPECT_TRUE(o.insecure);
     EXPECT_TRUE(o.readOnly);
@@ -100,6 +101,9 @@ TEST(SharefsOptions, Refusals) {
     EXPECT_TRUE(o.protocol == Protocol::Ftp);
     EXPECT_FALSE(o.insecure);
     EXPECT_EQ(o.port, 0);
+    EXPECT_EQ(o.gid, -1);   // the process's own
+    EXPECT_FALSE(parseOptions({"--type", "ftp", "--host", "nas", "--gid", "library", "--probe-only"}, &o, &err));
+    EXPECT_FALSE(parseOptions({"--type", "ftp", "--host", "nas", "--gid", "-1", "--probe-only"}, &o, &err));
 }
 
 TEST(SharefsErrors, NamesAndExitCodesAsTheSessionReadsThem) {
@@ -528,7 +532,7 @@ class SharefsFs : public testing::Test {
         o.readOnly = readOnly;
         o.spoolDir = spool;
         o.uid = 1000;
-        o.gid = 1000;
+        o.gid = 1003;
         return FsCore(server, o, [this] { return clock; });
     }
 

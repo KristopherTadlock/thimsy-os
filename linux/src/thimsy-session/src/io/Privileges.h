@@ -44,6 +44,10 @@ bool becomeUser(uid_t uid, gid_t gid, const std::vector<gid_t>& groups, std::str
 // applyLimits (a limit that cannot be set is written to stderr, the child's log, and skipped),
 // becomeUser and no_new_privs.
 bool dropToUser(const UserCreds& creds, std::string* err);
+// Gives uid the pipes among this process's fds 0, 1 and 2, so that it may open them again by name
+// (/dev/stdout, /proc/self/fd/1). Anything else there (a log file, /dev/null, a terminal) keeps its
+// owner. As root, before dropToUser.
+bool givePipes(uid_t uid, std::string* err);
 
 }  // namespace session
 }  // namespace thimsy

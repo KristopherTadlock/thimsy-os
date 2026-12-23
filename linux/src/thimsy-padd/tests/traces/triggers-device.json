@@ -1,0 +1,32 @@
+{
+  "id": "test-triggers",
+  "comment": "A test device with analog triggers (xbox-triggers.trace). No Linux v1 device has them: only the pad section is here.",
+  "pad": {
+    "producer": "padd",
+    "sources": [
+      {"id": "keys", "role": "buttons", "match": {"name": "gpio-keys"}},
+      {"id": "axes", "role": "sticks", "match": {"name": "adc-joystick"}}
+    ],
+    "buttons": [
+      {"source": "keys", "code": "BTN_SOUTH", "to": "BTN_SOUTH", "label": "A"},
+      {"source": "keys", "code": "BTN_EAST", "to": "BTN_EAST", "label": "B"},
+      {"source": "keys", "code": "BTN_NORTH", "to": "BTN_NORTH", "label": "Y"},
+      {"source": "keys", "code": "BTN_WEST", "to": "BTN_WEST", "label": "X"},
+      {"source": "keys", "code": "BTN_TL", "to": "BTN_TL", "label": "L1"},
+      {"source": "keys", "code": "BTN_TR", "to": "BTN_TR", "label": "R1"},
+      {"source": "keys", "code": "BTN_SELECT", "to": "BTN_SELECT", "label": "Select"},
+      {"source": "keys", "code": "BTN_START", "to": "BTN_START", "label": "Start"},
+      {"source": "keys", "code": "BTN_MODE", "to": "BTN_MODE", "label": "Home"}
+    ],
+    "sticks": [
+      {"name": "left", "source": "axes", "x": {"code": "ABS_X", "to": "ABS_X"}, "y": {"code": "ABS_Y", "to": "ABS_Y"}}
+    ],
+    "triggers": [
+      {"source": "axes", "code": "ABS_Z", "to": "ABS_Z"},
+      {"source": "axes", "code": "ABS_RZ", "to": "ABS_RZ"}
+    ],
+    "face_buttons": 4,
+    "face_layout": "xbox",
+    "hotkey": {"button": "BTN_MODE"}
+  }
+}

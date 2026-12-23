@@ -23,6 +23,7 @@
 #include <log/log.h>
 #include <nanocompat/nanocompat.h>
 
+#include "NanoExtPads.h"
 #include "NanoPlatform.h"
 
 // The firmware's main opens the display before Nano starts (NanoBootSequence.h); the app never does.
@@ -155,6 +156,7 @@ class NoBoot : public nanoplat::Boot {
     bool quickResumePreview() override { return false; }
     bool quickResumeAllowed() override { return false; }
     bool quickResumeReady(const std::string&) override { return false; }
+    void quickResumeStarting() override {}
 };
 
 class NoCapabilities : public nanoplat::Capabilities {
@@ -174,7 +176,6 @@ class NoEmulators : public nanoplat::Emulators {
     bool coreInstalled(const std::string&) override { return false; }
     bool appInstalled(const std::string&) override { return false; }
     bool catalogAppReady(const std::string&, bool) override { return false; }
-    bool autoAddTakesImageDefault() override { return false; }
     bool choicesReady() override { return false; }
     std::vector<nanoplat::SystemEmulator> imageDefaults() override { return {}; }
     bool shippedLabelPicks() override { return false; }
@@ -191,17 +192,17 @@ class NoEmulators : public nanoplat::Emulators {
 
 class NoGamePause : public nanoplat::GamePause {
  public:
-    void pause(const std::string&, int, unsigned) override {}
+    void pause(const std::string&, unsigned) override {}
     void resume() override {}
-    void resumeTarget(const std::string&, int) override {}
-    bool held(const std::string&, int) override { return false; }
+    void resumeTarget(const std::string&) override {}
+    bool held(const std::string&) override { return false; }
     void abandon(bool) override {}
     void stopping() override {}
     void resumeKept() override {}
     bool letRun(int) override { return true; }     // no game is ever held here
     bool waitSent(int) override { return true; }   // and no request waits
     bool closeAsksFirst() const override { return true; }
-    void closeGame(const std::string&, int) override {}
+    void closeGame(const std::string&) override {}
     void recover() override {}
 };
 
@@ -209,7 +210,17 @@ class NoExternalPads : public nanoplat::ExternalPads {
  public:
     bool available() override { return false; }
     std::vector<nanoplat::ExternalPad> list() override { return {}; }
+    bool read(std::vector<nanoplat::ExternalPad>* out) override {
+        out->clear();
+        return false;
+    }
     bool assign(int, int) override { return false; }
+    bool vibrate(int) override { return false; }
+    int lastVibrateSeq() const override { return -1; }
+    bool identify(bool) override { return false; }
+    const char* pressedKey() const override { return ""; }
+    const char* vibratedKey() const override { return ""; }
+    bool needsControllerEnable() const override { return false; }
 };
 
 // The app's private folder, "--state-dir=<folder>". There is no default: the store's own default names

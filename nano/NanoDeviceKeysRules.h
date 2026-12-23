@@ -1,6 +1,6 @@
 // The function button's tap and hold (HOTKEYS.md, Devices): what a press of it does when let go, and
 // what holding it on its own does; Back's release; whether the button is the system's. Header only and plain C++, with none of NanoDeviceKeys.cpp's table
-// reading, so Nano, drastic-nano, the host tests and Linux's thimsy-padd (its hotkey layer,
+// reading, so Nano, the host tests and Linux's thimsy-padd (its hotkey layer,
 // docs/linux/controls.md 6) share one copy; ThimsyDeviceKeys.java (PhoneWindowManager) follows the
 // same rules, held to the same cases (test/fixtures/devkeys/cases.json, function_release,
 // function_hold and back_release). NanoDeviceKeys.h includes it. backRelease and functionToSystem
@@ -17,7 +17,7 @@ constexpr long kFunctionHoldMs = 3000;
 constexpr long kRecoveryHoldMs = 10000;
 
 // What the function button does when let go after heldMs (used: another key went down while it
-// was held), over an app or in drastic-nano. A press shorter than the 3 s hold opens the Quick Menu,
+// was held), over an app or a native game. A press shorter than the 3 s hold opens the Quick Menu,
 // and with Universal Hotkeys off, where a non-HOME key has no hold, anything short of the 10 s
 // recovery hold does. ThimsyDeviceKeys.functionRelease is the same.
 enum class FunctionRelease { Nothing, QuickMenu };

@@ -27,9 +27,8 @@
 //   monitor the flips stay off, as at the splash.
 // - releaseForChild, before a game's process starts: glFinish (as the parked home does before
 //   drmStop, so the GPU is not still drawing into the buffers drmStop frees), waits for the flip in
-//   flight, turns Nano's overlay (Cluster) planes off, keeps the install matrix and calls drmStop,
-//   which frees the ring, drops master and closes the fd, so the child opens card0 and becomes
-//   master itself.
+//   flight, keeps the install matrix and calls drmStop, which frees the ring, drops master and
+//   closes the fd, so the child opens card0 and becomes master itself.
 // - reacquire, after the child has exited: drmReacquireForHome reopens card0 and takes master
 //   (retrying while the child's file is still being closed), runs drmEarlySplash's full modeset,
 //   rebuilds the ring on the same EGL context and puts the matrix back; then the rotation again,
@@ -94,6 +93,7 @@
 #include <string>
 #include <vector>
 
+#include "AccelKey.h"           // kAccelTurnKey
 #include "NanoDisplayColour.h"  // DISPLAY-2: the colour's composition
 #include "NanoPlatform.h"
 #include "thimsy/padd_protocol.h"  // the session's power-state key
@@ -115,7 +115,6 @@ class Kms {
     virtual void readPanelFlips(bool onPanel) = 0;
     virtual std::string panelOrientation() = 0;  // the primary connector's, readPanelOrientation()
     virtual void waitForFlips() = 0;             // drmDrainPageFlipEvents
-    virtual int disableOverlayPlanes() = 0;      // the Cluster planes Nano set up, off; how many
     virtual void rememberInstallMatrix() = 0;    // drmRememberInstallMatrix
     virtual void stop() = 0;                     // drmStop
     virtual bool takeBack(int timeoutMs) = 0;    // drmReacquireForHome(the current EGL display, ...)
@@ -160,7 +159,7 @@ using IoctlFn = int (*)(int fd, unsigned long request, void* arg);
 
 struct Options {
     std::string fbconRotatePath = "/sys/class/graphics/fbcon/rotate";
-    int reacquireTimeoutMs = 8000;  // as the parked home's drmReacquireForHome (NanoMenuDrasticPark.cpp)
+    int reacquireTimeoutMs = 8000;  // the home's panel reacquire bound
     // DISPLAY-2 (the colour and DC Dimming Emulation): the CRTC property calls (nullptr: ::ioctl),
     // the backlight nodes as NanoBacklight.h finds them, the file the plane hook reads, and
     // device.json ("": THIMSY_DEVICE_JSON, else /usr/share/thimsy/device.json).
@@ -243,10 +242,8 @@ constexpr const char kShownKey[] = "sys.thimsy.display.shown";               // 
 constexpr const char kRotationKey[] = "sys.thimsy.display.rotation";
 // The home's Screen Orientation row, Nano's own preference (Settings.cpp; W40-D4b).
 constexpr const char kHomeOrientationKey[] = "persist.gammaos.nano.orientation";
-// The session's Accel module (IIO-ACCEL): the home's Auto turn in degrees. (Its
-// sys.thimsy.accel.present, with the device flag, is Cap::Accelerometer's runtime key in
-// Capabilities.cpp.)
-constexpr const char kAccelTurnKey[] = "sys.thimsy.accel.turn";
+// The session's Accel module's Auto turn is AccelKey.h's kAccelTurnKey. (Its sys.thimsy.accel.present,
+// with the device flag, is Cap::Accelerometer's runtime key in Capabilities.cpp.)
 // Nano: the Screen Orientation turn its home shows with, in degrees (0 on an output), written
 // after each splash and cleared as its scanout begins, as kShownKey is. The Accel module
 // compares Auto's turn with it.
