@@ -2279,6 +2279,27 @@
     "nano:bootscreen/NanoBootArt.h"
    ]
   },
+  "compat/ndk/include/nanondk/prefix.h": {
+   "conditional": [
+    "shim:compat/include/android/imagedecoder.h",
+    "stub:compat/stubs/include/android/performance_hint.h"
+   ]
+  },
+  "compat/ndk/src/gui.cpp": {
+   "includes": [
+    "stub:compat/stubs/include/gui/BufferQueue.h",
+    "stub:compat/stubs/include/gui/GLConsumer.h",
+    "stub:compat/stubs/include/gui/Surface.h",
+    "stub:compat/stubs/include/nanostubs/stub.h"
+   ]
+  },
+  "compat/ndk/src/platform_only.cpp": {
+   "includes": [
+    "shim:compat/include/log/log.h",
+    "stub:compat/stubs/include/android/binder_manager.h",
+    "stub:compat/stubs/include/nanostubs/stub.h"
+   ]
+  },
   "compat/src/RefBase.cpp": {
    "includes": [
     "shim:compat/include/log/log.h",
@@ -2449,6 +2470,62 @@
   "nanosvg/nanosvgrast.h": {
    "includes": [
     "nano:nanosvg/nanosvg.h"
+   ]
+  },
+  "platform/android/AndroidPlatform.cpp": {
+   "includes": [
+    "nano:NanoPlatform.h",
+    "shim:compat/include/log/log.h",
+    "shim:compat/include/nanocompat/nanocompat.h"
+   ]
+  },
+  "platform/android/DrmState.cpp": {
+   "includes": [
+    "nano:NanoMenuDrm.h"
+   ]
+  },
+  "platform/android/Seams.cpp": {
+   "includes": [
+    "nano:NanoWriteBufferCap.h",
+    "nano:platform/seams/Apps.h",
+    "nano:platform/seams/BtPairing.h",
+    "nano:platform/seams/ButtonMapPaths.h",
+    "nano:platform/seams/Clock.h",
+    "nano:platform/seams/ControlCenter.h",
+    "nano:platform/seams/Debug.h",
+    "nano:platform/seams/DeviceInfo.h",
+    "nano:platform/seams/Dock.h",
+    "nano:platform/seams/EmulatorPaths.h",
+    "nano:platform/seams/FactoryReset.h",
+    "nano:platform/seams/FileOps.h",
+    "nano:platform/seams/GameMenu.h",
+    "nano:platform/seams/HotkeyPaths.h",
+    "nano:platform/seams/Http.h",
+    "nano:platform/seams/Hud.h",
+    "nano:platform/seams/Keyboards.h",
+    "nano:platform/seams/LaunchWatch.h",
+    "nano:platform/seams/MenuFeed.h",
+    "nano:platform/seams/MonitorModes.h",
+    "nano:platform/seams/OverlayLaunch.h",
+    "nano:platform/seams/OverlayLayer.h",
+    "nano:platform/seams/PadOpen.h",
+    "nano:platform/seams/Panels.h",
+    "nano:platform/seams/Pdf.h",
+    "nano:platform/seams/PerfMode.h",
+    "nano:platform/seams/Radios.h",
+    "nano:platform/seams/RgbFollow.h",
+    "nano:platform/seams/SecondScreen.h",
+    "nano:platform/seams/SetupInstall.h",
+    "nano:platform/seams/ShaderCompile.h",
+    "nano:platform/seams/ShareSecrets.h",
+    "nano:platform/seams/StorageNames.h",
+    "nano:platform/seams/StorePaths.h",
+    "nano:platform/seams/SyncthingPaths.h",
+    "nano:platform/seams/TouchViz.h",
+    "nano:platform/seams/Updater.h",
+    "nano:platform/seams/UsbTransfer.h",
+    "nano:platform/seams/WifiConfig.h",
+    "nano:platform/seams/WriteBuffer.h"
    ]
   },
   "platform/firmware/Apps.cpp": {

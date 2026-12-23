@@ -57,7 +57,8 @@
 #
 # Options:
 #   NANO_PLATFORM       linux (default; Buildroot), host, all, or none (the libraries, the scraper
-#                       and the unit tests only)
+#                       and the unit tests only); android with the NDK's toolchain, where it is the
+#                       default and the only choice (cmake/android.cmake has its targets)
 #   NANO_BUILD_SCRAPE   thimsy-nano-scrape (ON)
 #   NANO_BUILD_TESTS    the unit test programs and CTest (OFF)
 #   NANO_WITH_AC3, NANO_WITH_PDF, NANO_WITH_ARCHIVE, NANO_WITH_MEDIA   feature switches, all OFF
@@ -87,7 +88,10 @@ include(CheckIncludeFiles)
 include(GNUInstallDirs)
 
 # --- options ---------------------------------------------------------------------------------------
-set(NANO_PLATFORMS linux host all none)
+set(NANO_PLATFORMS linux host all none android)
+if(ANDROID)
+    set(NANO_PLATFORM "android" CACHE STRING "Which Nano executables to build: android, with the NDK")
+endif()
 set(NANO_PLATFORM "linux" CACHE STRING "Which Nano executables to build: linux, host, all or none")
 set_property(CACHE NANO_PLATFORM PROPERTY STRINGS ${NANO_PLATFORMS})
 option(NANO_BUILD_SCRAPE "Build thimsy-nano-scrape, the background scraper" ON)
@@ -112,6 +116,9 @@ set(NANO_LIBTHIMSY_SOURCE_DIR "" CACHE PATH "Build libthimsy from this source tr
 
 if(NOT NANO_PLATFORM IN_LIST NANO_PLATFORMS)
     message(FATAL_ERROR "nano: NANO_PLATFORM is '${NANO_PLATFORM}'; it must be one of: ${NANO_PLATFORMS}")
+endif()
+if((ANDROID AND NOT NANO_PLATFORM STREQUAL "android") OR (NANO_PLATFORM STREQUAL "android" AND NOT ANDROID))
+    message(FATAL_ERROR "nano: NANO_PLATFORM=android and the NDK's toolchain file go together")
 endif()
 set(NANO_BUILD_LINUX OFF)
 set(NANO_BUILD_HOST OFF)
@@ -231,6 +238,13 @@ function(nano_wrap target)
         target_link_options(${target} PRIVATE "LINKER:--wrap=${_s}")
     endforeach()
 endfunction()
+
+# --- the Android app (AL-02) -------------------------------------------------------------------------
+# Its own targets on the lists and flags above; nothing below is read for it.
+if(NANO_PLATFORM STREQUAL "android")
+    include(android)
+    return()
+endif()
 
 # --- libthimsy -------------------------------------------------------------------------------------
 # A parent's target; else the tree asked for; else the installed package (Buildroot's staging: the

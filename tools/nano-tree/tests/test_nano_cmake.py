@@ -962,7 +962,7 @@ class Features(Base):
 
 class Options(Base):
     def test_platform_values(self):
-        self.assertEqual(cmake_set(self.cmds, "NANO_PLATFORMS"), ["linux", "host", "all", "none"])
+        self.assertEqual(cmake_set(self.cmds, "NANO_PLATFORMS"), ["linux", "host", "all", "none", "android"])
         self.assertEqual(self.options["NANO_PLATFORM"], "linux")
 
     def test_recipe_options_exist(self):

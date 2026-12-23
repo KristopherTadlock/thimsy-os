@@ -1,0 +1,88 @@
+# Nano's shared core as a native library for the Android app (docs/android-launcher/02-android-build.md):
+# the libraries it needs from pinned sources, then nano/ with the NDK, then the checks of the result. Every
+# file that does not compile is reported in one run. No app, no release.
+name: Android core
+
+on:
+  pull_request:
+    paths:
+      - "nano/**"
+      - "libthimsy/**"
+      - "tools/nano-tree/**"
+      - ".github/workflows/android-core.yml"
+  push:
+    branches: [android-launcher, linux-next]
+    paths:
+      - "nano/**"
+      - "libthimsy/**"
+      - "tools/nano-tree/**"
+      - ".github/workflows/android-core.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-core-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NDK_VERSION: "27.2.12479018"
+
+jobs:
+  core:
+    name: Nano's core (NDK, arm64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Source list and tool tests
+        run: python3 -m unittest discover -s tools/nano-tree/tests -t tools/nano-tree/tests -p 'test_android_app.py'
+
+      - name: The NDK
+        run: |
+          yes 2>/dev/null | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" >/dev/null
+          echo "NDK=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+          sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ninja-build
+
+      - id: deps
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: build/deps-out
+          key: android-deps-${{ env.NDK_VERSION }}-${{ hashFiles('nano/cmake/android-deps/CMakeLists.txt') }}
+
+      - name: The libraries
+        if: steps.deps.outputs.cache-hit != 'true'
+        run: |
+          cmake -S nano/cmake/android-deps -B build/deps -DANDROID_NDK="$NDK" -DOUT="$PWD/build/deps-out"
+          cmake --build build/deps
+
+      - name: Configure
+        run: |
+          cmake -S nano -B build/android -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-30 -DNANO_ANDROID_DEPS="$PWD/build/deps-out"
+
+      # -k 0: one run names every file that fails.
+      - name: Build
+        run: cmake --build build/android --target nano_app -- -k 0
+
+      - name: Check the library
+        run: |
+          write=""; [ -f nano/build/android-build.json ] || write=--write
+          python3 tools/nano-tree/android_build.py check --build build/android $write \
+            --readelf "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" \
+            --nm "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
+          ls -l build/android/libnano_app.so
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: android-core
+          path: |
+            nano/build/android-build.json
+            build/android/stubgen/android/dropped-stubs.cpp
+          if-no-files-found: ignore
