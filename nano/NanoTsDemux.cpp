@@ -19,7 +19,7 @@ namespace android {
 
 namespace {
 constexpr int kPkt = nanots::kPacket;
-constexpr size_t kPcrScan = (size_t)kPkt * 300;   // ~56 KB; the clock comes every 0.1 s, at most 48 KB on the.americans
+constexpr size_t kPcrScan = (size_t)kPkt * 300;   // ~56 KB; the clock comes at least every 0.1 s: 48 KB at most in a recording measured
 
 // cc_data display-order reorder depth. Well above the MPEG-2 decode/display gap (a couple of
 // B-frames) so the oldest buffered picture is final before it is decoded; ~0.5s of latency at
