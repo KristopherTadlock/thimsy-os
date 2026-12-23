@@ -23,10 +23,12 @@
 # Targets:
 #   nano_compat            static  the shims the NDK has nothing for (compat/src, less the log and the
 #                                  image decoder, which are the NDK's) and compat/ndk
-#   nano_core              static  [core], less [android-drop] and the files of features that are off
+#   nano_core              static  [core], less [android-drop] and the files of the features the app lacks
+#                                  (cmake/features.gen.cmake, from nano/features.json)
 #   nano_platform_android  static  [android]
 #   nano_app               shared  libnano_app.so: all of the above, whole, with the generated stubs for
-#                                  [android-drop]. Nothing may be left undefined.
+#                                  [android-drop]. Nothing may be left undefined; an off feature's files
+#                                  get no stubs.
 #
 # Headers: the NDK's own come first, always. compat/include and compat/stubs/include are searched after
 # the whole sysroot (-idirafter), so they serve only names the NDK lacks. Linux's order is unchanged.
@@ -41,6 +43,8 @@ endif()
 if(NANO_WITH_MEDIA OR NANO_WITH_PDF OR NANO_WITH_ARCHIVE OR NANO_WITH_AC3)
     message(FATAL_ERROR "nano: the app has no build of NANO_WITH_MEDIA, _PDF, _ARCHIVE or _AC3 yet")
 endif()
+
+include(features.gen)
 
 set(NANO_ANDROID_DEPS "" CACHE PATH "Where cmake/android-deps put the libraries (its OUT)")
 if(NOT EXISTS "${NANO_ANDROID_DEPS}/include/curl/curl.h")
@@ -91,7 +95,7 @@ nano_dep_standard(png REQUIRED)
 nano_dep_standard(curl REQUIRED)
 
 set(NANO_ANDROID_CORE ${NANO_CORE_SOURCES})
-list(REMOVE_ITEM NANO_ANDROID_CORE ${NANO_SRC_android_drop})
+list(REMOVE_ITEM NANO_ANDROID_CORE ${NANO_SRC_android_drop} ${NANO_OFF_SOURCES_android})
 list(TRANSFORM NANO_ANDROID_CORE PREPEND "${NANO_DIR}/")
 add_library(nano_core STATIC ${NANO_ANDROID_CORE})
 # It has its own KEY_* names, so nanondk/prefix.h must not bring the kernel's.
@@ -115,7 +119,7 @@ target_compile_options(nano_platform_android PRIVATE ${NANO_COMPAT_WARN})
 # --- libnano_app.so ----------------------------------------------------------------------------------
 nano_dropped_stubs(_android_stubs android
     ARCHIVES nano_platform_android nano_core nano_compat
-    FROM ${NANO_SRC_android_drop} ${NANO_LEFT_OUT})
+    FROM ${NANO_SRC_android_drop})
 add_library(nano_app SHARED "${_android_stubs}")
 target_link_libraries(nano_app PRIVATE nano_core nano_platform_android nano_flags)
 # Every object goes in, so an undefined function anywhere is an error here and not a crash on a device.
@@ -133,6 +137,6 @@ set_target_properties(nano_app PROPERTIES LINK_DEPENDS "${NANO_DIR}/cmake/nano_a
 list(LENGTH NANO_ANDROID_CORE _n_core)
 list(LENGTH NANO_ANDROID_PLATFORM _n_plat)
 list(LENGTH NANO_SRC_android_drop _n_drop)
-list(LENGTH NANO_LEFT_OUT _n_left)
+list(LENGTH NANO_OFF_SOURCES_android _n_left)
 message(STATUS "nano: NANO_PLATFORM=android; ${_n_core} core and ${_n_plat} platform files, ${_n_drop} dropped, "
                "${_n_left} left out with their features")

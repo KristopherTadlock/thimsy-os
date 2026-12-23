@@ -42,6 +42,8 @@
 #           the binary under a scenario. Assets: THIMSY_NANO_ASSETS as given, else exported from
 #           work/nano-composed when that exists; fonts: THIMSY_NANO_FONTS as given.
 #           THIMSY_SCENARIO=<name>.jsonl plays one scenario.
+#           THIMSY_NANO_FEATURES=linux or android plays them with that platform's features
+#           (nano/features.json) in place of the firmware's.
 #
 # Usage: tests/run.sh [quick|slow|all|nano|linux|cxx|scenarios] [unittest options, such as -v or -k NAME]
 #
@@ -75,7 +77,7 @@ case "$mode" in
       wslroot="/mnt/$drive$(printf '%s' "$win" | cut -c3- | tr '\\' '/')"
       # MSYS_NO_PATHCONV: Git Bash would turn the /mnt/... argument into a Windows path.
       # The scenarios mode's environment crosses with it (WSLENV: /p translates a Windows path).
-      WSLENV="${WSLENV:+$WSLENV:}THIMSY_NANO_ASSETS/p:THIMSY_NANO_FONTS/p:THIMSY_SCENARIO:THIMSY_HEADLESS_TIME_SCALE" \
+      WSLENV="${WSLENV:+$WSLENV:}THIMSY_NANO_ASSETS/p:THIMSY_NANO_FONTS/p:THIMSY_SCENARIO:THIMSY_NANO_FEATURES:THIMSY_HEADLESS_TIME_SCALE" \
         MSYS_NO_PATHCONV=1 exec wsl.exe -d "${THIMSY_WSL_DISTRO:-Ubuntu}" -- bash "$wslroot/tests/run.sh" "$mode" "$@"
     fi
     # A relative assets or fonts folder is the checkout's, wherever the copy below plays from.
@@ -138,9 +140,12 @@ case "$mode" in
       # missing, so the binary's presence is checked here: no binary, no scenarios, and the mode
       # fails rather than passing on a skip. Both products are removed first, so a stale one from
       # an earlier build cannot mask a SKIP (the objects stay; only the link is redone).
-      rm -rf "$out/nano-host/headless/nano-headless" "$out/libthimsy-shade/rel/thimsy-shade-settings"
-      suite nano-headless headless -C nano/test/host headless "$host"
-      if [ -z "$failed" ] && [ ! -x "$out/nano-host/headless/nano-headless" ]; then
+      features="${THIMSY_NANO_FEATURES:-firmware}"
+      headless="$out/nano-host/headless"
+      [ "$features" = firmware ] || headless="$headless-$features"
+      rm -rf "$headless/nano-headless" "$out/libthimsy-shade/rel/thimsy-shade-settings"
+      suite nano-headless headless -C nano/test/host headless "$host" HOST_FEATURES="$features"
+      if [ -z "$failed" ] && [ ! -x "$headless/nano-headless" ]; then
         echo "=== nano-headless: not built (the Makefile SKIPs it without the libraries of nano/test/host/DEPS.md)" >&2
         failed="$failed nano-headless(not-built)"
       fi
@@ -175,7 +180,7 @@ case "$mode" in
       # THIMSY_SCENARIOS_REQUIRED: NanoHeadless fails instead of skipping where the binary or
       # the jail is missing, so this mode cannot pass with no scenario played.
       if THIMSY_TEST_MODE=slow THIMSY_SCENARIOS_REQUIRED=1 \
-          THIMSY_NANO_HEADLESS="$out/nano-host/headless/nano-headless" \
+          THIMSY_NANO_HEADLESS="$headless/nano-headless" \
           THIMSY_SHADE_SETTINGS="$out/libthimsy-shade/rel/thimsy-shade-settings" \
           nice -n 19 python3 -I -B -W ignore::ResourceWarning -m unittest discover \
             -s tests/e2e -t "$ROOT" -p test_nano_headless.py -k NanoHeadless -v "$@"; then

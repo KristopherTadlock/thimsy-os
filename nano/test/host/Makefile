@@ -53,6 +53,10 @@
 # NANO_DATA (a tree holding the base's asset folders, ps3xmb/ and the rest: the output of
 # `nano_tree.py compose`; default <repo>/work/nano-composed when it exists).
 #
+# HOST_FEATURES (firmware, linux or android; default firmware) is whose features nano-headless has
+# (nano/features.json). Each has its own folder; the firmware's is headless, the app's headless-android,
+# where the files of the features the app lacks are neither built nor stubbed.
+#
 # Test data: the programs read test/fixtures and, some of them, the asset folders. nano/ has only the
 # asset files the patch changes, so each run lays out $(O)/unit/data the way Soong installs `data`:
 # test/fixtures from nano/, each asset folder from NANO_DATA (linked) overlaid with nano/'s (copied),
@@ -269,13 +273,20 @@ syntax-core:
 # main_headless.cpp) + nanosvg (Android.bp's libnanosvg_nano) + the GL stub: glstub/glue.c, plus the generic stubs glstub/gen.py writes from
 # the objects' undefined GL and EGL symbols at link time (nothing generated is committed).
 HEADLESS_MAIN := $(NANO)/test/host/headless/main_headless.cpp
-HEADLESS_O := $(O)/headless
+HOST_FEATURES ?= firmware
+ifeq ($(filter firmware linux android,$(HOST_FEATURES)),)
+$(error HOST_FEATURES is '$(HOST_FEATURES)'; it must be firmware, linux or android)
+endif
+HEADLESS_O := $(O)/headless$(if $(filter-out firmware,$(HOST_FEATURES)),-$(HOST_FEATURES))
+FEATURES_DEFINE_linux := -DNANO_FEATURES_LINUX
+FEATURES_DEFINE_android := -DNANO_FEATURES_ANDROID
+HEADLESS_OFF := $(if $(filter android,$(HOST_FEATURES)),$(shell sed -n 's/^    \([A-Za-z0-9_./]*[.]cpp\).*/\1/p' $(NANO)/cmake/features.gen.cmake))
 # The [core] files the optional features hold (nano/cmake/features.d), left out and stubbed with
 # [dropped-linux]'s as CMake's host build does with every switch at its default, OFF: libziparchive,
 # the LZMA SDK and liba52's library are not here (DEPS.md), and Android's OTA check is never built.
 FEATURES_D := $(sort $(wildcard $(NANO)/cmake/features.d/*.cmake))
 HEADLESS_LEFT_OUT := $(shell sed -n 's/^ *set.NANO_FEATURE_FILES_[A-Z0-9_]* *\([A-Za-z0-9_./ ]*\).*/\1/p' $(FEATURES_D))
-HEADLESS_SRCS := $(filter-out $(HEADLESS_LEFT_OUT),$(SRC_core)) $(SRC_host)
+HEADLESS_SRCS := $(filter-out $(HEADLESS_LEFT_OUT) $(HEADLESS_OFF),$(SRC_core)) $(SRC_host)
 HEADLESS_OBJS := $(patsubst %.cpp,$(HEADLESS_O)/obj/%.o,$(filter %.cpp,$(HEADLESS_SRCS))) \
 	$(HEADLESS_O)/obj/nanosvg/nanosvg_impl.o
 GLSTUB_DIR := $(NANO)/test/host/glstub
@@ -287,7 +298,7 @@ GLSTUB_OBJS := $(HEADLESS_GLUE_OBJ) $(HEADLESS_GLSTUB_GEN:.c=.o)
 HEADLESS_WRAP := -Wl,--wrap=system,--wrap=popen,--wrap=pclose,--wrap=execv,--wrap=execvp,--wrap=execve,--wrap=ioctl
 HEADLESS_LDLIBS := -ltinyxml2 -lcurl -lssl -lcrypto -lz -lfreetype -lpng
 # The host platform's files include libthimsy's headers (thimsy/json.h) besides the compat layer's.
-HEADLESS_CPPFLAGS := $(CORE_CPPFLAGS) -I$(LIBTHIMSY)/include
+HEADLESS_CPPFLAGS := $(CORE_CPPFLAGS) -I$(LIBTHIMSY)/include $(FEATURES_DEFINE_$(HOST_FEATURES))
 HEADLESS_MISSING = $(if $(wildcard $(HEADLESS_MAIN)),,nano/test/host/headless/main_headless.cpp (G5)) \
 	$(if $(SRC_host),,sources.txt [host] (G5)) $(CORE_MISSING)
 
@@ -305,7 +316,7 @@ $(HEADLESS_GLSTUB_GEN:.c=.o): $(HEADLESS_GLSTUB_GEN) | host-guard compat-guard
 # [dropped-linux]: inert stubs generated from what the link still lacks (stubgen/gen.py, C.1), never
 # committed. nm lists every object's symbols; gen.py stubs the missing ones the dropped files define.
 # The files the features leave out are stubbed the same way (CMake's NANO_STUBGEN_FROM).
-HEADLESS_DROPPED := $(addprefix $(NANO)/,$(SRC_dropped_linux) $(HEADLESS_LEFT_OUT))
+HEADLESS_DROPPED := $(addprefix $(NANO)/,$(filter-out $(HEADLESS_OFF),$(SRC_dropped_linux) $(HEADLESS_LEFT_OUT)))
 $(HEADLESS_O)/link.nm: $(HEADLESS_OBJS) $(GLSTUB_OBJS) $(NANOSTUBS_ASAN_LIB) $(COMPAT_ASAN_LIB) | host-guard
 	nm -C $^ >$@.new && mv -f $@.new $@
 $(HEADLESS_O)/dropped-stubs.cpp: $(HEADLESS_O)/link.nm $(HEADLESS_DROPPED) $(NANO)/test/host/stubgen/gen.py

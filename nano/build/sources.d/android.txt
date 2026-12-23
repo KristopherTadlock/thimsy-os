@@ -21,29 +21,14 @@ platform/android/AndroidPlatform.cpp
 platform/android/DrmState.cpp
 platform/android/Seams.cpp
 
-# Files the app never builds. Shared code still names functions in them, so the link gets generated
+# Files the app does not build although shared code still names functions in them. The link gets generated
 # inert stubs for what is missing, as on Linux ([dropped-linux]); the build counts them
 # (nano/build/android-build.json), and the count may only fall. The comment above each file is its reason.
+# The files of a feature the app lacks are not here: nano/features.json names them, and they get no stubs.
 [android-drop]
 # NanoMenuDrm.cpp: draws straight to the display through DRM; an app gets a window from Android
 NanoMenuDrm.cpp
-# NanoMenuRgbFollow.cpp: reads the picture back through the DRM buffers, to colour the firmware's stick lights
-NanoMenuRgbFollow.cpp
 # main.cpp: the firmware's entry point; the app has its own
 main.cpp
 # NanoMenuDrmBuffers.cpp: the DRM code's render targets
 NanoMenuDrmBuffers.cpp
-# NanoBootChime.cpp: plays the boot sound straight on the sound card; an app does not start the device
-NanoBootChime.cpp
-# NanoMenuDrasticPark.cpp: keeps the firmware's built-in DS player ready
-NanoMenuDrasticPark.cpp
-# NanoBtStable.cpp: changes Android's Bluetooth settings as the system
-NanoBtStable.cpp
-# LibretroRunner.cpp: runs a libretro core inside Nano; the app starts RetroArch instead
-LibretroRunner.cpp
-# DrasticRunner.cpp: the firmware's built-in DS player
-DrasticRunner.cpp
-# DrasticGpu3d.cpp: the firmware's built-in DS player
-DrasticGpu3d.cpp
-# FakeJNI.cpp: a stand-in Java for the built-in DS player; an app has the real one
-FakeJNI.cpp

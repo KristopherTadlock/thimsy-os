@@ -22,6 +22,7 @@
 #include "NanoEsdeThemeDownload.h"   // nanoesdedl: the theme list and install steps (CU-ESDE-THEMES)
 #include "NanoArchive.h"       // nanoarc::extract: a theme zip
 #include "platform/seams/FileOps.h"  // the installer's folders (CU-HTTP-SEAM)
+#include "NanoFeatures.gen.h"
 #include "platform/seams/Http.h"     // the list and zip downloads (CU-HTTP-SEAM)
 
 #include <cutils/properties.h>
@@ -979,6 +980,7 @@ static nanoesdedl::Ops esdeDlOps(std::atomic<int>* progress) {
             esdeDlDiag("extract", zip, "this build has no zip support (NANO_WITH_ARCHIVE off)");
             return false;
         }
+        if constexpr (feature::kArchives) {
         nanoarc::Progress prog;
         const nanoarc::ExtractResult res = nanoarc::extract(zip, std::string(), dir, false, prog);
         if (res.err != nanoarc::Err::None) {
@@ -990,6 +992,8 @@ static nanoesdedl::Ops esdeDlOps(std::atomic<int>* progress) {
             return false;
         }
         return true;
+        }
+        return false;
     };
     o.makeDirs = [fo](const std::string& d) { return nanoseam::fileops::makeDirs(d, fo); };
     o.removeTree = [fo](const std::string& p) { return nanoseam::fileops::removeTree(p, fo); };
@@ -1476,7 +1480,7 @@ void NanoMenu::drawEsdeInfoPanel(float a, bool inViewer) {
 // ------------------------------------------------------------------ viewer / information input
 
 void NanoMenu::esdeOverlayCloseAll() {
-    pdfClose();
+    if constexpr (feature::kManuals) pdfClose();
     if (!mEsdeViewerActive && !mEsdeInfoActive) return;
     mEsdeViewerActive = false; mEsdeInfoActive = false;
     mEsdeViewerFiles.clear(); mEsdeViewerTypes.clear();
@@ -1486,13 +1490,15 @@ void NanoMenu::esdeOverlayCloseAll() {
 }
 
 bool NanoMenu::esdeOverlayNav(NavDir dir) {
-    if (mPdfActive) return pdfNav(dir);
+    if constexpr (feature::kManuals)
+        if (mPdfActive) return pdfNav(dir);
     if (!mEsdeViewerActive && !mEsdeInfoActive) return false;
     if (mVidActive) return false;                 // the game's video player takes the keys
     if (mVidEnterT > 0.001f) return true;         // and nothing reaches the game list while it fades out
     if (mEsdeViewerActive) {
         // A held key does not go on repeating into the manual or the video it opened.
-        if (dir == NavDir::Up && !mEsdeViewerManual.empty())  { pdfOpen(mEsdeViewerManual); mNavRepeatHold = true; return true; }
+        if constexpr (feature::kManuals)
+            if (dir == NavDir::Up && !mEsdeViewerManual.empty()) { pdfOpen(mEsdeViewerManual); mNavRepeatHold = true; return true; }
         if (dir == NavDir::Down && !mEsdeViewerVideo.empty()) { esdePlayGameVideo(mEsdeViewerVideo); mNavRepeatHold = true; return true; }
         const int n = (int)mEsdeViewerFiles.size() + 1;   // the information page, then each image
         if (n > 1 && (dir == NavDir::Left || dir == NavDir::Right)) {
@@ -1545,7 +1551,8 @@ float NanoMenu::esdeInfoPageScroll(int dir) {
 }
 
 bool NanoMenu::esdeOverlayKey(int code) {
-    if (mPdfActive) return pdfKey(code);
+    if constexpr (feature::kManuals)
+        if (mPdfActive) return pdfKey(code);
     if (!mEsdeViewerActive && !mEsdeInfoActive) return false;
     if (mVidActive) return false;                 // the game's video player takes the keys
     if (mVidEnterT > 0.001f) {                    // fading out: Home still leaves, nothing else gets through

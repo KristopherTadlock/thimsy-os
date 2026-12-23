@@ -46,6 +46,7 @@
 #include "NanoI18n.h"
 #include "NanoLaunch.h"
 #include "NanoMonitorMode.h"
+#include "NanoFeatures.gen.h"
 #include "NanoPlatform.h"     // GamePause::waitSent before a revert
 #include "NanoScreenChoice.h"
 #include "platform/seams/MonitorModes.h"
@@ -61,6 +62,12 @@
 namespace android {
 
 namespace {
+
+// The platform's display command (platform/seams/MonitorModes.h).
+bool displayCommand(const char* command, const std::string& args, std::string* out) {
+    if constexpr (feature::kExternalDisplay) return nanoseam::monitormodes::displayCommand(command, args, out);
+    else return false;
+}
 
 constexpr const char* kMonitorModeProp = "sys.gammaos.display.monitor_mode";   // "WxH@HZ;auto|user|trial"
 constexpr long kGuardMs = 750;      // Keep This Resolution? takes no answer this long after it opens
@@ -187,7 +194,7 @@ bool NanoMenu::monitorModeCall(int call, const std::string& args) {
     std::thread([this, args] {
         nanoThreadNormalPriority();
         std::string out;
-        const bool ok = nanoseam::monitormodes::displayCommand("gammaos-monitor-mode", args, &out);
+        const bool ok = displayCommand("gammaos-monitor-mode", args, &out);
         {
             std::lock_guard<std::mutex> lk(mMonModeMutex);
             mMonModeOut = out;
@@ -519,7 +526,7 @@ bool NanoMenu::mainScreenCall(int call, const std::string& args) {
         // asked for (swapRefreeze) has been carried out, so the game is frozen before its display changes.
         if (call == MSC_REVERT) nanoplat::get().pause->waitSent(nanoscreen::kSwapFreezeWaitMs);
         std::string out;
-        const bool ok = nanoseam::monitormodes::displayCommand("gammaos-main", args, &out);
+        const bool ok = displayCommand("gammaos-main", args, &out);
         const long doneMs = (long)android::uptimeMillis();
         // A game held for the swap is let go on the answer's own time: mainScreenTick runs only while the
         // overlay draws, and a Quick Menu closed at once would leave it held to the longest hold. It is

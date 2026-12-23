@@ -17,6 +17,8 @@
     "compat/stubs/**",
     "compat/ndk/**",
     "build/**",
+    "features.json",
+    "features.schema.json",
     "CMakeLists.txt",
     "cmake/**",
     "third_party/wpa_ctrl/**",

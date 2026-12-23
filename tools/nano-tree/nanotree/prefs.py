@@ -80,7 +80,9 @@ ENCODINGS = ("1/0", "true/false")  # how a bool is stored in the device store
 CARD_FILES = ("theme",)  # a row's "card": the card file that also holds it (theme: Thimsy/theme.json, OA-51)
 SETTINGS_NS = {"kGlobal": "global", "kSecure": "secure", "kSystem": "system"}
 SKIP_DIRS = {"test", "tests", "testdata"}
-SKIP_PATHS = ("platform/host/",)  # the host build's fake platform: test code, never on a device
+# The host build's fake platform is test code, never on a device; NanoFeatures.gen.h names keys to hide their
+# rows and reads none.
+SKIP_PATHS = ("platform/host/", "NanoFeatures.gen.h")
 SCRIPT_EXT = (".rc", ".sh")
 # Namespaces that never hold a pref (not persistent, read-only or init's): their globs need no baseline.
 NON_PREF_NAMESPACES = tuple(ns + "." for ns in PROP_NAMESPACES if ns != "persist")

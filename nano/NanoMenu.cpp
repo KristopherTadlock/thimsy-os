@@ -116,6 +116,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "platform/seams/MenuFeed.h"   // the parked overlay's standby on the menu feed (CU-W40-D3-1)
 #include "platform/seams/SetupInstall.h"   // the wizard's early provisioning mark (parity-01)
 #include "NanoMenuSysRules.h"   // the calibrating key's follower (CU-MENU-A)
+#include "NanoFeatures.gen.h"
 #include "NanoPadTransform.h"   // padxform::kCalibratingKey, the key padd watches (C-5a)
 
 extern int gEarlyDrmFd;
@@ -488,7 +489,9 @@ void NanoMenu::drmTakeSize() {
 // and the output splashed again at another mode, whose size the home takes as followDisplay0 takes a
 // monitor's on Android (resizeFlingerSurface: the new size, a frame drawn at it).
 void NanoMenu::monitorOutputTick() {
-    if (!nanoseam::monitormodes::renderTick()) return;
+    bool again = false;
+    if constexpr (feature::kExternalDisplay) again = nanoseam::monitormodes::renderTick();
+    if (!again) return;
     if (!mDrmBootPath || !sDrmActive || sDrmDisplays.empty() || sDrmPrimaryIdx < 0 ||
         sDrmPrimaryIdx >= (int)sDrmDisplays.size()) return;
     const int prevW = mWidth, prevH = mHeight;
@@ -599,8 +602,9 @@ status_t NanoMenu::readyToRunSetup() {
         // the launch_app/launch_intent props: it runs at every boot and setting
         // launch_intent would make RootWindowContainer auto-launch an app on boot
         // (the user only wants quick-resume to launch, and only when they set it).
-        sDrasticQrFastPath = drasticNanoAvailable() && (smokeActive || drasticQrPrimed) && !mOverlayMode;
-        if (sDrasticQrFastPath) {
+        if constexpr (feature::kDsPlayer)
+            sDrasticQrFastPath = drasticNanoAvailable() && (smokeActive || drasticQrPrimed) && !mOverlayMode;
+        if (drasticQrFastPath()) {
             ALOGW("NanoMenu: drastic QR fast-path ACTIVE "
                   "(smoke=%d qr_primed=%d), skipping heavy init",
                   smokeActive ? 1 : 0, drasticQrPrimed ? 1 : 0);
@@ -620,13 +624,13 @@ status_t NanoMenu::readyToRunSetup() {
     // second or two, not once those reads are done (test 48: 2 min 16 s without them). It needs nothing
     // they set up (properties, sysfs, /proc and atomics). The render loop's call stays for a start that
     // skips this one; the DS Quick Resume path reaches neither (it exits at its hand-off).
-    if (!sDrasticQrFastPath) typecStart();
+    if (!drasticQrFastPath()) typecStart();
 
     // Font/icon/systems file reads and the ES-DE theme parse run on workers from here, overlapping
     // the DRM splash and EGL bring-up below; initFonts / initIconTextures / ensureEsdeTheme take
     // their results.
     startupPreloadStart();
-    if (!mOverlayMode && !sDrasticQrFastPath) esdePrebuildStart();
+    if (!mOverlayMode && !drasticQrFastPath()) esdePrebuildStart();
 
     // The panel, through the platform's Display (NanoPlatform.h): DRM master and the splash,
     // unless this process presents through SurfaceFlinger.
@@ -847,7 +851,7 @@ status_t NanoMenu::readyToRunSetup() {
     initShaders();
     tlog("shaders compiled");
     buildMenu();
-    if (!sDrasticQrFastPath) {
+    if (!drasticQrFastPath()) {
         initXmbSystems();
         loadXmbRecent();
         loadCollections();
@@ -898,10 +902,10 @@ status_t NanoMenu::readyToRunSetup() {
         nanoseam::apps::refreshImageApps();  // owner54-7: the image's YabaSanshiro 2 build (it checks too)
     }
     openInputDevices();
-    if (!sDrasticQrFastPath) {
+    if (!drasticQrFastPath()) {
         initEffects();
     }
-    if (sDrasticQrFastPath) {
+    if (drasticQrFastPath()) {
         tlog("drastic fast-path skipped XMB+effects");
     }
 
@@ -1446,7 +1450,7 @@ bool NanoMenu::threadLoop() {
     // while audio is streaming, pins the CPU so software A2DP encoding never
     // starves (stability over battery, gated by persist.gammaos.nano.btstable).
     // Idempotent + self-electing across the two nano processes; see NanoBtStable.
-    nanoStartBtStability();
+    if constexpr (feature::kBluetoothStability) nanoStartBtStability();
 
     // GammaOS: Render thread is NOT pinned to a specific CPU.
     //
@@ -1654,7 +1658,7 @@ bool NanoMenu::threadLoop() {
             "persist.gammaos.nano.ps3xmb.controlcenter", false);
     ALOGI("NanoMenu: persist read quick_resume=%d xmb_mode=%d ps3xmb=%d nds=%d",
           mQuickResumeEnabled ? 1 : 0, mXmbMode ? 1 : 0, mPs3Xmb ? 1 : 0, mNdsTheme ? 1 : 0);
-    bootScreenArm(sDrasticQrFastPath);   // a cold boot: the boot screen until the home can draw
+    bootScreenArm(drasticQrFastPath());   // a cold boot: the boot screen until the home can draw
     // Re-read wallpaper effect (constructor ran before persist props loaded)
     {
         char wallpaper[PROPERTY_VALUE_MAX] = {};
@@ -1745,7 +1749,7 @@ bool NanoMenu::threadLoop() {
     // would add another pass of boot-timing overhead. Combined with
     // skipping particle/fx/XMB shader compiles in readyToRun, this
     // brings the drastic first frame ~800ms closer to boot.
-    if (sDrasticQrFastPath) {
+    if constexpr (feature::kDsPlayer) if (sDrasticQrFastPath) {
         // The in-process DRM-direct DrasticRunner preview only scans out on a true
         // DRM panel; on a SurfaceFlinger-owned panel it renders solid red. nano
         // cannot predict a device's mode when backend=="auto" (the binary resolves
@@ -3317,7 +3321,7 @@ if (sRingPrimedCount >= 2) {
             if (qrCore == "drastic") {
                 ALOGW("Quick Resume: qr_core=drastic reached libretro "
                       "branch unexpectedly (sDrasticQrFastPath=%d) -- "
-                      "skipping libretro launch", sDrasticQrFastPath ? 1 : 0);
+                      "skipping libretro launch", drasticQrFastPath() ? 1 : 0);
                 // A prime left by drastic-nano, which this image doesn't have: nothing resumes it.
                 if (!drasticNanoAvailable()) {
                     property_set("persist.gammaos.nano.qr_prepared", "0");
@@ -3501,7 +3505,7 @@ if (sRingPrimedCount >= 2) {
                     bool backWasDown = false;
                     int64_t backPressStartMs = 0;
                     const int64_t kBackHoldMs = 3000;
-                    if (!romFile.empty() && !coreFile.empty()) {
+                    if constexpr (feature::kLibretroPreview) if (!romFile.empty() && !coreFile.empty()) {
                         // Find save state and SRAM — check states/saves subdirs
                         // first, then fall back to rom/ dir (depends on RA config)
                         std::string romBase = romFile;
@@ -4675,7 +4679,7 @@ if (sRingPrimedCount >= 2) {
         // NanoMenu into the QR fast path with DRM-direct rendering.
         // DrasticRunner dlopen is one-shot per process lifetime, so
         // we must restart rather than re-init in the same process.
-        if (mDrasticNanoPending) {
+        if constexpr (feature::kDsPlayer) if (mDrasticNanoPending) {
             // GammaOS: hand off to the drastic-nano binary instead of
             // re-entering the in-process DrasticRunner preview path.
             // drastic-nano loads libdrastic from the installed APK's
@@ -5498,7 +5502,7 @@ if (sRingPrimedCount >= 2) {
         // GammaRGB Follow-Screen: in DRM mode nano owns the panel, so SF's
         // sampler is blind; sample our own just-presented frame and drive the
         // LED colour prop (no-op unless rgb.effect=follow). Cheap, fps-paced.
-        nanoRgbFollowSample();
+        if constexpr (feature::kLedFollow) nanoRgbFollowSample();
 
         // ADPF: tell the power HAL how long this frame's work took, so it can
         // scale to hold the 60fps target.
@@ -5575,7 +5579,7 @@ if (sRingPrimedCount >= 2) {
                 char dt[PROPERTY_VALUE_MAX] = {};
                 if (property_get("sys.gammaos.nano.direct_test", dt, "") > 0 && dt[0]) {
                     property_set("sys.gammaos.nano.direct_test", "");
-                    nanoDirectPlayOneShot(dt, 0.5f);
+                    if constexpr (feature::kEarlySound) nanoDirectPlayOneShot(dt, 0.5f);
                 }
             }
             // GammaOS Nano orientation: publish the foreground-aware orientation
@@ -6541,11 +6545,13 @@ bool NanoMenu::frameTicksPending() {
         || sdAutoDeleting()) return true;
     if ((mVidThumbState != VT_IDLE || mVidThumbQIdx < mVidThumbQueue.size()) && !videoThumbContended()) return true;
     { std::lock_guard<std::mutex> lk(mFbLock); if (!mFbPending.empty()) return true; }
-    if (stScreenOpen()) return true;
+    if constexpr (feature::kSyncthing)
+        if (stScreenOpen()) return true;
     if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == EXT_DISPLAY) return true;   // externalDisplayTick
     if (mMonModeCall != MMC_NONE || mMonTrialOpen || mMonModeRevertDue) return true;     // monitorModeTick
     if (mMainCall != MSC_NONE || mMainTrialOpen || mMainRevertDue) return true;          // mainScreenTick
-    if (nanoseam::monitormodes::busy()) return true;                                     // monitorOutputTick
+    if constexpr (feature::kExternalDisplay)
+        if (nanoseam::monitormodes::busy()) return true;                                 // monitorOutputTick
     for (const auto& l : mPs3Stack)
         if (l.screenKind == NS_LIST || l.screenKind == NS_EDITOR || l.screenKind == APP_INFO
             || l.screenKind == APP_STORAGE || l.screenKind == APP_PERMS) return true;

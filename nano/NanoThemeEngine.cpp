@@ -24,6 +24,7 @@
 #include <tinyxml2.h>          // parse ES-DE gamelist.xml for per-game metadata (matches the control)
 #include "nanosvg.h"           // vendored SVG parser (declarations; impl in libnanosvg_nano)
 #include "nanosvgrast.h"       // vendored SVG rasterizer
+#include "NanoFeatures.gen.h"
 #include "stb_image.h"         // stbi_info for raster art dimensions (impl in NanoMenuPS3Icons.cpp)
 
 #include <android/imagedecoder.h>   // universal raster decode (webp/gif/heif/avif) - many ES-DE themes ship webp
@@ -1867,7 +1868,9 @@ static const char* const* esdeMediaExts(const std::string& subdir) {
 // reads, judged by its content as the reader judges it (NanoMenuPdf.cpp).
 static bool esdeManualOpens(const std::string& path) {
     if (nanomanual::kindOf(path) != nanomanual::Kind::Comic) return true;
-    return nanoarc::canRead(nanomanual::comicFormat(path, nanoarc::formatFromContent(path)));
+    if constexpr (feature::kArchives)
+        return nanoarc::canRead(nanomanual::comicFormat(path, nanoarc::formatFromContent(path)));
+    return false;
 }
 
 // Where a game's ES-DE media can be: the system folder names to try and the file names (without

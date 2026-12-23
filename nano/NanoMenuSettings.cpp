@@ -47,6 +47,7 @@
 #include "NanoMenu.h"
 #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
 #include "NanoMenuShaders.h"
+#include "NanoFeatures.gen.h"
 #include "NanoPlatform.h"
 #include "NanoSysInfo.h"   // System Information's System Software lines
 #include "platform/seams/DeviceInfo.h"   // System Information's system lines and storage places
@@ -987,6 +988,7 @@ bool NanoMenu::adbWifiRefused(const char* key, const std::string& val) {
 
 bool NanoMenu::debugCredentialGate(const char* key, const std::string& oldVal, const std::string& val,
                                    std::function<void()> apply) {
+    if constexpr (feature::kDebugging) {
     const std::string k = key ? key : "";
     if (!nanodebug::isDebugKey(k)) return false;
     // passwordSet reads the platform's answer without waiting (Android: always true).
@@ -1011,6 +1013,8 @@ bool NanoMenu::debugCredentialGate(const char* key, const std::string& oldVal, c
         mDisplayDirty = true;
     });
     return true;
+    }   // feature::kDebugging
+    return false;
 }
 
 void NanoMenu::debugGateTick() {
