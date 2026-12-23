@@ -45946,10 +45946,10 @@ index 00000000000..22c82a65310
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoCatalog_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoCatalog_test.cpp
 new file mode 100644
-index 00000000000..e99ea16071d
+index 00000000000..4b54d319b8f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoCatalog_test.cpp
-@@ -0,0 +1,360 @@
+@@ -0,0 +1,373 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -46072,6 +46072,19 @@ index 00000000000..e99ea16071d
 +        if (esde == ids[i] || !android::esdesys::esdeKnownSystem(esde) || esdeUsers[esde] > 1) continue;
 +        EXPECT_EQ((int)i, android::nanosys::platformForFolder(esde, ids)) << "ES-DE folder " << esde;
 +    }
++}
++
++// The short and variant names only the auto-add knows, over the catalogue itself.
++TEST(Catalog, TheAutoAddKnowsShortFolderNames) {
++    const std::vector<std::string> ids = platformIds();
++    for (const auto& [folder, want] : std::map<std::string, std::string>{
++             {"PS", "psx"}, {"FC", "nes"}, {"SFC", "snes"}, {"amiga600", "amiga"}, {"amiga1200", "amiga"},
++             {"mark3", "master"}, {"cps", "mame"}}) {
++        const int i = android::nanosys::autoAddPlatform(folder, ids);
++        ASSERT_GE(i, 0) << folder;
++        EXPECT_EQ(ids[i], want) << folder;
++    }
++    for (size_t i = 0; i < ids.size(); i++) EXPECT_EQ((int)i, android::nanosys::autoAddPlatform(ids[i], ids)) << ids[i];
 +}
 +
 +// A folder name is one platform's: a system scans every name of its folder's group, so a name in two of

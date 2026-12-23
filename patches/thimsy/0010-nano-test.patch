@@ -16591,10 +16591,10 @@ index 00000000000..80d336f988c
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoSyncthingRules_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSyncthingRules_test.cpp
 new file mode 100644
-index 00000000000..e15cebeb15a
+index 00000000000..1c80628cf66
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSyncthingRules_test.cpp
-@@ -0,0 +1,125 @@
+@@ -0,0 +1,161 @@
 +// SPDX-License-Identifier: Apache-2.0
 +// Copyright (C) 2026 The Thimsy OS Project
 +//
@@ -16602,10 +16602,15 @@ index 00000000000..e15cebeb15a
 +
 +#include "NanoSyncthingRules.h"
 +
++#include <sys/stat.h>
++#include <unistd.h>
++
 +#include <string>
 +#include <vector>
 +
 +#include <gtest/gtest.h>
++
++#include "nano_test_fs.h"
 +
 +using namespace android;
 +using namespace android::nanost;
@@ -16652,6 +16657,37 @@ index 00000000000..e15cebeb15a
 +    EXPECT_TRUE(openToNetwork("[::]:8384"));
 +    EXPECT_TRUE(openToNetwork("192.168.1.5:8384"));
 +    EXPECT_TRUE(openToNetwork("localhost.example:8384"));
++}
++
++// Auto Accept Folders put them in the daemon's home, where the player cannot reach them.
++TEST(NanoSyncthingRules, FoldersAcceptedByThemselvesGoIntoTheSyncthingFolder) {
++    const std::string root = "/data/media/0/Syncthing";
++    EXPECT_EQ(R"({"path":"/data/media/0/Syncthing","ignorePerms":true})", sent(newFolderDefaults("~", false, root)));
++    EXPECT_EQ(R"({"path":"/data/media/0/Syncthing","ignorePerms":true})", sent(newFolderDefaults("", false, root)));
++    EXPECT_EQ("{}", sent(newFolderDefaults(root, true, root)));                             // set already
++    EXPECT_EQ("{}", sent(newFolderDefaults("/mnt/media_rw/1234-ABCD/Sync", true, root)));   // the player's choice
++    EXPECT_EQ("{}", sent(newFolderDefaults("~", false, "")));
++}
++
++TEST(NanoSyncthingRules, AnAcceptedFolderIsOpenedToTheGames) {
++    nanotest::TempDir t("stfolder");
++    const auto mode = [](const std::string& p) {
++        struct stat st = {};
++        return stat(p.c_str(), &st) == 0 ? (int)(st.st_mode & 0777) : -1;
++    };
++    const std::string own = t / "Saves", open = t / "Music", link = t / "Link";
++    ASSERT_EQ(0, mkdir(own.c_str(), 0700));
++    ASSERT_EQ(0, chmod(own.c_str(), 0700));
++    ASSERT_EQ(0, mkdir(open.c_str(), 0750));
++    ASSERT_EQ(0, chmod(open.c_str(), 0750));
++    ASSERT_EQ(0, symlink(own.c_str(), link.c_str()));
++    EXPECT_FALSE(openAcceptedFolder(link));   // never what a link names
++    EXPECT_EQ(0700, mode(own));
++    EXPECT_TRUE(openAcceptedFolder(own));
++    EXPECT_EQ(0775, mode(own));
++    EXPECT_FALSE(openAcceptedFolder(open));   // somebody's own bits
++    EXPECT_EQ(0750, mode(open));
++    EXPECT_FALSE(openAcceptedFolder(t / "gone"));
 +}
 +
 +// Two devices offer a folder named Saves: the second gets its own directory.
@@ -16938,10 +16974,10 @@ index 00000000000..22d7bd863d9
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoSystemsHeal_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSystemsHeal_test.cpp
 new file mode 100644
-index 00000000000..0f55636c88b
+index 00000000000..46f7767b367
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSystemsHeal_test.cpp
-@@ -0,0 +1,1360 @@
+@@ -0,0 +1,1424 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -17415,6 +17451,31 @@ index 00000000000..0f55636c88b
 +    EXPECT_TRUE(sameEmulator(coreLaunch("a.so"), coreLaunch("a.so")));
 +    EXPECT_FALSE(sameEmulator(coreLaunch("a.so"), coreLaunch("b.so")));
 +    EXPECT_FALSE(sameEmulator(coreLaunch(""), appLaunch("", "")));
++}
++
++// Recently Played after the system's emulator was changed: the new one, an app or a core.
++TEST(NanoSystemsHeal, ARecentGameStartsWithItsSystemsEmulatorAsItIsNow) {
++    const SeededLaunch played = coreLaunch("snes9x.so");
++    const SeededLaunch core = coreLaunch("bsnes.so"), app = appLaunch("com.explusalpha.Snes9xPlus", "-d {file.uri}");
++    EXPECT_EQ(recentLaunch(played, &core, nullptr).coreSo, "bsnes.so");
++    EXPECT_EQ(recentLaunch(played, &app, nullptr).launchPkg, "com.explusalpha.Snes9xPlus");
++    EXPECT_EQ(recentLaunch(played, &app, nullptr).launchIntent, "-d {file.uri}");
++    EXPECT_EQ(recentLaunch(app, &core, nullptr).coreSo, "bsnes.so");
++    EXPECT_EQ(recentLaunch(app, &core, nullptr).launchPkg, "");
++}
++
++// A game with an emulator of its own keeps it, whatever its system's is now.
++TEST(NanoSystemsHeal, ARecentGameKeepsItsOwnEmulator) {
++    const SeededLaunch played = coreLaunch("snes9x.so"), system = coreLaunch("bsnes.so"), own = coreLaunch("mesen-s.so");
++    EXPECT_EQ(recentLaunch(played, &system, &own).coreSo, "mesen-s.so");
++    EXPECT_EQ(recentLaunch(played, nullptr, &own).coreSo, "mesen-s.so");
++}
++
++// A game whose system is gone, or has no emulator on this device, starts with what it was played with.
++TEST(NanoSystemsHeal, ARecentGameWithoutItsSystemStartsAsItWasPlayed) {
++    const SeededLaunch played = coreLaunch("snes9x.so"), none = coreLaunch("");
++    EXPECT_EQ(recentLaunch(played, nullptr, nullptr).coreSo, "snes9x.so");
++    EXPECT_EQ(recentLaunch(played, &none, nullptr).coreSo, "snes9x.so");
 +}
 +
 +// One row of the picker is Active, also where the catalog starts one app in two ways.
@@ -18188,6 +18249,45 @@ index 00000000000..0f55636c88b
 +    EXPECT_EQ(platformForFolder("MAME", ids), 1);
 +    EXPECT_EQ(platformForFolder("mame2003", ids), 0);
 +    EXPECT_EQ(platformForFolder("bios", ids), -1);
++}
++
++// The names of handheld cards and of ES-DE's variants that no alias group has.
++TEST(NanoSystemsAutoAdd, ShortAndVariantFolderNamesAreTheirConsoles) {
++    const std::vector<std::string> ids = {"amiga", "amigacd32", "cps1", "cps2", "cps3", "fbneo", "fds", "gc", "mame",
++                                          "master", "nes", "ps2", "ps3", "psp", "psx", "sg-1000", "snes"};
++    auto platform = [&](const char* folder) {
++        const int i = autoAddPlatform(folder, ids);
++        return i < 0 ? std::string() : ids[i];
++    };
++    for (const auto& [folder, want] : std::vector<std::pair<const char*, const char*>>{
++             {"PS", "psx"}, {"ps", "psx"}, {"FC", "nes"}, {"SFC", "snes"}, {"amiga600", "amiga"},
++             {"Amiga1200", "amiga"}, {"mark3", "master"}, {"cps", "mame"}})
++        EXPECT_EQ(platform(folder), want) << folder;
++    // A name that is another system's stays that one's.
++    for (const char* own : {"ps2", "ps3", "psp", "cps1", "cps2", "cps3", "fds", "gc", "amigacd32", "fbneo", "sg-1000"})
++        EXPECT_EQ(platform(own), own);
++    EXPECT_EQ(platform("media"), "");
++    EXPECT_EQ(platform(""), "");
++    // A platform the catalog calls by the name itself comes first; one it has not is not made up.
++    EXPECT_EQ(autoAddPlatform("PS", {"psx", "ps"}), 1);
++    EXPECT_EQ(autoAddPlatform("PS", {"nes"}), -1);
++    // A system does not begin to scan these folders by itself.
++    for (const auto& a : romFolderAliases("psx")) EXPECT_NE(a, "ps");
++    for (const auto& a : romFolderAliases("nes")) EXPECT_NE(a, "fc");
++}
++
++// A system the player made for such a folder keeps it: its games are not listed under PlayStation too.
++TEST(NanoSystemsAutoAdd, APlayersSystemKeepsItsFolder) {
++    SysCore psx = core("psx", "mednafen_psx_hw_libretro_android.so");
++    SysCore mine = core("my_playstation", "pcsx_rearmed_libretro_android.so", false);
++    mine.folders = {"/mnt/media_rw/1234-ABCD/Roms/PS/"};
++    EXPECT_EQ(systemOfFolder({psx, mine}, "/mnt/media_rw/1234-ABCD/ROMs/PS"), 1);   // cards ignore case
++    EXPECT_EQ(systemOfFolder({psx, mine}, "/data/media/0/ROMs/PS"), -1);            // another PS folder
++    EXPECT_EQ(systemOfFolder({psx, mine}, "/mnt/media_rw/1234-ABCD/ROMs/PS/Disc 1"), -1);
++    const SysCore named = catalogMade("ps", "PS", "PS");   // by its name, with no folder chosen
++    EXPECT_EQ(systemOfFolder({psx, named}, "/data/media/0/ROMs/PS"), 1);
++    EXPECT_EQ(systemOfFolder({named, mine}, "/mnt/media_rw/1234-ABCD/ROMs/PS"), 1);   // the chosen one first
++    EXPECT_EQ(systemOfFolder({psx}, "/"), -1);
 +}
 +
 +// The picker's order among cores and among apps is by name, and the first that runs is taken from it.

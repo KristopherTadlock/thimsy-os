@@ -9931,7 +9931,7 @@ index 4bc5ce51a52..9596293b7b3 100644
  };
  
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuSyncthing.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuSyncthing.cpp
-index c35725069eb..31eb1068908 100644
+index c35725069eb..cf96e8a0686 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuSyncthing.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuSyncthing.cpp
 @@ -11,31 +11,31 @@
@@ -10004,7 +10004,7 @@ index c35725069eb..31eb1068908 100644
      ST_DLG_IGNORE_ROW, ST_DLG_LAST = ST_DLG_IGNORE_ROW,
  };
  
-@@ -86,93 +81,135 @@ static const char* kStCompressionLbl[] = { "Metadata Only", "All Data", "Off" };
+@@ -86,93 +81,154 @@ static const char* kStCompressionLbl[] = { "Metadata Only", "All Data", "Off" };
  
  // ---- state kept on the menu (declared in NanoMenu.h) --------------------------------------
  //
@@ -10067,7 +10067,25 @@ index c35725069eb..31eb1068908 100644
 +    nanost::Client client;
 +    std::string lastError;
 +    bool named = false;
++    bool defaultsSent = false;
 +};
++
++// Folders the daemon accepts by itself belong where the menu puts the ones the player accepts.
++static void stAcceptedFolders(StReader& r, Snapshot& s) {
++    const std::string root = nanoseam::syncthingpaths::defaultFolderRoot();
++    if (s.defaultsRead && !r.defaultsSent) {
++        const njson::Value change = nanost::newFolderDefaults(s.newFolderPath, nanost::isSupportedFolderPath(s.newFolderPath), root);
++        r.defaultsSent = true;   // once: one that fails is tried again when the screens are opened again
++        std::string err;
++        if (!change.obj.empty() && r.client.patchFolderDefaults(change, err)) s.newFolderPath = root;
++    }
++    if (s.newFolderPath != root) return;   // the player's own choice
++    if (std::none_of(s.devices.begin(), s.devices.end(), [](const DeviceCfg& d) { return d.autoAcceptFolders; })) return;
++    // Made here, or the daemon would make it for itself alone.
++    nanoseam::syncthingpaths::prepareFolderDir(root);
++    for (const FolderCfg& f : s.folders)
++        if (f.path.size() > root.size() + 1 && f.path.compare(0, root.size() + 1, root + "/") == 0) nanost::openAcceptedFolder(f.path);
++}
 +
 +static void stRead(StReader& r, bool wantLog, Snapshot& s, const std::function<bool()>& wanted) {
 +    if (!property_get_bool(kStEnabledProp, false)) { s.error = "off"; return; }
@@ -10078,6 +10096,7 @@ index c35725069eb..31eb1068908 100644
 +        return;
 +    }
 +    if (wantLog) s.logRead = r.client.fetchLog(s.log, 60, s.logError);
++    stAcceptedFolders(r, s);
 +    // First run: Syncthing names a new device after the hostname ("localhost" on Android, the image's
 +    // or the System Name's on Linux). It gets its own name as long as nothing is paired or shared:
 +    // after that the name is the user's, whatever it is.
@@ -10137,19 +10156,19 @@ index c35725069eb..31eb1068908 100644
 +            stRead(*reader, wantLog->load(), s, wanted);
 +        },
 +        std::chrono::milliseconds(2000), [] { nanoThreadNormalPriority(); });
-+}
-+
-+void NanoMenu::stWorkerStop(int waitMs) {
-+    if (!mStWork) return;
-+    mStWork->stop();
-+    if (waitMs > 0 && !mStWork->waitEnded(waitMs)) ALOGW("syncthing: the daemon does not answer; leaving the worker");
-+    mStWork.reset();
  }
  
 -void NanoMenu::stWorkerStop() {
 -    if (!mStWorkerRun) return;
 -    mStWorkerRun = false;
 -    if (mStWorker.joinable()) mStWorker.join();
++void NanoMenu::stWorkerStop(int waitMs) {
++    if (!mStWork) return;
++    mStWork->stop();
++    if (waitMs > 0 && !mStWork->waitEnded(waitMs)) ALOGW("syncthing: the daemon does not answer; leaving the worker");
++    mStWork.reset();
++}
++
 +void NanoMenu::stPost(std::function<bool(nanost::Client&, std::string&)> change, const char* failText,
 +                      std::function<void(bool ok)> then) {
 +    stWorkerStart();
@@ -10203,7 +10222,7 @@ index c35725069eb..31eb1068908 100644
          switch (lvl.screenKind) {
              case ST_ROOT:    buildStRoot(lvl); break;
              case ST_FOLDERS: buildStFolders(lvl); break;
-@@ -184,17 +221,21 @@ void NanoMenu::stRefreshStackLevels() {
+@@ -184,17 +240,21 @@ void NanoMenu::stRefreshStackLevels() {
              case ST_LOG:     buildStLog(lvl); break;
              case ST_SHARE:   buildStShare(lvl); break;
              case ST_IGNORES: buildStIgnores(lvl); break;
@@ -10232,7 +10251,7 @@ index c35725069eb..31eb1068908 100644
  
  void NanoMenu::stPush(Ps3Level& lvl) {
      std::vector<Ps3Item> ps = ps3CurItems(); int pSel = ps3CurSel();
-@@ -274,6 +315,7 @@ static std::string stDeviceStateText(const Snapshot& s, const DeviceCfg& d) {
+@@ -274,6 +334,7 @@ static std::string stDeviceStateText(const Snapshot& s, const DeviceCfg& d) {
      }
      const nanost::DeviceConn& c = it->second;
      char buf[48]; snprintf(buf, sizeof(buf), "%.0f%%", c.completion);
@@ -10240,7 +10259,7 @@ index c35725069eb..31eb1068908 100644
      if (c.completion >= 99.95) return "Up to Date";
      return stFmt("Syncing ({1})", buf);
  }
-@@ -301,7 +343,13 @@ void NanoMenu::buildStRoot(Ps3Level& out) {
+@@ -301,7 +362,13 @@ void NanoMenu::buildStRoot(Ps3Level& out) {
  
      std::string status, statusDesc;
      if (!enabled)            { status = "Stopped"; }
@@ -10255,7 +10274,7 @@ index c35725069eb..31eb1068908 100644
      else {
          // The version is the value; uptime goes in the description so the row stays short in
          // the list themes (the DSi list fits about twenty characters beside a label).
-@@ -333,9 +381,9 @@ void NanoMenu::buildStRoot(Ps3Level& out) {
+@@ -333,9 +400,9 @@ void NanoMenu::buildStRoot(Ps3Level& out) {
          out.items.push_back(stRow("Pending Requests", STR_PENDING, pending ? std::to_string(pending) : "None",
                                    "Devices that want to connect and folders offered to this device."));
          out.items.push_back(stRow("Options", STR_OPTIONS, "", "Device name, discovery, relays, bandwidth limits."));
@@ -10267,7 +10286,7 @@ index c35725069eb..31eb1068908 100644
                                           : "Turn on to manage Syncthing from a browser on your network."));
          out.items.push_back(stRow("Restart Syncthing", STR_RESTART, ""));
          out.items.push_back(stRow("Logs", STR_LOG, ""));
-@@ -381,8 +429,10 @@ void NanoMenu::buildStFolders(Ps3Level& out) {
+@@ -381,8 +448,10 @@ void NanoMenu::buildStFolders(Ps3Level& out) {
  // The editor works on mStFolderDraft: a copy of the stored folder (edits are sent as they are
  // made, like the web GUI's Save on each field) or a new folder that is only sent by Save.
  void NanoMenu::stOpenFolder(const std::string& id) {
@@ -10280,7 +10299,7 @@ index c35725069eb..31eb1068908 100644
      Ps3Level lvl; buildStFolder(lvl); stPush(lvl);
  }
  
-@@ -391,7 +441,10 @@ void NanoMenu::stAddFolder(const std::string& presetId, const std::string& prese
+@@ -391,7 +460,10 @@ void NanoMenu::stAddFolder(const std::string& presetId, const std::string& prese
      mStFolderDraft.id = presetId.empty() ? nanost::Client::newFolderId() : presetId;
      mStFolderDraft.label = presetLabel;
      mStFolderDraft.type = "sendreceive";
@@ -10292,7 +10311,7 @@ index c35725069eb..31eb1068908 100644
      if (!sharedWith.empty()) mStFolderDraft.devices.push_back(sharedWith);
      mStFolderIsNew = true;
      Ps3Level lvl; buildStFolder(lvl); stPush(lvl);
-@@ -419,7 +472,7 @@ void NanoMenu::buildStFolder(Ps3Level& out) {
+@@ -419,7 +491,7 @@ void NanoMenu::buildStFolder(Ps3Level& out) {
          shared += (shared.empty() ? "" : ", ") + n;
      }
      out.items.push_back(stRow("Shared With", STR_FOLDER_SHARE, shared.empty() ? trDyn("(no devices)") : shared, "Devices this folder is synced with."));
@@ -10301,7 +10320,7 @@ index c35725069eb..31eb1068908 100644
      for (int i = 0; i < 4; i++) if (f.versioningType == kStVersioning[i]) ver = kStVersioningLbl[i];
      ver = trDyn(ver.c_str());
      if (!f.versioningType.empty() && !f.versioningParam.empty()) ver += " (" + f.versioningParam + ")";
-@@ -452,31 +505,30 @@ void NanoMenu::buildStFolder(Ps3Level& out) {
+@@ -452,31 +524,30 @@ void NanoMenu::buildStFolder(Ps3Level& out) {
      }
  }
  
@@ -10355,7 +10374,7 @@ index c35725069eb..31eb1068908 100644
  }
  
  void NanoMenu::stFolderPathSelect(const std::string& path) {
-@@ -511,7 +563,10 @@ void NanoMenu::buildStDevices(Ps3Level& out) {
+@@ -511,7 +582,10 @@ void NanoMenu::buildStDevices(Ps3Level& out) {
  }
  
  void NanoMenu::stOpenDevice(const std::string& id) {
@@ -10367,7 +10386,7 @@ index c35725069eb..31eb1068908 100644
      Ps3Level lvl; buildStDevice(lvl); stPush(lvl);
  }
  
-@@ -569,19 +624,19 @@ void NanoMenu::buildStDevice(Ps3Level& out) {
+@@ -569,19 +643,19 @@ void NanoMenu::buildStDevice(Ps3Level& out) {
                  out.items.push_back(stInfoRow("Version", x.clientVersion.empty() ? "(unknown)" : x.clientVersion));
                  out.items.push_back(stInfoRow("Transferred", stFmt("down {1}, up {2}", fmtBytes(x.inBytesTotal), fmtBytes(x.outBytesTotal))));
                  char buf[32]; snprintf(buf, sizeof(buf), "%.1f%%", x.completion);
@@ -10394,7 +10413,7 @@ index c35725069eb..31eb1068908 100644
  }
  
  // ---- share (multi-select) ------------------------------------------------------------------
-@@ -594,42 +649,53 @@ void NanoMenu::buildStShare(Ps3Level& out) {
+@@ -594,42 +668,53 @@ void NanoMenu::buildStShare(Ps3Level& out) {
      const Snapshot& s = mStShown;
      if (mStShareFolderMode) {
          out.title = trDyn("Shared With");
@@ -10472,7 +10491,7 @@ index c35725069eb..31eb1068908 100644
      }
      stRefreshStackLevels(); mDisplayDirty = true;
  }
-@@ -648,7 +714,7 @@ void NanoMenu::buildStPending(Ps3Level& out) {
+@@ -648,7 +733,7 @@ void NanoMenu::buildStPending(Ps3Level& out) {
      for (size_t i = 0; i < s.pendingFolders.size(); i++) {
          const nanost::PendingFolder& p = s.pendingFolders[i];
          out.items.push_back(stRow(p.label.empty() ? p.id : p.label, STR_PENDING_FOLDER, "Folder offered",
@@ -10481,7 +10500,7 @@ index c35725069eb..31eb1068908 100644
      }
      if (out.items.empty()) out.items.push_back(stInfoRow("No Pending Requests", "", "Requests from other devices appear here."));
  }
-@@ -674,12 +740,12 @@ void NanoMenu::buildStOptions(Ps3Level& out) {
+@@ -674,12 +759,12 @@ void NanoMenu::buildStOptions(Ps3Level& out) {
      out.items.push_back(stToggleRow("Anonymous Usage Reporting", STR_OPT_UR, o.urAccepted, "Send anonymous usage statistics to the Syncthing project."));
  }
  
@@ -10500,7 +10519,7 @@ index c35725069eb..31eb1068908 100644
  }
  
  // ---- ignore patterns ---------------------------------------------------------------------
-@@ -687,21 +753,37 @@ bool NanoMenu::stCommitOptions(const nanost::Options& o) {
+@@ -687,21 +772,37 @@ bool NanoMenu::stCommitOptions(const nanost::Options& o) {
  void NanoMenu::buildStIgnores(Ps3Level& out) {
      out.items.clear(); out.sel = 0; out.screenKind = ST_IGNORES;
      out.title = trDyn("Ignore Patterns");
@@ -10545,7 +10564,7 @@ index c35725069eb..31eb1068908 100644
  }
  
  // ---- log ---------------------------------------------------------------------------------
-@@ -709,8 +791,13 @@ void NanoMenu::stSaveIgnores() {
+@@ -709,8 +810,13 @@ void NanoMenu::stSaveIgnores() {
  void NanoMenu::buildStLog(Ps3Level& out) {
      out.items.clear(); out.sel = 0; out.screenKind = ST_LOG;
      out.title = trDyn("Syncthing Log");
@@ -10561,7 +10580,7 @@ index c35725069eb..31eb1068908 100644
      for (size_t i = 0; i < lines.size(); i++) {
          Ps3Item it = stInfoRow(lines[i], "");
          it.iconR = it.iconG = it.iconB = 0.85f;
-@@ -724,7 +811,7 @@ void NanoMenu::buildStLog(Ps3Level& out) {
+@@ -724,7 +830,7 @@ void NanoMenu::buildStLog(Ps3Level& out) {
  
  void NanoMenu::stOpenChooser(int key, const std::string& title, const std::vector<std::string>& opts, int sel) {
      mPs3DlgOptions.clear(); mPs3DlgSwatch.clear();
@@ -10570,7 +10589,7 @@ index c35725069eb..31eb1068908 100644
      mPs3DlgTitle = trDyn(title.c_str()); mPs3DlgBody.clear();
      for (const std::string& o : opts) { mPs3DlgOptions.push_back(trDyn(o.c_str())); mPs3DlgSwatch.push_back(-1); }
      mPs3DlgSel = (sel >= 0 && sel < (int)opts.size()) ? sel : 0; mPs3DlgOrigSel = mPs3DlgSel;
-@@ -735,7 +822,7 @@ void NanoMenu::stOpenChooser(int key, const std::string& title, const std::vecto
+@@ -735,7 +841,7 @@ void NanoMenu::stOpenChooser(int key, const std::string& title, const std::vecto
  
  void NanoMenu::stOpenConfirm(int key, const std::string& title, const std::string& body, const char* action) {
      mPs3DlgOptions.clear(); mPs3DlgSwatch.clear();
@@ -10579,7 +10598,7 @@ index c35725069eb..31eb1068908 100644
      mPs3DlgTitle = trDyn(title.c_str()); mPs3DlgBody = trDyn(body.c_str());
      mPs3DlgOptions.push_back(trDyn("Cancel")); mPs3DlgSwatch.push_back(-1);
      mPs3DlgOptions.push_back(trDyn(action)); mPs3DlgSwatch.push_back(-1);
-@@ -752,94 +839,120 @@ void NanoMenu::stOpenText(const std::string& prompt, const std::string& prefill,
+@@ -752,94 +858,120 @@ void NanoMenu::stOpenText(const std::string& prompt, const std::string& prefill,
      mOskQuery = prefill; mOsk.caret = (int)mOskQuery.size();
  }
  
@@ -10749,7 +10768,7 @@ index c35725069eb..31eb1068908 100644
              }
              break;
          default: break;
-@@ -851,7 +964,6 @@ bool NanoMenu::stDialogResult(int key, int sel) {
+@@ -851,7 +983,6 @@ bool NanoMenu::stDialogResult(int key, int sel) {
  // ---- row dispatch (from ps3XmbSelect on a PS3_ST_ROW) -----------------------------------------
  
  void NanoMenu::stSelectRow(const Ps3Item& it) {
@@ -10757,7 +10776,7 @@ index c35725069eb..31eb1068908 100644
      const Snapshot& s = mStShown;
      switch (it.a) {
          case STR_INFO: return;
-@@ -861,7 +973,7 @@ void NanoMenu::stSelectRow(const Ps3Item& it) {
+@@ -861,7 +992,7 @@ void NanoMenu::stSelectRow(const Ps3Item& it) {
              const bool on = !stEnabled();
              property_set(kStEnabledProp, on ? "1" : "0");
              ALOGI("syncthing: %s", on ? "enabled" : "disabled");
@@ -10766,7 +10785,7 @@ index c35725069eb..31eb1068908 100644
              stRefreshSoon(); stRefreshStackLevels(); mDisplayDirty = true;
              return;
          }
-@@ -873,11 +985,16 @@ void NanoMenu::stSelectRow(const Ps3Item& it) {
+@@ -873,11 +1004,16 @@ void NanoMenu::stSelectRow(const Ps3Item& it) {
          case STR_DEVICES: { Ps3Level lvl; buildStDevices(lvl); stPush(lvl); return; }
          case STR_PENDING: { Ps3Level lvl; buildStPending(lvl); stPush(lvl); return; }
          case STR_OPTIONS: { Ps3Level lvl; buildStOptions(lvl); stPush(lvl); return; }
@@ -10787,7 +10806,7 @@ index c35725069eb..31eb1068908 100644
              return;
          }
  
-@@ -896,20 +1013,23 @@ void NanoMenu::stSelectRow(const Ps3Item& it) {
+@@ -896,20 +1032,23 @@ void NanoMenu::stSelectRow(const Ps3Item& it) {
                  f.ignorePerms = true;
                  if (f.rescanIntervalS <= 0 || f.rescanIntervalS > 600) f.rescanIntervalS = 600;
              }
@@ -10818,7 +10837,7 @@ index c35725069eb..31eb1068908 100644
                  stRefreshStackLevels();
              });
              return;
-@@ -923,36 +1043,36 @@ void NanoMenu::stSelectRow(const Ps3Item& it) {
+@@ -923,36 +1062,36 @@ void NanoMenu::stSelectRow(const Ps3Item& it) {
                mPs3AnimItem = 0.0f; mPs3ItemAnimStart = -1.0f; }
              return;
          case STR_FOLDER_TYPE: {
@@ -10872,7 +10891,7 @@ index c35725069eb..31eb1068908 100644
          case STR_FOLDER_IGNORES:    stOpenIgnores(); return;
          case STR_FOLDER_REMOVE:
              stOpenConfirm(ST_DLG_REMOVE_FOLDER, stFmt("Remove {1}", mStFolderDraft.label.empty() ? mStFolderDraft.id : mStFolderDraft.label),
-@@ -963,22 +1083,24 @@ void NanoMenu::stSelectRow(const Ps3Item& it) {
+@@ -963,22 +1102,24 @@ void NanoMenu::stSelectRow(const Ps3Item& it) {
          case STR_DEVICE_ROW: stOpenDevice(it.payloadStr); return;
          case STR_DEVICE_ADD: stAddDevice("", "", ""); return;
          case STR_DEVICE_SAVE: {
@@ -10906,7 +10925,7 @@ index c35725069eb..31eb1068908 100644
              });
              return;
          }
-@@ -987,47 +1109,54 @@ void NanoMenu::stSelectRow(const Ps3Item& it) {
+@@ -987,47 +1128,54 @@ void NanoMenu::stSelectRow(const Ps3Item& it) {
              stOpenChooser(ST_DLG_COMPRESSION, "Compression", { kStCompressionLbl[0], kStCompressionLbl[1], kStCompressionLbl[2] }, cur);
              return;
          }
@@ -10982,7 +11001,7 @@ index c35725069eb..31eb1068908 100644
          case STR_OPT_RECV: case STR_OPT_SEND: case STR_OPT_CONCURRENCY: case STR_OPT_MINFREE: {
              const int which = it.a;
              const char* prompt = which == STR_OPT_RECV ? "Download limit in KiB/s (0 = unlimited)" : which == STR_OPT_SEND ? "Upload limit in KiB/s (0 = unlimited)"
-@@ -1035,22 +1164,31 @@ void NanoMenu::stSelectRow(const Ps3Item& it) {
+@@ -1035,22 +1183,31 @@ void NanoMenu::stSelectRow(const Ps3Item& it) {
              int cur = which == STR_OPT_RECV ? s.options.maxRecvKbps : which == STR_OPT_SEND ? s.options.maxSendKbps
                      : which == STR_OPT_CONCURRENCY ? s.options.maxFolderConcurrency : s.options.minHomeDiskFreePct;
              stOpenText(prompt, std::to_string(cur), [this, which](const std::string& v) {
@@ -14396,7 +14415,7 @@ index 0fa4e98c671..458b46b81eb 100644
  
  }  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp
-index a0824b29e6e..d1c610df4f5 100644
+index a0824b29e6e..946f90ad9ca 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp
 @@ -27,6 +27,7 @@
@@ -16390,8 +16409,8 @@ index a0824b29e6e..d1c610df4f5 100644
 -                    for (const auto& a : falias) if (a == kv.first) { m = true; break; }
 -                    if (m) { ci = kv.second; break; }
 -                }
-+                // The ES-DE name or the catalog's, through the folder's alias group.
-+                const int pi = nanosys::platformForFolder(name, ids);
++                // The ES-DE name or the catalog's, through the folder's alias group, or a short one ("PS").
++                const int pi = nanosys::autoAddPlatform(name, ids);
 +                const int ci = pi < 0 ? -1 : catIds[pi].second;
                  if (ci < 0) continue;   // not a recognised system folder (media / gamelists / etc.)
 -                if (!autoAddFolderHasRom(full, kBulkAddGenericExts)) continue;   // empty -> skip
@@ -16467,10 +16486,22 @@ index a0824b29e6e..d1c610df4f5 100644
      for (const auto& c : cands) {
          if (c.catIdx < 0 || c.catIdx >= (int)mEmuCatalog.size()) continue;
          const std::string full = c.folder;
-@@ -1090,55 +2104,110 @@ void NanoMenu::gsAutoAddTick() {
+@@ -1089,56 +2103,121 @@ void NanoMenu::gsAutoAddTick() {
+         nameLower = autoAddLower(nameLower);
          std::string platformId = mEmuCatalog[c.catIdx].platformId;
          std::string platformIdLower = autoAddLower(platformId);
-         int ex = findExisting(nameLower, platformIdLower);
+-        int ex = findExisting(nameLower, platformIdLower);
++        // A folder no alias group has (nanosys::autoAddPlatform) may have a system the player made for it.
++        int ex = -1;
++        if (nanosys::platformForFolder(nameLower, {platformIdLower}) < 0) {
++            std::vector<nanosys::SysCore> cur;
++            for (const auto& s : mXmbSystems) {
++                cur.push_back(systemCore(s));
++                for (auto& f : cur.back().folders) f = nanobios::rawView(f);
++            }
++            ex = nanosys::systemOfFolder(cur, nanobios::rawView(full));
++        }
++        if (ex < 0) ex = findExisting(nameLower, platformIdLower);
 +        if (ex >= 0 && scummvmListed(mXmbSystems[ex].romDir, mXmbSystems[ex].launchPkg)) continue;   // its games are ScummVM's list
  
          if (ex >= 0) {
@@ -16599,7 +16630,7 @@ index a0824b29e6e..d1c610df4f5 100644
  }
  
  // Build the ordered, de-duplicated list of directories to scan for a system's
-@@ -1147,7 +2216,9 @@ void NanoMenu::gsAutoAddTick() {
+@@ -1147,7 +2226,9 @@ void NanoMenu::gsAutoAddTick() {
  // empty scanSources behave as before), expanded across the system's ES-DE /
  // libretro folder-name aliases minus any the user removed (disabledDefaultFolders).
  // A persist.gammaos.nano.xmb.<id>.path override is always prepended at the front.
@@ -16610,7 +16641,7 @@ index a0824b29e6e..d1c610df4f5 100644
      std::vector<std::string> scanPaths;
  
      // 0. User-chosen scan sources (highest priority). safuri sources scan via
-@@ -1158,6 +2229,14 @@ std::vector<std::string> NanoMenu::buildScanCandidates(const XmbSystem& sys) {
+@@ -1158,6 +2239,14 @@ std::vector<std::string> NanoMenu::buildScanCandidates(const XmbSystem& sys) {
          else if (src.type == 1 && !src.rawHint.empty())
              scanPaths.push_back(src.rawHint);
      }
@@ -16625,7 +16656,7 @@ index a0824b29e6e..d1c610df4f5 100644
  
      const std::string romDir = sys.romDir;
      // Default folder aliases to scan. scanSources are authoritative when set (documented contract):
-@@ -1200,7 +2279,7 @@ std::vector<std::string> NanoMenu::buildScanCandidates(const XmbSystem& sys) {
+@@ -1200,7 +2289,7 @@ std::vector<std::string> NanoMenu::buildScanCandidates(const XmbSystem& sys) {
              if (!directDir.empty()) scanPaths.push_back(directDir);
          }
      };
@@ -16634,7 +16665,7 @@ index a0824b29e6e..d1c610df4f5 100644
          // A share is bind-mounted into /storage as well as /mnt/shares, so without this it gets
          // scanned twice for the same ROMs. Over a network that is slow rather than merely
          // redundant, and it produces duplicate entries; the share pass covers it once.
-@@ -1230,11 +2309,8 @@ std::vector<std::string> NanoMenu::buildScanCandidates(const XmbSystem& sys) {
+@@ -1230,11 +2319,8 @@ std::vector<std::string> NanoMenu::buildScanCandidates(const XmbSystem& sys) {
      }
  
      // 3. Prop-overridden custom path (highest priority): prepend at front.
@@ -16648,7 +16679,7 @@ index a0824b29e6e..d1c610df4f5 100644
  
      // Deduplicate candidate paths (preserve order; exact string match).
      {
-@@ -1268,6 +2344,21 @@ static std::string findCaseInsensitive(const std::string& parent, const std::str
+@@ -1268,6 +2354,21 @@ static std::string findCaseInsensitive(const std::string& parent, const std::str
      return "";
  }
  
@@ -16670,7 +16701,7 @@ index a0824b29e6e..d1c610df4f5 100644
  // Lowercase a string in place (ASCII only) -- the scanners already do this inline
  // per site; the recursive helpers below reuse this single copy.
  static std::string romLower(const std::string& in) {
-@@ -1388,10 +2479,11 @@ static void scanSystemDir(const std::string& dir, int depth, int maxDepth,
+@@ -1388,10 +2489,11 @@ static void scanSystemDir(const std::string& dir, int depth, int maxDepth,
          std::string nameLower = name;
          for (size_t i = 0; i < nameLower.size(); i++)
              if (nameLower[i] >= 'A' && nameLower[i] <= 'Z') nameLower[i] += 32;
@@ -16684,7 +16715,7 @@ index a0824b29e6e..d1c610df4f5 100644
  
          outRoms.push_back(child);
          if (isM3u) outM3u.push_back(child);
-@@ -1409,31 +2501,14 @@ static void scanSystemDir(const std::string& dir, int depth, int maxDepth,
+@@ -1409,31 +2511,14 @@ static void scanSystemDir(const std::string& dir, int depth, int maxDepth,
          scanSystemDir(s, depth + 1, maxDepth, exts, seenNames, outRoms, outM3u, cnt);
  }
  
@@ -16722,7 +16753,7 @@ index a0824b29e6e..d1c610df4f5 100644
  }
  
  // Fold multi-disc entries under their .m3u playlist. For every scanned .m3u, parse
-@@ -1493,328 +2568,84 @@ static int romScanMaxDepth() {
+@@ -1493,328 +2578,84 @@ static int romScanMaxDepth() {
      bool on = (buf[0] == '1' || strcasecmp(buf, "true") == 0);
      return on ? kRomScanMaxDepth : 0;
  }
@@ -17115,7 +17146,7 @@ index a0824b29e6e..d1c610df4f5 100644
  }
  
  // Re-scan the whole ROM library after a scan-behaviour toggle (Scan ROM
-@@ -1824,10 +2655,7 @@ void NanoMenu::forceRescanAllSystems() {
+@@ -1824,10 +2665,7 @@ void NanoMenu::forceRescanAllSystems() {
  // the scanned flags so the fresh bg scan re-derives the library with the new
  // settings and republishes it to the render thread.
  void NanoMenu::romRescanFromSettings() {
@@ -17127,7 +17158,7 @@ index a0824b29e6e..d1c610df4f5 100644
      mXmbRomScanDone = false;
      forceRescanAllSystems();
  }
-@@ -1835,17 +2663,21 @@ void NanoMenu::romRescanFromSettings() {
+@@ -1835,17 +2673,21 @@ void NanoMenu::romRescanFromSettings() {
  // Background thread: scans all systems and stores results for the render
  // thread to pick up. Never touches sys.roms/displayNames directly -- only
  // writes to mBgScanResults behind a mutex.
@@ -17152,7 +17183,7 @@ index a0824b29e6e..d1c610df4f5 100644
  
          // Build extension set
          std::set<std::string> exts;
-@@ -1874,7 +2706,9 @@ void NanoMenu::bgScanThreadFunc() {
+@@ -1874,7 +2716,9 @@ void NanoMenu::bgScanThreadFunc() {
  
          for (const auto& cp : scanPaths) {
              int cnt = 0;
@@ -17163,7 +17194,7 @@ index a0824b29e6e..d1c610df4f5 100644
              if (cnt > 0) {
                  res.activePaths.push_back(cp);
                  res.valid = true;
-@@ -1921,30 +2755,17 @@ void NanoMenu::loadXmbRecent() {
+@@ -1921,30 +2765,17 @@ void NanoMenu::loadXmbRecent() {
      if (rd <= 0) return;
      content.resize(rd);
  
@@ -17203,7 +17234,7 @@ index a0824b29e6e..d1c610df4f5 100644
          mXmbRecent.push_back(std::move(e));
      }
      if (dropHiddenRecents()) saveXmbRecent();   // a game hidden by the other nano process
-@@ -1952,23 +2773,33 @@ void NanoMenu::loadXmbRecent() {
+@@ -1952,23 +2783,33 @@ void NanoMenu::loadXmbRecent() {
      ALOGD("NanoMenu: loaded %zu recent XMB entries", mXmbRecent.size());
  }
  
@@ -17227,14 +17258,14 @@ index a0824b29e6e..d1c610df4f5 100644
 -            + e.launchIntent + "\n" + e.displayName + "\n" + e.systemName + "\n"
 -            + e.romDir + "\n\n";
 -        write(fd, block.c_str(), block.size());
+-    }
 +    fchmod(fd, 0644);
 +    const bool ok = write(fd, data.data(), data.size()) == (ssize_t)data.size();
-+    close(fd);
+     close(fd);
 +    if (!ok || rename(tmp.c_str(), kXmbRecentFile) != 0) {
 +        ALOGW("NanoMenu: cannot write %s (errno %d)", kXmbRecentFile, errno);
 +        unlink(tmp.c_str());
-     }
--    close(fd);
++    }
  }
  
  // ---- User Collections (cross-system game groups) --------------------------------------------
@@ -17245,7 +17276,7 @@ index a0824b29e6e..d1c610df4f5 100644
      mXmbCollections.clear();
      FILE* f = fopen(kCollectionsFile, "r");
      if (!f) return;
-@@ -1990,21 +2821,23 @@ void NanoMenu::loadCollections() {
+@@ -1990,21 +2831,23 @@ void NanoMenu::loadCollections() {
  }
  
  void NanoMenu::saveCollections() {
@@ -17277,7 +17308,7 @@ index a0824b29e6e..d1c610df4f5 100644
      for (size_t s = 0; s < mXmbSystems.size(); s++) {
          const XmbSystem& sys = mXmbSystems[s];
          for (size_t r = 0; r < sys.roms.size(); r++) {
-@@ -2013,17 +2846,27 @@ bool NanoMenu::collectionResolveRom(const std::string& romPath, int* sysIdx, int
+@@ -2013,17 +2856,27 @@ bool NanoMenu::collectionResolveRom(const std::string& romPath, int* sysIdx, int
                  if (romIdx) *romIdx = (int)r;
                  return true;
              }
@@ -17308,7 +17339,7 @@ index a0824b29e6e..d1c610df4f5 100644
          Ps3Item it;
          it.label = mXmbCollections[i].name;
          it.kind = PS3_COLLECTION; it.a = (int)i;
-@@ -2043,9 +2886,11 @@ void NanoMenu::buildCollectionSubmenu(int colIdx, Ps3Level& out) {
+@@ -2043,9 +2896,11 @@ void NanoMenu::buildCollectionSubmenu(int colIdx, Ps3Level& out) {
      if (colIdx < 0 || colIdx >= (int)mXmbCollections.size()) return;
      const XmbCollection& c = mXmbCollections[colIdx];
      out.title = c.name;
@@ -17323,7 +17354,7 @@ index a0824b29e6e..d1c610df4f5 100644
          const XmbSystem& sys = mXmbSystems[s];
          Ps3Item it;
          it.label = (r >= 0 && r < (int)sys.displayNames.size()) ? sys.displayNames[r] : romPath;
-@@ -2065,7 +2910,9 @@ void NanoMenu::buildCollectionSubmenu(int colIdx, Ps3Level& out) {
+@@ -2065,7 +2920,9 @@ void NanoMenu::buildCollectionSubmenu(int colIdx, Ps3Level& out) {
  int NanoMenu::collectionCreate(const std::string& name) {
      if (name.empty()) return -1;
      for (size_t i = 0; i < mXmbCollections.size(); i++)
@@ -17334,7 +17365,7 @@ index a0824b29e6e..d1c610df4f5 100644
      XmbCollection c; c.name = name;
      mXmbCollections.push_back(c);
      saveCollections();
-@@ -2075,7 +2922,8 @@ int NanoMenu::collectionCreate(const std::string& name) {
+@@ -2075,7 +2932,8 @@ int NanoMenu::collectionCreate(const std::string& name) {
  void NanoMenu::collectionAddRom(int colIdx, const std::string& romPath) {
      if (colIdx < 0 || colIdx >= (int)mXmbCollections.size() || romPath.empty()) return;
      auto& roms = mXmbCollections[colIdx].roms;
@@ -17344,7 +17375,7 @@ index a0824b29e6e..d1c610df4f5 100644
      roms.push_back(romPath);
      saveCollections();
  }
-@@ -2083,50 +2931,98 @@ void NanoMenu::collectionAddRom(int colIdx, const std::string& romPath) {
+@@ -2083,50 +2941,98 @@ void NanoMenu::collectionAddRom(int colIdx, const std::string& romPath) {
  void NanoMenu::collectionRemoveRom(int colIdx, const std::string& romPath) {
      if (colIdx < 0 || colIdx >= (int)mXmbCollections.size()) return;
      auto& roms = mXmbCollections[colIdx].roms;
@@ -17462,7 +17493,7 @@ index a0824b29e6e..d1c610df4f5 100644
      saveFavorites();
  }
  
-@@ -2135,9 +3031,11 @@ void NanoMenu::toggleFavorite(const std::string& romPath) {
+@@ -2135,9 +3041,11 @@ void NanoMenu::toggleFavorite(const std::string& romPath) {
  // collection's game list. Games whose system is gone/disabled are skipped.
  void NanoMenu::buildFavoritesSubmenu(Ps3Level& out) {
      out.items.clear(); out.sel = 0; out.title = "Favorites";
@@ -17477,7 +17508,7 @@ index a0824b29e6e..d1c610df4f5 100644
          const XmbSystem& sys = mXmbSystems[s];
          Ps3Item it;
          it.label = (r >= 0 && r < (int)sys.displayNames.size()) ? sys.displayNames[r] : romPath;
-@@ -2160,27 +3058,55 @@ static const char* kHiddenGamesFile = "/data/system/nano_hidden_games.txt";
+@@ -2160,27 +3068,55 @@ static const char* kHiddenGamesFile = "/data/system/nano_hidden_games.txt";
  // One key per game whichever mount path it was reached through: the primary storage is seen as
  // /data/media/0, /storage/emulated/0 and /sdcard, and a card as /mnt/media_rw/X or /storage/X
  // (Recently Played stores the app-visible form, the scan the raw one).
@@ -17541,7 +17572,7 @@ index a0824b29e6e..d1c610df4f5 100644
          char line[4096];
          while (fgets(line, sizeof(line), f)) {
              size_t n = strlen(line);
-@@ -2196,6 +3122,10 @@ bool NanoMenu::loadHiddenGames() {
+@@ -2196,6 +3132,10 @@ bool NanoMenu::loadHiddenGames() {
  }
  
  void NanoMenu::saveHiddenGames() {
@@ -17552,7 +17583,7 @@ index a0824b29e6e..d1c610df4f5 100644
      // Written beside the real file and renamed over it, so a power cut mid-write can never leave
      // a truncated list that brings every hidden game back (or a half path that hides nothing).
      const std::string tmp = std::string(kHiddenGamesFile) + ".tmp";
-@@ -2232,22 +3162,15 @@ void NanoMenu::refreshListsAfterHide() {
+@@ -2232,22 +3172,15 @@ void NanoMenu::refreshListsAfterHide() {
      for (size_t s = 0; s < mXmbSystems.size(); s++) {
          XmbSystem& sys = mXmbSystems[s];
          const size_t before = sys.roms.size();
@@ -17582,7 +17613,7 @@ index a0824b29e6e..d1c610df4f5 100644
      mPs3CatsStale = true;   // per-system game counts, and a system whose last game was hidden
      mDisplayDirty = true;
  }
-@@ -2260,6 +3183,253 @@ void NanoMenu::hideGame(const std::string& romPath) {
+@@ -2260,6 +3193,253 @@ void NanoMenu::hideGame(const std::string& romPath) {
      refreshListsAfterHide();
  }
  
@@ -17836,7 +17867,7 @@ index a0824b29e6e..d1c610df4f5 100644
  void NanoMenu::unhideGame(const std::string& key) {
      if (!mHiddenGames.erase(key)) return;
      saveHiddenGames();
-@@ -2297,7 +3467,8 @@ void NanoMenu::buildHiddenGamesSubmenu(Ps3Level& out) {
+@@ -2297,7 +3477,8 @@ void NanoMenu::buildHiddenGamesSubmenu(Ps3Level& out) {
              }
              if (!mine) continue;
              it.value = sys.shortname;
@@ -17846,7 +17877,7 @@ index a0824b29e6e..d1c610df4f5 100644
              GLuint tex = 0, nmap = 0; resolveSystemIcon(sys.iconRef, &tex, &nmap);
              if (tex) { it.iconTex = tex; it.nmapTex = nmap; it.iconR = sys.iconR; it.iconG = sys.iconG; it.iconB = sys.iconB; }
              break;
-@@ -2382,54 +3553,42 @@ void NanoMenu::recentRemoveAt(int idx) {
+@@ -2382,54 +3563,42 @@ void NanoMenu::recentRemoveAt(int idx) {
  }
  
  // Tell the user why nothing launched. Kept in one place so every launch path says the same thing.
@@ -17929,7 +17960,7 @@ index a0824b29e6e..d1c610df4f5 100644
  }
  
  // Tell the user a game's emulator/core is not on the device, instead of launching into a black
-@@ -2437,18 +3596,29 @@ bool NanoMenu::packageInstalled(const std::string& pkg) {
+@@ -2437,18 +3606,29 @@ bool NanoMenu::packageInstalled(const std::string& pkg) {
  void NanoMenu::showEmuMissingMsg(const std::string& displayName, bool standalone) {
      ALOGW("NanoMenu: refusing to launch, emulator missing (%s, standalone=%d)",
            displayName.c_str(), standalone ? 1 : 0);
@@ -17965,7 +17996,7 @@ index a0824b29e6e..d1c610df4f5 100644
          else it = mXmbRecent.erase(it);
      }
      if (mXmbRecent.size() != before) {
-@@ -2472,13 +3642,13 @@ void NanoMenu::gamesRefresh() {
+@@ -2472,13 +3652,13 @@ void NanoMenu::gamesRefresh() {
      // "had to refresh twice" report). The running scan's results then prune without the guard.
      mRecentPrunePending = true;
      if (mBgScanThreadRunning) {
@@ -17981,7 +18012,7 @@ index a0824b29e6e..d1c610df4f5 100644
      mDisplayDirty = true;
  }
  
-@@ -2486,28 +3656,12 @@ void NanoMenu::addXmbRecent(int sysIdx, int gameIdx) {
+@@ -2486,28 +3666,12 @@ void NanoMenu::addXmbRecent(int sysIdx, int gameIdx) {
      if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return;
      const auto& sys = mXmbSystems[sysIdx];
      if (gameIdx < 0 || gameIdx >= (int)sys.roms.size()) return;
@@ -18013,10 +18044,41 @@ index a0824b29e6e..d1c610df4f5 100644
              mXmbRecent.erase(it);
              break;
          }
-@@ -2521,16 +3675,48 @@ void NanoMenu::addXmbRecent(int sysIdx, int gameIdx) {
+@@ -2521,16 +3685,79 @@ void NanoMenu::addXmbRecent(int sysIdx, int gameIdx) {
      saveXmbRecent();
  }
  
++// An entry records the emulator its game was played with; the system's may have been changed since, and
++// the game's own (Game Options > Emulator) chosen. Every start from Recently Played asks here, so the
++// list itself needs no rewriting when a system changes.
++bool NanoMenu::recentTakeEmulator(XmbRecentEntry& re) {
++    if (re.romPath.empty()) return false;   // an app: it is what starts
++    const auto launchOf = [](const XmbSystem& s) {
++        nanosys::SeededLaunch l;
++        l.coreSo = s.coreSo; l.launchPkg = s.launchPkg; l.launchIntent = s.launchIntent;
++        return l;
++    };
++    nanosys::SeededLaunch recorded, system, own;
++    recorded.coreSo = re.coreSo; recorded.launchPkg = re.launchPkg; recorded.launchIntent = re.launchIntent;
++    const int si = recentSystemIndex(re);
++    bool haveSystem = false;
++    if (si >= 0) {
++        const XmbSystem& s = mXmbSystems[si];
++        // The ScummVM app plays the files of its own game list (scummvmListed) and the core the card's:
++        // an entry of the one kind cannot start with the other.
++        haveSystem = !s.noEmuHere && scummvmListed(s.romDir, s.launchPkg) == nanoscummvm::isMirrorPath(re.romPath);
++        system = launchOf(s);
++    }
++    XmbSystem g;
++    const bool gameEmu = applyGameEmulator(re.romPath, g);
++    if (gameEmu) own = launchOf(g);
++    const nanosys::SeededLaunch& l =
++        nanosys::recentLaunch(recorded, haveSystem ? &system : nullptr, gameEmu ? &own : nullptr);
++    re.coreSo = l.coreSo; re.launchPkg = l.launchPkg; re.launchIntent = l.launchIntent;
++    re.standalone = !re.launchPkg.empty();
++    return gameEmu;
++}
++
 +// A system's game as Recently Played records it.
 +NanoMenu::XmbRecentEntry NanoMenu::recentEntryFor(int sysIdx, int gameIdx) {
 +    const auto& sys = mXmbSystems[sysIdx];
@@ -18064,7 +18126,7 @@ index a0824b29e6e..d1c610df4f5 100644
          return;
      }
      if (mMenuState == MENU_WIFI || mMenuState == MENU_BT) return;
-@@ -2542,6 +3728,7 @@ void NanoMenu::handleLeft() {
+@@ -2542,6 +3769,7 @@ void NanoMenu::handleLeft() {
          // the root, else the category/submenu cards). A modal (chooser/dialog) keeps XMB nav.
          // A settings LIST level: LEFT walks up to the parent (a vertical list has no horizontal move).
          if (mNdsTheme && mPs3Xmb && !ndsInModal()) { if (ndsCurLevelIsList()) ndsNavBack(); else ndsNavHoriz(-1); }
@@ -18072,7 +18134,7 @@ index a0824b29e6e..d1c610df4f5 100644
          else if (mMinimaTheme && mPs3Xmb && !ndsInModal()) ndsNavHoriz(-6);   // Minima: LEFT jumps up a page (clamped)
          else if (mEsdeTheme && (mEsdeMenuActive || mEsdeMenuClosing)) esdeMenuCycle(-1);  // ES-DE menu: cycle value / row
          else if (mEsdeTheme && mPs3Xmb && !ndsInModal() && mPs3Stack.empty()) esdeNav(-1, 0);       // ES-DE: previous system
-@@ -2564,11 +3751,21 @@ void NanoMenu::handleLeft() {
+@@ -2564,11 +3792,21 @@ void NanoMenu::handleLeft() {
  }
  
  void NanoMenu::handleRight() {
@@ -18096,7 +18158,7 @@ index a0824b29e6e..d1c610df4f5 100644
          return;
      }
      if (mMenuState == MENU_WIFI || mMenuState == MENU_BT) return;
-@@ -2581,6 +3778,7 @@ void NanoMenu::handleRight() {
+@@ -2581,6 +3819,7 @@ void NanoMenu::handleRight() {
          // (the ">" chevron rows); on a leaf (toggle / action) RIGHT does NOTHING, so a
          // drifting stick / temperamental d-pad diagonal cannot confirm it (confirm is X/A).
          if (mNdsTheme && mPs3Xmb && !ndsInModal()) { if (ndsCurLevelIsList()) { if (ps3FocusOpensSubmenu()) ndsNavSelect(false); } else ndsNavHoriz(+1); }
@@ -18104,7 +18166,7 @@ index a0824b29e6e..d1c610df4f5 100644
          else if (mMinimaTheme && mPs3Xmb && !ndsInModal()) ndsNavHoriz(+6);   // Minima: RIGHT jumps down a page (clamped)
          else if (mEsdeTheme && (mEsdeMenuActive || mEsdeMenuClosing)) esdeMenuCycle(+1);  // ES-DE menu: cycle value / row
          else if (mEsdeTheme && mPs3Xmb && !ndsInModal() && mPs3Stack.empty()) esdeNav(+1, 0);       // ES-DE: next system
-@@ -2602,6 +3800,546 @@ void NanoMenu::handleRight() {
+@@ -2602,6 +3841,546 @@ void NanoMenu::handleRight() {
      }
  }
  
@@ -18651,7 +18713,7 @@ index a0824b29e6e..d1c610df4f5 100644
  void NanoMenu::launchXmbGame() {
      // Overlay: the home exit-to-launch handshake (set launch_* props + exit so the framework starts
      // the app) does not apply to the resident overlay - running it would make the overlay
-@@ -2613,6 +4351,7 @@ void NanoMenu::launchXmbGame() {
+@@ -2613,6 +4392,7 @@ void NanoMenu::launchXmbGame() {
      // first was a dead no-op: once an app is behind it the home runs as the resident overlay, so
      // launching from the overlay or after returning to the theme did nothing.
      if (mOverlayMode) { overlayLaunchGame(); return; }
@@ -18659,22 +18721,16 @@ index a0824b29e6e..d1c610df4f5 100644
      int sysIdx, gameIdx;
  
      // GammaOS Nano: gate the entire XMB launch path until the system
-@@ -2635,6 +4374,14 @@ void NanoMenu::launchXmbGame() {
+@@ -2635,6 +4415,8 @@ void NanoMenu::launchXmbGame() {
          if (mXmbGameIndex < 0 || mXmbGameIndex >= (int)mXmbRecent.size()) return;
          // Take a copy -- the vector reorder below invalidates references.
          XmbRecentEntry re = mXmbRecent[mXmbGameIndex];
-+        // The game's own emulator (Game Options > Emulator), which may have changed since it was played.
-+        bool gameEmu = false;
-+        { XmbSystem g;
-+          if (applyGameEmulator(re.romPath, g)) {
-+              re.coreSo = g.coreSo; re.launchPkg = g.launchPkg; re.launchIntent = g.launchIntent;
-+              re.standalone = g.isStandalone();
-+              gameEmu = true;
-+          } }
++        // The game's own emulator or its system's, which may have changed since it was played.
++        bool gameEmu = recentTakeEmulator(re);
  
          // A recent entry outlives the file it points at (game deleted, card removed). Refuse the
          // launch and drop the dead row rather than starting an emulator that cannot open it.
-@@ -2646,56 +4393,100 @@ void NanoMenu::launchXmbGame() {
+@@ -2646,56 +4428,100 @@ void NanoMenu::launchXmbGame() {
              return;
          }
  
@@ -18804,7 +18860,7 @@ index a0824b29e6e..d1c610df4f5 100644
                  if (mQuickResumeEnabled) {
                      setQrRomPath(re.romPath);
                      android::base::SetProperty(
-@@ -2746,20 +4537,26 @@ void NanoMenu::launchXmbGame() {
+@@ -2746,20 +4572,26 @@ void NanoMenu::launchXmbGame() {
              }
          } else {
              std::string corePath = "/data/data/com.retroarch.aarch64/cores/" + re.coreSo;
@@ -18838,7 +18894,7 @@ index a0824b29e6e..d1c610df4f5 100644
                  size_t dotPos = gameName.rfind('.');
                  if (dotPos != std::string::npos) gameName.erase(dotPos);
                  android::base::SetProperty(
-@@ -2776,10 +4573,10 @@ void NanoMenu::launchXmbGame() {
+@@ -2776,10 +4608,10 @@ void NanoMenu::launchXmbGame() {
          mSearchActive = false; mOskActive = false;
          property_set("sys.gammaos.nano.xmb_return_sys", "-1");
          property_set("sys.gammaos.nano.xmb_return_game", "0");
@@ -18851,7 +18907,7 @@ index a0824b29e6e..d1c610df4f5 100644
          struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
          int64_t fenceNs = (int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec;
          char buf[32]; snprintf(buf, sizeof(buf), "%" PRId64, fenceNs);
-@@ -2789,9 +4586,10 @@ void NanoMenu::launchXmbGame() {
+@@ -2789,9 +4621,10 @@ void NanoMenu::launchXmbGame() {
      }
  
      if (mSearchActive) {
@@ -18864,7 +18920,7 @@ index a0824b29e6e..d1c610df4f5 100644
          sysIdx = mSearchResults[mSearchSelectedIndex].sysIdx;
          gameIdx = mSearchResults[mSearchSelectedIndex].gameIdx;
      } else {
-@@ -2800,16 +4598,30 @@ void NanoMenu::launchXmbGame() {
+@@ -2800,16 +4633,30 @@ void NanoMenu::launchXmbGame() {
      }
  
      if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return;
@@ -18903,7 +18959,7 @@ index a0824b29e6e..d1c610df4f5 100644
      // The library can be out of date (game deleted, or its card is not mounted). Check before
      // handing the path to an emulator, which would otherwise start and die on the missing file.
      if (!romLaunchExists(romPath)) {
-@@ -2822,71 +4634,60 @@ void NanoMenu::launchXmbGame() {
+@@ -2822,71 +4669,60 @@ void NanoMenu::launchXmbGame() {
      // fetched, or an uninstalled standalone app). Warn instead of launching into a black screen.
      if (sys.isStandalone()) {
          if (!packageInstalled(sys.launchPkg)) { showEmuMissingMsg(sys.name, true); return; }
@@ -19015,7 +19071,7 @@ index a0824b29e6e..d1c610df4f5 100644
              if (mQuickResumeEnabled) {
                  setQrRomPath(romPath);
                  android::base::SetProperty(
-@@ -2927,6 +4728,7 @@ void NanoMenu::launchXmbGame() {
+@@ -2927,6 +4763,7 @@ void NanoMenu::launchXmbGame() {
                  // Record in Recently Played, same as the normal launch tail (this
                  // intercept returns before that call), so drastic-nano games show
                  // up in the Recently Played row.
@@ -19023,7 +19079,7 @@ index a0824b29e6e..d1c610df4f5 100644
                  addXmbRecent(sysIdx, gameIdx);
                  mDrasticNanoPending = true;
                  mSearchActive = false;
-@@ -2943,22 +4745,28 @@ void NanoMenu::launchXmbGame() {
+@@ -2943,22 +4780,28 @@ void NanoMenu::launchXmbGame() {
      } else {
          // RetroArch core
          std::string corePath = "/data/data/com.retroarch.aarch64/cores/" + sys.coreSo;
@@ -19060,7 +19116,7 @@ index a0824b29e6e..d1c610df4f5 100644
              size_t dotPos = gameName.rfind('.');
              if (dotPos != std::string::npos) gameName.erase(dotPos);
              android::base::SetProperty(
-@@ -2972,20 +4780,18 @@ void NanoMenu::launchXmbGame() {
+@@ -2972,20 +4815,18 @@ void NanoMenu::launchXmbGame() {
      }
  
      // Record in recently played
@@ -19087,7 +19143,7 @@ index a0824b29e6e..d1c610df4f5 100644
              property_set("sys.gammaos.nano.xmb_return_sys", buf);
              snprintf(buf, sizeof(buf), "%d", gameIdx);
              property_set("sys.gammaos.nano.xmb_return_game", buf);
-@@ -2995,10 +4801,10 @@ void NanoMenu::launchXmbGame() {
+@@ -2995,10 +4836,10 @@ void NanoMenu::launchXmbGame() {
          }
      }
  
@@ -19100,7 +19156,7 @@ index a0824b29e6e..d1c610df4f5 100644
  
      struct timespec ts;
      clock_gettime(CLOCK_MONOTONIC, &ts);
-@@ -3010,29 +4816,6 @@ void NanoMenu::launchXmbGame() {
+@@ -3010,29 +4851,6 @@ void NanoMenu::launchXmbGame() {
      mWaitForRelease = true;
  }
  
@@ -19130,7 +19186,7 @@ index a0824b29e6e..d1c610df4f5 100644
  // ---------------------------------------------------------------------------
  // XMB Rendering
  // ---------------------------------------------------------------------------
-@@ -3110,8 +4893,8 @@ void NanoMenu::renderXmb() {
+@@ -3110,8 +4928,8 @@ void NanoMenu::renderXmb() {
          float cb = isSel ? iconB : dimIconB;
          drawIcon(iconId, ix, iy, sz, cr, cg, cb, alpha);
          if (isSel) {
@@ -19141,7 +19197,7 @@ index a0824b29e6e..d1c610df4f5 100644
                               : (idx >= 0 && idx < numSys) ? mXmbSystems[idx].name.c_str()
                               : "";
              float nameY = iy + sz + 6.0f * sf;
-@@ -3244,10 +5027,10 @@ void NanoMenu::renderXmb() {
+@@ -3244,10 +5062,10 @@ void NanoMenu::renderXmb() {
          }
          glDisable(GL_SCISSOR_TEST);
      } else if (!mSearchActive) {
@@ -19154,7 +19210,7 @@ index a0824b29e6e..d1c610df4f5 100644
          float msgW = measureText(msg, textScale);
          drawText(msg, (mWidth - msgW) / 2.0f, iconBarY + 40.0f * sf,
                   textScale, 0.5f, 0.5f, 0.5f, 0.7f);
-@@ -3257,16 +5040,16 @@ void NanoMenu::renderXmb() {
+@@ -3257,16 +5075,16 @@ void NanoMenu::renderXmb() {
      float footH = FONT_CHAR_H * footScale;
      float footY = mHeight - footH - 8.0f * sf;
      const char* footer = mSearchActive
@@ -48468,7 +48524,7 @@ index 00000000000..3f3ed3325a9
 +
 +}  // namespace nanostorage
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSyncthing.cpp b/frameworks/base/cmds/gammaos-nano/NanoSyncthing.cpp
-index e3a9c639583..12f87c793fd 100644
+index e3a9c639583..361859f0e61 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoSyncthing.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSyncthing.cpp
 @@ -28,28 +28,39 @@
@@ -48589,8 +48645,15 @@ index e3a9c639583..12f87c793fd 100644
          op.urAccepted            = o->getInt("urAccepted") > 0;
          if (const njson::Value* m = o->find("minHomeDiskFree"); m && m->isObject()) op.minHomeDiskFreePct = m->getInt("value", 1);
      }
-@@ -287,8 +295,9 @@ bool Client::fetchSnapshot(Snapshot& out, int timeoutMs) {
+@@ -285,10 +293,16 @@ bool Client::fetchSnapshot(Snapshot& out, int timeoutMs) {
+         s.gui.address = g->getString("address"); s.gui.user = g->getString("user");
+         s.gui.passwordSet = !g->getString("password").empty(); s.gui.useTLS = g->getBool("useTLS");
      }
++    if (const njson::Value* d = cfg.find("defaults"); d && d->isObject())
++        if (const njson::Value* f = d->find("folder"); f && f->isObject()) {
++            s.defaultsRead = true;
++            s.newFolderPath = f->getString("path");
++        }
  
      for (const FolderCfg& f : s.folders) {
 +        if (stopped()) return false;
@@ -48600,7 +48663,7 @@ index e3a9c639583..12f87c793fd 100644
          FolderStatus& x = s.folderStatus[f.id];
          x.state = fst.getString("state"); x.error = fst.getString("error");
          x.stateChanged = fst.getString("stateChanged");
-@@ -298,6 +307,7 @@ bool Client::fetchSnapshot(Snapshot& out, int timeoutMs) {
+@@ -298,6 +312,7 @@ bool Client::fetchSnapshot(Snapshot& out, int timeoutMs) {
          x.pullErrors = fst.getInt("pullErrors");
      }
  
@@ -48608,7 +48671,7 @@ index e3a9c639583..12f87c793fd 100644
      njson::Value conns; std::string e3;
      if (getJson("/rest/system/connections", conns, e3, timeoutMs))
          if (const njson::Value* c = conns.find("connections"); c && c->isObject())
-@@ -312,11 +322,13 @@ bool Client::fetchSnapshot(Snapshot& out, int timeoutMs) {
+@@ -312,11 +327,13 @@ bool Client::fetchSnapshot(Snapshot& out, int timeoutMs) {
      if (getJson("/rest/stats/device", stats, e4, timeoutMs) && stats.isObject())
          for (const auto& kv : stats.obj) s.connections[kv.first].lastSeen = kv.second.getString("lastSeen");
      for (const DeviceCfg& d : s.devices) {
@@ -48624,7 +48687,7 @@ index e3a9c639583..12f87c793fd 100644
      njson::Value pd; std::string e5;
      if (getJson("/rest/cluster/pending/devices", pd, e5, timeoutMs) && pd.isObject())
          for (const auto& kv : pd.obj) {
-@@ -340,13 +352,28 @@ bool Client::fetchSnapshot(Snapshot& out, int timeoutMs) {
+@@ -340,13 +357,28 @@ bool Client::fetchSnapshot(Snapshot& out, int timeoutMs) {
      return true;
  }
  
@@ -48659,7 +48722,7 @@ index e3a9c639583..12f87c793fd 100644
      obj.set("id") = njson::Value::makeString(f.id);
      obj.set("label") = njson::Value::makeString(f.label);
      obj.set("path") = njson::Value::makeString(f.path);
-@@ -356,52 +383,58 @@ bool Client::putFolder(const FolderCfg& f, std::string& err) {
+@@ -356,52 +388,58 @@ bool Client::putFolder(const FolderCfg& f, std::string& err) {
      obj.set("fsWatcherEnabled") = njson::Value::makeBool(f.fsWatcherEnabled);
      obj.set("ignorePerms") = njson::Value::makeBool(f.ignorePerms);
      njson::Value devs = njson::Value::makeArray();
@@ -48744,7 +48807,7 @@ index e3a9c639583..12f87c793fd 100644
      obj.set("deviceID") = njson::Value::makeString(d.id);
      obj.set("name") = njson::Value::makeString(d.name);
      obj.set("addresses") = strArrayValue(d.addresses.empty() ? std::vector<std::string>{"dynamic"} : d.addresses);
-@@ -409,67 +442,40 @@ bool Client::putDevice(const DeviceCfg& d, std::string& err) {
+@@ -409,67 +447,44 @@ bool Client::putDevice(const DeviceCfg& d, std::string& err) {
      obj.set("introducer") = njson::Value::makeBool(d.introducer);
      obj.set("autoAcceptFolders") = njson::Value::makeBool(d.autoAcceptFolders);
      if (!d.compression.empty()) obj.set("compression") = njson::Value::makeString(d.compression);
@@ -48818,6 +48881,10 @@ index e3a9c639583..12f87c793fd 100644
 -    return sendJson("PATCH", "/rest/config/gui", v, err);
 +bool Client::patchGui(const njson::Value& change, std::string& err) {
 +    return sendJson("PATCH", "/rest/config/gui", change, err);
++}
++
++bool Client::patchFolderDefaults(const njson::Value& change, std::string& err) {
++    return sendJson("PATCH", "/rest/config/defaults/folder", change, err);
  }
  
  bool Client::restart(std::string& err)  { return post("/rest/system/restart", err); }
@@ -48825,7 +48892,7 @@ index e3a9c639583..12f87c793fd 100644
  
  bool Client::fetchLog(std::vector<std::string>& lines, int maxLines, std::string& err) {
      njson::Value v;
-@@ -563,51 +569,20 @@ const char* folderTypeLabel(const std::string& t) {
+@@ -563,51 +578,20 @@ const char* folderTypeLabel(const std::string& t) {
  }
  
  // ---- folder paths ------------------------------------------------------------------------
@@ -48884,7 +48951,7 @@ index e3a9c639583..12f87c793fd 100644
  
  const char* folderStateLabel(const std::string& s) {
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSyncthing.h b/frameworks/base/cmds/gammaos-nano/NanoSyncthing.h
-index 88f85184ead..3f5921d71b0 100644
+index 88f85184ead..c07618a1811 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoSyncthing.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSyncthing.h
 @@ -14,13 +14,16 @@
@@ -48964,8 +49031,12 @@ index 88f85184ead..3f5921d71b0 100644
  struct Snapshot {
      bool apiOk = false;                // the daemon answered
      std::string error;                 // why not, when !apiOk
-@@ -135,27 +136,36 @@ struct Snapshot {
+@@ -133,29 +134,40 @@ struct Snapshot {
+     std::vector<PendingFolder> pendingFolders;
+     Options options;
      GuiCfg gui;
++    bool defaultsRead = false;                          // the config names a path for new folders:
++    std::string newFolderPath;                          // where a folder accepted by itself goes ("~": the home)
      std::vector<std::string> discoveryErrors;           // "server: error" lines from /rest/system/discovery
      std::vector<std::string> listeners;                 // "addr: ok|error" from connectionServiceStatus
 -    uint32_t seq = 0;
@@ -49009,7 +49080,7 @@ index 88f85184ead..3f5921d71b0 100644
      bool rescanFolder(const std::string& id, std::string& err);
      bool overrideFolder(const std::string& id, std::string& err);   // send-only: push local state
      bool revertFolder(const std::string& id, std::string& err);     // receive-only: drop local changes
-@@ -163,19 +173,18 @@ public:
+@@ -163,19 +175,19 @@ public:
      bool setIgnores(const std::string& id, const std::vector<std::string>& lines, std::string& err);
  
      // Device mutations.
@@ -49029,12 +49100,13 @@ index 88f85184ead..3f5921d71b0 100644
 +    // Daemon options and GUI: only the members of `change` are changed.
 +    bool patchOptions(const njson::Value& change, std::string& err);
 +    bool patchGui(const njson::Value& change, std::string& err);
++    bool patchFolderDefaults(const njson::Value& change, std::string& err);   // what a new folder starts with
      bool restart(std::string& err);
 -    bool shutdown(std::string& err);
  
      // Tail of the daemon log (most recent last), for the Logs screen.
      bool fetchLog(std::vector<std::string>& lines, int maxLines, std::string& err);
-@@ -191,6 +200,7 @@ private:
+@@ -191,6 +203,7 @@ private:
      bool getJson(const std::string& path, njson::Value& out, std::string& err, int timeoutMs = 4000);
      bool sendJson(const char* method, const std::string& path, const njson::Value& v, std::string& err);
      bool post(const std::string& path, std::string& err);
@@ -49042,7 +49114,7 @@ index 88f85184ead..3f5921d71b0 100644
      std::string mApiKey;
  };
  
-@@ -202,12 +212,14 @@ const char* folderTypeLabel(const std::string& type);
+@@ -202,12 +215,14 @@ const char* folderTypeLabel(const std::string& type);
  const char* folderStateLabel(const std::string& state);
  
  // ---- folder paths ------------------------------------------------------------------------
@@ -49065,10 +49137,10 @@ index 88f85184ead..3f5921d71b0 100644
  bool isRemovableFolderPath(const std::string& path);   // on a removable card (FAT: no permission bits)
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSyncthingRules.h b/frameworks/base/cmds/gammaos-nano/NanoSyncthingRules.h
 new file mode 100644
-index 00000000000..e61d6e53d4e
+index 00000000000..aeff47cff6a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSyncthingRules.h
-@@ -0,0 +1,147 @@
+@@ -0,0 +1,171 @@
 +// SPDX-License-Identifier: Apache-2.0
 +// Copyright (C) 2026 The Thimsy OS Project
 +//
@@ -49076,6 +49148,8 @@ index 00000000000..e61d6e53d4e
 +// path, what is sent when one thing changed, which row stays highlighted when a list is built again.
 +// Header only and plain C++, for the unit tests.
 +#pragma once
++
++#include <sys/stat.h>
 +
 +#include <algorithm>
 +#include <cstddef>
@@ -49140,6 +49214,28 @@ index 00000000000..e61d6e53d4e
 +    std::string path = base;
 +    for (int n = 2; taken(path); n++) path = base + " " + std::to_string(n);
 +    return path;
++}
++
++// What to change in the daemon's defaults for a new folder, so that the folders it accepts by itself
++// (Auto Accept Folders) go into root, Nano's own Syncthing folder. Its factory path is "~", its home,
++// which the player cannot reach. now: the path it has; usable: whether that is a place for folders at
++// all, so one chosen in the web interface stays. No permission bits, as in every folder made here:
++// cards have none. An empty object when there is nothing to change.
++inline njson::Value newFolderDefaults(const std::string& now, bool usable, const std::string& root) {
++    njson::Value change = njson::Value::makeObject();
++    if (root.empty() || now == root || usable) return change;
++    change.set("path") = njson::Value::makeString(root);
++    change.set("ignorePerms") = njson::Value::makeBool(true);
++    return change;
++}
++
++// The daemon makes a folder it accepts by itself for its own user only (0700), which hides it from the
++// games and apps it is for: it gets the bits of the folders beside it. One that others may enter
++// already is left as it is. Whether it was changed.
++inline bool openAcceptedFolder(const std::string& path) {
++    struct stat st;
++    if (lstat(path.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) || (st.st_mode & 077) != 0) return false;
++    return chmod(path.c_str(), (st.st_mode & 07777) | 0775) == 0;
 +}
 +
 +// A folder's "devices" with one device added or taken out. The others keep all the daemon stores for
@@ -49483,10 +49579,10 @@ index 00000000000..53ffbb14303
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.cpp b/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.cpp
 new file mode 100644
-index 00000000000..c52539f092b
+index 00000000000..5a035e3ff09
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.cpp
-@@ -0,0 +1,705 @@
+@@ -0,0 +1,734 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -49625,6 +49721,18 @@ index 00000000000..c52539f092b
 +    for (size_t i = 0; i < platformIds.size(); i++)
 +        for (const auto& n : names)
 +            if (platformIds[i] == n) return (int)i;
++    return -1;
++}
++
++int autoAddPlatform(const std::string& folder, const std::vector<std::string>& platformIds) {
++    const int known = platformForFolder(folder, platformIds);
++    if (known >= 0) return known;
++    static const std::pair<const char*, const char*> kNames[] = {
++        {"ps", "psx"}, {"fc", "nes"}, {"amiga600", "amiga"}, {"amiga1200", "amiga"},
++        {"mark3", "mastersystem"}, {"cps", "arcade"},
++    };
++    for (const auto& n : kNames)
++        if (strcasecmp(folder.c_str(), n.first) == 0) return platformForFolder(n.second, platformIds);
 +    return -1;
 +}
 +
@@ -49859,6 +49967,17 @@ index 00000000000..c52539f092b
 +    return false;
 +}
 +
++int systemOfFolder(const std::vector<SysCore>& systems, const std::string& path) {
++    const std::string want = lowerAscii(trimSlashes(path)), name = lowerAscii(baseName(path));
++    if (name.empty()) return -1;
++    for (size_t i = 0; i < systems.size(); i++)
++        for (const auto& f : systems[i].folders)
++            if (lowerAscii(trimSlashes(f)) == want) return (int)i;
++    for (size_t i = 0; i < systems.size(); i++)
++        if (lowerAscii(systems[i].id) == name || lowerAscii(baseName(systems[i].romDir)) == name) return (int)i;
++    return -1;
++}
++
 +std::vector<SplitAdd> splitFolderAdds(const std::vector<SysCore>& systems, const std::vector<FoundFolder>& found,
 +                                      const std::vector<std::string>& platformIds) {
 +    std::vector<SplitAdd> out;
@@ -49947,6 +50066,12 @@ index 00000000000..c52539f092b
 +
 +bool sameEmulator(const SeededLaunch& a, const SeededLaunch& b) {
 +    return a.libretro == b.libretro && (a.libretro ? a.coreSo == b.coreSo : a.packageName == b.packageName);
++}
++
++const SeededLaunch& recentLaunch(const SeededLaunch& recorded, const SeededLaunch* system, const SeededLaunch* own) {
++    if (own) return *own;
++    if (system && !(system->launchPkg.empty() && system->coreSo.empty())) return *system;
++    return recorded;
 +}
 +
 +int activeRow(const std::vector<SeededLaunch>& rows, const SeededLaunch& own) {
@@ -50194,10 +50319,10 @@ index 00000000000..c52539f092b
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.h b/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.h
 new file mode 100644
-index 00000000000..810190f86f6
+index 00000000000..8f66963dea8
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.h
-@@ -0,0 +1,363 @@
+@@ -0,0 +1,380 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -50248,6 +50373,12 @@ index 00000000000..810190f86f6
 +// else the first (in platformIds order) of its romFolderAliases. platformIds are lowercase; the
 +// result indexes them, -1 when none matches.
 +int platformForFolder(const std::string& folder, const std::vector<std::string>& platformIds);
++
++// platformForFolder for the folder auto-add, which also knows names no alias group has: PS and FC of
++// handheld cards, ES-DE's amiga600, amiga1200 and mark3, and its cps (any CP System board: Arcade). They
++// are not in the groups because a system scans its whole group by itself: the games of a player's own
++// system for such a folder would then be listed twice.
++int autoAddPlatform(const std::string& folder, const std::vector<std::string>& platformIds);
 +
 +// Folder names Nano's own systems scanned as another's through test 27 (Satellaview, Sufami Turbo and
 +// Super Game Boy games as SNES ones, 64DD as N64, Neo Geo CD as Neo Geo, SuperGrafx as TurboGrafx-16,
@@ -50309,6 +50440,12 @@ index 00000000000..810190f86f6
 +// "tgcd" TurboGrafx-CD), the same ES-DE system (esdesys::esdePlatformSystemName: "3ds" is n3ds), a
 +// chosen folder named like the other's, or chosen folders one inside the other.
 +bool sameSystem(const SysCore& a, const SysCore& b);
++
++// The system that has the ROM folder path already, as an index into systems: the one that chose it, else
++// the one named like it (its id or its own folder's name), any case; -1 when none. The auto-add asks it
++// of a folder only autoAddPlatform knows, so a system the player made for one keeps it. Paths are
++// compared as written.
++int systemOfFolder(const std::vector<SysCore>& systems, const std::string& path);
 +
 +struct CoreRepair {
 +    size_t index;         // into the systems given
@@ -50404,6 +50541,11 @@ index 00000000000..810190f86f6
 +
 +// Whether two launches start the same emulator: the same core, or the same app (whatever its intent).
 +bool sameEmulator(const SeededLaunch& a, const SeededLaunch& b);
++
++// The launch a Recently Played entry starts with: the game's own emulator (own) when it has one, else
++// its system's as it is now, else what was recorded when the game was played. system is null when the
++// entry's system is not known or has no emulator for it here; one that names no emulator counts as null.
++const SeededLaunch& recentLaunch(const SeededLaunch& recorded, const SeededLaunch* system, const SeededLaunch* own);
 +
 +// The one of rows (a platform's players in the picker, as launches) that own, a system's launch, uses:
 +// the same emulator started the same way (DuckStation and DuckStation (Legacy) are one app with two
@@ -60908,106 +61050,3 @@ index 00000000000..2636fd81b72
 +}  // namespace nanowifi
 +
 +#endif  // GAMMAOS_NANO_WIFI_RESULT_H
-diff --git a/frameworks/base/cmds/gammaos-nano/NanoWorkerExit.h b/frameworks/base/cmds/gammaos-nano/NanoWorkerExit.h
-new file mode 100644
-index 00000000000..d19faad06f0
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/NanoWorkerExit.h
-@@ -0,0 +1,97 @@
-+/*
-+ * Copyright (C) 2026 The Thimsy OS Project
-+ *
-+ * Licensed under the Apache License, Version 2.0 (the "License");
-+ * you may not use this file except in compliance with the License.
-+ * You may obtain a copy of the License at
-+ *
-+ *      http://www.apache.org/licenses/LICENSE-2.0
-+ *
-+ * Unless required by applicable law or agreed to in writing, software
-+ * distributed under the License is distributed on an "AS IS" BASIS,
-+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-+ * See the License for the specific language governing permissions and
-+ * limitations under the License.
-+ */
-+
-+// NanoMenu's detached workers that wait for their next job on one of its condition variables (the media
-+// metadata writer, the music player's commands, the DS banners), and those that look at something again
-+// and again (the USB-C port, the write buffer). They are never joined, since a job can stall on storage
-+// or on the audio server, so they were still waiting when the home left for a game and ~NanoMenu
-+// destroyed what they wait on. bionic lets that pass; glibc's pthread_cond_destroy waits for
-+// the last waiter, so on Linux the home never ended and the game never started.
-+//
-+// Each worker holds enter()'s token for as long as its thread runs and ends when quitting() turns true;
-+// ~NanoMenu says quit(), wakes each condition variable and gives them a moment.
-+#pragma once
-+
-+#include <atomic>
-+#include <chrono>
-+#include <condition_variable>
-+#include <cstdint>
-+#include <memory>
-+#include <mutex>
-+
-+namespace android {
-+
-+class NanoWorkerExit {
-+ public:
-+    // One running worker: the thread's function object holds it, so it goes when the thread ends. It
-+    // may outlive this object (a worker still busy after waitEnded's time).
-+    using Token = std::shared_ptr<void>;
-+
-+    Token enter() {
-+        std::shared_ptr<State> s = mState;
-+        {
-+            std::lock_guard<std::mutex> lk(s->mu);
-+            s->running++;
-+        }
-+        return Token(s.get(), [s](void*) {
-+            std::lock_guard<std::mutex> lk(s->mu);
-+            s->running--;
-+            s->ended.notify_all();
-+        });
-+    }
-+
-+    bool quitting() const { return mQuit.load(std::memory_order_acquire); }
-+    void quit() {
-+        mQuit.store(true, std::memory_order_release);
-+        {
-+            std::lock_guard<std::mutex> lk(mState->mu);
-+            mState->quit = true;
-+        }
-+        mState->pause.notify_all();
-+    }
-+
-+    // A worker's pause of `ms` between two looks, cut short by quit(): false when the worker is to end.
-+    bool pauseMs(int64_t ms) const {
-+        std::shared_ptr<State> s = mState;
-+        std::unique_lock<std::mutex> lk(s->mu);
-+        return !s->pause.wait_for(lk, std::chrono::milliseconds(ms), [&s] { return s->quit; });
-+    }
-+
-+    // Wakes the workers that wait on `cv` under `mu`, after quit(): the lock closes the gap between a
-+    // worker's look at quitting() and its wait.
-+    static void wake(std::mutex& mu, std::condition_variable& cv) {
-+        { std::lock_guard<std::mutex> lk(mu); }
-+        cv.notify_all();
-+    }
-+
-+    // Whether every worker has ended, waiting up to `ms` for the ones in the middle of a job.
-+    bool waitEnded(int ms) const {
-+        std::unique_lock<std::mutex> lk(mState->mu);
-+        return mState->ended.wait_for(lk, std::chrono::milliseconds(ms), [this] { return mState->running == 0; });
-+    }
-+
-+ private:
-+    struct State {
-+        std::mutex mu;
-+        std::condition_variable ended, pause;
-+        int running = 0;
-+        bool quit = false;
-+    };
-+    std::shared_ptr<State> mState = std::make_shared<State>();
-+    std::atomic<bool> mQuit{false};
-+};
-+
-+}  // namespace android
