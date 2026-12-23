@@ -28,6 +28,13 @@
  *   reinit          a global shader on, the game destroys its GBM device and terminates its EGL
  *                   display and starts again: nothing of the old device is used, and the new one is
  *                   shaded
+ *   fork            the game forks under the closed gate with the menu up: the child's swap and flip go
+ *                   straight through, and the parent's menu and gate are as they were
+ *   loader          a library opened with dlopen gets the hook's functions from dlsym, for the names it
+ *                   really has; thimsy_plane_ready, and THIMSY_HOOK=none
+ *   junk            lines the hook cannot read, or with fds it did not ask for: every fd is closed, and
+ *                   the link goes on
+ *   reconnect       the overlay comes back: a hello, the kept lines, new buffers, the old ones freed
  *   gate_listener   Thimsy's SDL's gate listener (thimsy_plane_gate_listener, SDL-PATCH): told 1 at
  *                   `pause on`, nothing at a second one, 0 at `pause off`, on the hook's thread with
  *                   the hook's lock free; nothing once removed
@@ -44,8 +51,8 @@
  *   output_filter   THIMSY_OUTPUT=HDMI-A-1: the game's resources list only the TV's connector, the
  *                   panel's reads disconnected, the CRTCs are as they were, and the filter itself
  *                   never probes
- *   output_gone     THIMSY_OUTPUT names a connector that is unplugged, or nothing is named: every
- *                   connector shows, untouched
+ *   output_gone     THIMSY_OUTPUT names a connector that is unplugged: every connector shows
+ *   output_none     nothing is named: every connector shows, untouched and not even read
  *   stack           THIMSY_OUTPUT_BELOW (Dual-Stack Display, CU-DUAL-PANEL-9): the top panel's
  *                   connector lists one 640x960 mode; its mode set lights both CRTCs, the lower at
  *                   y=480; each flip goes to both, the lower with no event; the atomic cap is refused
@@ -65,14 +72,34 @@
  *   colour_atomic   an atomic game's first modeset commit carries the colour and Refresh Rate
  *                   Lock's MODE_ID; a later commit, or a TEST_ONLY one, repeating the game's
  *                   MODE_ID gets the locked one; a refused one keeps the swap and its own error
+ *   colour_docked   a file for the TV, with negative entries, on a game docked to it; one for the
+ *                   panel is then left alone
  *   refresh_lock    Refresh Rate Lock on at 50 Hz: the game's 60 Hz SetCrtc becomes the
  *                   connector's 50 Hz mode
- *   refresh_missing the locked rate is not offered, or the lock is off: the game's mode stays
+ *   refresh_missing the locked rate is not offered: the game's mode stays
+ *   refresh_off     the lock is off: the game's mode stays, and no connector is read
+ *   refresh_refused, refresh_refused_atomic
+ *                   the kernel refuses the locked mode: the game's own mode set goes through instead
  *   docked          the docked ARC: the game on VP0 (HDMI), the panel's VP1 off: the menu on
  *                   Cluster0 for VP0 at the TV's size, Nano allocating the AFBC set
  *   docked_busy     Cluster0 still shown by the other CRTC: never taken, path (c)
  *   target          a custom preset: `target composition`, and `target surface` after Apply To
  *                   changes, on overlay.sock
+ *   follow          Follow Screen over the game: `sample` answered with sealed shared samples, taken at
+ *                   the rate asked for, stopped, started again, and made again at another size
+ *   shot, shot_scaled, shot_turned
+ *                   the Screenshot tile: one sealed picture at the panel's size, nothing put on screen;
+ *                   of a scaled plane; of a turned game
+ *   turn, turn_shaded, turn_landscape
+ *                   the turned copy (ORIENT D4c): alone, with a shader, and the landscape view of a
+ *                   portrait panel
+ *   rescue_a, rescue_d
+ *                   the CPU Quick Menu (rescue.sock) over an overlay that hangs and dies, on paths (a)
+ *                   and (d)
+ *   rescue_modeset, rescue_overlay_modeset, rescue_overlay_modeset_hidden
+ *                   a new mode with the CPU menu connected: alone, with the overlay's menu up, and with
+ *                   it hidden
+ *   lease_open      the game's open of the card is a copy of its display lease, by every open there is
  *
  * Keep Running in Background (parity item 19, DECISIONS.md KEEPRUN-3):
  *   retarget        a kept game on its display lease (THIMSY_DRM_LEASE_FD, THIMSY_STAGE_SOCK): the
@@ -110,6 +137,8 @@
  *   bfi_stops_legacy, bfi_stops_atomic
  *                   bfi.enable off and on eight times under a running game (layer, ctm): neither the
  *                   hook's thread nor the game commits behind the other's pending commit
+ *   bfi_menu        the Quick Menu over a game with BFI on: no black refresh while it is up, BFI again
+ *                   once it is down
  *   bfi_rescue_link a connected rescue link with no menu shown leaves BFI running
  *   bfi_fence       an atomic game whose commits set OUT_FENCE_PTR: none is held (each fence is
  *                   written at the call), BFI stays off for the launch
@@ -133,6 +162,7 @@
 #include <unistd.h>
 
 #include <EGL/egl.h>
+#include <dlfcn.h>
 #include <drm_fourcc.h>
 #include <gbm.h>
 #include <xf86drm.h>
@@ -162,6 +192,8 @@ static int s_tests, s_failed;
 #define BFI_HANDLES 128 /* the memfd or file behind a game's fd covers this many dumb buffers' windows */
 
 static char s_dir[512];
+
+static int64_t mono_ns(void);
 
 static void sleep_ms(int ms) {
     struct timespec ts;
@@ -195,7 +227,7 @@ static void sock_listen(overlay* o, const char* file, const char* env) {
     snprintf(addr.sun_path, sizeof(addr.sun_path), "%.*s", (int)sizeof(addr.sun_path) - 1, path);
     unlink(path);
     if (o->listen_fd < 0 || bind(o->listen_fd, (struct sockaddr*)&addr, sizeof(addr)) != 0 || listen(o->listen_fd, 4) != 0)
-        fprintf(stderr, "cannot serve %s: %s\n", path, strerror(errno));
+        CHECK(0, "cannot serve %s: %s", path, strerror(errno));
 }
 
 static void ov_listen(overlay* o) { sock_listen(o, "overlay.sock", "THIMSY_OVERLAY_SOCK"); }
@@ -236,6 +268,7 @@ static int ov_recv(overlay* o, char* line, size_t cap, int* fds, int* nfds, int 
     n = recvmsg(o->fd, &msg, MSG_CMSG_CLOEXEC);
     if (n <= 0) return n == 0 ? 0 : -1;
     line[n] = '\0';
+    CHECK((msg.msg_flags & (MSG_TRUNC | MSG_CTRUNC)) == 0, "a line or its fds too long for the overlay: '%s'", line);
     for (c = CMSG_FIRSTHDR(&msg); c != NULL; c = CMSG_NXTHDR(&msg, c)) {
         if (c->cmsg_level == SOL_SOCKET && c->cmsg_type == SCM_RIGHTS) {
             const int count = (int)((c->cmsg_len - CMSG_LEN(0)) / sizeof(int));
@@ -246,7 +279,14 @@ static int ov_recv(overlay* o, char* line, size_t cap, int* fds, int* nfds, int 
     return (int)n;
 }
 
-/* Reads until a line starting with prefix; keeps it and its fds in s_got and s_got_fds. */
+/* line starts with prefix, whose last word is a whole word of it ("shown" is not "shownX"). */
+static int line_begins(const char* line, const char* prefix) {
+    const size_t n = strlen(prefix);
+    if (n == 0 || strncmp(line, prefix, n) != 0) return 0;
+    return prefix[n - 1] == ' ' || line[n] == '\0' || line[n] == '\n' || line[n] == ' ';
+}
+
+/* Reads until a line that begins with prefix; keeps it and its fds in s_got and s_got_fds. */
 static int ov_expect(overlay* o, const char* prefix, int timeout_ms) {
     int waited = 0, i;
     for (i = 0; i < s_got_nfds; i++) close(s_got_fds[i]);
@@ -261,7 +301,7 @@ static int ov_expect(overlay* o, const char* prefix, int timeout_ms) {
             waited += 50;
             continue;
         }
-        if (strncmp(line, prefix, strlen(prefix)) == 0) {
+        if (line_begins(line, prefix)) {
             snprintf(s_got, sizeof(s_got), "%s", line);
             memcpy(s_got_fds, fds, sizeof(int) * (size_t)nfds);
             s_got_nfds = nfds;
@@ -431,12 +471,12 @@ static void write_file(const char* name, const char* text) {
     snprintf(tmp, sizeof(tmp), "%s.tmp", path);
     f = fopen(tmp, "w");
     if (f == NULL) {
-        fprintf(stderr, "cannot write %s: %s\n", tmp, strerror(errno));
+        CHECK(0, "cannot write %s: %s", tmp, strerror(errno));
         return;
     }
     fputs(text, f);
     fclose(f);
-    if (rename(tmp, path) != 0) fprintf(stderr, "cannot rename %s: %s\n", tmp, strerror(errno));
+    if (rename(tmp, path) != 0) CHECK(0, "cannot rename %s: %s", tmp, strerror(errno));
 }
 
 /* ---- The game --------------------------------------------------------------------------------- */
@@ -447,7 +487,7 @@ typedef struct {
     uint32_t fbs[2];
     uint32_t w, h;
     volatile int run;
-    int frames;  /* atomic */
+    int frames;  /* atomic: the flips that were taken */
     uint32_t flags;
     pthread_t thread;
 } game;
@@ -513,8 +553,7 @@ static void* game_loop(void* arg) {
     int i = 0;
     fk_egl_make_game_current();
     while (g->run) {
-        game_flip(g, i++, g->flags);
-        __atomic_add_fetch(&g->frames, 1, __ATOMIC_RELAXED);
+        if (game_flip(g, i++, g->flags) == 0) __atomic_add_fetch(&g->frames, 1, __ATOMIC_RELAXED);
         sleep_ms(8);
     }
     return NULL;
@@ -523,7 +562,10 @@ static void* game_loop(void* arg) {
 static void game_run(game* g, uint32_t flags) {
     g->flags = flags;
     g->run = 1;
-    pthread_create(&g->thread, NULL, game_loop, g);
+    if (pthread_create(&g->thread, NULL, game_loop, g) != 0) {
+        CHECK(0, "no thread for the game");
+        g->run = 0;
+    }
 }
 
 static void game_stop(game* g) {
@@ -552,6 +594,15 @@ static int log_find(const char* op, int from, const char* n1, const char* n2) {
         i++;
     }
     return -1;
+}
+
+/* The plane shows the whole of a w x h buffer over the whole w x h mode, opaque. */
+static int covers(uint32_t plane_id, uint32_t w, uint32_t h) {
+    return fk_plane_fb(plane_id) != 0 && fk_plane_crtc(plane_id) == CRTC && fk_plane_prop(plane_id, "SRC_X") == 0 &&
+           fk_plane_prop(plane_id, "SRC_Y") == 0 && fk_plane_prop(plane_id, "SRC_W") == ((uint64_t)w << 16) &&
+           fk_plane_prop(plane_id, "SRC_H") == ((uint64_t)h << 16) && fk_plane_prop(plane_id, "CRTC_X") == 0 &&
+           fk_plane_prop(plane_id, "CRTC_Y") == 0 && fk_plane_prop(plane_id, "CRTC_W") == w &&
+           fk_plane_prop(plane_id, "CRTC_H") == h && fk_plane_prop(plane_id, "alpha") == 0xffff;
 }
 
 static void no_violations(void) { CHECK(fk_violations() == 0, "misuse of the fakes:\n%s", fk_violation_text()); }
@@ -598,6 +649,7 @@ static void scenario_path_a(void) {
           "the converted flip: the game's user_data, the primary's frame, the menu plane above it: '%s'",
           atomic >= 0 ? fk_log_line(atomic) : "");
     CHECK(log_find("atomic", 0, "flags=0x203 ", NULL) < 0, "no ASYNC while the menu is up");
+    CHECK(covers(31, 640, 480), "the menu covers the screen:\n%s", fk_log());
     mark = fk_log_lines();
     sleep_ms(60);
     CHECK(log_find("flip", mark, "flags=0x1 ", NULL) >= 0 && log_find("flip", mark, "flags=0x3 ", NULL) < 0,
@@ -713,6 +765,7 @@ static void scenario_path_b(void) {
     vb = fk_log_index("vblank", set);
     CHECK(set >= 0 && vb > set, "drmModeSetPlane on win2, then one vblank:\n%s", fk_log());
     CHECK(fk_log_count("atomic") == 0, "no atomic commit on (b)");
+    CHECK(covers(37, 640, 480), "the menu covers the screen from its corner:\n%s", fk_log());
     ov_send(&o, "hide");
     CHECK(ov_expect(&o, "hidden", 1000), "hidden");
     CHECK(log_find("setplane", 0, "plane=37 crtc=0 fb=0", NULL) >= 0, "win2 disabled");
@@ -738,6 +791,7 @@ static void scenario_path_d(void) {
     ov_send(&o, "show");
     CHECK(ov_expect(&o, "shown", 1000), "shown");
     CHECK(log_find("atomic", 0, "flags=0x0 ", "30.SRC_W=31457280") >= 0, "Nano's frame on the primary:\n%s", fk_log());
+    CHECK(covers(30, 480, 854), "over the whole panel:\n%s", fk_log());
     sleep_ms(50);
     mark = fk_log_lines();
     ov_send(&o, "hide");
@@ -806,6 +860,7 @@ static void scenario_afbc(void) {
     atomic = log_find("atomic", 0, "51.FB_ID=", "51.zpos=3");
     CHECK(atomic >= 0 && strstr(fk_log_line(atomic), "41.zpos=0") && strstr(fk_log_line(atomic), "51.pixel blend mode=1"),
           "on Cluster0 above Esmart0, premultiplied: '%s'", atomic >= 0 ? fk_log_line(atomic) : fk_log());
+    CHECK(covers(51, 640, 480), "over the whole panel:\n%s", fk_log());
     no_violations();
 }
 
@@ -849,6 +904,137 @@ static void scenario_reinit(void) {
         CHECK(fk_gbm_live_bos() == 0, "round %d: the ring was freed before the device", round);
         no_violations();
     }
+}
+
+/* The game forks (a helper program, a crash handler) with the menu up and the gate closed. The child
+ * has no hook thread, so nothing could ever lift the gate there: its calls go straight to the real
+ * functions. The parent's menu and gate are not touched. */
+static void scenario_fork(void) {
+    overlay o;
+    game g;
+    pid_t pid;
+    int status = 0;
+    dev_h700();
+    CHECK(connect_game(&o, &g, 640, 480) && ov_expect(&o, "path a", 1000), "connected");
+    ov_send(&o, "pause on");
+    ov_send(&o, "frame 0");
+    ov_send(&o, "show");
+    CHECK(ov_expect(&o, "shown", 1000), "shown over the paused game");
+    sleep_ms(100); /* the hook's thread sleeps in its poll, holding no lock the child would inherit */
+    pid = fork();
+    if (pid == 0) {
+        char want[128];
+        const int failed = s_failed;
+        alarm(5); /* a child held at the gate */
+        fk_log_clear();
+        CHECK(game_flip(&g, 0, EVENT | ASYNC) == 0, "the child flips");
+        snprintf(want, sizeof(want), "flip crtc=%u fb=%u flags=0x3 ud=%p", CRTC, g.fbs[0], UD);
+        CHECK(fk_log_lines() == 2 && strcmp(fk_log_line(0), "swap") == 0 && strcmp(fk_log_line(1), want) == 0,
+              "the child's flip is its own, byte for byte, with no gate and no menu:\n%s", fk_log());
+        fflush(stderr);
+        _exit(s_failed == failed ? 0 : 1);
+    }
+    CHECK(pid > 0 && waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0,
+          "the child passes through (status 0x%x)", (unsigned)status);
+    CHECK(covers(31, 640, 480), "the parent's menu is still up");
+    ov_send(&o, "hide");
+    CHECK(ov_expect(&o, "hidden", 1000), "and goes down as asked");
+    ov_send(&o, "pause off");
+    sleep_ms(50);
+    CHECK(game_flip(&g, 1, EVENT) == 0, "the parent's game goes on");
+    no_violations();
+}
+
+/* SDL opens libdrm, GBM and EGL with dlopen and takes their functions with dlsym (SDL_LoadObject):
+ * the hook's dlsym gives it the hook's. */
+static void scenario_loader(void) {
+    void* lib = dlopen("libtp-fakes.so", RTLD_NOW | RTLD_NOLOAD);
+    void* libc = dlopen("libc.so.6", RTLD_NOW | RTLD_NOLOAD);
+    void* next;
+    CHECK(lib != NULL && libc != NULL, "the two libraries are loaded");
+    if (lib == NULL || libc == NULL) return;
+    CHECK(dlsym(lib, "drmModePageFlip") == (void*)drmModePageFlip, "a flip looked up in the library is the hook's");
+    CHECK(dlsym(lib, "eglSwapBuffers") == (void*)eglSwapBuffers, "and the swap");
+    next = dlsym(RTLD_NEXT, "drmModePageFlip");
+    CHECK(next != NULL && next != (void*)drmModePageFlip, "RTLD_NEXT is the one behind the hook");
+    CHECK(dlsym(lib, "fk_log") == (void*)fk_log, "any other name is the library's own");
+    CHECK(dlsym(lib, "drmModeNoSuchCall") == NULL, "a name the library lacks is not found");
+    CHECK(dlsym(libc, "drmModePageFlip") == NULL, "nor one of the hook's in a library without it");
+    CHECK(thimsy_plane_ready() == 1, "every function the hook forwards to is there");
+    setenv("THIMSY_HOOK", "none", 1);
+    CHECK(thimsy_plane_ready() == 0, "turned off for this launch");
+    unsetenv("THIMSY_HOOK");
+    no_violations();
+}
+
+static int open_fds(void) {
+    int i, n = 0;
+    for (i = 0; i < 256; i++) n += fcntl(i, F_GETFD) != -1;
+    return n;
+}
+
+/* An overlay that sends what the hook cannot read, or fds with a line that has none: each fd is
+ * closed in the game, and the link goes on. */
+static void scenario_junk(void) {
+    overlay o;
+    game g;
+    char longer[TP_PROTO_LINE_MAX + 64];
+    int fds[4], i, before;
+    dev_h700();
+    CHECK(connect_game(&o, &g, 640, 480) && ov_expect(&o, "path a", 1000), "connected");
+    for (i = 0; i < 4; i++) fds[i] = memfd_create("junk", MFD_CLOEXEC);
+    CHECK(fds[0] >= 0 && fds[3] >= 0, "four fds to send");
+    memset(longer, 'a', sizeof(longer) - 1);
+    longer[sizeof(longer) - 1] = '\0';
+    sleep_ms(100);
+    before = open_fds();
+    for (i = 0; i < 4; i++) {
+        ov_send_fds(&o, "no such line", fds, 3);
+        ov_send_fds(&o, longer, fds, 1);
+        ov_send_fds(&o, "heartbeat", fds, 2);
+        ov_send_fds(&o, "heartbeat", fds, 4); /* more than a set */
+        ov_send_fds(&o, "sample off", fds, 1);
+        ov_send_fds(&o, "buffers 0 3 0x34325241 0x0 640 480 2560 premult", fds, 3); /* the hook asked for none */
+    }
+    sleep_ms(200);
+    CHECK(open_fds() == before, "no fd is left open in the game (%d, then %d)", before, open_fds());
+    CHECK(fk_log_count("import") == 0, "buffers it did not ask for are not taken:\n%s", fk_log());
+    ov_send(&o, "pause on");
+    ov_send(&o, "frame 0");
+    ov_send(&o, "show");
+    CHECK(ov_expect(&o, "shown", 1000) && covers(31, 640, 480), "the menu still comes up");
+    for (i = 0; i < 4; i++) close(fds[i]);
+    no_violations();
+}
+
+/* The overlay dies and the stage starts another: the hook connects again by itself, tells it what
+ * the first one was told, gives it buffers of its own and keeps none of the old ones. */
+static void scenario_reconnect(void) {
+    overlay o;
+    game g;
+    int fbs, handles;
+    write_file("persist.props", "persist.gammaos.shader.enable=1\npersist.gammaos.shader.type=custom-gl\n"
+                                "persist.gammaos.shader.custom.target=composition\n");
+    dev_h700();
+    CHECK(connect_game(&o, &g, 640, 480) && ov_expect(&o, "target composition", 1000), "connected: '%s'", s_got);
+    sleep_ms(200);
+    fbs = fk_fbs_live();
+    handles = fk_handles_open();
+    CHECK(fbs >= 5, "the game's two framebuffers and the menu's three (%d)", fbs);
+    close(o.fd);
+    o.fd = -1;
+    CHECK(ov_accept(&o, 4000) && ov_expect(&o, "hello 1 ", 1000), "the hook connects again");
+    CHECK(ov_expect(&o, "target composition", 1000), "the kept lines are sent again: '%s'", s_got);
+    CHECK(ov_expect(&o, "path a", 1000), "the path too: '%s'", s_got);
+    CHECK(ov_expect(&o, "buffers 0 3 0x34325241 0x0 640 480 2560 straight", 1000) && s_got_nfds == 3,
+          "buffers for the new overlay: '%s' (%d fds)", s_got, s_got_nfds);
+    CHECK(fk_fbs_live() == fbs && fk_handles_open() == handles, "the old ones are freed (%d framebuffers, %d handles)",
+          fk_fbs_live(), fk_handles_open());
+    ov_send(&o, "pause on");
+    ov_send(&o, "frame 0");
+    ov_send(&o, "show");
+    CHECK(ov_expect(&o, "shown", 1000) && covers(31, 640, 480), "its menu comes up");
+    no_violations();
 }
 
 /* What the gate listener saw. Written on the hook's thread, read by the test after a wait. */
@@ -962,12 +1148,12 @@ static void write_text_file(const char* path, const char* text) {
     snprintf(tmp, sizeof(tmp), "%s.tmp", path);
     f = fopen(tmp, "w");
     if (f == NULL) {
-        fprintf(stderr, "cannot write %s: %s\n", tmp, strerror(errno));
+        CHECK(0, "cannot write %s: %s", tmp, strerror(errno));
         return;
     }
     fputs(text, f);
     fclose(f);
-    if (rename(tmp, path) != 0) fprintf(stderr, "cannot rename %s: %s\n", tmp, strerror(errno));
+    if (rename(tmp, path) != 0) CHECK(0, "cannot rename %s: %s", tmp, strerror(errno));
 }
 
 static void write_settings(const char* text) {
@@ -1160,12 +1346,15 @@ static void scenario_output_filter(void) {
     c = drmModeGetConnector(10, 70);
     CHECK(c != NULL && c->connection == DRM_MODE_DISCONNECTED && c->count_modes == 0 && c->encoder_id == 0,
           "the panel's connector reads disconnected, with no modes");
+    CHECK(c != NULL && c->count_encoders == 0, "and no encoders");
     drmModeFreeConnector(c);
     c = drmModeGetConnectorCurrent(10, 70);
     CHECK(c != NULL && c->connection == DRM_MODE_DISCONNECTED, "the same without a probe");
     drmModeFreeConnector(c);
     c = drmModeGetConnector(10, 71);
-    CHECK(c != NULL && c->connection == DRM_MODE_CONNECTED && c->count_modes == 2, "the TV's connector as it is");
+    CHECK(c != NULL && c->connection == DRM_MODE_CONNECTED && c->count_modes == 2 && c->count_encoders == 1 &&
+              c->encoder_id != 0,
+          "the TV's connector as it is");
     drmModeFreeConnector(c);
     CHECK(fk_connector_probes() == 2, "only the game's own calls probed");
     no_violations();
@@ -1522,6 +1711,30 @@ static void scenario_colour_dim(void) {
     no_violations();
 }
 
+/* Docked: the colour file is for the TV the game is on (its `output` line names the connector), and a
+ * matrix with negative entries, as Saturation above 1 makes, goes in DRM's sign-magnitude form. */
+static void scenario_colour_docked(void) {
+    game g;
+    uint64_t m[9];
+    int sets;
+    memset(m, 0, sizeof(m));
+    write_file("colour", "thimsy-colour 1\noutput HDMI-A-1\nmatrix 1.5 -0.25 -0.25 0 1 0 0 0 1\ngains 1 1 1\ndim 1\n");
+    setenv("THIMSY_OUTPUT", "HDMI-A-1", 1);
+    dev_arc_docked(0);
+    fk_crtc_colour(CRTC, 0);
+    add_outputs(1);
+    game_start(&g, 1920, 1080);
+    CHECK(fk_crtc_ctm(CRTC, m) && m[0] == 0x180000000ull && m[1] == 0x8000000040000000ull && m[2] == m[1] && m[3] == 0 &&
+              m[4] == CTM_ONE && m[8] == CTM_ONE,
+          "the TV's colour, row by row (%llx %llx %llx %llx):\n%s", (unsigned long long)m[0], (unsigned long long)m[1],
+          (unsigned long long)m[2], (unsigned long long)m[3], fk_log());
+    sets = fk_log_count("setprop");
+    write_file("colour", "thimsy-colour 1\noutput panel\nmatrix 0.5 0 0 0 0.5 0 0 0 0.5\ngains 1 1 1\ndim 1\n");
+    sleep_ms(300);
+    CHECK(fk_log_count("setprop") == sets, "the panel's file is not the TV's:\n%s", fk_log());
+    no_violations();
+}
+
 static void scenario_colour_atomic(void) {
     game g;
     drmModeConnectorPtr c;
@@ -1622,9 +1835,67 @@ static void scenario_refresh_lock(void) {
     no_violations();
 }
 
+/* The connector lists the locked mode and the kernel refuses it: the game's own mode set goes
+ * through, so it never sees an error it would not have got, and the lock is not tried again. */
+static void scenario_refresh_refused(void) {
+    game g;
+    drmModeModeInfo mode;
+    uint32_t conn = 70;
+    write_file("persist.props", "persist.gammaos.refresh.lock=1\npersist.gammaos.refresh.rate=50\n");
+    dev_h700();
+    add_outputs(1);
+    fk_refuse_refresh(50);
+    game_buffers(&g, 640, 480);
+    memset(&mode, 0, sizeof(mode));
+    mode.hdisplay = 640;
+    mode.vdisplay = 480;
+    mode.vrefresh = 60;
+    CHECK(drmModeSetCrtc(g.fd, CRTC, g.fbs[0], 0, 0, &conn, 1, &mode) == 0 && fk_crtc_vrefresh(CRTC) == 60,
+          "the game's 60 Hz mode:\n%s", fk_log());
+    CHECK(log_find("setcrtc", 0, "640x480 @50", NULL) >= 0, "after the locked one was tried:\n%s", fk_log());
+    fk_log_clear();
+    CHECK(drmModeSetCrtc(g.fd, CRTC, g.fbs[1], 0, 0, &conn, 1, &mode) == 0, "the mode set again");
+    CHECK(log_find("setcrtc", 0, "640x480 @50", NULL) < 0, "and the refused mode is not tried again:\n%s", fk_log());
+    no_violations();
+}
+
+/* The same for an atomic game's modeset commit. */
+static void scenario_refresh_refused_atomic(void) {
+    game g;
+    drmModeConnectorPtr c;
+    drmModeAtomicReqPtr req;
+    drmModeModeInfo mode;
+    uint32_t mblob = 0;
+    int r;
+    write_file("persist.props", "persist.gammaos.refresh.lock=1\npersist.gammaos.refresh.rate=50\n");
+    dev_h700();
+    add_outputs(1);
+    fk_refuse_refresh(50);
+    drmSetClientCap(10, DRM_CLIENT_CAP_ATOMIC, 1);
+    game_buffers(&g, 640, 480);
+    c = drmModeGetConnector(g.fd, 70);
+    CHECK(c != NULL && c->count_modes == 2 && c->modes[0].vrefresh == 60, "the panel's 60 Hz mode");
+    if (c == NULL || c->count_modes < 1) return;
+    mode = c->modes[0];
+    drmModeFreeConnector(c);
+    drmModeCreatePropertyBlob(g.fd, &mode, sizeof(mode), &mblob);
+    fk_log_clear();
+    req = drmModeAtomicAlloc();
+    drmModeAtomicAddProperty(req, CRTC, FK_PROP_MODE_ID, mblob);
+    drmModeAtomicAddProperty(req, CRTC, FK_PROP_ACTIVE, 1);
+    drmModeAtomicAddProperty(req, 30, FK_PROP_FB_ID, g.fbs[0]);
+    drmModeAtomicAddProperty(req, 30, FK_PROP_CRTC_ID, CRTC);
+    r = drmModeAtomicCommit(g.fd, req, DRM_MODE_ATOMIC_ALLOW_MODESET, NULL);
+    drmModeAtomicFree(req);
+    CHECK(r == 0 && fk_log_count("refused") == 1, "the locked mode refused, then the game's own commit taken (%d):\n%s", r,
+          fk_log());
+    CHECK(fk_crtc_vrefresh(CRTC) == 60 && fk_plane_fb(30) == g.fbs[0], "at the game's 60 Hz (%u)", fk_crtc_vrefresh(CRTC));
+    no_violations();
+}
+
 static void scenario_refresh_missing(void) {
     game g;
-    /* 75 Hz is not offered: the game's mode stays. (The lock off is every other scenario.) */
+    /* 75 Hz is not offered: the game's mode stays. */
     write_file("persist.props", "persist.gammaos.refresh.lock=1\npersist.gammaos.refresh.rate=75\n");
     dev_h700();
     add_outputs(1);
@@ -1672,6 +1943,7 @@ static void scenario_docked(void) {
     atomic = log_find("atomic", 0, "51.CRTC_ID=40", "51.CRTC_W=1920");
     CHECK(atomic >= 0 && strstr(fk_log_line(atomic), "51.zpos=3") && strstr(fk_log_line(atomic), "31.zpos=0"),
           "on Cluster0 above Smart0 on VP0, full TV size: '%s'", atomic >= 0 ? fk_log_line(atomic) : fk_log());
+    CHECK(covers(51, 1920, 1080), "over the whole TV:\n%s", fk_log());
     CHECK(fk_plane_crtc(41) == 0, "VP1's primary untouched");
     no_violations();
 }
@@ -1686,6 +1958,12 @@ static void scenario_docked_busy(void) {
     ov_send(&o, "pause on");
     CHECK(ov_expect(&o, "path ", 1000) && strstr(s_got, "plane 51") == NULL, "never on Cluster0: '%s'", s_got);
     CHECK(fk_plane_crtc(51) == VP1, "Cluster0 stays with VP1");
+    ov_send(&o, "frame 0");
+    ov_send(&o, "show");
+    sleep_ms(300);
+    CHECK(fk_plane_crtc(51) == VP1 && fk_plane_fb(51) == 263 && log_find("atomic", 0, "51.", NULL) < 0 &&
+              log_find("test", 0, "51.", NULL) < 0,
+          "nor is it taken when the menu shows:\n%s", fk_log());
     no_violations();
 }
 
@@ -1760,6 +2038,17 @@ static void scenario_follow(void) {
     CHECK(!ov_expect(&o, "samples", 300), "the same size: no new samples line");
     seq = sample_seq(map, bytes, NULL);
     CHECK(wait_seq_above(map, bytes, seq + 1, 2000) > seq + 1, "as shown, still sampling");
+    {
+        const uint32_t before = sample_seq(map, bytes, NULL);
+        const int64_t t = mono_ns();
+        uint32_t taken;
+        int64_t most;
+        sleep_ms(500);
+        taken = sample_seq(map, bytes, NULL) - before;
+        most = (mono_ns() - t) * 30 / 1000000000LL + 3;
+        CHECK((int64_t)taken <= most, "no more than the 30 a second asked for (%u, at most %lld)", (unsigned)taken,
+              (long long)most);
+    }
     ov_send(&o, "sample off\n");
     sleep_ms(200);
     seq = sample_seq(map, bytes, NULL);
@@ -1770,6 +2059,8 @@ static void scenario_follow(void) {
     CHECK(wait_seq_above(map, bytes, still, 2000) > still, "on again, in the same map");
     ov_send(&o, "sample 24 30 1\n");
     CHECK(ov_expect(&o, "samples 24", 1500) && s_got_nfds == 1, "a new size, a new map: '%s'", s_got);
+    CHECK(s_got_nfds == 1 && fstat(s_got_fds[0], &st) == 0 && (size_t)st.st_size == tp_sample_bytes(24),
+          "of the new size");
     game_stop(&g);
     munmap(map, bytes);
     close(fd);
@@ -2400,6 +2691,9 @@ typedef struct {
 /* DUAL-1: the preloaded hook's open() gives the game a copy of its display lease for the card, and
  * leaves every other open alone; thimsy_plane_open_card is the same for the hook's linked users. */
 int thimsy_plane_open_card(const char* path, int flags);
+int __open_2(const char* path, int flags);
+int __open64_2(const char* path, int flags);
+static int same_file(int a, int b);
 static void scenario_lease_open(void) {
     char lease_path[700], other[700];
     struct stat a, b;
@@ -2431,6 +2725,15 @@ static void scenario_lease_open(void) {
     fd = open64("/dev/dri/card0", O_RDWR);
     fd2 = thimsy_plane_open_card("/dev/dri/card0", O_RDWR | O_CLOEXEC);
     CHECK(fd >= 0 && fd2 >= 0, "open64 and the linked users' call");
+    close(fd);
+    close(fd2);
+    fd = openat64(AT_FDCWD, "/dev/dri/card0", O_RDWR);
+    CHECK(fd >= 0 && same_file(fd, lease), "openat64");
+    close(fd);
+    /* What a program built with _FORTIFY_SOURCE calls instead. */
+    fd = __open_2("/dev/dri/card0", O_RDWR);
+    fd2 = __open64_2("/dev/dri/card0", O_RDWR);
+    CHECK(fd >= 0 && fd2 >= 0 && same_file(fd, lease) && same_file(fd2, lease), "the fortified opens");
     close(fd);
     close(fd2);
     /* Every other path is the real open, O_CREAT's mode included. */
@@ -2808,14 +3111,17 @@ static void bfi_game_start(bfi_game* b, int atomic, uint32_t mhz) {
         game_start(&b->g, 640, 480);
     fd = memfd_create("tp-game-fd", MFD_CLOEXEC);
     if (fd < 0 || ftruncate(fd, (off_t)(FK_DUMB_MAP_STRIDE * BFI_HANDLES)) != 0)
-        fprintf(stderr, "no memfd for the game's fd: %s\n", strerror(errno));
+        CHECK(0, "no memfd for the game's fd: %s", strerror(errno));
     else
         b->g.fd = fd;
 }
 
 static void bfi_run(bfi_game* b) {
     __atomic_store_n(&b->run, 1, __ATOMIC_RELEASE);
-    pthread_create(&b->thread, NULL, bfi_game_loop, b);
+    if (pthread_create(&b->thread, NULL, bfi_game_loop, b) != 0) {
+        CHECK(0, "no thread for the game");
+        __atomic_store_n(&b->run, 0, __ATOMIC_RELEASE);
+    }
 }
 
 static void bfi_stop(bfi_game* b) {
@@ -3147,6 +3453,45 @@ static void scenario_bfi_rescue_link(void) {
     no_violations();
 }
 
+/* The Quick Menu over a game with BFI on: no black refresh behind it, the game goes on under it, and
+ * BFI comes back once it is down. */
+static void scenario_bfi_menu(void) {
+    overlay o;
+    bfi_game b;
+    char seq[512];
+    int busy = 0, mark, flips;
+    write_settings("persist.gammaos.bfi.enable=true\npersist.gammaos.bfi.mode=layer\npersist.gammaos.bfi.black_floor=0.1\n");
+    dev_h700();
+    ov_listen(&o);
+    bfi_game_start(&b, 0, 60000);
+    drmModePageFlip(b.g.fd, CRTC, b.g.fbs[1], 0, NULL); /* the game attaches */
+    CHECK(ov_accept(&o, 3000) && ov_expect(&o, "path a", 1000), "connected: '%s'", s_got);
+    mark = fk_log_lines(); /* not cleared: bfi_black_fb reads how the black buffer was made */
+    bfi_run(&b);
+    sleep_ms(600);
+    bfi_sequence(&b, mark, seq, sizeof(seq), &busy);
+    CHECK(count_char(seq, 'b') >= 5, "BFI runs (%s)", seq);
+    ov_send(&o, "frame 0");
+    ov_send(&o, "show");
+    CHECK(ov_expect(&o, "shown", 2000) && covers(31, 640, 480), "the menu comes up over it:\n%s", fk_log());
+    sleep_ms(100);
+    mark = fk_log_lines();
+    flips = bfi_count(&b.flips);
+    sleep_ms(300);
+    bfi_sequence(&b, mark, seq, sizeof(seq), &busy);
+    CHECK(count_char(seq, 'b') == 0, "no black behind the menu (%s)", seq);
+    CHECK(bfi_count(&b.flips) >= flips + 5, "the game goes on under it (%d -> %d flips)", flips, bfi_count(&b.flips));
+    ov_send(&o, "hide");
+    CHECK(ov_expect(&o, "hidden", 1000) && fk_plane_fb(31) == 0, "the menu goes down");
+    mark = fk_log_lines();
+    sleep_ms(800);
+    bfi_sequence(&b, mark, seq, sizeof(seq), &busy);
+    CHECK(count_char(seq, 'b') >= 5, "and BFI runs again (%s)", seq);
+    bfi_stop(&b);
+    bfi_events_ok(&b, "menu");
+    no_violations();
+}
+
 /* An atomic game whose commits set OUT_FENCE_PTR (the kernel writes the fence's fd into the game's
  * memory at the commit): a held copy would write it later, into memory the game may have reused, so
  * no such commit is held and BFI stays off for the launch. */
@@ -3205,12 +3550,36 @@ static const scenario kScenarios[] = {
     {"bfi_bypass", scenario_bfi_bypass},       {"bfi_toggle", scenario_bfi_toggle},
     {"bfi_rescue_link", scenario_bfi_rescue_link}, {"bfi_fence", scenario_bfi_fence},
     {"retarget", scenario_retarget},         {"retarget_bfi", scenario_retarget_bfi},
+    {"fork", scenario_fork},                 {"loader", scenario_loader},
+    {"junk", scenario_junk},                 {"reconnect", scenario_reconnect},
+    {"colour_docked", scenario_colour_docked}, {"refresh_refused", scenario_refresh_refused},
+    {"refresh_refused_atomic", scenario_refresh_refused_atomic}, {"bfi_menu", scenario_bfi_menu},
 };
+
+/* Every THIMSY_* variable of the caller's goes: run from inside a staged game, the scenarios would
+ * find its overlay, its lease and its output. What the Makefile and a debugging run set stays. */
+static void scrub_env(void) {
+    char** e = environ;
+    while (e != NULL && *e != NULL) {
+        const char* eq = strchr(*e, '=');
+        char name[64];
+        const size_t n = eq != NULL ? (size_t)(eq - *e) : 0;
+        if (strncmp(*e, "THIMSY_", 7) != 0 || n == 0 || n >= sizeof(name)) {
+            e++;
+            continue;
+        }
+        memcpy(name, *e, n);
+        name[n] = '\0';
+        if (strcmp(name, "THIMSY_SHADERS_DIR") == 0 || strcmp(name, "THIMSY_PLANE_DEBUG") == 0 || unsetenv(name) != 0)
+            e++;
+    }
+}
 
 int main(int argc, char** argv) {
     char base[] = "/tmp/tp-shell-XXXXXX";
     size_t i;
     int failed = 0, run = 0;
+    scrub_env();
     if (mkdtemp(base) == NULL) {
         perror("mkdtemp");
         return 1;
@@ -3236,12 +3605,16 @@ int main(int argc, char** argv) {
             kScenarios[i].run();
             fprintf(stderr, "%s: %d checks, %d failed\n", kScenarios[i].name, s_tests, s_failed);
             fflush(stderr);
-            _exit(s_failed ? 1 : 0);
+            _exit(s_failed || s_tests == 0 ? 1 : 0);
         }
         if (pid < 0 || waitpid(pid, &status, 0) != pid || !WIFEXITED(status) || WEXITSTATUS(status) != 0) {
             failed++;
             fprintf(stderr, "scenario %s FAILED (status 0x%x)\n", kScenarios[i].name, (unsigned)status);
         }
+    }
+    if (run == 0) {
+        fprintf(stderr, "no scenario is called '%s'\n", argc > 1 ? argv[1] : "");
+        return 2;
     }
     printf("%d scenarios, %d failed\n", run, failed);
     return failed ? 1 : 0;

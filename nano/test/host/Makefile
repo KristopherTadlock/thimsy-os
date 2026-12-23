@@ -181,8 +181,9 @@ $(foreach p,$(UNIT_PROGRAMS),$(eval $(call UNIT_RULE,$(p))))
 # program fails, or if there is none to run (a misspelt PROGRAMS=). Totals come from the stand-in's
 # "N tests, M failed" line, or GoogleTest's own lines.
 UNIT_DATA := $(UNIT_O)/data
+# THIMSY_DIR: the repository, whose mods/ lists some tests hold Nano's catalogues to (skipped without it).
 UNIT_ENV = NANO_TEST_FIXTURES=$(UNIT_DATA)/test/fixtures NANO_DAIJISHOU_DIR=$(UNIT_DATA)/ps3xmb/daijishou \
-	TMPDIR=$(UNIT_O)/tmp $(COMPAT_TEST_ENV)
+	TMPDIR=$(UNIT_O)/tmp THIMSY_DIR=$(REPO) $(COMPAT_TEST_ENV)
 ASSET_DIRS := ps3xmb nano_esde_themes nano_esde_assets
 # Real directories, so a test's "fixtures/../../ps3xmb" stays in the data tree. nano/'s files are
 # copied (android::base::ReadFileToString refuses a symbolic link, as on Android); the base's asset

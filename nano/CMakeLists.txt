@@ -680,7 +680,7 @@ if(NANO_BUILD_TESTS)
                  WORKING_DIRECTORY "${NANO_UNIT_DIR}/run")
         set_tests_properties(${_p} PROPERTIES
             FIXTURES_REQUIRED nano_unit_data
-            ENVIRONMENT "NANO_TEST_FIXTURES=${NANO_UNIT_DIR}/data/test/fixtures;NANO_DAIJISHOU_DIR=${NANO_UNIT_DIR}/data/ps3xmb/daijishou;TMPDIR=${NANO_UNIT_DIR}/tmp;ASAN_OPTIONS=detect_leaks=1;UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1")
+            ENVIRONMENT "NANO_TEST_FIXTURES=${NANO_UNIT_DIR}/data/test/fixtures;NANO_DAIJISHOU_DIR=${NANO_UNIT_DIR}/data/ps3xmb/daijishou;TMPDIR=${NANO_UNIT_DIR}/tmp;THIMSY_DIR=${NANO_DIR}/..;ASAN_OPTIONS=detect_leaks=1;UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1")
         if(NANO_UNIT_ASSETS_${_p} AND NOT NANO_DATA)
             # Needs the base's asset folders (nano_tree.py compose; set NANO_DATA).
             set_tests_properties(${_p} PROPERTIES DISABLED TRUE)

@@ -45,6 +45,9 @@ void fk_add_crtc(uint32_t id, uint32_t w, uint32_t h, uint32_t vrefresh);
 void fk_add_plane(const fk_plane* p);
 /* Commits (TEST_ONLY or real) that put a framebuffer on this plane fail with EINVAL. */
 void fk_refuse_plane(uint32_t plane_id, int refuse);
+/* A mode set, legacy or atomic, at this refresh (Hz) fails with EINVAL though the connector lists the
+ * mode; 0, as fk_reset leaves it, refuses none. */
+void fk_refuse_refresh(uint32_t vrefresh);
 /* Sets a plane's framebuffer as if an earlier commit had (a game's start state). */
 void fk_set_plane_fb(uint32_t plane_id, uint32_t crtc_id, uint32_t fb_id);
 
@@ -52,7 +55,7 @@ int fk_cap_atomic(void);
 int fk_cap_universal(void);
 uint32_t fk_plane_fb(uint32_t plane_id);
 uint32_t fk_plane_crtc(uint32_t plane_id);
-uint64_t fk_plane_prop(uint32_t plane_id, const char* name); /* the value an atomic commit set */
+uint64_t fk_plane_prop(uint32_t plane_id, const char* name); /* the value a commit or SetPlane set */
 /* A live framebuffer's size: 1 with *w and *h set, 0 when fb_id names none. */
 int fk_fb_size(uint32_t fb_id, uint32_t* w, uint32_t* h);
 /* The CRTC's next count page flips are refused with EBUSY and change nothing, as the kernel refuses
