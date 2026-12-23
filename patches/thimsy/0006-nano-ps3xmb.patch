@@ -19267,7 +19267,7 @@ index 20b108caa40..48622b684a0 100644
  }
 \ No newline at end of file
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
-index 41460c4134e..ef1d21f69d8 100644
+index 41460c4134e..73342ec7bd7 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 @@ -1,4 +1,8 @@
@@ -19665,7 +19665,7 @@ index 41460c4134e..ef1d21f69d8 100644
   "Cleaning": "جارٍ التنظيف",
   "Completion": "الإكمال",
   "Compression": "الضغط",
-@@ -1899,5 +1948,2202 @@
+@@ -1899,5 +1948,2204 @@
   "save states": "حالات حفظ",
   "file": "ملف",
   "files": "ملفات",
@@ -21076,6 +21076,7 @@ index 41460c4134e..ef1d21f69d8 100644
 + "Moving Files to the microSD Card": "نقل الملفات إلى بطاقة microSD",
 + "Moving ES-DE...": "جارٍ نقل ES-DE...",
 + "Moving emulator files...": "جارٍ نقل ملفات المحاكيات...",
++ "Moving the emulator files was cancelled.": "تم إلغاء نقل ملفات المحاكيات.",
 + "There were no files to move.": "لم تكن هناك ملفات لنقلها.",
 + "Thimsy now uses the ES-DE folder on the microSD card.": "يستخدم Thimsy الآن مجلد ES-DE الموجود على بطاقة microSD.",
 + "Cross: Select": "Cross: اختيار",
@@ -21175,6 +21176,7 @@ index 41460c4134e..ef1d21f69d8 100644
 + "%s: %s could not be installed": "%s: تعذّر تثبيت %s",
 + "%s not installed": "%s غير مثبّت",
 + "%s has no folder set up yet; its files were skipped": "لم يُعدّ مجلد لـ %s بعد؛ تم تخطي ملفاته",
++ "%s is still open, so it was not set up. Close it, then install again.": "%s لا يزال مفتوحًا، لذا لم يتم إعداده. أغلقه ثم ثبّت مرة أخرى.",
 + "MAME 2003-Plus reads BIOS zips from the game's folder: copy them there for it.": "يقرأ MAME 2003-Plus ملفات zip الخاصة بـ BIOS من مجلد اللعبة: انسخها إلى هناك.",
 + "%d other files were not recognised: %s": "ملفات أخرى لم يُتعرّف عليها (%d): %s",
 + "Checked by ARMSX2": "يتحقق منه ARMSX2",
@@ -21871,10 +21873,10 @@ index 41460c4134e..ef1d21f69d8 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
 new file mode 100644
-index 00000000000..693302df6be
+index 00000000000..54455fe175d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
-@@ -0,0 +1,4149 @@
+@@ -0,0 +1,4151 @@
 +{
 + "Flycast's defaults for this pad": "Flycasts standarder for denne controller",
 + "This game may use its own mapping": "Dette spil bruger muligvis sin egen tildeling",
@@ -25231,6 +25233,7 @@ index 00000000000..693302df6be
 + "Moving Files to the microSD Card": "Flytter filer til microSD-kortet",
 + "Moving ES-DE...": "Flytter ES-DE...",
 + "Moving emulator files...": "Flytter emulatorfiler...",
++ "Moving the emulator files was cancelled.": "Flytningen af emulatorfilerne blev annulleret.",
 + "There were no files to move.": "Der var ingen filer at flytte.",
 + "Thimsy now uses the ES-DE folder on the microSD card.": "Thimsy bruger nu ES-DE-mappen på microSD-kortet.",
 + "Cross: Select": "Cross: Vælg",
@@ -25330,6 +25333,7 @@ index 00000000000..693302df6be
 + "%s: %s could not be installed": "%s: %s kunne ikke installeres",
 + "%s not installed": "%s ikke installeret",
 + "%s has no folder set up yet; its files were skipped": "%s har endnu ingen mappe; dens filer blev sprunget over",
++ "%s is still open, so it was not set up. Close it, then install again.": "%s er stadig åben og blev derfor ikke sat op. Luk den, og installer igen.",
 + "MAME 2003-Plus reads BIOS zips from the game's folder: copy them there for it.": "MAME 2003-Plus læser BIOS-zip-filer fra spillets mappe: kopiér dem derhen.",
 + "%d other files were not recognised: %s": "%d andre filer blev ikke genkendt: %s",
 + "Checked by ARMSX2": "Kontrolleres af ARMSX2",
@@ -26025,7 +26029,7 @@ index 00000000000..693302df6be
 + "%s Menu": "%s-menu"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
-index 807f860d69d..432f7e43fea 100644
+index 807f860d69d..a0253b3d030 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 @@ -1,4 +1,8 @@
@@ -26423,7 +26427,7 @@ index 807f860d69d..432f7e43fea 100644
   "Cleaning": "Aufräumen",
   "Completion": "Fortschritt",
   "Compression": "Komprimierung",
-@@ -1897,5 +1946,2204 @@
+@@ -1897,5 +1946,2206 @@
   "save states": "Spielstände",
   "file": "Datei",
   "files": "Dateien",
@@ -27834,6 +27838,7 @@ index 807f860d69d..432f7e43fea 100644
 + "Moving Files to the microSD Card": "Dateien werden auf die microSD-Karte verschoben",
 + "Moving ES-DE...": "ES-DE wird verschoben...",
 + "Moving emulator files...": "Emulator-Dateien werden verschoben...",
++ "Moving the emulator files was cancelled.": "Das Verschieben der Emulator-Dateien wurde abgebrochen.",
 + "There were no files to move.": "Es gab keine Dateien zum Verschieben.",
 + "Thimsy now uses the ES-DE folder on the microSD card.": "Thimsy verwendet jetzt den ES-DE-Ordner auf der microSD-Karte.",
 + "Cross: Select": "Cross: Auswählen",
@@ -27933,6 +27938,7 @@ index 807f860d69d..432f7e43fea 100644
 + "%s: %s could not be installed": "%s: %s konnte nicht installiert werden",
 + "%s not installed": "%s nicht installiert",
 + "%s has no folder set up yet; its files were skipped": "Für %s ist noch kein Ordner eingerichtet; seine Dateien wurden übersprungen",
++ "%s is still open, so it was not set up. Close it, then install again.": "%s ist noch geöffnet und wurde deshalb nicht eingerichtet. Schließen Sie es und installieren Sie erneut.",
 + "MAME 2003-Plus reads BIOS zips from the game's folder: copy them there for it.": "MAME 2003-Plus liest BIOS-ZIPs aus dem Ordner des Spiels: Kopieren Sie sie dorthin.",
 + "%d other files were not recognised: %s": "%d weitere Dateien wurden nicht erkannt: %s",
 + "Checked by ARMSX2": "Von ARMSX2 geprüft",
@@ -28631,10 +28637,10 @@ index 807f860d69d..432f7e43fea 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
 new file mode 100644
-index 00000000000..dd81028107c
+index 00000000000..15c13dfe592
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
-@@ -0,0 +1,4149 @@
+@@ -0,0 +1,4151 @@
 +{
 + "Flycast's defaults for this pad": "Προεπιλογές του Flycast για αυτό το χειριστήριο",
 + "This game may use its own mapping": "Αυτό το παιχνίδι μπορεί να έχει δική του αντιστοίχιση",
@@ -31991,6 +31997,7 @@ index 00000000000..dd81028107c
 + "Moving Files to the microSD Card": "Μετακίνηση αρχείων στην κάρτα microSD",
 + "Moving ES-DE...": "Μετακίνηση του ES-DE...",
 + "Moving emulator files...": "Μετακίνηση αρχείων εξομοιωτών...",
++ "Moving the emulator files was cancelled.": "Η μετακίνηση των αρχείων εξομοιωτών ακυρώθηκε.",
 + "There were no files to move.": "Δεν υπήρχαν αρχεία για μετακίνηση.",
 + "Thimsy now uses the ES-DE folder on the microSD card.": "Το Thimsy χρησιμοποιεί πλέον τον φάκελο ES-DE της κάρτας microSD.",
 + "Cross: Select": "Cross: Επιλογή",
@@ -32090,6 +32097,7 @@ index 00000000000..dd81028107c
 + "%s: %s could not be installed": "%s: δεν ήταν δυνατή η εγκατάσταση του %s",
 + "%s not installed": "Το %s δεν εγκαταστάθηκε",
 + "%s has no folder set up yet; its files were skipped": "Το %s δεν έχει ακόμη ρυθμισμένο φάκελο· τα αρχεία του παραλείφθηκαν",
++ "%s is still open, so it was not set up. Close it, then install again.": "Το %s είναι ακόμη ανοιχτό, γι' αυτό δεν ρυθμίστηκε. Κλείστε το και εγκαταστήστε ξανά.",
 + "MAME 2003-Plus reads BIOS zips from the game's folder: copy them there for it.": "Το MAME 2003-Plus διαβάζει τα zip του BIOS από τον φάκελο του παιχνιδιού: αντιγράψτε τα εκεί.",
 + "%d other files were not recognised: %s": "%d ακόμη αρχεία δεν αναγνωρίστηκαν: %s",
 + "Checked by ARMSX2": "Ελέγχεται από το ARMSX2",
@@ -32785,7 +32793,7 @@ index 00000000000..dd81028107c
 + "%s Menu": "Μενού %s"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
-index 8735fdbe40f..3a81594855a 100644
+index 8735fdbe40f..b2c6c48cc3e 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 @@ -1,4 +1,8 @@
@@ -33183,7 +33191,7 @@ index 8735fdbe40f..3a81594855a 100644
   "Cleaning": "Limpiando",
   "Completion": "Progreso",
   "Compression": "Compresión",
-@@ -1911,5 +1960,2190 @@
+@@ -1911,5 +1960,2192 @@
   "save states": "estados",
   "file": "archivo",
   "files": "archivos",
@@ -34580,6 +34588,7 @@ index 8735fdbe40f..3a81594855a 100644
 + "Moving Files to the microSD Card": "Moviendo archivos a la tarjeta microSD",
 + "Moving ES-DE...": "Moviendo ES-DE...",
 + "Moving emulator files...": "Moviendo archivos de emuladores...",
++ "Moving the emulator files was cancelled.": "Se canceló el movimiento de los archivos de emuladores.",
 + "There were no files to move.": "No había archivos que mover.",
 + "Thimsy now uses the ES-DE folder on the microSD card.": "Thimsy ahora usa la carpeta ES-DE de la tarjeta microSD.",
 + "Cross: Select": "Cross: Seleccionar",
@@ -34679,6 +34688,7 @@ index 8735fdbe40f..3a81594855a 100644
 + "%s: %s could not be installed": "%s: no se pudo instalar %s",
 + "%s not installed": "%s no instalado",
 + "%s has no folder set up yet; its files were skipped": "%s aún no tiene carpeta configurada; se omitieron sus archivos",
++ "%s is still open, so it was not set up. Close it, then install again.": "%s sigue abierto, así que no se configuró. Ciérralo y vuelve a instalar.",
 + "MAME 2003-Plus reads BIOS zips from the game's folder: copy them there for it.": "MAME 2003-Plus lee los zip de BIOS de la carpeta del juego: cópialos allí.",
 + "%d other files were not recognised: %s": "No se reconocieron otros %d archivos: %s",
 + "Checked by ARMSX2": "Lo comprueba ARMSX2",
@@ -35377,10 +35387,10 @@ index 8735fdbe40f..3a81594855a 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
 new file mode 100644
-index 00000000000..19b65f8b23a
+index 00000000000..186454126e9
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
-@@ -0,0 +1,4149 @@
+@@ -0,0 +1,4151 @@
 +{
 + "Flycast's defaults for this pad": "Flycastin oletukset tälle ohjaimelle",
 + "This game may use its own mapping": "Tämä peli voi käyttää omaa näppäinasetteluaan",
@@ -38737,6 +38747,7 @@ index 00000000000..19b65f8b23a
 + "Moving Files to the microSD Card": "Siirretään tiedostoja microSD-kortille",
 + "Moving ES-DE...": "Siirretään ES-DE:tä...",
 + "Moving emulator files...": "Siirretään emulaattoritiedostoja...",
++ "Moving the emulator files was cancelled.": "Emulaattoritiedostojen siirto peruutettiin.",
 + "There were no files to move.": "Siirrettäviä tiedostoja ei ollut.",
 + "Thimsy now uses the ES-DE folder on the microSD card.": "Thimsy käyttää nyt microSD-kortin ES-DE-kansiota.",
 + "Cross: Select": "Cross: Valitse",
@@ -38836,6 +38847,7 @@ index 00000000000..19b65f8b23a
 + "%s: %s could not be installed": "%s: kohdetta %s ei voitu asentaa",
 + "%s not installed": "%s ei asennettu",
 + "%s has no folder set up yet; its files were skipped": "%s: kansiota ei ole vielä määritetty; tiedostot ohitettiin",
++ "%s is still open, so it was not set up. Close it, then install again.": "%s on vielä auki, joten sitä ei määritetty. Sulje se ja asenna uudelleen.",
 + "MAME 2003-Plus reads BIOS zips from the game's folder: copy them there for it.": "MAME 2003-Plus lukee BIOS-zipit pelin kansiosta: kopioi ne sinne.",
 + "%d other files were not recognised: %s": "%d muuta tiedostoa jäi tunnistamatta: %s",
 + "Checked by ARMSX2": "ARMSX2 tarkistaa",
@@ -39531,7 +39543,7 @@ index 00000000000..19b65f8b23a
 + "%s Menu": "%s-valikko"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
-index 0ced4d0cba7..529e01b6739 100644
+index 0ced4d0cba7..5c3df4e113c 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 @@ -1,4 +1,8 @@
@@ -39931,7 +39943,7 @@ index 0ced4d0cba7..529e01b6739 100644
   "Cleaning": "Nettoyage",
   "Completion": "Progression",
   "Compression": "Compression",
-@@ -1897,5 +1946,2204 @@
+@@ -1897,5 +1946,2206 @@
   "save states": "états",
   "file": "fichier",
   "files": "fichiers",
@@ -41342,6 +41354,7 @@ index 0ced4d0cba7..529e01b6739 100644
 + "Moving Files to the microSD Card": "Déplacement des fichiers vers la carte microSD",
 + "Moving ES-DE...": "Déplacement d'ES-DE...",
 + "Moving emulator files...": "Déplacement des fichiers des émulateurs...",
++ "Moving the emulator files was cancelled.": "Le déplacement des fichiers des émulateurs a été annulé.",
 + "There were no files to move.": "Il n'y avait aucun fichier à déplacer.",
 + "Thimsy now uses the ES-DE folder on the microSD card.": "Thimsy utilise maintenant le dossier ES-DE de la carte microSD.",
 + "Cross: Select": "Cross: Sélectionner",
@@ -41441,6 +41454,7 @@ index 0ced4d0cba7..529e01b6739 100644
 + "%s: %s could not be installed": "%s : impossible d'installer %s",
 + "%s not installed": "%s non installé",
 + "%s has no folder set up yet; its files were skipped": "%s n'a pas encore de dossier configuré ; ses fichiers ont été ignorés",
++ "%s is still open, so it was not set up. Close it, then install again.": "%s est encore ouvert et n'a donc pas été configuré. Fermez-le, puis réinstallez.",
 + "MAME 2003-Plus reads BIOS zips from the game's folder: copy them there for it.": "MAME 2003-Plus lit les zip de BIOS dans le dossier du jeu : copiez-les là-bas.",
 + "%d other files were not recognised: %s": "%d autres fichiers n'ont pas été reconnus : %s",
 + "Checked by ARMSX2": "Vérifié par ARMSX2",
@@ -42139,10 +42153,10 @@ index 0ced4d0cba7..529e01b6739 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
 new file mode 100644
-index 00000000000..dbbb030b8d8
+index 00000000000..0d575a82b0f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
-@@ -0,0 +1,4149 @@
+@@ -0,0 +1,4151 @@
 +{
 + "Flycast's defaults for this pad": "ברירות המחדל של Flycast לבקר זה",
 + "This game may use its own mapping": "ייתכן שהמשחק משתמש במיפוי משלו",
@@ -45499,6 +45513,7 @@ index 00000000000..dbbb030b8d8
 + "Moving Files to the microSD Card": "מעביר קבצים לכרטיס microSD",
 + "Moving ES-DE...": "מעביר את ES-DE...",
 + "Moving emulator files...": "מעביר את קובצי האמולטורים...",
++ "Moving the emulator files was cancelled.": "העברת קובצי האמולטורים בוטלה.",
 + "There were no files to move.": "לא היו קבצים להעברה.",
 + "Thimsy now uses the ES-DE folder on the microSD card.": "Thimsy משתמש עכשיו בתיקיית ES-DE שבכרטיס microSD.",
 + "Cross: Select": "Cross: בחירה",
@@ -45598,6 +45613,7 @@ index 00000000000..dbbb030b8d8
 + "%s: %s could not be installed": "%s: לא ניתן היה להתקין את %s",
 + "%s not installed": "%s לא הותקן",
 + "%s has no folder set up yet; its files were skipped": "ל-%s עדיין לא הוגדרה תיקייה; הקבצים שלו דולגו",
++ "%s is still open, so it was not set up. Close it, then install again.": "%s עדיין פתוח ולכן לא הוגדר. סגור אותו והתקן שוב.",
 + "MAME 2003-Plus reads BIOS zips from the game's folder: copy them there for it.": "MAME 2003-Plus קורא קובצי zip של BIOS מהתיקייה של המשחק: העתק אותם לשם.",
 + "%d other files were not recognised: %s": "%d קבצים נוספים לא זוהו: %s",
 + "Checked by ARMSX2": "נבדק על ידי ARMSX2",
@@ -46293,7 +46309,7 @@ index 00000000000..dbbb030b8d8
 + "%s Menu": "תפריט %s"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
-index fabc43cd0d8..77dbbc3d0d5 100644
+index fabc43cd0d8..4491c0b7580 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 @@ -1,4 +1,8 @@
@@ -46691,7 +46707,7 @@ index fabc43cd0d8..77dbbc3d0d5 100644
   "Cleaning": "Pulizia",
   "Completion": "Avanzamento",
   "Compression": "Compressione",
-@@ -1904,5 +1953,2197 @@
+@@ -1904,5 +1953,2199 @@
   "save states": "stati",
   "file": "file",
   "files": "file",
@@ -48095,6 +48111,7 @@ index fabc43cd0d8..77dbbc3d0d5 100644
 + "Moving Files to the microSD Card": "Spostamento dei file sulla scheda microSD",
 + "Moving ES-DE...": "Spostamento di ES-DE...",
 + "Moving emulator files...": "Spostamento dei file degli emulatori...",
++ "Moving the emulator files was cancelled.": "Lo spostamento dei file degli emulatori è stato annullato.",
 + "There were no files to move.": "Non c'erano file da spostare.",
 + "Thimsy now uses the ES-DE folder on the microSD card.": "Thimsy ora usa la cartella ES-DE della scheda microSD.",
 + "Cross: Select": "Cross: Seleziona",
@@ -48194,6 +48211,7 @@ index fabc43cd0d8..77dbbc3d0d5 100644
 + "%s: %s could not be installed": "%s: impossibile installare %s",
 + "%s not installed": "%s non installato",
 + "%s has no folder set up yet; its files were skipped": "%s non ha ancora una cartella configurata; i suoi file sono stati saltati",
++ "%s is still open, so it was not set up. Close it, then install again.": "%s è ancora aperto, quindi non è stato configurato. Chiudilo e installa di nuovo.",
 + "MAME 2003-Plus reads BIOS zips from the game's folder: copy them there for it.": "MAME 2003-Plus legge gli zip del BIOS dalla cartella del gioco: copiali lì.",
 + "%d other files were not recognised: %s": "Altri %d file non sono stati riconosciuti: %s",
 + "Checked by ARMSX2": "Verificato da ARMSX2",

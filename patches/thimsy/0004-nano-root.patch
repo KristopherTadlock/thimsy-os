@@ -7438,7 +7438,7 @@ index 61c22621c2a..65bd33535ef 100644
  class SettingsTreeBuilder {
  public:
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuSetupWizard.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuSetupWizard.cpp
-index b44ae98de35..20105cb9d41 100644
+index b44ae98de35..8a77487ac8e 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuSetupWizard.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuSetupWizard.cpp
 @@ -18,6 +18,8 @@
@@ -8144,7 +8144,7 @@ index b44ae98de35..20105cb9d41 100644
  
          // Trigger step-specific actions
          if (mSetupStep == SETUP_WIFI) {
-@@ -499,6 +748,37 @@ void NanoMenu::updateSetupTransition() {
+@@ -499,6 +748,38 @@ void NanoMenu::updateSetupTransition() {
              mMenuState = MENU_SETUP_WIZARD;
              buildTimezoneList();
              beginTzGlobeFade();
@@ -8175,6 +8175,7 @@ index b44ae98de35..20105cb9d41 100644
 +            mMenuState = MENU_SETUP_WIZARD;
 +            mSetupMovePhase = 0;
 +            mSetupMoveDoneMs = 0;
++            mSetupMoveCancel = false;
 +            mSdMoveAutoNote.clear();
 +        } else if (mSetupStep == SETUP_BIOS) {
 +            mMenuState = MENU_SETUP_WIZARD;
@@ -8182,7 +8183,7 @@ index b44ae98de35..20105cb9d41 100644
          } else {
              mMenuState = MENU_SETUP_WIZARD;
          }
-@@ -530,19 +810,31 @@ void NanoMenu::handleSetupSelect() {
+@@ -530,19 +811,31 @@ void NanoMenu::handleSetupSelect() {
          // A in WiFi mode is handled by the WiFi screen
          handleWifiScreenSelect();
          break;
@@ -8222,7 +8223,7 @@ index b44ae98de35..20105cb9d41 100644
          break;
      case SETUP_FINISH:
          finishSetupWizard();
-@@ -573,11 +865,16 @@ void NanoMenu::handleSetupBack() {
+@@ -573,11 +866,19 @@ void NanoMenu::handleSetupBack() {
          }
          goBackSetupStep();
          break;
@@ -8235,12 +8236,15 @@ index b44ae98de35..20105cb9d41 100644
 +        // Can't go back during install; after a failure B tries again (the footer's Try Again).
 +        if (setuprules::mayRetry(setupInstallPage())) startSetupScript();
 +        break;
++    case SETUP_SDMOVE:
++        setupSdMoveCancel();   // the footer's Cancel, while the moves can still be
++        break;
 +    case SETUP_BIOS:
 +        biosDlgBack();
          break;
      case SETUP_FINISH:
          // No going back from finish
-@@ -588,6 +885,7 @@ void NanoMenu::handleSetupBack() {
+@@ -588,6 +889,7 @@ void NanoMenu::handleSetupBack() {
  }
  
  void NanoMenu::handleSetupUp() {
@@ -8248,7 +8252,7 @@ index b44ae98de35..20105cb9d41 100644
      switch (mSetupStep) {
      case SETUP_LANGUAGE:
          if (mLangSelected > 0) mLangSelected--;
-@@ -595,6 +893,9 @@ void NanoMenu::handleSetupUp() {
+@@ -595,6 +897,9 @@ void NanoMenu::handleSetupUp() {
      case SETUP_WIFI:
          handleWifiScreenUp();
          break;
@@ -8258,7 +8262,7 @@ index b44ae98de35..20105cb9d41 100644
      case SETUP_TIMEZONE:
          tzGlobeNav(-1);   // move selection (wraps) + ease the globe to the new city
          break;
-@@ -603,12 +904,19 @@ void NanoMenu::handleSetupUp() {
+@@ -603,12 +908,19 @@ void NanoMenu::handleSetupUp() {
          if (mSetupLogScrollTop > 0) mSetupLogScrollTop--;
          break;
      }
@@ -8278,7 +8282,7 @@ index b44ae98de35..20105cb9d41 100644
      switch (mSetupStep) {
      case SETUP_LANGUAGE:
          if (mLangSelected < LOCALE_COUNT - 1) mLangSelected++;
-@@ -616,6 +924,9 @@ void NanoMenu::handleSetupDown() {
+@@ -616,6 +928,9 @@ void NanoMenu::handleSetupDown() {
      case SETUP_WIFI:
          handleWifiScreenDown();
          break;
@@ -8288,7 +8292,7 @@ index b44ae98de35..20105cb9d41 100644
      case SETUP_TIMEZONE:
          tzGlobeNav(+1);   // move selection (wraps) + ease the globe to the new city
          break;
-@@ -626,6 +937,12 @@ void NanoMenu::handleSetupDown() {
+@@ -626,6 +941,12 @@ void NanoMenu::handleSetupDown() {
          if (mSetupLogScrollTop < maxScroll) mSetupLogScrollTop++;
          break;
      }
@@ -8301,7 +8305,7 @@ index b44ae98de35..20105cb9d41 100644
      default:
          break;
      }
-@@ -658,18 +975,28 @@ void NanoMenu::handleSetupStart() {
+@@ -658,18 +979,28 @@ void NanoMenu::handleSetupStart() {
              advanceSetupStep();
          }
          break;
@@ -8337,7 +8341,7 @@ index b44ae98de35..20105cb9d41 100644
          break;
      case SETUP_FINISH:
          finishSetupWizard();
-@@ -732,47 +1059,13 @@ void NanoMenu::renderSetupNdsBackdrop() {
+@@ -732,47 +1063,13 @@ void NanoMenu::renderSetupNdsBackdrop() {
  
  void NanoMenu::renderSetupWizard() {
      updateSetupTransition();
@@ -8386,7 +8390,7 @@ index b44ae98de35..20105cb9d41 100644
  
      // Anti-alias the wizard text on every step AFTER the Hello/Welcome screen
      // (language, timezone, the Wi-Fi/Bluetooth net wizard, installing, finish).
-@@ -830,13 +1123,14 @@ void NanoMenu::renderSetupWizard() {
+@@ -830,13 +1127,14 @@ void NanoMenu::renderSetupWizard() {
  
      // Auto-advance: once setup.sh has finished, move on to the finish screen by itself after
      // 10 s. The "Continue" footer hint with its Start glyph left people unsure what to press
@@ -8405,7 +8409,7 @@ index b44ae98de35..20105cb9d41 100644
              mSetupScriptDoneMs = 0;
              advanceSetupStep();
          }
-@@ -863,8 +1157,12 @@ void NanoMenu::renderSetupWizard() {
+@@ -863,8 +1161,12 @@ void NanoMenu::renderSetupWizard() {
      case SETUP_LANGUAGE:   renderSetupLanguage();      break;
      case SETUP_WELCOME:    renderSetupWelcome();       break;
      case SETUP_WIFI:       renderSetupWifiStep();      break;
@@ -8418,7 +8422,7 @@ index b44ae98de35..20105cb9d41 100644
      case SETUP_FINISH:     renderSetupFinish();        break;
      default: break;
      }
-@@ -933,6 +1231,20 @@ void NanoMenu::renderSetupWelcome() {
+@@ -933,6 +1235,20 @@ void NanoMenu::renderSetupWelcome() {
           "T\xC3\xBCrk\xC3\xA7""e"},
          {"Cze\xC5\x9B\xC4\x87",
           "Polski"},
@@ -8439,7 +8443,7 @@ index b44ae98de35..20105cb9d41 100644
      };
      static const int kNumGreetings = sizeof(kGreetings) / sizeof(kGreetings[0]);
  
-@@ -1040,7 +1352,8 @@ void NanoMenu::renderSetupWelcome() {
+@@ -1040,7 +1356,8 @@ void NanoMenu::renderSetupWelcome() {
      // Pulsing "Press A to begin" at the bottom
      float promptScale = 1.8f * sf;
      float pulse = 0.5f + 0.5f * sinf((float)elapsedRealtime() * 0.003f);
@@ -8449,7 +8453,7 @@ index b44ae98de35..20105cb9d41 100644
      float promptW = measureText(prompt, promptScale);
      float promptX = ((float)mWidth - promptW) / 2.0f;
      float promptY = (float)mHeight - 80.0f * sf;
-@@ -1103,11 +1416,113 @@ void NanoMenu::renderSetupTimezone() {
+@@ -1103,11 +1420,113 @@ void NanoMenu::renderSetupTimezone() {
      renderTimezoneGlobe();
  }
  
@@ -8564,7 +8568,7 @@ index b44ae98de35..20105cb9d41 100644
      { ps3::LayoutParams lp; lp.panelW = mWidth; lp.panelH = mHeight;
        lp.uiScale = mPs3UiScale; ps3::layoutCompute(lp); }
      float ui = mPs3UiScale; if (ui < 0.5f) ui = 0.5f; if (ui > 2.0f) ui = 2.0f;
-@@ -1131,8 +1546,10 @@ void NanoMenu::renderSetupInstalling() {
+@@ -1131,8 +1550,10 @@ void NanoMenu::renderSetupInstalling() {
      mTextOutlineMode = 1; mTextOutlineRatio = 0.5f;
  
      // Header: title + dividers.
@@ -8577,7 +8581,7 @@ index b44ae98de35..20105cb9d41 100644
      ps3DlgText(title, X(160.0f), Y(187.0f), FS(28.0f), 1, 1, 1, alpha, 0);
      float divLw = fmaxf(1.0f, DS(1.0f));
      drawQuad(ps3::gFrameX, Y(innerTop), ps3::gFrameW, divLw, 1, 1, 1, 0.55f * alpha);
-@@ -1150,9 +1567,9 @@ void NanoMenu::renderSetupInstalling() {
+@@ -1150,9 +1571,9 @@ void NanoMenu::renderSetupInstalling() {
      const float logTopV = innerTop + 46.0f, logRowV = 28.0f;
      float availV = (innerBot - 26.0f) - logTopV;
      int visibleRows = (int)(availV / logRowV); if (visibleRows < 4) visibleRows = 4;
@@ -8590,7 +8594,7 @@ index b44ae98de35..20105cb9d41 100644
          std::vector<std::string> tail;
          {
              std::lock_guard<std::mutex> lk(mSetupLogMutex);
-@@ -1188,7 +1605,7 @@ void NanoMenu::renderSetupInstalling() {
+@@ -1188,7 +1609,7 @@ void NanoMenu::renderSetupInstalling() {
              }
              if (!cur.empty()) mSetupLogRows.push_back({cur, kind});
          }
@@ -8599,7 +8603,7 @@ index b44ae98de35..20105cb9d41 100644
          mSetupLogRowsForW = maxLogW;
      }
      int totalRows = (int)mSetupLogRows.size();
-@@ -1204,13 +1621,21 @@ void NanoMenu::renderSetupInstalling() {
+@@ -1204,13 +1625,21 @@ void NanoMenu::renderSetupInstalling() {
                     lfs, r, g, b, alpha * 0.92f, 0);
      }
  
@@ -39852,10 +39856,10 @@ index 00000000000..a57e0a10a3d
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp b/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp
 new file mode 100644
-index 00000000000..348846813e5
+index 00000000000..bbfefa8d5cc
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp
-@@ -0,0 +1,4519 @@
+@@ -0,0 +1,4523 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -42513,6 +42517,10 @@ index 00000000000..348846813e5
 +    const long long at = atoll(v);
 +    return at > 0 && (long long)uptimeMillis() - at < 5000;
 +}
++// Asked again once the last ask has expired (a file that takes longer to copy): call it until the sync ends.
++void NanoMenu::emuSyncAskStop() {
++    if (!emuSyncStopAsked()) property_set(kEmuSyncStopProp, std::to_string(uptimeMillis()).c_str());
++}
 +static std::mutex sEmuSyncMutex;   // the home and a worker thread: one sync at a time
 +
 +bool NanoMenu::emuSdMode() {
@@ -44821,10 +44829,10 @@ index 00000000000..6d29fb2ebd1
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSetupRules.h b/frameworks/base/cmds/gammaos-nano/NanoSetupRules.h
 new file mode 100644
-index 00000000000..552812fa1c4
+index 00000000000..ff4c5056604
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSetupRules.h
-@@ -0,0 +1,97 @@
+@@ -0,0 +1,108 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -44842,7 +44850,8 @@ index 00000000000..552812fa1c4
 + */
 +
 +// The setup wizard's rules that need no screen (NanoMenuSetupWizard.cpp): what the "Configuring
-+// Thimsy..." page shows and which buttons it takes, and the split of the install log into lines.
++// Thimsy..." page shows and which buttons it takes, when the microSD moves can be cancelled, and the
++// split of the install log into lines.
 +#pragma once
 +
 +#include <stddef.h>
@@ -44886,6 +44895,16 @@ index 00000000000..552812fa1c4
 +// The step that went on without an end may still be writing the emulators' files: the microSD step,
 +// which moves them, is left out then (the settings have the same moves).
 +inline bool mayMoveFiles(Result r) { return r != Result::Running; }
++
++// The steps of the microSD moves' page (NanoMenu::mSetupMovePhase), in this order: ES-DE's move, the
++// emulators' settings brought in step with the card, the emulator files' move.
++enum MoveStep : int { kMoveStart = 0, kMoveEsde = 1, kMoveNext = 2, kMoveEmulators = 3, kMoveDone = 4, kMoveSettings = 5 };
++// B cancels what is left of them, once. A move that copies can be: every original is still in its place
++// and the card gets back what it had. Past its copy (committed) it only finishes, as at the home.
++inline bool mayCancelMove(int step, bool committed, bool asked) {
++    if (asked || step == kMoveStart || step == kMoveDone) return false;
++    return !committed || (step != kMoveEsde && step != kMoveEmulators);
++}
 +
 +// The install log's bytes as lines: a line is given out once its end is there, so one read while it is
 +// being written is not shown in two halves. Empty lines are left out.

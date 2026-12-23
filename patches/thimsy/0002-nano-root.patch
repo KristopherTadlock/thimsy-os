@@ -7762,10 +7762,10 @@ index 00000000000..a0a9acaba21
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBiosInstall.cpp b/frameworks/base/cmds/gammaos-nano/NanoBiosInstall.cpp
 new file mode 100644
-index 00000000000..776774159ed
+index 00000000000..0f21cd690e3
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBiosInstall.cpp
-@@ -0,0 +1,259 @@
+@@ -0,0 +1,261 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -7790,7 +7790,8 @@ index 00000000000..776774159ed
 +// biosInstallProgress().
 +//
 +// Side effects outside Nano (am, prefs and config edits, chown/restorecon, an emulator's folders)
-+// happen only for an emulator that gets a new file in this run, and never for one not installed.
++// happen only for an emulator the chosen folder has a file for, never for one not installed, and never
++// for one left open behind the home (appLeftOpen: its game may not be saved).
 +// installed.json, in the EmulatorPaths seam's folder (Android's /data/system/nano_bios), remembers what
 +// went where, so biosReinstallFromManifest() can put back files that are missing after Move Emulator
 +// Files to microSD.
@@ -8018,6 +8019,7 @@ index 00000000000..776774159ed
 +    env.region = biosRegion();
 +    env.wake = []() { FrameFlag::wake(); };
 +    env.wakeThrottled = []() { FrameFlag::wakeThrottled(); };
++    env.keptOpen = [](const std::string& pkg) { return appLeftOpen(pkg); };
 +    std::string next;
 +    // A queued reinstall runs next on a thread of its own, as a new run.
 +    if (nanobios::runInstall(env, *sh, folder, fromManifest, raConfig, &next))
@@ -8027,10 +8029,10 @@ index 00000000000..776774159ed
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBiosUi.cpp b/frameworks/base/cmds/gammaos-nano/NanoBiosUi.cpp
 new file mode 100644
-index 00000000000..05805d0e492
+index 00000000000..fd4bf60e8b2
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBiosUi.cpp
-@@ -0,0 +1,1283 @@
+@@ -0,0 +1,1317 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -8070,6 +8072,7 @@ index 00000000000..05805d0e492
 +#include "NanoMenuPS3.h"
 +#include "NanoMenuShaders.h"
 +#include "NanoMenuStrings.h"
++#include "NanoSetupRules.h"   // when the moves can be cancelled
 +
 +#include <cutils/properties.h>
 +#include <linux/input.h>
@@ -8102,18 +8105,6 @@ index 00000000000..05805d0e492
 +void biosDropLastCp(std::string& s) {
 +    while (!s.empty() && ((unsigned char)s.back() & 0xC0) == 0x80) s.pop_back();
 +    if (!s.empty()) s.pop_back();
-+}
-+
-+// A path as the user knows it.
-+std::string biosShownPath(const std::string& p) {
-+    const std::string emu = "/storage/emulated/0";
-+    if (p.empty()) return trDyn("Storage");
-+    if (p.compare(0, emu.size(), emu) == 0) return trDyn("Internal storage") + p.substr(emu.size());
-+    if (p.compare(0, 9, "/storage/") == 0) {
-+        const size_t rest = p.find('/', 9);
-+        return trDyn("microSD card") + (rest == std::string::npos ? std::string() : p.substr(rest));
-+    }
-+    return p;
 +}
 +
 +}  // namespace
@@ -8149,6 +8140,7 @@ index 00000000000..05805d0e492
 +    const int saved = mFolderPickTarget;
 +    mFolderPickTarget = 0;
 +    buildFolderBrowser(path, mBiosPick);
++    mBiosPickWhere = folderShownPath(path);
 +    mFolderPickTarget = saved;
 +}
 +
@@ -8381,6 +8373,8 @@ index 00000000000..05805d0e492
 +// What a focus does: a row opens its Alternates, the link All Supported Files, Select Folder picks
 +// the folder, Skip goes on.
 +void NanoMenu::biosDlgActivate(int focus) {
++    // Setup: not while the page fades in, a second press meant for the page before (its A continues too).
++    if (mBiosDlgSetup && !setupPageSettled()) return;
 +    const int rows = (int)mBiosRows.size();
 +    if (mBiosDlgMode == BIOS_LIST) {
 +        if (focus >= 0 && focus < rows) {
@@ -8811,6 +8805,7 @@ index 00000000000..05805d0e492
 +    for (const auto& s : btns) bw = std::max(bw, measureText(s.c_str(), bfs) + bh * 1.2f);
 +    bw = std::max(bw, minTap * 2.2f);
 +    const float gapW = bh * 0.5f;
++    bw = std::min(bw, (w - gapW * (float)(btns.size() - 1)) / (float)btns.size());   // all of them on the page
 +    const float total = bw * (float)btns.size() + gapW * (float)(btns.size() - 1);
 +    float bx = x + (w - total) * 0.5f;
 +    for (int i = 0; i < (int)btns.size(); i++, bx += bw + gapW) {
@@ -8822,11 +8817,13 @@ index 00000000000..05805d0e492
 +        const float by = btnCy - bh * 0.5f;
 +        if (focused) drawRoundedRect(bx, by, bw, bh, bh * 0.5f, pal[kAccR], pal[kAccG], pal[kAccB], 0.95f * a);
 +        else drawRoundedRect(bx, by, bw, bh, bh * 0.5f, pal[kBtnR], pal[kBtnG], pal[kBtnB], pal[kBtnA] * a);
-+        const float tw = measureText(btns[i].c_str(), bfs);
++        float lfs = bfs, tw = measureText(btns[i].c_str(), lfs);
++        const float room = bw - bh * 0.6f;   // a long translation shrinks to fit its button
++        if (tw > room && room > 0.0f) { lfs *= room / tw; tw = measureText(btns[i].c_str(), lfs); }
 +        const float ink = pal[kBtnInk];
-+        const float tx = bx + (bw - tw) * 0.5f, tyB = btnCy - (float)FONT_CHAR_H * bfs * 0.5f;
-+        if (focused) drawText(btns[i].c_str(), tx, tyB, bfs, ink, ink, ink, a);
-+        else drawText(btns[i].c_str(), tx, tyB, bfs, pal[kT1R], pal[kT1G], pal[kT1B], a);
++        const float tx = bx + (bw - tw) * 0.5f, tyB = btnCy - (float)FONT_CHAR_H * lfs * 0.5f;
++        if (focused) drawText(btns[i].c_str(), tx, tyB, lfs, ink, ink, ink, a);
++        else drawText(btns[i].c_str(), tx, tyB, lfs, pal[kT1R], pal[kT1G], pal[kT1B], a);
 +        if (touch) {
 +            const int focus = mode == BIOS_LIST ? rows + 1 + i : 0;
 +            mTouch.press(TouchRect{bx, by, bw, bh}, [this, mode, focus]() {
@@ -8909,7 +8906,7 @@ index 00000000000..05805d0e492
 +    drawText(title, px + (pw - measureText(title, tfs)) * 0.5f, ty, tfs, pal[kAccR], pal[kAccG], pal[kAccB], 1.0f);
 +    ty += (float)FONT_CHAR_H * tfs * 1.5f;
 +    if (mBiosDlgMode == BIOS_PICK) {   // where the list is
-+        std::string where = biosShownPath(mGsFolderPath);
++        std::string where = mBiosPickWhere;
 +        const float sfs = fs * 0.9f;
 +        while (where.size() > 4 && measureText(where.c_str(), sfs) > pw - pad * 2.0f) biosDropFirstCp(where);
 +        drawText(where.c_str(), px + (pw - measureText(where.c_str(), sfs)) * 0.5f, ty, sfs,
@@ -9049,7 +9046,7 @@ index 00000000000..05805d0e492
 +    float top = fr.Y(kSetupInnerTop) + pad * 2.0f;
 +    const bool touch = mRenderingPanel == 0 && !mSetupTransitioning;
 +    if (mBiosDlgMode == BIOS_PICK) {   // where the list is
-+        std::string where = biosShownPath(mGsFolderPath);
++        std::string where = mBiosPickWhere;
 +        const float sfs = fs * 0.9f;
 +        while (where.size() > 4 && measureText(where.c_str(), sfs) > right - left) biosDropFirstCp(where);
 +        drawText(where.c_str(), left, top, sfs, 0.75f, 0.78f, 0.82f, alpha);
@@ -9175,12 +9172,12 @@ index 00000000000..05805d0e492
 +              "Thimsy's own are added to it; the card's entries are kept."
 +            : "Moves the ES-DE folder, gamelists, collections, favourites and game media to the microSD card. "
 +              "The card then holds the only copy. Nothing on it is overwritten.";
-+        const float fs = fr.FS(17.0f);
++        float fs = fr.FS(17.0f), lineH = (float)FONT_CHAR_H * fs * 1.3f;
 +        y += step * 0.2f;
-+        for (const auto& l : wrapTextToWidth(trDyn(what), fs, textW)) {
++        for (const auto& l : wrapTextToFit(trDyn(what), fs, lineH, textW, fr.Y(kSetupInnerBot) - y, fs * 0.5f)) {
 +            if (y + (float)FONT_CHAR_H * fs > fr.Y(kSetupInnerBot)) break;
 +            drawText(l.c_str(), fr.XC(VW * 0.5f) - measureText(l.c_str(), fs) * 0.5f, y, fs, 0.75f, 0.78f, 0.82f, alpha);
-+            y += (float)FONT_CHAR_H * fs * 1.3f;
++            y += lineH;
 +        }
 +    }
 +    drawSetupFooter({{0, "Continue"}}, fr.S, fr.offX, fr.offY, alpha);   // A (or Start) goes on
@@ -9197,11 +9194,17 @@ index 00000000000..05805d0e492
 +}
 +
 +// SETUP_SDMOVE: ES-DE first, then the emulator files, one job at a time, then on to the BIOS step.
++// Cancelled, what is left of the moves is as if its option were Off (the settings have the same moves).
 +void NanoMenu::setupSdMoveTick() {
 +    if (mSetupTransitioning || mSetupStep != SETUP_SDMOVE || mSetupTransitionAlpha < 1.0f) return;
 +    fileJobTick();   // a finished job's end (sdMoveFinish) before the next starts
-+    bool running;
-+    { std::lock_guard<std::mutex> lk(mScrapeMutex); running = mScrapeRunning; }
++    bool running, committed;
++    { std::lock_guard<std::mutex> lk(mScrapeMutex); running = mScrapeRunning; committed = mFileJobCommitted; }
++    const bool undone = mSetupMoveCancel && !committed;   // the job cancelled here: nothing was changed
++    auto emuOff = [this]() {
++        property_set("persist.gammaos.nano.emu_sd", "0");
++        mSetupMovePhase = 4;
++    };
 +    // A job, or the deletion of the internal copies the last one left, still going.
 +    const bool idle = mFileJobKind == 0 && !running && !sdAutoDeleting();
 +    switch (mSetupMovePhase) {
@@ -9212,22 +9215,32 @@ index 00000000000..05805d0e492
 +        break;
 +    case 1:
 +        if (!idle) break;
++        if (undone) { esdeSdWant(std::string()); emuOff(); break; }   // sdMoveFinish said it
 +        esdeSetupAfterMove();
 +        mSetupMovePhase = 2;
 +        break;
 +    case 2:   // the card's emulator settings first (a reinstall gets its own back), then the move
 +        if (!idle) break;
-+        if (!mSetupSdEmu) { property_set("persist.gammaos.nano.emu_sd", "0"); mSetupMovePhase = 4; break; }
++        if (!mSetupSdEmu) { emuOff(); break; }
++        if (mSetupMoveCancel) { sdMoveNotice(trDyn("Moving the emulator files was cancelled.")); emuOff(); break; }
 +        if (emuSdSlotCard().empty()) { mSetupMovePhase = 4; break; }   // emulator files go on the microSD card only
 +        mEmuSyncRestored = 0;
 +        emuSettingsSyncAsync(emuSdSlotCard(), false, true);
 +        mSetupMovePhase = 5;
 +        break;
 +    case 5:
-+        if (mEmuSyncRunning.load() > 0) break;
++        if (mEmuSyncRunning.load() > 0) {
++            if (mSetupMoveCancel) emuSyncAskStop();
++            break;
++        }
++        if (mSetupMoveCancel) { sdMoveNotice(trDyn("Moving the emulator files was cancelled.")); emuOff(); break; }
 +        mSetupMovePhase = emuMoveAuto() ? 3 : 4;
 +        break;
-+    case 3: if (idle) mSetupMovePhase = 4; break;
++    case 3:
++        if (!idle) break;
++        if (undone) emuOff();
++        mSetupMovePhase = 4;
++        break;
 +    case 4: {
 +        mSdMoveAuto = false;
 +        const int64_t now = elapsedRealtime();
@@ -9249,6 +9262,18 @@ index 00000000000..05805d0e492
 +    mDisplayDirty = true;
 +}
 +
++// B on the moves' page: a slow card or many files must not hold the user here. The copy stops after the
++// files it is at; the page goes on once it has put the card back as it was (sdMoveFinish).
++void NanoMenu::setupSdMoveCancel() {
++    bool committed;
++    { std::lock_guard<std::mutex> lk(mScrapeMutex); committed = mFileJobCommitted; }
++    if (!setupPageSettled() || !setuprules::mayCancelMove(mSetupMovePhase, committed, mSetupMoveCancel)) return;
++    ALOGI("sdmove: setup: cancelled at step %d", mSetupMovePhase);
++    mSetupMoveCancel = true;
++    if (mSetupMovePhase == setuprules::kMoveEsde || mSetupMovePhase == setuprules::kMoveEmulators) scraperCancel();
++    mDisplayDirty = true;
++}
++
 +void NanoMenu::renderSetupSdMove() {
 +    setupSdMoveTick();
 +    const float alpha = mSetupTransitionAlpha;
@@ -9265,8 +9290,11 @@ index 00000000000..05805d0e492
 +
 +    const bool done = mSetupMovePhase == 4;   // 5: the settings sync before the emulator move
 +    if (!done) {
-+        int d, t; std::string status;
-+        { std::lock_guard<std::mutex> lk(mScrapeMutex); d = mScrapeDone; t = mScrapeTotal; status = mScrapeStatus; }
++        int d, t; std::string status; bool committed;
++        {
++            std::lock_guard<std::mutex> lk(mScrapeMutex);
++            d = mScrapeDone; t = mScrapeTotal; status = mScrapeStatus; committed = mFileJobCommitted;
++        }
 +        const char* what = mSetupMovePhase <= 1 ? "Moving ES-DE..." : "Moving emulator files...";
 +        if (mSetupMovePhase == 2 || mSetupMovePhase == 5) {   // the settings sync: no file job's counts yet
 +            what = "Getting emulator settings from the microSD card...";
@@ -9291,15 +9319,23 @@ index 00000000000..05805d0e492
 +        while (status.size() > 4 && measureText(status.c_str(), cfs) > barW * 1.6f) biosDropFirstCp(status);
 +        drawText(status.c_str(), fr.XC(VW * 0.5f) - measureText(status.c_str(), cfs) * 0.5f, fr.Y(560.0f), cfs,
 +                 0.75f, 0.78f, 0.82f, alpha);
-+        ps3DlgText(tr(STR_SETUP_INSTALL_WAIT), fr.XC(VW * 0.5f), fr.Y(916.0f), fr.FS(20.0f), 0.9f, 0.9f, 0.95f, 0.9f * alpha, 1);
++        if (setuprules::mayCancelMove(mSetupMovePhase, committed, mSetupMoveCancel)) {
++            drawSetupFooter({{1, "Cancel"}}, fr.S, fr.offX, fr.offY, alpha);
++            ps3DlgText(tr(STR_SETUP_INSTALL_WAIT), fr.XC(VW * 0.5f), fr.Y(946.0f), fr.FS(18.0f), 0.9f, 0.9f, 0.95f, 0.75f * alpha, 1);
++        } else {
++            ps3DlgText(mSetupMoveCancel ? "Cancelling..." : tr(STR_SETUP_INSTALL_WAIT), fr.XC(VW * 0.5f), fr.Y(916.0f),
++                       fr.FS(20.0f), 0.9f, 0.9f, 0.95f, 0.9f * alpha, 1);
++        }
 +    } else {
 +        // What the moves said (or that there was nothing to move), then on by itself.
 +        std::string text = mSdMoveAutoNote.empty() ? std::string(trDyn("There were no files to move.")) : mSdMoveAutoNote;
-+        const float fs = fr.FS(20.0f);
++        float fs = fr.FS(20.0f);
 +        float y = fr.Y(kSetupInnerTop + 90.0f);
-+        for (const auto& l : wrapTextToWidth(text, fs, fr.S * (VW - 400.0f))) {
++        float lineH = (float)FONT_CHAR_H * fs * 1.35f;
++        // Many emulators left as they were take a line or two each: smaller then, so all of it is above the footer.
++        for (const auto& l : wrapTextToFit(text, fs, lineH, fr.S * (VW - 400.0f), fr.Y(kSetupInnerBot) - y, fs * 0.5f)) {
 +            drawText(l.c_str(), fr.XC(VW * 0.5f) - measureText(l.c_str(), fs) * 0.5f, y, fs, 0.9f, 0.9f, 0.95f, alpha);
-+            y += (float)FONT_CHAR_H * fs * 1.35f;
++            y += lineH;
 +        }
 +        drawSetupFooter({{0, "Continue"}}, fr.S, fr.offX, fr.offY, alpha);   // A (or Start) goes on
 +        if (mSetupMoveDoneMs > 0) {
@@ -10137,10 +10173,10 @@ index 00000000000..222dc5c1d6a
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.cpp b/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.cpp
 new file mode 100644
-index 00000000000..02f76818487
+index 00000000000..e45e6ec58b1
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.cpp
-@@ -0,0 +1,1536 @@
+@@ -0,0 +1,1552 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -10212,6 +10248,7 @@ index 00000000000..02f76818487
 +// YabaSanshiro 2 reads its BIOS from files/bios in its app folder (BiosManager.getBiosDir), the one its
 +// setting names (pref_bios_selected) once pref_bios_type is "file"; with the type unset it runs its
 +// built-in BIOS, which cannot start most games.
++const char kYaba2Pkg[] = "org.devmiyax.yabasanshioro2";
 +const char kYaba2Files[] = "/data/data/org.devmiyax.yabasanshioro2/files/bios";
 +const char kMame4droidRoms[] = "/data/media/0/Android/data/com.seleuco.mame4d2024/files/roms";
 +const char kVita3kPkg[] = "org.vita3k.emulator";
@@ -10424,6 +10461,12 @@ index 00000000000..02f76818487
 +        return env.run ? env.run(args, out, timeoutMs) : -1;
 +    };
 +    auto forceStop = [&](const char* pkg) { run({"/system/bin/am", "force-stop", pkg}, nullptr, 15000); };
++    std::set<std::string> leftOpen;   // emulators not set up because they are still open (Env::keptOpen)
++    auto keptOpen = [&](const char* pkg, const char* name) {
++        if (!env.keptOpen || !env.keptOpen(pkg)) return false;
++        leftOpen.insert(name);
++        return true;
++    };
 +    auto freeSpace = [&](const std::string& path, uint64_t* bsize, uint64_t* avail) {
 +        if (env.freeSpace) return env.freeSpace(path, bsize, avail);
 +        struct statvfs vs;
@@ -11168,7 +11211,6 @@ index 00000000000..02f76818487
 +
 +    // ---- 4. copy ----
 +    std::set<std::string> restore;   // under /data/data: the topmost paths made
-+    std::map<int, int> newPerKind;
 +    for (auto& op : ops) {
 +        if (op.state != 0) continue;
 +        if (cancelled()) { op.state = 7; continue; }
@@ -11213,7 +11255,6 @@ index 00000000000..02f76818487
 +            continue;
 +        }
 +        op.state = 1;
-+        newPerKind[op.kind]++;
 +        const Owner o = ownerFor(op.dst, pkg, R);
 +        if (o.kind == OWN_APPDATA) {
 +            restore.insert(top.empty() ? op.dst : top);
@@ -11247,8 +11288,11 @@ index 00000000000..02f76818487
 +        m.installed = m.already = m.conflicts = 0;
 +    }
 +
-+    // ---- 5. settings, only for emulators that got a new file ----
-+    if (newPerKind[SLOT_ARMSX2] > 0) {   // ARMSX2's one BIOS: kept unless unset or gone; recommended region first
++    // ---- 5. settings, only for emulators with a file of this install in place: new, or there already (the
++    // install before found the emulator open, or was cancelled). Each only while the setting is unset ----
++    std::set<int> inPlace;
++    for (const auto& op : ops) if (op.state == 1 || op.state == 2) inPlace.insert(op.kind);
++    if (inPlace.count(SLOT_ARMSX2)) {   // ARMSX2's one BIOS: kept unless unset or gone; recommended region first
 +        std::string prefs;
 +        // Kept when set: to a file that is there, or to anything not a plain path (content://, say).
 +        auto unset = [&]() {
@@ -11269,7 +11313,7 @@ index 00000000000..02f76818487
 +                const int score = (c.rec & regionBit(region)) ? 3 : r == (int)region ? 2 : 1;
 +                if (score > bestScore) { bestScore = score; best = (int)i; }
 +            }
-+            if (best >= 0) {
++            if (best >= 0 && !keptOpen("com.armsx2", "ARMSX2")) {
 +                const std::string app = shown(ops[best].dst);
 +                forceStop("com.armsx2");
 +                if (!unset()) {   // read again: it may have saved a choice as it stopped
@@ -11305,7 +11349,7 @@ index 00000000000..02f76818487
 +            const std::string cur = iniPlainGet(text, "bios"), name = baseName(ops[best].dst);
 +            const bool gone = !cur.empty() && cur != "builtin"
 +                && (cur.find('/') != std::string::npos || !pathExists(dirName(ops[best].dst) + "/" + cur));
-+            if (readable && (cur.empty() || gone)) {
++            if (readable && (cur.empty() || gone) && !keptOpen(kYaba2Pkg, "YabaSanshiro 2")) {
 +                if (appFileWrite(R + L.yaba2Ini, iniPlainSet(text, "bios", name), env.run, R))
 +                    ALOGI("bios: YabaSanshiro 2 uses %s", name.c_str());
 +                else
@@ -11320,8 +11364,8 @@ index 00000000000..02f76818487
 +                return type.empty() || (type == "file"
 +                    && (cur.empty() || cur.find('/') != std::string::npos || !pathExists(dirName(ops[best].dst) + "/" + cur)));
 +            };
-+            if (unset()) {
-+                forceStop("org.devmiyax.yabasanshioro2");
++            if (unset() && !keptOpen(kYaba2Pkg, "YabaSanshiro 2")) {
++                forceStop(kYaba2Pkg);
 +                if (!unset()) {   // read again: it may have saved a choice as it stopped
 +                    ALOGI("bios: YabaSanshiro 2's BIOS setting is left as it is");
 +                } else if (sdPrefsSet(&prefs, "pref_bios_type", "file") && sdPrefsSet(&prefs, "pref_bios_selected", name)
@@ -11340,14 +11384,15 @@ index 00000000000..02f76818487
 +            }
 +        }
 +    }
-+    if (newPerKind[SLOT_MUPEN] > 0) {   // M64Plus FZ's 64DD IPL setting, when unset
++    if (inPlace.count(SLOT_MUPEN)) {   // M64Plus FZ's 64DD IPL setting, when unset
 +        std::string prefs;
 +        auto unset = [&]() {
 +            return settingsForEdit(P(appdef::kMupenPrefs), true, &prefs, R) && sdPrefsGet(prefs, "japanIdlPath64dd").empty();
 +        };
 +        if (unset()) {
 +            for (const auto& op : ops) {
-+                if (op.kind != SLOT_MUPEN || !(op.flags & SLOTF_PREF_64DD) || op.state != 1) continue;
++                if (op.kind != SLOT_MUPEN || !(op.flags & SLOTF_PREF_64DD) || (op.state != 1 && op.state != 2)) continue;
++                if (keptOpen("org.mupen64plusae.v3.fzurita", "M64Plus FZ")) break;
 +                forceStop("org.mupen64plusae.v3.fzurita");
 +                if (!unset()) break;   // read again: it may have saved one as it stopped
 +                if (!sdPrefsSet(&prefs, "japanIdlPath64dd", sdFileUri(shown(op.dst))) || !appFileWrite(P(appdef::kMupenPrefs), prefs, env.run, R))
@@ -11356,7 +11401,8 @@ index 00000000000..02f76818487
 +            }
 +        }
 +    }
-+    if (newPerKind[SLOT_SCUMMVM] > 0 && scummSetPath) {   // ScummVM's extra path, when unset
++    // ScummVM's extra path, when unset.
++    if (inPlace.count(SLOT_SCUMMVM) && scummSetPath && !keptOpen("org.scummvm.scummvm", "ScummVM")) {
 +        forceStop("org.scummvm.scummvm");
 +        std::string ini;
 +        if (settingsForEdit(R + L.scummvmIni, false, &ini, R) && iniMainGet(ini, "extrapath").empty()
@@ -11414,6 +11460,10 @@ index 00000000000..02f76818487
 +                todo.clear();
 +                break;
 +            }
++        }
++        if (!todo.empty() && !cancelled() && keptOpen(kVita3kPkg, "Vita3K")) {
++            for (size_t mi : todo) matches[mi].failed++;
++            todo.clear();
 +        }
 +        if (!todo.empty() && !cancelled()) {
 +            progress([&](InstallProgress& p) { p.current = "Vita3K"; });
@@ -11572,6 +11622,7 @@ index 00000000000..02f76818487
 +    for (auto* l : {&lInst, &lAlready, &lConf, &lFail}) report.insert(report.end(), l->begin(), l->end());
 +    for (const auto& a : notInstalled) report.push_back(tfmt("%s not installed", trDyn(a.c_str())));
 +    for (const auto& a : noFolder) report.push_back(tfmt("%s has no folder set up yet; its files were skipped", trDyn(a.c_str())));
++    for (const auto& a : leftOpen) report.push_back(tfmt("%s is still open, so it was not set up. Close it, then install again.", a.c_str()));
 +    if (mame2003) report.push_back(trDyn("MAME 2003-Plus reads BIOS zips from the game's folder: copy them there for it."));
 +    if (cancelled()) report.insert(report.begin(), trDyn("Install cancelled."));
 +    // An IPL Redump never verified, in Dolphin's folders: it works, Dolphin says so at the GameCube menu.
@@ -11641,9 +11692,10 @@ index 00000000000..02f76818487
 +
 +    for (const auto& l : report) ALOGI("bios: %s", l.c_str());
 +    // A reinstall that found every emulator's folder is done; one that did not (a card not in yet), or
-+    // whose copy failed (a card pulled out), stays pending for the next start.
++    // whose copy failed (a card pulled out) or whose emulator was open, stays pending for the next start.
 +    const bool copyFailed = std::any_of(ops.begin(), ops.end(), [](const BiosOp& op) { return op.state == 5 && !op.dashXbe; });
-+    if (fromManifest && noFolder.empty() && !copyFailed && !cancelled()) unlink((R + L.manifestDir + "/" + kReinstallMarkerName).c_str());
++    if (fromManifest && noFolder.empty() && leftOpen.empty() && !copyFailed && !cancelled())
++        unlink((R + L.manifestDir + "/" + kReinstallMarkerName).c_str());
 +    bool again = false;
 +    {
 +        std::lock_guard<std::mutex> lk(sh->mu);
@@ -11679,10 +11731,10 @@ index 00000000000..02f76818487
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.h b/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.h
 new file mode 100644
-index 00000000000..4a44b3fef19
+index 00000000000..e3fc83784a1
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.h
-@@ -0,0 +1,103 @@
+@@ -0,0 +1,107 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -11777,6 +11829,10 @@ index 00000000000..4a44b3fef19
 +    std::function<void()> wakeThrottled;   // progress
 +    // Free space instead of statvfs: false = not known.
 +    std::function<bool(const std::string& path, uint64_t* blockSize, uint64_t* avail)> freeSpace;
++    // Whether an emulator (its Android package) was left open behind the home, maybe with a game that is
++    // not saved: it is not stopped and its settings are not written (it would write its own over them as
++    // it closes). Its files still go in; the report says so and the next install sets it. Unset: none is.
++    std::function<bool(const std::string& pkg)> keptOpen;
 +};
 +
 +// One install (folder: the chosen folder) or reinstall from the manifest (raConfig: the retroarch.cfg

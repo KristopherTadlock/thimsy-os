@@ -1,5 +1,5 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenu.h b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
-index 88e7cae6699..5f330df7ebc 100644
+index 88e7cae6699..c4465627604 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 @@ -20,12 +20,14 @@
@@ -787,7 +787,18 @@ index 88e7cae6699..5f330df7ebc 100644
      // SF overlay only: keep the overlay's render surface sized to the display's
      // current logical size, so when nano forces a portrait orientation the XMB
      // reflows to a real portrait layout instead of a rotated/truncated landscape
-@@ -982,28 +1233,267 @@ private:
+@@ -972,6 +1223,10 @@ private:
+     // Background" actions still stop it.
+     bool backgroundHas(const std::string& pkg);
+     void backgroundSet(const std::string& pkg, bool enable);
++    // Whether an emulator is open behind the home, maybe with a game that is not saved: a BIOS install
++    // leaves it alone (nanobios::Env::keptOpen). A process Android only keeps in memory after its app was
++    // closed does not count. Any thread but the render thread (a process list, on Android dumpsys).
++    static bool appLeftOpen(const std::string& pkg);
+     // Pinned apps: a Game-home shortcut list of user-chosen apps. Package-keyed, stored in the
+     // same ~91-char-safe indexed sysprop list infra as primary_pkgs (persist.gammaos.nano.pinned_pkgs).
+     bool isAppPinned(const std::string& pkg);         // package is in persist.gammaos.nano.pinned_pkgs
+@@ -982,28 +1237,267 @@ private:
      // screen" for it; "Don't ask again" adds it to persist.gammaos.nano.dualscreen_dismissed.
      void openDualScreenPrompt(const std::string& pkg);
      void pollDualScreenDetect();
@@ -1065,7 +1076,7 @@ index 88e7cae6699..5f330df7ebc 100644
      bool overlayLaunchPackage(const std::string& pkg);
      // In-game URL launch: start the chosen browser on the URL via ACTION_VIEW.
      bool overlayLaunchUrl(const std::string& pkg, const std::string& comp,
-@@ -1015,8 +1505,36 @@ private:
+@@ -1015,8 +1509,36 @@ private:
      // detects the new app's exit and raises the overlay launcher again. Runs the
      // exit+launch on a detached thread so the overlay keeps animating; overlayPoll
      // dismisses onto the new app once it resumes.
@@ -1104,7 +1115,7 @@ index 88e7cae6699..5f330df7ebc 100644
      // Launch the currently selected XMB game/ROM from the overlay (resolves the
      // emulator package for the selected system/recent entry, then reuses
      // overlayLaunchPackage). Routed from ps3XmbSelect's PS3_ROM/PS3_RECENT cases
-@@ -1034,10 +1552,6 @@ private:
+@@ -1034,10 +1556,6 @@ private:
      // spawn). Returns a new GL texture of the current screen (or 0 on failure,
      // caller falls back to the screencap binary). Outputs the captured size.
      GLuint overlayCaptureInProcess(int* outW, int* outH);
@@ -1115,7 +1126,7 @@ index 88e7cae6699..5f330df7ebc 100644
      GLuint mOverlayBgTex = 0;         // captured app snapshot (colour), 0 = none
      int64_t mOverlayShowMs = 0;       // uptimeMillis() when the overlay was raised;
                                        // power events within a grace window after
-@@ -1047,6 +1561,20 @@ private:
+@@ -1047,6 +1565,20 @@ private:
      // overlay layer up (occluding the dying old app / blank) until the new app is
      // resumed, so the user never sees the old frame or black between the two.
      bool mOverlayLaunchPending = false;
@@ -1136,7 +1147,7 @@ index 88e7cae6699..5f330df7ebc 100644
      std::string mOverlayLaunchTarget;
      int64_t mOverlayLaunchStartMs = 0;
      int64_t mOverlayLaunchLastCheckMs = 0;
-@@ -1096,13 +1624,13 @@ private:
+@@ -1096,13 +1628,13 @@ private:
      GLuint mShaderProgram;
      GLint  mLocPosition;
      GLint  mLocColor;
@@ -1152,7 +1163,7 @@ index 88e7cae6699..5f330df7ebc 100644
  
      // Fullscreen effect shader
      GLuint mFxProgram;
-@@ -1110,18 +1638,18 @@ private:
+@@ -1110,18 +1642,18 @@ private:
      GLint  mFxLocTime;
      GLint  mFxLocResolution;
      GLint  mFxLocEffect;
@@ -1179,7 +1190,7 @@ index 88e7cae6699..5f330df7ebc 100644
      GLint  mXmbLocYFlip;
      GLint  mXmbLocXFlip;
  
-@@ -1134,7 +1662,21 @@ private:
+@@ -1134,7 +1666,21 @@ private:
      std::string mTitle;
      std::string mSubtitle;
      std::string mFooter;
@@ -1202,7 +1213,7 @@ index 88e7cae6699..5f330df7ebc 100644
  
      // Input device fds
      std::vector<int> mInputFds;
-@@ -1208,7 +1750,7 @@ private:
+@@ -1208,7 +1754,7 @@ private:
      float mCpVal = 1.0f;           // 0..1
      const Ps3SettingBinding* mCpBinding = nullptr;  // colour prop to write on confirm (mode 0)
      std::string mCpTitle;          // header label (the colour row name)
@@ -1211,7 +1222,7 @@ index 88e7cae6699..5f330df7ebc 100644
      // Calibration wizard (port of LineageParts GamepadCalibrationDialogFragment).
      // Steps: 0 centre, 1 left-stick range, 2 right-stick range, 3 triggers,
      // 4 deadzone, 5 sensitivity, 6 done.
-@@ -1216,9 +1758,9 @@ private:
+@@ -1216,9 +1762,9 @@ private:
      int mGpCalCen[4] = {0,0,0,0};                   // centre of X,Y,RX,RY
      int mGpCalMin[4], mGpCalMax[4];                 // captured min/max of X,Y,RX,RY
      int mGpCalTrigMax[2] = {0,0};                   // captured max of L2,R2
@@ -1223,7 +1234,7 @@ index 88e7cae6699..5f330df7ebc 100644
      long mGpCalStepMs = 0;                          // when the current step began (A debounce)
      int mGpCalNavLatch = 0;                         // edge latch for HAT/stick slider adjust
  
-@@ -1228,6 +1770,7 @@ private:
+@@ -1228,6 +1774,7 @@ private:
      // accelerating cadence while a direction is held, so users don't
      // have to tap repeatedly to scroll long lists.
      NavDir  mNavHeldDir      = NavDir::None;
@@ -1231,7 +1242,7 @@ index 88e7cae6699..5f330df7ebc 100644
      int64_t mNavHeldStartMs  = 0; // when the current direction was pressed
      int64_t mNavLastRepeatMs = 0; // when we last fired a repeat (or initial fire)
      int     mNavRepeatCount  = 0; // repeat fires so far, used for acceleration
-@@ -1236,13 +1779,19 @@ private:
+@@ -1236,13 +1783,19 @@ private:
      // direction press, or a scripted nav injection). The PS3 XMB idle frame-
      // rate drop in threadLoop only engages a full minute after this stamp.
      int64_t mLastInputMs = 0;
@@ -1253,7 +1264,7 @@ index 88e7cae6699..5f330df7ebc 100644
      int mBrightness;
      int mMaxBrightness;
      bool mShowBrightnessBar;
-@@ -1276,6 +1825,10 @@ private:
+@@ -1276,6 +1829,10 @@ private:
      std::string mWifiSsid;         // connected SSID, empty otherwise
      BtLevel mBtLevel;
      int mBtConnectedCount;         // bonded AND currently connected devices
@@ -1264,7 +1275,7 @@ index 88e7cae6699..5f330df7ebc 100644
      bool mNetPollInitialised;      // first poll landed, safe to draw
      // Worker thread handles for the net poller. Started from the ctor
      // after mSession is wired up; joined from the dtor.
-@@ -1292,8 +1845,11 @@ private:
+@@ -1292,8 +1849,11 @@ private:
      float mEffectTime;
      Particle mParticles[MAX_PARTICLES];
  
@@ -1277,7 +1288,7 @@ index 88e7cae6699..5f330df7ebc 100644
  
      // XMB mode
      bool mXmbMode;
-@@ -1323,6 +1879,23 @@ private:
+@@ -1323,6 +1883,23 @@ private:
      // buildCollectionsSubmenu / buildCollectionSubmenu take Ps3Level& and MUST be declared after the
      // Ps3Level struct (see the note by buildRecentSubmenu) - they are, below.
      bool collectionResolveRom(const std::string& romPath, int* sysIdx, int* romIdx);
@@ -1301,7 +1312,7 @@ index 88e7cae6699..5f330df7ebc 100644
      int  collectionCreate(const std::string& name);     // create empty, returns index (or existing match)
      void collectionAddRom(int colIdx, const std::string& romPath);
      void collectionRemoveRom(int colIdx, const std::string& romPath);
-@@ -1332,10 +1905,13 @@ private:
+@@ -1332,10 +1909,13 @@ private:
      // game (NextUI-style). A flat list of full ROM paths, persisted one-per-line to
      // /data/system/nano_favorites.txt. Shown as its own "Favorites" entry under Game when non-empty.
      std::vector<std::string> mXmbFavorites;
@@ -1315,7 +1326,7 @@ index 88e7cae6699..5f330df7ebc 100644
      // buildFavoritesSubmenu takes Ps3Level& so it is declared with the other builders below.
      // Hidden games: games taken out of every game list without deleting the file. Keyed by
      // hiddenKey (the same game reached through /data/media/0, /storage/emulated/0 or /sdcard is
-@@ -1347,12 +1923,66 @@ private:
+@@ -1347,12 +1927,66 @@ private:
      bool loadHiddenGames();                            // true when the set changed
      void saveHiddenGames();
      static std::string hiddenKey(const std::string& romPath);
@@ -1382,7 +1393,7 @@ index 88e7cae6699..5f330df7ebc 100644
      int mXmbSystemIndex;       // Currently selected system
      int mXmbGameIndex;         // Currently selected game in current system
      float mXmbAnimX;           // Animated horizontal position (lerps to mXmbSystemIndex)
-@@ -1398,6 +2028,8 @@ private:
+@@ -1398,6 +2032,8 @@ private:
          PS3_GS_AUTOADD,   // "Auto-add Systems from Folder..." row (ES-DE style bulk import)
          PS3_GS_EMUROW,    // an emulator/core row in the emulator picker (a = catalog index)
          PS3_GS_EMU_CUSTOM,// "Custom..." row in the emulator picker (type a core/package by hand)
@@ -1391,7 +1402,7 @@ index 88e7cae6699..5f330df7ebc 100644
          PS3_GS_SCANSRC,   // a configured scan-folder row (a = scanSources index; Y removes it)
          PS3_GS_DEFFOLDER,     // an active default scan folder (Y removes it; payloadStr = alias)
          PS3_GS_DEFFOLDER_OFF, // a removed default scan folder (Y restores it; payloadStr = alias)
-@@ -1461,7 +2093,7 @@ private:
+@@ -1461,7 +2097,7 @@ private:
                          CAT_ORDER = 20, ITEM_HIDE = 21,
                          ST_ROOT = 22, ST_FOLDERS = 23, ST_FOLDER = 24, ST_DEVICES = 25, ST_DEVICE = 26,
                          ST_PENDING = 27, ST_OPTIONS = 28, ST_LOG = 29, ST_SHARE = 30, ST_IGNORES = 31,
@@ -1400,7 +1411,7 @@ index 88e7cae6699..5f330df7ebc 100644
      struct Ps3Item {
          std::string label;
          std::string desc;
-@@ -1503,7 +2135,7 @@ private:
+@@ -1503,7 +2139,7 @@ private:
      struct Ps3Level {       // a submenu level on the navigation stack
          std::string title;
          std::vector<Ps3Item> items;
@@ -1409,7 +1420,7 @@ index 88e7cae6699..5f330df7ebc 100644
          int screenKind = 0;   // 0 = normal submenu; GS_* for the Game Systems editor screens
          int sysIdx = -1;      // >=0 only for a ROM list level (set by buildRomSubmenu); lets a
                                // rescan rebuild the open ROM column in place. -1 for every other level.
-@@ -1513,6 +2145,7 @@ private:
+@@ -1513,6 +2149,7 @@ private:
                                   // lets a track/file's option menu there offer Remove from Playlist + Reorder.
          std::string itemHideCatId;  // the category id an ITEM_HIDE editor level is editing (set by
                                      // buildCatItemVisibilityList); lets itemHideToggle rebuild it in place.
@@ -1417,7 +1428,7 @@ index 88e7cae6699..5f330df7ebc 100644
      };
      bool mPs3Xmb = false;         // persist.gammaos.nano.ps3xmb
      bool mNdsTheme = false;       // persist.gammaos.nano.ndstheme (DSi System Menu theme, takes priority)
-@@ -1577,6 +2210,66 @@ private:
+@@ -1577,6 +2214,66 @@ private:
      nanoesde::Theme mEsdeDoc;                     // parsed theme for the selected set
      bool mEsdeLoaded = false;                     // latched after the first load attempt
      std::string mEsdeSetName;                     // active theme-set directory name
@@ -1484,7 +1495,7 @@ index 88e7cae6699..5f330df7ebc 100644
      // User theme folder watcher: users drop a theme under kEsdeSdcardDir (/sdcard/ES-DE/themes/<name>)
      // and the picker picks it up live. esdeSdcardThemesTick() polls the folder mtime/size (and, when
      // the active set lives there, its theme.xml/capabilities.xml) every ~1.5s and, on a change,
-@@ -1587,14 +2280,27 @@ private:
+@@ -1587,14 +2284,27 @@ private:
      std::string mEsdeRepSysTheme;                 // representative system.theme folder used at load
                                                    // (swapped per carousel item for per-system logos)
      int  mEsdeLoadedSysIdx = -1;                  // system the per-system theme data is resolved for
@@ -1513,7 +1524,7 @@ index 88e7cae6699..5f330df7ebc 100644
      void esdeReloadForSystem(int sysIdx);         // re-parse per-system data (systeminfo/colours) on
                                                    // a settled system change (XML only, no GL reload)
      int  mEsdeSysSel = 0;                         // selected system (system view)
-@@ -1676,6 +2382,193 @@ private:
+@@ -1676,6 +2386,193 @@ private:
          bool installed = false;
      };
      bool         mEsdeMenuActive = false;         // menu open
@@ -1707,7 +1718,7 @@ index 88e7cae6699..5f330df7ebc 100644
      bool         mEsdeMenuClosing = false;        // fade-out in progress
      float        mEsdeMenuAnim = 0.0f;            // 0..1 open ease
      EsdeMenuPage mEsdeMenuPage = ESDE_PG_ROOT;
-@@ -1694,6 +2587,7 @@ private:
+@@ -1694,6 +2591,7 @@ private:
      void esdeMenuCycle(int dir);
      void esdeMenuSelect();
      void esdeMenuBack();
@@ -1715,7 +1726,7 @@ index 88e7cae6699..5f330df7ebc 100644
      void esdeMenuApplyOption(const char* prop, const std::string& value);
      // From the ES-DE start menu's "Nano Settings" row: close the ES-DE menu and open a chooser that
      // reaches the Quick Menu and the full Settings tree (the menus the XMB/DSi/Minima carousels expose
-@@ -1715,6 +2609,7 @@ private:
+@@ -1715,6 +2613,7 @@ private:
      std::string              mEsdeDlError, mEsdeDlInstalledName;
      int                      mEsdeDlSel = 0, mEsdeDlScroll = 0;
      void esdeDlStartFetch();
@@ -1723,7 +1734,7 @@ index 88e7cae6699..5f330df7ebc 100644
      void esdeDlStartInstall(const EsdeDlEntry& e);
      std::string esdeDlDoInstall(const EsdeDlEntry& e);   // worker body; returns "" or an error
      void esdeDlTick();
-@@ -1722,7 +2617,9 @@ private:
+@@ -1722,7 +2621,9 @@ private:
      std::map<std::string, GLuint> mEsdeTexCache;  // theme image path -> GL texture
      // ES-DE SVG logo rasterization (nanosvg): rasterized textures keyed by "path@WxH",
      // aspect-fit into the requested box. Freed with mEsdeTexCache on theme-set reload.
@@ -1734,7 +1745,7 @@ index 88e7cae6699..5f330df7ebc 100644
      std::map<std::string, EsdeSvg> mEsdeSvgCache;
      EsdeSvg esdeRasterSvg(const std::string& path, int boxW, int boxH);
      // Resolve ${system.theme}/${system.name}/${system.fullName} in a raw theme path to a
-@@ -1735,6 +2632,26 @@ private:
+@@ -1735,6 +2636,26 @@ private:
      // are owned by mEsdeTexCache, mEsdePngDims holds only sizes (cleared on reload).
      EsdeSvg esdeArtTex(const std::string& path, int boxW, int boxH);
      std::map<std::string, std::pair<int, int>> mEsdePngDims;
@@ -1761,7 +1772,7 @@ index 88e7cae6699..5f330df7ebc 100644
      // ES-DE animation element (animated GIF). Every frame is decoded once via AImageDecoder's
      // frame API into its own texture, downscaled to bound memory on A133-class parts, with each
      // frame's on-screen duration; the render branch advances by wall clock. Lottie (.json) is not
-@@ -1756,7 +2673,15 @@ private:
+@@ -1756,7 +2677,15 @@ private:
      void renderEsdeSecondary();
      void ensureEsdeTheme();
      void esdeSdcardThemesTick();                  // watch /sdcard/ES-DE/themes for user-dropped themes
@@ -1777,7 +1788,7 @@ index 88e7cae6699..5f330df7ebc 100644
      // ES-DE variant triggers (ViewController per-system scan): a system with no matching game
      // media renders with the selected variant's <override useVariant> instead of the variant
      // itself. nano keeps one scraped image per game (the box, reused for the video element), so
-@@ -1778,9 +2703,28 @@ private:
+@@ -1778,9 +2707,28 @@ private:
      const nanoesde::Element* mEsdeHelpPrimary = nullptr;  // its view primary (icon selection)
      bool mEsdeHelpGamelist = false;                       // cached view flag for the deferred draw
      void esdeDrawSystemStatus(const nanoesde::Element* e);
@@ -1806,7 +1817,7 @@ index 88e7cae6699..5f330df7ebc 100644
      bool mPs3BottomClock = false; // persist.gammaos.nano.ps3xmb.bottomclock (PSP clock on the bottom panel, dual-screen XMB)
      // Half Resolution (XMB theme only, three INDEPENDENT Theme Settings toggles). Each renders only its
      // subsystem at half resolution and sharp-linear upscales it; the rest stays full-res. Perf for weak
-@@ -1795,12 +2739,9 @@ private:
+@@ -1795,12 +2743,9 @@ private:
      bool mClockHalfActive = false;
      bool mControlCenterEnabled = false; // persist.gammaos.nano.ps3xmb.controlcenter (bottom-screen dashboard over a single-screen app)
      // Bottom-panel PSP clock reveal (own scalar, independent of the F12 summon mPspClockReveal).
@@ -1821,7 +1832,7 @@ index 88e7cae6699..5f330df7ebc 100644
      // Bottom clock's OWN second-hand comet trail (persistent, accumulates across frames). The F12
      // summon's mPspTrail is save/restored inside renderPspClockSecondary and must never accumulate
      // the bottom clock's history, so the bottom clock keeps its own; advanced every frame (even the
-@@ -1826,10 +2767,42 @@ private:
+@@ -1826,10 +2771,42 @@ private:
      void renderMinimaSidePanel(float rx, float ry, float rw, float rh); // option menu / list+slider choosers, Minima style
      void renderMinimaDialog(float rx, float ry, float rw, float rh);    // confirm / message dialog, Minima style
      void renderMinimaInfoPage(float rx, float ry, float rw, float rh);  // game/app Information page (cover+metadata+paged synopsis)
@@ -1868,7 +1879,7 @@ index 88e7cae6699..5f330df7ebc 100644
      void minimaAccent(float& r, float& g, float& b) const;          // accent RGB from the shared Colour setting
      NdsPal ndsTopPal() const;                                       // ndsPal() with the mint canvas + teal text recoloured to a non-Original accent
      bool   ndsEffectActive() const { return mNdsTheme && mCurrentEffect != 0; }   // a Background Effect replaces the DSi wallpaper/field
-@@ -1854,15 +2827,11 @@ private:
+@@ -1854,15 +2831,11 @@ private:
                                         // level transition, marquee); cleared by the loop before each render
      float   mMinimaSelAnim   = 0.0f;   // eased selected-row index (pill glide, ~3-frame linear)
      float   mMinimaScroll    = 0.0f;   // eased list scroll top (in rows)
@@ -1885,7 +1896,7 @@ index 88e7cae6699..5f330df7ebc 100644
      int64_t mMinimaMarqueeStart = 0;   // uptimeMillis when the current long label settled (start-pause)
      int     mMinimaPrevDepth = -1;     // last nav depth (root/category/submenu) for the slide+fade transition
      int     mMinimaTransDir  = 0;      // +1 drill / -1 back, for the horizontal slide direction
-@@ -1882,6 +2851,16 @@ private:
+@@ -1882,6 +2855,16 @@ private:
      void ndsTouchFrame();         // DSi carousel touch: tap a tile / L-R button, drag to scroll (bottom panel)
      void ndsSubmenuTouch();       // DSi submenu list touch: tap a row to enter, tap Back to pop
      void ndsPickerTouch();        // DSi picker list touch (Time Zone / System Language): tap a row to pick
@@ -1902,7 +1913,7 @@ index 88e7cae6699..5f330df7ebc 100644
      // DSi single/dual screen handling. mNdsStackMode is the persist.gammaos.nano.ndstheme.stack
      // request: 0=auto (stack on a single-screen device, dual on a two-panel device), 1=force
      // stacked, 2=force off (carousel-only on a single screen). mNdsStack is the EFFECTIVE value
-@@ -1889,6 +2868,7 @@ private:
+@@ -1889,6 +2872,7 @@ private:
      // device shows BOTH DSi screens stacked instead of dropping the top screen.
      int  mNdsStackMode = 0;
      bool mNdsStack = false;       // effective: stack both DSi screens on one panel this frame
@@ -1910,7 +1921,7 @@ index 88e7cae6699..5f330df7ebc 100644
      bool mNdsHadSecondary = false;// latched: a secondary panel has been seen (never flips back,
                                    // so a transient glFbo=0 during the boot handoff can't briefly
                                    // toggle a dual device into single-screen stacked mode)
-@@ -1912,26 +2892,27 @@ private:
+@@ -1912,26 +2896,27 @@ private:
      bool  ndsPlayerActive() const;         // a media player is up -> show the XMB player, not the carousel
      bool  ndsDlgIsSidePanel() const;       // the active dialog is a chooser/slider (list) vs a confirm (buttons)
      void  ndsSaveReturnPath();             // persist the nav path (cat + stack sels) before a launch-exit
@@ -1952,7 +1963,7 @@ index 88e7cae6699..5f330df7ebc 100644
      void  ndsSfxPreload(int which);        // decode a DSi clip ahead of its first trigger (idle)
      void  ndsRestoreReturnPath();          // on the fresh return process, drill back to the launched card
      float mNdsCamera = 3.0f;      // carousel scroll position (slot units, fractional while sliding)
-@@ -1942,7 +2923,7 @@ private:
+@@ -1942,7 +2927,7 @@ private:
      // then a 0.85/frame momentum fling on release, then snaps (main.js menuTouch*).
      bool  mNdsTouchMoved = false;
      float mNdsTouchDownX = 0.0f, mNdsTouchDownY = 0.0f;  // DS-space touch-down point
@@ -1961,7 +1972,7 @@ index 88e7cae6699..5f330df7ebc 100644
      float mNdsDragDownCam = 0.0f; // camera at drag start (carousel finger-follow anchor)
      float mNdsDragLastCam = 0.0f; // camera last move (for release velocity)
      float mNdsFlingVel = 0.0f;    // active momentum fling velocity (slot units/frame), 0 = idle
-@@ -2009,8 +2990,12 @@ private:
+@@ -2009,8 +2994,12 @@ private:
      // groove with a glossy favColor-blue up/down arrow button at each end and a glossy blue thumb
      // with a white grip. cx/offY/scale reconstruct the caller's DS->device mapping; trackTopDS..
      // trackBotDS is the full bar span in DS-y; thumbFrac = visible fraction, scrollFrac = 0..1 pos.
@@ -1975,7 +1986,7 @@ index 88e7cae6699..5f330df7ebc 100644
      float  mNdsSubScroll = 0.0f;  // submenu list scroll offset (rows), smoothed toward the selection
      // DSi enter/back screen transition (settings.js press/fadeOut/hold/fadeIn): the new screen
      // fades in from black on every submenu enter or Back, masking the instant stack switch.
-@@ -2064,30 +3049,30 @@ private:
+@@ -2064,30 +3053,30 @@ private:
      float mPs3UiScale = 1.0f;     // persist.gammaos.nano.ps3xmb.uiscale (menu zoom)
      float mUserFontScale = 1.0f;  // user Font Size (persist.gammaos.nano.fontscale mirror of System font_scale)
      void  refreshUserFontScale(); // cheap per-frame prop read -> ps3::gFontScale (all themes)
@@ -2030,7 +2041,7 @@ index 88e7cae6699..5f330df7ebc 100644
      // ---- PS3 Settings dialogs + Theme Settings (NanoMenuPS3Menu.cpp) ----
      // action='dialog' DATA leaves open either a side-panel chooser (Theme
      // Settings: Theme/Colour/Background/Font/Day-Night) or a fullscreen message
-@@ -2156,7 +3141,16 @@ private:
+@@ -2156,7 +3145,16 @@ private:
      bool otaInBrowse() const;               // true while the OTA package browser (list) is up (DSi list-style)
      bool otaInProgress() const;             // true on a non-interactive OTA progress screen (checking/downloading/reading/preparing) - suppress confirm buttons + footer hints
      bool otaInBrowseConfirm() const;        // true on the storage-media "Install this package?" confirm
@@ -2047,7 +2058,7 @@ index 88e7cae6699..5f330df7ebc 100644
      void otaScreenOffTick();                // screen off during an update: wake it again               // per-frame: hold the nano_ota wakelock while otaInProgress()
      bool        mOtaWakeLockHeld = false;   // render thread only
      void otaBrowseInit();                   // scan storage + show the themed *.zip chooser dialog
-@@ -2227,7 +3221,8 @@ private:
+@@ -2227,7 +3225,8 @@ private:
      void   xmbOptApplySub(const Ps3OptSub& sr);   // apply a chosen submenu row
      void   xmbOptAction(const std::string& act);
      void   renderXmbOpt();
@@ -2057,7 +2068,7 @@ index 88e7cae6699..5f330df7ebc 100644
      // is audible while adjusting it (the FastMixer EQs the speaker mix). mEqPrevPcm
      // is interleaved int16 at mEqPrevRate/mEqPrevChans; the callback owns mEqPrevPos.
      // mEqPreviewWanted is the user's intent; mEqPreviewOn is the actual play state.
-@@ -2240,7 +3235,7 @@ private:
+@@ -2240,7 +3239,7 @@ private:
      std::atomic<bool> mEqPrevLoadStarted{false}; // a background PCM load is in flight/done
      std::mutex mEqPrevMutex;           // guards mEqPrevStream commit / teardown
      float  mEqPrevRetryT = 0.0f;       // mEffectTime of the last open attempt
@@ -2066,7 +2077,7 @@ index 88e7cae6699..5f330df7ebc 100644
      std::vector<int16_t> mEqPrevPcm;
      volatile size_t mEqPrevPos = 0;
      int    mEqPrevRate  = 48000;
-@@ -2255,7 +3250,7 @@ private:
+@@ -2255,7 +3254,7 @@ private:
      void   warmEqPreview();        // preload the clip when entering GammaEQ (no playback)
      void   freeEqPcm();            // release the 25MB clip when leaving GammaEQ
  public:
@@ -2075,7 +2086,7 @@ index 88e7cae6699..5f330df7ebc 100644
  private:
      // Render-thread watchdog: render() bumps mRenderHeartbeat every frame; a
      // background thread aborts (-> debuggerd tombstone with every thread's stack,
-@@ -2268,15 +3263,34 @@ private:
+@@ -2268,15 +3267,34 @@ private:
      // watchdog must skip its stall check or it would abort the whole process (which
      // also kills background music) on every power-button sleep.
      std::atomic<bool> mInDrmSleep{false};
@@ -2115,7 +2126,7 @@ index 88e7cae6699..5f330df7ebc 100644
      // Async video open (no UI freeze on warmup). The blocking open work (extractor build,
      // codec create/configure/start, NanoHls network) runs on mVidOpenThread OFF the render
      // thread; the render thread shows a cancelable spinner and adopts the decoder once the
-@@ -2296,6 +3310,7 @@ private:
+@@ -2296,6 +3314,7 @@ private:
      struct VidPending { bool isStream = false; std::string file; std::string url; int w = 0, h = 0;
                          int resumeChoice = -1; double resumeSec = 0.0; int vidIdx = 0; };
      VidPending mVidPending;                         // params captured at vidBeginOpen, applied on adopt
@@ -2123,7 +2134,7 @@ index 88e7cae6699..5f330df7ebc 100644
      void   vidBeginOpen(const VidPending& p);       // render: GL alloc + spawn the open worker
      bool   vidOpenTitleRun();                       // worker: blocking title open (reads mVidPending)
      bool   vidOpenStreamRun();                      // worker: blocking IPTV stream open
-@@ -2427,9 +3442,28 @@ private:
+@@ -2427,9 +3446,28 @@ private:
      std::atomic<bool> mEsdeBgVideoOpenDone{false};
      std::atomic<bool> mEsdeBgVideoOpenOk{false};
      bool   mEsdeBgVideoAdopted = false;
@@ -2154,7 +2165,7 @@ index 88e7cae6699..5f330df7ebc 100644
      // Live hover preview in the Video Wallpaper picker: decode the currently-focused video and draw it
      // into its grid cell. Only ONE decoder runs at a time (the single HW decoder), so the tick stops the
      // video wallpaper while previewing and lets wpVideoTick re-adopt it on leaving the picker. Mirrors
-@@ -2442,6 +3476,8 @@ private:
+@@ -2442,6 +3480,8 @@ private:
      std::atomic<bool> mVidPreviewOpenOk{false};
      bool   mVidPreviewAdopted = false;
      double mVidPreviewSettleT = 0.0;              // mEffectTime when mVidPreviewWant last changed (debounce)
@@ -2163,7 +2174,7 @@ index 88e7cae6699..5f330df7ebc 100644
      void   vidPreviewStart(const std::string& path);
      void   vidPreviewStop();
      void   vidPreviewTick();                       // per-frame (render thread): manage the focused-cell preview
-@@ -2450,6 +3486,9 @@ private:
+@@ -2450,6 +3490,9 @@ private:
      void   loadWallpaperTextures();               // (re)decode the wallpaper stills from the props (frees old)
      void   wallpaperRetryIfNeeded();              // retry the wallpaper load until it succeeds (cold-boot storage race)
      int64_t mWpRetryLastMs = 0;                   // throttle stamp for wallpaperRetryIfNeeded
@@ -2173,7 +2184,7 @@ index 88e7cae6699..5f330df7ebc 100644
      void   drawWallpaperFill(int panel);          // cover-fit blit of the panel's wallpaper over the full panel
      void   compositeWallpaperIntoWorkTex(int panel);  // paint the panel's wallpaper into ps3bg's work texture so
                                                    // the frost backdrops, glass icons + PSP clock sample it, not the gradient
-@@ -2461,18 +3500,18 @@ private:
+@@ -2461,18 +3504,18 @@ private:
      bool   mWpVideoPick = false;                  // the wallpaper grid is picking a VIDEO (film-badge cells; select short-circuits)
      std::vector<int> mWpPickVidList;              // when mWpVideoPick: mVideos indices, parallel to mPhotoGridList
      void   openWallpaperPicker(int target);       // Theme Settings -> the Photos album grid in wallpaper-pick mode
@@ -2199,7 +2210,7 @@ index 88e7cae6699..5f330df7ebc 100644
      // Date and Time settings (functional). Date Format / Time Format are nano-
      // local display choices the clock honours; Daylight Saving reflects the real
      // current DST state (tm_isdst, refreshed each frame in drawPs3Clock) and the
-@@ -2486,9 +3525,9 @@ private:
+@@ -2486,9 +3529,9 @@ private:
      // a minute (or format) boundary, so rebuild the snprintf set only when the key
      // changes. measureText stays live (cheap, keeps the right-anchor correct under
      // resize/orientation with no extra invalidation).
@@ -2211,7 +2222,7 @@ index 88e7cae6699..5f330df7ebc 100644
      // Last-drawn XMB clock/status bar rect (device px), captured by drawPs3Clock so the confirmation
      // toast (drawPhotoBanner) can render as a matching open-right bar directly below it. mPs3ClockBarT
      // is mEffectTime of the capture (staleness guard; the toast only mirrors a fresh clock bar).
-@@ -2527,15 +3566,16 @@ private:
+@@ -2527,15 +3570,16 @@ private:
                        float r, float g, float b, float a, int align);  // align 0 left,1 centre,2 right
      void   ps3DlgOption(const char* label, float cxDev, float baselineDev,
                          bool sel, bool leftAlign, float ap, float baseScale,
@@ -2233,7 +2244,7 @@ index 88e7cae6699..5f330df7ebc 100644
      // Draw one themed face-button badge centred on (gcx,yDev): a letter (A/B/X/Y)
      // in the default theme, or a PlayStation glyph (cross/ring/square/triangle)
      // in the PlayStation theme. role: 0 = Confirm, 1 = Cancel, 2 = Square,
-@@ -2580,14 +3620,6 @@ private:
+@@ -2580,14 +3624,6 @@ private:
      // Early-returns when a is tiny, so dark wallpapers (low mPs3ShadowAlpha) skip it.
      void   drawTextStroke(const char* s, float x, float y, float scale, float a);
      void   drawIconStroke(unsigned int tex, float x, float y, float w, float h, float a);
@@ -2248,7 +2259,7 @@ index 88e7cae6699..5f330df7ebc 100644
      std::vector<Ps3Cat> mPs3Cats;
      std::vector<Ps3Level> mPs3Stack;   // empty = at category top level
      int mPs3CatIdx = -1;
-@@ -2616,7 +3648,7 @@ private:
+@@ -2616,7 +3652,7 @@ private:
      float mPs3AnimItem = 0.0f;
      float mPs3ItemAnimFrom = 0.0f;     // animated position when the step started
      float mPs3ItemAnimStart = -1.0f;   // mEffectTime at the step start (<0 = snap)
@@ -2257,7 +2268,7 @@ index 88e7cae6699..5f330df7ebc 100644
      float mPs3ActivePad = 118.0f;      // eased active-item pad (virtual px) -> ps3::gActivePad, grows to fit the subtitle's actual line count
      float mPs3SubAnim = 0.0f;        // 0 = top level, 1 = in submenu (collapse factor)
      int   mPs3SubDir = 0;            // +1 entering, -1 exiting
-@@ -2652,10 +3684,10 @@ private:
+@@ -2652,10 +3688,10 @@ private:
      // right up to that point, so no launcher or stale frame ever shows.
      bool  mPspAppFrozen = false;      // the game is currently SIGSTOP'd by us (drives the still-hold)
      bool  mPspAppResumeSent = false;  // SIGCONT already sent this summon (at close-start)
@@ -2272,7 +2283,7 @@ index 88e7cae6699..5f330df7ebc 100644
      uint32_t mPspClockAppFrameSeq = 0;
      uint32_t mPspAppFreezeBaseSeq = 0;
      bool  mPspClockPrevOn = false;    // mPspClockOn from last drawPspClock, to detect the open edge
-@@ -2670,12 +3702,12 @@ private:
+@@ -2670,12 +3706,12 @@ private:
      // rotation, so the user can exit the clock but keep the device rotated. Released short, it
      // springs back. Tracks the touch-down point + peak travel, the live drag, and the smoothed
      // spring/fling follower that is added to mPspLensCy so the clock moves as one rigid body.
@@ -2287,7 +2298,7 @@ index 88e7cae6699..5f330df7ebc 100644
      float mPspClockReveal = 0.0f;     // 0..1 transition progress (open 5000ms / close 2700ms)
      float mPspDescent = -1.0f;        // smoothed vertical fraction (-1 off-top, 0 rest)
      float mPspDetailFade = 0.0f;      // trail/ticks/ambient-glyph gate (in once settled)
-@@ -2704,7 +3736,6 @@ private:
+@@ -2704,7 +3740,6 @@ private:
      const ASensor*     mPspAccelSensor = nullptr;
      bool   mPspSensorEnabled = false;
      GLuint mPspGlyphTex[4] = {0, 0, 0, 0};   // baked numeral alpha textures (12,3,6,9) - SHARP core
@@ -2295,7 +2306,7 @@ index 88e7cae6699..5f330df7ebc 100644
      float  mPspGlyphHXu[4] = {0}, mPspGlyphHYu[4] = {0};  // half-extents in glyph units (incl pad)
      bool   mPspGlyphBaked = false;
      GLuint mPspGlowFbo = 0, mPspGlowTex = 0;   // 8x8 downsample of the wallpaper for the glow colour
-@@ -2729,6 +3760,7 @@ private:
+@@ -2729,6 +3764,7 @@ private:
      float  mPspGlowCacheR[2] = {0.0f, 0.0f};    // baked mPspLensR (disc size at bake time)
      float  mPspGlowCacheCx[2] = {0.0f, 0.0f};   // baked disc centre X (constant; guards resize)
      float  mPspGlowCacheCy[2] = {0.0f, 0.0f};   // baked disc centre Y (the bob anchor)
@@ -2303,7 +2314,7 @@ index 88e7cae6699..5f330df7ebc 100644
      bool   mPspGlowCacheValid[2] = {false, false};
      // Reduced-resolution glass-lens target (perf): the disc refraction magnifies an already
      // low-frequency, frosted background, so rendering the heavy lens shader into a fraction-res
-@@ -2754,12 +3786,11 @@ private:
+@@ -2754,12 +3790,11 @@ private:
      GLuint mPspClockAppTex   = 0;     // RGBA tex holding the latest captured app frame
      int    mPspClockAppTexW  = 0;     // dims currently allocated in mPspClockAppTex
      int    mPspClockAppTexH  = 0;
@@ -2317,7 +2328,7 @@ index 88e7cae6699..5f330df7ebc 100644
      GLuint mPspAppLumFbo = 0, mPspAppLumTex = 0;   // 8x8 downsample FBO for the app mean brightness
      // Glass-icon resources (FS_ICON_GLASS). Normal maps are cached by xmb_icon
      // index (PS3 icons -> nmap_NNN.png) and by flat-icon texture id (console /
-@@ -2803,24 +3834,131 @@ private:
+@@ -2803,24 +3838,131 @@ private:
      void buildDataSubmenu(const Ps3DataItem* node, Ps3Level& out, const std::string& hidePrefix = std::string());
      bool themeSettingRowVisible(const char* name) const;   // hide theme-irrelevant appearance rows per active theme
      void buildRomSubmenu(int sysIdx, Ps3Level& out);
@@ -2458,7 +2469,7 @@ index 88e7cae6699..5f330df7ebc 100644
      void gpAct (Ps3Level& out, const char* label, int qa, int icon, const char* val);
      void buildGpControllers(Ps3Level& out);
      void buildGpSticks(Ps3Level& out);
-@@ -2829,6 +3967,143 @@ private:
+@@ -2829,6 +3971,143 @@ private:
      void buildGpRumble(Ps3Level& out);
      void buildGpMapping(Ps3Level& out);
      void buildGpTouch(Ps3Level& out);
@@ -2602,7 +2613,7 @@ index 88e7cae6699..5f330df7ebc 100644
      void gamepadTestOpen();                          // enter the live controller test screen
      void gamepadCalibOpen();                         // enter the analog calibration wizard
      void gpCaptureEvent(int fd, int type, int code, int value); // mirror a raw event -> maps
-@@ -2839,7 +4114,7 @@ private:
+@@ -2839,7 +4118,7 @@ private:
      void gpDialogHeader(const char* title, int iconIdx, float ap); // icon + title + top/bottom dividers
      float gpAxisNorm(int absCode);                   // latest axis value normalised to [-1,1]
      // Full-screen HSV colour picker (all themes) - see the mCp* state block above.
@@ -2611,7 +2622,7 @@ index 88e7cae6699..5f330df7ebc 100644
      void renderColorPicker();                        // draw the Hue/Brightness field + preview + hints
      bool colorPickerHandleKey(int code, int value);  // confirm / cancel / saturation / hold-exit (press edges)
      void colorPickerTick();                          // per-frame cursor move from held d-pad / stick / hat
-@@ -2885,12 +4160,18 @@ private:
+@@ -2885,12 +4164,18 @@ private:
      void buildActionAppList(Ps3Level& out);       // pick an app to launch
      void buildActionActivityList(Ps3Level& out);  // pick an activity to launch
      void buildActionPerAppMenu(Ps3Level& out);    // pick an app for per-app scope
@@ -2630,7 +2641,7 @@ index 88e7cae6699..5f330df7ebc 100644
      int  actProfileIndexForPkg(const std::string& pkg, bool create);
      void actReadRule(int code, int& hold, std::string& s, std::string& l);
      void actSetSlot(int code, int slot, const std::string& spec);  // slot 0=short 1=long
-@@ -2898,7 +4179,7 @@ private:
+@@ -2898,7 +4183,7 @@ private:
      void actRemove(int code);
      std::string actionSummary(const std::string& spec);   // human label for a "type=arg"
      std::string actButtonName(int code);                  // human name for a source/target code
@@ -2639,7 +2650,7 @@ index 88e7cae6699..5f330df7ebc 100644
      int  mActionScopePa = -1;        // per-app profile index, -1 = global scope
      std::string mActionScopePkg;     // package for per-app scope ("" = global)
      int  mActionEditCode = 0;        // source code being edited
-@@ -2945,17 +4226,128 @@ private:
+@@ -2945,17 +4230,128 @@ private:
      long   mShaderMetaDeadlineMs = 0;         // poll .shader_param_meta until this uptime (after a preset/type change)
      std::string mShaderOptKey;                // discrete-option chooser: the prop key being edited
      std::vector<std::pair<std::string,std::string>> mShaderOptVals;  // (value,label) for the open opt chooser
@@ -2770,7 +2781,7 @@ index 88e7cae6699..5f330df7ebc 100644
      void openShaderOptChooser(const std::string& spec); // discrete-option chooser (key|opts|title)
      std::string shaderOptCurrentLabel(const std::string& spec); // display label of a shader-opt row's current value
      void openShaderParamSlider(int idx);             // live slider for mShaderParams[idx]
-@@ -2963,13 +4355,15 @@ private:
+@@ -2963,13 +4359,15 @@ private:
      void shaderLoadParams();                          // populate mShaderParams for the active shader
      void loadShaderParamMeta();                       // read .shader_param_meta (+ overlay .shader_params) into mShaderParams
      void writeShaderParams();                         // rewrite .shader_params from mShaderParams (custom)
@@ -2788,7 +2799,7 @@ index 88e7cae6699..5f330df7ebc 100644
      void overlayKillAll();   // Quick Menu Kill All Apps (overlay): hard-stop every app incl the game, no relaunch
      void buildRecentSubmenu(Ps3Level& out);
      void buildAppSubmenu(Ps3Level& out);
-@@ -2991,6 +4385,14 @@ private:
+@@ -2991,6 +4389,14 @@ private:
      void buildGameSystemEditor(int sysIdx, Ps3Level& out);
      void gsEditField(int field);                // A on an editor field row -> open OSK / chooser
      void gsRefreshStackLevels();                // rebuild any GS list/editor levels on the stack after an edit
@@ -2803,7 +2814,7 @@ index 88e7cae6699..5f330df7ebc 100644
      void gsOpenLaunchTypeChooser();             // side-panel chooser (theme key 20)
      void gsOpenTintChooser();                   // colour-swatch chooser (theme key 21)
      void gsOpenResetConfirm();                  // Cancel / Reset-to-default chooser (theme key 22)
-@@ -2999,6 +4401,8 @@ private:
+@@ -2999,6 +4405,8 @@ private:
      bool resetSystemToBuiltinDefaults(int sysIdx);  // restore a built-in's config from kXmbSystemDefs
      int mGsEditIdx = -1;   // mXmbSystems index currently open in the editor (for chooser/OSK writeback)
      int mGsRemoveSrcIdx = -1;  // scan-source index awaiting a remove-confirm (dialog theme key 45)
@@ -2812,7 +2823,7 @@ index 88e7cae6699..5f330df7ebc 100644
      float mGsTintOrigR = 1.0f, mGsTintOrigG = 1.0f, mGsTintOrigB = 1.0f;  // exact tint at chooser open (cancel restore)
      int  ps3TopScreenKind() const { return mPs3Stack.empty() ? 0 : mPs3Stack.back().screenKind; }
  
-@@ -3038,26 +4442,102 @@ private:
+@@ -3038,26 +4446,102 @@ private:
      void loadEmuCatalog();                     // parse the bundled Daijishou JSONs once
      void buildEmulatorPicker(Ps3Level& out);   // build the filtered emulator list screen
      void gsOpenEmulatorPicker();               // open the emulator chooser for mGsEditIdx
@@ -2916,7 +2927,15 @@ index 88e7cae6699..5f330df7ebc 100644
      void gsRemoveSystem(int sysIdx);           // remove a custom system + its caches
      void gsOpenRemoveConfirm(int sysIdx);      // Cancel / Remove confirm chooser
  
-@@ -3073,6 +4553,94 @@ private:
+@@ -3066,6 +4550,7 @@ private:
+     void buildScanFoldersScreen(Ps3Level& out);// the system's scan-source list (+ Add Folder)
+     void gsOpenScanFolders();                  // open the scan-folders screen for mGsEditIdx
+     void buildFolderBrowser(const std::string& path, Ps3Level& out);  // raw-path browser
++    std::string folderShownPath(const std::string& path);   // a folder as the user knows it: its storage's name, then the rest
+     // Names of the live /mnt/shares/<n> mounts. const because it only reads the kernel mount table,
+     // which lets the const media-root scanners call it to filter shares out of the /storage listing:
+     // shares are bind-mounted there so apps can open them by path, so they would otherwise be
+@@ -3073,6 +4558,94 @@ private:
      std::vector<std::string> mountedShareNames() const;
      void gsFolderSelect(const std::string& path); // add a folder as a rawpath scan source
      void drasticDataFolderSelect(const std::string& path); // #90: set persist.gammaos.drastic.data_dir (folder-picker target 5)
@@ -3011,7 +3030,7 @@ index 88e7cae6699..5f330df7ebc 100644
      void drasticCheatsFolderSelect(const std::string& path); // persist.gammaos.drastic.cheats_dir (folder-picker target 8)
      void drasticPerfRestoreCheck();            // put back the global performance mode a per-game one parked
      void mouseModeHomeGuard();                 // gammapad mouse mode off whenever the home is the foreground
-@@ -3081,8 +4649,17 @@ private:
+@@ -3081,8 +4654,17 @@ private:
      void gsRemoveScanSource(int srcIdx);       // drop a scan source from the edited system
      void gsDisableDefaultFolder(const std::string& alias);  // remove a default scan folder (alias) from the edited system
      void gsEnableDefaultFolder(const std::string& alias);   // restore a previously-removed default scan folder
@@ -3029,7 +3048,7 @@ index 88e7cae6699..5f330df7ebc 100644
  
      // ======================= File Explorer (Settings > File Explorer) =======================
      // A controller-first file manager that reuses the folder-picker navigation (opendir/readdir,
-@@ -3106,8 +4683,32 @@ private:
+@@ -3106,8 +4688,32 @@ private:
      // Async copy/move/delete: the worker holds its OWN shared_ptr to this result block and touches
      // ONLY the block + value-captured paths (never `this`), so a teardown mid-op cannot use-after-free.
      // feTick polls done and reaps. One op at a time (mFeOp non-null = busy).
@@ -3063,7 +3082,7 @@ index 88e7cae6699..5f330df7ebc 100644
      void feOpen();                              // open the explorer at storage roots (from the Settings leaf)
      void buildFileBrowser(const std::string& path, Ps3Level& out);  // list dirs + files at path
      void feRefresh();                           // rebuild the current top level in place after an op
-@@ -3183,7 +4784,9 @@ private:
+@@ -3183,7 +4789,9 @@ private:
      nanost::DeviceCfg mStDeviceDraft;           // device editor subject
      bool mStFolderIsNew = false, mStDeviceIsNew = false;
      bool mStShareFolderMode = true;             // ST_SHARE: devices for a folder (true) / folders for a device
@@ -3074,7 +3093,7 @@ index 88e7cae6699..5f330df7ebc 100644
      std::vector<std::string> mStIgnores;        // ST_IGNORES working copy
      int  mStIgnoreIdx = -1;
      bool stInstalled() const;                   // the daemon binary is in this image
-@@ -3242,7 +4845,7 @@ private:
+@@ -3242,7 +4850,7 @@ private:
          double durationSec = 0.0;
          int trackNo = 0;
          int64_t mtime = 0;       // for incremental rescan
@@ -3083,7 +3102,7 @@ index 88e7cae6699..5f330df7ebc 100644
                                    // not as a duplicate folder-fallback album
      };
      struct MusicPlaylist {
-@@ -3251,7 +4854,7 @@ private:
+@@ -3251,7 +4859,7 @@ private:
          std::string m3uPath;              // non-empty: derived from this .m3u (regenerated on scan);
                                            // empty: user-created (preserved across scans)
      };
@@ -3092,7 +3111,7 @@ index 88e7cae6699..5f330df7ebc 100644
      std::vector<std::string> mMusicFolders;
      std::vector<MusicTrack>  mMusicTracks;
      std::vector<MusicPlaylist> mMusicPlaylists;
-@@ -3268,9 +4871,10 @@ private:
+@@ -3268,9 +4876,10 @@ private:
      std::mutex mMusicScanMutex;
      std::vector<MusicTrack> mMusicScanResults;
      std::vector<MusicPlaylist> mMusicScanPlaylists;   // m3u-derived playlists from the last scan
@@ -3106,7 +3125,7 @@ index 88e7cae6699..5f330df7ebc 100644
      bool musicStorageReady() const;        // true when the imported folders are reachable
      void musicRefresh();                   // user-triggered rescan of the imported folders
      // Default media directories: nano always scans the standard media folders that
-@@ -3303,14 +4907,30 @@ private:
+@@ -3303,14 +4912,30 @@ private:
          // altemulator string enables the altemulator badge when non-empty.
          bool favorite = false, completed = false, kidgame = false, broken = false;
          std::string controller, altemulator;
@@ -3139,7 +3158,7 @@ index 88e7cae6699..5f330df7ebc 100644
      const ScrapeEntry* scrapeEntryFor(const std::string& romPath);
      const ScrapeEntry* scrapeIndexLookup(const std::string& romPath);   // the manifest entry alone (no cart art)
      // PICO-8 carts (*.p8.png) are their own cover: the cartridge image is the artwork. scrapeEntryFor
-@@ -3332,9 +4952,217 @@ private:
+@@ -3332,9 +4957,217 @@ private:
      // scrape store which can differ (e.g. a timezone-shifted release date). Loaded lazily per system
      // and merged with the scrape store's cover paths; absent gamelist.xml -> falls back to the store.
      std::unordered_map<std::string, ScrapeEntry> mEsdeGamelistMeta;  // full romPath -> gamelist metadata
@@ -3359,7 +3378,7 @@ index 88e7cae6699..5f330df7ebc 100644
      // Per-game title override (Rename / Edit Title). A user-typed name that overrides
      // the basename-minus-extension display name everywhere (columns / recents / search /
      // Info) AND becomes the scraper search query so a corrected title can match. Stored
-@@ -3392,38 +5220,132 @@ private:
+@@ -3392,38 +5225,132 @@ private:
      void openHelpPage();                    // Settings > User Guide: scrollable, themed help page
      void scrapeOneSystem(int sysIdx);      // Game Systems editor action
      // One ROM of work, fully snapshotted so the worker never touches mXmbSystems.
@@ -3520,7 +3539,7 @@ index 88e7cae6699..5f330df7ebc 100644
      // scrape worker state
      std::mutex mScrapeMutex;
      bool mScrapeRunning = false;           // worker alive
-@@ -3431,10 +5353,29 @@ private:
+@@ -3431,10 +5358,29 @@ private:
      bool mScrapeProgActive = false;        // modal shown
      bool mScrapeDoneFlag = false;          // worker finished -> show summary
      int  mScrapeDone = 0, mScrapeTotal = 0, mScrapeHits = 0, mScrapeFail = 0;
@@ -3551,7 +3570,7 @@ index 88e7cae6699..5f330df7ebc 100644
      // Where scraped covers/fanart + index.json live. Default is internal storage; the Boxart
      // Folder setting (persist.gammaos.scraper.dir) moves it to any browsable folder, typically the
      // SD card. names.json (title overrides) always stays in the default internal dir.
-@@ -3444,21 +5385,31 @@ private:
+@@ -3444,21 +5390,31 @@ private:
      bool mScrapeDirAvail = true;           // the configured folder is reachable (external storage mounted)
      int64_t mScrapeDirPollMs = 0;          // availability probe throttle (once a second, uptime)
      std::string mScrapeMoveSrc, mScrapeMoveDst;   // relocation in flight: old/new folder ("" = none)
@@ -3584,7 +3603,7 @@ index 88e7cae6699..5f330df7ebc 100644
      bool mScrapeBoxartOn = false;        // per-frame cache of scraperBoxartEnabled()
      bool mNdsTileIcon = false;           // per-frame cache of persist.gammaos.nano.nds.tileicon (DS Icons On Tiles)
      // Data-loss guards: a loader sets its flag true when the on-disk file EXISTS but could not be
-@@ -3492,6 +5443,7 @@ private:
+@@ -3492,6 +5448,7 @@ private:
      std::deque<SaDecReq> mSaDecQueue;
      std::vector<SaDecRes> mSaDecDone;
      std::set<std::string> mSaDecInFlight;        // dedup key = target-tagged path
@@ -3592,7 +3611,7 @@ index 88e7cae6699..5f330df7ebc 100644
      std::atomic<bool> mSaDecStop{false};
      std::atomic<bool> mSaDecStarted{false};
      std::atomic<uint64_t> mSaDecGen{0};          // bumped on teardown to drop stale results
-@@ -3510,7 +5462,8 @@ private:
+@@ -3510,7 +5467,8 @@ private:
      void musicOnCatFocus();                // lazy-load the library when the Music category is focused
      // scan
      void musicScanAsync();                 // detached worker over mMusicFolders
@@ -3602,7 +3621,7 @@ index 88e7cae6699..5f330df7ebc 100644
      static bool parseM3u(const std::string& m3uPath, MusicPlaylist& out);  // .m3u/.m3u8 -> playlist
      void musicDrainScanResults();          // render-thread: swap in finished results + rebuild
      // folder import (Search for Media Servers)
-@@ -3530,7 +5483,7 @@ private:
+@@ -3530,7 +5488,7 @@ private:
      // stays on-disk by file path, deliberately - user 2026-06-15).
      int  mMusicSortField = 0;               // 0 = name, 1 = date (newest album track mtime), 2 = track count
      int  mMusicSortDir   = 1;               // 0 = desc, 1 = asc (name forced asc)
@@ -3611,7 +3630,7 @@ index 88e7cae6699..5f330df7ebc 100644
      std::string musicSortLabelCur() const;
      void musicSortCycleY();                 // Y on the Music column: cycle sort + banner
      // playlists
-@@ -3538,41 +5491,25 @@ private:
+@@ -3538,41 +5496,25 @@ private:
      void musicAddTrackToPlaylist(int plIdx, const std::string& file);
      void musicRemoveTrackFromPlaylist(int plIdx, const std::string& file);   // drop a track from a playlist + save
      void musicMoveInPlaylist(int plIdx, const std::string& file, int dir);   // reorder a track within a playlist (dir -1/+1) + save
@@ -3660,7 +3679,7 @@ index 88e7cae6699..5f330df7ebc 100644
      NanoAudioPlayer mAmbiancePlayer;
      std::atomic<bool> mAmbiancePlaying{false};
      void ndsAmbianceTick(bool wantOnHome);   // per-frame: start/loop/stop the carousel ambiance
-@@ -3624,6 +5561,7 @@ private:
+@@ -3624,6 +5566,7 @@ private:
      };
      std::vector<std::string> mVideoFolders;
      std::vector<VideoItem>   mVideos;
@@ -3668,7 +3687,7 @@ index 88e7cae6699..5f330df7ebc 100644
      std::vector<VideoPlaylist> mVideoPlaylists;
      int64_t mVideoCfgStamp = -1;
      static const int kVideoMetaVersion = 5;   // 2 = per-file resume position ("pos"); 3-5 = re-probe TS so the descramble path replaces stale "SCRAMBLED" codec labels
-@@ -3634,9 +5572,10 @@ private:
+@@ -3634,9 +5577,10 @@ private:
      int  mVideoSortDir = 1;                 // 0 = desc, 1 = asc (name forced asc)
      std::mutex mVideoScanMutex;
      std::vector<VideoItem> mVideoScanResults;
@@ -3682,7 +3701,7 @@ index 88e7cae6699..5f330df7ebc 100644
      bool videoStorageReady() const;
      int64_t videoConfigStamp() const;
      bool loadVideoConfig();
-@@ -3644,7 +5583,8 @@ private:
+@@ -3644,7 +5588,8 @@ private:
      void videoEnsureLoaded();               // parse JSON + kick a stale scan (guarded)
      void videoOnCatFocus();                 // lazy-load when the Video category is focused
      void videoScanAsync();
@@ -3692,7 +3711,7 @@ index 88e7cae6699..5f330df7ebc 100644
      void videoDrainScanResults();           // render-thread: swap in finished results + rebuild
      void videoRefresh();                    // user-triggered rescan
      void videoOpenFolders();                // push the video folders screen (import)
-@@ -3669,6 +5609,7 @@ private:
+@@ -3669,6 +5614,7 @@ private:
      // machine driving a dedicated headless decoder (never mVideoTest) one video at a time across
      // frames. Gated hard on "no live decoder" - the SoC has ONE HW video decoder (see wpVideoTick).
      void videoThumbTick();                                     // render thread, GL current: advance the auto-thumb machine one step
@@ -3700,7 +3719,7 @@ index 88e7cae6699..5f330df7ebc 100644
      void videoThumbEnqueueMissing();                           // after a drain: queue every fresh video with no 'v' poster on disk
      void videoThumbAbandon();                                  // cancel + async-free the headless decoder + reset to IDLE (decoder contended)
      enum VidThumbState { VT_IDLE = 0, VT_OPENING, VT_WAIT_FRAME, VT_CLOSE };
-@@ -3847,8 +5788,8 @@ private:
+@@ -3847,8 +5793,8 @@ private:
      NanoAviDemux mVidAviDemux;              // RIFF/AVI demuxer (NDK extractor has no AVI support)
      bool   mVidAviMode = false;            // current title's PICTURE is fed by mVidAviDemux (audio TODO)
      // The .ts video track's real AMediaFormat (captured by vidBuildTracks from the system
@@ -3711,7 +3730,7 @@ index 88e7cae6699..5f330df7ebc 100644
      AMediaFormat* mVidTsVideoFmt = nullptr;
      // ---- multiple audio tracks + subtitles (built per opened title; web audioTracks/subList) ----
      // One ASS/SSA [V4+ Styles] entry (parsed from the Matroska CodecPrivate header). Colours are
-@@ -3908,18 +5849,23 @@ private:
+@@ -3908,18 +5854,23 @@ private:
      void drawAssCue(const VidCue& c, float W, float H, int prX, int prY,
                      float sx, float sy, bool scaledBorder, float et);   // positioned/coloured ASS cue
      std::vector<std::string> wrapTextToWidth(const std::string& s, float fs, float maxW);   // greedy word-wrap (keeps \n)
@@ -3741,7 +3760,7 @@ index 88e7cae6699..5f330df7ebc 100644
      void vidSetAudioTrack(int ordinal);             // switch the active audio track (re-opens mVidAudio)
      void vidOpenTitleAudio(const std::string& file);   // open audio for a NON-.ts title (mVidAudio)
      // (vidOpenTitle is now vidOpenTitleRun above - runs on the open worker thread)
-@@ -3981,7 +5927,6 @@ private:
+@@ -3981,7 +5932,6 @@ private:
      std::vector<std::string> mVidSubOpts;
      int   mVidSubSel = 0;
      bool  mVidPanelTouch = false;           // panel opened by a screen tap -> enlarge icons
@@ -3749,7 +3768,7 @@ index 88e7cae6699..5f330df7ebc 100644
      // Debounced touch scrub: NanoAudioPlayer::seek() joins+restarts the decode thread
      // (heavy, blocking on the render thread), so a live drag that seeks every move
      // freezes the render heartbeat and trips the 8s watchdog. Instead the drag only
-@@ -4002,11 +5947,13 @@ private:
+@@ -4002,11 +5952,13 @@ private:
      void drawVideoPanel(float closeT);      // render the panel (closeT>=0 drives close anim)
      // Shared XMB-style media option dialog (video + photo option lists): a solid dark
      // rounded panel centred on screen with a title + touch-capable rows. One look/behaviour
@@ -3766,7 +3785,7 @@ index 88e7cae6699..5f330df7ebc 100644
      GLuint vidIcon(int n);                  // load+cache a videoplayer icon (NanoMenuPS3Icons.cpp)
      float  vidIconAR(int n);                // cached aspect ratio (w/h)
      std::map<int, GLuint> mVidIconCache;
-@@ -4043,6 +5990,7 @@ private:
+@@ -4043,6 +5995,7 @@ private:
      // opportunistically during playback). Gated by persist.gammaos.nano.video.chapter_precache (default on).
      void   vidChapterPrecacheBegin(double resumeAt);
      void   vidChapterPrecacheTick();               // render thread: drives the open-time seek sweep
@@ -3774,7 +3793,7 @@ index 88e7cae6699..5f330df7ebc 100644
      int    mVidChapPreState = 0;                    // 0 off, 1 seek, 2 settle-then-grab
      int    mVidChapPreIdx = 0;
      double mVidChapPreDeadline = 0.0;               // overall budget (mEffectTime)
-@@ -4053,6 +6001,7 @@ private:
+@@ -4053,6 +6006,7 @@ private:
      bool  mVidSceneClosing = false;
      int   mVidSceneSel = 0;
      int   mVidSceneSelPrev = 0;
@@ -3782,7 +3801,7 @@ index 88e7cae6699..5f330df7ebc 100644
      float mVidSceneAnimStart = -1.0f;       // open fade start
      float mVidSceneCloseStart = -1.0f;
      float mVidSceneFocusStart = -1.0f;      // selection-change ease start
-@@ -4111,13 +6060,19 @@ private:
+@@ -4111,13 +6065,19 @@ private:
      void mpNext();
      void mpPrev();
      void musicTick();                  // per-frame: auto-advance on EOS + fades
@@ -3805,7 +3824,7 @@ index 88e7cae6699..5f330df7ebc 100644
      // Shared rotating loading/buffering spinner (icon 114); used by music + video overlays.
      void drawLoadingSpinner(float ccx, float ccy, float sz, float alpha);
  
-@@ -4140,6 +6095,7 @@ private:
+@@ -4140,6 +6100,7 @@ private:
      // thread snapshots the metadata and hands it to this detached writer, which does
      // the file write THEN the gen-prop bump (that order, so the bridge watching the
      // prop always reads a current file). Single coalesced slot: only the latest matters.
@@ -3813,7 +3832,7 @@ index 88e7cae6699..5f330df7ebc 100644
      struct MediaMetaReq { std::string title, artist, album, kind; double dur; unsigned gen; };
      std::mutex mMediaWriteMutex;
      std::condition_variable mMediaWriteCv;
-@@ -4159,25 +6115,20 @@ private:
+@@ -4159,25 +6120,20 @@ private:
      bool   mMpSeekPending = false;
      double mMpSeekTarget = 0.0;        // desired position (seconds) while scrubbing
      float  mMpSeekInputT = 0.0f;       // mEffectTime of the last scrub press
@@ -3842,7 +3861,7 @@ index 88e7cae6699..5f330df7ebc 100644
      bool mMpAdvancing = false;
      int  mMpVolLevel = 0;              // -4..+4 (web volLevel); maps to (lvl+4)/8 gain
      float mMpEnterT = 0.0f;            // player-presence fade 0..1 (bar fades in), smoothstep of mMpEnterRaw
-@@ -4235,20 +6186,26 @@ private:
+@@ -4235,20 +6191,26 @@ private:
      // Thin wrappers so the art worker (a different translation unit) can decode and upload a photo
      // cover: the real helpers are file-static in NanoMenuPhotos.cpp.
      static bool photoDecodeCoverPixels(const std::string& path, int s, std::vector<uint8_t>* out);
@@ -3871,7 +3890,7 @@ index 88e7cae6699..5f330df7ebc 100644
      void mpRequestAlbumArt(const std::string& albumName);  // queue one album (idempotent)
      void mpDrainAlbumArt();                                // render thread: upload finished work
      void mpClearAlbumArt();                                // free the cached covers (on rescan)
-@@ -4261,24 +6218,16 @@ private:
+@@ -4261,24 +6223,16 @@ private:
      // the watchdog kills nano at 8s. The listing now happens on a worker and the screen shows a
      // "Loading..." row until it lands. Only the roots screen stays synchronous: it reads /storage,
      // /mnt/media_rw and the mount table, none of which touch a server.
@@ -3901,7 +3920,7 @@ index 88e7cae6699..5f330df7ebc 100644
      bool                     mFbCacheValid = false;
      void mpStartArtWorker();
      void mpStopArtWorker();
-@@ -4286,7 +6235,7 @@ private:
+@@ -4286,7 +6240,7 @@ private:
      // how a per-track cover overrides the album one.
      static bool mpResolveArtPixels(const std::string& firstTrackPath, int maxDim,
                                     int* w, int* h, std::vector<uint8_t>* px,
@@ -3910,7 +3929,7 @@ index 88e7cae6699..5f330df7ebc 100644
  
      std::mutex               mMpArtLock;
      std::condition_variable  mMpArtCv;
-@@ -4296,6 +6245,8 @@ private:
+@@ -4296,6 +6250,8 @@ private:
      std::thread              mMpArtThread;
      std::atomic<bool>        mMpArtQuit{false};
      bool                     mMpArtStarted = false;
@@ -3919,7 +3938,7 @@ index 88e7cae6699..5f330df7ebc 100644
      void renderMusicPlayer();         // the Now-Playing fullscreen draw
      void openMpOpt(bool byTouch = false);  // open the control panel
      float mpPanelUi();                // mpUiScale, enlarged when opened by touch
-@@ -4330,11 +6281,12 @@ private:
+@@ -4330,11 +6286,12 @@ private:
      int   mMpDelConfirmSel = 0;                  // 0 = Cancel (default), 1 = Delete
      float mMpDelConfirmAnim = 0.0f;              // open fade
      std::string mMpDelConfirmName;               // track title shown in the prompt
@@ -3933,7 +3952,7 @@ index 88e7cae6699..5f330df7ebc 100644
      void drawMpDelConfirm();          // render the confirm modal
  
      // ======================= Photo viewer (PS3 XMB port) =======================
-@@ -4418,7 +6370,7 @@ private:
+@@ -4418,7 +6375,7 @@ private:
      // is freed on close so an idle launcher holds no search state. Reuses the OSK for
      // the query and each section's existing open/launch path to activate a result.
      struct GSearchResult {
@@ -3942,7 +3961,7 @@ index 88e7cae6699..5f330df7ebc 100644
          std::string label;        // primary display text
          std::string sub;          // secondary text (system / artist+album / date / codec)
          int kind = 0;             // dispatch kind (PS3_ROM / PS3_RECENT / PS3_APP / PS3_MUSIC_TRACK / PS3_VIDEO_FILE / PS3_PHOTO)
-@@ -4431,8 +6383,33 @@ private:
+@@ -4431,8 +6388,33 @@ private:
      int mGSearchSel = 0;          // selected result index (into mGSearchResults)
      int mGSearchScrollRow = 0;    // first visible visual row (results + section headers)
      float mGSearchAnim = 0.0f;    // open ease
@@ -3977,7 +3996,7 @@ index 88e7cae6699..5f330df7ebc 100644
      void gsearchClose();
      void gsearchMove(int dir);    // up/down through results
      void gsearchActivate();       // launch / open the selected result
-@@ -4441,6 +6418,7 @@ private:
+@@ -4441,6 +6423,7 @@ private:
      int  gsearchResultAtVisRow(int visRow) const;  // result index at a visual row, -1 for a header/oob
      void renderGlobalSearch();    // draw the overlay (returns nothing; caller gates on mGSearchActive)
      void gsearchTouch();          // DSi theme: tap a result row to select+activate, tap Back to cancel
@@ -3985,7 +4004,7 @@ index 88e7cae6699..5f330df7ebc 100644
  
      // VIDEO (R4) - the HW decoder instance for the player. Lazily created in
      // openVideoPlayer, fully torn down in closeVideoPlayer/videoTick so an idle launcher
-@@ -4467,26 +6445,28 @@ private:
+@@ -4467,26 +6450,28 @@ private:
      // scan worker
      std::mutex mPhotoScanMutex;
      std::vector<PhotoItem> mPhotoScanResults;
@@ -4021,7 +4040,7 @@ index 88e7cae6699..5f330df7ebc 100644
      static bool musicEmbeddedArtPixels(const std::string& mp3path, int maxDim,
                                         int* outW, int* outH, std::vector<uint8_t>* out);
      // folder import (Search for Media Servers; mFolderPickTarget = 2)
-@@ -4507,21 +6487,20 @@ private:
+@@ -4507,21 +6492,20 @@ private:
      int  mPhotoGridCursor = 0;
      int  mPhotoGridTop = 0;               // top visible row (scroll, kept in sync with the pixel scroll)
      float mPhotoGridScrollY = 0.0f;       // smooth pixel scroll (finger-driven; source of truth for the render)
@@ -4046,7 +4065,7 @@ index 88e7cae6699..5f330df7ebc 100644
      void photoFreeThumbs();               // drop the whole thumb cache (on grid close)
      // Group-folder cover: a centre-square thumbnail of the group's first photo,
      // drawn as the column icon (like the Music album art / the web photo folders).
-@@ -4565,14 +6544,16 @@ private:
+@@ -4565,14 +6549,16 @@ private:
      // thread (worker produces CPU RGBA); pvDrainDecodes uploads to GL on the render
      // thread each frame. Keeps slideshow/navigation at a locked 60fps and pre-decodes
      // direction-ahead neighbours so each advance is instant. (issue: viewer 60fps)
@@ -4065,7 +4084,7 @@ index 88e7cae6699..5f330df7ebc 100644
      std::atomic<bool> mPvDecStop{false};
      std::atomic<bool> mPvDecStarted{false};
      std::atomic<int>  mPvFocusIdx{0};        // photo idx the worker decodes first
-@@ -4582,6 +6563,7 @@ private:
+@@ -4582,6 +6568,7 @@ private:
      void pvDecodeThreadFunc();
      void pvRequestDecode(int photoIdx);
      void pvDrainDecodes();
@@ -4073,7 +4092,7 @@ index 88e7cae6699..5f330df7ebc 100644
      void pvStartDecodeWorker();
      void pvStopDecodeWorker();               // stop + join (called from ~NanoMenu)
      void openPhotoViewer(const std::vector<int>& list, int idx);
-@@ -4634,7 +6616,7 @@ private:
+@@ -4634,7 +6621,7 @@ private:
      void buildPhotoPlaylistsScreen(Ps3Level& out);
      void buildPhotoPlaylistGridList(int plIdx, std::vector<int>& out, std::string& title);
      void photoCreatePlaylist(const std::string& name);
@@ -4082,7 +4101,7 @@ index 88e7cae6699..5f330df7ebc 100644
      void photoRemoveFromPlaylist(int plIdx, const std::string& file);   // drop a photo from a playlist + save
      void photoMoveInPlaylist(int plIdx, const std::string& file, int dir); // reorder a photo within a playlist (dir -1/+1) + save
      void photoDeletePlaylist(int plIdx);   // erase a photo playlist (JSON-only) + save + rebuild
-@@ -4737,6 +6719,7 @@ private:
+@@ -4737,6 +6724,7 @@ private:
      float mCcPassXoff = 0.0f;
      int   mCcAppScroll = 0;                // first app row shown in the grid (vertical scroll)
      void   renderCcApps(bool st, bool dy); // the app-launcher grid page (icons + labels)
@@ -4090,7 +4109,7 @@ index 88e7cae6699..5f330df7ebc 100644
      void   renderCcSettings();             // the screen-options page (double-tap wake, idle timeout)
      void   ccOnSettingsTap(float px, float py);  // options-page hit-test (design space) -> toggle the prop
      void   renderCcPageDots();             // pagination dots (dashboard <-> apps <-> options) at the CC bottom edge
-@@ -4747,6 +6730,7 @@ private:
+@@ -4747,6 +6735,7 @@ private:
      void   ccPollBottomAppExit();          // watch the launched bottom app; clear + return to CC on exit
      void   ccEndBottomApp(bool stopApp);   // tear down bottom-app state (force-stop optional), restore drop_input
      bool   ccDrainBottomTouch();           // drain the BOTTOM digitizer; true if a touch-DOWN occurred this poll
@@ -4098,7 +4117,7 @@ index 88e7cae6699..5f330df7ebc 100644
      bool   ccPollTopTapDown();             // drain the TOP digitizer (gt9xx-1); true if a touch-DOWN occurred
      // Controller-focus pin: point sys.gammaos.nano.focus.display at the panel that should own the gamepad.
      // The Control Center itself never takes focus (it is touch-only); the pin is the top panel whenever the
-@@ -4790,8 +6774,9 @@ private:
+@@ -4790,8 +6779,9 @@ private:
          int   w = -1, h = -1;         // panel size -> layout scale (resize forces a rebuild)
          uint8_t tile[8] = {0};        // per-tile ccActState() 0/1/2 (bg + icon colour + shape + perf label)
          int   wday = -1, mday = -1;   // clock date "MON 20"
@@ -4109,7 +4128,7 @@ index 88e7cae6699..5f330df7ebc 100644
              for (int i = 0; i < 8; i++) if (tile[i] != o.tile[i]) return false;
              return true;
          }
-@@ -4804,16 +6789,19 @@ private:
+@@ -4804,16 +6794,19 @@ private:
      void   ccEnsureStaticCache();          // (re)bake the static layers when the signature changes
      void   ccFreeStaticCache();            // delete the FBO + texture (teardown / GPU failure)
      void  pspClockPollInput();
@@ -4132,7 +4151,7 @@ index 88e7cae6699..5f330df7ebc 100644
      void  pspClockDateText();                  // clock date readout (TEXT; kept full-res under Half Resolution: Clock)
      // Soft Gaussian glow for the clock chrome (numerals/ticks/hands/hub): render the
      // shapes white into mPspChromeGlowFbo, blur with blurGlassChain, composite additively
-@@ -4834,7 +6822,7 @@ private:
+@@ -4834,7 +6827,7 @@ private:
      bool  pspClockLiveAppEnabled() const;      // master gate (persist prop, default OFF)
      bool  pspClockLiveBackdropOn() const;      // Clock Live Backdrop toggle: ON=live app, OFF=dark
      bool  pspClockUseAppSource() const;        // lens should sample the captured app, not the wave
@@ -4141,7 +4160,7 @@ index 88e7cae6699..5f330df7ebc 100644
      void  pspClockAppCaptureTick();            // render-thread: start/stop worker + upload latest frame
      static void pspClockCaptureWorker();       // detached bg worker; touches ONLY file-static state
      // Continuous virtual-display mirror (live 60fps, zero-copy) - the preferred live-app
-@@ -4915,6 +6903,9 @@ private:
+@@ -4915,6 +6908,9 @@ private:
      // it red) and beveled into a normal map for the XMB glass relight. Lazily built + cached.
      GLuint mHeartIconTex = 0, mHeartNmapTex = 0;
      void   ensureHeartIcon();               // build mHeartIconTex + mHeartNmapTex once
@@ -4151,7 +4170,7 @@ index 88e7cae6699..5f330df7ebc 100644
      GLuint gpGlassNmap(bool round, float wpx, float hpx);    // cached bevel nmap for a gamepad-tester button shape
      // Resolve a system iconRef (builtin:/retroarch:/core:/file:) to a (colour
      // tex, glass bevel nmap) pair, cached by ref string. See NanoMenuPS3Icons.cpp.
-@@ -4922,6 +6913,9 @@ private:
+@@ -4922,6 +6918,9 @@ private:
      // Decode a RetroArch icon (by name, no .png) to a mono-white RGBA buffer.
      // Resolves the dev override then the bundled set. Used by the grid picker.
      bool decodeRetroIconRGBA(const std::string& name, std::vector<uint8_t>* outPx, int* w, int* h);
@@ -4161,7 +4180,7 @@ index 88e7cae6699..5f330df7ebc 100644
      GLuint loadPs3NmapTex(const char* file);             // RGBA normal-map loader
      // Draw an icon with the glass shader (device px coords, like drawIconTex).
      // Refraction samples the live wave (ps3bg work texture) behind the icon.
-@@ -4935,12 +6929,16 @@ private:
+@@ -4935,12 +6934,16 @@ private:
          std::vector<std::string> activePaths;
          std::string activePath;
          bool valid;              // true if scan found at least one path
@@ -4181,7 +4200,7 @@ index 88e7cae6699..5f330df7ebc 100644
  
      // Settings column. Pinned as the leftmost XMB column at sentinel index -2.
      // Order: -2 Settings | -1 Recently Played | 0..N-1 Systems.
-@@ -4951,13 +6949,13 @@ private:
+@@ -4951,13 +6954,13 @@ private:
  
      // Wi-Fi sub-screen state
      std::vector<WifiNetEntry> mWifiEntries;
@@ -4198,7 +4217,7 @@ index 88e7cae6699..5f330df7ebc 100644
      std::string mWifiStatusMsg;
      int64_t mWifiStatusMsgUntilMs;
      // Pending new-network add: when the user picks an unsaved SSID we pop
-@@ -4976,29 +6974,42 @@ private:
+@@ -4976,29 +6979,42 @@ private:
      int  mWifiManageSecurity = 0;        // 0=open,1=wep,2=wpa2,3=wpa3,4=owe
      bool mWifiManageConnected = false;
      std::vector<int> mWifiManageActions; // WifiManageAction values, in display order
@@ -4246,7 +4265,7 @@ index 88e7cae6699..5f330df7ebc 100644
      int    mPs3WizId = 0;                 // current screen (WizScreen enum, file-local)
      std::vector<int> mPs3WizStack;        // back stack of screen ids
      int    mPs3WizSel = 0;                // chooser/list selection
-@@ -5008,37 +7019,48 @@ private:
+@@ -5008,37 +7024,48 @@ private:
      int    mPs3WizSlideDir = 1;           // +1 forward (enter from right), -1 back
      float  mPs3WizSlideStart = 0.0f;      // mEffectTime at the start of the slide
      float  mPs3WizScreenStart = 0.0f;     // mEffectTime when the current screen opened
@@ -4300,7 +4319,7 @@ index 88e7cae6699..5f330df7ebc 100644
      void wizBack();                       // O / Back
      void wizNav(int dir, bool horizontal);// Up/Down/Left/Right
      void wizOpenTextField(int field);     // open the OSK for a value field
-@@ -5053,19 +7075,16 @@ private:
+@@ -5053,19 +7080,16 @@ private:
      void renderNdsNetWizardBody(float rx, float ry, float rw, float rh);
      void ndsWizTouch();                   // DSi wizard bottom-panel touch: tap rows / Yes-No / Back-OK-Search bar
      void renderMinimaNetWizardBody(float rx, float ry, float rw, float rh);   // Minima-styled Wi-Fi/BT wizard
@@ -4324,7 +4343,7 @@ index 88e7cae6699..5f330df7ebc 100644
      std::string mBtStatusMsg;
  
      // Accessory Settings Bluetooth wizard (PS3 UI). Reuses the net-wizard
-@@ -5085,7 +7104,13 @@ private:
+@@ -5085,7 +7109,13 @@ private:
      int  mBtWizInVariant = -1;                // inbound pairing variant (0 = classic PIN)
      std::string mBtWizInPasskey;              // inbound passkey to display for confirmation
      std::atomic<bool> mBtWizRadioOn{true};    // cached real radio state (dumpsys enabled:)
@@ -4339,7 +4358,7 @@ index 88e7cae6699..5f330df7ebc 100644
      float mBtWizManageRefreshT = -999.0f;     // last live-refresh time while sitting on Manage
      void btWizToggleRadioAsync(bool on);      // enable/disable the radio + settle + refresh
  
-@@ -5106,7 +7131,7 @@ private:
+@@ -5106,7 +7136,7 @@ private:
      // with the raw string and the overlay closes. Reusing mOskActive so the
      // existing render path still handles dismissal + keyboard grid.
      bool mOskPasswordMode;
@@ -4348,7 +4367,7 @@ index 88e7cae6699..5f330df7ebc 100644
      std::string mOskPasswordPrompt;
      std::function<void(const std::string&)> mOskPasswordCallback;
      // Numeric field auto-formatting: 0 = free text, 1 = date (YYYY/MM/DD),
-@@ -5121,9 +7146,15 @@ private:
+@@ -5121,9 +7151,15 @@ private:
      int mSettingsTreeSelected;
      int mSettingsTreeScrollTop;
      int mSettingsEditNodeIdx;
@@ -4365,7 +4384,7 @@ index 88e7cae6699..5f330df7ebc 100644
  
      // Icon rendering
      void initIconTextures();
-@@ -5144,7 +7175,7 @@ private:
+@@ -5144,7 +7180,7 @@ private:
                         float saturation, float brightness, float cornerRadius = 0.0f,
                         const float* gradEnd = nullptr, bool gradHoriz = true,
                         bool flipH = false, bool flipV = false);
@@ -4374,7 +4393,7 @@ index 88e7cae6699..5f330df7ebc 100644
  
      // On-screen keyboard. mOskActive + mOskQuery are the keep-stable members
      // external code reads/writes directly; all new runtime state is in mOsk.
-@@ -5168,6 +7199,7 @@ private:
+@@ -5168,6 +7204,7 @@ private:
      int   mTouchMinX = 0, mTouchMaxX = 0;   // digitizer X range (max<=min = unread)
      int   mTouchMinY = 0, mTouchMaxY = 0;   // digitizer Y range
      int   mTouchRawX = -1, mTouchRawY = -1; // last raw ABS_MT position (slot 0)
@@ -4382,7 +4401,7 @@ index 88e7cae6699..5f330df7ebc 100644
      bool  mTouchDown = false, mTouchWasDown = false;
      // Mouse/keyboard support for the nano UI. The cursor is accumulated from EV_REL in
      // logical-pixel space and drawn on top each frame; a left click is routed through the
-@@ -5176,35 +7208,93 @@ private:
+@@ -5176,35 +7213,93 @@ private:
      bool    mCursorVisible = false;             // shown while recently moved/clicked
      int64_t mLastPointerMs = 0;                 // last pointer activity (auto-hide timer)
      bool    mTouchFromPointer = false;          // current touch frame is a mouse click, not a finger
@@ -4492,7 +4511,7 @@ index 88e7cae6699..5f330df7ebc 100644
      std::vector<SearchResult> mSearchResults;
      int mSearchSelectedIndex;
      bool mSearchActive;        // Search results being displayed
-@@ -5229,7 +7319,11 @@ private:
+@@ -5229,7 +7324,11 @@ private:
      // font off EROFS every frame (a sustained decompress storm -> kernel OOM).
      // render() clears this at the top of each frame.
      bool mGlyphAtlasReset = false;
@@ -4504,7 +4523,7 @@ index 88e7cae6699..5f330df7ebc 100644
      // Currently-set atlas MIN_FILTER (texture-object state). setGlyphAtlasAA()
      // flips this to GL_LINEAR_MIPMAP_NEAREST only around the home-XMB menu
      // content and back to GL_LINEAR everywhere else, skipping redundant GL sets.
-@@ -5239,7 +7333,9 @@ private:
+@@ -5239,7 +7338,9 @@ private:
      std::unordered_map<uint64_t, GlyphInfo> mGlyphCache;
      // Scale-independent text widths keyed by string (see measureText). Never
      // invalidated: the font size is fixed at init and glyphs only get added.
@@ -4515,7 +4534,7 @@ index 88e7cae6699..5f330df7ebc 100644
      // Logical UTF-8 -> visual (Arabic-shaped / bidi-reordered) strings for
      // textForDisplay. Only strings whose bytes can carry RTL or zero-width
      // codepoints land here. Cleared wholesale past a size backstop because
-@@ -5252,7 +7348,7 @@ private:
+@@ -5252,7 +7353,7 @@ private:
      GLint  mTextLocTexCoord;
      GLint  mTextLocColor;
      GLint  mTextLocTexture;
@@ -4524,7 +4543,7 @@ index 88e7cae6699..5f330df7ebc 100644
      GLint  mTextLocSharp = -1;   // uSharp uniform: crisp analytic edge AA amount
      GLint  mTextLocSharpUp = -1;   // uSharpUp: sharp-bilinear upscale source size (texels), 0=off
      // ES-DE cover FX program (brightness/saturation); 0 if it failed to link (drawIconTexFx then
-@@ -5273,29 +7369,29 @@ private:
+@@ -5273,29 +7374,29 @@ private:
      float  mTextSharp = 0.0f;    // current uSharp value (set by setGlyphAtlasAA), uploaded by drawText
  
      // Rounded-rect shader (OSK keys)
@@ -4575,7 +4594,7 @@ index 88e7cae6699..5f330df7ebc 100644
      // Dual-Kawase downsample blur for the frosted panel: render the full-res
      // capture down through box-filter passes into progressively smaller FBO
      // textures, then upsample with a tent filter in the panel pass. Every source
-@@ -5400,22 +7496,53 @@ private:
+@@ -5400,22 +7501,53 @@ private:
                                    // globe on black until ready so the one-time texture
                                    // load spike isn't charged against the 360ms fade
      int mTzSelOnOpen = 0;         // mTzSelected when the globe opened (restore on cancel)
@@ -4633,7 +4652,7 @@ index 88e7cae6699..5f330df7ebc 100644
      // Defer startSetupScript() until the enter-transition into the installing step
      // has fully faded in AND a short grace period has passed, so setup.sh's CPU
      // spike does not stutter the animation or its final presented frame.
-@@ -5424,7 +7551,166 @@ private:
+@@ -5424,7 +7556,170 @@ private:
      int64_t mSetupScriptDoneMs = 0;    // when setup.sh finished (uptime ms); the installing step auto-advances 10 s later
      std::thread mSetupLogThread;
      std::mutex mSetupLogMutex;
@@ -4666,6 +4685,7 @@ index 88e7cae6699..5f330df7ebc 100644
 +    int   mBiosAltRow = -1;                 // the row the Alternates page shows
 +    int   mBiosLinkFirst = -1, mBiosLinkLast = -1;   // the lines of the All Supported Files sentence
 +    Ps3Level mBiosPick;                     // setup's folder list (buildFolderBrowser)
++    std::string mBiosPickWhere;             // the folder it lists, as shown above it (folderShownPath)
 +    BiosInstallProgress mBiosReport;        // the finished install
 +    int64_t mBiosProgStartMs = 0;           // the progress page opened (uptime ms)
 +    bool    mBiosWaitEarlier = false;       // the progress page waits for a re-install to end
@@ -4702,6 +4722,7 @@ index 88e7cae6699..5f330df7ebc 100644
 +    int  mSetupSdSel = 0;                   // 0 ES-DE, 1 emulator files (A and Start continue)
 +    int  mSetupMovePhase = 0;               // 0 ES-DE, 1 its job, 2 emulators, 3 their job, 4 done
 +    int64_t mSetupMoveDoneMs = 0;
++    bool mSetupMoveCancel = false;          // B: what is left of the moves is not done (setupSdMoveCancel)
 +    void renderSetupSdCard();
 +    void renderSetupSdMove();
 +    // The setup pages' footer (NanoBiosUi.cpp): one or two button hints on the footer line, in
@@ -4713,6 +4734,7 @@ index 88e7cae6699..5f330df7ebc 100644
 +                         float alpha);
 +    void setupSdCardSelect();
 +    void setupSdMoveTick();
++    void setupSdMoveCancel();
 +    // The setup page has slid and faded in: the pages with options take no press before it, so a
 +    // second press meant for the page before cannot skip or change a choice unseen.
 +    bool setupPageSettled() const { return !mSetupTransitioning && mSetupTransitionAlpha >= 1.0f; }
@@ -4741,6 +4763,7 @@ index 88e7cae6699..5f330df7ebc 100644
 +    int mEsdeSdLockFd = -1;         // held while esdeSdTick adopts and while a move of ES-DE runs (one Nano process does)
 +    int64_t mEsdeSdCheckMs = 0;
 +    bool emuMoveAuto();
++    static void emuSyncAskStop();   // a settings sync that runs ends after the file it is at
 +    // Emulator files kept on the card (NanoSdMove.cpp, NanoEmuSync.cpp).
 +    bool emuSdMode();
 +    int emuSettingsSync(const std::string& card, const std::string& onlyPkg, bool launching, bool appWins,
@@ -21580,7 +21603,7 @@ index 3f568ae08a5..632d36b4042 100644
            theme, pkg ? pkg : "");
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp
-index afbd4bb49c5..243e81a7f88 100644
+index afbd4bb49c5..18d700f3f80 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp
 @@ -26,7 +26,9 @@
@@ -21594,7 +21617,7 @@ index afbd4bb49c5..243e81a7f88 100644
  //   - overlayInitLayer(): apply the background blur radius once and confirm the
  //     layer starts hidden;
  //   - overlayPoll(): every tick, read sys.gammaos.nano.show_overlay (set by
-@@ -39,11 +41,39 @@
+@@ -39,11 +41,40 @@
  #include <fcntl.h>
  #include <malloc.h>
  #include <sys/mman.h>
@@ -21625,6 +21648,7 @@ index afbd4bb49c5..243e81a7f88 100644
 +#include "NanoFocus.h"        // who has focus when the overlay is raised
 +#include "NanoRescueShm.h"    // the heartbeat nano-rescue watches
 +#include "NanoOskText.h"   // wipe: the typed text may be a password
++#include "NanoPkgList.h"   // Keep Running in Background's list
 +#include "platform/seams/Apps.h"           // force-stops (CU-W40-C1)
 +#include "platform/seams/Keyboards.h"      // the input-method switches (CU-W40-C1)
 +#include "platform/seams/LaunchWatch.h"    // the launch guard's facts (CU-W40-C3)
@@ -21634,7 +21658,7 @@ index afbd4bb49c5..243e81a7f88 100644
  
  #include <stdlib.h>
  #include <stdio.h>
-@@ -53,20 +83,31 @@
+@@ -53,20 +84,31 @@
  #include <signal.h>
  #include <dirent.h>
  #include <unistd.h>
@@ -21666,7 +21690,7 @@ index afbd4bb49c5..243e81a7f88 100644
  #include <gui/SurfaceControl.h>
  #include <gui/LayerState.h>
  
-@@ -81,6 +122,7 @@ void nanoSetOverlayRenderRotation(int rot);
+@@ -81,6 +123,7 @@ void nanoSetOverlayRenderRotation(int rot);
  // Records the PIDs frozen by the overlay so they can always be thawed if the
  // overlay dies (graceful stop, crash, or kill) - prevents a wedged device.
  static const char* kOverlayFrozenMarker = "/data/local/tmp/.nano_overlay_frozen";
@@ -21674,7 +21698,7 @@ index afbd4bb49c5..243e81a7f88 100644
  
  static void overlayThawFromMarker();
  static void overlayTermHandler(int);
-@@ -90,12 +132,21 @@ static std::string overlayShq(const std::string& s);
+@@ -90,12 +133,21 @@ static std::string overlayShq(const std::string& s);
  static int overlaySignalPackage(const char* pkg, int sig);
  static bool overlayHasForegroundService(const std::string& pkg);
  
@@ -21696,7 +21720,7 @@ index afbd4bb49c5..243e81a7f88 100644
      {
          struct sigaction sa = {};
          sa.sa_handler = overlayTermHandler;
-@@ -109,7 +160,7 @@ void NanoMenu::overlayInitLayer() {
+@@ -109,7 +161,7 @@ void NanoMenu::overlayInitLayer() {
      mPs3Xmb = true;
      mXmbMode = false;
  
@@ -21705,7 +21729,7 @@ index afbd4bb49c5..243e81a7f88 100644
          // SurfaceFlinger may not have produced a usable surface control yet (the
          // service can start at boot_completed before SF is fully ready). Do NOT
          // mark the layer initialised so the threadLoop gate retries on the next
-@@ -121,6 +172,9 @@ void NanoMenu::overlayInitLayer() {
+@@ -121,6 +173,9 @@ void NanoMenu::overlayInitLayer() {
                "(mFlingerSurfaceControl=%p)", mOverlayInitTries,
                mFlingerSurfaceControl.get());
          mOverlayInited = true;   // stop retrying; overlay stays inert this run
@@ -21715,7 +21739,7 @@ index afbd4bb49c5..243e81a7f88 100644
          return;
      }
  
-@@ -128,17 +182,20 @@ void NanoMenu::overlayInitLayer() {
+@@ -128,17 +183,20 @@ void NanoMenu::overlayInitLayer() {
      // shows through live and we paint an 80% dark scrim + the XMB chrome over it
      // (render()). No capture/blur/freeze, so the overlay appears instantly. Just
      // make sure we start hidden.
@@ -21739,7 +21763,7 @@ index afbd4bb49c5..243e81a7f88 100644
  
      ALOGI("overlay: layer initialised (translucent live-app + scrim), waiting on "
            "sys.gammaos.nano.show_overlay");
-@@ -153,17 +210,25 @@ void NanoMenu::overlayInitLayer() {
+@@ -153,17 +211,25 @@ void NanoMenu::overlayInitLayer() {
      // still hidden - no render, no eglSwapBuffers, no input grab - so it is invisible
      // and safe. The GL context is current on this render thread. The first real show
      // then finds mPs3MenuBuilt=true and skips the rebuild, so it pops up immediately.
@@ -21772,7 +21796,7 @@ index afbd4bb49c5..243e81a7f88 100644
          mPs3Xmb = true;
          initPs3Menu();
          ps3::layoutComputeNative(mWidth, mHeight);
-@@ -192,9 +257,10 @@ void NanoMenu::overlayInitLayer() {
+@@ -192,9 +258,10 @@ void NanoMenu::overlayInitLayer() {
  // so the LRU "<uid>:<pkg>" lines cannot be mistaken for pids.
  static std::set<int> overlayGetPids(const char* pkg) {
      std::set<int> pids;
@@ -21786,7 +21810,7 @@ index afbd4bb49c5..243e81a7f88 100644
      if (!f) { ALOGW("overlay: popen dumpsys failed"); return pids; }
      std::string out;
      char buf[4096];
-@@ -209,8 +275,11 @@ static std::set<int> overlayGetPids(const char* pkg) {
+@@ -209,8 +276,11 @@ static std::set<int> overlayGetPids(const char* pkg) {
          if (i < out.size() && out[i] == ' ') i++;
          size_t ds = i;
          while (i < out.size() && out[i] >= '0' && out[i] <= '9') i++;
@@ -21799,7 +21823,7 @@ index afbd4bb49c5..243e81a7f88 100644
              pids.insert(atoi(out.substr(ds, i - ds).c_str()));
          }
          rp += rec.size();
-@@ -256,21 +325,34 @@ static int overlaySignalPackage(const char* pkg, int sig) {
+@@ -256,21 +326,34 @@ static int overlaySignalPackage(const char* pkg, int sig) {
      return n;
  }
  
@@ -21839,7 +21863,7 @@ index afbd4bb49c5..243e81a7f88 100644
              if (pid > 1) kill(pid, SIGCONT);
              while (*p && (*p < '0' || *p > '9')) p++;
          }
-@@ -279,30 +361,47 @@ static void overlayThawFromMarker() {
+@@ -279,30 +362,47 @@ static void overlayThawFromMarker() {
  }
  
  static void overlayTermHandler(int) {
@@ -21895,7 +21919,7 @@ index afbd4bb49c5..243e81a7f88 100644
      // real foreground apps that MUST be recognized here (otherwise the launch
      // handoff never sees them come to the front and the overlay only clears via
      // its 12s backstop, leaving the app hidden behind the XMB). quickKillApps
-@@ -316,64 +415,1092 @@ std::string NanoMenu::overlayResolveForegroundPkg() {
+@@ -316,64 +416,1092 @@ std::string NanoMenu::overlayResolveForegroundPkg() {
      return std::string(pkg);
  }
  
@@ -23032,7 +23056,7 @@ index afbd4bb49c5..243e81a7f88 100644
          ALOGW("overlay: show requested but no SF surface control; clearing request");
          property_set("sys.gammaos.nano.show_overlay", "0");
          return;
-@@ -382,19 +1509,15 @@ void NanoMenu::overlayShow() {
+@@ -382,19 +1510,15 @@ void NanoMenu::overlayShow() {
      // hand ownership of mFlingerSurfaceControl to the overlay (do NOT let the ring hide it underneath).
      mCcRingDisp = -1;
      mTopRingShown = false;
@@ -23057,7 +23081,7 @@ index afbd4bb49c5..243e81a7f88 100644
      // We deliberately do NOT mlockall() here on raise. The overlay's pages were released
      // by munlockall() while it was parked behind a running app (see threadLoop) so the game
      // could use that ~122MB. Re-locking here called mlockall(MCL_CURRENT), which faulted all
-@@ -420,16 +1543,35 @@ void NanoMenu::overlayShow() {
+@@ -420,16 +1544,35 @@ void NanoMenu::overlayShow() {
      // The FIXED_PERFORMANCE perf hint is owned by overlayApplyPresentMode (it is
      // mode-dependent: scrim only). See the comment there.
  
@@ -23103,7 +23127,7 @@ index afbd4bb49c5..243e81a7f88 100644
      }
  
      // Decide scrim-over-app vs full-wallpaper. A RWC hint (set when the overlay is
-@@ -450,13 +1592,10 @@ void NanoMenu::overlayShow() {
+@@ -450,13 +1593,10 @@ void NanoMenu::overlayShow() {
          // overlay_wallpaper hint must NOT force the wave over a running game (that
          // was the "submenus show the wave" bug). The launcher raise sets
          // app_launched=0 before show, so it correctly gets the wallpaper.
@@ -23120,7 +23144,7 @@ index afbd4bb49c5..243e81a7f88 100644
          property_set("sys.gammaos.nano.overlay_wallpaper", "0");   // consume any hint
          ALOGI("overlay: show wallpaper=%d (app_launched=%d wp=%s paused=%s)",
                mOverlayWallpaper ? 1 : 0, appBehind ? 1 : 0, wp, mOverlayPausedPkg.c_str());
-@@ -473,6 +1612,7 @@ void NanoMenu::overlayShow() {
+@@ -473,6 +1613,7 @@ void NanoMenu::overlayShow() {
          mPspClockStandalone = true;
          mPspClockRaisedOverlay = true;
          if (!mPspClockOn) mPspIconSeed += 17;  // fresh per-summon entrance avalanche
@@ -23128,7 +23152,7 @@ index afbd4bb49c5..243e81a7f88 100644
          mPspClockOn = true;
          mPspGlyphBurst = 1.0f;
      }
-@@ -482,37 +1622,68 @@ void NanoMenu::overlayShow() {
+@@ -482,37 +1623,68 @@ void NanoMenu::overlayShow() {
      // must apply the exact same state).
      overlayApplyPresentMode();
  
@@ -23226,7 +23250,7 @@ index afbd4bb49c5..243e81a7f88 100644
  
      // Prioritise this render thread (SCHED_FIFO) so the XMB stays smooth while it
      // GPU-composites over the LIVE app. The service has CAP_SYS_NICE + rtprio 99.
-@@ -526,6 +1697,9 @@ void NanoMenu::overlayShow() {
+@@ -526,6 +1698,9 @@ void NanoMenu::overlayShow() {
          sp.sched_priority = 2;
          if (sched_setscheduler(0, SCHED_FIFO, &sp) != 0)
              ALOGW("overlay: SCHED_FIFO boost failed: %s", strerror(errno));
@@ -23236,7 +23260,7 @@ index afbd4bb49c5..243e81a7f88 100644
      }
  
      // DEFER the SF show: do NOT t.show() here. render() shows the layer only AFTER
-@@ -544,9 +1718,99 @@ void NanoMenu::overlayShow() {
+@@ -544,9 +1719,99 @@ void NanoMenu::overlayShow() {
          struct input_event ev;
          for (int fd : mInputFds) {
              if (fd < 0) continue;
@@ -23337,7 +23361,7 @@ index afbd4bb49c5..243e81a7f88 100644
  
      // Power-button raise over a running app: land on the Quick Menu (the GammaOS
      // legacy global actions) as the default category, mirroring the PS3 in-game XMB
-@@ -555,6 +1819,8 @@ void NanoMenu::overlayShow() {
+@@ -555,6 +1820,8 @@ void NanoMenu::overlayShow() {
      // rail animation and clear any leftover submenu / modal from a prior raise. The
      // Quick Menu is always the first category buildPs3Cats pushes (index 0).
      overlayGpuUnpark();   // ensure the categories + their GPU assets exist before the snap
@@ -23346,7 +23370,7 @@ index afbd4bb49c5..243e81a7f88 100644
      int quickIdx = (mPs3QuickCatIdx >= 0) ? mPs3QuickCatIdx : 0;
      if (!mOverlayWallpaper && quickIdx < (int)mPs3Cats.size()) {
          mPs3Stack.clear();
-@@ -562,11 +1828,19 @@ void NanoMenu::overlayShow() {
+@@ -562,11 +1829,19 @@ void NanoMenu::overlayShow() {
          mMenuState = MENU_MAIN;   // start each scrim raise at a clean top-level menu state;
                                    // a stale MENU_APPS/RECENT here used to block Back-to-dismiss
          mPs3CatIdx  = quickIdx;
@@ -23369,7 +23393,7 @@ index afbd4bb49c5..243e81a7f88 100644
  
      // DSi theme, app-EXIT return only (wallpaper/launcher raise, app_launched=0): replay the
      // card-drop entrance cascade like a fresh home (user request), and reflect the Recently
-@@ -590,22 +1864,15 @@ void NanoMenu::overlayShow() {
+@@ -590,22 +1865,15 @@ void NanoMenu::overlayShow() {
              mPs3AnimItem = (float)ndsFocusSel(); mPs3ItemAnimStart = -1.0f;
          }
      }
@@ -23400,7 +23424,7 @@ index afbd4bb49c5..243e81a7f88 100644
  }
  
  // Drop the XMB GPU working set while the overlay is parked behind a foreground app.
-@@ -620,6 +1887,19 @@ void NanoMenu::overlayShow() {
+@@ -620,6 +1888,19 @@ void NanoMenu::overlayShow() {
  void NanoMenu::overlayGpuPark() {
      if (mOverlayGpuParked) return;
      mOverlayGpuParked = true;
@@ -23420,7 +23444,7 @@ index afbd4bb49c5..243e81a7f88 100644
      // The open submenu levels (mPs3Stack) are NOT rebuilt on the raise: their items keep the
      // icon and normal-map handles they were built with, by value. Freeing those left every icon
      // of the open level black after returning from an app, and once GL handed the freed ids to
-@@ -627,17 +1907,20 @@ void NanoMenu::overlayGpuPark() {
+@@ -627,17 +1908,20 @@ void NanoMenu::overlayGpuPark() {
      // user left and re-entered the level. Keep every texture an open level references (with its
      // cache entry, so the caches stay coherent); it is only the open level's icons.
      std::set<GLuint> live;
@@ -23446,7 +23470,7 @@ index afbd4bb49c5..243e81a7f88 100644
      iconGridResetCache();
      auto dropMap = [&keep](auto& m) {
          for (auto it = m.begin(); it != m.end();) {
-@@ -672,8 +1955,10 @@ void NanoMenu::overlayGpuPark() {
+@@ -672,8 +1956,10 @@ void NanoMenu::overlayGpuPark() {
          mParkedCatTex[i] = mPs3CatTex[i];   // non-zero only when an open level holds it
          mPs3CatNmap[i] = 0;   // owned by mPs3NmapByIcon, handled above
      }
@@ -23457,7 +23481,7 @@ index afbd4bb49c5..243e81a7f88 100644
      for (auto& kv : mEsdeSvgCache) if (kv.second.tex) glDeleteTextures(1, &kv.second.tex);
      mEsdeSvgCache.clear();
      for (auto& kv : mEsdeAnimCache) for (GLuint t : kv.second.frames) if (t) glDeleteTextures(1, &t);
-@@ -706,25 +1991,40 @@ void NanoMenu::overlayGpuPark() {
+@@ -706,25 +1992,40 @@ void NanoMenu::overlayGpuPark() {
  }
  
  // Rebuild what overlayGpuPark dropped, before the overlay draws again. The XMB
@@ -23505,7 +23529,7 @@ index afbd4bb49c5..243e81a7f88 100644
          }
          // Rebuild by LABEL, not by index. The launch that parked us added the game to
          // Recently Played (and may have starred, pinned or collected it), which inserts
-@@ -734,11 +2034,13 @@ void NanoMenu::overlayGpuUnpark() {
+@@ -734,11 +2035,13 @@ void NanoMenu::overlayGpuUnpark() {
          rebuildPs3CatsPreserveSel();
      }
      if (mOverlayMode && !ps3bg::ready()) {
@@ -23520,7 +23544,7 @@ index afbd4bb49c5..243e81a7f88 100644
  }
  
  // App launch hand-off: free the kernel's reclaimable dentry/inode caches. The ROM
-@@ -782,8 +2084,121 @@ void NanoMenu::overlayPageOutSelf() {
+@@ -782,8 +2085,121 @@ void NanoMenu::overlayPageOutSelf() {
      ALOGI("overlay: paged out %zu MB of own anonymous memory", total >> 20);
  }
  
@@ -23642,7 +23666,7 @@ index afbd4bb49c5..243e81a7f88 100644
  
      // Drop any input up to NOW before restoring the app's input - notably the BACK
      // press that dismissed the overlay. The overlay reads BACK via evdev and clears
-@@ -792,16 +2207,33 @@ void NanoMenu::overlayHide() {
+@@ -792,16 +2208,33 @@ void NanoMenu::overlayHide() {
      // (the "BACK bleeds into the app after dismiss" bug). The timestamp fence drops
      // any event with eventTime <= now (checked independently of drop_input); newer
      // events still reach the app. Same mechanism the home launch handoff uses.
@@ -23677,7 +23701,7 @@ index afbd4bb49c5..243e81a7f88 100644
      mOverlayPausedPkg.clear();
  
      // Drop back to normal scheduling so the resident-hidden overlay does not hold
-@@ -810,33 +2242,44 @@ void NanoMenu::overlayHide() {
+@@ -810,33 +2243,44 @@ void NanoMenu::overlayHide() {
          struct sched_param sp = {};
          sp.sched_priority = 0;
          sched_setscheduler(0, SCHED_OTHER, &sp);
@@ -23738,7 +23762,7 @@ index afbd4bb49c5..243e81a7f88 100644
      // Hand orientation back to the foreground app (its per-app override or its own
      // request) the instant the overlay is dismissed.
      orientationTick();
-@@ -869,11 +2312,26 @@ void NanoMenu::overlayResume() {
+@@ -869,11 +2313,26 @@ void NanoMenu::overlayResume() {
          ALOGI("overlay: resume ignored (launcher mode, nothing to return to)");
          return;
      }
@@ -23766,7 +23790,7 @@ index afbd4bb49c5..243e81a7f88 100644
  }
  
  // Layer opacity + swap pacing for the current wallpaper/scrim mode.
-@@ -896,23 +2354,18 @@ void NanoMenu::overlayResume() {
+@@ -896,23 +2355,18 @@ void NanoMenu::overlayResume() {
  // Must run on the render thread: eglSwapInterval applies to the surface current
  // on the calling thread.
  void NanoMenu::overlayApplyPresentMode() {
@@ -23795,7 +23819,7 @@ index afbd4bb49c5..243e81a7f88 100644
  
      // Universal perf hint: request IPower FIXED_PERFORMANCE while the overlay
      // is up, in BOTH modes (init turns the prop into `cmd power
-@@ -925,19 +2378,42 @@ void NanoMenu::overlayApplyPresentMode() {
+@@ -925,19 +2379,42 @@ void NanoMenu::overlayApplyPresentMode() {
          property_set("sys.gammaos.nano.fixedperf", "1");
  }
  
@@ -23843,7 +23867,7 @@ index afbd4bb49c5..243e81a7f88 100644
  
      if (property_get_bool("persist.gammaos.nano.overlay_home", false)) {
          // Overlay-home: quit == return to the overlay launcher. Keep the overlay
-@@ -953,33 +2429,63 @@ void NanoMenu::overlayQuitToHome() {
+@@ -953,33 +2430,63 @@ void NanoMenu::overlayQuitToHome() {
          // the wave juddered (~34fps presented at a 59fps render loop).
          overlayApplyPresentMode();
          property_set("sys.gammaos.nano.app_launched", "0");
@@ -23915,7 +23939,7 @@ index afbd4bb49c5..243e81a7f88 100644
                  ALOGI("overlay: quit %s -> overlay launcher", p.c_str());
              }).detach();
          }
-@@ -992,40 +2498,199 @@ void NanoMenu::overlayQuitToHome() {
+@@ -992,40 +2499,199 @@ void NanoMenu::overlayQuitToHome() {
          keepAlive = true;
          ALOGI("overlay: quit %s with a foreground service running, keeping it alive", pkg.c_str());
      }
@@ -24130,7 +24154,25 @@ index afbd4bb49c5..243e81a7f88 100644
  }
  
  // True while the package runs a foreground service: an FTP or SMB server (MiXplorer), a
-@@ -1072,9 +2737,20 @@ static std::string overlayShellCapture(const char* cmd) {
+@@ -1048,6 +2714,17 @@ static bool overlayHasForegroundService(const std::string& pkg) {
+     return fg;
+ }
+ 
++bool NanoMenu::appLeftOpen(const std::string& pkg) {
++    if (!nanoplat::get().launcher->runningEmulators().count(pkg)) return false;
++    if (nanoplat::get().pause->parks()) return true;   // Linux: a parked launch, or the game in front
++    // Android: Keep Running in Background, on the second screen, in front, or at work in the background.
++    return nanoPkgListHas(keeprule::kBackgroundPkgsKey, pkg)
++           || android::base::GetProperty("sys.gammaos.nano.panel_app", "") == pkg
++           || (property_get_bool("sys.gammaos.nano.app_launched", false)
++               && android::base::GetProperty("sys.gammaos.nano.launch_app", "") == pkg)
++           || overlayHasForegroundService(pkg);
++}
++
+ // Run a shell command and return its trimmed stdout (first use: pm path / settings).
+ static std::string overlayShellCapture(const char* cmd) {
+     std::string out;
+@@ -1072,9 +2749,20 @@ static std::string overlayShellCapture(const char* cmd) {
  // Background variant skips the current foreground package so the running game
  // keeps going. Runs on a detached thread because the sweep shells out per
  // package and must not stall the render loop.
@@ -24154,7 +24196,7 @@ index afbd4bb49c5..243e81a7f88 100644
          std::string list = overlayShellCapture("pm list packages -3 2>/dev/null");
          size_t pos = 0;
          int killed = 0;
-@@ -1090,13 +2766,17 @@ void NanoMenu::quickKillApps(bool includeForeground) {
+@@ -1090,13 +2778,17 @@ void NanoMenu::quickKillApps(bool includeForeground) {
              if (pkg.empty() || pkg.find('.') == std::string::npos) continue;
              if (pkg.find("gammaos") != std::string::npos) continue;          // never ourselves
              if (!includeForeground && !fg.empty() && pkg == fg) continue;    // keep the running game
@@ -24175,7 +24217,7 @@ index afbd4bb49c5..243e81a7f88 100644
      }).detach();
  }
  
-@@ -1111,193 +2791,297 @@ void NanoMenu::overlayKillAll() {
+@@ -1111,193 +2803,297 @@ void NanoMenu::overlayKillAll() {
      mOverlayWallpaper = true;
      overlayApplyPresentMode();   // mode flip without hide+show: opaque + vsync lock
      property_set("sys.gammaos.nano.app_launched", "0");
@@ -24627,7 +24669,7 @@ index afbd4bb49c5..243e81a7f88 100644
          // Guard the whole exit+launch transition: RootWindowContainer skips ALL of
          // its startHome handling while killing=1, so force-stopping the old app
          // cannot make it falsely detect the (not-yet-registered) new app as
-@@ -1305,12 +3089,91 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
+@@ -1305,12 +3101,91 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
          // uses. Cleared only once the new app is actually the resumed activity.
          property_set("sys.gammaos.nano.killing", "1");
  
@@ -24721,7 +24763,7 @@ index afbd4bb49c5..243e81a7f88 100644
          property_set("sys.gammaos.nano.app_launched", "1");
          // GammaOS Nano: arm the boot-anim hand-off signal that the DRM-home launch path also sets
          // (NanoMenuInput.cpp launchXmbGame / MENU_RECENT). On minimal_boot, WindowManagerService.
-@@ -1323,7 +3186,7 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
+@@ -1323,7 +3198,7 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
          // the overlay launch that followed did not either). Setting it here makes the overlay launch
          // match the DRM-home launch. Quick-Resume / background preloads use a separate path (not this
          // worker), so they are unaffected and the nano home stays in the preload branch.
@@ -24730,7 +24772,7 @@ index afbd4bb49c5..243e81a7f88 100644
          // Free the kernel's reclaimable caches for the launching app while the launch
          // effect is still playing (this is the worker thread, off the render loop).
          nanoDropReclaimableCaches();
-@@ -1352,17 +3215,45 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
+@@ -1352,17 +3227,45 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
              if (sp != std::string::npos && finalCmd.find("--display") == std::string::npos
                      && !dualstackHas(pkg) && !primaryScreenHas(pkg) && primaryPort > 0)
                  finalCmd.insert(sp + 8, " --display " + std::to_string(td));
@@ -24785,7 +24827,7 @@ index afbd4bb49c5..243e81a7f88 100644
          ALOGI("overlay: launched %s", pkg.c_str());
  
          // Release the guard only once the new app is the resumed activity (or a
-@@ -1370,16 +3261,48 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
+@@ -1370,16 +3273,48 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
          // dying and the new one registering.
          for (int i = 0; i < 40; i++) {
              usleep(100000);
@@ -24836,7 +24878,7 @@ index afbd4bb49c5..243e81a7f88 100644
      if (pkg == mOverlayPausedPkg) {
          // Scrim-over-app: dismiss the scrim to return to the running app.
          if (!mOverlayWallpaper) { overlayResume(); return true; }
-@@ -1389,29 +3312,47 @@ bool NanoMenu::overlayLaunchPackage(const std::string& pkg) {
+@@ -1389,29 +3324,47 @@ bool NanoMenu::overlayLaunchPackage(const std::string& pkg) {
          // existing task to the front WARM. Clear mOverlayPausedPkg first so overlayLaunchCommand does
          // NOT force-stop the very process we kept alive (which would cold-restart it).
          mOverlayPausedPkg.clear();
@@ -24891,7 +24933,7 @@ index afbd4bb49c5..243e81a7f88 100644
      std::string cmd = "am start -a android.intent.action.VIEW -d " + overlayShq(url);
      if (!comp.empty()) cmd += " -n " + overlayShq(comp);
      else               cmd += " " + overlayShq(pkg);
-@@ -1420,14 +3361,16 @@ bool NanoMenu::overlayLaunchUrl(const std::string& pkg, const std::string& comp,
+@@ -1420,14 +3373,16 @@ bool NanoMenu::overlayLaunchUrl(const std::string& pkg, const std::string& comp,
      return true;
  }
  
@@ -24909,7 +24951,7 @@ index afbd4bb49c5..243e81a7f88 100644
  //   we   raise the overlay (drop_input=1) in OSK-only mode, prefilled
  //   commit -> write <filesDir>/nano_osk_out.txt, setprop osk_done ok:<id>, dismiss
  //   cancel -> setprop osk_done cancel:<id>, dismiss
-@@ -1455,8 +3398,151 @@ void NanoMenu::oskPublishLive() {
+@@ -1455,8 +3410,151 @@ void NanoMenu::oskPublishLive() {
      property_set("sys.gammaos.nano.osk_gen", v);
  }
  
@@ -25061,7 +25103,7 @@ index afbd4bb49c5..243e81a7f88 100644
          // A commit clears mOskOverApp inside its callback below; reaching here with
          // it still set once the OSK has fully closed means the user backed out.
          if (!mOskActive && !mOsk.closing) {
-@@ -1466,6 +3552,7 @@ void NanoMenu::overlayOskPoll() {
+@@ -1466,6 +3564,7 @@ void NanoMenu::overlayOskPoll() {
              mOskAppReqId.clear();
              property_set("sys.gammaos.nano.osk_gen", "");
              if (!dir.empty()) unlink((dir + "/nano_osk_live.txt").c_str());
@@ -25069,7 +25111,7 @@ index afbd4bb49c5..243e81a7f88 100644
              property_set("sys.gammaos.nano.osk_done", ("cancel:" + id).c_str());
              property_set("sys.gammaos.nano.show_overlay", "0");
              overlayHide();
-@@ -1475,16 +3562,44 @@ void NanoMenu::overlayOskPoll() {
+@@ -1475,16 +3574,44 @@ void NanoMenu::overlayOskPoll() {
          }
          return;   // one OSK session at a time
      }
@@ -25118,7 +25160,7 @@ index afbd4bb49c5..243e81a7f88 100644
      mOskAppDir = dir;
      mOskAppReqId = req;
  
-@@ -1496,9 +3611,12 @@ void NanoMenu::overlayOskPoll() {
+@@ -1496,9 +3623,12 @@ void NanoMenu::overlayOskPoll() {
              char buf[8192]; size_t n;
              while ((n = fread(buf, 1, sizeof buf, f)) > 0) pre.append(buf, n);
              fclose(f);
@@ -25131,7 +25173,7 @@ index afbd4bb49c5..243e81a7f88 100644
  
      mOskOverApp = true;
      if (!mOverlayShown) {
-@@ -1507,10 +3625,12 @@ void NanoMenu::overlayOskPoll() {
+@@ -1507,10 +3637,12 @@ void NanoMenu::overlayOskPoll() {
      }
      std::string id = mOskAppReqId;
      std::string outDir = mOskAppDir;
@@ -25145,7 +25187,7 @@ index afbd4bb49c5..243e81a7f88 100644
          mOskOverApp = false;
          mOskAppReqId.clear();
          property_set("sys.gammaos.nano.osk_gen", "");
-@@ -1530,7 +3650,66 @@ void NanoMenu::overlayOskPoll() {
+@@ -1530,7 +3662,66 @@ void NanoMenu::overlayOskPoll() {
  }
  
  void NanoMenu::overlayPoll() {
@@ -25212,7 +25254,7 @@ index afbd4bb49c5..243e81a7f88 100644
      // Deferred dismiss after launching another app from the overlay: hold the
      // overlay layer up (it occludes the dying old app / black) until the new app
      // is the resumed activity, or a safety timeout. Throttle the ActivityManager
-@@ -1567,21 +3746,50 @@ void NanoMenu::overlayPoll() {
+@@ -1567,21 +3758,50 @@ void NanoMenu::overlayPoll() {
              // fall through to show/hide reconciliation below (do NOT return)
          } else {
              bool ready = false;
@@ -25268,7 +25310,7 @@ index afbd4bb49c5..243e81a7f88 100644
              }
              return;   // keep the overlay shown during the launch transition
          }
-@@ -1600,9 +3808,36 @@ void NanoMenu::overlayPoll() {
+@@ -1600,9 +3820,36 @@ void NanoMenu::overlayPoll() {
          char kb[PROPERTY_VALUE_MAX] = {};
          property_get("sys.gammaos.nano.killing", kb, "0");
          if (kb[0] == '1' && kb[1] == '\0') {
@@ -25306,7 +25348,7 @@ index afbd4bb49c5..243e81a7f88 100644
      }
  
      char v[PROPERTY_VALUE_MAX] = {};
-@@ -1610,6 +3845,70 @@ void NanoMenu::overlayPoll() {
+@@ -1610,6 +3857,70 @@ void NanoMenu::overlayPoll() {
      bool want = (v[0] == '1' && v[1] == '\0');
      if (want && !mOverlayShown) {
          overlayShow();   // snaps to the Quick Menu by default in scrim-over-app mode
@@ -25377,7 +25419,7 @@ index afbd4bb49c5..243e81a7f88 100644
      } else if (!want && mOverlayShown) {
          // Do NOT lower the overlay while a standalone clock summon is still retracting:
          // let drawPspClock's teardown clear show_overlay once the clock reaches reveal 0,
-@@ -1627,6 +3926,13 @@ void NanoMenu::overlayPoll() {
+@@ -1627,6 +3938,13 @@ void NanoMenu::overlayPoll() {
  }
  
  void NanoMenu::overlayLaunchGame() {
@@ -25391,7 +25433,7 @@ index afbd4bb49c5..243e81a7f88 100644
      // Launch the currently selected XMB game/ROM from the overlay by building the
      // SAME activity intent the home-mode launchXmbGame() hands the framework, but
      // starting it directly with `am start` (no DRM-exit handshake, which must never
-@@ -1634,7 +3940,7 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1634,7 +3952,7 @@ void NanoMenu::overlayLaunchGame() {
      // RetroArch gets the libretro extras (direct FUSE ROM path, no DE-cache shuffle
      // since the system is fully up). overlayLaunchCommand() handles the clean exit
      // of any running game first.
@@ -25400,7 +25442,7 @@ index afbd4bb49c5..243e81a7f88 100644
      bool standalone;
      bool fromRecent = false;
      if (mXmbSystemIndex == -1) {                  // Recently Played
-@@ -1643,16 +3949,31 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1643,16 +3961,31 @@ void NanoMenu::overlayLaunchGame() {
          romPath = re.romPath; romDir = re.romDir; coreSo = re.coreSo;
          launchPkg = re.launchPkg; launchIntent = re.launchIntent; standalone = re.standalone;
          romName = re.displayName; fromRecent = true;
@@ -25433,7 +25475,7 @@ index afbd4bb49c5..243e81a7f88 100644
      // Same check as the home launcher: a game whose file is gone (deleted, or its card is not
      // mounted) must say so instead of replacing the running app with an emulator that then dies.
      if (!romLaunchExists(romPath)) {
-@@ -1663,6 +3984,20 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1663,6 +3996,20 @@ void NanoMenu::overlayLaunchGame() {
          return;
      }
  
@@ -25454,7 +25496,7 @@ index afbd4bb49c5..243e81a7f88 100644
      // Same emulator guard as the home launcher: if the core .so or standalone app is not on the
      // device, warn instead of replacing the running app with an emulator that immediately dies.
      if (standalone) {
-@@ -1671,6 +4006,18 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1671,6 +4018,18 @@ void NanoMenu::overlayLaunchGame() {
          showEmuMissingMsg(romName, false); return;
      }
  
@@ -25473,7 +25515,7 @@ index afbd4bb49c5..243e81a7f88 100644
      // GammaOS: drastic-nano intercept for the resident overlay launcher. The
      // home XMB reroutes a DS ROM to the drastic-nano binary when
      // persist.gammaos.nano.drastic_nano=1; do the same here so launching a DS
-@@ -1683,7 +4030,7 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1683,7 +4042,7 @@ void NanoMenu::overlayLaunchGame() {
      property_get("persist.gammaos.nano.drastic_nano", dnGate, "0");
      char dnBackend[PROPERTY_VALUE_MAX] = {};
      property_get("persist.gammaos.drastic_nano.backend", dnBackend, "auto");
@@ -25482,7 +25524,7 @@ index afbd4bb49c5..243e81a7f88 100644
          setDrasticNanoRomPath(romPath);
          // Keep Quick Resume's boot preview in sync with the game launched here. The
          // preview shows qr_game_name and, when storage is slow to mount, falls back
-@@ -1709,7 +4056,9 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1709,7 +4068,9 @@ void NanoMenu::overlayLaunchGame() {
              property_set("sys.gammaos.nano.cache_ready", "0");
              property_set("sys.gammaos.nano.cache_op", "populate_drastic");
          }
@@ -25493,7 +25535,7 @@ index afbd4bb49c5..243e81a7f88 100644
              // SurfaceFlinger mode: launch the DrasticSf host activity through the
              // SAME overlay launch path as any other app (overlayLaunchCommand).
              // That is what dismisses the XMB onto the new app (overlayPoll), sets
-@@ -1719,39 +4068,33 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1719,39 +4080,33 @@ void NanoMenu::overlayLaunchGame() {
              // the drastic-nano binary itself (start_sf from onResume); we never
              // touch DRM master and never _exit.
              ALOGW("drastic nano: overlay launch -> drastic-nano (SF host)");
@@ -25547,7 +25589,7 @@ index afbd4bb49c5..243e81a7f88 100644
          // The app the overlay is sitting over (a RetroArch game, say) must be gone
          // before drastic-nano takes DRM master: left running it keeps rendering and
          // holding the GPU and CPU under the DS session, and SurfaceFlinger keeps
-@@ -1760,19 +4103,22 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1760,19 +4115,22 @@ void NanoMenu::overlayLaunchGame() {
          // hung one), run off the render thread so the overlay keeps drawing the
          // fade hold; the hand-off fires from that thread once the app is gone.
          {
@@ -25573,7 +25615,7 @@ index afbd4bb49c5..243e81a7f88 100644
                  // No framework app resumes after this hand-off (drastic-nano is not an
                  // activity), so nothing else would clear the guard; left at 1 it makes
                  // RootWindowContainer skip every later home and app launch.
-@@ -1784,6 +4130,9 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1784,6 +4142,9 @@ void NanoMenu::overlayLaunchGame() {
                  ALOGW("drastic nano: overlay launch -> drastic-nano (DRM), %s closed",
                        old.empty() ? "no app" : old.c_str());
                  property_set("sys.gammaos.drastic_nano.start", "1");
@@ -25583,7 +25625,7 @@ index afbd4bb49c5..243e81a7f88 100644
                  _exit(0);
              }).detach();
          }
-@@ -1800,20 +4149,23 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1800,20 +4161,23 @@ void NanoMenu::overlayLaunchGame() {
      std::string pkg, cmd;
      if (standalone) {
          pkg = launchPkg;
@@ -25617,7 +25659,7 @@ index afbd4bb49c5..243e81a7f88 100644
          std::string apk = overlayShellCapture("pm path com.retroarch.aarch64 2>/dev/null");
          {   size_t pp = apk.find("package:");
              if (pp != std::string::npos) {
-@@ -1824,16 +4176,14 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1824,16 +4188,14 @@ void NanoMenu::overlayLaunchGame() {
                  apk.clear();
              }
          }
@@ -25636,7 +25678,7 @@ index afbd4bb49c5..243e81a7f88 100644
                " --es DATADIR " + overlayShq(dataDir) +
                " --es SDCARD " + overlayShq(std::string("/storage/emulated/0")) +
                " --es EXTERNAL " + overlayShq(ext);
-@@ -1848,6 +4198,7 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1848,6 +4210,7 @@ void NanoMenu::overlayLaunchGame() {
      // list the next time it is opened. mXmbSystemIndex/mXmbGameIndex still hold the
      // selected entry. For a re-launch from Recently Played itself, move it to front.
      if (mXmbSystemIndex == -1) {
@@ -25644,7 +25686,7 @@ index afbd4bb49c5..243e81a7f88 100644
          if (mXmbGameIndex > 0 && mXmbGameIndex < (int)mXmbRecent.size()) {
              XmbRecentEntry moved = mXmbRecent[mXmbGameIndex];
              mXmbRecent.erase(mXmbRecent.begin() + mXmbGameIndex);
-@@ -1857,51 +4208,34 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1857,51 +4220,34 @@ void NanoMenu::overlayLaunchGame() {
      } else {
          addXmbRecent(mXmbSystemIndex, mXmbGameIndex);
      }
@@ -25718,7 +25760,7 @@ index afbd4bb49c5..243e81a7f88 100644
  }
  
  // ===================== Orientation control =====================
-@@ -1916,7 +4250,7 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1916,7 +4262,7 @@ void NanoMenu::overlayLaunchGame() {
  
  static int64_t nanoAppOrientMtime() {
      struct stat st;
@@ -25727,7 +25769,7 @@ index afbd4bb49c5..243e81a7f88 100644
      return (int64_t)st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec;
  }
  
-@@ -1924,7 +4258,7 @@ void NanoMenu::appOrientLoad() {
+@@ -1924,7 +4270,7 @@ void NanoMenu::appOrientLoad() {
      mAppOrientLoaded = true;
      mAppOrient.clear();
      mAppOrientStamp = nanoAppOrientMtime();
@@ -25736,7 +25778,7 @@ index afbd4bb49c5..243e81a7f88 100644
      if (fd < 0) return;
      std::string content;
      struct stat st;
-@@ -1934,12 +4268,7 @@ void NanoMenu::appOrientLoad() {
+@@ -1934,12 +4280,7 @@ void NanoMenu::appOrientLoad() {
          while ((n = read(fd, buf, sizeof(buf))) > 0) content.append(buf, (size_t)n);
      }
      close(fd);
@@ -25750,7 +25792,7 @@ index afbd4bb49c5..243e81a7f88 100644
  }
  
  void NanoMenu::appOrientSave() {
-@@ -1950,8 +4279,9 @@ void NanoMenu::appOrientSave() {
+@@ -1950,8 +4291,9 @@ void NanoMenu::appOrientSave() {
      root.set("apps") = std::move(apps);
      std::string text = njson::serialize(root, true);
  
@@ -25762,7 +25804,7 @@ index afbd4bb49c5..243e81a7f88 100644
      int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
      if (fd < 0) { ALOGW("nano: cannot write %s (errno %d)", tmp, errno); return; }
      size_t off = 0; bool ok = true;
-@@ -1979,7 +4309,8 @@ std::string NanoMenu::appOrientGet(const std::string& pkg) {
+@@ -1979,7 +4321,8 @@ std::string NanoMenu::appOrientGet(const std::string& pkg) {
  
  void NanoMenu::appOrientSet(const std::string& pkg, const std::string& value) {
      if (pkg.empty()) return;
@@ -25772,7 +25814,7 @@ index afbd4bb49c5..243e81a7f88 100644
      if (value.empty() || value == "default") mAppOrient.erase(pkg);
      else                                     mAppOrient[pkg] = value;
      appOrientSave();
-@@ -2020,6 +4351,11 @@ void NanoMenu::overlayUpdateSurfaceSize() {
+@@ -2020,6 +4363,11 @@ void NanoMenu::overlayUpdateSurfaceSize() {
          // and the overlay goes blank/upside-down (the "overlay over the app is blank at 90" bug).
          renderSelfRot = (physical - (int)state.orientation) & 3;
      }
@@ -25784,7 +25826,7 @@ index afbd4bb49c5..243e81a7f88 100644
      // Turn nano's own rendering to match, compensating for any SurfaceFlinger display transform.
      nanoSetOverlayRenderRotation(renderSelfRot);
      // Instrumentation for the seamless-rotation work: log only on a change so the sequence during a
-@@ -2040,8 +4376,15 @@ void NanoMenu::overlayUpdateSurfaceSize() {
+@@ -2040,8 +4388,15 @@ void NanoMenu::overlayUpdateSurfaceSize() {
      const int lw = (int)state.layerStackSpaceRect.getWidth();
      const int lh = (int)state.layerStackSpaceRect.getHeight();
      if (lw <= 0 || lh <= 0) return;
@@ -25802,7 +25844,7 @@ index afbd4bb49c5..243e81a7f88 100644
      // We must land a producer buffer of the NEW size so SurfaceFlinger composites
      // us over the whole rotated display. setBuffersDimensions alone is not enough:
      // the GLES driver caches the window geometry at eglCreateWindowSurface time and
-@@ -2090,12 +4433,12 @@ void NanoMenu::overlayUpdateSurfaceSize() {
+@@ -2090,12 +4445,12 @@ void NanoMenu::overlayUpdateSurfaceSize() {
          ns = eglCreateWindowSurface(mDisplay, config, mFlingerSurface.get(), nullptr);
          if (ns == EGL_NO_SURFACE) {
              ALOGE("nano overlay: fallback surface create failed (0x%x)", eglGetError());
@@ -25817,7 +25859,7 @@ index afbd4bb49c5..243e81a7f88 100644
      }
      eglMakeCurrent(mDisplay, ns, ns, mContext);
      // Overlay pacing is swap-interval 0 (the threadLoop top-up sleep drives frames),
-@@ -2107,10 +4450,922 @@ void NanoMenu::overlayUpdateSurfaceSize() {
+@@ -2107,10 +4462,922 @@ void NanoMenu::overlayUpdateSurfaceSize() {
      EGLint qw = lw, qh = lh;
      eglQuerySurface(mDisplay, mSurface, EGL_WIDTH, &qw);
      eglQuerySurface(mDisplay, mSurface, EGL_HEIGHT, &qh);
@@ -26740,7 +26782,7 @@ index afbd4bb49c5..243e81a7f88 100644
  }
  
  void NanoMenu::orientationTick() {
-@@ -2163,10 +5418,6 @@ void NanoMenu::orientationTick() {
+@@ -2163,10 +5430,6 @@ void NanoMenu::orientationTick() {
          }).detach();
      }
  
@@ -26751,7 +26793,7 @@ index afbd4bb49c5..243e81a7f88 100644
      // Foreground context. nano is what the user sees when it holds the panel as
      // the DRM-direct home (drm_active) or when the overlay is raised over an app
      // (show_overlay). Otherwise an app owns the SurfaceFlinger display: resolve
-@@ -2182,35 +5433,13 @@ void NanoMenu::orientationTick() {
+@@ -2182,35 +5445,13 @@ void NanoMenu::orientationTick() {
      // independent axis (forcing the XMB home to portrait is the deferred DRM AHB item).
      // Note: an app that cannot render the forced orientation (e.g. a landscape-locked game
      // asked for portrait) will still black-screen - that is inherent to the app, not this.
@@ -30484,7 +30526,7 @@ index d1b72700c49..eed041089c5 100644
 +
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Folder.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Folder.cpp
-index b3221c1d5d6..e118ccc13d0 100644
+index b3221c1d5d6..ccd89d82f51 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Folder.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Folder.cpp
 @@ -14,22 +14,46 @@
@@ -30909,7 +30951,7 @@ index b3221c1d5d6..e118ccc13d0 100644
      XmbSystem& s = mXmbSystems[mGsEditIdx];
      std::string la; for (char c : alias) la += (char)((c >= 'A' && c <= 'Z') ? c + 32 : c);
      for (size_t i = 0; i < s.disabledDefaultFolders.size(); i++) {
-@@ -391,6 +603,22 @@ static bool isStorageRoot(const std::string& p) {
+@@ -391,6 +603,32 @@ static bool isStorageRoot(const std::string& p) {
      return false;
  }
  
@@ -30929,10 +30971,20 @@ index b3221c1d5d6..e118ccc13d0 100644
 +    return sl == std::string::npos ? p : p.substr(sl + 1);
 +}
 +
++std::string NanoMenu::folderShownPath(const std::string& path) {
++    std::string root = path;
++    while (!root.empty() && !isStorageRoot(root)) {
++        const size_t sl = root.rfind('/');
++        root.erase(sl == std::string::npos ? 0 : sl);
++    }
++    if (root.empty()) return path.empty() ? std::string(trDyn("Storage")) : path;
++    return folderBrowserName(root, emuSdSlotCard()) + path.substr(root.size());
++}
++
  void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
      out.items.clear(); out.sel = 0; out.screenKind = GS_FOLDERBROWSE;
      mGsFolderPath = path;
-@@ -401,12 +629,13 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
+@@ -401,12 +639,13 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
          out.items.push_back(it);
      };
      if (path.empty()) {
@@ -30947,7 +30999,7 @@ index b3221c1d5d6..e118ccc13d0 100644
              Ps3Item it; it.label = "Use Default Folder"; it.kind = PS3_GS_SELFOLDER; it.payloadStr = "@default";
              it.iconTex = iconTexForIcon(22); it.nmapTex = nmapForIcon(22); it.iconR = it.iconG = it.iconB = 1.0f;
              out.items.push_back(it);
-@@ -420,29 +649,45 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
+@@ -420,29 +659,45 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
          auto isShare = [&](const char* n) {
              return std::find(shareNames.begin(), shareNames.end(), std::string(n)) != shareNames.end();
          };
@@ -30999,7 +31051,7 @@ index b3221c1d5d6..e118ccc13d0 100644
  
      // Subdirectories, from the worker rather than from a blocking opendir+stat here.
      //
-@@ -451,11 +696,6 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
+@@ -451,11 +706,6 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
      // which is what let the watchdog abort nano when a folder on an FTP share was opened. The
      // listing is requested once and cached; until it arrives the screen shows "Loading..." and
      // stays fully responsive, so Back still works if the server never answers.
@@ -31011,7 +31063,7 @@ index b3221c1d5d6..e118ccc13d0 100644
      auto isImageName = [](const std::string& n) {
          size_t dot = n.rfind('.');
          if (dot == std::string::npos) return false;
-@@ -482,124 +722,105 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
+@@ -482,124 +732,105 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
          it.iconTex = 0; it.nmapTex = 0; it.iconR = it.iconG = it.iconB = 0.55f;
          out.items.push_back(it);
      }
@@ -31217,7 +31269,7 @@ index b3221c1d5d6..e118ccc13d0 100644
      saveSystemsConfig();
      // Pop the browser, refresh the scan-folders screen + the Game category.
      if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == GS_FOLDERBROWSE) mPs3Stack.pop_back();
-@@ -626,10 +847,554 @@ void NanoMenu::drasticCheatsFolderSelect(const std::string& path) {
+@@ -626,10 +857,554 @@ void NanoMenu::drasticCheatsFolderSelect(const std::string& path) {
      drasticFolderSelect("persist.gammaos.drastic.cheats_dir", "DraStic cheats folder", path);
  }
  
@@ -31773,7 +31825,7 @@ index b3221c1d5d6..e118ccc13d0 100644
          ALOGI("ps3menu: %s reset to default", what);
      } else {
          std::string p = path;
-@@ -637,11 +1402,11 @@ void NanoMenu::drasticFolderSelect(const char* prop, const char* what, const std
+@@ -637,11 +1412,11 @@ void NanoMenu::drasticFolderSelect(const char* prop, const char* what, const std
          struct stat st = {};
          if (stat(p.c_str(), &st) != 0) ::mkdir(p.c_str(), 0775);
          if (stat(p.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) || access(p.c_str(), W_OK) != 0) {
