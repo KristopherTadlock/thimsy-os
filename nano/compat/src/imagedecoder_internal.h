@@ -31,7 +31,8 @@ const char* mimeType(Format f);
 // The format from the first bytes; Unknown when none matches.
 Format sniff(const uint8_t* data, size_t size);
 
-// Whether this build has the library for the format (decided by __has_include when it was built).
+// Whether this build has the library for the format (decided by __has_include when it was built);
+// BMP needs none.
 bool libraryAvailable(Format f);
 
 struct Header {
