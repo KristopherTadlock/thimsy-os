@@ -28,8 +28,9 @@
 //           ShellGate.cpp (kAllow: exact shapes that are Linux-meaningful, with Linux-meaningful
 //           arguments, each naming its call site and "TODO(OA-4 step 4): remove"), with no
 //           redirection but to /dev/null or 2>&1, and only ; && || or newlines between them; or
-//   route   every simple command in it is setprop, getprop, reboot or "svc power reboot|shutdown",
-//           which only touch Thimsy's own property store (sys.powerctl is read by thimsy-session).
+//   route   every simple command in it is setprop, getprop, reboot or "svc power reboot|shutdown" with
+//           the arguments the Android tool takes and nothing in them that sh would expand. They only
+//           touch Thimsy's own property store (sys.powerctl is read by thimsy-session).
 //           Logged once per shape as "routed (OA-4 step 5)": migration step 5's Session interface
 //           replaces them.
 // Everything else is refused: Android tools (am, cmd, settings, pm, ...), Android paths (/system/bin/X,

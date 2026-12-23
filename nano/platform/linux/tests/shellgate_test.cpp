@@ -385,6 +385,57 @@ TEST_F(ShellGateTest, RoutesAreRecognised) {
     EXPECT_EQ(classifyCommand("svc power").verdict, Verdict::Refuse);
 }
 
+// A pad button's Run Shell Command is text a player typed: what sh or the Android tool would not carry
+// out as it stands is refused, above all when it would turn the device off.
+TEST_F(ShellGateTest, RoutesTakeOnlyTheToolsOwnArguments) {
+    for (const char* c : {
+             "reboot --help", "reboot -x", "reboot foo bar", "reboot foo -p", "reboot -p -p", "reboot \"\"",
+             "svc power reboot recovery now", "svc power shutdown -x", "setprop sys.a", "setprop sys.a b c",
+             "setprop -h x", "getprop sys.a b c", "getprop -T sys.a"}) {
+        EXPECT_EQ(classifyCommand(c).verdict, Verdict::Refuse) << c;
+        EXPECT_EQ(WEXITSTATUS(system(c)), 127) << c;
+    }
+    EXPECT_TRUE(sets.empty());
+    // Taken: an empty value and one that starts with '-' are values.
+    for (const char* c : {"setprop sys.a ''", "setprop sys.a -1", "getprop sys.a b", "reboot -p", "reboot recovery",
+                          "reboot -p userrequested", "svc power reboot recovery"})
+        EXPECT_EQ(classifyCommand(c).verdict, Verdict::Route) << c;
+    system("reboot -p userrequested");
+    EXPECT_EQ(props["sys.powerctl"], std::string("shutdown,userrequested"));
+}
+
+// sh runs nothing of a string it cannot read.
+TEST_F(ShellGateTest, HalfACommandRunsNothing) {
+    for (const char* c : {
+             "&& reboot", "|| reboot", "; reboot", "reboot &&", "reboot ||\n", "setprop sys.a 1; ; reboot",
+             "setprop sys.a 1 && && reboot", "setprop sys.a 1\n; reboot", "reboot ;;", "setprop sys.a \"1; reboot",
+             "setprop sys.a '1; reboot", "reboot \"x"}) {
+        EXPECT_EQ(classifyCommand(c).verdict, Verdict::Refuse) << c;
+        EXPECT_EQ(WEXITSTATUS(system(c)), 127) << c;
+    }
+    EXPECT_TRUE(sets.empty());
+    EXPECT_EQ(classifyCommand("&& reboot").shape, std::string("reboot (not a whole command)"));
+    // Whole: a list may end in ; or a newline, start with one and go on after one.
+    for (const char* c : {"reboot;", "reboot\n", "\n\nreboot", "setprop sys.a 1;\nreboot",
+                          "setprop sys.a 1 &&\n\nreboot", "setprop sys.a 'it is; \"fine'"})
+        EXPECT_EQ(classifyCommand(c).verdict, Verdict::Route) << c;
+}
+
+// The gate expands nothing, so a value sh would have replaced is refused, not stored as it stands.
+TEST_F(ShellGateTest, ARouteWithAnExpansionIsRefused) {
+    for (const char* c : {"setprop sys.a $HOME", "setprop sys.a \"$HOME\"", "setprop sys.a \"$(getprop sys.b)\"",
+                          "setprop sys.a \"`date`\"", "setprop sys.a x${B}", "setprop $K 1", "reboot $R"}) {
+        EXPECT_EQ(WEXITSTATUS(system(c)), 127) << c;
+    }
+    EXPECT_TRUE(sets.empty());
+    EXPECT_EQ(WEXITSTATUS(system("setprop sys.a '$HOME'")), 0);
+    EXPECT_EQ(props["sys.a"], std::string("$HOME"));
+    EXPECT_EQ(WEXITSTATUS(system("setprop sys.a \\$HOME")), 0);
+    EXPECT_EQ(WEXITSTATUS(system("setprop sys.a \"\\$HOME\"")), 0);
+    EXPECT_EQ(sets.size(), 3u);
+    EXPECT_EQ(props["sys.a"], std::string("$HOME"));
+}
+
 // ------------------------------------------------------------------------------ system and popen
 
 TEST_F(ShellGateTest, SystemRunsTheAllowListedShape) {
