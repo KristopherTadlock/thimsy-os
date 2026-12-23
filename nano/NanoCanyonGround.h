@@ -27,11 +27,12 @@ constexpr float kOctave = 0.37f;
 // neither the heights nor the texture show it.
 constexpr double kWrap = 100.0;
 
-// The table's width, kept away from 0. A negative one is as wide as its positive twin: height and texture
-// follow from the place across the ground alone, so the same ground is drawn from the other side.
-inline float width(float w) {
-    if (w >= kLeast || w <= -kLeast) return w;
-    return w < 0.0f ? -kLeast : kLeast;
+// The ground's width, `t` of the way from one landscape's in the table to the next one's. A negative width is
+// as wide as its positive twin: height and texture follow from the place across the ground alone, so both
+// draw the same ground. The signs go before the blend, or a fade between the two would close the ground.
+inline float width(float from, float to, float t) {
+    const float a = fabsf(from), b = fabsf(to), w = a + (b - a) * t;
+    return w > kLeast ? w : kLeast;
 }
 
 inline float scale(float s) { return s > kLeast ? s : kLeast; }

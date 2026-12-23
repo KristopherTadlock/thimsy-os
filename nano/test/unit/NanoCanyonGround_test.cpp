@@ -66,17 +66,21 @@ void checkFade(const Landscape& a, const Landscape& b) {
 
 // Nine landscapes have a negative width, which was raised to 0.1: a strip a tenth as wide as the ground.
 TEST(CanyonGround, ANegativeWidthIsAsWideAsTheTableSays) {
-    EXPECT_FLOAT_EQ(-1.1499f, width(-1.1499f));
-    EXPECT_FLOAT_EQ(-0.4099f, width(-0.4099f));
-    EXPECT_FLOAT_EQ(0.3f, width(0.3f));
-    EXPECT_FLOAT_EQ(10.48f, width(10.48f));
+    EXPECT_FLOAT_EQ(1.1499f, width(-1.1499f, 2.0f, 0.0f));
+    EXPECT_FLOAT_EQ(0.4099f, width(2.0f, -0.4099f, 1.0f));
+    EXPECT_FLOAT_EQ(0.3f, width(0.3f, 10.48f, 0.0f));
+    EXPECT_FLOAT_EQ(10.48f, width(0.3f, 10.48f, 1.0f));
 }
 
-// Landscape 18's -0.09, and a fade from a wide ground to a negative one, which passes 0.
+// Landscape 18's -0.09, and a fade from a wide ground to a negative one: with its sign it passed 0, and the
+// ground closed to a strip for up to a second.
 TEST(CanyonGround, TheGroundNeverCloses) {
-    EXPECT_FLOAT_EQ(-0.1f, width(-0.09f));
-    EXPECT_FLOAT_EQ(0.1f, width(0.0f));
-    for (int i = 0; i <= 100; i++) EXPECT_GE(fabsf(width(2.3f - 3.3f * (float)i / 100.0f)), 0.1f) << i;
+    EXPECT_FLOAT_EQ(0.1f, width(-0.09f, -0.09f, 0.5f));
+    for (int i = 0; i <= 100; i++) {
+        const float t = (float)i / 100.0f;
+        EXPECT_GE(width(2.3f, -1.0f, t), 0.9999f) << i;
+        EXPECT_LE(width(2.3f, -1.0f, t), 2.3001f) << i;
+    }
 }
 
 // Landscape 15's texture scale is 0, and it is divided by.

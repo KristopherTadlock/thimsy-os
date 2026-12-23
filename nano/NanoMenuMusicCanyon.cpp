@@ -622,7 +622,7 @@ void render(int panelW, int panelH, const float rotMat2[4], float alpha,
     mMul(mvp, proj, view);
 
     // ---- CPU heightfield (replaces the web's vertex texture fetch) ----
-    float tWidth = canyonground::width(P[C_tWidth]);
+    float tWidth = canyonground::width(A[C_tWidth], B[C_tWidth], tt);
     float tHeight = P[C_tHeight];
     float vHeight = P[C_vHeight], vCentre = P[C_vCentre];
     float vWidth = P[C_vWidth] > 0.0001f ? P[C_vWidth] : 0.0001f, vSharp = P[C_vSharp];
