@@ -3728,6 +3728,7 @@
  "This update file is for another device.": "此更新文件适用于其他设备。",
  "The update file is damaged or incomplete. Copy it again.": "更新文件已损坏或不完整。请重新复制。",
  "The update file could not be read.": "无法读取更新文件。",
+ "The update file has changed. Choose it again.": "更新文件已更改。请重新选择。",
  "This update file needs a newer system to install it.": "安装此更新文件需要更新版本的系统。",
  "The update does not fit this card's layout. Write the card again with the installer.": "此更新不适合该存储卡的分区布局。请用安装程序重新写入存储卡。",
  "This card's layout cannot take updates. Write the card again with the installer.": "该存储卡的分区布局不支持更新。请用安装程序重新写入存储卡。",

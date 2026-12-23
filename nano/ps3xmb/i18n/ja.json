@@ -3728,6 +3728,7 @@
  "This update file is for another device.": "この更新ファイルは別のデバイス用です。",
  "The update file is damaged or incomplete. Copy it again.": "更新ファイルが破損しているか不完全です。もう一度コピーしてください。",
  "The update file could not be read.": "更新ファイルを読み取れませんでした。",
+ "The update file has changed. Choose it again.": "更新ファイルが変更されました。もう一度選択してください。",
  "This update file needs a newer system to install it.": "この更新ファイルのインストールには、より新しいシステムが必要です。",
  "The update does not fit this card's layout. Write the card again with the installer.": "この更新はこのカードの構成に合いません。インストーラーでカードを書き直してください。",
  "This card's layout cannot take updates. Write the card again with the installer.": "このカードの構成では更新できません。インストーラーでカードを書き直してください。",

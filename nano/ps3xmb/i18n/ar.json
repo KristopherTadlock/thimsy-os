@@ -3728,6 +3728,7 @@
  "This update file is for another device.": "ملف التحديث هذا مخصّص لجهاز آخر.",
  "The update file is damaged or incomplete. Copy it again.": "ملف التحديث تالف أو غير مكتمل. انسخه مرة أخرى.",
  "The update file could not be read.": "تعذّرت قراءة ملف التحديث.",
+ "The update file has changed. Choose it again.": "تغيّر ملف التحديث. اختره مرة أخرى.",
  "This update file needs a newer system to install it.": "يحتاج ملف التحديث هذا إلى نظام أحدث لتثبيته.",
  "The update does not fit this card's layout. Write the card again with the installer.": "لا يناسب التحديث تقسيم هذه البطاقة. اكتب البطاقة من جديد باستخدام برنامج التثبيت.",
  "This card's layout cannot take updates. Write the card again with the installer.": "تقسيم هذه البطاقة لا يقبل التحديثات. اكتب البطاقة من جديد باستخدام برنامج التثبيت.",

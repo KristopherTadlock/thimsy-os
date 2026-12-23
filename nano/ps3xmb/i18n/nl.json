@@ -3728,6 +3728,7 @@
  "This update file is for another device.": "Dit updatebestand is voor een ander apparaat.",
  "The update file is damaged or incomplete. Copy it again.": "Het updatebestand is beschadigd of onvolledig. Kopieer het opnieuw.",
  "The update file could not be read.": "Het updatebestand kon niet worden gelezen.",
+ "The update file has changed. Choose it again.": "Het updatebestand is gewijzigd. Kies het opnieuw.",
  "This update file needs a newer system to install it.": "Dit updatebestand heeft een nieuwer systeem nodig om te worden geïnstalleerd.",
  "The update does not fit this card's layout. Write the card again with the installer.": "De update past niet bij de indeling van deze kaart. Schrijf de kaart opnieuw met het installatieprogramma.",
  "This card's layout cannot take updates. Write the card again with the installer.": "De indeling van deze kaart ondersteunt geen updates. Schrijf de kaart opnieuw met het installatieprogramma.",

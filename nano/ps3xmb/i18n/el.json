@@ -3728,6 +3728,7 @@
  "This update file is for another device.": "Αυτό το αρχείο ενημέρωσης είναι για άλλη συσκευή.",
  "The update file is damaged or incomplete. Copy it again.": "Το αρχείο ενημέρωσης είναι κατεστραμμένο ή ελλιπές. Αντιγράψτε το ξανά.",
  "The update file could not be read.": "Δεν ήταν δυνατή η ανάγνωση του αρχείου ενημέρωσης.",
+ "The update file has changed. Choose it again.": "Το αρχείο ενημέρωσης άλλαξε. Επιλέξτε το ξανά.",
  "This update file needs a newer system to install it.": "Αυτό το αρχείο ενημέρωσης χρειάζεται νεότερο σύστημα για να εγκατασταθεί.",
  "The update does not fit this card's layout. Write the card again with the installer.": "Η ενημέρωση δεν ταιριάζει στη διάταξη αυτής της κάρτας. Γράψτε ξανά την κάρτα με το πρόγραμμα εγκατάστασης.",
  "This card's layout cannot take updates. Write the card again with the installer.": "Η διάταξη αυτής της κάρτας δεν δέχεται ενημερώσεις. Γράψτε ξανά την κάρτα με το πρόγραμμα εγκατάστασης.",

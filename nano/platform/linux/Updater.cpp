@@ -19,8 +19,10 @@
 // Browse: *.update.tar in /storage/emulated/0, its Download, and the top of each drive.
 // Prepare: the file's manifest only, into /run/thimsy/update/manifest.json for the confirm (no copy:
 //   an update file is hundreds of megabytes and the data partition 256 MiB; thimsy-update hashes
-//   every image as it writes it and reads it back, so what boots is what the manifest promised).
-// Stage: sys.gammaos.ota.package = the file, sys.thimsy.update.state = queued, then
+//   every image as it writes it and reads it back, so what boots is what the file's manifest promised).
+//   The file's size and time go beside its path in "source".
+// Stage: a file whose size or time is no longer that is refused: it is not the one confirmed. Then
+//   sys.gammaos.ota.package = the file, sys.thimsy.update.state = queued, then
 //   sys.gammaos.ota.prestage = 1, Android's trigger key, which controlkeys.d/ota.inc turns into
 //   thimsy-session's "update" request (its Update module runs thimsy-update apply).
 // Progress: sys.thimsy.update.state and .progress, read on the Preparing screen only.
@@ -132,16 +134,26 @@ bool writeFileAtomic(const std::string& path, const std::string& text) {
     return true;
 }
 
-// A file's first line, without its line end ("" when it cannot be read).
-std::string firstLine(const std::string& path) {
+// A file's line (0 the first), without its line end ("" when it cannot be read or has no such line).
+std::string lineOf(const std::string& path, int line) {
     std::string out;
     if (FILE* f = fopen(path.c_str(), "re")) {
         char buf[4096] = {};
-        if (fgets(buf, sizeof buf, f)) out = buf;
+        for (int i = 0; i <= line; i++) {
+            out = fgets(buf, sizeof buf, f) ? buf : "";
+        }
         fclose(f);
     }
     while (!out.empty() && (out.back() == '\n' || out.back() == '\r')) out.pop_back();
     return out;
+}
+
+// What tells an update file from another one put at its path: its size and time ("" when it is not
+// there). Not its inode, which a FAT or exFAT drive gives anew.
+std::string fileIdentity(const std::string& path) {
+    struct stat st;
+    if (stat(path.c_str(), &st) != 0) return std::string();
+    return std::to_string((long long)st.st_size) + " " + std::to_string((long long)st.st_mtime);
 }
 
 void clearDir(const std::string& dir) {
@@ -264,6 +276,7 @@ std::string confirmJson(const std::map<std::string, std::string>& kv) {
 nano::OtaUnpackResult prepare(const std::string& file, const std::string& dir, const std::string& device,
                               const std::string& family) {
     clearDir(dir);
+    const std::string identity = fileIdentity(file);   // before the manifest: a change while it is read counts
     std::map<std::string, std::string> kv;
     std::string err;
     if (!readManifest(file, &kv, &err)) {
@@ -283,7 +296,8 @@ nano::OtaUnpackResult prepare(const std::string& file, const std::string& dir, c
         ALOGE("cannot make %s: %s", dir.c_str(), strerror(errno));
         return nano::OtaUnpackResult::Failed;
     }
-    if (!writeFileAtomic(dir + "/manifest.json", confirmJson(kv)) || !writeFileAtomic(dir + "/source", file + "\n")) {
+    if (!writeFileAtomic(dir + "/manifest.json", confirmJson(kv)) ||
+        !writeFileAtomic(dir + "/source", file + "\n" + identity + "\n")) {
         ALOGE("cannot write %s", dir.c_str());
         clearDir(dir);
         return nano::OtaUnpackResult::Failed;
@@ -291,7 +305,12 @@ nano::OtaUnpackResult prepare(const std::string& file, const std::string& dir, c
     return nano::OtaUnpackResult::Ok;
 }
 
-std::string preparedSource(const std::string& dir) { return firstLine(dir + "/source"); }
+std::string preparedSource(const std::string& dir) { return lineOf(dir + "/source", 0); }
+
+bool sourceChanged(const std::string& dir) {
+    const std::string now = fileIdentity(preparedSource(dir));
+    return !now.empty() && now != lineOf(dir + "/source", 1);
+}
 
 nanoseam::UpdateStageState stageState(const std::string& state, const std::string& progress, long long queuedForMs,
                                       int* percent, std::string* error) {
@@ -318,6 +337,7 @@ std::string reasonText(const std::string& reason) {
     if (reason == "device" || reason == "family") return "This update file is for another device.";
     if (reason == "damaged") return "The update file is damaged or incomplete. Copy it again.";
     if (reason == "format" || reason == "nofile") return "The update file could not be read.";
+    if (reason == "changed") return "The update file has changed. Choose it again.";
     if (reason == "signature") return "This update file needs a newer system to install it.";
     if (reason == "space") return "The update does not fit this card's layout. Write the card again with the installer.";
     if (reason == "layout") return "This card's layout cannot take updates. Write the card again with the installer.";
@@ -346,7 +366,7 @@ nanoseam::UpdateResult parseResult(const std::string& value, std::string* versio
 }
 
 bool resultNoticed(const std::string& dir, const std::string& value) {
-    return !value.empty() && firstLine(dir + "/" + kNoticedFile) == value;
+    return !value.empty() && lineOf(dir + "/" + kNoticedFile, 0) == value;
 }
 
 void markResultNoticed(const std::string& dir, const std::string& value) {
@@ -407,7 +427,16 @@ const char* updateDownloadedPackage() { return kPackageDir; }
 void updateStage(const char* /*theme*/, const char* package) {
     // The prepared folder names the file; a path that is not a folder is the file itself.
     std::string file = package ? package : "";
-    if (file == kPackageDir) file = preparedSource(kPackageDir);
+    if (file == kPackageDir) {
+        file = preparedSource(kPackageDir);
+        // Another file at that path (a drive swapped, a copy that finished meanwhile) has a manifest of its
+        // own, which thimsy-update would find in order: the person confirmed the one before.
+        if (sourceChanged(kPackageDir)) {
+            property_set(kStateKey, "failed:changed");
+            ALOGW("%s changed after it was confirmed: not installed", file.c_str());
+            return;
+        }
+    }
     gQueuedAtMs.store(monotonicMs());
     property_set(kStateKey, "queued");
     property_set(kProgressKey, "0");

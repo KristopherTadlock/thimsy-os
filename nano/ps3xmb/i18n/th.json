@@ -3728,6 +3728,7 @@
  "This update file is for another device.": "ไฟล์อัปเดตนี้สำหรับอุปกรณ์อื่น",
  "The update file is damaged or incomplete. Copy it again.": "ไฟล์อัปเดตเสียหายหรือไม่สมบูรณ์ โปรดคัดลอกอีกครั้ง",
  "The update file could not be read.": "อ่านไฟล์อัปเดตไม่ได้",
+ "The update file has changed. Choose it again.": "ไฟล์อัปเดตมีการเปลี่ยนแปลง โปรดเลือกอีกครั้ง",
  "This update file needs a newer system to install it.": "ไฟล์อัปเดตนี้ต้องใช้ระบบที่ใหม่กว่าในการติดตั้ง",
  "The update does not fit this card's layout. Write the card again with the installer.": "การอัปเดตไม่เข้ากับการแบ่งพื้นที่ของการ์ดนี้ โปรดเขียนการ์ดใหม่ด้วยโปรแกรมติดตั้ง",
  "This card's layout cannot take updates. Write the card again with the installer.": "การแบ่งพื้นที่ของการ์ดนี้รับการอัปเดตไม่ได้ โปรดเขียนการ์ดใหม่ด้วยโปรแกรมติดตั้ง",

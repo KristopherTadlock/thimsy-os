@@ -24,6 +24,8 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
+#include <utime.h>
 
 #include <map>
 #include <string>
@@ -118,6 +120,30 @@ TEST_F(UpdaterLinuxTest, PrepareWritesTheConfirmsManifest) {
     EXPECT_NE(std::string::npos, json.find("{\"name\": \"root\", \"type\": \"system\", \"size\": 1048576}")) << json;
     EXPECT_EQ(std::string::npos, json.find("uboot")) << "no U-Boot in this file";
     EXPECT_EQ(f, preparedSource(pkg));
+}
+
+// Nothing is copied on Linux, so the file confirmed must still be the one at that path at Install.
+TEST_F(UpdaterLinuxTest, AFileReplacedAfterTheConfirmIsNoticed) {
+    const std::string pkg = dir_ / "pkg";
+    const std::string f = file("u.update.tar", archive("manifest", kManifest));
+    struct utimbuf t = {};
+    t.actime = t.modtime = 1700000000;
+    ASSERT_EQ(0, utime(f.c_str(), &t));
+    ASSERT_EQ(nano::OtaUnpackResult::Ok, prepare(f, pkg, "anbernic-rg-arc-d", "rk3566"));
+    EXPECT_FALSE(sourceChanged(pkg));
+    // Another version for this device, of the same size.
+    std::string other = kManifest;
+    other.replace(other.find("version=0.2.0"), 13, "version=0.1.0");
+    file("u.update.tar", archive("manifest", other));
+    EXPECT_TRUE(sourceChanged(pkg));
+    // The same time, another size.
+    file("u.update.tar", archive("manifest", kManifest) + std::string(512, '\0'));
+    ASSERT_EQ(0, utime(f.c_str(), &t));
+    EXPECT_TRUE(sourceChanged(pkg));
+    // Gone: the session's own "nofile" says so.
+    unlink(f.c_str());
+    EXPECT_FALSE(sourceChanged(pkg));
+    EXPECT_EQ("The update file has changed. Choose it again.", reasonText("changed"));
 }
 
 TEST_F(UpdaterLinuxTest, PrepareRefusesOtherDevicesAndOtherFiles) {

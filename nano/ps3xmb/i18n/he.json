@@ -3728,6 +3728,7 @@
  "This update file is for another device.": "קובץ העדכון הזה מיועד למכשיר אחר.",
  "The update file is damaged or incomplete. Copy it again.": "קובץ העדכון פגום או חלקי. העתק אותו שוב.",
  "The update file could not be read.": "לא ניתן היה לקרוא את קובץ העדכון.",
+ "The update file has changed. Choose it again.": "קובץ העדכון השתנה. בחר אותו שוב.",
  "This update file needs a newer system to install it.": "קובץ העדכון הזה דורש מערכת חדשה יותר כדי להתקין אותו.",
  "The update does not fit this card's layout. Write the card again with the installer.": "העדכון לא מתאים לחלוקה של הכרטיס הזה. כתוב את הכרטיס מחדש עם תוכנית ההתקנה.",
  "This card's layout cannot take updates. Write the card again with the installer.": "החלוקה של הכרטיס הזה לא מאפשרת עדכונים. כתוב את הכרטיס מחדש עם תוכנית ההתקנה.",
