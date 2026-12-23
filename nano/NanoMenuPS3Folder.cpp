@@ -154,18 +154,19 @@ bool NanoMenu::gsSystemsLoading(bool quiet) {
 
 void NanoMenu::gsReloadSystems() {
     mGsReloadAsked = false;
-    const std::string edited =
-        mGsEditIdx >= 0 && mGsEditIdx < (int)mXmbSystems.size() ? mXmbSystems[mGsEditIdx].id : std::string();
+    std::vector<std::string> oldIds;
+    for (const auto& s : mXmbSystems) oldIds.push_back(s.id);
     {
         std::lock_guard<std::mutex> lock(mBgScanMutex);
         mBgScanResults.clear();
         mBgScanResultReady = false;
     }
     initXmbSystems();
+    const int edited = mGsEditIdx;
     mGsEditIdx = -1;
-    for (size_t i = 0; i < mXmbSystems.size() && !edited.empty(); i++)
-        if (mXmbSystems[i].id == edited) { mGsEditIdx = (int)i; break; }
-    for (auto* st : {&mPs3Stack, &mQsReturn.stack, &mAppsReturn.stack}) gsFollowSystems(st);
+    for (size_t i = 0; i < mXmbSystems.size() && edited >= 0 && edited < (int)oldIds.size(); i++)
+        if (mXmbSystems[i].id == oldIds[edited]) { mGsEditIdx = (int)i; break; }
+    for (auto* st : {&mPs3Stack, &mQsReturn.stack, &mAppsReturn.stack}) gsFollowSystems(st, oldIds);
     if (mPs3Stack.empty()) {
         mPs3CatsStale = true;
     } else {
@@ -176,23 +177,32 @@ void NanoMenu::gsReloadSystems() {
     forceRescanAllSystems();
 }
 
-// After the systems were read again: the list shows the new ones, the screens of the system being
-// edited (mGsEditIdx) show it as it is now, and close when it is gone.
-void NanoMenu::gsFollowSystems(std::vector<Ps3Level>* stack) {
+// After the systems were read again (oldIds: the ids in the places they had): the list shows the new
+// ones, a system's games and the screens of the one being edited (mGsEditIdx) show it as it is now, and
+// close when it is gone. So does a list of several systems' games, whose rows name the old places.
+void NanoMenu::gsFollowSystems(std::vector<Ps3Level>* stack, const std::vector<std::string>& oldIds) {
     for (size_t i = 0; i < stack->size(); i++) {
         Ps3Level& lvl = (*stack)[i];
         const int keep = lvl.sel;
+        const bool gsScreen = lvl.screenKind == GS_EDITOR || lvl.screenKind == GS_FOLDER;
+        const bool games = std::any_of(lvl.items.begin(), lvl.items.end(),
+                                       [](const Ps3Item& it) { return it.kind == PS3_ROM; });
+        int sys = gsScreen ? mGsEditIdx : -1;
+        for (size_t k = 0; k < mXmbSystems.size() && lvl.sysIdx >= 0 && lvl.sysIdx < (int)oldIds.size(); k++)
+            if (mXmbSystems[k].id == oldIds[lvl.sysIdx]) { sys = (int)k; break; }
         if (lvl.screenKind == GS_LIST) {
             buildGameSystemsList(lvl);
-        } else if (lvl.screenKind != GS_EDITOR && lvl.screenKind != GS_FOLDER) {
+        } else if (!gsScreen && !games && lvl.sysIdx < 0) {
             continue;
-        } else if (mGsEditIdx < 0) {
+        } else if (sys < 0) {
             stack->erase(stack->begin() + (std::ptrdiff_t)i, stack->end());
             return;
         } else if (lvl.screenKind == GS_EDITOR) {
-            buildGameSystemEditor(mGsEditIdx, lvl);
-        } else {
+            buildGameSystemEditor(sys, lvl);
+        } else if (lvl.screenKind == GS_FOLDER) {
             buildScanFoldersScreen(lvl);
+        } else {
+            buildRomSubmenu(sys, lvl);
         }
         lvl.sel = std::max(0, std::min(keep, (int)lvl.items.size() - 1));
     }

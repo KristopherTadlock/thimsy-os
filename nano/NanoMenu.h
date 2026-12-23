@@ -4373,10 +4373,10 @@ private:
     void buildGameSystemEditor(int sysIdx, Ps3Level& out);
     void gsEditField(int field);                // A on an editor field row -> open OSK / chooser
     void gsRefreshStackLevels();                // rebuild any GS list/editor levels on the stack after an edit
-    // The systems read again from nano_systems.json, and the Game Systems screens open now or kept to
-    // return to (Quick Menu, Applications) following their system to its new place.
+    // The systems read again from nano_systems.json, and the Game Systems screens and game lists open
+    // now or kept to return to (Quick Menu, Applications) following their system to its new place.
     void gsReloadSystems();
-    void gsFollowSystems(std::vector<Ps3Level>* stack);
+    void gsFollowSystems(std::vector<Ps3Level>* stack, const std::vector<std::string>& oldIds);
     // The card's systems are about to replace the list: says so, and has them loaded at once
     // (mGsReloadAsked) also with the Game Systems screens open. A change made now would be lost.
     bool gsSystemsLoading(bool quiet = false);
