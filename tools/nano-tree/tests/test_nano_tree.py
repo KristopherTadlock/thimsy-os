@@ -20,8 +20,8 @@ TOOL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, TOOL_DIR)
 
 import nano_tree  # noqa: E402
-from nanotree import androidbp  # noqa: E402
-from nanotree.compose import files_problems  # noqa: E402
+from nanotree import androidbp, importer  # noqa: E402
+from nanotree.compose import files_problems, write_file  # noqa: E402
 from nanotree.config import NanoTreeError, Upstream, glob_regex  # noqa: E402
 from nanotree.patchfile import (Patch, first_difference, header_path, merge_outside,  # noqa: E402
                                 sha256, splice)
@@ -415,6 +415,19 @@ class Unit(unittest.TestCase):
             rc, out = cat(b"0003-link.patch\n")
             self.assertNotEqual(rc, 0)
             self.assertEqual(out, b"")
+
+    def test_write_file_replaces_a_link(self):
+        with tempfile.TemporaryDirectory() as d:
+            outside, dest = os.path.join(d, "outside"), os.path.join(d, "nano", "f.txt")
+            write(outside, b"somebody's file\n")
+            os.makedirs(os.path.dirname(dest))
+            try:
+                os.symlink(outside, dest)
+            except OSError:
+                self.skipTest("this account may not make symbolic links (Windows)")
+            write_file(dest, b"new\n", "100644")
+            self.assertEqual((read(outside), read(dest)), (b"somebody's file\n", b"new\n"))
+            self.assertFalse(os.path.islink(dest))
 
     def test_first_difference(self):
         self.assertIsNone(first_difference(b"a\nb\n", b"a\nb\n"))

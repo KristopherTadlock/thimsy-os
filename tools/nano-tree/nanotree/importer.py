@@ -104,6 +104,10 @@ def three_way(cache: Cache, O: Entries, T: Entries, M: Entries, labels=("nano/",
             else:
                 todo.append((rel, "take", o, t, m))
             continue
+        if m is not None and m[0] not in ("100644", "100755"):
+            plan.conflicts.append((rel, "a symbolic link in nano/, a file on the incoming side"
+                                   if t is not None else "deleted on the incoming side, a symbolic link in nano/"))
+            continue
         if o is not None and t is not None and m is not None and o[1] == m[1] and o[0] != m[0]:
             todo.append((rel, "take-content", o, t, m))  # only our mode changed
             continue
@@ -156,7 +160,7 @@ def apply_plan(layout: Layout, cfg: Upstream, plan: Plan, base_tree: Entries, na
     # Deletions first: a file may have become a folder, or a folder a file.
     for rel in plan.delete:
         dest = os.path.join(layout.nano, *rel.split("/"))
-        if os.path.exists(dest):
+        if os.path.lexists(dest):
             os.remove(dest)
             _prune_dirs(layout.nano, os.path.dirname(dest))
         touched.append(rel)
@@ -313,7 +317,7 @@ def import_tree(layout: Layout, cfg: Upstream, fork: Fork, cache: Cache, src: st
         if rel in keep_set or cfg.is_fork_only(rel):
             continue
         dp = os.path.join(layout.nano, *rel.split("/"))
-        if os.path.exists(dp):
+        if os.path.lexists(dp):
             os.remove(dp)
             _prune_dirs(layout.nano, os.path.dirname(dp))
         touched.append(rel)
