@@ -235,16 +235,47 @@ int mapValue(const std::string& v, const PathMap& map, std::string* out) {
 
 bool movesFolder(const PathMap& map, int i) { return i >= 0 && map[(size_t)i].first != map[(size_t)i].second; }
 
-// A `key = "value"` line: its key, and where the quoted value starts and ends (q1, q2). false for
-// any other line.
-bool cfgLine(const std::string& l, std::string* key, size_t* q1, size_t* q2) {
-    *q1 = l.find('"');
-    *q2 = l.rfind('"');
-    if (*q1 == std::string::npos || *q2 <= *q1) return false;
-    const size_t eq = l.find('=');
-    *key = l.substr(0, eq == std::string::npos || eq > *q1 ? 0 : eq);
-    while (!key->empty() && (key->back() == ' ' || key->back() == '\t')) key->pop_back();
+// A setting's line, as RetroArch's own reader takes it (libretro-common's config_file.c): blanks before the
+// key, the value in quotes up to the next quote or without them up to the next blank or #, what follows it
+// ignored. A line that starts with # is a comment, but for #reference and #include, which name a file: their
+// key is "".
+struct CfgLine {
+    std::string key;
+    size_t keyEnd = 0;
+    size_t begin = 0, end = 0;   // the value, without its quotes
+    bool quoted = false;
+};
+
+bool cfgLine(const std::string& l, CfgLine* c) {
+    auto blank = [&l](size_t i) { return l[i] == ' ' || l[i] == '\t'; };
+    size_t i = 0;
+    while (i < l.size() && blank(i)) i++;
+    const size_t start = i;
+    while (i < l.size() && !blank(i) && l[i] != '=') i++;
+    if (i == start) return false;
+    c->key = l.substr(start, i - start);
+    c->keyEnd = i;
+    while (i < l.size() && blank(i)) i++;
+    if (c->key[0] == '#') {
+        if (c->key != "#reference" && c->key != "#include") return false;
+        c->key.clear();
+    } else {
+        if (i == l.size() || l[i] != '=') return false;
+        i++;
+        while (i < l.size() && blank(i)) i++;
+    }
+    c->quoted = i < l.size() && l[i] == '"';
+    if (c->quoted) i++;
+    c->begin = i;
+    while (i < l.size() && (c->quoted ? l[i] != '"' : !blank(i) && l[i] != '#')) i++;
+    c->end = i;
     return true;
+}
+
+// The line with another value, in the form RetroArch writes.
+std::string cfgLineWith(const std::string& l, const CfgLine& c, const std::string& value) {
+    const size_t rest = c.quoted && c.end < l.size() ? c.end + 1 : c.end;
+    return l.substr(0, c.keyEnd) + (c.key.empty() ? " \"" : " = \"") + value + "\"" + l.substr(rest);
 }
 
 // A playlist's `"key": "value",` line whose value is a content path: where the value starts and
@@ -277,18 +308,22 @@ bool rewriteText(std::string* text, const PathMap& map, const PathMap* forceKeys
         pos = eol + 1;
         bool cr = false;
         while (!l.empty() && l.back() == '\r') { l.pop_back(); cr = true; }
-        std::string key;
+        std::string nl = l, nv;
         size_t q1 = 0, q2 = 0;
-        if (playlist ? lplPathLine(l, &q1, &q2) : cfgLine(l, &key, &q1, &q2)) {
-            std::string v = l.substr(q1 + 1, q2 - q1 - 1), nv;
-            if (mapValue(v, map, &nv) >= 0) v = nv;
-            if (forceKeys && !key.empty()) {   // an empty folder setting gets the new folder; the user's own paths stay
+        CfgLine c;
+        if (playlist) {
+            if (lplPathLine(l, &q1, &q2) && mapValue(l.substr(q1 + 1, q2 - q1 - 1), map, &nv) >= 0)
+                nl = l.substr(0, q1 + 1) + nv + l.substr(q2);
+        } else if (cfgLine(l, &c)) {
+            const std::string was = l.substr(c.begin, c.end - c.begin);
+            std::string v = mapValue(was, map, &nv) >= 0 ? nv : was;
+            if (forceKeys && !c.key.empty()) {   // an empty folder setting gets the new folder; the user's own paths stay
                 for (const auto& fk : *forceKeys)
-                    if (key == fk.first) { seen.insert(key); if (v.empty() || v == "default") v = fk.second; }   // "default": RetroArch's folder, the one moved
+                    if (c.key == fk.first) { seen.insert(c.key); if (v.empty() || v == "default") v = fk.second; }   // "default": RetroArch's folder, the one moved
             }
-            const std::string nl = l.substr(0, q1 + 1) + v + l.substr(q2);
-            if (nl != l) { l = nl; changed = true; }
+            if (v != was) nl = cfgLineWith(l, c, v);
         }
+        if (nl != l) { l = nl; changed = true; }
         out += l;
         if (cr) out += '\r';
         if (!lastLine || playlist) out += '\n';
@@ -476,10 +511,11 @@ std::vector<std::string> raStaleKeys(const std::string& text, const PathMap& map
         std::string l = text.substr(pos, eol - pos);
         pos = eol + 1;
         while (!l.empty() && l.back() == '\r') l.pop_back();
-        std::string key, nv;
-        size_t q1 = 0, q2 = 0;
-        if (!cfgLine(l, &key, &q1, &q2) || key.empty()) continue;
-        const std::string v = l.substr(q1 + 1, q2 - q1 - 1);
+        std::string nv;
+        CfgLine c;
+        if (!cfgLine(l, &c) || c.key.empty()) continue;
+        const std::string& key = c.key;
+        const std::string v = l.substr(c.begin, c.end - c.begin);
         bool bad = movesFolder(map, mapValue(v, map, &nv));
         if (forceKeys)
             for (const auto& fk : *forceKeys)
@@ -635,20 +671,19 @@ std::string mameOptFor(const std::string& cfgText, const std::string& defaultDir
 
 namespace {
 
-// The value of `key` in a retroarch.cfg's text ("" when it has none), the last line naming it.
+// The value of `want` in a retroarch.cfg's text ("" when it has none): of the first line naming it, the one
+// RetroArch keeps when there are two.
 std::string cfgValueOf(const std::string& cfgText, const std::string& want) {
-    std::string value;
     for (size_t pos = 0; pos < cfgText.size();) {
         size_t eol = cfgText.find('\n', pos);
         if (eol == std::string::npos) eol = cfgText.size();
         std::string l = cfgText.substr(pos, eol - pos);
         pos = eol + 1;
         while (!l.empty() && l.back() == '\r') l.pop_back();
-        std::string key;
-        size_t q1 = 0, q2 = 0;
-        if (cfgLine(l, &key, &q1, &q2) && key == want) value = l.substr(q1 + 1, q2 - q1 - 1);
+        CfgLine c;
+        if (cfgLine(l, &c) && c.key == want) return l.substr(c.begin, c.end - c.begin);
     }
-    return value;
+    return std::string();
 }
 
 // A name RetroArch uses as a folder and file name under its config folder: no '/', no control
@@ -774,33 +809,6 @@ bool multitapSafeValue(const std::string& s) {
         if (c == '"' || c == '\n' || c == '\r') return false;
     return true;
 }
-// retroarch.cfg's value for key (the last line), "" when absent. Quoted
-// (RetroArch's own writing) and unquoted (a hand edit) both read.
-std::string cfgValue(const std::string& cfgText, const char* want) {
-    std::string out;
-    for (size_t pos = 0; pos < cfgText.size();) {
-        size_t eol = cfgText.find('\n', pos);
-        if (eol == std::string::npos) eol = cfgText.size();
-        std::string l = cfgText.substr(pos, eol - pos);
-        pos = eol + 1;
-        while (!l.empty() && l.back() == '\r') l.pop_back();
-        std::string key;
-        size_t q1 = 0, q2 = 0;
-        if (cfgLine(l, &key, &q1, &q2)) {
-            if (key == want) out = l.substr(q1 + 1, q2 - q1 - 1);
-            continue;
-        }
-        const size_t eq = l.find('=');
-        if (eq == std::string::npos) continue;
-        auto trim = [](std::string s) {
-            const size_t a = s.find_first_not_of(" \t");
-            if (a == std::string::npos) return std::string();
-            return s.substr(a, s.find_last_not_of(" \t") - a + 1);
-        };
-        if (trim(l.substr(0, eq)) == want) out = trim(l.substr(eq + 1));
-    }
-    return out;
-}
 std::string trimSlash(std::string s) {
     while (s.size() > 1 && s.back() == '/') s.pop_back();
     return s;
@@ -825,13 +833,8 @@ std::string multitapText(const njson::Value& kv, const std::string& inherited) {
         std::string l = inherited.substr(pos, eol - pos);
         pos = eol + 1;
         while (!l.empty() && l.back() == '\r') l.pop_back();
-        std::string key;
-        size_t q1 = 0, q2 = 0;
-        if (cfgLine(l, &key, &q1, &q2)) {
-            const size_t a = key.find_first_not_of(" \t");
-            key = a == std::string::npos ? "" : key.substr(a);
-            if (adapterKeys.count(key)) continue;   // the adapter value below wins
-        }
+        CfgLine c;
+        if (cfgLine(l, &c) && adapterKeys.count(c.key)) continue;   // the adapter value below wins
         if (!l.empty()) out += l + "\n";
     }
     std::vector<std::pair<std::string, std::string>> rows;
@@ -994,14 +997,14 @@ MultitapRan writeMultitapOnce(const Multitap& m, int* written, std::string* why)
             close(dfd);
         }
     }
-    if (cfgValue(cfgText, "auto_remaps_enable") == "false" ||
-        cfgValue(cfgText, "game_specific_options") == "false") {
+    if (cfgValueOf(cfgText, "auto_remaps_enable") == "false" ||
+        cfgValueOf(cfgText, "game_specific_options") == "false") {
         say("RetroArch's per-game remap/options files are off");
         return MultitapRan::kRemapsOff;
     }
-    std::string cfgDir = cfgValue(cfgText, "rgui_config_directory");
+    std::string cfgDir = cfgValueOf(cfgText, "rgui_config_directory");
     if (cfgDir.empty() || cfgDir == "default") cfgDir = m.defaultCfgDir;
-    std::string remapDir = cfgValue(cfgText, "input_remapping_directory");
+    std::string remapDir = cfgValueOf(cfgText, "input_remapping_directory");
     if (remapDir.empty() || remapDir == "default") remapDir = trimSlash(cfgDir) + "/remaps";
     cfgDir = trimSlash(cfgDir);
     remapDir = trimSlash(remapDir);

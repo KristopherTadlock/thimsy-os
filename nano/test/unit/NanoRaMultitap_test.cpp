@@ -110,7 +110,7 @@ TEST(RaMultitap, GameFileMergesCoreLevelKeys) {
   // file carries those keys too (the adapter wins a clash, once); a user's own game file is untouched.
   Ra ra;
   ra.core("Core");
-  writeFile(ra.opt("Core", "Core"), "user_opt = \"keep\"\nadapter_opt = \"user\"\n# a comment\n");
+  writeFile(ra.opt("Core", "Core"), "user_opt = \"keep\"\nadapter_opt = \"user\"\n adapter_opt = byhand\n# a comment\n");
   writeFile(ra.rmp("Core", "Core"), "input_player1_joypad_index = \"3\"\ninput_libretro_device_p2 = \"1\"\n");
   writeFile(ra.opt("Core", "Mine"), "mine = \"1\"\n");
   const std::string tbl = ra.t / "games.json";
@@ -126,6 +126,7 @@ TEST(RaMultitap, GameFileMergesCoreLevelKeys) {
   EXPECT_EQ("keep", opt["user_opt"]);
   EXPECT_EQ("enabled", opt["adapter_opt"]);   // adapter wins the clash, once
   EXPECT_EQ(1, optCount["adapter_opt"]);
+  EXPECT_EQ(std::string::npos, readFile(ra.opt("Core", "Party")).find("byhand"));   // RetroArch would keep the first
   EXPECT_NE(std::string::npos, readFile(ra.opt("Core", "Party")).find("# a comment"));
   auto rmp = parse(readFile(ra.rmp("Core", "Party")));
   EXPECT_EQ("3", rmp["input_player1_joypad_index"]);

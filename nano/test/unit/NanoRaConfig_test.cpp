@@ -839,3 +839,46 @@ TEST(RaConfig, RuleFilesWithAPlatformsDefaultConfig) {
   EXPECT_EQ(std::vector<std::string>{linuxCfg}, ruleFiles(linuxCfg, linuxCfg, linuxCfg));
   EXPECT_EQ(std::vector<std::string>{linuxCfg}, ruleFiles(linuxCfg, card));   // not Android's default
 }
+
+// A retroarch.cfg edited by hand on a PC: RetroArch takes these lines, so the move sets them where they
+// stand. A setting it did not recognise was added at the end instead, where RetroArch, which keeps the
+// first line of a key, never saw it: the saves were moved and RetroArch went on with the old folder.
+TEST(RaConfig, HandEditedLinesMoveWhereTheyStand) {
+  TempDir t("racfg");
+  const std::string cfg = t / "retroarch.cfg";
+  const PathMap map = raPrefixMap("", kCard);
+  const PathMap keys = {{"savefile_directory", kCard + "/saves"}, {"savestate_directory", kCard + "/states"},
+                        {"system_directory", kCard + "/system"}, {"log_dir", kCard + "/logs"}};
+  const std::string comment = "# savefile_directory = \"/storage/emulated/0/RetroArch/old\"\r\n";
+  const std::string roms = "rgui_browser_directory = /storage/emulated/0/ROMs\r\n";
+  const std::string text = comment + "  savefile_directory = \"\"\r\n"
+                           "savestate_directory = /storage/emulated/0/RetroArch/states\r\n"
+                           "\tsystem_directory=\"/sdcard/RetroArch/system\" # was \"default\"\r\n"
+                           "log_dir =\r\n" + roms;
+  EXPECT_EQ((std::vector<std::string>{"savefile_directory", "savestate_directory", "system_directory", "log_dir"}),
+            raStaleKeys(text, map, &keys));
+  writeFile(cfg, text);
+  ASSERT_EQ(0, raRewriteFileEx(cfg, map, &keys));
+  EXPECT_EQ(comment + "  savefile_directory = \"" + kCard + "/saves\"\r\n"
+            "savestate_directory = \"" + kCard + "/states\"\r\n"
+            "\tsystem_directory = \"" + kCard + "/system\" # was \"default\"\r\n"
+            "log_dir = \"" + kCard + "/logs\"\r\n" + roms,
+            slurp(cfg));
+  EXPECT_TRUE(raStaleKeys(slurp(cfg), map, &keys).empty());
+}
+
+// A shader preset names another one in a line that starts with #; other such lines are comments.
+TEST(RaConfig, PresetReferenceMovesAndCommentsStay) {
+  TempDir t("racfg");
+  const std::string preset = t / "game.slangp";
+  const std::string comment = "# shader0 = \"/storage/emulated/0/RetroArch/shaders/old.slang\"\n";
+  writeFile(preset, "#reference \"/storage/emulated/0/RetroArch/shaders/crt.slangp\"\n" + comment);
+  ASSERT_TRUE(raRewriteFile(preset, raPrefixMap("", kCard), nullptr));
+  EXPECT_EQ("#reference \"" + kCard + "/shaders/crt.slangp\"\n" + comment, slurp(preset));
+}
+
+// The folder Nano reads from a config is the one RetroArch uses.
+TEST(RaConfig, ReadsTheFirstLineOfAKeyQuotedOrNot) {
+  EXPECT_EQ("/first", raConfigDirFor("# rgui_config_directory = \"/comment\"\n rgui_config_directory = /first\r\n"
+                                     "rgui_config_directory = \"/second\"\n", "/default", nullptr));
+}
