@@ -31978,10 +31978,10 @@ index 00000000000..add38969faf
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoRescueCore.cpp b/frameworks/base/cmds/gammaos-nano/NanoRescueCore.cpp
 new file mode 100644
-index 00000000000..2466a876994
+index 00000000000..85720b849c3
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoRescueCore.cpp
-@@ -0,0 +1,406 @@
+@@ -0,0 +1,432 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -32097,18 +32097,28 @@ index 00000000000..2466a876994
 +    se.displayChangeMs = mDisplayChangeMs;
 +
 +    // After a Close: the overlay must come back (draw, or at least run its loop, or be a new process).
++    // One that cannot draw at all runs its loop too: only a new process helps it. Once restarted, only
++    // the new process counts.
 +    if (mRecoverUntilMs != 0) {
-+        const bool back = hb.frameSeq != mRecoverFrame || hb.pid != mRecoverPid ||
-+                          (hb.gpuOpStartNs == 0 && hb.progressSeq != mRecoverProgress);
++        const bool back = hb.pid != mRecoverPid ||
++                          (!mRestartSent &&
++                           (hb.frameSeq != mRecoverFrame ||
++                            (hb.gpuOpStartNs == 0 && hb.state != nanorescue::OverlayState::GpuUnavailable &&
++                             hb.progressSeq != mRecoverProgress)));
 +        if (back) {
 +            mActions.log("nano-rescue: overlay recovered after the close");
 +            mRecoverUntilMs = 0;
-+        } else if (now >= mRecoverUntilMs) {
++        } else if (now >= mRecoverUntilMs && !mRestartSent) {
 +            mActions.log("nano-rescue: overlay still stuck 5 s after the close: restarting it");
-+            mActions.setDropInput(false);
++            if (!mShown) mActions.setDropInput(false);
 +            mActions.restartOverlay();
++            mRestartSent = true;
++            mRecoverUntilMs = now + kRestartMs;
++        } else if (now >= mRecoverUntilMs) {
++            mActions.log("nano-rescue: the restarted overlay did not come up");
 +            mRecoverUntilMs = 0;
 +        }
++        if (mRecoverUntilMs == 0) mLetComeBack = false;
 +    }
 +
 +    if (mShown) {
@@ -32138,12 +32148,15 @@ index 00000000000..2466a876994
 +    // Summon edges.
 +    Verdict v = Verdict::None;
 +    if (in.showOverlay && !mLastShow) {
++        if (in.qsSummon != 0) mLetComeBack = false;   // the user asks for a menu: judged as ever
 +        v = mDetector.onSummon(now, in.qsSummon, hb, se);
 +    } else if (!in.showOverlay && mLastShow) {
 +        mDetector.onSummonCleared();
 +    }
 +    mLastShow = in.showOverlay;
-+    if (v == Verdict::None) v = mDetector.tick(now, hb, se);
++    // Not while the overlay is given its time after a Close: show_overlay is still up and the GPU call
++    // the game blocked is still old, so the menu just closed would open again at once.
++    if (v == Verdict::None && !mLetComeBack) v = mDetector.tick(now, hb, se);
 +    if (v != Verdict::None) open(v, in);
 +}
 +
@@ -32314,9 +32327,22 @@ index 00000000000..2466a876994
 +    mRecoverProgress = hb.progressSeq;
 +    mRecoverPid = hb.pid;
 +    mRecoverUntilMs = mClock.nowMs() + kRecoverMs;
-+    // The framework raises Nano's home when the app dies (RootWindowContainer): leave show_overlay to it.
++    mRestartSent = false;
++    mLetComeBack = true;
 +    mShown = false;
 +    mSurface.show(false);
++    // The framework raises Nano's home when the app dies (RootWindowContainer): leave show_overlay to it.
++    // A system_server that did not answer raises nothing, so with the overlay down (the menu came from
++    // the function button's hold) the home is raised here, or the screen would stay black.
++    const Inputs in = mEnv.read();
++    if (r != CallResult::Ok && in.overlayHome && !in.focus.coldBootHome && !in.showOverlay) {
++        mActions.log("nano-rescue: system_server is stuck: raising Nano's home");
++        mActions.raiseHome();
++    } else {
++        // This menu answered the summon. Left set with the CPU Quick Menu setting on, the overlay would
++        // take the home's raise for a Quick Menu summon and leave it to this menu (overlayShow).
++        mActions.clearSummon(false);
++    }
 +    mActions.setRescueActive(false);
 +    mDetector.release();
 +    mPostedMs = 0;
@@ -32390,10 +32416,10 @@ index 00000000000..2466a876994
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoRescueCore.h b/frameworks/base/cmds/gammaos-nano/NanoRescueCore.h
 new file mode 100644
-index 00000000000..ea7e36d6218
+index 00000000000..2951663deba
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoRescueCore.h
-@@ -0,0 +1,227 @@
+@@ -0,0 +1,231 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -32438,6 +32464,8 @@ index 00000000000..ea7e36d6218
 +
 +// After a Close, the overlay must come back within this long, or it is restarted.
 +constexpr int64_t kRecoverMs = 5000;
++// And a restarted one this long to be up, before a menu is opened over it again.
++constexpr int64_t kRestartMs = 10000;
 +// After the menu's first frame is posted, it must be presented within this long, or the menu runs
 +// blind (SurfaceFlinger is stuck too): input still works, with the same fixed layout.
 +constexpr int64_t kPresentMs = 1000;
@@ -32607,6 +32635,8 @@ index 00000000000..ea7e36d6218
 +    int64_t mRecoverUntilMs = 0;
 +    uint64_t mRecoverFrame = 0, mRecoverProgress = 0;
 +    uint32_t mRecoverPid = 0;
++    bool mRestartSent = false;   // the overlay was restarted, its new process is waited for
++    bool mLetComeBack = false;   // a Close sent, the overlay not judged until it is back or the user summons
 +    // Display changes (NanoGpuStall.h): the newest mark, the surface's count seen, the screen's state.
 +    int64_t mDisplayChangeMs = 0;
 +    uint64_t mDisplayChangesSeen = 0;
