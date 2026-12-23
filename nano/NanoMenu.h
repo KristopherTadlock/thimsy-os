@@ -7117,13 +7117,13 @@ private:
     int mSettingsTreeSelected;
     int mSettingsTreeScrollTop;
     int mSettingsEditNodeIdx;
+    std::unordered_map<int, std::string> mSettingsUnlisted;   // a list row's value that is none of its choices
     nanoconfirm::Confirm mSettingsConfirm;   // an action that erases (Factory Reset) asks first, on No
     mutable std::mutex mSettingsValueMutex;
     // The rows saved from the tree, each with its place in the order of saves (under that mutex).
     std::unordered_map<int, unsigned> mSettingsValueWritten;
     unsigned mSettingsValueWrites = 0;
     std::unordered_map<int, std::string> mSettingsValueCache;
-    std::unordered_map<int, std::string> mSettingsUnlisted;   // a list row's value that is none of its choices
     size_t mSettingsBuiltNodes = 0;   // the builder's nodes; External Controllers' rows follow them
     int mSettingsExtPadsListSel = 0;  // the cursor in External Controllers when Player Number opened
 

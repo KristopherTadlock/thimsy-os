@@ -1437,8 +1437,8 @@ void NanoMenu::handleSettingsTreeDown() {
 }
 
 void NanoMenu::handleSettingsTreeLeft() {
-    if (mSettingsConfirm.isOpen()) { settingsConfirmKey(nanoconfirm::Key::Left); return; }
     if (mSettingsTreeVisible.empty()) return;
+    if (mSettingsConfirm.isOpen()) { settingsConfirmKey(nanoconfirm::Key::Left); return; }
     if (mSettingsTreeSelected < 0 ||
         mSettingsTreeSelected >= (int)mSettingsTreeVisible.size()) return;
     int nodeIdx = mSettingsTreeVisible[mSettingsTreeSelected];
@@ -1450,8 +1450,8 @@ void NanoMenu::handleSettingsTreeLeft() {
 }
 
 void NanoMenu::handleSettingsTreeRight() {
-    if (mSettingsConfirm.isOpen()) { settingsConfirmKey(nanoconfirm::Key::Right); return; }
     if (mSettingsTreeVisible.empty()) return;
+    if (mSettingsConfirm.isOpen()) { settingsConfirmKey(nanoconfirm::Key::Right); return; }
     if (mSettingsTreeSelected < 0 ||
         mSettingsTreeSelected >= (int)mSettingsTreeVisible.size()) return;
     int nodeIdx = mSettingsTreeVisible[mSettingsTreeSelected];
