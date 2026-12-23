@@ -230,10 +230,11 @@ struct ShareStep {
 //   - the network going away unmounts every share and reports Unreachable for each enabled slot;
 //   - a sleep unmounts every share (the error stays as it was); the wake tries them again;
 //   - a mount whose config changed while it was up (other than enabled) stays as it is, as on
-//     Android, where the daemon reads the keys when it starts. A rename (the folder is the name)
-//     and a Read Only change (a flag of the mount) are the exceptions: down, and up again after
-//     kSettleMs. Nano switches a share off for a rename and off and on for Read Only, but the
-//     session can read the off and on as one unchanged "enabled";
+//     Android, where the daemon reads the keys when it starts. A rename (the folder is the name), a
+//     Read Only change (a flag of the mount) and, for WebDAV and FTP, a change of TLS or Allow
+//     Self-Signed are the exceptions: down, and up again after kSettleMs. Nano switches a share off
+//     for a rename and off and on for the others, but the session can read the off and on as one
+//     unchanged "enabled";
 //   - a slot switched off, removed or renamed has its error cleared;
 //   - a WebDAV or FTP mount whose client ended (lost) is taken down and tried again after
 //     retryDelay, with the client's reason as the error.
@@ -301,7 +302,8 @@ class Planner {
     const Slot& slot(int n) const { return slots_[n - 1]; }
     bool wanted(const Slot& s) const;
     // Whether a share mounted at mountedAt with config mounted must be mounted again for now: a new
-    // name (a new folder) or a new Read Only (a flag of the mount).
+    // name (a new folder), a new Read Only (a flag of the mount), or a WebDAV or FTP share's new TLS
+    // or Allow Self-Signed (its client reads them when it starts).
     static bool remountNeeded(const Config& mounted, const std::string& mountedAt, const Config& now);
     void unmountSlot(Slot& s);
 

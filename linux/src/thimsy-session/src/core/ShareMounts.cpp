@@ -615,7 +615,9 @@ bool Planner::nameTaken(int n) const {
 }
 
 bool Planner::remountNeeded(const Config& mounted, const std::string& mountedAt, const Config& now) {
-    return mountPoint(now.name) != mountedAt || now.readOnly != mounted.readOnly;
+    if (mountPoint(now.name) != mountedAt || now.readOnly != mounted.readOnly) return true;
+    // Read by thimsy-sharefs when it starts; the kernel's clients take neither.
+    return usesFuseClient(now.kind) && (now.useTls != mounted.useTls || now.allowSelfSigned != mounted.allowSelfSigned);
 }
 
 void Planner::update(const Config& c, Ms now) {
@@ -638,10 +640,10 @@ void Planner::update(const Config& c, Ms now) {
     s.problem = !configProblem(c, fuseClient_).empty();
     if (s.mounted) {
         // An edit of a share that is up waits for its next mount, as Android's daemon reads the
-        // keys when it starts. A new name is a new folder, and Read Only is a flag of the mount
-        // itself: down, and up again after the keys settle. Nano restarts a mounted share for a
-        // Read Only change by writing enabled 0 then 1, which the session can read as one
-        // unchanged value (CU-SHARES-7).
+        // keys when it starts. A new name is a new folder; Read Only is a flag of the mount itself,
+        // and HTTPS, FTPS and Allow Self-Signed are how its client connects: down, and up again after
+        // the keys settle. Nano restarts a mounted share for these switches by writing enabled 0 then
+        // 1, which the session can read as one unchanged value (CU-SHARES-7).
         if (!remountNeeded(s.mountedConfig, s.mountedAt, c)) return;
         unmountSlot(s);
     }

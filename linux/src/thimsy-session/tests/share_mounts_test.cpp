@@ -919,6 +919,42 @@ TEST(SharePlanner, AReadOnlyChangeMountsAgain) {
     EXPECT_TRUE(steps[0].config.readOnly);
 }
 
+// Nano restarts a connected share for these switches too. Missed, "Use HTTPS" would read On while the
+// password still goes out in the clear, and a certificate no longer trusted would go on being accepted.
+TEST(SharePlanner, AnEncryptionChangeOfAWebdavShareMountsAgain) {
+    const std::vector<std::function<void(Config&)>> edits = {
+        [](Config& c) { c.useTls = false; },
+        [](Config& c) { c.allowSelfSigned = false; },
+    };
+    for (size_t i = 0; i < edits.size(); i++) {
+        Planner p;
+        p.setFuseClient(true);
+        p.update(webdav(), 0);
+        ASSERT_EQ(p.due(kSettleMs).size(), 1u) << i;
+        p.mountDone(3, true, Error::None, kSettleMs);
+        Config c = webdav();
+        edits[i](c);
+        p.update(c, 2000);
+        std::vector<ShareStep> steps = p.due(2000);
+        ASSERT_EQ(steps.size(), 1u) << i;
+        EXPECT_TRUE(steps[0].what == ShareStep::Do::Unmount) << i;
+        steps = p.due(2000 + kSettleMs);
+        ASSERT_EQ(steps.size(), 1u) << i;
+        EXPECT_TRUE(steps[0].what == ShareStep::Do::Mount) << i;
+        EXPECT_EQ(steps[0].config.signature(), c.signature()) << i;
+    }
+    // The kernel's SMB client takes neither: a connected share is left alone.
+    Planner p;
+    p.update(smb(), 0);
+    ASSERT_EQ(p.due(kSettleMs).size(), 1u);
+    p.mountDone(1, true, Error::None, kSettleMs);
+    Config c = smb();
+    c.useTls = true;
+    p.update(c, 2000);
+    EXPECT_TRUE(p.mounted(1));
+    EXPECT_TRUE(p.due(100000).empty());
+}
+
 TEST(SharePlanner, AMountedShareEditedIntoAProblemIsNotTriedAfterAWake) {
     Planner p;
     p.update(smb(), 0);
