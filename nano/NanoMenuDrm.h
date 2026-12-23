@@ -372,7 +372,8 @@ inline void drmFrameEnd(EGLDisplay dpy, EGLSurface surf) {
         // in libretro QR. glFinish here mirrors what drmFlipRingSlot
         // already does for the legacy blit path (!fenceUsed &&
         // !primeActive), just moved to the right place for PRIME.
-        drmResolveTurnedTargets(sRingRenderIdx);
+        // Slot 0 is the one drmFlipAll shows, wherever the ring stands (the blank before sleep).
+        drmResolveTurnedTargets(0);
         glFinish();
         drmFlipAll();
     } else if (sDrmActive) {

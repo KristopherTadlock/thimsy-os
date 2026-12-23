@@ -111,6 +111,7 @@ NanoSvg_test	-	-
 NanoOrientToken_test	NanoJson.cpp	-
 OverlayLayer_test	-	-
 NanoPadTransform_test	NanoJson.cpp	-
+NanoPhotoRules_test	NanoJson.cpp	-
 menu_rows_caps_test	-	-
 NanoSetupTzLookup_test	-	-
 NanoAppLaunch_test	NanoLaunch.cpp platform/firmware/StorageNames.cpp	-

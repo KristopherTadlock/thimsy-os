@@ -29,6 +29,9 @@
 
 #include "NanoMenu.h"
 #include "NanoAtomicFile.h"
+#include "NanoImageCap.h"
+#include "NanoManual.h"    // naturalLess
+#include "NanoPhotoRules.h"
 #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
 #include "NanoMenuPS3.h"
 #include "NanoMenuDrm.h"   // sDrmGlRotation / sDrmRotationDeg for the wallpaper crop scissor
@@ -87,6 +90,8 @@ static bool isPhotoExt(const std::string& nameLower) {
     return false;
 }
 
+static bool onShare(const std::string& path) { return path.rfind("/mnt/shares/", 0) == 0; }   // a network share
+
 static std::string photoBaseName(const std::string& path) {
     size_t s = path.rfind('/');
     return s == std::string::npos ? path : path.substr(s + 1);
@@ -121,39 +126,81 @@ bool NanoMenu::photoProbeDims(const std::string& path, int* w, int* h, int64_t* 
 }
 
 // ---- CPU image decode (no GL) + GL upload + disk thumbnail cache --------------
-// photoDecodeRGBACpu: decode `path` to tightly-packed RGBA, longest side <= maxDim
-// (0 = native). NO GL calls, so it is safe on the scan / async decode worker.
+// The decoder's picture as tightly-packed RGBA at tw x th, or with `side` its centre square of that
+// side. A decoder that cannot scale a picture (an animated GIF or WebP) gives it at its own size,
+// which is then scaled here. NO GL calls, so it is safe on the scan / async decode worker.
+static bool decodeAtSize(AImageDecoder* dec, int sw, int sh, int64_t tw64, int64_t th64, int side,
+                         std::vector<uint8_t>* out) {
+    if (!nanoimage::sizeOk(tw64, th64)) return false;
+    const int tw = (int)tw64, th = (int)th64;
+    if (side > tw || side > th) return false;
+    AImageDecoder_setAndroidBitmapFormat(dec, ANDROID_BITMAP_FORMAT_RGBA_8888);
+    AImageDecoder_setUnpremultipliedRequired(dec, true);   // photos are opaque
+    int dw = tw, dh = th;
+    bool cropped = false;
+    if ((tw != sw || th != sh) && AImageDecoder_setTargetSize(dec, tw, th) != ANDROID_IMAGE_DECODER_SUCCESS) {
+        if (!nanoimage::sizeOk(sw, sh)) return false;
+        dw = sw; dh = sh;
+    } else if (side > 0) {
+        ARect crop; crop.left = (tw - side) / 2; crop.top = (th - side) / 2;
+        crop.right = crop.left + side; crop.bottom = crop.top + side;
+        if (AImageDecoder_setCrop(dec, crop) != ANDROID_IMAGE_DECODER_SUCCESS) return false;
+        dw = dh = side;
+        cropped = true;
+    }
+    const size_t stride = AImageDecoder_getMinimumStride(dec), row = (size_t)dw * 4;
+    if (stride < row) return false;
+    std::vector<uint8_t> buf(stride * (size_t)dh);
+    if (AImageDecoder_decodeImage(dec, buf.data(), stride, buf.size()) != ANDROID_IMAGE_DECODER_SUCCESS) return false;
+    if (stride != row) {
+        for (int y = 1; y < dh; y++) memmove(&buf[(size_t)y * row], &buf[(size_t)y * stride], row);
+        buf.resize(row * (size_t)dh);
+    }
+    if (!cropped && (dw != tw || dh != th)) {
+        std::vector<uint8_t> scaled;
+        nanophoto::resizeRgba(buf.data(), dw, dh, tw, th, &scaled);
+        buf.swap(scaled);
+    }
+    if (side > 0 && !cropped) {
+        out->resize((size_t)side * side * 4);
+        const size_t from = ((size_t)((th - side) / 2) * tw + (tw - side) / 2) * 4;
+        for (int y = 0; y < side; y++)
+            memcpy(&(*out)[(size_t)y * side * 4], &buf[from + (size_t)y * tw * 4], (size_t)side * 4);
+    } else {
+        out->swap(buf);
+    }
+    return true;
+}
+
+// The whole picture, its longest side <= maxDim (0 = native).
+static bool decodeWithin(AImageDecoder* dec, int maxDim, int* outW, int* outH, std::vector<uint8_t>* out) {
+    const AImageDecoderHeaderInfo* hi = AImageDecoder_getHeaderInfo(dec);
+    int sw = AImageDecoderHeaderInfo_getWidth(hi), sh = AImageDecoderHeaderInfo_getHeight(hi);
+    if (sw <= 0 || sh <= 0) return false;
+    int tw = sw, th = sh, longSide = sw > sh ? sw : sh;
+    if (maxDim > 0 && longSide > maxDim) {
+        float s = (float)maxDim / (float)longSide;
+        tw = (int)(sw * s + 0.5f); th = (int)(sh * s + 0.5f);
+        if (tw < 1) tw = 1; if (th < 1) th = 1;
+    }
+    if (!decodeAtSize(dec, sw, sh, tw, th, 0, out)) return false;
+    *outW = tw; *outH = th;
+    return true;
+}
+
 static bool photoDecodeRGBACpu(const std::string& path, int maxDim,
                                int* outW, int* outH, std::vector<uint8_t>& out) {
     int fd = open(path.c_str(), O_RDONLY);
     if (fd < 0) return false;
     AImageDecoder* dec = nullptr;
     if (AImageDecoder_createFromFd(fd, &dec) != ANDROID_IMAGE_DECODER_SUCCESS || !dec) { close(fd); return false; }
-    const AImageDecoderHeaderInfo* hi = AImageDecoder_getHeaderInfo(dec);
-    int sw = AImageDecoderHeaderInfo_getWidth(hi), sh = AImageDecoderHeaderInfo_getHeight(hi);
-    if (sw <= 0 || sh <= 0) { AImageDecoder_delete(dec); close(fd); return false; }
-    AImageDecoder_setAndroidBitmapFormat(dec, ANDROID_BITMAP_FORMAT_RGBA_8888);
-    AImageDecoder_setUnpremultipliedRequired(dec, true);   // photos are opaque
-    int tw = sw, th = sh, longSide = sw > sh ? sw : sh;
-    if (maxDim > 0 && longSide > maxDim) {
-        float s = (float)maxDim / (float)longSide;
-        tw = (int)(sw * s + 0.5f); th = (int)(sh * s + 0.5f);
-        if (tw < 1) tw = 1; if (th < 1) th = 1;
-        AImageDecoder_setTargetSize(dec, tw, th);
-    }
-    size_t stride = AImageDecoder_getMinimumStride(dec);
-    std::vector<uint8_t> buf(stride * (size_t)th);
-    int r = AImageDecoder_decodeImage(dec, buf.data(), stride, buf.size());
+    const bool ok = decodeWithin(dec, maxDim, outW, outH, &out);
     AImageDecoder_delete(dec); close(fd);
-    if (r != ANDROID_IMAGE_DECODER_SUCCESS) return false;
-    out.resize((size_t)tw * th * 4);
-    if (stride == (size_t)tw * 4) memcpy(out.data(), buf.data(), out.size());
-    else for (int y = 0; y < th; y++) memcpy(&out[(size_t)y * tw * 4], &buf[(size_t)y * stride], (size_t)tw * 4);
-    *outW = tw; *outH = th;
-    return true;
+    return ok;
 }
 
-// CPU centre-square crop decode (no GL), S x S RGBA, for the group-folder cover.
+// CPU centre-square crop decode (no GL), S x S RGBA, for the group-folder cover. A picture so narrow
+// that covering the square takes more than NanoImageCap.h allows has none.
 static bool photoDecodeCropRGBACpu(const std::string& path, int S, std::vector<uint8_t>& out) {
     int fd = open(path.c_str(), O_RDONLY);
     if (fd < 0) return false;
@@ -162,25 +209,10 @@ static bool photoDecodeCropRGBACpu(const std::string& path, int S, std::vector<u
     const AImageDecoderHeaderInfo* hi = AImageDecoder_getHeaderInfo(dec);
     int sw = AImageDecoderHeaderInfo_getWidth(hi), sh = AImageDecoderHeaderInfo_getHeight(hi);
     bool ok = false;
-    if (sw > 0 && sh > 0) {
-        int tw, th;
-        if (sw >= sh) { th = S; tw = (int)((float)S * sw / sh + 0.5f); }
-        else          { tw = S; th = (int)((float)S * sh / sw + 0.5f); }
-        if (tw < S) tw = S; if (th < S) th = S;
-        AImageDecoder_setAndroidBitmapFormat(dec, ANDROID_BITMAP_FORMAT_RGBA_8888);
-        AImageDecoder_setUnpremultipliedRequired(dec, true);
-        AImageDecoder_setTargetSize(dec, tw, th);
-        ARect crop; crop.left = (tw - S) / 2; crop.top = (th - S) / 2;
-        crop.right = crop.left + S; crop.bottom = crop.top + S;
-        AImageDecoder_setCrop(dec, crop);
-        size_t stride = AImageDecoder_getMinimumStride(dec);
-        std::vector<uint8_t> buf(stride * (size_t)S);
-        if (AImageDecoder_decodeImage(dec, buf.data(), stride, buf.size()) == ANDROID_IMAGE_DECODER_SUCCESS) {
-            out.resize((size_t)S * S * 4);
-            if (stride == (size_t)S * 4) memcpy(out.data(), buf.data(), out.size());
-            else for (int y = 0; y < S; y++) memcpy(&out[(size_t)y * S * 4], &buf[(size_t)y * stride], (size_t)S * 4);
-            ok = true;
-        }
+    if (S > 0 && sw > 0 && sh > 0) {
+        int64_t tw, th;
+        nanophoto::coverSize(sw, sh, S, &tw, &th);
+        ok = decodeAtSize(dec, sw, sh, tw, th, S, &out);
     }
     AImageDecoder_delete(dec); close(fd);
     return ok;
@@ -205,54 +237,61 @@ static GLuint uploadRGBATex(const uint8_t* px, int w, int h) {
 // zero decode on load. (issue: album loading slow)
 static const char* kThumbCacheDir = "/data/system/nano_thumb_cache";
 static const int   kThumbCacheVer = 1;
-static bool sThumbCacheDirReady = false;
+static std::atomic<bool> sThumbCacheDirReady{false};
 static void ensureThumbCacheDir() {
     if (sThumbCacheDirReady) return;
-    mkdir(kThumbCacheDir, 0755);
+    if (mkdir(kThumbCacheDir, 0755) != 0 && errno != EEXIST) return;   // tried again for the next one
     chmod(kThumbCacheDir, 0755);
     sThumbCacheDirReady = true;
 }
+// The whole of n bytes: one read may give less (a file on a share).
+static bool readFull(int fd, void* to, size_t n) {
+    for (size_t off = 0; off < n;) {
+        const ssize_t got = read(fd, (char*)to + off, n - off);
+        if (got > 0) off += (size_t)got;
+        else if (got == 0 || errno != EINTR) return false;
+    }
+    return true;
+}
 static std::string photoCacheFile(const std::string& file, int64_t mtime, int64_t sz, char kind) {
-    char meta[1200];
-    snprintf(meta, sizeof(meta), "%c%d|%s|%lld|%lld", kind, kThumbCacheVer,
-             file.c_str(), (long long)mtime, (long long)sz);
+    const std::string meta = std::string(1, kind) + std::to_string(kThumbCacheVer) + "|" + file + "|" +
+                             std::to_string(mtime) + "|" + std::to_string(sz);
     uint64_t h = 1469598103934665603ULL;             // FNV-1a 64
-    for (const char* p = meta; *p; ++p) { h ^= (uint8_t)*p; h *= 1099511628211ULL; }
+    for (char c : meta) { h ^= (uint8_t)c; h *= 1099511628211ULL; }
     char nm[96]; snprintf(nm, sizeof(nm), "%s/%016llx.ntc", kThumbCacheDir, (unsigned long long)h);
     return nm;
 }
 static bool photoCacheWrite565(const std::string& file, const uint8_t* rgba, int w, int h) {
     if (!rgba || w <= 0 || h <= 0 || w > 4096 || h > 4096) return false;
     ensureThumbCacheDir();
-    std::vector<uint8_t> blob(8 + (size_t)w * h * 2);
+    std::string blob(8 + (size_t)w * h * 2, '\0');
     blob[0]='N'; blob[1]='T'; blob[2]='C'; blob[3]='5';
-    blob[4]=(uint8_t)(w & 0xff); blob[5]=(uint8_t)((w>>8)&0xff);
-    blob[6]=(uint8_t)(h & 0xff); blob[7]=(uint8_t)((h>>8)&0xff);
+    blob[4]=(char)(w & 0xff); blob[5]=(char)((w>>8)&0xff);
+    blob[6]=(char)(h & 0xff); blob[7]=(char)((h>>8)&0xff);
     uint16_t* dst = reinterpret_cast<uint16_t*>(&blob[8]);
     for (int i = 0; i < w * h; i++) {
         uint8_t r = rgba[(size_t)i*4], g = rgba[(size_t)i*4+1], b = rgba[(size_t)i*4+2];
         dst[i] = (uint16_t)(((r & 0xf8) << 8) | ((g & 0xfc) << 3) | (b >> 3));
     }
-    std::string tmp = file + ".tmp";
-    int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
-    if (fd < 0) return false;
-    bool ok = write(fd, blob.data(), blob.size()) == (ssize_t)blob.size();
-    close(fd);
-    if (!ok) { unlink(tmp.c_str()); return false; }
-    if (rename(tmp.c_str(), file.c_str()) != 0) { unlink(tmp.c_str()); return false; }
-    return true;
+    // Written under a name of its own: the scan, the decode worker and the other Nano may make the same one.
+    return atomicfile::writeFile(file, blob, 0644, atomicfile::Sync::None);
 }
-static GLuint photoCacheRead565(const std::string& file, float* outAR) {
+// 0 when there is none. A damaged one (a power cut while it was written) is deleted, to be made again.
+static GLuint photoCacheRead565(const std::string& file) {
     int fd = open(file.c_str(), O_RDONLY);
     if (fd < 0) return 0;
     uint8_t hdr[8];
-    if (read(fd, hdr, 8) != 8 || hdr[0]!='N'||hdr[1]!='T'||hdr[2]!='C'||hdr[3]!='5') { close(fd); return 0; }
-    int w = hdr[4] | (hdr[5]<<8), h = hdr[6] | (hdr[7]<<8);
-    if (w <= 0 || h <= 0 || w > 4096 || h > 4096) { close(fd); return 0; }
-    std::vector<uint8_t> px((size_t)w * h * 2);
-    bool ok = read(fd, px.data(), px.size()) == (ssize_t)px.size();
+    int w = 0, h = 0;
+    bool ok = readFull(fd, hdr, 8) && hdr[0]=='N' && hdr[1]=='T' && hdr[2]=='C' && hdr[3]=='5';
+    if (ok) { w = hdr[4] | (hdr[5]<<8); h = hdr[6] | (hdr[7]<<8); }
+    ok = ok && w > 0 && h > 0 && w <= 4096 && h <= 4096;
+    std::vector<uint8_t> px;
+    if (ok) {
+        px.resize((size_t)w * h * 2);
+        ok = readFull(fd, px.data(), px.size());
+    }
     close(fd);
-    if (!ok) return 0;
+    if (!ok) { unlink(file.c_str()); return 0; }
     utimensat(AT_FDCWD, file.c_str(), nullptr, 0);   // LRU touch (read = recently used)
     GLuint tex = 0; glGenTextures(1, &tex); glBindTexture(GL_TEXTURE_2D, tex);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 2);
@@ -262,7 +301,6 @@ static GLuint photoCacheRead565(const std::string& file, float* outAR) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-    if (outAR) *outAR = (h > 0) ? (float)w / (float)h : 1.0f;
     return tex;
 }
 // --- Video custom icon cache (Change Icon). Reuses the photo thumb-cache dir + RGB565 blob
@@ -274,7 +312,7 @@ bool NanoMenu::videoIconWrite(const std::string& videoPath, const uint8_t* rgba,
 }
 GLuint NanoMenu::videoIconRead(const std::string& videoPath) {
     if (videoPath.empty()) return 0;
-    return photoCacheRead565(photoCacheFile(videoPath, 0, 0, 'v'), nullptr);
+    return photoCacheRead565(photoCacheFile(videoPath, 0, 0, 'v'));
 }
 // True if this video already has a 'v' poster blob on disk. Defined here (with the rest of the video-icon
 // helpers) so it can reach the file-static photoCacheFile; the auto-thumbnail machine calls it to decide
@@ -310,50 +348,7 @@ GLuint NanoMenu::photoDecodeTex(const std::string& path, int maxDim, int* outW, 
     return tex;
 }
 
-// Decode an in-memory image (any AImageDecoder format) to a GL texture, longest
-// side capped at maxDim. Shared by embedded-art extraction.
-static GLuint decodeBufferTex(const uint8_t* data, size_t len, int maxDim) {
-    AImageDecoder* dec = nullptr;
-    if (AImageDecoder_createFromBuffer(data, len, &dec) != ANDROID_IMAGE_DECODER_SUCCESS || !dec) return 0;
-    const AImageDecoderHeaderInfo* hi = AImageDecoder_getHeaderInfo(dec);
-    int sw = AImageDecoderHeaderInfo_getWidth(hi), sh = AImageDecoderHeaderInfo_getHeight(hi);
-    GLuint tex = 0;
-    if (sw > 0 && sh > 0) {
-        AImageDecoder_setAndroidBitmapFormat(dec, ANDROID_BITMAP_FORMAT_RGBA_8888);
-        AImageDecoder_setUnpremultipliedRequired(dec, true);
-        int tw = sw, th = sh, longSide = sw > sh ? sw : sh;
-        if (maxDim > 0 && longSide > maxDim) {
-            float s = (float)maxDim / (float)longSide;
-            tw = (int)(sw * s + 0.5f); th = (int)(sh * s + 0.5f);
-            if (tw < 1) tw = 1; if (th < 1) th = 1;
-            AImageDecoder_setTargetSize(dec, tw, th);
-        }
-        size_t stride = AImageDecoder_getMinimumStride(dec);
-        std::vector<uint8_t> buf(stride * (size_t)th);
-        if (AImageDecoder_decodeImage(dec, buf.data(), stride, buf.size()) == ANDROID_IMAGE_DECODER_SUCCESS) {
-            const uint8_t* px = buf.data();
-            std::vector<uint8_t> packed;
-            if (stride != (size_t)tw * 4) {
-                packed.resize((size_t)tw * th * 4);
-                for (int y = 0; y < th; y++) memcpy(&packed[(size_t)y * tw * 4], &buf[(size_t)y * stride], (size_t)tw * 4);
-                px = packed.data();
-            }
-            glGenTextures(1, &tex); glBindTexture(GL_TEXTURE_2D, tex);
-            glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, tw, th, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        }
-    }
-    AImageDecoder_delete(dec);
-    return tex;
-}
-
-// Decode an in-memory image to RGBA pixels rather than to a texture.
-//
-// Same work as decodeBufferTex minus the GL calls, because the album-art worker runs off the
+// Decode an in-memory image to RGBA pixels rather than to a texture: the album-art worker runs off the
 // render thread and a GL context belongs to exactly one thread. The worker produces pixels; the
 // render thread uploads them (mpDrainAlbumArt).
 static bool decodeBufferRGBA(const uint8_t* data, size_t len, int maxDim,
@@ -361,53 +356,29 @@ static bool decodeBufferRGBA(const uint8_t* data, size_t len, int maxDim,
     AImageDecoder* dec = nullptr;
     if (AImageDecoder_createFromBuffer(data, len, &dec) != ANDROID_IMAGE_DECODER_SUCCESS || !dec)
         return false;
-    const AImageDecoderHeaderInfo* hi = AImageDecoder_getHeaderInfo(dec);
-    int sw = AImageDecoderHeaderInfo_getWidth(hi), sh = AImageDecoderHeaderInfo_getHeight(hi);
-    bool ok = false;
-    if (sw > 0 && sh > 0) {
-        AImageDecoder_setAndroidBitmapFormat(dec, ANDROID_BITMAP_FORMAT_RGBA_8888);
-        AImageDecoder_setUnpremultipliedRequired(dec, true);
-        int tw = sw, th = sh, longSide = sw > sh ? sw : sh;
-        if (maxDim > 0 && longSide > maxDim) {
-            float s = (float)maxDim / (float)longSide;
-            tw = (int)(sw * s + 0.5f); th = (int)(sh * s + 0.5f);
-            if (tw < 1) tw = 1; if (th < 1) th = 1;
-            AImageDecoder_setTargetSize(dec, tw, th);
-        }
-        size_t stride = AImageDecoder_getMinimumStride(dec);
-        std::vector<uint8_t> buf(stride * (size_t)th);
-        if (AImageDecoder_decodeImage(dec, buf.data(), stride, buf.size())
-                == ANDROID_IMAGE_DECODER_SUCCESS) {
-            out->resize((size_t)tw * th * 4);
-            for (int y = 0; y < th; y++)
-                memcpy(&(*out)[(size_t)y * tw * 4], &buf[(size_t)y * stride], (size_t)tw * 4);
-            *outW = tw; *outH = th;
-            ok = true;
-        }
-    }
+    const bool ok = decodeWithin(dec, maxDim, outW, outH, out);
     AImageDecoder_delete(dec);
     return ok;
 }
 
-// The ID3v2 APIC cover as pixels. Same parse as musicEmbeddedArt below; kept separate so the
-// worker can call it without a GL context.
+// The ID3v2 APIC cover embedded in an MP3 as pixels (so music folders show the album art even when
+// there is no cover file beside the tracks).
 bool NanoMenu::musicEmbeddedArtPixels(const std::string& path, int maxDim,
                                       int* outW, int* outH, std::vector<uint8_t>* out) {
     int fd = open(path.c_str(), O_RDONLY);
     if (fd < 0) return false;
     unsigned char hdr[10];
-    if (read(fd, hdr, 10) != 10 || hdr[0] != 'I' || hdr[1] != 'D' || hdr[2] != '3') {
+    if (!readFull(fd, hdr, 10) || hdr[0] != 'I' || hdr[1] != 'D' || hdr[2] != '3') {
         close(fd); return false;
     }
     int ver = hdr[3];
     int tagSize = (hdr[6] << 21) | (hdr[7] << 14) | (hdr[8] << 7) | hdr[9];
-    // A tag is pulled over the network on a share, so cap it far tighter than the 30MB the
-    // texture path allowed: a cover worth showing at 256px is never megabytes.
+    // A tag is pulled over the network on a share, and a cover worth showing at 256px is never megabytes.
     if (tagSize <= 10 || tagSize > 4 * 1024 * 1024) { close(fd); return false; }
     std::vector<unsigned char> tag(tagSize);
-    ssize_t got = read(fd, tag.data(), tagSize);
+    const bool got = readFull(fd, tag.data(), tag.size());
     close(fd);
-    if (got != (ssize_t)tagSize) return false;
+    if (!got) return false;
     size_t i = 0;
     while (i + 10 <= (size_t)tagSize) {
         const unsigned char* f = &tag[i];
@@ -433,46 +404,6 @@ bool NanoMenu::musicEmbeddedArtPixels(const std::string& path, int maxDim,
     return false;
 }
 
-// Extract the embedded ID3v2 APIC cover from an MP3 (so music folders show the
-// album art even when there is no cover file beside the tracks).
-GLuint NanoMenu::musicEmbeddedArt(const std::string& path, int maxDim) {
-    int fd = open(path.c_str(), O_RDONLY);
-    if (fd < 0) return 0;
-    unsigned char hdr[10];
-    if (read(fd, hdr, 10) != 10 || hdr[0] != 'I' || hdr[1] != 'D' || hdr[2] != '3') { close(fd); return 0; }
-    int ver = hdr[3];   // 3 = v2.3, 4 = v2.4
-    int tagSize = (hdr[6] << 21) | (hdr[7] << 14) | (hdr[8] << 7) | hdr[9];   // synchsafe
-    if (tagSize <= 10 || tagSize > 30 * 1024 * 1024) { close(fd); return 0; }
-    std::vector<unsigned char> tag(tagSize);
-    ssize_t got = read(fd, tag.data(), tagSize);
-    close(fd);
-    if (got != (ssize_t)tagSize) return 0;
-    GLuint tex = 0;
-    size_t i = 0;
-    while (i + 10 <= (size_t)tagSize) {
-        const unsigned char* f = &tag[i];
-        if (f[0] == 0) break;   // padding
-        char id[5] = {(char)f[0], (char)f[1], (char)f[2], (char)f[3], 0};
-        uint32_t fsize = (ver == 4) ? ((f[4] << 21) | (f[5] << 14) | (f[6] << 7) | f[7])
-                                    : ((f[4] << 24) | (f[5] << 16) | (f[6] << 8) | f[7]);
-        size_t fdata = i + 10;
-        if (fsize == 0 || fdata + fsize > (size_t)tagSize) break;
-        if (!strcmp(id, "APIC")) {
-            const unsigned char* d = &tag[fdata];
-            size_t n = fsize, p = 0;
-            unsigned char enc = (p < n) ? d[p++] : 0;     // text encoding
-            while (p < n && d[p] != 0) p++; if (p < n) p++;   // skip mime (latin1, null-term)
-            if (p < n) p++;                                    // picture type byte
-            if (enc == 1 || enc == 2) { while (p + 1 < n && !(d[p] == 0 && d[p + 1] == 0)) p += 2; p += 2; }
-            else { while (p < n && d[p] != 0) p++; if (p < n) p++; }   // skip description
-            if (p < n) tex = decodeBufferTex(d + p, n - p, maxDim);
-            break;
-        }
-        i = fdata + fsize;
-    }
-    return tex;
-}
-
 // ---------------------------------------------------------------------------
 // Config persistence (nano_photo.json, atomic write + mtime reload).
 // ---------------------------------------------------------------------------
@@ -485,6 +416,7 @@ int64_t NanoMenu::photoConfigStamp() const {
 bool NanoMenu::loadPhotoConfig() {
     const char* path = "/data/system/nano_photo.json";
     mPhotoCfgLoadErr = false;
+    mPhotoCfgStamp = photoConfigStamp();   // before the read: a change during it is loaded again
     int fd = open(path, O_RDONLY);
     if (fd < 0) { mPhotoCfgStamp = -1; return false; }   // absent: clean start, safe to save
     std::string content;
@@ -493,7 +425,6 @@ bool NanoMenu::loadPhotoConfig() {
     while ((n = read(fd, b, sizeof(b))) > 0) content.append(b, n);
     if (n < 0) readErr = true;                            // read failed mid-stream: content is partial
     close(fd);
-    mPhotoCfgStamp = photoConfigStamp();
     if (readErr) {
         mPhotoCfgLoadErr = true;                          // never let a save clobber the on-disk file
         ALOGW("NanoMenu: nano_photo.json read failed; refusing to overwrite (no data loss)");
@@ -523,7 +454,7 @@ bool NanoMenu::loadPhotoConfig() {
             it.w = p.getInt("w", 0);
             it.h = p.getInt("h", 0);
             it.sz = p.find("sz") ? (int64_t)p.find("sz")->asNumber(0) : 0;
-            it.mtime = p.find("mtime") ? (int64_t)p.find("mtime")->asNumber(0) : 0;
+            it.mtime = nanophoto::stampOf(p.find("mtime"));
             mPhotos.push_back(std::move(it));
         }
     if (const njson::Value* pls = root.find("playlists"); pls && pls->isArray())
@@ -535,16 +466,17 @@ bool NanoMenu::loadPhotoConfig() {
                 for (const auto& f : fs->arr) if (f.isString()) pl.files.push_back(f.str);
             mPhotoPlaylists.push_back(std::move(pl));
         }
+    photoLibraryChanged();
     ALOGI("NanoMenu: loaded photo library (%zu folders, %zu photos, %zu playlists)",
           mPhotoFolders.size(), mPhotos.size(), mPhotoPlaylists.size());
     return true;
 }
 
-void NanoMenu::savePhotoConfig() {
+bool NanoMenu::savePhotoConfig() {
     // Never clobber good on-disk data if the last load failed (see saveScrapeIndex).
     if (mPhotoCfgLoadErr) {
         ALOGW("NanoMenu: NOT saving nano_photo.json - prior load failed (avoiding data loss)");
-        return;
+        return false;
     }
     njson::Value root = njson::Value::makeObject();
     root.set("version") = njson::Value::makeNumber(kPhotoMetaVersion);
@@ -560,7 +492,7 @@ void NanoMenu::savePhotoConfig() {
         v.set("w") = njson::Value::makeNumber(it.w);
         v.set("h") = njson::Value::makeNumber(it.h);
         v.set("sz") = njson::Value::makeNumber((double)it.sz);
-        v.set("mtime") = njson::Value::makeNumber((double)it.mtime);
+        v.set("mtime") = nanophoto::stampValue(it.mtime);
         photos.arr.push_back(std::move(v));
     }
     root.set("photos") = std::move(photos);
@@ -578,19 +510,22 @@ void NanoMenu::savePhotoConfig() {
     const char* path = "/data/system/nano_photo.json";
     if (!atomicfile::writeFile(path, text)) {
         ALOGW("NanoMenu: cannot write %s (errno %d)", path, errno);
-        return;
+        return false;
     }
     (void)chown(path, 0, 0);
     (void)chmod(path, 0644);
     mPhotoCfgVersion = kPhotoMetaVersion;
     mPhotoCfgStamp = photoConfigStamp();
     ALOGD("NanoMenu: wrote nano_photo.json (%zu photos)", mPhotos.size());
+    return true;
 }
 
 // ---------------------------------------------------------------------------
 // Lazy load + storage gate + refresh (mirror musicEnsureLoaded / musicOnCatFocus).
 // ---------------------------------------------------------------------------
 bool NanoMenu::photoStorageReady() const {
+    // The last scan found nothing and a folder it could not read (a card that is out): not again at once.
+    if (android::uptimeMillis() < mPhotoScanRetryAt) return false;
     // Defaults live on storage that mounts at/after boot, so always wait for boot.
     char bc[PROPERTY_VALUE_MAX] = {0};
     property_get("sys.boot_completed", bc, "0");
@@ -601,7 +536,7 @@ bool NanoMenu::photoStorageReady() const {
         // A scan folder on a network share counts as ready without being stat-ed. This runs from
         // the main loop every frame while a scan is pending, so probing a share here is a round
         // trip to the server per frame - and the mount existing is already the answer.
-        if (f.rfind("/mnt/shares/", 0) == 0) return true;
+        if (onShare(f)) return true;
         struct stat st;
         if (stat(f.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) return true;
     }
@@ -624,8 +559,24 @@ void NanoMenu::photoEnsureLoaded() {
 }
 
 void NanoMenu::photoRefresh() {
-    photoEnsureLoaded();
-    if (!mPhotoScanRunning) photoScanAsync();
+    if (!mPhotoLoaded) { photoEnsureLoaded(); return; }   // loads and scans
+    // Also after a delete, whose photos the caller took out of mPhotos: the places moved, and the scan
+    // will find nothing new to save.
+    photoLibraryChanged();
+    savePhotoConfig();
+    mPhotoScanRetryAt = 0;
+    photoScanAsync();
+}
+
+// mPhotos was replaced or lost some of its photos: nothing kept by a photo's place in it holds any more
+// (thumbnails, covers, the viewer's pictures and list, the grid's list).
+void NanoMenu::photoLibraryChanged() {
+    photoFreeThumbs();
+    photoFreeCovers();
+    pvFreeTextures();
+    if (mPvActive) closePhotoViewer();
+    mPvList.clear();
+    mPhotoGridList.clear();
 }
 
 // ---------------------------------------------------------------------------
@@ -666,17 +617,19 @@ static std::string photoDateFromMtime(int64_t mtimeNs) {
 }
 
 void NanoMenu::photoScanAsync() {
-    if (mPhotoScanRunning) return;
+    if (mPhotoScanRunning) { mPhotoScanPending = true; return; }   // folders changed meanwhile: once more after it
     if (!photoStorageReady()) { mPhotoScanPending = true; return; }
     mPhotoScanPending = false;
     mPhotoScanRunning = true;
-    std::thread([this]() { photoScanThreadFunc(); }).detach();
+    // On copies: the library is the render thread's. User folders + default media dirs.
+    std::thread([this, running = mWorkerExit.enter(), folders = nanoMediaScanDirs(0, mPhotoFolders),
+                 known = mPhotos, reprobe = mPhotoCfgVersion < kPhotoMetaVersion] {
+        photoScanThreadFunc(folders, known, reprobe);
+    }).detach();
 }
 
-void NanoMenu::photoScanThreadFunc() {
-    std::vector<std::string> folders = nanoMediaScanDirs(0, mPhotoFolders);   // user folders + default media dirs
-    bool forceReprobe = (mPhotoCfgVersion < kPhotoMetaVersion);
-    std::vector<PhotoItem> cacheVec = mPhotos;
+void NanoMenu::photoScanThreadFunc(const std::vector<std::string>& folders, const std::vector<PhotoItem>& cacheVec,
+                                   bool forceReprobe) {
     std::map<std::string, const PhotoItem*> cache;
     if (!forceReprobe) for (const auto& it : cacheVec) cache[it.file] = &it;
 
@@ -697,7 +650,8 @@ void NanoMenu::photoScanThreadFunc() {
             }
         }
         if (!safe) {
-            mPhotoScanRunning = false; mPhotoScanPending = true;
+            mPhotoScanRetryAt = android::uptimeMillis() + 10000;
+            mPhotoScanPending = true; mPhotoScanRunning = false;
             ALOGI("NanoMenu: photo scan found nothing + a source is unreadable; deferring");
             return;
         }
@@ -708,11 +662,12 @@ void NanoMenu::photoScanThreadFunc() {
     std::vector<PhotoItem> results;
     results.reserve(files.size());
     for (const auto& path : files) {
-        struct stat st;
+        if (mWorkerExit.quitting()) return;
+        struct stat st = {};
         int64_t mt = (stat(path.c_str(), &st) == 0)
                          ? (int64_t)st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec : 0;
         auto it = cache.find(path);
-        if (it != cache.end() && it->second->mtime == mt && mt != 0) {
+        if (it != cache.end() && it->second->mtime == mt && it->second->sz == (int64_t)st.st_size && mt != 0) {
             results.push_back(*it->second);     // unchanged: reuse cached dims/date
             continue;
         }
@@ -737,12 +692,13 @@ void NanoMenu::photoScanThreadFunc() {
         mPhotoScanReady = true;
     }
     mPhotoScanRunning = false;
+    FrameFlag::wake();   // taken in on the next frame
     ALOGI("NanoMenu: photo scan finished (%zu images)", files.size());
     // Warm the on-disk thumbnail cache off the render thread so the FIRST album open
     // after a scan is fast too (decode + RGB565-write each missing thumb). Throttled
     // so it never competes with the live wave render; skips already-cached entries.
     for (auto& wk : warm) {
-        if (mPhotoScanRunning) break;   // a newer scan started; defer to it
+        if (mPhotoScanRunning || mWorkerExit.quitting()) return;   // a newer scan started; defer to it
         std::string cf = photoCacheFile(wk.file, wk.mtime, wk.sz, 't');
         if (access(cf.c_str(), F_OK) == 0) continue;
         int dw = 0, dh = 0; std::vector<uint8_t> px;
@@ -755,13 +711,21 @@ void NanoMenu::photoScanThreadFunc() {
 
 void NanoMenu::photoDrainScanResults() {
     if (!mPhotoScanReady) return;
+    std::vector<PhotoItem> found;
     {
         std::lock_guard<std::mutex> lk(mPhotoScanMutex);
-        mPhotos = std::move(mPhotoScanResults);
-        mPhotoScanResults.clear();
+        found.swap(mPhotoScanResults);
         mPhotoScanReady = false;
     }
-    photoFreeCovers();   // photo indices changed -> the cover cache is stale
+    const bool same = mPhotoCfgVersion == kPhotoMetaVersion &&
+        std::equal(found.begin(), found.end(), mPhotos.begin(), mPhotos.end(),
+                   [](const PhotoItem& a, const PhotoItem& b) {
+                       return a.file == b.file && a.mtime == b.mtime && a.sz == b.sz && a.w == b.w &&
+                              a.h == b.h && a.date == b.date;
+                   });
+    if (same) return;   // nothing new: no save, and the covers stay
+    mPhotos.swap(found);
+    photoLibraryChanged();
     savePhotoConfig();
     mPhotoCatsStale = true;
 }
@@ -796,7 +760,7 @@ void NanoMenu::buildPhotoFoldersScreen(Ps3Level& out) {
     for (size_t i = 0; i < mPhotoFolders.size(); i++) {
         int cnt = 0;
         for (const auto& p : mPhotos)
-            if (p.file.compare(0, mPhotoFolders[i].size(), mPhotoFolders[i]) == 0) cnt++;
+            if (nanophoto::inFolder(p.file, mPhotoFolders[i])) cnt++;
         Ps3Item it; it.label = mPhotoFolders[i]; it.kind = PS3_PHOTO_FOLDER_ROW; it.a = (int)i;
         char v[64]; snprintf(v, sizeof(v), trDyn("%d images"), cnt); it.value = v;
         it.iconTex = iconTexForIcon(62); it.nmapTex = nmapForIcon(62); it.iconR = it.iconG = it.iconB = 1.0f;
@@ -815,20 +779,22 @@ void NanoMenu::photoFolderSelect(const std::string& path) {
     if (path.empty()) return;
     if (std::find(mPhotoFolders.begin(), mPhotoFolders.end(), path) == mPhotoFolders.end())
         mPhotoFolders.push_back(path);
-    savePhotoConfig();
+    if (!savePhotoConfig()) photoShowBanner(trDyn("Save failed"));
     // pop the folder browser back to the photo folders screen, then rebuild it
     if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == GS_FOLDERBROWSE) mPs3Stack.pop_back();
     if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == PHOTO_FOLDER)
         buildPhotoFoldersScreen(mPs3Stack.back());
+    mPhotoScanRetryAt = 0;
     photoScanAsync();
 }
 
 void NanoMenu::photoRemoveFolder(int idx) {
     if (idx < 0 || idx >= (int)mPhotoFolders.size()) return;
     mPhotoFolders.erase(mPhotoFolders.begin() + idx);
-    savePhotoConfig();
+    if (!savePhotoConfig()) photoShowBanner(trDyn("Save failed"));
     if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == PHOTO_FOLDER)
         buildPhotoFoldersScreen(mPs3Stack.back());
+    mPhotoScanRetryAt = 0;
     photoScanAsync();
 }
 
@@ -873,11 +839,12 @@ std::vector<NanoMenu::PhotoGroup> NanoMenu::photoGroups() const {
     // within each folder. Overrides the date/album grouping while it is on.
     if (mPhotoFolderView) {
         auto dirOf = [](const std::string& p){ size_t s = p.rfind('/'); return s == std::string::npos ? std::string() : p.substr(0, s); };
-        auto baseOf = [](const std::string& p){ size_t s = p.rfind('/'); return s == std::string::npos ? p : p.substr(s + 1); };
         std::map<std::string, std::vector<int>> m; std::vector<std::string> keys;
         for (int i : order) { std::string d = dirOf(mPhotos[i].file);
             if (m.find(d) == m.end()) keys.push_back(d); m[d].push_back(i); }
-        for (const auto& k : keys) { PhotoGroup g; g.name = baseOf(k); if (g.name.empty()) g.name = "/"; g.idx = m[k]; out.push_back(g); }
+        if (mPhotoSortField == 2) std::sort(keys.begin(), keys.end(), nanomanual::naturalLess);
+        const std::vector<std::string> labels = nanophoto::folderLabels(keys);
+        for (size_t i = 0; i < keys.size(); i++) { PhotoGroup g; g.name = labels[i]; g.idx = m[keys[i]]; out.push_back(g); }
         return out;
     }
     int mode = mPhotoGroupIdx;
@@ -894,6 +861,7 @@ std::vector<NanoMenu::PhotoGroup> NanoMenu::photoGroups() const {
         if (m.find(k) == m.end()) keys.push_back(k);
         m[k].push_back(i);
     }
+    if (mPhotoSortField == 2) std::sort(keys.begin(), keys.end());   // by name inside; the dates stay in order
     for (const auto& k : keys) {
         PhotoGroup g;
         if (k == "Unknown") g.name = "Unknown";
@@ -927,8 +895,7 @@ bool NanoMenu::photoSortLess(int a, int b) const {
     if (a < 0 || a >= (int)mPhotos.size() || b < 0 || b >= (int)mPhotos.size()) return a < b;
     auto nameLess = [&]() {
         const std::string& x = mPhotos[a].name, &y = mPhotos[b].name;
-        if (x.size() != y.size()) return x.size() < y.size();   // numeric-aware for digit names
-        return strcasecmp(x.c_str(), y.c_str()) < 0;
+        return x != y ? nanomanual::naturalLess(x, y) : a < b;   // "2" before "10"
     };
     if (mPhotoSortField == 2) return nameLess();   // Image Name: always ascending
     if (mPhotoSortField == 1) {                    // Import Date: file mtime
@@ -957,7 +924,7 @@ void NanoMenu::photoApplySort() {
     if (!mPhotoGridList.empty()) {
         std::sort(mPhotoGridList.begin(), mPhotoGridList.end(),
                   [&](int a, int b) { return photoSortLess(a, b); });
-        mPhotoGridCursor = 0; mPhotoGridTop = 0;
+        mPhotoGridCursor = 0; mPhotoGridTop = 0; mPhotoGridScrollY = 0.0f;
     }
 }
 
@@ -1003,7 +970,7 @@ void NanoMenu::photoShowBanner(const std::string& text) {
 // home theme (XMB glass / DSi panel / Minima). No-op when inactive.
 void NanoMenu::drawPhotoBanner() {
     if (mPhotoBannerStart < 0.0f || mPhotoBanner.empty()) return;
-    float el = (mEffectTime - mPhotoBannerStart) * 1000.0f;
+    float el = nanophoto::sinceS(mEffectTime, mPhotoBannerStart) * 1000.0f;
     const float life = 2600.0f;   // a touch longer so an overflowing label can marquee once
     if (el >= life) { mPhotoBannerStart = -1.0f; mDisplayDirty = true; return; }
     // Keep repainting while the toast is up so it animates + auto-dismisses on the static DSi / Minima
@@ -1087,7 +1054,7 @@ void NanoMenu::drawPhotoBanner() {
     // most native placement. Elsewhere (video player, DSi/Minima themes, clock hidden) fall back to the
     // compact top-right card sized to the text.
     const bool clockBarFresh = mPs3Xmb && !mNdsTheme && !mMinimaTheme
-                               && mPs3ClockBarStamp >= 0.0f && (mEffectTime - mPs3ClockBarStamp) < 0.5f
+                               && mPs3ClockBarStamp >= 0.0f && nanophoto::sinceS(mEffectTime, mPs3ClockBarStamp) < 0.5f
                                && (mPs3ClockBarR - mPs3ClockBarL) > mn * 0.10f
                                && (mPs3ClockBarBot - mPs3ClockBarTop) > 4.0f;
     float bx, by, bW, bH, bRad, tPadX, bFs, tColW, baseY;
@@ -1136,14 +1103,13 @@ void NanoMenu::drawPhotoBanner() {
     std::string shown = txt;
     if (measureText(txt, bFs) > tColW + 0.5f) {
         std::string scroll = std::string(txt) + "     ";
-        int n = (int)scroll.size();
-        int shift = (int)((((long)(el / 220.0f)) % n + n) % n);
-        std::string rot = scroll.substr(shift) + scroll.substr(0, shift);
+        const std::string rot = nanophoto::rotateChars(scroll, (size_t)(el / 220.0f));
         std::string vs;
-        for (size_t i = 0; i < rot.size(); i++) {
-            std::string cand = vs; cand += rot[i];
+        for (size_t i = 0; i < rot.size();) {
+            const size_t one = nanophoto::charBytes(rot, i);
+            std::string cand = vs + rot.substr(i, one);
             if (measureText(cand.c_str(), bFs) > tColW) break;
-            vs = cand;
+            vs = cand; i += one;
         }
         shown = vs;
     }
@@ -1182,50 +1148,67 @@ void NanoMenu::photoToggleFolderView() {
 // ---------------------------------------------------------------------------
 static const int PG_COLS = 5;
 
+// The thumbnail if it is loaded or in the disk cache (a tiny RGB565 read + upload); 0 else. It never
+// decodes the photo itself: photoLoadThumbs asks the worker for that.
 GLuint NanoMenu::photoThumb(int photoIdx) {
     auto it = mPhotoThumbCache.find(photoIdx);
     if (it != mPhotoThumbCache.end()) return it->second;
     if (photoIdx < 0 || photoIdx >= (int)mPhotos.size()) return 0;
     const PhotoItem& p = mPhotos[photoIdx];
-    // Disk-cache fast path: a tiny RGB565 read + upload, no multi-MP decode.
-    std::string cf = photoCacheFile(p.file, p.mtime, p.sz, 't');
-    float ar = 1.0f;
-    GLuint tex = photoCacheRead565(cf, &ar);
-    if (tex) { mPhotoThumbCache[photoIdx] = tex; mPhotoThumbAR[photoIdx] = ar; return tex; }
-    // Cold: decode the source once, upload, and persist the thumb for next time.
-    int w = 0, h = 0; std::vector<uint8_t> px;
-    if (photoDecodeRGBACpu(p.file, 256, &w, &h, px)) {
-        tex = uploadRGBATex(px.data(), w, h);
-        photoCacheWrite565(cf, px.data(), w, h);
-    }
-    mPhotoThumbCache[photoIdx] = tex;
-    mPhotoThumbAR[photoIdx] = (tex && h > 0) ? (float)w / (float)h : 1.0f;
+    GLuint tex = photoCacheRead565(photoCacheFile(p.file, p.mtime, p.sz, 't'));
+    if (tex) mPhotoThumbCache[photoIdx] = tex;
     return tex;
 }
 
-void NanoMenu::photoThumbEvict() {
-    // Bound the thumb cache to ~64 entries, dropping those furthest from the cursor.
-    const size_t kCap = 64;
-    if (mPhotoThumbCache.size() <= kCap) return;
-    int center = (mPhotoGridCursor >= 0 && mPhotoGridCursor < (int)mPhotoGridList.size())
-                     ? mPhotoGridList[mPhotoGridCursor] : 0;
-    while (mPhotoThumbCache.size() > kCap) {
-        auto worst = mPhotoThumbCache.end(); int worstD = -1;
-        for (auto i = mPhotoThumbCache.begin(); i != mPhotoThumbCache.end(); ++i) {
-            int d = abs(i->first - center);
-            if (d > worstD) { worstD = d; worst = i; }
+// The visible thumbnails that are not loaded yet: up to eight a frame from the disk cache; the ones it
+// does not have are decoded by the viewer's worker (a multi-megabyte read, on a share over the network)
+// and drawn once pvDrainDecodes has them.
+void NanoMenu::photoLoadThumbs(const std::vector<int>& need) {
+    std::vector<int> look;
+    {
+        std::lock_guard<std::mutex> lk(mPvDecMutex);
+        for (auto it = mPvDecQueue.begin(); it != mPvDecQueue.end();) {   // scrolled away: not decoded any more
+            if (it->thumbFile.empty() || std::find(need.begin(), need.end(), it->idx) != need.end()) { ++it; continue; }
+            mPhotoThumbWait.erase(it->idx);
+            it = mPvDecQueue.erase(it);
         }
-        if (worst == mPhotoThumbCache.end()) break;
-        if (worst->second) glDeleteTextures(1, &worst->second);
-        mPhotoThumbAR.erase(worst->first);
-        mPhotoThumbCache.erase(worst);
+        for (int idx : need)
+            if (idx >= 0 && idx < (int)mPhotos.size() && !mPhotoThumbWait.count(idx)) look.push_back(idx);
+    }
+    if (look.size() > 8) look.resize(8);
+    look.erase(std::remove_if(look.begin(), look.end(), [this](int idx) { return photoThumb(idx) != 0; }), look.end());
+    if (look.empty()) return;
+    pvStartDecodeWorker();
+    {
+        std::lock_guard<std::mutex> lk(mPvDecMutex);
+        for (int idx : look) {
+            if (!mPhotoThumbWait.insert(idx).second) continue;
+            const PhotoItem& p = mPhotos[idx];
+            PvDecReq r; r.idx = idx; r.path = p.file; r.maxDim = 256; r.gen = mPvDecGen.load();
+            r.thumbFile = photoCacheFile(p.file, p.mtime, p.sz, 't');
+            mPvDecQueue.push_back(std::move(r));
+        }
+    }
+    mPvDecCv.notify_one();
+}
+
+// Bounds the loaded thumbnails: over 64, the ones that are not near the places first..last of the list
+// on screen go.
+void NanoMenu::photoThumbEvict(const std::vector<int>& list, int first, int last) {
+    if (mPhotoThumbCache.size() <= 64) return;
+    std::set<int> keep;
+    for (int i = std::max(0, first - 15); i <= last + 15 && i < (int)list.size(); i++) keep.insert(list[i]);
+    for (auto it = mPhotoThumbCache.begin(); it != mPhotoThumbCache.end();) {
+        if (keep.count(it->first)) { ++it; continue; }
+        if (it->second) glDeleteTextures(1, &it->second);
+        it = mPhotoThumbCache.erase(it);
     }
 }
 
 void NanoMenu::photoFreeThumbs() {
     for (auto& kv : mPhotoThumbCache) if (kv.second) glDeleteTextures(1, &kv.second);
     mPhotoThumbCache.clear();
-    mPhotoThumbAR.clear();
+    pvDropDecodes();
 }
 
 // Group-folder cover: a 160px centre-square crop of the group's first photo,
@@ -1249,7 +1232,7 @@ GLuint NanoMenu::photoGroupCover(int photoIdx) {
         const PhotoItem& p = mPhotos[photoIdx];
         const int S = 160;
         std::string cf = photoCacheFile(p.file, p.mtime, p.sz, 'c');
-        tex = photoCacheRead565(cf, nullptr);     // disk-cache fast path (local, always cheap)
+        tex = photoCacheRead565(cf);     // disk-cache fast path (local, always cheap)
         if (tex) {
             mPhotoCoverCache[photoIdx] = tex;
             return tex;
@@ -1316,7 +1299,8 @@ void NanoMenu::drawFolderIcon(float ix, float iy, float dsz, float alpha, GLuint
 }
 
 void NanoMenu::openPhotoGrid(const std::vector<int>& list, const std::string& title, int fromPl) {
-    mWpVideoPick = false;   // default to photo mode; openVideoWallpaperPicker re-sets it after this call
+    mWpVideoPick = false;   // default: browsing photos; the wallpaper pickers set these after this call
+    mWpPickTarget = -1;
     mPhotoGridList = list;
     mPhotoGridCursor = 0;
     mPhotoGridTop = 0;
@@ -1335,7 +1319,8 @@ void NanoMenu::openPhotoGrid(const std::vector<int>& list, const std::string& ti
 
 void NanoMenu::closePhotoGrid() {
     photoFreeThumbs();
-    mWpVideoPick = false;   // a back/abort out of the video picker leaves no dangling flag
+    mWpVideoPick = false;   // leaving a wallpaper picker ends the pick: the next photo opened is only shown
+    mWpPickTarget = -1;
 }
 
 void NanoMenu::photoGridNav(int dx, int dy) {
@@ -1384,7 +1369,10 @@ void NanoMenu::photoGridSelect() {
     if (mWpVideoPick) {
         int vi = (mPhotoGridCursor >= 0 && mPhotoGridCursor < (int)mWpPickVidList.size())
                      ? mWpPickVidList[mPhotoGridCursor] : -1;
-        if (vi >= 0 && vi < (int)mVideos.size()) wallpaperApplyPick(mVideos[vi].file);
+        if (vi >= 0 && vi < (int)mVideos.size() && !wallpaperApplyPick(mVideos[vi].file)) {
+            pvShowMsg(trDyn("Save failed"), 1600.0f);
+            return;
+        }
         mWpVideoPick = false; mWpPickTarget = -1;
         closePhotoGrid();
         if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == PHOTO_GRID) mPs3Stack.pop_back();
@@ -1454,6 +1442,12 @@ void NanoMenu::photoGridTouchCell(const TouchRect& r, int idx) {
 
 void NanoMenu::renderPhotoGrid() {
     int W = mWidth, H = mHeight;
+    // The wallpaper picker opened before the first scan had ended: fill it when that is done.
+    if (mWpPickTarget >= 0 && !mWpVideoPick && mPhotoGridList.empty() && mPhotoScanReady) {
+        photoDrainScanResults();
+        for (size_t i = 0; i < mPhotos.size(); i++) mPhotoGridList.push_back((int)i);
+    }
+    pvDrainDecodes();
     float dt = mFrameDt; if (dt < 0.0f) dt = 0.0f; if (dt > 0.1f) dt = 0.1f;
     mPhotoGridAnim += (1.0f - mPhotoGridAnim) * (1.0f - expf(-13.0f * dt));
     if (mPhotoGridAnim > 0.999f) mPhotoGridAnim = 1.0f;
@@ -1496,7 +1490,7 @@ void NanoMenu::renderPhotoGrid() {
     // Duration matches the web V.ITEM_ANIM_MS (200ms), same as the XMB item scroll.
     float fe = 1.0f;
     if (mPhotoGridFocusStart >= 0.0f) {
-        fe = fminf(1.0f, (mEffectTime - mPhotoGridFocusStart) / 0.20f);
+        fe = fminf(1.0f, nanophoto::sinceS(mEffectTime, mPhotoGridFocusStart) / 0.20f);
         fe = 1.0f - powf(1.0f - fe, 3.0f);
         if (fe >= 1.0f) mPhotoGridFocusStart = -1.0f;
     }
@@ -1527,7 +1521,7 @@ void NanoMenu::renderPhotoGrid() {
     }
     int firstRow = (int)floorf(scrollY / cell) - 1; if (firstRow < 0) firstRow = 0;
     int lastRow  = (int)floorf((scrollY + ((float)H - top)) / cell) + 1;
-    std::vector<int> need;   // uncached visible thumbs, decoded in a budgeted batch
+    std::vector<int> need;   // visible thumbs that are not loaded yet
     for (int rr = firstRow; rr <= lastRow; rr++)
       for (int cc = 0; cc < PG_COLS; cc++) {
         int idx = rr * PG_COLS + cc;
@@ -1544,7 +1538,7 @@ void NanoMenu::renderPhotoGrid() {
         float x = ccx - w * 0.5f, y = ccy - h * 0.5f;
         int pIdx = mPhotoGridList[idx];
         GLuint tex = 0;
-        if (!mWpVideoPick) {   // photo cell: memoised photo thumb, decoded in the budgeted batch below
+        if (!mWpVideoPick) {   // photo cell: memoised photo thumb, loaded in the batch below
             auto cit = mPhotoThumbCache.find(pIdx);
             if (cit != mPhotoThumbCache.end()) tex = cit->second;
             else need.push_back(pIdx);
@@ -1589,20 +1583,9 @@ void NanoMenu::renderPhotoGrid() {
             drawQuad(x + w - iw2, y, iw2, h, 1, 1, 1, 0.95f * a);
         }
     }
-    // Decode this frame's missing thumbs: many fast disk-cache reads, but only a
-    // couple of cold (source-decode) ones so a not-yet-warmed album still scrolls.
     if (!need.empty()) {
-        int fast = 8, cold = 2;
-        for (int pIdx : need) {
-            if (fast <= 0 && cold <= 0) break;
-            const PhotoItem& pp = mPhotos[pIdx];
-            std::string cf = photoCacheFile(pp.file, pp.mtime, pp.sz, 't');
-            bool cached = (access(cf.c_str(), F_OK) == 0);
-            if (cached) { if (fast <= 0) continue; fast--; }
-            else        { if (cold <= 0) continue; cold--; }
-            photoThumb(pIdx);
-        }
-        photoThumbEvict();
+        photoLoadThumbs(need);
+        photoThumbEvict(mPhotoGridList, firstRow * PG_COLS, lastRow * PG_COLS + PG_COLS - 1);
     }
 
     // focused caption (name + date/codec) under the grid
@@ -1611,7 +1594,7 @@ void NanoMenu::renderPhotoGrid() {
         if (mWpVideoPick) {
             int vi = (mPhotoGridCursor < (int)mWpPickVidList.size()) ? mWpPickVidList[mPhotoGridCursor] : -1;
             if (vi >= 0 && vi < (int)mVideos.size()) { capName = mVideos[vi].name; capSub = mVideos[vi].vcodec; }
-        } else {
+        } else if (mPhotoGridList[mPhotoGridCursor] < (int)mPhotos.size()) {
             const PhotoItem& p = mPhotos[mPhotoGridList[mPhotoGridCursor]];
             capName = p.name; capSub = fmtPhotoDate(p.date);
         }
@@ -1682,21 +1665,24 @@ void NanoMenu::pvDecodeThreadFunc() {
             mPvDecCv.wait(lk, [&]{ return mPvDecStop.load() || !mPvDecQueue.empty(); });
             if (mPvDecStop.load()) return;
             int focus = mPvFocusIdx.load();
-            auto pick = mPvDecQueue.begin();
-            for (auto i = mPvDecQueue.begin(); i != mPvDecQueue.end(); ++i)
+            auto pick = mPvDecQueue.end();   // the photo shown, then its neighbours, then thumbnails
+            for (auto i = mPvDecQueue.begin(); i != mPvDecQueue.end(); ++i) {
+                if (!i->thumbFile.empty()) continue;
+                if (pick == mPvDecQueue.end()) pick = i;
                 if (i->idx == focus) { pick = i; break; }
+            }
+            if (pick == mPvDecQueue.end()) pick = mPvDecQueue.begin();
             req = *pick; mPvDecQueue.erase(pick);
         }
-        if (req.gen != mPvDecGen.load()) {   // stale (viewer reopened / list changed)
-            std::lock_guard<std::mutex> lk(mPvDecMutex); mPvDecInFlight.erase(req.idx); continue;
-        }
+        if (req.gen != mPvDecGen.load()) continue;   // stale (viewer reopened / list changed)
         int w = 0, h = 0; std::vector<uint8_t> px;
-        bool ok = photoDecodeRGBACpu(req.path, req.maxDim, &w, &h, px);
+        if (!photoDecodeRGBACpu(req.path, req.maxDim, &w, &h, px)) { w = h = 0; px.clear(); }
+        else if (!req.thumbFile.empty()) photoCacheWrite565(req.thumbFile, px.data(), w, h);
         {
             std::lock_guard<std::mutex> lk(mPvDecMutex);
-            mPvDecInFlight.erase(req.idx);
-            if (ok && req.gen == mPvDecGen.load()) {
-                PvDecRes res; res.idx = req.idx; res.w = w; res.h = h; res.gen = req.gen;
+            if (req.gen == mPvDecGen.load()) {   // a failure is a result too: it is not asked for again
+                (req.thumbFile.empty() ? mPvDecInFlight : mPhotoThumbWait).erase(req.idx);
+                PvDecRes res; res.idx = req.idx; res.w = w; res.h = h; res.gen = req.gen; res.thumb = !req.thumbFile.empty();
                 res.px = std::move(px);
                 mPvDecDone.push_back(std::move(res));
                 FrameFlag::wake();   // uploaded on the next frame
@@ -1716,6 +1702,17 @@ void NanoMenu::pvRequestDecode(int photoIdx) {
         PvDecReq r; r.idx = photoIdx; r.path = mPhotos[photoIdx].file;
         r.maxDim = mPvMaxDim; r.gen = mPvDecGen.load();
         mPvDecQueue.push_back(r);
+        // Stepping faster than photos decode: the ones passed by are not decoded any more.
+        auto shown = [this](int idx) {
+            for (int i = mPvIdx - 2; i <= mPvIdx + 2; i++)
+                if (i >= 0 && i < (int)mPvList.size() && mPvList[i] == idx) return true;
+            return false;
+        };
+        for (auto i = mPvDecQueue.begin(); (int)mPvDecQueue.size() > kPvTexCap && i != mPvDecQueue.end();) {
+            if (!i->thumbFile.empty() || shown(i->idx)) { ++i; continue; }
+            mPvDecInFlight.erase(i->idx);
+            i = mPvDecQueue.erase(i);
+        }
     }
     mPvDecCv.notify_one();
 }
@@ -1727,8 +1724,14 @@ void NanoMenu::pvDrainDecodes() {
     uint64_t gen = mPvDecGen.load();
     for (auto& r : done) {
         if (r.gen != gen) continue;
+        mDisplayDirty = true;
+        if (r.thumb) {
+            if (!mPhotoThumbCache.count(r.idx)) mPhotoThumbCache[r.idx] = uploadRGBATex(r.px.data(), r.w, r.h);
+            continue;
+        }
         if (mPvTexCache.count(r.idx)) continue;
-        GLuint tex = uploadRGBATex(r.px.data(), r.w, r.h);
+        GLuint tex = uploadRGBATex(r.px.data(), r.w, r.h);   // 0 for one that did not decode
+        if (!tex) mPhotoThumbCache.emplace(r.idx, 0);
         mPvTexCache[r.idx] = tex; mPvTexW[r.idx] = r.w; mPvTexH[r.idx] = r.h;
     }
 }
@@ -1751,15 +1754,21 @@ void NanoMenu::pvPrefetch() {
         mPvTexW.erase(i->first); mPvTexH.erase(i->first);
         i = mPvTexCache.erase(i);
     }
+    photoThumbEvict(mPvList, mPvIdx, mPvIdx);   // the ones shown until their photo was decoded
+}
+
+// Lets go of every decode that was asked for, the one being done too; what is still wanted is asked
+// for again by the next frame.
+void NanoMenu::pvDropDecodes() {
+    mPvDecGen.fetch_add(1);
+    std::lock_guard<std::mutex> lk(mPvDecMutex);
+    mPvDecQueue.clear(); mPvDecDone.clear(); mPvDecInFlight.clear(); mPhotoThumbWait.clear();
 }
 
 void NanoMenu::pvFreeTextures() {
     for (auto& kv : mPvTexCache) if (kv.second) glDeleteTextures(1, &kv.second);
     mPvTexCache.clear(); mPvTexW.clear(); mPvTexH.clear();
-    // Drop any pending async work tied to this viewer session.
-    mPvDecGen.fetch_add(1);
-    std::lock_guard<std::mutex> lk(mPvDecMutex);
-    mPvDecQueue.clear(); mPvDecDone.clear(); mPvDecInFlight.clear();
+    pvDropDecodes();   // any pending async work tied to this viewer session
 }
 
 void NanoMenu::openPhotoViewer(const std::vector<int>& list, int idx) {
@@ -1773,13 +1782,13 @@ void NanoMenu::openPhotoViewer(const std::vector<int>& list, int idx) {
     mPvSlideshow = false; mPvPaused = false; mPvWpMode = false; mPvTrimMode = false;
     mPvTrans = false;
     mPvDragActive = false; mPvDragSettle = false; mPvDragDx = 0.0f; mPvDragCommitDir = 0; mPvPanning = false;
-    mPvPinchActive = false;
+    mPvPinchActive = false; mPvDispModeUntil = 0.0f;
     if (mPvEffect.empty()) mPvEffect = "Normal";
     // Async decode: never block the render thread. Display long-side, clamped crisp.
     mPvMaxDim = (mWidth > mHeight ? mWidth : mHeight);
     if (mPvMaxDim < 1024) mPvMaxDim = 1024;
     if (mPvMaxDim > 1920) mPvMaxDim = 1920;
-    mPvDecGen.fetch_add(1);            // invalidate any results from a prior session
+    pvDropDecodes();                   // nothing from a prior session
     pvStartDecodeWorker();
     mPvFocusIdx.store(mPvList[mPvIdx]);
     pvRequestDecode(mPvList[mPvIdx]);  // current; neighbours requested by pvPrefetch
@@ -1808,6 +1817,7 @@ void NanoMenu::pvGoTo(int newIdx) {
 
 void NanoMenu::pvStep(int d) {
     if (mPvList.empty()) return;
+    if (mPvWpMode || mPvTrimMode || mPvPlChooserActive) return;   // they are about the photo shown (L1/R1, a slideshow)
     mPvDragActive = false; mPvDragSettle = false; mPvDragDx = 0.0f; mPvDragCommitDir = 0; mPvPanning = false;
     const std::string& eff = mPvEffect.empty() ? std::string("Normal") : mPvEffect;
     if (eff == "Slide" || eff == "Fade") {
@@ -1837,9 +1847,13 @@ void NanoMenu::renderPhotoViewer() {
     int W = mWidth, H = mHeight;
     float dt = mFrameDt; if (dt < 0.0f || dt > 0.2f) dt = 0.016f;
     // slideshow auto-advance
-    if (mPvSlideshow && !mPvPaused && mEffectTime * 1000.0f > mPvSlideNext) {
-        pvStep(1);
-        mPvSlideNext = mEffectTime * 1000.0f + mPvSlideMs;
+    if (mPvSlideshow && !mPvPaused) {
+        // No slide is more than 7 s ahead: a longer wait is one that passed while the screen was off.
+        const float left = nanophoto::untilS(mEffectTime, mPvSlideNext / 1000.0f);
+        if (left <= 0.0f || left > 10.0f) {
+            pvStep(1);
+            mPvSlideNext = mEffectTime * 1000.0f + mPvSlideMs;
+        }
     }
     // enter / exit fade from black (~0.4s, smoothstep) - eased toward 1 while active
     float target = mPvActive ? 1.0f : 0.0f;
@@ -1858,7 +1872,7 @@ void NanoMenu::renderPhotoViewer() {
         int iw = 0, ih = 0;
         GLuint tex = pvTex(photoIdx, &iw, &ih);
         if (!tex) {   // full image not decoded yet: show the disk-cached thumbnail
-            tex = photoThumb(photoIdx);   // 256px, fast (RGB565 disk read)
+            tex = photoThumb(photoIdx);   // 256px, fast (RGB565 disk read, no decode)
             if (photoIdx >= 0 && photoIdx < (int)mPhotos.size()) {
                 iw = mPhotos[photoIdx].w; ih = mPhotos[photoIdx].h;   // native aspect = same fit rect
             }
@@ -1921,7 +1935,7 @@ void NanoMenu::renderPhotoViewer() {
     // Change Effect transition (Slide/Fade) when stepping photos
     float tp = 1.0f;
     if (mPvTrans) {
-        tp = fminf(1.0f, (mEffectTime - mPvTransStart) / 0.65f);
+        tp = fminf(1.0f, nanophoto::sinceS(mEffectTime, mPvTransStart) / 0.65f);
         if (tp >= 1.0f) mPvTrans = false;
     }
     // Resolve the interactive swipe offset: live while a finger drags, then eased to
@@ -1930,7 +1944,7 @@ void NanoMenu::renderPhotoViewer() {
     float ddx = 0.0f; bool showDrag = false;
     if (mPvDragActive) { ddx = mPvDragDx; showDrag = true; }
     else if (mPvDragSettle) {
-        float p = (mEffectTime - mPvDragSettleStart) / 0.26f;
+        float p = nanophoto::sinceS(mEffectTime, mPvDragSettleStart) / 0.26f;
         if (p >= 1.0f) {
             mPvDragSettle = false;
             if (mPvDragCommitDir != 0) { pvGoTo(mPvIdx + mPvDragCommitDir); mPvDragCommitDir = 0; }
@@ -1992,7 +2006,7 @@ void NanoMenu::renderPhotoViewer() {
     // plus the same silvery fill the panel icons use, rather than a flat box. Tapping
     // it leaves the viewer.
     if (mPvPanel && !mPvWpMode && !mPvTrimMode && !mPvPlChooserActive) {
-        float pa = (mPvCpAnimStart >= 0.0f) ? fminf(1.0f, (mEffectTime - mPvCpAnimStart) / 0.2f) : 1.0f;
+        float pa = (mPvCpAnimStart >= 0.0f) ? fminf(1.0f, nanophoto::sinceS(mEffectTime, mPvCpAnimStart) / 0.2f) : 1.0f;
         float a = pa * et;
         // Full-panel placement, sized to the short side.
         float shortSide = (float)(mWidth < mHeight ? mWidth : mHeight);
@@ -2020,10 +2034,13 @@ void NanoMenu::renderPhotoViewer() {
     if (mPvInfo) drawPvInfo();
     if (mPvPanel) drawPvPanel(-1.0f);
     else if (mPvCpClosing) {
-        float p = (mEffectTime - mPvCpCloseStart) / 0.2f;
+        float p = nanophoto::sinceS(mEffectTime, mPvCpCloseStart) / 0.2f;
         if (p >= 1.0f) mPvCpClosing = false; else drawPvPanel(1.0f - p);
     }
-    if (mPvDispModeUntil > mEffectTime) drawPvDispModePill();
+    if (mPvDispModeUntil > 0.0f) {
+        const float left = nanophoto::untilS(mEffectTime, mPvDispModeUntil);
+        if (left > 0.0f && left <= 3.0f) drawPvDispModePill(); else mPvDispModeUntil = 0.0f;
+    }
     if (mPvPlChooserActive || mPvPlChooserAnim > 0.004f) drawPvPlChooser();
     drawPhotoMsg();
 }
@@ -2033,7 +2050,7 @@ void NanoMenu::renderPhotoViewer() {
 void NanoMenu::drawPhotoMsg() {
     if (mPvMsgStart < 0.0f) return;
     int W = mWidth, H = mHeight;
-    float el = (mEffectTime - mPvMsgStart) * 1000.0f;
+    float el = nanophoto::sinceS(mEffectTime, mPvMsgStart) * 1000.0f;
     if (el >= mPvMsgDur) { mPvMsgStart = -1.0f; return; }
     float fade = fminf(1.0f, el / 150.0f) * fminf(1.0f, fmaxf(0.0f, (mPvMsgDur - el)) / 200.0f);
     drawQuad(0, 0, (float)W, (float)H, 0, 0, 0, 0.45f * fade);
@@ -2053,7 +2070,7 @@ static const char* kPvExifFields[] = {
 static const int kPvExifCount = (int)(sizeof(kPvExifFields) / sizeof(kPvExifFields[0]));
 
 void NanoMenu::drawPvInfo() {
-    if (mPvList.empty()) return;
+    if (mPvList.empty() || mPvList[mPvIdx] >= (int)mPhotos.size()) return;
     const PhotoItem& p = mPhotos[mPvList[mPvIdx]];
     int W = mWidth, H = mHeight;
     float labelX = PXP(0.7037f), valueX = PXP(0.7161f);
@@ -2085,14 +2102,14 @@ void NanoMenu::drawPvInfo() {
 }
 
 void NanoMenu::drawPvDispModePill() {
-    if (mPvList.empty()) return;
+    if (mPvList.empty() || mPvList[mPvIdx] >= (int)mPhotos.size()) return;
     const PhotoItem& p = mPhotos[mPvList[mPvIdx]];
     int W = mWidth, H = mHeight;
     float fit = (p.w > 0 && p.h > 0) ? fminf(ps3::VW / p.w, ps3::VH / p.h) : 1.0f;
     int pct = (int)(fit * (mPvZoom <= 0 ? 1.0f : mPvZoom) * 100.0f + 0.5f);
     char label[96];
     snprintf(label, sizeof(label), "%s %d%%", trDyn(mPvDispModeName.empty() ? "Normal" : mPvDispModeName.c_str()), pct);
-    float fade = fmaxf(0.0f, fminf(1.0f, (mPvDispModeUntil - mEffectTime) / 0.4f));
+    float fade = fmaxf(0.0f, fminf(1.0f, nanophoto::untilS(mEffectTime, mPvDispModeUntil) / 0.4f));
     float fs = PFS(27.0f);
     float tw = measureText(label, fs);
     float pad = PXD(0.012f), gx = PXD(0.020f), gap = PXD(0.008f);
@@ -2199,7 +2216,7 @@ static PvLayout pvLayout(int W, int H, const PvCp* cp, int cnt) {
 }
 
 void NanoMenu::openPvPanel(bool byTouch) {
-    if (mPvPanel) return;
+    if (mPvPanel || mPvWpMode || mPvTrimMode || mPvPlChooserActive) return;
     mPvPanelTouch = byTouch;
     int cnt; const PvCp* cp = pvCpTable(mPvSlideshow, &cnt);
     mPvPanel = true; mPvCpClosing = false; mPvCpSub = false;
@@ -2310,7 +2327,7 @@ void NanoMenu::pvPanelActivate() {
     else if (!strcmp(a, "trim"))      { mPvPanel = false; mPvTrimMode = true; mPvWpZoom = 1.0f; mPvHintUntil = 0.0f; }
     else if (!strcmp(a, "print"))     { mPvPanel = false; }   // no printer in this environment (web closes too)
     else if (!strcmp(a, "addpl"))     { mPvPanel = false;
-        if (mPvIdx >= 0 && mPvIdx < (int)mPvList.size())
+        if (mPvIdx >= 0 && mPvIdx < (int)mPvList.size() && mPvList[mPvIdx] < (int)mPhotos.size())
             pvOpenAddChooser(mPhotos[mPvList[mPvIdx]].file); }
 }
 
@@ -2408,7 +2425,7 @@ bool NanoMenu::pvTouchGesture() {
 void NanoMenu::drawPvPanel(float closeT) {
     if (mPvList.empty()) return;
     float t = (closeT >= 0.0f) ? closeT
-            : (mPvCpAnimStart >= 0.0f ? fminf(1.0f, (mEffectTime - mPvCpAnimStart) / 0.2f) : 1.0f);
+            : (mPvCpAnimStart >= 0.0f ? fminf(1.0f, nanophoto::sinceS(mEffectTime, mPvCpAnimStart) / 0.2f) : 1.0f);
     if (t < 0) t = 0;
     int cnt; const PvCp* cp = pvCpTable(mPvSlideshow, &cnt);
     // Full-panel grid: spans the whole width, sized to the short side, centred (see ps3::mediaGrid
@@ -2435,14 +2452,14 @@ void NanoMenu::drawPvPanel(float closeT) {
         GLuint g = pvIcon(icn);
         float baseScale = focus ? 1.18f : 1.0f;
         if (mPvCpFocusStart >= 0.0f) {
-            float fe = fminf(1.0f, (mEffectTime - mPvCpFocusStart) / 0.14f);
+            float fe = fminf(1.0f, nanophoto::sinceS(mEffectTime, mPvCpFocusStart) / 0.14f);
             float fk = 1.0f - powf(1.0f - fe, 3.0f);
             if (focus) baseScale = 1.0f + 0.18f * fk;
             else if (i == mPvCpSelPrev) baseScale = 1.18f - 0.18f * fk;
         }
         float ps = baseScale, flash = 0.0f;
         if (mPvCpPressSel == i && mPvCpPressStart >= 0.0f) {
-            float e = (mEffectTime - mPvCpPressStart) / 0.24f;
+            float e = nanophoto::sinceS(mEffectTime, mPvCpPressStart) / 0.24f;
             if (e < 1.0f) { float s = sinf(e * 3.14159265f); ps *= 1.0f - 0.18f * s; flash = s * 0.55f; }
         }
         auto glyph = [&](GLuint tex, int arIdx, float dx, float dy, float r, float gg, float bl, float al) {
@@ -2531,6 +2548,8 @@ void NanoMenu::photoTick() {
     float dt0 = mFrameDt; if (dt0 < 0.0f || dt0 > 0.2f) dt0 = 0.016f;
     float ct = mPvPlChooserActive ? 1.0f : 0.0f;
     mPvPlChooserAnim += (ct - mPvPlChooserAnim) * fminf(1.0f, dt0 * 10.0f);
+    // The covers of a long list of folders: over 128, the visible ones are loaded again from the disk cache.
+    if (mPhotoCoverCache.size() > 128) photoFreeCovers();
     // Once the exit fade has fully run (renderPhotoViewer eases mPvEnterRaw down; the
     // render dispatch stops calling it below ~0.004), drop the kept textures + list.
     if (!mPvActive && mPvEnterRaw <= 0.004f && (!mPvList.empty() || !mPvTexCache.empty())) {
@@ -2626,9 +2645,10 @@ void NanoMenu::drawPvWallpaperSel() {
 }
 void NanoMenu::pvWallpaperConfirm() {
     mPvWpMode = false;
-    if (mPvIdx >= 0 && mPvIdx < (int)mPvList.size()) {
-        const std::string& f = mPhotos[mPvList[mPvIdx]].file;
-        wallpaperApplyPick(f);
+    if (mPvIdx < 0 || mPvIdx >= (int)mPvList.size() || mPvList[mPvIdx] >= (int)mPhotos.size()
+        || !wallpaperApplyPick(mPhotos[mPvList[mPvIdx]].file)) {
+        pvShowMsg(trDyn("Save failed"), 1600.0f);   // the picker stays, for another photo
+        return;
     }
     pvShowMsg(trDyn("The wallpaper has been set."), 1100.0f);
     // Launched from Theme Settings (picker mode): close the viewer + grid and drop back to the menu so the
@@ -2643,26 +2663,38 @@ void NanoMenu::pvWallpaperConfirm() {
 // Write the chosen image file to the wallpaper prop for the active theme (XMB vs DSi) and target screen
 // (0 top, 1 bottom), decode it into the render slot, and apply live. Setting an XMB wallpaper turns the
 // wave off by default (materialize the prop so the Theme Settings row agrees). Render-thread only.
-void NanoMenu::wallpaperApplyPick(const std::string& file) {
+// False, with nothing changed, when the picture does not decode or its path is longer than a property
+// holds (91 bytes): it would be gone after a restart.
+bool NanoMenu::wallpaperApplyPick(const std::string& file) {
     int tgt = (mWpPickTarget >= 0) ? mWpPickTarget : 0;
     const bool dsi = mNdsTheme;
     const char* prop = dsi ? (tgt == 1 ? "persist.gammaos.nano.wp.dsi.bottom" : "persist.gammaos.nano.wp.dsi.top")
                            : (tgt == 1 ? "persist.gammaos.nano.wp.xmb.bottom" : "persist.gammaos.nano.wp.xmb.top");
-    property_set(prop, file.c_str());
+    const bool video = tgt == 0 && wpIsVideoPath(file);
+    // A picture on a network share is read by the worker, as loadWallpaperTextures does.
+    const bool share = !video && onShare(file);
+    int nw = 0, nh = 0;
+    GLuint ntex = 0;
+    if (!video && !share && !(ntex = photoDecodeTex(file, 2048, &nw, &nh))) return false;
+    if (property_set(prop, file.c_str()) != 0) {
+        ALOGW("NanoMenu: wallpaper not saved (%zu bytes of path)", file.size());
+        if (ntex) glDeleteTextures(1, &ntex);
+        return false;
+    }
     // Any XMB wallpaper (top or bottom) turns the wave off: the wave toggle is global and a wallpaper only
     // shows on its panel while the wave is off, so a bottom-only wallpaper would otherwise stay hidden.
     if (!dsi) { property_set("persist.gammaos.nano.ps3xmb.wave", "0"); mXmbWave = false;
                 mPs3BindCache.erase("XMB Wave"); }   // this flips the wave outside the chooser: drop the cached row so it re-reads
     // A video file on the TOP panel drives the single video decoder instead of a still.
-    if (tgt == 0 && wpIsVideoPath(file)) {
+    if (video) {
         if (mWpTexTop) { glDeleteTextures(1, &mWpTexTop); mWpTexTop = 0; } mWpTopW = 0; mWpTopH = 0; mWpPathTop = file;
         mWpTopIsVideo = true;
         wpVideoStart(file);
         mDisplayDirty = true;
-        return;
+        return true;
     }
     if (tgt == 0 && mWpTopIsVideo) { wpVideoStop(); mWpTopIsVideo = false; }
-    // Decode the chosen still straight into the target slot. Do NOT go through loadWallpaperTextures(): it
+    // The chosen still goes straight into the target slot. Do NOT go through loadWallpaperTextures(): it
     // re-reads the prop we just set, and property_set may not have propagated to this process's read cache
     // yet (a socket round-trip to property_service), so it would read the stale value and the live apply
     // would not show until the next restart.
@@ -2670,38 +2702,52 @@ void NanoMenu::wallpaperApplyPick(const std::string& file) {
     int&    w    = (tgt == 1) ? mWpBottomW   : mWpTopW;
     int&    h    = (tgt == 1) ? mWpBottomH   : mWpTopH;
     std::string& path = (tgt == 1) ? mWpPathBottom : mWpPathTop;
-    if (tex) { glDeleteTextures(1, &tex); tex = 0; }
-    w = 0; h = 0; path = file;
-    tex = photoDecodeTex(file, 2048, &w, &h);
-    if (!tex) path.clear();   // decode failed: fall back to the wave / field
+    if (tex) glDeleteTextures(1, &tex);
+    tex = ntex; w = nw; h = nh; path = file;
+    if (share) {   // mpDrainAlbumArt puts it in the slot
+        mpStartArtWorker();
+        {
+            std::lock_guard<std::mutex> lk(mMpArtLock);
+            if (mMpArtPending.insert("wp:" + file).second) {
+                MpArtJob job;
+                job.album = "wp:" + file;
+                job.track = file;
+                job.wpSlot = tgt;
+                job.decodePx = 2048;
+                mMpArtQueue.push_back(std::move(job));
+            }
+        }
+        mMpArtCv.notify_one();
+    }
     mDisplayDirty = true;
+    return true;
 }
 
 // Theme Settings -> open the Photos album grid to pick a wallpaper for the given target (0 top, 1 bottom).
 // Reuses the whole Photos previewer: browse the thumbnail grid, pick a photo, crop, confirm.
 void NanoMenu::openWallpaperPicker(int target) {
-    mWpPickTarget = target;
     photoEnsureLoaded();
     photoDrainScanResults();   // publish any already-finished scan now, so the grid is built from the
                                // real library rather than the empty pre-scan list.
     std::vector<int> all;
     all.reserve(mPhotos.size());
     for (size_t i = 0; i < mPhotos.size(); i++) all.push_back((int)i);
-    openPhotoGrid(all, trDyn("Select Wallpaper"), -1);   // openPhotoGrid clears mWpVideoPick (photo mode)
+    openPhotoGrid(all, trDyn("Select Wallpaper"), -1);
+    mWpPickTarget = target;
 }
 
 // Theme Settings -> open the same album grid but listing the VIDEO library, to pick a video wallpaper for
 // the TOP screen (single HW decoder -> top only). Cells are film badges (no offline video thumbnails);
 // selecting one short-circuits straight into wallpaperApplyPick -> wpVideoStart (no crop/still viewer).
 void NanoMenu::openVideoWallpaperPicker() {
-    mWpPickTarget = 0;   // video is top-only
     videoEnsureLoaded();
     videoDrainScanResults();   // publish any already-finished video scan (see openWallpaperPicker)
     std::vector<int> all;                 // grid list = 0..N-1 (grid indices)
     mWpPickVidList.clear();               // parallel: grid index -> mVideos index
     for (size_t i = 0; i < mVideos.size(); i++) { all.push_back((int)mWpPickVidList.size()); mWpPickVidList.push_back((int)i); }
-    openPhotoGrid(all, trDyn("Select Video Wallpaper"), -1);   // clears mWpVideoPick; set it AFTER
+    openPhotoGrid(all, trDyn("Select Video Wallpaper"), -1);
     mWpVideoPick = true;
+    mWpPickTarget = 0;   // video is top-only
 }
 
 // Clear the active theme's wallpaper on both screens and bring the wave back (Theme Settings leaf action).
@@ -2728,11 +2774,11 @@ void NanoMenu::photoCreatePlaylist(const std::string& name) {
     mPhotoPlaylists.push_back(pl);
     savePhotoConfig();
 }
-void NanoMenu::photoAddToPlaylist(int plIdx, const std::string& file) {
-    if (plIdx < 0 || plIdx >= (int)mPhotoPlaylists.size() || file.empty()) return;
+bool NanoMenu::photoAddToPlaylist(int plIdx, const std::string& file) {
+    if (plIdx < 0 || plIdx >= (int)mPhotoPlaylists.size() || file.empty()) return false;
     auto& files = mPhotoPlaylists[plIdx].files;
     if (std::find(files.begin(), files.end(), file) == files.end()) files.push_back(file);
-    savePhotoConfig();
+    return savePhotoConfig();
 }
 void NanoMenu::photoDeletePlaylist(int plIdx) {
     if (plIdx < 0 || plIdx >= (int)mPhotoPlaylists.size()) return;
@@ -2806,13 +2852,13 @@ void NanoMenu::pvPlChooserSelect() {
             [this, file](const std::string& nm) {
                 if (nm.empty()) return;
                 photoCreatePlaylist(nm);
-                photoAddToPlaylist((int)mPhotoPlaylists.size() - 1, file);
-                pvShowMsg(trDyn("Added to the playlist"), 900.0f);
+                const bool ok = photoAddToPlaylist((int)mPhotoPlaylists.size() - 1, file);
+                pvShowMsg(ok ? trDyn("Added to the playlist") : trDyn("Save failed"), 900.0f);
             });
         mOskPasswordMode = false; mOskPlaintext = true;   // a playlist name is plain text, not masked
     } else {
-        photoAddToPlaylist(sel - 1, file);
-        pvShowMsg(trDyn("Added to the playlist"), 900.0f);
+        const bool ok = photoAddToPlaylist(sel - 1, file);
+        pvShowMsg(ok ? trDyn("Added to the playlist") : trDyn("Save failed"), 900.0f);
     }
 }
 void NanoMenu::drawPvPlChooser() {
@@ -2824,7 +2870,11 @@ void NanoMenu::drawPvPlChooser() {
     const char* plTitle = trDyn("Add to Playlist");
     float mw = measureText(plTitle, fs);
     for (auto& o : mPvPlChooserOpts) mw = fmaxf(mw, measureText(o.c_str(), fs));
-    float pw = mw + PXD(0.08f), ph = lh * (n + 1) + PSZ(0.05f);
+    // As many rows as fit, and names cut to the screen's width.
+    mw = fminf(mw, W * 0.92f - PXD(0.08f));
+    const int rows = std::max(1, std::min(n, (int)((H * 0.92f - PSZ(0.05f)) / lh) - 1));
+    const int first = nanophoto::firstRow(n, rows, mPvPlChooserSel);
+    float pw = mw + PXD(0.08f), ph = lh * (rows + 1) + PSZ(0.05f);
     float px = (W - pw) * 0.5f, py = (H - ph) * 0.5f;
     drawQuad(px, py, pw, ph, 0.07f, 0.08f, 0.10f, 0.92f * t);
     // Touch: a row is chosen as X chooses it; a tap outside the panel cancels, as O does.
@@ -2834,13 +2884,21 @@ void NanoMenu::drawPvPlChooser() {
             if (mPvPlChooserActive) { pvPlChooserCancel(); mDisplayDirty = true; }
         });
         mTouch.block({px, py, pw, ph});
+        if (rows < n)
+            mTouch.scroll({px, py, pw, ph}, TouchZones::kUpDown, lh, [this](int dir) {
+                const int s = mPvPlChooserSel + dir;
+                if (!mPvPlChooserActive || s < 0 || s >= (int)mPvPlChooserOpts.size()) return false;
+                mPvPlChooserSel = s;
+                mDisplayDirty = true;
+                return true;
+            });
     }
     float cx = W * 0.5f;
     float titleY = py + PSZ(0.05f);
     float tw = measureText(plTitle, fs);
     drawText(plTitle, cx - tw * 0.5f, ps3::baselineToTopY(titleY, fs), fs, 1, 1, 1, 0.95f * t);
-    for (int i = 0; i < n; i++) {
-        float oy = titleY + lh * (i + 1);
+    for (int i = first; i < first + rows; i++) {
+        float oy = titleY + lh * (i - first + 1);
         bool sel = (i == mPvPlChooserSel);
         if (touch)
             mTouch.tap({px, oy - lh * 0.5f, pw, lh}, [this, i]() {
@@ -2850,8 +2908,13 @@ void NanoMenu::drawPvPlChooser() {
                 mDisplayDirty = true;
             });
         if (sel) drawQuad(px + PXD(0.02f), oy - lh * 0.42f, pw - PXD(0.04f), lh * 0.82f, 1, 1, 1, 0.18f * t);
-        float ow = measureText(mPvPlChooserOpts[i].c_str(), fs);
-        drawText(mPvPlChooserOpts[i].c_str(), cx - ow * 0.5f, ps3::baselineToTopY(oy, fs), fs,
+        std::string name = mPvPlChooserOpts[i];
+        float ow = measureText(name.c_str(), fs);
+        if (ow > mw + 0.5f) {
+            while (!name.empty() && (ow = measureText((name + "...").c_str(), fs)) > mw) nanophoto::dropLastChar(&name);
+            name += "...";
+        }
+        drawText(name.c_str(), cx - ow * 0.5f, ps3::baselineToTopY(oy, fs), fs,
                  sel ? 1.0f : 0.82f, sel ? 1.0f : 0.82f, sel ? 1.0f : 0.85f, 0.95f * t);
     }
 }
@@ -2928,6 +2991,7 @@ void NanoMenu::photoMultiActivate() {
 }
 void NanoMenu::renderPhotoMulti() {
     int W = mWidth, H = mHeight;
+    pvDrainDecodes();
     drawQuad(0, 0, (float)W, (float)H, 0, 0, 0, 1.0f);
     float ts = fmaxf(1.0f, (float)H / 768.0f);
     // header (only the delete mode is reachable now; Copy Multiple was dropped)
@@ -2989,17 +3053,8 @@ void NanoMenu::renderPhotoMulti() {
         }
     }
     if (!need.empty()) {
-        int fast = 8, cold = 2;
-        for (int pIdx : need) {
-            if (fast <= 0 && cold <= 0) break;
-            const PhotoItem& pp = mPhotos[pIdx];
-            std::string cf = photoCacheFile(pp.file, pp.mtime, pp.sz, 't');
-            bool cached = (access(cf.c_str(), F_OK) == 0);
-            if (cached) { if (fast <= 0) continue; fast--; }
-            else        { if (cold <= 0) continue; cold--; }
-            photoThumb(pIdx);
-        }
-        photoThumbEvict();
+        photoLoadThumbs(need);
+        photoThumbEvict(mPhotoMultiItems, top, top + visRows - 1);
     }
     // side buttons
     const char* btnLabels[3] = {trDyn("Select All"), trDyn("Clear All"), trDyn("OK")};
