@@ -180,6 +180,14 @@
  *                   none is refused, and BFI runs again at the next flips
  *   bfi_mode_while_off
  *                   a 120 Hz mode set while BFI is off: turned on, every 60 fps frame is shown
+ *   bfi_vblank_fails
+ *                   drmWaitVBlank fails for a while under a running game: the game goes on, each flip
+ *                   gets its event, and once the waits work again it has its own rate back
+ *   bfi_parked      BFI turned off with a game that takes its last event only much later: the hook's
+ *                   thread goes to sleep, and the game has its own rate once BFI is on again
+ *   bfi_stale       a game that stops calling drmHandleEvent and reads the fd itself: the event it did
+ *                   not take reaches it by a commit, and it goes on at the shown rate
+ *   bfi_first_drop  the frame dropped at the game's first drmHandleEvent: its event waits for the vblank
  *   bfi_fence       an atomic game whose commits set OUT_FENCE_PTR: none is held (each fence is
  *                   written at the call), BFI stays off for the launch
  *
@@ -3605,6 +3613,7 @@ typedef struct {
     int atomic, bypass, fence;
     int64_t period_ns;
     int run; /* atomic */
+    int park; /* atomic: it waits after its next flip, before it reads that flip's event */
     int flips, errors, events, dups, unknown; /* atomic */
     int late_fences; /* atomic: commits whose OUT_FENCE_PTR was not written by the time the call returned */
     unsigned char got[BFI_FLIPS];
@@ -3665,8 +3674,9 @@ static void* bfi_game_loop(void* arg) {
             continue;
         }
         __atomic_add_fetch(&b->flips, 1, __ATOMIC_RELAXED);
+        while (__atomic_load_n(&b->run, __ATOMIC_ACQUIRE) && __atomic_load_n(&b->park, __ATOMIC_ACQUIRE)) sleep_ms(1);
         while (__atomic_load_n(&b->run, __ATOMIC_ACQUIRE) && !__atomic_load_n(&b->got[i], __ATOMIC_ACQUIRE)) {
-            if (b->bypass)
+            if (__atomic_load_n(&b->bypass, __ATOMIC_RELAXED))
                 fk_read_events(b->g.fd, &ctx);
             else
                 drmHandleEvent(b->g.fd, &ctx);
@@ -4340,6 +4350,122 @@ static void scenario_bfi_mode_while_off(void) {
     no_violations();
 }
 
+/* The vblank waits fail under a running game, its last event still to come: no wake-up event comes
+ * either, so its events go with the commits until a wait works again. */
+static void scenario_bfi_vblank_fails(void) {
+    bfi_game b;
+    int flips, mark;
+    write_settings("persist.gammaos.bfi.enable=true\npersist.gammaos.bfi.mode=layer\npersist.gammaos.bfi.black_floor=0.1\n");
+    dev_h700();
+    bfi_game_start(&b, 0, 60000);
+    sleep_ms(50);
+    fk_log_clear();
+    bfi_run(&b);
+    sleep_ms(300);
+    fk_refuse_vblank(1);
+    sleep_ms(100);
+    flips = bfi_count(&b.flips);
+    sleep_ms(500);
+    CHECK(bfi_count(&b.flips) >= flips + 8, "no vblank to wait for: the game goes on (%d -> %d flips)", flips,
+          bfi_count(&b.flips));
+    fk_refuse_vblank(0);
+    sleep_ms(1000); /* the next try is a second after the first failure */
+    mark = fk_log_lines();
+    flips = bfi_count(&b.flips);
+    sleep_ms(1000);
+    CHECK(fk_log_index("vblank", mark) >= 0, "the waits are tried again:\n%s", fk_log());
+    CHECK(bfi_count(&b.flips) >= flips + 40, "the game has its own rate back, not the shown one: %d flips in 1 s",
+          bfi_count(&b.flips) - flips);
+    bfi_stop(&b);
+    bfi_events_ok(&b, "vblank waits refused");
+    no_violations();
+}
+
+/* RetroArch with triple buffering waits at the pause gate before it reads its last flip's event. The
+ * time under the Quick Menu is not a sign that it reads the fd itself, and needs no thread awake. */
+static void scenario_bfi_parked(void) {
+    bfi_game b;
+    int flips, mark;
+    write_settings("persist.gammaos.bfi.enable=true\npersist.gammaos.bfi.mode=layer\npersist.gammaos.bfi.black_floor=0.1\n");
+    dev_h700();
+    bfi_game_start(&b, 0, 60000);
+    sleep_ms(50);
+    fk_log_clear();
+    bfi_run(&b);
+    sleep_ms(300);
+    __atomic_store_n(&b.park, 1, __ATOMIC_RELEASE);
+    sleep_ms(100);
+    write_settings("persist.gammaos.bfi.enable=false\npersist.gammaos.bfi.mode=layer\npersist.gammaos.bfi.black_floor=0.1\n");
+    sleep_ms(1200);
+    mark = fk_log_lines();
+    sleep_ms(200);
+    CHECK(fk_log_index("vblank", mark) < 0 && fk_log_index("vblank-event", mark) < 0,
+          "the thread sleeps while the event waits for the game:\n%s", fk_log());
+    write_settings("persist.gammaos.bfi.enable=true\npersist.gammaos.bfi.mode=layer\npersist.gammaos.bfi.black_floor=0.1\n");
+    sleep_ms(200);
+    flips = bfi_count(&b.flips);
+    __atomic_store_n(&b.park, 0, __ATOMIC_RELEASE);
+    sleep_ms(1000);
+    CHECK(bfi_count(&b.flips) >= flips + 40, "the game has its own rate, not the shown one: %d flips in 1 s",
+          bfi_count(&b.flips) - flips);
+    bfi_stop(&b);
+    bfi_events_ok(&b, "parked");
+    no_violations();
+}
+
+static void scenario_bfi_stale(void) {
+    bfi_game b;
+    int flips;
+    write_settings("persist.gammaos.bfi.enable=true\npersist.gammaos.bfi.mode=layer\npersist.gammaos.bfi.black_floor=0.1\n");
+    dev_h700();
+    bfi_game_start(&b, 0, 60000);
+    sleep_ms(50);
+    fk_log_clear();
+    bfi_run(&b);
+    sleep_ms(300);
+    __atomic_store_n(&b.bypass, 1, __ATOMIC_RELAXED);
+    sleep_ms(1000); /* 30 refreshes until the event counts as not taken, and time to spare */
+    flips = bfi_count(&b.flips);
+    sleep_ms(1000);
+    flips = bfi_count(&b.flips) - flips;
+    CHECK(flips >= 10 && flips <= 40, "it goes on, at the shown rate, about 30 fps: %d flips in 1 s", flips);
+    bfi_stop(&b);
+    bfi_events_ok(&b, "stale");
+    no_violations();
+}
+
+/* The frame held when the game first calls drmHandleEvent has its own event; replaced before the vblank,
+ * that event is still for the vblank, not for the next call. 10 Hz, right after a vblank: 0.1 s to go. */
+static void scenario_bfi_first_drop(void) {
+    bfi_game b;
+    drmEventContext ctx;
+    drmVBlank v;
+    int64_t start, first = 0;
+    write_settings("persist.gammaos.bfi.enable=true\npersist.gammaos.bfi.mode=layer\npersist.gammaos.bfi.black_floor=0.1\n");
+    dev_h700();
+    bfi_game_start(&b, 0, 10000);
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.version = 2;
+    ctx.page_flip_handler = bfi_on_flip;
+    sleep_ms(50);
+    memset(&v, 0, sizeof(v));
+    v.request.type = DRM_VBLANK_RELATIVE;
+    v.request.sequence = 1;
+    CHECK(drmWaitVBlank(b.g.fd, &v) == 0, "a vblank");
+    start = mono_ns();
+    CHECK(drmModePageFlip(b.g.fd, CRTC, b.g.fbs[0], EVENT, (void*)(uintptr_t)1) == 0, "the first flip");
+    drmHandleEvent(b.g.fd, &ctx); /* nothing to read yet */
+    CHECK(drmModePageFlip(b.g.fd, CRTC, b.g.fbs[1], EVENT, (void*)(uintptr_t)2) == 0, "the second, in its place");
+    while (bfi_count(&b.events) < 2 && mono_ns() - start < 2000000000LL) {
+        drmHandleEvent(b.g.fd, &ctx);
+        if (first == 0 && bfi_count(&b.events) > 0) first = mono_ns() - start;
+        usleep(200);
+    }
+    CHECK(first >= 50000000LL, "the dropped flip's event comes at the vblank (%.1f ms)", (double)first / 1e6);
+    CHECK(b.got[0] && b.got[1] && bfi_count(&b.dups) == 0, "both flips have their events, once each");
+    no_violations();
+}
+
 /* An atomic game whose commits set OUT_FENCE_PTR (the kernel writes the fence's fd into the game's
  * memory at the commit): a held copy would write it later, into memory the game may have reused, so
  * no such commit is held and BFI stays off for the launch. */
@@ -4598,6 +4724,8 @@ static const scenario kScenarios[] = {
     {"bfi_ctm_modeset", scenario_bfi_ctm_modeset}, {"bfi_ctm_legacy", scenario_bfi_ctm_legacy},
     {"bfi_ctm_reinit", scenario_bfi_ctm_reinit}, {"bfi_ctm_device", scenario_bfi_ctm_device},
     {"bfi_modeset", scenario_bfi_modeset}, {"bfi_mode_while_off", scenario_bfi_mode_while_off},
+    {"bfi_vblank_fails", scenario_bfi_vblank_fails}, {"bfi_parked", scenario_bfi_parked},
+    {"bfi_stale", scenario_bfi_stale},       {"bfi_first_drop", scenario_bfi_first_drop},
     {"retarget", scenario_retarget},         {"retarget_bfi", scenario_retarget_bfi},
     {"fork", scenario_fork},                 {"loader", scenario_loader},
     {"junk", scenario_junk},                 {"reconnect", scenario_reconnect},

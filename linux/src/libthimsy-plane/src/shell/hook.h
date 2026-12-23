@@ -374,7 +374,7 @@ typedef struct {
                                    * With the colour it stays 1 until the colour is back, whatever shows */
     int bfi_black_mode;           /* the mode the black on screen was made in */
     int bfi_restore_tries;
-    int bfi_vbl_failed;           /* drmWaitVBlank failed: the thread ticks by the clock */
+    int bfi_vbl_failed;           /* the last drmWaitVBlank failed: the thread ticks by the clock */
     int64_t bfi_tick_ns;          /* by the clock: when the next tick is due */
     int64_t bfi_vbl_ns;           /* the last vblank seen (the thread's wait, or a wake-up event) */
     unsigned bfi_vbl_seq;
@@ -382,7 +382,7 @@ typedef struct {
     int64_t bfi_last_flip_ns;     /* the game's last held flip, for its frame period */
     int bfi_handle_seen;          /* the game calls drmHandleEvent: its events can be synthetic */
     int bfi_fallback_hold;        /* an event went untaken: held frames keep their own events */
-    int bfi_logged_mode_fallback, bfi_logged_hold, bfi_logged_fallback, bfi_logged_vbl;
+    int bfi_logged_mode_fallback, bfi_logged_hold, bfi_logged_fallback, bfi_logged_vbl, bfi_logged_wait;
     uint32_t bfi_black_handle, bfi_black_fb, bfi_black_w, bfi_black_h, bfi_black_format;
     double bfi_black_floor_made;
     uint32_t bfi_black_blob;      /* ctm or gamma: the black CTM or GAMMA_LUT blob, kept */

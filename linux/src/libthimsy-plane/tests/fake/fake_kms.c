@@ -156,6 +156,7 @@ static int64_t s_vbl_base;
 static fk_event s_events[MAX_EVENTS];
 static int s_nevents;
 static int s_strict; /* fk_strict_flips */
+static int s_refuse_vblank; /* fk_refuse_vblank */
 static uint32_t s_refuse_hz; /* fk_refuse_refresh */
 static int s_dumb_after, s_dumb_fail; /* fk_refuse_dumb */
 static int s_refuse_mods; /* fk_refuse_modifiers */
@@ -299,6 +300,7 @@ void fk_reset(const char* driver) {
     memset(&s_caps, 0, sizeof(s_caps));
     s_nevents = 0;
     s_strict = 0;
+    s_refuse_vblank = 0;
     s_refuse_hz = 0;
     s_dumb_after = s_dumb_fail = s_refuse_mods = 0;
     {
@@ -445,6 +447,12 @@ void fk_crtc_refresh_mhz(uint32_t crtc_id, uint32_t mhz) {
 void fk_strict_flips(int on) {
     pthread_mutex_lock(&s_lock);
     s_strict = on;
+    pthread_mutex_unlock(&s_lock);
+}
+
+void fk_refuse_vblank(int on) {
+    pthread_mutex_lock(&s_lock);
+    s_refuse_vblank = on;
     pthread_mutex_unlock(&s_lock);
 }
 
@@ -1073,6 +1081,12 @@ int drmWaitVBlank(int fd, drmVBlankPtr vbl) {
     if (ci >= s_ncrtcs) {
         pthread_mutex_unlock(&s_lock);
         fk_logf("vblank refused: no CRTC %d", ci);
+        errno = EINVAL;
+        return -1;
+    }
+    if (s_refuse_vblank) {
+        pthread_mutex_unlock(&s_lock);
+        fk_logf("no-vblank type=0x%x", type);
         errno = EINVAL;
         return -1;
     }

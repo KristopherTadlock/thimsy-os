@@ -63,6 +63,15 @@ static int s_passed;                /* a flip of the game's went to the kernel s
 static int s_released;              /* BFI stopped, and nothing of the hook's is in the game's way any more */
 static int s_reread;                /* the mode may be another by now: the CRTC is read again at the next hold */
 
+static int64_t s_vbl_gap_ns;        /* bfi_vbl_failed: how long after a failed wait the next is tried, and when */
+static int64_t s_vbl_retry_ns;
+static unsigned s_idle_ticks;       /* ticks since BFI stopped with nothing left but events the game has not taken */
+
+/* A failed vblank wait is tried again after this long, then twice as long each time up to the longest: a
+ * wait whose vblank never comes takes the kernel up to three seconds to give up. */
+#define TP_BFI_VBL_RETRY_NS 1000000000LL
+#define TP_BFI_VBL_RETRY_MAX_NS 60000000000LL
+
 /* A synthetic event of a flip held while BFI stops: due only once the thread has sent the frame. */
 #define TP_BFI_NOT_DUE INT64_MAX
 
@@ -185,7 +194,10 @@ static int refresh_locked(void) {
     tp_bfi_set_enabled(&tp_g.bfi, s.enabled);
     tp_bfi_set_menu_up(&tp_g.bfi, menu_up_locked());
     active = tp_bfi_active(&tp_g.bfi) && tp_g.thread_started && tp_g.drm_fd >= 0 && !tp_stack_active_locked();
-    if (active && !tp_g.bfi_active) s_reread = 1;
+    if (active && !tp_g.bfi_active) {
+        s_reread = 1;
+        s_vbl_gap_ns = s_vbl_retry_ns = 0;
+    }
     tp_g.bfi_active = active;
     if (active)
         s_released = 0;
@@ -247,10 +259,13 @@ static int take_real_event_locked(int fd, tp_bfi_event* out) {
 }
 
 /* The commit that was to carry e was refused: e goes back at the head of the queue, or is given up
- * after TP_BFI_EVENT_TRIES. */
+ * after TP_BFI_EVENT_TRIES: a game that calls drmHandleEvent gets it from the next call then. */
 static void put_back_event_locked(tp_bfi_event* e) {
     const int n = tp_g.bfi_event_count;
-    if (++e->tries >= TP_BFI_EVENT_TRIES || n >= TP_BFI_EVENTS) {
+    if (++e->tries >= TP_BFI_EVENT_TRIES && tp_g.bfi_handle_seen &&
+        queue_event_locked(e->user_data, e->fd, e->crtc_id, -1, 0))
+        return;
+    if (e->tries >= TP_BFI_EVENT_TRIES || n >= TP_BFI_EVENTS) {
         tp_log("bfi: a page-flip event the hook's commits could not carry is lost");
         return;
     }
@@ -293,6 +308,26 @@ static void note_vblank_locked(int64_t t, unsigned seq) {
     tp_g.bfi_vbl_ns = t;
     tp_g.bfi_vbl_seq = seq;
     tp_g.bfi_vbl_count++;
+}
+
+/* The vblank wait failed: the CRTC is off or its driver has no working vblank now. The thread follows
+ * the clock, and no wake-up event comes either, so a game blocked on its fd would wait for a synthetic
+ * event for ever: the queued ones become real, carried by the hook's next commits, and held frames keep
+ * their own until a wait works again. */
+static void vblank_failed_locked(int64_t now) {
+    int i;
+    for (i = 0; i < tp_g.bfi_event_count; i++)
+        if (tp_g.bfi_events[i].after_ns >= 0) tp_g.bfi_events[i].real = 1; /* -1: no commit could carry it */
+    s_vbl_gap_ns = s_vbl_gap_ns == 0 ? TP_BFI_VBL_RETRY_NS : 2 * s_vbl_gap_ns;
+    if (s_vbl_gap_ns > TP_BFI_VBL_RETRY_MAX_NS) s_vbl_gap_ns = TP_BFI_VBL_RETRY_MAX_NS;
+    s_vbl_retry_ns = now + s_vbl_gap_ns;
+    if (!tp_g.bfi_vbl_failed && !tp_g.bfi_logged_wait) {
+        tp_g.bfi_logged_wait = 1;
+        tp_log("bfi: drmWaitVBlank failed on CRTC %u: the black refreshes follow the clock, and the game's flips keep "
+               "their own events, until it works again",
+               (unsigned)tp_g.bfi_crtc);
+    }
+    tp_g.bfi_vbl_failed = 1;
 }
 
 /* An event owed for a long time was not taken: the game does not read its events through
@@ -671,13 +706,13 @@ static void release_pending_locked(void) {
 
 /* The held frame is dropped: replaced by a newer flip, refused twice, or its framebuffer gone. Its
  * event, when the frame was to carry it, is still owed: synthetic for a game that calls
- * drmHandleEvent, else real on the hook's next commit. */
+ * drmHandleEvent (at the next vblank, as a flip's comes), else real on the hook's next commit. */
 static void drop_pending_locked(void) {
     tp_bfi_frame* p = &tp_g.bfi_pending;
     if (p->kind == 0) return;
     if (p->own_event) {
-        const int real = !tp_g.bfi_handle_seen || tp_g.bfi_fallback_hold;
-        if (!queue_event_locked(p->user_data, p->fd, p->crtc_id, -1, real))
+        const int real = !tp_g.bfi_handle_seen || tp_g.bfi_fallback_hold || tp_g.bfi_vbl_failed;
+        if (!queue_event_locked(p->user_data, p->fd, p->crtc_id, tp_now_ns(), real))
             tp_log("bfi: the event queue is full: a dropped frame's event is lost");
         else if (!real)
             arm_wake_locked(p->fd);
@@ -867,7 +902,7 @@ static int hold_locked(tp_bfi_frame* f) {
     f->flags &= ~(uint32_t)DRM_MODE_PAGE_FLIP_ASYNC;      /* BFI shows frames at vblanks only */
     f->own_event = 0;
     if (f->flags & DRM_MODE_PAGE_FLIP_EVENT) {
-        if (tp_g.bfi_handle_seen && !tp_g.bfi_fallback_hold &&
+        if (tp_g.bfi_handle_seen && !tp_g.bfi_fallback_hold && !tp_g.bfi_vbl_failed &&
             queue_event_locked(f->user_data, f->fd, f->crtc_id, tp_g.bfi_active ? now : TP_BFI_NOT_DUE, 0)) {
             f->flags &= ~(uint32_t)DRM_MODE_PAGE_FLIP_EVENT;
             arm_wake_locked(f->fd);
@@ -951,6 +986,7 @@ void tp_bfi_passed_locked(int modeset) {
     if (modeset) {
         s_reread = 1;         /* the mode, its size and refresh */
         s_plane = s_crtc = 0; /* the plane may be on another CRTC now */
+        s_vbl_gap_ns = s_vbl_retry_ns = 0; /* and its vblanks may work */
     }
     /* The frame that went through replaced layer's black; the colour's is still on the CRTC. */
     if (tp_g.bfi_black_mode == TP_BFI_MODE_LAYER)
@@ -1011,19 +1047,35 @@ int64_t tp_bfi_thread_locked(int64_t now_ns, int64_t vbl_ns, unsigned vbl_seq) {
     uint64_t frame = 0;
     int64_t at;
     if (!tp_g.bfi_started) return tick(0);
-    if (vbl_ns > 0) note_vblank_locked(vbl_ns, vbl_seq);
-    if (vbl_ns < 0 && !tp_g.bfi_vbl_failed) {
-        tp_g.bfi_vbl_failed = 1;
-        tp_log("bfi: drmWaitVBlank failed on CRTC %u: the black refreshes follow the clock", (unsigned)tp_g.bfi_crtc);
+    if (vbl_ns > 0) {
+        note_vblank_locked(vbl_ns, vbl_seq);
+        tp_g.bfi_vbl_failed = 0;
+        s_vbl_gap_ns = s_vbl_retry_ns = 0;
+    } else if (vbl_ns < 0) {
+        vblank_failed_locked(now_ns);
     }
     if (!refresh_locked()) {
+        int i, real = 0;
         flush_locked();
         send_owed_locked();
-        if (s_released && tp_g.bfi_pending.kind == 0 && !tp_g.bfi_black_on && tp_g.bfi_event_count == 0) return tick(0);
+        for (i = 0; i < tp_g.bfi_event_count; i++) {
+            real |= tp_g.bfi_events[i].real;
+            /* A game gated under the menu takes its event when it goes on: the time here says nothing
+             * about how it reads its events (stale_events_locked). */
+            tp_g.bfi_events[i].queued_vbl = tp_g.bfi_vbl_count;
+        }
+        if (s_released && tp_g.bfi_pending.kind == 0 && !tp_g.bfi_black_on && !real) {
+            if (tp_g.bfi_event_count == 0) return tick(0);
+            /* The events left are due and the game's fd has been readable for a while: its next
+             * drmHandleEvent gives them, however long that takes, with no thread awake for it. */
+            if (s_idle_ticks >= TP_BFI_STALE_VBLANKS) return tick(0);
+            if (vbl_ns > 0 || tp_g.bfi_vbl_failed) s_idle_ticks++;
+        }
         if (has_synthetic_locked() && tp_g.bfi_handle_seen) arm_wake_locked(tp_g.drm_fd);
         /* At the next vblank, when what was just committed has landed. */
         return tick(tp_g.bfi_vbl_failed ? now_ns + tp_g.bfi_refresh_ns : TP_BFI_WAIT_VBLANK);
     }
+    s_idle_ticks = 0;
     adopt_held_locked();
     stale_events_locked();
     if (tp_g.bfi_vbl_failed) {
@@ -1061,7 +1113,7 @@ int64_t tp_bfi_thread_locked(int64_t now_ns, int64_t vbl_ns, unsigned vbl_seq) {
     /* A synthetic event still owed: the game's fd is woken at the next vblank too, in case it read
      * the last wake-up before the event was due. */
     if (has_synthetic_locked() && tp_g.bfi_handle_seen) arm_wake_locked(tp_g.drm_fd);
-    return tick(tp_g.bfi_vbl_failed ? tp_g.bfi_tick_ns : TP_BFI_WAIT_VBLANK);
+    return tick(tp_g.bfi_vbl_failed && now_ns < s_vbl_retry_ns ? tp_g.bfi_tick_ns : TP_BFI_WAIT_VBLANK);
 }
 
 void tp_bfi_teardown_locked(void) {
@@ -1086,6 +1138,8 @@ void tp_bfi_teardown_locked(void) {
     tp_g.bfi_started = 0;
     tp_g.bfi_active = 0; /* until the next device's first flip */
     tp_g.bfi_vbl_failed = 0; /* a revoked lease's waits fail; the next device's need not */
+    s_vbl_gap_ns = s_vbl_retry_ns = 0;
+    s_idle_ticks = 0;
     s_passed = 0;
     s_released = 1; /* nothing of the hook's is on the next device */
 }
