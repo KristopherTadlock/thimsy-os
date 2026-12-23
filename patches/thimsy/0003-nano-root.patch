@@ -27499,7 +27499,7 @@ index 25ca944af11..d0340a65ac7 100644
  // PSP-clock transition wave surge (spec 5.6): the host sets the clock reveal
  // scalar each frame; the wave crest swells with a half-sine over reveal
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Boot.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Boot.cpp
-index 95933cb3497..c2c401e5876 100644
+index 95933cb3497..216dcf7d54a 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Boot.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Boot.cpp
 @@ -1,196 +1,31 @@
@@ -27891,7 +27891,18 @@ index 95933cb3497..c2c401e5876 100644
  static std::string       gEsdeSfxPath[7];
  static std::atomic<bool> gEsdeSfxOpening[7];
  
-@@ -463,7 +292,7 @@ void NanoMenu::esdeCacheSounds() {
+@@ -435,8 +264,9 @@ void NanoMenu::esdeSfx(int which) {
+     if (which < 0 || which >= 7) return;
+     const std::string path = mEsdeSoundPath[which];   // cached at load; no live-doc race
+     if (path.empty()) return;
++    if (gEsdeSfxOpening[which].load()) return;    // one decode in flight per clip; it writes gEsdeSfxPath
+     if (gEsdeSfx[which].loaded() && gEsdeSfxPath[which] == path) { gEsdeSfx[which].trigger(); return; }
+-    if (gEsdeSfxOpening[which].exchange(true)) return;    // one decode in flight per clip
++    gEsdeSfxOpening[which].store(true);           // only the render thread comes here
+     std::thread([which, path]() {
+         if (gEsdeSfx[which].load(path, 0.8f)) { gEsdeSfxPath[which] = path; gEsdeSfx[which].trigger(); }
+         gEsdeSfxOpening[which].store(false);
+@@ -463,7 +293,7 @@ void NanoMenu::esdeCacheSounds() {
  // Per-frame DSi SFX driver: detect nav / drill / back / launch by DIFFING this frame's menu state
  // against the previous frame, so exactly one sound fires per event regardless of whether the change
  // came from the D-pad or from touch (no per-call-site wiring, no double-fire). Called once per frame
@@ -27900,7 +27911,7 @@ index 95933cb3497..c2c401e5876 100644
  void NanoMenu::ndsSfxTick() {
      if (!mNdsTheme) return;
      static bool    sInit = false, sRoot = true, sModal = false;
-@@ -488,7 +317,7 @@ void NanoMenu::ndsSfxTick() {
+@@ -488,7 +318,7 @@ void NanoMenu::ndsSfxTick() {
                          : 0;
  
      if (!sInit) { sInit = true; sRoot = root; sDepth = depth; sSel = sel; sModal = modal; sModalSel = modalSel; return; }
@@ -27909,7 +27920,7 @@ index 95933cb3497..c2c401e5876 100644
          sRoot = root; sDepth = depth; sSel = sel; sModal = modal; sModalSel = modalSel; return;
      }
  
-@@ -507,22 +336,19 @@ void NanoMenu::ndsSfxTick() {
+@@ -507,22 +337,19 @@ void NanoMenu::ndsSfxTick() {
      sRoot = root; sDepth = depth; sSel = sel; sModal = modal; sModalSel = modalSel;
  }
  
@@ -27938,7 +27949,7 @@ index 95933cb3497..c2c401e5876 100644
          if (!mDirectAmbiancePlaying) {
              nanoDirectStartLoop(dsiAudioPath("menu_ambiance.wav"), dsiEarlyAudioGain(0.56f));   // web 0.8*0.7
              mDirectAmbiancePlaying = true;
-@@ -549,8 +375,6 @@ void NanoMenu::ndsAmbianceTick(bool wantOnHome) {
+@@ -549,8 +376,6 @@ void NanoMenu::ndsAmbianceTick(bool wantOnHome) {
          return;
      }
      if (!mAmbiancePlaying) {
@@ -27947,7 +27958,7 @@ index 95933cb3497..c2c401e5876 100644
          mAmbianceOpening.store(true);
          std::string path = dsiAudioPath("menu_ambiance.wav");
          std::thread([this, path]() {
-@@ -569,8 +393,8 @@ void NanoMenu::ndsAmbianceTick(bool wantOnHome) {
+@@ -569,8 +394,8 @@ void NanoMenu::ndsAmbianceTick(bool wantOnHome) {
  
  // PS3 XMB early-boot audio hold. The DSi keeps card0 (the direct-ALSA PCM) held open through the
  // pre-boot-complete window via its menu_ambiance loop, so its nav SFX mix into an already-open
@@ -27958,7 +27969,7 @@ index 95933cb3497..c2c401e5876 100644
  // audio HAL was grabbing it (EBUSY), permanently latching gEng.failed and dropping all PS3 early
  // SFX onto the still-blocked AAudio path -> silence until boot_completed. Fix: hold card0 open with
  // SILENCE through the pre-boot-complete window (nav one-shots mix in), then hand it to the HAL at
-@@ -617,538 +441,4 @@ void NanoMenu::nanoDirectHandoffTick() {
+@@ -617,538 +442,4 @@ void NanoMenu::nanoDirectHandoffTick() {
      mDirectHandedOff = true;
  }
  
