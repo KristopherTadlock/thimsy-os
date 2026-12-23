@@ -1305,7 +1305,7 @@ fn flash_checks_the_base_the_connection_and_each_partition() {
         "{err:#}"
     );
     assert!(err.to_string().contains("boot_a"), "{err}");
-    assert!(!format!("{err:#}").contains("still recoverable"), "{err:#}");
+    assert!(!format!("{err:#}").contains("stopped partway"), "{err:#}");
     let text = std::fs::read_to_string(&log).unwrap();
     assert!(!written(&text), "{text}");
 
@@ -1317,7 +1317,7 @@ fn flash_checks_the_base_the_connection_and_each_partition() {
     let (code, hint) = crate::error::code_of(&err);
     assert_eq!(code, Code::DeviceNotFound, "{err:#}");
     assert!(hint.unwrap().contains("Repeat the download-mode steps"));
-    assert!(!format!("{err:#}").contains("still recoverable"), "{err:#}");
+    assert!(!format!("{err:#}").contains("stopped partway"), "{err:#}");
     // On Linux, with the device connected but not openable: USB access.
     crate::detect::test::DEVICES.with(|d| *d.borrow_mut() = Some(vec![(0x1782, 0x4d00, None)]));
     let (rep, _) = quiet();
@@ -1326,11 +1326,14 @@ fn flash_checks_the_base_the_connection_and_each_partition() {
     assert_eq!(code, Code::DeviceNotFound, "{err:#}");
     assert!(hint.unwrap().contains("USB connection"), "{err:#}");
     crate::detect::test::DEVICES.with(|d| *d.borrow_mut() = Some(vec![]));
-    // A write that breaks off after the first confirmed one: "recoverable".
+    // A write that breaks off after the first confirmed one: says so.
     fake_env(&[("FAKE_SPD_SHORT_WRITE", "vendor_boot_b")]);
     let (rep, _) = quiet();
     let err = flash::flash(&fx.catalog, &o(flash::Mode::Full), &rep).unwrap_err();
-    assert!(format!("{err:#}").contains("still recoverable"), "{err:#}");
+    assert!(
+        format!("{err:#}").contains("stopped partway: the device may not start"),
+        "{err:#}"
+    );
 
     // An unpacked partition changed after unpacking (same size, the stamp
     // still says this image): unpacked again before it's written.

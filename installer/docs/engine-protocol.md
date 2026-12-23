@@ -563,7 +563,9 @@ Errors while flashing:
   passed. At the end it fails unless every planned partition was reported
   written in full, and unless `spd_dump` asked to confirm every write and
   erase. Only once the first write was confirmed does the message start with
-  "flashing stopped; the device is still recoverable from download mode".
+  "flashing stopped partway: the device may not start until the install is
+  run again, from download mode". What was written isn't read back, and
+  nothing records how far a stopped run got: the next one starts over.
 
 Backups go straight to a new folder per run, `DIR/backup/run-<UTC
 time>/<partition>.img` (the final `backup` field), outside the scratch

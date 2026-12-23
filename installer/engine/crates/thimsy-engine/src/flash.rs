@@ -1983,7 +1983,7 @@ impl SpdRun<'_> {
                 // Refused or stopped before the first write was confirmed.
                 return e;
             }
-            e.context("flashing stopped; the device is still recoverable from download mode")
+            e.context("flashing stopped partway: the device may not start until the install is run again, from download mode")
         });
         (ran, slower)
     }
