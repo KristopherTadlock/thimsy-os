@@ -33,6 +33,20 @@ index 00000000000..56079831ad5
 +done
 +[ "$failed" = 0 ] && setprop persist.thimsy.dexopt_done 1
 +exit 0
+diff --git a/frameworks/base/cmds/gammaos-nano/tools/esde-parsecheck/main.cpp b/frameworks/base/cmds/gammaos-nano/tools/esde-parsecheck/main.cpp
+index 7885677730e..869769352a4 100644
+--- a/frameworks/base/cmds/gammaos-nano/tools/esde-parsecheck/main.cpp
++++ b/frameworks/base/cmds/gammaos-nano/tools/esde-parsecheck/main.cpp
+@@ -28,9 +28,6 @@ static std::map<std::string, std::string> sysVars(const std::string& theme) {
+     v["system.theme"] = theme;
+     v["system.name"] = theme;
+     v["system.fullName"] = theme;
+-    v["system.fullName.noCollections"] = theme;
+-    v["system.fullName.autoCollections"] = theme;
+-    v["system.fullName.customCollections"] = theme;
+     return v;
+ }
+ 
 diff --git a/frameworks/base/cmds/gammaos-nano/tools/gen_bitmap_font.c b/frameworks/base/cmds/gammaos-nano/tools/gen_bitmap_font.c
 new file mode 100644
 index 00000000000..24863e165ec
