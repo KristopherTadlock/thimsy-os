@@ -95,6 +95,8 @@
 
 #include <cutils/properties.h>
 
+namespace { std::string shaderPresetPath(); }   // below, with the shader menu's files
+
 // The shader that is on, by the shared model's rules (shade/GlobalShaderModel.h): GS_TYPE_OFF unless
 // persist.gammaos.shader.enable is true as SurfaceFlinger reads it.
 static gs_type gsCurType() {
@@ -11502,7 +11504,9 @@ std::string NanoMenu::resolvePs3ItemValue(const Ps3Item& it) {
     // so the marker is only authoritative for the custom-gl engine; on a platform
     // whose one runner publishes it for every custom type (Linux), for all three.
     if (it.kind == PS3_QUICK && it.a == QA_SHADER_BROWSE && n == "Custom Shader") {
-        std::string preset = readSettingValue(SettingSource::kProp, "persist.gammaos.shader.custom.preset", "");
+        std::string preset = shaderPresetPath();
+        if (preset.empty())   // none, or one whose long path cannot be read any more
+            preset = readSettingValue(SettingSource::kProp, "persist.gammaos.shader.custom.preset", "");
         if (preset.empty()) return std::string("None");
         std::string base = preset.substr(preset.find_last_of('/') + 1);
         const gs_type curType = gsCurType();
@@ -11540,7 +11544,7 @@ std::string NanoMenu::resolvePs3ItemValue(const Ps3Item& it) {
     // Browser preset rows: mark the one currently applied so the user can see which
     // shader is live while trying others in place.
     if (it.kind == PS3_QUICK && it.a == QA_SHADER_PICK_FILE) {
-        std::string cur = readSettingValue(SettingSource::kProp, "persist.gammaos.shader.custom.preset", "");
+        const std::string cur = shaderPresetPath();
         return (!cur.empty() && cur == it.value) ? std::string("Active") : std::string();
     }
     // Use the binding resolved once at item build (makeDataItem) instead of
@@ -12501,11 +12505,28 @@ thimsy::shade::ShadeIo& gsFiles() {
     return files;
 }
 
+// The path of the custom preset that is set, as it was picked: the setting's value, or for a long one
+// the line of the file it names. The rows ask every frame, so the file is read once a value.
+std::string shaderPresetPath() {
+    static std::string sValue, sPath;
+    const std::string value = readSettingValue(SettingSource::kProp, thimsy::shade::kPresetKey, "");
+    if (value != sValue || sPath.empty()) {
+        sPath = thimsy::shade::presetPathOf(gsFiles(), value);
+        sValue = value;
+    }
+    return sPath;
+}
+
+// Whether what draws the custom preset reads a long path from its file: Nano's own compile driver
+// does, and SurfaceFlinger where it says so (an older one would find no preset and show no shader).
+bool shaderPresetFilesRead() {
+    return nanoshade::running() || property_get_bool("sys.gammaos.shader.preset_files", false);
+}
+
 // The custom preset that is set, canonical ("" with none, or one that is gone).
 std::string shaderPresetNow() {
-    char v[PROPERTY_VALUE_MAX] = {};
-    property_get(thimsy::shade::kPresetKey, v, "");
-    return v[0] ? shaderCanonicalPreset(v) : std::string();
+    const std::string path = shaderPresetPath();
+    return path.empty() ? std::string() : shaderCanonicalPreset(path);
 }
 } // namespace
 
@@ -13143,7 +13164,7 @@ void NanoMenu::shaderPresetWatch() {
     sSeenOnce = true;
     sSeen = raw;
     if (changed && !raw.empty())
-        thimsy::shade::presetChanged(gsFiles(), gsDirString(), shaderCanonicalPreset(raw));
+        thimsy::shade::presetChanged(gsFiles(), gsDirString(), shaderPresetNow());
 }
 
 // Open the custom-preset browser at the RetroArch subfolder that matches the active
@@ -13230,8 +13251,16 @@ void NanoMenu::buildShaderBrowser(const std::string& path, Ps3Level& out) {
 // metadata poll so the Parameters row picks up the new params.
 void NanoMenu::shaderSelectPreset(const std::string& path) {
     if (path.empty()) return;
-    // The key cannot hold it: the preset that is on would stay on, with this one's values.
-    if (path.size() >= PROPERTY_VALUE_MAX) { photoShowBanner(trDyn("The path is too long.")); return; }
+    // The value first: when it cannot be stored, the preset that is on stays on with its own values.
+    if (path.size() >= SB_PATH_MAX || (path.size() > thimsy::shade::kPropertyBytes && !shaderPresetFilesRead())) {
+        photoShowBanner(trDyn("The path is too long."));
+        return;
+    }
+    std::string value;
+    if (!thimsy::shade::presetValueFor(gsFiles(), gsDirString(), path, &value)) {
+        photoShowBanner(trDyn("The setting could not be saved."));   // a full card
+        return;
+    }
     // The preset being left keeps its values: with no override file yet, .shader_params still
     // holds them from before the override file existed, and the pick below overwrites it (9.6's
     // migration, at the last moment it can still be done for that preset).
@@ -13246,7 +13275,7 @@ void NanoMenu::shaderSelectPreset(const std::string& path) {
     unlink(gsTargetPath());
     // A new preset starts at its own target (Apply To: Preset's Choice).
     property_set("persist.gammaos.shader.custom.target", "");
-    property_set("persist.gammaos.shader.custom.preset", path.c_str());
+    property_set("persist.gammaos.shader.custom.preset", value.c_str());
     mShaderMetaDeadlineMs = (long)android::uptimeMillis() + 4000;
     mShaderParams.clear();
     mShaderParamsPreset.clear();

@@ -957,6 +957,12 @@ static void fill_frame(ts_frame* f, unsigned int tex, int sw, int sh, int advanc
     f->crop_size = TS_CROP_SIZE_ANDROID; /* until question Q2 is answered */
     f->budget_px = gs_type_is_custom(tp_g.settings.type) ? budget_px() : 0;
     f->test_overlay = tp_g.settings.test_overlay;
+    /* Resolution Scale and Scanline Density are Whole Screen's, as in Nano's menu and on Android. The
+     * target is the one follow_target_locked settled for this frame. */
+    if (s_target_used == GS_TARGET_COMPOSITION) {
+        f->res_scale = tp_g.settings.res_scale;
+        f->scanline_density = tp_g.settings.scanline_density;
+    }
     f->present_ns = advance ? tp_now_ns() : 0; /* OriginalFPS and FrameTimeDelta follow new frames only */
 }
 

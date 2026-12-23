@@ -11,7 +11,9 @@
  *                  filter and wrap each pass really gets, and whether the context can run the bundle
  *                  at all ("unsupported");
  *   per size       each pass's size for the four scale types, "original" included, and the bytes the
- *                  chain's targets take, against the device's budget (7.6);
+ *                  chain's targets take, against the device's budget (7.6),
+ *                  and, for a preset on the whole screen, what Resolution Scale and Scanline Density
+ *                  make of Original;
  *   per frame      FrameCount with frame_count_mod, the history ring's slots, OriginalFPS and
  *                  FrameTimeDelta from the present times, the vec4 sizes and the MVP of the 0..1 quad
  *                  (5.4), for the plain targets and for a final target turned to the panel;
@@ -357,6 +359,80 @@ static inline long long scp_chain_bytes(const sb_manifest* m, const scp_load* lo
  * builds read it there); 0 or less means unknown, which gets the larger budget. */
 static inline long long scp_budget_bytes(long long mem_total_kb) {
     return (mem_total_kb > 0 && mem_total_kb <= 1572864LL) ? (32LL << 20) : (128LL << 20);
+}
+
+/* ---- Resolution Scale and Scanline Density (global-shaders.md 5.3) ---------------------------- */
+
+/* Whether the preset at path draws the lines or the grid of a low-resolution screen: Android's own
+ * list of words, found anywhere in the path in either case (GammaGLSLShaderChain.cpp, and the two that
+ * GammaVulkanShaderChain.cpp adds). Once per chain, not per frame. */
+static inline int scp_low_res_preset(const char* path) {
+    static const char* const kWords[] = {"crt",      "scanline", "aperture",   "lottes",  "geom",     "easymode",
+                                         "royale",   "ntsc",     "slotmask",   "dotmask", "trinitron", "hyllian",
+                                         "zfast",    "phosphor", "handheld",   "lcd",     "dot-matrix", "gameboy",
+                                         "dmg",      "gba",      "gbc",        "cyclon",  "consumer"};
+    size_t w;
+    const char* p;
+    if (path == NULL) return 0;
+    for (p = path; *p; p++) {
+        for (w = 0; w < sizeof(kWords) / sizeof(kWords[0]); w++) {
+            const char* word = kWords[w];
+            size_t i = 0;
+            while (word[i] && (p[i] >= 'A' && p[i] <= 'Z' ? p[i] - 'A' + 'a' : p[i]) == word[i]) i++;
+            if (word[i] == '\0') return 1;
+        }
+    }
+    return 0;
+}
+
+/* The rows of a picture h rows tall at Resolution Scale res_scale. Auto (*is_auto) leaves every preset
+ * at the full size but a low-resolution one: half up to 480 rows, a quarter from 1080, between the two
+ * in proportion, 384 at most. */
+static inline int scp_base_height(const char* res_scale, int low_res, int h, int* is_auto) {
+    float f = gs_res_scale_parse(res_scale, is_auto);
+    int base;
+    if (*is_auto && low_res) f = h <= 480 ? 0.5f : (h >= 1080 ? 0.25f : 0.5f - 0.25f * (float)(h - 480) / 600.0f);
+    if (f >= 1.0f) return h;
+    base = (int)((float)h * f + 0.5f);
+    if (*is_auto && base > 384) base = 384;
+    return base < 1 ? 1 : base;
+}
+
+typedef struct {
+    scp_size picture; /* the size Original is drawn at: smaller than the picture means a copy */
+    scp_size told;    /* the size the passes are told it has: Original's, pass 0's Source's, the history's */
+} scp_original;
+
+/* w for a height of to in place of from. */
+static inline int scp_width_for_(int w, int from, int to) {
+    const int v = from > 0 ? (int)((double)w * (double)to / (double)from + 0.5) : w;
+    return v < 1 ? 1 : v;
+}
+
+/* What a preset on the whole screen gets for a picture of size whole, shown on view_h rows. Resolution
+ * Scale makes the picture itself smaller. Scanline Density tells a low-resolution preset fewer rows than
+ * that, so its lines are wide enough to see; Off tells the picture's own. The passes keep the sizes of
+ * the whole picture, as Android's do.
+ *
+ * copied: Original is a copy anyway (a turned panel, a scaled plane, history). Auto shrinks that copy,
+ * which costs less than the full one. Where the preset reads the game's own frame Auto makes no copy
+ * for it: it is what a player has who never opened the menu, and they pay for no pass of theirs. The
+ * lines are the same there, as they come from the size told; the picture between them is sampled from
+ * the full frame. */
+static inline scp_original scp_original_plan(const char* res_scale, const char* density, int low_res, scp_size whole,
+                                             int view_h, int copied) {
+    scp_original o;
+    int is_auto = 0;
+    const int lines = low_res ? gs_effect_height(density, view_h) : 0;
+    const int base = scp_base_height(res_scale, low_res, whole.h, &is_auto);
+    o.told.h = base;
+    o.told.w = base == whole.h ? whole.w : scp_width_for_(whole.w, whole.h, base);
+    o.picture = is_auto && !copied ? whole : o.told;
+    if (lines > 0) {
+        o.told.h = lines;
+        o.told.w = scp_width_for_(whole.w, whole.h, lines);
+    }
+    return o;
 }
 
 /* ---- Per frame -------------------------------------------------------------------------------- */

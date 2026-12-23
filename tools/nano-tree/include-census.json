@@ -5833,6 +5833,7 @@
   },
   "shaderc/PlatformAndroid.cpp": {
    "includes": [
+    "nano:shade/ShadeFileIo.h",
     "nano:shaderc/Platform.h",
     "shim:compat/include/cutils/properties.h"
    ]

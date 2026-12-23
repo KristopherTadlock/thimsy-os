@@ -3671,6 +3671,14 @@ By Claude, from a file-by-file review by another agent (Muse). Each finding was 
 - **REFACTORING-82, the CPU Quick Menu on Linux (review of rescue_test.cpp; amends CU-W40-D13-1 and CU-REVIEW-18).** A tap of the function button closes it (padd's summon record, code 1, is read as that button's release). `clearSummon` always clears both summon keys, since no overlay is Nano's home on Linux. The menu asks for the pad again while padd is away, and is painted again when the hook's buffers come late. *Tests:* `rescue_test`, `menu_test`. *Needs a device:* the menu over a hung game, opened and closed with the function button.
 - **REFACTORING-83, the shell gate runs a routed command only as the Android tool would (review of ShellGate.cpp; Linux).** `setprop`, `getprop`, `reboot` and `svc power` are refused with an option or word the tool does not take, an open quote, an operator without its command, or a variable or command substitution. A refusal is logged by its shape only, never the command. A count's lock left by a dead process is taken over after one short wait. *Tests:* `shellgate_test`.
 - **REFACTORING-84, a settings row's default is the value its reader uses while the key is unset (review of nanotree/prefs.py; Android and Linux).** `test_prefs` compares them for every key with a row, and `default_note` explains an exception. The EQ rows take GammaEqDsp.h's defaults, and Widener Pre-gain is a factor (0.1 to 2), not dB. On a dev image, Wireless Debugging reads On while unset, as SSH is on (W7-SSH-4). *Tests:* `test_prefs`, `settings_usb_test`.
+## REFACTORING-85: Linux applies Resolution Scale and Scanline Density, and a preset's path may be long (owner, 2026-12-23)
+
+Resolution Scale and Scanline Density work on Linux as in Android's GL chain, for custom presets on Whole Screen. Auto
+never adds a draw: it shrinks a copy that is made anyway, and otherwise only changes the size the preset is told.
+
+A preset path over 91 bytes is one line in `GammaShader/.params/<hash>.path`, which `persist.gammaos.shader.custom.preset`
+names. Any other value is the path itself. On Android Nano stores such a value only while SurfaceFlinger sets
+`sys.gammaos.shader.preset_files`, which needs a change on nano-144.
 
 ## Group review: Design parity 12-21 and Joey64 (#133-#143) (2026-12-21)
 
