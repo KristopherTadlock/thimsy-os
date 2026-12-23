@@ -629,7 +629,7 @@ class DebugModule : public Module {
         ctx.log("asking about Wireless Debugging on " + ssid + " (" + bssid + ")");
     }
 
-    // The question on screen no longer matters (Wireless Debugging off, the network left or
+    // The question no longer matters (answered, Wireless Debugging off, the network left or
     // changed): NanoPrompt's "<id>.<seq>|cancel" takes it down, as system_server cancels a
     // superseded prompt.
     void cancelAsk(Context& ctx) {
@@ -654,8 +654,9 @@ class DebugModule : public Module {
         const PromptReply r = parsePromptReply(ctx.store().get(kReplyKey), promptId_, kSeq, nonce_);
         if (!r.answered) return;
         const std::string bssid = askedBssid_;
-        askedBssid_.clear();
-        nonce_.clear();
+        // Withdrawn once answered, as system_server does: the next Nano to take the pop-ups over (the
+        // overlay of a game started later) reads the request that stands and would ask it again.
+        cancelAsk(ctx);
         if (r.allow) {
             if (r.always) trust(ctx, bssid);
             allowedBssid_ = bssid;

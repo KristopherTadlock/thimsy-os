@@ -313,6 +313,7 @@ TEST(DebugModule, UntrustedNetworkIsAskedOnceDenyTurnsItOff) {
     EXPECT_EQ(r.wifiReads, 2);
     EXPECT_EQ(r.shown(), id);
     r.rig.setKey(debug::kReplyKey, id + "|-|answer|10|deny|20|always=0");
+    EXPECT_EQ(r.shown(), id + "|cancel");   // answered: no other Nano shows it again
     EXPECT_EQ(r.key(debug::kSshEnabledKey), "0");
     EXPECT_EQ(r.key(debug::kTrustedNowKey), "0");
     r.rig.advance(debug::kWifiPollMs);   // off: no more reads
@@ -343,7 +344,7 @@ TEST(DebugModule, AlwaysTrustsTheNetworkAndLeavingTurnsItOff) {
     r.wifi = {"Home", "aa:bb:cc:dd:ee:ff"};
     r.rig.setKey(debug::kSshEnabledKey, "1");
     EXPECT_EQ(r.key(debug::kTrustedNowKey), "1");
-    EXPECT_EQ(r.shown(), id);
+    EXPECT_EQ(r.shown(), id + "|cancel");
 }
 
 TEST(DebugModule, AllowOnceIsForThisNetworkOnly) {
@@ -353,11 +354,13 @@ TEST(DebugModule, AllowOnceIsForThisNetworkOnly) {
     const std::string first = r.shown();
     r.rig.setKey(debug::kReplyKey, first + "|" + kNonce + "|answer|10|allow|20|always=0");
     EXPECT_EQ(r.key(debug::kTrustedNowKey), "1");
+    EXPECT_EQ(r.shown(), first + "|cancel");   // answered: a game's overlay does not ask it again
     EXPECT_EQ(r.rig.svc.read(debug::kTrustedFile), "");
     r.wifi = {"Cafe", "11:22:33:44:55:66"};
     r.rig.advance(debug::kWifiPollMs);
     EXPECT_EQ(r.key(debug::kTrustedNowKey), "0");
-    EXPECT_NE(r.shown(), first);   // a new question for the new network
+    EXPECT_NE(r.shown(), first + "|cancel");   // a new question for the new network
+    EXPECT_EQ(r.shown().find("cancel"), std::string::npos);
 }
 
 // The question on screen is taken down when it stops mattering (NanoPrompt's "<id>.<seq>|cancel").

@@ -1722,7 +1722,9 @@ PA-255). Nano's rows keep Android's global `adb_enabled` and `adb_wifi_enabled` 
   16-digit nonce, `options` `["deny","allow"]` and `default` `"deny"`). Nano's seven-field reply
   decides: allow admits Wi-Fi peers on that network now, `always=1` also adds the BSSID to the
   file, deny turns Wireless Debugging off. Leaving the network turns it off too, as Android does;
-  a question still on screen when it stops mattering is taken down with `<id>.1|cancel`. The
+  a question that is answered, or still on screen when it stops mattering, is withdrawn with
+  `<id>.1|cancel`, so no Nano started later asks it again. The module asks once: a Nano that
+  answers `busy` looks at the request again itself (NanoPrompt's `kBusyAgainMs`). The
   module publishes `sys.thimsy.ssh.wifi_trusted_now` (`1` on an allowed network) for `ssh-gate`.
 - **ssh-gate.** The cable's peer is `10.73.0.2` reached on the gadget's own `10.73.0.1` (tcpsvd's
   `TCPLOCALADDR`, or `TCPLOCALIP`), admitted only while USB Debugging is on; any other peer only
