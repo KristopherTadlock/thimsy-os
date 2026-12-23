@@ -6077,6 +6077,11 @@ if (sRingPrimedCount >= 2) {
                     }
                 }
 
+                // A change in Game Systems met the card's systems on their way in: they are loaded now,
+                // with those screens open, since the block below waits until they are left.
+                if (mGsReloadAsked && !mPs3DlgActive && !mPs3OptActive && !mOskActive
+                    && !mBgScanThreadRunning && !esdeGamelistBusy()) gsReloadSystems();
+
                 // Deferred Game-column refreshes, applied only at the settled
                 // XMB root (never mid-navigation, mid-animation or with UI on
                 // top, so the user's position is preserved):
@@ -6122,16 +6127,10 @@ if (sRingPrimedCount >= 2) {
                     // dropped: they are indexed against the pre-reload systems
                     // vector.
                     if (!mBgScanThreadRunning && !esdeGamelistBusy()
+                        && !mPs3OptActive && !mGSearchActive   // both hold places in the list
                         && systemsConfigStamp() != mSystemsCfgStamp) {
                         ALOGI("NanoMenu: nano_systems.json changed externally, reloading");
-                        {
-                            std::lock_guard<std::mutex> lock(mBgScanMutex);
-                            mBgScanResults.clear();
-                            mBgScanResultReady = false;
-                        }
-                        initXmbSystems();
-                        mPs3CatsStale = true;
-                        forceRescanAllSystems();
+                        gsReloadSystems();
                     }
                     // Home category order/visibility: reload nano_categories.json
                     // if the OTHER nano process (overlay vs DRM home) edited it, so

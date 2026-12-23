@@ -141,9 +141,66 @@ std::vector<std::string> NanoMenu::otherIconRefs(int exceptIdx) const {
     return out;
 }
 
+bool NanoMenu::gsSystemsLoading(bool quiet) {
+    if (!mEsdeSystemsAdopted) return false;
+    ALOGW("NanoMenu: systems not changed; the ES-DE folder's are being loaded");
+    if (!quiet) {
+        photoShowBanner(trDyn("The microSD card's systems are loading. Try again in a moment."));
+        mGsReloadAsked = true;
+    }
+    return true;
+}
+
+void NanoMenu::gsReloadSystems() {
+    mGsReloadAsked = false;
+    const std::string edited =
+        mGsEditIdx >= 0 && mGsEditIdx < (int)mXmbSystems.size() ? mXmbSystems[mGsEditIdx].id : std::string();
+    {
+        std::lock_guard<std::mutex> lock(mBgScanMutex);
+        mBgScanResults.clear();
+        mBgScanResultReady = false;
+    }
+    initXmbSystems();
+    mGsEditIdx = -1;
+    for (size_t i = 0; i < mXmbSystems.size() && !edited.empty(); i++)
+        if (mXmbSystems[i].id == edited) { mGsEditIdx = (int)i; break; }
+    for (auto* st : {&mPs3Stack, &mQsReturn.stack, &mAppsReturn.stack}) gsFollowSystems(st);
+    if (mPs3Stack.empty()) {
+        mPs3CatsStale = true;
+    } else {
+        rebuildPs3CatsPreserveSel();
+        mNdsCamera = (float)ndsFocusSel();
+        mDisplayDirty = true;
+    }
+    forceRescanAllSystems();
+}
+
+// After the systems were read again: the list shows the new ones, the screens of the system being
+// edited (mGsEditIdx) show it as it is now, and close when it is gone.
+void NanoMenu::gsFollowSystems(std::vector<Ps3Level>* stack) {
+    for (size_t i = 0; i < stack->size(); i++) {
+        Ps3Level& lvl = (*stack)[i];
+        const int keep = lvl.sel;
+        if (lvl.screenKind == GS_LIST) {
+            buildGameSystemsList(lvl);
+        } else if (lvl.screenKind != GS_EDITOR && lvl.screenKind != GS_FOLDER) {
+            continue;
+        } else if (mGsEditIdx < 0) {
+            stack->erase(stack->begin() + (std::ptrdiff_t)i, stack->end());
+            return;
+        } else if (lvl.screenKind == GS_EDITOR) {
+            buildGameSystemEditor(mGsEditIdx, lvl);
+        } else {
+            buildScanFoldersScreen(lvl);
+        }
+        lvl.sel = std::max(0, std::min(keep, (int)lvl.items.size() - 1));
+    }
+}
+
 // Create a blank custom system and open its editor (the "Custom..." path of the
 // add flow). The emulator picker was already popped by the dispatch.
 void NanoMenu::gsAddBlankSystem() {
+    if (gsSystemsLoading()) return;
     int idx = nano_makeUniqueSystem(mXmbSystems, "New System", "");
     systemMadeHere(mXmbSystems[idx]);
     mGsEditIdx = idx;
@@ -158,6 +215,7 @@ void NanoMenu::gsRemoveSystem(int sysIdx) {
     if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return;
     XmbSystem& s = mXmbSystems[sysIdx];
     if (s.builtin) return;   // built-ins can only be disabled, never removed
+    if (gsSystemsLoading()) return;
     ALOGI("ps3menu: removing custom system %s", s.id.c_str());
     unlink(xmbCachePath(s).c_str());
     // Its imported icon (<id>.png, or the one its iconRef names there), unless another system's icon
@@ -167,8 +225,9 @@ void NanoMenu::gsRemoveSystem(int sysIdx) {
     std::vector<std::string> userIcons = {userDir + s.id + ".png"};
     if (s.iconRef.compare(0, 5 + userDir.size(), "file:" + userDir) == 0) userIcons.push_back(s.iconRef.substr(5));
     const std::vector<std::string> others = otherIconRefs(sysIdx);
-    for (const auto& f : userIcons)
-        if (!nanosys::iconFileUsed(f, others)) unlink(f.c_str());
+    userIcons.erase(std::remove_if(userIcons.begin(), userIcons.end(),
+                                   [&](const std::string& f) { return nanosys::iconFileUsed(f, others); }),
+                    userIcons.end());
     // OA-56, OA-60: a card's system that showed this device's own systems (the same platform): the
     // view shows them again, in its place, as they are stored.
     std::vector<XmbSystem> back;
@@ -197,7 +256,9 @@ void NanoMenu::gsRemoveSystem(int sysIdx) {
     mGsEditIdx = -1;
     // If we were removing from this system's editor, pop back to the list.
     if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == GS_EDITOR) mPs3Stack.pop_back();
-    saveSystemsConfig();
+    // Not saved, the system is back at the next start: with its icon.
+    if (saveSystemsConfig())
+        for (const auto& f : userIcons) unlink(f.c_str());
     gsRefreshStackLevels();
     buildPs3Cats();
 }
@@ -207,7 +268,8 @@ void NanoMenu::gsOpenRemoveConfirm(int sysIdx) {
     if (mXmbSystems[sysIdx].builtin) return;   // no remove for built-ins
     mGsEditIdx = sysIdx;   // case 23 reads mGsEditIdx
     mPs3DlgOptions.clear(); mPs3DlgSwatch.clear();
-    mPs3DlgSlider = false; mPs3DlgKind = 1; mPs3DlgThemeKey = 23; mPs3DlgTitle = "Remove System"; mPs3DlgBody.clear();
+    mPs3DlgSlider = false; mPs3DlgKind = 1; mPs3DlgThemeKey = 23; mPs3DlgTitle = "Remove System";
+    mPs3DlgBody = mXmbSystems[sysIdx].name;
     mPs3DlgOptions.push_back("Cancel");          mPs3DlgSwatch.push_back(-1);
     mPs3DlgOptions.push_back("Remove System");   mPs3DlgSwatch.push_back(-1);
     mPs3DlgSel = 0;
@@ -417,6 +479,7 @@ void NanoMenu::gsRemoveScanSource(int srcIdx) {
     if (mGsEditIdx < 0 || mGsEditIdx >= (int)mXmbSystems.size()) return;
     XmbSystem& s = mXmbSystems[mGsEditIdx];
     if (srcIdx < 0 || srcIdx >= (int)s.scanSources.size()) return;
+    if (gsSystemsLoading()) return;
     s.scanSources.erase(s.scanSources.begin() + srcIdx);
     invalidateSystemScan(s);
     forceRescanAllSystems();
@@ -445,6 +508,7 @@ void NanoMenu::gsDisableDefaultFolder(const std::string& alias) {
     XmbSystem& s = mXmbSystems[mGsEditIdx];
     std::string la; for (char c : alias) la += (char)((c >= 'A' && c <= 'Z') ? c + 32 : c);
     for (const auto& d : s.disabledDefaultFolders) if (d == la) return;   // already removed
+    if (gsSystemsLoading()) return;
     s.disabledDefaultFolders.push_back(la);
     gsAfterScanFolderChange(s);
 }
@@ -452,6 +516,7 @@ void NanoMenu::gsDisableDefaultFolder(const std::string& alias) {
 // Restore a previously-removed default scan folder.
 void NanoMenu::gsEnableDefaultFolder(const std::string& alias) {
     if (mGsEditIdx < 0 || mGsEditIdx >= (int)mXmbSystems.size() || alias.empty()) return;
+    if (gsSystemsLoading()) return;
     XmbSystem& s = mXmbSystems[mGsEditIdx];
     std::string la; for (char c : alias) la += (char)((c >= 'A' && c <= 'Z') ? c + 32 : c);
     for (size_t i = 0; i < s.disabledDefaultFolders.size(); i++) {
@@ -731,6 +796,7 @@ void NanoMenu::gsFolderSelect(const std::string& path) {
 
 void NanoMenu::gsFolderAdd(const std::string& path, bool subfolders) {
     if (mGsEditIdx < 0 || mGsEditIdx >= (int)mXmbSystems.size() || path.empty()) return;
+    if (gsSystemsLoading()) return;   // the browser stays open on the folder
     XmbSystem& s = mXmbSystems[mGsEditIdx];
     ScanSource src; src.type = 0; src.value = path; src.subfolders = subfolders ? 1 : 0;
     s.scanSources.push_back(src);

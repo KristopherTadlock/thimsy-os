@@ -379,6 +379,7 @@ void NanoMenu::emuPickerOpenPlatform(const std::string& uid) {
 
 void NanoMenu::gsOpenEmulatorPicker() {
     if (mGsEditIdx < 0 || mGsEditIdx >= (int)mXmbSystems.size()) return;
+    mGsAddMode = false;   // still set when Add System was left with Back: the choice is for this system
     loadEmuCatalog();
     const XmbSystem& sys = mXmbSystems[mGsEditIdx];
     // The system's own platform; one the catalog doesn't know opens as a search for its name.
@@ -633,6 +634,7 @@ void NanoMenu::applyEmuEntryToSystem(XmbSystem& s, const EmuCatEntry& e) {
 
 void NanoMenu::applyEmulatorChoice(int catIdx) {
     if (catIdx < 0 || catIdx >= (int)mEmuCatalog.size()) return;
+    if (gsSystemsLoading()) return;
     const EmuCatEntry& e = mEmuCatalog[catIdx];
 
     bool adding = mGsAddMode;

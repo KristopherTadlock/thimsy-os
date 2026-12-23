@@ -1159,19 +1159,19 @@ void NanoMenu::platformSystemsAdd() {
     if (remember) saveSystemsConfig(true);   // the systems and the record together
 }
 
-void NanoMenu::saveSystemsConfig(bool quiet) {
-    if (mEsdeSystemsAdopted) {   // the card's systems wait to be loaded: these would replace them
-        ALOGW("NanoMenu: systems not saved; the ES-DE folder's are being loaded");
-        if (!quiet) photoShowBanner(trDyn("The microSD card's systems are loading. Try again in a moment."));
-        return;
+bool NanoMenu::saveSystemsConfig(bool quiet) {
+    if (gsSystemsLoading(quiet)) return false;   // these would replace the card's
+    if (!writeSystemsConfig(mXmbSystems, mXmbHeld)) {
+        if (!quiet) photoShowBanner(trDyn("The setting could not be saved."));
+        return false;
     }
-    if (!writeSystemsConfig(mXmbSystems, mXmbHeld)) return;
     // Track our own write so the cross-process change poll does not see this
     // process's saves as an external edit.
     mSystemsCfgStamp = systemsConfigStamp();
     hakuxFoldersFollow();
     romSeedFollow();
     esdeStoreSaveSystems();
+    return true;
 }
 
 bool NanoMenu::writeSystemsConfig(const std::vector<XmbSystem>& list, const std::vector<XmbSystem>& held) {
