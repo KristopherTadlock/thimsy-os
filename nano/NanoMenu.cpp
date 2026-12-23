@@ -255,91 +255,6 @@ NanoMenu::NanoMenu()
     mBoardStopModel = nanoseam::deviceinfo::boardStopModel();
 }
 
-void NanoMenu::initSurfaceFlingerPath() {
-    if (!mDrmBootPath) return;
-
-    {
-        sp<IServiceManager> sm = defaultServiceManager();
-        const String16 name("SurfaceFlinger");
-        while (sm->checkService(name) == nullptr) {
-            usleep(10000);
-        }
-    }
-
-    mSession = new SurfaceComposerClient();
-    mSession->linkToComposerDeath(this);
-
-    const std::vector<PhysicalDisplayId> ids = SurfaceComposerClient::getPhysicalDisplayIds();
-    if (ids.empty()) {
-        ALOGE("initSurfaceFlingerPath: no displays");
-        return;
-    }
-
-    const nanodisplay::Choice choice = nanodisplay::sfChoose(ids);
-    const PhysicalDisplayId chosenId = ids[choice.target];
-    mTargetMonitor = choice.monitor;
-
-    mDisplayToken = SurfaceComposerClient::getPhysicalDisplayToken(chosenId);
-    if (mDisplayToken == nullptr) {
-        ALOGE("initSurfaceFlingerPath: no display token");
-        return;
-    }
-
-    ui::DisplayState chosenDisplayState;
-    ui::LayerStack chosenLayerStack = ui::DEFAULT_LAYER_STACK;
-    if (SurfaceComposerClient::getDisplayState(mDisplayToken, &chosenDisplayState) == NO_ERROR) {
-        chosenLayerStack = chosenDisplayState.layerStack;
-    }
-    mAppliedLayerStack = chosenLayerStack.id;
-
-    DisplayMode displayMode;
-    if (SurfaceComposerClient::getActiveDisplayMode(mDisplayToken, &displayMode) != NO_ERROR) {
-        ALOGE("initSurfaceFlingerPath: getActiveDisplayMode failed");
-        return;
-    }
-
-    ui::Size resolution = displayMode.resolution;
-    sp<SurfaceControl> control = session()->createSurface(
-        String8("GammaOSNano"), resolution.getWidth(), resolution.getHeight(),
-        PIXEL_FORMAT_RGBX_8888, ISurfaceComposerClient::eOpaque);
-
-    SurfaceComposerClient::Transaction t;
-    Rect forcedRes(0, 0, resolution.width, resolution.height);
-    Rect physRes(0, 0, displayMode.resolution.width, displayMode.resolution.height);
-    // A monitor's projection is WindowManager's (it is display 0).
-    if (!mTargetMonitor) t.setDisplayProjection(mDisplayToken, ui::ROTATION_0, forcedRes, physRes);
-    t.setLayer(control, 0x40000001);
-    t.setLayerStack(control, chosenLayerStack);
-    t.apply();
-
-    sp<Surface> s = control->getSurface();
-    // Overlay: extra buffer depth - see the twin call in readyToRun's SF block
-    // for the full rationale (phase-bistable dequeue pacing under the SF client
-    // composite).
-    if (mOverlayMode) s->setMaxDequeuedBufferCount(3);
-    EGLConfig config = getEglConfig(mDisplay, mOverlayMode);   // the context's (readyToRun)
-    EGLSurface sfSurface = eglCreateWindowSurface(mDisplay, config, s.get(), nullptr);
-    eglMakeCurrent(mDisplay, sfSurface, sfSurface, mContext);
-    // Overlay: don't vsync-block in eglSwapBuffers. SurfaceFlinger latches on
-    // its own vsync regardless (no tearing); the clock-based top-up sleep in
-    // threadLoop paces submission. With interval 1 a frame that took a hair
-    // over 16.7ms stalled to the NEXT vsync (33ms) - the scroll judder.
-    // overlayShow switches to interval 1 in wallpaper mode.
-    if (mOverlayMode) eglSwapInterval(mDisplay, 0);
-    eglDestroySurface(mDisplay, mSurface);
-    mSurface = sfSurface;
-    mFlingerSurfaceControl = control;
-    mFlingerSurface = s;
-
-    EGLint w, h;
-    eglQuerySurface(mDisplay, mSurface, EGL_WIDTH, &w);
-    eglQuerySurface(mDisplay, mSurface, EGL_HEIGHT, &h);
-    mWidth = w; mHeight = h;
-
-    mDrmBootPath = false;
-    ALOGD("NanoMenu: deferred SF init done, display %dx%d", mWidth, mHeight);
-}
-
 NanoMenu::~NanoMenu() {
     // Shutdown: the render loop has stopped bumping the watchdog heartbeat, and this
     // destructor makes several blocking teardown joins (net/photo/scraper workers and, the
@@ -461,7 +376,7 @@ void NanoMenu::binderDied(const wp<IBinder>&) {
 // panel then freezes on nano's last frame). nano must never take master there.
 // persist.gammaos.nano.force_sf=1 forces it on any SoC. Keyed on ro.board.platform so
 // it is available even before persist props load (main() uses the same rule).
-static bool nanoForceSfPath() {
+bool nanoForceSfPath() {
     if (property_get_bool("persist.gammaos.nano.force_sf", false)) return true;
     char platform[PROPERTY_VALUE_MAX] = {};
     property_get("ro.board.platform", platform, "");
@@ -1087,154 +1002,18 @@ status_t NanoMenu::readyToRunSetup() {
         }
     }
 
-    // Deferred SF surface creation: on the non-DRM path, all GL init
+    // Deferred surface creation: on the non-DRM path, all GL init
     // was done on a headless pbuffer while SF was starting up. Now
-    // create the real SF surface and switch EGL to it.
+    // create the real surface and switch EGL to it.
     if (!sDrmActive && !mDrmBootPath && mFlingerSurface == nullptr) {
-        tlog("waiting for SF");
-        // Overlay mode can start before SurfaceFlinger is up (e.g. the resident
-        // service launches at boot_completed while the home nano still owns the
-        // DRM-direct display and SF has not been needed yet). Wait for SF rather
-        // than failing, so the overlay is ready by the time an app launches and
-        // SF takes over the display.
-        if (mOverlayMode || nanoForceSfPath()) {
-            sp<IServiceManager> sm = defaultServiceManager();
-            const String16 sfName("SurfaceFlinger");
-            int waited = 0;
-            while (sm->checkService(sfName) == nullptr) {
-                usleep(100000);
-                waited += 100;
-                if ((waited % 5000) == 0)
-                    ALOGI("overlay: waiting for SurfaceFlinger (%dms)", waited);
-            }
-        }
-        mSession = new SurfaceComposerClient();
-        mSession->linkToComposerDeath(this);
-        tlog("SurfaceComposerClient ready");
-
-        std::vector<PhysicalDisplayId> ids = SurfaceComposerClient::getPhysicalDisplayIds();
-        if (ids.empty() && (mOverlayMode || nanoForceSfPath())) {
-            // Displays not enumerated yet; poll until SF reports them.
-            int waited = 0;
-            while (ids.empty() && waited < 30000) {
-                usleep(100000);
-                waited += 100;
-                ids = SurfaceComposerClient::getPhysicalDisplayIds();
-            }
-        }
-        if (ids.empty()) { ALOGE("No displays found"); return NAME_NOT_FOUND; }
-
-        // One screen at a time: the display showing layer stack 0 (NanoDisplayTarget.h).
-        const nanodisplay::Choice choice = nanodisplay::sfChoose(ids);
-        const PhysicalDisplayId chosenId = ids[choice.target];
-        mTargetMonitor = choice.monitor;
-        // The second screen: the panel beside a monitor, or the monitor beside the built-in screen while
-        // that is the main screen (nanodisplay::secondScreen).
-        const nanodisplay::SecondScreen sec = nanodisplay::secondScreen(choice, mainScreenNow() == "panel");
-        setDualPanel(sec.index >= 0, sec.index >= 0 ? ids[sec.index].value : 0);
-
-        mDisplayToken = SurfaceComposerClient::getPhysicalDisplayToken(chosenId);
-        if (mDisplayToken == nullptr) return NAME_NOT_FOUND;
-
-        ui::DisplayState chosenDisplayState;
-        ui::LayerStack chosenLayerStack = ui::DEFAULT_LAYER_STACK;
-        if (SurfaceComposerClient::getDisplayState(mDisplayToken, &chosenDisplayState) == NO_ERROR) {
-            chosenLayerStack = chosenDisplayState.layerStack;
-        }
-        mAppliedLayerStack = chosenLayerStack.id;
-
-        DisplayMode displayMode;
-        if (SurfaceComposerClient::getActiveDisplayMode(mDisplayToken, &displayMode) != NO_ERROR)
-            return NO_INIT;
-
-        ui::Size resolution = displayMode.resolution;
-        sp<SurfaceControl> control;
-        sp<Surface> s;
-        if (mOverlayMode) {
-            // The overlay's layer comes from the overlay layer seam (platform/seams/OverlayLayer.h;
-            // Android: platform/firmware/OverlayLayerSf.cpp, NanoMenu's own transaction moved there
-            // verbatim, CU-OVERLAY-SEAM): a TRANSLUCENT layer (RGBA, no eOpaque) so the running app
-            // shows through the transparent regions of the XMB, at a very high Z on the chosen
-            // display's layer stack, created HIDDEN (resident, shown on a summon), with the 60 fps vote
-            // and one extra dequeueable buffer. It never retargets the display projection (the running
-            // app owns it). This is the SurfaceFlinger path: the layer must give a window to draw on.
-            nanoseam::overlaylayer::Spec spec;
-            spec.width = resolution.getWidth();
-            spec.height = resolution.getHeight();
-            spec.layerStack = chosenLayerStack.id;
-            spec.voteFrameRate = property_get_bool("persist.gammaos.nano.perf.framerate", true);
-            spec.composer = mSession.get();
-            spec.eglDisplay = mDisplay;
-            spec.eglContext = mContext;
-            nanoseam::overlaylayer::Created made;
-            if (!nanoseam::overlaylayer::create(spec, &made) || made.window == nullptr) {
-                ALOGE("overlay: no overlay layer");
-                return NO_INIT;
-            }
-            control = static_cast<SurfaceControl*>(made.native);
-            s = static_cast<Surface*>(made.window);
+        if constexpr (feature::kCompositor) {
+            return sfMakeWindow();   // a layer of SurfaceFlinger's (platform/firmware/SfWindow.cpp)
+        } else if constexpr (feature::kAppWindow) {
+            return windowMake();     // the window the system gave the app (the Window seam)
         } else {
-            // Home mode: the opaque RGBX fast path.
-            control = session()->createSurface(
-                String8("GammaOSNano"),
-                resolution.getWidth(), resolution.getHeight(),
-                PIXEL_FORMAT_RGBX_8888,
-                ISurfaceComposerClient::eOpaque);
-
-            SurfaceComposerClient::Transaction t;
-            Rect forcedRes(0, 0, resolution.width, resolution.height);
-            Rect physRes(0, 0, displayMode.resolution.width, displayMode.resolution.height);
-            // Only the home instance forces the projection/size.
-            if (!mTargetMonitor) {   // a monitor's is WindowManager's (display 0)
-                t.setDisplayProjection(mDisplayToken, ui::ROTATION_0, forcedRes, physRes);
-            }
-            t.setLayer(control, 0x40000001);
-            t.setLayerStack(control, chosenLayerStack);
-            // Explicitly show the layer. createSurface usually creates a
-            // visible SurfaceControl on Android 14, but the 2026-05-13 boot
-            // path change (StartPropertySetThread no longer fires bootanim
-            // on the nano route) leaves the primary display with no boot-time
-            // layer chain. On the Brick (Allwinner A133 + sunxi HWC) the
-            // SurfaceFlinger composition output then shows pure black for the
-            // QR libretro loop even though NanoMenu is calling
-            // eglSwapBuffers, because the layer's visibility flag never got
-            // flipped on by anything else. Mirrors what
-            // setupSecondaryEglSurfaces() already does for the wallpaper
-            // SurfaceControl.
-            // The home instance shows immediately.
-            t.show(control);
-            char dsActive[PROPERTY_VALUE_MAX] = {};
-            property_get("sys.gammaos.dualstack.active", dsActive, "0");
-            if (!strcmp(dsActive, "1")) {
-                property_set("sys.gammaos.dualstack.active", "0");
-                property_set("sys.gammaos.nano.clear_forced_size", "1");
-            }
-            t.apply();
-
-            s = control->getSurface();
+            ALOGE("No displays found");   // no card, and nothing else here to draw on
+            return NAME_NOT_FOUND;
         }
-        EGLConfig config = getEglConfig(mDisplay, mOverlayMode);
-        EGLSurface sfSurface = eglCreateWindowSurface(mDisplay, config, s.get(), nullptr);
-        eglMakeCurrent(mDisplay, sfSurface, sfSurface, mContext);
-        // Overlay: swap interval 0 + the threadLoop top-up sleep paces frames;
-        // a vsync-blocking swap turned any frame a hair over 16.7ms into a
-        // 33ms one (see the pacing comment in threadLoop). overlayShow switches
-        // to interval 1 in wallpaper mode (overlayApplyPresentMode).
-        if (mOverlayMode) eglSwapInterval(mDisplay, 0);
-        eglDestroySurface(mDisplay, mSurface);
-        mSurface = sfSurface;
-        mFlingerSurfaceControl = control;
-        mFlingerSurface = s;
-
-        EGLint w, h;
-        eglQuerySurface(mDisplay, mSurface, EGL_WIDTH, &w);
-        eglQuerySurface(mDisplay, mSurface, EGL_HEIGHT, &h);
-        mWidth = w; mHeight = h;
-
-        drmSetupZeroCopy(mDisplay);
-
-        ALOGD("NanoMenu: SF surface ready %dx%d (pre-init complete)", mWidth, mHeight);
-        tlog("SF surface switch done");
     }
 
     return NO_ERROR;

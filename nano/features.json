@@ -13,6 +13,25 @@
    "seams": ["OverlayLayer", "OverlayLaunch", "MenuFeed", "Hud"]
   },
   {
+   "id": "compositor",
+   "title": "Nano's own layers on SurfaceFlinger, Android's screen composer",
+   "platforms": {
+    "firmware": "on",
+    "linux": {"off": "Nano draws to the display itself, and its overlay on a plane of its own"},
+    "android": {"off": "Android gives an app a window and keeps the screen composer to itself"}
+   }
+  },
+  {
+   "id": "app-window",
+   "title": "A window the system gives Nano and may take away",
+   "platforms": {
+    "firmware": {"off": "Nano draws to the display itself, or on its own layer"},
+    "linux": {"off": "Nano draws to the display itself, and its overlay on a plane of its own"},
+    "android": "on"
+   },
+   "seams": ["Window"]
+  },
+  {
    "id": "cpu-quick-menu",
    "title": "The Quick Menu drawn without the graphics chip",
    "platforms": {

@@ -1065,6 +1065,11 @@ private:
     // Deferred SF init: create SurfaceComposerClient + SF surface when
     // transitioning from DRM boot path to app launch.
     void initSurfaceFlingerPath();
+    // Where Nano's own window comes from when it does not draw straight to the display, at the end of
+    // readyToRun: a layer of SurfaceFlinger's (platform/firmware/SfWindow.cpp; feature::kCompositor), or
+    // the app's window (platform/android/WindowMenu.cpp, the Window seam; feature::kAppWindow).
+    status_t sfMakeWindow();
+    status_t windowMake();
 
     // ---- Overlay XMB (NanoMenuOverlay.cpp) ----------------------------------
     // The power-hold in-game overlay: the same PS3 XMB renderer presented on a

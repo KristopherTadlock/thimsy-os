@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "NanoFeatures.gen.h"
+#include "platform/seams/Window.h"   // nanoSwapBuffers
 
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
@@ -350,6 +351,12 @@ void drmDrainPageFlipEvents();
 // persist.gammaos.primary.rgb_hex when in DRM mode + rgb.effect=follow. Cheap
 // no-op otherwise.
 void nanoRgbFollowSample();
+// The frame on Nano's own window, shown: through the Window seam where the system gives the window (the
+// Android app's), else EGL's swap.
+inline void nanoSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
+    if constexpr (feature::kAppWindow) nanoseam::window::present();
+    else eglSwapBuffers(dpy, surf);
+}
 inline void drmFrameBegin() {
     if (sDrmActive && sDrmZeroCopy) {
         drmBindNextFbo();
@@ -382,7 +389,7 @@ inline void drmFrameEnd(EGLDisplay dpy, EGLSurface surf) {
     } else if (sDrmActive) {
         // Non-zero-copy fallback: would need width/height. Skip.
     } else {
-        eglSwapBuffers(dpy, surf);
+        nanoSwapBuffers(dpy, surf);
     }
 }
 void drmPushFrame(uint32_t glWidth, uint32_t glHeight);

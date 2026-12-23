@@ -52,6 +52,7 @@
 #include <cutils/properties.h>
 #include <log/log.h>
 
+#include "FrameCapture.h"
 #include "HostControl.h"
 #include "NanoCanvasTurn.h"
 #include "NanoMenuDrm.h"
@@ -154,38 +155,6 @@ void freeRings() {
     }
 }
 
-// Reads `fbo` (w x h, RGBA) back and writes it as a binary PPM, rows in read order: with the PRIME
-// Y-flip folded into the matrix, the first row read is the panel's top row.
-bool captureFramebuffer(GLuint fbo, uint32_t w, uint32_t h, const std::string& path) {
-    if (w == 0 || h == 0) return false;
-    GLint prev = 0;
-    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prev);
-    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
-    std::vector<unsigned char> rgba((size_t)w * h * 4, 0);
-    glPixelStorei(GL_PACK_ALIGNMENT, 1);
-    glReadPixels(0, 0, (GLsizei)w, (GLsizei)h, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
-    glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)prev);
-    FILE* f = fopen(path.c_str(), "wbe");
-    if (!f) {
-        ALOGW("capture: can't write %s: %s", path.c_str(), strerror(errno));
-        return false;
-    }
-    fprintf(f, "P6\n%u %u\n255\n", w, h);
-    std::vector<unsigned char> row((size_t)w * 3);
-    bool ok = true;
-    for (uint32_t y = 0; y < h && ok; y++) {
-        const unsigned char* src = &rgba[(size_t)y * w * 4];
-        for (uint32_t x = 0; x < w; x++) {
-            row[x * 3 + 0] = src[x * 4 + 0];
-            row[x * 3 + 1] = src[x * 4 + 1];
-            row[x * 3 + 2] = src[x * 4 + 2];
-        }
-        ok = fwrite(row.data(), 1, row.size(), f) == row.size();
-    }
-    ok = (fclose(f) == 0) && ok;
-    return ok;
-}
-
 void presentTarget(int slot, GLuint fbo, uint32_t w, uint32_t h) {
     nanohost::PresentInfo info;
     info.slot = slot;
@@ -193,7 +162,7 @@ void presentTarget(int slot, GLuint fbo, uint32_t w, uint32_t h) {
     info.height = h;
     // With the GL stub there are no pixels to compare; its draw count shows frames were drawn into.
     info.draws = glstub_draw_count ? (int64_t)glstub_draw_count() : -1;
-    nanohost::present(info, [fbo, w, h](const std::string& path) { return captureFramebuffer(fbo, w, h, path); });
+    nanohost::present(info, [fbo, w, h](const std::string& path) { return nanohost::captureFramebuffer(fbo, w, h, true, path); });
     sDrmLastVblankUs = nanohost::monotonicMs() * 1000;
 }
 

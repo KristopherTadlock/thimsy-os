@@ -955,6 +955,7 @@
     "lib:libdrm:drm.h",
     "lib:libdrm:drm_mode.h",
     "nano:NanoFeatures.gen.h",
+    "nano:platform/seams/Window.h",
     "stub:compat/stubs/include/android/hardware_buffer.h"
    ]
   },
@@ -2639,6 +2640,24 @@
     "nano:platform/seams/WifiConfig.h"
    ]
   },
+  "platform/android/Window.cpp": {
+   "includes": [
+    "lib:egl:EGL/egl.h",
+    "nano:platform/android/Window.h",
+    "nano:platform/seams/Window.h",
+    "shim:compat/include/log/log.h",
+    "stub:compat/stubs/include/android/native_window.h"
+   ]
+  },
+  "platform/android/WindowMenu.cpp": {
+   "includes": [
+    "lib:egl:EGL/egl.h",
+    "nano:NanoMenu.h",
+    "nano:NanoMenuDrm.h",
+    "nano:platform/seams/Window.h",
+    "shim:compat/include/log/log.h"
+   ]
+  },
   "platform/firmware/Apps.cpp": {
    "includes": [
     "nano:NanoAppRefresh.h",
@@ -3025,6 +3044,29 @@
     "shim:compat/include/utils/Log.h"
    ]
   },
+  "platform/firmware/SfWindow.cpp": {
+   "includes": [
+    "lib:egl:EGL/egl.h",
+    "lib:egl:EGL/eglext.h",
+    "nano:NanoDisplayTargetSf.h",
+    "nano:NanoMenu.h",
+    "nano:NanoMenuDrm.h",
+    "nano:platform/seams/OverlayLayer.h",
+    "shim:compat/include/cutils/properties.h",
+    "shim:compat/include/utils/Log.h",
+    "shim:compat/include/utils/SystemClock.h",
+    "shim:compat/include/utils/Timers.h",
+    "stub:compat/stubs/include/binder/IServiceManager.h",
+    "stub:compat/stubs/include/gui/ISurfaceComposer.h",
+    "stub:compat/stubs/include/gui/Surface.h",
+    "stub:compat/stubs/include/gui/SurfaceComposerClient.h",
+    "stub:compat/stubs/include/ui/DisplayMode.h",
+    "stub:compat/stubs/include/ui/DisplayState.h",
+    "stub:compat/stubs/include/ui/LayerStack.h",
+    "stub:compat/stubs/include/ui/PixelFormat.h",
+    "stub:compat/stubs/include/ui/Rect.h"
+   ]
+  },
   "platform/firmware/ShaderCompile.cpp": {
    "includes": [
     "nano:platform/seams/ShaderCompile.h"
@@ -3145,6 +3187,7 @@
    "includes": [
     "nano:NanoCanvasTurn.h",
     "nano:NanoMenuDrm.h",
+    "nano:platform/host/FrameCapture.h",
     "nano:platform/host/HostControl.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h"
@@ -3382,6 +3425,17 @@
     "nano:platform/seams/FileOps.h"
    ]
   },
+  "platform/host/FrameCapture.cpp": {
+   "includes": [
+    "nano:platform/host/FrameCapture.h",
+    "shim:compat/include/log/log.h"
+   ]
+  },
+  "platform/host/FrameCapture.h": {
+   "includes": [
+    "lib:gles:GLES2/gl2.h"
+   ]
+  },
   "platform/host/GameMenu.cpp": {
    "includes": [
     "nano:platform/host/FakeSys.h",
@@ -3570,6 +3624,16 @@
    "includes": [
     "nano:platform/host/HostControl.h",
     "nano:platform/seams/WifiConfig.h"
+   ]
+  },
+  "platform/host/Window.cpp": {
+   "includes": [
+    "lib:egl:EGL/egl.h",
+    "lib:gles:GLES2/gl2.h",
+    "nano:platform/host/FrameCapture.h",
+    "nano:platform/host/HostControl.h",
+    "nano:platform/seams/Window.h",
+    "shim:compat/include/log/log.h"
    ]
   },
   "platform/host/WriteBuffer.cpp": {
@@ -10088,6 +10152,44 @@
    ],
    "needs": {}
   },
+  "platform/firmware/SfWindow.cpp": {
+   "modules": [
+    "gammaos-nano"
+   ],
+   "needs": {
+    "lib:egl": [
+     "EGL/egl.h",
+     "EGL/eglext.h"
+    ],
+    "lib:freetype": [
+     "ft2build.h"
+    ],
+    "lib:gles": [
+     "GLES2/gl2.h",
+     "GLES2/gl2ext.h"
+    ],
+    "lib:libdrm": [
+     "drm.h",
+     "drm_mode.h"
+    ],
+    "stub": [
+     "android/hardware_buffer.h",
+     "android/looper.h",
+     "android/sensor.h",
+     "binder/IBinder.h",
+     "binder/IServiceManager.h",
+     "gui/ISurfaceComposer.h",
+     "gui/Surface.h",
+     "gui/SurfaceComposerClient.h",
+     "ui/DisplayMode.h",
+     "ui/DisplayState.h",
+     "ui/LayerStack.h",
+     "ui/PixelFormat.h",
+     "ui/Rect.h",
+     "ui/StaticDisplayInfo.h"
+    ]
+   }
+  },
   "platform/firmware/ShaderCompile.cpp": {
    "modules": [
     "gammaos-nano"
@@ -11417,6 +11519,7 @@
    "platform/firmware/SecondScreen.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Settings.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/SetupInstall.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
+   "platform/firmware/SfWindow.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/ShaderCompile.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/ShareSecrets.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/StorageNames.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",

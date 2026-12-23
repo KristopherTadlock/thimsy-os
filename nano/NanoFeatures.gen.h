@@ -38,6 +38,8 @@
 
 // The firmware, Linux, the Android app.
 #define NANO_HAS_OVERLAY              NANO_FEATURE_PICK(1, 1, 0)  // The Quick Menu over a running game
+#define NANO_HAS_COMPOSITOR           NANO_FEATURE_PICK(1, 0, 0)  // Nano's own layers on SurfaceFlinger, Android's screen composer
+#define NANO_HAS_APP_WINDOW           NANO_FEATURE_PICK(0, 0, 1)  // A window the system gives Nano and may take away
 #define NANO_HAS_CPU_QUICK_MENU       NANO_FEATURE_PICK(1, 1, 0)  // The Quick Menu drawn without the graphics chip
 #define NANO_HAS_BUILT_IN_PANELS      NANO_FEATURE_PICK(1, 1, 0)  // Which screens are built in
 #define NANO_HAS_DUAL_STACK           NANO_FEATURE_PICK(1, 1, 0)  // Two screens used as one tall screen
@@ -119,6 +121,8 @@
 namespace feature {
 
 inline constexpr bool kOverlay = NANO_HAS_OVERLAY;
+inline constexpr bool kCompositor = NANO_HAS_COMPOSITOR;
+inline constexpr bool kAppWindow = NANO_HAS_APP_WINDOW;
 inline constexpr bool kCpuQuickMenu = NANO_HAS_CPU_QUICK_MENU;
 inline constexpr bool kBuiltInPanels = NANO_HAS_BUILT_IN_PANELS;
 inline constexpr bool kDualStack = NANO_HAS_DUAL_STACK;

@@ -8235,7 +8235,7 @@ if (sRingPrimedCount >= 2) {
         // flip on its own CRTC, CU-DUAL-12), in the overlay as at the home.
         if (nanoseam::secondscreen::present(mDisplay, mSurface)) {}
         else if (mOverlayMode) nanoseam::overlaylayer::present(mDisplay, mSurface);
-        else eglSwapBuffers(mDisplay, mSurface);
+        else nanoSwapBuffers(mDisplay, mSurface);
         if (mOverlayMode && mOverlayShown && mHb) {
             nanorescue::gpuEnd(mHb, (uint64_t)systemTime(SYSTEM_TIME_MONOTONIC), true);
             nanorescue::setState(mHb, nanorescue::OverlayState::Shown);

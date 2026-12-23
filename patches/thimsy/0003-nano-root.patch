@@ -1116,19 +1116,20 @@ index cecc918f549..8fe1bb0a12e 100644
      // GammaOS: release the SurfaceFlinger composition gate now that HWC
      // owns the display again. Mirrors the set at drmEarlySplash().
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.h b/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.h
-index 599bb83a06f..227ac97b4a0 100644
+index 599bb83a06f..91b3bd98f26 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.h
-@@ -20,6 +20,8 @@
+@@ -20,6 +20,9 @@
  #include <stdint.h>
  #include <vector>
  
 +#include "NanoFeatures.gen.h"
++#include "platform/seams/Window.h"   // nanoSwapBuffers
 +
  #include <EGL/egl.h>
  #include <EGL/eglext.h>
  #include <GLES2/gl2.h>
-@@ -150,16 +152,27 @@ extern int sDrmFd;
+@@ -150,16 +153,27 @@ extern int sDrmFd;
  extern std::vector<DrmDisplay> sDrmDisplays;
  extern bool sDrmActive;
  extern int sDrmRotationDeg;
@@ -1161,7 +1162,7 @@ index 599bb83a06f..227ac97b4a0 100644
  extern bool sDrmFlipH;
  extern bool sDrmFlipV;
  extern bool sDrmVblankBroken;
-@@ -203,6 +216,11 @@ extern int sCrtcPending[kMaxCrtcTrack];
+@@ -203,6 +217,11 @@ extern int sCrtcPending[kMaxCrtcTrack];
  extern int sCrtcTrackCount;
  extern int sVsyncEnabled;
  extern bool sDrasticQrFastPath;
@@ -1173,7 +1174,7 @@ index 599bb83a06f..227ac97b4a0 100644
  extern float sDrmRotMat[4];
  
  // EGL extension function pointers
-@@ -238,6 +256,48 @@ extern int sRingPrimedCount;
+@@ -238,6 +257,48 @@ extern int sRingPrimedCount;
  extern int sDrmPrimaryIdx;
  extern int64_t sDrmRescanDeadlineNs;
  
@@ -1222,7 +1223,7 @@ index 599bb83a06f..227ac97b4a0 100644
  // ---------------------------------------------------------------------------
  // DRM function declarations
  // ---------------------------------------------------------------------------
-@@ -251,6 +311,10 @@ void drmPaceWithoutVsync();
+@@ -251,6 +312,10 @@ void drmPaceWithoutVsync();
  bool drmCreateDumbBuffer(int fd, uint32_t w, uint32_t h, DrmBuffer* out);
  bool drmTryAddDisplay(int fd, uint32_t crtcId, uint32_t connId, const char* stage);
  void drmRescanDisplays();
@@ -1233,7 +1234,29 @@ index 599bb83a06f..227ac97b4a0 100644
  void drmEarlySplash(int existingFd = -1);
  // Tear down everything drmEarlySplash() set up: RMFB the dumb buffer fb_ids,
  // DROP_MASTER, close the DRM fd, clear sDrmActive/sDrmDisplays/sDrmZeroCopy,
-@@ -334,6 +398,28 @@ void drmBuildInstallMatrix(float out[4], int degrees = -1);
+@@ -286,6 +351,12 @@ void drmDrainPageFlipEvents();
+ // persist.gammaos.primary.rgb_hex when in DRM mode + rgb.effect=follow. Cheap
+ // no-op otherwise.
+ void nanoRgbFollowSample();
++// The frame on Nano's own window, shown: through the Window seam where the system gives the window (the
++// Android app's), else EGL's swap.
++inline void nanoSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
++    if constexpr (feature::kAppWindow) nanoseam::window::present();
++    else eglSwapBuffers(dpy, surf);
++}
+ inline void drmFrameBegin() {
+     if (sDrmActive && sDrmZeroCopy) {
+         drmBindNextFbo();
+@@ -318,7 +389,7 @@ inline void drmFrameEnd(EGLDisplay dpy, EGLSurface surf) {
+     } else if (sDrmActive) {
+         // Non-zero-copy fallback: would need width/height. Skip.
+     } else {
+-        eglSwapBuffers(dpy, surf);
++        nanoSwapBuffers(dpy, surf);
+     }
+ }
+ void drmPushFrame(uint32_t glWidth, uint32_t glHeight);
+@@ -334,6 +405,28 @@ void drmBuildInstallMatrix(float out[4], int degrees = -1);
  // Rotate nano's own SF-overlay rendering to follow the logical display rotation (0..3). No-op
  // DRM-direct. See the definition in NanoMenuDrm.cpp.
  void nanoSetOverlayRenderRotation(int rot);
@@ -34634,7 +34657,7 @@ index 92188cbb3b8..c28d7260ec1 100644
          out.items.push_back(std::move(it));
      }
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuRender.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuRender.cpp
-index b0e278f3bc0..0ae17f7cfed 100644
+index b0e278f3bc0..42a528d65cd 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuRender.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuRender.cpp
 @@ -32,7 +32,11 @@
@@ -38258,7 +38281,7 @@ index b0e278f3bc0..0ae17f7cfed 100644
 +        // flip on its own CRTC, CU-DUAL-12), in the overlay as at the home.
 +        if (nanoseam::secondscreen::present(mDisplay, mSurface)) {}
 +        else if (mOverlayMode) nanoseam::overlaylayer::present(mDisplay, mSurface);
-+        else eglSwapBuffers(mDisplay, mSurface);
++        else nanoSwapBuffers(mDisplay, mSurface);
 +        if (mOverlayMode && mOverlayShown && mHb) {
 +            nanorescue::gpuEnd(mHb, (uint64_t)systemTime(SYSTEM_TIME_MONOTONIC), true);
 +            nanorescue::setState(mHb, nanorescue::OverlayState::Shown);

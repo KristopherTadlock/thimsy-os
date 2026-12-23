@@ -20,6 +20,8 @@
 platform/android/AndroidPlatform.cpp
 platform/android/DrmState.cpp
 platform/android/Seams.cpp
+platform/android/Window.cpp
+platform/android/WindowMenu.cpp
 
 # Files the app does not build although shared code still names functions in them. The link gets generated
 # inert stubs for what is missing, as on Linux ([dropped-linux]); the build counts them

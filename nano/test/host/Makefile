@@ -286,7 +286,12 @@ HEADLESS_OFF := $(if $(filter android,$(HOST_FEATURES)),$(shell sed -n 's/^    \
 # the LZMA SDK and liba52's library are not here (DEPS.md), and Android's OTA check is never built.
 FEATURES_D := $(sort $(wildcard $(NANO)/cmake/features.d/*.cmake))
 HEADLESS_LEFT_OUT := $(shell sed -n 's/^ *set.NANO_FEATURE_FILES_[A-Z0-9_]* *\([A-Za-z0-9_./ ]*\).*/\1/p' $(FEATURES_D))
-HEADLESS_SRCS := $(filter-out $(HEADLESS_LEFT_OUT) $(HEADLESS_OFF),$(SRC_core)) $(SRC_host)
+# NanoMenu's own way to a window, which the host shares with the platform whose features it has: the
+# firmware's SurfaceFlinger code (against stand-ins), and the app's.
+HEADLESS_WINDOW_firmware := $(filter platform/firmware/Sf%.cpp,$(SRC_firmware))
+HEADLESS_WINDOW_android := platform/android/WindowMenu.cpp
+HEADLESS_SRCS := $(filter-out $(HEADLESS_LEFT_OUT) $(HEADLESS_OFF),$(SRC_core)) $(SRC_host) \
+	$(HEADLESS_WINDOW_$(HOST_FEATURES))
 HEADLESS_OBJS := $(patsubst %.cpp,$(HEADLESS_O)/obj/%.o,$(filter %.cpp,$(HEADLESS_SRCS))) \
 	$(HEADLESS_O)/obj/nanosvg/nanosvg_impl.o
 GLSTUB_DIR := $(NANO)/test/host/glstub
@@ -440,7 +445,7 @@ ifeq ($(HL_DRM_MISSING),)
 HL_TESTS += drm_host_test
 endif
 endif
-HL_DRM_OBJS := $(patsubst %,$(HL_O)/obj/platform/host/%.o,DrmHost FakeDisplayDrm)
+HL_DRM_OBJS := $(patsubst %,$(HL_O)/obj/platform/host/%.o,DrmHost FakeDisplayDrm FrameCapture)
 hl_objs_drm_host_test := $(HL_DRM_OBJS) $(HL_O)/obj/platform/host/HostControl.o \
 	$(HL_O)/obj/test/host/glstub/glue.o $(HL_O)/glstub/drm_host_gen.o
 HL_PLATFORM_OBJS := $(patsubst %.cpp,$(HL_O)/obj/%.o,$(HL_PLATFORM_SRCS))
