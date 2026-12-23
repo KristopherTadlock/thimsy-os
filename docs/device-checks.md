@@ -80,6 +80,8 @@ device tests we need and we can do them later"). New ones are added here as the 
 - [ ] **A monitor that is slow or refuses its first mode (R-25, R-77).** The home comes up by itself.
 - [ ] **Bluetooth (R-54, R-63).** Pair with and without a USB Bluetooth stick; headphones and a pad connected over a sleep.
 - [ ] **A real unit's boot firmware (R-22, R-135).** The installer and the Python tool accept its BL31.
+- [ ] **A PS4-style pad from another maker (Hori, Nacon), if you can get one.** Its right stick, L2/R2 and buttons may be mixed
+  up, because Linux gives such pads no names for them. Record it with `evtest`: a layout for it can then be added.
 - [ ] **A card put into a USB reader that is already plugged in.** If it is not noticed, USB readers get looked at every 2 s.
 
 ## 5. Other devices
