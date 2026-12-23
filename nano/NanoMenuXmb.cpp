@@ -2050,7 +2050,6 @@ void NanoMenu::gsAutoAddTick() {
     if (!mBulkAddDone.load(std::memory_order_acquire)) return;
     // A running scan's results are matched to the systems by position: apply once it is done.
     if (mBgScanThreadRunning) return;
-
     std::vector<BulkAddCand> cands;
     { std::lock_guard<std::mutex> lk(mBulkAddLock); cands.swap(mBulkAddResults); }
     mBulkAddDone.store(false, std::memory_order_release);
@@ -2070,6 +2069,14 @@ void NanoMenu::gsAutoAddTick() {
             }
         }
         return -1;
+    };
+
+    // A folder as it is stored, however it is spelled; one on a share is not looked at (its server may be gone).
+    const std::vector<std::string> shares = mountedShareNames();
+    auto norm = [&shares](const std::string& p) -> std::string {
+        char rp[4096];
+        const std::string q = !sdOnShare(p, shares) && realpath(p.c_str(), rp) ? std::string(rp) : p;
+        return nanobios::appView(nanobios::rawView(q));
     };
 
     int added = 0, linked = 0, needEmu = 0;
@@ -2093,20 +2100,17 @@ void NanoMenu::gsAutoAddTick() {
 
         if (ex >= 0) {
             XmbSystem& s = mXmbSystems[ex];
-            if (mBulkAddQuiet && s.scanSources.empty()) {
-                // A source replaces the default folders: leave the system alone when they cover this
-                // folder (or the user removed its alias), else keep them as sources beside it.
+            if (s.scanSources.empty()) {
+                // A source replaces the default folders, whose games would leave the list: those there are
+                // kept as sources beside it. The quiet scan leaves the system alone when they cover this
+                // folder (or the user removed its alias); the user's own adds it, with its subfolders.
                 bool skip = false;
-                for (const auto& d : s.disabledDefaultFolders) if (d == nameLower) { skip = true; break; }
-                const std::vector<std::string> defs = buildScanCandidates(s);
-                for (const auto& p : defs) if (p == full) { skip = true; break; }
+                if (mBulkAddQuiet) {
+                    for (const auto& d : s.disabledDefaultFolders) if (d == nameLower) { skip = true; break; }
+                    const std::vector<std::string> defs = buildScanCandidates(s);
+                    for (const auto& p : defs) if (p == full) { skip = true; break; }
+                }
                 if (skip) continue;
-                auto norm = [](const std::string& p) -> std::string {
-                    char rp[4096]; std::string q = realpath(p.c_str(), rp) ? std::string(rp) : p;
-                    if (q.rfind("/data/media/0/", 0) == 0) q = "/storage/emulated/0/" + q.substr(14);
-                    else if (q.rfind("/sdcard/", 0) == 0)  q = "/storage/emulated/0/" + q.substr(8);
-                    return q;
-                };
                 const std::string fullNorm = norm(full);
                 const int defSub = romScanMaxDepth() > 0 ? 1 : 0;
                 // OA-56: the folders kept as sources are the system's own, never this device's folders
@@ -2117,8 +2121,8 @@ void NanoMenu::gsAutoAddTick() {
                 const std::vector<std::string> stored = buildScanCandidates(s);
                 s.deviceSources.swap(viewOnly);
                 for (const auto& p : stored) {
-                    struct stat st;
-                    if (stat(p.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) continue;
+                    struct stat st;   // one on a share is the path set by property, scanned whatever the sources
+                    if (sdOnShare(p, shares) || stat(p.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) continue;
                     const std::string q = norm(p);
                     bool have = (q == fullNorm);
                     for (const auto& src : s.scanSources) if (src.value == q) { have = true; break; }
