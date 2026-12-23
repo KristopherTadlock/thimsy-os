@@ -4,8 +4,8 @@ A test program that locks up the graphics on purpose, for `docs/linux/overlay.md
 Z12: what the Quick Menu over a game does when the game wedges the GPU, and later the CPU Quick Menu
 (`thimsy-rescue`). The Linux counterpart of the Android tool in `tools/gpu-lock-test` (nano-144, with
 f50cadc9's probe mode): the same five modes, numbers and log lines, reimplemented in C (MIT) from
-that tool's README. Dev images only (`linux/package/thimsy-devtools`). *Written, uncompiled
-(TOOLS-OVZ, 2026-12-08, OA-36).*
+that tool's README. Dev images only (`linux/package/thimsy-devtools`). *`tests/run.sh cxx` compiles it
+where SDL2's development files are, as on GitHub; not yet run on a device.*
 
 GLES 3 through Thimsy's SDL2 on KMSDRM, so the plane hook attaches as it does to a game.
 

@@ -1,6 +1,6 @@
 # Builds and runs the fork's host tests on Ubuntu (docs/linux, W40-A3): tests/run.sh quick, nano,
 # linux and cxx, with the libraries the http, overlay, media, archive, PDF and image tests need
-# (libcurl, EGL and GLES, libdrm, GBM, FFmpeg, libarchive, ALSA, FUSE 3, Poppler, GoogleTest,
+# (libcurl, EGL and GLES, SDL 2, libdrm, GBM, FFmpeg, libarchive, ALSA, FUSE 3, Poppler, GoogleTest,
 # tinyxml2, FreeType and the image libraries) and libdbus for thimsy-btagent's program, and
 # Nano's Linux program through CMake with the image's feature switches. Nothing here needs the
 # ARC-D. A second job builds nano-headless and plays the host scenarios (nano/test/host/scenarios).
