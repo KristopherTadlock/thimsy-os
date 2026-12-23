@@ -182,3 +182,49 @@ text (generic silent-skip/substring-pin classes already filed there;
 these are the concrete instances in this file). Findings are at
 queue base `373eaef6`; delta section covers what current
 `linux-next` already changed.
+
+## Addendum (second analysis pass, same base)
+
+Materially extended findings, several mutation-verified against the
+tools at `373eaef6`:
+
+- **Recipe parser is a first-value self-oracle.** Tests read pins via
+  `lp.Recipe(...).vars` throughout; `vars` keeps the first assignment
+  (`setdefault`) while GNU make uses the last for `=`/`:=`, appends
+  for `+=`, and honours conditionals the parser flattens. Verified:
+  appending a second `_VERSION`/`_SITE` (e.g. `http://`), a bogus
+  `_SITE_METHOD`, or `_EXTRA_DOWNLOADS += …` after the pinned lines
+  yields zero lint errors and every committed-recipe test still sees
+  the original values. (Current linux-next's `dependency_words` test
+  covers deps only.)
+- **Generic download validation nearly absent.** Verified clean for
+  `http://` sites, hash lines naming unrelated/`../../` files,
+  `LICENSE_FILES = ../../etc/passwd`, duplicate conflicting hash
+  lines, md5-only hash files (committed `thimsy-cog`/`thimsy-wpewebkit`
+  carry only md5+sha1, no test forbids it), and `_EXTRA_DOWNLOADS`/
+  `_PATCH` http URLs with no hash line. Only hand-picked packages get
+  exact treatment. Source-lock parser likewise: duplicate lines
+  last-win silently, malformed lines ignored, `--sync-cores` only
+  tested on canonical spacing (differently-spaced version line syncs
+  nothing, returns 0).
+- **`pin_hashes` trust-on-first-use; `--check` passes on missing
+  files.** Tests verify the digest of whatever is in `dl/` (no
+  upstream checksum comparison); `--check` with a pinned file absent
+  exits 0 (only present-but-wrong tested); unknown `--package`
+  silently no-ops; placeholder filenames unvalidated
+  (`../../etc/hostname` accepted and joined onto the build dir, so a
+  crafted hash file can get an arbitrary host file hashed into a pin).
+- **Asset allowlist:** installing into a dest already containing a
+  denied file reports "left out", returns 0, and leaves the stale
+  denied file in place (tests always use fresh dests); the one
+  committed `keep-sha256` entry's exact-hash-accept branch is never
+  exercised (`decide(path)` without a file falls through to deny), so
+  deleting it passes; `test_generate` asserts a subset, not equality.
+- **ELF/pack false negatives:** `bt_pack.elf_needed` returns `[]` for
+  malformed/truncated ELF and `users_of` skips symlinks (only negative
+  test is a text file); same-named library anywhere satisfies a need
+  (basename, not loader path — codified at :1989-1998); missing
+  `EXTRA` files silently absent from BT pack; GPU pack accepts
+  unknown driver names, stale-pack reuse trusts only `gpu.json`
+  existence; `elf_deps` skips unparseable/symlinked/32-bit/wrong-arch
+  ELFs, ignores slash-`DT_NEEDED`/`RUNPATH`/`GLIBCXX_*` needs.
