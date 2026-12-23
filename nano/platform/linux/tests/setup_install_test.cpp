@@ -37,6 +37,8 @@
 
 namespace {
 
+using nanoseam::setupinstall::Result;
+
 void writeFile(const std::string& path, const char* text) {
     FILE* f = fopen(path.c_str(), "w");
     ASSERT_NE(f, nullptr) << path;
@@ -81,20 +83,20 @@ TEST(LinuxSetupInstall, ReadyAtOnceWithoutTheBreadcrumbsFolder) {
     Rig rig(dir / "missing");             // no init of Thimsy's writes breadcrumbs here
     EXPECT_TRUE(rig.install->ready());
     rig.install->start();
-    EXPECT_TRUE(rig.install->done());
+    EXPECT_EQ(rig.install->result(), Result::Done);
 }
 
 TEST(LinuxSetupInstall, DoneWaitsForTheFirstScanNotForStart) {
     compat_test::ScratchDir dir;
     Rig rig(dir.path());
     writeFile(dir / "deferred-start", "12.50\n");
-    EXPECT_FALSE(rig.install->done());    // not started
+    EXPECT_EQ(rig.install->result(), Result::Running);    // not started
     rig.install->start();
-    EXPECT_FALSE(rig.install->done());    // only deferred-start: D60firstboot may still be copying
+    EXPECT_EQ(rig.install->result(), Result::Running);    // only deferred-start: D60firstboot may still be copying
     rig.now = 12.5 + 200;                 // past the wizard's 120 s cap, short of the give-up
-    EXPECT_FALSE(rig.install->done());
+    EXPECT_EQ(rig.install->result(), Result::Running);
     rig.sessionDone = true;               // the session reaped rcD and read its uevents
-    EXPECT_TRUE(rig.install->done());
+    EXPECT_EQ(rig.install->result(), Result::Done);
 }
 
 TEST(LinuxSetupInstall, TheBreadcrumbAloneIsNotDone) {
@@ -102,46 +104,48 @@ TEST(LinuxSetupInstall, TheBreadcrumbAloneIsNotDone) {
     Rig rig(dir.path());
     writeFile(dir / "deferred-start", "12.50\n");
     rig.install->start();
-    EXPECT_FALSE(rig.install->done());
+    EXPECT_EQ(rig.install->result(), Result::Running);
     writeFile(dir / "deferred-done", "40.00\n");
-    EXPECT_FALSE(rig.install->done());    // rcD ended; the session may not have read its uevents
+    EXPECT_EQ(rig.install->result(), Result::Running);    // rcD ended; the session may not have read its uevents
     rig.sessionDone = true;
-    EXPECT_TRUE(rig.install->done());
+    EXPECT_EQ(rig.install->result(), Result::Done);
 }
 
-TEST(LinuxSetupInstall, DoneGivesUpWhenTheSessionNeverSaysSo) {
+TEST(LinuxSetupInstall, GivesUpWhenTheSessionNeverSaysSo) {
     compat_test::ScratchDir dir;
     Rig rig(dir.path());
     writeFile(dir / "deferred-done", "40.00\n");
     rig.now = 50;
     rig.install->start();
     rig.now = 50 + nanolinux::kDeferredGiveUpSec;
-    EXPECT_FALSE(rig.install->done());
+    EXPECT_EQ(rig.install->result(), Result::Running);
     rig.now = 50 + nanolinux::kDeferredGiveUpSec + 0.5;   // a session that died before reaping rcD
-    EXPECT_TRUE(rig.install->done());
+    EXPECT_EQ(rig.install->result(), Result::GaveUp);
 }
 
-TEST(LinuxSetupInstall, DoneGivesUpOnAStuckDeferredRun) {
+TEST(LinuxSetupInstall, GivesUpOnAStuckDeferredRun) {
     compat_test::ScratchDir dir;
     Rig rig(dir.path());
     writeFile(dir / "deferred-start", "12.50\n");
     rig.install->start();
     rig.now = 12.5 + nanolinux::kDeferredGiveUpSec;
-    EXPECT_FALSE(rig.install->done());
+    EXPECT_EQ(rig.install->result(), Result::Running);
     rig.now = 12.5 + nanolinux::kDeferredGiveUpSec + 0.5;   // killed, or hung in a script
-    EXPECT_TRUE(rig.install->done());
+    EXPECT_EQ(rig.install->result(), Result::GaveUp);
+    rig.sessionDone = true;               // it ended after all, while the user waited
+    EXPECT_EQ(rig.install->result(), Result::Done);
 }
 
-TEST(LinuxSetupInstall, DoneGivesUpWhenTheDeferredRunNeverBegins) {
+TEST(LinuxSetupInstall, GivesUpWhenTheDeferredRunNeverBegins) {
     compat_test::ScratchDir dir;
     Rig rig(dir.path());
     EXPECT_FALSE(rig.install->ready());   // the wizard's 120 s cap runs out, then starts anyway
     rig.now = 140;
     rig.install->start();
     rig.now = 140 + nanolinux::kDeferredGiveUpSec;
-    EXPECT_FALSE(rig.install->done());
+    EXPECT_EQ(rig.install->result(), Result::Running);
     rig.now = 140 + nanolinux::kDeferredGiveUpSec + 0.5;
-    EXPECT_TRUE(rig.install->done());
+    EXPECT_EQ(rig.install->result(), Result::GaveUp);
 }
 
 TEST(LinuxSetupInstall, ResetForgetsAnEarlierStart) {
@@ -149,11 +153,11 @@ TEST(LinuxSetupInstall, ResetForgetsAnEarlierStart) {
     Rig rig(dir.path());
     rig.sessionDone = true;
     rig.install->start();
-    EXPECT_TRUE(rig.install->done());
+    EXPECT_EQ(rig.install->result(), Result::Done);
     rig.install->reset();
-    EXPECT_FALSE(rig.install->done());    // a second installing step waits for its own start()
+    EXPECT_EQ(rig.install->result(), Result::Running);    // a second installing step waits for its own start()
     rig.install->start();
-    EXPECT_TRUE(rig.install->done());
+    EXPECT_EQ(rig.install->result(), Result::Done);
 }
 
 TEST(LinuxSetupInstall, TheLogBesideTheBreadcrumbs) {
@@ -173,11 +177,11 @@ TEST(LinuxSetupInstall, TheSessionKeyIsReadThroughThePropertyStore) {
     o.uptime = [] { return 20.0; };
     nanolinux::SetupInstall install(std::move(o));
     install.start();
-    EXPECT_FALSE(install.done());
+    EXPECT_EQ(install.result(), Result::Running);
     property_set("sys.thimsy.boot.deferred_done", "0");
-    EXPECT_FALSE(install.done());
+    EXPECT_EQ(install.result(), Result::Running);
     property_set("sys.thimsy.boot.deferred_done", "1");
-    EXPECT_TRUE(install.done());
+    EXPECT_EQ(install.result(), Result::Done);
 }
 
 TEST(LinuxSetupInstall, TheSeamWritesNoAndroidKeyAndRunsNoCommand) {
@@ -185,13 +189,13 @@ TEST(LinuxSetupInstall, TheSeamWritesNoAndroidKeyAndRunsNoCommand) {
     ASSERT_TRUE(nanocompat::init(compat_test::storeOptions(dir)));
     const unsigned refusals = nanolinux::shellgate::refusalCount();
     nanoseam::setupinstall::reset();
-    EXPECT_FALSE(nanoseam::setupinstall::done());   // nothing started yet
+    EXPECT_EQ(nanoseam::setupinstall::result(), Result::Running);   // nothing started yet
     nanoseam::setupinstall::start();
-    (void)nanoseam::setupinstall::done();   // the image's folder: true or false by the host
-    nanoseam::setupinstall::markProvisioned();
+    (void)nanoseam::setupinstall::result();   // the image's folder: any answer, by the host
+    EXPECT_TRUE(nanoseam::setupinstall::markProvisioned());
     nanoseam::setupinstall::markProvisionedEarly();
     nanoseam::setupinstall::reset();
-    EXPECT_FALSE(nanoseam::setupinstall::done());
+    EXPECT_EQ(nanoseam::setupinstall::result(), Result::Running);
     EXPECT_EQ(nanoseam::setupinstall::logPath(), "/run/thimsy/boot/setup.log");
     EXPECT_EQ(get("persist.gammaos.setupwizard_run"), "");
     EXPECT_EQ(get("persist.gammaos.setupwizard_done"), "");

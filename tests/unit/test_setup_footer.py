@@ -23,7 +23,7 @@ from tests.unit import test_text_fit as textfit
 
 NANO = "frameworks/base/cmds/gammaos-nano"
 # The labels the setup footers show: strings Nano translates already.
-LABELS = ("Continue", "Back", "Skip")
+LABELS = ("Continue", "Back", "Skip", "Try Again")
 
 
 def shipped_or_section(patch, rel):
@@ -164,8 +164,12 @@ class SetupFooter(util.TestCase):
                       "        if (setupPageSettled()) advanceSetupStep();\n", self.wizard)
         self.assertNotIn("setupSdCardSelect", self.wizard)
         self.assertIn("    case SETUP_INSTALLING:\n"
-                      "        // Can't skip, wait for completion; once done, A continues (the footer's Continue).\n"
-                      "        if (mSetupScriptDone) advanceSetupStep();\n", self.wizard)
+                      "        // Can't skip, wait for completion; once done, A continues (the footer's Continue). It also\n"
+                      "        // does after a failure, or when nothing has happened for a long time.\n"
+                      "        setupInstallContinue();\n", self.wizard)
+        # B only after a failure, where the footer shows Try Again.
+        self.assertIn('drawSetupFooter({{0, "Continue"}, {1, "Try Again"}}, S, offX, offY, alpha);', self.wizard)
+        self.assertIn("        if (setuprules::mayRetry(setupInstallPage())) startSetupScript();\n", self.wizard)
         # Start: as before, but not while the page fades in.
         self.assertIn("    case SETUP_SDCARD:\n        if (setupPageSettled()) advanceSetupStep();   // with the options as they are\n",
                       self.wizard)

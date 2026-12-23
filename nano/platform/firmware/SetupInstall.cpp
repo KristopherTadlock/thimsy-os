@@ -53,23 +53,26 @@ void start() {
     property_set("persist.gammaos.setupwizard_run", "1");
 }
 
-bool done() {
+Result result() {
     char done[PROPERTY_VALUE_MAX] = {};
     property_get("persist.gammaos.setupwizard_done", done, "0");
-    return strcmp(done, "1") == 0;
+    if (strcmp(done, "1") != 0) return Result::Running;
+    char code[PROPERTY_VALUE_MAX] = {};
+    property_get("persist.gammaos.setupwizard_exit_code", code, "0");
+    return strcmp(code, "0") == 0 ? Result::Done : Result::Failed;
 }
 
 std::string logPath() {
     return "/data/data/org.lineageos.setupwizard/files/gammaos_setup.log";
 }
 
-void markProvisioned() {
+bool markProvisioned() {
     // Order matters: DEVICE_PROVISIONED first (triggers AMS's watchDeviceProvisioning()
     // ContentObserver, which mirrors it to persist.sys.device_provisioned), then
     // USER_SETUP_COMPLETE (unblocks permission grants and storage), synchronously so the
     // framework processes each change before the next one lands.
-    (void)system("settings put global device_provisioned 1 2>/dev/null");
-    (void)system("settings put secure user_setup_complete 1 2>/dev/null");
+    const bool provisioned = system("settings put global device_provisioned 1 2>/dev/null") == 0;
+    const bool complete = system("settings put secure user_setup_complete 1 2>/dev/null") == 0;
     (void)system("settings put secure tv_user_setup_complete 1 2>/dev/null");
     // Show the OSK even when a controller is misdetected as a hardware keyboard. (The IME
     // reset and re-select stay in the wizard after this returns: they are the Keyboards
@@ -78,6 +81,7 @@ void markProvisioned() {
     (void)system("settings put secure show_ime_with_hard_keyboard 1 2>/dev/null");
     // Disable lockscreen (no swipe to unlock).
     (void)system("locksettings clear --old \"\" 2>/dev/null");
+    return provisioned && complete;
 }
 
 void markProvisionedEarly() {

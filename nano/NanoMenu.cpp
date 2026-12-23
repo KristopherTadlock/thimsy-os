@@ -212,7 +212,7 @@ NanoMenu::NanoMenu()
       mGreetingTransType(0),
       mTzSelected(0), mTzScrollTop(0),
       mSetupLogScrollTop(0), mSetupScriptRunning(false),
-      mSetupScriptDone(false), mSetupLogExitRequested(false) {
+      mSetupLogExitRequested(false) {
     // mSession creation deferred to readyToRun() -- the SurfaceComposerClient
     // constructor calls waitForService("SurfaceFlingerAIDL") which blocks
     // until SF is up.  On the DRM boot path we don't need SF at all.
@@ -4770,6 +4770,8 @@ if (sRingPrimedCount >= 2) {
                         nanoseam::setupinstall::markProvisionedEarly();
                         ALOGI("NanoMenu: setup wizard - early provisioning "
                               "mark at boot_completed");
+                    } else if (!mSetupWizardActive) {
+                        setupProvisionResume();
                     }
                 }
             } else if (elapsedRealtime() - bootCompletedDetectedMs

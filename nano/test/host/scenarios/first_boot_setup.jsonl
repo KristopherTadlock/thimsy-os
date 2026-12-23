@@ -14,6 +14,7 @@
 {"wait_ms": 1000}
 {"press": "START", "note": "time zone to Configuring Thimsy"}
 {"expect": {"event": {"ev": "sys", "call": "setup start"}}, "within_ms": 30000}
+{"wait_ms": 1000}
 {"capture": "setup-installing.ppm", "note": "the two setup.log lines above Configuration Complete"}
 {"wait_ms": 1000}
 {"press": "A", "note": "installing done: to the microSD step (the jail's card is in)"}
