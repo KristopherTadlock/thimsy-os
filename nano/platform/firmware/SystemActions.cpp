@@ -23,12 +23,13 @@
 
 #define LOG_TAG "GammaOSNano"
 
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <thread>
-#include <unistd.h>
 
 #include "NanoLaunch.h"   // shellQuote
 #include "NanoPlatform.h"
@@ -73,30 +74,23 @@ class FirmwareSystemActions : public nanoplat::SystemActions {
     }
 
     void connectBluetooth(const std::string& mac) override {
-        // `cmd bluetooth_manager connect-profile <profile> <mac>` exists on
-        // recent AOSP, but profile ids vary by HIDL version. Invoke a
-        // profile-agnostic reconnect by toggling bonded-connect via
-        // "cmd bluetooth_manager factory-reset"? No -- that wipes bonds.
-        //
-        // Practical compromise for now: issue a generic connect via
-        // `cmd bluetooth_manager connect <mac>` (present on A13+) and
-        // fall back to a disable+enable cycle if that subcommand is
-        // missing. The radio auto-reconnects cached bonded audio/input
-        // devices on re-enable.
-        // Prefer the bridge: BluetoothDevice.connect() reconnects just this bonded device
-        // (all profiles) without bouncing the radio and dropping every other connection.
-        if (!nanoNetBridgeCmd("bt_connect", mac)) {
-            // No AOSP CLI exposes direct connect; fall back to a radio toggle so
-            // bonded audio/input devices re-pair on the next enable.
-            (void)runCmd("cmd bluetooth_manager disable");
-            usleep(400 * 1000);
-            (void)runCmd("cmd bluetooth_manager enable");
-        }
+        // BluetoothDevice.connect() reconnects just this bonded device (all profiles), through the
+        // bridge, or its helper while the bridge is not up. Never by switching the radio off and on:
+        // that drops every other device, the pad in the player's hands included.
+        if (!nanoNetBridgeCmd("bt_connect", mac))
+            (void)runCmd("gammaos-net bt connect " + nanolaunch::shellQuote(mac), 20);   // as btWizConnect
     }
 
     void setTimeFormat(bool h12) override {
-        std::thread([h12] { system(h12 ? "settings put system time_12_24 12 2>/dev/null"
-                                       : "settings put system time_12_24 24 2>/dev/null"); }).detach();
+        // One command at a time, each with the latest choice: two quick presses leave the second.
+        static std::mutex sMutex;
+        static std::atomic<bool> sH12{false};
+        sH12.store(h12);
+        std::thread([] {
+            std::lock_guard<std::mutex> l(sMutex);
+            system(sH12.load() ? "settings put system time_12_24 12 2>/dev/null"
+                               : "settings put system time_12_24 24 2>/dev/null");
+        }).detach();
     }
 
     void setTimeZone(const std::string& tz) override {
