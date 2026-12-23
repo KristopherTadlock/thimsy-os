@@ -3040,6 +3040,19 @@ void NanoMenu::armAppLaunchTrigger(const std::string& syncPkg) {
     commitLaunch(LaunchTuple().retroarch("1"));
 }
 
+// The end of every launch from the home, once its keys are written. Where the platform starts the game as
+// Nano leaves (the firmware, Linux) the main loop ends, as it always has.
+void NanoMenu::afterLaunch(LaunchResult result, const std::string& message) {
+    if constexpr (feature::kStaysOpen) {
+        if (!nanoplat::get().launcher->nanoExitsOnLaunch()) {
+            if (result == LaunchResult::Failed) launchFailed(message);
+            else gameRunningBegin();
+            return;
+        }
+    }
+    mExitRequested = true;
+}
+
 // The grabbing home's power hold: the Power menu opens at 1.5 s, and a hold to 7 s shuts down, as
 // PhoneWindowManager does where it sees the key (nano-powerwatch backs both up).
 // The Anbernic button (the device's function button, or Back where it doubles as one: devkeys) is
@@ -3134,7 +3147,11 @@ void NanoMenu::pollInput() {
             mLaunchTriggerDeferred = false;
             commitLaunch(LaunchTuple().retroarch("1"));
         }
-        mExitRequested = true;
+        std::string error;   // a platform on which Nano exits cannot say that a start failed
+#if NANO_HAS_STAYS_OPEN
+        error = nanoplat::get().launcher->takeStartError();
+#endif
+        afterLaunch(error.empty() ? LaunchResult::Started : LaunchResult::Failed, error);
     }
     // A finished Wi-Fi connect attempt's outcome (a message, and for a refused key the re-prompt
     // below) is taken here, on the input thread. One atomic read a frame when nothing is new.

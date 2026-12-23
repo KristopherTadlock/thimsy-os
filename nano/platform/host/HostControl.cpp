@@ -363,7 +363,7 @@ bool handleControl(std::string_view raw) {
             return true;
         }
     }
-    if ((cmd == "window" && !arg.empty()) || (cmd == "context" && arg == "lost")) {
+    if ((cmd == "window" && !arg.empty()) || (cmd == "app" && !arg.empty()) || (cmd == "context" && arg == "lost")) {
         std::function<bool(const std::string&, int, int)> handler;
         {
             std::lock_guard<std::mutex> lk(gFrameMu);
@@ -373,7 +373,8 @@ bool handleControl(std::string_view raw) {
         int w = 0, h = 0;
         const std::string a(arg);
         const int n = sscanf(a.c_str(), "%15s %d %d %c", op, &w, &h, &tail);
-        if (handler && (n == 1 || n == 3) && handler(cmd == "context" ? "context_lost" : op, w, h)) return true;
+        const std::string name = cmd == "context" ? "context_lost" : cmd == "app" ? std::string("app_") + op : op;
+        if (handler && (n == 1 || n == 3) && handler(name, w, h)) return true;
     }
     event("control_error", "\"line\":" + jsonQuote(line));
     return false;

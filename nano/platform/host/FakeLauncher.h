@@ -26,8 +26,12 @@
 //   3 s is the same launch.
 // - launch() records the request and tells the runner with a {"ev":"launch"} event ("kind" Core or
 //   Package, "package", "core", "rom", "system", "intent", "trigger"), which the scenarios'
-//   expect_launch reads (tests/e2e/nano_scenario.py). The display is not handed over: Nano's launch
-//   sites still exit after a launch, and the runner starts Nano again (child_exit).
+//   expect_launch reads (tests/e2e/nano_scenario.py). The display is not handed over: Nano exits
+//   after a launch, and the runner starts Nano again (child_exit).
+// - With the app's features Nano stays open instead (AL-06), and the test says what became of the game:
+//   sys.thimsy.host.launch_error is why the next starts fail ("": they do not), and with
+//   sys.thimsy.host.game_runs=1 the game still runs whenever Nano looks. A new game takes the place of
+//   the one that runs, and resume() is a {"ev":"launch_resume"} event.
 // - The "child" ends by itself after a scripted delay (pollChild), or on requestChildQuit (SIGTERM).
 //   When pollChild reports its end, launch_app, launch_intent, launch_core and launch_rom are
 //   cleared, as Android's framework and the Linux launcher do at a launch's end.
@@ -42,12 +46,13 @@
 #include <string>
 #include <vector>
 
+#include "NanoFeatures.gen.h"
 #include "NanoPlatform.h"
 
 namespace nanohost {
 
 struct FakeLauncherOptions {
-    bool exitsOnLaunch = true;    // nanoExitsOnLaunch(): as both platforms'
+    bool exitsOnLaunch = !feature::kStaysOpen;   // nanoExitsOnLaunch(): as the platform whose features it has
     int childExitAfterMs = 0;     // pollChild reports the child's end this long after the launch
     int childExitStatus = 0;
     std::string retroarchConfig = "/storage/.config/retroarch/retroarch.cfg";  // as Linux's launcher

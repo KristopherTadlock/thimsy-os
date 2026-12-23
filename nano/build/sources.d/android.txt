@@ -18,6 +18,8 @@
 # The app's platform: every platform/android .cpp.
 [android]
 platform/android/AndroidPlatform.cpp
+platform/android/AppState.cpp
+platform/android/GameRunning.cpp
 platform/android/Seams.cpp
 platform/android/Window.cpp
 platform/android/WindowMenu.cpp

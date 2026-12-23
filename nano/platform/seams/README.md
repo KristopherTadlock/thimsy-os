@@ -25,6 +25,9 @@ app's environment on the Android app (docs/android-launcher/04-folder-roots.md).
 `Window.h` has an implementation on the Android app and the host only: no other platform has a window
 that is given to Nano and taken away (docs/android-launcher/05-window-surface.md).
 
+`AppState.h` likewise: only there does Nano stay open behind a game it started
+(docs/android-launcher/06-stay-open.md).
+
 Rules:
 
 - The shared code calls the seam; it never tests which platform it is on.

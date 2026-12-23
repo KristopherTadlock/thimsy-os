@@ -1978,6 +1978,7 @@
   },
   "NanoPlatform.h": {
    "includes": [
+    "nano:NanoFeatures.gen.h",
     "nano:NanoTouchMount.h",
     "nano:NanoWifiResult.h"
    ]
@@ -2574,6 +2575,36 @@
     "nano:NanoPlatform.h",
     "shim:compat/include/log/log.h",
     "shim:compat/include/nanocompat/nanocompat.h"
+   ]
+  },
+  "platform/android/AppGate.h": {
+   "includes": [
+    "nano:platform/seams/AppState.h"
+   ]
+  },
+  "platform/android/AppState.cpp": {
+   "includes": [
+    "nano:platform/android/AppGate.h",
+    "nano:platform/android/AppState.h",
+    "nano:platform/seams/AppState.h"
+   ]
+  },
+  "platform/android/GameRunning.cpp": {
+   "includes": [
+    "lib:gles:GLES2/gl2.h",
+    "nano:NanoAbxy.h",
+    "nano:NanoLaunchCommit.h",
+    "nano:NanoMenu.h",
+    "nano:NanoMenuStrings.h",
+    "nano:NanoPlatform.h",
+    "nano:NanoRescueShm.h",
+    "nano:NanoTriggerKeys.h",
+    "nano:platform/seams/AppState.h",
+    "nano:platform/seams/Window.h",
+    "shim:compat/include/android-base/properties.h",
+    "shim:compat/include/cutils/properties.h",
+    "shim:compat/include/log/log.h",
+    "shim:compat/include/utils/SystemClock.h"
    ]
   },
   "platform/android/Seams.cpp": {
@@ -3413,6 +3444,7 @@
   },
   "platform/host/FakeLauncher.h": {
    "includes": [
+    "nano:NanoFeatures.gen.h",
     "nano:NanoPlatform.h"
    ]
   },
@@ -3712,6 +3744,8 @@
    "includes": [
     "lib:egl:EGL/egl.h",
     "lib:gles:GLES2/gl2.h",
+    "nano:NanoFeatures.gen.h",
+    "nano:platform/android/AppState.h",
     "nano:platform/android/WindowSurface.h",
     "nano:platform/host/FrameCapture.h",
     "nano:platform/host/HostControl.h",
@@ -6157,6 +6191,12 @@
     "shim:compat/include/nanocompat/nanocompat.h",
     "shim:compat/include/utils/StrongPointer.h",
     "shim:compat/include/utils/ThreadDefs.h"
+   ]
+  },
+  "test/host/headless/tests/app_gate_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:platform/android/AppGate.h"
    ]
   },
   "test/host/headless/tests/drm_host_test.cpp": {

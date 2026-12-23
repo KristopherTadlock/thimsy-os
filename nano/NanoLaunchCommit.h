@@ -84,6 +84,9 @@ struct LaunchTuple {
     }
 };
 
+// What came of a launch, for NanoMenu::afterLaunch().
+enum class LaunchResult { Started, Failed };
+
 // Writes the tuple's writes in order, on the calling thread: each key with property_set, RomPath
 // and Game through setLaunchRomPath and setLaunchGame. Nothing is skipped, merged or reordered,
 // and an empty value is written as the empty string, as the call sites did.

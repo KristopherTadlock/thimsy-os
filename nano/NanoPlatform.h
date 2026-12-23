@@ -44,6 +44,7 @@
 #include <set>         // Launcher::runningEmulators (W37-arcade)
 #include <utility>     // Emulators::coreOptions (W40-D2d)
 
+#include "NanoFeatures.gen.h"  // Launcher: NANO_HAS_STAYS_OPEN (AL-06)
 #include "NanoWifiResult.h"  // Network::wifiNetState (nano-144 wifipw48)
 #include "NanoTouchMount.h"  // InputPolicy::digitizerMount (W40-C10)
 
@@ -148,8 +149,9 @@ class Launcher {
     // Whether a launched game runs only once Nano has exited: true on both platforms. The
     // firmware's home exits as Android starts the activity; Linux's Nano hands the launch to
     // thimsy-session and exits (REV4-1; overlay.md 3.1 rejected a resident home), and even its
-    // fork test switch starts the game as Nano leaves. Nothing reads it yet; Nano's launch sites
-    // exit after a launch on every platform. The host's fake is scripted.
+    // fork test switch starts the game as Nano leaves. False in the Android app, which stays open behind
+    // the game (feature::kStaysOpen). NanoMenu::afterLaunch() reads it once a launch. The host's fake is
+    // scripted.
     virtual bool nanoExitsOnLaunch() const = 0;
 
     // commitLaunch(): one call site's handshake writes, in its order, on the calling thread.
@@ -166,6 +168,15 @@ class Launcher {
     virtual std::optional<ChildExit> pollChild() = 0;
     // Asks the child to quit: SIGTERM to its process group.
     virtual void requestChildQuit() = 0;
+
+#if NANO_HAS_STAYS_OPEN
+    // Only where Nano stays open behind the game (AL-06).
+    // Why the last start asked for by commit() came to nothing, in the user's language; "" when it started
+    // or none was asked for. Asking clears it.
+    virtual std::string takeStartError() = 0;
+    // Brings the game that may still run (childRunning()) to the front again. False, with *error, if not.
+    virtual bool resume(std::string* error) = 0;
+#endif
 
     // The emulators with a process now (a game still closing too), by Nano's id for each: the
     // Android package the launch fields and the hotkey profiles name it by, on every platform

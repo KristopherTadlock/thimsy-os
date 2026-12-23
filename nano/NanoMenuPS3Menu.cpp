@@ -1366,6 +1366,7 @@ void NanoMenu::buildPinnedAppsSubmenu(Ps3Level& out) {
 // Quick Menu action codes (Ps3Item.a when kind == PS3_QUICK). Dispatched in
 // ps3XmbSelect(). These mirror the GammaOS Nano legacy global actions.
 enum {
+    QA_RESUME_GAME = -2, // back to the game Nano stayed open behind (feature::kStaysOpen)
     QA_RESUME_AUDIO = -1, // reopen the Now-Playing screen when audio is playing in the background
     QA_BRIGHTNESS = 0,   // brightness HUD (Left/Right adjusts the row in place)
     QA_PERFORMANCE,      // performance-mode side-panel chooser (theme key 10)
@@ -2094,6 +2095,9 @@ void NanoMenu::quickLeafItem(std::vector<Ps3Item>& out, const char* label, const
 // (PLAN.md section 2.1); then Kiosk Mode while it is on (else it is the last row), then Power.
 void NanoMenu::buildQuickMenuItems(std::vector<Ps3Item>& out) {
     out.clear();
+#if NANO_HAS_STAYS_OPEN
+    if (nanoplat::get().launcher->childRunning()) out.push_back(quickActionItem("Resume", QA_RESUME_GAME, 3));
+#endif
     if (quickCloseRowShown()) out.push_back(quickActionItem(nanoclose::label(mRaiseFocus), QA_CLOSE_APP, 83));
     const std::string kioskDesc =
         fnText("Start opens Applications instead of the ES-DE menu, and Select does nothing in a game list. "
@@ -7430,6 +7434,9 @@ void NanoMenu::ps3XmbSelect() {
             // GammaOS Nano legacy global actions. Leaf actions return; only the
             // Power submenu pushes a level and falls through to the collapse anim.
             switch (it.a) {
+#if NANO_HAS_STAYS_OPEN
+                case QA_RESUME_GAME: resumeGame(); return;
+#endif
                 case QA_RESUME_AUDIO: resumeMusicPlayer(); return;   // reopen Now-Playing on the live queue
                 case QA_POWER_SUBMENU: { Ps3Level lvl; buildQuickPowerSubmenu(lvl); mPs3Stack.push_back(lvl); break; }
                 case QA_PANEL_APP_MENU: {
