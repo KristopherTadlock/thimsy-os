@@ -346,17 +346,24 @@ int NanoAviDemux::audioFedRate() const {
 // stop()/seekWorker() are NanoVideo-free so they compile in the host test too; start()
 // + workerFunc() + the audio decoders reference NanoVideo/NanoAudio and are excluded
 // from the host build (stubbed below).
+static void flushVideoSink(NanoVideo* video, double sec);   // empties its queue: a feedVideo that waits returns
+
 void NanoAviDemux::stop() {
     mStop = true;
+    if (mVideoSink) flushVideoSink(mVideoSink, 0.0);   // while paused the queue stays full and the join would never end
     if (mWorker.joinable()) mWorker.join();
     audioCloseDecoder();
     mVideoSink = nullptr; mAudioSink = nullptr;
     mStop = false;
 }
-void NanoAviDemux::seekWorker(double sec) { mPendSeek.store(sec); }
+void NanoAviDemux::seekWorker(double sec) {
+    if (mVideoSink) flushVideoSink(mVideoSink, sec);   // first: once the worker has seen the seek it feeds the new place
+    mPendSeek.store(sec);
+}
 
 #ifdef NANOAVI_TEST
 // Host parser test: no Android, so the audio decode path is stubbed out.
+static void flushVideoSink(NanoVideo*, double) {}
 void NanoAviDemux::audioOpenDecoder() {}
 void NanoAviDemux::audioCloseDecoder() {}
 void NanoAviDemux::audioDecodeSample(const uint8_t*, size_t) {}
@@ -370,6 +377,8 @@ void NanoAviDemux::feedPcmBlocking(const int16_t*, size_t) {}
 #include <media/NdkMediaFormat.h>
 #include <unistd.h>
 #include <cstring>
+
+static void flushVideoSink(NanoVideo* video, double sec) { video->flushFed(sec); }
 
 bool NanoAviDemux::start(NanoVideo* video, android::NanoAudioPlayer* audio, double startSec) {
     if (!isOpen() || !video) return false;
@@ -487,7 +496,12 @@ void NanoAviDemux::workerFunc(double startSec) {
             if (mVideoSink) mVideoSink->flushFed(sk);
             if (mAudioSink) { mAudioSink->seekFed(sk); mAc3Buf.clear(); if (mMp3Codec) AMediaCodec_flush(mMp3Codec); }
         }
-        if (i >= (int) mSamples.size()) { if (mVideoSink) mVideoSink->feedVideoEos(); break; }
+        if (i >= (int) mSamples.size()) {
+            // The end: stay for a repeat or a seek back, as the .ts demuxer does.
+            if (mVideoSink) mVideoSink->feedVideoEos();
+            while (!mStop.load() && mPendSeek.load() < 0.0) usleep(10000);
+            continue;
+        }
         const Sample& s = mSamples[i];
         if (s.kind == STREAM_VIDEO) {
             if (readSample(i, buf) && !buf.empty()) {

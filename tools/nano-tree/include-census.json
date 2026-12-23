@@ -2329,6 +2329,7 @@
     "nano:NanoLogUrl.h",
     "nano:NanoTsDescramble.h",
     "nano:NanoVideo.h",
+    "nano:NanoVideoGuard.h",
     "shim:compat/include/android/log.h",
     "shim:compat/include/cutils/properties.h",
     "stub:compat/stubs/include/gui/BufferQueue.h",
@@ -2339,6 +2340,7 @@
   "NanoVideo.h": {
    "includes": [
     "lib:gles:GLES2/gl2.h",
+    "nano:NanoFedQueue.h",
     "shim:compat/include/utils/StrongPointer.h",
     "stub:compat/stubs/include/gui/GLConsumer.h",
     "stub:compat/stubs/include/gui/Surface.h",
@@ -6562,6 +6564,12 @@
     "nano:test/unit/nano_test_util.h"
    ]
   },
+  "test/unit/NanoFedQueue_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoFedQueue.h"
+   ]
+  },
   "test/unit/NanoFocus_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -7123,6 +7131,12 @@
     "gtest:gtest/gtest.h",
     "nano:NanoVidContainer.h",
     "nano:test/unit/nano_test_fs.h"
+   ]
+  },
+  "test/unit/NanoVideoGuard_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoVideoGuard.h"
    ]
   },
   "test/unit/NanoWaveRules_test.cpp": {
@@ -10777,6 +10791,12 @@
     ]
    }
   },
+  "test/unit/NanoFedQueue_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "test/unit/NanoFocus_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
@@ -11295,6 +11315,12 @@
    "needs": {}
   },
   "test/unit/NanoVidContainer_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoVideoGuard_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],

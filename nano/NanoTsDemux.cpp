@@ -503,6 +503,7 @@ void NanoTsDemux::selectAudio(int audioIndex) {
 
 void NanoTsDemux::seek(double targetSec) {
     if (targetSec < 0) targetSec = 0;
+    mVidFeedGen.fetch_add(1);   // what the feeder still holds is from before the seek
     if (mVideoSink) mVideoSink->flushFed(targetSec);  // unblock a (possibly paused) feedVideo
     mPendSeek.store(targetSec);
 }

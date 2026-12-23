@@ -12,9 +12,7 @@
 
 #include <GLES2/gl2.h>
 #include <atomic>
-#include <condition_variable>
 #include <cstdint>
-#include <deque>
 #include <functional>
 #include <mutex>
 #include <string>
@@ -31,7 +29,9 @@
 #include <media/NdkMediaFormat.h>
 #include <utils/StrongPointer.h>
 
-namespace android { class NanoHls; }   // IPTV HTTP/HLS in-process fetcher (openUrl)
+#include "NanoFedQueue.h"
+
+namespace android { class NanoHls; }   // IPTV HTTP/HLS in-process fetcher (openAsyncRunUrl)
 
 class NanoVideo {
 public:
@@ -41,30 +41,19 @@ public:
     // Lightweight metadata probe (extractor only, no codec/decode) for the library:
     // duration (s), pixel size, and the video codec short name (e.g. "AVC"/"HEVC").
     struct Meta { double durationSec = 0.0; int width = 0; int height = 0; std::string vcodec; std::string acodec; };
+    // The size and codec are the first video track's, the one that is played.
     static bool probe(const std::string& path, Meta& out);
-    // Probe a network URL (http/https, incl. HLS .m3u8). Same fields as probe(); duration
-    // is 0 for live streams. Opens an extractor on the URL (one network connection), reads
-    // the track formats, closes. Blocks while the manifest/first segment is fetched.
-    static bool probeUrl(const std::string& url, Meta& out);
-
-    // Open + start decoding (render thread, EGL context current). false = failed.
-    // Thin SYNCHRONOUS wrapper kept only for the in-worker .ts/.avi fed-fail fallback and
-    // probing; the render-thread player now uses the openBegin + openAsyncRun split below.
-    bool open(const std::string& path);
-    // Open + start decoding from a network URL (http/https, incl. HLS .m3u8). The platform
-    // extractor fetches the manifest/segments transparently. Live streams report duration 0
-    // (no seek). Render thread, EGL current. false = failed.
-    bool openUrl(const std::string& url);
 
     // ---- Async open split (no UI freeze on warmup) ----
     // The blocking open work (network setDataSource/NanoHls, extractor build, codec
     // create/configure/start) cannot run on the render thread - it would freeze the UI and
-    // trip the render watchdog. open() is therefore split into:
+    // trip the render watchdog. Opening is therefore split into:
     //   openBegin(wHint,hHint)  - RENDER THREAD, EGL current: GL allocation ONLY (texture +
     //                             BufferQueue + GLConsumer + Surface), sized by hint.
     //   openAsyncRun*(...)      - WORKER THREAD: all the blocking work, reusing the GL from
     //                             openBegin, polling mCancel between steps; spawns the decode
     //                             worker only on full success.
+    // The URL is http or https, incl. HLS .m3u8 (NanoHls fetches it); a live stream has duration 0.
     // openBegin must run first; the worker then re-sizes the GLConsumer (an IGraphicBuffer
     // IPC, not GL) to the real dimensions before the decoder dequeues. On worker failure the
     // owner frees the (partial) object on the render thread via releaseAsync()/finishRelease().
@@ -82,14 +71,15 @@ public:
     // (NanoTsDemux) instead of NanoVideo's own AMediaExtractor. This is how a .ts plays:
     // ONE in-process demuxer feeds both this video codec and the audio decoder from a
     // single read pointer, so A/V stay in lockstep (no second extractor, no system
-    // MPEG2TSExtractor, no byte-position guesswork). openFed sets up the codec + GL output
+    // MPEG2TSExtractor, no byte-position guesswork). openAsyncRunFed sets up the codec
     // by mime (e.g. "video/mpeg2") with a size hint (corrected by FORMAT_CHANGED); the
-    // worker pulls input from feedVideo(). Render thread, EGL current.
-    // srcFmt (optional): the real track format from an AMediaExtractor (csd, colour aspects,
+    // worker pulls input from feedVideo().
+    // srcFmt (optional): the real track format (from an AMediaExtractor, or built with the csd,
     // etc). Configuring the HW decoder with the full format - exactly as the extractor-driven
-    // open() path does - makes the Allwinner MPEG-2 decoder cold-start reliably; a bare
-    // mime+size format intermittently wedges it. Ownership stays with the caller.
-    bool openFed(const std::string& mime, int width, int height, AMediaFormat* srcFmt = nullptr);
+    // path does - makes the Allwinner MPEG-2 decoder cold-start reliably; a bare
+    // mime+size format intermittently wedges it. NanoVideo takes it over, also when the open
+    // fails: a decoder that has to be built again needs the csd as much as the first one.
+
     // Push one coded picture (elementary-stream access unit) + its PTS (us). Blocks while
     // the bounded input queue is full (back-pressure paces the demuxer); returns false if
     // the player is tearing down. Call from the demuxer worker.
@@ -126,18 +116,21 @@ public:
     void play();
     void pause();
     bool isPlaying() const { return mPlaying.load(); }
-    void seek(double sec);          // best-effort seek (worker re-syncs)
+    // Best-effort seek (the worker re-syncs). While paused it decodes on to SEC and shows that picture;
+    // SCAN says that the next seek follows at once (fast forward), so that work would be for nothing.
+    void seek(double sec, bool scan = false);
     double position() const;        // current playback time (s)
     double duration() const { return mDurationSec; }
-    bool ended() const { return mEnded.load(); }
+    bool ended() const { return mEnded.load() || mFatal.load(); }
 
     // Step 1 A/V start-together: the host holds audio muted until the picture has decoded its
     // first frame, then un-mutes audio anchored to firstFramePts() so both start together in one
     // PTS domain (fixes the live raw-TS-vs-0-based catch-up). The video decode/pace path itself
     // is unchanged (it renders from frame 0 as before); these just observe the first frame.
     bool firstFrameReady() const { return mFirstFrameReady.load(); }
-    // The decoder gave up for good (every rebuild stalled): the codec and its output pool are
-    // released; an owner that loops the clip (the video wallpaper) must stop and not re-open it.
+    // The decoder gave up for good (every rebuild failed or stalled); ended() is true with it and
+    // stays so, and play() and seek() do nothing. The owner frees the video, which returns the codec
+    // and its output pool; one that loops the clip must stop and not re-open it.
     bool fatal() const { return mFatal.load(); }
     double firstFramePts() const; // PTS (s) of the first decoded frame (the shared origin)
 
@@ -158,7 +151,7 @@ public:
 
     // Render thread: draw the current frame into the given screen-space rect (device px),
     // aspect-fit inside it, applying the decoder UV transform. fitMode: 0 = fit (letterbox),
-    // 1 = fill (crop), 2 = stretch. alpha multiplies the output. rotMat: the composed
+    // 1 = fill (crop), 2 = its own size, 3 = fill and a third larger, 4 = twice its size. alpha multiplies the output. rotMat: the composed
     // panel rotation+flip mat2 (sDrmRotMat), applied to the vertex positions exactly
     // like the UI shaders' uRotation; nullptr = identity (SF/overlay + non-rotated).
     void draw(int screenW, int screenH, float rx, float ry, float rw, float rh,
@@ -180,6 +173,12 @@ private:
 
     AMediaExtractor* mEx = nullptr;
     AMediaCodec* mCodec = nullptr;
+    // The decode worker replaces a faulted codec while the owner may be stopping it from another thread
+    // (closing a video that hangs): both go through mCodecMx, so a codec is never stopped while it is freed.
+    std::mutex mCodecMx;
+    void stopCodec();                // makes a dequeue that blocks return; the worker keeps the codec
+    void deleteFaultedCodec();       // worker: delete, do not stop
+    void setCodec(AMediaCodec* c);
     // MPEG-TS descramble path: HDHomeRun / ATSC captures carry a CA_descriptor in the
     // PMT even when the payload is clear, so Android's extractor reports the tracks as
     // "...scrambled" and they will not decode. For those files we feed the extractor a
@@ -189,7 +188,7 @@ private:
     AMediaDataSource* mDataSource = nullptr;
     void* mTsPatch = nullptr;        // TsPatch userdata (dup'd fd + PMT pid) for mDataSource
     void freeTsSource();             // delete the data source + free its userdata (after mEx)
-    // IPTV: in-process HTTP/HLS fetcher backing the custom data source for openUrl(). Owns
+    // IPTV: in-process HTTP/HLS fetcher backing the custom data source for openAsyncRunUrl(). Owns
     // the streaming temp file; freed after mEx in release()/releaseAsync (the extractor read
     // through its data source). null for local files.
     // Atomic so requestOpenCancel() (render thread) can read it race-free while the open
@@ -263,25 +262,17 @@ private:
     // Seek request handed to the worker.
     std::atomic<bool> mSeekPending{false};
     std::atomic<double> mSeekTarget{0.0};
+    std::atomic<bool> mSeekScan{false};
 
     // ---- fed mode (demuxer-driven .ts video) ----
     bool mFed = false;
     std::string mFedMime;                     // codec mime (for recreate-on-fault)
-    int mFedRecreate = 0;                      // recreate attempts (HW retry, then SW fallback)
+    AMediaFormat* mFedFmt = nullptr;          // openAsyncRunFed's srcFmt, owned; null: mime and size only
     AMediaCodec* createFedDecoder(bool forceSw); // pick SW (MPEG-2) or HW (AVC/HEVC) decoder by mime
-    bool recreateFedCodec();                   // rebuild a faulted codec; false when out of options
+    bool recreateFedCodec(int attempt);        // rebuild a faulted codec (HW retry, then SW fallback)
     // Extractor-path (mp4/mov/live) counterpart: the HW decoder (notably 1080p AVC) intermittently
     // cold-starts into a faulted or no-output state on this path too; rebuild on the SAME extractor
     // and re-seek to the current position so playback recovers instead of buffering forever.
-    int mExtractorRecreate = 0;
-    bool recreateExtractorCodec();
-    struct FedAu { std::vector<uint8_t> es; int64_t ptsUs; };
-    std::deque<FedAu> mFedQ;                  // bounded input queue (demuxer -> worker)
-    std::mutex mFedMx;
-    std::condition_variable mFedCv;           // worker waits for input / space
-    std::atomic<bool> mFedEos{false};
-    std::atomic<bool> mFedFlush{false};       // worker flushes the codec + queue on seek
-    std::atomic<double> mFedFlushBase{0.0};
-    static constexpr size_t kFedQMax = 24;    // ~0.8s of pictures; back-pressures the demuxer
-    bool popFedAu(FedAu& out, int timeoutMs); // worker: take next AU (false on timeout/quit)
+    bool recreateExtractorCodec(int attempt);
+    nanovideo::FedQueue mFedQ;                // bounded input queue (demuxer -> worker)
 };
