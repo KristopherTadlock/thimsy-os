@@ -117,6 +117,14 @@ class Lists(util.TestCase):
                    if re.match(r"^apk .*  game=1( |$)", m)]
         self.assertEqual(len(pattern), len(games))
 
+    def test_the_license_texts_nano_ships_are_here(self):
+        """50-nano.sh installs Nano's notices and license texts from the repository, the GPL's among them."""
+        mod = util.slurp(f"{M}/50-nano.sh", text=True)
+        pairs = dict(re.findall(r'"(\S+) (\S+)"', mod.split('lic_dir="$ETC/thimsy-licenses"', 1)[1].split("; do", 1)[0]))
+        self.assertEqual({"NOTICE", "ATTRIBUTION.md", "nano/NOTICE", "nano/LICENSE", "nano/liba52/COPYING"}, set(pairs))
+        for path in pairs:
+            self.assertTrue(os.path.isfile(os.path.join(util.ROOT, path)), path)
+
     # Azahar 2127.1.1's vanilla APK (azahar53): the release's own sha256 (GitHub's asset digest), checked
     # with the download; signed with the certificate 2126.2 was (APK v2 signer SHA-256 5ba2563e...0af1).
     AZAHAR = ("2127.1.1", "c344402fd9e512fd2100676cfc758198d9391b418f49020d7ba2c74e64d74c83")
