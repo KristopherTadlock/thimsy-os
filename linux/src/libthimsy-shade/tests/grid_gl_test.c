@@ -20,6 +20,7 @@
  * - The GLES 2 variant: Pass C alone, the same plain crop, no detection and no Pass B.
  * - The passes built at first use: a grid draws the plain crop before Pass A is built, then
  *   profiles; on GLES 3 without float colour buffers it still draws the plain crop (CU-GRID-3).
+ * - A game in a locale with a decimal comma: the detection passes build as in any other.
  *
  * THIMSY_GRID_BENCH=1 (make bench-grid-gl) times the GPU passes instead, build 47's against today's,
  * per content type on llvmpipe (CU-GRID-6): Pass A's four rows against its twenty (the raw lines),
@@ -34,6 +35,7 @@
 #include <EGL/eglext.h>
 #include <GLES3/gl3.h>
 
+#include <locale.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -561,6 +563,31 @@ done:
     free(py);
 }
 
+/* ---- A game in a locale with a decimal comma --------------------------------------------------- */
+
+/* The hook's shaders are built inside the game's process: a Qt game with System Language on German
+ * runs in de_DE. */
+static void test_comma_locale(const ts_gl_caps* caps) {
+    char err[512] = "";
+    ts_grid* g;
+    GLuint tex;
+    if (setlocale(LC_NUMERIC, "de_DE.UTF-8") == NULL || strcmp(localeconv()->decimal_point, ",") != 0) {
+        /* scripts/ci_host_libraries.sh makes German for GitHub's runners: there the case must run. */
+        const char* ci = getenv("GITHUB_ACTIONS");
+        setlocale(LC_NUMERIC, "C");
+        CHECK(ci == NULL || strcmp(ci, "true") != 0, "no locale with a decimal comma on a CI runner");
+        printf("grid_gl_test: de_DE.UTF-8 is not installed; the locale case was not run\n");
+        return;
+    }
+    g = ts_grid_create(caps, err, sizeof(err));
+    tex = texture_rgba(SIZE, SIZE, NULL);
+    CHECK(g != NULL && ts_grid_profile(g, tex, SIZE, SIZE, 0, 5) && ts_grid_detects(g),
+          "a comma locale: Pass A builds and is queued (%s)", g ? ts_grid_error(g) : err);
+    setlocale(LC_NUMERIC, "C");
+    glDeleteTextures(1, &tex);
+    if (g) ts_grid_destroy(g);
+}
+
 /* ---- The GPU passes' cost, build 47's against today's (THIMSY_GRID_BENCH=1) -------------------- */
 
 static double now_ms(void) {
@@ -800,6 +827,7 @@ int main(void) {
     for (i = 0; i < sizeof(kCases) / sizeof(kCases[0]); i++) run_case(dir, kCases[i].name, kCases[i].crop_y, &caps);
     test_flip_and_es2(&caps);
     test_first_use(&caps);
+    test_comma_locale(&caps);
     printf("grid_gl_test: %d checks, %d failed\n", s_tests, s_failed);
     return s_failed ? 1 : 0;
 }

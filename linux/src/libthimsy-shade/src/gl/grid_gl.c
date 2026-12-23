@@ -457,6 +457,10 @@ ts_grid* ts_grid_create(const ts_gl_caps* caps, char* err, size_t err_len) {
     return g;
 }
 
+/* A tuning value from 0 to under 1 as the billionths of its GLSL text. Never through %f: the hook runs
+ * inside games, and one in a locale with a decimal comma would get a shader that does not compile. */
+static long billionths(float v) { return (long)((double)v * 1e9 + 0.5); }
+
 /* Pass A, Pass B (two taps and the tap tables) and the place pass, built once at the first
  * ts_grid_profile, ts_grid_reconstruct or ts_grid_output. When one does not build, none is kept,
  * detection is off for this context (the reason in ts_grid_error) and those calls refuse; Pass C's
@@ -468,8 +472,8 @@ static int ensure_built(ts_grid* g) {
     if (g->built != 0) return g->built > 0;
     pg_tuning_default(&t);
     snprintf(head_a, sizeof(head_a),
-             "#version 300 es\n#define TS_LINES %d\n#define TS_EXACT %d\n#define TS_DZ2 %.9f\n#define TS_DZ1 %.9f\n",
-             t.sample_lines, PG_EXACT_LINES, (double)t.dead_zone2, (double)t.dead_zone1);
+             "#version 300 es\n#define TS_LINES %d\n#define TS_EXACT %d\n#define TS_DZ2 0.%09ld\n#define TS_DZ1 0.%09ld\n",
+             t.sample_lines, PG_EXACT_LINES, billionths(t.dead_zone2), billionths(t.dead_zone1));
     g->prog_a = link_program(head_a, kPassA, g->err, sizeof(g->err));
     g->prog_b = g->prog_a ? link_program("#version 300 es\n", kPassB, g->err, sizeof(g->err)) : 0;
     g->prog_taps = g->prog_b ? link_program("#version 300 es\n", kPassBTaps, g->err, sizeof(g->err)) : 0;
