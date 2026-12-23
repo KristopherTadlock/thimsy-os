@@ -34,18 +34,13 @@ class FakeBus : public Bus {
         auto it = devices.find(path);
         return it == devices.end() ? DeviceInfo() : it->second;
     }
-    std::string devicePath(const std::string& mac) override {
+    bool listDevices(std::vector<DeviceInfo>* out) override {
+        if (silent) return false;
         for (const auto& d : devices) {
-            if (d.second.mac == mac) return d.first;
+            out->push_back(d.second);
+            out->back().path = d.first;
         }
-        return "";
-    }
-    std::vector<std::string> pairedDevices() override {
-        std::vector<std::string> out;
-        for (const auto& d : devices) {
-            if (d.second.paired) out.push_back(d.first);
-        }
-        return out;
+        return true;
     }
     void pair(const std::string& path, int timeoutMs) override {
         calls.push_back("pair " + path);
@@ -69,6 +64,7 @@ class FakeBus : public Bus {
     std::map<uint64_t, std::string> answers;
     std::vector<std::string> calls;
     int pairTimeout = 0;
+    bool silent = false;   // BlueZ does not answer
 };
 
 class MapKeys : public Keys {
@@ -431,4 +427,76 @@ TEST_F(AgentTest, WakeStopsOnSleepOrTimeout) {
     nano(keys::kResume, "4");
     agent.poweredDone(false);
     EXPECT_EQ(bus.calls.back(), "power on");
+}
+
+// PR 160: a Bluetooth stick beside the built-in controller. bluetoothctl scans with whichever one
+// BlueZ lists first, so the device Nano asks for may be known to the other one only, or to both.
+TEST(Devices, TheControllerThatFoundTheDevicePairsIt) {
+    const std::string onStick = "/org/bluez/hci1/dev_11_22_33_44_55_66";
+    DeviceInfo built = dev(kPadMac, "Pad");
+    built.path = kPad;
+    DeviceInfo stick = dev(kPadMac, "Pad");
+    stick.path = onStick;
+    DeviceInfo phone = dev(kPhoneMac, "Phone");
+    phone.path = kPhone;
+    EXPECT_EQ(deviceToPair({phone, stick}, kPadMac), onStick);
+    EXPECT_EQ(deviceToPair({phone, stick}, "aa:bb:cc:dd:ee:ff"), kPhone);
+    built.paired = true;   // registered with the built-in one before
+    EXPECT_EQ(deviceToPair({built, stick}, kPadMac), onStick);
+    stick.paired = true;
+    EXPECT_EQ(deviceToPair({built, stick}, kPadMac), kPad);
+    EXPECT_EQ(deviceToPair({phone}, kPadMac), "");
+    EXPECT_EQ(deviceToPair({}, kPadMac), "");
+}
+
+TEST(Devices, AFailedRegistrationWaitsLongerEachTime) {
+    EXPECT_EQ(nextRetryMs(0), 2000);
+    EXPECT_EQ(nextRetryMs(2000), 4000);
+    EXPECT_EQ(nextRetryMs(8000), 16000);
+    EXPECT_EQ(nextRetryMs(16000), 30000);
+    EXPECT_EQ(nextRetryMs(30000), 30000);
+}
+
+TEST_F(AgentTest, APairCommandWhileBlueZIsSilentIsAnswered) {
+    agent.start();
+    bus.silent = true;
+    startPairing("ask");
+    EXPECT_EQ(key(keys::kPairResult), "1 error:no answer");
+    EXPECT_FALSE(agent.pairing());
+    bus.silent = false;
+    startPairing("ask", "", 2);
+    EXPECT_EQ(key(keys::kPairResult), "2 pairing");
+}
+
+TEST_F(AgentTest, AControllerThatComesBackLateAfterAWakeIsAskedAgain) {
+    agent.start();
+    bus.devices[kPad] = dev(kPadMac, "Pad", true, true, true, false);
+    nano(keys::kResume, "1");
+    agent.poweredDone(false);   // the controller is not there yet
+    EXPECT_EQ(agent.nextDeadline(), now + Agent::kPowerRetryMs);
+    agent.tick();
+    EXPECT_EQ(bus.calls.size(), 1u);
+    now += Agent::kPowerRetryMs;
+    agent.tick();
+    EXPECT_EQ(bus.calls, (std::vector<std::string>{"power on", "power on"}));
+    bus.silent = true;          // on, but the list of devices does not come: the same again
+    agent.poweredDone(true);
+    bus.silent = false;
+    now += Agent::kPowerRetryMs;
+    agent.tick();
+    agent.poweredDone(true);
+    EXPECT_EQ(bus.calls.back(), "connect " + kPad);
+    agent.connectDone(kPad, true);
+    EXPECT_EQ(agent.nextDeadline(), -1);
+
+    // A controller that never comes back: kPowerTries, then nothing more.
+    bus.calls.clear();
+    nano(keys::kResume, "2");
+    for (int i = 0; i < Agent::kPowerTries; i++) {
+        agent.poweredDone(false);
+        now += Agent::kPowerRetryMs;
+        agent.tick();
+    }
+    EXPECT_EQ(bus.calls.size(), (size_t)Agent::kPowerTries);
+    EXPECT_EQ(agent.nextDeadline(), -1);
 }

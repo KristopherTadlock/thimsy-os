@@ -163,7 +163,6 @@ int main(int argc, char** argv) {
         }
     }
     agent.released();   // sys.thimsy.btagent.ready goes, so Nano asks it nothing more
-    bus->stop();
     bus->setAgent(nullptr);
     bus->setMedia(nullptr);
     store->stopWatching();
