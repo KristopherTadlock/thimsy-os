@@ -13483,6 +13483,213 @@ index 00000000000..2886c61534a
 +    EXPECT_FALSE(startsNumber("-inf"));
 +    EXPECT_FALSE(startsNumber(""));
 +}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoVideoGuard_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoVideoGuard_test.cpp
+new file mode 100644
+index 00000000000..c5dd51ec217
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoVideoGuard_test.cpp
+@@ -0,0 +1,201 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// nano/NanoVideoGuard.h: how often a video's decoder is built again, when it counts as stalled, and what
++// of a picture its memory holds.
++#include <gtest/gtest.h>
++
++#include "NanoVideoGuard.h"
++
++using nanovideo::kSecNs;
++using nanovideo::PlaneFit;
++using nanovideo::planeFit;
++using nanovideo::RebuildBudget;
++using nanovideo::StallClock;
++
++namespace {
++
++constexpr int64_t kMs = 1000000;
++
++// Pictures every 40 ms from FROM to TO.
++void play(RebuildBudget& b, int64_t from, int64_t to) {
++    for (int64_t t = from; t <= to; t += 40 * kMs) b.picture(t);
++}
++
++}  // namespace
++
++TEST(NanoVideoRebuild, OnePictureDoesNotGiveTheRebuildBack) {
++    // A 1080p clip that stalls, is rebuilt, shows one picture and stalls again leaked a pool each time.
++    RebuildBudget b;
++    EXPECT_EQ(b.take(false, 1920, 1080), 1);
++    b.picture(10 * kSecNs);
++    EXPECT_EQ(b.take(false, 1920, 1080), 0);
++}
++
++TEST(NanoVideoRebuild, ThreeHealthySecondsGiveItBack) {
++    RebuildBudget b;
++    EXPECT_EQ(b.take(false, 1920, 1080), 1);
++    play(b, 10 * kSecNs, 12 * kSecNs);
++    EXPECT_EQ(b.take(false, 1920, 1080), 0);   // 2 s: not yet
++    play(b, 20 * kSecNs, 23 * kSecNs);
++    EXPECT_EQ(b.take(false, 1920, 1080), 1);
++}
++
++TEST(NanoVideoRebuild, AGapStartsTheHealthyTimeAgain) {
++    RebuildBudget b;
++    EXPECT_EQ(b.take(false, 1920, 1080), 1);
++    play(b, 10 * kSecNs, 12 * kSecNs);
++    play(b, 15 * kSecNs, 17 * kSecNs);   // 7 s after the first picture, 2 s after the gap
++    EXPECT_EQ(b.take(false, 1920, 1080), 0);
++}
++
++TEST(NanoVideoRebuild, AFullHdClipGetsThreeInItsLife) {
++    RebuildBudget b;
++    int64_t t = kSecNs;
++    for (int i = 0; i < 3; i++) {
++        EXPECT_EQ(b.take(false, 1920, 1080), 1);
++        play(b, t, t + 4 * kSecNs);
++        t += 10 * kSecNs;
++    }
++    EXPECT_EQ(b.take(false, 1920, 1080), 0);
++    play(b, t, t + 60 * kSecNs);
++    EXPECT_EQ(b.take(false, 1920, 1080), 0);   // nothing gives this back
++}
++
++TEST(NanoVideoRebuild, ASmallClipReachesTheSoftwareDecoder) {
++    RebuildBudget b;
++    for (int attempt = 1; attempt <= 4; attempt++) EXPECT_EQ(b.take(false, 720, 576), attempt);
++    EXPECT_EQ(b.take(false, 720, 576), 0);
++}
++
++TEST(NanoVideoRebuild, ASmallClipHasALimitToo) {
++    RebuildBudget b;
++    int64_t t = kSecNs;
++    int n = 0;
++    while (n < 100 && b.take(false, 1280, 720) != 0) {
++        n++;
++        play(b, t, t + 4 * kSecNs);
++        t += 10 * kSecNs;
++    }
++    EXPECT_EQ(n, 6);   // three 1080p pools hold six of 720p
++}
++
++TEST(NanoVideoRebuild, AFedFullHdStreamTriesTheSoftwareDecoderOnce) {
++    RebuildBudget b;
++    EXPECT_EQ(b.take(true, 1920, 1080), 1);
++    EXPECT_EQ(b.take(true, 1920, 1080), 2);
++    EXPECT_EQ(b.take(true, 1920, 1080), 3);
++    EXPECT_EQ(b.take(true, 1920, 1080), 0);
++}
++
++TEST(NanoVideoRebuild, EveryClipGetsOne) {
++    RebuildBudget big;
++    EXPECT_EQ(big.take(false, 3840, 2160), 1);
++    play(big, kSecNs, 5 * kSecNs);
++    EXPECT_EQ(big.take(false, 3840, 2160), 0);
++    RebuildBudget unknown;
++    EXPECT_EQ(unknown.take(true, 0, -1), 1);
++}
++
++TEST(NanoVideoStall, ASilentDecoderStallsAfterItsWindow) {
++    const int64_t t0 = 100 * kSecNs;
++    StallClock c(t0);
++    EXPECT_FALSE(c.stalled(t0 + 4 * kSecNs, true));
++    EXPECT_TRUE(c.stalled(t0 + 4 * kSecNs + 1, true));
++    EXPECT_FALSE(c.stalled(t0 + 7 * kSecNs, false));
++    EXPECT_TRUE(c.stalled(t0 + 7 * kSecNs + 1, false));
++    c.output(t0 + 6 * kSecNs);
++    EXPECT_FALSE(c.stalled(t0 + 10 * kSecNs, true));
++}
++
++TEST(NanoVideoStall, APauseDoesNotCount) {
++    StallClock c(0);
++    c.output(2 * kSecNs);
++    c.paused(60 * kSecNs);
++    EXPECT_FALSE(c.stalled(60 * kSecNs + kMs, true));
++    EXPECT_TRUE(c.stalled(65 * kSecNs, true));
++}
++
++TEST(NanoVideoStall, ADryDemuxerIsNoStallOnceItPlays) {
++    StallClock c(0);
++    c.input(true, 0);
++    c.output(0);
++    for (int64_t t = 0; t <= 20 * kSecNs; t += 100 * kMs) c.input(false, t);   // the network is gone for 20 s
++    EXPECT_FALSE(c.stalled(20 * kSecNs, true));
++    // Input again and still no picture: the decoder's own silence, from the end of the dry time.
++    for (int64_t t = 20 * kSecNs; t <= 25 * kSecNs; t += 100 * kMs) c.input(true, t);
++    EXPECT_TRUE(c.stalled(25 * kSecNs, true));
++}
++
++TEST(NanoVideoStall, ADecoderThatNeverGaveAPictureIsNotExcused) {
++    StallClock c(0);
++    c.input(true, 0);
++    for (int64_t t = 0; t <= 5 * kSecNs; t += 100 * kMs) c.input(false, t);
++    EXPECT_TRUE(c.stalled(5 * kSecNs, true));
++    c.output(5 * kSecNs);
++    c.emptied(6 * kSecNs);   // a seek: the first picture after it is waited for in the same way
++    for (int64_t t = 6 * kSecNs; t <= 11 * kSecNs; t += 100 * kMs) c.input(false, t);
++    EXPECT_TRUE(c.stalled(11 * kSecNs, true));
++}
++
++TEST(NanoVideoStall, ASlowReadIsTheNetworksTime) {
++    StallClock c(0);
++    c.read(9 * kSecNs);
++    EXPECT_FALSE(c.stalled(9 * kSecNs + 5 * kMs, false));
++    EXPECT_TRUE(c.stalled(17 * kSecNs, false));
++    StallClock quick(0);
++    quick.read(3 * kMs);   // an ordinary read changes nothing
++    EXPECT_TRUE(quick.stalled(7 * kSecNs + 1, false));
++}
++
++TEST(NanoVideoPlane, ASoundFrameGetsAllItAsksFor) {
++    // 1080 visible lines of a 1920x1088 buffer.
++    PlaneFit y = planeFit(1920 * 1088, 1920, 1, 0, 0, 1920, 1080);
++    EXPECT_EQ(y.cols, 1920);
++    EXPECT_EQ(y.rows, 1080);
++    // Its Cb, two bytes a sample; Android's length ends at the last sample.
++    PlaneFit u = planeFit(1920 * 543 + 2 * 959 + 1, 1920, 2, 0, 0, 960, 544);
++    EXPECT_EQ(u.cols, 960);
++    EXPECT_EQ(u.rows, 544);
++}
++
++TEST(NanoVideoPlane, AnOriginInsideThePlaneIsCounted) {
++    PlaneFit f = planeFit(100 * 50, 100, 1, 10, 5, 100, 50);
++    EXPECT_EQ(f.cols, 90);
++    EXPECT_EQ(f.rows, 45);
++}
++
++TEST(NanoVideoPlane, ACropLargerThanTheMemoryIsCut) {
++    PlaneFit f = planeFit(640, 64, 1, 0, 0, 100, 1000);
++    EXPECT_EQ(f.cols, 64);
++    EXPECT_EQ(f.rows, 10);
++    // The memory ends inside the last line: that line is not used.
++    f = planeFit(639, 64, 1, 0, 0, 64, 10);
++    EXPECT_EQ(f.rows, 9);
++}
++
++TEST(NanoVideoPlane, NonsenseHoldsNothing) {
++    EXPECT_EQ(planeFit(0, 64, 1, 0, 0, 64, 10).rows, 0);
++    EXPECT_EQ(planeFit(640, 0, 1, 0, 0, 64, 10).rows, 0);
++    EXPECT_EQ(planeFit(640, -64, 1, 0, 0, 64, 10).rows, 0);
++    EXPECT_EQ(planeFit(640, 64, 0, 0, 0, 64, 10).rows, 0);
++    EXPECT_EQ(planeFit(640, 64, 1, -1, 0, 64, 10).rows, 0);
++    EXPECT_EQ(planeFit(640, 64, 1, 0, -1, 64, 10).rows, 0);
++    EXPECT_EQ(planeFit(640, 64, 1, 64, 0, 64, 10).rows, 0);   // right of the plane
++    EXPECT_EQ(planeFit(640, 64, 1, 0, 10, 64, 10).rows, 0);   // below it
++    EXPECT_EQ(planeFit(30, 64, 1, 0, 0, 64, 10).rows, 0);     // not one whole line
++    EXPECT_EQ(planeFit(640, 64, 2, 2147483647, 2147483647, 2147483647, 2147483647).rows, 0);
++}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoWaveRules_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoWaveRules_test.cpp
 new file mode 100644
 index 00000000000..b959d346ae5
