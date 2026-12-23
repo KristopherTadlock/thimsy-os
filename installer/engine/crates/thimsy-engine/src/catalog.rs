@@ -17,6 +17,8 @@ const SOURCE_KINDS: &[&str] = &["archive7z", "file"];
 const CONTAINER_FORMATS: &[&str] = &["pac"];
 const FLASH_METHODS: &[&str] = &["spd", "fastboot", "qdl", "spflash"];
 const UNLOCK_ROUTES: &[&str] = &["automated", "guided", "none"];
+/// Those `detect` knows by itself; the driver setup looks for "download".
+const USB_MODES: &[&str] = &["download", "fastboot", "edl", "brom", "preloader"];
 
 /// A file of the official firmware's download, pinned by size and sha256.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -58,7 +60,8 @@ pub struct Package {
     #[serde(default)]
     pub parts: Vec<PackagePart>,
     /// About how large the package is, for the free-space check before it's
-    /// downloaded. Not checked.
+    /// downloaded. A download over about twice this is refused, so it has to
+    /// follow a package that grows.
     pub approx_size: u64,
     /// Shown when the package can't be downloaded automatically.
     #[serde(default)]
@@ -547,6 +550,8 @@ impl Catalog {
             }
             Ok(())
         };
+        // Hashes are compared as text with the ones the engine computes.
+        let sha = |s: &str| crate::util::normalize_sha256(s).as_deref() == Some(s);
         let mut seen = std::collections::HashSet::new();
         for d in &self.devices {
             if !plain(&d.id) {
@@ -557,6 +562,9 @@ impl Catalog {
             }
             one_of(d, "status", &d.status, STATUSES)?;
             one_of(d, "unlock route", &d.guides.unlock.route, UNLOCK_ROUTES)?;
+            for u in &d.identify.usb {
+                one_of(d, "USB mode", &u.mode, USB_MODES)?;
+            }
             if !d.packages.is_empty() && d.source.is_none() {
                 bail!("device {} has packages but no source firmware", d.id);
             }
@@ -606,7 +614,7 @@ impl Catalog {
             }
             if let Some(l) = &d.linux {
                 if let Some(s) = &l.image_sha256 {
-                    if crate::util::normalize_sha256(s).as_deref() != Some(s.as_str()) {
+                    if !sha(s) {
                         bail!(
                             "device {}: linux image_sha256 must be 64 lowercase hex digits",
                             d.id
@@ -674,12 +682,11 @@ impl Catalog {
                     bail!("device {}: source file names must be plain names", d.id);
                 }
                 for a in &src.parts {
-                    if a.sha256.len() != 64 || !a.sha256.chars().all(|c| c.is_ascii_hexdigit()) {
-                        bail!("artifact {} has a malformed sha256", a.id);
+                    if !sha(&a.sha256) {
+                        bail!("artifact {}: sha256 must be 64 lowercase hex digits", a.id);
                     }
                 }
-                let c = &src.container.sha256;
-                if c.len() != 64 || !c.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+                if !sha(&src.container.sha256) {
                     bail!(
                         "device {}: the source container's sha256 must be 64 lowercase hex digits",
                         d.id
