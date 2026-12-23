@@ -96,6 +96,7 @@
 "Importing {file}": "جارٍ استيراد {file}"
 "In Android Settings, Storage, check whether the {device} has 128 GB or 256 GB. Each size needs its own layout, and installing the wrong one can brick the {device}.": "في إعدادات Android ثم مساحة التخزين، تحقق مما إذا كانت سعة جهاز {device} هي 128 GB أو 256 GB. تحتاج كل سعة إلى تخطيط خاص بها، وقد يؤدي تثبيت التخطيط الخاطئ إلى تعطيل جهاز {device} تمامًا."
 "In Settings, Handheld Settings, About Device, Device Information, note the first four characters of the SN (MQ65 or MQ66). Each hardware revision needs its own firmware.": "في الإعدادات ثم إعدادات الجهاز المحمول ثم حول الجهاز ثم معلومات الجهاز، دوّن أول أربعة أحرف من SN (MQ65 أو MQ66). يحتاج كل إصدار من العتاد إلى برنامج ثابت خاص به."
+"Install Unisoc's USB driver from the UnisocTools of GammaOS Next's installation guide, then try again.": "ثبّت برنامج تشغيل USB من Unisoc من UnisocTools في دليل تثبيت GammaOS Next، ثم حاول مرة أخرى."
 "Install from the microSD card": "ثبّت من بطاقة microSD"
 "Install polkit (pkexec), or add a udev rule for the device's download mode yourself, then try again.": "ثبّت polkit (pkexec)، أو أضف بنفسك قاعدة udev لوضع التنزيل في الجهاز، ثم حاول مرة أخرى."
 "Installing Thimsy": "جارٍ تثبيت Thimsy"

@@ -504,11 +504,11 @@ fn ids(d: &Device) -> String {
 }
 
 /// `drivers --install`: Windows installs Unisoc's driver (one UAC prompt),
-/// Linux writes the udev rule (one password prompt); other hosts need
-/// nothing.
+/// Linux writes the udev rule (one password prompt), both also when one
+/// seems to be there already; other hosts need nothing.
 pub fn install_for(d: &Device, host: Host, rep: &Reporter) -> Result<()> {
     match host {
-        Host::Windows if needs_setup(d, host) => install(d, rep),
+        Host::Windows if needs_setup(d, host) => install(d, true, rep),
         Host::Linux if needs_setup(d, host) => linux_install(d, rep),
         _ => {
             rep.info("No driver needed on this computer");
@@ -524,7 +524,7 @@ pub fn install_for(d: &Device, host: Host, rep: &Reporter) -> Result<()> {
 /// nothing.
 pub fn ensure_for_flash(d: &Device, host: Host, rep: &Reporter) -> Result<()> {
     match host {
-        Host::Windows if needs_setup(d, host) => install(d, rep),
+        Host::Windows if needs_setup(d, host) => install(d, false, rep),
         Host::Linux if needs_setup(d, host) => {
             if linux_status(d).status != "ok" {
                 rep.warn(format!(
@@ -557,18 +557,18 @@ pub fn ps_literal(s: &str) -> String {
     out
 }
 
-/// The start of every elevated script: stop on any error, `$code` 1, the
+/// The start of every elevated script: stop on any error, `$code` 20001, the
 /// administrators and SYSTEM SIDs, `New-AdminSecurity` (a protected ACL that
 /// only they can change; with `$true`, signed-in users may read too) and
 /// `Assert-AdminRoot`, which makes `$root` (`<ProgramData>\Thimsy
 /// Installer`) a plain folder owned by Administrators or SYSTEM that nobody
-/// else may change, or stops with code 6, and `New-AdminFolder`, which
+/// else may change, or stops with code 20006, and `New-AdminFolder`, which
 /// makes a new folder in it and checks it's what was made. Standard users
 /// can create folders under ProgramData, so an existing one is never taken
 /// over or re-permissioned (a junction or a user's folder there would make
 /// that change something else).
 pub const ADMIN_PRELUDE: &str = r#"$ErrorActionPreference = 'Stop'
-$code = 1
+$code = 20001
 $admins = New-Object System.Security.Principal.SecurityIdentifier('S-1-5-32-544')
 $system = New-Object System.Security.Principal.SecurityIdentifier('S-1-5-18')
 function New-AdminSecurity([bool]$readable) {
@@ -586,20 +586,22 @@ function New-AdminSecurity([bool]$readable) {
 }
 $root = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'Thimsy Installer'
 # A plain folder (not a junction or link) owned by Administrators or
-# SYSTEM, or stop (code 6).
+# SYSTEM, or stop (code 20006).
 function Assert-AdminOwned([string]$path) {
   $item = Get-Item -LiteralPath $path -Force
   if (-not $item.PSIsContainer -or ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
-    $script:code = 6; throw "$path isn't a plain folder"
+    $script:code = 20006; throw "$path isn't a plain folder"
   }
   $owner = (Get-Acl -LiteralPath $path).GetOwner([System.Security.Principal.SecurityIdentifier])
   if ($owner -ne $admins -and $owner -ne $system) {
-    $script:code = 6; throw "$path isn't owned by administrators"
+    $script:code = 20006; throw "$path isn't owned by administrators"
   }
 }
 function Assert-AdminRoot {
   if (-not (Test-Path -LiteralPath $root)) {
-    [void][System.IO.Directory]::CreateDirectory($root, (New-AdminSecurity $false))
+    # Fails when a link that leads nowhere has the name.
+    try { [void][System.IO.Directory]::CreateDirectory($root, (New-AdminSecurity $false)) }
+    catch { $script:code = 20006; throw }
   }
   # Checked after creating it too: someone may have made it first.
   Assert-AdminOwned $root
@@ -616,21 +618,21 @@ function Assert-AdminRoot {
         -not ($rule.PropagationFlags -band [System.Security.AccessControl.PropagationFlags]::InheritOnly) -and
         ([int]$rule.FileSystemRights -band $writes) -and
         -not ($trusted -contains $rule.IdentityReference)) {
-      $script:code = 6; throw "others can change $root"
+      $script:code = 20006; throw "others can change $root"
     }
   }
 }
 # A new folder only administrators and SYSTEM can change (signed-in users
-# may read it with $readable), or stop: code 5 if it exists, 6 if what was
+# may read it with $readable), or stop: code 20005 if it exists, 20006 if what was
 # made isn't one (someone made it first).
 function New-AdminFolder([string]$path, [bool]$readable) {
-  if (Test-Path -LiteralPath $path) { $script:code = 5; throw "$path already exists" }
+  if (Test-Path -LiteralPath $path) { $script:code = 20005; throw "$path already exists" }
   [void][System.IO.Directory]::CreateDirectory($path, (New-AdminSecurity $readable))
   Assert-AdminOwned $path
 }
 "#;
 
-/// Why an elevated script stopped with code 6.
+/// Why an elevated script stopped with code 20006.
 pub const UNSAFE_ROOT: &str = "the Thimsy Installer folder in ProgramData isn't one only administrators control; delete it and try again";
 
 /// A driver package: its folder, and each file's path in it and SHA-256.
@@ -655,7 +657,8 @@ pub const UNISOC_DRIVER_FILES: &[&str] = &[
 /// Installer\driver-<random GUID>`), checks each copy is the file the
 /// engine hashed, installs the package with Windows' own `pnputil`,
 /// removes the folder and exits with pnputil's exit code (0 also when
-/// Windows only needs a restart, or had no device to give it to yet).
+/// Windows had no device to give it to yet), or with one of its own when it
+/// didn't get that far ([`install_problem`]).
 pub fn driver_script(src: &Path, files: &[(String, String)]) -> String {
     let mut s = String::from(ADMIN_PRELUDE);
     s.push_str(
@@ -671,6 +674,7 @@ try {
     );
     s.push_str(&format!(
         "  $src = {}
+  $code = 20002
 ",
         ps_literal(&src.display().to_string())
     ));
@@ -678,7 +682,7 @@ try {
         let win = file.replace('/', "\\");
         s.push_str(&format!(
             "  Copy-Item -LiteralPath (Join-Path $src {f}) -Destination (Join-Path $pkg {f})
-  if ((Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $pkg {f})).Hash -ne {h}) {{ $code = 3; throw 'the driver package changed before it could be installed' }}
+  if ((Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $pkg {f})).Hash -ne {h}) {{ $code = 20003; throw 'the driver package changed before it could be installed' }}
 ",
             f = ps_literal(&win),
             h = ps_literal(&sha.to_ascii_uppercase())
@@ -686,13 +690,13 @@ try {
     }
     s.push_str(
         r#"  $pnputil = Join-Path ([Environment]::SystemDirectory) 'pnputil.exe'
+  $code = 20004
   & $pnputil '/add-driver' (Join-Path $pkg 'sprdvcom.inf') '/install'
   $code = $LASTEXITCODE
-  # 3010: installed, Windows wants a restart; 259: installed, no device to
-  # give it to right now.
-  if ($code -eq 3010 -or $code -eq 259) { $code = 0 }
+  # 259: installed, no device to give it to right now.
+  if ($code -eq 259) { $code = 0 }
 } catch {
-  if ($code -eq 0) { $code = 1 }
+  if ($code -eq 0) { $code = 20001 }
 } finally {
   if ($made) { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
 }
@@ -715,14 +719,39 @@ pub fn encode_command(script: &str) -> String {
 #[cfg_attr(not(any(windows, test)), allow(dead_code))]
 const DECLINED: i32 = 1223;
 
-/// Installs the Unisoc driver package (in `src`, with `files`) when an ID
-/// has no driver `spd_dump` can use, behind one elevated run: `run(script)`
-/// runs the script elevated and returns its exit code ([`DECLINED`] when
-/// the UAC prompt was declined); `covered(vid, pid)` looks in the driver
-/// store. Every ID must be covered afterwards.
+/// `ERROR_SUCCESS_REBOOT_REQUIRED`: pnputil installed the driver, and
+/// Windows wants a restart.
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+const RESTART: i32 = 3010;
+
+/// Why an elevated install that ended with `code` failed: the script's own
+/// codes (from 20001, apart from any of pnputil's), or pnputil's.
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn install_problem(code: Option<i32>) -> String {
+    match code {
+        Some(DECLINED) => "the Windows permission prompt was declined".into(),
+        Some(20001 | 20005) => "Windows PowerShell couldn't prepare the install".into(),
+        Some(20002) => {
+            "its files couldn't be copied; put the installer on this computer's own drive".into()
+        }
+        Some(20003) => "the driver package changed before it could be installed".into(),
+        Some(20004) => "Windows' pnputil couldn't be started".into(),
+        Some(20006) => UNSAFE_ROOT.into(),
+        Some(c) => format!("exit code {c}; Windows notes why in INF\\setupapi.dev.log"),
+        None => "it was still running after 10 minutes".into(),
+    }
+}
+
+/// Installs the Unisoc driver package (in `src`, with `files`) behind one
+/// elevated run, when an ID has no driver `spd_dump` can use or, with
+/// `again`, in any case: `run(script)` runs the script elevated and returns
+/// its exit code ([`DECLINED`] when the UAC prompt was declined; None when
+/// it didn't end); `covered(vid, pid)` looks in the driver store. Every ID
+/// must be covered afterwards.
 #[cfg_attr(not(any(windows, test)), allow(dead_code))]
 fn install_ids(
     d: &Device,
+    again: bool,
     package: &dyn Fn() -> Result<Package>,
     rep: &Reporter,
     covered: &dyn Fn(u16, u16) -> bool,
@@ -737,7 +766,7 @@ fn install_ids(
                     u.label
                 ));
             }
-            !have
+            again || !have
         })
         .collect();
     if todo.is_empty() {
@@ -753,20 +782,18 @@ fn install_ids(
         names.join(", ")
     ));
     let code = run(&driver_script(&src, &files))?;
-    if code != Some(0) {
-        let why = match code {
-            Some(DECLINED) => "the Windows permission prompt was declined".to_string(),
-            Some(3) => "the driver package changed before it could be installed".to_string(),
-            Some(6) => UNSAFE_ROOT.to_string(),
-            Some(c) => format!("exit code {c}"),
-            None => "stopped".to_string(),
-        };
-        return Err(EngineError::new(
+    if code == Some(RESTART) {
+        rep.warn("Windows wants a restart to finish installing the driver; if the device isn't found, restart the computer and try again");
+    } else if code != Some(0) {
+        let why = install_problem(code);
+        let e = EngineError::new(
             Code::ToolFailed,
             format!("driver install for {} failed ({why})", names.join(", ")),
-        )
-        .hint("Accept the Windows permission prompt, or install Unisoc's USB driver from the UnisocTools of GammaOS Next's installation guide.")
-        .into());
+        );
+        if code == Some(DECLINED) {
+            return Err(e.hint("Accept the Windows permission prompt, or install Unisoc's USB driver from the UnisocTools of GammaOS Next's installation guide.").into());
+        }
+        return Err(e.hint("Install Unisoc's USB driver from the UnisocTools of GammaOS Next's installation guide, then try again.").into());
     }
     for u in todo {
         if !covered(u.vid, u.pid) {
@@ -777,7 +804,7 @@ fn install_ids(
                     u.label, u.vid, u.pid
                 ),
             )
-            .hint("Accept the Windows permission prompt, or install Unisoc's USB driver from the UnisocTools of GammaOS Next's installation guide.")
+            .hint("Install Unisoc's USB driver from the UnisocTools of GammaOS Next's installation guide, then try again.")
             .into());
         }
     }
@@ -797,16 +824,16 @@ fn bundled_package() -> Result<Package> {
 }
 
 /// Installs Unisoc's driver when an ID of the device has no driver
-/// `spd_dump` can use (Windows only).
-fn install(d: &Device, rep: &Reporter) -> Result<()> {
-    if let Some(r) = test_install(d, rep) {
+/// `spd_dump` can use, or in any case with `again` (Windows only).
+fn install(d: &Device, again: bool, rep: &Reporter) -> Result<()> {
+    if let Some(r) = test_install(d, again, rep) {
         return r;
     }
-    platform_install(d, rep)
+    platform_install(d, again, rep)
 }
 
 #[cfg(windows)]
-fn platform_install(d: &Device, rep: &Reporter) -> Result<()> {
+fn platform_install(d: &Device, again: bool, rep: &Reporter) -> Result<()> {
     let ids = usb_ids(d);
     let before = store_covers(&ids);
     // From the one pass until the install ran; looked up again after it.
@@ -814,6 +841,7 @@ fn platform_install(d: &Device, rep: &Reporter) -> Result<()> {
     let rescan = std::cell::OnceCell::new();
     install_ids(
         d,
+        again,
         &bundled_package,
         rep,
         &|v, p| {
@@ -833,7 +861,7 @@ fn platform_install(d: &Device, rep: &Reporter) -> Result<()> {
 }
 
 #[cfg(not(windows))]
-fn platform_install(_d: &Device, _rep: &Reporter) -> Result<()> {
+fn platform_install(_d: &Device, _again: bool, _rep: &Reporter) -> Result<()> {
     Err(EngineError::new(
         Code::UnsupportedHost,
         "Unisoc's USB driver can only be installed on Windows",
@@ -857,14 +885,15 @@ pub(crate) fn powershell_path() -> Result<PathBuf> {
 }
 
 /// Runs `script` in a hidden, elevated Windows PowerShell (one UAC prompt)
-/// and waits for it: its exit code, or [`DECLINED`] when the prompt was
-/// declined. The elevated process inherits none of the engine's handles.
+/// and waits for it, for 10 minutes at most (it takes seconds): its exit
+/// code, [`DECLINED`] when the prompt was declined, or None when it hasn't
+/// ended. The elevated process inherits none of the engine's handles.
 #[cfg(windows)]
 fn run_elevated(script: &str) -> Result<Option<i32>> {
     Ok(match Process::launch(script)? {
         None => Some(DECLINED),
         Some(p) => {
-            p.wait(u32::MAX);
+            p.wait(10 * 60 * 1000);
             p.exit_code()
         }
     })
@@ -881,7 +910,7 @@ impl Process {
     /// declined. It inherits none of the engine's handles.
     fn launch(script: &str) -> Result<Option<Process>> {
         use std::os::windows::ffi::OsStrExt;
-        use windows_sys::Win32::Foundation::{GetLastError, ERROR_CANCELLED};
+        use windows_sys::Win32::Foundation::ERROR_CANCELLED;
         use windows_sys::Win32::UI::Shell::{
             ShellExecuteExW, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
         };
@@ -903,10 +932,16 @@ impl Process {
             info.lpParameters = params.as_ptr();
             info.nShow = 0; // SW_HIDE
             if ShellExecuteExW(&mut info) == 0 {
-                if GetLastError() == ERROR_CANCELLED {
+                let why = std::io::Error::last_os_error();
+                if why.raw_os_error() == Some(ERROR_CANCELLED as i32) {
                     return Ok(None);
                 }
-                return Err(std::io::Error::last_os_error().into());
+                return Err(EngineError::new(
+                    Code::ToolFailed,
+                    format!("Windows couldn't start the driver install ({why})"),
+                )
+                .hint("Install Unisoc's USB driver from the UnisocTools of GammaOS Next's installation guide, then try again.")
+                .into());
             }
             if info.hProcess.is_null() {
                 return Err(EngineError::new(
@@ -933,8 +968,7 @@ impl Process {
         }
     }
 
-    /// Waits up to `ms` (`u32::MAX`: as long as it takes) for it to end;
-    /// whether it has.
+    /// Waits up to `ms` for it to end; whether it has.
     fn wait(&self, ms: u32) -> bool {
         use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
         use windows_sys::Win32::System::Threading::WaitForSingleObject;
@@ -1078,7 +1112,7 @@ fn linux_install(d: &Device, rep: &Reporter) -> Result<()> {
 }
 
 #[cfg(not(test))]
-fn test_install(_d: &Device, _rep: &Reporter) -> Option<Result<()>> {
+fn test_install(_d: &Device, _again: bool, _rep: &Reporter) -> Option<Result<()>> {
     None
 }
 
@@ -1092,10 +1126,11 @@ fn test_driver() -> bool {
 
 /// Test hook: pretend to be Windows with this elevated-run exit code.
 #[cfg(test)]
-fn test_install(d: &Device, rep: &Reporter) -> Option<Result<()>> {
+fn test_install(d: &Device, again: bool, rep: &Reporter) -> Option<Result<()>> {
     let code = test::ELEVATED_EXIT.with(|c| c.get())?;
     Some(install_ids(
         d,
+        again,
         &|| {
             Ok((
                 PathBuf::from(r"C:\Program Files\Thimsy Installer\engine\tools\unisoc-driver"),
@@ -1292,9 +1327,9 @@ pub(crate) mod tests {
         }
         // Then installed with Windows' own pnputil, by absolute path.
         assert!(s.contains("$pnputil = Join-Path ([Environment]::SystemDirectory) 'pnputil.exe'"));
-        assert!(s.contains("& $pnputil '/add-driver' (Join-Path $pkg 'sprdvcom.inf') '/install'\n  $code = $LASTEXITCODE"));
+        assert!(s.contains("$code = 20004\n  & $pnputil '/add-driver' (Join-Path $pkg 'sprdvcom.inf') '/install'\n  $code = $LASTEXITCODE"));
         assert!(s.rfind("Get-FileHash").unwrap() < s.find("& $pnputil").unwrap());
-        assert!(s.contains("if ($code -eq 3010 -or $code -eq 259) { $code = 0 }"));
+        assert!(s.contains("if ($code -eq 259) { $code = 0 }"));
         // The folder is made admin-only (and checked) before anything is
         // copied into it, and removed whatever happens, if it was made.
         let made = s
@@ -1305,6 +1340,16 @@ pub(crate) mod tests {
             s.contains("finally {\n  if ($made) { Remove-Item -LiteralPath $dir -Recurse -Force")
         );
         assert!(s.trim_end().ends_with("exit $code"));
+        // Its own codes are all explained, and none is a small one, as
+        // pnputil's are.
+        for part in s.split("code = ").skip(1) {
+            let digits: String = part.chars().take_while(char::is_ascii_digit).collect();
+            let Ok(code) = digits.parse::<i32>() else {
+                continue; // $LASTEXITCODE
+            };
+            let why = install_problem(Some(code));
+            assert!(code == 0 || !why.contains("exit code"), "{code}: {why}");
+        }
         // The encoded form PowerShell decodes back to the script.
         let enc = encode_command("exit 0");
         assert_eq!(enc, "ZQB4AGkAdAAgADAA");
@@ -1342,11 +1387,12 @@ pub(crate) mod tests {
     fn declined_or_ineffective_driver_installs_fail_clearly() {
         let cat = crate::catalog::Catalog::bundled().unwrap();
         let d = cat.device("anbernic-rg-cube").unwrap();
-        let rep = Reporter::new(std::sync::Arc::new(crate::events::MemorySink::default()));
+        let sink = std::sync::Arc::new(crate::events::MemorySink::default());
+        let rep = Reporter::new(sink.clone());
         let tool_failed = |e: &anyhow::Error| crate::error::code_of(e).0 == Code::ToolFailed;
         // UAC declined.
         let mut ran = Vec::new();
-        let err = install_ids(d, &package, &rep, &|_, _| false, &mut |ps| {
+        let err = install_ids(d, false, &package, &rep, &|_, _| false, &mut |ps| {
             ran.push(ps.to_string());
             Ok(Some(DECLINED))
         })
@@ -1356,13 +1402,28 @@ pub(crate) mod tests {
             "{err}"
         );
         assert!(ran[0].starts_with("$ErrorActionPreference = 'Stop'"));
-        // PowerShell stopped by an error, or a changed file.
-        let err = install_ids(d, &package, &rep, &|_, _| false, &mut |_| Ok(Some(1))).unwrap_err();
+        // Stopped by pnputil, or a changed file.
+        let failed = |code: i32| {
+            install_ids(d, false, &package, &rep, &|_, _| false, &mut |_| {
+                rep.info("elevated");
+                Ok(Some(code))
+            })
+            .unwrap_err()
+        };
+        let err = failed(1);
         assert!(err.to_string().contains("exit code 1"), "{err}");
-        let err = install_ids(d, &package, &rep, &|_, _| false, &mut |_| Ok(Some(3))).unwrap_err();
+        let hint = crate::error::code_of(&err).1.unwrap();
+        assert!(hint.starts_with("Install Unisoc's"), "{hint}");
+        let err = failed(20003);
         assert!(err.to_string().contains("changed before"), "{err}");
+        // pnputil's own 3 and 6 aren't taken for the script's codes.
+        for code in [3, 6] {
+            let err = failed(code).to_string();
+            assert!(err.contains(&format!("exit code {code};")), "{err}");
+        }
+        assert!(failed(20006).to_string().contains(UNSAFE_ROOT));
         // Reported success, but Windows still has no driver for the ID.
-        let err = install_ids(d, &package, &rep, &|_, _| false, &mut |_| Ok(Some(0))).unwrap_err();
+        let err = failed(0);
         assert!(
             tool_failed(&err)
                 && err
@@ -1378,6 +1439,7 @@ pub(crate) mod tests {
             .contains("unisoc-driver isn't bundled"));
         let err = install_ids(
             d,
+            false,
             &|| {
                 Err(anyhow::anyhow!(
                     "unisoc-driver isn't bundled with this installer"
@@ -1391,17 +1453,30 @@ pub(crate) mod tests {
         assert!(err.to_string().contains("isn't bundled"), "{err}");
         // Installed for real.
         let done = std::cell::Cell::new(false);
-        install_ids(d, &package, &rep, &|_, _| done.get(), &mut |_| {
+        install_ids(d, false, &package, &rep, &|_, _| done.get(), &mut |_| {
             done.set(true);
             Ok(Some(0))
         })
         .unwrap();
         // Already there (Unisoc's own installer, or WinUSB): nothing runs,
         // and the package isn't even looked for.
-        install_ids(d, &|| panic!("not needed"), &rep, &|_, _| true, &mut |_| {
+        let no_package = || -> Result<Package> { panic!("not needed") };
+        install_ids(d, false, &no_package, &rep, &|_, _| true, &mut |_| {
             panic!("nothing to install")
         })
         .unwrap();
+        // Asked for in so many words: installed again, the way to repair
+        // one that is there and doesn't work. A restart Windows wants is
+        // said, and is no failure.
+        let runs = std::cell::Cell::new(0);
+        install_ids(d, true, &package, &rep, &|_, _| true, &mut |_| {
+            runs.set(runs.get() + 1);
+            Ok(Some(RESTART))
+        })
+        .unwrap();
+        assert_eq!(runs.get(), 1);
+        let said = format!("{:?}", sink.0.lock().unwrap().last().unwrap());
+        assert!(said.contains("restart the computer"), "{said}");
     }
 
     #[test]

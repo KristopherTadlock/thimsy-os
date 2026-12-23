@@ -96,6 +96,7 @@
 "Importing {file}": "{file} içe aktarılıyor"
 "In Android Settings, Storage, check whether the {device} has 128 GB or 256 GB. Each size needs its own layout, and installing the wrong one can brick the {device}.": "Android'de Ayarlar, Depolama'da {device} cihazının 128 GB mı yoksa 256 GB mı olduğunu kontrol edin. Her boyut kendi düzenini gerektirir ve yanlış olanı yüklemek {device} cihazını kullanılamaz hale getirebilir."
 "In Settings, Handheld Settings, About Device, Device Information, note the first four characters of the SN (MQ65 or MQ66). Each hardware revision needs its own firmware.": "Ayarlar, El Konsolu Ayarları, Cihaz Hakkında, Cihaz Bilgileri'nde SN'nin ilk dört karakterini (MQ65 veya MQ66) not edin. Her donanım revizyonu kendi yazılımını gerektirir."
+"Install Unisoc's USB driver from the UnisocTools of GammaOS Next's installation guide, then try again.": "Unisoc'un USB sürücüsünü GammaOS Next kurulum kılavuzundaki UnisocTools'tan yükleyin, ardından tekrar deneyin."
 "Install from the microSD card": "microSD karttan kurun"
 "Install polkit (pkexec), or add a udev rule for the device's download mode yourself, then try again.": "polkit'i (pkexec) yükleyin veya cihazın indirme modu için kendiniz bir udev kuralı ekleyin, ardından tekrar deneyin."
 "Installing Thimsy": "Thimsy yükleniyor"

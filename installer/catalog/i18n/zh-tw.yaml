@@ -96,6 +96,7 @@
 "Importing {file}": "正在匯入 {file}"
 "In Android Settings, Storage, check whether the {device} has 128 GB or 256 GB. Each size needs its own layout, and installing the wrong one can brick the {device}.": "在 Android 的「設定」>「儲存空間」中，查看 {device} 是 128 GB 還是 256 GB。每種容量需要各自的分割區配置，裝錯可能導致 {device} 變磚。"
 "In Settings, Handheld Settings, About Device, Device Information, note the first four characters of the SN (MQ65 or MQ66). Each hardware revision needs its own firmware.": "在「設定」>「掌機設定」>「關於裝置」>「裝置資訊」中，記下 SN 的前四個字元（MQ65 或 MQ66）。每個硬體版本需要各自的韌體。"
+"Install Unisoc's USB driver from the UnisocTools of GammaOS Next's installation guide, then try again.": "請從 GammaOS Next 安裝指南中的 UnisocTools 安裝 Unisoc 的 USB 驅動程式，然後再試一次。"
 "Install from the microSD card": "從 microSD 卡安裝"
 "Install polkit (pkexec), or add a udev rule for the device's download mode yourself, then try again.": "請安裝 polkit（pkexec），或自行為裝置的下載模式新增 udev 規則，然後再試一次。"
 "Installing Thimsy": "正在安裝 Thimsy"

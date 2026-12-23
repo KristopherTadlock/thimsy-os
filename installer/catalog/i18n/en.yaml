@@ -96,6 +96,7 @@
 "Importing {file}": "Importing {file}"
 "In Android Settings, Storage, check whether the {device} has 128 GB or 256 GB. Each size needs its own layout, and installing the wrong one can brick the {device}.": "In Android Settings, Storage, check whether the {device} has 128 GB or 256 GB. Each size needs its own layout, and installing the wrong one can brick the {device}."
 "In Settings, Handheld Settings, About Device, Device Information, note the first four characters of the SN (MQ65 or MQ66). Each hardware revision needs its own firmware.": "In Settings, Handheld Settings, About Device, Device Information, note the first four characters of the SN (MQ65 or MQ66). Each hardware revision needs its own firmware."
+"Install Unisoc's USB driver from the UnisocTools of GammaOS Next's installation guide, then try again.": "Install Unisoc's USB driver from the UnisocTools of GammaOS Next's installation guide, then try again."
 "Install from the microSD card": "Install from the microSD card"
 "Install polkit (pkexec), or add a udev rule for the device's download mode yourself, then try again.": "Install polkit (pkexec), or add a udev rule for the device's download mode yourself, then try again."
 "Installing Thimsy": "Installing Thimsy"
