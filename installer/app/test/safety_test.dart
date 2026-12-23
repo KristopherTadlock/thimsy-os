@@ -87,9 +87,17 @@ class ControlledEngine extends FakeEngine {
   /// When set, `preseed` waits for it.
   Completer<void>? preseedGate;
 
+  /// When set, `catalog` waits for it.
+  Completer<void>? catalogGate;
+
+  /// The engine language each `catalog` was made in.
+  final List<String> catalogLanguages = [];
+
   @override
   Future<Catalog> catalog() async {
     if (broken) throw _brokenError;
+    catalogLanguages.add(language);
+    await catalogGate?.future;
     return super.catalog();
   }
 
@@ -1384,6 +1392,18 @@ void main() {
     expect(s.plans, hasLength(3));
     expect(s.plan, isNotNull);
     expect(s.canProceed(WizardStep.profile), isTrue);
+  });
+
+  test('a language chosen while the first list loads is used for it', () async {
+    final engine = ControlledEngine();
+    final s = AppState(engine, onAndroid: false);
+    final gate = engine.catalogGate = Completer<void>();
+    final loading = s.loadCatalog();
+    s.useEffectiveLocale(const Locale('de'));
+    gate.complete();
+    await loading;
+    expect(engine.catalogLanguages, ['en', 'de']);
+    expect(s.catalog, isNotNull);
   });
 
   test('an older space check never replaces a newer one', () async {

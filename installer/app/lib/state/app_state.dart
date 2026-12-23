@@ -192,7 +192,7 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Called with the locale MaterialApp actually resolved. Passes it to the
+  /// Called with the locale the window is shown in. Passes it to the
   /// engine as `--lang` and re-fetches engine text in the new language.
   void useEffectiveLocale(Locale l) {
     final code = languageForLocale(l).code;
@@ -642,7 +642,12 @@ class AppState extends ChangeNotifier {
     catalogError = null;
     notifyListeners();
     try {
-      catalog = await engine.catalog();
+      String language;
+      do {
+        language = engine.language;
+        catalog = await engine.catalog();
+        // Another language was chosen meanwhile: this list is in the old one.
+      } while (engine.language != language && !_shutDown);
     } catch (e) {
       // A failed reload (for another language) keeps the list on screen.
       if (catalog == null) catalogError = e;
