@@ -20377,10 +20377,10 @@ index 00000000000..0147ea8d58a
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapArt.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMapArt.cpp
 new file mode 100644
-index 00000000000..891d7a5823d
+index 00000000000..4d68ad45984
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapArt.cpp
-@@ -0,0 +1,1533 @@
+@@ -0,0 +1,1531 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -21865,11 +21865,9 @@ index 00000000000..891d7a5823d
 +                            for (int x = 0; x < box.w; x++) {
 +                                const uint8_t* q = &pix[((size_t)y * box.w + x) * 4];
 +                                if (!q[3]) continue;
-+                                // nanosvg writes premultiplied colour.
-+                                const float a = q[3] / 255.0f;
-+                                Rgba c{(uint8_t)std::min(255.0f, q[0] / a), (uint8_t)std::min(255.0f, q[1] / a),
-+                                       (uint8_t)std::min(255.0f, q[2] / a), 255};
-+                                cv.blend(box.x + x, box.y + dy + y, c, (sc.greyed ? 0.5f : 1.0f) * a);
++                                // nsvgRasterize's colour is not premultiplied.
++                                const Rgba c{q[0], q[1], q[2], 255};
++                                cv.blend(box.x + x, box.y + dy + y, c, (sc.greyed ? 0.5f : 1.0f) * (q[3] / 255.0f));
 +                            }
 +                    }
 +                    nsvgDelete(img);

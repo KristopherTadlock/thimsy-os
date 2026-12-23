@@ -10301,10 +10301,10 @@ index 00000000000..517afa3ed3e
 +    state=$now
 +done
 diff --git a/frameworks/base/cmds/gammaos-nano/nanosvg/README.md b/frameworks/base/cmds/gammaos-nano/nanosvg/README.md
-index 14cafd5eed7..e693dbd46e2 100644
+index 14cafd5eed7..157bf089c22 100644
 --- a/frameworks/base/cmds/gammaos-nano/nanosvg/README.md
 +++ b/frameworks/base/cmds/gammaos-nano/nanosvg/README.md
-@@ -7,3 +7,28 @@ upload them as GL textures (cached). `nanosvg_impl.c` is the single translation
+@@ -7,3 +7,29 @@ upload them as GL textures (cached). `nanosvg_impl.c` is the single translation
  that instantiates the implementation; it is built as the static lib `libnanosvg_nano`
  with warnings relaxed (the upstream source is not `-Werror` clean), mirroring the
  `liba52_nano` / `librcheevos_nano` vendoring pattern.
@@ -10330,7 +10330,8 @@ index 14cafd5eed7..e693dbd46e2 100644
 +  of no length is its last colour.
 +- A comment ends at `-->`; a style text ending in spaces is not read past its end; a `viewBox` may
 +  start with a space; a gradient's plain `href` works like `xlink:href`.
-+- The rasterizer passes over the rows a shape does not reach. The pixels are the same.
++- The rasterizer passes over the rows a shape does not reach, and resets only the memory pages the last
++  shape used. The pixels are the same.
 +
 +The cases are in `../test/unit/NanoSvg_test.cpp`.
 diff --git a/frameworks/base/cmds/gammaos-nano/nanosvg/nanosvg.h b/frameworks/base/cmds/gammaos-nano/nanosvg/nanosvg.h
@@ -10845,7 +10846,7 @@ index fb23181f077..aa8e2713146 100644
  	data = (char*)malloc(size+1);
  	if (data == NULL) goto error;
 diff --git a/frameworks/base/cmds/gammaos-nano/nanosvg/nanosvgrast.h b/frameworks/base/cmds/gammaos-nano/nanosvg/nanosvgrast.h
-index ba512c74e41..8b2ab7064ad 100644
+index ba512c74e41..c4ca80a35a6 100644
 --- a/frameworks/base/cmds/gammaos-nano/nanosvg/nanosvgrast.h
 +++ b/frameworks/base/cmds/gammaos-nano/nanosvg/nanosvgrast.h
 @@ -20,6 +20,8 @@
@@ -10865,7 +10866,7 @@ index ba512c74e41..8b2ab7064ad 100644
 +// work is about one pixel or one edge on one scan line; a picture whose work runs out stays as far as
 +// it got.
 +#define NSVG__MAXWORK		(1 << 30)
-+#define NSVG__MAXITEMS		(1 << 22)	// edges of a shape, points of a path
++#define NSVG__MAXITEMS		(1 << 20)	// edges of a shape, points of a path: 32 MB for each list
 +#define NSVG__MAXDASHES		65536		// dashes and gaps of one path; the rest of it is drawn unbroken
 +#define NSVG__MAXX			524288.0f	// an edge's x in pixels, so that x and dx fit fixed point
 +
@@ -10881,7 +10882,17 @@ index ba512c74e41..8b2ab7064ad 100644
  };
  
  NSVGrasterizer* nsvgCreateRasterizer(void)
-@@ -225,13 +237,24 @@ static unsigned char* nsvg__alloc(NSVGrasterizer* r, int size)
+@@ -215,6 +227,9 @@ static void nsvg__resetPool(NSVGrasterizer* r)
+ 	NSVGmemPage* p = r->pages;
+ 	while (p != NULL) {
+ 		p->size = 0;
++		// Thimsy: the pages after this one were not used since the last reset. Without this, one shape of
++		// very many edges made each shape after it walk all its pages.
++		if (p == r->curpage) break;
+ 		p = p->next;
+ 	}
+ 	r->curpage = r->pages;
+@@ -225,13 +240,24 @@ static unsigned char* nsvg__alloc(NSVGrasterizer* r, int size)
  	unsigned char* buf;
  	if (size > NSVG__MEMPAGE_SIZE) return NULL;
  	if (r->curpage == NULL || r->curpage->size+size > NSVG__MEMPAGE_SIZE) {
@@ -10907,7 +10918,7 @@ index ba512c74e41..8b2ab7064ad 100644
  static int nsvg__ptEquals(float x1, float y1, float x2, float y2, float tol)
  {
  	float dx = x2 - x1;
-@@ -239,6 +262,21 @@ static int nsvg__ptEquals(float x1, float y1, float x2, float y2, float tol)
+@@ -239,6 +265,21 @@ static int nsvg__ptEquals(float x1, float y1, float x2, float y2, float tol)
  	return dx*dx + dy*dy < tol*tol;
  }
  
@@ -10929,7 +10940,7 @@ index ba512c74e41..8b2ab7064ad 100644
  static void nsvg__addPathPoint(NSVGrasterizer* r, float x, float y, int flags)
  {
  	NSVGpoint* pt;
-@@ -251,11 +289,7 @@ static void nsvg__addPathPoint(NSVGrasterizer* r, float x, float y, int flags)
+@@ -251,11 +292,7 @@ static void nsvg__addPathPoint(NSVGrasterizer* r, float x, float y, int flags)
  		}
  	}
  
@@ -10942,7 +10953,7 @@ index ba512c74e41..8b2ab7064ad 100644
  
  	pt = &r->points[r->npoints];
  	pt->x = x;
-@@ -266,39 +300,50 @@ static void nsvg__addPathPoint(NSVGrasterizer* r, float x, float y, int flags)
+@@ -266,39 +303,50 @@ static void nsvg__addPathPoint(NSVGrasterizer* r, float x, float y, int flags)
  
  static void nsvg__appendPathPoint(NSVGrasterizer* r, NSVGpoint pt)
  {
@@ -11004,7 +11015,7 @@ index ba512c74e41..8b2ab7064ad 100644
  	}
  
  	e = &r->edges[r->nedges];
-@@ -342,6 +387,8 @@ static void nsvg__flattenCubicBez(NSVGrasterizer* r,
+@@ -342,6 +390,8 @@ static void nsvg__flattenCubicBez(NSVGrasterizer* r,
  	float dx,dy,d2,d3;
  
  	if (level > 10) return;
@@ -11013,7 +11024,7 @@ index ba512c74e41..8b2ab7064ad 100644
  
  	x12 = (x1+x2)*0.5f;
  	y12 = (y1+y2)*0.5f;
-@@ -602,7 +649,11 @@ static void nsvg__straightJoin(NSVGrasterizer* r, NSVGpoint* left, NSVGpoint* ri
+@@ -602,7 +652,11 @@ static void nsvg__straightJoin(NSVGrasterizer* r, NSVGpoint* left, NSVGpoint* ri
  static int nsvg__curveDivs(float r, float arc, float tol)
  {
  	float da = acosf(r / (r + tol)) * 2.0f;
@@ -11026,7 +11037,7 @@ index ba512c74e41..8b2ab7064ad 100644
  	if (divs < 2) divs = 2;
  	return divs;
  }
-@@ -646,7 +697,7 @@ static void nsvg__expandStroke(NSVGrasterizer* r, NSVGpoint* points, int npoints
+@@ -646,7 +700,7 @@ static void nsvg__expandStroke(NSVGrasterizer* r, NSVGpoint* points, int npoints
  			nsvg__roundCap(r, &left, &right, p0, dx, dy, lineWidth, ncap, 0);
  	}
  
@@ -11035,7 +11046,7 @@ index ba512c74e41..8b2ab7064ad 100644
  		if (p1->flags & NSVG_PT_CORNER) {
  			if (lineJoin == NSVG_JOIN_ROUND)
  				nsvg__roundJoin(r, &left, &right, p0, p1, lineWidth, ncap);
-@@ -768,7 +819,7 @@ static void nsvg__flattenShapeStroke(NSVGrasterizer* r, NSVGshape* shape, float
+@@ -768,7 +822,7 @@ static void nsvg__flattenShapeStroke(NSVGrasterizer* r, NSVGshape* shape, float
  		}
  
  		if (shape->strokeDashCount > 0) {
@@ -11044,7 +11055,7 @@ index ba512c74e41..8b2ab7064ad 100644
  			float totalDist = 0, dashLen, allDashLen, dashOffset;
  			NSVGpoint cur;
  
-@@ -776,7 +827,8 @@ static void nsvg__flattenShapeStroke(NSVGrasterizer* r, NSVGshape* shape, float
+@@ -776,7 +830,8 @@ static void nsvg__flattenShapeStroke(NSVGrasterizer* r, NSVGshape* shape, float
  				nsvg__appendPathPoint(r, r->points[0]);
  
  			// Duplicate points -> points2.
@@ -11054,7 +11065,7 @@ index ba512c74e41..8b2ab7064ad 100644
  
  			r->npoints = 0;
   			cur = r->points2[0];
-@@ -820,6 +872,12 @@ static void nsvg__flattenShapeStroke(NSVGrasterizer* r, NSVGshape* shape, float
+@@ -820,6 +875,12 @@ static void nsvg__flattenShapeStroke(NSVGrasterizer* r, NSVGshape* shape, float
  					dashState = !dashState;
  					idash = (idash+1) % shape->strokeDashCount;
  					dashLen = shape->strokeDashArray[idash] * scale;
@@ -11067,7 +11078,7 @@ index ba512c74e41..8b2ab7064ad 100644
  					// Restart
  					cur.x = x;
  					cur.y = y;
-@@ -857,6 +915,13 @@ static int nsvg__cmpEdge(const void *p, const void *q)
+@@ -857,6 +918,13 @@ static int nsvg__cmpEdge(const void *p, const void *q)
  }
  
  
@@ -11081,7 +11092,7 @@ index ba512c74e41..8b2ab7064ad 100644
  static NSVGactiveEdge* nsvg__addActive(NSVGrasterizer* r, NSVGedge* e, float startPoint)
  {
  	 NSVGactiveEdge* z;
-@@ -875,10 +940,10 @@ static NSVGactiveEdge* nsvg__addActive(NSVGrasterizer* r, NSVGedge* e, float sta
+@@ -875,10 +943,10 @@ static NSVGactiveEdge* nsvg__addActive(NSVGrasterizer* r, NSVGedge* e, float sta
  //	STBTT_assert(e->y0 <= start_point);
  	// round dx down to avoid going too far
  	if (dxdy < 0)
@@ -11095,7 +11106,7 @@ index ba512c74e41..8b2ab7064ad 100644
  //	z->x -= off_x * FIX;
  	z->ey = e->y1;
  	z->next = 0;
-@@ -1128,8 +1193,16 @@ static void nsvg__rasterizeSortedEdges(NSVGrasterizer *r, float tx, float ty, fl
+@@ -1128,8 +1196,16 @@ static void nsvg__rasterizeSortedEdges(NSVGrasterizer *r, float tx, float ty, fl
  	int e = 0;
  	int maxWeight = (255 / NSVG__SUBSAMPLES);  // weight per vertical scanline
  	int xmin, xmax;
@@ -11112,7 +11123,7 @@ index ba512c74e41..8b2ab7064ad 100644
  		memset(r->scanline, 0, r->width);
  		xmin = r->width;
  		xmax = 0;
-@@ -1137,6 +1210,7 @@ static void nsvg__rasterizeSortedEdges(NSVGrasterizer *r, float tx, float ty, fl
+@@ -1137,6 +1213,7 @@ static void nsvg__rasterizeSortedEdges(NSVGrasterizer *r, float tx, float ty, fl
  			// find center of pixel for this scanline
  			float scany = (float)(y*NSVG__SUBSAMPLES + s) + 0.5f;
  			NSVGactiveEdge **step = &active;
@@ -11120,7 +11131,7 @@ index ba512c74e41..8b2ab7064ad 100644
  
  			// update all active edges;
  			// remove all active edges that terminate before the center of this scanline
-@@ -1149,12 +1223,15 @@ static void nsvg__rasterizeSortedEdges(NSVGrasterizer *r, float tx, float ty, fl
+@@ -1149,12 +1226,15 @@ static void nsvg__rasterizeSortedEdges(NSVGrasterizer *r, float tx, float ty, fl
  				} else {
  					z->x += z->dx; // advance to position for current scanline
  					step = &((*step)->next); // advance through list
@@ -11136,7 +11147,7 @@ index ba512c74e41..8b2ab7064ad 100644
  				step = &active;
  				while (*step && (*step)->next) {
  					if ((*step)->x > (*step)->next->x) {
-@@ -1172,6 +1249,7 @@ static void nsvg__rasterizeSortedEdges(NSVGrasterizer *r, float tx, float ty, fl
+@@ -1172,6 +1252,7 @@ static void nsvg__rasterizeSortedEdges(NSVGrasterizer *r, float tx, float ty, fl
  
  			// insert all edges that start before the center of this scanline -- omit ones that also end on this scanline
  			while (e < r->nedges && r->edges[e].y0 <= scany) {
@@ -11144,7 +11155,7 @@ index ba512c74e41..8b2ab7064ad 100644
  				if (r->edges[e].y1 > scany) {
  					NSVGactiveEdge* z = nsvg__addActive(r, &r->edges[e], scany);
  					if (z == NULL) break;
-@@ -1185,8 +1263,10 @@ static void nsvg__rasterizeSortedEdges(NSVGrasterizer *r, float tx, float ty, fl
+@@ -1185,8 +1266,10 @@ static void nsvg__rasterizeSortedEdges(NSVGrasterizer *r, float tx, float ty, fl
  					} else {
  						// find thing to insert AFTER
  						NSVGactiveEdge* p = active;
@@ -11156,7 +11167,7 @@ index ba512c74e41..8b2ab7064ad 100644
  						// at this point, p->next->x is NOT < z->x
  						z->next = p->next;
  						p->next = z;
-@@ -1203,6 +1283,7 @@ static void nsvg__rasterizeSortedEdges(NSVGrasterizer *r, float tx, float ty, fl
+@@ -1203,6 +1286,7 @@ static void nsvg__rasterizeSortedEdges(NSVGrasterizer *r, float tx, float ty, fl
  		if (xmin < 0) xmin = 0;
  		if (xmax > r->width-1) xmax = r->width-1;
  		if (xmin <= xmax) {
@@ -11164,7 +11175,7 @@ index ba512c74e41..8b2ab7064ad 100644
  			nsvg__scanlineSolid(&r->bitmap[y * r->stride] + xmin*4, xmax-xmin+1, &r->scanline[xmin], xmin, y, tx,ty, scale, cache);
  		}
  	}
-@@ -1383,15 +1464,17 @@ void nsvgRasterize(NSVGrasterizer* r,
+@@ -1383,15 +1467,17 @@ void nsvgRasterize(NSVGrasterizer* r,
      int j;
      unsigned char paintOrder;
  
@@ -11184,7 +11195,7 @@ index ba512c74e41..8b2ab7064ad 100644
  	}
  
  	for (i = 0; i < h; i++)
-@@ -1400,6 +1483,8 @@ void nsvgRasterize(NSVGrasterizer* r,
+@@ -1400,6 +1486,8 @@ void nsvgRasterize(NSVGrasterizer* r,
  	for (shape = image->shapes; shape != NULL; shape = shape->next) {
  		if (!(shape->flags & NSVG_FLAGS_VISIBLE))
  			continue;
@@ -11193,7 +11204,7 @@ index ba512c74e41..8b2ab7064ad 100644
  
          for (j = 0; j < 3; j++) {
              paintOrder = (shape->paintOrder >> (2 * j)) & 0x03;
-@@ -1414,9 +1499,9 @@ void nsvgRasterize(NSVGrasterizer* r,
+@@ -1414,9 +1502,9 @@ void nsvgRasterize(NSVGrasterizer* r,
                  // Scale and translate edges
                  for (i = 0; i < r->nedges; i++) {
                      e = &r->edges[i];
@@ -11205,7 +11216,7 @@ index ba512c74e41..8b2ab7064ad 100644
                      e->y1 = (ty + e->y1) * NSVG__SUBSAMPLES;
                  }
  
-@@ -1441,9 +1526,9 @@ void nsvgRasterize(NSVGrasterizer* r,
+@@ -1441,9 +1529,9 @@ void nsvgRasterize(NSVGrasterizer* r,
                  // Scale and translate edges
                  for (i = 0; i < r->nedges; i++) {
                      e = &r->edges[i];
