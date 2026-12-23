@@ -334,8 +334,9 @@ void NanoMenu::pspClockPollTilt(bool active) {
         char buf[PROPERTY_VALUE_MAX] = {};
         if (property_get("persist.gammaos.nano.pspclock.tilt", buf, "") > 0 && buf[0]) {
             float tx = 0.0f, ty = 0.0f;
-            // Anything outside -1..1 (a NaN and an infinity included) is no offset: it is ignored.
-            if (sscanf(buf, "%f,%f", &tx, &ty) == 2 && fabsf(tx) <= 1.0f && fabsf(ty) <= 1.0f) {
+            // Anything outside -1..1 is no offset and is ignored; "nan" and "inf" by their letters, since
+            // -ffast-math may drop a comparison that only a NaN fails.
+            if (!strpbrk(buf, "nN") && sscanf(buf, "%f,%f", &tx, &ty) == 2 && fabsf(tx) <= 1.0f && fabsf(ty) <= 1.0f) {
                 sensorOff();
                 mPspTiltX += (tx - mPspTiltX) * 0.15f;   // low-pass so externally-stepped test
                 mPspTiltY += (ty - mPspTiltY) * 0.15f;   // values glide (smooth parallax capture)
