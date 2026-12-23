@@ -8,6 +8,7 @@ mFlingerSurfaceControl agree in overlay mode (both come from the one create). Th
 firmware's: Linux's layer shows the whole buffer, transparent around the banner.
 """
 import os
+import re
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -88,3 +89,25 @@ class OverlayBanners(unittest.TestCase):
         park = self.body(PROMPT, "void NanoMenu::promptPark() {", "\n}")
         self.assertIn('"handoff").c_str()) != 0) return;', park)
         self.assertLess(park.index("!= 0) return;"), park.index("mPromptOwner = false;"))
+
+
+class FullScreenPicturesKeepTheOverlayOpaque(unittest.TestCase):
+    """PR 160: the music player's Canyon and Globe and the time zone globe left a blending behind that
+    makes holes in the overlay's alpha: over a running game, the game shone through the edges of the
+    player's text and through its darkened panels, which are drawn after them."""
+
+    PICTURES = ("NanoMenuMusicCanyon.cpp", "NanoMenuMusicGlobe.cpp", "NanoMenuPS3Globe.cpp")
+
+    def alpha_factors(self, rel):
+        """The alpha factors (source, destination) of the last blending the file sets."""
+        with open(os.path.join(NANO, rel), encoding="utf-8") as f:
+            calls = re.findall(r"^ *glBlendFunc(?:Separate)?\(([^)]*)\);", f.read(), re.M)
+        return [a.strip() for a in calls[-1].split(",")][-2:]
+
+    def test_a_panel_drawn_after_it_leaves_no_hole(self):
+        for rel in self.PICTURES:
+            for a in (0.0, 0.45, 0.5, 1.0):   # a text's soft edge, the player's darkening, solid
+                value = {"GL_ONE": 1.0, "GL_SRC_ALPHA": a, "GL_ONE_MINUS_SRC_ALPHA": 1.0 - a}
+                src, dst = self.alpha_factors(rel)
+                with self.subTest(file=rel, alpha=a):
+                    self.assertAlmostEqual(a * value[src] + 1.0 * value[dst], 1.0)

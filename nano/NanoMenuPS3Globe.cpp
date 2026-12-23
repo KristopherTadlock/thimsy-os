@@ -395,7 +395,9 @@ void render(int panelW, int panelH, const float rotMat2[4], float alpha) {
     glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)prevFbo);
     glViewport(prevVp[0], prevVp[1], prevVp[2], prevVp[3]);
     glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    // The overlay's own blending (setUiBlend): the alpha of what is drawn here, and of the menu's text and
+    // panels drawn after it, adds up to 1, or a game running behind shines through them.
+    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     glUseProgram(sCompProg);
     float fx0 = ps3::gFrameX, fy0 = ps3::gFrameY;
     float fx1 = fx0 + ps3::gFrameW, fy1 = fy0 + ps3::gFrameH;
