@@ -275,7 +275,7 @@ public class Main extends Activity implements GpuRenderer.Listener {
             default:   // ui-freeze
                 blocking = true;
                 note = "The UI thread sleeps forever. No GPU work.";
-                renderer.requestedMode = GpuRenderer.IDLE;
+                renderer.request(GpuRenderer.IDLE);
                 glView.setRenderMode(GLSurfaceView.RENDERMODE_WHEN_DIRTY);
                 // Late enough for a frame with this status to reach the screen.
                 afterDrawn(this::freezeForever);
@@ -288,12 +288,12 @@ public class Main extends Activity implements GpuRenderer.Listener {
     }
 
     private void startRendering(int glMode) {
-        renderer.requestedMode = glMode;
+        renderer.request(glMode);
         glView.setRenderMode(GLSurfaceView.RENDERMODE_CONTINUOUSLY);
         glView.requestRender();
     }
 
-    /** GL thread (STALL): its fence wait starts now and never returns to GLSurfaceView. */
+    /** GL thread (STALL): its fence wait starts now; it goes back to GLSurfaceView only for a new context. */
     @Override
     public void onStallSubmitted() {
         ui.post(() -> afterDrawn(this::waitOnGlThread));

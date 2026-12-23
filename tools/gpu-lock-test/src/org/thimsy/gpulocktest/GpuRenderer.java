@@ -17,8 +17,8 @@ import javax.microedition.khronos.opengles.GL10;
 
 /**
  * The GL thread's side of the test. Every method here except the setters runs on GLSurfaceView's
- * GL thread; the UI thread only writes requestedMode and resumes, and reads the volatile counters
- * for the status line.
+ * GL thread; the UI thread only calls request() and writes resumes and pausing, and reads the
+ * volatile counters for the status line.
  *
  * One fragment shader serves every mode: a loop of uIters steps whose exit test (a < uExit) reads
  * a uniform, so the compiler can neither unroll nor drop it. uExit is always -1 and a stays in
@@ -100,7 +100,8 @@ final class GpuRenderer implements GLSurfaceView.Renderer {
     final ContextFactory contextFactory = new ContextFactory();
 
     // Written by the UI thread.
-    volatile int requestedMode = IDLE;
+    /** The mode asked for, in a new array for each request, so asking for the same one again shows. */
+    private volatile int[] request = {IDLE};
     /** Main.onResume counts these: a new context right after a resume is not a context loss. */
     volatile int resumes;
 
@@ -124,6 +125,7 @@ final class GpuRenderer implements GLSurfaceView.Renderer {
     volatile long oldestPendingNanos;
 
     // GL thread only.
+    private int[] requestSeen = request;
     private int resumesSeen;
     private int program, uIters, uExit, uSeed, uTag;
     /** The tag (1 to 250) the last draw wrote in blue; a pixel with another one is not its. */
@@ -149,6 +151,11 @@ final class GpuRenderer implements GLSurfaceView.Renderer {
         this.listener = listener;
     }
 
+    /** UI thread: starts a mode; the one running starts afresh (a finished probe runs again). */
+    void request(int newMode) {
+        request = new int[] {newMode};
+    }
+
     @Override
     public void onSurfaceCreated(GL10 unused, EGLConfig config) {
         // A new EGL context: the first one, one after a pause, or one GLSurfaceView made because
@@ -167,9 +174,9 @@ final class GpuRenderer implements GLSurfaceView.Renderer {
         }
         resumesSeen = resumes;
         lossReported = false;
-        // The old context's fences and offscreen target went with it.
+        // The old context's fences and offscreen target went with it (so no fence is deleted here).
         hangFences.clear();
-        pendingDraws = 0;
+        resetHangWatch();
         probeFbo = 0;
         probeTex = 0;
         program = buildProgram();
@@ -206,9 +213,16 @@ final class GpuRenderer implements GLSurfaceView.Renderer {
         long now = System.nanoTime();
         lastFrameNanos = now;
         resumesSeen = resumes;
-        int want = requestedMode;
-        if (want != mode) {
-            enter(want);
+        int[] want = request;
+        if (want != requestSeen) {
+            requestSeen = want;
+            enter(want[0]);
+        }
+        if (lossReported) {
+            // A dead context ends every draw at once: nothing measured on it means anything. The swap
+            // after this frame (or Main, a second after the loss) brings a new one.
+            logEverySecond(now, "the context is lost: nothing is drawn until there is a new one");
+            return;
         }
         if (program == 0 || mode == IDLE) {
             GLES30.glClearColor(0.05f, 0.05f, 0.12f, 1f);
@@ -230,7 +244,7 @@ final class GpuRenderer implements GLSurfaceView.Renderer {
                 stallForever();
                 break;
             case PROBE:
-                probe();
+                probe(now);
                 break;
             default:
                 break;
@@ -243,6 +257,7 @@ final class GpuRenderer implements GLSurfaceView.Renderer {
         prevFrameNanos = 0;
         lastDrawMs = 0;
         Log.i(TAG, "GL thread: mode " + MODE_NAMES[newMode]);
+        resetHangWatch();
         if (newMode == HOG) {
             iterations = FIRST_ITERATIONS;
             tuning = true;
@@ -250,9 +265,6 @@ final class GpuRenderer implements GLSurfaceView.Renderer {
         } else if (newMode == HANG || newMode == STALL) {
             iterations = HANG_ITERATIONS;
             tuning = false;
-            lastGpuDoneMs = -1;
-            hangFinished = 0;
-            hangStuckLogged = false;
         } else if (newMode == PROBE) {
             probeN = PROBE_FIRST;
             probeDone = false;
@@ -327,6 +339,24 @@ final class GpuRenderer implements GLSurfaceView.Renderer {
         }
     }
 
+    /** HANG: forgets the draws watched so far, so a new run or context does not report them as its own. */
+    private void resetHangWatch() {
+        for (long[] f : hangFences) {
+            GLES30.glDeleteSync(f[0]);
+        }
+        hangFences.clear();
+        pendingDraws = 0;
+        oldestPendingNanos = 0;
+        lastGpuDoneMs = -1;
+        hangFinished = 0;
+        hangStuckLogged = false;
+    }
+
+    /** Whether glClientWaitSync's answer says the draw has ended; a wait that failed says nothing. */
+    private static boolean signalled(int result) {
+        return result == GLES30.GL_ALREADY_SIGNALED || result == GLES30.GL_CONDITION_SATISFIED;
+    }
+
     /**
      * HANG: puts a fence after the draw just submitted and polls the earlier ones without waiting,
      * so the log says whether (and how soon) each "endless" draw was seen finished. A fence signals
@@ -341,8 +371,7 @@ final class GpuRenderer implements GLSurfaceView.Renderer {
         }
         while (!hangFences.isEmpty()) {
             long[] f = hangFences.peekFirst();
-            int r = GLES30.glClientWaitSync(f[0], 0, 0);
-            if (r != GLES30.GL_ALREADY_SIGNALED && r != GLES30.GL_CONDITION_SATISFIED) {
+            if (!signalled(GLES30.glClientWaitSync(f[0], 0, 0))) {
                 break;
             }
             hangFences.removeFirst();
@@ -377,40 +406,55 @@ final class GpuRenderer implements GLSurfaceView.Renderer {
     }
 
     /**
-     * STALL: one hang draw, then glClientWaitSync on its fence with GL_TIMEOUT_IGNORED. This
-     * never returns to GLSurfaceView, so events queued to the GL thread never run: the UI thread
+     * STALL: one hang draw, then glClientWaitSync on its fence with GL_TIMEOUT_IGNORED. The GL
+     * thread does not go back to GLSurfaceView, so events queued to it never run: the UI thread
      * is told (onStallSubmitted) and waits on one. If the driver ends the job and the wait
-     * returns, it submits another hang draw and waits again.
+     * returns, it submits another hang draw and waits again. Only a lost context makes it return:
+     * nothing hangs the GPU on one, and GLSurfaceView makes the next, whose first frame stalls again
+     * (the UI thread's event may run in between; Main then waits on another).
      */
     private void stallForever() {
-        clearToMarker();
-        draw(HANG_ITERATIONS);
-        frames++;
-        long fence = GLES30.glFenceSync(GLES30.GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
-        GLES30.glFlush();
-        Log.i(TAG, "stall: hang draw submitted; the GL thread now waits on its fence with "
-                + "GL_TIMEOUT_IGNORED");
-        listener.onStallSubmitted();
+        boolean told = false;
         while (true) {
-            long t0 = System.nanoTime();
-            int result = GLES30.glClientWaitSync(fence, GLES30.GL_SYNC_FLUSH_COMMANDS_BIT,
-                    GLES30.GL_TIMEOUT_IGNORED);
-            double ms = (System.nanoTime() - t0) / 1e6;
-            lastDrawMs = ms;
-            Log.w(TAG, String.format("stall: glClientWaitSync returned 0x%x after %.1f ms "
-                    + "(glGetError 0x%x, reset status 0x%x); %s; submitting another hang draw", result,
-                    ms, GLES30.glGetError(), resetStatus(), centreNote()));
-            if (fence != 0) {
-                GLES30.glDeleteSync(fence);
-            }
-            if (ms < 100) {
-                // A lost context makes every call return at once: don't spin.
-                sleep(1000);
-            }
             clearToMarker();
             draw(HANG_ITERATIONS);
             frames++;
-            fence = GLES30.glFenceSync(GLES30.GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+            long fence = GLES30.glFenceSync(GLES30.GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+            GLES30.glFlush();
+            if (!told) {
+                told = true;
+                Log.i(TAG, "stall: hang draw submitted; the GL thread now waits on its fence with "
+                        + "GL_TIMEOUT_IGNORED");
+                listener.onStallSubmitted();
+            }
+            long t0 = System.nanoTime();
+            int result = fence == 0 ? GLES30.GL_WAIT_FAILED : GLES30.glClientWaitSync(fence,
+                    GLES30.GL_SYNC_FLUSH_COMMANDS_BIT, GLES30.GL_TIMEOUT_IGNORED);
+            if (!signalled(result)) {
+                GLES30.glFinish();   // the fence cannot be waited on: this waits for the draw too
+            }
+            double ms = (System.nanoTime() - t0) / 1e6;
+            lastDrawMs = ms;
+            if (fence != 0) {
+                GLES30.glDeleteSync(fence);
+            }
+            // The driver may report a reset only once, so it is noted here, not left to checkErrors.
+            int error = GLES30.glGetError();
+            int reset = resetStatus();
+            String centre = centreNote();
+            if (reset != GLES30.GL_NO_ERROR || error == GL_CONTEXT_LOST) {
+                contextLost(String.format("reset status 0x%x, GL error 0x%x after the stall draw", reset, error));
+            }
+            Log.w(TAG, String.format("stall: glClientWaitSync returned 0x%x after %.1f ms "
+                    + "(glGetError 0x%x, reset status 0x%x); %s; %s", result, ms, error, reset, centre,
+                    lossReported ? "stalling again on the next context" : "submitting another hang draw"));
+            if (ms < 100) {
+                // A draw that ends at once: don't spin.
+                sleep(1000);
+            }
+            if (lossReported) {
+                return;
+            }
         }
     }
 
@@ -428,6 +472,13 @@ final class GpuRenderer implements GLSurfaceView.Renderer {
         ByteBuffer px = ByteBuffer.allocateDirect(4).order(ByteOrder.nativeOrder());
         GLES30.glReadPixels(surfaceWidth / 2, surfaceHeight / 2, 1, 1, GLES30.GL_RGBA,
                 GLES30.GL_UNSIGNED_BYTE, px);
+        int error = GLES30.glGetError();
+        if (error != GLES30.GL_NO_ERROR) {
+            if (error == GL_CONTEXT_LOST) {
+                contextLost("glReadPixels after the stall draw says GL_CONTEXT_LOST");
+            }
+            return String.format("centre pixel not read (GL error 0x%x)", error);
+        }
         int r = px.get(0) & 0xff, g = px.get(1) & 0xff, b = px.get(2) & 0xff;
         return String.format("centre pixel (%d, %d, %d): %s", r, g, b, b == tag
                 ? "this draw's tag, so it wrote there"
@@ -440,13 +491,23 @@ final class GpuRenderer implements GLSurfaceView.Renderer {
      * and read back: how long it took, and how many pixels it wrote (the shader writes alpha 1).
      * The smaller draws give the GPU's rate; a draw that writes fewer pixels, or a context reset,
      * means the driver cut it short, and the log says at what length (a complete draw that ends
-     * sooner than the rate predicts is only logged as quicker). A
+     * sooner than the rate predicts is only logged as quicker). Fewer pixels with a GL error and no
+     * reset are no answer: the draw or the readback may have been refused. A
      * draw still running after PROBE_LOCK_MS is a real lock: the GL thread keeps waiting on it.
      */
-    private void probe() {
+    private void probe(long now) {
         if (probeDone) {
             GLES30.glClearColor(0.05f, 0.05f, 0.12f, 1f);
             GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT);
+            return;
+        }
+        // Draws submitted before (hang's, hog's, or a probe draw a pause left) may still run, or have
+        // lost the context: neither may count as this draw's time or reset.
+        if (!waitForEarlierDraws()) {
+            return;
+        }
+        checkErrors(now);
+        if (lossReported) {
             return;
         }
         if (probeFbo == 0 && !makeProbeTarget()) {
@@ -471,7 +532,7 @@ final class GpuRenderer implements GLSurfaceView.Renderer {
             GLES30.glDeleteSync(fence);
         }
         if (result == ABANDONED) {
-            // Paused mid-draw: this length is tried again on the next frame.
+            // Paused mid-draw: this length is tried again, once the draw left here has ended.
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0);
             GLES30.glViewport(0, 0, surfaceWidth, surfaceHeight);
             Log.i(TAG, String.format("probe: N=%d left after %.0f ms (the app is pausing); tried again", n, ms));
@@ -483,8 +544,11 @@ final class GpuRenderer implements GLSurfaceView.Renderer {
         if (error != GLES30.GL_NO_ERROR) {
             glErrors++;
         }
+        if (reset == GLES30.GL_NO_ERROR && error == GL_CONTEXT_LOST) {
+            reset = error;   // lost, though no status says why
+        }
         if (reset != GLES30.GL_NO_ERROR) {
-            contextLost(String.format("glGetGraphicsResetStatus 0x%x after the probe draw of N=%d", reset, n));
+            contextLost(String.format("reset status 0x%x after the probe draw of N=%d", reset, n));
         }
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0);
         GLES30.glViewport(0, 0, surfaceWidth, surfaceHeight);
@@ -499,6 +563,13 @@ final class GpuRenderer implements GLSurfaceView.Renderer {
                 expected > 0 ? String.format(" (the smaller draws' rate predicts %.0f ms)", expected) : "",
                 written, total, result, reset, error,
                 short_ && written == total ? "; quicker than predicted but complete (the GPU clock may have risen)" : ""));
+        if (written < total && error != GLES30.GL_NO_ERROR && reset == GLES30.GL_NO_ERROR) {
+            probeDone = true;
+            probeResult = String.format("no answer: the draw of N=%d ended in GL error 0x%x after %.0f ms, "
+                    + "with %d of %d pixels read back", n, error, ms, written, total);
+            Log.w(TAG, "probe: " + probeResult);
+            return;
+        }
         if (written < total || reset != GLES30.GL_NO_ERROR) {
             probeDone = true;
             probeResult = String.format("the draw of N=%d stopped after %.0f ms with %d of %d pixels "
@@ -526,16 +597,53 @@ final class GpuRenderer implements GLSurfaceView.Renderer {
     /** Main sets this before GLSurfaceView.onPause, so a long probe draw does not hold the pause. */
     volatile boolean pausing;
 
-    private int waitProbe(long fence, int n, long t0) {
-        if (fence == 0) {
-            GLES30.glFinish();
-            return 0;
+    /**
+     * PROBE: waits until the GPU has ended everything submitted so far. False: the app is pausing, so
+     * it did not wait to the end.
+     */
+    private boolean waitForEarlierDraws() {
+        long t0 = System.nanoTime();
+        long fence = GLES30.glFenceSync(GLES30.GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+        int r = GLES30.GL_WAIT_FAILED;
+        boolean logged = false;
+        while (fence != 0) {
+            r = GLES30.glClientWaitSync(fence, GLES30.GL_SYNC_FLUSH_COMMANDS_BIT, 100_000_000L);
+            if (r != GLES30.GL_TIMEOUT_EXPIRED || pausing) {
+                break;
+            }
+            if (!logged && System.nanoTime() - t0 > 2_000_000_000L) {
+                logged = true;
+                probeResult = "waiting for earlier draws, which still hold the GPU";
+                Log.i(TAG, "probe: " + probeResult);
+            }
         }
+        if (fence != 0) {
+            GLES30.glDeleteSync(fence);
+        }
+        if (r == GLES30.GL_TIMEOUT_EXPIRED) {
+            return false;
+        }
+        if (!signalled(r)) {
+            GLES30.glFinish();
+        }
+        if (logged) {
+            probeResult = "probing...";
+        }
+        return true;
+    }
+
+    private int waitProbe(long fence, int n, long t0) {
         long nextLog = 5_000;
         boolean lockLogged = false;
         while (true) {
-            int r = GLES30.glClientWaitSync(fence, GLES30.GL_SYNC_FLUSH_COMMANDS_BIT, 100_000_000L);
+            int r = fence == 0 ? GLES30.GL_WAIT_FAILED
+                    : GLES30.glClientWaitSync(fence, GLES30.GL_SYNC_FLUSH_COMMANDS_BIT, 100_000_000L);
             if (r != GLES30.GL_TIMEOUT_EXPIRED) {
+                if (!signalled(r)) {
+                    // The time is still the draw's, but nothing is logged meanwhile.
+                    Log.w(TAG, String.format("probe: N=%d has no fence to wait on (0x%x): glFinish waits", n, r));
+                    GLES30.glFinish();
+                }
                 return r;
             }
             if (pausing) {
