@@ -380,8 +380,8 @@ class ScreenProfiles(util.TestCase):
         that never lets go holds the launch up for a bounded time and nothing is written."""
         if not shutil.which("g++"):
             self.skipTest("g++ isn't on PATH")
-        rels = ("NanoDsLayoutApply.h", "NanoDsLayoutApply.cpp", "NanoDsLayout.h", "NanoHotkeys.h", "NanoJson.h",
-                "platform/seams/EmulatorPaths.h")
+        rels = ("NanoDsLayoutApply.h", "NanoDsLayoutApply.cpp", "NanoDsLayout.h", "NanoDsLayoutIo.h", "NanoHotkeys.h",
+                "NanoJson.h", "platform/seams/EmulatorPaths.h")
         texts = units.sources_or_skip(self, rels, util.thimsy_patch(text=True))
         work = self.path("dsapply")
         os.makedirs(os.path.join(work, "platform", "seams"))

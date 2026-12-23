@@ -17,6 +17,7 @@
 
 #include "NanoDsLayout.h"
 #include "NanoDsLayoutApply.h"
+#include "NanoDsLayoutIo.h"
 #include "NanoRaConfig.h"
 #include "platform/seams/EmulatorPaths.h"
 
@@ -62,6 +63,7 @@ Result run(const Places&) {
     r.ran = Ran::kWritten;
     return r;
 }
+bool readFile(const std::string&, std::string*) { return false; }   // no launch_game.txt here
 const char* ranName(Ran) { return "written"; }
 const char* profileId(Profile) { return "single"; }
 }  // namespace nanodsl
