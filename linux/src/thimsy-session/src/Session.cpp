@@ -291,6 +291,7 @@ class Session : public Services {
     void drainUevents();   // every uevent waiting now, handled (reap's deferred-done key)
     void handleBlock(const std::string& name, const Uevent* ev);
     void onPropChanged(const std::string& key);
+    void drainProps();     // every config-store change waiting now, handled (the loop's, and reap's Nano)
     void handleRequest(const Request& r, bool wantsAnswer);
     void reap();
     void onSignal();
@@ -2138,6 +2139,26 @@ void Session::onPropChanged(const std::string& key) {
     if (key != kKeyRequest && key != kKeyDone) modules_.keyChanged(key);
 }
 
+void Session::drainProps() {
+    alignas(struct inotify_event) char buf[4096];
+    std::set<std::string> keys;
+    bool persist = false;   // the persist file was replaced (watched for modules only)
+    ssize_t len;
+    while ((len = read(inofd_, buf, sizeof buf)) > 0) {
+        for (char* p = buf; p < buf + len;) {
+            struct inotify_event* e = reinterpret_cast<struct inotify_event*>(p);
+            if (persistWd_ >= 0 && e->wd == persistWd_) {
+                if (e->len && baseName(kPersistFile) == e->name) persist = true;
+            } else if (e->len && e->name[0] != '.') {
+                keys.insert(e->name);
+            }
+            p += sizeof(struct inotify_event) + e->len;
+        }
+    }
+    for (const std::string& k : keys) onPropChanged(k);
+    if (persist) modules_.persistChanged();
+}
+
 void Session::drainUevents() {
     if (!uevents_) return;
     std::vector<Uevent> list;
@@ -2160,6 +2181,13 @@ void Session::reap() {
         switch (c.role) {
             case Role::Nano: {
                 if (pid != sup_.nanoPid()) break;
+                // What Nano wrote before it exited comes first, above all the launch it exited for.
+                // This reaping may have begun for another child (a drive's check, whose mount took
+                // a second) before Nano wrote anything, so the turn that brought it here need not
+                // hold the store's change. Taken for a plain exit, Nano would start again at once
+                // and the launch would wait for that new Nano to go, and be dropped.
+                drainProps();
+                now = monoNow();   // a request may take its time (a sleep)
                 unlink(P("/run/thimsy/nano.pid").c_str());
                 int game = gamePid();
                 if (game == pid) game = 0;
@@ -2308,26 +2336,9 @@ int Session::loop() {
             int fd = static_cast<int>(evs[i].data.u64 & 0xffffffffu);
             switch (t) {
                 case kTagSignal: onSignal(); break;
-                case kTagInotify: {
-                    alignas(struct inotify_event) char buf[4096];
-                    std::set<std::string> keys;
-                    bool persist = false;   // the persist file was replaced (watched for modules only)
-                    ssize_t len;
-                    while ((len = read(inofd_, buf, sizeof buf)) > 0) {
-                        for (char* p = buf; p < buf + len;) {
-                            struct inotify_event* e = reinterpret_cast<struct inotify_event*>(p);
-                            if (persistWd_ >= 0 && e->wd == persistWd_) {
-                                if (e->len && baseName(kPersistFile) == e->name) persist = true;
-                            } else if (e->len && e->name[0] != '.') {
-                                keys.insert(e->name);
-                            }
-                            p += sizeof(struct inotify_event) + e->len;
-                        }
-                    }
-                    for (const std::string& k : keys) onPropChanged(k);
-                    if (persist) modules_.persistChanged();
+                case kTagInotify:
+                    drainProps();
                     break;
-                }
                 case kTagUevent:
                     drainUevents();
                     break;
