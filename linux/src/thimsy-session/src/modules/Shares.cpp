@@ -66,9 +66,9 @@ bool SharesModule::start(Context& ctx) {
             continue;
         }
         int owner = 0;
-        for (int n = 1; n <= shares::kMaxShares; n++) {
+        for (int n = 1; n <= shares::kMaxShares && owner == 0; n++) {
             const Config c = read(ctx, n);
-            if (c.present() && shares::mountPoint(c.name) == mp) owner = n;
+            if (c.enabled && c.present() && shares::mountPoint(c.name) == mp) owner = n;
         }
         planner_.adopt(owner, mp);
         ctx.log(planner_.mounted(owner) ? "kept " + mp + ", mounted before this session"
@@ -252,9 +252,12 @@ void SharesModule::cancelAttempts(Context& ctx) {
 
 void SharesModule::publish(Context& ctx) {
     for (int n = 1; n <= shares::kMaxShares; n++) {
-        const std::string key = shares::errorKey(planner_.error(n));
+        const Error error = planner_.error(n);
+        const std::string key = shares::errorKey(error);
         std::string& last = published_[n];
         if (key == last) continue;
+        if (error == Error::Failed && planner_.nameTaken(n))
+            ctx.log("share " + std::to_string(n) + " not mounted: another share has its name, and so its folder");
         // "" removes the key (the store's rule), which Nano reads as no error.
         ctx.store().set(shares::errorStoreKey(n), key);
         last = key;

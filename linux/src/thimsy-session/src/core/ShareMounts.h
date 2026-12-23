@@ -220,7 +220,10 @@ struct ShareStep {
 //     and the device awake; else it is unmounted;
 //   - an attempt that fails sets the slot's error and is tried again after retryDelay; a config
 //     change, the network coming back or a wake tries again at once (the count starts again);
-//   - a config problem is reported as Failed and not retried until the config changes;
+//   - a config problem is reported as Failed and not retried until the config changes (a mounted
+//     share edited into one stays up, and is reported once it is down);
+//   - two switched-on slots with one name would be one folder: the slot that is mounted there (or
+//     whose attempt runs) keeps it, else the lower one. The other is Failed until the folder is free;
 //   - the network going away unmounts every share and reports Unreachable for each enabled slot;
 //   - a sleep unmounts every share (the error stays as it was); the wake tries them again;
 //   - a mount whose config changed while it was up (other than enabled) stays as it is, as on
@@ -271,6 +274,9 @@ class Planner {
     Error error(int slot) const;
     bool mounted(int slot) const;
     bool busy(int slot) const;
+    // Whether another slot has this slot's folder: a mount, an attempt, or a lower switched-on slot
+    // with the same name (Rules, above).
+    bool nameTaken(int slot) const;
     // Whether any slot is switched on (the module watches the network only then).
     bool anyEnabled() const;
 

@@ -8,16 +8,24 @@
 // and return, sleep and wake, a config changed during an attempt, a mount kept from a session
 // before, a WebDAV client that ended), and the Shares module through ModuleHost with a fake ShareIo
 // and a temporary config store (the error keys it publishes, an attempt that never answers, the
-// sleep steps, a WebDAV share and its client's loss).
+// sleep steps, a WebDAV share and its client's loss). Of the device's own ShareIo (io/ShareIo.h): the
+// spool folder made without following links, the network read from its files, and, in a mount
+// namespace of the test's own, the tmpfs for the shares and the lazy unmount. The rest of it runs in
+// tests/e2e (the attempts, the client) and tests/privileges_test.cpp (nano's rights).
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
+#include <sched.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <algorithm>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -122,7 +130,11 @@ std::string tempDir() {
     std::string tmpl = std::string(t && *t ? t : "/tmp") + "/thimsy-shares-test-XXXXXX";
     std::vector<char> buf(tmpl.begin(), tmpl.end());
     buf.push_back('\0');
-    return mkdtemp(buf.data()) ? std::string(buf.data()) : std::string();
+    if (mkdtemp(buf.data()) == nullptr) {
+        perror("mkdtemp");
+        abort();   // an empty root would be this computer's own /storage and /run
+    }
+    return std::string(buf.data());
 }
 
 }  // namespace
@@ -133,18 +145,22 @@ TEST(ShareNames, KindsAndErrorsAsNanoStoresThem) {
     EXPECT_EQ(kindFromKey("smb"), Kind::Smb);
     EXPECT_EQ(kindFromKey("cifs"), Kind::Smb);
     EXPECT_EQ(kindFromKey("nfs"), Kind::Nfs);
+    EXPECT_EQ(kindFromKey("webdav"), Kind::Webdav);
+    EXPECT_EQ(kindFromKey("http"), Kind::Webdav);
     EXPECT_EQ(kindFromKey("https"), Kind::Webdav);
+    EXPECT_EQ(kindFromKey("ftp"), Kind::Ftp);
     EXPECT_EQ(kindFromKey("ftps"), Kind::Ftp);
     EXPECT_EQ(kindFromKey(""), Kind::Unknown);
     EXPECT_EQ(kindFromKey("SMB"), Kind::Unknown);   // Nano stores lowercase
-    for (Error e : {Error::Unreachable, Error::SignIn, Error::NotFound, Error::Denied, Error::Certificate,
-                    Error::Tls, Error::Protocol, Error::Failed}) {
-        EXPECT_NE(std::string(errorKey(e)), "");
-        EXPECT_EQ(errorFromKey(errorKey(e)), e);
+    // Nano's own names (NanoShareConfig.cpp kErrorNames): each picks the label the user reads.
+    const std::vector<std::pair<Error, const char*>> names = {
+        {Error::Unreachable, "unreachable"}, {Error::SignIn, "signin"},     {Error::NotFound, "notfound"},
+        {Error::Denied, "denied"},           {Error::Certificate, "certificate"}, {Error::Tls, "tls"},
+        {Error::Protocol, "protocol"},       {Error::Failed, "failed"},     {Error::None, ""}};
+    for (const auto& n : names) {
+        EXPECT_STREQ(errorKey(n.first), n.second);
+        EXPECT_EQ(errorFromKey(n.second), n.first);
     }
-    EXPECT_STREQ(errorKey(Error::None), "");
-    EXPECT_STREQ(errorKey(Error::SignIn), "signin");
-    EXPECT_STREQ(errorKey(Error::NotFound), "notfound");
     EXPECT_EQ(errorFromKey(""), Error::None);
     EXPECT_EQ(errorFromKey("from-a-newer-mounter"), Error::Failed);
 }
@@ -337,6 +353,24 @@ TEST(ShareCalls, SmbGuestPortPathAndReadOnly) {
     EXPECT_TRUE((calls[0].flags & MS_RDONLY) != 0);
 }
 
+// The second call is tried when the first is refused, so nothing else in the suite would notice it
+// mounting another share, or without the read-only or nosuid flags.
+TEST(ShareCalls, TheSecondCallDiffersOnlyInItsVersion) {
+    for (const Config& base : {smb(), nfs()}) {
+        Config c = base;
+        c.readOnly = true;
+        const std::vector<MountCall> calls = mountCalls(c, "192.168.1.10");
+        ASSERT_EQ(calls.size(), 2u);
+        EXPECT_EQ(calls[1].source, calls[0].source);
+        for (const MountCall& m : calls)
+            EXPECT_EQ(m.flags, static_cast<unsigned long>(MS_NOSUID | MS_NODEV | MS_RDONLY));
+        if (c.kind != Kind::Smb) continue;
+        EXPECT_EQ(calls[1].fsType, "cifs");
+        ASSERT_EQ(calls[0].data.compare(0, 7, "vers=3,"), 0);
+        EXPECT_EQ(calls[1].data, "vers=2.1," + calls[0].data.substr(7));
+    }
+}
+
 TEST(ShareCalls, NfsThreeThenFourPointOne) {
     std::vector<MountCall> calls = mountCalls(nfs(), "192.168.1.20");
     ASSERT_EQ(calls.size(), 2u);
@@ -383,6 +417,7 @@ TEST(ShareFuse, TheClientsCommandLineAndMount) {
     c.user.clear();
     f = fuseClient(c);
     ASSERT_FALSE(f.args.empty());
+    for (const std::string& a : f.args) EXPECT_EQ(a.find("p w"), std::string::npos);
     EXPECT_EQ(f.args[5], "ftp");
     EXPECT_EQ(f.args[9], "0");
     EXPECT_EQ(f.args[13], "");
@@ -470,11 +505,15 @@ TEST(ShareCalls, ExitCodes) {
     resultFromExitCode(exitCodeFor(true, Error::None), &ok, &e);
     EXPECT_TRUE(ok);
     EXPECT_EQ(e, Error::None);
-    for (Error want : {Error::Unreachable, Error::SignIn, Error::NotFound, Error::Denied, Error::Protocol,
-                       Error::Failed}) {
-        resultFromExitCode(exitCodeFor(false, want), &ok, &e);
+    // The numbers are thimsy-sharefs's too (its sharefs_test.cpp has the same ones).
+    const std::vector<std::pair<int, Error>> codes = {
+        {21, Error::Unreachable}, {22, Error::SignIn}, {23, Error::NotFound}, {24, Error::Denied},
+        {25, Error::Certificate}, {26, Error::Tls},    {27, Error::Protocol}, {28, Error::Failed}};
+    for (const auto& c : codes) {
+        EXPECT_EQ(exitCodeFor(false, c.second), c.first);
+        resultFromExitCode(c.first, &ok, &e);
         EXPECT_FALSE(ok);
-        EXPECT_EQ(e, want);
+        EXPECT_EQ(e, c.second);
     }
     resultFromExitCode(exitCodeFor(false, Error::None), &ok, &e);
     EXPECT_EQ(e, Error::Failed);
@@ -619,6 +658,37 @@ TEST(SharePlanner, FailuresBackOffAndAChangeTriesAtOnce) {
     // A write that changes nothing the mount uses keeps the back-off.
     p.update(fixed, now + 1);
     EXPECT_EQ(p.nextDeadline(), now + 5000);
+}
+
+// Each field of a share that failed is worth a new try at once when the user changes it; the one that is
+// forgotten in Config::signature() would wait out a back-off of up to two minutes under the old error.
+TEST(SharePlanner, AChangeOfAnyFieldTriesAtOnce) {
+    const std::vector<std::pair<const char*, std::function<void(Config&)>>> edits = {
+        {"name", [](Config& c) { c.name = "Other"; }},
+        {"type", [](Config& c) { c.kind = Kind::Ftp; }},
+        {"host", [](Config& c) { c.host = "nas2"; }},
+        {"port", [](Config& c) { c.port = 5005; }},
+        {"path", [](Config& c) { c.path = "/dav/Other"; }},
+        {"user", [](Config& c) { c.user = "other"; }},
+        {"password", [](Config& c) { c.password = "other"; }},
+        {"domain", [](Config& c) { c.domain = "HOME"; }},
+        {"read only", [](Config& c) { c.readOnly = true; }},
+        {"tls", [](Config& c) { c.useTls = false; }},
+        {"self-signed", [](Config& c) { c.allowSelfSigned = false; }},
+    };
+    for (const auto& edit : edits) {
+        Planner p;
+        p.setFuseClient(true);
+        p.update(webdav(), 0);
+        ASSERT_EQ(p.due(kSettleMs).size(), 1u);
+        p.mountDone(3, false, Error::Certificate, kSettleMs);
+        ASSERT_EQ(p.error(3), Error::Certificate);
+        Config c = webdav();
+        edit.second(c);
+        p.update(c, 1000);
+        EXPECT_EQ(p.error(3), Error::None) << edit.first;
+        EXPECT_EQ(p.nextDeadline(), 1000 + kSettleMs) << edit.first;
+    }
 }
 
 TEST(SharePlanner, AConfigProblemIsFailedAndNotRetried) {
@@ -843,11 +913,94 @@ TEST(SharePlanner, AMountedShareEditedIntoAProblemIsNotTriedAfterAWake) {
     noHost.host.clear();
     p.update(noHost, 2000);
     EXPECT_TRUE(p.mounted(1));   // the edit waits for the next mount
+    EXPECT_EQ(p.error(1), Error::None);
     p.sleep();
     ASSERT_EQ(p.due(3000).size(), 1u);   // the unmount
     p.wake(4000);
     EXPECT_TRUE(p.due(4000).empty());
     EXPECT_EQ(p.nextDeadline(), kNever);
+    EXPECT_EQ(p.error(1), Error::Failed);   // not "Connecting..." for ever
+    p.setNetwork(false, 5000);
+    p.setNetwork(true, 6000);
+    EXPECT_EQ(p.error(1), Error::Failed);
+    p.update(smb(), 7000);   // fixed: tried
+    EXPECT_EQ(p.error(1), Error::None);
+    EXPECT_EQ(p.due(7000 + kSettleMs).size(), 1u);
+}
+
+// Two switched-on shares of one name would be one folder: one mount, never one over the other.
+TEST(SharePlanner, TwoSharesOfOneNameAreOneMount) {
+    Planner p;
+    Config second = nfs(2);
+    second.name = "NAS";
+    p.update(smb(1), 0);
+    p.update(second, 0);
+    std::vector<ShareStep> steps = p.due(kSettleMs);
+    ASSERT_EQ(steps.size(), 1u);
+    EXPECT_EQ(steps[0].slot, 1);
+    EXPECT_EQ(p.error(1), Error::None);
+    EXPECT_EQ(p.error(2), Error::Failed);
+    EXPECT_TRUE(p.nameTaken(2));
+    EXPECT_FALSE(p.nameTaken(1));
+    p.mountDone(1, true, Error::None, 600);
+    EXPECT_TRUE(p.due(100000).empty());
+    EXPECT_EQ(p.nextDeadline(), kNever);
+    // The one that waits is switched off: the mount, which is the other's, stays.
+    Config off = second;
+    off.enabled = false;
+    p.update(off, 100000);
+    EXPECT_TRUE(p.due(100000).empty());
+    EXPECT_TRUE(p.mounted(1));
+    EXPECT_EQ(p.error(2), Error::None);
+    // Both on, and the mounted one is switched off: down first, then the other goes up in its place.
+    p.update(second, 200000);
+    Config firstOff = smb(1);
+    firstOff.enabled = false;
+    p.update(firstOff, 300000);
+    EXPECT_EQ(p.error(2), Error::None);
+    steps = p.due(300000);
+    ASSERT_EQ(steps.size(), 2u);
+    EXPECT_TRUE(steps[0].what == ShareStep::Do::Unmount);
+    EXPECT_EQ(steps[0].mountPoint, "/mnt/shares/NAS");
+    EXPECT_TRUE(steps[1].what == ShareStep::Do::Mount);
+    EXPECT_EQ(steps[1].slot, 2);
+    p.mountDone(2, true, Error::None, 300100);
+    // The lower slot is switched on again: the higher one is there, and keeps the folder.
+    p.update(smb(1), 400000);
+    EXPECT_TRUE(p.due(500000).empty());
+    EXPECT_TRUE(p.mounted(2));
+    EXPECT_EQ(p.error(1), Error::Failed);
+    // A new name frees it.
+    Config renamed = smb(1);
+    renamed.name = "Media";
+    p.update(renamed, 600000);
+    EXPECT_EQ(p.error(1), Error::None);
+    steps = p.due(600000 + kSettleMs);
+    ASSERT_EQ(steps.size(), 1u);
+    EXPECT_EQ(steps[0].mountPoint, "/mnt/shares/Media");
+}
+
+// A share renamed while it connects still has the old folder until its attempt ends: another share
+// that takes the old name waits for it.
+TEST(SharePlanner, AFolderIsFreeOnlyOnceItsAttemptEnded) {
+    Planner p;
+    p.update(smb(1), 0);
+    ASSERT_EQ(p.due(kSettleMs).size(), 1u);
+    Config renamed = smb(1);
+    renamed.name = "Media";
+    p.update(renamed, 600);
+    Config second = nfs(2);
+    second.name = "NAS";
+    p.update(second, 600);
+    EXPECT_TRUE(p.due(2000).empty());
+    p.mountDone(1, true, Error::None, 3000);
+    const std::vector<ShareStep> steps = p.due(3000);
+    ASSERT_EQ(steps.size(), 3u);
+    EXPECT_TRUE(steps[0].what == ShareStep::Do::Unmount);
+    EXPECT_EQ(steps[0].mountPoint, "/mnt/shares/NAS");
+    EXPECT_EQ(steps[1].mountPoint, "/mnt/shares/Media");
+    EXPECT_EQ(steps[2].mountPoint, "/mnt/shares/NAS");
+    EXPECT_EQ(steps[2].slot, 2);
 }
 
 TEST(SharePlanner, MountsFromASessionBefore) {
@@ -941,6 +1094,7 @@ class FakeShareIo : public ShareIo {
     }
     std::string mountInfo() override { return info; }
     pid_t startMount(const Config& c, const std::string& mp, DoneFn done, LostFn lost) override {
+        if (!canStart) return -1;
         starts.push_back(Start{c, mp, done, lost, nextPid});
         return nextPid++;
     }
@@ -958,6 +1112,7 @@ class FakeShareIo : public ShareIo {
     }
 
     bool rootOk = true;
+    bool canStart = true;
     bool fuse = false;
     int clientsStopped = 0;
     std::vector<std::pair<int, int>> ready;
@@ -1105,7 +1260,48 @@ TEST_F(SharesModuleTest, AnAttemptThatNeverEndsIsGivenUp) {
     io->starts[0].done(true, Error::None);
     EXPECT_FALSE(module->planner().mounted(1));
     advance(5000);
-    EXPECT_EQ(io->starts.size(), 2u);
+    ASSERT_EQ(io->starts.size(), 2u);
+    // Nor when it comes while the next attempt runs (a child the kernel was slow to end).
+    io->starts[0].done(true, Error::None);
+    EXPECT_FALSE(module->planner().mounted(1));
+    EXPECT_TRUE(module->planner().busy(1));
+    io->starts[1].done(true, Error::None);
+    EXPECT_TRUE(module->planner().mounted(1));
+}
+
+TEST_F(SharesModuleTest, AMountThatCannotStartIsTriedAgain) {
+    start();
+    io->canStart = false;
+    enableNas();
+    host->persistChanged();
+    advance(kSettleMs);
+    EXPECT_EQ(errorOf(1), "failed");
+    EXPECT_TRUE(services.logged("cannot start the mount"));
+    io->canStart = true;
+    advance(5000);
+    ASSERT_EQ(io->starts.size(), 1u);
+    io->starts[0].done(true, Error::None);
+    EXPECT_EQ(errorOf(1), "");
+}
+
+TEST_F(SharesModuleTest, TwoSharesOfOneName) {
+    start();
+    enableNas();
+    setSlot(2, {{"name", "NAS"}, {"type", "nfs"}, {"host", "nas"}, {"path", "/e"}, {"enabled", "1"}});
+    host->persistChanged();
+    advance(kSettleMs);
+    ASSERT_EQ(io->starts.size(), 1u);
+    EXPECT_EQ(io->starts[0].config.slot, 1);
+    io->starts[0].done(true, Error::None);
+    EXPECT_EQ(errorOf(1), "");
+    EXPECT_EQ(errorOf(2), "failed");
+    EXPECT_TRUE(services.logged("share 2 not mounted: another share has its name"));
+    // The second is switched off: the first's mount is not touched.
+    services.store().set(slotKey(2, "enabled"), "0");
+    host->persistChanged();
+    EXPECT_TRUE(io->unmounts.empty());
+    EXPECT_TRUE(module->planner().mounted(1));
+    EXPECT_EQ(errorOf(2), "");
 }
 
 TEST_F(SharesModuleTest, NoRootNoMount) {
@@ -1157,6 +1353,7 @@ TEST_F(SharesModuleTest, KeepsAMountFromASessionBefore) {
            "61 60 0:51 / /mnt/shares/NAS rw - cifs //192.168.1.10/media rw\n"
            "62 60 0:52 / /mnt/shares/Old rw - cifs //x/y rw\n";
     enableNas();
+    setSlot(2, {{"name", "NAS"}, {"type", "nfs"}, {"host", "nas"}, {"path", "/e"}});   // off: not its owner
     start();
     EXPECT_TRUE(module->planner().mounted(1));
     EXPECT_EQ(io->unmounts, (std::vector<std::string>{"/mnt/shares/Old"}));
@@ -1234,4 +1431,211 @@ TEST_F(SharesModuleTest, AnFtpShareWithoutTheClientFails) {
     EXPECT_EQ(errorOf(4), "failed");
     advance(60000);
     EXPECT_TRUE(io->starts.empty());
+}
+
+// ---- The device's ShareIo ------------------------------------------------------------------------
+
+namespace {
+
+// Runs a function with the Context a module gets, for the real ShareIo.
+class ContextProbe : public Module {
+ public:
+    explicit ContextProbe(std::function<void(Context&)> fn) : fn_(std::move(fn)) {}
+    const char* name() const override { return "ContextProbe"; }
+    bool start(Context& ctx) override {
+        fn_(ctx);
+        return true;
+    }
+
+ private:
+    std::function<void(Context&)> fn_;
+};
+
+void withContext(Services& services, std::function<void(Context&)> fn) {
+    std::vector<std::unique_ptr<Module>> mods;
+    mods.emplace_back(new ContextProbe(std::move(fn)));
+    ModuleHost host(std::move(mods));
+    host.start(services);
+    host.stop();
+}
+
+// A device's: real mounts, this computer's own paths. Only ever used inside ownNamespace().
+class DeviceServices : public FakeServices {
+ public:
+    const Sysfs& sysfs() const override { return device_; }
+    bool fakeHw() const override { return false; }
+
+ private:
+    Sysfs device_;
+};
+
+bool makeFile(const std::string& path, const std::string& text) {
+    for (size_t i = path.find('/', 1); i != std::string::npos; i = path.find('/', i + 1)) {
+        if (mkdir(path.substr(0, i).c_str(), 0755) != 0 && errno != EEXIST) return false;
+    }
+    FILE* f = fopen(path.c_str(), "w");
+    if (f == nullptr) return false;
+    const bool ok = fputs(text.c_str(), f) >= 0;
+    return fclose(f) == 0 && ok;
+}
+
+unsigned modeOf(const std::string& path) {
+    struct stat st;
+    return lstat(path.c_str(), &st) == 0 ? static_cast<unsigned>(st.st_mode & 07777) : 0u;
+}
+
+bool putText(const char* path, const std::string& text) {
+    const int fd = open(path, O_WRONLY | O_CLOEXEC);
+    if (fd < 0) return false;
+    const bool ok = write(fd, text.data(), text.size()) == static_cast<ssize_t>(text.size());
+    close(fd);
+    return ok;
+}
+
+// In a forked child: root of its own user and mount namespace, in which /mnt is an empty tmpfs with
+// the image's empty /mnt/shares. Nothing mounted here is seen outside it, and it ends with the child.
+bool ownNamespace() {
+    const std::string uid = std::to_string(geteuid());
+    const std::string gid = std::to_string(getegid());
+    if (unshare(CLONE_NEWUSER | CLONE_NEWNS) != 0) return false;
+    if (!putText("/proc/self/setgroups", "deny") || !putText("/proc/self/uid_map", "0 " + uid + " 1") ||
+        !putText("/proc/self/gid_map", "0 " + gid + " 1")) {
+        return false;
+    }
+    unsigned long priv = MS_REC;
+    priv |= MS_PRIVATE;
+    if (mount(nullptr, "/", nullptr, priv, nullptr) != 0) return false;
+    if (mount("thimsy-test", "/mnt", "tmpfs", 0, "mode=0755,size=1m") != 0) return false;
+    return mkdir("/mnt/shares", 0755) == 0;
+}
+
+// The mount table's line for a mount point, "" for none; *count: how many there are.
+std::string mountLine(const std::string& info, const std::string& mp, int* count) {
+    std::string found;
+    *count = 0;
+    size_t pos = 0;
+    while (pos < info.size()) {
+        size_t eol = info.find('\n', pos);
+        if (eol == std::string::npos) eol = info.size();
+        const std::string line = info.substr(pos, eol - pos);
+        if (line.find(" " + mp + " ") != std::string::npos) {
+            found = line;
+            ++*count;
+        }
+        pos = eol + 1;
+    }
+    return found;
+}
+
+constexpr int kNoNamespace = 77;
+
+// 0, or the number of the check that failed.
+int checkTheSharesRoot(ShareIo& io) {
+    const std::string nas = std::string(kSharesRoot) + "/NAS";
+    std::string err;
+    int count = 0;
+    if (!io.prepareRoot(&err)) return 1;
+    const std::string root = mountLine(io.mountInfo(), kSharesRoot, &count);
+    if (count != 1 || root.find("nosuid,nodev,noexec") == std::string::npos) return 2;
+    if (root.find(" shared:") == std::string::npos) return 3;   // Nano's namespace would see no share
+    if (!io.prepareRoot(&err)) return 4;
+    mountLine(io.mountInfo(), kSharesRoot, &count);
+    if (count != 1) return 5;   // never a second one over the shares mounted under the first
+    // A share with a file open, and a mount beside the shares that is not ours.
+    if (mkdir(nas.c_str(), 0755) != 0 || mount("a", nas.c_str(), "tmpfs", 0, nullptr) != 0) return 6;
+    if (mkdir("/mnt/card", 0755) != 0 || mount("b", "/mnt/card", "tmpfs", 0, nullptr) != 0) return 7;
+    if (!makeFile(nas + "/save", "data")) return 8;
+    const int fd = open((nas + "/save").c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return 9;
+    if (!io.unmount(nas, &err)) return 10;
+    if (access(nas.c_str(), F_OK) == 0 || mountInfoHas(io.mountInfo(), nas)) return 11;
+    char buf[8];
+    if (read(fd, buf, sizeof buf) != 4) return 12;   // what has a file open keeps it
+    close(fd);
+    // Nothing there any more, and a folder that is no mount: both are what was asked for.
+    if (!io.unmount(nas, &err)) return 13;
+    if (mkdir(nas.c_str(), 0755) != 0 || !io.unmount(nas, &err) || access(nas.c_str(), F_OK) == 0) return 14;
+    if (!mountInfoHas(io.mountInfo(), "/mnt/card") || !mountInfoHas(io.mountInfo(), kSharesRoot)) return 15;
+    return 0;
+}
+
+}  // namespace
+
+// Root makes a client's spool and gives it to nano (CU-WEBDAV-12). Here the user is the test's own.
+TEST(ShareSystemIo, TheSpoolFolderIsPrivateAndNoLinkIsFollowed) {
+    const std::string dir = tempDir();
+    const uid_t uid = geteuid();
+    const gid_t gid = getegid();
+    char real[4096];
+    ASSERT_TRUE(realpath(dir.c_str(), real) != nullptr);   // the temporary folder may be behind a link
+    const std::string top = real;
+    std::string err;
+    const std::string spool = top + "/.cache/thimsy-sharefs/3";
+    EXPECT_TRUE(makePrivateDir(spool, uid, gid, &err)) << err;
+    EXPECT_EQ(modeOf(spool), 0700u);
+    ASSERT_EQ(chmod(spool.c_str(), 0777), 0);
+    EXPECT_TRUE(makePrivateDir(spool, uid, gid, &err)) << err;   // one left open is closed again
+    EXPECT_EQ(modeOf(spool), 0700u);
+
+    // A link planted as the folder, or on the way to it.
+    const std::string victim = top + "/victim";
+    ASSERT_EQ(mkdir(victim.c_str(), 0755), 0);
+    ASSERT_EQ(chmod(victim.c_str(), 0755), 0);
+    ASSERT_EQ(symlink(victim.c_str(), (top + "/.cache/thimsy-sharefs/4").c_str()), 0);
+    EXPECT_FALSE(makePrivateDir(top + "/.cache/thimsy-sharefs/4", uid, gid, &err));
+    EXPECT_NE(err.find("is a link"), std::string::npos) << err;
+    ASSERT_EQ(symlink(victim.c_str(), (top + "/linked").c_str()), 0);
+    EXPECT_FALSE(makePrivateDir(top + "/linked/3", uid, gid, &err));
+    EXPECT_NE(err.find("is a link"), std::string::npos) << err;
+    EXPECT_NE(access((victim + "/3").c_str(), F_OK), 0);
+    EXPECT_EQ(modeOf(victim), 0755u);
+    // A file in the way, a way out, a path that is not absolute.
+    ASSERT_TRUE(makeFile(top + "/file", "x"));
+    EXPECT_FALSE(makePrivateDir(top + "/file", uid, gid, &err));
+    EXPECT_FALSE(makePrivateDir(top + "/.cache/../out", uid, gid, &err));
+    EXPECT_NE(access((top + "/out").c_str(), F_OK), 0);
+    EXPECT_FALSE(makePrivateDir("spool", uid, gid, &err));
+    removeTree(top);
+}
+
+TEST(ShareSystemIo, TheNetworkFromItsFiles) {
+    FakeServices services;
+    const std::string root = services.sysfs().root();
+    withContext(services, [&root](Context& ctx) {
+        std::unique_ptr<ShareIo> io = makeShareIo(ctx);
+        EXPECT_TRUE(io->network() == NetState::Unknown);
+        EXPECT_TRUE(makeFile(root + "/proc/net/route",
+                             "Iface\tDestination\tGateway \tFlags\n"
+                             "wlan0\t00000000\t0101A8C0\t0003\n"));
+        EXPECT_TRUE(makeFile(root + "/sys/class/net/wlan0/operstate", "up\n"));
+        EXPECT_TRUE(io->network() == NetState::Up);
+        EXPECT_TRUE(makeFile(root + "/sys/class/net/wlan0/operstate", "down\n"));
+        EXPECT_TRUE(io->network() == NetState::Down);
+        // IPv6 alone, through another interface.
+        EXPECT_TRUE(makeFile(root + "/proc/net/if_inet6",
+                             "20010db8000000000000000000000001 03 40 00 00    eth0\n"));
+        EXPECT_TRUE(io->network() == NetState::Up);
+    });
+}
+
+// The device's own mounts, made by the kernel in a namespace of the test's own.
+TEST(ShareSystemIo, TheSharesRootAndTheLazyUnmount) {
+    DeviceServices services;
+    const pid_t pid = fork();
+    ASSERT_GE(pid, 0);
+    if (pid == 0) {
+        if (!ownNamespace()) _exit(kNoNamespace);
+        int failed = 99;
+        withContext(services, [&failed](Context& ctx) { failed = checkTheSharesRoot(*makeShareIo(ctx)); });
+        _exit(failed);
+    }
+    int st = 0;
+    ASSERT_EQ(waitpid(pid, &st, 0), pid);
+    ASSERT_TRUE(WIFEXITED(st));
+    if (WEXITSTATUS(st) == kNoNamespace) {
+        const char* need = getenv("THIMSY_NEED_USERNS");
+        if (need != nullptr && strcmp(need, "1") == 0) FAIL() << "THIMSY_NEED_USERNS=1, but no user namespace to mount in";
+        GTEST_SKIP() << "no user namespace to mount in: the kernel or AppArmor refuses them to this user";
+    }
+    EXPECT_EQ(WEXITSTATUS(st), 0) << "the number of the check in checkTheSharesRoot";
 }
