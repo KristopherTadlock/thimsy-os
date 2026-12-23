@@ -1059,10 +1059,10 @@ index 00000000000..cb4a854fe28
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/shade/GlobalShaderModel.h b/frameworks/base/cmds/gammaos-nano/shade/GlobalShaderModel.h
 new file mode 100644
-index 00000000000..4fcd5bb6346
+index 00000000000..d3ed796c2fd
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/shade/GlobalShaderModel.h
-@@ -0,0 +1,1124 @@
+@@ -0,0 +1,1130 @@
 +/* SPDX-License-Identifier: Apache-2.0 OR MIT
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -1088,6 +1088,7 @@ index 00000000000..4fcd5bb6346
 +#include <float.h>
 +#include <locale.h>
 +#include <stddef.h>
++#include <stdint.h>
 +#include <stdio.h>
 +#include <stdlib.h>
 +#include <string.h>
@@ -1217,8 +1218,13 @@ index 00000000000..4fcd5bb6346
 +
 +/* ---- Numbers ---------------------------------------------------------------------------------- */
 +
-+/* Not NaN and not infinite, without <math.h>'s macros (they differ between C and C++). */
-+static inline int gs_finite(float v) { return v == v && v - v == 0.0f; }
++/* Not NaN and not infinite, without <math.h>'s macros (they differ between C and C++). On the bits, as
++ * NanoJson.h's nonFinite: Nano is built with -ffast-math, under which v == v is always true. */
++static inline int gs_finite(float v) {
++    uint32_t bits;
++    memcpy(&bits, &v, sizeof(bits));
++    return ((bits >> 23) & 0xffu) != 0xffu;
++}
 +
 +/* The characters a number strtof reads can hold (decimal and hexadecimal), less the decimal point. */
 +static inline int gs_float_char_(char c) {

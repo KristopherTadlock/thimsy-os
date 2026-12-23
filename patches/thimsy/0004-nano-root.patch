@@ -18827,10 +18827,10 @@ index 00000000000..386bebd3b1d
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMonitorPolicy.cpp b/frameworks/base/cmds/gammaos-nano/NanoMonitorPolicy.cpp
 new file mode 100644
-index 00000000000..14e410860df
+index 00000000000..21b1b1d1be7
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMonitorPolicy.cpp
-@@ -0,0 +1,523 @@
+@@ -0,0 +1,525 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -18848,6 +18848,7 @@ index 00000000000..14e410860df
 + */
 +
 +#include "NanoMonitorPolicy.h"
++#include "NanoJson.h"   // njson::nonFinite
 +
 +#include <errno.h>
 +#include <stdio.h>
@@ -18890,13 +18891,14 @@ index 00000000000..14e410860df
 +    return true;
 +}
 +
-+// A rate: the whole string a number (no spaces); false otherwise.
++// A rate: the whole string a finite number (no spaces); false otherwise. "nan" and "inf" are told on the
++// bits: Nano is built with -ffast-math, under which a range check may let a NaN through.
 +bool parseFloat(const std::string& s, float* out) {
 +    if (s.empty() || s.size() > 32 || s.find_first_of(" \t\n") != std::string::npos) return false;
 +    char* end = nullptr;
 +    errno = 0;
 +    const float v = strtof(s.c_str(), &end);
-+    if (end == s.c_str() || *end != '\0') return false;
++    if (end == s.c_str() || *end != '\0' || njson::nonFinite(v)) return false;
 +    *out = v;
 +    return true;
 +}
@@ -58070,15 +58072,18 @@ index 00000000000..74109cb954a
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/TEST_MAPPING b/frameworks/base/cmds/gammaos-nano/TEST_MAPPING
 new file mode 100644
-index 00000000000..aaad16bfee7
+index 00000000000..71a97d6e812
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/TEST_MAPPING
-@@ -0,0 +1,14 @@
+@@ -0,0 +1,17 @@
 +{
 +  "presubmit": [
 +    { "name": "gammaos_nano_unit_tests", "host": true },
 +    { "name": "gammaos_nano_json_fastmath_tests", "host": true },
 +    { "name": "gammaos_nano_archive_tests", "host": true },
++    { "name": "gammaos_nano_filejob_tests", "host": true },
++    { "name": "gammaos_nano_rescue_e2e_tests", "host": true },
++    { "name": "gammaos_nano_bios_e2e_tests", "host": true },
 +    { "name": "gammaos_nano_i18n_check", "host": true },
 +    { "name": "nano_bootlogo_golden_test", "host": true },
 +    { "name": "gammaos_nano_buttonmap_tests", "host": true },
