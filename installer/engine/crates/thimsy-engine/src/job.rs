@@ -31,7 +31,8 @@ pub struct BuildOptions {
     pub delete_downloads: bool,
 }
 
-/// Free-space check for a build, counting downloads already in the cache.
+/// Free-space check for a build, counting what is already here: downloads in
+/// the cache, and files of the job the build uses or replaces.
 #[derive(Debug, Clone, Serialize)]
 pub struct SpaceCheck {
     #[serde(rename = "type")]
@@ -46,20 +47,25 @@ pub struct SpaceCheck {
     pub hint: Option<String>,
     pub build_need: u64,
     pub flash_need: u64,
-    /// Download bytes already in the cache.
+    /// Download bytes already in the cache (unfinished downloads too).
     pub cached: u64,
-    /// Download bytes the picked files (`--import`) stand in for.
+    /// Download bytes the picked files (`--import`) and the Thimsy build
+    /// shipped with the installer stand in for.
     pub imported: u64,
     /// Every download this build uses, per the catalog.
     pub downloads: u64,
 }
 
-/// What the user's picked files and folders stand in for, in download
-/// bytes: used where they are (never copied), or copied into the cache.
+/// What of a build's downloads is here already, in download bytes. Each
+/// file counts once, for the copy `build` takes.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub struct FromImports {
-    pub in_place: u64,
-    pub copied: u64,
+struct OnHand {
+    /// In the cache.
+    cached: u64,
+    /// The user's files, used where they are (never copied).
+    in_place: u64,
+    /// The user's files, copied into the cache.
+    copied: u64,
 }
 
 /// Where a build's Thimsy package is.
@@ -109,34 +115,71 @@ fn total_len(paths: &[PathBuf]) -> u64 {
         .sum()
 }
 
-/// The downloads `imports` make unnecessary, the way `build` uses them: the
-/// package (or all its parts) used in place; the unpacked official
-/// firmware, which makes its download parts unnecessary; its download parts
-/// by name and size, copied into the cache.
-pub fn from_imports(d: &Device, profile: &str, imports: &[PathBuf]) -> FromImports {
-    let mut r = FromImports::default();
-    if imports.is_empty() {
-        return r;
-    }
+/// The size of the file at `path`, 0 when there is none.
+fn len_of(path: &Path) -> u64 {
+    fs::metadata(path)
+        .ok()
+        .filter(|m| m.is_file())
+        .map_or(0, |m| m.len())
+}
+
+/// Which downloads of a build aren't needed any more, the way `build` looks
+/// for them: the unpacked official firmware, which makes its download parts
+/// unnecessary; else each part in the cache, or by name and size among
+/// `imports`, copied into the cache; and the package, `at`. What an
+/// unfinished download has counts too: it's continued, or removed first.
+fn on_hand(
+    d: &Device,
+    pkg: Option<&crate::catalog::Package>,
+    at: Option<&PackageAt>,
+    imports: &[PathBuf],
+    cache_dir: &Path,
+) -> OnHand {
+    let mut r = OnHand::default();
+    let partial = |file: &str| len_of(&cache_dir.join(format!("{file}.partial")));
     if let Some(src) = &d.source {
         if crate::fetch::find_unpacked(imports, &src.contains, src.container.size).is_some() {
             r.in_place += src.parts.iter().map(|p| p.size).sum::<u64>();
         } else {
-            r.copied += src
-                .parts
-                .iter()
-                .filter(|p| crate::fetch::find_in(imports, &p.file, p.size).is_some())
-                .map(|p| p.size)
-                .sum::<u64>();
+            for p in &src.parts {
+                if len_of(&cache_dir.join(&p.file)) == p.size {
+                    r.cached += p.size;
+                } else if crate::fetch::find_in(imports, &p.file, p.size).is_some() {
+                    r.copied += p.size;
+                } else {
+                    r.cached += partial(&p.file).min(p.size);
+                }
+            }
         }
     }
-    let folders: Vec<PathBuf> = imports.iter().filter(|p| p.is_dir()).cloned().collect();
-    if let Ok(PackageAt::Picked(f) | PackageAt::Folder(f)) =
-        locate_package(d, profile, imports, &folders, None)
-    {
-        r.in_place += total_len(&f);
+    match (at, pkg) {
+        (Some(PackageAt::Picked(f) | PackageAt::Folder(f)), _) => r.in_place += total_len(f),
+        (Some(PackageAt::Cached(f)), _) => r.cached += total_len(f),
+        (Some(PackageAt::Download), Some(pkg)) => {
+            let here: u64 = crate::fetch::package_files(pkg)
+                .into_iter()
+                .map(|f| match crate::fetch::downloaded(cache_dir, f) {
+                    Some(path) => len_of(&path),
+                    None => partial(f),
+                })
+                .sum();
+            r.cached += here.min(pkg.approx_size);
+        }
+        _ => {}
     }
     r
+}
+
+/// Room a job's folder already takes that its next build doesn't need anew:
+/// the working image a stopped run left (used, or removed before another is
+/// unpacked), and what the finished image replaces (the last image, and the
+/// partitions unpacked from it).
+fn job_leftovers(job: &Path, src: &Source, output: &str) -> (u64, u64) {
+    let working = job.join("work").join(&src.contains);
+    let work = len_of(&working) + len_of(&working.with_extension("partial"));
+    let flash = job.join("flash");
+    let unpacked = dir_size(&flash).saturating_sub(dir_size(&flash.join("backup")));
+    (work, len_of(&job.join("out").join(output)) + unpacked)
 }
 
 /// The largest single file a build of `profile` writes (FAT32 can't hold
@@ -164,30 +207,31 @@ pub fn check_space(
     let d = cat.device(device)?;
     let mut sp = resolve::space(d, profile);
     let cache_dir = workspace.join("cache");
+    // Where `build` looks: the imports, then the build shipped with the app.
+    let mut places = imports.to_vec();
+    places.extend(bundled_build_dirs());
+    let folders: Vec<PathBuf> = places.iter().filter(|p| p.is_dir()).cloned().collect();
     // The package's real size once it's here; until then the catalog's
     // estimate. (Problems with it are for `build` to report.)
-    let folders: Vec<PathBuf> = imports.iter().filter(|p| p.is_dir()).cloned().collect();
     let at = locate_package(d, profile, imports, &folders, Some(&cache_dir)).ok();
+    let pkg = d.packages.get(profile);
     if let Some(PackageAt::Picked(f) | PackageAt::Folder(f) | PackageAt::Cached(f)) = &at {
-        let approx = d.packages.get(profile).map_or(0, |p| p.approx_size);
+        let approx = pkg.map_or(0, |p| p.approx_size);
         sp.downloads = sp.downloads - approx.min(sp.downloads) + total_len(f);
     }
-    let mut cached: u64 = d
-        .source
-        .iter()
-        .flat_map(|s| s.parts.iter())
-        .filter(|a| fs::metadata(cache_dir.join(&a.file)).is_ok_and(|m| m.len() == a.size))
-        .map(|a| a.size)
-        .sum();
-    if let Some(PackageAt::Cached(f)) = &at {
-        cached += total_len(f);
-    }
-    let cached = cached.min(sp.downloads);
-    let imp = from_imports(d, profile, imports);
+    let here = on_hand(d, pkg, at.as_ref(), &places, &cache_dir);
+    let cached = here.cached.min(sp.downloads);
     // Picked files used in place take no room; copies of them do (counted
     // like downloads, but not as cached).
-    let in_place = imp.in_place.min(sp.downloads - cached);
-    let (build_need, flash_need) = sp.need(cached, in_place, delete_downloads);
+    let in_place = here.in_place.min(sp.downloads - cached);
+    let (mut build_need, mut flash_need) = sp.need(cached, in_place, delete_downloads);
+    if let Some(src) = &d.source {
+        let job = job_dir(workspace, &d.id, profile);
+        let (work, replaced) = job_leftovers(&job, src, &output_name(d, profile));
+        let work = work.min(sp.image);
+        build_need = build_need.saturating_sub(work + work / 20);
+        flash_need = flash_need.saturating_sub(work.saturating_add(replaced));
+    }
     let need = build_need.max(flash_need);
     let (free, reason, hint) = match crate::disk::probe(workspace) {
         Err(_) => (
@@ -217,7 +261,7 @@ pub fn check_space(
         build_need,
         flash_need,
         cached,
-        imported: imp.in_place + imp.copied,
+        imported: here.in_place + here.copied,
         downloads: sp.downloads,
     })
 }
@@ -686,6 +730,20 @@ pub fn build(cat: &Catalog, opts: &BuildOptions, rep: &Reporter) -> Result<JobRe
     if !state.extracted {
         rep.stage("extract", "Unpacking the firmware");
         let tmp = working.with_extension("partial");
+        // What a stopped run left makes room first: the space check counts
+        // on it.
+        for old in [&working, &tmp] {
+            // Never the firmware the user chose, wherever it is.
+            if unpacked.as_deref().is_some_and(|u| same_path(u, old)) {
+                continue;
+            }
+            match fs::remove_file(old) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                    return Err(e).with_context(|| format!("removing {}", old.display()));
+                }
+                _ => {}
+            }
+        }
         if let Err(e) = unpack_source(src, unpacked.as_deref(), &parts, &tmp, rep) {
             // A download may have been damaged since it was checked: the
             // next try checks them all again and replaces what is bad.

@@ -1708,6 +1708,75 @@ fn space_counts_picked_files_and_refuses_fat32_and_unknown_drives() {
     crate::disk::test::PROBE.with(|p| *p.borrow_mut() = None);
 }
 
+/// What a job's folder already holds isn't asked for again: the image a new
+/// build replaces, and what a stopped run left.
+#[test]
+fn space_counts_what_the_job_already_has() {
+    let fx = good_fixture();
+    let ws = fx.dir.path().join("ws");
+    let dir = job::job_dir(&ws, "testdev", "heavy");
+    let sp = crate::resolve::space(fx.catalog.device("testdev").unwrap(), "heavy");
+    let check = || job::check_space(&fx.catalog, "testdev", "heavy", &ws, &[], false).unwrap();
+    let (rep, _) = quiet();
+    job::build(&fx.catalog, &opts(&ws, false), &rep).unwrap();
+    // Everything is downloaded. The new image is made beside the last one,
+    // then takes its place.
+    let sc = check();
+    assert_eq!(sc.build_need, sp.image + sp.image / 20);
+    assert_eq!(sc.flash_need, sp.flash_extra);
+    // So do the partitions unpacked from the last image, but not a backup
+    // an earlier engine left among them.
+    let backup = dir.join("flash/backup");
+    std::fs::create_dir_all(&backup).unwrap();
+    std::fs::write(dir.join("flash/super.img"), vec![0u8; 5000]).unwrap();
+    std::fs::write(backup.join("prodnv.img"), vec![0u8; 700]).unwrap();
+    assert_eq!(check().flash_need, sp.flash_extra - 5000);
+    std::fs::remove_dir_all(dir.join("flash")).unwrap();
+    // A run stopped while building, and one while unpacking.
+    let work = dir.join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    std::fs::write(work.join("firmware.pac"), vec![0u8; 3000]).unwrap();
+    std::fs::write(work.join("firmware.partial"), vec![0u8; 1000]).unwrap();
+    let sc = check();
+    assert_eq!(sc.build_need, sp.image + sp.image / 20 - 4200);
+    assert_eq!(sc.flash_need, sp.flash_extra - 4000);
+    // The build does remove them.
+    let rec = job::build(&fx.catalog, &opts(&ws, false), &rep).unwrap();
+    assert_eq!(rec.sha256, fx.expected_sha);
+    assert!(!work.exists());
+}
+
+#[test]
+fn space_counts_unfinished_downloads_and_no_file_twice() {
+    let fx = fixture(None);
+    let ws = fx.dir.path().join("ws");
+    let cache = ws.join("cache");
+    std::fs::create_dir_all(&cache).unwrap();
+    let d = fx.catalog.device("testdev").unwrap();
+    let sp = crate::resolve::space(d, "heavy");
+    let check = |imports: &[PathBuf]| {
+        job::check_space(&fx.catalog, "testdev", "heavy", &ws, imports, false).unwrap()
+    };
+    std::fs::write(cache.join(format!("{PACKAGE}.partial")), [0u8; 1000]).unwrap();
+    std::fs::write(cache.join("fw.7z.002.partial"), [0u8; 500]).unwrap();
+    let sc = check(&[]);
+    assert_eq!(sc.cached, 1500);
+    assert_eq!(sc.build_need, sp.need(1500, 0, false).0);
+    // The firmware both downloaded and, unpacked, among the picked files:
+    // the package that's still missing must fit all the same.
+    std::fs::remove_file(cache.join(format!("{PACKAGE}.partial"))).unwrap();
+    for i in 1..=3 {
+        let part = format!("fw.7z.{i:03}");
+        std::fs::copy(fx.dir.path().join(&part), cache.join(&part)).unwrap();
+    }
+    let pac = fx.dir.path().join("my firmware.pac");
+    std::fs::write(&pac, &fx.src_pac).unwrap();
+    let sc = check(&[pac]);
+    let package = std::fs::metadata(&fx.package).unwrap().len();
+    assert_eq!(sc.downloads - sc.cached - sc.imported, package);
+    assert_eq!(sc.build_need, sp.need(sp.downloads - package, 0, false).0);
+}
+
 #[test]
 fn picked_package_parts_are_used_in_order_found_next_to_each_other_and_missing_ones_named() {
     let fx = good_fixture();

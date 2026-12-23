@@ -225,14 +225,19 @@ Run before `build`; don't start the build when `ok` is false.
 - `need` is the larger of `build_need` (downloads still missing plus the
   working image, with 5% headroom) and `flash_need` (the finished image, the
   partitions flashing unpacks next to it, and the new cache files unless
-  `--delete-downloads`).
+  `--delete-downloads`). Room the job's folder already takes isn't asked for
+  again: the working image a stopped build left counts towards both, and the
+  last finished image and the partitions unpacked from it, which the new
+  image replaces, towards `flash_need`.
 - `--import`: the same files and folders `build --import` will get. A Thimsy
   package (or all its parts) or unpacked official firmware, picked or found
   in a picked folder, is used where it is and isn't counted as a download or
   as disk use; the official firmware's download parts found by name and size
   in a picked folder are copied into the cache, so they count as disk use but
-  not as downloads. `imported`: download bytes the picks stand in for;
-  `cached`: download bytes already in the workspace's cache; `downloads`:
+  not as downloads. The `thimsy-build` folder shipped with the app counts like
+  a picked folder. `imported`: download bytes all these stand in for;
+  `cached`: download bytes already in the workspace's cache, unfinished
+  downloads included; `downloads`:
   every download the build uses. A package isn't pinned by the catalog, so
   until it's on hand its size is the catalog's estimate (`approx_size`), and
   its real size once it's picked, found or downloaded.

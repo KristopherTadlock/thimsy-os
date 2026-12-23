@@ -363,22 +363,29 @@ pub fn package_in_folders(
     Ok(None)
 }
 
-/// The package `pkg` (or each of its parts) as an earlier run downloaded
-/// it into `cache_dir`, if that download finished.
-pub fn cached_package(cache_dir: &Path, pkg: &Package) -> Option<Vec<PathBuf>> {
-    let files: Vec<&str> = if pkg.parts.is_empty() {
+/// The files the package `pkg` is downloaded as: itself, or its parts.
+pub(crate) fn package_files(pkg: &Package) -> Vec<&str> {
+    if pkg.parts.is_empty() {
         vec![pkg.file.as_str()]
     } else {
         pkg.parts.iter().map(|p| p.file.as_str()).collect()
-    };
-    files
+    }
+}
+
+/// The package file `file` in `cache_dir`, if its download finished.
+pub(crate) fn downloaded(cache_dir: &Path, file: &str) -> Option<PathBuf> {
+    let path = cache_dir.join(file);
+    let done = fs::read_to_string(cache_dir.join(format!("{file}.ok")))
+        .is_ok_and(|m| m.trim() == DOWNLOADED);
+    (done && path.is_file()).then_some(path)
+}
+
+/// The package `pkg` (or each of its parts) as an earlier run downloaded
+/// it into `cache_dir`, if that download finished.
+pub fn cached_package(cache_dir: &Path, pkg: &Package) -> Option<Vec<PathBuf>> {
+    package_files(pkg)
         .into_iter()
-        .map(|f| {
-            let path = cache_dir.join(f);
-            let done = fs::read_to_string(cache_dir.join(format!("{f}.ok")))
-                .is_ok_and(|m| m.trim() == DOWNLOADED);
-            (done && path.is_file()).then_some(path)
-        })
+        .map(|f| downloaded(cache_dir, f))
         .collect()
 }
 
