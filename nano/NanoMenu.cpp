@@ -36,7 +36,6 @@
 #include <drm.h>
 
 #include <binder/IPCThreadState.h>
-#include <binder/IServiceManager.h>
 #include <cutils/properties.h>
 #include <android-base/properties.h>
 #include <sys/system_properties.h>
@@ -52,16 +51,6 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include <pthread.h>
 #include <sys/resource.h>
 #include <sys/syscall.h>
-
-#include <ui/DisplayMode.h>
-#include <ui/DisplayState.h>
-#include <ui/LayerStack.h>
-#include <ui/PixelFormat.h>
-#include <ui/Rect.h>
-
-#include <gui/ISurfaceComposer.h>
-#include <gui/Surface.h>
-#include <gui/SurfaceComposerClient.h>
 
 #include <GLES2/gl2.h>
 #include <GLES2/gl2ext.h>
@@ -95,7 +84,8 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include <android/hardware/light/2.0/ILight.h>
 
 #include "NanoMenu.h"
-#include "NanoDisplayTargetSf.h"
+#include "NanoDisplayTarget.h"
+#include "NanoMonitor.h"   // nanomonitor::monitorConnected
 #include "NanoScreenCal.h"
 #include "NanoScreenChoice.h"   // the old Controller Screen setting, cleared at boot
 #include "NanoBootChime.h"
@@ -113,16 +103,17 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "platform/seams/SecondScreen.h"   // Dual Screen's second screen where the platform lights it (CU-DUAL-9)
 #include "platform/seams/PerfMode.h"   // the performance profiles (CU-MENU-A: nanoApplyPerfClock, the Quick Resume preview)
 #include "platform/seams/DeviceInfo.h"   // the board check's stop at startup (CU-W40-D16-2)
+#include "platform/seams/Window.h"   // the app's window (AL-05)
 #include "platform/seams/MenuFeed.h"   // the parked overlay's standby on the menu feed (CU-W40-D3-1)
 #include "platform/seams/SetupInstall.h"   // the wizard's early provisioning mark (parity-01)
 #include "NanoMenuSysRules.h"   // the calibrating key's follower (CU-MENU-A)
+#include "NanoFeatures.gen.h"
 #include "NanoPadTransform.h"   // padxform::kCalibratingKey, the key padd watches (C-5a)
+#include "platform/seams/Folders.h"
 
 extern int gEarlyDrmFd;
 
 namespace android {
-
-using ui::DisplayMode;
 
 // Snapshot hook (sys.gammaos.nano.shot), defined in NanoMenuRender.cpp.
 // Declared at file scope so every QR preview/splash loop can call it.
@@ -241,6 +232,7 @@ NanoMenu::NanoMenu()
         sActiveEffectIdx = kNumActiveEffects - 1; // XMB
         mCurrentEffect = kActiveEffects[sActiveEffectIdx];
     }
+    if constexpr (feature::kCompositor) mSf = sfNewState();   // empty until readyToRun connects
     // The platform's row capabilities (CU-ROWS), read once: the menus and a drawn frame use the copy.
     mRowCaps = platformRowCaps();
     // Load Quick Resume toggle from persistent property
@@ -251,91 +243,6 @@ NanoMenu::NanoMenu()
     // A boot card on a device it was not made for (Linux's enforced board check, CU-W40-D16-2):
     // nothing starts, Nano says so and powers off (boardStopTick). "" on Android and the host.
     mBoardStopModel = nanoseam::deviceinfo::boardStopModel();
-}
-
-void NanoMenu::initSurfaceFlingerPath() {
-    if (!mDrmBootPath) return;
-
-    {
-        sp<IServiceManager> sm = defaultServiceManager();
-        const String16 name("SurfaceFlinger");
-        while (sm->checkService(name) == nullptr) {
-            usleep(10000);
-        }
-    }
-
-    mSession = new SurfaceComposerClient();
-    mSession->linkToComposerDeath(this);
-
-    const std::vector<PhysicalDisplayId> ids = SurfaceComposerClient::getPhysicalDisplayIds();
-    if (ids.empty()) {
-        ALOGE("initSurfaceFlingerPath: no displays");
-        return;
-    }
-
-    const nanodisplay::Choice choice = nanodisplay::sfChoose(ids);
-    const PhysicalDisplayId chosenId = ids[choice.target];
-    mTargetMonitor = choice.monitor;
-
-    mDisplayToken = SurfaceComposerClient::getPhysicalDisplayToken(chosenId);
-    if (mDisplayToken == nullptr) {
-        ALOGE("initSurfaceFlingerPath: no display token");
-        return;
-    }
-
-    ui::DisplayState chosenDisplayState;
-    ui::LayerStack chosenLayerStack = ui::DEFAULT_LAYER_STACK;
-    if (SurfaceComposerClient::getDisplayState(mDisplayToken, &chosenDisplayState) == NO_ERROR) {
-        chosenLayerStack = chosenDisplayState.layerStack;
-    }
-    mAppliedLayerStack = chosenLayerStack.id;
-
-    DisplayMode displayMode;
-    if (SurfaceComposerClient::getActiveDisplayMode(mDisplayToken, &displayMode) != NO_ERROR) {
-        ALOGE("initSurfaceFlingerPath: getActiveDisplayMode failed");
-        return;
-    }
-
-    ui::Size resolution = displayMode.resolution;
-    sp<SurfaceControl> control = session()->createSurface(
-        String8("GammaOSNano"), resolution.getWidth(), resolution.getHeight(),
-        PIXEL_FORMAT_RGBX_8888, ISurfaceComposerClient::eOpaque);
-
-    SurfaceComposerClient::Transaction t;
-    Rect forcedRes(0, 0, resolution.width, resolution.height);
-    Rect physRes(0, 0, displayMode.resolution.width, displayMode.resolution.height);
-    // A monitor's projection is WindowManager's (it is display 0).
-    if (!mTargetMonitor) t.setDisplayProjection(mDisplayToken, ui::ROTATION_0, forcedRes, physRes);
-    t.setLayer(control, 0x40000001);
-    t.setLayerStack(control, chosenLayerStack);
-    t.apply();
-
-    sp<Surface> s = control->getSurface();
-    // Overlay: extra buffer depth - see the twin call in readyToRun's SF block
-    // for the full rationale (phase-bistable dequeue pacing under the SF client
-    // composite).
-    if (mOverlayMode) s->setMaxDequeuedBufferCount(3);
-    EGLConfig config = getEglConfig(mDisplay, mOverlayMode);   // the context's (readyToRun)
-    EGLSurface sfSurface = eglCreateWindowSurface(mDisplay, config, s.get(), nullptr);
-    eglMakeCurrent(mDisplay, sfSurface, sfSurface, mContext);
-    // Overlay: don't vsync-block in eglSwapBuffers. SurfaceFlinger latches on
-    // its own vsync regardless (no tearing); the clock-based top-up sleep in
-    // threadLoop paces submission. With interval 1 a frame that took a hair
-    // over 16.7ms stalled to the NEXT vsync (33ms) - the scroll judder.
-    // overlayShow switches to interval 1 in wallpaper mode.
-    if (mOverlayMode) eglSwapInterval(mDisplay, 0);
-    eglDestroySurface(mDisplay, mSurface);
-    mSurface = sfSurface;
-    mFlingerSurfaceControl = control;
-    mFlingerSurface = s;
-
-    EGLint w, h;
-    eglQuerySurface(mDisplay, mSurface, EGL_WIDTH, &w);
-    eglQuerySurface(mDisplay, mSurface, EGL_HEIGHT, &h);
-    mWidth = w; mHeight = h;
-
-    mDrmBootPath = false;
-    ALOGD("NanoMenu: deferred SF init done, display %dx%d", mWidth, mHeight);
 }
 
 NanoMenu::~NanoMenu() {
@@ -390,7 +297,7 @@ NanoMenu::~NanoMenu() {
     // Stop the PSP live-app capture worker (detached; join-free). Signal + bounded
     // wait so it is out of its binder call before the rest of teardown / stopProcess.
     // Bounded because the listener wait is bounded; can never deadlock.
-    pspClockStopCaptureWorker(300);
+    if constexpr (feature::kCompositor) pspClockStopCaptureWorker(300);
     // Stop the GammaEQ audio preview stream if it is still playing.
     stopEqPreview();
     // Stop the setup log tailer if running.
@@ -418,16 +325,10 @@ NanoMenu::~NanoMenu() {
         eglDestroySurface(mDisplay, mSecondaryEglSurfaces[i]);
     }
     mSecondaryEglSurfaces.clear();
-    mSecondarySurfaces.clear();
-    if (!mSecondaryWallpaperControls.empty() && mSession != nullptr) {
-        SurfaceComposerClient::Transaction t;
-        for (size_t i = 0; i < mSecondaryWallpaperControls.size(); i++) {
-            t.reparent(mSecondaryWallpaperControls[i], nullptr);
-        }
-        t.apply();
-        mSecondaryWallpaperControls.clear();
+    if constexpr (feature::kCompositor) {
+        sfReleaseSecondLayers();
+        sfForgetSecondDisplays();
     }
-    mSecondaryDisplayTokens.clear();
     mSecondaryAppliedLayerStacks.clear();
     mSecondaryCreatedSize.clear();
     mSecondaryAppliedLssH.clear();
@@ -438,20 +339,6 @@ NanoMenu::~NanoMenu() {
     if (mInotifyFd >= 0) close(mInotifyFd);
 }
 
-void NanoMenu::onFirstRef() {
-    if (mSession != nullptr) {
-        status_t err = mSession->linkToComposerDeath(this);
-        SLOGE_IF(err, "linkToComposerDeath failed (%s)", strerror(-err));
-    }
-}
-
-sp<SurfaceComposerClient> NanoMenu::session() const { return mSession; }
-
-void NanoMenu::binderDied(const wp<IBinder>&) {
-    ALOGD("SurfaceFlinger died, exiting...");
-    kill(getpid(), SIGKILL);
-    requestExit();
-}
 // GammaOS Nano: true when nano must run its home through SurfaceFlinger rather than
 // grabbing DRM master directly. On Unisoc/Spreadtrum SoCs (ums*/sc9*/sharkl*) the
 // vendor HWComposer relies on IMPLICIT DRM master and never calls drmSetMaster, so it
@@ -459,7 +346,7 @@ void NanoMenu::binderDied(const wp<IBinder>&) {
 // panel then freezes on nano's last frame). nano must never take master there.
 // persist.gammaos.nano.force_sf=1 forces it on any SoC. Keyed on ro.board.platform so
 // it is available even before persist props load (main() uses the same rule).
-static bool nanoForceSfPath() {
+bool nanoForceSfPath() {
     if (property_get_bool("persist.gammaos.nano.force_sf", false)) return true;
     char platform[PROPERTY_VALUE_MAX] = {};
     property_get("ro.board.platform", platform, "");
@@ -472,6 +359,7 @@ static bool nanoForceSfPath() {
 // The home's size from the lit display: the turn the home draws with is the install rotation and the
 // Screen Orientation row's turn where the platform applies it (ORIENT W40-D4b; a portrait home lays
 // out portrait). readyToRun, and a re-splash at another mode (monitorOutputTick).
+#if NANO_HAS_SCANOUT
 void NanoMenu::drmTakeSize() {
     const DrmDisplay& prim = sDrmDisplays[sDrmPrimaryIdx];
     const int contentTurn = drmContentTurnDeg();
@@ -483,12 +371,15 @@ void NanoMenu::drmTakeSize() {
         mHeight = (int)prim.h;
     }
 }
+#endif
 
 // The platform's held monitor mode (the MonitorModes seam; Linux, where Nano holds it): its timers,
 // and the output splashed again at another mode, whose size the home takes as followDisplay0 takes a
 // monitor's on Android (resizeFlingerSurface: the new size, a frame drawn at it).
 void NanoMenu::monitorOutputTick() {
-    if (!nanoseam::monitormodes::renderTick()) return;
+    bool again = false;
+    if constexpr (feature::kExternalDisplay) again = nanoseam::monitormodes::renderTick();
+    if (!again) return;
     if (!mDrmBootPath || !sDrmActive || sDrmDisplays.empty() || sDrmPrimaryIdx < 0 ||
         sDrmPrimaryIdx >= (int)sDrmDisplays.size()) return;
     const int prevW = mWidth, prevH = mHeight;
@@ -599,8 +490,9 @@ status_t NanoMenu::readyToRunSetup() {
         // the launch_app/launch_intent props: it runs at every boot and setting
         // launch_intent would make RootWindowContainer auto-launch an app on boot
         // (the user only wants quick-resume to launch, and only when they set it).
-        sDrasticQrFastPath = drasticNanoAvailable() && (smokeActive || drasticQrPrimed) && !mOverlayMode;
-        if (sDrasticQrFastPath) {
+        if constexpr (feature::kDsPlayer)
+            sDrasticQrFastPath = drasticNanoAvailable() && (smokeActive || drasticQrPrimed) && !mOverlayMode;
+        if (drasticQrFastPath()) {
             ALOGW("NanoMenu: drastic QR fast-path ACTIVE "
                   "(smoke=%d qr_primed=%d), skipping heavy init",
                   smokeActive ? 1 : 0, drasticQrPrimed ? 1 : 0);
@@ -620,22 +512,23 @@ status_t NanoMenu::readyToRunSetup() {
     // second or two, not once those reads are done (test 48: 2 min 16 s without them). It needs nothing
     // they set up (properties, sysfs, /proc and atomics). The render loop's call stays for a start that
     // skips this one; the DS Quick Resume path reaches neither (it exits at its hand-off).
-    if (!sDrasticQrFastPath) typecStart();
+    if (!drasticQrFastPath()) typecStart();
 
     // Font/icon/systems file reads and the ES-DE theme parse run on workers from here, overlapping
     // the DRM splash and EGL bring-up below; initFonts / initIconTextures / ensureEsdeTheme take
     // their results.
     startupPreloadStart();
-    if (!mOverlayMode && !sDrasticQrFastPath) esdePrebuildStart();
+    if (!mOverlayMode && !drasticQrFastPath()) esdePrebuildStart();
 
     // The panel, through the platform's Display (NanoPlatform.h): DRM master and the splash,
     // unless this process presents through SurfaceFlinger.
-    earlyDrmFd = nanoplat::get().display->startScanout(earlyDrmFd, mOverlayMode, nanoForceSfPath);
+    if constexpr (feature::kScanout)
+        earlyDrmFd = nanoplat::get().display->startScanout(earlyDrmFd, mOverlayMode, nanoForceSfPath);
     tlog("drmEarlySplash done");
 
     // Diagnostic: write DRM splash result to file (logcat overflows)
-    {
-        int logfd = open("/data/local/tmp/drm_grab.log", O_WRONLY|O_APPEND|O_CREAT, 0644);
+    if constexpr (feature::kScanout) {
+        int logfd = open(NANO_SCRATCH("drm_grab.log"), O_WRONLY|O_APPEND|O_CREAT, 0644);
         if (logfd >= 0) {
             char buf[256];
             int n = snprintf(buf, sizeof(buf),
@@ -718,7 +611,6 @@ status_t NanoMenu::readyToRunSetup() {
                 return NO_INIT;
 
             mDisplay = display; mContext = context; mSurface = surface;
-            mFlingerSurfaceControl = nullptr; mFlingerSurface = nullptr;
 
             ALOGD("NanoMenu: DRM boot path %dx%d (headless EGL, no SF)", mWidth, mHeight);
             tlog("headless EGL init");
@@ -847,7 +739,7 @@ status_t NanoMenu::readyToRunSetup() {
     initShaders();
     tlog("shaders compiled");
     buildMenu();
-    if (!sDrasticQrFastPath) {
+    if (!drasticQrFastPath()) {
         initXmbSystems();
         loadXmbRecent();
         loadCollections();
@@ -898,10 +790,10 @@ status_t NanoMenu::readyToRunSetup() {
         nanoseam::apps::refreshImageApps();  // owner54-7: the image's YabaSanshiro 2 build (it checks too)
     }
     openInputDevices();
-    if (!sDrasticQrFastPath) {
+    if (!drasticQrFastPath()) {
         initEffects();
     }
-    if (sDrasticQrFastPath) {
+    if (drasticQrFastPath()) {
         tlog("drastic fast-path skipped XMB+effects");
     }
 
@@ -1060,7 +952,7 @@ status_t NanoMenu::readyToRunSetup() {
     // pbuffer above current, into the layer's target. The firmware's layer needs the composer made
     // below: its create() refuses a Spec without one and leaves nothing behind, so Android goes on to
     // the SurfaceFlinger path unchanged.
-    if (mOverlayMode && !sDrmActive && !mDrmBootPath && mFlingerSurface == nullptr && mSession == nullptr) {
+    if (mOverlayMode && !sDrmActive && !mDrmBootPath) {
         nanoseam::overlaylayer::Spec spec;
         spec.width = mWidth;
         spec.height = mHeight;
@@ -1082,154 +974,18 @@ status_t NanoMenu::readyToRunSetup() {
         }
     }
 
-    // Deferred SF surface creation: on the non-DRM path, all GL init
+    // Deferred surface creation: on the non-DRM path, all GL init
     // was done on a headless pbuffer while SF was starting up. Now
-    // create the real SF surface and switch EGL to it.
-    if (!sDrmActive && !mDrmBootPath && mFlingerSurface == nullptr) {
-        tlog("waiting for SF");
-        // Overlay mode can start before SurfaceFlinger is up (e.g. the resident
-        // service launches at boot_completed while the home nano still owns the
-        // DRM-direct display and SF has not been needed yet). Wait for SF rather
-        // than failing, so the overlay is ready by the time an app launches and
-        // SF takes over the display.
-        if (mOverlayMode || nanoForceSfPath()) {
-            sp<IServiceManager> sm = defaultServiceManager();
-            const String16 sfName("SurfaceFlinger");
-            int waited = 0;
-            while (sm->checkService(sfName) == nullptr) {
-                usleep(100000);
-                waited += 100;
-                if ((waited % 5000) == 0)
-                    ALOGI("overlay: waiting for SurfaceFlinger (%dms)", waited);
-            }
-        }
-        mSession = new SurfaceComposerClient();
-        mSession->linkToComposerDeath(this);
-        tlog("SurfaceComposerClient ready");
-
-        std::vector<PhysicalDisplayId> ids = SurfaceComposerClient::getPhysicalDisplayIds();
-        if (ids.empty() && (mOverlayMode || nanoForceSfPath())) {
-            // Displays not enumerated yet; poll until SF reports them.
-            int waited = 0;
-            while (ids.empty() && waited < 30000) {
-                usleep(100000);
-                waited += 100;
-                ids = SurfaceComposerClient::getPhysicalDisplayIds();
-            }
-        }
-        if (ids.empty()) { ALOGE("No displays found"); return NAME_NOT_FOUND; }
-
-        // One screen at a time: the display showing layer stack 0 (NanoDisplayTarget.h).
-        const nanodisplay::Choice choice = nanodisplay::sfChoose(ids);
-        const PhysicalDisplayId chosenId = ids[choice.target];
-        mTargetMonitor = choice.monitor;
-        // The second screen: the panel beside a monitor, or the monitor beside the built-in screen while
-        // that is the main screen (nanodisplay::secondScreen).
-        const nanodisplay::SecondScreen sec = nanodisplay::secondScreen(choice, mainScreenNow() == "panel");
-        setDualPanel(sec.index >= 0, sec.index >= 0 ? ids[sec.index].value : 0);
-
-        mDisplayToken = SurfaceComposerClient::getPhysicalDisplayToken(chosenId);
-        if (mDisplayToken == nullptr) return NAME_NOT_FOUND;
-
-        ui::DisplayState chosenDisplayState;
-        ui::LayerStack chosenLayerStack = ui::DEFAULT_LAYER_STACK;
-        if (SurfaceComposerClient::getDisplayState(mDisplayToken, &chosenDisplayState) == NO_ERROR) {
-            chosenLayerStack = chosenDisplayState.layerStack;
-        }
-        mAppliedLayerStack = chosenLayerStack.id;
-
-        DisplayMode displayMode;
-        if (SurfaceComposerClient::getActiveDisplayMode(mDisplayToken, &displayMode) != NO_ERROR)
-            return NO_INIT;
-
-        ui::Size resolution = displayMode.resolution;
-        sp<SurfaceControl> control;
-        sp<Surface> s;
-        if (mOverlayMode) {
-            // The overlay's layer comes from the overlay layer seam (platform/seams/OverlayLayer.h;
-            // Android: platform/firmware/OverlayLayerSf.cpp, NanoMenu's own transaction moved there
-            // verbatim, CU-OVERLAY-SEAM): a TRANSLUCENT layer (RGBA, no eOpaque) so the running app
-            // shows through the transparent regions of the XMB, at a very high Z on the chosen
-            // display's layer stack, created HIDDEN (resident, shown on a summon), with the 60 fps vote
-            // and one extra dequeueable buffer. It never retargets the display projection (the running
-            // app owns it). This is the SurfaceFlinger path: the layer must give a window to draw on.
-            nanoseam::overlaylayer::Spec spec;
-            spec.width = resolution.getWidth();
-            spec.height = resolution.getHeight();
-            spec.layerStack = chosenLayerStack.id;
-            spec.voteFrameRate = property_get_bool("persist.gammaos.nano.perf.framerate", true);
-            spec.composer = mSession.get();
-            spec.eglDisplay = mDisplay;
-            spec.eglContext = mContext;
-            nanoseam::overlaylayer::Created made;
-            if (!nanoseam::overlaylayer::create(spec, &made) || made.window == nullptr) {
-                ALOGE("overlay: no overlay layer");
-                return NO_INIT;
-            }
-            control = static_cast<SurfaceControl*>(made.native);
-            s = static_cast<Surface*>(made.window);
+    // create the real surface and switch EGL to it.
+    if (!sDrmActive && !mDrmBootPath) {
+        if constexpr (feature::kCompositor) {
+            return sfMakeWindow();   // a layer of SurfaceFlinger's (platform/firmware/SfWindow.cpp)
+        } else if constexpr (feature::kAppWindow) {
+            return windowMake();     // the window the system gave the app (the Window seam)
         } else {
-            // Home mode: the opaque RGBX fast path.
-            control = session()->createSurface(
-                String8("GammaOSNano"),
-                resolution.getWidth(), resolution.getHeight(),
-                PIXEL_FORMAT_RGBX_8888,
-                ISurfaceComposerClient::eOpaque);
-
-            SurfaceComposerClient::Transaction t;
-            Rect forcedRes(0, 0, resolution.width, resolution.height);
-            Rect physRes(0, 0, displayMode.resolution.width, displayMode.resolution.height);
-            // Only the home instance forces the projection/size.
-            if (!mTargetMonitor) {   // a monitor's is WindowManager's (display 0)
-                t.setDisplayProjection(mDisplayToken, ui::ROTATION_0, forcedRes, physRes);
-            }
-            t.setLayer(control, 0x40000001);
-            t.setLayerStack(control, chosenLayerStack);
-            // Explicitly show the layer. createSurface usually creates a
-            // visible SurfaceControl on Android 14, but the 2026-05-13 boot
-            // path change (StartPropertySetThread no longer fires bootanim
-            // on the nano route) leaves the primary display with no boot-time
-            // layer chain. On the Brick (Allwinner A133 + sunxi HWC) the
-            // SurfaceFlinger composition output then shows pure black for the
-            // QR libretro loop even though NanoMenu is calling
-            // eglSwapBuffers, because the layer's visibility flag never got
-            // flipped on by anything else. Mirrors what
-            // setupSecondaryEglSurfaces() already does for the wallpaper
-            // SurfaceControl.
-            // The home instance shows immediately.
-            t.show(control);
-            char dsActive[PROPERTY_VALUE_MAX] = {};
-            property_get("sys.gammaos.dualstack.active", dsActive, "0");
-            if (!strcmp(dsActive, "1")) {
-                property_set("sys.gammaos.dualstack.active", "0");
-                property_set("sys.gammaos.nano.clear_forced_size", "1");
-            }
-            t.apply();
-
-            s = control->getSurface();
+            ALOGE("No displays found");   // no card, and nothing else here to draw on
+            return NAME_NOT_FOUND;
         }
-        EGLConfig config = getEglConfig(mDisplay, mOverlayMode);
-        EGLSurface sfSurface = eglCreateWindowSurface(mDisplay, config, s.get(), nullptr);
-        eglMakeCurrent(mDisplay, sfSurface, sfSurface, mContext);
-        // Overlay: swap interval 0 + the threadLoop top-up sleep paces frames;
-        // a vsync-blocking swap turned any frame a hair over 16.7ms into a
-        // 33ms one (see the pacing comment in threadLoop). overlayShow switches
-        // to interval 1 in wallpaper mode (overlayApplyPresentMode).
-        if (mOverlayMode) eglSwapInterval(mDisplay, 0);
-        eglDestroySurface(mDisplay, mSurface);
-        mSurface = sfSurface;
-        mFlingerSurfaceControl = control;
-        mFlingerSurface = s;
-
-        EGLint w, h;
-        eglQuerySurface(mDisplay, mSurface, EGL_WIDTH, &w);
-        eglQuerySurface(mDisplay, mSurface, EGL_HEIGHT, &h);
-        mWidth = w; mHeight = h;
-
-        drmSetupZeroCopy(mDisplay);
-
-        ALOGD("NanoMenu: SF surface ready %dx%d (pre-init complete)", mWidth, mHeight);
-        tlog("SF surface switch done");
     }
 
     return NO_ERROR;
@@ -1446,7 +1202,7 @@ bool NanoMenu::threadLoop() {
     // while audio is streaming, pins the CPU so software A2DP encoding never
     // starves (stability over battery, gated by persist.gammaos.nano.btstable).
     // Idempotent + self-electing across the two nano processes; see NanoBtStable.
-    nanoStartBtStability();
+    if constexpr (feature::kBluetoothStability) nanoStartBtStability();
 
     // GammaOS: Render thread is NOT pinned to a specific CPU.
     //
@@ -1654,7 +1410,7 @@ bool NanoMenu::threadLoop() {
             "persist.gammaos.nano.ps3xmb.controlcenter", false);
     ALOGI("NanoMenu: persist read quick_resume=%d xmb_mode=%d ps3xmb=%d nds=%d",
           mQuickResumeEnabled ? 1 : 0, mXmbMode ? 1 : 0, mPs3Xmb ? 1 : 0, mNdsTheme ? 1 : 0);
-    bootScreenArm(sDrasticQrFastPath);   // a cold boot: the boot screen until the home can draw
+    bootScreenArm(drasticQrFastPath());   // a cold boot: the boot screen until the home can draw
     // Re-read wallpaper effect (constructor ran before persist props loaded)
     {
         char wallpaper[PROPERTY_VALUE_MAX] = {};
@@ -1745,7 +1501,7 @@ bool NanoMenu::threadLoop() {
     // would add another pass of boot-timing overhead. Combined with
     // skipping particle/fx/XMB shader compiles in readyToRun, this
     // brings the drastic first frame ~800ms closer to boot.
-    if (sDrasticQrFastPath) {
+    if constexpr (feature::kDsPlayer) if (sDrasticQrFastPath) {
         // The in-process DRM-direct DrasticRunner preview only scans out on a true
         // DRM panel; on a SurfaceFlinger-owned panel it renders solid red. nano
         // cannot predict a device's mode when backend=="auto" (the binary resolves
@@ -1768,7 +1524,7 @@ bool NanoMenu::threadLoop() {
         // preview through SurfaceFlinger. This does not depend on the (persist, factory-
         // reset-clearable) backend/gate props being set. No effect on DRM-direct SoCs.
         // With a monitor in use too: drastic-nano never takes DRM then (it would stop the monitor).
-        if (nanoForceSfPath() || mTargetMonitor || nanodisplay::monitorListed()) dnBackend = "sf";
+        if (nanoForceSfPath() || mTargetMonitor || monitorListed()) dnBackend = "sf";
         bool splashHandoff = nanoForceSfPath() || (dnGate && (dnBackend == "sf" || dnBackend == "auto"));
         void maybeNanoScreenshot();   // defined in NanoMenuRender.cpp
         if (splashHandoff) {
@@ -3060,9 +2816,9 @@ if (sRingPrimedCount >= 2) {
                         // main menu instead of the primed game.
                         {
                             const char* src =
-                                    "/data/system/nano_drastic_qr_intent.txt";
+                                    NANO_STATE("nano_drastic_qr_intent.txt");
                             const char* dst =
-                                    "/data/system/nano_launch_intent.txt";
+                                    NANO_STATE("nano_launch_intent.txt");
                             int sfd = open(src, O_RDONLY);
                             if (sfd >= 0) {
                                 char buf[4096];
@@ -3317,7 +3073,7 @@ if (sRingPrimedCount >= 2) {
             if (qrCore == "drastic") {
                 ALOGW("Quick Resume: qr_core=drastic reached libretro "
                       "branch unexpectedly (sDrasticQrFastPath=%d) -- "
-                      "skipping libretro launch", sDrasticQrFastPath ? 1 : 0);
+                      "skipping libretro launch", drasticQrFastPath() ? 1 : 0);
                 // A prime left by drastic-nano, which this image doesn't have: nothing resumes it.
                 if (!drasticNanoAvailable()) {
                     property_set("persist.gammaos.nano.qr_prepared", "0");
@@ -3382,7 +3138,7 @@ if (sRingPrimedCount >= 2) {
                     // Try native libretro launch from DE cache first.
                     // This runs the game directly in NanoMenu's EGL context,
                     // bypassing the Android framework entirely (~T+3.5s).
-                    std::string cacheDir = "/data/system/nano_cache";
+                    std::string cacheDir = NANO_CACHE("nano_cache");
                     std::string cachedCore = cacheDir + "/cores/";
                     std::string cachedRom = cacheDir + "/rom/";
                     std::string romFile, coreFile;
@@ -3501,7 +3257,7 @@ if (sRingPrimedCount >= 2) {
                     bool backWasDown = false;
                     int64_t backPressStartMs = 0;
                     const int64_t kBackHoldMs = 3000;
-                    if (!romFile.empty() && !coreFile.empty()) {
+                    if constexpr (feature::kLibretroPreview) if (!romFile.empty() && !coreFile.empty()) {
                         // Find save state and SRAM — check states/saves subdirs
                         // first, then fall back to rom/ dir (depends on RA config)
                         std::string romBase = romFile;
@@ -4127,6 +3883,9 @@ if (sRingPrimedCount >= 2) {
         mRenderHeartbeat.fetch_add(1, std::memory_order_relaxed);
         if (mHb) nanorescue::progress(mHb);   // nano-rescue: the loop runs (NanoRescueShm.h)
         displaySettleTick();   // nano-rescue: a display change under way is no stall
+#if NANO_HAS_APP_WINDOW
+        windowTick();          // the app's window may go, come back or change size
+#endif
         if (!mWatchdogStarted) { mWatchdogStarted = true; startRenderWatchdog(); }
         usbModeTick();   // USB Settings: keep the chosen mode up while a computer is connected
         typecStart();    // a monitor that offered power: the Cube offers it instead, so its picture comes up
@@ -4485,7 +4244,8 @@ if (sRingPrimedCount >= 2) {
                     if (ccIdleMs > 0 && !mCcSleeping && mCcSleepDir >= 0 && (ccNowMs - mCcLastTouchMs) >= ccIdleMs) {
                         ccBeginSleep();
                     }
-                    followDisplay0();   // a monitor plugged in during the Control Center: its panels go off
+                    if constexpr (feature::kCompositor)
+                        followDisplay0();   // a monitor plugged in during the Control Center: its panels go off
                     renderControlCenterFrame();
                     // Focus ring over the TOP app: here the CC pins the controller to the top, so a focus
                     // change fires a top-panel ring. The CC just rendered the bottom; present the ring on
@@ -4623,13 +4383,14 @@ if (sRingPrimedCount >= 2) {
                     if (nowMs >= sParkDisplayAtMs) {   // ~1 s
                         sParkDisplayAtMs = nowMs + 1000;
                         std::vector<uint64_t> ids;
-                        for (const PhysicalDisplayId& id : SurfaceComposerClient::getPhysicalDisplayIds())
-                            ids.push_back(id.value);
+                        if constexpr (feature::kCompositor) ids = sfDisplayIds();
                         const std::string mode =
                                 android::base::GetProperty("persist.gammaos.display.mode", "docked");
                         mParkIds = std::move(ids);
                         mParkMode = mode;
-                        if (mDualPanel || mParkMode == "dual") followDisplay0();
+                        if constexpr (feature::kCompositor) {
+                            if (mDualPanel || mParkMode == "dual") followDisplay0();
+                        }
                     }
                 }
                 panelAppTick();   // dual screen: the panel's app exiting while a game runs
@@ -4639,8 +4400,10 @@ if (sRingPrimedCount >= 2) {
             // current logical size so a forced portrait orientation reflows the XMB
             // to a real portrait layout (not a rotated/truncated landscape one). On the display
             // showing layer stack 0 first: a monitor plugged in while parked took it.
-            followDisplay0();
-            overlayUpdateSurfaceSize();
+            if constexpr (feature::kCompositor) {
+                followDisplay0();
+                overlayUpdateSurfaceSize();
+            }
         }
 
         // GammaOS: prop-driven DS ROM launch for automation (perf loop / adb).
@@ -4675,7 +4438,7 @@ if (sRingPrimedCount >= 2) {
         // NanoMenu into the QR fast path with DRM-direct rendering.
         // DrasticRunner dlopen is one-shot per process lifetime, so
         // we must restart rather than re-init in the same process.
-        if (mDrasticNanoPending) {
+        if constexpr (feature::kDsPlayer) if (mDrasticNanoPending) {
             // GammaOS: hand off to the drastic-nano binary instead of
             // re-entering the in-process DrasticRunner preview path.
             // drastic-nano loads libdrastic from the installed APK's
@@ -4708,7 +4471,7 @@ if (sRingPrimedCount >= 2) {
             // (the DRM backend drives the panel).
             if (android::base::GetProperty(
                         "persist.gammaos.drastic_nano.backend", "auto") == "sf" || mTargetMonitor ||
-                nanodisplay::monitorListed()) {
+                monitorListed()) {
                 ALOGW("drastic nano: SF mode -- launching DrasticSf via launch_app");
                 // Launch the DrasticSf host activity through the SAME path a
                 // normal app (e.g. the store) uses: set launch_app and let the
@@ -5424,7 +5187,7 @@ if (sRingPrimedCount >= 2) {
             if (ndsSettled) {
                 property_get("sys.gammaos.nano.shot", shot, "");
                 // Only the secondary pass clears shot2: with no second panel it would force every frame.
-                if (sAhbTargetSecondary.glFbo != 0 || !mSecondaryEglSurfaces.empty())
+                if (drmSecondRing() || !mSecondaryEglSurfaces.empty())
                     property_get("sys.gammaos.nano.shot2", shot2, "");
             }
             const bool forced = resumed || geomSig != mDrawnGeomSig || shot[0] || shot2[0];
@@ -5498,7 +5261,7 @@ if (sRingPrimedCount >= 2) {
         // GammaRGB Follow-Screen: in DRM mode nano owns the panel, so SF's
         // sampler is blind; sample our own just-presented frame and drive the
         // LED colour prop (no-op unless rgb.effect=follow). Cheap, fps-paced.
-        nanoRgbFollowSample();
+        if constexpr (feature::kLedFollow) nanoRgbFollowSample();
 
         // ADPF: tell the power HAL how long this frame's work took, so it can
         // scale to hold the 60fps target.
@@ -5575,7 +5338,7 @@ if (sRingPrimedCount >= 2) {
                 char dt[PROPERTY_VALUE_MAX] = {};
                 if (property_get("sys.gammaos.nano.direct_test", dt, "") > 0 && dt[0]) {
                     property_set("sys.gammaos.nano.direct_test", "");
-                    nanoDirectPlayOneShot(dt, 0.5f);
+                    if constexpr (feature::kEarlySound) nanoDirectPlayOneShot(dt, 0.5f);
                 }
             }
             // GammaOS Nano orientation: publish the foreground-aware orientation
@@ -5599,7 +5362,7 @@ if (sRingPrimedCount >= 2) {
             // When storage comes up, auto-load the active submenu's content
             // so the user sees the entries as soon as they are available.
             if (!mStorageReady) {
-                if (access("/data/media/0", R_OK) == 0) {
+                if (access(NANO_INTERNAL_RAW, R_OK) == 0) {
                     mStorageReady = true;
                     mDisplayDirty = true;
                     if (mMenuState == MENU_RECENT) loadRecentPlaylist();
@@ -5837,7 +5600,7 @@ if (sRingPrimedCount >= 2) {
             // GammaOS: Late-display re-probe. Any DRM CRTC that wasn't ready at
             // splash time gets a second chance here. Bounded to a 5-second boot
             // window by drmRescanDisplays itself. No-op post-boot (sDrmFd = -1).
-            drmRescanDisplays();
+            if constexpr (feature::kScanout) drmRescanDisplays();
             // DRM-direct home: a kernel suspend/resume (deep-sleep tile, the sleep
             // script, the power key) brings the CRTCs back with no planes attached;
             // re-commit the modeset so the panels relight instead of staying blank.
@@ -5849,7 +5612,7 @@ if (sRingPrimedCount >= 2) {
                 mDisplayDirty = true;
                 mSettledMs = 0;
             }
-            followDisplay0();
+            if constexpr (feature::kCompositor) followDisplay0();
             // GammaOS: Defensive recovery for the secondary (wallpaper-only)
             // displays. After exiting a DualStack app, DualStackController
             // tears down its forced tall size via clearForcedDisplaySize,
@@ -5866,61 +5629,9 @@ if (sRingPrimedCount >= 2) {
             // Not while a monitor is plugged in: its panels are switched off, even before the swap
             // (they stay on while it mirrors display 0).
             const bool monitorPlugged = mTargetMonitor ||
-                    (nanodisplay::monitorConnected() &&
+                    (nanomonitor::monitorConnected() &&
                      android::base::GetProperty("persist.gammaos.display.mode", "docked") != "mirror");
-            for (size_t i = 0; !monitorPlugged && i < mSecondaryDisplayTokens.size(); i++) {
-                const sp<IBinder>& token = mSecondaryDisplayTokens[i];
-                if (token == nullptr) continue;
-                ui::DisplayState state;
-                if (SurfaceComposerClient::getDisplayState(token, &state) != NO_ERROR) {
-                    continue;
-                }
-                // GammaOS: Re-assert PowerMode::ON on the secondary display.
-                // Cheap idempotent call; cheap insurance against SF putting
-                // the display to sleep mid-session (observed when returning
-                // from RetroArch, dreamManager, or any policy that touches
-                // non-default display power state). Without this, the
-                // secondary display renders into a black HWC output even
-                // though our EGL surface is swapping correctly.
-                SurfaceComposerClient::setDisplayPowerMode(token, 2);
-                // GammaOS: When returning to nano from an SF/HWC-based app
-                // (e.g. RetroArch), DualStackController's teardown may
-                // re-assign the secondary display's layer stack after our
-                // setupSecondaryEglSurfaces() already read and applied the
-                // stack on our SurfaceControl. The secondary display then
-                // scans out a stack that has no layer, and the bottom
-                // screen goes blank. Detect the drift and re-route our
-                // wallpaper SurfaceControl to whatever stack the secondary
-                // display is currently on. Same shape as the primary's
-                // self-healing layer-stack reapply a few dozen lines up.
-                if (i < mSecondaryAppliedLayerStacks.size()
-                        && i < mSecondaryWallpaperControls.size()
-                        && mSecondaryWallpaperControls[i] != nullptr
-                        && state.layerStack.id != mSecondaryAppliedLayerStacks[i]) {
-                    SurfaceComposerClient::Transaction lt;
-                    lt.setLayerStack(mSecondaryWallpaperControls[i],
-                                     state.layerStack);
-                    lt.apply();
-                    ALOGI("NanoMenu: secondary %zu layerStack %u → %u, reapplied",
-                          i, mSecondaryAppliedLayerStacks[i],
-                          state.layerStack.id);
-                    mSecondaryAppliedLayerStacks[i] = state.layerStack.id;
-                }
-                if (state.orientation == ui::ROTATION_0) continue;
-                DisplayMode mode;
-                if (SurfaceComposerClient::getActiveDisplayMode(token, &mode) != NO_ERROR) {
-                    continue;
-                }
-                ui::Size res = mode.resolution;
-                Rect bounds(0, 0, res.width, res.height);
-                SurfaceComposerClient::Transaction t;
-                t.setDisplayProjection(token, ui::ROTATION_0, bounds, bounds);
-                t.apply();
-                ALOGI("NanoMenu: secondary display %zu rotated to %d, "
-                      "reset to ROTATION_0 (%dx%d)",
-                      i, static_cast<int>(state.orientation),
-                      res.width, res.height);
-            }
+            if constexpr (feature::kCompositor) sfFollowSecondDisplays(monitorPlugged);
             // Background ROM scanning — all I/O runs on a separate thread.
             // The render thread only does a quick lock-free check + swap.
             if (mStorageReady) {
@@ -6063,8 +5774,8 @@ if (sRingPrimedCount >= 2) {
                 if (!pendingCacheWrites.empty()) {
                     std::thread([writes = std::move(pendingCacheWrites)]() {
                         for (const auto& wr : writes) {
-                            mkdir("/data/system/nano_xmb_cache", 0755);
-                            std::string cp = "/data/system/nano_xmb_cache/" + wr.first + ".list";
+                            mkdir(NANO_CACHE("nano_xmb_cache"), 0755);
+                            std::string cp = NANO_CACHE("nano_xmb_cache/") + wr.first + ".list";
                             int cfd = open(cp.c_str(), O_WRONLY|O_CREAT|O_TRUNC, 0644);
                             if (cfd < 0) continue;
                             for (const auto& r : wr.second) {
@@ -6391,15 +6102,7 @@ if (sRingPrimedCount >= 2) {
     }
     nanoseam::secondscreen::release();   // Linux: the second screen it lit (CU-DUAL-9)
     mSecondaryEglSurfaces.clear();
-    mSecondarySurfaces.clear();
-    if (!mSecondaryWallpaperControls.empty()) {
-        SurfaceComposerClient::Transaction t;
-        for (size_t i = 0; i < mSecondaryWallpaperControls.size(); i++) {
-            t.reparent(mSecondaryWallpaperControls[i], nullptr);
-        }
-        t.apply();
-        mSecondaryWallpaperControls.clear();
-    }
+    if constexpr (feature::kCompositor) sfReleaseSecondLayers();
     mSecondaryCreatedSize.clear();
     mSecondaryAppliedLssH.clear();
 
@@ -6408,8 +6111,10 @@ if (sRingPrimedCount >= 2) {
     // safe on this (render) thread because the worker never touches GL - it only writes
     // the CPU staging vector - and pspClockAppCaptureTick (the only GL uploader) runs on
     // this same thread, which is here in teardown, not mid-upload. No-op if never used.
-    pspClockStopCaptureWorker(0);   // signal only; the bounded drain is before stopProcess
-    pspClockMirrorStop();           // tear down the virtual-display mirror + un-flag the overlay
+    if constexpr (feature::kCompositor) {
+        pspClockStopCaptureWorker(0);   // signal only; the bounded drain is before stopProcess
+        pspClockMirrorStop();           // tear down the virtual-display mirror + un-flag the overlay
+    }
     if (mPspClockAppTex) { glDeleteTextures(1, &mPspClockAppTex); mPspClockAppTex = 0; }
     mPspClockAppTexW = mPspClockAppTexH = 0;
     mPspClockAppTexValid = false;
@@ -6419,9 +6124,9 @@ if (sRingPrimedCount >= 2) {
 
     eglMakeCurrent(mDisplay, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
     eglDestroyContext(mDisplay, mContext);
-    eglDestroySurface(mDisplay, mSurface);
-    mFlingerSurface.clear();
-    mFlingerSurfaceControl.clear();
+    if constexpr (feature::kAppWindow) nanoseam::window::close();
+    else eglDestroySurface(mDisplay, mSurface);
+    if constexpr (feature::kCompositor) sfReleaseWindow();
     // The overlay layer seam's references to the overlay's layer go last, so the layer goes here, as
     // before (CU-OVERLAY-SEAM); nothing when this process made none.
     nanoseam::overlaylayer::destroy();
@@ -6431,7 +6136,7 @@ if (sRingPrimedCount >= 2) {
     // we tear down the binder threadpool below (a live captureDisplay racing
     // stopProcess() is the residual hazard). Bounded wait (listener wait is bounded);
     // worst case covers one callback+fence timeout. No-op if the worker never ran.
-    pspClockStopCaptureWorker(1300);
+    if constexpr (feature::kCompositor) pspClockStopCaptureWorker(1300);
     // Cancel and join the ES-DE theme parse workers before the process starts exiting (a parse
     // stops at its next file), so none is still running while static data is torn down.
     mEsdeBuilder.reset();
@@ -6541,11 +6246,13 @@ bool NanoMenu::frameTicksPending() {
         || sdAutoDeleting()) return true;
     if ((mVidThumbState != VT_IDLE || mVidThumbQIdx < mVidThumbQueue.size()) && !videoThumbContended()) return true;
     { std::lock_guard<std::mutex> lk(mFbLock); if (!mFbPending.empty()) return true; }
-    if (stScreenOpen()) return true;
+    if constexpr (feature::kSyncthing)
+        if (stScreenOpen()) return true;
     if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == EXT_DISPLAY) return true;   // externalDisplayTick
     if (mMonModeCall != MMC_NONE || mMonTrialOpen || mMonModeRevertDue) return true;     // monitorModeTick
     if (mMainCall != MSC_NONE || mMainTrialOpen || mMainRevertDue) return true;          // mainScreenTick
-    if (nanoseam::monitormodes::busy()) return true;                                     // monitorOutputTick
+    if constexpr (feature::kExternalDisplay)
+        if (nanoseam::monitormodes::busy()) return true;                                 // monitorOutputTick
     for (const auto& l : mPs3Stack)
         if (l.screenKind == NS_LIST || l.screenKind == NS_EDITOR || l.screenKind == APP_INFO
             || l.screenKind == APP_STORAGE || l.screenKind == APP_PERMS) return true;

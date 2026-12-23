@@ -21,6 +21,7 @@
 
 #include "NanoBiosCatalog.h"
 #include "NanoBiosUtil.h"
+#include "platform/seams/Folders.h"
 
 #include <atomic>
 #include <functional>
@@ -32,8 +33,8 @@
 namespace android {
 namespace nanobios {
 
-inline constexpr const char* kManifestPath = "/data/system/nano_bios/installed.json";
-inline constexpr const char* kReinstallMarker = "/data/system/nano_bios/reinstall_pending";   // a reinstall an exit cut short
+inline const char* const kManifestPath = NANO_STATE("nano_bios/installed.json");
+inline const char* const kReinstallMarker = NANO_STATE("nano_bios/reinstall_pending");   // a reinstall an exit cut short
 // Android's paths above; a platform's own are under Layout::manifestDir (the names below).
 inline constexpr const char* kManifestName = "installed.json";
 inline constexpr const char* kReinstallMarkerName = "reinstall_pending";
@@ -62,7 +63,7 @@ struct InstallShared {
 // biosLayout fills it). The defaults are Android's, so a worker given none, and every firmware run,
 // behaves as before.
 struct Layout {
-    std::string manifestDir = "/data/system/nano_bios";       // installed.json, reinstall_pending
+    std::string manifestDir = NANO_STATE("nano_bios");       // installed.json, reinstall_pending
     std::string packagesList = "/data/system/packages.list";  // "": installed decides
     // Whether an emulator (by its Android package, slotPackage) is on this device, when packagesList
     // is "" (Linux: its definition is there and installed). Unset there: none is. Never asked for a

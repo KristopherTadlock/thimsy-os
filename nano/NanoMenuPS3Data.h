@@ -27,6 +27,7 @@
 #ifndef GAMMAOS_NANO_PS3_DATA_H
 #define GAMMAOS_NANO_PS3_DATA_H
 
+#include "NanoFeatures.gen.h"
 #include "NanoMenu.h"
 #include "platform/seams/EmulatorPaths.h"   // the DraStic rows' descriptions (CU-EMU-DEFS, S-1/drastic)
 
@@ -404,7 +405,9 @@ static const Ps3DataItem kToolboxCh[] = {
   {"Desktop Fullscreen",22,"Run desktop applications in fullscreen.","Off",1,nullptr,0},
   {"Multi-Volume",22,"Use independent volume control per audio output.","Off",1,nullptr,0},
   {"Ultra Low Power Saving",22,"Aggressively reduce power usage to extend battery life.","Off",1,nullptr,0},
+#if NANO_HAS_SWAP
   {"Virtual Memory",22,"Set the swap file size used to extend RAM. Larger values let more apps stay open but use more storage.","Off",1,nullptr,0},
+#endif
   {"RetroArch Back Button Override",22,"Override the back button behaviour inside RetroArch.","Off",1,nullptr,0},
   {"Start+Select LED",22,"Flash the LED when Start and Select are pressed together.","Off",1,nullptr,0},
   {"Scan ROM Subfolders",22,"Also scan folders inside each system's ROM directory (recursively). Turn off to scan only the top level.","Off",1,nullptr,0},

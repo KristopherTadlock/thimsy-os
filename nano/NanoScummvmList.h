@@ -26,11 +26,12 @@
 #include <map>
 #include <string>
 #include <vector>
+#include "platform/seams/Folders.h"
 
 namespace android {
 namespace nanoscummvm {
 
-inline constexpr const char* kMirrorRoot = "/data/system/nano_scummvm";
+inline const char* const kMirrorRoot = NANO_STATE("nano_scummvm");
 
 // The ScummVM app, or its debug build.
 bool isScummvmPkg(const std::string& pkg);

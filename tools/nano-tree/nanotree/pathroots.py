@@ -32,6 +32,8 @@ TWO_LEVEL = {"data", "system", "mnt", "vendor", "storage", "product", "odm", "ap
 STORAGE_FIXED = {"emulated", "self"}
 PATH = re.compile(r"/[A-Za-z][A-Za-z0-9_.@%+:-]*(?:/[A-Za-z0-9_.@%+:*{}-]*)*\Z")
 DISPOSITIONS = ("link", "same", "gate", "kernel", "dropped", "not-reached", "not-a-path")
+# The same for the Android app (docs/android-launcher/04-folder-roots.md).
+ANDROID = ("folders", "same", "refused", "not-a-path")
 
 
 def root_of(literal: str) -> str:
@@ -53,6 +55,37 @@ def runtime_files(files: List[str]) -> List[str]:
     """The files of FILES that run on a device: not the tests (they run on a build host, in scratch
     folders) and not compat/ (the Linux and host shim layer, which names its own Linux paths)."""
     return [f for f in files if not f.startswith(("test/", "compat/"))]
+
+
+def literal_counts(nano_dir: str, files: List[str]) -> Dict[str, int]:
+    """{root: how many literals name it} over FILES. A name made by platform/seams/Folders.h's macros
+    is no literal path."""
+    out: Dict[str, int] = {}
+    for rel in files:
+        _code, strings = lex(_read(os.path.join(nano_dir, *rel.split("/"))))
+        for _line, s in strings:
+            if PATH.match(s) and s.split("/")[1] in TOPS:
+                out[root_of(s)] = out.get(root_of(s), 0) + 1
+    return out
+
+
+def check_ceilings(table: dict, counts: Dict[str, int]) -> List[str]:
+    """A root whose files Folders.h names has a ceiling, and exactly that many literals."""
+    problems = []
+    for r in table.get("rows", []):
+        root, ceiling, n = r.get("root", ""), r.get("ceiling"), counts.get(r.get("root", ""), 0)
+        if r.get("android") not in ANDROID:
+            problems.append("%s: android %r is not one of %s" % (root, r.get("android"), ", ".join(ANDROID)))
+        if (r.get("android") == "folders") != (ceiling is not None):
+            problems.append("%s: a ceiling goes with android \"folders\", and only with it" % root)
+        if ceiling is None:
+            continue
+        if n > ceiling:
+            problems.append("%s: %d literals, over the ceiling of %d: name Nano's own files with "
+                            "platform/seams/Folders.h" % (root, n, ceiling))
+        elif n < ceiling:
+            problems.append("%s: %d literals, under the ceiling of %d: lower it" % (root, n, ceiling))
+    return problems
 
 
 def path_literals(nano_dir: str, files: List[str]) -> Dict[str, Set[str]]:

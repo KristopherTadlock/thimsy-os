@@ -45,7 +45,9 @@
 #include "NanoMenu.h"
 #include "NanoAbxy.h"
 #include "NanoTriggerKeys.h"
-#include "NanoDisplayTargetSf.h"
+#include "NanoDisplayTarget.h"
+#include "NanoMonitor.h"   // nanomonitor::monitorConnected
+#include "NanoFeatures.gen.h"
 #include "NanoDockState.h"
 #include "NanoMenuPS3.h"      // ps3::layoutComputeNative for the boot warm-up
 #include "NanoMenuPS3Bg.h"    // ps3bg::init for the boot warm-up
@@ -73,6 +75,7 @@
 #include "platform/seams/OverlayLaunch.h"  // parity item 4: close/start over a game
 #include "platform/seams/OverlayLayer.h"   // the overlay's layer: ready, show, hide, opacity
 #include "platform/seams/SecondScreen.h"   // Dual Screen from the platform where it lights the second screen
+#include "platform/seams/Folders.h"
 
 #include <stdlib.h>
 #include <stdio.h>
@@ -102,13 +105,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include <utils/SystemClock.h>
 #include <utils/Timers.h>       // systemTime()
 
-#include <ui/DisplayState.h>   // ui::DisplayState for overlayUpdateSurfaceSize
-#include <gui/Surface.h>
-#include <gui/SurfaceComposerClient.h>
 #include <inttypes.h>
-#include <ui/DisplayMode.h>
-#include <gui/SurfaceControl.h>
-#include <gui/LayerState.h>
 
 namespace android {
 
@@ -169,7 +166,7 @@ void NanoMenu::overlayInitLayer() {
         }
         ALOGW("overlay: giving up SF surface control init after %d tries "
               "(mFlingerSurfaceControl=%p)", mOverlayInitTries,
-              mFlingerSurfaceControl.get());
+              ownLayer());
         mOverlayInited = true;   // stop retrying; overlay stays inert this run
         // It can never draw: nano-rescue takes every summon (PLAN.md section 4.3).
         overlayHeartbeatInit();
@@ -962,7 +959,7 @@ int NanoMenu::secondDisplayId() const {
         const int d = property_get_int32("sys.gammaos.display.second", -1);
         if (d > 0) return d;
     }
-    if (mSecondaryAppliedLayerStacks.empty() || mSecondaryAppliedLayerStacks[0] == ui::INVALID_LAYER_STACK.id)
+    if (mSecondaryAppliedLayerStacks.empty() || mSecondaryAppliedLayerStacks[0] == nanodisplay::kBlankLayerStack)
         return -1;
     return (int)mSecondaryAppliedLayerStacks[0];
 }
@@ -2247,8 +2244,7 @@ void NanoMenu::overlayHide() {
         // in-game overlay's opaque RGBX bottom panel never covers the resumed game's bottom
         // screen. The render-loop toggle also hides it (show_overlay=0), this is the belt.
         std::vector<void*> secondaries;
-        secondaries.reserve(mSecondaryWallpaperControls.size());
-        for (const auto& sc : mSecondaryWallpaperControls) secondaries.push_back(sc.get());
+        if constexpr (feature::kCompositor) secondaries = sfSecondLayers();
         nanoseam::overlaylayer::hide(secondaries.data(), secondaries.size());
         mNdsSecondaryShown = false;   // re-show on the next summon
         mTopRingShown = false;        // this hide also covers any focus-ring layer state
@@ -3972,7 +3968,7 @@ void NanoMenu::overlayLaunchGame() {
         }
         // The DRM backend drives the panel directly; a monitor (the screen, or mirroring the panel)
         // is reached only through SurfaceFlinger.
-        if (strcmp(dnBackend, "sf") == 0 || mTargetMonitor || nanodisplay::monitorListed()) {
+        if (strcmp(dnBackend, "sf") == 0 || mTargetMonitor || monitorListed()) {
             // SurfaceFlinger mode: launch the DrasticSf host activity through the
             // SAME overlay launch path as any other app (overlayLaunchCommand).
             // That is what dismisses the XMB onto the new app (overlayPoll), sets
@@ -4191,7 +4187,7 @@ void NanoMenu::overlayLaunchGame() {
 
 static int64_t nanoAppOrientMtime() {
     struct stat st;
-    if (stat("/data/system/nano_app_orient.json", &st) != 0) return -1;
+    if (stat(NANO_STATE("nano_app_orient.json"), &st) != 0) return -1;
     return (int64_t)st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec;
 }
 
@@ -4199,7 +4195,7 @@ void NanoMenu::appOrientLoad() {
     mAppOrientLoaded = true;
     mAppOrient.clear();
     mAppOrientStamp = nanoAppOrientMtime();
-    int fd = open("/data/system/nano_app_orient.json", O_RDONLY);
+    int fd = open(NANO_STATE("nano_app_orient.json"), O_RDONLY);
     if (fd < 0) return;
     std::string content;
     struct stat st;
@@ -4220,8 +4216,8 @@ void NanoMenu::appOrientSave() {
     root.set("apps") = std::move(apps);
     std::string text = njson::serialize(root, true);
 
-    const char* path = "/data/system/nano_app_orient.json";
-    const char* tmp = "/data/system/nano_app_orient.json.tmp";
+    const char* path = NANO_STATE("nano_app_orient.json");
+    const char* tmp = NANO_STATE("nano_app_orient.json.tmp");
     int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd < 0) { ALOGW("nano: cannot write %s (errno %d)", tmp, errno); return; }
     size_t off = 0; bool ok = true;
@@ -4254,255 +4250,6 @@ void NanoMenu::appOrientSet(const std::string& pkg, const std::string& value) {
     else                                     mAppOrient[pkg] = value;
     appOrientSave();
     mLastOrientToken.clear();   // re-publish on the next orientationTick
-}
-
-void NanoMenu::overlayUpdateSurfaceSize() {
-    if (!mOverlayMode || mDisplayToken == nullptr || mFlingerSurface == nullptr) return;
-    ui::DisplayState state;
-    if (SurfaceComposerClient::getDisplayState(mDisplayToken, &state) != NO_ERROR) return;
-    // Cache the rotation BEFORE the size-unchanged early-return below: touchMapRaw
-    // reads mOverlayRotation to follow a forced-portrait rotation over a landscape
-    // panel. (A 90<->270 flip keeps the logical size but still rotates the axes.)
-    mOverlayRotation = (int)state.orientation;
-    // GammaOS hardware rotation key: on a swivel device the physical panel rotation is authoritative.
-    // SurfaceFlinger's reported display orientation is NOT reliable here: on a square panel it reads
-    // 0 on a clean boot, but after an app has driven the WMS logical rotation to 90 and exited it can
-    // report 1 - and composing the rotate prop ON TOP of that double-rotated the overlay (the "works
-    // on clean boot, breaks after app launch/exit" bug). So when the rotate feature is enabled we set
-    // the overlay rotation SOLELY from sys.gammaos.rotate.state (the same signal
-    // PhoneWindowManager/DisplayRotation use), ignoring state.orientation entirely. Both the render
-    // matrix and touchMapRaw key off mOverlayRotation, so render and touch stay consistent.
-    int renderSelfRot = mOverlayRotation;   // default: match SF orientation (non-rotate devices)
-    if (property_get_bool("persist.gammaos.rotate.enabled", false)) {
-        // Physical panel rotation from the authoritative rotate state prop.
-        int physical = 0;
-        if (property_get_int32("sys.gammaos.rotate.state", 0) == 1) {
-            const int deg = property_get_int32("persist.gammaos.rotate.degrees", 90);
-            physical = (deg == 270) ? 3 : (deg == 180) ? 2 : 1;
-        }
-        // Touch un-rotation follows the FULL physical rotation: nano reads raw evdev touch in panel
-        // coordinates and its content appears at the physical rotation on screen.
-        mOverlayRotation = physical;
-        // Render self-rotation must COMPENSATE for what SurfaceFlinger already applies. On the nano
-        // home (no app) SF keeps the display at orientation 0, so nano self-rotates the full amount.
-        // Over a rotated app SF applies its own display transform (state.orientation != 0) to every
-        // layer including nano's, so nano must self-rotate only the DIFFERENCE, or it double-rotates
-        // and the overlay goes blank/upside-down (the "overlay over the app is blank at 90" bug).
-        renderSelfRot = (physical - (int)state.orientation) & 3;
-    }
-    // Dual screen: the UI on the panel beside the game is upright, whatever the monitor does.
-    if (mUiOnPanel) {
-        mOverlayRotation = 0;
-        renderSelfRot = 0;
-    }
-    // Turn nano's own rendering to match, compensating for any SurfaceFlinger display transform.
-    nanoSetOverlayRenderRotation(renderSelfRot);
-    // Instrumentation for the seamless-rotation work: log only on a change so the sequence during a
-    // rotate is readable (physical from the rotate prop, SF orientation from getDisplayState, and the
-    // resulting self-rotation nano applies). With SF pinned at 0 while the overlay is up this should
-    // read sf=0 and renderSelfRot==physical, matching the seamless cold-boot path.
-    {
-        static int sLastLoggedRot = -100;
-        const int packed = (mOverlayRotation << 8) | ((int)state.orientation << 4) | (renderSelfRot & 0xf);
-        if (packed != sLastLoggedRot) {
-            sLastLoggedRot = packed;
-            ALOGI("nano rotate: physical=%d sf_orient=%d renderSelfRot=%d (lw=%d lh=%d)",
-                  mOverlayRotation, (int)state.orientation, renderSelfRot,
-                  (int)state.layerStackSpaceRect.getWidth(),
-                  (int)state.layerStackSpaceRect.getHeight());
-        }
-    }
-    const int lw = (int)state.layerStackSpaceRect.getWidth();
-    const int lh = (int)state.layerStackSpaceRect.getHeight();
-    if (lw <= 0 || lh <= 0) return;
-    resizeMainSurface(lw, lh);
-}
-
-// Nano's surface at a new size: on a rotation (overlayUpdateSurfaceSize), or on another display
-// (followDisplay0).
-bool NanoMenu::resizeFlingerSurface(int lw, int lh) {
-    if (mFlingerSurface == nullptr || lw <= 0 || lh <= 0) return false;
-    displayMoved();   // the first frame on the new surface may wait on the display: not a stall
-    // The display's logical size changed (a rotation, e.g. nano forced portrait, or another display).
-    // We must land a producer buffer of the NEW size so SurfaceFlinger composites
-    // us over the whole rotated display. setBuffersDimensions alone is not enough:
-    // the GLES driver caches the window geometry at eglCreateWindowSurface time and
-    // re-asserts it on every dequeue, so it clobbers a bare setBuffersDimensions and
-    // keeps handing out landscape (1920x1080) buffers. SF then crops that square and
-    // parks it in a corner of the portrait panel (observed on RK3576: source_crop
-    // 840,0,1920,1080 -> display_frame 0,840,1080,1920). Recreate the EGL window
-    // surface after resizing the ANativeWindow so the driver re-reads the new
-    // dimensions and allocates portrait (1080x1920) buffers that fill the display.
-    // A native window can host only ONE EGLSurface at a time, so the old surface
-    // must be torn down before the new one is created: creating first fails with
-    // EGL_BAD_ALLOC (the window is still connected to the old producer). Unbind the
-    // context, destroy the old surface, resize the ANativeWindow, then recreate.
-    const int prevW = mWidth, prevH = mHeight;
-    EGLConfig config = getEglConfig(mDisplay, mOverlayMode);
-    eglMakeCurrent(mDisplay, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
-    if (mSurface != EGL_NO_SURFACE) {
-        eglDestroySurface(mDisplay, mSurface);
-        mSurface = EGL_NO_SURFACE;
-    }
-    // Resize the SurfaceControl's BLASTBufferQueue to the new size. This is the
-    // consumer (SurfaceFlinger) side: the layer's queue was created at the surface
-    // creation size (1920x1080), and SF only latches buffers that match the queue
-    // size. Without this, a portrait (1080x1920) buffer is produced but never
-    // latched, so SF keeps compositing the last landscape buffer - the menu renders
-    // and swaps but the panel is frozen on a stale frame (landscape-native sizes
-    // happen to match, so only portrait wedged). updateDefaultBufferSize forwards to
-    // BLASTBufferQueue::update so producer and consumer agree on the new geometry.
-    if (mFlingerSurfaceControl != nullptr)
-        mFlingerSurfaceControl->updateDefaultBufferSize((uint32_t)lw, (uint32_t)lh);
-    // Use USER dimensions, not buffer (request) dimensions: eglCreateWindowSurface
-    // sizes the surface from NATIVE_WINDOW_DEFAULT_WIDTH/HEIGHT, which reads the
-    // user dimensions and otherwise falls back to the SurfaceControl's creation
-    // size (1920x1080). setBuffersDimensions only sets the request size, so the
-    // driver kept making landscape surfaces. User dimensions also drive dequeue,
-    // so the whole pipeline (EGL surface + buffers) matches the portrait display.
-    native_window_set_buffers_user_dimensions(mFlingerSurface.get(), lw, lh);
-    EGLSurface ns = eglCreateWindowSurface(mDisplay, config, mFlingerSurface.get(), nullptr);
-    if (ns == EGL_NO_SURFACE) {
-        // Fall back to a surface at the previous size so rendering keeps going.
-        ALOGE("nano overlay: eglCreateWindowSurface failed at %dx%d (0x%x); "
-              "restoring %dx%d", lw, lh, eglGetError(), prevW, prevH);
-        if (mFlingerSurfaceControl != nullptr)
-            mFlingerSurfaceControl->updateDefaultBufferSize((uint32_t)prevW, (uint32_t)prevH);
-        native_window_set_buffers_user_dimensions(mFlingerSurface.get(), prevW, prevH);
-        ns = eglCreateWindowSurface(mDisplay, config, mFlingerSurface.get(), nullptr);
-        if (ns == EGL_NO_SURFACE) {
-            ALOGE("nano overlay: fallback surface create failed (0x%x)", eglGetError());
-            return false;
-        }
-        eglMakeCurrent(mDisplay, ns, ns, mContext);
-        if (mOverlayMode) eglSwapInterval(mDisplay, 0);
-        mSurface = ns;
-        return false;
-    }
-    eglMakeCurrent(mDisplay, ns, ns, mContext);
-    // Overlay pacing is swap-interval 0 (the threadLoop top-up sleep drives frames),
-    // matching the creation path in NanoMenu.cpp.
-    if (mOverlayMode) eglSwapInterval(mDisplay, 0);
-    mSurface = ns;
-
-    // Trust the actual surface geometry the driver gave us.
-    EGLint qw = lw, qh = lh;
-    eglQuerySurface(mDisplay, mSurface, EGL_WIDTH, &qw);
-    eglQuerySurface(mDisplay, mSurface, EGL_HEIGHT, &qh);
-    mDisplaySizeChangedMs.store((long)uptimeMillis());
-    ALOGI("nano overlay: display logical size %dx%d -> recreated surface %dx%d (was %dx%d)",
-          lw, lh, qw, qh, prevW, prevH);
-    mWidth = qw; mHeight = qh;
-    mDisplayDirty = true;
-    mMonitorFresh = false;   // dual screen: no frame at the new size yet
-    return true;
-}
-
-// NanoDisplayTarget.h: keep Nano on the display showing layer stack 0. A monitor plugged in becomes
-// that display, with the panel off (docked) or beside it (dual screen mode, setDualPanel); unplugged,
-// the panel is it again.
-// The home re-creates its surface at the display's mode (a monitor's can still change after it
-// connects); the overlay follows the display's logical size through overlayUpdateSurfaceSize.
-// Also re-applies the layer stack when DisplayManager reassigns it (port 1 can start at layer stack
-// 1 and become 2).
-void NanoMenu::followDisplay0() {
-    if (mDisplayToken == nullptr || mFlingerSurfaceControl == nullptr) return;
-    // Shorter than the home's ~480 ms check, so each check sees the display as it is now.
-    const int64_t now = uptimeMillis();
-    if (now - mDisplayFollowMs < 250) return;
-    mDisplayFollowMs = now;
-    const std::vector<PhysicalDisplayId> ids = SurfaceComposerClient::getPhysicalDisplayIds();
-    const nanodisplay::Choice c = nanodisplay::sfChoose(ids);
-    const bool shownBefore = mDisplayShown;
-    mDisplayShown = c.target >= 0 && c.shown;
-    if (mDisplayShown != shownBefore) displayMoved();   // the screens went off or came back
-    if (c.target < 0 || !c.shown) return;   // asleep: no display shows layer stack 0, nothing changed
-    const sp<IBinder> token = SurfaceComposerClient::getPhysicalDisplayToken(ids[c.target]);
-    ui::DisplayState state;
-    if (token == nullptr || SurfaceComposerClient::getDisplayState(token, &state) != NO_ERROR) return;
-    // The second screen: the panel beside a monitor, or, with the built-in screen as the main screen,
-    // the monitor beside it (swaproles49: the roles are the same, the screens exchanged). Worked out
-    // from the displays there are now, at every look (dockwake52: a monitor unplugged while the device
-    // slept is still listed after the wake; nanodisplay::Display::ghost). A panel blanked beside the
-    // monitor turns dual screen on only once it shows something, but does not turn it off: around sleep
-    // the screens blank one after the other (keepDual).
-    const nanodock::Screens screens = nanodock::derive(c, mainScreenNow() == "panel", mDualPanel,
-                                                   c.blankSecond >= 0 && ids[c.blankSecond].value == mDualPanelId);
-    if (screens.monitorGone != mMonitorGoneLogged) {
-        mMonitorGoneLogged = screens.monitorGone;
-        ALOGI("NanoMenu: a monitor that is no longer connected is still listed; %s",
-              screens.monitorGone ? "ignoring it, the built-in screen is the main screen" : "it is gone from the list");
-    }
-    if (nanodock::secondScreenGone(mDualPanel, screens))
-        ALOGI("NanoMenu: the second screen is gone: back to a single screen, the menus on the main screen");
-    if (!screens.keepDual) setDualPanel(screens.dual, screens.dual ? ids[screens.secondIndex].value : 0);
-    // The panel as the main screen: Nano is on it as on a handheld, with the monitor as the second screen.
-    if (screens.monitorSecond != mMonitorSecond) {
-        mMonitorSecond = screens.monitorSecond;
-        if (mMonitorSecond)
-            ALOGI("NanoMenu: the monitor is the second screen%s", screens.secondIsMonitor ? "; Nano draws its second-screen UI there"
-                                                                              : " (for now: Nano draws nothing there)");
-    }
-    if (c.monitor != mTargetMonitor) {
-        displayMoved();
-        mTargetMonitor = c.monitor;
-        // A second panel's layers (wallpaper, Control Center) hide while a monitor is the screen:
-        // one of them can be on the layer stack the monitor now shows.
-        if (!mSecondaryWallpaperControls.empty()) {
-            SurfaceComposerClient::Transaction t;
-            for (const auto& sc : mSecondaryWallpaperControls) {
-                if (sc == nullptr) continue;
-                if (panelsOff()) t.hide(sc);
-                else t.show(sc);
-            }
-            t.apply();
-        }
-        // A touch across the change: let the panel's contacts go while the monitor is the screen
-        // (its events are dropped, the lift included), and read them afresh once it is back.
-        if (panelsOff()) {
-            std::vector<int> fds;
-            for (const auto& [fd, p] : mTouchPanels) fds.push_back(fd);
-            for (int fd : fds) touchPanelGone(fd);
-        } else {
-            touchResync(-1);
-        }
-    }
-    const bool moved = token != mDisplayToken;
-    if (moved) {
-        ALOGI("NanoMenu: drawing on display %" PRIu64 "%s", ids[c.target].value,
-              c.monitor ? " (monitor)" : "");
-        mDisplayToken = token;
-        displayMoved();
-    }
-    if (state.layerStack.id != mAppliedLayerStack) {
-        displayMoved();
-        SurfaceComposerClient::Transaction t;
-        t.setLayerStack(mFlingerSurfaceControl, state.layerStack);
-        t.apply();
-        ALOGI("NanoMenu: layerStack changed %u -> %u, reapplied", mAppliedLayerStack, state.layerStack.id);
-        mAppliedLayerStack = state.layerStack.id;
-    }
-    if (mOverlayMode || !(moved || c.monitor)) return;
-    ui::DisplayMode mode;
-    if (SurfaceComposerClient::getActiveDisplayMode(token, &mode) != NO_ERROR) return;
-    const int w = mode.resolution.width, h = mode.resolution.height;
-    if (moved && !c.monitor) {   // the panel: Nano sets its projection, as at start
-        SurfaceComposerClient::Transaction t;
-        t.setDisplayProjection(token, ui::ROTATION_0, Rect(0, 0, w, h), Rect(0, 0, w, h));
-        t.apply();
-    }
-    resizeMainSurface(w, h);
-}
-
-// resizeFlingerSurface for the target's own surface, wherever the UI is (uiToPanel).
-void NanoMenu::resizeMainSurface(int w, int h) {
-    const bool onPanel = mUiOnPanel;
-    const int cw = onPanel ? mMonitorUiSize.first : mWidth;
-    const int ch = onPanel ? mMonitorUiSize.second : mHeight;
-    if (w == cw && h == ch) return;
-    if (onPanel) swapUiSurface(false);
-    resizeFlingerSurface(w, h);
-    if (onPanel) swapUiSurface(true);
 }
 
 // Dual screen on or off (followDisplay0, the surface setup). Off, the UI comes back to the target and
@@ -4665,36 +4412,8 @@ void NanoMenu::dualPanelTick() {
         mUiInterval = uiSwapInterval();
         eglSwapInterval(mDisplay, mUiInterval);
     }
-    // DisplayManager can give the panel another layer stack after a connect.
-    const int64_t now = uptimeMillis();
-    if (now - mPanelStackCheckMs >= 500 && !mSecondaryDisplayTokens.empty() &&
-        mSecondaryDisplayTokens[0] != nullptr && !mSecondaryWallpaperControls.empty() &&
-        !mSecondaryAppliedLayerStacks.empty()) {
-        mPanelStackCheckMs = now;
-        ui::DisplayState st;
-        if (SurfaceComposerClient::getDisplayState(mSecondaryDisplayTokens[0], &st) == NO_ERROR &&
-            st.layerStack != ui::INVALID_LAYER_STACK) {   // blanked or not enabled yet
-            if (st.layerStack.id != mSecondaryAppliedLayerStacks[0]) {
-                SurfaceComposerClient::Transaction t;
-                t.setLayerStack(mSecondaryWallpaperControls[0], st.layerStack);
-                t.apply();
-                ALOGI("NanoMenu: panel layerStack %u -> %u", mSecondaryAppliedLayerStacks[0], st.layerStack.id);
-                mSecondaryAppliedLayerStacks[0] = st.layerStack.id;
-            }
-            // The display's size is not the surface's: the screens exchanged roles and the surface was made
-            // while the display still had the other screen's size (dualcrash52). Made again at the size it
-            // has now, once that has settled (the same on two looks in a row); no added work otherwise.
-            const int shownW = (int)st.layerStackSpaceRect.getWidth();
-            const int shownH = (int)st.layerStackSpaceRect.getHeight();
-            if (!mSecondaryCreatedSize.empty() &&
-                nanodisplay::secondSurfaceStale(mSecondaryCreatedSize[0].first, mSecondaryCreatedSize[0].second, shownW,
-                                                shownH, mSecondarySeenSize.first, mSecondarySeenSize.second)) {
-                mSecondarySeenSize = {0, 0};
-                rebuildSecondarySurfaces(shownW, shownH);
-                return;   // made again there, UI back on it; the layers follow on the next frame
-            }
-            mSecondarySeenSize = {shownW, shownH};
-        }
+    if constexpr (feature::kCompositor) {
+        if (sfPanelMoved()) return;   // made again there, UI back on it; the layers follow on the next frame
     }
     if (mOverlayMode) {
         // The monitor layer: up with the overlay, but not while the UI is on the panel beside a game.
@@ -4716,10 +4435,8 @@ void NanoMenu::dualPanelTick() {
     }
     // The home's panel layer: off the panel's own app while the UI is elsewhere.
     const bool hide = !mPanelApp.empty() && !mUiOnPanel;
-    if (hide && !mPanelLayerHidden && !mSecondaryWallpaperControls.empty()) {
-        SurfaceComposerClient::Transaction t;
-        for (const auto& sc : mSecondaryWallpaperControls) if (sc != nullptr) t.hide(sc);
-        t.apply();
+    if (hide && !mPanelLayerHidden && secondLayers()) {
+        showSecondLayers(false);
         mPanelLayerHidden = true;
         mNdsSecondaryShown = false;
         mPanelRevealPending = false;
@@ -4732,9 +4449,7 @@ void NanoMenu::dualPanelTick() {
 void NanoMenu::dualPanelReveal() {
     if (!mPanelRevealPending) return;
     mPanelRevealPending = false;
-    SurfaceComposerClient::Transaction t;
-    for (const auto& sc : mSecondaryWallpaperControls) if (sc != nullptr) t.show(sc);
-    t.apply();
+    showSecondLayers(true);
     mPanelLayerHidden = false;
     mNdsSecondaryShown = true;
 }
@@ -4745,7 +4460,7 @@ void NanoMenu::dualPanelReveal() {
 // default: panelOpenWanted). An app moves between the screens rather than starting again.
 bool NanoMenu::panelLaunch(const std::string& pkg, bool settings, bool always) {
     if (!mDualPanel || mSecondaryAppliedLayerStacks.empty() || !nanolaunch::isValidPackageName(pkg)) return false;
-    if (mSecondaryAppliedLayerStacks[0] == ui::INVALID_LAYER_STACK.id) return false;   // no display id yet
+    if (mSecondaryAppliedLayerStacks[0] == nanodisplay::kBlankLayerStack) return false;   // no display id yet
     // Android Settings (a touch app) never goes to a monitor second screen by itself: Android's mouse
     // pointer stays on display 0 (InputManagerCallback.getPointerDisplayId), the main screen, so nothing
     // could operate it there (review51; Nano's own menus read the mouse themselves and still may).
@@ -4919,7 +4634,7 @@ bool NanoMenu::monitorAppToPanelRestart() {
     const std::string pkg = mOverlayPausedPkg;
     if (!mOverlayMode || pkg.empty() || gameOnMonitor() || !nanolaunch::isValidPackageName(pkg)) return false;
     if (!mDualPanel || mSecondaryAppliedLayerStacks.empty() ||
-        mSecondaryAppliedLayerStacks[0] == ui::INVALID_LAYER_STACK.id)
+        mSecondaryAppliedLayerStacks[0] == nanodisplay::kBlankLayerStack)
         return false;   // panelLaunch would refuse it, after the app was sent to the background
     ALOGI("NanoMenu: %s from the monitor to the panel", pkg.c_str());
     overlayQuitToHome(true);
@@ -5147,7 +4862,7 @@ void NanoMenu::panelAppBack() {
     int disp = property_get_int32("sys.gammaos.display.second", -1);
     if (disp < 0) {
         if (mSecondaryAppliedLayerStacks.empty() ||
-            mSecondaryAppliedLayerStacks[0] == ui::INVALID_LAYER_STACK.id)
+            mSecondaryAppliedLayerStacks[0] == nanodisplay::kBlankLayerStack)
             return;
         disp = (int)mSecondaryAppliedLayerStacks[0];
     }
@@ -5192,7 +4907,7 @@ void NanoMenu::panelAppTick() {
         sLeaveCheckMs = t;
         char mode[PROPERTY_VALUE_MAX] = {};
         property_get("persist.gammaos.display.mode", mode, "docked");
-        leaving = strcmp(mode, "dual") != 0 || !nanodisplay::monitorConnected();
+        leaving = strcmp(mode, "dual") != 0 || !nanomonitor::monitorConnected();
         if (!leaving && !gone) return;
     }
     if (leaving || gone) {
@@ -5250,19 +4965,15 @@ void NanoMenu::panelAppTick() {
 
 void NanoMenu::releaseSecondarySurfaces() {
     mPanelZonesLive = false;   // its touch zones go with its surfaces
-    if (mSecondaryEglSurfaces.empty() && mSecondaryWallpaperControls.empty()) return;
+    if (mSecondaryEglSurfaces.empty() && !secondLayers()) return;
     eglMakeCurrent(mDisplay, mSurface, mSurface, mContext);
     for (EGLSurface es : mSecondaryEglSurfaces) eglDestroySurface(mDisplay, es);
     nanoseam::secondscreen::release();   // Linux: the second screen it lit goes off (CU-DUAL-9)
     mSecondaryEglSurfaces.clear();
-    mSecondarySurfaces.clear();
-    if (!mSecondaryWallpaperControls.empty()) {
-        SurfaceComposerClient::Transaction t;
-        for (const auto& sc : mSecondaryWallpaperControls) if (sc != nullptr) t.reparent(sc, nullptr);
-        t.apply();
-        mSecondaryWallpaperControls.clear();
+    if constexpr (feature::kCompositor) {
+        sfReleaseSecondLayers();
+        sfForgetSecondDisplays();
     }
-    mSecondaryDisplayTokens.clear();
     mSecondaryAppliedLayerStacks.clear();
     mSecondaryCreatedSize.clear();
     mSecondaryAppliedLssH.clear();

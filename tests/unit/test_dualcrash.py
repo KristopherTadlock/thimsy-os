@@ -15,13 +15,16 @@ from tests.unit import test_dual_screen as dual
 
 NANO = dual.NANO
 OVERLAY = NANO + "NanoMenuOverlay.cpp"
+LAYER = NANO + "platform/firmware/SfOverlay.cpp"
+SECOND = NANO + "platform/firmware/SfSecondScreens.cpp"
 MONITOR_MODE = NANO + "NanoMenuMonitorMode.cpp"
 HEADER = NANO + "NanoMenu.h"
 
 
 class SecondSurface(dual.Sections):
     def test_the_second_screens_surface_is_made_again_at_its_displays_size(self):
-        tick = dual.function(self.left(OVERLAY), "void NanoMenu::dualPanelTick() {")
+        frame = dual.function(self.left(OVERLAY), "void NanoMenu::dualPanelTick() {")
+        tick = dual.function(self.left(SECOND), "bool NanoMenu::sfPanelMoved() {")
         self.assertIn("nanodisplay::secondSurfaceStale(mSecondaryCreatedSize[0].first, mSecondaryCreatedSize[0].second, shownW,",
                       tick)
         self.assertIn("rebuildSecondarySurfaces(shownW, shownH);", tick)
@@ -31,7 +34,9 @@ class SecondSurface(dual.Sections):
         look = tick[tick.index("now - mPanelStackCheckMs >= 500"):]
         self.assertLess(look.index("getDisplayState"), look.index("secondSurfaceStale"))
         # The new surface comes at the next frame, from the top of the same function.
-        self.assertIn("if (mSecondaryEglSurfaces.empty()) setupSecondaryEglSurfaces();", tick)
+        self.assertIn("if (mSecondaryEglSurfaces.empty()) setupSecondaryEglSurfaces();", frame)
+        self.assertIn("if (sfPanelMoved()) return;", frame)
+        self.assertLess(frame.index("setupSecondaryEglSurfaces();"), frame.index("sfPanelMoved()"))
 
     def test_the_rebuild_gives_the_ui_back_and_releases_the_surfaces(self):
         ov = self.left(OVERLAY)
@@ -51,7 +56,7 @@ class SecondSurface(dual.Sections):
     def test_the_surface_is_made_at_the_displays_own_size(self):
         # Unchanged: what a new surface takes is WindowManager's size for the display (the stale case is the
         # moment it still is the other screen's).
-        render = self.left(NANO + "NanoMenuRender.cpp")
+        render = self.left(SECOND)
         self.assertIn("res = ui::Size(state.layerStackSpaceRect.getWidth(), state.layerStackSpaceRect.getHeight());", render)
 
 
@@ -285,7 +290,7 @@ class HoldOnlyWhileTheSwapSettles(dual.Sections):
         call = dual.function(mm, "bool NanoMenu::mainScreenCall(int call, const std::string& args) {")
         # In the call's own thread (the render thread never waits), before the screens are asked to change back.
         self.assertIn("if (call == MSC_REVERT) nanoplat::get().pause->waitSent(nanoscreen::kSwapFreezeWaitMs);", call)
-        self.assertLess(call.index("waitSent("), call.index("nanoseam::monitormodes::displayCommand("))
+        self.assertLess(call.index("waitSent("), call.index("displayCommand("))
         # The wait is the GamePause seam's (CU-SYNC54): the firmware posts a wait ticket behind the
         # freeze, Linux sends synchronously. nano-144's queue settledBy is the worker's own order.
         pause_h = open(os.path.join(util.ROOT, "nano/NanoPlatform.h")).read()
@@ -423,9 +428,10 @@ class SettleWaitIsMeasurable(dual.Sections):
         self.assertIn("mDisplaySizeChangedMs.store(0);", mm)
         self.assertLess(mm.index("mSwapAskedMs.store("), mm.index("mSwapTryDoneMs.store(0);"))
         self.assertIn("if (answerMs <= 0 || answerMs < askedMs) {", timing)
-        self.assertIn("mDisplaySizeChangedMs.store((long)uptimeMillis());", ov)
+        layer = self.left(LAYER)
+        self.assertIn("mDisplaySizeChangedMs.store((long)uptimeMillis());", layer)
         # In the resume thread and the one-time size change: no per-frame logging added.
-        resize = dual.function(ov, "bool NanoMenu::resizeFlingerSurface(int lw, int lh) {")
+        resize = dual.function(layer, "bool NanoMenu::resizeFlingerSurface(int lw, int lh) {")
         self.assertEqual(resize.count("mDisplaySizeChangedMs.store("), 1)
 
     def test_the_test_and_the_evidence_are_recorded(self):

@@ -114,12 +114,23 @@
   "NanoAppFiles.cpp": {
    "includes": [
     "nano:NanoAppFiles.h",
-    "nano:NanoBiosUtil.h"
+    "nano:NanoBiosUtil.h",
+    "nano:platform/seams/Folders.h"
+   ]
+  },
+  "NanoAppFiles.h": {
+   "includes": [
+    "nano:platform/seams/Folders.h"
    ]
   },
   "NanoAppRefresh.cpp": {
    "includes": [
     "nano:NanoAppRefresh.h"
+   ]
+  },
+  "NanoAppRefresh.h": {
+   "includes": [
+    "nano:platform/seams/Folders.h"
    ]
   },
   "NanoAppSuspendClient.cpp": {
@@ -149,6 +160,11 @@
     "nano:NanoRaConfig.h"
    ]
   },
+  "NanoArcadeRemap.h": {
+   "includes": [
+    "nano:platform/seams/Folders.h"
+   ]
+  },
   "NanoArchive.cpp": {
    "includes": [
     "lib:libziparchive:ziparchive/zip_archive.h",
@@ -165,6 +181,7 @@
    "includes": [
     "nano:NanoAc3.h",
     "nano:NanoAudio.h",
+    "nano:NanoFeatures.gen.h",
     "nano:NanoHls.h",
     "nano:NanoIcyDemux.h",
     "nano:NanoPlatform.h",
@@ -182,6 +199,7 @@
    "conditional": [
     "nano:NanoAc3.h",
     "nano:NanoAudio.h",
+    "nano:NanoFeatures.gen.h",
     "nano:NanoVideo.h",
     "stub:compat/stubs/include/media/NdkMediaCodec.h",
     "stub:compat/stubs/include/media/NdkMediaFormat.h"
@@ -233,6 +251,7 @@
     "nano:NanoAppFiles.h",
     "nano:NanoBiosCatalog.h",
     "nano:NanoBiosUtil.h",
+    "nano:platform/seams/Folders.h",
     "shim:compat/include/log/log.h",
     "shim:compat/include/private/android_filesystem_config.h"
    ]
@@ -243,13 +262,15 @@
     "nano:NanoBiosWorker.h",
     "nano:NanoI18n.h",
     "nano:NanoJson.h",
+    "nano:platform/seams/Folders.h",
     "shim:compat/include/log/log.h"
    ]
   },
   "NanoBiosWorker.h": {
    "includes": [
     "nano:NanoBiosCatalog.h",
-    "nano:NanoBiosUtil.h"
+    "nano:NanoBiosUtil.h",
+    "nano:platform/seams/Folders.h"
    ]
   },
   "NanoBootChime.cpp": {
@@ -266,6 +287,7 @@
     "nano:NanoMenu.h",
     "nano:NanoOsk.h",
     "nano:bootscreen/NanoBootArt.h",
+    "nano:platform/seams/Folders.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h",
     "shim:compat/include/utils/SystemClock.h",
@@ -288,6 +310,7 @@
   "NanoBtStable.cpp": {
    "includes": [
     "nano:NanoBtStable.h",
+    "nano:platform/seams/Folders.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h"
    ]
@@ -307,12 +330,14 @@
     "nano:NanoButtonLabels.h",
     "nano:NanoButtonMapArcade.h",
     "nano:NanoButtonMapReaders.h",
-    "nano:NanoJson.h"
+    "nano:NanoJson.h",
+    "nano:platform/seams/Folders.h"
    ]
   },
   "NanoButtonLabels.h": {
    "includes": [
-    "nano:NanoButtonMap.h"
+    "nano:NanoButtonMap.h",
+    "nano:platform/seams/Folders.h"
    ]
   },
   "NanoButtonMap.cpp": {
@@ -369,6 +394,7 @@
     "nano:NanoButtonMapReaders.h",
     "nano:NanoDigest.h",
     "nano:NanoJson.h",
+    "nano:platform/seams/Folders.h",
     "shim:compat/include/log/log.h"
    ]
   },
@@ -403,6 +429,7 @@
     "nano:platform/seams/Apps.h",
     "nano:platform/seams/ControlCenter.h",
     "nano:platform/seams/DeviceInfo.h",
+    "nano:platform/seams/Folders.h",
     "nano:platform/seams/SecondScreen.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/sys/system_properties.h",
@@ -427,7 +454,8 @@
   "NanoDeviceKeys.h": {
    "includes": [
     "nano:NanoDeviceKeysRules.h",
-    "nano:NanoHotkeyCombo.h"
+    "nano:NanoHotkeyCombo.h",
+    "nano:platform/seams/Folders.h"
    ]
   },
   "NanoDigest.h": {
@@ -470,6 +498,11 @@
     "nano:NanoRaConfig.h"
    ]
   },
+  "NanoDolphinWii.h": {
+   "includes": [
+    "nano:platform/seams/Folders.h"
+   ]
+  },
   "NanoDsLayout.cpp": {
    "includes": [
     "nano:NanoDsLayout.h",
@@ -478,7 +511,8 @@
   },
   "NanoDsLayout.h": {
    "includes": [
-    "nano:NanoJson.h"
+    "nano:NanoJson.h",
+    "nano:platform/seams/Folders.h"
    ]
   },
   "NanoDsLayoutApply.cpp": {
@@ -488,6 +522,7 @@
     "nano:NanoOwnedFiles.h",
     "nano:NanoRaConfig.h",
     "nano:platform/seams/EmulatorPaths.h",
+    "nano:platform/seams/Folders.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/utils/Log.h"
    ]
@@ -505,7 +540,8 @@
   },
   "NanoEmuSync.cpp": {
    "includes": [
-    "nano:NanoEmuSync.h"
+    "nano:NanoEmuSync.h",
+    "nano:platform/seams/Folders.h"
    ]
   },
   "NanoEsdeStore.cpp": {
@@ -518,6 +554,7 @@
     "nano:NanoMenu.h",
     "nano:NanoPlatform.h",
     "nano:NanoSystemsHeal.h",
+    "nano:platform/seams/Folders.h",
     "nano:platform/seams/StorePaths.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h",
@@ -541,7 +578,8 @@
   "NanoEsdeThemeDownload.h": {
    "includes": [
     "nano:NanoJson.h",
-    "nano:NanoLaunch.h"
+    "nano:NanoLaunch.h",
+    "nano:platform/seams/Folders.h"
    ]
   },
   "NanoFileJob.cpp": {
@@ -562,6 +600,7 @@
    "includes": [
     "nano:NanoAppFiles.h",
     "nano:NanoHakuxSetup.h",
+    "nano:platform/seams/Folders.h",
     "shim:compat/include/log/log.h"
    ]
   },
@@ -574,6 +613,7 @@
    "includes": [
     "nano:NanoHls.h",
     "nano:NanoMediaFetch.h",
+    "nano:platform/seams/Folders.h",
     "nano:platform/seams/Http.h",
     "shim:compat/include/android/log.h"
    ]
@@ -598,6 +638,7 @@
     "nano:NanoProvisionFile.h",
     "nano:NanoRaConfig.h",
     "nano:NanoTriggerPins.h",
+    "nano:platform/seams/Folders.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/utils/Log.h"
    ]
@@ -618,7 +659,8 @@
   "NanoI18n.cpp": {
    "includes": [
     "nano:NanoI18n.h",
-    "nano:NanoJson.h"
+    "nano:NanoJson.h",
+    "nano:platform/seams/Folders.h"
    ]
   },
   "NanoIcyDemux.cpp": {
@@ -667,6 +709,7 @@
     "nano:NanoBiosCatalog.h",
     "nano:NanoJson.h",
     "nano:NanoMaliSx2Upgrade.h",
+    "nano:platform/seams/Folders.h",
     "shim:compat/include/log/log.h"
    ]
   },
@@ -706,7 +749,8 @@
     "nano:NanoBtStable.h",
     "nano:NanoCanvasTurn.h",
     "nano:NanoDeviceKeys.h",
-    "nano:NanoDisplayTargetSf.h",
+    "nano:NanoDisplayTarget.h",
+    "nano:NanoFeatures.gen.h",
     "nano:NanoHotkeys.h",
     "nano:NanoI18n.h",
     "nano:NanoLaunchCommit.h",
@@ -718,6 +762,7 @@
     "nano:NanoMenuStrings.h",
     "nano:NanoMenuSysRules.h",
     "nano:NanoMenuUtils.h",
+    "nano:NanoMonitor.h",
     "nano:NanoPadTransform.h",
     "nano:NanoPlatform.h",
     "nano:NanoScreenCal.h",
@@ -726,6 +771,7 @@
     "nano:platform/seams/Apps.h",
     "nano:platform/seams/ControlCenter.h",
     "nano:platform/seams/DeviceInfo.h",
+    "nano:platform/seams/Folders.h",
     "nano:platform/seams/Hud.h",
     "nano:platform/seams/MenuFeed.h",
     "nano:platform/seams/MonitorModes.h",
@@ -734,6 +780,7 @@
     "nano:platform/seams/SecondScreen.h",
     "nano:platform/seams/SetupInstall.h",
     "nano:platform/seams/Updater.h",
+    "nano:platform/seams/Window.h",
     "shim:compat/include/android-base/properties.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/sys/system_properties.h",
@@ -748,16 +795,7 @@
     "stub:compat/stubs/include/android/hardware/light/2.0/ILight.h",
     "stub:compat/stubs/include/android/native_window.h",
     "stub:compat/stubs/include/android/performance_hint.h",
-    "stub:compat/stubs/include/binder/IPCThreadState.h",
-    "stub:compat/stubs/include/binder/IServiceManager.h",
-    "stub:compat/stubs/include/gui/ISurfaceComposer.h",
-    "stub:compat/stubs/include/gui/Surface.h",
-    "stub:compat/stubs/include/gui/SurfaceComposerClient.h",
-    "stub:compat/stubs/include/ui/DisplayMode.h",
-    "stub:compat/stubs/include/ui/DisplayState.h",
-    "stub:compat/stubs/include/ui/LayerStack.h",
-    "stub:compat/stubs/include/ui/PixelFormat.h",
-    "stub:compat/stubs/include/ui/Rect.h"
+    "stub:compat/stubs/include/binder/IPCThreadState.h"
    ]
   },
   "NanoMenu.h": {
@@ -775,6 +813,7 @@
     "nano:NanoDiscs.h",
     "nano:NanoDisplayTarget.h",
     "nano:NanoEsdeTheme.h",
+    "nano:NanoFeatures.gen.h",
     "nano:NanoFileJob.h",
     "nano:NanoFocus.h",
     "nano:NanoFrameFlag.h",
@@ -810,11 +849,11 @@
     "nano:NanoWifiResult.h",
     "nano:NanoWorkerExit.h",
     "nano:NanoWriteBuffer.h",
+    "nano:platform/seams/Folders.h",
     "shim:compat/include/sys/system_properties.h",
     "shim:compat/include/utils/Thread.h",
     "stub:compat/stubs/include/android/looper.h",
-    "stub:compat/stubs/include/android/sensor.h",
-    "stub:compat/stubs/include/binder/IBinder.h"
+    "stub:compat/stubs/include/android/sensor.h"
    ]
   },
   "NanoMenuAppRefresh.cpp": {
@@ -846,6 +885,7 @@
     "nano:NanoButtonMapReaders.h",
     "nano:NanoDeviceKeys.h",
     "nano:NanoDolphinWii.h",
+    "nano:NanoFeatures.gen.h",
     "nano:NanoHotkeys.h",
     "nano:NanoI18n.h",
     "nano:NanoMenu.h",
@@ -854,6 +894,7 @@
     "nano:NanoOwnedFiles.h",
     "nano:NanoPlatform.h",
     "nano:platform/seams/ButtonMapPaths.h",
+    "nano:platform/seams/Folders.h",
     "shim:compat/include/android-base/properties.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h",
@@ -907,6 +948,8 @@
     "lib:gles:GLES2/gl2ext.h",
     "lib:libdrm:drm.h",
     "lib:libdrm:drm_mode.h",
+    "nano:NanoFeatures.gen.h",
+    "nano:platform/seams/Window.h",
     "stub:compat/stubs/include/android/hardware_buffer.h"
    ]
   },
@@ -952,6 +995,7 @@
     "nano:NanoArchive.h",
     "nano:NanoEsdeTheme.h",
     "nano:NanoEsdeThemeDownload.h",
+    "nano:NanoFeatures.gen.h",
     "nano:NanoI18n.h",
     "nano:NanoJson.h",
     "nano:NanoLaunch.h",
@@ -971,6 +1015,7 @@
   "NanoMenuFileExplorer.cpp": {
    "includes": [
     "nano:NanoAppFiles.h",
+    "nano:NanoFeatures.gen.h",
     "nano:NanoFileJob.h",
     "nano:NanoI18n.h",
     "nano:NanoMenu.h",
@@ -984,6 +1029,7 @@
     "nano:NanoMenuUtils.h",
     "nano:NanoSdMove.h",
     "nano:NanoSystemsHeal.h",
+    "nano:platform/seams/Folders.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/utils/Log.h"
    ]
@@ -995,6 +1041,7 @@
     "nano:NanoAbxy.h",
     "nano:NanoBacklight.h",
     "nano:NanoDeviceKeys.h",
+    "nano:NanoFeatures.gen.h",
     "nano:NanoHotkeys.h",
     "nano:NanoI18n.h",
     "nano:NanoIdlePolicy.h",
@@ -1027,6 +1074,7 @@
     "nano:NanoMediaFetch.h",
     "nano:NanoMenu.h",
     "nano:NanoMenuPS3.h",
+    "nano:platform/seams/Folders.h",
     "shim:compat/include/android/log.h",
     "shim:compat/include/cutils/properties.h"
    ]
@@ -1047,6 +1095,7 @@
     "nano:NanoAudio.h",
     "nano:NanoMenu.h",
     "nano:NanoVideo.h",
+    "nano:platform/seams/Folders.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h"
    ]
@@ -1063,6 +1112,7 @@
   },
   "NanoMenuMonitorMode.cpp": {
    "includes": [
+    "nano:NanoFeatures.gen.h",
     "nano:NanoI18n.h",
     "nano:NanoLaunch.h",
     "nano:NanoMenu.h",
@@ -1078,6 +1128,7 @@
   "NanoMenuMtp.cpp": {
    "includes": [
     "nano:NanoDisplayTarget.h",
+    "nano:NanoFeatures.gen.h",
     "nano:NanoI18n.h",
     "nano:NanoMenu.h",
     "nano:NanoMenuShaders.h",
@@ -1086,6 +1137,7 @@
     "nano:NanoUsbGuard.h",
     "nano:NanoWriteBuffer.h",
     "nano:platform/seams/DeviceInfo.h",
+    "nano:platform/seams/Folders.h",
     "nano:platform/seams/UsbTransfer.h",
     "nano:platform/seams/WriteBuffer.h",
     "shim:compat/include/cutils/properties.h",
@@ -1105,6 +1157,7 @@
     "nano:NanoMenuPS3.h",
     "nano:NanoMenuPS3Bg.h",
     "nano:NanoMenuShaders.h",
+    "nano:platform/seams/Folders.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/utils/Log.h",
     "shim:compat/include/utils/SystemClock.h"
@@ -1117,6 +1170,7 @@
     "lib:libpng:png.h",
     "nano:NanoMenuMusicCanyon.h",
     "nano:NanoMenuPS3.h",
+    "nano:platform/seams/Folders.h",
     "shim:compat/include/utils/Log.h"
    ]
   },
@@ -1134,6 +1188,7 @@
     "nano:NanoMenuMusicGlobe.h",
     "nano:NanoMenuMusicGlobeScenes.h",
     "nano:NanoMenuPS3.h",
+    "nano:platform/seams/Folders.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/utils/Log.h"
    ]
@@ -1147,6 +1202,7 @@
   "NanoMenuNdsBanner.cpp": {
    "includes": [
     "nano:NanoMenu.h",
+    "nano:platform/seams/Folders.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h",
     "shim:compat/include/utils/SystemClock.h"
@@ -1156,12 +1212,14 @@
    "includes": [
     "nano:NanoMenu.h",
     "nano:NanoPlatform.h",
+    "nano:platform/seams/Folders.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h"
    ]
   },
   "NanoMenuOta.cpp": {
    "includes": [
+    "nano:NanoFeatures.gen.h",
     "nano:NanoI18n.h",
     "nano:NanoJson.h",
     "nano:NanoMenu.h",
@@ -1179,8 +1237,9 @@
     "nano:NanoAbxy.h",
     "nano:NanoCloseLabel.h",
     "nano:NanoDeviceKeys.h",
-    "nano:NanoDisplayTargetSf.h",
+    "nano:NanoDisplayTarget.h",
     "nano:NanoDockState.h",
+    "nano:NanoFeatures.gen.h",
     "nano:NanoFocus.h",
     "nano:NanoHotkeys.h",
     "nano:NanoI18n.h",
@@ -1191,6 +1250,7 @@
     "nano:NanoMenuPS3.h",
     "nano:NanoMenuPS3Bg.h",
     "nano:NanoMenuUtils.h",
+    "nano:NanoMonitor.h",
     "nano:NanoMoveApp.h",
     "nano:NanoOrientToken.h",
     "nano:NanoOverlayPause.h",
@@ -1202,6 +1262,7 @@
     "nano:NanoSdMove.h",
     "nano:NanoTriggerKeys.h",
     "nano:platform/seams/Apps.h",
+    "nano:platform/seams/Folders.h",
     "nano:platform/seams/Keyboards.h",
     "nano:platform/seams/LaunchWatch.h",
     "nano:platform/seams/OverlayLaunch.h",
@@ -1211,13 +1272,7 @@
     "shim:compat/include/sys/system_properties.h",
     "shim:compat/include/utils/Log.h",
     "shim:compat/include/utils/SystemClock.h",
-    "shim:compat/include/utils/Timers.h",
-    "stub:compat/stubs/include/gui/LayerState.h",
-    "stub:compat/stubs/include/gui/Surface.h",
-    "stub:compat/stubs/include/gui/SurfaceComposerClient.h",
-    "stub:compat/stubs/include/gui/SurfaceControl.h",
-    "stub:compat/stubs/include/ui/DisplayMode.h",
-    "stub:compat/stubs/include/ui/DisplayState.h"
+    "shim:compat/include/utils/Timers.h"
    ]
   },
   "NanoMenuPS3Bg.cpp": {
@@ -1226,9 +1281,11 @@
     "lib:gles:GLES2/gl2.h",
     "lib:gles:GLES2/gl2ext.h",
     "lib:libpng:png.h",
+    "nano:NanoFeatures.gen.h",
     "nano:NanoMenuPS3.h",
     "nano:NanoMenuPS3Bg.h",
     "nano:NanoMenuPS3Particles.h",
+    "nano:platform/seams/Folders.h",
     "shim:compat/include/android-base/properties.h",
     "shim:compat/include/utils/Log.h"
    ],
@@ -1245,8 +1302,10 @@
    "includes": [
     "lib:gles:GLES2/gl2.h",
     "nano:NanoBootChime.h",
+    "nano:NanoFeatures.gen.h",
     "nano:NanoMenu.h",
     "nano:NanoPlatform.h",
+    "nano:platform/seams/Folders.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/utils/Log.h",
     "shim:compat/include/utils/SystemClock.h",
@@ -1259,6 +1318,7 @@
     "lib:egl:EGL/eglext.h",
     "lib:gles:GLES2/gl2.h",
     "lib:gles:GLES2/gl2ext.h",
+    "nano:NanoFeatures.gen.h",
     "nano:NanoI18n.h",
     "nano:NanoMenu.h",
     "nano:NanoMenuDrm.h",
@@ -1268,24 +1328,12 @@
     "nano:NanoMenuShaders.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/sys/system_properties.h",
-    "shim:compat/include/utils/Log.h",
-    "stub:compat/stubs/include/android/gui/BnScreenCaptureListener.h",
-    "stub:compat/stubs/include/gui/BufferItem.h",
-    "stub:compat/stubs/include/gui/BufferItemConsumer.h",
-    "stub:compat/stubs/include/gui/BufferQueue.h",
-    "stub:compat/stubs/include/gui/DisplayCaptureArgs.h",
-    "stub:compat/stubs/include/gui/LayerState.h",
-    "stub:compat/stubs/include/gui/SurfaceComposerClient.h",
-    "stub:compat/stubs/include/ui/DisplayState.h",
-    "stub:compat/stubs/include/ui/Fence.h",
-    "stub:compat/stubs/include/ui/GraphicBuffer.h",
-    "stub:compat/stubs/include/ui/PixelFormat.h",
-    "stub:compat/stubs/include/ui/Rect.h",
-    "stub:compat/stubs/include/utils/String8.h"
+    "shim:compat/include/utils/Log.h"
    ]
   },
   "NanoMenuPS3Data.h": {
    "includes": [
+    "nano:NanoFeatures.gen.h",
     "nano:NanoMenu.h",
     "nano:platform/seams/EmulatorPaths.h"
    ]
@@ -1299,6 +1347,7 @@
     "nano:NanoMenu.h",
     "nano:NanoPlatform.h",
     "nano:NanoSystemsHeal.h",
+    "nano:platform/seams/Folders.h",
     "shim:compat/include/utils/Log.h"
    ]
   },
@@ -1314,6 +1363,7 @@
     "nano:NanoSystemsHeal.h",
     "nano:platform/seams/Apps.h",
     "nano:platform/seams/EmulatorPaths.h",
+    "nano:platform/seams/Folders.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/utils/Log.h"
    ]
@@ -1325,6 +1375,7 @@
     "lib:libpng:png.h",
     "nano:NanoMenuPS3.h",
     "nano:NanoMenuPS3Globe.h",
+    "nano:platform/seams/Folders.h",
     "shim:compat/include/utils/Log.h"
    ]
   },
@@ -1341,6 +1392,7 @@
     "nano:NanoMenuPS3.h",
     "nano:NanoMenuPS3Bg.h",
     "nano:NanoSystemsHeal.h",
+    "nano:platform/seams/Folders.h",
     "shim:compat/include/utils/Log.h"
    ]
   },
@@ -1351,6 +1403,7 @@
     "nano:NanoMenu.h",
     "nano:NanoMenuPS3.h",
     "nano:NanoMenuPS3Bg.h",
+    "nano:platform/seams/Folders.h",
     "nano:stb_image.h",
     "nano:xmb_icons.h",
     "shim:compat/include/utils/Log.h"
@@ -1371,6 +1424,7 @@
     "nano:NanoCloseLabel.h",
     "nano:NanoDeviceKeys.h",
     "nano:NanoDsLayout.h",
+    "nano:NanoFeatures.gen.h",
     "nano:NanoHotkeys.h",
     "nano:NanoI18n.h",
     "nano:NanoJson.h",
@@ -1407,6 +1461,7 @@
     "nano:platform/seams/Clock.h",
     "nano:platform/seams/Debug.h",
     "nano:platform/seams/FactoryReset.h",
+    "nano:platform/seams/Folders.h",
     "nano:platform/seams/GameMenu.h",
     "nano:platform/seams/PadOpen.h",
     "nano:platform/seams/Radios.h",
@@ -1453,6 +1508,7 @@
     "nano:NanoMenu.h",
     "nano:NanoMenuDrm.h",
     "nano:NanoMenuPS3.h",
+    "nano:platform/seams/Folders.h",
     "shim:compat/include/android/bitmap.h",
     "shim:compat/include/android/imagedecoder.h",
     "shim:compat/include/android/rect.h",
@@ -1484,6 +1540,7 @@
     "nano:NanoMediaFetch.h",
     "nano:NanoMenu.h",
     "nano:NanoMenuPS3.h",
+    "nano:platform/seams/Folders.h",
     "shim:compat/include/android/log.h",
     "shim:compat/include/cutils/properties.h"
    ]
@@ -1496,7 +1553,8 @@
     "lib:gles:GLES2/gl2ext.h",
     "lib:libpng:png.h",
     "nano:DrasticRunner.h",
-    "nano:NanoDisplayTargetSf.h",
+    "nano:NanoDisplayTarget.h",
+    "nano:NanoFeatures.gen.h",
     "nano:NanoGlyphPack.h",
     "nano:NanoI18n.h",
     "nano:NanoMenu.h",
@@ -1508,6 +1566,7 @@
     "nano:NanoMenuStrings.h",
     "nano:NanoOverlayRaise.h",
     "nano:NanoPlatform.h",
+    "nano:platform/seams/Folders.h",
     "nano:platform/seams/Hud.h",
     "nano:platform/seams/OverlayLayer.h",
     "nano:platform/seams/Panels.h",
@@ -1520,18 +1579,7 @@
     "shim:compat/include/system/thread_defs.h",
     "shim:compat/include/utils/Log.h",
     "shim:compat/include/utils/SystemClock.h",
-    "shim:compat/include/utils/Timers.h",
-    "stub:compat/stubs/include/gui/DisplayCaptureArgs.h",
-    "stub:compat/stubs/include/gui/Surface.h",
-    "stub:compat/stubs/include/gui/SurfaceComposerClient.h",
-    "stub:compat/stubs/include/gui/SyncScreenCaptureListener.h",
-    "stub:compat/stubs/include/ui/DisplayMode.h",
-    "stub:compat/stubs/include/ui/DisplayState.h",
-    "stub:compat/stubs/include/ui/GraphicBuffer.h",
-    "stub:compat/stubs/include/ui/LayerStack.h",
-    "stub:compat/stubs/include/ui/PixelFormat.h",
-    "stub:compat/stubs/include/ui/Rect.h",
-    "stub:compat/stubs/include/ui/StaticDisplayInfo.h"
+    "shim:compat/include/utils/Timers.h"
    ]
   },
   "NanoMenuRgbFollow.cpp": {
@@ -1557,6 +1605,7 @@
     "nano:NanoSdAdopt.h",
     "nano:NanoSdMove.h",
     "nano:platform/seams/EmulatorPaths.h",
+    "nano:platform/seams/Folders.h",
     "shim:compat/include/sys/system_properties.h",
     "shim:compat/include/utils/Log.h"
    ]
@@ -1592,6 +1641,7 @@
   "NanoMenuSettings.cpp": {
    "includes": [
     "lib:gles:GLES2/gl2.h",
+    "nano:NanoFeatures.gen.h",
     "nano:NanoI18n.h",
     "nano:NanoMenu.h",
     "nano:NanoMenuShaders.h",
@@ -1599,6 +1649,7 @@
     "nano:NanoSysInfo.h",
     "nano:platform/seams/Debug.h",
     "nano:platform/seams/DeviceInfo.h",
+    "nano:platform/seams/Folders.h",
     "nano:platform/seams/WifiConfig.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h"
@@ -1617,6 +1668,7 @@
   },
   "NanoMenuSettingsTree.cpp": {
    "includes": [
+    "nano:NanoFeatures.gen.h",
     "nano:NanoI18n.h",
     "nano:NanoMenu.h",
     "nano:NanoMenuSettingsTree.h",
@@ -1683,6 +1735,7 @@
     "nano:NanoMenuStrings.h",
     "nano:NanoPkgList.h",
     "nano:NanoPlatform.h",
+    "nano:platform/seams/Folders.h",
     "shim:compat/include/android-base/properties.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/utils/Log.h"
@@ -1719,6 +1772,7 @@
     "nano:NanoPlatform.h",
     "nano:NanoSdMove.h",
     "nano:NanoSliderHud.h",
+    "nano:platform/seams/Folders.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/utils/Log.h",
     "stub:compat/stubs/include/aidl/android/hardware/health/BatteryStatus.h",
@@ -1731,9 +1785,16 @@
     "stub:compat/stubs/include/android/hardware/health/2.0/IHealth.h"
    ]
   },
+  "NanoMenuTurn.cpp": {
+   "includes": [
+    "nano:NanoCanvasTurn.h",
+    "nano:NanoMenuDrm.h"
+   ]
+  },
   "NanoMenuUtils.h": {
    "includes": [
     "nano:NanoRaConfig.h",
+    "nano:platform/seams/Folders.h",
     "shim:compat/include/android-base/properties.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/utils/Log.h"
@@ -1751,6 +1812,7 @@
     "nano:NanoTextWrap.h",
     "nano:NanoTsDescramble.h",
     "nano:NanoVideo.h",
+    "nano:platform/seams/Folders.h",
     "nano:shade/GlobalShaderModel.h",
     "shim:compat/include/android/log.h",
     "shim:compat/include/cutils/properties.h",
@@ -1783,6 +1845,7 @@
     "nano:NanoSystemsHeal.h",
     "nano:platform/seams/Apps.h",
     "nano:platform/seams/EmulatorPaths.h",
+    "nano:platform/seams/Folders.h",
     "shim:compat/include/android-base/properties.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/utils/Log.h",
@@ -1834,6 +1897,7 @@
     "nano:NanoOskLayouts.h",
     "nano:NanoOskLayoutsExtra.h",
     "nano:NanoUtf8Case.h",
+    "nano:platform/seams/Folders.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/utils/Log.h"
    ]
@@ -1884,6 +1948,11 @@
     "nano:NanoOwnedFiles.h"
    ]
   },
+  "NanoOwnedFiles.h": {
+   "includes": [
+    "nano:platform/seams/Folders.h"
+   ]
+  },
   "NanoPadStandard.h": {
    "includes": [
     "nano:NanoButtonMap.h"
@@ -1902,6 +1971,7 @@
   },
   "NanoPlatform.cpp": {
    "includes": [
+    "nano:NanoFeatures.gen.h",
     "nano:NanoPlatform.h",
     "shim:compat/include/log/log.h"
    ]
@@ -1917,6 +1987,11 @@
     "nano:NanoJson.h",
     "nano:NanoPrompt.h",
     "nano:NanoTextWrap.h"
+   ]
+  },
+  "NanoPrompt.h": {
+   "includes": [
+    "nano:platform/seams/Folders.h"
    ]
   },
   "NanoProvisionFile.cpp": {
@@ -1941,7 +2016,13 @@
   "NanoRaConfig.cpp": {
    "includes": [
     "nano:NanoOwnedFiles.h",
-    "nano:NanoRaConfig.h"
+    "nano:NanoRaConfig.h",
+    "nano:platform/seams/Folders.h"
+   ]
+  },
+  "NanoRaConfig.h": {
+   "includes": [
+    "nano:platform/seams/Folders.h"
    ]
   },
   "NanoRescueAsyncSurface.h": {
@@ -2010,13 +2091,15 @@
     "nano:NanoJson.h",
     "nano:NanoScrapeQueue.h",
     "nano:NanoScraperDevCreds.h",
+    "nano:platform/seams/Folders.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h"
    ]
   },
   "NanoScrapeQueue.h": {
    "includes": [
-    "nano:NanoScraper.h"
+    "nano:NanoScraper.h",
+    "nano:platform/seams/Folders.h"
    ]
   },
   "NanoScrapeWorker.cpp": {
@@ -2037,6 +2120,7 @@
     "nano:NanoScrapeQueue.h",
     "nano:NanoScraper.h",
     "nano:NanoScummvmList.h",
+    "nano:platform/seams/Folders.h",
     "shim:compat/include/log/log.h",
     "shim:compat/include/utils/SystemClock.h"
    ]
@@ -2059,6 +2143,11 @@
   "NanoScummvmList.cpp": {
    "includes": [
     "nano:NanoScummvmList.h"
+   ]
+  },
+  "NanoScummvmList.h": {
+   "includes": [
+    "nano:platform/seams/Folders.h"
    ]
   },
   "NanoSdAdopt.cpp": {
@@ -2089,6 +2178,7 @@
     "nano:NanoSdMove.h",
     "nano:platform/seams/Apps.h",
     "nano:platform/seams/FileOps.h",
+    "nano:platform/seams/Folders.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h",
     "shim:compat/include/utils/SystemClock.h"
@@ -2106,6 +2196,7 @@
   },
   "NanoShadeCompile.cpp": {
    "includes": [
+    "nano:NanoFeatures.gen.h",
     "nano:NanoFrameFlag.h",
     "nano:NanoPlatform.h",
     "nano:NanoShadeCompile.h",
@@ -2145,6 +2236,11 @@
     "nano:NanoSystemsHeal.h"
    ]
   },
+  "NanoSystemsHeal.h": {
+   "includes": [
+    "nano:platform/seams/Folders.h"
+   ]
+  },
   "NanoTextWrap.cpp": {
    "includes": [
     "nano:NanoTextWrap.h"
@@ -2159,6 +2255,7 @@
     "nano:NanoEsdeSystemName.h",
     "nano:NanoEsdeTheme.h",
     "nano:NanoEsdeThemeFallback.h",
+    "nano:NanoFeatures.gen.h",
     "nano:NanoI18n.h",
     "nano:NanoManual.h",
     "nano:NanoMenu.h",
@@ -2167,6 +2264,7 @@
     "nano:NanoUtf8Case.h",
     "nano:nanosvg/nanosvg.h",
     "nano:nanosvg/nanosvgrast.h",
+    "nano:platform/seams/Folders.h",
     "nano:stb_image.h",
     "shim:compat/include/android/bitmap.h",
     "shim:compat/include/android/imagedecoder.h",
@@ -2191,6 +2289,7 @@
   "NanoTsDemux.cpp": {
    "includes": [
     "nano:NanoAudio.h",
+    "nano:NanoFeatures.gen.h",
     "nano:NanoHls.h",
     "nano:NanoTsDemux.h",
     "nano:NanoVideo.h",
@@ -2232,11 +2331,14 @@
   "NanoVideo.cpp": {
    "includes": [
     "lib:gles:GLES2/gl2ext.h",
+    "nano:NanoFeatures.gen.h",
     "nano:NanoHls.h",
     "nano:NanoTsDescramble.h",
     "nano:NanoVideo.h",
     "shim:compat/include/android/log.h",
-    "shim:compat/include/cutils/properties.h",
+    "shim:compat/include/cutils/properties.h"
+   ],
+   "conditional": [
     "stub:compat/stubs/include/gui/BufferQueue.h",
     "stub:compat/stubs/include/gui/IGraphicBufferConsumer.h",
     "stub:compat/stubs/include/gui/IGraphicBufferProducer.h"
@@ -2245,15 +2347,18 @@
   "NanoVideo.h": {
    "includes": [
     "lib:gles:GLES2/gl2.h",
+    "nano:NanoFeatures.gen.h",
     "shim:compat/include/utils/StrongPointer.h",
-    "stub:compat/stubs/include/gui/GLConsumer.h",
-    "stub:compat/stubs/include/gui/Surface.h",
     "stub:compat/stubs/include/media/NdkImage.h",
     "stub:compat/stubs/include/media/NdkImageReader.h",
     "stub:compat/stubs/include/media/NdkMediaCodec.h",
     "stub:compat/stubs/include/media/NdkMediaDataSource.h",
     "stub:compat/stubs/include/media/NdkMediaExtractor.h",
     "stub:compat/stubs/include/media/NdkMediaFormat.h"
+   ],
+   "conditional": [
+    "stub:compat/stubs/include/gui/GLConsumer.h",
+    "stub:compat/stubs/include/gui/Surface.h"
    ]
   },
   "NanoWriteBuffer.cpp": {
@@ -2277,6 +2382,19 @@
   "bootscreen/nano_bootlogo.cpp": {
    "includes": [
     "nano:bootscreen/NanoBootArt.h"
+   ]
+  },
+  "compat/ndk/include/nanondk/prefix.h": {
+   "conditional": [
+    "shim:compat/include/android/imagedecoder.h",
+    "stub:compat/stubs/include/android/performance_hint.h"
+   ]
+  },
+  "compat/ndk/src/platform_only.cpp": {
+   "includes": [
+    "shim:compat/include/log/log.h",
+    "stub:compat/stubs/include/android/binder_manager.h",
+    "stub:compat/stubs/include/nanostubs/stub.h"
    ]
   },
   "compat/src/RefBase.cpp": {
@@ -2449,6 +2567,85 @@
   "nanosvg/nanosvgrast.h": {
    "includes": [
     "nano:nanosvg/nanosvg.h"
+   ]
+  },
+  "platform/android/AndroidPlatform.cpp": {
+   "includes": [
+    "nano:NanoPlatform.h",
+    "shim:compat/include/log/log.h",
+    "shim:compat/include/nanocompat/nanocompat.h"
+   ]
+  },
+  "platform/android/Seams.cpp": {
+   "includes": [
+    "nano:platform/seams/Apps.h",
+    "nano:platform/seams/BtPairing.h",
+    "nano:platform/seams/ButtonMapPaths.h",
+    "nano:platform/seams/Clock.h",
+    "nano:platform/seams/ControlCenter.h",
+    "nano:platform/seams/DeviceInfo.h",
+    "nano:platform/seams/EmulatorPaths.h",
+    "nano:platform/seams/FileOps.h",
+    "nano:platform/seams/GameMenu.h",
+    "nano:platform/seams/HotkeyPaths.h",
+    "nano:platform/seams/Http.h",
+    "nano:platform/seams/Hud.h",
+    "nano:platform/seams/Keyboards.h",
+    "nano:platform/seams/LaunchWatch.h",
+    "nano:platform/seams/MenuFeed.h",
+    "nano:platform/seams/OverlayLaunch.h",
+    "nano:platform/seams/OverlayLayer.h",
+    "nano:platform/seams/PadOpen.h",
+    "nano:platform/seams/PerfMode.h",
+    "nano:platform/seams/Radios.h",
+    "nano:platform/seams/SecondScreen.h",
+    "nano:platform/seams/SetupInstall.h",
+    "nano:platform/seams/ShareSecrets.h",
+    "nano:platform/seams/StorageNames.h",
+    "nano:platform/seams/StorePaths.h",
+    "nano:platform/seams/Updater.h",
+    "nano:platform/seams/WifiConfig.h"
+   ]
+  },
+  "platform/android/Window.cpp": {
+   "includes": [
+    "lib:egl:EGL/egl.h",
+    "nano:platform/android/Window.h",
+    "nano:platform/android/WindowSurface.h",
+    "shim:compat/include/log/log.h",
+    "stub:compat/stubs/include/android/native_window.h"
+   ]
+  },
+  "platform/android/WindowMenu.cpp": {
+   "includes": [
+    "lib:egl:EGL/egl.h",
+    "lib:gles:GLES2/gl2.h",
+    "nano:NanoMenu.h",
+    "nano:NanoMenuDrm.h",
+    "nano:NanoMenuMusicCanyon.h",
+    "nano:NanoMenuMusicGlobe.h",
+    "nano:NanoMenuPS3Bg.h",
+    "nano:NanoMenuPS3Globe.h",
+    "nano:NanoMenuPS3Particles.h",
+    "nano:NanoRescueShm.h",
+    "nano:NanoVideo.h",
+    "nano:platform/seams/Window.h",
+    "shim:compat/include/log/log.h",
+    "shim:compat/include/utils/SystemClock.h"
+   ]
+  },
+  "platform/android/WindowSurface.cpp": {
+   "includes": [
+    "lib:egl:EGL/egl.h",
+    "nano:platform/android/WindowSurface.h",
+    "nano:platform/seams/Window.h",
+    "shim:compat/include/log/log.h"
+   ]
+  },
+  "platform/android/WindowSurface.h": {
+   "includes": [
+    "lib:egl:EGL/egl.h",
+    "nano:platform/android/WindowGate.h"
    ]
   },
   "platform/firmware/Apps.cpp": {
@@ -2837,6 +3034,118 @@
     "shim:compat/include/utils/Log.h"
    ]
   },
+  "platform/firmware/SfClockCapture.cpp": {
+   "includes": [
+    "lib:egl:EGL/egl.h",
+    "lib:egl:EGL/eglext.h",
+    "lib:gles:GLES2/gl2.h",
+    "lib:gles:GLES2/gl2ext.h",
+    "nano:NanoMenu.h",
+    "nano:NanoMenuShaders.h",
+    "nano:platform/firmware/SfState.h",
+    "shim:compat/include/cutils/properties.h",
+    "shim:compat/include/utils/Log.h",
+    "stub:compat/stubs/include/android/gui/BnScreenCaptureListener.h",
+    "stub:compat/stubs/include/gui/BufferItem.h",
+    "stub:compat/stubs/include/gui/BufferItemConsumer.h",
+    "stub:compat/stubs/include/gui/BufferQueue.h",
+    "stub:compat/stubs/include/gui/DisplayCaptureArgs.h",
+    "stub:compat/stubs/include/gui/LayerState.h",
+    "stub:compat/stubs/include/gui/SurfaceComposerClient.h",
+    "stub:compat/stubs/include/ui/DisplayState.h",
+    "stub:compat/stubs/include/ui/Fence.h",
+    "stub:compat/stubs/include/ui/GraphicBuffer.h",
+    "stub:compat/stubs/include/ui/PixelFormat.h",
+    "stub:compat/stubs/include/ui/Rect.h",
+    "stub:compat/stubs/include/utils/String8.h"
+   ]
+  },
+  "platform/firmware/SfOverlay.cpp": {
+   "includes": [
+    "lib:egl:EGL/egl.h",
+    "lib:egl:EGL/eglext.h",
+    "lib:gles:GLES2/gl2.h",
+    "nano:NanoDisplayTargetSf.h",
+    "nano:NanoDockState.h",
+    "nano:NanoMenu.h",
+    "nano:NanoMenuDrm.h",
+    "nano:platform/firmware/SfState.h",
+    "shim:compat/include/cutils/properties.h",
+    "shim:compat/include/utils/Log.h",
+    "shim:compat/include/utils/SystemClock.h",
+    "shim:compat/include/utils/Timers.h",
+    "stub:compat/stubs/include/gui/DisplayCaptureArgs.h",
+    "stub:compat/stubs/include/gui/LayerState.h",
+    "stub:compat/stubs/include/gui/Surface.h",
+    "stub:compat/stubs/include/gui/SurfaceComposerClient.h",
+    "stub:compat/stubs/include/gui/SurfaceControl.h",
+    "stub:compat/stubs/include/gui/SyncScreenCaptureListener.h",
+    "stub:compat/stubs/include/ui/DisplayMode.h",
+    "stub:compat/stubs/include/ui/DisplayState.h",
+    "stub:compat/stubs/include/ui/GraphicBuffer.h",
+    "stub:compat/stubs/include/ui/LayerStack.h",
+    "stub:compat/stubs/include/ui/PixelFormat.h",
+    "stub:compat/stubs/include/ui/Rect.h"
+   ]
+  },
+  "platform/firmware/SfSecondScreens.cpp": {
+   "includes": [
+    "lib:egl:EGL/egl.h",
+    "lib:egl:EGL/eglext.h",
+    "nano:NanoDisplayTargetSf.h",
+    "nano:NanoMenu.h",
+    "nano:NanoMenuDrm.h",
+    "nano:platform/firmware/SfState.h",
+    "shim:compat/include/cutils/properties.h",
+    "shim:compat/include/utils/Log.h",
+    "shim:compat/include/utils/SystemClock.h",
+    "shim:compat/include/utils/Timers.h",
+    "stub:compat/stubs/include/gui/Surface.h",
+    "stub:compat/stubs/include/gui/SurfaceComposerClient.h",
+    "stub:compat/stubs/include/gui/SurfaceControl.h",
+    "stub:compat/stubs/include/ui/DisplayMode.h",
+    "stub:compat/stubs/include/ui/DisplayState.h",
+    "stub:compat/stubs/include/ui/LayerStack.h",
+    "stub:compat/stubs/include/ui/PixelFormat.h",
+    "stub:compat/stubs/include/ui/Rect.h",
+    "stub:compat/stubs/include/ui/StaticDisplayInfo.h"
+   ]
+  },
+  "platform/firmware/SfState.h": {
+   "includes": [
+    "nano:NanoMenu.h",
+    "shim:compat/include/utils/Log.h",
+    "shim:compat/include/utils/RefBase.h",
+    "stub:compat/stubs/include/binder/IBinder.h",
+    "stub:compat/stubs/include/gui/Surface.h",
+    "stub:compat/stubs/include/gui/SurfaceComposerClient.h",
+    "stub:compat/stubs/include/gui/SurfaceControl.h"
+   ]
+  },
+  "platform/firmware/SfWindow.cpp": {
+   "includes": [
+    "lib:egl:EGL/egl.h",
+    "lib:egl:EGL/eglext.h",
+    "nano:NanoDisplayTargetSf.h",
+    "nano:NanoMenu.h",
+    "nano:NanoMenuDrm.h",
+    "nano:platform/firmware/SfState.h",
+    "nano:platform/seams/OverlayLayer.h",
+    "shim:compat/include/cutils/properties.h",
+    "shim:compat/include/utils/Log.h",
+    "shim:compat/include/utils/SystemClock.h",
+    "shim:compat/include/utils/Timers.h",
+    "stub:compat/stubs/include/binder/IServiceManager.h",
+    "stub:compat/stubs/include/gui/ISurfaceComposer.h",
+    "stub:compat/stubs/include/gui/Surface.h",
+    "stub:compat/stubs/include/gui/SurfaceComposerClient.h",
+    "stub:compat/stubs/include/ui/DisplayMode.h",
+    "stub:compat/stubs/include/ui/DisplayState.h",
+    "stub:compat/stubs/include/ui/LayerStack.h",
+    "stub:compat/stubs/include/ui/PixelFormat.h",
+    "stub:compat/stubs/include/ui/Rect.h"
+   ]
+  },
   "platform/firmware/ShaderCompile.cpp": {
    "includes": [
     "nano:platform/seams/ShaderCompile.h"
@@ -2957,6 +3266,7 @@
    "includes": [
     "nano:NanoCanvasTurn.h",
     "nano:NanoMenuDrm.h",
+    "nano:platform/host/FrameCapture.h",
     "nano:platform/host/HostControl.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h"
@@ -3194,6 +3504,17 @@
     "nano:platform/seams/FileOps.h"
    ]
   },
+  "platform/host/FrameCapture.cpp": {
+   "includes": [
+    "nano:platform/host/FrameCapture.h",
+    "shim:compat/include/log/log.h"
+   ]
+  },
+  "platform/host/FrameCapture.h": {
+   "includes": [
+    "lib:gles:GLES2/gl2.h"
+   ]
+  },
   "platform/host/GameMenu.cpp": {
    "includes": [
     "nano:platform/host/FakeSys.h",
@@ -3225,6 +3546,7 @@
   },
   "platform/host/HostPlatform.cpp": {
    "includes": [
+    "nano:NanoFeatures.gen.h",
     "nano:NanoPlatform.h",
     "nano:platform/host/FakeAudio.h",
     "nano:platform/host/FakeBoot.h",
@@ -3240,6 +3562,8 @@
     "nano:platform/host/FakePower.h",
     "nano:platform/host/FakeSettings.h",
     "nano:platform/host/HostConfig.h",
+    "nano:platform/host/HostControl.h",
+    "nano:platform/host/Window.h",
     "nano:platform/seams/TouchViz.h",
     "shim:compat/include/log/log.h",
     "shim:compat/include/nanocompat/nanocompat.h"
@@ -3382,6 +3706,18 @@
    "includes": [
     "nano:platform/host/HostControl.h",
     "nano:platform/seams/WifiConfig.h"
+   ]
+  },
+  "platform/host/Window.cpp": {
+   "includes": [
+    "lib:egl:EGL/egl.h",
+    "lib:gles:GLES2/gl2.h",
+    "nano:platform/android/WindowSurface.h",
+    "nano:platform/host/FrameCapture.h",
+    "nano:platform/host/HostControl.h",
+    "nano:platform/host/Window.h",
+    "shim:compat/include/cutils/properties.h",
+    "shim:compat/include/log/log.h"
    ]
   },
   "platform/host/WriteBuffer.cpp": {
@@ -5102,6 +5438,11 @@
     "gtest:gtest/gtest.h"
    ]
   },
+  "platform/seams/Folders.h": {
+   "conditional": [
+    "android:android/set_abort_message.h"
+   ]
+  },
   "platform/seams/RgbFollow.h": {
    "includes": [
     "nano:NanoRgbFollow.h"
@@ -5801,6 +6142,11 @@
     "nano:test/host/glstub/glstub.h"
    ]
   },
+  "test/host/glstub/system.c": {
+   "includes": [
+    "nano:test/host/glstub/glstub.h"
+   ]
+  },
   "test/host/headless/main_headless.cpp": {
    "includes": [
     "nano:NanoMenu.h",
@@ -6119,6 +6465,12 @@
     "nano:test/host/headless/tests/headless_test_util.h"
    ]
   },
+  "test/host/headless/tests/window_gate_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:platform/android/WindowGate.h"
+   ]
+  },
   "test/host/stubgen/testdata/core.cpp": {
    "includes": [
     "nano:test/host/stubgen/testdata/fake.h"
@@ -6391,10 +6743,23 @@
     "nano:test/unit/nano_test_util.h"
    ]
   },
+  "test/unit/NanoFeatures_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoFeatures.gen.h"
+   ]
+  },
   "test/unit/NanoFocus_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
     "nano:NanoFocus.h"
+   ]
+  },
+  "test/unit/NanoFolders_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:platform/seams/Folders.h",
+    "nano:platform/seams/StorageNames.h"
    ]
   },
   "test/unit/NanoFrameFlag_test.cpp": {
@@ -7316,8 +7681,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -7337,8 +7701,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -7387,8 +7750,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -7408,8 +7770,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -7517,8 +7878,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -7619,8 +7979,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -7795,18 +8154,7 @@
      "android/native_window.h",
      "android/performance_hint.h",
      "android/sensor.h",
-     "binder/IBinder.h",
-     "binder/IPCThreadState.h",
-     "binder/IServiceManager.h",
-     "gui/ISurfaceComposer.h",
-     "gui/Surface.h",
-     "gui/SurfaceComposerClient.h",
-     "ui/DisplayMode.h",
-     "ui/DisplayState.h",
-     "ui/LayerStack.h",
-     "ui/PixelFormat.h",
-     "ui/Rect.h",
-     "ui/StaticDisplayInfo.h"
+     "binder/IPCThreadState.h"
     ]
    }
   },
@@ -7826,8 +8174,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -7853,8 +8200,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -7881,8 +8227,7 @@
     "stub": [
      "android/hardware_buffer.h",
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -7965,8 +8310,7 @@
     "stub": [
      "android/hardware_buffer.h",
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -7987,9 +8331,6 @@
     "stub": [
      "android/looper.h",
      "android/sensor.h",
-     "binder/IBinder.h",
-     "gui/GLConsumer.h",
-     "gui/Surface.h",
      "media/NdkImage.h",
      "media/NdkImageReader.h",
      "media/NdkMediaCodec.h",
@@ -8015,8 +8356,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -8036,8 +8376,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -8064,8 +8403,7 @@
     "stub": [
      "android/hardware_buffer.h",
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -8085,8 +8423,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -8106,8 +8443,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -8128,9 +8464,6 @@
     "stub": [
      "android/looper.h",
      "android/sensor.h",
-     "binder/IBinder.h",
-     "gui/GLConsumer.h",
-     "gui/Surface.h",
      "media/NdkImage.h",
      "media/NdkImageReader.h",
      "media/NdkMediaCodec.h",
@@ -8156,8 +8489,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -8177,8 +8509,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -8199,7 +8530,6 @@
     "stub": [
      "android/looper.h",
      "android/sensor.h",
-     "binder/IBinder.h",
      "binder/IServiceManager.h",
      "utils/String16.h"
     ]
@@ -8228,8 +8558,7 @@
     "stub": [
      "android/hardware_buffer.h",
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -8277,8 +8606,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -8298,8 +8626,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -8326,8 +8653,7 @@
     "stub": [
      "android/hardware_buffer.h",
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -8347,15 +8673,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h",
-     "gui/LayerState.h",
-     "gui/Surface.h",
-     "gui/SurfaceComposerClient.h",
-     "gui/SurfaceControl.h",
-     "ui/DisplayMode.h",
-     "ui/DisplayState.h",
-     "ui/StaticDisplayInfo.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -8393,7 +8711,6 @@
     "stub": [
      "android/looper.h",
      "android/sensor.h",
-     "binder/IBinder.h",
      "binder/IServiceManager.h"
     ]
    }
@@ -8419,23 +8736,9 @@
      "drm_mode.h"
     ],
     "stub": [
-     "android/gui/BnScreenCaptureListener.h",
      "android/hardware_buffer.h",
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h",
-     "gui/BufferItem.h",
-     "gui/BufferItemConsumer.h",
-     "gui/BufferQueue.h",
-     "gui/DisplayCaptureArgs.h",
-     "gui/LayerState.h",
-     "gui/SurfaceComposerClient.h",
-     "ui/DisplayState.h",
-     "ui/Fence.h",
-     "ui/GraphicBuffer.h",
-     "ui/PixelFormat.h",
-     "ui/Rect.h",
-     "utils/String8.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -8455,8 +8758,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -8476,8 +8778,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -8511,8 +8812,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -8535,8 +8835,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -8573,9 +8872,6 @@
      "android/hardware_buffer.h",
      "android/looper.h",
      "android/sensor.h",
-     "binder/IBinder.h",
-     "gui/GLConsumer.h",
-     "gui/Surface.h",
      "media/NdkImage.h",
      "media/NdkImageReader.h",
      "media/NdkMediaCodec.h",
@@ -8611,8 +8907,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -8639,8 +8934,7 @@
     "stub": [
      "android/hardware_buffer.h",
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -8660,8 +8954,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -8681,8 +8974,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -8712,19 +9004,7 @@
     "stub": [
      "android/hardware_buffer.h",
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h",
-     "gui/DisplayCaptureArgs.h",
-     "gui/Surface.h",
-     "gui/SurfaceComposerClient.h",
-     "gui/SyncScreenCaptureListener.h",
-     "ui/DisplayMode.h",
-     "ui/DisplayState.h",
-     "ui/GraphicBuffer.h",
-     "ui/LayerStack.h",
-     "ui/PixelFormat.h",
-     "ui/Rect.h",
-     "ui/StaticDisplayInfo.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -8766,8 +9046,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -8787,8 +9066,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -8808,8 +9086,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -8829,8 +9106,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -8850,8 +9126,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -8871,8 +9146,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -8892,8 +9166,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -8920,8 +9193,7 @@
     "stub": [
      "android/hardware_buffer.h",
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -8941,8 +9213,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -8962,8 +9233,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -8989,8 +9259,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -9018,8 +9287,30 @@
      "android/binder_manager.h",
      "android/hardware/health/2.0/IHealth.h",
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
+    ]
+   }
+  },
+  "NanoMenuTurn.cpp": {
+   "modules": [
+    "drastic_nano_shared_srcs",
+    "gammaos-nano"
+   ],
+   "needs": {
+    "lib:egl": [
+     "EGL/egl.h",
+     "EGL/eglext.h"
+    ],
+    "lib:gles": [
+     "GLES2/gl2.h",
+     "GLES2/gl2ext.h"
+    ],
+    "lib:libdrm": [
+     "drm.h",
+     "drm_mode.h"
+    ],
+    "stub": [
+     "android/hardware_buffer.h"
     ]
    }
   },
@@ -9047,9 +9338,6 @@
      "android/hardware_buffer.h",
      "android/looper.h",
      "android/sensor.h",
-     "binder/IBinder.h",
-     "gui/GLConsumer.h",
-     "gui/Surface.h",
      "media/NdkImage.h",
      "media/NdkImageReader.h",
      "media/NdkMediaCodec.h",
@@ -9085,8 +9373,7 @@
     "stub": [
      "android/hardware_buffer.h",
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -9139,8 +9426,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -9295,8 +9581,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -9357,8 +9642,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -9385,8 +9669,6 @@
      "GLES2/gl2.h"
     ],
     "stub": [
-     "gui/GLConsumer.h",
-     "gui/Surface.h",
      "media/NdkImage.h",
      "media/NdkImageReader.h",
      "media/NdkMediaCodec.h",
@@ -9437,11 +9719,6 @@
      "GLES2/gl2ext.h"
     ],
     "stub": [
-     "gui/BufferQueue.h",
-     "gui/GLConsumer.h",
-     "gui/IGraphicBufferConsumer.h",
-     "gui/IGraphicBufferProducer.h",
-     "gui/Surface.h",
      "media/NdkImage.h",
      "media/NdkImageReader.h",
      "media/NdkMediaCodec.h",
@@ -9533,7 +9810,6 @@
      "android/hardware_buffer.h",
      "android/looper.h",
      "android/sensor.h",
-     "binder/IBinder.h",
      "binder/IPCThreadState.h",
      "binder/IServiceManager.h"
     ]
@@ -9847,8 +10123,7 @@
      "android/binder_manager.h",
      "android/hardware/health/2.0/IHealth.h",
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -9881,6 +10156,161 @@
     "gammaos-nano"
    ],
    "needs": {}
+  },
+  "platform/firmware/SfClockCapture.cpp": {
+   "modules": [
+    "gammaos-nano"
+   ],
+   "needs": {
+    "lib:egl": [
+     "EGL/egl.h",
+     "EGL/eglext.h"
+    ],
+    "lib:freetype": [
+     "ft2build.h"
+    ],
+    "lib:gles": [
+     "GLES2/gl2.h",
+     "GLES2/gl2ext.h"
+    ],
+    "stub": [
+     "android/gui/BnScreenCaptureListener.h",
+     "android/looper.h",
+     "android/sensor.h",
+     "binder/IBinder.h",
+     "gui/BufferItem.h",
+     "gui/BufferItemConsumer.h",
+     "gui/BufferQueue.h",
+     "gui/DisplayCaptureArgs.h",
+     "gui/LayerState.h",
+     "gui/Surface.h",
+     "gui/SurfaceComposerClient.h",
+     "gui/SurfaceControl.h",
+     "ui/DisplayState.h",
+     "ui/Fence.h",
+     "ui/GraphicBuffer.h",
+     "ui/PixelFormat.h",
+     "ui/Rect.h",
+     "utils/String8.h"
+    ]
+   }
+  },
+  "platform/firmware/SfOverlay.cpp": {
+   "modules": [
+    "gammaos-nano"
+   ],
+   "needs": {
+    "lib:egl": [
+     "EGL/egl.h",
+     "EGL/eglext.h"
+    ],
+    "lib:freetype": [
+     "ft2build.h"
+    ],
+    "lib:gles": [
+     "GLES2/gl2.h",
+     "GLES2/gl2ext.h"
+    ],
+    "lib:libdrm": [
+     "drm.h",
+     "drm_mode.h"
+    ],
+    "stub": [
+     "android/hardware_buffer.h",
+     "android/looper.h",
+     "android/sensor.h",
+     "binder/IBinder.h",
+     "gui/DisplayCaptureArgs.h",
+     "gui/LayerState.h",
+     "gui/Surface.h",
+     "gui/SurfaceComposerClient.h",
+     "gui/SurfaceControl.h",
+     "gui/SyncScreenCaptureListener.h",
+     "ui/DisplayMode.h",
+     "ui/DisplayState.h",
+     "ui/GraphicBuffer.h",
+     "ui/LayerStack.h",
+     "ui/PixelFormat.h",
+     "ui/Rect.h",
+     "ui/StaticDisplayInfo.h"
+    ]
+   }
+  },
+  "platform/firmware/SfSecondScreens.cpp": {
+   "modules": [
+    "gammaos-nano"
+   ],
+   "needs": {
+    "lib:egl": [
+     "EGL/egl.h",
+     "EGL/eglext.h"
+    ],
+    "lib:freetype": [
+     "ft2build.h"
+    ],
+    "lib:gles": [
+     "GLES2/gl2.h",
+     "GLES2/gl2ext.h"
+    ],
+    "lib:libdrm": [
+     "drm.h",
+     "drm_mode.h"
+    ],
+    "stub": [
+     "android/hardware_buffer.h",
+     "android/looper.h",
+     "android/sensor.h",
+     "binder/IBinder.h",
+     "gui/Surface.h",
+     "gui/SurfaceComposerClient.h",
+     "gui/SurfaceControl.h",
+     "ui/DisplayMode.h",
+     "ui/DisplayState.h",
+     "ui/LayerStack.h",
+     "ui/PixelFormat.h",
+     "ui/Rect.h",
+     "ui/StaticDisplayInfo.h"
+    ]
+   }
+  },
+  "platform/firmware/SfWindow.cpp": {
+   "modules": [
+    "gammaos-nano"
+   ],
+   "needs": {
+    "lib:egl": [
+     "EGL/egl.h",
+     "EGL/eglext.h"
+    ],
+    "lib:freetype": [
+     "ft2build.h"
+    ],
+    "lib:gles": [
+     "GLES2/gl2.h",
+     "GLES2/gl2ext.h"
+    ],
+    "lib:libdrm": [
+     "drm.h",
+     "drm_mode.h"
+    ],
+    "stub": [
+     "android/hardware_buffer.h",
+     "android/looper.h",
+     "android/sensor.h",
+     "binder/IBinder.h",
+     "binder/IServiceManager.h",
+     "gui/ISurfaceComposer.h",
+     "gui/Surface.h",
+     "gui/SurfaceComposerClient.h",
+     "gui/SurfaceControl.h",
+     "ui/DisplayMode.h",
+     "ui/DisplayState.h",
+     "ui/LayerStack.h",
+     "ui/PixelFormat.h",
+     "ui/Rect.h",
+     "ui/StaticDisplayInfo.h"
+    ]
+   }
   },
   "platform/firmware/ShaderCompile.cpp": {
    "modules": [
@@ -10482,7 +10912,19 @@
     ]
    }
   },
+  "test/unit/NanoFeatures_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "test/unit/NanoFocus_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoFolders_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],
@@ -11019,6 +11461,7 @@
    "NanoMenu.cpp": "",
    "NanoLaunchCommit.cpp": "",
    "NanoPkgList.cpp": "",
+   "NanoMenuTurn.cpp": "",
    "NanoMenuXmb.cpp": "",
    "NanoMenuShaders.cpp": "",
    "NanoMenuEffects.cpp": "",
@@ -11199,6 +11642,10 @@
    "platform/firmware/SecondScreen.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Settings.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/SetupInstall.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
+   "platform/firmware/SfClockCapture.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
+   "platform/firmware/SfOverlay.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
+   "platform/firmware/SfSecondScreens.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
+   "platform/firmware/SfWindow.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/ShaderCompile.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/ShareSecrets.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/StorageNames.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",

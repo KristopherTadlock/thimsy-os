@@ -29,6 +29,7 @@
 #define LOG_TAG "GammaOSNano"
 
 #include "NanoEmuSync.h"
+#include "platform/seams/Folders.h"
 
 #include <algorithm>
 #include <cctype>
@@ -170,7 +171,7 @@ std::string wholeReturnFolder(const std::string& base, Spot atBase, Spot atFallb
 }
 
 std::string appPath(const Item& it) {
-    return it.media ? std::string("/data/media/0/Android/data/") + it.pkg + "/files/" + it.rel
+    return it.media ? std::string(NANO_INTERNAL_RAW "/Android/data/") + it.pkg + "/files/" + it.rel
                     : std::string("/data/data/") + it.pkg + "/" + it.rel;
 }
 

@@ -392,7 +392,8 @@ class MainScreen(Sections):
         self.assertIn("return nanoscreen::dualScreenRowsShown(externalDisplayMode(),\n"
                       '                                           property_get_int32("sys.gammaos.display.second", -1));',
                       mon)
-        self.assertIn('nanoseam::monitormodes::displayCommand("gammaos-main", args, &out);', mon)
+        self.assertIn('displayCommand("gammaos-main", args, &out);', mon)
+        self.assertIn("return nanoseam::monitormodes::displayCommand(command, args, out);", mon)
         self.assertIn("if (!mainScreenCall(MSC_TRY, nanoscreen::mainTryArgs(panel, game))) swapRefused();", mon)
         # The game named: an emulator's, or an Android game (an app Android Games lists); a game
         # Nano can't name is refused in Nano, never sent unnamed.
@@ -463,7 +464,7 @@ class Nano(Sections):
         tick = function(self.left(NANO + "NanoMenuOverlay.cpp"), "void NanoMenu::panelAppTick() {")
         self.assertIn("if (!sAdopted && (mDualPanel || mMonitorSecond)) {", tick)
         self.assertIn("if (!mDualPanel && !mMonitorSecond) {", tick)
-        self.assertIn('leaving = strcmp(mode, "dual") != 0 || !nanodisplay::monitorConnected();', tick)
+        self.assertIn('leaving = strcmp(mode, "dual") != 0 || !nanomonitor::monitorConnected();', tick)
         self.assertIn("if (leaving || gone) {", tick)
         self.assertNotIn("if (!mDualPanel || gone) {", tick)
         # Back reaches it on the monitor too (the second screen's id, with no panel surface).

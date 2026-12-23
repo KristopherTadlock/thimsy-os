@@ -25,6 +25,8 @@
 
 #include <log/log.h>
 
+#include "NanoFeatures.gen.h"
+
 namespace nanoplat {
 
 namespace {
@@ -34,8 +36,12 @@ std::atomic<Platform*> gPlatform{nullptr};
 
 Platform::~Platform() = default;
 
+static_assert(sizeof(feature::kCapOn) / sizeof(feature::kCapOn[0]) == static_cast<size_t>(Cap::Count),
+              "nano/features.json and enum class Cap differ: run tools/nano-tree/features.py write");
+
 bool Platform::has(Cap cap) const {
-    return caps != nullptr && caps->has(cap);
+    // A capability of a feature this build lacks (nano/features.json) is never asked of the platform.
+    return cap < Cap::Count && feature::kCapOn[static_cast<size_t>(cap)] && caps != nullptr && caps->has(cap);
 }
 
 void install(std::unique_ptr<Platform> platform) {

@@ -19,6 +19,12 @@ A new seam is a free-function header and one implementation per platform:
 - `nano/platform/host/<Name>.cpp`: the host's fake, so the headless scenarios and the unit tests
   run without a device (listed in `[host]` the same way).
 
+`Folders.h` is a header alone: its names are literals on the firmware and Linux, and read from the
+app's environment on the Android app (docs/android-launcher/04-folder-roots.md).
+
+`Window.h` has an implementation on the Android app and the host only: no other platform has a window
+that is given to Nano and taken away (docs/android-launcher/05-window-surface.md).
+
 Rules:
 
 - The shared code calls the seam; it never tests which platform it is on.

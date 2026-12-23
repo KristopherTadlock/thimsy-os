@@ -31,6 +31,7 @@
 #include "NanoMenuPS3.h"
 #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
 #include "NanoMediaFetch.h" // the list fetch through the Http seam (CU-MEDIA-APPS)
+#include "platform/seams/Folders.h"
 
 #include <algorithm>
 #include <cctype>
@@ -52,9 +53,9 @@ namespace android {
 
 static const char* kRadioDefaultUrl =
     "https://github.com/Pulham/Internet-Radio-HQ-URL-playlists/raw/refs/heads/main/Radio%20Stations.m3u";
-static const char* kRadioCache     = "/data/system/nano_radio.m3u";
-static const char* kRadioCacheTmp  = "/data/system/nano_radio.m3u.tmp";
-static const char* kRadioUrlMarker = "/data/system/nano_radio.url";   // URL the cache was fetched from
+static const char* const kRadioCache     = NANO_CACHE("nano_radio.m3u");
+static const char* const kRadioCacheTmp  = NANO_CACHE("nano_radio.m3u.tmp");
+static const char* const kRadioUrlMarker = NANO_CACHE("nano_radio.url");   // URL the cache was fetched from
 
 static const long  kRadioMaxAgeSec = 24 * 60 * 60;   // refresh cadence
 static const size_t kRadioMaxStations = 20000;       // sanity bound

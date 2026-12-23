@@ -17,6 +17,7 @@
 #include "NanoScrapeQueue.h"
 #include "NanoJson.h"
 #include "NanoScraperDevCreds.h"   // compiled-in (obfuscated) ScreenScraper dev creds
+#include "platform/seams/Folders.h"
 
 #include <algorithm>
 #include <cerrno>
@@ -251,7 +252,7 @@ void clearRequests(const std::string& run) {
 }
 
 void clearOtherRequests(const std::string& keep) {
-    unlink("/data/system/nano_scrape/queue.json");   // the single request of earlier versions
+    unlink(NANO_STATE("nano_scrape/queue.json"));   // the single request of earlier versions
     removeRequests(keep, true);
 }
 

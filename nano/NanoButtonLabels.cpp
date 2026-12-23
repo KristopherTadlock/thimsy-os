@@ -31,6 +31,7 @@
 #include "NanoButtonMapArcade.h"
 #include "NanoButtonMapReaders.h"
 #include "NanoJson.h"
+#include "platform/seams/Folders.h"
 
 namespace android {
 namespace bmap {
@@ -254,9 +255,9 @@ std::string labelsPath(const std::string& esdeDirIn, bool rawForRoot) {
     while (dir.size() > 1 && dir.back() == '/') dir.pop_back();
     if (dir.size() <= 1 || dir[0] != '/') return kInternalPath;
     if (rawForRoot) {
-        if (dir.compare(0, 20, "/storage/emulated/0/") == 0) dir = "/data/media/0/" + dir.substr(20);
+        if (dir.compare(0, 20, "/storage/emulated/0/") == 0) dir = NANO_INTERNAL_RAW "/" + dir.substr(20);
         else if (dir.compare(0, 9, "/storage/") == 0 && dir.compare(0, 14, "/storage/self/") != 0)
-            dir = "/mnt/media_rw/" + dir.substr(9);
+            dir = NANO_VOLUMES_RAW "/" + dir.substr(9);
     }
     return dir + "/" + kEsdeRel;
 }

@@ -743,7 +743,7 @@ void NanoMenu::initShaders() {
     // the drastic QR loop bypasses. Set all unused locations to -1
     // so uploadRotationMatrices / renderEffect etc. can detect and
     // skip them if ever reached accidentally.
-    if (!sDrasticQrFastPath) {
+    if (!drasticQrFastPath()) {
         {   GLuint vs = compileShader(GL_VERTEX_SHADER, PARTICLE_VERTEX_SHADER);
             GLuint fs = compileShader(GL_FRAGMENT_SHADER, PARTICLE_FRAGMENT_SHADER);
             mParticleProgram = linkProgram(vs, fs);
@@ -833,7 +833,7 @@ void NanoMenu::initShaders() {
     // GammaOS: Drastic QR fast-path skips icon texture init -- icons
     // are only used by the XMB/menu render() path which isn't reached
     // during drastic QR. Saves ~100-200ms + ~8 MB of GL memory.
-    if (!sDrasticQrFastPath) {
+    if (!drasticQrFastPath()) {
         initIconTextures();
     }
     mStartupPreload.reset();   // its faces and icons are taken; frees the decoded pixels

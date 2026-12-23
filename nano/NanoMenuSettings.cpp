@@ -47,11 +47,13 @@
 #include "NanoMenu.h"
 #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
 #include "NanoMenuShaders.h"
+#include "NanoFeatures.gen.h"
 #include "NanoPlatform.h"
 #include "NanoSysInfo.h"   // System Information's System Software lines
 #include "platform/seams/DeviceInfo.h"   // System Information's system lines and storage places
 #include "platform/seams/Debug.h"   // debugging credential rule (parity-14)
 #include "platform/seams/WifiConfig.h"   // the wizard's static IP, DNS, proxy and MTU (NET-WIFI)
+#include "platform/seams/Folders.h"
 
 namespace android {
 
@@ -354,7 +356,7 @@ void NanoMenu::refreshWifiList() {
     // (full boot / not yet published) or disabled via persist.gammaos.net_bridge.
     if (property_get_bool("persist.gammaos.net_bridge", true)
             && property_get_int32("sys.gammaos.nano.wifi_generation", 0) > 0) {
-        int fd = open("/data/system/nano_wifi_list.txt", O_RDONLY | O_CLOEXEC);
+        int fd = open(NANO_STATE("nano_wifi_list.txt"), O_RDONLY | O_CLOEXEC);
         if (fd >= 0) {
             std::string buf;
             char tmp[4096];
@@ -987,6 +989,7 @@ bool NanoMenu::adbWifiRefused(const char* key, const std::string& val) {
 
 bool NanoMenu::debugCredentialGate(const char* key, const std::string& oldVal, const std::string& val,
                                    std::function<void()> apply) {
+    if constexpr (feature::kDebugging) {
     const std::string k = key ? key : "";
     if (!nanodebug::isDebugKey(k)) return false;
     // passwordSet reads the platform's answer without waiting (Android: always true).
@@ -1011,6 +1014,8 @@ bool NanoMenu::debugCredentialGate(const char* key, const std::string& oldVal, c
         mDisplayDirty = true;
     });
     return true;
+    }   // feature::kDebugging
+    return false;
 }
 
 void NanoMenu::debugGateTick() {
@@ -1445,7 +1450,7 @@ void NanoMenu::refreshBtList() {
     // an active gammaos-net discovery are preserved across refreshes, same as the shell path.
     if (property_get_bool("persist.gammaos.net_bridge", true)
             && property_get_int32("sys.gammaos.nano.bt_generation", 0) > 0) {
-        int fd = open("/data/system/nano_bt_list.txt", O_RDONLY | O_CLOEXEC);
+        int fd = open(NANO_STATE("nano_bt_list.txt"), O_RDONLY | O_CLOEXEC);
         if (fd >= 0) {
             std::string buf;
             char tmp[4096];
@@ -1805,7 +1810,7 @@ void NanoMenu::btWizScanAsync() {
             for (int pass = 0; pass < 16 && mBtWizBusy; pass++) {
                 usleep(1000 * 1000);
                 std::vector<NanoMenu::BtDevEntry> devs;
-                int fd = open("/data/system/nano_bt_list.txt", O_RDONLY | O_CLOEXEC);
+                int fd = open(NANO_STATE("nano_bt_list.txt"), O_RDONLY | O_CLOEXEC);
                 if (fd >= 0) {
                     std::string buf; char tmp[4096]; ssize_t n;
                     while ((n = read(fd, tmp, sizeof(tmp))) > 0) buf.append(tmp, (size_t)n);

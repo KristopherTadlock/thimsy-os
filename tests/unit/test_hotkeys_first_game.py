@@ -274,6 +274,7 @@ class Engine(util.TestCase):
                 self.skipTest(f"neither the AOSP tree nor the patch has {rel}")
             with open(os.path.join(work, rel), "w", encoding="utf-8") as f:
                 f.write(text)
+        units.add_folders(work, patch)
         exe = self.path("firstgame")
         stubs = os.path.join(FIXTURE, "stubs")
         self.assertOk(util.run([gxx, "-std=c++17", "-Wall", "-Werror", "-pthread", "-I", stubs, "-I", units.GTEST, "-I", work,

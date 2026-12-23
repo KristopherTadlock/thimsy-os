@@ -53,6 +53,7 @@
 #include <set>
 #include <string>
 #include <vector>
+#include "platform/seams/Folders.h"
 
 namespace android {
 namespace dolwii {
@@ -61,7 +62,7 @@ inline constexpr const char* kOwner = "dolphin-wii";          // the sidecar's o
 inline constexpr const char* kMarker = "# Thimsy profile v1";
 inline constexpr const char* kGameMarker = "# Thimsy game settings v1";
 inline constexpr const char* kPadToken = "@PAD@";
-inline constexpr const char* kDataDir = "/system/etc/nano_dolphin_wii";
+inline const char* const kDataDir = NANO_ASSET("nano_dolphin_wii");
 inline constexpr const char* kSwitchProp = "persist.gammaos.dolphin.wii_layouts";   // "0" off, else on
 inline constexpr const char* kPackage = "org.dolphinemu.dolphinemu";
 inline constexpr const char* kDefaultProfile = "Thimsy Nunchuk";

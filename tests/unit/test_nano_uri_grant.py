@@ -114,7 +114,9 @@ class UriGrantArgs(util.TestCase):
         java = arrangement.new_file(patch, f"{GAMMAOS}/NanoUriGrant.java")
         nano = arrangement.new_file(patch, "frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp")
         prefix = re.search(r'ARG_FILE_PREFIX = "([^"]+)"', java).group(1)
-        self.assertIn(f'return "{prefix}" + token + ".txt";', nano)
+        state = "/data/system/"   # what NANO_STATE is on the firmware
+        self.assertTrue(prefix.startswith(state), prefix)
+        self.assertIn('return NANO_STATE("%s") + token + ".txt";' % prefix[len(state):], nano)
         limit = re.search(r"ARG_FILE_MAX = (\d+);", java).group(1)
         self.assertIn(f"if (arg.size() > {limit}) {{", nano)
         self.assertIn('arg = std::string(pkg) + "|@" + token;', nano)

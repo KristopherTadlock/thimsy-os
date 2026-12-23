@@ -10,11 +10,12 @@
 
 #include "NanoDeviceKeysRules.h"
 #include "NanoHotkeyCombo.h"
+#include "platform/seams/Folders.h"
 
 namespace android {
 namespace devkeys {
 
-constexpr const char* kTablePath = "/system/etc/gammaos/device_keys.json";
+const char* const kTablePath = NANO_ASSET("gammaos/device_keys.json");
 
 struct Key {
     std::string label;

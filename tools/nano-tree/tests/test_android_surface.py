@@ -127,6 +127,12 @@ class SurfaceUnit(unittest.TestCase):
                          [("2" * 40, ["X.cpp"]), ("3" * 40, ["Y.cpp"])])
         self.assertEqual(coverage(set(), [bare]), ([], []))
 
+    def test_coverage_launcher_step(self):
+        """A pull request of the Android launcher ("AL-04-state") marks the surface too."""
+        step = Commit("6" * 40, "W\n\nandroid-surface: AL-04-state names of W (review: compared by script)\n",
+                      {"W.cpp"})
+        self.assertEqual(coverage({"W.cpp"}, [step]), ([], []))
+
     def test_coverage_wave_step(self):
         """Migration-wave steps ("W6-boot") mark the surface like plan steps; an unknown prefix does not."""
         wave = Commit("4" * 40, "Move Z\n\nandroid-surface: W6-boot move of Z (review: color-moved clean)\n",

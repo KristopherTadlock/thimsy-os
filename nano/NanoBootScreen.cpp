@@ -25,6 +25,7 @@
 #include "NanoI18n.h"
 #include "NanoOsk.h"
 #include "bootscreen/NanoBootArt.h"
+#include "platform/seams/Folders.h"
 
 #include <cutils/properties.h>
 #include <log/log.h>
@@ -40,8 +41,8 @@ static constexpr int kBootScreenSettleFrames = 8;   // frames the ES-DE home dra
 
 static nanoboot::Art bootArt() {
     nanoboot::Art art;
-    const std::string dev = std::string("/data/system/") + kBootLogo;   // a development override first
-    art.svgPath = access(dev.c_str(), R_OK) == 0 ? dev : std::string("/system/etc/") + kBootLogo;
+    const std::string dev = std::string(NANO_STATE("")) + kBootLogo;   // a development override first
+    art.svgPath = access(dev.c_str(), R_OK) == 0 ? dev : std::string(NANO_ASSET("")) + kBootLogo;
     art.fontPath = kBootFont;
     art.fallbackFonts = {"/system/fonts/NotoSansCJK-Regular.ttc", "/system/fonts/NotoNaskhArabic-Regular.ttf",
                          "/system/fonts/NotoSansThai-Regular.ttf", "/system/fonts/NotoSansHebrew-Regular.ttf"};

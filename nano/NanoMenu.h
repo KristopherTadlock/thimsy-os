@@ -86,6 +86,7 @@
 #include "NanoReturnPlace.h" // find a launched ROM again in the lists, so the menu returns to its game
 #include "NanoSearchHome.h"  // the search view's home: the five recent games (+ See more...), then the favorites
 #include "NanoMenuRowRules.h" // rows shown only where their backend is in the image (CU-ROWS)
+#include "platform/seams/Folders.h"
 
 namespace nanoplat {
 struct PadActionApp;   // NanoPlatform.h: a Per-App Actions app (NanoMenu::perAppActionApps)
@@ -96,7 +97,8 @@ struct PadActionApp;   // NanoPlatform.h: a Per-App Actions app (NanoMenu::perAp
 
 #include <sys/system_properties.h>   // prop_info (PropEdge)
 #include <utils/Thread.h>
-#include <binder/IBinder.h>
+
+#include "NanoFeatures.gen.h"
 
 #include <EGL/egl.h>
 #include <GLES2/gl2.h>
@@ -110,10 +112,8 @@ struct input_event;   // <linux/input.h>
 
 namespace android {
 
-class Surface;
-class SurfaceComposerClient;
-class SurfaceControl;
 class GraphicBuffer;
+struct SfState;      // platform/firmware/SfState.h
 struct NanoBmapUi;   // NanoMenuButtonMap.cpp
 namespace bmap { struct MenuFocus; struct DeviceId; }
 namespace typec { struct View; }   // NanoTypec.h
@@ -190,7 +190,7 @@ enum NdsSfxId { NDS_SFX_NAV = 0, NDS_SFX_LAUNCH, NDS_SFX_SET_NAV, NDS_SFX_SET_BA
 enum MinimaSfxId { MIN_SFX_CURSOR = 0, MIN_SFX_OK, MIN_SFX_BACK, MIN_SFX_DRILL, MIN_SFX_ERROR,
                    MIN_SFX_COUNT };
 
-class NanoMenu : public Thread, public IBinder::DeathRecipient {
+class NanoMenu : public Thread {
 public:
     NanoMenu();
     virtual ~NanoMenu();
@@ -205,8 +205,6 @@ public:
     // Recolouring adapter: draws the shared procedural HUD icons in a chosen ink colour
     // (for the DSi light-panel themed slider, where the white default would be invisible).
     friend struct IconInkBackend;
-
-    sp<SurfaceComposerClient> session() const;
 
     // Overlay XMB: run as the power-hold in-game overlay (a translucent,
     // background-blurred SurfaceFlinger layer over the running app) instead of
@@ -411,8 +409,6 @@ private:
     virtual bool        threadLoop();
     virtual status_t    readyToRun();
     status_t readyToRunSetup();   // readyToRun's work; a failure there ends the process once the USB-C thread runs
-    virtual void        onFirstRef();
-    virtual void        binderDied(const wp<IBinder>& who);
 
     // Input handling
     void openInputDevices();
@@ -561,7 +557,7 @@ private:
     std::vector<std::pair<std::string,bool>> mCatOrder;
     int64_t mCatOrderCfgStamp = -1;
     bool mCatOrderStale = false;
-    std::string catOrderPath() const { return "/data/system/nano_categories.json"; }
+    std::string catOrderPath() const { return NANO_STATE("nano_categories.json"); }
     int64_t catOrderConfigStamp() const;
     void loadCatOrder();
     void saveCatOrder();
@@ -594,7 +590,7 @@ private:
     std::vector<std::string> romSeedCandidates(const XmbSystem& sys, const std::string& romsRoot);
     // DE cache path for a system's ROM list, keyed on the stable id.
     std::string xmbCachePath(const XmbSystem& sys) const {
-        return "/data/system/nano_xmb_cache/" + sys.id + ".list";
+        return NANO_CACHE("nano_xmb_cache/") + sys.id + ".list";
     }
     void scanRomPaths();
     void forceRescanAllSystems();
@@ -1064,6 +1060,55 @@ private:
     // Deferred SF init: create SurfaceComposerClient + SF surface when
     // transitioning from DRM boot path to app launch.
     void initSurfaceFlingerPath();
+    // Where Nano's own window comes from when it does not draw straight to the display, at the end of
+    // readyToRun: a layer of SurfaceFlinger's (platform/firmware/SfWindow.cpp; feature::kCompositor), or
+    // the app's window (platform/android/WindowMenu.cpp, the Window seam; feature::kAppWindow).
+    status_t sfMakeWindow();
+    static std::shared_ptr<SfState> sfNewState();   // mSf (platform/firmware/SfWindow.cpp)
+    const void* sfLayer() const;                    // Nano's own layer, null before it is made
+    void sfReleaseWindow();                         // lets it and its Surface go
+    static std::vector<uint64_t> sfDisplayIds();    // the displays it has (platform/firmware/SfOverlay.cpp)
+    static bool sfMonitorListed();                  // a monitor is one of them (nanodisplay::monitorListed)
+    // The second screens' layers (platform/firmware/SfSecondScreens.cpp).
+    bool sfSecondPanel();
+    void sfSetupSecondSurfaces();
+    void sfFollowSecondDisplays(bool monitorPlugged);
+    bool sfPanelMoved();
+    bool sfHasSecondLayers() const;
+    std::vector<void*> sfSecondLayers() const;
+    void sfShowSecondLayers(bool on);
+    void sfStretchPanel();
+    void sfStretchSecondLayers();
+    void sfReleaseSecondLayers();
+    void sfForgetSecondDisplays();
+    // The same questions from shared code, on every platform: without SurfaceFlinger there is no layer.
+    const void* ownLayer() const {
+        if constexpr (feature::kCompositor) return sfLayer();
+        else return nullptr;
+    }
+    static bool monitorListed() {
+        if constexpr (feature::kCompositor) return sfMonitorListed();
+        else return false;
+    }
+    bool secondLayers() const {
+        if constexpr (feature::kCompositor) return sfHasSecondLayers();
+        else return false;
+    }
+    void showSecondLayers(bool on) {
+        if constexpr (feature::kCompositor) sfShowSecondLayers(on);
+    }
+    status_t windowMake();
+#if NANO_HAS_APP_WINDOW
+    // The window goes and comes back (platform/android/WindowMenu.cpp), once per loop iteration.
+    void windowTick();
+    void windowContext(bool resized);        // a new GL context, and every object made again in it
+    struct WindowRows;                       // what windowGlMake needs to know of the old context's objects
+    std::shared_ptr<WindowRows> windowGlDrop();   // every GL object goes, with what says it was made
+    void windowGlMake(bool resized, const WindowRows& rows);
+    static void esdeDropWhiteTex();          // NanoThemeEngine.cpp's own texture
+    static void dropDsiDialogTex();          // NanoMenuRender.cpp's
+    void bmapDropTex();                      // NanoMenuButtonMap.cpp's
+#endif
 
     // ---- Overlay XMB (NanoMenuOverlay.cpp) ----------------------------------
     // The power-hold in-game overlay: the same PS3 XMB renderer presented on a
@@ -1556,29 +1601,25 @@ private:
     void updateEffect();
     void renderEffect();
 
-    sp<SurfaceComposerClient> mSession;
+    // What Nano holds of SurfaceFlinger's: the connection, the displays and its layers. Only the firmware's
+    // files know what is in it (platform/firmware/Sf*.cpp; feature::kCompositor), and it is empty anywhere else.
+    std::shared_ptr<SfState> mSf;
     int         mWidth;
     int         mHeight;
     EGLDisplay  mDisplay;
     EGLContext  mContext;
     EGLSurface  mSurface;
-    sp<IBinder> mDisplayToken;
     // Live SF display rotation as ui::Rotation cast to int (0/1/2/3 = ROTATION_0/
     // 90/180/270). Cached by overlayUpdateSurfaceSize; read by touchMapRaw so the
     // touch axis follows a forced-portrait rotation over a landscape-native panel.
     int mOverlayRotation = 0;
     uint32_t mAppliedLayerStack; // GammaOS: last layer stack applied to the nano surface
-    std::vector<sp<IBinder>> mSecondaryDisplayTokens; // GammaOS: secondary display tokens
     int mDualScreenCache = -1;                         // -1 unknown, 0 single, 1 dual (physical display count > 1)
-    std::vector<sp<SurfaceControl>> mSecondaryWallpaperControls; // GammaOS: wallpaper on secondaries
     std::vector<EGLSurface> mSecondaryEglSurfaces; // GammaOS: EGL surfaces for secondary wallpaper
-    std::vector<sp<Surface>> mSecondarySurfaces; // GammaOS: keep refs alive
     std::vector<uint32_t> mSecondaryAppliedLayerStacks; // GammaOS: last layer stack applied to each secondary wallpaper SC
     std::vector<std::pair<int,int>> mSecondaryCreatedSize; // GammaOS: each secondary wallpaper SC's buffer size (physical mode res)
     std::vector<int> mSecondaryAppliedLssH;  // GammaOS: last logical-canvas height each secondary was stretched to (-1 = unset); see the Dual-Stack coverage stretch
     bool mNdsSecondaryShown = true; // GammaOS DSi overlay: is the secondary panel SC currently shown (hidden during a translucent in-game overlay so the app's bottom screen is not covered)
-    sp<SurfaceControl> mFlingerSurfaceControl;
-    sp<Surface> mFlingerSurface;
 
     // GL shader program
     GLuint mShaderProgram;
@@ -5284,7 +5325,7 @@ private:
     // Where scraped covers/fanart + index.json live. Default is internal storage; the Boxart
     // Folder setting (persist.gammaos.scraper.dir) moves it to any browsable folder, typically the
     // SD card. names.json (title overrides) always stays in the default internal dir.
-    static constexpr const char* kScrapeDefaultDir = "/data/system/nano_scrape";
+    static inline const char* const kScrapeDefaultDir = NANO_STATE("nano_scrape");
     std::string mScrapeCacheDir = kScrapeDefaultDir;
     std::string scrapeIndexPath() const { return mScrapeCacheDir + "/index.json"; }
     bool mScrapeDirAvail = true;           // the configured folder is reachable (external storage mounted)
@@ -6702,6 +6743,7 @@ private:
     bool  pspClockLiveBackdropOn() const;      // Clock Live Backdrop toggle: ON=live app, OFF=dark
     bool  pspClockUseAppSource() const;        // lens should sample the captured app, not the wave
     void  pspClockSampleAppDim();              // app mean brightness -> mPspAppDim / mPspAppBackdropDark
+    void  pspClockCaptureOff();                // the clock is closed or off: no worker, no mirror
     void  pspClockAppCaptureTick();            // render-thread: start/stop worker + upload latest frame
     static void pspClockCaptureWorker();       // detached bg worker; touches ONLY file-static state
     // Continuous virtual-display mirror (live 60fps, zero-copy) - the preferred live-app

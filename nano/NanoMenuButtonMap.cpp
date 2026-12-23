@@ -23,6 +23,7 @@
 #define LOG_TAG "GammaOSNano"
 
 #include "NanoMenu.h"
+#include "NanoFeatures.gen.h"
 #include "NanoAbxy.h"
 #include "NanoPlatform.h"  // Cap::BrowserTabs for the browser rows (CU-BROWSER)
 
@@ -59,6 +60,7 @@
 #include "NanoMenuUtils.h"
 #include "NanoOwnedFiles.h"
 #include "platform/seams/ButtonMapPaths.h"
+#include "platform/seams/Folders.h"
 
 namespace android {
 
@@ -134,7 +136,7 @@ void probeVirtualTriggerKeys(bmap::GamepadState* gp) {
 
 const std::vector<bmap::PadSpec>& padSpecs() {
     static const std::vector<bmap::PadSpec> specs =
-        bmap::loadPadSpecsFrom(firstDir({"/data/system/nano_xmb/buttonmap", "/system/etc/nano_xmb/buttonmap"}, "pads.json"));
+        bmap::loadPadSpecsFrom(firstDir({NANO_STATE("nano_xmb/buttonmap"), NANO_ASSET("nano_xmb/buttonmap")}, "pads.json"));
     return specs;
 }
 
@@ -383,16 +385,16 @@ static bool bmapLayout(NanoBmapUi* ui, int w, int h) {
 
 static void bmapLoadAssets(NanoBmapUi* ui) {
     if (ui->catLoaded) return;
-    const std::string art = firstDir({"/data/system/nano_xmb/controllers", "/system/etc/nano_xmb/controllers"}, "controllers.json");
-    const std::string data = firstDir({"/data/system/nano_xmb/buttonmap", "/system/etc/nano_xmb/buttonmap"}, "retropad.json");
+    const std::string art = firstDir({NANO_STATE("nano_xmb/controllers"), NANO_ASSET("nano_xmb/controllers")}, "controllers.json");
+    const std::string data = firstDir({NANO_STATE("nano_xmb/buttonmap"), NANO_ASSET("nano_xmb/buttonmap")}, "retropad.json");
     if (!bmap::loadCatalogFrom(art, data, &ui->cat)) ALOGW("buttonmap: no controller catalogue in %s", art.c_str());
-    ui->arcadeDir = firstDir({"/data/system/nano_xmb/buttonmap/arcade", "/system/etc/nano_xmb/buttonmap/arcade"}, "mame.tsv");
+    ui->arcadeDir = firstDir({NANO_STATE("nano_xmb/buttonmap/arcade"), NANO_ASSET("nano_xmb/buttonmap/arcade")}, "mame.tsv");
     ui->assets.artDir = art;
     ui->assets.catalog = &ui->cat;
     // Nano's own face chain (openFontFaces): the theme font, PS3 Rodin, then the script fallbacks.
     const std::string themeFont = prop("persist.gammaos.nano.font");
-    for (const char* f : {themeFont.c_str(), "/data/system/nano_xmb/fonts/ps3-rodin-regular.ttf",
-                          "/system/etc/nano_xmb/fonts/ps3-rodin-regular.ttf", "/system/fonts/Roboto-Regular.ttf"}) {
+    for (const char* f : {themeFont.c_str(), NANO_STATE("nano_xmb/fonts/ps3-rodin-regular.ttf"),
+                          NANO_ASSET("nano_xmb/fonts/ps3-rodin-regular.ttf"), "/system/fonts/Roboto-Regular.ttf"}) {
         if (f[0] && access(f, R_OK) == 0) { ui->assets.fontPath = f; break; }
     }
     for (const char* f : {"/system/fonts/Roboto-Regular.ttf", "/system/fonts/DroidSans.ttf", "/system/fonts/NotoSansCJK-Regular.ttc",
@@ -779,6 +781,16 @@ void NanoMenu::bmapOpenGameLabels(int sysIdx, const std::string& romPath) {
     ui->editClosesMap = true;
     mDisplayDirty = true;
 }
+
+#if NANO_HAS_APP_WINDOW
+void NanoMenu::bmapDropTex() {   // the map's picture: drawn again by the next frame
+    NanoBmapUi* ui = mBmap.get();
+    if (!ui || !ui->tex) return;
+    glDeleteTextures(1, &ui->tex);
+    ui->tex = 0;
+    ui->dirty = true;
+}
+#endif
 
 void NanoMenu::bmapClose(bool resumeApp, const char* why) {
     if (!bmapActive()) return;

@@ -59,6 +59,7 @@
 #include <map>
 #include <string>
 #include <vector>
+#include "platform/seams/Folders.h"
 
 namespace android {
 namespace nanoarcade {
@@ -66,7 +67,7 @@ namespace nanoarcade {
 // Settings > Gamepad Settings > Buttons > Neo Geo Layout: "mini" (D2's default) or "classic".
 inline constexpr const char* kNeoLayoutProp = "persist.gammaos.nano.neogeo_layout";
 // Game Options > Arcade Layout, per game set: {"<set>": "core" | "fight"} (Auto is no entry).
-inline constexpr const char* kChoicesFile = "/data/system/nano_arcade_layouts.json";
+inline const char* const kChoicesFile = NANO_STATE("nano_arcade_layouts.json");
 // The ownership sidecar's owner name for these files.
 inline constexpr const char* kOwner = "arcade-remap";
 

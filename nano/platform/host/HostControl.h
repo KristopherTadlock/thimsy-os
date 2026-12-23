@@ -19,7 +19,7 @@
 //
 //   events   nano-headless -> runner: one JSON object per line, appended to a file the runner
 //            tails: {"ev":"<kind>","t_ms":<monotonic ms>, ...}. Kinds: start, present, capture,
-//            prop, shell, grab, splash, drm_stop, pong, exit.
+//            prop, shell, grab, splash, window, drm_stop, pong, exit.
 //   control  runner -> nano-headless: text lines on a FIFO, read by one thread:
 //              barrier on|off   stop every present until a grant (on), or never (off, the default)
 //              grant N          let N more presents through the barrier
@@ -28,6 +28,12 @@
 //              quit             ask Nano to exit (the quit handler) and open the barrier for good
 //              feed T C V       one event (type, code, value: decimal, or 0x hex) into the menu feed,
 //                               the overlay's stand-in for padd's tap (FakeMenuFeed.h, CU-W40-D3-6)
+//              window lost      take Nano's window away, and return once Nano has let it go (the barrier
+//                               must be off, or Nano waits in a present); with the app's features only
+//              window back W H  give it one of that size; while it has one, the same is a resize
+//              window count     write a "window" event with the GL objects alive, the uses of an object of
+//                               another context, and the bytes allocated
+//              context lost     the graphics chip forgets everything
 //
 // No dependency beyond libc and the C++ library, so the small host tests link it alone.
 #pragma once
@@ -100,8 +106,12 @@ void setQuitHandler(std::function<void()> handler);
 // (FakeMenuFeed.cpp's installMenuFeed); without one, "feed" is a control error.
 void setFeedHandler(std::function<bool(uint16_t type, uint16_t code, int32_t value)> handler);
 
+// Called on the "window" and "context" lines; false from it is a control error. The host platform sets it with
+// the app's features (platform/host/Window.h).
+void setWindowHandler(std::function<bool(const std::string& op, int width, int height)> handler);
+
 // Puts the module back to its initial state (tests only): closes the event file, clears counters,
-// the barrier, captures, the quit handler and the feed handler. Does not stop a control thread.
+// the barrier, captures and the handlers. Does not stop a control thread.
 void resetForTest();
 
 }  // namespace nanohost

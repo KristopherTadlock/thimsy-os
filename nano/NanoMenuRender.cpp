@@ -62,19 +62,6 @@ extern "C" uint32_t __system_property_area_serial(void);
 #include <utils/SystemClock.h>
 #include <utils/Timers.h>       // systemTime()
 
-#include <gui/DisplayCaptureArgs.h>
-#include <gui/SyncScreenCaptureListener.h>
-#include <ui/GraphicBuffer.h>
-#include <ui/DisplayMode.h>
-#include <ui/DisplayState.h>
-#include <ui/LayerStack.h>
-#include <ui/PixelFormat.h>
-#include <ui/Rect.h>
-#include <ui/StaticDisplayInfo.h>
-
-#include <gui/Surface.h>
-#include <gui/SurfaceComposerClient.h>
-
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <GLES2/gl2.h>
@@ -87,8 +74,9 @@ extern "C" uint32_t __system_property_area_serial(void);
 #include "NanoGlyphPack.h"    // glyph atlas packing, raster size and pixel snapping (host-tested)
 #include "NanoPlatform.h"  // nanoplat::get().boot: startupPreloadStart's settings check
 #include "NanoMenuStrings.h"  // NanoLocale / LocaleInfo / nanoGetLocaleInfo (DSi language picker)
+#include "NanoFeatures.gen.h"
 #include "NanoMenuDrm.h"
-#include "NanoDisplayTargetSf.h"
+#include "NanoDisplayTarget.h"
 #include "NanoMenuShaders.h"
 #include "NanoOverlayRaise.h"
 #include "platform/seams/Hud.h"          // the bar over a game (parity-08)
@@ -100,10 +88,15 @@ extern "C" uint32_t __system_property_area_serial(void);
 #include "NanoMenuPS3Bg.h"
 #include "NanoMenuSbIcons.h"   // embedded status-bar glyph PNGs (framework SystemUI vectors)
 #include "xmb_icons.h"
+#include "platform/seams/Folders.h"
 
 namespace android {
 
-using ui::DisplayMode;
+// Whether Nano draws Show Touches and Pointer Location; never where the build has neither.
+static bool touchVizNanoDraws() {
+    if constexpr (feature::kTouchViz) return nanoseam::touchviz::nanoDraws();
+    else return false;
+}
 
 // Alpha for the SECONDARY (bottom) panel clear. In an in-game overlay (an app is running,
 // no overlay wallpaper) the primary panel clears to a BLACK scrim baked into the alpha
@@ -155,7 +148,7 @@ static const char* kIconPngNames[21] = {
     nullptr,                                              // 20: Pinned Apps push-pin (embedded only)
 };
 
-static const char* kIconPngDir = "/data/system/nano_icons";
+static const char* const kIconPngDir = NANO_STATE("nano_icons");
 
 // Decode PNG pixel data from any source.
 // If monoWhite is true, forces RGB to white and uses alpha for shape (monochrome icons).
@@ -353,57 +346,6 @@ static bool loadPngFromMemory(const uint8_t* pngData, int pngSize, GLuint* outTe
     return true;
 }
 
-GLuint NanoMenu::overlayCaptureInProcess(int* outW, int* outH) {
-    const std::vector<PhysicalDisplayId> ids =
-            SurfaceComposerClient::getPhysicalDisplayIds();
-    if (ids.empty()) return 0;
-    // The display the overlay is on (followDisplay0: a monitor while one is the screen).
-    followDisplay0();
-    DisplayId did = ids.front();
-    for (const PhysicalDisplayId& pid : ids)
-        if (SurfaceComposerClient::getPhysicalDisplayToken(pid) == mDisplayToken) { did = pid; break; }
-
-    gui::CaptureArgs args;
-    sp<SyncScreenCaptureListener> listener = new SyncScreenCaptureListener();
-    if (ScreenshotClient::captureDisplay(did, args, listener) != NO_ERROR)
-        return 0;
-    ScreenCaptureResults res = listener->waitForResults();
-    if (!res.fenceResult.ok() || res.buffer == nullptr) return 0;
-
-    sp<GraphicBuffer> buf = res.buffer;
-    void* base = nullptr;
-    if (buf->lock(GraphicBuffer::USAGE_SW_READ_OFTEN, &base) != NO_ERROR || !base)
-        return 0;
-    const int w = (int)buf->getWidth();
-    const int h = (int)buf->getHeight();
-    const int stride = (int)buf->getStride();
-
-    GLuint tex = 0;
-    glGenTextures(1, &tex);
-    glBindTexture(GL_TEXTURE_2D, tex);
-    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-    if (stride == w) {
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0,
-                     GL_RGBA, GL_UNSIGNED_BYTE, base);
-    } else {
-        // GLES2 has no GL_UNPACK_ROW_LENGTH; repack rows tightly.
-        std::vector<uint8_t> tight((size_t)w * h * 4);
-        const uint8_t* src = (const uint8_t*)base;
-        for (int y = 0; y < h; y++)
-            memcpy(&tight[(size_t)y * w * 4], src + (size_t)y * stride * 4, (size_t)w * 4);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0,
-                     GL_RGBA, GL_UNSIGNED_BYTE, tight.data());
-    }
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    buf->unlock();
-    if (outW) *outW = w;
-    if (outH) *outH = h;
-    return tex;
-}
-
 void NanoMenu::overlayCaptureBackground() {
     // Snapshot the current screen (the just-frozen foreground app) so the opaque
     // overlay can show a static, blurred+tinted backdrop of it (task-switcher
@@ -412,7 +354,8 @@ void NanoMenu::overlayCaptureBackground() {
     // overlay layer is still hidden at this point, so the capture is the app.
     // Fast path: in-process SurfaceFlinger capture (~50ms, no process spawn).
     int capW = mWidth, capH = mHeight;
-    GLuint rawTex = overlayCaptureInProcess(&capW, &capH);
+    GLuint rawTex = 0;
+    if constexpr (feature::kCompositor) rawTex = overlayCaptureInProcess(&capW, &capH);
     if (rawTex == 0) {
         // Fallback: spawn the screencap binary (~1s) + PNG load.
         const char* path = "/data/local/tmp/nano_overlay_bg.png";
@@ -564,7 +507,7 @@ void NanoMenu::startupPreloadStart() {
     auto pre = std::make_shared<StartupPreload>();
     pre->startMs = (int64_t)uptimeMillis();
     const bool fonts = nanoplat::get().boot->savedSettingsLoaded();
-    const bool icons = !sDrasticQrFastPath;
+    const bool icons = !drasticQrFastPath();
     StartupPreload* p = pre.get();
     pre->worker = std::thread([p, fonts, icons] {
         pthread_setname_np(pthread_self(), "nano-preload");
@@ -603,12 +546,12 @@ void NanoMenu::startupPreloadStart() {
         std::thread([] {
             pthread_setname_np(pthread_self(), "nano-prefetch");
             setpriority(PRIO_PROCESS, 0, ANDROID_PRIORITY_BACKGROUND);
-            std::vector<std::string> files = {"/data/system/nano_systems.json"};
-            if (DIR* d = opendir("/data/system/nano_xmb_cache")) {
+            std::vector<std::string> files = {NANO_STATE("nano_systems.json")};
+            if (DIR* d = opendir(NANO_CACHE("nano_xmb_cache"))) {
                 while (struct dirent* e = readdir(d)) {
                     const size_t n = strlen(e->d_name);
                     if (n > 5 && strcmp(e->d_name + n - 5, ".list") == 0)
-                        files.push_back(std::string("/data/system/nano_xmb_cache/") + e->d_name);
+                        files.push_back(std::string(NANO_CACHE("nano_xmb_cache/")) + e->d_name);
                 }
                 closedir(d);
             }
@@ -2042,6 +1985,14 @@ void NanoMenu::renderNdsSidePanel(float rx, float ry, float rw, float rh) {
     mNdsFontPref = ndsPrevFont;
 }
 
+static GLuint gDsiDialogTex = 0;   // the DSi dialog's panel sprite
+#if NANO_HAS_APP_WINDOW
+void NanoMenu::dropDsiDialogTex() {
+    glDeleteTextures(1, &gDsiDialogTex);
+    gDsiDialogTex = 0;
+}
+#endif
+
 // DSi message-box DIALOG (user redesign): confirmations like System Update or "exit settings"
 // render as the DSi light message box - a rounded panel that slides up, a title, the body
 // text, and glossy Yes/No (or OK) buttons - over the dimmed carousel. Reads mPs3DlgTitle /
@@ -2092,7 +2043,6 @@ void NanoMenu::renderNdsDialog(float rx, float ry, float rw, float rh) {
     // blue = the device default). Falls back to the flat rounded rects if the sprite is missing.
     // The white sprite is skipped in the dark theme (a white body would defeat it): the procedural
     // path below rebuilds the panel with the dark body from the palette.
-    static GLuint gDsiDialogTex = 0;
     if (!gDsiDialogTex) gDsiDialogTex = ndsLoadTex("dialog_box_blue");
     if (gDsiDialogTex && ndsAccentIsDefault() && !mNdsDark) {
         drawIconTex(gDsiDialogTex, px, pyTop, pw, ph, 1.0f, 1.0f, 1.0f, ap);   // colour-preserving blue sprite
@@ -4706,8 +4656,8 @@ static void openFontFaces(FT_Library lib, FT_Face* faces, int maxFaces, int* num
     // PS3 Rodin so Latin text uses the authentic XMB font when no theme font is
     // set. Prefer the dev push dir, then the shipped asset.
     const char* rodinPaths[] = {
-        "/data/system/nano_xmb/fonts/ps3-rodin-regular.ttf",
-        "/system/etc/nano_xmb/fonts/ps3-rodin-regular.ttf",
+        NANO_STATE("nano_xmb/fonts/ps3-rodin-regular.ttf"),
+        NANO_ASSET("nano_xmb/fonts/ps3-rodin-regular.ttf"),
     };
     if (n == 0) {
         for (const char* rp : rodinPaths) {
@@ -4742,9 +4692,9 @@ static void openFontFaces(FT_Library lib, FT_Face* faces, int maxFaces, int* num
     // carries no ASCII so it never shadows normal text; ensureGlyph reaches it only after the Latin,
     // CJK and emoji faces miss the codepoint. Dev push dir first, then the shipped asset.
     if (n < maxFaces) {
-        const char* fa = (access("/data/system/nano_xmb/fonts/fontawesome-webfont.ttf", R_OK) == 0)
-                             ? "/data/system/nano_xmb/fonts/fontawesome-webfont.ttf"
-                             : "/system/etc/nano_xmb/fonts/fontawesome-webfont.ttf";
+        const char* fa = (access(NANO_STATE("nano_xmb/fonts/fontawesome-webfont.ttf"), R_OK) == 0)
+                             ? NANO_STATE("nano_xmb/fonts/fontawesome-webfont.ttf")
+                             : NANO_ASSET("nano_xmb/fonts/fontawesome-webfont.ttf");
         if (FT_New_Face(lib, fa, 0, &faces[n]) == 0) {
             ALOGD("NanoMenu: loaded FontAwesome fallback: %s (face %d)", fa, n);
             n++;
@@ -4754,7 +4704,7 @@ static void openFontFaces(FT_Library lib, FT_Face* faces, int maxFaces, int* num
     // Loaded as an extra face; ensureGlyph prefers it only while mNdsFontPref is set, so
     // normal menu text is untouched. Dev-override under /data first, then the bundled path.
     { struct { const char* dev; const char* sys; int* idx; } kNdsFonts[] = {
-        { "/data/system/nano_xmb/nds/dsvecnum.ttf", "/system/etc/nano_xmb/nds/dsvecnum.ttf", ndsNumIdx },
+        { NANO_STATE("nano_xmb/nds/dsvecnum.ttf"), NANO_ASSET("nano_xmb/nds/dsvecnum.ttf"), ndsNumIdx },
       };
       for (auto& f : kNdsFonts) {
           if (n >= maxFaces) break;
@@ -4776,10 +4726,10 @@ static void openFontFaces(FT_Library lib, FT_Face* faces, int maxFaces, int* num
     // from esdeFontFace for an empty path; only the ES-DE engine consults it, XMB/DSi/Minima untouched.
     // Dev push dir first, then the shipped asset.
     if (n < maxFaces) {
-        const char* kSemi[] = { "/data/system/nano_xmb/fonts/akrobat-semibold.ttf",
-                                "/system/etc/nano_xmb/fonts/akrobat-semibold.ttf" };
-        const char* kReg[]  = { "/data/system/nano_xmb/fonts/akrobat-regular.ttf",
-                                "/system/etc/nano_xmb/fonts/akrobat-regular.ttf" };
+        const char* kSemi[] = { NANO_STATE("nano_xmb/fonts/akrobat-semibold.ttf"),
+                                NANO_ASSET("nano_xmb/fonts/akrobat-semibold.ttf") };
+        const char* kReg[]  = { NANO_STATE("nano_xmb/fonts/akrobat-regular.ttf"),
+                                NANO_ASSET("nano_xmb/fonts/akrobat-regular.ttf") };
         const char* akr = (access(kSemi[0], R_OK) == 0) ? kSemi[0]
                         : (access(kSemi[1], R_OK) == 0) ? kSemi[1]
                         : (access(kReg[0],  R_OK) == 0) ? kReg[0]
@@ -4796,7 +4746,9 @@ static void openFontFaces(FT_Library lib, FT_Face* faces, int maxFaces, int* num
 
 void NanoMenu::initFonts() {
     StartupPreload* pre = startupPreloadJoin();
-    if (pre && pre->fontsOk) {
+    if (mFtNumFaces > 0) {
+        // A new GL context (the app's window): the faces are open, only the atlas is made again.
+    } else if (pre && pre->fontsOk) {
         mFtLib = pre->ftLib;
         pre->ftLib = nullptr;
         mFtNumFaces = pre->numFaces;
@@ -5596,42 +5548,16 @@ void NanoMenu::drawTextGlow(const char* str, float px, float py, float scale,
 // dual-screen-only UI such as the per-app Dual-Stack allowlist toggle in the XMB option menu.
 // The physical display set does not change at runtime here, so cache the first query (a binder
 // call to SurfaceFlinger) and reuse it.
-// An external monitor is not a second panel (nanodisplay::isMonitor, as system_server decides it).
-static bool nanoInternalDisplay(const PhysicalDisplayId& id) {
-    ui::StaticDisplayInfo info;
-    if (SurfaceComposerClient::getStaticDisplayInfo(id.value, &info) != NO_ERROR) return true;
-    const bool external = info.connectionType != ui::DisplayConnectionType::Internal;
-    const bool connected = nanodisplay::monitorConnected();
-    const bool hasInfo = info.deviceProductInfo.has_value();
-    const bool two = nanodisplay::twoPanels();
-    // A monitor unplugged and still listed is no panel either (isGhostMonitor).
-    return !nanodisplay::isMonitor(external, connected, hasInfo, two) &&
-           !nanodisplay::isGhostMonitor(external, connected, hasInfo, two);
-}
-
 bool NanoMenu::hasSecondaryDisplay() {
     // A platform that knows its built-in panels says so (Linux: device.json's panels.count, whose
     // compositor stubs list no displays); the firmware answers -1 and SurfaceFlinger decides as before
     // (DUAL-PANEL, CU-DUAL-PANEL-2).
-    const int panels = nanoseam::panels::builtIn();
-    if (panels >= 0) return panels > 1;
-    if (mDualScreenCache < 0) {
-        const std::vector<PhysicalDisplayId> ids = SurfaceComposerClient::getPhysicalDisplayIds();
-        const int dual = std::count_if(ids.begin(), ids.end(), nanoInternalDisplay) > 1 ? 1 : 0;
-        // Asked again while a monitor is in, or on its way out (its connector already reads
-        // disconnected while SurfaceFlinger still lists it): a display the composer calls external on a
-        // one-panel device.
-        bool settled = !nanodisplay::monitorConnected();
-        for (const PhysicalDisplayId& id : ids) {
-            ui::StaticDisplayInfo info;
-            if (!nanodisplay::twoPanels() && SurfaceComposerClient::getStaticDisplayInfo(id.value, &info) == NO_ERROR
-                && info.connectionType != ui::DisplayConnectionType::Internal)
-                settled = false;
-        }
-        if (settled) mDualScreenCache = dual;
-        return dual == 1;
+    if constexpr (feature::kBuiltInPanels) {
+        const int panels = nanoseam::panels::builtIn();
+        if (panels >= 0) return panels > 1;
     }
-    return mDualScreenCache == 1;
+    if constexpr (feature::kCompositor) return sfSecondPanel();
+    return false;
 }
 
 // Create EGL window surfaces for every non-primary physical display so the
@@ -5669,7 +5595,7 @@ void NanoMenu::renderPanelBackdrop() {
 }
 
 // The config mContext was created with.
-static EGLConfig nanoContextConfig(EGLDisplay display, EGLContext context) {
+EGLConfig nanoContextConfig(EGLDisplay display, EGLContext context) {
     EGLint id = 0;
     if (!eglQueryContext(display, context, EGL_CONFIG_ID, &id)) return nullptr;
     const EGLint attribs[] = {EGL_CONFIG_ID, id, EGL_NONE};
@@ -5697,169 +5623,7 @@ void NanoMenu::setupSecondaryEglSurfaces() {
         return;
     }
 
-    int64_t t0 = systemTime(SYSTEM_TIME_MONOTONIC) / 1000000LL;
-
-    const std::vector<PhysicalDisplayId> ids =
-            SurfaceComposerClient::getPhysicalDisplayIds();
-    // Called every frame until set up: remember a display set with no second panel (one being an
-    // external monitor) instead of querying each display again.
-    static size_t sNoSecondPanelFor = 0;
-    if (ids.size() <= 1 || (!mDualPanel && ids.size() == sNoSecondPanelFor)) {
-        return;
-    }
-    if (!mDualPanel && std::count_if(ids.begin(), ids.end(), nanoInternalDisplay) <= 1) {
-        sNoSecondPanelFor = ids.size();
-        return;
-    }
-
-    // Match the same primary_display port the readyToRun() path used so we
-    // skip exactly the display the XMB renders on.
-    int primaryPort = 0;
-    {
-        char p[PROPERTY_VALUE_MAX] = {};
-        property_get("persist.gammaos.nano.primary_display", p, "0");
-        primaryPort = atoi(p);
-    }
-
-    // wantAlpha=true: the secondary layer is RGBA now (focus ring shows a bottom app through its
-    // transparent centre, and the CC dashboard alpha-force needs a writable alpha plane). The dual
-    // screen panel is drawn like the primary: the context's own config (an EGL surface must match
-    // its context's), on an opaque layer.
-    EGLConfig config = mDualPanel ? nanoContextConfig(mDisplay, mContext) : getEglConfig(mDisplay, true);
-    if (mDualPanel) {
-        EGLint ctxId = 0, alpha = -1;
-        eglQueryContext(mDisplay, mContext, EGL_CONFIG_ID, &ctxId);
-        if (config) eglGetConfigAttrib(mDisplay, config, EGL_ALPHA_SIZE, &alpha);
-        ALOGI("NanoMenu: dual screen panel surface: context config %d (alpha %d)", ctxId, alpha);
-    }
-    if (config == nullptr) {
-        ALOGW("NanoMenu: secondary setup failed — no EGL config");
-        return;
-    }
-
-    for (const PhysicalDisplayId& pid : ids) {
-        const int port = static_cast<int>(pid.getPort());
-        // Dual screen: the panel beside the monitor, which WindowManager owns (no projection, and
-        // DisplayManager powers it with the monitor).
-        if (mDualPanel ? pid.value != mDualPanelId : (port == primaryPort || !nanoInternalDisplay(pid)))
-            continue;
-
-        sp<IBinder> token = SurfaceComposerClient::getPhysicalDisplayToken(pid);
-        if (token == nullptr) {
-            ALOGW("NanoMenu: secondary port %d has no display token", port);
-            continue;
-        }
-
-        // GammaOS: When nano restarts after exiting an SF/HWC-based app
-        // (e.g. RetroArch), SurfaceFlinger may leave the secondary HWC
-        // display in an inactive power state. dumpsys SurfaceFlinger shows
-        // it as "Display 1 (inactive)" and the bottom screen stays blank
-        // no matter what we render into it. Force the display ON here so
-        // the HWC scans out our wallpaper surface. PowerMode::ON = 2 per
-        // android.hardware.graphics.composer@2.1 IComposerClient.hal.
-        if (!mDualPanel) SurfaceComposerClient::setDisplayPowerMode(token, 2);
-
-        ui::DisplayState state;
-        ui::LayerStack stack = ui::DEFAULT_LAYER_STACK;
-        if (SurfaceComposerClient::getDisplayState(token, &state) == NO_ERROR) {
-            stack = state.layerStack;
-        } else {
-            ALOGW("NanoMenu: secondary port %d getDisplayState failed", port);
-            continue;
-        }
-
-        DisplayMode mode;
-        if (SurfaceComposerClient::getActiveDisplayMode(token, &mode) != NO_ERROR) {
-            ALOGW("NanoMenu: secondary port %d getActiveDisplayMode failed", port);
-            continue;
-        }
-
-        ui::Size res = mode.resolution;
-        if (mDualPanel && stack == ui::INVALID_LAYER_STACK) continue;   // not enabled yet: next frame
-        if (mDualPanel && state.layerStackSpaceRect.getWidth() > 0 && state.layerStackSpaceRect.getHeight() > 0)
-            res = ui::Size(state.layerStackSpaceRect.getWidth(), state.layerStackSpaceRect.getHeight());   // WindowManager's size
-        // TRANSLUCENT (RGBA, no eOpaque), mirroring the top overlay layer (NanoMenu.cpp:1070): the CC
-        // frames still fill the panel opaquely (they clear alpha=1 and force alpha=1 before the swap),
-        // but this lets the focus-ring frame clear to alpha 0 so a bottom app shows through the ring's
-        // transparent centre. With nothing behind the CC on this display, opaque vs translucent looks
-        // identical for the dashboard.
-        sp<SurfaceControl> sc = session()->createSurface(
-                String8("GammaOSNanoWallpaper"),
-                res.getWidth(), res.getHeight(),
-                mDualPanel ? PIXEL_FORMAT_RGBX_8888 : PIXEL_FORMAT_RGBA_8888,
-                mDualPanel ? ISurfaceComposerClient::eOpaque : 0u);
-        if (sc == nullptr || !sc->isValid()) {
-            ALOGW("NanoMenu: secondary port %d createSurface failed", port);
-            continue;
-        }
-
-        // Route to the secondary display's layer stack at top z so it
-        // overrides bootanim (which uses STRATUM_BOOT_PROGRESS layers).
-        SurfaceComposerClient::Transaction t;
-        Rect bounds(0, 0, res.width, res.height);
-        // Do NOT reset this port's projection to the physical size while a Dual-Stack app has
-        // forced it to a TALL logical canvas (640x960): that clobbers DualStackController's tall
-        // projection (the documented WM/SF desync), which then flips layerStackSpaceRect back to
-        // 640x480 and defeats the Dual-Stack coverage stretch below (carousel drops to half). Let
-        // DualStack own the projection while it is active; the coverage stretch fills the canvas.
-        if (!mDualPanel && !property_get_bool("sys.gammaos.dualstack.active", false)) {
-            t.setDisplayProjection(token, ui::ROTATION_0, bounds, bounds);
-        }
-        // Dual screen, the overlay: the Quick Menu over a game draws here (uiOnPanel), at the overlay's
-        // own Z, above anything else on the panel (only the CPU Quick Menu goes higher).
-        t.setLayer(sc, (mDualPanel && mOverlayMode) ? 0x7FFFFFF0 : 0x40000001);
-        t.setLayerStack(sc, stack);
-        t.show(sc);
-        t.apply();
-
-        sp<Surface> s = sc->getSurface();
-        EGLSurface eglSurf = eglCreateWindowSurface(mDisplay, config, s.get(), nullptr);
-        if (eglSurf == EGL_NO_SURFACE) {
-            ALOGW("NanoMenu: secondary port %d eglCreateWindowSurface failed: 0x%x",
-                  port, eglGetError());
-            continue;
-        }
-
-        // Set the secondary surface to swap interval 0 (no vsync wait) so its
-        // swap doesn't block the primary 60fps loop. The wallpaper still
-        // animates smoothly because the render loop runs every frame; we just
-        // don't artificially serialize on the secondary's vsync.
-        // eglSwapInterval applies to the surface that is currently bound, so
-        // we need to make the secondary current temporarily.
-        EGLSurface prevDraw = eglGetCurrentSurface(EGL_DRAW);
-        EGLSurface prevRead = eglGetCurrentSurface(EGL_READ);
-        EGLContext prevCtx  = eglGetCurrentContext();
-        if (eglMakeCurrent(mDisplay, eglSurf, eglSurf, mContext) == EGL_TRUE) {
-            eglSwapInterval(mDisplay, 0);
-            // Restore primary as current.
-            eglMakeCurrent(mDisplay, prevDraw, prevRead, prevCtx);
-        }
-
-        mSecondaryDisplayTokens.push_back(token);
-        mSecondaryWallpaperControls.push_back(sc);
-        mSecondarySurfaces.push_back(s);
-        mSecondaryEglSurfaces.push_back(eglSurf);
-        mSecondaryAppliedLayerStacks.push_back(stack.id);
-        mSecondaryCreatedSize.push_back({res.width, res.height});
-        mSecondaryAppliedLssH.push_back(-1);   // stretch not yet applied (Dual-Stack coverage)
-
-        int64_t now = systemTime(SYSTEM_TIME_MONOTONIC) / 1000000LL;
-        ALOGI("NanoMenu: secondary EGL surface ready: port=%d layerStack=%u %dx%d at T+%lldms",
-              port, stack.id, res.width, res.height, now);
-    }
-
-    if (!mSecondaryEglSurfaces.empty()) {
-        // Tell bootanim to exit so it stops painting on the secondary display.
-        // CRITICAL: do NOT set service.bootanim.exit — that property is also
-        // nano's OWN exit signal, polled in threadLoop. Setting it here would
-        // make nano shut itself down two frames after secondary setup. Use the
-        // init ctl.stop command instead, which kills the bootanimation
-        // service via init without touching the shared exit-signal property.
-        property_set("ctl.stop", "bootanim");
-        int64_t now = systemTime(SYSTEM_TIME_MONOTONIC) / 1000000LL;
-        ALOGI("NanoMenu: secondary wallpaper setup complete (%zu surfaces, %lldms)",
-              mSecondaryEglSurfaces.size(), now - t0);
-    }
+    if constexpr (feature::kCompositor) sfSetupSecondSurfaces();
 }
 
 // Control Center present: render the bottom-screen dashboard on the SECONDARY panel while a
@@ -5895,7 +5659,7 @@ void NanoMenu::renderCcPageDots() {
 // fully-visible app (clear alpha 0) then reveal it once (deferred, like overlayShow, so no opaque flash).
 // Never touched while the power-button overlay owns the layer (guarded by !mOverlayShown + the caller).
 void NanoMenu::renderTopFocusRing() {
-    if (mFlingerSurfaceControl == nullptr || mSurface == EGL_NO_SURFACE) return;
+    if (ownLayer() == nullptr || mSurface == EGL_NO_SURFACE) return;
     if (mBannerLayerShown) bannerLayerRelease(false);   // a parked banner's crop goes: the ring draws the whole layer
     mHudPark.layerLost();   // the ring draws over a parked bar's frame: the bar comes back after it (parity-08)
     eglMakeCurrent(mDisplay, mSurface, mSurface, mContext);
@@ -5982,7 +5746,7 @@ void NanoMenu::drawTouchViz() {
 }
 
 void NanoMenu::touchVizFrame() {
-    if (!nanoseam::touchviz::nanoDraws()) return;
+    if (!touchVizNanoDraws()) return;
     if (!mShowTouches.load() && !mPointerLocation.load()) return;
     drawTouchViz();
 }
@@ -6006,7 +5770,7 @@ static_assert(nanotouchviz::kBtnTouch == BTN_TOUCH && nanotouchviz::kAbsMtSlot =
 // searched for once per park; when none can be opened the search waits 5 s before the next.
 // Opened, its backlog is dropped and the contacts already down are read from the device.
 int NanoMenu::touchVizParkedFd() {
-    if (!nanoseam::touchviz::nanoDraws()) return -1;
+    if (!touchVizNanoDraws()) return -1;
     if (!mShowTouches.load() && !mPointerLocation.load()) return -1;
     if (mTouchVizFd >= 0) return mTouchVizFd;
     const int64_t nowMs = (int64_t)uptimeMillis();
@@ -6096,7 +5860,7 @@ int NanoMenu::touchVizWaitMs(bool& withTouch) {
 
 void NanoMenu::touchVizParkedTick() {
     if (!mOverlayMode || mOverlayShown) return;
-    if (!nanoseam::touchviz::nanoDraws()) return;
+    if (!touchVizNanoDraws()) return;
     const bool show = mShowTouches.load();
     const bool pointer = mPointerLocation.load();
     if (!show && !pointer) {
@@ -6199,7 +5963,7 @@ void NanoMenu::bannerParkedTick() {
     if (!mOverlayMode || mOverlayShown) return;
     // Show Touches / Pointer Location share the parked frame (parity-13): when either is on,
     // touchVizParkedTick draws the banner and then the dots into the same buffer.
-    if (nanoseam::touchviz::nanoDraws() && (mShowTouches.load() || mPointerLocation.load()))
+    if (touchVizNanoDraws() && (mShowTouches.load() || mPointerLocation.load()))
         return;
     // The layer is the overlay layer seam's (CU-OVERLAY-SEAM): ready() is the layer's own word that it
     // exists, on every platform (Android: the same SurfaceControl as mFlingerSurfaceControl in overlay
@@ -6344,7 +6108,7 @@ void NanoMenu::hudParkedTick() {
     // Show Touches / Pointer Location on (parity-13): the parked frame is touchVizParkedTick's, right
     // after this, with the banner, the bars and the dots in it. A bar to draw or one whose time is over
     // only asks for that frame; without anything left to show, that tick hides the layer.
-    if (nanoseam::touchviz::nanoDraws() && (mShowTouches.load() || mPointerLocation.load())) {
+    if (touchVizNanoDraws() && (mShowTouches.load() || mPointerLocation.load())) {
         switch (mHudPark.tick(now, stepped, mBanner.up && mPromptOwner, mBanner.cur.gen)) {
             case android::hudpark::Action::None:
                 return;
@@ -6452,10 +6216,8 @@ void NanoMenu::renderBottomFocusRing() {
     // Reveal AFTER the transparent ring frame is queued (deferred, like the top path): otherwise the
     // secondary's last opaque dashboard buffer (from before the bottom app hid it) would flash over the
     // app for one frame on show.
-    if (!mSecondaryWallpaperControls.empty() && !mNdsSecondaryShown) {
-        SurfaceComposerClient::Transaction t;
-        for (const auto& sc : mSecondaryWallpaperControls) if (sc != nullptr) t.show(sc);
-        t.apply();
+    if (secondLayers() && !mNdsSecondaryShown) {
+        showSecondLayers(true);
         mNdsSecondaryShown = true;
     }
     eglMakeCurrent(mDisplay, mSurface, mSurface, mContext);   // restore primary current
@@ -6467,10 +6229,8 @@ void NanoMenu::renderBottomFocusRing() {
 // the keyboard. Idempotent - the next renderControlCenterFrame re-shows it via its !mNdsSecondaryShown
 // t.show once the IME hides. Called from the park loop when sys.gammaos.nano.ime_visible=1.
 void NanoMenu::ccHideForIme() {
-    if (!mNdsSecondaryShown || mSecondaryWallpaperControls.empty()) return;
-    SurfaceComposerClient::Transaction t;
-    for (const auto& sc : mSecondaryWallpaperControls) if (sc != nullptr) t.hide(sc);
-    t.apply();
+    if (!mNdsSecondaryShown || !secondLayers()) return;
+    showSecondLayers(false);
     mNdsSecondaryShown = false;
 }
 
@@ -6482,10 +6242,8 @@ void NanoMenu::renderControlCenterFrame() {
     }
     // Make the secondary layer visible so the dashboard covers the bottom panel (the running
     // single-screen app does not draw there). Hidden again on teardown (see the park branch).
-    if (!mSecondaryWallpaperControls.empty() && !mNdsSecondaryShown) {
-        SurfaceComposerClient::Transaction t;
-        for (const auto& sc : mSecondaryWallpaperControls) if (sc != nullptr) t.show(sc);
-        t.apply();
+    if (secondLayers() && !mNdsSecondaryShown) {
+        showSecondLayers(true);
         mNdsSecondaryShown = true;
     }
     // Stacked-canvas coverage for the Control Center (RG DS): the CC's secondary display (port 0,
@@ -6500,25 +6258,7 @@ void NanoMenu::renderControlCenterFrame() {
     // path must (re)assert it here. A display reconfigure on app launch resets the layer transform back
     // to identity while the logical size is unchanged, so re-apply every CC frame; setMatrix is a cheap
     // idempotent transaction at the CC's ~20fps and only the port-0 (index 0) surface is the CC's.
-    if (!mSecondaryWallpaperControls.empty()
-            && !mSecondaryDisplayTokens.empty()
-            && !mSecondaryCreatedSize.empty()
-            && mSecondaryWallpaperControls[0] != nullptr
-            && mSecondaryDisplayTokens[0] != nullptr) {
-        ui::DisplayState st;
-        if (SurfaceComposerClient::getDisplayState(mSecondaryDisplayTokens[0], &st) == NO_ERROR) {
-            const int lssW = (int)st.layerStackSpaceRect.getWidth();
-            const int lssH = (int)st.layerStackSpaceRect.getHeight();
-            const int cw = mSecondaryCreatedSize[0].first;
-            const int ch = mSecondaryCreatedSize[0].second;
-            if (lssW > 0 && lssH > 0 && cw > 0 && ch > 0) {
-                SurfaceComposerClient::Transaction t;
-                t.setMatrix(mSecondaryWallpaperControls[0],
-                            (float)lssW / (float)cw, 0.0f, 0.0f, (float)lssH / (float)ch);
-                t.apply();
-            }
-        }
-    }
+    if constexpr (feature::kCompositor) sfStretchPanel();
     eglMakeCurrent(mDisplay, mSecondaryEglSurfaces[0], mSecondaryEglSurfaces[0], mContext);
     glViewport(0, 0, mWidth, mHeight);   // secondary is the same resolution as the primary
     nanoseam::secondscreen::bind(mSecondaryEglSurfaces[0]);   // Linux: the bottom panel's own buffer (CU-DUAL-PANEL-7)
@@ -6613,10 +6353,8 @@ void NanoMenu::renderControlCenterFrame() {
 // Hide the control-center secondary layer again (on teardown: app exit / overlay raised / feature
 // off) so a subsequent game's bottom screen is not covered by a stale nano surface.
 void NanoMenu::hideControlCenterLayer() {
-    if (!mSecondaryWallpaperControls.empty() && mNdsSecondaryShown) {
-        SurfaceComposerClient::Transaction t;
-        for (const auto& sc : mSecondaryWallpaperControls) if (sc != nullptr) t.hide(sc);
-        t.apply();
+    if (secondLayers() && mNdsSecondaryShown) {
+        showSecondLayers(false);
         mNdsSecondaryShown = false;
     }
     // A platform that lights the bottom panel itself (the second screen seam, CU-DUAL-PANEL-7) has no
@@ -6715,14 +6453,14 @@ static void nanoScreenshotProp(const prop_info*& pi, uint32_t& ser, bool& have,
 void maybeNanoScreenshotSecondary() {
     static const prop_info* pi = nullptr; static uint32_t ser = 0; static bool have = false;
     nanoScreenshotProp(pi, ser, have,
-                       "sys.gammaos.nano.shot2", "/data/local/tmp/nano_shot2.ppm",
+                       "sys.gammaos.nano.shot2", NANO_SCRATCH("nano_shot2.ppm"),
                        (sDrmActive && sDrmZeroCopy) ? sAhbTargetSecondary.scanFbo : 0);
 }
 
 void maybeNanoScreenshot() {
     static const prop_info* pi = nullptr; static uint32_t ser = 0; static bool have = false;
     nanoScreenshotProp(pi, ser, have,
-                       "sys.gammaos.nano.shot", "/data/local/tmp/nano_shot.ppm",
+                       "sys.gammaos.nano.shot", NANO_SCRATCH("nano_shot.ppm"),
                        (sDrmActive && sDrmZeroCopy) ? sAhbTarget.scanFbo : 0);
 }
 
@@ -7017,7 +6755,8 @@ void NanoMenu::render() {
     // "Quick Resuming..." text overlay matches the LibretroRunner QR
     // look, with a fade from desaturated+dark to full color once
     // boot_completed fires.
-    DrasticRunner* drastic = DrasticRunner::getInstance();
+    DrasticRunner* drastic = nullptr;
+    if constexpr (feature::kDsPlayer) drastic = DrasticRunner::getInstance();
     const bool drasticActive = drastic && drastic->isInitialized();
     // Half Resolution (Theme Settings): three INDEPENDENT per-subsystem toggles - wave wallpaper, glass
     // icons, and the PSP clock - each renders ONLY its subsystem at half res and sharp-linear upscales it.
@@ -7038,7 +6777,7 @@ void NanoMenu::render() {
     mClockHalfActive = mPs3HalfResClock && halfScope;
     static float sDrasticSaturation = 0.15f;
     static float sDrasticGradient   = 1.0f;
-    if (drasticActive) {
+    if constexpr (feature::kDsPlayer) if (drasticActive) {
         // Idempotent: initSurface is a no-op after the first call.
         drastic->initSurface(mWidth, mHeight, false);
         // Push the DRM rotation matrix so our DS quads come out in
@@ -7107,7 +6846,7 @@ void NanoMenu::render() {
         // Latch: a secondary panel, once seen, stays seen for the session. glFbo can read 0 on
         // a handoff frame (boot -> carousel) which would otherwise briefly flip a dual device
         // into single-screen stacked mode and flash the wave on the second panel.
-        if (sAhbTargetSecondary.glFbo != 0 || !mSecondaryEglSurfaces.empty()) mNdsHadSecondary = true;
+        if (drmSecondRing() || !mSecondaryEglSurfaces.empty()) mNdsHadSecondary = true;
         // A real dual-panel device (RG DS) always renders the two DSi screens on their own
         // panels (the dual-panel split), never stacked. On a SINGLE-screen device the default
         // is now carousel-only - just the bottom screen, letterboxed to the panel's aspect ratio
@@ -7158,7 +6897,7 @@ void NanoMenu::render() {
             // setup.sh. The OSK is routed to the primary by clearing oskOnSecondary during setup below.
         } else if (drasticActive) {
             // Secondary display -> BOTTOM DS screen fullscreen.
-            drastic->renderBottomScreen(sDrasticSaturation, sDrasticGradient);
+            if constexpr (feature::kDsPlayer) drastic->renderBottomScreen(sDrasticSaturation, sDrasticGradient);
             // drawText inside the overlay lambda uses mWidth/mHeight for
             // pixel->NDC; panel-native AHB dims would mis-project the text
             // on rotated single-display devices (RK3576 1080x1920).
@@ -7357,7 +7096,7 @@ void NanoMenu::render() {
     // Primary pass -> TOP DS screen fullscreen + QR overlay when
     // drastic quick-resume is active. Skip the wallpaper + XMB.
     if (drasticActive) {
-        drastic->renderTopScreen(sDrasticSaturation, sDrasticGradient);
+        if constexpr (feature::kDsPlayer) drastic->renderTopScreen(sDrasticSaturation, sDrasticGradient);
         // drawText in the overlay uses mWidth/mHeight internally; the
         // shader's uRotation uniform handles the panel rotation. Passing
         // AHB dims here drops the text off-NDC on rotated panels.
@@ -7464,7 +7203,7 @@ void NanoMenu::render() {
     // the panel), so the keyboard draws in the main pass on whichever screen the UI is on. Counting it
     // as the DSi bottom screen left the keyboard drawn nowhere.
     const bool oskOnSecondary = mPs3Xmb && !setupBlankDual && !mDualPanel &&
-        (sAhbTargetSecondary.glFbo != 0 || !mSecondaryEglSurfaces.empty());
+        (drmSecondRing() || !mSecondaryEglSurfaces.empty());
     mOskOnSecondary = oskOnSecondary;   // the touch dispatch keeps oskTouchFrame for it
 
     if (mSetupWizardActive) {
@@ -7569,10 +7308,10 @@ void NanoMenu::render() {
                              // in this theme, so the worker's results must be applied from here too).
             feTick();        // File Explorer: reap a finished copy / move / delete op + its result dialog.
             nsTick();        // Network Shares: follow a mount coming up / going away while the list is open.
-            stTick();        // Syncthing: refresh worker + rebuild while a Syncthing screen is open.
+            if constexpr (feature::kSyncthing) stTick();   // Syncthing: refresh worker + rebuild while a Syncthing screen is open.
             ensureNdsAssets();
             bool ndsDual = !mNdsStack &&
-                (sAhbTargetSecondary.glFbo != 0 || !mSecondaryEglSurfaces.empty());
+                (drmSecondRing() || !mSecondaryEglSurfaces.empty());
             if (ndsDual) {
                 renderNdsTop(0.0f, 0.0f, (float)mWidth, (float)mHeight);
                 // Dual-panel: the net wizard + global search + OSK draw on the bottom (secondary pass).
@@ -7629,7 +7368,7 @@ void NanoMenu::render() {
                                  // in the Minima theme too, so apply the worker's results from here).
                 feTick();    // File Explorer: reap a finished copy / move / delete op + its result dialog.
                 nsTick();    // Network Shares: follow a mount coming up / going away while the list is open.
-                stTick();    // Syncthing: refresh worker + rebuild while a Syncthing screen is open.
+                if constexpr (feature::kSyncthing) stTick();   // Syncthing: refresh worker + rebuild while a Syncthing screen is open.
                 renderMinima();
                 if (minSidePanel)    renderMinimaSidePanel(0.0f, 0.0f, (float)mWidth, (float)mHeight);
                 else if (minInfoPage) renderMinimaInfoPage(0.0f, 0.0f, (float)mWidth, (float)mHeight);
@@ -7710,7 +7449,7 @@ void NanoMenu::render() {
         renderButtonMap();        // the button map (Anbernic + the bottom button), over any theme
         renderEsdeInfo();         // ES-DE game information panel (Game Options > Information)
         renderEsdeViewer();       // ES-DE media viewer (X in a game list), full screen
-        renderPdf();              // a game's manual, opened from the media viewer
+        if constexpr (feature::kManuals) renderPdf();              // a game's manual, opened from the media viewer
         // Dual-screen: the home OSK (search / Wi-Fi password / System Name) draws on the BOTTOM touch
         // panel via the secondary pass (oskOnSecondary hoisted above the setup-wizard branch); a
         // single-panel device draws it here on the only panel.
@@ -8226,7 +7965,7 @@ if (sRingPrimedCount >= 2) {
         // flip on its own CRTC, CU-DUAL-12), in the overlay as at the home.
         if (nanoseam::secondscreen::present(mDisplay, mSurface)) {}
         else if (mOverlayMode) nanoseam::overlaylayer::present(mDisplay, mSurface);
-        else eglSwapBuffers(mDisplay, mSurface);
+        else nanoSwapBuffers(mDisplay, mSurface);
         if (mOverlayMode && mOverlayShown && mHb) {
             nanorescue::gpuEnd(mHb, (uint64_t)systemTime(SYSTEM_TIME_MONOTONIC), true);
             nanorescue::setState(mHb, nanorescue::OverlayState::Shown);
@@ -8303,17 +8042,13 @@ if (sRingPrimedCount >= 2) {
     // over a live app, so the DSi menu shows on BOTH screens (user request). It is hidden the
     // instant the overlay is dismissed (show_overlay=0, also forced by overlayHide) so the opaque
     // RGBX surface never covers the running game's bottom screen. Toggle only on change.
-    if (mOverlayMode && !mSecondaryWallpaperControls.empty()) {
+    if (mOverlayMode && secondLayers()) {
         // The panels are off for a monitor; beside one, the panel's own app shows unless the UI is there.
         const bool wantShown = showOverlayProp && !panelsOff() && (mPanelApp.empty() || mUiOnPanel);
         if (mDualPanel && wantShown && !mNdsSecondaryShown) {
             mPanelRevealPending = true;   // over this frame's panel pass (dualPanelReveal)
         } else if (wantShown != mNdsSecondaryShown) {
-            SurfaceComposerClient::Transaction t;
-            for (const auto& sc : mSecondaryWallpaperControls) {
-                if (wantShown) t.show(sc); else t.hide(sc);
-            }
-            t.apply();
+            showSecondLayers(wantShown);
             mNdsSecondaryShown = wantShown;
         }
     }
@@ -8328,40 +8063,10 @@ if (sRingPrimedCount >= 2) {
     // it self-adjusts: identity (1x) on a normal 640x480 canvas, 2x under a 640x960 dualstack canvas,
     // and reverts automatically when dualstack ends. Re-issue the transaction only when the logical
     // height changes; poll cheaply (~every 15 frames) since the tall size only toggles on app changes.
-    if (mOverlayMode && !mDualPanel && !mSecondaryWallpaperControls.empty()) {   // no Dual-Stack beside a monitor
+    if (mOverlayMode && !mDualPanel && secondLayers()) {   // no Dual-Stack beside a monitor
         static int sDsCoverCtr = 0;
         if ((sDsCoverCtr++ % 15) == 0) {
-            for (size_t i = 0; i < mSecondaryWallpaperControls.size()
-                            && i < mSecondaryDisplayTokens.size()
-                            && i < mSecondaryCreatedSize.size()
-                            && i < mSecondaryAppliedLssH.size(); i++) {
-                if (mSecondaryWallpaperControls[i] == nullptr
-                        || mSecondaryDisplayTokens[i] == nullptr) continue;
-                ui::DisplayState st;
-                if (SurfaceComposerClient::getDisplayState(mSecondaryDisplayTokens[i], &st) != NO_ERROR)
-                    continue;
-                const int lssW = (int)st.layerStackSpaceRect.getWidth();
-                const int lssH = (int)st.layerStackSpaceRect.getHeight();
-                const int cw = mSecondaryCreatedSize[i].first;
-                const int ch = mSecondaryCreatedSize[i].second;
-                if (lssW <= 0 || lssH <= 0 || cw <= 0 || ch <= 0) continue;
-                const float sx = (float)lssW / (float)cw;
-                const float sy = (float)lssH / (float)ch;
-                // REASSERT the stretch every tick, not just when lssH changes. A display reconfigure
-                // (an app taking display 0 on launch, or a resume from sleep) resets the secondary
-                // surface's transform back to identity while its logical size is UNCHANGED; the old
-                // skip-if-unchanged then never re-applied, leaving the Control Center squished into the
-                // top half of the panel (user: "stretched/squished, like dualstack mode"). setMatrix is a
-                // cheap idempotent ~4Hz transaction, so reassert unconditionally and only log on a real move.
-                SurfaceComposerClient::Transaction t;
-                t.setMatrix(mSecondaryWallpaperControls[i], sx, 0.0f, 0.0f, sy);
-                t.apply();
-                if (lssH != mSecondaryAppliedLssH[i]) {
-                    mSecondaryAppliedLssH[i] = lssH;
-                    ALOGI("nano ds-cover: secondary %zu stretch buf %dx%d -> canvas %dx%d (sx=%.2f sy=%.2f)",
-                          i, cw, ch, lssW, lssH, sx, sy);
-                }
-            }
+            if constexpr (feature::kCompositor) sfStretchSecondLayers();
         }
     }
 
@@ -8408,7 +8113,7 @@ if (sRingPrimedCount >= 2) {
             // oskOnSecondary during setup below.
         } else if (drasticActive) {
             // Secondary display -> bottom DS screen fullscreen.
-            drastic->renderBottomScreen(sDrasticSaturation, sDrasticGradient);
+            if constexpr (feature::kDsPlayer) drastic->renderBottomScreen(sDrasticSaturation, sDrasticGradient);
             drawDrasticQrOverlay(mWidth, mHeight,
                                  sDrasticSaturation, sDrasticGradient);
         } else if (secondIsMonitor()) {

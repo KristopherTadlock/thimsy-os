@@ -292,7 +292,7 @@ class Image(util.TestCase):
         self.assertIn('DEST="$SYSTEM/etc/nano_dolphin_wii"', text)
         self.assertIn('install_system_file "$SRC/games.json" "$DEST/games.json"', text)
         self.assertIn('install_system_file "$f" "$DEST/profiles/$(basename "$f")"', text)
-        self.assertIn('inline constexpr const char* kDataDir = "/system/etc/nano_dolphin_wii";',
+        self.assertIn('inline const char* const kDataDir = NANO_ASSET("nano_dolphin_wii");',
                       shipped("NanoDolphinWii.h"))
 
 

@@ -20,7 +20,8 @@ ROOT = os.path.dirname(os.path.dirname(TOOL_DIR))
 sys.path.insert(0, TOOL_DIR)
 
 from nanotree.config import Upstream  # noqa: E402
-from nanotree.pathroots import check_table, path_literals, root_of, runtime_files  # noqa: E402
+from nanotree.pathroots import (check_ceilings, check_table, literal_counts, path_literals, root_of,  # noqa: E402
+                                runtime_files)
 from nanotree.ratchets import _read, lex, shared_sources  # noqa: E402
 
 NANO = os.path.join(ROOT, "nano")
@@ -59,6 +60,10 @@ class PathRoots(unittest.TestCase):
 
     def test_every_root_has_a_row(self):
         problems = check_table(self.table, self.roots)
+        self.assertFalse(problems, "tools/nano-tree/path-roots.json:\n  " + "\n  ".join(problems))
+
+    def test_ceilings(self):
+        problems = check_ceilings(self.table, literal_counts(NANO, self.files))
         self.assertFalse(problems, "tools/nano-tree/path-roots.json:\n  " + "\n  ".join(problems))
 
     def test_links_match_the_image(self):
@@ -115,6 +120,17 @@ class Unit(unittest.TestCase):
         self.assertTrue(any("stale row /gone" in p for p in problems), problems)
         self.assertTrue(any("/bad: a link without" in p for p in problems), problems)
         self.assertFalse(any("/proc" in p for p in problems), problems)
+
+    def test_check_ceilings(self):
+        def problems(n, **row):
+            return check_ceilings({"rows": [dict({"root": "/data/system"}, **row)]}, {"/data/system": n})
+        self.assertEqual(problems(3, android="folders", ceiling=3), [])
+        self.assertIn("over the ceiling of 3", problems(4, android="folders", ceiling=3)[0])
+        self.assertIn("lower it", problems(2, android="folders", ceiling=3)[0])
+        self.assertIn("a ceiling goes with", problems(2, android="folders")[0])
+        self.assertIn("a ceiling goes with", problems(2, android="same", ceiling=2)[0])
+        self.assertIn("is not one of", problems(2)[0])
+        self.assertEqual(problems(2, android="same"), [])
 
 
 def _list() -> int:

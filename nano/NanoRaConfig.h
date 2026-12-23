@@ -23,6 +23,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include "platform/seams/Folders.h"
 
 namespace android {
 namespace nanora {
@@ -34,7 +35,7 @@ inline constexpr const char* kRaDefSd = "/storage/emulated/0/RetroArch";
 inline constexpr const char* kRaDefCfgDir = "/storage/emulated/0/Android/data/com.retroarch.aarch64/files";
 inline constexpr const char* kRaDefThumbs = "/storage/emulated/0/RetroArch/thumbnails";
 // The default config as root reaches it without FUSE.
-inline constexpr const char* kRaDefCfgRaw = "/data/media/0/Android/data/com.retroarch.aarch64/files/retroarch.cfg";
+inline constexpr const char* kRaDefCfgRaw = NANO_INTERNAL_RAW "/Android/data/com.retroarch.aarch64/files/retroarch.cfg";
 
 // A part of RetroArch's folder at location `loc` ("" = its defaults); part "" = the folder itself.
 std::string raPart(const std::string& loc, const char* part);
@@ -86,7 +87,7 @@ int raMakeDirLike(const std::string& path);
 // Held by everything that rewrites RetroArch's configs (these and the hotkey provisioning,
 // NanoHotkeys.cpp), across the home and overlay processes. Not held when the lock file cannot be
 // opened (host tests).
-inline constexpr const char* kRaConfigLock = "/data/system/gammaos-hotkeys.lock";
+inline const char* const kRaConfigLock = NANO_STATE("gammaos-hotkeys.lock");
 class RaConfigLock {
   public:
     RaConfigLock();

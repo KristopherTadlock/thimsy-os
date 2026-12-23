@@ -388,16 +388,17 @@ class Stubs(unittest.TestCase):
         self.assertEqual(bad, [])
 
     def test_every_stub_header_is_used(self):
-        """No dead stubs: each header under compat/stubs/include is reached from [core] or [drm],
-        directly or through another stub header."""
+        """No dead stubs: each header under compat/stubs/include is reached from [core], [drm] or the
+        firmware's Sf*.cpp files, which the host compiles too, directly or through another stub header."""
         reached: Set[str] = set()
         todo = []
-        for sec in ("core", "drm"):
-            for p in self.split.sections[sec]:
-                for f in self.census.reach([p]):
-                    for inc in self.census.files.get(f, []):
-                        if inc.cls == "stub":
-                            todo.append(inc.path[len(include_census.STUBS_INCLUDE) + 1:])
+        layers = [p for p in self.split.sections["firmware"] if p.startswith("platform/firmware/Sf")]
+        self.assertTrue(layers)
+        for p in self.split.sections["core"] + self.split.sections["drm"] + layers:
+            for f in self.census.reach([p]):
+                for inc in self.census.files.get(f, []):
+                    if inc.cls == "stub":
+                        todo.append(inc.path[len(include_census.STUBS_INCLUDE) + 1:])
         while todo:
             h = todo.pop()
             if h in reached:

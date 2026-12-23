@@ -1,4 +1,5 @@
 #include "NanoVideo.h"
+#include "NanoFeatures.gen.h"
 #include "NanoTsDescramble.h"  // shared MPEG-TS descramble data source
 #include "NanoHls.h"           // in-process HTTP/HLS fetcher (IPTV streaming)
 
@@ -10,20 +11,24 @@
 #include <chrono>
 #include <cstring>
 
+#if NANO_HAS_DECODER_TEXTURES
 #include <gui/BufferQueue.h>
 #include <gui/IGraphicBufferConsumer.h>
 #include <gui/IGraphicBufferProducer.h>
+#endif
 
 #include <android/log.h>
 #include <cutils/properties.h>  // persist.gammaos.nano.vid.mpeg2avoffms (MPEG-2 .ts A/V presentation skew)
 #define LOGV(...) __android_log_print(ANDROID_LOG_INFO, "nanovideo", __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "nanovideo", __VA_ARGS__)
 
+#if NANO_HAS_DECODER_TEXTURES
 using android::BufferQueue;
 using android::GLConsumer;
 using android::IGraphicBufferConsumer;
 using android::IGraphicBufferProducer;
 using android::Surface;
+#endif
 using android::sp;
 using android::tsNeedsDescramble;
 using android::tsMakeDataSource;
@@ -47,6 +52,7 @@ static int64_t monoNs() {
 // plain GL textures, sidestepping the vendor-format EGL import entirely. Overridable with
 // persist.gammaos.nano.vid.yuv (1 = force on, 0 = force off) for testing on any SoC.
 static bool nanoVideoUseYuvPath() {
+    if constexpr (!feature::kDecoderTextures) return true;
     static int cached = -1;
     if (cached >= 0) return cached == 1;
     char v[PROPERTY_VALUE_MAX] = {};
@@ -187,22 +193,12 @@ bool NanoVideo::openBegin(int wHint, int hHint) {
         // Three plain 2D luminance textures (Y, Cb, Cr); the decoder writes into an
         // AImageReader (created lazily in outputWindow(), once the real size is known),
         // and updateFrame() copies the acquired planes into these. No BufferQueue/OES.
-        GLuint t[3] = {0, 0, 0};
-        glGenTextures(3, t);
-        mTexY = t[0]; mTexU = t[1]; mTexV = t[2];
-        if (!mTexY || !mTexU || !mTexV) { LOGE("openBegin: YUV glGenTextures failed"); return false; }
-        for (GLuint tex : {mTexY, mTexU, mTexV}) {
-            glBindTexture(GL_TEXTURE_2D, tex);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        }
-        glBindTexture(GL_TEXTURE_2D, 0);
+        if (!makeYuvTextures()) { LOGE("openBegin: YUV glGenTextures failed"); return false; }
         mYuvHasFrame = false;
         return true;
     }
 
+#if NANO_HAS_DECODER_TEXTURES
     glGenTextures(1, &mTexId);
     if (!mTexId) { LOGE("openBegin: glGenTextures failed"); return false; }
     glBindTexture(GL_TEXTURE_EXTERNAL_OES, mTexId);
@@ -221,6 +217,22 @@ bool NanoVideo::openBegin(int wHint, int hHint) {
     mSurface = new Surface(producer);
     mCodecWindow = mSurface.get();
     return true;
+#else
+    return false;
+#endif
+}
+
+void NanoVideo::sizeConsumer() {
+#if NANO_HAS_DECODER_TEXTURES
+    if (mConsumer != nullptr) mConsumer->setDefaultBufferSize(mWidth, mHeight);
+#endif
+}
+
+void NanoVideo::dropConsumer() {
+#if NANO_HAS_DECODER_TEXTURES
+    mConsumer.clear();        // releases the GL texture image + consumer
+    mSurface.clear();
+#endif
 }
 
 // The ANativeWindow the codec decodes into. OES path: the GLConsumer's producer Surface.
@@ -228,7 +240,9 @@ bool NanoVideo::openBegin(int wHint, int hHint) {
 // so the reader's buffers match the decoder output (openBegin only has size hints; the real
 // dimensions are set on mWidth/mHeight from the extractor/format before configure).
 ANativeWindow* NanoVideo::outputWindow() {
+#if NANO_HAS_DECODER_TEXTURES
     if (!mYuvMode) return mSurface.get();
+#endif
     if (!mImageReader) {
         int w = mWidth > 0 ? mWidth : 1, h = mHeight > 0 ? mHeight : 1;
         // maxImages: give the HW decoder a healthy pool of output buffers (DPB + in-flight);
@@ -287,7 +301,7 @@ bool NanoVideo::openAsyncRun(const std::string& path) {
     AMediaFormat_getInt64(fmt, AMEDIAFORMAT_KEY_DURATION, &durUs);
     mWidth = w > 0 ? w : 1; mHeight = h > 0 ? h : 1;
     mDurationSec = durUs > 0 ? durUs / 1e6 : 0.0;
-    if (mConsumer != nullptr) mConsumer->setDefaultBufferSize(mWidth, mHeight);   // resize from hint (IPC, not GL)
+    sizeConsumer();   // resize from hint (IPC, not GL)
 
     AMediaExtractor_selectTrack(mEx, mVideoTrack);
     std::string mimeStr = mime;   // copy before fmt is deleted
@@ -389,7 +403,7 @@ bool NanoVideo::openAsyncRunUrl(const std::string& url) {
     AMediaFormat_getInt64(fmt, AMEDIAFORMAT_KEY_DURATION, &durUs);
     mWidth = w > 0 ? w : 1; mHeight = h2 > 0 ? h2 : 1;
     mDurationSec = durUs > 0 ? durUs / 1e6 : 0.0;   // 0 for live
-    if (mConsumer != nullptr) mConsumer->setDefaultBufferSize(mWidth, mHeight);
+    sizeConsumer();
 
     AMediaExtractor_selectTrack(mEx, mVideoTrack);
     std::string mimeStr = mime;
@@ -442,7 +456,7 @@ bool NanoVideo::openAsyncRunFed(const std::string& mime, int width, int height, 
     }
     mWidth = width > 0 ? width : 1; mHeight = height > 0 ? height : 1;
     mDurationSec = 0.0;
-    if (mConsumer != nullptr) mConsumer->setDefaultBufferSize(mWidth, mHeight);
+    sizeConsumer();
     if (mCancel.load()) { mFed = false; return false; }
 
     mCodec = createFedDecoder(false);
@@ -873,7 +887,7 @@ void NanoVideo::decodeLoop() {
             int32_t w = 0, h = 0;
             if (AMediaFormat_getInt32(of, AMEDIAFORMAT_KEY_WIDTH, &w) && w > 0) mWidth = w;
             if (AMediaFormat_getInt32(of, AMEDIAFORMAT_KEY_HEIGHT, &h) && h > 0) mHeight = h;
-            if (mConsumer != nullptr) mConsumer->setDefaultBufferSize(mWidth, mHeight);
+            sizeConsumer();
             AMediaFormat_delete(of);
             hardErr = 0; inFail = 0;
             lastProgressNs = monoNs();
@@ -1197,10 +1211,62 @@ bool NanoVideo::updateFrame() {
         AImage_delete(img);           // release the buffer straight back to the decoder
         return true;
     }
+#if NANO_HAS_DECODER_TEXTURES
     if (mConsumer == nullptr) return false;
     android::status_t r = mConsumer->updateTexImage();
     return r == android::OK;
+#else
+    return false;
+#endif
 }
+
+// The three plane textures of the YUV path, empty.
+bool NanoVideo::makeYuvTextures() {
+    GLuint t[3] = {0, 0, 0};
+    glGenTextures(3, t);
+    mTexY = t[0]; mTexU = t[1]; mTexV = t[2];
+    if (!mTexY || !mTexU || !mTexV) return false;
+    for (GLuint tex : {mTexY, mTexU, mTexV}) {
+        glBindTexture(GL_TEXTURE_2D, tex);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    }
+    glBindTexture(GL_TEXTURE_2D, 0);
+    return true;
+}
+
+// The packed planes, a cw x ch frame, into their textures.
+void NanoVideo::sendYuvPlanes(int cw, int ch) {
+    const int cW = (cw + 1) / 2, cH = (ch + 1) / 2;   // chroma is half-resolution (4:2:0)
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glBindTexture(GL_TEXTURE_2D, mTexY);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_LUMINANCE, cw, ch, 0, GL_LUMINANCE, GL_UNSIGNED_BYTE, mYbuf.data());
+    glBindTexture(GL_TEXTURE_2D, mTexU);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_LUMINANCE, cW, cH, 0, GL_LUMINANCE, GL_UNSIGNED_BYTE, mUbuf.data());
+    glBindTexture(GL_TEXTURE_2D, mTexV);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_LUMINANCE, cW, cH, 0, GL_LUMINANCE, GL_UNSIGNED_BYTE, mVbuf.data());
+    glBindTexture(GL_TEXTURE_2D, 0);
+}
+
+#if NANO_HAS_APP_WINDOW
+// The context goes: the decoder keeps running, only what GL holds goes with it.
+void NanoVideo::glDrop() {
+    mGlDropped = mTexY != 0;
+    if (mTexY || mTexU || mTexV) { GLuint t[3] = {mTexY, mTexU, mTexV}; glDeleteTextures(3, t); mTexY = mTexU = mTexV = 0; }
+    if (mYuvProg) { glDeleteProgram(mYuvProg); mYuvProg = 0; }
+    if (mProg) { glDeleteProgram(mProg); mProg = 0; }
+}
+
+// A new context: the textures again with the last frame, so a paused video still shows it. The program is
+// made by the next draw.
+void NanoVideo::glMake() {
+    if (!mGlDropped) return;
+    mGlDropped = false;
+    if (makeYuvTextures() && mYuvHasFrame) sendYuvPlanes(mYuvW, mYuvH);
+}
+#endif
 
 // Copy an acquired YUV_420_888 image into the three GL_LUMINANCE textures (Y, Cb, Cr),
 // tightly repacking each plane to honour its row/pixel stride (Unisoc's decoder is
@@ -1247,20 +1313,15 @@ void NanoVideo::uploadYuvImage(AImage* img) {
               pack(2, mVbuf, crop.left / 2, crop.top / 2, cW, cH);
     if (!ok) return;
 
-    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-    glBindTexture(GL_TEXTURE_2D, mTexY);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_LUMINANCE, cw, ch, 0, GL_LUMINANCE, GL_UNSIGNED_BYTE, mYbuf.data());
-    glBindTexture(GL_TEXTURE_2D, mTexU);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_LUMINANCE, cW, cH, 0, GL_LUMINANCE, GL_UNSIGNED_BYTE, mUbuf.data());
-    glBindTexture(GL_TEXTURE_2D, mTexV);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_LUMINANCE, cW, cH, 0, GL_LUMINANCE, GL_UNSIGNED_BYTE, mVbuf.data());
-    glBindTexture(GL_TEXTURE_2D, 0);
+    sendYuvPlanes(cw, ch);
     mYuvW = cw; mYuvH = ch; mYuvHasFrame = true;
 }
 
 void NanoVideo::getTransform(float m[16]) {
-    if (mConsumer != nullptr) mConsumer->getTransformMatrix(m);
-    else { for (int i = 0; i < 16; i++) m[i] = 0.0f; m[0] = m[5] = m[10] = m[15] = 1.0f; }
+#if NANO_HAS_DECODER_TEXTURES
+    if (mConsumer != nullptr) { mConsumer->getTransformMatrix(m); return; }
+#endif
+    { for (int i = 0; i < 16; i++) m[i] = 0.0f; m[0] = m[5] = m[10] = m[15] = 1.0f; }
 }
 
 void NanoVideo::play() {
@@ -1300,8 +1361,7 @@ void NanoVideo::release() {
     freeHls();                // after the extractor (HLS fetcher backed the custom source)
     if (mImageReader) { AImageReader_delete(mImageReader); mImageReader = nullptr; }   // after the codec (its producer)
     mCodecWindow = nullptr;
-    mConsumer.clear();        // releases the GL texture image + consumer
-    mSurface.clear();
+    dropConsumer();
     if (mTexId) { glDeleteTextures(1, &mTexId); mTexId = 0; }
     if (mTexY || mTexU || mTexV) { GLuint t[3] = {mTexY, mTexU, mTexV}; glDeleteTextures(3, t); mTexY = mTexU = mTexV = 0; }
     if (mYuvProg) { glDeleteProgram(mYuvProg); mYuvProg = 0; }
@@ -1367,8 +1427,7 @@ void NanoVideo::finishRelease() {
     if (mReleaseThread.joinable()) mReleaseThread.join();   // done already -> instant
     if (mImageReader) { AImageReader_delete(mImageReader); mImageReader = nullptr; }   // codec (its producer) freed on the bg thread above
     mCodecWindow = nullptr;
-    mConsumer.clear();
-    mSurface.clear();
+    dropConsumer();
     if (mTexId) { glDeleteTextures(1, &mTexId); mTexId = 0; }
     if (mTexY || mTexU || mTexV) { GLuint t[3] = {mTexY, mTexU, mTexV}; glDeleteTextures(3, t); mTexY = mTexU = mTexV = 0; }
     if (mYuvProg) { glDeleteProgram(mYuvProg); mYuvProg = 0; }

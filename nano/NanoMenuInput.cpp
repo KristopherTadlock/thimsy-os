@@ -75,9 +75,22 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "NanoMenuStrings.h"   // LOCALE_COUNT (DSi language picker touch)
 #include "NanoAbxy.h"
 #include "NanoI18n.h"
+#include "NanoFeatures.gen.h"
 #include "NanoTriggerKeys.h"
 
 namespace android {
+
+// Whether Nano draws Show Touches and Pointer Location; never where the build has neither.
+static bool touchVizNanoDraws() {
+    if constexpr (feature::kTouchViz) return nanoseam::touchviz::nanoDraws();
+    else return false;
+}
+
+// Whether the platform holds the device up for a dock (platform/seams/Dock.h).
+static bool heldAwakeForDock() {
+    if constexpr (feature::kExternalDisplay) return nanoseam::dock::heldAwakeForDock();
+    else return false;
+}
 
 // ---------------------------------------------------------------------------
 // Input device discovery + hotplug
@@ -1148,7 +1161,7 @@ void NanoMenu::noteDeveloperOptionWrite(const std::string& key, const std::strin
 // over the last game) shows within a second. The first call reads at once. When both go off, the
 // contacts and the parked reader go too.
 void NanoMenu::touchVizSettingsTick() {
-    if (!nanoseam::touchviz::nanoDraws()) return;
+    if (!touchVizNanoDraws()) return;
     const int64_t nowMs = android::uptimeMillis();
     if (mTouchVizSettingsMs == 0 || nowMs - mTouchVizSettingsMs >= 1000) {
         mTouchVizSettingsMs = nowMs > 0 ? nowMs : 1;
@@ -1169,7 +1182,7 @@ void NanoMenu::touchVizSettingsTick() {
 // A touchscreen's own events at the home and in Nano's menus (pollInput, after its touch routing:
 // a panel whose touch Nano ignores feeds nothing), gathered a report at a time (EvdevBatch).
 void NanoMenu::touchVizEvent(int fd, int type, int code, int value) {
-    if (!nanoseam::touchviz::nanoDraws()) return;
+    if (!touchVizNanoDraws()) return;
     if (!mShowTouches.load() && !mPointerLocation.load()) return;
     auto it = mTouchVizBatches.find(fd);
     if (it == mTouchVizBatches.end()) {
@@ -1184,7 +1197,7 @@ void NanoMenu::touchVizEvent(int fd, int type, int code, int value) {
 // touch mounting (touchMapRaw), so the dots land under the finger in every rotation. Only a
 // touchscreen's report (never a pad's), and only where Nano draws them (the seam).
 void NanoMenu::touchVizFeed(int fd) {
-    if (!nanoseam::touchviz::nanoDraws()) return;
+    if (!touchVizNanoDraws()) return;
     if (!mShowTouches.load() && !mPointerLocation.load()) return;
     auto panel = mTouchPanels.find(fd);
     if (panel == mTouchPanels.end() || !panel->second.direct) return;
@@ -1528,7 +1541,7 @@ bool NanoMenu::enterDrmSleep() {
                     mLastInputMs = android::uptimeMillis();
                     ALOGI("NanoMenu: a button on a docked Cube -> waking");
                 } else if (usbguard::dockWakeInput(wake.type, wake.code, wake.value, true)
-                           && nanoseam::dock::heldAwakeForDock()) {
+                           && heldAwakeForDock()) {
                     // The same button while the platform holds the device up for a dock (Linux: the
                     // session's docked doze; platform/seams/Dock.h). The firmware's is always false:
                     // dockedNow() above already covers its docks.
@@ -1624,7 +1637,7 @@ bool NanoMenu::enterDrmSleep() {
     // showing content. pollInput runs on the render thread, which owns all
     // DRM/GL state, so this is race-free. Idempotent and harmless on the
     // legacy pre-boot_completed path that never suspended.
-    drmResumeRecommit();
+    if constexpr (feature::kScanout) drmResumeRecommit();
     {
         int sysfs_val = mBrightness * mMaxBrightness / 255;
         if (sysfs_val < 1) sysfs_val = 1;
@@ -2348,7 +2361,8 @@ void NanoMenu::functionHomeHeld() {
     if (mMpActive) { if (mpIsOpening()) closeMusicPlayer(); else minimizeMusicPlayer(); }
     if (mPvActive) closePhotoViewer();
     if (mPhotoMultiActive) photoMultiClose();
-    if (mPdfActive) pdfClose();
+    if constexpr (feature::kManuals)
+        if (mPdfActive) pdfClose();
     if (mPs3TzActive) closeTimezoneGlobe(false);
     if (mPs3LangActive) closeLanguagePicker(false);
     if (mBiosDlgActive) biosDialogClose();
@@ -3944,7 +3958,7 @@ void NanoMenu::pollInput() {
                 else if (mOskActive) { if (mOskOnSecondary) oskTouchFrame(); else touchZonesFrame(); }
                 // The Game Settings BIOS dialog: its zones (on the RG DS it is on the top panel, button-driven).
                 else if (mBiosDlgActive) { if (!hasSecondaryDisplay()) touchZonesFrame(); }
-                else if (mPdfActive) { pdfTouchPan(); touchZonesFrame(); }   // a game's manual: drag pans, the rest are zones
+                else if (mPdfActive) { if constexpr (feature::kManuals) pdfTouchPan(); touchZonesFrame(); }   // a game's manual: drag pans, the rest are zones
                 else if ((mEsdeViewerActive || mEsdeInfoActive) && !mVidActive)   // ES-DE media viewer / information
                                      touchZonesFrame();
                 else if (mPvActive)  { if (!pvTouchGesture()) touchZonesFrame(); }   // photo viewer: pinch / pan / drag, then zones

@@ -32,10 +32,13 @@
 //     /storage/self/primary and /data/media/0), so a path Nano lists on Linux is spelled with
 //     them and respells exactly as on Android. The seam is where a name would change if Linux's
 //     layout ever stopped carrying one.
+//   The Android app (platform/android/Seams.cpp): Android's names without the raw folders
+//     (androidAppNames()).
 //   The host (platform/host/StorageNames.cpp): the firmware's, so the host tests and scenarios
-//     see Android's spellings, as the unit tests do through the firmware's file.
+//     see Android's spellings, as the unit tests do through the firmware's file; the app's in a
+//     build with the app's features.
 //
-// The list itself is written once, here (androidNames(), CU-GROUP-W40-5): all three return it.
+// The list itself is written once, here (androidNames(), CU-GROUP-W40-5): the firmware, Linux and the host return it.
 //
 // Threads: any. names() returns a process-lifetime constant and reads nothing.
 #pragma once
@@ -68,7 +71,7 @@ struct Names {
 
 const Names& names();
 
-// Android's names, the list every platform returns today.
+// Android's names, the list every platform but the app returns.
 inline const Names& androidNames() {
     static const Names kNames = [] {
         Names n;
@@ -81,6 +84,19 @@ inline const Names& androidNames() {
         n.volumes = "/storage/";
         n.volumesRaw = "/mnt/media_rw/";
         n.notVolumes = {"emulated", "self"};
+        return n;
+    }();
+    return kNames;
+}
+
+// The Android app's names. An app sees no raw folder: the raw names are the ones apps use, so a
+// path respelled either way is the same file. The names of /data/media/0 are still recognised, as a
+// path read back from a file may have one.
+inline const Names& androidAppNames() {
+    static const Names kNames = [] {
+        Names n = androidNames();
+        n.internalRaw = n.internalStorage;
+        n.volumesRaw = n.volumes;
         return n;
     }();
     return kNames;

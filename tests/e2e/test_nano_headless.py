@@ -558,6 +558,39 @@ class JailPlan(util.TestCase):
         self.assertEqual(layout.prop("sys.unset"), "")
 
 
+class AppFolders(util.TestCase):
+    """The check that the Android app's Nano writes only in its own folder (AL-04)."""
+
+    def test_touched_outside(self):
+        root = self.path("root")
+        data = os.path.join(root, "storage", ".config", "thimsy", "data")
+        own = os.path.join(data, "user", "0", "org.thimsy.launcher")
+        for d in (own, os.path.join(data, "system"), os.path.join(root, "mnt"), os.path.join(root, "run")):
+            os.makedirs(d)
+
+        def write(*parts):
+            with open(os.path.join(*parts), "a", encoding="utf-8") as f:
+                f.write("x")
+        write(data, "system", "kept.txt")
+        write(data, "system", "changed.txt")
+        write(data, "system", "gone.txt")
+        before = nano_scenario.writable_files(root)
+        app = "storage/.config/thimsy/data/user/0/org.thimsy.launcher"
+        self.assertEqual(nano_scenario.touched_outside(before, nano_scenario.writable_files(root), app), [])
+        write(own, "nano_systems.json")
+        write(root, "run", "log")                                          # not a place of Nano's files
+        write(root, "storage", ".config", "thimsy", "persist.props")       # the property store
+        self.assertEqual(nano_scenario.touched_outside(before, nano_scenario.writable_files(root), app), [])
+        write(data, "system", "changed.txt")
+        os.unlink(os.path.join(data, "system", "gone.txt"))
+        os.mkdir(os.path.join(data, "system", "nano_xmb_cache"))
+        os.mkdir(own + "2")
+        self.assertEqual(nano_scenario.touched_outside(before, nano_scenario.writable_files(root), app),
+                         ["storage/.config/thimsy/data/system/changed.txt", "storage/.config/thimsy/data/system/gone.txt",
+                          "storage/.config/thimsy/data/system/nano_xmb_cache",
+                          "storage/.config/thimsy/data/user/0/org.thimsy.launcher2"])
+
+
 @unittest.skipUnless(HAVE_NANO and POSIX, "needs POSIX links and FIFOs")
 class JailLayoutTest(util.TestCase):
     def test_build(self):
@@ -1056,7 +1089,8 @@ class NanoHeadless(util.TestCase):
             with self.subTest(scenario=name):
                 steps = nano_scenario.load(os.path.join(SCENARIOS, name))
                 run = nano_scenario.HeadlessRun(BINARY, steps, self.path(name[:-6]), assets=assets, fonts=fonts,
-                                                time_scale=scale)
+                                                time_scale=scale,
+                                                app=os.environ.get("THIMSY_NANO_FEATURES") == "android")
                 run.play()
 
 

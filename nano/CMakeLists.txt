@@ -57,7 +57,8 @@
 #
 # Options:
 #   NANO_PLATFORM       linux (default; Buildroot), host, all, or none (the libraries, the scraper
-#                       and the unit tests only)
+#                       and the unit tests only); android with the NDK's toolchain, where it is the
+#                       default and the only choice (cmake/android.cmake has its targets)
 #   NANO_BUILD_SCRAPE   thimsy-nano-scrape (ON)
 #   NANO_BUILD_TESTS    the unit test programs and CTest (OFF)
 #   NANO_WITH_AC3, NANO_WITH_PDF, NANO_WITH_ARCHIVE, NANO_WITH_MEDIA   feature switches, all OFF
@@ -87,7 +88,10 @@ include(CheckIncludeFiles)
 include(GNUInstallDirs)
 
 # --- options ---------------------------------------------------------------------------------------
-set(NANO_PLATFORMS linux host all none)
+set(NANO_PLATFORMS linux host all none android)
+if(ANDROID)
+    set(NANO_PLATFORM "android" CACHE STRING "Which Nano executables to build: android, with the NDK")
+endif()
 set(NANO_PLATFORM "linux" CACHE STRING "Which Nano executables to build: linux, host, all or none")
 set_property(CACHE NANO_PLATFORM PROPERTY STRINGS ${NANO_PLATFORMS})
 option(NANO_BUILD_SCRAPE "Build thimsy-nano-scrape, the background scraper" ON)
@@ -113,6 +117,9 @@ set(NANO_LIBTHIMSY_SOURCE_DIR "" CACHE PATH "Build libthimsy from this source tr
 if(NOT NANO_PLATFORM IN_LIST NANO_PLATFORMS)
     message(FATAL_ERROR "nano: NANO_PLATFORM is '${NANO_PLATFORM}'; it must be one of: ${NANO_PLATFORMS}")
 endif()
+if((ANDROID AND NOT NANO_PLATFORM STREQUAL "android") OR (NANO_PLATFORM STREQUAL "android" AND NOT ANDROID))
+    message(FATAL_ERROR "nano: NANO_PLATFORM=android and the NDK's toolchain file go together")
+endif()
 set(NANO_BUILD_LINUX OFF)
 set(NANO_BUILD_HOST OFF)
 if(NANO_PLATFORM STREQUAL "linux" OR NANO_PLATFORM STREQUAL "all")
@@ -120,6 +127,24 @@ if(NANO_PLATFORM STREQUAL "linux" OR NANO_PLATFORM STREQUAL "all")
 endif()
 if(NANO_PLATFORM STREQUAL "host" OR NANO_PLATFORM STREQUAL "all")
     set(NANO_BUILD_HOST ON)
+endif()
+# The features this build has (NanoFeatures.gen.h, from features.json). The host answers as the firmware, or
+# as NANO_HOST_FEATURES says.
+set(NANO_HOST_FEATURES "firmware" CACHE STRING "NANO_PLATFORM=host: whose features: firmware, linux or android")
+set(_nano_features "firmware")
+if(NANO_BUILD_LINUX)
+    set(_nano_features "linux")
+elseif(NANO_PLATFORM STREQUAL "android")
+    set(_nano_features "android")
+elseif(NANO_BUILD_HOST)
+    set(_nano_features "${NANO_HOST_FEATURES}")
+endif()
+if(_nano_features STREQUAL "linux")
+    add_compile_definitions(NANO_FEATURES_LINUX)
+elseif(_nano_features STREQUAL "android")
+    add_compile_definitions(NANO_FEATURES_ANDROID)
+elseif(NOT _nano_features STREQUAL "firmware")
+    message(FATAL_ERROR "nano: NANO_HOST_FEATURES is '${_nano_features}'; it must be firmware, linux or android")
 endif()
 # The media back end replaces libgui's and the NDK's media stubs for every program it is defined
 # for (NANO_MEDIA_FFMPEG); only the Linux platform has its GL consumer (CU-MEDIA-CORE).
@@ -231,6 +256,13 @@ function(nano_wrap target)
         target_link_options(${target} PRIVATE "LINKER:--wrap=${_s}")
     endforeach()
 endfunction()
+
+# --- the Android app (AL-02) -------------------------------------------------------------------------
+# Its own targets on the lists and flags above; nothing below is read for it.
+if(NANO_PLATFORM STREQUAL "android")
+    include(android)
+    return()
+endif()
 
 # --- libthimsy -------------------------------------------------------------------------------------
 # A parent's target; else the tree asked for; else the installed package (Buildroot's staging: the
@@ -516,6 +548,17 @@ if(NANO_BUILD_HOST)
                             "(${NANO_GLSTUB_GLUE}, ${NANO_GLSTUB_GEN}; G5)")
     endif()
     set(_plat ${NANO_SRC_host})
+    # NanoMenu's own way to a window, shared with the platform whose features the host has (the same
+    # choice as HEADLESS_WINDOW_* in test/host/Makefile).
+    if(_nano_features STREQUAL "firmware")
+        set(_window ${NANO_SRC_firmware})
+        list(FILTER _window INCLUDE REGEX "^platform/firmware/Sf[A-Za-z]*[.]cpp$")
+        list(APPEND _plat ${_window})
+    elseif(_nano_features STREQUAL "android")
+        # No display of its own to scan out to, as the app.
+        list(FILTER _plat EXCLUDE REGEX "^platform/host/(DrmHost|FakeDisplay|FakeDisplayDrm)[.]cpp$")
+        list(APPEND _plat "platform/android/WindowMenu.cpp" "platform/android/WindowSurface.cpp")
+    endif()
     list(REMOVE_ITEM _plat "${NANO_HOST_MAIN}")
     list(TRANSFORM _plat PREPEND "${NANO_DIR}/")
     add_library(nano_platform_host STATIC ${_plat})

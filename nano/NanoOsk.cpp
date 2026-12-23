@@ -46,6 +46,7 @@
 #include "NanoOskInput.h"         // HangulInput and other per-script engines
 #include "NanoMenuShaders.h"   // FONT_CHAR_W / FONT_CHAR_H
 #include "NanoMenuStrings.h"   // tr(), nanoGetLocale(), nanoGetLocaleInfo()
+#include "platform/seams/Folders.h"
 
 namespace android {
 
@@ -885,7 +886,7 @@ void NanoMenu::oskTick() {
         if (strcmp(ready, want) == 0) {
             mOskPastePending = false;
             std::string clip;
-            FILE* f = fopen("/data/system/nano_clipboard.txt", "re");
+            FILE* f = fopen(NANO_STATE("nano_clipboard.txt"), "re");
             if (f) {
                 char buf[1024];
                 size_t n;
