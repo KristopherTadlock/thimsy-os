@@ -3641,10 +3641,10 @@ private:
     // right up to that point, so no launcher or stale frame ever shows.
     bool  mPspAppFrozen = false;      // the game is currently SIGSTOP'd by us (drives the still-hold)
     bool  mPspAppResumeSent = false;  // SIGCONT already sent this summon (at close-start)
-    // The freeze must only fire after a FRESH game frame is captured THIS summon - mPspClockAppTexValid
-    // stays set across summons, so without this gate the second+ open would freeze on the previous
-    // summon's stale still (and stop the capture before it could refresh). mPspClockAppFrameSeq bumps
-    // on every new capture upload; snapshot it at each open edge and require it to advance first.
+    // The freeze must only fire after a FRESH game frame is captured THIS summon: a clock opened again
+    // before it had closed still holds the still of before, and freezing on that would stop the capture
+    // before it could refresh. mPspClockAppFrameSeq bumps on every new capture upload; snapshot it at
+    // each open edge and require it to advance first.
     uint32_t mPspClockAppFrameSeq = 0;
     uint32_t mPspAppFreezeBaseSeq = 0;
     bool  mPspClockPrevOn = false;    // mPspClockOn from last drawPspClock, to detect the open edge
@@ -3665,7 +3665,6 @@ private:
     float mPspSwipeOffset = 0.0f;     // smoothed follower actually added to the clock Y (spring/fling)
     float mPspSwipeVel = 0.0f;        // px/frame velocity for the spring + fling
     bool  mPspSwipeDragging = false;  // finger down and driving the drag
-    bool  mPspSwipeFling = false;     // released past threshold: coasting off the top + dismissing
     float mPspClockReveal = 0.0f;     // 0..1 transition progress (open 5000ms / close 2700ms)
     float mPspDescent = -1.0f;        // smoothed vertical fraction (-1 off-top, 0 rest)
     float mPspDetailFade = 0.0f;      // trail/ticks/ambient-glyph gate (in once settled)
@@ -3694,7 +3693,6 @@ private:
     const ASensor*     mPspAccelSensor = nullptr;
     bool   mPspSensorEnabled = false;
     GLuint mPspGlyphTex[4] = {0, 0, 0, 0};   // baked numeral alpha textures (12,3,6,9) - SHARP core
-    GLuint mPspGlyphGlowTex[4] = {0, 0, 0, 0};  // pre-blurred soft-edged copies for the diffuse halo
     float  mPspGlyphHXu[4] = {0}, mPspGlyphHYu[4] = {0};  // half-extents in glyph units (incl pad)
     bool   mPspGlyphBaked = false;
     GLuint mPspGlowFbo = 0, mPspGlowTex = 0;   // 8x8 downsample of the wallpaper for the glow colour
@@ -3719,6 +3717,7 @@ private:
     float  mPspGlowCacheR[2] = {0.0f, 0.0f};    // baked mPspLensR (disc size at bake time)
     float  mPspGlowCacheCx[2] = {0.0f, 0.0f};   // baked disc centre X (constant; guards resize)
     float  mPspGlowCacheCy[2] = {0.0f, 0.0f};   // baked disc centre Y (the bob anchor)
+    float  mPspGlowCacheRot[2][4] = {};         // sDrmRotMat the halo was drawn with
     bool   mPspGlowCacheValid[2] = {false, false};
     // Reduced-resolution glass-lens target (perf): the disc refraction magnifies an already
     // low-frequency, frosted background, so rendering the heavy lens shader into a fraction-res
@@ -3744,12 +3743,11 @@ private:
     GLuint mPspClockAppTex   = 0;     // RGBA tex holding the latest captured app frame
     int    mPspClockAppTexW  = 0;     // dims currently allocated in mPspClockAppTex
     int    mPspClockAppTexH  = 0;
-    bool   mPspClockAppTexValid = false;    // a frame has been uploaded at least once
+    bool   mPspClockAppTexValid = false;    // holds a frame of this summon (pspClockPark drops it)
     bool   mPspClockCaptureRunning = false; // worker started this open-cycle (render-thread bool)
     // Dynamic darkening of the live-app disc + surround by the app's mean brightness, so a
     // bright game does not wash out the clock face. Sampled ~7Hz (pspClockSampleAppDim), smoothed.
     float  mPspAppDim = 0.72f;              // disc dim factor (smaller when the game is brighter)
-    float  mPspAppBackdropDark = 0.62f;     // surround darken over the blurred app
     GLuint mPspAppLumFbo = 0, mPspAppLumTex = 0;   // 8x8 downsample FBO for the app mean brightness
     // Glass-icon resources (FS_ICON_GLASS). Normal maps are cached by xmb_icon
     // index (PS3 icons -> nmap_NNN.png) and by flat-icon texture id (console /
@@ -6713,9 +6711,11 @@ private:
     bool  pspClockBlowCat(int i, float& bx, float& by, float& brot) const;  // category icon blow-away (5.5)
     bool  pspClockBlowItem(int i, float& xShift, float& yLift, float& rot) const; // item icon blow-away (5.5)
   private:
-    void  pspClockBackdropBlur(float amt);     // 5.10 (stage 1)
+    void  pspClockBackdropBlur(float amt);     // 5.10 (stage 1): the dimmed surround (no blur)
     void  pspClockLens(float cr);              // 5.9 glass refraction disc (stage 2)
-    void  pspClockFace(float reveal, float floatY, float descentFrac);  // clock face (stage 3/4)
+    void  pspClockFace(float reveal);          // clock face (stage 3/4)
+    void  pspClockPark();                      // the clock is off the screen: nothing of it runs on
+    void  pspClockDrop();                      // its overlay went down, or became the launcher, under it
     void  pspClockDateText();                  // clock date readout (TEXT; kept full-res under Half Resolution: Clock)
     // Soft Gaussian glow for the clock chrome (numerals/ticks/hands/hub): render the
     // shapes white into mPspChromeGlowFbo, blur with blurGlassChain, composite additively
@@ -6736,7 +6736,7 @@ private:
     bool  pspClockLiveAppEnabled() const;      // master gate (persist prop, default OFF)
     bool  pspClockLiveBackdropOn() const;      // Clock Live Backdrop toggle: ON=live app, OFF=dark
     bool  pspClockUseAppSource() const;        // lens should sample the captured app, not the wave
-    void  pspClockSampleAppDim();              // app mean brightness -> mPspAppDim / mPspAppBackdropDark
+    void  pspClockSampleAppDim();              // app mean brightness -> mPspAppDim
     void  pspClockAppCaptureTick();            // render-thread: start/stop worker + upload latest frame
     static void pspClockCaptureWorker();       // detached bg worker; touches ONLY file-static state
     // Continuous virtual-display mirror (live 60fps, zero-copy) - the preferred live-app
