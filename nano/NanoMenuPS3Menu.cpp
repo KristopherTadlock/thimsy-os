@@ -3252,16 +3252,7 @@ void NanoMenu::buildAppOrientSubmenu(Ps3Level& out) {
     out.items.clear(); out.sel = 0; out.title = "Screen Orientation";
     // The app in front, else a ROM game's emulator package (parity item 20): the row preselects
     // that entry over a game too, as QA_APP_ORIENT_SET writes it.
-    orienttoken::Inputs in;
-    {
-        char pb[PROPERTY_VALUE_MAX] = {};
-        property_get("sys.gammaos.nano.launched_pkg", pb, "");
-        in.launchedPkg = pb;
-        property_get("sys.gammaos.nano.launch_app", pb, "");
-        in.launchApp = pb;
-    }
-    in.appLaunched = property_get_bool("sys.gammaos.nano.app_launched", false);
-    const std::string target = orienttoken::targetPackage(in);
+    const std::string target = orienttoken::targetPackage(orientInputsNow());
     std::string cur = target.empty() ? std::string() : appOrientGet(target);
     struct { const char* label; const char* token; int icon; } rows[] = {
         {"Default",             "",             22},
@@ -7832,15 +7823,7 @@ void NanoMenu::ps3XmbSelect() {
                     // the Quick Menu with the standard submenu animation (as QA_FF_DEVICE_SET).
                     // The app in front, else a ROM game's emulator package (parity item 20, Q8):
                     // "Default" erases that entry, giving the game Nano's own setting again.
-                    orienttoken::Inputs in;
-                    {
-                        char lp[PROPERTY_VALUE_MAX] = {};
-                        property_get("sys.gammaos.nano.launched_pkg", lp, "");
-                        in.launchedPkg = lp;
-                        property_get("sys.gammaos.nano.launch_app", lp, "");
-                        in.launchApp = lp;
-                    }
-                    in.appLaunched = property_get_bool("sys.gammaos.nano.app_launched", false);
+                    const orienttoken::Inputs in = orientInputsNow();
                     const std::string target = orienttoken::targetPackage(in);
                     overlayLetGameRun(1500);   // it lays itself out again (PLAN.md 1.4)
                     if (!target.empty()) {
@@ -7849,12 +7832,6 @@ void NanoMenu::ps3XmbSelect() {
                         // for the program in front. The firmware's turnLive does nothing
                         // (WindowManagerService reads force_orientation); Linux's sends the
                         // program its new turn.
-                        char nb[PROPERTY_VALUE_MAX] = {};
-                        property_get("persist.gammaos.nano.orientation", nb, "landscape");
-                        in.nanoSetting = nb;
-                        property_get("persist.gammaos.nano.orient_mode", nb, "normal");
-                        in.orientMode = nb;
-                        in.nanoInFront = false;
                         const std::string token = orienttoken::resolve(
                             in, [this](const std::string& pkg) { return appOrientGet(pkg); });
                         nanoplat::get().pause->turnLive(token);

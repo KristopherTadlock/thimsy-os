@@ -147,6 +147,9 @@ TEST(ButtonMapPaths, StandalonePlacesFromTheDefinitions) {
     def("ppsspp")->configHome = "/home/games/ppsspp";
     def("scummvm")->configMain = "/home/games/scummvm.ini";
     def("drastic")->configMain = "/home/games/drastic.cfg";
+    def("yabasanshiro2")->configHome = "/home/games/yaba";
+    def("seedlessds")->configHome = "/home/games/seedless/";   // a slash at its end is not doubled
+    def("joey64")->configHome = "/home/games/joey64/";
     const android::bmap::ReaderPaths p = bm::pathsFor(ra, bm::defaultPadCodes(), "/usr/lib/libretro", defs);
     EXPECT_EQ("/home/games/flycast", p.flycastHome);
     EXPECT_EQ("/etc/flycast/mappings", p.flycastSystemMappings);
@@ -155,11 +158,25 @@ TEST(ButtonMapPaths, StandalonePlacesFromTheDefinitions) {
     EXPECT_EQ("/home/games/ppsspp", p.ppssppMemstick);
     EXPECT_EQ("/home/games/scummvm.ini", p.scummvmIni);
     EXPECT_EQ("/home/games/drastic.cfg", p.drasticCfg);
+    EXPECT_EQ("/home/games/yaba/keymap_v2.json", p.yabasanshiro2Keymap);
+    EXPECT_EQ("/home/games/seedless", p.seedlessData);
+    EXPECT_EQ("/home/games/joey64/files", p.joey64Files);
     const android::bmap::ReaderPaths q = bm::pathsFor(ra, bm::defaultPadCodes(), "/usr/lib/libretro");
     EXPECT_EQ("/storage/.config/flycast", q.flycastHome);
     EXPECT_EQ("/etc/flycast/mappings", q.flycastSystemMappings);
     EXPECT_EQ("/storage/.config/mupen64plus/mupen64plus.cfg", q.m64Cfg);
     EXPECT_EQ("/usr/share/mupen64plus", q.m64DataDir);
+    EXPECT_EQ("/storage/.config/yabasanshiro2/keymap_v2.json", q.yabasanshiro2Keymap);
+    EXPECT_EQ("/storage/.config/seedlessds", q.seedlessData);
+    EXPECT_EQ("/storage/.local/share/joey64/files", q.joey64Files);
+}
+
+// thimsy-padd runs Browser Mode with nothing to turn on but Controller Bindings, on buttons by position.
+TEST(ButtonMapPaths, TheBrowserControlsArePadds) {
+    nanoplat::RetroArchFiles ra;
+    ra.launchConfig = "/storage/.config/retroarch/retroarch.cfg";
+    EXPECT_TRUE(bm::pathsFor(ra, bm::defaultPadCodes(), "/usr/lib/libretro").browserPadAlways);
+    EXPECT_FALSE(android::bmap::ReaderPaths().browserPadAlways);   // Android: gammapad's
 }
 
 // The pad in hand (CU-PARITY-11): bmap_dev naming a mirror picks that player's node; a merged

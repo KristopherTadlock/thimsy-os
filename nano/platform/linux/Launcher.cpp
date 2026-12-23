@@ -1421,11 +1421,7 @@ std::string retroarchAppend(const LaunchPlan& plan, const GameFacts& facts, cons
 
 int launchRotation(const GameFacts& facts) {
     if (onMonitor(facts)) return 0;   // a monitor is never turned
-    const int r = facts.panelRotation;
-    const int panel = r == 90 || r == 180 || r == 270 ? r : 0;
-    // Parity item 20: the token's turn on top of the panel's. A turn of 90 or 270 in the token
-    // shows a landscape screen on the portrait panel; 0 or 180 its own portrait shape.
-    return (panel + android::orienttoken::turnFor(facts.orientToken, facts.accelTurn)) % 360;
+    return android::orienttoken::gameTurn(facts.panelRotation, facts.orientToken, facts.accelTurn);
 }
 
 std::string orientTokenFor(const std::string& package, bool appLaunch) {
@@ -1438,7 +1434,7 @@ std::string orientTokenFor(const std::string& package, bool appLaunch) {
     else in.launchApp = package;
     const char* path = getenv("THIMSY_APP_ORIENT_FILE");
     std::string content;
-    if (FILE* f = fopen(path && *path ? path : "/data/system/nano_app_orient.json", "re")) {
+    if (FILE* f = fopen(path && *path ? path : android::orienttoken::kAppOrientFile, "re")) {
         char buf[4096];
         size_t n;
         while ((n = fread(buf, 1, sizeof buf, f)) > 0) content.append(buf, n);

@@ -39,7 +39,8 @@ aosp_sounds_fetch() {
     echo "$sha  $cached" | sha256sum -c --quiet >/dev/null 2>&1 ||
       { rm -f "$cached"; echo "checksum mismatch: $cached (deleted from the cache)" >&2; return 1; }
     # -bitexact and no metadata, so the committed WAV carries no encoder tag.
-    ffmpeg -y -v error -i "$cached" -map_metadata -1 -ac 2 -ar 48000 -sample_fmt s16 -bitexact "$out/$name" ||
+    # -nostdin: the loop's standard input is the list, which ffmpeg would read as its keys.
+    ffmpeg -nostdin -y -v error -i "$cached" -map_metadata -1 -ac 2 -ar 48000 -sample_fmt s16 -bitexact "$out/$name" ||
       { echo "ffmpeg could not convert $path" >&2; return 1; }
     sha256sum "$out/$name"
   done <<< "$AOSP_SOUNDS_LIST"

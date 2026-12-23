@@ -85,6 +85,15 @@ inline int turnFor(const std::string& token, int autoTurn) {
     return autoTurn == 90 || autoTurn == 180 || autoTurn == 270 ? autoTurn : 0;
 }
 
+// The turn a game is launched with, or turned to while it runs: the panel's own rotation and the token's.
+// A quarter turn in the token shows a landscape screen on a portrait panel; 0 or 180 its own shape.
+inline int gameTurn(int panelDeg, const std::string& token, int autoTurn) {
+    return canvasturn::contentTurn(panelDeg, turnFor(token, autoTurn));
+}
+
+// Where the per-app entries are kept, on both builds.
+inline constexpr char kAppOrientFile[] = "/data/system/nano_app_orient.json";
+
 // nano_app_orient.json's text ({"version":1,"apps":{<package>:<token>}}) as the entry map.
 // Bad JSON, a missing or non-object "apps", and non-string or empty values give no entry for them,
 // exactly as appOrientLoad read it before this header.
