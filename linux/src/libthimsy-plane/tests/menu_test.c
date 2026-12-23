@@ -622,6 +622,84 @@ static void test_demotion(void) {
     CHECK(m.path == TP_MP_A, "but on the next display");
 }
 
+/* The path changes with the menu on screen. The old mechanism takes it down before the new one shows
+ * it: drawn into the game's frame first, the core would forget the plane, and the plane would keep the
+ * menu's last picture over the game for good. */
+static void test_path_changes_while_up(void) {
+    tp_menu m;
+    tp_menu_plan p;
+    tp_menu_facts f;
+    int64_t next = 0;
+    int i, b;
+    for (b = 0; b < 2; b++) { /* the menu plane, RK3326's cursor plane; the game not held */
+        f = facts_plane();
+        f.menu_plane = !b;
+        f.cursor_plane = b;
+        start(&m, &f, 0);
+        tp_menu_frame(&m, 0, 0);
+        tp_menu_show(&m, 0);
+        tp_menu_plan_solo(&m, 0, &p);
+        tp_menu_committed(&m, &p, 1, 1, 0, 0);
+        tp_menu_frame(&m, 1, 1 * MS);
+        events(&m);
+        for (i = 0; i < 3; i++) tp_menu_refused(&m);
+        CHECK(m.path == TP_MP_C && strcmp(events(&m), "path") == 0, "refused with the menu up: (c)");
+        CHECK(tp_menu_quad_idx(&m) == -1, "no quad while the plane is up");
+        tp_menu_quad_drawn(&m, -1); /* as the shell reports a swap without one */
+        CHECK(!tp_menu_tick(&m, 2 * MS, &next) && next == 2 * MS, "the hook's thread has work at once");
+        tp_menu_plan_solo(&m, 2 * MS, &p);
+        CHECK(p.touch && p.idx == -1 && p.mech == (b ? TP_MECH_CURSOR : TP_MECH_PLANE) && !p.put_back,
+              "down by what put it up");
+        tp_menu_committed(&m, &p, 1, 1, 0, 3 * MS);
+        CHECK(strcmp(events(&m), "release:0") == 0, "its buffer back");
+        CHECK(tp_menu_quad_idx(&m) == 1, "now the waiting frame is drawn");
+        tp_menu_quad_drawn(&m, 1);
+        tp_menu_hide(&m, 20 * MS);
+        tp_menu_quad_drawn(&m, tp_menu_quad_idx(&m));
+        CHECK(strcmp(events(&m), "release:1 hidden") == 0 && !tp_menu_busy(&m), "and hidden");
+    }
+
+    /* The game held: the plane comes down, then the frame goes on the primary. */
+    f = facts_plane();
+    start(&m, &f, 0);
+    tp_menu_pause(&m, 1, 0);
+    tp_menu_frame(&m, 0, 0);
+    tp_menu_show(&m, 0);
+    tp_menu_plan_solo(&m, 0, &p);
+    tp_menu_committed(&m, &p, 1, 1, 0, 0);
+    tp_menu_frame(&m, 1, 1 * MS);
+    events(&m);
+    for (i = 0; i < 3; i++) tp_menu_refused(&m);
+    CHECK(m.path == TP_MP_D && strcmp(events(&m), "path frozen") == 0, "held: (d)");
+    tp_menu_plan_solo(&m, 2 * MS, &p);
+    CHECK(p.touch && p.idx == -1 && p.mech == TP_MECH_PLANE && !p.put_back, "the plane first");
+    tp_menu_committed(&m, &p, 1, 1, 0, 2 * MS);
+    tp_menu_plan_solo(&m, 3 * MS, &p);
+    CHECK(p.touch && p.idx == 1 && p.mech == TP_MECH_PRIMARY && p.test_first, "then the primary, tested first");
+
+    /* The primary takes no more frames: the game's picture goes back on it, in the game's own
+     * rectangle, before the menu is drawn into the game's frames. */
+    f.menu_plane = 0;
+    start(&m, &f, 0);
+    tp_menu_pause(&m, 1, 0);
+    tp_menu_frame(&m, 0, 0);
+    tp_menu_show(&m, 0);
+    tp_menu_plan_solo(&m, 0, &p);
+    tp_menu_committed(&m, &p, 1, 1, 0, 0);
+    tp_menu_frame(&m, 1, 1 * MS);
+    events(&m);
+    for (i = 0; i < 3; i++) {
+        tp_menu_plan_solo(&m, (1 + i) * MS, &p);
+        tp_menu_solo_failed(&m, &p, (1 + i) * MS);
+    }
+    CHECK(m.path == TP_MP_C && strcmp(events(&m), "path gate:0") == 0, "(d) refused with the menu up: (c)");
+    CHECK(tp_menu_quad_idx(&m) == -1, "no quad while Nano's frame is on the primary");
+    tp_menu_plan_solo(&m, 5 * MS, &p);
+    CHECK(p.touch && p.put_back && p.idx == -1 && p.mech == TP_MECH_PRIMARY, "the put-back");
+    tp_menu_committed(&m, &p, 1, 1, 0, 5 * MS);
+    CHECK(strcmp(events(&m), "release:0") == 0 && tp_menu_quad_idx(&m) == 1, "then the quad");
+}
+
 /* Refusals far apart, with the menu up in between, say nothing about the plane. */
 static void test_refusals_in_a_row(void) {
     tp_menu m;
@@ -1260,6 +1338,7 @@ int main(void) {
     test_pick_path();
     test_hidden_and_path_a();
     test_demotion();
+    test_path_changes_while_up();
     test_refusals_in_a_row();
     test_solo_and_gate();
     test_path_d_put_back();

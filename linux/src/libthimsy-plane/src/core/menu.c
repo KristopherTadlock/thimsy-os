@@ -671,6 +671,9 @@ int tp_menu_solo_failed(tp_menu* m, const tp_menu_plan* p, int64_t now) {
 
 int tp_menu_quad_idx(const tp_menu* m) {
     if (m->path != TP_MP_C || !m->want_shown || m->rescue) return -1; /* the CPU menu never draws with GL */
+    /* The menu is still on a plane from before the path changed: a quad now would make the core forget
+     * that plane, and nothing would ever turn it off. The hook's thread takes it down first. */
+    if (stale(m)) return -1;
     return m->ready >= 0 ? m->ready : m->plane;
 }
 

@@ -246,7 +246,8 @@ void tp_menu_refused(tp_menu* m);
  * tp_menu_refused counts. Returns 0 in every other case. */
 int tp_menu_solo_failed(tp_menu* m, const tp_menu_plan* p, int64_t now);
 
-/* Path (c), at the game's swap: the buffer to draw (-1 for none), then what was drawn. */
+/* Path (c), at the game's swap: the buffer to draw (-1 for none, and while a plane still shows the
+ * menu from before the path became (c)), then what was drawn. */
 int tp_menu_quad_idx(const tp_menu* m);
 void tp_menu_quad_drawn(tp_menu* m, int idx);
 

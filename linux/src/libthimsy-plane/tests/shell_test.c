@@ -793,6 +793,30 @@ static void scenario_demotion(void) {
     no_violations();
 }
 
+/* The plane is refused with the menu already on it and the game running: it is turned off before the
+ * menu is drawn into the game's frames, or its last picture would stay over the game for good. */
+static void scenario_demotion_up(void) {
+    overlay o;
+    game g;
+    dev_h700();
+    CHECK(connect_game(&o, &g, 640, 480) && ov_expect(&o, "path a", 1000), "connected");
+    game_run(&g, EVENT);
+    ov_send(&o, "frame 0");
+    ov_send(&o, "show");
+    CHECK(ov_expect(&o, "shown", 1000) && fk_plane_fb(31) != 0, "up on its plane");
+    fk_refuse_plane(31, 1);
+    ov_send(&o, "frame 1");
+    CHECK(ov_expect(&o, "path c ", 1000), "the next frame refused 3 times: (c)");
+    CHECK(ov_expect(&o, "release 0", 1000), "the plane's buffer comes back");
+    sleep_ms(100);
+    CHECK(fk_plane_fb(31) == 0, "the plane is off:\n%s", fk_log());
+    CHECK(fk_log_count("gl-draw") > 0, "the menu is drawn into the game's frames");
+    ov_send(&o, "hide");
+    CHECK(ov_expect(&o, "hidden", 1000) && fk_plane_fb(31) == 0, "hidden, and nothing left on the plane");
+    game_stop(&g);
+    no_violations();
+}
+
 static void scenario_demotion_b(void) {
     overlay o;
     game g;
@@ -4755,6 +4779,7 @@ static void scenario_shade_s2(void) {
 static const scenario kScenarios[] = {
     {"hidden", scenario_hidden},   {"path_a", scenario_path_a}, {"gate_solo", scenario_gate_solo},
     {"demotion", scenario_demotion}, {"x_name", scenario_x_name}, {"path_b", scenario_path_b},
+    {"demotion_up", scenario_demotion_up},
     {"path_d", scenario_path_d},   {"modeset", scenario_modeset}, {"afbc", scenario_afbc},
     {"reinit", scenario_reinit},   {"gate_listener", scenario_gate_listener},
     {"reinit_paused", scenario_reinit_paused}, {"sets_again", scenario_sets_again},

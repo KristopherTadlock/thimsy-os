@@ -1082,6 +1082,9 @@ void tp_menu_drain_locked(void) {
                         tp_overlay_send(line);
                         tp_log("%.*s", (int)strlen(line) - 1, line);
                     }
+                    /* The menu may still be up by the old path (the change can come on the game's
+                     * thread): the hook's thread takes it down now, not at its next heartbeat. */
+                    if (M->plane >= 0) wake_thread();
                     break;
                 case TP_EV_FROZEN: send_frozen(); break;
                 case TP_EV_USE:
