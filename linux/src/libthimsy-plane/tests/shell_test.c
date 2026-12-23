@@ -270,6 +270,10 @@
  *   shade_s2        no surfaceless contexts: the shader draws in the game's context at its swap (path
  *                   S2) and the game's own buffers are flipped; again in a new context after the game
  *                   destroyed its first; and a bundle that cannot be read leaves the one before it
+ *   compile_paused  a shader turned on, and then another chosen, while the game stands still: each is on
+ *                   screen once it is compiled, with no frame of the game's
+ *   compile_slow    a preset that takes over 2 s to compile, chosen in the Quick Menu over the paused
+ *                   game: the overlay's heartbeats wait meanwhile, and the menu and the pause stay
  *   second_gbm      a second GBM device on the game's fd: the first one, which the shader's buffers are
  *                   on, is destroyed, and they go before it
  */
@@ -5088,6 +5092,79 @@ static void scenario_second_gbm(void) {
     no_violations();
 }
 
+/* The re-shade that asks for a compile draws with what there is, the shader before or none; the new one
+ * has to follow by itself, since the game brings no frame. */
+static void scenario_compile_paused(void) {
+    game g;
+    int i, n;
+    unsetenv("THIMSY_OVERLAY_SOCK"); /* the shader alone */
+    write_settings(kShaderOff);
+    dev_h700();
+    game_start(&g, 640, 480);
+    for (i = 0; i < 4; i++) {
+        CHECK(game_flip(&g, i, EVENT) == 0, "the game flips");
+        sleep_ms(20);
+    }
+    CHECK(shows_game(&g), "unshaded");
+
+    write_settings(kBuiltinOn);
+    for (n = 0; n < 150 && shows_game(&g); n++) sleep_ms(20);
+    CHECK(!shows_game(&g) && fk_plane_fb(PRIMARY) != 0, "turned on over the still game, it is shown:\n%s", fk_log());
+    sleep_ms(200);
+
+    fk_log_clear();
+    write_settings("persist.gammaos.shader.enable=1\npersist.gammaos.shader.type=lcd3x\n");
+    for (n = 0; n < 150 && fk_log_count("setcrtc") < 2; n++) sleep_ms(20);
+    CHECK(fk_log_count("setcrtc") == 2 && !shows_game(&g),
+          "another type: the frame with the old one, then with the new one:\n%s", fk_log());
+    sleep_ms(200);
+    CHECK(fk_log_count("setcrtc") == 2, "and nothing after that:\n%s", fk_log());
+    no_violations();
+}
+
+/* The bundle's manifest is a FIFO: the hook's thread waits in its open, as it would in a long compile,
+ * until the test opens the other end. The bundle is then refused, which changes nothing here. */
+static void scenario_compile_slow(void) {
+    overlay o;
+    game g;
+    char path[700];
+    int f, i, fd;
+    write_settings(kShaderOff);
+    write_custom_bundle("surface");
+    snprintf(path, sizeof(path), "%s/cache/%s/manifest", s_dir, BUNDLE_KEY);
+    CHECK(unlink(path) == 0 && mkfifo(path, 0600) == 0, "the manifest is a FIFO: %s", strerror(errno));
+    dev_h700();
+    CHECK(connect_game(&o, &g, 640, 480) && ov_expect(&o, "path a", 1000), "connected");
+    game_run(&g, EVENT);
+    sleep_ms(50);
+    ov_send(&o, "pause on");
+    ov_send(&o, "frame 0");
+    ov_send(&o, "show");
+    CHECK(ov_expect(&o, "shown", 1000), "shown over the paused game");
+    sleep_ms(100);
+    f = frames(&g);
+    write_settings(kCustomOn);
+    for (i = 0; i < 13; i++) {
+        sleep_ms(200);
+        ov_send(&o, "heartbeat");
+    }
+    fd = open(path, O_WRONLY | O_NONBLOCK | O_CLOEXEC); /* fails while nobody waits at the other end */
+    CHECK(fd >= 0, "the hook is still at the bundle after 2.6 s: %s", strerror(errno));
+    sleep_ms(200);
+    CHECK(frames(&g) <= f + 1, "the game is still paused (%d -> %d)", f, frames(&g));
+    CHECK(fk_plane_fb(31) != 0, "and the menu still up:\n%s", fk_log());
+
+    /* The link is alive: the menu goes and the game goes on as asked. */
+    ov_send(&o, "hide");
+    CHECK(ov_expect(&o, "hidden", 1000), "hidden");
+    ov_send(&o, "pause off");
+    sleep_ms(150);
+    CHECK(frames(&g) > f + 2, "the game goes on (%d -> %d)", f, frames(&g));
+    if (fd >= 0) close(fd);
+    game_stop(&g);
+    no_violations();
+}
+
 /* Swaps and flips until a swap was drawn over (path S2: the pass before the real swap). */
 static int s2_drawn(game* g, int tries) {
     int i;
@@ -6931,6 +7008,7 @@ static const scenario kScenarios[] = {
     {"retarget_moved_vulkan", scenario_retarget_moved_vulkan},
     {"retarget_other_tv", scenario_retarget_other_tv},
     {"mode_refused", scenario_mode_refused},   {"second_gbm", scenario_second_gbm},
+    {"compile_paused", scenario_compile_paused}, {"compile_slow", scenario_compile_slow},
     {"shade_s2", scenario_shade_s2},
     {"retarget_turn_fd", scenario_retarget_turn_fd},
     {"retarget_turn_fd_copy", scenario_retarget_turn_fd_copy},

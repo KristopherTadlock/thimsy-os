@@ -72,6 +72,11 @@ void tp_shade_note_flip(tp_shade_state* s, int64_t now, int shaded);
 /* Settings changed: on says whether the shader now draws. */
 void tp_shade_note_settings(tp_shade_state* s, int64_t now, int on);
 
+/* The shader the settings name is compiled and waits for the next frame. A paused game brings none, and
+ * the re-shade that asked for the compile already noted these settings as shown: the screen is behind
+ * them again, so tp_shade_should_reshade shows the new shader. */
+void tp_shade_note_compiled(tp_shade_state* s, uint32_t settings_generation);
+
 /* The hook's thread, each tick: re-shade the last frame when the settings shown are older than
  * settings_generation, the game has not flipped for 2 frame periods (paused under the Quick Menu,
  * or stalled), a game frame exists, the menu's cap allows it, and either the shader is on (on) or a

@@ -6,7 +6,8 @@
  * Locking. hook.lock is overlay.md 2A.4's commit mutex: every interposed flip, set-CRTC and atomic
  * commit holds it while it decides and while the shader pass runs, and so does the hook's thread
  * for a re-shade and for the menu's solo commits and messages. The hook's EGL context is current
- * only while the lock is held, on the thread holding it. hook.settings_lock guards only the
+ * only while the lock is held, on the thread holding it; compile_ctx is current on the watch thread
+ * without it, and ctx_gen tells a compile that both went. hook.settings_lock guards only the
  * settings the watch thread publishes. The pause gate has its own mutex and condition (menu_kms.c):
  * a gated game thread waits there holding no other lock.
  */

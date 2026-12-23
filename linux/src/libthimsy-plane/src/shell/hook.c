@@ -329,7 +329,13 @@ static void* thread_main(void* arg) {
         pthread_mutex_lock(&tp_g.lock);
         memcpy(want, tp_g.wanted_dir, sizeof(want));
         pthread_mutex_unlock(&tp_g.lock);
-        if (want[0]) tp_shade_compile_on_thread(want);
+        if (want[0]) {
+            tp_shade_compile_on_thread(want);
+            /* A large preset compiles for seconds, and the overlay's heartbeats waited unread: they are
+             * read before the watchdog below judges it, or it takes the Quick Menu down and lets the
+             * paused game go. An overlay that really fell silent sent nothing to read. */
+            if (tp_overlay_fd() >= 0) tp_overlay_read(tp_now_ns());
+        }
 
         /* Black Frame Insertion: the next vblank, waited for without the lock; the refresh after
          * it is committed first thing under the lock. */
