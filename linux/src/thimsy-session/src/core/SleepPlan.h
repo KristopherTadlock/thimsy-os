@@ -10,7 +10,9 @@
 // (the deferred D30net script, when wpa_supplicant runs); backlight to 0; sync; the family hook's
 // sleep-pre; mem_sleep; state.
 // Wake, the reverse: the hook's sleep-post; backlight back; SIGCONT the game; Wi-Fi again; tell
-// Nano (awake).
+// Nano (awake). Wi-Fi again is D30net's follow, not its start: start waits up to 5 s for an interface,
+// and a USB stick is off the bus for a moment after a wake (or was pulled meanwhile). The Wlan
+// module asks again when the stick is back.
 //
 // The doze (W37-screen): a sleep asked for while the scraper runs. On Android the scraper holds the
 // nano_scrape wakelock, so the screen goes off, the scrape goes on, and the device suspends once it
@@ -52,7 +54,7 @@ constexpr int kSuspend = 800;      // /sys/power/state; always the last step
 constexpr int kWakeFamilyHook = 100;   // the hook's sleep-post
 constexpr int kWakeBacklight = 200;    // backlight restore
 constexpr int kWakeGame = 300;         // SIGCONT to the game's group
-constexpr int kWakeWifi = 400;         // D30net start
+constexpr int kWakeWifi = 400;         // D30net follow
 constexpr int kWakePowerState = 900;   // sys.thimsy.power.state=awake; always the last step
 }  // namespace sleeprank
 

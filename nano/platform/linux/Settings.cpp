@@ -675,8 +675,7 @@ class LinuxSettings : public nanoplat::Settings {
     }
 
     // "1" or "true" turns the radio on, "0" or "false" off; any other value is refused. A switch
-    // already in that state is left alone: D30net start is not idempotent (a second wpa_supplicant
-    // fails on the control socket and a second udhcpc starts). Not after a start that failed: the switch
+    // already in that state is left alone: no script runs for nothing. Not after a start that failed: the switch
     // says on, the radio is off, and On chosen again tries again, as on Android.
     bool switchRadio(const RadioSetting& r, const std::string& value) {
         bool on = false;

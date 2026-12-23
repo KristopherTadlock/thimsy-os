@@ -7,6 +7,7 @@
 // write /etc/resolv.conf, so Linux's platform layer asks for them here:
 //
 //   wifi:on | wifi:off           sh D30net start | stop
+//   wifi:follow                  sh D30net follow, asked by the Wlan module (modules/Wlan.h)
 //   wifi:apply:<iface>:<id>      sh wpa-action <iface> APPLY <id>, for a wireless interface only
 //                                (/sys/class/net/<iface>/wireless)
 //   bt:on | bt:off               sh D35bluetooth start | stop; bt:on answers error:none when the
@@ -14,7 +15,8 @@
 //
 // Each request is answered when its script ends ("ok" or "error:<why>"; core/RadioVerbs.h). The
 // scripts run one at a time, in the order asked, as Nano's own worker ran them; one still running
-// after 30 s is ended and answered error:timed out. Nothing runs unless Nano asks.
+// after 30 s is ended and answered error:timed out. Nothing runs unless Nano or the
+// Wlan module asks.
 #pragma once
 
 #include <memory>

@@ -5,6 +5,8 @@ test_rcs.py's fake root and fake tools:
 
   * D30net starts wpa_supplicant and "wpa_cli -a wpa-action", and plain udhcpc when wpa_cli fails;
     stop ends all three;
+  * D30net's follow and which interface: a stick plugged in, pulled, back under its old name, beside
+    built-in Wi-Fi, a second one; the switch off; a start while Wi-Fi runs;
   * airplane mode at boot: Wi-Fi and Bluetooth stay off (the switches and the memories written the
     Radios seam's way) only when Nano did not apply it, and only before rcD's deferred-done;
   * wpa-action: a static network (address, route, resolv.conf, no udhcpc), an automatic one (udhcpc
@@ -21,6 +23,7 @@ And the wpa_cli fragment.
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -257,6 +260,108 @@ class TestD30Net(NetCase):
         for f in ("wpa_cli", "udhcpc", "wpa_supplicant"):
             self.assertFalse((self.w.root / ("run/%s.pid" % f)).exists(), f)
         self.assertFalse((self.w.root / "run/thimsy/net/active").exists())
+
+
+@needs_sh
+class TestD30NetInterfaces(NetCase):
+    """Which interface Wi-Fi runs on, as interfaces come and go. wpa_supplicant, wpa_cli and udhcpc
+    are processes that run on until they are ended, as the real ones do with -B."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        (self.w.root / "sys/class/net/wlan0/mtu").unlink()
+        (self.w.root / "sys/class/net/wlan0").rmdir()
+        for t in ("wpa_supplicant", "wpa_cli"):
+            fake_tool(self.w, t, 'while [ $# -gt 0 ]; do [ "$1" = -P ] && pf=$2; shift; done\n'
+                                 "sleep 60 > /dev/null 2>&1 < /dev/null &\n"
+                                 'mkdir -p "$THIMSY_ROOT/proc/$!"\n'
+                                 "echo " + t + ' > "$THIMSY_ROOT/proc/$!/comm"\n'
+                                 'echo $! > "$pf"\n')
+        self.addCleanup(lambda: self.w.run(D30, "stop", check=False))
+        self.props(**{"persist.thimsy.wifi.enabled": "1"})
+
+    def plug(self, name: str, index: int, usb: bool = True) -> None:
+        self.w.write("sys/class/net/%s/ifindex" % name, "%d\n" % index)
+        if usb:
+            self.w.write("sys/class/net/%s/device/bInterfaceNumber" % name, "02\n")
+
+    def pull(self, name: str) -> None:
+        shutil.rmtree(str(self.w.root / "sys/class/net" / name))
+
+    def ran_on(self) -> List[str]:
+        """The interface of each wpa_supplicant started, in order."""
+        return [a[a.index("-i") + 1] for a in self.args_of("wpa_supplicant")]
+
+    def pids(self) -> List[str]:
+        return [self.w.read("run/%s.pid" % t).strip() for t in ("wpa_supplicant", "wpa_cli")]
+
+    def assert_ended(self, pids: List[str]) -> None:
+        for pid in pids:
+            r = subprocess.run(SH + ["-c", "kill -0 " + pid], stderr=subprocess.DEVNULL)
+            self.assertNotEqual(r.returncode, 0, "process %s still runs" % pid)
+
+    def test_a_stick_plugged_in_starts_wifi_once(self) -> None:
+        self.w.run(D30, "follow")
+        self.assertEqual(self.ran_on(), [])
+        self.plug("wlan0", 5)
+        self.w.run(D30, "follow")
+        self.assertEqual(self.ran_on(), ["wlan0"])
+        pids = self.pids()
+        self.w.run(D30, "follow")
+        self.w.run(D30, "start")   # a second wpa_supplicant would take the first one's pidfile with it
+        self.assertEqual(self.ran_on(), ["wlan0"])
+        self.assertEqual(self.pids(), pids)
+
+    def test_a_pulled_stick_leaves_nothing_running(self) -> None:
+        self.plug("wlan0", 5)
+        self.w.run(D30, "follow")
+        pids = self.pids()
+        self.w.write("run/thimsy/net/active", "ip=dhcp\n")
+        self.pull("wlan0")
+        self.w.run(D30, "follow")
+        self.assert_ended(pids)
+        for f in ("wpa_supplicant.pid", "wpa_cli.pid", "thimsy/net/on", "thimsy/net/active"):
+            self.assertFalse((self.w.root / "run" / f).exists(), f)
+
+    def test_a_stick_that_came_back_is_another_interface(self) -> None:
+        # A wake: wlan0 again before anything looked, but the old wpa_supplicant's interface is gone.
+        self.plug("wlan0", 5)
+        self.w.run(D30, "follow")
+        pids = self.pids()
+        self.plug("wlan0", 6)
+        self.w.run(D30, "follow")
+        self.assert_ended(pids)
+        self.assertEqual(self.ran_on(), ["wlan0", "wlan0"])
+
+    def test_built_in_wifi_stays_in_charge(self) -> None:
+        # Also where the stick was first and has the lower name.
+        self.plug("wlan0", 5)
+        self.w.run(D30, "follow")
+        self.plug("wlan1", 6, usb=False)
+        self.w.run(D30, "follow")
+        self.assertEqual(self.ran_on(), ["wlan0", "wlan1"])
+        self.pull("wlan0")
+        self.w.run(D30, "follow")
+        self.assertEqual(self.ran_on(), ["wlan0", "wlan1"])
+
+    def test_a_second_stick_changes_nothing(self) -> None:
+        self.plug("wlan1", 5)
+        self.w.run(D30, "follow")
+        self.plug("wlan0", 6)
+        self.w.run(D30, "follow")
+        self.assertEqual(self.ran_on(), ["wlan1"])
+        self.pull("wlan1")
+        self.w.run(D30, "follow")
+        self.assertEqual(self.ran_on(), ["wlan1", "wlan0"])
+
+    def test_follow_with_the_switch_off_ends_what_runs(self) -> None:
+        self.plug("wlan0", 5)
+        self.w.run(D30, "follow")
+        pids = self.pids()
+        self.props(**{"persist.thimsy.wifi.enabled": "0"})
+        self.w.run(D30, "follow")
+        self.assert_ended(pids)
+        self.assertEqual(self.ran_on(), ["wlan0"])
 
 
 @needs_sh

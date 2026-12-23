@@ -774,5 +774,18 @@ What GitHub Actions showed is in DECISIONS.md CU-TURN-10. vkms has no AFBC, no V
 - [ ] 1. RG ARC-S, first boot: wait 15 s at the language page. The setup goes from the language straight to the time zone, and back again; it ends as usual. `thimsy-prop get sys.thimsy.net.wifi` says `0`.
 - [ ] 2. RG ARC-S, 15 s after a boot: no Wi-Fi in the Quick Menu (also in the DSi, Minima and ES-DE looks), no Internet Connection or Internet Connection Settings under Network Settings, no Airplane Mode, no Wireless Debugging, no Accessory Settings (Bluetooth's devices; none on this device either). Internet Connection Test, Network Shares, Syncthing, System Update and the scraper are still there.
 - [ ] 3. RG ARC-D: all of them are there right after a boot, with Wi-Fi off, after a sleep, and after `rmmod rtw88_8821cs` (a crashed driver), also when `D30net` is run again then. The key stays `1`.
-- [ ] 4. RG ARC-S with a USB Wi-Fi stick whose driver was loaded by hand (nothing loads modules when a device is plugged in): the rows come at once at the home, and go about 10 s after it is pulled. After a sleep with the stick in, they are still there.
+- [ ] 4. RG ARC-S with a USB Wi-Fi stick (next section): the rows come at once at the home, and go about 10 s after it is pulled. After a sleep with the stick in, they are still there.
 - [ ] 5. A device with a second panel and Wi-Fi: the Control Center's Wi-Fi tile is there, and turning Wi-Fi off leaves it.
+
+### A USB Wi-Fi stick (thimsy-session's Wlan module, D30net follow): written, uncompiled; device checks owed
+
+Note each stick's USB id (`/sys/bus/usb/devices/*/idVendor`, `idProduct`) and its driver. "Leaves nothing" means: `ps` shows no `wpa_supplicant`, `wpa_cli` or `udhcpc`, and there is no `/run/wpa_supplicant.pid`.
+
+- [ ] 1. RG ARC-S, at the home, an rtw88 or rtl8xxxu stick (RTL8821CU, RTL8188EU) plugged in: `session.log` says "a USB Wi-Fi stick (usb:...): loading ...", `wlan0` appears, the Wi-Fi rows come. Turn Wi-Fi on and join a network.
+- [ ] 2. Pull it while connected, wait 2 s: it leaves nothing, and Nano goes on. Plug it in again: it connects by itself, with the switch untouched. Five times in a row, once within a second of pulling it.
+- [ ] 3. Boot with the stick in and Wi-Fi on: connected without a touch. Boot without it, plug it in while Nano's first screen comes up, and again a minute later: the same.
+- [ ] 4. Sleep and wake while connected: connected again. Pull the stick during a sleep: after the wake it leaves nothing, and the home answers at once (no 5 s wait). Plug it in during a sleep: connected after the wake.
+- [ ] 5. Wi-Fi off, the stick plugged in and pulled: `wpa_supplicant` never runs.
+- [ ] 6. RG ARC-D, connected with its built-in Wi-Fi: a stick plugged in and pulled does not break the connection (`/run/thimsy/net/on` names the same interface throughout).
+- [ ] 7. A keyboard, a pad and a USB drive plugged in: `lsmod` is the same before and after, and `session.log` names no driver.
+- [ ] 8. An MT7601U and an RT5370 stick, if there are any.

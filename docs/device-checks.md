@@ -66,6 +66,9 @@ device tests we need and we can do them later"). New ones are added here as the 
 
 - [ ] **RG ARC-S: no Wi-Fi and no Bluetooth rows (R-140, R-145).** TEST-PLAN.md, "A device without Wi-Fi", has the steps.
   With a USB Wi-Fi stick the Wi-Fi rows come back.
+- [ ] **A USB Wi-Fi stick (R-149).** Plug it in, join a network, pull it, plug it in again: it connects by itself. Also over a
+  sleep and at boot. On the ARC-D the built-in Wi-Fi stays connected. Steps: TEST-PLAN.md, "A USB Wi-Fi stick".
+- [ ] **The image has no list of its own files (R-148).** After a clean build, `ls -a /system/etc` shows no `.files-list*`.
 - [ ] **WebDAV and FTP shares (R-143).** A folder with over 10,000 files opens; a memory card file written to the share by a
   game is whole; delete a game while it runs: the share stays.
 - [ ] **Power off and reboot with a game running (R-12).** The game saves, and it takes a few seconds at most.
@@ -100,5 +103,4 @@ device tests we need and we can do them later"). New ones are added here as the 
 
 ## To be added when the work is merged
 
-Network shares that reconnect after an edit, Canyon's wide and smooth landscapes, USB Wi-Fi sticks on RK3566, links on FTP
-shares.
+Network shares that reconnect after an edit, Canyon's wide and smooth landscapes, links on FTP shares.

@@ -59,6 +59,8 @@ CORE_NAMES += core/UsbGadget io/UsbIo
 CORE_NAMES += core/LaunchViews io/LaunchViews
 # ROOT-ORDERS-5: who may read and write an evdev node (core/InputNodes.h).
 CORE_NAMES += core/InputNodes
+# The drivers a plugged-in USB Wi-Fi stick may load (core/UsbWifi.h).
+CORE_NAMES += core/UsbWifi
 
 REL_OBJS := $(LIB_NAMES:%=$(O)/rel/lib/%.o) $(CORE_NAMES:%=$(O)/rel/%.o) $(APP_NAMES:%=$(O)/rel/%.o)
 ASAN_LIB_OBJS := $(LIB_NAMES:%=$(O)/asan/lib/%.o) $(CORE_NAMES:%=$(O)/asan/%.o)
