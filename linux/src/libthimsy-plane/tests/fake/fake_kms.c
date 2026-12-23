@@ -39,6 +39,7 @@ enum {
     P_TYPE,
     P_ALPHA,
     P_BLEND,
+    P_ROTATION,
     P_IN_FORMATS,
     P_ZPOS, /* a slot in plane values; the property ids are P_ZPOS_BASE + the plane's slot */
     P_COUNT
@@ -49,7 +50,8 @@ enum {
 
 static const char* const kNames[P_COUNT] = {"",       "FB_ID",  "CRTC_ID",          "SRC_X",      "SRC_Y",
                                             "SRC_W",  "SRC_H",  "CRTC_X",           "CRTC_Y",     "CRTC_W",
-                                            "CRTC_H", "type",   "alpha", "pixel blend mode", "IN_FORMATS", "zpos"};
+                                            "CRTC_H", "type",   "alpha", "pixel blend mode", "rotation",
+                                            "IN_FORMATS", "zpos"};
 
 #define MAX_PLANES 16
 #define MAX_CRTCS 4
@@ -348,6 +350,7 @@ void fk_add_plane(const fk_plane* p) {
         pl->val[P_CRTC_ID] = p->crtc_id;
         pl->val[P_ZPOS] = p->zpos_value;
         pl->val[P_ALPHA] = 0xffff;
+        pl->val[P_ROTATION] = p->rotation;
     }
     pthread_mutex_unlock(&s_lock);
     if (!ok) fk_violation("plane %u not added: one too many, or there already", p->id);
@@ -1295,6 +1298,7 @@ drmModeObjectPropertiesPtr drmModeObjectGetProperties(int fd, uint32_t object_id
             if (k <= P_CRTC_H && !caps_of(fd)->atomic) continue; /* DRM_MODE_PROP_ATOMIC: atomic clients only */
             if (k == P_ALPHA && !p->d.alpha) continue;
             if (k == P_BLEND && !p->d.blend) continue;
+            if (k == P_ROTATION && !p->d.rotation) continue;
             if (k == P_ZPOS && !p->d.zpos) continue;
             if (k == P_TYPE) v = (uint64_t)p->d.type;
             if (k == P_IN_FORMATS) v = BLOB_BASE + (uint64_t)slot;
@@ -1360,6 +1364,8 @@ drmModePropertyPtr drmModeGetProperty(int fd, uint32_t id) {
         p->flags = DRM_MODE_PROP_ENUM | DRM_MODE_PROP_IMMUTABLE;
     } else if (k == P_IN_FORMATS) {
         p->flags = DRM_MODE_PROP_BLOB | DRM_MODE_PROP_IMMUTABLE;
+    } else if (k == P_ROTATION) {
+        p->flags = DRM_MODE_PROP_BITMASK;
     } else if (k == P_ALPHA || k == P_ZPOS) {
         p->flags = DRM_MODE_PROP_RANGE;
         p->values = (uint64_t*)calloc(2, sizeof(uint64_t));
@@ -1748,7 +1754,7 @@ static const char* prop_name(uint32_t id) {
 static int prop_slot(uint32_t id) {
     if (id >= P_ZPOS_BASE && id < P_ZPOS_BASE + MAX_PLANES) return P_ZPOS;
     if (id >= 1 && id <= P_CRTC_H) return (int)id;
-    if (id == P_ALPHA || id == P_BLEND) return (int)id;
+    if (id == P_ALPHA || id == P_BLEND || id == P_ROTATION) return (int)id;
     return -1;
 }
 
@@ -1768,6 +1774,7 @@ static int plane_item_ok(const plane_t* p, uint32_t id, uint64_t v) {
             return v >= p->d.zpos_min && v <= p->d.zpos_max;
         case P_ALPHA: return p->d.alpha && v <= 0xffff;
         case P_BLEND: return p->d.blend && v <= 2;
+        case P_ROTATION: return p->d.rotation != 0 && (v & DRM_MODE_ROTATE_MASK) != 0;
         default: return slot > 0; /* the rectangle; no other property can be set */
     }
 }

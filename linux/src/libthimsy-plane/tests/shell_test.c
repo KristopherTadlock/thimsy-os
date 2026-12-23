@@ -460,6 +460,7 @@ static void dev_arc(void) {
     p.zpos_max = 3;
     p.zpos_value = 3;
     p.blend = 1;
+    p.rotation = DRM_MODE_ROTATE_90; /* as a turned game before this one left it */
     fk_add_plane(&p);
 }
 
@@ -1057,6 +1058,7 @@ static void scenario_afbc(void) {
     CHECK(atomic >= 0 && strstr(fk_log_line(atomic), "41.zpos=0") && strstr(fk_log_line(atomic), "51.pixel blend mode=1"),
           "on Cluster0 above Esmart0, premultiplied: '%s'", atomic >= 0 ? fk_log_line(atomic) : fk_log());
     CHECK(covers(51, 640, 480), "over the whole panel:\n%s", fk_log());
+    CHECK(fk_plane_prop(51, "rotation") == DRM_MODE_ROTATE_0, "upright, whatever the plane was left at");
     ov_send(&o, "hide");
     CHECK(ov_expect(&o, "hidden", 1000), "hidden");
     CHECK(fk_plane_fb(51) == 0 && fk_plane_prop(41, "zpos") == 1, "the game's plane is back at its own zpos (%llu)",

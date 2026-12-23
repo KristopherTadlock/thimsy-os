@@ -524,6 +524,8 @@ static void read_props(uint32_t id, probed_plane* pp) {
             } else {
                 pp->info.zpos_min = pp->info.zpos_max = value;
             }
+        } else if (strcmp(p->name, "rotation") == 0) {
+            pp->props.rotation = p->prop_id;
         } else if (strcmp(p->name, "alpha") == 0) {
             pp->props.alpha = p->prop_id;
             pp->info.has_alpha = 1;
@@ -827,6 +829,8 @@ static int add_plane(drmModeAtomicReqPtr req, int idx) {
     if (MK->pick.set_zpos) r |= opt(req, plane, pp->zpos, MK->pick.zpos);
     if (MK->pick.set_blend) r |= opt(req, plane, pp->blend, MK->pick.blend);
     if (MK->pick.set_alpha) r |= opt(req, plane, pp->alpha, MK->pick.alpha_value);
+    /* A program before this one may have left the plane turned (Thimsy's SDL turns a game's). */
+    r |= opt(req, plane, pp->rotation, DRM_MODE_ROTATE_0);
     if (MK->pick.set_game_zpos) r |= opt(req, MK->game_plane, MK->game_zpos_prop, MK->pick.game_zpos);
     return r;
 }

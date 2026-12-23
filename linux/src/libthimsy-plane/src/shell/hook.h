@@ -153,7 +153,7 @@ typedef struct {
 
 /* A plane's property ids (0 where the plane lacks one, or before the atomic cap shows them). */
 typedef struct {
-    uint32_t fb_id, crtc_id, src_x, src_y, src_w, src_h, crtc_x, crtc_y, crtc_w, crtc_h, zpos, alpha, blend;
+    uint32_t fb_id, crtc_id, src_x, src_y, src_w, src_h, crtc_x, crtc_y, crtc_w, crtc_h, zpos, alpha, blend, rotation;
 } tp_plane_props;
 
 typedef struct {

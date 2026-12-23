@@ -36,6 +36,7 @@ typedef struct {
     uint64_t zpos_min, zpos_max, zpos_value;
     int alpha, blend;        /* has the "alpha" / "pixel blend mode" properties */
     uint32_t crtc_id;        /* the plane's state at the start */
+    uint64_t rotation;       /* "rotation" at the start (DRM_MODE_ROTATE_*); 0: no such property */
 } fk_plane;
 
 #define FK_AFBC_MOD 0x0800000000000071ull /* an AFBC modifier the fake offers */
