@@ -51923,10 +51923,10 @@ index 00000000000..59568ea147e
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoOrientToken_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoOrientToken_test.cpp
 new file mode 100644
-index 00000000000..545c62c72e9
+index 00000000000..ccb8d11b3f8
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoOrientToken_test.cpp
-@@ -0,0 +1,170 @@
+@@ -0,0 +1,171 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -52083,6 +52083,7 @@ index 00000000000..545c62c72e9
 +    EXPECT_EQ(ot::gameTurn(270, "auto", 180), 90);
 +    EXPECT_EQ(ot::gameTurn(90, "auto", 45), 90);            // no turn of the four: Landscape
 +    EXPECT_EQ(ot::gameTurn(45, "portrait", 0), 270);        // a panel turned by none of the four: unturned
++    EXPECT_EQ(ot::gameTurn(-90, "landscape", 0), 0);
 +}
 +
 +TEST(OrientToken, ParseApps) {

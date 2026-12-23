@@ -154,6 +154,7 @@ TEST(OrientToken, GameTurn) {
     EXPECT_EQ(ot::gameTurn(270, "auto", 180), 90);
     EXPECT_EQ(ot::gameTurn(90, "auto", 45), 90);            // no turn of the four: Landscape
     EXPECT_EQ(ot::gameTurn(45, "portrait", 0), 270);        // a panel turned by none of the four: unturned
+    EXPECT_EQ(ot::gameTurn(-90, "landscape", 0), 0);
 }
 
 TEST(OrientToken, ParseApps) {

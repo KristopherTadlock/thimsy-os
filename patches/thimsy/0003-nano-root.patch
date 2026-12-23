@@ -54995,10 +54995,10 @@ index 00000000000..09296ba5f45
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoOrientToken.h b/frameworks/base/cmds/gammaos-nano/NanoOrientToken.h
 new file mode 100644
-index 00000000000..bc307b293d0
+index 00000000000..46da6525221
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoOrientToken.h
-@@ -0,0 +1,111 @@
+@@ -0,0 +1,113 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -55087,9 +55087,11 @@ index 00000000000..bc307b293d0
 +}
 +
 +// The turn a game is launched with, or turned to while it runs: the panel's own rotation and the token's.
-+// A quarter turn in the token shows a landscape screen on a portrait panel; 0 or 180 its own shape.
++// A quarter turn in the token shows a landscape screen on a portrait panel; 0 or 180 its own shape. A
++// panel's rotation is one of the four turns; any other value, -90 too, is none.
 +inline int gameTurn(int panelDeg, const std::string& token, int autoTurn) {
-+    return canvasturn::contentTurn(panelDeg, turnFor(token, autoTurn));
++    const int panel = panelDeg == 90 || panelDeg == 180 || panelDeg == 270 ? panelDeg : 0;
++    return canvasturn::contentTurn(panel, turnFor(token, autoTurn));
 +}
 +
 +// Where the per-app entries are kept, on both builds.
