@@ -62,7 +62,8 @@
 //   outlives the process for the game's length. Nano exits 0 (kExitLaunchOver) after a launch,
 //   handed over, started or not, else kExitNoLaunch.
 //
-// - runningEmulators (W37-arcade): the game sys.thimsy.game.pid names while /proc has its process.
+// - runningEmulators (W37-arcade): the game sys.thimsy.game.pid names while /proc has its process, and
+//   the launches parked behind the home (parkedEmulators), whose programs still have their settings open.
 //   The session writes sys.thimsy.game.definition with it: that definition's Nano id (its first
 //   Android package, else "emu:<id>"). Without it, the process's executable (/proc/<pid>/exe, else
 //   its first argument) through emulatorIdFor: Options::retroarch is RetroArch (kRetroarchPackage),
@@ -468,6 +469,11 @@ std::string definitionId(const android::nanoemudefs::Definition* def);
 // same program: Joey64's own library is Joey64 running), else the executable's (emulatorIdFor), else nothing.
 std::set<std::string> runningEmulatorsAt(const std::string& procRoot, const std::string& gamePid,
                                          const Options& options, const std::string& definition = std::string());
+// The emulators of the parked launches (kParkedJsonFile's text): each entry's package and its
+// definition's ids. The session clears the game's keys at a park, but the frozen program still has its
+// settings in memory and writes them when it goes on or is closed, so to every writer of an emulator's
+// files it runs, as a kept app does on Android, whose process the /proc scan finds.
+std::set<std::string> parkedEmulators(const std::string& parkedJson, const Options& options);
 
 // retroarchFiles() for options (Launcher.h above). ready: the config's folder is a directory now.
 // raw: RetroArch on Linux saves a path under its HOME as "~/..." (fill_pathname_abbreviate_special),

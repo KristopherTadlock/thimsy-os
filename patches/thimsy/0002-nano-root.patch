@@ -32625,7 +32625,7 @@ index 00000000000..d7735e2c10f
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoDsLayout.cpp b/frameworks/base/cmds/gammaos-nano/NanoDsLayout.cpp
 new file mode 100644
-index 00000000000..8d8ca4c3f45
+index 00000000000..ee63725b58e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoDsLayout.cpp
 @@ -0,0 +1,2135 @@
@@ -33811,9 +33811,9 @@ index 00000000000..8d8ca4c3f45
 +    return n;
 +}
 +
-+std::vector<Pref> seedlessConfig(const Geometry& g, Mode mode, bool swap) {
++std::vector<Pref> seedlessConfig(const Geometry& g, Mode mode, bool swap, int rotation) {
 +    std::vector<Pref> v{pb("_IntegerScale", false), pb("_DsKeepRatio", true), pb("_DsSameSize", false),
-+                        pi("_RotationMode", 1), pi("_ExtDisplayDelay", 0), pi("_DefaultLayout", 0),
++                        pi("_RotationMode", rotation), pi("_ExtDisplayDelay", 0), pi("_DefaultLayout", 0),
 +                        pb("_ScreenSwap", false)};
 +    if (mode == Mode::kDual) {
 +        for (const Pref& p : {pi("_DualScreenPreset", swap ? 2 : 1), pi("_ExtDisplayType", 2),
@@ -34409,7 +34409,7 @@ index 00000000000..8d8ca4c3f45
 +        Edit cfg;
 +        cfg.path = dir + "/" + seedlessConfigName(profiles);
 +        cfg.create = true;
-+        cfg.prefs = seedlessConfig(g, s.mode, g.swap);
++        cfg.prefs = seedlessConfig(g, s.mode, g.swap, p.seedlessRotation);
 +        cfg.extraPrefs = {{"_CurrentFx", "string", "sharp_bilinear"}};
 +        Edit ctrl;
 +        ctrl.path = dir + "/ctrl_layout.xml";
@@ -34479,7 +34479,7 @@ index 00000000000..8d8ca4c3f45
 +                // Size-independent (Auto is its own layout).
 +                for (const auto& pr : edits[0].prefs) kv[0].push_back({recKey(pr), pr.value});
 +            } else if (p.pkg == kSeedlessPkg) {
-+                for (const auto& pr : seedlessConfig(cg, m, cg.swap)) kv[0].push_back({recKey(pr), pr.value});
++                for (const auto& pr : seedlessConfig(cg, m, cg.swap, p.seedlessRotation)) kv[0].push_back({recKey(pr), pr.value});
 +                const SeedlessNudges cn = m == Mode::kDual ? SeedlessNudges() : seedlessNudges(cg, z.w, z.h);
 +                for (const auto& pr : seedlessCtrl(cn)) kv[1].push_back({recKey(pr), pr.value});
 +            } else {
@@ -34766,10 +34766,10 @@ index 00000000000..8d8ca4c3f45
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoDsLayout.h b/frameworks/base/cmds/gammaos-nano/NanoDsLayout.h
 new file mode 100644
-index 00000000000..7b05f6c7a38
+index 00000000000..b2d2119f59a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoDsLayout.h
-@@ -0,0 +1,395 @@
+@@ -0,0 +1,400 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -35037,7 +35037,8 @@ index 00000000000..7b05f6c7a38
 +// the left one: _ScreenSwap stays false, swap is done by the targets). Single: identity.
 +SeedlessNudges seedlessNudges(const Geometry& g, int w, int h);
 +// seedless_config keys for a geometry and mode; ctrl_layout keys for nudges.
-+std::vector<Pref> seedlessConfig(const Geometry& g, Mode mode, bool swap);
++// rotation: _RotationMode (Places::seedlessRotation).
++std::vector<Pref> seedlessConfig(const Geometry& g, Mode mode, bool swap, int rotation = 1);
 +std::vector<Pref> seedlessCtrl(const SeedlessNudges& n);
 +// Java's String.hashCode of a UTF-8 string (over its UTF-16 units).
 +int32_t javaHash(const std::string& utf8);
@@ -35143,6 +35144,10 @@ index 00000000000..7b05f6c7a38
 +    bool melonShader = false;   // kMelonShaderProp
 +    bool azaharShader = false;  // kAzaharShaderProp
 +    bool seedlessDual = false;  // kSeedlessDualProp
++    // SeedlessDS's _RotationMode: 1 (landscape) for the Android app, whose request the system's own
++    // Screen Orientation overrides; 0 (none) where the program turns its picture inside the window the
++    // system has already turned (Linux, CU-SEEDLESS-LINUX-9).
++    int seedlessRotation = 1;
 +    Io io;
 +};
 +enum class Ran : uint8_t {

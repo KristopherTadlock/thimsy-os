@@ -190,6 +190,7 @@ void dsLayoutPlacesFor(const std::string& pkg, const std::vector<emudefs::Defini
     p->seedlessData = data;
     p->seedlessVersion = seedlessPrefsVersion(prefsVersion);
     p->seedlessDual = false;
+    p->seedlessRotation = 0;   // Thimsy's SDL turns the window: the panel, and the user's Screen Orientation
     p->melonVersion = -1;
     p->melonShader = false;
     p->azaharShader = false;
