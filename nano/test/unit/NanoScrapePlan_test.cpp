@@ -5,7 +5,11 @@
 
 #include <gtest/gtest.h>
 
+#include <stdio.h>
+#include <unistd.h>
+
 #include "NanoScrapePlan.h"
+#include "nano_test_util.h"
 
 using namespace android::nanoscraper;
 
@@ -324,4 +328,31 @@ TEST(ScrapePlan, AHandPickedCoverStaysManual) {
     EXPECT_EQ(resultScraper("manual", false, false, "screenscraper"), std::string("screenscraper"));
     EXPECT_EQ(resultScraper("", true, false, "thegamesdb"), std::string("thegamesdb"));
     EXPECT_EQ(resultScraper("thegamesdb", true, false, "screenscraper"), std::string("screenscraper"));
+}
+
+// Titles the user typed are dropped only for a game that is surely gone, never for a card that is out.
+TEST(ScrapePlan, AGameIsGoneOnlyWhileItsFolderIsThere) {
+    const std::string dir = nanotest::makeTempDir("scrapeplan");
+    ASSERT_FALSE(dir.empty());
+    const auto noRoot = [](const std::string&) { return false; };
+    const auto everyRoot = [](const std::string&) { return true; };
+    const std::string rom = dir + "/game.zip";
+    FILE* f = fopen(rom.c_str(), "wb");
+    ASSERT_NE(nullptr, f);
+    fclose(f);
+    EXPECT_FALSE(romGone(rom, noRoot));                      // there
+    EXPECT_TRUE(romGone(dir + "/deleted.zip", noRoot));      // its folder is there, the game is not
+    EXPECT_FALSE(romGone(dir + "/card/game.zip", noRoot));   // the folder is away (the card is out)
+    EXPECT_FALSE(romGone(dir + "/deleted.zip", everyRoot));  // at the top of a card's mount folder
+    EXPECT_FALSE(romGone(rom + "/inside", noRoot));          // not "no such file": not known
+    EXPECT_FALSE(romGone("", noRoot));
+    EXPECT_FALSE(romGone("game.zip.gone", noRoot));
+    unlink(rom.c_str());
+    rmdir(dir.c_str());
+}
+
+TEST(ScrapePlan, OnlyPicturesAreDeletedAsArt) {
+    for (const char* p : {"/a/b.png", "/a/b.JPG", "/a/b.jpeg", "/a/b.webp", "/a/b.box.png"}) EXPECT_TRUE(isPictureName(p)) << p;
+    for (const char* p : {"", "/a/b", "/a/b.", "/a/systems.json", "/a/game.zip", "/a.png/b", "/a/b.png.bak"})
+        EXPECT_FALSE(isPictureName(p)) << p;
 }

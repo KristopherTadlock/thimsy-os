@@ -21,6 +21,9 @@
 // awake while it runs (kScrapeWakeLock).
 #pragma once
 
+#include <errno.h>
+#include <sys/stat.h>
+
 #include <cstddef>
 #include <string>
 
@@ -64,6 +67,28 @@ inline std::string scrapeWakeLockLine() {
 // or when the clock went back.
 inline bool scrapeWakeRearm(long long lastMs, long long nowMs) {
     return lastMs <= 0 || nowMs < lastMs || nowMs - lastMs >= kScrapeWakeRearmMs;
+}
+
+// A game's file is surely gone: no such file, in a folder that is there. With its card out, its share not
+// mounted or the folder itself away, the game may come back, and what the user set for it stays. volumeRoot
+// (isVolumeRoot) tells a card's own top folder, which can stay there empty while the card is out.
+inline bool romGone(const std::string& path, bool (*volumeRoot)(const std::string&)) {
+    struct stat st;
+    if (stat(path.c_str(), &st) == 0 || errno != ENOENT) return false;
+    const size_t slash = path.find_last_of('/');
+    if (slash == std::string::npos || slash == 0) return false;
+    const std::string dir = path.substr(0, slash);
+    return !volumeRoot(dir) && stat(dir.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+// A picture by its name: the only kind of file deleting art may take. An index on a card can name any file.
+inline bool isPictureName(const std::string& path) {
+    const size_t dot = path.find_last_of('.');
+    if (dot == std::string::npos || dot + 1 == path.size()) return false;
+    std::string ext = path.substr(dot + 1);
+    for (char& c : ext)
+        if (c >= 'A' && c <= 'Z') c = (char)(c + ('a' - 'A'));
+    return ext == "png" || ext == "jpg" || ext == "jpeg" || ext == "webp" || ext == "bmp" || ext == "gif";
 }
 
 struct ScrapePlan {

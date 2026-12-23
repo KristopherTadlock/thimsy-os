@@ -1387,7 +1387,7 @@ void NanoMenu::esdeStoreSaveNames() {
         if (it == mEsdeStoreNames.end() || it->second != kv.second) esdeGamelistSet(kv.first, "name", kv.second);
     }
     for (const auto& kv : mEsdeStoreNames) {
-        if (mRomNameOverride.count(kv.first)) continue;
+        if (romNameOverrideFor(kv.first)) continue;   // under any name of the same storage
         const ScrapeEntry* se = scrapeEntryFor(kv.first);
         esdeGamelistSet(kv.first, "name", se ? se->title : std::string());
     }

@@ -315,6 +315,8 @@ NanoMenu::~NanoMenu() {
     stopNetPollThread();
     // Stop the photo viewer async decode worker (join the thread).
     pvStopDecodeWorker();
+    // A boxart folder move stops at the file it is on; its thread uses this menu.
+    scraperMoveStop();
     // Stop the scraper-art async decode worker (join the thread; no GL in dtor).
     saStopArtWorker();
     // Tear down the auto-thumbnail machine (joins its headless open worker; a joinable std::thread member

@@ -1588,6 +1588,7 @@
   },
   "NanoMenuScraper.cpp": {
    "includes": [
+    "nano:NanoAtomicFile.h",
     "nano:NanoI18n.h",
     "nano:NanoImageCap.h",
     "nano:NanoJson.h",
@@ -6866,7 +6867,8 @@
   "test/unit/NanoScrapePlan_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
-    "nano:NanoScrapePlan.h"
+    "nano:NanoScrapePlan.h",
+    "nano:test/unit/nano_test_util.h"
    ]
   },
   "test/unit/NanoScreenChoice_test.cpp": {
