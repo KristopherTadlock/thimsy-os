@@ -181,6 +181,12 @@ jobs:
           run-id: 51230566364
           github-token: ${{ github.token }}
       - run: bash ci/unpack.sh gfx
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ccache-leg2
+          path: /home/runner
+          run-id: 51257277164
+          github-token: ${{ github.token }}
       - id: b
         run: bash ci/browser.sh leg1 16200 && echo ok=yes >>"$GITHUB_OUTPUT"
       - if: always()
@@ -197,49 +203,6 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ccache-leg1
-          path: /home/runner/ccache.tar.zst
-          compression-level: 0
-          retention-days: 3
-
-  browser2:
-    needs: [plan, browser1]
-    if: "!cancelled() && needs.browser1.outputs.ok != 'yes'"
-    runs-on: ubuntu-24.04
-    timeout-minutes: 355
-    outputs:
-      ok: ${{ steps.b.outputs.ok }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - run: bash ci/free-disk.sh
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: tree-gfx
-          path: /home/runner
-          run-id: 51230566364
-          github-token: ${{ github.token }}
-      - run: bash ci/unpack.sh gfx
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: ccache-leg1
-          path: /home/runner
-      - id: b
-        run: bash ci/browser.sh leg2 16200 && echo ok=yes >>"$GITHUB_OUTPUT"
-      - if: always()
-        run: bash ci/report.sh browser3
-      - if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: logs-leg2
-          path: /home/runner/report
-          retention-days: 14
-      - if: always()
-        run: sudo tar -I 'zstd -T0 -1' -cf /home/runner/ccache.tar.zst -C /home/runner/work-thimsy/build ccache && sudo chown "$(id -u)" /home/runner/ccache.tar.zst
-      - if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: ccache-leg2
           path: /home/runner/ccache.tar.zst
           compression-level: 0
           retention-days: 3
