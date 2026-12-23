@@ -1,0 +1,3 @@
+# The feature switches (docs/android-launcher/03-feature-switches.md): NanoFeatures.gen.h's test.
+[test-unit]
+test/unit/NanoFeatures_test.cpp

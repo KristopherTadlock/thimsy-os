@@ -20,6 +20,8 @@
 #include <stdint.h>
 #include <vector>
 
+#include "NanoFeatures.gen.h"
+
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <GLES2/gl2.h>
@@ -214,6 +216,11 @@ extern int sCrtcPending[kMaxCrtcTrack];
 extern int sCrtcTrackCount;
 extern int sVsyncEnabled;
 extern bool sDrasticQrFastPath;
+// The built-in DS player's Quick Resume path is taken: never where that player is not in the build.
+inline bool drasticQrFastPath() {
+    if constexpr (feature::kDsPlayer) return sDrasticQrFastPath;
+    else return false;
+}
 extern float sDrmRotMat[4];
 
 // EGL extension function pointers

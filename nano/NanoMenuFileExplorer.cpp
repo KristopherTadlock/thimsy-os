@@ -18,6 +18,7 @@
 #include "NanoMenu.h"
 #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
 #include "NanoAppFiles.h"  // sdCanon
+#include "NanoFeatures.gen.h"
 #include "NanoFileJob.h"
 
 #include <stdarg.h>
@@ -240,7 +241,8 @@ void NanoMenu::buildFileBrowser(const std::string& path, Ps3Level& out) {
         Ps3Item it; it.label = n; it.kind = PS3_FE_FILE; it.payloadStr = base + "/" + n;
         // An archive is a PS3_FE_DIR row so A / a tap opens it like a folder (feNavigate); .a tells
         // feNavigate and the side menu what it is.
-        const nanoarc::Format fmt = nanoarc::formatFromName(n);
+        nanoarc::Format fmt = nanoarc::Format::None;
+        if constexpr (feature::kArchives) fmt = nanoarc::formatFromName(n);
         if (fmt != nanoarc::Format::None) {
             it.kind = PS3_FE_DIR;
             it.a = (fmt == nanoarc::Format::Rar) ? FE_ROW_RAR : FE_ROW_ARCHIVE;
@@ -345,6 +347,7 @@ bool NanoMenu::feCanCompress(const std::string& path) {
 }
 
 void NanoMenu::feEnterArchive(const std::string& path) {
+    if constexpr (feature::kArchives) {
     if (nanoarc::formatFromName(path) == nanoarc::Format::Rar) {
         feInfoDialog(feBaseName(path), trDyn("RAR archives aren't supported."));
         return;
@@ -362,6 +365,7 @@ void NanoMenu::feEnterArchive(const std::string& path) {
         FrameFlag::wake();   // feArcLoadTick adopts it on the next frame
     }).detach();
     buildFileBrowser(path, mPs3Stack.back());
+    }   // feature::kArchives
 }
 
 void NanoMenu::feArcLoadTick() {
@@ -523,6 +527,7 @@ void NanoMenu::feStartOp(int kind, const std::string& src, const std::string& ds
 // Extract / Compress to Zip: same worker pattern as feStartOp, plus a progress dialog.
 void NanoMenu::feStartArchiveOp(int kind, const std::string& src, const std::string& inner,
                                 const std::string& dest, bool newFolder) {
+    if constexpr (feature::kArchives) {
     if (mFeOp) return;
     auto op = std::make_shared<FeOp>();
     op->kind = kind; op->name = feBaseName(inner.empty() ? src : inner);
@@ -555,6 +560,7 @@ void NanoMenu::feStartArchiveOp(int kind, const std::string& src, const std::str
     mPs3DlgIconR = mPs3DlgIconG = mPs3DlgIconB = 1.0f;
     mPs3DlgActive = true; mPs3DlgAnim = 0.0f; mPs3DlgClosing = false; mPs3DlgBlurValid = false;
     mFeProgDlg = true;
+    }   // feature::kArchives
 }
 
 void NanoMenu::feExtractToSelect(const std::string& dir) {

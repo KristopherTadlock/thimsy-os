@@ -62,10 +62,13 @@ jobs:
       - name: Quick tests
         run: tests/run.sh quick
 
+      # !cancelled(): a mode that fails does not hide what the ones after it find.
       - name: Nano tree tests
+        if: ${{ !cancelled() }}
         run: tests/run.sh nano
 
       - name: Linux tests
+        if: ${{ !cancelled() }}
         run: tests/run.sh linux
 
       # build_guard.sh notes, and does not refuse, the WSL-only checks on a runner (CU-W40-A3-1), so
@@ -74,11 +77,13 @@ jobs:
       # -k: a suite that does not compile still reports every other file that does not (it fails either
       # way), so one run names them all.
       - name: C++ suites
+        if: ${{ !cancelled() }}
         env:
           MAKEFLAGS: -k
         run: tests/run.sh cxx
 
       - name: Nano's Linux program (CMake, the image's switches but zip/7z)
+        if: ${{ !cancelled() }}
         run: |
           cmake -S nano -B build/nano -DCMAKE_BUILD_TYPE=RelWithDebInfo -DNANO_PLATFORM=linux \
             -DNANO_WITH_MEDIA=ON -DNANO_WITH_PDF=ON -DNANO_WITH_AIRPLANE=ON -DNANO_WITH_RESET_RADIOS=ON \
