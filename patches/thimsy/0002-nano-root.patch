@@ -2700,10 +2700,10 @@ index 00000000000..29e9399f7e1
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoAppSuspendClient.cpp b/frameworks/base/cmds/gammaos-nano/NanoAppSuspendClient.cpp
 new file mode 100644
-index 00000000000..e2c044dd94d
+index 00000000000..b2459f95ce6
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoAppSuspendClient.cpp
-@@ -0,0 +1,212 @@
+@@ -0,0 +1,214 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -2863,16 +2863,18 @@ index 00000000000..e2c044dd94d
 +
 +void resumeWhenAnswering(const std::string& pkg, int64_t requestNs, int timeoutMs) {
 +    if (pkg.empty()) return;
++    // One time for every try: stamped anew each second it would win over a suspend made since.
++    if (requestNs <= 0) requestNs = requestClockNs();
 +    std::thread([pkg, requestNs, timeoutMs] {
 +        const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
 +        for (;;) {
 +            const int st = call(kResume, pkg, 1000, requestNs);
 +            if (st != kTimedOut && st != kTransport) {
-+                ALOGI("appctl: resume of %s after the direct thaw: %s", pkg.c_str(), statusName(st));
++                ALOGI("appctl: the repeated resume of %s: %s", pkg.c_str(), statusName(st));
 +                return;
 +            }
 +            if (std::chrono::steady_clock::now() >= until) {
-+                ALOGW("appctl: system_server never answered the resume of %s after the direct thaw", pkg.c_str());
++                ALOGW("appctl: system_server never answered the repeated resume of %s", pkg.c_str());
 +                return;
 +            }
 +            std::this_thread::sleep_for(std::chrono::seconds(1));
@@ -2918,10 +2920,10 @@ index 00000000000..e2c044dd94d
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoAppSuspendClient.h b/frameworks/base/cmds/gammaos-nano/NanoAppSuspendClient.h
 new file mode 100644
-index 00000000000..d2fb0ec51b0
+index 00000000000..e0a26698305
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoAppSuspendClient.h
-@@ -0,0 +1,112 @@
+@@ -0,0 +1,113 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -3017,7 +3019,8 @@ index 00000000000..d2fb0ec51b0
 +// system_server does not answer. false: the kernel refused or pid has no binder.
 +bool unfreezeBinder(int pid);
 +
-+// After a thaw done without system_server: sends pkg's resume (made at requestNs, when the thaw was)
++// After a thaw done without system_server (nano-rescue), or a resume system_server did not answer (the
++// firmware's GamePause): sends pkg's resume (made at requestNs, when the thaw or that resume was)
 +// on a background thread, again every second while system_server does not answer, for up to
 +// timeoutMs, so its freezer state (CachedAppOptimizer's frozen flag, the stickiness, the registry)
 +// catches up with the thaw. A suspend made after requestNs wins over it, so it never thaws a newer
