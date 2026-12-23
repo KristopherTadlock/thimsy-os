@@ -1218,6 +1218,30 @@ TEST_F(LaunchTest, Refusals) {
     EXPECT_EQ(send("7:launch"), "error:no /run/thimsy/launch.json");
 }
 
+// PR 160: Nano has gone by the time a launch from the home is refused, and nobody reads the answer: the
+// home that starts next says it, for a refusal of the session's and for one of Nano's own (launch:failed).
+TEST_F(LaunchTest, ARefusedLaunchLeavesTheNotice) {
+    startHost();
+    const std::string toastFile = services.root() + "/storage/.config/thimsy/data/system/nano_prompt/toast.json";
+    writeAt(services.root() + "/run/thimsy/launch.json", R"({"definition": "nosuch", "argv": ["/a"]})");
+    EXPECT_EQ(send("1:launch"), "error:no definition nosuch");
+    EXPECT_NE(toast().find("\"key\":\"launch_failed\""), std::string::npos) << toast();
+
+    removeTree(toastFile);
+    services.store().set("sys.thimsy.launch.next_kind", "app");
+    EXPECT_EQ(send("2:launch:failed"), "ok");
+    EXPECT_NE(toast().find("\"arg\":\"app\""), std::string::npos) << toast();
+    EXPECT_EQ(key("sys.thimsy.launch.next_kind"), "");   // the next failure is not named after this one
+    EXPECT_EQ(services.holds, 0);                        // nothing starts, Nano is not held
+
+    // While a launch starts there is no home to say it at.
+    removeTree(toastFile);
+    writeAt(services.root() + "/run/thimsy/launch.json", kRetroarchLaunch);
+    EXPECT_EQ(send("3:launch"), "");
+    EXPECT_EQ(send("4:launch:failed"), "error:a launch is already starting or running");
+    EXPECT_EQ(toast(), "");
+}
+
 TEST_F(LaunchTest, APortDefinitionLaunchesAPort) {
     startHost();
     writeAt(services.root() + "/run/thimsy/launch.json",
@@ -2372,8 +2396,11 @@ TEST_F(KeepRunningTest, ASwitchWhoseParkFailedStartsAtTheClose) {
     startKeep();
     EXPECT_EQ(send("1:next:park"), "error:no game runs");
     const Run a = run("1");
+    const std::string running = readAt(services.root() + "/run/thimsy/launch.json");
     writeAt(services.root() + "/run/thimsy/launch.json", "{");
     EXPECT_EQ(send("2:next:park").compare(0, 6, "error:"), 0);
+    // The kept app goes on, and launch.json is its own again (Nano reads its turn there).
+    EXPECT_EQ(readAt(services.root() + "/run/thimsy/launch.json"), running);
     writeAt(services.root() + "/run/thimsy/launch.json", kRetroarchLaunch);
     EXPECT_EQ(send("3:next:park"), "ok");
     const size_t spawned = services.spawnedPids.size();
