@@ -129,10 +129,15 @@ struct ThreadIo {
     int64_t rchar = 0, wchar = 0;
 };
 
+constexpr int kThreadKeepLooks = 10;   // a thread's last counts are kept this many looks without it
+
 // MTP's own byte counts, from its threads (isMtpThread, or the platform responder's
 // isResponderThread; others are left out). A thread's counts go with it (the AsyncIO worker ends
 // with each file), so each look adds what each thread moved since the look before, and the totals
 // only grow. A new host, or a look that could not read the threads, starts them again.
+// A look can miss a thread that still runs (its io file could not be read, or another thread ended
+// while the kernel listed them), so a thread's last counts are kept for kThreadKeepLooks: back
+// again, it adds what it moved meanwhile, not all it ever moved, which would look like a transfer.
 class MtpCount {
 public:
     // counts: which threads are MTP's.
@@ -144,8 +149,12 @@ public:
 
 private:
     bool (*counts_)(const char*);
+    struct Known {
+        ThreadIo io;
+        int missed = 0;   // looks since it was last seen
+    };
     int pid_ = 0;
-    std::vector<ThreadIo> last_;
+    std::vector<Known> last_;
     int64_t moved_ = -1, written_ = -1;
 };
 

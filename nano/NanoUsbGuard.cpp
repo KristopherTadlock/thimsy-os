@@ -162,9 +162,9 @@ bool isResponderThread(const char* comm) {
 bool countsRefused(int err) { return err == EACCES || err == EPERM; }
 
 void MtpCount::update(int pid, bool read, const std::vector<ThreadIo>& threads) {
-    std::vector<ThreadIo> mtp;
+    std::vector<Known> mtp;
     for (const ThreadIo& t : threads)
-        if (counts_(t.comm.c_str()) && t.rchar >= 0 && t.wchar >= 0) mtp.push_back(t);
+        if (counts_(t.comm.c_str()) && t.rchar >= 0 && t.wchar >= 0) mtp.push_back(Known{t, 0});
     if (pid <= 0 || !read) {   // nothing to measure: unknown until a look reads the threads again
         pid_ = 0;
         last_.clear();
@@ -177,10 +177,11 @@ void MtpCount::update(int pid, bool read, const std::vector<ThreadIo>& threads) 
         moved_ = written_ = 0;
         return;
     }
-    for (const ThreadIo& t : mtp) {
+    for (const Known& m : mtp) {
+        const ThreadIo& t = m.io;
         const ThreadIo* before = nullptr;
-        for (const ThreadIo& l : last_)
-            if (l.tid == t.tid) before = &l;
+        for (const Known& l : last_)
+            if (l.io.tid == t.tid) before = &l.io;
         // A thread new since the last look started after it, and so did an id used again (counts
         // lower than before): all of their counts.
         const bool same = before && t.rchar >= before->rchar && t.wchar >= before->wchar;
@@ -189,7 +190,13 @@ void MtpCount::update(int pid, bool read, const std::vector<ThreadIo>& threads) 
         moved_ += r + w;
         written_ += w;
     }
-    last_ = mtp;
+    const size_t seen = mtp.size();
+    for (const Known& l : last_) {
+        bool here = false;
+        for (size_t i = 0; i < seen; i++) here = here || mtp[i].io.tid == l.io.tid;
+        if (!here && l.missed < kThreadKeepLooks) mtp.push_back(Known{l.io, l.missed + 1});
+    }
+    last_.swap(mtp);
 }
 
 bool Activity::update(bool up, int pid, int64_t bytes, int64_t nowMs) {

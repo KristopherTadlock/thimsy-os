@@ -1125,3 +1125,36 @@ TEST(UsbGuard, AControllerWakesADockedCube) {
     EXPECT_FALSE(usbguard::dockWakeInput(kEvKey, 0x130, 1, false));
     EXPECT_FALSE(usbguard::dockWakeInput(kEvAbs, 0x10, -1, false));
 }
+
+// PR 160's review: a thread that one look misses came back as a new one, and all it ever moved counted
+// again: a transfer that never was.
+TEST(UsbGuard, AThreadOneLookMissedIsNotCountedTwice) {
+    constexpr int64_t kLife = 900 * kMiB;   // what MtpServer has moved since it started
+    usbguard::MtpCount c;
+    usbguard::Activity a;
+    usbguard::Writing w;
+    c.update(100, true, {threadIo(101, "MtpServer", kLife, kLife)});
+    EXPECT_FALSE(a.update(true, 100, c.moved(), 0));
+    EXPECT_FALSE(w.update(true, 100, c.written(), false, 0));
+    c.update(100, true, {});   // its io file could not be read
+    EXPECT_EQ(c.moved(), 0);
+    EXPECT_FALSE(a.update(true, 100, c.moved(), 1000));
+    EXPECT_FALSE(w.update(true, 100, c.written(), false, 1000));
+    c.update(100, true, {threadIo(101, "MtpServer", kLife + 500, kLife + 24)});
+    EXPECT_EQ(c.moved(), 524);
+    EXPECT_EQ(c.written(), 24);
+    EXPECT_FALSE(a.update(true, 100, c.moved(), 2000));
+    EXPECT_FALSE(w.update(true, 100, c.written(), false, 2000));
+    // A file's worker missed in the middle of its file: what it moved meanwhile counts, once.
+    usbguard::MtpCount m;
+    m.update(100, true, {threadIo(101, "MtpServer", kLife, 0)});
+    m.update(100, true, {threadIo(101, "MtpServer", kLife, 0), threadIo(140, "AsyncIO work", 0, 6 * kMiB)});
+    m.update(100, true, {threadIo(101, "MtpServer", kLife, 0)});
+    m.update(100, true, {threadIo(101, "MtpServer", kLife, 0), threadIo(140, "AsyncIO work", 0, 14 * kMiB)});
+    EXPECT_EQ(m.written(), 14 * kMiB);
+    // A worker that ended is forgotten after a while: its id used again is another thread, all new.
+    for (int i = 0; i <= usbguard::kThreadKeepLooks; i++) m.update(100, true, {threadIo(101, "MtpServer", kLife, 0)});
+    EXPECT_EQ(m.written(), 14 * kMiB);
+    m.update(100, true, {threadIo(101, "MtpServer", kLife, 0), threadIo(140, "AsyncIO work", 0, 20 * kMiB)});
+    EXPECT_EQ(m.written(), 34 * kMiB);
+}
