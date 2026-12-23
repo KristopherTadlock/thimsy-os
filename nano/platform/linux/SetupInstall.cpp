@@ -55,31 +55,32 @@ void SetupInstall::start() {
     started_.store(true);
 }
 
-bool SetupInstall::done() const {
-    if (!started_.load()) return false;
+nanoseam::setupinstall::Result SetupInstall::result() const {
+    using nanoseam::setupinstall::Result;
+    if (!started_.load()) return Result::Running;
     const DeferredMarks m = readDeferredMarks(opt_.bootDir, opt_.uptime(), opt_.sessionDeferredDone());
     // The signal the drive list waits for (BootMarks.h's firstScanDoneIn): the session's key, not
     // rcD's breadcrumb alone, so the microSD step that follows sees the drives D60firstboot made.
-    if (m.sessionDone || !m.folder) return true;
+    if (m.sessionDone || !m.folder) return Result::Done;
     // rcD started more than kDeferredGiveUpSec ago (killed, or hung in a script), or never began,
-    // or ended without the session saying so, within kDeferredGiveUpSec of start(): the wizard
-    // goes on rather than waiting for the boot.
+    // or ended without the session saying so, within kDeferredGiveUpSec of start(): the wizard says
+    // so and lets the user go on rather than waiting for the boot.
     const bool stale = firstScanDoneIn(m);
     const bool late = m.startedAt < 0 && m.now - startedAt_.load() > kDeferredGiveUpSec;
-    if (!stale && !late) return false;
+    if (!stale && !late) return Result::Running;
     if (!gaveUp_.exchange(true)) {
         if (m.done) {
             ALOGW("setup: the deferred boot work ended but the session has not said so %.0f s "
-                  "after the installing step started; the step ends", m.now - startedAt_.load());
+                  "after the installing step started; the user may go on", m.now - startedAt_.load());
         } else if (stale) {
             ALOGW("setup: the deferred boot work started %.0f s ago and has not finished; the "
-                  "installing step ends", m.now - m.startedAt);
+                  "user may go on", m.now - m.startedAt);
         } else {
             ALOGW("setup: the deferred boot work has not begun %.0f s after the installing step "
-                  "started; the step ends", m.now - startedAt_.load());
+                  "started; the user may go on", m.now - startedAt_.load());
         }
     }
-    return true;
+    return Result::GaveUp;
 }
 
 }  // namespace nanolinux
@@ -97,9 +98,9 @@ nanolinux::SetupInstall& install() {
 void reset() { install().reset(); }
 bool ready() { return install().ready(); }
 void start() { install().start(); }
-bool done() { return install().done(); }
+Result result() { return install().result(); }
 std::string logPath() { return install().logPath(); }
-void markProvisioned() {}
+bool markProvisioned() { return true; }
 void markProvisionedEarly() {}
 
 }  // namespace setupinstall

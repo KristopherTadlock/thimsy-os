@@ -1,0 +1,97 @@
+/*
+ * Copyright (C) 2026 The Thimsy OS Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// The setup wizard's rules that need no screen (NanoMenuSetupWizard.cpp): what the "Configuring
+// Thimsy..." page shows and which buttons it takes, and the split of the install log into lines.
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "platform/seams/SetupInstall.h"
+
+namespace setuprules {
+
+using nanoseam::setupinstall::Result;
+
+// The installing page. Waiting: the step runs, "Please wait...". Slow: it runs, but has written
+// nothing for a long time or was given up on; the user may go on or keep waiting. Done: finished,
+// goes on by itself. Failed: finished with an error; the user goes on or tries again.
+enum class Page : int { Waiting, Slow, Done, Failed };
+
+// A running step with no new log line for this long is Slow. Well above any one step of setup.sh (a
+// large archive unpacked to a slow card says nothing while it runs).
+constexpr int64_t kQuietMs = 10 * 60 * 1000;
+
+inline Page page(Result r, int64_t quietMs) {
+    switch (r) {
+    case Result::Done:    return Page::Done;
+    case Result::Failed:  return Page::Failed;
+    case Result::GaveUp:  return Page::Slow;
+    case Result::Running: break;
+    }
+    return quietMs >= kQuietMs ? Page::Slow : Page::Waiting;
+}
+
+// A and Start go on: always once the page is more than waiting, so setup can never be stuck here.
+inline bool mayContinue(Page p) { return p != Page::Waiting; }
+// B tries again: only a step that ended, so two never run at once.
+inline bool mayRetry(Page p) { return p == Page::Failed; }
+// Only a finished step goes on without a press: the other two have something to read.
+inline bool continuesByItself(Page p) { return p == Page::Done; }
+// The step that went on without an end may still be writing the emulators' files: the microSD step,
+// which moves them, is left out then (the settings have the same moves).
+inline bool mayMoveFiles(Result r) { return r != Result::Running; }
+
+// The install log's bytes as lines: a line is given out once its end is there, so one read while it is
+// being written is not shown in two halves. Empty lines are left out.
+class LogLines {
+ public:
+    // A line longer than this is given out in pieces.
+    static constexpr size_t kMaxLine = 1000;
+
+    void add(const char* data, size_t n, std::vector<std::string>* out) {
+        for (size_t i = 0; i < n; i++) {
+            const char c = data[i];
+            if (c == '\n') { end(out); continue; }
+            if (c == '\r' || c == '\0') continue;
+            part_ += c;
+            if (part_.size() >= kMaxLine) end(out);
+        }
+    }
+    // The log has ended: what is left is its last line.
+    void end(std::vector<std::string>* out) {
+        if (!part_.empty()) out->push_back(std::move(part_));
+        part_.clear();
+    }
+    void reset() { part_.clear(); }
+
+ private:
+    std::string part_;
+};
+
+// Adds `fresh` to the lines kept, the newest kMaxLines at most (the page shows the last screenful).
+constexpr size_t kMaxLines = 400;
+inline void keepNewest(std::vector<std::string>* lines, std::vector<std::string>&& fresh) {
+    for (std::string& s : fresh) lines->push_back(std::move(s));
+    if (lines->size() > kMaxLines) lines->erase(lines->begin(), lines->end() - (ptrdiff_t)kMaxLines);
+}
+
+}  // namespace setuprules

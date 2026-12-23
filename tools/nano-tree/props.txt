@@ -442,6 +442,7 @@ persist.gammaos.nano.screencal.top.saturation
 persist.gammaos.nano.search_engine
 persist.gammaos.nano.setup_done
 persist.gammaos.nano.setup_prev_perf
+persist.gammaos.nano.setup_provision
 persist.gammaos.nano.swap_settle_ms
 persist.gammaos.nano.system_name
 persist.gammaos.nano.touch_input
@@ -1027,7 +1028,6 @@ sys.gammaos.nano.scrape_run
 sys.gammaos.nano.screen_swap
 sys.gammaos.nano.screenoff
 sys.gammaos.nano.setup_active
-sys.gammaos.nano.setup_step_jump
 sys.gammaos.nano.shot
 sys.gammaos.nano.shot2
 sys.gammaos.nano.show_overlay

@@ -1,0 +1,132 @@
+/*
+ * Copyright (C) 2026 The Thimsy OS Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// The setup wizard's rules (NanoSetupRules.h): the installing page never holds the user, a failed
+// install is not shown as finished, and the log is split into whole lines.
+
+#include <string.h>
+
+#include <string>
+#include <vector>
+
+#include <gtest/gtest.h>
+
+#include "NanoSetupRules.h"
+
+namespace {
+
+using setuprules::LogLines;
+using setuprules::Page;
+using setuprules::Result;
+
+std::vector<std::string> feed(LogLines* log, const char* text) {
+    std::vector<std::string> out;
+    log->add(text, strlen(text), &out);
+    return out;
+}
+
+}  // namespace
+
+TEST(NanoSetupRules, ARunningStepWaitsWithNoButtons) {
+    const Page p = setuprules::page(Result::Running, 0);
+    EXPECT_EQ(p, Page::Waiting);
+    EXPECT_FALSE(setuprules::mayContinue(p));
+    EXPECT_FALSE(setuprules::mayRetry(p));
+    EXPECT_FALSE(setuprules::continuesByItself(p));
+    EXPECT_EQ(setuprules::page(Result::Running, setuprules::kQuietMs - 1), Page::Waiting);
+}
+
+TEST(NanoSetupRules, AStepThatStoppedWritingLetsTheUserGoOn) {
+    const Page p = setuprules::page(Result::Running, setuprules::kQuietMs);
+    EXPECT_EQ(p, Page::Slow);
+    EXPECT_TRUE(setuprules::mayContinue(p));
+    EXPECT_FALSE(setuprules::mayRetry(p));   // it may still run: never two at once
+    EXPECT_FALSE(setuprules::continuesByItself(p));
+}
+
+TEST(NanoSetupRules, AStepGivenUpOnSaysSo) {
+    const Page p = setuprules::page(Result::GaveUp, 0);
+    EXPECT_EQ(p, Page::Slow);
+    EXPECT_TRUE(setuprules::mayContinue(p));
+    EXPECT_FALSE(setuprules::continuesByItself(p));
+}
+
+TEST(NanoSetupRules, AFailedStepIsNotDone) {
+    const Page p = setuprules::page(Result::Failed, 0);
+    EXPECT_EQ(p, Page::Failed);
+    EXPECT_TRUE(setuprules::mayContinue(p));
+    EXPECT_TRUE(setuprules::mayRetry(p));
+    EXPECT_FALSE(setuprules::continuesByItself(p));   // the message stays until it is read
+}
+
+TEST(NanoSetupRules, AFinishedStepGoesOnByItself) {
+    const Page p = setuprules::page(Result::Done, setuprules::kQuietMs * 2);
+    EXPECT_EQ(p, Page::Done);
+    EXPECT_TRUE(setuprules::mayContinue(p));
+    EXPECT_FALSE(setuprules::mayRetry(p));
+    EXPECT_TRUE(setuprules::continuesByItself(p));
+}
+
+TEST(NanoSetupRules, NoFilesMoveWhileTheStepMayStillWriteThem) {
+    EXPECT_FALSE(setuprules::mayMoveFiles(Result::Running));
+    EXPECT_TRUE(setuprules::mayMoveFiles(Result::Done));
+    EXPECT_TRUE(setuprules::mayMoveFiles(Result::Failed));
+    EXPECT_TRUE(setuprules::mayMoveFiles(Result::GaveUp));
+}
+
+TEST(NanoSetupRules, ALineReadWhileItIsWrittenIsOneLine) {
+    LogLines log;
+    EXPECT_EQ(feed(&log, "Installing apps\nExtr"), std::vector<std::string>{"Installing apps"});
+    EXPECT_TRUE(feed(&log, "acting ga").empty());
+    EXPECT_EQ(feed(&log, "mes\r\n\n"), std::vector<std::string>{"Extracting games"});
+}
+
+TEST(NanoSetupRules, TheLastLineNeedsNoEnd) {
+    LogLines log;
+    std::vector<std::string> out = feed(&log, "setup.sh exited with 0");
+    EXPECT_TRUE(out.empty());
+    log.end(&out);
+    EXPECT_EQ(out, std::vector<std::string>{"setup.sh exited with 0"});
+    log.end(&out);
+    EXPECT_EQ(out.size(), 1u);
+}
+
+TEST(NanoSetupRules, ANewLogForgetsTheOldOnesHalfLine) {
+    LogLines log;
+    EXPECT_TRUE(feed(&log, "half").empty());
+    log.reset();
+    EXPECT_EQ(feed(&log, "whole\n"), std::vector<std::string>{"whole"});
+}
+
+TEST(NanoSetupRules, AVeryLongLineIsGivenOutInPieces) {
+    LogLines log;
+    const std::string text(LogLines::kMaxLine + 5, 'x');
+    std::vector<std::string> out = feed(&log, text.c_str());
+    ASSERT_EQ(out.size(), 1u);
+    EXPECT_EQ(out[0].size(), LogLines::kMaxLine);
+    log.end(&out);
+    ASSERT_EQ(out.size(), 2u);
+    EXPECT_EQ(out[1], "xxxxx");
+}
+
+TEST(NanoSetupRules, OnlyTheNewestLinesAreKept) {
+    std::vector<std::string> lines;
+    for (size_t i = 0; i < setuprules::kMaxLines + 3; i++)
+        setuprules::keepNewest(&lines, {std::to_string(i)});
+    ASSERT_EQ(lines.size(), setuprules::kMaxLines);
+    EXPECT_EQ(lines.front(), "3");
+    EXPECT_EQ(lines.back(), std::to_string(setuprules::kMaxLines + 2));
+}

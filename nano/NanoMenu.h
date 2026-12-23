@@ -90,6 +90,8 @@
 namespace nanoplat {
 struct PadActionApp;   // NanoPlatform.h: a Per-App Actions app (NanoMenu::perAppActionApps)
 }  // namespace nanoplat
+namespace nanoseam { namespace setupinstall { enum class Result : int; } }   // platform/seams/SetupInstall.h
+namespace setuprules { enum class Page : int; }   // NanoSetupRules.h
 
 #include <ft2build.h>
 #include FT_FREETYPE_H
@@ -932,6 +934,10 @@ private:
     void startSetupScript();
     void stopSetupLogThread();
     void setupLogTailThreadFunc();
+    setuprules::Page setupInstallPage() const;   // what the installing page shows and takes
+    void setupInstallContinue();
+    static void setupProvisionAsync();    // the platform's provisioning marks, off the render thread
+    static void setupProvisionResume();   // again at a start, when a finished setup did not get to them
     void renderSetupLanguage();
     void handleSetupLanguageSelect();
 
@@ -5240,6 +5246,7 @@ private:
     int mTypecLockFd = -1;
     int64_t mTypecLockTryMs = 0, mTypecUnpluggedMs = 0, mTypecPortMs = 0, mTypecPartnerMs = 0;
     bool mTypecBootDone = false, mTypecDp = false, mTypecDpAtFlip = false, mTypecThreadStarted = false;
+    bool mTypecLockTold = false;             // that the lock file cannot be opened, once
     std::string mTypecPort;                  // the port that negotiates (port1 on the RG Cube), "" not found yet
     std::vector<std::string> mTypecOthers;   // every port: any with a partner means something is plugged in
     void usbApplyAsync(const std::string& mode);
@@ -5249,12 +5256,17 @@ private:
     std::atomic<int>  mMtpMediaAdj{-700};     // its oom_score_adj before the pin, given back when it stops being the host
     void mtpPinHost(int pid);                 // pin the MTP host (0 none), hand the one before back
     std::atomic<int64_t> mUsbLastApplyMs{0};  // last apply attempt, 0 = apply at the next tick
+    std::atomic<int>  mUsbApplyFails{0};      // applies that failed in a row (usbguard::applyRetryMs)
     std::atomic<int>  mUsbPlugGen{0};         // bumps on every plug change
     bool mUsbSeen = false;                 // the first tick has read the cable state
     bool mUsbBootDone = false;             // the USB service is up (or boot completed): the USB helper can run
     int64_t mUsbLastPollMs = 0, mUsbLastWatchMs = 0;   // wall-clock pacing of usbModeTick
     usbguard::Cable mUsbCable;             // the cable flag, debounced
     usbguard::Watchdog mUsbWatch;          // the MTP watchdog's checks in a row
+    int mUsbWatchPid = 0;                  // the MTP host it knows (0 none), its name, how it was found, when
+    std::string mUsbWatchName;
+    bool mUsbWatchByEndpoints = false;
+    int64_t mUsbSearchMs = 0;
     void mtpActivityTick();                // MTP in use: wakelock, screen timeout, clocks (on the USB-C thread)
     usbguard::MtpCount mMtpCount;          // MTP's own threads' bytes (not the other work's in the same process)
     usbguard::MtpCount mResponderCount{usbguard::isResponderThread};   // the platform's responder's (Linux's umtprd)
@@ -6047,7 +6059,7 @@ private:
     // thread snapshots the metadata and hands it to this detached writer, which does
     // the file write THEN the gen-prop bump (that order, so the bridge watching the
     // prop always reads a current file). Single coalesced slot: only the latest matters.
-    NanoWorkerExit mWorkerExit;                // the detached workers waiting on members, ended by ~NanoMenu
+    NanoWorkerExit mWorkerExit;                // the detached workers using members, ended by ~NanoMenu
     struct MediaMetaReq { std::string title, artist, album, kind; double dur; unsigned gen; };
     std::mutex mMediaWriteMutex;
     std::condition_variable mMediaWriteCv;
@@ -7478,17 +7490,19 @@ private:
     bool mPs3LangActive = false;  // gates the XMB fullscreen language picker
     int mLangSelOnOpen = 0;       // mLangSelected when the picker opened (revert on cancel)
     float mPs3LangAnim = 0.0f;    // 0->1 open transition (frosted backdrop + fade-in)
-    // Setup script log tailing
+    // Setup script log tailing: the newest lines, and how many there have been (mSetupLogMutex)
     std::vector<std::string> mSetupLogLines;
+    int64_t mSetupLogCount = 0;
+    std::atomic<int64_t> mSetupLogLastMs{0};   // when the last one came
     // Cached word-wrapped tail of the install log (text + colour kind). Re-wrapped
     // only when the log grows or the frame width changes so the running setup
     // script never makes the Configuring screen re-wrap every frame.
     std::vector<std::pair<std::string, int>> mSetupLogRows;
-    int   mSetupLogRowsForLines = -1;
+    int64_t mSetupLogRowsForLines = -1;
     float mSetupLogRowsForW = -1.0f;
     int mSetupLogScrollTop;
-    bool mSetupScriptRunning;
-    bool mSetupScriptDone;
+    std::atomic<bool> mSetupScriptRunning;
+    std::atomic<nanoseam::setupinstall::Result> mSetupResult{nanoseam::setupinstall::Result{}};   // Running
     // Defer startSetupScript() until the enter-transition into the installing step
     // has fully faded in AND a short grace period has passed, so setup.sh's CPU
     // spike does not stutter the animation or its final presented frame.
@@ -7497,7 +7511,7 @@ private:
     int64_t mSetupScriptDoneMs = 0;    // when setup.sh finished (uptime ms); the installing step auto-advances 10 s later
     std::thread mSetupLogThread;
     std::mutex mSetupLogMutex;
-    bool mSetupLogExitRequested;
+    std::atomic<bool> mSetupLogExitRequested;
 
     // Setup's microSD and BIOS steps, and Game Settings > Install Your Own BIOS Files (NanoBiosUi.cpp).
     // The BIOS dialog lists the files the emulators use (biosDialogRows), each row's other versions

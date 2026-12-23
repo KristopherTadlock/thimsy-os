@@ -541,7 +541,15 @@ void NanoMenu::setUsbMode(const std::string& mode) {
     // keeps a connection that is up (platform/seams/UsbTransfer.h).
     if (!nanoseam::usbtransfer::nanoSetsGadget() && m == "mtp") nanoseam::usbtransfer::ensureOn();
     property_set("persist.gammaos.nano.usb_mode", m.c_str());
+    // Asked for while it counts as set up, but no process has MTP's endpoints open: the computer sees
+    // nothing, so it is set up again. Never under a transfer.
+    if (nanoseam::usbtransfer::nanoSetsGadget() && m == "mtp" && usbAppliedProp() == m && mUsbOnline &&
+        !mUsbApplying && !property_get_bool("sys.gammaos.nano.mtp_active", false)) {
+        bool scanned = false;
+        if (!mtpFindHost(true, &scanned).byEndpoints) property_set("sys.gammaos.nano.usb_applied", "");
+    }
     mUsbLastApplyMs = 0;   // apply it now, not after a failed attempt's back-off
+    mUsbApplyFails = 0;
     if (m == "mtp")
         showXmbMessage(trDyn("USB: File Transfer (MTP)"), trDyn("A connected computer sees the storage"), 240);
     else if (m == "ptp")
@@ -558,22 +566,28 @@ void NanoMenu::usbApplyAsync(const std::string& mode) {
     if (mUsbApplying.exchange(true)) return;
     ALOGI("usb: applying %s", mode.c_str());
     const int plugGen = mUsbPlugGen;
-    std::thread([this, mode, plugGen] {
+    std::thread([this, running = mWorkerExit.enter(), mode, plugGen] {
+        nanoThreadNormalPriority();   // the commands inherit it
+        // A command that hangs would hold every later one up: it is ended after 30 s.
+        auto usb = [](const std::string& what) {
+            return system(("timeout -s KILL 30 gammaos-net usb " + what + " 2>/dev/null").c_str()) == 0;
+        };
         bool ok = true;
         int hostPid = 0;
         if (mode == "mtp") {
             ok = false;
             // Not once the port turns USB host (a dock swapping roles): there is no gadget to set up.
-            for (int attempt = 0; attempt < 3 && !ok && mUsbOnline && mUsbRoleOk && usbModeProp() == mode; attempt++) {
+            for (int attempt = 0; attempt < 3 && !ok && !mWorkerExit.quitting() &&
+                                  mUsbOnline && mUsbRoleOk && usbModeProp() == mode; attempt++) {
                 // Drop the transfer function first so the switch back to mtp is a real state change
                 // (a switch that only adds mtp on top of the same state does not start MtpService).
-                (void)system("gammaos-net usb none 2>/dev/null");
-                usleep(1500 * 1000);
-                (void)system("gammaos-net usb mtp 2>/dev/null");
+                usb("none");
+                if (!mWorkerExit.pauseMs(1500)) return;   // Nano ends; the next one sets it up
+                usb("mtp");
                 // The gadget re-enumerates and MtpReceiver launches MtpService; give it up to ~10 s,
                 // polling for both the linked function and a live host process (mtpFindHost).
                 for (int i = 0; i < 40 && mUsbOnline && mUsbRoleOk; i++) {
-                    usleep(250 * 1000);
+                    if (!mWorkerExit.pauseMs(250)) return;
                     const int pid = mtpFindHost().pid;
                     if (pid > 0 && mtpFunctionLinked()) {
                         hostPid = pid; ok = true; break;
@@ -582,15 +596,19 @@ void NanoMenu::usbApplyAsync(const std::string& mode) {
                 if (!ok) ALOGW("usb: mtp attempt %d did not bring MTP up", attempt + 1);
             }
         } else if (mUsbRoleOk) {
-            ok = system(("gammaos-net usb " + mode + " 2>/dev/null").c_str()) == 0;
+            ok = usb(mode);
         } else {
             ok = false;
         }
+        if (!ok && mWorkerExit.quitting()) return;
         // The host pinned while MTP is up; one pinned before and no longer the host is handed back.
         mtpPinHost(hostPid);
         // Only a mode that took, and only for the connection it was applied on: an unplug while this
         // ran reset the gadget again.
         if (ok && plugGen == mUsbPlugGen) property_set("sys.gammaos.nano.usb_applied", mode.c_str());
+        // A plug that changed meanwhile starts over; a port that turned host is no failure of the setup.
+        if (ok || plugGen != mUsbPlugGen) mUsbApplyFails = 0;
+        else if (mUsbRoleOk) mUsbApplyFails++;
         mUsbLastApplyMs = mtpNowMs();
         mUsbApplying = false;
         ALOGI("usb: %s %s", mode.c_str(), ok ? "applied" : "could not be applied");
@@ -737,7 +755,7 @@ bool adbOverNetwork() {
 void NanoMenu::typecStart() {
     if (mTypecThreadStarted) return;
     mTypecThreadStarted = true;
-    std::thread([this] {
+    std::thread([this, running = mWorkerExit.enter()] {
         sched_param sp = {};
         pthread_setschedparam(pthread_self(), SCHED_OTHER, &sp);
         setpriority(PRIO_PROCESS, gettid(), 10);
@@ -746,7 +764,7 @@ void NanoMenu::typecStart() {
             mtpActivityTick();
             dockTick();
             adbUsbTick();
-            usleep(500 * 1000);
+            if (!mWorkerExit.pauseMs(500)) return;   // ~NanoMenu: the ticks use its members
         }
     }).detach();
 }
@@ -764,11 +782,18 @@ void NanoMenu::typecTick() {
         if (mTypecLockTryMs != 0 && now - mTypecLockTryMs < 5000) return;
         mTypecLockTryMs = now;
         const int fd = open("/data/system/nano_typec.lock", O_RDWR | O_CREAT | O_CLOEXEC, 0600);
-        if (fd < 0) return;
+        if (fd < 0) {
+            if (!mTypecLockTold)
+                ALOGW("typec: /data/system/nano_typec.lock: %s; USB is not watched until it opens", strerror(errno));
+            mTypecLockTold = true;
+            return;
+        }
         if (flock(fd, LOCK_EX | LOCK_NB) != 0) { close(fd); return; }
         mTypecLockFd = fd;   // held until the process exits
         writeBufferStart();  // the lock holder sizes the write buffer, as it owns the MTP watch
     }
+    // A device with no port that negotiates: looked for every 5 s, not twice a second.
+    if (mTypecPort.empty() && mTypecPortMs != 0 && now - mTypecPortMs < 5000) return;
     if (mTypecPort.empty() || now - mTypecPortMs > 60000) {   // looked for again now and then (a late driver)
         const std::vector<typec::PortInfo> ports = typecPorts();
         mTypecPort = typec::pdPort(ports);
@@ -787,7 +812,7 @@ void NanoMenu::typecTick() {
     const std::string port = std::string(typec::kClass) + "/" + mTypecPort, partner = port + "-partner";
     typec::View v;
     std::string s;
-    if (!readSmallFile((port + "/port_type").c_str(), s)) { mTypecPort.clear(); return; }
+    if (!readSmallFile((port + "/port_type").c_str(), s)) { mTypecPort.clear(); mTypecPortMs = 0; return; }
     v.portType = typec::current(s);
     if (readSmallFile((port + "/power_role").c_str(), s)) v.powerRole = typec::current(s);
     if (readSmallFile((port + "/data_role").c_str(), s)) v.dataRole = typec::current(s);
@@ -1063,6 +1088,8 @@ bool NanoMenu::dockNoticeArmed() {
 
 bool NanoMenu::dockNoticeKey(int type, int code, int value) {
     if (!dockNoticeShowing()) {
+        // Pressed again: the release before went unseen, and this one's belongs to whoever takes the press.
+        if (type == EV_KEY && value == 1) mDockNoticeSwallowUp.erase(code);
         if (type == EV_KEY && value == 0 && mDockNoticeSwallowUp.erase(code)) return true;
         if (type == EV_KEY && value == 2 && mDockNoticeSwallowUp.count(code)) return true;
         return false;
@@ -1136,8 +1163,8 @@ bool NanoMenu::dockArrangeWaiting() const {
 }
 
 // Called from the main loop every iteration (wall-clock paced, as the home idles at 10 fps and the
-// resident overlay parks behind apps): cable edges at 4 Hz, a failed apply retried every 5 s, and
-// for MTP the host watchdog every 3 s.
+// resident overlay parks behind apps): cable edges at 4 Hz, a failed apply retried after 5 s and then
+// less and less (usbguard::applyRetryMs), and for MTP the host watchdog every 3 s.
 void NanoMenu::usbModeTick() {
     const int64_t now = mtpNowMs();
     if (now - mUsbLastPollMs < 250) return;
@@ -1186,6 +1213,7 @@ void NanoMenu::usbModeTick() {
             mUsbOnline = on;
             mUsbPlugGen++;
             mUsbLastApplyMs = 0;
+            mUsbApplyFails = 0;
             mUsbWatch.reset();
             mUsbRole.plugged();   // a dock attaches as a device and swaps a moment later
             property_set("sys.gammaos.nano.usb_applied", "");   // the gadget is reset on every plug change
@@ -1200,11 +1228,15 @@ void NanoMenu::usbModeTick() {
         ALOGI("usb: the USB-C port is a USB device again");
         property_set("sys.gammaos.nano.usb_applied", "");
         mUsbLastApplyMs = 0;
+        mUsbApplyFails = 0;
         mUsbWatch.reset();
     }
     const std::string mode = usbModeProp();
     if (mode != usbAppliedProp()) {
-        if (mUsbLastApplyMs == 0 || now - mUsbLastApplyMs > 5000) { mUsbWatch.reset(); usbApplyAsync(mode); }
+        if (mUsbLastApplyMs == 0 || now - mUsbLastApplyMs > usbguard::applyRetryMs(mUsbApplyFails)) {
+            mUsbWatch.reset();
+            usbApplyAsync(mode);
+        }
         return;
     }
     // Watchdog: the host process or the function has gone (reaped under memory pressure, or the
@@ -1215,9 +1247,18 @@ void NanoMenu::usbModeTick() {
     if (mode != "mtp" || now - mUsbLastWatchMs < 3000 || now - mUsbLastApplyMs <= 6000) return;
     mUsbLastWatchMs = now;
     // The host by its endpoints, or by its name until MtpServer opens them (mtpFindHost). The
-    // MediaProvider module stands in when nothing else does, as before build 44.
-    const MtpHost mtpHost = mtpFindHost();
-    const int pid = mtpHost.pid;
+    // MediaProvider module stands in when nothing else does, as before build 44. The one known is kept
+    // while it is the same process (usbguard::watchSearchDue), as a search goes through all of /proc; a
+    // mode applied since the last search may have moved MTP to another one.
+    const int64_t sinceSearch = mUsbSearchMs <= mUsbLastApplyMs ? -1 : now - mUsbSearchMs;
+    if (usbguard::watchSearchDue(mtpSameHost(mUsbWatchPid, mUsbWatchName), mUsbWatchByEndpoints, sinceSearch)) {
+        const MtpHost mtpHost = mtpFindHost();
+        mUsbSearchMs = now;
+        mUsbWatchPid = mtpHost.pid;
+        mUsbWatchName = mtpHost.name;
+        mUsbWatchByEndpoints = mtpHost.byEndpoints;
+    }
+    const int pid = mUsbWatchPid;
     const bool moving = property_get_bool("sys.gammaos.nano.mtp_active", false);
     switch (mUsbWatch.check(pid > 0, pid > 0 && mtpFunctionLinked(), moving)) {
     case usbguard::Watch::Apply:
@@ -1230,8 +1271,8 @@ void NanoMenu::usbModeTick() {
         if (pid != mMtpMediaPid) {
             // The system restarted the host, or MtpServer now runs in another process: pin that one.
             mtpPinHost(pid);
-            ALOGI("usb: mtp host is pid %d (%s, %s), pinned", pid, mtpHost.name.c_str(),
-                  mtpHost.byEndpoints ? "its MTP endpoints open" : "by its name");
+            ALOGI("usb: mtp host is pid %d (%s, %s), pinned", pid, mUsbWatchName.c_str(),
+                  mUsbWatchByEndpoints ? "its MTP endpoints open" : "by its name");
         }
         break;
     }
@@ -1430,7 +1471,7 @@ bool NanoMenu::mtpStorageBusy(const std::vector<usbguard::OpenFile>& files, int6
 void NanoMenu::writeBufferStart() {
     if (mWbufStarted) return;
     mWbufStarted = true;
-    std::thread([this] { writeBufferLoop(); }).detach();
+    std::thread([this, running = mWorkerExit.enter()] { writeBufferLoop(); }).detach();
 }
 
 void NanoMenu::writeBufferLoop() {
@@ -1529,8 +1570,9 @@ void NanoMenu::writeBufferLoop() {
             shared.busy = ctl.busyMarks();
         }
         const int64_t wait = now + step.nextMs - mtpNowMs();
-        if (wait > 0) usleep((useconds_t)(wait * 1000));
+        if (wait > 0 ? !mWorkerExit.pauseMs(wait) : mWorkerExit.quitting()) break;   // ~NanoMenu
     }
+    if (mounts >= 0) close(mounts);
 }
 
 // A computer writes to storage over MTP (or did in the last 30 s): Nano's card scans wait.

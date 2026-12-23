@@ -15,9 +15,10 @@
  */
 
 // NanoMenu's detached workers that wait for their next job on one of its condition variables (the media
-// metadata writer, the music player's commands, the DS banners). They are never joined, since a job can
-// stall on storage or on the audio server, so they were still waiting when the home left for a game and
-// ~NanoMenu destroyed what they wait on. bionic lets that pass; glibc's pthread_cond_destroy waits for
+// metadata writer, the music player's commands, the DS banners), and those that look at something again
+// and again (the USB-C port, the write buffer). They are never joined, since a job can stall on storage
+// or on the audio server, so they were still waiting when the home left for a game and ~NanoMenu
+// destroyed what they wait on. bionic lets that pass; glibc's pthread_cond_destroy waits for
 // the last waiter, so on Linux the home never ended and the game never started.
 //
 // Each worker holds enter()'s token for as long as its thread runs and ends when quitting() turns true;
@@ -27,6 +28,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstdint>
 #include <memory>
 #include <mutex>
 
@@ -52,7 +54,21 @@ class NanoWorkerExit {
     }
 
     bool quitting() const { return mQuit.load(std::memory_order_acquire); }
-    void quit() { mQuit.store(true, std::memory_order_release); }
+    void quit() {
+        mQuit.store(true, std::memory_order_release);
+        {
+            std::lock_guard<std::mutex> lk(mState->mu);
+            mState->quit = true;
+        }
+        mState->pause.notify_all();
+    }
+
+    // A worker's pause of `ms` between two looks, cut short by quit(): false when the worker is to end.
+    bool pauseMs(int64_t ms) const {
+        std::shared_ptr<State> s = mState;
+        std::unique_lock<std::mutex> lk(s->mu);
+        return !s->pause.wait_for(lk, std::chrono::milliseconds(ms), [&s] { return s->quit; });
+    }
 
     // Wakes the workers that wait on `cv` under `mu`, after quit(): the lock closes the gap between a
     // worker's look at quitting() and its wait.
@@ -70,8 +86,9 @@ class NanoWorkerExit {
  private:
     struct State {
         std::mutex mu;
-        std::condition_variable ended;
+        std::condition_variable ended, pause;
         int running = 0;
+        bool quit = false;
     };
     std::shared_ptr<State> mState = std::make_shared<State>();
     std::atomic<bool> mQuit{false};

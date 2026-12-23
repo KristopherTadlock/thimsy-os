@@ -45,6 +45,7 @@
 #include "NanoMenuUtils.h" // isQrRomStorageReady() - external-storage readiness gate
 #include "NanoMenuPS3Globe.h" // ps3globe::setTarget - aim the globe at the found zone
 #include "NanoPlatform.h"
+#include "NanoSetupRules.h"   // the installing page's states, the log's lines
 #include "NanoSetupTzLookup.h"   // the time zone lookup on the Http seam (W40-D9a)
 #include "platform/seams/Keyboards.h"   // ime reset (CU-W40-C1)
 #include "platform/seams/SetupInstall.h"   // the installing step and provisioning marks (parity-01)
@@ -75,8 +76,8 @@ static const TzDef kTimezones[] = {
     {"America/Los_Angeles","GMT-08:00 Pacific Time (US & Canada)", -480,  34.1f, -118.2f},
     {"America/Tijuana",    "GMT-08:00 Tijuana",                    -480,  32.5f, -117.0f},
     {"America/Denver",     "GMT-07:00 Mountain Time (US & Canada)",-420,  39.7f, -104.99f},
-    {"America/Chihuahua",  "GMT-07:00 Chihuahua",                  -420,  28.6f, -106.1f},
     {"America/Chicago",    "GMT-06:00 Central Time (US & Canada)", -360,  41.9f,  -87.6f},
+    {"America/Chihuahua",  "GMT-06:00 Chihuahua",                  -360,  28.6f, -106.1f},   // since 2022
     {"America/Mexico_City","GMT-06:00 Mexico City",                -360,  19.4f,  -99.1f},
     {"America/New_York",   "GMT-05:00 Eastern Time (US & Canada)", -300,  40.7f,  -74.0f},
     {"America/Bogota",     "GMT-05:00 Bogota",                     -300,   4.7f,  -74.1f},
@@ -92,13 +93,13 @@ static const TzDef kTimezones[] = {
     {"Europe/Dublin",      "GMT+00:00 Dublin",                        0,  53.3f,   -6.3f},
     {"Europe/Lisbon",      "GMT+00:00 Lisbon",                        0,  38.7f,   -9.1f},
     {"Atlantic/Reykjavik", "GMT+00:00 Reykjavik",                     0,  64.1f,  -21.9f},
-    {"Africa/Casablanca",  "GMT+00:00 Casablanca",                    0,  33.6f,   -7.6f},
     {"Europe/Paris",       "GMT+01:00 Paris",                        60,  48.9f,    2.4f},
     {"Europe/Amsterdam",   "GMT+01:00 Amsterdam",                    60,  52.4f,    4.9f},
     {"Europe/Berlin",      "GMT+01:00 Berlin",                       60,  52.5f,   13.4f},
     {"Europe/Rome",        "GMT+01:00 Rome",                         60,  41.9f,   12.5f},
     {"Europe/Madrid",      "GMT+01:00 Madrid",                       60,  40.4f,   -3.7f},
     {"Europe/Stockholm",   "GMT+01:00 Stockholm",                    60,  59.3f,   18.1f},
+    {"Africa/Casablanca",  "GMT+01:00 Casablanca",                   60,  33.6f,   -7.6f},   // since 2018
     {"Africa/Cairo",       "GMT+02:00 Cairo",                       120,  30.0f,   31.2f},
     {"Europe/Athens",      "GMT+02:00 Athens",                      120,  38.0f,   23.7f},
     {"Africa/Johannesburg","GMT+02:00 Johannesburg",                120, -26.2f,   28.0f},
@@ -178,32 +179,46 @@ void NanoMenu::startSetupWizard() {
     ALOGI("NanoMenu: setup wizard started");
 }
 
-void NanoMenu::finishSetupWizard() {
-    // Mark provisioned via settings DB. Order matters: DEVICE_PROVISIONED
-    // first (triggers AMS's watchDeviceProvisioning() ContentObserver, which
-    // mirrors it to the persisted persist.sys.device_provisioned property --
-    // that mirror is what lets a later boot into normal Android mode see this
-    // device as already provisioned and skip its own SetupWizard), then
-    // USER_SETUP_COMPLETE (unblocks permission grants and storage). Run
-    // synchronously so the framework processes each change before the next
-    // one lands.
-    // These provisioning commands each fork a shell + a framework binary and, run
-    // synchronously here, stalled the render/input thread ~1s (and underran the audio
-    // track), so pressing "start" on the finish screen visibly froze the exit to the
-    // home. Run them off the render thread instead, preserving their order (order
-    // matters: DEVICE_PROVISIONED first -> AMS mirrors it to persist.sys.device_
-    // provisioned; then USER_SETUP_COMPLETE unblocks grants/storage; the IME + lock
-    // settings after). The device is already fully installed by this point, so nothing
-    // on the UI path depends on these completing this frame.
+// Mark provisioned via settings DB. Order matters: DEVICE_PROVISIONED
+// first (triggers AMS's watchDeviceProvisioning() ContentObserver, which
+// mirrors it to the persisted persist.sys.device_provisioned property --
+// that mirror is what lets a later boot into normal Android mode see this
+// device as already provisioned and skip its own SetupWizard), then
+// USER_SETUP_COMPLETE (unblocks permission grants and storage), then the IME
+// and lock settings.
+// These commands each fork a shell + a framework binary and, run on the
+// render/input thread, stalled it ~1s (and underran the audio track), so
+// pressing "start" on the finish screen visibly froze the exit to the home.
+// The device is already fully installed by this point, so nothing on the UI
+// path depends on these completing this frame. Harmless when run twice.
+void NanoMenu::setupProvisionAsync() {
     std::thread([]() {
+        nanoThreadNormalPriority();
         // The platform's provisioning marks (Android's settings/locksettings commands, in
-        // order; nothing on Linux, where setup_done below is the mark: parity-01).
-        nanoseam::setupinstall::markProvisioned();
+        // order; nothing on Linux, where setup_done is the mark: parity-01).
+        const bool marked = nanoseam::setupinstall::markProvisioned();
         // Re-apply the framework's default-enabled IME (stock SetupWizard would; nano
         // bypasses it, so normal Android would otherwise boot with no IME enabled).
         nanoseam::keyboards::reset();
         selectDefaultIme();   // after the reset, which would undo it
+        if (marked) property_set("persist.gammaos.nano.setup_provision", "0");
+        else ALOGW("NanoMenu: the device could not be marked provisioned; trying again at the next start");
     }).detach();
+}
+
+// Once per start, with Android up: the marks a finished setup did not get to make.
+void NanoMenu::setupProvisionResume() {
+    if (!property_get_bool("persist.gammaos.nano.setup_provision", false)) return;
+    ALOGI("NanoMenu: setup finished before the device was marked provisioned; marking it now");
+    setupProvisionAsync();
+}
+
+void NanoMenu::finishSetupWizard() {
+    // The provisioning marks are still to be made: said before setup_done, so a power cut or a game
+    // started at once does not leave a finished setup on a device that is not provisioned (the next
+    // start makes them, setupProvisionResume).
+    property_set("persist.gammaos.nano.setup_provision", "1");
+    setupProvisionAsync();
 
     // Fast-path property for next boot
     property_set("persist.gammaos.nano.setup_done", "1");
@@ -285,8 +300,11 @@ void NanoMenu::buildTimezoneList() {
         }
     }
     // A saved zone that is not in the list (one found from the internet in setup) gets its row.
-    if (mTzSelected < 0 && strcmp(curTz, "UTC") != 0 && strncmp(curTz, "Etc/", 4) != 0)
-        mTzSelected = tzRowFor(curTz, tzStandardOffset(curTz));
+    // The lookup has worked out the offset of the zone it found (two commands) already.
+    if (mTzSelected < 0 && strcmp(curTz, "UTC") != 0 && strncmp(curTz, "Etc/", 4) != 0) {
+        const bool found = mTzAutoState.load(std::memory_order_acquire) == 2 && mTzAutoId == curTz;
+        mTzSelected = tzRowFor(curTz, found ? mTzAutoOffMin : tzStandardOffset(curTz));
+    }
     for (int i = 0; i < (int)mTzEntries.size() && mTzSelected < 0 && etcOffMin != INT32_MAX; i++)
         if (mTzEntries[i].offsetMinutes == etcOffMin) mTzSelected = i;
     // Fallback when the saved tz id is not in the list: prefer London (the web
@@ -462,6 +480,7 @@ void NanoMenu::setupApplyTimezone(const std::string& tz) {
 
 void NanoMenu::startSetupScript() {
     if (mSetupScriptRunning) return;
+    if (mSetupLogThread.joinable()) mSetupLogThread.join();   // the failed run's, ended (Try Again)
 
     // The platform's install step waits for the platform to be ready for it
     // (setupinstall::ready, parity-01). On Android that is sys.boot_completed=1 AND real
@@ -476,9 +495,11 @@ void NanoMenu::startSetupScript() {
         std::lock_guard<std::mutex> lk(mSetupLogMutex);
         mSetupLogLines.clear();
         mSetupLogLines.push_back(tr(STR_SETUP_INSTALL_BOOT_WAIT));
+        mSetupLogCount++;
     }
     mSetupLogScrollTop = 0;
-    mSetupScriptDone = false;
+    mSetupResult = nanoseam::setupinstall::Result::Running;
+    mSetupLogLastMs = elapsedRealtime();
     mSetupScriptDoneMs = 0;
     mSetupScriptRunning = true;
     mSetupLogExitRequested = false;
@@ -500,7 +521,30 @@ void NanoMenu::stopSetupLogThread() {
 }
 
 void NanoMenu::setupLogTailThreadFunc() {
+    nanoThreadNormalPriority();
+    using nanoseam::setupinstall::Result;
     long pos = 0;
+    setuprules::LogLines log;
+    // What the log has gained since the last look; at the step's end, its last line too.
+    auto readLog = [&](bool last) {
+        std::vector<std::string> fresh;
+        const std::string logPath = nanoseam::setupinstall::logPath();
+        FILE* f = logPath.empty() ? nullptr : fopen(logPath.c_str(), "re");
+        if (f) {
+            fseek(f, 0, SEEK_END);
+            if (ftell(f) < pos) { pos = 0; log.reset(); }   // begun again
+            fseek(f, pos, SEEK_SET);
+            char buf[4096];
+            for (size_t n; (n = fread(buf, 1, sizeof(buf), f)) > 0; pos += (long)n) log.add(buf, n, &fresh);
+            fclose(f);
+        }
+        if (last) log.end(&fresh);
+        if (fresh.empty()) return;
+        mSetupLogLastMs = elapsedRealtime();
+        std::lock_guard<std::mutex> lk(mSetupLogMutex);
+        mSetupLogCount += (int64_t)fresh.size();
+        setuprules::keepNewest(&mSetupLogLines, std::move(fresh));
+    };
 
     // Gate the install step on the platform's readiness (see startSetupScript). Android's
     // ready() is boot_completed plus isPrimaryStorageReady(): the framework's
@@ -527,64 +571,54 @@ void NanoMenu::setupLogTailThreadFunc() {
             std::lock_guard<std::mutex> lk(mSetupLogMutex);
             mSetupLogLines.clear();
             mSetupLogLines.push_back(tr(STR_SETUP_INSTALL_STARTING));
+            mSetupLogCount++;
         }
+        mSetupLogLastMs = elapsedRealtime();
         // Ready: start the platform's install step now (Android fires setup.sh; Linux's
-        // deferred boot work runs by itself, and done() waits for its end).
+        // deferred boot work runs by itself, and result() waits for its end).
         nanoseam::setupinstall::start();
         ALOGI("NanoMenu: setup script triggered after storage-ready (waited %d ms)", waited);
     }
 
     while (!mSetupLogExitRequested) {
-        // Check if script is done
-        if (nanoseam::setupinstall::done()) {
-            // Read any remaining log lines
-            const std::string logPath = nanoseam::setupinstall::logPath();
-            FILE* f = logPath.empty() ? nullptr : fopen(logPath.c_str(), "r");
-            if (f) {
-                fseek(f, pos, SEEK_SET);
-                char line[1024];
-                while (fgets(line, sizeof(line), f)) {
-                    size_t len = strlen(line);
-                    if (len > 0 && line[len - 1] == '\n') line[len - 1] = '\0';
-                    if (strlen(line) > 0) {
-                        std::lock_guard<std::mutex> lk(mSetupLogMutex);
-                        mSetupLogLines.push_back(line);
-                    }
-                }
-                fclose(f);
-            }
-            mSetupScriptDone = true;
+        Result r = nanoseam::setupinstall::result();
+        const bool ended = r == Result::Done || r == Result::Failed;
+        if (ended) {
+            // The exit code and the log's last lines may come a moment after the end.
+            usleep(250 * 1000);
+            r = nanoseam::setupinstall::result();
+        }
+        readLog(ended);
+        mSetupResult = r;
+        if (r == Result::Done || r == Result::Failed) {
             mSetupScriptRunning = false;
-            ALOGI("NanoMenu: setup script finished");
+            if (r == Result::Failed) ALOGE("NanoMenu: setup script failed (its log: %s)",
+                                           nanoseam::setupinstall::logPath().c_str());
+            else ALOGI("NanoMenu: setup script finished");
             return;
         }
-
-        // Read new lines from log file
-        const std::string logPath = nanoseam::setupinstall::logPath();
-        FILE* f = logPath.empty() ? nullptr : fopen(logPath.c_str(), "r");
-        if (f) {
-            fseek(f, 0, SEEK_END);
-            long len = ftell(f);
-            if (len < pos) pos = 0;
-
-            if (len > pos) {
-                fseek(f, pos, SEEK_SET);
-                char line[1024];
-                while (fgets(line, sizeof(line), f)) {
-                    size_t slen = strlen(line);
-                    if (slen > 0 && line[slen - 1] == '\n') line[slen - 1] = '\0';
-                    if (strlen(line) > 0) {
-                        std::lock_guard<std::mutex> lk(mSetupLogMutex);
-                        mSetupLogLines.push_back(line);
-                    }
-                }
-                pos = ftell(f);
-            }
-            fclose(f);
-        }
-
         usleep(250 * 1000); // 250ms
     }
+}
+
+// The installing page's state (NanoSetupRules.h). Before the step starts (the page fading in) the
+// result is Running and the log quiet since now.
+setuprules::Page NanoMenu::setupInstallPage() const {
+    const int64_t last = mSetupLogLastMs.load();
+    return setuprules::page(mSetupResult.load(), last > 0 ? elapsedRealtime() - last : 0);
+}
+
+// A and Start on the installing page. A step that has not ended is no longer watched, so its page's
+// slower drawing (mSetupScriptRunning) does not stay for the rest of setup.
+void NanoMenu::setupInstallContinue() {
+    const setuprules::Page page = setupInstallPage();
+    if (!setuprules::mayContinue(page) || mSetupTransitioning) return;
+    if (page != setuprules::Page::Done) {
+        ALOGW("NanoMenu: setup goes on without a finished install step");
+        mSetupLogExitRequested = true;
+        mSetupScriptRunning = false;
+    }
+    advanceSetupStep();
 }
 
 // ---------------------------------------------------------------------------
@@ -602,7 +636,9 @@ void NanoMenu::advanceSetupStep() {
     else if (mSetupStep == SETUP_DATETIME) next = SETUP_INSTALLING;
     else if (mSetupStep == SETUP_TIMEZONE && mSetupTzFromDt) next = SETUP_DATETIME;
     // The microSD and BIOS steps only with a card in; the moves only when one was turned on.
-    else if (mSetupStep == SETUP_INSTALLING) next = sdCardRoot().empty() ? SETUP_FINISH : SETUP_SDCARD;
+    // An install step still running keeps the emulators' files to itself: no moves then.
+    else if (mSetupStep == SETUP_INSTALLING)
+        next = sdCardRoot().empty() || !setuprules::mayMoveFiles(mSetupResult.load()) ? SETUP_FINISH : SETUP_SDCARD;
     else if (mSetupStep == SETUP_SDCARD) next = (mSetupSdEsde || mSetupSdEmu) ? SETUP_SDMOVE : SETUP_BIOS;
     // The BIOS step installs from the card's folder by default: not when the card has gone.
     if (next == SETUP_BIOS && sdCardRoot().empty()) next = SETUP_FINISH;
@@ -785,8 +821,9 @@ void NanoMenu::handleSetupSelect() {
         advanceSetupStep();
         break;
     case SETUP_INSTALLING:
-        // Can't skip, wait for completion; once done, A continues (the footer's Continue).
-        if (mSetupScriptDone) advanceSetupStep();
+        // Can't skip, wait for completion; once done, A continues (the footer's Continue). It also
+        // does after a failure, or when nothing has happened for a long time.
+        setupInstallContinue();
         break;
     case SETUP_SDCARD:
         // A continues with the options as they are (Left/Right or a tap change them). Not while the
@@ -833,7 +870,8 @@ void NanoMenu::handleSetupBack() {
         goBackSetupStep();
         break;
     case SETUP_INSTALLING:
-        // Can't go back during install
+        // Can't go back during install; after a failure B tries again (the footer's Try Again).
+        if (setuprules::mayRetry(setupInstallPage())) startSetupScript();
         break;
     case SETUP_BIOS:
         biosDlgBack();
@@ -847,6 +885,7 @@ void NanoMenu::handleSetupBack() {
 }
 
 void NanoMenu::handleSetupUp() {
+    if (mSetupTransitioning) return;   // the page is leaving with the choice made on it
     switch (mSetupStep) {
     case SETUP_LANGUAGE:
         if (mLangSelected > 0) mLangSelected--;
@@ -877,6 +916,7 @@ void NanoMenu::handleSetupUp() {
 }
 
 void NanoMenu::handleSetupDown() {
+    if (mSetupTransitioning) return;
     switch (mSetupStep) {
     case SETUP_LANGUAGE:
         if (mLangSelected < LOCALE_COUNT - 1) mLangSelected++;
@@ -947,7 +987,7 @@ void NanoMenu::handleSetupStart() {
         advanceSetupStep();
         break;
     case SETUP_INSTALLING:
-        if (mSetupScriptDone) advanceSetupStep();
+        setupInstallContinue();
         break;
     case SETUP_SDCARD:
         if (setupPageSettled()) advanceSetupStep();   // with the options as they are
@@ -1019,24 +1059,6 @@ void NanoMenu::renderSetupNdsBackdrop() {
 
 void NanoMenu::renderSetupWizard() {
     updateSetupTransition();
-    // Debug/test hook: jump straight to a setup step for on-device 1:1 screenshot
-    // verification. `setprop sys.gammaos.nano.setup_step_jump <n>` (0=welcome ..
-    // installing/finish). Does NOT start setup.sh, so the installing screen shows
-    // the animated (running) progress bar. Self-clears; no effect when empty.
-    {
-        char sj[PROPERTY_VALUE_MAX] = {0};
-        if (property_get("sys.gammaos.nano.setup_step_jump", sj, "") > 0 && sj[0]) {
-            property_set("sys.gammaos.nano.setup_step_jump", "");
-            int s = atoi(sj);
-            if (s >= 0 && s < SETUP_STEP_COUNT) {
-                mSetupStep = (SetupWizardStep)s;
-                mSetupTransitioning = false;
-                mSetupTransitionAlpha = 1.0f;
-                mSetupSlideOffset = 0.0f;
-                mSetupScriptPending = false;
-            }
-        }
-    }
     // DSi theme: paint the DSi background + dim/blue behind the whole wizard first, so every
     // step (the XMB-forced Wi-Fi/Bluetooth net wizard, and the language/timezone/installing/
     // finish steps below) sits on the DSi backdrop instead of the PS3 wave. The net-wizard
@@ -1103,7 +1125,8 @@ void NanoMenu::renderSetupWizard() {
     // 10 s. The "Continue" footer hint with its Start glyph left people unsure what to press
     // (reported 2026-09-27), and there is nothing left to decide on this screen. The hint is
     // A now, as on the other setup pages; A or Start still continues at once.
-    if (mSetupStep == SETUP_INSTALLING && mSetupScriptDone && !mSetupTransitioning) {
+    // A step that failed or is slow has a message to read and waits for the press.
+    if (mSetupStep == SETUP_INSTALLING && !mSetupTransitioning && setuprules::continuesByItself(setupInstallPage())) {
         const int64_t now = elapsedRealtime();
         if (mSetupScriptDoneMs == 0) mSetupScriptDoneMs = now;
         else if (now - mSetupScriptDoneMs >= 10000) {
@@ -1523,8 +1546,10 @@ void NanoMenu::renderSetupInstalling() {
     mTextOutlineMode = 1; mTextOutlineRatio = 0.5f;
 
     // Header: title + dividers.
-    const char* title = mSetupScriptDone ? tr(STR_SETUP_INSTALL_DONE)
-                                         : tr(STR_SETUP_INSTALL_TITLE);
+    const setuprules::Page page = setupInstallPage();
+    const char* title = page == setuprules::Page::Done     ? tr(STR_SETUP_INSTALL_DONE)
+                        : page == setuprules::Page::Failed ? "Configuration Incomplete"
+                                                           : tr(STR_SETUP_INSTALL_TITLE);
     ps3DlgText(title, X(160.0f), Y(187.0f), FS(28.0f), 1, 1, 1, alpha, 0);
     float divLw = fmaxf(1.0f, DS(1.0f));
     drawQuad(ps3::gFrameX, Y(innerTop), ps3::gFrameW, divLw, 1, 1, 1, 0.55f * alpha);
@@ -1542,9 +1567,9 @@ void NanoMenu::renderSetupInstalling() {
     const float logTopV = innerTop + 46.0f, logRowV = 28.0f;
     float availV = (innerBot - 26.0f) - logTopV;
     int visibleRows = (int)(availV / logRowV); if (visibleRows < 4) visibleRows = 4;
-    size_t curLines;
-    { std::lock_guard<std::mutex> lk(mSetupLogMutex); curLines = mSetupLogLines.size(); }
-    if ((int)curLines != mSetupLogRowsForLines || maxLogW != mSetupLogRowsForW) {
+    int64_t curLines;
+    { std::lock_guard<std::mutex> lk(mSetupLogMutex); curLines = mSetupLogCount; }
+    if (curLines != mSetupLogRowsForLines || maxLogW != mSetupLogRowsForW) {
         std::vector<std::string> tail;
         {
             std::lock_guard<std::mutex> lk(mSetupLogMutex);
@@ -1580,7 +1605,7 @@ void NanoMenu::renderSetupInstalling() {
             }
             if (!cur.empty()) mSetupLogRows.push_back({cur, kind});
         }
-        mSetupLogRowsForLines = (int)curLines;
+        mSetupLogRowsForLines = curLines;
         mSetupLogRowsForW = maxLogW;
     }
     int totalRows = (int)mSetupLogRows.size();
@@ -1596,11 +1621,20 @@ void NanoMenu::renderSetupInstalling() {
                    lfs, r, g, b, alpha * 0.92f, 0);
     }
 
-    // Footer: A Continue once done (the setup footer), otherwise a centred "Please wait..." with a
-    // marching indeterminate progress bar underneath it (Windows-XP / Android-boot
+    // Footer: A Continue once done (the setup footer), or, after a failure (B tries again) or when
+    // nothing has happened for a long time, with a line that says so. Otherwise a centred
+    // "Please wait..." with a marching indeterminate progress bar underneath it (Windows-XP / Android-boot
     // style: a small group of blocks that slides left -> right and loops), so the
     // user can see setup is alive and not stalled.
-    if (mSetupScriptDone) {
+    if (page == setuprules::Page::Failed) {
+        drawSetupFooter({{0, "Continue"}, {1, "Try Again"}}, S, offX, offY, alpha);
+        ps3DlgText("Something went wrong, so some games or apps may be missing.", XC(VW * 0.5f), Y(946.0f),
+                   FS(18.0f), 0.9f, 0.9f, 0.95f, 0.75f * alpha, 1);
+    } else if (page == setuprules::Page::Slow) {
+        drawSetupFooter({{0, "Continue"}}, S, offX, offY, alpha);
+        ps3DlgText("This is taking longer than expected. You can keep waiting, or continue.", XC(VW * 0.5f),
+                   Y(946.0f), FS(18.0f), 0.9f, 0.9f, 0.95f, 0.75f * alpha, 1);
+    } else if (page == setuprules::Page::Done) {
         drawSetupFooter({{0, "Continue"}}, S, offX, offY, alpha);
         // Countdown to the automatic continue (see renderSetupWizard), so the screen says what
         // happens next instead of waiting on a glyph the user may not recognise.

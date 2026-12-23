@@ -844,6 +844,30 @@ TEST(UsbGuard, TheMtpHostHasTheEndpointsOpen) {
     EXPECT_EQ(usbguard::pickMtpHost({candidate(0, usbguard::kMtpAppProcess, true)}), 0);
 }
 
+// PR 160's review: the watchdog searched all of /proc on the render thread every 3 s.
+TEST(UsbGuard, TheWatchdogKeepsTheHostItKnows) {
+    EXPECT_FALSE(usbguard::watchSearchDue(true, true, 3000));
+    EXPECT_FALSE(usbguard::watchSearchDue(true, true, usbguard::kHostScanMs - 1));
+    EXPECT_TRUE(usbguard::watchSearchDue(true, true, usbguard::kHostScanMs));
+    // Known only by its name: the process that opens the endpoints may be another one.
+    EXPECT_FALSE(usbguard::watchSearchDue(true, false, 3000));
+    EXPECT_TRUE(usbguard::watchSearchDue(true, false, usbguard::kHostFindMs));
+    // Ended, or none known: at every check, so a host Android restarted is found before the second one.
+    EXPECT_TRUE(usbguard::watchSearchDue(false, true, 0));
+    EXPECT_TRUE(usbguard::watchSearchDue(false, false, 3000));
+    // A mode was applied since the last search.
+    EXPECT_TRUE(usbguard::watchSearchDue(true, true, -1));
+}
+
+TEST(UsbGuard, AFailingSetupIsTriedLessAndLess) {
+    EXPECT_EQ(usbguard::applyRetryMs(0), 5000);
+    EXPECT_EQ(usbguard::applyRetryMs(1), 5000);
+    EXPECT_EQ(usbguard::applyRetryMs(2), 10000);
+    EXPECT_EQ(usbguard::applyRetryMs(4), 40000);
+    EXPECT_EQ(usbguard::applyRetryMs(7), 300000);
+    EXPECT_EQ(usbguard::applyRetryMs(1000000), 300000);
+}
+
 TEST(UsbGuard, TheMtpHostIsLookedForSparingly) {
     usbguard::HostSearch s;
     // None known: the first look at once, with every process's open files.

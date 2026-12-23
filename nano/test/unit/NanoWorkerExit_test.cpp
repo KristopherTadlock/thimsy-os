@@ -98,6 +98,17 @@ TEST(NanoWorkerExit, EveryWorkerIsWaitedFor) {
     EXPECT_TRUE(exit.waitEnded(0));
 }
 
+TEST(NanoWorkerExit, AWorkerPausedBetweenLooksEndsAtOnce) {
+    NanoWorkerExit exit;
+    EXPECT_TRUE(exit.pauseMs(1));   // the pause ran out: the worker looks again
+    std::thread([&exit, running = exit.enter()] {
+        while (exit.pauseMs(60000)) {}
+    }).detach();
+    exit.quit();   // also before the worker first pauses
+    EXPECT_TRUE(exit.waitEnded(10000));
+    EXPECT_FALSE(exit.pauseMs(60000));
+}
+
 TEST(NanoWorkerExit, ABusyWorkerIsLeftAfterTheTimeAndMayOutliveTheMenu) {
     NanoWorkerExit::Token job;   // a job stalled on storage: the token is still held
     {

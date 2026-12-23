@@ -441,6 +441,7 @@
     {"match": "persist.gammaos.setupwizard_run", "class": "R", "note": "Set-up wizard state."},
     {"match": "persist.gammaos.nano.setup_done", "class": "R", "note": "Set-up and one-shot state (plan §1.9)."},
     {"match": "persist.gammaos.nano.setup_prev_perf", "class": "R", "note": "Set-up and one-shot state (plan §1.9)."},
+    {"match": "persist.gammaos.nano.setup_provision", "class": "R", "note": "Set-up and one-shot state (plan §1.9)."},
     {"match": "persist.gammaos.nano.dp_wizard", "class": "R", "note": "Set-up and one-shot state (plan §1.9)."},
     {"match": "persist.gammaos.nano.dualscreen_dismissed", "class": "R", "note": "Set-up and one-shot state (plan §1.9)."},
     {"match": "persist.gammaos.nano.dualscreen_dismissed_%d", "class": "R", "part_of": "persist.gammaos.nano.dualscreen_dismissed", "note": "Continuation of persist.gammaos.nano.dualscreen_dismissed past the 91-byte property limit: the list is persist.gammaos.nano.dualscreen_dismissed, then persist.gammaos.nano.dualscreen_dismissed_1, persist.gammaos.nano.dualscreen_dismissed_2 and so on (nanoPkgListRead/nanoPkgListSet, NanoMenuPS3Menu.cpp:12986-13060). Part of that pref, not a key of its own."},

@@ -1883,7 +1883,8 @@ class UsbDockWiring(util.TestCase):
         the functions to none for it: init.usb.configfs.rc then stops adbd, and adb over Wi-Fi with it."""
         patch = util.thimsy_patch(text=True)
         mtp, rc = (nano_side(patch, rel) for rel in ("NanoMenuMtp.cpp", "gammaos-nano.rc"))
-        self.assertIn("            dockTick();\n            adbUsbTick();\n            usleep(500 * 1000);\n", mtp)
+        self.assertIn("            dockTick();\n            adbUsbTick();\n"
+                      "            if (!mWorkerExit.pauseMs(500)) return;", mtp)
         kept = nano_side(patch, "NanoMenuMtp.cpp") + "\n"
         body = kept[kept.index("void NanoMenu::adbUsbTick() {"):]
         body = body[:body.index("\n}\n")]
