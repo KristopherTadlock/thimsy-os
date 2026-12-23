@@ -889,13 +889,9 @@ TEST(ButtonMapCatalog, RetropadAnchorsExist) {
 
 // Every core the build ships (the build repo's mods/retroarch-cores.txt) has a table.
 TEST(ButtonMapCatalog, EveryShippedCoreHasATable) {
-    std::string path;
-    for (const std::string& d : {std::string(getenv("THIMSY_DIR") ? getenv("THIMSY_DIR") : ""),
-                                 std::string(getenv("HOME") ? getenv("HOME") : "") + "/thimsy"}) {
-        if (!d.empty() && access((d + "/mods/retroarch-cores.txt").c_str(), R_OK) == 0) { path = d + "/mods/retroarch-cores.txt"; break; }
-    }
-    if (path.empty()) GTEST_SKIP() << "the build repo's mods/retroarch-cores.txt is not reachable (THIMSY_DIR)";
-    std::istringstream in(slurp(path));
+    const std::string thimsy = nanotest::buildRepo("mods/retroarch-cores.txt");
+    if (thimsy.empty()) GTEST_SKIP() << "the build repo's mods/retroarch-cores.txt is not reachable (THIMSY_DIR)";
+    std::istringstream in(slurp(thimsy + "/mods/retroarch-cores.txt"));
     std::string line;
     int n = 0;
     while (std::getline(in, line)) {
@@ -916,11 +912,7 @@ TEST(ButtonMapCatalog, EveryShippedCoreHasATable) {
 // mods/buttonmap-arcade (arcade_controls_plan.md §7.1), which 51-buttonmap-arcade.sh installs, and the
 // table says it is that core's (FinalBurn Neo's from phase 2's harness, with its licence beside it).
 TEST(ButtonMapCatalog, EveryPerGameCoreHasAnArcadeTable) {
-    std::string thimsy;
-    for (const std::string& d : {std::string(getenv("THIMSY_DIR") ? getenv("THIMSY_DIR") : ""),
-                                 std::string(getenv("HOME") ? getenv("HOME") : "") + "/thimsy"}) {
-        if (!d.empty() && access((d + "/mods/retroarch-cores.txt").c_str(), R_OK) == 0) { thimsy = d; break; }
-    }
+    const std::string thimsy = nanotest::buildRepo("mods/retroarch-cores.txt");
     if (thimsy.empty()) GTEST_SKIP() << "the build repo is not reachable (THIMSY_DIR)";
     int n = 0;
     for (const auto& kv : catalog().cores) {
@@ -946,11 +938,7 @@ TEST(ButtonMapCatalog, EveryPerGameCoreHasAnArcadeTable) {
 // ("ws", "wsc", "coleco"), with the platform's first player that runs here, or, made before that
 // rule, its first player whatever it is (WonderSwan's SwanEmu app): the console's drawing, no reader.
 TEST(ButtonMapContext, EveryShippedSystemHasAMap) {
-    std::string thimsy;
-    for (const std::string& d : {std::string(getenv("THIMSY_DIR") ? getenv("THIMSY_DIR") : ""),
-                                 std::string(getenv("HOME") ? getenv("HOME") : "") + "/thimsy"}) {
-        if (!d.empty() && access((d + "/mods/nano-systems.txt").c_str(), R_OK) == 0) { thimsy = d; break; }
-    }
+    const std::string thimsy = nanotest::buildRepo("mods/nano-systems.txt");
     if (thimsy.empty()) GTEST_SKIP() << "the build repo's mods/nano-systems.txt is not reachable (THIMSY_DIR)";
     auto jsonFiles = [](const std::string& dir, const std::function<void(const njson::Value&)>& each) {
         DIR* d = opendir(dir.c_str());
@@ -963,9 +951,12 @@ TEST(ButtonMapContext, EveryShippedSystemHasAMap) {
         closedir(d);
     };
     // The shipped catalogue is GammaOS's own folder (the patch edits only some of its files): a host
-    // runner that copies only the files the patch makes has none of it (review53).
-    if (access((nanoDir() + "/ps3xmb/daijishou").c_str(), R_OK) != 0)
-        GTEST_SKIP() << "the shipped ps3xmb/daijishou catalogue is not here";
+    // runner that copies only the files the patch makes has none of it (review53). The runners that lay the
+    // base's folders out (check-unit, ctest) name it in NANO_DAIJISHOU_DIR: there it must be.
+    if (access((nanoDir() + "/ps3xmb/daijishou").c_str(), R_OK) != 0) {
+        ASSERT_TRUE(getenv("NANO_DAIJISHOU_DIR") == nullptr) << "the shipped ps3xmb/daijishou catalogue is missing";
+        GTEST_SKIP() << "the shipped ps3xmb/daijishou catalogue is not here (check-unit and ctest run this test)";
+    }
     std::map<std::string, std::string> players;                                   // uniqueId -> am start arguments
     std::map<std::string, std::vector<std::string>> platformPlayers;              // platform id -> its players, in order
     jsonFiles(nanoDir() + "/ps3xmb/daijishou", [&](const njson::Value& v) {
@@ -1115,7 +1106,9 @@ TEST(ButtonMapBrowser, CoversEveryCaseOfBrowserModeOnButton) {
         src = slurp(top + "/frameworks/native/services/gammapad/BrowserMode.cpp");
         if (!src.empty()) break;
     }
-    if (src.empty()) GTEST_SKIP() << "BrowserMode.cpp not reachable (ANDROID_BUILD_TOP)";
+    if (src.empty())
+        GTEST_SKIP() << "BrowserMode.cpp is in the Android build tree (ANDROID_BUILD_TOP) or, for the quick tests "
+                        "(test_nano_units.py), which fail without it, in the patch";
     const size_t a = src.find("void BrowserMode::onButton(");
     ASSERT_NE(std::string::npos, a);
     const size_t b = src.find("\nvoid BrowserMode::", a + 10);

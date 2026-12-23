@@ -26,6 +26,16 @@ inline std::string fixtureDir() {
 
 inline std::string fixture(const std::string& rel) { return fixtureDir() + "/" + rel; }
 
+// The build repo, whose mods/ some tests hold Nano's catalogues to. THIMSY_DIR names it (every host runner
+// sets it) and is taken as it is: a file missing from it then fails the test, not skips it. Without it,
+// ~/thimsy when that has FILE; else "".
+inline std::string buildRepo(const std::string& file) {
+    if (const char* env = getenv("THIMSY_DIR"); env && *env) return env;
+    const char* home = getenv("HOME");
+    const std::string repo = std::string(home ? home : "") + "/thimsy";
+    return access((repo + "/" + file).c_str(), R_OK) == 0 ? repo : std::string();
+}
+
 // A fresh, empty directory under $TMPDIR (or /tmp), removed by the caller if it cares. Without one the
 // program ends: an empty path would put the test's files at the root of the host.
 inline std::string makeTempDir(const char* tag) {

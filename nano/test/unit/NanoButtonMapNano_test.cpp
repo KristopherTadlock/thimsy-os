@@ -123,7 +123,13 @@ TEST(ButtonMapPads, TableIsTheBuiltInPad) {
         EXPECT_EQ(fixture.buttons[i].evdev, s.buttons[i].evdev);
         EXPECT_EQ(fixture.buttons[i].android, s.buttons[i].android);
     }
-    EXPECT_EQ(fixture.axes.size(), s.axes.size());
+    ASSERT_EQ(fixture.axes.size(), s.axes.size());
+    for (size_t i = 0; i < s.axes.size(); i++) {
+        EXPECT_EQ(fixture.axes[i].neg, s.axes[i].neg);
+        EXPECT_EQ(fixture.axes[i].pos, s.axes[i].pos);
+        EXPECT_EQ(fixture.axes[i].evdev, s.axes[i].evdev);
+        EXPECT_EQ(fixture.axes[i].android, s.axes[i].android);
+    }
     EXPECT_TRUE(padSpecsFromJson("[]").empty());
     EXPECT_TRUE(padSpecsFromJson("{\"pads\": [{\"id\": \"x\"}]}").empty());   // no buttons
     EXPECT_TRUE(padSpecsFromJson("not json").empty());
