@@ -402,6 +402,48 @@ void main() {
       expect(s.space, isNull);
     });
 
+    test('a choice changed during the space check starts no build', () async {
+      final engine = ControlledEngine();
+      final s = await toBuild(engine);
+      for (final change in <void Function()>[
+        () => s.setWorkspace('/other'),
+        () => s.setImportFiles(['/dl/new.tar']),
+        () => s.setDeleteDownloads(true),
+      ]) {
+        final gate = engine.spaceGate = Completer<void>();
+        final starting = s.startBuild();
+        await settle();
+        change();
+        gate.complete();
+        await starting;
+        await settle();
+        expect(engine.calls.where((c) => c.startsWith('build')), isEmpty);
+        expect(s.busy, isFalse);
+      }
+      // Pressed again, it builds what is shown now.
+      await s.startBuild();
+      await until(() => s.buildRun.ok);
+      expect(engine.lastImports, ['/dl/new.tar']);
+      expect(engine.calls, contains(startsWith('build')));
+    });
+
+    test('another package chosen after a build needs a new build', () async {
+      final engine = ControlledEngine();
+      final s = await toBuild(engine);
+      await s.startBuild();
+      await until(() => s.job != null);
+      await toReviewState(s);
+      s.goTo(WizardStep.build);
+      s.setImportFiles(['/dl/other.tar']);
+      expect(s.job, isNull);
+      expect(s.canProceed(WizardStep.build), isFalse);
+      expect(s.canGoTo(WizardStep.review), isFalse);
+      // Back to what was built: that build counts again.
+      s.useDownload();
+      expect(s.job, isNotNull);
+      expect(s.canProceed(WizardStep.build), isTrue);
+    });
+
     testWidgets('the rail and Back are disabled while building', (
       tester,
     ) async {
@@ -1036,6 +1078,25 @@ void main() {
     expect(s.driverStatus, 'missing');
   });
 
+  test('coming back to Connect leaves a driver install alone', () async {
+    final engine = ControlledEngine(host: 'windows');
+    final s = AppState(engine, onAndroid: false, workspace: '/ws');
+    await s.loadCatalog();
+    await s.selectDevice(cube);
+    engine.driverGate = Completer<void>();
+    final installing = s.checkDriver(install: true);
+    s.startDetect();
+    expect(s.driverBusy, isTrue);
+    engine.driverGate!.complete();
+    await installing;
+    await settle();
+    expect(s.driverStatus, 'ok');
+    expect(engine.calls.where((c) => c.startsWith('drivers')), [
+      'drivers $cube install',
+    ]);
+    await s.stopDetect();
+  });
+
   test('plans resolved for an earlier device are dropped', () async {
     final engine = ControlledEngine();
     final s = AppState(engine, onAndroid: false, workspace: '/ws');
@@ -1171,6 +1232,25 @@ void main() {
       s.install();
       expect(s.imagePreparing, isTrue);
       expect(flashCalls(engine), ['flash full dry']);
+    });
+
+    test('does not start beside an install', () async {
+      final engine = ControlledEngine()
+        ..holdBuild = true
+        ..holdPrepare = true
+        ..holdFlash = true;
+      final s = await toBuild(engine);
+      await s.startBuild();
+      // The build's result is in, but its engine hasn't exited yet.
+      engine.builds.single.add(buildOk(cube));
+      await until(() => s.job != null);
+      await toReviewState(s);
+      s.install();
+      await until(() => engine.flashes.isNotEmpty);
+      expect(flashCalls(engine), ['flash full']);
+      await engine.builds.single.finish();
+      await settle();
+      expect(engine.prepares, isEmpty);
     });
 
     test('a new build or another device stops it', () async {

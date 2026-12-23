@@ -317,16 +317,22 @@ class AppState extends ChangeNotifier {
   final RunState buildRun = RunState();
   EngineRun? _buildHandle;
 
-  /// The device and profile the current [buildRun] was started for.
+  /// The device and profile the current [buildRun] was started for, and
+  /// the package files it was given.
   String? _builtDevice, _builtProfile;
+  List<String> _builtImports = const [];
 
   /// Bumped whenever the device or profile changes, so work started for
   /// the old selection (a space check before a build) doesn't carry on.
   int _selection = 0;
 
-  /// The build finished and is for the device and profile chosen now.
+  /// The build finished and is for the device, profile and package chosen
+  /// now.
   bool get buildCurrent =>
-      buildRun.ok && _builtDevice == deviceId && _builtProfile == profileId;
+      buildRun.ok &&
+      _builtDevice == deviceId &&
+      _builtProfile == profileId &&
+      listEquals(_builtImports, imports);
   String? get job => buildCurrent ? buildRun.result?.str('job') : null;
   String? get image => buildCurrent ? buildRun.result?.str('image') : null;
 
@@ -831,12 +837,14 @@ class AppState extends ChangeNotifier {
   void useDownload() {
     if (imageSource == ImageSource.download) return;
     imageSource = ImageSource.download;
-    notifyListeners();
-    _recheckSpaceSoon();
+    _importsChanged();
   }
 
-  /// The picked files changed what the build downloads: check again.
-  void _recheckSpaceSoon() {
+  /// The picked files changed what the build downloads: check again. A
+  /// finished build from another package is not the one to install.
+  void _importsChanged() {
+    if (buildRun.ok && !buildCurrent) _invalidateFlash(WizardStep.build);
+    notifyListeners();
     if (workspace.trim().isEmpty || deviceId == null || profileId == null) {
       return;
     }
@@ -850,8 +858,7 @@ class AppState extends ChangeNotifier {
     if (files.isEmpty) return;
     importFiles = List.unmodifiable([...files]..sort());
     imageSource = ImageSource.files;
-    notifyListeners();
-    _recheckSpaceSoon();
+    _importsChanged();
   }
 
   /// Checks free space first; never starts the build without room.
@@ -859,11 +866,19 @@ class AppState extends ChangeNotifier {
     if (busy || _shutDown || deviceId == null || profileId == null) return;
     if (workspace.trim().isEmpty || !imageSourceReady) return;
     final d = deviceId!, p = profileId!, sel = _selection;
+    final w = workspace.trim(), files = imports, delete = deleteDownloads;
     _spaceDebounce?.cancel();
     final info = await checkSpace();
     // The device or profile changed (or a build started) while checking.
     if (sel != _selection || deviceId != d || profileId != p || busy) return;
     if (_shutDown) return;
+    // The folder or the package changed: the answer is for the old choice,
+    // and what is shown now was not asked to be built.
+    if (workspace.trim() != w ||
+        !listEquals(imports, files) ||
+        deleteDownloads != delete) {
+      return;
+    }
     if (info == null) return;
     if (!info.ok) {
       spaceProblem = SpaceProblem(
@@ -884,13 +899,14 @@ class AppState extends ChangeNotifier {
     buildRun.running = true;
     _builtDevice = d;
     _builtProfile = p;
+    _builtImports = files;
     notifyListeners();
     final run = engine.build(
       device: d,
       profile: p,
-      workspace: workspace.trim(),
-      imports: imports,
-      deleteDownloads: deleteDownloads,
+      workspace: w,
+      imports: files,
+      deleteDownloads: delete,
     );
     _buildHandle = run;
     _follow(
@@ -905,10 +921,11 @@ class AppState extends ChangeNotifier {
   }
 
   /// Starts [prepareRun] for the current build, unless this computer only
-  /// builds (export only, or it can't install this device).
+  /// builds (export only, or it can't install this device), or something
+  /// else already uses the workspace (an install does its own preparing).
   void _startPrepare() {
     final j = job;
-    if (j == null || _shutDown || exportOnly || onAndroid) return;
+    if (j == null || busy || _shutDown || exportOnly || onAndroid) return;
     if (!(device?.worksOn(host) ?? false)) return;
     if (prepareRun.running && _preparedJob == j) return;
     prepareRun.reset();
@@ -1005,7 +1022,8 @@ class AppState extends ChangeNotifier {
         const ErrorEvent(code: 'detect_stopped', message: '', local: true),
       ),
     );
-    if (checksDriver && deviceId != null) checkDriver();
+    // An install still waiting for its password keeps its own answer.
+    if (checksDriver && deviceId != null && !driverBusy) checkDriver();
   }
 
   /// "Try again" after the watch ended by itself.

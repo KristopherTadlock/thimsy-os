@@ -62,6 +62,7 @@ import re
 import subprocess
 import sys
 import tarfile
+import urllib.parse
 import urllib.request
 from collections import OrderedDict
 from pathlib import Path
@@ -112,13 +113,30 @@ def jdump(obj: Any) -> str:
     return json.dumps(obj, indent=2, ensure_ascii=False) + "\n"
 
 
+def _object(pairs: List[Tuple[str, Any]]) -> "OrderedDict[str, Any]":
+    """A JSON object; a key written twice is an error (json keeps the last one, silently)."""
+    out: "OrderedDict[str, Any]" = OrderedDict()
+    for k, v in pairs:
+        if k in out:
+            raise ValueError("the key %r is there twice in one object" % k)
+        out[k] = v
+    return out
+
+
 def read_json(path: Path) -> Any:
     try:
-        return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=OrderedDict)
+        return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_object)
     except FileNotFoundError:
         raise CatalogError("missing %s" % path)
     except ValueError as e:
         raise CatalogError("%s is not JSON: %s" % (path, e))
+
+
+def put_file(path: Path, data: bytes) -> None:
+    """Write a file whole: a run that is stopped leaves the old one, never half of the new."""
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_bytes(data)
+    os.replace(str(tmp), str(path))
 
 
 def merge(base: Any, over: Any) -> Any:
@@ -214,7 +232,9 @@ def _reading_firmware(fam: str, fam_cfg: dict, families: dict, rocknix_commit: s
 
 def _apply_override_firmware(entries: list, ch: dict, packs: list, pack_names: Dict[str, str]) -> list:
     """An override's firmware changes (DEVICE-CATALOG.md 4.6): remove, replace, add, and
-    scope (files moved into a pack: the device's pack of that id, or a new one, off)."""
+    scope (files moved into a pack: the device's pack of that id, or a new one, off). A
+    remove, replace or scope that names no file of the device's list is an error: a mistyped
+    or outdated one would leave the file as it was."""
     if not ch:
         return entries
     out = []
@@ -222,6 +242,10 @@ def _apply_override_firmware(entries: list, ch: dict, packs: list, pack_names: D
     scope = ch.get("scope", {})
     replace = {e["path"]: e for e in ch.get("replace", [])}
     by_pack: "OrderedDict[str, list]" = OrderedDict()
+    for what, names in (("remove", removed), ("replace", replace), ("scope", scope)):
+        for n in names:
+            if not any(e["path"] == n or (what != "replace" and fwmod.seg_match(e["path"], n)) for e in entries):
+                raise CatalogError("an override's %s names %s, which is not in the device's list" % (what, n))
     for e in entries:
         if any(fwmod.seg_match(e["path"], r) or e["path"] == r for r in removed):
             continue
@@ -984,6 +1008,39 @@ def path_problems(path: str) -> List[str]:
     return out
 
 
+def card_file_problems(fw: List[dict], packs: List[dict]) -> List[str]:
+    """What keeps a device's files, or its files with one of its packs, off a FAT: a path it
+    cannot hold, two files at one path (or paths that differ only by case), a file where
+    another needs a folder, and a link whose target is not on the card with it: a pack that
+    is off brings nothing for the device's own links."""
+    out: List[str] = []
+    base: Dict[str, dict] = {}      # the path in lower case -> its entry, the device's list
+    for pack in [None] + list(packs):
+        who = "" if pack is None else "pack %s: " % pack["id"]
+        items = [e for e in (fw if pack is None else pack["firmware"]) if not e.get("unexpanded")]
+        have = dict(base)
+        for e in items:
+            path = e["path"]
+            out += ["%sfirmware path %r %s" % (who, path, p) for p in path_problems(path)]
+            prev = have.get(path.lower())
+            if prev is not None and prev["path"] != path:
+                out.append("%s%r and %r differ only by case (the FAT is case insensitive)"
+                           % (who, prev["path"], path))
+            elif prev is not None:
+                out.append("%s%s is there twice" % (who, path))
+            have[path.lower()] = e
+        folders = {"/".join(k.split("/")[:n]): e["path"] for k, e in have.items() for n in range(1, k.count("/") + 1)}
+        paths = {e["path"] for e in have.values()}
+        for e in items:
+            if e["path"].lower() in folders:
+                out.append("%s%s is a file and also the folder of %s" % (who, e["path"], folders[e["path"].lower()]))
+            if e.get("link_to") and e["link_to"] not in paths:
+                out.append("%s%s links to %s, which is not on the card" % (who, e["path"], e["link_to"]))
+        if pack is None:
+            base = have
+    return out
+
+
 def check(linux: Path, *, release: bool = False, sizes: Optional[Dict[str, Dict[str, int]]] = None,
           doc: Optional[dict] = None) -> Tuple[List[str], List[str]]:
     """(problems, warnings) for catalog/catalog.json (or doc)."""
@@ -1024,6 +1081,11 @@ def check(linux: Path, *, release: bool = False, sizes: Optional[Dict[str, Dict[
             problems.append("%s: installable does not match its blockers" % did)
         if d["installable"] and not fam["board_check_enforced"]:
             problems.append("%s: installable, but the family's board check is not enforced" % did)
+        if d["installable"] and (d["status"] != "imported" or d["level"] in ("none", "imported")):
+            problems.append("%s: installable, but its status is %s and its level %s: no build of it was reported"
+                            % (did, d["status"], d["level"]))
+        if d["installable"] and d["card"]["layout"] is None:
+            problems.append("%s: installable with no card layout" % did)
         if d["variant_of"]:
             variants.setdefault((d["family"], d["variant_of"]), []).append(json.dumps(d["variant"], sort_keys=True))
         fw = d["firmware"]
@@ -1033,23 +1095,10 @@ def check(linux: Path, *, release: bool = False, sizes: Optional[Dict[str, Dict[
             if d["installable"]:
                 problems.append("%s: installable with no firmware list" % did)
             continue
-        lower: Dict[str, str] = {}
-        for e in fw:
-            if e.get("unexpanded"):
-                if d["installable"]:
-                    problems.append("%s: installable with the unexpanded pattern %s" % (did, e["path"]))
-                continue
-            for p in path_problems(e["path"]):
-                problems.append("%s: firmware path %r %s" % (did, e["path"], p))
-            key = e["path"].lower()
-            if key in lower and lower[key] != e["path"]:
-                problems.append("%s: %r and %r differ only by case (the FAT is case insensitive)"
-                                % (did, lower[key], e["path"]))
-            lower[key] = e["path"]
-        paths = {e["path"] for e in fw} | {e["path"] for p in d["packs"] for e in p["firmware"]}
-        for e in list(fw) + [e for p in d["packs"] for e in p["firmware"]]:
-            if e.get("link_to") and e["link_to"] not in paths:
-                problems.append("%s: %s links to %s, which is not on the card" % (did, e["path"], e["link_to"]))
+        if d["installable"]:
+            problems += ["%s: installable with the unexpanded pattern %s" % (did, e["path"])
+                         for e in list(fw) + [e for p in d["packs"] for e in p["firmware"]] if e.get("unexpanded")]
+        problems += ["%s: %s" % (did, p) for p in card_file_problems(fw, d["packs"])]
         if d["installable"] or (release and d["status"] == "imported"):
             if fam["info_mib"]:
                 # the device's list with its packs that are on by default (OA-62); a size not
@@ -1159,7 +1208,7 @@ class UrlFetcher:
             raise FetchError("%s: %s" % (url, e))
         if self.cache is not None:
             self.cache.mkdir(parents=True, exist_ok=True)
-            (self.cache / key).write_bytes(data)
+            put_file(self.cache / key, data)
         return data
 
 
@@ -1172,24 +1221,26 @@ def source_key(src: dict) -> str:
 def urls_for(src: dict, rocknix_commit: str) -> List[str]:
     """The URLs a source's bytes come from (DEVICE-CATALOG.md 4.5); [] for thimsy-release."""
     kind = src["kind"]
+    # a space, '#', '?' or '%' of a file's name is not the URL's
+    at = urllib.parse.quote(src["path"], safe="/,+=@~:")
     if kind == "linux-firmware":
-        tag, path = src["tag"], src["path"]
+        tag = src["tag"]
         if not tag:
-            raise CatalogError("linux-firmware %s has no tag" % path)
+            raise CatalogError("linux-firmware %s has no tag" % src["path"])
         return ["https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/%s?h=%s"
-                % (path, tag),
-                "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/%s/%s" % (tag, path)]
+                % (at, tag),
+                "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/%s/%s" % (tag, at)]
     if kind == "rocknix":
-        return ["https://raw.githubusercontent.com/ROCKNIX/distribution/%s/%s" % (rocknix_commit, src["path"])]
+        return ["https://raw.githubusercontent.com/ROCKNIX/distribution/%s/%s" % (rocknix_commit, at)]
     if kind == "rocknix-extra-firmware":
-        return ["https://raw.githubusercontent.com/ROCKNIX/extra-firmware/%s/%s" % (src["commit"], src["path"])]
+        return ["https://raw.githubusercontent.com/ROCKNIX/extra-firmware/%s/%s" % (src["commit"], at)]
     if kind == "upstream":
         repo, commit = src.get("repo"), src.get("commit")
         m = re.match(r"^https://github\.com/([^/]+/[^/]+?)(?:\.git)?/?$", repo or "")
         if not m or not commit:
             raise CatalogError("upstream %s %s: no raw URL known (repo %r, commit %r)"
                                % (src.get("package"), src["path"], repo, commit))
-        return ["https://raw.githubusercontent.com/%s/%s/%s" % (m.group(1), commit, src["path"])]
+        return ["https://raw.githubusercontent.com/%s/%s/%s" % (m.group(1), commit, at)]
     if kind == "thimsy-release":
         return []
     raise CatalogError("source kind %s not known" % kind)
@@ -1365,6 +1416,16 @@ def lock(linux: Path, release: str, images: Path, out: Path, fetcher, *, compres
     devices = [d for d in cat["devices"] if d["installable"]]
     if not devices:
         raise CatalogError("no installable device: nothing to lock")
+    mv = 1
+    if previous is not None:
+        # The devices check their firmware once per release and manifest_version: a number that
+        # went back to 1 because of a mistyped path would skip that check. Read before the
+        # downloads: --previous may also be the file this run writes.
+        if not previous.is_file():
+            raise CatalogError("--previous: no lock at %s" % previous)
+        prev = read_json(previous)
+        if prev.get("release") == release:
+            mv = int(prev.get("manifest_version", 0)) + 1
     report: List[str] = []
     out.mkdir(parents=True, exist_ok=True)
     rcommit = cat["rocknix"]["commit"]
@@ -1452,6 +1513,9 @@ def lock(linux: Path, release: str, images: Path, out: Path, fetcher, *, compres
         for p in layout["partitions"]:
             name = PART_OF_IMAGE.get(p["image"] or "")
             if name is None:
+                if p["name"] != "info":
+                    raise CatalogError("%s: the partition %s holds %s, which is no part the card has"
+                                       % (d["id"], p["name"], p["image"] or "nothing"))
                 continue
             src = cards / p["image"]
             if not src.is_file():
@@ -1464,8 +1528,8 @@ def lock(linux: Path, release: str, images: Path, out: Path, fetcher, *, compres
                 bm = bmap(raw)
                 fname = "thimsy-linux-%s-%s-%s.zst" % (release, name, h[:12])
                 bname = fname[:-4] + ".bmap"
-                (out / fname).write_bytes(z)
-                (out / bname).write_bytes(bm)
+                put_file(out / fname, z)
+                put_file(out / bname, bm)
                 rec = OrderedDict([("name", name), ("file", fname), ("bytes", len(z)), ("sha256", sha256(z)),
                                    ("image_bytes", len(raw)), ("image_sha256", h),
                                    ("bmap", OrderedDict([("file", bname), ("bytes", len(bm)),
@@ -1491,28 +1555,21 @@ def lock(linux: Path, release: str, images: Path, out: Path, fetcher, *, compres
         # members named by their sha256: the installer finds a file's member by its hash
         tar = fixes_tar({sha256(data): data for data in fixes.values()}, epoch)
         tname = "thimsy-linux-%s-firmware-fixes.tar" % release
-        (out / tname).write_bytes(tar)
+        put_file(out / tname, tar)
         tar_rec = OrderedDict([("file", tname), ("bytes", len(tar)), ("sha256", sha256(tar)),
                                ("members", OrderedDict((p, sha256(fixes[p])) for p in sorted(fixes)))])
-    mv = 1
-    if previous is not None:
-        # The devices check their firmware once per release and manifest_version: a number that
-        # went back to 1 because of a mistyped path would skip that check.
-        if not previous.is_file():
-            raise CatalogError("--previous: no lock at %s" % previous)
-        prev = read_json(previous)
-        if prev.get("release") == release:
-            mv = int(prev.get("manifest_version", 0)) + 1
     sources = OrderedDict([("rocknix_tag", cat["rocknix"]["tag"]), ("rocknix_commit", rcommit)])
     if lf_tags:
         sources["linux_firmware_tag"] = ", ".join(sorted(lf_tags))
     doc = OrderedDict([("format", 1), ("kind", "thimsy-linux-lock"), ("release", release),
                        ("manifest_version", mv), ("source_date_epoch", epoch),
                        ("catalog_sha256", sha256((linux / CATALOG).read_bytes())),
+                       ("inputs", export_inputs(linux, [fams[f]["layout"] for f in
+                                                        sorted({d["family"] for d in devices})])),
                        ("rocknix", cat["rocknix"]), ("sources", sources), ("files", files), ("parts", parts),
                        ("fixes_tar", tar_rec), ("devices", dev_out), ("report", report)])
     lp = out / ("thimsy-linux-%s-lock.json" % release)
-    lp.write_text(jdump(doc), encoding="utf-8", newline="\n")
+    put_file(lp, jdump(doc).encode("utf-8"))
     return lp, report
 
 
@@ -1524,18 +1581,31 @@ CARDS_LEVELS = {"none": "none", "imported": "none", "built": "built", "boots": "
                 "certified": "certified"}
 
 
+def export_inputs(linux: Path, layouts: List[str]) -> "OrderedDict[str, str]":
+    """The files beside the catalog that the cards file is made from, by sha256: the layouts
+    and the info volume's README."""
+    return OrderedDict((rel, sha256((linux / rel).read_bytes()))
+                       for rel in list(layouts) + [README_TEMPLATE] if (linux / rel).is_file())
+
+
 def layout_doc(lay: dict, readme: str) -> "OrderedDict":
     """A family's layout as the installer reads it (engine-protocol.md, the cards file):
     the raw regions outside the table, the table's entries in order (info has no part: the
     installer makes it), the games start and the info volume's label and README."""
     regions = []
     entries = []
+    by_offset = sorted(lay["partitions"], key=lambda p: p["offset"])
+    for a, b in zip(by_offset, by_offset[1:]):
+        if a["offset"] + a["size"] > b["offset"]:
+            raise CatalogError("layout %s: %s overlaps %s" % (lay["name"], a["name"], b["name"]))
     for p in lay["partitions"]:
         part = PART_OF_IMAGE.get(p["image"] or "")
         if p["in_table"]:
             e = OrderedDict([("name", p["name"]), ("type_guid", p["type"]), ("offset", p["offset"]),
                              ("bytes", p["size"])])
-            if part is not None and p["name"] != "info":
+            if p["name"] != "info":
+                if part is None:
+                    raise CatalogError("layout %s: the entry %s has no part" % (lay["name"], p["name"]))
                 e["part"] = part
             entries.append(e)
         elif part is None:
@@ -1545,7 +1615,7 @@ def layout_doc(lay: dict, readme: str) -> "OrderedDict":
                                         ("part", part)]))
     if not entries or not any(e["name"] == "info" for e in entries):
         raise CatalogError("layout %s has no info entry" % lay["name"])
-    end = entries[-1]["offset"] + entries[-1]["bytes"]
+    end = by_offset[-1]["offset"] + by_offset[-1]["size"]
     return OrderedDict([("image_bytes", lay["size"]), ("games_start", end + gpt_check.GAMES_GAP_MIB * MIB),
                         ("regions", regions), ("entries", entries),
                         ("info", OrderedDict([("label", card_image.INFO_LABEL), ("readme", readme)]))])
@@ -1612,6 +1682,9 @@ def export(linux: Path, lock_path: Path, assets_url: str, out: Path, min_install
     readme_path = linux / README_TEMPLATE
     if not readme_path.is_file():
         raise CatalogError("missing %s" % readme_path)
+    for rel, want in (lk.get("inputs") or {}).items():
+        if not (linux / rel).is_file() or sha256((linux / rel).read_bytes()) != want:
+            raise CatalogError("%s changed since the lock: lock again" % rel)
     readme = readme_path.read_text(encoding="utf-8")
     release = lk["release"]
     fams = {f["family"]: f for f in cat["families"]}
@@ -1712,7 +1785,7 @@ def export(linux: Path, lock_path: Path, assets_url: str, out: Path, min_install
     out.mkdir(parents=True, exist_ok=True)
     paths = [out / ("thimsy-linux-%s-cards.json" % release), out / "thimsy-linux-cards.json"]
     for p in paths:
-        p.write_bytes(data)
+        put_file(p, data)
     return paths
 
 
@@ -1727,7 +1800,7 @@ def write_files(linux: Path, files: Dict[str, bytes], check_only: bool) -> List[
         changed.append(rel)
         if not check_only:
             p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_bytes(data)
+            put_file(p, data)
     return changed
 
 
