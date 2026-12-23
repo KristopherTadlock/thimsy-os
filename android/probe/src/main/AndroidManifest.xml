@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- RetroArch's network commands, sent to this device's own address (127.0.0.1) only. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Keeps the command check running while RetroArch is in front. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!-- Check C2 only looks at whether this can be granted. The app draws no such window. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+
+    <!-- The emulators the app may see and start: Emulators.kt and RetroArch.kt. ManifestTest keeps them equal. -->
+    <queries>
+        <package android:name="com.retroarch.aarch64" />
+        <package android:name="com.retroarch" />
+        <package android:name="com.retroarch.ra32" />
+        <package android:name="org.dolphinemu.dolphinemu" />
+        <package android:name="org.azahar_emu.azahar" />
+        <package android:name="org.ppsspp.ppsspp" />
+        <package android:name="com.flycast.emulator" />
+        <package android:name="com.armsx2" />
+        <package android:name="me.magnum.melondualds" />
+        <package android:name="org.mupen64plusae.v3.fzurita" />
+        <package android:name="com.rfandango.haku_x" />
+        <package android:name="com.seedlessds.app" />
+        <package android:name="com.joeysretro.joey64" />
+        <package android:name="org.devmiyax.yabasanshioro2" />
+    </queries>
+
+    <application
+        android:allowBackup="false"
+        android:icon="@drawable/ic_probe"
+        android:label="@string/app_name"
+        android:theme="@style/ProbeTheme">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".CheckActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation"
+            android:exported="false"
+            android:parentActivityName=".MainActivity" />
+
+        <service
+            android:name=".CommandService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Sends test commands to RetroArch for up to a minute while it is in front" />
+        </service>
+
+        <service
+            android:name=".ProbeService"
+            android:exported="false"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/probe_service" />
+        </service>
+    </application>
+</manifest>

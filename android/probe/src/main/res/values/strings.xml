@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Thimsy Device Checks</string>
+    <string name="service_description">Used only by the checks you start. It records which controller buttons Android reports for ten seconds, and shows a test window over a game for up to twenty seconds. It cannot read what is on the screen and ignores keys that type text.</string>
+    <string name="service_summary">Button and window checks</string>
+    <string name="check_row">%1$s  %2$s: %3$s</string>
+    <string name="channel_name">RetroArch command check</string>
+    <string name="channel_text">Sending test commands to RetroArch</string>
+</resources>
