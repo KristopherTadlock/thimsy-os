@@ -173,6 +173,7 @@ void Router::syncSource(int source, const std::set<uint16_t>& keys, const std::m
                         int64_t nowNs) {
     if (!merger_) return;
     now_ = nowNs;
+    dockWake_.padGone(dockPadBuiltIn(source));  // what is held is told below: its release must come through
     std::vector<OutEvent> out;
     merger_->syncSource(source, keys, abs, &out);
     if (!out.empty()) emitPad(out);
@@ -252,6 +253,7 @@ void Router::syncExternal(int id, const std::set<uint16_t>& keys, const std::map
     if (it == pads_.end()) return;
     PadRec& p = it->second;
     now_ = nowNs;
+    dockWake_.padGone(id);  // as syncSource
     std::vector<OutEvent> out;
     if (p.merged) {
         if (merger_ && merger_->hasMerged()) {
