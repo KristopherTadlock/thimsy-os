@@ -66,8 +66,8 @@ struct Config {
     int slot = 0;
     std::string name;
     Kind kind = Kind::Unknown;
-    std::string host;
-    int port = 0;              // 0: the protocol's default
+    std::string host;          // without a port or an IPv6 address's brackets, where readConfig could tell
+    int port = 0;              // 0: the protocol's default. NFS uses none: the server's portmapper says
     std::string path;          // SMB: the share name (and folders below it); NFS: the export
     std::string user;          // "" signs in as guest
     std::string password;      // decoded

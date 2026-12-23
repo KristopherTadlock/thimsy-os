@@ -5,7 +5,7 @@
 // calls for SMB and NFS, thimsy-sharefs's command line and FUSE mount for WebDAV and FTP (WEBDAV,
 // CU-WEBDAV), the errno classes Nano's error names come from, the mount table and network reads, the
 // child's exit codes, the planner with a fake clock (settle, retry and back-off, the network's loss
-// and return, sleep and wake, a config changed during an attempt, a mount kept from a session
+// and return, sleep and wake, a config changed during an attempt, mounts left by a session
 // before, a WebDAV client that ended), and the Shares module through ModuleHost with a fake ShareIo
 // and a temporary config store (the error keys it publishes, an attempt that never answers, the
 // sleep steps, a WebDAV share and its client's loss). Of the device's own ShareIo (io/ShareIo.h): the
@@ -225,6 +225,47 @@ TEST(ShareKeys, ReadsASlot) {
     EXPECT_EQ(b.port, 0);
     EXPECT_FALSE(b.passwordOk);
     EXPECT_NE(configProblem(b), "");
+}
+
+// The address row takes what people type; the lookup and the kernel take only the bare address, and
+// answered anything else with "not reachable" for ever.
+TEST(ShareKeys, AnAddressWithItsPortOrBrackets) {
+    struct Case {
+        const char* type;
+        const char* host;
+        const char* port;
+        const char* wantHost;
+        int wantPort;
+        bool ok;
+    };
+    const std::vector<Case> cases = {
+        {"smb", "nas:4455", "0", "nas", 4455, true},
+        {"smb", "nas:4455", "1445", "nas", 1445, true},   // the Port row was filled in: it counts
+        {"webdav", "nas.local:5006", "", "nas.local", 5006, true},
+        {"ftp", "[fd00::5]:2121", "0", "fd00::5", 2121, true},
+        {"smb", "[fd00::5]", "0", "fd00::5", 0, true},
+        {"nfs", "[fd00::5]", "0", "fd00::5", 0, true},
+        {"nfs", "fd00::5", "0", "fd00::5", 0, true},
+        {"nfs", "nas:2049", "0", "nas:2049", 0, false},   // NFS has no port to give
+        {"nfs", "[fd00::5]:2049", "0", "[fd00::5]:2049", 0, false},
+        {"smb", "nas:music", "0", "nas:music", 0, false},
+        {"smb", "nas:70000", "0", "nas:70000", 0, false},
+        {"smb", "nas:0", "0", "nas:0", 0, false},
+        {"smb", "nas:", "0", "nas:", 0, false},
+        {"smb", ":445", "0", "", 445, false},
+        {"nfs", "fe80::1%wlan0", "0", "fe80::1%wlan0", 0, false},   // the zone would be lost
+    };
+    for (const Case& t : cases) {
+        const Config c = readConfig(getterOf({{"persist.gammaos.share.1.name", "NAS"},
+                                              {"persist.gammaos.share.1.type", t.type},
+                                              {"persist.gammaos.share.1.host", t.host},
+                                              {"persist.gammaos.share.1.port", t.port},
+                                              {"persist.gammaos.share.1.path", "media"}}),
+                                    1);
+        EXPECT_EQ(c.host, t.wantHost) << t.type << " " << t.host;
+        EXPECT_EQ(c.port, t.wantPort) << t.type << " " << t.host;
+        EXPECT_EQ(configProblem(c, true).empty(), t.ok) << t.type << " " << t.host;
+    }
 }
 
 TEST(ShareKeys, NamesAndProblems) {

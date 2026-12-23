@@ -1314,7 +1314,7 @@ follows the documented key layout and shares no code with Nano or thimsy-sharefs
 |---|---|---|
 | `persist.gammaos.share.<n>.name` | Nano | The share's name and its folder, `/mnt/shares/<name>`. Empty: the slot is free. |
 | `persist.gammaos.share.<n>.type` | Nano | `smb` or `nfs` (the kernel's clients); `webdav` or `ftp` (thimsy-sharefs; an image without it, or without `/dev/fuse`, reports `failed` and does not retry). |
-| `persist.gammaos.share.<n>.host`, `.port`, `.path` | Nano | The server (name or address), the port (`0`: 445 for SMB, NFS asks rpcbind, 80 or 443 for WebDAV, 21 for FTP), the SMB share name (folders below it allowed), the NFS export, or the WebDAV or FTP folder (empty: the server's own; FTP's is relative to the folder it signs the user in to). |
+| `persist.gammaos.share.<n>.host`, `.port`, `.path` | Nano | The server (name or address; `nas:4455` and `[fd00::5]:4455` hold the port too, used when `.port` is `0`; not for NFS), the port (`0`: 445 for SMB, 80 or 443 for WebDAV, 21 for FTP; NFS asks the server's rpcbind and has no Port row), the SMB share name (folders below it allowed), the NFS export, or the WebDAV or FTP folder (empty: the server's own; FTP's is relative to the folder it signs the user in to). |
 | `persist.gammaos.share.<n>.user`, `.domain` | Nano | The sign-in; an empty user signs in to SMB as `guest` with no password, to FTP anonymously, to WebDAV with none. The workgroup is SMB's. |
 | `persist.gammaos.share.<n>.pass` | Nano | The password's bytes as lowercase hex (Linux's form, `nano/platform/linux/ShareSecrets.cpp`); a secret key (`isSecretKey`), in the mode-0600 persist file. |
 | `persist.gammaos.share.<n>.ro` | Nano | `1`: mounted read-only. |
