@@ -52655,10 +52655,10 @@ index 00000000000..70139c07979
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoLaunch.cpp b/frameworks/base/cmds/gammaos-nano/NanoLaunch.cpp
 new file mode 100644
-index 00000000000..0ef69932ca7
+index 00000000000..cf452f480f4
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoLaunch.cpp
-@@ -0,0 +1,629 @@
+@@ -0,0 +1,630 @@
 +/*
 + * Copyright (C) 2026 GammaOS
 + *
@@ -52765,8 +52765,7 @@ index 00000000000..0ef69932ca7
 +    return path;
 +}
 +
-+void safTree(const std::string& fullRomPath, const std::string& fallbackRomDir,
-+             std::string& treeRoot, std::string& encodedFilename) {
++void safTree(const std::string& fullRomPath, std::string& treeRoot, std::string& encodedFilename) {
 +    std::string filename = fullRomPath;
 +    { size_t ls = filename.rfind('/');
 +      if (ls != std::string::npos) filename = filename.substr(ls + 1); }
@@ -52787,8 +52786,6 @@ index 00000000000..0ef69932ca7
 +        work = fullRomPath.substr(strlen(n.volumesRaw)); external = true;
 +    } else if (startsWith(fullRomPath, n.volumes)) {
 +        work = fullRomPath.substr(strlen(n.volumes)); external = true;
-+    } else if (!fallbackRomDir.empty()) {
-+        relDirPath = "ROMs/" + fallbackRomDir; haveDir = true;
 +    } else {
 +        size_t ls = fullRomPath.rfind('/');
 +        relDirPath = (ls != std::string::npos && ls > 0) ? fullRomPath.substr(1, ls - 1) : "";
@@ -52824,9 +52821,9 @@ index 00000000000..0ef69932ca7
 +    treeRoot = urlEncode(volumeId) + "%3A" + relDir;
 +}
 +
-+std::string safContentUri(const std::string& fullRomPath, const std::string& fallbackRomDir) {
++std::string safContentUri(const std::string& fullRomPath) {
 +    std::string treeRoot, file;
-+    safTree(fullRomPath, fallbackRomDir, treeRoot, file);
++    safTree(fullRomPath, treeRoot, file);
 +    return "content://com.android.externalstorage.documents/tree/" + treeRoot + "/document/" +
 +           treeRoot + "%2F" + file;
 +}
@@ -53007,12 +53004,18 @@ index 00000000000..0ef69932ca7
 +}  // namespace
 +
 +bool buildLaunchIntent(const std::string& tmpl, const std::string& extraArgs,
-+                       const LaunchVars& vars, std::vector<std::string>& tokens) {
++                       const LaunchVars& vars, std::vector<std::string>& tokens, LaunchRefusal* why) {
++    auto refuse = [&](LaunchRefusal r) {
++        tokens.clear();
++        if (why) *why = r;
++        return false;
++    };
 +    tokens.clear();
++    if (why) *why = LaunchRefusal::None;
 +    // An empty ID would start the app on no game ("-d" with nothing after it takes the next option).
-+    if (vars.fileContent.empty() && usesFileContent(tmpl, extraArgs)) return false;
++    if (vars.fileContent.empty() && usesFileContent(tmpl, extraArgs)) return refuse(LaunchRefusal::Template);
 +    std::vector<TemplateToken> parts;
-+    if (!splitTemplate(tmpl, parts) || !splitTemplate(extraArgs, parts)) return false;
++    if (!splitTemplate(tmpl, parts) || !splitTemplate(extraArgs, parts)) return refuse(LaunchRefusal::Template);
 +    const std::string sPath = storagePath(vars.filePath), sDir = parentDir(sPath);
 +    const struct { const char* name; const std::string* value; } kVars[] = {
 +        {"{file.uri}", &vars.fileUri}, {"{file.path}", &vars.filePath}, {"{file.mime}", &vars.fileMime},
@@ -53034,12 +53037,13 @@ index 00000000000..0ef69932ca7
 +                    if (t.compare(i, len, v.name) == 0) { value = v.value; break; }
 +                }
 +                if (value) {
++                    if (p.quoted && !inSpan) return refuse(LaunchRefusal::Template);
++                    // Only a value the template uses matters: a tab in {file.path} under a {file.uri}-only
++                    // template is irrelevant.
++                    if (!tokenSafe(*value)) return refuse(LaunchRefusal::Name);
 +                    // A leading '-' could make the argument an option where it is not an option's value.
-+                    if (p.quoted && (!inSpan || value->empty() || (*value)[0] == '-'
-+                                     || value->find('\'') != std::string::npos)) {
-+                        tokens.clear();
-+                        return false;
-+                    }
++                    if (p.quoted && (value->empty() || (*value)[0] == '-' || value->find('\'') != std::string::npos))
++                        return refuse(LaunchRefusal::Quote);
 +                    out += *value;
 +                    i += len;
 +                    continue;
@@ -53050,12 +53054,9 @@ index 00000000000..0ef69932ca7
 +        }
 +        tokens.push_back(std::move(out));
 +    }
-+    // Only a substituted value (or a line break inside a quoted token) can make a token unsafe; a
-+    // value the template never uses (a tab in {file.path} under a {file.uri}-only template) is
-+    // irrelevant.
-+    for (const std::string& t : tokens) {
-+        if (!tokenSafe(t)) { tokens.clear(); return false; }
-+    }
++    // The values are safe, so only the template's own text (a line break inside a quoted token) is left.
++    for (const std::string& t : tokens)
++        if (!tokenSafe(t)) return refuse(LaunchRefusal::Template);
 +    return true;
 +}
 +
@@ -53290,10 +53291,10 @@ index 00000000000..0ef69932ca7
 +}  // namespace nanolaunch
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoLaunch.h b/frameworks/base/cmds/gammaos-nano/NanoLaunch.h
 new file mode 100644
-index 00000000000..8a74d2b5adc
+index 00000000000..0b69f4f05d1
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoLaunch.h
-@@ -0,0 +1,194 @@
+@@ -0,0 +1,203 @@
 +/*
 + * Copyright (C) 2026 GammaOS
 + *
@@ -53345,13 +53346,13 @@ index 00000000000..8a74d2b5adc
 +
 +// Storage Access Framework tree root ("primary%3AROMs%2Fnes") and encoded bare file name for a
 +// ROM path on internal storage (/data/media/0, /sdcard, /storage/emulated/0) or an external
-+// volume (/storage/<UUID>, /mnt/media_rw/<UUID>). For any other prefix the tree is
-+// ROMs/<fallbackRomDir> when fallbackRomDir is non-empty, else the path's own leading dirs.
-+void safTree(const std::string& fullRomPath, const std::string& fallbackRomDir,
-+             std::string& treeRoot, std::string& encodedFilename);
++// volume (/storage/<UUID>, /mnt/media_rw/<UUID>). For any other prefix (a network share) the tree is the
++// path's own leading dirs: no provider has it, so the app says that it cannot open the game, and never
++// opens another file of that name.
++void safTree(const std::string& fullRomPath, std::string& treeRoot, std::string& encodedFilename);
 +
 +// content://com.android.externalstorage.documents/tree/<root>/document/<root>%2F<file>
-+std::string safContentUri(const std::string& fullRomPath, const std::string& fallbackRomDir);
++std::string safContentUri(const std::string& fullRomPath);
 +
 +// The length of path's storage volume part ("/data/media/0/", "/sdcard/", "/storage/emulated/0/",
 +// "/storage/<vol>/", "/mnt/media_rw/<vol>/"), or 0 when it is on none.
@@ -53397,6 +53398,14 @@ index 00000000000..8a74d2b5adc
 +// /storage/emulated/0/..., /mnt/media_rw/<vol>/... as /storage/<vol>/...; anything else unchanged.
 +std::string storagePath(const std::string& path);
 +
++// Why buildLaunchIntent refused, for the message the player gets.
++enum class LaunchRefusal : int {
++    None,
++    Template,   // the template or the extra launch args are malformed, or need an ID there is none of
++    Name,       // a value it uses is not tokenSafe: a tab or line break in the file's name
++    Quote,      // a value cannot be one argument of a quoted token: a ' in the file's or a folder's name
++};
++
 +// Split an am-start template (plus the system's extra launch args) on whitespace, then
 +// substitute {file.uri} / {file.path} / {file.mime} / {file.content} / {file.storagepath} /
 +// {file.storagedir} (storagePath of {file.path}, and its folder) inside each token, so a value
@@ -53411,9 +53420,10 @@ index 00000000000..8a74d2b5adc
 +//
 +// Returns false (tokens cleared) when the template is malformed (an unclosed '"', text right after
 +// one, a misplaced ' in a quoted token), when a value the template actually uses is not tokenSafe
-+// or breaks a quoted token's rule, or is an empty {file.content}.
++// or breaks a quoted token's rule, or is an empty {file.content}. *why, when given, says which.
 +bool buildLaunchIntent(const std::string& tmpl, const std::string& extraArgs,
-+                       const LaunchVars& vars, std::vector<std::string>& tokens);
++                       const LaunchVars& vars, std::vector<std::string>& tokens,
++                       LaunchRefusal* why = nullptr);
 +
 +// The tab separated form for /data/system/nano_launch_intent.txt.
 +std::string joinTabbed(const std::vector<std::string>& tokens);

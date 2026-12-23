@@ -1,5 +1,5 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
-index 727476b8ab2..cbb7bcc1810 100644
+index 727476b8ab2..fcedac8e4ed 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 @@ -1,4 +1,8 @@
@@ -416,7 +416,7 @@ index 727476b8ab2..cbb7bcc1810 100644
   "This Device": "このデバイス",
   "This build does not include the Syncthing service.": "このビルドには Syncthing サービスが含まれていません。",
   "Transferred": "転送量",
-@@ -1897,5 +1949,2210 @@
+@@ -1897,5 +1949,2212 @@
   "save states": "ステート",
   "file": "ファイル",
   "files": "ファイル",
@@ -2007,6 +2007,8 @@ index 727476b8ab2..cbb7bcc1810 100644
 + "Adjust settings for connection to the Internet.": "インターネットに接続するための設定をします。",
 + "Cannot launch this game": "このゲームを起動できません",
 + "Its file name contains a tab or line break. Rename the file and try again.": "ファイル名にタブまたは改行が含まれています。ファイル名を変更してもう一度お試しください。",
++ "This emulator cannot open a file or folder with an apostrophe (') in its name. Rename it and try again.": "このエミュレーターは、名前にアポストロフィ (') を含むファイルやフォルダーを開けません。名前を変更してもう一度お試しください。",
++ "The launch arguments of its system are not valid. Check Launch Args and Intent Template in Game Systems.": "このシステムの起動引数が正しくありません。ゲームシステムの「起動引数」と「インテント テンプレート」を確認してください。",
 + "Copying the update package...  %d%%": "アップデートパッケージをコピー中...  %d%%",
 + "Not enough space to verify the update: %s needed, %s free.": "アップデートを確認するための空き容量が足りません: 必要 %s、空き %s。",
 + "PS Vita font package installed in Vita3K": "PS VitaのフォントパッケージをVita3Kにインストールしました",
@@ -2629,7 +2631,7 @@ index 727476b8ab2..cbb7bcc1810 100644
 + "%s Menu": "%sメニュー"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
-index 88e9a1716f1..cfa007cd341 100644
+index 88e9a1716f1..78b6d9be7b5 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 @@ -1,4 +1,8 @@
@@ -3046,7 +3048,7 @@ index 88e9a1716f1..cfa007cd341 100644
   "This Device": "이 기기",
   "This build does not include the Syncthing service.": "이 빌드에는 Syncthing 서비스가 포함되어 있지 않습니다.",
   "Transferred": "전송량",
-@@ -1897,5 +1949,2210 @@
+@@ -1897,5 +1949,2212 @@
   "save states": "상태 저장",
   "file": "파일",
   "files": "파일",
@@ -4637,6 +4639,8 @@ index 88e9a1716f1..cfa007cd341 100644
 + "Adjust settings for connection to the Internet.": "인터넷 연결 설정을 조정합니다.",
 + "Cannot launch this game": "이 게임을 실행할 수 없습니다",
 + "Its file name contains a tab or line break. Rename the file and try again.": "파일 이름에 탭이나 줄바꿈이 들어 있습니다. 파일 이름을 바꾸고 다시 시도하세요.",
++ "This emulator cannot open a file or folder with an apostrophe (') in its name. Rename it and try again.": "이 에뮬레이터는 이름에 아포스트로피(')가 들어 있는 파일이나 폴더를 열 수 없습니다. 이름을 바꾸고 다시 시도하세요.",
++ "The launch arguments of its system are not valid. Check Launch Args and Intent Template in Game Systems.": "이 시스템의 시작 인자가 올바르지 않습니다. 게임 시스템에서 시작 인자와 인텐트 템플릿을 확인하세요.",
 + "Copying the update package...  %d%%": "업데이트 패키지 복사 중...  %d%%",
 + "Not enough space to verify the update: %s needed, %s free.": "업데이트를 확인할 공간이 부족합니다: 필요 %s, 여유 %s.",
 + "PS Vita font package installed in Vita3K": "PS Vita 글꼴 패키지가 Vita3K에 설치되었습니다",
@@ -5260,10 +5264,10 @@ index 88e9a1716f1..cfa007cd341 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
 new file mode 100644
-index 00000000000..54cc906e21d
+index 00000000000..7304fd435f6
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
-@@ -0,0 +1,4158 @@
+@@ -0,0 +1,4160 @@
 +{
 + "Flycast's defaults for this pad": "Flycasts standard for denne kontrolleren",
 + "This game may use its own mapping": "Dette spillet kan bruke sitt eget oppsett",
@@ -8803,6 +8807,8 @@ index 00000000000..54cc906e21d
 + "Adjust settings for connection to the Internet.": "Juster innstillingene for Internett-tilkoblingen.",
 + "Cannot launch this game": "Kan ikke starte dette spillet",
 + "Its file name contains a tab or line break. Rename the file and try again.": "Filnavnet inneholder et tabulatortegn eller linjeskift. Gi filen nytt navn og prøv igjen.",
++ "This emulator cannot open a file or folder with an apostrophe (') in its name. Rename it and try again.": "Denne emulatoren kan ikke åpne en fil eller mappe med en apostrof (') i navnet. Gi den nytt navn og prøv igjen.",
++ "The launch arguments of its system are not valid. Check Launch Args and Intent Template in Game Systems.": "Startargumentene for spillets system er ikke gyldige. Sjekk Startargumenter og Intent-mal under Spillsystemer.",
 + "Copying the update package...  %d%%": "Kopierer oppdateringspakken...  %d%%",
 + "Not enough space to verify the update: %s needed, %s free.": "Ikke nok plass til å kontrollere oppdateringen: %s trengs, %s ledig.",
 + "PS Vita font package installed in Vita3K": "PS Vita-skriftpakke installert i Vita3K",
@@ -9423,7 +9429,7 @@ index 00000000000..54cc906e21d
 + "%s Menu": "%s-meny"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
-index 4b29a41811b..661e65ffb89 100644
+index 4b29a41811b..5f00e20eef7 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 @@ -1,4 +1,8 @@
@@ -9840,7 +9846,7 @@ index 4b29a41811b..661e65ffb89 100644
   "This Device": "Dit apparaat",
   "This build does not include the Syncthing service.": "Deze build bevat de Syncthing-service niet.",
   "Transferred": "Overgedragen",
-@@ -1897,5 +1949,2210 @@
+@@ -1897,5 +1949,2212 @@
   "save states": "savestates",
   "file": "bestand",
   "files": "bestanden",
@@ -11431,6 +11437,8 @@ index 4b29a41811b..661e65ffb89 100644
 + "Adjust settings for connection to the Internet.": "Pas de instellingen voor de internetverbinding aan.",
 + "Cannot launch this game": "Dit spel kan niet worden gestart",
 + "Its file name contains a tab or line break. Rename the file and try again.": "De bestandsnaam bevat een tab of regeleinde. Geef het bestand een andere naam en probeer het opnieuw.",
++ "This emulator cannot open a file or folder with an apostrophe (') in its name. Rename it and try again.": "Deze emulator kan geen bestand of map met een apostrof (') in de naam openen. Geef het een andere naam en probeer het opnieuw.",
++ "The launch arguments of its system are not valid. Check Launch Args and Intent Template in Game Systems.": "De startargumenten van het systeem zijn niet geldig. Controleer Startargumenten en Intent-sjabloon in Game-systemen.",
 + "Copying the update package...  %d%%": "Updatepakket kopiëren...  %d%%",
 + "Not enough space to verify the update: %s needed, %s free.": "Niet genoeg ruimte om de update te controleren: %s nodig, %s vrij.",
 + "PS Vita font package installed in Vita3K": "PS Vita-lettertypepakket geïnstalleerd in Vita3K",
@@ -12053,7 +12061,7 @@ index 4b29a41811b..661e65ffb89 100644
 + "%s Menu": "%s-menu"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
-index 15afaff1086..59dcc59d691 100644
+index 15afaff1086..a762f039998 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 @@ -1,4 +1,8 @@
@@ -12474,7 +12482,7 @@ index 15afaff1086..59dcc59d691 100644
   "This Device": "To urządzenie",
   "This build does not include the Syncthing service.": "Ta kompilacja nie zawiera usługi Syncthing.",
   "Transferred": "Przesłano",
-@@ -1897,5 +1949,2210 @@
+@@ -1897,5 +1949,2212 @@
   "save states": "stanów gry",
   "file": "plik",
   "files": "plików",
@@ -14065,6 +14073,8 @@ index 15afaff1086..59dcc59d691 100644
 + "Adjust settings for connection to the Internet.": "Dostosuj ustawienia połączenia z Internetem.",
 + "Cannot launch this game": "Nie można uruchomić tej gry",
 + "Its file name contains a tab or line break. Rename the file and try again.": "Nazwa pliku zawiera tabulator lub znak nowej linii. Zmień nazwę pliku i spróbuj ponownie.",
++ "This emulator cannot open a file or folder with an apostrophe (') in its name. Rename it and try again.": "Ten emulator nie może otworzyć pliku ani folderu z apostrofem (') w nazwie. Zmień nazwę i spróbuj ponownie.",
++ "The launch arguments of its system are not valid. Check Launch Args and Intent Template in Game Systems.": "Argumenty uruchomienia systemu są nieprawidłowe. Sprawdź Argumenty Uruchomienia i Szablon intencji w Systemach Gier.",
 + "Copying the update package...  %d%%": "Kopiowanie pakietu aktualizacji...  %d%%",
 + "Not enough space to verify the update: %s needed, %s free.": "Za mało miejsca na sprawdzenie aktualizacji: potrzeba %s, wolne %s.",
 + "PS Vita font package installed in Vita3K": "Pakiet czcionek PS Vita zainstalowany w Vita3K",
@@ -14687,7 +14697,7 @@ index 15afaff1086..59dcc59d691 100644
 + "%s Menu": "Menu %s"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
-index 319c4a507b1..95fdd659084 100644
+index 319c4a507b1..29e075e3297 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 @@ -1,4 +1,8 @@
@@ -15104,7 +15114,7 @@ index 319c4a507b1..95fdd659084 100644
   "This Device": "Este dispositivo",
   "This build does not include the Syncthing service.": "Esta compilação não inclui o serviço Syncthing.",
   "Transferred": "Transferido",
-@@ -1897,5 +1949,2210 @@
+@@ -1897,5 +1949,2212 @@
   "save states": "estados",
   "file": "arquivo",
   "files": "arquivos",
@@ -16695,6 +16705,8 @@ index 319c4a507b1..95fdd659084 100644
 + "Adjust settings for connection to the Internet.": "Ajuste as configurações da conexão com a Internet.",
 + "Cannot launch this game": "Não é possível iniciar este jogo",
 + "Its file name contains a tab or line break. Rename the file and try again.": "O nome do ficheiro contém uma tabulação ou quebra de linha. Mude o nome do ficheiro e tente novamente.",
++ "This emulator cannot open a file or folder with an apostrophe (') in its name. Rename it and try again.": "Este emulador não consegue abrir um ficheiro ou uma pasta com um apóstrofo (') no nome. Mude o nome e tente novamente.",
++ "The launch arguments of its system are not valid. Check Launch Args and Intent Template in Game Systems.": "Os argumentos de lançamento do sistema não são válidos. Verifique Argumentos de Lançamento e Modelo de Intenção em Sistemas de Jogos.",
 + "Copying the update package...  %d%%": "A copiar o pacote de atualização...  %d%%",
 + "Not enough space to verify the update: %s needed, %s free.": "Espaço insuficiente para verificar a atualização: são necessários %s, livres %s.",
 + "PS Vita font package installed in Vita3K": "Pacote de tipos de letra PS Vita instalado no Vita3K",
@@ -17317,7 +17329,7 @@ index 319c4a507b1..95fdd659084 100644
 + "%s Menu": "Menu do %s"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
-index 82805fed7da..83a84b5412c 100644
+index 82805fed7da..2fde2b29f96 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 @@ -1,4 +1,8 @@
@@ -17734,7 +17746,7 @@ index 82805fed7da..83a84b5412c 100644
   "This Device": "Это устройство",
   "This build does not include the Syncthing service.": "Эта сборка не содержит службу Syncthing.",
   "Transferred": "Передано",
-@@ -1897,5 +1949,2210 @@
+@@ -1897,5 +1949,2212 @@
   "save states": "состояний",
   "file": "файл",
   "files": "файлов",
@@ -19325,6 +19337,8 @@ index 82805fed7da..83a84b5412c 100644
 + "Adjust settings for connection to the Internet.": "Настройте параметры подключения к Интернету.",
 + "Cannot launch this game": "Не удаётся запустить эту игру",
 + "Its file name contains a tab or line break. Rename the file and try again.": "Имя файла содержит табуляцию или перевод строки. Переименуйте файл и повторите попытку.",
++ "This emulator cannot open a file or folder with an apostrophe (') in its name. Rename it and try again.": "Этот эмулятор не может открыть файл или папку с апострофом (') в имени. Переименуйте и повторите попытку.",
++ "The launch arguments of its system are not valid. Check Launch Args and Intent Template in Game Systems.": "Аргументы запуска этой системы неверны. Проверьте «Аргументы запуска» и «Шаблон намерения» в разделе «Игровые системы».",
 + "Copying the update package...  %d%%": "Копирование пакета обновления...  %d%%",
 + "Not enough space to verify the update: %s needed, %s free.": "Недостаточно места для проверки обновления: нужно %s, свободно %s.",
 + "PS Vita font package installed in Vita3K": "Пакет шрифтов PS Vita установлен в Vita3K",
@@ -19948,10 +19962,10 @@ index 82805fed7da..83a84b5412c 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
 new file mode 100644
-index 00000000000..b7fdaa135e4
+index 00000000000..579cf243ef4
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
-@@ -0,0 +1,4158 @@
+@@ -0,0 +1,4160 @@
 +{
 + "Flycast's defaults for this pad": "Flycasts standardval för den här handkontrollen",
 + "This game may use its own mapping": "Spelet kan använda en egen mappning",
@@ -23491,6 +23505,8 @@ index 00000000000..b7fdaa135e4
 + "Adjust settings for connection to the Internet.": "Justera inställningarna för internetanslutningen.",
 + "Cannot launch this game": "Det går inte att starta spelet",
 + "Its file name contains a tab or line break. Rename the file and try again.": "Filnamnet innehåller ett tabbtecken eller en radbrytning. Byt namn på filen och försök igen.",
++ "This emulator cannot open a file or folder with an apostrophe (') in its name. Rename it and try again.": "Den här emulatorn kan inte öppna en fil eller mapp med en apostrof (') i namnet. Byt namn och försök igen.",
++ "The launch arguments of its system are not valid. Check Launch Args and Intent Template in Game Systems.": "Systemets startargument är inte giltiga. Kontrollera Startargument och Intent-mall under Spelsystem.",
 + "Copying the update package...  %d%%": "Kopierar uppdateringspaketet...  %d%%",
 + "Not enough space to verify the update: %s needed, %s free.": "Inte tillräckligt med utrymme för att kontrollera uppdateringen: %s krävs, %s ledigt.",
 + "PS Vita font package installed in Vita3K": "PS Vita-teckensnittspaket installerat i Vita3K",
@@ -24112,10 +24128,10 @@ index 00000000000..b7fdaa135e4
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
 new file mode 100644
-index 00000000000..c1464d0a193
+index 00000000000..9fa0a035ebf
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
-@@ -0,0 +1,4158 @@
+@@ -0,0 +1,4160 @@
 +{
 + "Flycast's defaults for this pad": "ค่าเริ่มต้นของ Flycast สำหรับคอนโทรลเลอร์นี้",
 + "This game may use its own mapping": "เกมนี้อาจใช้การจับคู่ปุ่มของตัวเอง",
@@ -27655,6 +27671,8 @@ index 00000000000..c1464d0a193
 + "Adjust settings for connection to the Internet.": "ปรับการตั้งค่าสำหรับการเชื่อมต่ออินเทอร์เน็ต",
 + "Cannot launch this game": "เปิดเกมนี้ไม่ได้",
 + "Its file name contains a tab or line break. Rename the file and try again.": "ชื่อไฟล์มีแท็บหรือการขึ้นบรรทัดใหม่ เปลี่ยนชื่อไฟล์แล้วลองอีกครั้ง",
++ "This emulator cannot open a file or folder with an apostrophe (') in its name. Rename it and try again.": "อีมูเลเตอร์นี้เปิดไฟล์หรือโฟลเดอร์ที่มีเครื่องหมายอะพอสทรอฟี (') ในชื่อไม่ได้ เปลี่ยนชื่อแล้วลองอีกครั้ง",
++ "The launch arguments of its system are not valid. Check Launch Args and Intent Template in Game Systems.": "อาร์กิวเมนต์เปิดของระบบนี้ไม่ถูกต้อง ตรวจสอบ อาร์กิวเมนต์เปิด และ เทมเพลต Intent ใน ระบบเกม",
 + "Copying the update package...  %d%%": "กำลังคัดลอกแพ็กเกจอัปเดต...  %d%%",
 + "Not enough space to verify the update: %s needed, %s free.": "พื้นที่ไม่พอสำหรับตรวจสอบการอัปเดต: ต้องการ %s ว่าง %s",
 + "PS Vita font package installed in Vita3K": "ติดตั้งแพ็กเกจฟอนต์ PS Vita ใน Vita3K แล้ว",
@@ -28275,7 +28293,7 @@ index 00000000000..c1464d0a193
 + "%s Menu": "เมนู %s"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
-index 858e735ad3e..520db85d4e8 100644
+index 858e735ad3e..7d665878c4d 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 @@ -1,4 +1,8 @@
@@ -28692,7 +28710,7 @@ index 858e735ad3e..520db85d4e8 100644
   "This Device": "Bu Cihaz",
   "This build does not include the Syncthing service.": "Bu derleme Syncthing hizmetini içermiyor.",
   "Transferred": "Aktarılan",
-@@ -1897,5 +1949,2210 @@
+@@ -1897,5 +1949,2212 @@
   "save states": "durum kaydı",
   "file": "dosya",
   "files": "dosya",
@@ -30283,6 +30301,8 @@ index 858e735ad3e..520db85d4e8 100644
 + "Adjust settings for connection to the Internet.": "İnternet bağlantısı ayarlarını yapın.",
 + "Cannot launch this game": "Bu oyun başlatılamıyor",
 + "Its file name contains a tab or line break. Rename the file and try again.": "Dosya adında sekme veya satır sonu var. Dosyayı yeniden adlandırıp tekrar deneyin.",
++ "This emulator cannot open a file or folder with an apostrophe (') in its name. Rename it and try again.": "Bu emülatör, adında kesme işareti (') olan bir dosyayı veya klasörü açamaz. Yeniden adlandırıp tekrar deneyin.",
++ "The launch arguments of its system are not valid. Check Launch Args and Intent Template in Game Systems.": "Sistemin başlatma parametreleri geçerli değil. Oyun Sistemleri içinde Başlatma Parametreleri ve Niyet Şablonu ayarlarını kontrol edin.",
 + "Copying the update package...  %d%%": "Güncelleme paketi kopyalanıyor...  %d%%",
 + "Not enough space to verify the update: %s needed, %s free.": "Güncellemeyi doğrulamak için yeterli alan yok: %s gerekli, %s boş.",
 + "PS Vita font package installed in Vita3K": "PS Vita yazı tipi paketi Vita3K'ya yüklendi",
@@ -30905,7 +30925,7 @@ index 858e735ad3e..520db85d4e8 100644
 + "%s Menu": "%s Menüsü"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
-index cfdda019e0b..61f3785e898 100644
+index cfdda019e0b..5d7b5687922 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 @@ -1,4 +1,8 @@
@@ -31323,7 +31343,7 @@ index cfdda019e0b..61f3785e898 100644
   "This Device": "本设备",
   "This build does not include the Syncthing service.": "此版本不包含 Syncthing 服务。",
   "Transferred": "已传输",
-@@ -1913,5 +1965,2194 @@
+@@ -1913,5 +1965,2196 @@
   "save states": "个即时存档",
   "file": "个文件",
   "files": "个文件",
@@ -32898,6 +32918,8 @@ index cfdda019e0b..61f3785e898 100644
 + "Adjust settings for connection to the Internet.": "调整互联网连接设置。",
 + "Cannot launch this game": "无法启动此游戏",
 + "Its file name contains a tab or line break. Rename the file and try again.": "文件名包含制表符或换行符。请重命名文件后重试。",
++ "This emulator cannot open a file or folder with an apostrophe (') in its name. Rename it and try again.": "此模拟器无法打开名称中带有撇号 (') 的文件或文件夹。请重命名后重试。",
++ "The launch arguments of its system are not valid. Check Launch Args and Intent Template in Game Systems.": "该系统的启动参数无效。请在“游戏系统”中检查“启动参数”和“Intent模板”。",
 + "Copying the update package...  %d%%": "正在复制更新包...  %d%%",
 + "Not enough space to verify the update: %s needed, %s free.": "空间不足，无法验证更新：需要%s，可用%s。",
 + "PS Vita font package installed in Vita3K": "PS Vita字体包已安装到Vita3K",
@@ -33520,7 +33542,7 @@ index cfdda019e0b..61f3785e898 100644
 + "%s Menu": "%s 菜单"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
-index dfca5685285..f94511553a6 100644
+index dfca5685285..4d3f3203e88 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 @@ -1,4 +1,8 @@
@@ -33938,7 +33960,7 @@ index dfca5685285..f94511553a6 100644
   "This Device": "本裝置",
   "This build does not include the Syncthing service.": "此版本不包含 Syncthing 服務。",
   "Transferred": "已傳輸",
-@@ -1913,5 +1965,2194 @@
+@@ -1913,5 +1965,2196 @@
   "save states": "個即時存檔",
   "file": "個檔案",
   "files": "個檔案",
@@ -35513,6 +35535,8 @@ index dfca5685285..f94511553a6 100644
 + "Adjust settings for connection to the Internet.": "調整網際網路連線設定。",
 + "Cannot launch this game": "無法啟動此遊戲",
 + "Its file name contains a tab or line break. Rename the file and try again.": "檔案名稱包含 Tab 或換行字元。請重新命名檔案後再試一次。",
++ "This emulator cannot open a file or folder with an apostrophe (') in its name. Rename it and try again.": "此模擬器無法開啟名稱中有撇號 (') 的檔案或資料夾。請重新命名後再試一次。",
++ "The launch arguments of its system are not valid. Check Launch Args and Intent Template in Game Systems.": "該系統的啟動引數無效。請在「遊戲系統」中檢查「啟動引數」和「意圖範本」。",
 + "Copying the update package...  %d%%": "正在複製更新套件...  %d%%",
 + "Not enough space to verify the update: %s needed, %s free.": "空間不足，無法驗證更新：需要 %s，可用 %s。",
 + "PS Vita font package installed in Vita3K": "PS Vita 字型套件已安裝到 Vita3K",
