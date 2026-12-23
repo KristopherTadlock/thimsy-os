@@ -460,9 +460,16 @@ class Wpa {
 
     using Saved = wpa::Saved;
     std::vector<Saved> listNetworks() {
+        std::vector<Saved> out;
+        (void)listNetworks(&out);
+        return out;
+    }
+    // false when the list could not be read, which is not an empty list.
+    bool listNetworks(std::vector<Saved>* out) {
         std::string reply;
-        if (!request("LIST_NETWORKS", &reply) || isFail(reply)) return {};
-        return wpa::parseNetworks(reply);
+        if (!request("LIST_NETWORKS", &reply) || isFail(reply)) return false;
+        *out = wpa::parseNetworks(reply);
+        return true;
     }
 
  private:
@@ -599,7 +606,8 @@ class LinuxNetwork : public nanoplat::Network {
             return false;
         }
         bool connected = false;
-        for (int waited = 0; waited < kConnectWaitMs && !connected; waited += kPollStepMs) {
+        const long long until = o_.nowMs() + kConnectWaitMs;   // as waitFor
+        for (int waited = 0; waited < kConnectWaitMs && !connected && o_.nowMs() < until; waited += kPollStepMs) {
             o_.sleep(kPollStepMs);
             const Wpa::Status st = w.status();
             connected = st.completed() && get(st.kv, "id") == id;
@@ -629,8 +637,16 @@ class LinuxNetwork : public nanoplat::Network {
             }
         }
         const std::string id = hexOf(ssid);
+        const std::string dir = o_.root + o_.netConfDir;
+        std::string before;
+        const bool had = readFile(dir + "/" + id + ".conf", &before);
         if (!writeSettings(id, text)) return false;
-        if (!join(ssid, security, key, true, &id)) return false;
+        if (!join(ssid, security, key, true, &id)) {
+            // Nothing was joined: the network keeps the settings it had, or none.
+            if (had) (void)writeSettings(id, before);
+            else (void)wpa::removeNetworkSettings(dir, ssid);
+            return false;
+        }
         Wpa w(o_);
         if (w.status().ssid() == ssid && !w.ifname().empty()) apply(w.ifname(), id);
         return true;
@@ -653,6 +669,11 @@ class LinuxNetwork : public nanoplat::Network {
         }
         // Not when already connected to it (force: a changed key always goes in).
         if (!force && w.status().ssid() == ssid) return true;
+        // The record's first reading takes the networks saved now as connected: before one is added.
+        {
+            std::lock_guard<std::mutex> l(connected_.mu);
+            loadConnected(&w);
+        }
         int id = -1;
         for (const Wpa::Saved& s : w.listNetworks())
             if (s.ssid == ssid) { id = s.id; break; }
@@ -864,8 +885,10 @@ class LinuxNetwork : public nanoplat::Network {
 
     std::vector<nanoplat::BtDevEntry> btWizScan() override { return inquiry(15); }
 
-    // The wizard's pairing: through the pairing agent while it runs, so the device's questions
-    // reach the wizard ("--ask") or the PIN answers them.
+    // The wizard's pairing: through the pairing agent, so the device's questions reach the wizard
+    // ("--ask") or the PIN answers them. Without the agent such a pairing fails: bluetoothctl's own
+    // would accept the device with no code shown or asked (PR 160). Only a pairing that asks for
+    // neither ("") goes on without it.
     bool btWizPair(const std::string& a, const std::string& p) override {
         if (!actions::validMac(a)) return false;
         if (!p.empty() && p != "--ask" && !validPin(p)) {
@@ -877,9 +900,11 @@ class LinuxNetwork : public nanoplat::Network {
             const int r = agentPair(a, p);
             if (r >= 0) return r == 1;
         }
-        if (!p.empty())
-            ALOGI("Bluetooth pair %s: no pairing agent; pairing without %s", a.c_str(),
-                  p == "--ask" ? "questions" : "the PIN");
+        if (!p.empty()) {
+            ALOGW("Bluetooth pair %s: no pairing agent for %s; not paired (switching Bluetooth off and on starts it)",
+                  a.c_str(), p == "--ask" ? "the device's questions" : "the PIN");
+            return false;
+        }
         return pairWithoutAgent(a);
     }
 
@@ -912,8 +937,9 @@ class LinuxNetwork : public nanoplat::Network {
             connected_.loaded = true;
             return;
         }
-        if (w == nullptr || !w->present()) return;   // read again when wpa_supplicant answers
-        for (const Wpa::Saved& s : w->listNetworks()) connected_.hex.insert(hexOf(s.ssid));
+        std::vector<Wpa::Saved> saved;
+        if (w == nullptr || !w->listNetworks(&saved)) return;   // read again when wpa_supplicant answers
+        for (const Wpa::Saved& s : saved) connected_.hex.insert(hexOf(s.ssid));
         connected_.loaded = true;
         saveConnected();
     }
@@ -1025,8 +1051,11 @@ class LinuxNetwork : public nanoplat::Network {
                !isFail(wep) && !trim(wep).empty();
     }
 
+    // Looks for `ms` at most, the requests' own time included: each takes wpaReplyMs when the daemon is
+    // silent, and the join lock is held.
     bool waitFor(Wpa& w, const std::string& ssid, int ms) {
-        for (int waited = 0; waited < ms; waited += kPollStepMs) {
+        const long long until = o_.nowMs() + ms;
+        for (int waited = 0; waited < ms && o_.nowMs() < until; waited += kPollStepMs) {
             o_.sleep(kPollStepMs);
             if (w.status().ssid() == ssid) return true;
         }
@@ -1256,7 +1285,8 @@ class LinuxNetwork : public nanoplat::Network {
         return true;
     }
 
-    // Without the agent: no questions (the legacy screen's pairBt, and the wizard when no agent runs).
+    // Without the agent: no questions (the legacy screen's pairBt, and btWizPair with neither
+    // questions nor a PIN when no agent runs).
     bool pair(const std::string& mac) {
         if (!actions::validMac(mac)) return false;
         lookAgain(mac);
@@ -1267,8 +1297,7 @@ class LinuxNetwork : public nanoplat::Network {
         return finishPair(mac, r.timedOut);
     }
 
-    // Through the agent (after lookAgain): 1 paired, 0 not, -1 the agent did not take the command
-    // (pair without it).
+    // Through the agent (after lookAgain): 1 paired, 0 not, -1 the agent did not take the command.
     int agentPair(const std::string& mac, const std::string& p) {
         const std::string mode = p == "--ask" ? "ask" : p.empty() ? "auto" : "pin";
         const unsigned long long seq = nextPairSeq(o_.prop(kPairCmd));
@@ -1291,7 +1320,7 @@ class LinuxNetwork : public nanoplat::Network {
                 taken = true;
                 if (r.substr(tag.size()) != "pairing") result = r.substr(tag.size());
             } else if (!taken && waited >= kBtAgentAckMs) {
-                ALOGW("Bluetooth pair %s: the pairing agent did not answer; pairing without it", mac.c_str());
+                ALOGW("Bluetooth pair %s: the pairing agent did not answer", mac.c_str());
                 return -1;
             }
         }

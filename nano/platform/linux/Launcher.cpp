@@ -596,6 +596,7 @@ class LinuxLauncherImpl : public LinuxLauncher {
             setGamePid(started);
             ALOGI("pid %d left running: Nano exits, thimsy-session watches it (%s)", (int)started, kGamePidKey);
         }
+        if (end == Leave::NotStarted && start_ == Start::HandOff) reportNotStarted();
         if (end != Leave::NoLaunch) clearHandshake();
         if (pidOut) *pidOut = started;
         return end;
@@ -810,6 +811,18 @@ class LinuxLauncherImpl : public LinuxLauncher {
               q.plan.kind.c_str(), q.request.trigger.c_str(), path.c_str(),
               onMonitor(facts) ? (", on " + facts.output).c_str() : "", joined(q.plan.argv).c_str());
         return true;
+    }
+
+    // A launch refused here ends Nano's menu like any other, and the home that starts next has nothing to
+    // say it with: the session, which can write Nano's notices as root, leaves the launch_failed one.
+    void reportNotStarted() {
+        const std::string prefix = kKeyPrefix;
+        property_set(kLaunchNextKindKey, nanolaunchguard::launchIsGame(getProp((prefix + "launch_app").c_str()),
+                                                                       getProp((prefix + "launch_game").c_str()))
+                                             ? "game" : "app");
+        const std::string verb = std::string(kLaunchVerb) + ":failed";
+        if (options_.sessionRequest) options_.sessionRequest(verb);
+        else controlkeys::sessionRequest(verb);
     }
 
     void stageClose() {

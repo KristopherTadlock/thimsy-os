@@ -162,7 +162,7 @@ int main(int argc, char** argv) {
             break;
         }
     }
-    agent.released();   // sys.thimsy.btagent.ready goes, so Nano pairs without the agent
+    agent.released();   // sys.thimsy.btagent.ready goes, so Nano asks it nothing more
     bus->stop();
     bus->setAgent(nullptr);
     bus->setMedia(nullptr);

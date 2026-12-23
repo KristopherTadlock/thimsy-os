@@ -2208,16 +2208,29 @@ TEST(LauncherParked, TheChoiceFromParkedJson) {
     EXPECT_EQ(parkedChoice(parkedJsonOfTwo(), "a.b", "/x").n, 9);   // the newest of one package wins
 }
 
-// A refused launch is not handed over: no launch.json, no request.
+// A refused launch is not handed over: no launch.json, and the session is asked only for the notice the
+// next home shows, by what was picked (PR 160: the home came back without a word).
 TEST_F(LauncherTest, ARefusedLaunchIsNotHandedOver) {
     using Leave = LinuxLauncher::Leave;
     options.start = nanolinux::launcher::Start::HandOff;
     std::unique_ptr<LinuxLauncher> l = make();
     std::string err;
     EXPECT_FALSE(l->launch(packageRequest("org.ppsspp.ppsspp", "/r/a.iso"), &err));
+    property_set("sys.gammaos.nano.launch_app", "org.ppsspp.ppsspp");
+    property_set("sys.gammaos.nano.launch_game", "/r/a.iso");
     EXPECT_EQ(l->startAndLeave(nullptr, &err), Leave::NotStarted);
-    EXPECT_TRUE(requests.empty());
+    EXPECT_EQ(requests, (std::vector<std::string>{"launch:failed"}));
+    EXPECT_EQ(get(nanolinux::launcher::kLaunchNextKindKey), "game");
     EXPECT_NE(access((options.runDir + "/launch.json").c_str(), F_OK), 0);
+    // An app is called one, and a Nano that ends with no launch asked for says nothing.
+    requests.clear();
+    EXPECT_FALSE(l->launch(packageRequest("org.nosuch.app", ""), &err));
+    property_set("sys.gammaos.nano.launch_app", "org.nosuch.app");
+    property_set("sys.gammaos.nano.launch_game", "");
+    EXPECT_EQ(l->startAndLeave(nullptr, &err), Leave::NotStarted);
+    EXPECT_EQ(get(nanolinux::launcher::kLaunchNextKindKey), "app");
+    EXPECT_EQ(l->startAndLeave(nullptr, &err), Leave::NoLaunch);
+    EXPECT_EQ(requests, (std::vector<std::string>{"launch:failed"}));
 }
 
 // The test switch's fork gives the child the definition's environment, the game's variables and
@@ -2656,7 +2669,7 @@ TEST_F(LauncherTest, NoLaunchWithoutItsAppendConfig) {
     l = make();
     ASSERT_TRUE(l->launch(core(), &err)) << err;
     EXPECT_EQ(l->startAndLeave(nullptr, &err), Leave::NotStarted);
-    EXPECT_TRUE(requests.empty());
+    EXPECT_EQ(requests, (std::vector<std::string>{"launch:failed"}));
     EXPECT_NE(access(out.c_str(), F_OK), 0);
 }
 
@@ -2665,6 +2678,18 @@ TEST(LauncherPlan, AFilesTypeInCapitals) {
     const emudefs::Definition ppsspp = parseDef(ppssppDef());
     EXPECT_TRUE(nanolinux::launcher::acceptsContent(ppsspp, ppsspp.launch[0], "", "/storage/A/PSP/GAME.ISO"));
     EXPECT_FALSE(nanolinux::launcher::acceptsContent(ppsspp, ppsspp.launch[0], "", "/storage/A/PSP/GAME.M3U"));
+}
+
+// PR 160: a game's name may begin with "-". The emulator gets the whole path, one argument that begins
+// with "/", so the name is never read as an option.
+TEST(LauncherPlan, ANameThatBeginsWithADash) {
+    const std::vector<emudefs::Definition> defs = {parseDef(ppssppDef("/usr/bin/ppsspp"))};
+    const std::string rom = "/storage/A/PSP/--fullscreen=0 -Game-.iso";
+    LaunchPlan plan;
+    std::string err;
+    ASSERT_TRUE(nanolinux::launcher::planFor(packageRequest("org.ppsspp.ppsspp", rom, "psp"), defs, context(), &plan,
+                                             &err)) << err;
+    EXPECT_EQ(plan.argv, (std::vector<std::string>{"/usr/bin/ppsspp", "--fullscreen", rom}));
 }
 
 // {home} is the definition's config folder (Mupen64Plus takes it as an argument).

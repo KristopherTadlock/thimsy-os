@@ -132,7 +132,8 @@ extern const char kRetroarchTurnedKey[];
 // The user's own savestate_auto_save and _load, and what the last RetroArch launch appended over them
 // (AutoStateRecord; CU-GROUP-PARITY-A-2). Kept: RetroArch may have saved the appended values.
 extern const char kRetroarchAutoStateKey[];
-// "game" or "app": what a switch (switchFromHandshake) is starting, by Nano's rule
+// "game" or "app": what a switch (switchFromHandshake) is starting, or what startAndLeave could not hand
+// over, by Nano's rule
 // (nanolaunchguard::launchIsGame). thimsy-session passes it on in the launch_failed notice and clears it.
 extern const char kLaunchNextKindKey[];
 // Where the retroarch-joypad-autoconfig package installs the udev profiles for common pads (P-56).
@@ -539,7 +540,8 @@ class LinuxLauncher : public nanoplat::Launcher {
     enum class Leave {
         NoLaunch,    // no launch was asked for since the last one ended
         Started,     // the test switch: the child started and is left running
-        NotStarted,  // a launch was asked for and refused, or it could not start (*error says why)
+        NotStarted,  // a launch was asked for and refused, or it could not start (*error says why); with
+                     // the hand-off the session is asked for the notice (launch:failed)
         HandedOff,   // launch.json is written and the session asked to start it
     };
     // The queued launch for a Nano that exits after it (main_linux.cpp, through leaveQueued()). With

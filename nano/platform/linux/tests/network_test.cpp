@@ -669,8 +669,10 @@ TEST_F(NetworkTest, PairTrustsAndConnects) {
                                               "trust " + mac, "connect " + mac}));
     EXPECT_GE(timeouts["--agent NoInputNoOutput pair " + mac], 30000);
     runs.clear();
-    EXPECT_TRUE(n->btWizPair(mac, "--ask"));   // no pairing agent runs: paired without questions
-    EXPECT_EQ(runs[1], "--agent NoInputNoOutput pair " + mac);
+    // No pairing agent runs: a pairing that must ask, or give a PIN, never becomes one without either.
+    EXPECT_FALSE(n->btWizPair(mac, "--ask"));
+    EXPECT_FALSE(n->btWizPair(mac, "1234"));
+    EXPECT_EQ(runs, (std::vector<std::string>{"info " + mac, "info " + mac}));
     runs.clear();
     bt["info " + mac] = out("\tName: Pad\n\tPaired: no\n");
     EXPECT_FALSE(n->pairBt(mac));
@@ -884,14 +886,19 @@ TEST_F(AgentNetworkTest, AFailedPairingIsNotTrusted) {
     EXPECT_EQ(runs, (std::vector<std::string>{"info " + mac}));   // the look before; no trust or connect
 }
 
-// An agent that does not take the command (it died with its key set) leaves the old pairing.
-TEST_F(AgentNetworkTest, ASilentAgentIsPairedWithout) {
+// An agent that does not take the command (it died with its key set): nothing is paired when the
+// device's questions, or the PIN, would be left out; a pairing with neither goes on without it.
+TEST_F(AgentNetworkTest, ASilentAgentPairsNothingThatAsks) {
     agentAnswers = false;
     auto n = make();
-    EXPECT_TRUE(n->btWizPair(mac, "--ask"));
+    EXPECT_FALSE(n->btWizPair(mac, "--ask"));
     EXPECT_GE(slept, 3000);
     EXPECT_LT(slept, 4000);
-    EXPECT_EQ(runs[1], "--agent NoInputNoOutput pair " + mac);
+    EXPECT_FALSE(n->btWizPair(mac, "1234"));
+    EXPECT_EQ(ran("--agent NoInputNoOutput pair " + mac), 0);
+    EXPECT_EQ(ran("trust " + mac), 0);
+    EXPECT_TRUE(n->btWizPair(mac, ""));
+    EXPECT_EQ(ran("--agent NoInputNoOutput pair " + mac), 1);
 }
 
 // The user never answers: Nano stops waiting after gammaos-net's 320 s and cancels, as Back does.
@@ -1523,4 +1530,82 @@ TEST_F(NetworkTest, AWepNetworkJoinedAsOpenIsMadeAnew) {
     // A new WEP key goes into the saved network.
     EXPECT_FALSE(n->joinWifi("Home", 1, "0123456789", true));
     EXPECT_EQ(wpa.count("SET_NETWORK 0 wep_key0 0123456789"), 1);
+}
+
+// PR 160: the first join on a device without a record. A refused key then forgets the network: the
+// record's first reading takes only the networks saved before the join as connected.
+TEST_F(NetworkTest, TheFirstJoinWithoutARecordNeverConnected) {
+    std::atomic<bool> haveCafe{false};
+    FakeWpaD wpa(sock(), [&](const std::string& c) -> std::string {
+        if (c == "LIST_NETWORKS")
+            return std::string(kListHeader) + "0\tHome\tany\t\n" + (haveCafe ? "1\tCafe\tany\t[TEMP-DISABLED]\n" : "");
+        if (c == "ADD_NETWORK") {
+            haveCafe = true;
+            return "1\n";
+        }
+        if (c == "STATUS") return "wpa_state=SCANNING\n";
+        return "";
+    });
+    ASSERT_TRUE(wpa.ok());
+    auto n = make();
+    EXPECT_FALSE(n->joinWifi("Cafe", 2, "wrongpass", false));   // false: the command did not fail
+    EXPECT_TRUE(n->wifiNetState("Cafe").found);
+    EXPECT_FALSE(n->wifiNetState("Cafe").everConnected);
+    EXPECT_TRUE(n->wifiNetState("Home").everConnected);
+}
+
+// PR 160: a list that could not be read is not "no saved networks": the record is made at the next one.
+TEST_F(NetworkTest, AnUnreadListMakesNoRecord) {
+    std::atomic<int> lists{0};
+    FakeWpaD wpa(sock(), [&](const std::string& c) -> std::string {
+        // wifiNetState's own list is the first, the record's the second.
+        if (c == "LIST_NETWORKS" && ++lists == 2) return "FAIL\n";
+        if (c == "LIST_NETWORKS") return std::string(kListHeader) + "0\tHome\tany\t\n";
+        return "";
+    });
+    ASSERT_TRUE(wpa.ok());
+    auto n = make();
+    EXPECT_FALSE(n->wifiNetState("Home").everConnected);
+    EXPECT_FALSE(exists(root_ + o.netConfDir + "/connected"));
+    EXPECT_TRUE(n->wifiNetState("Home").everConnected);
+}
+
+// PR 160: a join wpa_supplicant refuses leaves the network the settings it had, or none.
+TEST_F(NetworkTest, ARefusedJoinPutsTheSettingsBack) {
+    FakeWpaD wpa(sock(), [&](const std::string& c) -> std::string {
+        if (c == "LIST_NETWORKS") return std::string(kListHeader) + "0\tHome\tany\t\n";
+        if (c == "ADD_NETWORK") return "1\n";
+        if (c.compare(0, 12, "SET_NETWORK ") == 0 && c.find(" psk ") != std::string::npos) return "FAIL\n";
+        return "";
+    });
+    ASSERT_TRUE(wpa.ok());
+    const std::string home = root_ + o.netConfDir + "/" + nanolinux::net::hexOf("Home") + ".conf";
+    const std::string cafe = root_ + o.netConfDir + "/" + nanolinux::net::hexOf("Cafe") + ".conf";
+    put(home, "ip=dhcp\nmtu=1400\n");
+    auto n = make();
+    EXPECT_FALSE(nanolinux::net::joinWithConfig(*n, "Home", 2, "password1", staticConfig()));
+    EXPECT_EQ(slurp(home), "ip=dhcp\nmtu=1400\n");
+    EXPECT_FALSE(nanolinux::net::joinWithConfig(*n, "Cafe", 2, "password1", staticConfig()));
+    EXPECT_FALSE(exists(cafe));
+}
+
+// PR 160: a daemon that answers slowly does not stretch the waits: the time its answers take counts.
+TEST_F(NetworkTest, TheWaitsCountTheAnswersTime) {
+    FakeWpaD wpa(sock(), [&](const std::string& c) -> std::string {
+        if (c == "LIST_NETWORKS") return std::string(kListHeader) + "0\tHome\tany\t\n";
+        if (c == "STATUS") return "wpa_state=SCANNING\n";
+        return "";
+    });
+    ASSERT_TRUE(wpa.ok());
+    // Each look takes 3 s of the clock, as a request without a reply does.
+    o.sleep = [this](int ms) {
+        slept += ms;
+        now += 3000;
+    };
+    auto n = make();
+    EXPECT_FALSE(n->connectSavedWifi(0));   // 25 s: nine looks
+    EXPECT_EQ(slept, 4500);
+    slept = 0;
+    EXPECT_FALSE(n->joinWifi("Home", 2, "password1", true));   // 12 s, no retry: four looks
+    EXPECT_EQ(slept, 2000);
 }

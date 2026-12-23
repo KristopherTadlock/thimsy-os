@@ -724,6 +724,7 @@ class LaunchModule : public Module {
     // The launch could not start: answered, Nano comes back.
     void failStart(Context& ctx, const std::string& why);
     void launchFailedNotice(Context& ctx, const std::string& kind);
+    std::string refuseLaunch(Context& ctx, const std::string& kind, const std::string& reply);
     bool startStage(Context& ctx, std::string* err);
     // Forks the game with the stdio given (-1: the default). Returns its pid, or -1 with *err.
     pid_t spawnGame(Context& ctx, int inFd, int outFd, int errFd, std::string* err);
@@ -1028,6 +1029,7 @@ std::string LaunchModule::onNextAfterPark(Context& ctx) {
     std::string err;
     if (!readNextSpec(ctx, &spec, &err)) {
         ctx.log("next:park refused: " + err);
+        writeSpecBack(ctx);   // the kept app goes on: launch.json is its own again
         return "error:" + err;
     }
     then_.on = true;
@@ -1087,8 +1089,10 @@ std::string LaunchModule::onRequest(Context& ctx, const Request& r) {
     // Keep Running (parity item 19): Nano's Launcher asks for a parked launch of the package it starts.
     if (const int n = parkedArg(r.arg, "resume")) return resumeParked(ctx, r, n);
     if (const int n = parkedArg(r.arg, "replace")) return replaceParked(ctx, r, n);
-    if (!r.arg.empty()) return "error:launch takes no argument";   // but resume:<n> and replace:<n>
+    if (!r.arg.empty() && r.arg != "failed")
+        return "error:launch takes no argument";   // but resume:<n>, replace:<n> and failed
     if (phase_ != Phase::Idle) return "error:a launch is already starting or running";
+    if (r.arg == "failed") return refuseLaunch(ctx, "", "ok");   // Nano could not hand one over
     const std::string err = prepareLaunch(ctx, r);
     if (!err.empty()) return err;
     return holdNano(ctx);
@@ -1096,10 +1100,11 @@ std::string LaunchModule::onRequest(Context& ctx, const Request& r) {
 
 std::string LaunchModule::prepareLaunch(Context& ctx, const Request& r) {
     std::string text;
-    if (!readFile(ctx.path(kLaunchJson), &text)) return std::string("error:no ") + kLaunchJson;
+    if (!readFile(ctx.path(kLaunchJson), &text))
+        return refuseLaunch(ctx, "", std::string("error:no ") + kLaunchJson);
     Active next;
     std::string err;
-    if (!parseSpec(text, &next.spec, &err)) return "error:launch.json: " + err;
+    if (!parseSpec(text, &next.spec, &err)) return refuseLaunch(ctx, "", "error:launch.json: " + err);
     next.request = r;
     a_ = next;
     const bool safeMode = ctx.store().get(kKeySafeMode) == "1";
@@ -1107,9 +1112,10 @@ std::string LaunchModule::prepareLaunch(Context& ctx, const Request& r) {
     bool defBrowser = false;
     if (!lookUpDefinition(ctx, a_.spec.definition, safeMode, &defKind, &defBrowser, &err) ||
         !checkAgainstDefinition(&a_.spec, defKind, defBrowser, safeMode, &err)) {
+        const std::string kind = a_.spec.kind;
         a_ = Active();
         ctx.log("launch refused: " + err);
-        return "error:" + err;
+        return refuseLaunch(ctx, kind, "error:" + err);
     }
     return "";
 }
@@ -1182,6 +1188,14 @@ std::string LaunchModule::replaceParked(Context& ctx, const Request& r, int n) {
 void LaunchModule::launchFailedNotice(Context& ctx, const std::string& kind) {
     const std::string named = ctx.store().get(kKeyLaunchNextKind);
     writeNanoNotice(ctx, "launch_failed", (named.empty() ? kind : named) == "app" ? "app" : "");
+}
+
+// A launch from the home refused before it began: Nano's menu has ended by then and nobody there reads the
+// answer, so the notice says it. Returns `reply`.
+std::string LaunchModule::refuseLaunch(Context& ctx, const std::string& kind, const std::string& reply) {
+    launchFailedNotice(ctx, kind);
+    if (!ctx.store().get(kKeyLaunchNextKind).empty()) ctx.store().set(kKeyLaunchNextKind, "");
+    return reply;
 }
 
 void LaunchModule::failStart(Context& ctx, const std::string& why) {
