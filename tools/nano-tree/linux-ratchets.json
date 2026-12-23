@@ -38,10 +38,10 @@
     "execv": 1,
     "fork": 1,
     "popen": 11,
-    "system": 24
+    "system": 22
   },
   "android_tool_literals": {
-    "total": 74
+    "total": 72
   },
   "android_includes": {
     "total": 105

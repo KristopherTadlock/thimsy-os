@@ -76,6 +76,16 @@ int pickMtpHost(const std::vector<HostCandidate>& candidates);
 constexpr int64_t kHostFindMs = 5000;    // the MTP host is looked for at most this often
 constexpr int64_t kHostScanMs = 30000;   // every process's open files are read at most this often
 
+// Whether the watchdog, which looks every 3 s on the render thread, searches /proc for the MTP host.
+// same: the host it knows is still that process. It is kept then, and searched for again now and
+// then, sooner while it is known only by its name; a host that ended is searched for at once, and so
+// is one after a mode was applied (sinceSearchMs below 0).
+bool watchSearchDue(bool same, bool byEndpoints, int64_t sinceSearchMs);
+
+// The pause before File Transfer is set up again after so many failures in a row: 5 s, doubled each
+// time up to 5 minutes, as every try takes the USB link down.
+int64_t applyRetryMs(int fails);
+
 // When mtpActivityTick looks for the MTP host. A host found by its endpoints is kept while it is
 // the same process. One found only by its name (MtpServer has not opened the endpoints yet) is
 // kept too, but looked for again every kHostFindMs, so the measure moves to the process that opens

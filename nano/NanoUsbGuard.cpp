@@ -126,6 +126,16 @@ int pickMtpHost(const std::vector<HostCandidate>& candidates) {
     return best;
 }
 
+bool watchSearchDue(bool same, bool byEndpoints, int64_t sinceSearchMs) {
+    return !same || sinceSearchMs < 0 || sinceSearchMs >= (byEndpoints ? kHostScanMs : kHostFindMs);
+}
+
+int64_t applyRetryMs(int fails) {
+    int64_t ms = 5000;
+    for (int i = 1; i < fails && ms < 300000; i++) ms *= 2;
+    return ms < 300000 ? ms : 300000;
+}
+
 bool HostSearch::due(bool known, bool byEndpoints, int64_t nowMs) const {
     if (known && byEndpoints) return false;
     return findMs_ == 0 || nowMs < findMs_ || nowMs - findMs_ >= kHostFindMs;
