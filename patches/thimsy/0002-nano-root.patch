@@ -52254,10 +52254,10 @@ index 00000000000..268e9c0d1dc
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoDiscs.cpp b/frameworks/base/cmds/gammaos-nano/NanoDiscs.cpp
 new file mode 100644
-index 00000000000..0cf44c358ce
+index 00000000000..c486dcda7b8
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoDiscs.cpp
-@@ -0,0 +1,617 @@
+@@ -0,0 +1,623 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -52643,10 +52643,12 @@ index 00000000000..0cf44c358ce
 +}
 +
 +// Renames from -> to, and the thumbnail beside it when there is one. The state first: a failure
-+// leaves the thumbnail alone.
++// leaves the thumbnail alone. With none to move, a thumbnail left at the new place goes: it showed the
++// state that was replaced there.
 +static bool moveState(const std::string& from, const std::string& to) {
 +    if (rename(from.c_str(), to.c_str()) != 0) return false;
-+    if (fileExists(from + ".png")) rename((from + ".png").c_str(), (to + ".png").c_str());
++    const std::string png = from + ".png", toPng = to + ".png";
++    if (!fileExists(png) || rename(png.c_str(), toPng.c_str()) != 0) unlink(toPng.c_str());
 +    return true;
 +}
 +
@@ -52754,7 +52756,11 @@ index 00000000000..0cf44c358ce
 +        if (d.line.empty() || d.line[0] == '/') continue;
 +        const std::string tail = "/" + d.line;
 +        if (seen == d.corePath) return want.corePath;
-+        if (seen.size() > tail.size() && seen.compare(seen.size() - tail.size(), tail.size(), tail) == 0)
++        // The same file under another name of its storage only: a disc index file that came along when the
++        // game was moved (internal storage to a card) names the old place, and a core that is given a path
++        // that is not its disc's starts on disc 1.
++        if (seen.size() > tail.size() && seen.compare(seen.size() - tail.size(), tail.size(), tail) == 0 &&
++            recordKey(seen) == recordKey(d.corePath))
 +            return seen.substr(0, seen.size() - tail.size()) + "/" + want.line;
 +    }
 +    return want.corePath;
@@ -52877,10 +52883,10 @@ index 00000000000..0cf44c358ce
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoDiscs.h b/frameworks/base/cmds/gammaos-nano/NanoDiscs.h
 new file mode 100644
-index 00000000000..f1e2da9b72a
+index 00000000000..b5f6fe3a6e4
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoDiscs.h
-@@ -0,0 +1,250 @@
+@@ -0,0 +1,252 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -52965,7 +52971,8 @@ index 00000000000..f1e2da9b72a
 +// The image_path to write for disc `index` of discs (parsed for the path RetroArch is handed): its
 +// corePath, or, when RetroArch's own disc index file (ldciText, from a game it ran) names one of these
 +// discs under another spelling of their folder (/storage/emulated/0/... for /sdcard/...), that
-+// spelling, as RetroArch and the core named it.
++// spelling, as RetroArch and the core named it. A file that names another place (the game was moved
++// with it) changes nothing.
 +std::string ldciImagePath(const std::string& ldciText, const std::vector<Disc>& discs, int index);
 +// The 0-based disc index in a disc index file's text; -1 when it is not one.
 +int ldciIndex(const std::string& text);
@@ -53086,7 +53093,8 @@ index 00000000000..f1e2da9b72a
 +// What to do with the state for a pick: autoExists, the disc it is on (-1 unknown), the chosen disc
 +// and whether that disc has a state put aside.
 +StateStep planState(bool autoExists, int stateDisc, int chosen, bool chosenStashed);
-+// Does it on autoPath (and its ".png" thumbnail when there is one): renames only. stashedAs: the
++// Does it on autoPath (and its ".png" thumbnail when there is one): renames only, but that the thumbnail
++// of a state that is replaced goes with it. stashedAs: the
 +// disc the old state went to (-1 unknown, -2 nothing put aside). ok false when a rename failed (then
 +// nothing is lost; the state may still be where it was).
 +// With discs given, the states are read first (stateFileDisc): the auto state's real disc replaces
