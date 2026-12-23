@@ -134,7 +134,7 @@ static bool overlayHasForegroundService(const std::string& pkg);
 // The monotonic clock nano-rescue's heartbeat uses (ns).
 static uint64_t overlayNowNs() { return (uint64_t)systemTime(SYSTEM_TIME_MONOTONIC); }
 // The heartbeat, for the SIGTERM handler: an overlay that ends up as the home must not leave the
-// heartbeat saying so (nano-rescue would give a later DS session's menu no focus).
+// heartbeat saying so (nano-rescue would take it for the home still being up).
 static std::atomic<nanorescue::OverlayHeartbeat*> sOverlayHb{nullptr};
 
 void NanoMenu::overlayInitLayer() {

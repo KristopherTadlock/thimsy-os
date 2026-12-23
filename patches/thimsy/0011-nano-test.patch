@@ -7421,10 +7421,10 @@ index 00000000000..ee70e9172aa
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/e2e/NanoBiosWorker_e2e_test.cpp b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoBiosWorker_e2e_test.cpp
 new file mode 100644
-index 00000000000..8a763c7775f
+index 00000000000..aedec086653
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoBiosWorker_e2e_test.cpp
-@@ -0,0 +1,1208 @@
+@@ -0,0 +1,1228 @@
 +// The BIOS installer's worker end to end on a fixture tree (a fake /data and a card under a scratch
 +// folder, Env.root): what lands where, what is left alone, and what it runs. `m gammaos_nano_bios_e2e_tests`.
 +// Runs as any user: chown and SELinux label failures are only logged.
@@ -7954,6 +7954,26 @@ index 00000000000..8a763c7775f
 +  EXPECT_TRUE(hasLine(p, "Xbox: Complex_4627.bin already installed")) << report;
 +  EXPECT_EQ(bios, get(console + "/bios.bin")) << report;
 +  EXPECT_EQ(0, p.conflicts) << report;
++}
++
++// The Xbox BIOS names have a catalogue row for each size: a reinstall (after hakuX's data was cleared)
++// puts back the one that was installed, of either size.
++TEST_F(BiosE2e, AReinstallPutsBackAnXboxBiosOfEitherSize) {
++  put(root + "/data/system/packages.list", get(root + "/data/system/packages.list") +
++      "com.rfandango.haku_x 10108 0 /data/user/0/com.rfandango.haku_x default 3003\n");
++  mkdirs(root + "/data/data/com.rfandango.haku_x");
++  const std::string installed = root + "/data/data/com.rfandango.haku_x/files/console/bios.bin";
++  const std::string source = folder + "/xbox/Complex_4627.bin";
++  for (const size_t size : {(size_t)262144, (size_t)1048576}) {
++    const std::string bios = pattern(size, 41);
++    put(source, bios);
++    InstallProgress p = install();
++    ASSERT_EQ(bios, get(installed)) << size << "\n" << allLines(p);
++    ASSERT_EQ(0, unlink(installed.c_str()));
++    p = install(true);
++    EXPECT_EQ(bios, get(installed)) << size << "\n" << allLines(p);
++    unlink(installed.c_str());
++  }
 +}
 +
 +// ---- GameCube (Dolphin) and the Xbox dashboard (hakuX), test 43's findings
@@ -30404,10 +30424,10 @@ index 00000000000..5c129eb8c1e
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonLabels_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonLabels_test.cpp
 new file mode 100644
-index 00000000000..06e4d811cbe
+index 00000000000..81ee7e4d9a1
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonLabels_test.cpp
-@@ -0,0 +1,467 @@
+@@ -0,0 +1,464 @@
 +// Per-game Button Map labels (wiibmap53, NanoButtonLabels.h): each game's key, a label's cleaning, the
 +// labels file (read, edit, the damaged and newer files left alone, atomic 0600 writes), the order of
 +// the user's and Thimsy's labels, and where the file is.
@@ -30871,9 +30891,6 @@ index 00000000000..06e4d811cbe
 +    EXPECT_EQ("/data/system/nano_button_labels.json", L::labelsPath(""));
 +    EXPECT_EQ("/data/system/nano_button_labels.json", L::labelsPath("relative"));
 +    EXPECT_EQ("/storage/ABCD-1234/ES-DE/nano/button_labels.json", L::labelsPath("/storage/ABCD-1234/ES-DE/"));
-+    // A reader as root: the card's own mount, internal storage's media folder.
-+    EXPECT_EQ("/mnt/media_rw/ABCD-1234/ES-DE/nano/button_labels.json", L::labelsPath("/storage/ABCD-1234/ES-DE", true));
-+    EXPECT_EQ("/data/media/0/ES-DE/nano/button_labels.json", L::labelsPath("/storage/emulated/0/ES-DE", true));
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapArcade_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapArcade_test.cpp
 new file mode 100644

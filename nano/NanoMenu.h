@@ -133,8 +133,8 @@ void nanoBtLpmSuspendGate(bool screenOff, bool& disabled);
 
 // Adapter that lets the shared NanoSliderHud spec draw through NanoMenu's
 // private GL primitives (drawQuad/drawText/measureText). Defined in
-// NanoMenuSystem.cpp; friended so the volume/brightness HUD matches the
-// the in-game overlay 1:1.
+// NanoMenuSystem.cpp; friended so the volume/brightness HUD looks
+// the same in every theme.
 struct NanoMenuSliderBackend;
 
 static const int MAX_PARTICLES = 150;
@@ -4072,7 +4072,7 @@ private:
     bool     mTouchVizScanLogged = false;
     bool     mTouchVizLayerShown = false;    // touchVizParkedTick shows the parked layer
     bool     mTouchVizPending = false;       // a parked change not drawn yet (the 30/s cap)
-    bool     mTouchVizBlocked = false;       // the parked layer can't be drawn now (the ring, a native game session)
+    bool     mTouchVizBlocked = false;       // the parked layer can't be drawn now (the ring, no display)
     int64_t  mTouchVizBannerGen = 0;         // the banner in the last parked frame (0: none)
     int64_t  mTouchVizDrawMs = 0;            // parked draws capped at 30/s
     int64_t  mTouchVizSettingsMs = 0;        // the last read of the two settings
@@ -5494,7 +5494,6 @@ private:
     // PS3 XMB cursor/enter sound (SE02_Cursor.wav): a dedicated low-latency SFX player, decoded once
     // and retriggered by a non-blocking atomic on each D-pad/touch move and on item enter. The audio
     // is mixed on the AAudio callback thread so it never touches nano's render performance.
-    NanoSfxPlayer mNavSfx;
     std::atomic<bool> mNavSfxLoaded{false};
     std::atomic<bool> mNavSfxOpening{false};
     void ps3NavSound();                      // cursor move (SE02_Cursor); thin wrapper over ps3Sfx

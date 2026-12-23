@@ -35764,10 +35764,10 @@ index 00000000000..e7953199211
 +}  // namespace nanogate
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoOverlayPause.h b/frameworks/base/cmds/gammaos-nano/NanoOverlayPause.h
 new file mode 100644
-index 00000000000..a2f187ae64a
+index 00000000000..fe297d673da
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoOverlayPause.h
-@@ -0,0 +1,1163 @@
+@@ -0,0 +1,1162 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -36125,7 +36125,7 @@ index 00000000000..a2f187ae64a
 +    kAppCtl,         // "appctl" (the default, nano-144's suspend): system_server's thimsy_app_control
 +                     // freezes the app as Android's cached-app freezer does (binder first, then the
 +                     // cgroup v2 freezer), pausing its audio players before and starting them after
-+                     // (2b25591a); a native session, which has no package, by its cgroup
++                     // (2b25591a). Only a package: nothing else is held
 +    kLifecycle,      // "lifecycle": ShaderControl's transparent NanoPauseActivity in front of the game,
 +                     // which gets onPause and loses focus and pauses itself, audio included. The PSP
 +                     // clock's pause (clockChoice)
@@ -36250,8 +36250,7 @@ index 00000000000..a2f187ae64a
 +// What the worker holds through lifecycle, retroarch_cmd or sigstop, written to
 +// /data/local/tmp/.nano_overlay_paused before it acts, so a later overlay process undoes it if this one
 +// dies while it holds the game: "<driver> <toggled> <package>\n". appctl needs none: system_server
-+// resumes what a dead overlay suspended (its death token), and a frozen native session is in the
-+// frozen marker that the overlay's start-up pass and its SIGTERM handler thaw.
++// resumes what a dead overlay suspended (its death token).
 +struct PauseRecord {
 +    Driver driver = Driver::kNone;
 +    bool toggled = false;   // retroarch_cmd: Nano sent PAUSE_TOGGLE

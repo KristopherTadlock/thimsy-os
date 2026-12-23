@@ -529,6 +529,26 @@ TEST_F(BiosE2e, XboxDumpsUnderXemuNamesLandInHakuX) {
   EXPECT_EQ(0, p.conflicts) << report;
 }
 
+// The Xbox BIOS names have a catalogue row for each size: a reinstall (after hakuX's data was cleared)
+// puts back the one that was installed, of either size.
+TEST_F(BiosE2e, AReinstallPutsBackAnXboxBiosOfEitherSize) {
+  put(root + "/data/system/packages.list", get(root + "/data/system/packages.list") +
+      "com.rfandango.haku_x 10108 0 /data/user/0/com.rfandango.haku_x default 3003\n");
+  mkdirs(root + "/data/data/com.rfandango.haku_x");
+  const std::string installed = root + "/data/data/com.rfandango.haku_x/files/console/bios.bin";
+  const std::string source = folder + "/xbox/Complex_4627.bin";
+  for (const size_t size : {(size_t)262144, (size_t)1048576}) {
+    const std::string bios = pattern(size, 41);
+    put(source, bios);
+    InstallProgress p = install();
+    ASSERT_EQ(bios, get(installed)) << size << "\n" << allLines(p);
+    ASSERT_EQ(0, unlink(installed.c_str()));
+    p = install(true);
+    EXPECT_EQ(bios, get(installed)) << size << "\n" << allLines(p);
+    unlink(installed.c_str());
+  }
+}
+
 // ---- GameCube (Dolphin) and the Xbox dashboard (hakuX), test 43's findings
 
 namespace {

@@ -645,7 +645,7 @@ TEST(StoreOpen, DefaultRootsFollowTheEnvironment) {
 }
 
 // The per-app package lists (thimsy/pkg_list.h): base, then _1, _2, ... until an empty one; Keep
-// Running never keeps RetroArch or the DS player.
+// Running never keeps RetroArch.
 TEST(PkgList, BaseAndContinuations) {
     std::map<std::string, std::string> keys;
     const thimsy::PkgListGet get = [&keys](const std::string& k) {
@@ -671,4 +671,5 @@ TEST(PkgList, BaseAndContinuations) {
     EXPECT_TRUE(thimsy::neverKept("com.retroarch.aarch64"));
     EXPECT_TRUE(thimsy::neverKept("com.RetroArch.ra32"));
     EXPECT_FALSE(thimsy::neverKept("org.ppsspp.ppsspp"));
+    EXPECT_FALSE(thimsy::neverKept("com.example.dsplayer"));   // a DS app is one like any other
 }

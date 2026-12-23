@@ -204,8 +204,8 @@ file-by-file index and per-subsystem docs.
   (SurfaceFlinger/fbdev capture is black on the DRM-direct path).
 
 `Android.bp` defines the `gammaos-nano` binary (ThinLTO, Cortex-A55 tuning, `-O3`
-`-ffast-math` for the render hot path), the vendored static libs (`liba52_nano`,
-`librcheevos_nano`), and the prebuilt asset packages.
+`-ffast-math` for the render hot path), the vendored static lib
+(`liba52_nano`), and the prebuilt asset packages.
 
 ## Performance invariants (non-negotiable on low-end SoCs)
 

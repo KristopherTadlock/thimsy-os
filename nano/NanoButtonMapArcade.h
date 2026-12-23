@@ -167,8 +167,8 @@ std::string mameCfgFolder(const SaveDirInputs& in);
 // button k, 0 when its sequence has none (NONE, a key, another pad: not on the pad in hand).
 using MameCfgButtons = std::map<int, int>;   // k -> j
 // The <port type="P1_BUTTONk"> entries of a cfg's <system name="..."> (the game's set, or "default")
-// with a <newseq type="standard">: a bounded scan of the text, not an XML parser (a native game
-// shares this file and has no tinyxml2). False when the text is not a MAME cfg (no <mameconfig>, a
+// with a <newseq type="standard">: a bounded scan of the text, not an XML parser (this
+// file needs no tinyxml2). False when the text is not a MAME cfg (no <mameconfig>, a
 // tag that never closes, the system missing, or larger than kMaxMameCfg): then nothing changes.
 bool parseMameCfg(const std::string& text, const std::string& system, MameCfgButtons* out);
 // The layout with the cfg's buttons applied: game button k is pressed by RetroPad joy[j-1] instead

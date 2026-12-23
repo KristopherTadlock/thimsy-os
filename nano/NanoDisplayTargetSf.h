@@ -78,14 +78,6 @@ inline std::vector<Display> sfDisplays(const std::vector<PhysicalDisplayId>& ids
     return out;
 }
 
-// A monitor is in use: SurfaceFlinger lists one (as the screen, beside the panel, or mirroring it),
-// not merely a connector reading connected.
-inline bool monitorListed() {
-    for (const Display& d : sfDisplays(SurfaceComposerClient::getPhysicalDisplayIds()))
-        if (!d.internal && !d.ghost) return true;
-    return false;
-}
-
 // choose() with the properties, for displays already gathered (sfDisplays).
 inline Choice sfChoose(const std::vector<Display>& displays) {
     char port[PROPERTY_VALUE_MAX] = {};

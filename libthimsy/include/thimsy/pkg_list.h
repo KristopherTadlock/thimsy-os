@@ -8,8 +8,8 @@
 // <base>_2, ... so a long list fits the ~91-character value cap; the first empty continuation ends
 // it. Header only; every call reads the store through `get`, so it is never asked per frame.
 //
-// Keep Running (parity item 19) also never keeps RetroArch or the DS player, whatever the list says
-// (Android's nanoKeepAppAlive; the shared code's isGame test): neverKept says which packages those are.
+// Keep Running (parity item 19) also never keeps RetroArch, whatever the list says (Android's
+// nanoKeepAppAlive; the shared code's isGame test): neverKept says which packages are its.
 #pragma once
 
 #include <functional>

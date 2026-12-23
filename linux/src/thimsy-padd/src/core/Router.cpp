@@ -971,7 +971,7 @@ void Router::goHome(bool quitSent) {
     // Keep Running in Background (parity item 19): a kept package goes home without its quit, as
     // Android's nanoBackHoldKeeps, and the overlay parks it (overlayGoHomeStep). Only where the image
     // keeps apps (the session's kKeepRunningKey), for a package on the list (its continuations too)
-    // that is not RetroArch or the DS player, and with a Nano menu to park it: without the overlay
+    // that is not RetroArch, and with a Nano menu to park it: without the overlay
     // nothing could, so the quit is what brings Nano back.
     if (s.overlay) {
         const std::string pkg = host_->get(pp::kGamePackageKey);

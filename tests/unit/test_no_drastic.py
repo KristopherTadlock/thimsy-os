@@ -1,7 +1,9 @@
 """Nano has no DS player of its own and no handling of DraStic (docs/linux/DECISIONS.md,
 CU-DRASTIC-REMOVE): a copy the user installs is an app like any other. The product's sources, data,
-scripts and tests do not name it, but for the places listed here, each with its reason.
+scripts and tests do not name it, but for the places listed here, each with its reason. The words of
+that player's own menus are gone from the translations too.
 """
+import json
 import os
 import re
 import unittest
@@ -54,7 +56,32 @@ def naming_lines(path):
             if any(m.group(0) != "dsEmu" for m in NAME.finditer(line))]
 
 
+# Words only that player's menus and messages had a reason for: a translated text with one of them must
+# still be a text of the sources.
+PLAYER_WORDS = re.compile(r"\bDS\b|\bGBA\b|\bPiP\b|\bRA\b|\b3D\b|RetroAchievements|[Hh]ardcore|[Aa]chievement|"
+                          r"[Cc]heat|[Ll]eaderboard|[Oo]verride|[Qq]uick (?:[Ss]ave|[Ll]oad)|Run-Ahead|Stylus|Slot-2")
+
+
 class NoDrastic(util.TestCase):
+    def test_no_translation_of_its_menus_is_left(self):
+        nano = os.path.join(util.ROOT, "nano")
+        texts = []
+        for folder, dirs, names in os.walk(nano):
+            dirs[:] = [d for d in dirs if d not in ("i18n", "test", "tests")]
+            for name in names:
+                if name.endswith((".cpp", ".h", ".inc", ".json", ".txt")):
+                    with open(os.path.join(folder, name), "rb") as f:
+                        texts.append(f.read().decode("utf-8", "replace"))
+        source = re.sub(r'"\s*\n\s*"', "", "\n".join(texts))   # a literal over several lines is one text
+        i18n = os.path.join(nano, "ps3xmb", "i18n")
+        languages = sorted(n for n in os.listdir(i18n) if n.endswith(".json"))
+        self.assertEqual(len(languages), 21)
+        for name in languages:
+            with open(os.path.join(i18n, name), encoding="utf-8") as f:
+                keys = [k for k in json.load(f) if PLAYER_WORDS.search(k)]
+            left = [k for k in keys if json.dumps(k, ensure_ascii=False)[1:-1] not in source]
+            self.assertEqual(left, [], name)
+
     def test_the_product_does_not_name_it(self):
         found, seen = [], set()
         for rel, path in product_files():

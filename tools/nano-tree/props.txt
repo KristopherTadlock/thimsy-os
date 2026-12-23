@@ -495,7 +495,6 @@ persist.gsf.sec_rot
 persist.sys.device_provisioned
 persist.sys.gammaeq
 persist.sys.gammaeq.enable
-persist.sys.gammaeq.force
 persist.sys.gammaeq.postgain_db
 persist.sys.gammaeq.preamp_db
 persist.sys.gammaeq.spk_only
@@ -579,7 +578,6 @@ service.bootanim.exit
 service.bootanim.nano_action
 service.bootanim.nano_retroarch
 sys.boot_completed
-sys.gammaeq.route.spk
 sys.gammaos.bindings.enabled
 sys.gammaos.bt.inbound
 sys.gammaos.bt.inbound_open

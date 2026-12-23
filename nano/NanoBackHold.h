@@ -1,8 +1,8 @@
 // Back held for 3 seconds always ends in Nano's menu (nano-144 backhold48, OWNER_DECISIONS_45.md
 // backhold; HOTKEYS.md "Back held for 3 seconds always ends in Nano's menu"). Header only and plain
 // C++, so Nano's host tests and Linux's thimsy-padd share one copy. Android decides the same thing in
-// ThimsyBackHold.java (PhoneWindowManager), which keeps the Android-only steps (the native game's exit,
-// the system's dialogs and keyboards, the tasks of the second screen): the timings and the go_home
+// ThimsyBackHold.java (PhoneWindowManager), which keeps the Android-only steps
+// (the system's dialogs and keyboards, the tasks of the second screen): the timings and the go_home
 // numbering here are its, held to them by tests/unit/test_back_hold.py (CU-W40-C4-2).
 //
 // The request: Nano's overlay reads sys.gammaos.nano.go_home (a number), closes every pop-up,

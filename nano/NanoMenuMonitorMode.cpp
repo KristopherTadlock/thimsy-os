@@ -466,8 +466,8 @@ void NanoMenu::mainScreenOpen() {
 
 // A pick: nothing for the screen that is main already. The app with focus on the main screen is held
 // still through the swap; a game Nano started is also named, for system_server to refuse one the new
-// screen would restart: an emulator's, or an app Android Games lists. The DS player is refused here,
-// and so is a ROM game Nano can't name.
+// screen would restart: an emulator's, or an app Android Games lists. A ROM game Nano
+// can't name is refused here.
 void NanoMenu::mainScreenChosen(int sel) {
     if (sel < 0 || sel > 1 || !mainScreenRowsShown()) return;
     const bool panel = sel == 1;

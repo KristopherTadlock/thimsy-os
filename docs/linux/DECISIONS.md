@@ -3618,7 +3618,8 @@ By Claude (autonomous; for owner audit). A review of the W40 pull requests as on
   parked. DraStic's rows in Daijishou's and ES-DE's own lists stay, as in the published files, so a user
   who installs it can pick it *(an owner question: keep or drop the rows)*. The generic parts with a real
   user stay under generic names: a native game's focus, pause and rescue (Linux), `NanoDsLayout`
-  (WatermelonDS, SeedlessDS), and `GammaEqDsp.h`, whose only user is now Linux's thimsy-eq.
+  (WatermelonDS, SeedlessDS), and `GammaEqDsp.h`, whose only user is now Linux's thimsy-eq (the gate, gain
+  and reload helpers only the player called are gone from it).
   `tests/unit/test_no_drastic.py` keeps the rest out.
 - **User data is not touched.** It stays where it was: on Android `drastic-nano` on internal storage, or
   the folder in `persist.gammaos.drastic.data_dir` (saves, states, cheats), the app's own data, the card's
@@ -3628,7 +3629,12 @@ By Claude (autonomous; for owner audit). A review of the W40 pull requests as on
   or gives to nano.
 - **What a user of DraStic loses:** Nano no longer syncs its settings to the card or points it at the
   folder again when the card gets a new id: where Move Emulator Files had moved the folder, the user picks
-  it again in DraStic. The 128 KB and 512 KB DS firmware files left the BIOS list with it.
+  it again in DraStic. The 128 KB and 512 KB DS firmware files left the BIOS list with it. A BIOS
+  reinstall takes the catalogue row of the file's own size, so a file of a size that left the list stays
+  where it is and an Xbox BIOS of either size (a row each) is put back.
+- **The player's texts** leave all 21 translation files: the 315 that its menus, messages, cheats and
+  achievements used (read from its own sources) and nothing else does. Other texts without a user, older
+  than this, are not touched. `test_no_drastic.py` checks that none of the player's comes back.
 - **Proof:** the host tests and scenarios. The changed framework sections were checked against the pinned
   base files with `git apply --check`. No AOSP build and no device run: the Soong graph without the two
   modules and the policy without their labels are proven by the next AOSP build.

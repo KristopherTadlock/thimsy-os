@@ -690,10 +690,19 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
                 }
                 struct stat st;
                 if (lstat(c.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) continue;
-                // A name and size entry: a size the catalogue no longer takes (an older image's) stays where it is.
-                if (cat[m.file].match == MATCH_NAME && !nameMatches(cat[m.file], cat[m.file].name, (uint64_t)st.st_size)) continue;
+                // A name can have a row for each size (the Xbox BIOSes): the row this file fits. None: a size
+                // the catalogue no longer takes (an older image's) stays where it is.
+                int fits = m.file;
+                if (cat[m.file].match == MATCH_NAME) {
+                    fits = -1;
+                    for (size_t i = 0; i < cat.size() && fits < 0; i++)
+                        if (row == cat[i].row && cname == cat[i].name && nameMatches(cat[i], cname, (uint64_t)st.st_size))
+                            fits = (int)i;
+                    if (fits < 0) continue;
+                }
                 std::string s;
                 if (!hashFile(c, &s, nullptr, true) || s != sha) continue;
+                m.file = fits;
                 m.src = c;
                 m.size = (uint64_t)st.st_size;
                 break;

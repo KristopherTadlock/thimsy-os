@@ -3379,8 +3379,7 @@ is back.
     pointer for apps on the monitor is not proven.
   - A swap is refused while a game Nano started would restart on the new
     screen (an app in Android Games whose manifest doesn't say it is a
-    game), while the DS player runs, while an emulator shows its second
-    screen (Azahar, WatermelonDS), during Keep This Resolution?, and for 3 s
+    game), while an emulator shows its second screen (Azahar, WatermelonDS), during Keep This Resolution?, and for 3 s
     after a swap, a plug-in or a switch to Dual Screen.
     Output Resolution is refused until the monitor is main again.
   - The choice is kept across reboots and plug-ins: with Built-in Screen

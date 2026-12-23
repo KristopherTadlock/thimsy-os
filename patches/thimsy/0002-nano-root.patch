@@ -19728,25 +19728,208 @@ index e4ca3c88f67..00000000000
 -} // namespace fakejni
 -} // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/GammaEqDsp.h b/frameworks/base/cmds/gammaos-nano/GammaEqDsp.h
-index 414583df1b3..90ddbc4e211 100644
+index 414583df1b3..df127aa9322 100644
 --- a/frameworks/base/cmds/gammaos-nano/GammaEqDsp.h
 +++ b/frameworks/base/cmds/gammaos-nano/GammaEqDsp.h
-@@ -1,11 +1,11 @@
+@@ -1,15 +1,15 @@
 -// GammaEQ processing for the drastic-nano AAudio sink.
 +// The GammaEQ chain as a header, for the Linux build's thimsy-eq (linux/src/thimsy-eq), its only user.
  //
  // The chain below is a verbatim copy of the GammaEQ modules in
  // frameworks/av/services/audioflinger/Threads.cpp (speaker PEQ, low band protector, mid
- // protector, CrystalizerLite, StereoWidenerHB, their property reloads and the global gains).
+-// protector, CrystalizerLite, StereoWidenerHB, their property reloads and the global gains).
 -// AudioFlinger applies them on its normal mixer write; an AAudio MMAP stream never passes
 -// through that mixer, so the sink applies the same chain itself, in the same order and at
 -// the same 48 kHz, driven by the same persist.sys.spk.* / persist.sys.gammaeq.* properties.
++// protector, CrystalizerLite, StereoWidenerHB and their loaders). The gate, the global gains and
++// the reloads are thimsy-eq's own (EqGate, EqChain, EqWatch).
 +// AudioFlinger applies them on its normal mixer write; Linux has no AudioFlinger, so thimsy-eq
 +// applies the same chain itself, in the same order and at the same 48 kHz, driven by the same
 +// persist.sys.spk.* / persist.sys.gammaeq.* properties.
  // Keep the two copies identical: a change to the AudioFlinger chain belongs here too.
  #pragma once
  #include <cutils/properties.h>
+-#include <utils/Timers.h>
+ #include <log/log.h>
+ #include <cmath>
+ #include <cstdint>
+@@ -19,25 +19,6 @@
+ 
+ namespace gammaeq {
+ using std::min; using std::max;
+-/* GammaEQ speaker-only gating (fast-path safe) */
+-static inline bool gammaeqSpeakerOnlyEnabled() {
+-    return property_get_bool("persist.sys.gammaeq.spk_only", true);
+-}
+-
+-static inline bool gammaeqForceAllOutputs() {
+-    return property_get_bool("persist.sys.gammaeq.force", false);
+-}
+-
+-// Master enable for the whole GammaEQ chain (OFF by default).
+-// Nothing will run unless you explicitly set persist.sys.gammaeq.enable=1.
+-static inline bool gammaeqMasterEnabled() {
+-    return property_get_bool("persist.sys.gammaeq.enable", false);
+-}
+-
+-static inline bool isSpeakerRoutedNow() {
+-    // Property maintained by Threads.cpp when SPEAKER route is active.
+-    return property_get_bool("sys.gammaeq.route.spk", true);
+-}
+ 
+ // ---- Simple 2-stage stereo PEQ with soft limiter (properties-driven) --------
+ struct SpeakerPEQ {
+@@ -62,7 +43,6 @@ struct SpeakerPEQ {
+     bool  keepHeadroom{true};
+     float limiter{0.0f}; // 0 = off
+     int   seq{0};
+-    int64_t lastCheckNs{0};
+     BQ s1, s2;
+ 
+     inline void softLimit(float* x, size_t n) const {
+@@ -135,21 +115,6 @@ static inline void loadSpeakerPEQFromProps(SpeakerPEQ& s) {
+     if (s.enabled && !wasEnabled) { s.s1.reset(); s.s2.reset(); }
+ }
+ 
+-static inline void maybeReloadPEQ(SpeakerPEQ& s) {
+-    const int64_t now = systemTime(SYSTEM_TIME_MONOTONIC);
+-    const bool due = (now - s.lastCheckNs) > seconds(1);
+-    // Consider bumps on BOTH seq props (A13 parity for hot-reload).
+-    int cur = s.seq;
+-    if (due) {
+-        const int seq1 = propInt("persist.sys.spk.peq.seq",  s.seq);
+-        const int seq2 = propInt("persist.sys.spk.peq2.seq", s.seq);
+-        cur = max(seq1, seq2);
+-    }
+-    if (!due && cur == s.seq) return;
+-    loadSpeakerPEQFromProps(s);
+-    s.lastCheckNs = now;
+-}
+-
+ // ---- Low-Band Protector (LBP): tame bass peaks without dulling mids/highs ----
+ struct LowBandProtector {
+     std::atomic<bool>  enabled{false};
+@@ -157,7 +122,6 @@ struct LowBandProtector {
+     std::atomic<float> thr{0.85f};
+     std::atomic<float> atk_ms{4.f}, rel_ms{60.f};
+     int seq{0};
+-    int64_t lastCheckNs{0};
+     float zL{0}, zR{0};
+     float envL{0}, envR{0};
+     float aAtk{0}, aRel{0};
+@@ -222,15 +186,6 @@ static inline void lbpLoad(LowBandProtector& c) {
+     c.seq = property_get_int32("persist.sys.spk.lbp.seq", 0);
+ }
+ 
+-static inline void lbpMaybeReload(LowBandProtector& c) {
+-    const int64_t now = systemTime(SYSTEM_TIME_MONOTONIC);
+-    if (now - c.lastCheckNs > seconds(1) ||
+-            property_get_int32("persist.sys.spk.lbp.seq", c.seq) != c.seq) {
+-        lbpLoad(c);
+-        c.lastCheckNs = now;
+-    }
+-}
+-
+ // ---- Mid Protector (MP): limit *center* (Mid L+R) but keep side spacious ----
+ struct MidProtector {
+     std::atomic<bool>  enabled{false};
+@@ -238,7 +193,6 @@ struct MidProtector {
+     std::atomic<float> thr{0.90f};
+     std::atomic<float> atk_ms{3.f}, rel_ms{80.f};
+     int seq{0};
+-    int64_t lastCheckNs{0};
+     float zLpL{0}, zLpR{0};
+     float env{0};
+     float aAtk{0}, aRel{0};
+@@ -307,15 +261,6 @@ static inline void mpLoad(MidProtector& c) {
+     c.seq = property_get_int32("persist.sys.spk.mp.seq", 0);
+ }
+ 
+-static inline void mpMaybeReload(MidProtector& c) {
+-    const int64_t now = systemTime(SYSTEM_TIME_MONOTONIC);
+-    if (now - c.lastCheckNs > seconds(1) ||
+-            property_get_int32("persist.sys.spk.mp.seq", c.seq) != c.seq) {
+-        mpLoad(c);
+-        c.lastCheckNs = now;
+-    }
+-}
+-
+ // ---- CrystalizerLite (A13 parity): high-band enhancer with pre/post gain & HPF corner ----
+ struct CrystalizerLite {
+     std::atomic<bool>  enabled{false};
+@@ -323,7 +268,6 @@ struct CrystalizerLite {
+     std::atomic<float> pregain_db{-6.f}, postgain_db{0.f};
+     std::atomic<float> cornerHz{9000.f};
+     int seq{0};
+-    int64_t lastCheckNs{0};
+     float zL{0}, zR{0};
+     float a{0}, b{0};
+ 
+@@ -379,20 +323,11 @@ static inline void crystLoad(CrystalizerLite& c) {
+     c.seq = property_get_int32("persist.sys.spk.cryst.seq", 0);
+ }
+ 
+-static inline void crystMaybeReload(CrystalizerLite& c) {
+-    const int64_t now = systemTime(SYSTEM_TIME_MONOTONIC);
+-    if (now - c.lastCheckNs > seconds(1) ||
+-            property_get_int32("persist.sys.spk.cryst.seq", c.seq) != c.seq) {
+-        crystLoad(c);
+-        c.lastCheckNs = now;
+-    }
+-}
+-
+ // ---- Stereo widener: M/S with side HPF, wet/dry mix, no pregain/limiter ----
+ struct StereoWidenerHB {
+     std::atomic<bool>  enabled{false};
+     std::atomic<float> amount{1.0f}, mix{0.35f}, pregain{1.0f}, limit{1.0f}, fc{2500.0f};
+-    int seq{0}; int64_t lastCheckNs{0};
++    int seq{0};
+     float zL{0}, zR{0}, a{0}, b{0};
+     float sLP{0};
+     void updateCoef(uint32_t sr) {
+@@ -449,42 +384,4 @@ static inline void wideLoad(StereoWidenerHB& w) {
+     w.seq = property_get_int32("persist.sys.spk.wide.seq", 0);
+ }
+ 
+-static inline void wideMaybeReload(StereoWidenerHB& w) {
+-    const int64_t now = systemTime(SYSTEM_TIME_MONOTONIC);
+-    if (now - w.lastCheckNs > seconds(1) ||
+-            property_get_int32("persist.sys.spk.wide.seq", w.seq) != w.seq) {
+-        wideLoad(w);
+-        w.lastCheckNs = now;
+-    }
+-}
+-
+-// Optional global post-gain (after chain) to restore loudness safely.
+-static inline float getGlobalPostampLin() {
+-    static float sLin = 1.0f;
+-    static int64_t sLast = 0;
+-    const int64_t now = systemTime(SYSTEM_TIME_MONOTONIC);
+-    if (now - sLast > seconds(1)) {
+-        char v[PROPERTY_VALUE_MAX] = {};
+-        const float db = (property_get("persist.sys.gammaeq.postgain_db", v, nullptr) > 0)
+-                         ? (float)atof(v) : 0.0f;
+-        sLin = db2lin(db);
+-        sLast = now;
+-    }
+-    return sLin;
+-}
+-
+-// Optional global pre-attenuator (dB) to avoid tripping HAL speaker protection
+-static inline float getGlobalPreampLin() {
+-    static float sLin = 1.0f;
+-    static int64_t sLast = 0;
+-    const int64_t now = systemTime(SYSTEM_TIME_MONOTONIC);
+-    if (now - sLast > seconds(1)) {
+-        char v[PROPERTY_VALUE_MAX] = {};
+-        const float db = (property_get("persist.sys.gammaeq.preamp_db", v, nullptr) > 0)
+-                         ? (float)atof(v) : 0.0f;
+-        sLin = db2lin(db);
+-        sLast = now;
+-    }
+-    return sLin;
+-}
+ }  // namespace gammaeq
 diff --git a/frameworks/base/cmds/gammaos-nano/GammaRgbProcess.h b/frameworks/base/cmds/gammaos-nano/GammaRgbProcess.h
 new file mode 100644
 index 00000000000..e10e7010953
@@ -20204,7 +20387,7 @@ index d991daff7b3..160ee13f635 100644
      }
      case RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE:
 diff --git a/frameworks/base/cmds/gammaos-nano/LibretroRunner.h b/frameworks/base/cmds/gammaos-nano/LibretroRunner.h
-index 4dd56c762e6..7f587734838 100644
+index 4dd56c762e6..5429aa64558 100644
 --- a/frameworks/base/cmds/gammaos-nano/LibretroRunner.h
 +++ b/frameworks/base/cmds/gammaos-nano/LibretroRunner.h
 @@ -9,6 +9,7 @@
@@ -20224,10 +20407,12 @@ index 4dd56c762e6..7f587734838 100644
  class LibretroRunner {
  public:
      LibretroRunner();
-@@ -59,6 +62,28 @@ public:
+@@ -59,8 +62,28 @@ public:
      // Set input state (called before runFrame)
      void setButton(unsigned port, unsigned button, bool pressed);
      void setAnalog(unsigned port, unsigned index, unsigned id, int16_t value);
+-
+-    bool isInitialized() const { return mInitialized; }
 +    // An analog button's pull (RETRO_DEVICE_INDEX_ANALOG_BUTTON, 0..0x7fff): the triggers' axes
 +    // (NanoTriggerKeys.h). A button with none reads as its digital state, full or 0.
 +    void setAnalogButton(unsigned port, unsigned id, int16_t value);
@@ -20251,9 +20436,9 @@ index 4dd56c762e6..7f587734838 100644
 +        mChainContent = contentPath;
 +    }
  
-     bool isInitialized() const { return mInitialized; }
- 
-@@ -113,6 +138,7 @@ private:
+     // Try running the first frame with crash guard (catches SIGSEGV from
+     // cores that need BIOS/dynarec permissions not available in bootanim domain)
+@@ -113,6 +136,7 @@ private:
      bool (*retro_unserialize)(const void*, size_t) = nullptr;
      size_t (*retro_get_memory_size)(unsigned) = nullptr;
      void* (*retro_get_memory_data)(unsigned) = nullptr;
@@ -20261,7 +20446,7 @@ index 4dd56c762e6..7f587734838 100644
  
      // Video state
      GLuint mFrameTex = 0;
-@@ -134,9 +160,12 @@ private:
+@@ -134,9 +158,12 @@ private:
      // Audio state (null driver — no output)
      double mSampleRate = 44100.0;
  
@@ -24413,15 +24598,15 @@ index b07b02c0759..fa6bfa336cb 100644
      void    release();                                        // stop and close the stream; the clip stays loaded and a later trigger reopens it
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBackHold.h b/frameworks/base/cmds/gammaos-nano/NanoBackHold.h
 new file mode 100644
-index 00000000000..4f1699af2c3
+index 00000000000..bc01d160e9d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBackHold.h
 @@ -0,0 +1,97 @@
 +// Back held for 3 seconds always ends in Nano's menu (nano-144 backhold48, OWNER_DECISIONS_45.md
 +// backhold; HOTKEYS.md "Back held for 3 seconds always ends in Nano's menu"). Header only and plain
 +// C++, so Nano's host tests and Linux's thimsy-padd share one copy. Android decides the same thing in
-+// ThimsyBackHold.java (PhoneWindowManager), which keeps the Android-only steps (the native game's exit,
-+// the system's dialogs and keyboards, the tasks of the second screen): the timings and the go_home
++// ThimsyBackHold.java (PhoneWindowManager), which keeps the Android-only steps
++// (the system's dialogs and keyboards, the tasks of the second screen): the timings and the go_home
 +// numbering here are its, held to them by tests/unit/test_back_hold.py (CU-W40-C4-2).
 +//
 +// The request: Nano's overlay reads sys.gammaos.nano.go_home (a number), closes every pop-up,
@@ -28829,10 +29014,10 @@ index 00000000000..6c7762dba0b
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.cpp b/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.cpp
 new file mode 100644
-index 00000000000..ade4586bc3c
+index 00000000000..545acd4f899
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.cpp
-@@ -0,0 +1,1484 @@
+@@ -0,0 +1,1493 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -29525,10 +29710,19 @@ index 00000000000..ade4586bc3c
 +                }
 +                struct stat st;
 +                if (lstat(c.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) continue;
-+                // A name and size entry: a size the catalogue no longer takes (an older image's) stays where it is.
-+                if (cat[m.file].match == MATCH_NAME && !nameMatches(cat[m.file], cat[m.file].name, (uint64_t)st.st_size)) continue;
++                // A name can have a row for each size (the Xbox BIOSes): the row this file fits. None: a size
++                // the catalogue no longer takes (an older image's) stays where it is.
++                int fits = m.file;
++                if (cat[m.file].match == MATCH_NAME) {
++                    fits = -1;
++                    for (size_t i = 0; i < cat.size() && fits < 0; i++)
++                        if (row == cat[i].row && cname == cat[i].name && nameMatches(cat[i], cname, (uint64_t)st.st_size))
++                            fits = (int)i;
++                    if (fits < 0) continue;
++                }
 +                std::string s;
 +                if (!hashFile(c, &s, nullptr, true) || s != sha) continue;
++                m.file = fits;
 +                m.src = c;
 +                m.size = (uint64_t)st.st_size;
 +                break;
@@ -34979,10 +35173,10 @@ index 00000000000..3ceee483af3
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonLabels.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonLabels.cpp
 new file mode 100644
-index 00000000000..73a4e0aae0e
+index 00000000000..e443790cf5e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonLabels.cpp
-@@ -0,0 +1,487 @@
+@@ -0,0 +1,482 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -35234,15 +35428,10 @@ index 00000000000..73a4e0aae0e
 +    return std::string();
 +}
 +
-+std::string labelsPath(const std::string& esdeDirIn, bool rawForRoot) {
++std::string labelsPath(const std::string& esdeDirIn) {
 +    std::string dir = esdeDirIn;
 +    while (dir.size() > 1 && dir.back() == '/') dir.pop_back();
 +    if (dir.size() <= 1 || dir[0] != '/') return kInternalPath;
-+    if (rawForRoot) {
-+        if (dir.compare(0, 20, "/storage/emulated/0/") == 0) dir = "/data/media/0/" + dir.substr(20);
-+        else if (dir.compare(0, 9, "/storage/") == 0 && dir.compare(0, 14, "/storage/self/") != 0)
-+            dir = "/mnt/media_rw/" + dir.substr(9);
-+    }
 +    return dir + "/" + kEsdeRel;
 +}
 +
@@ -35472,10 +35661,10 @@ index 00000000000..73a4e0aae0e
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonLabels.h b/frameworks/base/cmds/gammaos-nano/NanoButtonLabels.h
 new file mode 100644
-index 00000000000..802e6ba002d
+index 00000000000..572b470c74a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonLabels.h
-@@ -0,0 +1,144 @@
+@@ -0,0 +1,143 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -35502,8 +35691,8 @@ index 00000000000..802e6ba002d
 +//                          "labels":{"Shake":"Spin attack","Buttons/A":"Jump"}}]}
 +//
 +// in /data/system/nano_button_labels.json, or <ES-DE folder>/nano/button_labels.json when the library
-+// was moved to the card (persist.gammaos.nano.esde.dir set). Nano is the only writer; a game
-+// reads. A file that is there but does not read or parse is never overwritten (the names.json rule).
++// was moved to the card (persist.gammaos.nano.esde.dir set). Nano is the only writer.
++// A file that is there but does not read or parse is never overwritten (the names.json rule).
 +// Pure (file I/O only on the paths given): host-tested, and shared with the Linux build (OA-4).
 +#pragma once
 +
@@ -35559,9 +35748,8 @@ index 00000000000..802e6ba002d
 +std::string romStem(const std::string& romPath);
 +
 +// Where the labels file is: <esdeDir>/nano/button_labels.json when esdeDir (the property) is set,
-+// else kInternalPath. rawForRoot: a /storage/<id>/ folder as root reads it, /mnt/media_rw/<id>/
-+// (a native game runs as root and reads the card's own mount).
-+std::string labelsPath(const std::string& esdeDir, bool rawForRoot = false);
++// else kInternalPath.
++std::string labelsPath(const std::string& esdeDir);
 +
 +// ---- the file ----
 +
@@ -38970,7 +39158,7 @@ index 00000000000..45e37c0b5bb
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapArcade.h b/frameworks/base/cmds/gammaos-nano/NanoButtonMapArcade.h
 new file mode 100644
-index 00000000000..6fd78a06e96
+index 00000000000..37075681b33
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapArcade.h
 @@ -0,0 +1,222 @@
@@ -39143,8 +39331,8 @@ index 00000000000..6fd78a06e96
 +// button k, 0 when its sequence has none (NONE, a key, another pad: not on the pad in hand).
 +using MameCfgButtons = std::map<int, int>;   // k -> j
 +// The <port type="P1_BUTTONk"> entries of a cfg's <system name="..."> (the game's set, or "default")
-+// with a <newseq type="standard">: a bounded scan of the text, not an XML parser (a native game
-+// shares this file and has no tinyxml2). False when the text is not a MAME cfg (no <mameconfig>, a
++// with a <newseq type="standard">: a bounded scan of the text, not an XML parser (this
++// file needs no tinyxml2). False when the text is not a MAME cfg (no <mameconfig>, a
 +// tag that never closes, the system missing, or larger than kMaxMameCfg): then nothing changes.
 +bool parseMameCfg(const std::string& text, const std::string& system, MameCfgButtons* out);
 +// The layout with the cfg's buttons applied: game button k is pressed by RetroPad joy[j-1] instead
@@ -46503,7 +46691,7 @@ index 00000000000..35546df00b7
 +}  // namespace nanoconfirm
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoControlCenter.cpp b/frameworks/base/cmds/gammaos-nano/NanoControlCenter.cpp
-index 4e5b500403f..1e6b26bd210 100644
+index 4e5b500403f..03b903fb1d3 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoControlCenter.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoControlCenter.cpp
 @@ -8,14 +8,27 @@
@@ -47397,7 +47585,7 @@ index 4e5b500403f..1e6b26bd210 100644
              }
              else if (mCcPage == 2) ccOnSettingsTap(mCcDownX, mCcDownY);
          }
-@@ -1489,30 +1548,30 @@ void NanoMenu::ccTouchFrame() {
+@@ -1489,30 +1548,29 @@ void NanoMenu::ccTouchFrame() {
          // backlight node ccApplySlider writes is VOLATILE: on wake the display framework re-applies the
          // stored brightness and clobbers it. In unified mode both panels follow system screen_brightness
          // (verified 1:1 on this panel); in split mode the top panel (slot d1) is driven+persisted through
@@ -47416,10 +47604,11 @@ index 4e5b500403f..1e6b26bd210 100644
 +                shellCmd(c);
              } else {
                  // Unified brightness: this is nano's own level too. The home re-asserts mBrightness
-                 // (applyBrightness) the moment the app exits, and a fresh process after a DRM
+-                // (applyBrightness) the moment the app exits, and a fresh process after a DRM
 -                // drastic-nano session adopts persist.gammaos.nano.brightness on its first tick, so
-+                // a native session adopts persist.gammaos.nano.brightness on its first tick, so
-                 // unless both are updated here the Control Centre change is undone on return to the
+-                // unless both are updated here the Control Centre change is undone on return to the
++                // (applyBrightness) the moment the app exits, and a fresh process starts with
++                // persist.gammaos.nano.brightness, so unless both are updated here the Control Centre change is undone on return to the
                  // menu. Scale the raw node value to nano's 0..255 level (max is 255 on this panel).
                  const int mx = (mCcHeldSlider == 0) ? sCc.briTopMax : sCc.briBotMax;
                  int lvl = (mx > 0) ? (int)lroundf((float)v * 255.0f / (float)mx) : v;
@@ -47436,7 +47625,7 @@ index 4e5b500403f..1e6b26bd210 100644
          }
          mCcHeldSlider = -1;
          sWokeThisTouch = false;
-@@ -1525,6 +1584,7 @@ void NanoMenu::ccOnTap(float px, float py) {
+@@ -1525,6 +1583,7 @@ void NanoMenu::ccOnTap(float px, float py) {
      for (int i = 0; i < 8; i++) {
          float x, y; ccTileXY(i, x, y);
          if (px >= x && px <= x + CC_TW && py >= y && py <= y + CC_TH) {
@@ -47444,7 +47633,7 @@ index 4e5b500403f..1e6b26bd210 100644
              switch (CC_TILE[i].act) {
                  case A_SLEEP: {
                      if (!mCcSleeping && mCcSleepDir >= 0) {
-@@ -1550,7 +1610,8 @@ void NanoMenu::ccOnTap(float px, float py) {
+@@ -1550,7 +1609,8 @@ void NanoMenu::ccOnTap(float px, float py) {
                      break;
                  }
                  case A_SHADER: {
@@ -47454,7 +47643,7 @@ index 4e5b500403f..1e6b26bd210 100644
                      property_set("persist.gammaos.shader.enable", on ? "0" : "1");
                      break;
                  }
-@@ -1580,21 +1641,32 @@ void NanoMenu::ccOnTap(float px, float py) {
+@@ -1580,21 +1640,32 @@ void NanoMenu::ccOnTap(float px, float py) {
                          mCcActiveSeeded = false;     // re-seed the idle timer so the returning CC does not auto-sleep
                      } else {
                          // Capture the CONTENT panel (the launched app on the other screen), NOT the
@@ -47499,7 +47688,7 @@ index 4e5b500403f..1e6b26bd210 100644
              }
              return;
          }
-@@ -1618,28 +1690,24 @@ int NanoMenu::ccSliderAt(float px, float py) {
+@@ -1618,28 +1689,24 @@ int NanoMenu::ccSliderAt(float px, float py) {
      return -1;
  }
  
@@ -47536,7 +47725,7 @@ index 4e5b500403f..1e6b26bd210 100644
      mCcMapLastBot = bot; mCcMapLastTop = top; mCcMapLastSetMs = nowMs();
  }
  
-@@ -1724,10 +1792,14 @@ void NanoMenu::ccUpdateSleep() {
+@@ -1724,10 +1791,14 @@ void NanoMenu::ccUpdateSleep() {
  // bottom panel is free for the dashboard during app play in either theme.
  bool NanoMenu::controlCenterActive() {
      if (!mControlCenterEnabled) return false;
@@ -50290,10 +50479,10 @@ index 00000000000..1d6c32d0084
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoDisplayTargetSf.h b/frameworks/base/cmds/gammaos-nano/NanoDisplayTargetSf.h
 new file mode 100644
-index 00000000000..89b3104c669
+index 00000000000..f530c0ad6d1
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoDisplayTargetSf.h
-@@ -0,0 +1,101 @@
+@@ -0,0 +1,93 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -50372,14 +50561,6 @@ index 00000000000..89b3104c669
 +        out.push_back(d);
 +    }
 +    return out;
-+}
-+
-+// A monitor is in use: SurfaceFlinger lists one (as the screen, beside the panel, or mirroring it),
-+// not merely a connector reading connected.
-+inline bool monitorListed() {
-+    for (const Display& d : sfDisplays(SurfaceComposerClient::getPhysicalDisplayIds()))
-+        if (!d.internal && !d.ghost) return true;
-+    return false;
 +}
 +
 +// choose() with the properties, for displays already gathered (sfDisplays).

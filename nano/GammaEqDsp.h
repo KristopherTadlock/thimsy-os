@@ -2,14 +2,14 @@
 //
 // The chain below is a verbatim copy of the GammaEQ modules in
 // frameworks/av/services/audioflinger/Threads.cpp (speaker PEQ, low band protector, mid
-// protector, CrystalizerLite, StereoWidenerHB, their property reloads and the global gains).
+// protector, CrystalizerLite, StereoWidenerHB and their loaders). The gate, the global gains and
+// the reloads are thimsy-eq's own (EqGate, EqChain, EqWatch).
 // AudioFlinger applies them on its normal mixer write; Linux has no AudioFlinger, so thimsy-eq
 // applies the same chain itself, in the same order and at the same 48 kHz, driven by the same
 // persist.sys.spk.* / persist.sys.gammaeq.* properties.
 // Keep the two copies identical: a change to the AudioFlinger chain belongs here too.
 #pragma once
 #include <cutils/properties.h>
-#include <utils/Timers.h>
 #include <log/log.h>
 #include <cmath>
 #include <cstdint>
@@ -19,25 +19,6 @@
 
 namespace gammaeq {
 using std::min; using std::max;
-/* GammaEQ speaker-only gating (fast-path safe) */
-static inline bool gammaeqSpeakerOnlyEnabled() {
-    return property_get_bool("persist.sys.gammaeq.spk_only", true);
-}
-
-static inline bool gammaeqForceAllOutputs() {
-    return property_get_bool("persist.sys.gammaeq.force", false);
-}
-
-// Master enable for the whole GammaEQ chain (OFF by default).
-// Nothing will run unless you explicitly set persist.sys.gammaeq.enable=1.
-static inline bool gammaeqMasterEnabled() {
-    return property_get_bool("persist.sys.gammaeq.enable", false);
-}
-
-static inline bool isSpeakerRoutedNow() {
-    // Property maintained by Threads.cpp when SPEAKER route is active.
-    return property_get_bool("sys.gammaeq.route.spk", true);
-}
 
 // ---- Simple 2-stage stereo PEQ with soft limiter (properties-driven) --------
 struct SpeakerPEQ {
@@ -62,7 +43,6 @@ struct SpeakerPEQ {
     bool  keepHeadroom{true};
     float limiter{0.0f}; // 0 = off
     int   seq{0};
-    int64_t lastCheckNs{0};
     BQ s1, s2;
 
     inline void softLimit(float* x, size_t n) const {
@@ -135,21 +115,6 @@ static inline void loadSpeakerPEQFromProps(SpeakerPEQ& s) {
     if (s.enabled && !wasEnabled) { s.s1.reset(); s.s2.reset(); }
 }
 
-static inline void maybeReloadPEQ(SpeakerPEQ& s) {
-    const int64_t now = systemTime(SYSTEM_TIME_MONOTONIC);
-    const bool due = (now - s.lastCheckNs) > seconds(1);
-    // Consider bumps on BOTH seq props (A13 parity for hot-reload).
-    int cur = s.seq;
-    if (due) {
-        const int seq1 = propInt("persist.sys.spk.peq.seq",  s.seq);
-        const int seq2 = propInt("persist.sys.spk.peq2.seq", s.seq);
-        cur = max(seq1, seq2);
-    }
-    if (!due && cur == s.seq) return;
-    loadSpeakerPEQFromProps(s);
-    s.lastCheckNs = now;
-}
-
 // ---- Low-Band Protector (LBP): tame bass peaks without dulling mids/highs ----
 struct LowBandProtector {
     std::atomic<bool>  enabled{false};
@@ -157,7 +122,6 @@ struct LowBandProtector {
     std::atomic<float> thr{0.85f};
     std::atomic<float> atk_ms{4.f}, rel_ms{60.f};
     int seq{0};
-    int64_t lastCheckNs{0};
     float zL{0}, zR{0};
     float envL{0}, envR{0};
     float aAtk{0}, aRel{0};
@@ -222,15 +186,6 @@ static inline void lbpLoad(LowBandProtector& c) {
     c.seq = property_get_int32("persist.sys.spk.lbp.seq", 0);
 }
 
-static inline void lbpMaybeReload(LowBandProtector& c) {
-    const int64_t now = systemTime(SYSTEM_TIME_MONOTONIC);
-    if (now - c.lastCheckNs > seconds(1) ||
-            property_get_int32("persist.sys.spk.lbp.seq", c.seq) != c.seq) {
-        lbpLoad(c);
-        c.lastCheckNs = now;
-    }
-}
-
 // ---- Mid Protector (MP): limit *center* (Mid L+R) but keep side spacious ----
 struct MidProtector {
     std::atomic<bool>  enabled{false};
@@ -238,7 +193,6 @@ struct MidProtector {
     std::atomic<float> thr{0.90f};
     std::atomic<float> atk_ms{3.f}, rel_ms{80.f};
     int seq{0};
-    int64_t lastCheckNs{0};
     float zLpL{0}, zLpR{0};
     float env{0};
     float aAtk{0}, aRel{0};
@@ -307,15 +261,6 @@ static inline void mpLoad(MidProtector& c) {
     c.seq = property_get_int32("persist.sys.spk.mp.seq", 0);
 }
 
-static inline void mpMaybeReload(MidProtector& c) {
-    const int64_t now = systemTime(SYSTEM_TIME_MONOTONIC);
-    if (now - c.lastCheckNs > seconds(1) ||
-            property_get_int32("persist.sys.spk.mp.seq", c.seq) != c.seq) {
-        mpLoad(c);
-        c.lastCheckNs = now;
-    }
-}
-
 // ---- CrystalizerLite (A13 parity): high-band enhancer with pre/post gain & HPF corner ----
 struct CrystalizerLite {
     std::atomic<bool>  enabled{false};
@@ -323,7 +268,6 @@ struct CrystalizerLite {
     std::atomic<float> pregain_db{-6.f}, postgain_db{0.f};
     std::atomic<float> cornerHz{9000.f};
     int seq{0};
-    int64_t lastCheckNs{0};
     float zL{0}, zR{0};
     float a{0}, b{0};
 
@@ -379,20 +323,11 @@ static inline void crystLoad(CrystalizerLite& c) {
     c.seq = property_get_int32("persist.sys.spk.cryst.seq", 0);
 }
 
-static inline void crystMaybeReload(CrystalizerLite& c) {
-    const int64_t now = systemTime(SYSTEM_TIME_MONOTONIC);
-    if (now - c.lastCheckNs > seconds(1) ||
-            property_get_int32("persist.sys.spk.cryst.seq", c.seq) != c.seq) {
-        crystLoad(c);
-        c.lastCheckNs = now;
-    }
-}
-
 // ---- Stereo widener: M/S with side HPF, wet/dry mix, no pregain/limiter ----
 struct StereoWidenerHB {
     std::atomic<bool>  enabled{false};
     std::atomic<float> amount{1.0f}, mix{0.35f}, pregain{1.0f}, limit{1.0f}, fc{2500.0f};
-    int seq{0}; int64_t lastCheckNs{0};
+    int seq{0};
     float zL{0}, zR{0}, a{0}, b{0};
     float sLP{0};
     void updateCoef(uint32_t sr) {
@@ -449,42 +384,4 @@ static inline void wideLoad(StereoWidenerHB& w) {
     w.seq = property_get_int32("persist.sys.spk.wide.seq", 0);
 }
 
-static inline void wideMaybeReload(StereoWidenerHB& w) {
-    const int64_t now = systemTime(SYSTEM_TIME_MONOTONIC);
-    if (now - w.lastCheckNs > seconds(1) ||
-            property_get_int32("persist.sys.spk.wide.seq", w.seq) != w.seq) {
-        wideLoad(w);
-        w.lastCheckNs = now;
-    }
-}
-
-// Optional global post-gain (after chain) to restore loudness safely.
-static inline float getGlobalPostampLin() {
-    static float sLin = 1.0f;
-    static int64_t sLast = 0;
-    const int64_t now = systemTime(SYSTEM_TIME_MONOTONIC);
-    if (now - sLast > seconds(1)) {
-        char v[PROPERTY_VALUE_MAX] = {};
-        const float db = (property_get("persist.sys.gammaeq.postgain_db", v, nullptr) > 0)
-                         ? (float)atof(v) : 0.0f;
-        sLin = db2lin(db);
-        sLast = now;
-    }
-    return sLin;
-}
-
-// Optional global pre-attenuator (dB) to avoid tripping HAL speaker protection
-static inline float getGlobalPreampLin() {
-    static float sLin = 1.0f;
-    static int64_t sLast = 0;
-    const int64_t now = systemTime(SYSTEM_TIME_MONOTONIC);
-    if (now - sLast > seconds(1)) {
-        char v[PROPERTY_VALUE_MAX] = {};
-        const float db = (property_get("persist.sys.gammaeq.preamp_db", v, nullptr) > 0)
-                         ? (float)atof(v) : 0.0f;
-        sLin = db2lin(db);
-        sLast = now;
-    }
-    return sLin;
-}
 }  // namespace gammaeq

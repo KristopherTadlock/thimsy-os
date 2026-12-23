@@ -355,7 +355,7 @@ enum class Driver {
     kAppCtl,         // "appctl" (the default, nano-144's suspend): system_server's thimsy_app_control
                      // freezes the app as Android's cached-app freezer does (binder first, then the
                      // cgroup v2 freezer), pausing its audio players before and starting them after
-                     // (2b25591a); a native session, which has no package, by its cgroup
+                     // (2b25591a). Only a package: nothing else is held
     kLifecycle,      // "lifecycle": ShaderControl's transparent NanoPauseActivity in front of the game,
                      // which gets onPause and loses focus and pauses itself, audio included. The PSP
                      // clock's pause (clockChoice)
@@ -480,8 +480,7 @@ inline Undo abandonUndo(Driver d, bool exitKey, bool keptRunning) {
 // What the worker holds through lifecycle, retroarch_cmd or sigstop, written to
 // /data/local/tmp/.nano_overlay_paused before it acts, so a later overlay process undoes it if this one
 // dies while it holds the game: "<driver> <toggled> <package>\n". appctl needs none: system_server
-// resumes what a dead overlay suspended (its death token), and a frozen native session is in the
-// frozen marker that the overlay's start-up pass and its SIGTERM handler thaw.
+// resumes what a dead overlay suspended (its death token).
 struct PauseRecord {
     Driver driver = Driver::kNone;
     bool toggled = false;   // retroarch_cmd: Nano sent PAUSE_TOGGLE

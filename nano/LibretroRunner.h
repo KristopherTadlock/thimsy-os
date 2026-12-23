@@ -85,8 +85,6 @@ public:
         mChainContent = contentPath;
     }
 
-    bool isInitialized() const { return mInitialized; }
-
     // Try running the first frame with crash guard (catches SIGSEGV from
     // cores that need BIOS/dynarec permissions not available in bootanim domain)
     bool trySafeFirstFrame();

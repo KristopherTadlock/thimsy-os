@@ -45,7 +45,7 @@ On an ARC-D, an app or standalone emulator set to Keep Running in Background beh
 - The Phase 0 lease spike itself (OQ-LEASES); its result is this item's first device test.
 - A second hand-over method (the master hand-off on the game's own fd): Q7 rules it out.
 - Kill All / Kill Background rows: nano-144 builds none.
-- RetroArch and the DS player: never kept (Android's rule, kept in shared code).
+- RetroArch: never kept (Android's rule, kept in shared code).
 - Dual Screen and Dual-Stack apps; a kept launch under Dual Screen is a later follow-up.
 - Quick Resume (plan item 7) and Quick Menu launches (plan item 4), except the interactions named below.
 

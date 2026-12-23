@@ -784,7 +784,7 @@ Design: `docs/linux/design/parity-19-keep-running.md`; DECISIONS KEEPRUN-1 to -8
 (CI compiles); the marker ships off until device checks 1 and 2 pass.
 
 - **Who is kept.** A launch whose launch.json `package` is on `persist.gammaos.nano.background_pkgs`
-  (base and `_1`, `_2`, ...; `thimsy/pkg_list.h`), not RetroArch or the DS player, on an image with
+  (base and `_1`, `_2`, ...; `thimsy/pkg_list.h`), not RetroArch, on an image with
   `/usr/share/thimsy/features/keep-running` and MemTotal above 1300000 kB (`nano/NanoLowMem.h`; an
   unreadable MemTotal counts as low), run by the stage on KMS with the plane hook, with no Dual
   Screen lease and `sys.thimsy.display.leases` = 1. The session writes `sys.thimsy.keep_running`

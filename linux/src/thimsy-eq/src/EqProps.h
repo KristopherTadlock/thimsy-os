@@ -39,8 +39,7 @@ namespace thimsyeq {
 extern const char* const kEqKeys[];
 extern const size_t kEqKeyCount;
 
-// The gate's keys (GammaEqDsp.h's gammaeqMasterEnabled, gammaeqForceAllOutputs and
-// gammaeqSpeakerOnlyEnabled; their defaults: off, off, on).
+// The gate's keys, as AudioFlinger's (their defaults: off, off, on).
 constexpr const char kKeyEnable[] = "persist.sys.gammaeq.enable";
 constexpr const char kKeyForce[] = "persist.sys.gammaeq.force";
 constexpr const char kKeySpeakerOnly[] = "persist.sys.gammaeq.spk_only";

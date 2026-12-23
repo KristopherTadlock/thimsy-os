@@ -86,7 +86,7 @@ stays off. Without inotify the first snapshot stays: a change applies from the n
 | `src/EqGate.{h,cpp}` | the gate |
 | `src/EqProps.{h,cpp}` | the snapshot, `kEqKeys`, the property calls GammaEqDsp.h makes |
 | `src/EqWatch.{h,cpp}` | the store watch |
-| `compat/` | `cutils/properties.h`, `utils/Timers.h`, `log/log.h`: what GammaEqDsp.h includes |
+| `compat/` | `cutils/properties.h`, `log/log.h`: what GammaEqDsp.h includes |
 | `tests/eq_test.cpp` | the property rules, the gate, the chain against the golden vectors, the watch |
 | `tests/extplug_test.cpp` | the plugin loaded by alsa-lib over a file PCM and the null PCM |
 | `tests/gen_golden.py`, `tests/golden/gammaeq-48k.txt` | the golden vectors: the chain worked out again in Python with single-precision rounding |

@@ -729,7 +729,7 @@ bool adbOverNetwork() {
 
 }  // namespace
 
-// On a thread of its own, at normal priority: the render loop parks (a DS session, DRM sleep) and
+// On a thread of its own, at normal priority: the render loop parks (DRM sleep) and
 // runs at real-time priority, neither of which suits sysfs polling and starting a service. Started early
 // in readyToRun, before the startup's card reads (a computer's copy can hold them for minutes, and a
 // restarted Nano must take the MTP watch and its wakelock over at once); the render loop's call is

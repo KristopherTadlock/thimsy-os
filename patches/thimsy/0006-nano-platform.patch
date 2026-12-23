@@ -9328,7 +9328,7 @@ index 00000000000..4bcea952e64
 +
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/docs/ARCHITECTURE.md b/frameworks/base/cmds/gammaos-nano/docs/ARCHITECTURE.md
-index 6ea9728fdc3..4ae8f7e8c5b 100644
+index 6ea9728fdc3..e5b1da6c4f7 100644
 --- a/frameworks/base/cmds/gammaos-nano/docs/ARCHITECTURE.md
 +++ b/frameworks/base/cmds/gammaos-nano/docs/ARCHITECTURE.md
 @@ -1,7 +1,7 @@
@@ -9442,6 +9442,17 @@ index 6ea9728fdc3..4ae8f7e8c5b 100644
 +players, demuxers, codecs, OSK, runners, scraper, net/shares/OTA, hardware audio, settings,
  file management, i18n/strings, support). See [SUBSYSTEMS.md](SUBSYSTEMS.md) for the full
  file-by-file index and per-subsystem docs.
+ 
+@@ -133,8 +204,8 @@ file-by-file index and per-subsystem docs.
+   (SurfaceFlinger/fbdev capture is black on the DRM-direct path).
+ 
+ `Android.bp` defines the `gammaos-nano` binary (ThinLTO, Cortex-A55 tuning, `-O3`
+-`-ffast-math` for the render hot path), the vendored static libs (`liba52_nano`,
+-`librcheevos_nano`), and the prebuilt asset packages.
++`-ffast-math` for the render hot path), the vendored static lib
++(`liba52_nano`), and the prebuilt asset packages.
+ 
+ ## Performance invariants (non-negotiable on low-end SoCs)
  
 diff --git a/frameworks/base/cmds/gammaos-nano/docs/README.md b/frameworks/base/cmds/gammaos-nano/docs/README.md
 index 6cf1e0b845d..d2b83fa248d 100644
