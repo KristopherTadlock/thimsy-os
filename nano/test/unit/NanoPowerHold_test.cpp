@@ -86,3 +86,21 @@ TEST(ShutdownExit, SafeModeOrQuickResumeOffRearmsNothing) {
         EXPECT_TRUE(shutdownExit(true, platformCloses, false, true).keepPrime) << platformCloses;
     }
 }
+
+TEST(RetroArchProcess, IsKnownByItsOwnName) {
+    EXPECT_TRUE(isRetroArchProcess("com.retroarch.aarch64"));
+    EXPECT_TRUE(isRetroArchProcess("com.retroarch.ra32"));
+    EXPECT_TRUE(isRetroArchProcess("com.retroarch"));
+    EXPECT_TRUE(isRetroArchProcess("com.retroarch.aarch64:service"));
+    EXPECT_TRUE(isRetroArchProcess("/usr/bin/retroarch"));
+    EXPECT_TRUE(isRetroArchProcess("retroarch"));
+}
+
+TEST(RetroArchProcess, ACommandAboutItIsNotIt) {
+    // What /proc holds for a compile of the app: the arguments follow the name's NUL.
+    EXPECT_FALSE(isRetroArchProcess("cmd\0package\0compile\0com.retroarch.aarch64"));
+    EXPECT_FALSE(isRetroArchProcess("sh"));
+    EXPECT_FALSE(isRetroArchProcess("/system/bin/retroarch-helper"));
+    EXPECT_FALSE(isRetroArchProcess("com.retroarchive"));
+    EXPECT_FALSE(isRetroArchProcess(""));
+}

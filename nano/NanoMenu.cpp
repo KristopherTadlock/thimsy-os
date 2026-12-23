@@ -3259,9 +3259,13 @@ bool NanoMenu::threadLoop() {
         // before isLaunchReady() was true; handleSelect() re-enters
         // the same launch path the original press hit. Navigation
         // handlers (handleUp/Down/Left/Right/Back) clear the pending
-        // flag, so this only fires if the user is still parked on
-        // the same item they originally selected.
-        if (mLaunchPending && isLaunchReady()) {
+        // flag, and so does a highlight that touch moved to another row
+        // (a chooser's answer and a search result name their game). A
+        // dialog that opened meanwhile must not get the press: the
+        // launch waits until it has closed.
+        if (mLaunchPending && mDiscLaunch.chosen < 0 && !mGSearchWaits && launchFocus() != mLaunchFocus)
+            cancelPendingLaunch();
+        if (mLaunchPending && !launchBehindModal() && isLaunchReady()) {
             ALOGI("NanoMenu: deferred launch firing -- system ready");
             mLaunchPending = false;
             mShowLaunchBusy = false;
@@ -3270,6 +3274,7 @@ bool NanoMenu::threadLoop() {
             // chooser again, and on DSi not a button select, which never launches).
             if (mDiscLaunch.chosen >= 0) discChosen(mDiscLaunch.chosen);
             else if (mGSearchWaits) gsearchStartWaiting();   // a search result: the menu is on something else
+            else if (mNdsTheme && mPs3Xmb && !ndsInModal()) ndsNavSelect(true);   // DSi: the touch that launches
             else handleSelect();
             // The A release came long ago, so stamp the launch effect here, unless A is still held
             // (its release then starts it, as for a normal press).

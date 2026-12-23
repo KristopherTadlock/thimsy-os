@@ -18,6 +18,7 @@
 #include "NanoAppFiles.h"  // sdCanon, sdUnder, sdOnShare
 #include "NanoBiosUtil.h"  // rawView, appView
 #include "NanoLaunch.h"    // shellQuote
+#include "NanoPowerHold.h" // isRetroArchProcess
 #include "NanoRaConfig.h"
 #include "platform/seams/Apps.h"            // the RetroArch stop and grant (CU-W40-C1)
 #include "platform/seams/EmulatorPaths.h"   // ScummVM's list (CU-EMU-DEFS)
@@ -1024,7 +1025,7 @@ void NanoMenu::fileCopyThreadFunc(std::vector<FileCopyPair> pairs) {
             overlayPauseRelease(overlaypause::releaseCall(held, false, true, false));
             property_set("sys.gammaos.nano.drop_input", "0");
             property_set("sys.gammaos.nano.overlay_esc", "1");
-            for (int i = 0; i < 50 && isRetroArchRunning(); i++) {
+            for (int i = 0; i < nanolaunchguard::kEscWaitMs / 100 && isRetroArchRunning(); i++) {
                 // The overlay can also be raised over RetroArch while it quits, and its hold pauses it
                 // again (lifecycle: the pause activity takes its focus; Linux: the gate closes), which
                 // would end in the force-stop below without its save. Whenever it is held it is let
@@ -1230,14 +1231,10 @@ bool raProcessRunning() {
         snprintf(path, sizeof(path), "/proc/%s/cmdline", e->d_name);
         const int fd = open(path, O_RDONLY | O_CLOEXEC);
         if (fd < 0) continue;
-        char cmd[64] = {};
+        char cmd[256] = {};
         const ssize_t n = read(fd, cmd, sizeof(cmd) - 1);
         close(fd);
-        if (n <= 0) continue;
-        static const char kPkg[] = "com.retroarch.aarch64";   // "<package>" or "<package>:<process>"
-        found = strncmp(cmd, kPkg, sizeof(kPkg) - 1) == 0 && (cmd[sizeof(kPkg) - 1] == '\0' || cmd[sizeof(kPkg) - 1] == ':');
-        const char* slash = strrchr(cmd, '/');   // cmd ends at the program's own name
-        found = found || strcmp(slash ? slash + 1 : cmd, "retroarch") == 0;
+        found = n > 0 && powerhold::isRetroArchProcess(cmd);
     }
     closedir(d);
     return found;

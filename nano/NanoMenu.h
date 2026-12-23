@@ -1002,13 +1002,17 @@ private:
     // Drop the queued launch (called from navigation handlers and
     // handleBack so navigating away cancels the pending launch).
     void cancelPendingLaunch();
+    std::string launchFocus();   // the row a waiting launch presses A on, by what it starts
+    bool launchBehindModal();    // a dialog or menu opened over the home since the launch was asked for
+    std::string mLaunchFocus;    // launchFocus() when it was
+    bool mLaunchFromModal = false;   // it was asked for from one that is still up (the ES-DE menu's apps)
     void renderLaunchBusyToast();
 
     // Battery HUD
     void pollBattery();
     void pollVolume();   // refresh mVolume from the PWM-published prop when not mid-burst
     // DSi top-screen status indicators (replace the username): wifi / bluetooth / audio.
-    // Throttled sysfs+procfs poll so the status bar reflects the real radio/audio state.
+    // Throttled poll so the status bar reflects the real radio/audio state.
     void pollNdsStatus();
     int  mNdsStatusPollTicks = 0;   // frames until next radio/audio state read
     int  mNdsWifiState = 0;         // 0 off, 1 on-not-associated, 2 connected

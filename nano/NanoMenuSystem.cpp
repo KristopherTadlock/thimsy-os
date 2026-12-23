@@ -25,20 +25,10 @@
 #include <cstring>
 #include <dirent.h>
 #include <fcntl.h>
-#include <atomic>
-#include <thread>
+#include <mutex>
 #include <unistd.h>
 #include <math.h>
 #include <string>
-
-#include <aidl/android/hardware/health/BatteryStatus.h>
-#include <aidl/android/hardware/health/IHealth.h>
-#include <aidl/android/hardware/light/ILights.h>
-#include <aidl/android/hardware/light/HwLight.h>
-#include <aidl/android/hardware/light/HwLightState.h>
-#include <aidl/android/hardware/light/LightType.h>
-#include <android/binder_manager.h>
-#include <android/hardware/health/2.0/IHealth.h>   // HIDL fallback (Brick ships @2.0)
 
 #include <cutils/properties.h>
 #include <utils/Log.h>
@@ -50,7 +40,7 @@
 #include "NanoMenu.h"
 #include "NanoMenuShaders.h"
 #include "NanoPlatform.h"
-#include "NanoPowerHold.h"   // shutdownExit
+#include "NanoPowerHold.h"   // shutdownExit, isRetroArchProcess
 #include "NanoSdMove.h"
 #include "NanoSliderHud.h"
 
@@ -395,7 +385,36 @@ bool NanoMenu::isLaunchReady() const {
     return true;
 }
 
+// What the highlight is on, by the game or app and not by its place: a list that is sorted again keeps its
+// answer, another row does not.
+std::string NanoMenu::launchFocus() {
+    if (!mPs3Xmb) return std::string();
+    if (mEsdeTheme && mPs3Stack.empty()) {
+        if (!mEsdeInGamelist || mEsdeSysSel < 0 || mEsdeSysSel >= (int)mEsdeSysList.size()) return std::string();
+        const int s = mEsdeSysList[mEsdeSysSel];
+        if (s < 0 || s >= (int)mXmbSystems.size()) return std::string();
+        const auto& roms = mXmbSystems[s].roms;
+        return mEsdeGameSel >= 0 && mEsdeGameSel < (int)roms.size() ? roms[mEsdeGameSel] : std::string();
+    }
+    if ((mNdsTheme || mMinimaTheme) && mPs3Stack.empty() && mNdsAtRoot) return std::string();
+    const std::vector<Ps3Item>& items = ps3CurItems();
+    const int sel = ps3CurSel();
+    if (sel < 0 || sel >= (int)items.size()) return std::string();
+    const Ps3Item& it = items[sel];
+    const std::string rom = rowRom(it);
+    return !rom.empty() ? rom : std::to_string((int)it.kind) + ":" + (it.payloadStr.empty() ? it.label : it.payloadStr);
+}
+
+bool NanoMenu::launchBehindModal() {
+    const bool modal = ndsInModal();
+    if (!modal) mLaunchFromModal = false;
+    return modal && !mLaunchFromModal;
+}
+
 void NanoMenu::showLaunchBusyToast() {
+    if (mNdsButtonSelect && !mOverlayMode) return;   // DSi home: a button never launches (ndsNavSelect), so nothing waits
+    mLaunchFocus = launchFocus();
+    mLaunchFromModal = ndsInModal();
     mGSearchWaits = false;   // the launch asked for now, not a search result's from before
     mBusyLine1.clear(); mBusyLine2.clear();   // fall back to the default "Booting up..." wording
     mShowLaunchBusy = true;
@@ -485,29 +504,40 @@ void NanoMenu::renderLaunchBusyToast() {
     float sf = fminf((float)mWidth / 1080.0f, (float)mHeight / 720.0f);
     if (sf < 0.5f) sf = 0.5f;
 
-    const char* line1 = mBusyLine1.empty() ? trDyn("Booting up...") : mBusyLine1.c_str();
-    const char* line2 = mBusyLine1.empty() ? trDyn("Your game will launch shortly")
-                                           : mBusyLine2.c_str();
+    const std::string line1 = mBusyLine1.empty() ? trDyn("Booting up...") : mBusyLine1;
+    const std::string line2 = mBusyLine1.empty() ? trDyn("Your game will launch shortly") : mBusyLine2;
     float scale1 = 2.5f * sf;
     float scale2 = 1.5f * sf;
 
-    float w1 = measureText(line1, scale1);
-    float w2 = measureText(line2, scale2);
-    float wMax = fmaxf(w1, w2);
-
     float pad = 24.0f * sf;
     float gap = 16.0f * sf;
+    // A long message goes on over more rows; the panel never runs off the screen's sides.
+    const float room = mWidth - pad * 2;
+    const std::vector<std::string> rows1 = wrapTextToWidth(line1, scale1, room);
+    const std::vector<std::string> rows2 = line2.empty() ? std::vector<std::string>()
+                                                         : wrapTextToWidth(line2, scale2, room);
+    float wMax = 0.0f;
+    for (const std::string& r : rows1) wMax = fmaxf(wMax, measureText(r.c_str(), scale1));
+    for (const std::string& r : rows2) wMax = fmaxf(wMax, measureText(r.c_str(), scale2));
+
     float bgW = wMax + pad * 2;
-    float bgH = FONT_CHAR_H * scale1 + gap + FONT_CHAR_H * scale2 + pad * 2;
+    float bgH = FONT_CHAR_H * scale1 * rows1.size() + pad * 2;
+    if (!rows2.empty()) bgH += gap + FONT_CHAR_H * scale2 * rows2.size();
     float bgX = (mWidth - bgW) / 2.0f;
     float bgY = (mHeight - bgH) / 2.0f;
 
     drawQuad(bgX, bgY, bgW, bgH, 0.0f, 0.0f, 0.0f, 0.85f);
 
     float y = bgY + pad;
-    drawText(line1, (mWidth - w1) / 2.0f, y, scale1, 1.0f, 0.85f, 0.3f, 1.0f);
-    y += FONT_CHAR_H * scale1 + gap;
-    drawText(line2, (mWidth - w2) / 2.0f, y, scale2, 0.9f, 0.9f, 0.9f, 1.0f);
+    for (const std::string& r : rows1) {
+        drawText(r.c_str(), (mWidth - measureText(r.c_str(), scale1)) / 2.0f, y, scale1, 1.0f, 0.85f, 0.3f, 1.0f);
+        y += FONT_CHAR_H * scale1;
+    }
+    y += gap;
+    for (const std::string& r : rows2) {
+        drawText(r.c_str(), (mWidth - measureText(r.c_str(), scale2)) / 2.0f, y, scale2, 0.9f, 0.9f, 0.9f, 1.0f);
+        y += FONT_CHAR_H * scale2;
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -544,9 +574,9 @@ void NanoMenu::pollVolume() {
     if (v[0]) { int vv = atoi(v); if (vv < 0) vv = 0; if (vv > mMaxVolume) vv = mMaxVolume; mVolume = vv; }
 }
 
-// Read the DSi top-screen status indicators (wifi / bluetooth / audio) from the
-// kernel. These are permission-free reads (sysfs/procfs) so they work from both
-// the primary service and the bootanim-domain overlay. Throttled like pollVolume
+// The DSi top-screen status indicators: wifi and bluetooth from the net poll, audio
+// from the kernel (a permission-free procfs read, so it works from both the primary
+// service and the bootanim-domain overlay). Throttled like pollVolume
 // so the status bar reflects reality without hammering the filesystem every frame.
 static bool readFirstLine(const char* path, char* out, size_t n) {
     FILE* f = fopen(path, "r");
@@ -564,39 +594,19 @@ void NanoMenu::pollNdsStatus() {
     if (--mNdsStatusPollTicks > 0) return;
     mNdsStatusPollTicks = 30; // ~0.5s at 60fps
 
-    // --- radios via /sys/class/rfkill: read each entry's type + state. The
-    // rfkill index for wlan vs bluetooth is not fixed, so key off the type name.
-    bool wlanRadio = false, btRadio = false;
-    char path[256], buf[64];
-    for (int i = 0; i < 16; i++) {
-        snprintf(path, sizeof(path), "/sys/class/rfkill/rfkill%d/type", i);
-        if (!readFirstLine(path, buf, sizeof(buf))) {
-            if (i == 0) continue;   // gap: keep scanning a few more before giving up
-            if (i >= 8) break;      // no more entries
-            continue;
-        }
-        bool isWlan = (strcmp(buf, "wlan") == 0);
-        bool isBt   = (strcmp(buf, "bluetooth") == 0);
-        if (!isWlan && !isBt) continue;
-        snprintf(path, sizeof(path), "/sys/class/rfkill/rfkill%d/state", i);
-        int st = 0;
-        char sb[16];
-        if (readFirstLine(path, sb, sizeof(sb))) st = atoi(sb);   // 1 = radio unblocked/on
-        if (isWlan && st > 0) wlanRadio = true;
-        if (isBt   && st > 0) btRadio  = true;
+    // --- radios: the net poll's levels, as every other theme's icons (rfkill's numbers grow each
+    // time a radio is registered again, and wlan0 is not every adapter's name).
+    {
+        std::lock_guard<std::mutex> lk(mNetStateMutex);
+        mNdsWifiState = mWifiLevel == kWifiLevel_Connected ? 2 : mWifiLevel == kWifiLevel_Disconnected ? 1 : 0;
+        mNdsBtOn = mBtLevel == kBtLevel_On || mBtLevel == kBtLevel_Connected;
     }
-    // wifi: on-but-not-associated (1) vs connected to an AP (2, operstate "up").
-    int wifi = wlanRadio ? 1 : 0;
-    if (wlanRadio && readFirstLine("/sys/class/net/wlan0/operstate", buf, sizeof(buf))
-        && strcmp(buf, "up") == 0)
-        wifi = 2;
-    mNdsWifiState = wifi;
-    mNdsBtOn = btRadio;
 
     // --- audio: is sound actually coming out of the speaker right now? The
     // ALSA playback substream status reads "state: RUNNING" while any process
     // (nano's own players, a foreground game/app, ...) is feeding the DAC.
     bool audio = false;
+    char path[256], buf[64];
     for (int card = 0; card < 3 && !audio; card++) {
         for (int dev = 0; dev < 4 && !audio; dev++) {
             snprintf(path, sizeof(path),
@@ -700,12 +710,12 @@ bool NanoMenu::isRetroArchRunning() {
         if (*end != '\0' || pid <= 0) continue;
         char cmdPath[64];
         snprintf(cmdPath, sizeof(cmdPath), "/proc/%ld/cmdline", pid);
-        int fd = open(cmdPath, O_RDONLY);
+        int fd = open(cmdPath, O_RDONLY | O_CLOEXEC);
         if (fd < 0) continue;
         char cmdline[256] = {};
-        read(fd, cmdline, sizeof(cmdline) - 1);
+        const ssize_t n = read(fd, cmdline, sizeof(cmdline) - 1);
         close(fd);
-        if (strstr(cmdline, "retroarch")) {
+        if (n > 0 && powerhold::isRetroArchProcess(cmdline)) {
             closedir(dir);
             return true;
         }
@@ -766,14 +776,17 @@ void NanoMenu::prepareShutdown(const char* action) {
         ALOGI("NanoMenu: RetroArch running, sending keyboard ESC (overlay_esc) to save+quit");
         property_set("sys.gammaos.nano.drop_input", "0");
         property_set("sys.gammaos.nano.overlay_esc", "1");
-        for (int i = 0; i < 50 && isRetroArchRunning(); i++) {
+        for (int i = 0; i < nanolaunchguard::kEscWaitMs / 100 && isRetroArchRunning(); i++) {
             // Re-send a couple of times to beat quit_press_twice and any key
             // dropped while focus settles after drop_input clears.
             if (i == 10 || i == 25) property_set("sys.gammaos.nano.overlay_esc", "1");
-            usleep(100000); // 100ms, up to ~5s for save+quit
+            usleep(100000); // 100ms, up to kEscWaitMs for save+quit
         }
         if (isRetroArchRunning()) {
             ALOGW("NanoMenu: RetroArch did not exit after ESC, proceeding anyway");
+            // Its save did not finish: the next boot must not resume an older state than the player left
+            // (the session's rule on Linux too, CU-QUICK-RESUME-4).
+            if (closing.rearm) property_set("persist.gammaos.nano.qr_prepared", "0");
         }
     }
 
