@@ -346,3 +346,43 @@ TEST(EsdeRealThemes, ColorfulParsesUnchanged) {
               "/thimsy/work/cache/nano/colorful-simplified-es-de-669e7f6a2de57c5ab69fd865e70d1cd357dbabbb.zip";
     checkRealTheme({"colorful", zip, 864, 43968, 0x7dc094d5f6c78b3full});
 }
+
+// ---- ES-DE's own rules --------------------------------------------------------------------------
+
+// Properties NanoThemeEngine.cpp draws by, once missing from the parser's table and so ignored.
+TEST(EsdeThemeRules, EveryPropertyTheRendererReadsIsKept) {
+    const std::string dir = tempTheme("properties");
+    writeFile(dir + "/theme.xml",
+              "<theme><view name=\"gamelist\">"
+              "<textlist name=\"l\"><textHorizontalScrolling>false</textHorizontalScrolling>"
+              "<textHorizontalScrollSpeed>2</textHorizontalScrollSpeed>"
+              "<textHorizontalScrollDelay>1</textHorizontalScrollDelay>"
+              "<textHorizontalScrollGap>3</textHorizontalScrollGap></textlist>"
+              "<text name=\"t\"><rotationOrigin>0.5 1</rotationOrigin></text>"
+              "<datetime name=\"d\"><lineSpacing>1.1</lineSpacing></datetime>"
+              "<video name=\"v\"><delay>4</delay></video></view>"
+              "<view name=\"system\"><carousel name=\"c\"><gradientType>vertical</gradientType></carousel></view>"
+              "</theme>");
+    Theme t;
+    ASSERT_TRUE(loadTheme(t, dir)) << t.error();
+    const Element* list = t.element("gamelist", "textlist", "l");
+    ASSERT_NE(list, nullptr);
+    EXPECT_FALSE(list->getB("textHorizontalScrolling", true));
+    EXPECT_FLOAT_EQ(list->getF("textHorizontalScrollSpeed", 0), 2.0f);
+    EXPECT_FLOAT_EQ(list->getF("textHorizontalScrollDelay", 0), 1.0f);
+    EXPECT_FLOAT_EQ(list->getF("textHorizontalScrollGap", 0), 3.0f);
+    const Element* text = t.element("gamelist", "text", "t");
+    ASSERT_NE(text, nullptr);
+    EXPECT_FLOAT_EQ(text->getPair("rotationOrigin", 0, 0), 0.5f);
+    EXPECT_FLOAT_EQ(text->getPair("rotationOrigin", 1, 0), 1.0f);
+    const Element* date = t.element("gamelist", "datetime", "d");
+    ASSERT_NE(date, nullptr);
+    EXPECT_FLOAT_EQ(date->getF("lineSpacing", 0), 1.1f);
+    const Element* video = t.element("gamelist", "video", "v");
+    ASSERT_NE(video, nullptr);
+    EXPECT_FLOAT_EQ(video->getF("delay", 0), 4.0f);
+    const Element* carousel = t.element("system", "carousel", "c");
+    ASSERT_NE(carousel, nullptr);
+    EXPECT_EQ(carousel->getS("gradientType", ""), "vertical");
+    removeTree(dir);
+}

@@ -52,7 +52,7 @@ const std::map<std::string, PropType>* elementPropertyMap(const std::string& typ
             {"imageMaxSize", PT_NORMALIZED_PAIR}, {"cropSize", PT_NORMALIZED_PAIR},
             {"cropPos", PT_NORMALIZED_PAIR},
             {"path", PT_PATH}, {"default", PT_PATH}, {"defaultImage", PT_PATH},
-            {"imageType", PT_STRING}, {"gameselector", PT_STRING},
+            {"imageType", PT_STRING}, {"gameselector", PT_STRING}, {"delay", PT_FLOAT},
             {"audio", PT_BOOL}, {"pillarboxes", PT_BOOL},
             {"color", PT_COLOR}, {"opacity", PT_FLOAT}, {"visible", PT_BOOL},
             {"zIndex", PT_FLOAT}, {"cornerRadius", PT_FLOAT}, {"videoCornerRadius", PT_FLOAT},
@@ -84,6 +84,7 @@ const std::map<std::string, PropType>* elementPropertyMap(const std::string& typ
         {"text", {
             {"pos", PT_NORMALIZED_PAIR}, {"size", PT_NORMALIZED_PAIR},
             {"origin", PT_NORMALIZED_PAIR}, {"rotation", PT_FLOAT},
+            {"rotationOrigin", PT_NORMALIZED_PAIR},
             {"text", PT_STRING}, {"systemdata", PT_STRING}, {"metadata", PT_STRING},
             {"defaultValue", PT_STRING}, {"container", PT_BOOL}, {"containerType", PT_STRING},
             {"containerScrollSpeed", PT_FLOAT}, {"containerStartDelay", PT_FLOAT},
@@ -102,7 +103,7 @@ const std::map<std::string, PropType>* elementPropertyMap(const std::string& typ
             {"defaultValue", PT_STRING}, {"fontPath", PT_PATH}, {"fontSize", PT_FLOAT},
             {"horizontalAlignment", PT_STRING}, {"verticalAlignment", PT_STRING},
             {"color", PT_COLOR}, {"backgroundColor", PT_COLOR}, {"letterCase", PT_STRING},
-            {"format", PT_STRING}, {"displayRelative", PT_BOOL},
+            {"lineSpacing", PT_FLOAT}, {"format", PT_STRING}, {"displayRelative", PT_BOOL},
             {"opacity", PT_FLOAT}, {"visible", PT_BOOL}, {"zIndex", PT_FLOAT},
         }},
         {"gamelistinfo", {
@@ -138,7 +139,7 @@ const std::map<std::string, PropType>* elementPropertyMap(const std::string& typ
             {"unfocusedItemOpacity", PT_FLOAT}, {"unfocusedItemDimming", PT_FLOAT},
             {"imageSaturation", PT_FLOAT}, {"unfocusedItemSaturation", PT_FLOAT},
             {"imageCornerRadius", PT_FLOAT},
-            {"color", PT_COLOR}, {"colorEnd", PT_COLOR},
+            {"color", PT_COLOR}, {"colorEnd", PT_COLOR}, {"gradientType", PT_STRING},
             {"text", PT_STRING}, {"textColor", PT_COLOR}, {"textBackgroundColor", PT_COLOR},
             {"textSelectedColor", PT_COLOR}, {"fontPath", PT_PATH}, {"fontSize", PT_FLOAT},
             {"letterCase", PT_STRING}, {"imageFit", PT_STRING}, {"imageCropPos", PT_NORMALIZED_PAIR},
@@ -194,6 +195,8 @@ const std::map<std::string, PropType>* elementPropertyMap(const std::string& typ
             {"fontSize", PT_FLOAT}, {"horizontalAlignment", PT_STRING},
             {"horizontalMargin", PT_FLOAT}, {"letterCase", PT_STRING},
             {"lineSpacing", PT_FLOAT}, {"indicators", PT_STRING}, {"zIndex", PT_FLOAT},
+            {"textHorizontalScrolling", PT_BOOL}, {"textHorizontalScrollSpeed", PT_FLOAT},
+            {"textHorizontalScrollDelay", PT_FLOAT}, {"textHorizontalScrollGap", PT_FLOAT},
         }},
         {"gameselector", {
             {"selection", PT_STRING}, {"gameCount", PT_UINT}, {"allowDuplicates", PT_BOOL},
