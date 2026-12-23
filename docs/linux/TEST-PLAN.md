@@ -709,4 +709,4 @@ protocol, stage_core, launch, router_lease, libthimsy config). Device checks, fr
 - [ ] 6. RetroArch's audio at Linux's 64 ms and at Android's 128 ms on the slowest device (RK3326), and touch in RetroArch's own menu: decide whether the file should say more (CU-FIRST-IMAGE-5).
 - [ ] 7. FBNeo (`sf2`, `kof98`), a GBA game on mGBA and a SNES game on bsnes each start; each core's name and version is in RetroArch's log.
 - [ ] 8. Start a theme download in the Theme Downloader, leave it, and start a game at once: the game starts and no `nano` crash is in the log (CU-FIRST-IMAGE-7). On Android too, once nano-144 has it.
-- [ ] 9. The browser opens an https page (example.org) and plays a video (libsoup's TLS and GStreamer's GL library, CU-FIRST-IMAGE-9). Before that, its compile has to finish once: none had by 2026-12-23.
+- [ ] 9. The browser opens an https page (example.org) and plays a video (libsoup's TLS and GStreamer's GL library, CU-FIRST-IMAGE-9). Also open three tabs and switch between them: each fills the panel, on a turned panel too.
