@@ -3329,7 +3329,7 @@ OA-83's adbd for this switch: no adbd is selected (I37 stands).
 ## BFI (parity item 15)
 
 - BFI-1 (owner, 2026-12-20): "Always show it", like Android. Enable/Mode/Black Floor rows show on every Linux device behind Cap::Bfi marker alone, including the ARC 59.96 Hz panel; no refresh gate, no 2x rule, no photosensitivity warning. Off by default; live over a running game. At 59.96 Hz with 60 fps content the shown rate halves and flickers; that is the user's choice. Only three keys ported; the other BFI keys stay hidden until GammaOS SurfaceFlinger source is read.
-- BFI-2 (Claude, 2026-12-21, review of PR #136; for owner audit): how the hook keeps BFI's cadence and the game's speed (`design/parity-15-bfi.md` "As built"). While BFI runs every game flip is held and the hook's thread is the only committer, one commit right after each real vblank (`drmWaitVBlank`), so no commit is refused as busy. A held flip's event is synthetic, given by the interposed `drmHandleEvent` at the first vblank after the flip, and a vblank event with the hook's cookie wakes a game blocked in `poll()`. A game that has not called `drmHandleEvent` yet keeps its own events (it never gets an event it cannot read), and an event left untaken for 30 refreshes turns that fallback on for the launch (3 refreshes would take a slow frame for a bypass). A stalled game's last frame is shown again between black refreshes rather than a black screen. Modes ctm and gamma need an atomic game; the colour file's CTM and GAMMA_LUT return in the same commit as the next frame, and when BFI stops a refused non-blocking return is sent again as a blocking commit (the game's commits never carry the colour, so a black CTM must not be left). Every frame BFI shows is a copy in the hook's own buffer (the shader's, the turned copy, or a plain GPU copy into the turn's buffers), never the game's buffer, which the game reuses as soon as its synthetic event comes. An atomic game whose commits set `IN_FENCE_FD` or `OUT_FENCE_PTR` has BFI off for the launch: a held copy would use a fence fd the game may have closed and write an out-fence into memory it may have reused. Dual-Stack Display's stacked view runs without BFI (PARITY section 2). *Not compiled on the host*; CI runs `check` and `check-shell` (the `bfi_*` scenarios). Device checks not run.
+- BFI-2 (Claude, 2026-12-21, review of PR #136; for owner audit): how the hook keeps BFI's cadence and the game's speed (`design/parity-15-bfi.md` "As built"). While BFI runs every game flip is held and the hook's thread is the only committer, one commit right after each real vblank (`drmWaitVBlank`), so no commit is refused as busy. A held flip's event is synthetic, given by the interposed `drmHandleEvent` at the first vblank after the flip, and a vblank event with the hook's cookie wakes a game blocked in `poll()`. A game that has not called `drmHandleEvent` yet keeps its own events (it never gets an event it cannot read), and an event left untaken for 30 refreshes turns that fallback on for the launch (3 refreshes would take a slow frame for a bypass). A stalled game's last frame is shown again between black refreshes rather than a black screen. Modes ctm and gamma need an atomic game; the colour file's CTM and GAMMA_LUT return in the same commit as the next frame, and when BFI stops a refused non-blocking return is sent again as a blocking commit (the game's commits never carry the colour, so a black CTM must not be left). Every frame BFI shows is a copy in the hook's own buffer (the shader's, the turned copy, or a plain GPU copy into the turn's buffers), never the game's buffer, which the game reuses as soon as its synthetic event comes. An atomic game whose commits set `IN_FENCE_FD` or `OUT_FENCE_PTR` has BFI off for the launch: a held copy would use a fence fd the game may have closed and write an out-fence into memory it may have reused. Only a menu that pauses the game stops it, not a banner or the volume bar on a plane of its own (CU-GROUP-PARITY-B-6). Dual-Stack Display's stacked view runs without BFI (PARITY section 2). *Not compiled on the host*; CI runs `check` and `check-shell` (the `bfi_*` scenarios). Device checks not run.
 
 ## SYNC56 (2026-12-21): nano-144 1db06f9f merged (parity-16, sharp bilinear set once)
 
@@ -3402,7 +3402,8 @@ rule, 2026-12-20). PARITY PA-290; FEATURE-GAPS E-21.
   only with a Nano menu over the game, which is what parks it) takes the same way home instead of
   staying as the launcher over the held game. *Tests:* stage_core_test (the park cases),
   run_state_test, protocol_test; router_lease_test `AKeptAppIsQuitWhereNoMenuCanParkIt`. The overlay's
-  keep branches have no host case: the host has no `--overlay` instance (KEEPRUN-7).
+  keep branches: the host scenarios `overlay_keep_running.jsonl`, `_failed` and `_retroarch`
+  (CU-GROUP-PARITY-B-7).
 - **KEEPRUN-3, the display hand-over by lease (section 4).** A kept launch (listed package, Cap rule,
   KMS with the plane hook under the stage, no Dual Screen lease, `sys.thimsy.display.leases` = 1) gets
   the Launch module's own lease of its output (`kms::planLeases` with one screen), as descriptor 9 for
@@ -3457,10 +3458,10 @@ rule, 2026-12-20). PARITY PA-290; FEATURE-GAPS E-21.
   takes that entry only for a start with no content, and never for content. *Tests:* emulators_test
   `ApplicationsListsStandalonesThatStartWithoutAGame`, launcher_test `AnApplicationsStartTakesTheAppEntry`,
   test_emulator_defs.py `test_app_entries_start_without_content`.
-- **KEEPRUN-7, what is left (2026-12-21, updated with the second review round).** A host
-  E2E case for the park (the host has no `--overlay` instance yet, FakeGamePause.h). Done since: the
-  re-target's `check-shell` case and padd's key release at a resume (KEEPRUN-3), Back held parking
-  (KEEPRUN-2), and plan item 4's hand-offs (KEEPRUN-8). Device checks 1 to 10 are in TEST-PLAN.md.
+- **KEEPRUN-7, what is left (2026-12-21, updated with the group review).** Device checks 1 to 10
+  (TEST-PLAN.md). Done since: the park's host scenarios (CU-GROUP-PARITY-B-7), the re-target's
+  `check-shell` case and padd's key release at a resume (KEEPRUN-3), Back held parking (KEEPRUN-2),
+  and plan item 4's hand-offs (KEEPRUN-8).
 - **KEEPRUN-8, a launch from the Quick Menu over a kept app, or of a parked one (batch parity-3, where
   items 4 and 19 meet).** Over an app on Keep Running's list the overlay closes nothing (Android's
   `LeaveRunning`): `overlaylaunch::start` with `parkOld` writes launch.json and asks the session

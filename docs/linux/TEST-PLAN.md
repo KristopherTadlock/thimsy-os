@@ -641,7 +641,7 @@ Round 2 (2026-12-14):
 - [ ] ARC panel 59.96 Hz: rows show, BFI halves shown rate, flicker as designed.
 - [ ] Docked 120 Hz: content/black alternating, no drops at 60 fps.
 - [ ] Live toggle/mode/black-floor mid-game.
-- [ ] Menu up stops BFI, close resumes.
+- [ ] The Quick Menu stops BFI, closing it resumes. A volume step, a toast and Show Touches over the game do not stop it: the flicker goes on evenly under them, and the bar goes by itself also while the game loads.
 - [ ] RetroArch/SDL event pacing; bypassing game fallback hold logged.
 - [ ] Shader on: shader once per shown frame, black replaces shaded copy.
 - [ ] Shader off, a fast-moving game at 60 fps on the 59.96 Hz panel: no torn or half-drawn shown frames (each shown frame is the hook's copy).
@@ -679,4 +679,4 @@ protocol, stage_core, launch, router_lease, libthimsy config). Device checks, fr
 - [ ] 6. GPU time per frame and frame time with and without the live turn on ScummVM and on a `hook` port, recorded for ORIENT-APP-3's cost.
 - [ ] 7. ARC-D: touch lands where the finger is in a turned SDL program.
 - [ ] A1 (Android, nano-144): over a RetroArch game and a PPSSPP game, the Quick Menu row turns the game when the menu closes, and the next game of that emulator starts turned.
-- [ ] Host test owed (libthimsy-plane `make check-shell`): a custom preset (a geometry-drawing global shader) on an atomic game that sets the plane's rectangle, then `turn 270` while the game is paused: the re-shade and the next frames shade the whole frame (no committed geometry) and the fitted copy places it (`plan_geometry_locked` checks `tp_turn_active()` first).
+- [x] Host test (libthimsy-plane `make check-shell`, `turn_live_geometry` and `turn_live_scaled`): a custom preset on an atomic game that sets the plane's rectangle, then `turn 270` while the game is paused: the re-shade and the next frames shade the whole frame, and the fitted copy, the mode's size, is placed over the whole mode with a rectangle of its own; `turn 0` puts the game's back.
