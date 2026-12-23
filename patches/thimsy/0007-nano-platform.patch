@@ -1534,10 +1534,10 @@ index 00000000000..e573eb0b74e
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Capabilities.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Capabilities.cpp
 new file mode 100644
-index 00000000000..41ac8092baa
+index 00000000000..91ca8049779
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Capabilities.cpp
-@@ -0,0 +1,130 @@
+@@ -0,0 +1,131 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -1653,6 +1653,7 @@ index 00000000000..41ac8092baa
 +        case Cap::AppOrientation:      // WindowManagerService reads force_orientation
 +        case Cap::WirelessDebugging:   // Android's adb over Wi-Fi (parity-14)
 +        case Cap::Wifi:                // every device this firmware is made for has it
++        case Cap::Bluetooth:           // and this
 +            return true;
 +        case Cap::Count:
 +            return false;

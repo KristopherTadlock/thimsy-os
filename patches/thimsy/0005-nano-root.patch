@@ -2874,10 +2874,10 @@ index 00000000000..1dca69e253c
 +}  // namespace nanoplat
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPlatform.h b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
 new file mode 100644
-index 00000000000..9e6ba6135bc
+index 00000000000..446f986b5f7
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
-@@ -0,0 +1,1175 @@
+@@ -0,0 +1,1178 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -3694,6 +3694,9 @@ index 00000000000..9e6ba6135bc
 +    // sys.thimsy.net.wifi, unset until the session knows (shown); it changes while Nano runs, as a USB
 +    // Wi-Fi stick comes and goes, so ask when a menu is built and never keep the answer.
 +    Wifi,
++    // The device has Bluetooth (off still counts): the menus' Bluetooth device screens. The firmware: every
++    // device has it. Linux: ro.thimsy.device.bluetooth, as the Bluetooth switch (bluetooth_on).
++    Bluetooth,
 +    Count                // not a capability: how many there are
 +};
 +
