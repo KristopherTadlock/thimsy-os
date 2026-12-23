@@ -663,6 +663,18 @@ class Check(util.TestCase):
         proc = self.assertOk(util.run_script("patch_dtbo", "check", image, base, env={"PATH": "/nonexistent"}))
         self.assertIn("merge check skipped: no fdtoverlay on PATH", proc.stdout)
 
+    def test_vendor_boot_with_a_bare_fdt(self):
+        """The dtb section may be the FDT itself, with padding after it: the FDT's own size is taken."""
+        dtb = fx.base_dt()
+        table = 32 + 32   # what fx.vendor_boot() puts before the FDT
+        image = bytearray(fx.vendor_boot(dtb))
+        start = image.index(dtb)
+        self.assertEqual(start % 4096, table)
+        for pad in (0, 512):
+            bare = image[:start - table] + dtb + bytes(pad)
+            struct.pack_into("<I", bare, 2100, len(dtb) + pad)
+            self.assertEqual(pd.vendor_boot_dtb(bytes(bare)), dtb, pad)
+
     def test_vendor_boot_dtb_errors(self):
         good = fx.vendor_boot(fx.base_dt())
         self.assertEqual(pd.vendor_boot_dtb(good), fx.base_dt())   # without fdtoverlay too
@@ -1476,6 +1488,22 @@ class Patch(util.TestCase):
         with self.assertRaises(SystemExit) as e:
             run(self.path("approved.img"), self.path("x.img"))
         self.assertIn("is not a dtbo this patch knows", str(e.exception))
+
+    def test_patched_input_has_the_stock_tables(self):
+        """A PATCHED_INPUTS image with thermal2 tables is refused, listed by mistake: patched without --jeita
+        it would keep them."""
+        stock_sha = hashlib.sha256(util.slurp(self.src)).hexdigest()
+        self.patch(jeita="thermal2")
+        made = self.path("made.img")
+        os.replace(self.dst, made)
+        device = pd.Device("RG Cube", 2, 0x2100, "dtbo", PARTITION, "", "thermal2")
+        inputs = {hashlib.sha256(util.slurp(made)).hexdigest(): (stock_sha, "a listed image")}
+        with mock.patch.dict(os.environ, self.env), mock.patch.object(pd, "DEVICES", {stock_sha: device}), \
+                mock.patch.object(pd, "PATCHED_INPUTS", inputs), self.assertRaises(SystemExit) as e:
+            pd.cmd_patch(made, self.dst, False)
+        self.assertIn("(a listed image) has thermal2 tables; PATCHED_INPUTS takes images with the stock ones only",
+                      str(e.exception))
+        self.assertFalse(os.path.exists(self.dst))
 
     def test_already_patched_input(self):
         """An image the patch already made is not a known input unless PATCHED_INPUTS lists it."""

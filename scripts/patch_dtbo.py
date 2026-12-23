@@ -98,6 +98,9 @@ FDT_BEGIN_NODE, FDT_END_NODE, FDT_PROP, FDT_NOP, FDT_END = 1, 2, 3, 4, 9
 Device = collections.namedtuple("Device", "name dtbo_idx board_id partition partition_size tested_sha256 "
                                 "tested_jeita prswap_sha256", defaults=(None, ""))
 DEVICES = {
+# Only these fields are per device. Everything else here is the RG Cube's: the connector's values
+# (connector_edits()), the labels, the jeita tables and full rates, the PDO limits and dock fix A. A
+# second device needs its own of each, not only a row here.
     # The RG Cube's stock dtbo: the GammaOS Next 1.2 PAC's DTBO and DTBO_B, and a stock Cube's dtbo_a.
     "ca5a55ff02e439a4e0ae069874c80d583dd2cdb967e69f64eb2036e273faafcc":
         # tested_sha256: `patch --jeita thermal2` of this image with AOSP's testkey_rsa4096.pem: fix A
@@ -860,14 +863,14 @@ def vendor_boot_dtb(image):
         sys.exit("vendor_boot: header version %d" % version)
     off = -(-header_size // page) * page + -(-ramdisk_size // page) * page
     dtb = image[off:off + dtb_size]
-    if dtb[:4] == struct.pack(">I", FDT_MAGIC):
-        return dtb
-    _, entries = parse_table(dtb, "vendor_boot dtb")
-    if len(entries) != 1:
-        sys.exit("vendor_boot: %d device trees" % len(entries))
-    # The RG Cube's entry size is 16 bytes short of its FDT, which ends where the dtb section does:
-    # the FDT header's size is the one to take.
-    off = entries[0][1]
+    off = 0
+    if dtb[:4] != struct.pack(">I", FDT_MAGIC):
+        _, entries = parse_table(dtb, "vendor_boot dtb")
+        if len(entries) != 1:
+            sys.exit("vendor_boot: %d device trees" % len(entries))
+        off = entries[0][1]
+    # The RG Cube's entry size is 16 bytes short of its FDT, which ends where the dtb section does, and a
+    # bare FDT may have padding after it: the FDT header's size is the one to take.
     if dtb[off:off + 4] != struct.pack(">I", FDT_MAGIC):
         sys.exit("vendor_boot: the dtb entry is not an FDT")
     size, = struct.unpack_from(">I", dtb, off + 4)
@@ -1039,7 +1042,11 @@ def cmd_patch(src, dst, tested, source_ma=None, allow_over_rating=False, jeita=N
     old = entry_blob(raw, entries, device.dtbo_idx)
     if made is not None:
         # An image this patch made: its offer stays (a different one is the stock image's patch).
-        own_ma = source_ma_of(parse_fdt(old, "dtbo entry").root)
+        root = parse_fdt(old, "dtbo entry").root
+        if check_jeita(root) not in (None, "stock"):
+            sys.exit("dtbo: %s (%s) has %s tables; PATCHED_INPUTS takes images with the stock ones only"
+                     % (src, made, check_jeita(root)))
+        own_ma = source_ma_of(root)
         if source_ma not in (None, own_ma):
             sys.exit("dtbo: %s is %s, which offers %d mA; for --source-ma %d patch the stock image"
                      % (src, made, own_ma, source_ma))
