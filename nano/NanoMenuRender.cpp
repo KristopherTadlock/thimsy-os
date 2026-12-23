@@ -6307,13 +6307,13 @@ void NanoMenu::hudApplyStep(int kind, int value) {
 }
 
 // The shown overlay (the Quick Menu over a game): a session step sets the bar from the session's
-// level and its 90-frame timer, so the bar is right whether or not the overlay also read the
-// volume key device. render() draws it. Only in overlay mode: at the home Nano's own key handling
+// level and its 90-frame timer. The overlay reads the volume key device too, and leaves the bar to
+// this while the steps own it (hudpark::stepsOwnBar, NanoMenuInput.cpp). render() draws it. Only in overlay mode: at the home Nano's own key handling
 // already sets the bar, and a step left from a game must not show there. Called every frame, so
 // the keys are read only when the store's global serial moved (seams/README.md: never from the
 // render loop at frame rate); the firmware has no steps and reads nothing.
 void NanoMenu::hudShownTick() {
-    if (!mOverlayMode || !mOverlayShown || !nanoseam::hud::present()) return;
+    if (!hudpark::stepsOwnBar(mOverlayMode, mOverlayShown, nanoseam::hud::present())) return;
     static uint32_t sSeenSerial = 0;
     const uint32_t serial = __system_property_area_serial();
     if (serial == sSeenSerial) return;

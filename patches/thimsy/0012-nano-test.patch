@@ -1,3 +1,180 @@
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoPadStandard_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoPadStandard_test.cpp
+new file mode 100644
+index 00000000000..91fe16dcb80
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoPadStandard_test.cpp
+@@ -0,0 +1,171 @@
++// The code families (NanoPadStandard.h, OA-76 Q10) on the shared driver table
++// (test/fixtures/padcodes/drivers.json: each driver's code for each position, from the kernel driver's
++// source, with the keycode AOSP 14's layout gives it). thimsy-padd's shared_cases_test runs the same
++// rows through its hotkey layer and mirrors; tools/nano-tree/tests/test_padcodes.py holds the rows to
++// the drivers' and SDL's own lines. Plain C++ and NanoJson: also built and run on the host.
++
++#include <gtest/gtest.h>
++
++#include <cstdlib>
++#include <fstream>
++#include <sstream>
++#include <string>
++
++#include "NanoJson.h"
++#include "NanoPadStandard.h"
++#include "nano_test_util.h"
++
++using namespace android;
++using namespace android::bmap;
++
++namespace {
++
++njson::Value driverTable() {
++    std::ifstream f(nanotest::fixture("padcodes/drivers.json"), std::ios::binary);
++    std::ostringstream s;
++    s << f.rdbuf();
++    njson::Value doc;
++    EXPECT_TRUE(njson::parse(s.str(), &doc));
++    return doc;
++}
++
++PadCodes familyNamed(const std::string& name) {
++    if (name == "XInput") return PadCodes::XInput;
++    if (name == "XboxBtLegacy") return PadCodes::XboxBtLegacy;
++    EXPECT_EQ(name, "Standard");
++    return PadCodes::Standard;
++}
++
++Phys physNamed(const std::string& name) {
++    static const std::pair<const char*, Phys> kNames[] = {
++        {"South", Phys::South}, {"East", Phys::East},   {"North", Phys::North}, {"West", Phys::West},
++        {"L1", Phys::L1},       {"R1", Phys::R1},       {"L2", Phys::L2},       {"R2", Phys::R2},
++        {"L3", Phys::L3},       {"R3", Phys::R3},       {"Start", Phys::Start}, {"Select", Phys::Select},
++        {"Home", Phys::Home}};
++    for (const auto& n : kNames)
++        if (name == n.first) return n.second;
++    ADD_FAILURE() << "no position " << name;
++    return Phys::kCount;
++}
++
++const StandardButton* standardOf(Phys p) {
++    for (const StandardButton& b : kStandardButtons)
++        if (b.phys == p) return &b;
++    return nullptr;
++}
++
++}  // namespace
++
++TEST(PadStandard, EveryDriverRowByPosition) {
++    const njson::Value doc = driverTable();
++    const njson::Value* rows = doc.find("rows");
++    ASSERT_TRUE(rows && rows->isArray());
++    ASSERT_GE(rows->arr.size(), 10u);
++    for (const njson::Value& row : rows->arr) {
++        const std::string id = row.getString("id");
++        SCOPED_TRACE(id);
++        const int vendor = (int)strtol(row.getString("vendor").c_str(), nullptr, 16);
++        const int product = (int)strtol(row.getString("product").c_str(), nullptr, 16);
++        const PadCodes fam = familyNamed(row.getString("family"));
++        EXPECT_EQ(padCodesFor(row.getInt("bus"), vendor, product, row.getString("driver"), row.getString("phys")), fam);
++        const njson::Value* codes = row.find("codes");
++        ASSERT_TRUE(codes && codes->isObject());
++        const njson::Value* kl = row.find("kl");
++        const njson::Value* klCodes = kl ? kl->find("keycodes") : nullptr;
++        const njson::Value* klSkip = kl ? kl->find("skip") : nullptr;
++        for (const auto& c : codes->obj) {
++            const Phys p = physNamed(c.first);
++            const int code = c.second.asInt(-1);
++            SCOPED_TRACE(c.first);
++            // The family names that code at that position, and sends it for it (its main or its
++            // alternative code).
++            EXPECT_EQ(physOf(fam, code), p);
++            bool sends = evdevOf(fam, p) == code;
++            for (int i = 0; i < kFamilyButtonCount; ++i) {
++                const FamilyButton b = familyButton(fam, i);
++                if (b.phys == p && b.alt == code) sends = true;
++            }
++            EXPECT_TRUE(sends) << code;
++            // Read as gamepad.rst's code for the position (alternatives with alts only).
++            const int standard = standardEvdevOf(p);
++            EXPECT_EQ(toStandard(fam, code, /*alts=*/true), standard);
++            // ABXY Swap: a face button becomes the code of the position it swaps with, in the family.
++            if (p == Phys::South || p == Phys::East || p == Phys::North || p == Phys::West) {
++                EXPECT_TRUE(isFaceCode(fam, code));
++                EXPECT_EQ(physOf(fam, swappedCode(fam, code)), swappedPhys(p));
++            } else {
++                EXPECT_FALSE(isFaceCode(fam, code));
++                EXPECT_EQ(swappedCode(fam, code), code);
++            }
++            // Android's layout names the keycode by position: the one NanoPadStandard.h gives it.
++            if (klCodes && !(klSkip && klSkip->find(c.first))) {
++                const StandardButton* sb = standardOf(p);
++                ASSERT_NE(sb, nullptr);
++                EXPECT_EQ(klCodes->getString(std::to_string(code)), sb->name) << kl->getString("file");
++            }
++        }
++    }
++}
++
++TEST(PadStandard, TheFamiliesTopAndLeftButtons) {
++    // xpad: X (the left button) is 307, the code BTN_NORTH has; Y (the top) 308.
++    EXPECT_EQ(physOf(PadCodes::XInput, 307), Phys::West);
++    EXPECT_EQ(physOf(PadCodes::XInput, 308), Phys::North);
++    EXPECT_EQ(physOf(PadCodes::Standard, 307), Phys::North);
++    EXPECT_EQ(physOf(PadCodes::Standard, 308), Phys::West);
++    EXPECT_EQ(physOf(PadCodes::XboxBtLegacy, 306), Phys::West);
++    EXPECT_EQ(physOf(PadCodes::XboxBtLegacy, 308), Phys::L1);
++    EXPECT_EQ(physOf(PadCodes::Standard, 306), Phys::kCount);  // BTN_C: no position
++    EXPECT_EQ(toStandard(PadCodes::XInput, 307), 308);
++    EXPECT_EQ(toStandard(PadCodes::XInput, 308), 307);
++    EXPECT_EQ(toStandard(PadCodes::XboxBtLegacy, 306), 308);
++    EXPECT_EQ(toStandard(PadCodes::XboxBtLegacy, 308), 310);
++    // Alternative codes only when asked: KEY_BACK means Back in Nano's menus.
++    EXPECT_EQ(toStandard(PadCodes::XInput, 158), 158);
++    EXPECT_EQ(toStandard(PadCodes::XInput, 158, true), 314);
++    EXPECT_EQ(toStandard(PadCodes::XInput, 172, true), 316);
++    // Codes the family does not send are left as they are; Standard changes nothing.
++    EXPECT_EQ(toStandard(PadCodes::XInput, 306), 306);
++    for (int c = 0; c < 0x300; ++c) EXPECT_EQ(toStandard(PadCodes::Standard, c, true), c);
++    // ABXY Swap's codes: the same exchange on Standard and XInput; 306 with 307 on the legacy pad.
++    EXPECT_EQ(swappedCode(PadCodes::Standard, 307), 308);
++    EXPECT_EQ(swappedCode(PadCodes::XInput, 307), 308);
++    EXPECT_EQ(swappedCode(PadCodes::XboxBtLegacy, 306), 307);
++    EXPECT_EQ(swappedCode(PadCodes::XboxBtLegacy, 308), 308);
++    EXPECT_EQ(swappedCode(PadCodes::XboxBtLegacy, 304), 305);
++    // The legacy pad's triggers are axes only.
++    EXPECT_EQ(evdevOf(PadCodes::XboxBtLegacy, Phys::L2), -1);
++    // The old names stay gamepad.rst's.
++    EXPECT_EQ(standardPhysOf(307), physOf(PadCodes::Standard, 307));
++    EXPECT_EQ(standardEvdevOf(Phys::West), evdevOf(PadCodes::Standard, Phys::West));
++}
++
++TEST(PadStandard, FamiliesByNumberTokenAndPhys) {
++    for (PadCodes c : {PadCodes::Standard, PadCodes::XInput, PadCodes::XboxBtLegacy})
++        EXPECT_EQ(padCodesFromNumber((int)c), c);
++    EXPECT_EQ(padCodesFromNumber(7), PadCodes::Standard);
++    EXPECT_EQ(padCodesFromNumber(-1), PadCodes::Standard);
++    PadCodes c = PadCodes::Standard;
++    EXPECT_TRUE(padCodesFromPhys("gammapad-virtual", &c));
++    EXPECT_EQ(c, PadCodes::XInput);
++    c = PadCodes::Standard;
++    EXPECT_TRUE(padCodesFromPhys("gammapad-virtual:p2", &c));  // a player's device (padmerge56)
++    EXPECT_EQ(c, PadCodes::XInput);
++    EXPECT_TRUE(padCodesFromPhys("thimsy-padd/p1", &c));
++    EXPECT_EQ(c, PadCodes::Standard);
++    EXPECT_TRUE(padCodesFromPhys("thimsy-padd/p12/x/usb-1/input0", &c));
++    EXPECT_EQ(c, PadCodes::XInput);
++    EXPECT_TRUE(padCodesFromPhys("thimsy-padd/p4/l", &c));
++    EXPECT_EQ(c, PadCodes::XboxBtLegacy);
++    EXPECT_TRUE(padCodesFromPhys("thimsy-padd/p3/xhci/input0", &c));  // a phys that starts with x: no token
++    EXPECT_EQ(c, PadCodes::Standard);
++    EXPECT_FALSE(padCodesFromPhys("usb-xhci-hcd.0.auto-1/input0", &c));
++    EXPECT_FALSE(padCodesFromPhys("thimsy-padd/", &c));
++    EXPECT_FALSE(padCodesFromPhys("", &c));
++    // The phys wins over the ids and the driver.
++    EXPECT_EQ(padCodesFor(3, 0x045e, 0x028e, "xpad", "thimsy-padd/p2"), PadCodes::Standard);
++    EXPECT_EQ(padCodesFor(3, 0x054c, 0x0ce6, "", "thimsy-padd/p2/x/usb"), PadCodes::XInput);
++    EXPECT_STREQ(padCodesToken(PadCodes::Standard), "");
++    EXPECT_STREQ(padCodesToken(PadCodes::XInput), "x");
++    EXPECT_STREQ(padCodesToken(PadCodes::XboxBtLegacy), "l");
++}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoPadTransform_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoPadTransform_test.cpp
 new file mode 100644
 index 00000000000..e4da78617d8
@@ -233,10 +410,10 @@ index 00000000000..e4da78617d8
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoPowerHold_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoPowerHold_test.cpp
 new file mode 100644
-index 00000000000..6f57bcac48e
+index 00000000000..6f8f55bd514
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoPowerHold_test.cpp
-@@ -0,0 +1,62 @@
+@@ -0,0 +1,88 @@
 +// The power hold's decision (NanoPowerHold.h, parity plan item 5): the home opens Quick Menu > Power,
 +// the overlay raises, hides or opens the Power menu as Android's PhoneWindowManager toggles it, and a
 +// shutdown or a pop-up drops the hold. One case per branch.
@@ -299,12 +476,38 @@ index 00000000000..6f57bcac48e
 +    // The setup wizard and the boot screens (mPs3Xmb false).
 +    EXPECT_FALSE(homePowerMenu(true, false, false, false));
 +}
++
++// Quick Menu > Power over a running RetroArch game.
++TEST(ShutdownExit, NoGameNothingToDo) {
++    const ShutdownExit e = shutdownExit(false, false, true, true);
++    EXPECT_FALSE(e.keepPrime || e.rearm || e.sendKey);
++}
++
++TEST(ShutdownExit, AndroidSendsTheExitKeyAndRearms) {
++    const ShutdownExit e = shutdownExit(true, false, true, true);
++    EXPECT_TRUE(e.keepPrime && e.rearm && e.sendKey);
++}
++
++TEST(ShutdownExit, WhereThePlatformClosesTheGameNoKeyIsSent) {
++    // Linux: nothing delivers an Android key, and the wait for one was 5 s of a stopped screen.
++    const ShutdownExit e = shutdownExit(true, true, true, true);
++    EXPECT_TRUE(e.keepPrime && e.rearm);
++    EXPECT_FALSE(e.sendKey);
++}
++
++TEST(ShutdownExit, SafeModeOrQuickResumeOffRearmsNothing) {
++    for (bool platformCloses : {false, true}) {
++        EXPECT_FALSE(shutdownExit(true, platformCloses, false, true).rearm) << platformCloses;   // safe mode
++        EXPECT_FALSE(shutdownExit(true, platformCloses, true, false).rearm) << platformCloses;
++        EXPECT_TRUE(shutdownExit(true, platformCloses, false, true).keepPrime) << platformCloses;
++    }
++}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoPrompt_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoPrompt_test.cpp
 new file mode 100644
-index 00000000000..23760fc57eb
+index 00000000000..2670f2bf43f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoPrompt_test.cpp
-@@ -0,0 +1,606 @@
+@@ -0,0 +1,624 @@
 +// Nano mode's pop-ups (NanoPrompt): the request and its checks, the replies, the press rule and the
 +// 640x480 layout (nano_systemui_plan.md 5.2.4, 5.2.5).
 +#include <gtest/gtest.h>
@@ -910,6 +1113,24 @@ index 00000000000..23760fc57eb
 +    ASSERT_EQ(L.lines.size(), (size_t)kBannerLines);
 +    EXPECT_NE(L.lines.back().text.find("..."), std::string::npos);
 +    EXPECT_TRUE(bannerLayout("", 640, 480, measure).lines.empty());
++}
++
++// A banner already there at a start is from before, except the one written for that start: the notice that
++// the game a switch was to start never did, which the home says once.
++TEST(Prompt, TheLaunchFailedNoticeIsShownAtTheHomesStartOnce) {
++    Banner b;
++    b.gen = 7;
++    b.notice = true;
++    b.key = kLaunchFailedKey;
++    EXPECT_TRUE(shownAtStart(b, /*overlay=*/false, ""));
++    EXPECT_TRUE(shownAtStart(b, false, "6"));      // an older one was shown
++    EXPECT_FALSE(shownAtStart(b, false, "7"));     // shown by the last start
++    EXPECT_FALSE(shownAtStart(b, true, ""));       // the overlay is not the home
++    b.key = "saved";
++    EXPECT_FALSE(shownAtStart(b, false, ""));      // another notice, from before
++    b.key = kLaunchFailedKey;
++    b.notice = false;
++    EXPECT_FALSE(shownAtStart(b, false, ""));      // an app's toast
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoProvisionFile_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoProvisionFile_test.cpp
 new file mode 100644
@@ -9165,10 +9386,10 @@ index 00000000000..22d7bd863d9
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoSystemsHeal_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSystemsHeal_test.cpp
 new file mode 100644
-index 00000000000..bfe9c2e539d
+index 00000000000..26df7cf1f38
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSystemsHeal_test.cpp
-@@ -0,0 +1,1109 @@
+@@ -0,0 +1,1140 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -10144,6 +10365,37 @@ index 00000000000..bfe9c2e539d
 +    ASSERT_TRUE(WIFEXITED(status));
 +    EXPECT_EQ(WEXITSTATUS(status), 0);
 +    EXPECT_EQ(readCount(file), 2 * kEach);
++}
++
++TEST(ApplyImageDefault, ACoreDefaultClearsTheAppsFields) {
++    SeededLaunch l;
++    l.id = l.romDir = "nds";
++    l.libretro = false;
++    l.packageName = l.launchPkg = "com.example.ds";
++    l.launchIntent = "-n com.example.ds/.Main {file.uri}";
++    l.launchArgs = "--app-args";
++    applyImageDefault({"melondsds_libretro_android.so", "", ""}, &l);
++    EXPECT_EQ(l.id, "nds");
++    EXPECT_TRUE(l.libretro);
++    EXPECT_EQ(l.coreSo, "melondsds_libretro_android.so");
++    EXPECT_EQ(l.packageName, "");
++    EXPECT_EQ(l.launchPkg, "");
++    EXPECT_EQ(l.launchIntent, "");
++    EXPECT_EQ(l.launchArgs, "");
++}
++
++TEST(ApplyImageDefault, AnAppDefaultClearsTheCore) {
++    SeededLaunch l;
++    l.id = l.romDir = "psp";
++    l.coreSo = "ppsspp_libretro_android.so";
++    l.launchArgs = "--core-args";
++    applyImageDefault({"", "org.ppsspp.ppsspp", "-n org.ppsspp.ppsspp/.PpssppActivity"}, &l);
++    EXPECT_FALSE(l.libretro);
++    EXPECT_EQ(l.coreSo, "");
++    EXPECT_EQ(l.packageName, "org.ppsspp.ppsspp");
++    EXPECT_EQ(l.launchPkg, "org.ppsspp.ppsspp");
++    EXPECT_EQ(l.launchIntent, "-n org.ppsspp.ppsspp/.PpssppActivity");
++    EXPECT_EQ(l.launchArgs, "");
 +}
 +
 +TEST(TakeImageDefaults, CoreDefaultReplacesTheSeedPlayer) {
@@ -11173,6 +11425,96 @@ index 00000000000..3991f788ba1
 +  EXPECT_EQ(taps, 1);
 +  z.clear();
 +  EXPECT_FALSE(z.any());
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoTriggerGate_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoTriggerGate_test.cpp
+new file mode 100644
+index 00000000000..7baa72051e2
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoTriggerGate_test.cpp
+@@ -0,0 +1,84 @@
++// NanoTriggerGate.h: when a trigger's pull is a press, and what a trigger does during a hotkey chord, on the
++// cases thimsy-padd's trigger_gate_test runs too (test/fixtures/triggergate/cases.json).
++#include <gtest/gtest.h>
++
++#include <fstream>
++#include <sstream>
++#include <string>
++
++#include "NanoJson.h"
++#include "NanoTriggerGate.h"
++#include "nano_test_util.h"
++
++using namespace android;
++using nanotrig::ChordGate;
++
++namespace {
++
++std::string edgeText(const ChordGate::Edges& e) {
++    std::string out;
++    for (int t = 0; t < 2; ++t)
++        if (e.side[t] != 0) out += std::string(t == 0 ? "L" : "R") + (e.side[t] > 0 ? "+ " : "- ");
++    return out;
++}
++
++}  // namespace
++
++TEST(NanoTriggerGate, ThePointsAreHalfAndThreeEighthsOfTheTravel) {
++    EXPECT_EQ(nanotrig::pressPoint(0, 255), 128);
++    EXPECT_EQ(nanotrig::releasePoint(0, 255), 96);
++    EXPECT_EQ(nanotrig::pressPoint(0, 32767), 16384);
++    EXPECT_EQ(nanotrig::releasePoint(0, 32767), 12288);
++    EXPECT_TRUE(nanotrig::pressed(false, 128, 128, 96));
++    EXPECT_FALSE(nanotrig::pressed(false, 127, 128, 96));
++    EXPECT_TRUE(nanotrig::pressed(true, 96, 128, 96));
++    EXPECT_FALSE(nanotrig::pressed(true, 95, 128, 96));
++}
++
++TEST(NanoTriggerGate, TheSharedCases) {
++    std::ifstream f(nanotest::fixture("triggergate/cases.json"), std::ios::binary);
++    std::ostringstream text;
++    text << f.rdbuf();
++    njson::Value doc;
++    ASSERT_TRUE(njson::parse(text.str(), &doc));
++    const njson::Value* cases = doc.find("cases");
++    ASSERT_TRUE(cases && cases->isArray());
++    ASSERT_GE(cases->arr.size(), 13u);
++    for (const njson::Value& c : cases->arr) {
++        SCOPED_TRACE(c.getString("name"));
++        ChordGate g;
++        ChordGate::SideConfig cfg[2];
++        const njson::Value* sides = c.find("sides");
++        ASSERT_TRUE(sides && sides->arr.size() == 2);
++        for (int t = 0; t < 2; ++t) {
++            cfg[t].present = sides->arr[t].getBool("present");
++            cfg[t].keySent = sides->arr[t].getBool("key");
++        }
++        g.configure(cfg[0], cfg[1]);
++        int n = 0;
++        for (const njson::Value& s : c.find("steps")->arr) {
++            SCOPED_TRACE("step " + std::to_string(++n));
++            const std::string what = s.getString("do");
++            const int t = s.getInt("side");
++            ChordGate::Edges e;
++            if (what == "axis") e = g.onAxis(t, s.getInt("value"));
++            else if (what == "chord") g.setChord(s.getBool("on"));
++            else if (what == "claim") g.claim(t);
++            else if (what == "adopt") g.adopt(t, s.getInt("value"));
++            else if (what == "release") e = g.releaseKeys();
++            else FAIL() << what;
++            std::string want;
++            if (const njson::Value* edges = s.find("edges"))
++                for (const njson::Value& x : edges->arr) want += x.str + " ";
++            EXPECT_EQ(edgeText(e), want);
++            if (s.find("out")) {
++                EXPECT_EQ(g.output(t), s.getInt("out"));
++            }
++            if (const njson::Value* game = s.find("game")) {
++                ASSERT_EQ(game->arr.size(), 2u);
++                EXPECT_EQ(g.output(0), (int)game->arr[0].num);
++                EXPECT_EQ(g.output(1), (int)game->arr[1].num);
++            }
++        }
++    }
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoTriggerKeys_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoTriggerKeys_test.cpp
 new file mode 100644

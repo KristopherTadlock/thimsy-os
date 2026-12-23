@@ -1,3 +1,138 @@
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoSettingRows.h b/frameworks/base/cmds/gammaos-nano/NanoSettingRows.h
+new file mode 100644
+index 00000000000..580b7ce97ec
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoSettingRows.h
+@@ -0,0 +1,129 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// What a Settings tree row stores and what else it does (W40-C8; DECISIONS.md CU-W40-C8-1 to 3):
++// the values a toggle row writes and reads as on, the action a toggle runs after its write, and the
++// choices a list row offers on a platform. NanoMenuSettingsTree.cpp and NanoMenuSettingsRender.cpp
++// use it; no Android code, so the host tests run it.
++#pragma once
++
++#include <atomic>
++#include <string>
++
++namespace android {
++namespace settingrows {
++
++// Android's system time_12_24 holds "12" or "24" (Use 24-Hour Format, PARITY PA-85).
++inline constexpr const char* kTimeFormatKey = "time_12_24";
++// Android's global airplane_mode_on (Network & Internet > Airplane Mode, PARITY PA-89).
++inline constexpr const char* kAirplaneKey = "airplane_mode_on";
++// External Display > Mode: docked, dual or mirror.
++inline constexpr const char* kDisplayModeKey = "persist.gammaos.display.mode";
++// Display > Screen Orientation, Nano's home: auto, landscape, rev_landscape, portrait, rev_portrait.
++inline constexpr const char* kScreenOrientationKey = "persist.gammaos.nano.orientation";
++// Developer Options > Stay Awake While Charging: Android's global stay_on_while_plugged_in, a
++// bit mask (1 AC, 2 USB, 4 wireless); on is 7 (all), as the XMB row writes (parity-13).
++inline constexpr const char* kStayAwakeKey = "stay_on_while_plugged_in";
++
++// The values a toggle row writes for on and for off. Most rows store 1 and 0, or true and false
++// where the row's default is one of those; Use 24-Hour Format stores Android's own 24 and 12.
++struct ToggleValues {
++    const char* on;
++    const char* off;
++};
++
++inline ToggleValues toggleValues(const std::string& key, const std::string& defaultVal) {
++    if (key == kTimeFormatKey) return {"24", "12"};
++    if (key == kStayAwakeKey) return {"7", "0"};   // not "1" (AC only), as the XMB row writes
++    if (defaultVal == "true" || defaultVal == "false") return {"true", "false"};
++    return {"1", "0"};
++}
++
++// Whether a toggle row's stored value reads as on. Any other value of time_12_24 (Android's unset
++// "null") reads as off, as Android's own switch shows it then for a 12-hour locale.
++inline bool toggleIsOn(const std::string& key, const std::string& value) {
++    if (key == kTimeFormatKey) return value == "24";
++    if (key == kStayAwakeKey) return !value.empty() && value != "0";   // the bit mask: 1, 2, 4, 7
++    return value == "1" || value == "true";
++}
++
++// What a toggle does besides storing its value.
++enum class ToggleEffect {
++    None,
++    // The clock's format everywhere Nano keeps it, as Setup's Time Format does
++    // (NanoMenu::applyTimeFormat), instead of the bare write.
++    TimeFormat,
++    // After the write, the radios off or back (nanoseam::radios::setAirplaneMode), as the Quick
++    // Menu's toggle does.
++    AirplaneMode,
++};
++
++// Airplane Mode's ordering, shared by every row that toggles it (the Settings tree's and the
++// XMB menu's; SYNC54 slice 7): the radios turn off the render thread, one change at a time,
++// and only the latest toggle applies, so two quick toggles' threads cannot run out of order
++// and leave the radios the opposite of the row (nano-144 review 52).
++class LatestToggle {
++ public:
++    unsigned next() { return ++mGen; }                    // a toggle was made: its generation
++    bool current(unsigned gen) const { return gen == mGen.load(); }   // still the latest
++
++ private:
++    std::atomic<unsigned> mGen{0};
++};
++
++inline ToggleEffect toggleEffect(const std::string& key) {
++    if (key == kTimeFormatKey) return ToggleEffect::TimeFormat;
++    if (key == kAirplaneKey) return ToggleEffect::AirplaneMode;
++    return ToggleEffect::None;
++}
++
++// What the platform does, for the choices a list row offers.
++struct ListCaps {
++    bool dualScreen = true;   // nanoplat::Cap::DualScreen
++    bool mirrorMode = true;   // nanoplat::Cap::MirrorMode
++    bool accelerometer = true;  // nanoplat::Cap::Accelerometer
++};
++
++// A list row's choices ("value:Label,..." as parseListOptions reads them) without those the
++// platform cannot do: External Display > Mode offers Dual Screen and Mirror only where the platform
++// does them, as the PS3 menus' Dual Screen Mode and Mirror Mode rows; Screen Orientation offers
++// Auto only with an accelerometer to turn the home by (ORIENT W40-D4b: Linux's fixed orientations).
++// Every other row is unchanged.
++inline std::string listOptionsShown(const std::string& key, const std::string& options, const ListCaps& caps) {
++    const bool displayMode = key == kDisplayModeKey;
++    const bool orientation = key == kScreenOrientationKey;
++    if (!displayMode && !orientation) return options;
++    std::string out;
++    size_t start = 0;
++    while (start <= options.size()) {
++        size_t end = options.find(',', start);
++        if (end == std::string::npos) end = options.size();
++        const std::string item = options.substr(start, end - start);
++        const std::string value = item.substr(0, item.find(':'));
++        const bool shown = !item.empty() && !(displayMode && value == "dual" && !caps.dualScreen) &&
++                           !(displayMode && value == "mirror" && !caps.mirrorMode) &&
++                           !(orientation && value == "auto" && !caps.accelerometer);
++        if (shown) {
++            if (!out.empty()) out += ',';
++            out += item;
++        }
++        start = end + 1;
++    }
++    return out;
++}
++
++}  // namespace settingrows
++}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSetupTzLookup.h b/frameworks/base/cmds/gammaos-nano/NanoSetupTzLookup.h
 new file mode 100644
 index 00000000000..90e4540fbca
@@ -2002,10 +2137,10 @@ index 00000000000..53ffbb14303
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.cpp b/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.cpp
 new file mode 100644
-index 00000000000..8a72f84e0da
+index 00000000000..ee0e4f8d88b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.cpp
-@@ -0,0 +1,648 @@
+@@ -0,0 +1,643 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -2619,24 +2754,19 @@ index 00000000000..8a72f84e0da
 +    return -1;
 +}
 +
++void applyImageDefault(const ImageDefault& d, SeededLaunch* out) {
++    out->libretro = !d.coreSo.empty();
++    out->coreSo = d.coreSo;
++    out->packageName = out->launchPkg = out->libretro ? std::string() : d.package;
++    out->launchIntent = out->libretro ? std::string() : d.intent;
++    out->launchArgs.clear();
++}
++
 +void takeImageDefaults(std::vector<SeededLaunch>* systems,
 +                       const std::map<std::string, ImageDefault>& defaults) {
 +    for (SeededLaunch& s : *systems) {
 +        const auto it = findImageDefault(defaults, s.romDir, s.id);
-+        if (it == defaults.end()) continue;
-+        if (!it->second.coreSo.empty()) {
-+            s.libretro = true;
-+            s.coreSo = it->second.coreSo;
-+            s.packageName.clear();
-+            s.launchPkg.clear();
-+            s.launchIntent.clear();
-+        } else {
-+            s.libretro = false;
-+            s.coreSo.clear();
-+            s.packageName = s.launchPkg = it->second.package;
-+            s.launchIntent = it->second.intent;
-+        }
-+        s.launchArgs.clear();   // the seed player's arguments belong to its emulator
++        if (it != defaults.end()) applyImageDefault(it->second, &s);
 +    }
 +}
 +
@@ -2656,10 +2786,10 @@ index 00000000000..8a72f84e0da
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.h b/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.h
 new file mode 100644
-index 00000000000..15a25f3f20c
+index 00000000000..9e94e161126
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.h
-@@ -0,0 +1,335 @@
+@@ -0,0 +1,340 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -2823,6 +2953,11 @@ index 00000000000..15a25f3f20c
 +    std::string launchIntent;
 +    std::string launchArgs;
 +};
++
++// An image default as launch fields: a core, or an app with its intent. The other kind's fields and the
++// extra arguments (they belong to the emulator that was there) are cleared. The one place that writes
++// them, for takeImageDefaults and NanoMenu::emuDefaultFields.
++void applyImageDefault(const ImageDefault& d, SeededLaunch* out);
 +
 +// parity-02: seeded systems start with the image's default emulator, not the
 +// seed file's player (Android's list seeds GBA with gpsp where Linux's light
@@ -7899,12 +8034,186 @@ index 00000000000..cfb3f959f72
 +
 +}  // namespace nanotouchviz
 +}  // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoTriggerGate.h b/frameworks/base/cmds/gammaos-nano/NanoTriggerGate.h
+new file mode 100644
+index 00000000000..4f2900d38db
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoTriggerGate.h
+@@ -0,0 +1,168 @@
++/* SPDX-License-Identifier: Apache-2.0 OR MIT
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Analog triggers: the one point where a pull is a press, and what a trigger pulled during a hotkey chord
++ * does (docs/linux/design/parity-10-padd-triggers.md; HOTKEYS.md item 7, the owner's decision of
++ * 2026-12-16). thimsy-padd's core/TriggerGate and Nano's NanoTriggerKeys.h use it (OA-72, OA-73), and
++ * gammapad can take it in place of its own gate after the AOSP job (TODO.md).
++ *
++ * Dual-licensed (Apache-2.0 OR MIT) so the MIT thimsy-padd may compile it (decision I5). Written from
++ * padd's gate and the documented rules. Header only, plain C++17, no kernel or Android headers, no global
++ * state. Held to test/fixtures/triggergate/cases.json by Nano's NanoTriggerGate_test and padd's
++ * trigger_gate_test.
++ */
++#pragma once
++
++#include <algorithm>
++#include <cstdint>
++
++namespace nanotrig {
++
++// The press and release points of an axis from MIN to MAX: a pull of at least pressPoint (half the travel)
++// presses, a value below releasePoint (three eighths) lets go.
++constexpr int pressPoint(int min, int max) {
++    return (int)(min + ((int64_t)max - min + 1) / 2);
++}
++constexpr int releasePoint(int min, int max) {
++    return (int)(min + ((int64_t)max - min + 1) * 3 / 8);
++}
++
++// Whether a trigger is pressed at VALUE, pressed before or not (DOWN).
++constexpr bool pressed(bool down, int value, int press, int release) {
++    return down ? value >= release : value >= press;
++}
++
++// The two triggers of one pad (0 left, 1 right), each on a scale from 0 to its max.
++//
++// A side with no key of its own (keySent false: an axis alone) sends a key edge for the hotkey layer at the
++// press point and at the release point. While a trigger chord is on (setChord: the function button, or the
++// chord button, held over a game) a trigger the chord took reads 0 for the game. One already held when the
++// chord started stays the game's until it is let go; from then on the chord has it. One still pulled when
++// the chord ends stays held back until it is let go, so the game never sees the tail of a hotkey pull.
++class ChordGate {
++public:
++    struct SideConfig {
++        bool present = false;   // the pad has this trigger axis
++        bool keySent = false;   // and sends a key for it itself: no edge is made
++        int max = 255;          // the axis at full pull (0 at rest)
++    };
++    // What one call changed: a side's key edge (+1 pressed, -1 let go, 0 none).
++    struct Edges {
++        int side[2] = {0, 0};
++    };
++
++    // Clears both sides' state and the chord.
++    void configure(const SideConfig& left, const SideConfig& right) {
++        mSide[0] = Side();
++        mSide[1] = Side();
++        mSide[0].cfg = left;
++        mSide[1].cfg = right;
++        mChord = false;
++    }
++
++    // Side T's axis reads VALUE. output(t) is then what games see. Nothing for a side the pad lacks.
++    Edges onAxis(int t, int value) {
++        Edges e;
++        Side& s = side(t);
++        if (!s.cfg.present) return e;
++        s.value = std::max(0, std::min(s.cfg.max, value));
++        const int release = releasePoint(0, s.cfg.max);
++        s.held = pressed(s.held, s.value, pressPoint(0, s.cfg.max), release);
++        if (s.value < release) {
++            s.quiet = false;
++            if (s.passThrough) {
++                s.passThrough = false;       // let go during the chord: from here the chord has it
++                if (mChord) s.blocked = true;
++            } else if (!mChord) {
++                s.blocked = false;           // the tail of a chord's pull, let go at last
++            }
++        }
++        if (!s.cfg.keySent && !s.quiet && s.held != s.keyDown) {
++            s.keyDown = s.held;
++            e.side[index(t)] = s.held ? 1 : -1;
++        }
++        return e;
++    }
++
++    // The chord starts or ends. Compare output() before and after for what games see change.
++    void setChord(bool on) {
++        if (on == mChord) return;
++        mChord = on;
++        for (Side& s : mSide) {
++            if (!s.cfg.present) continue;
++            if (on) {
++                // Held from before, and the game's then (not still held back from an earlier chord): the
++                // game's until let go. Anything else is the chord's.
++                s.passThrough = s.held && !s.blocked;
++                s.blocked = !s.passThrough;
++            } else {
++                s.passThrough = false;
++                s.blocked = s.blocked && s.value >= releasePoint(0, s.cfg.max);
++            }
++        }
++    }
++
++    // Just after the chord came on: side T was not the game's then (its key was the hotkey layer's), so it
++    // is the chord's, not let through as held from before. Nothing for a side not let through.
++    void claim(int t) {
++        Side& s = side(t);
++        if (!s.cfg.present || !mChord || !s.passThrough) return;
++        s.passThrough = false;
++        s.blocked = true;
++    }
++
++    // A trigger at VALUE when its pad is taken: held from before if it is pressed (a chord already on lets
++    // it through until it is let go), and its key is not sent until it is let go and pulled again.
++    void adopt(int t, int value) {
++        Side& s = side(t);
++        if (!s.cfg.present) return;
++        s.value = std::max(0, std::min(s.cfg.max, value));
++        s.held = s.value >= pressPoint(0, s.cfg.max);
++        s.keyDown = false;
++        s.quiet = s.held;
++        s.passThrough = mChord && s.held;
++        s.blocked = mChord && !s.passThrough;
++    }
++
++    // The pad went away: the keys still down are let go, and not sent again until their trigger is let go
++    // and pulled again.
++    Edges releaseKeys() {
++        Edges e;
++        for (int t = 0; t < 2; ++t) {
++            Side& s = mSide[t];
++            if (!s.keyDown) continue;
++            s.keyDown = false;
++            s.quiet = true;
++            e.side[t] = -1;
++        }
++        return e;
++    }
++
++    bool chord() const { return mChord; }
++    bool present(int t) const { return side(t).cfg.present; }
++    // Games do not see this trigger's value now.
++    bool blocked(int t) const { return side(t).blocked; }
++    // Its key edge is down now.
++    bool keyDown(int t) const { return side(t).keyDown; }
++    // The value games see for it now.
++    int output(int t) const { return side(t).blocked ? 0 : side(t).value; }
++
++private:
++    struct Side {
++        SideConfig cfg;
++        int value = 0;             // the last value, 0 to max
++        bool held = false;         // past the press point, until below the release point
++        bool blocked = false;      // the chord, or its tail, has it
++        bool passThrough = false;  // held when the chord started: the game's until let go
++        bool keyDown = false;
++        bool quiet = false;        // adopted or taken back: no key until let go
++    };
++    static int index(int t) { return t == 1 ? 1 : 0; }
++    Side& side(int t) { return mSide[index(t)]; }
++    const Side& side(int t) const { return mSide[index(t)]; }
++
++    Side mSide[2];
++    bool mChord = false;
++};
++
++}  // namespace nanotrig
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoTriggerKeys.h b/frameworks/base/cmds/gammaos-nano/NanoTriggerKeys.h
 new file mode 100644
-index 00000000000..b506810e3f0
+index 00000000000..e626491ff55
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoTriggerKeys.h
-@@ -0,0 +1,303 @@
+@@ -0,0 +1,296 @@
 +// The L2/R2 press made from an analog trigger (xbox_triggers_plan.md step 2). gammapad's virtual pad
 +// ("Xbox Wireless Controller") reports its triggers only as the axes ABS_BRAKE/ABS_GAS, as a real Xbox
 +// pad does, with no BTN_TL2/BTN_TR2 (persist.gammaos.gamepad.digital_triggers 0, the default). Nano's
@@ -7922,7 +8231,8 @@ index 00000000000..b506810e3f0
 +// One threshold everywhere Thimsy turns a trigger into a press (owner decision): press at 50% of the
 +// axis's travel, release below 37.5%. On gammapad's 0..32767 scale press >= 16384, release < 12288
 +// (gammapad TriggerGate.h, BrowserMode, ScreenMapMode); Android float 0.5 / 0.375; Linux padd 128 / 96
-+// of 255 (Merger.h). The two AOSP copies (this and gammapad's) are pinned by host tests.
++// of 255 (Merger.h). The points and the rule are NanoTriggerGate.h's, which padd compiles too; gammapad's
++// own copy is pinned by a host test.
 +//
 +// No Android calls (only <linux/input.h>, ioctl and read): Android's Nano and the Linux build (nanoplat)
 +// can share it. Work happens only on trigger axis events (no per-frame cost). Each fd is read by one
@@ -7936,6 +8246,8 @@ index 00000000000..b506810e3f0
 +
 +#include <cstdint>
 +
++#include "NanoTriggerGate.h"   // pressPoint, releasePoint, pressed: shared with thimsy-padd
++
 +namespace nanotrig {
 +
 +constexpr float kPressFrac = 0.5f;
@@ -7944,14 +8256,6 @@ index 00000000000..b506810e3f0
 +constexpr int kPress32767 = 16384;
 +constexpr int kRelease32767 = 12288;
 +
-+// The press and release points of an axis from MIN to MAX: a pull of at least pressPoint presses, a
-+// value below releasePoint lets go.
-+constexpr int pressPoint(int min, int max) {
-+    return (int)(min + ((int64_t)max - min + 1) / 2);
-+}
-+constexpr int releasePoint(int min, int max) {
-+    return (int)(min + ((int64_t)max - min + 1) * 3 / 8);
-+}
 +static_assert(pressPoint(0, 32767) == kPress32767 && releasePoint(0, 32767) == kRelease32767,
 +              "gammapad's scale: 16384 / 12288");
 +static_assert(pressPoint(0, 255) == 128 && releasePoint(0, 255) == 96, "Linux padd: 128 / 96 of 255");
@@ -8095,7 +8399,7 @@ index 00000000000..b506810e3f0
 +        t &= 1;
 +        const Side& s = mCfg.side[t];
 +        if (!mProbed || !s.synth) return;
-+        mDown[t] = ok && (mDown[t] ? value >= s.release : value >= s.press);
++        mDown[t] = ok && pressed(mDown[t], value, s.press, s.release);
 +    }
 +    // Key events still waiting to be read are dropped (their state is the one resynced).
 +    void dropQueued() { mCount = mHead = 0; }
@@ -8136,9 +8440,7 @@ index 00000000000..b506810e3f0
 +        const int t = sideOf(ev.code);
 +        if (t < 0 || !mCfg.side[t].synth) return -1;
 +        const Side& s = mCfg.side[t];
-+        bool now = mDown[t];
-+        if (!mDown[t] && ev.value >= s.press) now = true;
-+        else if (mDown[t] && ev.value < s.release) now = false;
++        const bool now = pressed(mDown[t], ev.value, s.press, s.release);
 +        if (now == mDown[t]) return -1;
 +        mDown[t] = now;
 +        return t;

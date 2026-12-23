@@ -135,3 +135,11 @@ TEST(LaunchGuard, TheOverlayDropsOnlyOnAnAppThatDrew) {
     EXPECT_TRUE(launchReady(false, false, true));    // a warm start: the foreground app is enough
     EXPECT_FALSE(launchReady(false, true, false));
 }
+
+TEST(LaunchGuard, AFailedLaunchIsCalledAGameOrAnApp) {
+    EXPECT_TRUE(launchIsGame(kRa, "/roms/snes/a.sfc"));
+    EXPECT_TRUE(launchIsGame(kRa, ""));                 // RetroArch with no record of the ROM
+    EXPECT_TRUE(launchIsGame(kPpsspp, "/roms/psp/a.iso"));
+    EXPECT_FALSE(launchIsGame(kPpsspp, ""));            // PPSSPP on its own menu
+    EXPECT_FALSE(launchIsGame(kBrave, ""));
+}

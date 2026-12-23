@@ -306,10 +306,14 @@ class Power {
     // be read. May block (the firmware runs `settings get`); not on the render thread after boot.
     virtual int savedBrightness() = 0;
 
-    // prepareShutdown()'s last step, after the running game was asked to save and quit: `action`
-    // is "reboot" or "shutdown" (also "recovery", "safemode" and "android", which only the firmware
-    // has). Returns at once; the platform carries it out.
+    // prepareShutdown()'s last step, after the running game was asked to save and quit (or not, where
+    // powerActionClosesGame): `action` is "reboot" or "shutdown" (also "safemode", and "recovery" and
+    // "android", which only the firmware has). Returns at once; the platform carries it out.
     virtual void powerAction(const char* action) = 0;
+    // The platform's power action closes the running game itself, with its save, before the power goes.
+    // The firmware: false; prepareShutdown sends the exit key and waits. Linux: true; the session's
+    // orderly shutdown runs the stage's close ladder, and nothing there delivers an Android key.
+    virtual bool powerActionClosesGame() { return false; }
 
     // The chargers, as NanoMenuMtp.cpp reads them (W37-storage). Small sysfs reads: any thread, no
     // wait; the USB-C and dock looks call them about once a second.
@@ -654,6 +658,11 @@ class Boot {
     // sys.boot_completed is set and the drive holding the ROM is mounted (internal storage is
     // always there). Nano waits at most 1800 splash frames, then launches anyway, as Android.
     virtual bool quickResumeReady(const std::string& rom) = 0;
+    // quickResumeStarting: the boot resume's hand-off comes next, so the launch it starts is the one
+    // that loads the saved state. Linux: sys.thimsy.launch.resume, which its Launcher reads and clears
+    // (that launch alone gets RetroArch's Auto Load State). The firmware: nothing, RetroArch's own
+    // settings load it there.
+    virtual void quickResumeStarting() = 0;
 };
 // --- end Boot ------------------------------------------------------------------------------------
 

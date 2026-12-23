@@ -173,6 +173,18 @@ TEST(ButtonMapPaths, NodeOfThePadInHand) {
     EXPECT_EQ("", bm::nodeForBmapDev("045e:028e::Microsoft X-Box 370 pad", players));
 }
 
+// The key is read by Nano's one parser (bmap::parseDeviceId): what it refuses names no pad here either.
+TEST(ButtonMapPaths, AMalformedDeviceNamesNoPad) {
+    const std::vector<std::string> players = {"event7 0000:0011 Pad", "event8 zz:0012 Pad"};
+    EXPECT_EQ("/dev/input/event7", bm::nodeForBmapDev("0000:0011::Pad", players));
+    EXPECT_EQ("", bm::nodeForBmapDev("zz:11:x:Pad", players));       // no hex digits: not vendor 0
+    EXPECT_EQ("", bm::nodeForBmapDev("0:11zz:x:Pad", players));
+    EXPECT_EQ("", bm::nodeForBmapDev("12345:11::Pad", players));     // past 16 bits
+    EXPECT_EQ("", bm::nodeForBmapDev("0:12::Pad", players));         // the player's own ids are malformed
+    EXPECT_EQ("", bm::nodeForBmapDev("0000:0011::", players));       // no name
+    EXPECT_EQ("", bm::nodeForBmapDev("0000:0011:x", players));       // no name field
+}
+
 // No trigger axes in the usual layout: the shipped devices have none (merge room).
 TEST(ButtonMapPaths, UsualLayoutHasNoTriggerAxes) {
     const bm::PadCodes p = bm::defaultPadCodes();

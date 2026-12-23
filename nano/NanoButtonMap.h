@@ -27,6 +27,7 @@
 #include <array>
 #include <cstdint>
 #include "NanoSlots.h"
+#include <cstdlib>
 #include <functional>
 #include <map>
 #include <string>
@@ -102,8 +103,36 @@ struct DeviceId {
     int vendor = 0, product = 0;
     std::string name, descriptor;
 };
-// "<vendor hex>:<product hex>:<descriptor>:<name>" (the name may hold ':'). False when malformed.
-bool parseDeviceId(const std::string& s, DeviceId* out);
+// A USB or Bluetooth id's hex digits, all of S; -1 when it is anything else.
+inline int parseHex(const std::string& s) {
+    if (s.empty() || s.size() > 8) return -1;
+    char* end = nullptr;
+    const long v = strtol(s.c_str(), &end, 16);
+    return end && *end == '\0' && v >= 0 ? (int)v : -1;
+}
+// "<vendor hex>:<product hex>:<descriptor>:<name>" (the name may hold ':'). False when malformed. Inline, as
+// Linux's ButtonMapPaths.cpp reads the same key without this unit's readers.
+inline bool parseDeviceId(const std::string& s, DeviceId* out) {
+    // vendor:product:descriptor:name; the name is the rest and may hold ':'.
+    const size_t a = s.find(':');
+    if (a == std::string::npos) return false;
+    const size_t b = s.find(':', a + 1);
+    if (b == std::string::npos) return false;
+    const size_t c = s.find(':', b + 1);
+    DeviceId d;
+    d.vendor = parseHex(s.substr(0, a));
+    d.product = parseHex(s.substr(a + 1, b - a - 1));
+    if (d.vendor < 0 || d.product < 0 || d.vendor > 0xffff || d.product > 0xffff) return false;
+    if (c == std::string::npos) {
+        d.descriptor = s.substr(b + 1);
+    } else {
+        d.descriptor = s.substr(b + 1, c - b - 1);
+        d.name = s.substr(c + 1);
+    }
+    if (d.name.size() > 256 || d.descriptor.size() > 128) return false;
+    *out = d;
+    return true;
+}
 
 // gammapad's settings, read once per open (persist.gammaos.gamepad.*, init.svc.gammapad).
 struct GamepadState {

@@ -67,6 +67,12 @@ inline bool isEscApp(const std::string& pkg) {
     return p.find("retroarch") != std::string::npos;
 }
 
+// Whether a launch is a game's or an app's, for what a failed one is called ("The game did not start"
+// or "The app did not start"): LAUNCH_GAME is sys.gammaos.nano.launch_game.
+inline bool launchIsGame(const std::string& pkg, const std::string& launchGame) {
+    return isEscApp(pkg) || !launchGame.empty();
+}
+
 // What the old app's window state is, from the properties Nano and system_server keep:
 // LAUNCH_APP / DRAWN_PKG (sys.gammaos.nano.launch_app / win_drawn_pkg), START_MS (launch_start_ms, 0 when
 // empty) and NOW_MS, on the same clock (elapsed realtime). Only the app Nano launched can be judged.

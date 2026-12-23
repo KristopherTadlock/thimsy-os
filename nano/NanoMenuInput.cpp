@@ -69,6 +69,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "NanoLaunchCommit.h"   // commitLaunch: the launch handshake's writes
 #include "NanoOverlayRaise.h"   // menuSummon: the summons (kSummon*)
 #include "NanoPowerHold.h"     // homePowerMenu: the power hold at the home (parity plan item 5)
+#include "platform/seams/Hud.h"         // who steps the volume over a game (hudpark::stepsOwnBar)
 #include "platform/seams/MenuFeed.h"   // menuFeedPoll: the menu feed (CU-W40-D3-1)
 #include "platform/seams/Dock.h"        // heldAwakeForDock: the platform's docked doze (CU-W40-D7-4)
 #include "NanoPlatform.h"       // nanoplat::get().input: the devices' grab (G7-input); .power: the screen holds
@@ -4509,7 +4510,9 @@ void NanoMenu::pollInput() {
                 if (ev.code == KEY_VOLUMEUP || ev.code == KEY_VOLUMEDOWN) {
                     if (mAnbernicHeld && anbernicPhysicallyDown()) {   // a release can have been drained
                         adjustBrightness(ev.code == KEY_VOLUMEUP ? 1 : -1);
-                    } else if (ev.value == 1) {
+                    } else if (ev.value == 1 && !hudpark::stepsOwnBar(mOverlayMode, mOverlayShown,
+                                                                      nanoseam::hud::present())) {
+                        // Over a game on Linux the session's step sets the bar (hudShownTick), not the key.
                         adjustVolume(ev.code == KEY_VOLUMEUP ? 1 : -1);
                     }
                     continue;

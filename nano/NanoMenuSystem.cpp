@@ -50,6 +50,7 @@
 #include "NanoMenu.h"
 #include "NanoMenuShaders.h"
 #include "NanoPlatform.h"
+#include "NanoPowerHold.h"   // shutdownExit
 #include "NanoSdMove.h"
 #include "NanoSliderHud.h"
 
@@ -721,6 +722,10 @@ void NanoMenu::prepareShutdown(const char* action) {
     // the app) gives the game focus so the graceful-exit ESC below actually lands.
     // Only after that do we send the exit commands, wait for the save+quit, and
     // finally fire the power action.
+    // Where the platform's power action closes the game itself (Linux: the session, by the stage's
+    // ladder), only the hide and the prime are Nano's: no exit key reaches a game there, so nothing is
+    // sent and nothing waited for.
+    const bool platformCloses = nanoplat::get().power->powerActionClosesGame();
     // The game was held for the menu (PLAN.md 1.4; Android: frozen): it must run to save and quit on ESC.
     if (mOverlayMode) overlayLetGameRun(1500);
     if (mOverlayMode && mOverlayShown) {
@@ -732,7 +737,7 @@ void NanoMenu::prepareShutdown(const char* action) {
         overlayPauseRelease(overlaypause::releaseCall(overlayGameRelease(), false, true, false));
         property_set("sys.gammaos.nano.show_overlay", "0");
         overlayHide();
-        usleep(300000);   // ~300ms for the layer removal + focus to settle
+        if (!platformCloses) usleep(300000);   // ~300ms for the layer removal + focus to settle
     }
 
     // Close RetroArch gracefully so it auto-saves state before the power action.
@@ -748,16 +753,15 @@ void NanoMenu::prepareShutdown(const char* action) {
     //  3. Set shutting_down=1: RootWindowContainer clears qr_prepared when the
     //     foreground app exits unless this is set, which would wipe the Quick
     //     Resume prime the game's launch armed.
-    if (isRetroArchRunning()) {
+    // Without Cap::QuickResume the stored switch is ignored (CU-ROWS-2): no prime to re-affirm.
+    const powerhold::ShutdownExit closing = powerhold::shutdownExit(
+            isRetroArchRunning(), platformCloses, !strcmp(action, "reboot") || !strcmp(action, "shutdown"),
+            menurows::quickResumeOn(property_get_bool("persist.gammaos.nano.quick_resume", true), mRowCaps));
+    if (closing.keepPrime) property_set("sys.gammaos.nano.shutting_down", "1");
+    // Re-affirm the running game's Quick Resume prime (armed at launch).
+    if (closing.rearm) property_set("persist.gammaos.nano.qr_prepared", "1");
+    if (closing.sendKey) {
         ALOGI("NanoMenu: RetroArch running, sending keyboard ESC (overlay_esc) to save+quit");
-        property_set("sys.gammaos.nano.shutting_down", "1");
-        bool resumePower = (!strcmp(action, "reboot") || !strcmp(action, "shutdown"));
-        // Without Cap::QuickResume the stored switch is ignored (CU-ROWS-2): no prime to re-affirm.
-        if (resumePower && menurows::quickResumeOn(
-                property_get_bool("persist.gammaos.nano.quick_resume", true), mRowCaps)) {
-            // Re-affirm the running game's Quick Resume prime (armed at launch).
-            property_set("persist.gammaos.nano.qr_prepared", "1");
-        }
         property_set("sys.gammaos.nano.drop_input", "0");
         property_set("sys.gammaos.nano.overlay_esc", "1");
         for (int i = 0; i < 50 && isRetroArchRunning(); i++) {

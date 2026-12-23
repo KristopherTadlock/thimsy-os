@@ -45,6 +45,57 @@ class SharedSequence(util.TestCase):
         self.assertLess(w.index("emuSettingsSyncLaunch(pkg);"), start)
         self.assertNotIn("system(finalCmd.c_str())", self.overlay)
 
+    def test_a_launch_that_is_over_clears_one_set_of_signals(self):
+        """clearLaunchSignals is the one list; every way a launch ends with nothing running uses it."""
+        clear = body(self.overlay, "static void clearLaunchSignals() {")
+        for key in ("service.bootanim.nano_retroarch", "sys.gammaos.nano.launch_intent",
+                    "sys.gammaos.nano.launch_core", "sys.gammaos.nano.app_launched",
+                    "sys.gammaos.nano.launch_app", "sys.gammaos.nano.launch_start_ms",
+                    "sys.gammaos.nano.win_drawn_pkg"):
+            self.assertIn(f'property_set("{key}"', clear)
+        self.assertIn('setLaunchRomPath("");', clear)
+        self.assertEqual(self.worker.count("clearLaunchSignals();"), 4)   # Ended, two give-ups, a failed start
+        failed = body(self.overlay, "void NanoMenu::overlayLaunchFailed(")
+        self.assertEqual(failed.count("clearLaunchSignals();"), 1)
+        self.assertLess(failed.index("launchIsGame("), failed.index("clearLaunchSignals();"))   # it reads the record
+        for text in (self.worker, failed):
+            self.assertNotIn('property_set("sys.gammaos.nano.launch_start_ms", "")', text)
+
+    def test_the_new_games_prime_is_written_as_it_starts(self):
+        """Not at the pick: a wait, a refusal or a give-up leaves the old game's Quick Resume prime."""
+        w = self.worker
+        prime = w.index("overlayPrimeResume(keys);")
+        self.assertLess(w.rindex("if (mGoHomeCount.load() != goHomeAtStart) {"), prime)
+        self.assertLess(prime, w.index("nanoseam::overlaylaunch::start("))
+        game = body(self.overlay, "void NanoMenu::overlayLaunchGame(")
+        for text in (game, w[:prime]):
+            self.assertNotIn("setQrRomPath(", text)
+            self.assertNotIn('"persist.gammaos.nano.qr_core"', text)
+        # The record of what runs is written once the launch goes ahead (after the waits), and put back when refused.
+        self.assertNotIn("commitLaunch(", game)
+        self.assertLess(w.index("if (overlayLaunchWaits(pkg, game)) {"), w.index("launchRecordNow()"))
+        refused = w[w.index("case nanoseam::overlaylaunch::Closed::Refused:"):
+                    w.index("case nanoseam::overlaylaunch::Closed::Ended:")]
+        self.assertIn("restoreLaunchRecord(oldRecord);", refused)
+        self.assertNotIn("clearLaunchSignals", refused)
+
+    def test_an_app_drops_the_games_prime_as_it_starts(self):
+        """An app started over a game leaves nothing to resume, but its launch can still wait or be refused:
+        the pick writes nothing in the overlay (launchInstalledApp), the worker clears it."""
+        pick = body(read("nano", "NanoMenuXmb.cpp"), "void NanoMenu::launchInstalledApp(")
+        self.assertLess(pick.index("if (mOverlayMode && !toMonitor) { overlayLaunchPackage(pkg); return; }"),
+                        pick.index('property_set("persist.gammaos.nano.qr_prepared", "0");'))
+        for fn in ("bool NanoMenu::overlayLaunchPackage(", "bool NanoMenu::overlayLaunchUrl("):
+            self.assertIn("keys.prime = LaunchKeys::Prime::Clear;", body(self.overlay, fn), fn)
+
+    def test_a_summon_on_the_raised_layer_holds_the_game_once(self):
+        """The menu's hold is taken where the summon opened something, once: a swallowed one takes none."""
+        poll = self.overlay[self.overlay.index("// One overlay at a time over a game (single53)"):]
+        poll = poll[:poll.index("    } else if (!want && mOverlayShown && !mOverlayLaunchPending &&")]
+        call = "overlayMenuRaised(overlaypause::raiseKindForSummon(summon));"
+        self.assertEqual(poll.count(call), 1)
+        self.assertLess(poll.index("} else {"), poll.index(call))
+
     def test_gone_clears_the_pause_and_ended_starts_nothing(self):
         w = self.worker
         gone = w[w.index("case nanoseam::overlaylaunch::Closed::Gone:"):
@@ -83,8 +134,8 @@ class SharedSequence(util.TestCase):
         self.assertIn("nanoseam::overlaylaunch::giveUp(pkg);", body(o, "void NanoMenu::overlayLaunchFailed("))
 
     def test_the_banner_names_the_failed_switch(self):
-        self.assertIn('if (b.key == "launch_failed") return trDyn("The game did not start");',
-                      read("nano", "NanoMenuPrompt.cpp"))
+        self.assertIn('if (b.key == "launch_failed") return trDyn(b.arg == "app" ? "The app did not start" : '
+                      '"The game did not start");', read("nano", "NanoMenuPrompt.cpp"))
 
 
 class Platforms(util.TestCase):
@@ -99,12 +150,13 @@ class Platforms(util.TestCase):
     def test_linux_closes_through_the_stage_and_opens_the_gate_after_it_took_the_close(self):
         s = read("nano", "platform", "linux", "OverlayLaunch.cpp")
         close = body(s, "Closed closeForSwitch(std::string* why) {")
-        keep = close.index('stageRequest(path, "close keep", &reply)')
+        keep = close.index('requestStageVerb(path, "close keep", kStageAnswerMs, &reply)')
         refused = close.index('if (reply.compare(0, 5, "error") == 0) {')
         stopping = close.index("nanoplat::get().pause->stopping();")
         self.assertLess(keep, refused)
         self.assertLess(refused, stopping)   # a refused switch leaves the gate closed
-        self.assertLess(stopping, close.index('stageRequest(path, "status", &status)'))
+        self.assertLess(stopping, close.index('requestStageVerb(path, "status", kStageAnswerMs, &status)'))
+        self.assertNotIn("socket(", s)   # GamePause.cpp has the one client of stage.sock
         self.assertIn('"state=between"', close)
         self.assertIn('"state=gone"', close)
 
@@ -139,7 +191,8 @@ class LinuxServices(util.TestCase):
     def test_the_session_takes_next_and_writes_the_notice(self):
         s = read("linux", "src", "thimsy-session", "src", "modules", "Launch.cpp")
         self.assertIn('d.verb("next");', s)
-        self.assertIn('writeNanoNotice(ctx, "launch_failed", "")', s)
+        # The notice says which of the two did not start, by the kind the Launcher wrote (NanoLaunchGuard.h).
+        self.assertIn('writeNanoNotice(ctx, "launch_failed", ctx.store().get(kKeyLaunchNextKind) == "app" ? "app" : "")', s)
 
     def test_padd_reads_the_profiles_once_per_game(self):
         s = read("linux", "src", "thimsy-padd", "src", "core", "Router.cpp")

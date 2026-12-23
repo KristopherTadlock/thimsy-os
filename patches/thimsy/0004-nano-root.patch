@@ -11586,10 +11586,10 @@ index 0fe8f2e31e5..7f0816faed0 100644
  
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuPrompt.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuPrompt.cpp
 new file mode 100644
-index 00000000000..1955e26f886
+index 00000000000..0cb6c80ec45
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuPrompt.cpp
-@@ -0,0 +1,844 @@
+@@ -0,0 +1,850 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -11632,6 +11632,7 @@ index 00000000000..1955e26f886
 +// NanoMenuInput.cpp: the request is read only when its serial changes.
 +extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 +
++#include <android-base/properties.h>
 +#include <cutils/properties.h>
 +#include <log/log.h>
 +#include <utils/SystemClock.h>
@@ -12320,14 +12321,15 @@ index 00000000000..1955e26f886
 +        if (pi) {
 +            const uint32_t serial = __system_property_serial(pi);
 +            if (serial != mBannerSerial) {
-+                // What was there when this Nano started is from before: not shown.
++                // What was there when this Nano started is from before: not shown, but for the notice
++                // that this home's start is about (shownAtStart).
 +                const bool first = mBannerSerial == 0xffffffffu;
 +                mBannerSerial = serial;
 +                char v[PROPERTY_VALUE_MAX] = {};
 +                property_get(nanoprompt::kToastProp, v, "");
 +                int64_t gen = 0;
 +                bool hide = false;
-+                if (!first && nanoprompt::parseToastProp(v, &gen, &hide)) {
++                if (nanoprompt::parseToastProp(v, &gen, &hide) && !(first && (hide || mOverlayMode))) {
 +                    if (hide) {
 +                        if (mBanner.hide(gen, now)) mDisplayDirty = true;
 +                    } else {
@@ -12337,7 +12339,11 @@ index 00000000000..1955e26f886
 +                            ALOGW("banner: can't read %lld: %s", (long long)gen, strerror(errno));
 +                        } else if (nanoprompt::parseToast(text, gen, &b) != nanoprompt::ParseResult::Ok) {
 +                            ALOGW("banner: %lld refused", (long long)gen);
-+                        } else {
++                        } else if (!first || nanoprompt::shownAtStart(
++                                                 b, mOverlayMode,
++                                                 android::base::GetProperty(nanoprompt::kToastStartProp, ""))) {
++                            if (b.notice && b.key == nanoprompt::kLaunchFailedKey)
++                                property_set(nanoprompt::kToastStartProp, std::to_string((long long)gen).c_str());
 +                            b.text = bannerText(b);
 +                            if (b.text.empty()) ALOGW("banner: unknown notice %s", b.key.c_str());
 +                            else if (mBanner.offer(b, now)) mDisplayDirty = true;
@@ -12382,7 +12388,7 @@ index 00000000000..1955e26f886
 +    if (b.key == "not_available") return trDyn("Not available in Nano mode");
 +    if (b.key == "sensor_blocked") return trDyn("The microphone or camera is blocked. Unblock it in Android mode.");
 +    if (b.key == "log_access") return trDyn("An app can't read the system log in Nano mode");
-+    if (b.key == "launch_failed") return trDyn("The game did not start");
++    if (b.key == "launch_failed") return trDyn(b.arg == "app" ? "The app did not start" : "The game did not start");
 +    if (b.key == "battery_low") {
 +        char buf[160];
 +        snprintf(buf, sizeof(buf), trDyn("Battery low: %d%% left"), atoi(b.arg.c_str()));
@@ -12527,7 +12533,7 @@ index 92188cbb3b8..200a33be0ea 100644
          out.items.push_back(std::move(it));
      }
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuRender.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuRender.cpp
-index b0e278f3bc0..15bfd74e319 100644
+index b0e278f3bc0..29dbc4832eb 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuRender.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuRender.cpp
 @@ -20,7 +20,7 @@
@@ -15226,13 +15232,13 @@ index b0e278f3bc0..15bfd74e319 100644
 +}
 +
 +// The shown overlay (the Quick Menu over a game): a session step sets the bar from the session's
-+// level and its 90-frame timer, so the bar is right whether or not the overlay also read the
-+// volume key device. render() draws it. Only in overlay mode: at the home Nano's own key handling
++// level and its 90-frame timer. The overlay reads the volume key device too, and leaves the bar to
++// this while the steps own it (hudpark::stepsOwnBar, NanoMenuInput.cpp). render() draws it. Only in overlay mode: at the home Nano's own key handling
 +// already sets the bar, and a step left from a game must not show there. Called every frame, so
 +// the keys are read only when the store's global serial moved (seams/README.md: never from the
 +// render loop at frame rate); the firmware has no steps and reads nothing.
 +void NanoMenu::hudShownTick() {
-+    if (!mOverlayMode || !mOverlayShown || !nanoseam::hud::present()) return;
++    if (!hudpark::stepsOwnBar(mOverlayMode, mOverlayShown, nanoseam::hud::present())) return;
 +    static uint32_t sSeenSerial = 0;
 +    const uint32_t serial = __system_property_area_serial();
 +    if (serial == sSeenSerial) return;
@@ -25658,10 +25664,10 @@ index 00000000000..0ab6bffeeb9
 +}  // namespace menusys
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuSystem.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuSystem.cpp
-index 2a527c2ab64..06ce093162e 100644
+index 2a527c2ab64..4f0ef9cde1c 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuSystem.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuSystem.cpp
-@@ -45,17 +45,19 @@
+@@ -45,17 +45,20 @@
  #include <sys/stat.h>   // isLaunchReady FUSE-mount probe
  
  #include "NanoBacklight.h"
@@ -25671,6 +25677,7 @@ index 2a527c2ab64..06ce093162e 100644
  #include "NanoMenuShaders.h"
 -#include "NanoMenuUtils.h"   // setQrRomPath / readPathFile for the QR arming sync
 +#include "NanoPlatform.h"
++#include "NanoPowerHold.h"   // shutdownExit
 +#include "NanoSdMove.h"
  #include "NanoSliderHud.h"
  
@@ -25684,7 +25691,7 @@ index 2a527c2ab64..06ce093162e 100644
  struct NanoMenuSliderBackend {
      NanoMenu* m;
      void rect(float x, float y, float w, float h,
-@@ -110,38 +112,7 @@ void NanoMenu::writeSysfsInt(const char* path, int value) {
+@@ -110,38 +113,7 @@ void NanoMenu::writeSysfsInt(const char* path, int value) {
  // Set backlight brightness via the ILights AIDL HAL (portable across devices).
  // Returns true if HAL call succeeded, false if HAL not available yet.
  bool NanoMenu::setBrightnessViaHal(int brightness) {
@@ -25724,7 +25731,7 @@ index 2a527c2ab64..06ce093162e 100644
  }
  
  void NanoMenu::adjustBrightness(int direction) {
-@@ -174,46 +145,17 @@ void NanoMenu::syncBrightnessToAndroid() {
+@@ -174,46 +146,17 @@ void NanoMenu::syncBrightnessToAndroid() {
      char buf[16];
      snprintf(buf, sizeof(buf), "%d", mBrightness);
      property_set("persist.gammaos.nano.brightness", buf);
@@ -25774,7 +25781,7 @@ index 2a527c2ab64..06ce093162e 100644
  // shared flat system slider unchanged (user 2026-07-30).
  void NanoMenu::renderThemedSliderHud(bool isVolume, int pct, int slot) {
      using namespace nano_slider;
-@@ -260,6 +202,30 @@ void NanoMenu::renderThemedSliderHud(bool isVolume, int pct, int slot) {
+@@ -260,6 +203,30 @@ void NanoMenu::renderThemedSliderHud(bool isVolume, int pct, int slot) {
  
      const float textX = barX + barW + barGap, textY = bgY + (bgH - textPx) * 0.5f;
      drawText(pctStr, textX, textY, tscale, inkR, inkG, inkB, 1.0f);
@@ -25805,7 +25812,7 @@ index 2a527c2ab64..06ce093162e 100644
  }
  
  // Cache the 12/24-hour clock preference. nano runs in the bootanim SELinux domain, which
-@@ -298,14 +264,16 @@ void NanoMenu::renderBrightnessBar() {
+@@ -298,14 +265,16 @@ void NanoMenu::renderBrightnessBar() {
      }
  
      // DSi / Minima draw the themed HUD; XMB keeps the shared flat system slider (top slot).
@@ -25824,7 +25831,7 @@ index 2a527c2ab64..06ce093162e 100644
  }
  
  // ---------------------------------------------------------------------------
-@@ -360,7 +328,7 @@ void NanoMenu::renderVolumeBar() {
+@@ -360,7 +329,7 @@ void NanoMenu::renderVolumeBar() {
      int pct = (mMaxVolume > 0) ? (mVolume * 100 / mMaxVolume) : 0;
      int slot = mShowBrightnessBar ? 1 : 0;
      // DSi / Minima draw the themed HUD; XMB keeps the shared flat system slider.
@@ -25833,7 +25840,7 @@ index 2a527c2ab64..06ce093162e 100644
          renderThemedSliderHud(true, pct, slot);
          return;
      }
-@@ -409,6 +377,20 @@ bool NanoMenu::isLaunchReady() const {
+@@ -409,6 +378,20 @@ bool NanoMenu::isLaunchReady() const {
      struct stat st;
      if (stat("/storage/emulated/0/Android", &st) != 0 || !S_ISDIR(st.st_mode))
          return false;
@@ -25854,7 +25861,7 @@ index 2a527c2ab64..06ce093162e 100644
      return true;
  }
  
-@@ -416,6 +398,46 @@ void NanoMenu::showLaunchBusyToast() {
+@@ -416,6 +399,46 @@ void NanoMenu::showLaunchBusyToast() {
      mBusyLine1.clear(); mBusyLine2.clear();   // fall back to the default "Booting up..." wording
      mShowLaunchBusy = true;
      mLaunchBusyTimer = 180; // ~3s at 60fps
@@ -25901,7 +25908,7 @@ index 2a527c2ab64..06ce093162e 100644
      mLaunchPending = true;
  }
  
-@@ -433,7 +455,11 @@ void NanoMenu::showXmbMessage(const std::string& line1, const std::string& line2
+@@ -433,7 +456,11 @@ void NanoMenu::showXmbMessage(const std::string& line1, const std::string& line2
  }
  
  void NanoMenu::cancelPendingLaunch() {
@@ -25913,7 +25920,7 @@ index 2a527c2ab64..06ce093162e 100644
      mShowLaunchBusy = false;
      mLaunchBusyTimer = 0;
  }
-@@ -485,118 +511,6 @@ void NanoMenu::renderLaunchBusyToast() {
+@@ -485,118 +512,6 @@ void NanoMenu::renderLaunchBusyToast() {
  // Battery indicator
  // ---------------------------------------------------------------------------
  
@@ -26032,7 +26039,7 @@ index 2a527c2ab64..06ce093162e 100644
  // Read battery percentage and charging state. IHealth HAL is the primary
  // source (matches what BatteryService exposes to the rest of the system);
  // sysfs is the fallback if the HAL is not reachable (e.g. during early
-@@ -607,25 +521,7 @@ void NanoMenu::pollBattery() {
+@@ -607,25 +522,7 @@ void NanoMenu::pollBattery() {
      if (--mBatteryPollTicks > 0) return;
      mBatteryPollTicks = 60; // ~1s at 60fps
  
@@ -26059,7 +26066,7 @@ index 2a527c2ab64..06ce093162e 100644
  }
  
  // Keep the DSi status-bar volume icon current with the REAL system volume. mVolume is only
-@@ -815,32 +711,8 @@ bool NanoMenu::isRetroArchRunning() {
+@@ -815,32 +712,8 @@ bool NanoMenu::isRetroArchRunning() {
      return false;
  }
  
@@ -26093,10 +26100,14 @@ index 2a527c2ab64..06ce093162e 100644
      // When invoked from the resident in-game overlay, DISMISS the overlay FIRST.
      // It sits over the running game as a non-focusable, input-GRABBING SF layer
      // (overlayShow set drop_input=1), so an injected ESC is never delivered to the
-@@ -849,8 +721,15 @@ void NanoMenu::prepareShutdown(const char* action) {
+@@ -849,11 +722,22 @@ void NanoMenu::prepareShutdown(const char* action) {
      // the app) gives the game focus so the graceful-exit ESC below actually lands.
      // Only after that do we send the exit commands, wait for the save+quit, and
      // finally fire the power action.
++    // Where the platform's power action closes the game itself (Linux: the session, by the stage's
++    // ladder), only the hide and the prime are Nano's: no exit key reaches a game there, so nothing is
++    // sent and nothing waited for.
++    const bool platformCloses = nanoplat::get().power->powerActionClosesGame();
 +    // The game was held for the menu (PLAN.md 1.4; Android: frozen): it must run to save and quit on ESC.
 +    if (mOverlayMode) overlayLetGameRun(1500);
      if (mOverlayMode && mOverlayShown) {
@@ -26108,20 +26119,36 @@ index 2a527c2ab64..06ce093162e 100644
 +        overlayPauseRelease(overlaypause::releaseCall(overlayGameRelease(), false, true, false));
          property_set("sys.gammaos.nano.show_overlay", "0");
          overlayHide();
-         usleep(300000);   // ~300ms for the layer removal + focus to settle
-@@ -873,8 +752,9 @@ void NanoMenu::prepareShutdown(const char* action) {
+-        usleep(300000);   // ~300ms for the layer removal + focus to settle
++        if (!platformCloses) usleep(300000);   // ~300ms for the layer removal + focus to settle
+     }
+ 
+     // Close RetroArch gracefully so it auto-saves state before the power action.
+@@ -869,15 +753,15 @@ void NanoMenu::prepareShutdown(const char* action) {
+     //  3. Set shutting_down=1: RootWindowContainer clears qr_prepared when the
+     //     foreground app exits unless this is set, which would wipe the Quick
+     //     Resume prime the game's launch armed.
+-    if (isRetroArchRunning()) {
++    // Without Cap::QuickResume the stored switch is ignored (CU-ROWS-2): no prime to re-affirm.
++    const powerhold::ShutdownExit closing = powerhold::shutdownExit(
++            isRetroArchRunning(), platformCloses, !strcmp(action, "reboot") || !strcmp(action, "shutdown"),
++            menurows::quickResumeOn(property_get_bool("persist.gammaos.nano.quick_resume", true), mRowCaps));
++    if (closing.keepPrime) property_set("sys.gammaos.nano.shutting_down", "1");
++    // Re-affirm the running game's Quick Resume prime (armed at launch).
++    if (closing.rearm) property_set("persist.gammaos.nano.qr_prepared", "1");
++    if (closing.sendKey) {
          ALOGI("NanoMenu: RetroArch running, sending keyboard ESC (overlay_esc) to save+quit");
-         property_set("sys.gammaos.nano.shutting_down", "1");
-         bool resumePower = (!strcmp(action, "reboot") || !strcmp(action, "shutdown"));
+-        property_set("sys.gammaos.nano.shutting_down", "1");
+-        bool resumePower = (!strcmp(action, "reboot") || !strcmp(action, "shutdown"));
 -        if (resumePower &&
 -            property_get_bool("persist.gammaos.nano.quick_resume", true)) {
-+        // Without Cap::QuickResume the stored switch is ignored (CU-ROWS-2): no prime to re-affirm.
-+        if (resumePower && menurows::quickResumeOn(
-+                property_get_bool("persist.gammaos.nano.quick_resume", true), mRowCaps)) {
-             // Re-affirm the running game's Quick Resume prime (armed at launch).
-             property_set("persist.gammaos.nano.qr_prepared", "1");
-         }
-@@ -891,70 +771,13 @@ void NanoMenu::prepareShutdown(const char* action) {
+-            // Re-affirm the running game's Quick Resume prime (armed at launch).
+-            property_set("persist.gammaos.nano.qr_prepared", "1");
+-        }
+         property_set("sys.gammaos.nano.drop_input", "0");
+         property_set("sys.gammaos.nano.overlay_esc", "1");
+         for (int i = 0; i < 50 && isRetroArchRunning(); i++) {
+@@ -891,70 +775,13 @@ void NanoMenu::prepareShutdown(const char* action) {
          }
      }
  
@@ -27649,7 +27676,7 @@ index 0fa4e98c671..03d6f311940 100644
  
  }  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp
-index a0824b29e6e..bcd46237098 100644
+index a0824b29e6e..8d9f867bbae 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp
 @@ -27,6 +27,7 @@
@@ -30888,7 +30915,7 @@ index a0824b29e6e..bcd46237098 100644
          else if (mMinimaTheme && mPs3Xmb && !ndsInModal()) ndsNavHoriz(+6);   // Minima: RIGHT jumps down a page (clamped)
          else if (mEsdeTheme && (mEsdeMenuActive || mEsdeMenuClosing)) esdeMenuCycle(+1);  // ES-DE menu: cycle value / row
          else if (mEsdeTheme && mPs3Xmb && !ndsInModal() && mPs3Stack.empty()) esdeNav(+1, 0);       // ES-DE: next system
-@@ -2602,6 +4025,540 @@ void NanoMenu::handleRight() {
+@@ -2602,6 +4025,543 @@ void NanoMenu::handleRight() {
      }
  }
  
@@ -30897,14 +30924,17 @@ index a0824b29e6e..bcd46237098 100644
 +// on the Applications list when the app exits.
 +void NanoMenu::launchInstalledApp(const std::string& pkg, bool returnToApps) {
 +    if ((!mOverlayMode && !isLaunchReady()) || biosWorkerBusy()) { showLaunchBusyToast(); return; }
++    const bool toMonitor = !mPanelApp.empty() && pkg == mPanelApp;
++    // Over a running app the launch can still wait or be refused, so its worker drops the prime as the
++    // app starts (overlayLaunchPackage).
++    if (mOverlayMode && !toMonitor) { overlayLaunchPackage(pkg); return; }
 +    // An app replacing the last game means the next boot must not resume that game. Selecting the
 +    // app already running in the overlay only brings it back, so its Quick Resume stays.
 +    if (!mOverlayMode || pkg != mOverlayPausedPkg) {
 +        property_set("persist.gammaos.nano.qr_prepared", "0");
 +        property_set("persist.gammaos.nano.qr_core", "");
 +    }
-+    if (!mPanelApp.empty() && pkg == mPanelApp) { panelAppToMonitor(); return; }   // it moves there
-+    if (mOverlayMode) { overlayLaunchPackage(pkg); return; }
++    if (toMonitor) { panelAppToMonitor(); return; }   // it moves there
 +    ALOGI("ps3menu: launching app %s", pkg.c_str());
 +    // An app with an entry in nanolaunch::plainAppComponent (Flycast) is opened by that component, as one
 +    // of its games is: the framework reads this file for a standalone launch and falls back to the
@@ -31429,7 +31459,7 @@ index a0824b29e6e..bcd46237098 100644
  void NanoMenu::launchXmbGame() {
      // Overlay: the home exit-to-launch handshake (set launch_* props + exit so the framework starts
      // the app) does not apply to the resident overlay - running it would make the overlay
-@@ -2613,6 +4570,7 @@ void NanoMenu::launchXmbGame() {
+@@ -2613,6 +4573,7 @@ void NanoMenu::launchXmbGame() {
      // first was a dead no-op: once an app is behind it the home runs as the resident overlay, so
      // launching from the overlay or after returning to the theme did nothing.
      if (mOverlayMode) { overlayLaunchGame(); return; }
@@ -31437,7 +31467,7 @@ index a0824b29e6e..bcd46237098 100644
      int sysIdx, gameIdx;
  
      // GammaOS Nano: gate the entire XMB launch path until the system
-@@ -2635,6 +4593,14 @@ void NanoMenu::launchXmbGame() {
+@@ -2635,6 +4596,14 @@ void NanoMenu::launchXmbGame() {
          if (mXmbGameIndex < 0 || mXmbGameIndex >= (int)mXmbRecent.size()) return;
          // Take a copy -- the vector reorder below invalidates references.
          XmbRecentEntry re = mXmbRecent[mXmbGameIndex];
@@ -31452,7 +31482,7 @@ index a0824b29e6e..bcd46237098 100644
  
          // A recent entry outlives the file it points at (game deleted, card removed). Refuse the
          // launch and drop the dead row rather than starting an emulator that cannot open it.
-@@ -2646,6 +4612,25 @@ void NanoMenu::launchXmbGame() {
+@@ -2646,6 +4615,25 @@ void NanoMenu::launchXmbGame() {
              return;
          }
  
@@ -31478,7 +31508,7 @@ index a0824b29e6e..bcd46237098 100644
          // The emulator that opens this game may not be on the device (a core was never installed, or
          // the standalone app was uninstalled). Warn instead of black-screening on launch.
          if (re.standalone) {
-@@ -2654,120 +4639,105 @@ void NanoMenu::launchXmbGame() {
+@@ -2654,120 +4642,105 @@ void NanoMenu::launchXmbGame() {
              showEmuMissingMsg(re.displayName, false); return;
          }
  
@@ -31669,7 +31699,7 @@ index a0824b29e6e..bcd46237098 100644
                  property_set("persist.gammaos.nano.qr_prepared", "0");
                  android::base::SetProperty("persist.gammaos.nano.qr_core", "");
              }
-@@ -2776,10 +4746,10 @@ void NanoMenu::launchXmbGame() {
+@@ -2776,10 +4749,10 @@ void NanoMenu::launchXmbGame() {
          mSearchActive = false; mOskActive = false;
          property_set("sys.gammaos.nano.xmb_return_sys", "-1");
          property_set("sys.gammaos.nano.xmb_return_game", "0");
@@ -31682,7 +31712,7 @@ index a0824b29e6e..bcd46237098 100644
          struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
          int64_t fenceNs = (int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec;
          char buf[32]; snprintf(buf, sizeof(buf), "%" PRId64, fenceNs);
-@@ -2789,9 +4759,10 @@ void NanoMenu::launchXmbGame() {
+@@ -2789,9 +4762,10 @@ void NanoMenu::launchXmbGame() {
      }
  
      if (mSearchActive) {
@@ -31695,7 +31725,7 @@ index a0824b29e6e..bcd46237098 100644
          sysIdx = mSearchResults[mSearchSelectedIndex].sysIdx;
          gameIdx = mSearchResults[mSearchSelectedIndex].gameIdx;
      } else {
-@@ -2800,16 +4771,30 @@ void NanoMenu::launchXmbGame() {
+@@ -2800,16 +4774,30 @@ void NanoMenu::launchXmbGame() {
      }
  
      if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return;
@@ -31734,7 +31764,7 @@ index a0824b29e6e..bcd46237098 100644
      // The library can be out of date (game deleted, or its card is not mounted). Check before
      // handing the path to an emulator, which would otherwise start and die on the missing file.
      if (!romLaunchExists(romPath)) {
-@@ -2826,50 +4811,49 @@ void NanoMenu::launchXmbGame() {
+@@ -2826,50 +4814,49 @@ void NanoMenu::launchXmbGame() {
          showEmuMissingMsg(sys.name, false); return;
      }
  
@@ -31817,7 +31847,7 @@ index a0824b29e6e..bcd46237098 100644
          {
              const char* intentFile = "/data/system/nano_launch_intent.txt";
              int ifd = open(intentFile, O_WRONLY | O_CREAT | O_TRUNC, 0666);
-@@ -2877,115 +4861,72 @@ void NanoMenu::launchXmbGame() {
+@@ -2877,115 +4864,72 @@ void NanoMenu::launchXmbGame() {
                  write(ifd, tabIntent.c_str(), tabIntent.size());
                  close(ifd);
                  chmod(intentFile, 0644);
@@ -31967,7 +31997,7 @@ index a0824b29e6e..bcd46237098 100644
              property_set("sys.gammaos.nano.xmb_return_sys", buf);
              snprintf(buf, sizeof(buf), "%d", gameIdx);
              property_set("sys.gammaos.nano.xmb_return_game", buf);
-@@ -2995,10 +4936,10 @@ void NanoMenu::launchXmbGame() {
+@@ -2995,10 +4939,10 @@ void NanoMenu::launchXmbGame() {
          }
      }
  
@@ -31980,7 +32010,7 @@ index a0824b29e6e..bcd46237098 100644
  
      struct timespec ts;
      clock_gettime(CLOCK_MONOTONIC, &ts);
-@@ -3110,8 +5051,8 @@ void NanoMenu::renderXmb() {
+@@ -3110,8 +5054,8 @@ void NanoMenu::renderXmb() {
          float cb = isSel ? iconB : dimIconB;
          drawIcon(iconId, ix, iy, sz, cr, cg, cb, alpha);
          if (isSel) {
@@ -31991,7 +32021,7 @@ index a0824b29e6e..bcd46237098 100644
                               : (idx >= 0 && idx < numSys) ? mXmbSystems[idx].name.c_str()
                               : "";
              float nameY = iy + sz + 6.0f * sf;
-@@ -3244,10 +5185,10 @@ void NanoMenu::renderXmb() {
+@@ -3244,10 +5188,10 @@ void NanoMenu::renderXmb() {
          }
          glDisable(GL_SCISSOR_TEST);
      } else if (!mSearchActive) {
@@ -32004,7 +32034,7 @@ index a0824b29e6e..bcd46237098 100644
          float msgW = measureText(msg, textScale);
          drawText(msg, (mWidth - msgW) / 2.0f, iconBarY + 40.0f * sf,
                   textScale, 0.5f, 0.5f, 0.5f, 0.7f);
-@@ -3257,16 +5198,16 @@ void NanoMenu::renderXmb() {
+@@ -3257,16 +5201,16 @@ void NanoMenu::renderXmb() {
      float footH = FONT_CHAR_H * footScale;
      float footY = mHeight - footH - 8.0f * sf;
      const char* footer = mSearchActive
@@ -40106,10 +40136,10 @@ index 00000000000..1dca69e253c
 +}  // namespace nanoplat
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPlatform.h b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
 new file mode 100644
-index 00000000000..d93d97a8c2b
+index 00000000000..1ebb19ebba8
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
-@@ -0,0 +1,1155 @@
+@@ -0,0 +1,1164 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -40418,10 +40448,14 @@ index 00000000000..d93d97a8c2b
 +    // be read. May block (the firmware runs `settings get`); not on the render thread after boot.
 +    virtual int savedBrightness() = 0;
 +
-+    // prepareShutdown()'s last step, after the running game was asked to save and quit: `action`
-+    // is "reboot" or "shutdown" (also "recovery", "safemode" and "android", which only the firmware
-+    // has). Returns at once; the platform carries it out.
++    // prepareShutdown()'s last step, after the running game was asked to save and quit (or not, where
++    // powerActionClosesGame): `action` is "reboot" or "shutdown" (also "safemode", and "recovery" and
++    // "android", which only the firmware has). Returns at once; the platform carries it out.
 +    virtual void powerAction(const char* action) = 0;
++    // The platform's power action closes the running game itself, with its save, before the power goes.
++    // The firmware: false; prepareShutdown sends the exit key and waits. Linux: true; the session's
++    // orderly shutdown runs the stage's close ladder, and nothing there delivers an Android key.
++    virtual bool powerActionClosesGame() { return false; }
 +
 +    // The chargers, as NanoMenuMtp.cpp reads them (W37-storage). Small sysfs reads: any thread, no
 +    // wait; the USB-C and dock looks call them about once a second.
@@ -40766,6 +40800,11 @@ index 00000000000..d93d97a8c2b
 +    // sys.boot_completed is set and the drive holding the ROM is mounted (internal storage is
 +    // always there). Nano waits at most 1800 splash frames, then launches anyway, as Android.
 +    virtual bool quickResumeReady(const std::string& rom) = 0;
++    // quickResumeStarting: the boot resume's hand-off comes next, so the launch it starts is the one
++    // that loads the saved state. Linux: sys.thimsy.launch.resume, which its Launcher reads and clears
++    // (that launch alone gets RetroArch's Auto Load State). The firmware: nothing, RetroArch's own
++    // settings load it there.
++    virtual void quickResumeStarting() = 0;
 +};
 +// --- end Boot ------------------------------------------------------------------------------------
 +
@@ -41267,10 +41306,10 @@ index 00000000000..d93d97a8c2b
 +}  // namespace nanoplat
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPowerHold.h b/frameworks/base/cmds/gammaos-nano/NanoPowerHold.h
 new file mode 100644
-index 00000000000..4f8d6a947d0
+index 00000000000..b46c41bc4e2
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPowerHold.h
-@@ -0,0 +1,58 @@
+@@ -0,0 +1,77 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -41289,8 +41328,8 @@ index 00000000000..4f8d6a947d0
 +
 +// What a power hold the platform reports (nanoplat::Power::takePowerHold, parity plan item 5) does,
 +// at the home and over a game. Pure: no property read and no platform call, so the host unit tests
-+// run it as it is (test/unit/NanoPowerHold_test.cpp). NanoMenuInput.cpp's pollInput asks homeAction,
-+// NanoMenuOverlay.cpp's overlayPoll asks overlayAction and carries the answer out.
++// run it as it is (test/unit/NanoPowerHold_test.cpp). NanoMenuInput.cpp's pollInput asks
++// homePowerMenu, NanoMenuOverlay.cpp's overlayPoll asks overlayAction and carries the answer out.
 +//
 +// The rules are Android's: PhoneWindowManager toggles the overlay over an app on a power hold, and
 +// on the overlay or wallpaper home it sends the "powermenu" nav hook, which opens Quick Menu > Power
@@ -41325,6 +41364,25 @@ index 00000000000..4f8d6a947d0
 +// (overlayAction answers there, and pollInput does not take the hold, so the overlay's poll gets it).
 +inline bool homePowerMenu(bool taken, bool overlayMode, bool promptUp, bool menuOn) {
 +    return taken && !overlayMode && !promptUp && menuOn;
++}
++
++// What Nano's own shutdown (NanoMenuSystem.cpp's prepareShutdown, Quick Menu > Power) does about a
++// running RetroArch game before the power action.
++struct ShutdownExit {
++    bool keepPrime = false;  // shutting_down=1, so the game's end does not clear its Quick Resume prime
++    bool rearm = false;      // the running game's prime is armed again
++    bool sendKey = false;    // the exit key is sent, and its save and quit waited for
++};
++// running: a RetroArch game runs. platformCloses: the power action closes it itself, with its save
++// (Power::powerActionClosesGame; Linux), and no exit key could reach it. restart: a reboot or a power
++// off (the next boot resumes), not safe mode or the like. quickResume: the switch and the Cap.
++inline ShutdownExit shutdownExit(bool running, bool platformCloses, bool restart, bool quickResume) {
++    ShutdownExit e;
++    if (!running) return e;
++    e.keepPrime = true;
++    e.rearm = restart && quickResume;
++    e.sendKey = !platformCloses;
++    return e;
 +}
 +
 +}  // namespace powerhold
@@ -41970,10 +42028,10 @@ index 00000000000..f6546056999
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPrompt.h b/frameworks/base/cmds/gammaos-nano/NanoPrompt.h
 new file mode 100644
-index 00000000000..abbc3c71759
+index 00000000000..6f37898a82f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPrompt.h
-@@ -0,0 +1,229 @@
+@@ -0,0 +1,240 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -42055,6 +42113,17 @@ index 00000000000..abbc3c71759
 +    std::string key, arg;  // the notice
 +    int64_t durationMs = 0;
 +};
++// The one notice that is about the start of the Nano that reads it: thimsy-session writes launch_failed
++// as it starts the home again after a switch whose next game never started, so the home finds it already
++// there. kToastStartProp holds the generation of the last one shown, so a later start does not say it
++// again.
++constexpr const char* kLaunchFailedKey = "launch_failed";
++constexpr const char* kToastStartProp = "sys.gammaos.prompt.toast_start";
++// Whether a banner found at the first look is shown: only that notice, by the home, once. Anything else
++// there is from before.
++inline bool shownAtStart(const Banner& b, bool overlay, const std::string& lastShown) {
++    return !overlay && b.notice && b.key == kLaunchFailedKey && std::to_string((long long)b.gen) != lastShown;
++}
 +// sys.gammaos.prompt.toast: "<gen>" (show) or "<gen>|hide" (gone before its time). False if bad.
 +bool parseToastProp(const std::string& v, int64_t* gen, bool* hide);
 +
@@ -53406,7 +53475,7 @@ index 00000000000..a57e0a10a3d
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp b/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp
 new file mode 100644
-index 00000000000..4efa20e69f7
+index 00000000000..febaa064d73
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp
 @@ -0,0 +1,4334 @@
@@ -56809,7 +56878,7 @@ index 00000000000..4efa20e69f7
 +    mLaunchQueued = QueuedLaunch();
 +    mShowLaunchBusy = false;
 +    ALOGI("overlay: %s starts now (it waited for emulator files)", q.pkg.c_str());
-+    overlayLaunchCommand(q.pkg, q.cmd, q.game, q.arcadeCore, q.arcadeRom, q.discIndex);
++    overlayLaunchCommand(q.pkg, q.cmd, q.game, q.arcadeCore, q.arcadeRom, q.discIndex, q.keys);
 +}
 +
 +// A move of emulator files running in this Nano or the other (it holds kEmuMoveLock).
@@ -58004,138 +58073,3 @@ index 00000000000..63b639bc939
 +}
 +
 +}  // namespace nanosearchhome
-diff --git a/frameworks/base/cmds/gammaos-nano/NanoSettingRows.h b/frameworks/base/cmds/gammaos-nano/NanoSettingRows.h
-new file mode 100644
-index 00000000000..580b7ce97ec
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/NanoSettingRows.h
-@@ -0,0 +1,129 @@
-+/*
-+ * Copyright (C) 2026 The Thimsy OS Project
-+ *
-+ * Licensed under the Apache License, Version 2.0 (the "License");
-+ * you may not use this file except in compliance with the License.
-+ * You may obtain a copy of the License at
-+ *
-+ *      http://www.apache.org/licenses/LICENSE-2.0
-+ *
-+ * Unless required by applicable law or agreed to in writing, software
-+ * distributed under the License is distributed on an "AS IS" BASIS,
-+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-+ * See the License for the specific language governing permissions and
-+ * limitations under the License.
-+ */
-+
-+// What a Settings tree row stores and what else it does (W40-C8; DECISIONS.md CU-W40-C8-1 to 3):
-+// the values a toggle row writes and reads as on, the action a toggle runs after its write, and the
-+// choices a list row offers on a platform. NanoMenuSettingsTree.cpp and NanoMenuSettingsRender.cpp
-+// use it; no Android code, so the host tests run it.
-+#pragma once
-+
-+#include <atomic>
-+#include <string>
-+
-+namespace android {
-+namespace settingrows {
-+
-+// Android's system time_12_24 holds "12" or "24" (Use 24-Hour Format, PARITY PA-85).
-+inline constexpr const char* kTimeFormatKey = "time_12_24";
-+// Android's global airplane_mode_on (Network & Internet > Airplane Mode, PARITY PA-89).
-+inline constexpr const char* kAirplaneKey = "airplane_mode_on";
-+// External Display > Mode: docked, dual or mirror.
-+inline constexpr const char* kDisplayModeKey = "persist.gammaos.display.mode";
-+// Display > Screen Orientation, Nano's home: auto, landscape, rev_landscape, portrait, rev_portrait.
-+inline constexpr const char* kScreenOrientationKey = "persist.gammaos.nano.orientation";
-+// Developer Options > Stay Awake While Charging: Android's global stay_on_while_plugged_in, a
-+// bit mask (1 AC, 2 USB, 4 wireless); on is 7 (all), as the XMB row writes (parity-13).
-+inline constexpr const char* kStayAwakeKey = "stay_on_while_plugged_in";
-+
-+// The values a toggle row writes for on and for off. Most rows store 1 and 0, or true and false
-+// where the row's default is one of those; Use 24-Hour Format stores Android's own 24 and 12.
-+struct ToggleValues {
-+    const char* on;
-+    const char* off;
-+};
-+
-+inline ToggleValues toggleValues(const std::string& key, const std::string& defaultVal) {
-+    if (key == kTimeFormatKey) return {"24", "12"};
-+    if (key == kStayAwakeKey) return {"7", "0"};   // not "1" (AC only), as the XMB row writes
-+    if (defaultVal == "true" || defaultVal == "false") return {"true", "false"};
-+    return {"1", "0"};
-+}
-+
-+// Whether a toggle row's stored value reads as on. Any other value of time_12_24 (Android's unset
-+// "null") reads as off, as Android's own switch shows it then for a 12-hour locale.
-+inline bool toggleIsOn(const std::string& key, const std::string& value) {
-+    if (key == kTimeFormatKey) return value == "24";
-+    if (key == kStayAwakeKey) return !value.empty() && value != "0";   // the bit mask: 1, 2, 4, 7
-+    return value == "1" || value == "true";
-+}
-+
-+// What a toggle does besides storing its value.
-+enum class ToggleEffect {
-+    None,
-+    // The clock's format everywhere Nano keeps it, as Setup's Time Format does
-+    // (NanoMenu::applyTimeFormat), instead of the bare write.
-+    TimeFormat,
-+    // After the write, the radios off or back (nanoseam::radios::setAirplaneMode), as the Quick
-+    // Menu's toggle does.
-+    AirplaneMode,
-+};
-+
-+// Airplane Mode's ordering, shared by every row that toggles it (the Settings tree's and the
-+// XMB menu's; SYNC54 slice 7): the radios turn off the render thread, one change at a time,
-+// and only the latest toggle applies, so two quick toggles' threads cannot run out of order
-+// and leave the radios the opposite of the row (nano-144 review 52).
-+class LatestToggle {
-+ public:
-+    unsigned next() { return ++mGen; }                    // a toggle was made: its generation
-+    bool current(unsigned gen) const { return gen == mGen.load(); }   // still the latest
-+
-+ private:
-+    std::atomic<unsigned> mGen{0};
-+};
-+
-+inline ToggleEffect toggleEffect(const std::string& key) {
-+    if (key == kTimeFormatKey) return ToggleEffect::TimeFormat;
-+    if (key == kAirplaneKey) return ToggleEffect::AirplaneMode;
-+    return ToggleEffect::None;
-+}
-+
-+// What the platform does, for the choices a list row offers.
-+struct ListCaps {
-+    bool dualScreen = true;   // nanoplat::Cap::DualScreen
-+    bool mirrorMode = true;   // nanoplat::Cap::MirrorMode
-+    bool accelerometer = true;  // nanoplat::Cap::Accelerometer
-+};
-+
-+// A list row's choices ("value:Label,..." as parseListOptions reads them) without those the
-+// platform cannot do: External Display > Mode offers Dual Screen and Mirror only where the platform
-+// does them, as the PS3 menus' Dual Screen Mode and Mirror Mode rows; Screen Orientation offers
-+// Auto only with an accelerometer to turn the home by (ORIENT W40-D4b: Linux's fixed orientations).
-+// Every other row is unchanged.
-+inline std::string listOptionsShown(const std::string& key, const std::string& options, const ListCaps& caps) {
-+    const bool displayMode = key == kDisplayModeKey;
-+    const bool orientation = key == kScreenOrientationKey;
-+    if (!displayMode && !orientation) return options;
-+    std::string out;
-+    size_t start = 0;
-+    while (start <= options.size()) {
-+        size_t end = options.find(',', start);
-+        if (end == std::string::npos) end = options.size();
-+        const std::string item = options.substr(start, end - start);
-+        const std::string value = item.substr(0, item.find(':'));
-+        const bool shown = !item.empty() && !(displayMode && value == "dual" && !caps.dualScreen) &&
-+                           !(displayMode && value == "mirror" && !caps.mirrorMode) &&
-+                           !(orientation && value == "auto" && !caps.accelerometer);
-+        if (shown) {
-+            if (!out.empty()) out += ',';
-+            out += item;
-+        }
-+        start = end + 1;
-+    }
-+    return out;
-+}
-+
-+}  // namespace settingrows
-+}  // namespace android

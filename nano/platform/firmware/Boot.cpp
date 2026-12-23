@@ -223,6 +223,7 @@ class FirmwareBoot : public nanoplat::Boot {
     bool quickResumeReady(const std::string&) override {
         return isQrRomStorageReady() && isRaConfigVolumeReady();
     }
+    void quickResumeStarting() override {}   // RetroArch's own Auto Load State loads it
 };
 
 }  // namespace

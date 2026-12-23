@@ -949,6 +949,7 @@
     "nano:NanoSlots.h",
     "nano:NanoTriggerKeys.h",
     "nano:platform/seams/Dock.h",
+    "nano:platform/seams/Hud.h",
     "nano:platform/seams/MenuFeed.h",
     "nano:platform/seams/TouchViz.h",
     "shim:compat/include/android-base/properties.h",
@@ -1410,6 +1411,7 @@
     "nano:NanoPlatform.h",
     "nano:NanoTriggerKeys.h",
     "nano:platform/seams/OverlayLayer.h",
+    "shim:compat/include/android-base/properties.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h",
     "shim:compat/include/sys/system_properties.h",
@@ -1655,6 +1657,7 @@
     "nano:NanoMenu.h",
     "nano:NanoMenuShaders.h",
     "nano:NanoPlatform.h",
+    "nano:NanoPowerHold.h",
     "nano:NanoSdMove.h",
     "nano:NanoSliderHud.h",
     "shim:compat/include/cutils/properties.h",
@@ -2118,6 +2121,11 @@
   "NanoTouch.cpp": {
    "includes": [
     "nano:NanoTouch.h"
+   ]
+  },
+  "NanoTriggerKeys.h": {
+   "includes": [
+    "nano:NanoTriggerGate.h"
    ]
   },
   "NanoTriggerPins.cpp": {
@@ -3363,6 +3371,8 @@
    "includes": [
     "nano:NanoPlatform.h",
     "nano:platform/linux/Boot.h",
+    "nano:platform/linux/Launcher.h",
+    "nano:platform/seams/StorePaths.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h"
    ]
@@ -3638,7 +3648,9 @@
     "nano:NanoJson.h",
     "nano:NanoLaunch.h",
     "nano:NanoLaunchCommit.h",
+    "nano:NanoLaunchGuard.h",
     "nano:NanoLocaleCode.h",
+    "nano:NanoMenuRowRules.h",
     "nano:NanoMenuUtils.h",
     "nano:NanoOrientToken.h",
     "nano:NanoPkgList.h",
@@ -3649,10 +3661,10 @@
     "nano:platform/linux/GamePause.h",
     "nano:platform/linux/Launcher.h",
     "nano:platform/linux/ShellGate.h",
+    "nano:platform/linux/SysSeams.h",
     "nano:platform/linux/display/Display.h",
     "shim:compat/include/cutils/properties.h",
-    "shim:compat/include/log/log.h",
-    "shim:compat/include/nanocompat/nanocompat.h"
+    "shim:compat/include/log/log.h"
    ]
   },
   "platform/linux/Launcher.h": {
@@ -6433,6 +6445,14 @@
    "includes": [
     "gtest:gtest/gtest.h",
     "nano:NanoTouch.h"
+   ]
+  },
+  "test/unit/NanoTriggerGate_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoJson.h",
+    "nano:NanoTriggerGate.h",
+    "nano:test/unit/nano_test_util.h"
    ]
   },
   "test/unit/NanoTriggerKeys_test.cpp": {
@@ -10199,6 +10219,12 @@
    "needs": {}
   },
   "test/unit/NanoTouch_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoTriggerGate_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],

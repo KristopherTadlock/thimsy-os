@@ -950,14 +950,14 @@ std::string NanoMenu::emuDefaultFields(const XmbSystem& s, XmbSystem* d) {
     if (!mEmuDefaultsLoaded) loadEmuDefaults();
     const auto it = nanosys::findImageDefault(mEmuDefaults, s.romDir, s.id);
     if (it == mEmuDefaults.end()) return std::string();
-    if (!it->second.coreSo.empty()) {
-        d->launchType = XLT_LIBRETRO_CORE;
-        d->coreSo = it->second.coreSo;
-    } else {
-        d->launchType = XLT_CUSTOM_PACKAGE;
-        d->packageName = d->launchPkg = it->second.package;
-        d->launchIntent = it->second.intent;
-    }
+    nanosys::SeededLaunch l;
+    nanosys::applyImageDefault(it->second, &l);
+    d->launchType = l.libretro ? XLT_LIBRETRO_CORE : XLT_CUSTOM_PACKAGE;
+    d->coreSo = l.coreSo;
+    d->packageName = l.packageName;
+    d->launchPkg = l.launchPkg;
+    d->launchIntent = l.launchIntent;
+    d->launchArgs = l.launchArgs;
     return it->first;
 }
 

@@ -43,6 +43,7 @@ struct BootRecord {
     int qrPreviewChecks = 0;   // quickResumePreview()
     int qrAllowedChecks = 0;   // quickResumeAllowed()
     int qrReadyChecks = 0;     // quickResumeReady()
+    int qrStartings = 0;       // quickResumeStarting()
 };
 
 std::unique_ptr<nanoplat::Boot> createFakeBoot(bool nanoOwnsBootScreen, bool linuxQuickResume = false);
