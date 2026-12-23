@@ -871,6 +871,14 @@ static void test_status(void) {
     CHECK(gs_status_parse("") == GS_STATUS_OK && gs_status_parse("weird") == GS_STATUS_OTHER &&
               strcmp(gs_status_reason(GS_STATUS_OTHER), "Incompatible") == 0,
           "unset is ok; anything else is flagged");
+    /* The hook writes these three and Nano reads them back: two of them are no failure of the preset. */
+    gs_status_format(GS_STATUS_UNSUPPORTED, 0, 0, out, sizeof(out));
+    CHECK(gs_status_parse(out) == GS_STATUS_UNSUPPORTED && gs_status_is_failure(GS_STATUS_UNSUPPORTED), "unsupported (%s)", out);
+    gs_status_format(GS_STATUS_COMPILING, 0, 0, out, sizeof(out));
+    CHECK(gs_status_parse(out) == GS_STATUS_COMPILING && !gs_status_is_failure(GS_STATUS_COMPILING), "compiling (%s)", out);
+    gs_status_format(GS_STATUS_NO_FLOAT_BUFFERS, 0, 0, out, sizeof(out));
+    CHECK(gs_status_parse(out) == GS_STATUS_NO_FLOAT_BUFFERS && !gs_status_is_failure(GS_STATUS_NO_FLOAT_BUFFERS),
+          "no_float_buffers (%s)", out);
 }
 
 /* ---- Format 2 through the shared parser (SHADE-CHAIN) ----------------------------------------- */
@@ -969,6 +977,10 @@ static void test_format2_manifest(void) {
 static const char* fake_env_cache(const char* name) {
     return strcmp(name, "THIMSY_SHADER_CACHE") == 0 ? "/tmp/cache" : NULL;
 }
+static const char* fake_env_empty(const char* name) {
+    (void)name;
+    return "";
+}
 static const char* fake_env_none(const char* name) {
     (void)name;
     return NULL;
@@ -990,8 +1002,11 @@ static void test_published_bundle(void) {
               strcmp(dir, "/storage/.cache/thimsy/shaders/0123456789abcdef0123456789abcdef") == 0,
           "the bundle's folder is the key under the cache (%s)", dir);
     CHECK(strcmp(ts_shader_cache_root(fake_env_cache), "/tmp/cache") == 0 &&
-              strcmp(ts_shader_cache_root(fake_env_none), "/storage/.cache/thimsy/shaders") == 0,
-          "the cache root: THIMSY_SHADER_CACHE, else the device's");
+              strcmp(ts_shader_cache_root(fake_env_none), "/storage/.cache/thimsy/shaders") == 0 &&
+              strcmp(ts_shader_cache_root(fake_env_empty), "/storage/.cache/thimsy/shaders") == 0,
+          "the cache root: THIMSY_SHADER_CACHE, else (unset or empty) the device's");
+    CHECK(ts_bundle_dir(&s, "/c", dir, 36) && !ts_bundle_dir(&s, "/c", dir, 35) && dir[0] == '\0',
+          "a folder name that does not fit is refused, never cut (%s)", dir);
     ts_store_set(&st, "sys.thimsy.shader.bundle", "/storage/.cache/thimsy/shaders/0123abcd");
     ts_settings_read(&st, &s);
     CHECK(s.bundle_bad && s.bundle[0] == '\0' && !ts_bundle_dir(&s, "/c", dir, sizeof(dir)),
@@ -1021,7 +1036,7 @@ static void test_target_effective(void) {
             if (kChoices[a] != GS_TARGET_PRESET)
                 CHECK(r.target == kChoices[a] && r.origin == GS_ORIGIN_MENU, "the menu first (%d %d)", a, b);
             else if (kChoices[b] != GS_TARGET_PRESET)
-                CHECK(r.target == kChoices[b], "then the published target (%d)", b);
+                CHECK(r.target == kChoices[b] && r.origin == GS_ORIGIN_PRESET, "then the published target (%d)", b);
             else
                 CHECK(r.target == GS_TARGET_SURFACE && r.origin == GS_ORIGIN_DEFAULT, "then surface");
             for (own_i = 1; own_i < 3; own_i++) {
@@ -1167,13 +1182,39 @@ static void test_chain_plan(void) {
         CHECK(scp_history_slot(&h, 2) == slot, "History2 is A while C draws");
     }
     {
+        /* Past the ring's end, where a game spends all but its first frames: always the frames before. */
+        scp_history h;
+        int slots[8];
+        int i, k;
+        scp_history_init(&h, 2);
+        for (i = 0; i < 8; i++) {
+            slots[i] = scp_history_next(&h);
+            CHECK(slots[i] >= 0 && slots[i] < 3, "frame %d goes into slot %d of 3", i, slots[i]);
+            scp_history_push(&h, slots[i]);
+            for (k = 1; k <= 2; k++)
+                CHECK(scp_history_slot(&h, k) == (i >= k ? slots[i - k] : -1), "frame %d: History%d is slot %d", i, k,
+                      scp_history_slot(&h, k));
+            CHECK(scp_history_slot(&h, 0) == -1 && scp_history_slot(&h, 3) == -1, "frame %d: no History0 or 3", i);
+        }
+        scp_history_init(&h, 0);
+        scp_history_push(&h, scp_history_next(&h));
+        CHECK(scp_history_next(&h) == -1 && scp_history_slot(&h, 1) == -1, "a preset without history keeps no frame");
+    }
+    {
         scp_timing t;
         int i;
         scp_timing_init(&t);
         CHECK(near(t.fps, 60.0f), "60 until measured");
-        for (i = 0; i <= 31; i++) scp_timing_present(&t, 1000000000LL + (int64_t)i * 33333333LL); /* a window of 31 frames over just over a second */
+        /* a window of 31 frames over just over a second */
+        for (i = 0; i <= 31; i++) scp_timing_present(&t, 1000000000LL + (int64_t)i * 33333333LL);
         CHECK(near(t.fps, 30.0f) && t.delta_us == 33333, "30 frames a second, 33333 us apart (%g, %u)", (double)t.fps,
               (unsigned)t.delta_us);
+        /* The game goes on at 60: the rate stays until the next window closes, 60 frames later. */
+        for (i = 1; i <= 59; i++) scp_timing_present(&t, 2033333323LL + (int64_t)i * 16666667LL);
+        CHECK(near(t.fps, 30.0f) && t.delta_us == 16666, "within the second window (%g, %u)", (double)t.fps,
+              (unsigned)t.delta_us);
+        scp_timing_present(&t, 2033333323LL + 60 * 16666667LL);
+        CHECK(near(t.fps, 60.0f), "the second window counts its own frames only (%g)", (double)t.fps);
     }
     {
         float mvp[16];
@@ -1181,6 +1222,15 @@ static void test_chain_plan(void) {
         scp_mvp(unit, 64, 48, mvp);
         CHECK(near(mvp[0], 2.0f) && near(mvp[5], 2.0f) && near(mvp[12], -1.0f) && near(mvp[13], -1.0f),
               "a plain target's MVP maps 0..1 to -1..1");
+    }
+    {
+        /* A panel turned a quarter: x comes from v, y from u. Column by column, as GL takes it. */
+        static const float kWant[16] = {0, 2, 0, 0, -2, 0, 0, 0, 0, 0, 1, 0, 1, -1, 0, 1};
+        const scp_affine turned = {{0.0f, -64.0f, 64.0f, 48.0f, 0.0f, 0.0f}};
+        float mvp[16];
+        int i;
+        scp_mvp(turned, 64, 48, mvp);
+        for (i = 0; i < 16; i++) CHECK(near(mvp[i], kWant[i]), "a turned target's MVP, entry %d: %g", i, (double)mvp[i]);
     }
     {
         scp_geometry g;
