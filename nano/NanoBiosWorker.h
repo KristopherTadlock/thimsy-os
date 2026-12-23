@@ -81,6 +81,9 @@ struct Layout {
     // Folders installs may go to besides Android's (shared storage, a card that is in, the app's own
     // data): Linux's /storage.
     std::vector<std::string> allowedRoots;
+    // The card in use where it is not under /mnt/media_rw (Linux: /storage/<id>): what the report calls the
+    // microSD card when it is full. "": none, and on Android.
+    std::string cardRoot;
 };
 
 struct Env {
@@ -92,6 +95,8 @@ struct Env {
     std::function<void()> wakeThrottled;   // progress
     // Free space instead of statvfs: false = not known.
     std::function<bool(const std::string& path, uint64_t* blockSize, uint64_t* avail)> freeSpace;
+    // The drive a folder is on instead of stat's st_dev (tests: two drives on one file system).
+    std::function<dev_t(const std::string& folder)> device;
     // Whether an emulator (its Android package) was left open behind the home, maybe with a game that is
     // not saved: it is not stopped and its settings are not written (it would write its own over them as
     // it closes). Its files still go in; the report says so and the next install sets it. Unset: none is.

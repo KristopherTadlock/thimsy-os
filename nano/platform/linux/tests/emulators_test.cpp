@@ -449,6 +449,7 @@ TEST_F(DefinitionsTest, BiosLayoutWithACardInUse) {
     EXPECT_EQ(l.scummvmExtraDefault, "/storage/.local/share/scummvm/extra");
     ASSERT_EQ(l.allowedRoots.size(), 1u);
     EXPECT_EQ(l.allowedRoots[0], "/storage");
+    EXPECT_EQ(l.cardRoot, "/storage/1234-ABCD");
     // Installed: the definitions and the programs; an Android-only emulator never is.
     ASSERT_TRUE(static_cast<bool>(l.installed));
     EXPECT_TRUE(l.installed("com.retroarch.aarch64"));
