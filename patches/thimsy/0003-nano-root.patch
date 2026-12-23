@@ -24229,7 +24229,7 @@ index dcd7bbaf475..b315ed9717d 100644
 +
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenu.h b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
-index 88e7cae6699..80c119a012b 100644
+index 88e7cae6699..b2658789646 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 @@ -20,12 +20,14 @@
@@ -27047,7 +27047,7 @@ index 88e7cae6699..80c119a012b 100644
      int  mActionScopePa = -1;        // per-app profile index, -1 = global scope
      std::string mActionScopePkg;     // package for per-app scope ("" = global)
      int  mActionEditCode = 0;        // source code being edited
-@@ -2945,17 +4307,128 @@ private:
+@@ -2945,17 +4307,134 @@ private:
      long   mShaderMetaDeadlineMs = 0;         // poll .shader_param_meta until this uptime (after a preset/type change)
      std::string mShaderOptKey;                // discrete-option chooser: the prop key being edited
      std::vector<std::pair<std::string,std::string>> mShaderOptVals;  // (value,label) for the open opt chooser
@@ -27076,23 +27076,27 @@ index 88e7cae6699..80c119a012b 100644
 +    void monitorModeTick();                          // per-frame: a call's result, the dialog's countdown
 +    void monitorOutputTick();                        // per-frame: the platform's held mode (Linux: its timers, a re-splash)
 +    void drmTakeSize();                              // mWidth/mHeight from the lit DRM display (readyToRun, a re-splash)
-+    void monitorModeResult(int call, bool ok, const std::string& out);
++    void monitorModeResult(int call, bool ok, const std::string& out, long doneMs);
 +    void monitorModeChooser(const monmode::List& list);   // the side panel (theme key 68)
 +    void monitorModeChosen(int themeKey, int sel);   // a chooser's pick: Auto, or a mode to try
-+    void monitorModeAsk(const monmode::Trial& trial);   // Keep This Resolution? (theme key 70)
++    void monitorModeAsk(const monmode::Trial& trial, long endMs);   // Keep This Resolution? (theme key 70), until endMs
 +    void monitorModeAnswer(bool keep);               // its answer; B, a close and the timeout revert
 +    void monitorModeRevert();
 +    void monitorModeBody(long nowMs);                // its text, with the seconds left
 +    bool monitorModeDlgGuard();                      // its first moments: input ignored, the cursor on Revert
++    // A new resolution is being asked for, on trial or taken back (reading the list changes nothing).
++    bool monitorModeChanging() const {
++        return (mMonModeCall != MMC_NONE && mMonModeCall != MMC_LIST) || mMonTrialOpen || mMonModeRevertDue;
++    }
++    void screenDialogClear();                        // before this file's dialogs: nothing left of an earlier one
 +    std::mutex mMonModeMutex;
 +    int mMonModeCall = MMC_NONE;                     // the call running (render thread only)
 +    bool mMonModeDone = false;                       // its result is in (under mMonModeMutex)
 +    bool mMonModeOk = false;                         // it exited 0 (under mMonModeMutex)
 +    std::string mMonModeOut;                         // what it printed (under mMonModeMutex)
++    long mMonModeDoneMs = 0;                         // when it returned, uptime (under mMonModeMutex)
 +    bool mMonModeRevertDue = false;                  // a revert asked for while another call ran
 +    std::vector<monmode::Mode> mMonModeChoices;      // the open chooser's modes, after its Auto row
-+    std::string mMonModeHeldWhy;                     // why the monitor ran at the mode it had when the chooser opened
-+    monmode::Mode mMonModeHeld;                      // that mode
 +    monmode::Mode mMonModeTried;                     // the mode the running try asks for
 +    bool mMonTrialOpen = false;                      // the Keep This Resolution? dialog is up
 +    long mMonTrialShownMs = 0, mMonTrialEndMs = 0;
@@ -27118,6 +27122,8 @@ index 88e7cae6699..80c119a012b 100644
 +    const char* mMainAnswerWhy = nullptr;            // who answers, for the log: "timeout" from the countdown
 +    void mainScreenRevert();
 +    bool mainScreenDlgGuard();                       // its first moments: input ignored, the cursor on Keep
++    // The main screen is being changed, on trial or changed back.
++    bool mainScreenChanging() const { return mMainCall != MSC_NONE || mMainTrialOpen || mMainRevertDue; }
 +    std::mutex mMainMutex;
 +    int mMainCall = MSC_NONE;                        // the call running (render thread only)
 +    bool mMainDone = false;                          // its result is in (under mMainMutex)
@@ -27178,7 +27184,7 @@ index 88e7cae6699..80c119a012b 100644
      void openShaderOptChooser(const std::string& spec); // discrete-option chooser (key|opts|title)
      std::string shaderOptCurrentLabel(const std::string& spec); // display label of a shader-opt row's current value
      void openShaderParamSlider(int idx);             // live slider for mShaderParams[idx]
-@@ -2963,13 +4436,15 @@ private:
+@@ -2963,13 +4442,15 @@ private:
      void shaderLoadParams();                          // populate mShaderParams for the active shader
      void loadShaderParamMeta();                       // read .shader_param_meta (+ overlay .shader_params) into mShaderParams
      void writeShaderParams();                         // rewrite .shader_params from mShaderParams (custom)
@@ -27196,7 +27202,7 @@ index 88e7cae6699..80c119a012b 100644
      void overlayKillAll();   // Quick Menu Kill All Apps (overlay): hard-stop every app incl the game, no relaunch
      void buildRecentSubmenu(Ps3Level& out);
      void buildAppSubmenu(Ps3Level& out);
-@@ -2991,6 +4466,14 @@ private:
+@@ -2991,6 +4472,14 @@ private:
      void buildGameSystemEditor(int sysIdx, Ps3Level& out);
      void gsEditField(int field);                // A on an editor field row -> open OSK / chooser
      void gsRefreshStackLevels();                // rebuild any GS list/editor levels on the stack after an edit
@@ -27211,7 +27217,7 @@ index 88e7cae6699..80c119a012b 100644
      void gsOpenLaunchTypeChooser();             // side-panel chooser (theme key 20)
      void gsOpenTintChooser();                   // colour-swatch chooser (theme key 21)
      void gsOpenResetConfirm();                  // Cancel / Reset-to-default chooser (theme key 22)
-@@ -2999,6 +4482,8 @@ private:
+@@ -2999,6 +4488,8 @@ private:
      bool resetSystemToBuiltinDefaults(int sysIdx);  // restore a built-in's config from kXmbSystemDefs
      int mGsEditIdx = -1;   // mXmbSystems index currently open in the editor (for chooser/OSK writeback)
      int mGsRemoveSrcIdx = -1;  // scan-source index awaiting a remove-confirm (dialog theme key 45)
@@ -27220,7 +27226,7 @@ index 88e7cae6699..80c119a012b 100644
      float mGsTintOrigR = 1.0f, mGsTintOrigG = 1.0f, mGsTintOrigB = 1.0f;  // exact tint at chooser open (cancel restore)
      int  ps3TopScreenKind() const { return mPs3Stack.empty() ? 0 : mPs3Stack.back().screenKind; }
  
-@@ -3038,26 +4523,115 @@ private:
+@@ -3038,26 +4529,115 @@ private:
      void loadEmuCatalog();                     // parse the bundled Daijishou JSONs once
      void buildEmulatorPicker(Ps3Level& out);   // build the filtered emulator list screen
      void gsOpenEmulatorPicker();               // open the emulator chooser for mGsEditIdx
@@ -27337,7 +27343,7 @@ index 88e7cae6699..80c119a012b 100644
      void gsRemoveSystem(int sysIdx);           // remove a custom system + its caches
      void gsOpenRemoveConfirm(int sysIdx);      // Cancel / Remove confirm chooser
  
-@@ -3066,23 +4640,117 @@ private:
+@@ -3066,23 +4646,117 @@ private:
      void buildScanFoldersScreen(Ps3Level& out);// the system's scan-source list (+ Add Folder)
      void gsOpenScanFolders();                  // open the scan-folders screen for mGsEditIdx
      void buildFolderBrowser(const std::string& path, Ps3Level& out);  // raw-path browser
@@ -27459,7 +27465,7 @@ index 88e7cae6699..80c119a012b 100644
  
      // ======================= File Explorer (Settings > File Explorer) =======================
      // A controller-first file manager that reuses the folder-picker navigation (opendir/readdir,
-@@ -3106,8 +4774,32 @@ private:
+@@ -3106,8 +4780,32 @@ private:
      // Async copy/move/delete: the worker holds its OWN shared_ptr to this result block and touches
      // ONLY the block + value-captured paths (never `this`), so a teardown mid-op cannot use-after-free.
      // feTick polls done and reaps. One op at a time (mFeOp non-null = busy).
@@ -27493,7 +27499,7 @@ index 88e7cae6699..80c119a012b 100644
      void feOpen();                              // open the explorer at storage roots (from the Settings leaf)
      void buildFileBrowser(const std::string& path, Ps3Level& out);  // list dirs + files at path
      void feRefresh();                           // rebuild the current top level in place after an op
-@@ -3173,25 +4865,32 @@ private:
+@@ -3173,25 +4871,32 @@ private:
          STR_OPT_LANLIMIT, STR_OPT_CONCURRENCY, STR_OPT_MINFREE, STR_OPT_UR,
          STR_IGNORE_ROW, STR_IGNORE_ADD,
      };
@@ -27536,7 +27542,7 @@ index 88e7cae6699..80c119a012b 100644
      void stRefreshSoon();
      void stRefreshStackLevels();
      void stPush(Ps3Level& lvl);
-@@ -3213,16 +4912,17 @@ private:
+@@ -3213,16 +4918,17 @@ private:
      void buildStIgnores(Ps3Level& out);
      void stOpenFolder(const std::string& id);
      void stAddFolder(const std::string& presetId, const std::string& presetLabel, const std::string& sharedWith);
@@ -27560,7 +27566,7 @@ index 88e7cae6699..80c119a012b 100644
      void stOpenChooser(int key, const std::string& title, const std::vector<std::string>& opts, int sel);
      void stOpenConfirm(int key, const std::string& title, const std::string& body, const char* action);
      void stOpenText(const std::string& prompt, const std::string& prefill, std::function<void(const std::string&)> onSubmit);
-@@ -3242,7 +4942,7 @@ private:
+@@ -3242,7 +4948,7 @@ private:
          double durationSec = 0.0;
          int trackNo = 0;
          int64_t mtime = 0;       // for incremental rescan
@@ -27569,7 +27575,7 @@ index 88e7cae6699..80c119a012b 100644
                                    // not as a duplicate folder-fallback album
      };
      struct MusicPlaylist {
-@@ -3251,7 +4951,7 @@ private:
+@@ -3251,7 +4957,7 @@ private:
          std::string m3uPath;              // non-empty: derived from this .m3u (regenerated on scan);
                                            // empty: user-created (preserved across scans)
      };
@@ -27578,7 +27584,7 @@ index 88e7cae6699..80c119a012b 100644
      std::vector<std::string> mMusicFolders;
      std::vector<MusicTrack>  mMusicTracks;
      std::vector<MusicPlaylist> mMusicPlaylists;
-@@ -3268,9 +4968,10 @@ private:
+@@ -3268,9 +4974,10 @@ private:
      std::mutex mMusicScanMutex;
      std::vector<MusicTrack> mMusicScanResults;
      std::vector<MusicPlaylist> mMusicScanPlaylists;   // m3u-derived playlists from the last scan
@@ -27592,7 +27598,7 @@ index 88e7cae6699..80c119a012b 100644
      bool musicStorageReady() const;        // true when the imported folders are reachable
      void musicRefresh();                   // user-triggered rescan of the imported folders
      // Default media directories: nano always scans the standard media folders that
-@@ -3303,14 +5004,30 @@ private:
+@@ -3303,14 +5010,30 @@ private:
          // altemulator string enables the altemulator badge when non-empty.
          bool favorite = false, completed = false, kidgame = false, broken = false;
          std::string controller, altemulator;
@@ -27625,7 +27631,7 @@ index 88e7cae6699..80c119a012b 100644
      const ScrapeEntry* scrapeEntryFor(const std::string& romPath);
      const ScrapeEntry* scrapeIndexLookup(const std::string& romPath);   // the manifest entry alone (no cart art)
      // PICO-8 carts (*.p8.png) are their own cover: the cartridge image is the artwork. scrapeEntryFor
-@@ -3332,9 +5049,217 @@ private:
+@@ -3332,9 +5055,217 @@ private:
      // scrape store which can differ (e.g. a timezone-shifted release date). Loaded lazily per system
      // and merged with the scrape store's cover paths; absent gamelist.xml -> falls back to the store.
      std::unordered_map<std::string, ScrapeEntry> mEsdeGamelistMeta;  // full romPath -> gamelist metadata
@@ -27845,7 +27851,7 @@ index 88e7cae6699..80c119a012b 100644
      // Per-game title override (Rename / Edit Title). A user-typed name that overrides
      // the basename-minus-extension display name everywhere (columns / recents / search /
      // Info) AND becomes the scraper search query so a corrected title can match. Stored
-@@ -3392,38 +5317,132 @@ private:
+@@ -3392,38 +5323,132 @@ private:
      void openHelpPage();                    // Settings > User Guide: scrollable, themed help page
      void scrapeOneSystem(int sysIdx);      // Game Systems editor action
      // One ROM of work, fully snapshotted so the worker never touches mXmbSystems.
@@ -28006,7 +28012,7 @@ index 88e7cae6699..80c119a012b 100644
      // scrape worker state
      std::mutex mScrapeMutex;
      bool mScrapeRunning = false;           // worker alive
-@@ -3431,10 +5450,29 @@ private:
+@@ -3431,10 +5456,29 @@ private:
      bool mScrapeProgActive = false;        // modal shown
      bool mScrapeDoneFlag = false;          // worker finished -> show summary
      int  mScrapeDone = 0, mScrapeTotal = 0, mScrapeHits = 0, mScrapeFail = 0;
@@ -28037,7 +28043,7 @@ index 88e7cae6699..80c119a012b 100644
      // Where scraped covers/fanart + index.json live. Default is internal storage; the Boxart
      // Folder setting (persist.gammaos.scraper.dir) moves it to any browsable folder, typically the
      // SD card. names.json (title overrides) always stays in the default internal dir.
-@@ -3444,21 +5482,31 @@ private:
+@@ -3444,21 +5488,31 @@ private:
      bool mScrapeDirAvail = true;           // the configured folder is reachable (external storage mounted)
      int64_t mScrapeDirPollMs = 0;          // availability probe throttle (once a second, uptime)
      std::string mScrapeMoveSrc, mScrapeMoveDst;   // relocation in flight: old/new folder ("" = none)
@@ -28070,7 +28076,7 @@ index 88e7cae6699..80c119a012b 100644
      bool mScrapeBoxartOn = false;        // per-frame cache of scraperBoxartEnabled()
      bool mNdsTileIcon = false;           // per-frame cache of persist.gammaos.nano.nds.tileicon (DS Icons On Tiles)
      // Data-loss guards: a loader sets its flag true when the on-disk file EXISTS but could not be
-@@ -3492,6 +5540,7 @@ private:
+@@ -3492,6 +5546,7 @@ private:
      std::deque<SaDecReq> mSaDecQueue;
      std::vector<SaDecRes> mSaDecDone;
      std::set<std::string> mSaDecInFlight;        // dedup key = target-tagged path
@@ -28078,7 +28084,7 @@ index 88e7cae6699..80c119a012b 100644
      std::atomic<bool> mSaDecStop{false};
      std::atomic<bool> mSaDecStarted{false};
      std::atomic<uint64_t> mSaDecGen{0};          // bumped on teardown to drop stale results
-@@ -3510,7 +5559,8 @@ private:
+@@ -3510,7 +5565,8 @@ private:
      void musicOnCatFocus();                // lazy-load the library when the Music category is focused
      // scan
      void musicScanAsync();                 // detached worker over mMusicFolders
@@ -28088,7 +28094,7 @@ index 88e7cae6699..80c119a012b 100644
      static bool parseM3u(const std::string& m3uPath, MusicPlaylist& out);  // .m3u/.m3u8 -> playlist
      void musicDrainScanResults();          // render-thread: swap in finished results + rebuild
      // folder import (Search for Media Servers)
-@@ -3530,7 +5580,7 @@ private:
+@@ -3530,7 +5586,7 @@ private:
      // stays on-disk by file path, deliberately - user 2026-06-15).
      int  mMusicSortField = 0;               // 0 = name, 1 = date (newest album track mtime), 2 = track count
      int  mMusicSortDir   = 1;               // 0 = desc, 1 = asc (name forced asc)
@@ -28097,7 +28103,7 @@ index 88e7cae6699..80c119a012b 100644
      std::string musicSortLabelCur() const;
      void musicSortCycleY();                 // Y on the Music column: cycle sort + banner
      // playlists
-@@ -3538,41 +5588,25 @@ private:
+@@ -3538,41 +5594,25 @@ private:
      void musicAddTrackToPlaylist(int plIdx, const std::string& file);
      void musicRemoveTrackFromPlaylist(int plIdx, const std::string& file);   // drop a track from a playlist + save
      void musicMoveInPlaylist(int plIdx, const std::string& file, int dir);   // reorder a track within a playlist (dir -1/+1) + save
@@ -28146,7 +28152,7 @@ index 88e7cae6699..80c119a012b 100644
      NanoAudioPlayer mAmbiancePlayer;
      std::atomic<bool> mAmbiancePlaying{false};
      void ndsAmbianceTick(bool wantOnHome);   // per-frame: start/loop/stop the carousel ambiance
-@@ -3586,7 +5620,6 @@ private:
+@@ -3586,7 +5626,6 @@ private:
      // PS3 XMB cursor/enter sound (SE02_Cursor.wav): a dedicated low-latency SFX player, decoded once
      // and retriggered by a non-blocking atomic on each D-pad/touch move and on item enter. The audio
      // is mixed on the AAudio callback thread so it never touches nano's render performance.
@@ -28154,7 +28160,7 @@ index 88e7cae6699..80c119a012b 100644
      std::atomic<bool> mNavSfxLoaded{false};
      std::atomic<bool> mNavSfxOpening{false};
      void ps3NavSound();                      // cursor move (SE02_Cursor); thin wrapper over ps3Sfx
-@@ -3624,6 +5657,7 @@ private:
+@@ -3624,6 +5663,7 @@ private:
      };
      std::vector<std::string> mVideoFolders;
      std::vector<VideoItem>   mVideos;
@@ -28162,7 +28168,7 @@ index 88e7cae6699..80c119a012b 100644
      std::vector<VideoPlaylist> mVideoPlaylists;
      int64_t mVideoCfgStamp = -1;
      static const int kVideoMetaVersion = 5;   // 2 = per-file resume position ("pos"); 3-5 = re-probe TS so the descramble path replaces stale "SCRAMBLED" codec labels
-@@ -3634,9 +5668,10 @@ private:
+@@ -3634,9 +5674,10 @@ private:
      int  mVideoSortDir = 1;                 // 0 = desc, 1 = asc (name forced asc)
      std::mutex mVideoScanMutex;
      std::vector<VideoItem> mVideoScanResults;
@@ -28176,7 +28182,7 @@ index 88e7cae6699..80c119a012b 100644
      bool videoStorageReady() const;
      int64_t videoConfigStamp() const;
      bool loadVideoConfig();
-@@ -3644,7 +5679,8 @@ private:
+@@ -3644,7 +5685,8 @@ private:
      void videoEnsureLoaded();               // parse JSON + kick a stale scan (guarded)
      void videoOnCatFocus();                 // lazy-load when the Video category is focused
      void videoScanAsync();
@@ -28186,7 +28192,7 @@ index 88e7cae6699..80c119a012b 100644
      void videoDrainScanResults();           // render-thread: swap in finished results + rebuild
      void videoRefresh();                    // user-triggered rescan
      void videoOpenFolders();                // push the video folders screen (import)
-@@ -3669,6 +5705,7 @@ private:
+@@ -3669,6 +5711,7 @@ private:
      // machine driving a dedicated headless decoder (never mVideoTest) one video at a time across
      // frames. Gated hard on "no live decoder" - the SoC has ONE HW video decoder (see wpVideoTick).
      void videoThumbTick();                                     // render thread, GL current: advance the auto-thumb machine one step
@@ -28194,7 +28200,7 @@ index 88e7cae6699..80c119a012b 100644
      void videoThumbEnqueueMissing();                           // after a drain: queue every fresh video with no 'v' poster on disk
      void videoThumbAbandon();                                  // cancel + async-free the headless decoder + reset to IDLE (decoder contended)
      enum VidThumbState { VT_IDLE = 0, VT_OPENING, VT_WAIT_FRAME, VT_CLOSE };
-@@ -3730,7 +5767,6 @@ private:
+@@ -3730,7 +5773,6 @@ private:
      int mIptvEnabledCache = -1;                       // last-seen persist.gammaos.nano.iptv (live toggle-hide)
      void iptvOpen();                                  // disclaimer-passed entry: load + push the categories screen
      void iptvEnsureLoaded();                          // lazy: kick the (24h) refresh worker (async publish)
@@ -28202,7 +28208,7 @@ index 88e7cae6699..80c119a012b 100644
      void iptvFetchAsync();                            // spawn the download/parse worker (guarded)
      void iptvFetchThreadFunc();                       // worker: 24h-gated download -> parse -> publish (keep cache on fail)
      bool iptvDownloadIndex(const std::string& dst);   // curl the index.m3u to a temp file (true on non-empty success)
-@@ -3767,7 +5803,6 @@ private:
+@@ -3767,7 +5809,6 @@ private:
      int mRadioEnabledCache = -1;                       // last-seen persist.gammaos.nano.radio (live toggle-hide)
      void radioOpen();                                  // disclaimer-passed entry: load + push the stations screen
      void radioEnsureLoaded();                          // lazy: kick the (24h) refresh worker (async publish)
@@ -28210,7 +28216,7 @@ index 88e7cae6699..80c119a012b 100644
      void radioFetchAsync();                            // spawn the download/parse worker (guarded)
      void radioFetchThreadFunc();                       // worker: 24h-gated download -> parse -> publish (keep cache on fail)
      bool radioDownloadIndex(const std::string& dst);   // curl the m3u to a temp file (true on non-empty success)
-@@ -3847,8 +5882,8 @@ private:
+@@ -3847,8 +5888,8 @@ private:
      NanoAviDemux mVidAviDemux;              // RIFF/AVI demuxer (NDK extractor has no AVI support)
      bool   mVidAviMode = false;            // current title's PICTURE is fed by mVidAviDemux (audio TODO)
      // The .ts video track's real AMediaFormat (captured by vidBuildTracks from the system
@@ -28221,7 +28227,7 @@ index 88e7cae6699..80c119a012b 100644
      AMediaFormat* mVidTsVideoFmt = nullptr;
      // ---- multiple audio tracks + subtitles (built per opened title; web audioTracks/subList) ----
      // One ASS/SSA [V4+ Styles] entry (parsed from the Matroska CodecPrivate header). Colours are
-@@ -3908,18 +5943,23 @@ private:
+@@ -3908,18 +5949,23 @@ private:
      void drawAssCue(const VidCue& c, float W, float H, int prX, int prY,
                      float sx, float sy, bool scaledBorder, float et);   // positioned/coloured ASS cue
      std::vector<std::string> wrapTextToWidth(const std::string& s, float fs, float maxW);   // greedy word-wrap (keeps \n)
@@ -28251,7 +28257,7 @@ index 88e7cae6699..80c119a012b 100644
      void vidSetAudioTrack(int ordinal);             // switch the active audio track (re-opens mVidAudio)
      void vidOpenTitleAudio(const std::string& file);   // open audio for a NON-.ts title (mVidAudio)
      // (vidOpenTitle is now vidOpenTitleRun above - runs on the open worker thread)
-@@ -3981,7 +6021,6 @@ private:
+@@ -3981,7 +6027,6 @@ private:
      std::vector<std::string> mVidSubOpts;
      int   mVidSubSel = 0;
      bool  mVidPanelTouch = false;           // panel opened by a screen tap -> enlarge icons
@@ -28259,7 +28265,7 @@ index 88e7cae6699..80c119a012b 100644
      // Debounced touch scrub: NanoAudioPlayer::seek() joins+restarts the decode thread
      // (heavy, blocking on the render thread), so a live drag that seeks every move
      // freezes the render heartbeat and trips the 8s watchdog. Instead the drag only
-@@ -4002,11 +6041,13 @@ private:
+@@ -4002,11 +6047,13 @@ private:
      void drawVideoPanel(float closeT);      // render the panel (closeT>=0 drives close anim)
      // Shared XMB-style media option dialog (video + photo option lists): a solid dark
      // rounded panel centred on screen with a title + touch-capable rows. One look/behaviour
@@ -28276,7 +28282,7 @@ index 88e7cae6699..80c119a012b 100644
      GLuint vidIcon(int n);                  // load+cache a videoplayer icon (NanoMenuPS3Icons.cpp)
      float  vidIconAR(int n);                // cached aspect ratio (w/h)
      std::map<int, GLuint> mVidIconCache;
-@@ -4043,6 +6084,7 @@ private:
+@@ -4043,6 +6090,7 @@ private:
      // opportunistically during playback). Gated by persist.gammaos.nano.video.chapter_precache (default on).
      void   vidChapterPrecacheBegin(double resumeAt);
      void   vidChapterPrecacheTick();               // render thread: drives the open-time seek sweep
@@ -28284,7 +28290,7 @@ index 88e7cae6699..80c119a012b 100644
      int    mVidChapPreState = 0;                    // 0 off, 1 seek, 2 settle-then-grab
      int    mVidChapPreIdx = 0;
      double mVidChapPreDeadline = 0.0;               // overall budget (mEffectTime)
-@@ -4053,6 +6095,7 @@ private:
+@@ -4053,6 +6101,7 @@ private:
      bool  mVidSceneClosing = false;
      int   mVidSceneSel = 0;
      int   mVidSceneSelPrev = 0;
@@ -28292,7 +28298,7 @@ index 88e7cae6699..80c119a012b 100644
      float mVidSceneAnimStart = -1.0f;       // open fade start
      float mVidSceneCloseStart = -1.0f;
      float mVidSceneFocusStart = -1.0f;      // selection-change ease start
-@@ -4073,8 +6116,7 @@ private:
+@@ -4073,8 +6122,7 @@ private:
      std::atomic<bool> mVidDvbAbort{false};      // cancel a long decode on deselect/teardown
      std::string       mVidDvbPath;              // .ts being decoded
      int               mVidDvbPid = -1;          // subtitle PID (from probe)
@@ -28302,7 +28308,7 @@ index 88e7cae6699..80c119a012b 100644
      void vidDvbSelect(const std::string& file, int pid);   // start the background decode
      void vidDvbFree();                                     // join the worker + free all
  
-@@ -4111,13 +6153,19 @@ private:
+@@ -4111,13 +6159,19 @@ private:
      void mpNext();
      void mpPrev();
      void musicTick();                  // per-frame: auto-advance on EOS + fades
@@ -28325,7 +28331,7 @@ index 88e7cae6699..80c119a012b 100644
      // Shared rotating loading/buffering spinner (icon 114); used by music + video overlays.
      void drawLoadingSpinner(float ccx, float ccy, float sz, float alpha);
  
-@@ -4140,6 +6188,7 @@ private:
+@@ -4140,6 +6194,7 @@ private:
      // thread snapshots the metadata and hands it to this detached writer, which does
      // the file write THEN the gen-prop bump (that order, so the bridge watching the
      // prop always reads a current file). Single coalesced slot: only the latest matters.
@@ -28333,7 +28339,7 @@ index 88e7cae6699..80c119a012b 100644
      struct MediaMetaReq { std::string title, artist, album, kind; double dur; unsigned gen; };
      std::mutex mMediaWriteMutex;
      std::condition_variable mMediaWriteCv;
-@@ -4159,25 +6208,20 @@ private:
+@@ -4159,25 +6214,20 @@ private:
      bool   mMpSeekPending = false;
      double mMpSeekTarget = 0.0;        // desired position (seconds) while scrubbing
      float  mMpSeekInputT = 0.0f;       // mEffectTime of the last scrub press
@@ -28362,7 +28368,7 @@ index 88e7cae6699..80c119a012b 100644
      bool mMpAdvancing = false;
      int  mMpVolLevel = 0;              // -4..+4 (web volLevel); maps to (lvl+4)/8 gain
      float mMpEnterT = 0.0f;            // player-presence fade 0..1 (bar fades in), smoothstep of mMpEnterRaw
-@@ -4235,20 +6279,26 @@ private:
+@@ -4235,20 +6285,26 @@ private:
      // Thin wrappers so the art worker (a different translation unit) can decode and upload a photo
      // cover: the real helpers are file-static in NanoMenuPhotos.cpp.
      static bool photoDecodeCoverPixels(const std::string& path, int s, std::vector<uint8_t>* out);
@@ -28391,7 +28397,7 @@ index 88e7cae6699..80c119a012b 100644
      void mpRequestAlbumArt(const std::string& albumName);  // queue one album (idempotent)
      void mpDrainAlbumArt();                                // render thread: upload finished work
      void mpClearAlbumArt();                                // free the cached covers (on rescan)
-@@ -4261,24 +6311,16 @@ private:
+@@ -4261,24 +6317,16 @@ private:
      // the watchdog kills nano at 8s. The listing now happens on a worker and the screen shows a
      // "Loading..." row until it lands. Only the roots screen stays synchronous: it reads /storage,
      // /mnt/media_rw and the mount table, none of which touch a server.
@@ -28421,7 +28427,7 @@ index 88e7cae6699..80c119a012b 100644
      bool                     mFbCacheValid = false;
      void mpStartArtWorker();
      void mpStopArtWorker();
-@@ -4286,7 +6328,7 @@ private:
+@@ -4286,7 +6334,7 @@ private:
      // how a per-track cover overrides the album one.
      static bool mpResolveArtPixels(const std::string& firstTrackPath, int maxDim,
                                     int* w, int* h, std::vector<uint8_t>* px,
@@ -28430,7 +28436,7 @@ index 88e7cae6699..80c119a012b 100644
  
      std::mutex               mMpArtLock;
      std::condition_variable  mMpArtCv;
-@@ -4296,6 +6338,8 @@ private:
+@@ -4296,6 +6344,8 @@ private:
      std::thread              mMpArtThread;
      std::atomic<bool>        mMpArtQuit{false};
      bool                     mMpArtStarted = false;
@@ -28439,7 +28445,7 @@ index 88e7cae6699..80c119a012b 100644
      void renderMusicPlayer();         // the Now-Playing fullscreen draw
      void openMpOpt(bool byTouch = false);  // open the control panel
      float mpPanelUi();                // mpUiScale, enlarged when opened by touch
-@@ -4330,11 +6374,12 @@ private:
+@@ -4330,11 +6380,12 @@ private:
      int   mMpDelConfirmSel = 0;                  // 0 = Cancel (default), 1 = Delete
      float mMpDelConfirmAnim = 0.0f;              // open fade
      std::string mMpDelConfirmName;               // track title shown in the prompt
@@ -28453,7 +28459,7 @@ index 88e7cae6699..80c119a012b 100644
      void drawMpDelConfirm();          // render the confirm modal
  
      // ======================= Photo viewer (PS3 XMB port) =======================
-@@ -4418,12 +6463,13 @@ private:
+@@ -4418,12 +6469,13 @@ private:
      // is freed on close so an idle launcher holds no search state. Reuses the OSK for
      // the query and each section's existing open/launch path to activate a result.
      struct GSearchResult {
@@ -28470,7 +28476,7 @@ index 88e7cae6699..80c119a012b 100644
      };
      bool mGSearchActive = false;
      std::string mGSearchQuery;
-@@ -4431,8 +6477,46 @@ private:
+@@ -4431,8 +6483,46 @@ private:
      int mGSearchSel = 0;          // selected result index (into mGSearchResults)
      int mGSearchScrollRow = 0;    // first visible visual row (results + section headers)
      float mGSearchAnim = 0.0f;    // open ease
@@ -28518,7 +28524,7 @@ index 88e7cae6699..80c119a012b 100644
      void gsearchClose();
      void gsearchMove(int dir);    // up/down through results
      void gsearchActivate();       // launch / open the selected result
-@@ -4441,6 +6525,7 @@ private:
+@@ -4441,6 +6531,7 @@ private:
      int  gsearchResultAtVisRow(int visRow) const;  // result index at a visual row, -1 for a header/oob
      void renderGlobalSearch();    // draw the overlay (returns nothing; caller gates on mGSearchActive)
      void gsearchTouch();          // DSi theme: tap a result row to select+activate, tap Back to cancel
@@ -28526,7 +28532,7 @@ index 88e7cae6699..80c119a012b 100644
  
      // VIDEO (R4) - the HW decoder instance for the player. Lazily created in
      // openVideoPlayer, fully torn down in closeVideoPlayer/videoTick so an idle launcher
-@@ -4467,26 +6552,28 @@ private:
+@@ -4467,26 +6558,28 @@ private:
      // scan worker
      std::mutex mPhotoScanMutex;
      std::vector<PhotoItem> mPhotoScanResults;
@@ -28562,7 +28568,7 @@ index 88e7cae6699..80c119a012b 100644
      static bool musicEmbeddedArtPixels(const std::string& mp3path, int maxDim,
                                         int* outW, int* outH, std::vector<uint8_t>* out);
      // folder import (Search for Media Servers; mFolderPickTarget = 2)
-@@ -4507,21 +6594,20 @@ private:
+@@ -4507,21 +6600,20 @@ private:
      int  mPhotoGridCursor = 0;
      int  mPhotoGridTop = 0;               // top visible row (scroll, kept in sync with the pixel scroll)
      float mPhotoGridScrollY = 0.0f;       // smooth pixel scroll (finger-driven; source of truth for the render)
@@ -28587,7 +28593,7 @@ index 88e7cae6699..80c119a012b 100644
      void photoFreeThumbs();               // drop the whole thumb cache (on grid close)
      // Group-folder cover: a centre-square thumbnail of the group's first photo,
      // drawn as the column icon (like the Music album art / the web photo folders).
-@@ -4565,14 +6651,16 @@ private:
+@@ -4565,14 +6657,16 @@ private:
      // thread (worker produces CPU RGBA); pvDrainDecodes uploads to GL on the render
      // thread each frame. Keeps slideshow/navigation at a locked 60fps and pre-decodes
      // direction-ahead neighbours so each advance is instant. (issue: viewer 60fps)
@@ -28606,7 +28612,7 @@ index 88e7cae6699..80c119a012b 100644
      std::atomic<bool> mPvDecStop{false};
      std::atomic<bool> mPvDecStarted{false};
      std::atomic<int>  mPvFocusIdx{0};        // photo idx the worker decodes first
-@@ -4582,6 +6670,7 @@ private:
+@@ -4582,6 +6676,7 @@ private:
      void pvDecodeThreadFunc();
      void pvRequestDecode(int photoIdx);
      void pvDrainDecodes();
@@ -28614,7 +28620,7 @@ index 88e7cae6699..80c119a012b 100644
      void pvStartDecodeWorker();
      void pvStopDecodeWorker();               // stop + join (called from ~NanoMenu)
      void openPhotoViewer(const std::vector<int>& list, int idx);
-@@ -4634,7 +6723,7 @@ private:
+@@ -4634,7 +6729,7 @@ private:
      void buildPhotoPlaylistsScreen(Ps3Level& out);
      void buildPhotoPlaylistGridList(int plIdx, std::vector<int>& out, std::string& title);
      void photoCreatePlaylist(const std::string& name);
@@ -28623,7 +28629,7 @@ index 88e7cae6699..80c119a012b 100644
      void photoRemoveFromPlaylist(int plIdx, const std::string& file);   // drop a photo from a playlist + save
      void photoMoveInPlaylist(int plIdx, const std::string& file, int dir); // reorder a photo within a playlist (dir -1/+1) + save
      void photoDeletePlaylist(int plIdx);   // erase a photo playlist (JSON-only) + save + rebuild
-@@ -4737,6 +6826,7 @@ private:
+@@ -4737,6 +6832,7 @@ private:
      float mCcPassXoff = 0.0f;
      int   mCcAppScroll = 0;                // first app row shown in the grid (vertical scroll)
      void   renderCcApps(bool st, bool dy); // the app-launcher grid page (icons + labels)
@@ -28631,7 +28637,7 @@ index 88e7cae6699..80c119a012b 100644
      void   renderCcSettings();             // the screen-options page (double-tap wake, idle timeout)
      void   ccOnSettingsTap(float px, float py);  // options-page hit-test (design space) -> toggle the prop
      void   renderCcPageDots();             // pagination dots (dashboard <-> apps <-> options) at the CC bottom edge
-@@ -4747,6 +6837,7 @@ private:
+@@ -4747,6 +6843,7 @@ private:
      void   ccPollBottomAppExit();          // watch the launched bottom app; clear + return to CC on exit
      void   ccEndBottomApp(bool stopApp);   // tear down bottom-app state (force-stop optional), restore drop_input
      bool   ccDrainBottomTouch();           // drain the BOTTOM digitizer; true if a touch-DOWN occurred this poll
@@ -28639,7 +28645,7 @@ index 88e7cae6699..80c119a012b 100644
      bool   ccPollTopTapDown();             // drain the TOP digitizer (gt9xx-1); true if a touch-DOWN occurred
      // Controller-focus pin: point sys.gammaos.nano.focus.display at the panel that should own the gamepad.
      // The Control Center itself never takes focus (it is touch-only); the pin is the top panel whenever the
-@@ -4790,8 +6881,9 @@ private:
+@@ -4790,8 +6887,9 @@ private:
          int   w = -1, h = -1;         // panel size -> layout scale (resize forces a rebuild)
          uint8_t tile[8] = {0};        // per-tile ccActState() 0/1/2 (bg + icon colour + shape + perf label)
          int   wday = -1, mday = -1;   // clock date "MON 20"
@@ -28650,7 +28656,7 @@ index 88e7cae6699..80c119a012b 100644
              for (int i = 0; i < 8; i++) if (tile[i] != o.tile[i]) return false;
              return true;
          }
-@@ -4804,16 +6896,19 @@ private:
+@@ -4804,16 +6902,19 @@ private:
      void   ccEnsureStaticCache();          // (re)bake the static layers when the signature changes
      void   ccFreeStaticCache();            // delete the FBO + texture (teardown / GPU failure)
      void  pspClockPollInput();
@@ -28673,7 +28679,7 @@ index 88e7cae6699..80c119a012b 100644
      void  pspClockDateText();                  // clock date readout (TEXT; kept full-res under Half Resolution: Clock)
      // Soft Gaussian glow for the clock chrome (numerals/ticks/hands/hub): render the
      // shapes white into mPspChromeGlowFbo, blur with blurGlassChain, composite additively
-@@ -4834,7 +6929,7 @@ private:
+@@ -4834,7 +6935,7 @@ private:
      bool  pspClockLiveAppEnabled() const;      // master gate (persist prop, default OFF)
      bool  pspClockLiveBackdropOn() const;      // Clock Live Backdrop toggle: ON=live app, OFF=dark
      bool  pspClockUseAppSource() const;        // lens should sample the captured app, not the wave
@@ -28682,7 +28688,7 @@ index 88e7cae6699..80c119a012b 100644
      void  pspClockAppCaptureTick();            // render-thread: start/stop worker + upload latest frame
      static void pspClockCaptureWorker();       // detached bg worker; touches ONLY file-static state
      // Continuous virtual-display mirror (live 60fps, zero-copy) - the preferred live-app
-@@ -4915,6 +7010,9 @@ private:
+@@ -4915,6 +7016,9 @@ private:
      // it red) and beveled into a normal map for the XMB glass relight. Lazily built + cached.
      GLuint mHeartIconTex = 0, mHeartNmapTex = 0;
      void   ensureHeartIcon();               // build mHeartIconTex + mHeartNmapTex once
@@ -28692,7 +28698,7 @@ index 88e7cae6699..80c119a012b 100644
      GLuint gpGlassNmap(bool round, float wpx, float hpx);    // cached bevel nmap for a gamepad-tester button shape
      // Resolve a system iconRef (builtin:/retroarch:/core:/file:) to a (colour
      // tex, glass bevel nmap) pair, cached by ref string. See NanoMenuPS3Icons.cpp.
-@@ -4922,6 +7020,9 @@ private:
+@@ -4922,6 +7026,9 @@ private:
      // Decode a RetroArch icon (by name, no .png) to a mono-white RGBA buffer.
      // Resolves the dev override then the bundled set. Used by the grid picker.
      bool decodeRetroIconRGBA(const std::string& name, std::vector<uint8_t>* outPx, int* w, int* h);
@@ -28702,7 +28708,7 @@ index 88e7cae6699..80c119a012b 100644
      GLuint loadPs3NmapTex(const char* file);             // RGBA normal-map loader
      // Draw an icon with the glass shader (device px coords, like drawIconTex).
      // Refraction samples the live wave (ps3bg work texture) behind the icon.
-@@ -4935,12 +7036,16 @@ private:
+@@ -4935,12 +7042,16 @@ private:
          std::vector<std::string> activePaths;
          std::string activePath;
          bool valid;              // true if scan found at least one path
@@ -28722,7 +28728,7 @@ index 88e7cae6699..80c119a012b 100644
  
      // Settings column. Pinned as the leftmost XMB column at sentinel index -2.
      // Order: -2 Settings | -1 Recently Played | 0..N-1 Systems.
-@@ -4951,13 +7056,13 @@ private:
+@@ -4951,13 +7062,13 @@ private:
  
      // Wi-Fi sub-screen state
      std::vector<WifiNetEntry> mWifiEntries;
@@ -28739,7 +28745,7 @@ index 88e7cae6699..80c119a012b 100644
      std::string mWifiStatusMsg;
      int64_t mWifiStatusMsgUntilMs;
      // Pending new-network add: when the user picks an unsaved SSID we pop
-@@ -4976,29 +7081,42 @@ private:
+@@ -4976,29 +7087,42 @@ private:
      int  mWifiManageSecurity = 0;        // 0=open,1=wep,2=wpa2,3=wpa3,4=owe
      bool mWifiManageConnected = false;
      std::vector<int> mWifiManageActions; // WifiManageAction values, in display order
@@ -28787,7 +28793,7 @@ index 88e7cae6699..80c119a012b 100644
      int    mPs3WizId = 0;                 // current screen (WizScreen enum, file-local)
      std::vector<int> mPs3WizStack;        // back stack of screen ids
      int    mPs3WizSel = 0;                // chooser/list selection
-@@ -5008,37 +7126,48 @@ private:
+@@ -5008,37 +7132,48 @@ private:
      int    mPs3WizSlideDir = 1;           // +1 forward (enter from right), -1 back
      float  mPs3WizSlideStart = 0.0f;      // mEffectTime at the start of the slide
      float  mPs3WizScreenStart = 0.0f;     // mEffectTime when the current screen opened
@@ -28841,7 +28847,7 @@ index 88e7cae6699..80c119a012b 100644
      void wizBack();                       // O / Back
      void wizNav(int dir, bool horizontal);// Up/Down/Left/Right
      void wizOpenTextField(int field);     // open the OSK for a value field
-@@ -5046,6 +7175,11 @@ private:
+@@ -5046,6 +7181,11 @@ private:
      void wizRescan();                     // X: re-scan APs on the scan-list screen
      int  wizNextScreen(int id, int sel);  // forward-nav table (commits the choice)
      void renderNetWizard();
@@ -28853,7 +28859,7 @@ index 88e7cae6699..80c119a012b 100644
      // DSi-theme painter for the WiFi/Bluetooth setup wizard: renderNetWizard() runs the
      // shared state machine then delegates the DRAW to this when mNdsTheme, so the wizard
      // matches the DSi System Menu (scanline field, banner header, glossy list buttons,
-@@ -5053,19 +7187,16 @@ private:
+@@ -5053,19 +7193,16 @@ private:
      void renderNdsNetWizardBody(float rx, float ry, float rw, float rh);
      void ndsWizTouch();                   // DSi wizard bottom-panel touch: tap rows / Yes-No / Back-OK-Search bar
      void renderMinimaNetWizardBody(float rx, float ry, float rw, float rh);   // Minima-styled Wi-Fi/BT wizard
@@ -28877,7 +28883,7 @@ index 88e7cae6699..80c119a012b 100644
      std::string mBtStatusMsg;
  
      // Accessory Settings Bluetooth wizard (PS3 UI). Reuses the net-wizard
-@@ -5085,7 +7216,13 @@ private:
+@@ -5085,7 +7222,13 @@ private:
      int  mBtWizInVariant = -1;                // inbound pairing variant (0 = classic PIN)
      std::string mBtWizInPasskey;              // inbound passkey to display for confirmation
      std::atomic<bool> mBtWizRadioOn{true};    // cached real radio state (dumpsys enabled:)
@@ -28892,7 +28898,7 @@ index 88e7cae6699..80c119a012b 100644
      float mBtWizManageRefreshT = -999.0f;     // last live-refresh time while sitting on Manage
      void btWizToggleRadioAsync(bool on);      // enable/disable the radio + settle + refresh
  
-@@ -5106,7 +7243,7 @@ private:
+@@ -5106,7 +7249,7 @@ private:
      // with the raw string and the overlay closes. Reusing mOskActive so the
      // existing render path still handles dismissal + keyboard grid.
      bool mOskPasswordMode;
@@ -28901,7 +28907,7 @@ index 88e7cae6699..80c119a012b 100644
      std::string mOskPasswordPrompt;
      std::function<void(const std::string&)> mOskPasswordCallback;
      // Numeric field auto-formatting: 0 = free text, 1 = date (YYYY/MM/DD),
-@@ -5121,9 +7258,17 @@ private:
+@@ -5121,9 +7264,17 @@ private:
      int mSettingsTreeSelected;
      int mSettingsTreeScrollTop;
      int mSettingsEditNodeIdx;
@@ -28920,7 +28926,7 @@ index 88e7cae6699..80c119a012b 100644
  
      // Icon rendering
      void initIconTextures();
-@@ -5144,7 +7289,7 @@ private:
+@@ -5144,7 +7295,7 @@ private:
                         float saturation, float brightness, float cornerRadius = 0.0f,
                         const float* gradEnd = nullptr, bool gradHoriz = true,
                         bool flipH = false, bool flipV = false);
@@ -28929,7 +28935,7 @@ index 88e7cae6699..80c119a012b 100644
  
      // On-screen keyboard. mOskActive + mOskQuery are the keep-stable members
      // external code reads/writes directly; all new runtime state is in mOsk.
-@@ -5168,6 +7313,7 @@ private:
+@@ -5168,6 +7319,7 @@ private:
      int   mTouchMinX = 0, mTouchMaxX = 0;   // digitizer X range (max<=min = unread)
      int   mTouchMinY = 0, mTouchMaxY = 0;   // digitizer Y range
      int   mTouchRawX = -1, mTouchRawY = -1; // last raw ABS_MT position (slot 0)
@@ -28937,7 +28943,7 @@ index 88e7cae6699..80c119a012b 100644
      bool  mTouchDown = false, mTouchWasDown = false;
      // Mouse/keyboard support for the nano UI. The cursor is accumulated from EV_REL in
      // logical-pixel space and drawn on top each frame; a left click is routed through the
-@@ -5176,35 +7322,93 @@ private:
+@@ -5176,35 +7328,93 @@ private:
      bool    mCursorVisible = false;             // shown while recently moved/clicked
      int64_t mLastPointerMs = 0;                 // last pointer activity (auto-hide timer)
      bool    mTouchFromPointer = false;          // current touch frame is a mouse click, not a finger
@@ -29047,7 +29053,7 @@ index 88e7cae6699..80c119a012b 100644
      std::vector<SearchResult> mSearchResults;
      int mSearchSelectedIndex;
      bool mSearchActive;        // Search results being displayed
-@@ -5229,7 +7433,11 @@ private:
+@@ -5229,7 +7439,11 @@ private:
      // font off EROFS every frame (a sustained decompress storm -> kernel OOM).
      // render() clears this at the top of each frame.
      bool mGlyphAtlasReset = false;
@@ -29059,7 +29065,7 @@ index 88e7cae6699..80c119a012b 100644
      // Currently-set atlas MIN_FILTER (texture-object state). setGlyphAtlasAA()
      // flips this to GL_LINEAR_MIPMAP_NEAREST only around the home-XMB menu
      // content and back to GL_LINEAR everywhere else, skipping redundant GL sets.
-@@ -5239,7 +7447,9 @@ private:
+@@ -5239,7 +7453,9 @@ private:
      std::unordered_map<uint64_t, GlyphInfo> mGlyphCache;
      // Scale-independent text widths keyed by string (see measureText). Never
      // invalidated: the font size is fixed at init and glyphs only get added.
@@ -29070,7 +29076,7 @@ index 88e7cae6699..80c119a012b 100644
      // Logical UTF-8 -> visual (Arabic-shaped / bidi-reordered) strings for
      // textForDisplay. Only strings whose bytes can carry RTL or zero-width
      // codepoints land here. Cleared wholesale past a size backstop because
-@@ -5252,7 +7462,7 @@ private:
+@@ -5252,7 +7468,7 @@ private:
      GLint  mTextLocTexCoord;
      GLint  mTextLocColor;
      GLint  mTextLocTexture;
@@ -29079,7 +29085,7 @@ index 88e7cae6699..80c119a012b 100644
      GLint  mTextLocSharp = -1;   // uSharp uniform: crisp analytic edge AA amount
      GLint  mTextLocSharpUp = -1;   // uSharpUp: sharp-bilinear upscale source size (texels), 0=off
      // ES-DE cover FX program (brightness/saturation); 0 if it failed to link (drawIconTexFx then
-@@ -5273,29 +7483,29 @@ private:
+@@ -5273,29 +7489,29 @@ private:
      float  mTextSharp = 0.0f;    // current uSharp value (set by setGlyphAtlasAA), uploaded by drawText
  
      // Rounded-rect shader (OSK keys)
@@ -29130,7 +29136,7 @@ index 88e7cae6699..80c119a012b 100644
      // Dual-Kawase downsample blur for the frosted panel: render the full-res
      // capture down through box-filter passes into progressively smaller FBO
      // textures, then upsample with a tent filter in the panel pass. Every source
-@@ -5400,22 +7610,53 @@ private:
+@@ -5400,22 +7616,53 @@ private:
                                    // globe on black until ready so the one-time texture
                                    // load spike isn't charged against the 360ms fade
      int mTzSelOnOpen = 0;         // mTzSelected when the globe opened (restore on cancel)
@@ -29188,7 +29194,7 @@ index 88e7cae6699..80c119a012b 100644
      // Defer startSetupScript() until the enter-transition into the installing step
      // has fully faded in AND a short grace period has passed, so setup.sh's CPU
      // spike does not stutter the animation or its final presented frame.
-@@ -5424,7 +7665,170 @@ private:
+@@ -5424,7 +7671,170 @@ private:
      int64_t mSetupScriptDoneMs = 0;    // when setup.sh finished (uptime ms); the installing step auto-advances 10 s later
      std::thread mSetupLogThread;
      std::mutex mSetupLogMutex;
@@ -43186,10 +43192,10 @@ index 38089f122b6..d52ccabfe10 100644
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuMonitorMode.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuMonitorMode.cpp
 new file mode 100644
-index 00000000000..76a8b832a29
+index 00000000000..8d387af2e0e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuMonitorMode.cpp
-@@ -0,0 +1,811 @@
+@@ -0,0 +1,866 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -43313,6 +43319,17 @@ index 00000000000..76a8b832a29
 +    return std::string(v) + (monitorModeLocked() ? "|game" : "");
 +}
 +
++// What an earlier dialog can leave behind when the overlay or a menu reset closed it without an answer, cleared
++// before one of this file's dialogs opens: a shader parameter's slider or a Dual-Screen App prompt left open
++// would take this dialog's answer, and an information page would be drawn in its place.
++void NanoMenu::screenDialogClear() {
++    mPs3DlgOptions.clear(); mPs3DlgSwatch.clear();
++    mPs3DlgSlider = false; mPs3DlgBinding = nullptr; mShaderParamEdit = -1;
++    mPs3DlgIllust = 0; mPs3DlgNotice.clear(); mPs3DlgBody.clear();
++    mPs3DlgRomInfo = false; mPs3DlgAppInfo = false; mPs3DlgGameInfo = false; mPs3DlgHelp = false;
++    mPs3DlgDualScreen = false; mPs3DlgDualScreenPkg.clear();
++}
++
 +void NanoMenu::monitorModeRows(Ps3Level& out, int qa, bool forget) {
 +    const bool locked = monitorModeLocked();
 +    auto row = [&](const char* label, const char* desc, int b, const std::string& value) {
@@ -43349,6 +43366,12 @@ index 00000000000..76a8b832a29
 +        showXmbMessage(trDyn("Close the game to change the resolution"));
 +        return;
 +    }
++    // While the main screen changes or is on trial, nothing else changes the screens: a dialog opened now
++    // would also stand in Keep This Main Screen?'s place, and the trial would be given back unasked.
++    if (mainScreenChanging()) {
++        showXmbMessage(trDyn("Wait a moment, then try again"));
++        return;
++    }
 +    // With the built-in screen as the main screen the monitor may show nothing at all, so a new
 +    // resolution could not be judged there.
 +    if (row == kRowResolution && mainScreenNow() == "panel") {
@@ -43376,14 +43399,24 @@ index 00000000000..76a8b832a29
 +        mMonModeOut.clear();
 +    }
 +    ALOGI("monitor mode: %s", args.c_str());
-+    std::thread([this, args] {
++    std::thread([this, call, args] {
 +        nanoThreadNormalPriority();
 +        std::string out;
 +        const bool ok = nanoseam::monitormodes::displayCommand("gammaos-monitor-mode", args, &out);
++        const long doneMs = (long)android::uptimeMillis();
++        // No answer to a try, or none Nano can read: the mode may be running with nobody asked to keep it. It
++        // is taken back here, where the overlay need not be up, before Nano says it could not switch.
++        monmode::Trial trial;
++        if (call == MMC_TRY && !(ok ? monmode::parseTrial(out, &trial) : nanoscreen::displayCallAnswered(ok, out))) {
++            ALOGW("monitor mode: no usable answer to %s, reverting", args.c_str());
++            std::string back;
++            nanoseam::monitormodes::displayCommand("gammaos-monitor-mode", "revert", &back);
++        }
 +        {
 +            std::lock_guard<std::mutex> lk(mMonModeMutex);
 +            mMonModeOut = out;
 +            mMonModeOk = ok;
++            mMonModeDoneMs = doneMs;
 +            mMonModeDone = true;
 +        }
 +        FrameFlag::wake();   // monitorModeTick takes it on the next frame
@@ -43394,12 +43427,14 @@ index 00000000000..76a8b832a29
 +void NanoMenu::monitorModeTick() {
 +    if (mMonModeCall != MMC_NONE) {
 +        bool done = false, ok = false;
++        long doneMs = 0;
 +        std::string out;
 +        {
 +            std::lock_guard<std::mutex> lk(mMonModeMutex);
 +            if (mMonModeDone) {
 +                done = true;
 +                ok = mMonModeOk;
++                doneMs = mMonModeDoneMs;
 +                out.swap(mMonModeOut);
 +                mMonModeDone = false;
 +            }
@@ -43407,7 +43442,7 @@ index 00000000000..76a8b832a29
 +        if (done) {
 +            const int call = mMonModeCall;
 +            mMonModeCall = MMC_NONE;
-+            monitorModeResult(call, ok, out);
++            monitorModeResult(call, ok, out, doneMs);
 +        }
 +    }
 +    if (mMonModeRevertDue && mMonModeCall == MMC_NONE) {
@@ -43429,7 +43464,7 @@ index 00000000000..76a8b832a29
 +    monitorModeBody(now);
 +}
 +
-+void NanoMenu::monitorModeResult(int call, bool ok, const std::string& out) {
++void NanoMenu::monitorModeResult(int call, bool ok, const std::string& out, long doneMs) {
 +    mExtDisplaySig.clear();   // the rows show what the monitor runs at now
 +    mDisplayDirty = true;
 +    if (!ok) ALOGW("monitor mode: call %d failed: %s", call, out.c_str());
@@ -43442,17 +43477,22 @@ index 00000000000..76a8b832a29
 +            }
 +            // Only over the list it was opened from, with nothing else up.
 +            if (mPs3DlgActive || mPs3Stack.empty() || mPs3Stack.back().screenKind != EXT_DISPLAY) return;
++            if (mainScreenChanging()) return;   // picked meanwhile: its prompt needs the place
 +            monitorModeChooser(list);
 +            return;
 +        }
 +        case MMC_TRY: {
 +            monmode::Trial trial;
 +            if (ok && monmode::parseTrial(out, &trial)) {
-+                if (mPs3DlgActive) {   // something else is up: the trial is not kept
++                // Counted from when system_server answered, as Keep This Main Screen? is: the result waits
++                // while the overlay is closed, and the trial may be over by the time this runs.
++                const long end = nanoscreen::swapPromptEndMs(trial.seconds, doneMs, kTrialSecs);
++                // Something else is up, or too little time is left to answer: the trial is not kept.
++                if (mPs3DlgActive || end - (long)android::uptimeMillis() <= kGuardMs) {
 +                    monitorModeRevert();
 +                    return;
 +                }
-+                monitorModeAsk(trial);
++                monitorModeAsk(trial, end);
 +                return;
 +            }
 +            char buf[256];
@@ -43496,16 +43536,9 @@ index 00000000000..76a8b832a29
 +    int native = -1;
 +    mMonModeChoices = monmode::withoutAuto(all, list.autoMode,
 +                                           monmode::nativeIndex(all, list.nativeWidth, list.nativeHeight), &native);
-+    mMonModeHeld = cur;
-+    mMonModeHeldWhy = list.why;
-+    mPs3DlgOptions.clear(); mPs3DlgSwatch.clear();
-+    mPs3DlgSlider = false; mPs3DlgKind = 1; mPs3DlgType = 0; mPs3DlgThemeKey = kKeyResolution;
-+    mPs3DlgBinding = nullptr;
-+    mPs3DlgIllust = 0; mPs3DlgNotice.clear(); mPs3DlgRomInfo = false; mPs3DlgAppInfo = false;
-+    // A Dual-Screen App prompt closed without an answer leaves its flag set; X would answer it.
-+    mPs3DlgDualScreen = false; mPs3DlgDualScreenPkg.clear();
++    screenDialogClear();
++    mPs3DlgKind = 1; mPs3DlgType = 0; mPs3DlgThemeKey = kKeyResolution;
 +    mPs3DlgTitle = "Output Resolution";
-+    mPs3DlgBody.clear();
 +    if (list.autoMode.valid())
 +        mPs3DlgOptions.push_back(autoWords(modeLabel(list.autoMode)));
 +    else
@@ -43535,14 +43568,27 @@ index 00000000000..76a8b832a29
 +        showXmbMessage(trDyn("Close the game to change the resolution"));
 +        return;
 +    }
++    // As it is now, not as it was when the list opened: another monitor may have been plugged in since.
++    char v[PROPERTY_VALUE_MAX] = {};
++    property_get(kMonitorModeProp, v, "");
++    monmode::Mode held;
++    std::string why;
++    if (!monmode::parseProp(v, &held, &why)) {
++        showXmbMessage(trDyn("No monitor is connected"));
++        return;
++    }
++    if (mainScreenNow() == "panel") {   // as in monitorModeOpen
++        showXmbMessage(trDyn("Make the monitor the main screen first"));
++        return;
++    }
 +    if (sel == 0) {   // Auto: what system_server picks, so no trial
 +        // A kept mode that is Auto's is listed only as Auto: this drops it from the store, and the
 +        // monitor stays at that mode.
-+        if (mMonModeHeldWhy != "auto") monitorModeCall(MMC_AUTO, "auto");
++        if (why != "auto") monitorModeCall(MMC_AUTO, "auto");
 +        return;
 +    }
 +    const monmode::Mode m = mMonModeChoices[sel - 1];
-+    if (monmode::sameMode(m, mMonModeHeld)) return;   // what the monitor runs at already
++    if (monmode::sameMode(m, held)) return;   // what the monitor runs at already
 +    mMonModeTried = m;
 +    // parseMode let only digits and a dot into the rate.
 +    char args[64];
@@ -43550,14 +43596,12 @@ index 00000000000..76a8b832a29
 +    monitorModeCall(MMC_TRY, args);
 +}
 +
-+// Keep This Resolution? (theme key 70), once the mode is active. It ends a second before
-+// system_server's own revert, so Keep never comes too late.
-+void NanoMenu::monitorModeAsk(const monmode::Trial& trial) {
++// Keep This Resolution? (theme key 70), once the mode is active, until endMs: before system_server's
++// own revert (monitorModeResult), so Keep never comes too late.
++void NanoMenu::monitorModeAsk(const monmode::Trial& trial, long endMs) {
 +    const long now = (long)android::uptimeMillis();
-+    mPs3DlgOptions.clear(); mPs3DlgSwatch.clear();
-+    mPs3DlgSlider = false; mPs3DlgKind = 0; mPs3DlgType = 1; mPs3DlgThemeKey = kKeyTrial; mPs3DlgBinding = nullptr;
-+    mPs3DlgIllust = 0; mPs3DlgNotice.clear(); mPs3DlgRomInfo = false; mPs3DlgAppInfo = false;
-+    mPs3DlgDualScreen = false; mPs3DlgDualScreenPkg.clear();   // as in monitorModeChooser
++    screenDialogClear();
++    mPs3DlgKind = 0; mPs3DlgType = 1; mPs3DlgThemeKey = kKeyTrial;
 +    mPs3DlgTitle = "Keep This Resolution?";
 +    mPs3DlgOptions.push_back("Keep");   mPs3DlgSwatch.push_back(-1);
 +    mPs3DlgOptions.push_back("Revert"); mPs3DlgSwatch.push_back(-1);
@@ -43567,7 +43611,7 @@ index 00000000000..76a8b832a29
 +    mPs3DlgActive = true; mPs3DlgAnim = 0.0f; mPs3DlgClosing = false; mPs3DlgBlurValid = false;
 +    mMonTrialOpen = true;
 +    mMonTrialShownMs = now;
-+    mMonTrialEndMs = now + 1000L * std::min(std::max(trial.seconds - 1, 1), kTrialSecs);
++    mMonTrialEndMs = endMs;
 +    mMonTrialNow = modeLabel(trial.mode);
 +    mMonTrialBack = modeLabel(trial.revert);
 +    monitorModeBody(now);
@@ -43638,14 +43682,14 @@ index 00000000000..76a8b832a29
 +
 +// Main Screen (theme key 71): Monitor or Built-in Screen, the cursor on the one that is main now.
 +void NanoMenu::mainScreenOpen() {
-+    if (mMainCall != MSC_NONE || mMainTrialOpen || mMonTrialOpen) return;   // one change at a time
-+    mPs3DlgOptions.clear(); mPs3DlgSwatch.clear();
-+    mPs3DlgSlider = false; mPs3DlgKind = 1; mPs3DlgType = 0; mPs3DlgThemeKey = kKeyMain;
-+    mPs3DlgBinding = nullptr;
-+    mPs3DlgIllust = 0; mPs3DlgNotice.clear(); mPs3DlgRomInfo = false; mPs3DlgAppInfo = false;
-+    mPs3DlgDualScreen = false; mPs3DlgDualScreenPkg.clear();   // as in monitorModeChooser
++    if (mainScreenChanging()) return;   // one change at a time
++    if (monitorModeChanging()) {   // the monitor's resolution, whose prompt needs the place this chooser takes
++        showXmbMessage(trDyn("Wait a moment, then try again"));
++        return;
++    }
++    screenDialogClear();
++    mPs3DlgKind = 1; mPs3DlgType = 0; mPs3DlgThemeKey = kKeyMain;
 +    mPs3DlgTitle = "Main Screen";
-+    mPs3DlgBody.clear();
 +    mPs3DlgOptions.push_back("Monitor");         mPs3DlgSwatch.push_back(-1);
 +    mPs3DlgOptions.push_back("Built-in Screen"); mPs3DlgSwatch.push_back(-1);
 +    const int sel = mainScreenNow() == "panel" ? 1 : 0;
@@ -43699,6 +43743,8 @@ index 00000000000..76a8b832a29
 +bool NanoMenu::mainScreenCall(int call, const std::string& args) {
 +    if (mMainCall != MSC_NONE) return false;
 +    mMainCall = call;
++    // The screens blank while their modes are applied: no GPU lock-up for nano-rescue, as in monitorModeCall.
++    if (call != MSC_KEEP) displaySettle(15000);
 +    {
 +        std::lock_guard<std::mutex> lk(mMainMutex);
 +        mMainDone = false;
@@ -43712,6 +43758,14 @@ index 00000000000..76a8b832a29
 +        if (call == MSC_REVERT) nanoplat::get().pause->waitSent(nanoscreen::kSwapFreezeWaitMs);
 +        std::string out;
 +        const bool ok = nanoseam::monitormodes::displayCommand("gammaos-main", args, &out);
++        // No answer: the screens may have been swapped all the same, or be swapped now, with nobody asked to keep
++        // it. The trial is ended here, where the overlay need not be up; the game stays held meanwhile.
++        const bool answered = nanoscreen::displayCallAnswered(ok, out);
++        if (call == MSC_TRY && !answered) {
++            ALOGW("main screen: no answer to %s, reverting", args.c_str());
++            std::string back;
++            nanoseam::monitormodes::displayCommand("gammaos-main", "revert", &back);
++        }
 +        const long doneMs = (long)android::uptimeMillis();
 +        // A game held for the swap is let go on the answer's own time: mainScreenTick runs only while the
 +        // overlay draws, and a Quick Menu closed at once would leave it held to the longest hold. It is
@@ -43725,7 +43779,10 @@ index 00000000000..76a8b832a29
 +            const long settleMs = mSwapSettleMs.load();
 +            ALOGI("main screen: system_server answered the swap %ld ms after it was asked (ok %d), settle wait %ld ms",
 +                  doneMs - mSwapAskedMs.load(), ok ? 1 : 0, settleMs);
-+            mSwapHoldUntilMs.store((int64_t)nanoscreen::swapHoldAtTryResult(ok, secs, doneMs, kTrialSecs, settleMs));
++            if (answered)
++                mSwapHoldUntilMs.store((int64_t)nanoscreen::swapHoldAtTryResult(ok, secs, doneMs, kTrialSecs, settleMs));
++            else   // the screens may still swap back, as after any revert
++                mSwapHoldUntilMs.store((int64_t)(doneMs + nanoscreen::kSwapAfterRevertMs));
 +            mSwapRevertHoldMs.store((int64_t)nanoscreen::swapRevertHoldAtTryResult(ok, secs, doneMs, kTrialSecs));
 +            swapArmRefreeze(nanoscreen::swapRefreezeAtTryResult(ok, secs, doneMs, kTrialSecs, settleMs));
 +        }
@@ -43870,6 +43927,11 @@ index 00000000000..76a8b832a29
 +        mScreensSwapDoneMs = doneMs;
 +        mScreensSwapWasRevert = call == MSC_REVERT;   // its swap back may be put off (nanoscreen::swapScreensChangeMs)
 +    }
++    const bool answered = nanoscreen::displayCallAnswered(ok, out);
++    if (call == MSC_TRY && !answered) {   // mainScreenCall reverted it
++        mScreensSwapDoneMs = doneMs;
++        mScreensSwapWasRevert = true;
++    }
 +    switch (call) {
 +        case MSC_TRY: {
 +            const int secs = ok ? nanoscreen::mainTrialSeconds(out) : -1;
@@ -43894,7 +43956,8 @@ index 00000000000..76a8b832a29
 +                if (mSwapFroze) mSwapHoldUntilMs.store((int64_t)(doneMs + mSwapSettleMs.load()));
 +                photoShowBanner(trDyn("Setting changed"));
 +            } else {
-+                swapRefused();   // refused: nothing changed, the game runs again
++                // With no answer the game waits out the hold mainScreenCall set: the screens may be changing.
++                if (answered) swapRefused();   // refused: nothing changed, the game runs again
 +                showXmbMessage(trDyn(nanoscreen::mainRefusalMessage(out)), std::string(), 300);
 +            }
 +            return;
@@ -43924,10 +43987,8 @@ index 00000000000..76a8b832a29
 +// second before that, counted from its answer (mainScreenResult), so Keep never comes too late.
 +void NanoMenu::mainScreenAsk(long endMs) {
 +    const long now = (long)android::uptimeMillis();
-+    mPs3DlgOptions.clear(); mPs3DlgSwatch.clear();
-+    mPs3DlgSlider = false; mPs3DlgKind = 0; mPs3DlgType = 1; mPs3DlgThemeKey = kKeyMainTrial; mPs3DlgBinding = nullptr;
-+    mPs3DlgIllust = 0; mPs3DlgNotice.clear(); mPs3DlgRomInfo = false; mPs3DlgAppInfo = false;
-+    mPs3DlgDualScreen = false; mPs3DlgDualScreenPkg.clear();   // as in monitorModeChooser
++    screenDialogClear();
++    mPs3DlgKind = 0; mPs3DlgType = 1; mPs3DlgThemeKey = kKeyMainTrial;
 +    mPs3DlgTitle = "Keep This Main Screen?";
 +    mPs3DlgOptions.push_back("Keep");   mPs3DlgSwatch.push_back(-1);
 +    mPs3DlgOptions.push_back("Revert"); mPs3DlgSwatch.push_back(-1);
@@ -54389,1013 +54450,3 @@ index 25ca944af11..d0340a65ac7 100644
  
  // PSP-clock transition wave surge (spec 5.6): the host sets the clock reveal
  // scalar each frame; the wave crest swells with a half-sine over reveal
-diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Boot.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Boot.cpp
-index 95933cb3497..216dcf7d54a 100644
---- a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Boot.cpp
-+++ b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Boot.cpp
-@@ -1,196 +1,31 @@
- /*
-- * GammaOS Nano - PS3 XMB cold-boot intro.
-+ * GammaOS Nano - home sound effects and early-boot audio.
-  *
-- * A 1:1 port of the web app's cold-boot sequence (index.html boot timeline):
-- * the wave/gradient revealing from black, the white PS3 logo + footer plate
-- * appearing with an L->R wipe and fading out, the photosensitivity-epilepsy
-- * warning, and finally the hand-off to the live XMB where the category icons /
-- * item list / clock fade and pop in.
-- *
-- * Design notes:
-- *  - The whole sequence is a pure function of a monotonic boot clock
-- *    (mPs3BootElapsedMs), accumulated from the CLAMPED per-frame dt - never
-- *    mEffectTime (which wraps at 500s) nor wall-clock.
-- *  - The steady wave/gradient pipeline (ps3bg) is left untouched except for one
-- *    safe hook: ps3bg::setBootWaveBrightness() scales uFade so the wave emerges
-- *    from black (1.0 = steady, restored when the intro ends). The gradient/scene
-- *    reveal is done here with a fading black overlay so no shader path changes.
-- *  - The warning backdrop blur reuses the proven captureGlass/drawFrostedGlass
-- *    chain, captured once and held (frozen) for the whole warning.
-+ * The per-theme navigation sound effects (XMB / DSi / Minima / ES-DE), the DSi
-+ * home ambiance, and the direct-ALSA early-audio hold + hand-off that keeps
-+ * those sounds audible before the audio server is up.
-  */
- 
- #include "NanoMenu.h"
--#include "NanoMenuPS3.h"
--#include "NanoMenuPS3Bg.h"
--#include "NanoMenuDrm.h"   // sDrmGlRotation / sDrmRotationDeg for the logo wipe scissor
--#include "NanoI18n.h"      // trDyn() resource-file translations
--#include "NanoMenuShaders.h"   // FONT_CHAR_H (DSi font-scale idiom)
--#include "NanoBootChime.h"     // RG DS direct-ALSA boot chime (bypasses AudioFlinger)
--#include "NanoHalChime.h"      // SPRD boot chime: drive the vendor audio HAL directly (bypasses audioserver)
-+#include "NanoBootChime.h"     // direct-ALSA early-audio engine (bypasses AudioFlinger)
-+#include "NanoPlatform.h"      // nanoplat::get().boot: the boot sound's wait for the sound system
- 
- #include <math.h>
--#include <string.h>
--#include <unistd.h>       // access() for the DSi boot audio path fallback
-+#include <unistd.h>       // access() for the audio path fallback
-+#include <algorithm>
-+#include <atomic>
- #include <string>
--#include <vector>
--#include <mutex>          // serialize the AAudio boot-SFX player so the enter theme is never dropped
-+#include <thread>
- 
- #include <GLES2/gl2.h>
-+#include <binder/IServiceManager.h>
- #include <cutils/properties.h>
- #include <utils/Log.h>
--#include <utils/SystemClock.h>   // android::uptimeMillis() for the ambiance hand-off
-+#include <utils/SystemClock.h>
- 
- namespace android {
- 
--// ---- timeline constants (ms), from the web boot timeline ----
--static const double BOOT_WAVE_IN_A   = 800.0;    // wave brightness ramp start
--static const double BOOT_WAVE_IN_B   = 2600.0;   // wave brightness full
--static const double BOOT_SCENE_A     = 800.0;    // scene reveal (black wash recedes)
--static const double BOOT_SCENE_B     = 4500.0;
--static const double BOOT_LOGO_IN_A   = 2200.0;   // logo wipe in
--static const double BOOT_LOGO_IN_B   = 4000.0;
--static const double BOOT_LOGO_HOLD_B = 5800.0;   // logo full hold end
--static const double BOOT_LOGO_OUT_B  = 6800.0;   // logo gone
--static const double BOOT_WARN_BLUR_A = 7115.0;   // warning backdrop blur in
--static const double BOOT_WARN_BLUR_B = 7415.0;
--static const double BOOT_WARN_IN     = 7665.0;   // warning text hard cut in
--static const double BOOT_WARN_OUT    = 12530.0;  // warning text hard cut out
--static const double BOOT_WARN_BLUROUT_A = 12650.0;
--static const double BOOT_WARN_BLUROUT_B = 12870.0;
--static const double BOOT_UI_IN_MS    = 15900.0;  // un-suppress the XMB UI
--static const double BOOT_LABEL_A     = 15900.0;  // category label reveal
--static const double BOOT_LABEL_B     = 16350.0;
--static const double BOOT_ICON_A      = 16000.0;  // category icon / item / clock reveal
--static const double BOOT_ICON_B      = 16900.0;
--static const double BOOT_SEQ_END_MS  = 16900.0;  // hand-off complete
--
--static const float EDGE_W = 1.6f;                // logo wipe soft-edge lead
--
--// ---- DSi 1:1 boot timeline (frames @60fps, straight from web config.js/boot.js) ----
--// The DSi theme drives its OWN frame clock (mDsiBootFrame) through these landmarks; the
--// PS3 BOOT_* millisecond constants above are untouched and still used for !mNdsTheme.
--enum { DSI_BOOT = 0, DSI_WAIT = 1, DSI_ENTERING = 2, DSI_DONE = 3 };
--static const double DSI_BLACK_END   = 22.0;   // 0..22   pure black
--static const double DSI_WHITE_END   = 92.0;   // 22..92  pure white hold
--static const double DSI_LOGO_START  = 92.0;   // 92+     logo + notice animate in
--static const double DSI_CHIME_SEC   = 1.45;   // boot chime start (seconds) - just BEFORE the logo
--                                              // appears (DSI_LOGO_START 92f = 1.53s), so the chime
--                                              // leads into the GammaOS logo build (user request).
--static const double DSI_TOUCH_PROMPT= 180.0;  // frame the touch-to-continue prompt starts pulsing (input accepted)
--static const double DSI_PULSE_PERIOD= 60.0;   // 30f-in / 30f-out linear triangle
--static const double DSI_HS_FADE     = 23.0;   // static-content fade-in frames from whiteEnd
--static const double DSI_ENTER_END   = 61.0;   // entering-phase length (frames)
--
--static const char* kWarnTitle = "IMPORTANT NOTICE";
--static const char* kWarnBody =
--    "GAMMAOS IS PROVIDED \"AS IS\", WITHOUT WARRANTY OR SUPPORT OF ANY KIND. "
--    "THE DEVELOPERS ASSUME NO LIABILITY FOR HARDWARE DAMAGE, INOPERABLE DEVICES "
--    "OR DATA LOSS DURING INSTALLATION OR USE. BY USING THIS SOFTWARE, YOU ACCEPT "
--    "THESE RISKS.";
--
--static inline float bootRamp(double e, double a, double b) {
--    if (b <= a) return e >= b ? 1.0f : 0.0f;
--    float t = (float)((e - a) / (b - a));
--    if (t < 0.0f) t = 0.0f; if (t > 1.0f) t = 1.0f;
--    return t;
--}
--static inline float smooth01(float u) { return u * u * (3.0f - 2.0f * u); }
--
--// ---------------------------------------------------------------------------
--// lifecycle
--// ---------------------------------------------------------------------------
--static std::string dsiAudioPath(const char* file);   // defined below (used by the pre-warm)
--static float dsiEarlyAudioGain(float master);        // defined below (used by the pre-warm volume)
--static bool dsiBootCompleted();                      // defined below (gates the pre-warm vs HAL chime)
--static bool bootSoundOn();   // defined below (near navSoundsOn); used by the SPRD path here
--
--void NanoMenu::ps3BootReset(bool freshSetup) {
--    mPs3BootElapsedMs = 0.0;
--    mPs3BootActive = true;
--    mPs3BootWizardAfter = freshSetup;
--    mPs3BootLabelReveal = 0.0f;
--    mPs3BootIconReveal = 0.0f;
--    ps3bg::setBootWaveBrightness(0.0f);
--    // DSi 1:1 boot state machine (mNdsTheme only). Re-arm the carousel cascade so the
--    // hand-off replays after a bootreplay, and pre-warm the SFX stream so the chime at
--    // 1.94s is not late behind the first AAudio open (~200ms).
--    mDsiBootPhase = DSI_BOOT; mDsiBootFrame = 0.0; mDsiEnterStart = 0.0;
--    mDsiChimePlayed = false; mDsiWantProceed = false; mDsiEnterAudioStartMs = 0;
--    mDsiBootSeed = (float)((android::uptimeMillis() % 100000) * 0.001);   // vary the mini-logo scatter per boot
--    mChimeReady = false; mChimePlayReq = false; mChimeStarted = false;
--    mPs3ColdSoundPlayed = false;   // PS3 XMB cold-boot sound fires once per (re)boot / bootreplay
--    if (mNdsTheme) {
--        mNdsIntroStart = 0; mSfxPlayer.init();
--        // On a SoC whose loudspeaker only sounds through the vendor HAL/DSP (SPRD/Unisoc), the
--        // cold-boot chime is played by driving the vendor HAL directly at its mark (ps3BootUpdate).
--        // Pre-warming the AAudio stream here would hold mSfxOpening and BLOCK that HAL thread from
--        // spawning, so skip the pre-warm in exactly that case (matches the HAL-branch condition).
--        if (nanoDirectAudioUsable() || dsiBootCompleted()) dsiPrewarmChime();
--    }
--    else if (!nanoDirectAudioUsable()) {
--        // PS3 theme on a SoC where the direct-ALSA path is dead (e.g. SPRD/Unisoc, whose
--        // loudspeaker only sounds through the vendor HAL/DSP). The boot chime must come through
--        // AAudio, and in force-SF mode nano's render loop is CPU/SF-starved during the busy boot,
--        // so the render-clock 800ms chime mark lands ~12s late. DECOUPLE the chime from the render
--        // clock: play it from a dedicated thread the instant audioserver is up, so it lands ASAP
--        // (~the audioserver floor) regardless of how slowly the intro renders. Suppress the
--        // render-clock fire below (mPs3ColdSoundPlayed=true).
--        mPs3ColdSoundPlayed = true;
--        if (bootSoundOn() && !mSfxOpening.exchange(true)) {
--            std::string path = dsiAudioPath("coldboot_stereo.wav");
--            std::thread([this, path]() {
--                float gain = dsiEarlyAudioGain(0.8f);
--                // FASTEST: drive the vendor audio HAL directly (bypasses audioserver's ~11.7s
--                // AudioPolicyManager, which blocks on ActivityManager) -> chime at the HAL floor
--                // ~8s instead of ~20s. Falls back to the AAudio-late path if the HAL is unreachable
--                // (that path waits for audioserver = the old ~20s behaviour).
--                if (!nanoHalChimePlay(path, gain)) {
--                    mSfxPlayer.init();
--                    for (int i = 0; i < 400; i++) {        // wait for audioserver (comes up ~7.8s+)
--                        char s[PROPERTY_VALUE_MAX] = {};
--                        property_get("init.svc.audioserver", s, "");
--                        if (strcmp(s, "running") == 0) break;
--                        usleep(25 * 1000);
--                    }
--                    if (mSfxPlayer.open(path)) { mSfxPlayer.setVolume(gain); mSfxPlayer.play(); }
--                }
--                mSfxOpening.store(false);
--            }).detach();
--        }
--    }
--}
--
--// Open the boot chime stream ASAP on a detached thread (no play yet). Kicking this at boot
--// start lets the cold audio-service/HAL bring-up overlap the first ~1.9s of the boot
--// animation so the chime is not late behind a fresh AAudio open when its mark is reached.
--void NanoMenu::dsiPrewarmChime() {
--    if (mSfxOpening.exchange(true)) return;
--    std::string path = dsiAudioPath("boot_chime.wav");
--    std::thread([this, path]() {
--        mSfxPlayer.init();
--        // A prior boot's chime may have left the shared SFX stream STARTED; ensureStream reuses
--        // a same-format stream without clearing that, so open() would feed the ring into an
--        // already-running stream and the chime would sound NOW (at pre-warm / boot start) instead
--        // of at its mark. Pause around the open so the stream is opened + ring-filled but SILENT
--        // until ps3BootUpdate calls play() at the chime mark (fixes the too-early boot chime).
--        mSfxPlayer.pause();
--        bool ok = mSfxPlayer.open(path);
--        if (ok) { mSfxPlayer.setVolume(dsiEarlyAudioGain(0.8f)); mSfxPlayer.pause(); }   // volume-model scaled
--        mChimeReady.store(ok);
--        mSfxOpening.store(false);
--    }).detach();
--}
--
--void NanoMenu::ps3BootSkip() {
--    // DSi 1:1 boot: a touch/button only acts during the WAIT phase, where it triggers
--    // proceed() (touch sound -> enter transition). Ignored during the black/white/logo
--    // build-up, exactly like boot.js proceed()'s `phase !== 'wait'` guard.
--    if (mNdsTheme || mMinimaTheme) { if (mDsiBootPhase == DSI_WAIT) mDsiWantProceed = true; return; }
--    // PS3 boot: jump to the end of the sequence; the next update() snaps everything steady.
--    mPs3BootElapsedMs = BOOT_SEQ_END_MS;
--}
--
--// Resolve a boot-audio wav (dev override first, then the bundled install path).
-+// Resolve a menu-audio wav (dev override first, then the bundled install path).
- static std::string dsiAudioPath(const char* file) {
-     char p[256];
-     snprintf(p, sizeof(p), "/data/system/nano_xmb/audio/%s", file);
-@@ -209,7 +44,7 @@ static bool dsiBootCompleted() {
- 
- // Final early-audio gain = per-voice web master * the user's saved system music volume, mapped through
- // the SAME curve audioserver applies to STREAM_MUSIC, so the direct-PCM loudness equals what the user
--// hears from media at that setting (the old linear map made the boot audio disproportionately loud).
-+// hears from media at that setting (the old linear map made the early audio disproportionately loud).
- // Curve = AOSP default speaker MUSIC table (1,-58)(20,-40)(60,-17)(100,0) dB; DbToAmpl = 10^(dB/20).
- // persist.gammaos.nano.volume is the route-resolved index (PhoneWindowManager writes it, persist props
- // load in first-stage init). index 0 -> mute (skip); no saved volume (first boot) -> full master.
-@@ -231,15 +66,6 @@ static float dsiEarlyAudioGain(float master) {
-     return master * expf(db * 0.115129f);              // 10^(dB/20)
- }
- 
--// Play a DSi boot one-shot (chime at 1.94s / touch-continue / menu-enter fanfare) on the
--// dedicated SFX player so it never contends with the carousel music. Web master gain 0.8.
--// Serialize the shared AAudio boot-SFX player (mSfxPlayer). A request that arrives while an open is
--// in flight is stashed here and played immediately after, so the touch tick and the menu-entry theme
--// (fired together on proceed) both sound instead of the second being dropped.
--static std::mutex  gBootSfxMx;
--static std::string gBootSfxPending;
--static bool        gBootSfxPendingSet = false;
--
- // ---- DSi interactive SFX (nav_blip / app_launch / settings_nav / settings_back / settings_enter) ----
- // The web app (audio.js) plays a distinct sound for each menu event; nano was silent in DS mode (the
- // PS3 cursor sound ps3NavSound is gated to the PS3 theme). Five FILE-STATIC low-latency retriggerable
-@@ -249,52 +75,6 @@ static bool        gBootSfxPendingSet = false;
- static NanoSfxPlayer  gNdsSfx[NDS_SFX_COUNT];
- static std::atomic<bool> gNdsSfxOpening[NDS_SFX_COUNT] = {};   // per-clip open-in-flight guard
- 
--void NanoMenu::dsiBootSound(DsiSfx which) {
--    const char* file;
--    if (mMinimaTheme) {
--        // Minima plays ONLY its own boot jingle at the chime; it does NOT play the DSi
--        // touch_continue / menu_enter theme on dismiss (that DSi menu-entry theme is the
--        // "NDS ambient music" the user heard briefly when leaving the warning screen).
--        if (which == DsiSfx::Chime) file = "minima_boot.wav";
--        else return;   // silent dismiss straight into the Minima home
--    } else {
--        file = which == DsiSfx::Chime ? "boot_chime.wav"
--             : which == DsiSfx::Touch ? "touch_continue.wav"
--             : "menu_enter.wav";
--    }
--    // Pre-boot-complete: the audio server is not up, so go straight to the ALSA PCM (queued,
--    // sequential). Any device with a card 0 playback node; falls back to AAudio if the open fails.
--    if (nanoDirectAudioUsable() && !dsiBootCompleted()) {
--        nanoDirectPlayOneShot(dsiAudioPath(file), dsiEarlyAudioGain(0.8f));
--        return;
--    }
--    // Open + play on a DETACHED thread. AAudioStreamBuilder_openStream() blocks until the
--    // audio service is up, so opening on the render thread stalls rendering; on a cold boot
--    // that stall exceeds the 8s render watchdog and SIGABRTs nano into a crash loop. The
--    // player object is shared, so only one open runs at a time. Touch + Enter are triggered
--    // in the SAME frame on proceed; the old code dropped the second (the menu-entry theme)
--    // whenever an open was in flight, so the intermediate transition music went missing on
--    // this path. Instead, stash a request that arrives mid-open and play it right after, so
--    // the enter theme always sounds. The cold-boot direct path already queues both voices.
--    {
--        std::lock_guard<std::mutex> lk(gBootSfxMx);
--        if (mSfxOpening.load()) { gBootSfxPending = dsiAudioPath(file); gBootSfxPendingSet = true; return; }
--        mSfxOpening.store(true);   // claim the player under the lock (paired with the thread's reset)
--    }
--    std::string path = dsiAudioPath(file);
--    std::thread([this, path]() {
--        std::string p = path;
--        for (;;) {
--            mSfxPlayer.init();
--            if (mSfxPlayer.open(p)) { mSfxPlayer.setVolume(dsiEarlyAudioGain(0.8f)); mSfxPlayer.play(); }   // volume-model scaled
--            std::lock_guard<std::mutex> lk(gBootSfxMx);
--            if (gBootSfxPendingSet) { p = gBootSfxPending; gBootSfxPendingSet = false; continue; }  // enter after touch
--            mSfxOpening.store(false);   // reset under the lock so a concurrent request re-claims cleanly
--            return;
--        }
--    }).detach();
--}
--
- // Trigger one DSi interactive SFX (NDS_SFX_* id). Lazy-loads the clip once on a bg thread (AAudio /
- // decode never on the render thread), then triggers are lock-free. Only in the DSi theme (the PS3
- // theme uses ps3NavSound). Post-boot only in practice (nav happens after the audio server is up).
-@@ -311,28 +91,13 @@ bool NanoMenu::earlySfxOneShot(const char* wavName, float master) {
- 
- // User setting (persist.gammaos.nano.nav_sounds, default on): when off, silence the interactive
- // navigation / UI sound effects (cursor, ok, back, drill, launch, error) across ALL themes. Read
--// live so the toggle applies immediately. The boot jingle (nanoDirectChimePlay) is a separate path
--// and stays audible. Gating the three theme SFX dispatchers covers every nav/UI call site.
-+// live so the toggle applies immediately. Gating the three theme SFX dispatchers covers every nav/UI call site.
- static bool navSoundsOn() {
-     char v[PROPERTY_VALUE_MAX] = {};
-     property_get("persist.gammaos.nano.nav_sounds", v, "1");
-     return !(v[0] == '0' || v[0] == 'f' || v[0] == 'F');
- }
- 
--// User setting (persist.gammaos.nano.boot_sound, default on): when off, the cold-boot startup
--// jingle / chime (and the DSi touch/enter fanfare) stay silent for a fully quiet boot, across all
--// themes and every SoC audio path. Read live at each boot-audio fire site (Theme Settings > Boot
--// Sound). Separate from nav_sounds (which gates interactive UI SFX) and from the DSi menu ambiance.
--static bool bootSoundOn() {
--    // A Quick Resume boot goes straight back into the game and must never play the boot
--    // chime: sounding the early chime (which drives / races the audio HAL) is exactly what
--    // could hang a QR boot. Normal boots (qr_prepared != 1) play the chime as usual.
--    if (property_get_bool("persist.gammaos.nano.qr_prepared", false)) return false;
--    char v[PROPERTY_VALUE_MAX] = {};
--    property_get("persist.gammaos.nano.boot_sound", v, "1");
--    return !(v[0] == '0' || v[0] == 'f' || v[0] == 'F');
--}
--
- // Decode a DSi clip ahead of time (the render loop's idle tick calls this for the launch
- // clip) so the first launch does not stall a frame on the decode + player open.
- void NanoMenu::ndsSfxPreload(int which) {
-@@ -427,6 +192,70 @@ void NanoMenu::minimaSfx(int which) {
- // Same low-latency file-static player model as gPs3Sfx: one player per slot, reloaded when the
- // theme changes the path. No-op when the theme omits a given sound (path empty).
- static NanoSfxPlayer     gEsdeSfx[7];
-+
-+// The ES-DE home's startup sound (mods/57-boot-sound.sh installs it): its first two seconds as the
-+// system view appears after a cold boot. The audio service answers only some seconds after the home
-+// can draw, so the boot screen stays up until the stream is open, then the view and the sound come
-+// together (NanoBootScreen.cpp). Played after the boot screen went without it, it is dropped.
-+static NanoSfxPlayer     gBootSfx;
-+static std::atomic<int>  gBootSfxState{2};   // 0 getting ready, 1 ready to play, 2 none
-+static constexpr int     kBootSoundWaitMs = 60000;
-+
-+void NanoMenu::bootSoundStart() {
-+    // Its own setting (persist.gammaos.nano.boot_sound, default on), apart from the navigation sounds.
-+    if (!mEsdeTheme || !property_get_bool("persist.gammaos.nano.boot_sound", true)) return;
-+    std::string path = "/data/system/nano_xmb/audio/esde_boot.mp3";   // a development override first
-+    if (access(path.c_str(), R_OK) != 0) path = "/system/etc/nano_xmb/audio/esde_boot.mp3";
-+    if (access(path.c_str(), R_OK) != 0) return;
-+    gBootSfxState.store(0);
-+    std::thread([path]() {
-+        // Decoded as soon as the media services can (they start well before Android's
-+        // AudioService), then waits for AudioService ("audio"): it sets the stream volumes, which
-+        // are muted until then. A minute without it means it is broken; a decode that still fails
-+        // once AudioService is up never will.
-+        const int64_t deadline = uptimeMillis() + kBootSoundWaitMs;
-+        auto waiting = [&]() { return uptimeMillis() < deadline && gBootSfxState.load() == 0; };
-+        auto audioUp = []() { return nanoplat::get().boot->soundSystemReady(); };
-+        bool loaded = false;
-+        while (!loaded && waiting()) {
-+            const bool lastTry = audioUp();
-+            loaded = gBootSfx.loadMedia(path, 0.8f, 2000);
-+            if (!loaded && lastTry) break;
-+            if (!loaded) usleep(250 * 1000);
-+        }
-+        if (!loaded || !waiting()) {
-+            if (loaded) gBootSfx.release();
-+            gBootSfxState.store(2);
-+            return;
-+        }
-+        while (waiting() && !audioUp()) usleep(50 * 1000);
-+        // The audio service is up, so the stream opens within moments or not at all: 3 s more at most.
-+        const int64_t openBy = std::min(deadline, uptimeMillis() + 3000);
-+        while (uptimeMillis() < openBy && gBootSfxState.load() == 0) {
-+            if (gBootSfx.prepare()) {
-+                int expect = 0;
-+                if (!gBootSfxState.compare_exchange_strong(expect, 1)) gBootSfx.release();   // too late
-+                return;
-+            }
-+            usleep(50 * 1000);
-+        }
-+        gBootSfx.release();
-+        gBootSfxState.store(2);
-+    }).detach();
-+}
-+
-+int NanoMenu::bootSoundState() const { return gBootSfxState.load(); }
-+
-+void NanoMenu::bootSoundPlay() {
-+    if (gBootSfxState.exchange(2) != 1) return;
-+    gBootSfx.trigger();
-+    // No stream of Nano's left open when a game starts (it wants the mixer to itself).
-+    std::thread([]() { usleep(3000 * 1000); gBootSfx.release(); }).detach();
-+}
-+
-+void NanoMenu::bootSoundDrop() {
-+    if (gBootSfxState.exchange(2) == 1) gBootSfx.release();
-+}
- static std::string       gEsdeSfxPath[7];
- static std::atomic<bool> gEsdeSfxOpening[7];
- 
-@@ -435,8 +264,9 @@ void NanoMenu::esdeSfx(int which) {
-     if (which < 0 || which >= 7) return;
-     const std::string path = mEsdeSoundPath[which];   // cached at load; no live-doc race
-     if (path.empty()) return;
-+    if (gEsdeSfxOpening[which].load()) return;    // one decode in flight per clip; it writes gEsdeSfxPath
-     if (gEsdeSfx[which].loaded() && gEsdeSfxPath[which] == path) { gEsdeSfx[which].trigger(); return; }
--    if (gEsdeSfxOpening[which].exchange(true)) return;    // one decode in flight per clip
-+    gEsdeSfxOpening[which].store(true);           // only the render thread comes here
-     std::thread([which, path]() {
-         if (gEsdeSfx[which].load(path, 0.8f)) { gEsdeSfxPath[which] = path; gEsdeSfx[which].trigger(); }
-         gEsdeSfxOpening[which].store(false);
-@@ -463,7 +293,7 @@ void NanoMenu::esdeCacheSounds() {
- // Per-frame DSi SFX driver: detect nav / drill / back / launch by DIFFING this frame's menu state
- // against the previous frame, so exactly one sound fires per event regardless of whether the change
- // came from the D-pad or from touch (no per-call-site wiring, no double-fire). Called once per frame
--// from renderNdsCarousel. Suppressed inside modals (they own their own feel) and during boot.
-+// from renderNdsCarousel. Suppressed during a launch fade.
- void NanoMenu::ndsSfxTick() {
-     if (!mNdsTheme) return;
-     static bool    sInit = false, sRoot = true, sModal = false;
-@@ -488,7 +318,7 @@ void NanoMenu::ndsSfxTick() {
-                         : 0;
- 
-     if (!sInit) { sInit = true; sRoot = root; sDepth = depth; sSel = sel; sModal = modal; sModalSel = modalSel; return; }
--    if (mPs3BootActive || mLaunchFadeStart != 0) {   // no chime during boot or a launch fade
-+    if (mLaunchFadeStart != 0) {   // no chime during a launch fade
-         sRoot = root; sDepth = depth; sSel = sel; sModal = modal; sModalSel = modalSel; return;
-     }
- 
-@@ -507,22 +337,19 @@ void NanoMenu::ndsSfxTick() {
-     sRoot = root; sDepth = depth; sSel = sel; sModal = modal; sModalSel = modalSel;
- }
- 
--// Per-frame carousel background ambiance: loop menu_ambiance.wav while the DSi home is up
--// (started only after the boot enter fanfare finishes so it is not clipped), stopped
--// otherwise. Looped by seeking back to 0 when the track ends. Independent player instance.
-+// Per-frame carousel background ambiance: loop menu_ambiance.wav while the DSi home is up,
-+// stopped otherwise. Looped by seeking back to 0 when the track ends. Independent player instance.
- void NanoMenu::ndsAmbianceTick(bool wantOnHome) {
-     const bool direct = nanoDirectAudioUsable() && !dsiBootCompleted();
- 
-     // ---- Phase A: pre-boot-complete -> DIRECT PCM loop (audio server not up yet) ----
-     if (direct) {
--        // Open the card and stream silence from the very first frame, seconds before the boot
--        // chime is queued. A smart PA (the RG DS Plus loudspeaker, aw882xx) only powers up once
--        // its PCM is running and takes the better part of a second to come up, so a chime that
--        // opened the card itself lost its first second; the PS3 theme already holds this way.
-+        // Open the card and stream silence from the very first frame, before the first sound is
-+        // queued. A smart PA (the RG DS Plus loudspeaker, aw882xx) only powers up once its PCM is
-+        // running and takes the better part of a second to come up, so a sound that opened the
-+        // card itself lost its first second; the PS3 theme already holds this way.
-         if (!mDirectWarmHold) { nanoDirectHoldOpen(true); mDirectWarmHold = true; }
-         if (!wantOnHome) { if (mDirectAmbiancePlaying) { nanoDirectStopLoop(); mDirectAmbiancePlaying = false; } return; }
--        if (mDsiEnterAudioStartMs > 0 &&
--            (int64_t)android::uptimeMillis() - mDsiEnterAudioStartMs < 2580) return;   // hold for the enter fanfare
-         if (!mDirectAmbiancePlaying) {
-             nanoDirectStartLoop(dsiAudioPath("menu_ambiance.wav"), dsiEarlyAudioGain(0.56f));   // web 0.8*0.7
-             mDirectAmbiancePlaying = true;
-@@ -549,8 +376,6 @@ void NanoMenu::ndsAmbianceTick(bool wantOnHome) {
-         return;
-     }
-     if (!mAmbiancePlaying) {
--        if (mDsiEnterAudioStartMs > 0 &&
--            (int64_t)android::uptimeMillis() - mDsiEnterAudioStartMs < 2580) return;
-         mAmbianceOpening.store(true);
-         std::string path = dsiAudioPath("menu_ambiance.wav");
-         std::thread([this, path]() {
-@@ -569,8 +394,8 @@ void NanoMenu::ndsAmbianceTick(bool wantOnHome) {
- 
- // PS3 XMB early-boot audio hold. The DSi keeps card0 (the direct-ALSA PCM) held open through the
- // pre-boot-complete window via its menu_ambiance loop, so its nav SFX mix into an already-open
--// substream. The PS3 theme has no early BGM, so it never held card0: the worker parked after the
--// boot chime / coldboot, and the first post-intro nav SFX re-opened card0 exactly as the RK3568
-+// substream. The PS3 theme has no early BGM, so it never held card0: the worker parked after each
-+// sound, and the next nav SFX re-opened card0 exactly as the RK3568
- // audio HAL was grabbing it (EBUSY), permanently latching gEng.failed and dropping all PS3 early
- // SFX onto the still-blocked AAudio path -> silence until boot_completed. Fix: hold card0 open with
- // SILENCE through the pre-boot-complete window (nav one-shots mix in), then hand it to the HAL at
-@@ -617,538 +442,4 @@ void NanoMenu::nanoDirectHandoffTick() {
-     mDirectHandedOff = true;
- }
- 
--// Test hook (nav-hook token "bootreplay"): re-run the whole cold-boot intro from
--// t=0 so the sequence can be verified 1:1 against the web without a real reboot.
--// The logo/footer plates are freed once the first boot completes, so force a
--// reload; the warning backdrop blur is captured live each frame and needs no reset.
--void NanoMenu::ps3BootReplay() {
--    mPs3BootPlatesLoaded = false;
--    mPs3BootLogoTex = 0;
--    mPs3BootFooterTex = 0;
--    ps3BootReset(false);
--}
--
--// Advance the boot clock and recompute the cross-module reveal values + the
--// wave-brightness hook. Returns true while the XMB UI must stay suppressed.
--bool NanoMenu::ps3BootUpdate(float dtSeconds) {
--    if (!mPs3BootActive) return false;
--    if (dtSeconds < 0.0f) dtSeconds = 0.0f;
--    if (dtSeconds > 0.1f) dtSeconds = 0.1f;
--
--    // ---- DSi 1:1 boot state machine (mNdsTheme). Own 60fps frame clock, wait-for-touch;
--    // the PS3 millisecond timeline below is skipped entirely for the DSi theme. ----
--    if (mNdsTheme || mMinimaTheme) {
--        mDsiBootFrame += (double)dtSeconds * 60.0;   // frames @60fps == web boot.js this.frame
--        double f = mDsiBootFrame;
--        // Minima reuses this exact frame-clock + phase machine (so the hand-off to its menu is
--        // identical), but its own black-field intro (renderMinimaBootOverlay) + jingle.
--        const char* bootChimeWav = mMinimaTheme ? "minima_boot.wav" : "boot_chime.wav";
--        ps3bg::setBootWaveBrightness(0.0f);          // the opaque field covers the wave
--        mDisplayDirty = true;                        // keep the loop live through the WAIT hold (pulse + input)
--        if (mDsiBootPhase == DSI_BOOT) {
--            // Chime: the stream was pre-opened at boot start (dsiPrewarmChime). At the mark,
--            // request play; then play() as soon as the stream is ready (usually immediately -
--            // it plays exactly on the mark; if the audio service was still coming up it plays
--            // the instant it is ready, rather than blocking the render thread on open).
--            if (!mDsiChimePlayed && f / 60.0 >= DSI_CHIME_SEC) { mChimePlayReq = true; mDsiChimePlayed = true; }
--            if (mChimePlayReq && !mChimeStarted && bootSoundOn()) {
--                if (nanoDirectAudioUsable() && !dsiBootCompleted()) {
--                    // The audio server does not come up until ~13-37s (its AudioPolicyManager ctor
--                    // blocks on ActivityManager), so AAudio cannot sound at this 1.45s mark. Play the
--                    // chime straight to the ALSA PCM - it lands on the mark, honours the saved volume
--                    // (dsiEarlyAudioGain, silent when muted), and never blocks the render thread. Any
--                    // device with a card 0 playback node; falls back to AAudio below if the open fails.
--                    if (!mDirectChimeInFlight.exchange(true))   // guard a bootreplay re-fire mid-play
--                        nanoDirectChimePlay(dsiAudioPath(bootChimeWav), 0, 0, dsiEarlyAudioGain(0.8f),
--                                            &mDirectChimeInFlight);
--                    mChimeStarted = true;
--                } else if (!nanoDirectAudioUsable() && !dsiBootCompleted()) {
--                    // SoC where the direct-ALSA path is dead (e.g. SPRD/Unisoc, whose loudspeaker only
--                    // sounds through the vendor HAL/DSP). Same as the PS3 cold-boot sound: drive the
--                    // vendor audio HAL directly from a dedicated thread (chime at the HAL floor ~8s,
--                    // not the ~20s audioserver floor), falling back to the AAudio-late path inside the
--                    // thread if the HAL is unreachable. Never blocks the render loop.
--                    if (!mSfxOpening.exchange(true)) {
--                        std::string path = dsiAudioPath(bootChimeWav);
--                        float gain = dsiEarlyAudioGain(0.8f);
--                        std::thread([this, path, gain]() {
--                            if (!nanoHalChimePlay(path, gain)) {
--                                mSfxPlayer.init();
--                                for (int i = 0; i < 400; i++) {        // wait for audioserver (~7.8s+)
--                                    char s[PROPERTY_VALUE_MAX] = {};
--                                    property_get("init.svc.audioserver", s, "");
--                                    if (strcmp(s, "running") == 0) break;
--                                    usleep(25 * 1000);
--                                }
--                                if (mSfxPlayer.open(path)) { mSfxPlayer.setVolume(gain); mSfxPlayer.play(); }
--                            }
--                            mSfxOpening.store(false);
--                        }).detach();
--                    }
--                    mChimeStarted = true;
--                } else if (mChimeReady.load()) { mSfxPlayer.play(); mChimeStarted = true; }
--                else if (!mSfxOpening.load()) { dsiBootSound(DsiSfx::Chime); mChimeStarted = true; }  // pre-warm failed: async fallback
--            }
--            if (f >= DSI_TOUCH_PROMPT) mDsiBootPhase = DSI_WAIT;   // prompt + input accepted
--        } else if (mDsiBootPhase == DSI_WAIT) {
--            if (mDsiWantProceed) {                                  // proceed() on touch/press
--                mDsiWantProceed = false;
--                // On a fresh-setup boot the setup wizard takes over right after the
--                // warning is dismissed and cuts the touch + menu-entry theme off a moment
--                // in, which sounded like a broken partial transition. Dismiss silently
--                // there; a normal boot keeps both sounds.
--                const bool dismissSounds = bootSoundOn() && !mPs3BootWizardAfter;
--                if (dismissSounds) dsiBootSound(DsiSfx::Touch);
--                mDsiBootPhase = DSI_ENTERING;
--                mDsiEnterStart = f;
--                if (dismissSounds) dsiBootSound(DsiSfx::Enter);
--                mDsiEnterAudioStartMs = (int64_t)android::uptimeMillis();
--            }
--        } else if (mDsiBootPhase == DSI_ENTERING) {
--            if (f - mDsiEnterStart > DSI_ENTER_END) {               // enter cover done -> menu
--                mDsiBootPhase = DSI_DONE;
--                mPs3BootLabelReveal = 1.0f; mPs3BootIconReveal = 1.0f;
--                ps3bg::setBootWaveBrightness(1.0f);
--                mPs3BootActive = false;   // next frame arms the carousel intro cascade
--                if (mPs3BootLogoTex)   { glDeleteTextures(1, &mPs3BootLogoTex);   mPs3BootLogoTex = 0; }
--                if (mPs3BootFooterTex) { glDeleteTextures(1, &mPs3BootFooterTex); mPs3BootFooterTex = 0; }
--                return false;
--            }
--        }
--        return true;   // renderNdsBootOverlay owns the frame until the hand-off above
--    }
--
--    mPs3BootElapsedMs += (double)dtSeconds * 1000.0;
--    double e = mPs3BootElapsedMs;
--
--    // PS3 XMB cold-boot sound: play coldboot_stereo.wav (10s) once as the fade-in begins
--    // (BOOT_SCENE_A = 800ms, the black wash receding / wave brightening). Direct-PCM pre-boot
--    // (the audio server is not up), AAudio fallback otherwise. Fire-once (reset in ps3BootReset).
--    if (!mPs3ColdSoundPlayed && e >= BOOT_SCENE_A) {
--        mPs3ColdSoundPlayed = true;
--        if (!bootSoundOn()) {
--            // Boot Sound off: mark played (suppresses re-fire) and stay silent.
--        } else if (nanoDirectAudioUsable() && !dsiBootCompleted()) {
--            nanoDirectPlayOneShot(dsiAudioPath("coldboot_stereo.wav"), dsiEarlyAudioGain(0.8f));
--        } else if (!mSfxOpening.exchange(true)) {          // AAudio fallback (plays reliably once the audio server is up)
--            std::string path = dsiAudioPath("coldboot_stereo.wav");
--            std::thread([this, path]() {
--                mSfxPlayer.init();
--                // On SoCs where the direct-ALSA path is disabled (e.g. SPRD/Unisoc, whose
--                // loudspeaker only sounds through the vendor audio HAL/DSP) this AAudio
--                // fallback is the ONLY boot chime path. AAudioStreamBuilder_openStream fails
--                // fast if the audio server is still mid-init, and coldboot_stereo.wav is raw
--                // PCM (no format-change reopen), so opening before the server is up silently
--                // DROPS the chime. Wait for audioserver to be running, then open+play once so
--                // the chime reliably sounds at the earliest audible instant.
--                for (int i = 0; i < 400; i++) {            // up to ~10s for audioserver to come up
--                    char s[PROPERTY_VALUE_MAX] = {};
--                    property_get("init.svc.audioserver", s, "");
--                    if (strcmp(s, "running") == 0) break;
--                    usleep(25 * 1000);
--                }
--                if (mSfxPlayer.open(path)) { mSfxPlayer.setVolume(dsiEarlyAudioGain(0.8f)); mSfxPlayer.play(); }   // volume-model scaled, matching the direct path (not a flat 0.8)
--                mSfxOpening.store(false);
--            }).detach();
--        }
--    }
--
--    // Fresh-setup boots end the intro right after the epilepsy warning fades out
--    // and hand straight to the setup wizard - the XMB category/item icon reveal is
--    // skipped so the wizard is never preceded by a flash of the live menu.
--    double endMs = mPs3BootWizardAfter ? BOOT_WARN_BLUROUT_B : BOOT_SEQ_END_MS;
--    if (e >= endMs) {
--        // Hand-off complete: snap everything to the steady state.
--        mPs3BootLabelReveal = 1.0f;
--        mPs3BootIconReveal = 1.0f;
--        ps3bg::setBootWaveBrightness(1.0f);
--        mPs3BootActive = false;
--        // The cold-boot logo/footer plates are only drawn by renderPs3BootOverlay
--        // during this intro and never again this process lifetime. Free them now
--        // (700x350 RGBA x2 ~= 1.9 MB of otherwise-mlocked GPU memory). We are on
--        // the render thread (renderPs3Xmb -> ps3BootUpdate) so the GL context is
--        // current. Leave mPs3BootPlatesLoaded true so they are never reloaded.
--        if (mPs3BootLogoTex)   { glDeleteTextures(1, &mPs3BootLogoTex);   mPs3BootLogoTex = 0; }
--        if (mPs3BootFooterTex) { glDeleteTextures(1, &mPs3BootFooterTex); mPs3BootFooterTex = 0; }
--        return false;
--    }
--
--    ps3bg::setBootWaveBrightness(smooth01(bootRamp(e, BOOT_WAVE_IN_A, BOOT_WAVE_IN_B)));
--    mPs3BootLabelReveal = smooth01(bootRamp(e, BOOT_LABEL_A, BOOT_LABEL_B));
--    mPs3BootIconReveal  = smooth01(bootRamp(e, BOOT_ICON_A, BOOT_ICON_B));
--
--    return e < BOOT_UI_IN_MS;   // suppress the XMB UI until the staged reveal
--}
--
--// (loadPs3BootPlate is implemented in NanoMenuPS3Icons.cpp where decodeRGBA lives)
--
--// ---------------------------------------------------------------------------
--// overlay render (drawn on top of the composited wave/gradient, primary pass)
--// ---------------------------------------------------------------------------
--// primary=true draws the full boot (fade + logo/wordmark + warning blur + warning text). primary=false
--// is the SECONDARY (bottom) panel on a dual-screen device: it gets the SAME black fade-in and the same
--// frosted-wave blur as the primary (user: the secondary must not show the unfiltered wave), but skips
--// the logo and the warning text, which are the primary panel's focal content.
--void NanoMenu::renderPs3BootOverlay(bool primary) {
--    // Make sure the responsive layout globals are current (the menu, which
--    // normally computes them, is suppressed during boot).
--    { ps3::LayoutParams lp; lp.panelW = mWidth; lp.panelH = mHeight; lp.uiScale = mPs3UiScale;
--      ps3::layoutCompute(lp); }
--
--    if (!mPs3BootPlatesLoaded) {
--        mPs3BootLogoTex   = loadPs3BootPlate("logo_white.png");
--        mPs3BootFooterTex = loadPs3BootPlate("footer_white.png");
--        mPs3BootPlatesLoaded = true;
--    }
--
--    double e = mPs3BootElapsedMs;
--    const float fx = ps3::gFrameX, fy = ps3::gFrameY, fw = ps3::gFrameW, fh = ps3::gFrameH;
--    // Visual-down drop shadow: rotate the device-down vector by sDrmRotMat so the
--    // shadow falls toward the bottom of the panel on any orientation (matches the
--    // menu's ps3ShadowOffset; on the 180-degree Brick this is {0,-s}).
--    float ss = ps3::devS(1.5f);
--    float so[2] = { sDrmRotMat[2] * ss, sDrmRotMat[3] * ss };
--
--    // ---- 1. scene reveal: black wash receding (gradient emerges from black) ----
--    float sceneReveal = smooth01(bootRamp(e, BOOT_SCENE_A, BOOT_SCENE_B));
--    float blackA = 1.0f - sceneReveal;
--    if (blackA > 0.001f)
--        drawQuad(0.0f, 0.0f, (float)mWidth, (float)mHeight, 0.0f, 0.0f, 0.0f, blackA);
--
--    // ---- 2. logo + footer white plates (2200..6800) - PRIMARY panel only ----
--    if (primary && e >= BOOT_LOGO_IN_A && e < BOOT_LOGO_OUT_B) {
--        float mainA;
--        if (e < BOOT_LOGO_IN_B)        { float u = bootRamp(e, BOOT_LOGO_IN_A, BOOT_LOGO_IN_B); mainA = u * u; }
--        else if (e < BOOT_LOGO_HOLD_B) mainA = 1.0f;
--        else                           mainA = 1.0f - smooth01(bootRamp(e, BOOT_LOGO_HOLD_B, BOOT_LOGO_OUT_B));
--
--        // logo: native 700x350, centred at (0.734fw, 0.532fh) - the same position the PS3 logo
--        // occupied - but 50% BIGGER than before (user request: dW 0.365*fw -> 0.5475*fw). The G ink
--        // (plate x235..464) stays on screen at this width; only the plate's transparent margin
--        // nominally overshoots the right edge.
--        float dW = 0.5475f * fw, dH = dW * 0.5f;
--        float lcx = fx + 0.734f * fw, lcy = fy + 0.532f * fh;
--        float lx = lcx - dW * 0.5f, ly = lcy - dH * 0.5f;
--        // sensible gap between the bigger G and the "GammaOS" wordmark (user request): the logo plate
--        // lifts and the wordmark plate drops half the gap each, so the group stays centred at lcy.
--        float wordGap = 0.030f * fh;
--        float lyLogo = ly - wordGap * 0.5f, lyFoot = ly + wordGap * 0.5f;
--
--        // L->R wipe during the in-phase only (settled full after). A scissor on a
--        // full-height band clips the revealed left fraction (rotation-aware).
--        bool wipe = (e < BOOT_LOGO_IN_B);
--        bool scissorOn = false;
--        if (wipe) {
--            float revealU = bootRamp(e, BOOT_LOGO_IN_A, BOOT_LOGO_IN_B);
--            float front = revealU * (1.0f + EDGE_W);
--            if (front > 1.0f) front = 1.0f;
--            // Composed rotation+flip mapping (see scissorLogicalRect). The old
--            // rotation-only switch put the band on the wrong side of a flipped
--            // panel, scissoring away the ENTIRE logo for the whole wipe so it
--            // hard-popped at full alpha instead of fading in.
--            scissorLogicalRect(lx, 0.0f, fmaxf(1.0f, dW * front),
--                               (float)mHeight);
--            scissorOn = true;
--        }
--        if (mPs3BootLogoTex) {
--            drawIconTex(mPs3BootLogoTex, lx + so[0], lyLogo + so[1], dW, dH, 0.0f, 0.0f, 0.0f, 0.45f * mainA);
--            drawIconTex(mPs3BootLogoTex, lx, lyLogo, dW, dH, 1.0f, 1.0f, 1.0f, mainA);
--        }
--        // The footer plate (the "GammaOS" wordmark) is a SAME-SIZE 700x350 overlay - its text is
--        // positioned within its own canvas to sit under the mark - drawn a wordGap lower than the
--        // logo plate (sensible margin, user request) and riding the same wipe.
--        if (mPs3BootFooterTex) {
--            drawIconTex(mPs3BootFooterTex, lx + so[0], lyFoot + so[1], dW, dH, 0.0f, 0.0f, 0.0f, 0.45f * mainA);
--            drawIconTex(mPs3BootFooterTex, lx, lyFoot, dW, dH, 1.0f, 1.0f, 1.0f, mainA);
--        }
--        if (scissorOn) glDisable(GL_SCISSOR_TEST);
--    }
--
--    // ---- 3. epilepsy warning backdrop blur + text ----
--    if (e >= BOOT_WARN_BLUR_A && e < BOOT_WARN_BLUROUT_B) {
--        // Backdrop behind the warning text. When the WAVE is the wallpaper, blur its
--        // work-texture (captureGlassFromWave reads ps3bg::workTex; the full-framebuffer
--        // captureGlass path renders BLACK here because the freshly drawn scene is not
--        // yet resolved to the FBO when glCopyTexSubImage2D runs during the DRM-direct
--        // boot, while workTex is its own resolved FBO). For ANY OTHER wallpaper the
--        // selected effect is already drawn behind us but has no resolved offscreen
--        // texture to blur mid-boot, so dim it with a scrim instead - that shows the
--        // user's chosen wallpaper (not the wave) and keeps the white text readable.
--        float warnBlur = smooth01(bootRamp(e, BOOT_WARN_BLUR_A, BOOT_WARN_BLUR_B))
--                       * (1.0f - smooth01(bootRamp(e, BOOT_WARN_BLUROUT_A, BOOT_WARN_BLUROUT_B)));
--        if (warnBlur > 0.001f) {
--            if (mCurrentEffect == 22 && captureGlassFromWave())
--                drawFrostedGlass(0.0f, 0.0f, (float)mWidth, (float)mHeight, 0.0f,
--                                 0.90f, 0.90f, 0.92f, 1.0f, warnBlur, /*waveSpace=*/true);
--            else
--                drawQuad(0.0f, 0.0f, (float)mWidth, (float)mHeight, 0.0f, 0.0f, 0.0f, 0.55f * warnBlur);
--        }
--    }
--
--    if (primary && e >= BOOT_WARN_IN && e < BOOT_WARN_OUT) {
--        float sy = fh / 1080.0f;
--        float titleS = ps3::fontScale(30.0f);
--        float bodyS  = ps3::fontScale(24.0f);
--        float pitch  = 34.0f * sy;
--        float wrapW  = fw * (1280.0f / 1920.0f);
--
--        // Localised title/body (static English literals are translation keys).
--        const char* warnTitle = trDyn(kWarnTitle);
--        const char* warnBody  = trDyn(kWarnBody);
--
--        // word-wrap the body to wrapW
--        std::vector<std::string> lines;
--        std::string cur, word;
--        auto commit = [&](bool last) {
--            if (word.empty()) { if (last && !cur.empty()) lines.push_back(cur); return; }
--            std::string trial = cur.empty() ? word : cur + " " + word;
--            if (!cur.empty() && measureText(trial.c_str(), bodyS) > wrapW) { lines.push_back(cur); cur = word; }
--            else cur = trial;
--            word.clear();
--            if (last && !cur.empty()) lines.push_back(cur);
--        };
--        for (const char* p = warnBody; ; ++p) {
--            if (*p == ' ' || *p == '\0') { commit(*p == '\0'); if (*p == '\0') break; }
--            else word.push_back(*p);
--        }
--
--        float titleW = measureText(warnTitle, titleS);
--        float maxW = titleW;
--        for (auto& l : lines) { float w = measureText(l.c_str(), bodyS); if (w > maxW) maxW = w; }
--        float blockX = fx + (fw - maxW) * 0.5f;
--        int totalLines = 1 + 1 + (int)lines.size();   // title + gap + body
--        float totalH = totalLines * pitch;
--        float baseY = fy + (fh - totalH) * 0.5f;
--
--        // Fade the warning TEXT in and out (matching the backdrop). The stock PS3/
--        // web boot hard-cuts the text, but that reads as an abrupt flash - especially
--        // on the DRM-direct path where the backdrop is a plain scrim. The alpha is a
--        // pipeline-agnostic ramp on the drawText colour, so it fades identically under
--        // both the DRM and SurfaceFlinger back-ends.
--        float warnA = smooth01(bootRamp(e, BOOT_WARN_IN, BOOT_WARN_IN + 400.0))
--                    * (1.0f - smooth01(bootRamp(e, BOOT_WARN_OUT - 400.0, BOOT_WARN_OUT)));
--        auto line = [&](const char* t, float scale, float yTop) {
--            drawText(t, blockX + so[0], yTop + so[1], scale, 0.0f, 0.0f, 0.0f, 0.55f * warnA);
--            drawText(t, blockX, yTop, scale, 1.0f, 1.0f, 1.0f, warnA);
--        };
--        float y = baseY;
--        line(warnTitle, titleS, y); y += pitch * 2.0f;   // title + blank line
--        for (auto& l : lines) { line(l.c_str(), bodyS, y); y += pitch; }
--    }
--}
--
--// ---------------------------------------------------------------------------
--// DSi-styled cold-boot overlay (persist.gammaos.nano.ndstheme). Replaces the PS3
--// wave/logo intro: the DSi boots on a WHITE screen - black wash receding to the
--// firmware #f6 white, the GammaOS logo wiping in dark-on-white, then the same
--// IMPORTANT NOTICE liability text rendered DSi-flat (no drop shadow, the DSVec
--// face). Reuses the shared boot clock (mPs3BootElapsedMs) + timeline so the
--// hand-off to the carousel intro cascade is identical to the PS3 path. primary =
--// the top panel (logo + notice); the bottom panel gets the white field only.
--// Minima cold-boot intro: a pure-black field throughout (never the DSi white or the PS3 wave), a
--// GammaOS wordmark in the theme accent that rises in, the photosensitivity IMPORTANT NOTICE, a
--// pulsing press-to-continue prompt during the WAIT hold, then a black cover that fades up as it hands
--// over. Driven by the SAME frame clock + phase machine as the DSi boot (ps3BootUpdate's shared
--// branch), so the hand-off into the Minima menu is identical and no XMB is ever shown.
--void NanoMenu::renderMinimaBootOverlay(bool primary) {
--    // Minima reuses the DSi cold-boot animation verbatim, only with INVERTED colours (dark field,
--    // light content - see the inv / ink* handling in renderNdsBootOverlay, gated on mMinimaTheme).
--    // Boot audio stays Minima's own: dsiBootSound() plays only minima_boot.wav at the chime and is
--    // silent on Touch/Enter, so none of the DSi transition audio is used.
--    renderNdsBootOverlay(primary);
--}
--
--void NanoMenu::renderNdsBootOverlay(bool primary) {
--    setUiBlend();
--    ensureNdsAssets();
--    if (!mPs3BootPlatesLoaded) {
--        mPs3BootLogoTex   = loadPs3BootPlate("logo_white.png");
--        mPs3BootFooterTex = loadPs3BootPlate("footer_white.png");
--        mPs3BootPlatesLoaded = true;
--    }
--    if (!mDsiTriTex) mDsiTriTex = ndsLoadTex("hs_triangle");   // caution triangle (colour-preserving)
--    const bool prevFont = mNdsFontPref; mNdsFontPref = true;      // DSVec faces
--    const int  prevOutline = mTextOutlineMode; mTextOutlineMode = 2;   // flat DSi text
--
--    const double f = mDsiBootFrame;                              // 60fps frame clock (== web boot.js this.frame)
--    float rw = (float)mWidth, rh = (float)mHeight;
--    float scale = rh / 192.0f; if (256.0f * scale > rw + 0.5f) scale = rw / 256.0f;
--    float offY = (rh - 192.0f * scale) * 0.5f;
--    float cxp = rw * 0.5f;
--    auto Y = [&](float dy){ return offY + dy * scale; };
--    auto S = [&](float v){ return v * scale; };
--
--    // Minima reuses this exact DSi boot animation with INVERTED colours (dark field, light
--    // content) - the DSi path (inv=false) keeps the original values unchanged.
--    const bool  inv    = mMinimaTheme;
--    const float bgHold = inv ? 0.0f   : 1.0f;    // 22..92 hold field  (white -> black)
--    const float bgHS   = inv ? 0.035f : 0.984f;  // health-notice field (near-white -> near-black)
--    const float ink    = inv ? 0.92f  : 0.16f;   // logo / title line-art tint
--    const float ink2   = inv ? 0.80f  : 0.255f;  // notice body text
--    const float ink3   = inv ? 0.72f  : 0.353f;  // pulsing prompt
--    const float coverC = inv ? 0.0f   : 1.0f;    // enter cross-fade cover (fades to menu colour)
--
--    // (a) Background schedule (both panels), HARD cuts like the web: black (0..22),
--    // hold (22..92), then the health-notice field. Opaque - hides the wave.
--    if      (f < DSI_BLACK_END)  drawQuad(0.0f, 0.0f, rw, rh, 0.0f,   0.0f,   0.0f,   1.0f);
--    else if (f < DSI_WHITE_END)  drawQuad(0.0f, 0.0f, rw, rh, bgHold, bgHold, bgHold, 1.0f);
--    else                         drawQuad(0.0f, 0.0f, rw, rh, bgHS,   bgHS,   bgHS,   1.0f);
--
--    // Static content fades in over 23 frames from whiteEnd (web `clamp((f-92)/23)`).
--    float hsA = (float)((f - DSI_WHITE_END) / DSI_HS_FADE);
--    if (hsA < 0.0f) hsA = 0.0f; if (hsA > 1.0f) hsA = 1.0f;
--
--    // (b) TOP panel: the GammaOS logo BUILD-UP, an ORIGINAL GammaOS animation in the NDS boot
--    // choreography STYLE (user: "be creative with the GammaOS logo and name, same layout and
--    // style"): multiple rounded squares slide in from spread positions and fade out (the DSi
--    // "sliding screens" motif), the GammaOS mark scales/locks in first with an ease-out-back
--    // settle, and the "GammaOS" name fades in below it a beat later. Holds through WAIT; the
--    // enter cover hides it on the way out. Dark line-art tint on the white field.
--    if (primary && f >= DSI_LOGO_START) {
--        double lf = f - DSI_LOGO_START;
--        const float baseW = S(128.0f);
--        const float logoCY = Y(86.0f);                          // settle pose (web LOGO_SCY ~86.7)
--        auto drawLogoAt = [&](GLuint tex, float sc, float cyOff, float al){
--            if (!tex || al <= 0.004f) return;
--            float w2 = baseW * sc, h2 = w2 * (350.0f / 700.0f);
--            drawIconTex(tex, cxp - w2 * 0.5f, logoCY + cyOff - h2 * 0.5f, w2, h2, ink, ink, ink, al);
--        };
--        // A miniature GammaOS logo (the same mPs3BootLogoTex plate as the final mark),
--        // centred at (sx,sy) with target WIDTH sz. Replaces the old plain "screen" squares:
--        // the converging elements are now small GammaOS logos that fly in and fade out as the
--        // full mark locks in. Logo aspect is 2.0 (700x350 -> 0.5 height), matching drawLogoAt.
--        auto drawMiniLogo = [&](float sx, float sy, float sz, float al, float cr, float cg, float cb){
--            if (!mPs3BootLogoTex || al <= 0.004f) return;
--            float w2 = sz, h2 = w2 * (350.0f / 700.0f);
--            drawIconTex(mPs3BootLogoTex, sx - w2 * 0.5f, sy - h2 * 0.5f, w2, h2, cr, cg, cb, al);
--        };
--        // (1) miniature GammaOS logos converging on the mark and fading out. They fly in from
--        // RANDOM angles/distances at STAGGERED random start times (not all at once), each a random
--        // size and a random vivid colour (user request). Seeded per boot (mDsiBootSeed) so the
--        // scatter differs every boot but is stable across frames. The window is 2x the original.
--        auto rnd = [&](int i, float salt){ float s = sinf(((float)i + mDsiBootSeed) * 12.9898f + salt) * 43758.5453f; return s - floorf(s); };
--        auto hue = [&](float h, float& r, float& g, float& b){   // hue 0..1 -> vivid rgb
--            h *= 6.0f; float x = 1.0f - fabsf(fmodf(h, 2.0f) - 1.0f);
--            if      (h < 1.0f) { r = 1.0f; g = x;    b = 0.0f; }
--            else if (h < 2.0f) { r = x;    g = 1.0f; b = 0.0f; }
--            else if (h < 3.0f) { r = 0.0f; g = 1.0f; b = x;    }
--            else if (h < 4.0f) { r = 0.0f; g = x;    b = 1.0f; }
--            else if (h < 5.0f) { r = x;    g = 0.0f; b = 1.0f; }
--            else               { r = 1.0f; g = 0.0f; b = x;    }
--        };
--        const int NMINI = 16;
--        const double MDUR = 54.0;                                // 2x the original 27f convergence window
--        if (lf < MDUR) {
--            for (int i = 0; i < NMINI; i++) {
--                float startT = rnd(i, 1.7f) * (float)(MDUR * 0.6);           // staggered starts over ~60% of the window
--                float span   = (float)(MDUR * 0.42) * (0.7f + 0.6f * rnd(i, 9.3f));   // each mini's own fly-in span
--                float lt = (float)lf - startT;
--                if (lt < 0.0f || lt > span) continue;
--                float p = lt / span; if (p > 1.0f) p = 1.0f;
--                float e = p * p * (3.0f - 2.0f * p);                          // smoothstep converge
--                float ang  = rnd(i, 2.4f) * 6.2832f;                          // random angle
--                float dist = 60.0f + rnd(i, 5.1f) * 95.0f;                    // random distance 60..155 DS
--                float sx = cxp    + (1.0f - e) * S(cosf(ang) * dist);
--                float sy = logoCY + (1.0f - e) * S(sinf(ang) * dist);
--                float w  = 46.0f + rnd(i, 7.7f) * 72.0f;                      // random width 46..118 DS
--                float sz = S(w) * (1.0f - 0.25f * e);                         // shrink only slightly so they stay big
--                float a  = (1.0f - p) * 0.85f;                               // fade out as they arrive
--                float cr, cg, cb; hue(rnd(i, 3.9f), cr, cg, cb);             // random vivid colour
--                drawMiniLogo(sx, sy, sz, a, cr, cg, cb);
--            }
--        }
--        // (2) the GammaOS mark: ease-out-back scale + fade, locking in first (lf 3..26)
--        float gp = (float)(lf < 3.0 ? 0.0 : (lf > 26.0 ? 1.0 : (lf - 3.0) / 23.0));
--        float sBk = 1.9f, ub = gp - 1.0f;
--        float eob = ub * ub * ((sBk + 1.0f) * ub + sBk) + 1.0f;  // ease-out-back overshoot
--        float gScale = (0.55f + 0.45f * eob) * 1.25f;            // central mark 25% bigger (user request)
--        float gAlpha = (float)(lf < 3.0 ? 0.0 : (lf > 15.0 ? 1.0 : (lf - 3.0) / 12.0));
--        if (mPs3BootLogoTex) drawLogoAt(mPs3BootLogoTex, gScale, 0.0f, gAlpha);
--        // (3) the "GammaOS" name: fades in below the mark a beat later (lf 22..46). Extra margin
--        // below the (now 25% bigger) mark so the wordmark is not crowded (user request).
--        float wp = (float)(lf < 22.0 ? 0.0 : (lf > 46.0 ? 1.0 : (lf - 22.0) / 24.0));
--        float we = wp * wp * (3.0f - 2.0f * wp);
--        if (mPs3BootFooterTex) drawLogoAt(mPs3BootFooterTex, 1.0f, S(22.0f) + (1.0f - we) * S(4.0f), we);
--    }
--
--    // Single-screen only: the pulsing touch/continue prompt normally lives on the bottom
--    // (health-notice) panel, which is never shown when nano renders to a single physical screen.
--    // Draw it at the bottom of the TOP (logo) screen instead, so single-screen devices still see how
--    // to proceed. On a dual-screen device the bottom panel below owns the prompt (so this is gated
--    // out to avoid a duplicate). Applies to both DSi and Minima (Minima routes through here).
--    if (primary && !hasSecondaryDisplay() && mDsiBootPhase >= DSI_WAIT && f >= DSI_TOUCH_PROMPT) {
--        double pp = fmod(f - DSI_TOUCH_PROMPT, DSI_PULSE_PERIOD);
--        float pulse = (float)(pp < 30.0 ? pp / 30.0 : (60.0 - pp) / 30.0);
--        if (pulse > 0.004f) {
--            const char* pr = trDyn("Press A to continue");
--            float fs = S(9.0f) / (float)FONT_CHAR_H, tw = measureText(pr, fs);
--            drawText(pr, cxp - tw * 0.5f, Y(182.0f), fs, ink3, ink3, ink3, pulse);
--        }
--    }
--
--    // (c) BOTTOM panel: the DSi health-notice layout (the web puts the H&S on the bottom
--    // touch screen) - caution triangle + title (block-centred), the GammaOS liability body
--    // word-wrapped, and the pulsing touch-to-continue prompt. Web H&S baselines: title y28,
--    // body from y54, prompt y176.8.
--    if (!primary && f >= DSI_LOGO_START) {
--        const char* title = trDyn(kWarnTitle);
--        const char* body  = trDyn(kWarnBody);
--        float titleFs = S(10.0f) / (float)FONT_CHAR_H;    // DSi cap-10 title
--        float bodyFs  = S(8.0f)  / (float)FONT_CHAR_H;    // DSi cap-8 body
--        // triangle + title on one block-centred row near the top of the panel.
--        float triH = S(16.0f), triW = triH * (122.0f / 118.0f);
--        float titleW = measureText(title, titleFs), gap = S(3.0f);
--        float blockLeft = cxp - (triW + gap + titleW) * 0.5f;
--        float rowTop = Y(20.0f);
--        if (mDsiTriTex) drawIconTex(mDsiTriTex, blockLeft, rowTop, triW, triH, 1.0f, 1.0f, 1.0f, hsA);
--        drawText(title, blockLeft + triW + gap, rowTop + (triH - titleFs * FONT_CHAR_H) * 0.5f,
--                 titleFs, ink, ink, ink, hsA);
--
--        // wrapped body, centred lines, filling the mid panel between the title and the prompt.
--        float wrapW = S(216.0f);
--        std::vector<std::string> lines; std::string cur, word;
--        auto commit = [&](bool last){
--            if (word.empty()) { if (last && !cur.empty()) lines.push_back(cur); return; }
--            std::string t = cur.empty() ? word : cur + " " + word;
--            if (!cur.empty() && measureText(t.c_str(), bodyFs) > wrapW) { lines.push_back(cur); cur = word; }
--            else cur = t;
--            word.clear();
--            if (last && !cur.empty()) lines.push_back(cur);
--        };
--        for (const char* p = body; ; ++p) {
--            if (*p == ' ' || *p == '\0') { commit(*p == '\0'); if (*p == '\0') break; }
--            else word.push_back(*p);
--        }
--        // Fit the body block between DS y50 and y156 (above the y168 prompt): pick a pitch that
--        // packs the wrapped lines into that band, capped at the web ~19px row step.
--        int nl = (int)lines.size(); if (nl < 1) nl = 1;
--        float bandTop = 50.0f, bandBot = 156.0f;
--        float pitchDS = (bandBot - bandTop) / (float)nl; if (pitchDS > 18.0f) pitchDS = 18.0f;
--        float y = Y(bandTop + (bandBot - bandTop - pitchDS * (nl - 1)) * 0.0f);   // top-anchored in the band
--        for (auto& l : lines) { float tw = measureText(l.c_str(), bodyFs);
--            drawText(l.c_str(), cxp - tw * 0.5f, y, bodyFs, ink2, ink2, ink2, hsA); y += S(pitchDS); }
--
--        // pulsing prompt - only from frame 180 (WAIT+). 60-frame linear triangle, grey rgb(90,90,90).
--        if (mDsiBootPhase >= DSI_WAIT && f >= DSI_TOUCH_PROMPT) {
--            double p = fmod(f - DSI_TOUCH_PROMPT, DSI_PULSE_PERIOD);
--            float pulse = (float)(p < 30.0 ? p / 30.0 : (60.0 - p) / 30.0) * hsA;
--            if (pulse > 0.004f) {
--                const char* pr = trDyn("Touch the screen to continue.");
--                float fs = S(8.0f) / (float)FONT_CHAR_H, tw = measureText(pr, fs);
--                drawText(pr, cxp - tw * 0.5f, Y(168.0f), fs, ink3, ink3, ink3, pulse);
--            }
--        }
--    }
--
--    // (d) Enter white cross-fade cover (both panels), over the boot content: rises 0->1 over
--    // 30 frames, holds to the DSI_ENTER_END hand-off. Drawn on the DONE frame too so there is
--    // no 1-frame flash of the bare notice before the carousel cascade takes over.
--    if (mDsiBootPhase == DSI_ENTERING || mDsiBootPhase == DSI_DONE) {
--        float t = (float)((mDsiBootFrame - mDsiEnterStart) / 30.0);
--        float a = t < 1.0f ? t : 1.0f;
--        drawQuad(0.0f, 0.0f, rw, rh, coverC, coverC, coverC, a);
--    }
--    mNdsFontPref = prevFont; mTextOutlineMode = prevOutline;
--}
--
- } // namespace android

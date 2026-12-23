@@ -1,3 +1,1013 @@
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Boot.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Boot.cpp
+index 95933cb3497..216dcf7d54a 100644
+--- a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Boot.cpp
++++ b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Boot.cpp
+@@ -1,196 +1,31 @@
+ /*
+- * GammaOS Nano - PS3 XMB cold-boot intro.
++ * GammaOS Nano - home sound effects and early-boot audio.
+  *
+- * A 1:1 port of the web app's cold-boot sequence (index.html boot timeline):
+- * the wave/gradient revealing from black, the white PS3 logo + footer plate
+- * appearing with an L->R wipe and fading out, the photosensitivity-epilepsy
+- * warning, and finally the hand-off to the live XMB where the category icons /
+- * item list / clock fade and pop in.
+- *
+- * Design notes:
+- *  - The whole sequence is a pure function of a monotonic boot clock
+- *    (mPs3BootElapsedMs), accumulated from the CLAMPED per-frame dt - never
+- *    mEffectTime (which wraps at 500s) nor wall-clock.
+- *  - The steady wave/gradient pipeline (ps3bg) is left untouched except for one
+- *    safe hook: ps3bg::setBootWaveBrightness() scales uFade so the wave emerges
+- *    from black (1.0 = steady, restored when the intro ends). The gradient/scene
+- *    reveal is done here with a fading black overlay so no shader path changes.
+- *  - The warning backdrop blur reuses the proven captureGlass/drawFrostedGlass
+- *    chain, captured once and held (frozen) for the whole warning.
++ * The per-theme navigation sound effects (XMB / DSi / Minima / ES-DE), the DSi
++ * home ambiance, and the direct-ALSA early-audio hold + hand-off that keeps
++ * those sounds audible before the audio server is up.
+  */
+ 
+ #include "NanoMenu.h"
+-#include "NanoMenuPS3.h"
+-#include "NanoMenuPS3Bg.h"
+-#include "NanoMenuDrm.h"   // sDrmGlRotation / sDrmRotationDeg for the logo wipe scissor
+-#include "NanoI18n.h"      // trDyn() resource-file translations
+-#include "NanoMenuShaders.h"   // FONT_CHAR_H (DSi font-scale idiom)
+-#include "NanoBootChime.h"     // RG DS direct-ALSA boot chime (bypasses AudioFlinger)
+-#include "NanoHalChime.h"      // SPRD boot chime: drive the vendor audio HAL directly (bypasses audioserver)
++#include "NanoBootChime.h"     // direct-ALSA early-audio engine (bypasses AudioFlinger)
++#include "NanoPlatform.h"      // nanoplat::get().boot: the boot sound's wait for the sound system
+ 
+ #include <math.h>
+-#include <string.h>
+-#include <unistd.h>       // access() for the DSi boot audio path fallback
++#include <unistd.h>       // access() for the audio path fallback
++#include <algorithm>
++#include <atomic>
+ #include <string>
+-#include <vector>
+-#include <mutex>          // serialize the AAudio boot-SFX player so the enter theme is never dropped
++#include <thread>
+ 
+ #include <GLES2/gl2.h>
++#include <binder/IServiceManager.h>
+ #include <cutils/properties.h>
+ #include <utils/Log.h>
+-#include <utils/SystemClock.h>   // android::uptimeMillis() for the ambiance hand-off
++#include <utils/SystemClock.h>
+ 
+ namespace android {
+ 
+-// ---- timeline constants (ms), from the web boot timeline ----
+-static const double BOOT_WAVE_IN_A   = 800.0;    // wave brightness ramp start
+-static const double BOOT_WAVE_IN_B   = 2600.0;   // wave brightness full
+-static const double BOOT_SCENE_A     = 800.0;    // scene reveal (black wash recedes)
+-static const double BOOT_SCENE_B     = 4500.0;
+-static const double BOOT_LOGO_IN_A   = 2200.0;   // logo wipe in
+-static const double BOOT_LOGO_IN_B   = 4000.0;
+-static const double BOOT_LOGO_HOLD_B = 5800.0;   // logo full hold end
+-static const double BOOT_LOGO_OUT_B  = 6800.0;   // logo gone
+-static const double BOOT_WARN_BLUR_A = 7115.0;   // warning backdrop blur in
+-static const double BOOT_WARN_BLUR_B = 7415.0;
+-static const double BOOT_WARN_IN     = 7665.0;   // warning text hard cut in
+-static const double BOOT_WARN_OUT    = 12530.0;  // warning text hard cut out
+-static const double BOOT_WARN_BLUROUT_A = 12650.0;
+-static const double BOOT_WARN_BLUROUT_B = 12870.0;
+-static const double BOOT_UI_IN_MS    = 15900.0;  // un-suppress the XMB UI
+-static const double BOOT_LABEL_A     = 15900.0;  // category label reveal
+-static const double BOOT_LABEL_B     = 16350.0;
+-static const double BOOT_ICON_A      = 16000.0;  // category icon / item / clock reveal
+-static const double BOOT_ICON_B      = 16900.0;
+-static const double BOOT_SEQ_END_MS  = 16900.0;  // hand-off complete
+-
+-static const float EDGE_W = 1.6f;                // logo wipe soft-edge lead
+-
+-// ---- DSi 1:1 boot timeline (frames @60fps, straight from web config.js/boot.js) ----
+-// The DSi theme drives its OWN frame clock (mDsiBootFrame) through these landmarks; the
+-// PS3 BOOT_* millisecond constants above are untouched and still used for !mNdsTheme.
+-enum { DSI_BOOT = 0, DSI_WAIT = 1, DSI_ENTERING = 2, DSI_DONE = 3 };
+-static const double DSI_BLACK_END   = 22.0;   // 0..22   pure black
+-static const double DSI_WHITE_END   = 92.0;   // 22..92  pure white hold
+-static const double DSI_LOGO_START  = 92.0;   // 92+     logo + notice animate in
+-static const double DSI_CHIME_SEC   = 1.45;   // boot chime start (seconds) - just BEFORE the logo
+-                                              // appears (DSI_LOGO_START 92f = 1.53s), so the chime
+-                                              // leads into the GammaOS logo build (user request).
+-static const double DSI_TOUCH_PROMPT= 180.0;  // frame the touch-to-continue prompt starts pulsing (input accepted)
+-static const double DSI_PULSE_PERIOD= 60.0;   // 30f-in / 30f-out linear triangle
+-static const double DSI_HS_FADE     = 23.0;   // static-content fade-in frames from whiteEnd
+-static const double DSI_ENTER_END   = 61.0;   // entering-phase length (frames)
+-
+-static const char* kWarnTitle = "IMPORTANT NOTICE";
+-static const char* kWarnBody =
+-    "GAMMAOS IS PROVIDED \"AS IS\", WITHOUT WARRANTY OR SUPPORT OF ANY KIND. "
+-    "THE DEVELOPERS ASSUME NO LIABILITY FOR HARDWARE DAMAGE, INOPERABLE DEVICES "
+-    "OR DATA LOSS DURING INSTALLATION OR USE. BY USING THIS SOFTWARE, YOU ACCEPT "
+-    "THESE RISKS.";
+-
+-static inline float bootRamp(double e, double a, double b) {
+-    if (b <= a) return e >= b ? 1.0f : 0.0f;
+-    float t = (float)((e - a) / (b - a));
+-    if (t < 0.0f) t = 0.0f; if (t > 1.0f) t = 1.0f;
+-    return t;
+-}
+-static inline float smooth01(float u) { return u * u * (3.0f - 2.0f * u); }
+-
+-// ---------------------------------------------------------------------------
+-// lifecycle
+-// ---------------------------------------------------------------------------
+-static std::string dsiAudioPath(const char* file);   // defined below (used by the pre-warm)
+-static float dsiEarlyAudioGain(float master);        // defined below (used by the pre-warm volume)
+-static bool dsiBootCompleted();                      // defined below (gates the pre-warm vs HAL chime)
+-static bool bootSoundOn();   // defined below (near navSoundsOn); used by the SPRD path here
+-
+-void NanoMenu::ps3BootReset(bool freshSetup) {
+-    mPs3BootElapsedMs = 0.0;
+-    mPs3BootActive = true;
+-    mPs3BootWizardAfter = freshSetup;
+-    mPs3BootLabelReveal = 0.0f;
+-    mPs3BootIconReveal = 0.0f;
+-    ps3bg::setBootWaveBrightness(0.0f);
+-    // DSi 1:1 boot state machine (mNdsTheme only). Re-arm the carousel cascade so the
+-    // hand-off replays after a bootreplay, and pre-warm the SFX stream so the chime at
+-    // 1.94s is not late behind the first AAudio open (~200ms).
+-    mDsiBootPhase = DSI_BOOT; mDsiBootFrame = 0.0; mDsiEnterStart = 0.0;
+-    mDsiChimePlayed = false; mDsiWantProceed = false; mDsiEnterAudioStartMs = 0;
+-    mDsiBootSeed = (float)((android::uptimeMillis() % 100000) * 0.001);   // vary the mini-logo scatter per boot
+-    mChimeReady = false; mChimePlayReq = false; mChimeStarted = false;
+-    mPs3ColdSoundPlayed = false;   // PS3 XMB cold-boot sound fires once per (re)boot / bootreplay
+-    if (mNdsTheme) {
+-        mNdsIntroStart = 0; mSfxPlayer.init();
+-        // On a SoC whose loudspeaker only sounds through the vendor HAL/DSP (SPRD/Unisoc), the
+-        // cold-boot chime is played by driving the vendor HAL directly at its mark (ps3BootUpdate).
+-        // Pre-warming the AAudio stream here would hold mSfxOpening and BLOCK that HAL thread from
+-        // spawning, so skip the pre-warm in exactly that case (matches the HAL-branch condition).
+-        if (nanoDirectAudioUsable() || dsiBootCompleted()) dsiPrewarmChime();
+-    }
+-    else if (!nanoDirectAudioUsable()) {
+-        // PS3 theme on a SoC where the direct-ALSA path is dead (e.g. SPRD/Unisoc, whose
+-        // loudspeaker only sounds through the vendor HAL/DSP). The boot chime must come through
+-        // AAudio, and in force-SF mode nano's render loop is CPU/SF-starved during the busy boot,
+-        // so the render-clock 800ms chime mark lands ~12s late. DECOUPLE the chime from the render
+-        // clock: play it from a dedicated thread the instant audioserver is up, so it lands ASAP
+-        // (~the audioserver floor) regardless of how slowly the intro renders. Suppress the
+-        // render-clock fire below (mPs3ColdSoundPlayed=true).
+-        mPs3ColdSoundPlayed = true;
+-        if (bootSoundOn() && !mSfxOpening.exchange(true)) {
+-            std::string path = dsiAudioPath("coldboot_stereo.wav");
+-            std::thread([this, path]() {
+-                float gain = dsiEarlyAudioGain(0.8f);
+-                // FASTEST: drive the vendor audio HAL directly (bypasses audioserver's ~11.7s
+-                // AudioPolicyManager, which blocks on ActivityManager) -> chime at the HAL floor
+-                // ~8s instead of ~20s. Falls back to the AAudio-late path if the HAL is unreachable
+-                // (that path waits for audioserver = the old ~20s behaviour).
+-                if (!nanoHalChimePlay(path, gain)) {
+-                    mSfxPlayer.init();
+-                    for (int i = 0; i < 400; i++) {        // wait for audioserver (comes up ~7.8s+)
+-                        char s[PROPERTY_VALUE_MAX] = {};
+-                        property_get("init.svc.audioserver", s, "");
+-                        if (strcmp(s, "running") == 0) break;
+-                        usleep(25 * 1000);
+-                    }
+-                    if (mSfxPlayer.open(path)) { mSfxPlayer.setVolume(gain); mSfxPlayer.play(); }
+-                }
+-                mSfxOpening.store(false);
+-            }).detach();
+-        }
+-    }
+-}
+-
+-// Open the boot chime stream ASAP on a detached thread (no play yet). Kicking this at boot
+-// start lets the cold audio-service/HAL bring-up overlap the first ~1.9s of the boot
+-// animation so the chime is not late behind a fresh AAudio open when its mark is reached.
+-void NanoMenu::dsiPrewarmChime() {
+-    if (mSfxOpening.exchange(true)) return;
+-    std::string path = dsiAudioPath("boot_chime.wav");
+-    std::thread([this, path]() {
+-        mSfxPlayer.init();
+-        // A prior boot's chime may have left the shared SFX stream STARTED; ensureStream reuses
+-        // a same-format stream without clearing that, so open() would feed the ring into an
+-        // already-running stream and the chime would sound NOW (at pre-warm / boot start) instead
+-        // of at its mark. Pause around the open so the stream is opened + ring-filled but SILENT
+-        // until ps3BootUpdate calls play() at the chime mark (fixes the too-early boot chime).
+-        mSfxPlayer.pause();
+-        bool ok = mSfxPlayer.open(path);
+-        if (ok) { mSfxPlayer.setVolume(dsiEarlyAudioGain(0.8f)); mSfxPlayer.pause(); }   // volume-model scaled
+-        mChimeReady.store(ok);
+-        mSfxOpening.store(false);
+-    }).detach();
+-}
+-
+-void NanoMenu::ps3BootSkip() {
+-    // DSi 1:1 boot: a touch/button only acts during the WAIT phase, where it triggers
+-    // proceed() (touch sound -> enter transition). Ignored during the black/white/logo
+-    // build-up, exactly like boot.js proceed()'s `phase !== 'wait'` guard.
+-    if (mNdsTheme || mMinimaTheme) { if (mDsiBootPhase == DSI_WAIT) mDsiWantProceed = true; return; }
+-    // PS3 boot: jump to the end of the sequence; the next update() snaps everything steady.
+-    mPs3BootElapsedMs = BOOT_SEQ_END_MS;
+-}
+-
+-// Resolve a boot-audio wav (dev override first, then the bundled install path).
++// Resolve a menu-audio wav (dev override first, then the bundled install path).
+ static std::string dsiAudioPath(const char* file) {
+     char p[256];
+     snprintf(p, sizeof(p), "/data/system/nano_xmb/audio/%s", file);
+@@ -209,7 +44,7 @@ static bool dsiBootCompleted() {
+ 
+ // Final early-audio gain = per-voice web master * the user's saved system music volume, mapped through
+ // the SAME curve audioserver applies to STREAM_MUSIC, so the direct-PCM loudness equals what the user
+-// hears from media at that setting (the old linear map made the boot audio disproportionately loud).
++// hears from media at that setting (the old linear map made the early audio disproportionately loud).
+ // Curve = AOSP default speaker MUSIC table (1,-58)(20,-40)(60,-17)(100,0) dB; DbToAmpl = 10^(dB/20).
+ // persist.gammaos.nano.volume is the route-resolved index (PhoneWindowManager writes it, persist props
+ // load in first-stage init). index 0 -> mute (skip); no saved volume (first boot) -> full master.
+@@ -231,15 +66,6 @@ static float dsiEarlyAudioGain(float master) {
+     return master * expf(db * 0.115129f);              // 10^(dB/20)
+ }
+ 
+-// Play a DSi boot one-shot (chime at 1.94s / touch-continue / menu-enter fanfare) on the
+-// dedicated SFX player so it never contends with the carousel music. Web master gain 0.8.
+-// Serialize the shared AAudio boot-SFX player (mSfxPlayer). A request that arrives while an open is
+-// in flight is stashed here and played immediately after, so the touch tick and the menu-entry theme
+-// (fired together on proceed) both sound instead of the second being dropped.
+-static std::mutex  gBootSfxMx;
+-static std::string gBootSfxPending;
+-static bool        gBootSfxPendingSet = false;
+-
+ // ---- DSi interactive SFX (nav_blip / app_launch / settings_nav / settings_back / settings_enter) ----
+ // The web app (audio.js) plays a distinct sound for each menu event; nano was silent in DS mode (the
+ // PS3 cursor sound ps3NavSound is gated to the PS3 theme). Five FILE-STATIC low-latency retriggerable
+@@ -249,52 +75,6 @@ static bool        gBootSfxPendingSet = false;
+ static NanoSfxPlayer  gNdsSfx[NDS_SFX_COUNT];
+ static std::atomic<bool> gNdsSfxOpening[NDS_SFX_COUNT] = {};   // per-clip open-in-flight guard
+ 
+-void NanoMenu::dsiBootSound(DsiSfx which) {
+-    const char* file;
+-    if (mMinimaTheme) {
+-        // Minima plays ONLY its own boot jingle at the chime; it does NOT play the DSi
+-        // touch_continue / menu_enter theme on dismiss (that DSi menu-entry theme is the
+-        // "NDS ambient music" the user heard briefly when leaving the warning screen).
+-        if (which == DsiSfx::Chime) file = "minima_boot.wav";
+-        else return;   // silent dismiss straight into the Minima home
+-    } else {
+-        file = which == DsiSfx::Chime ? "boot_chime.wav"
+-             : which == DsiSfx::Touch ? "touch_continue.wav"
+-             : "menu_enter.wav";
+-    }
+-    // Pre-boot-complete: the audio server is not up, so go straight to the ALSA PCM (queued,
+-    // sequential). Any device with a card 0 playback node; falls back to AAudio if the open fails.
+-    if (nanoDirectAudioUsable() && !dsiBootCompleted()) {
+-        nanoDirectPlayOneShot(dsiAudioPath(file), dsiEarlyAudioGain(0.8f));
+-        return;
+-    }
+-    // Open + play on a DETACHED thread. AAudioStreamBuilder_openStream() blocks until the
+-    // audio service is up, so opening on the render thread stalls rendering; on a cold boot
+-    // that stall exceeds the 8s render watchdog and SIGABRTs nano into a crash loop. The
+-    // player object is shared, so only one open runs at a time. Touch + Enter are triggered
+-    // in the SAME frame on proceed; the old code dropped the second (the menu-entry theme)
+-    // whenever an open was in flight, so the intermediate transition music went missing on
+-    // this path. Instead, stash a request that arrives mid-open and play it right after, so
+-    // the enter theme always sounds. The cold-boot direct path already queues both voices.
+-    {
+-        std::lock_guard<std::mutex> lk(gBootSfxMx);
+-        if (mSfxOpening.load()) { gBootSfxPending = dsiAudioPath(file); gBootSfxPendingSet = true; return; }
+-        mSfxOpening.store(true);   // claim the player under the lock (paired with the thread's reset)
+-    }
+-    std::string path = dsiAudioPath(file);
+-    std::thread([this, path]() {
+-        std::string p = path;
+-        for (;;) {
+-            mSfxPlayer.init();
+-            if (mSfxPlayer.open(p)) { mSfxPlayer.setVolume(dsiEarlyAudioGain(0.8f)); mSfxPlayer.play(); }   // volume-model scaled
+-            std::lock_guard<std::mutex> lk(gBootSfxMx);
+-            if (gBootSfxPendingSet) { p = gBootSfxPending; gBootSfxPendingSet = false; continue; }  // enter after touch
+-            mSfxOpening.store(false);   // reset under the lock so a concurrent request re-claims cleanly
+-            return;
+-        }
+-    }).detach();
+-}
+-
+ // Trigger one DSi interactive SFX (NDS_SFX_* id). Lazy-loads the clip once on a bg thread (AAudio /
+ // decode never on the render thread), then triggers are lock-free. Only in the DSi theme (the PS3
+ // theme uses ps3NavSound). Post-boot only in practice (nav happens after the audio server is up).
+@@ -311,28 +91,13 @@ bool NanoMenu::earlySfxOneShot(const char* wavName, float master) {
+ 
+ // User setting (persist.gammaos.nano.nav_sounds, default on): when off, silence the interactive
+ // navigation / UI sound effects (cursor, ok, back, drill, launch, error) across ALL themes. Read
+-// live so the toggle applies immediately. The boot jingle (nanoDirectChimePlay) is a separate path
+-// and stays audible. Gating the three theme SFX dispatchers covers every nav/UI call site.
++// live so the toggle applies immediately. Gating the three theme SFX dispatchers covers every nav/UI call site.
+ static bool navSoundsOn() {
+     char v[PROPERTY_VALUE_MAX] = {};
+     property_get("persist.gammaos.nano.nav_sounds", v, "1");
+     return !(v[0] == '0' || v[0] == 'f' || v[0] == 'F');
+ }
+ 
+-// User setting (persist.gammaos.nano.boot_sound, default on): when off, the cold-boot startup
+-// jingle / chime (and the DSi touch/enter fanfare) stay silent for a fully quiet boot, across all
+-// themes and every SoC audio path. Read live at each boot-audio fire site (Theme Settings > Boot
+-// Sound). Separate from nav_sounds (which gates interactive UI SFX) and from the DSi menu ambiance.
+-static bool bootSoundOn() {
+-    // A Quick Resume boot goes straight back into the game and must never play the boot
+-    // chime: sounding the early chime (which drives / races the audio HAL) is exactly what
+-    // could hang a QR boot. Normal boots (qr_prepared != 1) play the chime as usual.
+-    if (property_get_bool("persist.gammaos.nano.qr_prepared", false)) return false;
+-    char v[PROPERTY_VALUE_MAX] = {};
+-    property_get("persist.gammaos.nano.boot_sound", v, "1");
+-    return !(v[0] == '0' || v[0] == 'f' || v[0] == 'F');
+-}
+-
+ // Decode a DSi clip ahead of time (the render loop's idle tick calls this for the launch
+ // clip) so the first launch does not stall a frame on the decode + player open.
+ void NanoMenu::ndsSfxPreload(int which) {
+@@ -427,6 +192,70 @@ void NanoMenu::minimaSfx(int which) {
+ // Same low-latency file-static player model as gPs3Sfx: one player per slot, reloaded when the
+ // theme changes the path. No-op when the theme omits a given sound (path empty).
+ static NanoSfxPlayer     gEsdeSfx[7];
++
++// The ES-DE home's startup sound (mods/57-boot-sound.sh installs it): its first two seconds as the
++// system view appears after a cold boot. The audio service answers only some seconds after the home
++// can draw, so the boot screen stays up until the stream is open, then the view and the sound come
++// together (NanoBootScreen.cpp). Played after the boot screen went without it, it is dropped.
++static NanoSfxPlayer     gBootSfx;
++static std::atomic<int>  gBootSfxState{2};   // 0 getting ready, 1 ready to play, 2 none
++static constexpr int     kBootSoundWaitMs = 60000;
++
++void NanoMenu::bootSoundStart() {
++    // Its own setting (persist.gammaos.nano.boot_sound, default on), apart from the navigation sounds.
++    if (!mEsdeTheme || !property_get_bool("persist.gammaos.nano.boot_sound", true)) return;
++    std::string path = "/data/system/nano_xmb/audio/esde_boot.mp3";   // a development override first
++    if (access(path.c_str(), R_OK) != 0) path = "/system/etc/nano_xmb/audio/esde_boot.mp3";
++    if (access(path.c_str(), R_OK) != 0) return;
++    gBootSfxState.store(0);
++    std::thread([path]() {
++        // Decoded as soon as the media services can (they start well before Android's
++        // AudioService), then waits for AudioService ("audio"): it sets the stream volumes, which
++        // are muted until then. A minute without it means it is broken; a decode that still fails
++        // once AudioService is up never will.
++        const int64_t deadline = uptimeMillis() + kBootSoundWaitMs;
++        auto waiting = [&]() { return uptimeMillis() < deadline && gBootSfxState.load() == 0; };
++        auto audioUp = []() { return nanoplat::get().boot->soundSystemReady(); };
++        bool loaded = false;
++        while (!loaded && waiting()) {
++            const bool lastTry = audioUp();
++            loaded = gBootSfx.loadMedia(path, 0.8f, 2000);
++            if (!loaded && lastTry) break;
++            if (!loaded) usleep(250 * 1000);
++        }
++        if (!loaded || !waiting()) {
++            if (loaded) gBootSfx.release();
++            gBootSfxState.store(2);
++            return;
++        }
++        while (waiting() && !audioUp()) usleep(50 * 1000);
++        // The audio service is up, so the stream opens within moments or not at all: 3 s more at most.
++        const int64_t openBy = std::min(deadline, uptimeMillis() + 3000);
++        while (uptimeMillis() < openBy && gBootSfxState.load() == 0) {
++            if (gBootSfx.prepare()) {
++                int expect = 0;
++                if (!gBootSfxState.compare_exchange_strong(expect, 1)) gBootSfx.release();   // too late
++                return;
++            }
++            usleep(50 * 1000);
++        }
++        gBootSfx.release();
++        gBootSfxState.store(2);
++    }).detach();
++}
++
++int NanoMenu::bootSoundState() const { return gBootSfxState.load(); }
++
++void NanoMenu::bootSoundPlay() {
++    if (gBootSfxState.exchange(2) != 1) return;
++    gBootSfx.trigger();
++    // No stream of Nano's left open when a game starts (it wants the mixer to itself).
++    std::thread([]() { usleep(3000 * 1000); gBootSfx.release(); }).detach();
++}
++
++void NanoMenu::bootSoundDrop() {
++    if (gBootSfxState.exchange(2) == 1) gBootSfx.release();
++}
+ static std::string       gEsdeSfxPath[7];
+ static std::atomic<bool> gEsdeSfxOpening[7];
+ 
+@@ -435,8 +264,9 @@ void NanoMenu::esdeSfx(int which) {
+     if (which < 0 || which >= 7) return;
+     const std::string path = mEsdeSoundPath[which];   // cached at load; no live-doc race
+     if (path.empty()) return;
++    if (gEsdeSfxOpening[which].load()) return;    // one decode in flight per clip; it writes gEsdeSfxPath
+     if (gEsdeSfx[which].loaded() && gEsdeSfxPath[which] == path) { gEsdeSfx[which].trigger(); return; }
+-    if (gEsdeSfxOpening[which].exchange(true)) return;    // one decode in flight per clip
++    gEsdeSfxOpening[which].store(true);           // only the render thread comes here
+     std::thread([which, path]() {
+         if (gEsdeSfx[which].load(path, 0.8f)) { gEsdeSfxPath[which] = path; gEsdeSfx[which].trigger(); }
+         gEsdeSfxOpening[which].store(false);
+@@ -463,7 +293,7 @@ void NanoMenu::esdeCacheSounds() {
+ // Per-frame DSi SFX driver: detect nav / drill / back / launch by DIFFING this frame's menu state
+ // against the previous frame, so exactly one sound fires per event regardless of whether the change
+ // came from the D-pad or from touch (no per-call-site wiring, no double-fire). Called once per frame
+-// from renderNdsCarousel. Suppressed inside modals (they own their own feel) and during boot.
++// from renderNdsCarousel. Suppressed during a launch fade.
+ void NanoMenu::ndsSfxTick() {
+     if (!mNdsTheme) return;
+     static bool    sInit = false, sRoot = true, sModal = false;
+@@ -488,7 +318,7 @@ void NanoMenu::ndsSfxTick() {
+                         : 0;
+ 
+     if (!sInit) { sInit = true; sRoot = root; sDepth = depth; sSel = sel; sModal = modal; sModalSel = modalSel; return; }
+-    if (mPs3BootActive || mLaunchFadeStart != 0) {   // no chime during boot or a launch fade
++    if (mLaunchFadeStart != 0) {   // no chime during a launch fade
+         sRoot = root; sDepth = depth; sSel = sel; sModal = modal; sModalSel = modalSel; return;
+     }
+ 
+@@ -507,22 +337,19 @@ void NanoMenu::ndsSfxTick() {
+     sRoot = root; sDepth = depth; sSel = sel; sModal = modal; sModalSel = modalSel;
+ }
+ 
+-// Per-frame carousel background ambiance: loop menu_ambiance.wav while the DSi home is up
+-// (started only after the boot enter fanfare finishes so it is not clipped), stopped
+-// otherwise. Looped by seeking back to 0 when the track ends. Independent player instance.
++// Per-frame carousel background ambiance: loop menu_ambiance.wav while the DSi home is up,
++// stopped otherwise. Looped by seeking back to 0 when the track ends. Independent player instance.
+ void NanoMenu::ndsAmbianceTick(bool wantOnHome) {
+     const bool direct = nanoDirectAudioUsable() && !dsiBootCompleted();
+ 
+     // ---- Phase A: pre-boot-complete -> DIRECT PCM loop (audio server not up yet) ----
+     if (direct) {
+-        // Open the card and stream silence from the very first frame, seconds before the boot
+-        // chime is queued. A smart PA (the RG DS Plus loudspeaker, aw882xx) only powers up once
+-        // its PCM is running and takes the better part of a second to come up, so a chime that
+-        // opened the card itself lost its first second; the PS3 theme already holds this way.
++        // Open the card and stream silence from the very first frame, before the first sound is
++        // queued. A smart PA (the RG DS Plus loudspeaker, aw882xx) only powers up once its PCM is
++        // running and takes the better part of a second to come up, so a sound that opened the
++        // card itself lost its first second; the PS3 theme already holds this way.
+         if (!mDirectWarmHold) { nanoDirectHoldOpen(true); mDirectWarmHold = true; }
+         if (!wantOnHome) { if (mDirectAmbiancePlaying) { nanoDirectStopLoop(); mDirectAmbiancePlaying = false; } return; }
+-        if (mDsiEnterAudioStartMs > 0 &&
+-            (int64_t)android::uptimeMillis() - mDsiEnterAudioStartMs < 2580) return;   // hold for the enter fanfare
+         if (!mDirectAmbiancePlaying) {
+             nanoDirectStartLoop(dsiAudioPath("menu_ambiance.wav"), dsiEarlyAudioGain(0.56f));   // web 0.8*0.7
+             mDirectAmbiancePlaying = true;
+@@ -549,8 +376,6 @@ void NanoMenu::ndsAmbianceTick(bool wantOnHome) {
+         return;
+     }
+     if (!mAmbiancePlaying) {
+-        if (mDsiEnterAudioStartMs > 0 &&
+-            (int64_t)android::uptimeMillis() - mDsiEnterAudioStartMs < 2580) return;
+         mAmbianceOpening.store(true);
+         std::string path = dsiAudioPath("menu_ambiance.wav");
+         std::thread([this, path]() {
+@@ -569,8 +394,8 @@ void NanoMenu::ndsAmbianceTick(bool wantOnHome) {
+ 
+ // PS3 XMB early-boot audio hold. The DSi keeps card0 (the direct-ALSA PCM) held open through the
+ // pre-boot-complete window via its menu_ambiance loop, so its nav SFX mix into an already-open
+-// substream. The PS3 theme has no early BGM, so it never held card0: the worker parked after the
+-// boot chime / coldboot, and the first post-intro nav SFX re-opened card0 exactly as the RK3568
++// substream. The PS3 theme has no early BGM, so it never held card0: the worker parked after each
++// sound, and the next nav SFX re-opened card0 exactly as the RK3568
+ // audio HAL was grabbing it (EBUSY), permanently latching gEng.failed and dropping all PS3 early
+ // SFX onto the still-blocked AAudio path -> silence until boot_completed. Fix: hold card0 open with
+ // SILENCE through the pre-boot-complete window (nav one-shots mix in), then hand it to the HAL at
+@@ -617,538 +442,4 @@ void NanoMenu::nanoDirectHandoffTick() {
+     mDirectHandedOff = true;
+ }
+ 
+-// Test hook (nav-hook token "bootreplay"): re-run the whole cold-boot intro from
+-// t=0 so the sequence can be verified 1:1 against the web without a real reboot.
+-// The logo/footer plates are freed once the first boot completes, so force a
+-// reload; the warning backdrop blur is captured live each frame and needs no reset.
+-void NanoMenu::ps3BootReplay() {
+-    mPs3BootPlatesLoaded = false;
+-    mPs3BootLogoTex = 0;
+-    mPs3BootFooterTex = 0;
+-    ps3BootReset(false);
+-}
+-
+-// Advance the boot clock and recompute the cross-module reveal values + the
+-// wave-brightness hook. Returns true while the XMB UI must stay suppressed.
+-bool NanoMenu::ps3BootUpdate(float dtSeconds) {
+-    if (!mPs3BootActive) return false;
+-    if (dtSeconds < 0.0f) dtSeconds = 0.0f;
+-    if (dtSeconds > 0.1f) dtSeconds = 0.1f;
+-
+-    // ---- DSi 1:1 boot state machine (mNdsTheme). Own 60fps frame clock, wait-for-touch;
+-    // the PS3 millisecond timeline below is skipped entirely for the DSi theme. ----
+-    if (mNdsTheme || mMinimaTheme) {
+-        mDsiBootFrame += (double)dtSeconds * 60.0;   // frames @60fps == web boot.js this.frame
+-        double f = mDsiBootFrame;
+-        // Minima reuses this exact frame-clock + phase machine (so the hand-off to its menu is
+-        // identical), but its own black-field intro (renderMinimaBootOverlay) + jingle.
+-        const char* bootChimeWav = mMinimaTheme ? "minima_boot.wav" : "boot_chime.wav";
+-        ps3bg::setBootWaveBrightness(0.0f);          // the opaque field covers the wave
+-        mDisplayDirty = true;                        // keep the loop live through the WAIT hold (pulse + input)
+-        if (mDsiBootPhase == DSI_BOOT) {
+-            // Chime: the stream was pre-opened at boot start (dsiPrewarmChime). At the mark,
+-            // request play; then play() as soon as the stream is ready (usually immediately -
+-            // it plays exactly on the mark; if the audio service was still coming up it plays
+-            // the instant it is ready, rather than blocking the render thread on open).
+-            if (!mDsiChimePlayed && f / 60.0 >= DSI_CHIME_SEC) { mChimePlayReq = true; mDsiChimePlayed = true; }
+-            if (mChimePlayReq && !mChimeStarted && bootSoundOn()) {
+-                if (nanoDirectAudioUsable() && !dsiBootCompleted()) {
+-                    // The audio server does not come up until ~13-37s (its AudioPolicyManager ctor
+-                    // blocks on ActivityManager), so AAudio cannot sound at this 1.45s mark. Play the
+-                    // chime straight to the ALSA PCM - it lands on the mark, honours the saved volume
+-                    // (dsiEarlyAudioGain, silent when muted), and never blocks the render thread. Any
+-                    // device with a card 0 playback node; falls back to AAudio below if the open fails.
+-                    if (!mDirectChimeInFlight.exchange(true))   // guard a bootreplay re-fire mid-play
+-                        nanoDirectChimePlay(dsiAudioPath(bootChimeWav), 0, 0, dsiEarlyAudioGain(0.8f),
+-                                            &mDirectChimeInFlight);
+-                    mChimeStarted = true;
+-                } else if (!nanoDirectAudioUsable() && !dsiBootCompleted()) {
+-                    // SoC where the direct-ALSA path is dead (e.g. SPRD/Unisoc, whose loudspeaker only
+-                    // sounds through the vendor HAL/DSP). Same as the PS3 cold-boot sound: drive the
+-                    // vendor audio HAL directly from a dedicated thread (chime at the HAL floor ~8s,
+-                    // not the ~20s audioserver floor), falling back to the AAudio-late path inside the
+-                    // thread if the HAL is unreachable. Never blocks the render loop.
+-                    if (!mSfxOpening.exchange(true)) {
+-                        std::string path = dsiAudioPath(bootChimeWav);
+-                        float gain = dsiEarlyAudioGain(0.8f);
+-                        std::thread([this, path, gain]() {
+-                            if (!nanoHalChimePlay(path, gain)) {
+-                                mSfxPlayer.init();
+-                                for (int i = 0; i < 400; i++) {        // wait for audioserver (~7.8s+)
+-                                    char s[PROPERTY_VALUE_MAX] = {};
+-                                    property_get("init.svc.audioserver", s, "");
+-                                    if (strcmp(s, "running") == 0) break;
+-                                    usleep(25 * 1000);
+-                                }
+-                                if (mSfxPlayer.open(path)) { mSfxPlayer.setVolume(gain); mSfxPlayer.play(); }
+-                            }
+-                            mSfxOpening.store(false);
+-                        }).detach();
+-                    }
+-                    mChimeStarted = true;
+-                } else if (mChimeReady.load()) { mSfxPlayer.play(); mChimeStarted = true; }
+-                else if (!mSfxOpening.load()) { dsiBootSound(DsiSfx::Chime); mChimeStarted = true; }  // pre-warm failed: async fallback
+-            }
+-            if (f >= DSI_TOUCH_PROMPT) mDsiBootPhase = DSI_WAIT;   // prompt + input accepted
+-        } else if (mDsiBootPhase == DSI_WAIT) {
+-            if (mDsiWantProceed) {                                  // proceed() on touch/press
+-                mDsiWantProceed = false;
+-                // On a fresh-setup boot the setup wizard takes over right after the
+-                // warning is dismissed and cuts the touch + menu-entry theme off a moment
+-                // in, which sounded like a broken partial transition. Dismiss silently
+-                // there; a normal boot keeps both sounds.
+-                const bool dismissSounds = bootSoundOn() && !mPs3BootWizardAfter;
+-                if (dismissSounds) dsiBootSound(DsiSfx::Touch);
+-                mDsiBootPhase = DSI_ENTERING;
+-                mDsiEnterStart = f;
+-                if (dismissSounds) dsiBootSound(DsiSfx::Enter);
+-                mDsiEnterAudioStartMs = (int64_t)android::uptimeMillis();
+-            }
+-        } else if (mDsiBootPhase == DSI_ENTERING) {
+-            if (f - mDsiEnterStart > DSI_ENTER_END) {               // enter cover done -> menu
+-                mDsiBootPhase = DSI_DONE;
+-                mPs3BootLabelReveal = 1.0f; mPs3BootIconReveal = 1.0f;
+-                ps3bg::setBootWaveBrightness(1.0f);
+-                mPs3BootActive = false;   // next frame arms the carousel intro cascade
+-                if (mPs3BootLogoTex)   { glDeleteTextures(1, &mPs3BootLogoTex);   mPs3BootLogoTex = 0; }
+-                if (mPs3BootFooterTex) { glDeleteTextures(1, &mPs3BootFooterTex); mPs3BootFooterTex = 0; }
+-                return false;
+-            }
+-        }
+-        return true;   // renderNdsBootOverlay owns the frame until the hand-off above
+-    }
+-
+-    mPs3BootElapsedMs += (double)dtSeconds * 1000.0;
+-    double e = mPs3BootElapsedMs;
+-
+-    // PS3 XMB cold-boot sound: play coldboot_stereo.wav (10s) once as the fade-in begins
+-    // (BOOT_SCENE_A = 800ms, the black wash receding / wave brightening). Direct-PCM pre-boot
+-    // (the audio server is not up), AAudio fallback otherwise. Fire-once (reset in ps3BootReset).
+-    if (!mPs3ColdSoundPlayed && e >= BOOT_SCENE_A) {
+-        mPs3ColdSoundPlayed = true;
+-        if (!bootSoundOn()) {
+-            // Boot Sound off: mark played (suppresses re-fire) and stay silent.
+-        } else if (nanoDirectAudioUsable() && !dsiBootCompleted()) {
+-            nanoDirectPlayOneShot(dsiAudioPath("coldboot_stereo.wav"), dsiEarlyAudioGain(0.8f));
+-        } else if (!mSfxOpening.exchange(true)) {          // AAudio fallback (plays reliably once the audio server is up)
+-            std::string path = dsiAudioPath("coldboot_stereo.wav");
+-            std::thread([this, path]() {
+-                mSfxPlayer.init();
+-                // On SoCs where the direct-ALSA path is disabled (e.g. SPRD/Unisoc, whose
+-                // loudspeaker only sounds through the vendor audio HAL/DSP) this AAudio
+-                // fallback is the ONLY boot chime path. AAudioStreamBuilder_openStream fails
+-                // fast if the audio server is still mid-init, and coldboot_stereo.wav is raw
+-                // PCM (no format-change reopen), so opening before the server is up silently
+-                // DROPS the chime. Wait for audioserver to be running, then open+play once so
+-                // the chime reliably sounds at the earliest audible instant.
+-                for (int i = 0; i < 400; i++) {            // up to ~10s for audioserver to come up
+-                    char s[PROPERTY_VALUE_MAX] = {};
+-                    property_get("init.svc.audioserver", s, "");
+-                    if (strcmp(s, "running") == 0) break;
+-                    usleep(25 * 1000);
+-                }
+-                if (mSfxPlayer.open(path)) { mSfxPlayer.setVolume(dsiEarlyAudioGain(0.8f)); mSfxPlayer.play(); }   // volume-model scaled, matching the direct path (not a flat 0.8)
+-                mSfxOpening.store(false);
+-            }).detach();
+-        }
+-    }
+-
+-    // Fresh-setup boots end the intro right after the epilepsy warning fades out
+-    // and hand straight to the setup wizard - the XMB category/item icon reveal is
+-    // skipped so the wizard is never preceded by a flash of the live menu.
+-    double endMs = mPs3BootWizardAfter ? BOOT_WARN_BLUROUT_B : BOOT_SEQ_END_MS;
+-    if (e >= endMs) {
+-        // Hand-off complete: snap everything to the steady state.
+-        mPs3BootLabelReveal = 1.0f;
+-        mPs3BootIconReveal = 1.0f;
+-        ps3bg::setBootWaveBrightness(1.0f);
+-        mPs3BootActive = false;
+-        // The cold-boot logo/footer plates are only drawn by renderPs3BootOverlay
+-        // during this intro and never again this process lifetime. Free them now
+-        // (700x350 RGBA x2 ~= 1.9 MB of otherwise-mlocked GPU memory). We are on
+-        // the render thread (renderPs3Xmb -> ps3BootUpdate) so the GL context is
+-        // current. Leave mPs3BootPlatesLoaded true so they are never reloaded.
+-        if (mPs3BootLogoTex)   { glDeleteTextures(1, &mPs3BootLogoTex);   mPs3BootLogoTex = 0; }
+-        if (mPs3BootFooterTex) { glDeleteTextures(1, &mPs3BootFooterTex); mPs3BootFooterTex = 0; }
+-        return false;
+-    }
+-
+-    ps3bg::setBootWaveBrightness(smooth01(bootRamp(e, BOOT_WAVE_IN_A, BOOT_WAVE_IN_B)));
+-    mPs3BootLabelReveal = smooth01(bootRamp(e, BOOT_LABEL_A, BOOT_LABEL_B));
+-    mPs3BootIconReveal  = smooth01(bootRamp(e, BOOT_ICON_A, BOOT_ICON_B));
+-
+-    return e < BOOT_UI_IN_MS;   // suppress the XMB UI until the staged reveal
+-}
+-
+-// (loadPs3BootPlate is implemented in NanoMenuPS3Icons.cpp where decodeRGBA lives)
+-
+-// ---------------------------------------------------------------------------
+-// overlay render (drawn on top of the composited wave/gradient, primary pass)
+-// ---------------------------------------------------------------------------
+-// primary=true draws the full boot (fade + logo/wordmark + warning blur + warning text). primary=false
+-// is the SECONDARY (bottom) panel on a dual-screen device: it gets the SAME black fade-in and the same
+-// frosted-wave blur as the primary (user: the secondary must not show the unfiltered wave), but skips
+-// the logo and the warning text, which are the primary panel's focal content.
+-void NanoMenu::renderPs3BootOverlay(bool primary) {
+-    // Make sure the responsive layout globals are current (the menu, which
+-    // normally computes them, is suppressed during boot).
+-    { ps3::LayoutParams lp; lp.panelW = mWidth; lp.panelH = mHeight; lp.uiScale = mPs3UiScale;
+-      ps3::layoutCompute(lp); }
+-
+-    if (!mPs3BootPlatesLoaded) {
+-        mPs3BootLogoTex   = loadPs3BootPlate("logo_white.png");
+-        mPs3BootFooterTex = loadPs3BootPlate("footer_white.png");
+-        mPs3BootPlatesLoaded = true;
+-    }
+-
+-    double e = mPs3BootElapsedMs;
+-    const float fx = ps3::gFrameX, fy = ps3::gFrameY, fw = ps3::gFrameW, fh = ps3::gFrameH;
+-    // Visual-down drop shadow: rotate the device-down vector by sDrmRotMat so the
+-    // shadow falls toward the bottom of the panel on any orientation (matches the
+-    // menu's ps3ShadowOffset; on the 180-degree Brick this is {0,-s}).
+-    float ss = ps3::devS(1.5f);
+-    float so[2] = { sDrmRotMat[2] * ss, sDrmRotMat[3] * ss };
+-
+-    // ---- 1. scene reveal: black wash receding (gradient emerges from black) ----
+-    float sceneReveal = smooth01(bootRamp(e, BOOT_SCENE_A, BOOT_SCENE_B));
+-    float blackA = 1.0f - sceneReveal;
+-    if (blackA > 0.001f)
+-        drawQuad(0.0f, 0.0f, (float)mWidth, (float)mHeight, 0.0f, 0.0f, 0.0f, blackA);
+-
+-    // ---- 2. logo + footer white plates (2200..6800) - PRIMARY panel only ----
+-    if (primary && e >= BOOT_LOGO_IN_A && e < BOOT_LOGO_OUT_B) {
+-        float mainA;
+-        if (e < BOOT_LOGO_IN_B)        { float u = bootRamp(e, BOOT_LOGO_IN_A, BOOT_LOGO_IN_B); mainA = u * u; }
+-        else if (e < BOOT_LOGO_HOLD_B) mainA = 1.0f;
+-        else                           mainA = 1.0f - smooth01(bootRamp(e, BOOT_LOGO_HOLD_B, BOOT_LOGO_OUT_B));
+-
+-        // logo: native 700x350, centred at (0.734fw, 0.532fh) - the same position the PS3 logo
+-        // occupied - but 50% BIGGER than before (user request: dW 0.365*fw -> 0.5475*fw). The G ink
+-        // (plate x235..464) stays on screen at this width; only the plate's transparent margin
+-        // nominally overshoots the right edge.
+-        float dW = 0.5475f * fw, dH = dW * 0.5f;
+-        float lcx = fx + 0.734f * fw, lcy = fy + 0.532f * fh;
+-        float lx = lcx - dW * 0.5f, ly = lcy - dH * 0.5f;
+-        // sensible gap between the bigger G and the "GammaOS" wordmark (user request): the logo plate
+-        // lifts and the wordmark plate drops half the gap each, so the group stays centred at lcy.
+-        float wordGap = 0.030f * fh;
+-        float lyLogo = ly - wordGap * 0.5f, lyFoot = ly + wordGap * 0.5f;
+-
+-        // L->R wipe during the in-phase only (settled full after). A scissor on a
+-        // full-height band clips the revealed left fraction (rotation-aware).
+-        bool wipe = (e < BOOT_LOGO_IN_B);
+-        bool scissorOn = false;
+-        if (wipe) {
+-            float revealU = bootRamp(e, BOOT_LOGO_IN_A, BOOT_LOGO_IN_B);
+-            float front = revealU * (1.0f + EDGE_W);
+-            if (front > 1.0f) front = 1.0f;
+-            // Composed rotation+flip mapping (see scissorLogicalRect). The old
+-            // rotation-only switch put the band on the wrong side of a flipped
+-            // panel, scissoring away the ENTIRE logo for the whole wipe so it
+-            // hard-popped at full alpha instead of fading in.
+-            scissorLogicalRect(lx, 0.0f, fmaxf(1.0f, dW * front),
+-                               (float)mHeight);
+-            scissorOn = true;
+-        }
+-        if (mPs3BootLogoTex) {
+-            drawIconTex(mPs3BootLogoTex, lx + so[0], lyLogo + so[1], dW, dH, 0.0f, 0.0f, 0.0f, 0.45f * mainA);
+-            drawIconTex(mPs3BootLogoTex, lx, lyLogo, dW, dH, 1.0f, 1.0f, 1.0f, mainA);
+-        }
+-        // The footer plate (the "GammaOS" wordmark) is a SAME-SIZE 700x350 overlay - its text is
+-        // positioned within its own canvas to sit under the mark - drawn a wordGap lower than the
+-        // logo plate (sensible margin, user request) and riding the same wipe.
+-        if (mPs3BootFooterTex) {
+-            drawIconTex(mPs3BootFooterTex, lx + so[0], lyFoot + so[1], dW, dH, 0.0f, 0.0f, 0.0f, 0.45f * mainA);
+-            drawIconTex(mPs3BootFooterTex, lx, lyFoot, dW, dH, 1.0f, 1.0f, 1.0f, mainA);
+-        }
+-        if (scissorOn) glDisable(GL_SCISSOR_TEST);
+-    }
+-
+-    // ---- 3. epilepsy warning backdrop blur + text ----
+-    if (e >= BOOT_WARN_BLUR_A && e < BOOT_WARN_BLUROUT_B) {
+-        // Backdrop behind the warning text. When the WAVE is the wallpaper, blur its
+-        // work-texture (captureGlassFromWave reads ps3bg::workTex; the full-framebuffer
+-        // captureGlass path renders BLACK here because the freshly drawn scene is not
+-        // yet resolved to the FBO when glCopyTexSubImage2D runs during the DRM-direct
+-        // boot, while workTex is its own resolved FBO). For ANY OTHER wallpaper the
+-        // selected effect is already drawn behind us but has no resolved offscreen
+-        // texture to blur mid-boot, so dim it with a scrim instead - that shows the
+-        // user's chosen wallpaper (not the wave) and keeps the white text readable.
+-        float warnBlur = smooth01(bootRamp(e, BOOT_WARN_BLUR_A, BOOT_WARN_BLUR_B))
+-                       * (1.0f - smooth01(bootRamp(e, BOOT_WARN_BLUROUT_A, BOOT_WARN_BLUROUT_B)));
+-        if (warnBlur > 0.001f) {
+-            if (mCurrentEffect == 22 && captureGlassFromWave())
+-                drawFrostedGlass(0.0f, 0.0f, (float)mWidth, (float)mHeight, 0.0f,
+-                                 0.90f, 0.90f, 0.92f, 1.0f, warnBlur, /*waveSpace=*/true);
+-            else
+-                drawQuad(0.0f, 0.0f, (float)mWidth, (float)mHeight, 0.0f, 0.0f, 0.0f, 0.55f * warnBlur);
+-        }
+-    }
+-
+-    if (primary && e >= BOOT_WARN_IN && e < BOOT_WARN_OUT) {
+-        float sy = fh / 1080.0f;
+-        float titleS = ps3::fontScale(30.0f);
+-        float bodyS  = ps3::fontScale(24.0f);
+-        float pitch  = 34.0f * sy;
+-        float wrapW  = fw * (1280.0f / 1920.0f);
+-
+-        // Localised title/body (static English literals are translation keys).
+-        const char* warnTitle = trDyn(kWarnTitle);
+-        const char* warnBody  = trDyn(kWarnBody);
+-
+-        // word-wrap the body to wrapW
+-        std::vector<std::string> lines;
+-        std::string cur, word;
+-        auto commit = [&](bool last) {
+-            if (word.empty()) { if (last && !cur.empty()) lines.push_back(cur); return; }
+-            std::string trial = cur.empty() ? word : cur + " " + word;
+-            if (!cur.empty() && measureText(trial.c_str(), bodyS) > wrapW) { lines.push_back(cur); cur = word; }
+-            else cur = trial;
+-            word.clear();
+-            if (last && !cur.empty()) lines.push_back(cur);
+-        };
+-        for (const char* p = warnBody; ; ++p) {
+-            if (*p == ' ' || *p == '\0') { commit(*p == '\0'); if (*p == '\0') break; }
+-            else word.push_back(*p);
+-        }
+-
+-        float titleW = measureText(warnTitle, titleS);
+-        float maxW = titleW;
+-        for (auto& l : lines) { float w = measureText(l.c_str(), bodyS); if (w > maxW) maxW = w; }
+-        float blockX = fx + (fw - maxW) * 0.5f;
+-        int totalLines = 1 + 1 + (int)lines.size();   // title + gap + body
+-        float totalH = totalLines * pitch;
+-        float baseY = fy + (fh - totalH) * 0.5f;
+-
+-        // Fade the warning TEXT in and out (matching the backdrop). The stock PS3/
+-        // web boot hard-cuts the text, but that reads as an abrupt flash - especially
+-        // on the DRM-direct path where the backdrop is a plain scrim. The alpha is a
+-        // pipeline-agnostic ramp on the drawText colour, so it fades identically under
+-        // both the DRM and SurfaceFlinger back-ends.
+-        float warnA = smooth01(bootRamp(e, BOOT_WARN_IN, BOOT_WARN_IN + 400.0))
+-                    * (1.0f - smooth01(bootRamp(e, BOOT_WARN_OUT - 400.0, BOOT_WARN_OUT)));
+-        auto line = [&](const char* t, float scale, float yTop) {
+-            drawText(t, blockX + so[0], yTop + so[1], scale, 0.0f, 0.0f, 0.0f, 0.55f * warnA);
+-            drawText(t, blockX, yTop, scale, 1.0f, 1.0f, 1.0f, warnA);
+-        };
+-        float y = baseY;
+-        line(warnTitle, titleS, y); y += pitch * 2.0f;   // title + blank line
+-        for (auto& l : lines) { line(l.c_str(), bodyS, y); y += pitch; }
+-    }
+-}
+-
+-// ---------------------------------------------------------------------------
+-// DSi-styled cold-boot overlay (persist.gammaos.nano.ndstheme). Replaces the PS3
+-// wave/logo intro: the DSi boots on a WHITE screen - black wash receding to the
+-// firmware #f6 white, the GammaOS logo wiping in dark-on-white, then the same
+-// IMPORTANT NOTICE liability text rendered DSi-flat (no drop shadow, the DSVec
+-// face). Reuses the shared boot clock (mPs3BootElapsedMs) + timeline so the
+-// hand-off to the carousel intro cascade is identical to the PS3 path. primary =
+-// the top panel (logo + notice); the bottom panel gets the white field only.
+-// Minima cold-boot intro: a pure-black field throughout (never the DSi white or the PS3 wave), a
+-// GammaOS wordmark in the theme accent that rises in, the photosensitivity IMPORTANT NOTICE, a
+-// pulsing press-to-continue prompt during the WAIT hold, then a black cover that fades up as it hands
+-// over. Driven by the SAME frame clock + phase machine as the DSi boot (ps3BootUpdate's shared
+-// branch), so the hand-off into the Minima menu is identical and no XMB is ever shown.
+-void NanoMenu::renderMinimaBootOverlay(bool primary) {
+-    // Minima reuses the DSi cold-boot animation verbatim, only with INVERTED colours (dark field,
+-    // light content - see the inv / ink* handling in renderNdsBootOverlay, gated on mMinimaTheme).
+-    // Boot audio stays Minima's own: dsiBootSound() plays only minima_boot.wav at the chime and is
+-    // silent on Touch/Enter, so none of the DSi transition audio is used.
+-    renderNdsBootOverlay(primary);
+-}
+-
+-void NanoMenu::renderNdsBootOverlay(bool primary) {
+-    setUiBlend();
+-    ensureNdsAssets();
+-    if (!mPs3BootPlatesLoaded) {
+-        mPs3BootLogoTex   = loadPs3BootPlate("logo_white.png");
+-        mPs3BootFooterTex = loadPs3BootPlate("footer_white.png");
+-        mPs3BootPlatesLoaded = true;
+-    }
+-    if (!mDsiTriTex) mDsiTriTex = ndsLoadTex("hs_triangle");   // caution triangle (colour-preserving)
+-    const bool prevFont = mNdsFontPref; mNdsFontPref = true;      // DSVec faces
+-    const int  prevOutline = mTextOutlineMode; mTextOutlineMode = 2;   // flat DSi text
+-
+-    const double f = mDsiBootFrame;                              // 60fps frame clock (== web boot.js this.frame)
+-    float rw = (float)mWidth, rh = (float)mHeight;
+-    float scale = rh / 192.0f; if (256.0f * scale > rw + 0.5f) scale = rw / 256.0f;
+-    float offY = (rh - 192.0f * scale) * 0.5f;
+-    float cxp = rw * 0.5f;
+-    auto Y = [&](float dy){ return offY + dy * scale; };
+-    auto S = [&](float v){ return v * scale; };
+-
+-    // Minima reuses this exact DSi boot animation with INVERTED colours (dark field, light
+-    // content) - the DSi path (inv=false) keeps the original values unchanged.
+-    const bool  inv    = mMinimaTheme;
+-    const float bgHold = inv ? 0.0f   : 1.0f;    // 22..92 hold field  (white -> black)
+-    const float bgHS   = inv ? 0.035f : 0.984f;  // health-notice field (near-white -> near-black)
+-    const float ink    = inv ? 0.92f  : 0.16f;   // logo / title line-art tint
+-    const float ink2   = inv ? 0.80f  : 0.255f;  // notice body text
+-    const float ink3   = inv ? 0.72f  : 0.353f;  // pulsing prompt
+-    const float coverC = inv ? 0.0f   : 1.0f;    // enter cross-fade cover (fades to menu colour)
+-
+-    // (a) Background schedule (both panels), HARD cuts like the web: black (0..22),
+-    // hold (22..92), then the health-notice field. Opaque - hides the wave.
+-    if      (f < DSI_BLACK_END)  drawQuad(0.0f, 0.0f, rw, rh, 0.0f,   0.0f,   0.0f,   1.0f);
+-    else if (f < DSI_WHITE_END)  drawQuad(0.0f, 0.0f, rw, rh, bgHold, bgHold, bgHold, 1.0f);
+-    else                         drawQuad(0.0f, 0.0f, rw, rh, bgHS,   bgHS,   bgHS,   1.0f);
+-
+-    // Static content fades in over 23 frames from whiteEnd (web `clamp((f-92)/23)`).
+-    float hsA = (float)((f - DSI_WHITE_END) / DSI_HS_FADE);
+-    if (hsA < 0.0f) hsA = 0.0f; if (hsA > 1.0f) hsA = 1.0f;
+-
+-    // (b) TOP panel: the GammaOS logo BUILD-UP, an ORIGINAL GammaOS animation in the NDS boot
+-    // choreography STYLE (user: "be creative with the GammaOS logo and name, same layout and
+-    // style"): multiple rounded squares slide in from spread positions and fade out (the DSi
+-    // "sliding screens" motif), the GammaOS mark scales/locks in first with an ease-out-back
+-    // settle, and the "GammaOS" name fades in below it a beat later. Holds through WAIT; the
+-    // enter cover hides it on the way out. Dark line-art tint on the white field.
+-    if (primary && f >= DSI_LOGO_START) {
+-        double lf = f - DSI_LOGO_START;
+-        const float baseW = S(128.0f);
+-        const float logoCY = Y(86.0f);                          // settle pose (web LOGO_SCY ~86.7)
+-        auto drawLogoAt = [&](GLuint tex, float sc, float cyOff, float al){
+-            if (!tex || al <= 0.004f) return;
+-            float w2 = baseW * sc, h2 = w2 * (350.0f / 700.0f);
+-            drawIconTex(tex, cxp - w2 * 0.5f, logoCY + cyOff - h2 * 0.5f, w2, h2, ink, ink, ink, al);
+-        };
+-        // A miniature GammaOS logo (the same mPs3BootLogoTex plate as the final mark),
+-        // centred at (sx,sy) with target WIDTH sz. Replaces the old plain "screen" squares:
+-        // the converging elements are now small GammaOS logos that fly in and fade out as the
+-        // full mark locks in. Logo aspect is 2.0 (700x350 -> 0.5 height), matching drawLogoAt.
+-        auto drawMiniLogo = [&](float sx, float sy, float sz, float al, float cr, float cg, float cb){
+-            if (!mPs3BootLogoTex || al <= 0.004f) return;
+-            float w2 = sz, h2 = w2 * (350.0f / 700.0f);
+-            drawIconTex(mPs3BootLogoTex, sx - w2 * 0.5f, sy - h2 * 0.5f, w2, h2, cr, cg, cb, al);
+-        };
+-        // (1) miniature GammaOS logos converging on the mark and fading out. They fly in from
+-        // RANDOM angles/distances at STAGGERED random start times (not all at once), each a random
+-        // size and a random vivid colour (user request). Seeded per boot (mDsiBootSeed) so the
+-        // scatter differs every boot but is stable across frames. The window is 2x the original.
+-        auto rnd = [&](int i, float salt){ float s = sinf(((float)i + mDsiBootSeed) * 12.9898f + salt) * 43758.5453f; return s - floorf(s); };
+-        auto hue = [&](float h, float& r, float& g, float& b){   // hue 0..1 -> vivid rgb
+-            h *= 6.0f; float x = 1.0f - fabsf(fmodf(h, 2.0f) - 1.0f);
+-            if      (h < 1.0f) { r = 1.0f; g = x;    b = 0.0f; }
+-            else if (h < 2.0f) { r = x;    g = 1.0f; b = 0.0f; }
+-            else if (h < 3.0f) { r = 0.0f; g = 1.0f; b = x;    }
+-            else if (h < 4.0f) { r = 0.0f; g = x;    b = 1.0f; }
+-            else if (h < 5.0f) { r = x;    g = 0.0f; b = 1.0f; }
+-            else               { r = 1.0f; g = 0.0f; b = x;    }
+-        };
+-        const int NMINI = 16;
+-        const double MDUR = 54.0;                                // 2x the original 27f convergence window
+-        if (lf < MDUR) {
+-            for (int i = 0; i < NMINI; i++) {
+-                float startT = rnd(i, 1.7f) * (float)(MDUR * 0.6);           // staggered starts over ~60% of the window
+-                float span   = (float)(MDUR * 0.42) * (0.7f + 0.6f * rnd(i, 9.3f));   // each mini's own fly-in span
+-                float lt = (float)lf - startT;
+-                if (lt < 0.0f || lt > span) continue;
+-                float p = lt / span; if (p > 1.0f) p = 1.0f;
+-                float e = p * p * (3.0f - 2.0f * p);                          // smoothstep converge
+-                float ang  = rnd(i, 2.4f) * 6.2832f;                          // random angle
+-                float dist = 60.0f + rnd(i, 5.1f) * 95.0f;                    // random distance 60..155 DS
+-                float sx = cxp    + (1.0f - e) * S(cosf(ang) * dist);
+-                float sy = logoCY + (1.0f - e) * S(sinf(ang) * dist);
+-                float w  = 46.0f + rnd(i, 7.7f) * 72.0f;                      // random width 46..118 DS
+-                float sz = S(w) * (1.0f - 0.25f * e);                         // shrink only slightly so they stay big
+-                float a  = (1.0f - p) * 0.85f;                               // fade out as they arrive
+-                float cr, cg, cb; hue(rnd(i, 3.9f), cr, cg, cb);             // random vivid colour
+-                drawMiniLogo(sx, sy, sz, a, cr, cg, cb);
+-            }
+-        }
+-        // (2) the GammaOS mark: ease-out-back scale + fade, locking in first (lf 3..26)
+-        float gp = (float)(lf < 3.0 ? 0.0 : (lf > 26.0 ? 1.0 : (lf - 3.0) / 23.0));
+-        float sBk = 1.9f, ub = gp - 1.0f;
+-        float eob = ub * ub * ((sBk + 1.0f) * ub + sBk) + 1.0f;  // ease-out-back overshoot
+-        float gScale = (0.55f + 0.45f * eob) * 1.25f;            // central mark 25% bigger (user request)
+-        float gAlpha = (float)(lf < 3.0 ? 0.0 : (lf > 15.0 ? 1.0 : (lf - 3.0) / 12.0));
+-        if (mPs3BootLogoTex) drawLogoAt(mPs3BootLogoTex, gScale, 0.0f, gAlpha);
+-        // (3) the "GammaOS" name: fades in below the mark a beat later (lf 22..46). Extra margin
+-        // below the (now 25% bigger) mark so the wordmark is not crowded (user request).
+-        float wp = (float)(lf < 22.0 ? 0.0 : (lf > 46.0 ? 1.0 : (lf - 22.0) / 24.0));
+-        float we = wp * wp * (3.0f - 2.0f * wp);
+-        if (mPs3BootFooterTex) drawLogoAt(mPs3BootFooterTex, 1.0f, S(22.0f) + (1.0f - we) * S(4.0f), we);
+-    }
+-
+-    // Single-screen only: the pulsing touch/continue prompt normally lives on the bottom
+-    // (health-notice) panel, which is never shown when nano renders to a single physical screen.
+-    // Draw it at the bottom of the TOP (logo) screen instead, so single-screen devices still see how
+-    // to proceed. On a dual-screen device the bottom panel below owns the prompt (so this is gated
+-    // out to avoid a duplicate). Applies to both DSi and Minima (Minima routes through here).
+-    if (primary && !hasSecondaryDisplay() && mDsiBootPhase >= DSI_WAIT && f >= DSI_TOUCH_PROMPT) {
+-        double pp = fmod(f - DSI_TOUCH_PROMPT, DSI_PULSE_PERIOD);
+-        float pulse = (float)(pp < 30.0 ? pp / 30.0 : (60.0 - pp) / 30.0);
+-        if (pulse > 0.004f) {
+-            const char* pr = trDyn("Press A to continue");
+-            float fs = S(9.0f) / (float)FONT_CHAR_H, tw = measureText(pr, fs);
+-            drawText(pr, cxp - tw * 0.5f, Y(182.0f), fs, ink3, ink3, ink3, pulse);
+-        }
+-    }
+-
+-    // (c) BOTTOM panel: the DSi health-notice layout (the web puts the H&S on the bottom
+-    // touch screen) - caution triangle + title (block-centred), the GammaOS liability body
+-    // word-wrapped, and the pulsing touch-to-continue prompt. Web H&S baselines: title y28,
+-    // body from y54, prompt y176.8.
+-    if (!primary && f >= DSI_LOGO_START) {
+-        const char* title = trDyn(kWarnTitle);
+-        const char* body  = trDyn(kWarnBody);
+-        float titleFs = S(10.0f) / (float)FONT_CHAR_H;    // DSi cap-10 title
+-        float bodyFs  = S(8.0f)  / (float)FONT_CHAR_H;    // DSi cap-8 body
+-        // triangle + title on one block-centred row near the top of the panel.
+-        float triH = S(16.0f), triW = triH * (122.0f / 118.0f);
+-        float titleW = measureText(title, titleFs), gap = S(3.0f);
+-        float blockLeft = cxp - (triW + gap + titleW) * 0.5f;
+-        float rowTop = Y(20.0f);
+-        if (mDsiTriTex) drawIconTex(mDsiTriTex, blockLeft, rowTop, triW, triH, 1.0f, 1.0f, 1.0f, hsA);
+-        drawText(title, blockLeft + triW + gap, rowTop + (triH - titleFs * FONT_CHAR_H) * 0.5f,
+-                 titleFs, ink, ink, ink, hsA);
+-
+-        // wrapped body, centred lines, filling the mid panel between the title and the prompt.
+-        float wrapW = S(216.0f);
+-        std::vector<std::string> lines; std::string cur, word;
+-        auto commit = [&](bool last){
+-            if (word.empty()) { if (last && !cur.empty()) lines.push_back(cur); return; }
+-            std::string t = cur.empty() ? word : cur + " " + word;
+-            if (!cur.empty() && measureText(t.c_str(), bodyFs) > wrapW) { lines.push_back(cur); cur = word; }
+-            else cur = t;
+-            word.clear();
+-            if (last && !cur.empty()) lines.push_back(cur);
+-        };
+-        for (const char* p = body; ; ++p) {
+-            if (*p == ' ' || *p == '\0') { commit(*p == '\0'); if (*p == '\0') break; }
+-            else word.push_back(*p);
+-        }
+-        // Fit the body block between DS y50 and y156 (above the y168 prompt): pick a pitch that
+-        // packs the wrapped lines into that band, capped at the web ~19px row step.
+-        int nl = (int)lines.size(); if (nl < 1) nl = 1;
+-        float bandTop = 50.0f, bandBot = 156.0f;
+-        float pitchDS = (bandBot - bandTop) / (float)nl; if (pitchDS > 18.0f) pitchDS = 18.0f;
+-        float y = Y(bandTop + (bandBot - bandTop - pitchDS * (nl - 1)) * 0.0f);   // top-anchored in the band
+-        for (auto& l : lines) { float tw = measureText(l.c_str(), bodyFs);
+-            drawText(l.c_str(), cxp - tw * 0.5f, y, bodyFs, ink2, ink2, ink2, hsA); y += S(pitchDS); }
+-
+-        // pulsing prompt - only from frame 180 (WAIT+). 60-frame linear triangle, grey rgb(90,90,90).
+-        if (mDsiBootPhase >= DSI_WAIT && f >= DSI_TOUCH_PROMPT) {
+-            double p = fmod(f - DSI_TOUCH_PROMPT, DSI_PULSE_PERIOD);
+-            float pulse = (float)(p < 30.0 ? p / 30.0 : (60.0 - p) / 30.0) * hsA;
+-            if (pulse > 0.004f) {
+-                const char* pr = trDyn("Touch the screen to continue.");
+-                float fs = S(8.0f) / (float)FONT_CHAR_H, tw = measureText(pr, fs);
+-                drawText(pr, cxp - tw * 0.5f, Y(168.0f), fs, ink3, ink3, ink3, pulse);
+-            }
+-        }
+-    }
+-
+-    // (d) Enter white cross-fade cover (both panels), over the boot content: rises 0->1 over
+-    // 30 frames, holds to the DSI_ENTER_END hand-off. Drawn on the DONE frame too so there is
+-    // no 1-frame flash of the bare notice before the carousel cascade takes over.
+-    if (mDsiBootPhase == DSI_ENTERING || mDsiBootPhase == DSI_DONE) {
+-        float t = (float)((mDsiBootFrame - mDsiEnterStart) / 30.0);
+-        float a = t < 1.0f ? t : 1.0f;
+-        drawQuad(0.0f, 0.0f, rw, rh, coverC, coverC, coverC, a);
+-    }
+-    mNdsFontPref = prevFont; mTextOutlineMode = prevOutline;
+-}
+-
+ } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Clock.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Clock.cpp
 index c6999092cc9..49aa163b522 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Clock.cpp
@@ -54877,1199 +55887,4 @@ index 00000000000..7233ae2b7e1
 +}
 +
 +}  // namespace padlights
-+}  // namespace android
-diff --git a/frameworks/base/cmds/gammaos-nano/NanoPadMerge.h b/frameworks/base/cmds/gammaos-nano/NanoPadMerge.h
-new file mode 100644
-index 00000000000..54797899065
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/NanoPadMerge.h
-@@ -0,0 +1,636 @@
-+// Merge Controllers and player numbers: which player every controller is.
-+// player_slots_plan.md §5 (owner56-1, req 6/7/8/13, Q6/Q7/Q8), extending the
-+// linux-next OA-76/OA-77 planner. Header only and plain C++, so Nano (the
-+// External Controllers screen), thimsy-padd on Linux and gammapad on Android
-+// share one rule, held to the same cases (test/fixtures/players/cases.json,
-+// T-M1..T-M19 and T-M22 in §20.1).
-+//
-+// The rule (§5):
-+//   - 16 players. The built-in controls are always player 1 (req 13): they
-+//     join slot 1 on arrival in both Merge modes, whatever else is there,
-+//     are never waiting and never remembered, and assign() naming them
-+//     changes nothing. The Merge toggle moves only external controllers.
-+//   - Merge Controllers on (the default): one automatic external controller
-+//     joins slot 1 with the built-in controls (the merged pad); every other
-+//     external is its own player, 2 and up. Merge off: the built-in
-+//     controls are player 1 alone (plus any controller set to Player 1 by
-+//     hand) and externals are numbered from 2.
-+//   - An arriving external takes, in order: its remembered number from
-+//     earlier in this boot (below); slot 1 if isFree(1); else the lowest
-+//     free number in 2..16; else it waits (player 0, Q8). Adding a
-+//     controller never moves anyone else. A departure frees only its own
-+//     number: nobody is renumbered, and the earliest waiting controller
-+//     takes the lowest free number at once.
-+//   - Remembered numbers (Q6/Q7), per controller key, until the handheld
-+//     restarts (newBoot() forgets them; a gammapad restart re-seeds them
-+//     from the slots file's `seen` lines via remember()): a hand-set number
-+//     is taken back even if another controller has it now (they share it)
-+//     and stays manual; an automatic number is taken back only if free
-+//     (isFree), else the arrival falls through to the lowest free number.
-+//     Either way the entry is consumed. At most kMaxRemembered (64) keys
-+//     are kept, oldest forgotten first (T-M19). A waiting controller's
-+//     departure remembers nothing, and neither does the built-in member's.
-+//     An empty key is never remembered (the caller could not tell two such
-+//     controllers apart on return).
-+//   - Reassignment by hand (assign, externals only): Player 1..16 in both
-+//     Merge modes, overlap allowed (anyone already there stays; no swap),
-+//     marked manual. Player 0 is "Automatic": the manual mark drops and the
-+//     controller takes the lowest free number now, counting its own number
-+//     as free only if nobody else shares it (so it may keep its number, or
-+//     wait if every number is taken by someone else). Assigning the number
-+//     a controller already has emits no Change but still marks it manual.
-+//     Numbers outside 0..16, unknown ids and the built-in member change
-+//     nothing. A waiting controller can be given any number by hand.
-+//   - Merge toggled (OA-77, §5.6): On -> Off, the merged pad (the automatic
-+//     external in slot 1) takes the lowest free number from 2, or waits if
-+//     2..16 are all taken; hand-set Player 1 controllers stay. Off -> On,
-+//     the pad that was merged when Merge went off, if still connected and
-+//     still automatic, else the earliest connected automatic external,
-+//     joins slot 1 and frees its number (a waiting controller may then
-+//     take the freed number). Nobody else moves either way.
-+//   - Defensive (§5.10, T-M5): if no built-in member is present, isFree(1)
-+//     counts slot 1 as free while it has no member at all, in both Merge
-+//     modes, so the first external takes slot 1 alone; the Merge toggle
-+//     then moves nobody into or out of slot 1. When the built-in member
-+//     does arrive under Merge Off, an automatic external in slot 1 is
-+//     displaced to the lowest free number from 2 (or waits), as on
-+//     Merge On -> Off; a hand-set Player 1 external stays, and under
-+//     Merge On the automatic external simply becomes the merged pad. This is a fault state (a
-+//     profile that does not name its built-in pad), not a configuration.
-+//   - Boot (§5.8): arriveBoot() plans the built-in member first, then
-+//     externals sorted by (bus: USB before Bluetooth, phys, uniq), so the
-+//     plan is the same on every boot whatever readdir order was.
-+//   - A gammapad restart within one boot (§5.8) restores present
-+//     controllers exactly with restore() (player and manual mark as
-+//     published, built-in forced to slot 1) and departed ones' numbers
-+//     with remember(); a slots file from an earlier boot is ignored by
-+//     the caller, which is newBoot() here. A full reload of gammapad, in
-+//     which every controller leaves and comes straight back, restores them
-+//     the same way from the plan as it was (comeBack()).
-+//   - Change replaces OA-77's Mirror/Unmirror/Merge/Unmerge with Join and
-+//     Part of a player (a slot is a per-player device any number of
-+//     members can feed) and Wait for a controller with no number. A move
-+//     is Part of the old player then Join of the new one (or Wait); a
-+//     departure is Part (player 0 for a waiting controller).
-+//
-+// The Merge Controllers setting is kMergeKey, on unless set to 0 (OA-77 F3).
-+// Until that key is stored (non-empty), readers fall back to the older
-+// persist.gammaos.gamepad.merge (design section 14), so a stored Off from an
-+// older build carries over; gammapad copies old to new at start (phase 6,
-+// not in this header). A non-empty new key wins even when unrecognised
-+// (then the default applies), because it has been stored.
-+#pragma once
-+
-+#include <algorithm>
-+#include <cstddef>
-+#include <cstdint>
-+#include <map>
-+#include <optional>
-+#include <string>
-+#include <string_view>
-+#include <utility>
-+#include <vector>
-+
-+namespace android {
-+namespace padmerge {
-+
-+// Merge Controllers ("1" on, "0" off; unset: on). Name proposed (OA-77 F3),
-+// after the External Controllers sub-section it lives in.
-+inline constexpr const char* kMergeKey = "persist.gammaos.gamepad.merge_external";
-+inline constexpr const char* kMergeOldKey = "persist.gammaos.gamepad.merge";
-+inline constexpr bool kMergeDefault = true;
-+// Players 1..16 (owner56-1 req 6; was 8). A 17th controller waits (Q8).
-+inline constexpr int kMaxPlayers = 16;
-+// Remembered controller keys kept per boot, oldest forgotten first (T-M19).
-+inline constexpr std::size_t kMaxRemembered = 64;
-+// Member::bus values, in boot-arrival order (§5.8: USB before Bluetooth).
-+inline constexpr int kBusUsb = 0;
-+inline constexpr int kBusBluetooth = 1;
-+inline constexpr int kBusOther = 2;
-+
-+// A stored switch: 1/0, true/false, on/off, yes/no, y/n; anything else
-+// (unset) is def.
-+inline bool boolValue(std::string_view v, bool def) {
-+    if (v == "0" || v == "n" || v == "no" || v == "false" || v == "off") return false;
-+    if (v == "1" || v == "y" || v == "yes" || v == "true" || v == "on") return true;
-+    return def;
-+}
-+
-+// The stored Merge value, the one reader of the two keys: the new key, else
-+// (while it is unset) the older one; "" when neither is stored. get: a store
-+// read (the key's value, "" when unset).
-+template <class Get>
-+std::string mergeStored(Get&& get) {
-+    std::string v(get(std::string(kMergeKey)));
-+    if (v.empty()) v = std::string(get(std::string(kMergeOldKey)));
-+    return v;
-+}
-+
-+// Whether the pads merge now.
-+template <class Get>
-+bool mergeOn(Get&& get) {
-+    return boolValue(mergeStored(get), kMergeDefault);
-+}
-+
-+// What a settings row for Merge Controllers shows and toggles from: "1" or "0"
-+// by the same rule as mergeOn (so a stored Off of the old key reads Off before
-+// gammapad has copied it, and "true"/"false" of an older writer read as 1/0),
-+// def ("1" unless the row says otherwise) when neither key is stored.
-+template <class Get>
-+std::string mergeSetting(Get&& get, const std::string& def) {
-+    const std::string v = mergeStored(get);
-+    if (v.empty()) return def;
-+    return boolValue(v, boolValue(def, kMergeDefault)) ? "1" : "0";
-+}
-+
-+
-+// One connected controller (all of its nodes are one member; the caller
-+// groups companions, §5.9). arrive() ignores player/manual and computes
-+// them; restore() trusts them (clamped to 0..kMaxPlayers, built-in to 1).
-+struct Member {
-+    int id = -1;              // caller's handle; never reused while the service runs
-+    std::string key;          // controller key (uniq, else vid:pid:name:usb-path)
-+    bool builtIn = false;     // the device profile's built-in pad / key-only companion
-+    int64_t arrivedMs = 0;    // monotonic arrival time (boot pads: see bus/phys/uniq)
-+    int player = 0;           // 1..16; 0 = waiting
-+    bool manual = false;      // number set by hand in External Controllers
-+    int bus = kBusOther;      // kBusUsb / kBusBluetooth / kBusOther (boot order)
-+    std::string phys;         // boot order (§5.8)
-+    std::string uniq;         // boot order (§5.8)
-+};
-+
-+// A departed external's number, kept until restart (§5.4).
-+struct Remembered {
-+    int player = 0;     // its number when it left (1..16)
-+    bool manual = false;  // hand-set: taken back even if taken (Q6);
-+                          // automatic: only if free (Q7)
-+};
-+
-+// Boot arrival order (§5.8): built-in first, then externals by
-+// (bus, phys, uniq), arrival time and id breaking any remaining tie, so
-+// shuffled readdir order plans identically (T-M15).
-+inline std::vector<Member> bootOrder(std::vector<Member> members) {
-+    std::stable_sort(members.begin(), members.end(), [](const Member& a, const Member& b) {
-+        if (a.builtIn != b.builtIn) return a.builtIn;
-+        if (a.bus != b.bus) return a.bus < b.bus;
-+        if (a.phys != b.phys) return a.phys < b.phys;
-+        if (a.uniq != b.uniq) return a.uniq < b.uniq;
-+        if (a.arrivedMs != b.arrivedMs) return a.arrivedMs < b.arrivedMs;
-+        return a.id < b.id;
-+    });
-+    return members;
-+}
-+
-+// The players of the controllers, as they come, go, are reassigned and the
-+// Merge switch changes. Pure: no I/O, no clock.
-+class PlayerPlan {
-+ public:
-+    static constexpr int kBuiltIn = 1;  // the built-in controls' number, always
-+
-+    // What the caller does, in the order given: Join feeds the member into
-+    // that player's slot, Part takes it out, Wait leaves it with no number
-+    // (grabbed, silent, listed as Waiting).
-+    struct Change {
-+        enum class Kind { Join, Part, Wait };
-+        Kind kind = Kind::Wait;
-+        int id = -1;
-+        int player = 0;  // Join/Part: the player; Wait: 0
-+        bool operator==(const Change& o) const {
-+            return kind == o.kind && id == o.id && player == o.player;
-+        }
-+    };
-+
-+    PlayerPlan() = default;
-+    explicit PlayerPlan(bool merge) : merge_(merge) {}
-+
-+    bool merge() const { return merge_; }
-+    bool has(int id) const { return find(id) != members_.end(); }
-+    // Connected members, earliest arrival first.
-+    const std::vector<Member>& members() const { return members_; }
-+    std::optional<Member> member(int id) const {
-+        auto it = find(id);
-+        if (it == members_.end()) return std::nullopt;
-+        return *it;
-+    }
-+    // The connected ids, earliest first.
-+    std::vector<int> order() const {
-+        std::vector<int> out;
-+        for (const Member& m : members_) out.push_back(m.id);
-+        return out;
-+    }
-+    // Every connected member's player (id to number, 0 = waiting), the
-+    // built-in member included.
-+    std::map<int, int> players() const {
-+        std::map<int, int> out;
-+        for (const Member& m : members_) out[m.id] = m.player;
-+        return out;
-+    }
-+    // A member's player: 1..16, 0 waiting or unknown (has() tells apart).
-+    // Always 1 for the built-in member while it exists (req 13).
-+    int playerOf(int id) const {
-+        auto it = find(id);
-+        return it == members_.end() ? 0 : it->player;
-+    }
-+    bool manualOf(int id) const {
-+        auto it = find(id);
-+        return it != members_.end() && it->manual;
-+    }
-+    bool isWaiting(int id) const {
-+        auto it = find(id);
-+        return it != members_.end() && !it->builtIn && it->player == 0;
-+    }
-+    // The waiting ids, earliest arrival first (the promotion order).
-+    std::vector<int> waiting() const {
-+        std::vector<int> out;
-+        for (const Member& m : members_)
-+            if (!m.builtIn && m.player == 0) out.push_back(m.id);
-+        return out;
-+    }
-+    // The members of a player, earliest first; several = shared (overlap).
-+    std::vector<int> membersOf(int player) const {
-+        std::vector<int> out;
-+        for (const Member& m : members_)
-+            if (m.player == player) out.push_back(m.id);
-+        return out;
-+    }
-+    bool hasBuiltIn() const {
-+        for (const Member& m : members_)
-+            if (m.builtIn) return true;
-+        return false;
-+    }
-+    std::optional<int> builtInId() const {
-+        for (const Member& m : members_)
-+            if (m.builtIn) return m.id;
-+        return std::nullopt;
-+    }
-+    // The merged pad: the automatic external in slot 1, if any.
-+    std::optional<int> merged() const {
-+        for (const Member& m : members_)
-+            if (!m.builtIn && !m.manual && m.player == kBuiltIn) return m.id;
-+        return std::nullopt;
-+    }
-+    // May an arriving external take this number? (§5.2, §5.10) Slot 1: with
-+    // a built-in member, Merge on and no external member there (the
-+    // built-in controls do not make it taken); with none, no member at
-+    // all, in both modes. 2..16: no member.
-+    bool isFree(int player) const { return isFreeExcluding(player, /*excludeId=*/-1, false); }
-+    // The lowest number an arriving external would take, or 0 if it waits.
-+    int lowestFree() const {
-+        for (int n = 1; n <= kMaxPlayers; ++n)
-+            if (isFree(n)) return n;
-+        return 0;
-+    }
-+    // Departed externals' remembered numbers, by controller key (§5.4);
-+    // gammapad publishes these as the slots file's `seen` lines (§7.8).
-+    const std::map<std::string, Remembered>& remembered() const { return remembered_; }
-+
-+    // A controller connected (§5.2). The built-in member joins slot 1 at
-+    // once; an external takes its remembered number (Q6/Q7), else the
-+    // lowest free number, else waits. An id already known changes nothing.
-+    std::vector<Change> arrive(Member m) {
-+        std::vector<Change> out;
-+        if (has(m.id)) return out;
-+        if (m.builtIn) {
-+            m.player = kBuiltIn;
-+            m.manual = false;
-+            members_.push_back(std::move(m));
-+            out.push_back({Change::Kind::Join, members_.back().id, kBuiltIn});
-+            if (!merge_) {
-+                // Defensive return under Merge Off (M1): an automatic external
-+                // that took slot 1 while no built-in member was present may
-+                // not keep sharing it; only a hand-set Player 1 external may.
-+                // Displace it exactly as Merge On -> Off does, and remember
-+                // it as the merged pad so Merge On can bring it back.
-+                auto it = std::find_if(members_.begin(), members_.end(), [](const Member& x) {
-+                    return !x.builtIn && !x.manual && x.player == kBuiltIn;
-+                });
-+                if (it != members_.end()) {
-+                    lastMerged_ = it->id;
-+                    int target = 0;
-+                    for (int n = kBuiltIn + 1; n <= kMaxPlayers; ++n) {
-+                        if (isFree(n)) { target = n; break; }
-+                    }
-+                    move(it, target, out);
-+                }
-+            }
-+            promoteWaiting(out);
-+            return out;
-+        }
-+        // A waiting controller has first claim on any free number (in
-+        // normal running there is none while one waits; restore() can
-+        // leave that state behind).
-+        promoteWaiting(out);
-+        m.player = 0;
-+        m.manual = false;
-+        int target = 0;
-+        if (std::optional<Remembered> rem = takeRemembered(m.key)) {
-+            if (rem->manual) {
-+                target = rem->player;  // taken back even if taken (Q6)
-+                m.manual = true;
-+            } else if (isFree(rem->player)) {
-+                target = rem->player;  // its old number, if free (Q7)
-+            }
-+        }
-+        if (target == 0) target = lowestFree();
-+        m.player = target;
-+        const int id = m.id;
-+        members_.push_back(std::move(m));
-+        out.push_back(target > 0 ? Change{Change::Kind::Join, id, target}
-+                                 : Change{Change::Kind::Wait, id, 0});
-+        return out;
-+    }
-+
-+    // The controllers present at boot, planned in boot order (§5.8).
-+    std::vector<Change> arriveBoot(std::vector<Member> members) {
-+        std::vector<Change> out;
-+        for (Member& m : bootOrder(std::move(members))) {
-+            std::vector<Change> cs = arrive(std::move(m));
-+            out.insert(out.end(), cs.begin(), cs.end());
-+        }
-+        return out;
-+    }
-+
-+    // A controller present across a gammapad restart, restored exactly as
-+    // published (§5.8): its player (0 = waiting) and manual mark stand,
-+    // the built-in member is forced to slot 1 whatever the file said.
-+    // Consumes no remembered entry and promotes nobody.
-+    std::vector<Change> restore(Member m) {
-+        std::vector<Change> out;
-+        if (has(m.id)) return out;
-+        if (m.builtIn) {
-+            m.player = kBuiltIn;
-+            m.manual = false;
-+        } else if (m.player < 0 || m.player > kMaxPlayers) {
-+            m.player = 0;
-+        }
-+        const int id = m.id;
-+        const int player = m.player;
-+        members_.push_back(std::move(m));
-+        out.push_back(player > 0 ? Change{Change::Kind::Join, id, player}
-+                                 : Change{Change::Kind::Wait, id, 0});
-+        return out;
-+    }
-+
-+    // Controllers that all left and came straight back, planned together
-+    // (gammapad's full reload, §5.8). BEFORE is the plan as it was: each
-+    // external whose key it had gets its number and manual mark back
-+    // exactly, shared numbers and waiting included, whatever id it has now
-+    // and whatever order they come in; the entry leave() just remembered
-+    // for it is dropped. The rest arrive as at boot. One that does not come
-+    // back keeps its remembered number. As after restore(), the caller
-+    // calls promoteWaiting() once.
-+    std::vector<Change> comeBack(const PlayerPlan& before, std::vector<Member> members) {
-+        std::vector<Change> out;
-+        // In the old arrival order: the earliest waiting controller stays
-+        // the earliest, and Merge On finds the same one.
-+        for (const Member& was : before.members_) {
-+            if (was.builtIn || was.key.empty()) continue;
-+            auto it = std::find_if(members.begin(), members.end(), [&was](const Member& m) {
-+                return !m.builtIn && m.key == was.key;
-+            });
-+            if (it == members.end()) continue;
-+            Member m = std::move(*it);
-+            members.erase(it);
-+            m.player = was.player;
-+            m.manual = was.manual;
-+            takeRemembered(m.key);
-+            if (before.lastMerged_ && *before.lastMerged_ == was.id) lastMerged_ = m.id;
-+            const std::vector<Change> cs = restore(std::move(m));
-+            out.insert(out.end(), cs.begin(), cs.end());
-+        }
-+        const std::vector<Change> cs = arriveBoot(std::move(members));
-+        out.insert(out.end(), cs.begin(), cs.end());
-+        return out;
-+    }
-+
-+    // A controller went away (§5.3): its number is free at once, nobody
-+    // else moves, the earliest waiting controller takes the lowest free
-+    // number, and an external's number is remembered for its return
-+    // (§5.4). The built-in member and a waiting controller remember
-+    // nothing. An unknown id changes nothing.
-+    std::vector<Change> leave(int id) {
-+        std::vector<Change> out;
-+        auto it = find(id);
-+        if (it == members_.end()) return out;
-+        const Member gone = *it;
-+        members_.erase(it);
-+        if (lastMerged_ && *lastMerged_ == id) lastMerged_.reset();
-+        if (!gone.builtIn && gone.player > 0) remember(gone.key, gone.player, gone.manual);
-+        out.push_back({Change::Kind::Part, id, gone.player});
-+        promoteWaiting(out);
-+        return out;
-+    }
-+
-+    // The player gives external `id` the number `player` (§5.5): 1..16 in
-+    // both Merge modes, overlap allowed, marked manual; 0 = Automatic
-+    // (manual mark dropped, lowest free number now). The built-in member,
-+    // an unknown id and a number outside 0..16 change nothing.
-+    std::vector<Change> assign(int id, int player) {
-+        std::vector<Change> out;
-+        auto it = find(id);
-+        if (it == members_.end() || it->builtIn || player < 0 || player > kMaxPlayers)
-+            return out;
-+        if (player > 0) {
-+            it->manual = true;
-+            if (it->player == player) return out;
-+            move(it, player, out);
-+        } else {
-+            it->manual = false;
-+            int target = 0;
-+            for (int n = 1; n <= kMaxPlayers; ++n) {
-+                if (isFreeExcluding(n, id, true)) {
-+                    target = n;
-+                    break;
-+                }
-+            }
-+            if (target == it->player) return out;
-+            move(it, target, out);
-+        }
-+        promoteWaiting(out);
-+        return out;
-+    }
-+
-+    // Merge Controllers turned on or off (§5.6). Externals only; with no
-+    // built-in member present nobody moves into or out of slot 1 (§5.10).
-+    std::vector<Change> setMerge(bool on) {
-+        std::vector<Change> out;
-+        if (on == merge_) return out;
-+        merge_ = on;
-+        if (!hasBuiltIn()) return out;
-+        if (!on) {
-+            auto it = std::find_if(members_.begin(), members_.end(), [](const Member& m) {
-+                return !m.builtIn && !m.manual && m.player == kBuiltIn;
-+            });
-+            if (it == members_.end()) return out;
-+            lastMerged_ = it->id;
-+            int target = 0;
-+            for (int n = kBuiltIn + 1; n <= kMaxPlayers; ++n) {
-+                if (isFree(n)) {
-+                    target = n;
-+                    break;
-+                }
-+            }
-+            move(it, target, out);  // waits if 2..16 are all taken
-+            return out;
-+        }
-+        if (merged()) return out;  // an automatic external is already in slot 1
-+        auto it = members_.end();
-+        if (lastMerged_) {
-+            auto cand = find(*lastMerged_);
-+            if (cand != members_.end() && !cand->builtIn && !cand->manual &&
-+                cand->player != kBuiltIn)
-+                it = cand;
-+        }
-+        if (it == members_.end()) {
-+            it = std::find_if(members_.begin(), members_.end(), [](const Member& m) {
-+                return !m.builtIn && !m.manual && m.player != kBuiltIn;
-+            });
-+        }
-+        lastMerged_.reset();
-+        if (it == members_.end()) return out;
-+        move(it, kBuiltIn, out);
-+        promoteWaiting(out);  // its old number is free
-+        return out;
-+    }
-+
-+    // Waiting controllers take free numbers, earliest arrival first
-+    // (§5.7). Every operation that frees a number does this itself; the
-+    // caller calls it once after a bulk restore(), when a waiting
-+    // controller may face a number its fellow restorees did not take.
-+    std::vector<Change> promoteWaiting() {
-+        std::vector<Change> out;
-+        promoteWaiting(out);
-+        return out;
-+    }
-+
-+    // Seed a remembered number (§5.4): leave() does this for a departing
-+    // external; gammapad does it from the slots file's `seen` lines after
-+    // a restart. Empty keys and numbers outside 1..16 are ignored. Past
-+    // kMaxRemembered keys the oldest is forgotten first.
-+    void remember(const std::string& key, int player, bool manual) {
-+        if (key.empty() || player < 1 || player > kMaxPlayers) return;
-+        auto it = remembered_.find(key);
-+        if (it != remembered_.end()) {
-+            rememberedOrder_.erase(
-+                std::remove(rememberedOrder_.begin(), rememberedOrder_.end(), key),
-+                rememberedOrder_.end());
-+        }
-+        remembered_[key] = Remembered{player, manual};
-+        rememberedOrder_.push_back(key);
-+        while (remembered_.size() > kMaxRemembered) {
-+            remembered_.erase(rememberedOrder_.front());
-+            rememberedOrder_.erase(rememberedOrder_.begin());
-+        }
-+    }
-+
-+    // The handheld restarted (§5.8): every remembered number is forgotten,
-+    // hand-set ones included, so every controller starts fresh. Members
-+    // and the Merge setting are the caller's to rebuild; this forgets
-+    // only what a boot carries.
-+    void newBoot() {
-+        remembered_.clear();
-+        rememberedOrder_.clear();
-+        lastMerged_.reset();
-+    }
-+
-+ private:
-+    using Members = std::vector<Member>;
-+    Members::iterator find(int id) {
-+        return std::find_if(members_.begin(), members_.end(),
-+                            [id](const Member& m) { return m.id == id; });
-+    }
-+    Members::const_iterator find(int id) const {
-+        return std::find_if(members_.begin(), members_.end(),
-+                            [id](const Member& m) { return m.id == id; });
-+    }
-+
-+    // isFree, optionally ignoring one member (Automatic counts its own
-+    // number as free only if nobody else shares it).
-+    bool isFreeExcluding(int player, int excludeId, bool exclude) const {
-+        if (player < 1 || player > kMaxPlayers) return false;
-+        if (player > kBuiltIn) {
-+            for (const Member& m : members_)
-+                if (m.player == player && !(exclude && m.id == excludeId)) return false;
-+            return true;
-+        }
-+        bool builtIn = false;
-+        bool external = false;
-+        bool any = false;
-+        for (const Member& m : members_) {
-+            if (exclude && m.id == excludeId) continue;
-+            if (m.builtIn) builtIn = true;
-+            if (m.player == kBuiltIn) {
-+                any = true;
-+                if (!m.builtIn) external = true;
-+            }
-+        }
-+        if (!builtIn) return !any;             // defensive (§5.10)
-+        return merge_ && !external;            // the merged place (§5.2)
-+    }
-+
-+    // Consume a key's remembered entry, if any (§5.4: used once).
-+    std::optional<Remembered> takeRemembered(const std::string& key) {
-+        if (key.empty()) return std::nullopt;
-+        auto it = remembered_.find(key);
-+        if (it == remembered_.end()) return std::nullopt;
-+        Remembered rem = it->second;
-+        remembered_.erase(it);
-+        rememberedOrder_.erase(
-+            std::remove(rememberedOrder_.begin(), rememberedOrder_.end(), key),
-+            rememberedOrder_.end());
-+        return rem;
-+    }
-+
-+    void move(Members::iterator it, int target, std::vector<Change>& out) {
-+        const int old = it->player;
-+        if (old == target) return;
-+        if (old > 0) out.push_back({Change::Kind::Part, it->id, old});
-+        it->player = target;
-+        out.push_back(target > 0 ? Change{Change::Kind::Join, it->id, target}
-+                                 : Change{Change::Kind::Wait, it->id, 0});
-+    }
-+
-+    // Waiting controllers take free numbers, earliest arrival first,
-+    // until none waits or no number is free (§5.7).
-+    void promoteWaiting(std::vector<Change>& out) {
-+        for (;;) {
-+            auto it = std::find_if(members_.begin(), members_.end(), [](const Member& m) {
-+                return !m.builtIn && m.player == 0;
-+            });
-+            if (it == members_.end()) return;
-+            const int target = lowestFree();
-+            if (target == 0) return;
-+            it->manual = false;
-+            move(it, target, out);
-+        }
-+    }
-+
-+    bool merge_ = kMergeDefault;
-+    Members members_;  // connected, earliest arrival first
-+    std::optional<int> lastMerged_;  // merged when Merge last went off, while connected
-+    std::map<std::string, Remembered> remembered_;
-+    std::vector<std::string> rememberedOrder_;  // oldest first, for the cap
-+};
-+
-+using Change = PlayerPlan::Change;
-+
-+// The exact reassignment preview, from the connected members in arrival
-+// order (PlayerPlan::members()): the numbers after assign(id, player),
-+// waiting-pad promotion included, or nothing if the assignment changes no
-+// number. There is deliberately no map-only form: a bare id-to-player map
-+// cannot see arrival order (which waiting pad is earliest), manual marks,
-+// or whether slot 1 holds the built-in member or is defensively empty, so
-+// such a preview would be wrong in exactly those cases (M2).
-+inline std::optional<std::map<int, int>> reassigned(const std::vector<Member>& members, int id,
-+                                                     int player, bool merge) {
-+    PlayerPlan plan(merge);
-+    for (const Member& m : members) plan.restore(m);
-+    const std::map<int, int> before = plan.players();
-+    plan.assign(id, player);
-+    std::map<int, int> after = plan.players();
-+    if (after == before) return std::nullopt;
-+    return after;
-+}
-+
-+}  // namespace padmerge
-+}  // namespace android
-diff --git a/frameworks/base/cmds/gammaos-nano/NanoPadRemap.h b/frameworks/base/cmds/gammaos-nano/NanoPadRemap.h
-new file mode 100644
-index 00000000000..59f26f5e6cb
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/NanoPadRemap.h
-@@ -0,0 +1,275 @@
-+/* SPDX-License-Identifier: Apache-2.0 OR MIT
-+ * Copyright (C) 2026 The Thimsy OS Project
-+ *
-+ * The pad remap settings as strings: Button Remap and Axis Remap (remap_btn, remap_axis), Button
-+ * Combo Map (combo_map), Axis to Button (axis_btn), Button to Trigger Axis (btn_axis) and the
-+ * Passthrough Blacklist (blacklist_pass). gammapad reads them on Android; thimsy-padd on Linux
-+ * (docs/linux/controls.md P-49, 11.8). One parser and one writer, so Nano's editors, padd and gammapad
-+ * read a value the same way (OA-72, OA-73). NanoPadTransform.h applies them.
-+ *
-+ * Dual-licensed (Apache-2.0 OR MIT) so the MIT thimsy-padd may compile it (decision I5). Header only,
-+ * plain C++17, no kernel or Android headers, no global state.
-+ *
-+ * The codes are evdev numbers in gammapad's virtual pad's space, the one Nano's pickers list
-+ * (NanoMenuPS3Menu.cpp's kGpButtons and kGpAxes): its face buttons are the XInput family's (304 the
-+ * bottom, 305 the right, 307 the left, 308 the top: "X (West)" is 0x133), its other buttons
-+ * gamepad.rst's (310 L1 to 318 R3, 312 and 313 L2 and R2 as keys), its axes ABS_X and ABS_Y (left
-+ * stick), ABS_RX and ABS_RY (right stick), ABS_Z and ABS_RZ (the triggers), ABS_GAS and ABS_BRAKE
-+ * (the triggers as some pads name them) and ABS_HAT0X and ABS_HAT0Y (the d-pad). padd turns its own
-+ * gamepad.rst codes into this space before it applies a rule (NanoPadTransform.h's ruleFromStandard).
-+ *
-+ * The formats are the ones Nano's editors write and gammapad's README names:
-+ *   remap_btn, remap_axis   "SRC:DST,SRC:DST"            decimal or 0x hex; a rule per source
-+ *   combo_map               "B1+B2=EMIT,..."             both held: EMIT instead of the two
-+ *   axis_btn                "AXIS:BTN:ON:OFF[:h|b],..."  the button down at ON percent of the axis's
-+ *                                                        travel, up below OFF; h hides the axis from
-+ *                                                        games, b keeps it ("2:312:80:60:h")
-+ *   btn_axis                "BTN:AXIS[:VALUE[:KEEP]],..." the button held sets the axis to VALUE
-+ *                                                        (32767 by default, full travel); KEEP 1 also
-+ *                                                        keeps the button ("312:10,313:9")
-+ *   blacklist_pass          "CODE,CODE,..."              buttons games never get
-+ * A malformed entry is skipped; the rest of the value still applies.
-+ */
-+#pragma once
-+
-+#include <cstdint>
-+#include <cstdlib>
-+#include <map>
-+#include <set>
-+#include <string>
-+#include <vector>
-+
-+namespace android {
-+namespace padremap {
-+
-+// Button Combo Map: the second button of a combo counts only when it goes down within this long of
-+// the first (either order). gammapad's own window for its button chords (BrowserMode.cpp's
-+// COMBO_WINDOW_MS, 200 ms, the same as NanoHotkeyCombo.h's kWindowMs). Guess: InputTransformer.cpp's
-+// combo window is not in the patch; this is the value gammapad uses elsewhere.
-+inline constexpr int kComboWindowMs = 200;
-+
-+// The value's comma-separated entries, empty ones left out.
-+inline std::vector<std::string> splitList(const std::string& s, char sep = ',') {
-+    std::vector<std::string> out;
-+    size_t i = 0;
-+    while (i <= s.size()) {
-+        size_t e = s.find(sep, i);
-+        if (e == std::string::npos) e = s.size();
-+        if (e > i) out.push_back(s.substr(i, e - i));
-+        i = e + 1;
-+    }
-+    return out;
-+}
-+
-+// A whole number (decimal, or 0x hex; leading spaces allowed), as strtol with base 0 reads it; false
-+// when tok has no digits or has anything after them but spaces.
-+inline bool parseCode(const std::string& tok, long* out) {
-+    const char* p = tok.c_str();
-+    char* end = nullptr;
-+    const long v = std::strtol(p, &end, 0);
-+    if (end == p) return false;
-+    while (*end == ' ' || *end == '\t') ++end;
-+    if (*end != 0) return false;
-+    *out = v;
-+    return true;
-+}
-+
-+// ---- remap_btn and remap_axis ----
-+
-+// The number a remap entry's side starts with: C's strtol with base 0, so leading spaces and a sign
-+// are allowed, 0x is hex and a leading 0 octal, and reading stops at the first other character (0
-+// when there is no number at all).
-+inline long leadingNumber(const char* text) {
-+    return std::strtol(text, nullptr, 0);
-+}
-+
-+// "src:dst,src:dst" into a map of source to target, written from the format above (this header's
-+// own code, not taken from Nano's editor). The rules: an entry without ':' is skipped; each side is
-+// its leadingNumber; a source below 0 is skipped, and a source of 0 counts only when the entry
-+// starts with the digit 0 (ABS_X is axis 0, while "abc" also reads 0); the target is kept as read,
-+// negative ones too; a later entry for a source replaces an earlier one. These are the results Nano's
-+// editor gave too (NanoMenuPS3Menu.cpp's gpParseRemap, which MENU-A replaced with this function), and
-+// cases.json's "remap" cases hold them (I5: DECISIONS.md CU-PADD-XFORM-11).
-+inline std::map<int, int> parseRemap(const std::string& s) {
-+    std::map<int, int> rules;
-+    for (const std::string& entry : splitList(s)) {
-+        const size_t sep = entry.find(':');
-+        if (sep == std::string::npos) continue;
-+        const long source = leadingNumber(entry.c_str());
-+        const bool zeroWritten = entry.front() == '0';
-+        if (source < 0 || (source == 0 && !zeroWritten)) continue;
-+        rules[static_cast<int>(source)] = static_cast<int>(leadingNumber(entry.c_str() + sep + 1));
-+    }
-+    return rules;
-+}
-+
-+// The map back to "src:dst,..." in decimal, sources in ascending order. A rule that changes nothing
-+// is not written: a negative target (Nano's "Default") or a target equal to its source.
-+inline std::string serializeRemap(const std::map<int, int>& rules) {
-+    std::vector<std::string> parts;
-+    for (const auto& [source, target] : rules) {
-+        if (target >= 0 && target != source) parts.push_back(std::to_string(source) + ":" + std::to_string(target));
-+    }
-+    std::string out;
-+    for (size_t i = 0; i < parts.size(); ++i) out += (i ? "," : "") + parts[i];
-+    return out;
-+}
-+
-+// ---- combo_map ----
-+
-+struct Combo {
-+    int first = 0;
-+    int second = 0;
-+    int emit = 0;
-+    bool operator==(const Combo& o) const { return first == o.first && second == o.second && emit == o.emit; }
-+};
-+
-+// "b1+b2=emit,...": each part a code above 0, the two buttons different. Malformed entries are skipped.
-+inline std::vector<Combo> parseCombos(const std::string& s) {
-+    std::vector<Combo> out;
-+    for (const std::string& e : splitList(s)) {
-+        const size_t plus = e.find('+');
-+        const size_t eq = e.find('=');
-+        if (plus == std::string::npos || eq == std::string::npos || eq < plus) continue;
-+        long a = 0, b = 0, c = 0;
-+        if (!parseCode(e.substr(0, plus), &a) || !parseCode(e.substr(plus + 1, eq - plus - 1), &b) ||
-+            !parseCode(e.substr(eq + 1), &c)) {
-+            continue;
-+        }
-+        if (a <= 0 || b <= 0 || c <= 0 || a == b) continue;
-+        out.push_back({static_cast<int>(a), static_cast<int>(b), static_cast<int>(c)});
-+    }
-+    return out;
-+}
-+
-+inline std::string serializeCombos(const std::vector<Combo>& combos) {
-+    std::string out;
-+    for (const Combo& c : combos) {
-+        if (!out.empty()) out += ',';
-+        out += std::to_string(c.first) + "+" + std::to_string(c.second) + "=" + std::to_string(c.emit);
-+    }
-+    return out;
-+}
-+
-+// ---- blacklist_pass ----
-+
-+// "code,code,...": codes above 0; anything else is skipped.
-+inline std::set<int> parseCodeList(const std::string& s) {
-+    std::set<int> out;
-+    for (const std::string& e : splitList(s)) {
-+        long v = 0;
-+        if (parseCode(e, &v) && v > 0) out.insert(static_cast<int>(v));
-+    }
-+    return out;
-+}
-+
-+inline std::string serializeCodeList(const std::set<int>& codes) {
-+    std::string out;
-+    for (int c : codes) {
-+        if (!out.empty()) out += ',';
-+        out += std::to_string(c);
-+    }
-+    return out;
-+}
-+
-+// ---- axis_btn ----
-+
-+struct AxisButton {
-+    int axis = 0;
-+    int button = 0;
-+    // Percent of the axis's travel from rest: the button goes down at on and up below off. A negative
-+    // on measures the travel towards the axis's minimum (a stick pushed left or up); off is then read
-+    // as a distance the same way. Guess: gammapad's README shows only positive values (triggers).
-+    int on = 50;
-+    int off = 40;
-+    bool keepAxis = false;  // b: games still get the axis; h (the default): it rests for games
-+    bool operator==(const AxisButton& o) const {
-+        return axis == o.axis && button == o.button && on == o.on && off == o.off && keepAxis == o.keepAxis;
-+    }
-+};
-+
-+// "axis:btn:on:off[:h|b]". The thresholds default to 50 and 40 when left out (guess: Nano's editor
-+// always writes them); on is clamped to -100..100 and off to 0..|on| in on's direction. The mode
-+// defaults to h, the README example's (guess for a value written without it).
-+inline std::vector<AxisButton> parseAxisButtons(const std::string& s) {
-+    std::vector<AxisButton> out;
-+    for (const std::string& e : splitList(s)) {
-+        const std::vector<std::string> f = splitList(e, ':');
-+        if (f.size() < 2 || f.size() > 5) continue;
-+        long axis = 0, button = 0, on = 50, off = 0;
-+        if (!parseCode(f[0], &axis) || !parseCode(f[1], &button) || axis < 0 || button <= 0) continue;
-+        if (f.size() >= 3 && !parseCode(f[2], &on)) continue;
-+        if (f.size() >= 4 && !parseCode(f[3], &off)) continue;
-+        AxisButton r;
-+        r.axis = static_cast<int>(axis);
-+        r.button = static_cast<int>(button);
-+        r.on = static_cast<int>(on < -100 ? -100 : on > 100 ? 100 : on);
-+        if (r.on == 0) r.on = 1;  // a button down at rest would never come up
-+        const long mag = r.on < 0 ? -r.on : r.on;
-+        long offMag = f.size() < 4 ? mag * 4 / 5 : (off < 0 ? -off : off);
-+        if (offMag > mag) offMag = mag;
-+        r.off = static_cast<int>(offMag);
-+        if (f.size() == 5) {
-+            if (f[4] == "b") r.keepAxis = true;
-+            else if (f[4] != "h") continue;
-+        }
-+        out.push_back(r);
-+    }
-+    return out;
-+}
-+
-+inline std::string serializeAxisButtons(const std::vector<AxisButton>& rules) {
-+    std::string out;
-+    for (const AxisButton& r : rules) {
-+        if (!out.empty()) out += ',';
-+        out += std::to_string(r.axis) + ":" + std::to_string(r.button) + ":" + std::to_string(r.on) + ":" +
-+               std::to_string(r.off) + ":" + (r.keepAxis ? "b" : "h");
-+    }
-+    return out;
-+}
-+
-+// ---- btn_axis ----
-+
-+struct ButtonAxis {
-+    int button = 0;
-+    int axis = 0;
-+    int32_t value = 32767;  // gammapad's full travel; padd scales it to each axis's range
-+    bool keepButton = false;
-+    bool operator==(const ButtonAxis& o) const {
-+        return button == o.button && axis == o.axis && value == o.value && keepButton == o.keepButton;
-+    }
-+};
-+
-+// "btn:axis[:value[:keep]]": the value is clamped to -32768..32767; keep is 0 or 1.
-+inline std::vector<ButtonAxis> parseButtonAxes(const std::string& s) {
-+    std::vector<ButtonAxis> out;
-+    for (const std::string& e : splitList(s)) {
-+        const std::vector<std::string> f = splitList(e, ':');
-+        if (f.size() < 2 || f.size() > 4) continue;
-+        long button = 0, axis = 0, value = 32767, keep = 0;
-+        if (!parseCode(f[0], &button) || !parseCode(f[1], &axis) || button <= 0 || axis < 0) continue;
-+        if (f.size() >= 3 && !parseCode(f[2], &value)) continue;
-+        if (f.size() == 4 && (!parseCode(f[3], &keep) || (keep != 0 && keep != 1))) continue;
-+        ButtonAxis r;
-+        r.button = static_cast<int>(button);
-+        r.axis = static_cast<int>(axis);
-+        r.value = static_cast<int32_t>(value < -32768 ? -32768 : value > 32767 ? 32767 : value);
-+        r.keepButton = keep == 1;
-+        out.push_back(r);
-+    }
-+    return out;
-+}
-+
-+inline std::string serializeButtonAxes(const std::vector<ButtonAxis>& rules) {
-+    std::string out;
-+    for (const ButtonAxis& r : rules) {
-+        if (!out.empty()) out += ',';
-+        out += std::to_string(r.button) + ":" + std::to_string(r.axis);
-+        if (r.value != 32767 || r.keepButton) out += ":" + std::to_string(r.value);
-+        if (r.keepButton) out += ":1";
-+    }
-+    return out;
-+}
-+
-+}  // namespace padremap
-+}  // namespace android
-diff --git a/frameworks/base/cmds/gammaos-nano/NanoPadStandard.h b/frameworks/base/cmds/gammaos-nano/NanoPadStandard.h
-new file mode 100644
-index 00000000000..029bb3982c4
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/NanoPadStandard.h
-@@ -0,0 +1,266 @@
-+// A pad's buttons by position: the evdev code its kernel driver sends for each button and the Android
-+// keycode Android's key layouts give that button. One table per code family, so the places that name
-+// a button by setting agree: standardPadSpec (NanoButtonMap.cpp) builds every pad with no device-table
-+// entry from the gamepad.rst table, Linux's thimsy-padd resolves the hotkey and Button Map settings
-+// against its devices' keys with it (docs/linux/controls.md 6), and Nano (NanoAbxy.h) reads every
-+// pad's codes as the gamepad.rst positions with it. A setting then names the same button in padd as
-+// in Nano's menus on Linux, and the same button as Android's keycode does on Android (the top one for
-+// BUTTON_Y), whatever driver the pad has (OA-76 Q10). Header only and plain C++ (no kernel headers:
-+// the codes are written as numbers, as NanoHotkeyCombo.h writes them).
-+//
-+// The families, each checked against the driver's source and Android 14's key layouts, which name
-+// keycodes by position (nano/test/fixtures/padcodes/drivers.json; tools/nano-tree/tests/test_padcodes.py):
-+//   - Standard: the kernel's Documentation/input/gamepad.rst. The top button is BTN_NORTH (307, the
-+//     code BTN_X also has), the left BTN_WEST (308, BTN_Y). hid-playstation (DualSense, DualShock 4),
-+//     hid-nintendo (Switch Pro, Joy-Con), hid-sony (DualShock 3), padd's Thimsy Gamepad and every pad
-+//     not named below. AOSP's layouts for these pads (Vendor_054c_Product_0ce6.kl,
-+//     Vendor_057e_Product_2009.kl) give 307 BUTTON_Y and 308 BUTTON_X.
-+//   - XInput: xpad (every Xbox, Xbox 360 and third-party XInput pad over USB) and the Xbox pads over
-+//     Bluetooth (hid-microsoft, which remaps no button, or hid-generic): BTN_A..BTN_Y by the Xbox
-+//     print, so the left button (X) is 307 and the top (Y) 308, crossed against gamepad.rst. AOSP's
-+//     Generic.kl and Vendor_045e_Product_028e.kl give 307 BUTTON_X and 308 BUTTON_Y; gammapad's virtual
-+//     pad (045e:0b13, read through Generic.kl) is the same family. Some Bluetooth firmware sends View
-+//     and Xbox as KEY_BACK (158) and KEY_HOMEPAGE (172) (Vendor_045e_Product_02fd.kl).
-+//   - XboxBtLegacy: the Xbox One S pad's first Bluetooth firmware (045e:02e0, hid-generic), one code
-+//     lower from the left button on: X 306, Y 307, LB 308, RB 309, View 310, Menu 311, the stick
-+//     clicks 312 and 313, Xbox KEY_MENU (139) (Vendor_045e_Product_02e0.kl).
-+#pragma once
-+
-+#include <cstdint>
-+#include <string>
-+#include <string_view>
-+
-+#include "NanoButtonMap.h"
-+
-+namespace android {
-+namespace bmap {
-+
-+struct StandardButton {
-+    Phys phys;
-+    int evdev;         // what the pad sends (BTN_NORTH is the same code as BTN_X: 307)
-+    int keycode;       // what Android's layouts make of it, by position: the top button is BUTTON_Y
-+    const char* name;  // the keycode's name (without KEYCODE_), as the settings store it
-+    bool key;          // a key on a standard pad; its L2 and R2 are triggers (ABS_Z, ABS_RZ) instead,
-+                       // though a pad may send them as keys too (thimsy-padd's built-in pad does)
-+};
-+
-+// In standardPadSpec's order.
-+inline constexpr StandardButton kStandardButtons[] = {
-+    {Phys::South, 304, akey::kButtonA, "BUTTON_A", true},
-+    {Phys::East, 305, akey::kButtonB, "BUTTON_B", true},
-+    {Phys::North, 307, akey::kButtonY, "BUTTON_Y", true},
-+    {Phys::West, 308, akey::kButtonX, "BUTTON_X", true},
-+    {Phys::L1, 310, akey::kL1, "BUTTON_L1", true},
-+    {Phys::R1, 311, akey::kR1, "BUTTON_R1", true},
-+    {Phys::L2, 312, akey::kL2, "BUTTON_L2", false},
-+    {Phys::R2, 313, akey::kR2, "BUTTON_R2", false},
-+    {Phys::L3, 317, akey::kThumbL, "BUTTON_THUMBL", true},
-+    {Phys::R3, 318, akey::kThumbR, "BUTTON_THUMBR", true},
-+    {Phys::Start, 315, akey::kStart, "BUTTON_START", true},
-+    {Phys::Select, 314, akey::kSelect, "BUTTON_SELECT", true},
-+    {Phys::Home, 316, akey::kMode, "BUTTON_MODE", true},
-+};
-+
-+// The position of a key a standard pad sends (L2 and R2 sent as keys too); kCount for any other code.
-+inline Phys standardPhysOf(int evdev) {
-+    for (const StandardButton& b : kStandardButtons)
-+        if (b.evdev == evdev) return b.phys;
-+    return Phys::kCount;
-+}
-+
-+// The evdev code of a position on a standard pad (L2 and R2 as keys); -1 for one with no key (the
-+// d-pad and the sticks are axes).
-+inline int standardEvdevOf(Phys p) {
-+    for (const StandardButton& b : kStandardButtons)
-+        if (b.phys == p) return b.evdev;
-+    return -1;
-+}
-+
-+// ABXY Swap by position: bottom with right, top with left; any other position unchanged.
-+inline Phys swappedPhys(Phys p) {
-+    switch (p) {
-+        case Phys::South: return Phys::East;
-+        case Phys::East: return Phys::South;
-+        case Phys::North: return Phys::West;
-+        case Phys::West: return Phys::North;
-+        default: return p;
-+    }
-+}
-+
-+// ---- code families (OA-76 Q10) ----
-+
-+// Which codes a pad sends for its positions. The numbers are stable: thimsy-padd sends them to Nano in
-+// the tap's pad record (thimsy/padd_protocol.h), 0 being the gamepad.rst default.
-+enum class PadCodes : uint8_t { Standard = 0, XInput = 1, XboxBtLegacy = 2 };
-+inline constexpr int kPadCodesCount = 3;
-+
-+struct FamilyButton {
-+    Phys phys;
-+    int evdev;  // what the pad sends; -1: no key (a trigger that is only an axis)
-+    int alt;    // another code some firmware sends for it; -1: none
-+};
-+
-+// In kStandardButtons' order, one row per position.
-+inline constexpr FamilyButton kXInputButtons[] = {
-+    {Phys::South, 304, -1}, {Phys::East, 305, -1}, {Phys::North, 308, -1}, {Phys::West, 307, -1},
-+    {Phys::L1, 310, -1},    {Phys::R1, 311, -1},   {Phys::L2, 312, -1},    {Phys::R2, 313, -1},
-+    {Phys::L3, 317, -1},    {Phys::R3, 318, -1},   {Phys::Start, 315, -1}, {Phys::Select, 314, 158},
-+    {Phys::Home, 316, 172},
-+};
-+inline constexpr FamilyButton kXboxBtLegacyButtons[] = {
-+    {Phys::South, 304, -1}, {Phys::East, 305, -1}, {Phys::North, 307, -1}, {Phys::West, 306, -1},
-+    {Phys::L1, 308, -1},    {Phys::R1, 309, -1},   {Phys::L2, -1, -1},     {Phys::R2, -1, -1},
-+    {Phys::L3, 312, -1},    {Phys::R3, 313, -1},   {Phys::Start, 311, -1}, {Phys::Select, 310, -1},
-+    {Phys::Home, 139, -1},
-+};
-+inline constexpr int kFamilyButtonCount = 13;
-+static_assert(sizeof(kStandardButtons) / sizeof(kStandardButtons[0]) == kFamilyButtonCount, "a row a position");
-+static_assert(sizeof(kXInputButtons) / sizeof(kXInputButtons[0]) == kFamilyButtonCount, "a row a position");
-+static_assert(sizeof(kXboxBtLegacyButtons) / sizeof(kXboxBtLegacyButtons[0]) == kFamilyButtonCount,
-+              "a row a position");
-+
-+// Row i of a family's table (0 <= i < kFamilyButtonCount); Standard's is kStandardButtons'.
-+inline FamilyButton familyButton(PadCodes codes, int i) {
-+    switch (codes) {
-+        case PadCodes::XInput: return kXInputButtons[i];
-+        case PadCodes::XboxBtLegacy: return kXboxBtLegacyButtons[i];
-+        case PadCodes::Standard: break;
-+    }
-+    return {kStandardButtons[i].phys, kStandardButtons[i].evdev, -1};
-+}
-+
-+// The family a number names (the tap's pad record); Standard for any other number.
-+inline PadCodes padCodesFromNumber(int n) {
-+    if (n == (int)PadCodes::XInput) return PadCodes::XInput;
-+    if (n == (int)PadCodes::XboxBtLegacy) return PadCodes::XboxBtLegacy;
-+    return PadCodes::Standard;
-+}
-+
-+// The token a phys "thimsy-padd/p<N>/<token>/..." says a family with; "" for Standard, which carries none.
-+// thimsy-padd's players' devices are "thimsy-padd/p<N>" and Standard, whatever pad is behind them; an older
-+// padd's copy of a pad kept that pad's codes.
-+inline const char* padCodesToken(PadCodes codes) {
-+    switch (codes) {
-+        case PadCodes::XInput: return "x";
-+        case PadCodes::XboxBtLegacy: return "l";
-+        case PadCodes::Standard: break;
-+    }
-+    return "";
-+}
-+
-+// The family a device's phys says, when it says one: gammapad's player devices ("gammapad-virtual:p<N>",
-+// "gammapad-virtual" before the player slots, which Generic.kl reads as XInput) or a thimsy-padd device ("thimsy-padd/p<N>": Standard, or the family
-+// whose token follows the number). False for any other phys.
-+inline bool padCodesFromPhys(std::string_view phys, PadCodes* out) {
-+    if (phys == "gammapad-virtual" || phys.substr(0, 18) == "gammapad-virtual:p") {
-+        *out = PadCodes::XInput;
-+        return true;
-+    }
-+    constexpr std::string_view kPrefix = "thimsy-padd/p";
-+    if (phys.substr(0, kPrefix.size()) != kPrefix) return false;
-+    std::string_view rest = phys.substr(kPrefix.size());
-+    size_t digits = 0;
-+    while (digits < rest.size() && rest[digits] >= '0' && rest[digits] <= '9') ++digits;
-+    if (digits == 0) return false;
-+    rest = rest.substr(digits);
-+    *out = PadCodes::Standard;
-+    for (PadCodes c : {PadCodes::XInput, PadCodes::XboxBtLegacy}) {
-+        const std::string_view tok = padCodesToken(c);
-+        if (rest.size() > tok.size() && rest[0] == '/' && rest.substr(1, tok.size()) == tok &&
-+            (rest.size() == tok.size() + 1 || rest[tok.size() + 1] == '/')) {
-+            *out = c;
-+        }
-+    }
-+    return true;
-+}
-+
-+// A pad's family from what its node reports: bus (not used yet; kept so a rule can need it), vendor
-+// and product (EVIOCGID), the kernel driver bound to its HID device or USB interface (the basename of
-+// <the input device>/device/driver in sysfs; "" when unknown) and its phys (EVIOCGPHYS). In order:
-+// a phys that names a family (padCodesFromPhys: padd's devices, gammapad's virtual pad); the driver
-+// xpad (Xbox and third-party XInput pads over USB); 045e:02e0 (the Xbox One S pad's first Bluetooth
-+// firmware); any other Microsoft pad (vendor 0x045e: hid-microsoft or hid-generic over Bluetooth, an
-+// unknown driver) or a pad hid-microsoft drives (its driver name is "microsoft"); otherwise Standard
-+// (hid-playstation, hid-nintendo, hid-sony, a built-in pad, anything unknown, whose codes are then read
-+// as gamepad.rst says, as before).
-+inline PadCodes padCodesFor(int bus, int vendor, int product, std::string_view driver, std::string_view phys) {
-+    (void)bus;
-+    PadCodes fromPhys = PadCodes::Standard;
-+    if (padCodesFromPhys(phys, &fromPhys)) return fromPhys;
-+    if (driver == "xpad") return PadCodes::XInput;
-+    if (vendor == 0x045e && product == 0x02e0) return PadCodes::XboxBtLegacy;
-+    if (vendor == 0x045e || driver == "microsoft") return PadCodes::XInput;
-+    return PadCodes::Standard;
-+}
-+
-+// The position a code is on a pad of the family (an alternative code too); kCount for any other code.
-+inline Phys physOf(PadCodes codes, int evdev) {
-+    if (evdev < 0) return Phys::kCount;
-+    for (int i = 0; i < kFamilyButtonCount; ++i) {
-+        const FamilyButton b = familyButton(codes, i);
-+        if (b.evdev == evdev || b.alt == evdev) return b.phys;
-+    }
-+    return Phys::kCount;
-+}
-+
-+// The code the family sends for a position (its main one); -1 for a position with no key.
-+inline int evdevOf(PadCodes codes, Phys p) {
-+    for (int i = 0; i < kFamilyButtonCount; ++i) {
-+        const FamilyButton b = familyButton(codes, i);
-+        if (b.phys == p) return b.evdev;
-+    }
-+    return -1;
-+}
-+
-+// A face button of the family (bottom, right, top or left).
-+inline bool isFaceCode(PadCodes codes, int evdev) {
-+    const Phys p = physOf(codes, evdev);
-+    return p == Phys::South || p == Phys::East || p == Phys::North || p == Phys::West;
-+}
-+
-+// ABXY Swap on a pad of the family: a face code becomes the code of the position it swaps with
-+// (bottom with right, top with left), so an Xbox One S pad on its first Bluetooth firmware swaps 306
-+// with 307 and leaves 308 (its LB) alone; any other code is unchanged. On Standard and XInput pads it
-+// is the same exchange, 304 with 305 and 307 with 308.
-+inline int swappedCode(PadCodes codes, int evdev) {
-+    if (!isFaceCode(codes, evdev)) return evdev;
-+    const int to = evdevOf(codes, swappedPhys(physOf(codes, evdev)));
-+    return to >= 0 ? to : evdev;
-+}
-+
-+// A code of the family as a gamepad.rst pad sends that position: 307 from an xpad pad (its left
-+// button) is 308 (BTN_WEST). With alts, an alternative code too (KEY_BACK becomes BTN_SELECT);
-+// without, only the family's main codes change, so a key that means something off a pad (KEY_BACK in
-+// Nano's menus) is left as sent. A code the family does not send is unchanged.
-+inline int toStandard(PadCodes codes, int evdev, bool alts = false) {
-+    if (codes == PadCodes::Standard || evdev < 0) return evdev;
-+    for (int i = 0; i < kFamilyButtonCount; ++i) {
-+        const FamilyButton b = familyButton(codes, i);
-+        if (b.evdev == evdev || (alts && b.alt == evdev)) {
-+            const int to = standardEvdevOf(b.phys);
-+            return to >= 0 ? to : evdev;
-+        }
-+    }
-+    return evdev;
-+}
-+
-+// The position a hotkey or Button Map setting names on a standard pad, as settingButton names it on
-+// standardPadSpec's model: FACE_SOUTH, FACE_EAST, FACE_NORTH, FACE_WEST by position; a keycode name
-+// (KEYCODE_ allowed) by the button that sends it, L2 and R2 as keys. kCount for NONE, the d-pad (a
-+// hat, never a key) and anything no button sends.
-+inline Phys standardSettingButton(const std::string& value) {
-+    static const struct {
-+        const char* name;
-+        Phys phys;
-+    } kFace[] = {{"FACE_SOUTH", Phys::South}, {"FACE_EAST", Phys::East}, {"FACE_NORTH", Phys::North},
-+                 {"FACE_WEST", Phys::West}};
-+    for (const auto& f : kFace)
-+        if (value == f.name) return f.phys;
-+    const std::string name = value.compare(0, 8, "KEYCODE_") == 0 ? value.substr(8) : value;
-+    for (const StandardButton& b : kStandardButtons)
-+        if (name == b.name) return b.phys;
-+    return Phys::kCount;
-+}
-+
-+}  // namespace bmap
 +}  // namespace android
