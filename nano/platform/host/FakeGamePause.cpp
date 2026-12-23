@@ -33,25 +33,21 @@ namespace {
 
 class FakeGamePause : public nanoplat::GamePause {
  public:
-    void pause(const std::string& package, int pid, unsigned reasons) override {
+    void pause(const std::string& package, unsigned reasons) override {
         package_ = package;
-        pid_ = pid;
         held_ = true;
-        event("pause", "\"op\":\"pause\",\"package\":" + jsonQuote(package) + ",\"pid\":" +
-                               std::to_string(pid) + ",\"reasons\":" + std::to_string(reasons));
+        event("pause", "\"op\":\"pause\",\"package\":" + jsonQuote(package) +
+                               ",\"reasons\":" + std::to_string(reasons));
     }
     void resume() override {
         held_ = false;
         event("pause", "\"op\":\"resume\"");
     }
-    void resumeTarget(const std::string& package, int pid) override {
-        if (held(package, pid)) held_ = false;
-        event("pause", "\"op\":\"resume_target\",\"package\":" + jsonQuote(package) +
-                               ",\"pid\":" + std::to_string(pid));
+    void resumeTarget(const std::string& package) override {
+        if (held(package)) held_ = false;
+        event("pause", "\"op\":\"resume_target\",\"package\":" + jsonQuote(package));
     }
-    bool held(const std::string& package, int pid) override {
-        return held_ && package_ == package && pid_ == pid;
-    }
+    bool held(const std::string& package) override { return held_ && package_ == package; }
     void abandon(bool exitKey) override {
         held_ = false;
         event("pause", std::string("\"op\":\"abandon\",\"exit_key\":") + (exitKey ? "true" : "false"));
@@ -83,9 +79,8 @@ class FakeGamePause : public nanoplat::GamePause {
         event("pause", "\"op\":\"turn_live\",\"token\":" + jsonQuote(token));
         return true;
     }
-    void closeGame(const std::string& package, int pid) override {
-        event("pause", "\"op\":\"close_game\",\"package\":" + jsonQuote(package) + ",\"pid\":" +
-                               std::to_string(pid));
+    void closeGame(const std::string& package) override {
+        event("pause", "\"op\":\"close_game\",\"package\":" + jsonQuote(package));
     }
     void recover() override { event("pause", "\"op\":\"recover\""); }
 
@@ -95,7 +90,6 @@ class FakeGamePause : public nanoplat::GamePause {
     }
 
     std::string package_;
-    int pid_ = 0;
     bool held_ = false;
 };
 

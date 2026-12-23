@@ -144,6 +144,8 @@ std::string storeValue(const char* key) {
 // Only in `nano --overlay` with its plane serving overlay.sock (main_linux.cpp, overlay.md 4.4).
 bool available() { return planeIfAny() != nullptr; }
 
+bool needsComposer() { return false; }
+
 bool create(const Spec& spec, Created* out) {
     if (out == nullptr) return false;
     *out = Created();

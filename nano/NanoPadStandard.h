@@ -136,8 +136,9 @@ inline PadCodes padCodesFromNumber(int n) {
     return PadCodes::Standard;
 }
 
-// The token thimsy-padd puts in a mirror's phys for a family ("thimsy-padd/p<N>/<token>/<the pad's
-// phys>"); "" for Standard, whose mirrors carry none.
+// The token a phys "thimsy-padd/p<N>/<token>/..." says a family with; "" for Standard, which carries none.
+// thimsy-padd's players' devices are "thimsy-padd/p<N>" and Standard, whatever pad is behind them; an older
+// padd's copy of a pad kept that pad's codes.
 inline const char* padCodesToken(PadCodes codes) {
     switch (codes) {
         case PadCodes::XInput: return "x";
@@ -147,11 +148,11 @@ inline const char* padCodesToken(PadCodes codes) {
     return "";
 }
 
-// The family a device's phys says, when it says one: gammapad's virtual pad ("gammapad-virtual", which
-// Generic.kl reads as XInput) or a thimsy-padd device ("thimsy-padd/p<N>": Standard, or the family
+// The family a device's phys says, when it says one: gammapad's player devices ("gammapad-virtual:p<N>",
+// "gammapad-virtual" before the player slots, which Generic.kl reads as XInput) or a thimsy-padd device ("thimsy-padd/p<N>": Standard, or the family
 // whose token follows the number). False for any other phys.
 inline bool padCodesFromPhys(std::string_view phys, PadCodes* out) {
-    if (phys == "gammapad-virtual") {
+    if (phys == "gammapad-virtual" || phys.substr(0, 18) == "gammapad-virtual:p") {
         *out = PadCodes::XInput;
         return true;
     }

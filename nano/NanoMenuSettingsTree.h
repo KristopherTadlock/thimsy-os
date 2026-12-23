@@ -30,10 +30,10 @@ enum class SettingNodeType {
     kAction,
     kScreen,
     kInfo,
-    // Gamepad > External Controllers' rows (OA-77), made from the controller list while that page is
-    // shown (NanoMenu::settingsExtPadsBuild), never by the builder:
-    kExtPad,      // an attached controller: opens its Player Number page (arg: its id)
-    kExtPadSet,   // a Player Number row: asks for that number (arg: the number)
+    // Gamepad > External Controllers' rows (player_slots_plan.md section 10.1), made from the
+    // controller list while that page is shown (NanoMenu::settingsExtPadsBuild), never by the builder:
+    kExtPad,      // an attached controller: A opens its Player Number page, Left/Right step its number
+    kExtPadSet,   // a Player Number row: A asks for that number (arg: the number, 0 = Automatic)
 };
 
 enum class SettingSource {
@@ -60,12 +60,15 @@ struct SettingNode {
     int selfIdx;
     int parentIdx;
     int screenId;
-    // A row that carries what it shows (External Controllers' rows, OA-77): `value` is drawn in place
-    // of a store's ("Player 2", the controller that has a number, or nothing), and `arg` is what
-    // kExtPad and kExtPadSet act on.
+    // A row that carries what it shows (External Controllers' made rows): `value` is drawn in place
+    // of a store's ("Player 2", the controller that has a number, or nothing); `arg` is what kExtPad
+    // (the controller's id) and kExtPadSet (the number) act on; `lightId` is the row's light (a
+    // controller's id, -2 for a Player Number row lit by the controllers that hold its number, -1 for
+    // a row that is never lit).
     bool ownValue = false;
     std::string value;
     int arg = -1;
+    int lightId = -1;
 };
 
 struct SettingListOption {

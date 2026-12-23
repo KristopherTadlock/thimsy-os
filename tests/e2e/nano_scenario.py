@@ -103,7 +103,7 @@ MODIFIER_STEPS = {
 }
 BOOT_FIELDS = ("props", "devices", "display", "shell", "barrier", "files", "record_props", "volumes",
                "emulators", "caps", "http", "overlay", "quick_resume", "settings",
-               "touch_viz_nano_draws", "shader_bundles")
+               "touch_viz_nano_draws", "shader_bundles", "overlay_layer", "exit_status")
 # The jail's read-only folders: the image's files are mounted over anything written there before.
 IMAGE_ROOTS = ("/system/", "/usr/", "/etc/", "/opt/nano/", "/proc/", "/dev/")
 # The runner's own files in the jail: the event log and host config, and the property store (props, set_prop).
@@ -120,6 +120,8 @@ QUICK_RESUME_BOOTS = ("firmware", "linux")
 SETTINGS_STORES = ("prop", "global", "secure", "system")
 # boot.touch_viz_nano_draws: the host's answer to platform/seams/TouchViz.h's nanoDraws() (true, as
 # Linux's, unless false: as the firmware's, where Android's framework draws the touches; parity-13).
+# boot.exit_status: the status nano-headless must end with (0, unless the scenario is a start that fails).
+# boot.overlay_layer: false makes the fake overlay layer fail to be made (CU-FIRST-IMAGE-6).
 # boot.overlay: nano-headless runs as `--overlay`, the instance Linux's stage starts over a game
 # (main_headless.cpp, W40-D3c, CU-W40-D3-6): the fake display leaves the panel to the game and the menu
 # goes through the overlay layer (FakeOverlayLayer.h). Its input comes through the "feed" step, as
@@ -443,13 +445,13 @@ def _validate(kind: str, step: Dict[str, Any], where: str, first: bool, boot: Di
             raise ScenarioError("%s: boot.volumes names a drive twice" % where)
         emus = v.get("emulators", {})
         if not isinstance(emus, dict) or \
-                set(emus) - {"cores", "apps", "defaults", "catalog_app_ready", "auto_add_image_default"} or \
+                set(emus) - {"cores", "apps", "defaults", "catalog_app_ready", "choices_ready"} or \
                 not all(isinstance(emus.get(k, []), list) and all(_is_name(x) for x in emus.get(k, []))
                         for k in ("cores", "apps")) or \
                 not all(isinstance(emus.get(k, False), bool)
-                        for k in ("catalog_app_ready", "auto_add_image_default")):
+                        for k in ("catalog_app_ready", "choices_ready")):
             raise ScenarioError("%s: boot.emulators takes the lists cores, apps and defaults and the "
-                                "booleans catalog_app_ready and auto_add_image_default (FakeEmulators.h)"
+                                "booleans catalog_app_ready and choices_ready (FakeEmulators.h)"
                                 % where)
         _check_list(emus.get("defaults", []), DEFAULT_MEMBERS, "system", where, "boot.emulators.defaults")
         caps = v.get("caps", {})
@@ -465,6 +467,11 @@ def _validate(kind: str, step: Dict[str, Any], where: str, first: bool, boot: Di
             raise ScenarioError("%s: boot.quick_resume is %s" % (where, " or ".join(QUICK_RESUME_BOOTS)))
         if not isinstance(v.get("touch_viz_nano_draws", True), bool):
             raise ScenarioError("%s: boot.touch_viz_nano_draws is true or false" % where)
+        if not isinstance(v.get("overlay_layer", True), bool):
+            raise ScenarioError("%s: boot.overlay_layer is true or false" % where)
+        status = v.get("exit_status", 0)
+        if not isinstance(status, int) or isinstance(status, bool) or not 0 <= status <= 255:
+            raise ScenarioError("%s: boot.exit_status is 0 to 255" % where)
         _check_settings(v.get("settings", {}), where)
         _check_shader_bundles(v.get("shader_bundles", []), files, where)
     elif kind == "expect":
@@ -494,11 +501,11 @@ def _validate(kind: str, step: Dict[str, Any], where: str, first: bool, boot: Di
                                             for x in v["params"].values()))):
             raise ScenarioError("%s: expect_shader takes %s (params: {key suffix: number})" % (where, ", ".join(SHADER_FIELDS)))
     elif kind == "expect_file":
-        ops = {"contains": _is_name, "equals": _is_text, "exists": _is_bool}
+        ops = {"contains": _is_name, "lacks": _is_name, "equals": _is_text, "exists": _is_bool}
         if not isinstance(v, dict) or not _jail_path(v.get("path")) or len(v) != 2 or \
                 not all(k in ops and ops[k](x) for k, x in v.items() if k != "path"):
             raise ScenarioError("%s: expect_file takes an absolute jail path (no \"..\") and one of contains "
-                                "(text), equals (text) and exists (true or false)" % where)
+                                "(text), lacks (text), equals (text) and exists (true or false)" % where)
     elif kind == "expect_launch":
         if not isinstance(v, dict) or not v or set(v) - {"kind", "core", "rom_endswith", "package"} or \
                 v.get("kind", "Core") not in ("Core", "Package") or not all(_is_name(x) for x in v.values()):
@@ -773,6 +780,8 @@ def host_config(boot: Dict[str, Any]) -> Dict[str, Any]:
         cfg["settings"] = boot["settings"]
     if "touch_viz_nano_draws" in boot:
         cfg["touch_viz_nano_draws"] = bool(boot["touch_viz_nano_draws"])
+    if "overlay_layer" in boot:
+        cfg["overlay_layer"] = bool(boot["overlay_layer"])
     return cfg
 
 
@@ -947,14 +956,15 @@ class HeadlessRun:
             self.exits.append((self.starts, self.proc.returncode))
 
     def check_exits(self) -> None:
-        """Fails on a process that ended other than with status 0, and on a sanitizer report in
+        """Fails on a process that ended other than with status 0 (or boot.exit_status), and on a sanitizer report in
         the output (the scenarios run nano-headless with ASan and abort_on_error=1)."""
         self._reap()
         problems = []
+        want = self.boot.get("exit_status", 0)
         for n, status in self.exits[self.checked_exits:]:
             if status < 0:
                 problems.append("nano-headless #%d died of signal %d" % (n, -status))
-            elif status != 0:
+            elif status != want:
                 problems.append("nano-headless #%d exited with status %d" % (n, status))
         self.checked_exits = len(self.exits)
         try:
@@ -1241,6 +1251,8 @@ class HeadlessRun:
             return text == v["equals"]
         if "contains" in v:
             return v["contains"] in text
+        if "lacks" in v:   # the file is there without this text (now: wait for what comes before it first)
+            return v["lacks"] not in text
         return True
 
     def handshake(self) -> Dict[str, str]:

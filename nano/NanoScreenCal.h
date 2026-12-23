@@ -17,7 +17,7 @@
 // Screen Calibration for the Anbernic RG DS and RG DS Plus (Display > Screen Calibration).
 //
 // Both screens are corrected by the RK356x display controller (VOP2) after composition, so the
-// correction covers everything on the panels: the home, drastic-nano's DS games (which bypass
+// correction covers everything on the panels: the home and games (which bypass
 // SurfaceFlinger and therefore LiveDisplay) and Android apps alike, at no GPU cost.
 //
 //   Brightness, contrast, saturation, hue: the per-port BCSH block, on both screens

@@ -1,6 +1,7 @@
 #define LOG_TAG "NanoArchive"
 
 #include "NanoArchive.h"
+#include "NanoSharedFiles.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -777,6 +778,11 @@ ExtractResult extract(const std::string& archive, const std::string& inner, cons
     if (res.needBytes > k7zBlockCap) { res.err = Err::BlockTooBig; return res; }
     res.needBytes = 0;
 
+    if (!nanoshared::mayWriteIn(newFolder ? parentOf(dest) : dest)) {   // a link into Nano's own places
+        res.err = Err::Write;
+        res.detail = dest + ": " + strerror(errno);
+        return res;
+    }
     unique_fd root;
     if (!newFolder) {
         root.reset(open(dest.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));

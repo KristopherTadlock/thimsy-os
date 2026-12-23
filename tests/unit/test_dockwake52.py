@@ -21,8 +21,6 @@ class DockWake(dual.Sections):
         sf = self.left(SF)
         self.assertIn("d.ghost = isGhostMonitor(external, connected, hasInfo, dual) || (external && ghostNamed(ghostProp, id.value));", sf)
         self.assertIn("&& !d.ghost;", sf)
-        # It does not count as a monitor in use either.
-        self.assertIn("if (!d.internal && !d.ghost) return true;", sf)
         render = dual.function(self.left(RENDER), "static bool nanoInternalDisplay(const PhysicalDisplayId& id) {")
         self.assertIn("!nanodisplay::isGhostMonitor(external, connected, hasInfo, two)", render)
         # nano-rescue sees the change of the list, so its menu layer follows too.

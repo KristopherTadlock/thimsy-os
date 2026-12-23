@@ -37,7 +37,6 @@
 #include <binder/IBinder.h>
 #include <binder/IPCThreadState.h>
 #include <binder/IServiceManager.h>
-#include <cutils/native_handle.h>
 #include <gui/BufferItem.h>
 #include <gui/BufferItemConsumer.h>
 #include <gui/BufferQueue.h>
@@ -62,8 +61,6 @@
 #include <ui/DisplayState.h>
 #include <ui/Fence.h>
 #include <ui/GraphicBuffer.h>
-#include <ui/GraphicBufferMapper.h>
-#include <ui/GraphicTypes.h>
 #include <ui/LayerStack.h>
 #include <ui/PixelFormat.h>
 #include <ui/Rect.h>
@@ -71,7 +68,6 @@
 #include <utils/String16.h>
 #include <utils/String8.h>
 #include <utils/Thread.h>
-#include <vndk/hardware_buffer.h>
 
 #include <gtest/gtest.h>
 

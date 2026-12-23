@@ -38,18 +38,18 @@ TEST(SdSourceRoot, RefusesSystemFoldersTheOldCheckLetThrough) {
   for (const char* p : {"/data/system", "/data/misc/wifi", "/data/app", "/data/system/users/0", "/data",
                         "/data/data/com.android.providers.contacts", "/data/data/com.android.providers.contacts/databases",
                         "/system/etc", "/", "/proc/self"}) {
-    EXPECT_EQ("", sdSourceRoot(p, "com.dsemu.drastic")) << p;
+    EXPECT_EQ("", sdSourceRoot(p, "com.flycast.emulator")) << p;
   }
 }
 
 TEST(SdSourceRoot, RefusesAnotherAppsFolders) {
-  EXPECT_EQ("", sdSourceRoot("/data/data/org.ppsspp.ppsspp/files", "com.dsemu.drastic"));
-  EXPECT_EQ("", sdSourceRoot("/data/user/0/org.ppsspp.ppsspp/files", "com.dsemu.drastic"));
+  EXPECT_EQ("", sdSourceRoot("/data/data/org.ppsspp.ppsspp/files", "com.flycast.emulator"));
+  EXPECT_EQ("", sdSourceRoot("/data/user/0/org.ppsspp.ppsspp/files", "com.flycast.emulator"));
   EXPECT_EQ("", sdSourceRoot("/storage/emulated/0/Android/data/org.ppsspp.ppsspp/files", "com.armsx2"));
   EXPECT_EQ("", sdSourceRoot("/data/media/0/Android/obb/com.armsx2", "com.armsx2"));
   EXPECT_EQ("", sdSourceRoot("/data/media/0/Android/data", "com.armsx2"));
-  // The built-in DS player has no app folder of its own.
-  EXPECT_EQ("", sdSourceRoot("/data/data/com.dsemu.drastic/files", ""));
+  // No package named: another app's folder is refused.
+  EXPECT_EQ("", sdSourceRoot("/data/data/com.flycast.emulator/files", ""));
 }
 
 TEST(SdSourceRoot, RefusesARootItselfAndDotDot) {
@@ -80,7 +80,7 @@ TEST(SdSourceRoot, AcceptsEverySpellingOfSharedStorageAndCards) {
             sdSourceRoot("/sdcard/Android/data/com.flycast.emulator/files/data", pkg));
 }
 
-// What the six emulators' settings give today, untouched, and the paths emuMoveStart builds from
+// What the emulators' settings give today, untouched, and the paths emuMoveStart builds from
 // them (rawStoragePath of the folder or one of its parts): all still accepted.
 TEST(SdSourceRoot, AcceptsTodaysDefaultSourcesOfEveryEmulator) {
   struct Case { std::string src; const char* pkg; };
@@ -89,9 +89,6 @@ TEST(SdSourceRoot, AcceptsTodaysDefaultSourcesOfEveryEmulator) {
       {flycastHomeFrom(""), "com.flycast.emulator"},                                         // Flycast, unset
       {flycastHomeFrom("<map><string name=\"home_directory\">/storage/emulated/0/Flycast/</string></map>") + "/emu.cfg",
        "com.flycast.emulator"},
-      {drasticSystemDirFrom(""), "com.dsemu.drastic"},                                        // DraStic, unset
-      {drasticSystemDirFrom("<map><string name=\"_SystemPath\">/fp19/storage/emulated/0/DraStic</string></map>"),
-       "com.dsemu.drastic"},
       {mupenDataDirFrom("", &internal) + "/GameData", "org.mupen64plusae.v3.fzurita"},        // M64Plus FZ, unset
       {"/data/data/org.mupen64plusae.v3.fzurita/files/GameData", "org.mupen64plusae.v3.fzurita"},   // internal
       {mupenDataDirFrom("<map><string name=\"gameDataStoragePath\">file:///storage/emulated/0/My%20N64</string></map>",
@@ -112,7 +109,7 @@ TEST(SdSourceRoot, AcceptsTodaysDefaultSourcesOfEveryEmulator) {
 
 TEST(SdSourceRoot, AcceptsNamesPeopleGiveFolders) {
   EXPECT_EQ("/data/media/0", sdSourceRoot("/storage/emulated/0/Bob's Games/Flycast", "com.flycast.emulator"));
-  EXPECT_EQ("/data/media/0", sdSourceRoot("/sdcard/Emus & Saves (old)/DraStic", "com.dsemu.drastic"));
+  EXPECT_EQ("/data/media/0", sdSourceRoot("/sdcard/Emus & Saves (old)/Flycast", "com.flycast.emulator"));
   EXPECT_EQ("/mnt/media_rw/1234-ABCD", sdSourceRoot("/storage/1234-ABCD/Kid's (2) & co/ARMSX2", "com.armsx2"));
   EXPECT_EQ("", sdSourceRoot("/storage/emulated/0/a\nb", "com.armsx2"));
   EXPECT_EQ("", sdSourceRoot("/storage/emulated/0/a\tb", "com.armsx2"));
@@ -171,29 +168,6 @@ TEST(SdCanon, MapsAppSpellings) {
 }
 
 // ---- the parsers ----
-
-TEST(Parsers, DrasticSystemDir) {
-  auto v = [](const std::string& sp) { return drasticSystemDirFrom("<map><string name=\"_SystemPath\">" + sp + "</string></map>"); };
-  EXPECT_EQ(appdef::kDrasticDefDir, drasticSystemDirFrom(""));
-  EXPECT_EQ(appdef::kDrasticDefDir, drasticSystemDirFrom("<map />"));
-  EXPECT_EQ("/storage/emulated/0/DraStic", v("/fp19/storage/emulated/0/DraStic"));
-  EXPECT_EQ("/storage/emulated/0/DraStic", v("/fp19/storage/emulated/0/DraStic/"));
-  EXPECT_EQ("", v("/ss/content://com.android.externalstorage.documents/tree/primary%3ADraStic"));
-  EXPECT_EQ("", v("/fp"));
-  EXPECT_EQ("", v("/fp99/short"));
-  EXPECT_EQ("", v("/fpx/storage"));
-  // The round trip of what fileJobRelocate writes.
-  EXPECT_EQ("/storage/1234-ABCD/emulator_config/drastic", v(drasticSystemPathValue("/storage/1234-ABCD/emulator_config/drastic")));
-}
-
-TEST(Parsers, DrasticSystemDirLongDigitRuns) {
-  auto v = [](const std::string& sp) { return drasticSystemDirFrom("<map><string name=\"_SystemPath\">" + sp + "</string></map>"); };
-  // 2^64 + 13 wraps to 13 in a size_t: the old parser then took "/data/system" out of the tail.
-  EXPECT_EQ("", v("/fp18446744073709551629/data/system"));
-  EXPECT_EQ("", v("/fp18446744073709551616/data/system"));
-  EXPECT_EQ("", v("/fp" + std::string(400, '9') + "/data/system"));
-  EXPECT_EQ("", v("/fp" + std::string(4000, '1')));
-}
 
 TEST(Parsers, Flycast) {
   EXPECT_EQ(appdef::kFlycastDefHome, flycastHomeFrom(""));
@@ -609,10 +583,8 @@ TEST(AzaharMove, GameExtensions) {
   for (const char* x : {"bcci", "bcxi", "bcia"}) EXPECT_TRUE(has("azahar", x)) << x;   // 2127.0's ROM bundles
   EXPECT_FALSE(has("azahar", "3dsx"));   // homebrew in sdmc/3ds moves with it
   for (const char* x : {"iso", "cso", "chd"}) EXPECT_TRUE(has("ppsspp", x) && has("armsx2", x)) << x;
-  for (const char* x : {"nds", "zip"}) EXPECT_TRUE(has("drastic", x)) << x;
   EXPECT_FALSE(has("azahar", "zip"));    // Azahar's gpu_drivers holds drivers as .zip
   EXPECT_FALSE(has("ppsspp", "pbp"));    // PSP/GAME's homebrew moves
-  EXPECT_FALSE(has("drastic", "bin"));   // the BIOS files
   EXPECT_TRUE(sdGameExts("vita3k").empty());
 }
 

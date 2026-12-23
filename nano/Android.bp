@@ -103,7 +103,6 @@ cc_binary {
         "NanoBootChime.cpp",
         "NanoOtaCheck.cpp",
         "NanoMenuOta.cpp",
-        "NanoMenuDrasticPark.cpp",
         "NanoDisplayTarget.cpp",   // the display Nano draws on: one screen at a time (host-tested)
         "NanoMonitorMode.cpp",     // a monitor's output modes as the framework reports them (host-tested)
         "NanoMonitorPolicy.cpp",   // the rules a monitor's mode is held by, where Nano holds it (Linux; host-tested)
@@ -197,10 +196,6 @@ cc_binary {
         "NanoOsk.cpp",
         "NanoUtf8Case.cpp",
         "LibretroRunner.cpp",
-        "FakeJNI.cpp",
-        "DrasticRunner.cpp",
-        "DrasticGpu3d.cpp",
-        "DrasticSettings.cpp",
     ],
 
     // Vendored liba52 public header (a52.h) for NanoAc3.cpp; nanosvg headers for the
@@ -402,53 +397,6 @@ cc_library_static {
         "-Wno-implicit-fallthrough",
         "-Wno-missing-field-initializers",
         "-Wno-constant-conversion",
-    ],
-}
-
-// Vendored rcheevos (RetroAchievements official C library, v12.3.0, MIT - see
-// rcheevos/LICENSE). Provides rc_client (the recommended high-level achievement
-// client that owns the runtime, server protocol, hardcore policy, session/ping
-// and unlock queueing), the rc_api server request builders + JSON parsers, and
-// the canonical ROM hashers (rc_hash). drastic-nano links this to evaluate DS
-// achievements against the emulator's Main RAM and talk to retroachievements.org.
-//
-// File set follows the upstream Package.swift: everything under src, src/rcheevos,
-// src/rapi and src/rhash, minus rc_libretro.c, rc_client_external.c and the
-// Windows-only rc_client_raintegration.c (already pruned from the vendored tree).
-// RC_DISABLE_LUA drops the Lua dependency (DS achievement logic never uses Lua);
-// RC_CLIENT_SUPPORTS_HASH enables rc_client_begin_identify_and_load_game's hashing.
-// Built -Wno-error because upstream C is not clean under Soong's warning set (same
-// treatment as liba52_nano above).
-cc_library_static {
-    name: "librcheevos_nano",
-    srcs: [
-        "rcheevos/src/*.c",
-        "rcheevos/src/rcheevos/*.c",
-        "rcheevos/src/rapi/*.c",
-        "rcheevos/src/rhash/*.c",
-    ],
-    local_include_dirs: [
-        "rcheevos/include",
-        "rcheevos/src",
-        "rcheevos/src/rcheevos",
-    ],
-    export_include_dirs: ["rcheevos/include"],
-    shared_libs: ["libz"],
-    cflags: [
-        "-DRC_DISABLE_LUA",
-        "-DRC_CLIENT_SUPPORTS_HASH",
-        "-std=gnu11",
-        "-Wno-error",
-        "-Wno-unused-parameter",
-        "-Wno-unused-variable",
-        "-Wno-unused-function",
-        "-Wno-sign-compare",
-        "-Wno-implicit-fallthrough",
-        "-Wno-missing-field-initializers",
-        "-Wno-constant-conversion",
-        "-Wno-shift-negative-value",
-        "-Wno-self-assign",
-        "-Wno-pointer-sign",
     ],
 }
 
@@ -809,40 +757,6 @@ prebuilt_etc {
     sub_dir: "nano_xmb/controllers/svg",
 }
 
-// Source files shared with the drastic-nano binary. drastic-nano
-// reuses the DRM rendering stack, DrasticRunner lifecycle, and
-// FakeJNI shim from gammaos-nano; wrapping them in a filegroup lets
-// Soong compile them into drastic-nano without moving the files out
-// of their canonical location here.
-filegroup {
-    name: "drastic_nano_shared_srcs",
-    srcs: [
-        "NanoMenuDrm.cpp",
-        "NanoMenuDrmBuffers.cpp",
-        "DrasticRunner.cpp",
-        "DrasticGpu3d.cpp",
-        "DrasticSettings.cpp",
-        "FakeJNI.cpp",
-        "NanoJson.cpp",
-        "NanoI18n.cpp",
-        "NanoBidi.cpp",
-        "NanoDeviceKeys.cpp",
-        // The button map over a DS game (drastic-nano/DnButtonMap.cpp), with what its readers use.
-        "NanoButtonMap.cpp",
-        "NanoButtonMapReaders.cpp",
-        "NanoButtonMapArcade.cpp",
-        "NanoButtonMapNav.cpp",
-        "NanoButtonMapArt.cpp",
-        "NanoButtonLabels.cpp",   // the games' labels, read (wiibmap53)
-        "NanoAppFiles.cpp",
-        "NanoBiosUtil.cpp",
-        "NanoBiosCatalog.cpp",
-        "NanoSystemsHeal.cpp",
-        "NanoEsdeSystemName.cpp",
-        "NanoDisplayTarget.cpp",
-    ],
-}
-
 // ---- Host tests (test/README.md): `m <module>`, then `atest --host <module>` or run the binary
 // under out/host/linux-x86/nativetest64/<module>/. Data globs never reach the scraper credentials.
 
@@ -923,9 +837,7 @@ cc_test_host {
         "NanoRescueCore.cpp",   // the CPU Quick Menu's logic
         "NanoRescueText.cpp",   // the CPU Quick Menu's text (NanoRescueText_test)
         "platform/firmware/StorageNames.cpp",    // the storage names NanoLaunch/NanoRomSeed respell (CU-W40-C1-6)
-        ":drastic_nano_layout_srcs",
     ],
-    include_dirs: ["frameworks/base/cmds/drastic-nano"],   // DsScreenLayout.h
     header_libs: [
         "libcutils_headers",   // private/android_filesystem_config.h (NanoBiosUtil)
         "libutils_headers",    // NanoMenuUtils.h

@@ -138,7 +138,7 @@ std::string volumeIdFor(const FsInfo& fs) {
 }
 
 std::string fatOwnerOptions() {
-    return "uid=" + std::to_string(kNanoUid) + ",gid=" + std::to_string(kNanoGid) + ",fmask=0022,dmask=0022";
+    return "uid=" + std::to_string(kNanoUid) + ",gid=" + std::to_string(kLibraryGid) + ",fmask=0002,dmask=0002";
 }
 
 std::string mountOptions(const std::string& fsType, bool readOnly) {
@@ -148,7 +148,9 @@ std::string mountOptions(const std::string& fsType, bool readOnly) {
     } else if (fsType == "exfat") {
         o = "dirsync,noatime,nodev,nosuid,noexec," + fatOwnerOptions();
     } else {
-        o = "noatime,nodev,nosuid,noexec";
+        // nosymfollow: a link a game or another computer left on the card leads none of Nano's or
+        // root's programs off it. A launch's own view follows them again (io/LaunchViews.h).
+        o = "noatime,nodev,nosuid,noexec,nosymfollow";
     }
     return readOnly ? "ro," + o : o;
 }

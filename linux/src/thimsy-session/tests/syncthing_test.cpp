@@ -47,6 +47,7 @@ class FakeSyncthingIo : public SyncthingIo {
     void recordPid(pid_t pid) override { pidFile = pid; }
     void clearPid() override { pidFile = 0; }
     void trimLog() override { trims++; }
+    bool newDrive() override { return driveWithoutView; }
 
     bool pack = true;
     bool prepareOk = true;
@@ -54,6 +55,7 @@ class FakeSyncthingIo : public SyncthingIo {
     pid_t leftoverPid = 0;
     bool leftoverAlive = false;
     pid_t pidFile = 0;
+    bool driveWithoutView = false;
     int trims = 0;
     std::vector<std::pair<pid_t, int>> signals;
 
@@ -118,6 +120,34 @@ TEST(SyncthingRules, TheCommandLineAndTheReasons) {
     // Nano's SyncthingPaths.cpp names the same pack and home (the two share no code, I5).
     EXPECT_STREQ(st::kPackFile, "/storage/thimsy/packs/syncthing.erofs");
     EXPECT_STREQ(st::kHome, "/storage/.config/thimsy/syncthing");
+}
+
+// ROOT-ORDERS-9: any game can steer the daemon through its page, so it must be neither Nano nor root,
+// nor a launch, nor in the group that may write the store.
+TEST(SyncthingRules, TheDaemonIsAUserOfItsOwn) {
+    const UserCreds c = st::daemonCreds();
+    for (uid_t other : {static_cast<uid_t>(0), kNanoUid, kGameUid, kAppUid}) EXPECT_NE(c.uid, other);
+    for (gid_t other : {static_cast<gid_t>(0), kNanoGid, kGameGid, kAppGid}) EXPECT_NE(c.gid, other);
+    EXPECT_EQ(c.groups, (std::vector<gid_t>{kLibraryGid}));
+    EXPECT_STREQ(st::kHome, kSyncthingHome);
+}
+
+TEST(SyncthingRules, OnlyADriveItHasNoViewOfIsNew) {
+    LaunchDrive a, b;
+    a.path = "/storage/A";
+    a.device = "/dev/sda1";
+    b.path = "/storage/B";
+    b.device = "/dev/sdb1";
+    std::vector<std::string> known = st::driveNames({a});
+    EXPECT_FALSE(st::newDrive({a}, &known));
+    EXPECT_TRUE(st::newDrive({a, b}, &known));
+    EXPECT_TRUE(st::newDrive({a, b}, &known));   // until a daemon is started with it
+    EXPECT_FALSE(st::newDrive({}, &known));      // ejected
+    EXPECT_TRUE(st::newDrive({a}, &known));      // and put in again: its view went with it
+    LaunchDrive moved = a;
+    moved.device = "/dev/sdc1";
+    known = st::driveNames({a});
+    EXPECT_TRUE(st::newDrive({moved}, &known));
 }
 
 // The store keeps a value of 91 bytes at most and refuses a longer one, so a longer problem would
@@ -282,6 +312,50 @@ TEST(Syncthing, TheRestartKeyRestartsAndIsReset) {
     rig.setKey(st::kRestartKey, "1");
     EXPECT_EQ(rig.svc.store().get(st::kRestartKey), "0");
     EXPECT_EQ(rig.svc.spawned.size(), 2u);
+}
+
+TEST(Syncthing, ANewDriveRestartsItOnceTheDrivesAreAllIn) {
+    StRig rig;
+    rig.svc.store().set(st::kEnabledKey, "1");
+    rig.startModule();
+    const pid_t first = rig.svc.pids[0];
+    rig.setKey(st::kDrivesKey, "2");   // an eject, or a drive it has already
+    rig.advance(SyncthingModule::kDriveRestartMs);
+    EXPECT_FALSE(rig.signalled(first, SIGTERM));
+
+    rig.io->driveWithoutView = true;
+    rig.setKey(st::kDrivesKey, "3");
+    rig.advance(SyncthingModule::kDriveRestartMs - 1);
+    rig.setKey(st::kDrivesKey, "4");   // the card's second partition
+    rig.advance(SyncthingModule::kDriveRestartMs - 1);
+    EXPECT_FALSE(rig.signalled(first, SIGTERM));
+    rig.advance(1);
+    EXPECT_TRUE(rig.signalled(first, SIGTERM));
+    rig.io->driveWithoutView = false;   // the next start gives it its view
+    ASSERT_TRUE(rig.svc.finish(0, 0));
+    EXPECT_EQ(rig.svc.spawned.size(), 2u);
+    EXPECT_EQ(rig.state(), "running");
+    EXPECT_EQ(rig.mod->failures(), 0);
+}
+
+TEST(Syncthing, ADriveThatWentAgainRestartsNothing) {
+    StRig rig;
+    rig.svc.store().set(st::kEnabledKey, "1");
+    rig.startModule();
+    rig.io->driveWithoutView = true;
+    rig.setKey(st::kDrivesKey, "2");
+    rig.io->driveWithoutView = false;
+    rig.advance(SyncthingModule::kDriveRestartMs);
+    EXPECT_FALSE(rig.signalled(rig.svc.pids[0], SIGTERM));
+}
+
+TEST(Syncthing, ADriveStartsNoDaemonThatIsOff) {
+    StRig rig;
+    rig.startModule();
+    rig.io->driveWithoutView = true;
+    rig.setKey(st::kDrivesKey, "2");
+    EXPECT_EQ(rig.host->nextDeadline(), kNever);
+    EXPECT_TRUE(rig.svc.spawned.empty());
 }
 
 TEST(Syncthing, ADaemonThatIgnoresSigtermIsKilled) {

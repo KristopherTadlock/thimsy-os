@@ -132,7 +132,7 @@ TEST(EmuSync, EveryShippedEmulatorKeepsItsAppSettings) {
     std::set<std::string> emus;
     for (const auto& it : emusync::items()) emus.insert(it.emu);
     for (const char* e : {"retroarch", "ppsspp", "m64plus", "dolphin", "armsx2", "scummvm", "vita3k", "azahar",
-                          "watermelonds", "seedlessds", "hakux", "drastic", "joey64"})
+                          "watermelonds", "seedlessds", "hakux", "joey64"})
         EXPECT_TRUE(emus.count(e)) << e;
 }
 

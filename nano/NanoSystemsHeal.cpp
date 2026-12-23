@@ -662,7 +662,12 @@ std::map<std::string, ImageDefault>::const_iterator findImageDefault(
 
 int imageDefaultPlayer(const std::map<std::string, ImageDefault>& defaults, const std::string& uid,
                        const std::vector<Player>& players) {
-    const auto it = findImageDefault(defaults, uid, uid);
+    auto it = findImageDefault(defaults, uid, uid);
+    if (it == defaults.end() && !uid.empty()) {
+        const std::vector<std::string> platform = {asciiLower(uid)};
+        it = std::find_if(defaults.begin(), defaults.end(),
+                          [&platform](const auto& d) { return platformForFolder(d.first, platform) == 0; });
+    }
     if (it == defaults.end()) return -1;
     const ImageDefault& d = it->second;
     for (size_t i = 0; i < players.size(); i++) {
@@ -671,6 +676,12 @@ int imageDefaultPlayer(const std::map<std::string, ImageDefault>& defaults, cons
             return (int)i;
     }
     return -1;
+}
+
+int autoAddPlayer(const std::map<std::string, ImageDefault>& defaults, const std::string& uid,
+                  const std::vector<Player>& ready) {
+    const int pick = imageDefaultPlayer(defaults, uid, ready);
+    return pick >= 0 ? pick : ready.empty() ? -1 : 0;
 }
 
 void applyImageDefault(const ImageDefault& d, SeededLaunch* out) {
@@ -687,6 +698,17 @@ void takeImageDefaults(std::vector<SeededLaunch>* systems,
         const auto it = findImageDefault(defaults, s.romDir, s.id);
         if (it != defaults.end()) applyImageDefault(it->second, &s);
     }
+}
+
+std::map<std::string, ImageDefault> imageDefaultsOf(const std::vector<SeededLaunch>& systems) {
+    std::map<std::string, ImageDefault> out;
+    for (const SeededLaunch& s : systems) {
+        const std::string& key = s.romDir.empty() ? s.id : s.romDir;
+        if (key.empty()) continue;
+        if (!s.launchPkg.empty()) out.emplace(key, ImageDefault{std::string(), s.launchPkg, s.launchIntent});
+        else if (s.libretro && !s.coreSo.empty()) out.emplace(key, ImageDefault{s.coreSo, std::string(), std::string()});
+    }
+    return out;
 }
 
 FileLock::FileLock(const std::string& path) {

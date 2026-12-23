@@ -191,7 +191,7 @@ TEST(ShaderPreload, HookModeFromTheLaunch) {
     EXPECT_EQ(hookMode(game("static-port", "port", "aarch64", "none")), HookMode::None);
     // No raw field: Launch's own defaults from the kind.
     EXPECT_EQ(hookMode(game("retroarch", "retroarch", "", "")), HookMode::Linked);
-    EXPECT_EQ(hookMode(game("drastic", "standalone", "", "")), HookMode::Preload);
+    EXPECT_EQ(hookMode(game("ppsspp", "standalone", "", "")), HookMode::Preload);
     // "off" wins over a field that says otherwise.
     GameInfo g = game("x", "port", "aarch64", "preload");
     g.hook = "off";

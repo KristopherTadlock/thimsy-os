@@ -21,13 +21,13 @@
 #define LOG_TAG "GammaOSNano"
 
 #include <ctype.h>
-#include "NanoAtomicFile.h"   // whole files, each through a temporary one of its own
 #include "NanoMenu.h"
 #include "NanoScraper.h"
 #include "NanoScrapePlan.h"   // which games a scrape leaves out
 #include "NanoJson.h"
 #include "NanoImageCap.h"  // loadRgba: a picture too large is not decoded
 #include "NanoSdAdopt.h"   // a damaged index set aside
+#include "NanoSharedFiles.h"   // the art folder may be one that games write
 #include "NanoI18n.h"    // trDyn() runtime translation of hardcoded UI strings
 #include "platform/seams/StorePaths.h"   // a card's paths under its other ids (G2)
 #include "stb_image.h"   // stbi_load (impl in NanoMenuPS3Icons.cpp); AImageDecoder fails on the scrape art
@@ -298,7 +298,7 @@ bool NanoMenu::saveScrapeIndex() {
     }
     indexWriterWait();   // an older text never lands after this one
     const std::string dest = scrapeIndexPath();
-    if (atomicfile::writeFile(dest, scrapeIndexText(mScrapeIndex), 0600)) return true;
+    if (nanoshared::replaceFile(dest, scrapeIndexText(mScrapeIndex), 0600, true)) return true;
     ALOGW("scraper: cannot write %s: %s", dest.c_str(), strerror(errno));
     return false;
 }
@@ -313,7 +313,7 @@ bool NanoMenu::saveScrapeIndexSoon() {
         w.writing = true;
     }
     std::thread([&w, dest = scrapeIndexPath(), text = scrapeIndexText(mScrapeIndex)] {
-        if (!atomicfile::writeFile(dest, text, 0600)) {
+        if (!nanoshared::replaceFile(dest, text, 0600, true)) {
             ALOGW("scraper: cannot write %s: %s", dest.c_str(), strerror(errno));
             w.failed.store(true);
         }
@@ -586,7 +586,7 @@ void NanoMenu::saveRomNameOverrides() {
     std::string text = njson::serialize(root, true);
     const std::string namesPath = romNamesPath();
     if (esdeStoreMode()) mkdir(namesPath.substr(0, namesPath.find_last_of('/')).c_str(), 0775);
-    if (!atomicfile::writeFile(namesPath, text, 0600)) {
+    if (!nanoshared::replaceFile(namesPath, text, 0600, true)) {
         ALOGW("scraper: cannot write %s: %s", namesPath.c_str(), strerror(errno));
         photoShowBanner(trDyn("Save failed"));
         return;   // the gamelists are left too: the next save has it all
@@ -681,7 +681,8 @@ void NanoMenu::boxartApplyPick(const std::string& srcFile) {
     }
 
     // Same filename the scraper uses for a cover, so the decoder path is identical (it
-    // content-sniffs, so a .png holding jpg bytes is fine).
+    // content-sniffs, so a .png holding jpg bytes is fine). Copied beside it and renamed over any
+    // existing cover; a link under any of the names is never followed (NanoSharedFiles.h).
     nanoscraper::ArtDest art;
     const std::string dest = esdeArtDest(rom, -1, &art) ? art.box : mScrapeCacheDir + "/" + nanoscraper::cacheKey(rom) + ".box.png";
     if (!art.box.empty()) {
@@ -690,7 +691,7 @@ void NanoMenu::boxartApplyPick(const std::string& srcFile) {
             if ((i == covers.size() || covers[i] == '/') && !nanoscraper::isVolumeRoot(covers.substr(0, i)))
                 mkdir(covers.substr(0, i).c_str(), 0775);
     }
-    if (!atomicfile::copyFile(srcFile, dest, 0600)) {
+    if (!nanoshared::copyFile(srcFile, dest)) {
         ALOGW("boxart: %s not copied to %s: %s", srcFile.c_str(), dest.c_str(), strerror(errno));
         refuse("Copy failed.");
         return;
@@ -1183,19 +1184,8 @@ void NanoMenu::scraperStorageTick() {
     mDisplayDirty = true;
 }
 
-// Move one file across folders: rename when both sit on one filesystem, otherwise copy to a
-// temp file, fsync, rename into place and unlink the source. Returns false with the source
-// intact on any failure (the manifest then keeps pointing at the old path).
-static bool scraperMoveFile(const std::string& src, const std::string& dst) {
-    if (rename(src.c_str(), dst.c_str()) == 0) return true;
-    if (errno != EXDEV) return false;
-    if (!atomicfile::copyFile(src, dst, 0600)) return false;
-    unlink(src.c_str());
-    return true;
-}
-
 // Settings > Boxart Scraper > Boxart Folder (folder-picker target 7). Validates the folder like
-// the DraStic data folder (created if missing, must be writable), then moves every cover and
+// a data folder (created if missing, must be writable), then moves every cover and
 // fanart file the manifest knows about from the current folder on a worker thread behind the
 // scraper progress modal; scraperDrainResults switches the live folder + property when it is
 // done. Empty / "@default" (the "Use Default Folder" row) moves everything back to internal.
@@ -1306,7 +1296,7 @@ void NanoMenu::scrapeMoveThreadFunc(std::vector<std::pair<std::string, ScrapeEnt
         struct stat st;
         bool ok;
         if (stat(p.c_str(), &st) != 0) ok = (stat(np.c_str(), &st) == 0 && S_ISREG(st.st_mode));   // already there (retry)
-        else ok = scraperMoveFile(p, np);
+        else ok = nanoshared::moveFile(p, np);
         std::lock_guard<std::mutex> lk(mScrapeMutex);
         mScrapeDone++; FrameFlag::wakeThrottled();
         if (ok) { mScrapeHits++; p = np; }

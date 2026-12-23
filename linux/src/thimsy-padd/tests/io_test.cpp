@@ -17,6 +17,7 @@
 #include <sys/un.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <map>
 #include <set>
 #include <string>
@@ -108,7 +109,7 @@ TEST(Io, ListNodesReadsSysfs) {
 
 TEST(Io, ListNodesTellsUinputFromUhid) {
     // /sys/class/input/eventN is a link into /sys/devices: a Bluetooth LE pad's runs through uhid
-    // and is taken; a uinput device's is not; a mirror whose path says nothing is known by its phys.
+    // and is taken; a uinput device's is not; padd's own device whose path says nothing is known by its phys.
     std::string d = scratch();
     ASSERT_FALSE(d.empty());
     const std::string uhid = d + "/devices/virtual/misc/uhid/0005:045E:0B13.0001/input/input20/event11";
@@ -386,101 +387,120 @@ TEST(Io, UinputForceFeedbackHandshake) {
     close(sv[1]);
 }
 
-TEST(Io, MirrorSetupKeepsThePadsIdentity) {
-    int sv[2];
-    ASSERT_EQ(socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, sv), 0);
-    NodeInfo info;
-    info.name = "Sony Interactive Entertainment Wireless Controller";
-    info.phys = "usb-xhci-hcd.0.auto-1/input3";
-    info.bus = BUS_USB;
-    info.vendor = 0x054c;
-    info.product = 0x09cc;
-    info.version = 0x8111;
-    SourceCaps caps;
-    caps.keys = {BTN_SOUTH, BTN_MODE};
-    caps.abs[ABS_X] = AbsInfo{0, 0, 255, 0, 15, 0};
-    caps.abs[ABS_HAT0X] = AbsInfo{0, -1, 1, 0, 0, 0};
-    caps.ff = {FF_RUMBLE, FF_PERIODIC, FF_GAIN};
-    caps.props = {INPUT_PROP_DIRECT};
-    Recorder rec;
-    std::string err;
-    std::unique_ptr<UinputSink> s =
-        UinputSink::createOnFd(sv[0], mirrorSetup(info, caps, 2, kTagXbox, 10), rec.fn(), &err);
-    ASSERT_NE(s, nullptr) << err;
-    EXPECT_EQ(rec.calls, (std::vector<std::string>{
-                             "version", "evbit EV_KEY", "keybit BTN_SOUTH", "keybit BTN_MODE", "evbit EV_ABS",
-                             "absbit ABS_X", "abs ABS_X 0 255", "absbit ABS_HAT0X", "abs ABS_HAT0X -1 1",
-                             "evbit EV_MSC", "mscbit MSC_SERIAL", "propbit 1", "evbit EV_FF", "ffbit 80", "ffbit 81",
-                             "ffbit 96", "phys thimsy-padd/p2/usb-xhci-hcd.0.auto-1/input3",
-                             "setup Sony Interactive Entertainment Wireless Controller 0003:054c:09cc v33041 ff10",
-                             "create"}));
-    EXPECT_EQ(rec.absValue[ABS_X], 128);  // created at rest (core/Mirror.h restValue)
-    EXPECT_EQ(rec.absValue[ABS_HAT0X], 0);
-    close(sv[1]);
+// Every player's device is Thimsy Gamepad's twin: one identity, one set of controls, its own name and phys.
+TEST(Io, APlayersDeviceDiffersInNameAndPhysOnly) {
+    Layout l;
+    l.padKeys = {BTN_SOUTH, BTN_MODE};
+    l.padAbs[ABS_X] = AbsInfo{0, -32768, 32767, 16, 128, 0};
+    l.msc = true;
+    l.ff = true;
+    auto made = [&l](int player) {
+        int sv[2] = {-1, -1};
+        EXPECT_EQ(socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, sv), 0);
+        Recorder rec;
+        std::string err;
+        std::unique_ptr<UinputSink> s = UinputSink::createOnFd(sv[0], padSetup(l, 16, player), rec.fn(), &err);
+        EXPECT_NE(s, nullptr) << err;
+        close(sv[1]);
+        return rec.calls;
+    };
+    const std::vector<std::string> one = made(1), sixteen = made(16);
+    ASSERT_EQ(one.size(), sixteen.size());
+    std::vector<std::string> differ;
+    for (size_t i = 0; i < one.size(); ++i) {
+        if (one[i] != sixteen[i]) differ.push_back(one[i] + " | " + sixteen[i]);
+    }
+    EXPECT_EQ(differ, (std::vector<std::string>{
+                          "phys thimsy-padd/p1 | phys thimsy-padd/p16",
+                          "setup Thimsy Gamepad 0006:5448:0001 v1 ff16 | setup Thimsy Player 16 0006:5448:0001 v16 ff16"}));
+    EXPECT_EQ(std::count(one.begin(), one.end(), "ffbit " + std::to_string(FF_RUMBLE)), 1);
 }
 
-namespace {
-
-struct PassHandler : UinputSink::FfPassHandler {
-    std::vector<std::string> log;
-    int upload(const struct ff_effect& e) override {
-        log.push_back("upload " + std::to_string(e.id) + " type " + std::to_string(e.type));
-        return 0;
-    }
-    int erase(int id) override {
-        log.push_back("erase " + std::to_string(id));
-        return 0;
-    }
-    void play(int id, int count) override { log.push_back("play " + std::to_string(id) + " " + std::to_string(count)); }
-    void gain(uint16_t g) override { log.push_back("gain " + std::to_string(g)); }
-    void autocenter(uint16_t v) override { log.push_back("autocenter " + std::to_string(v)); }
-};
-
-}  // namespace
-
-TEST(Io, MirrorForceFeedbackPassesEveryEffectType) {
-    int sv[2];
-    ASSERT_EQ(socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, sv), 0);
-    Recorder rec;
-    std::string err;
-    SourceCaps caps;
-    caps.ff = {FF_RUMBLE, FF_PERIODIC};
-    std::unique_ptr<UinputSink> s =
-        UinputSink::createOnFd(sv[0], mirrorSetup(NodeInfo{}, caps, 2, 0, 16), rec.fn(), &err);
-    ASSERT_NE(s, nullptr) << err;
-    rec.calls.clear();
-    memset(&rec.upload, 0, sizeof rec.upload);
-    rec.upload.effect.type = FF_PERIODIC;
-    rec.upload.effect.id = 4;
-    memset(&rec.erase, 0, sizeof rec.erase);
-    rec.erase.effect_id = 4;
-    std::vector<input_event> in = {ev(EV_UINPUT, UI_FF_UPLOAD, 7), ev(EV_FF, 4, 2), ev(EV_FF, FF_GAIN, 0x8000),
-                                   ev(EV_FF, FF_AUTOCENTER, 0x1000), ev(EV_UINPUT, UI_FF_ERASE, 8)};
-    ASSERT_EQ(write(sv[1], in.data(), in.size() * sizeof in[0]), static_cast<ssize_t>(in.size() * sizeof in[0]));
-    PassHandler h;
-    EXPECT_TRUE(s->handleRequests(&h));
-    EXPECT_EQ(h.log, (std::vector<std::string>{"upload 4 type " + std::to_string(FF_PERIODIC), "play 4 2",
-                                               "gain 32768", "autocenter 4096", "erase 4"}));
-    EXPECT_EQ(rec.calls, (std::vector<std::string>{"begin-upload 7", "end-upload 7 0", "begin-erase 8",
-                                                   "end-erase 8 0"}));
-    close(sv[1]);
+// A controller's other nodes (its consumer keys, a DualSense's touchpad) are player 1's keyboard or mouse to
+// libinput while it is another player: padd holds those too. Its motion sensor and other controllers' nodes
+// it leaves alone.
+TEST(Io, TheCompanionsOfAPad) {
+    NodeInfo pad;
+    pad.name = "DualSense Wireless Controller";
+    pad.bus = BUS_USB;
+    pad.vendor = 0x054c;
+    pad.product = 0x0ce6;
+    pad.phys = "usb-xhci-hcd.0.auto-1/input3";
+    pad.uniq = "a0:ab:51:00:00:01";
+    NodeEntry touch;
+    touch.event = "event12";
+    touch.name = "DualSense Wireless Controller Touchpad";
+    touch.cls.name = touch.name;
+    touch.cls.phys = pad.phys;
+    touch.cls.bus = BUS_USB;
+    touch.cls.ev = {EV_SYN, EV_KEY, EV_ABS};
+    touch.cls.keys = {BTN_LEFT, BTN_TOUCH};
+    touch.cls.abs = {ABS_X, ABS_Y};
+    touch.cls.props = {INPUT_PROP_POINTER, INPUT_PROP_BUTTONPAD};
+    touch.uniq = pad.uniq;
+    touch.vendor = pad.vendor;
+    touch.product = pad.product;
+    EXPECT_TRUE(companionOf(touch, pad));
+    NodeEntry other = touch;  // the same model, another one
+    other.uniq = "a0:ab:51:00:00:02";
+    other.cls.phys = "usb-xhci-hcd.0.auto-2/input3";
+    EXPECT_FALSE(companionOf(other, pad));
+    NodeEntry motion = touch;
+    motion.cls.props = {INPUT_PROP_ACCELEROMETER};
+    motion.cls.ev = {EV_SYN, EV_ABS};
+    EXPECT_FALSE(companionOf(motion, pad));
+    NodeEntry ours = touch;  // a uinput device that copies its identity
+    ours.cls.isVirtual = true;
+    EXPECT_FALSE(companionOf(ours, pad));
+    NodeEntry lights = touch;  // nothing to press
+    lights.cls.ev = {EV_SYN, EV_LED};
+    EXPECT_FALSE(companionOf(lights, pad));
 }
 
-TEST(Io, ForceFeedbackPassThroughNeedsAMappedId) {
-    int sv[2];
-    ASSERT_EQ(socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, sv), 0);
-    std::unique_ptr<EvdevSource> s = EvdevSource::adopt(sv[0], "test", NodeInfo{}, SourceCaps{});
-    EXPECT_EQ(s->ffErase(3), -EINVAL);  // never uploaded
-    EXPECT_FALSE(s->ffPlay(3, 1));
-    char buf[64];
-    EXPECT_LT(read(sv[1], buf, sizeof buf), 0);  // nothing uploaded: nothing written
-    EXPECT_TRUE(s->ffWrite(FF_GAIN, 0x4000));
-    input_event got;
-    ASSERT_EQ(read(sv[1], &got, sizeof got), static_cast<ssize_t>(sizeof got));
-    EXPECT_EQ(got.type, EV_FF);
-    EXPECT_EQ(got.code, FF_GAIN);
-    EXPECT_EQ(got.value, 0x4000);
-    close(sv[1]);
+TEST(Io, TheOrderPadsAreNumberedInAtBoot) {
+    auto node = [](const char* event, int bus, const char* phys, const char* uniq) {
+        NodeEntry n;
+        n.event = event;
+        n.cls.bus = bus;
+        n.cls.phys = phys;
+        n.uniq = uniq;
+        return n;
+    };
+    std::vector<NodeEntry> found = {node("event3", BUS_BLUETOOTH, "a0", "bb:02"), node("event4", BUS_USB, "usb-1.2/input0", ""),
+                                    node("event5", BUS_VIRTUAL, "", ""), node("event6", BUS_BLUETOOTH, "a0", "bb:01"),
+                                    node("event7", BUS_USB, "usb-1.1/input0", "")};
+    std::stable_sort(found.begin(), found.end(), bootsBefore);
+    std::vector<std::string> order;
+    for (const NodeEntry& n : found) order.push_back(n.event);
+    EXPECT_EQ(order, (std::vector<std::string>{"event7", "event4", "event6", "event3", "event5"}));
+}
+
+TEST(Io, TheUsbInterfaceOfANode) {
+    const std::string d = scratch();
+    auto put = [](const std::string& path, const std::string& text) {
+        ASSERT_TRUE(thimsy::writeFileAtomic(path, text)) << path;
+    };
+    // xpad: the input device's parent is the interface. A HID pad: the HID device is between them.
+    ASSERT_TRUE(thimsy::makeDirs(d + "/dev/usb/1-1:1.2/input/input4/event4"));
+    ASSERT_TRUE(thimsy::makeDirs(d + "/dev/usb/1-2:1.3/0003:054C:0CE6.0001/input/input5/event5"));
+    ASSERT_TRUE(thimsy::makeDirs(d + "/dev/virtual/input/input6/event6"));
+    ASSERT_TRUE(thimsy::makeDirs(d + "/class/input"));
+    put(d + "/dev/usb/1-1:1.2/bInterfaceNumber", "02\n");
+    put(d + "/dev/usb/1-2:1.3/bInterfaceNumber", "0a\n");
+    const std::string x = d + "/dev/usb/1-1:1.2", h = d + "/dev/usb/1-2:1.3/0003:054C:0CE6.0001";
+    auto link = [](const std::string& to, const std::string& at) { ASSERT_EQ(symlink(to.c_str(), at.c_str()), 0) << at; };
+    link(x + "/input/input4", x + "/input/input4/event4/device");
+    link(x, x + "/input/input4/device");
+    link(h + "/input/input5", h + "/input/input5/event5/device");
+    link(h, h + "/input/input5/device");
+    link(d + "/dev/virtual/input/input6", d + "/dev/virtual/input/input6/event6/device");
+    link(x + "/input/input4/event4", d + "/class/input/event4");
+    link(h + "/input/input5/event5", d + "/class/input/event5");
+    link(d + "/dev/virtual/input/input6/event6", d + "/class/input/event6");
+    EXPECT_EQ(usbInterfaceOf(d, "event4"), 2);
+    EXPECT_EQ(usbInterfaceOf(d, "event5"), 10);
+    EXPECT_EQ(usbInterfaceOf(d, "event6"), -1);
+    EXPECT_EQ(usbInterfaceOf(d, "event9"), -1);
 }
 
 TEST(Io, ControlFollowsSwapAndTheStage) {
@@ -589,7 +609,7 @@ TEST(Io, TapSendsOnePacketPerBatch) {
     ASSERT_EQ(n, 24);
     EXPECT_EQ(r[1].code, ABS_HAT0Y);
     EXPECT_EQ(r[1].value, -1);
-    // A mirror's batch names its player and its pad's code family (an xpad pad's: 1, XInput); a
+    // A batch names its player and its pad's code family (3, and 1: XInput, as a test); a
     // summon is a batch of its own.
     t->send({{Dev::Tap, EV_KEY, BTN_EAST, 1}, {Dev::Tap, EV_SYN, SYN_REPORT, 0}}, 3, 1);
     n = recv(c, r, sizeof r, 0);

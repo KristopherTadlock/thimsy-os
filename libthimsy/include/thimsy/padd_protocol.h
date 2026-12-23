@@ -53,35 +53,71 @@ inline constexpr uint16_t kTapSummonRecord = 0xF5;
 
 // ---- padd's devices ----
 
-// Every device padd makes has a phys starting so (Thimsy Gamepad "thimsy-padd/p1", a mirror
-// "thimsy-padd/p<N>/<the pad's phys>"); no real device has it.
+// Every device padd makes has a phys starting so: player N's is "thimsy-padd/p<N>" ("Thimsy Gamepad" for
+// player 1, "Thimsy Player <N>" for 2 to 16); no real device has it. The players' devices have one
+// identity (bus 0006, 5448:0001, the version being the player's number) and one set of buttons and axes, whatever pad is behind them
+// (docs/linux/controls.md 4.2), so an emulator is bound to them once, by name.
 inline constexpr const char* kPhysPrefix = "thimsy-padd/";
-// sys.thimsy.padd.player.<N>: "<event node> <vendor>:<product> <name>" for player N, which the launch
-// reads to pin RetroArch's ports; padd publishes players 1 to kMaxPublishedPlayers.
+inline constexpr const char* kPlayerNamePrefix = "Thimsy Player ";
+// sys.thimsy.padd.player.<N>: "<event node> <vendor>:<product> <name>" of player N's device, whose
+// nodes the launch gives SDL in player order (Launcher.h's sdlDeviceOrder); padd publishes players 1 to
+// kMaxPublishedPlayers. "" for a player with no device. The name is the device's, not the pad's: pads are in kSlotsFile.
 inline constexpr const char* kPlayerKeyPrefix = "sys.thimsy.padd.player.";
-inline constexpr int kMaxPublishedPlayers = 8;
-// sys.thimsy.padd.merged: the external pad merged into Thimsy Gamepad (Merge Controllers on: player
-// 1's external controller), in sys.thimsy.padd.player.<N>'s form; empty when none is.
+inline constexpr int kMaxPublishedPlayers = 16;
+// sys.thimsy.padd.merged: the external pad Merge Controllers feeds into Thimsy Gamepad (not one set to
+// Player 1 by hand), as "- <vendor>:<product> <the pad's name>"; empty when none is.
 inline constexpr const char* kMergedKey = "sys.thimsy.padd.merged";
 // The store's longest value (a property's 91 bytes).
 inline constexpr std::size_t kValueMax = 91;
 
 // ---- the External Controllers sub-section (OA-77; Nano's platform/linux/ExternalPads.cpp) ----
 
-// sys.thimsy.padd.pads: every external pad padd has placed, as "<id>:<player>" pairs separated by
-// spaces, lowest player first ("3:1 5:2"; empty when none). The id is padd's handle for the pad, the
-// same while it stays connected and never given to another pad while padd runs (a pad that
-// reconnects gets a new one; a padd started again starts elsewhere), so a request for a pad that
-// went changes nothing; the player is 1 for the pad merged into Thimsy Gamepad. A pad's name is in
-// sys.thimsy.padd.player.<N> (or sys.thimsy.padd.merged for player 1). Pairs that would pass
-// kValueMax are left out.
+// The slots file (player_slots_plan.md 7.8 and 19; OA-85): which player every controller is, with its
+// name, whether it waits, was set by hand and has a motor, which players' devices stand, and the numbers
+// of controllers that left, in gammapad's own format (frameworks' /data/misc/gammapad/slots), so
+// nano/NanoExtPads.h's parseSlots reads both. A whole new file each time (renamed over the old one),
+// mode 0644, and then kSlotsGenKey gets a new number: read the file when it moves, never on a timer.
+inline constexpr const char* kSlotsFile = "/run/thimsy/padd-slots";
+inline constexpr const char* kSlotsGenKey = "sys.thimsy.padd.slots_gen";
+// How many players each app takes (mods/gammapad/players.txt, the file Android's gammapad reads), by the
+// definition's package; an app with no row takes all 16.
+inline constexpr const char* kPlayersFile = "/usr/share/thimsy/padd/players.txt";
+
+// sys.thimsy.padd.pads: every external pad that has a player, as "<id>:<player>" pairs separated by
+// spaces, lowest player first ("3:1 5:2"; empty when none). Pairs that would pass kValueMax are left
+// out (it holds about nine), so the whole list is kSlotsFile, with the same ids. The id is the
+// controller's, the same while it stays connected (over a restart of padd too) and never given to another
+// controller while padd runs, so a request for one that went changes nothing.
 inline constexpr const char* kPadsKey = "sys.thimsy.padd.pads";
-// sys.thimsy.padd.assign: Nano's request to give a pad a player number, "<seq> <id> <player>". padd
-// acts on each new value once (a new seq: Nano writes the last seq it finds there plus one), by
-// nano/NanoPadMerge.h's PlayerPlan::assign (a number another pad holds is swapped), and publishes the
-// result in kPadsKey; a request the rule refuses, or for an id no connected pad has, changes
-// nothing. A value already there when padd starts is an earlier padd's, never acted on.
+// Nano's commands and padd's answers. Each command starts with a number Nano raises by one from the value
+// it finds there; padd acts once on each new one, and never on a value already there when it starts
+// (kIdentifyKey's state apart).
+//
+// sys.thimsy.padd.assign: "<seq> <id> <player>": the controller gets this number by hand, shared when
+// another has it (nobody else moves); 0 is Automatic. The built-in controls, a number over 16 and an id
+// no connected controller has change nothing.
 inline constexpr const char* kAssignKey = "sys.thimsy.padd.assign";
+// sys.thimsy.padd.identify: "<seq> on" while Nano's External Controllers sub-section is open, "<seq> off"
+// after. While it is on, and Nano has the pad (its menu over a game, or no game in front), every
+// controller's presses are reported in kPressedKey and kVibrateKey is answered. It is a state: a padd that
+// starts takes the one it finds.
+inline constexpr const char* kIdentifyKey = "sys.thimsy.padd.identify";
+// sys.thimsy.padd.vibrate: "<seq> <id>": this controller buzzes (400 ms), at most once a second.
+inline constexpr const char* kVibrateKey = "sys.thimsy.padd.vibrate";
+// sys.thimsy.padd.vibrated: "<seq> <answer>", kVibrateKey's seq and "ok", "busy" (within the second),
+// "nomotor", "gone" (no such controller) or "fail".
+inline constexpr const char* kVibratedKey = "sys.thimsy.padd.vibrated";
+// sys.thimsy.padd.pressed: "<seq> <id> [<id> ...]": the controller whose button was just pressed, then the
+// others pressed in the last 250 ms, newest first; at most one report per controller in 250 ms.
+inline constexpr const char* kPressedKey = "sys.thimsy.padd.pressed";
+// Nano's own name on both builds (nano/NanoSlots.h's kSessionProp): "<seq>;<package or runner:...>" before
+// it starts an app or its own libretro runner, "<seq>;" when that ended. padd keeps a session for it: a
+// player's device whose pad drops out stays until the session ends, the app's standby players stand from
+// its start, and a runner's row in kPlayersFile applies. kSlotsFile's "session <seq>" line is the answer.
+inline constexpr const char* kSessionKey = "sys.gammaos.gamepad.session";
+// The session's own list of launches parked behind the home, "<n>:<package>" separated by commas: a parked
+// app's players' devices stay.
+inline constexpr const char* kLaunchParkedKey = "sys.thimsy.launch.parked";
 
 struct PadPlace {
     int id = -1;
@@ -133,17 +169,21 @@ inline bool parseAssign(const std::string& v, long* seq, int* id, int* player) {
     if (e == p || *e != ' ') return false;
     p = e + 1;
     const long i = std::strtol(p, &e, 10);
-    if (e == p || *e != ' ' || i < 0) return false;
+    if (e == p || *e != ' ' || i < 0 || i > 0x7fffffffL) return false;
     p = e + 1;
     const long n = std::strtol(p, &e, 10);
-    if (e == p || *e != 0) return false;
+    if (e == p || *e != 0 || n < 0 || n > kMaxPublishedPlayers) return false;
     *seq = s;
     *id = static_cast<int>(i);
     *player = static_cast<int>(n);
     return true;
 }
 
-// The pad's name in a sys.thimsy.padd.player.<N> or sys.thimsy.padd.merged value ("<event node>
+// kVibrateKey's and kIdentifyKey's values.
+inline std::string vibrateValue(long seq, int id) { return std::to_string(seq) + " " + std::to_string(id); }
+inline std::string identifyValue(long seq, bool on) { return std::to_string(seq) + (on ? " on" : " off"); }
+
+// The name in a sys.thimsy.padd.player.<N> or sys.thimsy.padd.merged value ("<event node>
 // <vendor>:<product> <name>"); "" when there is none.
 inline std::string nameOfPlayerValue(const std::string& v) {
     const size_t a = v.find(' ');
@@ -159,6 +199,9 @@ inline constexpr const char* kSdlMappingFile = "gamecontrollerdb.txt";
 // kInputDir + "/" + kSdlMappingFile: SDL_GAMECONTROLLERCONFIG_FILE in every game's environment.
 inline constexpr const char* kSdlMappingPath = "/run/thimsy/input/gamecontrollerdb.txt";
 inline constexpr const char* kRetroarchAutoconfigFile = "autoconfig/udev/Thimsy Gamepad.cfg";
+// Players 2 to 16's: this directory and "Thimsy Player <N>.cfg". kSdlMappingFile has a line for each
+// player: their identities differ in the version, which is the player's number.
+inline constexpr const char* kRetroarchAutoconfigDir = "autoconfig/udev";
 
 // ---- the settings padd follows (Android's names: gammapad's and PhoneWindowManager's) ----
 
@@ -225,13 +268,14 @@ inline constexpr const char* kPaddSettings[] = {
 #undef THIMSY_PADD_WATCH
 
 // The keys, and the prefixes ending in '.', whose changes wake padd's loop: every kPaddSettings key,
-// intercept, the stage and Nano's reassignment requests, then the packages' (THIMSY_PADD_WATCH).
+// intercept, the stage, Nano's commands for the External Controllers sub-section, Nano's sessions and the
+// parked launches, then the packages' (THIMSY_PADD_WATCH).
 #define THIMSY_PADD_KEY(name, value)
 #define THIMSY_PADD_SETTING(key)
 #define THIMSY_PADD_WATCH(key) key,
 inline constexpr const char* kWatchedKeys[] = {
     kInterceptKey, "persist.gammaos.gamepad.", "persist.gammaos.hotkeys.", "sys.gammaos.bindings.",
-    "sys.thimsy.stage.", kAssignKey,
+    "sys.thimsy.stage.", kAssignKey, kIdentifyKey, kVibrateKey, kSessionKey, kLaunchParkedKey,
 #include "padd_settings.d/fragments.inc"
 };
 #undef THIMSY_PADD_KEY

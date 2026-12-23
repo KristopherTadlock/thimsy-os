@@ -33,14 +33,21 @@ an Android emulator's and is not installed on Linux.
   never has it, so Android's Quick Menu is unchanged.
 
 A Linux rule may carry `"always"` (applied with Universal Hotkeys off too) or
-`"requires"` only when it is set once (`"mode": "once"`, or `"onceFile": true`):
-the sharp bilinear defaults (owner54-6, docs/linux/DECISIONS.md CU-SYNC56-7).
+`"requires"` only when it is set once (`"mode": "once"` or `"onceIfDefault"`,
+or `"onceFile": true`): the sharp bilinear defaults (owner54-6,
+docs/linux/DECISIONS.md CU-SYNC56-7) and the players' bindings (OA-86).
 Its `requires` names a file the image installs under `/usr/share/`, Thimsy's
 shaders in `/usr/share/retroarch/shaders/shaders_glsl/thimsy/` (the retroarch
 package's copy of `mods/shaders/thimsy`), never a user's file;
 `linux/tests/test_hotkey_profiles.py` holds both. A once rule's record is the
 `<file>#once` entry of Nano's ownership sidecar (`/data/system/nano_pads_owned.json`,
 under `/storage/.config/thimsy/data`), which a factory reset clears.
+
+The players' bindings (`"mode": "onceIfDefault"`) name thimsy-padd's devices,
+`Thimsy Gamepad` for player 1 and `Thimsy Player 2` to `16`: each setting is
+written once, and only where it is still one of the emulator's own `defaults`.
+An emulator that plays with player 1 alone, or reads the player from the device
+(YabaSanshiro 2's frontend), has none.
 
 A user's own profile goes in `/storage/.config/thimsy/hotkeys/`, as a whole
 profile; inside an action, a `"linux"` object replaces the action on Linux.

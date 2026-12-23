@@ -1143,6 +1143,9 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
         property_get("sys.gammaos.nano.launch_app", topApp, "");
         std::string cur = nanolaunch::isValidPackageName(topApp) ? topApp : "";
         if (cur != pkg) clearLaunchedGame();
+        // review X1: this app replaces the one on both panels and has the pad: gammapad's session for it
+        // first (a property write; the force-stop and start below take far longer than its answer).
+        appSessionWrite(pkg);
         commitLaunch(LaunchTuple().app(pkg.c_str()));
         property_set("sys.gammaos.nano.app_launched", "1");
         // It is on both panels and takes the pad and the touches: what kept them from the app under the
@@ -1192,6 +1195,7 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
             mCcForceVisible = false;       // launching dismisses the KEY_ALL_APPLICATIONS overlay
             int td = property_get_int32("persist.gammaos.nano.cc.topdisplay", 2);   // top panel = display 2 (RG DS)
             clearLaunchedGame();
+            appSessionWrite(pkg);   // review X1: it becomes the top app, which has the pad (the session first)
             commitLaunch(LaunchTuple()
                     .app(pkg.c_str())
                     .launchedPkg(pkg.c_str()));
@@ -1362,7 +1366,8 @@ bool NanoMenu::ccPollTopTapDown() {
     return down;
 }
 
-// Drain the gamepad key device (RG DS: "Xbox Wireless Controller"; override persist.gammaos.nano.cc.keydev)
+// Drain the gamepad key device (slot 1, "Thimsy Player 1"; override persist.gammaos.nano.cc.keydev;
+// with no slot device, Controller Enable off, the RG DS's own "Xbox Wireless Controller")
 // and report whether KEY_ALL_APPLICATIONS was pressed this poll. The park loop toggles mCcForceVisible on a
 // down-edge to summon/dismiss the Control Center over any running app (a dual-stack app or a grid-launched
 // bottom app). nano holds its own un-grabbed fd, so this peek does not steal the key from the framework -
@@ -1370,9 +1375,19 @@ bool NanoMenu::ccPollTopTapDown() {
 // drains the fd to empty each call so a session-long backlog cannot replay a stale press.
 bool NanoMenu::ccPollAllAppsKey() {
     char dev[PROPERTY_VALUE_MAX] = {};
-    property_get("persist.gammaos.nano.cc.keydev", dev, "Xbox Wireless Controller");
+    // padmerge56 (sections 12, 18): the key device is slot 1; a stored old default
+    // migrates (slots56), a name the user chose stays.
+    property_get("persist.gammaos.nano.cc.keydev", dev, "Thimsy Player 1");
+    if (strcmp(dev, "Xbox Wireless Controller") == 0) {
+        strcpy(dev, "Thimsy Player 1");
+        property_set("persist.gammaos.nano.cc.keydev", dev);
+    }
     int kfd = -1;
     for (const auto& kv : mInputFdNames) if (kv.second == dev) { kfd = kv.first; break; }
+    // No slot device (Controller Enable off, gammapad down): the pad is the raw device, as before.
+    if (kfd < 0 && strcmp(dev, "Thimsy Player 1") == 0)
+        for (const auto& kv : mInputFdNames)
+            if (kv.second == "Xbox Wireless Controller") { kfd = kv.first; break; }
     if (kfd < 0) return false;
     static const int kAllApps = 204;   // KEY_ALL_APPLICATIONS (may be absent from older input headers)
     bool pressed = false;
@@ -1624,9 +1639,8 @@ void NanoMenu::ccTouchFrame() {
                 property_set("persist.gammaos.multidisplay.split_brightness.d1.last", c);
             } else {
                 // Unified brightness: this is nano's own level too. The home re-asserts mBrightness
-                // (applyBrightness) the moment the app exits, and a fresh process after a DRM
-                // drastic-nano session adopts persist.gammaos.nano.brightness on its first tick, so
-                // unless both are updated here the Control Centre change is undone on return to the
+                // (applyBrightness) the moment the app exits, and a fresh process starts with
+                // persist.gammaos.nano.brightness, so unless both are updated here the Control Centre change is undone on return to the
                 // menu. Scale the raw node value to nano's 0..255 level (max is 255 on this panel).
                 const int mx = (mCcHeldSlider == 0) ? sCc.briTopMax : sCc.briBotMax;
                 int lvl = (mx > 0) ? (int)lroundf((float)v * 255.0f / (float)mx) : v;

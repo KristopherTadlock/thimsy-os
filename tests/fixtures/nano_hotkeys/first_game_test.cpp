@@ -468,7 +468,7 @@ TEST(FirstGame, LaunchProvisionsOnlyTheLaunchedApp) {
 TEST(FirstGame, LaunchOfAnAppWithoutRulesDoesNothing) {
     const auto profiles = shippedProfiles();
     const std::set<std::string> none;
-    EXPECT_TRUE(nanohotkeys::launchProfiles(profiles, "com.rfandango.haku_x", none).empty());   // no rules
+    EXPECT_TRUE(nanohotkeys::launchProfiles(profiles, "org.vita3k.emulator", none).empty());   // no rules
     EXPECT_TRUE(nanohotkeys::launchProfiles(profiles, "com.example.notes", none).empty());      // no profile
     EXPECT_TRUE(nanohotkeys::launchProfiles(profiles, "*", none).empty());                      // the fallback's
     EXPECT_TRUE(nanohotkeys::launchProfiles(profiles, "", none).empty());
@@ -701,17 +701,17 @@ TEST(FirstGame, LaunchL3R3FollowTheCombo) {
     l.in.kept = true;
     EXPECT_EQ(nanohotkeys::LaunchRun::kKept, l.run("me.magnum.melondualds"));
     l.in.kept = false;
-    EXPECT_EQ(nanohotkeys::LaunchRun::kNoRules, l.run("com.rfandango.haku_x"));
+    EXPECT_EQ(nanohotkeys::LaunchRun::kNoRules, l.run("org.vita3k.emulator"));
     EXPECT_EQ(3, read);
     nanoowned::testOwnedFiles().erase(sidecar);
 }
 
 TEST(FirstGame, LaunchOfAnAppWithoutPrivateRulesDoesNothing) {
-    // hakuX has no rules: no mark, no lock. Dolphin's rules are on shared storage: marked (the
+    // Vita3K has no rules (hakuX has had its player-slot rule since padmerge56): no mark, no lock. Dolphin's rules are on shared storage: marked (the
     // background run leaves it alone while it starts), but nothing done at the launch.
     Launch l({});
     ASSERT_TRUE(!l.root.empty());
-    EXPECT_EQ(nanohotkeys::LaunchRun::kNoRules, l.run("com.rfandango.haku_x"));
+    EXPECT_EQ(nanohotkeys::LaunchRun::kNoRules, l.run("org.vita3k.emulator"));
     EXPECT_EQ(0u, testProperties().count(nanohotkeys::kLaunchMarkProp));
     EXPECT_EQ(nanohotkeys::LaunchRun::kNoRules, l.run("org.dolphinemu.dolphinemu"));
     EXPECT_EQ("org.dolphinemu.dolphinemu 5000000", testProperties()[nanohotkeys::kLaunchMarkProp]);

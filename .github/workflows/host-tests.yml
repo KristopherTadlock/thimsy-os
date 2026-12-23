@@ -64,6 +64,15 @@ jobs:
 
       # A suite that failed does not hold the next ones back: one run names every fault. The job fails
       # either way.
+
+      # The player slots' heavy tests (gammapad's and Nano's code cut from the patch and built with g++, the
+      # framework's Java with javac), which quick skips and nothing else runs.
+      - name: Player slot tests (slow tier)
+        if: ${{ !cancelled() && steps.base.outcome == 'success' }}
+        env:
+          THIMSY_NEED_JAVA: 1
+        run: tests/run.sh slow -k padmerge56
+
       - name: Nano tree tests
         if: ${{ !cancelled() && steps.base.outcome == 'success' }}
         env:
@@ -85,6 +94,17 @@ jobs:
           MAKEFLAGS: -k
           THIMSY_NEED_USERNS: 1   # the network shares' mount test fails, not skips, without them
         run: tests/run.sh cxx
+
+      # thimsy-padd as a program, on input devices the runner's kernel makes (uinput, uhid): the players'
+      # devices, a pad that drops out in a game, a restart. After the C++ suites, which build it.
+      - name: thimsy-padd on the kernel's input devices
+        if: ${{ !cancelled() && steps.base.outcome == 'success' }}
+        run: |
+          sudo modprobe -a uinput uhid hid-generic
+          make -C libthimsy -j2 all
+          make -C linux/src/thimsy-padd -j2 all
+          sudo python3 linux/src/thimsy-padd/tests/daemon_e2e.py \
+            "$HOME/.cache/thimsy/thimsy-padd/rel/thimsy-padd" "$HOME/.cache/thimsy/libthimsy/rel/thimsy-prop"
 
       # Every built-in shader compiled and drawn, the runner's rules and the pixel grid's passes, on Mesa's
       # llvmpipe: no GPU and no display.

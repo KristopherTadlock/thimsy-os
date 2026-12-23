@@ -24,9 +24,18 @@ THIMSY_FFMPEG_SITE = https://ffmpeg.org/releases
 # every Rockchip family but RK3588. The same series as Karlman's branch
 # v4l2-request-n8.1 (github.com/Kwiboo/FFmpeg) and the draft upstream PR 20847,
 # which is not merged (read 2026-11-27). Downloaded at the first build, from
-# the pinned commit; its hash goes in thimsy-ffmpeg.hash then.
-THIMSY_FFMPEG_PATCH = \
+# the pinned commit.
+# Two of its hunks in configure name OpenMAX lines around them, which FFmpeg 9.0
+# no longer has: ROCKNIX applies it with patch's default fuzz, Buildroot's
+# _PATCH allows none. So it is an extra download, applied here with that fuzz.
+THIMSY_FFMPEG_REQUEST_PATCH = \
 	https://raw.githubusercontent.com/ROCKNIX/distribution/1958e9c97f57e6873c31fbc3518d64843832d270/packages/multimedia/ffmpeg/patches/v4l2-request/0001-v4l2-request.patch
+THIMSY_FFMPEG_EXTRA_DOWNLOADS = $(THIMSY_FFMPEG_REQUEST_PATCH)
+define THIMSY_FFMPEG_APPLY_REQUEST_PATCH
+	patch -d $(@D) -p1 -F2 -E -t -N \
+		< $(THIMSY_FFMPEG_DL_DIR)/$(notdir $(THIMSY_FFMPEG_REQUEST_PATCH))
+endef
+THIMSY_FFMPEG_POST_PATCH_HOOKS += THIMSY_FFMPEG_APPLY_REQUEST_PATCH
 THIMSY_FFMPEG_INSTALL_STAGING = YES
 # A plain LGPL build: no --enable-gpl, --enable-nonfree or --enable-version3
 # (W7-RES-2). The patch is libavcodec and libavutil code under FFmpeg's LGPL
@@ -109,6 +118,9 @@ THIMSY_FFMPEG_CONF_OPTS += \
 	--enable-muxer=null \
 	$(addprefix --enable-encoder=,wrapped_avframe pcm_s16le) \
 	--enable-protocol=pipe
+else ifeq ($(BR2_PACKAGE_THIMSY_GST1_LIBAV),y)
+# The browser's gst-libav does not configure without libavfilter.
+THIMSY_FFMPEG_CONF_OPTS += --disable-programs --enable-avfilter
 else
 THIMSY_FFMPEG_CONF_OPTS += --disable-programs --disable-avfilter
 endif

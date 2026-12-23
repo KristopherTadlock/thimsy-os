@@ -30,7 +30,7 @@ class FakeMenu {
 
     FakeMenu();
     ~FakeMenu();
-    bool drasticParkEnabled() const;
+    bool removedFeatureEnabled() const;
     void nsTick(int dtMs, const std::string& why);
     Mode mode() const;
     const std::string& label() const;

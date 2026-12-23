@@ -7,7 +7,9 @@
 # Buildroot 2026.08.2's cog recipe (GPL-2.0, linux/gpl/README.md), cut to the
 # browser (CU-BROWSER): DRM and headless platforms, no libmanette, user-bus
 # control, and Thimsy's patches (linux/gpl/patches/thimsy-cog/0.18.5/, MIT:
-# keys, Nano's keyboard, process/memory, tabs). It installs cog-start and
+# keys, Nano's keyboard, process/memory, tabs, input devices that may only be
+# read), which Buildroot applies itself:
+# BR2_GLOBAL_PATCH_DIR's <package>/<version>/. It installs cog-start and
 # the web-browser feature marker Cap::WebBrowser reads.
 THIMSY_COG_VERSION = 0.18.5
 THIMSY_COG_SITE = https://wpewebkit.org/releases
@@ -27,12 +29,6 @@ THIMSY_COG_CONF_OPTS = \
 	-Dlibmanette=disabled \
 	-Dcog_dbus_control=user \
 	-Dwayland_weston_direct_display=false
-
-THIMSY_COG_PATCH_DIR = $(BR2_EXTERNAL_THIMSY_PATH)/gpl/patches/thimsy-cog/$(THIMSY_COG_VERSION)
-define THIMSY_COG_APPLY_THIMSY_PATCHES
-	$(APPLY_PATCHES) $(@D) $(THIMSY_COG_PATCH_DIR) \*.patch
-endef
-THIMSY_COG_POST_PATCH_HOOKS += THIMSY_COG_APPLY_THIMSY_PATCHES
 
 define THIMSY_COG_INSTALL_START_AND_MARKER
 	$(INSTALL) -D -m 0755 $(THIMSY_COG_PKGDIR)/cog-start \

@@ -90,6 +90,9 @@ wpa-action's lock, `active` and `mtu.<if>`), `/run/thimsy/ssh` (0700: D50ssh's
 shadow file, which it binds over `/etc/shadow`), `/tmp/dbus` (D35bluetooth's
 bus), D15swap's and D50ssh's lock files, and the file `/etc/resolv.conf` links
 to (wpa-action and udhcpc.script write the name servers through the link).
+`/etc/resolv.conf` links to `/run/resolv.conf`, not into `/tmp` as Buildroot has it: a launched game or
+app has a `/tmp` of its own (ROOT-ORDERS-2). `/run/thimsy/game` (0755) is root's, the settings a game
+reads (ROOT-ORDERS-3), and `/run/thimsy/osk` is `nano:library` 2770 (ROOT-ORDERS-4).
 `/run/thimsy/log` stays root's, 0755; the four logs Nano's user opens by name
 (`nano.log`, and the stage's `game.log`, `overlay.log` and `rescue.log`) live
 in `log/nano`, a folder of nano's own (0700), so Nano's ring can rename and
@@ -300,10 +303,13 @@ stamps are removed.
 before its reboot: it erases everything on the data partition but the card's
 `thimsy/` folder and `lost+found` (`/storage/.config`, `/storage/emulated`,
 `/storage/self`), so the tree and S01props' default settings are made again,
-and removes the flag last (a power cut erases again). Nothing is erased while
-a drive is mounted under `/storage`, or on a tmpfs `/storage`. The games
-drive is another partition and is kept (OQ-RESET, OA-83;
-`linux/docs/session.md`, System modules).
+and removes the flag last (a power cut erases again). The session's mount
+points are immutable, so each name's flag is cleared first; a name that stays
+is logged and the rest is erased. The order is good for one full pass: it is
+dropped, with nothing erased, when it is an earlier version's, while a drive is
+mounted under `/storage`, or when the mounts cannot be read (CU-FIRST-IMAGE-4).
+On a tmpfs `/storage` nothing is erased. The games drive is another partition
+and is kept (OQ-RESET, OA-83; `linux/docs/session.md`, System modules).
 
 ```
 /storage/.config/thimsy/
@@ -320,7 +326,7 @@ drive is another partition and is kept (OQ-RESET, OA-83;
 /storage/thimsy/        the card's thimsy/ folder (install.json)
 /storage/emulated/0/Android/   looked at on every boot: Nano starts no game without it
 /storage/self/primary -> /storage/emulated/0
-/storage/.config/ppsspp/ scummvm/ drastic/ flycast/ mupen64plus/
+/storage/.config/ppsspp/ scummvm/ flycast/ mupen64plus/
                         yabasanshiro2/ seedlessds/
                         the standalone emulators' config homes
 /storage/.local/share/  XDG's data home (Flycast's BIOS and VMUs, saves)
@@ -329,13 +335,15 @@ drive is another partition and is kept (OQ-RESET, OA-83;
 ```
 
 The last four entries are the game folders (`.tree-v2`; SeedlessDS's since
-`.tree-v3`, parity-17). A game runs as `nano`
+`.tree-v3`, parity-17). A game runs as `game` and an app as `app`
 with `HOME=/storage` (`mods/emulators/*.json`), and `/storage` and
-`/storage/.config` are root's, so nano can make nothing directly in them:
+`/storage/.config` are root's, so neither can make anything directly in them:
 what a definition, a wrapper script or XDG puts there is made here and given
-to nano below, and the game makes the rest inside. A program that writes
+to nano below, and the game, whose own these folders are in its view
+(ROOT-ORDERS-2), makes the rest inside. A program that writes
 another name straight into `$HOME` or `$HOME/.config` (some ports do) still
-cannot; a new emulator's folder is added here and to `nano_owner`
+cannot; a new emulator's folder is added here, to `nano_owner` and to the
+session's `core/LaunchViews.cpp`
 (`test_rcs.py` checks every path the definitions name).
 
 A later release that needs more bumps the stamp to `.tree-v4` (and
@@ -561,9 +569,12 @@ from `device.json`'s `family` and `modules` (the latter space-separated;
 
 ## SSH (decision OA-3)
 
-As on other handheld firmware: SSH is a switch, root logs in with the
-password `thimsy` until the user sets another, keys keep working, and only
-the local network can connect unless the user allows any network.
+As on other handheld firmware: SSH is a switch, keys work, and only the
+local network can connect unless the user allows any network. In dev images
+root logs in with the password `thimsy` until the user sets another. Release
+images have no default password (CU-PARITY-14-1, CU-FIRST-IMAGE-8): with only
+a key set the password is locked, and with neither a password nor a key of
+the user's own D50ssh warns, does not start SSH and exits 1.
 
 The settings, for D50ssh now and Nano's settings later:
 
@@ -571,7 +582,7 @@ The settings, for D50ssh now and Nano's settings later:
 |---|---|---|
 | SSH on | `persist.thimsy.ssh.enabled` in `persist.props` | `1` or `0`; unset: `1` on dev images, `0` on release images |
 | Any network | `persist.thimsy.ssh.any_network` in `persist.props` | `1` allows every address; unset or `0`: local network only |
-| Root's password | `/storage/.config/thimsy/ssh/root.hash`, 0600 | one line, a crypt(3) hash (`$6$...`); no file: the default `thimsy` |
+| Root's password | `/storage/.config/thimsy/ssh/root.hash`, 0600 | one line, a crypt(3) hash (`$6$...`); no file: `thimsy` in dev images, locked in release images |
 
 `/storage/.config` is on the boot card's ext4 partition named `data`
 (mounted at `/storage` by S00base), which updates do not rewrite, so the
@@ -584,8 +595,9 @@ open stay open on stop.
 keeps the image's root entry (locked on release images, empty on dev
 images). While SSH runs, D50ssh writes `/run/thimsy/ssh/shadow` (0600, in a
 0700 directory): the image's shadow with root's hash replaced by
-`root.hash`'s, or by the hash of `thimsy` built into D50ssh, and binds it
-over `/etc/shadow`; `stop` unbinds it. If the unbind fails, the file stays
+`root.hash`'s, or, with none (or with the published one), by the hash of
+`thimsy` built into D50ssh in dev images and by `*` in release images, and
+binds it over `/etc/shadow`; `stop` unbinds it. If the unbind fails, the file stays
 (with a warning), so the next start or password change still reaches the
 bound `/etc/shadow`. A `root.hash` that is a link, or
 holds anything but a crypt(3) hash (`$id$...` in `[A-Za-z0-9./$=]`), locks
@@ -598,23 +610,32 @@ getty, so the password is in practice an SSH login only.
 ```
 thimsy-ssh-passwd            asks twice on the terminal, without echo
 thimsy-ssh-passwd --stdin    one line from stdin (for programs; never a command-line argument)
-thimsy-ssh-passwd --default  removes root.hash: back to thimsy
+thimsy-ssh-passwd --default  removes root.hash: back to thimsy in dev images, no password in release images
 ```
 
 It hashes with BusyBox `cryptpw -m sha512` (the password on a pipe), writes
 `root.hash.new` 0600, syncs, renames it over `root.hash` and syncs, then runs
-`D50ssh password`, which rewrites the bound shadow in place if SSH runs. An
-empty password, two different answers, or a `cryptpw` failure change
-nothing.
+`D50ssh password`, which rewrites the bound shadow in place if SSH runs. A
+release image left with neither a password nor a key keeps listening with the
+password locked, so nobody can log in until another is set, which works at
+once; SSH does not start again without one. An empty password, two different
+answers, or a `cryptpw` failure change nothing. `thimsy` is refused in a
+release image, and in a dev image it is the same as `--default`: a hash of it
+kept there would count as the user's own after an update to a release image.
 
 **Local network only.** dropbear has no address list, so D50ssh runs it in
 inetd mode under BusyBox `tcpsvd`, which starts `ssh-gate dropbear -i ...`
 for each connection with the peer in `TCPREMOTEADDR`. The gate runs dropbear
-only for 10/8, 172.16/12, 192.168/16, 169.254/16, 127/8, fc00::/7, fe80::/10
-(any `%interface` dropped), `::1`, and IPv4 peers in IPv6 form
+only for 10/8, 172.16/12, 192.168/16, 169.254/16, fc00::/7, fe80::/10
+(any `%interface` dropped), and IPv4 peers in IPv6 form
 (`::ffff:a.b.c.d`), and takes a bare `a.b.c.d` with no port too; anything
 else, or no address, gets the connection closed
-with nothing sent. With `any_network=1` tcpsvd runs dropbear directly. This
+with nothing sent. With `any_network=1` the gate still runs, and drops only
+the ranges (`THIMSY_SSH_REACH=any`).
+The device itself is always refused (ROOT-ORDERS-7): loopback, and every
+address the kernel lists as the device's own (`/proc/net/fib_trie` and
+`/proc/net/if_inet6`), so a game or an app cannot reach root's login from the
+inside. A list that cannot be read refuses the connection. This
 needs no netfilter in the kernel or `nft`/`iptables` in the image, and fails
 closed. A peer on the same network that reaches the device's global IPv6
 address comes from a global address too, and is refused unless any network
@@ -627,8 +648,8 @@ D50ssh starts, stops and changes the password one at a time, under
 listen (port 22 taken) exits at once with an error: start then warns,
 unbinds the shadow and exits 1.
 
-The residual risk OA-3 accepts: while SSH is on with the default password,
-anyone on the same local network can log in as root.
+The residual risk OA-3 accepts, in dev images only: while SSH is on with the
+default password, anyone on the same local network can log in as root.
 
 ## The games partition (E.6, decisions I39, I44, OA-2 and OA-9)
 

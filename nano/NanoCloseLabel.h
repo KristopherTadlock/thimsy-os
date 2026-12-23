@@ -34,10 +34,10 @@ constexpr const char* kCloseGameTitle = "Close Game?";
 constexpr const char* kCloseAppTitle = "Close App?";
 // The dialog's body: %s is displayName().
 constexpr const char* kCloseBody = "%s will be closed. Anything you haven't saved will be lost.";
-// The name of a drastic-nano session with no ROM name.
-constexpr const char* kDsGame = "DS game";
+// The name of a native session with no ROM name.
+constexpr const char* kNativeGame = "Game";
 
-// "Close Game" for a game (the ROM's own package in front, or drastic-nano), else "Close App".
+// "Close Game" for a game (the ROM's own package in front, or a native session), else "Close App".
 inline const char* label(const nanofocus::Focus& f) {
     return f.game() ? kCloseGame : kCloseApp;
 }
@@ -60,7 +60,7 @@ inline std::string romDisplayName(const std::string& path) {
 
 // The name the dialog shows: for a game, its name in the game list (gameName, else the ROM file's
 // name); for an app, its label in the Applications view. Then the package, which always exists for
-// an app; a drastic-nano session without a ROM name is "DS game" (English key, translated).
+// an app; a native session without a ROM name is "Game" (English key, translated).
 inline std::string displayName(const nanofocus::Focus& f, const std::string& gameName, const std::string& romPath,
                                const std::string& appLabel) {
     if (f.game()) {
@@ -74,13 +74,13 @@ inline std::string displayName(const nanofocus::Focus& f, const std::string& gam
         if (!appLabel.empty()) return appLabel;
         if (!f.pkg.empty()) return f.pkg;
     }
-    return kDsGame;
+    return kNativeGame;
 }
 
 // displayName translated where it is the generic name (a game's or app's own name stays as it is).
 template <typename Tr>
 inline std::string translatedName(const std::string& name, Tr tr) {
-    return name == kDsGame ? std::string(tr(kDsGame)) : name;
+    return name == kNativeGame ? std::string(tr(kNativeGame)) : name;
 }
 
 // Whether the app or game with focus is gone, from the platform's facts (LaunchWatch's
@@ -88,18 +88,15 @@ inline std::string translatedName(const std::string& name, Tr tr) {
 // Close row shows only for a live app in front (closeapp52/closerow52): gone once the
 // platform says it finished behind another, or it is the app in front and that app is
 // gone, or nothing is in front at all. Another app in front (a dialog, a picker) does not
-// hide it. A native session is gone once its pid does not run. Unknown facts (not
-// published) never hide it: the row is not taken away on a guess.
+// hide it. Unknown facts (not published) never hide it: the row is not taken away on a guess.
 struct LiveFacts {
     bool published = false;
     std::string front;
     bool frontGone = false;
     std::string prevGone;
-    bool pidRunning = false;
 };
 inline bool focusGone(const nanofocus::Focus& f, const LiveFacts& live) {
     if (!f.any()) return true;
-    if (f.kind == nanofocus::FocusKind::NativeGame) return !live.pidRunning;
     if (!live.prevGone.empty() && live.prevGone == f.pkg) return true;
     if (!live.published) return false;
     if (live.front.empty()) return true;

@@ -39,8 +39,6 @@ inline constexpr const char* kEsdeInternal = "/storage/emulated/0/ES-DE";
 inline constexpr const char* kPpssppMemstickFile = "/data/data/org.ppsspp.ppsspp/files/memstick_dir.txt";
 inline constexpr const char* kFlycastPrefs = "/data/data/com.flycast.emulator/shared_prefs/com.flycast.emulator_preferences.xml";
 inline constexpr const char* kFlycastDefHome = "/storage/emulated/0/Android/data/com.flycast.emulator/files";
-inline constexpr const char* kDrasticFsPrefs = "/data/data/com.dsemu.drastic/shared_prefs/_Dra$t1c_FS$_.xml";
-inline constexpr const char* kDrasticDefDir = "/data/user/0/com.dsemu.drastic/files/DraStic";
 inline constexpr const char* kMupenPrefs = "/data/data/org.mupen64plusae.v3.fzurita/shared_prefs/org.mupen64plusae.v3.fzurita_preferences.xml";
 inline constexpr const char* kMupenDefDir = "/storage/emulated/0/M64Plus";
 inline constexpr const char* kArmsx2Prefs = "/data/data/com.armsx2/shared_prefs/ARMSX2.xml";
@@ -106,9 +104,8 @@ bool sdIsAppPrivateFolder(const std::string& path, const std::string& sd, const 
 // they are: the user folder may be the games' folder. Not cache, log and shaders, which Azahar makes
 // again.
 std::vector<std::pair<std::string, std::string>> azaharMoveParts(const std::string& from, const std::string& to);
-// The game files a move leaves out of an emulator's folders, by extension: "azahar", "ppsspp",
-// "armsx2" and "drastic" (both DS emulators). None for another. Not Azahar's homebrew (.3dsx): it
-// is kept in sdmc/3ds, which moves.
+// The game files a move leaves out of an emulator's folders, by extension: "azahar", "ppsspp"
+// and "armsx2". None for another. Not Azahar's homebrew (.3dsx): it is kept in sdmc/3ds, which moves.
 std::vector<std::string> sdGameExts(const std::string& emulator);
 
 // ---- settings text ----
@@ -124,8 +121,6 @@ bool sdIniKey(const std::string& line, const char* key, std::string* value);
 
 // Each emulator's folder from its settings text ("" = not a plain folder, unless said otherwise).
 std::string flycastHomeFrom(const std::string& prefs);                 // home_directory, else its default
-std::string drasticSystemDirFrom(const std::string& prefs);            // _SystemPath, else its default
-std::string drasticSystemPathValue(const std::string& dir);            // _SystemPath for a folder
 std::string mupenDataDirFrom(const std::string& prefs, bool* internal);   // gameDataStoragePath
 std::string armsx2SystemDirFrom(const std::string& prefs, bool* chosen);  // systemDir, else its default
 std::string ppssppMemstickFrom(const std::string& text, bool* set);    // memstick_dir.txt
@@ -165,6 +160,5 @@ std::string armsx2RewriteJson(const std::string& json, const std::string& from, 
 // The same, read from the app's files under root ("" on the device). Paths as the app writes them.
 std::string ppssppMemstickAt(const std::string& root);   // "" = a folder picked through Android
 std::string flycastHomeAt(const std::string& root, std::string* prefs);
-std::string drasticSystemDirAt(const std::string& root);
 
 }  // namespace android

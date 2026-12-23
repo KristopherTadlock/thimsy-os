@@ -45,6 +45,11 @@ constexpr size_t kMaxValueLength = 91;
 // or a FIFO at its name: get() gives the defaults and a write returns IoError, until it is smaller.
 constexpr size_t kMaxPersistFileBytes = 1u << 20;
 
+// The largest file a runtime or read-only key's value is read from. Values are at most kMaxValueLength
+// (ro.* ones longer); a bigger file, which a program that may write the folder can leave there, reads
+// as no value instead of filling the memory of whoever reads it.
+constexpr size_t kMaxKeyFileBytes = 64u << 10;
+
 // Keys whose values must not be printed: their lower-cased name contains "pw", "pass", "token",
 // "secret", "ssdev", "psk", "apikey" or "credential". Errs on the side of redacting.
 bool isSecretKey(std::string_view key);

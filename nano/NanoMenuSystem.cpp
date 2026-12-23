@@ -49,7 +49,6 @@
 #include "NanoI18n.h"
 #include "NanoMenu.h"
 #include "NanoMenuShaders.h"
-#include "NanoMenuUtils.h"   // setQrRomPath / readPathFile for the QR arming sync
 #include "NanoPlatform.h"
 #include "NanoPowerHold.h"   // shutdownExit
 #include "NanoSdMove.h"
@@ -58,8 +57,8 @@
 namespace android {
 
 // Adapter that routes the shared NanoSliderHud spec through NanoMenu's private
-// GL primitives, so the home menu's volume/brightness HUD is pixel-identical to
-// the drastic-nano in-game overlay. Friended in NanoMenu.h.
+// GL primitives, so the home menu's volume/brightness HUD matches the shared
+// slider spec exactly. Friended in NanoMenu.h.
 struct NanoMenuSliderBackend {
     NanoMenu* m;
     void rect(float x, float y, float w, float h,
@@ -157,7 +156,7 @@ int NanoMenu::readAndroidBrightness() {
 // DSi / Minima themed slider HUD. Reuses the shared NanoSliderHud geometry + procedural icons so
 // sizing/stacking match the XMB slider, but wraps them in the active theme's chrome: DSi = a light
 // glossy rounded panel with a favColour-blue bar and dark icon/label; Minima = a flat dark rounded
-// card with the Colour-accent bar and white icon/label. The XMB / in-app / drastic path keeps the
+// card with the Colour-accent bar and white icon/label. The XMB / in-app path keeps the
 // shared flat system slider unchanged (user 2026-07-30).
 void NanoMenu::renderThemedSliderHud(bool isVolume, int pct, int slot) {
     using namespace nano_slider;
@@ -715,31 +714,6 @@ bool NanoMenu::isRetroArchRunning() {
     return false;
 }
 
-// True if any process has `needle` in its /proc/<pid>/cmdline. Used to detect a
-// live RetroArch or drastic-nano session so shutdown can close it gracefully.
-static bool procCmdlineContains(const char* needle) {
-    DIR* dir = opendir("/proc");
-    if (!dir) return false;
-    struct dirent* entry;
-    bool found = false;
-    while ((entry = readdir(dir)) != nullptr) {
-        if (entry->d_type != DT_DIR) continue;
-        char* end;
-        long pid = strtol(entry->d_name, &end, 10);
-        if (*end != '\0' || pid <= 0) continue;
-        char cmdPath[64];
-        snprintf(cmdPath, sizeof(cmdPath), "/proc/%ld/cmdline", pid);
-        int fd = open(cmdPath, O_RDONLY);
-        if (fd < 0) continue;
-        char cmdline[256] = {};
-        read(fd, cmdline, sizeof(cmdline) - 1);
-        close(fd);
-        if (strstr(cmdline, needle)) { found = true; break; }
-    }
-    closedir(dir);
-    return found;
-}
-
 void NanoMenu::prepareShutdown(const char* action) {
     property_set("sys.gammaos.shutdown_started", "1");   // nano-powerwatch: a shutdown is under way
     // When invoked from the resident in-game overlay, DISMISS the overlay FIRST.
@@ -800,62 +774,6 @@ void NanoMenu::prepareShutdown(const char* action) {
         }
         if (isRetroArchRunning()) {
             ALOGW("NanoMenu: RetroArch did not exit after ESC, proceeding anyway");
-        }
-    }
-
-    // Gracefully close a live in-process drastic-nano session (the SF path: in
-    // DRM mode gammaos-nano is stopped and drastic-nano owns the power gesture
-    // itself). ESC / moveTaskToFront cannot reach the DRM/evdev binary, so we use
-    // the dedicated quit channel: set the prop, and it saves DraStic slot 9 then
-    // exits. RetroArch and drastic-nano are never live together, so this wait does
-    // not stack with the RetroArch wait above. Arm Quick Resume for a reboot /
-    // power off so the next boot resumes the DS game (the ROM path file is already
-    // current from launch, and drastic-nano is saving slot 9 right now).
-    if (procCmdlineContains("drastic-nano")) {
-        bool resumePower = (!strcmp(action, "reboot") || !strcmp(action, "shutdown"));
-        if (resumePower && menurows::quickResumeOn(
-                property_get_bool("persist.gammaos.nano.quick_resume", true), mRowCaps)) {
-            // Point Quick Resume at the game actually running: nano_qr_rom.txt can
-            // be stale if this DS game was launched with QR off and the user then
-            // toggled it on mid-game via the overlay. nano_drastic_nano_rom.txt is
-            // always the current DS ROM (written at every launch), so sync from it.
-            std::string dsRom = readPathFile("/data/system/nano_drastic_nano_rom.txt");
-            if (!dsRom.empty()) setQrRomPath(dsRom);
-            property_set("persist.gammaos.nano.qr_prepared", "1");
-            property_set("persist.gammaos.nano.qr_core", "drastic");
-            // Keep the boot preview pointing at THIS game. The preview shows
-            // qr_game_name and, when storage is slow to mount, falls back to the
-            // single .nds staged in the drastic cache. Some launch paths (the
-            // overlay) set the ROM path but never refreshed either, so a resume
-            // would preview the PREVIOUS game. Set the display name from the running
-            // ROM and re-stage the cache now, BEFORE the quit wait below, so the
-            // async ROM copy overlaps that wait and finishes before the power action.
-            // populate_drastic reads nano_drastic_nano_rom.txt and evicts any
-            // previously-cached ROM, so the cache ends up holding exactly this game.
-            if (!dsRom.empty()) {
-                std::string gameName = dsRom;
-                size_t ls = gameName.rfind('/');
-                if (ls != std::string::npos) gameName = gameName.substr(ls + 1);
-                size_t dot = gameName.rfind('.');
-                if (dot != std::string::npos) gameName.erase(dot);
-                property_set("persist.gammaos.nano.qr_game_name", gameName.c_str());
-                property_set("sys.gammaos.nano.cache_ready", "0");
-                property_set("sys.gammaos.nano.cache_op", "populate_drastic");
-            }
-            ALOGI("NanoMenu: armed Quick Resume for the running DS game");
-        }
-        ALOGI("NanoMenu: drastic-nano session live, requesting graceful save + quit");
-        property_set("sys.gammaos.drastic_nano.quit", "1");
-        // Wait for the graceful save + clean exit. drastic-nano waits for its
-        // slot-9 write to settle at a stable size and then holds a 2s durability
-        // grace before exiting, so this must comfortably exceed that (worst case
-        // ~8s) or we would cut power mid-save. It breaks the instant drastic-nano
-        // exits, so the normal case (a few seconds) adds no extra delay.
-        for (int i = 0; i < 120 && procCmdlineContains("drastic-nano"); i++) {
-            usleep(100000);   // up to ~12s for the slot-9 stable write + 2s grace + exit
-        }
-        if (procCmdlineContains("drastic-nano")) {
-            ALOGW("NanoMenu: drastic-nano did not exit after quit, proceeding anyway");
         }
     }
 

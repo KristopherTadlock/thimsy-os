@@ -73,14 +73,14 @@ TEST(NanoKeepRule, AStoreThatAnswersEveryKeyEnds) {
     EXPECT_EQ(listRead(always, kBase).size(), static_cast<size_t>(kMaxParts + 1));
 }
 
-TEST(NanoKeepRule, RetroArchAndTheDsPlayerAreNeverKeptInAnyCase) {
-    for (const char* pkg : {"com.retroarch.aarch64", "com.retroarch", "org.RetroArch.dev", "com.dsemu.drastic",
-                            "com.dsemu.DraStic"}) {
+TEST(NanoKeepRule, RetroArchIsNeverKeptInAnyCase) {
+    for (const char* pkg : {"com.retroarch.aarch64", "com.retroarch", "org.RetroArch.dev"}) {
         EXPECT_TRUE(neverKept(pkg)) << pkg;
         // The launch guard's ESC apps are the same ones: Nano's way home and its launches ask that name.
         EXPECT_TRUE(nanolaunchguard::isEscApp(pkg)) << pkg;
     }
-    for (const char* pkg : {"org.ppsspp.ppsspp", "emu:portmaster-gui", "com.flycast.emulator", ""}) {
+    for (const char* pkg : {"org.ppsspp.ppsspp", "emu:portmaster-gui", "com.flycast.emulator",
+                            "com.example.dsplayer", ""}) {
         EXPECT_FALSE(neverKept(pkg)) << pkg;
         EXPECT_FALSE(nanolaunchguard::isEscApp(pkg)) << pkg;
     }

@@ -11,7 +11,8 @@
  *   2. export each framebuffer the hook recorded (the game's, by its GEM handles) as a dma-buf while the
  *      old file still holds them; let the shader and the menu plane forget what they made on it;
  *   3. put the new lease at the old descriptor's number (dup3), so every copy of the number the game,
- *      its EGL and its GBM keep now names the new file, and set the game's client caps on it;
+ *      its EGL and its GBM keep now names the new file, and set the client caps it had there again (they
+ *      belong to the open file: without them an atomic program's every commit is refused);
  *   4. import the dma-bufs there, make the framebuffers again, and make the game's mode blobs again;
  *      the game's old ids map to the new ones in every interposer from then on;
  *   5. light the screen once with the game's last mode and framebuffer (its last SetCrtc, or its last
@@ -107,28 +108,6 @@ void tp_retarget_note_mode(uint32_t blob_id, const drmModeModeInfo* mode) {
     pthread_mutex_unlock(&tp_g.lock);
 }
 
-/* The client caps the game set (drmSetClientCap): they are the open file's, so a new lease has none of
- * them, and without its atomic cap the kernel refuses every commit of an atomic game. */
-#define CAPS 8
-static struct {
-    uint64_t cap, value;
-} s_caps[CAPS];
-static int s_ncaps;
-
-void tp_retarget_note_cap(uint64_t cap, uint64_t value) {
-    int i;
-    if (tp_g.forked) return;
-    pthread_mutex_lock(&tp_g.lock);
-    for (i = 0; i < s_ncaps && s_caps[i].cap != cap; i++) {
-    }
-    if (i < CAPS) {
-        s_caps[i].cap = cap;
-        s_caps[i].value = value;
-        if (i == s_ncaps) s_ncaps++;
-    }
-    pthread_mutex_unlock(&tp_g.lock);
-}
-
 /* Step 1: the new lease from the stage, or -1. Blocks at most TP_RETARGET_WAIT_MS. */
 static int fetch_lease(void) {
     const char* path = getenv(TP_STAGE_SOCK_ENV);
@@ -194,6 +173,8 @@ static int light(int fd, const last_state* st, uint32_t fb) {
         if (res != NULL) drmModeFreeResources(res);
     }
     if (count == 0) return 0;
+    if (tp_turn_owns_locked(fd)) /* an atomic program's image may have another size than the mode */
+        return tp_turned_set_crtc_locked(fd, st->crtc, fb, 0, 0, conns, count, &mode, !st->have_setcrtc) == 0;
     return tp_real.drmModeSetCrtc(fd, st->crtc, fb, 0, 0, conns, count, &mode) == 0;
 }
 
@@ -203,7 +184,8 @@ int tp_retarget(int fd, int err) {
     last_state st;
     tp_idmap old_fbs;       /* the game's ids before this re-target (none before the first) */
     uint32_t last_fb = 0;   /* the framebuffer last shown, on the new lease */
-    int n = 0, made = 0, i, k, flags, lease, lit;
+    struct stat old_file;   /* the old lease's */
+    int n = 0, made = 0, i, k, flags, lease, lit, have_old;
     int64_t now;
     if (fd < 0 || tp_g.forked || !tp_retarget_lost(err)) return 0;
     if (!tp_retarget_possible()) return 0;   /* not a kept game on a lease */
@@ -252,11 +234,13 @@ int tp_retarget(int fd, int err) {
     /* The old file is still open here, though its lease is gone: what the hook made on it is freed first.
      * BFI holds nothing over it (its next flip goes to the kernel as asked, bfi_kms.c). */
     tp_bfi_teardown_locked();
+    if (tp_turn_any()) tp_turn_forget_locked(); /* the registration stays: the number does */
     tp_display_forget_locked();
     tp_menu_teardown_locked("the display lease was re-targeted");
     tp_shade_teardown_locked("the display lease was re-targeted");
 
     /* Step 3. */
+    have_old = fstat(fd, &old_file) == 0;
     flags = fcntl(fd, F_GETFD);
     if (dup3(lease, fd, (flags >= 0 && (flags & FD_CLOEXEC)) ? O_CLOEXEC : 0) < 0) {
         const int e = errno;
@@ -268,10 +252,12 @@ int tp_retarget(int fd, int err) {
         tp_log("re-target: dup3 onto descriptor %d failed: %s", fd, strerror(e));
         return 0;
     }
+    /* The new file has none of the old one's client caps, and without them an atomic program's commits are
+     * refused, and the hook's own for a turned program. The other numbers of the old lease that a program
+     * registered (turn_kms.c) go to the new one too. */
+    if (!tp_real_caps_again(fd)) tp_log("re-target: the new lease refused a client cap");
+    if (tp_turn_any() && have_old) tp_turn_moved_locked(&old_file, lease);
     close(lease);
-    for (i = 0; i < s_ncaps; i++)
-        if (s_caps[i].value != 0 && tp_real_set_client_cap(fd, s_caps[i].cap, s_caps[i].value) != 0)
-            tp_log("re-target: the new lease refused client cap %llu", (unsigned long long)s_caps[i].cap);
 
     /* Step 4. */
     __atomic_store_n(&s_mapped, 0, __ATOMIC_RELEASE);

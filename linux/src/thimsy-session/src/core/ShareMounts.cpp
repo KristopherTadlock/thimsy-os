@@ -337,9 +337,9 @@ std::vector<MountCall> mountCalls(const Config& c, const std::string& address) {
     if (c.readOnly) flags |= MS_RDONLY;
     if (c.kind == Kind::Smb) {
         const std::string source = "//" + c.host + "/" + smbSharePath(c.path);
-        // Owned by nano, files 0664 and folders 0775, as Nano writes the drives; names in UTF-8.
+        // Owned by nano and group library, files 0664 and folders 0775, as Nano writes the drives; names in UTF-8.
         std::string opts = "ip=" + address + ",port=" + std::to_string(c.port > 0 ? c.port : 445) +
-                           ",uid=" + std::to_string(kNanoUid) + ",forceuid,gid=" + std::to_string(kNanoGid) +
+                           ",uid=" + std::to_string(kNanoUid) + ",forceuid,gid=" + std::to_string(kLibraryGid) +
                            ",forcegid,file_mode=0664,dir_mode=0775,iocharset=utf8";
         if (!c.domain.empty()) opts += ",domain=" + c.domain;
         // A blank user name is a guest: Samba's "map to guest" and Windows' guest account take the
@@ -408,7 +408,7 @@ FuseClient fuseClient(const Config& c) {
               "--user", c.user,
               "--fuse-fd", std::to_string(kFuseFd), "--password-fd", std::to_string(kPasswordFd),
               "--status-fd", std::to_string(kStatusFd), "--go-fd", std::to_string(kGoFd),
-              "--spool-dir", f.spoolDir};
+              "--spool-dir", f.spoolDir, "--gid", std::to_string(kLibraryGid)};
     if (c.useTls) f.args.push_back("--tls");
     if (c.useTls && c.allowSelfSigned) f.args.push_back("--insecure");
     if (c.readOnly) f.args.push_back("--read-only");
@@ -434,7 +434,7 @@ std::string fuseMountData(int fd) {
     // client's user. allow_other: not only that user. default_permissions: the kernel checks the
     // modes, so the client need not.
     return "fd=" + std::to_string(fd) + ",rootmode=40000,user_id=" + std::to_string(kNanoUid) +
-           ",group_id=" + std::to_string(kNanoGid) + ",allow_other,default_permissions";
+           ",group_id=" + std::to_string(kLibraryGid) + ",allow_other,default_permissions";
 }
 
 bool clientProbed(const std::string& statusText) {

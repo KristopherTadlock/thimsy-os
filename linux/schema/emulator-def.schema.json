@@ -38,12 +38,6 @@
       }
     },
     "game_list": {"const": "scummvm_ini", "description": "Its games are the list in its settings file (config.main), not a folder scan: ScummVM's (NanoScummvmList.h, E-24)."},
-    "folders": {
-      "type": "object",
-      "propertyNames": {"$ref": "#/definitions/id"},
-      "additionalProperties": {"$ref": "#/definitions/template_path"},
-      "description": "Named folders and their defaults: DraStic's data and cheats (the DraStic Data Folder and DraStic Cheats Folder rows, S-1/drastic)."
-    },
     "bios": {
       "type": "array",
       "maxItems": 16,
@@ -52,7 +46,7 @@
         "required": ["slot", "dir"],
         "additionalProperties": false,
         "properties": {
-          "slot": {"enum": ["retroarch", "ppsspp_font", "drastic", "scummvm", "flycast", "yabasanshiro2", "seedlessds", "joey64"], "description": "The BIOS installer's slot (NanoBiosCatalog.h) this folder replaces on Linux; scummvm is the extrapath used while ScummVM's settings set none."},
+          "slot": {"enum": ["retroarch", "ppsspp_font", "scummvm", "flycast", "yabasanshiro2", "seedlessds", "joey64"], "description": "The BIOS installer's slot (NanoBiosCatalog.h) this folder replaces on Linux; scummvm is the extrapath used while ScummVM's settings set none."},
           "dir": {"$ref": "#/definitions/template_path", "description": "Where its files go; {card} is the card in use."},
           "no_card_dir": {"$ref": "#/definitions/template_path", "description": "Where they go with no card in use (dir when absent; a dir with {card} then has no folder)."}
         }
@@ -170,7 +164,7 @@
               "description": "With mode config: the settings written before each launch for its rotation (0 docked or on a landscape panel, else the panel's: counter-clockwise degrees, as video_rotation and launch.json's rotation). Set whatever they were (the panel's turn is not the user's); the file and its folder are made when missing. Image definitions only (W40-D2e)."
             }
           },
-          "description": "How a portrait panel is turned for this game: none (Thimsy turns nothing; also every retroarch-kind definition, because RetroArch turns its own picture by the video_rotation Nano writes at each launch, and the Linux launcher reads any other mode there as none), sdl (Thimsy's SDL turns the window), hook (the plane hook turns each frame with one copy: a port whose own SDL cannot be replaced; launch.json's rotation_mode hook makes the session set THIMSY_TURN_COPY=1), or config (the emulator's own rotation setting; Thimsy's SDL is then told not to turn it)."
+          "description": "How a portrait panel is turned for this game: none (Thimsy turns nothing; also every retroarch-kind definition, because RetroArch asks for its own turn by the video_rotation Nano writes at each launch, and the Linux launcher reads any other mode there as none), sdl (Thimsy's SDL turns the window; on a turned panel a port's launch also gets THIMSY_TURN_COPY=auto, so a program whose own SDL turns nothing is turned by the plane hook), hook (the plane hook turns each frame with one copy: a port whose own SDL cannot be replaced; launch.json's rotation_mode hook makes the session set THIMSY_TURN_COPY=1), or config (the emulator's own rotation setting; Thimsy's SDL is then told not to turn it)."
         },
         "first_frame_timeout_s": {"type": "integer", "minimum": 1, "maximum": 300, "description": "How long the overlay waits for the plane hook, which connects at the game's first frame, before it reports that this game has no Quick Menu (default 20)."},
         "close": {

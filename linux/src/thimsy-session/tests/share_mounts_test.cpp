@@ -325,11 +325,11 @@ TEST(ShareCalls, SmbThreeThenTwoPointOne) {
     EXPECT_EQ(calls[1].what, "SMB 2.1");
     EXPECT_EQ(calls[0].flags, static_cast<unsigned long>(MS_NOSUID | MS_NODEV));
     EXPECT_EQ(calls[0].data,
-              "vers=3,ip=192.168.1.10,port=445,uid=1000,forceuid,gid=1000,forcegid,file_mode=0664,"
+              "vers=3,ip=192.168.1.10,port=445,uid=1000,forceuid,gid=1003,forcegid,file_mode=0664,"
               "dir_mode=0775,iocharset=utf8,domain=HOME,username=kris,password=p,,w");
     EXPECT_EQ(calls[1].data.compare(0, 9, "vers=2.1,"), 0);
     EXPECT_EQ(redactData(calls[0].data),
-              "vers=3,ip=192.168.1.10,port=445,uid=1000,forceuid,gid=1000,forcegid,file_mode=0664,"
+              "vers=3,ip=192.168.1.10,port=445,uid=1000,forceuid,gid=1003,forcegid,file_mode=0664,"
               "dir_mode=0775,iocharset=utf8,domain=HOME,username=kris,password=<redacted>");
     EXPECT_EQ(redactData("password=x,y"), "password=<redacted>");
     EXPECT_EQ(redactData("vers=3"), "vers=3");
@@ -401,7 +401,7 @@ TEST(ShareFuse, TheClientsCommandLineAndMount) {
                           "--slot", "3", "--name", "Dav", "--type", "webdav", "--host", "nas", "--port", "5006",
                           "--path", "/dav/Games", "--user", "kris", "--fuse-fd", "3", "--password-fd", "4",
                           "--status-fd", "5", "--go-fd", "6", "--spool-dir", "/storage/.cache/thimsy-sharefs/3",
-                          "--tls", "--insecure", "--read-only"}));
+                          "--gid", "1003", "--tls", "--insecure", "--read-only"}));
     for (const std::string& a : f.args) EXPECT_EQ(a.find("p w"), std::string::npos);   // never the password
     EXPECT_EQ(f.spoolDir, "/storage/.cache/thimsy-sharefs/3");
     EXPECT_EQ(f.source, "https://nas:5006/dav/Games");
@@ -437,7 +437,7 @@ TEST(ShareFuse, TheClientsCommandLineAndMount) {
     // ... and SMB's and NFS's kernel calls are not for WebDAV.
     EXPECT_TRUE(mountCalls(webdav(), "10.0.0.2").empty());
 
-    EXPECT_EQ(fuseMountData(7), "fd=7,rootmode=40000,user_id=1000,group_id=1000,allow_other,default_permissions");
+    EXPECT_EQ(fuseMountData(7), "fd=7,rootmode=40000,user_id=1000,group_id=1003,allow_other,default_permissions");
     EXPECT_STREQ(kFuseFsType, "fuse.thimsy-sharefs");
 }
 

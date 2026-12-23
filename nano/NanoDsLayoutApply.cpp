@@ -19,7 +19,6 @@
 #include "NanoDsLayoutApply.h"
 
 #include <fcntl.h>
-#include <sys/file.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -31,6 +30,7 @@
 
 #include "NanoDsLayout.h"
 #include "NanoDsLayoutIo.h"
+#include "NanoHotkeys.h"
 #include "NanoOwnedFiles.h"
 #include "NanoRaConfig.h"
 #include "platform/seams/EmulatorPaths.h"
@@ -73,10 +73,9 @@ void beforeLaunch(const std::string& pkg) {
     clock_gettime(CLOCK_MONOTONIC, &t0);
     const int lock = open(nanora::kRaConfigLock, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (lock < 0) return;
-    // Provisioning holds the same lock; a launch waits for it a little, never long.
-    bool locked = false;
-    for (int i = 0; i < 20 && !(locked = flock(lock, LOCK_EX | LOCK_NB) == 0); i++) usleep(10 * 1000);
-    if (!locked) {
+    // Provisioning holds the same lock, during its first run (the multitap table) for longer than 200 ms at
+    // a time: waited for as the other launch steps do, never without end.
+    if (!nanora::raLockWithin(lock, nanohotkeys::kLaunchLockWaitMs)) {
         ALOGW("ds layouts: the config lock is busy; %s keeps its last layout", pkg.c_str());
         close(lock);
         return;

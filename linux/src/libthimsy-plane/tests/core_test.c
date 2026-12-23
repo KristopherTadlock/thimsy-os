@@ -20,6 +20,7 @@
 #include "core/retarget.h"
 #include "core/shadestate.h"
 #include "core/turn.h"
+#include "core/turn_plane.h"
 #include "core/stack.h"
 
 static int s_tests, s_failed;
@@ -182,7 +183,7 @@ static void test_report_and_rotation(void) {
     CHECK(strcmp(line, "shader passes:12 too big\n") == 0, "passes line: '%s'", line);
     CHECK(tp_panel_rotation(NULL) == 0, "THIMSY_PANEL_ROTATION unset");
     CHECK(tp_plane_rotation_cw(1) == 0 && tp_plane_rotation_cw(2) == 270 && tp_plane_rotation_cw(8) == 90 &&
-              tp_plane_rotation_cw(4) == 180,
+              tp_plane_rotation_cw(4) == 180 && tp_plane_rotation_cw(0x31) == 180 && tp_plane_rotation_cw(0x11) == 0,
           "DRM's counter-clockwise rotation as the clockwise picture-to-panel turn");
     CHECK(ts_shader_rotation(90, tp_plane_rotation_cw(8)) == 0, "a plane that rotates the picture leaves the shader unrotated");
 }
@@ -227,6 +228,143 @@ static void test_panel_rotation_fixture(void) {
     CHECK(envs > 0 && panels > 0, "panel_rotation.txt has env and panel lines");
 }
 
+/* tests/fixtures/turn_planes.txt: the rules Thimsy's SDL has a copy of. */
+static void test_turn_plane_fixture(void) {
+    static const uint32_t kXrgb = 0x34325258;
+    char path[1024], line[512];
+    const char* dir = getenv("THIMSY_PLANE_FIXTURES");
+    FILE* f;
+    int lineno = 0, n[3] = {0, 0, 0};
+    snprintf(path, sizeof(path), "%s/turn_planes.txt", dir && *dir ? dir : "tests/fixtures");
+    f = fopen(path, "r");
+    CHECK(f != NULL, "cannot read %s", path);
+    if (f == NULL) return;
+    while (fgets(line, sizeof(line), f)) {
+        unsigned supported, want, pitch;
+        unsigned long long mod;
+        int cw, crtc, at = 0;
+        const char* l = line;
+        lineno++;
+        if (line[0] == '#' || line[0] == '\n') continue;
+        if (sscanf(l, "rotation %d %x -> %x", &cw, &supported, &want) == 3 ||
+            sscanf(l, "rotation hook %d %x -> %x", &cw, &supported, &want) == 3) {
+            n[0]++;
+            CHECK(tp_tp_rotation(cw, supported) == want, "turn_planes.txt:%d: %x", lineno, tp_tp_rotation(cw, supported));
+        } else if (sscanf(l, "modifier %llx %d %u -> %u", &mod, &cw, &pitch, &want) == 4) {
+            n[1]++;
+            CHECK(tp_tp_modifier_ok(mod, cw, pitch) == (int)want, "turn_planes.txt:%d", lineno);
+        } else if (sscanf(l, "planes %d %d :%n", &crtc, &cw, &at) == 2 && at > 0) {
+            tp_tp_plane p[8];
+            int count = 0, order[8], got, i, step = 0;
+            char list[128] = "", expect[128] = "";
+            size_t len = 0;
+            memset(p, 0, sizeof(p));
+            for (l += at; count < 8 && sscanf(l, " %u/%d/%x/%x/%llu%n", &p[count].id, &p[count].type, &p[count].possible_crtcs,
+                                               &p[count].rotations, &mod, &step) == 5;
+                 l += step) {
+                p[count].zpos = mod;
+                p[count].formats = &kXrgb;
+                p[count].format_count = 1;
+                count++;
+            }
+            n[2]++;
+            got = tp_tp_rank(p, count, crtc, 40, cw, kXrgb, 0, 0, 640, order, 8);
+            for (i = 0; i < got; i++) len += (size_t)snprintf(list + len, sizeof(list) - len, " %u", p[order[i]].id);
+            if (got == 0) snprintf(list, sizeof(list), " none");
+            l = strstr(line, "->");
+            snprintf(expect, sizeof(expect), "%s", l != NULL ? l + 2 : "");
+            expect[strcspn(expect, "\r\n")] = '\0';
+            CHECK(strcmp(list, expect) == 0, "turn_planes.txt:%d: got%s", lineno, list);
+        } else {
+            CHECK(0, "turn_planes.txt:%d: unreadable", lineno);
+        }
+    }
+    fclose(f);
+    CHECK(n[0] > 0 && n[1] > 0 && n[2] > 0, "turn_planes.txt has rotation, modifier and planes lines");
+}
+
+/* The turn by a plane (core/turn_plane.h): what the fixture does not hold. */
+static void test_turn_plane(void) {
+    static const uint32_t kXr = 0x34325258, kAr = 0x34325241, kAb = 0x34324241;
+    static const uint64_t kAfbc = 0x0800000000000041ULL;
+    const tp_tp_pair pairs[] = {{kAr, kAfbc}, {kAb, kAfbc}, {kXr, 0}, {kAr, 0}};
+    uint64_t blob[64], own[8], out[8], mods[8];
+    uint32_t formats[8];
+    tp_tp_plane p[3];
+    int order[3], n;
+    size_t size;
+    CHECK(tp_tp_path_from(NULL) == TP_TP_PATH_AUTO && tp_tp_path_from("plane") == TP_TP_PATH_PLANE &&
+              tp_tp_path_from("overlay") == TP_TP_PATH_OVERLAY && tp_tp_path_from("copy") == TP_TP_PATH_COPY &&
+              tp_tp_path_from("other") == TP_TP_PATH_AUTO,
+          "THIMSY_TURN_PATH");
+    /* The blob the program is told, read back. */
+    size = tp_tp_in_formats(pairs, 4, NULL, 0);
+    CHECK(size > 0 && size <= sizeof(blob), "the blob's size: %zu", size);
+    memset(blob, 0xff, sizeof(blob));
+    CHECK(tp_tp_in_formats(pairs, 4, blob, size - 1) == size && blob[0] == ~0ULL, "nothing written into too little");
+    CHECK(tp_tp_in_formats(pairs, 4, blob, sizeof(blob)) == size, "written");
+    memset(p, 0, sizeof(p));
+    p[0].in_formats = blob;
+    p[0].in_formats_len = size;
+    CHECK(tp_tp_accepts(&p[0], kAr, kAfbc, 1) && tp_tp_accepts(&p[0], kXr, 0, 1) && tp_tp_accepts(&p[0], kXr, 0, 0) &&
+              !tp_tp_accepts(&p[0], kXr, kAfbc, 1) && !tp_tp_accepts(&p[0], kAb, 0, 1) && !tp_tp_accepts(&p[0], 1, 0, 1),
+          "the pairs, and no others");
+    n = tp_tp_formats(&p[0], formats, 8);
+    CHECK(n == 3 && formats[0] == kAr && formats[1] == kAb && formats[2] == kXr, "its formats: %d", n);
+    n = tp_tp_modifiers(&p[0], kAr, 0, 0, mods, 8);
+    CHECK(n == 2 && mods[0] == kAfbc && mods[1] == 0, "a format's modifiers: %d", n);
+    n = tp_tp_modifiers(&p[0], kAr, 90, 720, mods, 8);
+    CHECK(n == 1 && mods[0] == 0, "at a quarter turn of 720 pixels, without AFBC: %d", n);
+    p[1] = p[0];
+    p[1].in_formats_len = size - 8;
+    CHECK(!tp_tp_accepts(&p[1], kAr, 0, 1) && tp_tp_formats(&p[1], formats, 8) == 0, "a blob cut short lists nothing");
+    p[1].in_formats = NULL;
+    p[1].formats = &kXr;
+    p[1].format_count = 1;
+    CHECK(tp_tp_accepts(&p[1], kXr, 0, 1) && !tp_tp_accepts(&p[1], kXr, kAfbc, 1) &&
+              tp_tp_modifiers(&p[1], kXr, 0, 0, mods, 8) == 1 && mods[0] == 0,
+          "a plane without IN_FORMATS: linear");
+    /* A plane that shows another CRTC's picture, and one that does not take the buffer. */
+    p[0].id = 51;
+    p[1].id = 52;
+    p[2] = p[0];
+    p[2].id = 53;
+    p[0].possible_crtcs = p[1].possible_crtcs = p[2].possible_crtcs = 3;
+    p[0].rotations = p[1].rotations = p[2].rotations = 0xf;
+    p[2].crtc_id = 45;
+    CHECK(tp_tp_rank(p, 3, 0, 40, 90, kAr, kAfbc, 1, 640, order, 3) == 1 && order[0] == 0,
+          "neither the busy plane nor the linear one for an AFBC buffer");
+    CHECK(tp_tp_rank(p, 3, 0, 45, 90, kAr, kAfbc, 1, 640, order, 3) == 2, "busy only for another CRTC");
+    CHECK(tp_tp_rank(p, 3, 0, 40, 90, kAr, kAfbc, 1, 720, order, 3) == 0 &&
+              tp_tp_rank(p, 3, 0, 40, 180, kAr, kAfbc, 1, 720, order, 3) == 1,
+          "720 pixels of AFBC: half a turn, never a quarter");
+    CHECK(tp_tp_rank(p, 3, 32, 40, 90, kAr, kAfbc, 1, 640, order, 3) == 0, "no such CRTC");
+    /* Where the picture goes: a full 640x480 frame on the 480x640 panel. */
+    tp_tp_rects(270, 0, 640, 480, 480, 640, NULL, 0, out);
+    CHECK(out[0] == 0 && out[1] == 0 && out[2] == (uint64_t)640 << 16 && out[3] == (uint64_t)480 << 16 && out[4] == 0 &&
+              out[5] == 0 && out[6] == 480 && out[7] == 640,
+          "the whole frame on the whole panel: %llu %llu", (unsigned long long)out[6], (unsigned long long)out[7]);
+    /* The program's own rectangle, 320x240 at 80,0 of the 640x480 it sees, 480x360 large. */
+    memset(own, 0, sizeof(own));
+    own[2] = (uint64_t)320 << 16;
+    own[3] = (uint64_t)240 << 16;
+    own[4] = 80;
+    own[6] = 480;
+    own[7] = 360;
+    tp_tp_rects(270, 0, 640, 480, 480, 640, own, 1, out);
+    CHECK(out[2] == own[2] && out[3] == own[3] && out[4] == 0 && out[5] == 80 && out[6] == 360 && out[7] == 480,
+          "its rectangle turned with it: %llu %llu %llu %llu", (unsigned long long)out[4], (unsigned long long)out[5],
+          (unsigned long long)out[6], (unsigned long long)out[7]);
+    tp_tp_rects(90, 0, 640, 480, 480, 640, own, 1, out);
+    CHECK(out[4] == 120 && out[5] == 80 && out[6] == 360 && out[7] == 480, "the other quarter turn");
+    tp_tp_rects(180, 0, 640, 480, 640, 480, own, 1, out);
+    CHECK(out[4] == 80 && out[5] == 120 && out[6] == 480 && out[7] == 360, "half a turn");
+    /* A live turn back to the panel's own orientation: fitted, 480x360 in the middle. */
+    tp_tp_rects(270, 90, 640, 480, 480, 640, NULL, 0, out);
+    CHECK(out[4] == 0 && out[5] == 140 && out[6] == 480 && out[7] == 360, "live: %llu %llu %llu %llu",
+          (unsigned long long)out[4], (unsigned long long)out[5], (unsigned long long)out[6], (unsigned long long)out[7]);
+}
+
 /* The turned copy (ORIENT D4c, core/turn.h). */
 static void test_turn(void) {
     static const int kDeg[] = {90, 180, 270};
@@ -237,6 +375,7 @@ static void test_turn(void) {
     /* Only on the session's ask, and only on a turned panel. */
     CHECK(tp_turn_degrees("1", 270) == 270 && tp_turn_degrees("1", 90) == 90 && tp_turn_degrees("1", 180) == 180,
           "THIMSY_TURN_COPY=1 turns by the panel's rotation");
+    CHECK(tp_turn_degrees("auto", 270) == 270 && tp_turn_degrees("auto", 0) == 0, "auto turns like 1");
     CHECK(tp_turn_degrees("1", 0) == 0 && tp_turn_degrees(NULL, 270) == 0 && tp_turn_degrees("0", 270) == 0 &&
               tp_turn_degrees("yes", 270) == 0 && tp_turn_degrees("1", 45) == 0,
           "no turn on a landscape panel, without the variable, or for anything but 1");
@@ -677,6 +816,8 @@ int main(void) {
     test_report_and_rotation();
     test_panel_rotation_fixture();
     test_turn();
+    test_turn_plane_fixture();
+    test_turn_plane();
     test_stack();
     test_bfi();
     printf("%d tests, %d failed\n", s_tests, s_failed);

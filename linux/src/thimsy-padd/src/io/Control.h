@@ -26,10 +26,8 @@
 //     the loop then reads them all again (never per event).
 //
 // Every tap batch starts with a pad record (TapRecord type kTapPadRecord, code the player number:
-// Thimsy Gamepad is 1, a mirror its own; value the pad's code family, nano/NanoPadStandard.h's
-// PadCodes: 0 for Thimsy Gamepad and gamepad.rst pads, 1 for an xpad or Xbox Bluetooth pad's mirror,
-// 2 for 045e:02e0's), so Nano reads each pad's face buttons by its print and its top and left
-// buttons at their positions (OA-76 Q10). A
+// Thimsy Gamepad's, 1, the only one that reaches the tap (OA-85); value the pad's code family,
+// nano/NanoPadStandard.h's PadCodes: always 0, gamepad.rst, since padd's devices send by position). A
 // summon (the hotkey layer's) is a batch of its own: the pad record, then type kTapSummonRecord
 // with code 1 (Quick Menu), 2 (Applications) or 3 (button map) and a sequence number as the
 // value (docs/linux/overlay.md 4.2), then SYN_REPORT.

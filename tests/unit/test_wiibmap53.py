@@ -9,7 +9,7 @@ The pure parts are host-tested in C++ (test_nano_units: NanoButtonLabels_test, N
 the readers' ButtonMapLabels.* cases, NanoSdAdopt_test) and the Wii data by test_dolphin_wii
 (test_actions_lint). NanoMenu is not built on the host, so this file pins Nano's wiring: where the map and
 its edit mode open from, the keyboard over the map, Back held 3 s and the overlay hiding closing all of it,
-the labels file moving with ES-DE to the card, drastic-nano reading only, and no labels I/O per frame.
+the labels file moving with ES-DE to the card, and no labels I/O per frame.
 Linux: TODO.md has the matching item (OA-4).
 """
 import json
@@ -19,7 +19,6 @@ from tests import util
 from tests.unit import test_dual_screen as dual
 
 NANO = dual.NANO
-DRASTIC = "frameworks/base/cmds/drastic-nano/"
 REL_BMAP = NANO + "NanoMenuButtonMap.cpp"
 REL_HEADER = NANO + "NanoMenu.h"
 REL_PS3 = NANO + "NanoMenuPS3Menu.cpp"
@@ -27,7 +26,6 @@ REL_RENDER = NANO + "NanoMenuRender.cpp"
 REL_INPUT = NANO + "NanoMenuInput.cpp"
 REL_SDMOVE = NANO + "NanoSdMove.cpp"
 REL_ESDE = NANO + "NanoEsdeStore.cpp"
-REL_DN = DRASTIC + "DnButtonMap.cpp"
 REL_BP = NANO + "Android.bp"
 NEW_STRINGS = ("Edit labels", "Button labels", "In game", "For this game only", "Label for %s", "Reset all",
                "Reset all labels for this game?", "Default: %s", "Default: none",
@@ -67,12 +65,12 @@ class Wiring(dual.Sections):
         # raise (Dual Screen: the pad is the map's, the game is not paused). The map is built before the
         # Quick Menu goes: with nothing to map the Quick Menu stays.
         chord = dual.function(bmap, "bool NanoMenu::bmapChordKey(int fd, int code, int value) {")
-        self.assertIn("bmapOpenForChord(code, dev, notAnbernic);", chord)
+        self.assertIn("bmapOpenForChord(fd, code, dev, notAnbernic);", chord)
         here = dual.function(bmap, "bool NanoMenu::bmapOpenHere(")
         self.assertIn("if (overGame && overlayGate(nanogate::Chord::ButtonMap) != nanogate::Verdict::Open) return true;", here)
         self.assertNotIn("mBmapOverTouchOnly", bmap)
         fromQm = dual.function(bmap, "void NanoMenu::bmapOpenFromQuickMenu() {")
-        self.assertIn("bmapOpenHere(-1, dev, false, false)", fromQm)   # no game behind the layer: in place
+        self.assertIn("bmapOpenHere(mLastKeyDownFd, dev, false, false)", fromQm)   # no game behind the layer: in place
         opened = fromQm.index("bmapOpenOverApp(&dev);")
         nothing = fromQm.index("if (!bmapActive()) {", opened)
         self.assertLess(nothing, fromQm.index("mQsReturn = QsReturn();"))
@@ -273,15 +271,9 @@ class Wiring(dual.Sections):
         self.assertIn("if (!ui->editGroupLabel && (text == ui->editDefault || text == ui->editDefaultShown)) text.clear();", sub)
         self.assertIn("e.alsoRemove = bmap::labels::clearFor(user, ui->editControl, ui->editAliases, text.empty());", sub)
 
-    def test_drastic_nano_reads_only(self):
-        dn = self.left(REL_DN)
-        self.assertIn("env.labelsWritable = false;", dn)
-        self.assertIn("bmap::labels::labelsPath(prop(bmap::labels::kEsdeProp), true)", dn)
-        self.assertNotIn("writeEdit", dn)
-
     def test_built_everywhere_the_map_is(self):
         bp = self.left(REL_BP)
-        self.assertEqual(bp.count('"NanoButtonLabels.cpp"'), 5)   # Nano, drastic-nano, unit, layout tests, tool
+        self.assertEqual(bp.count('"NanoButtonLabels.cpp"'), 4)   # Nano, unit, layout tests, tool
         self.assertEqual(bp.count('"NanoButtonLabelEdit.cpp"'), 2)   # Nano and the unit tests
 
     def test_every_language_has_the_new_strings(self):

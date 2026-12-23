@@ -15,7 +15,8 @@
 //      uinput, with RLIMIT_RTPRIO 2 and the launch channel (a SOCK_SEQPACKET socketpair) as fd 3,
 //      and writes sys.thimsy.stage.pid. The request is answered "ok" here.
 //   3. The stage sends "spawn" on the channel; the module forks the game into launch-<n>/game, in
-//      its own session (setsid), with uinput only for a port, RLIMIT_RTPRIO 0, the stdio the stage
+//      its own session (setsid), as the user game or app (never nano: core/Accounts.h
+//      launchIdentity), with its own view of the files (core/LaunchViews.h), uinput only for a port, RLIMIT_RTPRIO 0, the stdio the stage
 //      passed, and the game environment (launch.json's env, then the session's: the GPU pack's and
 //      every module's contribution, this module's overlay.md 4.2 variables among them). It writes
 //      sys.thimsy.game.pid and answers "spawned <pid>" with the game's pidfd; at the game's exit it
@@ -154,10 +155,10 @@ constexpr const char* kStageSockEnv = "THIMSY_STAGE_SOCK";
 
 // ---- Users, limits and times -------------------------------------------------------------------
 
-// OA-27's switch (W40-D14c): the stage and the game run as the user Nano runs as, nano (1000), with
-// the groups below (groupNamesFor), as Session.cpp's kNanoRunsAsNano; the launch's game cgroup is
-// delegated to nano. Not under fake hardware, where everything is the test's own user.
-constexpr bool kRunAsNano = true;
+// The stage drops root for nano (OA-27, W40-D14c), and the game for the user game or app
+// (ROOT-ORDERS-1); the launch's game cgroup is delegated to nano, whose stage freezes and kills it.
+// Not under fake hardware, where everything is the test's own user.
+constexpr bool kDropsRoot = true;
 using session::kNanoGid;   // core/Accounts.h
 using session::kNanoUid;
 constexpr int kStageRtprio = 2;   // the overlay's SCHED_FIFO 2 (overlay.md 4.1, decision 12)
@@ -213,6 +214,7 @@ struct Spec {
     std::string rom;
     std::string url;   // the page a browser launch opens; "" for a plain start of the browser
     bool browser = false;   // the definition says so (CU-BROWSER); launch.json alone never does
+    bool userDefinition = false;   // the definition is the user's own, from kUserDefinitions
     std::map<std::string, std::string> extra;   // every top-level string field
     std::string text;                           // launch.json itself (writeSpecBack)
 };
@@ -243,20 +245,19 @@ GameInfo gameInfoOf(const Spec& spec);
 
 // ---- The game's and the stage's start ----------------------------------------------------------
 
-// The supplementary groups a launched process gets when it runs as nano (OA-27, OA-45): video,
-// render, input and audio; plus uinput for a port's game. The stage never gets uinput.
-std::vector<std::string> groupNamesFor(const std::string& kind, bool isGame);
 // /etc/group: name -> gid (core/Accounts.h).
 using session::parseGroupFile;
 
 // overlay.md 4.2's variables for a game: SDL_VIDEODRIVER=kmsdrm, SDL_JOYSTICK_HIDAPI=0 and
 // SDL_JOYSTICK_DISABLE_UDEV=1 for a kms game; THIMSY_OVERLAY_SOCK while a stage runs it; the plane hook in LD_PRELOAD for hook mode
 // preload, and Thimsy's SDL2 ahead of it for sdl preload (the armhf copies for abi armhf), each
-// only when exists(path); and THIMSY_TURN_COPY=1 when the launch's rotation_mode is "hook" and the
-// hook is in the game (the plane hook then turns the game's frames on a portrait panel, ORIENT D4d,
-// CU-W40-D4-4). A wayland game (O7) gets none of them.
+// only when exists(path); and, on a turned output with the hook in the game, THIMSY_TURN_COPY: 1 when
+// the launch's rotation_mode is "hook" (the plane hook turns the game's frames, CU-W40-D4-4), auto for a
+// port whose rotation_mode is "sdl" (the hook turns what does not turn itself, CU-TURN-6). A wayland game
+// (O7) gets none of them.
 constexpr const char* kTurnCopyVar = "THIMSY_TURN_COPY";
 constexpr const char* kRotationModeHook = "hook";
+constexpr const char* kRotationModeSdl = "sdl";
 void overlayEnvironment(const GameInfo& game, bool withStage, const std::function<bool(const std::string&)>& exists,
                         Env* env);
 
@@ -281,6 +282,7 @@ std::vector<std::string> stageArgv(const std::string& program, const Spec& spec,
 //                      in that order) | frozen sleep | freeze-failed sleep <why> | thawed sleep |
 //                      thaw-failed sleep <why> | closed graceful | closed term | closed killed
 //                      (how the session's `close` ended; `close now` sends none)
+//                      signal term|cont|kill (for the game, which the stage's user may not signal) |
 //                      parked (Keep Running: the game is frozen, the overlay and rescue stopped) |
 //                      unparked | unpark-failed <why>
 //   session -> stage   spawned <pid> (with the game's pidfd, or none) | spawn-failed <why> |
@@ -309,13 +311,14 @@ constexpr Ms closeLimitMs(Ms graceMs) { return stageCloseWaitMs(graceMs) + 3000;
 constexpr Ms kReplaceWaitMs = closeLimitMs(kStageGraceMs);   // 10 s
 constexpr Ms kThenWaitMs = closeLimitMs(kStageGraceMs);
 
-enum class ChanKind { Hello, Spawn, Frozen, FreezeFailed, Thawed, ThawFailed, Between, NextFailed, Closed, Parked, Unparked, UnparkFailed, Invalid };
+enum class ChanKind { Hello, Spawn, Frozen, FreezeFailed, Thawed, ThawFailed, Between, NextFailed, Closed, Signal, Parked, Unparked, UnparkFailed, Invalid };
 
 struct ChanIn {
     ChanKind kind = ChanKind::Invalid;
     int version = 0;   // Hello
     // Spawn: the names in order ("stdin", "stdout", "stderr"; each at most once).
     std::vector<std::string> names;
+    int signal = 0;    // Signal: SIGTERM, SIGCONT or SIGKILL
     std::string why;   // FreezeFailed, ThawFailed, NextFailed, UnparkFailed; Invalid: what was wrong; Closed: graceful|term|killed
 };
 
@@ -339,6 +342,11 @@ struct ParkedEntry {
 // parked.json's text (a JSON array, oldest first, the closing ones marked).
 std::string parkedKey(const std::vector<ParkedEntry>& entries);
 std::string parkedJson(const std::vector<ParkedEntry>& entries);
+// Whether the devices programs make are kept from Nano and the session: while a port lives, and from
+// then on for as long as any launched program does (a kept app, one that did not end). A port can hand
+// its open /dev/uinput to a program that runs beside it, so the port's end alone does not end it; once
+// no launched program is left, nobody holds one.
+bool guardsPortDevices(bool guarded, bool portLives, bool anyLives);
 // What a launch means for the parked ones: Nano's launcher and this module ask one rule
 // (nano/NanoKeepRule.h), and this module's answer, on its own list at the request, is the one that counts.
 // One rule for a launch from the home and for one that follows another (startThen, onNextRequest).

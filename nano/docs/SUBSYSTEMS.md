@@ -17,7 +17,7 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
 - `NanoMenuDrm.cpp` / `NanoMenuDrm.h` — DRM/KMS presentation, rotation matrix, sleep.
 - `NanoMenuRgbFollow.cpp` — GammaRGB LED ambient-follow sampler.
 - `NanoMenuXmb.cpp` — XMB nav bindings + the `XmbSystem` model (systems/ROMs persistence).
-- `NanoDisplayTarget.cpp` / `.h`, `NanoDisplayTargetSf.h` — the display Nano and drastic-nano draw on:
+- `NanoDisplayTarget.cpp` / `.h`, `NanoDisplayTargetSf.h` — the display Nano draws on:
   one screen at a time, display 0 (see ARCHITECTURE.md).
 - `NanoScummvmList.cpp` / `.h` — the one system not scanned from ROM folders: while ScummVM's
   player is the ScummVM app, its games are ScummVM's own game list (see ARCHITECTURE.md).
@@ -86,8 +86,6 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
 ## Game runners
 
 - `LibretroRunner.cpp` / `.h`, `libretro.h` — libretro core driver.
-- `DrasticRunner.cpp` / `.h`, `FakeJNI.cpp` / `.h` — DS emulator runner + JNI shim.
-- `rcheevos/` — vendored RetroAchievements client (static `librcheevos_nano`).
 
 ## Content scraper
 
@@ -133,7 +131,7 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
 ## Build
 
 `Android.bp` defines the `gammaos-nano` binary (ThinLTO, Cortex-A55 tuning, `-O3`
-`-ffast-math`), the vendored static libs, the `drastic_nano_shared_srcs` filegroup, and
+`-ffast-math`), the vendored static libs and
 ~20 `prebuilt_etc` asset packages (fonts, wave/gradient/icon/normalmap/glass
 textures, globe maps, RetroArch + UI icons, DSi assets, Daijishou catalogs, i18n JSON,
 player/photo icons, backgrounds). Assets install to `/system/etc/nano_xmb/` and

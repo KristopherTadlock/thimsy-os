@@ -23,8 +23,8 @@
 //     mounted only in the daemon's own mount namespace, only while Syncthing is on, so "installed"
 //     is the file being there;
 //   - the home, /storage/.config/thimsy/syncthing, holds config.xml and the API key the REST client
-//     reads (Nano reads it as root today, and as nano once OA-27's switch makes both Nano and the
-//     daemon nano);
+//     reads (the daemon is another user, but its files are Nano's on the disk: thimsy-session's
+//     core/LaunchViews.h);
 //   - new folders go to the boot card's games drive (Volumes.h's bootGamesDrive: <drive>/Syncthing),
 //     where the games and saves are, else to internal storage, /storage/emulated/0/Syncthing.
 // The folder rules are SyncthingPathsRules.h's.
@@ -96,8 +96,8 @@ bool isRemovableFolderPath(const std::string& path) {
     return nanolinux::syncthingrules::isRemovableFolderPath(path);
 }
 
-// Only the missing tail is made; an existing folder keeps its owner and mode. The daemon runs as
-// Nano's user (root today, nano after OA-27's switch), so a folder Nano makes is the daemon's.
+// Only the missing tail is made; an existing folder keeps its owner and mode. The daemon sees
+// Nano's files as its own (thimsy-session's core/LaunchViews.h), so a folder Nano makes is the daemon's.
 void prepareFolderDir(const std::string& path) {
     for (size_t i = 1; i <= path.size(); i++) {
         if (i < path.size() && path[i] != '/') continue;

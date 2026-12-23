@@ -63,10 +63,10 @@ TEST(Focus, NanosMenusHaveFocusAtTheHomeEvenWithAStaleForegroundPackage) {
     EXPECT_TRUE(resolve(in).pkg.empty());
 }
 
-TEST(Focus, ADrasticNanoSessionIsTheNativeGame) {
+TEST(Focus, ANativeSessionIsTheNativeGame) {
     FocusInputs in;
-    in.drasticSession = true;
-    in.fgPkg = kBrave;   // stale: drastic-nano draws on its own layer, no activity
+    in.nativeSession = true;
+    in.fgPkg = kBrave;   // stale: a native game draws on its own layer, no activity
     const Focus f = resolve(in);
     EXPECT_TRUE(f.kind == FocusKind::NativeGame);
     EXPECT_TRUE(f.pkg.empty());
@@ -86,7 +86,7 @@ TEST(Focus, SystemPackagesNeverHaveFocus) {
         EXPECT_TRUE(isSystemPkg(pkg));
     }
     // Real apps, including Thimsy's own app packages, are apps.
-    for (const char* pkg : {"com.android.settings", "com.android.tv.settings", "com.gammaos.drasticsf", kRetroArch}) {
+    for (const char* pkg : {"com.android.settings", "com.android.tv.settings", "com.example.gamehost", kRetroArch}) {
         SCOPED_TRACE(pkg);
         EXPECT_FALSE(isSystemPkg(pkg));
         FocusInputs in;
@@ -197,12 +197,12 @@ TEST(Focus, AnAppThatLeftWhileTheMenuWasUpIsNotReturnedTo) {
     EXPECT_FALSE(appToReturnTo(in));
 }
 
-TEST(Focus, DrasticNanoAndThePspClockKeepTheirOwnLowering) {
+TEST(Focus, NativeSessionAndThePspClockKeepTheirOwnLowering) {
     ReturnInputs in;
-    in.fgPublished = true;   // no task: drastic-nano draws on its own layer
-    in.drasticSession = true;
+    in.fgPublished = true;   // no task: a native game draws on its own layer
+    in.nativeSession = true;
     EXPECT_TRUE(appToReturnTo(in));
-    in.drasticSession = false;
+    in.nativeSession = false;
     in.pspClockStandalone = true;
     EXPECT_TRUE(appToReturnTo(in));
     // But never the home.
@@ -273,10 +273,10 @@ TEST(FocusLive, AnAppNanoLeftRunningBehindTheHomeHasNoFocus) {
     EXPECT_TRUE(resolve(in).any());
 }
 
-TEST(FocusLive, ADrasticSessionIsNotAffectedByTheTaskList) {
-    // drastic-nano has no package and no task: fg_live says nothing about it.
+TEST(FocusLive, ANativeSessionIsNotAffectedByTheTaskList) {
+    // A native session has no package and no task: fg_live says nothing about it.
     FocusInputs in;
-    in.drasticSession = true;
+    in.nativeSession = true;
     in.fgGone = true;
     EXPECT_TRUE(resolve(in).kind == FocusKind::NativeGame);
 }

@@ -80,19 +80,19 @@ def sha512_crypt(password: str, setting: str) -> str:
 
 
 def main(argv: "list[str]") -> int:
-    """A fake BusyBox "cryptpw -m sha512" for test_rcs.py: one line from stdin,
-    hashed with the salt in THIMSY_FAKE_SALT (default "FakeSalt")."""
+    """A fake BusyBox "cryptpw -m sha512 [-S SALT]" for test_rcs.py: one line from
+    stdin, hashed with SALT, else the salt in THIMSY_FAKE_SALT (default "FakeSalt")."""
     import os
     import sys
-    if argv != ["-m", "sha512"]:
-        sys.stderr.write("fake cryptpw: only -m sha512\n")
+    if argv[:2] != ["-m", "sha512"] or not (len(argv) == 2 or (len(argv) == 4 and argv[2] == "-S")):
+        sys.stderr.write("fake cryptpw: only -m sha512 [-S SALT]\n")
         return 2
     # bytes both ways: Windows' text streams would add or keep CR.
     raw = sys.stdin.buffer.readline()
     if not raw:
         return 1
     line = raw.decode("utf-8").rstrip("\r\n")
-    salt = os.environ.get("THIMSY_FAKE_SALT", "FakeSalt")
+    salt = argv[3] if len(argv) == 4 else os.environ.get("THIMSY_FAKE_SALT", "FakeSalt")
     sys.stdout.buffer.write((sha512_crypt(line, "$6$" + salt) + "\n").encode("ascii"))
     return 0
 

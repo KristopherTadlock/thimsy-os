@@ -174,15 +174,15 @@ class YabaSanshiro2Linux(util.TestCase):
         self.compile_and_run(PLAYERS_MAIN)
 
     def test_the_player_phys_is_padds(self):
-        """The frontend's copy of the prefix is libthimsy's padd_protocol.h one and mirrorPhys's "p<N>"."""
+        """The frontend's copy of the prefix is libthimsy's padd_protocol.h one and playerPhys's "p<N>"."""
         header = util.slurp(os.path.join(FRONTEND, "yaba_linux_players.h"), text=True)
         copy = re.search(r'kYabaPlayerPhys\[\] = "([^"]*)"', header).group(1)
         protocol = util.slurp(os.path.join(util.ROOT, "libthimsy/include/thimsy/padd_protocol.h"), text=True)
         prefix = re.search(r'kPhysPrefix = "([^"]*)"', protocol).group(1)
         self.assertEqual(copy, prefix + "p")
         padclass = util.slurp(os.path.join(util.ROOT, "linux/src/thimsy-padd/src/core/PadClass.cpp"), text=True)
-        body = padclass[padclass.index("std::string mirrorPhys("):]
-        self.assertRegex(body[:body.index("\n}")], r'kPhysPrefix\)? \+ "p" \+ std::to_string\(player\)')
+        self.assertRegex(padclass, r'std::string playerPhys\(int player\) \{ return '
+                                   r'std::string\(kPhysPrefix\) \+ "p" \+ std::to_string\(player\); \}')
 
     def test_the_frontend_plays_the_rule(self):
         """main.cpp reads the ports through yabaAssignPads at the start and at each pad event, and lets a

@@ -7,73 +7,13 @@
   "liba52/include",
   "nanosvg",
   "liba52/liba52",
-  "rcheevos/include",
-  "rcheevos/src",
-  "rcheevos/src/rcheevos",
   "test/unit"
  ],
  "files": {
-  "DrasticGpu3d.cpp": {
-   "includes": [
-    "lib:egl:EGL/egl.h",
-    "lib:egl:EGL/eglext.h",
-    "lib:gles:GLES2/gl2ext.h",
-    "lib:gles:GLES3/gl3.h",
-    "nano:DrasticSettings.h",
-    "shim:compat/include/cutils/properties.h",
-    "shim:compat/include/utils/Log.h"
-   ],
-   "conditional": [
-    "arch:arm_neon.h"
-   ]
-  },
-  "DrasticRunner.cpp": {
-   "includes": [
-    "android:aaudio/AAudio.h",
-    "android:jni.h",
-    "lib:egl:EGL/egl.h",
-    "lib:egl:EGL/eglext.h",
-    "lib:gles:GLES2/gl2.h",
-    "lib:gles:GLES2/gl2ext.h",
-    "nano:DrasticRunner.h",
-    "nano:DrasticSettings.h",
-    "nano:FakeJNI.h",
-    "nano:GammaEqDsp.h",
-    "nano:NanoMenuDrm.h",
-    "shim:compat/include/cutils/properties.h",
-    "shim:compat/include/utils/Log.h",
-    "shim:compat/include/utils/SystemClock.h"
-   ]
-  },
-  "DrasticRunner.h": {
-   "includes": [
-    "shim:compat/include/utils/Log.h",
-    "stub:compat/stubs/include/android/hardware_buffer.h"
-   ]
-  },
-  "DrasticSettings.cpp": {
-   "includes": [
-    "nano:DrasticSettings.h",
-    "shim:compat/include/cutils/properties.h",
-    "shim:compat/include/log/log.h"
-   ]
-  },
-  "FakeJNI.cpp": {
-   "includes": [
-    "nano:FakeJNI.h",
-    "shim:compat/include/utils/Log.h"
-   ]
-  },
-  "FakeJNI.h": {
-   "includes": [
-    "android:jni.h"
-   ]
-  },
   "GammaEqDsp.h": {
    "includes": [
     "shim:compat/include/cutils/properties.h",
-    "shim:compat/include/log/log.h",
-    "shim:compat/include/utils/Timers.h"
+    "shim:compat/include/log/log.h"
    ]
   },
   "LibretroRunner.cpp": {
@@ -82,6 +22,7 @@
     "lib:zlib:zlib.h",
     "nano:LibretroRunner.h",
     "nano:NanoAtomicFile.h",
+    "nano:NanoRaConfig.h",
     "shim:compat/include/utils/Log.h"
    ]
   },
@@ -89,6 +30,7 @@
    "includes": [
     "lib:egl:EGL/egl.h",
     "lib:gles:GLES2/gl2.h",
+    "nano:NanoSlots.h",
     "nano:libretro.h"
    ]
   },
@@ -159,6 +101,7 @@
     "lib:lzma-sdk:7zCrc.h",
     "lib:lzma-sdk:7zFile.h",
     "nano:NanoArchive.h",
+    "nano:NanoSharedFiles.h",
     "shim:compat/include/android-base/unique_fd.h",
     "shim:compat/include/log/log.h"
    ]
@@ -249,10 +192,10 @@
   "NanoBiosWorker.cpp": {
    "includes": [
     "nano:NanoAppFiles.h",
-    "nano:NanoAtomicFile.h",
     "nano:NanoBiosWorker.h",
     "nano:NanoI18n.h",
     "nano:NanoJson.h",
+    "nano:NanoSharedFiles.h",
     "shim:compat/include/log/log.h"
    ]
   },
@@ -338,6 +281,11 @@
     "nano:NanoPadStandard.h",
     "nano:NanoPadTransform.h",
     "nano:NanoSystemsHeal.h"
+   ]
+  },
+  "NanoButtonMap.h": {
+   "includes": [
+    "nano:NanoSlots.h"
    ]
   },
   "NanoButtonMapArcade.cpp": {
@@ -502,6 +450,7 @@
     "nano:NanoDsLayout.h",
     "nano:NanoDsLayoutApply.h",
     "nano:NanoDsLayoutIo.h",
+    "nano:NanoHotkeys.h",
     "nano:NanoOwnedFiles.h",
     "nano:NanoRaConfig.h",
     "nano:platform/seams/EmulatorPaths.h",
@@ -539,7 +488,6 @@
   "NanoEsdeStore.cpp": {
    "includes": [
     "lib:tinyxml2:tinyxml2.h",
-    "nano:NanoAtomicFile.h",
     "nano:NanoEsdeFiles.h",
     "nano:NanoEsdeSystemName.h",
     "nano:NanoI18n.h",
@@ -547,6 +495,7 @@
     "nano:NanoLaunch.h",
     "nano:NanoMenu.h",
     "nano:NanoPlatform.h",
+    "nano:NanoSharedFiles.h",
     "nano:NanoSystemsHeal.h",
     "nano:platform/seams/StorePaths.h",
     "shim:compat/include/cutils/properties.h",
@@ -575,12 +524,18 @@
     "nano:NanoLaunch.h"
    ]
   },
+  "NanoExtPads.h": {
+   "includes": [
+    "nano:NanoSlots.h"
+   ]
+  },
   "NanoFileJob.cpp": {
    "includes": [
     "nano:NanoAppFiles.h",
     "nano:NanoFileJob.h",
     "nano:NanoI18n.h",
     "nano:NanoScraper.h",
+    "nano:NanoSharedFiles.h",
     "shim:compat/include/log/log.h"
    ]
   },
@@ -741,7 +696,6 @@
     "lib:gles:GLES2/gl2.h",
     "lib:gles:GLES2/gl2ext.h",
     "lib:libdrm:drm.h",
-    "nano:DrasticRunner.h",
     "nano:LibretroRunner.h",
     "nano:NanoAbxy.h",
     "nano:NanoBacklight.h",
@@ -752,6 +706,7 @@
     "nano:NanoDisplayTargetSf.h",
     "nano:NanoHotkeys.h",
     "nano:NanoI18n.h",
+    "nano:NanoLaunch.h",
     "nano:NanoLaunchCommit.h",
     "nano:NanoMaliSx2Upgrade.h",
     "nano:NanoMenu.h",
@@ -765,6 +720,7 @@
     "nano:NanoPlatform.h",
     "nano:NanoScreenCal.h",
     "nano:NanoScreenChoice.h",
+    "nano:NanoSlots.h",
     "nano:NanoSoc.h",
     "nano:NanoTriggerKeys.h",
     "nano:platform/seams/Apps.h",
@@ -819,6 +775,7 @@
     "nano:NanoDiscs.h",
     "nano:NanoDisplayTarget.h",
     "nano:NanoEsdeTheme.h",
+    "nano:NanoExtPads.h",
     "nano:NanoFileJob.h",
     "nano:NanoFocus.h",
     "nano:NanoFolderLister.h",
@@ -844,6 +801,7 @@
     "nano:NanoScreenChoice.h",
     "nano:NanoScreenRoles.h",
     "nano:NanoSearchHome.h",
+    "nano:NanoSlots.h",
     "nano:NanoSyncthing.h",
     "nano:NanoSyncthingWorker.h",
     "nano:NanoSystemsHeal.h",
@@ -907,20 +865,6 @@
     "shim:compat/include/utils/SystemClock.h"
    ]
   },
-  "NanoMenuDrasticPark.cpp": {
-   "includes": [
-    "nano:NanoAbxy.h",
-    "nano:NanoBacklight.h",
-    "nano:NanoMenu.h",
-    "nano:NanoMenuDrm.h",
-    "nano:NanoMenuPS3Bg.h",
-    "nano:NanoTriggerKeys.h",
-    "shim:compat/include/cutils/properties.h",
-    "shim:compat/include/sys/system_properties.h",
-    "shim:compat/include/utils/Log.h",
-    "shim:compat/include/utils/SystemClock.h"
-   ]
-  },
   "NanoMenuDrm.cpp": {
    "includes": [
     "lib:egl:EGL/egl.h",
@@ -936,11 +880,7 @@
     "shim:compat/include/utils/Log.h",
     "shim:compat/include/utils/SystemClock.h",
     "shim:compat/include/utils/Timers.h",
-    "stub:compat/stubs/include/android/hardware_buffer.h",
-    "stub:compat/stubs/include/cutils/native_handle.h",
-    "stub:compat/stubs/include/ui/GraphicBufferMapper.h",
-    "stub:compat/stubs/include/ui/GraphicTypes.h",
-    "stub:compat/stubs/include/vndk/hardware_buffer.h"
+    "stub:compat/stubs/include/android/hardware_buffer.h"
    ],
    "conditional": [
     "arch:arm_neon.h"
@@ -959,6 +899,8 @@
   },
   "NanoMenuDrmBuffers.cpp": {
    "includes": [
+    "android:cutils/native_handle.h",
+    "android:vndk/hardware_buffer.h",
     "lib:egl:EGL/egl.h",
     "lib:egl:EGL/eglext.h",
     "lib:gles:GLES2/gl2.h",
@@ -971,11 +913,7 @@
     "shim:compat/include/utils/Log.h",
     "shim:compat/include/utils/SystemClock.h",
     "shim:compat/include/utils/Timers.h",
-    "stub:compat/stubs/include/android/hardware_buffer.h",
-    "stub:compat/stubs/include/cutils/native_handle.h",
-    "stub:compat/stubs/include/ui/GraphicBufferMapper.h",
-    "stub:compat/stubs/include/ui/GraphicTypes.h",
-    "stub:compat/stubs/include/vndk/hardware_buffer.h"
+    "stub:compat/stubs/include/android/hardware_buffer.h"
    ]
   },
   "NanoMenuDrmBuffers.h": {
@@ -1058,6 +996,7 @@
     "nano:NanoPlatform.h",
     "nano:NanoPowerHold.h",
     "nano:NanoScreenCal.h",
+    "nano:NanoSlots.h",
     "nano:NanoTriggerKeys.h",
     "nano:platform/seams/Dock.h",
     "nano:platform/seams/Hud.h",
@@ -1246,6 +1185,7 @@
     "nano:NanoMenuUtils.h",
     "nano:NanoMoveApp.h",
     "nano:NanoOrientToken.h",
+    "nano:NanoOskFiles.h",
     "nano:NanoOskText.h",
     "nano:NanoOverlayPause.h",
     "nano:NanoOverlayRaise.h",
@@ -1338,8 +1278,7 @@
   },
   "NanoMenuPS3Data.h": {
    "includes": [
-    "nano:NanoMenu.h",
-    "nano:platform/seams/EmulatorPaths.h"
+    "nano:NanoMenu.h"
    ]
   },
   "NanoMenuPS3EmuCatalog.cpp": {
@@ -1538,6 +1477,7 @@
     "nano:NanoMenuShaders.h",
     "nano:NanoOverlayPause.h",
     "nano:NanoOverlayRaise.h",
+    "nano:NanoPlatform.h",
     "nano:NanoTriggerKeys.h",
     "nano:platform/seams/OverlayLayer.h",
     "shim:compat/include/android-base/properties.h",
@@ -1564,7 +1504,6 @@
     "lib:gles:GLES2/gl2.h",
     "lib:gles:GLES2/gl2ext.h",
     "lib:libpng:png.h",
-    "nano:DrasticRunner.h",
     "nano:NanoDisplayTargetSf.h",
     "nano:NanoGlyphPack.h",
     "nano:NanoI18n.h",
@@ -1633,7 +1572,6 @@
   },
   "NanoMenuScraper.cpp": {
    "includes": [
-    "nano:NanoAtomicFile.h",
     "nano:NanoI18n.h",
     "nano:NanoImageCap.h",
     "nano:NanoJson.h",
@@ -1641,6 +1579,7 @@
     "nano:NanoScrapePlan.h",
     "nano:NanoScraper.h",
     "nano:NanoSdAdopt.h",
+    "nano:NanoSharedFiles.h",
     "nano:platform/seams/StorePaths.h",
     "nano:stb_image.h",
     "shim:compat/include/cutils/properties.h",
@@ -1686,11 +1625,13 @@
     "nano:NanoMenuSettingsTree.h",
     "nano:NanoMenuShaders.h",
     "nano:NanoSettingRows.h",
-    "shim:compat/include/log/log.h"
+    "shim:compat/include/log/log.h",
+    "shim:compat/include/utils/SystemClock.h"
    ]
   },
   "NanoMenuSettingsTree.cpp": {
    "includes": [
+    "nano:NanoHotkeys.h",
     "nano:NanoI18n.h",
     "nano:NanoMenu.h",
     "nano:NanoMenuSettingsTree.h",
@@ -1790,7 +1731,6 @@
     "nano:NanoI18n.h",
     "nano:NanoMenu.h",
     "nano:NanoMenuShaders.h",
-    "nano:NanoMenuUtils.h",
     "nano:NanoPlatform.h",
     "nano:NanoPowerHold.h",
     "nano:NanoSdMove.h",
@@ -1862,6 +1802,7 @@
     "nano:NanoPlatform.h",
     "nano:NanoScummvmList.h",
     "nano:NanoSdMove.h",
+    "nano:NanoSharedFiles.h",
     "nano:NanoSystemsHeal.h",
     "nano:platform/seams/Apps.h",
     "nano:platform/seams/EmulatorPaths.h",
@@ -2036,6 +1977,7 @@
   },
   "NanoRaConfig.cpp": {
    "includes": [
+    "nano:NanoJson.h",
     "nano:NanoOwnedFiles.h",
     "nano:NanoRaConfig.h"
    ]
@@ -2141,6 +2083,7 @@
     "nano:NanoScrapeQueue.h",
     "nano:NanoScraper.h",
     "nano:NanoScummvmList.h",
+    "nano:NanoSharedFiles.h",
     "shim:compat/include/log/log.h",
     "shim:compat/include/utils/SystemClock.h"
    ]
@@ -2193,6 +2136,7 @@
     "nano:NanoScraper.h",
     "nano:NanoSdAdopt.h",
     "nano:NanoSdMove.h",
+    "nano:NanoSharedFiles.h",
     "nano:platform/seams/Apps.h",
     "nano:platform/seams/FileOps.h",
     "shim:compat/include/cutils/properties.h",
@@ -2240,6 +2184,11 @@
     "nano:platform/seams/ShareSecrets.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h"
+   ]
+  },
+  "NanoSharedFiles.h": {
+   "includes": [
+    "nano:platform/seams/PrivatePlaces.h"
    ]
   },
   "NanoSyncthing.cpp": {
@@ -2555,11 +2504,8 @@
   "main.cpp": {
    "includes": [
     "android:binder/ProcessState.h",
-    "android:jni.h",
     "lib:libdrm:drm.h",
     "lib:libdrm:drm_mode.h",
-    "nano:DrasticRunner.h",
-    "nano:FakeJNI.h",
     "nano:NanoBootSequence.h",
     "nano:NanoMenu.h",
     "nano:NanoMenuDrm.h",
@@ -2568,9 +2514,7 @@
     "nano:NanoSoc.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/utils/Log.h",
-    "shim:compat/include/utils/SystemClock.h",
-    "stub:compat/stubs/include/binder/IPCThreadState.h",
-    "stub:compat/stubs/include/binder/IServiceManager.h"
+    "stub:compat/stubs/include/binder/IPCThreadState.h"
    ]
   },
   "nanosvg/nanosvg_impl.c": {
@@ -2710,8 +2654,7 @@
   "platform/firmware/Emulators.cpp": {
    "includes": [
     "nano:NanoPlatform.h",
-    "nano:platform/firmware/Emulators.h",
-    "shim:compat/include/cutils/properties.h"
+    "nano:platform/firmware/Emulators.h"
    ]
   },
   "platform/firmware/Emulators.h": {
@@ -2721,7 +2664,10 @@
   },
   "platform/firmware/ExternalPads.cpp": {
    "includes": [
-    "nano:platform/firmware/ExternalPads.h"
+    "nano:NanoExtPads.h",
+    "nano:NanoSlots.h",
+    "nano:platform/firmware/ExternalPads.h",
+    "shim:compat/include/cutils/properties.h"
    ]
   },
   "platform/firmware/ExternalPads.h": {
@@ -3114,8 +3060,7 @@
    "includes": [
     "nano:NanoBiosWorker.h",
     "nano:NanoScummvmList.h",
-    "nano:platform/seams/EmulatorPaths.h",
-    "shim:compat/include/cutils/properties.h"
+    "nano:platform/seams/EmulatorPaths.h"
    ]
   },
   "platform/host/FakeActions.cpp": {
@@ -3200,6 +3145,7 @@
   },
   "platform/host/FakeExternalPads.cpp": {
    "includes": [
+    "nano:NanoExtPads.h",
     "nano:platform/host/FakeExternalPads.h",
     "nano:platform/host/HostControl.h"
    ]
@@ -3386,6 +3332,7 @@
     "nano:platform/host/FakeLauncher.h",
     "nano:platform/host/FakeMenuFeed.h",
     "nano:platform/host/FakeNetwork.h",
+    "nano:platform/host/FakeOverlayLayer.h",
     "nano:platform/host/FakePower.h",
     "nano:platform/host/FakeSettings.h",
     "nano:platform/host/HostConfig.h",
@@ -3745,7 +3692,8 @@
   },
   "platform/linux/ExternalPads.cpp": {
    "includes": [
-    "libthimsy:thimsy/padd_protocol.h",
+    "nano:NanoExtPads.h",
+    "nano:NanoSlots.h",
     "nano:platform/linux/ExternalPads.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h"
@@ -3753,6 +3701,7 @@
   },
   "platform/linux/ExternalPads.h": {
    "includes": [
+    "libthimsy:thimsy/padd_protocol.h",
     "nano:NanoPlatform.h"
    ]
   },
@@ -3817,6 +3766,7 @@
    "includes": [
     "lib:libcurl:curl/curl.h",
     "nano:NanoProxyKey.h",
+    "nano:NanoSharedFiles.h",
     "nano:platform/seams/Http.h"
    ]
   },
@@ -4358,6 +4308,7 @@
   },
   "platform/linux/display/DisplayOverlayPlane.cpp": {
    "includes": [
+    "libthimsy:thimsy/users.h",
     "nano:NanoDockState.h",
     "nano:NanoEmuDefs.h",
     "nano:NanoJson.h",
@@ -4646,6 +4597,7 @@
   },
   "platform/linux/rescue/RescueSocket.cpp": {
    "includes": [
+    "libthimsy:thimsy/users.h",
     "missing:rescue/RescueSocket.h",
     "shim:compat/include/log/log.h"
    ]
@@ -4797,6 +4749,8 @@
     "libthimsy:thimsy/padd_protocol.h",
     "missing:ExternalPads.h",
     "missing:compat_test_util.h",
+    "nano:NanoExtPads.h",
+    "nano:NanoSlots.h",
     "shim:compat/include/cutils/properties.h"
    ]
   },
@@ -5313,373 +5267,6 @@
    "includes": [
     "shim:compat/include/android-base/properties.h",
     "shim:compat/include/log/log.h"
-   ]
-  },
-  "rcheevos/include/rc_api_editor.h": {
-   "includes": [
-    "nano:rcheevos/include/rc_api_request.h"
-   ]
-  },
-  "rcheevos/include/rc_api_info.h": {
-   "includes": [
-    "nano:rcheevos/include/rc_api_request.h"
-   ]
-  },
-  "rcheevos/include/rc_api_request.h": {
-   "includes": [
-    "nano:rcheevos/include/rc_error.h",
-    "nano:rcheevos/include/rc_util.h"
-   ]
-  },
-  "rcheevos/include/rc_api_runtime.h": {
-   "includes": [
-    "nano:rcheevos/include/rc_api_request.h"
-   ]
-  },
-  "rcheevos/include/rc_api_user.h": {
-   "includes": [
-    "nano:rcheevos/include/rc_api_request.h"
-   ]
-  },
-  "rcheevos/include/rc_client.h": {
-   "includes": [
-    "nano:rcheevos/include/rc_api_request.h",
-    "nano:rcheevos/include/rc_error.h"
-   ]
-  },
-  "rcheevos/include/rc_client_raintegration.h": {
-   "includes": [
-    "nano:rcheevos/include/rc_export.h"
-   ],
-   "conditional": [
-    "foreign:wtypes.h",
-    "nano:rcheevos/include/rc_client.h"
-   ]
-  },
-  "rcheevos/include/rc_consoles.h": {
-   "includes": [
-    "nano:rcheevos/include/rc_export.h"
-   ]
-  },
-  "rcheevos/include/rc_error.h": {
-   "includes": [
-    "nano:rcheevos/include/rc_export.h"
-   ]
-  },
-  "rcheevos/include/rc_hash.h": {
-   "includes": [
-    "nano:rcheevos/include/rc_consoles.h"
-   ]
-  },
-  "rcheevos/include/rc_runtime.h": {
-   "includes": [
-    "nano:rcheevos/include/rc_error.h"
-   ]
-  },
-  "rcheevos/include/rc_runtime_types.h": {
-   "includes": [
-    "nano:rcheevos/include/rc_error.h"
-   ]
-  },
-  "rcheevos/include/rc_util.h": {
-   "includes": [
-    "nano:rcheevos/include/rc_export.h"
-   ]
-  },
-  "rcheevos/include/rcheevos.h": {
-   "includes": [
-    "nano:rcheevos/include/rc_consoles.h",
-    "nano:rcheevos/include/rc_runtime.h",
-    "nano:rcheevos/include/rc_runtime_types.h"
-   ]
-  },
-  "rcheevos/src/rapi/rc_api_common.c": {
-   "includes": [
-    "nano:rcheevos/include/rc_api_request.h",
-    "nano:rcheevos/include/rc_api_runtime.h",
-    "nano:rcheevos/src/rapi/rc_api_common.h",
-    "nano:rcheevos/src/rc_compat.h"
-   ]
-  },
-  "rcheevos/src/rapi/rc_api_common.h": {
-   "includes": [
-    "nano:rcheevos/include/rc_api_request.h"
-   ]
-  },
-  "rcheevos/src/rapi/rc_api_editor.c": {
-   "includes": [
-    "nano:rcheevos/include/rc_api_editor.h",
-    "nano:rcheevos/include/rc_api_runtime.h",
-    "nano:rcheevos/src/rapi/rc_api_common.h",
-    "nano:rcheevos/src/rc_compat.h",
-    "nano:rcheevos/src/rhash/md5.h"
-   ]
-  },
-  "rcheevos/src/rapi/rc_api_info.c": {
-   "includes": [
-    "nano:rcheevos/include/rc_api_info.h",
-    "nano:rcheevos/include/rc_api_runtime.h",
-    "nano:rcheevos/include/rc_runtime_types.h",
-    "nano:rcheevos/src/rapi/rc_api_common.h",
-    "nano:rcheevos/src/rc_compat.h"
-   ]
-  },
-  "rcheevos/src/rapi/rc_api_runtime.c": {
-   "includes": [
-    "nano:rcheevos/include/rc_api_runtime.h",
-    "nano:rcheevos/include/rc_runtime.h",
-    "nano:rcheevos/include/rc_runtime_types.h",
-    "nano:rcheevos/src/rapi/rc_api_common.h",
-    "nano:rcheevos/src/rc_compat.h",
-    "nano:rcheevos/src/rhash/md5.h"
-   ]
-  },
-  "rcheevos/src/rapi/rc_api_user.c": {
-   "includes": [
-    "nano:rcheevos/include/rc_api_runtime.h",
-    "nano:rcheevos/include/rc_api_user.h",
-    "nano:rcheevos/include/rc_consoles.h",
-    "nano:rcheevos/src/rapi/rc_api_common.h",
-    "nano:rcheevos/src/rc_version.h"
-   ]
-  },
-  "rcheevos/src/rc_client.c": {
-   "includes": [
-    "nano:rcheevos/include/rc_api_info.h",
-    "nano:rcheevos/include/rc_api_runtime.h",
-    "nano:rcheevos/include/rc_api_user.h",
-    "nano:rcheevos/include/rc_consoles.h",
-    "nano:rcheevos/include/rc_hash.h",
-    "nano:rcheevos/src/rapi/rc_api_common.h",
-    "nano:rcheevos/src/rc_client_internal.h",
-    "nano:rcheevos/src/rc_version.h",
-    "nano:rcheevos/src/rcheevos/rc_internal.h"
-   ],
-   "conditional": [
-    "foreign:AvailabilityMacros.h",
-    "foreign:windows.h"
-   ]
-  },
-  "rcheevos/src/rc_client_external.h": {
-   "includes": [
-    "nano:rcheevos/include/rc_client.h"
-   ]
-  },
-  "rcheevos/src/rc_client_external_versions.h": {
-   "includes": [
-    "nano:rcheevos/src/rc_client_internal.h"
-   ]
-  },
-  "rcheevos/src/rc_client_internal.h": {
-   "includes": [
-    "nano:rcheevos/include/rc_client.h",
-    "nano:rcheevos/include/rc_runtime.h",
-    "nano:rcheevos/include/rc_runtime_types.h",
-    "nano:rcheevos/src/rc_compat.h"
-   ],
-   "conditional": [
-    "nano:rcheevos/src/rc_client_external.h",
-    "nano:rcheevos/src/rc_client_raintegration_internal.h",
-    "nano:rcheevos/src/rhash/rc_hash_internal.h"
-   ]
-  },
-  "rcheevos/src/rc_client_raintegration_internal.h": {
-   "includes": [
-    "nano:rcheevos/include/rc_client_raintegration.h"
-   ],
-   "conditional": [
-    "nano:rcheevos/src/rc_client_external.h",
-    "nano:rcheevos/src/rc_compat.h"
-   ]
-  },
-  "rcheevos/src/rc_compat.c": {
-   "includes": [
-    "nano:rcheevos/src/rc_compat.h"
-   ]
-  },
-  "rcheevos/src/rc_compat.h": {
-   "includes": [
-    "nano:rcheevos/include/rc_export.h"
-   ],
-   "conditional": [
-    "foreign:3ds/synchronization.h",
-    "foreign:ogcsys.h",
-    "foreign:windows.h"
-   ]
-  },
-  "rcheevos/src/rc_libretro.h": {
-   "includes": [
-    "nano:libretro.h",
-    "nano:rcheevos/include/rc_export.h",
-    "nano:rcheevos/include/rc_hash.h"
-   ]
-  },
-  "rcheevos/src/rc_util.c": {
-   "includes": [
-    "nano:rcheevos/include/rc_error.h",
-    "nano:rcheevos/include/rc_util.h",
-    "nano:rcheevos/src/rc_compat.h"
-   ]
-  },
-  "rcheevos/src/rc_version.c": {
-   "includes": [
-    "nano:rcheevos/src/rc_version.h"
-   ]
-  },
-  "rcheevos/src/rc_version.h": {
-   "includes": [
-    "nano:rcheevos/include/rc_export.h"
-   ]
-  },
-  "rcheevos/src/rcheevos/alloc.c": {
-   "includes": [
-    "nano:rcheevos/src/rcheevos/rc_internal.h"
-   ]
-  },
-  "rcheevos/src/rcheevos/condition.c": {
-   "includes": [
-    "nano:rcheevos/src/rcheevos/rc_internal.h"
-   ]
-  },
-  "rcheevos/src/rcheevos/condset.c": {
-   "includes": [
-    "nano:rcheevos/src/rcheevos/rc_internal.h"
-   ]
-  },
-  "rcheevos/src/rcheevos/consoleinfo.c": {
-   "includes": [
-    "nano:rcheevos/include/rc_consoles.h"
-   ]
-  },
-  "rcheevos/src/rcheevos/format.c": {
-   "includes": [
-    "nano:rcheevos/src/rc_compat.h",
-    "nano:rcheevos/src/rcheevos/rc_internal.h"
-   ]
-  },
-  "rcheevos/src/rcheevos/lboard.c": {
-   "includes": [
-    "nano:rcheevos/src/rcheevos/rc_internal.h"
-   ]
-  },
-  "rcheevos/src/rcheevos/memref.c": {
-   "includes": [
-    "nano:rcheevos/src/rcheevos/rc_internal.h"
-   ]
-  },
-  "rcheevos/src/rcheevos/operand.c": {
-   "includes": [
-    "nano:rcheevos/src/rcheevos/rc_internal.h"
-   ]
-  },
-  "rcheevos/src/rcheevos/rc_internal.h": {
-   "includes": [
-    "nano:rcheevos/include/rc_runtime_types.h",
-    "nano:rcheevos/include/rc_util.h"
-   ]
-  },
-  "rcheevos/src/rcheevos/rc_validate.c": {
-   "includes": [
-    "nano:rcheevos/include/rc_consoles.h",
-    "nano:rcheevos/src/rc_compat.h",
-    "nano:rcheevos/src/rcheevos/rc_internal.h",
-    "nano:rcheevos/src/rcheevos/rc_validate.h"
-   ]
-  },
-  "rcheevos/src/rcheevos/rc_validate.h": {
-   "includes": [
-    "nano:rcheevos/include/rc_runtime_types.h"
-   ]
-  },
-  "rcheevos/src/rcheevos/richpresence.c": {
-   "includes": [
-    "nano:rcheevos/src/rc_compat.h",
-    "nano:rcheevos/src/rcheevos/rc_internal.h"
-   ]
-  },
-  "rcheevos/src/rcheevos/runtime.c": {
-   "includes": [
-    "nano:rcheevos/include/rc_runtime.h",
-    "nano:rcheevos/src/rc_compat.h",
-    "nano:rcheevos/src/rcheevos/rc_internal.h",
-    "nano:rcheevos/src/rhash/md5.h"
-   ]
-  },
-  "rcheevos/src/rcheevos/runtime_progress.c": {
-   "includes": [
-    "nano:rcheevos/include/rc_runtime.h",
-    "nano:rcheevos/include/rc_util.h",
-    "nano:rcheevos/src/rcheevos/rc_internal.h",
-    "nano:rcheevos/src/rhash/md5.h"
-   ]
-  },
-  "rcheevos/src/rcheevos/trigger.c": {
-   "includes": [
-    "nano:rcheevos/src/rcheevos/rc_internal.h"
-   ]
-  },
-  "rcheevos/src/rcheevos/value.c": {
-   "includes": [
-    "nano:rcheevos/src/rcheevos/rc_internal.h"
-   ]
-  },
-  "rcheevos/src/rhash/aes.c": {
-   "includes": [
-    "nano:rcheevos/src/rhash/aes.h"
-   ]
-  },
-  "rcheevos/src/rhash/cdreader.c": {
-   "includes": [
-    "nano:rcheevos/src/rc_compat.h",
-    "nano:rcheevos/src/rhash/rc_hash_internal.h"
-   ]
-  },
-  "rcheevos/src/rhash/hash.c": {
-   "includes": [
-    "nano:rcheevos/include/rc_hash.h",
-    "nano:rcheevos/src/rc_compat.h",
-    "nano:rcheevos/src/rhash/rc_hash_internal.h"
-   ],
-   "conditional": [
-    "foreign:share.h",
-    "foreign:windows.h"
-   ]
-  },
-  "rcheevos/src/rhash/hash_disc.c": {
-   "includes": [
-    "nano:rcheevos/include/rc_hash.h",
-    "nano:rcheevos/src/rc_compat.h",
-    "nano:rcheevos/src/rhash/rc_hash_internal.h"
-   ]
-  },
-  "rcheevos/src/rhash/hash_encrypted.c": {
-   "includes": [
-    "nano:rcheevos/src/rc_compat.h",
-    "nano:rcheevos/src/rhash/aes.h",
-    "nano:rcheevos/src/rhash/rc_hash_internal.h"
-   ]
-  },
-  "rcheevos/src/rhash/hash_rom.c": {
-   "includes": [
-    "nano:rcheevos/src/rc_compat.h",
-    "nano:rcheevos/src/rhash/rc_hash_internal.h"
-   ]
-  },
-  "rcheevos/src/rhash/hash_zip.c": {
-   "includes": [
-    "nano:rcheevos/src/rc_compat.h",
-    "nano:rcheevos/src/rhash/rc_hash_internal.h"
-   ]
-  },
-  "rcheevos/src/rhash/md5.c": {
-   "includes": [
-    "nano:rcheevos/src/rhash/md5.h"
-   ]
-  },
-  "rcheevos/src/rhash/rc_hash_internal.h": {
-   "includes": [
-    "nano:rcheevos/include/rc_hash.h",
-    "nano:rcheevos/src/rhash/md5.h"
    ]
   },
   "rescue/nano_rescue.cpp": {
@@ -6217,6 +5804,23 @@
     "nano:test/host/headless/tests/headless_test_util.h"
    ]
   },
+  "test/host/headless/tests/firmware_emulators_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:platform/firmware/Emulators.h"
+   ]
+  },
+  "test/host/headless/tests/firmware_externalpads_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoExtPads.h",
+    "nano:NanoSlots.h",
+    "nano:platform/firmware/ExternalPads.h",
+    "nano:test/host/headless/tests/headless_test_util.h",
+    "shim:compat/include/cutils/properties.h",
+    "shim:compat/include/nanocompat/nanocompat.h"
+   ]
+  },
   "test/host/headless/tests/firmware_menufeed_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -6320,12 +5924,6 @@
   "test/host/stubgen/testdata/dropped.cpp": {
    "includes": [
     "nano:test/host/stubgen/testdata/fake.h"
-   ]
-  },
-  "test/unit/DsScreenLayout_test.cpp": {
-   "includes": [
-    "gtest:gtest/gtest.h",
-    "sibling:DsScreenLayout.h"
    ]
   },
   "test/unit/NanoAbxy_test.cpp": {
@@ -6625,6 +6223,12 @@
     "nano:test/unit/nano_test_util.h"
    ]
   },
+  "test/unit/NanoExtPads_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoExtPads.h"
+   ]
+  },
   "test/unit/NanoFastMath_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -6860,6 +6464,12 @@
     "nano:NanoOrientToken.h"
    ]
   },
+  "test/unit/NanoOskFiles_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoOskFiles.h"
+   ]
+  },
   "test/unit/NanoOskText_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -6921,9 +6531,7 @@
   "test/unit/NanoPadMerge_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
-    "nano:NanoJson.h",
     "nano:NanoPadMerge.h",
-    "nano:test/unit/nano_test_fs.h",
     "nano:test/unit/nano_test_util.h"
    ]
   },
@@ -6992,6 +6600,16 @@
     "gtest:gtest/gtest.h",
     "nano:NanoHotkeys.h",
     "nano:NanoJson.h",
+    "nano:NanoRaConfig.h",
+    "nano:test/unit/nano_test_fs.h",
+    "nano:test/unit/nano_test_util.h"
+   ]
+  },
+  "test/unit/NanoRaMultitap_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoJson.h",
+    "nano:NanoOwnedFiles.h",
     "nano:NanoRaConfig.h",
     "nano:test/unit/nano_test_fs.h",
     "nano:test/unit/nano_test_util.h"
@@ -7133,6 +6751,19 @@
    "includes": [
     "gtest:gtest/gtest.h",
     "nano:NanoSetupTzLookup.h"
+   ]
+  },
+  "test/unit/NanoSharedFiles_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoSharedFiles.h"
+   ]
+  },
+  "test/unit/NanoSlots_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoSlots.h",
+    "nano:test/unit/nano_test_fs.h"
    ]
   },
   "test/unit/NanoSoc_test.cpp": {
@@ -7488,67 +7119,6 @@
   }
  },
  "sources": {
-  "DrasticGpu3d.cpp": {
-   "modules": [
-    "drastic_nano_shared_srcs",
-    "gammaos-nano"
-   ],
-   "needs": {
-    "lib:egl": [
-     "EGL/egl.h",
-     "EGL/eglext.h"
-    ],
-    "lib:gles": [
-     "GLES2/gl2ext.h",
-     "GLES3/gl3.h"
-    ]
-   }
-  },
-  "DrasticRunner.cpp": {
-   "modules": [
-    "drastic_nano_shared_srcs",
-    "gammaos-nano"
-   ],
-   "needs": {
-    "android": [
-     "aaudio/AAudio.h",
-     "jni.h"
-    ],
-    "lib:egl": [
-     "EGL/egl.h",
-     "EGL/eglext.h"
-    ],
-    "lib:gles": [
-     "GLES2/gl2.h",
-     "GLES2/gl2ext.h"
-    ],
-    "lib:libdrm": [
-     "drm.h",
-     "drm_mode.h"
-    ],
-    "stub": [
-     "android/hardware_buffer.h"
-    ]
-   }
-  },
-  "DrasticSettings.cpp": {
-   "modules": [
-    "drastic_nano_shared_srcs",
-    "gammaos-nano"
-   ],
-   "needs": {}
-  },
-  "FakeJNI.cpp": {
-   "modules": [
-    "drastic_nano_shared_srcs",
-    "gammaos-nano"
-   ],
-   "needs": {
-    "android": [
-     "jni.h"
-    ]
-   }
-  },
   "LibretroRunner.cpp": {
    "modules": [
     "gammaos-nano"
@@ -7584,7 +7154,6 @@
   },
   "NanoAppFiles.cpp": {
    "modules": [
-    "drastic_nano_shared_srcs",
     "gammaos-nano",
     "gammaos_nano_bios_e2e_tests",
     "gammaos_nano_buttonmap_tests",
@@ -7665,7 +7234,6 @@
   },
   "NanoBidi.cpp": {
    "modules": [
-    "drastic_nano_shared_srcs",
     "gammaos-nano",
     "gammaos_nano_buttonmap_tests",
     "gammaos_nano_unit_tests",
@@ -7676,7 +7244,6 @@
   },
   "NanoBiosCatalog.cpp": {
    "modules": [
-    "drastic_nano_shared_srcs",
     "gammaos-nano",
     "gammaos_nano_bios_e2e_tests",
     "gammaos_nano_bios_zip_fuzzer",
@@ -7739,7 +7306,6 @@
   },
   "NanoBiosUtil.cpp": {
    "modules": [
-    "drastic_nano_shared_srcs",
     "gammaos-nano",
     "gammaos_nano_bios_e2e_tests",
     "gammaos_nano_buttonmap_tests",
@@ -7823,7 +7389,6 @@
   },
   "NanoButtonLabels.cpp": {
    "modules": [
-    "drastic_nano_shared_srcs",
     "gammaos-nano",
     "gammaos_nano_buttonmap_tests",
     "gammaos_nano_unit_tests",
@@ -7833,7 +7398,6 @@
   },
   "NanoButtonMap.cpp": {
    "modules": [
-    "drastic_nano_shared_srcs",
     "gammaos-nano",
     "gammaos_nano_buttonmap_tests",
     "gammaos_nano_unit_tests",
@@ -7843,7 +7407,6 @@
   },
   "NanoButtonMapArcade.cpp": {
    "modules": [
-    "drastic_nano_shared_srcs",
     "gammaos-nano",
     "gammaos_nano_buttonmap_tests",
     "gammaos_nano_unit_tests",
@@ -7853,7 +7416,6 @@
   },
   "NanoButtonMapArt.cpp": {
    "modules": [
-    "drastic_nano_shared_srcs",
     "gammaos-nano",
     "gammaos_nano_buttonmap_tests",
     "nano-buttonmap"
@@ -7866,7 +7428,6 @@
   },
   "NanoButtonMapNav.cpp": {
    "modules": [
-    "drastic_nano_shared_srcs",
     "gammaos-nano",
     "gammaos_nano_buttonmap_tests",
     "gammaos_nano_unit_tests",
@@ -7876,7 +7437,6 @@
   },
   "NanoButtonMapReaders.cpp": {
    "modules": [
-    "drastic_nano_shared_srcs",
     "gammaos-nano",
     "gammaos_nano_buttonmap_tests",
     "gammaos_nano_unit_tests",
@@ -7928,7 +7488,6 @@
   },
   "NanoDeviceKeys.cpp": {
    "modules": [
-    "drastic_nano_shared_srcs",
     "gammaos-nano",
     "gammaos_nano_unit_tests",
     "nano-buttonmap",
@@ -7949,7 +7508,6 @@
   },
   "NanoDisplayTarget.cpp": {
    "modules": [
-    "drastic_nano_shared_srcs",
     "gammaos-nano",
     "gammaos_nano_unit_tests",
     "nano-rescue"
@@ -8029,7 +7587,6 @@
   },
   "NanoEsdeSystemName.cpp": {
    "modules": [
-    "drastic_nano_shared_srcs",
     "gammaos-nano",
     "gammaos_nano_buttonmap_tests",
     "gammaos_nano_unit_tests",
@@ -8088,7 +7645,6 @@
   },
   "NanoI18n.cpp": {
    "modules": [
-    "drastic_nano_shared_srcs",
     "gammaos-nano",
     "gammaos-nano-scrape",
     "gammaos_nano_bios_e2e_tests",
@@ -8113,7 +7669,6 @@
   },
   "NanoJson.cpp": {
    "modules": [
-    "drastic_nano_shared_srcs",
     "gammaos-nano",
     "gammaos-nano-scrape",
     "gammaos_nano_bios_e2e_tests",
@@ -8261,37 +7816,8 @@
     ]
    }
   },
-  "NanoMenuDrasticPark.cpp": {
-   "modules": [
-    "gammaos-nano"
-   ],
-   "needs": {
-    "lib:egl": [
-     "EGL/egl.h",
-     "EGL/eglext.h"
-    ],
-    "lib:freetype": [
-     "ft2build.h"
-    ],
-    "lib:gles": [
-     "GLES2/gl2.h",
-     "GLES2/gl2ext.h"
-    ],
-    "lib:libdrm": [
-     "drm.h",
-     "drm_mode.h"
-    ],
-    "stub": [
-     "android/hardware_buffer.h",
-     "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
-    ]
-   }
-  },
   "NanoMenuDrm.cpp": {
    "modules": [
-    "drastic_nano_shared_srcs",
     "gammaos-nano"
    ],
    "needs": {
@@ -8309,20 +7835,19 @@
      "drm_mode.h"
     ],
     "stub": [
-     "android/hardware_buffer.h",
-     "cutils/native_handle.h",
-     "ui/GraphicBufferMapper.h",
-     "ui/GraphicTypes.h",
-     "vndk/hardware_buffer.h"
+     "android/hardware_buffer.h"
     ]
    }
   },
   "NanoMenuDrmBuffers.cpp": {
    "modules": [
-    "drastic_nano_shared_srcs",
     "gammaos-nano"
    ],
    "needs": {
+    "android": [
+     "cutils/native_handle.h",
+     "vndk/hardware_buffer.h"
+    ],
     "lib:egl": [
      "EGL/egl.h",
      "EGL/eglext.h"
@@ -8337,11 +7862,7 @@
      "drm_mode.h"
     ],
     "stub": [
-     "android/hardware_buffer.h",
-     "cutils/native_handle.h",
-     "ui/GraphicBufferMapper.h",
-     "ui/GraphicTypes.h",
-     "vndk/hardware_buffer.h"
+     "android/hardware_buffer.h"
     ]
    }
   },
@@ -9721,7 +9242,6 @@
   },
   "NanoSystemsHeal.cpp": {
    "modules": [
-    "drastic_nano_shared_srcs",
     "gammaos-nano",
     "gammaos_nano_buttonmap_tests",
     "gammaos_nano_unit_tests",
@@ -9912,8 +9432,7 @@
    ],
    "needs": {
     "android": [
-     "binder/ProcessState.h",
-     "jni.h"
+     "binder/ProcessState.h"
     ],
     "lib:egl": [
      "EGL/egl.h",
@@ -9935,8 +9454,7 @@
      "android/looper.h",
      "android/sensor.h",
      "binder/IBinder.h",
-     "binder/IPCThreadState.h",
-     "binder/IServiceManager.h"
+     "binder/IPCThreadState.h"
     ]
    }
   },
@@ -10378,192 +9896,6 @@
    ],
    "needs": {}
   },
-  "rcheevos/src/rapi/rc_api_common.c": {
-   "modules": [
-    "librcheevos_nano"
-   ],
-   "needs": {}
-  },
-  "rcheevos/src/rapi/rc_api_editor.c": {
-   "modules": [
-    "librcheevos_nano"
-   ],
-   "needs": {}
-  },
-  "rcheevos/src/rapi/rc_api_info.c": {
-   "modules": [
-    "librcheevos_nano"
-   ],
-   "needs": {}
-  },
-  "rcheevos/src/rapi/rc_api_runtime.c": {
-   "modules": [
-    "librcheevos_nano"
-   ],
-   "needs": {}
-  },
-  "rcheevos/src/rapi/rc_api_user.c": {
-   "modules": [
-    "librcheevos_nano"
-   ],
-   "needs": {}
-  },
-  "rcheevos/src/rc_client.c": {
-   "modules": [
-    "librcheevos_nano"
-   ],
-   "needs": {}
-  },
-  "rcheevos/src/rc_compat.c": {
-   "modules": [
-    "librcheevos_nano"
-   ],
-   "needs": {}
-  },
-  "rcheevos/src/rc_util.c": {
-   "modules": [
-    "librcheevos_nano"
-   ],
-   "needs": {}
-  },
-  "rcheevos/src/rc_version.c": {
-   "modules": [
-    "librcheevos_nano"
-   ],
-   "needs": {}
-  },
-  "rcheevos/src/rcheevos/alloc.c": {
-   "modules": [
-    "librcheevos_nano"
-   ],
-   "needs": {}
-  },
-  "rcheevos/src/rcheevos/condition.c": {
-   "modules": [
-    "librcheevos_nano"
-   ],
-   "needs": {}
-  },
-  "rcheevos/src/rcheevos/condset.c": {
-   "modules": [
-    "librcheevos_nano"
-   ],
-   "needs": {}
-  },
-  "rcheevos/src/rcheevos/consoleinfo.c": {
-   "modules": [
-    "librcheevos_nano"
-   ],
-   "needs": {}
-  },
-  "rcheevos/src/rcheevos/format.c": {
-   "modules": [
-    "librcheevos_nano"
-   ],
-   "needs": {}
-  },
-  "rcheevos/src/rcheevos/lboard.c": {
-   "modules": [
-    "librcheevos_nano"
-   ],
-   "needs": {}
-  },
-  "rcheevos/src/rcheevos/memref.c": {
-   "modules": [
-    "librcheevos_nano"
-   ],
-   "needs": {}
-  },
-  "rcheevos/src/rcheevos/operand.c": {
-   "modules": [
-    "librcheevos_nano"
-   ],
-   "needs": {}
-  },
-  "rcheevos/src/rcheevos/rc_validate.c": {
-   "modules": [
-    "librcheevos_nano"
-   ],
-   "needs": {}
-  },
-  "rcheevos/src/rcheevos/richpresence.c": {
-   "modules": [
-    "librcheevos_nano"
-   ],
-   "needs": {}
-  },
-  "rcheevos/src/rcheevos/runtime.c": {
-   "modules": [
-    "librcheevos_nano"
-   ],
-   "needs": {}
-  },
-  "rcheevos/src/rcheevos/runtime_progress.c": {
-   "modules": [
-    "librcheevos_nano"
-   ],
-   "needs": {}
-  },
-  "rcheevos/src/rcheevos/trigger.c": {
-   "modules": [
-    "librcheevos_nano"
-   ],
-   "needs": {}
-  },
-  "rcheevos/src/rcheevos/value.c": {
-   "modules": [
-    "librcheevos_nano"
-   ],
-   "needs": {}
-  },
-  "rcheevos/src/rhash/aes.c": {
-   "modules": [
-    "librcheevos_nano"
-   ],
-   "needs": {}
-  },
-  "rcheevos/src/rhash/cdreader.c": {
-   "modules": [
-    "librcheevos_nano"
-   ],
-   "needs": {}
-  },
-  "rcheevos/src/rhash/hash.c": {
-   "modules": [
-    "librcheevos_nano"
-   ],
-   "needs": {}
-  },
-  "rcheevos/src/rhash/hash_disc.c": {
-   "modules": [
-    "librcheevos_nano"
-   ],
-   "needs": {}
-  },
-  "rcheevos/src/rhash/hash_encrypted.c": {
-   "modules": [
-    "librcheevos_nano"
-   ],
-   "needs": {}
-  },
-  "rcheevos/src/rhash/hash_rom.c": {
-   "modules": [
-    "librcheevos_nano"
-   ],
-   "needs": {}
-  },
-  "rcheevos/src/rhash/hash_zip.c": {
-   "modules": [
-    "librcheevos_nano"
-   ],
-   "needs": {}
-  },
-  "rcheevos/src/rhash/md5.c": {
-   "modules": [
-    "librcheevos_nano"
-   ],
-   "needs": {}
-  },
   "rescue/nano_rescue.cpp": {
    "modules": [
     "nano-rescue"
@@ -10657,16 +9989,6 @@
     "gammaos_nano_nds_banner_fuzzer"
    ],
    "needs": {}
-  },
-  "test/unit/DsScreenLayout_test.cpp": {
-   "modules": [
-    "gammaos_nano_unit_tests"
-   ],
-   "needs": {
-    "sibling": [
-     "DsScreenLayout.h"
-    ]
-   }
   },
   "test/unit/NanoAbxy_test.cpp": {
    "modules": [
@@ -10931,6 +10253,12 @@
     ]
    }
   },
+  "test/unit/NanoExtPads_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "test/unit/NanoFastMath_test.cpp": {
    "modules": [
     "gammaos_nano_json_fastmath_tests",
@@ -11161,6 +10489,12 @@
    ],
    "needs": {}
   },
+  "test/unit/NanoOskFiles_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "test/unit/NanoOskText_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
@@ -11270,6 +10604,12 @@
    "needs": {}
   },
   "test/unit/NanoRaConfig_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoRaMultitap_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],
@@ -11402,6 +10742,18 @@
    "needs": {}
   },
   "test/unit/NanoSetupTzLookup_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoSharedFiles_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoSlots_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],
@@ -11745,7 +11097,7 @@
    "NanoMenuRgbFollow.cpp": "Follow Screen's sampler at the home, shared (RGB-FOLLOW, CU-W40-D12): Linux locks the GBM back end's linear target for reading"
   },
   "firmware": {
-   "main.cpp": "reaches binder/ProcessState.h (not stubbed: Android's entry point (main.cpp) starts the binder thread pool; Linux has its own main); jni.h (not stubbed: the JNI shim of drastic-nano's runner (the DS player, not on Linux v1) and main.cpp's)",
+   "main.cpp": "reaches binder/ProcessState.h (not stubbed: Android's entry point (main.cpp) starts the binder thread pool; Linux has its own main)",
    "platform/firmware/Apps.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Audio.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Boot.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
@@ -11804,31 +11156,22 @@
    "platform/firmware/WriteBuffer.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "NanoMenuDrmBuffers.cpp": "the AHardwareBuffer render-target back end (G9a); Linux links platform/linux/display/DrmBuffersGbm.cpp instead",
    "NanoBootChime.cpp": "the boot chime plays through tinyalsa on the Android audio HAL's card; Linux boot sound is not v1's",
-   "NanoMenuDrasticPark.cpp": "parks drastic-nano, the DS player (not on Linux v1)",
    "NanoBtStable.cpp": "a workaround for Android's Bluetooth stack (its services and settings)",
    "NanoAppRefresh.cpp": "owner54-7's logic (pure: apps.list, `pm path`, `pm install -r` through its Env), reached only by NanoMenuAppRefresh.cpp; host-tested in [test-unit], so its /system/bin/pm literals stay out of Linux's [core]",
    "NanoMenuAppRefresh.cpp": "owner54-7's runner: `pm install -r` of the image's apps.list builds at the home (the firmware's Apps seam calls it); Linux updates every program with the A/B image",
    "NanoAppSuspendClient.cpp": "thimsy_app_control's binder client: the firmware GamePause's appctl driver and nano-rescue call it; Linux pauses through the stage and the hook's gate (W34-1)",
-   "LibretroRunner.cpp": "the in-process libretro runner, until plan Phase 5",
-   "FakeJNI.cpp": "reaches jni.h (not stubbed: the JNI shim of drastic-nano's runner (the DS player, not on Linux v1) and main.cpp's)",
-   "DrasticRunner.cpp": "reaches aaudio/AAudio.h (not stubbed: Android's audio output, in the firmware's nanoplat::Audio (platform/firmware/Audio.cpp) and drastic-nano's runner; shared code plays through nanoplat::Audio (G7-audio; the GammaEQ preview since MENU-A, CU-MENU-A-7)); jni.h (not stubbed: the JNI shim of drastic-nano's runner (the DS player, not on Linux v1) and main.cpp's)",
-   "DrasticGpu3d.cpp": "drastic-nano's GPU renderer (the DS player, not on Linux v1)",
-   "DrasticSettings.cpp": "drastic-nano's settings (the DS player, not on Linux v1)"
+   "LibretroRunner.cpp": "the in-process libretro runner, until plan Phase 5"
   },
   "dropped-linux": {
    "main.cpp": "[core]/[drm] name what it defines: gEarlyDrmFd",
    "NanoMenuDrmBuffers.cpp": "[core]/[drm] name what it defines: android::drmAllocAhbTarget",
    "NanoBootChime.cpp": "[core]/[drm] name what it defines: nanoDirectActive, nanoDirectAudioUsable, nanoDirectHoldOpen, nanoDirectPlayOneShot and 4 more",
-   "NanoMenuDrasticPark.cpp": "[core]/[drm] name what it defines: android::NanoMenu::drasticParkEnabled, android::NanoMenu::drasticParkPageOutAll, android::NanoMenu::drasticParkSession",
    "NanoBtStable.cpp": "[core]/[drm] name what it defines: android::nanoStartBtStability",
-   "LibretroRunner.cpp": "[core]/[drm] name what it defines: LibretroRunner::LibretroRunner, LibretroRunner::abandon, LibretroRunner::init, LibretroRunner::initAudio and 22 more",
-   "DrasticRunner.cpp": "[core]/[drm] name what it defines: android::DrasticRunner::DrasticRunner, android::DrasticRunner::addCustomCheat, android::DrasticRunner::applyCheats, android::DrasticRunner::applyCpuPlacement and 113 more",
-   "DrasticGpu3d.cpp": "[core]/[drm] name what it defines: android::compile, gpu3dPresenterTimerBegin, gpu3dPresenterTimerEnd"
+   "LibretroRunner.cpp": "[core]/[drm] name what it defines: LibretroRunner::LibretroRunner, LibretroRunner::abandon, LibretroRunner::applyPortDevices, LibretroRunner::init and 23 more"
   }
  },
  "not_stubbed": {
-  "aaudio/AAudio.h": "Android's audio output, in the firmware's nanoplat::Audio (platform/firmware/Audio.cpp) and drastic-nano's runner; shared code plays through nanoplat::Audio (G7-audio; the GammaEQ preview since MENU-A, CU-MENU-A-7)",
-  "binder/ProcessState.h": "Android's entry point (main.cpp) starts the binder thread pool; Linux has its own main",
-  "jni.h": "the JNI shim of drastic-nano's runner (the DS player, not on Linux v1) and main.cpp's"
+  "aaudio/AAudio.h": "Android's audio output, in the firmware's nanoplat::Audio (platform/firmware/Audio.cpp); shared code plays through nanoplat::Audio (G7-audio; the GammaEQ preview since MENU-A, CU-MENU-A-7)",
+  "binder/ProcessState.h": "Android's entry point (main.cpp) starts the binder thread pool; Linux has its own main"
  }
 }

@@ -45,7 +45,13 @@ TESTS = ("DolphinWiiData.TheTableAndItsProfilesLoad", "DolphinWiiData.EveryGameN
          "DolphinWiiRun.AProfileFolderThatCannotBeMadeDeletesNothing", "DolphinWiiRun.AThimsyLayoutTheUserChoseIsKept",
          "DolphinWiiRun.AnEarlierFillIsUpdated", "DolphinWiiRun.TheFillMakesTheExtensionTheNunchuk",
          "DolphinWiiRun.DolphinsCopiesInId6FilesAreTakenOut", "DolphinWiiData.DropCopiedLines",
-         "DolphinWiiRun.APadRenamedGetsItsProfilesUpdated")
+         "DolphinWiiRun.APadRenamedGetsItsProfilesUpdated",
+         "DolphinWiiRun.PlayerProfilesBindTheirSlot", "DolphinWiiRun.AUsersCopyIsCompletedToFourRemotes",
+         "DolphinWiiRun.Slots56RenamesTheOldPadOnce",
+         "DolphinWiiRun.Slots56RenamesBeforeThePinStepSoItsTriggersMove",
+         "DolphinWiiRun.ControllerEnableOffKeepsTheRealPad",
+         "DolphinWiiRun.ControllerEnableOffAfterTheRenameUndoesNothing",
+         "DolphinWiiRun.Slots56CompletesAUsersOwnProfile", "DolphinWiiData.UserProfileCopyChangesOnlyTheDeviceLine")
 HEADERS = ("NanoJson.h", "NanoOwnedFiles.h", "NanoRaConfig.h", "NanoTriggerPins.h", "NanoDolphinWii.h",
            "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h")
 HELPERS = ("NanoJson.cpp", "NanoOwnedFiles.cpp", "NanoRaConfig.cpp", "NanoTriggerPins.cpp", "NanoDolphinWii.cpp")
@@ -74,9 +80,13 @@ def load_tool():
 class NanoStep(util.TestCase):
     def test_dolphin_wii(self):
         """Every case of NanoDolphinWii_test.cpp (its comments have them), on the shipped data."""
+        # A run writes the 48 profile files and the game files, each fsynced: minutes in a loaded VM on its
+        # disk, past the runner's 300 s. The scratch folders go to tmpfs where there is one; the one test
+        # that needs a disk file system (a folder made unwritable) keeps its own folder on /var/tmp.
+        env = {"TMPDIR": "/dev/shm"} if os.access("/dev/shm", os.W_OK) else None
         proc = units.HostTests.build_and_run_sources(self, "dolphinwii", HEADERS, HELPERS,
                                                      "test/unit/NanoDolphinWii_test.cpp", [],
-                                                     data=("test/fixtures/dolphinwii",))
+                                                     data=("test/fixtures/dolphinwii",), env_extra=env)
         for name in TESTS:
             if name == "DolphinWiiRun.AFailedUpdateKeepsTheGameFiles" and "[  SKIPPED ] " + name + "\n" in proc.stdout:
                 continue   # a file system that cannot make a folder unwritable
@@ -102,7 +112,12 @@ class NanoStep(util.TestCase):
                       shipped("NanoHotkeysRun.cpp"))
         self.assertLess(prov.find("if (host.androidSteps) {"), prov.find("dolphinWiiLocked(runningNow());"))
         call = prov.find("dolphinWiiLocked(runningNow());")   # running looked at again (review53)
-        self.assertGreater(call, prov.find("triggerPinsLocked(runningNow(), raConfig, moved);"))
+        # Before the trigger pins (padmerge56 review, Xm6): the pin step looks for "Thimsy Player 1" and
+        # records itself done, so the slots56 rename of the old pad name has to be done first (the
+        # engine contract is DolphinWiiRun.Slots56RenamesBeforeThePinStepSoItsTriggersMove).
+        pins = prov.find("triggerPinsLocked(runningNow(), raConfig, moved);")
+        self.assertGreaterEqual(call, 0)
+        self.assertGreater(pins, call)
         self.assertIn("const std::set<std::string> now = host.androidSteps ? runningPackages() : runningOf(host);", prov)
         # Before the rules, whose Universal Hotkeys check is in provisionProfileRules (hkfirst53).
         self.assertLess(call, prov.find("provisionProfileRules(p, hotkeysOn, moved, raConfig, state"))
@@ -120,7 +135,7 @@ class NanoStep(util.TestCase):
         self.assertIn("if (!host.androidSteps) return;", launch)
         # dolphinWiiBeforeLaunch() is it with the platform's Host (NanoHotkeysRun.cpp, CU-SYNC54).
         self.assertIn("dolphinWiiBeforeLaunchWith(platformHost(), romPath, systemId);", shipped("NanoHotkeysRun.cpp"))
-        self.assertIn("LOCK_EX | LOCK_NB", launch)
+        self.assertIn("raLockWithin(lock, kLaunchLockWaitMs)", launch)   # bounded (LaunchStep, test_padmerge56_fix_r6_repo)
         self.assertIn("bmap::dolphinDisc(bmap::ReaderEnv(), romPath, systemId)", launch)
         self.assertIn("dolphinWiiLocked(runningPackages(), id3);", launch)
         self.assertIn("p.launchId3 = launchId3;", fn)
@@ -239,22 +254,29 @@ class Data(util.TestCase):
             self.assertTrue(raw.startswith(b"# Thimsy profile v1\n[Profile]\nDevice = Android/1/@PAD@\n"), f)
 
     def test_apply_files(self):
-        """The files for the owner's Cube (design 4.3): 12 profiles and 29 game files, each with its path
+        """The files for the owner's Cube (design 4.3): 48 profiles (12 layouts x players 1-4) and 29 game files, each with its path
         on the card, the pad's name filled in."""
         out = self.path("apply")
         proc = util.run([sys.executable, "-I", TOOL, "--apply", out, "1234-ABCD"])
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         lines = util.slurp(os.path.join(out, "manifest.txt"), text=True).splitlines()
-        self.assertEqual(len(lines), 41)
+        self.assertEqual(len(lines), 77)
         local, dev = lines[0].split("\t")
         self.assertEqual(dev, "/storage/1234-ABCD/emulator_config/dolphin/Config/Profiles/Wiimote/Thimsy Nunchuk.ini")
-        self.assertIn("Device = Android/1/Xbox Wireless Controller\n", util.slurp(os.path.join(out, local), text=True))
+        # Player 1's profile names the slot device by default (the
+        # pre-slots "Xbox Wireless Controller" no longer exists), and
+        # player 2's its own.
+        self.assertIn("Device = Android/1/Thimsy Player 1\n", util.slurp(os.path.join(out, local), text=True))
+        p2 = [l.split("\t")[0] for l in lines if l.startswith("Profiles/Wiimote/Thimsy Nunchuk P2.ini")][0]
+        self.assertIn("Device = Android/2/Thimsy Player 2\n", util.slurp(os.path.join(out, p2), text=True))
+        self.assertNotIn("Xbox Wireless Controller", util.slurp(os.path.join(out, local), text=True))
         games = [l for l in lines if "/GameSettings/" in l]
         self.assertEqual(len(games), 29)
         for id3 in ("RUU", "RHM", "RHO", "R4Q"):
             self.assertFalse(any("/%s.ini" % id3 in l for l in games), id3)
         rmc = [l.split("\t")[0] for l in games if l.endswith("/GameSettings/RMC.ini")][0]
-        self.assertTrue(util.slurp(os.path.join(out, rmc), text=True).endswith("[Core]\nSIDevice0 = 0\n"))
+        self.assertTrue(util.slurp(os.path.join(out, rmc), text=True).endswith(
+            "[Core]\nSIDevice0 = 0\nSIDevice1 = 0\nSIDevice2 = 0\nSIDevice3 = 0\n"))
 
     def test_apply_fills_the_owners_wii_remote_1(self):
         """--wiimote: the owner's WiimoteNew.ini (2026-12-16, in the unit tests' fixtures) written back as
@@ -280,6 +302,10 @@ class Data(util.TestCase):
         self.assertIn("\nExtension = Nunchuk\n", other)
         self.assertNotIn("Extension = None", other)
         self.assertNotIn("Options/Sideways Wiimote", other)
+        # With no Device line of its own, Wii Remote 1 is filled on
+        # player 1's slot device by default.
+        nodev = tool.fill_wiimote1(owner.replace("Device = Android/1/Xbox Wireless Controller\n", "", 1))
+        self.assertIn("Device = Android/1/Thimsy Player 1\n", nodev)
         # A Wii Remote 1 with a bind of the user's is refused.
         self.assertIsNone(tool.fill_wiimote1(owner.replace("Extension = Nunchuk", "Buttons/A = `Button B`\nExtension = Nunchuk")))
 

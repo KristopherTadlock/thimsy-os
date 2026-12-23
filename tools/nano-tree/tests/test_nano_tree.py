@@ -30,7 +30,7 @@ from nanotree.series import (MAX_PART, manifest_sha, parse_manifest,  # noqa: E4
                              write_series_dir)
 
 NANO = "frameworks/base/cmds/gammaos-nano"
-SIB = "frameworks/base/cmds/drastic-nano/DsScreenLayout.h"
+SIB = "frameworks/base/cmds/other-player/SiblingLayout.h"
 TOOL = os.path.join(TOOL_DIR, "nano_tree.py")
 ANDROID_BP = """// Test module set.
 package { default_applicable_licenses: ["x"] }
@@ -416,7 +416,7 @@ class Unit(unittest.TestCase):
         self.assertTrue(glob_regex("ps3xmb/**").match("ps3xmb/a/b.png"))
         self.assertFalse(glob_regex("ps3xmb/**").match("ps3xmbx/a"))
         self.assertTrue(glob_regex("CMakeLists.txt").match("CMakeLists.txt"))
-        self.assertFalse(glob_regex("CMakeLists.txt").match("rcheevos/CMakeLists.txt"))
+        self.assertFalse(glob_regex("CMakeLists.txt").match("sub/CMakeLists.txt"))
         self.assertTrue(glob_regex("**/x.h").match("x.h"))
         self.assertTrue(glob_regex("**/x.h").match("a/b/x.h"))
         self.assertTrue(glob_regex("a/*.c").match("a/b.c"))
@@ -715,6 +715,46 @@ class Imports(Base):
         self.g("add", "-A")
         self.g("commit", "-q", "--no-edit")
         self.assertEqual(self.tool("regen", "--check")[0], 0)
+
+    def test_a_conflicted_merge_takes_the_framework_sections_with_framework_of(self):
+        """SYNC57: import-patch stops on a conflict before it writes the patch; a plain regen would then keep
+        this branch's framework sections and lose nano-144's change to them, --framework-of takes them."""
+        self.make_fork()
+        self.driver()
+        self.linux_edit("a.cpp", edit_line(read(self.nano("a.cpp")), 8, "line8 linux"))
+        self.commit_nano144(self.u.p2)
+        proc, (rc, out, err) = self.merge_nano144("single")
+        self.assertEqual(rc, 1)
+        self.assertIn("CONFLICT nano/a.cpp", err)
+        self.assertIn("regen --force --framework-of MERGE_HEAD", err)
+        a = read(self.nano("a.cpp"))
+        start, end = a.index(b"<<<<<<<"), a.index(b"\n", a.index(b">>>>>>>")) + 1
+        write(self.nano("a.cpp"), a[:start] + b"line8 both\n" + a[end:])
+        self.g("add", "-A", "nano")
+        self.assertEqual(self.tool("regen", "--force")[0], 0)
+        self.assertNotIn(b"other p2", self.patch())
+        self.assertEqual(self.tool("regen", "--force", "--framework-of", "MERGE_HEAD")[0], 0)
+        self.assertIn(b"other p2", self.patch())
+        self.assertIn(b"+line8 both", self.patch())
+        self.g("add", "-A")
+        self.g("commit", "-q", "--no-edit")
+        self.assertEqual(self.tool("regen", "--check")[0], 0)
+
+    def test_an_incoming_patch_out_of_path_order(self):
+        """padmerge56 appended new files' sections at the end of the single file: the Nano block is read whole."""
+        self.make_fork()
+        patch = Patch.parse(self.u.p1)
+        moved = [s for s in patch.sections if s.path == NANO + "/n2.cpp"]
+        rest = [s for s in patch.sections if s.path != NANO + "/n2.cpp"]
+        self.assertEqual(len(moved), 1)
+        data = Patch(patch.preamble, rest + moved).to_bytes()
+        self.assertEqual(Patch.parse(data).in_path_order().to_bytes(), patch.to_bytes())
+        self.commit_nano144(data)
+        rc, out, err = self.tool("import-patch", "nano144")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(read(self.nano("n2.cpp")), lines(2, " n2"))
+        with self.assertRaises(NanoTreeError):   # two sections for one path have an order that matters
+            Patch(patch.preamble, patch.sections + moved).in_path_order()
 
     def test_merge_driver_outside_only(self):
         self.make_fork()

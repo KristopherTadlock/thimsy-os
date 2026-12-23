@@ -163,7 +163,7 @@ TEST(ButtonMapPad, AxesHatAndTriggers) {
 
 // xboxpad52: gammapad's virtual pad has the triggers as axes only (no BTN_TL2 / BTN_TR2 unless
 // persist.gammaos.gamepad.digital_triggers=1), as a real Xbox pad. Apps get LTRIGGER and BRAKE, never
-// key 104; Nano and drastic-nano still get BTN_TL2 (they make it from the axis, NanoTriggerKeys.h).
+// key 104; Nano still gets BTN_TL2 (it makes it from the axis, NanoTriggerKeys.h).
 TEST(ButtonMapPad, VirtualPadTriggersAreAxesOnly) {
     const PadModel on = cube(true);
     EXPECT_TRUE(on.physFor(Input::key(akey::kL2)).empty());
@@ -217,22 +217,34 @@ TEST(ButtonMapPad, DigitalTriggersProperty) {
         EXPECT_FALSE(g.l2Key || g.r2Key) << "'" << off << "'";
     }
     props.erase("persist.gammaos.gamepad.digital_triggers");
-    // The identity: gammapad keeps the keys for every identity but the default Xbox Wireless
-    // Controller (0x02fd puts the triggers on Z/RZ; the Xbox 360/One and DualShock 4 layouts don't
-    // take the trigger axes as triggers).
-    struct Id { const char* vid; const char* pid; bool keys; };
-    for (const Id& id : {Id{"0x045e", "0x0b13", false}, Id{"0x045e", "0x02fd", true}, Id{"0x045e", "0x028e", true},
-                         Id{"0x045e", "0x02ea", true}, Id{"0x054c", "0x05c4", true}, Id{"0x057e", "0x2009", true},
-                         Id{"", "", false}}) {
+    // The identity is fixed (padmerge56 Q3, player_slots_plan.md 6.1): every slot is "Thimsy Player N"
+    // at 045e:0b13, the Xbox Wireless Controller that has the triggers as axes only, and gammapad
+    // (GamepadManager::readTriggerMode) never reads device_vid / device_pid again. So whatever the old
+    // properties still hold (they are left in the data partition by an update), the keys follow
+    // digital_triggers alone; Nano must not apply a retired identity gammapad ignores.
+    struct Id { const char* vid; const char* pid; };
+    for (const Id& id : {Id{"0x045e", "0x0b13"}, Id{"0x045e", "0x02fd"}, Id{"0x045e", "0x028e"},
+                         Id{"0x045e", "0x02ea"}, Id{"0x054c", "0x05c4"}, Id{"0x057e", "0x2009"}, Id{"", ""}}) {
         props["persist.gammaos.gamepad.device_vid"] = id.vid;
         props["persist.gammaos.gamepad.device_pid"] = id.pid;
         g = gamepadStateFrom(prop);
-        EXPECT_EQ(id.keys, g.l2Key && g.r2Key) << id.vid << ":" << id.pid;
-        EXPECT_EQ(id.keys, virtualPadTriggerKeys("0", g.vid, g.pid)) << id.vid << ":" << id.pid;
-        EXPECT_TRUE(virtualPadTriggerKeys("1", g.vid, g.pid));
+        EXPECT_EQ(0x045e, g.vid) << id.vid << ":" << id.pid;
+        EXPECT_EQ(0x0b13, g.pid) << id.vid << ":" << id.pid;
+        EXPECT_EQ("Thimsy Player 1", g.name) << id.vid << ":" << id.pid;
+        EXPECT_FALSE(g.l2Key || g.r2Key) << id.vid << ":" << id.pid;
+        props["persist.gammaos.gamepad.digital_triggers"] = "1";
+        g = gamepadStateFrom(prop);
+        EXPECT_TRUE(g.l2Key && g.r2Key) << id.vid << ":" << id.pid;
+        props.erase("persist.gammaos.gamepad.digital_triggers");
     }
     props.erase("persist.gammaos.gamepad.device_vid");
     props.erase("persist.gammaos.gamepad.device_pid");
+    // The pure rule keeps its identity arguments: only the default identity drops the keys, and the
+    // state above always passes the default one.
+    EXPECT_FALSE(virtualPadTriggerKeys("0", 0x045e, 0x0b13));
+    EXPECT_TRUE(virtualPadTriggerKeys("1", 0x045e, 0x0b13));
+    EXPECT_TRUE(virtualPadTriggerKeys("0", 0x045e, 0x02fd));
+    EXPECT_TRUE(virtualPadTriggerKeys("0", 0x054c, 0x05c4));
     // padModelFor gives the virtual device's pad with the switch.
     props["init.svc.gammapad"] = "running";
     props["persist.gammaos.gamepad.digital_triggers"] = "1";
@@ -411,6 +423,123 @@ TEST(ButtonMapPad, StandardTableIsWhatSettingButtonReads) {
     EXPECT_EQ(swappedPhys(Phys::R1), Phys::R1);
 }
 
+// Slot 1's model by member (padmerge56 section 12, review round 5 nano-1 and nano-2). gammapad swaps only the
+// built-in (Nintendo-layout) pad's face buttons to give them by position, so an Xbox-layout pad on player 1
+// reaches apps with the same code per position as the built-in pad, ABXY Swap off and on; Nano reads each by
+// its own print (bottom and right; the top and left ones at BTN_NORTH and BTN_WEST on every pad, OA-76 Q10,
+// where nano-144 read them by print too). The chord's wanted code is padModelFor's (the built-in model's), the space of
+// nanoabxy::modelCode.
+TEST(ButtonMapPad, SlotModelsByMember) {
+    nanoslots::Slots merged;
+    merged.ok = true;
+    nanoslots::Member own, xbox;
+    own.id = 1; own.player = 1; own.builtin = true;
+    own.vid = 0x484b; own.pid = 0x1101; own.name = "retrogame_joypad";
+    xbox.id = 7; xbox.player = 1;
+    xbox.vid = 0x045e; xbox.pid = 0x0b13; xbox.name = "Xbox Wireless Controller";
+    merged.members = {own, xbox};
+    nanoslots::Slots alone = merged;
+    alone.members = {xbox};
+    EXPECT_EQ(7, slotMemberByTag(merged, 1, 2));
+    EXPECT_EQ(1, slotMemberByTag(merged, 1, 1));
+    EXPECT_EQ(1, slotMemberByTag(merged, 1, 0));   // no face button yet: the built-in controls
+    EXPECT_EQ(-1, slotMemberByTag(alone, 1, 1));
+    EXPECT_EQ(-1, slotMemberByTag(merged, 2, 2));
+
+    struct Want { Phys p; const char* face; int app, appSwap, ownEv, xboxEv; const char* ownLabel; const char* xboxLabel; };
+    const Want kWant[] = {
+        {Phys::South, "FACE_SOUTH", 96, 97, 305, 304, "B", "A"},
+        {Phys::East, "FACE_EAST", 97, 96, 304, 305, "A", "B"},
+        {Phys::North, "FACE_NORTH", 100, 99, 307, 307, "X", "Y"},
+        {Phys::West, "FACE_WEST", 99, 100, 308, 308, "Y", "X"},
+    };
+    const std::vector<PadSpec> specs = {cubeSpec()};
+    DeviceId dev;
+    dev.vendor = 0x045e;
+    dev.product = 0x0b13;
+    dev.name = "Thimsy Player 1";
+    for (bool swap : {false, true}) {
+        SCOPED_TRACE(swap ? "ABXY Swap on" : "ABXY Swap off");
+        GamepadState gp;
+        gp.running = true;
+        gp.swap = swap;
+        const PadModel built = padModelForSlot(1, merged, specs, gp, slotMemberByTag(merged, 1, 1));
+        const PadModel ext = padModelForSlot(1, merged, specs, gp, slotMemberByTag(merged, 1, 2));
+        const PadModel only = padModelForSlot(1, alone, specs, gp, slotMemberByTag(alone, 1, 0));
+        const PadModel chord = padModelFor(dev, specs, gp);
+        EXPECT_EQ("rg_cube", built.id);
+        EXPECT_EQ("xbox", ext.id);
+        EXPECT_EQ("xbox", only.id);
+        for (const auto& w : kWant) {
+            SCOPED_TRACE(w.face);
+            const int app = swap ? w.appSwap : w.app;
+            for (const PadModel* m : {&built, &ext, &only}) {
+                EXPECT_EQ(app, m->input(w.p, Input::kKey).code);
+                EXPECT_EQ(app, buttonMapKeycode(w.face, *m));
+                EXPECT_EQ(w.p, firstPhys(*m, Input::key(app)));
+            }
+            EXPECT_EQ(w.ownEv, built.input(w.p, Input::kEvKey).code);
+            EXPECT_EQ(w.xboxEv, ext.input(w.p, Input::kEvKey).code);
+            EXPECT_EQ(w.xboxEv, only.input(w.p, Input::kEvKey).code);
+            EXPECT_EQ(w.ownEv, buttonMapEvdev(w.face, chord));   // modelCode's space, for every member
+            EXPECT_EQ(w.ownLabel, built.labelOf(w.p));
+            EXPECT_EQ(w.xboxLabel, ext.labelOf(w.p));
+        }
+    }
+    // Player 2: ABXY Swap is player 1's only.
+    nanoslots::Slots two = alone;
+    two.members[0].player = 2;
+    GamepadState gp;
+    gp.running = gp.swap = true;
+    EXPECT_EQ(96, southKeycode(padModelForSlot(2, two, specs, gp)));
+    EXPECT_EQ(304, southEvdev(padModelForSlot(2, two, specs, gp)));
+}
+
+// Linux: thimsy-padd's device for a player (one layout, whatever pad is behind it). The codes stay the
+// device's; the printed names and the drawing are the external member's when it is in hand.
+TEST(ButtonMapPad, PaddsDeviceIsNamedByItsMember) {
+    DeviceId dev;
+    dev.vendor = 0x5448;
+    dev.product = 0x0001;
+    dev.name = "Thimsy Gamepad";
+    EXPECT_EQ(1, paddPlayerOf(dev));
+    DeviceId two = dev;
+    two.name = "Thimsy Player 2";
+    EXPECT_EQ(2, paddPlayerOf(two));
+    two.name = "Some Pad";
+    EXPECT_EQ(0, paddPlayerOf(two));
+    DeviceId android;
+    android.vendor = 0x045e;
+    android.product = 0x0b13;
+    android.name = "Thimsy Player 1";
+    EXPECT_EQ(0, paddPlayerOf(android));
+
+    nanoslots::Slots slots;
+    slots.ok = true;
+    nanoslots::Member own, xbox;
+    own.id = 0; own.player = 1; own.builtin = true;
+    own.vid = 0x5448; own.pid = 0x0001; own.name = "Thimsy Gamepad";
+    xbox.id = 7; xbox.player = 1;
+    xbox.vid = 0x045e; xbox.pid = 0x0b13; xbox.name = "Xbox Wireless Controller";
+    slots.members = {own, xbox};
+    const GamepadState gp;
+    const PadModel plain = padModelFor(dev, {}, gp);
+    const PadModel built = padModelForPadd(dev, slots, {}, gp, slotMemberByTag(slots, 1, 1));
+    const PadModel ext = padModelForPadd(dev, slots, {}, gp, slotMemberByTag(slots, 1, 2));
+    EXPECT_EQ(plain.id, built.id);
+    EXPECT_EQ(plain.labelOf(Phys::South), built.labelOf(Phys::South));
+    EXPECT_EQ("xbox", ext.id);
+    EXPECT_EQ("Xbox Wireless Controller", ext.name);
+    EXPECT_EQ("A", ext.labelOf(Phys::South));
+    EXPECT_EQ("LT", ext.labelOf(Phys::L2));
+    for (const char* face : {"FACE_SOUTH", "FACE_EAST", "FACE_NORTH", "FACE_WEST"})
+        EXPECT_EQ(buttonMapEvdev(face, plain), buttonMapEvdev(face, ext)) << face;
+    // L2 is a key on padd's device though an Xbox pad's own is an axis only.
+    EXPECT_EQ(Phys::L2, settingButton("BUTTON_L2", ext));
+    // No member line (padd is starting): the device's own.
+    EXPECT_EQ(plain.id, padModelForPadd(dev, nanoslots::Slots(), {}, gp, -1).id);
+}
+
 TEST(ButtonMapPad, SouthResolution) {
     EXPECT_EQ(96, southKeycode(cube(false)));
     EXPECT_EQ(305, southEvdev(cube(false)));
@@ -509,7 +638,6 @@ std::vector<ProfileRef> profiles() {
         {"retroarch", {"com.retroarch.aarch64", "com.retroarch", "com.retroarch.ra32"}},
         {"ppsspp", {"org.ppsspp.ppsspp", "org.ppsspp.ppssppgold"}},
         {"dolphin", {"org.dolphinemu.dolphinemu", "org.dolphinemu.mmjr"}},
-        {"drastic", {"com.dsemu.drastic", "com.gammaos.drasticsf"}},
         {"watermelonds", {"me.magnum.melondualds"}},
         {"yabasanshiro2", {"org.devmiyax.yabasanshioro2"}},
         {"fallback", {"*"}},
@@ -559,11 +687,8 @@ TEST(ButtonMapContext, NanoMenus) {
     EXPECT_EQ("psp", c.systemId);
 
     in = menus(ContextInputs::kFocusGame, "nds");
-    in.launchPkg = "com.dsemu.drastic";
-    in.drasticNano = true;
-    EXPECT_EQ("drastic-nano", resolveContext(in, catalog()).emulator);
-    in.drasticNano = false;
-    EXPECT_EQ("drastic", resolveContext(in, catalog()).emulator);
+    in.launchPkg = "me.magnum.melondualds";
+    EXPECT_EQ("watermelonds", resolveContext(in, catalog()).emulator);
 }
 
 TEST(ButtonMapContext, NothingForAndroidGamesAppsAndSettings) {
@@ -618,7 +743,9 @@ TEST(ButtonMapContext, OverAnApp) {
     EXPECT_EQ(Context::kBrowser, resolveContext(over("net.slions.fulguris.debug"), catalog()).kind);
     EXPECT_EQ(Context::kNone, resolveContext(over("com.shatteredpixel.shatteredpixeldungeon"), catalog()).kind);
     EXPECT_EQ(Context::kNone, resolveContext(over(""), catalog()).kind);
-    EXPECT_EQ("drastic-nano", resolveContext(over("com.gammaos.drasticsf"), catalog()).emulator);
+    EXPECT_EQ("watermelonds", resolveContext(over("me.magnum.melondualds"), catalog()).emulator);
+    // An app the user installed that no hotkey profile names has no map of its own.
+    EXPECT_EQ(Context::kNone, resolveContext(over("org.example.ds"), catalog()).kind);
     in = over("org.mozilla.firefox");
     in.browserPkgs = "org.mozilla.*, com.brave.browser";
     EXPECT_EQ(Context::kBrowser, resolveContext(in, catalog()).kind);
@@ -730,18 +857,18 @@ TEST(ButtonMapContext, StaleLaunchSystemIgnoredForOtherApp) {
     in.launchApp.clear();
     in.launchSystem.clear();
     EXPECT_EQ("gc", resolveContext(in, catalog()).systemId);
-    // DraStic's host activity (drastic-nano) and stock DraStic are one profile: Nano's launch stands.
-    in = over("com.gammaos.drasticsf");
-    in.launchApp = "com.gammaos.drasticsf";
-    in.launchSystem = "nds";
-    EXPECT_EQ("nds", resolveContext(in, catalog()).systemId);
-    in = over("com.gammaos.drasticsf");
-    in.launchApp = "com.dsemu.drastic";
-    in.launchSystem = "nds";
-    in.launchGame = "/storage/emulated/0/ROMs/nds/game.nds";
+    // Two packages of one profile (Dolphin and its MMJR fork): Nano's launch stands.
+    in = over("org.dolphinemu.mmjr");
+    in.launchApp = "org.dolphinemu.mmjr";
+    in.launchSystem = "wii";
+    EXPECT_EQ("wii", resolveContext(in, catalog()).systemId);
+    in = over("org.dolphinemu.mmjr");
+    in.launchApp = "org.dolphinemu.dolphinemu";
+    in.launchSystem = "wii";
+    in.launchGame = "/storage/emulated/0/ROMs/wii/game.wbfs";
     c = resolveContext(in, catalog());
-    EXPECT_EQ("nds", c.systemId);
-    EXPECT_EQ("/storage/emulated/0/ROMs/nds/game.nds", c.romPath);
+    EXPECT_EQ("wii", c.systemId);
+    EXPECT_EQ("/storage/emulated/0/ROMs/wii/game.wbfs", c.romPath);
     // RetroArch keeps its own rule (its core from the launch or content_history.lpl).
     in = over("com.retroarch.aarch64");
     in.launchApp = "org.ppsspp.ppsspp";
@@ -805,7 +932,7 @@ TEST(ButtonMapContext, LabelsKeyHasTheRomsOwnSystem) {
 // other apps (YouTube, a file manager).
 TEST(ButtonMapContext, QuickMenuMapRow) {
     const std::vector<ProfileRef> p = profiles();
-    EXPECT_TRUE(quickMenuMapRow(true, "", p, ""));   // drastic-nano: a game with no package
+    EXPECT_TRUE(quickMenuMapRow(true, "", p, ""));   // a native game: no package
     EXPECT_TRUE(quickMenuMapRow(false, "com.retroarch.aarch64", p, ""));   // RetroArch from its own icon
     EXPECT_TRUE(quickMenuMapRow(false, "org.dolphinemu.dolphinemu", p, ""));
     EXPECT_TRUE(quickMenuMapRow(false, "com.brave.browser", p, ""));
@@ -1403,7 +1530,7 @@ TEST(ButtonMapHotkeys, ChordRowsFollowTheProfileAndProperties) {
     EXPECT_TRUE(has("Back + R1", "Save state"));
     EXPECT_TRUE(has("Hold Back for 3 s", "Quit game"));
     EXPECT_TRUE(has("Back + B", "Button map"));
-    EXPECT_TRUE(has("Back", "Quick Menu"));   // drastic-nano: its Back tap opens its menu
+    EXPECT_TRUE(has("Back", "Quick Menu"));   // a caller whose Back tap opens its own menu
     // Over an app and in Nano's menus a tap is still Back; held 1 to 3 s it opens the Quick Menu.
     rows = chordRows(ra, env, cube(), back.functionPrompt(), back.sharedBack);
     EXPECT_TRUE(has("Hold Back for 1 s", "Quick Menu"));

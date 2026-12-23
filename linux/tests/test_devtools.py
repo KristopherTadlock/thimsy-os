@@ -316,9 +316,9 @@ class SampleTest(unittest.TestCase):
         self.assertIn("the hook is attached", out)
 
     def test_maps_one_sdl(self):
-        self.put("proc/201/comm", "drastic\n")
+        self.put("proc/201/comm", "seedlessds\n")
         self.put("proc/201/maps", "7f00 r-xp 0 b3:02 1 /usr/lib/libSDL2-2.0.so.0\n")
-        out = self.run_sample("maps", "--comm", "drastic")
+        out = self.run_sample("maps", "--comm", "seedlessds")
         self.assertIn("one SDL at most: ok", out)
         self.assertIn("the hook is not attached", out)
 

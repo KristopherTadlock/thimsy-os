@@ -15,6 +15,7 @@
 
 #include <log/log.h>
 #include <GLES2/gl2.h>
+#include <utils/SystemClock.h>   // uptimeMillis(): External Controllers' notice line
 
 #include "NanoMenu.h"
 #include "NanoMenuSettingsTree.h"
@@ -25,9 +26,10 @@
 namespace android {
 
 void NanoMenu::renderSettingsTree() {
-    // Gamepad > External Controllers: the list again while it is shown (as renderPs3Xmb ticks the PS3
-    // menus' extPadsTick), before the rows are drawn.
+    // Gamepad > External Controllers: its rows again if the builder ran again (extPadsTick, run every
+    // frame by render(), does the list, the lights and the answers), before the rows are drawn.
     settingsExtPadsTick();
+    const bool padPage = settingsExtPadsShown() != 0;
 
     float sf = fminf((float)mWidth / 1080.0f, (float)mHeight / 720.0f);
     if (sf < 0.5f) sf = 0.5f;
@@ -77,7 +79,10 @@ void NanoMenu::renderSettingsTree() {
 
     float listTop = headerH + 4.0f * sf;
     float rowH = FONT_CHAR_H * rowScale + 12.0f * sf;
-    int visibleRows = (int)((mHeight - listTop - 50.0f * sf) / rowH);
+    // External Controllers keeps two lines above the footer: the Y prompt and the notice.
+    const float hintH = FONT_CHAR_H * footScale + 6.0f * sf;
+    const float bottomMargin = 50.0f * sf + (padPage ? 2.0f * hintH : 0.0f);
+    int visibleRows = (int)((mHeight - listTop - bottomMargin) / rowH);
     if (visibleRows < 3) visibleRows = 3;
 
     int numItems = (int)mSettingsTreeVisible.size();
@@ -112,6 +117,22 @@ void NanoMenu::renderSettingsTree() {
 
             float textX = pad + 8.0f * sf;
             float textY = y + rowH * 0.15f;
+            if (padPage) {
+                // The row light (section 10.2): a dot in a column every row of the page keeps (empty
+                // when unlit, so names never shift) and, off the cursor row, a tint at half the
+                // cursor's strength; both fade out with the light. It never moves the cursor.
+                const float dot = FONT_CHAR_H * rowScale * 0.45f;
+                const float lit = node.lightId != -1 && !mExtPadLights.until.empty()
+                                      ? extPadLightAlphaFor(node.lightId, node.arg) : 0.0f;
+                if (lit > 0.0f) {
+                    if (!sel)
+                        drawQuad(pad - 6.0f * sf, y - 2.0f * sf, mWidth - pad * 2.0f + 12.0f * sf,
+                                 rowH - 4.0f * sf, 0.15f, 0.30f, 0.65f, 0.30f * lit);
+                    drawRoundedRect(textX, y + (rowH - dot) * 0.5f - 2.0f * sf, dot, dot, dot * 0.5f,
+                                    1.0f, 0.85f, 0.30f, lit);
+                }
+                textX += dot * 2.0f;
+            }
             float labelR = sel ? 1.0f : 0.85f;
             float labelG = sel ? 1.0f : 0.85f;
             float labelB = sel ? 1.0f : 0.88f;
@@ -156,7 +177,7 @@ void NanoMenu::renderSettingsTree() {
             case SettingNodeType::kText:
             case SettingNodeType::kInfo:
             case SettingNodeType::kExtPadSet: {
-                // A row that carries its value (External Controllers') shows it, or nothing.
+                // A row that carries its value (External Controllers' made rows) shows it, or nothing.
                 std::string val = node.ownValue ? node.value : getSettingsCachedValue(nodeIdx);
                 if (val.empty() && node.ownValue) break;
                 if (val.empty()) val = "-";
@@ -202,7 +223,8 @@ void NanoMenu::renderSettingsTree() {
                 break;
             }
             case SettingNodeType::kExtPad: {
-                // An attached controller: its "Player N", then the arrow to its Player Number page.
+                // An attached controller: its "Player N" (or "Waiting"), then the arrow to its Player
+                // Number page.
                 const char* arrow = ">";
                 float aw = measureText(arrow, rowScale);
                 drawText(arrow, rightEdge - aw, textY, rowScale,
@@ -216,7 +238,7 @@ void NanoMenu::renderSettingsTree() {
         }
 
         if (numItems > visibleRows) {
-            float scrollBarH = mHeight - listTop - 50.0f * sf;
+            float scrollBarH = mHeight - listTop - bottomMargin;
             float thumbH = scrollBarH * ((float)visibleRows / (float)numItems);
             if (thumbH < 10.0f * sf) thumbH = 10.0f * sf;
             float scrollRange = scrollBarH - thumbH;
@@ -232,9 +254,29 @@ void NanoMenu::renderSettingsTree() {
 
     std::string footer = themeButtonText(trDyn("Cross: Select | Circle: Back | L/R: Adjust"));
     float fw = measureText(footer.c_str(), footScale);
-    drawText(footer.c_str(), (mWidth - fw) / 2.0f,
-             mHeight - FONT_CHAR_H * footScale - 10.0f * sf,
+    const float footY = mHeight - FONT_CHAR_H * footScale - 10.0f * sf;
+    drawText(footer.c_str(), (mWidth - fw) / 2.0f, footY,
              footScale, 0.50f, 0.50f, 0.55f, 0.85f);
+    if (padPage) {
+        // Y (Vibrate) only where it acts (the screens' one rule), as the PS3 themes' Y prompt; and
+        // the one-line answer of a Y that did not buzz (no motor, no answer, controller gone).
+        if (const char* ya = settingsExtPadYAction()) {
+            const std::string prompt = themeButtonText("Square") + ": " + trDyn(ya);
+            const float pw = measureText(prompt.c_str(), footScale);
+            drawText(prompt.c_str(), (mWidth - pw) / 2.0f, footY - hintH,
+                     footScale, 0.90f, 0.90f, 0.95f, 0.95f);
+        }
+        if (!mSettingsNotice.empty()) {
+            if ((int64_t)android::uptimeMillis() < mSettingsNoticeUntilMs) {
+                const float nw = measureText(mSettingsNotice.c_str(), footScale);
+                drawText(mSettingsNotice.c_str(), (mWidth - nw) / 2.0f, footY - 2.0f * hintH,
+                         footScale, 1.0f, 0.80f, 0.35f, 0.95f);
+                mDisplayDirty = true;   // until it times out
+            } else {
+                mSettingsNotice.clear();
+            }
+        }
+    }
 
     // OSK (with its inline preview line) is drawn last in render() by renderOsk().
     if (mSettingsConfirm.isOpen()) renderSettingsConfirm(sf);

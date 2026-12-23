@@ -26,6 +26,7 @@
 
 #include <array>
 #include <cstdint>
+#include "NanoSlots.h"
 #include <cstdlib>
 #include <functional>
 #include <map>
@@ -58,7 +59,7 @@ struct Input {
         kNone,
         kKey,     // Android keycode (what an app receives)
         kAxis,    // Android axis id, with dir +1 / -1
-        kEvKey,   // Linux evdev key code (what Nano and drastic-nano read)
+        kEvKey,   // Linux evdev key code (what Nano reads)
         kEvAbs,   // Linux evdev ABS code, with dir
         kOther,   // bound to something no pad sends (a keyboard key, a mouse): text says what
     };
@@ -138,12 +139,15 @@ struct GamepadState {
     bool running = false;            // init.svc.gammapad == running
     bool swap = false;               // abxy_swap
     std::string remap;               // remap_btn: "from:to,..." Linux codes, after the swap
-    int vid = 0x045e, pid = 0x0b13;  // the virtual device (device_vid / device_pid)
-    std::string name = "Xbox Wireless Controller";
-    bool merge = true, hideSource = true;  // merge: Merge Controllers (NanoPadMerge.h's key, OA-77)
+    // The slot identity, fixed (padmerge56 Q3): slot N is "Thimsy Player N"
+    // at 045e:0b13. The old device_vid/device_pid/device_name properties are
+    // not read any more.
+    int vid = 0x045e, pid = 0x0b13;
+    std::string name = "Thimsy Player 1";
+    bool merge = true, hideSource = true;  // merge: Merge Controllers (NanoPadMerge.h's keys, OA-77)
     // The virtual device has the BTN_TL2 / BTN_TR2 key (virtualPadTriggerKeys: digital_triggers != 0, the
-    // old behaviour, or an identity other than the default; NanoMenuButtonMap probes the node's real
-    // key bits). Off by default: like a real Xbox pad, the triggers reach apps only as the
+    // old behaviour; the identity is fixed now, so it never decides; NanoMenuButtonMap probes the
+    // node's real key bits). Off by default: like a real Xbox pad, the triggers reach apps only as the
     // LTRIGGER/BRAKE and RTRIGGER/GAS axes.
     bool l2Key = false, r2Key = false;
     // With gammapad stopped, the platform's hotkeys still take L2 and R2 from a pad whose triggers are
@@ -155,7 +159,8 @@ struct GamepadState {
 
 // Whether gammapad gives the virtual device BTN_TL2 / BTN_TR2, from what it reads when it makes it:
 // persist.gammaos.gamepad.digital_triggers as GetIntProperty(..., 0) != 0 (so "2" is on and "true" is
-// off), and the identity (device_vid / device_pid): only the default 045e:0b13 drops them.
+// off), and the identity: only the default 045e:0b13 drops them. Every slot has that identity (the
+// old device_vid / device_pid properties are retired, padmerge56 Q3), so GamepadState always passes it.
 bool virtualPadTriggerKeys(const std::string& digitalTriggers, int vid, int pid);
 
 // One physical pad as its maker built it, from the device table (the other half of HOTKEYS.md,
@@ -191,14 +196,14 @@ bool padSpecFromJson(const std::string& json, PadSpec* out);
 PadSpec standardPadSpec(const DeviceId& dev);
 
 // The pad as an app (Android keycodes and axes) and as Nano (evdev) receive it now. A trigger with an
-// axis and no key still sends BTN_TL2 / BTN_TR2 in the evdev space: Nano and drastic-nano make that
-// key from the axis themselves (NanoTriggerKeys.h, 50% press, 37.5% release).
+// axis and no key still sends BTN_TL2 / BTN_TR2 in the evdev space: Nano makes that key from the axis
+// itself (NanoTriggerKeys.h, 50% press, 37.5% release).
 struct PadModel {
     std::string id, name, drawing;
     bool motionSensor = false;       // PadSpec.motionSensor
     bool viaGammapad = false;
     bool axisHotkeys = false;        // GamepadState.axisHotkeys
-    bool swapped = false;            // gammapad's face-button codes differ from Nano's (Nano undoes the swap)
+    bool swapped = false;            // gammapad swapped this pad's face buttons (Nano undoes the swap)
     std::array<std::string, kPhysCount> label{};   // printed names ("" when the pad lacks it)
     std::array<bool, kPhysCount> present{};
     std::vector<std::pair<Input, Phys>> sends;     // every Input the pad can send -> its button
@@ -211,12 +216,15 @@ struct PadModel {
 };
 // The pad in hand. source: the physical pad (with gammapad on, the pad merged into the virtual
 // one). With gammapad running, its face buttons are given by position (the built-in pad's are by
-// print, so they are swapped) and swapped again by ABXY Swap, then go through remap_btn and reach
-// apps through the virtual device's layout (Generic.kl); stopped, the swap does nothing.
-PadModel padModel(const PadSpec& source, const GamepadState& gp);
+// print, so they are swapped; builtIn false: another pad's already are, so they are not) and swapped
+// again by ABXY Swap, then go through remap_btn and reach apps through the virtual device's layout
+// (Generic.kl); stopped, the swap does nothing. The kEvKey codes are what Nano's menus read
+// (nanoabxy::unswap): the bottom and right buttons by the pad's own print, so an Xbox pad's bottom button
+// is BTN_A and the built-in pad's BTN_B; the top and left ones by position, BTN_NORTH and BTN_WEST.
+PadModel padModel(const PadSpec& source, const GamepadState& gp, bool builtIn = true);
 
 // The chord's button for the device: the Android keycode PhoneWindowManager sees, and the evdev
-// code Nano and drastic-nano read. 0 when the pad has no bottom button.
+// code Nano reads. 0 when the pad has no bottom button.
 int southKeycode(const PadModel& m);
 int southEvdev(const PadModel& m);
 
@@ -240,7 +248,7 @@ enum class Trigger : uint8_t {
 };
 enum class Where : uint8_t {
     kNanoMenus,          // Nano's own menus, any theme, the overlay raised as the launcher
-    kOverGame,           // over a running game or app (PhoneWindowManager), drastic-nano
+    kOverGame,           // over a running game or app (PhoneWindowManager)
 };
 // Decided 2026-11-13: Anbernic + bottom works everywhere; the hotkey combo (or Start + Select) +
 // bottom only in Nano's menus (in a game it is a common in-game combination).
@@ -338,7 +346,6 @@ struct ContextInputs {
     std::string launchPkg;     // the player's app
     std::string romPath;
     std::string appPkg;        // a row in Applications
-    bool drasticNano = false;  // persist.gammaos.nano.drastic_nano=1
     // Over an app.
     std::string fgPkg;
     std::string launchCore, launchRom, launchSystem, launchGame;   // sys.gammaos.nano.launch_*
@@ -362,7 +369,7 @@ struct Context {
     enum Kind : uint8_t { kNone, kGame, kBrowser };
     Kind kind = kNone;
     std::string systemId;     // "" when unknown
-    std::string emulator;     // hotkey profile id: "retroarch", "ppsspp", "drastic-nano" ..., "" for an
+    std::string emulator;     // hotkey profile id: "retroarch", "ppsspp", "dolphin" ..., "" for an
                               // app with none (its console's drawing, no reader)
     std::string package;
     std::string core;         // RetroArch core basename ("snes9x"), else ""
@@ -385,7 +392,7 @@ Context resolveContext(const ContextInputs& in, const Catalog& cat);
 // /storage/self/primary are /storage/emulated/0, and an archive member ("x.zip#a.bin") is its archive.
 bool sameRomPath(const std::string& a, const std::string& b);
 // Whether the Quick Menu over what has focus gets its "Button Map" row (wiibmap53): a game (Nano's
-// launch with its package in front, or drastic-nano), an emulator's app (a profile names its package),
+// launch with its package in front), an emulator's app (a profile names its package),
 // or a browser the map covers (browserPkgs and defaultBrowserPkgs as in ContextInputs). Not over other
 // apps, where the map only says "Nothing to map here".
 bool quickMenuMapRow(bool focusIsGame, const std::string& fgPkg, const std::vector<ProfileRef>& profiles,
@@ -472,8 +479,7 @@ std::string rowKeys(const Row& row, const PadModel& m);
 
 // Where the readers find the emulators' files on this platform (nanoseam::buttonMapPaths fills it,
 // nano/platform/seams/ButtonMapPaths.h; docs/linux/DECISIONS.md CU-BMAP). Every field left empty or
-// unset means Android's places and spaces, the readers' own constants: the firmware's fill leaves it
-// so, and drastic-nano never sets it.
+// unset means Android's places and spaces, the readers' own constants: the firmware's fill leaves it so.
 struct ReaderPaths {
     // Paths are read as they are named: no Android storage mapping (/storage/emulated/0 at
     // /data/media/0, a card's /storage/<id> at /mnt/media_rw/<id>) and no Move Emulator Files links
@@ -512,7 +518,6 @@ struct ReaderPaths {
     bool sdlPads = false;
     std::string ppssppMemstick;   // PPSSPP's memory stick ("": Android's)
     std::string scummvmIni;       // ScummVM's settings file ("": the Android app's)
-    std::string drasticCfg;       // DraStic's drastic.cfg (its Linux build); "": the Android app's prefs
     std::string yabasanshiro2Keymap;  // YabaSanshiro 2's keymap_v2.json (its Linux frontend, SDL
                                       // button names); "": the Android app's keymap and codes
     std::string flycastHome;      // Flycast's config folder (emu.cfg, mappings/); "": the Android app's
@@ -549,24 +554,23 @@ struct ReaderEnv {
     // folder is there); "" for RetroArch's default.
     std::string raConfig;
     // The arcade cores' per-game tables (NanoButtonMapArcade.h): Nano's first of
-    // /data/system/nano_xmb/buttonmap/arcade and /system/etc/nano_xmb/buttonmap/arcade; "" (no
-    // arcade layer) in drastic-nano. A real path, not under root.
+    // /data/system/nano_xmb/buttonmap/arcade and /system/etc/nano_xmb/buttonmap/arcade; "" for no
+    // arcade layer. A real path, not under root.
     std::string arcadeDir;
     // Pads that are players of their own now (Nano counts the connected pads; gammapad's Merge
-    // Controllers makes them one); 0 when unknown (drastic-nano). Two or more add the arcade panel's
+    // Controllers makes them one); 0 when unknown. Two or more add the arcade panel's
     // note that each pad's Select and Start are its player's Coin and Start.
     int players = 0;
     // Whether the remap file at devicePath with this text is Thimsy's own (its record in the
     // ownership sidecar, NanoOwnedFiles.h, still matches: nanoarcade::ownsRemap, with `settings` the
-    // game's RetroArch settings as layered, retroarch.cfg and its overrides); unset: none is
-    // (drastic-nano).
+    // game's RetroArch settings as layered, retroarch.cfg and its overrides); unset: none is.
     std::function<bool(const std::string& devicePath, const std::string& text,
                        const std::map<std::string, std::string>& settings)>
         ownedRemap;
     // This platform's places for the emulators' files; default: Android's.
     ReaderPaths paths;
-    // Per-game labels (wiibmap53, NanoButtonLabels.h): the user's labels of a game key (unset: none,
-    // drastic-nano's map reads the file through it too), whether Nano can write them now, and why not
+    // Per-game labels (wiibmap53, NanoButtonLabels.h): the user's labels of a game key (unset: none),
+    // whether Nano can write them now, and why not
     // (English: the library's card is out). wiiDataDir: Thimsy's Wii table (games.json and profiles/,
     // dolwii::kDataDir on the device; "" reads no shipped Wii actions).
     std::function<std::map<std::string, std::string>(const std::string& gameKey)> labelsFor;
@@ -580,13 +584,13 @@ MapResult build(const ReaderEnv& env, const Context& ctx, const PadModel& pad, c
 // The universal and fixed chords for the hotkeys section. actions: the profile's action -> driver
 // ("none" leaves it out). functionLabel: the device's function button ("Anbernic"). tapIsBack: the
 // button is Back doubling as the function button, whose tap stays Back and whose 1 s hold opens the
-// Quick Menu (devkeys::backRelease); drastic-nano's Back tap opens its menu, so it passes false.
+// Quick Menu (devkeys::backRelease); a caller whose Back tap opens its own menu passes false.
 std::vector<HotkeyRow> chordRows(const std::map<std::string, std::string>& actions,
                                  const ReaderEnv& env, const PadModel& pad,
                                  const std::string& functionLabel, bool tapIsBack = false);
 std::map<std::string, std::string> profileActions(const std::string& profileJson);
 
-// ---- what Nano, PhoneWindowManager and drastic-nano feed in (phases 3-5) ----
+// ---- what Nano and PhoneWindowManager feed in (phases 3-5) ----
 
 // The handheld's own pads (ps3xmb/buttonmap/pads.json, {"pads": [<padSpecFromJson object>...]}).
 // The first is the built-in pad, the one gammapad's virtual device stands for.
@@ -599,15 +603,51 @@ GamepadState gamepadStateFrom(const std::function<std::string(const std::string&
 // gammapad's virtual device as the built-in pad through gammapad (swap, remap_btn, Generic.kl), any
 // other pad by the Linux convention and its own labels. An unknown device (no bmap_dev) is the
 // built-in pad as apps see it now.
+// The chords (Button Map, Switch Screen) take their wanted code from this model, not
+// from padModelForSlot: nanoabxy::modelCode names every pad's face buttons by position in the built-in
+// pad's codes, whichever of the slot's members pressed.
 PadModel padModelFor(const DeviceId& dev, const std::vector<PadSpec>& specs, const GamepadState& gp);
+
+// padmerge56 (section 12): "Thimsy Player N" -> N (1..16), else 0; and
+// whether dev is that slot device (the name at the fixed identity).
+int slotFromDeviceName(const std::string& name);
+bool isSlotDevice(const DeviceId& dev);
+
+// The pad model of a slot, from its members in the slots file: the member
+// whose id is lastMemberId when it is one of them (slot 1's two members are
+// told apart by the MSC_SERIAL tag of the last event, section 12:
+// slotMemberByTag), else an
+// external member (the pad in hand), else the built-in controls (specs[0]).
+// ABXY Swap applies to player 1 only. No member: padModelFor's fallback.
+PadModel padModelForSlot(int player, const nanoslots::Slots& slots,
+                         const std::vector<PadSpec>& specs, const GamepadState& gp,
+                         int lastMemberId = -1);
+// The member of a slot a source tag stands for (nanoabxy::sourceTag): 2 an
+// external member (two of them on one number cannot be told apart: the
+// first), 1 or 0 (no face button yet) the built-in controls. -1: none.
+int slotMemberByTag(const nanoslots::Slots& slots, int player, int tag);
+
+// Linux: which player's device of thimsy-padd's dev is ("Thimsy Gamepad" 1, "Thimsy Player <N>" 2 to 16, at
+// 5448:0001); 0 for any other device.
+int paddPlayerOf(const DeviceId& dev);
+// Its pad model: the codes are the device's own (padModelFor: one layout, whatever pad is behind it); the
+// names on the buttons and the drawing are the external member's in hand, picked as padModelForSlot
+// picks it (lastMemberId; slotMemberByTag). The built-in controls, or no member: padModelFor's.
+PadModel padModelForPadd(const DeviceId& dev, const nanoslots::Slots& slots,
+                         const std::vector<PadSpec>& specs, const GamepadState& gp,
+                         int lastMemberId = -1);
+
+// Players with a member connected (standby/idle slots and waiting pads do
+// not count), from the slots file.
+int playersFromSlots(const nanoslots::Slots& slots);
 // How many players the connected pads make (ReaderEnv.players): with gammapad running and Merge
 // Controllers on they are its one virtual pad; otherwise each pad is a player, gammapad's virtual
 // device (its vid:pid) not counted beside the pads it stands for.
 int playersFrom(const std::vector<DeviceId>& gamepads, const GamepadState& gp);
 
 // The codes a Button Map Button value arrives as from this pad: an Android keycode for
-// PhoneWindowManager (ThimsyDeviceKeys.buttonMapKeycode is the same), an evdev code for Nano and
-// drastic-nano. FACE_* is by position; a keycode name is that keycode, and for evdev the code of the
+// PhoneWindowManager (ThimsyDeviceKeys.buttonMapKeycode is the same), an evdev code for Nano.
+// FACE_* is by position; a keycode name is that keycode, and for evdev the code of the
 // button sending it. 0 when the setting is NONE or (evdev) the pad lacks the button.
 int buttonMapKeycode(const std::string& setting, const PadModel& m);
 int buttonMapEvdev(const std::string& setting, const PadModel& m);

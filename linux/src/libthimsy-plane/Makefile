@@ -16,6 +16,8 @@
 #                   AddressSanitizer would itself call the hook's dlsym before the process is set up.
 #                   Skipped, and said so, where pkg-config finds no libdrm, gbm, egl or glesv2; on a
 #                   GitHub runner, which installs them, that is a failure
+#   make check-vkms  the library itself on vkms, the kernel's virtual display: the turned panels' picture
+#                   read back and compared pixel by pixel (tests/vkms/; as root, with vkms loaded)
 #   make clean
 #
 # The hook is C11 with no libstdc++ (overlay.md 10): it is loaded into arbitrary games. It links
@@ -45,8 +47,8 @@ SYS_CFLAGS = $(shell $(PKG_CONFIG) --cflags libdrm gbm egl glesv2)
 HAVE_SYS := $(shell $(PKG_CONFIG) --exists libdrm gbm egl glesv2 2>/dev/null && echo yes)
 SYS_LIBS = $(shell $(PKG_CONFIG) --libs libdrm gbm egl glesv2) -ldl -lpthread -lm
 
-CORE_NAMES := core/bfi core/fbtable core/shadestate core/turn core/menu core/menu_proto core/menu_plane core/osk core/lease core/stack core/retarget
-SHELL_NAMES := shell/bfi_kms shell/real shell/hook shell/interpose shell/shade_pass shell/seqpacket shell/overlay_link shell/rescue_link shell/grid_worker shell/menu_kms shell/menu_quad shell/sample shell/shot shell/osk shell/lease shell/retarget
+CORE_NAMES := core/bfi core/fbtable core/shadestate core/turn core/turn_plane core/menu core/menu_proto core/menu_plane core/osk core/lease core/stack core/retarget
+SHELL_NAMES := shell/bfi_kms shell/real shell/hook shell/interpose shell/shade_pass shell/seqpacket shell/overlay_link shell/rescue_link shell/grid_worker shell/menu_kms shell/menu_quad shell/sample shell/shot shell/osk shell/lease shell/retarget shell/turn_kms
 MENU_CORE := core/menu core/menu_proto core/menu_plane
 FAKE_NAMES := fake_kms fake_gbm fake_egl fake_gl
 SHADE_NAMES := core/text core/settings core/store core/geometry core/manifest core/grid io/bundle_io io/store_io gl/runner gl/grid_gl
@@ -57,7 +59,7 @@ RUN = sh -c 'echo 1000 > /proc/self/oom_score_adj 2>/dev/null; exec "$$@"' run
 CC_RUN = $(RUN) prlimit --as=$(LIMIT_AS) -- nice -n 19
 TEST_RUN = $(RUN) timeout $(TEST_TIMEOUT)
 
-.PHONY: all check check-shell clean guard
+.PHONY: all check check-shell check-vkms vkms-programs clean guard
 .SUFFIXES:
 .SECONDARY:
 
@@ -158,6 +160,17 @@ check-shell: guard
 	@echo "libthimsy-plane: no libdrm, GBM, EGL or GLES headers (pkg-config libdrm gbm egl glesv2): the shell test is skipped" >&2
 	@[ "$$GITHUB_ACTIONS" != true ] || { echo "libthimsy-plane: a CI runner must run it" >&2; exit 1; }
 endif
+
+# ---- check-vkms: the library itself, with the real libdrm, GBM and Mesa, on the kernel's virtual display
+# (as root, after: modprobe vkms enable_overlay=1 enable_writeback=1); .github/workflows/turned-vkms.yml.
+$(O)/rel/turned_vkms: $(SRC)/tests/vkms/turned_vkms.c | guard
+	@mkdir -p $(@D)
+	$(CC_RUN) $(CC) -std=gnu11 $(WARN) -O1 -g -I$(SRC)/include $(SYS_CFLAGS) $< -ldrm -ldl -lpthread -o $@
+
+vkms-programs: $(O)/rel/libthimsy-plane.so $(O)/rel/turned_vkms
+
+check-vkms: vkms-programs
+	bash $(SRC)/tests/vkms/run.sh $(O)/rel/turned_vkms $(O)/rel/libthimsy-plane.so $(O)/vkms
 
 clean:
 	rm -rf $(O)

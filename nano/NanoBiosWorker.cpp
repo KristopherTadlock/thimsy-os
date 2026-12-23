@@ -23,9 +23,9 @@
 
 #include "NanoBiosWorker.h"
 #include "NanoAppFiles.h"
-#include "NanoAtomicFile.h"
 #include "NanoI18n.h"
 #include "NanoJson.h"
+#include "NanoSharedFiles.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -57,7 +57,6 @@ namespace {
 const char kRaDefSystem[] = "/storage/emulated/0/RetroArch/system";
 const char kArmsx2Bios[] = "/data/media/0/Android/data/com.armsx2/files/bios";
 const char kDolphinGc[] = "/data/media/0/Android/data/org.dolphinemu.dolphinemu/files/GC";
-const char kDrasticNanoSys[] = "/data/system/drastic-nano/DraStic/system";
 const char kMupenFiles[] = "/data/media/0/Android/data/org.mupen64plusae.v3.fzurita/files";
 const char kHakuxConsole[] = "/data/data/com.rfandango.haku_x/files/console";
 // hakuX's emulated hard disk is folders (HddStore.root = files/native/hdd, XboxHdd.folder: Partition<n>);
@@ -329,8 +328,7 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
     Packages pk;
     if (!L.packagesList.empty()) pk.load(R + L.packagesList);
     // Whether a slot's emulator is on this device: Android's packages.list, else the platform's answer
-    // (Linux: the emulator definitions), none when it gives none. A slot with no package (the built-in
-    // DS player's) is Android's own and never there on a platform layout (CU-EMU-DEFS-6).
+    // (Linux: the emulator definitions), none when it gives none.
     auto isInstalled = [&](const std::string& pkg) {
         if (!L.packagesList.empty()) return pk.installed(pkg);
         return !pkg.empty() && L.installed && L.installed(pkg);
@@ -728,8 +726,19 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
                 }
                 struct stat st;
                 if (lstat(c.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) continue;
+                // A name can have a row for each size (the Xbox BIOSes): the row this file fits. None: a size
+                // the catalogue no longer takes (an older image's) stays where it is.
+                int fits = m.file;
+                if (cat[m.file].match == MATCH_NAME) {
+                    fits = -1;
+                    for (size_t i = 0; i < cat.size() && fits < 0; i++)
+                        if (row == cat[i].row && cname == cat[i].name && nameMatches(cat[i], cname, (uint64_t)st.st_size))
+                            fits = (int)i;
+                    if (fits < 0) continue;
+                }
                 std::string s;
                 if (!hashFile(c, &s, nullptr, true) || s != sha) continue;
+                m.file = fits;
                 m.src = c;
                 m.size = (uint64_t)st.st_size;
                 break;
@@ -780,13 +789,6 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
                 if (!(b = fixedDir("flycast")).empty()) break;
                 std::string prefs; const std::string h = flycastHomeAt(R, &prefs); if (!h.empty()) b = at(h) + "/data"; break;
             }
-            case SLOT_DRASTIC: {
-                if (!(b = fixedDir("drastic")).empty()) break;
-                std::string d = sdTrimDir(drasticSystemDirAt(R));
-                if (!d.empty()) b = at(d) + "/system";
-                break;
-            }
-            case SLOT_DRASTIC_NANO: b = P(kDrasticNanoSys); break;
             case SLOT_MUPEN: b = P(kMupenFiles); break;
             case SLOT_PPSSPP_FONT: {
                 if (!(b = fixedDir("ppsspp_font")).empty()) break;
@@ -841,7 +843,6 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
                 && (under(c, media)
                     || (under(c, card) && vol != std::string::npos && isDir(c.substr(0, vol)))
                     || (!pkg.empty() && under(c, R + "/data/data/" + pkg))
-                    || (kind == SLOT_DRASTIC_NANO && under(c, R + "/data/system/drastic-nano"))
                     || std::any_of(L.allowedRoots.begin(), L.allowedRoots.end(),
                                    [&](const std::string& a) { return !a.empty() && under(c, R + a); }));
             // ... and never another app's Android/data or Android/obb folder
@@ -1517,8 +1518,7 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
         const std::string text = njson::serialize(root, true);
         if (!list.arr.empty() && text != njson::serialize(manifest, true)) {
             mkdir((R + L.manifestDir).c_str(), 0770);
-            if (!atomicfile::writeFile(manifestPath, text, 0660, atomicfile::Sync::Folder))
-                ALOGW("bios: the manifest could not be written");
+            if (!nanoshared::replaceFile(manifestPath, text, 0660, true, true)) ALOGW("bios: the manifest could not be written");
         }
     }
 

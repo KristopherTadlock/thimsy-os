@@ -52,22 +52,6 @@ std::string scummvmIniPath(const std::string& package);
 // folder is missing; on Linux the definition is missing or not installed.
 bool scummvmGone(const std::string& package);
 
-// ---- DraStic's folders (S-1/drastic: the DraStic Data Folder and DraStic Cheats Folder rows) ----
-
-// The rows are shown: on the firmware only with drastic-nano (the caller's existing gate), so
-// false here; on Linux while a DraStic definition is installed and shown on this device.
-bool drasticFolderRows();
-// The folders a DS launch uses: the row's choice (persist.gammaos.drastic.data_dir, .cheats_dir),
-// else the default: the firmware's drastic-nano folders, Linux's DraStic definition's folders. No
-// caller yet: they are for LAUNCH-NANO. Linux's drastic-run keeps its own copy of the same defaults
-// (CU-EMU-DEFS-7; test_emulator_defs.py checks the two agree).
-std::string drasticDataDir();
-std::string drasticCheatsDir();
-// The rows' descriptions (NanoMenuPS3Data.h): the firmware's text unchanged, Linux's naming its own
-// default folder. Address constants, so the static row tables take them.
-extern const char kDrasticDataFolderDesc[];
-extern const char kDrasticCheatsFolderDesc[];
-
 // ---- SeedlessDS's files (parity-17, DECISIONS.md CU-SEEDLESS-LINUX) ----
 
 // SeedlessDS's data folder, which holds shared_prefs/ (keymap.xml, seedless_config.xml,
@@ -160,7 +144,7 @@ bool romSeedReady();
 // empty look means there are no games there, not that the storage is still coming. The split-off
 // folders heal (NanoMenuXmb.cpp splitFoldersHealTick), which runs once per config, waits for it.
 // The firmware's: its test before the seam (primary storage is served to apps and every drive under
-// /mnt/media_rw is served under /storage). Linux: romSeedReady's. The host: false. One look, no
+// /mnt/media_rw is served under /storage). Linux: romSeedReady's. The host: true. One look, no
 // wait; the render thread asks, at most every two seconds and only until the heal is done.
 bool romFoldersReady();
 

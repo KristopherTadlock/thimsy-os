@@ -152,6 +152,7 @@ std::string prop(const char* key) {
 
 void logErrors(const emudefs::LoadResult& r) {
     for (const std::string& e : r.errors) ALOGW("emulator definition refused: %s", e.c_str());
+    for (const std::string& n : r.notes) ALOGW("emulator definition: %s", n.c_str());
 }
 
 class LinuxEmulators : public nanoplat::Emulators {
@@ -185,8 +186,6 @@ class LinuxEmulators : public nanoplat::Emulators {
     bool catalogAppReady(const std::string& package, bool inPackageList) override {
         return inPackageList || appInstalled(package);
     }
-
-    bool autoAddTakesImageDefault() override { return true; }   // the definitions' defaults
 
     bool choicesReady() override { return !defs().empty(); }   // read once, at the first question
 

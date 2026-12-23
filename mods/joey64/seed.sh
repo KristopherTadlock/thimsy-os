@@ -50,24 +50,57 @@ joey64_pb_put() {
     esac
 }
 
-joey64_controls() {
-    local dir=$1
-    cat >"$dir/all.json" <<'CONTROLS'
-{
- "version": 1,
- "players": [
+# One N64 player on a device, by position (A on the bottom button, B on the left, Z on L2, the C buttons on the
+# right stick): joey64_player DEVICE_JSON [,] (the comma of every player but the last, which may be left out under
+# `set -u` too).
+joey64_player() {
+    cat <<PLAYER
   {
-   "device": {"kind": "builtin"},
+   "device": $1,
    "buttons": {
     "A": "k96", "B": "k99", "Z": "k104", "Start": "k108", "L": "k102", "R": "k103",
     "DUp": "k19", "DDown": "k20", "DLeft": "k21", "DRight": "k22",
     "CUp": "a14-", "CDown": "a14+", "CLeft": "a11-", "CRight": "a11+"
    },
    "stick": "LeftStick"
-  }
- ]
+  }${2-}
+PLAYER
 }
-CONTROLS
+
+# joey64_controls DIR PLAYERS. Each controls file is written only when it is missing (padmerge56 M6): a partial
+# state (one file already there, from Nano or an interrupted run) must not leave the others missing for ever, and
+# an existing file is never overwritten. toggleface.done goes only with an all.json this wrote: it suppresses
+# Joey64's face-swap fix for the position-only set below, and must not suppress it for a set someone else wrote.
+# PLAYERS is what players the build has:
+#   slots    players 1-4 on Thimsy Players 1-4 by descriptor (player_slots_plan.md section 15.7), and
+#            connecting.json asking Never: Android, whose gammapad has those devices.
+#   padd     the same on Linux, whose thimsy-padd has them as "Thimsy Gamepad" and "Thimsy Player 2" to 4. Joey64's
+#            Linux descriptor is SDL's GUID (bus, vendor, product, version): one identity, 0006 5448:0001, with the
+#            player's number as the version (docs/linux/DECISIONS.md OA-86, CU-PLAYERS57-2).
+joey64_controls() {
+    local dir=$1 players=$2 wrote_all=0
+    if [ ! -e "$dir/all.json" ]; then
+        wrote_all=1
+        {
+            printf '{\n "version": 1,\n "players": [\n'
+            case $players in
+            slots)
+                joey64_player '{"kind": "pad", "descriptor": "13295b2d080291d8e751f037f844c0226cd17f35", "name": "Thimsy Player 1"}' ,
+                joey64_player '{"kind": "pad", "descriptor": "63a73400230e9f5a500c46059b938258c80a3140", "name": "Thimsy Player 2"}' ,
+                joey64_player '{"kind": "pad", "descriptor": "ebaf89b91a42c95a85e2ae083dfe15080a16ed49", "name": "Thimsy Player 3"}' ,
+                joey64_player '{"kind": "pad", "descriptor": "70f9eb3877ee4ad33378289473a93ebe27780933", "name": "Thimsy Player 4"}'
+                ;;
+            padd)
+                joey64_player '{"kind": "pad", "descriptor": "sdl:06000000485400000100000001000000", "name": "Thimsy Gamepad"}' ,
+                joey64_player '{"kind": "pad", "descriptor": "sdl:06000000485400000100000002000000", "name": "Thimsy Player 2"}' ,
+                joey64_player '{"kind": "pad", "descriptor": "sdl:06000000485400000100000003000000", "name": "Thimsy Player 3"}' ,
+                joey64_player '{"kind": "pad", "descriptor": "sdl:06000000485400000100000004000000", "name": "Thimsy Player 4"}'
+                ;;
+            esac
+            printf ' ]\n}\n'
+        } >"$dir/all.json"
+    fi
+    if [ ! -e "$dir/hotkeys.json" ]; then
     cat >"$dir/hotkeys.json" <<'HOTKEYS'
 {
  "version": 5,
@@ -90,7 +123,13 @@ CONTROLS
  "alone": ["Save", "Load", "PauseMenu", "FastForward", "Quit"]
 }
 HOTKEYS
-    printf 1 >"$dir/toggleface.done"
+    fi
+    if [ "$wrote_all" = 1 ] && [ ! -e "$dir/toggleface.done" ]; then
+        printf 1 >"$dir/toggleface.done"
+    fi
+    if [ ! -e "$dir/connecting.json" ]; then
+        printf '{\n "ask": "Never"\n}\n' >"$dir/connecting.json"
+    fi
 }
 
 # joey64_seed_guard DATASTORE WARN PATH...: true when a first-run seed may write. False, with nothing said, for a

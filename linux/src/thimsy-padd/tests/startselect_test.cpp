@@ -18,7 +18,7 @@ using namespace padd;
 namespace {
 
 constexpr int kPad = -1;  // Chords::kBuiltIn: Thimsy Gamepad
-constexpr int kP2 = 2;    // a mirror
+constexpr int kP2 = 2;    // another controller
 
 KeyEdge down(uint16_t code) { return KeyEdge{code, true}; }
 KeyEdge up(uint16_t code) { return KeyEdge{code, false}; }
@@ -78,12 +78,12 @@ TEST(StartSelectTest, OffWritesNothing) {
 TEST(StartSelectTest, OnOnePad) {
     StartSelect s;
     s.setEnabled(true);
-    // Start on the built-in pad and Select on a mirror: two pads, no chord.
+    // Start on the built-in pad and Select on another: two pads, no chord.
     s.keys(kPad, {down(BTN_START)});
     s.keys(kP2, {down(BTN_SELECT)});
     EXPECT_FALSE(s.together());
     EXPECT_EQ(taken(s), "-");
-    // Start on the mirror too: the mirror holds both.
+    // Start on the other too: it holds both.
     s.keys(kP2, {down(BTN_START)});
     EXPECT_EQ(taken(s), "1");
     s.keys(kP2, {up(BTN_START), up(BTN_SELECT)});

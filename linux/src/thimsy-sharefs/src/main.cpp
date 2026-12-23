@@ -204,7 +204,7 @@ int main(int argc, char** argv) {
     fo.readOnly = o.readOnly;
     fo.spoolDir = o.spoolDir;
     fo.uid = getuid();
-    fo.gid = getgid();
+    fo.gid = o.gid >= 0 ? static_cast<gid_t>(o.gid) : getgid();
     int r = 0;
     {
         FsCore fs(*backend, fo, monotonicMs);

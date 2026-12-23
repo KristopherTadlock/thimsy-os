@@ -180,7 +180,8 @@ TEST(NodePolicy, TheShippedRules) {
         ASSERT_TRUE(p.has_value()) << name << " " << why;
         EXPECT_EQ(p->gid, gid) << name;
         EXPECT_EQ(p->uid, 0u) << name;
-        EXPECT_EQ(p->mode, 0660u) << name;
+        // An event node is only read: a write to one is a press for every reader (ROOT-ORDERS-5).
+        EXPECT_EQ(p->mode, name.compare(0, 6, "input/") == 0 ? 0640u : 0660u) << name;
     }
     // Never a block device's name, and nothing else in /dev.
     for (const char* name : {"mmcblk0", "mmcblk0p1", "mmcblk1", "sda1", "loop0", "input/mice", "input/js0",

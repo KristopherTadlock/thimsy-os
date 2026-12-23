@@ -65,7 +65,7 @@ struct KeyConfig {
     // PhoneWindowManager's power long press on Android (AOSP's config_globalActionsKeyTimeout,
     // about 0.5 s; nano-144 does not change it): the session owns the power key on Linux as
     // PhoneWindowManager does on a standard Android home, so the hold is Android's, at the home
-    // and over a game alike. The grabbing home's and drastic-nano's 1.5 s holds are theirs, not
+    // and over a game alike. The grabbing home's 1.5 s hold is its own, not
     // this one's (parity plan item 5, DECISIONS.md CU-POWERHOLD-1).
     Ms longPressMs = 500;
     Ms resumeIgnoreMs = 1000;

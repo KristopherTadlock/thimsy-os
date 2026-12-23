@@ -98,6 +98,11 @@ bool parseOptions(const std::vector<std::string>& args, Options* o, std::string*
             o->user = v;
         } else if (a == "--spool-dir") {
             o->spoolDir = v;
+        } else if (a == "--gid") {
+            if (!toInt(v, 0, 65535, &o->gid)) {
+                *err = "bad --gid: " + v;
+                return false;
+            }
         } else if (a == "--fuse-fd") {
             fd = &o->fuseFd;
         } else if (a == "--password-fd") {
@@ -139,7 +144,7 @@ bool parseOptions(const std::vector<std::string>& args, Options* o, std::string*
 
 std::string usage() {
     return "usage: thimsy-sharefs --type webdav|ftp --host HOST [--port N] [--path DIR] [--user NAME]\n"
-           "         [--password-fd FD] [--tls [--insecure]] [--read-only] [--slot N] [--name NAME]\n"
+           "         [--password-fd FD] [--tls [--insecure]] [--read-only] [--slot N] [--name NAME] [--gid GID]\n"
            "         (--fuse-fd FD --status-fd FD --go-fd FD --spool-dir DIR | --probe-only)\n"
            "thimsy-session starts it for a WebDAV or FTP share (linux/src/thimsy-sharefs/README.md).\n";
 }

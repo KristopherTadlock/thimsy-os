@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <iterator>
 #include <string_view>
 #include <utility>
 
@@ -23,18 +24,43 @@ namespace padd {
 
 namespace pp = thimsy::padd;
 namespace pm = android::padmerge;
+namespace ps = android::padslots;
 
 // The keys padd reads by thimsy/padd_protocol.h's names are the ones Nano's rows and gammapad use
 // (nano/NanoPadMerge.h, nano/NanoRumbleRoute.h, nano/NanoKeepRule.h).
 static_assert(std::string_view(pp::kMergeKey) == pm::kMergeKey, "Merge Controllers");
-static_assert(pm::kMaxPlayers == pp::kMaxPublishedPlayers, "the numbers Nano offers are the ones padd publishes");
+static_assert(pm::kMaxPlayers == pp::kMaxPublishedPlayers && ps::kMaxPlayers == pm::kMaxPlayers,
+              "the numbers padd takes are the ones it publishes");
 static_assert(std::string_view(pp::kVibrationDeviceKey) == android::rumbleroute::kVibrationDeviceKey,
               "the Vibration Device");
 static_assert(std::string_view(pp::kKeepRunningPkgsKey) == android::keeprule::kBackgroundPkgsKey,
               "Keep Running in Background");
 static_assert(pm::PlayerPlan::kBuiltIn == Players::kBuiltIn, "the built-in pad is player 1");
 
-Router::Router(PadSpec spec, RouterHost* host) : spec_(std::move(spec)), host_(host) {}
+namespace {
+
+// A node a player can hold on its own (core/PadSlots.h's isFullPadNode): gamepad buttons, or a joystick's, and
+// a stick or a hat.
+bool fullPad(const SourceCaps& caps) {
+    const auto first = caps.keys.lower_bound(BTN_JOYSTICK);
+    std::set<int> axes;
+    for (const auto& a : caps.abs) axes.insert(a.first);
+    return ps::isFullPadNode(first != caps.keys.end() && *first <= BTN_THUMBR, axes);
+}
+
+}  // namespace
+
+Router::Router(PadSpec spec, RouterHost* host) : spec_(std::move(spec)), host_(host) {
+    // The built-in controls are player 1 from the start, in both Merge modes, whatever node is found later:
+    // device.json names them.
+    MemberRec& m = members_[kBuiltInMember];
+    m.key = m.baseKey = "builtin";
+    m.planned = true;
+    pm::Member a;
+    a.id = kBuiltInMember;
+    a.builtIn = true;
+    plan_.arrive(std::move(a));
+}
 
 void Router::emitPad(std::vector<OutEvent> evs) {
     if (browser_.active()) mouse_.follow(evs);  // Browser Mode's filter keeps the pad from Mouse Mode's
@@ -93,18 +119,16 @@ void Router::updateBrowser() {
     if (on) updateMouse();   // Mouse Mode off while Browser Mode runs
 }
 
-KeyHook Router::hookFor(int controller) {
-    return [this, controller](const std::vector<KeyEdge>& edges) {
-        // Mouse Mode's combo (Select + R1 held 2 s) on player 1's pad, before anything takes the keys.
-        if (controller == Chords::kBuiltIn) {
-            mouse_.comboKeys(edges, mouseComboAllowed(), now_);
-        }
+KeyHook Router::builtInHook() {
+    return [this](const std::vector<KeyEdge>& edges) {
+        // Mouse Mode's combo (Select + R1 held 2 s), before anything takes the keys.
+        mouse_.comboKeys(edges, mouseComboAllowed(), now_);
         // A button with a Custom Button Action is the action's, press and release (core/ButtonActions.h);
         // the rest go to the Start+Select tracker and the hotkey layer as they came.
         std::vector<KeyEdge> rest;
-        std::set<uint16_t> keep = buttons_.keys(controller, edges, now_, &fired_, &rest);
-        startSelect_.keys(controller, rest);  // published after the call (runActions)
-        const std::set<uint16_t> chordKeep = chords_.keys(controller, rest, now_, &actions_);
+        std::set<uint16_t> keep = buttons_.keys(Chords::kBuiltIn, edges, now_, &fired_, &rest);
+        startSelect_.keys(Chords::kBuiltIn, rest);  // published after the call (runActions)
+        const std::set<uint16_t> chordKeep = chords_.keys(Chords::kBuiltIn, rest, now_, &actions_);
         keep.insert(chordKeep.begin(), chordKeep.end());
         return keep;
     };
@@ -113,15 +137,21 @@ KeyHook Router::hookFor(int controller) {
 bool Router::storeSwap() { return android::hkcombo::boolValue(host_->get(pp::kSwapKey), false); }
 
 // The device's own pad has L3 and R3 (the Hotkey Combo's rule): its layout without the room for a
-// merged pad, which declares them on every device.
+// external pads, which declares them on every device.
 bool Router::stickClicks() const { return builtInKeys_.count(BTN_THUMBL) && builtInKeys_.count(BTN_THUMBR); }
 
 const Layout& Router::attachPad(const std::vector<std::optional<SourceCaps>>& caps) {
     const Layout own = computeLayout(spec_, caps);
     builtInKeys_ = own.padKeys;
+    builtInCaps_ = caps;
+    builtInCaps_.resize(spec_.sources.size());
+    builtInPress_.clear();
+    for (size_t i = 0; i < spec_.sources.size(); ++i) {
+        builtInPress_.push_back(PressWatch::builtIn(spec_, static_cast<int>(i), builtInCaps_[i]));
+    }
     merger_.reset(new Merger(spec_, caps, /*mergeRoom=*/true));
     merger_->setFaceTag(faceTagFor(spec_));
-    merger_->setKeyHook(hookFor(Chords::kBuiltIn));
+    merger_->setKeyHook(builtInHook());
     { std::vector<OutEvent> none; merger_->setTriggerChord(triggerChord_, &none); }
     // Mouse Mode reads Thimsy Gamepad's axes; the left stick is the pointer where the device's own pad
     // has no right stick.
@@ -136,15 +166,15 @@ void Router::padReady(const std::string& eventNode, int64_t nowNs) {
     // A "1" an earlier padd left (it stopped with the chord held) would hide the next press's change.
     if (host_->get(pp::kStartSelectKey) == "1") host_->set(pp::kStartSelectKey, "0");
     applySettings(nowNs);  // the hotkey layer's settings, now that the pad's layout is known
-    // A pad Merge Controllers merged while Thimsy Gamepad was not there yet.
-    const std::optional<int> m = plan_.merged();
-    if (m && merger_ && !merger_->hasMerged()) attachMergedNow(*m);
-    publishPlayers();
+    reconcile();  // the other players' devices, and the pads that came before this one stood
     runActions();
 }
 
 void Router::attachSource(int source, const SourceCaps& caps) {
-    if (merger_) merger_->attachSource(source, caps);
+    if (!merger_ || source < 0 || source >= static_cast<int>(builtInCaps_.size())) return;
+    merger_->attachSource(source, caps);
+    builtInCaps_[source] = caps;
+    builtInPress_[source] = PressWatch::builtIn(spec_, source, builtInCaps_[source]);
 }
 
 bool Router::dockWakeTakes(int pad, const SourceEvent& e) {
@@ -160,6 +190,9 @@ void Router::padEvent(const SourceEvent& e, int64_t nowNs) {
     if (!merger_) return;
     now_ = nowNs;
     if (dockWakeTakes(dockPadBuiltIn(e.source), e)) return;
+    if (identifyActive_ && e.source >= 0 && e.source < static_cast<int>(builtInPress_.size())) {
+        reportPress(kBuiltInMember, &builtInPress_[e.source], e);
+    }
     if (android::rumbleroute::isPadPress(e.type, e.code, e.value)) lastPressed_ = kBuiltInPress;
     std::vector<OutEvent> out;
     merger_->process(e, &out);
@@ -183,7 +216,7 @@ void Router::syncSource(int source, const std::set<uint16_t>& keys, const std::m
 void Router::dropSource(int source, int64_t nowNs) {
     if (!merger_) return;
     now_ = nowNs;
-    // As stopMerge: the source went, the player did not let go, so no tap and no action comes of it.
+    // As detachPad: the source went, the player did not let go, so no tap and no action comes of it.
     std::vector<OutEvent> out;
     std::set<uint16_t> gone;
     merger_->dropSource(source, &out, &gone);
@@ -202,241 +235,528 @@ void Router::builtInKeysGone(const std::set<uint16_t>& gone) {
 
 // ---- external pads ----
 
+int Router::newHandle() {
+    // The next one no connected controller holds (a wrap passes over those still held, and the built-in one).
+    int h = nextHandle_;
+    while (h <= kBuiltInMember || members_.count(h)) h = h + 1 < kHandleSpan ? h + 1 : kBuiltInMember + 1;
+    nextHandle_ = h + 1 < kHandleSpan ? h + 1 : kBuiltInMember + 1;
+    return h;
+}
+
+int Router::placeMember(const PadRec& p) {
+    const NodeInfo& n = p.info;
+    const uint16_t vid = static_cast<uint16_t>(n.vendor), pid = static_cast<uint16_t>(n.product);
+    const std::string base = ps::controllerKey(n.uniq, vid, pid, n.name, n.phys);
+    std::vector<ps::MemberNodes> sameKey;
+    for (const auto& [handle, m] : members_) {
+        if (handle == kBuiltInMember || m.baseKey != base) continue;
+        ps::MemberNodes nodes;
+        nodes.id = handle;
+        nodes.key = m.key;
+        for (int nid : m.nodes) {
+            const PadRec& q = pads_.at(nid);
+            if (ps::samePath(q.info.phys, n.phys)) nodes.samePath = true;
+            if (!fullPad(q.caps)) continue;
+            nodes.fullPad = true;
+            // One uniq on two buses is one pad, on its cable and on Bluetooth.
+            if ((n.uniq.empty() || q.info.bus == n.bus) && host_->padConnected(nid)) nodes.livePad = true;
+        }
+        sameKey.push_back(std::move(nodes));
+    }
+    const bool full = fullPad(p.caps);
+    // A key-only node of the handheld itself (Devices to Capture names one): the built-in controls' own.
+    if (!full && sameKey.empty() && n.bus != BUS_USB && n.bus != BUS_BLUETOOTH) return kBuiltInMember;
+    // A Bluetooth uniq is the pad's own address; a USB one is whatever serial its maker put in, which two
+    // pads may share.
+    const bool byUniq = !n.uniq.empty();
+    const bool ownPlayer = full && (!byUniq || n.bus == BUS_USB);
+    const ps::NodePlace place = ps::placeNode(sameKey, base, n.usbInterface, ownPlayer, byUniq);
+    int handle = place.id;
+    if (handle == 0) {
+        // After a restart of padd the controller keeps the id the slots file had for it.
+        if (restoredValid_) {
+            handle = ps::restoredMemberId(restored_.pads, place.key, n.uniq, vid, pid, n.name,
+                                          [this](int h) { return h <= kBuiltInMember || members_.count(h) > 0; });
+        }
+        if (handle == 0) handle = newHandle();
+        members_[handle].baseKey = base;
+    }
+    MemberRec& m = members_.at(handle);
+    if (!m.planned) m.key = place.key;  // the planner takes the key when it numbers the controller
+    return handle;
+}
+
 void Router::padArrived(int id, const NodeInfo& info, const SourceCaps& caps, int64_t nowNs) {
     if (id < 0 || pads_.count(id)) return;
     now_ = nowNs;
-    PadRec& p = pads_[id];
-    p.info = info;
-    p.caps = caps;
-    // Its handle: the next one no connected pad holds (a wrap passes over those still held).
-    int h = nextHandle_;
-    while (handleIds_.count(h)) h = (h + 1) % kHandleSpan;
-    nextHandle_ = (h + 1) % kHandleSpan;
-    handles_[id] = h;
-    handleIds_[h] = id;
-    applyChanges(plan_.arrive(id));
+    PadRec rec;
+    rec.info = info;
+    rec.caps = caps;
+    rec.press = PressWatch::external(caps, padCodesOf(info));
+    rec.member = placeMember(rec);
+    members_.at(rec.member).nodes.insert(id);
+    const bool planned = members_.at(rec.member).planned;
+    pads_.emplace(id, std::move(rec));
+    if (settling_) return;
+    if (planned) {
+        reconcile();  // another node of a controller that has its player
+    } else {
+        planPending();
+    }
     runActions();
+}
+
+void Router::settled(int64_t nowNs) {
+    now_ = nowNs;
+    if (!settling_) return;
+    settling_ = false;
+    planPending();
+    runActions();
+}
+
+void Router::planPending() {
+    if (settling_) return;
+    std::vector<pm::Member> arrivals;
+    std::set<int> back;
+    for (auto& [handle, m] : members_) {
+        if (m.planned || m.nodes.empty()) continue;
+        m.planned = true;
+        const NodeInfo& n = pads_.at(*m.nodes.begin()).info;
+        pm::Member a;
+        a.id = handle;
+        a.key = m.key;
+        a.arrivedMs = nowMs();
+        a.bus = n.bus == BUS_USB ? pm::kBusUsb : n.bus == BUS_BLUETOOTH ? pm::kBusBluetooth : pm::kBusOther;
+        a.phys = n.phys;
+        a.uniq = n.uniq;
+        const ps::SlotPadLine* line = nullptr;
+        for (const ps::SlotPadLine& l : restored_.pads) {
+            if (restoredValid_ && !l.builtIn && l.memberId == handle) line = &l;
+        }
+        if (!line) {
+            arrivals.push_back(std::move(a));
+            continue;
+        }
+        a.player = line->player;
+        a.manual = line->manual;
+        plan_.restore(std::move(a));
+        back.insert(handle);
+    }
+    if (restoredValid_) {
+        // One that was there and is not now left while no padd ran: its number is remembered, as leave() does.
+        for (const ps::SlotPadLine& l : restored_.pads) {
+            if (!l.builtIn && l.player > 0 && !back.count(l.memberId)) plan_.remember(l.key, l.player, l.manual);
+        }
+    }
+    plan_.arriveBoot(std::move(arrivals));
+    plan_.promoteWaiting();
+    restoredValid_ = false;
+    restored_ = ps::SlotsFile{};
+    reconcile();
 }
 
 void Router::externalEvent(int id, const SourceEvent& e, int64_t nowNs) {
     auto it = pads_.find(id);
     if (it == pads_.end()) return;
     PadRec& p = it->second;
+    p.heard = true;
     now_ = nowNs;
     if (dockWakeTakes(id, e)) return;
+    if (identifyActive_) reportPress(p.member, &p.press, e);
+    if (p.source < 0) return;  // it waits for a number, or its device could not be made
     std::vector<OutEvent> out;
-    if (p.merged) {
-        if (android::rumbleroute::isPadPress(e.type, e.code, e.value)) lastPressed_ = id;
-        if (merger_ && merger_->hasMerged()) {
-            SourceEvent m = e;
-            m.source = merger_->mergedSource();
-            merger_->process(m, &out);
-            if (!out.empty()) emitPad(out);
-        }
-    } else if (p.core) {
-        p.core->process(e, &out);
-        if (!out.empty()) host_->mirrorEvents(p.player, out);
+    SourceEvent m = e;
+    m.source = p.source;
+    if (p.player != Players::kBuiltIn) {
+        // Another player's: its device only. Nothing else of padd's hears it, so nothing else runs.
+        players_[p.player].core->process(m, &out);
+        if (!out.empty()) host_->playerEvents(p.player, out);
+        return;
     }
+    if (android::rumbleroute::isPadPress(e.type, e.code, e.value)) lastPressed_ = id;
+    merger_->process(m, &out);
+    if (!out.empty()) emitPad(out);
     runActions();
 }
 
 bool Router::externalNeedsSync(int id) const {
     auto it = pads_.find(id);
-    if (it == pads_.end()) return false;
-    if (it->second.merged) return merger_ && merger_->hasMerged() && merger_->needsSync(merger_->mergedSource());
-    return it->second.core && it->second.core->needsSync();
+    if (it == pads_.end() || it->second.source < 0) return false;
+    const PadRec& p = it->second;
+    const Merger* core = p.player == Players::kBuiltIn ? merger_.get() : players_[p.player].core.get();
+    return core->needsSync(p.source);
 }
 
 void Router::syncExternal(int id, const std::set<uint16_t>& keys, const std::map<uint16_t, int32_t>& abs,
                           int64_t nowNs) {
     auto it = pads_.find(id);
-    if (it == pads_.end()) return;
-    PadRec& p = it->second;
+    if (it == pads_.end() || it->second.source < 0) return;
+    const PadRec& p = it->second;
     now_ = nowNs;
     dockWake_.padGone(id);  // as syncSource
     std::vector<OutEvent> out;
-    if (p.merged) {
-        if (merger_ && merger_->hasMerged()) {
-            merger_->syncSource(merger_->mergedSource(), keys, abs, &out);
-            if (!out.empty()) emitPad(out);
-        }
-    } else if (p.core) {
-        p.core->sync(keys, abs, &out);
-        if (!out.empty()) host_->mirrorEvents(p.player, out);
+    if (p.player != Players::kBuiltIn) {
+        players_[p.player].core->syncSource(p.source, keys, abs, &out);
+        if (!out.empty()) host_->playerEvents(p.player, out);
+        return;
     }
+    merger_->syncSource(p.source, keys, abs, &out);
+    if (!out.empty()) emitPad(out);
     runActions();
 }
 
 void Router::padLeft(int id, int64_t nowNs) {
-    if (!pads_.count(id)) return;
+    auto it = pads_.find(id);
+    if (it == pads_.end()) return;
     now_ = nowNs;
-    // Its mirror or its merge ends (what it held let go first); nobody else moves.
-    applyChanges(plan_.leave(id));
-    forget(id);
+    // What it held is let go first; nobody else moves, unless a controller waits for the number.
+    detachPad(id, it->second);
+    const int handle = it->second.member;
+    pads_.erase(it);
     dockWake_.padGone(id);
-    if (lastPressed_ == id) lastPressed_ = -1;
-    publishPlayers();
+    MemberRec& m = members_.at(handle);
+    m.nodes.erase(id);
+    if (m.nodes.empty() && handle != kBuiltInMember) {
+        const bool planned = m.planned;
+        members_.erase(handle);
+        if (planned) plan_.leave(handle);
+    }
+    if (!settling_) reconcile();
     runActions();
 }
 
-void Router::forget(int id) {
-    pads_.erase(id);
-    auto h = handles_.find(id);
-    if (h == handles_.end()) return;
-    handleIds_.erase(h->second);
-    handles_.erase(h);
+int Router::playerOf(int id) const {
+    auto it = pads_.find(id);
+    return it == pads_.end() ? 0 : plan_.playerOf(it->second.member);
 }
 
 int Router::handleOf(int id) const {
-    auto h = handles_.find(id);
-    return h == handles_.end() ? -1 : h->second;
-}
-
-bool Router::isMerged(int id) const {
     auto it = pads_.find(id);
-    return it != pads_.end() && it->second.merged;
+    return it == pads_.end() ? -1 : it->second.member;
 }
 
-const Router::PadRec* Router::mirrorRec(int player) const {
-    for (const auto& p : pads_) {
-        if (p.second.core && p.second.player == player) return &p.second;
-    }
-    return nullptr;
+std::optional<int> Router::mergedPad() const {
+    const std::optional<int> m = plan_.merged();
+    if (!m) return std::nullopt;
+    auto it = members_.find(*m);
+    if (it == members_.end() || it->second.nodes.empty()) return std::nullopt;
+    return *it->second.nodes.begin();
 }
 
-const Mirror* Router::mirror(int player) const {
-    const PadRec* p = mirrorRec(player);
-    return p ? p->core.get() : nullptr;
-}
+// ---- the players' devices ----
 
-void Router::applyChanges(const std::vector<Change>& changes) {
-    for (const Change& c : changes) {
-        if (!pads_.count(c.id)) continue;  // forgotten (its mirror failed) earlier in this list
-        switch (c.kind) {
-            case Change::Kind::Mirror: startMirror(c.id, c.player); break;
-            case Change::Kind::Unmirror: stopMirror(c.id); break;
-            case Change::Kind::Merge: startMerge(c.id); break;
-            case Change::Kind::Unmerge: stopMerge(c.id); break;
+void Router::detachPad(int id, PadRec& p) {
+    if (p.source >= 0) {
+        std::vector<OutEvent> out;
+        if (p.player == Players::kBuiltIn) {
+            // What only it held let go on Thimsy Gamepad, its axes at rest. The hotkey layer forgets those
+            // keys rather than hearing them let go: the pad went (or moves to another player), the player did
+            // not let go (a function button held as it went is no tap).
+            std::set<uint16_t> gone;
+            merger_->detachMember(p.source, &out, &gone);
+            builtInKeysGone(gone);
+            if (!out.empty()) emitPad(out);
+        } else {
+            Merger& core = *players_[p.player].core;
+            core.detachMember(p.source, &out);
+            if (!out.empty()) host_->playerEvents(p.player, out);
         }
+        p.source = -1;
+    }
+    if (lastPressed_ == id) lastPressed_ = -1;
+}
+
+void Router::attachPadTo(int id, PadRec& p, int player) {
+    Merger* core = player == Players::kBuiltIn ? (padReady_ ? merger_.get() : nullptr) : players_[player].core.get();
+    if (!core) return;  // the device is not there yet, or could not be made
+    p.source = core->attachMember(p.caps, faceTagForExternal(p.info), padCodesOf(p.info));
+    if (p.source < 0) return;
+    // A button held as it came here (from another player, or the row pressed on this pad) is no press on this
+    // device, nor to the hotkey layer (adopt).
+    std::set<uint16_t> keys;
+    std::map<uint16_t, int32_t> abs;
+    if (!host_->padState(id, &keys, &abs)) return;
+    if (!p.heard) {
+        // The kernel's value of an axis nothing was reported on yet is 0: the middle of a signed one, but the
+        // far end of a HID pad's stick, 0 to 255. Such a pad may first report when it is touched, and a game
+        // would read a stick pushed up and left until then. It rests instead.
+        for (auto a = abs.begin(); a != abs.end();) {
+            auto range = p.caps.abs.find(a->first);
+            const bool unread = a->second == 0 && range != p.caps.abs.end() && range->second.min >= 0;
+            a = unread ? abs.erase(a) : std::next(a);
+        }
+    }
+    std::vector<OutEvent> out;
+    core->syncSource(p.source, keys, abs, &out, /*adopt=*/true);
+    if (out.empty()) return;
+    if (player == Players::kBuiltIn) emitPad(out);
+    else host_->playerEvents(player, out);
+}
+
+void Router::applyTo(int player, Merger* core, std::vector<OutEvent>* out) {
+    core->setXform(xform_, out);
+    core->setGated(gate_.menuContext || player > gate_.appLimit, out);
+}
+
+bool Router::makePlayer(int player) {
+    PlayerRec& r = players_[player];
+    std::unique_ptr<Merger> core(new Merger(merger_->layout()));
+    core->setFaceTag(faceTagForExternal(NodeInfo{}));
+    std::set<uint16_t> blocked;
+    for (uint16_t k : core->layout().padKeys) {
+        if (ps::playerOneOnlyKey(k)) blocked.insert(k);
+    }
+    core->setBlockedKeys(blocked);
+    std::vector<OutEvent> none;  // nothing is held yet: no output
+    applyTo(player, core.get(), &none);
+    std::string node;
+    if (!host_->createPlayer(player, core->layout(), &node)) {
+        if (!r.failed) host_->route("player " + std::to_string(player) + "'s device could not be made: its pads are silent");
+        r.failed = true;
+        return false;
+    }
+    r.core = std::move(core);
+    r.eventNode = node;
+    r.failed = false;
+    return true;
+}
+
+void Router::reconcile() {
+    // What moves lets go first, on the device it leaves.
+    std::vector<int> moved;
+    for (auto& [id, p] : pads_) {
+        if (!members_.at(p.member).planned) continue;
+        const int want = plan_.playerOf(p.member);
+        if (want == p.player) continue;
+        detachPad(id, p);
+        p.player = want;
+        moved.push_back(id);
+    }
+    for (int n = 2; n <= kMaxPlayers; ++n) {
+        if (!plan_.membersOf(n).empty()) lifecycle_.join(n);
+        else if (lifecycle_.life(n) == ps::SlotLife::Live) lifecycle_.part(n, 0);
+    }
+    std::set<int> stand;  // the players whose device is there
+    for (int n = 2; n <= kMaxPlayers; ++n) {
+        if (life(n) != ps::SlotLife::Gone) stand.insert(n);
+    }
+    // Then the devices that are missing, in player order after Thimsy Gamepad, and the pads join.
+    if (padReady_) {
+        for (int n = 2; n <= kMaxPlayers; ++n) {
+            if (stand.count(n) && !players_[n].core) makePlayer(n);
+        }
+    }
+    updateGate();
+    for (int id : moved) host_->padMoved(id, pads_.at(id).player);
+    for (auto& [id, p] : pads_) {
+        if (p.player > 0 && p.source < 0) attachPadTo(id, p, p.player);
+    }
+    // And last the devices nobody needs any more.
+    for (int n = 2; n <= kMaxPlayers; ++n) {
+        if (stand.count(n)) continue;
+        PlayerRec& r = players_[n];
+        r.failed = false;
+        if (!r.core) continue;
+        host_->destroyPlayer(n);
+        r.core.reset();
+        r.eventNode.clear();
     }
     showPlayers();
     publishPlayers();
+    publishSlots();
 }
 
 void Router::showPlayers() {
-    // In id order, so a replay prints the same lines every run. A pad that is leaving is still in
-    // pads_ here, but no longer in the plan (player 0): nothing is shown for it.
-    for (auto& p : pads_) {
-        const int player = plan_.playerOf(p.first);
-        if (player <= 0 || player == p.second.lit) continue;
-        p.second.lit = player;
-        host_->lights(p.first, player);
+    for (const auto& [handle, m] : members_) {
+        const int player = plan_.playerOf(handle);
+        if (handle == kBuiltInMember || player <= 0) continue;
+        // Node by node: one that joins a controller with its number (its cable, or its new node as it
+        // re-enumerates) shows whatever the kernel's driver lit it with.
+        for (int id : m.nodes) {
+            int& lit = pads_.at(id).lit;
+            if (lit == player) continue;
+            lit = player;
+            host_->lights(id, player);
+        }
     }
 }
 
-void Router::startMirror(int id, int player) {
-    PadRec& p = pads_.at(id);
-    std::string eventNode;
-    if (!host_->createMirror(id, player, &eventNode)) {
-        // Left to games unmirrored by the host; its number goes back (no mirror to take away).
-        plan_.leave(id);
-        forget(id);
-        host_->abandonPad(id);
+void Router::updateGate() {
+    const bool launch = !hot_.launch().empty();
+    ps::GateInputs in;
+    if (launch) in.fgPkg = frontPackage();
+    in.session = lifecycle_.session();
+    in.appFocus = launch;
+    // The browser is an app only player 1 navigates, as Android's is in players.txt.
+    in.overlayTakesPad = intercept_ || browserInFront_;
+    gate_ = ps::decideGate(table_, in);
+    identifyActive_ = identifyOn_ && (intercept_ || !launch);
+    for (int n = 2; n <= kMaxPlayers; ++n) {
+        if (!players_[n].core) continue;
+        std::vector<OutEvent> out;
+        applyTo(n, players_[n].core.get(), &out);
+        if (!out.empty()) host_->playerEvents(n, out);
+    }
+}
+
+// ---- the session ----
+
+std::string Router::frontPackage() {
+    // The session writes the package before the stage starts, so an app's standby devices are there before
+    // it looks.
+    std::string pkg = host_->get(pp::kGamePackageKey);
+    if (!pkg.empty()) return pkg;
+    // A launch with no package goes by its definition's id, but only once a pid says it runs. The session
+    // writes one key at a time (the definition, then the package, then the pids) and clears the pids first
+    // (Launch.cpp's setGameKeys and clearKeys): before the pid the package may still come, and with the pids
+    // gone since followGame read them the package has just been taken away. Neither is another app.
+    if (hot_.launch().empty()) return "";
+    if (host_->get(pp::kStagePidKey).empty() && host_->get(pp::kGamePidKey).empty()) return "";
+    pkg = host_->get(pp::kGameDefinitionKey);
+    return pkg.empty() ? "launch" : pkg;  // one neither key names (a game with no definition)
+}
+
+ps::SlotLife Router::life(int player) const {
+    const ps::SlotLife own = lifecycle_.life(player);
+    if (own != ps::SlotLife::Gone) return own;
+    for (const auto& k : kept_) {
+        if (k.second.life.exists(player)) return ps::SlotLife::Idle;
+    }
+    return ps::SlotLife::Gone;
+}
+
+bool Router::parked(const std::string& pkg) {
+    // "<n>:<package>,...": the launches the session keeps behind the home.
+    const std::string v = host_->get(pp::kLaunchParkedKey);
+    for (size_t at = 0; at < v.size();) {
+        size_t end = v.find(',', at);
+        if (end == std::string::npos) end = v.size();
+        const size_t colon = v.find(':', at);
+        if (colon != std::string::npos && colon < end && v.compare(colon + 1, end - colon - 1, pkg) == 0) return true;
+        at = end + 1;
+    }
+    return false;
+}
+
+void Router::followSession() {
+    const std::string pkg = frontPackage();
+    const std::string& session = lifecycle_.session();
+    const bool app = !pkg.empty() && !browserInFront_ && !ps::limitFor(table_, pkg).menu;
+    // Only an app that comes to the front starts its session (gammapad's slotTick): one still there when Nano
+    // announces the next does not take it back.
+    const bool came = app && pkg != frontApp_;
+    frontApp_ = app ? pkg : "";
+    followKept(pkg);
+    if (app) {
+        sessionEndAt_ = -1;
+        // A runner of Nano's own is never replaced here.
+        if (pkg != session && session.compare(0, 7, "runner:") != 0 && (came || session.empty())) {
+            startSession(pkg, /*fromLaunch=*/true);
+        }
         return;
     }
-    p.player = player;
-    p.eventNode = eventNode;
-    // Its code family (OA-76 Q10): its swap and tag by position, and the hotkey layer's positions.
-    const PadCodes codes = padCodesOf(p.info);
-    chords_.setControllerCodes(player, codes);
-    buttons_.setControllerCodes(player, codes);
-    p.core.reset(new Mirror(p.caps, faceTagForExternal(p.info), codes));
-    p.core->setKeyHook(hookFor(player));
-    std::vector<OutEvent> none;  // nothing is held yet: no output
-    p.core->setSwap(storeSwap(), &none);
-    p.core->setIntercept(intercept_, &none);
-    p.core->setXform(xformConfigFrom([this](const std::string& k) { return host_->get(k); }), &none);
-    p.core->setTriggerChord(triggerChord_, &none);  // before the adopting sync below
-    // What the pad holds now: a button held as it came here (from Thimsy Gamepad, an old number, or
-    // the row pressed on this pad) is no press on its new mirror (adopt).
-    std::set<uint16_t> keys;
-    std::map<uint16_t, int32_t> abs;
-    if (host_->padState(id, &keys, &abs)) {
-        std::vector<OutEvent> out;
-        p.core->sync(keys, abs, &out, /*adopt=*/true);
-        if (!out.empty()) host_->mirrorEvents(player, out);
+    if (session.empty() || !sessionFromLaunch_ || parked(session)) sessionEndAt_ = -1;
+    else if (sessionEndAt_ < 0) sessionEndAt_ = now_ + kSessionEndNs;
+}
+
+void Router::startSession(const std::string& pkg, bool fromLaunch) {
+    if (pkg == lifecycle_.session()) return;
+    // An app that is parked, or still in front while Nano announces the next, has its players' devices open:
+    // they stay for it, whatever is played meanwhile.
+    const std::string was = lifecycle_.session();
+    if (!was.empty() && (was == frontPackage() || parked(was))) kept_[was].life = lifecycle_;
+    const auto back = kept_.find(pkg);
+    if (back != kept_.end()) {
+        lifecycle_ = back->second.life;
+        kept_.erase(back);
     }
+    sessionFromLaunch_ = fromLaunch;
+    sessionEndAt_ = -1;
+    lifecycle_.startSession(pkg, ps::limitFor(table_, pkg).standby);
+    reconcile();
 }
 
-void Router::stopMirror(int id) {
-    PadRec& p = pads_.at(id);
-    if (!p.core) return;
-    const int player = p.player;
-    // The hotkey layer forgets the pad first: the releases drop() reports through the key hook are
-    // a removal, not the player letting go (a function button held when the pad went is no tap).
-    chords_.controllerGone(player);
-    buttons_.controllerGone(player);
-    releasePadTaps(/*all=*/true, player);  // a button an action tapped on it, still down
-    std::vector<OutEvent> out;
-    p.core->drop(&out);  // the game sees every held button let go before the mirror goes
-    if (!out.empty()) host_->mirrorEvents(player, out);
-    p.core.reset();
-    host_->destroyMirror(id, player);
-    p.player = 0;
-    p.eventNode.clear();
-}
-
-void Router::startMerge(int id) {
-    PadRec& p = pads_.at(id);
-    p.merged = true;
-    host_->mergedChanged(id, true);
-    // Before Thimsy Gamepad stands, padReady attaches it.
-    if (merger_ && padReady_) attachMergedNow(id);
-}
-
-void Router::attachMergedNow(int id) {
-    PadRec& p = pads_.at(id);
-    std::vector<OutEvent> out;
-    if (!merger_->attachMerged(p.caps, faceTagForExternal(p.info), padCodesOf(p.info), &out)) return;
-    // A button held as it came here (from its mirror: merge turned on, a reassignment, the row
-    // pressed on this pad) is no press on Thimsy Gamepad, nor to the hotkey layer (adopt).
-    std::set<uint16_t> keys;
-    std::map<uint16_t, int32_t> abs;
-    if (host_->padState(id, &keys, &abs)) {
-        merger_->syncSource(merger_->mergedSource(), keys, abs, &out, /*adopt=*/true);
+void Router::followKept(const std::string& front) {
+    bool gone = false;
+    for (auto k = kept_.begin(); k != kept_.end();) {
+        Kept& s = k->second;
+        const bool stays = k->first == front || parked(k->first);
+        if (stays) s.endAt = -1;
+        else if (s.endAt < 0) s.endAt = now_ + kSessionEndNs;
+        // With another app in front it was closed. With none it may be on its way back: the session takes it
+        // off the parked list before it writes its keys.
+        if (stays || (front.empty() && now_ < s.endAt)) {
+            ++k;
+            continue;
+        }
+        k = kept_.erase(k);
+        gone = true;
     }
-    if (!out.empty()) emitPad(out);
+    if (gone) reconcile();
 }
 
-void Router::stopMerge(int id) {
-    PadRec& p = pads_.at(id);
-    p.merged = false;
-    if (merger_ && merger_->hasMerged()) {
-        // What it held let go on Thimsy Gamepad, its axes at rest. The hotkey layer forgets the keys
-        // only it held rather than hearing them let go: the pad went (or moves to its mirror), the
-        // player did not let go (a function button held as it went is no tap), as stopMirror's
-        // controllerGone does for a mirror.
-        std::vector<OutEvent> out;
-        std::set<uint16_t> gone;
-        merger_->detachMerged(&out, &gone);
-        builtInKeysGone(gone);
-        if (!out.empty()) emitPad(out);
-    }
-    if (lastPressed_ == id) lastPressed_ = -1;
-    host_->mergedChanged(id, false);
+void Router::endSession() {
+    sessionEndAt_ = -1;
+    sessionFromLaunch_ = false;
+    lifecycle_.endSession();
+    reconcile();
 }
 
 // ---- Merge Controllers and the External Controllers sub-section ----
 
-void Router::begin(int64_t nowNs) {
+void Router::begin(int64_t nowNs, bool scanning) {
     now_ = nowNs;
-    lastAssign_ = host_->get(pp::kAssignKey);  // an earlier padd's request: never acted on
+    settling_ = scanning;
     // Mouse mode is off when padd starts (gammapad's main): a switch left on by an earlier padd goes.
     if (mouseWanted(host_->get(pp::kMouseActiveKey))) host_->set(pp::kMouseActiveKey, "0");
-    // The handles start at the seconds since boot (mod 1000) times 1000: a padd started again later
-    // gives other handles than the one before, so an id Nano still holds from it names no pad.
-    nextHandle_ = static_cast<int>((nowNs / 1000000000) % 1000) * 1000;
-    applyMerge();
+    const std::string players = host_->playersTable();
+    for (size_t at = 0; at < players.size();) {
+        size_t end = players.find('\n', at);
+        if (end == std::string::npos) end = players.size();
+        const std::string line = players.substr(at, end - at);
+        at = end + 1;
+        std::string pkg;
+        ps::PlayerLimit row;
+        const size_t first = line.find_first_not_of(" \t\r");
+        if (first == std::string::npos || line[first] == '#') continue;
+        if (ps::parsePlayersLine(line, pkg, row)) table_[pkg] = row;
+        else host_->route("players.txt: not a row: \"" + line + "\"");
+    }
+    // The ids start at the seconds since boot (mod 1000) times 1000, and above the slots file's, so an id Nano
+    // still holds from an earlier padd names no other controller.
+    nextHandle_ = std::max(kBuiltInMember + 1, static_cast<int>((nowNs / 1000000000) % 1000) * 1000);
+    const bool merge = pm::mergeOn([this](const std::string& k) { return host_->get(k); });
+    bootId_ = host_->bootId();
+    slotsGen_ = std::strtoll(host_->get(pp::kSlotsGenKey).c_str(), nullptr, 10);
+    ps::SlotsFile saved;
+    if (!bootId_.empty() && ps::parseSlotsFile(host_->savedSlots(), saved) && saved.bootId == bootId_) {
+        restoredBoot_ = true;
+        sessionSeq_ = saved.sessionSeq;
+        for (const ps::SlotSeenLine& l : saved.seen) plan_.remember(l.key, l.player, l.manual);
+        for (const ps::SlotPadLine& l : saved.pads) {
+            if (l.memberId >= nextHandle_ && l.memberId + 1 < kHandleSpan) nextHandle_ = l.memberId + 1;
+        }
+        // The numbers are the file's only for the Merge setting they were made with.
+        restoredValid_ = saved.merge == merge;
+        if (restoredValid_) restored_ = std::move(saved);
+    }
+    // A command already in the store was an earlier padd's to answer; identify is a state.
+    assignSeq_.initFrom(host_->get(pp::kAssignKey));
+    vibrateSeq_.initFrom(host_->get(pp::kVibrateKey));
+    const std::string identify = host_->get(pp::kIdentifyKey);
+    identifySeq_.initFrom(identify);
+    if (!ps::parseIdentify(identify, &identifyOn_)) identifyOn_ = false;
+    plan_.setMerge(merge);  // no external pad is in the plan yet: it moves nobody
+    // Nano writes its runner's session once, at the runner's start: one that runs now goes on, or its players
+    // past the first would be silent to its end.
+    const std::string session = host_->get(pp::kSessionKey);
+    sessionSeqs_.initFrom(session);
+    int64_t seq = 0;
+    std::string pkg;
+    if (ps::parseSession(session, &seq, &pkg) && pkg.compare(0, 7, "runner:") == 0) {
+        sessionSeq_ = std::max(sessionSeq_, seq);
+        startSession(pkg, /*fromLaunch=*/false);
+    }
     runActions();
 }
 
@@ -444,33 +764,132 @@ void Router::applyMerge() {
     // The one key and its default, in every display mode (nano/NanoPadMerge.h's mergeOn, as Nano's
     // row and gammapad read it; the static_asserts above hold the key to the protocol's).
     const bool on = pm::mergeOn([this](const std::string& k) { return host_->get(k); });
-    if (on != plan_.merge()) applyChanges(plan_.setMerge(on));
+    if (on == plan_.merge()) return;
+    plan_.setMerge(on);
+    reconcile();
 }
 
 bool Router::assign(int id, int player, int64_t nowNs) {
     now_ = nowNs;
-    const bool done = reassign(id, player);
+    const int handle = handleOf(id);
+    const bool done = !plan_.assign(handle, player).empty();
+    reconcile();  // the number may only have become one set by hand: the slots file says so
     runActions();
     return done;
 }
 
-bool Router::reassign(int id, int player) {
-    const std::vector<Change> changes = plan_.assign(id, player);
-    if (changes.empty()) return false;
-    applyChanges(changes);
-    return true;
+void Router::applyCommands() {
+    int64_t seq = 0;
+    int member = 0, player = 0;
+    const std::string assign = host_->get(pp::kAssignKey);
+    if (ps::parseAssign(assign, &member, &player) && assignSeq_.accept(assign, &seq)) {
+        // The built-in controls and an id no connected controller has: the plan changes nothing.
+        plan_.assign(member, player);
+        reconcile();
+    }
+    bool on = false;
+    const std::string identify = host_->get(pp::kIdentifyKey);
+    if (ps::parseIdentify(identify, &on) && identifySeq_.accept(identify, &seq)) {
+        identifyOn_ = on;
+        for (PressWatch& w : builtInPress_) w.reset();
+        for (auto& p : pads_) p.second.press.reset();
+        updateGate();
+    }
+    const std::string vibrate = host_->get(pp::kVibrateKey);
+    if (ps::parseVibrate(vibrate, &member) && vibrateSeq_.accept(vibrate, &seq)) applyVibrate(member, seq);
+    std::string pkg;
+    const std::string session = host_->get(pp::kSessionKey);
+    if (ps::parseSession(session, &sessionSeq_, &pkg) && sessionSeqs_.accept(session, &seq)) {
+        if (!pkg.empty()) {
+            startSession(pkg, /*fromLaunch=*/false);
+        } else if (!lifecycle_.session().empty()) {
+            // Nano's end of it. An app that is still in front, or parked behind the home, keeps its players'
+            // devices: the launch ends that session (followSession).
+            if (lifecycle_.session() == frontPackage() || parked(lifecycle_.session())) sessionFromLaunch_ = true;
+            else endSession();
+        }
+        publishSlots();  // the answer: the file with this seq, even when no player changed
+    }
 }
 
-void Router::applyAssign() {
-    const std::string v = host_->get(pp::kAssignKey);
-    if (v == lastAssign_) return;
-    lastAssign_ = v;
-    long seq = 0;
-    int handle = -1, player = 0;
-    if (!pp::parseAssign(v, &seq, &handle, &player)) return;
-    // A handle no connected pad holds (its pad went, or an earlier padd listed it): nothing.
-    auto it = handleIds_.find(handle);
-    if (it != handleIds_.end()) reassign(it->second, player);
+void Router::applyVibrate(int member, int64_t seq) {
+    // Only while the sub-section is open and Nano has the pad: a stray request buzzes nothing.
+    if (!identifyActive_) return;
+    auto it = members_.find(member);
+    const bool known = it != members_.end();
+    std::vector<int> motors;
+    if (known) {
+        for (int id : it->second.nodes) {
+            if (pads_.at(id).caps.ff.count(FF_RUMBLE)) motors.push_back(id);
+        }
+    }
+    std::string answer = ps::vibrateDecision(known, !motors.empty(), known ? it->second.vibratedMs : 0, nowMs());
+    if (answer == "ok") {
+        it->second.vibratedMs = nowMs();
+        bool played = false;
+        for (int id : motors) played = host_->buzz(id) || played;
+        if (!played) answer = "fail";
+    }
+    host_->set(pp::kVibratedKey, std::to_string(seq) + " " + answer);
+}
+
+void Router::reportPress(int member, PressWatch* watch, const SourceEvent& e) {
+    if (!watch->event(e.type, e.code, e.value)) return;
+    const std::string report = pressReports_.report(member, nowMs());
+    if (!report.empty()) host_->set(pp::kPressedKey, report);
+}
+
+void Router::publishSlots() {
+    if (!padReady_ || settling_) return;
+    ps::SlotsFile f;
+    f.bootId = bootId_;
+    f.sessionSeq = sessionSeq_;
+    f.merge = plan_.merge();
+    for (int n = 1; n <= kMaxPlayers; ++n) {
+        if (life(n) != ps::SlotLife::Gone) f.slots[n] = life(n);
+    }
+    for (const auto& [handle, m] : members_) {
+        ps::SlotPadLine line;
+        line.memberId = handle;
+        line.player = plan_.playerOf(handle);
+        if (handle == kBuiltInMember) {
+            line.builtIn = true;
+            line.vid = kVendor;
+            line.pid = kPadProduct;
+            line.version = kVersion;
+            line.name = kPadName;
+            f.pads.push_back(std::move(line));
+            continue;
+        }
+        if (!m.planned || m.nodes.empty()) continue;
+        // Its name and ids are the pad node's, not a key-only node's that came first.
+        const PadRec* pad = &pads_.at(*m.nodes.begin());
+        for (int id : m.nodes) {
+            const PadRec& p = pads_.at(id);
+            if (!fullPad(pad->caps) && fullPad(p.caps)) pad = &p;
+            if (p.caps.ff.count(FF_RUMBLE)) line.rumble = true;
+        }
+        line.manual = plan_.manualOf(handle);
+        line.waiting = line.player == 0;
+        line.vid = static_cast<uint16_t>(pad->info.vendor);
+        line.pid = static_cast<uint16_t>(pad->info.product);
+        line.version = static_cast<uint16_t>(pad->info.version);
+        line.uniq = pad->info.uniq;
+        line.name = pad->info.name;
+        line.key = m.key;
+        f.pads.push_back(std::move(line));
+    }
+    for (const auto& [key, r] : plan_.remembered()) {
+        ps::SlotSeenLine line;
+        line.player = r.player;
+        line.manual = r.manual;
+        line.key = key;
+        f.seen.push_back(std::move(line));
+    }
+    std::string text = ps::formatSlotsFile(f);
+    if (text == slotsText_ || !host_->saveSlots(text)) return;  // not written: tried again at the next change
+    slotsText_ = std::move(text);
+    host_->set(pp::kSlotsGenKey, std::to_string(++slotsGen_));
 }
 
 // ---- rumble ----
@@ -484,16 +903,13 @@ Router::RumbleTarget Router::rumbleTarget(const std::function<bool(const std::st
     builtIn.builtIn = true;
     builtIn.hasFF = true;
     pads.push_back(builtIn);
-    const std::optional<int> m = plan_.merged();
-    if (m) {
-        auto it = pads_.find(*m);
-        if (it != pads_.end() && it->second.merged) {
-            rr::Pad p;
-            p.id = *m;
-            p.name = it->second.info.name;
-            p.hasFF = it->second.caps.ff.count(FF_RUMBLE) > 0;
-            pads.push_back(p);
-        }
+    for (const auto& [id, rec] : pads_) {
+        if (rec.player != Players::kBuiltIn) continue;
+        rr::Pad p;
+        p.id = id;
+        p.name = rec.info.name;
+        p.hasFF = rec.caps.ff.count(FF_RUMBLE) > 0;
+        pads.push_back(p);
     }
     const std::string device = host_->get(pp::kVibrationDeviceKey);
     const bool direct = !device.empty() && found && found(device);
@@ -501,7 +917,7 @@ Router::RumbleTarget Router::rumbleTarget(const std::function<bool(const std::st
     RumbleTarget t;
     switch (r.kind) {
         case rr::Route::kPad:
-            t.kind = RumbleTarget::Kind::Merged;
+            t.kind = RumbleTarget::Kind::Pad;
             t.id = r.id;
             break;
         case rr::Route::kDirect:
@@ -514,6 +930,14 @@ Router::RumbleTarget Router::rumbleTarget(const std::function<bool(const std::st
     return t;
 }
 
+std::vector<int> Router::rumblePads(int player) const {
+    std::vector<int> out;
+    for (const auto& [id, p] : pads_) {
+        if (p.player == player && p.source >= 0 && p.caps.ff.count(FF_RUMBLE)) out.push_back(id);
+    }
+    return out;
+}
+
 // ---- settings and time ----
 
 void Router::applySettings(int64_t nowNs) {
@@ -523,6 +947,10 @@ void Router::applySettings(int64_t nowNs) {
     const bool swap = storeSwap();
     const StoreGet get = [this](const std::string& k) { return host_->get(k); };
     const android::padxform::Config xform = xformConfigFrom(get);
+    // The other players': no combos, whose buttons are player 1's, and no calibration of the handheld's sticks.
+    xform_ = xform;
+    xform_.combos.clear();
+    xform_.userCal.clear();
     const bool calibrating = calibratingFrom(get);
     motor_ = motorLevelFrom(get);
     chords_.setConfig(chordConfigFrom([this](const std::string& k) { return host_->get(k); }, spec_.hotkey,
@@ -561,18 +989,17 @@ void Router::applySettings(int64_t nowNs) {
         merger_->setXform(xform, &out);
         if (!out.empty()) emitPad(out);
     }
-    for (auto& p : pads_) {
-        if (!p.second.core) continue;
-        std::vector<OutEvent> out;
-        p.second.core->setIntercept(on, &out);
-        p.second.core->setSwap(swap, &out);
-        p.second.core->setXform(xform, &out);
-        if (!out.empty()) host_->mirrorEvents(p.second.player, out);
-    }
-    // Merge Controllers (its key may have changed), then a reassignment Nano asked for: a new mirror
-    // or merge takes the intercept and swap just applied.
+    // Merge Controllers (its key may have changed), then what Nano asked for, then the session of the launch in
+    // front; and every other player's device follows the settings and the launch.
     applyMerge();
-    applyAssign();
+    applyCommands();
+    followSession();
+    updateGate();
+    for (int n = 2; n <= kMaxPlayers; ++n) {
+        if (!players_[n].failed) continue;
+        reconcile();  // a device that could not be made is asked for again
+        break;
+    }
     runActions();
 }
 
@@ -585,6 +1012,12 @@ void Router::tick(int64_t nowNs) {
         if (!out.empty()) host_->padEvents(out);
     }
     checkGoHome();
+    if (sessionEndAt_ >= 0 && now_ >= sessionEndAt_) endSession();
+    for (const auto& k : kept_) {
+        if (k.second.endAt < 0 || now_ < k.second.endAt) continue;
+        followKept(frontPackage());
+        break;
+    }
     chords_.tick(nowNs, &actions_);
     hot_.tick(nowNs, &hotOut_);
     runActions();
@@ -592,7 +1025,7 @@ void Router::tick(int64_t nowNs) {
 
 // Android's NanoTwoFingerTap posts nanoSummonQuickMenu (qs_summon and show_overlay) when nanoOverApp()
 // holds; here the summon goes the function button's way, so the leases, the tap's record and the
-// keys are the same. nanoOverApp's other tests (the screen awake, the boot over, no drastic-nano
+// keys are the same. nanoOverApp's other tests (the screen awake, the boot over, no native
 // session, no rescue) have no Linux counterpart: a game in front is the stage's or the session's pid.
 bool Router::twoFingerTap(int64_t nowNs) {
     now_ = nowNs;
@@ -611,11 +1044,14 @@ bool Router::twoFingerTap(int64_t nowNs) {
 int64_t Router::nextDeadlineNs() const {
     int64_t next = -1;
     for (int64_t at : {chords_.nextDeadlineNs(), hot_.nextDeadlineNs(), buttons_.nextDeadlineNs(), goHomeCheckAt_,
-                       mouse_.nextDeadlineNs(), browser_.nextDeadlineNs()}) {
+                       mouse_.nextDeadlineNs(), browser_.nextDeadlineNs(), sessionEndAt_}) {
         if (at >= 0 && (next < 0 || at < next)) next = at;
     }
     for (const PadTap& t : padTaps_) {
         if (next < 0 || t.upAt < next) next = t.upAt;
+    }
+    for (const auto& k : kept_) {
+        if (k.second.endAt >= 0 && (next < 0 || k.second.endAt < next)) next = k.second.endAt;
     }
     return next;
 }
@@ -631,7 +1067,7 @@ void Router::goHome(bool quitSent) {
     // Keep Running in Background (parity item 19): a kept package goes home without its quit, as
     // Android's nanoBackHoldKeeps, and the overlay parks it (overlayGoHomeStep). Only where the image
     // keeps apps (the session's kKeepRunningKey), for a package on the list (its continuations too)
-    // that is not RetroArch or the DS player, and with a Nano menu to park it: without the overlay
+    // that is not RetroArch, and with a Nano menu to park it: without the overlay
     // nothing could, so the quit is what brings Nano back.
     if (s.overlay) {
         const std::string pkg = host_->get(pp::kGamePackageKey);
@@ -690,7 +1126,7 @@ void Router::setIntercept(bool on) {
     if (on == intercept_) return;
     intercept_ = on;
     buttons_.setIntercept(on);  // a press under way is forgotten; new ones are the menu's
-    // A button an action tapped is not the merger's or a mirror's to let go: before the menu takes
+    // A button an action tapped is not the merger's to let go: before the menu takes
     // the pad, so no game keeps it held under the menu.
     if (on) releasePadTaps(/*all=*/true);
     host_->interceptChanged(on);
@@ -701,12 +1137,7 @@ void Router::setIntercept(bool on) {
         merger_->setIntercept(on, &out);
         if (!out.empty()) emitPad(out);
     }
-    for (auto& p : pads_) {
-        if (!p.second.core) continue;
-        std::vector<OutEvent> out;
-        p.second.core->setIntercept(on, &out);
-        if (!out.empty()) host_->mirrorEvents(p.second.player, out);
-    }
+    updateGate();  // the other players: the menu is player 1's
     chords_.setMenuShown(on);
     propagateTriggerChord();  // the menu ends a trigger chord; its close resumes one begun over the game
     hot_.setHeld(on, asleep_, now_, &hotOut_);
@@ -830,11 +1261,11 @@ void Router::releaseIntoGame() {
         merger_->releaseHeld(&out);
         if (!out.empty()) emitPad(out);
     }
-    for (auto& p : pads_) {
-        if (!p.second.core) continue;
+    for (int n = 2; n <= kMaxPlayers; ++n) {
+        if (!players_[n].core) continue;
         std::vector<OutEvent> out;
-        p.second.core->releaseHeld(&out);
-        if (!out.empty()) host_->mirrorEvents(p.second.player, out);
+        players_[n].core->releaseHeld(&out);
+        if (!out.empty()) host_->playerEvents(n, out);
     }
     host_->route("a parked launch is back: every held key let go into it");
 }
@@ -870,18 +1301,10 @@ void Router::flushHotkeys() {
     }
 }
 
-std::string Router::padIdentity(int player) const {
+std::string Router::padIdentity() {
     char ids[24];
-    if (player == Players::kBuiltIn) {
-        std::snprintf(ids, sizeof ids, "%04x:%04x", static_cast<unsigned>(kVendor), static_cast<unsigned>(kPadProduct));
-        return std::string(ids) + "::" + kPadName;
-    }
-    const PadRec* p = mirrorRec(player);
-    if (!p) return "";
-    const NodeInfo& n = p->info;
-    std::snprintf(ids, sizeof ids, "%04x:%04x", static_cast<unsigned>(n.vendor & 0xffff),
-                  static_cast<unsigned>(n.product & 0xffff));
-    return std::string(ids) + "::" + n.name;
+    std::snprintf(ids, sizeof ids, "%04x:%04x", static_cast<unsigned>(kVendor), static_cast<unsigned>(kPadProduct));
+    return std::string(ids) + "::" + kPadName;
 }
 
 void Router::propagateTriggerChord() {
@@ -892,12 +1315,6 @@ void Router::propagateTriggerChord() {
         std::vector<OutEvent> out;
         merger_->setTriggerChord(on, &out);
         if (!out.empty()) emitPad(out);
-    }
-    for (auto& p : pads_) {
-        if (!p.second.core) continue;
-        std::vector<OutEvent> out;
-        p.second.core->setTriggerChord(on, &out);
-        if (!out.empty()) host_->mirrorEvents(p.second.player, out);
     }
 }
 
@@ -914,7 +1331,7 @@ void Router::runActions() {
         std::vector<ChordAction> acts;
         acts.swap(actions_);
         for (const ChordAction& a : acts) {
-            const int player = a.controller == Chords::kBuiltIn ? Players::kBuiltIn : a.controller;
+            const int player = Players::kBuiltIn;  // the only one the hotkey layer hears
             host_->chord(a, player);
             switch (a.kind) {
                 case ChordAction::Kind::Summon:
@@ -925,7 +1342,7 @@ void Router::runActions() {
                     for (int c : tapClients_) leases_.insert(c);
                     if (!leases_.empty()) setIntercept(true);
                     // Android's keys, so the overlay's overlayPoll reads them unchanged (overlay.md 4.2).
-                    if (a.summon == 3) host_->set(pp::kButtonMapDeviceKey, padIdentity(player).substr(0, 91));
+                    if (a.summon == 3) host_->set(pp::kButtonMapDeviceKey, padIdentity().substr(0, 91));
                     host_->set(pp::kSummonKey, std::to_string(a.summon));
                     host_->set(pp::kShowOverlayKey, "1");
                     host_->summonTap(player, a.summon, ++summonSeq_);
@@ -973,7 +1390,7 @@ void Router::runActions() {
                     break;
                 case ChordAction::Kind::Menu:
                     // No Nano menu over this game: the profile's own "menu" action (RetroArch's
-                    // MENU_TOGGLE, DraStic's menu key; overlay.md 4.5), run here, not left as a request.
+                    // MENU_TOGGLE, a standalone's menu key; overlay.md 4.5), run here, not left as a request.
                     hot_.run("menu", now_, &hotOut_);
                     break;
                 case ChordAction::Kind::GoHome:
@@ -993,48 +1410,34 @@ void Router::runActions() {
     host_->deadline(nextDeadlineNs());
 }
 
-void Router::emitTo(int controller, const std::vector<OutEvent>& evs) {
-    if (controller == Chords::kBuiltIn) {
-        emitPad(evs);
-    } else {
-        host_->mirrorEvents(controller, evs);
-    }
-}
-
-bool Router::playerHolds(int controller, uint16_t code) const {
-    if (controller == Chords::kBuiltIn) return merger_ && merger_->shown(EV_KEY, code) == 1;
-    const PadRec* p = mirrorRec(controller);
-    return p && p->core && p->core->shown(EV_KEY, code) == 1;
-}
-
-void Router::tapUp(int controller, uint16_t code) {
+void Router::tapUp(uint16_t code) {
     // The device has one state per key: a release here would let go for the game a button the
     // player is holding, and the merger, which has it down, would never press it again.
-    if (playerHolds(controller, code)) return;
-    emitTo(controller, {OutEvent{Dev::Pad, EV_KEY, code, 0}, OutEvent{Dev::Pad, EV_SYN, SYN_REPORT, 0}});
+    if (merger_ && merger_->shown(EV_KEY, code) == 1) return;
+    emitPad({OutEvent{Dev::Pad, EV_KEY, code, 0}, OutEvent{Dev::Pad, EV_SYN, SYN_REPORT, 0}});
 }
 
-void Router::padTap(int controller, uint16_t code) {
+void Router::padTap(uint16_t code) {
     // The same button tapped again before its release: let go first, so the game sees a second press.
     for (auto it = padTaps_.begin(); it != padTaps_.end();) {
-        if (it->controller != controller || it->code != code) {
+        if (it->code != code) {
             ++it;
             continue;
         }
-        tapUp(controller, code);
+        tapUp(code);
         it = padTaps_.erase(it);
     }
-    emitTo(controller, {OutEvent{Dev::Pad, EV_KEY, code, 1}, OutEvent{Dev::Pad, EV_SYN, SYN_REPORT, 0}});
-    padTaps_.push_back(PadTap{controller, code, now_ + HotkeyRouter::kTapNs});
+    emitPad({OutEvent{Dev::Pad, EV_KEY, code, 1}, OutEvent{Dev::Pad, EV_SYN, SYN_REPORT, 0}});
+    padTaps_.push_back(PadTap{code, now_ + HotkeyRouter::kTapNs});
 }
 
-void Router::releasePadTaps(bool all, int controller) {
+void Router::releasePadTaps(bool all) {
     for (auto it = padTaps_.begin(); it != padTaps_.end();) {
-        if ((controller >= 0 && it->controller != controller) || (!all && it->upAt > now_)) {
+        if (!all && it->upAt > now_) {
             ++it;
             continue;
         }
-        tapUp(it->controller, it->code);
+        tapUp(it->code);
         it = padTaps_.erase(it);
     }
 }
@@ -1058,7 +1461,7 @@ void Router::runButtonActions() {
                     }
                     break;
                 case ActionStep::Kind::PadTap:
-                    padTap(controller, buttons_.deviceCode(controller, s.code));
+                    padTap(buttons_.deviceCode(controller, s.code));
                     break;
                 case ActionStep::Kind::Set:
                     host_->set(s.key, s.value);
@@ -1102,29 +1505,27 @@ void Router::openApp(const std::string& definition) {
 void Router::publishPlayers(bool clear) {
     for (int n = 1; n <= kMaxPublishedPlayers; ++n) {
         std::string v;
-        if (!clear && n == Players::kBuiltIn && padReady_) {
-            v = playerValue(padEventNode_, kVendor, kPadProduct, kPadName);
+        if (!clear && n == Players::kBuiltIn && padReady_) v = playerValue(padEventNode_, kVendor, kPadProduct, kPadName);
+        if (!clear && n > 1 && players_[n].core) {
+            v = playerValue(players_[n].eventNode, kVendor, kPadProduct, ps::slotName(n));
         }
-        const PadRec* p = clear ? nullptr : mirrorRec(n);
-        if (p) v = playerValue(p->eventNode, p->info.vendor, p->info.product, p->info.name);
         const std::string key = std::string(kPlayerKeyPrefix) + std::to_string(n);
         if (host_->get(key) != v) host_->set(key, v);
     }
     // The pad merged into player 1 (no node of its own: "-").
     std::string merged;
-    const std::optional<int> m = plan_.merged();
-    if (!clear && m && pads_.count(*m)) {
+    const std::optional<int> m = clear ? std::nullopt : mergedPad();
+    if (m) {
         const NodeInfo& n = pads_.at(*m).info;
         merged = playerValue("", n.vendor, n.product, n.name);
     }
     if (host_->get(pp::kMergedKey) != merged) host_->set(pp::kMergedKey, merged);
-    // Every pad's handle and player, lowest player first, for Nano's External Controllers sub-section.
+    // Every external controller's id and player, lowest player first; the whole list is the slots file.
     std::vector<pp::PadPlace> places;
     if (!clear) {
-        for (const auto& p : pads_) {
-            const int player = plan_.playerOf(p.first);
-            const int handle = handleOf(p.first);
-            if (player > 0 && handle >= 0) places.push_back({handle, player});
+        for (const auto& [handle, rec] : members_) {
+            const int player = plan_.playerOf(handle);
+            if (handle != kBuiltInMember && rec.planned && player > 0) places.push_back({handle, player});
         }
         std::stable_sort(places.begin(), places.end(),
                          [](const pp::PadPlace& a, const pp::PadPlace& b) { return a.player < b.player; });

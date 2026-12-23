@@ -2,9 +2,9 @@
 
 Settings > EQ on Android runs GammaEQ: a parametric EQ, a crystalizer, a bass limiter, a mid
 protector and a stereo widener, tuned for the handheld's speaker. AudioFlinger runs the chain on
-its normal mixer, and DrasticRunner's AAudio sink runs the same chain itself
-(`nano/GammaEqDsp.h`). On Linux there is no AudioFlinger: thimsy-eq is the chain as an alsa-lib
-plugin, `libasound_module_pcm_thimsyeq.so` ("type thimsyeq"), in "default" for every program the
+its normal mixer. On Linux there is no AudioFlinger: thimsy-eq is the same chain
+(`nano/GammaEqDsp.h`) as an alsa-lib plugin, `libasound_module_pcm_thimsyeq.so`
+("type thimsyeq"), in "default" for every program the
 session starts (FEATURE-GAPS S-15; `docs/linux/DECISIONS.md` CU-EQ).
 
 Written, not compiled (OA-36). Apache-2.0, as Nano: it compiles `nano/GammaEqDsp.h`. It links
@@ -49,7 +49,7 @@ No key or file is read on the audio thread, and nothing runs per video frame. Wi
 
 ## The gate (src/EqGate.h)
 
-Android's rule, as the AAudio sink applies it:
+Android's rule, with the headphone jack checked beside the route:
 
 ```
 on = enable && (force || !speakerOnly || (speakerRouted && !headphones))
@@ -86,7 +86,7 @@ stays off. Without inotify the first snapshot stays: a change applies from the n
 | `src/EqGate.{h,cpp}` | the gate |
 | `src/EqProps.{h,cpp}` | the snapshot, `kEqKeys`, the property calls GammaEqDsp.h makes |
 | `src/EqWatch.{h,cpp}` | the store watch |
-| `compat/` | `cutils/properties.h`, `utils/Timers.h`, `log/log.h`: what GammaEqDsp.h includes |
+| `compat/` | `cutils/properties.h`, `log/log.h`: what GammaEqDsp.h includes |
 | `tests/eq_test.cpp` | the property rules, the gate, the chain against the golden vectors, the watch |
 | `tests/extplug_test.cpp` | the plugin loaded by alsa-lib over a file PCM and the null PCM |
 | `tests/gen_golden.py`, `tests/golden/gammaeq-48k.txt` | the golden vectors: the chain worked out again in Python with single-precision rounding |
@@ -116,7 +116,7 @@ libtool gives alsa-plugins: alsa-lib's `SND_PCM_PLUGIN_SYMBOL` needs it in a sha
   plugin's added latency and CPU at 48 kHz; the speaker by ear against Android's on the same unit.
 - **Android's output:** the golden vectors come from a second working of the same chain, not from a
   capture of Android. Android's build may fuse multiply-adds (clang), so its samples may differ by
-  one step of rounding. A capture of DrasticRunner's sink on the Cube, with the same keys and the
+  one step of rounding. A capture of Android's output on the Cube, with the same keys and the
   same input, would settle it (TODO.md, EQ).
 - **armhf:** no 32-bit copy yet (`/usr/lib32/alsa-lib`, a guessed path). An armhf game gets
   `plain`.

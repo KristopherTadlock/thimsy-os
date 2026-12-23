@@ -41,13 +41,13 @@
 
 #define LOG_TAG "NanoMenu"
 
-#include "NanoAtomicFile.h"
 #include "NanoMenu.h"
 #include "NanoEsdeFiles.h"
 #include "NanoEsdeSystemName.h"
 #include "NanoI18n.h"
 #include "NanoJson.h"
 #include "NanoPlatform.h"
+#include "NanoSharedFiles.h"
 #include "NanoSystemsHeal.h"
 #include "platform/seams/StorePaths.h"
 #include "NanoLaunch.h"
@@ -105,7 +105,7 @@ static bool esdeWriteAtomic(const std::string& path, const std::string& text, co
         for (size_t i = under.size() + 1; i <= parent.size(); i++)
             if (i == parent.size() || parent[i] == '/') ::mkdir(parent.substr(0, i).c_str(), 0775);
     }
-    return atomicfile::writeFile(path, text, 0664);
+    return nanoshared::replaceFile(path, text, 0664, true);
 }
 
 static bool esdeReadFile(const std::string& path, std::string* out) { return esdefiles::readFile(path, out); }

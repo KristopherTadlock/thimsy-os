@@ -53,6 +53,7 @@
 #include "../Screenshot.h"
 #include "Display.h"
 #include "OverlayRgbFollow.h"
+#include "thimsy/users.h"
 
 namespace nanolinux {
 namespace overlayplane {
@@ -650,7 +651,7 @@ bool PlaneLayer::start() {
         close(fd);
         return false;
     }
-    chmod(sockPath_.c_str(), 0600);   // the game runs as this user (or root, which needs no mode)
+    chmod(sockPath_.c_str(), 0666);   // a game or an app is another user (ROOT-ORDERS-1): acceptLocked asks who it is
     const int wfd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
     if (wfd < 0) {
         ALOGE("overlay.sock: eventfd: %s", strerror(errno));
@@ -803,8 +804,8 @@ void PlaneLayer::acceptLocked(std::vector<KeyWrite>* /*writes*/, std::vector<std
         struct ucred cred;
         socklen_t cl = sizeof cred;
         if (getsockopt(c, SOL_SOCKET, SO_PEERCRED, &cred, &cl) != 0 ||
-            (cred.uid != opts_.allowUid && cred.uid != 0)) {
-            ALOGW("overlay.sock: a peer that is neither uid %u nor root: refused", static_cast<unsigned>(opts_.allowUid));
+            !thimsy_is_hook_peer(cred.uid, opts_.allowUid)) {
+            ALOGW("overlay.sock: a peer of uid %u: refused", static_cast<unsigned>(cred.uid));
             close(c);
             continue;
         }

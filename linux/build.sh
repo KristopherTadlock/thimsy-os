@@ -383,6 +383,14 @@ archive yabasanshiro2 yabasanshiro2 tools/yabasanshiro2
 # in shaders_glsl/thimsy (and shaders_slang/thimsy) for the Linux provisioning
 # rules to select once (CU-SYNC56-7).
 archive - emulator-shaders mods/shaders/thimsy
+# The emulators' player limits (mods/gammapad/players.txt), shared with
+# Android's gammapad, which the thimsy-padd package installs for its player
+# slots (OA-85).
+archive - gammapad mods/gammapad
+# RetroArch's per-game multitap table (mods/retroarch-multitap/games.json),
+# shared with Android, which the thimsy-hotkeys package installs for Nano's
+# once-files (OA-86).
+archive - retroarch-multitap mods/retroarch-multitap
 # Joey64's first-run writers (mods/joey64/seed.sh), shared with Android's setup
 # hook, which the joey64 package installs beside its Linux first run
 # (CU-JOEY64-LINUX-4).
@@ -571,6 +579,8 @@ docker run --rm --platform "$PLATFORM" \
     rsync bc git ca-certificates python3 perl patch xz-utils bzip2 gzip libncurses-dev \
     cmake bison flex >/dev/null
   B="/build/buildroot-$BR_VERSION"
+  # hexdump, which makes C of the prebuilt boot ROMs (libretro-sameboy.mk).
+  apt-get -qq install -y --no-install-recommends bsdextrautils >/dev/null
   if [ ! -d "$B" ]; then
     # Unpacked beside its name first: a cut extraction is never taken for the tree.
     rm -rf /build/.unpack && mkdir /build/.unpack

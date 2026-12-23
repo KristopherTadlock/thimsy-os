@@ -7,7 +7,7 @@ Date: 2026-11-30. Status: **design, with its first code written (step W26, secti
 - **Q12:** no compositor in the frame path, and no GPU work per game frame unless a feature the user turned on needs it. The shader runs in the game's own process when it shows a frame, through the overlay hook `libthimsy-plane` (`overlay.md` 2A), and costs GPU time only while a shader is on.
 - **Q14 and the owner's controller rule:** the controls behave identically on Android and Linux, the function + Select shader toggle included.
 
-**What this document covers.** Every Android global shader and every feature around them, over every game Linux runs (RetroArch and its cores, DraStic, PPSSPP, flycast, ScummVM, PortMaster ports) and on Nano's home: where the pass runs, how it learns the picture's geometry and the panel's rotation, the shader ports to GLSL ES, the settings shared with Android, the Nano rows, the toggle chord in padd, the Quick Menu over a game, Blur Fill, the overlay plane, cost, checks and failures.
+**What this document covers.** Every Android global shader and every feature around them, over every game Linux runs (RetroArch and its cores, SeedlessDS, PPSSPP, flycast, ScummVM, PortMaster ports) and on Nano's home: where the pass runs, how it learns the picture's geometry and the panel's rotation, the shader ports to GLSL ES, the settings shared with Android, the Nano rows, the toggle chord in padd, the Quick Menu over a game, Blur Fill, the overlay plane, cost, checks and failures.
 
 ---
 
@@ -28,7 +28,7 @@ The rules every reader of the shader keys follows are no longer written per prog
 ## 1. The design in one page
 
 ```
- the game (user nano, DRM master, D4)         renders its frame, already rotated to the panel, into its own buffer
+ the game (user game or app, ROOT-ORDERS-1; DRM master, D4)         renders its frame, already rotated to the panel, into its own buffer
    │ eglSwapBuffers, then drmModePageFlip(fb_game)
    ▼
  libthimsy-plane (inside the game)
@@ -275,7 +275,7 @@ No key gets a Linux-only name or value. The legacy Settings tree's default for `
 
 **The hook reads the store's files itself,** so the shader keeps working, and the toggle keeps turning it off, if `nano --overlay` has crashed or is not running (`overlay.md` 8). The store's formats are fixed by `IMPLEMENTATION.md` B.3:
 
-- `persist.*` keys come from `/storage/.config/thimsy/persist.props`: sorted `key=value` lines with `\n` and `\\` escapes, replaced by rename. The game runs as `nano`, the file's owner (OA-27) *(guess: check the owner S00base gives it)*.
+- `persist.*` keys come from `/storage/.config/thimsy/persist.props`: sorted `key=value` lines with `\n` and `\\` escapes, replaced by rename. A game may not open that file or the run folder below: the session copies the keys the runner reads to `/run/thimsy/game` and points the game there (ROOT-ORDERS-3).
 - `sys.*` keys come from `/run/thimsy/props/<key>`, one file per key.
 - A small C reader in the runner's core parses only these: keys starting `persist.gammaos.shader.`, `sys.thimsy.shader.`, `sys.thimsy.game.package` and `sys.gammaos.nano.app_launched`. **It never keeps any other line**: `persist.props` also holds the user's scraper account (B.3, "Secrets").
 - inotify on the two directories and on `GammaShader/`, on the hook's own thread, picks up changes. Only events naming a file the runner reads (`persist.props`, the three `sys.*` keys of `ts_store_sys_keys`, `.shader_params`) re-read the store; other `sys.*` writes and the store's temp files are ignored, and the thread sleeps with no timeout while nothing is due. A change applies at the next game flip, or at once by a re-shade while the game is gated (3.5).
@@ -413,8 +413,8 @@ On the ARC-D first, then an H700 device (the RG CubeXX, whose 720x720 panel matc
 |---|---|---|
 | **SH-1** substitution | A KMS test game drawing a frame counter, with the hook and CRT Simple: framebuffer import through the `AddFB` record and through `GETFB2`; buffers on the game's GBM device (and the ARC's Cluster0 AFBC case through Thimsy's SDL); 60 fps for 10 minutes | no tearing, no stale or repeated frame, no `EBUSY`; the game's events intact; implicit fencing confirmed (no CPU wait in a trace) |
 | **SH-2** rotation | The ARC-D, the RG28XX, an OGA-class device, and the ARC docked: each built-in on a test pattern; a custom preset with `gl_FragCoord` in its last pass | scanlines horizontal to the user, LCD stripes and crop on the picture's axes, curvature centred; the `gl_FragCoord` preset correct |
-| **SH-3** parity with Android | The RG CubeXX against the RG Cube (720x720 both): each built-in at its defaults and at its extremes, the cropped types on RetroArch, DraStic and PPSSPP, Blur Fill on a GBA game | photos match the reference frames from SH0 within the panels' differences; the crop sizes identical |
-| **SH-4** cost | Each built-in at its defaults over RetroArch (a GLES core), PPSSPP and DraStic, 10 minutes each, against the shader off; Z6's hidden check repeated with the shader off | 10.1's targets; full speed kept where 10.1 says; shader off identical to no hook |
+| **SH-3** parity with Android | The RG CubeXX against the RG Cube (720x720 both): each built-in at its defaults and at its extremes, the cropped types on RetroArch, SeedlessDS and PPSSPP, Blur Fill on a GBA game | photos match the reference frames from SH0 within the panels' differences; the crop sizes identical |
+| **SH-4** cost | Each built-in at its defaults over RetroArch (a GLES core), PPSSPP and SeedlessDS, 10 minutes each, against the shader off; Z6's hidden check repeated with the shader off | 10.1's targets; full speed kept where 10.1 says; shader off identical to no hook |
 | **SH-5** custom presets | A list: `zfast-crt`, `crt-easymode`, `crt-geom`, `lcd-grid-v2`, a history preset (motion blur), a feedback preset, a LUT preset, an sRGB and a float preset, and `crt-royale` (expected to be refused or too slow on G31), each as `.glslp` and `.slangp` where both exist; compile time on the device, cold and from the cache | each runs or fails with the right status; the compatibility list with costs |
 | **SH-6** the toggle | function + Select over each O4 emulator with the menu hidden and shown, on the home, Back + Select on a Back-fallback device; Select never reaches the game | the picture changes within 2 frames of the press, plus the store's notification time (under 50 ms) |
 | **SH-7** the menu over a shader | Paths (a) to (d) with CRT Simple on | the menu unshaded on every path; path (d)'s frozen frame shaded |

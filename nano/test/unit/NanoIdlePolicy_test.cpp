@@ -45,9 +45,9 @@ TEST(IdlePolicy, AHeldDirectionHoldsTheScreen) {
 
 TEST(IdlePolicy, OtherStatesOnlyPauseNanosTimer) {
     // A launch or a Power press began with a press (user activity already); the wizard, a game, a
-    // DS game, a panel app and a video are pinned by PowerManagerService itself.
+    // panel app and a video are pinned by PowerManagerService itself.
     for (bool MenuState::*f : {&MenuState::launchInFlight, &MenuState::powerPress,
-                               &MenuState::setupWizard, &MenuState::drasticParked,
+                               &MenuState::setupWizard,
                                &MenuState::appLaunched, &MenuState::panelApp,
                                &MenuState::mediaPlaying}) {
         EXPECT_FALSE(holdScreen(only(f)));
@@ -71,7 +71,7 @@ TEST(IdlePolicy, AHomeThatRunsTheTimerPinsThePanel) {
     // Every state that only pauses Nano's timer keeps the pin, but an app on the panel in Dual
     // Screen: Android's timeout counts that app's input.
     for (bool MenuState::*f : {&MenuState::launchInFlight, &MenuState::powerPress,
-                               &MenuState::setupWizard, &MenuState::drasticParked,
+                               &MenuState::setupWizard,
                                &MenuState::appLaunched, &MenuState::mediaPlaying,
                                &MenuState::scrapeRunning, &MenuState::navHeld}) {
         EXPECT_TRUE(pinsForOwnTimer(true, only(f)));

@@ -380,7 +380,6 @@ public:
         in.showOverlay = propBool("sys.gammaos.nano.show_overlay");
         in.qsSummon = property_get_int32("sys.gammaos.nano.qs_summon", 0);
         in.focus.fgPkg = GetProperty("sys.gammaos.gamepad.fg_pkg", "");
-        in.focus.drasticSession = propBool("sys.gammaos.drastic_nano.session");
         in.focus.coldBootHome = GetProperty("init.svc.gammaos-nano", "") == "running";
         in.focus.launchedPkg = GetProperty("sys.gammaos.nano.launched_pkg", "");
         in.romPath = launchedRom(&in.focus.romLaunch);
@@ -395,17 +394,11 @@ public:
                                             [](int pid) { return pid > 1 && kill(pid, 0) == 0; });
         in.focus.fgPkg = nanofocus::frontPkg(in.focus.fgPkg, in.fgPublished, in.appLaunched,
                                              GetProperty("sys.gammaos.nano.launch_app", ""));
-        if (in.focus.drasticSession) {
-            in.nativePid = atoi(GetProperty("init.svc_debug_pid.drastic-nano", "0").c_str());
-            if (in.nativePid <= 1 || kill(in.nativePid, 0) != 0) in.nativePid = 0;
-            if (in.romPath.empty()) in.romPath = GetProperty("sys.gammaos.nano.drastic_launch_rom", "");
-        }
         in.screenOn = !propBool("sys.gammaos.nano.screenoff");
         in.setupActive = propBool("sys.gammaos.nano.setup_active");
         in.forced = propBool("persist.gammaos.nano.rescue.always");
         in.overlayAlive = overlayAlive();
-        // RootWindowContainer.nanoOverlayHomeActive, once the overlay has run (the DRM hand-off to
-        // drastic-nano clears overlay_ran).
+        // RootWindowContainer.nanoOverlayHomeActive, once the overlay has run.
         in.overlayHome = (propBool("persist.gammaos.nano.overlay") || propBool("persist.gammaos.nano.overlay_home")) &&
                          propBool("sys.gammaos.nano.overlay_ran");
         {
@@ -432,18 +425,14 @@ public:
         return mHb ? nanorescue::read(*mHb) : nanorescue::Snapshot();
     }
 
-    bool targetAlive(const nanofocus::Focus& f, int nativePid) override {
+    bool targetAlive(const nanofocus::Focus& f, int /*nativePid*/) override {
         const int64_t now = monoMs();
         if (now - mAliveCheckMs < 500 && f.pkg == mAlivePkg) return mAlive;
         mAliveCheckMs = now;
         mAlivePkg = f.pkg;
-        if (f.kind == nanofocus::FocusKind::NativeGame) {
-            mAlive = nativePid > 1 && kill(nativePid, 0) == 0;
-        } else {
-            const int uid = mPackages.uidOf(f.pkg);
-            // An unknown package (a list not readable): taken as running, so the menu keeps its row.
-            mAlive = uid < 0 || !pidsOfPackage(mPackages, f.pkg).empty();
-        }
+        const int uid = mPackages.uidOf(f.pkg);
+        // An unknown package (a list not readable): taken as running, so the menu keeps its row.
+        mAlive = uid < 0 || !pidsOfPackage(mPackages, f.pkg).empty();
         return mAlive;
     }
 
@@ -472,7 +461,7 @@ private:
         return pid > 1 && kill(pid, 0) == 0;
     }
 
-    // This launch's ROM (the overlay's overlayLaunchedRomPath, without the DS player's).
+    // This launch's ROM (the overlay's overlayLaunchedRomPath).
     static std::string launchedRom(bool* romLaunch) {
         std::string r = GetProperty("sys.gammaos.nano.launch_game", "");
         if (r.empty()) r = GetProperty("sys.gammaos.nano.launch_rom", "");
@@ -522,43 +511,30 @@ nanorescuecore::CallResult result(uint32_t code, int status) {
     }
 }
 
+// The native pid the interface carries is the Linux stage's game's; on Android every game is a package.
 class DeviceActions : public nanorescuecore::Actions {
 public:
     explicit DeviceActions(Packages& packages) : mPackages(packages) {}
 
-    nanorescuecore::CallResult suspend(const nanofocus::Focus& f, int nativePid) override {
-        if (f.kind == nanofocus::FocusKind::NativeGame)
-            return nanoappctl::freezeNative(nativePid, true) ? nanorescuecore::CallResult::Ok
-                                                             : nanorescuecore::CallResult::Failed;
+    nanorescuecore::CallResult suspend(const nanofocus::Focus& f, int /*nativePid*/) override {
         const int st = nanoappctl::call(nanoappctl::kSuspend, f.pkg, 300);
         ALOGI("suspend %s: %s", f.pkg.c_str(), nanoappctl::statusName(st));
         return result(nanoappctl::kSuspend, st);
     }
 
-    nanorescuecore::CallResult resume(const nanofocus::Focus& f, int nativePid) override {
-        if (f.kind == nanofocus::FocusKind::NativeGame)
-            return nanoappctl::freezeNative(nativePid, false) ? nanorescuecore::CallResult::Ok
-                                                              : nanorescuecore::CallResult::Failed;
+    nanorescuecore::CallResult resume(const nanofocus::Focus& f, int /*nativePid*/) override {
         const int st = nanoappctl::call(nanoappctl::kResume, f.pkg, 1000);
         ALOGI("resume %s: %s", f.pkg.c_str(), nanoappctl::statusName(st));
         return result(nanoappctl::kResume, st);
     }
 
-    nanorescuecore::CallResult terminate(const nanofocus::Focus& f, int nativePid) override {
-        if (f.kind == nanofocus::FocusKind::NativeGame) {
-            if (nativePid <= 1) return nanorescuecore::CallResult::Failed;
-            nanoappctl::freezeNative(nativePid, false);
-            return kill(nativePid, SIGKILL) == 0 ? nanorescuecore::CallResult::Ok : nanorescuecore::CallResult::Failed;
-        }
+    nanorescuecore::CallResult terminate(const nanofocus::Focus& f, int /*nativePid*/) override {
         const int st = nanoappctl::call(nanoappctl::kTerminate, f.pkg, 1000);
         ALOGI("terminate %s: %s", f.pkg.c_str(), nanoappctl::statusName(st));
         return result(nanoappctl::kTerminate, st);
     }
 
-    bool killDirect(const nanofocus::Focus& f, int nativePid) override {
-        if (f.kind == nanofocus::FocusKind::NativeGame) {
-            return nativePid > 1 && kill(nativePid, SIGKILL) == 0;
-        }
+    bool killDirect(const nanofocus::Focus& f, int /*nativePid*/) override {
         const std::vector<int> pids = pidsOfPackage(mPackages, f.pkg);
         size_t killed = 0;
         for (int pid : pids) killed += kill(pid, SIGKILL) == 0;   // a frozen cgroup still takes SIGKILL
@@ -570,16 +546,12 @@ public:
     // system_server's thaw done here, in its order: the binder freeze, then the cgroup. Then the
     // resume, made now, goes to system_server until it answers, so its freezer state (the frozen flag
     // and stickiness OomAdjuster honours) follows; a suspend made later wins over it.
-    void thawDirect(const nanofocus::Focus& f, int nativePid) override {
-        if (f.kind == nanofocus::FocusKind::NativeGame) {
-            nanoappctl::freezeNative(nativePid, false);
-            return;
-        }
+    void thawDirect(const nanofocus::Focus& f, int /*nativePid*/) override {
         const int64_t at = nanoappctl::requestClockNs();
         const std::vector<int> pids = pidsOfPackage(mPackages, f.pkg);
         for (int pid : pids) {
             nanoappctl::unfreezeBinder(pid);
-            nanoappctl::freezeNative(pid, false);
+            nanoappctl::thawProcess(pid);
         }
         ALOGW("thawed %zu process(es) of %s directly", pids.size(), f.pkg.c_str());
         nanoappctl::resumeWhenAnswering(f.pkg, at);
@@ -650,6 +622,20 @@ public:
 
     bool isInotify(int fd) const { return fd == mInotify; }
 
+    // padmerge56 (player_slots_plan.md section 8.2): the CPU Quick Menu is player 1's.
+    // Slots 2..16 are read and discarded; raw gamepad nodes too while a slot device exists.
+    // With no slot device (Controller Enable off) every controller drives it (Q18).
+    bool menuAllowed(int fd) {
+        auto it = mPlayer.find(fd);
+        const int player = it == mPlayer.end() ? nanoabxy::playerOfFd(fd) : it->second;
+        if (it == mPlayer.end()) mPlayer[fd] = player;
+        bool anySlot = false;   // only a raw pad's verdict depends on it
+        if (player == -1)
+            for (const auto& kv : mPlayer)
+                if (kv.second >= 1) { anySlot = true; break; }
+        return nanoabxy::menuEventAllowed(player, anySlot);
+    }
+
     void hotplug() {
         alignas(inotify_event) char buf[4096];
         for (;;) {
@@ -683,6 +669,8 @@ private:
         if (fd < 0) return;
         nanoabxy::forget(fd);
         mDecoder.forget(fd);
+        mPlayer.erase(fd);
+        mPlayer[fd] = nanoabxy::playerOfFd(fd);   // classify at open (player 1 filter)
         // Event times on the monotonic clock, comparable with when the menu opened.
         int clk = CLOCK_MONOTONIC;
         ioctl(fd, EVIOCSCLOCKID, &clk);
@@ -704,6 +692,7 @@ private:
         epoll_ctl(mEp, EPOLL_CTL_DEL, it->second, nullptr);
         mDecoder.forget(it->second);
         nanoabxy::forget(it->second);
+        mPlayer.erase(it->second);
         close(it->second);
         mByName.erase(it);
     }
@@ -712,6 +701,7 @@ private:
     nanorescueinput::Decoder& mDecoder;
     int mInotify = -1;
     std::map<std::string, int> mByName;
+    std::map<int, int> mPlayer;   // fd -> player (nanoabxy::playerOfFd), at open
 };
 
 // Wakes the loop when a watched property changes (show_overlay, qs_summon, the setting, locale): the
@@ -839,6 +829,7 @@ int main() {
                 devices.closeFd(fd);
                 continue;
             }
+            if (!devices.menuAllowed(fd)) continue;   // player 2..16 / raw pad: read and discarded
             for (ssize_t k = 0; k < r / (ssize_t)sizeof(input_event); k++) {
                 input_event e = ie[k];
                 nanoabxy::unswap(fd, e);

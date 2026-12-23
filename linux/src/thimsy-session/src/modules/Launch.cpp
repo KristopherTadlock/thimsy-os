@@ -20,11 +20,13 @@
 
 #include "NanoKeepRule.h"
 #include "NanoLowMem.h"
+#include "core/LaunchViews.h"
 #include "core/NanoJail.h"
 #include "core/Requests.h"
 #include "core/SleepPlan.h"
 #include "modules/Battery.h"
 #include "io/Cgroup.h"
+#include "io/LaunchViews.h"
 #include "io/Privileges.h"
 #include "io/Proc.h"
 #include "thimsy/atomic_file.h"
@@ -217,10 +219,6 @@ GameInfo gameInfoOf(const Spec& spec) {
     return g;
 }
 
-std::vector<std::string> groupNamesFor(const std::string& kind, bool isGame) {
-    return nanoGroupNames(isGame && kind == "port");   // core/Accounts.h: Nano's own, plus uinput
-}
-
 void overlayEnvironment(const GameInfo& game, bool withStage, const std::function<bool(const std::string&)>& exists,
                         Env* env) {
     if (game.display == "wayland") return;   // O7's Stage sets its own
@@ -246,10 +244,15 @@ void overlayEnvironment(const GameInfo& game, bool withStage, const std::functio
         const std::string lib = armhf ? kSdlLib32 : kSdlLib;
         if (exists(lib)) env->prepend("LD_PRELOAD", lib);   // ahead of the hook and of a bundled SDL2
     }
-    // ORIENT D4d (CU-W40-D4-4): a definition whose rotation mode is "hook" is turned by the plane
-    // hook's copy (libthimsy-plane core/turn.h), for a port whose own SDL cannot be replaced. Only
-    // with the hook in the game; the hook turns only on a portrait panel.
-    if (field("rotation_mode") == kRotationModeHook && field("hook") != "none") env->set(kTurnCopyVar, "1");
+    // CU-W40-D4-4, CU-TURN-6: on a turned output the plane hook turns a game whose definition says so
+    // (rotation mode "hook"), and a port: its script may start a program with an SDL of its own, which
+    // turns nothing. "auto" leaves out a program that turns itself, as one on Thimsy's SDL does.
+    const std::string rotation = field("rotation");
+    if (field("hook") == "none" || rotation.empty() || rotation == "0") return;
+    if (field("rotation_mode") == kRotationModeHook)
+        env->set(kTurnCopyVar, "1");
+    else if (game.kind == "port" && field("rotation_mode") == kRotationModeSdl)
+        env->set(kTurnCopyVar, "auto");
 }
 
 void setEntry(std::vector<std::string>* entries, const std::string& name, const std::string& value) {
@@ -336,6 +339,16 @@ ChanIn parseChannel(std::string_view packet) {
         m.kind = ChanKind::Spawn;
         return m;
     }
+    // Exactly the three signals the stage's ladder and thaw send, by name.
+    if (w.size() == 2 && w[0] == "signal") {
+        if (w[1] == "term") m.signal = SIGTERM;
+        if (w[1] == "cont") m.signal = SIGCONT;
+        if (w[1] == "kill") m.signal = SIGKILL;
+        if (m.signal != 0) {
+            m.kind = ChanKind::Signal;
+            return m;
+        }
+    }
     if (w.size() == 2 && w[0] == "closed" &&
         (w[1] == "graceful" || w[1] == "term" || w[1] == "killed")) {
         m.kind = ChanKind::Closed;
@@ -406,6 +419,8 @@ std::string parkedJson(const std::vector<ParkedEntry>& entries) {
     return json::write(list, opts) + "\n";
 }
 
+bool guardsPortDevices(bool guarded, bool portLives, bool anyLives) { return portLives || (guarded && anyLives); }
+
 int parkedCloseArg(const std::string& arg) {
     const std::string prefix = "close:";
     if (arg.compare(0, prefix.size(), prefix) != 0) return 0;
@@ -441,20 +456,25 @@ struct ChildSetup {
     std::string cwd;
     std::vector<std::string> jailMask;   // core/NanoJail.h: applied first, as root; both empty for none
     std::vector<std::string> jailDirs;
-    bool asNano = false;
-    uid_t uid = 0;
-    gid_t gid = 0;
-    std::vector<gid_t> groups;
-    // RLIMIT_NICE and RLIMIT_MEMLOCK set while still root, for asNano (rtprio above is the
+    std::shared_ptr<PreparedViews> views;   // the game's files (io/LaunchViews.h); null for the stage
+    // The user it becomes: nano for the stage, game or app for what it runs (core/Accounts.h).
+    bool dropUser = false;
+    const char* userName = "nano";
+    // creds.limits: RLIMIT_NICE and RLIMIT_MEMLOCK, set while still root (rtprio above is the
     // launch's own): the stage's, whose overlay and rescue screen lock their memory and raise
     // their priority as they did as root. Left as inherited (negative) for the game.
-    UserLimits limits;
+    UserCreds creds;
 };
 
 std::function<bool(std::string*)> childSetup(ChildSetup cs) {
     return [cs](std::string* err) -> bool {
         // Nano's eMMC jail (decision I40), as when Nano forked the game: fail closed, as for Nano.
         if ((!cs.jailMask.empty() || !cs.jailDirs.empty()) && !applyJail(cs.jailMask, cs.jailDirs, err)) {
+            return false;
+        }
+        // Before any descriptor below is given its number: the views are descriptors too.
+        if (cs.views && !applyLaunchViews(*cs.views, !cs.jailMask.empty() || !cs.jailDirs.empty(), err)) {
+            *err = "the game's folders could not be prepared: " + *err;
             return false;
         }
         if (!cs.procsPath.empty() && !CgroupTree::joinSelf(cs.procsPath.c_str())) {
@@ -511,14 +531,11 @@ std::function<bool(std::string*)> childSetup(ChildSetup cs) {
         // io/Privileges.h: the limits (one that cannot be set is said in the child's log and
         // skipped), the user, then no_new_privs, so no set-uid program in the image gives a
         // game or the stage root back.
-        if (cs.asNano) {
-            UserCreds creds;
-            creds.uid = cs.uid;
-            creds.gid = cs.gid;
-            creds.groups = cs.groups;
-            creds.limits = cs.limits;
-            if (!dropToUser(creds, err)) {
-                *err = "dropping to nano: " + *err;
+        if (cs.dropUser) {
+            // The pipes are the stage's (nano's): a game that opens /dev/stdout again needs them its own.
+            if (!givePipes(cs.creds.uid, err)) return false;
+            if (!dropToUser(cs.creds, err)) {
+                *err = std::string("dropping to ") + cs.userName + ": " + *err;
                 return false;
             }
         }
@@ -526,15 +543,8 @@ std::function<bool(std::string*)> childSetup(ChildSetup cs) {
     };
 }
 
-// Nano's user and the named groups (core/Accounts.h nanoCreds); a group /etc/group lacks is logged
-// and left out. The limits are the launch's own (cs.rtprio), not Nano's.
-void setNanoCreds(Context& ctx, const std::vector<std::string>& names, ChildSetup* cs) {
-    std::vector<std::string> missing;
-    const UserCreds c = nanoCreds(readAccounts(ctx.path("")), names, UserLimits{}, &missing);
+void logMissingGroups(Context& ctx, const std::vector<std::string>& missing) {
     for (const std::string& g : missing) ctx.log("no group " + g + " in /etc/group: the launch runs without it");
-    cs->uid = c.uid;
-    cs->gid = c.gid;
-    cs->groups = c.groups;
 }
 
 void closeFd(int* fd) {
@@ -662,6 +672,7 @@ class LaunchModule : public Module {
         pid_t stagePid = 0;   // until reaped
         pid_t gamePid = 0;    // until reaped
         bool gameSpawned = false;
+        bool ranPort = false;   // a port has run in it: its processes may live until the cgroup is empty
         int channel = -1;
         Ms endingSince = 0;
         bool warnedSlow = false;
@@ -699,7 +710,7 @@ class LaunchModule : public Module {
     };
 
     bool stageInstalled(Context& ctx) const;
-    bool lookUpDefinition(Context& ctx, const std::string& definition, bool safeMode, std::string* kind, bool* browser, std::string* err) const;
+    bool lookUpDefinition(Context& ctx, const std::string& definition, bool safeMode, std::string* kind, bool* browser, bool* user, std::string* err) const;
     void answer(Context& ctx, const std::string& result);
     void answerNext(Context& ctx, const std::string& result);
     std::string onNextRequest(Context& ctx, const Request& r);
@@ -751,6 +762,11 @@ class LaunchModule : public Module {
     bool startStage(Context& ctx, std::string* err);
     // Forks the game with the stdio given (-1: the default). Returns its pid, or -1 with *err.
     pid_t spawnGame(Context& ctx, int inFd, int outFd, int errFd, std::string* err);
+    std::shared_ptr<PreparedViews> prepareViews(Context& ctx, std::string* err);
+    void dropCgroup(Context& ctx, const Active& a);
+    void updatePorts(Context& ctx);
+    // The stage's `signal`, to the launch's own game.
+    void signalGame(Context& ctx, const Active& a, int sig);
     void handlePacket(Context& ctx, const std::string& text, std::vector<int>& fds);
     void handleSpawn(Context& ctx, const ChanIn& m, std::vector<int>& fds);
     // Reads the channel until the answer to a freeze or thaw comes, or kSleepAnswerMs pass. Other
@@ -778,6 +794,9 @@ class LaunchModule : public Module {
     bool takeLease(Context& ctx, Active* a, std::string* err);
     void releaseLease(Context& ctx, Active* a);
     void dropCard(Context& ctx);
+    // The planes a program left turned put upright, for whoever draws next (kms.h). With the card this
+    // module holds, else one opened for it.
+    void uprightPlanes(Context& ctx);
     // The active launch's stage froze it for the home.
     void park(Context& ctx);
     void saveOom(Context& ctx, Active* a);
@@ -799,6 +818,8 @@ class LaunchModule : public Module {
     void onPressure(Context& ctx, const std::string& why);
 
     LaunchIo io_;
+    std::unique_ptr<MountSys> mountSys_;       // the views' (prepareViews), made at the first launch
+    std::unique_ptr<ViewNamespaces> viewNs_;   // uses mountSys_
     CgroupTree tree_{"", true};
     bool cgroupOk_ = false;
     int nextN_ = 1;
@@ -806,6 +827,8 @@ class LaunchModule : public Module {
     Active a_;
     Then then_;
     std::vector<Active> parked_;   // oldest first
+    bool portRuns_ = false;    // what updatePorts last told the session
+    std::vector<int> stuck_;   // launches that ended with a process still in the cgroup
     int card_ = -1;                // the card while this module is its master (a kept launch's lease is out)
     int psiFd_ = -1;               // the PSI trigger on /proc/pressure/memory; -1 without one
     Ms lastEvict_ = -kEvictGapMs;
@@ -822,6 +845,9 @@ bool LaunchModule::start(Context& ctx) {
                  "survive it");
     }
     cleanLeftovers(ctx);
+    // Told even when nothing is left: the session took a launch it found at its start for a port's.
+    portRuns_ = !stuck_.empty();
+    ctx.portRuns(portRuns_);
     // Keep Running (parity item 19): whether this image keeps apps behind the home, for padd's Back
     // hold, which must agree with the Quick Menu's Cap::KeepRunning (the same marker and cutoff).
     std::string meminfo;
@@ -855,6 +881,7 @@ void LaunchModule::cleanLeftovers(Context& ctx) {
             } else {
                 ctx.kmsg("launch-" + std::to_string(n) + " left by an earlier session could not be removed: " + err);
                 nextN_ = std::max(nextN_, n + 1);
+                stuck_.push_back(n);   // what it ran is not known: as if a port did
             }
         }
     }
@@ -889,14 +916,14 @@ void LaunchModule::stop(Context& ctx) {
             const Ms until = realNow() + 200;
             CgroupEvents ev;
             while (tree_.events(tree_.launchDir(p.n), &ev) && ev.populated && realNow() < until) usleep(20000);
-            std::string err;
-            if (!tree_.removeLaunch(p.n, &err)) ctx.log("launch-" + std::to_string(p.n) + " stays: " + err);
+            dropCgroup(ctx, p);
         }
     }
     if (!parked_.empty()) {
         parked_.clear();
         publishParked(ctx);
     }
+    updatePorts(ctx);
     unwatchPressure(ctx);
     switch (phase_) {
         case Phase::Idle: return;
@@ -923,13 +950,40 @@ void LaunchModule::stop(Context& ctx) {
         const Ms until = realNow() + 500;
         CgroupEvents ev;
         while (tree_.events(tree_.launchDir(a_.n), &ev) && ev.populated && realNow() < until) usleep(20000);
-        std::string err;
-        if (!tree_.removeLaunch(a_.n, &err)) ctx.log("launch-" + std::to_string(a_.n) + " stays: " + err);
+        dropCgroup(ctx, a_);
     }
+    if (a_.lessee == 0) uprightPlanes(ctx);
     releaseLease(ctx, &a_);
     clearKeys(ctx);
     phase_ = Phase::Idle;
     a_ = Active();
+    updatePorts(ctx);
+}
+
+// A launch's cgroup, empty now. One that will not go still has a process in it.
+void LaunchModule::dropCgroup(Context& ctx, const Active& a) {
+    std::string err;
+    if (tree_.removeLaunch(a.n, &err)) return;
+    ctx.log("launch-" + std::to_string(a.n) + " stays: " + err);
+    stuck_.push_back(a.n);
+}
+
+// Whether a port's processes may live, or a program it may have handed its /dev/uinput to: the
+// session then keeps devices they make from Nano and from itself (core/InputNodes.h). Told before a
+// port's first process and after the last program that ran beside it has gone.
+void LaunchModule::updatePorts(Context& ctx) {
+    stuck_.erase(std::remove_if(stuck_.begin(), stuck_.end(),
+                                    [this](int n) {
+                                        CgroupEvents ev;
+                                        return !tree_.events(tree_.launchDir(n), &ev) || !ev.populated;
+                                    }),
+                     stuck_.end());
+    bool port = a_.ranPort;
+    for (const Active& p : parked_) port = port || p.ranPort;
+    const bool on = launch::guardsPortDevices(portRuns_, port, a_.n != 0 || !parked_.empty() || !stuck_.empty());
+    if (on == portRuns_) return;
+    portRuns_ = on;
+    ctx.portRuns(on);
 }
 
 bool LaunchModule::stageInstalled(Context& ctx) const {
@@ -937,7 +991,7 @@ bool LaunchModule::stageInstalled(Context& ctx) const {
 }
 
 bool LaunchModule::lookUpDefinition(Context& ctx, const std::string& definition, bool safeMode,
-                                    std::string* kind, bool* browser, std::string* err) const {
+                                    std::string* kind, bool* browser, bool* user, std::string* err) const {
     for (const std::string& dir : definitionDirs(safeMode)) {
         const std::string path = dir + "/" + definition + ".json";
         std::string text;
@@ -947,6 +1001,7 @@ bool LaunchModule::lookUpDefinition(Context& ctx, const std::string& definition,
         if (!json::parse(text, &def, &perr) || !def.isObject()) return fail(err, path + " is not a JSON object");
         *kind = definitionKind(def);
         *browser = definitionBrowser(def);
+        *user = dir == kUserDefinitions;
         return true;
     }
     return fail(err, "no definition " + definition + (safeMode ? " (safe mode: shipped ones only)" : ""));
@@ -999,7 +1054,7 @@ bool LaunchModule::readNextSpec(Context& ctx, Spec* spec, std::string* err) cons
     const bool safeMode = ctx.store().get(kKeySafeMode) == "1";
     std::string defKind;
     bool defBrowser = false;
-    return lookUpDefinition(ctx, spec->definition, safeMode, &defKind, &defBrowser, err) &&
+    return lookUpDefinition(ctx, spec->definition, safeMode, &defKind, &defBrowser, &spec->userDefinition, err) &&
            checkAgainstDefinition(spec, defKind, defBrowser, safeMode, err);
 }
 
@@ -1192,7 +1247,7 @@ std::string LaunchModule::prepareLaunch(Context& ctx, const Request& r) {
     const bool safeMode = ctx.store().get(kKeySafeMode) == "1";
     std::string defKind;
     bool defBrowser = false;
-    if (!lookUpDefinition(ctx, a_.spec.definition, safeMode, &defKind, &defBrowser, &err) ||
+    if (!lookUpDefinition(ctx, a_.spec.definition, safeMode, &defKind, &defBrowser, &a_.spec.userDefinition, &err) ||
         !checkAgainstDefinition(&a_.spec, defKind, defBrowser, safeMode, &err)) {
         const std::string kind = a_.spec.kind;
         a_ = Active();
@@ -1330,11 +1385,12 @@ void LaunchModule::failStart(Context& ctx, const std::string& why) {
     if (a_.hasCgroup) {
         std::string err;
         tree_.kill(tree_.launchDir(a_.n), &err);
-        if (!tree_.removeLaunch(a_.n, &err)) ctx.log("launch-" + std::to_string(a_.n) + " stays: " + err);
+        dropCgroup(ctx, a_);
     }
     clearKeys(ctx);
     phase_ = Phase::Idle;
     a_ = Active();
+    updatePorts(ctx);
     ctx.launchEnded();   // Nano comes back
 }
 
@@ -1369,7 +1425,7 @@ void LaunchModule::startLaunch(Context& ctx) {
     a_.n = nextN_++;
     std::string err;
     if (cgroupOk_) {
-        if (!tree_.makeLaunch(a_.n, kRunAsNano, kNanoUid, kNanoGid, &err)) {
+        if (!tree_.makeLaunch(a_.n, kDropsRoot, kNanoUid, kNanoGid, &err)) {
             failStart(ctx, "cgroup: " + err);
             return;
         }
@@ -1464,9 +1520,12 @@ bool LaunchModule::startStage(Context& ctx, std::string* err) {
     cs.rtprioRequired = false;
     cs.channelFd = fds[1];
     ctx.launchJail(&cs.jailMask, &cs.jailDirs);   // the overlay's Nano and every helper inherit it
-    cs.asNano = kRunAsNano && !ctx.fakeHw();
-    if (cs.asNano) setNanoCreds(ctx, groupNamesFor(a_.spec.kind, false), &cs);
-    cs.limits = stageLimits();
+    cs.dropUser = kDropsRoot && !ctx.fakeHw();
+    if (cs.dropUser) {
+        std::vector<std::string> missing;
+        cs.creds = nanoCreds(readAccounts(ctx.path("")), nanoGroupNames(), stageLimits(), &missing);
+        logMissingGroups(ctx, missing);
+    }
     s.preExec = childSetup(cs);
     Context* c = &ctx;
     const pid_t pid = ctx.spawn(s, [this, c](pid_t p, int st) { stageExited(*c, p, st); });
@@ -1509,9 +1568,23 @@ pid_t LaunchModule::spawnGame(Context& ctx, int inFd, int outFd, int errFd, std:
     cs.errFd = errFd;
     cs.cwd = a_.spec.cwd.empty() ? std::string() : ctx.path(a_.spec.cwd);
     ctx.launchJail(&cs.jailMask, &cs.jailDirs);
-    cs.asNano = kRunAsNano && !ctx.fakeHw();
-    if (cs.asNano) setNanoCreds(ctx, groupNamesFor(a_.spec.kind, true), &cs);
+    cs.dropUser = kDropsRoot && !ctx.fakeHw();
+    if (cs.dropUser) {
+        std::vector<std::string> missing;
+        if (!launchCreds(readAccounts(ctx.path("")), a_.spec.kind, &cs.creds, &missing)) {
+            fail(err, "no user for a launch of kind \"" + a_.spec.kind + "\"");
+            return -1;
+        }
+        logMissingGroups(ctx, missing);
+        cs.userName = cs.creds.uid == kAppUid ? "app" : "game";
+        cs.views = prepareViews(ctx, err);
+        if (!cs.views) return -1;
+    }
     s.preExec = childSetup(cs);
+    if (a_.spec.kind == "port") {
+        a_.ranPort = true;   // for the whole launch, whatever its next game is
+        updatePorts(ctx);
+    }
     Context* c = &ctx;
     const pid_t pid = ctx.spawn(s, [this, c](pid_t p, int st) { gameExited(*c, p, st); });
     if (pid <= 0) {
@@ -1522,8 +1595,41 @@ pid_t LaunchModule::spawnGame(Context& ctx, int inFd, int outFd, int errFd, std:
     a_.gameSpawned = true;
     ctx.store().set(kKeyGamePid, std::to_string(pid));
     ctx.kmsg("launch " + std::to_string(a_.n) + ": game " + std::to_string(pid) + " (" + a_.spec.argv[0] + ")" +
-             (a_.spec.kind == "port" && cs.asNano ? " with uinput" : ""));
+             (cs.dropUser ? std::string(" as ") + cs.userName : std::string()) +
+             (a_.spec.kind == "port" && cs.dropUser ? " with uinput" : ""));
     return pid;
+}
+
+// The files the launch sees (ROOT-ORDERS-2); null with *err when it must not start.
+std::shared_ptr<PreparedViews> LaunchModule::prepareViews(Context& ctx, std::string* err) {
+    LaunchViewPlan plan;
+    if (!planLaunchViews(a_.spec.kind, a_.spec.definition, a_.spec.userDefinition, &plan)) {
+        fail(err, "no files for a launch of kind \"" + a_.spec.kind + "\"");
+        return nullptr;
+    }
+    std::string mounts;
+    if (!readFile("/proc/self/mountinfo", &mounts)) {
+        fail(err, "/proc/self/mountinfo cannot be read");
+        return nullptr;
+    }
+    if (!mountSys_) {
+        mountSys_ = makeRealMountSys();
+        viewNs_.reset(new ViewNamespaces(*mountSys_));
+    }
+    ViewContext vc{realViewSys(), *mountSys_, *viewNs_, parseMountInfo(mounts), ctx.path(kPrivateStageDir),
+                   [&ctx](const std::string& line) { ctx.log(line); }};
+    return prepareLaunchViews(vc, plan, err);
+}
+
+// The stage is nano's and the game is not, so the stage may not signal it: it asks for the signal
+// here. The process is always the one this module started and has not reaped, never one the message
+// names, so the request can reach nothing else.
+void LaunchModule::signalGame(Context& ctx, const Active& a, int sig) {
+    if (a.gamePid <= 1) {
+        ctx.log("the stage asked for " + std::string(strsignal(sig)) + ", but no game runs");
+        return;
+    }
+    if (::kill(-a.gamePid, sig) != 0 && errno == ESRCH) ::kill(a.gamePid, sig);
 }
 
 void LaunchModule::gameEnvironment(Context& ctx, const GameInfo& game, Env& env) {
@@ -1589,6 +1695,7 @@ void LaunchModule::handlePacket(Context& ctx, const std::string& text, std::vect
             if (phase_ == Phase::StartingNext) phase_ = Phase::Between;
             refuseNext(ctx, m.why.empty() ? "next failed" : m.why);
             return;
+        case ChanKind::Signal: signalGame(ctx, a_, m.signal); return;
         case ChanKind::Closed:
             a_.closedHow = m.why;
             ctx.log("the stage closed the game: " + m.why);
@@ -1847,6 +1954,10 @@ void LaunchModule::gameExited(Context& ctx, pid_t pid, int st) {
     a_.gamePid = 0;
     if (ctx.store().get(kKeyGamePid) == std::to_string(pid)) ctx.store().set(kKeyGamePid, "");
     ctx.log("the game " + std::to_string(pid) + " ended (" + howEnded(st) + ")");
+    // Before the stage knows: what it shows between two games, and the next game, light the panel by a
+    // plain mode set. Not while another process of the game's may still draw.
+    CgroupEvents ev;
+    if (!(a_.hasCgroup && tree_.events(tree_.gameDir(a_.n), &ev) && ev.populated)) uprightPlanes(ctx);
     if (a_.channel >= 0) sendPacket(a_.channel, exitedMessage(pid, st));
     if (phase_ == Phase::Ending) {
         checkEnded(ctx);
@@ -1978,10 +2089,10 @@ void LaunchModule::checkEnded(Context& ctx) {
 
 void LaunchModule::finishLaunch(Context& ctx) {
     closeChannel(ctx);
+    if (a_.lessee == 0) uprightPlanes(ctx);   // every process is gone now; with a lease, releaseLease does it
     releaseLease(ctx, &a_);
     if (a_.hasCgroup) {
-        std::string err;
-        if (!tree_.removeLaunch(a_.n, &err)) ctx.log("launch-" + std::to_string(a_.n) + " stays: " + err);
+        dropCgroup(ctx, a_);
     }
     clearKeys(ctx);
     const Then then = then_;
@@ -1992,6 +2103,7 @@ void LaunchModule::finishLaunch(Context& ctx) {
     const std::string kind = a_.spec.kind;
     phase_ = Phase::Idle;
     a_ = Active();
+    updatePorts(ctx);
     if (then.on) {
         startThen(ctx, then);
         return;
@@ -2061,7 +2173,7 @@ void LaunchModule::decideKeep(Context& ctx) {
     std::string meminfo;
     readFile(ctx.path(kMeminfo), &meminfo);
     if (keeprule::neverKept(pkg)) {
-        a_.keepWhy = "RetroArch and the DS player are never kept";
+        a_.keepWhy = "RetroArch is never kept";
     } else if (!keepRunningHere(ctx.sysfs().exists(kKeepRunningMarker), meminfo)) {
         a_.keepWhy = "Keep Running is not in this image or this is a low-memory device";
     } else if (!a_.withStage || a_.spec.display != "kms" || a_.spec.hook == "none") {
@@ -2117,15 +2229,40 @@ bool LaunchModule::takeLease(Context& ctx, Active* a, std::string* err) {
     return true;
 }
 
-// Revokes the launch's lease, drops master and closes the card, so Nano can take it.
+// Revokes the launch's lease, puts upright what its program left turned (a parked one still has its
+// picture on the plane), drops master and closes the card, so Nano can take it.
 void LaunchModule::releaseLease(Context& ctx, Active* a) {
     std::string err;
-    if (a->lessee != 0 && card_ >= 0 && !kms::revokeLease(card_, io_.ioctl, a->lessee, &err)) ctx.log(err);
+    if (a->lessee != 0 && card_ >= 0) {
+        if (!kms::revokeLease(card_, io_.ioctl, a->lessee, &err)) ctx.log(err);
+        uprightPlanes(ctx);
+    }
     if (a->gameFd == a->leaseFd) a->gameFd = -1;
     if (a->leaseFd >= 0) close(a->leaseFd);
     a->leaseFd = -1;
     a->lessee = 0;
     dropCard(ctx);
+}
+
+void LaunchModule::uprightPlanes(Context& ctx) {
+    // Dual Screen's leases: its module holds the card, and does this as it gives them back.
+    if (!io_.open || !io_.ioctl || a_.spec.display != "kms" || (a_.gameFd >= 0 && a_.gameFd != a_.leaseFd)) return;
+    std::string err;
+    const bool mine = card_ < 0;
+    if (mine) {
+        card_ = io_.open(ctx.path(kms::kLeaseCardPath));
+        if (card_ < 0) return;   // no card here
+        if (!kms::setMaster(card_, io_.ioctl, &err)) {
+            ctx.log("the display's planes are not looked at: " + err);
+            close(card_);
+            card_ = -1;
+            return;
+        }
+    }
+    std::vector<uint32_t> planes;
+    if (!kms::uprightPlanes(card_, io_.ioctl, &planes, &err)) ctx.log(err);
+    for (uint32_t id : planes) ctx.log("plane " + std::to_string(id) + " was left turned: off and upright again");
+    if (mine) dropCard(ctx);
 }
 
 void LaunchModule::dropCard(Context& ctx) {
@@ -2252,6 +2389,8 @@ void LaunchModule::readParkedChannel(Context& ctx, size_t i) {
         const ChanIn m = parseChannel(text);
         if (m.kind == ChanKind::Spawn) {
             sendPacket(p.channel, "spawn-failed one game per launch");
+        } else if (m.kind == ChanKind::Signal) {
+            signalGame(ctx, p, m.signal);   // its ladder, when it is closed
         } else if (m.kind != ChanKind::Hello) {
             ctx.log("parked launch " + std::to_string(p.n) + "'s stage: " + text);
         }
@@ -2305,9 +2444,9 @@ void LaunchModule::finishParked(Context& ctx, size_t i) {
         closeFd(&p.channel);
     }
     if (p.hasCgroup) {
-        std::string err;
-        if (!tree_.removeLaunch(p.n, &err)) ctx.log("launch-" + std::to_string(p.n) + " stays: " + err);
+        dropCgroup(ctx, p);
     }
+    updatePorts(ctx);
     ctx.kmsg("parked launch " + std::to_string(p.n) + " ended");
     publishParked(ctx);
     if (parked_.empty()) unwatchPressure(ctx);
