@@ -55,14 +55,15 @@ class Sources(unittest.TestCase):
 
     def test_every_core_file_is_built_or_dropped(self):
         # cmake/android.cmake compiles NANO_CORE_SOURCES ([core] less the features that are off) less
-        # [android-drop], and names no core file itself.
+        # [android-drop], and names no other core file itself (one gets a compile definition).
         text = "\n".join(ln for ln in _read(os.path.join(NANO, "cmake", "android.cmake")).split("\n")
                          if not ln.startswith("#"))
         self.assertIn("set(NANO_ANDROID_CORE ${NANO_CORE_SOURCES})", text)
         self.assertIn("list(REMOVE_ITEM NANO_ANDROID_CORE ${NANO_SRC_android_drop})", text)
         self.assertIn("FROM ${NANO_SRC_android_drop} ${NANO_LEFT_OUT})", text)
-        for p in self.src["core"]:
-            self.assertNotIn(p, text)
+        named = [p for p in self.src["core"] if "/" + p in text or " " + p in text]
+        self.assertEqual(named, ["NanoButtonMap.cpp"])
+        self.assertEqual(text.count("NanoButtonMap.cpp"), 1)
 
     def test_not_in_the_firmware_patch(self):
         cfg = Upstream.load(ROOT)

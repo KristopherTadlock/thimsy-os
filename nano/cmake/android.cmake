@@ -95,6 +95,8 @@ set(NANO_ANDROID_CORE ${NANO_CORE_SOURCES})
 list(REMOVE_ITEM NANO_ANDROID_CORE ${NANO_SRC_android_drop})
 list(TRANSFORM NANO_ANDROID_CORE PREPEND "${NANO_DIR}/")
 add_library(nano_core STATIC ${NANO_ANDROID_CORE})
+# It has its own KEY_* names, so nanondk/prefix.h must not bring the kernel's.
+set_source_files_properties("${NANO_DIR}/NanoButtonMap.cpp" PROPERTIES COMPILE_DEFINITIONS NANONDK_OWN_KEY_NAMES)
 target_include_directories(nano_core PUBLIC "${NANO_DIR}")
 foreach(_d IN LISTS NANO_BP_LOCAL_INCLUDE_DIRS)
     target_include_directories(nano_core PUBLIC "${NANO_DIR}/${_d}")

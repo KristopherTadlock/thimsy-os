@@ -39,7 +39,9 @@
 #ifdef __cplusplus
 #include <android/imagedecoder.h>
 #include <android/performance_hint.h>
+#ifndef NANONDK_OWN_KEY_NAMES
 #include <linux/input.h>  // NanoMenu.h keeps a deque of input_event, which this libc++ wants whole
+#endif
 #include <stddef.h>
 #include <stdint.h>
 
