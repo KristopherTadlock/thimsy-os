@@ -64,7 +64,7 @@ import re
 import struct
 import sys
 import uuid
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 MIB = 1024 * 1024
 
@@ -924,7 +924,8 @@ def parse_genimage(text: str) -> List[Tuple[str, Optional[str], Any]]:
     return block(None)
 
 
-_SIZE = re.compile(r"^(0x[0-9a-fA-F]+|\d+)\s*([kKMGT]?)$")
+# genimage's own sizes (its strtoul_suffix) take no other letter but "s" (sectors).
+_SIZE = re.compile(r"^(0x[0-9a-fA-F]+|\d+)([kKMG]?)$")
 
 
 def parse_size(text: str) -> int:
@@ -932,34 +933,61 @@ def parse_size(text: str) -> int:
     if not m:
         raise ValueError("genimage.cfg: not a size: %r" % text)
     n = int(m.group(1), 0)
-    return n * {"": 1, "k": 1024, "K": 1024, "M": MIB, "G": 1024 * MIB,
-                "T": 1024 * 1024 * MIB}[m.group(2)]
+    return n * {"": 1, "k": 1024, "K": 1024, "M": MIB, "G": 1024 * MIB}[m.group(2)]
 
 
 def _truth(val: str) -> bool:
-    return val.lower() in ("true", "yes", "on", "1")
+    """libconfuse's booleans; genimage stops at any other word."""
+    low = val.lower()
+    if low in ("true", "yes", "on"):
+        return True
+    if low in ("false", "no", "off"):
+        return False
+    raise ValueError("genimage.cfg: not true or false: %r" % val)
 
 
-def genimage_layout(text: str, ss: int = 512) -> Tuple[List[Dict[str, Any]], List[str]]:
+# The options this reader knows the meaning of. genimage has more, and some change the
+# card (bootable, read-only, hidden and no-automount set GPT attributes; gpt-no-backup
+# leaves out the backup GPT), so any other is a problem until it is read here too.
+IMAGE_OPTIONS = {"size", "hdimage", "partition"}
+HDIMAGE_OPTIONS = {"partition-table-type", "gpt-location", "disk-uuid"}
+PARTITION_OPTIONS = {"offset", "size", "image", "in-partition-table", "partition-type-uuid",
+                     "partition-uuid"}
+
+
+def genimage_layout(text: str) -> Tuple[List[Dict[str, Any]], List[str]]:
     """Every hdimage image in the file, with its partitions, in file order.
 
     Returns (images, problems). A partition without an explicit offset and
-    size is a problem: the layout is fixed by E.6, not left to genimage.
+    size is a problem: the layout is fixed by E.6, not left to genimage. So
+    are a second hdimage section, which genimage refuses, and any option
+    outside the lists above.
     """
     problems: List[str] = []
     images: List[Dict[str, Any]] = []
+
+    def known(where: str, body: List[Tuple[str, Optional[str], Any]], names: Set[str]) -> None:
+        for k, _, _ in body:
+            if k not in names:
+                problems.append("%s: gpt_check does not know the option %r" % (where, k))
+
     for key, title, body in parse_genimage(text):
         if key != "image" or not isinstance(body, list):
             continue
         hd = [b for k, _, b in body if k == "hdimage"]
         if not hd:
             continue
+        if len(hd) > 1:
+            problems.append("%s: %d hdimage sections; genimage takes one" % (title, len(hd)))
+        known("%s" % title, body, IMAGE_OPTIONS)
+        known("%s: hdimage" % title, hd[0], HDIMAGE_OPTIONS)
         opts = {k: v for k, _, v in hd[0] if not isinstance(v, list)}
         image_opts = {k: v for k, _, v in body if not isinstance(v, list)}
         parts: List[Dict[str, Any]] = []
         for k, ptitle, pbody in body:
             if k != "partition":
                 continue
+            known("%s: partition %r" % (title, ptitle), pbody, PARTITION_OPTIONS)
             p = {kk: vv for kk, _, vv in pbody if not isinstance(vv, list)}
             entry: Dict[str, Any] = {"name": ptitle or "", "raw": p}
             for need in ("offset", "size"):
@@ -973,22 +1001,25 @@ def genimage_layout(text: str, ss: int = 512) -> Tuple[List[Dict[str, Any]], Lis
             entry["uuid"] = p.get("partition-uuid", "").upper()
             parts.append(entry)
         images.append({"name": title, "hdimage": opts, "partitions": parts,
+                       "gpt_location": (parse_size(opts["gpt-location"])
+                                        if "gpt-location" in opts else None),
                        "size": parse_size(image_opts["size"]) if "size" in image_opts else None})
     return images, problems
 
 
 def check_genimage(path: str, *, family: Optional[str] = None, thimsy: bool = True,
-                   ss: int = 512, release: Optional[str] = None,
-                   device: Optional[str] = None, info_mib: Optional[int] = None) -> Report:
+                   release: Optional[str] = None, device: Optional[str] = None,
+                   info_mib: Optional[int] = None) -> Report:
     """A board's genimage.cfg, or with release and device the cfg
     tools/card_image.py wrote for that device: a board's has no GUIDs (they
     are pinned per device, OA-9), a device's has exactly the pinned ones.
     info_mib: the board's CARD_INFO_MIB, info's size in MiB."""
     rep = Report()
+    ss = 512   # genimage writes no other sector size
     with open(path, "r", encoding="utf-8") as f:
         text = f.read()
     try:
-        images, problems = genimage_layout(text, ss)
+        images, problems = genimage_layout(text)
     except ValueError as exc:
         rep.error(str(exc))
         return rep
@@ -1001,7 +1032,7 @@ def check_genimage(path: str, *, family: Optional[str] = None, thimsy: bool = Tr
         opts = im["hdimage"]
         if opts.get("partition-table-type", "").lower() != "gpt":
             rep.error("image %s: partition-table-type is not \"gpt\"" % im["name"])
-        if "gpt-location" in opts and parse_size(opts["gpt-location"]) != 2 * ss:
+        if im["gpt_location"] not in (None, 2 * ss):
             rep.error("image %s: gpt-location moved from LBA 2" % im["name"])
         parts: List[Part] = []
         raw: List[Part] = []
@@ -1105,6 +1136,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = ap.parse_args(argv)
     if bool(args.release) != bool(args.device):
         ap.error("--release and --device go together")
+    if args.genimage and args.sector_size != 512:
+        ap.error("--sector-size goes with an image: genimage writes 512-byte sectors only")
     if args.info_mib is not None and not info_mib_allowed(args.info_mib):
         ap.error("--info-mib %d is not an info size the layout allows: %s"
                  % (args.info_mib, INFO_RULE))
@@ -1117,8 +1150,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     try:
         if args.genimage:
             rep = check_genimage(args.path, family=family, thimsy=args.layout == "thimsy",
-                                 ss=args.sector_size, release=args.release,
-                                 device=args.device, info_mib=args.info_mib)
+                                 release=args.release, device=args.device,
+                                 info_mib=args.info_mib)
         else:
             rep = check_image(args.path, mode=args.mode, family=family,
                               thimsy=args.layout == "thimsy", ss=args.sector_size,
