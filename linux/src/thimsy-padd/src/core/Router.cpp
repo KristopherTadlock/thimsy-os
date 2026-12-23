@@ -182,10 +182,21 @@ void Router::syncSource(int source, const std::set<uint16_t>& keys, const std::m
 void Router::dropSource(int source, int64_t nowNs) {
     if (!merger_) return;
     now_ = nowNs;
+    // As stopMerge: the source went, the player did not let go, so no tap and no action comes of it.
     std::vector<OutEvent> out;
-    merger_->dropSource(source, &out);
+    std::set<uint16_t> gone;
+    merger_->dropSource(source, &out, &gone);
+    builtInKeysGone(gone);
+    dockWake_.padGone(dockPadBuiltIn(source));
     if (!out.empty()) emitPad(out);
     runActions();
+}
+
+void Router::builtInKeysGone(const std::set<uint16_t>& gone) {
+    chords_.keysGone(Chords::kBuiltIn, gone);
+    buttons_.keysGone(Chords::kBuiltIn, gone);
+    startSelect_.keysGone(Chords::kBuiltIn, gone);
+    mouse_.keysGone(gone);
 }
 
 // ---- external pads ----
@@ -406,10 +417,7 @@ void Router::stopMerge(int id) {
         std::vector<OutEvent> out;
         std::set<uint16_t> gone;
         merger_->detachMerged(&out, &gone);
-        chords_.keysGone(Chords::kBuiltIn, gone);
-        buttons_.keysGone(Chords::kBuiltIn, gone);
-        startSelect_.keysGone(Chords::kBuiltIn, gone);
-        mouse_.keysGone(gone);
+        builtInKeysGone(gone);
         if (!out.empty()) emitPad(out);
     }
     if (lastPressed_ == id) lastPressed_ = -1;

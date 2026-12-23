@@ -878,3 +878,78 @@ TEST(RouterLease, ASwitchReadsTheProfilesOncePerGame) {
     a.set(pp::kStagePidKey, "300", 30);  // another launch
     EXPECT_EQ(a.host.profileLoads, 3);
 }
+
+// ---- a device that goes with its buttons held ----
+
+// One of the built-in pad's devices failing (a driver reload) is the player letting go of nothing: no Quick
+// Menu, no hold to quit, no button action. The game sees its buttons let go.
+TEST(RouterSourceGone, AHeldFunctionButtonOpensNothing) {
+    Arc a({{pp::kOverlayPathKey, "a"}, {pp::kStagePidKey, "100"}});
+    a.router->tapConnected(7, 0);
+    a.key(a.buttons, BTN_TL, 1, 50);
+    a.router->dropSource(a.buttons, 60 * kMs);
+    EXPECT_EQ(l1Calls(a.host), (std::vector<std::string>{"pad BTN_TL 1", "pad BTN_TL 0"}));
+    a.fn(1, 100);
+    a.router->dropSource(a.home, 200 * kMs);
+    EXPECT_FALSE(a.host.called("summon 1 player 1"));
+    EXPECT_FALSE(a.router->intercept());
+    a.router->tick(4000 * kMs);
+    EXPECT_FALSE(a.host.called("stage close"));
+}
+
+TEST(RouterSourceGone, AHeldActionButtonFiresNothing) {
+    std::map<std::string, std::string> store = kR1TapsA;
+    store["persist.gammaos.gamepad.act0_l"] = "key=305";  // a long action too: the short one waits for the release
+    Arc a(store);
+    a.key(a.buttons, BTN_TR, 1, 100);
+    a.router->dropSource(a.buttons, 150 * kMs);
+    a.router->tick(5000 * kMs);
+    EXPECT_EQ(padCalls(a.host), std::vector<std::string>{});
+}
+
+namespace {
+
+class HeldPadHost : public LeaseHost {
+ public:
+    bool padState(int, std::set<uint16_t>* keys, std::map<uint16_t, int32_t>*) override {
+        *keys = {BTN_TL};
+        return true;
+    }
+};
+
+}  // namespace
+
+// The daemon's order at boot: an external pad is found, and may be played, before Thimsy Gamepad stands.
+TEST(RouterStart, APadThereBeforeThimsyGamepadJoinsItWithoutAPress) {
+    HeldPadHost host;
+    Router router(arcSpec(), &host);
+    router.begin(0);
+    NodeInfo n;
+    n.name = "Pad";
+    n.bus = BUS_USB;
+    n.vendor = 0x1234;
+    n.product = 1;
+    SourceCaps c;
+    c.keys = {BTN_SOUTH, BTN_EAST, BTN_TL, BTN_TR};
+    const auto l1 = [&router](int value, int64_t ms) {
+        SourceEvent e;
+        e.type = EV_KEY;
+        e.code = BTN_TL;
+        e.value = value;
+        router.externalEvent(0, e, ms * kMs);
+        SourceEvent syn;
+        syn.type = EV_SYN;
+        syn.code = SYN_REPORT;
+        router.externalEvent(0, syn, ms * kMs);
+    };
+    router.padArrived(0, n, c, 0);
+    l1(1, 10);
+    EXPECT_TRUE(host.padBatches.empty());
+    router.attachPad(std::vector<std::optional<SourceCaps>>(router.spec().sources.size()));
+    router.padReady("event9", 20 * kMs);
+    EXPECT_TRUE(router.isMerged(0));
+    l1(0, 30);
+    EXPECT_TRUE(l1Calls(host).empty());  // held since before: neither its press nor its release
+    l1(1, 40);
+    EXPECT_EQ(l1Calls(host), kL1Down);
+}

@@ -363,6 +363,9 @@ class Router {
     // Browser Mode follows the browser in front, Controller Bindings and the intercept lease;
     // Mouse Mode is off while it runs (CU-BROWSER).
     void updateBrowser();
+    // Thimsy Gamepad's keys that left with their device (a built-in source, the merged pad): every reader of
+    // the built-in controller's keys forgets them, as none was let go.
+    void builtInKeysGone(const std::set<uint16_t>& gone);
     bool storeSwap();
     bool stickClicks() const;
     void runActions();

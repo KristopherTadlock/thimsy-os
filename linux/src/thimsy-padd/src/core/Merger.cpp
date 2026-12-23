@@ -611,7 +611,9 @@ void Merger::dropSource(int source, std::vector<OutEvent>* out, std::set<uint16_
     }
     if (gone) {
         // The source went, not its keys: the pad keys only it held leave the hook's view without a
-        // release edge (no tap of a function button held as its pad went), and are reported here.
+        // release edge (no tap of a function button held as its pad went), and are reported here. The
+        // gate first: a trigger axis that went with the source gives up its L2/R2 key too.
+        gateUpdate(desired());
         const std::set<uint16_t> now = physicalKeys();
         for (uint16_t c : physical_) {
             if (now.count(c)) continue;
