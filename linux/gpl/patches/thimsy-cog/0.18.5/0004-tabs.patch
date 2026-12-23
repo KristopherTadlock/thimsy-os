@@ -12,15 +12,16 @@ SPDX-License-Identifier: MIT
  core/cog-shell.h                        |    3 
  core/cog-tabs.c                         |  380 +++++++++++++++++++++++++++
  core/cog-tabs.h                         |   67 +++++
+ core/cog.h                              |    1 
  core/meson.build                        |    2 
- launcher/cog-launcher.c                 |  441 ++++++++++++++++++++++++++++++-
+ launcher/cog-launcher.c                 |  437 ++++++++++++++++++++++++++++++-
  platform/common/cog-gl-utils.c          |  168 ++++++++++++
  platform/common/cog-gl-utils.h          |    8 +
  platform/common/meson.build             |    3 
  platform/drm/cog-drm-gles-renderer.c    |  118 ++++++++
  platform/drm/cog-drm-modeset-renderer.c |  134 ++++++++-
  platform/drm/cog-platform-drm.c         |   46 ++-
- 14 files changed, 1434 insertions(+), 45 deletions(-)
+ 15 files changed, 1431 insertions(+), 45 deletions(-)
  create mode 100644 core/cog-tabs.c
  create mode 100644 core/cog-tabs.h
 
@@ -651,6 +652,18 @@ index 0000000..ad627d7
 +gboolean cog_tabs_parse(CogTabs *tabs, const char *json);
 +
 +G_END_DECLS
+diff --git a/core/cog.h b/core/cog.h
+index 68843ce..5f0c2b1 100644
+--- a/core/cog.h
++++ b/core/cog.h
+@@ -22,6 +22,7 @@
+ #include "cog-prefix-routes-handler.h"
+ #include "cog-request-handler.h"
+ #include "cog-shell.h"
++#include "cog-tabs.h"
+ #include "cog-utils.h"
+ #include "cog-webkit-utils.h"
+ 
 diff --git a/core/meson.build b/core/meson.build
 index 8965e62..408b0b0 100644
 --- a/core/meson.build
@@ -736,7 +749,7 @@ index 849f8e9..88834a2 100644
  }
  
  static CogPlatform *
-@@ -470,17 +489,408 @@ cog_browser_im_context_init(CogBrowserImContext *self)
+@@ -470,17 +489,404 @@ cog_browser_im_context_init(CogBrowserImContext *self)
      (void) self;
  }
  
@@ -948,10 +961,6 @@ index 849f8e9..88834a2 100644
 +                                                                 wpe_view_activity_state_in_window);
 +    }
 +    cog_browser_set_active_backend(view_backend(view));
-+    if (view_backend(view) && webkit_web_view_get_allocated_width(view) > 0)
-+        wpe_view_backend_dispatch_set_size(view_backend(view),
-+                                           (uint32_t) webkit_web_view_get_allocated_width(view),
-+                                           (uint32_t) webkit_web_view_get_allocated_height(view));
 +    /* The shell's web-view is the current tab's, for the existing actions. */
 +    cog_shell_set_web_view(self->shell, view);
 +    tabs_discard(self, cog_tabs_discard_excess(self->tabs, COG_BROWSER_MAX_LOADED_TABS));
@@ -1148,7 +1157,7 @@ index 849f8e9..88834a2 100644
  
      WebKitWebContext *web_context = cog_shell_get_web_context(shell);
  
-@@ -577,12 +987,18 @@ cog_launcher_create_view(CogLauncher *self, CogShell *shell)
+@@ -577,12 +983,18 @@ cog_launcher_create_view(CogLauncher *self, CogShell *shell)
      cog_web_view_connect_default_progress_handlers(web_view);
      cog_web_view_connect_default_error_handlers(web_view);
  
@@ -1170,7 +1179,7 @@ index 849f8e9..88834a2 100644
  static void
  cog_launcher_startup(GApplication *application)
  {
-@@ -626,6 +1042,7 @@ cog_launcher_startup(GApplication *application)
+@@ -626,6 +1038,7 @@ cog_launcher_startup(GApplication *application)
      g_object_set(self->shell, "device-scale-factor", s_options.device_scale_factor, NULL);
  
      cog_shell_startup(self->shell);
@@ -1178,7 +1187,7 @@ index 849f8e9..88834a2 100644
  
      if (s_options.handler_map) {
          GHashTableIter i;
-@@ -671,6 +1088,7 @@ cog_launcher_activate(GApplication *application)
+@@ -671,6 +1084,7 @@ cog_launcher_activate(GApplication *application)
  static void
  cog_launcher_shutdown(GApplication *application)
  {
@@ -1186,7 +1195,7 @@ index 849f8e9..88834a2 100644
      cog_shell_shutdown(cog_launcher_get_shell(COG_LAUNCHER(application)));
  
      G_APPLICATION_CLASS(cog_launcher_parent_class)->shutdown(application);
-@@ -1489,6 +1907,11 @@ cog_launcher_constructed(GObject *object)
+@@ -1489,6 +1903,11 @@ cog_launcher_constructed(GObject *object)
      cog_launcher_add_action(launcher, "browser-forward", on_action_next, NULL);
      cog_launcher_add_action(launcher, "browser-reload", on_action_reload, NULL);
      cog_launcher_add_action(launcher, "browser-address", on_action_browser_address, NULL);
