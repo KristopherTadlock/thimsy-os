@@ -16,7 +16,9 @@
 //                  manifest is there and every deps line still matches the file's size, mtime and
 //                  ctime. A file whose mtime is within kCoarseNs of the deps file's own mtime is
 //                  unproven (FAT keeps mtime to 2 s, as git's index treats racy entries): compiled
-//                  again, and a rerun whose hash matches only rewrites deps. A bundle another
+//                  again, and a rerun whose hash matches only rewrites deps. One dated later than
+//                  that (copied from a PC whose clock is ahead, or a device that starts with its
+//                  clock behind) is proven: an edit would give it the time of the edit. A bundle another
 //                  compiler made (its manifest's compiler line is not the installed one's,
 //                  ShadeConfig::compiler: a system update changed shaderc, glslang or SPIRV-Cross)
 //                  is compiled again too: the key holds the compiler, so the rerun makes a new one.
@@ -313,7 +315,7 @@ inline Lookup lookup(ShadeIo& io, const std::string& cacheDir, const std::string
             l.why = std::string("changed: ") + d.path;
             return l;
         }
-        if (d.mtime_ns + kCoarseNs > depsSt.mtimeNs) {
+        if (d.mtime_ns > depsSt.mtimeNs - kCoarseNs && d.mtime_ns < depsSt.mtimeNs + kCoarseNs) {
             l.why = std::string("unproven: ") + d.path;
             return l;
         }

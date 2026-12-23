@@ -358,6 +358,25 @@ TEST(ShadeCompile, AFileWrittenWithinTwoSecondsOfTheDepsIsUnproven) {
     EXPECT_EQ(lookup(io, kCache, kPreset).why, std::string("unproven: ") + kPreset);
 }
 
+TEST(ShadeCompile, AFileDatedInTheFutureIsNotCompiledAtEveryStart) {
+    // Copied from a PC whose clock is ahead, or a device that starts with its clock behind. The
+    // rerun's deps file cannot pass that date, so "unproven" held at every start and every game.
+    FakeIo io;
+    cached(io, kKeyA);
+    FakeIo::File& deps = io.files[std::string(kCache) + "/" + kKeyA + "/deps"];
+    deps.st.mtimeNs = 100 * kSec - kCoarseNs;  // the preset's mtime is 100 s: 2 s and more after is proven
+    EXPECT_EQ(lookup(io, kCache, kPreset).need, Need::Reuse);
+    deps.st.mtimeNs = 5 * kSec;  // years behind, both files
+    EXPECT_EQ(lookup(io, kCache, kPreset).need, Need::Reuse);
+    // Just after it the two times cannot be told apart.
+    deps.st.mtimeNs = 100 * kSec - kCoarseNs + 1;
+    EXPECT_EQ(lookup(io, kCache, kPreset).why, std::string("unproven: ") + kPreset);
+    // An edit takes the time of the edit, so it still shows.
+    deps.st.mtimeNs = 5 * kSec;
+    io.files[kPreset].st.mtimeNs = 6 * kSec;
+    EXPECT_EQ(lookup(io, kCache, kPreset).why, std::string("changed: ") + kPreset);
+}
+
 TEST(ShadeCompile, ABundleAnotherCompilerMadeIsCompiledAgain) {
     const std::string now = "thimsy-shaderc 1.0.0 glslang=15.1.0 spirv-cross=1.4.309.0";
     const std::string before = "thimsy-shaderc 1.0.0 glslang=14.3.0 spirv-cross=1.3.290.0";
