@@ -1467,6 +1467,8 @@ class YabaSanshiro2CustomShader(util.TestCase):
         if not validator and os.path.exists("/root/yshader/glslangValidator"):
             validator = "/root/yshader/glslangValidator"
         if not validator:
+            if os.environ.get("CI"):
+                self.fail("glslangValidator is missing: scripts/ci_host_libraries.sh installs glslang-tools")
             self.skipTest("needs glslangValidator (THIMSY_GLSLANG or on PATH)")
         exe = self.build_preset_test()
         fx = self.path("fxg")

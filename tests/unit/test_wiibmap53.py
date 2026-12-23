@@ -194,7 +194,7 @@ class Wiring(dual.Sections):
         drop = dual.function(bmap, "void NanoMenu::bmapEditKeyboardDrop() {")
         for part in ("mOsk.miniOpen = false;", "mOskActive = false; mOsk.closing = false; mOsk.anim = 0.0f;",
                      "mOskPasswordMode = false; mOskPlaintext = false;",
-                     "mOskPasswordPrompt.clear(); mOskPasswordCallback = nullptr;", "mOskQuery.clear(); mOsk.caret = 0;"):
+                     "mOskPasswordPrompt.clear(); mOskPasswordCallback = nullptr;", "nanoosk::wipe(mOskQuery); mOsk.caret = 0;"):
             self.assertIn(part, drop)
         self.assertLess(close.index("ui->editing = false;"), close.index("ui->open = false;"))
         # Back held 3 s and the overlay hiding close the map (and so all of this).
