@@ -3,7 +3,7 @@
 - **Stage:** 1, Proof
 - **Depends on:** [AL-05](05-window-surface.md)
 - **Main design:** [android_launcher_design.md](../../android_launcher_design.md), sections 5, 11 (R2)
-- **Status:** design for review. No code yet; code follows in this pull request after the review.
+- **Status:** built and tested on GitHub. Not run on a device, and the firmware is not compiled with it. "As built" below lists what differs from the design.
 
 ## Goal
 A home app stays alive while a game runs and comes back quickly. Thimsy OS keeps exiting as it does now.
@@ -73,3 +73,29 @@ void NanoMenu::afterLaunch(LaunchResult result, const std::string& message);
 ### What is left
 - The launcher cannot start games yet: that is AL-07. Until then a start fails with "Starting games is not available yet."
 - Nothing calls `appFront()`, `appAway()` and `appLowMemory()` yet: that is AL-08.
+
+## Checks
+On GitHub, for this pull request:
+- **Every launch, before and after,** on the firmware's and Linux's features, against the pull request's base: the keys that change, their order and values, the launch itself, the end of the display, the exit and the files written are the same. Covered: a game from a system's list and from Recently Played, each with a core and with an emulator's app; the Minima theme; an app; Android's settings; the browser, chosen and asked for; the old menu's RetroArch and app; and Linux's Quick Resume. The first four, Minima and the app ran on both; settings, browser and the old menu on the firmware's features only.
+- **A test lists every `commitLaunch()` call** and what follows it. A new one fails until it is entered there. Nothing but `afterLaunch()` may end the main loop.
+- **Staying open,** once with counted and once with drawn graphics: a game and back in the four themes, Recently Played after the return, a start that fails, a start that never shows, Resume, low memory (and another window size), a card removed, another language, and the app closed while the game runs.
+- **100 games in a row,** without the sanitizers:
+
+  | After | Open files | Threads | GL objects | Memory in use | Size of the process |
+  |---|---|---|---|---|---|
+  | 1 game | 14 | 13 | 119 | 1,221,808 bytes | 50,424 KiB |
+  | 10 games | 14 | 12 | 119 | 1,232,064 bytes | 50,112 KiB |
+  | 100 games | 14 | 11 | 119 | 1,277,104 bytes | 49,796 KiB |
+
+  Memory in use grows by about 500 bytes a game. The test's own launcher keeps a record of each start, which is about that size; it was not measured apart. The picture after 100 games differs from the first in 0.01 % of its area.
+- **Linux before and after:** start 252 ms in both, processor time for a frame 208.1 and 207.3 µs, 50 draw calls in both.
+
+Not tested:
+- the launches this host cannot reach: the DS player, and Quick Resume's previews on the firmware. Their lines were read, and the list of calls covers them.
+- a video, music or the setup screens open when a game starts
+- anything on a real device: how long the return takes there, and what Android does with the memory
+
+### To check in the first firmware build
+1. It compiles.
+2. A game from a system's list, from Recently Played and from Quick Resume, and an app: Nano leaves, the game shows, and Nano is back at its place afterwards.
+3. A DS game with each DS player.
