@@ -6362,7 +6362,7 @@ index 62e77314ccd..352f0a63160 100644
      property_set("sys.gammaos.nano.menu_active", "1");
      property_set("sys.gammaos.nano.drop_input", "0");
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.cpp
-index cecc918f549..5b3d26f43bc 100644
+index cecc918f549..313a7b8c4b2 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.cpp
 @@ -25,6 +25,7 @@
@@ -7195,12 +7195,13 @@ index cecc918f549..5b3d26f43bc 100644
  
      // GammaOS: Read persist.gammaos.nano.primary_display to choose which
      // enumerated CRTC receives the XMB/menu AHB. All other displays receive
-@@ -841,6 +1374,14 @@ void drmEarlySplash(int existingFd) {
+@@ -841,6 +1374,15 @@ void drmEarlySplash(int existingFd) {
          char primaryProp[PROPERTY_VALUE_MAX] = {};
          property_get("persist.gammaos.nano.primary_display", primaryProp, "0");
          int wantIdx = atoi(primaryProp);
-+        // The platform names the main panel by its video port (DUAL-PANEL): the display on that CRTC.
-+        if (sDrmPanelMainPortHook && sDrmOutputConnector == 0) {
++        // The platform names the main panel by its video port (DUAL-PANEL): the display on that CRTC,
++        // also when the panels are lit in place of an output that could not be.
++        if (sDrmPanelMainPortHook && !outputLit) {
 +            const int port = sDrmPanelMainPortHook();
 +            wantIdx = 0;
 +            for (size_t i = 0; port >= 0 && i < sDrmDisplays.size(); i++)
@@ -7210,7 +7211,7 @@ index cecc918f549..5b3d26f43bc 100644
          if (wantIdx < 0 || wantIdx >= (int)sDrmDisplays.size()) {
              wantIdx = 0;
          }
-@@ -868,29 +1409,15 @@ void drmEarlySplash(int existingFd) {
+@@ -868,29 +1410,15 @@ void drmEarlySplash(int existingFd) {
          }
      }
  
@@ -7249,7 +7250,7 @@ index cecc918f549..5b3d26f43bc 100644
      }
  }
  
-@@ -898,194 +1425,28 @@ void drmEarlySplash(int existingFd) {
+@@ -898,194 +1426,28 @@ void drmEarlySplash(int existingFd) {
  // AHB zero-copy setup
  // ---------------------------------------------------------------------------
  
@@ -7464,7 +7465,7 @@ index cecc918f549..5b3d26f43bc 100644
  }
  
  // Set up fast GPU->DRM rendering via AHardwareBuffer.
-@@ -1167,12 +1528,20 @@ void drmSetupZeroCopy(EGLDisplay eglDpy) {
+@@ -1167,12 +1529,20 @@ void drmSetupZeroCopy(EGLDisplay eglDpy) {
          // persist.gsf.rot.1 as that display's physical orientation, and the
          // DRM-direct producers apply the same prop here. Only 180 is supported on
          // this path (a quarter turn would need the panel dimensions swapped).
@@ -7488,7 +7489,7 @@ index cecc918f549..5b3d26f43bc 100644
          sDrmSeamRotCrtc = 0;
          if (sDrmSecondaryRotDeg == 180 && sDrmVp1DisplayIdx >= 0)
              sDrmSeamRotCrtc = sDrmDisplays[sDrmVp1DisplayIdx].crtcId;
-@@ -1186,8 +1555,8 @@ void drmSetupZeroCopy(EGLDisplay eglDpy) {
+@@ -1186,8 +1556,8 @@ void drmSetupZeroCopy(EGLDisplay eglDpy) {
              sDrmPrimaryTurned   = rot && primIsVp1  && !sDrmAfbcClient;
              sDrmSecondaryTurned = rot && !primIsVp1 && !sDrmAfbcClient;
              if (sDrmSecondaryRotDeg)
@@ -7499,7 +7500,7 @@ index cecc918f549..5b3d26f43bc 100644
                        sDrmPrimaryTurned ? 1 : 0, sDrmSecondaryTurned ? 1 : 0);
          }
          if (property_get_bool("sys.gammaos.drastic_nano.phase_probe", false))
-@@ -1227,21 +1596,7 @@ void drmSetupZeroCopy(EGLDisplay eglDpy) {
+@@ -1227,21 +1597,7 @@ void drmSetupZeroCopy(EGLDisplay eglDpy) {
              // in the pre-AHB path (readback via glReadPixels) because
              // the ring has to be "all or nothing" -- a partially-allocated
              // ring would corrupt any attempt to advance renderIdx.
@@ -7522,7 +7523,7 @@ index cecc918f549..5b3d26f43bc 100644
              return;
          }
      }
-@@ -1276,27 +1631,26 @@ void drmSetupZeroCopy(EGLDisplay eglDpy) {
+@@ -1276,27 +1632,26 @@ void drmSetupZeroCopy(EGLDisplay eglDpy) {
                      // the primary AHB (same as single-display fallback).
                      ALOGW("NanoMenu DRM: secondary AHB slot %d alloc failed, "
                            "rolling back to mirror", i);
@@ -7564,7 +7565,7 @@ index cecc918f549..5b3d26f43bc 100644
      // GammaOS: DRM PRIME path requires Y-flip in the vertex shader.
      // The legacy blit path was implicitly Y-flipping while copying
      // (srcRow = ahbPtr + (srcH - 1 - dy) * ahbStride). With PRIME we
-@@ -1329,30 +1683,15 @@ void drmSetupZeroCopy(EGLDisplay eglDpy) {
+@@ -1329,30 +1684,15 @@ void drmSetupZeroCopy(EGLDisplay eglDpy) {
  // Reproduce the logical->panel "install" matrix that NanoMenu::initShaders()
  // computes from the DRM orientation + flip props, for callers that draw
  // DRM-direct but never construct a NanoMenu (the drastic single-panel
@@ -7599,7 +7600,7 @@ index cecc918f549..5b3d26f43bc 100644
  }
  
  // GammaOS hardware rotation key (force-SF home): nano's own SurfaceFlinger layer is NOT turned
-@@ -1364,15 +1703,58 @@ void drmBuildInstallMatrix(float out[4], int degrees) {
+@@ -1364,15 +1704,58 @@ void drmBuildInstallMatrix(float out[4], int degrees) {
  // SF window path is not the AHB scanout path). Only meaningful when nano is NOT DRM-direct.
  void nanoSetOverlayRenderRotation(int rot) {
      if (sDrmActive) return;   // DRM-direct home bakes rotation into the install matrix already
@@ -7664,7 +7665,7 @@ index cecc918f549..5b3d26f43bc 100644
  // ---------------------------------------------------------------------------
  // Rendering helpers
  // ---------------------------------------------------------------------------
-@@ -1605,11 +1987,41 @@ static int drmCrtcIndex(int fd, uint32_t crtcId) {
+@@ -1605,11 +1988,41 @@ static int drmCrtcIndex(int fd, uint32_t crtcId) {
      res2.count_crtcs = res.count_crtcs < 16 ? res.count_crtcs : 16;
      res2.crtc_id_ptr = (uint64_t)(uintptr_t)crtcs;
      if (ioctl(fd, DRM_IOCTL_MODE_GETRESOURCES, &res2) != 0) return -1;
@@ -7707,7 +7708,7 @@ index cecc918f549..5b3d26f43bc 100644
  // Measure the raw vblank phase between the two CRTCs, independent of any
  // atomic commit. DRM_IOCTL_WAIT_VBLANK with RELATIVE 1 blocks until that
  // pipe's next vblank and reports its timestamp, so waiting on pipe A and then
-@@ -1863,7 +2275,9 @@ struct FlipJob {
+@@ -1863,7 +2276,9 @@ struct FlipJob {
  static bool sFlipSecSkipped = false; static int sFlipSecSlot = -1;   // flip thread -> main thread (under sFlipMu)
  static uint32_t sFlipSecSkips = 0; static bool sFlipSplitOff = false;
  static std::mutex sFlipMu;
@@ -7718,7 +7719,7 @@ index cecc918f549..5b3d26f43bc 100644
  static bool sFlipBusy = false, sFlipThreadStarted = false;
  static FlipJob sFlipJob;
  static int sFlipResult = 0, sFlipErrno = 0;
-@@ -2165,6 +2579,11 @@ void drmFlipRingSlot(int idx, bool skipNonPrimary) {
+@@ -2165,6 +2580,11 @@ void drmFlipRingSlot(int idx, bool skipNonPrimary) {
          }
      }
  
@@ -7730,7 +7731,7 @@ index cecc918f549..5b3d26f43bc 100644
      // Frame-sync mode: delay the SECONDARY CRTC's flip by one refresh so
      // its logical content matches what the PRIMARY CRTC is showing at
      // the same wall-clock moment.
-@@ -2254,7 +2673,7 @@ void drmFlipRingSlot(int idx, bool skipNonPrimary) {
+@@ -2254,7 +2674,7 @@ void drmFlipRingSlot(int idx, bool skipNonPrimary) {
      const bool primeActive = (prim.drmFbId != 0) &&
                               (!sec.ahb || sec.drmFbId != 0);
      const bool haveSecondary = (sec.ahb != nullptr);
@@ -7739,7 +7740,7 @@ index cecc918f549..5b3d26f43bc 100644
  
      // GPU fence wait. Two paths:
      //
-@@ -2356,9 +2775,7 @@ void drmFlipRingSlot(int idx, bool skipNonPrimary) {
+@@ -2356,9 +2776,7 @@ void drmFlipRingSlot(int idx, bool skipNonPrimary) {
                                              fenceUsed ? primaryFenceFd : -1,
                                              nullptr, &primaryPtr);
          if (lockErr != 0 || !primaryPtr) {
@@ -7750,7 +7751,7 @@ index cecc918f549..5b3d26f43bc 100644
              if (verbose) ALOGW("NanoMenu DRM: primary AHB lock failed %d (slot=%d)",
                                 lockErr, idx);
              return;
-@@ -2628,6 +3045,7 @@ void drmFlipRingSlot(int idx, bool skipNonPrimary) {
+@@ -2628,6 +3046,7 @@ void drmFlipRingSlot(int idx, bool skipNonPrimary) {
                  (sDrmVblankBroken || sDrmDisplays.size() > 1) &&
                  (sVsyncEnabled != 0);
          flip.flags = wantEvent ? DRM_MODE_PAGE_FLIP_EVENT : 0;
@@ -7758,7 +7759,7 @@ index cecc918f549..5b3d26f43bc 100644
          // Pre-check: if this CRTC still has a pending flip from a prior
          // iteration, don't submit another one. The kernel would EBUSY us
          // anyway, and submitting too early is what caused the tearing
-@@ -2779,8 +3197,7 @@ void drmFlipAll() {
+@@ -2779,8 +3198,7 @@ void drmFlipAll() {
  //
  // Uses poll() with a 100 ms timeout per event so a dropped/missing event
  // (driver bug) doesn't wedge the render thread forever. If an event is
@@ -7768,7 +7769,7 @@ index cecc918f549..5b3d26f43bc 100644
  bool drmAnyCrtcPending() {
      for (int i = 0; i < sCrtcTrackCount; i++) {
          if (sCrtcPending[i] > 0) return true;
-@@ -2836,8 +3253,7 @@ void drmDrainPageFlipEvents() {
+@@ -2836,8 +3254,7 @@ void drmDrainPageFlipEvents() {
          if (pr < 0) {
              if (errno == EINTR) continue;
              // fd broken -- abandon the drain so we don't spin
@@ -7778,7 +7779,7 @@ index cecc918f549..5b3d26f43bc 100644
              return;
          }
          if (pr == 0) {
-@@ -2851,15 +3267,13 @@ void drmDrainPageFlipEvents() {
+@@ -2851,15 +3268,13 @@ void drmDrainPageFlipEvents() {
                        sPendingFlipEvents);
              }
              // Reset so we don't accumulate stale debt.
@@ -7796,7 +7797,7 @@ index cecc918f549..5b3d26f43bc 100644
              return;
          }
          // Walk the event records. Each one starts with a drm_event header
-@@ -2871,7 +3285,7 @@ void drmDrainPageFlipEvents() {
+@@ -2871,7 +3286,7 @@ void drmDrainPageFlipEvents() {
              struct drm_event* ev = (struct drm_event*)p;
              if (ev->length == 0 || p + ev->length > end) break;
              if (ev->type == DRM_EVENT_FLIP_COMPLETE &&
@@ -7805,7 +7806,7 @@ index cecc918f549..5b3d26f43bc 100644
                  sPendingFlipEvents--;
                  // Decrement per-CRTC pending count for this specific
                  // CRTC so the next iteration's submit for the same CRTC
-@@ -3070,6 +3484,11 @@ void drmPushFrame(uint32_t glWidth, uint32_t glHeight) {
+@@ -3070,6 +3485,11 @@ void drmPushFrame(uint32_t glWidth, uint32_t glHeight) {
  
      int64_t tCopy = verbose ? (systemTime(SYSTEM_TIME_MONOTONIC) / 1000LL) : 0;
  
@@ -7817,7 +7818,7 @@ index cecc918f549..5b3d26f43bc 100644
      // Page flip each display
      for (auto& d : sDrmDisplays) {
          int idx = 1 - d.activeBuffer;
-@@ -3108,6 +3527,9 @@ void drmPushFrame(uint32_t glWidth, uint32_t glHeight) {
+@@ -3108,6 +3528,9 @@ void drmPushFrame(uint32_t glWidth, uint32_t glHeight) {
  // Stop DRM direct rendering (HWC has taken over)
  void drmStop() {
      if (!sDrmActive) return;
@@ -7827,7 +7828,7 @@ index cecc918f549..5b3d26f43bc 100644
      sDrmActive = false;
      // GammaOS: release the SurfaceFlinger composition gate now that HWC
      // owns the display again. Mirrors the set at drmEarlySplash().
-@@ -3134,32 +3556,9 @@ void drmStop() {
+@@ -3134,32 +3557,9 @@ void drmStop() {
      // slot 0 so they tear down with the ring. The EGLDisplay is retrieved
      // once and reused for every slot's eglDestroyImageKHR.
      EGLDisplay eglDpy = eglGetCurrentDisplay();
@@ -7862,7 +7863,7 @@ index cecc918f549..5b3d26f43bc 100644
          // Release any lingering EGL fence for this slot. These normally
          // get destroyed when drmFlipRingSlot consumes them, but a
          // pending fence can outlive the loop if QR was interrupted
-@@ -3334,8 +3733,7 @@ void drmResumeRecommit() {
+@@ -3334,8 +3734,7 @@ void drmResumeRecommit() {
          char buf[4096];
          if (read(sDrmFd, buf, sizeof(buf)) <= 0) break;
      }
