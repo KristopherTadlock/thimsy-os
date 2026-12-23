@@ -3,7 +3,7 @@
 //
 // gammapad's player-slot rules, for thimsy-padd (player_slots_plan.md sections 5, 7 and 19;
 // docs/linux/DECISIONS.md OA-85). Everything below the line that says so is copied word for word from
-// Android's frameworks/native/services/gammapad/PadSlots.h (patches/thimsy/0013-frameworks-native.patch),
+// Android's frameworks/native/services/gammapad/PadSlots.h (patches/thimsy/0016-frameworks-native.patch),
 // whose tests are gammapad's PadSlots_test.cpp: the players.txt grammar, when players 2 to 16 may send
 // (decideGate), which devices exist (SlotLifecycle), which of several pads has an axis (axisWins), a controller's key and the nodes that belong to it,
 // Nano's commands and the reports back, the Vibrate rule and the slots file. padd uses it as it is, so

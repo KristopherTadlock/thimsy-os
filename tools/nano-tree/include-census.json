@@ -4914,6 +4914,7 @@
   "platform/linux/tests/overlay_plane_test.cpp": {
    "includes": [
     "lib:egl:EGL/egl.h",
+    "libthimsy:thimsy/users.h",
     "missing:GamePause.h",
     "missing:compat_test_util.h",
     "missing:display/DisplayOverlayPlane.h",
