@@ -393,6 +393,13 @@ static inline int sb_tok_(const char** cur, char* out, size_t cap) {
     return 1;
 }
 
+/* Whether nothing but spaces and tabs is left; *cur then shows what is. (sb_tok_ says 0 for a token
+ * too long for its buffer as well.) */
+static inline int sb_end_(const char** cur) {
+    while (**cur == ' ' || **cur == '\t') (*cur)++;
+    return **cur == '\0';
+}
+
 /* The rest of the line after leading spaces, into out. 0 when empty or too long. */
 static inline int sb_rest_(const char* cur, char* out, size_t cap) {
     size_t n;
@@ -608,7 +615,7 @@ static inline int sb_parse_pass_(const char* rest, sb_manifest* m, char* err, si
     const char* cur = rest;
     long index;
     sb_pass* p;
-    int have[7] = {0, 0, 0, 0, 0, 0, 0}; /* scale filter wrap mipmap format variants alias/mod (format 2 duplicates) */
+    int have[8] = {0, 0, 0, 0, 0, 0, 0, 0}; /* scale filter wrap mipmap format variants alias mod (format 2 duplicates) */
     if (!sb_tok_(&cur, tok, sizeof(tok)) || !sb_int_(tok, 0, sb_max_passes(m->format) - 1, &index))
         return sb_fail_(err, err_len, line, "pass needs an index within the format's limit", tok);
     if (index != m->pass_count) return sb_fail_(err, err_len, line, "passes must be numbered in order from 0", tok);
@@ -692,8 +699,8 @@ static inline int sb_parse_pass_(const char* rest, sb_manifest* m, char* err, si
             memcpy(p->alias, v, strlen(v) + 1);
         } else if (!strcmp(tok, "mod")) {
             long mod;
+            slot = 7;
             if (!sb_int_(v, 0, 1L << 30, &mod)) return sb_fail_(err, err_len, line, "bad mod", v);
-            if (m->format >= 2 && p->frame_count_mod) return sb_fail_(err, err_len, line, "option given twice", tok);
             p->frame_count_mod = (int)mod;
         } else {
             return sb_fail_(err, err_len, line, "unknown pass option", tok);
@@ -737,7 +744,7 @@ static inline int sb_parse_param_(const char* rest, sb_manifest* m, char* err, s
     p->step = vals[3];
     if (p->min > p->max || p->def < p->min || p->def > p->max || p->step < 0.0f)
         return sb_fail_(err, err_len, line, "param range is inconsistent", p->uniform);
-    if (sb_tok_(&cur, tok, sizeof(tok))) return sb_fail_(err, err_len, line, "trailing text", tok);
+    if (!sb_end_(&cur)) return sb_fail_(err, err_len, line, "trailing text", cur);
     m->param_count++;
     return 1;
 }
@@ -767,7 +774,7 @@ static inline int sb_parse_lut_(const char* rest, sb_manifest* m, char* err, siz
     if (!sb_tok_(&cur, tok, sizeof(tok)) || !sb_parse_wrap_(tok, &l->wrap) || !sb_tok_(&cur, tok, sizeof(tok)) ||
         !sb_parse_flag_(tok, &l->mipmap))
         return sb_fail_(err, err_len, line, "lut needs filter wrap mipmap", l->name);
-    if (sb_tok_(&cur, tok, sizeof(tok))) return sb_fail_(err, err_len, line, "trailing text", tok);
+    if (!sb_end_(&cur)) return sb_fail_(err, err_len, line, "trailing text", cur);
     m->lut_count++;
     return 1;
 }
@@ -813,7 +820,7 @@ static inline int sb_parse_bind_(const char* rest, sb_manifest* m, char* err, si
     if (sb_tok_(&cur, tok, sizeof(tok))) {
         if (strcmp(tok, "vec2") != 0) return sb_fail_(err, err_len, line, "trailing text", tok);
         b->vec2 = 1;
-        if (sb_tok_(&cur, tok, sizeof(tok))) return sb_fail_(err, err_len, line, "trailing text", tok);
+        if (!sb_end_(&cur)) return sb_fail_(err, err_len, line, "trailing text", cur);
     }
     m->bind_count++;
     return 1;
@@ -935,7 +942,7 @@ static inline int sb_manifest_parse(const char* text, size_t len, sb_manifest* m
         if (line == 1 && !strcmp(word, "thimsy-bundle")) {
             char v[32];
             long f;
-            if (!sb_tok_(&cur, v, sizeof(v)) || !sb_int_(v, 0, 1000000, &f) || sb_tok_(&cur, word, sizeof(word)))
+            if (!sb_tok_(&cur, v, sizeof(v)) || !sb_int_(v, 0, 1000000, &f) || !sb_end_(&cur))
                 return sb_fail_(err, err_len, line, "thimsy-bundle needs a format number", NULL);
             if (f != 2) {
                 if (err && err_len) snprintf(err, err_len, "bundle format %ld", f);
@@ -953,7 +960,7 @@ static inline int sb_manifest_parse(const char* text, size_t len, sb_manifest* m
             else if (!strcmp(v, "es300")) m->needs = SB_NEEDS_ES300;
             else if (!strcmp(v, "es310")) m->needs = SB_NEEDS_ES310;
             else return sb_fail_(err, err_len, line, "unknown GLSL level", v);
-            if (sb_tok_(&cur, v, sizeof(v))) return sb_fail_(err, err_len, line, "trailing text", v);
+            if (!sb_end_(&cur)) return sb_fail_(err, err_len, line, "trailing text", cur);
             seen.needs = 1;
         } else if (!strcmp(word, "pass")) {
             if (!sb_parse_pass_(cur, m, err, err_len, line)) return SB_PARSE_FAIL;
@@ -967,7 +974,7 @@ static inline int sb_manifest_parse(const char* text, size_t len, sb_manifest* m
             t = gs_type_parse(name);
             if (t == GS_TYPE_UNKNOWN || gs_type_is_custom(t) || strcmp(gs_type_name(t), name) != 0)
                 return sb_fail_(err, err_len, line, "builtin names a built-in type by its name", name);
-            if (sb_tok_(&cur, name, sizeof(name))) return sb_fail_(err, err_len, line, "trailing text", name);
+            if (!sb_end_(&cur)) return sb_fail_(err, err_len, line, "trailing text", cur);
             m->builtin = t;
             seen.builtin = 1;
         } else if (!strcmp(word, "lut")) {
@@ -978,6 +985,7 @@ static inline int sb_manifest_parse(const char* text, size_t len, sb_manifest* m
             if (seen.history && m->format >= 2) return sb_fail_(err, err_len, line, "history listed twice", NULL);
             if (!sb_tok_(&cur, v, sizeof(v)) || !sb_int_(v, 0, sb_max_history(m->format), &d))
                 return sb_fail_(err, err_len, line, "history depth is beyond the format's limit", NULL);
+            if (!sb_end_(&cur)) return sb_fail_(err, err_len, line, "trailing text", cur);
             m->history = (int)d;
             seen.history = 1;
         } else if (!strcmp(word, "feedback")) {
@@ -985,10 +993,12 @@ static inline int sb_manifest_parse(const char* text, size_t len, sb_manifest* m
             long p;
             if (!sb_tok_(&cur, v, sizeof(v)) || !sb_int_(v, 0, sb_max_passes(m->format) - 1, &p))
                 return sb_fail_(err, err_len, line, "feedback needs a pass index", NULL);
+            if (!sb_end_(&cur)) return sb_fail_(err, err_len, line, "trailing text", cur);
             if (m->feedback[p] && m->format >= 2) return sb_fail_(err, err_len, line, "feedback listed twice", v);
             m->feedback[p] = 1;
         } else if (!strcmp(word, "fragcoord-last")) {
             if (seen.fragcoord && m->format >= 2) return sb_fail_(err, err_len, line, "fragcoord-last listed twice", NULL);
+            if (!sb_end_(&cur)) return sb_fail_(err, err_len, line, "trailing text", cur);
             m->fragcoord_last = 1;
             seen.fragcoord = 1;
         } else if (m->format >= 2 && !strcmp(word, "target")) {
@@ -996,7 +1006,7 @@ static inline int sb_manifest_parse(const char* text, size_t len, sb_manifest* m
             if (seen.target) return sb_fail_(err, err_len, line, "target listed twice", NULL);
             if (!sb_tok_(&cur, v, sizeof(v)) || !gs_target_parse_strict(v, strlen(v), &m->target))
                 return sb_fail_(err, err_len, line, "target is surface or composition", NULL);
-            if (sb_tok_(&cur, v, sizeof(v))) return sb_fail_(err, err_len, line, "trailing text", v);
+            if (!sb_end_(&cur)) return sb_fail_(err, err_len, line, "trailing text", cur);
             seen.target = 1;
         } else if (m->format >= 2 && !strcmp(word, "target-from")) {
             char v[32];
@@ -1004,19 +1014,19 @@ static inline int sb_manifest_parse(const char* text, size_t len, sb_manifest* m
             if (!sb_tok_(&cur, v, sizeof(v)) || !gs_target_origin_parse(v, strlen(v), &m->target_from) ||
                 m->target_from == GS_ORIGIN_MENU)
                 return sb_fail_(err, err_len, line, "target-from is preset, pragma or default", NULL);
-            if (sb_tok_(&cur, v, sizeof(v))) return sb_fail_(err, err_len, line, "trailing text", v);
+            if (!sb_end_(&cur)) return sb_fail_(err, err_len, line, "trailing text", cur);
             seen.target_from = 1;
         } else if (m->format >= 2 && !strcmp(word, "geometry")) {
             char v[32];
             if (seen.geometry) return sb_fail_(err, err_len, line, "geometry listed twice", NULL);
-            if (!sb_tok_(&cur, v, sizeof(v)) || strcmp(v, "quad01") != 0 || sb_tok_(&cur, v, sizeof(v)))
+            if (!sb_tok_(&cur, v, sizeof(v)) || strcmp(v, "quad01") != 0 || !sb_end_(&cur))
                 return sb_fail_(err, err_len, line, "geometry is quad01", NULL);
             m->geometry_quad01 = 1;
             seen.geometry = 1;
         } else if (m->format >= 2 && !strcmp(word, "preamble")) {
             char v[32];
             if (seen.preamble) return sb_fail_(err, err_len, line, "preamble listed twice", NULL);
-            if (!sb_tok_(&cur, v, sizeof(v)) || strcmp(v, "bare") != 0 || sb_tok_(&cur, v, sizeof(v)))
+            if (!sb_tok_(&cur, v, sizeof(v)) || strcmp(v, "bare") != 0 || !sb_end_(&cur))
                 return sb_fail_(err, err_len, line, "preamble is bare", NULL);
             m->preamble_bare = 1;
             seen.preamble = 1;
