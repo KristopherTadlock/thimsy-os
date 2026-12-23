@@ -81,6 +81,16 @@ inline int barsOfRssi(int rssi) {
     return 0;
 }
 
+// Whether Nano's start may switch the radio on (Android; Linux's boot script follows the switch): only
+// when Android's own record of the switch says on and Airplane Mode is off. AIRPLANE and WIFION are what
+// `settings get global airplane_mode_on` and `wifi_on` printed: wifi_on is 0 when the player turned it
+// off, 1 to 3 when on (2 and 3: with Airplane Mode's say in it), "null" when never set. One that could
+// not be read ("") leaves the radio alone.
+inline bool mayStartRadio(const std::string& airplane, const std::string& wifiOn) {
+    const bool airplaneOff = airplane.compare(0, 1, "0") == 0 || airplane.compare(0, 4, "null") == 0;
+    return airplaneOff && !wifiOn.empty() && wifiOn[0] >= '1' && wifiOn[0] <= '3';
+}
+
 // How long an attempt may take before the system is declared silent. A network that connected
 // before is only disabled after three failed authentications (Android's
 // config_wifiDisableReasonAuthenticationFailureThreshold), so it gets the longer wait; a new

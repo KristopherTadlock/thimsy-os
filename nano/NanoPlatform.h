@@ -456,7 +456,8 @@ class Network {
     };
 
     // The net poll thread (NanoMenuNet.cpp). autoEnableWifi: once at its start, turns the radio on
-    // when it is off and networks are saved (the firmware's "remember last on/off"). pollState:
+    // when it is off though it should be on and networks are saved; never one the player turned off, nor in
+    // Airplane Mode (the firmware: nanowifi::mayStartRadio; Linux's boot script follows the switch). pollState:
     // each tick the bridge did not answer, the state written in place over the caller's
     // Unknown/0/"" (wifiBars 0-4, wifiSsid the connected network's, btConnected the devices
     // connected); what can't be read is left as it was.

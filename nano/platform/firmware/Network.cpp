@@ -287,10 +287,13 @@ class FirmwareNetwork : public nanoplat::Network {
  public:
     // NanoMenuNet.cpp: netPollThreadFunc()'s start.
     void autoEnableWifi() override {
-        // Once, at the start, when it is off and networks are saved. Never in Airplane Mode
-        // (nano-144 review 52): it stays as the player left it across a reboot.
-        if (runCmdShellout("settings get global airplane_mode_on 2>/dev/null").compare(0, 1, "1") == 0) {
-            ALOGI("Nano: Airplane Mode is on, Wi-Fi left off");
+        // Once, at the start: Android brings the radio back by itself, this only helps it along when
+        // it is on by its own record (wifi_on), networks are saved and it is off all the same. A radio
+        // the player turned off stays off over a restart, as on Linux, and in Airplane Mode too
+        // (nano-144 review 52).
+        if (!nanowifi::mayStartRadio(runCmdShellout("settings get global airplane_mode_on 2>/dev/null"),
+                                     runCmdShellout("settings get global wifi_on 2>/dev/null"))) {
+            ALOGI("Nano: Wi-Fi is turned off or Airplane Mode is on: left as it is");
             return;
         }
         if (nanonet::parseWifiStatus(runCmdShellout("cmd wifi status 2>/dev/null")).on) return;
