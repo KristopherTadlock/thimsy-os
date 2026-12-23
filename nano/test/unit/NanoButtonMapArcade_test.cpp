@@ -1,7 +1,7 @@
 // The button map's arcade tables (NanoButtonMapArcade): the bounded binary search over a sorted
 // table, one "=parent" step, the refusals, and each core's RetroPad -> game button layout. The
-// fixtures (test/fixtures/buttonmap/arcade) are excerpts of the tables tools/arcade-inputs writes
-// (mods/buttonmap-arcade in the build repo), header and layouts unchanged.
+// fixtures (test/fixtures/buttonmap/arcade) are excerpts of older tables of tools/arcade-inputs; the tables
+// the image ships (mods/buttonmap-arcade in the build repo) are read too, and held to the fixtures' buttons.
 
 #include <gtest/gtest.h>
 
@@ -39,6 +39,18 @@ std::string tiny(std::initializer_list<const char*> sets) {
     return t;
 }
 
+// The cores with a table, and the settings that pick a game's layout: device type, MAME's button profiles.
+struct Core {
+    const char* name;
+    std::vector<std::pair<int, bool>> settings;
+};
+const std::vector<Core>& cores() {
+    static const std::vector<Core> all = {{"mamearcade", {{1, true}, {1, false}}},
+                                          {"mame2003_plus", {{1, false}, {257, false}, {513, false}, {769, false}}},
+                                          {"fbneo", {{1, false}, {517, false}, {261, false}}}};
+    return all;
+}
+
 }  // namespace
 
 TEST(ArcadeKey, NormalisesTheZipName) {
@@ -66,16 +78,9 @@ TEST(ArcadeTable, TablesForTheShippedCores) {
 TEST(ArcadeTable, EveryShippedLineIsRead) {
     const std::string thimsy = nanotest::buildRepo("mods/buttonmap-arcade/mame.tsv");
     if (thimsy.empty()) GTEST_SKIP() << "the build repo's mods/buttonmap-arcade is not reachable (THIMSY_DIR)";
-    struct Core {
-        const char* name;
-        std::vector<std::pair<int, bool>> settings;   // device type, MAME's button profiles
-    };
-    const std::vector<Core> cores = {{"mamearcade", {{1, true}, {1, false}}},
-                                     {"mame2003_plus", {{1, false}, {257, false}, {513, false}, {769, false}}},
-                                     {"fbneo", {{1, false}, {517, false}, {261, false}}}};
     // What a layout may name: RetroPad's buttons, "-" or nothing for none.
     const std::set<std::string> pads = {"", "-", "b", "a", "y", "x", "l", "r", "l2", "r2", "l3", "r3"};
-    for (const Core& c : cores) {
+    for (const Core& c : cores()) {
         const std::string file = thimsy + "/mods/buttonmap-arcade/" + tableFor(c.name);
         ArcadeHeader h;
         ASSERT_TRUE(readArcadeHeader(file, &h)) << file;
@@ -109,6 +114,40 @@ TEST(ArcadeTable, EveryShippedLineIsRead) {
             for (const auto& s : c.settings)
                 EXPECT_TRUE(layoutFor(g, h, c.name, s.first, s.second).ok) << file << " " << s.first << ": " << kv.second;
         }
+    }
+}
+
+// The exact buttons the tests below ask of the fixtures are the shipped tables' too, for every game of the
+// fixtures and every setting. Layout names are numbered anew at each refresh, and names are added: neither counts.
+TEST(ArcadeTable, ShippedGamesHaveTheFixturesButtons) {
+    const std::string thimsy = nanotest::buildRepo("mods/buttonmap-arcade/mame.tsv");
+    if (thimsy.empty()) GTEST_SKIP() << "the build repo's mods/buttonmap-arcade is not reachable (THIMSY_DIR)";
+    for (const Core& c : cores()) {
+        const std::string shipped = thimsy + "/mods/buttonmap-arcade/" + tableFor(c.name);
+        int games = 0;
+        std::ifstream in(table(tableFor(c.name)), std::ios::binary);
+        for (std::string line; std::getline(in, line);) {
+            if (line.empty() || line[0] == '#') continue;
+            const std::string set = line.substr(0, line.find('\t'));
+            const std::string where = std::string(c.name) + " " + set;
+            games++;
+            ArcadeHeader wantHeader, h;
+            ArcadeGame want, g;
+            ASSERT_EQ(Lookup::kFound, lookupArcadeGame(table(tableFor(c.name)), set, &want, &wantHeader)) << where;
+            ASSERT_EQ(Lookup::kFound, lookupArcadeGame(shipped, set, &g, &h)) << where;
+            EXPECT_EQ(want.cls, g.cls) << where;
+            EXPECT_EQ(want.ways, g.ways) << where;
+            EXPECT_EQ(want.buttons, g.buttons) << where;
+            EXPECT_EQ(want.buttonsKnown, g.buttonsKnown) << where;
+            for (const auto& s : c.settings) {
+                const ArcadeLayout a = layoutFor(want, wantHeader, c.name, s.first, s.second);
+                const ArcadeLayout b = layoutFor(g, h, c.name, s.first, s.second);
+                EXPECT_TRUE(b.ok) << where << " " << s.first;
+                EXPECT_TRUE(a.button == b.button) << where << " " << s.first;
+                EXPECT_TRUE(a.macro == b.macro) << where << " " << s.first;
+            }
+        }
+        EXPECT_TRUE(games > 0) << c.name;
     }
 }
 
@@ -527,6 +566,16 @@ TEST(ArcadeNames, RetroPadNames) {
     n = names("mame.tsv", "arkanoid", "mamearcade", 1, true);
     EXPECT_EQ("Spinner", n["left"]);
     EXPECT_EQ(0u, n.count("up"));
+    // A trackball and a gun on all four directions.
+    ArcadeLayout plain;
+    plain.ok = true;
+    for (const auto& c : {std::make_pair("trackball", "Trackball"), std::make_pair("lightgun", "Light gun")}) {
+        ArcadeGame aimed;
+        aimed.cls = c.first;
+        n = retroPadNames(aimed, plain);
+        EXPECT_EQ(c.second, n["left"]);
+        EXPECT_EQ(c.second, n["up"]);
+    }
     // FinalBurn Neo: its macros on their pads; MAME 2003-Plus by device type.
     n = names("fbneo.tsv", "sf2", "fbneo", 1, false);
     EXPECT_EQ("3x Punch", n["l2"]);
@@ -556,6 +605,9 @@ TEST(ArcadeLayout, Mame2003PlusDeviceTypes) {
     l = layoutFor(g, h, "mame2003_plus", 257, false);   // Fightstick: HP on R, HK on R2
     EXPECT_EQ(3, l.button["r"]);
     EXPECT_EQ(6, l.button["r2"]);
+    l = layoutFor(g, h, "mame2003_plus", 513, false);   // 8-Button: HP on L, HK on L2
+    EXPECT_EQ(3, l.button["l"]);
+    EXPECT_EQ(6, l.button["l2"]);
     EXPECT_EQ("1", layoutFor(g, h, "mame2003_plus", 12345, false).name);   // unknown: RetroPad
     EXPECT_FALSE(layoutFor(g, h, "mamearcade", 1, true).ok);   // a line without on/off
 }
@@ -622,6 +674,8 @@ TEST(ArcadeDrawing, EachClassItsPanel) {
     }
     t.cls = "buttons";
     t.buttons = 8;
+    EXPECT_EQ("arcade6", drawingFor(t));
+    t.buttons = 5;   // no panel of five: a button 5 would have no place on arcade4
     EXPECT_EQ("arcade6", drawingFor(t));
 }
 
