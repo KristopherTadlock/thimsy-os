@@ -3,7 +3,8 @@ registries are split into per-package fragments, so work packages that run side 
 same file. This test checks, without a compiler, that:
 
   - every nano/platform/linux/settings.d/*.inc is named in Settings.cpp's __has_include list, and its
-    rows are well formed X-macro rows (a known kind and encoding, a real Cap in a gated row);
+    rows are well formed X-macro rows (a known kind and encoding, a real Cap in a gated row), each
+    kept in a property no other setting is kept in;
   - every nano/platform/linux/controlkeys.d/*.inc is named in ControlKeys.cpp's list;
   - every nano/platform/linux/tests/*_test.cpp is registered once, in platform.mk or a mk.d fragment,
     and the mk.d fragments only add to the test list;
@@ -109,6 +110,41 @@ class SettingsFragments(unittest.TestCase):
                     self.assertTrue(linux_key, "%s: an Android table's row names the property it is kept in" % where)
                 if kind == "PropPrefix":
                     self.assertTrue(key.endswith("."), where)
+
+    def test_each_row_keeps_its_value_in_a_property_of_its_own(self):
+        # Two rows kept in one property would move together, and a row kept in a radio's switch or in
+        # Screen Orientation's key would change it without the action that goes with it. A setting
+        # outside persist.* would be gone after a restart. Settings.cpp's fragmentProblems() looks at
+        # the settings' names, not at the properties they are kept in.
+        cpp = _read(os.path.join(LINUX, "Settings.cpp"))
+        owner = {}
+        for table in ("kNanoPreferences", "kSessionSettings", "kNative", "kRadios"):
+            body = cpp.split(" %s[] = {" % table, 1)[1].split("\n};", 1)[0]
+            for line in body.splitlines():
+                for prop in re.findall(r'"(persist\.[^"]+)"', line.split("//", 1)[0]):
+                    owner[prop] = table
+        for prop in ("persist.gammaos.nano.nav_sounds", "persist.gammaos.display.audio",
+                     "persist.gammaos.nano.fontscale", "persist.thimsy.wifi.enabled"):
+            self.assertIn(prop, owner)   # one of each table: the tables were read
+        prefixes = []
+        for n in _listdir(os.path.join(LINUX, "settings.d"), ".inc"):
+            for i, line in enumerate(_read(os.path.join(LINUX, "settings.d", n)).splitlines(), 1):
+                m = SETTING_ROW.match(line.strip()) or SETTING_IF_ROW.match(line.strip())
+                if m is None:
+                    continue   # a comment (test_rows_are_well_formed)
+                kind, key, linux_key, _enc = m.groups()[-4:]
+                where = "settings.d/%s:%d" % (n, i)
+                prop = linux_key or key
+                if kind == "PropPrefix":
+                    prefixes.append((prop, where))
+                    continue
+                self.assertIsNone(owner.get(prop), "%s: %s is already another setting's" % (where, prop))
+                owner[prop] = where
+                if kind != "PropReadOnly":
+                    self.assertTrue(prop.startswith("persist."), "%s: %s is lost at a restart" % (where, prop))
+        for prefix, where in prefixes:
+            covered = [p for p in owner if p.startswith(prefix)]
+            self.assertEqual(covered, [], "%s: the prefix covers settings with rows of their own" % where)
 
     def test_reg_nano_rows(self):
         text = _read(os.path.join(LINUX, "settings.d", "reg-nano.inc"))
