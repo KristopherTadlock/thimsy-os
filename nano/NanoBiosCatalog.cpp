@@ -976,7 +976,7 @@ const char* slotLayoutName(int kind) {
 
 bool nameMatches(const File& f, const std::string& name, uint64_t size) {
     if (f.match != MATCH_NAME || strcasecmp(name.c_str(), f.name) != 0) return false;
-    if (!f.size) return true;
+    if (!f.size) return size > 0;   // an empty file is none of them, and would keep the real one out for good
     return f.sizeMax ? size >= f.size && size <= f.sizeMax : size == f.size;
 }
 
@@ -1231,11 +1231,28 @@ std::string ps2RomverLabel(const std::string& romver, int* region) {
     return zone + " v" + std::to_string(maj) + "." + romver.substr(2, 2);
 }
 
-bool isVitaPup(const std::string& path, uint32_t* fwVersion) {
+bool isVitaPup(const std::string& path, uint32_t* fwVersion, bool* cutShort) {
+    if (cutShort) *cutShort = false;
     const int fd = openRegular(path, true);   // the scan resolved links
     if (fd < 0) return false;
     unsigned char h[0x20];
+    struct stat st;
     const bool ok = preadAll(fd, h, sizeof(h), 0) && !memcmp(h, "SCEUF", 5);
+    if (ok && cutShort && fstat(fd, &st) == 0) {
+        // Its table, as Vita3K reads it (packages/src/pup.cpp): a count at 0x18, and from 0x80 a record of 32
+        // bytes for each part, its offset at 8 and its length at 16. A count that makes no sense says nothing.
+        const uint32_t count = le32(h + 0x18);
+        if (count > 0 && count <= 256) {
+            const uint64_t size = (uint64_t)st.st_size;
+            std::vector<unsigned char> rec(count * (size_t)32);
+            *cutShort = !preadAll(fd, rec.data(), rec.size(), 0x80);
+            for (size_t p = 0; p < rec.size() && !*cutShort; p += 32) {
+                const uint64_t off = le32(&rec[p + 8]) | ((uint64_t)le32(&rec[p + 12]) << 32);
+                const uint64_t len = le32(&rec[p + 16]) | ((uint64_t)le32(&rec[p + 20]) << 32);
+                *cutShort = off > size || len > size - off;
+            }
+        }
+    }
     close(fd);
     if (ok && fwVersion) *fwVersion = le32(h + 0x10);
     return ok;

@@ -751,6 +751,13 @@ TEST(BiosCatalog, WhatTheInstallerLooksForByNameIsThere) {
   EXPECT_EQ(2, saturn);
 }
 
+TEST(BiosCatalog, AnEmptyFileMatchesNoName) {
+  File f{};
+  f.match = MATCH_NAME; f.name = "keys.txt";
+  EXPECT_FALSE(nameMatches(f, "keys.txt", 0));
+  EXPECT_TRUE(nameMatches(f, "keys.txt", 1));
+}
+
 // The bytes of an end record inside a zip's comment do not hide the zip's own directory.
 TEST(BiosMatchers, ZipDirectoryPastARecordInTheComment) {
   TempDir d("bios");
@@ -837,4 +844,31 @@ TEST(BiosMatchers, ZipMatchSetOnASetOfItsOwn) {
   damaged.crc = 1;
   EXPECT_FALSE(matches({rom, damaged}));
   EXPECT_TRUE(matches({rom, damaged, tiny, sp}));
+}
+
+// A Vita package whose table names a part past the end of the file is a download that broke off.
+TEST(BiosMatchers, IsVitaPupSaysWhenItIsCutShort) {
+  TempDir d("bios");
+  std::vector<uint8_t> h(0x200, 0);
+  memcpy(h.data(), "SCEUF", 5);
+  nanotest::put32(h, 0x18, 2);                                          // two parts
+  nanotest::put32(h, 0x88, 0xc0); nanotest::put32(h, 0x90, 0x40);       // 0xc0 to 0x100
+  nanotest::put32(h, 0xa8, 0x100); nanotest::put32(h, 0xb0, 0x100);     // to 0x200, the file's end
+  auto cut = [&](const std::vector<uint8_t>& data) {
+    bool c = true;
+    EXPECT_TRUE(nanotest::writeFile(d / "x.pup", data));
+    EXPECT_TRUE(isVitaPup(d / "x.pup", nullptr, &c));
+    return c;
+  };
+  EXPECT_FALSE(cut(h));
+  EXPECT_TRUE(cut(std::vector<uint8_t>(h.begin(), h.end() - 1)));
+  EXPECT_TRUE(cut(std::vector<uint8_t>(h.begin(), h.begin() + 0xa0)));  // within the table
+  auto big = h;
+  nanotest::put32(big, 0xb4, 0xffffffff);                               // a length of nearly 2^64
+  EXPECT_TRUE(cut(big));
+  auto odd = h;                                                         // no table as known: nothing is said
+  nanotest::put32(odd, 0x18, 0x10000);
+  EXPECT_FALSE(cut(odd));
+  nanotest::put32(odd, 0x18, 0);
+  EXPECT_FALSE(cut(odd));
 }

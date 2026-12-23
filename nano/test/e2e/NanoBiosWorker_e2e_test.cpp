@@ -1349,3 +1349,42 @@ TEST_F(GcXboxE2e, AReinstallWhoseCopyFailsStaysPending) {
   EXPECT_EQ(lynx, get(raSystem + "/lynxboot.img"));
   EXPECT_FALSE(exists(root + kReinstallMarker));
 }
+
+// Files known by name alone (here PSP fonts): an empty one is not taken, so it never keeps the real one out,
+// and of several of one name the largest is.
+TEST_F(BiosE2e, AnEmptyOrShorterFileDoesNotTakeTheRealOnesPlace) {
+  const std::string font = "/storage/X/PSP/flash0/font";
+  mkdirs(root + "/storage/.config/thimsy");
+  env.layout.packagesList = "";
+  env.layout.installed = [](const std::string& pkg) { return pkg == "org.ppsspp.ppsspp"; };
+  env.layout.slotDirs = {{"ppsspp_font", font}};
+  env.layout.allowedRoots = {"/storage"};
+  env.layout.manifestDir = "/storage/.config/thimsy/nano_bios";
+  put(folder + "/a/ltn0.pgf", "");
+  put(folder + "/b/ltn0.pgf", pattern(900, 40));
+  put(folder + "/c/ltn0.pgf", pattern(4000, 41));
+  put(folder + "/a/ltn1.pgf", "");
+  const InstallProgress p = install();
+  EXPECT_EQ(pattern(4000, 41), get(root + font + "/ltn0.pgf")) << allLines(p);
+  EXPECT_FALSE(exists(root + font + "/ltn1.pgf")) << allLines(p);
+  EXPECT_EQ(0, p.conflicts) << allLines(p);
+}
+
+// A PS Vita package that broke off as it was downloaded is said, and Vita3K (which would install what there
+// is of it) is not started.
+TEST_F(BiosE2e, APsVitaPackageCutShortIsNotGivenToVita3K) {
+  const std::string list = root + "/data/system/packages.list";
+  put(list, get(list) + "org.vita3k.emulator 10110 0 /data/user/0/org.vita3k.emulator default:targetSdkVersion=34 3003\n");
+  unlink((folder + "/PSP2UPDAT.PUP").c_str());
+  std::string pup(3 << 19, '\0');
+  memcpy(&pup[0], "SCEUF", 5);
+  pup[0x12] = 0x65; pup[0x13] = 0x03;   // 3.65
+  pup[0x18] = 1;                        // one part
+  pup[0x89] = 0x01;                     // at 0x100
+  pup[0x93] = 0x07;                     // of 112 MB
+  put(folder + "/PSVUPDAT.PUP", pup);
+  const InstallProgress p = install();
+  EXPECT_TRUE(hasLine(p, "PSVUPDAT.PUP (3.65) could not be installed")) << allLines(p);
+  for (const auto& c : rec.calls)
+    for (const auto& a : c) EXPECT_EQ(std::string::npos, a.find("vita3k")) << a;
+}
