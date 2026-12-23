@@ -44,7 +44,7 @@
 #include <thread>
 #include <unordered_map>
 
-#include "NanoScraper.h"   // isVolumeRoot (needs <string.h> first)
+#include "NanoScraper.h"   // isVolumeRoot
 
 namespace android {
 namespace nanofilejob {

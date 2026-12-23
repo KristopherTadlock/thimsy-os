@@ -2099,9 +2099,15 @@
     "nano:platform/seams/StorageNames.h"
    ]
   },
+  "NanoScrapeMatch.h": {
+   "includes": [
+    "nano:NanoSearchMatch.h"
+   ]
+  },
   "NanoScrapeQueue.cpp": {
    "includes": [
     "nano:NanoJson.h",
+    "nano:NanoScrapeFetch.h",
     "nano:NanoScrapeQueue.h",
     "nano:NanoScraperDevCreds.h",
     "shim:compat/include/cutils/properties.h",
@@ -2128,6 +2134,8 @@
     "lib:zlib:zlib.h",
     "nano:NanoI18n.h",
     "nano:NanoJson.h",
+    "nano:NanoScrapeFetch.h",
+    "nano:NanoScrapeMatch.h",
     "nano:NanoScrapeQueue.h",
     "nano:NanoScraper.h",
     "nano:NanoScummvmList.h",
@@ -5916,6 +5924,7 @@
     "gtest:gtest/gtest.h",
     "nano:NanoAppFiles.h",
     "nano:NanoFileJob.h",
+    "nano:NanoScraper.h",
     "nano:test/unit/nano_test_fs.h"
    ]
   },
@@ -7034,6 +7043,19 @@
    "includes": [
     "gtest:gtest/gtest.h",
     "nano:NanoRumbleRoute.h"
+   ]
+  },
+  "test/unit/NanoScrapeFetch_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoScrapeFetch.h",
+    "nano:test/unit/nano_test_util.h"
+   ]
+  },
+  "test/unit/NanoScrapeMatch_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoScrapeMatch.h"
    ]
   },
   "test/unit/NanoScrapePlan_test.cpp": {
@@ -11281,6 +11303,18 @@
    "needs": {}
   },
   "test/unit/NanoRumbleRoute_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoScrapeFetch_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoScrapeMatch_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],

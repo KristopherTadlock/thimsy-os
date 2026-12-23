@@ -434,7 +434,8 @@ class HostTests(util.TestCase):
                      "EmuMove.TheCardFillingUpPartWayKeepsWhatDidNotCopy",
                      "EmuMove.NoEmulatorThatCopiesLeavesEverythingAsItWas", "EmuMove.AMissingFolderIsNamedAsMissing",
                      "EmuMove.AnEmulatorLeftOutMakesNoFoldersOnTheCard", "FileJob.MoveCountsItsBytes",
-                     "FileJob.ABigFilesBytesCountAsTheyAreWritten"):
+                     "FileJob.ABigFilesBytesCountAsTheyAreWritten",
+                     "VolumeRoot.WhereACardOrAShareMountsIsNeverMade"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_bios_installer(self):
@@ -1950,6 +1951,18 @@ class UsbDockWiring(util.TestCase):
             self.assertIn('kPropertyUsbDisabled = "sys.usb.adb.disabled";', util.slurp(usb, text=True))
 
 
+class FileJobWiring(util.TestCase):
+    def test_the_stand_in_knows_the_same_volume_roots(self):
+        """NanoFileJob's tests are built with a stand-in for NanoScraper.h: its isVolumeRoot (which folders a
+        copy or a scrape never makes) is the real one, or those tests would hold another rule."""
+        def rule(text):
+            at = text.index("inline bool isVolumeRoot(")
+            return text[at:text.index("\n}\n", at)]
+        with open(os.path.join(FILEJOB_STUBS, "NanoScraper.h"), encoding="utf-8") as f:
+            stand_in = f.read()
+        self.assertEqual(rule(stand_in), rule(nano_side(util.thimsy_patch(text=True), "NanoScraper.h")))
+
+
 class ScrapeSkipWiring(util.TestCase):
     def test_the_scraper_uses_the_scrape_plan(self):
         """Boxart scraper (build 44): the scrape service checks the cover and fan art on disk before
@@ -2056,7 +2069,7 @@ class ScrapeSkipWiring(util.TestCase):
                       scraper)
         self.assertIn('    if (!root.isObject() || !root.find("response") || !root.find("response")->isObject()) {\n',
                       scraper)
-        self.assertIn("        if (access((stem + e).c_str(), R_OK) == 0 && !isAndroidGamesIcon(stem + e)) return stem + e;\n",
+        self.assertIn("        if (nanoscrapefetch::pictureThere(stem + e) && !isAndroidGamesIcon(stem + e)) return stem + e;\n",
                       scraper)
         self.assertIn("        if (Game* g = at(kv.first)) g->se = &e;\n", sdmove)
 
