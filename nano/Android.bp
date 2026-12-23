@@ -228,7 +228,7 @@ cc_binary {
     shared_libs: [
         "libbase",
         "libbinder",
-        "libcrypto",   // share password keystream, via libgammaos_sharecfg
+        "libcrypto",   // the BIOS catalogue's hashes, and the share password keystream (libgammaos_sharecfg)
         "libssl",      // libcurl's TLS
         "libbinder_ndk",
         "libcutils",
@@ -351,8 +351,8 @@ prebuilt_etc {
 
 // Vendored liba52 (a52dec 0.7.4, GPL-2) - AC-3 decoder. The device has no hardware
 // or software AC-3 codec, so NanoAc3 uses this to decode AC-3 audio in .ts / MKV / VOB.
-// Pure-C generic path (no SIMD / djbfft / memalign); -w because the 2002-era source
-// is not -Werror clean. config.h lives in liba52/include.
+// Pure-C generic path (no SIMD / djbfft / memalign); its warnings are no errors, since the
+// 2002-era source is not clean. config.h lives in liba52/include.
 cc_library_static {
     name: "liba52_nano",
     srcs: [
@@ -383,7 +383,7 @@ cc_library_static {
 
 // Vendored nanosvg (github.com/memononen/nanosvg, zlib license) - header-only SVG
 // parser + rasterizer. The ES-DE theme engine rasterizes theme logo/console SVGs to
-// RGBA and uploads them as GL textures. Built -w because the upstream single-header
+// RGBA and uploads them as GL textures. Its warnings are no errors: the upstream single-header
 // source is not clean under Soong's warning set (same treatment as liba52_nano).
 cc_library_static {
     name: "libnanosvg_nano",
