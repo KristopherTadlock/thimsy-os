@@ -667,9 +667,9 @@ void NanoMenu::renderGlobalSearch() {
         int nres = (int)mGSearchResults.size();
         float cntW = 0.0f;
         if (!mGSearchHome && !barPlaceholder) {
-            char c[48]; snprintf(c, sizeof(c), "%d %s", nres, nres == 1 ? trDyn("result") : trDyn("results"));
-            float cfs = (13.0f * sc) / kF; cntW = measureText(c, cfs);
-            drawText(c, rw - pad - btnPad - cntW, barY + (barH - 13.0f * sc) * 0.5f, cfs, 0.6f, 0.6f, 0.65f, a);
+            const std::string c = gsearchCountText();
+            float cfs = (13.0f * sc) / kF; cntW = measureText(c.c_str(), cfs);
+            drawText(c.c_str(), rw - pad - btnPad - cntW, barY + (barH - 13.0f * sc) * 0.5f, cfs, 0.6f, 0.6f, 0.65f, a);
             cntW += 10.0f * sc;
         }
         { float fs = (18.0f * sc) / kF, tw = measureText(barText.c_str(), fs);
@@ -680,10 +680,10 @@ void NanoMenu::renderGlobalSearch() {
         const float listTop = barY + barH + pad * 0.8f, listBot = rh - pad;
         if (nres == 0) {
             if (!mGSearchHome) {
-                char msg[192]; snprintf(msg, sizeof(msg), "%s \"%s\"", trDyn("No results for"), mGSearchQuery.c_str());
-                float fs = (15.0f * sc) / kF, mw = measureText(msg, fs);
-                if (mw > rw * 0.9f && mw > 1.0f) { fs *= rw * 0.9f / mw; mw = measureText(msg, fs); }
-                drawText(msg, rw * 0.5f - mw * 0.5f, rh * 0.5f, fs, 0.6f, 0.6f, 0.6f, a);
+                const std::string msg = std::string(trDyn("No results for")) + " \"" + mGSearchQuery + "\"";
+                float fs = (15.0f * sc) / kF, mw = measureText(msg.c_str(), fs);
+                if (mw > rw * 0.9f && mw > 1.0f) { fs *= rw * 0.9f / mw; mw = measureText(msg.c_str(), fs); }
+                drawText(msg.c_str(), rw * 0.5f - mw * 0.5f, rh * 0.5f, fs, 0.6f, 0.6f, 0.6f, a);
             }
         } else {
             // The home shows its section headers; ordinary results are as they always were here (rows only).
@@ -726,10 +726,11 @@ void NanoMenu::renderGlobalSearch() {
                                  : r.sub.empty() ? std::string(trDyn(kSectionName[(r.section >= 0 && r.section < 7) ? r.section : 0]))
                                                  : r.sub;
                 float subFs = fsR * 0.8f, subW = measureText(subv.c_str(), subFs);
-                float lblMaxW = rw - 2.0f * pad - btnPad * 2.0f - subW - 14.0f * sc;
-                std::string lbl = r.label;
+                const std::string& lbl = r.label;
                 float fs = fsR, tw = measureText(lbl.c_str(), fs);
-                if (tw > lblMaxW && lblMaxW > 0.0f) { fs *= lblMaxW / tw; tw = measureText(lbl.c_str(), fs); }
+                const nanosearchmatch::Fit fit = nanosearchmatch::fitRow(rw - 2.0f * pad - btnPad * 2.0f, 14.0f * sc, tw, subW);
+                if (fit.sub < 1.0f) { subFs *= fit.sub; subW = measureText(subv.c_str(), subFs); }
+                if (fit.name < 1.0f) { fs *= fit.name; tw = measureText(lbl.c_str(), fs); }
                 if (i == sel && !onBar) {
                     float pillH = rowH * 0.86f, pillW = fminf(tw + btnPad * 2.0f, rw - 2.0f * pad);
                     drawRoundedRect(pad + slide, rowY + rowH * 0.07f, pillW, pillH, pillH * 0.5f, 1.0f, 1.0f, 1.0f, a);
@@ -777,13 +778,13 @@ void NanoMenu::renderGlobalSearch() {
           drawRoundedRect(bx, by, bw, bh, S(4.0f), 0.118f, 0.118f, 0.118f, 1.0f);
           float cntW = 0.0f;
           if (!mGSearchHome && !barPlaceholder) {
-              char c[48]; snprintf(c, sizeof(c), "%d %s", nres, nres == 1 ? trDyn("result") : trDyn("results"));
-              float cfs = S(11.0f) / kFontH; cntW = measureText(c, cfs);
-              drawText(c, X(246.0f) - cntW, Y(6.0f), cfs, 0.62f, 0.78f, 1.0f, 1.0f);
+              const std::string c = gsearchCountText();
+              float cfs = S(11.0f) / kFontH; cntW = measureText(c.c_str(), cfs);
+              drawText(c.c_str(), X(246.0f) - cntW, Y(6.0f), cfs, 0.62f, 0.78f, 1.0f, 1.0f);
               cntW += S(6.0f);
           }
           float fs = S(13.0f) / kFontH;
-          const float qmaxW = bw - S(10.0f) - cntW, qw = measureText(barText.c_str(), fs);
+          const float qmaxW = fmaxf(bw * 0.25f, bw - S(10.0f) - cntW), qw = measureText(barText.c_str(), fs);
           if (qw > qmaxW && qw > 1.0f) fs *= qmaxW / qw;
           if (barPlaceholder) drawText(barText.c_str(), X(10.0f), Y(5.0f), fs, 0.50f, 0.50f, 0.50f, 1.0f);
           else drawText(barText.c_str(), X(10.0f), Y(5.0f), fs, 0.984f, 0.984f, 0.984f, 1.0f); }
@@ -798,10 +799,10 @@ void NanoMenu::renderGlobalSearch() {
 
         if (nres == 0) {
             if (!mGSearchHome) {
-                char msg[160]; snprintf(msg, sizeof(msg), "%s \"%s\"", trDyn("No results for"), mGSearchQuery.c_str());
-                float fs = S(13.0f) / kFontH, mw = measureText(msg, fs);
-                if (mw > S(236.0f) && mw > 1.0f) fs *= S(236.0f) / mw, mw = measureText(msg, fs);
-                drawText(msg, cx - mw * 0.5f, Y(92.0f), fs, 0.70f, 0.70f, 0.70f, 1.0f);
+                const std::string msg = std::string(trDyn("No results for")) + " \"" + mGSearchQuery + "\"";
+                float fs = S(13.0f) / kFontH, mw = measureText(msg.c_str(), fs);
+                if (mw > S(236.0f) && mw > 1.0f) fs *= S(236.0f) / mw, mw = measureText(msg.c_str(), fs);
+                drawText(msg.c_str(), cx - mw * 0.5f, Y(92.0f), fs, 0.70f, 0.70f, 0.70f, 1.0f);
             }
         } else {
             const int fitRows = ndsFitRowsFor(W, H);
@@ -845,9 +846,9 @@ void NanoMenu::renderGlobalSearch() {
                 float sfs = S(10.0f) / kFontH;
                 float subw = g.sub.empty() ? 0.0f : measureText(g.sub.c_str(), sfs);
                 float fs = S(12.0f) / kFontH;
-                float labMaxW = S(kNdsBw - 16.0f) - (subw > 0.0f ? subw + S(10.0f) : 0.0f);
-                float lw = measureText(g.label.c_str(), fs);
-                if (lw > labMaxW && lw > 1.0f) fs *= labMaxW / lw;
+                const nanosearchmatch::Fit fit = nanosearchmatch::fitRow(S(kNdsBw - 16.0f), S(10.0f), measureText(g.label.c_str(), fs), subw);
+                fs *= fit.name;
+                if (fit.sub < 1.0f) { sfs *= fit.sub; subw = measureText(g.sub.c_str(), sfs); }
                 const float textY = rowY + (btnH - 12.0f) * 0.5f;      // centred in the button
                 drawText(g.label.c_str(), X(kNdsBx + 8.0f), Y(textY), fs, ic, ic, ic, 1.0f);
                 if (subw > 0.0f)
@@ -906,9 +907,9 @@ void NanoMenu::renderGlobalSearch() {
         if (tz) mTouch.tap({margin, barY, barW, rowH}, [this]() { gsearchOpenKeyboard(); mDisplayDirty = true; });
         float cntW = 0.0f;
         if (!mGSearchHome && !barPlaceholder) {
-            char c[48]; snprintf(c, sizeof(c), "%d %s", n, n == 1 ? trDyn("result") : trDyn("results"));
-            cntW = measureText(c, 0.85f * ts);
-            drawText(c, margin + barW - 14.0f * ts - cntW, barY + (rowH - 16.0f * 0.85f * ts) * 0.5f, 0.85f * ts, 0.62f, 0.72f, 0.82f, a);
+            const std::string c = gsearchCountText();
+            cntW = measureText(c.c_str(), 0.85f * ts);
+            drawText(c.c_str(), margin + barW - 14.0f * ts - cntW, barY + (rowH - 16.0f * 0.85f * ts) * 0.5f, 0.85f * ts, 0.62f, 0.72f, 0.82f, a);
             cntW += 16.0f * ts;
         }
         float fs = 1.0f * ts, tw = measureText(barText.c_str(), fs);
@@ -919,9 +920,10 @@ void NanoMenu::renderGlobalSearch() {
         else drawText(barText.c_str(), margin + 14.0f * ts, tyb, fs, 0.75f, 0.85f, 0.95f, a);
     }
     if (n == 0 && !mGSearchHome) {
-        char info[160];
-        snprintf(info, sizeof(info), "%s \"%s\"", trDyn("No results for"), mGSearchQuery.c_str());
-        drawText(info, margin, 66.0f * ts + rowH + 18.0f * ts + slide, 1.0f * ts, 0.75f, 0.85f, 0.95f, a);
+        const std::string info = std::string(trDyn("No results for")) + " \"" + mGSearchQuery + "\"";
+        const float iw = measureText(info.c_str(), 1.0f * ts), room = (float)W - 2.0f * margin;
+        drawText(info.c_str(), margin, 66.0f * ts + rowH + 18.0f * ts + slide, iw > room ? ts * room / iw : ts,
+                 0.75f, 0.85f, 0.95f, a);
     }
 
     float top = 66.0f * ts + rowH + 12.0f * ts + slide;
@@ -976,12 +978,17 @@ void NanoMenu::renderGlobalSearch() {
             drawQuad(margin, y, (float)W - margin * 2.0f, rowH, 0.85f, 0.90f, 1.0f, ga);
         }
         float lr = sel ? 1.0f : 0.92f, lg = sel ? 1.0f : 0.92f, lb = sel ? 1.0f : 0.92f;
-        drawText(g.label.c_str(), ix, y + (rowH - 16.0f * 0.95f * ts) * 0.5f, 0.95f * ts, lr, lg, lb, a);
-        if (!g.sub.empty()) {
-            float sw = measureText(g.sub.c_str(), 0.78f * ts);
-            drawText(g.sub.c_str(), (float)W - margin - sw, y + (rowH - 16.0f * 0.78f * ts) * 0.5f, 0.78f * ts,
-                     0.62f, 0.70f, 0.80f, a);
+        float ls = 0.95f * ts, ss = 0.78f * ts, sw = g.sub.empty() ? 0.0f : measureText(g.sub.c_str(), ss);
+        const float room = (float)W - margin - ix, gap = 14.0f * ts;
+        // A name whose every byte were a glyph a cell and a half wide would fit: it need not be measured.
+        if ((float)g.label.size() * 24.0f * ls + gap + sw > room) {
+            const nanosearchmatch::Fit fit = nanosearchmatch::fitRow(room, gap, measureText(g.label.c_str(), ls), sw);
+            ls *= fit.name;
+            if (fit.sub < 1.0f) { ss *= fit.sub; sw = measureText(g.sub.c_str(), ss); }
         }
+        drawText(g.label.c_str(), ix, y + (rowH - 16.0f * ls) * 0.5f, ls, lr, lg, lb, a);
+        if (sw > 0.0f)
+            drawText(g.sub.c_str(), (float)W - margin - sw, y + (rowH - 16.0f * ss) * 0.5f, ss, 0.62f, 0.70f, 0.80f, a);
     }
 
     // hint bar: on the bar A opens the keyboard, so the hint shows even with no rows
