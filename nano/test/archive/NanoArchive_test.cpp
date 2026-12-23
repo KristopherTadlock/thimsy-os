@@ -958,6 +958,24 @@ TEST_F(ArchiveTest, TakingBackNeverFollowsALink) {
     EXPECT_EQ(readFile(outside + "/f1.txt"), "mine");
 }
 
+TEST_F(ArchiveTest, AFolderSwappedForALinkIsNotFollowed) {
+    const std::string arc = zip("a.zip", {{"game.bin", "x"}});
+    for (const bool newFolder : {false, true}) {
+        const std::string dest = tmp + (newFolder ? "/b" : "/a"), other = dest + "-other";
+        ASSERT_EQ(mkdir(dest.c_str(), 0755), 0);
+        ASSERT_EQ(mkdir(other.c_str(), 0755), 0);
+        Progress p;
+        stepAt(p, 0, [&] {   // after the folder was checked, before anything is made in it
+            EXPECT_EQ(rename(dest.c_str(), (dest + ".old").c_str()), 0);
+            EXPECT_EQ(symlink(other.c_str(), dest.c_str()), 0);
+        });
+        const ExtractResult r = nanoarc::extract(arc, "", newFolder ? dest + "/game" : dest, newFolder, p);
+        EXPECT_EQ(r.err, Err::None) << r.detail;
+        EXPECT_EQ(countEntries(other), 0);
+        EXPECT_TRUE(exists(dest + ".old" + (newFolder ? "/game/game.bin" : "/game.bin")));
+    }
+}
+
 TEST_F(ArchiveTest, CompressFailsWhenAFileChangesItsSize) {
     if (onTmpfs(tmp)) GTEST_SKIP() << "temp dir is tmpfs";
     const std::string f = tmp + "/save.bin";
