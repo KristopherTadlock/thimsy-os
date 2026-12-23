@@ -87,6 +87,15 @@ BlockDev usbPart(const std::string& name, const std::string& fs, const std::stri
 
 // --- classify ------------------------------------------------------------------------------------
 
+TEST(Classify, ThePartitionTypesAreTheOnesOnRealCards) {
+    // As the UEFI and Discoverable Partitions specifications have them, and D60firstboot, genimage.cfg
+    // and every PC write them. The other tests use the names, so a slip in one would not show there.
+    EXPECT_STREQ(kTypeBasicData, "EBD0A0A2-B9E5-4433-87C0-68B6B72699C7");
+    EXPECT_STREQ(kTypeLinuxData, "0FC63DAF-8483-4772-8E79-3D69D8477DE4");
+    EXPECT_STREQ(kTypeLinuxReserved, "8DA63339-0007-60C0-C436-083AC8230908");
+    EXPECT_STREQ(kTypeLinuxHome, "933AC7E1-2EB4-4F13-B844-0E14E2AEF915");
+}
+
 TEST(Classify, TheBootDisksGamesPartitionIsADriveOnceItIsBasicData) {
     EXPECT_TRUE(isDrive(part("mmcblk1", 5, "games", kTypeBasicData)));
     // Still being made by D60firstboot: typed Linux reserved.
@@ -196,8 +205,31 @@ TEST(Classify, WholeDisksAndOddDevices) {
     EXPECT_FALSE(isDrive(ext));
     ext.sizeBytes = 8 * kGiB;
     EXPECT_FALSE(isDrive(ext));
+    for (const char* type : {"0f", "85", "ee"}) {
+        ext.partType = type;
+        EXPECT_FALSE(isDrive(ext)) << type;
+    }
     ext.partType = "0c";
     EXPECT_TRUE(isDrive(ext));
+    ext.sizeBytes = 1024 * 1024 - 512;  // under 1 MiB, whatever its type
+    EXPECT_FALSE(isDrive(ext));
+    ext.sizeBytes = 1024 * 1024;
+    EXPECT_TRUE(isDrive(ext));
+}
+
+TEST(Classify, VirtualDevicesAndUnreadSystemPartitionsAreNotDrives) {
+    BlockDev dev;
+    dev.sizeBytes = kGiB;
+    for (const char* name : {"loop0", "ram0", "zram0", "dm-0", "md0", "nbd0", "mtdblock0", "sr0", "fd0"}) {
+        dev.name = dev.disk = name;
+        EXPECT_FALSE(isDrive(dev)) << name;
+    }
+    // Another Thimsy card whose table can't be read: only the names tell its system partitions.
+    for (const char* name : {"uboot", "boot", "root", "data"}) {
+        BlockDev unread = part("mmcblk2", 1, name, "");
+        unread.table = "";
+        EXPECT_FALSE(isDrive(unread)) << name;
+    }
 }
 
 TEST(Classify, VolumeIds) {
@@ -243,6 +275,37 @@ TEST(Classify, MountOptionsAndChecks) {
 }
 
 // --- the manager ---------------------------------------------------------------------------------
+
+// What the exit status of a check means: 1 is "errors corrected" for all three programs; e2fsck
+// adds 2, "and restart" (which matters for a root filesystem only). Anything else is not mounted.
+TEST(VolumeManager, AMendedDriveIsMountedAndADamagedOneIsNot) {
+    struct Case {
+        const char* fs;
+        const char* serial;
+        int exitCode;
+        bool mounts;
+    };
+    const char* const kUuid = "0b1c2d3e-0000-4000-8000-00000000abcd";
+    const Case cases[] = {
+        {"vfat", "1234-ABCD", 0, true},   {"vfat", "1234-ABCD", 1, true},   {"vfat", "1234-ABCD", 2, false},
+        {"exfat", "1234-ABCD", 0, true},  {"exfat", "1234-ABCD", 1, true},  {"exfat", "1234-ABCD", 2, false},
+        {"exfat", "1234-ABCD", 4, false}, {"ext4", kUuid, 0, true},         {"ext4", kUuid, 1, true},
+        {"ext4", kUuid, 2, true},         {"ext4", kUuid, 3, true},         {"ext4", kUuid, 4, false},
+        {"ext4", kUuid, 8, false},        {"ext4", kUuid, -1, false},
+    };
+    for (const Case& c : cases) {
+        VolumeManager m;
+        std::vector<VolAction> a = m.onDevice(withFs(part("mmcblk2", 1, "", kTypeBasicData), c.fs, c.serial, true),
+                                              bootCard());
+        ASSERT_EQ(count(a, VolActKind::Fsck), 1) << c.fs;
+        m.takeChanged();
+        a = m.onFsckDone(a[0].job, c.exitCode);
+        EXPECT_EQ(count(a, VolActKind::Mount), c.mounts ? 1 : 0) << c.fs << " exit " << c.exitCode;
+        EXPECT_EQ(stateOf(m, "mmcblk2p1"), c.mounts ? VolState::Checking : VolState::CheckFailed)
+            << c.fs << " exit " << c.exitCode;
+        EXPECT_EQ(m.takeChanged(), !c.mounts) << c.fs << " exit " << c.exitCode;  // a failure is published
+    }
+}
 
 TEST(VolumeManager, AnExfatDriveIsCheckedThenMounted) {
     VolumeManager m;
