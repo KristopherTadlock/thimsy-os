@@ -123,15 +123,13 @@ TEST(TextWrap, ClipCutsTheLastLineWithAnEllipsis) {
     EXPECT_EQ(textwrap::clip(lines({"a", "b"}), 0, 70, kMeas), lines({}));
 }
 
-TEST(TextWrap, DescriptionLinesOnPortraitScreens) {
-    // Landscape and square screens: 4, as before.
-    EXPECT_EQ(textwrap::descLineCap(640, 480, 246, 14.7f, 2.6f), 4);
-    EXPECT_EQ(textwrap::descLineCap(720, 720, 370, 18.4f, 3.3f), 4);
-    EXPECT_EQ(textwrap::descLineCap(1280, 720, 370, 18.4f, 3.3f), 4);
-    // 480x640: room for 6 (the 6th ends at 394 of 640).
-    EXPECT_EQ(textwrap::descLineCap(480, 640, 300, 18.1f, 3.2f), 6);
-    EXPECT_EQ(textwrap::descLineCap(720, 1280, 510, 15.1f, 2.7f), 6);
-    // Lower on the screen: 5, or 4.
-    EXPECT_EQ(textwrap::descLineCap(480, 640, 330, 18.1f, 3.2f), 5);
-    EXPECT_EQ(textwrap::descLineCap(480, 640, 360, 18.1f, 3.2f), 4);
+// A description may go on until the next item of the list would leave the screen.
+TEST(TextWrap, DescriptionLinesWhileTheNextItemStaysOnTheScreen) {
+    EXPECT_EQ(textwrap::descLineCap(480, 246, 14.7f, 2.6f), 10);     // 640x480: the 10th ends at 381
+    EXPECT_EQ(textwrap::descLineCap(720, 370, 18.4f, 3.3f), 12);     // 720x720 and 1280x720
+    EXPECT_EQ(textwrap::descLineCap(640, 300, 18.1f, 3.2f), 13);     // 480x640
+    EXPECT_EQ(textwrap::descLineCap(1280, 510, 15.1f, 2.7f), 14);    // 720x1280: the most there is
+    // Lower on the screen: fewer, never under 4.
+    EXPECT_EQ(textwrap::descLineCap(640, 400, 18.1f, 3.2f), 7);
+    EXPECT_EQ(textwrap::descLineCap(480, 450, 14.7f, 2.6f), 4);
 }

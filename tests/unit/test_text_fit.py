@@ -24,6 +24,7 @@ unshaped: a close stand-in.
 """
 import atexit
 import functools
+import importlib.util
 import json
 import math
 import os
@@ -436,7 +437,7 @@ class TextCase(util.TestCase):
         px = raster(g["em"])
         cps = sorted({ord(c) for t in texts for c in t} | {ord("."), ord(" ")})
         lines = [str(len(cps))] + [f"{cp} {advance_px(chain, cp, px)}" for cp in cps]
-        geo = f"{g['maxW']:.3f} {w} {h} {g.get('y0', 0):.3f} {g.get('lineH', 1):.3f} {g.get('descent', 0):.3f}"
+        geo = f"{g['maxW']:.3f} {h} {g.get('y0', 0):.3f} {g.get('lineH', 1):.3f} {g.get('descent', 0):.3f}"
         lines += [f"{geo}\t{text}" for text in texts]
         path = os.path.join(os.path.dirname(exe), "cases.txt")
         with open(path, "w", encoding="utf-8", newline="\n") as f:
@@ -464,6 +465,20 @@ def wrap_driver(case):
                                 os.path.join(work, "NanoTextWrap.cpp"), "-o", exe], timeout=300))
         _DRIVER_EXE.append(exe)
     return _DRIVER_EXE[0]
+
+
+# The descriptions that 480x640 has no room for in every language.
+LONG_IN_PORTRAIT = ("Where scraped box art and background art are stored.", "Moves your emulators' settings, saves",
+                    "Keeps your emulators' settings, button maps", "Custom / ES-DE theme only: the folder")
+
+
+def i18n_check():
+    """Nano's own check of its translations, for the settings rows' texts."""
+    path = os.path.join(util.ROOT, "nano", "test", "i18n_check.py")
+    spec = importlib.util.spec_from_file_location("i18n_check_text_fit", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 class Languages(TextCase):
@@ -507,7 +522,7 @@ class Strings(TextCase):
         added = monaudio.added(self.sections[REL_MENU])
         self.assertIn("const float capY0 = ps3::devY(ps3::ITEM_FOCUS_Y) + ps3::devS(ps3::ITEM_DESC_OFFSET);",
                       added)
-        self.assertRegex(added, r"textwrap::descLineCap\(\(float\)mWidth, \(float\)mHeight, capY0,")
+        self.assertRegex(added, r"textwrap::descLineCap\(\(float\)mHeight, capY0,")
 
     def test_every_language_translates_them(self):
         for key in (DESC, DESC_OFF, HOTKEYS, TOAST, QUIT, SWAP_DESC, SWAP_TOAST, MON_DESC, AT):
@@ -559,24 +574,48 @@ class Fit(TextCase):
         self.assertEqual(self.wide_choices(rows, CHOICE_FLOOR), [])
 
     def test_descriptions_fit(self):
-        """In 4 lines, or the line cap in portrait, with every function button's name and every combo. QUIT is
-        left out: it takes 5 lines in half the languages and ends in "...", as other long descriptions do."""
+        """In the lines the screen has room for, with every function button's name and every combo."""
         bad = []
         for w, h in SCREENS + (PORTRAIT,):
             g = desc_geometry(w, h)
             cases = []
-            for key in (DESC, DESC_OFF, HOTKEYS, SWAP_DESC, MON_DESC, MAIN_DESC, ARC_DESC, NEO_DESC):
+            for key in (DESC, DESC_OFF, HOTKEYS, QUIT, SWAP_DESC, MON_DESC, MAIN_DESC, ARC_DESC, NEO_DESC):
                 for lang, text in self.texts(key):
                     combos = COMBOS if "%2$s" in text else (None,)
                     fillings = {fill(text, n, c) for n in button_names() for c in combos}
                     cases += [(lang, key[:12], t) for t in sorted(fillings)]
             rows = self.wrapped([t for _l, _k, t in cases], w, h, g)
             for (lang, key, text), (needed, cap, _shown, widest) in zip(cases, rows):
-                limit = 4 if (w, h) in SCREENS else int(cap)
-                if int(needed) > limit or float(widest) > g["maxW"]:
-                    bad.append(f"{lang} {w}x{h} {key!r} {text!r}: {needed} lines of {limit}, widest {widest} of "
+                if int(needed) > int(cap) or float(widest) > g["maxW"]:
+                    bad.append(f"{lang} {w}x{h} {key!r} {text!r}: {needed} lines of {cap}, widest {widest} of "
                                f"{g['maxW']:.0f} px")
         self.assertEqual(bad, [])
+
+    def test_every_settings_description_is_shown_whole(self):
+        """No description of the settings rows ends in "..." at 640x480, 720x720 and 1280x720, in any language.
+        At 480x640 the longest four do in some, and no other."""
+        check, name = i18n_check(), max(button_names(), key=len)
+        source = check.stripped_source(os.path.join(util.ROOT, "nano"), check.DATA_TREE)
+        keys = sorted({check.decode_c_literal(m.group(2)).decode("utf-8")
+                       for m in check.DATA_ROW.finditer(source) if m.group(2)})
+        self.assertGreater(len(keys), 200)
+        cases = []
+        for key in keys:
+            texts = {"en": key, **{lang: strings.get(key, key) for lang, strings in language_files().items()}}
+            cases += [(lang, key, text.replace("%1$s", name).replace("%s", name)) for lang, text in texts.items()]
+        cut = {}
+        for w, h in SCREENS + (PORTRAIT,):
+            parts = [(n, line) for n, (_l, _k, text) in enumerate(cases) for line in text.split("\n")]
+            needs = [0] * len(cases)
+            for (n, _line), (lines, cap, _shown, _widest) in zip(
+                    parts, self.wrapped([line for _n, line in parts], w, h, desc_geometry(w, h))):
+                needs[n] += int(lines)
+            for (lang, key, _text), needed in zip(cases, needs):
+                if needed > int(cap):
+                    cut.setdefault((w, h), {}).setdefault(key, []).append(f"{lang}: {needed} lines of {cap}")
+        portrait = cut.pop(PORTRAIT, {})
+        self.assertEqual(cut, {})
+        self.assertEqual({k: v for k, v in portrait.items() if not k.startswith(LONG_IN_PORTRAIT)}, {})
 
 
 def message_geometry(w, h):

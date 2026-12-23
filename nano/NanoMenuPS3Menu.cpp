@@ -8752,15 +8752,14 @@ void NanoMenu::renderPs3Xmb() {
     float dt = mFrameDt; if (dt < 0.0f) dt = 0.0f; if (dt > 0.1f) dt = 0.1f;
 
     // Dynamic subtitle reserve: grow the active-item pad to fit the active
-    // description's actual wrapped line count (1..4, or up to 6 on a portrait
-    // screen: textwrap::descLineCap), eased so the items below
+    // description's actual wrapped line count (textwrap::descLineCap), eased so the items below
     // reflow smoothly instead of snapping when scrolling between a short and a
     // long blurb. mPs3DescLinesTarget is set by drawDesc (one frame of lag, hidden
     // by the ease). Floored at the tuned baseline so the enlarged active icon is
     // never crowded. ps3::gActivePad feeds itemSlotY below.
     {
         int dl = mPs3DescLinesTarget; if (dl < 1) dl = 1;
-        if (dl > textwrap::kDescLinesTall) dl = textwrap::kDescLinesTall;
+        if (dl > textwrap::kDescLinesMax) dl = textwrap::kDescLinesMax;
         float targetPad = ps3::ITEM_DESC_OFFSET
                         + (float)dl * (ps3::gDescSize * ps3::ITEM_DESC_LINEH)
                         + ps3::ITEM_DESC_MARGIN;
@@ -9014,8 +9013,8 @@ void NanoMenu::renderPs3Xmb() {
     // Active-item description: greedy wrap below the label, left-aligned at the
     // label column, using the full width to the panel edge. Lines break at spaces
     // and between Chinese and Japanese characters; Thai and a long word break
-    // between characters when wider than a line (textwrap::wrap). 4 lines, or up
-    // to 6 on a portrait screen with room for them (textwrap::descLineCap).
+    // between characters when wider than a line (textwrap::wrap). As many lines as
+    // it needs while the next item stays on the screen (textwrap::descLineCap).
     auto drawDesc = [&](const std::string& textIn, float txDev, float labelBaselineYDev, float alpha) {
         std::string text = trDyn(textIn.c_str());
         if (text.empty()) { mPs3DescLinesTarget = 0; return; }
@@ -9043,8 +9042,7 @@ void NanoMenu::renderPs3Xmb() {
         // the list scrolls the label sits lower, and a cap from there would cut the text with "..."
         // and shrink the active pad mid-scroll.
         const float capY0 = ps3::devY(ps3::ITEM_FOCUS_Y) + ps3::devS(ps3::ITEM_DESC_OFFSET);
-        const int maxLines = textwrap::descLineCap((float)mWidth, (float)mHeight, capY0, lineH,
-                                                   0.2f * ps3::emPx(ds));
+        const int maxLines = textwrap::descLineCap((float)mHeight, capY0, lineH, 0.2f * ps3::emPx(ds));
         const std::vector<std::string> wrapped =
             textwrap::clip(textwrap::wrap(text, maxW, meas), (size_t)maxLines, maxW, meas);
         const int nLines = (int)wrapped.size();

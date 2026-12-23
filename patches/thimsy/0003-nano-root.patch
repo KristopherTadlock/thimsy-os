@@ -24229,7 +24229,7 @@ index dcd7bbaf475..b315ed9717d 100644
 +
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenu.h b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
-index 88e7cae6699..b2658789646 100644
+index 88e7cae6699..fec6b7a015d 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 @@ -20,12 +20,14 @@
@@ -26650,7 +26650,7 @@ index 88e7cae6699..b2658789646 100644
      float mPs3ItemAnimFrom = 0.0f;     // animated position when the step started
      float mPs3ItemAnimStart = -1.0f;   // mEffectTime at the step start (<0 = snap)
 -    int   mPs3DescLinesTarget = 3;     // active item's wrapped subtitle line count (1..4), set by drawDesc; drives the dynamic active pad
-+    int   mPs3DescLinesTarget = 3;     // active item's wrapped subtitle line count (1..6, textwrap::descLineCap), set by drawDesc; drives the dynamic active pad
++    int   mPs3DescLinesTarget = 3;     // active item's wrapped subtitle line count (textwrap::descLineCap), set by drawDesc; drives the dynamic active pad
      float mPs3ActivePad = 118.0f;      // eased active-item pad (virtual px) -> ps3::gActivePad, grows to fit the subtitle's actual line count
      float mPs3SubAnim = 0.0f;        // 0 = top level, 1 = in submenu (collapse factor)
      int   mPs3SubDir = 0;            // +1 entering, -1 exiting

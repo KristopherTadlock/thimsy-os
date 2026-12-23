@@ -180,10 +180,9 @@ std::vector<std::string> clip(std::vector<std::string> lines, size_t maxLines, f
     return lines;
 }
 
-int descLineCap(float screenW, float screenH, float firstBaseline, float lineH, float descent) {
+int descLineCap(float screenH, float firstBaseline, float lineH, float descent) {
     int n = kDescLines;
-    if (!(screenH > screenW)) return n;
-    while (n < kDescLinesTall && firstBaseline + (float)n * lineH + descent <= kDescTallBottom * screenH) n++;
+    while (n < kDescLinesMax && firstBaseline + (float)n * lineH + descent <= kDescBottom * screenH) n++;
     return n;
 }
 

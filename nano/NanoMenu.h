@@ -3718,7 +3718,7 @@ private:
     float mPs3AnimItem = 0.0f;
     float mPs3ItemAnimFrom = 0.0f;     // animated position when the step started
     float mPs3ItemAnimStart = -1.0f;   // mEffectTime at the step start (<0 = snap)
-    int   mPs3DescLinesTarget = 3;     // active item's wrapped subtitle line count (1..6, textwrap::descLineCap), set by drawDesc; drives the dynamic active pad
+    int   mPs3DescLinesTarget = 3;     // active item's wrapped subtitle line count (textwrap::descLineCap), set by drawDesc; drives the dynamic active pad
     float mPs3ActivePad = 118.0f;      // eased active-item pad (virtual px) -> ps3::gActivePad, grows to fit the subtitle's actual line count
     float mPs3SubAnim = 0.0f;        // 0 = top level, 1 = in submenu (collapse factor)
     int   mPs3SubDir = 0;            // +1 entering, -1 exiting
