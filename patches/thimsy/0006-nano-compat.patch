@@ -9867,7 +9867,7 @@ index 6cf1e0b845d..2b15e9d26fd 100644
  ## Documentation map
  
 diff --git a/frameworks/base/cmds/gammaos-nano/docs/SUBSYSTEMS.md b/frameworks/base/cmds/gammaos-nano/docs/SUBSYSTEMS.md
-index 040ddf286f1..059ebaa550f 100644
+index 040ddf286f1..1ced96e64bc 100644
 --- a/frameworks/base/cmds/gammaos-nano/docs/SUBSYSTEMS.md
 +++ b/frameworks/base/cmds/gammaos-nano/docs/SUBSYSTEMS.md
 @@ -1,6 +1,6 @@
@@ -9920,6 +9920,15 @@ index 040ddf286f1..059ebaa550f 100644
 -- `rcheevos/` — vendored RetroAchievements client (static `librcheevos_nano`).
  
  ## Content scraper
+ 
+@@ -94,7 +97,7 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
+ 
+ - `NanoMenuNet.cpp` — Wi-Fi/BT status + icons.
+ - `NanoMenuShares.cpp` — network shares editor (delegates to gammaos-sharefs).
+-- `NanoMenuOta.cpp`, `NanoOtaCheck.cpp` / `.h` — OTA check + update UI.
++- `NanoMenuOta.cpp`, `NanoOtaRules.h`, `NanoOtaCheck.cpp` / `.h` — OTA check + update UI.
+ 
+ ## Settings
  
 @@ -112,10 +115,9 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
  - `NanoMenuStrings.cpp` / `.h` — UI string table.

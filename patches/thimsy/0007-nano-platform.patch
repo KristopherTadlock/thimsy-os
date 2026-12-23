@@ -7688,10 +7688,10 @@ index 00000000000..ce0efe422ac
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Updater.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Updater.cpp
 new file mode 100644
-index 00000000000..7503f8a92af
+index 00000000000..c146723c53e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Updater.cpp
-@@ -0,0 +1,103 @@
+@@ -0,0 +1,131 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -7709,21 +7709,37 @@ index 00000000000..7503f8a92af
 + */
 +
 +// The firmware Updater (platform/seams/Updater.h; CU-UPDATER): System Update's Android half, moved
-+// out of NanoMenuOta.cpp unchanged. The storage-media folders and *.zip, NanoOtaCheck.cpp's unpack
++// out of NanoMenuOta.cpp. The storage-media folders and *.zip, NanoOtaCheck.cpp's unpack
 +// into kOtaPackageDir and its online check and download, the gammaos-ota hand-off (its properties
 +// in the same order, sys.gammaos.ota.prestage last, which init's rule turns into the flasher's
-+// start), the flasher's staging progress, and the nano_ota wakelock.
++// start), the flasher's staging progress and its end (NanoOtaRules.h), and the nano_ota wakelock.
 +
 +#define LOG_TAG "GammaOSNano"
 +
 +#include "platform/seams/Updater.h"
 +
 +#include <fcntl.h>
++#include <string.h>
++#include <time.h>
 +#include <unistd.h>
 +
 +#include <cutils/properties.h>
 +
++#include "NanoOtaRules.h"
++
 +namespace nanoseam {
++
++namespace {
++
++nanoota::FlasherWatch sFlasher;   // render thread only
++
++int64_t monotonicMs() {
++    struct timespec ts;
++    clock_gettime(CLOCK_MONOTONIC, &ts);
++    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
++}
++
++}  // namespace
 +
 +UpdateSource updateSource() {
 +    UpdateSource s;
@@ -7766,16 +7782,28 @@ index 00000000000..7503f8a92af
 +    // Set the trigger LAST (after the theme/package/autoinstall props above are set): an init rule
 +    // (on property:sys.gammaos.ota.prestage=1) starts gammaos-ota while nano is still alive. The
 +    // flasher stages without touching the display and waits for nano to release DRM before drawing.
++    sFlasher.start(monotonicMs());
 +    property_set("sys.gammaos.ota.prestage", "1");
 +}
 +
-+UpdateStageState updateStageState(int* percent, std::string* /*error*/) {
++UpdateStageState updateStageState(int* percent, std::string* error) {
 +    // The flasher is staging in the background; it signals when it is ready to take the panel.
 +    if (property_get_bool("sys.gammaos.ota.staged", false)) return UpdateStageState::Ready;
 +    int pct = property_get_int32("sys.gammaos.ota.stageprog", 0);
 +    if (pct < 0) pct = 0;
 +    if (pct > 100) pct = 100;
 +    if (percent) *percent = pct;
++    // A flasher that ended before it was ready has changed nothing: it writes only once Nano has given
++    // it the panel. Without this the "Preparing" screen, which has no buttons and keeps the device
++    // awake, would stay for good.
++    char svc[PROPERTY_VALUE_MAX] = {};
++    property_get("init.svc.gammaos-ota", svc, "");
++    if (sFlasher.gone(strcmp(svc, "running") == 0, pct, monotonicMs())) {
++        if (error) {
++            *error = sFlasher.seen() ? "The updater stopped unexpectedly." : "The system did not start the update.";
++        }
++        return UpdateStageState::Failed;
++    }
 +    return UpdateStageState::Running;
 +}
 +
@@ -11649,10 +11677,10 @@ index 00000000000..66d1995e8fe
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/Updater.h b/frameworks/base/cmds/gammaos-nano/platform/seams/Updater.h
 new file mode 100644
-index 00000000000..c5641ae624a
+index 00000000000..324d4820034
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/Updater.h
-@@ -0,0 +1,111 @@
+@@ -0,0 +1,112 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -11674,12 +11702,13 @@ index 00000000000..c5641ae624a
 +// update files are, how one is made safe to confirm, how it is installed and what happens once it
 +// is ready are the platform's.
 +//
-+//   Android (platform/firmware/Updater.cpp): what NanoMenuOta.cpp did before, unchanged. *.zip in
++//   Android (platform/firmware/Updater.cpp): what NanoMenuOta.cpp did before. *.zip in
 +//     /sdcard, /sdcard/Download and /data/gammaos_ota; the chosen zip unpacked into the private
 +//     kOtaPackageDir (NanoOtaCheck.cpp); the gammaos-ota hand-off (sys.gammaos.ota.theme, .package,
 +//     .autoinstall, .stageprog, .staged, then .prestage=1, which starts the flasher from init);
 +//     progress from sys.gammaos.ota.stageprog until sys.gammaos.ota.staged=1, then Nano releases
-+//     the panel and exits so the flasher can draw; the nano_ota wakelock.
++//     the panel and exits so the flasher can draw (Failed when the flasher ends before that); the
++//     nano_ota wakelock.
 +//   Linux (platform/linux/Updater.cpp): *.update.tar on the data partition's emulated/0 (and its
 +//     Download) and at the top of every drive under /storage; "prepare" reads the file's manifest
 +//     only and writes the confirm's manifest.json into /run/thimsy/update (thimsy-update checks
@@ -11739,7 +11768,7 @@ index 00000000000..c5641ae624a
 +void updateStage(const char* theme, const char* package);
 +
 +enum class UpdateStageState { Running, Ready, Failed };
-+// How the install goes (render thread, every frame of the "Preparing" screen; reads two keys).
++// How the install goes (render thread, every frame of the "Preparing" screen; reads two or three keys).
 +// Running: percent is 0 to 100. Failed: error is the sentence to show.
 +UpdateStageState updateStageState(int* percent, std::string* error);
 +

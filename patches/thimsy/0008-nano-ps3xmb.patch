@@ -19267,7 +19267,7 @@ index 20b108caa40..48622b684a0 100644
  }
 \ No newline at end of file
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
-index 41460c4134e..cf526187591 100644
+index 41460c4134e..50d711c7e65 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 @@ -1,4 +1,8 @@
@@ -20295,7 +20295,7 @@ index 41460c4134e..cf526187591 100644
   "This Device": "هذا الجهاز",
   "This build does not include the Syncthing service.": "هذا الإصدار لا يتضمن خدمة Syncthing.",
   "Transferred": "المنقول",
-@@ -1822,82 +1752,2105 @@
+@@ -1822,82 +1752,2106 @@
   "{1} devices": "{1} أجهزة",
   "{1}, {2} files": "{1}، {2} ملفات",
   "Choose a folder on internal storage or on an SD card.": "اختر مجلداً في وحدة التخزين الداخلية أو على بطاقة SD.",
@@ -22337,6 +22337,7 @@ index 41460c4134e..cf526187591 100644
 + "This update file is for another device.": "ملف التحديث هذا مخصّص لجهاز آخر.",
 + "The update file is damaged or incomplete. Copy it again.": "ملف التحديث تالف أو غير مكتمل. انسخه مرة أخرى.",
 + "The update file could not be read.": "تعذّرت قراءة ملف التحديث.",
++ "The update file has changed. Choose it again.": "تغيّر ملف التحديث. اختره مرة أخرى.",
 + "This update file needs a newer system to install it.": "يحتاج ملف التحديث هذا إلى نظام أحدث لتثبيته.",
 + "The update does not fit this card's layout. Write the card again with the installer.": "لا يناسب التحديث تقسيم هذه البطاقة. اكتب البطاقة من جديد باستخدام برنامج التثبيت.",
 + "This card's layout cannot take updates. Write the card again with the installer.": "تقسيم هذه البطاقة لا يقبل التحديثات. اكتب البطاقة من جديد باستخدام برنامج التثبيت.",
@@ -22465,10 +22466,10 @@ index 41460c4134e..cf526187591 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
 new file mode 100644
-index 00000000000..82e3a089fb0
+index 00000000000..dc42d0eb948
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
-@@ -0,0 +1,3856 @@
+@@ -0,0 +1,3857 @@
 +{
 + "Player %d": "Spiller %d",
 + "This controller": "Denne controller",
@@ -26199,6 +26200,7 @@ index 00000000000..82e3a089fb0
 + "This update file is for another device.": "Denne opdateringsfil er til en anden enhed.",
 + "The update file is damaged or incomplete. Copy it again.": "Opdateringsfilen er beskadiget eller ufuldstændig. Kopiér den igen.",
 + "The update file could not be read.": "Opdateringsfilen kunne ikke læses.",
++ "The update file has changed. Choose it again.": "Opdateringsfilen er ændret. Vælg den igen.",
 + "This update file needs a newer system to install it.": "Denne opdateringsfil kræver et nyere system for at blive installeret.",
 + "The update does not fit this card's layout. Write the card again with the installer.": "Opdateringen passer ikke til dette korts opdeling. Skriv kortet igen med installationsprogrammet.",
 + "This card's layout cannot take updates. Write the card again with the installer.": "Dette korts opdeling kan ikke modtage opdateringer. Skriv kortet igen med installationsprogrammet.",
@@ -26326,7 +26328,7 @@ index 00000000000..82e3a089fb0
 + "%s Menu": "%s-menu"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
-index 807f860d69d..2c1a78138a4 100644
+index 807f860d69d..f45dde1af97 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 @@ -1,4 +1,8 @@
@@ -27354,7 +27356,7 @@ index 807f860d69d..2c1a78138a4 100644
   "This Device": "Dieses Gerät",
   "This build does not include the Syncthing service.": "Dieser Build enthält den Syncthing-Dienst nicht.",
   "Transferred": "Übertragen",
-@@ -1820,82 +1750,2107 @@
+@@ -1820,82 +1750,2108 @@
   "{1} devices": "{1} Geräte",
   "{1}, {2} files": "{1}, {2} Dateien",
   "Choose a folder on internal storage or on an SD card.": "Wähle einen Ordner im internen Speicher oder auf einer SD-Karte.",
@@ -29398,6 +29400,7 @@ index 807f860d69d..2c1a78138a4 100644
 + "This update file is for another device.": "Diese Update-Datei ist für ein anderes Gerät.",
 + "The update file is damaged or incomplete. Copy it again.": "Die Update-Datei ist beschädigt oder unvollständig. Kopieren Sie sie erneut.",
 + "The update file could not be read.": "Die Update-Datei konnte nicht gelesen werden.",
++ "The update file has changed. Choose it again.": "Die Update-Datei hat sich geändert. Wählen Sie sie erneut aus.",
 + "This update file needs a newer system to install it.": "Diese Update-Datei braucht ein neueres System, um installiert zu werden.",
 + "The update does not fit this card's layout. Write the card again with the installer.": "Das Update passt nicht zur Aufteilung dieser Karte. Beschreiben Sie die Karte erneut mit dem Installationsprogramm.",
 + "This card's layout cannot take updates. Write the card again with the installer.": "Die Aufteilung dieser Karte erlaubt keine Updates. Beschreiben Sie die Karte erneut mit dem Installationsprogramm.",
@@ -29526,10 +29529,10 @@ index 807f860d69d..2c1a78138a4 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
 new file mode 100644
-index 00000000000..c5158af25d8
+index 00000000000..52a6a6c5bf1
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
-@@ -0,0 +1,3856 @@
+@@ -0,0 +1,3857 @@
 +{
 + "Player %d": "Παίκτης %d",
 + "This controller": "Αυτό το χειριστήριο",
@@ -33260,6 +33263,7 @@ index 00000000000..c5158af25d8
 + "This update file is for another device.": "Αυτό το αρχείο ενημέρωσης είναι για άλλη συσκευή.",
 + "The update file is damaged or incomplete. Copy it again.": "Το αρχείο ενημέρωσης είναι κατεστραμμένο ή ελλιπές. Αντιγράψτε το ξανά.",
 + "The update file could not be read.": "Δεν ήταν δυνατή η ανάγνωση του αρχείου ενημέρωσης.",
++ "The update file has changed. Choose it again.": "Το αρχείο ενημέρωσης άλλαξε. Επιλέξτε το ξανά.",
 + "This update file needs a newer system to install it.": "Αυτό το αρχείο ενημέρωσης χρειάζεται νεότερο σύστημα για να εγκατασταθεί.",
 + "The update does not fit this card's layout. Write the card again with the installer.": "Η ενημέρωση δεν ταιριάζει στη διάταξη αυτής της κάρτας. Γράψτε ξανά την κάρτα με το πρόγραμμα εγκατάστασης.",
 + "This card's layout cannot take updates. Write the card again with the installer.": "Η διάταξη αυτής της κάρτας δεν δέχεται ενημερώσεις. Γράψτε ξανά την κάρτα με το πρόγραμμα εγκατάστασης.",
@@ -33387,7 +33391,7 @@ index 00000000000..c5158af25d8
 + "%s Menu": "Μενού %s"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
-index 8735fdbe40f..8d3bbe5095e 100644
+index 8735fdbe40f..29f6bd3fa4b 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 @@ -1,4 +1,8 @@
@@ -34446,7 +34450,7 @@ index 8735fdbe40f..8d3bbe5095e 100644
   "This Device": "Este dispositivo",
   "This build does not include the Syncthing service.": "Esta compilación no incluye el servicio Syncthing.",
   "Transferred": "Transferido",
-@@ -1834,82 +1750,2107 @@
+@@ -1834,82 +1750,2108 @@
   "{1} devices": "{1} dispositivos",
   "{1}, {2} files": "{1}, {2} archivos",
   "Choose a folder on internal storage or on an SD card.": "Elige una carpeta en el almacenamiento interno o en una tarjeta SD.",
@@ -36490,6 +36494,7 @@ index 8735fdbe40f..8d3bbe5095e 100644
 + "This update file is for another device.": "Este archivo de actualización es para otro dispositivo.",
 + "The update file is damaged or incomplete. Copy it again.": "El archivo de actualización está dañado o incompleto. Cópialo de nuevo.",
 + "The update file could not be read.": "No se pudo leer el archivo de actualización.",
++ "The update file has changed. Choose it again.": "El archivo de actualización ha cambiado. Selecciónalo de nuevo.",
 + "This update file needs a newer system to install it.": "Este archivo de actualización necesita un sistema más reciente para instalarse.",
 + "The update does not fit this card's layout. Write the card again with the installer.": "La actualización no cabe en la distribución de esta tarjeta. Vuelve a grabar la tarjeta con el instalador.",
 + "This card's layout cannot take updates. Write the card again with the installer.": "La distribución de esta tarjeta no admite actualizaciones. Vuelve a grabar la tarjeta con el instalador.",
@@ -36618,10 +36623,10 @@ index 8735fdbe40f..8d3bbe5095e 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
 new file mode 100644
-index 00000000000..5875c05de0d
+index 00000000000..fa794231d55
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
-@@ -0,0 +1,3856 @@
+@@ -0,0 +1,3857 @@
 +{
 + "Player %d": "Pelaaja %d",
 + "This controller": "Tämä ohjain",
@@ -40352,6 +40357,7 @@ index 00000000000..5875c05de0d
 + "This update file is for another device.": "Tämä päivitystiedosto on toiselle laitteelle.",
 + "The update file is damaged or incomplete. Copy it again.": "Päivitystiedosto on vioittunut tai keskeneräinen. Kopioi se uudelleen.",
 + "The update file could not be read.": "Päivitystiedostoa ei voitu lukea.",
++ "The update file has changed. Choose it again.": "Päivitystiedosto on muuttunut. Valitse se uudelleen.",
 + "This update file needs a newer system to install it.": "Tämän päivitystiedoston asentaminen vaatii uudemman järjestelmän.",
 + "The update does not fit this card's layout. Write the card again with the installer.": "Päivitys ei sovi tämän kortin osiojakoon. Kirjoita kortti uudelleen asennusohjelmalla.",
 + "This card's layout cannot take updates. Write the card again with the installer.": "Tämän kortin osiojako ei salli päivityksiä. Kirjoita kortti uudelleen asennusohjelmalla.",
@@ -40479,7 +40485,7 @@ index 00000000000..5875c05de0d
 + "%s Menu": "%s-valikko"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
-index 0ced4d0cba7..62625616aa1 100644
+index 0ced4d0cba7..c10cab08d93 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 @@ -1,4 +1,8 @@
@@ -41508,7 +41514,7 @@ index 0ced4d0cba7..62625616aa1 100644
   "This Device": "Cet appareil",
   "This build does not include the Syncthing service.": "Cette version n'inclut pas le service Syncthing.",
   "Transferred": "Transféré",
-@@ -1820,82 +1750,2107 @@
+@@ -1820,82 +1750,2108 @@
   "{1} devices": "{1} appareils",
   "{1}, {2} files": "{1}, {2} fichiers",
   "Choose a folder on internal storage or on an SD card.": "Choisissez un dossier sur le stockage interne ou sur une carte SD.",
@@ -43552,6 +43558,7 @@ index 0ced4d0cba7..62625616aa1 100644
 + "This update file is for another device.": "Ce fichier de mise à jour est destiné à un autre appareil.",
 + "The update file is damaged or incomplete. Copy it again.": "Le fichier de mise à jour est endommagé ou incomplet. Copiez-le à nouveau.",
 + "The update file could not be read.": "Le fichier de mise à jour n'a pas pu être lu.",
++ "The update file has changed. Choose it again.": "Le fichier de mise à jour a changé. Sélectionnez-le à nouveau.",
 + "This update file needs a newer system to install it.": "Ce fichier de mise à jour nécessite un système plus récent pour être installé.",
 + "The update does not fit this card's layout. Write the card again with the installer.": "La mise à jour ne correspond pas à l'organisation de cette carte. Réécrivez la carte avec le programme d'installation.",
 + "This card's layout cannot take updates. Write the card again with the installer.": "L'organisation de cette carte ne permet pas les mises à jour. Réécrivez la carte avec le programme d'installation.",
@@ -43680,10 +43687,10 @@ index 0ced4d0cba7..62625616aa1 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
 new file mode 100644
-index 00000000000..07205e3f34e
+index 00000000000..dbb4d29e5a1
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
-@@ -0,0 +1,3856 @@
+@@ -0,0 +1,3857 @@
 +{
 + "Player %d": "שחקן %d",
 + "This controller": "הבקר הזה",
@@ -47414,6 +47421,7 @@ index 00000000000..07205e3f34e
 + "This update file is for another device.": "קובץ העדכון הזה מיועד למכשיר אחר.",
 + "The update file is damaged or incomplete. Copy it again.": "קובץ העדכון פגום או חלקי. העתק אותו שוב.",
 + "The update file could not be read.": "לא ניתן היה לקרוא את קובץ העדכון.",
++ "The update file has changed. Choose it again.": "קובץ העדכון השתנה. בחר אותו שוב.",
 + "This update file needs a newer system to install it.": "קובץ העדכון הזה דורש מערכת חדשה יותר כדי להתקין אותו.",
 + "The update does not fit this card's layout. Write the card again with the installer.": "העדכון לא מתאים לחלוקה של הכרטיס הזה. כתוב את הכרטיס מחדש עם תוכנית ההתקנה.",
 + "This card's layout cannot take updates. Write the card again with the installer.": "החלוקה של הכרטיס הזה לא מאפשרת עדכונים. כתוב את הכרטיס מחדש עם תוכנית ההתקנה.",

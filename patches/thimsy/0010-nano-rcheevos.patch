@@ -1,5 +1,5 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
-index cfdda019e0b..b1394ba9472 100644
+index cfdda019e0b..9cbd177b945 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 @@ -1,4 +1,8 @@
@@ -1060,7 +1060,7 @@ index cfdda019e0b..b1394ba9472 100644
   "This Device": "本设备",
   "This build does not include the Syncthing service.": "此版本不包含 Syncthing 服务。",
   "Transferred": "已传输",
-@@ -1836,82 +1750,2107 @@
+@@ -1836,82 +1750,2108 @@
   "{1} devices": "{1} 台设备",
   "{1}, {2} files": "{1}，{2} 个文件",
   "Choose a folder on internal storage or on an SD card.": "请选择内部存储或 SD 卡上的文件夹。",
@@ -3104,6 +3104,7 @@ index cfdda019e0b..b1394ba9472 100644
 + "This update file is for another device.": "此更新文件适用于其他设备。",
 + "The update file is damaged or incomplete. Copy it again.": "更新文件已损坏或不完整。请重新复制。",
 + "The update file could not be read.": "无法读取更新文件。",
++ "The update file has changed. Choose it again.": "更新文件已更改。请重新选择。",
 + "This update file needs a newer system to install it.": "安装此更新文件需要更新版本的系统。",
 + "The update does not fit this card's layout. Write the card again with the installer.": "此更新不适合该存储卡的分区布局。请用安装程序重新写入存储卡。",
 + "This card's layout cannot take updates. Write the card again with the installer.": "该存储卡的分区布局不支持更新。请用安装程序重新写入存储卡。",
@@ -3231,7 +3232,7 @@ index cfdda019e0b..b1394ba9472 100644
 + "%s Menu": "%s 菜单"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
-index dfca5685285..2c9443b6326 100644
+index dfca5685285..2eda3e97c9b 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 @@ -1,4 +1,8 @@
@@ -4292,7 +4293,7 @@ index dfca5685285..2c9443b6326 100644
   "This Device": "本裝置",
   "This build does not include the Syncthing service.": "此版本不包含 Syncthing 服務。",
   "Transferred": "已傳輸",
-@@ -1836,82 +1750,2107 @@
+@@ -1836,82 +1750,2108 @@
   "{1} devices": "{1} 台裝置",
   "{1}, {2} files": "{1}，{2} 個檔案",
   "Choose a folder on internal storage or on an SD card.": "請選擇內部儲存空間或 SD 卡上的資料夾。",
@@ -6336,6 +6337,7 @@ index dfca5685285..2c9443b6326 100644
 + "This update file is for another device.": "此更新檔案適用於其他裝置。",
 + "The update file is damaged or incomplete. Copy it again.": "更新檔案已損毀或不完整。請重新複製。",
 + "The update file could not be read.": "無法讀取更新檔案。",
++ "The update file has changed. Choose it again.": "更新檔案已變更。請重新選擇。",
 + "This update file needs a newer system to install it.": "安裝此更新檔案需要較新版本的系統。",
 + "The update does not fit this card's layout. Write the card again with the installer.": "此更新不符合這張記憶卡的分割配置。請用安裝程式重新寫入記憶卡。",
 + "This card's layout cannot take updates. Write the card again with the installer.": "這張記憶卡的分割配置不支援更新。請用安裝程式重新寫入記憶卡。",
