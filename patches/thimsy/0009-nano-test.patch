@@ -53191,10 +53191,10 @@ index 00000000000..5190f56eaa6
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoIdlePolicy_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoIdlePolicy_test.cpp
 new file mode 100644
-index 00000000000..bce8bae0385
+index 00000000000..da8fb0dd69a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoIdlePolicy_test.cpp
-@@ -0,0 +1,157 @@
+@@ -0,0 +1,167 @@
 +// The menu's screen timeout (NanoIdlePolicy.h): what keeps the screen on, what pauses Nano's own
 +// timer, who runs the timer, and its dim and sleep.
 +
@@ -53335,6 +53335,16 @@ index 00000000000..bce8bae0385
 +    EXPECT_EQ(20, dimLevel(30));    // at least 10 lower
 +    EXPECT_EQ(1, dimLevel(8));      // never off
 +    EXPECT_EQ(1, dimLevel(1));
++}
++
++// PR 160: a panel's range is not always 0 to 255; the lights HAL's is.
++TEST(IdlePolicy, TheLightsHalTakesTheLevelOutOf255) {
++    for (int level = 0; level <= 255; level++) EXPECT_EQ(level, lightsHalLevel(level, 255));
++    EXPECT_EQ(128, lightsHalLevel(2048, 4095));
++    EXPECT_EQ(255, lightsHalLevel(4095, 4095));
++    EXPECT_EQ(123, lightsHalLevel(15, 31));
++    EXPECT_EQ(1, lightsHalLevel(1, 4095));   // on stays on
++    EXPECT_EQ(0, lightsHalLevel(0, 4095));   // off
 +}
 +
 +// Stay Awake While Charging (parity-13): pauseTimer waits while it is on and outside power is

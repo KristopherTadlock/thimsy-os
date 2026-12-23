@@ -51961,10 +51961,10 @@ index 3e5649a1b3c..5a138353747 100644
  // specific data (CSD) the way the AOSP extractors do, configures an AMediaCodec decoder, and
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoIdlePolicy.h b/frameworks/base/cmds/gammaos-nano/NanoIdlePolicy.h
 new file mode 100644
-index 00000000000..202a66e2e95
+index 00000000000..6f81352ab08
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoIdlePolicy.h
-@@ -0,0 +1,147 @@
+@@ -0,0 +1,156 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -52106,6 +52106,15 @@ index 00000000000..202a66e2e95
 +    if (level > 26) level = 26;
 +    if (level < 1) level = 1;
 +    return level;
++}
++
++// A backlight node's level (0 to rangeMax) as the lights HAL takes it, 0 to 255: 0 is off, and a level
++// that is on stays on.
++inline int lightsHalLevel(int level, int rangeMax) {
++    if (level <= 0) return 0;
++    if (rangeMax <= 0 || level >= rangeMax) return 255;
++    const int hal = (int)((level * 255LL + rangeMax / 2) / rangeMax);
++    return hal < 1 ? 1 : hal;
 +}
 +
 +}  // namespace nanoidle

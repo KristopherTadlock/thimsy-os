@@ -11410,10 +11410,10 @@ index 00000000000..1799bf6929c
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Audio.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Audio.cpp
 new file mode 100644
-index 00000000000..ef347bf5f20
+index 00000000000..3dc81d3d91b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Audio.cpp
-@@ -0,0 +1,124 @@
+@@ -0,0 +1,127 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -11493,7 +11493,10 @@ index 00000000000..ef347bf5f20
 +    const int rate = format.rate;
 +    const int channels = format.channels;
 +    AAudioStreamBuilder* b = nullptr;
-+    if (AAudio_createStreamBuilder(&b) != AAUDIO_OK || !b) return false;
++    if (AAudio_createStreamBuilder(&b) != AAUDIO_OK || !b) {
++        ALOGW("%s: no stream builder", format.name);
++        return false;
++    }
 +    AAudioStreamBuilder_setDirection(b, AAUDIO_DIRECTION_OUTPUT);
 +    AAudioStreamBuilder_setFormat(b, AAUDIO_FORMAT_PCM_I16);
 +    AAudioStreamBuilder_setChannelCount(b, channels);
@@ -11815,10 +11818,10 @@ index 00000000000..34d623bc6f5
 +}  // namespace nanofirmware
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/BtPairing.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/BtPairing.cpp
 new file mode 100644
-index 00000000000..7b9c9ae8d68
+index 00000000000..ad0f9a01acf
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/BtPairing.cpp
-@@ -0,0 +1,51 @@
+@@ -0,0 +1,52 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -11844,6 +11847,7 @@ index 00000000000..7b9c9ae8d68
 +#include <cstdlib>
 +#include <string>
 +
++#include "NanoLaunch.h"   // shellQuote
 +#include "NanoPlatform.h"
 +#include "platform/seams/BtPairing.h"
 +
@@ -11861,7 +11865,7 @@ index 00000000000..7b9c9ae8d68
 +        nanoplat::get().net->btConfirmInbound(mac, variant);
 +        return true;
 +    }
-+    return system(("gammaos-net bt confirm " + mac + " reject 2>/dev/null").c_str()) == 0;
++    return system(("gammaos-net bt confirm " + nanolaunch::shellQuote(mac) + " reject 2>/dev/null").c_str()) == 0;
 +}
 +
 +bool pairWithPin(const std::string& mac, const std::string& pin) {
@@ -12076,10 +12080,10 @@ index 00000000000..06ec61f3654
 +}  // namespace nanofirmware
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Clock.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Clock.cpp
 new file mode 100644
-index 00000000000..8b7920f88b6
+index 00000000000..30d8121788c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Clock.cpp
-@@ -0,0 +1,98 @@
+@@ -0,0 +1,99 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -12098,7 +12102,8 @@ index 00000000000..8b7920f88b6
 +
 +// The firmware's clock and time zone (platform/seams/Clock.h): the commands System Settings > Date
 +// and Time and the setup wizard ran (NanoMenuPS3Menu.cpp's Set Manually, Daylight Saving, Set via
-+// Internet, setClockFromInternet and closeTimezoneGlobe), as they were.
++// Internet, setClockFromInternet and closeTimezoneGlobe), as they were, but for the zone's quotes: its name
++// comes from a file or a stored setting.
 +
 +#include <stdio.h>
 +#include <stdlib.h>
@@ -12107,6 +12112,7 @@ index 00000000000..8b7920f88b6
 +
 +#include <string>
 +
++#include "NanoLaunch.h"   // shellQuote
 +#include "platform/seams/Clock.h"
 +
 +namespace nanoseam {
@@ -12158,22 +12164,21 @@ index 00000000000..8b7920f88b6
 +void setTimeZoneManually(const std::string& tz) {
 +    if (tz.empty()) return;
 +    run("settings put global auto_time_zone 0 2>/dev/null");
-+    std::string c = "cmd alarm set-timezone " + tz + " 2>/dev/null";
++    std::string c = "cmd alarm set-timezone " + nanolaunch::shellQuote(tz) + " 2>/dev/null";
 +    run(c.c_str());
 +}
 +
 +// Set via Internet: automatic zone on, and back to the real zone Daylight Saving Off stood in for.
 +void setAutoTimeZone(const std::string& olson) {
 +    run("settings put global auto_time_zone 1 2>/dev/null");
-+    if (!olson.empty()) run(("cmd alarm set-timezone " + olson + " 2>/dev/null").c_str());
++    if (!olson.empty())
++        run(("cmd alarm set-timezone " + nanolaunch::shellQuote(olson) + " 2>/dev/null").c_str());
 +}
 +
 +// The time zone globe's apply.
 +void setTimeZone(const std::string& tz) {
 +    if (tz.empty()) return;
-+    char cmd[256];
-+    snprintf(cmd, sizeof(cmd), "setprop persist.sys.timezone %s", tz.c_str());
-+    run(cmd);
++    run(("setprop persist.sys.timezone " + nanolaunch::shellQuote(tz)).c_str());
 +}
 +
 +}  // namespace sysclock
@@ -15449,10 +15454,10 @@ index 00000000000..48a12d675ea
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Network.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Network.cpp
 new file mode 100644
-index 00000000000..81ad98c656f
+index 00000000000..b1445078bf8
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Network.cpp
-@@ -0,0 +1,914 @@
+@@ -0,0 +1,912 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -15757,6 +15762,15 @@ index 00000000000..81ad98c656f
 +    return "";
 +}
 +
++// "AA:BB:CC:DD:EE:FF". A device chooses its own name, so a line of the lists below may be the rest of
++// a name with a line break in it: only a whole address starts a device.
++bool isBtAddress(const std::string& s) {
++    if (s.size() != 17) return false;
++    for (size_t i = 0; i < s.size(); i++)
++        if (i % 3 == 2 ? s[i] != ':' : !isxdigit((unsigned char)s[i])) return false;
++    return true;
++}
++
 +// Parse `gammaos-net bt list-bonded` output. TSV lines:
 +//    AA:BB:CC:DD:EE:FF<TAB>Device Name<TAB>ClassOfDevice<TAB>Connected
 +// The Connected column is "1" if the ACL link is live (reflected via
@@ -15774,11 +15788,8 @@ index 00000000000..81ad98c656f
 +        while (!line.empty() && (line.back() == '\r' || line.back() == ' '))
 +            line.pop_back();
 +        if (line.empty()) continue;
-+        if (line.size() < 17) continue;
-+        if (!isxdigit((unsigned char)line[0]) || !isxdigit((unsigned char)line[1]))
-+            continue;
 +        size_t t1 = line.find('\t');
-+        if (t1 == std::string::npos) continue;
++        if (t1 == std::string::npos || !isBtAddress(line.substr(0, t1))) continue;
 +        nanoplat::BtDevEntry d{};
 +        d.address = line.substr(0, t1);
 +        size_t t2 = line.find('\t', t1 + 1);
@@ -15822,11 +15833,8 @@ index 00000000000..81ad98c656f
 +        p = eol + 1;
 +        while (!line.empty() && (line.back() == '\r' || line.back() == ' '))
 +            line.pop_back();
-+        if (line.size() < 17) continue;
-+        if (!isxdigit((unsigned char)line[0]) || !isxdigit((unsigned char)line[1]))
-+            continue;
 +        size_t t1 = line.find('\t');
-+        if (t1 == std::string::npos) continue;
++        if (t1 == std::string::npos || !isBtAddress(line.substr(0, t1))) continue;
 +        size_t t2 = line.find('\t', t1 + 1);
 +        size_t t3 = (t2 == std::string::npos) ? std::string::npos
 +                                              : line.find('\t', t2 + 1);
@@ -16237,15 +16245,10 @@ index 00000000000..81ad98c656f
 +        // BluetoothManager has no public "is this one connected right now"
 +        // query for classic HID/A2DP profiles.
 +        //
-+        // Detect radio state so the toggle row reflects reality. When BT is
++        // Detect radio state so the toggle row reflects reality (not from
++        // bluetooth_on, which can be stale: pollState). When BT is
 +        // off we still want the list to render with just the toggle row.
-+        std::string btState = runCmd("settings get global bluetooth_on");
-+        bool btOn = false;
-+        for (char c : btState) {
-+            if (c == '1') { btOn = true; break; }
-+            if (c == '0') { btOn = false; break; }
-+            if (c != ' ' && c != '\n' && c != '\r') break;
-+        }
++        const bool btOn = btRadioOn();
 +        std::string bondText = btOn ? runCmd("gammaos-net bt list-bonded", 12)
 +                                    : std::string();
 +        auto devs = parseBondedDevices(bondText);
@@ -16265,7 +16268,7 @@ index 00000000000..81ad98c656f
 +    // pairBtDevice()'s worker, without the bridge.
 +    bool pairBt(const std::string& macCopy) override {
 +        bool ok;
-+        std::string cmd = "gammaos-net bt pair " + macCopy;
++        std::string cmd = "gammaos-net bt pair " + shellQuote(macCopy);
 +        std::string result = runCmd(cmd.c_str(), 80);   // a BT bond takes 30s+ (SSP + profiles); never a 3s cap
 +        ok = result.find("OK") != std::string::npos;
 +        if (!ok) ALOGW("pairBtDevice %s failed: %s",
@@ -16276,7 +16279,7 @@ index 00000000000..81ad98c656f
 +    // unpairBtDevice(), without the bridge.
 +    bool unpairBt(const std::string& mac) override {
 +        bool ok;
-+        std::string cmd = "gammaos-net bt unpair " + mac;
++        std::string cmd = "gammaos-net bt unpair " + shellQuote(mac);
 +        std::string result = runCmd(cmd.c_str(), 20);
 +        ok = result.find("OK") != std::string::npos;
 +        if (!ok) ALOGW("unpairBtDevice %s failed: %s",
@@ -16318,8 +16321,8 @@ index 00000000000..81ad98c656f
 +
 +    // btWizPairAsync()'s worker.
 +    bool btWizPair(const std::string& a, const std::string& p) override {
-+        std::string cmd = "gammaos-net bt pair " + a;
-+        if (!p.empty()) cmd += " " + p;           // a PIN, or --ask: the UI answers what the device asks
++        std::string cmd = "gammaos-net bt pair " + shellQuote(a);
++        if (!p.empty()) cmd += " " + shellQuote(p);   // a PIN, or --ask: the UI answers what the device asks
 +        // A BT bond blocks for the whole SSP + profile-connect exchange (5-30s+, worst case ~75s
 +        // with the transport fallback). runCmd's default 3s cap SIGTERMs it mid-bond, so the pair
 +        // returns no "OK" and the wizard shows "could not be registered" - the exact regression the
@@ -16337,26 +16340,26 @@ index 00000000000..81ad98c656f
 +    void btConfirmInbound(const std::string& a, int v) override {
 +        // Apply the user's accept to the pending inbound request, then wait for
 +        // the bond to land (the BondStateMachine patch left it pending).
-+        std::string cmd = "gammaos-net bt confirm " + a + " accept";
++        std::string cmd = "gammaos-net bt confirm " + shellQuote(a) + " accept";
 +        if (v == 0) cmd += " 0000";   // classic PIN inbound: default 0000
 +        runCmd(cmd.c_str(), 20);
 +    }
 +
 +    // btWizConnectAsync()'s worker.
 +    bool btWizConnect(const std::string& a) override {
-+        std::string r = runCmd(("gammaos-net bt connect " + a).c_str(), 20);
++        std::string r = runCmd("gammaos-net bt connect " + shellQuote(a), 20);
 +        return r.find("OK") != std::string::npos;
 +    }
 +
 +    // btWizDisconnectAsync()'s worker.
 +    bool btWizDisconnect(const std::string& a) override {
-+        std::string r = runCmd(("gammaos-net bt disconnect " + a).c_str(), 20);
++        std::string r = runCmd("gammaos-net bt disconnect " + shellQuote(a), 20);
 +        return r.find("OK") != std::string::npos;
 +    }
 +
 +    // btWizUnpairAsync()'s worker.
 +    bool btWizUnpair(const std::string& a) override {
-+        std::string r = runCmd(("gammaos-net bt unpair " + a).c_str(), 20);
++        std::string r = runCmd("gammaos-net bt unpair " + shellQuote(a), 20);
 +        return r.find("OK") != std::string::npos;
 +    }
 +};
@@ -16995,10 +16998,10 @@ index 00000000000..ab4b912037c
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Power.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Power.cpp
 new file mode 100644
-index 00000000000..49ac590f0f6
+index 00000000000..c97597db711
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Power.cpp
-@@ -0,0 +1,339 @@
+@@ -0,0 +1,353 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -17051,6 +17054,7 @@ index 00000000000..49ac590f0f6
 +#include <cutils/properties.h>
 +#include <utils/Log.h>
 +
++#include "NanoIdlePolicy.h"   // lightsHalLevel
 +#include "NanoMenu.h"   // nanoThreadNormalPriority
 +#include "NanoPlatform.h"
 +#include "Power.h"
@@ -17200,13 +17204,16 @@ index 00000000000..49ac590f0f6
 +        // can leave the flag false while the charger is connected, so the DSi battery never
 +        // turns green). The power_supply sysfs "status" node is the kernel truth, so always
 +        // override the charging flag from it when it is readable (percentage still prefers the
-+        // HAL above). This makes plug/unplug reflect within the 1s poll.
-+        { int p2 = -1; bool c2 = false;
++        // HAL above). This makes plug/unplug reflect within the 1s poll. A node without a status
++        // leaves the flag as it was.
++        { int p2 = -1; bool c2 = mBatteryCharging;
 +          if (queryHealthSysfs(&p2, &c2)) mBatteryCharging = c2; }
 +        // else: leave the last known value (or -1) until a source is reachable.
 +    }
 +
-+    bool setBrightnessViaHal(int brightness) override {
++    // `level` is in the panel node's range, as NanoMenu scales it (NanoMenu.cpp's mMaxBrightness: the
++    // same nodes); the lights HAL takes 0 to 255 whatever the panel's range is.
++    bool setBrightnessViaHal(int level) override {
 +        using aidl::android::hardware::light::ILights;
 +        using aidl::android::hardware::light::HwLight;
 +        using aidl::android::hardware::light::HwLightState;
@@ -17221,6 +17228,16 @@ index 00000000000..49ac590f0f6
 +        if (!hal) {
 +            return false;
 +        }
++
++        static const int sMax = [] {
++            for (const char* f : {"/sys/class/backlight/panel0-backlight/max_brightness",
++                                  "/sys/class/leds/lcd-backlight/max_brightness"}) {
++                std::string s;
++                if (readSmallFile(f, s) && atoi(s.c_str()) > 0) return atoi(s.c_str());
++            }
++            return 255;
++        }();
++        const int brightness = nanoidle::lightsHalLevel(level, sMax);
 +
 +        std::vector<HwLight> lights;
 +        hal->getLights(&lights);
@@ -17262,7 +17279,7 @@ index 00000000000..49ac590f0f6
 +                sPushed.store(lvl);
 +                char cmd[128];
 +                snprintf(cmd, sizeof(cmd), "settings put system screen_brightness %d 2>/dev/null", lvl);
-+                (void)system(cmd);
++                if (system(cmd) != 0) sPushed.store(-1);   // no settings service yet: the next call tries again
 +            }
 +        }).detach();
 +    }
@@ -18155,10 +18172,10 @@ index 00000000000..08fd788461d
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/SystemActions.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/SystemActions.cpp
 new file mode 100644
-index 00000000000..41de040d35d
+index 00000000000..eb859957182
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/SystemActions.cpp
-@@ -0,0 +1,113 @@
+@@ -0,0 +1,106 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -18184,13 +18201,15 @@ index 00000000000..41de040d35d
 +
 +#define LOG_TAG "GammaOSNano"
 +
++#include <atomic>
 +#include <cstdio>
 +#include <cstdlib>
 +#include <memory>
++#include <mutex>
 +#include <string>
 +#include <thread>
-+#include <unistd.h>
 +
++#include "NanoLaunch.h"   // shellQuote
 +#include "NanoPlatform.h"
 +#include "SystemActions.h"
 +
@@ -18233,36 +18252,27 @@ index 00000000000..41de040d35d
 +    }
 +
 +    void connectBluetooth(const std::string& mac) override {
-+        // `cmd bluetooth_manager connect-profile <profile> <mac>` exists on
-+        // recent AOSP, but profile ids vary by HIDL version. Invoke a
-+        // profile-agnostic reconnect by toggling bonded-connect via
-+        // "cmd bluetooth_manager factory-reset"? No -- that wipes bonds.
-+        //
-+        // Practical compromise for now: issue a generic connect via
-+        // `cmd bluetooth_manager connect <mac>` (present on A13+) and
-+        // fall back to a disable+enable cycle if that subcommand is
-+        // missing. The radio auto-reconnects cached bonded audio/input
-+        // devices on re-enable.
-+        // Prefer the bridge: BluetoothDevice.connect() reconnects just this bonded device
-+        // (all profiles) without bouncing the radio and dropping every other connection.
-+        if (!nanoNetBridgeCmd("bt_connect", mac)) {
-+            // No AOSP CLI exposes direct connect; fall back to a radio toggle so
-+            // bonded audio/input devices re-pair on the next enable.
-+            (void)runCmd("cmd bluetooth_manager disable");
-+            usleep(400 * 1000);
-+            (void)runCmd("cmd bluetooth_manager enable");
-+        }
++        // BluetoothDevice.connect() reconnects just this bonded device (all profiles), through the
++        // bridge, or its helper while the bridge is not up. Never by switching the radio off and on:
++        // that drops every other device, the pad in the player's hands included.
++        if (!nanoNetBridgeCmd("bt_connect", mac))
++            (void)runCmd("gammaos-net bt connect " + nanolaunch::shellQuote(mac), 20);   // as btWizConnect
 +    }
 +
 +    void setTimeFormat(bool h12) override {
-+        std::thread([h12] { system(h12 ? "settings put system time_12_24 12 2>/dev/null"
-+                                       : "settings put system time_12_24 24 2>/dev/null"); }).detach();
++        // One command at a time, each with the latest choice: two quick presses leave the second.
++        static std::mutex sMutex;
++        static std::atomic<bool> sH12{false};
++        sH12.store(h12);
++        std::thread([] {
++            std::lock_guard<std::mutex> l(sMutex);
++            system(sH12.load() ? "settings put system time_12_24 12 2>/dev/null"
++                               : "settings put system time_12_24 24 2>/dev/null");
++        }).detach();
 +    }
 +
 +    void setTimeZone(const std::string& tz) override {
-+        char cmd[256];
-+        snprintf(cmd, sizeof(cmd), "setprop persist.sys.timezone %s", tz.c_str());
-+        system(cmd);
++        system(("setprop persist.sys.timezone " + nanolaunch::shellQuote(tz)).c_str());
 +    }
 +};
 +
