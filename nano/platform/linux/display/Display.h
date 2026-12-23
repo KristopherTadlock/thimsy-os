@@ -163,6 +163,9 @@ using IoctlFn = int (*)(int fd, unsigned long request, void* arg);
 struct Options {
     std::string fbconRotatePath = "/sys/class/graphics/fbcon/rotate";
     int reacquireTimeoutMs = 8000;  // as the parked home's drmReacquireForHome (NanoMenuDrasticPark.cpp)
+    // A first splash that lights nothing is tried again for about this long, ten times a second (a panel
+    // whose driver comes up after Nano on a cold boot), as long as drmRescanDisplays looks for a second one.
+    int splashWaitMs = 5000;
     // DISPLAY-2 (the colour and DC Dimming Emulation): the CRTC property calls (nullptr: ::ioctl),
     // the backlight nodes as NanoBacklight.h finds them, the file the plane hook reads, and
     // device.json ("": THIMSY_DEVICE_JSON, else /usr/share/thimsy/device.json).

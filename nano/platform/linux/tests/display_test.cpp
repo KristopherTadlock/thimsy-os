@@ -29,6 +29,7 @@
 #include <string.h>
 #include <sys/stat.h>
 
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -54,6 +55,7 @@ struct Recorder {
     std::vector<std::string> calls;
     bool active = true;
     bool splashFindsDisplay = true;
+    int splashesWithout = 0;  // the first splashes that find none (a panel whose driver is late)
     bool takeBackOk = true;
     int takeBackTimeout = -1;
     std::string orientation;
@@ -67,6 +69,7 @@ struct Recorder {
     int lockHz = -1;  // the last lockRefresh; -1: none
     std::vector<Kms::LitCrtc> crtcs;
     void (*hook)() = nullptr;
+    std::function<void()> onSplash;  // what the session does meanwhile
 
     std::string joined() const {
         std::string s;
@@ -80,7 +83,8 @@ class FakeKms : public Kms {
     explicit FakeKms(Recorder* r) : r_(r) {}
     void earlySplash(int fd) override {
         r_->calls.push_back("splash(" + std::to_string(fd) + ")");
-        r_->active = r_->splashFindsDisplay;
+        r_->active = r_->splashFindsDisplay && r_->splashesWithout-- <= 0;
+        if (r_->onSplash) r_->onSplash();
     }
     void useOutput(const std::string& connector) override {
         if (!connector.empty()) r_->calls.push_back("use(" + connector + ")");
@@ -152,6 +156,7 @@ class DisplayTest : public compat_test::StoreTest {
         o.ledBacklightDir = dir_ / "leds-lcd-backlight";
         o.colourFile = dir_ / "colour";
         o.deviceJson = dir_ / "device.json";
+        o.splashWaitMs = splashWaitMs;
         return create(std::unique_ptr<Kms>(new FakeKms(&rec)), o);
     }
     void writeFbcon(const char* text) {
@@ -163,6 +168,7 @@ class DisplayTest : public compat_test::StoreTest {
     Recorder rec;
     std::string fbcon = dir_ / "fbcon-rotate";  // absent unless a test writes it
     IoctlFn ioctlFn = nullptr;                  // the colour tests' fake card
+    int splashWaitMs = 0;                       // one splash, unless a test waits for a late panel
 };
 
 TEST(LinuxDisplayRotation, Sources) {
@@ -239,6 +245,39 @@ TEST_F(DisplayTest, NoDisplayNoRotation) {
     EXPECT_EQ(d->startScanout(-1, false, nullptr), -1);
     EXPECT_EQ(rec.joined(), "splash(-1)");
     EXPECT_FALSE(d->releaseForChild());
+}
+
+// A cold boot where the panel's driver comes up after Nano: the splash is tried again, on a card opened
+// anew, and the panel is lit as at a first splash.
+TEST_F(DisplayTest, APanelThatComesUpAfterNanoIsLit) {
+    splashWaitMs = 1000;
+    rec.splashesWithout = 2;
+    rec.orientation = "Right Side Up";
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(7, false, nullptr);
+    EXPECT_EQ(rec.joined(), "splash(7) splash(-1) splash(-1) orientation rot=90");
+    EXPECT_TRUE(homeScreen().shown);
+}
+
+// The late card has a monitor on it: the session names it while Nano waits.
+TEST_F(DisplayTest, AMonitorNamedWhileNanoWaitsIsLit) {
+    splashWaitMs = 1000;
+    rec.splashesWithout = 1;
+    rec.onSplash = [] { property_set("sys.thimsy.display.output", "HDMI-A-1"); };
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(-1, false, nullptr);
+    EXPECT_EQ(rec.joined(), "splash(-1) use(HDMI-A-1) splash(-1) onOutput rot=0");
+    EXPECT_TRUE(homeScreen().onOutput);
+}
+
+// No screen at all: the tries end, and Nano with them (NanoMenu::readyToRun).
+TEST_F(DisplayTest, TheWaitForAPanelEnds) {
+    splashWaitMs = 200;
+    rec.splashFindsDisplay = false;
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(-1, false, nullptr);
+    EXPECT_EQ(rec.joined(), "splash(-1) splash(-1) splash(-1)");
+    EXPECT_FALSE(homeScreen().shown);
 }
 
 TEST_F(DisplayTest, RotationFromThePanelOrientationFirst) {

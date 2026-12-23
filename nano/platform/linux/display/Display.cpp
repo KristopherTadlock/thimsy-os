@@ -156,6 +156,9 @@ std::vector<BacklightNode> findBacklights(const std::string& dir, const std::str
     return nodes;
 }
 
+// Between two tries of the first splash (Options::splashWaitMs).
+constexpr int kSplashStepMs = 100;
+
 // The colour's keys (Display.h): a write of any of them is a change to apply.
 const char* const kColourKeys[] = {
     kNightKey, kNightTemperatureKey, kCalRKey, kCalGKey, kCalBKey, kSaturationKey, kReadingKey, kDcDimmingKey,
@@ -252,6 +255,7 @@ class LinuxDisplay : public nanoplat::Display {
         if (!output_.empty()) ALOGI("output: the session names %s", output_.c_str());
         kms_->useOutput(output_);
         kms_->earlySplash(earlyDrmFd);  // owns earlyDrmFd from here (main_linux.cpp's is -1)
+        if (!kms_->active()) waitForADisplay();
         publishPanelMain();
         if (!kms_->active()) {
             ALOGE("startScanout: drmEarlySplash found no display");
@@ -380,6 +384,24 @@ class LinuxDisplay : public nanoplat::Display {
     }
 
  private:
+    // The first splash lit nothing: on a cold boot the panel's driver can come up after Nano (no card
+    // yet, or one with no screen), or the card's last master is still going. Tried again until a screen
+    // lights or the time is up; Nano then ends, and the session starts it again.
+    void waitForADisplay() {
+        if (options_.splashWaitMs <= 0) return;
+        ALOGW("startScanout: no display yet; trying for %d ms", options_.splashWaitMs);
+        for (int left = options_.splashWaitMs / kSplashStepMs; left > 0 && !kms_->active(); left--) {
+            usleep(kSplashStepMs * 1000);
+            routePending_.store(false);
+            const std::string named = namedOutput();  // the session names a late card's monitor meanwhile
+            if (named != output_) {
+                output_ = named;
+                kms_->useOutput(output_);
+            }
+            kms_->earlySplash(-1);
+        }
+    }
+
     // The rotation contract (Display.h). Once per process: the sources don't change while it runs.
     void chooseRotation() {
         if (chosen_) return;

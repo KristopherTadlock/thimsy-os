@@ -159,6 +159,7 @@ class DrmKms : public Kms {
         }
         lookedUp_ = output_;
         android::drmEarlySplash(fd);
+        if (!android::sDrmActive) return;  // nothing lit: no news of a monitor (Display.cpp may try again)
         if (android::sDrmOutputConnector == 0) {
             nanolinux::monitormodes::output().panels();
         } else {
