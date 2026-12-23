@@ -609,18 +609,16 @@ void Merger::syncSource(int source, const std::set<uint16_t>& keysDown,
     pending_[source].clear();
     dropping_[source] = false;
     needsSync_[source] = false;
+    // A trigger played as a key is not among keysDown: its axis's value below says whether it is still held,
+    // by the same two points as ever, so one held stays held, and stays suppressed or adopted if it was.
     for (auto it = held_.begin(); it != held_.end();) {
-        if (it->first == source && !keysDown.count(it->second)) {
+        if (it->first == source && it->second < kTriggerKeyBase && !keysDown.count(it->second)) {
             suppressed_.erase(*it);
             adopted_.erase(*it);
             it = held_.erase(it);
         } else {
             ++it;
         }
-    }
-    if (Member* m = memberAt(source)) {
-        // The triggers' keys were let go above; the axes' values below press them again.
-        for (TriggerKey& t : m->triggers) t.down = false;
     }
     for (uint16_t code : keysDown) {
         Input in{source, code};

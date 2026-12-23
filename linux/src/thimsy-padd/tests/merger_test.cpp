@@ -921,3 +921,55 @@ TEST(MergeRoom, AResumeLetsKeysAndTriggersGoAndShowsTheStick) {
     EXPECT_EQ(feed(m, kKeys, {{EV_KEY, BTN_EAST, 0}}), Strings{});
     EXPECT_EQ(feed(m, x, {{EV_ABS, ABS_RZ, 255}}), (Strings{"pad BTN_TR2 1", "pad SYN_REPORT 0"}));
 }
+
+// ---- a resync (the kernel dropped events) with an external pad's analog trigger held ----
+
+// R2 let up to between the two points is still down: a resync there is no release in the game.
+TEST(MergeRoom, AResyncKeepsATriggerDownBetweenItsPoints) {
+    Merger m(spec(), caps(), true);
+    std::vector<OutEvent> out;
+    const int x = m.attachMember(xpadCaps(), 2);
+    EXPECT_EQ(feed(m, x, {{EV_ABS, ABS_RZ, 200}}), (Strings{"pad BTN_TR2 1", "pad SYN_REPORT 0"}));
+    m.syncSource(x, {}, {{ABS_RZ, 100}}, &out);
+    EXPECT_EQ(padd_test::fmt(out), Strings{});
+    EXPECT_EQ(feed(m, x, {{EV_ABS, ABS_RZ, 50}}), (Strings{"pad BTN_TR2 0", "pad SYN_REPORT 0"}));
+}
+
+// R2 held as the menu opens or closes stays no press through a resync, until it is let go and pulled again.
+TEST(MergeRoom, AResyncIsNoPressOfATriggerHeldAcrossTheMenu) {
+    Merger m(spec(), caps(), true);
+    std::vector<OutEvent> out;
+    const int x = m.attachMember(xpadCaps(), 2);
+    feed(m, x, {{EV_ABS, ABS_RZ, 255}});
+    m.setIntercept(true, &out);
+    out.clear();
+    m.syncSource(x, {}, {{ABS_RZ, 255}}, &out);
+    EXPECT_EQ(padd_test::fmt(out), Strings{});
+    EXPECT_EQ(feed(m, x, {{EV_ABS, ABS_RZ, 0}}), Strings{});
+    EXPECT_EQ(feed(m, x, {{EV_ABS, ABS_RZ, 255}}), (Strings{"tap BTN_TR2 1", "tap SYN_REPORT 0"}));
+    m.setIntercept(false, &out);
+    out.clear();
+    m.syncSource(x, {}, {{ABS_RZ, 255}}, &out);
+    EXPECT_EQ(padd_test::fmt(out), Strings{});
+    EXPECT_EQ(feed(m, x, {{EV_ABS, ABS_RZ, 0}}), Strings{});
+    EXPECT_EQ(feed(m, x, {{EV_ABS, ABS_RZ, 255}}), (Strings{"pad BTN_TR2 1", "pad SYN_REPORT 0"}));
+}
+
+// R2 held as its pad joined stays unheard by the hotkey layer, and by the game, through a resync.
+TEST(MergeRoom, AResyncIsNoPressOfATriggerHeldAsItsPadJoined) {
+    Merger m(spec(), caps(), true);
+    std::vector<KeyEdge> seen;
+    m.setKeyHook([&](const std::vector<KeyEdge>& edges) {
+        seen.insert(seen.end(), edges.begin(), edges.end());
+        return std::set<uint16_t>{};
+    });
+    std::vector<OutEvent> out;
+    const int x = m.attachMember(xpadCaps(), 2);
+    m.syncSource(x, {}, {{ABS_RZ, 255}}, &out, /*adopt=*/true);
+    m.syncSource(x, {}, {{ABS_RZ, 255}}, &out);
+    EXPECT_EQ(padd_test::fmt(out), Strings{});
+    EXPECT_EQ(feed(m, x, {{EV_ABS, ABS_RZ, 0}}), Strings{});
+    EXPECT_TRUE(seen.empty());
+    EXPECT_EQ(feed(m, x, {{EV_ABS, ABS_RZ, 255}}), (Strings{"pad BTN_TR2 1", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(seen, (std::vector<KeyEdge>{{BTN_TR2, true}}));
+}
