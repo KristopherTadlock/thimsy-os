@@ -7,6 +7,7 @@ use crate::events::Reporter;
 use crate::util;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -143,6 +144,26 @@ pub fn next_part(parts: &[PathBuf]) -> Option<String> {
 /// How many missing part names an error lists before "and N more".
 const MISSING_LISTED: usize = 5;
 
+/// The parts of `stem` missing below the highest of `parts`: the first few
+/// names and how many more, or `None` when none is.
+fn missing_parts(stem: &str, parts: &BTreeMap<u32, PathBuf>) -> Option<String> {
+    let last = *parts.keys().next_back()?;
+    let gaps = last as usize - parts.len();
+    if gaps == 0 {
+        return None;
+    }
+    let names: Vec<String> = (1..last)
+        .filter(|n| !parts.contains_key(n))
+        .take(MISSING_LISTED)
+        .map(|n| format!("{stem}.{n:03}"))
+        .collect();
+    let more = match gaps.saturating_sub(names.len()) {
+        0 => String::new(),
+        n => format!(" and {n} more"),
+    };
+    Some(format!("{}{more}", names.join(", ")))
+}
+
 /// The Thimsy package among the picked files: every picked file that isn't
 /// the official firmware (see [`is_source_file`]; a numbered part with the
 /// name of a picked package part is the firmware only by its name). One
@@ -161,7 +182,7 @@ pub fn picked_package(src: Option<&Source>, imports: &[PathBuf]) -> Result<Vec<P
     let picked = picked_files(imports);
     // Names of picked parts that are surely package parts: other parts of
     // those names are the firmware only by name, whatever their size.
-    let package_stems: std::collections::BTreeSet<String> = picked
+    let package_stems: BTreeSet<String> = picked
         .iter()
         .filter(|p| part_number(p).is_some() && !is_source_file(src, p))
         .map(|p| part_stem(p))
@@ -196,7 +217,7 @@ pub fn picked_package(src: Option<&Source>, imports: &[PathBuf]) -> Result<Vec<P
             ),
         )
     };
-    let mut parts: std::collections::BTreeMap<u32, PathBuf> = Default::default();
+    let mut parts: BTreeMap<u32, PathBuf> = Default::default();
     for (n, p) in nums.into_iter().zip(&files) {
         match parts.get(&n) {
             Some(q) if q != p => {
@@ -210,7 +231,7 @@ pub fn picked_package(src: Option<&Source>, imports: &[PathBuf]) -> Result<Vec<P
         }
     }
     // The parts of a name in the picked parts' folders, by number.
-    let dirs: std::collections::BTreeSet<PathBuf> = files
+    let dirs: BTreeSet<PathBuf> = files
         .iter()
         .map(|p| match p.parent() {
             Some(d) if !d.as_os_str().is_empty() => d.to_path_buf(),
@@ -218,7 +239,7 @@ pub fn picked_package(src: Option<&Source>, imports: &[PathBuf]) -> Result<Vec<P
         })
         .collect();
     let next_to = |stem: &str| {
-        let mut found = std::collections::BTreeMap::new();
+        let mut found = BTreeMap::new();
         for dir in &dirs {
             for e in fs::read_dir(dir).into_iter().flatten().flatten() {
                 let path = e.path();
@@ -251,27 +272,12 @@ pub fn picked_package(src: Option<&Source>, imports: &[PathBuf]) -> Result<Vec<P
                 parts.entry(n).or_insert(p);
             }
         }
-        let gaps = last as usize - parts.len();
-        if gaps > 0 {
-            let missing: Vec<String> = (1..last)
-                .filter(|n| !parts.contains_key(n))
-                .take(MISSING_LISTED)
-                .map(|n| format!("{stem}.{n:03}"))
-                .collect();
-            let more = gaps.saturating_sub(missing.len());
-            let more = if more > 0 {
-                format!(" and {more} more")
-            } else {
-                String::new()
-            };
-            return Err(bad(format!(
-                "not all of them are there; missing: {}{more}",
-                missing.join(", ")
-            ))
-            .hint(
+        if let Some(missing) = missing_parts(&stem, &parts) {
+            let what = format!("not all of them are there; missing: {missing}");
+            let err = bad(what).hint(
                 "Put every part of the Thimsy package in the same folder, then choose them again.",
-            )
-            .into());
+            );
+            return Err(err.into());
         }
     }
     // The parts after the highest one picked, while the next one is there.
@@ -295,16 +301,19 @@ fn package_name(name: &str, device: &str, profile: &str, pkg: Option<&Package>) 
 /// A package for `device` and `profile` in one of `folders` (import folders,
 /// then the `thimsy-build` folder next to the app), by name: the `.tar`, or
 /// its `.tar.001`, `.tar.002`, ... parts. The first folder that has one
-/// wins; a folder with two different ones is an error (`bad_input`).
+/// wins; a folder with two different ones is an error (`bad_input`). So are
+/// parts with others missing before them, unless another folder has a
+/// package.
 pub fn package_in_folders(
     folders: &[PathBuf],
     device: &str,
     profile: &str,
     pkg: Option<&Package>,
 ) -> Result<Option<Vec<PathBuf>>> {
+    let mut cut = None;
     for dir in folders.iter().filter(|d| d.is_dir()) {
         let mut wholes: Vec<PathBuf> = Vec::new();
-        let mut parts: std::collections::BTreeMap<String, Vec<(u32, PathBuf)>> = Default::default();
+        let mut parts: BTreeMap<String, BTreeMap<u32, PathBuf>> = Default::default();
         for e in fs::read_dir(dir).into_iter().flatten().flatten() {
             let path = e.path();
             if !path.is_file() {
@@ -320,31 +329,28 @@ pub fn package_in_folders(
                     .to_string_lossy()
                     .to_string();
                 if package_name(&stem, device, profile, pkg) {
-                    parts.entry(stem).or_default().push((n, path));
+                    parts.entry(stem).or_default().insert(n, path);
                 }
             }
         }
         let mut found: Vec<Vec<PathBuf>> = wholes.iter().map(|p| vec![p.clone()]).collect();
-        for (stem, mut ps) in parts {
+        let mut incomplete = None;
+        for (stem, ps) in parts {
             if wholes
                 .iter()
                 .any(|w| w.file_name().is_some_and(|n| n.to_string_lossy() == stem))
             {
                 continue;
             }
-            ps.sort_by_key(|(n, _)| *n);
-            // Parts 001.. with none missing; anything else isn't a package.
-            if ps
-                .iter()
-                .enumerate()
-                .all(|(i, (n, _))| *n as usize == i + 1)
-            {
-                found.push(ps.into_iter().map(|(_, p)| p).collect());
-            }
+            incomplete = incomplete.or(missing_parts(&stem, &ps));
+            found.push(ps.into_values().collect());
         }
         match found.len() {
             0 => continue,
-            1 => return Ok(found.pop()),
+            1 => match incomplete {
+                None => return Ok(found.pop()),
+                Some(missing) => cut = cut.or(Some((dir, missing))),
+            },
             _ => {
                 found.sort();
                 let names: Vec<String> = found
@@ -369,7 +375,18 @@ pub fn package_in_folders(
             }
         }
     }
-    Ok(None)
+    let Some((dir, missing)) = cut else {
+        return Ok(None);
+    };
+    Err(EngineError::new(
+        Code::BadInput,
+        format!(
+            "{} holds only some parts of a Thimsy package; missing: {missing}",
+            dir.display()
+        ),
+    )
+    .hint("Put every part of the Thimsy package in the same folder, then choose them again.")
+    .into())
 }
 
 /// The files the package `pkg` is downloaded as: itself, or its parts.
@@ -1156,6 +1173,33 @@ mod tests {
         std::fs::write(dir.join("Thimsy-1.0a-dev-x-heavy.tar"), b"x").unwrap();
         let err = find().unwrap_err();
         assert_eq!(crate::error::code_of(&err).0, Code::BadInput);
+    }
+
+    /// Parts that don't start at 001 or have a gap are neither passed over
+    /// for a download nor for an older package in the same folder.
+    #[test]
+    fn package_parts_missing_from_a_folder_are_named() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().to_path_buf();
+        let find = || package_in_folders(std::slice::from_ref(&dir), "dev-x", "heavy", None);
+        let put = |name: &str| std::fs::write(dir.join(name), b"x").unwrap();
+        put("Thimsy-1.0b-dev-x-heavy.tar.003");
+        put("Thimsy-1.0b-dev-x-heavy.tar.001.crdownload");
+        let err = find().unwrap_err();
+        assert_eq!(crate::error::code_of(&err).0, Code::BadInput);
+        let want = "missing: Thimsy-1.0b-dev-x-heavy.tar.001, Thimsy-1.0b-dev-x-heavy.tar.002";
+        assert!(err.to_string().ends_with(want), "{err}");
+        // A package in another folder is used.
+        let other = tempfile::tempdir().unwrap();
+        let whole = other.path().join("Thimsy-1.0b-dev-x-heavy.tar");
+        std::fs::write(&whole, b"x").unwrap();
+        let both = [dir.clone(), other.path().to_path_buf()];
+        let got = package_in_folders(&both, "dev-x", "heavy", None).unwrap();
+        assert_eq!(got, Some(vec![whole]));
+        // An older package next to them isn't used in their place.
+        put("Thimsy-1.0a-dev-x-heavy.tar");
+        let msg = find().unwrap_err().to_string();
+        assert!(msg.contains("more than one"), "{msg}");
     }
 
     #[test]

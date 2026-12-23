@@ -2022,6 +2022,21 @@ fn picked_package_parts_are_used_in_order_found_next_to_each_other_and_missing_o
         )) && msg.contains("; pack.tar.003 may be missing or still downloading"),
         "{msg}"
     );
+    // The same in a folder of downloads.
+    let folder = d.join("downloads");
+    std::fs::create_dir(&folder).unwrap();
+    for (i, p) in numbered[..2].iter().enumerate() {
+        std::fs::copy(p, folder.join(format!("{PACKAGE}.{:03}", i + 1))).unwrap();
+    }
+    let mut o = opts(&d.join("ws3"), false);
+    o.imports = vec![folder];
+    let err = job::build(&fx.catalog, &o, &rep).unwrap_err();
+    assert_eq!(crate::error::code_of(&err).0, Code::BadPackage, "{err:#}");
+    let msg = err.to_string();
+    assert!(
+        msg.contains(&format!("; {PACKAGE}.003 may be missing or still")),
+        "{msg}"
+    );
     // Both chosen: cut short, as they say.
     let mut o = opts(&d.join("ws3"), false);
     o.imports = vec![numbered[0].clone(), numbered[1].clone()];

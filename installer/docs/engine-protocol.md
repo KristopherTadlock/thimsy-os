@@ -323,7 +323,9 @@ Final:
 - `--import DIR`: the unpacked official firmware or its download parts by
   name and size; a package named `Thimsy-<release>-<device>-<profile>.tar`
   (or the catalog's file name), or its `.tar.001`, ... parts. A folder with
-  two different packages for the device and profile fails with `bad_input`.
+  two different packages for the device and profile fails with `bad_input`,
+  and so do parts of a package with others missing before them (they're
+  named), unless another folder has a package.
   After the picks and folders: `<app>/thimsy-build`, then a package an
   earlier build downloaded into the cache, then the catalog's download
   address (`packages:`).
