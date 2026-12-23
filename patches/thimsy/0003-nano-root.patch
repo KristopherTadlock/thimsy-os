@@ -30627,7 +30627,7 @@ index d1b72700c49..eed041089c5 100644
 +
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Folder.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Folder.cpp
-index b3221c1d5d6..ccd89d82f51 100644
+index b3221c1d5d6..56f054dd1bb 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Folder.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Folder.cpp
 @@ -14,22 +14,46 @@
@@ -31370,7 +31370,7 @@ index b3221c1d5d6..ccd89d82f51 100644
      saveSystemsConfig();
      // Pop the browser, refresh the scan-folders screen + the Game category.
      if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == GS_FOLDERBROWSE) mPs3Stack.pop_back();
-@@ -626,10 +857,554 @@ void NanoMenu::drasticCheatsFolderSelect(const std::string& path) {
+@@ -626,10 +857,555 @@ void NanoMenu::drasticCheatsFolderSelect(const std::string& path) {
      drasticFolderSelect("persist.gammaos.drastic.cheats_dir", "DraStic cheats folder", path);
  }
  
@@ -31576,6 +31576,7 @@ index b3221c1d5d6..ccd89d82f51 100644
 +    mFileJobProblems = std::move(r.problems);
 +    mFileJobAllOut = r.allGroupsOut;
 +    mFileJobIncomplete = r.incomplete;
++    mFileJobCommitted = r.committed;   // not when no emulator could be pointed at its files: nothing moved
 +    mScrapeRunning = false;
 +    mScrapeDoneFlag = true;
 +}
@@ -31926,7 +31927,7 @@ index b3221c1d5d6..ccd89d82f51 100644
          ALOGI("ps3menu: %s reset to default", what);
      } else {
          std::string p = path;
-@@ -637,11 +1412,11 @@ void NanoMenu::drasticFolderSelect(const char* prop, const char* what, const std
+@@ -637,11 +1413,11 @@ void NanoMenu::drasticFolderSelect(const char* prop, const char* what, const std
          struct stat st = {};
          if (stat(p.c_str(), &st) != 0) ::mkdir(p.c_str(), 0775);
          if (stat(p.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) || access(p.c_str(), W_OK) != 0) {
