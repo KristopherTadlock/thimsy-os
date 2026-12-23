@@ -97,9 +97,10 @@ def write_lf(path: Path, text: str) -> None:
         f.write(text)
 
 
-def fake_erofs(path: Path, files: Dict[str, str]) -> None:
+def fake_erofs(path: Path, files: Dict[str, str], links: Optional[Dict[str, str]] = None,
+               modes: Optional[Dict[str, str]] = None) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    fake.write_fake_erofs(str(path), files)
+    fake.write_fake_erofs(str(path), files, links, modes)
 
 
 class Rig:
@@ -196,11 +197,23 @@ class Rig:
         shutil.rmtree(str(self.tmp), ignore_errors=True)
 
 
-def card_files(path: Path) -> Dict[str, str]:
+def card_tree(path: Path) -> Dict[str, Dict[str, str]]:
+    """What a fake rootfs.erofs or data.ext4 holds: its files, links and modes."""
     data = path.read_bytes()
     if data[1024:1028] == fake.EROFS_MAGIC:
-        return json.loads(data[1028:].decode())["files"]
-    return json.loads(data.decode())["files"]
+        data = data[1028:]
+    return json.loads(data.decode())
+
+
+def card_files(path: Path) -> Dict[str, str]:
+    return card_tree(path)["files"]
+
+
+def board_copy(to: Path) -> Path:
+    """A copy of what the card scripts read under linux/, for a test that changes it."""
+    for d in ("board", "configs", "tools", "src/thimsy-update/tools"):
+        shutil.copytree(str(LINUX / d), str(to / d))
+    return to
 
 
 @needs_sh
@@ -255,6 +268,7 @@ class Rk3566CardTest(unittest.TestCase):
                 self.assertTrue((cards / dev / f).is_file(), f)
         self.assertFalse((cards / ".root-stage").exists())
         self.assertFalse((cards / ".bt-pack").exists())
+        self.assertFalse((cards / ".overlay").exists())
         self.assertFalse((cards / ARC[0] / "data-stage").exists())
         self.assertFalse((cards / ARC[0] / "genimage").exists())
 
@@ -415,6 +429,57 @@ class Rk3566CardTest(unittest.TestCase):
 
 
 @needs_sh
+@unittest.skipIf(os.name == "nt", "Windows has neither these modes nor these links")
+class RootModesAndLinksTest(unittest.TestCase):
+    """A real root is mostly links, and Nano and the games are not root: a link that became a copy
+    or a folder only root may enter makes a card that does not start."""
+
+    def test_modes_and_links_reach_the_root(self) -> None:
+        rig = Rig()
+        self.addCleanup(rig.close)
+        rig.kernel_and_dtbs(ARC)
+        rig.uboot_combined()
+        fake_erofs(rig.tier / "images" / "rootfs.erofs",
+                   {"usr/bin/busybox": "\x7fELF\udcff", "etc/shadow": "root:*\n", VULKAN_LOADER: "loader\n"},
+                   # The last one names a file only the running device has.
+                   {"bin": "usr/bin", "usr/bin/sh": "busybox",
+                    "etc/localtime": "/storage/.config/thimsy/localtime"},
+                   {"": "755", "etc": "755", "usr": "755", "usr/bin": "755", "usr/bin/busybox": "755",
+                    "etc/shadow": "600", "root": "700", "tmp": "1777"})
+        fake_erofs(rig.tier / "images" / "bluetooth.erofs",
+                   dict(BT_FILES, **{"usr/lib/libdbus-1.so.3.38.3": "dbus\n"}),
+                   {"usr/lib/libdbus-1.so.3": "libdbus-1.so.3.38.3"},
+                   {"": "755", "etc": "755", "usr": "755", "usr/share/thimsy": "755",
+                    "etc/init.d/deferred/D35bluetooth": "755"})
+        os.symlink("fw.bin", str(rig.target / "usr/lib/firmware/rtw88/other.bin"))
+        # A checkout made with umask 077, whose hook also lost its x bit.
+        linux = board_copy(rig.tmp / "linux")
+        overlay = linux / "board/rk3566/common/rootfs-overlay"
+        for p in [overlay] + sorted(overlay.rglob("*")):
+            os.chmod(str(p), 0o700 if p.is_dir() else 0o600)
+        r = rig.run("hw", "--family=rk3566", THIMSY_DEVICES="anbernic-rg-arc-d",
+                    BR2_EXTERNAL_THIMSY_PATH=posix(linux))
+        self.assertEqual(r.returncode, 0, r.stdout)
+
+        root = card_tree(rig.bin / "cards/anbernic-rg-arc-d/rootfs.erofs")
+        self.assertEqual(root["files"]["usr/bin/busybox"], "\x7fELF\udcff")
+        self.assertEqual(root["links"], {
+            "bin": "usr/bin", "usr/bin/sh": "busybox",
+            "etc/localtime": "/storage/.config/thimsy/localtime",
+            "usr/lib/libdbus-1.so.3": "libdbus-1.so.3.38.3",
+            "usr/lib/firmware/rtw88/other.bin": "fw.bin"})
+        want = {"": "755", "etc": "755", "usr": "755", "root": "700", "tmp": "1777",
+                "etc/shadow": "600", "usr/bin/busybox": "755",
+                "etc/init.d/deferred/D35bluetooth": "755",
+                "etc/modprobe.d": "755", "etc/modprobe.d/rtw88.conf": "644",
+                "usr/share/thimsy": "755", "usr/share/thimsy/family/rk3566/hook": "755",
+                "usr/share/thimsy/device.json": "644", "usr/share/thimsy/board-id": "644"}
+        self.assertEqual({k: root["modes"].get(k) for k in want}, want)
+        data = card_tree(rig.bin / "cards/anbernic-rg-arc-d/data.ext4")
+        self.assertEqual(data["modes"]["thimsy/device.json"], "644")
+
+
+@needs_sh
 class Rk3566OtherRunsTest(unittest.TestCase):
     """Runs that differ from the common one: one device each, to stay quick."""
 
@@ -507,10 +572,7 @@ class Rk3566OtherRunsTest(unittest.TestCase):
         self.assertNotIn("usr/bin/syncthing", root)
 
     def test_bluetooth_not_a_boolean(self) -> None:
-        board = self.rig.tmp / "linux"
-        shutil.copytree(str(LINUX / "board"), str(board / "board"))
-        shutil.copytree(str(LINUX / "configs"), str(board / "configs"))
-        shutil.copytree(str(LINUX / "tools"), str(board / "tools"))
+        board = board_copy(self.rig.tmp / "linux")
         js = board / "board/rk3566/devices/anbernic-rg-arc-d.json"
         d = json.loads(js.read_text(encoding="utf-8"))
         d["bluetooth"] = "yes"
@@ -528,11 +590,7 @@ class Rk3566OtherRunsTest(unittest.TestCase):
         """A path both the Bluetooth pack and the family's overlay have fails the build before any
         root is made, instead of the pack silently winning; usr/share/thimsy, a directory both have,
         does not count (the common run passes with it)."""
-        board = self.rig.tmp / "linux"
-        shutil.copytree(str(LINUX / "board"), str(board / "board"))
-        shutil.copytree(str(LINUX / "configs"), str(board / "configs"))
-        shutil.copytree(str(LINUX / "tools"), str(board / "tools"))
-        shutil.copytree(str(LINUX / "src/thimsy-update/tools"), str(board / "src/thimsy-update/tools"))
+        board = board_copy(self.rig.tmp / "linux")
         write_lf(board / "board/rk3566/common/rootfs-overlay/etc/init.d/deferred/D35bluetooth", "family\n")
 
         def run(device: str) -> "subprocess.CompletedProcess[str]":

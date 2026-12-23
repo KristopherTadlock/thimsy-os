@@ -140,11 +140,20 @@ else
 	card_say "TARGET_DIR is not set: no modules or firmware"
 fi
 
-# The family's overlay (its rcS hook).
+# The family's overlay (its rcS hook). Folders 0755 and files 0644 (0755 with an
+# x bit) whatever the checkout's umask, as Buildroot copies the overlays it is
+# given: cp -a gives the root's /, /etc and /usr the overlay folders' modes, and
+# Nano, which is not root, must be able to enter them.
 overlay=$BOARD/common/rootfs-overlay
 if [ -d "$overlay" ]; then
 	card_say "family overlay board/$FAMILY/common/rootfs-overlay"
-	cp -a "$overlay/." "$stage/"
+	overlay_tree=$CARDS/.overlay
+	rm -rf "$overlay_tree"
+	mkdir -p "$overlay_tree"
+	cp -a "$overlay/." "$overlay_tree/"
+	chmod -R u=rwX,go=rX "$overlay_tree"
+	cp -a "$overlay_tree/." "$stage/"
+	rm -rf "$overlay_tree"
 	for h in "$stage"/usr/share/thimsy/family/*/hook; do
 		if [ -f "$h" ]; then chmod 0755 "$h"; fi
 	done
