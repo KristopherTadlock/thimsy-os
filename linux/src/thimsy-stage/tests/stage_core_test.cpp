@@ -1125,3 +1125,44 @@ TEST(StageCore, AParkedLaunchClosesThawedThroughItsLadder) {
     EXPECT_FALSE(c.parked());
     EXPECT_NE(c.ladder().step(), Ladder::Step::Idle);
 }
+
+// The launch keys go with the park and are the next launch's from then on: a parked launch that ends (its
+// game killed for want of memory, or closed for a replace) clears none of them, or the running game's
+// display, first frame and start would be gone. After an unpark they are its own again.
+TEST(StageCore, AParkedLaunchThatEndsLeavesTheNextLaunchsKeys) {
+    enum class Way { Dies, Closes, ComesBack };
+    for (const Way way : {Way::Dies, Way::Closes, Way::ComesBack}) {
+        SCOPED_TRACE(static_cast<int>(way));
+        StageSetup s = withRescue();
+        s.bootMs = 5000;
+        Running r(false, s, true);
+        StageCore& c = r.core;
+        c.rescueStarted(0, 70);
+        c.verb(0, parseVerb("park"), false);
+        Acts p = c.cgroupFrozen(10, true);
+        EXPECT_EQ(count(p, ActKind::SetKey, kKeyStageDisplay), 1);   // cleared once, at the park
+        EXPECT_EQ(count(p, ActKind::SetKey, kKeyGameDrawn), 1);
+        EXPECT_EQ(count(p, ActKind::SetKey, kKeyGameStartMs), 1);
+        c.overlayExited(20);
+        c.rescueExited(20);
+        Acts end;
+        const auto add = [&end](const Acts& a) { end.insert(end.end(), a.begin(), a.end()); };
+        if (way == Way::Closes) add(r.channel(100, "close"));
+        if (way == Way::ComesBack) {
+            r.channel(100, "unpark");
+            c.overlayStarted(110, 51);
+            c.rescueStarted(110, 71);
+        }
+        add(c.gameExited(200));
+        add(c.cgroupEmptied(210));
+        if (way == Way::ComesBack) {
+            add(c.overlayExited(220));
+            add(c.rescueExited(220));
+        }
+        ASSERT_EQ(count(end, ActKind::Exit), 1);
+        const int cleared = way == Way::ComesBack ? 1 : 0;
+        EXPECT_EQ(count(end, ActKind::SetKey, kKeyStageDisplay), cleared);
+        EXPECT_EQ(count(end, ActKind::SetKey, kKeyGameDrawn), cleared);
+        EXPECT_EQ(count(end, ActKind::SetKey, kKeyGameStartMs), cleared);
+    }
+}

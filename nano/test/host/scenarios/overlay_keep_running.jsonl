@@ -1,0 +1,37 @@
+# Parity item 19 (docs/linux/design/parity-19-keep-running.md, DECISIONS.md KEEPRUN-2 and KEEPRUN-8):
+# Keep Running in Background where the platform keeps an app only by parking it (Linux). PPSSPP is in the
+# user's list and runs under the overlay; sys.thimsy.host.game_pause_park "ok" is the stage that froze it.
+# Back held 3 s parks it and the overlay goes down, with nothing stopped; then a launch over it, which
+# neither closes it nor resumes it before the new game is asked for: the start is told to park it. (On a
+# device the stage ends this overlay as it parks; the host's stays, so one scenario plays both.)
+{"boot": {"overlay": true, "props": {"persist.gammaos.nano.theme": "xmb", "sys.gammaos.gamepad.fg_pkg": "org.ppsspp.ppsspp", "sys.gammaos.nano.launch_app": "org.ppsspp.ppsspp", "sys.gammaos.nano.app_launched": "1", "persist.gammaos.nano.background_pkgs": "org.ppsspp.ppsspp", "sys.thimsy.host.game_pause_park": "ok", "sys.thimsy.host.overlay_launch_close": "gone"}, "files": {"/data/system/packages.list": "com.retroarch.aarch64 10100 0 /data/user/0/com.retroarch.aarch64 default 3003 0 1 1 @system\norg.ppsspp.ppsspp 10101 0 /data/user/0/org.ppsspp.ppsspp default 3003 0 1 1 @null\n", "/storage/1234-ABCD/ROMs/snes/First Game.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Second Game.sfc": "not a real ROM\n", "/data/system/nano_xmb_recent.list": "#nano-recent v2\n/storage/1234-ABCD/ROMs/snes/First Game.sfc\tsnes9x_libretro_android.so\t\t\tFirst Game\tSNES\tsnes\n/storage/1234-ABCD/ROMs/snes/Second Game.sfc\tsnes9x_libretro_android.so\t\t\tSecond Game\tSNES\tsnes\n"}, "shell": {"unexpected": "allow"}, "emulators": {"cores": ["snes9x_libretro_android.so"], "apps": ["org.ppsspp.ppsspp"]}}}
+{"expect": {"event": {"ev": "overlay", "op": "create", "applied": true}}, "within_ms": 30000, "note": "the layer is made once, at start"}
+{"set_prop": {"sys.gammaos.nano.qs_summon": "1", "sys.gammaos.nano.show_overlay": "1"}, "note": "the function button, as padd writes it"}
+{"expect": {"event": {"ev": "overlay", "op": "show", "applied": true}}, "within_ms": 10000}
+{"expect": {"event": {"ev": "pause", "op": "pause"}}, "within_ms": 5000}
+{"wait_ms": 2000, "note": "the first raise finds the storage and scans the ROMs"}
+# 1. Back held 3 s.
+{"set_prop": {"sys.gammaos.nano.go_home": "1"}, "note": "as padd writes it"}
+{"expect_order": [{"ev": "pause", "op": "pause"}, {"ev": "pause", "op": "park"}, {"ev": "pause", "op": "resume"}, {"ev": "overlay", "op": "hide", "applied": true}], "within_ms": 10000, "note": "parked, its pause let go (it comes back ungated), and the menu goes"}
+{"expect_prop": {"key": "sys.gammaos.nano.home_ack", "equals": "1"}, "within_ms": 5000}
+{"expect_no_event": {"ev": "sys", "call": "forceStop org.ppsspp.ppsspp"}}
+{"expect_no_event": {"ev": "pause", "op": "abandon"}, "note": "never dropped as a closed app's is"}
+# 2. A game from the XMB over it.
+{"set_prop": {"sys.gammaos.nano.qs_summon": "1", "sys.gammaos.nano.show_overlay": "1"}, "note": "the function button, as padd writes it"}
+{"expect": {"event": {"ev": "overlay", "op": "show", "applied": true}, "after": {"ev": "overlay", "op": "hide"}}, "within_ms": 10000}
+{"wait_ms": 500}
+{"feed": [{"press": "DPAD_RIGHT"}, {"press": "DPAD_RIGHT"}, {"press": "DPAD_RIGHT"}, {"press": "DPAD_RIGHT"}, {"press": "DPAD_RIGHT"}], "note": "the Game column"}
+{"wait_ms": 300}
+{"feed": [{"press": "DPAD_DOWN"}, {"press": "DPAD_DOWN"}, {"press": "A"}], "note": "Recently Played, Applications, then the SNES system"}
+{"wait_ms": 500}
+{"feed": [{"press": "DPAD_DOWN"}], "note": "Second Game"}
+{"wait_ms": 300}
+{"feed": [{"press": "A"}]}
+{"expect_order": [{"ev": "pause", "op": "pause"}, {"ev": "sys", "call": "overlayLaunch start com.retroarch.aarch64"}, {"ev": "sys", "call": "overlayLaunch parkOld com.retroarch.aarch64"}, {"ev": "pause", "op": "resume"}], "within_ms": 15000, "note": "the start parks it; its pause is let go after"}
+{"expect_no_event": {"ev": "sys", "call": "overlayLaunch closeForSwitch gone"}, "note": "not closed for the launch"}
+{"expect_no_event": {"ev": "sys", "call": "forceStop org.ppsspp.ppsspp"}}
+{"expect_file": {"path": "/data/system/nano_xmb_recent.list", "contains": "#nano-recent v2\n/storage/1234-ABCD/ROMs/snes/Second Game.sfc\t"}}
+{"set_prop": {"sys.gammaos.nano.win_drawn_pkg": "com.retroarch.aarch64", "sys.thimsy.host.overlay_launch_front": "com.retroarch.aarch64"}, "note": "its first frame, and it is in front"}
+{"expect": {"event": {"ev": "overlay", "op": "hide", "applied": true}, "after": {"ev": "overlay", "op": "show"}}, "within_ms": 15000, "note": "the menu drops onto the new game"}
+{"expect": {"exited": false}}
+{"quit": true}

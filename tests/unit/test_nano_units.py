@@ -47,6 +47,8 @@ LAUNCH_GAME_CALL = ("    overlayLaunchCommand(pkg, cmd, true, arcade ? coreSo : 
 QUEUED_LAUNCH_CALL = "overlayLaunchCommand(q.pkg, q.cmd, q.game, q.arcadeCore, q.arcadeRom, q.discIndex, q.keys);"
 # Headers a program's helper includes besides its own, written beside it.
 PROGRAM_HEADERS = {
+    "launchguard": ("NanoKeepRule.h",),         # RetroArch and the DS player, shared with thimsy-padd and thimsy-session
+    "keeprule": ("NanoLaunchGuard.h",),         # its isEscApp is the same rule
     "triggerkeys": ("NanoTriggerGate.h",),      # the press and release points, shared with thimsy-padd
     "writebuffer": ("NanoWriteBufferCap.h",),   # the sizes and sysctls, shared with thimsy-session (W40-D8f)
 }
@@ -67,6 +69,7 @@ PROGRAMS = {
     "movegate": ("NanoMoveGate.h", None, "test/unit/NanoMoveGate_test.cpp"),
     "moveapp": ("NanoMoveApp.h", None, "test/unit/NanoMoveApp_test.cpp"),
     "launchguard": ("NanoLaunchGuard.h", None, "test/unit/NanoLaunchGuard_test.cpp"),
+    "keeprule": ("NanoKeepRule.h", None, "test/unit/NanoKeepRule_test.cpp"),
     "returnplace": ("NanoReturnPlace.h", None, "test/unit/NanoReturnPlace_test.cpp"),
     "searchhome": ("NanoSearchHome.h", None, "test/unit/NanoSearchHome_test.cpp"),
     "wifiresult": ("NanoWifiResult.h", None, "test/unit/NanoWifiResult_test.cpp"),

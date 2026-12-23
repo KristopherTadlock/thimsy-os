@@ -299,7 +299,7 @@ Android-only default in Small and Medium. Known so far:
 
 | System | Profiles | Android default | Linux substitute |
 |---|---|---|---|
-| Nintendo DS | Small, Medium | SeedlessDS | melonDS DS core (not yet in `mods/retroarch-cores.txt`) |
+| Nintendo DS | Small, Medium | SeedlessDS | SeedlessDS too, its Linux build (CU-SEEDLESS-LINUX-8); the melonDS DS core is a pick |
 | Nintendo 64 | Medium | M64Plus FZ | mupen64plus standalone or the `mupen64plus_next` core: to be settled by `linux_handheld_plan.md` Phase 3's per-system core table |
 
 The full list comes from the resolver once the platform selector exists (section 2, open

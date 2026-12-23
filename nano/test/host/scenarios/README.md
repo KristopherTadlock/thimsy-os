@@ -200,6 +200,10 @@ The runner talks to `nano-headless` through `/run/thimsy/headless/` (`nano/platf
 | `overlay_pointer_location.jsonl` | parity-13: Pointer Location's bar shows the parked layer with no touch; the Quick Menu raised and closed over it, the next parked pass shows the layer again |
 | `overlay_no_layer.jsonl` | CU-FIRST-IMAGE-6: the `--overlay` instance's layer cannot be made: the process ends (thimsy-stage then starts it again or gives up), it does not wait for SurfaceFlinger |
 | `overlay_touch_viz_firmware.jsonl` | parity-13: with the firmware's TouchViz answer (`touch_viz_nano_draws` false) a finger gives no parked frame and no layer |
+| `overlay_keep_running.jsonl` | parity item 19 (KEEPRUN-2, KEEPRUN-8): over a kept app, where the platform parks (`sys.thimsy.host.game_pause_park` `ok`): Back held 3 s parks it and the menu goes, nothing stopped; a game launched over it is started with the old app parked (`overlayLaunch parkOld`), never closed |
+| `overlay_keep_running_failed.jsonl` | parity item 19: a refused launch over a kept app leaves it held and still the app that runs; one the stage cannot freeze (`game_pause_park` `fail`) is closed at Back held |
+| `overlay_keep_running_retroarch.jsonl` | parity item 19: RetroArch in the list is never parked; it is let through to its stop |
+| `overlay_app_orientation.jsonl` | parity item 20: Display > Screen Orientation over a program: Portrait is stored for its package and sent (`turn_live`); Default takes it out and sends Nano's own setting |
 | `overlay_emu_menu.jsonl` | parity item 21 (CU-SEEDLESS-SCREENS-2): over a SeedlessDS game whose host profile says `menu_row`, the Quick Menu's SeedlessDS Menu row closes the Quick Menu (a hide, the game resumed) and then asks for the game's menu action once (a `sys` event `game-menu menu`, the host's GameMenu seam) |
 | `menu_a_seams.jsonl` | CU-MENU-A: at start the performance mode a per-game override parked comes back through the PerfMode seam (a `sys` event `perf max`, `persist.gammaos.performance_mode` in `persist.props`, no setclock script), and a calibrating key left at 1 is cleared; no key presses |
 
