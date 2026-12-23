@@ -64,11 +64,16 @@ void fk_flip_busy(uint32_t crtc_id, int count);
 /* SetCrtc refuses (EINVAL) a mode whose viewport at x, y runs off its framebuffer, as the kernel
  * does; off by default (older scenarios set a larger mode over the game's last buffers). */
 void fk_check_viewport(int on);
-/* Keep Running's revoked lease (DECISIONS KEEPRUN-3): while set, a page flip, SetCrtc or atomic
- * commit on a descriptor that names the same open file as fd (fstat's device and inode) fails with
- * ENOENT, as a lessee's call fails once its lease is revoked, and is logged "revoked <op>". A new
- * file put at that descriptor's number works. fd -1 clears it; fk_reset does too. */
+/* Keep Running's revoked lease (DECISIONS KEEPRUN-3): from here on, a call that shows or sets something
+ * (a flip, SetCrtc, SetPlane, an atomic commit, a property set) on a descriptor that names the same
+ * file as fd (fstat's device and inode) fails with ENOENT, and a vblank wait with EINVAL, as a
+ * lessee's calls fail once its lease is revoked; each is logged "revoked <op>". A new file put at that
+ * descriptor's number works. fk_reset forgets it. */
 void fk_revoke_file(int fd);
+/* The file behind fd is an open of its own, as a new lease is: it starts with no client caps, and the
+ * ones set on it hold for it alone. Every other descriptor shares one set of caps, which
+ * fk_cap_atomic and fk_cap_universal read. */
+void fk_lease_file(int fd);
 
 /* The vblank clock: vblank n of a CRTC is n refresh periods after fk_reset. Its refresh is the
  * mode's (vrefresh Hz) unless set here in millihertz (59960 for the ARC's panel). drmWaitVBlank
@@ -97,7 +102,7 @@ const char* fk_log_line(int i);           /* line i, or "" */
 int fk_log_lines(void);
 
 int fk_handles_open(void); /* GEM handles made (dumb, prime import, GETFB2) and not yet closed */
-int fk_fbs_live(void);     /* framebuffers added and not removed */
+int fk_fbs_live(void);     /* framebuffers added and not removed or closed */
 
 /* ---- Connectors and the CRTCs' own properties (PLANE-DISPLAY) ---------------------------------- */
 
