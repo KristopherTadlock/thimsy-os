@@ -149,6 +149,7 @@ NanoTriggerGate_test	NanoJson.cpp	-
 NanoDvbSub_test	NanoDvbSub.cpp	-
 NanoFedQueue_test	-	-
 NanoLogUrl_test	-	-
+NanoTsRead_test	-	-
 NanoVidContainer_test	-	-
 NanoVideoGuard_test	-	-
 NanoWaveRules_test	-	-
