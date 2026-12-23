@@ -521,11 +521,13 @@ bool scanFile(const std::string& path, const std::function<bool()>& stop, Scan* 
                 uint64_t zipBytes = 0;
                 bool tooBig = false;
                 bool unnamed = false;   // a ROM left out for its name
+                // The look ends early: the ROMs before stand, what the rest holds is not known.
+                auto cutShort = [out] { out->kind = out->items.empty() ? 'U' : 'z'; };
                 for (const auto& e : entries) {
                     if (misses >= 10) break;   // cacheZipFast's maxChances
                     if ((e.flags & 1) || (e.method != 0 && e.method != 8)) {
                         // The app's reader throws on it and gives up on the rest of the zip.
-                        if (out->items.empty()) out->kind = 'U';
+                        cutShort();
                         break;
                     }
                     std::string first;   // the entry's first bytes, up to a header's worth
@@ -564,7 +566,7 @@ bool scanFile(const std::string& path, const std::function<bool()>& stop, Scan* 
                         break;
                     }
                     if (f == Feed::kBad) {
-                        if (out->items.empty()) out->kind = 'U';
+                        cutShort();
                         break;
                     }
                     if (!decided && first.size() >= 4) {
@@ -579,7 +581,7 @@ bool scanFile(const std::string& path, const std::function<bool()>& stop, Scan* 
                     if (!rom) { misses++; continue; }
                     // Read whole, but not what was packed: a damaged ROM, listed under an MD5 no game has.
                     if (entryBytes != e.usize || (uint32_t)crc != e.crc) {
-                        if (out->items.empty()) out->kind = 'U';
+                        cutShort();
                         break;
                     }
                     // The entry's name goes into romInfoCache.cfg as a value on one line: a name with a
@@ -621,7 +623,7 @@ Cache parseCache(const std::string& text) {
         e.mtime = strtoll(f[2].c_str(), &end, 10);
         if (!end || *end) continue;
         e.scan.kind = f[3][0];
-        bool good = std::string("RZNU").find(e.scan.kind) != std::string::npos;
+        bool good = std::string("RZzNU").find(e.scan.kind) != std::string::npos;
         for (size_t i = 4; good && i < f.size(); i += 6) {
             Item it;
             std::string name;
@@ -1225,8 +1227,9 @@ struct Walk {
                 ce.scan = s;
             }
             next[p] = ce;
-            if (ce.scan.kind != 'U') keys.insert(key);   // looked at: what it holds is known
-            if (ce.scan.kind == 'R' || ce.scan.kind == 'Z') found.push_back(Found{tree, r, p, key, ce.scan});
+            const char kind = ce.scan.kind;
+            if (kind != 'U' && kind != 'z') keys.insert(key);   // looked at: all it holds is known
+            if (kind == 'R' || kind == 'Z' || kind == 'z') found.push_back(Found{tree, r, p, key, ce.scan});
         }
     }
 };
@@ -1378,15 +1381,18 @@ nanoromseed::Report syncLibrary(const LibEnv& env, const std::vector<nanoromseed
         covers[name] = size;
         return size;
     };
+    // The game's section as the app reads it (of two, the last); null when it is not listed.
+    auto listed = [&](const std::string& md5) -> const Section* {
+        for (size_t i = secs.size(); i-- > 1;)
+            if (secs[i].name == md5) return &secs[i];
+        return nullptr;
+    };
     // The same game in two files (a copy, a ROM and its zip): the one its section names already, so a copy added
     // later moves nothing (a zip's section has another region than a ROM file's, and so another save folder);
     // else a ROM file, which Nano starts directly, before a zip; else the first.
     auto rank = [&](const Want& w) {
-        for (size_t i = secs.size(); i-- > 1;) {
-            if (secs[i].name != w.md5) continue;
-            if (fileOf(secs[i]) == fileOf(w.zipPathUri, w.romPathUri)) return 2;
-            break;
-        }
+        const Section* s = listed(w.md5);
+        if (s && fileOf(*s) == fileOf(w.zipPathUri, w.romPathUri)) return 2;
         return w.zipPathUri.empty() ? 1 : 0;
     };
     for (const auto& f : walk.found) {
@@ -1405,6 +1411,16 @@ nanoromseed::Report syncLibrary(const LibEnv& env, const std::vector<nanoromseed
             namesFor(one ? title : std::string(), one ? baseName(f.rel) : it.entry, &w.goodName, &w.baseName);
             w.crc = it.header.crc;
             w.headerName = oneLine(it.header.name) == it.header.name ? it.header.name : std::string();
+            if (w.headerName.empty()) {
+                // No name in the ROM (homebrew, a 64DD disk): the app names the save folder by the section's goodName
+                // then, so a title scraped or changed later would leave the saves behind. The name the folder has now
+                // is written as the header's, and stays.
+                if (const Section* s = listed(w.md5)) {
+                    w.headerName = cfgValue(*s, "headerName");
+                    if (w.headerName.empty()) w.headerName = cfgValue(*s, "goodName");
+                }
+                if (w.headerName.empty()) w.headerName = w.goodName;
+            }
             w.countryCode = listCountry(it);
             Art a;
             std::string ext;

@@ -819,6 +819,7 @@ class HostTests(util.TestCase):
                      "M64Scan.ADamagedRomInAZipIsLeftToTheApp", "M64Scan.AFileTooBigForAGameIsNotReadToItsEnd",
                      "M64Scan.ZippedNamesTheAppWouldReadAsAnotherAreLeftToIt",
                      "M64Cache.AnEntryNameWithALineBreakIsReadAgain",
+                     "M64Merge.WhatAnEarlierBuildRecordedIsStillKnown",
                      "M64Merge.AGameOfTheAppsOwnTheUserRemovedStaysOut",
                      "M64Merge.SeveralGamesRemovedTwiceStayRemoved",
                      "M64Merge.ACoverALaterSectionOfTheSameGameNamesStays",
@@ -826,9 +827,13 @@ class HostTests(util.TestCase):
                      "M64Run.TheAppStartedWhileACoverIsCopiedKeepsItsLibrary",
                      "M64Run.AGameLostToTheAppStartingDuringTheWriteIsAddedAgain",
                      "M64Run.AGameRemovedAfterAnUpdateThatFailedStaysRemoved",
+                     "M64Run.AGameWhoseRemovalFailedGoesAtTheNextRun",
+                     "M64Run.AFolderThatCannotBeOpenedKeepsItsGames",
                      "M64Run.ACardThatShowsNothingForAMomentKeepsItsGames",
-                     "M64Run.AZipThatCannotBeReadAnyMoreKeepsItsGame", "M64Run.ACoverPutOverNanosCopyIsKept",
+                     "M64Run.AZipThatCannotBeReadAnyMoreKeepsItsGame",
+                     "M64Run.AZipWithADamagedRomKeepsTheGamesListedFromIt", "M64Run.ACoverPutOverNanosCopyIsKept",
                      "M64Run.ACopyOfAGameDoesNotMoveItsSaveFolder",
+                     "M64Run.AGameWithNoHeaderNameKeepsItsSaveFolderWhenItsTitleChanges",
                      "M64Run.TheRomsOfOneZipAreNamedEachByItsOwnName"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
         self.assertNotIn("[  FAILED  ]", proc.stdout)

@@ -116,13 +116,16 @@ struct Item {
     Header header;
 };
 struct Scan {
-    char kind = 'N';     // 'R' a ROM file, 'Z' a zip (its ROMs in items), 'N' neither, 'U' a zip Nano cannot read
+    // 'R' a ROM file, 'Z' a zip (its ROMs in items), 'z' a zip Nano could read only the first ROMs of (in items),
+    // 'N' neither, 'U' a zip Nano cannot read.
+    char kind = 'N';
     std::vector<Item> items;
 };
 // Reads path (not through a link): false when stopped (stop() said so) or the file cannot be read.
 // A zip: its entries in its directory's order, ten in a row that are no ROM end the look (as the app's
 // cacheZipFast); stored and deflated entries (a 7z, a zip64, other methods or encryption: 'U'; so are a zip
-// whose first ROM is damaged and a file past 128 MB, which is no game). A read the drive does not answer: false.
+// whose first ROM is damaged and a file past 128 MB, which is no game; 'z' when a ROM before it was good). A read
+// the drive does not answer: false.
 bool scanFile(const std::string& path, const std::function<bool()>& stop, Scan* out);
 
 // Nano's cache of scanFile results, keyed by path, size and modification time (ns).
@@ -155,7 +158,8 @@ std::string cfgText(const std::vector<Section>& sections);
 // The owner's saves from Nano's starts are in "(Demo)" folders already. The app's list starts a game with
 // its section's countryCode and headerName (or goodName when there is none). So, for the same folder both
 // ways: Nano's sections give countryCode 0 to the files Nano starts directly, and Nano's direct start
-// takes the header name the list would. Zips and 64DD disks start through the app's list (stock intent):
+// takes the header name the list would. A ROM with no name in its header gets the goodName it was first listed
+// under as its section's headerName, so that a new title does not move the folder. Zips and 64DD disks start through the app's list (stock intent):
 // they keep the header's region.
 //
 // The countryCode Nano writes for it: "0" for a ROM file Nano starts directly, else the header's.

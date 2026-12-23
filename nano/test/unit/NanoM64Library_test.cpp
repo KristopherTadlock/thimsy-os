@@ -706,7 +706,7 @@ struct Box {
     std::set<std::string> runningPkgs;
     bool stopNow = false, failWrite = false, failRead = false, dropFinalRecord = false;
     std::set<std::string> unreadable;   // files scan cannot read now
-    int writes = 0;
+    int writes = 0, scans = 0;
     std::map<std::string, std::string> backups;
     std::set<std::string> mountedVols = {"primary", "1A2B-3C4D"};
 
@@ -766,6 +766,7 @@ struct Box {
             record = s;
         };
         e.scan = [this](const std::string& p, const std::function<bool()>& stop, Scan* out) {
+            scans++;
             return !unreadable.count(p) && scanFile(p, stop, out);
         };
         e.cfgFile = cfgPath();
@@ -829,11 +830,11 @@ TEST(M64Run, AFreshInstallGetsEveryGameNamedWithItsCover) {
     EXPECT_TRUE(b.backups.empty());   // there was no file to keep
     // Again: nothing is read or written.
     const int writes = b.writes;
-    chmod((b.n64() + "/Super Mario 64 (USA).z64").c_str(), 0);   // cached: not opened again
+    EXPECT_EQ(4, b.scans);   // three games and the notes, each once
     r = syncLibrary(b.env(), b.folders(), games);
     EXPECT_EQ((int)Outcome::kUnchanged, (int)r.outcome) << r.note;
     EXPECT_EQ(writes, b.writes);
-    chmod((b.n64() + "/Super Mario 64 (USA).z64").c_str(), 0644);
+    EXPECT_EQ(4, b.scans);   // all from Nano's cache
 }
 
 TEST(M64Run, AGameStartedAmongTheCoversLeavesTheRestForLater) {
@@ -1114,7 +1115,7 @@ TEST(M64Scan, ADamagedRomInAZipIsLeftToTheApp) {
     // The good one before it is listed.
     ASSERT_TRUE(put(t / "half.zip", zipOf({member("One.z64", one, 8), bad})));
     const Scan half = scanOf(t / "half.zip");
-    EXPECT_EQ('Z', half.kind);
+    EXPECT_EQ('z', half.kind);   // what the rest holds is not known
     ASSERT_EQ(1u, half.items.size());
     EXPECT_EQ(md5Of(one), half.items[0].md5);
     // Another size than the zip's directory gives.
@@ -1142,10 +1143,12 @@ TEST(M64Scan, AFileTooBigForAGameIsNotReadToItsEnd) {
 TEST(M64Scan, ZippedNamesTheAppWouldReadAsAnotherAreLeftToIt) {
     nanotest::TempDir t("m64names");
     const std::string one = z64Rom("ONE", 0x45, 0x3000);
-    const nanotest::ZipMember space = member(" One.z64", one, 0), old = member("Pok\x82mon.z64", one, 0);
-    ASSERT_TRUE(put(t / "names.zip", zipOf({space, old})));
+    // The last one's line break would add lines to romInfoCache.cfg, and the app would lose what comes after.
+    const nanotest::ZipMember space = member(" One.z64", one, 0), old = member("Pok\x82mon.z64", one, 0),
+                              lines = member("Game\n[X].z64", one, 0);
+    ASSERT_TRUE(put(t / "names.zip", zipOf({space, old, lines})));
     EXPECT_EQ('U', scanOf(t / "names.zip").kind);
-    ASSERT_TRUE(put(t / "one.zip", zipOf({space, old, member("Pok\xC3\xA9mon.z64", one, 0)})));
+    ASSERT_TRUE(put(t / "one.zip", zipOf({space, old, lines, member("Pok\xC3\xA9mon.z64", one, 0)})));
     const Scan s = scanOf(t / "one.zip");
     EXPECT_EQ('Z', s.kind);
     ASSERT_EQ(1u, s.items.size());
@@ -1171,6 +1174,36 @@ TEST(M64Cache, AnEntryNameWithALineBreakIsReadAgain) {
     const Cache back = parseCache(cacheText(c));
     EXPECT_EQ(1u, back.size());
     EXPECT_EQ(1u, back.count("/a/good.zip"));
+}
+
+TEST(M64Merge, WhatAnEarlierBuildRecordedIsStillKnown) {
+    // Nano's record as a build before this one wrote it. A changed format or fingerprint (its hash, the keys in
+    // it) would make every one of Nano's games the app's for good and bring back the ones the user removed.
+    const std::string nanos = "0123456789ABCDEF0123456789ABCDEF", removed = "FEDCBA9876543210FEDCBA9876543210";
+    const std::string text = "[" + nanos + "]\n"
+                             "goodName=Super Mario 64\n"
+                             "baseName=Super Mario 64\n"
+                             "romPathUri=content://com.android.externalstorage.documents/tree/primary%3AROMs%2Fn64/document/"
+                             "primary%3AROMs%2Fn64%2FSuper%20Mario%2064.z64\n"
+                             "artPath=/data/user/0/org.mupen64plusae.v3.fzurita/files/CoverArt/thimsy_" + nanos + ".png\n"
+                             "crc=12345678 9ABCDEF0\n"
+                             "headerName=SUPER MARIO 64\n"
+                             "countryCode=0\n"
+                             "lastPlayed=1765900000\n";
+    // The fingerprint worked out apart from the code, in Python.
+    const std::string record = nanos + "\tW\tc7e7b213888bf6ee\tthimsy_" + nanos + ".png\t/media/a.png|1|2\n" +
+                               removed + "\tX\t\t\t\n";
+    EXPECT_EQ(record, recordText(parseRecord(record)));
+    Want w = want(z64Rom("SUPER MARIO 64", 0x45, 0x2000), "Super Mario 64.z64", "Mario 64");
+    w.md5 = nanos;
+    w.artName = "thimsy_" + nanos + ".png";
+    Want out = want(z64Rom("GAME B", 0x50, 0x2000, 1, 2), "B.z64");
+    out.md5 = removed;
+    const MergeOut m = merge(text, false, {w, out}, parseRecord(record), never, kArt);
+    EXPECT_EQ(1, m.updated);   // still Nano's: its new title is taken
+    EXPECT_EQ(0, m.added);     // still removed
+    EXPECT_EQ("Mario 64", cfgValue(section(m.text, nanos), "goodName"));
+    EXPECT_EQ("1765900000", cfgValue(section(m.text, nanos), "lastPlayed"));
 }
 
 TEST(M64Merge, AGameOfTheAppsOwnTheUserRemovedStaysOut) {
@@ -1301,6 +1334,43 @@ TEST(M64Run, AGameRemovedAfterAnUpdateThatFailedStaysRemoved) {
     EXPECT_EQ('X', parseRecord(b.record).at(md5Of(a)).state);
 }
 
+TEST(M64Run, AGameWhoseRemovalFailedGoesAtTheNextRun) {
+    Box b;
+    const std::string a = z64Rom("A", 0x45, 0x10000);
+    ASSERT_TRUE(put(b.n64() + "/A.z64", a));
+    ASSERT_TRUE(put(b.t / "media/a.png", png(4)));
+    std::map<std::string, Game> games;
+    games[gameKey("/storage/emulated/0/ROMs/n64/A.z64")] = Game{"", {b.t / "media/a.png"}};
+    ASSERT_EQ("1 added, 0 updated, 0 removed", syncLibrary(b.env(), b.folders(), games).note);
+    const std::string cover = b.t / ("app/files/CoverArt/thimsy_" + md5Of(a) + ".png");
+    ASSERT_EQ(png(4), get(cover));
+    ASSERT_EQ(0, unlink((b.n64() + "/A.z64").c_str()));
+    b.failWrite = true;
+    EXPECT_EQ("write failed", syncLibrary(b.env(), b.folders(), games).note);
+    EXPECT_EQ(png(4), get(cover));   // still listed, so still with its cover
+    // The section is still known as Nano's: else the deleted game would stay in the app's list for good.
+    b.failWrite = false;
+    EXPECT_EQ("0 added, 0 updated, 1 removed", syncLibrary(b.env(), b.folders(), games).note);
+    EXPECT_EQ("", get(b.cfgPath()));
+    EXPECT_EQ("", get(cover));
+}
+
+TEST(M64Run, AFolderThatCannotBeOpenedKeepsItsGames) {
+    Box b;
+    ASSERT_TRUE(put(b.n64() + "/A.z64", z64Rom("A", 0x45, 0x10000)));
+    ASSERT_EQ("1 added, 0 updated, 0 removed", syncLibrary(b.env(), b.folders(), {}).note);
+    const std::string cfg = get(b.cfgPath()), cache = b.cache;
+    // A link to itself: it is there and opens for nobody, root neither.
+    ASSERT_EQ(0, rename(b.n64().c_str(), (b.t / "away").c_str()));
+    ASSERT_EQ(0, symlink("n64", b.n64().c_str()));
+    EXPECT_EQ((int)Outcome::kUnchanged, (int)syncLibrary(b.env(), b.folders(), {}).outcome);
+    EXPECT_EQ(cfg, get(b.cfgPath()));
+    EXPECT_EQ(cache, b.cache);   // what its files hold is not read again when it opens
+    // Deleted: its game goes.
+    ASSERT_EQ(0, unlink(b.n64().c_str()));
+    EXPECT_EQ("0 added, 0 updated, 1 removed", syncLibrary(b.env(), b.folders(), {}).note);
+}
+
 TEST(M64Run, ACardThatShowsNothingForAMomentKeepsItsGames) {
     // Its own mount is up (mounted says so), the folder apps see is empty, then not there at all.
     Box b;
@@ -1329,6 +1399,32 @@ TEST(M64Run, AZipThatCannotBeReadAnyMoreKeepsItsGame) {
     ASSERT_TRUE(put(b.n64() + "/A.zip", zip.substr(0, zip.size() - 30)));   // cut short: still being copied
     EXPECT_EQ((int)Outcome::kUnchanged, (int)syncLibrary(b.env(), b.folders(), {}).outcome);
     EXPECT_EQ(cfg, get(b.cfgPath()));
+}
+
+TEST(M64Run, AZipWithADamagedRomKeepsTheGamesListedFromIt) {
+    Box b;
+    const std::string one = z64Rom("ONE", 0x45, 0x10000), two = z64Rom("TWO", 0x45, 0x10000, 1, 2);
+    const std::string path = b.n64() + "/Set.zip";
+    ASSERT_TRUE(put(path, zipOf({member("One (USA).z64", one, 0), member("Two (USA).z64", two, 0)})));
+    ASSERT_EQ("2 added, 0 updated, 0 removed", syncLibrary(b.env(), b.folders(), {}).note);
+    ASSERT_TRUE(put(b.cfgPath(), get(b.cfgPath()) + "lastPlayed=1765900000\n"));   // the last section's
+    ASSERT_EQ("1765900000", cfgValue(section(get(b.cfgPath()), md5Of(two)), "lastPlayed"));
+    // Copied again, and its second ROM came out damaged: the game stays in the list with what the app added.
+    nanotest::ZipMember bad = member("Two (USA).z64", two, 0);
+    bad.fakeCrc = true;
+    bad.crc = 0x12345678;
+    ASSERT_TRUE(put(path, zipOf({member("One (USA).z64", one, 0), bad})));
+    touchLater(path);
+    for (int run = 0; run < 2; run++) {   // read, then from Nano's cache
+        syncLibrary(b.env(), b.folders(), {});
+        const std::string cfg = get(b.cfgPath());
+        EXPECT_EQ("1765900000", cfgValue(section(cfg, md5Of(two)), "lastPlayed")) << run;
+        EXPECT_EQ(md5Of(one), section(cfg, md5Of(one)).name) << run;
+    }
+    // A whole zip without it: its game goes.
+    ASSERT_TRUE(put(path, zipOf({member("One (USA).z64", one, 0)})));
+    syncLibrary(b.env(), b.folders(), {});
+    EXPECT_EQ("", section(get(b.cfgPath()), md5Of(two)).name);
 }
 
 TEST(M64Run, ACoverPutOverNanosCopyIsKept) {
@@ -1380,6 +1476,36 @@ TEST(M64Run, ACopyOfAGameDoesNotMoveItsSaveFolder) {
     EXPECT_EQ((int)Outcome::kUnchanged, (int)syncLibrary(zipFirst.env(), zipFirst.folders(), {}).outcome);
     s = section(get(zipFirst.cfgPath()), md5Of(rom));
     EXPECT_EQ("69", cfgValue(s, "countryCode"));
+}
+
+TEST(M64Run, AGameWithNoHeaderNameKeepsItsSaveFolderWhenItsTitleChanges) {
+    // The app names the folder by the section's headerName, or by its goodName when there is none.
+    Box b;
+    const std::string rom = z64Rom("", 0x45, 0x10000), md5 = md5Of(rom);
+    auto folder = [&] { return gameDataName(launchHeaderName(get(b.cfgPath()), md5, ""), 0, md5); };
+    ASSERT_TRUE(put(b.n64() + "/Homebrew (World).z64", rom));
+    ASSERT_EQ("1 added, 0 updated, 0 removed", syncLibrary(b.env(), b.folders(), {}).note);
+    EXPECT_EQ("Homebrew (World) (Demo) " + md5, folder());
+    std::map<std::string, Game> games;
+    Game& game = games[gameKey("/storage/emulated/0/ROMs/n64/Homebrew (World).z64")];
+    game.title = "My Homebrew";   // scraped later
+    ASSERT_EQ("0 added, 1 updated, 0 removed", syncLibrary(b.env(), b.folders(), games).note);
+    EXPECT_EQ("My Homebrew", cfgValue(section(get(b.cfgPath()), md5), "goodName"));
+    EXPECT_EQ("Homebrew (World) (Demo) " + md5, folder());
+    // Listed by a build that wrote no headerName for it: the folder in use is the goodName's.
+    std::string old = get(b.cfgPath());
+    const std::string line = "headerName=Homebrew (World)\n";
+    ASSERT_NE(std::string::npos, old.find(line));
+    old.erase(old.find(line), line.size());
+    ASSERT_TRUE(put(b.cfgPath(), old));
+    Record rec = parseRecord(b.record);
+    rec[md5].fp = fingerprint(section(old, md5));
+    b.record = recordText(rec);
+    EXPECT_EQ("My Homebrew (Demo) " + md5, folder());
+    game.title = "Another Title";
+    ASSERT_EQ("0 added, 1 updated, 0 removed", syncLibrary(b.env(), b.folders(), games).note);
+    EXPECT_EQ("Another Title", cfgValue(section(get(b.cfgPath()), md5), "goodName"));
+    EXPECT_EQ("My Homebrew (Demo) " + md5, folder());
 }
 
 TEST(M64Run, TheRomsOfOneZipAreNamedEachByItsOwnName) {
