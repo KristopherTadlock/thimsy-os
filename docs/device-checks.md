@@ -77,6 +77,17 @@ device tests we need and we can do them later"). New ones are added here as the 
 - [ ] **The image has no list of its own files (R-148).** After a clean build, `ls -a /system/etc` shows no `.files-list*`.
 - [ ] **WebDAV and FTP shares (R-143).** A folder with over 10,000 files opens; a memory card file written to the share by a
   game is whole; delete a game while it runs: the share stays.
+- [ ] **Links on an FTP share (R-154).** On the server, put links in the share's folder: to a games folder elsewhere, to a
+  file, to nothing, and to the share's own folder. The first two open like the real thing and a game starts from the linked
+  folder; the other two do not show; a library scan ends. Then delete the first two in the File Explorer: use copies, not
+  your only games. Only the links go. Steps: TEST-PLAN.md, "Phase 0, links on an FTP share". On Android too: write down what
+  its own share program does with links.
+- [ ] **Changes in a folder on an FTP share (R-154).** One folder down: delete a file, rename one, make a folder. Each acts on
+  what was chosen.
+- [ ] **How fast an FTP share is (R-154).** Play a disc game with videos from it. If it stutters, the sign-in the client repeats
+  for each part of a file gets looked at.
+- [ ] **An emulator you add yourself (R-153, Linux).** Follow the sample in `mods/emulators/README.md` without making its
+  settings folder: its first game starts.
 - [ ] **Power off and reboot with a game running (R-12).** The game saves, and it takes a few seconds at most.
 - [ ] **Quick Menu, quickly (R-10, R-29).** Open, close and open it again over a game; hide it while the game changes its
   resolution.
@@ -106,7 +117,3 @@ device tests we need and we can do them later"). New ones are added here as the 
 
 - [ ] Choose a language, then System default: everything goes back to the computer's language at once (R-146).
 - [ ] macOS: the card gets the right identifier (R-22).
-
-## To be added when the work is merged
-
-Links on FTP shares.
