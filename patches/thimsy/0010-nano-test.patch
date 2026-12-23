@@ -1,3 +1,271 @@
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoPhotoRules_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoPhotoRules_test.cpp
+new file mode 100644
+index 00000000000..b6a0cbe542f
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoPhotoRules_test.cpp
+@@ -0,0 +1,168 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#include <gtest/gtest.h>
++
++#include "NanoPhotoRules.h"
++
++namespace nanophoto = android::nanophoto;
++namespace njson = android::njson;
++
++TEST(NanoPhotoRules, AgesAndDeadlinesHoldAcrossTheClocksWrap) {
++    EXPECT_FLOAT_EQ(nanophoto::sinceS(12.0f, 10.0f), 2.0f);
++    EXPECT_FLOAT_EQ(nanophoto::sinceS(1.0f, 499.5f), 1.5f);
++    EXPECT_FLOAT_EQ(nanophoto::untilS(10.0f, 14.0f), 4.0f);
++    EXPECT_FLOAT_EQ(nanophoto::untilS(14.0f, 10.0f), -4.0f);
++    // A slide due at 502 s: 4 s away at 498, 1 s away at 1 (the clock went back), past at 3.
++    EXPECT_FLOAT_EQ(nanophoto::untilS(498.0f, 502.0f), 4.0f);
++    EXPECT_FLOAT_EQ(nanophoto::untilS(1.0f, 502.0f), 1.0f);
++    EXPECT_FLOAT_EQ(nanophoto::untilS(3.0f, 502.0f), -1.0f);
++    // One due just before the clock goes back, looked at just after.
++    EXPECT_FLOAT_EQ(nanophoto::untilS(1.0f, 499.0f), -2.0f);
++}
++
++TEST(NanoPhotoRules, APictureCoversTheSquare) {
++    int64_t w = 0, h = 0;
++    nanophoto::coverSize(4000, 3000, 150, &w, &h);
++    EXPECT_EQ(w, 200);
++    EXPECT_EQ(h, 150);
++    nanophoto::coverSize(3000, 4000, 150, &w, &h);
++    EXPECT_EQ(w, 150);
++    EXPECT_EQ(h, 200);
++    // A strip one pixel high asks for gigabytes: the numbers stay right, for the size limit to refuse.
++    nanophoto::coverSize(65535, 1, 2048, &w, &h);
++    EXPECT_EQ(w, 65535LL * 2048);
++    EXPECT_EQ(h, 2048);
++}
++
++TEST(NanoPhotoRules, ResizingAveragesAndRepeats) {
++    const std::vector<uint8_t> px = {0, 0, 0, 255, 100, 0, 0, 255, 200, 0, 0, 255, 100, 40, 0, 255};
++    std::vector<uint8_t> out;
++    nanophoto::resizeRgba(px.data(), 2, 2, 1, 1, &out);
++    EXPECT_EQ(out, (std::vector<uint8_t>{100, 10, 0, 255}));
++    nanophoto::resizeRgba(px.data(), 2, 2, 2, 2, &out);
++    EXPECT_EQ(out, px);
++    nanophoto::resizeRgba(px.data(), 1, 1, 2, 1, &out);
++    EXPECT_EQ(out, (std::vector<uint8_t>{0, 0, 0, 255, 0, 0, 0, 255}));
++}
++
++TEST(NanoPhotoRules, AFilesTimeKeepsEveryNanosecondInJson) {
++    const int64_t ns = 1766440000123456789LL;
++    njson::Value root = njson::Value::makeObject();
++    root.set("mtime") = nanophoto::stampValue(ns);
++    njson::Value back;
++    ASSERT_TRUE(njson::parse(njson::serialize(root, true), &back));
++    EXPECT_EQ(nanophoto::stampOf(back.find("mtime")), ns);
++    EXPECT_EQ(nanophoto::stampOf(back.find("other")), 0);
++    ASSERT_TRUE(njson::parse("{\"mtime\": 1.76644e+18, \"bad\": 1e300}", &back));   // an older version's
++    EXPECT_EQ(nanophoto::stampOf(back.find("mtime")), 1766440000000000000LL);
++    EXPECT_EQ(nanophoto::stampOf(back.find("bad")), 0);
++}
++
++TEST(NanoPhotoRules, AFolderHoldsOnlyItsOwnFiles) {
++    EXPECT_TRUE(nanophoto::inFolder("/s/photos/a.jpg", "/s/photos"));
++    EXPECT_TRUE(nanophoto::inFolder("/s/photos/2024/a.jpg", "/s/photos/"));
++    EXPECT_FALSE(nanophoto::inFolder("/s/photos2/a.jpg", "/s/photos"));
++    EXPECT_FALSE(nanophoto::inFolder("/s/photos", "/s/photos"));
++}
++
++TEST(NanoPhotoRules, FoldersOfOneNameShowTheOneAbove) {
++    EXPECT_EQ(nanophoto::folderLabels({"/s/a/2024", "/s/b/2024", "/s/Camera", "/2024", ""}),
++              (std::vector<std::string>{"a/2024", "b/2024", "Camera", "/2024", "/"}));
++}
++
++TEST(NanoPhotoRules, TheChosenRowStaysInView) {
++    EXPECT_EQ(nanophoto::firstRow(5, 8, 4), 0);
++    EXPECT_EQ(nanophoto::firstRow(20, 8, 0), 0);
++    EXPECT_EQ(nanophoto::firstRow(20, 8, 10), 6);
++    EXPECT_EQ(nanophoto::firstRow(20, 8, 19), 12);
++}
++
++TEST(NanoPhotoRules, AHugeSourceIsReadInsideItsBounds) {
++    // 9,000,000 x 1 to 256 x 1: x * sw passes 2^31 from x = 239 on.
++    std::vector<uint8_t> px(9000000u * 4, 255);
++    px[px.size() - 4] = 0;   // the last pixel's red: one of 35157 in the last column
++    std::vector<uint8_t> out;
++    nanophoto::resizeRgba(px.data(), 9000000, 1, 256, 1, &out);
++    EXPECT_EQ(out, std::vector<uint8_t>(256 * 4, 255));
++}
++
++TEST(NanoPhotoRules, APictureFitsWithinASide) {
++    int w = 0, h = 0;
++    nanophoto::fitWithin(4000, 3000, 256, &w, &h);
++    EXPECT_EQ(w, 256);
++    EXPECT_EQ(h, 192);
++    nanophoto::fitWithin(200, 256, 256, &w, &h);
++    EXPECT_EQ(w, 200);
++    EXPECT_EQ(h, 256);
++    nanophoto::fitWithin(3, 16384, 256, &w, &h);   // never 0
++    EXPECT_EQ(w, 1);
++    EXPECT_EQ(h, 256);
++}
++
++TEST(NanoPhotoRules, APictureWithNothingSeeThroughIsSolid) {
++    EXPECT_TRUE(nanophoto::solidRgba({1, 2, 3, 255, 0, 0, 0, 255}));
++    EXPECT_FALSE(nanophoto::solidRgba({1, 2, 3, 255, 0, 0, 0, 254}));
++}
++
++TEST(NanoPhotoRules, AWidePictureIsPutInASquare) {
++    int w = 3, h = 1;
++    std::vector<uint8_t> px = {1, 1, 1, 255, 2, 2, 2, 255, 3, 3, 3, 255};
++    const std::vector<uint8_t> none(12, 0);
++    std::vector<uint8_t> want = none;
++    want.insert(want.end(), px.begin(), px.end());
++    want.insert(want.end(), none.begin(), none.end());
++    nanophoto::squareRgba(&px, &w, &h);
++    EXPECT_EQ(w, 3);
++    EXPECT_EQ(h, 3);
++    EXPECT_EQ(px, want);
++    // A tall one, whose side leaves an odd column: it goes to the right.
++    w = 1; h = 2;
++    px = {1, 1, 1, 255, 2, 2, 2, 255};
++    nanophoto::squareRgba(&px, &w, &h);
++    EXPECT_EQ(w, 2);
++    EXPECT_EQ(px, (std::vector<uint8_t>{1, 1, 1, 255, 0, 0, 0, 0, 2, 2, 2, 255, 0, 0, 0, 0}));
++}
++
++TEST(NanoPhotoRules, TheCoversOfAMusicFolderBestFirst) {
++    const std::vector<std::string> names = {"thumb.png", "01 Song.mp3", "folder.webp", "Cover.JPG", "cover.png",
++                                            "01 song.jpeg", "BLUE.bmp", "cover.gif", "cover", "back.jpg", "cover.jpg.txt"};
++    const std::string track = "/storage/emulated/0/Music/Blue/01 Song.mp3";
++    using List = std::vector<std::string>;
++    EXPECT_EQ(nanophoto::coverFiles(track, false, names),
++              (List{"BLUE.bmp", "Cover.JPG", "cover.png", "folder.webp", "thumb.png"}));
++    EXPECT_EQ(nanophoto::coverFiles(track, true, names),
++              (List{"01 song.jpeg", "BLUE.bmp", "Cover.JPG", "cover.png", "folder.webp", "thumb.png"}));
++    EXPECT_EQ(nanophoto::coverFiles(track, true, {}), List{});
++    EXPECT_EQ(nanophoto::coverFiles("song.mp3", true, names), List{});       // no folder
++    EXPECT_EQ(nanophoto::coverFiles("/song.mp3", false, {"cover.png"}), List{"cover.png"});
++}
++
++TEST(NanoPhotoRules, TextIsCutAtWholeCharacters) {
++    const std::string s = "\xC3\xA9" "a\xE6\x97\xA5";   // é a 日
++    EXPECT_EQ(nanophoto::rotateChars(s, 0), s);
++    EXPECT_EQ(nanophoto::rotateChars(s, 1), "a\xE6\x97\xA5\xC3\xA9");
++    EXPECT_EQ(nanophoto::rotateChars(s, 5), "\xE6\x97\xA5\xC3\xA9" "a");
++    EXPECT_EQ(nanophoto::rotateChars("", 3), "");
++    std::string t = s;
++    nanophoto::dropLastChar(&t);
++    EXPECT_EQ(t, "\xC3\xA9" "a");
++    nanophoto::dropLastChar(&t);
++    nanophoto::dropLastChar(&t);
++    EXPECT_EQ(t, "");
++    nanophoto::dropLastChar(&t);
++    EXPECT_EQ(t, "");
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoPowerHold_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoPowerHold_test.cpp
+new file mode 100644
+index 00000000000..6f8f55bd514
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoPowerHold_test.cpp
+@@ -0,0 +1,88 @@
++// The power hold's decision (NanoPowerHold.h, parity plan item 5): the home opens Quick Menu > Power,
++// the overlay raises, hides or opens the Power menu as Android's PhoneWindowManager toggles it, and a
++// shutdown or a pop-up drops the hold. One case per branch.
++
++#include <gtest/gtest.h>
++
++#include "NanoPowerHold.h"
++
++using namespace android::powerhold;
++
++TEST(PowerHoldOverlay, NoHoldDoesNothing) {
++    for (bool shown : {false, true})
++        for (bool wallpaper : {false, true})
++            EXPECT_EQ(overlayAction(false, false, shown, wallpaper, false, true), OverlayAct::None)
++                << shown << wallpaper;
++}
++
++TEST(PowerHoldOverlay, AShutdownDropsTheHold) {
++    EXPECT_EQ(overlayAction(true, true, false, false, false, true), OverlayAct::None);  // no raise
++    EXPECT_EQ(overlayAction(true, true, true, false, false, true), OverlayAct::None);   // no hide
++    EXPECT_EQ(overlayAction(true, true, true, true, false, true), OverlayAct::None);    // no menu
++}
++
++TEST(PowerHoldOverlay, HiddenRaises) {
++    EXPECT_EQ(overlayAction(true, false, false, false, false, true), OverlayAct::Raise);
++    // The raise lands on the Quick Menu whatever was up before: a pop-up or the menu flag of the
++    // hidden overlay does not stop it.
++    EXPECT_EQ(overlayAction(true, false, false, false, true, false), OverlayAct::Raise);
++}
++
++TEST(PowerHoldOverlay, ShownOverAGameHides) {
++    EXPECT_EQ(overlayAction(true, false, true, false, false, true), OverlayAct::Hide);
++    // Whatever overlay is up (a pop-up, the button map alone) is hidden, as Android's toggle does.
++    EXPECT_EQ(overlayAction(true, false, true, false, true, false), OverlayAct::Hide);
++}
++
++TEST(PowerHoldOverlay, ShownAsTheHomeOpensThePowerMenu) {
++    EXPECT_EQ(overlayAction(true, false, true, true, false, true), OverlayAct::PowerMenu);
++}
++
++TEST(PowerHoldOverlay, APopUpOnTheHomeDropsTheHold) {
++    EXPECT_EQ(overlayAction(true, false, true, true, true, true), OverlayAct::None);
++}
++
++TEST(PowerHoldOverlay, NoMenuOnTheHomeDropsTheHold) {
++    EXPECT_EQ(overlayAction(true, false, true, true, false, false), OverlayAct::None);
++}
++
++TEST(PowerHoldHome, AHoldOpensThePowerMenu) { EXPECT_TRUE(homePowerMenu(true, false, false, true)); }
++
++TEST(PowerHoldHome, NoHoldDoesNothing) { EXPECT_FALSE(homePowerMenu(false, false, false, true)); }
++
++TEST(PowerHoldHome, TheOverlayLeavesItToOverlayAction) {
++    EXPECT_FALSE(homePowerMenu(true, true, false, true));
++}
++
++TEST(PowerHoldHome, APopUpDropsTheHold) { EXPECT_FALSE(homePowerMenu(true, false, true, true)); }
++
++TEST(PowerHoldHome, NoMenuDropsTheHold) {
++    // The setup wizard and the boot screens (mPs3Xmb false).
++    EXPECT_FALSE(homePowerMenu(true, false, false, false));
++}
++
++// Quick Menu > Power over a running RetroArch game.
++TEST(ShutdownExit, NoGameNothingToDo) {
++    const ShutdownExit e = shutdownExit(false, false, true, true);
++    EXPECT_FALSE(e.keepPrime || e.rearm || e.sendKey);
++}
++
++TEST(ShutdownExit, AndroidSendsTheExitKeyAndRearms) {
++    const ShutdownExit e = shutdownExit(true, false, true, true);
++    EXPECT_TRUE(e.keepPrime && e.rearm && e.sendKey);
++}
++
++TEST(ShutdownExit, WhereThePlatformClosesTheGameNoKeyIsSent) {
++    // Linux: nothing delivers an Android key, and the wait for one was 5 s of a stopped screen.
++    const ShutdownExit e = shutdownExit(true, true, true, true);
++    EXPECT_TRUE(e.keepPrime && e.rearm);
++    EXPECT_FALSE(e.sendKey);
++}
++
++TEST(ShutdownExit, SafeModeOrQuickResumeOffRearmsNothing) {
++    for (bool platformCloses : {false, true}) {
++        EXPECT_FALSE(shutdownExit(true, platformCloses, false, true).rearm) << platformCloses;   // safe mode
++        EXPECT_FALSE(shutdownExit(true, platformCloses, true, false).rearm) << platformCloses;
++        EXPECT_TRUE(shutdownExit(true, platformCloses, false, true).keepPrime) << platformCloses;
++    }
++}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoPrompt_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoPrompt_test.cpp
 new file mode 100644
 index 00000000000..2670f2bf43f
