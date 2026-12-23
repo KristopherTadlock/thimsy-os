@@ -4,6 +4,7 @@ import contextlib
 import hashlib
 import io
 import os
+import shutil
 import struct
 import sys
 from unittest import mock
@@ -900,17 +901,20 @@ class VendorDlkmCharger(util.TestCase):
         self.assertEqual(sorted(changes), sorted([dlkm.MODULE, dlkm.MODULE_LIST]))
         self.assertIn("stock charger manager", out)
         self.assertTrue(changes[dlkm.MODULE_LIST]("\n".join(MODULES).encode()).endswith(b"cust-leds.ko\n"))
+        # A mistyped --stock-charger stops; it does not patch the charger after all.
+        with self.assertRaises(SystemExit):
+            self.run_main("--stock-chargr")
 
     def test_load_order(self):
         """Boot (modules.load, after the reorder) and off-mode charging (modules.load.charger, not changed)
         load the charger manager after the two modules it depends on."""
         for path, reorder in ((MODULE_LOAD, True), (MODULE_LOAD_CHARGER, False)):
-            util.vendor_file(self, path)
-            data = util.slurp(path)
-            mods = (dlkm.reorder_modules(data, False) if reorder else data).decode().split()
-            i = mods.index("sprd-charger-manager.ko")
-            self.assertLess(mods.index("sprd_tcpm.ko"), i, path)
-            self.assertLess(mods.index("sprd_battery_info.ko"), i, path)
+            with self.subTest(os.path.basename(path)):      # one that is missing does not skip the other
+                data = util.slurp(util.vendor_file(self, path))
+                mods = (dlkm.reorder_modules(data, False) if reorder else data).decode().split()
+                i = mods.index("sprd-charger-manager.ko")
+                self.assertLess(mods.index("sprd_tcpm.ko"), i)
+                self.assertLess(mods.index("sprd_battery_info.ko"), i)
 
     def test_rebuild(self):
         """The real rebuild (erofs_image.py) of test 41's vendor_dlkm with the charger step: the image's
@@ -939,20 +943,51 @@ class VendorDlkmCharger(util.TestCase):
 
 
 class BuildSwitch(util.TestCase):
+    """The scripts' own lines, run by bash with a stand-in for the program they call."""
+
+    def bash(self, script, **env):
+        bash = shutil.which("bash")
+        if not bash or "windows" in bash.lower():           # Windows' own bash.exe starts WSL
+            self.skipTest("no bash")
+        env = {"CHARGE_FIX": None, "SYSTEM_IMG": None, **env}
+        unset = "".join("unset %s\n" % k for k, v in env.items() if v is None)
+        return util.run([bash, "-c", "set -euo pipefail\n" + unset + script],
+                        env={k: v for k, v in env.items() if v is not None})
+
     def test_build_sh(self):
         """CHARGE_FIX defaults to 1 with SYSTEM_IMG and to 0 without it (the 1.2 base, where CM12 never
-        ran), is checked before the long steps, and CHARGE_FIX=0 alone passes
-        --stock-charger to patch_vendor_dlkm.py."""
+        ran); 0 passes --stock-charger to patch_vendor_dlkm.py and 1 does not; any other value ends the
+        build, before the long steps."""
         text = util.slurp(os.path.join(util.SCRIPTS, "build.sh"), text=True)
-        self.assertIn('FIX_DEFAULT=0\n[[ -z "${SYSTEM_IMG:-}" ]] || FIX_DEFAULT=1\n', text)
-        self.assertIn('CHARGE_FIX="${CHARGE_FIX:-$FIX_DEFAULT}"\n', text)
-        self.assertLess(text.index("FIX_DEFAULT=0"), text.index('CHARGE_FIX="${CHARGE_FIX:-$FIX_DEFAULT}"'))
-        self.assertIn('  *) echo "CHARGE_FIX must be 0 or 1" >&2; exit 1 ;;\n', text)
-        self.assertLess(text.index('CHARGE_FIX="${CHARGE_FIX:-$FIX_DEFAULT}"'), text.index("\nsudo -v\n"))
-        self.assertIn('charger=()\n[[ "$CHARGE_FIX" == 1 ]] || charger=(--stock-charger)\n', text)
-        self.assertIn('patch_vendor_dlkm.py" "${leds[@]}" "${charger[@]}" "$dlkm" "$dlkm.patched"', text)
-        self.assertEqual(text.count("--stock-charger"), 1)
+        start = text.index("FIX_DEFAULT=0\n")
+        switch = text[start:text.index("\nesac\n", start) + 6]
+        self.assertLess(start, text.index("\nsudo -v\n"))
+        self.assertEqual(text.count('scripts/patch_vendor_dlkm.py"'), 1)
+        start = text.index("leds=()\n")
+        step = text[start:text.index("\n", text.index('scripts/patch_vendor_dlkm.py"', start)) + 1]
+        script = "python3() { printf '%s\\n' \"$@\"; }\n" + switch + step
+        for system, value, options in (
+                (None, None, ["--load-leds", "--stock-charger"]), ("", None, ["--load-leds", "--stock-charger"]),
+                (None, "1", ["--load-leds"]), ("s.img", None, []), ("s.img", "", []), ("s.img", "1", []),
+                ("s.img", "0", ["--stock-charger"])):
+            with self.subTest(SYSTEM_IMG=system, CHARGE_FIX=value):
+                proc = self.assertOk(self.bash(script, SYSTEM_IMG=system, CHARGE_FIX=value, ROOT="r", dlkm="d"))
+                self.assertEqual(proc.stdout.split("\n"),
+                                 ["-I", "r/scripts/patch_vendor_dlkm.py", *options, "d", "d.patched", ""])
+        for value in ("2", "no"):
+            proc = self.bash(script, SYSTEM_IMG="s.img", CHARGE_FIX=value, ROOT="r", dlkm="d")
+            self.assertFails(proc, "CHARGE_FIX must be 0 or 1")
+            self.assertEqual(proc.stdout, "")
 
     def test_build_144_passes_it_through(self):
+        """The Docker build gets CHARGE_FIX when the caller set it, and only then."""
         text = util.slurp(os.path.join(util.SCRIPTS, "build_144.sh"), text=True)
-        self.assertRegex(text, r"\n  for v in [A-Z_0-9 ]*\bCHARGE_FIX\b[A-Z_0-9 ]*; do\n")
+        start = text.index("  env_args=()\n")
+        script = "docker() { printf '%s\\n' \"$@\"; }\n" + text[start:text.index("\nfi\n", start) + 1]
+        for value in ("0", None):
+            with self.subTest(CHARGE_FIX=value):
+                args = self.assertOk(self.bash(script, CHARGE_FIX=value, ROOT=".")).stdout.split("\n")
+                self.assertIn("SYSTEM_IMG=out/aosp/system.img", args)
+                self.assertEqual("CHARGE_FIX" in args, value is not None)
+                if value is not None:
+                    self.assertEqual(args[args.index("CHARGE_FIX") - 1], "-e")
