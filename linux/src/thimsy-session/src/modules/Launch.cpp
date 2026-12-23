@@ -1724,16 +1724,7 @@ void LaunchModule::stageExited(Context& ctx, pid_t pid, int st) {
     // channel's readiness and the stage's SIGCHLD come from one epoll_wait in no set order.
     const int n = a_.n;
     drainChannel(ctx);
-    if (phase_ == Phase::Idle || a_.n != n) {
-        // Its `parked` was among them: the launch is behind the home by now (and Nano, or the next app,
-        // has the screen), frozen with no stage left to thaw it. It goes with its stage.
-        const int i = parkedIndex(n);
-        if (i >= 0) {
-            killParked(ctx, static_cast<size_t>(i), "its stage ended");
-            checkParked(ctx);
-        }
-        return;
-    }
+    if (phase_ == Phase::Idle || a_.n != n) return;   // never parked by it: park() keeps nothing without a stage
     if (WIFEXITED(st) && WEXITSTATUS(st) == 4) a_.switchFailed = true;
     answerNext(ctx, "error:the stage ended");
     a_.nextPending = false;

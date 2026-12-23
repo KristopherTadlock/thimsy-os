@@ -2812,22 +2812,6 @@ TEST_F(KeepRunningTest, ARefusedResumeOrReplaceLeavesTheAppParked) {
     services.endChild(a.stage, SIGTERM);
 }
 
-// The stage's `parked` is still queued when its exit is handled: the launch is parked by then, with no
-// stage to thaw it, and ends without Nano being started twice.
-TEST_F(KeepRunningTest, AStageThatDiesRightAfterItsParkTakesTheAppWithIt) {
-    startKeep();
-    const Run a = run("1");
-    ASSERT_TRUE(stageSendOn(a.end, "parked"));
-    services.endChild(a.stage, SIGKILL);
-    EXPECT_EQ(services.ended, 1);
-    EXPECT_TRUE(services.logged("parked launch 1 (ppsspp) is ended: its stage ended"));
-    services.reportKilled(a.game);
-    EXPECT_FALSE(isDir(cg("/launch-1")));
-    EXPECT_EQ(key("sys.thimsy.launch.parked"), "");
-    EXPECT_EQ(services.ended, 1);
-    EXPECT_FALSE(host->launchOpen());
-}
-
 // A switch inside a kept launch to a game without the plane hook: it could never get the new lease a
 // resume brings, so going home closes it.
 TEST_F(KeepRunningTest, AGameSwitchedToWithoutTheHookIsNotParked) {
