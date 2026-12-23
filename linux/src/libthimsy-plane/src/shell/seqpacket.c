@@ -3,7 +3,8 @@
  *
  * The plane hook's two links, overlay.sock (overlay_link.c) and rescue.sock (rescue_link.c), share
  * their transport: an AF_UNIX SOCK_SEQPACKET client, one ASCII line per packet, dma-buf fds as
- * SCM_RIGHTS, never blocking. The peer must run as this process's user or as root (SO_PEERCRED).
+ * SCM_RIGHTS, never blocking. The peer must run as Nano's user, this process's own or root (SO_PEERCRED):
+ * a game is not Nano's user (ROOT-ORDERS-1), and its overlay is.
  */
 #define _GNU_SOURCE
 
@@ -30,8 +31,8 @@ int tp_seq_connect(const char* path, const char* name) {
         close(fd);
         return -1;
     }
-    if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cred, &cl) != 0 || (cred.uid != getuid() && cred.uid != 0)) {
-        tp_log("%s's server is not this user's or root's: refused", name);
+    if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cred, &cl) != 0 || !tp_server_ok(cred.uid, getuid())) {
+        tp_log("%s's server is not Nano's, this user's or root's: refused", name);
         close(fd);
         return -1;
     }

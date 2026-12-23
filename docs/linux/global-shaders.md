@@ -28,7 +28,7 @@ The rules every reader of the shader keys follows are no longer written per prog
 ## 1. The design in one page
 
 ```
- the game (user nano, DRM master, D4)         renders its frame, already rotated to the panel, into its own buffer
+ the game (user game or app, ROOT-ORDERS-1; DRM master, D4)         renders its frame, already rotated to the panel, into its own buffer
    │ eglSwapBuffers, then drmModePageFlip(fb_game)
    ▼
  libthimsy-plane (inside the game)
@@ -275,7 +275,7 @@ No key gets a Linux-only name or value. The legacy Settings tree's default for `
 
 **The hook reads the store's files itself,** so the shader keeps working, and the toggle keeps turning it off, if `nano --overlay` has crashed or is not running (`overlay.md` 8). The store's formats are fixed by `IMPLEMENTATION.md` B.3:
 
-- `persist.*` keys come from `/storage/.config/thimsy/persist.props`: sorted `key=value` lines with `\n` and `\\` escapes, replaced by rename. The game runs as `nano`, the file's owner (OA-27) *(guess: check the owner S00base gives it)*.
+- `persist.*` keys come from `/storage/.config/thimsy/persist.props`: sorted `key=value` lines with `\n` and `\\` escapes, replaced by rename. A game may not open that file or the run folder below: the session copies the keys the runner reads to `/run/thimsy/game` and points the game there (ROOT-ORDERS-3).
 - `sys.*` keys come from `/run/thimsy/props/<key>`, one file per key.
 - A small C reader in the runner's core parses only these: keys starting `persist.gammaos.shader.`, `sys.thimsy.shader.`, `sys.gammaos.nano.launch_app` and `sys.gammaos.nano.app_launched`. **It never keeps any other line**: `persist.props` also holds the user's scraper account (B.3, "Secrets").
 - inotify on the two directories and on `GammaShader/`, on the hook's own thread, picks up changes. Only events naming a file the runner reads (`persist.props`, the three `sys.*` keys of `ts_store_sys_keys`, `.shader_params`) re-read the store; other `sys.*` writes and the store's temp files are ignored, and the thread sleeps with no timeout while nothing is due. A change applies at the next game flip, or at once by a re-shade while the game is gated (3.5).

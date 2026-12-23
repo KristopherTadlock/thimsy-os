@@ -282,6 +282,10 @@ class FakeServices : public Services {
         return true;
     }
 
+    // Whether a port's processes may live, as told, each with the number of children spawned by then.
+    void portRuns(bool on) override { ports.push_back({on, spawned.size()}); }
+    std::vector<std::pair<bool, size_t>> ports;
+
     // Ends a child the fake spawned (if still running) and runs its exit callback with status st,
     // or with what killed it.
     void endChild(pid_t pid, int sig = SIGTERM) {
@@ -665,13 +669,13 @@ TEST(LaunchSpec, TheDefinitionDecidesTheKindAndOnlyAPortGetsToBeOne) {
     EXPECT_EQ(launch::definitionDirs(true)[0], launch::kShippedDefinitions);
 }
 
-TEST(LaunchSpec, GroupsUinputOnlyForAPortsGame) {
-    const std::vector<std::string> base = {"video", "render", "input", "audio"};
-    EXPECT_EQ(launch::groupNamesFor("standalone", true), base);
-    EXPECT_EQ(launch::groupNamesFor("port", false), base);   // the stage never
+TEST(LaunchSpec, GroupsUinputOnlyForAPort) {
+    const std::vector<std::string> base = {"video", "render", "input", "audio", "library"};
+    EXPECT_EQ(nanoGroupNames(), base);   // the stage's too: never uinput
+    for (const char* kind : {"retroarch", "standalone", "app"}) EXPECT_EQ(launchGroupNames(kind), base) << kind;
     std::vector<std::string> port = base;
     port.push_back("uinput");
-    EXPECT_EQ(launch::groupNamesFor("port", true), port);
+    EXPECT_EQ(launchGroupNames("port"), port);
     const std::map<std::string, gid_t> g =
         launch::parseGroupFile("root:x:0:\n# comment\nvideo:x:44:nano\nbroken\nuinput:x:990:\nbad:x:zz:\n");
     EXPECT_EQ(g.size(), 3u);
@@ -819,6 +823,16 @@ TEST(LaunchChannel, Messages) {
     EXPECT_EQ(m.why, "graceful");
     EXPECT_EQ(launch::parseChannel("closed term").why, "term");
     EXPECT_EQ(launch::parseChannel("closed killed").why, "killed");
+    // ROOT-ORDERS-1: the stage's signals for the game, by name and only these three.
+    m = launch::parseChannel("signal term");
+    EXPECT_EQ(m.kind, launch::ChanKind::Signal);
+    EXPECT_EQ(m.signal, SIGTERM);
+    EXPECT_EQ(launch::parseChannel("signal cont").signal, SIGCONT);
+    EXPECT_EQ(launch::parseChannel("signal kill").signal, SIGKILL);
+    EXPECT_EQ(launch::parseChannel("signal").kind, launch::ChanKind::Invalid);
+    EXPECT_EQ(launch::parseChannel("signal stop").kind, launch::ChanKind::Invalid);
+    EXPECT_EQ(launch::parseChannel("signal 9").kind, launch::ChanKind::Invalid);
+    EXPECT_EQ(launch::parseChannel("signal term 1").kind, launch::ChanKind::Invalid);   // no pid is taken
     EXPECT_EQ(launch::parseChannel("closed now").kind, launch::ChanKind::Invalid);
     EXPECT_EQ(launch::parseChannel("closed").kind, launch::ChanKind::Invalid);
     EXPECT_EQ(launch::parseChannel("").kind, launch::ChanKind::Invalid);
@@ -1230,6 +1244,34 @@ TEST_F(LaunchTest, APortDefinitionLaunchesAPort) {
     // hook defaults to preload for a port: the hook library is there, so it is preloaded.
     EXPECT_EQ(envValue(services.spawned[0].env, "LD_PRELOAD"), "/usr/lib/thimsy/libthimsy-plane.so");
     EXPECT_EQ(services.answers.back(), "1:ok");
+}
+
+TEST_F(LaunchTest, TheSessionKnowsWhileAPortMayRun) {
+    using Told = std::vector<std::pair<bool, size_t>>;
+    startHost();
+    EXPECT_EQ(services.ports, (Told{{false, 0}}));   // at the start, always: nothing is left
+    services.ports.clear();
+    EXPECT_EQ(send("1:launch"), "");   // RetroArch: a device made through uinput is not its
+    host->launchReady();
+    ASSERT_EQ(services.spawnedPids.size(), 1u);
+    services.endChild(services.spawnedPids[0], SIGTERM);
+    EXPECT_TRUE(services.ports.empty());
+
+    writeAt(services.root() + "/run/thimsy/launch.json",
+            R"({"definition": "portmaster", "argv": ["/storage/roms/ports/Game.sh"], "cwd": "/storage/roms/ports"})");
+    EXPECT_EQ(send("2:launch"), "");
+    host->launchReady();
+    ASSERT_EQ(services.spawnedPids.size(), 2u);
+    EXPECT_EQ(services.ports, (Told{{true, 1}}));   // before its first process
+    services.endChild(services.spawnedPids[1], SIGTERM);
+    EXPECT_EQ(services.ports, (Told{{true, 1}, {false, 2}}));
+}
+
+TEST(LaunchPortDevices, GuardedUntilNoLaunchedProgramIsLeft) {
+    EXPECT_FALSE(launch::guardsPortDevices(false, false, true));   // no port has run: a game is no reason
+    EXPECT_TRUE(launch::guardsPortDevices(false, true, true));
+    EXPECT_TRUE(launch::guardsPortDevices(true, false, true));     // the port ended, a kept app lives
+    EXPECT_FALSE(launch::guardsPortDevices(true, false, false));
 }
 
 TEST_F(LaunchTest, NanoThatDoesNotExitDropsTheLaunch) {
@@ -1857,6 +1899,76 @@ class KeepRunningTest : public LaunchTest {
 
 }  // namespace
 
+namespace {
+
+// The signal a child died of, without reaping it (the module's own exit handling does that).
+int diedOf(pid_t pid) {
+    siginfo_t si;
+    memset(&si, 0, sizeof si);
+    if (waitid(P_PID, static_cast<id_t>(pid), &si, WEXITED | WNOWAIT) != 0) return -1;
+    return si.si_code == CLD_KILLED ? si.si_status : -1;
+}
+
+}  // namespace
+
+// ROOT-ORDERS-1: the stage runs as nano and a game as another user, so it asks the session, which is
+// root, to signal the game it runs. The message names no process: only this launch's own is reached.
+TEST_F(KeepRunningTest, TheStageHasItsGameSignalled) {
+    startKeep();
+    const Run a = run("1");
+    ASSERT_GT(a.game, 0);
+    ASSERT_TRUE(stageSendOn(a.end, "signal term"));
+    host->fdReady(a.chan);
+    EXPECT_EQ(diedOf(a.game), SIGTERM);
+    EXPECT_EQ(kill(a.stage, 0), 0);   // and nothing else
+    services.reportKilled(a.game);
+}
+
+TEST_F(KeepRunningTest, TheStageHasItsGameKilled) {
+    startKeep();
+    const Run a = run("1");
+    ASSERT_GT(a.game, 0);
+    ASSERT_TRUE(stageSendOn(a.end, "signal kill"));
+    host->fdReady(a.chan);
+    EXPECT_EQ(diedOf(a.game), SIGKILL);
+    services.reportKilled(a.game);
+}
+
+TEST_F(KeepRunningTest, AParkedLaunchsStageHasItsOwnGameSignalled) {
+    startKeep();
+    const Run a = run("1");
+    ASSERT_GT(a.game, 0);
+    parkIt(a);
+    writeAt(services.root() + "/run/thimsy/launch.json", kRetroarchLaunch);   // the same app would come back
+    const Run b = run("2");   // another game in front
+    ASSERT_GT(b.game, 0);
+    ASSERT_TRUE(stageSendOn(a.end, "signal cont"));
+    ASSERT_TRUE(stageSendOn(a.end, "signal term"));
+    host->fdReady(a.chan);
+    EXPECT_EQ(diedOf(a.game), SIGTERM);
+    EXPECT_EQ(kill(b.game, 0), 0);
+    services.reportKilled(a.game);
+}
+
+TEST_F(KeepRunningTest, ASignalBeforeTheGameRunsReachesNothing) {
+    startKeep();
+    const std::set<int> before = services.watched;
+    EXPECT_EQ(send("1:launch"), "");
+    host->launchReady();
+    ASSERT_EQ(services.spawnedPids.size(), 1u);
+    int chan = -1;
+    for (int fd : services.watched) {
+        if (!before.count(fd)) chan = fd;
+    }
+    ASSERT_GE(chan, 0);
+    ASSERT_TRUE(stageSendOn(gStageEnd, "signal kill"));
+    host->fdReady(chan);
+    EXPECT_EQ(kill(services.spawnedPids[0], 0), 0);
+    bool said = false;
+    for (const std::string& l : services.logs) said = said || l.find("but no game runs") != std::string::npos;
+    EXPECT_TRUE(said);
+}
+
 // Sections 2 to 6: a kept launch has its own lease; parked, it keeps its cgroups and processes, its
 // lease is revoked and master dropped, the keys say no game runs, and Nano comes back; resumed, it
 // gets a new lease with `unpark`, its keys and its oom_score_adj come back; it then ends as any.
@@ -2095,6 +2207,32 @@ TEST_F(KeepRunningTest, ASecondLaunchBesideAParkedOneAndThePowerOff) {
     stageRecvOn(b.end);
     services.endChild(b.stage, SIGTERM);
     EXPECT_EQ(services.ended, endedBefore + 1);
+}
+
+// A port can hand its open /dev/uinput to an app kept behind the home, whose device would then be
+// taken for the system's own the moment the port ended.
+TEST_F(KeepRunningTest, APortsDevicesStayGuardedWhileAKeptAppLives) {
+    startKeep();
+    const Run kept = run("1");
+    parkIt(kept);
+    ASSERT_EQ(key("sys.thimsy.launch.parked"), "1:org.ppsspp.ppsspp");
+    services.ports.clear();
+    writeAt(services.root() + "/run/thimsy/launch.json",
+            R"({"definition": "portmaster", "argv": ["/storage/roms/ports/Game.sh"], "cwd": "/storage/roms/ports"})");
+    const Run port = run("2");
+    ASSERT_GT(port.game, 0);
+    ASSERT_EQ(services.ports.size(), 1u);
+    EXPECT_TRUE(services.ports[0].first);
+    services.endChild(port.game, SIGTERM);
+    stageRecvOn(port.end);
+    services.endChild(port.stage, SIGTERM);
+    EXPECT_FALSE(isDir(cg("/launch-2")));
+    EXPECT_EQ(services.ports.size(), 1u);   // still guarded
+    services.endChild(kept.stage, SIGTERM);
+    services.reportKilled(kept.game);
+    EXPECT_FALSE(isDir(cg("/launch-1")));
+    ASSERT_EQ(services.ports.size(), 2u);
+    EXPECT_FALSE(services.ports[1].first);
 }
 
 // At the home no game is in front, and the parked app gets its ladder all the same: the shutdown waits

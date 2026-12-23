@@ -58,6 +58,8 @@ EXPECTED_PATCHES = {
     "0007-drm-the-hook-turns-the-picture.patch": (
         ("command.c", "configuration.c", "gfx/common/drm_common.c", "gfx/common/drm_common.h",
          "gfx/drivers_context/drm_ctx.c", "gfx/video_driver.c", "input/input_driver.c", "retroarch.c"), "CU-TURN-5"),
+    "0008-udev_joypad-open-a-pad-that-may-only-be-read.patch": ("input/drivers_joypad/udev_joypad.c",
+                                                                "ROOT-ORDERS-5"),
 }
 
 HUNK = re.compile(r"^@@ -(\d+),(\d+) \+(\d+),(\d+) @@")
@@ -302,6 +304,12 @@ class Patches(unittest.TestCase):
             subprocess.run(["cc", "-std=gnu99", "-Wall", "-Werror", "-DHAVE_KMS", "-o", str(exe), str(src)], check=True)
             done = subprocess.run([str(exe)], capture_output=True, text=True, env={"THIMSY_PANEL_ROTATION": "90"})
         self.assertEqual((0, ""), (done.returncode, done.stdout))
+
+    def test_a_pad_that_may_only_be_read_still_opens(self):
+        added = self.added("0008-udev_joypad-open-a-pad-that-may-only-be-read.patch")
+        self.assertLess(added.index("O_RDWR"), added.index("O_RDONLY"))   # rumble where it may
+        self.assertIn("errno != EACCES", added)   # any other failure ends the wait at once
+        self.assertIn("#include <errno.h>", added)
 
     def test_link_line_puts_the_hook_first(self):
         added = self.added("0001-Makefile-link-the-plane-hook-first.patch")

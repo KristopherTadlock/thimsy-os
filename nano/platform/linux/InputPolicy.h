@@ -86,6 +86,8 @@ constexpr const char kTouchInvertYKey[] = "ro.thimsy.device.touch.invert_y";
 
 struct Options {
     std::string tapPath = kDefaultTapPath;
+    bool overlay = false;              // `nano --overlay`, which runs beside a game
+    std::string sysDir = "/sys";
 };
 
 class LinuxInputPolicy : public nanoplat::InputPolicy {
@@ -95,6 +97,11 @@ class LinuxInputPolicy : public nanoplat::InputPolicy {
     LinuxInputPolicy(const LinuxInputPolicy&) = delete;
     LinuxInputPolicy& operator=(const LinuxInputPolicy&) = delete;
 
+    // The overlay leaves padd's gamepads alone (phys "thimsy-padd/p<N>"): the game may write to their
+    // nodes, for its force feedback, and a write there reads as a press (ROOT-ORDERS-5). Nothing is
+    // lost: while the menu is up every pad comes on the tap, and while it is not the overlay acts on
+    // none. The home, which runs beside no game that is not frozen, reads them as before.
+    bool wantsDevice(const char* path) override;
     void deviceOpened(int, const char*, Opened) override {}
     void deviceClosing(int) override {}
     void silenceGamePad(bool on) override;

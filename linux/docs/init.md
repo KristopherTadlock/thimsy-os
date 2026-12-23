@@ -90,6 +90,9 @@ wpa-action's lock, `active` and `mtu.<if>`), `/run/thimsy/ssh` (0700: D50ssh's
 shadow file, which it binds over `/etc/shadow`), `/tmp/dbus` (D35bluetooth's
 bus), D15swap's and D50ssh's lock files, and the file `/etc/resolv.conf` links
 to (wpa-action and udhcpc.script write the name servers through the link).
+`/etc/resolv.conf` links to `/run/resolv.conf`, not into `/tmp` as Buildroot has it: a launched game or
+app has a `/tmp` of its own (ROOT-ORDERS-2). `/run/thimsy/game` (0755) is root's, the settings a game
+reads (ROOT-ORDERS-3), and `/run/thimsy/osk` is `nano:library` 2770 (ROOT-ORDERS-4).
 `/run/thimsy/log` stays root's, 0755; the four logs Nano's user opens by name
 (`nano.log`, and the stage's `game.log`, `overlay.log` and `rescue.log`) live
 in `log/nano`, a folder of nano's own (0700), so Nano's ring can rename and
@@ -331,13 +334,15 @@ and is kept (OQ-RESET, OA-83; `linux/docs/session.md`, System modules).
 ```
 
 The last four entries are the game folders (`.tree-v2`; SeedlessDS's since
-`.tree-v3`, parity-17). A game runs as `nano`
+`.tree-v3`, parity-17). A game runs as `game` and an app as `app`
 with `HOME=/storage` (`mods/emulators/*.json`), and `/storage` and
-`/storage/.config` are root's, so nano can make nothing directly in them:
+`/storage/.config` are root's, so neither can make anything directly in them:
 what a definition, a wrapper script or XDG puts there is made here and given
-to nano below, and the game makes the rest inside. A program that writes
+to nano below, and the game, whose own these folders are in its view
+(ROOT-ORDERS-2), makes the rest inside. A program that writes
 another name straight into `$HOME` or `$HOME/.config` (some ports do) still
-cannot; a new emulator's folder is added here and to `nano_owner`
+cannot; a new emulator's folder is added here, to `nano_owner` and to the
+session's `core/LaunchViews.cpp`
 (`test_rcs.py` checks every path the definitions name).
 
 A later release that needs more bumps the stamp to `.tree-v4` (and
@@ -620,12 +625,16 @@ kept there would count as the user's own after an update to a release image.
 **Local network only.** dropbear has no address list, so D50ssh runs it in
 inetd mode under BusyBox `tcpsvd`, which starts `ssh-gate dropbear -i ...`
 for each connection with the peer in `TCPREMOTEADDR`. The gate runs dropbear
-only for 10/8, 172.16/12, 192.168/16, 169.254/16, 127/8, fc00::/7, fe80::/10
-(any `%interface` dropped), `::1`, and IPv4 peers in IPv6 form
+only for 10/8, 172.16/12, 192.168/16, 169.254/16, fc00::/7, fe80::/10
+(any `%interface` dropped), and IPv4 peers in IPv6 form
 (`::ffff:a.b.c.d`), and takes a bare `a.b.c.d` with no port too; anything
 else, or no address, gets the connection closed
 with nothing sent. With `any_network=1` the gate still runs, and drops only
-the ranges (`THIMSY_SSH_REACH=any`). This
+the ranges (`THIMSY_SSH_REACH=any`).
+The device itself is always refused (ROOT-ORDERS-7): loopback, and every
+address the kernel lists as the device's own (`/proc/net/fib_trie` and
+`/proc/net/if_inet6`), so a game or an app cannot reach root's login from the
+inside. A list that cannot be read refuses the connection. This
 needs no netfilter in the kernel or `nft`/`iptables` in the image, and fails
 closed. A peer on the same network that reaches the device's global IPv6
 address comes from a global address too, and is refused unless any network

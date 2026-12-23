@@ -186,6 +186,17 @@ class Padd:
                 out[w[7] if len(w) > 7 else ""] = (int(w[1]), int(w[2]))
         return out
 
+    def devices(self):
+        """{name: kind} from the list of padd's own devices, each found by the kernel's input number."""
+        with open(self.work + "/input/devices", encoding="utf-8") as f:
+            kinds = dict(l.split() for l in f.read().splitlines())
+        names = {}
+        for name, event in nodes().items():
+            number = os.path.basename(os.path.realpath("/sys/class/input/%s/device" % event))
+            if number in kinds:
+                names[name] = kinds[number]
+        return names
+
     def cpu(self):
         with open("/proc/%d/stat" % self.proc.pid, encoding="utf-8") as f:
             w = f.read().rsplit(")", 1)[1].split()
@@ -235,6 +246,10 @@ def run(padd, made):
     names = nodes()
     check("Thimsy Player 2 to 16 stand", all("Thimsy Player %d" % n in names for n in range(2, 17)), sorted(names))
     check("and no 17th", "Thimsy Player 17" not in names)
+    # What the session opens to games for writing (rumble): every player's device, no controller's own.
+    listed = {"Thimsy Player %d" % n: "pad" for n in range(2, 17)}
+    listed.update({"Thimsy Gamepad": "pad", "Thimsy Keys": "keys"})
+    check("padd lists every device it made, and nothing else", until(lambda: padd.devices() == listed), padd.devices())
     check("their nodes are published",
           padd.get("sys.thimsy.padd.player.16").startswith(names.get("Thimsy Player 16", "?") + " 5448:0001"),
           padd.get("sys.thimsy.padd.player.16"))
@@ -340,6 +355,8 @@ def run(padd, made):
     made.remove(pads[15])
     check("on the home an empty player's device goes", until(lambda: "Thimsy Player 16" not in nodes(), 8))
     check("the others stay", "Thimsy Player 15" in nodes())
+    del listed["Thimsy Player 16"]
+    check("and the list follows", until(lambda: padd.devices() == listed), padd.devices())
     check("padd is still there", padd.proc.poll() is None)
 
 

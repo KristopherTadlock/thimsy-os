@@ -95,6 +95,10 @@ void NanoMenu::openInputDevices() {
         char path[PATH_MAX];
         snprintf(path, sizeof(path), "/dev/input/%s", entry->d_name);
         if (mOpenedDevices.count(entry->d_name)) continue;
+        if (!nanoplat::get().input->wantsDevice(path)) {   // known, never opened; its IN_DELETE forgets it
+            mOpenedDevices.insert(entry->d_name);
+            continue;
+        }
         int fd = open(path, O_RDONLY | O_NONBLOCK);
         nanoabxy::forget(fd);
         nanotrig::forget(fd);
@@ -187,6 +191,11 @@ void NanoMenu::checkInputHotplug() {
                     usleep(100000); // 100ms
                     char path[PATH_MAX];
                     snprintf(path, sizeof(path), "/dev/input/%s", ev->name);
+                    if (!nanoplat::get().input->wantsDevice(path)) {
+                        mOpenedDevices.insert(ev->name);
+                        ptr += sizeof(struct inotify_event) + ev->len;
+                        continue;
+                    }
                     int fd = open(path, O_RDONLY | O_NONBLOCK);
                     nanoabxy::forget(fd);
                     nanotrig::forget(fd);
@@ -268,6 +277,10 @@ void NanoMenu::checkInputHotplug() {
         if (mOpenedDevices.count(entry->d_name)) continue;
         char path[PATH_MAX];
         snprintf(path, sizeof(path), "/dev/input/%s", entry->d_name);
+        if (!nanoplat::get().input->wantsDevice(path)) {
+            mOpenedDevices.insert(entry->d_name);
+            continue;
+        }
         int fd = open(path, O_RDONLY | O_NONBLOCK);
         nanoabxy::forget(fd);
         nanotrig::forget(fd);

@@ -438,6 +438,10 @@ padd reads `/usr/share/thimsy/padd/players.txt`: Android's table (`mods/gammapad
 | PortMaster's list, the browser | 1 | A menu: player 1 only |
 | A port, any program with no row | 16 | |
 
+### 4.14 Who may write to a device (ROOT-ORDERS-5)
+
+A write to an event node is a press for every reader. Group `input` reads every node and writes only to padd's gamepads (Thimsy Gamepad and the players' devices), whose force feedback is a write; the overlay's Nano does not open those and has the pads from the tap (4.8). padd lists the devices it made in `/run/thimsy/input/devices` (`thimsy/input_devices.h`), rewritten when one is made or goes, and thimsy-session sets the nodes by it (`linux/docs/session.md`, "Input devices"). A keyboard or pad that a port makes through `/dev/uinput` is not on the list: only the port's own programs read it, never Nano or the session. padd does not take one either: a virtual node is a candidate for a `device.json` source only until the pad first stands, and is never an external pad (4.1). A pad padd leaves to games (4.2) is readable and has no rumble.
+
 ---
 
 ## 5. Face buttons and ABXY Swap: the contract

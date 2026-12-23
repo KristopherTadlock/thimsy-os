@@ -579,6 +579,11 @@ class InputPolicy {
     // or checkInputHotplug's once-a-second sweep for missed devices. The firmware's log lines name it.
     enum class Opened { AtStart, Hotplugged, Swept };
 
+    // Render thread only, before Nano opens the node `path`: false leaves it closed until the node
+    // goes and comes back. Every platform but Linux wants every device; there an overlay beside a
+    // game leaves padd's gamepads alone, whose nodes the game may write (platform/linux/InputPolicy.h).
+    virtual bool wantsDevice(const char* /*path*/) { return true; }
+
     // Render thread only (the NanoMenu thread: openInputDevices and checkInputHotplug).
     // deviceOpened: Nano has just opened the node `path` as `fd` (O_RDONLY | O_NONBLOCK; fd >= 0),
     // before it keeps the fd. deviceClosing: Nano is about to close `fd`, a device it opened whose

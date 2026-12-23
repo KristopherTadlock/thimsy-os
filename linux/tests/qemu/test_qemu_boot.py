@@ -8,9 +8,12 @@ and follows the serial console:
   2. sends Enter through QMP send-key, which thimsy-padd maps to BTN_SOUTH
      through qemu-virt.json's pad section, and waits for Nano's line for the
      opened menu;
-  3. logs in on the serial getty (dev images) and powers off through
+  3. logs in on the serial getty (dev images) and, last, powers off through
      thimsy-prop (sys.powerctl), and waits for QEMU to exit;
-  4. prints the boot clock's timeline (/run/thimsy/boot/*, uptime seconds).
+  4. starts root_orders_probe.sh as a standalone emulator and as an app
+     (ROOT-ORDERS): what a launch must not reach is refused, what it needs
+     works;
+  5. prints the boot clock's timeline (/run/thimsy/boot/*, uptime seconds).
 
 It runs only when THIMSY_QEMU=1, with the card and kernel of a built
 thimsy_qemu_aarch64_hw (THIMSY_QEMU_IMAGES, default
@@ -26,6 +29,7 @@ The run-qemu.sh checks below need only a POSIX shell and always run.
 """
 from __future__ import annotations
 
+import base64
 import json
 import os
 import queue
@@ -39,7 +43,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 HERE = Path(__file__).resolve().parent
 LINUX = HERE.parent.parent
@@ -50,6 +54,7 @@ import check_rcs  # noqa: E402
 
 SHELLS = check_rcs.find_shells()
 SH: Optional[List[str]] = SHELLS[0] if SHELLS else None
+PROBE = HERE / "root_orders_probe.sh"
 RUN_QEMU = LINUX / "board/qemu-aarch64-virt/run-qemu.sh"
 IMAGES = Path(os.environ.get("THIMSY_QEMU_IMAGES",
                              str(REPO / "work/linux/images/thimsy_qemu_aarch64_hw")))
@@ -61,6 +66,45 @@ MARKERS = [
 ]
 MENU_MARKER = os.environ.get("THIMSY_QEMU_MENU_MARKER", "nano: menu opened")  # (guess)
 E9_APPEND = "root=/dev/vda3 rootfstype=erofs ro gpt init=/init console=ttyAMA0"
+
+
+def probe_expectations() -> Dict[str, str]:
+    """{check: what a launch must report}, from root_orders_probe.sh's own lines."""
+    want: Dict[str, str] = {}
+    for m in re.finditer(r"(?m)^(must|must_not) (\S+) ", PROBE.read_text(encoding="utf-8")):
+        assert m.group(2) not in want, m.group(2)
+        want[m.group(2)] = "works" if m.group(1) == "must" else "refused"
+    return want
+
+
+# The probe has ended. The console echoes what is typed at it (ash's line editing does, whatever stty
+# says), so this is never typed as it is printed: probe_commands spells it with quotes in it.
+PROBE_OVER = "probe-over"
+# What thimsy-session writes to its log once it holds a launch for Nano (modules/Launch.cpp).
+HOLD_LINE = "asked for; waiting for Nano to exit"
+
+
+def probe_commands(kind: str) -> List[str]:
+    """What is typed at the console to run root_orders_probe.sh as a launch of this kind, line by
+    line: a console takes only so much at once. Nano is told to exit as soon as the session holds
+    the launch, as Nano does by itself after its own request."""
+    script, out = "/storage/ports/probe.sh", "/storage/ports/probe.%s.out" % kind
+    name = "probe-" + kind
+    spec = {"definition": name, "argv": ["/bin/sh", script, out], "hook": "none", "cwd": "/storage/ports"}
+    lines = ["rm -f %s %s; mkdir -p /storage/.config/thimsy/emulators" % (script, out)]
+    lines += ["echo %s >>/run/probe.b64" % part
+              for part in base64.encodebytes(PROBE.read_bytes()).decode("ascii").split()]
+    lines += [
+        "base64 -d /run/probe.b64 >%s; rm -f /run/probe.b64" % script,
+        "echo '%s' >/storage/.config/thimsy/emulators/%s.json" % (json.dumps({"kind": kind}), name),
+        "echo '%s' >/run/thimsy/launch.json" % json.dumps(spec),
+        "thimsy-prop set sys.thimsy.session.request 9%d:launch" % len(kind),
+        "for i in $(seq 40); do grep -q 'launch of %s .*%s' /run/thimsy/log/session.log && break; sleep 0.1; done; "
+        "kill $(cat /run/thimsy/nano.pid)" % (name, HOLD_LINE),
+        "for i in $(seq 120); do grep -qx end %s 2>/dev/null && break; sleep 1; done; "
+        "sed 's/^/probe-line /' %s; echo %s\"%s\"" % (out, out, PROBE_OVER[:6], PROBE_OVER[6:]),
+    ]
+    return lines
 
 
 def _skip_reason() -> Optional[str]:
@@ -158,6 +202,25 @@ class Qmp:
 
 @unittest.skipIf(_skip_reason() is not None, _skip_reason() or "")
 class QemuBootTest(unittest.TestCase):
+    def probe_launch(self, serial: Serial, kind: str) -> None:
+        """root_orders_probe.sh as a launch of this kind, through thimsy-session as any."""
+        before = len(serial.seen)
+        for line in probe_commands(kind):
+            serial.send(line + "\n")
+            time.sleep(0.02)
+        serial.wait_for(PROBE_OVER, 180)
+        got = {}
+        for line in serial.seen:
+            m = re.match(r"probe-line (works|BROKEN|refused|REACHED) (\S+)$", line)
+            if m:
+                got[m.group(2)] = m.group(1)
+        self.assertEqual(got, probe_expectations(), kind)
+        nano_back = any(MARKERS[2] in line for line in serial.seen[before:])   # it may have been quicker
+        serial.seen = [line for line in serial.seen if not line.startswith("probe-line ")]
+        serial.send("rm -f /storage/ports/probe.* /storage/.config/thimsy/emulators/probe-%s.json\n" % kind)
+        if not nano_back:
+            serial.wait_for(MARKERS[2], 120)   # the launch over, Nano is back
+
     def test_boot_menu_poweroff(self) -> None:
         assert SH is not None
         work = Path(tempfile.mkdtemp(prefix="thimsy-qemu-"))
@@ -182,6 +245,8 @@ class QemuBootTest(unittest.TestCase):
             serial.send("cat /run/thimsy/boot/* >/dev/null 2>&1; "
                         "for f in /run/thimsy/boot/*; do echo \"bootclock ${f##*/} $(cat $f)\"; done\n")
             serial.wait_for("bootclock", 60)
+            for kind in ("standalone", "app"):
+                self.probe_launch(serial, kind)
             serial.send("thimsy-prop set sys.powerctl shutdown\n")
             proc.wait(timeout=120)
             self.assertEqual(proc.returncode, 0)
@@ -197,6 +262,88 @@ class QemuBootTest(unittest.TestCase):
                 proc.kill()
                 proc.wait()
             shutil.rmtree(str(work), ignore_errors=True)
+
+
+class ProbeTest(unittest.TestCase):
+    """root_orders_probe.sh itself; what it finds is the QEMU test's."""
+
+    def test_the_checks(self) -> None:
+        want = probe_expectations()
+        refused = {n for n, w in want.items() if w == "refused"}
+        # Each way to one of root's orders that ROOT-ORDERS closes has its check.
+        self.assertLessEqual({"root", "nano-group", "store-run", "store-persist", "settings-folder", "reset-flag",
+                              "launch-file", "link-to-settings", "nano-root", "signal-nano", "signal-session", "keys-write", "uinput", "disks",
+                              "ssh-loopback", "ssh-loopback6", "ssh-own-address"}, refused)
+        self.assertLessEqual({"internal-storage", "emulator-settings", "tmp", "pad-read", "time-zone"},
+                             set(want) - refused)
+
+    @unittest.skipIf(SH is None, "no POSIX shell found")
+    def test_parses(self) -> None:
+        assert SH is not None
+        r = subprocess.run(SH + ["-n", PROBE.as_posix()], stderr=subprocess.PIPE, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_the_end_is_not_what_was_typed(self) -> None:
+        # The console echoes every line, so a marker in one would end the wait before the probe ran.
+        for kind in ("standalone", "app"):
+            for line in probe_commands(kind):
+                self.assertNotIn(PROBE_OVER, line)
+                self.assertIsNone(re.match(r"probe-line ", line))
+        if SH is not None:
+            last = probe_commands("app")[-1].rsplit("; ", 1)[1]
+            r = subprocess.run(SH + ["-c", last], stdout=subprocess.PIPE, universal_newlines=True, timeout=60)
+            self.assertEqual(r.stdout.strip(), PROBE_OVER)
+
+    def test_nano_is_told_to_exit_once_the_launch_is_held(self) -> None:
+        # The session starts a launch when Nano has gone, and Nano goes only after a request of its own.
+        lines = probe_commands("standalone")
+        asks = next(i for i, ln in enumerate(lines) if "sys.thimsy.session.request" in ln)
+        self.assertIn("kill $(cat /run/thimsy/nano.pid)", lines[asks + 1])
+        self.assertIn(HOLD_LINE, lines[asks + 1])
+        launch = (LINUX / "src/thimsy-session/src/modules/Launch.cpp").read_text(encoding="utf-8")
+        self.assertIn('ctx.log("launch of " + a_.spec.definition + " (" + a_.spec.kind + ") %s");' % HOLD_LINE, launch)
+
+    @unittest.skipIf(SH is None, "no POSIX shell found")
+    def test_the_typed_lines_parse(self) -> None:
+        assert SH is not None
+        r = subprocess.run(SH + ["-n"], input="\n".join(probe_commands("app")).encode(), stderr=subprocess.PIPE,
+                           timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    @unittest.skipIf(SH is None, "no POSIX shell found")
+    def test_it_finds_a_program_of_nanos(self) -> None:
+        """The checks on Nano's side name a process that is there: the session removes nano.pid
+        before a launch starts."""
+        assert SH is not None
+        text = PROBE.read_text(encoding="utf-8")
+        self.assertNotIn("nano.pid", text)
+        body = text[text.index("proc=${PROBE_PROC"):text.index("in_group_nano() {")]
+        with tempfile.TemporaryDirectory() as d:
+            for pid, uid in (("12", 0), ("340", 1000), ("345", 1001)):
+                (Path(d) / pid).mkdir()
+                (Path(d) / pid / "status").write_text("Name:\tx\nUid:\t%d\t%d\t%d\t%d\n" % ((uid,) * 4),
+                                                      encoding="utf-8", newline="\n")
+            env = dict(os.environ, PROBE_PROC=Path(d).as_posix())
+            r = subprocess.run(SH + ["-c", body + "\nnano_pid"], env=env, stdout=subprocess.PIPE,
+                               universal_newlines=True, timeout=60)
+            self.assertEqual(r.stdout.strip(), "340")
+            shutil.rmtree(str(Path(d) / "340"))
+            r = subprocess.run(SH + ["-c", body + "\nnano_pid"], env=env, stdout=subprocess.PIPE,
+                               universal_newlines=True, timeout=60)
+            self.assertEqual(r.stdout.strip(), "")
+
+    @unittest.skipIf(SH is None, "no POSIX shell found")
+    def test_the_verdicts(self) -> None:
+        """A check that succeeds is REACHED or works, one that fails is refused or BROKEN."""
+        assert SH is not None
+        text = PROBE.read_text(encoding="utf-8")
+        head = text[:text.index("# opens_write FILE")]
+        with tempfile.TemporaryDirectory() as d:
+            script, out = Path(d) / "p.sh", Path(d) / "out"
+            script.write_text(head + "must_not a true\nmust_not b false\nmust c true\nmust d false\n",
+                              encoding="utf-8", newline="\n")
+            subprocess.run(SH + [script.as_posix(), out.as_posix()], check=True, timeout=60)
+            self.assertEqual(out.read_text().split("\n")[:4], ["REACHED a", "refused b", "works c", "BROKEN d"])
 
 
 @unittest.skipIf(SH is None, "no POSIX shell found")

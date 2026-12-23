@@ -14,6 +14,7 @@
 
 #include "NanoScraper.h"
 #include "NanoScrapeQueue.h"   // isAndroidGamesIcon
+#include "NanoSharedFiles.h"
 #include "NanoJson.h"
 #include "NanoI18n.h"    // trDyn() runtime translation of hardcoded UI strings
 #include "NanoScummvmList.h"
@@ -247,7 +248,7 @@ static bool curlToFile(const std::string& url,
         if (k && v) full += std::string(i == 0 ? "?" : "&") + k + "=" + v;
         curl_free(k); curl_free(v);
     }
-    const int fd = open(outPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666);
+    const int fd = nanoshared::createNew(outPath, 0666);
     if (fd < 0) return false;
     Transfer t{fd, &cancelled, tReporter && !tDownloading.empty(), uptimeMillis(), 0, maxBytes, 0};
     curl_easy_reset(h);   // options only: the open connections stay

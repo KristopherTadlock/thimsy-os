@@ -252,6 +252,18 @@ class FirstRun(FirstRunRoot):
         self.assertFalse((self.home / "shared_prefs").exists())
         self.assertTrue((self.files / "controls/all.json").is_file())
 
+    def test_the_launchs_own_mounts_are_not_the_games_drive(self):
+        # A launch has a mount of its own over each shared folder of the data partition, which is a
+        # partition of the boot card too (thimsy-session's core/LaunchViews.cpp, ROOT-ORDERS-2).
+        self.boot_card()
+        with open(self.root / "proc/mounts", "a", encoding="utf-8", newline="\n") as f:
+            for d in ("ports", ".local", ".cache", ".config/retroarch", "emulated/0"):
+                (self.root / "storage" / d).mkdir(parents=True, exist_ok=True)
+                f.write("/dev/mmcblk1p4 /storage/%s ext4 rw,nosuid,nodev 0 0\n" % d)
+        self.assertEqual(self.run_seed().returncode, 0)
+        self.assertEqual(self.settings()["data_folder"], DRIVE + "/emulator_config/joey64")
+        self.assertFalse((self.root / "storage/ports/ROMs").exists())
+
     def test_a_drive_that_is_not_the_boot_cards_is_not_the_games_drive(self):
         self.boot_card()
         # A USB stick (sda1) and a read-only second partition of the boot disk are never taken.
