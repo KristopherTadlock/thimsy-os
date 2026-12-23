@@ -33,6 +33,7 @@ CONFIG_BLK_DEV_LOOP=y
 # thimsy-sharefs's WebDAV and FTP shares (kernel-critical.d/fuse.conf, every family)
 CONFIG_FUSE_FS=y
 # Bluetooth audio's loopback card (kernel-critical.d/bt-audio.conf, RK3566; AUDIO-BT)
+CONFIG_SND_DRIVERS=y
 CONFIG_SND_ALOOP=m
 # USB file transfer's gadget and uMTP-Responder (kernel-critical.d/mtp.conf, RK3566; MTP M1)
 CONFIG_POSIX_MQUEUE=y

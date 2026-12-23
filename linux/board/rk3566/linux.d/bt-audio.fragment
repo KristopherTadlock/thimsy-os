@@ -6,4 +6,8 @@
 # thimsy-btaudio copies its capture side to bluez-alsa (one client per
 # device). The critical copy is tools/thimsy-import/kernel-critical.d/bt-audio.conf.
 # SPDX-License-Identifier: MIT
+
+# The menu the loopback card sits in: ROCKNIX's config has it off, and Kconfig
+# then drops the card's line without a word.
+CONFIG_SND_DRIVERS=y
 CONFIG_SND_ALOOP=m

@@ -4,4 +4,7 @@
 # unless a test loads it by hand. kernel-critical.d/bt-audio.conf has it for
 # every family.
 # SPDX-License-Identifier: MIT
+
+# The menu the loopback card sits in.
+CONFIG_SND_DRIVERS=y
 CONFIG_SND_ALOOP=m
