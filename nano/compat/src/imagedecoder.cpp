@@ -112,9 +112,9 @@ extern "C" {
 static constexpr int32_t kDataSpaceSrgb = (1 << 16) | (2 << 22) | (1 << 27);
 // The largest image decoded, in pixels (256 MiB of RGBA).
 static constexpr int64_t kMaxPixels = int64_t(1) << 26;
-// The largest JPEG opened: a phone's 108 or 200 megapixel photo. It is sampled down as it is read, and
-// what comes out is held to kMaxPixels.
-static constexpr int64_t kMaxJpegPixels = int64_t(1) << 28;
+// The largest JPEG or HEIF opened: a phone's 108 or 200 megapixel photo. It is sampled down as it is read,
+// and what comes out is held to kMaxPixels.
+static constexpr int64_t kMaxSampledPixels = int64_t(1) << 28;
 // The largest file read by AImageDecoder_createFromFd (NanoImageCap.h's limit).
 static constexpr size_t kMaxFileBytes = size_t(128) << 20;
 
@@ -818,11 +818,12 @@ HeaderResult readIsobmff(const uint8_t* d, size_t n, Header* h) {
     for (;;) {
         const BoxRead r = nextBox(d, n, &pos, &b);
         if (r == BoxRead::End) break;
-        if (r == BoxRead::Bad) return HeaderResult::Invalid;
-        if (r == BoxRead::Truncated) {
-            // Data cut short after the meta box is the decoder's to report (INCOMPLETE).
+        if (r != BoxRead::Ok) {
+            // The meta box says all there is to say about a still. Data cut short after it is the
+            // decoder's to report (INCOMPLETE), and what follows the boxes (phones append data of their
+            // own to a photo) is no reason to refuse the picture.
             if (haveMeta) break;
-            return HeaderResult::Incomplete;
+            return r == BoxRead::Bad ? HeaderResult::Invalid : HeaderResult::Incomplete;
         }
         if (b.type == fourcc('f', 't', 'y', 'p')) {
             for (size_t p = 0; p + 4 <= b.size; p += 4) {
@@ -981,17 +982,26 @@ Format sniff(const uint8_t* d, size_t n) {
     if (n >= 12 && memcmp(d, "RIFF", 4) == 0 && memcmp(d + 8, "WEBP", 4) == 0) return Format::Webp;
     if (n >= 2 && d[0] == 'B' && d[1] == 'M') return Format::Bmp;
     if (n >= 12 && memcmp(d + 4, "ftyp", 4) == 0) {
-        const uint8_t* brand = d + 8;
-        if (memcmp(brand, "avif", 4) == 0 || memcmp(brand, "avis", 4) == 0) return Format::Avif;
-        // mif1 and msf1 are shared by HEIF and AVIF: the compatible brands tell them apart.
+        auto isHeif = [](const uint8_t* brand) {
+            static const char* const kHeif[] = {"heic", "heix", "hevc", "hevx", "heim", "heis", "mif1", "msf1"};
+            for (const char* b : kHeif) {
+                if (memcmp(brand, b, 4) == 0) return true;
+            }
+            return false;
+        };
+        auto isAvif = [](const uint8_t* brand) {
+            return memcmp(brand, "avif", 4) == 0 || memcmp(brand, "avis", 4) == 0;
+        };
+        if (isAvif(d + 8)) return Format::Avif;
+        // mif1 and msf1 are shared by HEIF and AVIF: the compatible brands tell them apart. And they
+        // alone may say that the file is a picture: a writer is free to put a brand of its own first.
+        bool heif = isHeif(d + 8);
         const size_t boxEnd = std::min<size_t>(n, be32(d));
         for (size_t p = 16; p + 4 <= boxEnd; p += 4) {
-            if (memcmp(d + p, "avif", 4) == 0 || memcmp(d + p, "avis", 4) == 0) return Format::Avif;
+            if (isAvif(d + p)) return Format::Avif;
+            heif = heif || isHeif(d + p);
         }
-        static const char* const kHeif[] = {"heic", "heix", "hevc", "hevx", "heim", "heis", "mif1", "msf1"};
-        for (const char* b : kHeif) {
-            if (memcmp(brand, b, 4) == 0) return Format::Heif;
-        }
+        if (heif) return Format::Heif;
     }
     return Format::Unknown;
 }
@@ -1165,6 +1175,13 @@ void applyOrientation(const uint8_t* src, int* w, int* h, int orientation, uint8
     }
     *w = dw;
     *h = dh;
+}
+
+int decodeShrink(int w, int h, int wantW, int wantH) {
+    for (int d = 8; d >= 2; d /= 2) {
+        if (w / d >= std::max(1, wantW) && h / d >= std::max(1, wantH)) return d;
+    }
+    return 1;
 }
 
 int heifOrientation(int angle, int mirrorAxis, bool mirrorFirst) {
@@ -1790,8 +1807,9 @@ class HeifItemDecoder {
         sws_freeContext(mSws);
     }
 
-    // The item's picture as tight RGBA8 in *out.
-    int decode(const AVCodecParameters* par, const AVPacket* pkt, std::vector<uint8_t>* out, int* w, int* h) {
+    // The item's picture as tight RGBA8 in *out, its sides divided by shrink (1, 2, 4 or 8).
+    int decode(const AVCodecParameters* par, const AVPacket* pkt, int shrink, std::vector<uint8_t>* out, int* w,
+               int* h) {
         if (!par || !pkt) return ANDROID_IMAGE_DECODER_INCOMPLETE;
         if (!mFrame && !(mFrame = av_frame_alloc())) return ANDROID_IMAGE_DECODER_INTERNAL_ERROR;
         if (mCtx && sameStream(par)) {
@@ -1817,7 +1835,7 @@ class HeifItemDecoder {
         (void)drained;
         av_frame_unref(mFrame);
         if (avcodec_receive_frame(mCtx, mFrame) < 0) return ANDROID_IMAGE_DECODER_ERROR;
-        return toRgba(out, w, h);
+        return toRgba(shrink, out, w, h);
     }
 
  private:
@@ -1829,21 +1847,25 @@ class HeifItemDecoder {
                (par->extradata_size == 0 || memcmp(par->extradata, mPar->extradata, size_t(par->extradata_size)) == 0);
     }
 
-    int toRgba(std::vector<uint8_t>* out, int* w, int* h) {
+    int toRgba(int shrink, std::vector<uint8_t>* out, int* w, int* h) {
         const int fw = mFrame->width, fh = mFrame->height;
         if (!nanocompat::img::sizeOk(fw, fh) || int64_t(fw) * int64_t(fh) > kMaxPixels) {
             return ANDROID_IMAGE_DECODER_INTERNAL_ERROR;
         }
+        const int dw = std::max(1, fw / shrink), dh = std::max(1, fh / shrink);
         // HEIF's unspecified matrix is BT.601 (as for JPEG); the output is full-range sRGB-coded RGB.
         const int space = mFrame->colorspace == AVCOL_SPC_BT709        ? SWS_CS_ITU709
                           : mFrame->colorspace == AVCOL_SPC_BT2020_NCL ? SWS_CS_BT2020
                                                                         : SWS_CS_ITU601;
         const int range = mFrame->color_range == AVCOL_RANGE_JPEG ? 1 : 0;
         if (!mSws || fw != mSwsW || fh != mSwsH || mFrame->format != mSwsFormat || space != mSwsSpace ||
-            range != mSwsRange) {
+            range != mSwsRange || shrink != mSwsShrink) {
             sws_freeContext(mSws);
-            mSws = sws_getContext(fw, fh, static_cast<AVPixelFormat>(mFrame->format), fw, fh, AV_PIX_FMT_RGBA,
-                                  SWS_BICUBIC | SWS_ACCURATE_RND | SWS_FULL_CHR_H_INT, nullptr, nullptr, nullptr);
+            // Shrunk, a pixel's brightness is the mean of a square of its own, so neighbouring tiles still
+            // meet without a seam.
+            const int scaler = shrink > 1 ? int(SWS_AREA) : int(SWS_BICUBIC);
+            mSws = sws_getContext(fw, fh, static_cast<AVPixelFormat>(mFrame->format), dw, dh, AV_PIX_FMT_RGBA,
+                                  scaler | SWS_ACCURATE_RND | SWS_FULL_CHR_H_INT, nullptr, nullptr, nullptr);
             if (!mSws) return ANDROID_IMAGE_DECODER_INTERNAL_ERROR;
             sws_setColorspaceDetails(mSws, sws_getCoefficients(space), range, sws_getCoefficients(SWS_CS_DEFAULT), 1,
                                      0, 1 << 16, 1 << 16);
@@ -1852,15 +1874,16 @@ class HeifItemDecoder {
             mSwsFormat = mFrame->format;
             mSwsSpace = space;
             mSwsRange = range;
+            mSwsShrink = shrink;
         }
-        out->resize(size_t(fw) * size_t(fh) * 4);
+        out->resize(size_t(dw) * size_t(dh) * 4);
         uint8_t* dst[4] = {out->data(), nullptr, nullptr, nullptr};
-        const int dstStride[4] = {fw * 4, 0, 0, 0};
-        if (sws_scale(mSws, mFrame->data, mFrame->linesize, 0, fh, dst, dstStride) != fh) {
+        const int dstStride[4] = {dw * 4, 0, 0, 0};
+        if (sws_scale(mSws, mFrame->data, mFrame->linesize, 0, fh, dst, dstStride) != dh) {
             return ANDROID_IMAGE_DECODER_ERROR;
         }
-        *w = fw;
-        *h = fh;
+        *w = dw;
+        *h = dh;
         return ANDROID_IMAGE_DECODER_SUCCESS;
     }
 
@@ -1868,7 +1891,7 @@ class HeifItemDecoder {
     const AVCodecParameters* mPar = nullptr;
     AVFrame* mFrame = nullptr;
     struct SwsContext* mSws = nullptr;
-    int mSwsW = 0, mSwsH = 0, mSwsFormat = -1, mSwsSpace = -1, mSwsRange = -1;
+    int mSwsW = 0, mSwsH = 0, mSwsFormat = -1, mSwsSpace = -1, mSwsRange = -1, mSwsShrink = 0;
 };
 
 // Copies tile (tw x th RGBA) onto the canvas at (x, y), clipped to it.
@@ -1886,7 +1909,10 @@ void blitTile(const std::vector<uint8_t>& tile, int tw, int th, std::vector<uint
 // A HEIF or HEIC still, stored orientation, at its stored size (the grid's output size, its ispe),
 // opaque (the alpha item is not decoded, as Android's HEIF decoder gives opaque images). OA-83 and
 // OQ-HEIF chose FFmpeg; libheif with libde265 would replace this function only.
-int decodeHeif(const uint8_t* data, size_t size, const Header& hd, std::vector<uint8_t>* out, int* w, int* h) {
+// The sides are divided by 2, 4 or 8 while the result stays at least wantW x wantH (in stored
+// orientation), tile by tile: a phone's 48 megapixel photo is 200 MB whole, and as much again to turn it.
+int decodeHeif(const uint8_t* data, size_t size, const Header& hd, int wantW, int wantH, std::vector<uint8_t>* out,
+               int* w, int* h) {
     HeifInput in;
     int rc = in.open(data, size);
     if (rc != ANDROID_IMAGE_DECODER_SUCCESS) return rc;
@@ -1906,15 +1932,22 @@ int decodeHeif(const uint8_t* data, size_t size, const Header& hd, std::vector<u
     rc = packets.read(fmt, want);
     if (rc != ANDROID_IMAGE_DECODER_SUCCESS) return rc;
     HeifItemDecoder decoder;
+    // A clean aperture is cut out in whole pixels of the full picture.
+    int shrink = hd.cropWidth > 0 ? 1 : nanocompat::img::decodeShrink(hd.storedWidth, hd.storedHeight, wantW, wantH);
     if (primary.single) {
-        rc = decoder.decode(primary.single->codecpar, packets.at(primary.single->index), out, w, h);
+        rc = decoder.decode(primary.single->codecpar, packets.at(primary.single->index), shrink, out, w, h);
     } else {
         const AVStreamGroupTileGrid* grid = primary.grid->params.tile_grid;
         if (!grid || grid->nb_tiles == 0 || !nanocompat::img::sizeOk(grid->coded_width, grid->coded_height) ||
-            int64_t(grid->coded_width) * int64_t(grid->coded_height) > kMaxPixels) {
+            int64_t(grid->coded_width) * int64_t(grid->coded_height) > kMaxSampledPixels) {
             return ANDROID_IMAGE_DECODER_INVALID_INPUT;
         }
-        const int cw = grid->coded_width, ch = grid->coded_height;
+        // Every tile must begin on a whole pixel of the shrunk picture.
+        for (unsigned i = 0; i < grid->nb_tiles; i++) {
+            while (grid->offsets[i].horizontal % shrink != 0 || grid->offsets[i].vertical % shrink != 0) shrink /= 2;
+        }
+        const int cw = std::max(1, grid->coded_width / shrink), ch = std::max(1, grid->coded_height / shrink);
+        if (int64_t(cw) * int64_t(ch) > kMaxPixels) return ANDROID_IMAGE_DECODER_INTERNAL_ERROR;
         std::vector<uint8_t> canvas(size_t(cw) * size_t(ch) * 4);
         for (size_t i = 0; i < canvas.size(); i += 4) memcpy(&canvas[i], grid->background, 4);
         std::vector<uint8_t> tile;
@@ -1924,16 +1957,17 @@ int decodeHeif(const uint8_t* data, size_t size, const Header& hd, std::vector<u
             if (idx >= primary.grid->nb_streams) return ANDROID_IMAGE_DECODER_INVALID_INPUT;
             const AVStream* st = primary.grid->streams[idx];
             int tw = 0, th = 0;
-            rc = decoder.decode(st->codecpar, packets.at(st->index), &tile, &tw, &th);
+            rc = decoder.decode(st->codecpar, packets.at(st->index), shrink, &tile, &tw, &th);
             if (rc != ANDROID_IMAGE_DECODER_SUCCESS) return rc;
             // The tiles make one picture: a prepared file may lay whole pictures on each other for hours.
-            decoded += int64_t(tw) * int64_t(th);
+            decoded += int64_t(tw) * int64_t(th) * shrink * shrink;
             if (decoded > 4 * kMaxPixels) return ANDROID_IMAGE_DECODER_INVALID_INPUT;
-            blitTile(tile, tw, th, &canvas, cw, ch, grid->offsets[i].horizontal, grid->offsets[i].vertical);
+            blitTile(tile, tw, th, &canvas, cw, ch, grid->offsets[i].horizontal / shrink,
+                     grid->offsets[i].vertical / shrink);
         }
         // The reconstructed image is cut on the right and bottom to the grid's output size.
-        const int ow = hd.storedWidth > 0 ? std::min(cw, hd.storedWidth) : cw;
-        const int oh = hd.storedHeight > 0 ? std::min(ch, hd.storedHeight) : ch;
+        const int ow = hd.storedWidth > 0 ? std::min(cw, std::max(1, hd.storedWidth / shrink)) : cw;
+        const int oh = hd.storedHeight > 0 ? std::min(ch, std::max(1, hd.storedHeight / shrink)) : ch;
         if (ow == cw && oh == ch) {
             out->swap(canvas);
         } else {
@@ -2118,7 +2152,7 @@ struct AImageDecoder {
 namespace {
 
 // Decodes a still image to tight straight-alpha RGBA, at its full size or a size the library could
-// reach cheaply on the way to the target (JPEG sampling, WebP scaling). *w and *h are what it made.
+// reach cheaply on the way to the target (JPEG and HEIF sampling, WebP scaling). *w and *h are what it made.
 int decodeStill(const AImageDecoder* d, std::vector<uint8_t>* out, int* w, int* h) {
     switch (d->header.format) {
         case Format::Bmp:
@@ -2199,8 +2233,11 @@ int decodeStill(const AImageDecoder* d, std::vector<uint8_t>* out, int* w, int* 
             return decodeAvif(d->data, d->size, d->header, out, w, h);
 #endif
 #if defined(NANOCOMPAT_HAVE_HEIF)
-        case Format::Heif:
-            return decodeHeif(d->data, d->size, d->header, out, w, h);
+        case Format::Heif: {
+            const bool swap = d->header.orientation >= 5;
+            return decodeHeif(d->data, d->size, d->header, swap ? d->targetH : d->targetW,
+                              swap ? d->targetW : d->targetH, out, w, h);
+        }
 #endif
         default:
             return ANDROID_IMAGE_DECODER_UNSUPPORTED_FORMAT;
@@ -2293,10 +2330,11 @@ extern "C" int AImageDecoder_createFromBuffer(const void* buffer, size_t length,
             return ANDROID_IMAGE_DECODER_UNSUPPORTED_FORMAT;
     }
     if (!nanocompat::img::libraryAvailable(h.format)) return ANDROID_IMAGE_DECODER_UNSUPPORTED_FORMAT;
-    if (int64_t(h.width) * int64_t(h.height) > (h.format == Format::Jpeg ? kMaxJpegPixels : kMaxPixels)) {
+    const bool sampled = h.format == Format::Jpeg || h.format == Format::Heif;
+    const int64_t most = sampled ? kMaxSampledPixels : kMaxPixels;
+    if (int64_t(h.width) * int64_t(h.height) > most || int64_t(h.storedWidth) * int64_t(h.storedHeight) > most) {
         return ANDROID_IMAGE_DECODER_INVALID_INPUT;
     }
-    if (int64_t(h.storedWidth) * int64_t(h.storedHeight) > kMaxPixels) return ANDROID_IMAGE_DECODER_INVALID_INPUT;
     std::unique_ptr<AImageDecoder> d(new AImageDecoder());
     d->data = data;
     d->size = length;

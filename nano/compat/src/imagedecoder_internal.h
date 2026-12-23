@@ -67,6 +67,10 @@ HeaderResult readHeader(const uint8_t* data, size_t size, Header* out);
 // right exchanged), or no mirror (mirrorAxis -1), in that order unless mirrorFirst.
 int heifOrientation(int angle, int mirrorAxis, bool mirrorFirst);
 
+// By how much (8, 4, 2 or 1) a w x h picture can be shrunk while it is decoded and still be at least
+// wantW x wantH, for the resampler to finish from there. The shrunk sides are rounded down.
+int decodeShrink(int w, int h, int wantW, int wantH);
+
 // Resamples RGBA8 (straight alpha) src (sw x sh, sstride bytes per row) to dst (dw x dh), area
 // averaging when shrinking and bilinear when growing, filtered in premultiplied space when
 // hasAlpha. The result is premultiplied unless unpremulOut (or the image is opaque).
