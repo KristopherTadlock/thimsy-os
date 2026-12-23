@@ -2138,6 +2138,11 @@
     "shim:compat/include/log/log.h"
    ]
   },
+  "NanoSharedFiles.h": {
+   "includes": [
+    "nano:platform/seams/PrivatePlaces.h"
+   ]
+  },
   "NanoSyncthing.cpp": {
    "includes": [
     "nano:NanoSyncthing.h",

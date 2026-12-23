@@ -24,7 +24,8 @@
 //     link leads into Nano's and the system's own places (privateRoots) and the path did not say so.
 //     The folder is held open, so what was checked is what is written;
 //   - only a regular file is read, and none of Nano's own through somebody's link.
-// The private places are Linux's; on Android no path is under them and only the first rule acts.
+// The private places are Linux's (platform/seams/PrivatePlaces.h); on Android no path is under them and
+// only the first rule acts.
 #pragma once
 
 #include <errno.h>
@@ -39,11 +40,12 @@
 #include <string>
 #include <vector>
 
+#include "platform/seams/PrivatePlaces.h"
+
 namespace nanoshared {
 
-// The settings store, the run folder with root's orders, and every service's socket.
 inline std::vector<std::string>& privateRoots() {   // tests add their own
-    static std::vector<std::string> roots = {"/run", "/storage/.config/thimsy"};
+    static std::vector<std::string> roots = nanoseam::privateplaces::roots();
     return roots;
 }
 
@@ -58,12 +60,13 @@ inline bool isPrivate(const std::string& path) {
     return false;
 }
 
-// Whether a path that was asked for may lead to `real`. /data is Nano's own tree (a link into the
-// settings folder on Linux), but for internal storage's place in it.
+// Whether a path that was asked for may lead to `real`: one that names a private place itself, or
+// Nano's own tree (a link into the settings store on Linux) but for internal storage's place in it.
 inline bool mayLeadTo(const std::string& asked, const std::string& real) {
     if (!isPrivate(real)) return true;
     if (asked.find("/../") != std::string::npos) return false;
-    return isPrivate(asked) || (isUnder(asked, "/data") && !isUnder(asked, "/data/media"));
+    return isPrivate(asked) || (isUnder(asked, nanoseam::privateplaces::ownTree()) &&
+                                !isUnder(asked, nanoseam::privateplaces::sharedInOwnTree()));
 }
 
 // Where an open descriptor really is; "" when the kernel does not say.
