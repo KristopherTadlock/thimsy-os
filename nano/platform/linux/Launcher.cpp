@@ -995,6 +995,7 @@ std::string posixLocale(const std::string& androidLocale) {
 std::vector<EnvVar> padVariables(const std::string& sdlMappings) {
     return {
         {"SDL_JOYSTICK_HIDAPI", "0"},
+        {"SDL_JOYSTICK_DISABLE_UDEV", "1"},
         {"SDL_GAMECONTROLLER_USE_BUTTON_LABELS", "0"},
         {"SDL_GAMECONTROLLERCONFIG_FILE", sdlMappings},
     };

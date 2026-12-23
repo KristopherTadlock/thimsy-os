@@ -625,3 +625,16 @@ TEST_F(GamePauseTest, TurnLiveDispatchesByLaunchKind) {
     EXPECT_EQ(lines.size(), before);
     unsetenv("THIMSY_LAUNCH_JSON");
 }
+
+// The wait of a switch (OverlayLaunch.cpp's closeForSwitch) follows the stage's ladder.
+TEST(CloseKeepWait, FollowsTheStagesLadder) {
+    using nanolinux::gamepause::closeKeepWaitMs;
+    EXPECT_EQ(closeKeepWaitMs(""), 8000);
+    EXPECT_EQ(closeKeepWaitMs("status state=between game=0"), 8000);
+    EXPECT_EQ(closeKeepWaitMs("status state=running ladder=graceful close_ms=6000 overlay=5"), 8000);
+    EXPECT_EQ(closeKeepWaitMs("status state=running ladder=graceful close_ms=3000 overlay=5"), 8000);
+    EXPECT_EQ(closeKeepWaitMs("status state=running ladder=graceful close_ms=18000 overlay=5"), 20000);   // Joey64
+    EXPECT_EQ(closeKeepWaitMs("status state=running close_ms=63000"), 65000);
+    EXPECT_EQ(closeKeepWaitMs("status state=running close_ms=99999999999999999999"), 65000);
+    EXPECT_EQ(closeKeepWaitMs("status state=running close_ms="), 8000);
+}

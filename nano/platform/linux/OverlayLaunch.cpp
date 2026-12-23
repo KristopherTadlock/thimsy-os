@@ -23,6 +23,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <mutex>
 #include <string>
 
@@ -85,12 +86,16 @@ Closed closeForSwitch(std::string* why) {
     // as Android's overlayCloseRunningApp lets the game through before its stop. The menu's hold
     // record was already let go (overlayGameRelease); the Gone branch's abandon(false) finds nothing.
     nanoplat::get().pause->stopping();
-    const long long until = nowMs() + 8000;
+    // The wait follows the stage's own ladder: a program with a longer grace (Joey64's 15 s) is still
+    // writing its saves after 8 s, and giving up then would drop the launch the user picked.
+    const long long start = nowMs();
+    int waitMs = nanolinux::gamepause::closeKeepWaitMs(std::string());
     int failures = 0;
-    while (nowMs() < until) {
+    while (nowMs() - start < waitMs) {
         std::string status;
         if (nanolinux::gamepause::requestStageVerb(path, "status", kStageAnswerMs, &status)) {
             failures = 0;
+            waitMs = std::max(waitMs, nanolinux::gamepause::closeKeepWaitMs(status));
             if (status.find("state=between") != std::string::npos) return Closed::Gone;
             if (status.find("state=gone") != std::string::npos) return Closed::Ended;
         } else if (++failures >= 3) {
@@ -98,7 +103,7 @@ Closed closeForSwitch(std::string* why) {
         }
         usleep(100000);
     }
-    if (why) *why = "the game did not close in 8 s";
+    if (why) *why = "the game did not close in " + std::to_string(waitMs / 1000) + " s";
     return Closed::Ended;
 }
 

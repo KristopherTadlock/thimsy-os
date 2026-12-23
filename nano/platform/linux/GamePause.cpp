@@ -52,6 +52,16 @@ std::string stagePath(const std::string& configured) {
     return (env && *env) ? std::string(env) : std::string(kDefaultStagePath);
 }
 
+int closeKeepWaitMs(const std::string& status) {
+    constexpr int kLeastMs = 8000, kMostMs = 65000;   // the longest grace a definition may ask, 60 s
+    const size_t at = status.find(" close_ms=");
+    if (at == std::string::npos) return kLeastMs;
+    int ms = 0;
+    for (size_t i = at + 10; i < status.size() && status[i] >= '0' && status[i] <= '9' && ms < kMostMs; i++)
+        ms = ms * 10 + (status[i] - '0');
+    return std::min(std::max(ms + 2000, kLeastMs), kMostMs);
+}
+
 LinuxGamePause::LinuxGamePause(Options options)
     : stagePath_(stagePath(options.stagePath)),
       keepRunning_(std::move(options.keepRunning)),

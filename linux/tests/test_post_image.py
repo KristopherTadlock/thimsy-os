@@ -68,6 +68,19 @@ TOOLS_ORDER_RK3566 = ["fsck.erofs", "fsck.erofs", "fsck.erofs", "mkfs.erofs", "m
 BT_FILES = {"usr/libexec/bluetooth/bluetoothd": "btd\n", "usr/bin/dbus-daemon": "bus\n",
             "etc/init.d/deferred/D35bluetooth": "d35\n",
             "usr/share/thimsy/bluetooth.json": "{}\n"}
+# The files lib/gpu_check.py asks for (CU-GPU-LINUX-3), as Mesa 26.3 installs them for the v8_0
+# tier (the ICD file is named after the compiler's CPU); the loader is in the tier root (D25).
+PANVK_ICD = "usr/share/vulkan/icd.d/panfrost_icd.cortex-a53.json"
+PANFROST_PACK = {
+    "usr/lib/dri/panfrost_dri.so": "panfrost\n",
+    "usr/lib/libgallium-26.3.3.so": "gallium PAN_MESA_DEBUG\n",
+    "usr/lib/libEGL.so.1": "egl\n", "usr/lib/libGLESv2.so.2": "gles\n",
+    "usr/lib/libgbm.so.1": "gbm\n", "usr/lib/gbm/dri_gbm.so": "gbm backend\n",
+    "usr/lib/libvulkan_panfrost.so": "panvk\n",
+    PANVK_ICD: json.dumps({"ICD": {"api_version": "1.4.335", "library_arch": "64",
+                                   "library_path": "/usr/lib/libvulkan_panfrost.so"},
+                           "file_format_version": "1.0.1"})}
+VULKAN_LOADER = "usr/lib/libvulkan.so.1"
 
 
 def posix(p: Path) -> str:
@@ -124,9 +137,9 @@ class Rig:
         # The tier: its root and its GPU packs.
         fake_erofs(self.tier / "images" / "rootfs.erofs", {
             "etc/os-release": "NAME=Thimsy\n", "usr/bin/thimsy-nano": "nano\n",
-            "usr/share/thimsy/build.props": "ro.thimsy.build.type=dev\n"})
-        fake_erofs(self.tier / "images" / "gpu-panfrost.erofs", {
-            "usr/lib/dri/panfrost_dri.so": "panfrost\n"})
+            "usr/share/thimsy/build.props": "ro.thimsy.build.type=dev\n",
+            VULKAN_LOADER: "loader\n"})
+        fake_erofs(self.tier / "images" / "gpu-panfrost.erofs", dict(PANFROST_PACK))
         fake_erofs(self.tier / "images" / "bluetooth.erofs", BT_FILES)
         # The hardware pack's target: modules and firmware.
         write_lf(self.target / "usr/lib/modules/6.12.0/kernel/x.ko", "ko\n")
@@ -458,6 +471,30 @@ class Rk3566OtherRunsTest(unittest.TestCase):
         self.assertNotIn("mkfs.erofs", [c["tool"] for c in self.rig.calls()])
         # A device without Bluetooth needs no pack.
         self.run_ok("hw", "--family=rk3566", THIMSY_DEVICES="anbernic-rg-arc-s")
+
+    def test_no_gpu_pack_stops_before_any_root(self) -> None:
+        # CU-GPU-LINUX-3: a tier without the family's driver makes no card, and the build says why.
+        (self.rig.tier / "images" / "gpu-panfrost.erofs").unlink()
+        r = self.run1("hw", "--family=rk3566")
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertIn("no gpu-panfrost.erofs in the tier", r.stdout)
+        self.assertIn("gpu_check: missing: Mesa's Gallium library", r.stdout)
+        self.assertIn("the root has no working panfrost driver set", r.stdout)
+        self.assertNotIn("mkfs.erofs", [c["tool"] for c in self.rig.calls()])
+
+    def test_gpu_pack_without_panvk(self) -> None:
+        fake_erofs(self.rig.tier / "images" / "gpu-panfrost.erofs", {
+            k: v for k, v in PANFROST_PACK.items() if "vulkan" not in k})
+        r = self.run1("hw", "--family=rk3566")
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertIn("gpu_check: missing: PanVK (/usr/lib/libvulkan_panfrost.so)", r.stdout)
+        self.assertNotIn("missing: EGL", r.stdout)
+        self.assertNotIn("mkfs.erofs", [c["tool"] for c in self.rig.calls()])
+
+    def test_driver_in_the_tier_root_needs_no_pack(self) -> None:
+        (self.rig.tier / "images" / "gpu-panfrost.erofs").unlink()
+        fake_erofs(self.rig.tier / "images" / "rootfs.erofs", dict(PANFROST_PACK, **{VULKAN_LOADER: "loader\n"}))
+        self.assertIn("the panfrost driver set is complete", self.run_ok("hw", "--family=rk3566"))
 
     def test_syncthing_pack_on_the_data_partition(self) -> None:
         # OQ-SYNCTHING (OA-83, CU-SYNCTHING): a tier that built the Syncthing pack puts it on each

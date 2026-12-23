@@ -58,6 +58,13 @@ bool parseLaunchInfo(const std::string& text, LaunchInfo* out, std::string* err)
     if (!readString(doc, "close", &info.close, err)) return false;
     if (!info.close.empty() && info.close != "retroarch" && info.close != "sigterm")
         return fail(err, "launch.json: \"close\" is neither \"retroarch\" nor \"sigterm\"");
+    if (const json::Value* g = doc.find("close_grace_ms")) {
+        if (!g->isNull()) {
+            if (!g->isInt() || g->asInt() < 0 || g->asInt() > 60000)
+                return fail(err, "launch.json: \"close_grace_ms\" is not a whole number of milliseconds (0-60000)");
+            info.closeGraceMs = static_cast<int>(g->asInt());
+        }
+    }
     if (!readString(doc, "output", &info.output, err)) return false;
     if (const json::Value* a = doc.find("argv")) {
         if (!a->isNull()) {

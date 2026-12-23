@@ -608,7 +608,7 @@ After the list: an appendix of open questions that have a recommendation but no 
 - Sources: DECISIONS.md W7-BT-12 (l.1210).
 
 **A87. GPU driver tie-break and test protocol (D11, Q12).** DEFAULT
-- Decided: on a tie Panfrost wins; Vulkan off on RK3566 and H700; the A/B: 30 minutes per system per driver, 20 suspend cycles, 10 cold boots, fewest failures wins.
+- Decided: on a tie Panfrost wins; Vulkan off on RK3566 and H700 (amended 2026-12-21, CU-GPU-LINUX: PanVK is in the image, off unless a program opts in); the A/B: 30 minutes per system per driver, 20 suspend cycles, 10 cold boots, fewest failures wins.
 - Why: Panfrost drops the blob and the EULA, and reached the frontend sooner on FlipBase.
 - You would notice: nothing visible.
 - Sources: DECISIONS.md D11 (l.78-83), Q12 (l.85-90).
