@@ -3535,6 +3535,8 @@
  "PS Vita font package installed in Vita3K": "Pakiet czcionek PS Vita zainstalowany w Vita3K",
  "PS Vita system software installed in Vita3K": "Oprogramowanie systemowe PS Vita zainstalowane w Vita3K",
  "The share settings could not be saved.": "Nie udało się zapisać ustawień udziału.",
+ "Another share already has this name.": "Inny udział ma już tę nazwę.",
+ "Another share with this name is switched on. Rename one of them first.": "Inny udział o tej nazwie jest włączony. Najpierw zmień nazwę jednego z nich.",
  "The name is too long.": "Nazwa jest za długa.",
  "The server address is too long.": "Adres serwera jest za długi.",
  "The path is too long.": "Ścieżka jest za długa.",

@@ -164,6 +164,15 @@ int firstFreeSlot() {
     return 0;
 }
 
+int otherShareNamed(const std::string& name, int slot, bool onlyOn) {
+    if (name.empty()) return 0;   // a free slot's
+    for (int i = 1; i <= kMaxShares; i++) {
+        if (i == slot || shareProp(i, "name") != name) continue;
+        if (!onlyOn || shareProp(i, "enabled", "0") == "1") return i;
+    }
+    return 0;
+}
+
 // The kernel escapes space, tab, newline and backslash in mountinfo paths as three octal digits.
 static std::string unescapeMountPath(const char* p, size_t n) {
     std::string out;

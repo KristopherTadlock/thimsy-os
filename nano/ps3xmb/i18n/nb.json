@@ -3537,6 +3537,8 @@
  "PS Vita font package installed in Vita3K": "PS Vita-skriftpakke installert i Vita3K",
  "PS Vita system software installed in Vita3K": "PS Vita-systemprogramvare installert i Vita3K",
  "The share settings could not be saved.": "Delingsinnstillingene kunne ikke lagres.",
+ "Another share already has this name.": "En annen deling har allerede dette navnet.",
+ "Another share with this name is switched on. Rename one of them first.": "En annen deling med dette navnet er slått på. Gi en av dem nytt navn først.",
  "The name is too long.": "Navnet er for langt.",
  "The server address is too long.": "Serveradressen er for lang.",
  "The path is too long.": "Banen er for lang.",

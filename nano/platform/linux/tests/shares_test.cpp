@@ -223,3 +223,18 @@ TEST_F(SharesTest, TheSettingsRowFollowsTheMarker) {
     const std::vector<std::string> problems = nanolinux::settings::fragmentProblems();
     for (const std::string& p : problems) ADD_FAILURE() << p;
 }
+
+// A share's folder is its name, so Nano's editor refuses a second share of one name (a rename), and
+// refuses to switch one on beside another that is on.
+TEST_F(SharesTest, AnotherShareOfTheSameName) {
+    ASSERT_TRUE(saveShare(nas()));
+    EXPECT_EQ(otherShareNamed("NAS", 1, false), 0);   // itself
+    EXPECT_EQ(otherShareNamed("NAS", 2, false), 1);
+    EXPECT_EQ(otherShareNamed("nas", 2, false), 0);   // another folder
+    EXPECT_EQ(otherShareNamed("NAS", 2, true), 0);    // it is off
+    setShareEnabled(1, true);
+    EXPECT_EQ(otherShareNamed("NAS", 2, true), 1);
+    EXPECT_EQ(otherShareNamed("", 2, false), 0);      // the free slots have no name either
+    deleteShare(1);
+    EXPECT_EQ(otherShareNamed("NAS", 2, false), 0);
+}
