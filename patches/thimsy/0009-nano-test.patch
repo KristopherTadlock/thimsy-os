@@ -2241,10 +2241,10 @@ index b7a812e4485..7a0d8ff77d4 100644
 +liblog; `tools/esde-parsecheck` loads every theme in a folder across its full capability matrix.
 diff --git a/frameworks/base/cmds/gammaos-nano/test/archive/NanoArchive_test.cpp b/frameworks/base/cmds/gammaos-nano/test/archive/NanoArchive_test.cpp
 new file mode 100644
-index 00000000000..89a1d27fdb7
+index 00000000000..d56813c50a9
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/archive/NanoArchive_test.cpp
-@@ -0,0 +1,837 @@
+@@ -0,0 +1,1025 @@
 +// Host tests for NanoArchive (zip via libziparchive, 7z via the LZMA SDK), and comic book manual pages
 +// read through it (NanoManual).
 +//
@@ -2259,6 +2259,7 @@ index 00000000000..89a1d27fdb7
 +
 +#include <dirent.h>
 +#include <fcntl.h>
++#include <stdio.h>
 +#include <string.h>
 +#include <sys/stat.h>
 +#include <sys/statfs.h>
@@ -2268,6 +2269,7 @@ index 00000000000..89a1d27fdb7
 +#include <linux/magic.h>
 +
 +#include <fstream>
++#include <functional>
 +#include <sstream>
 +#include <string>
 +#include <vector>
@@ -3079,6 +3081,192 @@ index 00000000000..89a1d27fdb7
 +    ASSERT_EQ(first.err, Err::None);
 +    EXPECT_EQ(pngWidth(first.data), widths[0]);
 +#endif
++}
++
++// ---- what is said when nothing came out, lists made to use up the memory, files that change ------
++
++// Runs `gStepDo` once, from the worker's own progress call, when gStepAt bytes are done.
++Progress* gStepProg = nullptr;
++uint64_t gStepAt = 0;
++std::function<void()> gStepDo;
++void stepOnProgress() {
++    if (!gStepDo || gStepProg->done.load() < gStepAt) return;
++    const std::function<void()> run = std::move(gStepDo);
++    gStepDo = nullptr;
++    run();
++}
++void stepAt(Progress& p, uint64_t bytesDone, std::function<void()> run) {
++    gStepProg = &p;
++    gStepAt = bytesDone;
++    gStepDo = std::move(run);
++    p.notify = stepOnProgress;
++}
++
++// Compress refuses to write into a tmpfs folder.
++bool onTmpfs(const std::string& dir) {
++    struct statfs fs;
++    return statfs(dir.c_str(), &fs) == 0 && fs.f_type == TMPFS_MAGIC;
++}
++
++TEST_F(ArchiveTest, NothingExtractedIsNotADone) {
++    // Only names and links that are never extracted: no empty folder is left either.
++    const std::string bad = zip("bad.zip", {{"../up.txt", "u"}, {"lnk", "/etc/passwd", false, -1, 0x0800, 0120777}});
++    ExtractResult r = extractAll(bad, tmp + "/out");
++    EXPECT_EQ(r.err, Err::Nothing);
++    EXPECT_EQ(r.unsafe, 1);
++    EXPECT_EQ(r.links, 1);
++    EXPECT_FALSE(exists(tmp + "/out"));
++
++    // A selection the archive no longer has (it was replaced since it was listed).
++    const std::string a = zip("a.zip", {{"sub/x.txt", "x"}});
++    const std::string dest = tmp + "/dest";
++    mkdir(dest.c_str(), 0755);
++    Progress p;
++    EXPECT_EQ(nanoarc::extract(a, "gone", dest, false, p).err, Err::Nothing);
++    EXPECT_EQ(countEntries(dest), 0);
++
++    // Its only file would go through a link in the destination.
++    mkdir((tmp + "/outside").c_str(), 0755);
++    ASSERT_EQ(symlink((tmp + "/outside").c_str(), (dest + "/sub").c_str()), 0);
++    r = extractAll(a, dest, false);
++    EXPECT_EQ(r.err, Err::Nothing);
++    EXPECT_EQ(r.unsafe, 1);
++    EXPECT_EQ(countEntries(tmp + "/outside"), 0);
++
++    // Everything there already is no failure.
++    mkdir((tmp + "/have").c_str(), 0755);
++    ASSERT_EQ(extractAll(a, tmp + "/have", false).err, Err::None);
++    r = extractAll(a, tmp + "/have", false);
++    EXPECT_EQ(r.err, Err::None);
++    EXPECT_EQ(r.existing, 1);
++}
++
++std::string deepName(int folders) {
++    std::string s;
++    for (int i = 0; i < folders; i++) s += "a/";
++    return s;
++}
++
++TEST_F(ArchiveTest, APathTooLongToDeleteAgainIsSkipped) {
++    const std::string a = zip("deep.zip", {{deepName(30000) + "f.txt", "f"}, {"ok.txt", "ok"}});
++    ExtractResult r = extractAll(a, tmp + "/out");
++    ASSERT_EQ(r.err, Err::None);
++    EXPECT_EQ(r.extracted, 1);
++    EXPECT_EQ(r.badNames, 1);
++    EXPECT_EQ(countEntries(r.dest), 1);
++}
++
++TEST_F(ArchiveTest, DeepFoldersAreTakenBack) {
++    const std::string a = zip("deep.zip", {{deepName(300) + "f.txt", std::string(1000, 'f')}, {"g.txt", std::string(1000, 'g')}});
++    Progress p;
++    stepAt(p, 1001, [&] { p.cancel = true; });   // in the second file, whichever that is
++    const ExtractResult r = nanoarc::extract(a, "", tmp + "/out", true, p);
++    EXPECT_EQ(r.err, Err::Cancelled);
++    EXPECT_TRUE(r.rolledBack);
++    EXPECT_FALSE(exists(tmp + "/out"));
++}
++
++TEST_F(ArchiveTest, ListsMadeToUseUpTheMemoryAreRefused) {
++    // Each name alone fits a path; the folders of all of them together, spelled out, are over 64 MB.
++    std::vector<ZEntry> deep;
++    for (int i = 0; i < 24; i++) deep.push_back({std::to_string(i) + "/" + deepName(1850) + "f", "f"});
++    ExtractResult r = extractAll(zip("folders.zip", deep), tmp + "/out");
++    EXPECT_EQ(r.err, Err::TooBig);
++    EXPECT_FALSE(exists(tmp + "/out"));
++
++    // Over 32 MB of names.
++    std::vector<ZEntry> names;
++    for (int i = 0; i < 520; i++) names.push_back({std::to_string(1000 + i) + std::string(65500, 'n'), "", false});
++    const std::string big = zip("names.zip", names);
++    const Index idx = nanoarc::readIndex(big);
++    EXPECT_EQ(idx.err, Err::TooBig);
++    EXPECT_TRUE(idx.entries.empty());
++    EXPECT_EQ(extractAll(big, tmp + "/out").err, Err::TooBig);
++    EXPECT_FALSE(exists(tmp + "/out"));
++}
++
++TEST_F(ArchiveTest, TakingBackNeverFollowsALink) {
++    const std::string a = zip("a.zip", {{"d/f0.txt", std::string(1000, '0')}, {"d/f1.txt", std::string(1000, '1')}});
++    const std::string outside = tmp + "/outside", out = tmp + "/out";
++    mkdir(outside.c_str(), 0755);
++    writeFile(outside + "/f0.txt", "mine");
++    writeFile(outside + "/f1.txt", "mine");
++    Progress p;
++    // While the second file is written, the folder is swapped for a link and Cancel is pressed.
++    stepAt(p, 1001, [&] {
++        EXPECT_EQ(rename((out + "/d").c_str(), (out + "/e").c_str()), 0);
++        EXPECT_EQ(symlink(outside.c_str(), (out + "/d").c_str()), 0);
++        p.cancel = true;
++    });
++    const ExtractResult r = nanoarc::extract(a, "", out, true, p);
++    EXPECT_EQ(r.err, Err::Cancelled);
++    EXPECT_FALSE(r.rolledBack);
++    EXPECT_EQ(readFile(outside + "/f0.txt"), "mine");   // both: libziparchive gives entries in its own order
++    EXPECT_EQ(readFile(outside + "/f1.txt"), "mine");
++}
++
++TEST_F(ArchiveTest, CompressFailsWhenAFileChangesItsSize) {
++    if (onTmpfs(tmp)) GTEST_SKIP() << "temp dir is tmpfs";
++    const std::string f = tmp + "/save.bin";
++    writeFile(f, std::string(200000, 's'));
++    Progress grows;
++    stepAt(grows, 1, [&] { std::ofstream(f, std::ios::binary | std::ios::app) << "more"; });
++    nanoarc::CompressResult c = nanoarc::compressToZip(f, grows);
++    EXPECT_EQ(c.err, Err::Read);
++    EXPECT_EQ(c.detail, f);
++    EXPECT_FALSE(exists(f + ".zip"));
++
++    writeFile(f, std::string(200000, 's'));
++    Progress shrinks;
++    stepAt(shrinks, 1, [&] { EXPECT_EQ(truncate(f.c_str(), 70000), 0); });
++    EXPECT_EQ(nanoarc::compressToZip(f, shrinks).err, Err::Read);
++    EXPECT_FALSE(exists(f + ".zip"));
++}
++
++TEST_F(ArchiveTest, CompressStaysInItsFolder) {
++    if (onTmpfs(tmp)) GTEST_SKIP() << "temp dir is tmpfs";
++    const std::string src = tmp + "/src", outside = tmp + "/outside";
++    mkdir(src.c_str(), 0755);
++    mkdir((src + "/sub").c_str(), 0755);
++    mkdir(outside.c_str(), 0755);
++    writeFile(src + "/a.txt", "first");
++    writeFile(src + "/sub/key", "game");
++    writeFile(outside + "/key", "mine");
++    // The tree was walked; now a folder in it becomes a link to one elsewhere.
++    Progress p;
++    stepAt(p, 1, [&] {
++        EXPECT_EQ(rename((src + "/sub").c_str(), (tmp + "/moved").c_str()), 0);
++        EXPECT_EQ(symlink(outside.c_str(), (src + "/sub").c_str()), 0);
++    });
++    nanoarc::CompressResult c = nanoarc::compressToZip(src, p);
++    EXPECT_EQ(c.err, Err::Read);
++    EXPECT_EQ(c.detail, src + "/sub/key");
++    EXPECT_FALSE(exists(src + ".zip"));
++
++    // Or a file becomes a FIFO, which must not hold the worker for ever.
++    ASSERT_EQ(unlink((src + "/sub").c_str()), 0);
++    writeFile(src + "/z.txt", "last");
++    Progress q;
++    stepAt(q, 1, [&] {
++        EXPECT_EQ(unlink((src + "/z.txt").c_str()), 0);
++        EXPECT_EQ(mkfifo((src + "/z.txt").c_str(), 0644), 0);
++    });
++    EXPECT_EQ(nanoarc::compressToZip(src, q).err, Err::Read);
++    EXPECT_FALSE(exists(src + ".zip"));
++}
++
++TEST_F(ArchiveTest, CompressRefusesFoldersWithoutEnd) {
++    if (onTmpfs(tmp)) GTEST_SKIP() << "temp dir is tmpfs";
++    const std::string src = tmp + "/src";
++    mkdir(src.c_str(), 0755);
++    std::string dir = src;
++    for (int i = 0; i < 300; i++) {
++        dir += "/a";
++        ASSERT_EQ(mkdir(dir.c_str(), 0755), 0);
++    }
++    Progress p;
++    EXPECT_EQ(nanoarc::compressToZip(src, p).err, Err::Read);
++    EXPECT_FALSE(exists(src + ".zip"));
 +}
 +
 +}  // namespace
@@ -59647,181 +59835,4 @@ index 00000000000..a41a334927f
 +    EXPECT_EQ(l.rows[0].cod, 1344);
 +    EXPECT_EQ(l.rows[1].name, "AA:BB:CC:DD:EE:01");
 +    EXPECT_FALSE(l.rows[1].bonded);
-+}
-diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoOrientToken_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoOrientToken_test.cpp
-new file mode 100644
-index 00000000000..ccb8d11b3f8
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoOrientToken_test.cpp
-@@ -0,0 +1,171 @@
-+/*
-+ * Copyright (C) 2026 The Thimsy OS Project
-+ *
-+ * Licensed under the Apache License, Version 2.0 (the "License");
-+ * you may not use this file except in compliance with the License.
-+ * You may obtain a copy of the License at
-+ *
-+ *      http://www.apache.org/licenses/LICENSE-2.0
-+ *
-+ * Unless required by applicable law or agreed to in writing, software
-+ * distributed under the License is distributed on an "AS IS" BASIS,
-+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-+ * See the License for the specific language governing permissions and
-+ * limitations under the License.
-+ */
-+
-+// nano/NanoOrientToken.h (parity item 20): every rule and precedence, the ROM game, and the old
-+// Android answer for apps and the home over every input combination.
-+
-+#include "NanoOrientToken.h"
-+
-+#include <map>
-+#include <string>
-+
-+#include <gtest/gtest.h>
-+
-+namespace ot = android::orienttoken;
-+
-+namespace {
-+
-+ot::Lookup entries(std::map<std::string, std::string> m) {
-+    return [m](const std::string& pkg) {
-+        auto it = m.find(pkg);
-+        return it == m.end() ? std::string() : it->second;
-+    };
-+}
-+
-+// orientationTick's answer before parity item 20, for the combinations it could see.
-+std::string oldResolve(bool nanoInFront, const std::string& mode, const std::string& nanoSetting,
-+                       const std::string& launchedPkg, const ot::Lookup& entry) {
-+    const std::string nano = nanoSetting.empty() ? "landscape" : nanoSetting;
-+    if (nanoInFront) return nano;
-+    if (mode == "force_landscape") return "landscape";
-+    if (mode == "force_portrait") return "portrait";
-+    if (mode == "force_rev_landscape") return "rev_landscape";
-+    if (mode == "force_rev_portrait") return "rev_portrait";
-+    if (launchedPkg.empty()) return nano;
-+    const std::string e = entry(launchedPkg);
-+    return e.empty() ? "none" : e;
-+}
-+
-+}  // namespace
-+
-+TEST(OrientToken, RulesAndPrecedence) {
-+    const auto look = entries({{"app.a", "portrait"}, {"com.retroarch.aarch64", "rev_portrait"}});
-+    ot::Inputs in;
-+    in.nanoSetting = "rev_landscape";
-+    in.orientMode = "force_portrait";
-+    in.launchedPkg = "app.a";
-+    in.nanoInFront = true;
-+    EXPECT_EQ(ot::resolve(in, look), "rev_landscape");  // rule 1 beats force and per-app
-+    in.nanoInFront = false;
-+    EXPECT_EQ(ot::resolve(in, look), "portrait");       // rule 2 beats per-app
-+    in.orientMode = "normal";
-+    EXPECT_EQ(ot::resolve(in, look), "portrait");       // rule 3: the app's entry
-+    in.launchedPkg = "app.b";
-+    EXPECT_EQ(ot::resolve(in, look), "none");           // rule 3, no entry: the app's own request
-+    in.launchedPkg.clear();
-+    EXPECT_EQ(ot::resolve(in, look), "rev_landscape");  // rule 4, nothing in front
-+    in.nanoSetting.clear();
-+    EXPECT_EQ(ot::resolve(in, look), "landscape");      // unset reads as landscape
-+}
-+
-+TEST(OrientToken, ForceModes) {
-+    ot::Inputs in;
-+    in.launchedPkg = "app.a";
-+    const auto look = entries({{"app.a", "landscape"}});
-+    for (const auto& c : {std::pair<const char*, const char*>{"force_landscape", "landscape"},
-+                          {"force_portrait", "portrait"}, {"force_rev_landscape", "rev_landscape"},
-+                          {"force_rev_portrait", "rev_portrait"}}) {
-+        in.orientMode = c.first;
-+        EXPECT_EQ(ot::resolve(in, look), c.second) << c.first;
-+    }
-+    in.orientMode = "force_sideways";  // unknown: not a force, falls through
-+    EXPECT_EQ(ot::resolve(in, look), "landscape");
-+}
-+
-+TEST(OrientToken, RomGame) {
-+    const auto look = entries({{"com.retroarch.aarch64", "portrait"}});
-+    ot::Inputs in;
-+    in.nanoSetting = "landscape";
-+    in.appLaunched = true;
-+    in.launchApp = "com.retroarch.aarch64";
-+    EXPECT_EQ(ot::resolve(in, look), "portrait");  // the emulator's entry turns its games
-+    EXPECT_EQ(ot::targetPackage(in), "com.retroarch.aarch64");
-+    in.launchApp = "org.ppsspp.ppsspp";            // no entry: Nano's own setting, as before
-+    EXPECT_EQ(ot::resolve(in, look), "landscape");
-+    in.appLaunched = false;                        // no game in front
-+    in.launchApp = "com.retroarch.aarch64";
-+    EXPECT_EQ(ot::resolve(in, look), "landscape");
-+    EXPECT_EQ(ot::targetPackage(in), "");
-+    in.launchedPkg = "app.a";                      // an app wins over the ROM fields
-+    in.appLaunched = true;
-+    EXPECT_EQ(ot::targetPackage(in), "app.a");
-+    EXPECT_EQ(ot::resolve(in, look), "none");
-+}
-+
-+TEST(OrientToken, AndroidUnchangedForAppsAndHome) {
-+    const auto look = entries({{"app.a", "auto"}});
-+    for (bool front : {false, true})
-+        for (const char* mode : {"", "normal", "force_landscape", "force_portrait",
-+                                 "force_rev_landscape", "force_rev_portrait", "junk"})
-+            for (const char* nano : {"", "landscape", "portrait", "auto"})
-+                for (const char* pkg : {"", "app.a", "app.b"}) {
-+                    ot::Inputs in;
-+                    in.nanoInFront = front;
-+                    in.orientMode = mode;
-+                    in.nanoSetting = nano;
-+                    in.launchedPkg = pkg;
-+                    // appLaunched/launchApp unset: the old code's whole world.
-+                    EXPECT_EQ(ot::resolve(in, look), oldResolve(front, mode, nano, pkg, look))
-+                        << front << " " << mode << " " << nano << " " << pkg;
-+                }
-+}
-+
-+TEST(OrientToken, TurnFor) {
-+    EXPECT_EQ(ot::turnFor("landscape"), 0);
-+    EXPECT_EQ(ot::turnFor("rev_landscape"), 180);
-+    EXPECT_EQ(ot::turnFor("portrait"), 270);
-+    EXPECT_EQ(ot::turnFor("rev_portrait"), 90);
-+    EXPECT_EQ(ot::turnFor("none"), 0);
-+    EXPECT_EQ(ot::turnFor("auto"), 0);  // Auto without the accelerometer's turn
-+    EXPECT_EQ(ot::turnFor(""), 0);
-+    EXPECT_EQ(ot::turnFor("sideways"), 0);
-+}
-+
-+TEST(OrientToken, TurnForAutoTakesTheAccelerometer) {
-+    EXPECT_EQ(ot::turnFor("auto", 90), 90);
-+    EXPECT_EQ(ot::turnFor("auto", 180), 180);
-+    EXPECT_EQ(ot::turnFor("auto", 270), 270);
-+    EXPECT_EQ(ot::turnFor("auto", 0), 0);
-+    EXPECT_EQ(ot::turnFor("auto", -1), 0);   // nothing published: Landscape, as the home's Auto
-+    EXPECT_EQ(ot::turnFor("auto", 45), 0);
-+    // Every other token ignores the sensor.
-+    for (const char* token : {"landscape", "rev_landscape", "portrait", "rev_portrait", "none", "", "x"})
-+        EXPECT_EQ(ot::turnFor(token, 90), ot::turnFor(token)) << token;
-+}
-+
-+TEST(OrientToken, GameTurn) {
-+    EXPECT_EQ(ot::gameTurn(0, "landscape", 0), 0);
-+    EXPECT_EQ(ot::gameTurn(90, "landscape", 0), 90);
-+    EXPECT_EQ(ot::gameTurn(90, "portrait", 90), 0);         // only Auto reads the sensor
-+    EXPECT_EQ(ot::gameTurn(270, "rev_landscape", 0), 90);   // past a whole turn
-+    EXPECT_EQ(ot::gameTurn(270, "auto", 180), 90);
-+    EXPECT_EQ(ot::gameTurn(90, "auto", 45), 90);            // no turn of the four: Landscape
-+    EXPECT_EQ(ot::gameTurn(45, "portrait", 0), 270);        // a panel turned by none of the four: unturned
-+    EXPECT_EQ(ot::gameTurn(-90, "landscape", 0), 0);
-+}
-+
-+TEST(OrientToken, ParseApps) {
-+    const auto m = ot::parseApps(
-+        R"({"version":1,"apps":{"app.a":"portrait","app.b":"","app.c":3,"app.d":"auto"}})");
-+    EXPECT_EQ(m.size(), 2u);
-+    EXPECT_EQ(m.at("app.a"), "portrait");
-+    EXPECT_EQ(m.at("app.d"), "auto");
-+    EXPECT_TRUE(ot::parseApps("").empty());
-+    EXPECT_TRUE(ot::parseApps("{bad json").empty());
-+    EXPECT_TRUE(ot::parseApps(R"({"apps":[]})").empty());
-+    EXPECT_TRUE(ot::parseApps(R"([1,2])").empty());
-+    EXPECT_TRUE(ot::parseApps(R"({"version":1})").empty());
 +}

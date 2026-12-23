@@ -10359,7 +10359,7 @@ index 2d621760914..b86d4436c3c 100644
  
  }  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuFileExplorer.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuFileExplorer.cpp
-index f8ae7fb55ee..c4e655cba57 100644
+index f8ae7fb55ee..71bba8d53cc 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuFileExplorer.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuFileExplorer.cpp
 @@ -10,10 +10,18 @@
@@ -10389,7 +10389,7 @@ index f8ae7fb55ee..c4e655cba57 100644
  #include <memory>
  #include <thread>
  #include <utils/Log.h>
-@@ -57,76 +66,107 @@ static std::string feHumanSize(long long bytes) {
+@@ -57,76 +66,109 @@ static std::string feHumanSize(long long bytes) {
      else                               snprintf(b, sizeof(b), "%lld B", bytes);
      return b;
  }
@@ -10460,6 +10460,7 @@ index f8ae7fb55ee..c4e655cba57 100644
 +        case nanoarc::Err::Unsupported: return trDyn("This archive is encrypted or uses a method that isn't supported.");
 +        case nanoarc::Err::Open:        return trDyn("The archive could not be opened.");
 +        case nanoarc::Err::NameEncoding: return trDyn("This archive's file names use an encoding that isn't supported.");
++        case nanoarc::Err::TooBig:      return trDyn("This archive has too many files to open safely.");
 +        default:                        return trDyn("The archive is damaged and could not be read.");
      }
 -    if (S_ISLNK(st.st_mode)) {
@@ -10495,6 +10496,7 @@ index f8ae7fb55ee..c4e655cba57 100644
 +        case Err::Method:     return trDyn("This archive uses a compression method that isn't supported.");
 +        case Err::NoMemory:   msg = trDyn("This 7z archive needs more memory to unpack than can be used safely."); break;
 +        case Err::NoFreeName: return trDyn("Could not find a free name in this folder.");
++        case Err::Nothing:    msg = trDyn("Nothing was extracted."); break;
 +        default:              msg = feArcErrorText(r.err); break;
      }
 -    if (S_ISREG(st.st_mode)) return feCopyFile(src, dst);
@@ -10507,7 +10509,7 @@ index f8ae7fb55ee..c4e655cba57 100644
 +    line(trDyn("Encrypted files skipped: %d"), r.encrypted);
 +    line(trDyn("Files with an unsupported compression method skipped: %d"), r.unsupported);
 +    line(trDyn("Names this drive can't store skipped: %d"), r.badNames);
-+    if (r.rolledBack) msg += std::string("\n") + trDyn("The new folder and everything extracted into it were removed.");
++    if (r.rolledBack && r.err != Err::Nothing) msg += std::string("\n") + trDyn("The new folder and everything extracted into it were removed.");
 +    return msg;
  }
 -static bool feRemoveRecursive(const std::string& p) {
@@ -10556,7 +10558,7 @@ index f8ae7fb55ee..c4e655cba57 100644
      std::string dir = feParentDir(dst), base = feBaseName(dst), stem = base, ext;
      size_t dot = base.find_last_of('.');
      if (dot != std::string::npos && dot != 0) { stem = base.substr(0, dot); ext = base.substr(dot); }
-@@ -135,7 +175,7 @@ static std::string feUniqueDest(const std::string& dst) {
+@@ -135,7 +177,7 @@ static std::string feUniqueDest(const std::string& dst) {
          if (i == 1) snprintf(suf, sizeof(suf), " copy");
          else        snprintf(suf, sizeof(suf), " copy %d", i);
          std::string cand = dir + "/" + stem + suf + ext;
@@ -10565,7 +10567,7 @@ index f8ae7fb55ee..c4e655cba57 100644
      }
      return std::string();   // exhausted: caller must NOT proceed (never clobber the original dst)
  }
-@@ -148,6 +188,11 @@ void NanoMenu::buildFileBrowser(const std::string& path, Ps3Level& out) {
+@@ -148,6 +190,11 @@ void NanoMenu::buildFileBrowser(const std::string& path, Ps3Level& out) {
      // root, so any directory is browsable/writable - the delete confirm is the safety net.
      std::string cur = path.empty() ? std::string("/storage") : path;
      mFeBrowsePath = cur;
@@ -10577,7 +10579,7 @@ index f8ae7fb55ee..c4e655cba57 100644
      GLuint folderNmap = nmapForIcon(62);   // folder glyph
      GLuint fileNmap   = nmapForIcon(25);   // document/page glyph
      out.title = cur;
-@@ -193,6 +238,13 @@ void NanoMenu::buildFileBrowser(const std::string& path, Ps3Level& out) {
+@@ -193,6 +240,13 @@ void NanoMenu::buildFileBrowser(const std::string& path, Ps3Level& out) {
      }
      for (const auto& n : files) {
          Ps3Item it; it.label = n; it.kind = PS3_FE_FILE; it.payloadStr = base + "/" + n;
@@ -10591,7 +10593,7 @@ index f8ae7fb55ee..c4e655cba57 100644
          // Size comes from the worker's listing. Re-stat-ing here would put back exactly the
          // per-entry round trip the worker exists to avoid.
          auto sit = sizes.find(n);
-@@ -212,7 +264,9 @@ void NanoMenu::buildFileBrowser(const std::string& path, Ps3Level& out) {
+@@ -212,7 +266,9 @@ void NanoMenu::buildFileBrowser(const std::string& path, Ps3Level& out) {
      // /storage: elsewhere the listing stays a faithful view of the directory.
      if (cur == "/storage") {
          for (const std::string& sn : shareNames) {
@@ -10602,7 +10604,7 @@ index f8ae7fb55ee..c4e655cba57 100644
              it.kind = PS3_FE_DIR; it.payloadStr = "/mnt/shares/" + sn;
              it.iconTex = iconTexForIcon(62); it.nmapTex = folderNmap; it.iconR = it.iconG = it.iconB = 1.0f;
              out.items.push_back(it);
-@@ -230,12 +284,115 @@ void NanoMenu::buildFileBrowser(const std::string& path, Ps3Level& out) {
+@@ -230,12 +286,115 @@ void NanoMenu::buildFileBrowser(const std::string& path, Ps3Level& out) {
      for (auto& it : out.items) it.desc = cur;
  }
  
@@ -10719,7 +10721,7 @@ index f8ae7fb55ee..c4e655cba57 100644
  }
  
  void NanoMenu::feOpen() {
-@@ -249,11 +406,24 @@ void NanoMenu::feOpen() {
+@@ -249,11 +408,24 @@ void NanoMenu::feOpen() {
  
  void NanoMenu::feNavigate(const std::string& path) {
      if (mPs3Stack.empty() || mPs3Stack.back().screenKind != FE_BROWSE) return;
@@ -10744,7 +10746,7 @@ index f8ae7fb55ee..c4e655cba57 100644
      int keep = mPs3Stack.back().sel;
      buildFileBrowser(mFeBrowsePath, mPs3Stack.back());
      int n = (int)mPs3Stack.back().items.size();
-@@ -271,17 +441,32 @@ bool NanoMenu::feBack() {
+@@ -271,17 +443,32 @@ bool NanoMenu::feBack() {
  
  void NanoMenu::feShowInfo(const std::string& path) {
      if (path.empty()) return;
@@ -10784,7 +10786,7 @@ index f8ae7fb55ee..c4e655cba57 100644
      if (haveStat) {
          if (isDir) {
              // Counting the contents means a full listing, which on a network share is a request to
-@@ -290,28 +475,28 @@ void NanoMenu::feShowInfo(const std::string& path) {
+@@ -290,28 +477,28 @@ void NanoMenu::feShowInfo(const std::string& path) {
              // to have this directory cached (the user just browsed it) the count is free; otherwise
              // it is left out rather than paid for.
              if (path.rfind("/mnt/shares/", 0) == 0 && !(mFbCacheValid && mFbCachePath == path)) {
@@ -10821,7 +10823,7 @@ index f8ae7fb55ee..c4e655cba57 100644
      if (body.empty()) body = "No information is available.";
      feInfoDialog(feBaseName(path), body);
  }
-@@ -326,30 +511,99 @@ void NanoMenu::feStartOp(int kind, const std::string& src, const std::string& ds
+@@ -326,30 +513,99 @@ void NanoMenu::feStartOp(int kind, const std::string& src, const std::string& ds
      // Worker captures only the shared result block + value strings (no `this`).
      std::thread([op, s, dt, kind, move]() {
          bool ok;
@@ -10929,7 +10931,7 @@ index f8ae7fb55ee..c4e655cba57 100644
      feInfoDialog(verb, msg);
  }
  
-@@ -360,16 +614,51 @@ void NanoMenu::feAction(const std::string& act) {
+@@ -360,16 +616,51 @@ void NanoMenu::feAction(const std::string& act) {
  
      if (act == "feopen") { if (!path.empty()) feNavigate(path); return; }
  
@@ -10985,7 +10987,7 @@ index f8ae7fb55ee..c4e655cba57 100644
              feInfoDialog("Paste", "Cannot paste a folder into itself.");
              return;
          }
-@@ -391,9 +680,9 @@ void NanoMenu::feAction(const std::string& act) {
+@@ -391,9 +682,9 @@ void NanoMenu::feAction(const std::string& act) {
              while (!nn.empty() && nn.back() == ' ') nn.pop_back();
              if (nn.empty() || nn == feBaseName(path)) return;
              std::string ndst = feJoin(dir, nn);
@@ -10998,7 +11000,7 @@ index f8ae7fb55ee..c4e655cba57 100644
              else feInfoDialog("Rename", "Rename failed.");
          });
          mOskPasswordMode = false; mOskPlaintext = true;   // plain text, not masked
-@@ -405,7 +694,8 @@ void NanoMenu::feAction(const std::string& act) {
+@@ -405,7 +696,8 @@ void NanoMenu::feAction(const std::string& act) {
          if (path.empty()) return;
          mFeDeleteTarget = path;
          mPs3DlgOptions.clear(); mPs3DlgSwatch.clear();
@@ -11008,7 +11010,7 @@ index f8ae7fb55ee..c4e655cba57 100644
          mPs3DlgOptions.push_back("Cancel");  mPs3DlgSwatch.push_back(-1);
          mPs3DlgOptions.push_back("Delete");  mPs3DlgSwatch.push_back(-1);
          mPs3DlgSel = 0; mPs3DlgOrigSel = 0;
-@@ -421,7 +711,7 @@ void NanoMenu::feAction(const std::string& act) {
+@@ -421,7 +713,7 @@ void NanoMenu::feAction(const std::string& act) {
  // Generic XMB info dialog (kind 0), mirrors the "info" action in xmbOptAction.
  void NanoMenu::feInfoDialog(const std::string& title, const std::string& body) {
      mPs3DlgOptions.clear(); mPs3DlgSwatch.clear();

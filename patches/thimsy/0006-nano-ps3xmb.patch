@@ -19267,7 +19267,7 @@ index 20b108caa40..48622b684a0 100644
  }
 \ No newline at end of file
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
-index 41460c4134e..e262a8aff93 100644
+index 41460c4134e..23fc1028d16 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 @@ -1,4 +1,8 @@
@@ -19676,7 +19676,7 @@ index 41460c4134e..e262a8aff93 100644
   "This Device": "هذا الجهاز",
   "This build does not include the Syncthing service.": "هذا الإصدار لا يتضمن خدمة Syncthing.",
   "Transferred": "المنقول",
-@@ -1899,5 +1950,2206 @@
+@@ -1899,5 +1950,2208 @@
   "save states": "حالات حفظ",
   "file": "ملف",
   "files": "ملفات",
@@ -21249,6 +21249,8 @@ index 41460c4134e..e262a8aff93 100644
 + "This archive's file names use an encoding that isn't supported.": "تستخدم أسماء الملفات في هذا الأرشيف ترميزًا غير مدعوم.",
 + "This 7z archive needs more memory to unpack than can be used safely.": "يحتاج أرشيف 7z هذا إلى ذاكرة لفك ضغطه أكثر مما يمكن استخدامه بأمان.",
 + "Names this drive can't store skipped: %d": "تم تخطي أسماء لا يمكن لهذا المحرك تخزينها: %d",
++ "Nothing was extracted.": "لم يُستخرج أي شيء.",
++ "This archive has too many files to open safely.": "يحتوي هذا الأرشيف على ملفات أكثر من أن يُفتح بأمان.",
 + "The new folder and everything extracted into it were removed.": "تمت إزالة المجلد الجديد وكل ما تم استخراجه إليه.",
 + "Can't create a zip here. Open the folder and compress what's inside instead.": "لا يمكن إنشاء ملف zip هنا. افتح المجلد واضغط محتوياته بدلاً من ذلك.",
 + "Links can't be compressed. Compress the file or folder it points to instead.": "لا يمكن ضغط الروابط. اضغط الملف أو المجلد الذي تشير إليه بدلاً من ذلك.",
@@ -21886,10 +21888,10 @@ index 41460c4134e..e262a8aff93 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
 new file mode 100644
-index 00000000000..3f20228966b
+index 00000000000..8ac7e0dcbcb
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
-@@ -0,0 +1,4155 @@
+@@ -0,0 +1,4157 @@
 +{
 + "Flycast's defaults for this pad": "Flycasts standarder for denne controller",
 + "This game may use its own mapping": "Dette spil bruger muligvis sin egen tildeling",
@@ -25410,6 +25412,8 @@ index 00000000000..3f20228966b
 + "This archive's file names use an encoding that isn't supported.": "Filnavnene i dette arkiv bruger en kodning, der ikke understøttes.",
 + "This 7z archive needs more memory to unpack than can be used safely.": "Dette 7z-arkiv kræver mere hukommelse at udpakke, end der sikkert kan bruges.",
 + "Names this drive can't store skipped: %d": "Navne, som dette drev ikke kan gemme, sprunget over: %d",
++ "Nothing was extracted.": "Intet blev udpakket.",
++ "This archive has too many files to open safely.": "Arkivet indeholder for mange filer til at kunne åbnes sikkert.",
 + "The new folder and everything extracted into it were removed.": "Den nye mappe og alt, der blev udpakket i den, blev fjernet.",
 + "Can't create a zip here. Open the folder and compress what's inside instead.": "Der kan ikke oprettes en zip-fil her. Åbn mappen, og komprimer indholdet i stedet.",
 + "Links can't be compressed. Compress the file or folder it points to instead.": "Links kan ikke komprimeres. Komprimer i stedet den fil eller mappe, de peger på.",
@@ -26046,7 +26050,7 @@ index 00000000000..3f20228966b
 + "%s Menu": "%s-menu"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
-index 807f860d69d..f3767f90721 100644
+index 807f860d69d..186022b43aa 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 @@ -1,4 +1,8 @@
@@ -26455,7 +26459,7 @@ index 807f860d69d..f3767f90721 100644
   "This Device": "Dieses Gerät",
   "This build does not include the Syncthing service.": "Dieser Build enthält den Syncthing-Dienst nicht.",
   "Transferred": "Übertragen",
-@@ -1897,5 +1948,2208 @@
+@@ -1897,5 +1948,2210 @@
   "save states": "Spielstände",
   "file": "Datei",
   "files": "Dateien",
@@ -28028,6 +28032,8 @@ index 807f860d69d..f3767f90721 100644
 + "This archive's file names use an encoding that isn't supported.": "Die Dateinamen in diesem Archiv verwenden eine nicht unterstützte Kodierung.",
 + "This 7z archive needs more memory to unpack than can be used safely.": "Dieses 7z-Archiv braucht zum Entpacken mehr Speicher, als sicher genutzt werden kann.",
 + "Names this drive can't store skipped: %d": "Übersprungene Namen, die dieses Laufwerk nicht speichern kann: %d",
++ "Nothing was extracted.": "Es wurde nichts extrahiert.",
++ "This archive has too many files to open safely.": "Dieses Archiv enthält zu viele Dateien, um sicher geöffnet zu werden.",
 + "The new folder and everything extracted into it were removed.": "Der neue Ordner und alles, was hinein entpackt wurde, wurden entfernt.",
 + "Can't create a zip here. Open the folder and compress what's inside instead.": "Hier kann keine ZIP-Datei erstellt werden. Öffne den Ordner und komprimiere stattdessen seinen Inhalt.",
 + "Links can't be compressed. Compress the file or folder it points to instead.": "Verknüpfungen können nicht komprimiert werden. Komprimiere stattdessen die Datei oder den Ordner, auf die sie zeigen.",
@@ -28667,10 +28673,10 @@ index 807f860d69d..f3767f90721 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
 new file mode 100644
-index 00000000000..1f87f9eba57
+index 00000000000..202e0bea0f4
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
-@@ -0,0 +1,4155 @@
+@@ -0,0 +1,4157 @@
 +{
 + "Flycast's defaults for this pad": "Προεπιλογές του Flycast για αυτό το χειριστήριο",
 + "This game may use its own mapping": "Αυτό το παιχνίδι μπορεί να έχει δική του αντιστοίχιση",
@@ -32191,6 +32197,8 @@ index 00000000000..1f87f9eba57
 + "This archive's file names use an encoding that isn't supported.": "Τα ονόματα αρχείων σε αυτό το αρχείο χρησιμοποιούν κωδικοποίηση που δεν υποστηρίζεται.",
 + "This 7z archive needs more memory to unpack than can be used safely.": "Αυτό το αρχείο 7z χρειάζεται περισσότερη μνήμη για αποσυμπίεση από όση μπορεί να χρησιμοποιηθεί με ασφάλεια.",
 + "Names this drive can't store skipped: %d": "Παραλείφθηκαν ονόματα που δεν μπορεί να αποθηκεύσει αυτή η μονάδα: %d",
++ "Nothing was extracted.": "Δεν εξήχθη τίποτα.",
++ "This archive has too many files to open safely.": "Αυτό το συμπιεσμένο αρχείο έχει πάρα πολλά αρχεία για να ανοίξει με ασφάλεια.",
 + "The new folder and everything extracted into it were removed.": "Ο νέος φάκελος και ό,τι εξήχθη σε αυτόν αφαιρέθηκαν.",
 + "Can't create a zip here. Open the folder and compress what's inside instead.": "Δεν μπορεί να δημιουργηθεί zip εδώ. Ανοίξτε τον φάκελο και συμπιέστε το περιεχόμενό του.",
 + "Links can't be compressed. Compress the file or folder it points to instead.": "Οι σύνδεσμοι δεν μπορούν να συμπιεστούν. Συμπιέστε το αρχείο ή τον φάκελο στον οποίο δείχνουν.",
@@ -32827,7 +32835,7 @@ index 00000000000..1f87f9eba57
 + "%s Menu": "Μενού %s"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
-index 8735fdbe40f..e0c2c2c780d 100644
+index 8735fdbe40f..3283aab6a97 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 @@ -1,4 +1,8 @@
@@ -33236,7 +33244,7 @@ index 8735fdbe40f..e0c2c2c780d 100644
   "This Device": "Este dispositivo",
   "This build does not include the Syncthing service.": "Esta compilación no incluye el servicio Syncthing.",
   "Transferred": "Transferido",
-@@ -1911,5 +1962,2194 @@
+@@ -1911,5 +1962,2196 @@
   "save states": "estados",
   "file": "archivo",
   "files": "archivos",
@@ -34795,6 +34803,8 @@ index 8735fdbe40f..e0c2c2c780d 100644
 + "This archive's file names use an encoding that isn't supported.": "Los nombres de archivo de este archivo comprimido usan una codificación no compatible.",
 + "This 7z archive needs more memory to unpack than can be used safely.": "Este archivo 7z necesita más memoria para descomprimirse de la que se puede usar con seguridad.",
 + "Names this drive can't store skipped: %d": "Nombres que esta unidad no puede guardar omitidos: %d",
++ "Nothing was extracted.": "No se extrajo nada.",
++ "This archive has too many files to open safely.": "Este archivo comprimido tiene demasiados archivos para abrirse con seguridad.",
 + "The new folder and everything extracted into it were removed.": "Se eliminaron la carpeta nueva y todo lo que se extrajo en ella.",
 + "Can't create a zip here. Open the folder and compress what's inside instead.": "No se puede crear un zip aquí. Abre la carpeta y comprime su contenido.",
 + "Links can't be compressed. Compress the file or folder it points to instead.": "Los enlaces no se pueden comprimir. Comprime el archivo o la carpeta a la que apuntan.",
@@ -35434,10 +35444,10 @@ index 8735fdbe40f..e0c2c2c780d 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
 new file mode 100644
-index 00000000000..0b8788babad
+index 00000000000..baa54a56c0c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
-@@ -0,0 +1,4155 @@
+@@ -0,0 +1,4157 @@
 +{
 + "Flycast's defaults for this pad": "Flycastin oletukset tälle ohjaimelle",
 + "This game may use its own mapping": "Tämä peli voi käyttää omaa näppäinasetteluaan",
@@ -38958,6 +38968,8 @@ index 00000000000..0b8788babad
 + "This archive's file names use an encoding that isn't supported.": "Tämän arkiston tiedostonimet käyttävät merkistöä, jota ei tueta.",
 + "This 7z archive needs more memory to unpack than can be used safely.": "Tämän 7z-arkiston purkaminen vaatii enemmän muistia kuin voidaan turvallisesti käyttää.",
 + "Names this drive can't store skipped: %d": "Ohitetut nimet, joita tämä asema ei voi tallentaa: %d",
++ "Nothing was extracted.": "Mitään ei purettu.",
++ "This archive has too many files to open safely.": "Arkistossa on liian monta tiedostoa turvallisesti avattavaksi.",
 + "The new folder and everything extracted into it were removed.": "Uusi kansio ja kaikki siihen puretut poistettiin.",
 + "Can't create a zip here. Open the folder and compress what's inside instead.": "Tähän ei voi luoda zip-tiedostoa. Avaa kansio ja pakkaa sen sisältö.",
 + "Links can't be compressed. Compress the file or folder it points to instead.": "Linkkejä ei voi pakata. Pakkaa sen sijaan tiedosto tai kansio, johon ne osoittavat.",
@@ -39594,7 +39606,7 @@ index 00000000000..0b8788babad
 + "%s Menu": "%s-valikko"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
-index 0ced4d0cba7..1ce4df8d672 100644
+index 0ced4d0cba7..61c60494d06 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 @@ -1,4 +1,8 @@
@@ -40005,7 +40017,7 @@ index 0ced4d0cba7..1ce4df8d672 100644
   "This Device": "Cet appareil",
   "This build does not include the Syncthing service.": "Cette version n'inclut pas le service Syncthing.",
   "Transferred": "Transféré",
-@@ -1897,5 +1948,2208 @@
+@@ -1897,5 +1948,2210 @@
   "save states": "états",
   "file": "fichier",
   "files": "fichiers",
@@ -41578,6 +41590,8 @@ index 0ced4d0cba7..1ce4df8d672 100644
 + "This archive's file names use an encoding that isn't supported.": "Les noms de fichiers de cette archive utilisent un encodage non pris en charge.",
 + "This 7z archive needs more memory to unpack than can be used safely.": "Cette archive 7z demande plus de mémoire pour être décompressée que ce qui peut être utilisé sans risque.",
 + "Names this drive can't store skipped: %d": "Noms que ce lecteur ne peut pas stocker ignorés : %d",
++ "Nothing was extracted.": "Rien n'a été extrait.",
++ "This archive has too many files to open safely.": "Cette archive contient trop de fichiers pour être ouverte en toute sécurité.",
 + "The new folder and everything extracted into it were removed.": "Le nouveau dossier et tout ce qui y a été extrait ont été supprimés.",
 + "Can't create a zip here. Open the folder and compress what's inside instead.": "Impossible de créer un zip ici. Ouvrez le dossier et compressez plutôt son contenu.",
 + "Links can't be compressed. Compress the file or folder it points to instead.": "Les liens ne peuvent pas être compressés. Compressez plutôt le fichier ou le dossier vers lequel ils pointent.",
@@ -42217,10 +42231,10 @@ index 0ced4d0cba7..1ce4df8d672 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
 new file mode 100644
-index 00000000000..2dd55a8604f
+index 00000000000..bd93fca5db8
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
-@@ -0,0 +1,4155 @@
+@@ -0,0 +1,4157 @@
 +{
 + "Flycast's defaults for this pad": "ברירות המחדל של Flycast לבקר זה",
 + "This game may use its own mapping": "ייתכן שהמשחק משתמש במיפוי משלו",
@@ -45741,6 +45755,8 @@ index 00000000000..2dd55a8604f
 + "This archive's file names use an encoding that isn't supported.": "שמות הקבצים בארכיון זה משתמשים בקידוד שאינו נתמך.",
 + "This 7z archive needs more memory to unpack than can be used safely.": "ארכיון 7z זה דורש יותר זיכרון לפריסה ממה שניתן להשתמש בו בבטחה.",
 + "Names this drive can't store skipped: %d": "דולגו שמות שכונן זה לא יכול לאחסן: %d",
++ "Nothing was extracted.": "דבר לא חולץ.",
++ "This archive has too many files to open safely.": "בארכיון זה יש יותר מדי קבצים לפתיחה בטוחה.",
 + "The new folder and everything extracted into it were removed.": "התיקייה החדשה וכל מה שחולץ אליה הוסרו.",
 + "Can't create a zip here. Open the folder and compress what's inside instead.": "לא ניתן ליצור כאן קובץ zip. פתח את התיקייה ודחוס את התוכן שבה.",
 + "Links can't be compressed. Compress the file or folder it points to instead.": "לא ניתן לדחוס קישורים. דחוס את הקובץ או התיקייה שאליהם הם מפנים.",
@@ -46377,7 +46393,7 @@ index 00000000000..2dd55a8604f
 + "%s Menu": "תפריט %s"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
-index fabc43cd0d8..dc583bf96b9 100644
+index fabc43cd0d8..030dae36252 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 @@ -1,4 +1,8 @@
@@ -46786,7 +46802,7 @@ index fabc43cd0d8..dc583bf96b9 100644
   "This Device": "Questo dispositivo",
   "This build does not include the Syncthing service.": "Questa build non include il servizio Syncthing.",
   "Transferred": "Trasferito",
-@@ -1904,5 +1955,2201 @@
+@@ -1904,5 +1955,2203 @@
   "save states": "stati",
   "file": "file",
   "files": "file",
@@ -48352,6 +48368,8 @@ index fabc43cd0d8..dc583bf96b9 100644
 + "This archive's file names use an encoding that isn't supported.": "I nomi dei file in questo archivio usano una codifica non supportata.",
 + "This 7z archive needs more memory to unpack than can be used safely.": "Questo archivio 7z richiede più memoria per l'estrazione di quanta se ne possa usare in sicurezza.",
 + "Names this drive can't store skipped: %d": "Nomi che questa unità non può memorizzare ignorati: %d",
++ "Nothing was extracted.": "Non è stato estratto nulla.",
++ "This archive has too many files to open safely.": "Questo archivio contiene troppi file per essere aperto in sicurezza.",
 + "The new folder and everything extracted into it were removed.": "La nuova cartella e tutto ciò che vi è stato estratto sono stati rimossi.",
 + "Can't create a zip here. Open the folder and compress what's inside instead.": "Impossibile creare uno zip qui. Apri la cartella e comprimi il suo contenuto.",
 + "Links can't be compressed. Compress the file or folder it points to instead.": "I collegamenti non possono essere compressi. Comprimi il file o la cartella a cui puntano.",
