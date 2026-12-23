@@ -33,6 +33,7 @@ NanoPlatform.cpp
 NanoMenu.cpp
 NanoLaunchCommit.cpp
 NanoPkgList.cpp
+NanoMenuTurn.cpp
 NanoMenuXmb.cpp
 NanoMenuShaders.cpp
 NanoMenuEffects.cpp

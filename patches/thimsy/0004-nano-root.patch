@@ -39413,10 +39413,14 @@ index 00000000000..de726e4ac3e
 +
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoVideo.cpp b/frameworks/base/cmds/gammaos-nano/NanoVideo.cpp
-index 9fb770e4fa5..20e8582c8aa 100644
+index 9fb770e4fa5..93730324f0d 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoVideo.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoVideo.cpp
-@@ -4,6 +4,7 @@
+@@ -1,28 +1,34 @@
+ #include "NanoVideo.h"
++#include "NanoFeatures.gen.h"
+ #include "NanoTsDescramble.h"  // shared MPEG-TS descramble data source
+ #include "NanoHls.h"           // in-process HTTP/HLS fetcher (IPTV streaming)
  
  #include <GLES2/gl2ext.h>      // GL_TEXTURE_EXTERNAL_OES
  #include <fcntl.h>
@@ -39424,6 +39428,190 @@ index 9fb770e4fa5..20e8582c8aa 100644
  #include <time.h>
  #include <unistd.h>
  #include <chrono>
+ #include <cstring>
+ 
++#if NANO_HAS_DECODER_TEXTURES
+ #include <gui/BufferQueue.h>
+ #include <gui/IGraphicBufferConsumer.h>
+ #include <gui/IGraphicBufferProducer.h>
++#endif
+ 
+ #include <android/log.h>
+ #include <cutils/properties.h>  // persist.gammaos.nano.vid.mpeg2avoffms (MPEG-2 .ts A/V presentation skew)
+ #define LOGV(...) __android_log_print(ANDROID_LOG_INFO, "nanovideo", __VA_ARGS__)
+ #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "nanovideo", __VA_ARGS__)
+ 
++#if NANO_HAS_DECODER_TEXTURES
+ using android::BufferQueue;
+ using android::GLConsumer;
+ using android::IGraphicBufferConsumer;
+ using android::IGraphicBufferProducer;
+ using android::Surface;
++#endif
+ using android::sp;
+ using android::tsNeedsDescramble;
+ using android::tsMakeDataSource;
+@@ -46,6 +52,7 @@ static int64_t monoNs() {
+ // plain GL textures, sidestepping the vendor-format EGL import entirely. Overridable with
+ // persist.gammaos.nano.vid.yuv (1 = force on, 0 = force off) for testing on any SoC.
+ static bool nanoVideoUseYuvPath() {
++    if constexpr (!feature::kDecoderTextures) return true;
+     static int cached = -1;
+     if (cached >= 0) return cached == 1;
+     char v[PROPERTY_VALUE_MAX] = {};
+@@ -202,6 +209,7 @@ bool NanoVideo::openBegin(int wHint, int hHint) {
+         return true;
+     }
+ 
++#if NANO_HAS_DECODER_TEXTURES
+     glGenTextures(1, &mTexId);
+     if (!mTexId) { LOGE("openBegin: glGenTextures failed"); return false; }
+     glBindTexture(GL_TEXTURE_EXTERNAL_OES, mTexId);
+@@ -220,6 +228,22 @@ bool NanoVideo::openBegin(int wHint, int hHint) {
+     mSurface = new Surface(producer);
+     mCodecWindow = mSurface.get();
+     return true;
++#else
++    return false;
++#endif
++}
++
++void NanoVideo::sizeConsumer() {
++#if NANO_HAS_DECODER_TEXTURES
++    if (mConsumer != nullptr) mConsumer->setDefaultBufferSize(mWidth, mHeight);
++#endif
++}
++
++void NanoVideo::dropConsumer() {
++#if NANO_HAS_DECODER_TEXTURES
++    mConsumer.clear();        // releases the GL texture image + consumer
++    mSurface.clear();
++#endif
+ }
+ 
+ // The ANativeWindow the codec decodes into. OES path: the GLConsumer's producer Surface.
+@@ -227,7 +251,9 @@ bool NanoVideo::openBegin(int wHint, int hHint) {
+ // so the reader's buffers match the decoder output (openBegin only has size hints; the real
+ // dimensions are set on mWidth/mHeight from the extractor/format before configure).
+ ANativeWindow* NanoVideo::outputWindow() {
++#if NANO_HAS_DECODER_TEXTURES
+     if (!mYuvMode) return mSurface.get();
++#endif
+     if (!mImageReader) {
+         int w = mWidth > 0 ? mWidth : 1, h = mHeight > 0 ? mHeight : 1;
+         // maxImages: give the HW decoder a healthy pool of output buffers (DPB + in-flight);
+@@ -286,7 +312,7 @@ bool NanoVideo::openAsyncRun(const std::string& path) {
+     AMediaFormat_getInt64(fmt, AMEDIAFORMAT_KEY_DURATION, &durUs);
+     mWidth = w > 0 ? w : 1; mHeight = h > 0 ? h : 1;
+     mDurationSec = durUs > 0 ? durUs / 1e6 : 0.0;
+-    if (mConsumer != nullptr) mConsumer->setDefaultBufferSize(mWidth, mHeight);   // resize from hint (IPC, not GL)
++    sizeConsumer();   // resize from hint (IPC, not GL)
+ 
+     AMediaExtractor_selectTrack(mEx, mVideoTrack);
+     std::string mimeStr = mime;   // copy before fmt is deleted
+@@ -388,7 +414,7 @@ bool NanoVideo::openAsyncRunUrl(const std::string& url) {
+     AMediaFormat_getInt64(fmt, AMEDIAFORMAT_KEY_DURATION, &durUs);
+     mWidth = w > 0 ? w : 1; mHeight = h2 > 0 ? h2 : 1;
+     mDurationSec = durUs > 0 ? durUs / 1e6 : 0.0;   // 0 for live
+-    if (mConsumer != nullptr) mConsumer->setDefaultBufferSize(mWidth, mHeight);
++    sizeConsumer();
+ 
+     AMediaExtractor_selectTrack(mEx, mVideoTrack);
+     std::string mimeStr = mime;
+@@ -441,7 +467,7 @@ bool NanoVideo::openAsyncRunFed(const std::string& mime, int width, int height,
+     }
+     mWidth = width > 0 ? width : 1; mHeight = height > 0 ? height : 1;
+     mDurationSec = 0.0;
+-    if (mConsumer != nullptr) mConsumer->setDefaultBufferSize(mWidth, mHeight);
++    sizeConsumer();
+     if (mCancel.load()) { mFed = false; return false; }
+ 
+     mCodec = createFedDecoder(false);
+@@ -872,7 +898,7 @@ void NanoVideo::decodeLoop() {
+             int32_t w = 0, h = 0;
+             if (AMediaFormat_getInt32(of, AMEDIAFORMAT_KEY_WIDTH, &w) && w > 0) mWidth = w;
+             if (AMediaFormat_getInt32(of, AMEDIAFORMAT_KEY_HEIGHT, &h) && h > 0) mHeight = h;
+-            if (mConsumer != nullptr) mConsumer->setDefaultBufferSize(mWidth, mHeight);
++            sizeConsumer();
+             AMediaFormat_delete(of);
+             hardErr = 0; inFail = 0;
+             lastProgressNs = monoNs();
+@@ -1196,9 +1222,13 @@ bool NanoVideo::updateFrame() {
+         AImage_delete(img);           // release the buffer straight back to the decoder
+         return true;
+     }
++#if NANO_HAS_DECODER_TEXTURES
+     if (mConsumer == nullptr) return false;
+     android::status_t r = mConsumer->updateTexImage();
+     return r == android::OK;
++#else
++    return false;
++#endif
+ }
+ 
+ // Copy an acquired YUV_420_888 image into the three GL_LUMINANCE textures (Y, Cb, Cr),
+@@ -1258,8 +1288,10 @@ void NanoVideo::uploadYuvImage(AImage* img) {
+ }
+ 
+ void NanoVideo::getTransform(float m[16]) {
+-    if (mConsumer != nullptr) mConsumer->getTransformMatrix(m);
+-    else { for (int i = 0; i < 16; i++) m[i] = 0.0f; m[0] = m[5] = m[10] = m[15] = 1.0f; }
++#if NANO_HAS_DECODER_TEXTURES
++    if (mConsumer != nullptr) { mConsumer->getTransformMatrix(m); return; }
++#endif
++    { for (int i = 0; i < 16; i++) m[i] = 0.0f; m[0] = m[5] = m[10] = m[15] = 1.0f; }
+ }
+ 
+ void NanoVideo::play() {
+@@ -1299,8 +1331,7 @@ void NanoVideo::release() {
+     freeHls();                // after the extractor (HLS fetcher backed the custom source)
+     if (mImageReader) { AImageReader_delete(mImageReader); mImageReader = nullptr; }   // after the codec (its producer)
+     mCodecWindow = nullptr;
+-    mConsumer.clear();        // releases the GL texture image + consumer
+-    mSurface.clear();
++    dropConsumer();
+     if (mTexId) { glDeleteTextures(1, &mTexId); mTexId = 0; }
+     if (mTexY || mTexU || mTexV) { GLuint t[3] = {mTexY, mTexU, mTexV}; glDeleteTextures(3, t); mTexY = mTexU = mTexV = 0; }
+     if (mYuvProg) { glDeleteProgram(mYuvProg); mYuvProg = 0; }
+@@ -1366,8 +1397,7 @@ void NanoVideo::finishRelease() {
+     if (mReleaseThread.joinable()) mReleaseThread.join();   // done already -> instant
+     if (mImageReader) { AImageReader_delete(mImageReader); mImageReader = nullptr; }   // codec (its producer) freed on the bg thread above
+     mCodecWindow = nullptr;
+-    mConsumer.clear();
+-    mSurface.clear();
++    dropConsumer();
+     if (mTexId) { glDeleteTextures(1, &mTexId); mTexId = 0; }
+     if (mTexY || mTexU || mTexV) { GLuint t[3] = {mTexY, mTexU, mTexV}; glDeleteTextures(3, t); mTexY = mTexU = mTexV = 0; }
+     if (mYuvProg) { glDeleteProgram(mYuvProg); mYuvProg = 0; }
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoVideo.h b/frameworks/base/cmds/gammaos-nano/NanoVideo.h
+index 49374e392a6..13595820443 100644
+--- a/frameworks/base/cmds/gammaos-nano/NanoVideo.h
++++ b/frameworks/base/cmds/gammaos-nano/NanoVideo.h
+@@ -21,8 +21,11 @@
+ #include <thread>
+ #include <vector>
+ 
++#include "NanoFeatures.gen.h"
++#if NANO_HAS_DECODER_TEXTURES
+ #include <gui/GLConsumer.h>
+ #include <gui/Surface.h>
++#endif
+ #include <media/NdkImage.h>
+ #include <media/NdkImageReader.h>
+ #include <media/NdkMediaCodec.h>
+@@ -203,8 +206,12 @@ private:
+ 
+     // GL output path (libgui): BufferQueue -> GLConsumer(OES tex) + Surface(producer).
+     GLuint mTexId = 0;
++#if NANO_HAS_DECODER_TEXTURES
+     android::sp<android::GLConsumer> mConsumer;
+     android::sp<android::Surface> mSurface;
++#endif
++    void sizeConsumer();   // its buffers at mWidth x mHeight; nothing on the YUV path
++    void dropConsumer();
+ 
+     // Alternate GL output path (YUV) for GPUs whose EGL driver cannot import the vendor
+     // decoder's private YUV buffer as a GL_TEXTURE_EXTERNAL_OES image (Mali on Unisoc
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoWifiResult.h b/frameworks/base/cmds/gammaos-nano/NanoWifiResult.h
 new file mode 100644
 index 00000000000..2636fd81b72

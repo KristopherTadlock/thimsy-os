@@ -22,6 +22,25 @@
    }
   },
   {
+   "id": "scanout",
+   "title": "Drawing to the display itself",
+   "platforms": {
+    "firmware": "on",
+    "linux": "on",
+    "android": {"off": "Android keeps the display to itself and gives an app a window"}
+   },
+   "sources": ["NanoMenuDrm.cpp", "NanoMenuDrmBuffers.cpp"]
+  },
+  {
+   "id": "decoder-textures",
+   "title": "Video shown straight from the decoder's memory",
+   "platforms": {
+    "firmware": "on",
+    "linux": "on",
+    "android": {"off": "needs Android's own window library, which an app may not use; each frame is copied"}
+   }
+  },
+  {
    "id": "app-window",
    "title": "A window the system gives Nano and may take away",
    "platforms": {

@@ -69,14 +69,7 @@ namespace android {
 int sDrmFd = -1;
 std::vector<DrmDisplay> sDrmDisplays;
 bool sDrmActive = false;
-int sDrmRotationDeg = 0;
-int sDrmHomeTurnDeg = 0;   // the Screen Orientation row's turn of the home (NanoMenuDrm.h; ORIENT W40-D4b)
-int drmContentTurnDeg() { return android::canvasturn::contentTurn(sDrmRotationDeg, sDrmHomeTurnDeg); }
 bool sDrmZeroCopy = false;
-bool sDrmGlRotation = false;
-bool sDrmYFlipForPrime = false;
-bool sDrmFlipH = false;
-bool sDrmFlipV = false;
 bool sDrmVblankBroken = false;
 bool sDrmFrameSync = true;
 bool sDrmLowLatency = false;
@@ -95,7 +88,6 @@ int sCrtcPending[kMaxCrtcTrack] = {0};
 int sCrtcTrackCount = 0;
 int sVsyncEnabled = -1;
 bool sDrasticQrFastPath = false;
-float sDrmRotMat[4] = {1.0f, 0.0f, 0.0f, 1.0f};
 
 PFNEGLCREATEIMAGEKHRPROC sEglCreateImageKHR = nullptr;
 PFNEGLDESTROYIMAGEKHRPROC sEglDestroyImageKHR = nullptr;
@@ -439,70 +431,6 @@ void drmStop() {
     sDrmDisplays.clear();
     sDrmFd = -1;
     nanohost::event("drm_stop");
-}
-
-// ---------------------------------------------------------------------------
-// Orientation (the same arithmetic as NanoMenuDrm.cpp: the shaders depend on it)
-// ---------------------------------------------------------------------------
-
-void drmBuildInstallMatrix(float out[4], int degrees) {
-    canvasturn::installMatrix((degrees < 0) ? sDrmRotationDeg : degrees, sDrmRotationDeg, sDrmFlipH,
-                              sDrmFlipV, out);
-}
-
-void nanoSetOverlayRenderRotation(int rot) {
-    if (sDrmActive) return;
-    canvasturn::rotationMatrix((rot & 3) * 90, sDrmRotMat);
-    sDrmGlRotation = (rot & 3) != 0;
-}
-
-// A turned canvas (NanoCanvasTurn.h): as NanoMenuDrm.cpp. The host's layer is never turned (its
-// overlay layer fake makes turnDeg 0; a panel flip alone still takes the matrix), but the shared
-// render paths call these.
-namespace {
-int sCanvasPanelDeg = 0;
-int sCanvasHomeTurnDeg = 0;
-int sCanvasW = 0;
-int sCanvasH = 0;
-
-bool canvasTurned() { return sCanvasPanelDeg != 0 || sCanvasHomeTurnDeg != 0; }
-}  // namespace
-
-void nanoSetCanvasTurn(int panelDeg, int homeTurnDeg, int canvasW, int canvasH) {
-    if (sDrmActive) return;
-    sCanvasPanelDeg = canvasturn::normalized(panelDeg);
-    sCanvasHomeTurnDeg = canvasturn::normalized(homeTurnDeg);
-    sCanvasW = canvasW;
-    sCanvasH = canvasH;
-    if (canvasturn::canvasMatrixFor(sCanvasPanelDeg, sCanvasHomeTurnDeg, sDrmFlipH, sDrmFlipV, sDrmRotMat))
-        sDrmGlRotation = true;
-}
-
-bool nanoCanvasOwn() { return !sDrmActive && sCanvasW > 0; }
-
-int nanoTargetTurnDeg() {
-    return sDrmActive ? drmContentTurnDeg() : canvasturn::contentTurn(sCanvasPanelDeg, sCanvasHomeTurnDeg);
-}
-
-int nanoTargetHomeTurnDeg() { return sDrmActive ? sDrmHomeTurnDeg : sCanvasHomeTurnDeg; }
-
-bool nanoTargetEffectHalfTurn() {
-    return sDrmActive ? canvasturn::effectHalfTurnForHomeTurn(sDrmRotationDeg, sDrmHomeTurnDeg,
-                                                              sDrmYFlipForPrime, sDrmFlipH, sDrmFlipV)
-                      : canvasturn::effectHalfTurnForCanvas(sCanvasPanelDeg, sCanvasHomeTurnDeg, sDrmFlipH,
-                                                            sDrmFlipV);
-}
-
-bool nanoTargetTurned() { return (sDrmActive && sDrmGlRotation) || canvasTurned(); }
-
-void nanoTargetViewport(int logicalW, int logicalH) {
-    if (sDrmGlRotation && sDrmZeroCopy) {
-        glViewport(0, 0, (GLsizei)sAhbTarget.w, (GLsizei)sAhbTarget.h);
-    } else if (canvasTurned() && sCanvasW > 0 && sCanvasH > 0) {
-        glViewport(0, 0, sCanvasW, sCanvasH);
-    } else {
-        glViewport(0, 0, logicalW, logicalH);
-    }
 }
 
 void drmResolveTurnedTargets(int) {}  // no turned panels on the host

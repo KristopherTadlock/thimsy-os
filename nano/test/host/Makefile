@@ -290,7 +290,10 @@ HEADLESS_LEFT_OUT := $(shell sed -n 's/^ *set.NANO_FEATURE_FILES_[A-Z0-9_]* *\([
 # firmware's SurfaceFlinger code (against stand-ins), and the app's.
 HEADLESS_WINDOW_firmware := $(filter platform/firmware/Sf%.cpp,$(SRC_firmware))
 HEADLESS_WINDOW_android := platform/android/WindowMenu.cpp
-HEADLESS_SRCS := $(filter-out $(HEADLESS_LEFT_OUT) $(HEADLESS_OFF),$(SRC_core)) $(SRC_host) \
+# The app has no display of its own to scan out to, so neither has the host with its features.
+HEADLESS_NO_SCANOUT_android := platform/host/DrmHost.cpp platform/host/FakeDisplay.cpp platform/host/FakeDisplayDrm.cpp
+HEADLESS_SRCS := $(filter-out $(HEADLESS_LEFT_OUT) $(HEADLESS_OFF),$(SRC_core)) \
+	$(filter-out $(HEADLESS_NO_SCANOUT_$(HOST_FEATURES)),$(SRC_host)) \
 	$(HEADLESS_WINDOW_$(HOST_FEATURES))
 HEADLESS_OBJS := $(patsubst %.cpp,$(HEADLESS_O)/obj/%.o,$(filter %.cpp,$(HEADLESS_SRCS))) \
 	$(HEADLESS_O)/obj/nanosvg/nanosvg_impl.o
@@ -445,7 +448,7 @@ ifeq ($(HL_DRM_MISSING),)
 HL_TESTS += drm_host_test
 endif
 endif
-HL_DRM_OBJS := $(patsubst %,$(HL_O)/obj/platform/host/%.o,DrmHost FakeDisplayDrm FrameCapture)
+HL_DRM_OBJS := $(patsubst %,$(HL_O)/obj/platform/host/%.o,DrmHost FakeDisplayDrm FrameCapture) $(HL_O)/obj/NanoMenuTurn.o
 hl_objs_drm_host_test := $(HL_DRM_OBJS) $(HL_O)/obj/platform/host/HostControl.o \
 	$(HL_O)/obj/test/host/glstub/glue.o $(HL_O)/glstub/drm_host_gen.o
 HL_PLATFORM_OBJS := $(patsubst %.cpp,$(HL_O)/obj/%.o,$(HL_PLATFORM_SRCS))

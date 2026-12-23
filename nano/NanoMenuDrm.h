@@ -151,7 +151,15 @@ static constexpr int kMaxCrtcTrack = 8;
 
 extern int sDrmFd;
 extern std::vector<DrmDisplay> sDrmDisplays;
+// Nano draws to the display itself (feature::kScanout). Known to be false where a build has no such code, so
+// the compiler leaves out every branch that asks, and what those branches name need not exist.
+#if NANO_HAS_SCANOUT
 extern bool sDrmActive;
+extern bool sDrmZeroCopy;
+#else
+inline constexpr bool sDrmActive = false;
+inline constexpr bool sDrmZeroCopy = false;
+#endif
 extern int sDrmRotationDeg;
 // The user's turn of the DRM-direct home on top of the install rotation (the Screen Orientation row,
 // NanoCanvasTurn.h homeTurnFor; ORIENT W40-D4b). A platform sets it before readyToRun (Linux's
@@ -160,7 +168,6 @@ extern int sDrmHomeTurnDeg;
 // The turn the DRM-direct home draws with: sDrmRotationDeg and sDrmHomeTurnDeg (canvasturn::contentTurn).
 // sDrmRotationDeg alone stays the panel's install, which the PRIME y-flip rule reads.
 int drmContentTurnDeg();
-extern bool sDrmZeroCopy;
 extern bool sDrmGlRotation;
 extern bool sDrmYFlipForPrime;
 // User-requested orientation correction for panels that scan out mirrored
@@ -253,6 +260,12 @@ extern int sRingPrimedCount;
 // index.
 #define sAhbTarget           (sAhbRingPrimary[sRingRenderIdx])
 #define sAhbTargetSecondary  (sAhbRingSecondary[sRingRenderIdx])
+
+// The second screen has its ring: Nano draws to two displays itself.
+inline bool drmSecondRing() {
+    if constexpr (feature::kScanout) return sAhbTargetSecondary.glFbo != 0;
+    else return false;
+}
 
 extern int sDrmPrimaryIdx;
 extern int64_t sDrmRescanDeadlineNs;

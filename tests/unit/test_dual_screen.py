@@ -464,7 +464,7 @@ class Nano(Sections):
         tick = function(self.left(NANO + "NanoMenuOverlay.cpp"), "void NanoMenu::panelAppTick() {")
         self.assertIn("if (!sAdopted && (mDualPanel || mMonitorSecond)) {", tick)
         self.assertIn("if (!mDualPanel && !mMonitorSecond) {", tick)
-        self.assertIn('leaving = strcmp(mode, "dual") != 0 || !nanodisplay::monitorConnected();', tick)
+        self.assertIn('leaving = strcmp(mode, "dual") != 0 || !nanomonitor::monitorConnected();', tick)
         self.assertIn("if (leaving || gone) {", tick)
         self.assertNotIn("if (!mDualPanel || gone) {", tick)
         # Back reaches it on the monitor too (the second screen's id, with no panel surface).

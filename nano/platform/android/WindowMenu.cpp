@@ -27,6 +27,21 @@
 
 namespace android {
 
+// A config for the window, and for the small offscreen surface Nano starts on: the context has one config,
+// so it must do for both.
+EGLConfig getEglConfig(const EGLDisplay& display, bool wantAlpha) {
+    for (const EGLint surfaces : {EGL_WINDOW_BIT | EGL_PBUFFER_BIT, EGL_PBUFFER_BIT}) {   // a host may have no windows
+        const EGLint attribs[] = {EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT, EGL_SURFACE_TYPE, surfaces,
+                                  EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8,
+                                  EGL_ALPHA_SIZE, wantAlpha ? 8 : 0, EGL_DEPTH_SIZE, 0, EGL_NONE};
+        EGLint count = 0;
+        EGLConfig config = nullptr;
+        eglChooseConfig(display, attribs, &config, 1, &count);
+        if (config != nullptr) return config;
+    }
+    return nullptr;
+}
+
 // The end of readyToRun: the window in place of the pbuffer the start was drawn on.
 status_t NanoMenu::windowMake() {
     nanoseam::window::Options options;

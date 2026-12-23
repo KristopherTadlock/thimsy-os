@@ -25,6 +25,8 @@ set(NANO_OFF_SOURCES_android
     NanoBootChime.cpp
     NanoBtStable.cpp
     NanoMenuDrasticPark.cpp
+    NanoMenuDrm.cpp
+    NanoMenuDrmBuffers.cpp
     NanoMenuPdf.cpp
     NanoMenuRgbFollow.cpp
     NanoMenuSyncthing.cpp

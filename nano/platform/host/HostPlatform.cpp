@@ -43,6 +43,7 @@
 #include <nanocompat/nanocompat.h>
 
 #include "FakeDisplay.h"  // G7-display
+#include "NanoFeatures.gen.h"
 #include "FakeLauncher.h"  // G7-launch-b
 #include "FakePower.h"  // G7-power
 #include "FakeInput.h"  // G7-input
@@ -166,7 +167,7 @@ std::unique_ptr<nanoplat::Platform> nanoplat::createPlatform(const PlatformArgs&
     nanoseam::touchviz::setNanoDrawsForTest(cfg.touchVizNanoDraws);
     std::unique_ptr<nanoplat::Platform> platform(new HostPlatform(std::move(cfg)));
     // The services, one line each (G7 steps).
-    platform->display = createFakeDisplay(createHostDrm());  // G7-display
+    if constexpr (feature::kScanout) platform->display = createFakeDisplay(createHostDrm());  // G7-display
     platform->launcher = createFakeLauncher();  // G7-launch-b
     platform->audio.reset(new FakeAudio());
     platform->volumes = std::move(volumes);   // G7-volumes

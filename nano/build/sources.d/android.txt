@@ -18,7 +18,6 @@
 # The app's platform: every platform/android .cpp.
 [android]
 platform/android/AndroidPlatform.cpp
-platform/android/DrmState.cpp
 platform/android/Seams.cpp
 platform/android/Window.cpp
 platform/android/WindowMenu.cpp
@@ -28,9 +27,5 @@ platform/android/WindowMenu.cpp
 # (nano/build/android-build.json), and the count may only fall. The comment above each file is its reason.
 # The files of a feature the app lacks are not here: nano/features.json names them, and they get no stubs.
 [android-drop]
-# NanoMenuDrm.cpp: draws straight to the display through DRM; an app gets a window from Android
-NanoMenuDrm.cpp
 # main.cpp: the firmware's entry point; the app has its own
 main.cpp
-# NanoMenuDrmBuffers.cpp: the DRM code's render targets
-NanoMenuDrmBuffers.cpp

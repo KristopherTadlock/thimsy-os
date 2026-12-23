@@ -45,6 +45,7 @@
 #define LOG_TAG "GammaOSNano"
 
 #include "NanoMenu.h"
+#include "NanoFeatures.gen.h"
 #include "NanoOtaCheck.h"
 #include "platform/seams/Updater.h"
 #include "platform/seams/DeviceInfo.h"
@@ -767,7 +768,7 @@ void NanoMenu::otaFlowTick() {
                 return;
             }
             ALOGI("NanoMenu: OTA staged - releasing DRM + exiting to hand the panel to the flasher");
-            drmStop();   // clean DROP_MASTER on the render thread (app-launch handoff pattern)
+            if constexpr (feature::kScanout) drmStop();   // clean DROP_MASTER on the render thread (app-launch handoff pattern)
             // From here the flasher stops the framework, so nothing can suspend the device; drop the
             // named wakelock so it does not outlive this process.
             if (mOtaWakeLockHeld) {

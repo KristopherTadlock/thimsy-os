@@ -358,6 +358,7 @@ bool nanoForceSfPath() {
 // The home's size from the lit display: the turn the home draws with is the install rotation and the
 // Screen Orientation row's turn where the platform applies it (ORIENT W40-D4b; a portrait home lays
 // out portrait). readyToRun, and a re-splash at another mode (monitorOutputTick).
+#if NANO_HAS_SCANOUT
 void NanoMenu::drmTakeSize() {
     const DrmDisplay& prim = sDrmDisplays[sDrmPrimaryIdx];
     const int contentTurn = drmContentTurnDeg();
@@ -369,6 +370,7 @@ void NanoMenu::drmTakeSize() {
         mHeight = (int)prim.h;
     }
 }
+#endif
 
 // The platform's held monitor mode (the MonitorModes seam; Linux, where Nano holds it): its timers,
 // and the output splashed again at another mode, whose size the home takes as followDisplay0 takes a
@@ -519,11 +521,12 @@ status_t NanoMenu::readyToRunSetup() {
 
     // The panel, through the platform's Display (NanoPlatform.h): DRM master and the splash,
     // unless this process presents through SurfaceFlinger.
-    earlyDrmFd = nanoplat::get().display->startScanout(earlyDrmFd, mOverlayMode, nanoForceSfPath);
+    if constexpr (feature::kScanout)
+        earlyDrmFd = nanoplat::get().display->startScanout(earlyDrmFd, mOverlayMode, nanoForceSfPath);
     tlog("drmEarlySplash done");
 
     // Diagnostic: write DRM splash result to file (logcat overflows)
-    {
+    if constexpr (feature::kScanout) {
         int logfd = open(NANO_SCRATCH("drm_grab.log"), O_WRONLY|O_APPEND|O_CREAT, 0644);
         if (logfd >= 0) {
             char buf[256];
@@ -5180,7 +5183,7 @@ if (sRingPrimedCount >= 2) {
             if (ndsSettled) {
                 property_get("sys.gammaos.nano.shot", shot, "");
                 // Only the secondary pass clears shot2: with no second panel it would force every frame.
-                if (sAhbTargetSecondary.glFbo != 0 || !mSecondaryEglSurfaces.empty())
+                if (drmSecondRing() || !mSecondaryEglSurfaces.empty())
                     property_get("sys.gammaos.nano.shot2", shot2, "");
             }
             const bool forced = resumed || geomSig != mDrawnGeomSig || shot[0] || shot2[0];
@@ -5593,7 +5596,7 @@ if (sRingPrimedCount >= 2) {
             // GammaOS: Late-display re-probe. Any DRM CRTC that wasn't ready at
             // splash time gets a second chance here. Bounded to a 5-second boot
             // window by drmRescanDisplays itself. No-op post-boot (sDrmFd = -1).
-            drmRescanDisplays();
+            if constexpr (feature::kScanout) drmRescanDisplays();
             // DRM-direct home: a kernel suspend/resume (deep-sleep tile, the sleep
             // script, the power key) brings the CRTCs back with no planes attached;
             // re-commit the modeset so the panels relight instead of staying blank.

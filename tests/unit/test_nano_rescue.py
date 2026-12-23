@@ -43,6 +43,8 @@ RC = NANO + "/gammaos-nano.rc"
 BP = NANO + "/Android.bp"
 RESCUE = NANO + "/rescue/nano_rescue.cpp"
 OVERLAY = NANO + "/NanoMenuOverlay.cpp"
+LAYER = NANO + "/platform/firmware/SfOverlay.cpp"
+SECOND = NANO + "/platform/firmware/SfSecondScreens.cpp"
 PWM = "frameworks/base/services/core/java/com/android/server/policy/PhoneWindowManager.java"
 # The strings the CPU Quick Menu, the Close row and dialog, and the setting show (English keys).
 NEW_STRINGS = (
@@ -379,7 +381,7 @@ class QuickMenuScreen(dual.Sections):
 
     def test_the_overlay_marks_display_changes(self):
         overlay = self.left(OVERLAY)
-        self.assertIn("displayMoved();   // the first frame on the new surface may wait on the display", overlay)
+        self.assertIn("displayMoved();   // the first frame on the new surface may wait on the display", self.left(LAYER))
         self.assertIn("nanorescue::markDisplayChange(mHb,", overlay)
         mtp = self.added(NANO + "/NanoMenuMtp.cpp")
         self.assertIn("if (mDockSettle.look(isDocked, dpLink, dpAltMode)) {", mtp)
@@ -395,7 +397,7 @@ class QuickMenuScreen(dual.Sections):
                       self.added(NANO + "/NanoMenuMonitorMode.cpp"))
         # The Quick Menu on the panel beside a game (dual screen) is at the overlay's Z.
         self.assertIn("t.setLayer(sc, (mDualPanel && mOverlayMode) ? 0x7FFFFFF0 : 0x40000001);",
-                      self.added(NANO + "/NanoMenuRender.cpp"))
+                      self.left(SECOND))
 
     def test_both_quick_menus_are_on_one_screen(self):
         # Dual screen: the overlay says where its UI is, and the CPU Quick Menu goes there too.

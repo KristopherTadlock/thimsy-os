@@ -1217,6 +1217,7 @@
   },
   "NanoMenuOta.cpp": {
    "includes": [
+    "nano:NanoFeatures.gen.h",
     "nano:NanoI18n.h",
     "nano:NanoJson.h",
     "nano:NanoMenu.h",
@@ -1781,6 +1782,12 @@
     "stub:compat/stubs/include/android/hardware/health/2.0/IHealth.h"
    ]
   },
+  "NanoMenuTurn.cpp": {
+   "includes": [
+    "nano:NanoCanvasTurn.h",
+    "nano:NanoMenuDrm.h"
+   ]
+  },
   "NanoMenuUtils.h": {
    "includes": [
     "nano:NanoRaConfig.h",
@@ -2321,11 +2328,14 @@
   "NanoVideo.cpp": {
    "includes": [
     "lib:gles:GLES2/gl2ext.h",
+    "nano:NanoFeatures.gen.h",
     "nano:NanoHls.h",
     "nano:NanoTsDescramble.h",
     "nano:NanoVideo.h",
     "shim:compat/include/android/log.h",
-    "shim:compat/include/cutils/properties.h",
+    "shim:compat/include/cutils/properties.h"
+   ],
+   "conditional": [
     "stub:compat/stubs/include/gui/BufferQueue.h",
     "stub:compat/stubs/include/gui/IGraphicBufferConsumer.h",
     "stub:compat/stubs/include/gui/IGraphicBufferProducer.h"
@@ -2334,15 +2344,18 @@
   "NanoVideo.h": {
    "includes": [
     "lib:gles:GLES2/gl2.h",
+    "nano:NanoFeatures.gen.h",
     "shim:compat/include/utils/StrongPointer.h",
-    "stub:compat/stubs/include/gui/GLConsumer.h",
-    "stub:compat/stubs/include/gui/Surface.h",
     "stub:compat/stubs/include/media/NdkImage.h",
     "stub:compat/stubs/include/media/NdkImageReader.h",
     "stub:compat/stubs/include/media/NdkMediaCodec.h",
     "stub:compat/stubs/include/media/NdkMediaDataSource.h",
     "stub:compat/stubs/include/media/NdkMediaExtractor.h",
     "stub:compat/stubs/include/media/NdkMediaFormat.h"
+   ],
+   "conditional": [
+    "stub:compat/stubs/include/gui/GLConsumer.h",
+    "stub:compat/stubs/include/gui/Surface.h"
    ]
   },
   "NanoWriteBuffer.cpp": {
@@ -2372,14 +2385,6 @@
    "conditional": [
     "shim:compat/include/android/imagedecoder.h",
     "stub:compat/stubs/include/android/performance_hint.h"
-   ]
-  },
-  "compat/ndk/src/gui.cpp": {
-   "includes": [
-    "stub:compat/stubs/include/gui/BufferQueue.h",
-    "stub:compat/stubs/include/gui/GLConsumer.h",
-    "stub:compat/stubs/include/gui/Surface.h",
-    "stub:compat/stubs/include/nanostubs/stub.h"
    ]
   },
   "compat/ndk/src/platform_only.cpp": {
@@ -2566,11 +2571,6 @@
     "nano:NanoPlatform.h",
     "shim:compat/include/log/log.h",
     "shim:compat/include/nanocompat/nanocompat.h"
-   ]
-  },
-  "platform/android/DrmState.cpp": {
-   "includes": [
-    "nano:NanoMenuDrm.h"
    ]
   },
   "platform/android/Seams.cpp": {
@@ -3520,6 +3520,7 @@
   },
   "platform/host/HostPlatform.cpp": {
    "includes": [
+    "nano:NanoFeatures.gen.h",
     "nano:NanoPlatform.h",
     "nano:platform/host/FakeAudio.h",
     "nano:platform/host/FakeBoot.h",
@@ -8289,8 +8290,6 @@
     "stub": [
      "android/looper.h",
      "android/sensor.h",
-     "gui/GLConsumer.h",
-     "gui/Surface.h",
      "media/NdkImage.h",
      "media/NdkImageReader.h",
      "media/NdkMediaCodec.h",
@@ -8424,8 +8423,6 @@
     "stub": [
      "android/looper.h",
      "android/sensor.h",
-     "gui/GLConsumer.h",
-     "gui/Surface.h",
      "media/NdkImage.h",
      "media/NdkImageReader.h",
      "media/NdkMediaCodec.h",
@@ -8834,8 +8831,6 @@
      "android/hardware_buffer.h",
      "android/looper.h",
      "android/sensor.h",
-     "gui/GLConsumer.h",
-     "gui/Surface.h",
      "media/NdkImage.h",
      "media/NdkImageReader.h",
      "media/NdkMediaCodec.h",
@@ -9255,6 +9250,29 @@
     ]
    }
   },
+  "NanoMenuTurn.cpp": {
+   "modules": [
+    "drastic_nano_shared_srcs",
+    "gammaos-nano"
+   ],
+   "needs": {
+    "lib:egl": [
+     "EGL/egl.h",
+     "EGL/eglext.h"
+    ],
+    "lib:gles": [
+     "GLES2/gl2.h",
+     "GLES2/gl2ext.h"
+    ],
+    "lib:libdrm": [
+     "drm.h",
+     "drm_mode.h"
+    ],
+    "stub": [
+     "android/hardware_buffer.h"
+    ]
+   }
+  },
   "NanoMenuVideo.cpp": {
    "modules": [
     "gammaos-nano"
@@ -9279,8 +9297,6 @@
      "android/hardware_buffer.h",
      "android/looper.h",
      "android/sensor.h",
-     "gui/GLConsumer.h",
-     "gui/Surface.h",
      "media/NdkImage.h",
      "media/NdkImageReader.h",
      "media/NdkMediaCodec.h",
@@ -9612,8 +9628,6 @@
      "GLES2/gl2.h"
     ],
     "stub": [
-     "gui/GLConsumer.h",
-     "gui/Surface.h",
      "media/NdkImage.h",
      "media/NdkImageReader.h",
      "media/NdkMediaCodec.h",
@@ -9664,11 +9678,6 @@
      "GLES2/gl2ext.h"
     ],
     "stub": [
-     "gui/BufferQueue.h",
-     "gui/GLConsumer.h",
-     "gui/IGraphicBufferConsumer.h",
-     "gui/IGraphicBufferProducer.h",
-     "gui/Surface.h",
      "media/NdkImage.h",
      "media/NdkImageReader.h",
      "media/NdkMediaCodec.h",
@@ -11411,6 +11420,7 @@
    "NanoMenu.cpp": "",
    "NanoLaunchCommit.cpp": "",
    "NanoPkgList.cpp": "",
+   "NanoMenuTurn.cpp": "",
    "NanoMenuXmb.cpp": "",
    "NanoMenuShaders.cpp": "",
    "NanoMenuEffects.cpp": "",

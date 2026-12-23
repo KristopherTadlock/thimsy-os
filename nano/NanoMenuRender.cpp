@@ -6837,7 +6837,7 @@ void NanoMenu::render() {
         // Latch: a secondary panel, once seen, stays seen for the session. glFbo can read 0 on
         // a handoff frame (boot -> carousel) which would otherwise briefly flip a dual device
         // into single-screen stacked mode and flash the wave on the second panel.
-        if (sAhbTargetSecondary.glFbo != 0 || !mSecondaryEglSurfaces.empty()) mNdsHadSecondary = true;
+        if (drmSecondRing() || !mSecondaryEglSurfaces.empty()) mNdsHadSecondary = true;
         // A real dual-panel device (RG DS) always renders the two DSi screens on their own
         // panels (the dual-panel split), never stacked. On a SINGLE-screen device the default
         // is now carousel-only - just the bottom screen, letterboxed to the panel's aspect ratio
@@ -7194,7 +7194,7 @@ void NanoMenu::render() {
     // the panel), so the keyboard draws in the main pass on whichever screen the UI is on. Counting it
     // as the DSi bottom screen left the keyboard drawn nowhere.
     const bool oskOnSecondary = mPs3Xmb && !setupBlankDual && !mDualPanel &&
-        (sAhbTargetSecondary.glFbo != 0 || !mSecondaryEglSurfaces.empty());
+        (drmSecondRing() || !mSecondaryEglSurfaces.empty());
     mOskOnSecondary = oskOnSecondary;   // the touch dispatch keeps oskTouchFrame for it
 
     if (mSetupWizardActive) {
@@ -7302,7 +7302,7 @@ void NanoMenu::render() {
             if constexpr (feature::kSyncthing) stTick();   // Syncthing: refresh worker + rebuild while a Syncthing screen is open.
             ensureNdsAssets();
             bool ndsDual = !mNdsStack &&
-                (sAhbTargetSecondary.glFbo != 0 || !mSecondaryEglSurfaces.empty());
+                (drmSecondRing() || !mSecondaryEglSurfaces.empty());
             if (ndsDual) {
                 renderNdsTop(0.0f, 0.0f, (float)mWidth, (float)mHeight);
                 // Dual-panel: the net wizard + global search + OSK draw on the bottom (secondary pass).

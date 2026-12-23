@@ -1562,7 +1562,7 @@ index 62e77314ccd..352f0a63160 100644
      property_set("sys.gammaos.nano.menu_active", "1");
      property_set("sys.gammaos.nano.drop_input", "0");
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.cpp
-index cecc918f549..8fe1bb0a12e 100644
+index cecc918f549..93ac704d5e2 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.cpp
 @@ -25,6 +25,7 @@
@@ -1581,16 +1581,20 @@ index cecc918f549..8fe1bb0a12e 100644
  
  #if GAMMAOS_NANO_HAVE_NEON
  #include <arm_neon.h>
-@@ -67,6 +69,8 @@ int sDrmFd = -1;
+@@ -66,12 +68,7 @@ namespace android {
+ int sDrmFd = -1;
  std::vector<DrmDisplay> sDrmDisplays;
  bool sDrmActive = false;
- int sDrmRotationDeg = 0;
-+int sDrmHomeTurnDeg = 0;   // the Screen Orientation row's turn of the home (NanoMenuDrm.h; ORIENT W40-D4b)
-+int drmContentTurnDeg() { return android::canvasturn::contentTurn(sDrmRotationDeg, sDrmHomeTurnDeg); }
+-int sDrmRotationDeg = 0;
  bool sDrmZeroCopy = false;
- bool sDrmGlRotation = false;
- bool sDrmYFlipForPrime = false;
-@@ -83,6 +87,7 @@ int sPendingFlipEvents = 0;
+-bool sDrmGlRotation = false;
+-bool sDrmYFlipForPrime = false;
+-bool sDrmFlipH = false;
+-bool sDrmFlipV = false;
+ bool sDrmVblankBroken = false;
+ bool sDrmFrameSync = true;
+ bool sDrmLowLatency = false;
+@@ -83,6 +80,7 @@ int sPendingFlipEvents = 0;
  uint32_t sDrmSeamRotCrtc = 0;
  int sDrmSecondaryRotDeg = 0;       // mount rotation of the VOP port 1 panel (persist.gsf.rot.1 / persist.gsf.sec_rot)
  int sDrmVp1DisplayIdx = -1;        // index in sDrmDisplays of the panel on VOP video port 1, -1 if none
@@ -1598,7 +1602,7 @@ index cecc918f549..8fe1bb0a12e 100644
  bool sDrmPrimaryTurned = false;    // nano home: the primary ring's panel is the turned (port 1) one
  bool sDrmSecondaryTurned = false;  // nano home: the secondary ring's panel is the turned one
  
-@@ -219,6 +224,8 @@ void drmResolveTurnedTargets(int idx) {
+@@ -219,6 +217,8 @@ void drmResolveTurnedTargets(int idx) {
  }
  
  int drmPanelMountRotationDeg(int port) {
@@ -1607,7 +1611,15 @@ index cecc918f549..8fe1bb0a12e 100644
      if (port <= 0) return 0;   // port 0 is SurfaceFlinger's primary: ro.surface_flinger.primary_display_orientation
      auto toDeg = [](const char* s) -> int {
          if (!strcmp(s, "ORIENTATION_90")  || !strcmp(s, "90"))  return 90;
-@@ -359,6 +366,20 @@ int sRingPrimedCount = 0;
+@@ -331,7 +331,6 @@ int sCrtcPending[kMaxCrtcTrack] = {0};
+ int sCrtcTrackCount = 0;
+ int sVsyncEnabled = -1;
+ bool sDrasticQrFastPath = false;
+-float sDrmRotMat[4] = {1.0f, 0.0f, 0.0f, 1.0f}; // identity
+ 
+ // EGL extension function pointers
+ PFNEGLCREATEIMAGEKHRPROC sEglCreateImageKHR = nullptr;
+@@ -359,6 +358,20 @@ int sRingPrimedCount = 0;
  int sDrmPrimaryIdx = 0;
  int64_t sDrmRescanDeadlineNs = 0;
  
@@ -1628,7 +1640,7 @@ index cecc918f549..8fe1bb0a12e 100644
  // ---------------------------------------------------------------------------
  // EGL setup
  // ---------------------------------------------------------------------------
-@@ -427,13 +448,19 @@ bool drmCreateDumbBuffer(int fd, uint32_t w, uint32_t h, DrmBuffer* out) {
+@@ -427,13 +440,19 @@ bool drmCreateDumbBuffer(int fd, uint32_t w, uint32_t h, DrmBuffer* out) {
      create.width = w; create.height = h; create.bpp = 32;
      if (ioctl(fd, DRM_IOCTL_MODE_CREATE_DUMB, &create) != 0) return false;
  
@@ -1650,7 +1662,7 @@ index cecc918f549..8fe1bb0a12e 100644
  
      // Fill with dark background so the display isn't garbage on first scanout
      uint32_t* px = (uint32_t*)mapped;
-@@ -444,7 +471,7 @@ bool drmCreateDumbBuffer(int fd, uint32_t w, uint32_t h, DrmBuffer* out) {
+@@ -444,7 +463,7 @@ bool drmCreateDumbBuffer(int fd, uint32_t w, uint32_t h, DrmBuffer* out) {
      fbCmd.pitch = create.pitch; fbCmd.bpp = 32; fbCmd.depth = 24;
      fbCmd.handle = create.handle;
      if (ioctl(fd, DRM_IOCTL_MODE_ADDFB, &fbCmd) != 0) {
@@ -1659,7 +1671,7 @@ index cecc918f549..8fe1bb0a12e 100644
      }
      out->handle = create.handle;
      out->fbId = fbCmd.fb_id;
-@@ -600,6 +627,256 @@ static int drmAtomicModesetFallback(int fd, uint32_t crtcId, uint32_t connId,
+@@ -600,6 +619,256 @@ static int drmAtomicModesetFallback(int fd, uint32_t crtcId, uint32_t connId,
      return ioctl(fd, DRM_IOCTL_MODE_ATOMIC, &atomic);
  }
  
@@ -1916,7 +1928,7 @@ index cecc918f549..8fe1bb0a12e 100644
  // Try to bring up a single DRM CRTC with the given connector. Returns true
  // if the CRTC was added to sDrmDisplays. Non-blocking: if the mode is not
  // valid (display not ready), returns false immediately -- caller can retry
-@@ -609,55 +886,86 @@ bool drmTryAddDisplay(int fd, uint32_t crtcId, uint32_t connId, const char* stag
+@@ -609,55 +878,86 @@ bool drmTryAddDisplay(int fd, uint32_t crtcId, uint32_t connId, const char* stag
      crtc.crtc_id = crtcId;
      ioctl(fd, DRM_IOCTL_MODE_GETCRTC, &crtc);
  
@@ -2035,7 +2047,7 @@ index cecc918f549..8fe1bb0a12e 100644
      }
  
      int64_t now = systemTime(SYSTEM_TIME_MONOTONIC) / 1000000LL;
-@@ -674,8 +982,8 @@ bool drmTryAddDisplay(int fd, uint32_t crtcId, uint32_t connId, const char* stag
+@@ -674,8 +974,8 @@ bool drmTryAddDisplay(int fd, uint32_t crtcId, uint32_t connId, const char* stag
      }
  
      if (ret != 0) {
@@ -2046,7 +2058,7 @@ index cecc918f549..8fe1bb0a12e 100644
          return false;
      }
  
-@@ -690,6 +998,122 @@ bool drmTryAddDisplay(int fd, uint32_t crtcId, uint32_t connId, const char* stag
+@@ -690,6 +990,122 @@ bool drmTryAddDisplay(int fd, uint32_t crtcId, uint32_t connId, const char* stag
      return true;
  }
  
@@ -2169,7 +2181,7 @@ index cecc918f549..8fe1bb0a12e 100644
  // Re-probe DRM CRTCs that weren't ready at drmEarlySplash() time. Called
  // periodically from the main loop so a slow-to-come-up display can be
  // brought in without blocking the fast path. Bounded by sDrmRescanDeadlineNs
-@@ -727,6 +1151,7 @@ void drmRescanDisplays() {
+@@ -727,6 +1143,7 @@ void drmRescanDisplays() {
          if (drmTryAddDisplay(sDrmFd, crtcs[c], connId, "rescan")) {
              ALOGW("NanoMenu DRM rescan: brought up late CRTC %u (now %zu displays)",
                    crtcs[c], sDrmDisplays.size());
@@ -2177,7 +2189,7 @@ index cecc918f549..8fe1bb0a12e 100644
              // A new display came up. We don't re-allocate the secondary AHB
              // here because the GL context for AHB allocation lives on the
              // render thread and drmRescanDisplays is called from the main
-@@ -777,6 +1202,31 @@ void drmReleaseEarly() {
+@@ -777,6 +1194,31 @@ void drmReleaseEarly() {
            "falling back to SurfaceFlinger window-surface path");
  }
  
@@ -2209,7 +2221,7 @@ index cecc918f549..8fe1bb0a12e 100644
  void drmEarlySplash(int existingFd) {
      int64_t t0 = systemTime(SYSTEM_TIME_MONOTONIC) / 1000000LL;
      int fd;
-@@ -807,7 +1257,18 @@ void drmEarlySplash(int existingFd) {
+@@ -807,7 +1249,18 @@ void drmEarlySplash(int existingFd) {
      // Enumerate CRTCs independently -- a slow display does NOT hold back a
      // fast one. Any CRTC that isn't ready here is retried by drmRescanDisplays().
      int attempted = 0, addedCount = 0;
@@ -2229,7 +2241,7 @@ index cecc918f549..8fe1bb0a12e 100644
          attempted++;
          uint32_t connId = (c < numConns) ? connectors[c] : 0;
          if (drmTryAddDisplay(fd, crtcs[c], connId, "splash")) addedCount++;
-@@ -830,6 +1291,8 @@ void drmEarlySplash(int existingFd) {
+@@ -830,6 +1283,8 @@ void drmEarlySplash(int existingFd) {
      // This is a bounded window: if a panel hasn't come up by then, it is
      // either broken or never going to, so we stop spending ioctls on it.
      sDrmRescanDeadlineNs = systemTime(SYSTEM_TIME_MONOTONIC) + 5000000000LL;
@@ -2238,7 +2250,7 @@ index cecc918f549..8fe1bb0a12e 100644
  
      // GammaOS: Read persist.gammaos.nano.primary_display to choose which
      // enumerated CRTC receives the XMB/menu AHB. All other displays receive
-@@ -841,6 +1304,14 @@ void drmEarlySplash(int existingFd) {
+@@ -841,6 +1296,14 @@ void drmEarlySplash(int existingFd) {
          char primaryProp[PROPERTY_VALUE_MAX] = {};
          property_get("persist.gammaos.nano.primary_display", primaryProp, "0");
          int wantIdx = atoi(primaryProp);
@@ -2253,7 +2265,7 @@ index cecc918f549..8fe1bb0a12e 100644
          if (wantIdx < 0 || wantIdx >= (int)sDrmDisplays.size()) {
              wantIdx = 0;
          }
-@@ -868,29 +1339,15 @@ void drmEarlySplash(int existingFd) {
+@@ -868,29 +1331,15 @@ void drmEarlySplash(int existingFd) {
          }
      }
  
@@ -2292,7 +2304,7 @@ index cecc918f549..8fe1bb0a12e 100644
      }
  }
  
-@@ -898,196 +1355,6 @@ void drmEarlySplash(int existingFd) {
+@@ -898,196 +1347,6 @@ void drmEarlySplash(int existingFd) {
  // AHB zero-copy setup
  // ---------------------------------------------------------------------------
  
@@ -2489,7 +2501,7 @@ index cecc918f549..8fe1bb0a12e 100644
  // Set up fast GPU->DRM rendering via AHardwareBuffer.
  // GPU renders into an AHB-backed FBO, then we lock the AHB for CPU read
  // (fast, no driver format conversion) and memcpy to DRM dumb buffer.
-@@ -1167,12 +1434,20 @@ void drmSetupZeroCopy(EGLDisplay eglDpy) {
+@@ -1167,12 +1426,20 @@ void drmSetupZeroCopy(EGLDisplay eglDpy) {
          // persist.gsf.rot.1 as that display's physical orientation, and the
          // DRM-direct producers apply the same prop here. Only 180 is supported on
          // this path (a quarter turn would need the panel dimensions swapped).
@@ -2513,7 +2525,7 @@ index cecc918f549..8fe1bb0a12e 100644
          sDrmSeamRotCrtc = 0;
          if (sDrmSecondaryRotDeg == 180 && sDrmVp1DisplayIdx >= 0)
              sDrmSeamRotCrtc = sDrmDisplays[sDrmVp1DisplayIdx].crtcId;
-@@ -1186,8 +1461,8 @@ void drmSetupZeroCopy(EGLDisplay eglDpy) {
+@@ -1186,8 +1453,8 @@ void drmSetupZeroCopy(EGLDisplay eglDpy) {
              sDrmPrimaryTurned   = rot && primIsVp1  && !sDrmAfbcClient;
              sDrmSecondaryTurned = rot && !primIsVp1 && !sDrmAfbcClient;
              if (sDrmSecondaryRotDeg)
@@ -2524,21 +2536,22 @@ index cecc918f549..8fe1bb0a12e 100644
                        sDrmPrimaryTurned ? 1 : 0, sDrmSecondaryTurned ? 1 : 0);
          }
          if (property_get_bool("sys.gammaos.drastic_nano.phase_probe", false))
-@@ -1329,30 +1604,15 @@ void drmSetupZeroCopy(EGLDisplay eglDpy) {
- // Reproduce the logical->panel "install" matrix that NanoMenu::initShaders()
- // computes from the DRM orientation + flip props, for callers that draw
- // DRM-direct but never construct a NanoMenu (the drastic single-panel
+@@ -1326,53 +1593,6 @@ void drmSetupZeroCopy(EGLDisplay eglDpy) {
+     }
+ }
+ 
+-// Reproduce the logical->panel "install" matrix that NanoMenu::initShaders()
+-// computes from the DRM orientation + flip props, for callers that draw
+-// DRM-direct but never construct a NanoMenu (the drastic single-panel
 -// composite). Mirrors the rotation cases and flip composition in
 -// NanoMenuShaders.cpp exactly: the rotated cases bake the GL y-up correction
 -// into the matrix, the 0-degree case applies the same PRIME Y-flip that
-+// composite). The arithmetic is canvasturn::installMatrix: the rotated cases bake the GL y-up
-+// correction into the matrix, the 0-degree case applies the same PRIME Y-flip that
- // drmSetupZeroCopy does, and the user flips negate row 0 (H) / row 1 (V).
+-// drmSetupZeroCopy does, and the user flips negate row 0 (H) / row 1 (V).
 -// Keep this in sync with initShaders() if those props' handling changes.
- void drmBuildInstallMatrix(float out[4], int degrees) {
-     // degrees < 0 means "use the panel install orientation". A caller can pass
-     // an effective rotation (install + a user Display Rotation) so the whole
-     // single-panel output can be turned for portrait play.
+-void drmBuildInstallMatrix(float out[4], int degrees) {
+-    // degrees < 0 means "use the panel install orientation". A caller can pass
+-    // an effective rotation (install + a user Display Rotation) so the whole
+-    // single-panel output can be turned for portrait play.
 -    const int deg = (degrees < 0) ? sDrmRotationDeg : (((degrees % 360) + 360) % 360);
 -    switch (deg) {
 -    case 90:  out[0] =  0.0f; out[1] = -1.0f; out[2] =  1.0f; out[3] =  0.0f; break;
@@ -2554,77 +2567,30 @@ index cecc918f549..8fe1bb0a12e 100644
 -    if (deg == 0 && sDrmRotationDeg == 0) { out[1] = -out[1]; out[3] = -out[3]; }
 -    if (sDrmFlipH) { out[0] = -out[0]; out[2] = -out[2]; }
 -    if (sDrmFlipV) { out[1] = -out[1]; out[3] = -out[3]; }
-+    android::canvasturn::installMatrix((degrees < 0) ? sDrmRotationDeg : degrees, sDrmRotationDeg,
-+                                       sDrmFlipH, sDrmFlipV, out);
- }
- 
- // GammaOS hardware rotation key (force-SF home): nano's own SurfaceFlinger layer is NOT turned
-@@ -1364,15 +1624,58 @@ void drmBuildInstallMatrix(float out[4], int degrees) {
- // SF window path is not the AHB scanout path). Only meaningful when nano is NOT DRM-direct.
- void nanoSetOverlayRenderRotation(int rot) {
-     if (sDrmActive) return;   // DRM-direct home bakes rotation into the install matrix already
+-}
+-
+-// GammaOS hardware rotation key (force-SF home): nano's own SurfaceFlinger layer is NOT turned
+-// by the WMS display rotation (WMS rotates app windows, not nano's raw layer), and on a square
+-// panel the logical size never changes so overlayUpdateSurfaceSize's re-land path doesn't run.
+-// So rotate nano's OWN rendering to follow the logical display rotation. touchMapRaw already
+-// un-rotates touch by the same mOverlayRotation, so render + touch stay in lockstep. rot is the
+-// ui::Rotation from the display state: 0..3 = 0/90/180/270. Pure rotation - no PRIME Y-flip (the
+-// SF window path is not the AHB scanout path). Only meaningful when nano is NOT DRM-direct.
+-void nanoSetOverlayRenderRotation(int rot) {
+-    if (sDrmActive) return;   // DRM-direct home bakes rotation into the install matrix already
 -    switch (rot & 3) {
 -    case 1:  sDrmRotMat[0] = 0.0f; sDrmRotMat[1] = -1.0f; sDrmRotMat[2] = 1.0f;  sDrmRotMat[3] = 0.0f;  break; // 90
 -    case 2:  sDrmRotMat[0] = -1.0f; sDrmRotMat[1] = 0.0f; sDrmRotMat[2] = 0.0f;  sDrmRotMat[3] = -1.0f; break; // 180
 -    case 3:  sDrmRotMat[0] = 0.0f; sDrmRotMat[1] = 1.0f;  sDrmRotMat[2] = -1.0f; sDrmRotMat[3] = 0.0f;  break; // 270
 -    default: sDrmRotMat[0] = 1.0f; sDrmRotMat[1] = 0.0f;  sDrmRotMat[2] = 0.0f;  sDrmRotMat[3] = 1.0f;  break; // 0
 -    }
-+    android::canvasturn::rotationMatrix((rot & 3) * 90, sDrmRotMat);
-     sDrmGlRotation = (rot & 3) != 0;
- }
- 
-+// A canvas Nano draws turned (NanoCanvasTurn.h, ORIENT W40-D4a).
-+static int sCanvasPanelDeg = 0;      // the panel's rotation
-+static int sCanvasHomeTurnDeg = 0;   // the Screen Orientation row's turn, as sDrmHomeTurnDeg is the home's
-+static int sCanvasW = 0;             // 0: no canvas of Nano's own
-+static int sCanvasH = 0;
-+
-+void nanoSetCanvasTurn(int panelDeg, int homeTurnDeg, int canvasW, int canvasH) {
-+    if (sDrmActive) return;   // the DRM-direct home turns by its install matrix already
-+    sCanvasPanelDeg = android::canvasturn::normalized(panelDeg);
-+    sCanvasHomeTurnDeg = android::canvasturn::normalized(homeTurnDeg);
-+    sCanvasW = canvasW;
-+    sCanvasH = canvasH;
-+    // The scissors key off sDrmGlRotation too, so a flip alone sets it as a turn does.
-+    if (android::canvasturn::canvasMatrixFor(sCanvasPanelDeg, sCanvasHomeTurnDeg, sDrmFlipH, sDrmFlipV,
-+                                             sDrmRotMat))
-+        sDrmGlRotation = true;
-+}
-+
-+bool nanoCanvasOwn() { return !sDrmActive && sCanvasW > 0; }
-+
-+int nanoTargetTurnDeg() {
-+    return sDrmActive ? drmContentTurnDeg()
-+                      : android::canvasturn::contentTurn(sCanvasPanelDeg, sCanvasHomeTurnDeg);
-+}
-+
-+int nanoTargetHomeTurnDeg() { return sDrmActive ? sDrmHomeTurnDeg : sCanvasHomeTurnDeg; }
-+
-+bool nanoTargetEffectHalfTurn() {
-+    return sDrmActive ? android::canvasturn::effectHalfTurnForHomeTurn(
-+                                sDrmRotationDeg, sDrmHomeTurnDeg, sDrmYFlipForPrime, sDrmFlipH, sDrmFlipV)
-+                      : android::canvasturn::effectHalfTurnForCanvas(sCanvasPanelDeg, sCanvasHomeTurnDeg,
-+                                                                     sDrmFlipH, sDrmFlipV);
-+}
-+
-+static bool canvasTurned() { return sCanvasPanelDeg != 0 || sCanvasHomeTurnDeg != 0; }
-+
-+bool nanoTargetTurned() { return (sDrmActive && sDrmGlRotation) || canvasTurned(); }
-+
-+void nanoTargetViewport(int logicalW, int logicalH) {
-+    if (sDrmGlRotation && sDrmZeroCopy) {
-+        glViewport(0, 0, sAhbTarget.w, sAhbTarget.h);
-+    } else if (canvasTurned() && sCanvasW > 0 && sCanvasH > 0) {
-+        glViewport(0, 0, sCanvasW, sCanvasH);
-+    } else {
-+        glViewport(0, 0, logicalW, logicalH);
-+    }
-+}
-+
+-    sDrmGlRotation = (rot & 3) != 0;
+-}
+-
  // ---------------------------------------------------------------------------
  // Rendering helpers
  // ---------------------------------------------------------------------------
-@@ -1863,7 +2166,9 @@ struct FlipJob {
+@@ -1863,7 +2083,9 @@ struct FlipJob {
  static bool sFlipSecSkipped = false; static int sFlipSecSlot = -1;   // flip thread -> main thread (under sFlipMu)
  static uint32_t sFlipSecSkips = 0; static bool sFlipSplitOff = false;
  static std::mutex sFlipMu;
@@ -2635,7 +2601,7 @@ index cecc918f549..8fe1bb0a12e 100644
  static bool sFlipBusy = false, sFlipThreadStarted = false;
  static FlipJob sFlipJob;
  static int sFlipResult = 0, sFlipErrno = 0;
-@@ -2165,6 +2470,11 @@ void drmFlipRingSlot(int idx, bool skipNonPrimary) {
+@@ -2165,6 +2387,11 @@ void drmFlipRingSlot(int idx, bool skipNonPrimary) {
          }
      }
  
@@ -2647,7 +2613,7 @@ index cecc918f549..8fe1bb0a12e 100644
      // Frame-sync mode: delay the SECONDARY CRTC's flip by one refresh so
      // its logical content matches what the PRIMARY CRTC is showing at
      // the same wall-clock moment.
-@@ -2254,7 +2564,7 @@ void drmFlipRingSlot(int idx, bool skipNonPrimary) {
+@@ -2254,7 +2481,7 @@ void drmFlipRingSlot(int idx, bool skipNonPrimary) {
      const bool primeActive = (prim.drmFbId != 0) &&
                               (!sec.ahb || sec.drmFbId != 0);
      const bool haveSecondary = (sec.ahb != nullptr);
@@ -2656,7 +2622,7 @@ index cecc918f549..8fe1bb0a12e 100644
  
      // GPU fence wait. Two paths:
      //
-@@ -3070,6 +3380,11 @@ void drmPushFrame(uint32_t glWidth, uint32_t glHeight) {
+@@ -3070,6 +3297,11 @@ void drmPushFrame(uint32_t glWidth, uint32_t glHeight) {
  
      int64_t tCopy = verbose ? (systemTime(SYSTEM_TIME_MONOTONIC) / 1000LL) : 0;
  
@@ -2668,7 +2634,7 @@ index cecc918f549..8fe1bb0a12e 100644
      // Page flip each display
      for (auto& d : sDrmDisplays) {
          int idx = 1 - d.activeBuffer;
-@@ -3108,6 +3423,9 @@ void drmPushFrame(uint32_t glWidth, uint32_t glHeight) {
+@@ -3108,6 +3340,9 @@ void drmPushFrame(uint32_t glWidth, uint32_t glHeight) {
  // Stop DRM direct rendering (HWC has taken over)
  void drmStop() {
      if (!sDrmActive) return;
@@ -2679,7 +2645,7 @@ index cecc918f549..8fe1bb0a12e 100644
      // GammaOS: release the SurfaceFlinger composition gate now that HWC
      // owns the display again. Mirrors the set at drmEarlySplash().
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.h b/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.h
-index 599bb83a06f..91b3bd98f26 100644
+index 599bb83a06f..aa07360bf10 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.h
 @@ -20,6 +20,9 @@
@@ -2692,10 +2658,21 @@ index 599bb83a06f..91b3bd98f26 100644
  #include <EGL/egl.h>
  #include <EGL/eglext.h>
  #include <GLES2/gl2.h>
-@@ -150,16 +153,27 @@ extern int sDrmFd;
+@@ -148,18 +151,36 @@ static constexpr int kMaxCrtcTrack = 8;
+ 
+ extern int sDrmFd;
  extern std::vector<DrmDisplay> sDrmDisplays;
++// Nano draws to the display itself (feature::kScanout). Known to be false where a build has no such code, so
++// the compiler leaves out every branch that asks, and what those branches name need not exist.
++#if NANO_HAS_SCANOUT
  extern bool sDrmActive;
- extern int sDrmRotationDeg;
+-extern int sDrmRotationDeg;
+ extern bool sDrmZeroCopy;
++#else
++inline constexpr bool sDrmActive = false;
++inline constexpr bool sDrmZeroCopy = false;
++#endif
++extern int sDrmRotationDeg;
 +// The user's turn of the DRM-direct home on top of the install rotation (the Screen Orientation row,
 +// NanoCanvasTurn.h homeTurnFor; ORIENT W40-D4b). A platform sets it before readyToRun (Linux's
 +// Display); 0 where the platform turns the home another way (Android: WindowManager) or not at all.
@@ -2703,7 +2680,6 @@ index 599bb83a06f..91b3bd98f26 100644
 +// The turn the DRM-direct home draws with: sDrmRotationDeg and sDrmHomeTurnDeg (canvasturn::contentTurn).
 +// sDrmRotationDeg alone stays the panel's install, which the PRIME y-flip rule reads.
 +int drmContentTurnDeg();
- extern bool sDrmZeroCopy;
  extern bool sDrmGlRotation;
  extern bool sDrmYFlipForPrime;
  // User-requested orientation correction for panels that scan out mirrored
@@ -2725,7 +2701,7 @@ index 599bb83a06f..91b3bd98f26 100644
  extern bool sDrmFlipH;
  extern bool sDrmFlipV;
  extern bool sDrmVblankBroken;
-@@ -203,6 +217,11 @@ extern int sCrtcPending[kMaxCrtcTrack];
+@@ -203,6 +224,11 @@ extern int sCrtcPending[kMaxCrtcTrack];
  extern int sCrtcTrackCount;
  extern int sVsyncEnabled;
  extern bool sDrasticQrFastPath;
@@ -2737,7 +2713,16 @@ index 599bb83a06f..91b3bd98f26 100644
  extern float sDrmRotMat[4];
  
  // EGL extension function pointers
-@@ -238,6 +257,48 @@ extern int sRingPrimedCount;
+@@ -235,9 +261,57 @@ extern int sRingPrimedCount;
+ #define sAhbTarget           (sAhbRingPrimary[sRingRenderIdx])
+ #define sAhbTargetSecondary  (sAhbRingSecondary[sRingRenderIdx])
+ 
++// The second screen has its ring: Nano draws to two displays itself.
++inline bool drmSecondRing() {
++    if constexpr (feature::kScanout) return sAhbTargetSecondary.glFbo != 0;
++    else return false;
++}
++
  extern int sDrmPrimaryIdx;
  extern int64_t sDrmRescanDeadlineNs;
  
@@ -2786,7 +2771,7 @@ index 599bb83a06f..91b3bd98f26 100644
  // ---------------------------------------------------------------------------
  // DRM function declarations
  // ---------------------------------------------------------------------------
-@@ -251,6 +312,10 @@ void drmPaceWithoutVsync();
+@@ -251,6 +325,10 @@ void drmPaceWithoutVsync();
  bool drmCreateDumbBuffer(int fd, uint32_t w, uint32_t h, DrmBuffer* out);
  bool drmTryAddDisplay(int fd, uint32_t crtcId, uint32_t connId, const char* stage);
  void drmRescanDisplays();
@@ -2797,7 +2782,7 @@ index 599bb83a06f..91b3bd98f26 100644
  void drmEarlySplash(int existingFd = -1);
  // Tear down everything drmEarlySplash() set up: RMFB the dumb buffer fb_ids,
  // DROP_MASTER, close the DRM fd, clear sDrmActive/sDrmDisplays/sDrmZeroCopy,
-@@ -286,6 +351,12 @@ void drmDrainPageFlipEvents();
+@@ -286,6 +364,12 @@ void drmDrainPageFlipEvents();
  // persist.gammaos.primary.rgb_hex when in DRM mode + rgb.effect=follow. Cheap
  // no-op otherwise.
  void nanoRgbFollowSample();
@@ -2810,7 +2795,7 @@ index 599bb83a06f..91b3bd98f26 100644
  inline void drmFrameBegin() {
      if (sDrmActive && sDrmZeroCopy) {
          drmBindNextFbo();
-@@ -318,7 +389,7 @@ inline void drmFrameEnd(EGLDisplay dpy, EGLSurface surf) {
+@@ -318,7 +402,7 @@ inline void drmFrameEnd(EGLDisplay dpy, EGLSurface surf) {
      } else if (sDrmActive) {
          // Non-zero-copy fallback: would need width/height. Skip.
      } else {
@@ -2819,7 +2804,7 @@ index 599bb83a06f..91b3bd98f26 100644
      }
  }
  void drmPushFrame(uint32_t glWidth, uint32_t glHeight);
-@@ -334,6 +405,28 @@ void drmBuildInstallMatrix(float out[4], int degrees = -1);
+@@ -334,6 +418,28 @@ void drmBuildInstallMatrix(float out[4], int degrees = -1);
  // Rotate nano's own SF-overlay rendering to follow the logical display rotation (0..3). No-op
  // DRM-direct. See the definition in NanoMenuDrm.cpp.
  void nanoSetOverlayRenderRotation(int rot);
@@ -5609,7 +5594,7 @@ index 00000000000..4bb34af8de7
 +
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuInput.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuInput.cpp
-index 4af4ff27eea..808d6937e4d 100644
+index 4af4ff27eea..3fd5e8e0bec 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuInput.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuInput.cpp
 @@ -33,9 +33,11 @@
@@ -6493,6 +6478,15 @@ index 4af4ff27eea..808d6937e4d 100644
      // Kernel resume re-enables the CRTCs with NO planes attached (rockchip
      // vop2 confirmed; every legacy page flip then EBUSYs forever and both
      // panels stay black behind a lit backlight). Re-commit the full modeset
+@@ -1303,7 +1637,7 @@ bool NanoMenu::enterDrmSleep() {
+     // showing content. pollInput runs on the render thread, which owns all
+     // DRM/GL state, so this is race-free. Idempotent and harmless on the
+     // legacy pre-boot_completed path that never suspended.
+-    drmResumeRecommit();
++    if constexpr (feature::kScanout) drmResumeRecommit();
+     {
+         int sysfs_val = mBrightness * mMaxBrightness / 255;
+         if (sysfs_val < 1) sysfs_val = 1;
 @@ -1362,24 +1696,730 @@ bool NanoMenu::enterDrmSleep() {
          if (wl >= 0) { ssize_t n = write(wl, "nano_wake", 9); (void)n; close(wl); }
          wokeWakelock = false;
@@ -11633,7 +11627,7 @@ index 00000000000..1d6394d2e0f
 +
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuMtp.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuMtp.cpp
-index 8c9eff8851b..89159d0404c 100644
+index 8c9eff8851b..fabdf2acb91 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuMtp.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuMtp.cpp
 @@ -1,30 +1,87 @@
@@ -12137,7 +12131,7 @@ index 8c9eff8851b..89159d0404c 100644
      if (pid <= 0) return;
      char p[64], v[16];
      snprintf(p, sizeof p, "/proc/%d/oom_score_adj", pid);
-@@ -108,183 +487,1192 @@ void mtpSetMediaModuleAdj(int pid, int adj) {
+@@ -108,183 +487,1193 @@ void mtpSetMediaModuleAdj(int pid, int adj) {
      writeSmallFile(p, v);
  }
  
@@ -12826,7 +12820,7 @@ index 8c9eff8851b..89159d0404c 100644
 +    property_set(typec::kNoticeUpProp, "");
 +    mDockNoticeTapArmed = false;
      mDisplayDirty = true;
-+    dockNoticeTick();
++    if constexpr (feature::kExternalDisplay) dockNoticeTick();
  }
  
 -// Called from the main loop every iteration while the screen is up (NOT from the render pass:
@@ -12844,6 +12838,7 @@ index 8c9eff8851b..89159d0404c 100644
 +// asked), so a launch that gave the panel back waits there too, until Nano is started again on the
 +// monitor or the wait runs out (CU-DISP-OUT-8, -11).
 +bool NanoMenu::dockArrangeWaiting() const {
++    if constexpr (!feature::kExternalDisplay) return false;
 +    char mode[PROPERTY_VALUE_MAX] = {}, arranged[PROPERTY_VALUE_MAX] = {};
 +    property_get("persist.gammaos.display.mode", mode, "docked");
 +    const bool asked = nanoplat::get().display->panelAskedForNotice();
@@ -12942,7 +12937,7 @@ index 8c9eff8851b..89159d0404c 100644
 +    if (now - mUsbLastPollMs < 250) return;
 +    mUsbLastPollMs = now;
 +    // The dock notice on screen (noticeTick sets it), and the panel for it.
-+    dockNoticeTick();
++    if constexpr (feature::kExternalDisplay) dockNoticeTick();
 +    // Where the platform sets the gadget up (Linux: thimsy-session's gadget and umtprd, mtp_plan.md
 +    // 4.2), nothing below runs: no gammaos-net, no MtpService wait, no /proc search for its host, so
 +    // a gadget bound there is never mistaken for Android's (platform/seams/UsbTransfer.h).
@@ -14406,10 +14401,10 @@ index 621d1c1c9e8..a24d3c2014f 100644
          // status + dumpsys bluetooth_manager); forking this large process and the
          // children loading the binder stack off the compressed image is the bulk of
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuOta.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuOta.cpp
-index 3f568ae08a5..632d36b4042 100644
+index 3f568ae08a5..9e450265106 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuOta.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuOta.cpp
-@@ -36,14 +36,24 @@
+@@ -36,14 +36,25 @@
  // All worker<->UI state is guarded by mOtaMutex, and a generation counter (mOtaGen, bumped
  // under the lock on every spawn/cancel) ensures a stale worker from a cancelled-then-
  // re-entered flow publishes nothing (mOtaProgress is advisory only).
@@ -14422,6 +14417,7 @@ index 3f568ae08a5..632d36b4042 100644
  #define LOG_TAG "GammaOSNano"
  
  #include "NanoMenu.h"
++#include "NanoFeatures.gen.h"
  #include "NanoOtaCheck.h"
 +#include "platform/seams/Updater.h"
 +#include "platform/seams/DeviceInfo.h"
@@ -14434,7 +14430,7 @@ index 3f568ae08a5..632d36b4042 100644
  #include <thread>
  #include <vector>
  #include <string>
-@@ -64,6 +74,22 @@
+@@ -64,6 +75,22 @@
  
  namespace android {
  
@@ -14457,7 +14453,7 @@ index 3f568ae08a5..632d36b4042 100644
  namespace {
  
  // mOtaStage values.
-@@ -77,8 +103,13 @@ enum {
+@@ -77,8 +104,13 @@ enum {
      OTA_BROWSE_PEEK,    // reading the selected package's manifest (info dialog)
      OTA_BROWSE_CONFIRM, // confirm install of the selected package (Cancel/Install)
      OTA_PREPARING,      // flasher is pre-staging in the background; nano shows "Preparing... %"
@@ -14471,7 +14467,7 @@ index 3f568ae08a5..632d36b4042 100644
  std::string humanSize(uint64_t bytes) {
      char buf[32];
      double b = static_cast<double>(bytes);
-@@ -93,6 +124,45 @@ std::string humanSize(uint64_t bytes) {
+@@ -93,6 +125,45 @@ std::string humanSize(uint64_t bytes) {
      return buf;
  }
  
@@ -14517,7 +14513,7 @@ index 3f568ae08a5..632d36b4042 100644
  } // namespace
  
  // Open / reconfigure the shared PS3 dialog (mPs3Dlg*) as a plain dynamic dialog so it
-@@ -103,7 +173,7 @@ void NanoMenu::otaSetDialog(const char* title, const std::string& body,
+@@ -103,7 +174,7 @@ void NanoMenu::otaSetDialog(const char* title, const std::string& body,
      const bool wasActive = mPs3DlgActive;
      mPs3DlgOptions.clear();
      mPs3DlgSwatch.clear();
@@ -14526,7 +14522,7 @@ index 3f568ae08a5..632d36b4042 100644
      mPs3DlgType = type;
      mPs3DlgThemeKey = 0;
      mPs3DlgBinding = nullptr;
-@@ -142,8 +212,20 @@ bool NanoMenu::otaInBrowseConfirm() const {
+@@ -142,8 +213,20 @@ bool NanoMenu::otaInBrowseConfirm() const {
  
  bool NanoMenu::otaInProgress() const {
      return mOtaFlowActive &&
@@ -14549,7 +14545,7 @@ index 3f568ae08a5..632d36b4042 100644
  }
  
  // Keep the device awake while an update is being checked, downloaded, read or prepared. The menu
-@@ -153,13 +235,21 @@ bool NanoMenu::otaInProgress() const {
+@@ -153,13 +236,21 @@ bool NanoMenu::otaInProgress() const {
  // staging. A named wakelock outlives the process, so it is dropped at the handoff and at startup.
  // Runs every menu frame from idleSleepTick, before any of its early returns.
  void NanoMenu::otaSleepGuardTick() {
@@ -14577,7 +14573,7 @@ index 3f568ae08a5..632d36b4042 100644
          ALOGE("NanoMenu: could not hold the nano_ota wakelock (errno %d)", errno);
      } else {
          ALOGI("NanoMenu: OTA %s - %s the nano_ota wakelock",
-@@ -168,10 +258,6 @@ void NanoMenu::otaSleepGuardTick() {
+@@ -168,10 +259,6 @@ void NanoMenu::otaSleepGuardTick() {
      // Remember the wanted state even on a failed hold so this does not retry every frame; the
      // menu-side sleep guards still apply.
      mOtaWakeLockHeld = want;
@@ -14588,7 +14584,7 @@ index 3f568ae08a5..632d36b4042 100644
  }
  
  // Called from the parked screen-off loop. The screen must not go off while an update is being
-@@ -181,6 +267,11 @@ void NanoMenu::otaSleepGuardTick() {
+@@ -181,6 +268,11 @@ void NanoMenu::otaSleepGuardTick() {
  // runs the steps that hand over to the flasher. Asks init to wake the screen (KEYCODE_WAKEUP),
  // at most every 2 s; the loop resumes when sys.screen.state flips back on.
  void NanoMenu::otaScreenOffTick() {
@@ -14600,7 +14596,7 @@ index 3f568ae08a5..632d36b4042 100644
      if (!otaInProgress()) return;
      static int64_t sLastWakeMs = 0;
      const int64_t now = android::uptimeMillis();
-@@ -190,6 +281,84 @@ void NanoMenu::otaScreenOffTick() {
+@@ -190,6 +282,84 @@ void NanoMenu::otaScreenOffTick() {
      property_set("sys.gammaos.nano.dowake", "1");
  }
  
@@ -14685,7 +14681,7 @@ index 3f568ae08a5..632d36b4042 100644
  // End the flow and dismiss the dialog. Bumps mOtaGen so any in-flight worker abandons.
  void NanoMenu::otaEndFlow() {
      {
-@@ -197,6 +366,11 @@ void NanoMenu::otaEndFlow() {
+@@ -197,6 +367,11 @@ void NanoMenu::otaEndFlow() {
          ++mOtaGen;
          mOtaWorkerDone = false;
      }
@@ -14697,7 +14693,7 @@ index 3f568ae08a5..632d36b4042 100644
      mOtaFlowActive = false;
      mPs3DlgActive = false;
      mPs3DlgBlurValid = false;
-@@ -213,15 +387,19 @@ void NanoMenu::scanOtaZips(std::vector<OtaFileEntry>& out) const {
+@@ -213,15 +388,19 @@ void NanoMenu::scanOtaZips(std::vector<OtaFileEntry>& out) const {
      struct Cand { std::string path, label; uint64_t size; long mtime; };
      std::vector<Cand> cands;
      std::set<std::string> seen;
@@ -14722,7 +14718,7 @@ index 3f568ae08a5..632d36b4042 100644
              struct stat st;
              if (stat(full.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) continue;
              std::string key = name + "|" + std::to_string((long long)st.st_size);
-@@ -239,17 +417,12 @@ void NanoMenu::scanOtaZips(std::vector<OtaFileEntry>& out) const {
+@@ -239,17 +418,12 @@ void NanoMenu::scanOtaZips(std::vector<OtaFileEntry>& out) const {
      for (auto& c : cands) out.push_back(OtaFileEntry{ c.path, c.label, c.size });
  }
  
@@ -14744,7 +14740,7 @@ index 3f568ae08a5..632d36b4042 100644
      if (!fp) return false;
      std::string json;
      char buf[4096];
-@@ -258,7 +431,7 @@ bool NanoMenu::peekOtaManifest(const std::string& zip, std::string& ver,
+@@ -258,7 +432,7 @@ bool NanoMenu::peekOtaManifest(const std::string& zip, std::string& ver,
          json.append(buf, n);
          if (json.size() > 65536) break;   // manifests are tiny; cap the read
      }
@@ -14753,7 +14749,7 @@ index 3f568ae08a5..632d36b4042 100644
      njson::Value root;
      if (!njson::parse(json, &root) || !root.isObject()) return false;
      ver = root.getString("version");
-@@ -269,7 +442,8 @@ bool NanoMenu::peekOtaManifest(const std::string& zip, std::string& ver,
+@@ -269,7 +443,8 @@ bool NanoMenu::peekOtaManifest(const std::string& zip, std::string& ver,
              std::string nm = p.getString("name");
              std::string ty = p.getString("type");
              const njson::Value* sz = p.find("size");
@@ -14763,7 +14759,7 @@ index 3f568ae08a5..632d36b4042 100644
              if (nm.empty()) continue;
              if (!parts.empty()) parts += "\n";
              parts += nm;
-@@ -302,11 +476,13 @@ void NanoMenu::otaBrowseInit() {
+@@ -302,11 +477,13 @@ void NanoMenu::otaBrowseInit() {
          mOtaBrowseFiles = std::move(files);
          mOtaWorkerOk = true;
          mOtaWorkerDone = true;
@@ -14777,7 +14773,7 @@ index 3f568ae08a5..632d36b4042 100644
      mOtaStage = OTA_BROWSE;
      std::vector<std::string> opts;
      opts.reserve(mOtaBrowseFiles.size());
-@@ -314,9 +490,13 @@ void NanoMenu::otaBrowseShowList() {
+@@ -314,9 +491,13 @@ void NanoMenu::otaBrowseShowList() {
      otaSetDialog("System Update", "Select an update package.", opts, /*chooser*/1, 0);
  }
  
@@ -14792,7 +14788,7 @@ index 3f568ae08a5..632d36b4042 100644
      std::string zip = mOtaSelectedZip;
      uint32_t myGen;
      {
-@@ -325,18 +505,45 @@ void NanoMenu::otaBrowseSelect() {
+@@ -325,18 +506,45 @@ void NanoMenu::otaBrowseSelect() {
          mOtaWorkerDone = false;
          mOtaPeekVersion.clear();
          mOtaPeekParts.clear();
@@ -14848,7 +14844,7 @@ index 3f568ae08a5..632d36b4042 100644
      }).detach();
  }
  
-@@ -352,20 +559,22 @@ void NanoMenu::otaBrowseConfirm() {
+@@ -352,20 +560,22 @@ void NanoMenu::otaBrowseConfirm() {
      // Keep the confirm body short: the DSi message box only fits ~4 lines before it marquee-scrolls
      // (which crowds the title). The "do not turn off the power" warning lives on the flasher's own
      // FLASHING screen, so it is not repeated here.
@@ -14877,7 +14873,7 @@ index 3f568ae08a5..632d36b4042 100644
          otaBrowseInit();
          return;
      }
-@@ -386,7 +595,7 @@ void NanoMenu::startOtaFlow(bool internet) {
+@@ -386,7 +596,7 @@ void NanoMenu::startOtaFlow(bool internet) {
  
      std::thread([this, myGen]() {
          nano::OtaUpdateInfo info;
@@ -14886,7 +14882,7 @@ index 3f568ae08a5..632d36b4042 100644
          std::lock_guard<std::mutex> lk(mOtaMutex);
          if (myGen != mOtaGen) return;   // superseded or cancelled: publish nothing
          mOtaAvail = info.available;
-@@ -395,9 +604,10 @@ void NanoMenu::startOtaFlow(bool internet) {
+@@ -395,9 +605,10 @@ void NanoMenu::startOtaFlow(bool internet) {
          mOtaFilename = info.filename;
          mOtaSize = info.size;
          mOtaCurrentVer = info.currentVersion;
@@ -14898,7 +14894,7 @@ index 3f568ae08a5..632d36b4042 100644
      }).detach();
  }
  
-@@ -411,6 +621,11 @@ void NanoMenu::otaFlowTick() {
+@@ -411,6 +622,11 @@ void NanoMenu::otaFlowTick() {
          return;
      }
  
@@ -14910,7 +14906,7 @@ index 3f568ae08a5..632d36b4042 100644
      if (mOtaStage == OTA_CHECKING) {
          bool done = false, ok = false, avail = false;
          std::string ver, cur, err;
-@@ -431,20 +646,23 @@ void NanoMenu::otaFlowTick() {
+@@ -431,20 +647,23 @@ void NanoMenu::otaFlowTick() {
          if (!done) return;
          if (!ok) {
              mOtaStage = OTA_ERROR;
@@ -14941,7 +14937,7 @@ index 3f568ae08a5..632d36b4042 100644
              otaSetDialog("System Update", b,
                           std::vector<std::string>{"Cancel", "Install"}, /*confirm*/3, 0);
          }
-@@ -453,10 +671,7 @@ void NanoMenu::otaFlowTick() {
+@@ -453,10 +672,7 @@ void NanoMenu::otaFlowTick() {
  
      if (mOtaStage == OTA_DOWNLOADING) {
          const int pct = mOtaProgress.load();
@@ -14953,7 +14949,7 @@ index 3f568ae08a5..632d36b4042 100644
          mDisplayDirty = true;
          bool done = false, ok = false;
          std::string err;
-@@ -471,10 +686,10 @@ void NanoMenu::otaFlowTick() {
+@@ -471,10 +687,10 @@ void NanoMenu::otaFlowTick() {
          }
          if (!done) return;
          if (ok) {
@@ -14966,7 +14962,7 @@ index 3f568ae08a5..632d36b4042 100644
              if (!err.empty()) b += "\n" + err;
              otaSetDialog("System Update", b, std::vector<std::string>{"OK"}, 0, 0);
          }
-@@ -491,9 +706,7 @@ void NanoMenu::otaFlowTick() {
+@@ -491,9 +707,7 @@ void NanoMenu::otaFlowTick() {
          if (!done) return;
          if (!ok || mOtaBrowseFiles.empty()) {
              mOtaStage = OTA_ERROR;
@@ -14977,7 +14973,7 @@ index 3f568ae08a5..632d36b4042 100644
                           std::vector<std::string>{"OK"}, 0, 0);
          } else {
              otaBrowseShowList();   // publish the discovered *.zip list as the chooser dialog
-@@ -503,21 +716,26 @@ void NanoMenu::otaFlowTick() {
+@@ -503,21 +717,26 @@ void NanoMenu::otaFlowTick() {
  
      if (mOtaStage == OTA_BROWSE_PEEK) {
          bool done = false, ok = false;
@@ -15008,7 +15004,7 @@ index 3f568ae08a5..632d36b4042 100644
                           std::vector<std::string>{"OK"}, 0, 0);
          }
          return;
-@@ -526,25 +744,39 @@ void NanoMenu::otaFlowTick() {
+@@ -526,25 +745,39 @@ void NanoMenu::otaFlowTick() {
      if (mOtaStage == OTA_PREPARING) {
          // The flasher is staging in the background; keep the panel on "Preparing... X%" (real
          // progress) until it signals it is ready to take the panel, then release DRM + exit.
@@ -15036,7 +15032,8 @@ index 3f568ae08a5..632d36b4042 100644
 +                return;
 +            }
              ALOGI("NanoMenu: OTA staged - releasing DRM + exiting to hand the panel to the flasher");
-             drmStop();   // clean DROP_MASTER on the render thread (app-launch handoff pattern)
+-            drmStop();   // clean DROP_MASTER on the render thread (app-launch handoff pattern)
++            if constexpr (feature::kScanout) drmStop();   // clean DROP_MASTER on the render thread (app-launch handoff pattern)
              // From here the flasher stops the framework, so nothing can suspend the device; drop the
              // named wakelock so it does not outlive this process.
              if (mOtaWakeLockHeld) {
@@ -15058,7 +15055,7 @@ index 3f568ae08a5..632d36b4042 100644
          mDisplayDirty = true;
          return;
      }
-@@ -574,17 +806,17 @@ bool NanoMenu::otaDialogAccept() {
+@@ -574,17 +807,17 @@ bool NanoMenu::otaDialogAccept() {
                      info.filename = mOtaFilename;
                      info.size = mOtaSize;
                  }
@@ -15080,7 +15077,7 @@ index 3f568ae08a5..632d36b4042 100644
                  }).detach();
              } else {   // "Cancel"
                  otaEndFlow();
-@@ -598,15 +830,17 @@ bool NanoMenu::otaDialogAccept() {
+@@ -598,15 +831,17 @@ bool NanoMenu::otaDialogAccept() {
              }
              return true;
          case OTA_BROWSE_CONFIRM:
@@ -15101,7 +15098,7 @@ index 3f568ae08a5..632d36b4042 100644
          default:
              // A worker is running; swallow the accept (there is nothing to confirm).
              return true;
-@@ -618,22 +852,15 @@ bool NanoMenu::otaDialogAccept() {
+@@ -618,22 +853,15 @@ bool NanoMenu::otaDialogAccept() {
  // progress (sys.gammaos.ota.stageprog) so the panel is NEVER black. When the flasher signals it is
  // staged + ready to take the panel (sys.gammaos.ota.staged=1), the OTA_PREPARING tick releases DRM
  // (drmStop, mirroring the app-launch handoff) and exits, and the flasher takes over with its own
@@ -36894,7 +36891,7 @@ index 92188cbb3b8..c28d7260ec1 100644
          out.items.push_back(std::move(it));
      }
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuRender.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuRender.cpp
-index b0e278f3bc0..25c6a2f8aa1 100644
+index b0e278f3bc0..acae2623568 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuRender.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuRender.cpp
 @@ -32,7 +32,11 @@
@@ -40046,6 +40043,15 @@ index b0e278f3bc0..25c6a2f8aa1 100644
          float msgW = measureText(msg, loadScale);
          float msgX = ((float)vpW - msgW) / 2.0f;
          float msgY = (float)vpH * 0.78f;
+@@ -5800,7 +6837,7 @@ void NanoMenu::render() {
+         // Latch: a secondary panel, once seen, stays seen for the session. glFbo can read 0 on
+         // a handoff frame (boot -> carousel) which would otherwise briefly flip a dual device
+         // into single-screen stacked mode and flash the wave on the second panel.
+-        if (sAhbTargetSecondary.glFbo != 0 || !mSecondaryEglSurfaces.empty()) mNdsHadSecondary = true;
++        if (drmSecondRing() || !mSecondaryEglSurfaces.empty()) mNdsHadSecondary = true;
+         // A real dual-panel device (RG DS) always renders the two DSi screens on their own
+         // panels (the dual-panel split), never stacked. On a SINGLE-screen device the default
+         // is now carousel-only - just the bottom screen, letterboxed to the panel's aspect ratio
 @@ -5815,33 +6852,14 @@ void NanoMenu::render() {
                    : (mNdsStackMode == 1 || (mNdsStackMode == 0 && ndsTallSingle));
      }
@@ -40299,12 +40305,13 @@ index b0e278f3bc0..25c6a2f8aa1 100644
      // otherwise Wi-Fi password / System Name entry would have no visible keyboard. Force it onto the
      // primary for the whole of setup.
 -    const bool oskOnSecondary = mPs3Xmb && !setupBlankDual &&
+-        (sAhbTargetSecondary.glFbo != 0 || !mSecondaryEglSurfaces.empty());
 +    // Not in Dual Screen mode (dualfocus48): the secondary surface there is the second screen's UI
 +    // surface, which the keyboard shares with the menu (it is swapped in as mSurface while the UI is on
 +    // the panel), so the keyboard draws in the main pass on whichever screen the UI is on. Counting it
 +    // as the DSi bottom screen left the keyboard drawn nowhere.
 +    const bool oskOnSecondary = mPs3Xmb && !setupBlankDual && !mDualPanel &&
-         (sAhbTargetSecondary.glFbo != 0 || !mSecondaryEglSurfaces.empty());
++        (drmSecondRing() || !mSecondaryEglSurfaces.empty());
 +    mOskOnSecondary = oskOnSecondary;   // the touch dispatch keeps oskTouchFrame for it
  
 -    if (mSetupWizardActive && !mPs3BootActive) {
@@ -40420,7 +40427,7 @@ index b0e278f3bc0..25c6a2f8aa1 100644
              fbTick();        // File Explorer / folder browser: adopt a directory listing the worker
                               // finished (same reason as appInfoTick - without this the browser is
                               // stuck on "Loading..." forever in the DSi theme).
-@@ -6286,7 +7299,7 @@ void NanoMenu::render() {
+@@ -6286,10 +7299,10 @@ void NanoMenu::render() {
                               // in this theme, so the worker's results must be applied from here too).
              feTick();        // File Explorer: reap a finished copy / move / delete op + its result dialog.
              nsTick();        // Network Shares: follow a mount coming up / going away while the list is open.
@@ -40428,7 +40435,11 @@ index b0e278f3bc0..25c6a2f8aa1 100644
 +            if constexpr (feature::kSyncthing) stTick();   // Syncthing: refresh worker + rebuild while a Syncthing screen is open.
              ensureNdsAssets();
              bool ndsDual = !mNdsStack &&
-                 (sAhbTargetSecondary.glFbo != 0 || !mSecondaryEglSurfaces.empty());
+-                (sAhbTargetSecondary.glFbo != 0 || !mSecondaryEglSurfaces.empty());
++                (drmSecondRing() || !mSecondaryEglSurfaces.empty());
+             if (ndsDual) {
+                 renderNdsTop(0.0f, 0.0f, (float)mWidth, (float)mHeight);
+                 // Dual-panel: the net wizard + global search + OSK draw on the bottom (secondary pass).
 @@ -6302,10 +7315,10 @@ void NanoMenu::render() {
                  if (mPs3WizActive) renderNetWizard();
                  if (mGSearchActive) renderGlobalSearch();
@@ -50320,6 +50331,123 @@ index 2a527c2ab64..c2bdefe39e6 100644
  }
  
  } // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuTurn.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuTurn.cpp
+new file mode 100644
+index 00000000000..6f6bcc20416
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoMenuTurn.cpp
+@@ -0,0 +1,111 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The turn of what Nano draws into: the panel's own, the Screen Orientation row's, the panel's flips and the
++// matrix and viewport they make. Every build has it. It was part of NanoMenuDrm.cpp, and the host had a copy;
++// AL-05 moved it here without changing it, as the Android app has the turn but not the display code.
++#define LOG_TAG "GammaOSNano"
++
++#include "NanoCanvasTurn.h"
++#include "NanoMenuDrm.h"
++
++namespace android {
++
++int sDrmRotationDeg = 0;
++int sDrmHomeTurnDeg = 0;   // the Screen Orientation row's turn of the home (NanoMenuDrm.h; ORIENT W40-D4b)
++int drmContentTurnDeg() { return android::canvasturn::contentTurn(sDrmRotationDeg, sDrmHomeTurnDeg); }
++bool sDrmGlRotation = false;
++bool sDrmYFlipForPrime = false;
++bool sDrmFlipH = false;
++bool sDrmFlipV = false;
++float sDrmRotMat[4] = {1.0f, 0.0f, 0.0f, 1.0f}; // identity
++
++// Reproduce the logical->panel "install" matrix that NanoMenu::initShaders()
++// computes from the DRM orientation + flip props, for callers that draw
++// DRM-direct but never construct a NanoMenu (the drastic single-panel
++// composite). The arithmetic is canvasturn::installMatrix: the rotated cases bake the GL y-up
++// correction into the matrix, the 0-degree case applies the same PRIME Y-flip that
++// drmSetupZeroCopy does, and the user flips negate row 0 (H) / row 1 (V).
++void drmBuildInstallMatrix(float out[4], int degrees) {
++    // degrees < 0 means "use the panel install orientation". A caller can pass
++    // an effective rotation (install + a user Display Rotation) so the whole
++    // single-panel output can be turned for portrait play.
++    android::canvasturn::installMatrix((degrees < 0) ? sDrmRotationDeg : degrees, sDrmRotationDeg,
++                                       sDrmFlipH, sDrmFlipV, out);
++}
++
++// GammaOS hardware rotation key (force-SF home): nano's own SurfaceFlinger layer is NOT turned
++// by the WMS display rotation (WMS rotates app windows, not nano's raw layer), and on a square
++// panel the logical size never changes so overlayUpdateSurfaceSize's re-land path doesn't run.
++// So rotate nano's OWN rendering to follow the logical display rotation. touchMapRaw already
++// un-rotates touch by the same mOverlayRotation, so render + touch stay in lockstep. rot is the
++// ui::Rotation from the display state: 0..3 = 0/90/180/270. Pure rotation - no PRIME Y-flip (the
++// SF window path is not the AHB scanout path). Only meaningful when nano is NOT DRM-direct.
++void nanoSetOverlayRenderRotation(int rot) {
++    if (sDrmActive) return;   // DRM-direct home bakes rotation into the install matrix already
++    android::canvasturn::rotationMatrix((rot & 3) * 90, sDrmRotMat);
++    sDrmGlRotation = (rot & 3) != 0;
++}
++
++// A canvas Nano draws turned (NanoCanvasTurn.h, ORIENT W40-D4a).
++static int sCanvasPanelDeg = 0;      // the panel's rotation
++static int sCanvasHomeTurnDeg = 0;   // the Screen Orientation row's turn, as sDrmHomeTurnDeg is the home's
++static int sCanvasW = 0;             // 0: no canvas of Nano's own
++static int sCanvasH = 0;
++
++void nanoSetCanvasTurn(int panelDeg, int homeTurnDeg, int canvasW, int canvasH) {
++    if (sDrmActive) return;   // the DRM-direct home turns by its install matrix already
++    sCanvasPanelDeg = android::canvasturn::normalized(panelDeg);
++    sCanvasHomeTurnDeg = android::canvasturn::normalized(homeTurnDeg);
++    sCanvasW = canvasW;
++    sCanvasH = canvasH;
++    // The scissors key off sDrmGlRotation too, so a flip alone sets it as a turn does.
++    if (android::canvasturn::canvasMatrixFor(sCanvasPanelDeg, sCanvasHomeTurnDeg, sDrmFlipH, sDrmFlipV,
++                                             sDrmRotMat))
++        sDrmGlRotation = true;
++}
++
++bool nanoCanvasOwn() { return !sDrmActive && sCanvasW > 0; }
++
++int nanoTargetTurnDeg() {
++    return sDrmActive ? drmContentTurnDeg()
++                      : android::canvasturn::contentTurn(sCanvasPanelDeg, sCanvasHomeTurnDeg);
++}
++
++int nanoTargetHomeTurnDeg() { return sDrmActive ? sDrmHomeTurnDeg : sCanvasHomeTurnDeg; }
++
++bool nanoTargetEffectHalfTurn() {
++    return sDrmActive ? android::canvasturn::effectHalfTurnForHomeTurn(
++                                sDrmRotationDeg, sDrmHomeTurnDeg, sDrmYFlipForPrime, sDrmFlipH, sDrmFlipV)
++                      : android::canvasturn::effectHalfTurnForCanvas(sCanvasPanelDeg, sCanvasHomeTurnDeg,
++                                                                     sDrmFlipH, sDrmFlipV);
++}
++
++static bool canvasTurned() { return sCanvasPanelDeg != 0 || sCanvasHomeTurnDeg != 0; }
++
++bool nanoTargetTurned() { return (sDrmActive && sDrmGlRotation) || canvasTurned(); }
++
++void nanoTargetViewport(int logicalW, int logicalH) {
++    if (sDrmGlRotation && sDrmZeroCopy) {
++        glViewport(0, 0, sAhbTarget.w, sAhbTarget.h);
++    } else if (canvasTurned() && sCanvasW > 0 && sCanvasH > 0) {
++        glViewport(0, 0, sCanvasW, sCanvasH);
++    } else {
++        glViewport(0, 0, logicalW, logicalH);
++    }
++}
++
++}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuUtils.h b/frameworks/base/cmds/gammaos-nano/NanoMenuUtils.h
 index 971fea80a7a..584b14029c8 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuUtils.h

@@ -1114,7 +1114,7 @@ void NanoMenu::closeDockNotice() {
     property_set(typec::kNoticeUpProp, "");
     mDockNoticeTapArmed = false;
     mDisplayDirty = true;
-    dockNoticeTick();
+    if constexpr (feature::kExternalDisplay) dockNoticeTick();
 }
 
 // A launch waits while system_server arranges the screens again: after a notice closes, or a launch
@@ -1127,6 +1127,7 @@ void NanoMenu::closeDockNotice() {
 // asked), so a launch that gave the panel back waits there too, until Nano is started again on the
 // monitor or the wait runs out (CU-DISP-OUT-8, -11).
 bool NanoMenu::dockArrangeWaiting() const {
+    if constexpr (!feature::kExternalDisplay) return false;
     char mode[PROPERTY_VALUE_MAX] = {}, arranged[PROPERTY_VALUE_MAX] = {};
     property_get("persist.gammaos.display.mode", mode, "docked");
     const bool asked = nanoplat::get().display->panelAskedForNotice();
@@ -1159,7 +1160,7 @@ void NanoMenu::usbModeTick() {
     if (now - mUsbLastPollMs < 250) return;
     mUsbLastPollMs = now;
     // The dock notice on screen (noticeTick sets it), and the panel for it.
-    dockNoticeTick();
+    if constexpr (feature::kExternalDisplay) dockNoticeTick();
     // Where the platform sets the gadget up (Linux: thimsy-session's gadget and umtprd, mtp_plan.md
     // 4.2), nothing below runs: no gammaos-net, no MtpService wait, no /proc search for its host, so
     // a gadget bound there is never mistaken for Android's (platform/seams/UsbTransfer.h).

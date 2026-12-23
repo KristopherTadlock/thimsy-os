@@ -21,8 +21,11 @@
 #include <thread>
 #include <vector>
 
+#include "NanoFeatures.gen.h"
+#if NANO_HAS_DECODER_TEXTURES
 #include <gui/GLConsumer.h>
 #include <gui/Surface.h>
+#endif
 #include <media/NdkImage.h>
 #include <media/NdkImageReader.h>
 #include <media/NdkMediaCodec.h>
@@ -203,8 +206,12 @@ private:
 
     // GL output path (libgui): BufferQueue -> GLConsumer(OES tex) + Surface(producer).
     GLuint mTexId = 0;
+#if NANO_HAS_DECODER_TEXTURES
     android::sp<android::GLConsumer> mConsumer;
     android::sp<android::Surface> mSurface;
+#endif
+    void sizeConsumer();   // its buffers at mWidth x mHeight; nothing on the YUV path
+    void dropConsumer();
 
     // Alternate GL output path (YUV) for GPUs whose EGL driver cannot import the vendor
     // decoder's private YUV buffer as a GL_TEXTURE_EXTERNAL_OES image (Mali on Unisoc
