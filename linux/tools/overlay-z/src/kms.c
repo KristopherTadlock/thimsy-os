@@ -114,7 +114,7 @@ int ovz_plane_props_load(int fd, uint32_t plane_id, ovz_plane_props* p) {
     p->blend = ovz_prop(fd, plane_id, DRM_MODE_OBJECT_PLANE, "pixel blend mode", NULL, NULL);
     p->alpha = ovz_prop(fd, plane_id, DRM_MODE_OBJECT_PLANE, "alpha", NULL, NULL);
     p->type = ovz_prop(fd, plane_id, DRM_MODE_OBJECT_PLANE, "type", &p->type_value, NULL);
-    p->zpos = ovz_prop(fd, plane_id, DRM_MODE_OBJECT_PLANE, "zpos", &p->zpos_min, &zp);
+    p->zpos = ovz_prop(fd, plane_id, DRM_MODE_OBJECT_PLANE, "zpos", &p->zpos_now, &zp);
     if (zp) {
         p->zpos_mutable = !(zp->flags & DRM_MODE_PROP_IMMUTABLE);
         if (prop_is(zp, DRM_MODE_PROP_RANGE) && zp->count_values >= 2) {
@@ -124,7 +124,7 @@ int ovz_plane_props_load(int fd, uint32_t plane_id, ovz_plane_props* p) {
             p->zpos_min = zp->values[0];
             p->zpos_max = zp->values[1];
         } else {
-            p->zpos_max = p->zpos_min; /* immutable: the current value both ways */
+            p->zpos_min = p->zpos_max = p->zpos_now; /* no range given: the current value both ways */
         }
         drmModeFreeProperty(zp);
     }
@@ -446,13 +446,19 @@ int ovz_atomic_plane(drmModeAtomicReq* req, int fd, const ovz_plane_props* p, co
     ADD(p->crtc_w, s->w);
     ADD(p->crtc_h, s->h);
     if (s->zpos >= 0 && p->zpos && p->zpos_mutable) ADD(p->zpos, s->zpos);
-    if (s->rotation) ADD(p->rotation, s->rotation);
+    if (s->rotation) {
+        ADD(p->rotation, s->rotation);
+    } else if (p->rotation) {
+        /* A plane keeps its rotation when its program ends: a turned game's, or our own --rotate's. */
+        ADD(p->rotation, DRM_MODE_ROTATE_0);
+    }
     if (s->blend >= 0 && p->blend) {
         drmModePropertyRes* bp = drmModeGetProperty(fd, p->blend);
         uint64_t v = 0;
         int ok = ovz_prop_enum(bp, s->blend ? "Pre-multiplied" : "Coverage", &v);
         if (bp) drmModeFreeProperty(bp);
-        if (ok) ADD(p->blend, v);
+        if (!ok) return -1; /* else the plane would go on with the blend it was left with */
+        ADD(p->blend, v);
     }
     return 0;
 }

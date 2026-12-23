@@ -454,6 +454,28 @@ int ovz_in_formats_mods(const void* blob, size_t len, uint32_t fourcc, uint64_t*
     return n;
 }
 
+/* ---- the order of two planes ------------------------------------------------------------- */
+
+ovz_order ovz_plane_order(const ovz_zpos* game, const ovz_zpos* menu, int64_t want) {
+    ovz_order o = {-1, -1, -1};
+    int64_t game_at, menu_at;
+    if (menu->has && menu->settable) {
+        o.menu = want;
+        if (want < 0) {
+            o.menu = (game->has ? game->now : 0) + 1;
+            if (o.menu < menu->min) o.menu = menu->min;
+            if (o.menu > menu->max) o.menu = menu->max;
+        }
+    }
+    if (!menu->has || !game->has) return o;
+    menu_at = o.menu >= 0 ? o.menu : menu->now;
+    if (game->settable && menu_at > game->min) o.game = game->min;
+    game_at = o.game >= 0 ? o.game : game->now;
+    /* The kernel puts the plane with the higher id on top of one with the same zpos. */
+    o.above = menu_at != game_at ? menu_at > game_at : menu->plane_id > game->plane_id;
+    return o;
+}
+
 /* ---- /dev/kmsg --------------------------------------------------------------------------- */
 
 int ovz_kmsg_parse(const char* rec, uint64_t* usec, const char** msg) {

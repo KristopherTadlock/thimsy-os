@@ -252,6 +252,18 @@ class OvzGameTest(unittest.TestCase):
         self.assertIn("menu_ebusy++", solo)
 
 
+class OvzKmsTest(unittest.TestCase):
+    """What a commit must say itself, as a plane keeps its properties when a program ends."""
+
+    def test_every_shown_plane_gets_a_rotation(self):
+        src = (OVZ / "src" / "kms.c").read_text(encoding="utf-8")
+        b = src[src.index("int ovz_atomic_plane("):]
+        b = b[:b.index("\n}\n")]
+        self.assertIn("ADD(p->rotation, s->rotation);", b)
+        self.assertIn("ADD(p->rotation, DRM_MODE_ROTATE_0);", b,
+                      "else a menu after `--rotate 90`, or after a turned game, is shown turned")
+
+
 class BuildFilesTest(unittest.TestCase):
     def test_makefiles_build_every_source(self):
         for tool in (OVZ, GLT):

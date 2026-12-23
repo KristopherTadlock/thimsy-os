@@ -8,6 +8,7 @@
  * - frame statistics from page-flip events (intervals, missed vblanks, percentiles);
  * - the key=value report a run saves, and Z2's and S2's comparison of a run with a baseline;
  * - DRM fourcc and modifier names, AFBC detection and the IN_FORMATS blob's parser;
+ * - which of two planes ends on top, from their zpos properties (Z1);
  * - /dev/kmsg records and the display-error patterns Z1 and Z5 look for;
  * - the test pictures (the game's frame, the menu with its alpha ramps), drawn by the CPU.
  */
@@ -147,6 +148,25 @@ void ovz_fourcc_name(uint32_t fourcc, char out[5]);
 int ovz_in_formats_mods(const void* blob, size_t len, uint32_t fourcc, uint64_t* out, int max);
 /* The formats of the blob, up to MAX; returns how many there are, or -1. */
 int ovz_in_formats_list(const void* blob, size_t len, uint32_t* out, int max);
+
+/* ---- the order of two planes ------------------------------------------------------------- */
+
+/* A plane's zpos property as the driver gives it. */
+typedef struct {
+    uint32_t plane_id;
+    int has;      /* it has one */
+    int settable; /* and it is not immutable */
+    int64_t now, min, max;
+} ovz_zpos;
+
+typedef struct {
+    int64_t game, menu; /* the zpos to set; -1: leave it */
+    int above;          /* 1: the menu ends above the game, 0: under it, -1: a plane has no zpos to tell by */
+} ovz_order;
+
+/* The menu goes to WANT, or with WANT < 0 just above where the game is, within its range; the game
+ * goes to the bottom of its range when that is under the menu. A fixed zpos stays as it is. */
+ovz_order ovz_plane_order(const ovz_zpos* game, const ovz_zpos* menu, int64_t want);
 
 /* ---- /dev/kmsg --------------------------------------------------------------------------- */
 
