@@ -38,11 +38,13 @@ HERE = Path(__file__).resolve().parent
 LINUX = HERE.parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(LINUX / "tools"))
+sys.path.insert(0, str(LINUX / "src/thimsy-update/tools"))
 
 import card_image  # noqa: E402
 import check_rcs  # noqa: E402
 import fit  # noqa: E402
 import gpt_check  # noqa: E402
+import mkupdate  # noqa: E402
 import post_image_fake_tool as fake  # noqa: E402
 import test_card_image  # noqa: E402
 
@@ -138,7 +140,8 @@ class Rig:
         # The tier: its root and its GPU packs.
         fake_erofs(self.tier / "images" / "rootfs.erofs", {
             "etc/os-release": "NAME=Thimsy\n", "usr/bin/thimsy-nano": "nano\n",
-            "usr/share/thimsy/build.props": "ro.thimsy.build.type=dev\n",
+            "usr/share/thimsy/build.props": "ro.thimsy.build.type=dev\nro.thimsy.release=test 48\n"
+                                            "ro.thimsy.commit=4bf96ed-dirty\n",
             VULKAN_LOADER: "loader\n"})
         fake_erofs(self.tier / "images" / "gpu-panfrost.erofs", dict(PANFROST_PACK))
         fake_erofs(self.tier / "images" / "bluetooth.erofs", BT_FILES)
@@ -158,6 +161,10 @@ class Rig:
             "BASE_DIR": posix(self.base),
             "SOURCE_DATE_EPOCH": EPOCH,
             "THIMSY_VERSION": RELEASE,
+            # The hardware pack's own run: the root it carries was built by another (above).
+            "THIMSY_RELEASE": "test 49",
+            "THIMSY_COMMIT": "0123456",
+            "THIMSY_GIT_SHA": "0123456789" * 4,
             "THIMSY_PYTHON": py,
             "THIMSY_TOOLS_DIR": posix(self.tools),
             "FAKE_LOG": str(self.log),
@@ -254,15 +261,6 @@ class Rk3566CardTest(unittest.TestCase):
         cards = bin_ / "cards"
         for dev in ARC:
             self.assertTrue((bin_ / ("thimsy-%s.img" % dev)).is_file())
-            # The update file holds the card's own images (CU-UPDATER).
-            upd = bin_ / ("thimsy-linux-%s-%s.update.tar" % (RELEASE, dev))
-            self.assertTrue(upd.is_file(), upd)
-            with tarfile.open(str(upd)) as tar:
-                self.assertEqual(["manifest", "uboot.itb", "boot.img", "root.erofs"], tar.getnames())
-                man = tar.extractfile("manifest").read().decode()
-                self.assertIn("device=%s" % dev, man.splitlines())
-                self.assertEqual((cards / dev / "rootfs.erofs").read_bytes(),
-                                 tar.extractfile("root.erofs").read())
             for f in ("rootfs.erofs", "data.ext4", "boot.img", "idbloader.img", "u-boot.itb",
                       "info.vfat", "genimage.cfg"):
                 self.assertTrue((cards / dev / f).is_file(), f)
@@ -271,6 +269,22 @@ class Rk3566CardTest(unittest.TestCase):
         self.assertFalse((cards / ".overlay").exists())
         self.assertFalse((cards / ARC[0] / "data-stage").exists())
         self.assertFalse((cards / ARC[0] / "genimage").exists())
+
+    def test_update_file(self) -> None:
+        """The update file holds the card's own images (CU-UPDATER), and its manifest names the
+        release and the commit the root in it shows, not those of the run that packed it."""
+        for dev in ARC:
+            upd = self.rig.bin / ("thimsy-linux-%s-%s.update.tar" % (RELEASE, dev))
+            with tarfile.open(str(upd)) as tar:
+                self.assertEqual(["manifest", "uboot.itb", "boot.img", "root.erofs"], tar.getnames())
+                man = mkupdate.parse_manifest(tar.extractfile("manifest").read().decode())
+                for member, f in (("uboot.itb", "u-boot.itb"), ("boot.img", "boot.img"),
+                                  ("root.erofs", "rootfs.erofs")):
+                    self.assertEqual(tar.extractfile(member).read(),
+                                     (self.rig.bin / "cards" / dev / f).read_bytes(), member)
+            self.assertEqual({k: v for k, v in man.items() if not k.startswith("image.")},
+                             {"format": "1", "device": dev, "family": "rk3566", "version": RELEASE,
+                              "release": "test 48", "commit": "4bf96ed-dirty", "signature": "none"})
 
     def test_tier_root_unpacked_with_gpu_pack(self) -> None:
         fsck = [c for c in self.rig.calls() if c["tool"] == "fsck.erofs"]

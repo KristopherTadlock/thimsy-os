@@ -219,6 +219,10 @@ for id in $plain ${with_bt:+--bluetooth} $with_bt; do
 	else
 		card_say "$id: no board-id: its card boots without the board check"
 	fi
+	# What this root says about its build, for 50-update-file.sh's manifest.
+	if [ -f "$stage/usr/share/thimsy/build.props" ]; then
+		cp "$stage/usr/share/thimsy/build.props" "$out/build.props"
+	fi
 	rm -f "$out/rootfs.erofs"
 	uuid=$(card_uuid "$id:root:$epoch")
 	card_say "$id: mkfs.erofs"
