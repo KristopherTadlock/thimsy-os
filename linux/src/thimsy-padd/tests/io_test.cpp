@@ -11,6 +11,7 @@
 #include <linux/uinput.h>
 #include <poll.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -689,6 +690,100 @@ TEST(Io, TapTellsOfAClientASendFoundGone) {
     EXPECT_EQ(t->clients(), 0u);
     EXPECT_EQ(t->takeGone(), added);  // once, for its lease
     EXPECT_TRUE(t->takeGone().empty());
+    t.reset();
+    removeTree(d);
+}
+
+TEST(Io, TheTapServesOnlySoManyClients) {
+    std::string d = scratch();
+    std::string path = d + "/tap.sock";
+    std::string err;
+    std::unique_ptr<TapServer> t = TapServer::create(path, &err);
+    ASSERT_NE(t, nullptr) << err;
+    std::vector<int> mine, theirs;
+    for (size_t i = 0; i < TapServer::kMaxClients; ++i) {
+        mine.push_back(connectSeqpacket(path));
+        ASSERT_GE(mine.back(), 0);
+        std::vector<int> added = t->acceptClients();  // one by one: the backlog is short
+        ASSERT_EQ(added.size(), 1u);
+        theirs.push_back(added[0]);
+    }
+    // One more is closed as it comes, and those served stay.
+    int more = connectSeqpacket(path);
+    ASSERT_GE(more, 0);
+    EXPECT_TRUE(t->acceptClients().empty());
+    EXPECT_EQ(t->clients(), TapServer::kMaxClients);
+    char c;
+    EXPECT_EQ(recv(more, &c, 1, MSG_DONTWAIT), 0);
+    close(more);
+    // A place given back is taken again.
+    t->dropClient(theirs[0]);
+    more = connectSeqpacket(path);
+    ASSERT_GE(more, 0);
+    EXPECT_EQ(t->acceptClients().size(), 1u);
+    close(more);
+    for (int fd : mine) close(fd);
+    t.reset();
+    removeTree(d);
+}
+
+TEST(Io, TheTapTurnsAClientAwayWithNoDescriptorLeft) {
+    // The listening socket must not stay readable: the loop would spin on it.
+    std::string d = scratch();
+    std::string path = d + "/tap.sock";
+    std::string err;
+    std::unique_ptr<TapServer> t = TapServer::create(path, &err);
+    ASSERT_NE(t, nullptr) << err;
+    int c = connectSeqpacket(path);
+    ASSERT_GE(c, 0);
+    struct rlimit was;
+    ASSERT_EQ(getrlimit(RLIMIT_NOFILE, &was), 0);
+    struct rlimit few = was;
+    few.rlim_cur = 64;
+    ASSERT_EQ(setrlimit(RLIMIT_NOFILE, &few), 0);
+    std::vector<int> fill;
+    for (int fd = dup(c); fd >= 0; fd = dup(c)) fill.push_back(fd);
+    const size_t accepted = t->acceptClients().size();
+    struct pollfd p;
+    p.fd = t->listenFd();
+    p.events = POLLIN;
+    p.revents = 0;
+    const int readable = poll(&p, 1, 0);
+    for (int fd : fill) close(fd);
+    ASSERT_EQ(setrlimit(RLIMIT_NOFILE, &was), 0);
+    EXPECT_EQ(accepted, 0u);
+    EXPECT_EQ(readable, 0);
+    char b;
+    EXPECT_EQ(recv(c, &b, 1, MSG_DONTWAIT), 0);  // turned away, not left waiting
+    close(c);
+    // Descriptors again: the next client is served.
+    c = connectSeqpacket(path);
+    ASSERT_GE(c, 0);
+    EXPECT_EQ(t->acceptClients().size(), 1u);
+    close(c);
+    t.reset();
+    removeTree(d);
+}
+
+TEST(Io, TheTapReadsAFloodInParts) {
+    std::string d = scratch();
+    std::string path = d + "/tap.sock";
+    std::string err;
+    std::unique_ptr<TapServer> t = TapServer::create(path, &err);
+    ASSERT_NE(t, nullptr) << err;
+    int c = connectSeqpacket(path);
+    ASSERT_GE(c, 0);
+    std::vector<int> added = t->acceptClients();
+    ASSERT_EQ(added.size(), 1u);
+    const size_t part = static_cast<size_t>(TapServer::kPerCall);
+    for (size_t i = 0; i < part + 6; ++i) ASSERT_EQ(send(c, "x", 1, MSG_DONTWAIT), 1);
+    std::vector<std::string> got;
+    EXPECT_TRUE(t->readRequests(added[0], &got));
+    EXPECT_EQ(got.size(), part);
+    got.clear();
+    EXPECT_TRUE(t->readRequests(added[0], &got));
+    EXPECT_EQ(got.size(), 6u);
+    close(c);
     t.reset();
     removeTree(d);
 }
