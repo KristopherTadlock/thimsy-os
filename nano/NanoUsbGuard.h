@@ -28,6 +28,7 @@ private:
     bool on_ = false;
     bool pending_ = false;
     int64_t pendingMs_ = 0, lastMs_ = 0;
+    int64_t aloneMs_ = 0;   // down with no computer on the link since then
 };
 
 constexpr int kMissChecks = 2;   // watchdog checks in a row that see MTP gone before it is set up again

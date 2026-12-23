@@ -71,10 +71,13 @@ bool Cable::update(bool raw, bool hostLink, int64_t nowMs) {
     }
     if (!pending_ || gap) {
         pending_ = true;
-        pendingMs_ = nowMs;
+        pendingMs_ = aloneMs_ = nowMs;
     }
+    // The computer counts as gone once the link has been without it for kUnplugMs too: one look that
+    // finds the link down (the computer setting it up again) while the flag is down is no unplug.
+    if (hostLink) aloneMs_ = nowMs;
     const int64_t held = nowMs - pendingMs_;
-    const bool edge = raw ? held >= kPlugMs : (held >= kUnplugMs && !hostLink) || held >= kUnplugMaxMs;
+    const bool edge = raw ? held >= kPlugMs : nowMs - aloneMs_ >= kUnplugMs || held >= kUnplugMaxMs;
     if (edge) {
         on_ = raw;
         pending_ = false;

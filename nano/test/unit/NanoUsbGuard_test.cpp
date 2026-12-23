@@ -1158,3 +1158,21 @@ TEST(UsbGuard, AThreadOneLookMissedIsNotCountedTwice) {
     m.update(100, true, {threadIo(101, "MtpServer", kLife, 0), threadIo(140, "AsyncIO work", 0, 20 * kMiB)});
     EXPECT_EQ(m.written(), 34 * kMiB);
 }
+
+// PR 160's review: with the flag down and the computer on the link, the first look that found the link
+// down was an unplug, and the gadget was reset under the copy.
+TEST(UsbGuard, ABlipOfTheLinkWhileTheFlagIsDownIsNoUnplug) {
+    usbguard::Cable c;
+    c.reset(true, 0);
+    EXPECT_TRUE(feed(c, false, true, 250, 5000));
+    EXPECT_TRUE(c.update(false, false, 5250));   // the computer sets the link up again
+    EXPECT_TRUE(c.update(false, true, 5500));
+    EXPECT_TRUE(c.update(true, false, 5750));
+    EXPECT_FALSE(c.settling());
+    // A link that stays down is an unplug kUnplugMs after the computer was last on it.
+    usbguard::Cable d;
+    d.reset(true, 0);
+    EXPECT_TRUE(feed(d, false, true, 250, 3000));
+    EXPECT_TRUE(feed(d, false, false, 3250, 3000 + usbguard::kUnplugMs - 250));
+    EXPECT_FALSE(d.update(false, false, 3000 + usbguard::kUnplugMs));
+}
