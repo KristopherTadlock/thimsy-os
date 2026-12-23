@@ -151,7 +151,7 @@ NanoSlots_test	-	-
 NanoSyncthingRules_test	NanoJson.cpp	-
 NanoSyncthingWorker_test	-	-
 NanoTriggerGate_test	NanoJson.cpp	-
-NanoOtaRules_test	-	-
+NanoOtaRules_test	NanoJson.cpp	-
 NanoDvbSub_test	NanoDvbSub.cpp	-
 NanoFedQueue_test	-	-
 NanoLogUrl_test	-	-

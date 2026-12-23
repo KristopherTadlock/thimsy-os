@@ -24,9 +24,8 @@
 //   -> {"response":[{"datetime":<utc seconds>,"filename":"...","id":"...",
 //                    "romtype":"unofficial","size":<bytes>,"url":"...","version":"1.3.2"}]}
 //
-// Dependency-light by design: fetches with a fork+exec of the on-device curl and
-// hand-rolls a tiny JSON scan (no libcurl / no JSON library), mirroring how nano
-// already shells out to curl elsewhere.
+// Fetches with a fork+exec of the on-device curl, as nano does elsewhere (HTTPS only). What is
+// taken from the server's answer is NanoOtaRules.h's (newestBuild).
 
 #pragma once
 

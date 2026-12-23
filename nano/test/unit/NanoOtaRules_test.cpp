@@ -98,7 +98,7 @@ TEST(OtaRules, ProgressCountsAsAlive) {
     EXPECT_TRUE(w.gone(false, 11, 109001 + FlasherWatch::kGoneMs));
 }
 
-// ---- Android's package while it is unpacked ----
+// ---- Android's package while it is unpacked, and the online check's answer ----
 
 TEST(OtaRules, APackageTheFlasherHasIsKeptWhenNanoStarts) {
     EXPECT_TRUE(nanoota::flasherHasPackage("running", ""));
@@ -146,4 +146,88 @@ TEST(OtaRules, AFileLongerShorterOrOtherThanTheZipSaysIsRefused) {
     EXPECT_FALSE(good.take(1));         // more than the space check counted
     nanoota::MemberCheck empty(0, 0);
     EXPECT_TRUE(empty.whole(0));
+}
+
+TEST(OtaRules, AnAddressIsNeverAnOptionAndHttpsOnly) {
+    const std::vector<std::string> a = nanoota::fetchArgs({"-fL", "--connect-timeout", "30"}, 77, "/out", "--config=/x");
+    const std::vector<std::string> want = {"-fL", "--connect-timeout", "30", "--proto", "=https", "--proto-redir",
+                                           "=https", "--max-filesize", "77", "-o", "/out", "--", "--config=/x"};
+    EXPECT_EQ(want, a);
+}
+
+namespace {
+
+std::string entry(const std::string& version, const std::string& date, const std::string& file,
+                  const std::string& type = "unofficial") {
+    return "{\"datetime\":" + date + ",\"filename\":\"" + file + "\",\"id\":\"1\",\"romtype\":\"" + type +
+           "\",\"size\":1000,\"url\":\"https:\\/\\/example.test\\/" + file + "\",\"version\":\"" + version + "\"}";
+}
+
+std::string answer(const std::string& entries) { return "{\"response\":[" + entries + "]}"; }
+
+nanoota::InstalledBuild installed() {
+    nanoota::InstalledBuild b;
+    b.version = "1.3.1";
+    b.releaseType = "UNOFFICIAL";
+    b.date = 1000;
+    return b;
+}
+
+}  // namespace
+
+TEST(OtaRules, TheNewestBuildForThisSystemIsOffered) {
+    nanoota::PublishedBuild b;
+    ASSERT_EQ(nanoota::Answer::Update,
+              nanoota::newestBuild(answer(entry("1.3.1", "2000", "a.zip") + "," + entry("1.10", "3000", "b.zip") + "," +
+                                          entry("1.4", "2500", "c.zip") + "," + entry("1.2", "9000", "old.zip") + "," +
+                                          entry("9", "9000", "other.zip", "nightly")),
+                                   installed(), &b));
+    EXPECT_EQ("b.zip", b.filename);
+    EXPECT_EQ("1.10", b.version);
+    EXPECT_EQ("https://example.test/b.zip", b.url);
+    EXPECT_EQ(1000u, b.size);
+    EXPECT_EQ(3000, b.date);
+}
+
+TEST(OtaRules, NothingNewerIsNoUpdate) {
+    nanoota::PublishedBuild b;
+    EXPECT_EQ(nanoota::Answer::NoUpdate, nanoota::newestBuild(answer(""), installed(), &b));
+    EXPECT_EQ(nanoota::Answer::NoUpdate, nanoota::newestBuild(answer(entry("1.3.1", "1000", "a.zip")), installed(), &b));
+    nanoota::InstalledBuild down = installed();
+    down.allowDowngrade = true;
+    EXPECT_EQ(nanoota::Answer::Update, nanoota::newestBuild(answer(entry("1.3.1", "900", "a.zip")), down, &b));
+}
+
+TEST(OtaRules, ABracketInANameSplitsNothingAndOtherListsAreNotRead) {
+    nanoota::PublishedBuild b;
+    ASSERT_EQ(nanoota::Answer::Update,
+              nanoota::newestBuild(answer(entry("1.4", "2000", "a}{].zip")), installed(), &b));
+    EXPECT_EQ("a}{].zip", b.filename);
+    EXPECT_EQ(nanoota::Answer::NoUpdate,
+              nanoota::newestBuild("{\"note\":\"response\",\"response\":[],\"older\":[" + entry("1.4", "2000", "a.zip") + "]}",
+                                   installed(), &b));
+}
+
+TEST(OtaRules, ABrokenAnswerIsNotUpToDate) {
+    nanoota::PublishedBuild b;
+    const std::string whole = answer(entry("1.4", "2000", "a.zip"));
+    for (const std::string& body : {std::string(), std::string("<html>"), std::string("{}"),
+                                    std::string("{\"response\":{}}"), answer("123"), answer("{}"),
+                                    whole.substr(0, whole.size() - 3),
+                                    answer(entry("", "2000", "a.zip")),        // no version
+                                    answer(entry("1.4", "-5", "a.zip")),       // no date
+                                    answer(entry("1.4", "2000.5", "a.zip")),
+                                    answer(entry("1.4", "2000", ""))}) {       // no name
+        EXPECT_EQ(nanoota::Answer::Unreadable, nanoota::newestBuild(body, installed(), &b)) << body;
+    }
+    std::string http = whole;
+    http.replace(http.find("https:"), 6, "http:");
+    EXPECT_EQ(nanoota::Answer::Unreadable, nanoota::newestBuild(http, installed(), &b));
+}
+
+TEST(OtaRules, ABrokenNewestEntryLeavesTheNextOne) {
+    nanoota::PublishedBuild b;
+    ASSERT_EQ(nanoota::Answer::Update,
+              nanoota::newestBuild(answer(entry("1.5", "9000", "") + "," + entry("1.4", "2000", "a.zip")), installed(), &b));
+    EXPECT_EQ("a.zip", b.filename);
 }
