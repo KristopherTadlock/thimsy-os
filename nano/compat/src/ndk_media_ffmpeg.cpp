@@ -51,7 +51,6 @@
 //   as Nano asks for it when it wants software.
 //
 // Decoding runs only while Nano plays something: nothing here runs per frame of a game.
-// Written, not compiled yet (decision OA-36).
 
 #ifdef NANO_MEDIA_FFMPEG
 
@@ -151,6 +150,12 @@ constexpr const char* kKeyDiscNumber = "discnum";
 // An embedded picture larger than this is left out of the file format (it is copied on every
 // getFileFormat; covers are tens or hundreds of KB).
 constexpr int kMaxAlbumArtBytes = 16 * 1024 * 1024;
+// Audio beyond this is a damaged header: Nano makes seconds of buffer from the two numbers.
+constexpr int kMaxSampleRate = 768000;
+constexpr int kMaxChannels = 32;
+// The largest picture decoded in software, 4096x4096, as Android's software decoders: each decoder
+// thread holds pictures of its own, so a larger one takes more memory than these devices have.
+constexpr int64_t kMaxSoftwarePixels = 4096 * 4096;
 
 // MediaCodecInfo.CodecCapabilities: COLOR_FormatYUV420Planar, COLOR_FormatSurface.
 constexpr int32_t kColorYuv420Planar = 19;
@@ -695,6 +700,19 @@ void buildTracks(AMediaExtractor* ex) {
         t.ffName = avcodec_get_name(p->codec_id);
         std::string mime = nm::mimeForCodec(t.ffName.c_str(), kind);
         if (mime.empty()) mime = "application/octet-stream";
+        if (p->codec_type == AVMEDIA_TYPE_AUDIO) {
+            // Android's extractors do not list audio they do not know. NanoAudio plays a track with no
+            // decoder as plain samples: compressed data (DTS, ALAC) would be loud noise.
+            if (!nm::codecForMime(mime.c_str()) || !avcodec_find_decoder(p->codec_id)) {
+                ALOGW("extractor: no decoder for %s; the track is left out", t.ffName.c_str());
+                continue;
+            }
+            if (p->sample_rate > kMaxSampleRate || p->ch_layout.nb_channels > kMaxChannels) {
+                ALOGW("extractor: %s at %d Hz with %d channels; the track is left out", t.ffName.c_str(),
+                      p->sample_rate, p->ch_layout.nb_channels);
+                continue;
+            }
+        }
         ParPtr par = copyParameters(p);
         if (!par) continue;
         // avcC and hvcC (MP4, Matroska) to Annex B, as Android's extractors give H.264 and HEVC.
@@ -1072,7 +1090,7 @@ constexpr size_t kMaxVideoInput = 12u * 1024 * 1024;
 constexpr size_t kAudioInput = 256u * 1024;
 constexpr size_t kLosslessAudioInput = 1024u * 1024;
 // Hardware decoding keeps the packets since the last key frame, to start software from there.
-constexpr size_t kMaxReplay = 240;
+constexpr size_t kMaxReplay = 320;
 
 }  // namespace
 
@@ -1283,7 +1301,10 @@ bool openDecoder(AMediaCodec* c, bool allowHardware) {
                 hardware = nm::ff::prepareHardware(ctx);
                 if (!hardware) nm::policy().report(c->hwCodec, nm::Failure::kOpen);
             }
-            if (!hardware) nm::ff::prepareSoftware(ctx);
+            if (!hardware) {
+                nm::ff::prepareSoftware(ctx);
+                ctx->max_pixels = kMaxSoftwarePixels;
+            }
         }
         const int r = avcodec_open2(ctx, dec, nullptr);
         if (r == 0) {
@@ -1402,7 +1423,7 @@ void onVideoFrame(AMediaCodec* c, AVFrame* f) {
 // Decoded audio into an output buffer: 16-bit interleaved, mono or stereo (a downmix above two).
 void onAudioFrame(AMediaCodec* c, AVFrame* f) {
     const int inCh = f->ch_layout.nb_channels;
-    if (inCh <= 0 || f->sample_rate <= 0 || f->nb_samples <= 0) return;
+    if (inCh <= 0 || f->sample_rate <= 0 || f->sample_rate > kMaxSampleRate || f->nb_samples <= 0) return;
     AVChannelLayout inLayout{};
     if (f->ch_layout.order == AV_CHANNEL_ORDER_UNSPEC) {
         av_channel_layout_default(&inLayout, inCh);
@@ -1557,9 +1578,9 @@ void pump(AMediaCodec* c) {
                 c->inQueued.pop_front();
                 c->inFree.push_back(q.index);
                 progress = true;
-                if (r == 0) {
-                    keepForReplay(c, c->packet);
-                } else if (r != AVERROR_EOF) {
+                // One the hardware refused is kept too: it may be the key frame software starts from.
+                if (r != AVERROR_EOF) keepForReplay(c, c->packet);
+                if (r < 0 && r != AVERROR_EOF) {
                     onDecodeError(c, r);
                     break;   // a reopen may have queued packets to replay
                 }
@@ -1612,9 +1633,8 @@ void releaseAll(AMediaCodec* c) {
     if (c->sink) c->sink->discardPending();
     c->sink.reset();
     c->par.reset();
-    c->in.clear();
-    c->inFree.clear();
-    c->out.clear();
+    // The buffers' memory stays until configure or delete: closing a video stops the codec while its
+    // worker may still be reading a sample into the input buffer it took.
     c->hardware = false;
     c->hasWindow = false;
     c->emittedW = c->emittedH = c->emittedRate = c->emittedCh = 0;
@@ -1787,7 +1807,7 @@ media_status_t AMediaCodec_queueInputBuffer(AMediaCodec* c, size_t idx, off_t of
     if (!c) return AMEDIA_ERROR_UNKNOWN;
     std::lock_guard<std::mutex> l(c->mu);
     if (c->state != State::kRunning || idx >= c->in.size() || !c->in[idx].client || offset < 0 ||
-        (size_t)offset + size > c->in[idx].capacity) {
+        size > c->in[idx].capacity || (size_t)offset > c->in[idx].capacity - size) {
         return AMEDIA_ERROR_UNKNOWN;
     }
     c->in[idx].client = false;
