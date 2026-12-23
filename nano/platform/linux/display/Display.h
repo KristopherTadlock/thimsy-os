@@ -163,6 +163,13 @@ using IoctlFn = int (*)(int fd, unsigned long request, void* arg);
 struct Options {
     std::string fbconRotatePath = "/sys/class/graphics/fbcon/rotate";
     int reacquireTimeoutMs = 8000;  // as the parked home's drmReacquireForHome (NanoMenuDrasticPark.cpp)
+    // A first splash that lights nothing is tried again for about this long, ten times a second (a panel
+    // whose driver comes up after Nano on a cold boot), as long as drmRescanDisplays looks for a second one.
+    int splashWaitMs = 5000;
+    // A named monitor that did not light is tried once more after this (followRoute), by this clock
+    // (nullptr: the monotonic one; the tests' own).
+    int outputRetryMs = 2000;
+    int64_t (*nowMs)() = nullptr;
     // DISPLAY-2 (the colour and DC Dimming Emulation): the CRTC property calls (nullptr: ::ioctl),
     // the backlight nodes as NanoBacklight.h finds them, the file the plane hook reads, and
     // device.json ("": THIMSY_DEVICE_JSON, else /usr/share/thimsy/device.json).
@@ -178,16 +185,16 @@ std::unique_ptr<nanoplat::Display> create(std::unique_ptr<Kms> kms, const Option
 // The live retarget (W40-D7c, MONITOR-MODES; DECISIONS.md CU-W40-D7-3). Render thread, each frame
 // the home draws (the MonitorModes seam's renderTick). When the session has named another output
 // (sys.thimsy.display.output) since this display last lit one, or the one it names came or went
-// (sys.thimsy.display.connected; a named monitor that is not connected is a ghost: the panel), and the
-// home's display is up: gives
-// the display up and takes it back on the output named now, then true, for the caller to take the
-// new size. Nothing while the device sleeps (sys.thimsy.power.state "sleeping": the move waits for
+// (sys.thimsy.display.connected; a named monitor that is not connected is a ghost: the panel), or a
+// named monitor that did not light is due its second try (Options::outputRetryMs), and the home's
+// display is up: gives the display up and takes it back on the output named now, then true, for the
+// caller to take the new size. Nothing while the device sleeps (sys.thimsy.power.state "sleeping": the move waits for
 // the wake), in the overlay process, while a child holds the card (the take-back reads the output
 // itself) or when the display is not up. A key's change only raises a flag and wakes the render loop;
-// with none, this costs one atomic load. Also true when the display was given up and three tries did not
-// take it back: homeScreen().shown is false then, and nothing here tries again.
+// with none, this costs one atomic load and a comparison. Also true when the display was given up and
+// three tries did not take it back: homeScreen().shown is false then, and nothing here tries again.
 bool followRoute();
-// Whether followRoute has a move waiting (the render loop keeps a frame coming for it).
+// Whether followRoute has a move waiting, or a try that is due (the render loop keeps a frame coming for it).
 bool routePending();
 // The home's screen, for Dual Screen's second screen (DUAL-1b2; platform/linux/SecondScreenSeam.cpp),
 // on the render thread: whether the home shows (it splashed and holds the card: not the overlay

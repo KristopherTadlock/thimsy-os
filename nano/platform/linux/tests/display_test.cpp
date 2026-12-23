@@ -29,6 +29,7 @@
 #include <string.h>
 #include <sys/stat.h>
 
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -54,6 +55,7 @@ struct Recorder {
     std::vector<std::string> calls;
     bool active = true;
     bool splashFindsDisplay = true;
+    int splashesWithout = 0;  // the first splashes that find none (a panel whose driver is late)
     bool takeBackOk = true;
     int takeBackTimeout = -1;
     std::string orientation;
@@ -67,6 +69,7 @@ struct Recorder {
     int lockHz = -1;  // the last lockRefresh; -1: none
     std::vector<Kms::LitCrtc> crtcs;
     void (*hook)() = nullptr;
+    std::function<void()> onSplash;  // what the session does meanwhile
 
     std::string joined() const {
         std::string s;
@@ -80,7 +83,8 @@ class FakeKms : public Kms {
     explicit FakeKms(Recorder* r) : r_(r) {}
     void earlySplash(int fd) override {
         r_->calls.push_back("splash(" + std::to_string(fd) + ")");
-        r_->active = r_->splashFindsDisplay;
+        r_->active = r_->splashFindsDisplay && r_->splashesWithout-- <= 0;
+        if (r_->onSplash) r_->onSplash();
     }
     void useOutput(const std::string& connector) override {
         if (!connector.empty()) r_->calls.push_back("use(" + connector + ")");
@@ -136,6 +140,9 @@ class FakeKms : public Kms {
 
 bool alwaysSf() { return true; }
 
+int64_t gNowMs = 1000;  // the display's clock (Options::nowMs)
+int64_t fakeNowMs() { return gNowMs; }
+
 // The log sink is process-wide and holds references to the test's locals: put back however it ends.
 struct LogSinkGuard {
     ~LogSinkGuard() { nanocompat::setLogSink(nullptr); }
@@ -152,6 +159,8 @@ class DisplayTest : public compat_test::StoreTest {
         o.ledBacklightDir = dir_ / "leds-lcd-backlight";
         o.colourFile = dir_ / "colour";
         o.deviceJson = dir_ / "device.json";
+        o.splashWaitMs = splashWaitMs;
+        o.nowMs = fakeNowMs;
         return create(std::unique_ptr<Kms>(new FakeKms(&rec)), o);
     }
     void writeFbcon(const char* text) {
@@ -163,6 +172,7 @@ class DisplayTest : public compat_test::StoreTest {
     Recorder rec;
     std::string fbcon = dir_ / "fbcon-rotate";  // absent unless a test writes it
     IoctlFn ioctlFn = nullptr;                  // the colour tests' fake card
+    int splashWaitMs = 0;                       // one splash, unless a test waits for a late panel
 };
 
 TEST(LinuxDisplayRotation, Sources) {
@@ -239,6 +249,39 @@ TEST_F(DisplayTest, NoDisplayNoRotation) {
     EXPECT_EQ(d->startScanout(-1, false, nullptr), -1);
     EXPECT_EQ(rec.joined(), "splash(-1)");
     EXPECT_FALSE(d->releaseForChild());
+}
+
+// A cold boot where the panel's driver comes up after Nano: the splash is tried again, on a card opened
+// anew, and the panel is lit as at a first splash.
+TEST_F(DisplayTest, APanelThatComesUpAfterNanoIsLit) {
+    splashWaitMs = 1000;
+    rec.splashesWithout = 2;
+    rec.orientation = "Right Side Up";
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(7, false, nullptr);
+    EXPECT_EQ(rec.joined(), "splash(7) splash(-1) splash(-1) orientation rot=90");
+    EXPECT_TRUE(homeScreen().shown);
+}
+
+// The late card has a monitor on it: the session names it while Nano waits.
+TEST_F(DisplayTest, AMonitorNamedWhileNanoWaitsIsLit) {
+    splashWaitMs = 1000;
+    rec.splashesWithout = 1;
+    rec.onSplash = [] { property_set("sys.thimsy.display.output", "HDMI-A-1"); };
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(-1, false, nullptr);
+    EXPECT_EQ(rec.joined(), "splash(-1) use(HDMI-A-1) splash(-1) onOutput rot=0");
+    EXPECT_TRUE(homeScreen().onOutput);
+}
+
+// No screen at all: the tries end, and Nano with them (NanoMenu::readyToRun).
+TEST_F(DisplayTest, TheWaitForAPanelEnds) {
+    splashWaitMs = 200;
+    rec.splashFindsDisplay = false;
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(-1, false, nullptr);
+    EXPECT_EQ(rec.joined(), "splash(-1) splash(-1) splash(-1)");
+    EXPECT_FALSE(homeScreen().shown);
 }
 
 TEST_F(DisplayTest, RotationFromThePanelOrientationFirst) {
@@ -634,9 +677,11 @@ TEST_F(DisplayTest, AutoReadsTheTurnAgainAtATakeBack) {
     EXPECT_EQ(propOr("sys.thimsy.display.home_turn"), "0");
     property_set("sys.thimsy.accel.turn", "270");   // turned while the child held the panel
     ASSERT_TRUE(d->releaseForChild());
+    rec.calls.clear();
     ASSERT_TRUE(d->reacquire());
     EXPECT_EQ(rec.homeTurn, 270);
     EXPECT_EQ(propOr("sys.thimsy.display.home_turn"), "270");
+    EXPECT_EQ(rec.joined(), "takeBack rot=0 turn=270 rebuild");  // drawn with the new turn too
 }
 
 TEST_F(DisplayTest, TheScreenOrientationKeepsItsTurnAfterAGame) {
@@ -805,17 +850,55 @@ TEST_F(DisplayTest, ADockDuringAGameIsLitAtTheTakeBack) {
     EXPECT_FALSE(followRoute());
 }
 
-TEST_F(DisplayTest, AMonitorThatDoesNotLightIsNotTriedAgain) {
+// A monitor that does not light is tried once more, 2 s later, with no frames kept coming until then.
+TEST_F(DisplayTest, AMonitorThatDoesNotLightIsTriedOnceMore) {
     rec.orientation = "Right Side Up";
     std::unique_ptr<nanoplat::Display> d = make();
     d->startScanout(-1, false, nullptr);
     rec.outputLights = false;
+    property_set("sys.thimsy.display.connected", "HDMI-A-1");
     property_set("sys.thimsy.display.output", "HDMI-A-1");
     EXPECT_TRUE(followRoute());
     EXPECT_EQ(propOr("sys.thimsy.display.shown"), "panel");
     rec.calls.clear();
-    EXPECT_FALSE(followRoute());  // until the session names another output
+    gNowMs += 1999;
+    EXPECT_FALSE(routePending());
+    EXPECT_FALSE(followRoute());
     EXPECT_EQ(rec.joined(), "");
+    gNowMs += 1;
+    EXPECT_TRUE(routePending());
+    EXPECT_TRUE(followRoute());
+    EXPECT_NE(rec.joined().find(" stop takeBack onOutput rot=90"), std::string::npos) << rec.joined();
+    // Still dark: left alone, however long.
+    rec.calls.clear();
+    gNowMs += 3600000;
+    EXPECT_FALSE(routePending());
+    EXPECT_FALSE(followRoute());
+    EXPECT_EQ(rec.joined(), "");
+    // Until the session has news of the connectors: a new try, and it lights.
+    rec.outputLights = true;
+    property_set("sys.thimsy.display.connected", "HDMI-A-1,DP-1");
+    EXPECT_TRUE(followRoute());
+    EXPECT_EQ(propOr("sys.thimsy.display.shown"), "HDMI-A-1");
+    gNowMs += 3600000;
+    EXPECT_FALSE(routePending());
+}
+
+// The same at the splash (docked when Nano starts); asleep, the try waits for the wake.
+TEST_F(DisplayTest, AMonitorDarkAtTheSplashIsLitByTheSecondTry) {
+    property_set("sys.thimsy.display.output", "HDMI-A-1");
+    rec.outputLights = false;
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(-1, false, nullptr);
+    EXPECT_EQ(propOr("sys.thimsy.display.shown"), "panel");
+    rec.outputLights = true;
+    gNowMs += 2000;
+    property_set("sys.thimsy.power.state", "sleeping");
+    EXPECT_FALSE(routePending());
+    EXPECT_FALSE(followRoute());
+    property_set("sys.thimsy.power.state", "awake");
+    EXPECT_TRUE(followRoute());
+    EXPECT_EQ(propOr("sys.thimsy.display.shown"), "HDMI-A-1");
 }
 
 // The screen given up for a move and not taken back: the caller is told, and that nothing shows
@@ -1558,6 +1641,24 @@ TEST_F(ColourDisplayTest, DcDimmingWithoutAFloorUsesTheGuess) {
     d->startScanout(-1, false, nullptr);
     present();
     EXPECT_EQ(brightness(), "51");  // a fifth of 255
+}
+
+// No backlight to hold at the floor: the picture is not dimmed on top of the low level. One that turns
+// up later is found at the next change.
+TEST_F(ColourDisplayTest, DcDimmingWithoutABacklightLeavesThePicture) {
+    put(dir_ / "device.json", "{\"panels\": {\"pwm_floor\": 0.25}}");
+    property_set("persist.gammaos.dcdimmingemulation", "1");
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(-1, false, nullptr);
+    property_set("sys.thimsy.display.backlight", "10/255");
+    present();
+    EXPECT_EQ(card.values[102], 0u);
+    EXPECT_NE(compat_test::readFile(dir_ / "colour").find("\ndim 1.000000000\n"), std::string::npos);
+    backlight(1000, 35);
+    property_set("sys.thimsy.display.backlight", "9/255");
+    present();
+    EXPECT_EQ(brightness(), "250");
+    EXPECT_NE(card.values[102], 0u);
 }
 
 // Two built-in panels: each CRTC gets what its own properties take, the DC dim included.

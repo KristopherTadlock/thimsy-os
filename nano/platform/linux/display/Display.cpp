@@ -156,6 +156,9 @@ std::vector<BacklightNode> findBacklights(const std::string& dir, const std::str
     return nodes;
 }
 
+// Between two tries of the first splash (Options::splashWaitMs).
+constexpr int kSplashStepMs = 100;
+
 // The colour's keys (Display.h): a write of any of them is a change to apply.
 const char* const kColourKeys[] = {
     kNightKey, kNightTemperatureKey, kCalRKey, kCalGKey, kCalBKey, kSaturationKey, kReadingKey, kDcDimmingKey,
@@ -252,6 +255,7 @@ class LinuxDisplay : public nanoplat::Display {
         if (!output_.empty()) ALOGI("output: the session names %s", output_.c_str());
         kms_->useOutput(output_);
         kms_->earlySplash(earlyDrmFd);  // owns earlyDrmFd from here (main_linux.cpp's is -1)
+        if (!kms_->active()) waitForADisplay();
         publishPanelMain();
         if (!kms_->active()) {
             ALOGE("startScanout: drmEarlySplash found no display");
@@ -302,10 +306,12 @@ class LinuxDisplay : public nanoplat::Display {
         // during a game, or the live retarget, followRoute).
         routePending_.store(false);
         const std::string before = shownNow();
+        const int turnBefore = homeTurn_;
         const std::string named = namedOutput();
         if (named != output_) {
             ALOGI("output: the session names %s now", named.empty() ? kPanelOutput : named.c_str());
             output_ = named;
+            outputRetried_ = false;
             kms_->useOutput(output_);
         }
         if (!kms_->takeBack(options_.reacquireTimeoutMs)) {
@@ -315,9 +321,9 @@ class LinuxDisplay : public nanoplat::Display {
         released_ = false;
         publishPanelMain();  // the take-back lit the displays anew: docked or undocked during the child
         followOutput();  // the output named, or the panels when it could not be lit
-        // Moved between a (turned) panel and a monitor: the matrix the take-back put back is the
-        // other screen's.
-        if (shownNow() != before) kms_->rebuildMatrix();
+        // Moved between a (turned) panel and a monitor, or the home's turn changed meanwhile (Auto):
+        // the matrix the take-back put back is the other screen's, or the old turn's.
+        if (shownNow() != before || homeTurn_ != turnBefore) kms_->rebuildMatrix();
         colourAfterSplash();  // the child may have set the CRTC's colour properties
         ALOGI("took the screen back");
         return true;
@@ -352,18 +358,23 @@ class LinuxDisplay : public nanoplat::Display {
 
     // followRoute (Display.h).
     bool routePending() const {
-        return !overlay_ && routePending_.load() && prop(kPowerStateKey) != "sleeping";
+        return !overlay_ && (routePending_.load() || retryDue()) && prop(kPowerStateKey) != "sleeping";
     }
     bool followRoute() {
-        if (!routePending_.load()) return false;
+        const bool asked = routePending_.load();
+        if (!asked && !retryDue()) return false;
         if (overlay_ || released_ || !kms_->active()) {
             routePending_.store(false);  // the take-back or the next start reads the output itself
+            retryAtMs_ = 0;
             return false;
         }
         if (prop(kPowerStateKey) == "sleeping") return false;  // kept for the wake
         routePending_.store(false);
         const std::string named = namedOutput();
-        if (named == output_) return false;  // named again (or back) before the move: nothing to do
+        // Named again (or back) before the move: nothing to do, unless it is a monitor that did not light.
+        if (named == output_ && (named.empty() || onOutput_)) return false;
+        outputRetried_ = !asked;  // the one try the clock gives; what the session writes gives a new one
+        retryAtMs_ = 0;
         ALOGI("output: moving from %s to %s", shownNow().c_str(), named.empty() ? kPanelOutput : named.c_str());
         if (!releaseForChild()) return false;
         for (int i = 0; i < 3; i++) {
@@ -380,6 +391,28 @@ class LinuxDisplay : public nanoplat::Display {
     }
 
  private:
+    // The first splash lit nothing: on a cold boot the panel's driver can come up after Nano (no card
+    // yet, or one with no screen), or the card's last master is still going. Tried again until a screen
+    // lights or the time is up; Nano then ends, and the session starts it again.
+    void waitForADisplay() {
+        if (options_.splashWaitMs <= 0) return;
+        ALOGW("startScanout: no display yet; trying for %d ms", options_.splashWaitMs);
+        for (int left = options_.splashWaitMs / kSplashStepMs; left > 0 && !kms_->active(); left--) {
+            usleep(kSplashStepMs * 1000);
+            routePending_.store(false);
+            const std::string named = namedOutput();  // the session names a late card's monitor meanwhile
+            if (named != output_) {
+                output_ = named;
+                kms_->useOutput(output_);
+            }
+            kms_->earlySplash(-1);
+        }
+    }
+
+    // A monitor that did not light is due its second try (followOutput). No clock is read otherwise.
+    bool retryDue() const { return retryAtMs_ != 0 && nowMs() >= retryAtMs_; }
+    int64_t nowMs() const { return options_.nowMs != nullptr ? options_.nowMs() : android::FrameFlag::monotonicMs(); }
+
     // The rotation contract (Display.h). Once per process: the sources don't change while it runs.
     void chooseRotation() {
         if (chosen_) return;
@@ -427,6 +460,10 @@ class LinuxDisplay : public nanoplat::Display {
         onOutput_ = !output_.empty() && kms_->onOutput();
         if (!output_.empty() && !onOutput_)
             ALOGW("output: %s could not be lit; Nano shows on the panel", output_.c_str());
+        // Tried once more: a mode set or a monitor's first answer can fail once. Not more, as each try
+        // blanks the panel for a moment.
+        const bool retry = !output_.empty() && !onOutput_ && !outputRetried_;
+        retryAtMs_ = retry ? nowMs() + options_.outputRetryMs : 0;
         if (!onOutput_) chooseRotation();  // the panel's; a monitor is never turned
         applyRotation();
         publish();
@@ -564,10 +601,8 @@ class LinuxDisplay : public nanoplat::Display {
     // showed at the first apply), held at the PWM floor while `on`, and the picture's dim for it.
     double dcDimming(bool on) {
         using namespace android::nanocolour;
-        if (!nodesRead_) {
-            nodesRead_ = true;
-            nodes_ = findBacklights(options_.backlightDir, options_.ledBacklightDir);
-        }
+        // Looked for again at the next change while there is none.
+        if (nodes_.empty()) nodes_ = findBacklights(options_.backlightDir, options_.ledBacklightDir);
         if (backlightChanged_.exchange(false)) {
             const double v = parseLevel(prop(kBacklightKey));
             if (v >= 0) level_ = v;
@@ -583,8 +618,9 @@ class LinuxDisplay : public nanoplat::Display {
         d.backlight = level_;
         if (on) d = dcDim(level_, pwmFloor());
         if (d.backlight > level_) {
-            // Every time: NanoBacklight.h has just written the level itself when it changed.
-            writeBacklight(d.backlight);
+            // Every time: NanoBacklight.h has just written the level itself when it changed. No
+            // backlight at the floor: the picture is not dimmed on top of the low level.
+            if (!writeBacklight(d.backlight)) return 1.0;
             raised_ = true;
         } else if (raised_) {
             writeBacklight(level_);  // the level asked for, as NanoBacklight.h would have set it
@@ -604,14 +640,20 @@ class LinuxDisplay : public nanoplat::Display {
     }
 
     // Every backlight node at `fraction` of its own maximum (above 0 never under 1, as
-    // nanoBacklightSet).
-    void writeBacklight(double fraction) {
+    // nanoBacklightSet). Whether any took it.
+    bool writeBacklight(double fraction) {
+        bool set = false;
         for (const BacklightNode& n : nodes_) {
             int v = (int)(fraction * n.max + 0.5);
             if (fraction > 0 && v < 1) v = 1;
             if (v > n.max) v = n.max;
-            if (!writeIntFile(n.dir + "/brightness", v)) ALOGW("colour: could not set %s/brightness", n.dir.c_str());
+            if (writeIntFile(n.dir + "/brightness", v)) {
+                set = true;
+            } else {
+                ALOGW("colour: could not set %s/brightness", n.dir.c_str());
+            }
         }
+        return set;
     }
 
     double pwmFloor() {
@@ -675,7 +717,6 @@ class LinuxDisplay : public nanoplat::Display {
     std::atomic<bool> backlightChanged_{false};  // Power wrote a new level (kBacklightKey)
     std::map<uint32_t, CrtcProps> props_;        // the lit CRTCs', read after each splash
     std::map<uint32_t, Applied> applied_;
-    bool nodesRead_ = false;
     std::vector<BacklightNode> nodes_;
     double level_ = -1;       // the backlight level asked for, a fraction; -1 not known yet
     bool raised_ = false;     // the backlight is held at the floor
@@ -691,6 +732,9 @@ class LinuxDisplay : public nanoplat::Display {
     std::atomic<bool> routePending_{false};  // another output named since the last splash (followRoute)
     std::string output_;       // the connector the session named at start; "" for the panels
     bool onOutput_ = false;    // that connector is lit (else the panels are)
+    // Render thread only: when a monitor that did not light is tried again (0: not), and that it was.
+    int64_t retryAtMs_ = 0;
+    bool outputRetried_ = false;
     uint64_t splashes_ = 0;    // splashes and take-backs that lit a screen (homeScreen, Dual Screen)
 };
 

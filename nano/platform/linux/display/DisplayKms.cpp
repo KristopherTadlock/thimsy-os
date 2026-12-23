@@ -159,6 +159,7 @@ class DrmKms : public Kms {
         }
         lookedUp_ = output_;
         android::drmEarlySplash(fd);
+        if (!android::sDrmActive) return;  // nothing lit: no news of a monitor (Display.cpp may try again)
         if (android::sDrmOutputConnector == 0) {
             nanolinux::monitormodes::output().panels();
         } else {
@@ -255,8 +256,8 @@ class DrmKms : public Kms {
             return false;
         }
         // The output named now (useOutput: the one found at the splash, or another the session named
-        // since, W40-D7c): looked up again on the card when it changed, as earlySplash does.
-        if (output_ != lookedUp_) {
+        // since, W40-D7c): looked up again on the card when it changed or was not found, as earlySplash does.
+        if (output_ != lookedUp_ || (!output_.empty() && android::sDrmOutputConnector == 0)) {
             const int fd = ::open("/dev/dri/card0", O_RDWR | O_CLOEXEC);
             const uint32_t id = output_.empty() || fd < 0 ? 0 : findConnector(fd, output_, sysIoctl);
             if (fd >= 0) ::close(fd);
