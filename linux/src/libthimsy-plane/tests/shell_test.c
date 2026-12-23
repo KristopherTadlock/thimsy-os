@@ -110,6 +110,9 @@
  *                   running a second time, the game's old ids still name its framebuffers
  *   retarget_bfi    the same with Black Frame Insertion: the first flip after BFI starts again goes to
  *                   the kernel, so the lost lease is found, and BFI runs on the new one
+ *   retarget_atomic the same from an atomic commit, twice: the game's atomic cap is set on each new
+ *                   lease, and its request names the framebuffer's copy there; a stage that answers
+ *                   without a lease leaves the game its own error
  *
  * Per-app Screen Orientation's live turn (parity item 20):
  *   turn_live       a program launched unturned: `turn 270` starts the hook's fitted copy, `turn 0`
@@ -142,6 +145,14 @@
  *   bfi_rescue_link a connected rescue link with no menu shown leaves BFI running
  *   bfi_fence       an atomic game whose commits set OUT_FENCE_PTR: none is held (each fence is
  *                   written at the call), BFI stays off for the launch
+ *
+ * The game's own errors and teardowns:
+ *   flip_busy       a shaded flip refused as busy is the game's answer, not tried again with its own
+ *                   frame, and the shader goes on
+ *   mode_refused    a mode set the kernel refuses is not the one set again for a re-shade; nor is
+ *                   anything once the game turned its CRTC off
+ *   second_gbm      a second GBM device on the game's fd: the first one, which the shader's buffers are
+ *                   on, is destroyed, and they go before it
  */
 #define _GNU_SOURCE
 
@@ -2811,7 +2822,7 @@ static void scenario_lease_open(void) {
 /* ---- Keep Running's re-target ---------------------------------------------------------------- */
 
 /* The stage's side of `lease` (thimsy-stage's stage.sock): one request, answered `lease` with the
- * new lease's descriptor. */
+ * new lease's descriptor, or without one when lease_fd is -1. */
 typedef struct {
     int listen_fd;
     int lease_fd;
@@ -2848,13 +2859,15 @@ static void* stage_lease_serve(void* arg) {
         iov.iov_len = strlen(text);
         msg.msg_iov = &iov;
         msg.msg_iovlen = 1;
-        msg.msg_control = u.b;
-        msg.msg_controllen = sizeof(u.b);
-        c = CMSG_FIRSTHDR(&msg);
-        c->cmsg_level = SOL_SOCKET;
-        c->cmsg_type = SCM_RIGHTS;
-        c->cmsg_len = CMSG_LEN(sizeof(int));
-        memcpy(CMSG_DATA(c), &s->lease_fd, sizeof(int));
+        if (s->lease_fd >= 0) {
+            msg.msg_control = u.b;
+            msg.msg_controllen = sizeof(u.b);
+            c = CMSG_FIRSTHDR(&msg);
+            c->cmsg_level = SOL_SOCKET;
+            c->cmsg_type = SCM_RIGHTS;
+            c->cmsg_len = CMSG_LEN(sizeof(int));
+            memcpy(CMSG_DATA(c), &s->lease_fd, sizeof(int));
+        }
         if (sendmsg(conn, &msg, MSG_NOSIGNAL) < 0) fprintf(stderr, "stage.sock: %s\n", strerror(errno));
     }
     close(conn);
@@ -3574,6 +3587,150 @@ static void scenario_bfi_fence(void) {
     no_violations();
 }
 
+/* One frame of the kept atomic game while the stage serves one `lease` request. */
+static int retarget_atomic_frame(game* g, stage_lease* st, int i) {
+    pthread_t t;
+    int r;
+    memset(st->got, 0, sizeof(st->got));
+    fk_log_clear();
+    CHECK(pthread_create(&t, NULL, stage_lease_serve, st) == 0, "the stage's thread");
+    r = atomic_flip(g, i, NULL);
+    pthread_join(t, NULL);
+    CHECK(strcmp(st->got, "lease") == 0, "the hook asked stage.sock for `lease`: '%s'", st->got);
+    return r;
+}
+
+static void scenario_retarget_atomic(void) {
+    char third_path[700];
+    stage_lease st;
+    game g;
+    uint32_t second, w = 0, h = 0;
+    int old_lease, new_lease, third, r;
+    memset(&g, 0, sizeof(g));
+    g.fd = retarget_start(&st, &old_lease, g.fbs);
+    new_lease = st.lease_fd;
+    fk_lease_file(old_lease);
+    fk_lease_file(new_lease);
+    CHECK(drmSetClientCap(g.fd, DRM_CLIENT_CAP_ATOMIC, 1) == 0, "the game's atomic cap");
+    fk_egl_make_game_current();
+    CHECK(atomic_flip(&g, 1, NULL) == 0 && fk_plane_fb(PRIMARY) == g.fbs[1], "a commit on its lease:\n%s", fk_log());
+
+    /* The lease is gone, and the stage has none to give: the game gets its own error, on its own fd. */
+    fk_revoke_file(old_lease);
+    st.lease_fd = -1;
+    r = retarget_atomic_frame(&g, &st, 0);
+    CHECK(r == -ENOENT && same_file(g.fd, old_lease), "no lease in the answer: the kernel's error (%d):\n%s", r, fk_log());
+
+    sleep_ms(1100); /* TP_RETARGET_RETRY_NS */
+    st.lease_fd = new_lease;
+    r = retarget_atomic_frame(&g, &st, 0);
+    CHECK(r == 0 && same_file(g.fd, new_lease), "the commit works on the new lease (%d):\n%s", r, fk_log());
+    second = fk_plane_fb(PRIMARY);
+    CHECK(second != g.fbs[0] && second != g.fbs[1] && fk_fb_size(second, &w, &h) && w == 640 && h == 480,
+          "it shows the framebuffer made again there (%u):\n%s", second, fk_log());
+    fk_log_clear();
+    CHECK(atomic_flip(&g, 1, NULL) == 0 && fk_log_count("revoked") == 0 && fk_log_count("import") == 0,
+          "the next commit asks nothing more:\n%s", fk_log());
+
+    /* Kept running once more: the request made again names the third lease's copy, not the second's. */
+    sleep_ms(1100);
+    snprintf(third_path, sizeof(third_path), "%s/lease-third", s_dir);
+    third = open(third_path, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    fk_lease_file(third);
+    fk_revoke_file(new_lease);
+    st.lease_fd = third;
+    r = retarget_atomic_frame(&g, &st, 0);
+    CHECK(r == 0 && same_file(g.fd, third), "the commit works on the third lease (%d):\n%s", r, fk_log());
+    CHECK(fk_plane_fb(PRIMARY) != second && fk_plane_fb(PRIMARY) != g.fbs[0] && fk_plane_fb(PRIMARY) != 0,
+          "and shows that lease's copy (%u, was %u):\n%s", fk_plane_fb(PRIMARY), second, fk_log());
+    close(g.fd);
+    close(old_lease);
+    close(new_lease);
+    close(third);
+    close(st.listen_fd);
+    no_violations();
+}
+
+/* The shader alone over a legacy game, until one of its buffers is flipped. */
+static void shaded_game_start(game* g) {
+    int i, mark;
+    unsetenv("THIMSY_OVERLAY_SOCK");
+    write_settings(kBuiltinOn);
+    game_start(g, 640, 480);
+    mark = fk_log_lines();
+    for (i = 0; i < 100 && !shaded_flip_seen(g, mark); i++) {
+        game_flip(g, i, EVENT);
+        sleep_ms(20);
+    }
+    CHECK(shaded_flip_seen(g, mark), "the shader's scanout buffer is flipped:\n%s", fk_log());
+}
+
+static void scenario_flip_busy(void) {
+    game g;
+    int r;
+    dev_h700();
+    shaded_game_start(&g);
+    fk_log_clear();
+    fk_flip_busy(CRTC, 1);
+    r = game_flip(&g, 0, EVENT);
+    CHECK(r == -EBUSY && fk_log_count("flip") == 1, "refused as busy once, and the game told so (%d):\n%s", r, fk_log());
+    fk_log_clear();
+    CHECK(game_flip(&g, 0, EVENT) == 0 && shaded_flip_seen(&g, 0), "the frame sent again is shaded:\n%s", fk_log());
+    no_violations();
+}
+
+static void scenario_mode_refused(void) {
+    game g;
+    drmModeModeInfo mode;
+    uint32_t conn = 70;
+    int n;
+    dev_h700();
+    shaded_game_start(&g);
+    memset(&mode, 0, sizeof(mode));
+    mode.hdisplay = 640;
+    mode.vdisplay = 480;
+    mode.vrefresh = 75;
+    fk_refuse_refresh(75);
+    CHECK(drmModeSetCrtc(g.fd, CRTC, g.fbs[0], 0, 0, &conn, 1, &mode) != 0, "a mode set the kernel refuses");
+    /* The game stands still, and the shader is turned off: its last frame is put back with the last
+     * mode that worked. */
+    fk_log_clear();
+    write_settings(kShaderOff);
+    for (n = 0; n < 150 && fk_log_count("setcrtc") == 0; n++) sleep_ms(20);
+    CHECK(log_find("setcrtc", 0, "640x480 @60", NULL) >= 0 && log_find("setcrtc", 0, "@75", NULL) < 0,
+          "the mode set again is the one that runs:\n%s", fk_log());
+
+    /* The game turns its CRTC off: a settings change lights nothing. */
+    CHECK(drmModeSetCrtc(g.fd, CRTC, 0, 0, 0, NULL, 0, NULL) == 0, "the CRTC off");
+    fk_log_clear();
+    write_settings(kBuiltinOn);
+    sleep_ms(600);
+    CHECK(fk_log_count("setcrtc") == 0 && fk_plane_fb(PRIMARY) == 0, "and it stays off:\n%s", fk_log());
+    no_violations();
+}
+
+static void scenario_second_gbm(void) {
+    game g;
+    struct gbm_device* second;
+    int i, mark;
+    dev_h700();
+    shaded_game_start(&g); /* the ring is on the first device */
+    second = gbm_create_device(g.fd);
+    CHECK(second != NULL, "a second device on the same fd");
+    gbm_device_destroy(g.gbm);
+    CHECK(fk_gbm_live_bos() == 0, "the ring was freed before its device (%d left)", fk_gbm_live_bos());
+    /* The game goes on with the second one: its frames are shaded again, from buffers made there. */
+    mark = fk_log_lines();
+    for (i = 0; i < 100 && !shaded_flip_seen(&g, mark); i++) {
+        game_flip(&g, i, EVENT);
+        sleep_ms(20);
+    }
+    CHECK(shaded_flip_seen(&g, mark), "shaded on the second device:\n%s", fk_log());
+    gbm_device_destroy(second);
+    CHECK(fk_gbm_live_bos() == 0, "and freed before it too (%d left)", fk_gbm_live_bos());
+    no_violations();
+}
+
 static const scenario kScenarios[] = {
     {"hidden", scenario_hidden},   {"path_a", scenario_path_a}, {"gate_solo", scenario_gate_solo},
     {"demotion", scenario_demotion}, {"x_name", scenario_x_name}, {"path_b", scenario_path_b},
@@ -3611,6 +3768,8 @@ static const scenario kScenarios[] = {
     {"junk", scenario_junk},                 {"reconnect", scenario_reconnect},
     {"colour_docked", scenario_colour_docked}, {"refresh_refused", scenario_refresh_refused},
     {"refresh_refused_atomic", scenario_refresh_refused_atomic}, {"bfi_menu", scenario_bfi_menu},
+    {"retarget_atomic", scenario_retarget_atomic}, {"flip_busy", scenario_flip_busy},
+    {"mode_refused", scenario_mode_refused},   {"second_gbm", scenario_second_gbm},
 };
 
 /* Every THIMSY_* variable of the caller's goes: run from inside a staged game, the scenarios would

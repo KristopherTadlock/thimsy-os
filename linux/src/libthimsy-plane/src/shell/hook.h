@@ -105,6 +105,8 @@ uint32_t tp_retarget_give_blob(uint32_t real);
 uint32_t tp_retarget_take_fb(uint32_t id);
 /* A mode blob the game made, as the kernel got it, by the id the game has: made again at a re-target. */
 void tp_retarget_note_mode(uint32_t blob_id, const drmModeModeInfo* mode);
+/* A client cap the game set and the kernel took: set again on the new lease. */
+void tp_retarget_note_cap(uint64_t cap, uint64_t value);
 /* 1 for a kept game on its display lease (THIMSY_DRM_LEASE_FD and THIMSY_STAGE_SOCK), whose lease can go
  * while it is parked. Read once. */
 int tp_retarget_possible(void);
@@ -190,7 +192,8 @@ typedef struct {
 typedef struct {
     drmModeAtomicReqPtr req;
     uint32_t object_id, property_id;
-    uint64_t value;
+    uint64_t value;      /* as the kernel gets it */
+    uint64_t game_value; /* as the game gave it: a framebuffer or mode by its first id (retarget.c) */
 } tp_req_prop;
 
 /* What the atomic interposer read from a game's request (interpose.c): the primary plane's FB_ID

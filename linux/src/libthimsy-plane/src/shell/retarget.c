@@ -11,7 +11,7 @@
  *   2. export each framebuffer the hook recorded (the game's, by its GEM handles) as a dma-buf while the
  *      old file still holds them; let the shader and the menu plane forget what they made on it;
  *   3. put the new lease at the old descriptor's number (dup3), so every copy of the number the game,
- *      its EGL and its GBM keep now names the new file;
+ *      its EGL and its GBM keep now names the new file, and set the game's client caps on it;
  *   4. import the dma-bufs there, make the framebuffers again, and make the game's mode blobs again;
  *      the game's old ids map to the new ones in every interposer from then on;
  *   5. light the screen once with the game's last mode and framebuffer (its last SetCrtc, or its last
@@ -104,6 +104,28 @@ void tp_retarget_note_mode(uint32_t blob_id, const drmModeModeInfo* mode) {
     s_modes[s_mode_last].id = blob_id;
     s_modes[s_mode_last].mode = *mode;
     s_modes[s_mode_last].used = 1;
+    pthread_mutex_unlock(&tp_g.lock);
+}
+
+/* The client caps the game set (drmSetClientCap): they are the open file's, so a new lease has none of
+ * them, and without its atomic cap the kernel refuses every commit of an atomic game. */
+#define CAPS 8
+static struct {
+    uint64_t cap, value;
+} s_caps[CAPS];
+static int s_ncaps;
+
+void tp_retarget_note_cap(uint64_t cap, uint64_t value) {
+    int i;
+    if (tp_g.forked) return;
+    pthread_mutex_lock(&tp_g.lock);
+    for (i = 0; i < s_ncaps && s_caps[i].cap != cap; i++) {
+    }
+    if (i < CAPS) {
+        s_caps[i].cap = cap;
+        s_caps[i].value = value;
+        if (i == s_ncaps) s_ncaps++;
+    }
     pthread_mutex_unlock(&tp_g.lock);
 }
 
@@ -247,6 +269,9 @@ int tp_retarget(int fd, int err) {
         return 0;
     }
     close(lease);
+    for (i = 0; i < s_ncaps; i++)
+        if (s_caps[i].value != 0 && tp_real_set_client_cap(fd, s_caps[i].cap, s_caps[i].value) != 0)
+            tp_log("re-target: the new lease refused client cap %llu", (unsigned long long)s_caps[i].cap);
 
     /* Step 4. */
     __atomic_store_n(&s_mapped, 0, __ATOMIC_RELEASE);
