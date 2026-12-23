@@ -8,7 +8,7 @@
 {"expect": {"event": {"ev": "pause", "op": "pause"}}, "within_ms": 5000}
 {"wait_ms": 500}
 {"set_prop": {"sys.gammaos.nano.go_home": "1"}}
-{"expect_order": [{"ev": "pause", "op": "pause"}, {"ev": "pause", "op": "stopping"}, {"ev": "sys", "call": "forceStop com.retroarch.aarch64"}], "within_ms": 10000, "note": "let through to its stop, where it saves"}
+{"expect_order": [{"ev": "pause", "op": "pause"}, {"ev": "pause", "op": "stopping"}, {"ev": "sys", "call": "overlayLaunch quit com.retroarch.aarch64"}], "within_ms": 10000, "note": "let through to its stop, where it saves"}
 {"expect_no_event": {"ev": "pause", "op": "park"}}
 {"expect": {"event": {"ev": "overlay", "op": "hide", "applied": true}}, "within_ms": 10000}
 {"expect": {"exited": false}}

@@ -22,8 +22,9 @@
 {"expect_no_event": {"ev": "pause", "op": "resume"}, "note": "still held"}
 {"expect_no_event": {"ev": "pause", "op": "abandon"}}
 {"expect_no_event": {"ev": "sys", "call": "forceStop org.ppsspp.ppsspp"}}
+{"expect_no_event": {"ev": "sys", "call": "overlayLaunch quit org.ppsspp.ppsspp"}}
 {"set_prop": {"sys.gammaos.nano.go_home": "1"}, "note": "Back held 3 s"}
-{"expect_order": [{"ev": "pause", "op": "park"}, {"ev": "pause", "op": "stopping"}, {"ev": "sys", "call": "forceStop org.ppsspp.ppsspp"}], "within_ms": 10000, "note": "asked to park, then let through to its stop and closed"}
+{"expect_order": [{"ev": "pause", "op": "park"}, {"ev": "pause", "op": "stopping"}, {"ev": "sys", "call": "overlayLaunch quit org.ppsspp.ppsspp"}], "within_ms": 10000, "note": "asked to park, then let through to its stop and closed"}
 {"expect": {"event": {"ev": "pause", "op": "abandon", "exit_key": false}, "after": {"ev": "pause", "op": "stopping"}}, "within_ms": 5000}
 {"expect": {"event": {"ev": "overlay", "op": "hide", "applied": true}}, "within_ms": 10000}
 {"expect_prop": {"key": "sys.gammaos.nano.left_pkg", "equals": ""}, "note": "nothing was left running behind the home"}
