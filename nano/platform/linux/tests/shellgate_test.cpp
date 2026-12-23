@@ -145,6 +145,9 @@ TEST_F(ShellGateTest, OnlyTheExactShapePasses) {
              "TZ=../../etc/passwd date -d @1 +%z",                    // not a zone
              "TZ=Europe/Berlin date -d @12x +%z",                     // not an epoch
              "TZ=Europe/Berlin date -d @1 +%z > /tmp/out",            // a redirection that writes
+             "TZ=Europe/Berlin date -d @1 +%z >> /tmp/out",
+             "TZ=Europe/Berlin date -d @1 +%z >&/tmp/out",
+             "TZ=Europe/Berlin date -d @1 +%z 2>&/tmp/out",
              "TZ=Europe/Berlin date -d @1 +%z | cat",                 // a pipe
              "TZ=Europe/Berlin date -d @1 +%z &",                     // a background job
              "(TZ=Europe/Berlin date -d @1 +%z)",                     // a subshell
@@ -173,6 +176,32 @@ TEST_F(ShellGateTest, NoClassAcceptsShellExpansion) {
              "curl 'https://h/x'",
          }) {
         EXPECT_EQ(classifyCommand(c).verdict, Verdict::Refuse) << c;
+    }
+}
+
+// The bounds of {zone} and {digits}: a wider class would let words of the string reach sh as commands.
+// The character is quoted here, so that the class refuses it and not the lexer.
+TEST_F(ShellGateTest, TheClassesEndWhereTheyShould) {
+    for (char c : std::string("$`();|&<>*?[]~{}\\'\" \t\n\r.:,=#%!@^")) {
+        const std::string quote = c == '\'' ? "\"" : "'";
+        const std::string q = quote + c + quote;
+        const std::vector<std::string> cmds = {"TZ=Europe/" + q + "x date -d @1 +%z", "TZ=" + q + "/x date -d @1 +%z",
+                                               "TZ=UTC date -d @1" + q + " +%z"};
+        for (const std::string& cmd : cmds) EXPECT_EQ(classifyCommand(cmd).verdict, Verdict::Refuse) << cmd;
+    }
+    struct {
+        std::string zone;
+        std::string epoch;
+        Verdict want;
+    } cases[] = {
+        {std::string(48, 'a'), "1", Verdict::Pass}, {std::string(49, 'a'), "1", Verdict::Refuse},
+        {"", "1", Verdict::Refuse},                 {"UTC", std::string(19, '9'), Verdict::Pass},
+        {"UTC", std::string(20, '9'), Verdict::Refuse},
+        {"UTC", "", Verdict::Refuse},               {"UTC", "-1", Verdict::Refuse},
+    };
+    for (const auto& c : cases) {
+        const std::string cmd = "TZ=" + c.zone + " date -d @" + c.epoch + " +%z";
+        EXPECT_EQ(classifyCommand(cmd).verdict, c.want) << cmd;
     }
 }
 
@@ -426,6 +455,10 @@ TEST_F(ShellGateTest, HalfACommandRunsNothing) {
     for (const char* c : {"reboot;", "reboot\n", "\n\nreboot", "setprop sys.a 1;\nreboot",
                           "setprop sys.a 1 &&\n\nreboot", "setprop sys.a 'it is; \"fine'"})
         EXPECT_EQ(classifyCommand(c).verdict, Verdict::Route) << c;
+    // What follows a # is a comment.
+    EXPECT_EQ(WEXITSTATUS(system("# reboot")), 127);
+    EXPECT_EQ(WEXITSTATUS(system("setprop sys.a 1 # && reboot")), 0);
+    EXPECT_EQ(sets, std::vector<std::string>{"sys.a=1"});
 }
 
 // The gate expands nothing, so a value sh would have replaced is refused, not stored as it stands.
@@ -479,9 +512,14 @@ TEST_F(ShellGateTest, SystemRoutesSetprop) {
     EXPECT_EQ(props["sys.x"], std::string("a b"));
     st = system("setprop fail.key 1");
     EXPECT_EQ(WEXITSTATUS(st), 1);
-    system("setprop sys.x c");
+    // A list's status is its last command's.
+    EXPECT_EQ(WEXITSTATUS(system("setprop fail.key 2; setprop sys.x c")), 0);
+    EXPECT_EQ(WEXITSTATUS(system("setprop sys.x d; setprop fail.key 3")), 1);
     std::vector<std::string> want = {"setprop persist.sys.locale", "setprop sys.x", "setprop fail.key"};
     EXPECT_EQ(routedShapes(), want);
+    std::vector<std::string> wantSets = {"persist.sys.locale=de-DE", "sys.x=a b", "fail.key=1", "fail.key=2",
+                                         "sys.x=c",                  "sys.x=d",   "fail.key=3"};
+    EXPECT_EQ(sets, wantSets);
     EXPECT_EQ(refusalCount(), 0u);
 }
 
@@ -492,6 +530,8 @@ TEST_F(ShellGateTest, PowerCommandsGoThroughPowerctl) {
     EXPECT_EQ(props["sys.powerctl"], std::string("shutdown"));
     system("svc power reboot recovery");
     EXPECT_EQ(props["sys.powerctl"], std::string("reboot,recovery"));
+    system("reboot bootloader");
+    EXPECT_EQ(props["sys.powerctl"], std::string("reboot,bootloader"));
     system("svc power shutdown");
     EXPECT_EQ(props["sys.powerctl"], std::string("shutdown"));
     // The usual Android spelling, by absolute path: still svc, not reboot.
@@ -539,12 +579,14 @@ TEST_F(ShellGateTest, PopenRefusedGivesNoOutputAnd127) {
     EXPECT_EQ(refusalCount(), 3u);
 }
 
+// Other suites use the recorder to show that nothing ran: it takes what would be refused, passed and routed.
 TEST_F(ShellGateTest, RecorderRunsNothing) {
-    std::vector<std::string> seen;
+    std::vector<Request> seen;
     setRecorder([&](const Request& q) {
-        seen.push_back(q.command);
+        seen.push_back(q);
         Result r;
         r.exitStatus = 5;
+        if (q.kind == Request::Exec) r.exitStatus = q.command == "/bin/sh -c exit 4" ? 6 : 7;
         r.output = "scripted";
         return r;
     });
@@ -553,9 +595,26 @@ TEST_F(ShellGateTest, RecorderRunsNothing) {
     ASSERT_TRUE(f != nullptr);
     EXPECT_EQ(readAll(f), std::string("scripted"));
     EXPECT_EQ(WEXITSTATUS(pclose(f)), 5);
-    ASSERT_EQ(seen.size(), 2u);
-    EXPECT_EQ(seen[0], std::string("touch /nonexistent/should-not-run"));
+    EXPECT_EQ(WEXITSTATUS(system("setprop sys.a 1")), 5);
+    EXPECT_EQ(WEXITSTATUS(system("TZ=UTC date -d @0 +%z >/dev/null")), 5);
+    ASSERT_EQ(seen.size(), 4u);
+    EXPECT_EQ(seen[0].command, std::string("touch /nonexistent/should-not-run"));
+    EXPECT_EQ(seen[0].kind, Request::System);
+    EXPECT_EQ(seen[1].command, std::string("settings get global x"));
+    EXPECT_EQ(seen[1].kind, Request::Popen);
+    EXPECT_EQ(seen[1].decision.verdict, Verdict::Refuse);
+    EXPECT_EQ(seen[2].decision.verdict, Verdict::Route);
+    EXPECT_EQ(seen[3].decision.verdict, Verdict::Pass);
+    EXPECT_TRUE(sets.empty());
     EXPECT_TRUE(refusedShapes().empty());
+    EXPECT_TRUE(routedShapes().empty());
+    // An exec: the child ends with the recorder's status.
+    EXPECT_EQ(inChild([] {
+                  char* argv[] = {(char*)"/bin/sh", (char*)"-c", (char*)"exit 4", nullptr};
+                  execv(argv[0], argv);
+                  _exit(1);
+              }),
+              6);
 }
 
 // ------------------------------------------------------------------------------------------ exec
@@ -734,79 +793,63 @@ TEST_F(ShellGateTest, ThePlatformsOwnExecRuns) {
 }
 
 // ------------------------------------------------------------------- the audited command shapes
-// Every command Nano's Linux-compiled shared code sends to a shell or exec today
-// (docs/linux/audit-2026-11-26/inv_shell.md, with facts.md's corrections: NanoOtaCheck and NanoArchive
-// are compiled out on Linux), one representative string per shape. A change to what the gate passes,
-// routes or refuses fails here: review it against OA-4, then update the lists.
+// The commands Nano's Linux-compiled shared code sends to a shell or exec (read from the tree on
+// 2026-12-23), as the code builds them, by file. A change to what the gate passes, routes or refuses
+// fails here: review it against OA-4. A new Android command in shared code fails before that, in
+// tools/nano-tree/tests/test_linux_ratchets.py (android_tool_literals, spawners).
 
 namespace {
 
 const char* const kSharedShellCommands[] = {
-    // Apps and activities.
-    "am force-stop com.old; monkey -p com.new -c android.intent.category.LAUNCHER 1",     // ControlCenter:1121
-    "am force-stop com.x; ACT=$(cmd package resolve-activity --brief com.x | tail -n 1); am start --display 1 -n $ACT",
-    "D=$(dumpsys activity activities); echo \"$D\" | grep -q com.x",                     // ControlCenter:1246
-    "dumpsys activity processes com.x",                                                    // Overlay:219
-    "dumpsys activity activities | grep ResumedActivity",                                 // Overlay:316
-    "am start -n com.x/.NanoPauseActivity",                                                // Overlay:412
-    "dumpsys activity services com.x",                                                     // Overlay:1163
-    "pm list packages -3",                                                                 // Overlay:1200
-    "pm path com.retroarch.aarch64",                                                       // Overlay:1977
-    "timeout -s KILL 3 cmd package resolve-activity --brief -a android.settings.SETTINGS 2>/dev/null",  // PS3Menu:2483
-    "am start -a android.settings.SETTINGS",                                               // PS3Menu:2554
-    "am start-foreground-service -n com.x/.ScreenMapper",                                  // PS3Menu:12839
-    "am stopservice com.x/.ScreenMapper",
-    "am force-stop com.retroarch.aarch64 >/dev/null 2>&1",                                // PS3Folder:881
-    "appops set com.retroarch.aarch64 MANAGE_EXTERNAL_STORAGE allow",                     // PS3Folder:1199
-    "am broadcast -a com.x.androidgames.SYNC",                                             // Xmb:3714
-    "pm enable com.android.documentsui >/dev/null 2>&1 &",                                // State:393
-    // Android settings and system UI.
-    "settings get global x",                                                               // SettingsTree:845
-    "settings put global x 1",                                                             // SettingsTree:877
-    "ime enable com.x/.Ime; ime set com.x/.Ime",                                           // Overlay:1513
-    "settings get system font_scale",                                                      // Render:6259
-    "cmd uimode night yes",                                                                // PS3Menu:12772
-    "cmd notification set_dnd on",                                                         // PS3Menu:12876
-    "cmd location set-location-enabled true",
-    "cmd connectivity airplane-mode enable",                                               // PS3Menu:12849
-    "dumpsys notification --noredact",                                                     // PS3Menu:4979
-    // Display.
-    "timeout -s KILL 10 cmd display gammaos-monitor-mode list 2>&1",                      // MonitorMode:84
-    "cmd display enable-display 2",                                                        // PS3Menu:12392
-    "cmd color_display set-saturation 100",                                                // SettingsTree:903
-    "screencap -p /data/local/tmp/nano_bg.png",                                            // Render:439
-    "mkdir -p /sdcard/Pictures/Screenshots; screencap -p /sdcard/Pictures/Screenshots/x.png",  // ControlCenter:1693
-    // Audio.
-    "cmd media_session volume --get",                                                      // ControlCenter:282
-    // Power, performance and brightness.
-    "/vendor/bin/setclock_performance.sh &",                                               // NanoMenu:1242
-    "settings put system screen_brightness 50",                                            // ControlCenter:1617
-    // Wi-Fi and Bluetooth.
-    "timeout 30 gammaos-net wifi configure Home psk x --ip 10.0.0.2",                     // Settings:621
-    "cmd wifi set-wifi-enabled disabled",                                                  // SettingsTree:1107
-    "cmd bluetooth_manager disable",                                                       // SettingsTree:1108
-    "svc wifi enable",                                                                     // ControlCenter:1697
-    "gammaos-net bt discoverable 120",                                                     // PS3Menu:16252
-    // Time, date and locale.
-    "cmd alarm set-timezone Europe/Berlin",                                                // PS3Menu:12223
-    "curl -sI --max-time 8 http://example.com 2>/dev/null | grep -i '^date:'",            // PS3Menu:18404
-    "cmd alarm set-time 1767225600000 2>/dev/null",                                        // PS3Menu:18419
-    // Streaming.
-    "/system/bin/curl -s -L --max-time 15 -A 'gammaos-nano-iptv' 'https://h/x.m3u8' 2>/dev/null",  // Hls:147
-    "/system/bin/curl -s -L --max-time 8 --http0.9 -H 'Icy-MetaData: 0' -r 0-8191 -A 'gammaos-nano-radio' "
-    "'http://h/s' 2>/dev/null",                                                            // IcyDemux:44
-    "/system/bin/curl -s -L --max-time 20 -A 'gammaos-nano-iptv' -o '/data/system/nano_iptv_ftv.m3u8.tmp' "
-    "'https://h/i.m3u' 2>/dev/null",                                                       // Iptv:107
-    // Storage.
-    "restorecon '/storage/x' >/dev/null 2>&1",                                            // PS3Folder:888
-    "gammaos-net usb mtp",                                                                 // Mtp:184
+    // NanoMenu.cpp, NanoMenuXmb.cpp, NanoMenuState.cpp
+    "cmd color_display set-saturation 80 2>/dev/null",
+    "am broadcast -a org.thimsy.androidgames.SYNC -n org.thimsy.androidgames/.SyncReceiver >/dev/null 2>&1",
+    "pm enable com.android.documentsui/com.android.documentsui.LauncherActivity >/dev/null 2>&1 &",
+    // NanoMenuRender.cpp
+    "screencap -p /data/local/tmp/nano_overlay_bg.png 2>/dev/null",
+    "settings get system font_scale 2>/dev/null",
+    // NanoMenuOverlay.cpp
+    "dumpsys activity processes 'com.x' 2>/dev/null",
+    "dumpsys activity activities 2>/dev/null | grep -m1 ResumedActivity | sed -nE 's#.* ([^ }]+).*#\\1#p'",
+    "dumpsys activity services 'com.x' 2>/dev/null",
+    "pm list packages -3 2>/dev/null",
+    "pm path com.retroarch.aarch64 2>/dev/null",
+    "am start --display 2 -a android.settings.SETTINGS 2>/dev/null",
+    "ACT=$(cmd package resolve-activity --brief -a android.intent.action.MAIN "
+    "-c android.intent.category.LAUNCHER 'com.x' 2>/dev/null | tail -1); "
+    "case \"$ACT\" in */*) am start --display 2 -n \"$ACT\" 2>/dev/null;; esac",
+    "ACT='com.x/com.x.Main'; case \"$ACT\" in */*) am start --display 2 -n \"$ACT\" 2>/dev/null;; esac",
+    "D=$(dumpsys activity activities 2>/dev/null); "
+    "echo \"$D\" | grep -F ':com.x ' | grep -q 'visible=true' && exit 0; "
+    "echo \"$D\" | grep -E 'ResumedActivity|topResumedActivity|Resumed:' | grep -qF ' com.x/' && exit 0; exit 1",
+    "settings put system accelerometer_rotation 1 2>/dev/null",
+    "settings get system accelerometer_rotation 2>/dev/null",
+    // NanoMoveApp.h, NanoScreenChoice.h (sent by NanoMenuOverlay.cpp)
+    "timeout -s KILL 10 cmd window gammaos-move-task 0 2 com.x swap com.y over-home 2>&1",
+    "input -d 2 keyevent 4 2>/dev/null",
+    // NanoMenuPS3Folder.cpp
+    "restorecon '/storage/x' >/dev/null 2>&1",
+    // NanoMenuPS3Menu.cpp
+    "timeout -s KILL 3 cmd package resolve-activity --brief -a android.settings.SETTINGS 2>/dev/null",
+    "timeout -s KILL 3 dumpsys notification --noredact 2>/dev/null",
+    "am start -a android.settings.SETTINGS 2>/dev/null",
+    "am start -n org.lineageos.lineageparts/.input.GamepadSettings "
+    "--es :settings:fragment_args_key gamepad_remap_buttons 2>/dev/null",
+    "cmd notification snooze --for 31536000000 \"0|com.x|1|null|10001\" >/dev/null 2>&1",
+    "cmd display enable-display 2 2>/dev/null",
+    "cmd uimode night yes 2>/dev/null",
+    "am start-foreground-service -n com.gammaos.screenmapper/.ScreenMapOverlayService --ei mode 1 2>/dev/null",
+    "am stopservice -n com.gammaos.screenmapper/.ScreenMapOverlayService 2>/dev/null",
+    "cmd wifi set-wifi-enabled disabled 2>/dev/null",
+    "cmd bluetooth_manager disable 2>/dev/null",
+    "cmd notification set_dnd on 2>/dev/null",
+    "cmd location set-location-enabled true 2>/dev/null",
+    // NanoMenuMtp.cpp
+    "timeout -s KILL 30 gammaos-net usb mtp 2>/dev/null",
 };
 
 const char* const kSharedRoutes[] = {
-    "setprop sys.gammaos.multidisplay.split_brightness.d1.override 50; "
-    "setprop persist.gammaos.multidisplay.split_brightness.d1.last 50",                  // ControlCenter:1601
-    "setprop persist.sys.timezone Europe/Berlin",                                          // PS3Menu:18454
-    "setprop persist.sys.locale de-DE",                                                    // Strings:663
+    "setprop persist.sys.locale de-DE",   // NanoMenuStrings.cpp
 };
 
 // The theme installer's commands (esdeRunProc's) left this list when it moved onto the Http and
@@ -831,24 +874,20 @@ TEST_F(ShellGateTest, TheAuditedSharedCommandsAreDecidedAsReviewed) {
         refused.insert(d.shape);
     }
     std::set<std::string> wantShell = {
-        "/system/bin/curl",  "/vendor/bin/setclock_performance.sh",
-        "am broadcast",      "am force-stop",
-        "am start",          "am start-foreground-service",
-        "am stopservice",    "appops set",
-        "cmd alarm",         "cmd bluetooth_manager",
-        "cmd color_display", "cmd connectivity",
-        "cmd display",       "cmd location",
-        "cmd media_session", "cmd notification",
+        "am broadcast",      "am start",
+        "am start-foreground-service",
+        "am stopservice",    "case",
+        "cmd bluetooth_manager",
+        "cmd color_display", "cmd display",
+        "cmd location",      "cmd notification",
         "cmd package",       "cmd uimode",
-        "cmd wifi",          "curl",
+        "cmd wifi",          "cmd window",
         "dumpsys activity",  "dumpsys notification",
-        "gammaos-net bt",    "gammaos-net usb",
-        "gammaos-net wifi",  "ime enable",
-        "mkdir",             "pm enable",
-        "pm list",           "pm path",
-        "restorecon",        "screencap",
-        "settings get",      "settings put",
-        "svc wifi",
+        "gammaos-net usb",   "input",
+        "pm enable",         "pm list",
+        "pm path",           "restorecon",
+        "screencap",         "settings get",
+        "settings put",
     };
     EXPECT_EQ(refused, wantShell);
 
@@ -858,9 +897,7 @@ TEST_F(ShellGateTest, TheAuditedSharedCommandsAreDecidedAsReviewed) {
         EXPECT_EQ(d.verdict, Verdict::Route) << c;
         for (const Command& cmd : d.commands) routed.insert(cmd.shape);
     }
-    std::set<std::string> wantRoutes = {
-        "setprop persist.gammaos.multidisplay.split_brightness.d1.last", "setprop persist.sys.locale",
-        "setprop persist.sys.timezone", "setprop sys.gammaos.multidisplay.split_brightness.d1.override"};
+    std::set<std::string> wantRoutes = {"setprop persist.sys.locale"};
     EXPECT_EQ(routed, wantRoutes);
 
     // The one pass: the allow-list.
