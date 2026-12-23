@@ -561,6 +561,7 @@ Everything but a runtime key is read once, when the object is made: what the ima
 
 | Key | Derived from (`device.json`) | Value | Block owner |
 |---|---|---|---|
+| `ro.thimsy.device.bluetooth` | the scalar `bluetooth` itself (not derived), as device.json has it | `true` or `false` | (the existing key; D35bluetooth, the Bluetooth switch and `Cap::Bluetooth` read it) |
 | `ro.thimsy.device.fan` | the `fan` control block is present (REG-BUILD's `device.d/fan.schema.json`; not the importer's raw `fans` array) | `1` | SESSION-SYS |
 | `ro.thimsy.device.leds` | `leds` is RGB-LED's RGB block, not `pending`, with zones (not the importer's list of plain LED nodes; DECISIONS.md CU-RGB-LED-2) | `1` | RGB-LED |
 | `ro.thimsy.device.touch` | `touch.present` is true | `1` | (the existing `touch` block) |
