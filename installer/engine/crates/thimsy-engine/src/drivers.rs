@@ -988,6 +988,7 @@ fn install_ids(
 /// script's exit code as in [`install_ids`]. Only then is the device asked
 /// for: download mode doesn't last long enough for a UAC prompt.
 #[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[allow(clippy::type_complexity)]
 fn replace_ids(
     d: &Device,
     package: &dyn Fn() -> Result<Package>,
