@@ -1038,6 +1038,44 @@ TEST(CardAliases, ASettingsChangeScansOnlyThatFile) {
     EXPECT_EQ(cache.get(card, "9602-C755", esde), want);
 }
 
+// A card taken out, used in a Cube and put back: its folder and device number are the old ones, and
+// neither card.json nor es_settings.xml need have changed. It is read again all the same, so the names
+// and art the Cube wrote are found. Another drive coming or going reads nothing.
+TEST_F(VolumesTest, ACardPutBackIsReadAgain) {
+    const std::string card = drive("9602-C755"), usb = drive("0000-0001");
+    const std::string names = card + "/ES-DE/nano/names.json", two = "00000000-0000-0000-0000-000000000002";
+    makePath(names);
+    auto v = make();
+    const std::string in = entry("9602-C755", "mounted", card, "sd");
+    nanolinux::storecard::AliasCache cache;
+    auto canon = [&](const std::string& p) {
+        return nanolinux::storecard::canonicalOn(*v, cache, storage, card + "/ES-DE", p, card + "/ES-DE/nano",
+                                                 nanolinux::timesMounted(*v, "9602-C755"));
+    };
+    const std::string cubes = storage + "/" + kCube + "/ROMs/x.nes", twos = storage + "/" + two + "/ROMs/x.nes";
+    publish({in});
+    EXPECT_EQ(canon(cubes), cubes);   // never in a Cube so far
+    EXPECT_EQ(nanolinux::timesMounted(*v, "9602-C755"), 1u);
+
+    publish({});
+    EXPECT_FALSE(v->present("9602-C755"));   // Nano looks about once a second while the store is away
+    writeText(names, "{\"items\": [{\"rom\": \"/storage/" + kCube + "/ROMs/x.nes\", \"name\": \"X\"}]}\n");
+    publish({in});
+    EXPECT_EQ(canon(cubes), card + "/ROMs/x.nes");
+    EXPECT_EQ(nanolinux::timesMounted(*v, "9602-C755"), 2u);
+
+    writeText(names, "{\"items\": [{\"rom\": \"/storage/" + two + "/ROMs/x.nes\", \"name\": \"X\"}]}\n");
+    publish({in, entry("0000-0001", "mounted", usb, "usb")});
+    EXPECT_EQ(canon(twos), twos);
+    publish({in});
+    EXPECT_EQ(canon(twos), twos);
+    EXPECT_EQ(canon(cubes), card + "/ROMs/x.nes");
+
+    EXPECT_EQ(nanolinux::timesMounted(*v, "BBBB-0003"), 0u);
+    OtherVolumes other;
+    EXPECT_EQ(nanolinux::timesMounted(other, "9602-C755"), 0u);
+}
+
 namespace {
 
 // The process's platform for the seam's Linux file (StorePaths.cpp reads nanoplat::get().volumes):

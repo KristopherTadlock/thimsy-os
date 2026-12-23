@@ -161,6 +161,12 @@ bool drivesSettledIn(const std::vector<VolumeEntry>& list, const std::function<b
 // for another platform's `volumes`.
 bool drivesSettled(nanoplat::Volumes& volumes);
 
+// How often drive `id` has come in, as far as the lists read here show: one more each time it is
+// listed "mounted" and was not in the list read before. A card taken out and put back has its old
+// folder and mostly its old device number (st_dev), so only this tells that it was away. 0 for a
+// drive never seen mounted, and for another platform's `volumes`.
+unsigned timesMounted(nanoplat::Volumes& volumes, const std::string& id);
+
 struct VolumesOptions {
     std::string file = "/run/thimsy/volumes.json";
     std::string serialKey = "sys.thimsy.volumes.serial";   // watched through the property store

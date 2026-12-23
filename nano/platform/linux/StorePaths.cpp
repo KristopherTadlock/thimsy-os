@@ -65,7 +65,8 @@ std::string defaultStoreDir() {
 std::vector<std::string> cardAliases(const std::string& cardRoot) {
     nanoplat::Volumes* volumes = nanoplat::get().volumes.get();
     if (!volumes) return {};
-    return nanolinux::storecard::cardAliasesOn(*volumes, aliasCache(), "/storage", storeDir(), cardRoot);
+    const unsigned mounts = nanolinux::timesMounted(*volumes, storepaths::volumeIdOf(cardRoot, "/storage", nullptr));
+    return nanolinux::storecard::cardAliasesOn(*volumes, aliasCache(), "/storage", storeDir(), cardRoot, mounts);
 }
 
 std::string canonicalStorePath(const std::string& path, const std::string& foundIn) {
@@ -77,7 +78,8 @@ std::string canonicalStorePath(const std::string& path, const std::string& found
     if (cardId.empty() || storepaths::sameVolumeId(id, cardId)) return path;
     nanoplat::Volumes* volumes = nanoplat::get().volumes.get();
     if (!volumes) return path;
-    return nanolinux::storecard::canonicalOn(*volumes, aliasCache(), "/storage", storeDir(), path, foundIn);
+    return nanolinux::storecard::canonicalOn(*volumes, aliasCache(), "/storage", storeDir(), path, foundIn,
+                                             nanolinux::timesMounted(*volumes, cardId));
 }
 
 }  // namespace nanoseam

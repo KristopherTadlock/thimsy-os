@@ -31,6 +31,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <map>
 #include <mutex>
 #include <utility>
 
@@ -206,6 +207,14 @@ class LinuxVolumes : public nanoplat::Volumes {
         return drivesSettledIn(list, [this](const VolumeEntry& v) { return inUse(v); });
     }
 
+    // timesMounted in Volumes.h.
+    unsigned timesMounted(const std::string& id) {
+        std::lock_guard<std::mutex> lock(mu_);
+        refresh();
+        const auto it = timesMounted_.find(id);
+        return it == timesMounted_.end() ? 0u : it->second;
+    }
+
     // No FUSE layer to skip: /storage/<id> is the drive's own mount, so links keep naming it.
     bool directMountOk(const std::string& /*id*/) override { return false; }
 
@@ -238,9 +247,20 @@ class LinuxVolumes : public nanoplat::Volumes {
         return true;
     }
 
-    // The list, read again when the key changed since the last read (or that read failed).
     std::vector<VolumeEntry> snapshot() {
         std::lock_guard<std::mutex> lock(mu_);
+        refresh();
+        return list_;
+    }
+
+    static bool listedMounted(const std::vector<VolumeEntry>& list, const std::string& id) {
+        for (const VolumeEntry& v : list)
+            if (v.id == id && v.state == "mounted") return true;
+        return false;
+    }
+
+    // list_, read again when the key changed since the last read (or that read failed). mu_ is held.
+    void refresh() {
         if (dirty_->exchange(false)) {
             std::string text, err;
             std::vector<VolumeEntry> list;
@@ -254,9 +274,10 @@ class LinuxVolumes : public nanoplat::Volumes {
                 if (err != lastError_) ALOGW("volumes: %s; no drive is in until it can be read", err.c_str());
                 lastError_ = err;
             }
+            for (const VolumeEntry& v : list)
+                if (v.state == "mounted" && !listedMounted(list_, v.id)) ++timesMounted_[v.id];
             list_ = std::move(list);
         }
-        return list_;
     }
 
     VolumesOptions opt_;
@@ -264,6 +285,7 @@ class LinuxVolumes : public nanoplat::Volumes {
     int observer_ = 0;
     std::mutex mu_;
     std::vector<VolumeEntry> list_;
+    std::map<std::string, unsigned> timesMounted_;   // by id
     std::string lastError_;
     bool readOk_ = false;   // list_ is the session's list as last read, not the empty stand-in
     bool scanned_ = false;  // firstScanDone() was true once
@@ -415,6 +437,11 @@ bool drivesSettledIn(const std::vector<VolumeEntry>& list, const std::function<b
 bool drivesSettled(nanoplat::Volumes& volumes) {
     LinuxVolumes* lv = dynamic_cast<LinuxVolumes*>(&volumes);
     return lv != nullptr && lv->settled();
+}
+
+unsigned timesMounted(nanoplat::Volumes& volumes, const std::string& id) {
+    LinuxVolumes* lv = dynamic_cast<LinuxVolumes*>(&volumes);
+    return lv ? lv->timesMounted(id) : 0u;
 }
 
 std::string bootGamesDrive(nanoplat::Volumes& volumes) {
