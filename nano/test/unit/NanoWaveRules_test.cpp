@@ -94,3 +94,10 @@ TEST(WaveRules, TheFrozenPictureIsBuiltAgainForWhatItShows) {
     EXPECT_FALSE(sceneCurrent(built, built, false, 0.25f, 0.0f));                     // its wave still leaving
     EXPECT_FALSE(sceneCurrent(Scene(), built, false, 0.0f, 0.0f));                    // nothing built yet
 }
+
+TEST(WaveRules, ASecondScreenShowsTheMiddleOfAWiderPicture) {
+    EXPECT_EQ(1.0f, shownWidth(1.0f, 1.0f));
+    EXPECT_EQ(1.0f, shownWidth(0.75f, 0.75f));
+    EXPECT_EQ(0.5625f, shownWidth(0.5625f, 1.0f));               // a square panel beside a 16:9 monitor
+    EXPECT_EQ(1.0f, shownWidth(1.0f, 0.5625f));                  // wider than the picture: all of it
+}

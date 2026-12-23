@@ -232,6 +232,7 @@ static int    sFbW = 0, sFbH = 0;
 // composite's GL_LINEAR. sWorkW/sWorkH = the actual work-texture pixel size (== fw/fh, or half of it).
 static bool   sWaveHalfEnabled = false;
 static int    sWorkW = 0, sWorkH = 0;
+static float  sWorkFit = 1.0f;     // LAYOUT_FIT the work texture was built with
 static bool   sGradDirty = true;
 static int    sGradMonth = -1;
 static float  sGradBlendQ = -1.0f;
@@ -1170,8 +1171,10 @@ void render(int panelW, int panelH, float dt, const float rotMat2[4], bool /*rot
     // targets reuse it (see newFrame above).
     const bool buildFrame = sBuiltSerial != sFrameSerial || sWorkTex == 0;
 
-    // (Re)create the frame-sized FBOs on a size change OR a wave-half toggle (ww/wh changed).
-    if (fw != sFbW || fh != sFbH || ww != sWorkW || wh != sWorkH) {
+    // (Re)create the frame-sized FBOs on a size change OR a wave-half toggle (ww/wh changed). Only
+    // where the picture is built: a second screen of another size shows the first one's (the composite
+    // below fits it), or both would allocate every frame and the second would show an empty texture.
+    if (buildFrame && (fw != sFbW || fh != sFbH || ww != sWorkW || wh != sWorkH)) {
         // Half-res smooth gradient (upscaled by the blit).
         bool ok = ensureFbo(&sGradFbo, &sGradTex, gw, gh);
         // Wave Half Resolution: render the reduced-size work buffer with 4x MSAA (implicit,
@@ -1319,6 +1322,8 @@ void render(int panelW, int panelH, float dt, const float rotMat2[4], bool /*rot
         loadWaveSeq();
         if (sSeqReady) sLoadRetry.reset(); else sLoadRetry.failed(nowMs());
     }
+    const float layoutFit = ps3::LAYOUT_FIT > 0.0f ? ps3::LAYOUT_FIT : 1.0f;
+    sWorkFit = layoutFit;
 
     if (sWaveGeoReady && sSeqReady && sWaveSeqVBO) {
         glUseProgram(sWaveProg);
@@ -1344,7 +1349,6 @@ void render(int panelW, int panelH, float dt, const float rotMat2[4], bool /*rot
         glBindBuffer(GL_ARRAY_BUFFER, sWaveAttrVBO);
         if (sWNormal >= 0) { glEnableVertexAttribArray(sWNormal); glVertexAttribPointer(sWNormal, 3, GL_FLOAT, GL_FALSE, 20, (const void*)0); }
         if (sWUV >= 0) { glEnableVertexAttribArray(sWUV); glVertexAttribPointer(sWUV, 2, GL_FLOAT, GL_FALSE, 20, (const void*)12); }
-        float layoutFit = ps3::LAYOUT_FIT > 0.0f ? ps3::LAYOUT_FIT : 1.0f;
         glUniform1f(sWYFlip, 1.0f);
         // PSP-clock wave surge (spec 5.6): swell the crest amplitude with a half-sine
         // over reveal 0.001..0.40 (peak ~0.20). The web adds 0.26 to the vertical wave
@@ -1418,15 +1422,19 @@ void render(int panelW, int panelH, float dt, const float rotMat2[4], bool /*rot
     // device px -> panel NDC (y-down device to y-up NDC)
     float nx0 = fx0 / panelW * 2.0f - 1.0f, nx1 = fx1 / panelW * 2.0f - 1.0f;
     float ny0 = 1.0f - fy0 / panelH * 2.0f, ny1 = 1.0f - fy1 / panelH * 2.0f;
+    // The whole picture, or its middle on a second screen narrower than the one it was built for.
+    const float layoutFit = ps3::LAYOUT_FIT > 0.0f ? ps3::LAYOUT_FIT : 1.0f;
+    const float shown = waverules::shownWidth(layoutFit, sWorkFit);
     // Composite quad lives in a VBO, recomputed only when the frame rect / panel
     // changes (on resize) rather than marshalled as a client-side array every
     // frame. The rotation is a uniform (sCompRot), not baked into the verts.
-    static float sCq0 = 2.f, sCq1 = 2.f, sCq2 = 2.f, sCq3 = 2.f;
-    if (sCompQuadVBO == 0 || nx0 != sCq0 || nx1 != sCq1 || ny0 != sCq2 || ny1 != sCq3) {
-        sCq0 = nx0; sCq1 = nx1; sCq2 = ny0; sCq3 = ny1;
+    static float sCq0 = 2.f, sCq1 = 2.f, sCq2 = 2.f, sCq3 = 2.f, sCq4 = 2.f;
+    if (sCompQuadVBO == 0 || nx0 != sCq0 || nx1 != sCq1 || ny0 != sCq2 || ny1 != sCq3 || shown != sCq4) {
+        sCq0 = nx0; sCq1 = nx1; sCq2 = ny0; sCq3 = ny1; sCq4 = shown;
+        const float u0 = 0.5f - 0.5f * shown, u1 = 0.5f + 0.5f * shown;
         const GLfloat cv[] = {
-            nx0, ny1, 0.f, 0.f,   nx1, ny1, 1.f, 0.f,   nx1, ny0, 1.f, 1.f,
-            nx0, ny1, 0.f, 0.f,   nx1, ny0, 1.f, 1.f,   nx0, ny0, 0.f, 1.f,
+            nx0, ny1, u0, 0.f,   nx1, ny1, u1, 0.f,   nx1, ny0, u1, 1.f,
+            nx0, ny1, u0, 0.f,   nx1, ny0, u1, 1.f,   nx0, ny0, u0, 1.f,
         };
         if (!sCompQuadVBO) glGenBuffers(1, &sCompQuadVBO);
         glBindBuffer(GL_ARRAY_BUFFER, sCompQuadVBO);
@@ -1465,7 +1473,6 @@ void render(int panelW, int panelH, float dt, const float rotMat2[4], bool /*rot
     // double-compresses the band toward centre and lifts it off the wave.
     // ps3part restores the standard blend when done.
     if (sParticlesEnabled && sWaveEnabled) {   // glitter belongs to the wave: hidden when the wave is off
-        float layoutFit = ps3::LAYOUT_FIT > 0.0f ? ps3::LAYOUT_FIT : 1.0f;
         const float frameNdc[4] = { nx0, ny1, nx1, ny0 };
         // Music "XMB Waves" morph: the doubled particle pool fades in with the blend.
         ps3part::setMusicVisBlend(sMvBlend);

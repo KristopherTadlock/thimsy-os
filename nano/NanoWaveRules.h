@@ -82,5 +82,12 @@ inline bool sceneCurrent(const Scene& built, const Scene& now, bool fading, floa
            !fading && musicAt == musicTo;
 }
 
+// ---- one picture, two screens ----
+// The part of the picture's width a screen shows, centred. The picture is built once a frame, for the
+// first screen; a narrower screen (a smaller LAYOUT_FIT) shows the wave as wide as its own would be.
+inline float shownWidth(float fitHere, float fitBuilt) {
+    return (fitHere > 0.0f && fitHere < fitBuilt) ? fitHere / fitBuilt : 1.0f;
+}
+
 } // namespace waverules
 } // namespace android
