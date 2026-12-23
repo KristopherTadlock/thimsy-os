@@ -103,6 +103,10 @@ bool parseSpec(std::string_view text, Spec* out, std::string* err) {
     }
     s.definition = v["definition"].asString("");
     if (!validDefinitionId(s.definition)) return fail(err, "no valid \"definition\"");
+    s.definitionFrom = v["definition_from"].asString("");
+    if (!s.definitionFrom.empty() && !oneOf(s.definitionFrom, {"user", "image"})) {
+        return fail(err, "\"definition_from\" must be user or image");
+    }
     s.kind = v["kind"].asString("");
     const json::Value& argv = v["argv"];
     if (!argv.isArray() || argv.size() == 0) return fail(err, "\"argv\" must be a list of strings");
@@ -168,8 +172,8 @@ bool definitionBrowser(const json::Value& def) {
     return b && b->isBool() && b->asBool();
 }
 
-std::vector<std::string> definitionDirs(bool safeMode) {
-    if (safeMode) return {kShippedDefinitions};
+std::vector<std::string> definitionDirs(bool safeMode, const std::string& from) {
+    if (safeMode || from == "image") return {kShippedDefinitions};
     return {kUserDefinitions, kShippedDefinitions};
 }
 
@@ -710,7 +714,9 @@ class LaunchModule : public Module {
     };
 
     bool stageInstalled(Context& ctx) const;
-    bool lookUpDefinition(Context& ctx, const std::string& definition, bool safeMode, std::string* kind, bool* browser, bool* user, std::string* err) const;
+    // The spec's definition file: its kind and browser, and spec->userDefinition; false with *err.
+    bool lookUpDefinition(Context& ctx, Spec* spec, bool safeMode, std::string* kind, bool* browser,
+                          std::string* err) const;
     void answer(Context& ctx, const std::string& result);
     void answerNext(Context& ctx, const std::string& result);
     std::string onNextRequest(Context& ctx, const Request& r);
@@ -990,10 +996,10 @@ bool LaunchModule::stageInstalled(Context& ctx) const {
     return ctx.sysfs().exists(kStageMarker) && access(ctx.tool(kStageBin).c_str(), X_OK) == 0;
 }
 
-bool LaunchModule::lookUpDefinition(Context& ctx, const std::string& definition, bool safeMode,
-                                    std::string* kind, bool* browser, bool* user, std::string* err) const {
-    for (const std::string& dir : definitionDirs(safeMode)) {
-        const std::string path = dir + "/" + definition + ".json";
+bool LaunchModule::lookUpDefinition(Context& ctx, Spec* spec, bool safeMode, std::string* kind, bool* browser,
+                                    std::string* err) const {
+    for (const std::string& dir : definitionDirs(safeMode, spec->definitionFrom)) {
+        const std::string path = dir + "/" + spec->definition + ".json";
         std::string text;
         if (!readFile(ctx.path(path), &text)) continue;
         json::Value def;
@@ -1001,10 +1007,10 @@ bool LaunchModule::lookUpDefinition(Context& ctx, const std::string& definition,
         if (!json::parse(text, &def, &perr) || !def.isObject()) return fail(err, path + " is not a JSON object");
         *kind = definitionKind(def);
         *browser = definitionBrowser(def);
-        *user = dir == kUserDefinitions;
+        spec->userDefinition = dir == kUserDefinitions;
         return true;
     }
-    return fail(err, "no definition " + definition + (safeMode ? " (safe mode: shipped ones only)" : ""));
+    return fail(err, "no definition " + spec->definition + (safeMode ? " (safe mode: shipped ones only)" : ""));
 }
 
 void LaunchModule::answer(Context& ctx, const std::string& result) {
@@ -1054,7 +1060,7 @@ bool LaunchModule::readNextSpec(Context& ctx, Spec* spec, std::string* err) cons
     const bool safeMode = ctx.store().get(kKeySafeMode) == "1";
     std::string defKind;
     bool defBrowser = false;
-    return lookUpDefinition(ctx, spec->definition, safeMode, &defKind, &defBrowser, &spec->userDefinition, err) &&
+    return lookUpDefinition(ctx, spec, safeMode, &defKind, &defBrowser, err) &&
            checkAgainstDefinition(spec, defKind, defBrowser, safeMode, err);
 }
 
@@ -1247,7 +1253,7 @@ std::string LaunchModule::prepareLaunch(Context& ctx, const Request& r) {
     const bool safeMode = ctx.store().get(kKeySafeMode) == "1";
     std::string defKind;
     bool defBrowser = false;
-    if (!lookUpDefinition(ctx, a_.spec.definition, safeMode, &defKind, &defBrowser, &a_.spec.userDefinition, &err) ||
+    if (!lookUpDefinition(ctx, &a_.spec, safeMode, &defKind, &defBrowser, &err) ||
         !checkAgainstDefinition(&a_.spec, defKind, defBrowser, safeMode, &err)) {
         const std::string kind = a_.spec.kind;
         a_ = Active();

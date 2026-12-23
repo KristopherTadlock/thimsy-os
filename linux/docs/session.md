@@ -773,6 +773,7 @@ monitor as the main screen (DECISIONS.md CU-REVIEW-35); never `ALSA_CARD`):
 {
   "version": 1,
   "definition": "retroarch",
+  "definition_from": "image",
   "kind": "retroarch",
   "argv": ["/usr/bin/retroarch", "-L", "/usr/lib/libretro/snes9x_libretro.so", "/storage/9602-C755/snes/a.sfc"],
   "env": {"LANG": "en_US.UTF-8"},
@@ -791,6 +792,7 @@ monitor as the main screen (DECISIONS.md CU-REVIEW-35); never `ALSA_CARD`):
 |---|---|
 | `version` | `1`; optional. Another value is refused. |
 | `definition` | The emulator definition's id, `[a-z0-9][a-z0-9._-]{0,63}`. Required. |
+| `definition_from` | `image` or `user`: whose definition Nano built the launch from. With `image` the session reads the shipped file only, so a file of the user's with that id that Nano refused stops nothing. Without it the user's folder is read first, then the shipped one. |
 | `kind` | `retroarch`, `standalone`, `port` or `app`. The definition's own kind wins; one of them must give it. |
 | `argv` | The program and its arguments, run as given (never through a shell). Required, non-empty strings. |
 | `env` | Variables for the game, `NAME: value` (shell names; no newline in a value). Optional. |

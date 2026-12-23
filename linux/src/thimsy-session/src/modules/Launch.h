@@ -200,6 +200,7 @@ constexpr const char* kPsiTrigger = "some 200000 1000000";
 // it). Fields not listed are kept in `extra` when they are strings.
 struct Spec {
     std::string definition;   // the emulator definition's id
+    std::string definitionFrom;   // the file Nano read it from: user or image; "" when not said
     std::string kind;         // retroarch, standalone, port or app ("" until the definition says)
     std::vector<std::string> argv;
     std::vector<std::pair<std::string, std::string>> env;   // launch.json's "env", in file order
@@ -221,7 +222,7 @@ struct Spec {
 
 // Parses launch.json. False (with *err) for bad JSON, a version other than 1, no definition, an
 // empty or non-string argv, an env that is not an object of NAME: string, a bad rotation or
-// close_grace_ms (0 to 60000), or a display, hook or sdl value outside its set.
+// close_grace_ms (0 to 60000), or a definition_from, display, hook or sdl value outside its set.
 bool parseSpec(std::string_view text, Spec* out, std::string* err);
 
 // [a-z0-9][a-z0-9._-]{0,63}: a file name under the definition folders.
@@ -232,8 +233,9 @@ bool validDefinitionId(std::string_view id);
 std::string definitionKind(const json::Value& def);
 
 // The definition folders to search, in order: the user's then the shipped ones, or only the
-// shipped ones in safe mode (sys.thimsy.safe_mode=1; NanoEmuDefs does the same).
-std::vector<std::string> definitionDirs(bool safeMode);
+// shipped ones in safe mode (sys.thimsy.safe_mode=1; NanoEmuDefs does the same) and for a launch
+// from the image's file (from: launch.json's definition_from), whatever the user's folder holds.
+std::vector<std::string> definitionDirs(bool safeMode, const std::string& from = "");
 
 // Fills the spec's kind from the definition and checks it: a launch.json kind that the definition
 // contradicts is refused, a port needs a definition that says "port" (OA-45), safe mode starts no
