@@ -187,6 +187,14 @@ struct Player {
 // How the emulator picker shows a player: "RetroArch 64 - mgba" -> "mgba (RetroArch)".
 std::string playerLabel(const std::string& name);
 
+// Whether two launches start the same emulator: the same core, or the same app (whatever its intent).
+bool sameEmulator(const SeededLaunch& a, const SeededLaunch& b);
+
+// The one of rows (a platform's players in the picker, as launches) that own, a system's launch, uses:
+// the same emulator started the same way (DuckStation and DuckStation (Legacy) are one app with two
+// intents), else the first with the same emulator (an intent edited by hand); -1 when none is.
+int activeRow(const std::vector<SeededLaunch>& rows, const SeededLaunch& own);
+
 // The player of a catalog platform (`uid`, its id) that is its image default
 // (findImageDefault), as an index into players; -1 when there is no default or it is
 // not among them. What a system Nano adds by itself starts with where the image's

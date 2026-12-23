@@ -408,6 +408,20 @@ std::string playerLabel(const std::string& name) {
     return name;
 }
 
+bool sameEmulator(const SeededLaunch& a, const SeededLaunch& b) {
+    return a.libretro == b.libretro && (a.libretro ? a.coreSo == b.coreSo : a.packageName == b.packageName);
+}
+
+int activeRow(const std::vector<SeededLaunch>& rows, const SeededLaunch& own) {
+    int first = -1;
+    for (size_t i = 0; i < rows.size(); i++) {
+        if (!sameEmulator(rows[i], own)) continue;
+        if (own.libretro || rows[i].launchIntent == own.launchIntent) return (int)i;
+        if (first < 0) first = (int)i;
+    }
+    return first;
+}
+
 std::vector<size_t> playerChoices(const std::vector<Player>& players, const std::function<bool(const Player&)>& runs,
                                   bool* noneReady) {
     std::vector<size_t> ready, all;

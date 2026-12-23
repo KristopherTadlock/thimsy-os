@@ -199,6 +199,12 @@ static std::set<std::string> installedPackages() {
 
 std::set<std::string> NanoMenu::emuInstalledPackages() { return installedPackages(); }
 
+// A system's launch, to compare emulators by (nanosys::sameEmulator).
+static nanosys::SeededLaunch launchOf(const NanoMenu::XmbSystem& s) {
+    return {s.id, s.romDir, s.launchType == NanoMenu::XLT_LIBRETRO_CORE, s.coreSo, s.packageName,
+            s.launchPkg, s.launchIntent, s.launchArgs};
+}
+
 static std::string emuPlayerLabel(const std::string& player) { return nanosys::playerLabel(player); }
 
 std::string NanoMenu::emuEntryLabel(int catIdx) const {
@@ -308,6 +314,7 @@ void NanoMenu::buildEmulatorPicker(Ps3Level& out) {
         }
     } else if (!out.emuPlatform.empty()) {
         bool noneReady = false;
+        std::vector<nanosys::SeededLaunch> rows;
         for (int i : emuPlatformChoices(out.emuPlatform, noneReady)) {
             const EmuCatEntry& e = mEmuCatalog[i];
             out.title = e.platform;
@@ -317,12 +324,12 @@ void NanoMenu::buildEmulatorPicker(Ps3Level& out) {
             for (auto& c : exts) if (c == ',') c = ' ';
             if (!exts.empty()) { char d[512]; snprintf(d, sizeof(d), trDyn("Opens %s files."), exts.c_str()); it.desc = d; }
             if (noneReady) it.value = "Not installed";
-            if (cur && cur->launchType == launch.launchType
-                && (launch.launchType == XLT_LIBRETRO_CORE ? cur->coreSo == launch.coreSo
-                                                           : cur->packageName == launch.packageName)) {
-                it.value = "Active";
-                out.sel = (int)out.items.size() - 1;
-            }
+            rows.push_back(launchOf(launch));
+        }
+        const int active = cur ? nanosys::activeRow(rows, launchOf(*cur)) : -1;
+        if (active >= 0) {   // the rows are the level's first items
+            out.items[active].value = "Active";
+            out.sel = active;
         }
     } else {
         // Adding a system: one row per platform that has an emulator ready.
@@ -653,7 +660,9 @@ void NanoMenu::applyEmulatorChoice(int catIdx) {
         idx = mGsEditIdx;
     }
     XmbSystem& s = mXmbSystems[idx];
+    const nanosys::SeededLaunch before = launchOf(s);
     applyEmuEntryToSystem(s, e);
+    if (!nanosys::sameEmulator(before, launchOf(s))) s.launchArgs.clear();   // they belong to the old emulator
     gsEmulatorChosen(s);
     ALOGI("emucatalog: %s '%s - %s' to %s (type=%d pkg=%s core=%s)",
           adding ? "added" : "applied", e.platform.c_str(), e.player.c_str(),
