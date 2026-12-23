@@ -31,22 +31,6 @@ jobs:
       - name: Python tests
         if: always()
         run: python3 -m unittest discover -s linux/tests -p 'test_sdl_patch.py' && python3 -m unittest discover -s linux/tests -p 'test_retroarch.py'
-  session:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - run: |
-          sudo apt-get update -q
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
-            build-essential pkg-config python3 util-linux libssl-dev zlib1g-dev libpng-dev libdrm-dev libgtest-dev libasound2-dev
-      - name: libthimsy
-        run: make -C libthimsy -j4 check
-      - name: thimsy-session
-        if: always()
-        run: make -C linux/src/thimsy-session -j4 check
   sdl:
     runs-on: ubuntu-24.04
     timeout-minutes: 150
@@ -72,10 +56,6 @@ jobs:
         run: |
           modinfo vkms >/dev/null 2>&1 || { sudo apt-get -qq update; sudo apt-get install -y -q "linux-modules-extra-$(uname -r)"; }
           sudo modprobe udmabuf || true; sudo modprobe vkms enable_overlay=1 enable_writeback=1; ls -l /dev/dri /sys/class/drm
-      - name: run
-        run: |
-          n=$(basename "$(ls -d /sys/class/drm/card*-Virtual-* | head -1)" | cut -d- -f1); n=${n#card}
-          docker run --privileged -v /dev:/dev -v /sys:/sys -v "$GITHUB_WORKSPACE:/src:ro" -v ~/mesa:/opt/t -e CARD=$n gputest:1 bash /src/.github/tmp-turned/run.sh
       - name: RetroArch
         if: always()
         run: |

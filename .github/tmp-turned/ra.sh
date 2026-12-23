@@ -20,6 +20,8 @@ if [ ! -x ra/retroarch ]; then
 #include "config.h"
 #include "runloop.h"
 #include "configuration.h"
+#pragma weak config_get_ptr
+#pragma weak config_save_overrides
 static void *later(void *a)
 {
    static rarch_system_info_t s;
@@ -38,7 +40,10 @@ __attribute__((constructor)) static void begin(void)
    if (config_get_ptr) pthread_create(&t, NULL, later, NULL);
 }
 C
-  gcc -std=gnu99 -fPIC -shared -I. -Ilibretro-common/include -Ideps -DHAVE_CONFIG_H -DRARCH_INTERNAL -o /tmp/save.so /tmp/save.c -lpthread
+  # With configuration.c's own flags: settings_t's layout follows them.
+  cc=$(make -nB V=1 "$(find . -name configuration.o | head -1 | sed 's#^\./##')" 2>/dev/null | grep -E 'configuration\.c' | tail -1)
+  cc=$(echo "$cc" | sed -E 's# -c # #; s#-o [^ ]+#-fPIC -shared -o /tmp/save.so#; s#(^| )[^ ]*configuration\.c#\1/tmp/save.c -I.#; s#-M[MTFP]?D? [^ ]*\.d##g')
+  echo "$cc"; eval "$cc"
   cd ..
 fi
 set +e
