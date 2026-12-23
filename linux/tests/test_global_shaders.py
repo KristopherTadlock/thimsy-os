@@ -57,7 +57,7 @@ def _f(text: str) -> float:
 
 
 def _close(a: float, b: float) -> bool:
-    return abs(a - b) <= 1e-3 * (1.0 + abs(b))
+    return abs(a - b) <= 1e-3 + 1e-5 * abs(b)   # core_test.c's near()
 
 
 def _lines(path: Path):
