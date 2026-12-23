@@ -670,7 +670,13 @@ class LinuxLauncherImpl : public LinuxLauncher {
     // The session's view of the game (sys.thimsy.game.pid and .definition), not pid_: Nano exits at
     // every launch and the overlay is another process (REV4-1).
     std::set<std::string> runningEmulators() const override {
-        return runningEmulatorsAt("/proc", getProp(kGamePidKey), options_, getProp(kGameDefinitionKey));
+        std::set<std::string> out =
+            runningEmulatorsAt("/proc", getProp(kGamePidKey), options_, getProp(kGameDefinitionKey));
+        std::string parked;
+        readSmallFile(options_.runDir + "/" + kParkedJsonFile, &parked);
+        const std::set<std::string> behind = parkedEmulators(parked, options_);
+        out.insert(behind.begin(), behind.end());
+        return out;
     }
 
     nanoplat::RetroArchFiles retroarchFiles() const override { return retroarchFilesFor(options_); }
@@ -1540,6 +1546,18 @@ std::string definitionId(const emudefs::Definition* def) {
     return def->packages.empty() ? "emu:" + def->id : def->packages[0];
 }
 
+// The ids under which a definition's program runs: its own, and for one with no package (a program's
+// own library, joey64-app) the packages of the definitions that start the same program (joey64): that
+// emulator runs then too, and its settings are open.
+static void addDefinitionIds(const emudefs::Definition& def, const Options& options, std::set<std::string>* out) {
+    out->insert(definitionId(&def));
+    if (!def.packages.empty() || def.launch.empty() || def.launch[0].argv.empty()) return;
+    for (const emudefs::Definition& d : definitionsOf(options))
+        if (!d.packages.empty() && !d.launch.empty() && !d.launch[0].argv.empty() &&
+            d.launch[0].argv[0] == def.launch[0].argv[0])
+            out->insert(d.packages[0]);
+}
+
 std::string emulatorIdFor(const std::string& exePath, const Options& options) {
     std::string exe = exePath;
     if (endsWith(exe, " (deleted)")) exe.resize(exe.size() - strlen(" (deleted)"));
@@ -1579,19 +1597,26 @@ std::set<std::string> runningEmulatorsAt(const std::string& procRoot, const std:
     if (!definition.empty()) {
         const emudefs::Definition* def = emudefs::byId(definitionsOf(options), definition);
         if (def) {
-            out.insert(definitionId(def));
-            // A program's own library (joey64-app) names no package; the emulator that program is
-            // (joey64) runs then too, and its settings are open.
-            if (def->packages.empty() && !def->launch.empty() && !def->launch[0].argv.empty())
-                for (const emudefs::Definition& d : definitionsOf(options))
-                    if (!d.packages.empty() && !d.launch.empty() && !d.launch[0].argv.empty() &&
-                        d.launch[0].argv[0] == def->launch[0].argv[0])
-                        out.insert(d.packages[0]);
+            addDefinitionIds(*def, options, &out);
             return out;
         }
     }
     const std::string id = emulatorIdFor(exe, options);
     if (!id.empty()) out.insert(id);
+    return out;
+}
+
+std::set<std::string> parkedEmulators(const std::string& parkedJson, const Options& options) {
+    std::set<std::string> out;
+    njson::Value list;
+    if (parkedJson.empty() || !njson::parse(parkedJson, &list) || !list.isArray()) return out;
+    for (const njson::Value& e : list.arr) {
+        if (!e.isObject()) continue;
+        const std::string package = e.getString("package");
+        if (!package.empty()) out.insert(package);
+        const emudefs::Definition* def = emudefs::byId(definitionsOf(options), e.getString("definition"));
+        if (def) addDefinitionIds(*def, options, &out);
+    }
     return out;
 }
 

@@ -40324,10 +40324,10 @@ index 00000000000..0be91629c2a
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoDsLayout_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDsLayout_test.cpp
 new file mode 100644
-index 00000000000..9f66ce64022
+index 00000000000..1a2e78010b5
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDsLayout_test.cpp
-@@ -0,0 +1,2049 @@
+@@ -0,0 +1,2068 @@
 +// DS and 3DS screen profiles (NanoDsLayout.h, dslayout53): the geometry on every screen size
 +// GammaOS runs at, the choice file, each app's settings text, and the launch step's ownership rule.
 +#include "NanoDsLayout.h"
@@ -41876,6 +41876,25 @@ index 00000000000..9f66ce64022
 +    v.p.seedlessVersion = -1;    // no prefs-version: not set up
 +    EXPECT_EQ(run(v.p).ran, Ran::kNotSetUp);
 +    EXPECT_EQ(v.writes, 0);
++}
++
++// _RotationMode is the place's: 0 where the system turns the window (Linux), so the program never turns
++// the picture back out of the user's Screen Orientation. Nano's own 0 stays Nano's, a 1 from before is
++// brought to 0, and a rotation picked in SeedlessDS itself is the user's: nothing is written over it.
++TEST(DsLayoutRun, SeedlessDsRotationIsThePlaces) {
++    World w(kSeedlessPkg);
++    const std::string cfg = w.p.seedlessData + "/shared_prefs/seedless_config.xml";
++    ASSERT_EQ(run(w.p).ran, Ran::kWritten);
++    EXPECT_EQ(w.pref(cfg, "_RotationMode"), "1");
++    w.p.seedlessRotation = 0;
++    ASSERT_EQ(run(w.p).ran, Ran::kWritten);
++    EXPECT_EQ(w.pref(cfg, "_RotationMode"), "0");
++    EXPECT_EQ(run(w.p).ran, Ran::kUnchanged);
++    std::string t = slurp(cfg);
++    prefSet(&t, {{"_RotationMode", "int", "2"}});
++    spit(cfg, t);
++    EXPECT_EQ(run(w.p).ran, Ran::kKept);
++    EXPECT_EQ(w.pref(cfg, "_RotationMode"), "2");
 +}
 +
 +TEST(DsLayoutRun, AzaharWritesTheIniAndTheSwapPreference) {

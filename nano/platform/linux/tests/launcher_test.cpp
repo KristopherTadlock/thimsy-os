@@ -2056,6 +2056,52 @@ TEST_F(LauncherParkedTest, AnotherPackagesParkedLaunchIsLeftAlone) {
     EXPECT_EQ(requests, (std::vector<std::string>{"launch"}));
 }
 
+// A parked emulator still runs for every writer of its files (hotkeys, DS layouts, ROM folders), with
+// no game in front and beside one; the list gone, nothing runs.
+TEST_F(LauncherParkedTest, AParkedEmulatorIsRunning) {
+    const std::vector<emudefs::Definition> defs = {parseDef(ppssppDef())};
+    options.definitions = &defs;
+    std::unique_ptr<LinuxLauncher> l = make();
+    property_set(nanolinux::launcher::kGamePidKey, "");
+    ASSERT_TRUE(mkdir(options.runDir.c_str(), 0755) == 0 || errno == EEXIST);
+    const std::string list = options.runDir + "/parked.json";
+    unlink(list.c_str());
+    EXPECT_TRUE(l->runningEmulators().empty());
+    putFile(list, R"([{"n": 3, "definition": "seedlessds", "package": "com.seedlessds.app", "rom": "/a.nds"}])");
+    EXPECT_EQ(l->runningEmulators(), (std::set<std::string>{"com.seedlessds.app"}));
+    char self[PATH_MAX] = {};
+    ASSERT_GT(readlink("/proc/self/exe", self, sizeof self - 1), 0);
+    options.retroarch = self;
+    l = make();
+    property_set(nanolinux::launcher::kGamePidKey, std::to_string(getpid()).c_str());
+    EXPECT_EQ(l->runningEmulators(), (std::set<std::string>{"com.retroarch.aarch64", "com.seedlessds.app"}));
+    property_set(nanolinux::launcher::kGamePidKey, "");
+    unlink(list.c_str());
+}
+
+// The ids of parked.json's entries: the package, and for a program's own library the emulator it is.
+TEST(LauncherParked, TheEmulatorsFromParkedJson) {
+    using nanolinux::launcher::parkedEmulators;
+    auto def = [](const char* id, std::vector<std::string> packages) {
+        emudefs::Definition d;
+        d.id = id;
+        d.packages = std::move(packages);
+        d.launch.push_back(emudefs::LinuxLaunch());
+        d.launch[0].argv = {"/usr/share/thimsy/joey64/joey64-run"};
+        return d;
+    };
+    const std::vector<emudefs::Definition> defs = {def("joey64-app", {}), def("joey64", {"com.joeysretro.joey64"})};
+    Options o;
+    o.definitions = &defs;
+    EXPECT_EQ(parkedEmulators(R"([{"n": 1, "definition": "seedlessds", "package": "com.seedlessds.app"},
+                                  {"n": 2, "definition": "ppsspp", "package": "org.ppsspp.ppsspp"}])", o),
+              (std::set<std::string>{"com.seedlessds.app", "org.ppsspp.ppsspp"}));
+    EXPECT_EQ(parkedEmulators(R"([{"n": 1, "definition": "joey64-app", "package": "emu:joey64-app"}])", o),
+              (std::set<std::string>{"com.joeysretro.joey64", "emu:joey64-app"}));
+    for (const char* none : {"", "[", "{}", "[]", "[3]", R"([{"n": 1}])"})
+        EXPECT_TRUE(parkedEmulators(none, o).empty()) << none;
+}
+
 TEST(LauncherParked, TheChoiceFromParkedJson) {
     using nanolinux::launcher::ParkedChoice;
     using nanolinux::launcher::parkedChoice;
