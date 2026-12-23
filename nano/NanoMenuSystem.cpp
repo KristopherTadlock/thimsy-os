@@ -25,6 +25,7 @@
 #include <cstring>
 #include <dirent.h>
 #include <fcntl.h>
+#include <mutex>
 #include <unistd.h>
 #include <math.h>
 #include <string>
@@ -573,9 +574,9 @@ void NanoMenu::pollVolume() {
     if (v[0]) { int vv = atoi(v); if (vv < 0) vv = 0; if (vv > mMaxVolume) vv = mMaxVolume; mVolume = vv; }
 }
 
-// Read the DSi top-screen status indicators (wifi / bluetooth / audio) from the
-// kernel. These are permission-free reads (sysfs/procfs) so they work from both
-// the primary service and the bootanim-domain overlay. Throttled like pollVolume
+// The DSi top-screen status indicators: wifi and bluetooth from the net poll, audio
+// from the kernel (a permission-free procfs read, so it works from both the primary
+// service and the bootanim-domain overlay). Throttled like pollVolume
 // so the status bar reflects reality without hammering the filesystem every frame.
 static bool readFirstLine(const char* path, char* out, size_t n) {
     FILE* f = fopen(path, "r");
@@ -593,39 +594,19 @@ void NanoMenu::pollNdsStatus() {
     if (--mNdsStatusPollTicks > 0) return;
     mNdsStatusPollTicks = 30; // ~0.5s at 60fps
 
-    // --- radios via /sys/class/rfkill: read each entry's type + state. The
-    // rfkill index for wlan vs bluetooth is not fixed, so key off the type name.
-    bool wlanRadio = false, btRadio = false;
-    char path[256], buf[64];
-    for (int i = 0; i < 16; i++) {
-        snprintf(path, sizeof(path), "/sys/class/rfkill/rfkill%d/type", i);
-        if (!readFirstLine(path, buf, sizeof(buf))) {
-            if (i == 0) continue;   // gap: keep scanning a few more before giving up
-            if (i >= 8) break;      // no more entries
-            continue;
-        }
-        bool isWlan = (strcmp(buf, "wlan") == 0);
-        bool isBt   = (strcmp(buf, "bluetooth") == 0);
-        if (!isWlan && !isBt) continue;
-        snprintf(path, sizeof(path), "/sys/class/rfkill/rfkill%d/state", i);
-        int st = 0;
-        char sb[16];
-        if (readFirstLine(path, sb, sizeof(sb))) st = atoi(sb);   // 1 = radio unblocked/on
-        if (isWlan && st > 0) wlanRadio = true;
-        if (isBt   && st > 0) btRadio  = true;
+    // --- radios: the net poll's levels, as every other theme's icons (rfkill's numbers grow each
+    // time a radio is registered again, and wlan0 is not every adapter's name).
+    {
+        std::lock_guard<std::mutex> lk(mNetStateMutex);
+        mNdsWifiState = mWifiLevel == kWifiLevel_Connected ? 2 : mWifiLevel == kWifiLevel_Disconnected ? 1 : 0;
+        mNdsBtOn = mBtLevel == kBtLevel_On || mBtLevel == kBtLevel_Connected;
     }
-    // wifi: on-but-not-associated (1) vs connected to an AP (2, operstate "up").
-    int wifi = wlanRadio ? 1 : 0;
-    if (wlanRadio && readFirstLine("/sys/class/net/wlan0/operstate", buf, sizeof(buf))
-        && strcmp(buf, "up") == 0)
-        wifi = 2;
-    mNdsWifiState = wifi;
-    mNdsBtOn = btRadio;
 
     // --- audio: is sound actually coming out of the speaker right now? The
     // ALSA playback substream status reads "state: RUNNING" while any process
     // (nano's own players, a foreground game/app, ...) is feeding the DAC.
     bool audio = false;
+    char path[256], buf[64];
     for (int card = 0; card < 3 && !audio; card++) {
         for (int dev = 0; dev < 4 && !audio; dev++) {
             snprintf(path, sizeof(path),

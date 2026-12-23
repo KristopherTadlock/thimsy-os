@@ -1012,7 +1012,7 @@ private:
     void pollBattery();
     void pollVolume();   // refresh mVolume from the PWM-published prop when not mid-burst
     // DSi top-screen status indicators (replace the username): wifi / bluetooth / audio.
-    // Throttled sysfs+procfs poll so the status bar reflects the real radio/audio state.
+    // Throttled poll so the status bar reflects the real radio/audio state.
     void pollNdsStatus();
     int  mNdsStatusPollTicks = 0;   // frames until next radio/audio state read
     int  mNdsWifiState = 0;         // 0 off, 1 on-not-associated, 2 connected
