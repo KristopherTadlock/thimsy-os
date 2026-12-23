@@ -2586,6 +2586,8 @@ void NanoMenu::vidCloseTitleAudio(bool async) {
 
 // Seek, routed to the demuxer for .ts (repositions the single read pointer + flushes both
 // the video codec and the audio ring) or to mVidAudio's own extractor otherwise.
+// The other half of every seek beside mVideoTest->seek(): the title's audio, and for a .ts or .avi the
+// demuxer that feeds both (a title without sound has one too, so callers never ask for mVidHasAudio).
 void NanoMenu::vidAudioSeek(double sec) {
     if (mVidTsMode) {
         mVidTsDemux.seek(sec);
@@ -2599,10 +2601,11 @@ void NanoMenu::vidAudioSeek(double sec) {
     else if (mVidHasAudio) mVidAudio.seek(sec);
 }
 
-// Duration (s): the demuxer's PCR estimate for .ts (NanoVideo fed mode has none), else the
-// extractor's value.
+// Duration (s): the demuxer's PCR estimate for .ts and the index's for .avi (NanoVideo fed mode has
+// none), else the extractor's value.
 double NanoMenu::vidDuration() const {
     if (mVidTsMode) return mVidTsDemux.duration();
+    if (mVidAviMode) return mVidAviDemux.durationSec();
     return mVideoTest ? mVideoTest->duration() : 0.0;
 }
 
@@ -2805,7 +2808,7 @@ void NanoMenu::vidAdoptOpen() {
         bool resumable = (rs > 0.0);
         if (mVidPending.resumeChoice == 1 && resumable) {        // "Resume" / auto-advance: seek now
             if (mVideoTest) mVideoTest->seek(rs);
-            if (mVidHasAudio) vidAudioSeek(rs);
+            vidAudioSeek(rs);
             mVidHintUntil = mEffectTime + 1.5f;
             startPos = rs;
         } else if (mVidPending.resumeChoice == 0) {              // "Play from Beginning": start at 0
@@ -3008,7 +3011,7 @@ void NanoMenu::vidResumeConfirm() {
     mVidResumeAsk = false;
     if (mVidResumeSel == 0) {                       // Resume
         if (mVideoTest) mVideoTest->seek(mVidResumeAskSec);
-        if (mVidHasAudio) vidAudioSeek(mVidResumeAskSec);
+        vidAudioSeek(mVidResumeAskSec);
         mVidHintUntil = mEffectTime + 1.5f;
     } else {                                        // Play from beginning
         if (mVidIdx >= 0 && mVidIdx < (int)mVidList.size()) {
@@ -3545,8 +3548,8 @@ void NanoMenu::vidTogglePlay() {
     mVidRate = 1.0; mVidTransientUntil = 0.0f;
     if (mVidStopped) {
         mVidStopped = false;
-        if (!mVidIsStream) { mVideoTest->seek(0.0); if (mVidHasAudio) vidAudioSeek(0.0); }
-    } else if (scanned && mVidHasAudio) {
+        if (!mVidIsStream) { mVideoTest->seek(0.0); vidAudioSeek(0.0); }
+    } else if (scanned) {
         vidAudioSeek(mVidScanPos);   // the scan moved only the picture
     }
     mVidPlaying = !mVidPlaying;
@@ -3564,7 +3567,7 @@ void NanoMenu::vidSeek(double deltaSec) {
     if (p < 0.0) p = 0.0;
     if (dur > 0.0 && p > dur - 0.05) p = dur - 0.05;   // keep inside the stream (no EOS trip)
     mVideoTest->seek(p);
-    if (mVidHasAudio) vidAudioSeek(p);
+    vidAudioSeek(p);
     mVidHintUntil = mEffectTime + 1.5f;
 }
 
@@ -3604,7 +3607,7 @@ void NanoMenu::vidStop() {
     if (!mVideoTest || vidPrecacheSkip()) return;
     mVideoTest->pause();
     if (mVidHasAudio) mVidAudio.pause();
-    if (!mVidIsStream) { mVideoTest->seek(0.0); if (mVidHasAudio) vidAudioSeek(0.0); }
+    if (!mVidIsStream) { mVideoTest->seek(0.0); vidAudioSeek(0.0); }
     mVidPlaying = false; mVidStopped = true; mVidRate = 1.0;
     mVidTransientUntil = 0.0f;
     mVidHintUntil = mEffectTime + 1.5f;
@@ -3656,7 +3659,8 @@ void NanoMenu::vidStepFrame(int dir) {
     if (p < 0.0) p = 0.0;
     if (dur > 0.0 && p > dur - 0.02) p = dur - 0.02;
     mVideoTest->seek(p);
-    if (mVidHasAudio) { mVidAudio.pause(); vidAudioSeek(p); }   // frame step keeps audio paused on the frame
+    if (mVidHasAudio) mVidAudio.pause();   // frame step keeps audio paused on the frame
+    vidAudioSeek(p);
     mVidHintUntil = mEffectTime + 1.5f;
 }
 
@@ -3668,7 +3672,7 @@ void NanoMenu::vidFlash(int dir) {
     if (p < 0.0) p = 0.0;
     if (dur > 0.0 && p > dur - 0.05) p = dur - 0.05;
     mVideoTest->seek(p);
-    if (mVidHasAudio) vidAudioSeek(p);
+    vidAudioSeek(p);
     vidShowTransient(dir > 0 ? trDyn("Instant Advance") : trDyn("Instant Replay"), 1200.0f);
     mVidHintUntil = mEffectTime + 1.5f;
 }
@@ -3677,7 +3681,7 @@ void NanoMenu::vidBeginning() {
     if (!mVideoTest || vidPrecacheSkip()) return;
     if (!mVidIsStream && mVideoTest->position() > 2.0) {
         mVidRate = 1.0; mVideoTest->seek(0.0);
-        if (mVidHasAudio) vidAudioSeek(0.0);
+        vidAudioSeek(0.0);
         vidShowTransient(trDyn("Return to Beginning"), 1000.0f);
         mVidHintUntil = mEffectTime + 1.5f;
     } else {
@@ -3795,12 +3799,12 @@ void NanoMenu::videoTick() {
         mVidScanPos += mVidRate * sdt;
         if (mVidScanPos <= 0.0) {              // hit the start: resume normal play
             mVidRate = 1.0; mVideoTest->seek(0.0); mVideoTest->play();
-            if (mVidHasAudio) vidAudioSeek(0.0);
+            vidAudioSeek(0.0);
             mVidTransientUntil = 0.0f;
         } else if (dur > 0.0 && mVidScanPos >= dur - 0.05) {
             // hit the end: resume at the tail so natural EOS triggers vidOnEnded below
             mVidRate = 1.0; mVideoTest->seek(dur - 0.05); mVideoTest->play();
-            if (mVidHasAudio) vidAudioSeek(dur - 0.05);
+            vidAudioSeek(dur - 0.05);
         } else {
             mVideoTest->seek(mVidScanPos);
         }
@@ -3899,7 +3903,7 @@ void NanoMenu::videoTick() {
     if (mVidRepeat == 3 && !mVidIsStream && mVidAbA >= 0.0 && mVidAbB > mVidAbA
         && mVideoTest->position() >= mVidAbB) {
         mVideoTest->seek(mVidAbA);
-        if (mVidHasAudio) vidAudioSeek(mVidAbA);
+        vidAudioSeek(mVidAbA);
     }
 
     // End of stream: repeat / auto-advance / stop (web vidOnEnded).
@@ -3914,7 +3918,8 @@ void NanoMenu::videoTick() {
             photoShowBanner(trDyn("Stream unavailable"));
         } else if (mVidRepeat == 1 || mVidRepeat == 2 || (mVidRepeat == 4 && mVidList.empty())) {   // Repeat On / Title Repeat (a single file's Folder Repeat too)
             mVideoTest->seek(0.0); mVideoTest->play();
-            if (mVidHasAudio) { vidAudioSeek(0.0); mVidAudio.play(); }
+            vidAudioSeek(0.0);
+            if (mVidHasAudio) mVidAudio.play();
         } else if (mVidRepeat == 4) {                       // Folder Repeat: next title, wraps the list (web vidOnEnded 12361)
             vidStepTitle(1);
         } else if (mVidIdx < (int)mVidList.size() - 1) {    // auto-advance
@@ -4908,7 +4913,7 @@ void NanoMenu::vidGoToActivate() {
     }
     if (mVideoTest && !mVidIsStream) {
         mVidRate = 1.0; mVideoTest->seek(target);
-        if (mVidHasAudio) vidAudioSeek(target);
+        vidAudioSeek(target);
         if (mVidPlaying) mVideoTest->play();
     }
     mVidGoToOpen = false; mVidHintUntil = mEffectTime + 1.5f;
@@ -5271,7 +5276,7 @@ void NanoMenu::vidChapterPrecacheTick() {
         if (mVideoTest) {
             mVidRate = 1.0;
             mVideoTest->seek(mVidChapPreResumeAt);
-            if (mVidHasAudio) vidAudioSeek(mVidChapPreResumeAt);
+            vidAudioSeek(mVidChapPreResumeAt);
             mVidPlaying = true;
             mVideoTest->play();
         }
@@ -5319,7 +5324,7 @@ void NanoMenu::vidJumpToChapter(int idx) {
     double t = mVidChapters[idx].t;
     mVidRate = 1.0;
     mVideoTest->seek(t);
-    if (mVidHasAudio) vidAudioSeek(t);
+    vidAudioSeek(t);
     if (mVidPlaying) mVideoTest->play();
 }
 
@@ -5357,7 +5362,7 @@ void NanoMenu::vidSceneActivate() {
     if (mVideoTest) {
         mVidRate = 1.0;
         mVideoTest->seek(t);
-        if (mVidHasAudio) vidAudioSeek(t);
+        vidAudioSeek(t);
         if (mVidPlaying) mVideoTest->play();
     }
     mVidSceneOpen = false; mVidSceneClosing = true; mVidSceneCloseStart = mEffectTime;
