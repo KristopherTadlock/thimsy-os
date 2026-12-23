@@ -12,11 +12,9 @@ about the main screen in the message box. So do Move to Other Screen's messages 
 section 6), one line each in the message box.
 
 The translations are the ones in nano/ps3xmb/i18n. The fonts are the image's: from the AOSP tree, or
-Rodin from the composed Nano base (work/nano-composed) and Roboto and Noto Sans Hebrew where
-scripts/ci_fonts.sh puts them (work/test-fonts), as on GitHub. There Chinese, Japanese and Korean are
-measured by the width every one of their letters has in Noto Sans CJK, and Thai and Arabic, whose fonts
-are not there, are left out (Languages says so). A test skips without the fonts; with THIMSY_NEED_FONTS=1
-it fails.
+Rodin from the composed Nano base (work/nano-composed) and the others where scripts/ci_fonts.sh puts them
+(work/test-fonts), as on GitHub. There Chinese, Japanese and Korean are measured by the width every one of
+their letters has in Noto Sans CJK. A test skips without the fonts; with THIMSY_NEED_FONTS=1 it fails.
 
 Uses Nano's own wrap (nano/NanoTextWrap.cpp, built with g++ beside tests/fixtures/nano_textwrap/fit.cpp),
 and widths as measureText's: each advance rounded to whole pixels at the raster size, which is what
@@ -50,9 +48,7 @@ FONTS = (NANO + "/ps3xmb/fonts/ps3-rodin-regular.ttf",
          "external/noto-fonts/notonaskharabic/NotoNaskhArabic-Regular.ttf",
          "external/noto-fonts/notosansthai/NotoSansThai-Regular.ttf",
          "external/noto-fonts/notosanshebrew/NotoSansHebrew-Regular.ttf")
-RODIN, _ROBOTO, CJK, ARABIC, THAI, _HEBREW = FONTS
-# The languages only one font of the chain has letters for, and that ci_fonts.sh does not fetch.
-ONLY_IN = {ARABIC: "ar", THAI: "th"}
+RODIN, CJK = FONTS[0], FONTS[2]
 
 # comboText: %1$s the function button, %2$s the hotkey combo; the Off variant names the button only.
 DESC = ("Off until restart: games get %2$s. Shortcuts, hold to quit, browser controls, mouse mode stop. "
@@ -223,11 +219,10 @@ def font_file(rel):
 
 @functools.lru_cache(maxsize=None)
 def face_chain():
-    """(the faces in Nano's order, the languages they have no letters for, the fonts that are missing)."""
+    """(the faces in Nano's order, the fonts that are missing)."""
     files = {rel: font_file(rel) for rel in FONTS}
     faces = [Font(files[rel]) if files[rel] else CjkWidths() for rel in FONTS if files[rel] or rel == CJK]
-    return (faces, {lang for rel, lang in ONLY_IN.items() if not files[rel]},
-            [rel for rel in FONTS if not files[rel] and rel != CJK and rel not in ONLY_IN])
+    return faces, [rel for rel in FONTS if not files[rel] and rel != CJK]
 
 
 def advance_px(chain, cp, px):
@@ -375,7 +370,7 @@ class TextCase(util.TestCase):
     @property
     def chain(self):
         """Nano's fonts; the test skips without them, or fails with THIMSY_NEED_FONTS=1."""
-        faces, _unmeasured, missing = face_chain()
+        faces, missing = face_chain()
         if missing:
             said = "no " + ", ".join(map(os.path.basename, missing)) + " in the AOSP tree ($AOSP) or under work/"
             if os.environ.get("THIMSY_NEED_FONTS") == "1":
@@ -384,12 +379,11 @@ class TextCase(util.TestCase):
         return faces
 
     def texts(self, key):
-        """(language, text) for English and each language there is a font for."""
+        """(language, text) for English and every language."""
         out = [("en", key)]
         for lang, text in translations(key).items():
             self.assertTrue(text, f"{lang}: {key!r} is not translated")
-            if lang not in face_chain()[1]:
-                out.append((lang, text))
+            out.append((lang, text))
         return out
 
     def assertTranslated(self, key, same_ok=False):
@@ -474,10 +468,13 @@ def wrap_driver(case):
 
 class Languages(TextCase):
     def test_each_is_measured(self):
-        self.assertTrue(self.chain)
-        left_out = face_chain()[1]
-        if left_out:
-            self.skipTest("not measured, their fonts are not here: " + ", ".join(sorted(left_out)))
+        """The faces have every letter of every language: one they lack is measured as "?"."""
+        chain, lacking = self.chain, {}
+        for lang, strings in language_files().items():
+            for c in sorted(set("".join(strings.values()))):
+                if c.isalpha() and not any(ord(c) in f.cmap for f in chain):
+                    lacking.setdefault(lang, []).append(c)
+        self.assertEqual(lacking, {})
 
 
 class Strings(TextCase):
